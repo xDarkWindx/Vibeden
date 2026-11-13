@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): `em desenho`, refeito a partir do memo do Fritchii em 7.9.37 (geração publicada depois da tabela, memos de storage nativo, de resolução de storage e de uniform), no revisor; 7.9-B7/B8 aceitos em 7.9.36 | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.37; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `bloqueado` por 7.10-B8 (ordem copiar e conferir na submissão) e 7.10-B9 (tempo de vida do mapa de páginas), 7.10.35, com o planejador | 7.10.1 a 7.10.35 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4 | 7.10.1 a 7.10.36 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
@@ -6887,6 +6887,25 @@ Substitui 7.10.34 onde os dois divergem. Volta ao revisor só este delta.
   de 7.10-D7, usado pelo CQ1 e depois pelo CQ4 (`perf-ledger.md` 9.1).
 - **7.10-D11 registrada:** o ganho é pequeno (~0,2 ms por quadro em cada uma de duas threads); no ranking de
   `perf-ledger.md` M.2.1 o CQ1 já fica atrás do CQ2 e do CQ4. Entra quando o cabeçalho comum existir para o CQ4.
+
+#### 7.10.36 Parecer do delta CQ1 sobre `e40bd75a` (revisor, 2026-11-13)
+
+**Veredito:** aprovado. 7.10-B8 e 7.10-B9 fechados no desenho; [B] abertos no delta: nenhum.
+Peça: a segunda seção 7.10.35 (delta do planejador), contra o parecer da primeira 7.10.35.
+
+A ordem copiar/depois conferir em `SubmitGPFIFOImpl` e a mutação da inversão agora são requisitos explícitos; o mapa
+fica no processo, sem liberação entre partidas, com leitor concorrendo com `Unpublish`/nova publicação no teste TSan.
+São as formas propostas pelo parecer, sem mecanismo novo nesse delta. A incorporação de D7 conserva o bit da página
+que ainda contém outra faixa. D8 explicita a ordem de publicação. D10 mantém o conjunto exato como fonte de verdade;
+CQ4 entra primeiro, e a leitura atômica do CQ1 continua com dono/regra de apagar próprios, como no parecer anterior.
+
+**Conferência de D9 (leitura):** `MaxwellDeviceTraits::device_virtual_bits` em
+`host1x/gpu_device_memory_manager.h` é **34**; um bit por 4 KiB ocupa **524.288 bytes (512 KiB)**, dentro do teto de
+1 MiB. É espaço de dispositivo, não os 40 bits do endereço virtual da GPU. O log de alocação continua devido no diff.
+Não há nova deixa nem achado fora do delta. O código ainda não implementa este desenho.
+
+**Rodou:** só leitura do delta e das constantes/chamadores já identificados. **Não rodou:** harness, TSan, mutações ou
+A/B: desenho sem implementação; os testes exigidos serão conferidos na entrega. Próximos ids mantidos: 7.10-B10/D12.
 
 ### 7.11 ASTC: textura pequena e envio rápido ao mesmo tempo
 

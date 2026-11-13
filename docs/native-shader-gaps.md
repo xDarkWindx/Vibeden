@@ -31,8 +31,8 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows **Rodada em `0edacc7` (S15.47):** B2b e B3 agem (recusas gráficas somem), sem sombra; faltam objetos (mesh) e dois computes por quadro; mitigações custam ~11%. M0: o mesh é a porta e as heras, não a sombra nem a luz; os computes vão antes. **B4 passos 5 a 8: delta de S15-B6 e deixas D23, D26 a D29 `entregue` (`0510abb`, `14902c4`, relato S15.55). Computes: delta de S15-B7 `entregue` (`b6a8d57`) e S15-I3 corrigido (`770f6be`), relato S15.55; os dois computes do jogo seguem sem nome. Lote mecânico `0edacc7`/`94b8728`: `aprovado` (S15.53). Smell-D6/D7, D12, S15-D33 (com o dump do compute que falha no CFG) e o lote de falhas silenciosas `entregue` (`471d97c..2171939`, relato S15.56); Smell-D4 parado para o planejador.** | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26, S15.47 a S15.55 |
-| S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova (lowering por família, prova por saída idêntica no zip) | `aberto`; plano em S16.0 a S16.3; passo 0 e piloto no próximo lote do codador | S16 |
+| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `bloqueado` por S15-B8 (S15.60). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. | S15.39 a S15.60 |
+| S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -6447,6 +6447,50 @@ Um commit por efeito; `msvc-check` da entrega; `code-index` em dia.
 **Para a próxima rodada (o usuário):** com os itens 1 e 2, a porta e as heras têm de aparecer (o mesh desenha) e os 80
 draws falhados somem; o item 3 decide a sombra. O roteiro está em `windows-pending.md`.
 
+### S15.60 Parecer dos deltas S15-B6/S15-B7 e do lote S15.56 sobre `e40bd75a` (revisor, 2026-11-13)
+
+**Veredito:** B4 e computes **aprovados** no delta: S15-B6 e S15-B7 fechados; S15-I3 corrigido. Lote S15.56
+**bloqueado somente no parser dos metadados**, por S15-B8. Peças: `b6a8d57..14902c4` e `471d97c..2171939`;
+relatos S15.55/S15.56. Os demais efeitos independentes de S15.56 estão aprovados. A revisão não reabre S15.52 a S15.54.
+
+**Conferido no código:** `MeshDraw::CheckPipeline` soma payload e memória compartilhada nos dois estágios e confere
+os dois limites de saída; as locations contadas por `DefineMesh` são as declaradas após P1, e os limites/granularidades
+vêm do dispositivo e aparecem no diagnóstico. S15-D23 preserva o índice da linha mesmo sem saída. O draw lê as
+contagens cruas, e a saída de mesh repõe os estados dinâmicos na primeira pipeline comum. O clamp da task e os avisos
+seguem as decisões de S15.52. A conta conservadora dos built-ins continua uma suposição declarada, não prova de imagem.
+
+O caso capturado carrega em `0x50`, tira o padding e usa o mapa nativo de endereços; a guarda dos slots de scheduling
+pega a fase errada. `DefineGlobalMemoryFunctions` usa as visões de cbuf/storage existentes; o teste de S15-I3 alcança o
+emissor real nos dois perfis. As contagens 114 + 4 = 118 dos relatos e do registro batem. O porte de atômico float
+continua suporte do emissor sem ocorrência demonstrada no jogo; S15-I1/I4 continuam retirados.
+
+- **[B] S15-B8: o parser do `.env` aceita metadados conflitantes e ignora conteúdo desconhecido.** Evidência:
+  `ShaderDumpEnv::Parse` (`shader_dump_env.h`, laço de `cbuf` e retorno em `end`) aceita duas entradas para o mesmo
+  `(bank, offset)` com valores diferentes; `FixtureEnvironment::ReadCbufValue` escolhe a primeira silenciosamente.
+  Também aceita `unknown 1` depois de `end`. Isso contradiz a recusa de campo repetido/linha desconhecida de S15.56
+  e permite reproduzir com um valor escolhido por ordem do arquivo. **Sonda sobre o cabeçalho real:** controle válido
+  aceito; `cbuf 1 16 7` seguido de `cbuf 1 16 99` aceito com ambos os valores; conteúdo desconhecido após `end` aceito
+  (três entradas, três aceitas). **Fecha quando:** a leitura recusa chave de cbuf repetida e conteúdo após o terminador
+  (pode permitir só espaço em branco), com erro identificável; ampliar `[shader-dump-env]` com ambos os casos e mutações
+  que removam cada guarda. Volta só esse delta; não prende B4, S15-I3 nem os outros efeitos do lote.
+- **[D] S15-D34: `.env` de compute bem-sucedido ainda pode estar incompleto.** `CreateComputePipeline` chama `env.Dump`
+  depois do CFG, antes de `TranslateProgram`; leituras de cbuf feitas pela tradução não chegam ao arquivo se não houver
+  exceção depois. A leitura estrita falha visivelmente, por isso não fabrica um verde, mas limita a reprodução prometida
+  pelo comentário do formato. Alternativa: gravar/atualizar os metadados depois da tradução também; manter o dump no
+  catch para a falha de CFG. O teste com `.env` vazio e 63 recusas relatado em S15.56 mostra por que isso importa, sem
+  provar que os dumps do Windows já contêm todas as leituras.
+- **[D] S15-D35: dois tetos de exclusões ainda sem caso que os alcance.** O relato declara a lacuna de caminhada e
+  avaliação, e os casos só exigem zero nesses contadores. Alternativa: estender os mesmos casos quando essa área for
+  tocada; o contador `list_full` mede quatro posições preenchidas, não demonstra uma quinta exclusão perdida.
+- **Fora do diff:** nada novo bloqueante. A rodada S15.58 já identificou `StageName` e novas recusas; não é validação
+  de imagem destes deltas nem motivo para repetir o corpus antigo nesta revisão.
+
+**Rodou:** sonda C++20 `-O2` descartável contra `shader_dump_env.h`, três entradas acima. Procura prévia:
+`code-index.md`, tabela de ferramentas e `[shader-dump-env]` existentes; reutilizado o parser real, sem harness novo.
+**Não rodou:** suítes, mutações, sanitizers e `msvc-check` já relatados com contagens em S15.55/S15.56 e no
+`validation-log.md`; não havia divergência que pedisse repetição. Sem build MSVC, driver nem jogo na nuvem; pendências
+Windows continuam em `windows-pending.md`. Nenhum código de produção alterado. Próximos ids: S15-B9/D36.
+
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
 **Pedido do usuário (2026-11-13):** "pegar e implementar todos os shaders que tem no Fritchii", sem patinar recusa por
@@ -6546,3 +6590,30 @@ família** e o movimento das famílias **quando cada uma for tocada**. S16.2 faz
 ### S16.4 Tabela de trabalho
 
 Preenchida pelo passo 0. Até lá, a lista de S16.0.
+
+### S16.5 Parecer do plano sobre `e40bd75a` (revisor, 2026-11-13)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Peça: S16.0 a S16.4, com a ordem revista em S16.2.1.
+O plano serve à compatibilidade pedida, preserva nossas correções conhecidas e concentra as novas formas em consumidores
+do contexto comum. A extração transversal vem antes do piloto; o porte por família mantém a revisão pequena. Esta
+aprovação é do plano: o contrato concreto do contexto e o diff do piloto ainda passam juntos pelo revisor, como previsto.
+
+- **[D] S16-D1: hash do zip é evidência parcial de movimento puro.** `tools/native-lowering-diff/hash.cpp` resume palavras,
+  offsets, tamanho e textura requerida, imprimindo aceitação/erro; não compara todos os campos de `LoweredProgram`
+  (`uniform_floor_needed`, offsets de erro, contadores e modo/recusa de barreiras). Também fixa spills ligados,
+  endereço `0x1000` e fallback de barreiras quando compilado com ele. Alternativa: ampliar a ferramenta existente para
+  comparar o resultado completo nos modos usados pelos consumidores, e manter os testes das formas que não estão no zip.
+  Registrar hashes iguais como resumo, sem chamá-los de comparação literal de todas as palavras e contratos.
+- **[D] S16-D2: instrução isolada não define a cobertura de uma forma contextual.** Uniformes, controle e relocação podem
+  aceitar ou recusar conforme o programa; a lista separada já prevista é necessária. Alternativa: a tabela S16.4 distingue
+  cobertura isolada, por programa e só por leitura da referência; não declarar paridade completa a partir do corpus.
+  O verificador de colisões, previsto só para teste, ganha caso que falha com rascunho sobre operando e não muda recusas
+  de produção num commit rotulado movimento puro.
+- **[D] S16-D3: saída idêntica não demonstra custo zero de tradução.** Extração/tabela pode mudar alocações, inlining e
+  tempo de compilação; a equivalência só protege o trabalho gerado. Alternativa: usar `translate_profile`/medida do mesmo
+  corpus para o custo da tradução e deixar a ausência de regressão em jogo para a rodada que já acontecerá. Não há
+  regressão medida que bloqueie o plano.
+- **Fora do diff:** nada.
+
+**Rodou:** só leitura do plano, `LoweredProgram`, ferramenta de comparação e estruturas existentes.
+**Não rodou:** corpus, harness, mutação, MSVC ou jogo: não há implementação nova nesta peça. Próximos ids: S16-B1/D4.
