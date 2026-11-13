@@ -476,6 +476,10 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
 ## 8. Investigar um defeito visual (`docs/architecture-plan.md` 4.1)
 
 Ache a **primeira divergência**; não saia ligando precisão.
+0. **Antes de qualquer hipótese própria (planejador, 2026-11-13; a porta e as folhas do Ocarina):** se um fork de
+   referência mostra a cena certa, o defeito está na diferença contra ele. Olhe as capturas dele em `docs/logs/`, procure
+   o sintoma no histórico dele (`git log -i --grep` no clone completo; `docs/reference/README.md`) e confira no nosso
+   código se a correção existe. Só depois disso monte hipótese ou peça teste ao usuário.
 1. Reprodução identificável: build, driver, configuração efetiva, cena, imagem esperada, momento.
 2. Localização: não desenhado, desenhado errado, ou apagado depois.
 3. Inspeção: draw ou dispatch, shader, recursos, formatos, dimensões, conteúdo antes e depois, queries, condição.

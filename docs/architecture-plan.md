@@ -735,6 +735,36 @@ medido: os segmentos de oclusão no Ocarina, `gpu-contract-inventory.md` 7.5.26)
   saúde é o que transforma isso em diagnóstico.
 - Conter exceções pode esconder bugs; por isso cada contenção conta, loga e aparece no relatório.
 
+### 12.5 Defeitos de imagem silenciosos: o que os quatro casos demorados pedem (planejador, 2026-11-13; pergunta do usuário; proposta, nada implementado)
+
+**Os casos:** a porta "lava" e as folhas ausentes do Ocarina, a sombra e a luz, a metade preta da tela, os flashes e as
+cunhas. **A forma comum** (`native-shader-gaps.md` S16.9): um caminho de degradação que produz saída válida e errada sem
+dizer nada. **Por que demoraram:** o sintoma fica longe da causa (um registrador errado vira NaN, que vira bloom, que vira
+"porta de lava"); a detecção dependia do olho do usuário depois de um build; e a resposta já estava no fork de referência
+enquanto se montava hipótese própria (em 2026-11-13, dois saíram em uma hora por busca no histórico dele).
+
+**Regra de custo:** nada disto pode custar no caminho por draw. Cada mecanismo abaixo roda em um destes lugares: na nuvem;
+na tradução do shader (uma vez por programa); no ramo de falha (só quando o defeito acontece); ou desligado até alguém
+ligar. É o que distingue esta lista do verificador por amostragem de 12.2 (d), que custa em execução.
+
+| # | Mecanismo | Pega qual caso | Onde roda (custo em jogo) | Estado |
+| --- | --- | --- | --- | --- |
+| A | **Paridade com a referência por commit de correção.** O histórico completo dela está guardado; cada commit de correção em `shader_recompiler` e `video_core` desde 2026-10-15 (1.149; ~400 citam o Ocarina) vira uma linha: sintoma descrito, arquivos, "temos, não temos, não se aplica". Transforma o desconhecido numa lista finita | todos os quatro tinham correção lá | nuvem (zero) | não existe; a busca manual por sintoma achou M15, M16 e M17 (`native-shader-gaps.md` S16.20) |
+| B | **Oráculo de descritores.** O tradutor da referência, que já compila na nuvem (`tools/native-ir-diff`), gera uma vez, para cada programa do zip, o resumo do que ele liga (buffers de storage, texturas, tamanhos, recursos usados); o nosso é comparado a cada entrega. "Ela liga 3 buffers neste programa, nós 2" aparece sem jogo | folhas, luz e sombra (buffer não ligado); metade preta | nuvem (zero) | não existe; o `native-ir-diff` compara IR, não o resumo |
+| C | **Invariantes do lowering sobre o zip.** O verificador de vazamento de registrador e os registradores declarados com ponto único de leitura (`native-shader-gaps.md` S16.20.2) | porta | nuvem e tradução (zero) | pedido; em fila |
+| D | **Um canal único de degradação na tradução.** Todo desvio do tradutor e do backend (corte, padrão, recurso do dispositivo ausente) passa por um lugar: recusa com motivo, ou fica registrado no programa com um nome e uma contagem. Hoje são ~15 pontos, cada um do seu jeito (`native-shader-gaps.md` S16.16) | flashes e cunhas (perfil sem o estágio); o que vier | tradução (zero por draw) | não existe |
+| E | **Contadores só no ramo de falha, na ligação.** Buffer nulo por motivo (ponteiro não mapeado, tamanho zero), ligação cortada por teto, vista de imagem nula com endereço válido, dispatch descartado. O caminho saudável não ganha nenhuma instrução | metade preta (teto de 8 MiB); folhas | execução, só quando falha | parte existe no caminho nativo; M-5 e M-6 de S16.16 abertos |
+| F | **Relatório de saúde** (12.2 (e), estendido): no fim da partida, um bloco com D e E somados por motivo e os programas envolvidos. Uma partida saudável imprime zeros; qualquer número diferente de zero é o primeiro lugar a olhar | todos, como triagem | fim da partida (zero) | não existe |
+| G | **Vigias sob demanda, portados da referência**, desligados por padrão: o dump de quadro (por dispatch e draw: o que estava ligado, o que foi descartado, leituras de volta), o vigia de flash (acha o quadro estourado curto demais para capturar à mão) e um vigia de NaN (qual programa escreveu NaN em qual saída) | porta (NaN), flashes, luz | zero desligado | não existe aqui; a referência tem os dois primeiros (`cafd28d7dc`, os commits "frame dump") |
+| H | **Rota fixa com imagem de referência.** Os mesmos 4 ou 5 pontos por jogo, capturados a cada build, ao lado das capturas da referência já arquivadas em `docs/logs/`. É para a imagem o que o CSV de quadros é para a velocidade | regressão de qualquer um | fora do jogo (zero) | capturas avulsas existem; a rota não |
+
+**Ordem proposta:** A e B primeiro (só nuvem, acham o que já está errado hoje); C está em fila; D, E e F juntos, como um
+bloco de código do emulador com revisão e build do usuário; G quando o primeiro defeito novo pedir; H quando o usuário
+voltar a rodar.
+
+**Limite:** isto reduz o tempo até a causa e fecha classes conhecidas. Não substitui a comparação com o hardware real, e
+A e B valem enquanto a referência renderizar certo o jogo em questão.
+
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)
