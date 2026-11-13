@@ -34,6 +34,7 @@
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ir/program.h"
 #include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
+#include "tests/video_core/native_lowering/scratch_collision.h"
 #include "shader_recompiler/frontend/ampere/trap_guards.h"
 #include "shader_recompiler/frontend/ampere/program_override.h"
 #include "shader_recompiler/frontend/ampere/program_capture.h"
@@ -16577,29 +16578,11 @@ TEST_CASE("Native unsigned 64-bit funnel right shift keeps the low word", "[nati
 
 namespace {
 // Smell-D9 step 2 (S15.60), test only: whether a lowered sequence reads one of `operands` after the sequence itself
-// wrote that register, i.e. a scratch (or the target) clobbered a native operand before its last read. Knows the
-// encodings of the shift family (Decode names); any other instruction in the sequence fails the check.
+// wrote that register, i.e. a scratch (or the target) clobbered a native operand before its last read. The decoding of
+// the Maxwell words is the scratch collision checker's (native_lowering/scratch_collision.h, S16.2); a word it does not
+// know fails the check.
 bool ClobbersOperand(std::span<const u64> lowered, std::span<const u32> operands) {
-    using Shader::Maxwell::Opcode;
-    std::set<u32> written;
-    for (const u64 word : lowered) {
-        const auto field = [&](u32 bit) { return static_cast<u32>((word >> bit) & 0xff); };
-        std::vector<u32> reads;
-        switch (Shader::Maxwell::Decode(word)) {
-        case Opcode::MOV32I: break;
-        case Opcode::IADD32I: case Opcode::SHR_imm: case Opcode::SHL_imm: reads = {field(8)}; break;
-        case Opcode::IADD_reg: case Opcode::SHR_reg: case Opcode::SHL_reg: case Opcode::LOP_reg:
-            reads = {field(8), field(20)}; break;
-        case Opcode::SHF_r_reg: case Opcode::SHF_l_reg: reads = {field(8), field(20), field(39)}; break;
-        case Opcode::SHF_r_imm: case Opcode::SHF_l_imm: reads = {field(8), field(39)}; break;
-        default: return true; // outside the family this check knows: refuse rather than pass
-        }
-        for (const u32 reg : reads) {
-            if (reg != 255 && written.contains(reg) && std::ranges::find(operands, reg) != operands.end()) return true;
-        }
-        written.insert(field(0));
-    }
-    return false;
+    return Shader::Ampere::LoweringCheck::ReadsOperandAfterWrite(lowered, operands);
 }
 
 // S15.58 item 2: the low word of the 64-bit funnel (high:low) >> shift, as SHF.R.U64 gives it for shifts 0 to 63.
