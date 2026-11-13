@@ -29,6 +29,17 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   Antes de qualquer pergunta sobre o que a referência mostra, olhar os anexos de `docs/logs/` (tabela de anexos em
   `docs/logs/INDEX.md`): há capturas do Fritchii na cabana e na porta (`2026-11-12-porta-0edacc7/`,
   `2026-11-13-fritchii-undef-zero/`, `2026-11-11-710-keep-e96dfaa/`) ao lado das nossas.
+- **Pedido do usuário (2026-11-13): aproveitar a branch alternativa e analisar o que mais refatorar "para uma
+  arquitetura mais limpa e confiável", depois das etapas em curso** (porte de M15, verificador de vazamento, M17, a
+  corrida de registradores declarados). Entrega: um levantamento que **estende** `docs/history/code-smells-2026-11-12.md`
+  (não refaz), com lista ordenada: item, classe de defeito silencioso que ele tira, custo, a rede de prova de
+  comportamento idêntico, e o que não vale mexer. Critérios novos, das causas raiz de hoje (`native-shader-gaps.md`
+  S16.20.2): conhecimento escrito à mão em mais de um lugar que precisa concordar; padrão permissivo para o que não se
+  conhece; verificador que herda a suposição do que verifica; lógica presa em arquivo que a nuvem não compila e que
+  caberia em cabeçalho puro com harness. Candidatos já vistos: o passe de rastreio de storage e a ligação no cache de
+  buffers (M17 vai mexer fundo); um canal único para degradação do backend SPIR-V (S16.16); `ConfigureImpl`
+  (Smell-D10); `texture_cache.h` e `buffer_cache.h` por contrato; `BackStats::Report` (Smell-D11); o arquivo de testes
+  (Smell-D12); `getenv` fora da L4 (Smell-D13). Blocos independentes, para um não prender os outros no build do usuário.
 - **Sem folhas nem grama (usuário, 2026-11-13: "só um chão verde onde deveria ter folhagem").** É o sintoma que a
   referência descreve em `8262db06fc` (o culling na GPU sem o buffer das transformações esconde árvores, folhas, névoa e
   luz do sol): **M17 sobe para logo depois do porte de M15**, à frente de M16. Causa raiz de M15 e as três guardas da
