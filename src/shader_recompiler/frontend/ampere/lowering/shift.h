@@ -1,0 +1,178 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The shift family of the native lowering (native-shader-gaps.md S16.2, the pilot of S16.8.1): SHF in its register
+// (0x219, 0xa19, 0xc19), immediate-word (0x419) and immediate (0x819) forms, and the uniform USHF (0x299, 0x899, 0x499).
+// One function per form of the switch of LowerToMaxwellPass, the body moved as it was; LowerToMaxwellPass reaches them
+// through the table of lowering/dispatch.h, on the opcode after the uniform remapping. The scan before the loop (the
+// uniform bank lists) and the uniform guard of 0x899 (uniform_predication) stay in the driver.
+#pragma once
+
+#include <array>
+#include "common/common_types.h"
+#include "shader_recompiler/frontend/ampere/lowering/context.h"
+#include "shader_recompiler/frontend/ampere/lowering/encodings.h"
+#include "shader_recompiler/frontend/ampere/lowering/registers.h"
+
+namespace Shader::Ampere::Lowering {
+
+/// 0x219, 0xa19, 0xc19: U32 shifts with a zero word outside the selected result.
+inline Outcome LowerShiftRegister(Context& ctx) {
+    // 0xc19 takes the shift from a uniform register (S15.38: the Ocarina's mesh programs, behind their ISBERD;
+    // the form as Frizti/Fritchii fritchii-v5.8.4 4f5c531 accepts it, with the uniform bank bit in words[2]).
+    const u32 low = ctx.insn.Bits(24, 8), high = ctx.insn.Bits(64, 8);
+    const u32 shift = ctx.opcode == 0xa19   ? ctx.Materialize(2, 0, ScratchB, false, false)
+                      : ctx.opcode == 0xc19 ? ctx.UniformRegister(ctx.insn.Bits(32, 8))
+                                            : ctx.insn.Bits(32, 8);
+    const bool right = ctx.insn.Bits(76, 1) != 0, high_result = ctx.insn.Bits(80, 1) != 0;
+    // SHF.R.U64 Rd, Ra, Rb, Rc: the low word of the funnel, shift in a register (S15.58 item 2; Fritchii 4f5c531).
+    // A shift of 64 or more gives 0 here. That is an assumption (S15-D38): the immediate form's note says the
+    // hardware clamps a U64 shift to 63, which would give high >> 31; the reference does the same as here.
+    if (ctx.opcode == 0x219 && ctx.insn.words[1] <= 255 && (ctx.insn.words[2] & ~0xffU) == 0x00001200U) {
+        ctx.RightShiftU64Low(static_cast<u32>(ctx.dest), low, high, shift);
+        return Outcome::Lowered;
+    }
+    const u32 known_bits = 0x000118ffU | (ctx.opcode == 0xc19 ? 0x08000000U : 0U);
+    if ((ctx.opcode != 0xa19 && ctx.insn.words[1] > 255) || shift == ~0U ||
+        (ctx.opcode == 0xa19 && ctx.insn.Bits(62, 2)) || ctx.insn.Bits(73, 2) != 3 ||
+        (ctx.insn.words[2] & ~known_bits) != 0x00000600U ||
+        (right ? (high_result ? low != 255 : high != 255) : (high_result || high != 255)))
+        return ctx.Fail("native register shift mode");
+    ctx.Emit(ctx.Base(right ? MaxwellOp::ShfRightRegister : MaxwellOp::ShfLeftRegister) |
+        (u64{right ? (high_result ? high : low) : 255U} << 8) | (u64{shift} << 20) |
+        (u64{right ? 255U : low} << 39) | (u64{ctx.insn.Bits(75, 1)} << 50));
+    return Outcome::Lowered;
+}
+
+/// 0x419: SHF.L.U32.HI with zero low word and immediate high word.
+inline Outcome LowerShiftLeftImmediateWord(Context& ctx) {
+    if (ctx.insn.Bits(24, 8) != 255 || (ctx.insn.words[2] & ~0x8ffU) != 0x00010600)
+        return ctx.Fail("native immediate-word left shift mode");
+    ctx.MovImm(ScratchB, ctx.insn.words[1]);
+    ctx.Emit(ctx.Base(MaxwellOp::ShlRegister) | (u64{ScratchB} << 8) |
+         (u64{ctx.insn.Bits(64, 8)} << 20) | (u64{ctx.insn.Bits(75, 1)} << 39));
+    return Outcome::Lowered;
+}
+
+/// 0x819: SHF.HI, immediate shift
+inline Outcome LowerShiftImmediate(Context& ctx) {
+    const bool is_signed = ctx.insn.Bits(73, 2) == 2;
+    if (!ctx.insn.Bits(80, 1) && ctx.insn.Bits(76, 1) && ctx.insn.Bits(73, 2) == 1 && !ctx.insn.Bits(75, 1) &&
+        ctx.insn.words[1] <= 32) {
+        // SHF.R.U64 low word of the funnel (Rc:Ra) >> imm (S15.38: the Ocarina's mesh programs; ported from
+        // Frizti/Fritchii fritchii-v5.8.4 4f5c531). The translator reads bits 20-38 as the immediate, so the
+        // U64 clamp (bit 38) would turn every shift into 63; shifts up to 32 need no clamp.
+        ctx.Emit(ctx.Base(MaxwellOp::ShfRightImmediate) | (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{ctx.insn.words[1]} << 20) |
+             (u64{ctx.insn.Bits(64, 8)} << 39));
+        return Outcome::Lowered;
+    }
+    if (!ctx.insn.Bits(80, 1) && ctx.insn.Bits(76, 1) && ctx.insn.Bits(64, 8) == 255 &&
+        ctx.insn.Bits(73, 2) == 3 && !ctx.insn.Bits(75, 1) && ctx.insn.words[1] <= 32) {
+        ctx.Emit(ctx.Base(MaxwellOp::ShrImmediate) | (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{ctx.insn.words[1]} << 20));
+        return Outcome::Lowered;
+    }
+    if (!ctx.insn.Bits(80, 1) && !ctx.insn.Bits(76, 1) && ctx.insn.Bits(64, 8) == 255 &&
+        ctx.insn.Bits(73, 2) == 3 && !ctx.insn.Bits(75, 1) && ctx.insn.words[1] <= 32) {
+        if (ctx.insn.words[1] == 32) {
+            ctx.MovImm(static_cast<u32>(ctx.dest), 0);
+        } else {
+            const u64 operation = ctx.insn.Bits(76, 1)
+                ? MaxwellOp::ShrImmediate : MaxwellOp::ShlImmediate;
+            ctx.Emit(ctx.Base(operation) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+                 (u64{ctx.insn.words[1]} << 20));
+        }
+        return Outcome::Lowered;
+    }
+    if ((ctx.insn.Bits(73, 2) != 3 && !is_signed) || ctx.insn.Bits(75, 1) || !ctx.insn.Bits(80, 1) || ctx.insn.words[1] > 32) return ctx.Fail("native funnel-shift mode");
+    const u32 low = ctx.insn.Bits(24, 8), high = ctx.insn.Bits(64, 8), shift = ctx.insn.words[1];
+    if (ctx.insn.Bits(76, 1)) {
+        if (low != 255) return ctx.Fail("native nonzero low right-shift word");
+        ctx.Emit(ctx.Base(MaxwellOp::ShrImmediate) | (u64{high} << 8) | (u64{shift} << 20) |
+             (u64{is_signed} << 48));
+    } else {
+        if (is_signed) return ctx.Fail("native signed left funnel shift");
+        ctx.Emit(ctx.Base(MaxwellOp::ShfLeftImmediate) | (u64{low} << 8) | (u64{high} << 39) | (u64{shift} << 20));
+    }
+    return Outcome::Lowered;
+}
+
+/// 0x299: USHF by a uniform register amount, one register shifted (SHL/SHR; bit 75 wraps a left shift).
+inline Outcome LowerUniformShiftRegister(Context& ctx) {
+    const u32 low = ctx.insn.Bits(24, 8), high = ctx.insn.Bits(64, 8);
+    const bool right = ctx.insn.Bits(76, 1) != 0, high_result = ctx.insn.Bits(80, 1) != 0, wrap = ctx.insn.Bits(75, 1) != 0;
+    // U32 in bits 73-74; only the wrap, right and high-word flags may differ from the base pattern.
+    if ((ctx.insn.words[2] & ~0x000118ffU) != 0x08000600U || (right && wrap)) {
+        return ctx.Fail("native uniform shift mode");
+    }
+    const u32 source = ctx.UniformRegister(ctx.insn.words[1]);
+    // (high:0) shifted, high word, or (0:low) shifted, low word; both words live would need a funnel shift.
+    u32 carrier = ~0U;
+    if (high_result && low == 63) carrier = ctx.UniformRegister(high);
+    else if (!high_result && high == 63) carrier = ctx.UniformRegister(low);
+    if (ctx.dest >= 63 || ctx.insn.words[1] >= 64 || source == ~0U || carrier == ~0U || ctx.native_predicate != 7)
+        return ctx.Fail("native uniform shift mode");
+    ctx.Emit((right ? MaxwellOp::ShrRegisterPt : MaxwellOp::ShlRegisterPt) | ctx.UniformRegister(static_cast<u32>(ctx.dest)) |
+         (u64{carrier} << 8) | (u64{source} << 20) | (u64{wrap} << 39));
+    return Outcome::Lowered;
+}
+
+/// 0x899: USHF; accept a zero word outside the selected half.
+inline Outcome LowerUniformShift(Context& ctx) {
+    const u32 dst = ctx.insn.Bits(16, 8), low = ctx.insn.Bits(24, 8), high = ctx.insn.Bits(64, 8);
+    // USHF.R.U64 URd, URa, imm, URc: the low word of the funnel (S15.58 item 2; Fritchii 4f5c531).
+    if (ctx.insn.words[2] == (0x08001200U | high) && dst != 63) {
+        const u32 dst_reg = ctx.UniformRegister(dst), low_reg = ctx.UniformRegister(low);
+        const u32 high_reg = ctx.UniformRegister(high);
+        if (dst_reg == ~0U || low_reg == ~0U || high_reg == ~0U)
+            return ctx.Fail("native uniform shift mode");
+        ctx.MovImm(ScratchC, ctx.insn.words[1]);
+        ctx.RightShiftU64Low(dst_reg, low_reg, high_reg, ScratchC);
+        return Outcome::Lowered;
+    }
+    const bool signed_right = ctx.insn.words[2] == (0x08011400U | high);
+    const bool unsigned_right = ctx.insn.words[2] == (0x08011600U | high);
+    if ((signed_right || unsigned_right) && low == 63 && high < 63 &&
+        dst < 63 && ctx.insn.words[1] <= 32) {
+        ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ctx.UniformRegister(static_cast<u32>(dst)) |
+             (u64{ctx.UniformRegister(high)} << 8) | (u64{ctx.insn.words[1]} << 20) | (u64{signed_right} << 48));
+        return Outcome::Lowered;
+    }
+    // USHF.R.U32 URd, URa, n, URZ: a logical right shift of the low register (the zero high word adds nothing).
+    if (ctx.insn.words[2] == 0x0800163f && low < 63 && dst < 63 && ctx.insn.words[1] <= 32) {
+        ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ctx.UniformRegister(static_cast<u32>(dst)) |
+             (u64{ctx.UniformRegister(low)} << 8) | (u64{ctx.insn.words[1]} << 20));
+        return Outcome::Lowered;
+    }
+    const bool high_result = ctx.insn.words[2] == (0x08010600U | high) && low == 63 && high < 63;
+    const bool low_result = ctx.insn.words[2] == 0x0800063f && low < 63;
+    if (dst >= 63 || ctx.insn.words[1] > 32 || (!high_result && !low_result))
+        return ctx.Fail("native uniform shift mode");
+    ctx.Emit(MaxwellOp::ShlImmediate | ctx.predicate | ctx.UniformRegister(static_cast<u32>(dst)) |
+         (u64{ctx.UniformRegister(high_result ? high : low)} << 8) | (u64{ctx.insn.words[1]} << 20));
+    return Outcome::Lowered;
+}
+
+/// 0x499: USHF.L.U32.HI URd, URZ, URb, imm: imm << URb (S15.63 item 2; Fritchii 4f5c531), as 0x419.
+inline Outcome LowerUniformShiftLeftImmediateWord(Context& ctx) {
+    const u32 target = ctx.UniformRegister(static_cast<u32>(ctx.dest));
+    const u32 shift = ctx.UniformRegister(ctx.insn.Bits(64, 8));
+    if (ctx.insn.Bits(24, 8) != 63 || (ctx.insn.words[2] & ~0x8ffU) != 0x08010600 || (ctx.insn.words[3] & 0xc00001ffU) ||
+        target == ~0U || target == 255 || shift == ~0U)
+        return ctx.Fail("native uniform immediate high-word shift mode");
+    ctx.MovImm(ScratchA, ctx.insn.words[1]);
+    ctx.Emit(MaxwellOp::ShlRegister | ctx.predicate | target | (u64{ScratchA} << 8) | (u64{shift} << 20) |
+         (u64{ctx.insn.Bits(75, 1)} << 39));
+    return Outcome::Lowered;
+}
+
+inline constexpr std::array ShiftHandlers{
+    HandlerEntry{0x219, &LowerShiftRegister},
+    HandlerEntry{0xa19, &LowerShiftRegister},
+    HandlerEntry{0xc19, &LowerShiftRegister},
+    HandlerEntry{0x419, &LowerShiftLeftImmediateWord},
+    HandlerEntry{0x819, &LowerShiftImmediate},
+    HandlerEntry{0x299, &LowerUniformShiftRegister},
+    HandlerEntry{0x899, &LowerUniformShift},
+    HandlerEntry{0x499, &LowerUniformShiftLeftImmediateWord},
+};
+
+} // namespace Shader::Ampere::Lowering

@@ -16,6 +16,7 @@
 #include "common/common_types.h"
 #include "shader_recompiler/frontend/ampere/instruction.h"
 #include "shader_recompiler/frontend/ampere/lowering/context.h"
+#include "shader_recompiler/frontend/ampere/lowering/dispatch.h"
 #include "shader_recompiler/frontend/ampere/lowering/encodings.h"
 #include "shader_recompiler/frontend/ampere/lowering/registers.h"
 #include "shader_recompiler/frontend/ampere/register_pressure.h"
@@ -378,9 +379,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             emit(MaxwellOp::R2PImmediatePt | (u64{ScratchA} << 8) | (u64{0x40} << 20));
         }
         const auto mov_imm = [&](u32 reg, u32 value) { ctx.MovImm(reg, value); };
-        const auto right_shift_u64_low = [&](u32 target, u32 low, u32 high, u32 shift) {
-            ctx.RightShiftU64Low(target, low, high, shift);
-        };
         const auto transpose_matrix = [&](u32 target, u32 source) { ctx.TransposeMatrix(target, source); };
         const auto materialize = [&](u32 kind, u32 reg, u32 scratch, bool absolute, bool negate) -> u32 {
             return ctx.Materialize(kind, reg, scratch, absolute, negate);
@@ -397,7 +395,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         const auto multiply_high = [&](u32 a, u32 b, bool immediate, u32 target) {
             ctx.MultiplyHigh(a, b, immediate, target);
         };
-        switch (opcode) {
+        // The families moved out of the switch (lowering/dispatch.h) come first; their Outcome is the switch's break,
+        // return fail or return finish.
+        if (const Lowering::Handler handler = Lowering::Handlers[opcode]) {
+            const Lowering::Outcome outcome = handler(ctx);
+            if (outcome == Lowering::Outcome::Refused) return fail(index, ctx.refusal);
+            if (outcome == Lowering::Outcome::Finished) return finish(index);
+        } else switch (opcode) {
         case 0x304: { // F2F.F16.F32, scalar round-to-nearest conversion.
             if (insn.words[2] != 0x00200800 || insn.Bits(24, 8) ||
                 (insn.words[1] & ~0xc00000ffU))
@@ -1160,24 +1164,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             emit(MaxwellOp::R2PImmediatePt | (u64{ScratchA} << 8) | (u64{1} << (target + 20)));
             break;
         }
-        case 0x299: { // USHF by a uniform register amount, one register shifted (SHL/SHR; bit 75 wraps a left shift).
-            const u32 low = insn.Bits(24, 8), high = insn.Bits(64, 8);
-            const bool right = insn.Bits(76, 1) != 0, high_result = insn.Bits(80, 1) != 0, wrap = insn.Bits(75, 1) != 0;
-            // U32 in bits 73-74; only the wrap, right and high-word flags may differ from the base pattern.
-            if ((insn.words[2] & ~0x000118ffU) != 0x08000600U || (right && wrap)) {
-                return fail(index, "native uniform shift mode");
-            }
-            const u32 source = uniform_register(insn.words[1]);
-            // (high:0) shifted, high word, or (0:low) shifted, low word; both words live would need a funnel shift.
-            u32 carrier = ~0U;
-            if (high_result && low == 63) carrier = uniform_register(high);
-            else if (!high_result && high == 63) carrier = uniform_register(low);
-            if (dest >= 63 || insn.words[1] >= 64 || source == ~0U || carrier == ~0U || native_predicate != 7)
-                return fail(index, "native uniform shift mode");
-            emit((right ? MaxwellOp::ShrRegisterPt : MaxwellOp::ShlRegisterPt) | uniform_register(static_cast<u32>(dest)) |
-                 (u64{carrier} << 8) | (u64{source} << 20) | (u64{wrap} << 39));
-            break;
-        }
         case 0x882: { // UMOV immediate.
             if (dest >= 63 || insn.words[2]) return fail(index, "native uniform immediate move mode");
             mov_imm(uniform_register(static_cast<u32>(dest)), insn.words[1]);
@@ -1206,40 +1192,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                      (u64{opcode == 0xab9 ? 255U : uniform_register(index_reg)} << 8) | (u64{insn.Bits(38, 16)} << 20) |
                      (u64{insn.Bits(54, 5)} << 36) | (u64{width} << 48));
             }
-            break;
-        }
-        case 0x899: { // USHF; accept a zero word outside the selected half.
-            const u32 dst = insn.Bits(16, 8), low = insn.Bits(24, 8), high = insn.Bits(64, 8);
-            // USHF.R.U64 URd, URa, imm, URc: the low word of the funnel (S15.58 item 2; Fritchii 4f5c531).
-            if (insn.words[2] == (0x08001200U | high) && dst != 63) {
-                const u32 dst_reg = uniform_register(dst), low_reg = uniform_register(low);
-                const u32 high_reg = uniform_register(high);
-                if (dst_reg == ~0U || low_reg == ~0U || high_reg == ~0U)
-                    return fail(index, "native uniform shift mode");
-                mov_imm(ScratchC, insn.words[1]);
-                right_shift_u64_low(dst_reg, low_reg, high_reg, ScratchC);
-                break;
-            }
-            const bool signed_right = insn.words[2] == (0x08011400U | high);
-            const bool unsigned_right = insn.words[2] == (0x08011600U | high);
-            if ((signed_right || unsigned_right) && low == 63 && high < 63 &&
-                dst < 63 && insn.words[1] <= 32) {
-                emit(MaxwellOp::ShrImmediate | predicate | uniform_register(static_cast<u32>(dst)) |
-                     (u64{uniform_register(high)} << 8) | (u64{insn.words[1]} << 20) | (u64{signed_right} << 48));
-                break;
-            }
-            // USHF.R.U32 URd, URa, n, URZ: a logical right shift of the low register (the zero high word adds nothing).
-            if (insn.words[2] == 0x0800163f && low < 63 && dst < 63 && insn.words[1] <= 32) {
-                emit(MaxwellOp::ShrImmediate | predicate | uniform_register(static_cast<u32>(dst)) |
-                     (u64{uniform_register(low)} << 8) | (u64{insn.words[1]} << 20));
-                break;
-            }
-            const bool high_result = insn.words[2] == (0x08010600U | high) && low == 63 && high < 63;
-            const bool low_result = insn.words[2] == 0x0800063f && low < 63;
-            if (dst >= 63 || insn.words[1] > 32 || (!high_result && !low_result))
-                return fail(index, "native uniform shift mode");
-            emit(MaxwellOp::ShlImmediate | predicate | uniform_register(static_cast<u32>(dst)) |
-                 (u64{uniform_register(high_result ? high : low)} << 8) | (u64{insn.words[1]} << 20));
             break;
         }
         case 0xb82: { // LDC indexed byte offset; bits 78-79 are the mode with Maxwell's numbering
@@ -1563,32 +1515,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             emit(base(MaxwellOp::ShrImmediate) | (u64{insn.words[1]} << 8) |
                 (u64{1} << 39) | (u64{1} << 40));
             break;
-        case 0x219: case 0xa19: case 0xc19: { // U32 shifts with a zero word outside the selected result.
-            // 0xc19 takes the shift from a uniform register (S15.38: the Ocarina's mesh programs, behind their ISBERD;
-            // the form as Frizti/Fritchii fritchii-v5.8.4 4f5c531 accepts it, with the uniform bank bit in words[2]).
-            const u32 low = insn.Bits(24, 8), high = insn.Bits(64, 8);
-            const u32 shift = opcode == 0xa19   ? materialize(2, 0, ScratchB, false, false)
-                              : opcode == 0xc19 ? uniform_register(insn.Bits(32, 8))
-                                                : insn.Bits(32, 8);
-            const bool right = insn.Bits(76, 1) != 0, high_result = insn.Bits(80, 1) != 0;
-            // SHF.R.U64 Rd, Ra, Rb, Rc: the low word of the funnel, shift in a register (S15.58 item 2; Fritchii 4f5c531).
-            // A shift of 64 or more gives 0 here. That is an assumption (S15-D38): the immediate form's note says the
-            // hardware clamps a U64 shift to 63, which would give high >> 31; the reference does the same as here.
-            if (opcode == 0x219 && insn.words[1] <= 255 && (insn.words[2] & ~0xffU) == 0x00001200U) {
-                right_shift_u64_low(static_cast<u32>(dest), low, high, shift);
-                break;
-            }
-            const u32 known_bits = 0x000118ffU | (opcode == 0xc19 ? 0x08000000U : 0U);
-            if ((opcode != 0xa19 && insn.words[1] > 255) || shift == ~0U ||
-                (opcode == 0xa19 && insn.Bits(62, 2)) || insn.Bits(73, 2) != 3 ||
-                (insn.words[2] & ~known_bits) != 0x00000600U ||
-                (right ? (high_result ? low != 255 : high != 255) : (high_result || high != 255)))
-                return fail(index, "native register shift mode");
-            emit(base(right ? MaxwellOp::ShfRightRegister : MaxwellOp::ShfLeftRegister) |
-                (u64{right ? (high_result ? high : low) : 255U} << 8) | (u64{shift} << 20) |
-                (u64{right ? 255U : low} << 39) | (u64{insn.Bits(75, 1)} << 50));
-            break;
-        }
         case 0x300: case 0xd00: { // FLO, including a uniform source.
             if ((insn.words[2] & ~(0x600U | (opcode == 0xd00 ? 0x08000000U : 0U))) != 0x000e0000U)
                 return fail(index, "native leading bit mode");
@@ -3317,65 +3243,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             emit(base(small_immediate ? MaxwellOp::IMnmxImmediate : MaxwellOp::IMnmxRegister) |
                  (u64{insn.Bits(24, 8)} << 8) | (u64{source} << 20) |
                  (u64{insn.Bits(87, 4)} << 39) | (u64{insn.Bits(73, 1)} << 48));
-            break;
-        }
-        case 0x499: { // USHF.L.U32.HI URd, URZ, URb, imm: imm << URb (S15.63 item 2; Fritchii 4f5c531), as 0x419.
-            const u32 target = uniform_register(static_cast<u32>(dest));
-            const u32 shift = uniform_register(insn.Bits(64, 8));
-            if (insn.Bits(24, 8) != 63 || (insn.words[2] & ~0x8ffU) != 0x08010600 || (insn.words[3] & 0xc00001ffU) ||
-                target == ~0U || target == 255 || shift == ~0U)
-                return fail(index, "native uniform immediate high-word shift mode");
-            mov_imm(ScratchA, insn.words[1]);
-            emit(MaxwellOp::ShlRegister | predicate | target | (u64{ScratchA} << 8) | (u64{shift} << 20) |
-                 (u64{insn.Bits(75, 1)} << 39));
-            break;
-        }
-        case 0x419: { // SHF.L.U32.HI with zero low word and immediate high word.
-            if (insn.Bits(24, 8) != 255 || (insn.words[2] & ~0x8ffU) != 0x00010600)
-                return fail(index, "native immediate-word left shift mode");
-            mov_imm(ScratchB, insn.words[1]);
-            emit(base(MaxwellOp::ShlRegister) | (u64{ScratchB} << 8) |
-                 (u64{insn.Bits(64, 8)} << 20) | (u64{insn.Bits(75, 1)} << 39));
-            break;
-        }
-        case 0x819: { // SHF.HI, immediate shift
-            const bool is_signed = insn.Bits(73, 2) == 2;
-            if (!insn.Bits(80, 1) && insn.Bits(76, 1) && insn.Bits(73, 2) == 1 && !insn.Bits(75, 1) &&
-                insn.words[1] <= 32) {
-                // SHF.R.U64 low word of the funnel (Rc:Ra) >> imm (S15.38: the Ocarina's mesh programs; ported from
-                // Frizti/Fritchii fritchii-v5.8.4 4f5c531). The translator reads bits 20-38 as the immediate, so the
-                // U64 clamp (bit 38) would turn every shift into 63; shifts up to 32 need no clamp.
-                emit(base(MaxwellOp::ShfRightImmediate) | (u64{insn.Bits(24, 8)} << 8) | (u64{insn.words[1]} << 20) |
-                     (u64{insn.Bits(64, 8)} << 39));
-                break;
-            }
-            if (!insn.Bits(80, 1) && insn.Bits(76, 1) && insn.Bits(64, 8) == 255 &&
-                insn.Bits(73, 2) == 3 && !insn.Bits(75, 1) && insn.words[1] <= 32) {
-                emit(base(MaxwellOp::ShrImmediate) | (u64{insn.Bits(24, 8)} << 8) | (u64{insn.words[1]} << 20));
-                break;
-            }
-            if (!insn.Bits(80, 1) && !insn.Bits(76, 1) && insn.Bits(64, 8) == 255 &&
-                insn.Bits(73, 2) == 3 && !insn.Bits(75, 1) && insn.words[1] <= 32) {
-                if (insn.words[1] == 32) {
-                    mov_imm(static_cast<u32>(dest), 0);
-                } else {
-                    const u64 operation = insn.Bits(76, 1)
-                        ? MaxwellOp::ShrImmediate : MaxwellOp::ShlImmediate;
-                    emit(base(operation) | (u64{insn.Bits(24, 8)} << 8) |
-                         (u64{insn.words[1]} << 20));
-                }
-                break;
-            }
-            if ((insn.Bits(73, 2) != 3 && !is_signed) || insn.Bits(75, 1) || !insn.Bits(80, 1) || insn.words[1] > 32) return fail(index, "native funnel-shift mode");
-            const u32 low = insn.Bits(24, 8), high = insn.Bits(64, 8), shift = insn.words[1];
-            if (insn.Bits(76, 1)) {
-                if (low != 255) return fail(index, "native nonzero low right-shift word");
-                emit(base(MaxwellOp::ShrImmediate) | (u64{high} << 8) | (u64{shift} << 20) |
-                     (u64{is_signed} << 48));
-            } else {
-                if (is_signed) return fail(index, "native signed left funnel shift");
-                emit(base(MaxwellOp::ShfLeftImmediate) | (u64{low} << 8) | (u64{high} << 39) | (u64{shift} << 20));
-            }
             break;
         }
         case 0xa11: { // LEA with constant base and carry predicate.

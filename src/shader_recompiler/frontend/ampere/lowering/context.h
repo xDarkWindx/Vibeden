@@ -337,5 +337,13 @@ struct Context {
     }
 };
 
+/// A form of the lowering moved out of the switch of LowerToMaxwellPass (one function per form, lowering/<family>.h).
+using Handler = Outcome (*)(Context&);
+/// A family lists its forms as {opcode after the uniform remapping, function}; lowering/dispatch.h joins the lists.
+struct HandlerEntry {
+    u32 opcode;
+    Handler handler;
+};
+
 } // namespace Lowering
 } // namespace Shader::Ampere
