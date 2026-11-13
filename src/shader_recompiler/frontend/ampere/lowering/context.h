@@ -60,7 +60,7 @@ struct Relocation { u32 output_index; s64 target; bool call = false; u32 output_
 /// A half-precision source operand: register (or the scratch it was materialized in), swizzle and modifiers.
 struct HalfSource { u32 reg, swizzle; bool absolute, negate; };
 
-/// How a form ends: the `break`, `return fail(index, ...)` and `return finish(index)` of the switch.
+/// How a form ends: lowered (the next instruction follows), refused (Context::refusal) or the pass finished here.
 enum class Outcome : u8 { Lowered, Refused, Finished };
 
 /// One pass of LowerToMaxwellPass.
@@ -337,7 +337,7 @@ struct Context {
     }
 };
 
-/// A form of the lowering moved out of the switch of LowerToMaxwellPass (one function per form, lowering/<family>.h).
+/// A form of the lowering: one function per form, in lowering/<family>.h, found through lowering/dispatch.h.
 using Handler = Outcome (*)(Context&);
 /// A family lists its forms as {opcode after the uniform remapping, function}; lowering/dispatch.h joins the lists.
 struct HandlerEntry {

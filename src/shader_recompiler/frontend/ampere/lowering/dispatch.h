@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The dispatch table of the native lowering (native-shader-gaps.md S16.2, S16.8.1): for each 12-bit opcode, after the
-// uniform remapping of LowerToMaxwellPass, the function of the family that lowers it, or null for the forms still in
-// the switch. LowerToMaxwellPass consults it before the switch. The table holds no state: every pass and every
+// uniform remapping of LowerToMaxwellPass, the function of the family that lowers it, or null for an opcode no family
+// lowers (LowerToMaxwellPass refuses it as unsupported). The table holds no state: every pass and every
 // uniform floor retry reads the same one. An opcode listed by two families fails the build.
 #pragma once
 
@@ -70,7 +70,7 @@ inline constexpr HandlerTable Table = MakeHandlerTable();
 static_assert(Table.valid, "an opcode is listed twice, out of range or without a function");
 } // namespace Detail
 
-/// The family function for `opcode` (remapped, below 0x1000), or null when the form is still in the switch.
+/// The family function for `opcode` (remapped, below 0x1000), or null when no family lowers it.
 inline constexpr const std::array<Handler, OpcodeCount>& Handlers = Detail::Table.handlers;
 
 } // namespace Shader::Ampere::Lowering
