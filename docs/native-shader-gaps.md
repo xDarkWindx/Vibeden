@@ -7701,3 +7701,18 @@ public:
 | M1 | formas de textura escrevem `ExtendedScratch6`..`9` (R246 a R249) sem que o programa os reserve | `lower_to_maxwell.h`, formas de gather, meia precisão e amostra com bias | deduzido na leitura (corrida A) | `aberto`: o verificador de colisão da corrida B diz se algum programa do zip cai nisso |
 | M2 | `SavedGuardPredicate` e `ScratchD` são o mesmo registrador (R253) | `lowering/registers.h` | deduzido; nenhuma forma com guarda escreve R253 hoje | `aberto`: idem |
 
+**Critério de busca dos achados (usuário, 2026-11-13): "evitar problemas silenciosos e difíceis de identificar, como os
+flashes e a metade da tela preta".** Os dois casos têm a mesma forma: **um caminho de degradação que produz saída válida e
+errada sem dizer nada.** As cunhas (S15.74): estágio fora da lista de subgrupos do perfil, e o backend emitia a lane como a
+constante 0. A metade preta (`ocarina-plan.md`, O1f): o binding de storage cortado no teto de 8 MiB sem aviso. Em toda
+família migrada e em toda corrida de auditoria, procurar e listar aqui:
+1. ramo `default`/`else` que emite algo "razoável" em vez de recusar ou contar;
+2. valor que depende de um campo do perfil do dispositivo (`Profile`, `RuntimeInfo`, limites) e troca de caminho calado;
+3. corte, saturação ou índice fora da faixa resolvidos com um valor padrão (0, vista nula, último elemento) sem contador;
+4. leitura de registrador, predicado ou memória nunca escritos (`Undef`, memória de workgroup);
+5. `LOG_DEBUG`/`LOG_TRACE` no lugar de erro, aviso limitado ou contador (`AGENTS.md` 5.1).
+Cada ocorrência vira: recusa com motivo, ou aviso com `LogBudget` e contador na linha de estatísticas, ou item aberto com a
+razão de ficar.
+
+| M3 | **Auditoria das degradações silenciosas do backend SPIR-V e do perfil** (itens 1 a 5 acima, fora do lowering) | `backend/spirv/*`, `vk_pipeline_cache.cpp` (montagem do `Profile`), `ir_opt/*` | motivada por S15.74 | `aberto`: corrida de levantamento depois da corrida B |
+
