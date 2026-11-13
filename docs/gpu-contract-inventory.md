@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): desenho `aprovado` em 7.9.38 e mantido na segunda leitura (7.9.39, com 7.9-D24/D25); 7.9-B7/B8 fechados no delta 7.9.37, com P1 contrato e P2 a P4 localizadas | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.39; 7.9.23 foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): `desenho fechado` em 7.9.40 (aprovado em 7.9.38 e 7.9.39), `em implementação`; 7.9-B7/B8 fechados no delta 7.9.37, com P1 contrato e P2 a P4 localizadas | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.39; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4 | 7.10.1 a 7.10.36 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
@@ -5337,6 +5337,21 @@ bloqueado.
 **Rodou:** só leitura (`buffer_cache.h`: `BindGraphicsUniformBuffer`, `UpdateUniformBuffers`, `UpdateStorageBuffers`,
 `FindBuffer`, `ResolveMultiRangeStorage`, `DeleteBuffer`; `memory_manager.cpp`; `memory_manager.cpp` do Fritchii).
 **Não rodou:** nada; é desenho sem código. Próximos ids: 7.9-B9 e 7.9-D26.
+
+#### 7.9.40 CQ2: desenho fechado (planejador, 2026-11-13)
+
+O desenho é 7.9.37, aprovado em 7.9.38 e 7.9.39, com estas decisões sobre as deixas:
+- **7.9-D21 aceita:** os casos de P3 e P4 entram pela extração do `storage-cache-harness` na fiação real (uniform não
+  mapeado vira nulo e conta; mapear depois recupera; época e geração invalidam; fence exata não pula a sincronização; acerto
+  de storage limpa os segmentos), com mutação na fiação, além do cabeçalho de chaves.
+- **7.9-D22 aceita:** P1 é dito como invalidação do memo depois da publicação, não como conserto da corrida da tabela.
+- **7.9-D23 aceita:** os contadores novos saem por draw (chamadas, acertos, faltas, percursos de `DeviceContiguousSize`), e a
+  rodada compara por draw na mesma cena.
+- **7.9-D24 aceita:** modo de conferência atrás de `EDEN_BACK_THREAD_STATS=2` (chave que já existe; `env-switches.md` diz
+  o que ela passa a fazer): no acerto, recalcula, compara, conta as diferenças na linha `Native storage bindings` e escreve
+  a primeira. Sem o modo, nada disso roda.
+- **7.9-D25 aceita:** contador de acertos de P4 separado dos de P2 e P3; o FE é o controle.
+- **Ordem dos commits:** P1, P2, P3, P4, cada um com o seu teste. Classe: P1 contrato, P2 a P4 localizadas.
 
 ### Pendências de localização
 
