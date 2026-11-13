@@ -10,22 +10,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <string>
 #include <vector>
 #include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
+#include "corpus.h"
 int main(int argc, char** argv) {
     const bool all = std::getenv("LOWERING_DIFF_ALL") != nullptr;
-    for (const auto& entry : std::filesystem::directory_iterator(argv[1])) {
-        const auto name = entry.path().filename().string();
-        if (all ? (entry.path().extension() != ".bin" || name.find("_native_") == std::string::npos)
-                : name.find("_rejected_at_") == std::string::npos)
-            continue;
-        std::ifstream f(entry.path(), std::ios::binary);
-        std::vector<char> bytes((std::istreambuf_iterator<char>(f)), {});
-        std::vector<Shader::Ampere::Instruction> code(bytes.size() / 16);
-        std::memcpy(code.data(), bytes.data(), code.size() * 16);
+    ForEachNativeProgram<Shader::Ampere::Instruction>(argv[1], !all, [](const std::string& name, const auto& code) {
         // The program may carry trailing words after its end; LowerToMaxwell stops at the exit it finds.
 #ifdef EGLANTINE
         Shader::Ampere::LoweringOptions o{}; o.tensor = true;
@@ -34,12 +25,8 @@ int main(int argc, char** argv) {
         auto r = Shader::Ampere::LowerToMaxwell(code, {}, true, false, 0, true);
 #endif
         unsigned opcode = 0xfff;
-        if (!r && r.error_offset / 16 < code.size()) {
-            std::uint32_t low;
-            std::memcpy(&low, bytes.data() + r.error_offset, 4);
-            opcode = low & 0xfff;
-        }
+        if (!r && r.error_offset / 16 < code.size()) opcode = code[r.error_offset / 16].words[0] & 0xfff;
         if (r) std::printf("%s OK 0 -\n", name.c_str());
         else std::printf("%s REJ %x %03x %.*s\n", name.c_str(), r.error_offset, opcode, (int)r.error.size(), r.error.data());
-    }
+    });
 }
