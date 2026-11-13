@@ -1,0 +1,450 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The texture sample family of the native lowering (native-shader-gaps.md S16.2, S16.10, run C): TEX (0xb60, the
+// scalar 2D implicit-LOD sample and its array, cube, bias, gather-like and half forms), the bindless cube sample
+// (0x361), the sample with a uniform bindless handle (0xf60) and TXD (0xb6c). One function per form of the switch of
+// LowerToMaxwellPass, the body moved as it was (case-local lambdas stay local); reached through lowering/dispatch.h.
+// Fetches, gathers, queries and surfaces are in lowering/texture_fetch.h.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <vector>
+#include "common/common_types.h"
+#include "shader_recompiler/frontend/ampere/lowering/context.h"
+#include "shader_recompiler/frontend/ampere/lowering/encodings.h"
+#include "shader_recompiler/frontend/ampere/lowering/registers.h"
+
+namespace Shader::Ampere::Lowering {
+
+/// 0xb60: TEX, scalar 2D implicit-LOD sample
+inline Outcome LowerTextureSample(Context& ctx) {
+    const bool half = ctx.insn.Bits(79, 1);
+    const u32 mask = ctx.insn.Bits(72, 4);
+    const u32 second_dest = ctx.insn.Bits(64, 8);
+    constexpr std::array<u32, 8> rg_masks{1, 2, 4, 8, 3, 9, 10, 12};
+    constexpr std::array<u32, 5> rgba_masks{7, 11, 13, 14, 15};
+    u32 swizzle = ~0U;
+    const bool split = second_dest != 255;
+    const bool depth_compare = ctx.insn.Bits(78, 1);
+    const u32 dimension = ctx.insn.Bits(61, 3), lod = ctx.insn.Bits(87, 3);
+    const u32 source_a = ctx.insn.Bits(24, 8), source_b = ctx.insn.Bits(32, 8);
+    if (half && ((dimension != 1 && dimension != 5) || depth_compare || ctx.insn.Bits(76, 2)))
+        return ctx.Fail("native half texture sample mode");
+    if (dimension == 1 && lod == 3 && ctx.insn.Bits(76, 2) == 1) {
+        const u32 count = static_cast<u32>(std::popcount(mask));
+        if (!ctx.insn.Bits(60, 1) || depth_compare || !count ||
+            ctx.insn.Bits(81, 3) != 7 || ctx.insn.Bits(59, 1) ||
+            ctx.insn.Bits(40, 14) > 0x1fff || ctx.insn.Bits(54, 5) >= 18 ||
+            (source_a & 1) || source_a > 248 || (source_b & 1) || source_b > 248 ||
+            ctx.dest >= 250 || (count > 1 && (ctx.dest & 1)) || (count <= 2 && split) ||
+            (count > 2 && (second_dest >= 250 || (count == 4 && (second_dest & 1)))))
+            return ctx.Fail("native explicit-LOD offset sample mode");
+        const u32 binding = ctx.insn.Bits(54, 5);
+        if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
+            return ctx.Fail("native texture descriptor buffer conflict");
+        ctx.program.result.required_texture_buffer = binding;
+        const auto copy = [&](u32 target, u32 source) {
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target |
+                 (u64{15} << 39) | (u64{source} << 20));
+        };
+        // Coordinates and metadata are vector pairs. Snapshot them
+        // before packing the selected result channels over any aliases.
+        copy(ScratchA, source_a); copy(ScratchB, source_a + 1);
+        copy(ScratchC, source_b); copy(ScratchD, source_b + 1);
+        ctx.Emit(MaxwellOp::Tex | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
+             (u64{ScratchC} << 20) | (u64{2} << 28) | (u64{mask} << 31) |
+             (u64{ctx.insn.Bits(40, 14)} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) |
+             (u64{7} << 51) | (u64{1} << 54) | (u64{3} << 55));
+        for (u32 component = 0; component < count; ++component)
+            copy(component < 2 ? static_cast<u32>(ctx.dest) + component : second_dest + component - 2,
+                 ScratchA + component);
+        return Outcome::Lowered;
+    }
+    if (dimension == 7 && !depth_compare &&
+        ((ctx.insn.Bits(60, 1) && lod == 0) || (!ctx.insn.Bits(60, 1) && lod == 3))) {
+        const bool scalar = ctx.insn.Bits(60, 1);
+        if (!mask || ctx.insn.Bits(76, 2) || ctx.insn.Bits(81, 3) != 7 ||
+            ctx.insn.Bits(59, 1) || ctx.insn.Bits(40, 14) > 0x1fff || ctx.insn.Bits(54, 5) >= 18 ||
+            (source_a & (scalar ? 1 : 3)) || (scalar && (source_b & 1)) ||
+            source_a >= (scalar ? 248U : 245U) || source_b >= 248 ||
+            ctx.dest >= 248 || (std::popcount(mask) > 1 && (ctx.dest & 1)) ||
+            (std::popcount(mask) > 2 && (!split || second_dest >= 248)) ||
+            (std::popcount(mask) > 3 && (second_dest & 1)))
+            return ctx.Fail("native scalar cube array sample mode");
+        const u32 binding = ctx.insn.Bits(54, 5);
+        if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
+            return ctx.Fail("native texture descriptor buffer conflict");
+        ctx.program.result.required_texture_buffer = binding;
+        const auto copy = [&](u32 target, u32 source) {
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+        };
+        copy(ScratchA, source_a);
+        copy(ScratchB, source_a + 1);
+        copy(ScratchC, scalar ? source_b : source_a + 2);
+        copy(ScratchD, scalar ? source_b + 1 : source_a + 3);
+        ctx.Emit(MaxwellOp::Tex | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
+             (u64{scalar ? 255U : source_b} << 20) | (u64{7} << 28) | (u64{mask} << 31) |
+             (u64{ctx.insn.Bits(40, 14)} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) |
+             (u64{7} << 51) | (u64{lod} << 55));
+        for (u32 component = 0; component < static_cast<u32>(std::popcount(mask)); ++component)
+            copy(component < 2 ? static_cast<u32>(ctx.dest) + component : second_dest + component - 2,
+                 ScratchA + component);
+        return Outcome::Lowered;
+    }
+    if (dimension == 7 && depth_compare && lod == 0 && !split && mask == 1) {
+        if (ctx.insn.Bits(60, 1) || ctx.insn.Bits(76, 2) || ctx.insn.Bits(81, 3) != 7 ||
+            ctx.insn.Bits(59, 1) || ctx.insn.Bits(40, 14) > 0x1fff || ctx.insn.Bits(54, 5) >= 18 ||
+            (source_a & 3) || source_a > 244 || source_b >= 248 || ctx.dest >= 248)
+            return ctx.Fail("native cube array depth comparison sample mode");
+        const u32 binding = ctx.insn.Bits(54, 5);
+        if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
+            return ctx.Fail("native texture descriptor buffer conflict");
+        ctx.program.result.required_texture_buffer = binding;
+        ctx.Emit(MaxwellOp::Tex | ctx.predicate | ctx.dest | (u64{source_a} << 8) |
+             (u64{source_b} << 20) | (u64{7} << 28) | (u64{1} << 31) |
+             (u64{ctx.insn.Bits(40, 14)} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) |
+             (u64{1} << 50) | (u64{7} << 51));
+        return Outcome::Lowered;
+    }
+    const bool aoffi = ctx.insn.Bits(76, 1);
+    if (dimension == 1 && (lod == 2 || (lod <= 1 && (mask == 5 || mask == 6 || aoffi)))) {
+        const u32 count = std::popcount(mask), binding = ctx.insn.Bits(54, 5);
+        if (half || depth_compare || !mask || !ctx.insn.Bits(60, 1) || ctx.insn.Bits(77, 1) || (aoffi && lod > 1) ||
+            ctx.insn.Bits(81, 3) != 7 || ctx.insn.Bits(59, 1) || ctx.insn.Bits(40, 14) > 0x1fff ||
+            binding >= 18 || ((lod == 2 || aoffi) && (source_a & 1)) || source_a >= 248 || source_b >= 248 ||
+            ctx.dest >= 248 || (count > 1 && ((ctx.dest & 1) || ctx.dest + 1 >= 248)) ||
+            (count <= 2 ? split : !split || second_dest >= 248) ||
+            (count == 4 && ((second_dest & 1) || second_dest + 1 >= 248)))
+            return ctx.Fail("native biased texture sample mode");
+        const bool bindless = ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding;
+        if (!bindless) ctx.program.result.required_texture_buffer = binding;
+        const auto copy = [&](u32 target, u32 source) {
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+        };
+        if (bindless) {
+            ctx.Emit(MaxwellOp::MovCbufPt | ExtendedScratch8 | (u64{15} << 39) |
+                 (u64{ctx.insn.Bits(40, 14)} << 20) | (u64{binding} << 34));
+            if (lod == 2 || aoffi) copy(ExtendedScratch9, source_b);
+        }
+        if (lod != 2 && !aoffi) { copy(ScratchA, source_a); copy(ScratchB, source_b); }
+        ctx.Emit((bindless ? MaxwellOp::TexBindless : MaxwellOp::Tex) | ctx.predicate | ScratchA |
+             (u64{lod == 2 || aoffi ? source_a : ScratchA} << 8) | (u64{bindless ? ExtendedScratch8 : lod == 2 || aoffi ? source_b : 255U} << 20) |
+             (u64{2} << 28) | (u64{mask} << 31) | (u64{7} << 51) |
+             (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{lod} << (bindless ? 37 : 55)) |
+             (u64{aoffi} << (bindless ? 36 : 54)) |
+             (bindless ? 0 : u64{ctx.insn.Bits(40, 14)} << 36));
+        for (u32 component = 0; component < count; ++component)
+            copy(component < 2 ? static_cast<u32>(ctx.dest) + component : second_dest + component - 2,
+                 ScratchA + component);
+        return Outcome::Lowered;
+    }
+    if (dimension == 5 && depth_compare && lod <= 1 && !split && mask == 1) {
+        if (!ctx.insn.Bits(60, 1) || ctx.insn.Bits(76, 2) || ctx.insn.Bits(81, 3) != 7 ||
+            ctx.insn.Bits(59, 1) || ctx.insn.Bits(40, 14) > 0x1fff || ctx.insn.Bits(54, 5) >= 18 ||
+            (source_a & 1) || (source_b & 1) || source_a + 1 >= ctx.program.reserved_register || source_b + 1 >= ctx.program.reserved_register || ctx.dest >= ctx.program.reserved_register)
+            return ctx.Fail("native array depth comparison sample mode");
+        const u32 binding = ctx.insn.Bits(54, 5);
+    if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
+        return ctx.Fail("native texture descriptor buffer conflict");
+    ctx.program.result.required_texture_buffer = binding;
+        for (u32 i = 0; i < 3; ++i) {
+            const u32 source = i < 2 ? source_a + i : source_b;
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | (ScratchA + i) |
+                 (u64{15} << 39) | (u64{source} << 20));
+        }
+        ctx.Emit(MaxwellOp::Tex | ctx.predicate | ctx.dest | (u64{ScratchA} << 8) |
+             (u64{source_b + 1} << 20) | (u64{3} << 28) | (u64{1} << 31) |
+             (u64{ctx.insn.Bits(40, 14)} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) |
+             (u64{1} << 50) | (u64{7} << 51) | (u64{lod} << 55));
+        return Outcome::Lowered;
+    }
+    if (dimension == 5 && (lod == 2 || lod == 3)) { // [merge-tex-array2d-bias]
+        // Array2D bias (LB) and explicit-LOD (LL) samples split {array, x} and
+        // {y, bias or LOD} across the two sources.
+        const u32 count = static_cast<u32>(std::popcount(mask));
+        if (half || !ctx.insn.Bits(60, 1) || depth_compare || !mask ||
+            (count <= 2 ? split : !split) ||
+            ctx.insn.Bits(76, 2) || ctx.insn.Bits(81, 3) != 7 || ctx.insn.Bits(59, 1) ||
+            ctx.insn.Bits(40, 14) > 0x1fff || ctx.insn.Bits(54, 5) != 2 ||
+            (source_a & 1) || (source_b & 1) || source_a >= 249 || source_b >= 249 ||
+            ctx.dest >= 254 || (count > 1 && (ctx.dest & 1)) ||
+            (split && (second_dest >= 254 || (count == 4 && (second_dest & 1)))))
+            return ctx.Fail("native Array2D bias/LOD texture mode");
+        if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != 2)
+            return ctx.Fail("native texture descriptor buffer conflict");
+        ctx.program.result.required_texture_buffer = 2;
+        const auto copy = [&](u32 target, u32 source) {
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target |
+                 (u64{15} << 39) | (u64{source} << 20));
+        };
+        // Snapshot the sources first: the results may overwrite them (dest == source_b).
+        copy(ScratchA, source_a);
+        copy(ScratchB, source_a + 1);
+        copy(ScratchC, source_b);
+        copy(ScratchD, source_b + 1);
+        ctx.Emit(MaxwellOp::Tex | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
+             (u64{ScratchD} << 20) | (u64{3} << 28) | (u64{mask} << 31) |
+             (u64{ctx.insn.Bits(40, 14)} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) |
+             (u64{7} << 51) | (u64{lod} << 55));
+        for (u32 component = 0; component < count; ++component)
+            copy(component < 2 ? static_cast<u32>(ctx.dest) + component : second_dest + component - 2,
+                 ScratchA + component);
+        return Outcome::Lowered;
+    }
+    if ((dimension == 3 && lod <= 3) || (dimension == 2 && lod <= 2)) {
+        // [merge-tex-3d-bias] 3D bias (lod 2) takes the bias value from the register after Z, like cube explicit LOD.
+        // Cube bias (lod 2, Donkey Kong Bananza) does the same.
+        const bool lod_register = (dimension == 3 && lod >= 2) || (dimension == 2 && lod == 2);
+        const u32 components = static_cast<u32>(std::popcount(mask));
+        if (!ctx.insn.Bits(60, 1) || depth_compare || components == 0 ||
+            ctx.insn.Bits(76, 2) || ctx.insn.Bits(81, 3) != 7 ||
+            ctx.insn.Bits(59, 1) || ctx.insn.Bits(40, 14) > 0x1fff || ctx.insn.Bits(54, 5) >= 18 ||
+            (source_a & 1) || (lod_register && (source_b & 1)) || source_a >= 249 || source_b >= 249 ||
+            ctx.dest == 255 || (components > 1 && ((ctx.dest & 1) || ctx.dest >= 254)) ||
+            (components > 2 && (!split || second_dest >= 248)) ||
+            (components == 4 && (second_dest & 1)))
+            return ctx.Fail("native cube explicit-LOD sample mode");
+        const u32 binding = ctx.insn.Bits(54, 5);
+        const bool bindless = ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding;
+        if (!bindless) ctx.program.result.required_texture_buffer = binding;
+        const auto copy = [&](u32 target, u32 source) {
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+        };
+        copy(bindless ? ScratchC : ScratchA, source_a);
+        copy(bindless ? ScratchD : ScratchB, source_a + 1);
+        copy(bindless ? ScratchE : ScratchC, source_b);
+        if (bindless) {
+            // Scratch descriptors must not merge with an unrelated value on the
+            // skipped path; only the texture operation needs predication.
+            ctx.Emit(MaxwellOp::MovCbufPt | ScratchA | (u64{15} << 39) |
+                 (u64{ctx.insn.Bits(40, 14)} << 20) | (u64{binding} << 34));
+            if (lod_register) copy(ScratchB, source_b + 1);
+        }
+        ctx.Emit((bindless ? MaxwellOp::TexBindless : MaxwellOp::Tex) | ctx.predicate | ScratchA | (u64{bindless ? ScratchC : ScratchA} << 8) |
+             (u64{bindless ? ScratchA : lod_register ? source_b + 1 : 255U} << 20) | (u64{dimension == 3 ? 6U : 4U} << 28) | (u64{mask} << 31) |
+             (bindless ? 0 : u64{ctx.insn.Bits(40, 14)} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) |
+             (u64{7} << 51) | (u64{lod} << (bindless ? 37 : 55)));
+        for (u32 component = 0; component < components; ++component)
+            copy(component < 2 ? static_cast<u32>(ctx.dest) + component : second_dest + component - 2,
+                 ScratchA + component);
+        return Outcome::Lowered;
+    }
+    if (split) {
+        for (u32 i = 0; i < rgba_masks.size(); ++i) if (rgba_masks[i] == mask) swizzle = i;
+    } else {
+        for (u32 i = 0; i < rg_masks.size(); ++i) if (rg_masks[i] == mask) swizzle = i;
+    }
+    // SM70 scalar coordinates and split RG/BA destinations match TEXS.
+    // Descriptor offsets are words in both encodings, but only native
+    // explicitly encodes the constant-buffer binding.
+    if (!ctx.insn.Bits(60, 1) || (dimension != 1 && dimension != 5) ||
+        swizzle == ~0U || ctx.insn.Bits(76, 2) ||
+        ctx.insn.Bits(81, 3) != 7 || (lod > 1 && (lod != 3 || dimension != 1 || depth_compare)) ||
+        (lod == 3 && ((source_a & 1) || source_a >= 249)) ||
+        ctx.insn.Bits(59, 1) ||
+        ctx.insn.Bits(40, 14) > 0x1fff || ctx.insn.Bits(54, 5) >= 18 ||
+        ctx.dest == 255 || (!half && mask & (mask - 1) && ((ctx.dest & 1) || ctx.dest >= 254)) ||
+        (!half && split && mask == 15 && ((second_dest & 1) || second_dest >= 254)) ||
+        (depth_compare && (dimension != 1 || split || mask != 1 || (source_a & 1) || source_a >= 249)) ||
+        (dimension == 5 && ((source_a & 1) || source_a >= 249))) {
+        // The two captured 3D LL forms have different ISA layouts (Mesa NAK 06751eb48c6e9cd361721663f79886b4a5825a00,
+        // nak_nir_lower_tex.c src0/src1 and sm70_encode.rs bit 60). Non-scalar: coordinates in Ra, metadata in Rb;
+        // scalar 2+2: x/y in Ra, z/LOD in Rb. Never infer a non-scalar split from the total number of values.
+        constexpr std::array<u32, 8> coordinate_count{1, 2, 3, 3, 2, 3, 0, 4};
+        constexpr std::array<u32, 8> maxwell_type{0, 2, 4, 6, 1, 3, 0, 7};
+        const u32 binding = ctx.insn.Bits(54, 5);
+        const bool offsets = ctx.insn.Bits(76, 1) != 0;
+        const bool has_lod = lod == 2 || lod == 3;
+        const u32 coordinates = coordinate_count[dimension];
+        const u32 values = coordinates + (has_lod ? 1U : 0U) + (offsets ? 1U : 0U) + (depth_compare ? 1U : 0U);
+        const bool scalar = ctx.insn.Bits(60, 1) != 0;
+        const u32 in_a = scalar ? 2U : coordinates;
+        const u32 limit = std::min(246U, ctx.program.reserved_register);
+        const u32 components = static_cast<u32>(std::popcount(mask));
+        // Preserve the scalar 3D LL control, and the non-scalar 3D LL with offsets. Other fallback shapes
+        // remain explicitly unsupported until their layout/representability is proved; earlier specialized paths stay intact.
+        if (half || dimension != 2 || lod != 3 || depth_compare || scalar == offsets || ctx.insn.Bits(77, 1) || ctx.insn.Bits(81, 3) != 7 || ctx.insn.Bits(59, 1) ||
+            ctx.insn.Bits(40, 14) > 0x1fff || binding >= 18 || lod > 3 || !mask || (depth_compare && mask != 1) ||
+            (!ctx.insn.Bits(60, 1) && values <= 4) ||
+            (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding) ||
+            source_a == 255 || (values > in_a && source_b == 255) ||
+            source_a + in_a > limit || (values > in_a && source_b + (values - in_a) > limit) ||
+            ctx.dest == 255 || ctx.dest + (split ? std::min(components, 2U) : components) > limit ||
+            (split && components > 2 && second_dest + (components - 2) > limit))
+            return ctx.Fail("native texture mode or descriptor binding");
+        ctx.program.result.required_texture_buffer = binding;
+        const auto value = [&](u32 i) { return i < in_a ? source_a + i : source_b + (i - in_a); };
+        const auto copy = [&](u32 target, u32 source) {
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+        };
+        for (u32 i = 0; i < coordinates; ++i) copy(ScratchA + i, value(i));
+        u32 meta = ExtendedScratch6, next = coordinates;
+        if (has_lod) copy(meta++, value(next++));
+        if (offsets) copy(meta++, value(next++));
+        if (depth_compare) copy(meta++, value(next++));
+        ctx.Emit(MaxwellOp::Tex | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
+             (u64{meta == ExtendedScratch6 ? 255U : ExtendedScratch6} << 20) | (u64{maxwell_type[dimension]} << 28) | (u64{mask} << 31) |
+             (u64{ctx.insn.Bits(40, 14)} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{depth_compare} << 50) |
+             (u64{7} << 51) | (u64{offsets} << 54) | (u64{lod} << 55));
+        for (u32 component = 0; component < components; ++component)
+            copy(!split || component < 2 ? static_cast<u32>(ctx.dest) + component : second_dest + component - 2,
+                 ScratchA + component);
+        return Outcome::Lowered;
+    }
+    const u32 binding = ctx.insn.Bits(54, 5);
+    if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding) {
+        if (half || dimension != 1 || depth_compare || lod > 1)
+            return ctx.Fail("native mixed-bank texture sample mode");
+        const auto copy = [&](u32 target, u32 source) {
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+        };
+        copy(ScratchA, source_a);
+        copy(ScratchB, source_b);
+        ctx.Emit(MaxwellOp::MovCbufPt | ScratchD | (u64{15} << 39) |
+             (u64{ctx.insn.Bits(40, 14)} << 20) | (u64{binding} << 34));
+        ctx.Emit(MaxwellOp::TexBindless | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
+             (u64{ScratchD} << 20) | (u64{2} << 28) | (u64{mask} << 31) |
+             (u64{lod} << 37) | (u64{7} << 51) | (u64{ctx.insn.Bits(90, 1)} << 49));
+        const u32 count = std::popcount(mask);
+        for (u32 component = 0; component < count; ++component)
+            copy(component < 2 ? static_cast<u32>(ctx.dest) + component : second_dest + component - 2,
+                 ScratchA + component);
+        return Outcome::Lowered;
+    }
+    ctx.program.result.required_texture_buffer = binding;
+    ctx.Emit((half ? MaxwellOp::TexsF16 : MaxwellOp::TexsF32) | ctx.predicate | ctx.dest | (u64{ctx.insn.Bits(24, 8)} << 8) |
+         (u64{ctx.insn.Bits(32, 8)} << 20) | (u64{ctx.insn.Bits(64, 8)} << 28) |
+         (u64{ctx.insn.Bits(40, 14)} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) |
+         (u64{swizzle} << 50) | (u64{dimension == 5 ? (lod ? 8U : 7U) : depth_compare ? (lod ? 6U : 4U) : (lod == 3 ? 3U : lod ? 2U : 1U)} << 53));
+    return Outcome::Lowered;
+}
+
+/// 0x361: Scalar bindless cube sample: XY, then Z and descriptor handle.
+inline Outcome LowerBindlessCubeSample(Context& ctx) {
+    const u32 a = ctx.insn.Bits(24, 8), b = ctx.insn.Bits(32, 8);
+    if ((ctx.insn.words[1] & ~0xffU) == 0x38000000) {
+        // Rb holds the descriptor handle, then the texel offset (bit 76) and then the depth reference (bit 78), the same
+        // order as Maxwell's TEX.B meta registers (handle, LOD, offsets, reference) and as the source list Mesa NAK builds
+        // (nak_nir_lower_tex.c: src1 = handle, lod, offset, z_cmpr), so Rb is passed through as is.
+        const bool offset = ctx.insn.Bits(76, 1), depth = ctx.insn.Bits(78, 1);
+        if ((ctx.insn.words[2] & ~(0x04000000U | 0x1000U | 0x4000U)) != 0x001e01ff ||
+            (a & 1) || a > 248 || b > 253U - (offset ? 1U : 0U) - (depth ? 1U : 0U) || ctx.dest > 247)
+            return ctx.Fail("native bindless 2D sample mode");
+        ctx.Emit(MaxwellOp::TexBindless | ctx.predicate | ctx.dest | (u64{a} << 8) |
+             (u64{b} << 20) | (u64{2} << 28) | (u64{1} << 31) |
+             (u64{offset} << 36) | (u64{depth} << 50) | (u64{7} << 51) | (u64{ctx.insn.Bits(90, 1)} << 49));
+        return Outcome::Lowered;
+    }
+    const bool scalar = ctx.insn.Bits(60, 1);
+    const u32 mask = ctx.insn.Bits(72, 4), lod = ctx.insn.Bits(87, 3);
+    const u32 second = ctx.insn.Bits(64, 8), count = std::popcount(mask);
+    const u32 limit = ctx.program.reserved_register;
+    if ((ctx.insn.words[1] & ~0xffU) != (scalar ? 0x78000000U : 0x68000000U) ||
+        (ctx.insn.words[2] & ~(0x07800fffU)) != 0x001e0000 ||
+        (mask != 1 && mask != 3 && mask != 7 && mask != 15) ||
+        (lod != 0 && lod != 1 && lod != 3) || (scalar && lod == 3) ||
+        a + (scalar ? 1 : 2) >= limit || b + (scalar || lod == 3 ? 1 : 0) >= limit ||
+        (scalar && (a & 1)) || ctx.dest >= limit ||
+        (count > 1 && ((ctx.dest & 1) || ctx.dest + 1 >= limit)) ||
+        (count <= 2 ? second != 255 : second >= limit) ||
+        (count == 4 && ((second & 1) || second + 1 >= limit)))
+        return ctx.Fail("native bindless cube sample mode");
+    const auto copy = [&](u32 target, u32 source) {
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+    };
+    copy(ScratchC, a); copy(ScratchD, a + 1); copy(ScratchE, scalar ? b : a + 2);
+    copy(ScratchA, scalar ? b + 1 : b);
+    if (lod == 3) copy(ScratchB, b + 1);
+    ctx.Emit(MaxwellOp::TexBindless | ctx.predicate | ScratchA | (u64{ScratchC} << 8) |
+         (u64{ScratchA} << 20) | (u64{6} << 28) | (u64{mask} << 31) | (u64{lod} << 37) |
+         (u64{7} << 51) | (u64{ctx.insn.Bits(90, 1)} << 49));
+    for (u32 component = 0; component < count; ++component)
+        copy(component < 2 ? static_cast<u32>(ctx.dest) + component : second + component - 2,
+             ScratchA + component);
+    return Outcome::Lowered;
+}
+
+/// 0xf60: Scalar 2D, array-2D or cube sample with a uniform bindless descriptor handle.
+inline Outcome LowerUniformHandleSample(Context& ctx) {
+    const u32 a = ctx.insn.Bits(24, 8), b = ctx.insn.Bits(32, 8);
+    const u32 handle = ctx.UniformRegister(ctx.insn.Bits(40, 6));
+    const u32 mask = ctx.insn.Bits(72, 4), count = std::popcount(mask), second = ctx.insn.Bits(64, 8);
+    const u32 sample_lod = ctx.insn.Bits(87, 3);
+    // Dimension 1 packs (x | y), 3 packs (x, y | z), 5 packs (layer, x | y); the Maxwell TEX.B texture
+    // type for each is 2, 6 and 3. The operand pair is (Ra, Ra + 1) for the two wider forms.
+    const u32 dimension = ctx.insn.Bits(61, 3);
+    const bool cube = dimension == 3, array = dimension == 5;
+    const u32 form_bits = cube ? 0x70000000U : array ? 0xb0000000U : 0x30000000U;
+    if ((ctx.insn.words[1] & ~0x3fffU) != form_bits || (dimension != 1 && !cube && !array) || sample_lod > 1 ||
+        ((cube || array) && ((cube && (a & 1)) || a + 1 >= ctx.program.reserved_register)) ||
+        (ctx.insn.words[2] & ~(0x04000000U | 0x00800000U | 0xfffU)) != 0x081e0000 || !mask ||
+        handle == ~0U || a >= ctx.program.reserved_register || b >= ctx.program.reserved_register || ctx.dest >= ctx.program.reserved_register ||
+        (count > 1 && ((ctx.dest & 1) || ctx.dest + 1 >= ctx.program.reserved_register)) ||
+        (count <= 2 ? second != 255 : second >= ctx.program.reserved_register) ||
+        (count == 4 && ((second & 1) || second + 1 >= ctx.program.reserved_register)))
+        return ctx.Fail("native uniform-handle texture sample mode");
+    const auto copy = [&](u32 target, u32 source) {
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+    };
+    copy(ScratchA, a); copy(ScratchB, cube || array ? a + 1 : b);
+    if (cube || array) copy(ScratchC, b);
+    const u32 texture_type = cube ? 6U : array ? 3U : 2U;
+    ctx.Emit(MaxwellOp::TexBindless | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
+         (u64{handle} << 20) | (u64{texture_type} << 28) | (u64{mask} << 31) | (u64{sample_lod} << 37) |
+         (u64{7} << 51) | (u64{ctx.insn.Bits(90, 1)} << 49));
+    for (u32 component = 0; component < count; ++component)
+        copy(component < 2 ? static_cast<u32>(ctx.dest) + component : second + component - 2,
+             ScratchA + component);
+    return Outcome::Lowered;
+}
+
+/// 0xb6c: TXD, 2D and array-2D explicit gradients.
+inline Outcome LowerTextureGradientSample(Context& ctx) {
+    const u32 binding = ctx.insn.Bits(54, 5), offset = ctx.insn.Bits(40, 14);
+    const u32 coordinates = ctx.insn.Bits(24, 8), derivatives = ctx.insn.Bits(32, 8);
+    const u32 dimension = ctx.insn.Bits(61, 3), mask = ctx.insn.Bits(72, 4);
+    const u32 channels = std::popcount(mask), second_dest = ctx.insn.Bits(64, 8);
+    if ((ctx.insn.words[2] & ~(0xfffU | (1U << 26))) != 0x001e0000 || ctx.insn.Bits(59, 2) ||
+        (dimension != 1 && dimension != 5) || binding >= 18 || offset > 0x1fff ||
+        !mask || ctx.dest >= 248 || (channels > 1 && (ctx.dest & 1)) ||
+        (channels > 2 ? second_dest >= 248 || (channels == 4 && (second_dest & 1)) : second_dest != 255) ||
+        coordinates >= 248 || derivatives >= 247)
+        return ctx.Fail("native gradient texture mode");
+    const bool bindless = ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding;
+    if (!bindless) ctx.program.result.required_texture_buffer = binding;
+    if (bindless) {
+        ctx.Emit(MaxwellOp::MovCbuf | ctx.predicate | ScratchA | (u64{15} << 39) |
+             (u64{offset} << 20) | (u64{binding} << 34));
+        for (u32 component = 0; component < (dimension == 5 ? 3U : 2U); ++component)
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | (ScratchB + component) | (u64{15} << 39) |
+                 (u64{coordinates + component} << 20));
+    }
+    const bool split_output = channels > 2 && second_dest != ctx.dest + 2;
+    const u32 output = split_output ? ScratchA : static_cast<u32>(ctx.dest);
+    ctx.Emit((bindless ? MaxwellOp::TxdBindless : MaxwellOp::Txd) | ctx.predicate | output |
+         (u64{bindless ? ScratchA : coordinates} << 8) | (u64{derivatives} << 20) |
+         (u64{dimension == 5 ? 3U : 2U} << 28) | (u64{mask} << 31) |
+         (bindless ? 0 : u64{offset} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{7} << 51));
+    if (split_output) {
+        for (u32 component = 0; component < channels; ++component) {
+            const u32 target = component < 2 ? static_cast<u32>(ctx.dest) + component : second_dest + component - 2;
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) |
+                 (u64{ScratchA + component} << 20));
+        }
+    }
+    return Outcome::Lowered;
+}
+
+inline constexpr std::array TextureSampleHandlers{
+    HandlerEntry{0xb60, &LowerTextureSample},
+    HandlerEntry{0x361, &LowerBindlessCubeSample},
+    HandlerEntry{0xf60, &LowerUniformHandleSample},
+    HandlerEntry{0xb6c, &LowerTextureGradientSample},
+};
+
+} // namespace Shader::Ampere::Lowering

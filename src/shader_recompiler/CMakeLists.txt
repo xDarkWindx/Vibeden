@@ -85,6 +85,7 @@ add_library(shader_recompiler STATIC
     frontend/ampere/lowering/registers.h
     frontend/ampere/lowering/scan.h
     frontend/ampere/lowering/shift.h
+    frontend/ampere/lowering/texture_sample.h
     frontend/ampere/lowering/uniform.h
     frontend/ampere/lowering/warp.h
     frontend/ampere/native.h
