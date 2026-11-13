@@ -723,7 +723,7 @@ u32 CalculateLevelStrideAlignment(const ImageInfo& info, u32 level) {
 
 PixelFormat PixelFormatFromTIC(const TICEntry& config) noexcept {
     return PixelFormatFromTextureInfo(config.format, config.r_type, config.g_type, config.b_type,
-                                      config.a_type, config.srgb_conversion);
+                                      config.a_type, config.srgb_conversion, FormatLookupOrigin::View);
 }
 
 ImageViewType RenderTargetImageViewType(const ImageInfo& info) noexcept {

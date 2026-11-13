@@ -43,7 +43,19 @@ constexpr u32 Hash(TextureFormat format, ComponentType component, bool is_srgb =
 
 PixelFormat PixelFormatFromTextureInfo(TextureFormat format, ComponentType red, ComponentType green,
                                        ComponentType blue, ComponentType alpha,
-                                       bool is_srgb) noexcept {
+                                       bool is_srgb,
+                                       FormatLookupOrigin origin) noexcept {
+    if (static_cast<u32>(format) == 0) {
+        // S15.58 item 5: a descriptor that names no format; said with who read it, and counted.
+        const auto note = NoteNullTextureFormat(null_texture_formats, origin);
+        if (note.log) {
+            LOG_WARNING(HW_GPU, "Texture descriptor with format 0 read for {} (components {{{} {} {} {}}}), read as "
+                                "A8B8G8R8_UNORM (total for this origin: {})",
+                        Name(origin), static_cast<int>(red), static_cast<int>(green), static_cast<int>(blue),
+                        static_cast<int>(alpha), note.total);
+        }
+        return PixelFormat::A8B8G8R8_UNORM;
+    }
     switch (Hash(format, red, green, blue, alpha, is_srgb)) {
     case Hash(TextureFormat::A8B8G8R8, UNORM):
         return PixelFormat::A8B8G8R8_UNORM;

@@ -1235,9 +1235,29 @@ TEST_CASE("Depth-stencil descriptors ignore the unused blue and alpha component 
     using VideoCore::Surface::PixelFormat;
     for (const auto unused : {ComponentType::UNORM, ComponentType::UINT}) {
         REQUIRE(VideoCommon::PixelFormatFromTextureInfo(TextureFormat::S8Z24,
-            ComponentType::UNORM, ComponentType::UINT, unused, unused, false) ==
+            ComponentType::UNORM, ComponentType::UINT, unused, unused, false, VideoCommon::FormatLookupOrigin::Image) ==
             PixelFormat::D24_UNORM_S8_UINT);
     }
+}
+
+TEST_CASE("Texture descriptors with format 0 are counted by who read them, and logged with a limit",
+          "[native-gpu][texture-format-origin]") {
+    // S15.58 item 5: four soft asserts a round, with no origin; now a count per origin (image, view, shader).
+    using VideoCommon::FormatLookupOrigin;
+    VideoCommon::FormatOriginTotals totals{};
+    for (u64 total = 1; total <= 8; ++total) {
+        const auto note = VideoCommon::NoteNullTextureFormat(totals, FormatLookupOrigin::Shader);
+        REQUIRE(note.total == total);
+        REQUIRE(note.log);
+    }
+    REQUIRE_FALSE(VideoCommon::NoteNullTextureFormat(totals, FormatLookupOrigin::Shader).log); // 9
+    for (u64 total = 10; total < 16; ++total) {
+        REQUIRE_FALSE(VideoCommon::NoteNullTextureFormat(totals, FormatLookupOrigin::Shader).log);
+    }
+    REQUIRE(VideoCommon::NoteNullTextureFormat(totals, FormatLookupOrigin::Shader).log); // 16
+    REQUIRE(VideoCommon::NoteNullTextureFormat(totals, FormatLookupOrigin::Image).total == 1);
+    REQUIRE(totals[static_cast<size_t>(FormatLookupOrigin::View)] == 0);
+    REQUIRE(VideoCommon::Name(FormatLookupOrigin::Shader) == "shader translation");
 }
 
 

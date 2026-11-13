@@ -84,7 +84,7 @@ static Shader::TextureType ConvertTextureType(const Tegra::Texture::TICEntry& en
 static Shader::TexturePixelFormat ConvertTexturePixelFormat(const Tegra::Texture::TICEntry& entry) {
     return static_cast<Shader::TexturePixelFormat>(
         PixelFormatFromTextureInfo(entry.format, entry.r_type, entry.g_type, entry.b_type,
-                                   entry.a_type, entry.srgb_conversion));
+                                   entry.a_type, entry.srgb_conversion, VideoCommon::FormatLookupOrigin::Shader));
 }
 
 static std::string_view StageToPrefix(Shader::Stage stage) {
