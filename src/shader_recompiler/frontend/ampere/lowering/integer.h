@@ -135,9 +135,9 @@ inline Outcome LowerIntegerAdd3(Context& ctx) {
         const u32 b = ctx.Operand(1, false);
         ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{b} << 20) |
             (u64{ctx.insn.Bits(63, 1)} << 48) | (u64{ctx.insn.Bits(72, 1)} << 49));
-    } else if (ctx.opcode == 0x210 || ctx.opcode == 0xc10) {
+    } else if (ctx.opcode == 0x210) {
         if (ctx.insn.words[1] & ~0x800000ffU) return ctx.Fail("native integer add register modifiers");
-        const u32 b = ctx.opcode == 0xc10 ? ctx.Operand(1, false) : ctx.insn.Bits(32, 8);
+        const u32 b = ctx.insn.Bits(32, 8);
         ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ctx.insn.Bits(24, 8)} << 8) |
              (u64{b} << 20) | (u64{ctx.insn.Bits(63, 1)} << 48) | (u64{ctx.insn.Bits(72, 1)} << 49));
     } else {
@@ -312,15 +312,10 @@ inline Outcome LowerLogic3(Context& ctx) {
         logical(ScratchC, c, b, 0);
         ctx.program.result.instructions.back() |= u64{1} << 40;
         logical(static_cast<u32>(ctx.dest), ScratchA, ScratchC, 1, pred_target);
-    } else if (lut == 0x30) {
-        logical(static_cast<u32>(ctx.dest), a, b, 0, pred_target);
-        ctx.program.result.instructions.back() |= u64{1} << 40;
     } else if (lut == 0xf4) {
         logical(ScratchA, b, c, 0);
         ctx.program.result.instructions.back() |= u64{1} << 40;
         logical(static_cast<u32>(ctx.dest), a, ScratchA, 1, pred_target);
-    } else if (lut == 0x3c) {
-        logical(static_cast<u32>(ctx.dest), a, b, 2, pred_target);
     } else if (lut == 0x78) {
         logical(ScratchA, b, c, 0);
         logical(static_cast<u32>(ctx.dest), a, ScratchA, 2, pred_target);
