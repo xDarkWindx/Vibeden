@@ -131,3 +131,69 @@ Este pedido fica em `src/shader_recompiler/backend/spirv/emit_spirv_tensor.cpp`,
 nos testes de HMMA. Em `src/tests/video_core/native_shader.cpp` acrescentar casos **junto dos de HMMA**, sem reordenar o
 arquivo. Trabalhar num branch próprio (`amd-hmma`, criado do `dev`), não fazer push no `dev`: o planejador integra.
 
+
+### Pedido AMD.1 Relato: HMMA por software aceito onde o estágio exige 32 lanes (codador, 2026-11-13; `395f698..2f6818d`)
+
+```text
+Item: HMMA por software em placa com subgrupo máximo maior que 32 (etapa 1). Commits: `395f698..2f6818d` (2 commits). Relato: `hmma-design.md` esta seção.
+Harnesses: native-hmma-harness run.sh: 5 casos (4 passaram, 1 pulado sem NATIVE_HMMA_DUMP_DIR) / 448.987 asserções, spirv-val vulkan1.2 nos módulos; ir_suite com NATIVE_IR_BACKEND_OBJ: "Native compact HMMA*" e "Compute ballot reduction*", 2 casos / 1.485.992 asserções.
+Mutações: 8 de 8 derrubadas por asserção (5 antigas, a de recusa com a âncora nova, e 3 novas da condição por estágio); controle 0 de 3.
+msvc-check: 395f698: 5 file(s): 5 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: vk_pipeline_cache.cpp e vulkan_device.cpp (só pelo msvc-check, os dois "checked").
+Só o Windows confirma: o FE na RX 9070 XT deixa de recusar os 10 pipelines de compute e os 73 dispatches; a imagem; a linha "Subgroup size:" do log; na RTX 5060 Ti nada muda.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (o perfil é montado uma vez; a condição roda na tradução).
+Lacunas locais decididas: nome `required_guest_warp_size_stages` e `Profile::GuaranteesGuestWarpSize`; caso novo em `native_hmma.cpp`, ao lado do de recusa; a linha de log no dispositivo.
+Parei por: fim da entrega.
+```
+
+**O que mudou.**
+- `shader_recompiler/profile.h`: campo `required_guest_warp_size_stages` (um bit por `Shader::Stage`) e
+  `GuaranteesGuestWarpSize(stage)`: verdadeiro se o estágio tem subgrupo e (o dispositivo é de 32 exatos, como antes,
+  ou o bit do estágio está ligado).
+- `backend/spirv/emit_spirv_tensor.cpp`, `DefineSoftwareMatrixFunctions`: a recusa troca `SupportsSubgroupStage`,
+  `max_subgroup_size != 32` e `warp_size_potentially_larger_than_guest` por `!GuaranteesGuestWarpSize(program.stage)`;
+  SPIR-V 1.3 e shuffle quebrado continuam recusando; mensagem igual.
+- `renderer_vulkan/vk_pipeline_cache.cpp`: o bit de compute liga com `IsExtSubgroupSizeControlSupported()` e
+  `IsGuestWarpSizeSupported(VK_SHADER_STAGE_COMPUTE_BIT)`. Nenhum estágio gráfico: o `subgroup_size_ci` de
+  `vk_graphics_pipeline.cpp` existe mas não é encadeado (`[[maybe_unused]]`), então nada garante 32 lá, mesmo com
+  fragmento, task e mesh em `requiredSubgroupSizeStages` na AMD.
+- `vulkan_common/vulkan_device.cpp`: uma linha `Subgroup size: default …, size control …, (min … max …, required-size
+  stages …), subgroup stages …` depois da decisão sobre `VK_EXT_subgroup_size_control`, para a próxima rodada dizer de
+  qual lado da condição a placa caiu (o log do FE na AMD não tinha isso).
+
+**Por que a garantia vale (verificado no código).** `ComputePipeline` encadeia `requiredSubgroupSize = GuestWarpSize`
+quando o dispositivo tem controle de tamanho e o programa usa operações de warp (`vk_compute_pipeline.cpp`,
+`uses_warp_ops`); `TensorMulAdd` marca `uses_subgroup_invocation_id` e `uses_subgroup_shuffles`
+(`collect_shader_info_pass.cpp`). `extensions.subgroup_size_control` já exige `minSubgroupSize ≤ 32 ≤ maxSubgroupSize`
+(`vulkan_device.cpp`). Com o tamanho exigido, o `SubgroupSize` do programa é 32 pela especificação. A RX 9070 XT
+(`docs/reference/host-rx9070xt-2.0.416/`, conferido no JSON): mínimo 32, máximo 64, `subgroupSizeControl`, compute em
+`requiredSubgroupSizeStages`; cai na condição. Que o driver da AMD habilita a extensão por esse caminho é hipótese
+apoiada no fato de a NVIDIA passar pelo mesmo código (sem ele o perfil de 32 exatos também recusaria lá).
+
+**`REQUIRE_FULL_SUBGROUPS`, como o pedido manda dizer.** A garantia de largura não depende dele. O que ele daria é
+"todas as 32 lanes ativas" quando `local_size_x` é múltiplo de 32; a função supõe isso (item 5 da seção 3), mas nenhum
+perfil o garante hoje, nem o da NVIDIA (o pipeline nunca passa a flag). A suposição é a mesma nos dois fabricantes; a
+AMD tem `computeFullSubgroups`. Fica como deixa para o planejador, fora deste pedido.
+
+**As duas diferenças do perfil que o pedido aponta.** A função auxiliar só usa variáveis `Function` (acumuladores e
+contador; `emit_spirv_tensor.cpp`), sem memória compartilhada nem storage, então `maxComputeSharedMemorySize` 32.768 e o
+alinhamento 4 não a afetam. Se os programas do FE cabem em 32 KiB de memória compartilhada é outra pergunta, que só a
+rodada responde.
+
+**Testes.** `native_hmma.cpp`, caso "Compact HMMA accepts a 64-lane device only where the stage can require 32 lanes":
+perfil máximo 64 com o bit de compute emite o mesmo módulo, palavra a palavra, que o perfil de 32; sem o bit, num
+programa de fragmento, sem subgrupo no estágio, com shuffle quebrado e com SPIR-V 1.0, recusa (com a mensagem). No caso
+de execução, a chamada passou a registrar a recusa como falha de asserção (antes virava exceção, que o executor não conta).
+Mutações novas em `mutants.py` (cópias mutadas da lógica de `GuaranteesGuestWarpSize` no lugar da chamada, para só o
+objeto do tensor ser recompilado): bit exigido ignorado (é a condição antiga: o caso novo cai), bit aceito para qualquer
+estágio (cai pelo fragmento), caminho de 32 exatos removido (caem o caso de execução e o novo). **Fora do conjunto:** tirar
+o teste de subgrupo do estágio só derruba por SIGABRT (o emissor lê um id de lane indefinido), e o executor não conta
+sinal; a precondição continua coberta pelo modo 2 do caso de recusa.
+
+**Deixas para o planejador (não feitas).**
+1. `ComputePipeline` encadeia o tamanho exigido sem conferir se compute está em `requiredSubgroupSizeStages`
+   (preexistente; na AMD e na NVIDIA está). O bit do perfil confere, então o HMMA não depende disso.
+2. HMMA em estágio gráfico continua recusado em placa de 64, mesmo onde o estágio pode exigir 32: pediria encadear o
+   `subgroup_size_ci` no pipeline gráfico, mudança que toca todos os programas gráficos com warp.
+3. As operações de warp fora do HMMA (`UseSubgroupBallotReduction` e afins) continuam olhando só o máximo, como o pedido
+   manda.

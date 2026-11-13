@@ -4,7 +4,7 @@ Atualizado: 2026-11-13 · `dev` no commit deste handoff (último código: `b7ef4
 
 ## 1. Agora
 
-- Em curso: nenhum. M17 fase 1 entregue (`gpu-contract-inventory.md` 7.9.43: `cf922880..047d9535`; 38 programas do Ocarina a zero acesso não rastreado), espera revisão do diff e a rodada do Ocarina fora da cabana com o A/B contra `native_table_pointers=off`. Passada de paridade de sombra entregue (S16.22: `8a335a5d`; zero vazamentos na ponta, controle em `29cdf14f` acusa os 175 `ISBEWR`). M15 entregue (S16.21: `0332423`, `4393817`), espera revisão e a porta no Windows. Cunhas do mesh resolvidas (S15.74: task e mesh sem subgrupo no perfil, lane 0; `3782668`; sem cunhas em `2fd0127`, S15.73); `5428491` (teste e recusas) espera revisão e Windows. Porta, heras e sombra: sem notícia depois da correção.
+- Em curso: nenhum. HMMA na AMD, etapa 1, entregue no branch `amd-hmma` (`hmma-design.md`, "Pedido AMD.1"), espera revisão, integração pelo planejador e a rodada do FE na RX 9070 XT. M17 fase 1 entregue (`gpu-contract-inventory.md` 7.9.43: `cf922880..047d9535`; 38 programas do Ocarina a zero acesso não rastreado), espera revisão do diff e a rodada do Ocarina fora da cabana com o A/B contra `native_table_pointers=off`. Passada de paridade de sombra entregue (S16.22: `8a335a5d`; zero vazamentos na ponta, controle em `29cdf14f` acusa os 175 `ISBEWR`). M15 entregue (S16.21: `0332423`, `4393817`), espera revisão e a porta no Windows. Cunhas do mesh resolvidas (S15.74: task e mesh sem subgrupo no perfil, lane 0; `3782668`; sem cunhas em `2fd0127`, S15.73); `5428491` (teste e recusas) espera revisão e Windows. Porta, heras e sombra: sem notícia depois da correção.
 - Próximo passo: S16.1 (ferramenta `native-lowering-diff` com o Fritchii e o modo por instrução), fase 1 de S16.2.1 · quem: codador · pronto quando: a tabela de S16.4 sai do zip inteiro.
 - Depois, em ordem: `0x292`, `0x202` e `0x887`, se o planejador mandar (S15.65); S16 P1a.
 - Bloqueio: nenhum.
@@ -27,6 +27,8 @@ nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows e
 - Para o revisor e o planejador: `0332423` e `4393817` (M15, sombra do dado do `ISBEWR` e dos outros operandos de dado; host da NVIDIA no caso oculto; relato `native-shader-gaps.md` S16.21) · espera: revisão do diff, linha M15 de S16.9 e partida do Ocarina na porta da cabana.
 
 - Para o revisor: `a31d5ec1`, `3f6249e1`, `b7ef48d6`, `047d9535` (M17 fase 1; relato `gpu-contract-inventory.md` 7.9.43; afastamentos de 7.9.42 ditos lá) · espera: revisão do diff.
+
+- Para o revisor e o planejador: `0a69915`, `2f6818d` no branch `amd-hmma` (HMMA por software onde o estágio exige 32 lanes; relato `hmma-design.md` "Pedido AMD.1", com três deixas) · espera: revisão do diff e integração ao `dev`.
 
 ## 5. Decisões vigentes
 
