@@ -256,3 +256,19 @@ TEST_CASE("Native lowering refuses FADD and FMUL bits their declared forms do no
         REQUIRE(LowerOne(Flip(form.word, 71)).error == ModelReason(71, form.row));
     }
 }
+
+TEST_CASE("Native lowering refuses SEL, LEA and LOP3 bits their declared forms do not model", "[native-lowering]") {
+    // lowering/integer.h. Real words: SEL 114cd99500 stage4 @80, LEA (Bananza) 291e6b0b00 stage4 @2190, LOP3 uniform
+    // 114993c300 stage0 @2740.
+    const Instruction select{{0x02027207, 0x000000ff, 0x06000000, 0x000fe400}};
+    const Instruction lea{{0x20227211, 0x00000021, 0x078e20ff, 0x000fe200}};
+    const Instruction logic_uniform{{0x17177c12, 0x00000006, 0x0f8ec0ff, 0x001fcc00}};
+    for (const Instruction& word : {select, lea, logic_uniform}) REQUIRE(LowerOne(word));
+    for (const u32 bit : {62U, 72U, 73U}) REQUIRE(LowerOne(Flip(select, bit)).error == ModelReason(bit, "SEL"));
+    // The plain LEA does not read Rc, the sign or the carry-in: Rc RZ and the carry-in !PT are canonical.
+    REQUIRE(LowerOne(Flip(lea, 73)).error == ModelReason(73, "LEA"));
+    REQUIRE(LowerOne(WithField(lea, 64, 8, 5)).error == CanonicalReason(64, "LEA"));
+    REQUIRE(LowerOne(WithField(lea, 87, 4, 7)).error == CanonicalReason(87, "LEA"));
+    REQUIRE(LowerOne(Flip(logic_uniform, 62)).error == ModelReason(62, "LOP3 (uniform)"));
+    REQUIRE(LowerOne(Flip(logic_uniform, 91)).error == CanonicalReason(91, "LOP3 (uniform)"));
+}

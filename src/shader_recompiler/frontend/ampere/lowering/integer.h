@@ -379,19 +379,51 @@ inline Outcome LowerSelect(Context& ctx) {
     return Outcome::Lowered;
 }
 
+// Declared forms (native-shader-gaps.md S16.12, S16.13), from run D's probe and isa_bits, checked against the form
+// functions. SEL (integer) reads no abs/neg of its sources (72-73 for A, 62-63 for a register or constant B) and the
+// constant forms of SEL and FSEL do not read 32-37 (below the bank offset): never set in the zip, refused.
+inline constexpr std::array SelectRegisterForms{FormBits{"SEL", {}, {}, RowBitsWithout(0x207, {{62, 2}, {72, 2}})}};
+inline constexpr std::array SelectImmediateForms{FormBits{"SEL", {}, {}, RowBitsWithout(0x807, {{72, 2}})}};
+inline constexpr std::array SelectConstantForms{
+    FormBits{"SEL", {}, {}, RowBitsWithout(0xa07, {{32, 6}, {62, 2}, {72, 2}})}};
+inline constexpr std::array FloatSelectConstantForms{FormBits{"FSEL", {}, {}, RowBitsWithout(0xa08, {{32, 6}})}};
+// LEA (register 0x211, immediate 0x811), by its two mode bits as LowerLea reads them. With .X (74) the .HI.X paths read
+// everything the row names (or refuse). .HI (80) without .X reads the shift, the sign (73) and Rc, which it requires
+// as RZ, but not the carry-in predicate (87-90): the zip carries !PT there (all four bits set in every LEA it has, as
+// in IADD3) and that is canonical. The plain LEA (ISCADD, or the carry-out form) does not read Rc (64-71), the sign
+// (73) or the carry-in (87-90): Rc is RZ and the carry-in !PT in every one of the zip, canonical both (the carry-out
+// path already required them), and 73 is never set, refused.
+constexpr std::array<FormBits, 3> LeaForms(u32 opcode) {
+    const auto mode = BitMask({{74, 1}, {80, 1}});
+    return {{
+        {"LEA.X", BitMask({{74, 1}}), BitMask({{74, 1}}), RowBitsWithout(opcode, {})},
+        {"LEA.HI", mode, BitMask({{80, 1}}), RowBitsWithout(opcode, {{87, 4}}), {}, {{{87, 4, 15}}}},
+        {"LEA", mode, {}, RowBitsWithout(opcode, {{64, 8}, {73, 1}, {87, 4}}), {}, {{{64, 8, 255}, {87, 4, 15}}}},
+    }};
+}
+inline constexpr auto LeaRegisterForms = LeaForms(0x211);
+inline constexpr auto LeaImmediateForms = LeaForms(0x811);
+// LOP3 with a uniform B (0xc12): 62-63 (abs/neg of an ALU source, which a logic op has not) are never read nor set,
+// refused; the uniform-source flag (91) is set in every one of the zip (60 of 60) and was not checked: canonical. The
+// constant form 0xa12 does not read 32-37 (refused). Rc (64-71) stays decoded in every LOP3: the probe saw 70-71
+// ignored only where the table does not use C.
+inline constexpr std::array Logic3UniformForms{
+    FormBits{"LOP3 (uniform)", {}, {}, RowBitsWithout(0xc12, {{62, 2}, {91, 1}}), {}, {{{91, 1, 1}}}}};
+inline constexpr std::array Logic3ConstantForms{FormBits{"LOP3", {}, {}, RowBitsWithout(0xa12, {{32, 6}})}};
+
 inline constexpr std::array IntegerHandlers{
     HandlerEntry{0x210, &LowerIntegerAdd3},
     HandlerEntry{0x810, &LowerIntegerAdd3},
     HandlerEntry{0xa10, &LowerIntegerAdd3},
     HandlerEntry{0xc10, &LowerIntegerAdd3},
     HandlerEntry{0xa11, &LowerLeaConstantBase},
-    HandlerEntry{0x211, &LowerLea},
-    HandlerEntry{0x811, &LowerLea},
+    HandlerEntry{.opcode = 0x211, .handler = &LowerLea, .forms = LeaRegisterForms},
+    HandlerEntry{.opcode = 0x811, .handler = &LowerLea, .forms = LeaImmediateForms},
     HandlerEntry{0xc11, &LowerLea},
     HandlerEntry{0x212, &LowerLogic3},
     HandlerEntry{0x812, &LowerLogic3},
-    HandlerEntry{0xa12, &LowerLogic3},
-    HandlerEntry{0xc12, &LowerLogic3},
+    HandlerEntry{.opcode = 0xa12, .handler = &LowerLogic3, .forms = Logic3ConstantForms},
+    HandlerEntry{.opcode = 0xc12, .handler = &LowerLogic3, .forms = Logic3UniformForms},
     HandlerEntry{0x217, &LowerIntegerMinMax},
     HandlerEntry{0x817, &LowerIntegerMinMax},
     HandlerEntry{0xa17, &LowerIntegerMinMax},
@@ -399,13 +431,13 @@ inline constexpr std::array IntegerHandlers{
     HandlerEntry{0x213, &LowerIntegerAbsolute},
     HandlerEntry{0xa13, &LowerIntegerAbsolute},
     HandlerEntry{0xc13, &LowerIntegerAbsolute},
-    HandlerEntry{0x207, &LowerSelect},
-    HandlerEntry{0x807, &LowerSelect},
-    HandlerEntry{0xa07, &LowerSelect},
+    HandlerEntry{.opcode = 0x207, .handler = &LowerSelect, .forms = SelectRegisterForms},
+    HandlerEntry{.opcode = 0x807, .handler = &LowerSelect, .forms = SelectImmediateForms},
+    HandlerEntry{.opcode = 0xa07, .handler = &LowerSelect, .forms = SelectConstantForms},
     HandlerEntry{0xc07, &LowerSelect},
     HandlerEntry{0x208, &LowerSelect},
     HandlerEntry{0x808, &LowerSelect},
-    HandlerEntry{0xa08, &LowerSelect},
+    HandlerEntry{.opcode = 0xa08, .handler = &LowerSelect, .forms = FloatSelectConstantForms},
 };
 
 } // namespace Shader::Ampere::Lowering
