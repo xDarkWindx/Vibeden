@@ -109,7 +109,7 @@ inline Outcome LowerIndirectBranch(Context& ctx) {
         return ctx.Fail("native computed branch relative base");
     const s64 offset = -s64{Program::AddressOf(static_cast<u32>(ctx.program.result.instructions.size()))} - 8;
     if (offset < -0x800000) return ctx.Fail("native computed branch range");
-    const u32 source = ctx.opcode == 0x958 ? ctx.UniformRegister(ctx.insn.Bits(24, 8)) : ctx.insn.Bits(24, 8);
+    const u32 source = ctx.opcode == 0x958 ? ctx.UniformRegister(ctx.insn.Bits(24, 8)) : ctx.Reg(24);
     if (source == ~0U) return ctx.Fail("native uniform computed branch source");
     ctx.Emit(MaxwellOp::Brx | ctx.predicate | (u64{source} << 8) |
          ((static_cast<u64>(offset) & 0xffffff) << 20));
@@ -191,20 +191,26 @@ inline Outcome LowerWarpSyncRegister(Context& ctx) {
     return Outcome::Lowered;
 }
 
+// BRX reads its table index Ra; WARPSYNC with a register mask names Rb at 32 (it lowers to a NOP and does not read it).
+// The branches (BRA.DIV's uniform register is a form check), EXIT, KIL, the verified trap, NOP, BAR and BRXU name no
+// vector register.
+inline constexpr RegisterOperand IndirectBranchRegisters[]{Src(24)};
+inline constexpr RegisterOperand WarpSyncRegisterRegisters[]{Src(32)};
+
 inline constexpr std::array ControlBranchHandlers{
-    HandlerEntry{0x947, &LowerBranchAndScope},
-    HandlerEntry{0x945, &LowerBranchAndScope},
-    HandlerEntry{0x941, &LowerBranchAndScope},
-    HandlerEntry{0x949, &LowerIndirectBranch},
-    HandlerEntry{0x958, &LowerIndirectBranch},
-    HandlerEntry{0x94d, &LowerExit},
-    HandlerEntry{0x95b, &LowerDiscard},
+    HandlerEntry{.opcode = 0x947, .handler = &LowerBranchAndScope, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x945, .handler = &LowerBranchAndScope, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x941, .handler = &LowerBranchAndScope, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x949, .handler = &LowerIndirectBranch, .registers = Declare(IndirectBranchRegisters)},
+    HandlerEntry{.opcode = 0x958, .handler = &LowerIndirectBranch, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x94d, .handler = &LowerExit, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x95b, .handler = &LowerDiscard, .registers = NoRegisters},
     // No ISA row (S16.13): the one trap word LowerVerifiedTrap accepts (0x795c, 4, 0x00300000).
     HandlerEntry{.opcode = 0x95c, .handler = &LowerVerifiedTrap,
-                 .own = {{0x0000ffffU, 0x00000004U, 0x00300000U, 0xfffffe00U}, "BPT.TRAP (no ISA row)"}},
-    HandlerEntry{0x918, &LowerNop},
-    HandlerEntry{0xb1d, &LowerBarrierSync},
-    HandlerEntry{0x348, &LowerWarpSyncRegister},
+                 .own = {{0x0000ffffU, 0x00000004U, 0x00300000U, 0xfffffe00U}, "BPT.TRAP (no ISA row)"}, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x918, .handler = &LowerNop, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0xb1d, .handler = &LowerBarrierSync, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x348, .handler = &LowerWarpSyncRegister, .registers = Declare(WarpSyncRegisterRegisters)},
 };
 
 } // namespace Shader::Ampere::Lowering

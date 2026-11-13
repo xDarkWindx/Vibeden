@@ -432,7 +432,7 @@ inline Outcome LowerCall(Context& ctx) {
 
 /// 0x950: Verified RET.REL.NODEC epilogue restoring the call link
 inline Outcome LowerReturn(Context& ctx) {
-    const u32 return_reg = ctx.insn.Bits(24, 8);
+    const u32 return_reg = ctx.Reg(24);
     bool inplace_link = ctx.active_link && return_reg == *ctx.active_link;
     if (inplace_link) {
         for (u32 previous = ctx.active_entry; previous + 1 < ctx.index; ++previous) {
@@ -524,11 +524,15 @@ inline Outcome LowerReturn(Context& ctx) {
     return Outcome::Lowered;
 }
 
+// RET reads its return register Ra (checked against the call's link, not emitted); BREAK, WARPSYNC and CALL name no
+// vector register (CALL's link is found in the instructions before it).
+inline constexpr RegisterOperand ReturnRegisters[]{Src(24)};
+
 inline constexpr std::array ControlScopeHandlers{
-    HandlerEntry{0x942, &LowerBreak},
-    HandlerEntry{0x948, &LowerWarpSync},
-    HandlerEntry{0x944, &LowerCall},
-    HandlerEntry{0x950, &LowerReturn},
+    HandlerEntry{.opcode = 0x942, .handler = &LowerBreak, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x948, .handler = &LowerWarpSync, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x944, .handler = &LowerCall, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x950, .handler = &LowerReturn, .registers = Declare(ReturnRegisters)},
 };
 
 } // namespace Shader::Ampere::Lowering
