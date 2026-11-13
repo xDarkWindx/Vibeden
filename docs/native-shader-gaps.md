@@ -8649,3 +8649,44 @@ que o jogo rodava programas de mesh com esse defeito.
 nativos com desvio indireto. Faltam Pokopia e Bananza, e os nativos aceitos (o dump deles só existe a partir de
 `8e52e87b`, mais novo que o build do usuário).
 
+### S16.25 Rodada no build da branch `refactor-lowering` (`1c0ce82`): compila, roda igual, e o que o log diz sobre sombra, folhas e formas (planejador, 2026-11-13; partida `165754`, `docs/logs/2026-11-13-branch-1c0ce82`)
+
+**O que é.** O usuário fixou a árvore `Pai` na ponta da branch (`1c0ce82`, MSVC 19.51.36260.0) e rodou o Ocarina na cabana
+e fora dela, com `EDEN_BACK_THREAD_STATS=1`. Uma partida, sem braço de comparação no mesmo dia. Duas capturas na conversa
+(sem arquivo): a cabana com a porta branca e a varanda com névoa branca. **Este build não tem as correções de hoje** (M15,
+M17 e os contadores estão só no `dev`), então a imagem não testa nenhuma delas.
+
+**Reestruturação do lowering (S16.7 a S16.15): `implementado, aguardando Windows` → validado nesta rodada, dentro do que
+ela cobre.** Compilou no MSVC e rodou; a imagem é a do `dev` anterior às correções, como a prova de saída idêntica previa;
+zero recusa de shader. Velocidade (medido, uma partida, janela 56 a 76 s, não estacionária): 27,5 FPS com 1.448 draws por
+quadro; a partida `075604` do `dev` de `8a93fa6` deu 27,5 FPS com 1.816 draws por quadro em outra janela, então **não é
+comparação de custo** (cena e dia diferentes). Não foi demonstrada regressão; o A/B do lowering novo contra o antigo fica
+devido antes do `main`.
+
+**`native_form_bits` (M11, S16.15.1).** A linha `[Policy] effective` mostra `native_form_bits=warn (origin: default)`, e
+**o log não tem nenhum aviso de bit fora da forma** em toda a partida do Ocarina (cabana e exterior). É o primeiro dado de
+jogo para a política; vale para o Ocarina, falta o FE, o Pokopia e o Bananza rodando.
+
+**Sombra: o contador conhecido continua alto.** A linha `Back thread tables and ranges` conta `null views of buffer-backed
+records (S13.47): aspect is not depth` a **3.327 e 3.507 por segundo** (zero no último relatório, já no menu). É o
+descritor de comparação de profundidade da tabela em `CB0+0x520` (a "tabela de sombra das luzes locais" de S15.75)
+recebendo view nula. Os nove avisos distintos mostram, no elemento 0, índices de textura 12726, 14416, 30737 e 31149 com
+formatos de cor variados e tamanhos como 256×256, 512×512, 427×240, 213×120, 64×36, 30×16 e 16×8. **Leitura (hipótese):**
+tamanhos de cadeia de redução de pós-processamento, não de mapa de sombra; o índice lido da tabela pode estar apontando
+para a entrada errada. A regra `TextureHeaderIndex` da referência não explica (os índices não são múltiplos de 32 e não
+há aviso de índice além do pool). Para S15.75 isso reforça olhar a diferença de descritor já medida: nos 76 fragmentos
+nós declaramos a tabela (`count 1025`, `shl 0`) e a referência declara uma textura só (`count 1`, `shl 4`), e o usuário
+diz que lá a sombra está certa (2026-11-13), o que derruba a ressalva de S15.75 de que "o interior mais escuro da
+referência pode não ser sombra certa".
+
+**Folhas (M17).** O aviso de acesso global não rastreado chega a "programs in this game: 64" e cita programas da lista de
+S16.23 (`86af85ebd2bf213b`, `f9954eea6b00f6d6`, `a7d07428bcd5818f`, `699a995b68f9dd47`, `11807e9f7cb0fada`,
+`bf970a13b111c380`): **os programas de M17 rodam na sessão do usuário.** `Native storage bindings`: nenhum binding nulo,
+nenhum corte.
+
+**Outros números do log, para quem for atrás de velocidade:** o memo de binds de uniform erra 3,2 a 3,6 vezes por draw
+contra 0,4 acertos (`uniform binds hits 0.42, misses 3.24`); a frente espera a trás 62% do segundo na janela da cabana.
+281 `Unmapped Device ReadBlock` e 155 `Patch topology not used with tessellation`.
+
+**Pendências de Windows que esta rodada fecha:** nenhuma das de `windows-pending.md` (são todas de commits do `dev`).
+
