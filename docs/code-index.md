@@ -19,7 +19,7 @@ descrição tirada do primeiro comentário do arquivo. Docs têm o seu índice e
 | Conjunto de intervalos (inserir, apagar, intersectar) | `Common::RangeSet` (`boost::icl`; `Intersects` é `lower_bound`, sem filtro por página) | `src/common/range_sets.h`, `.inc` |
 | Faixas descartadas pelo cache de texturas e a cópia publicada para outras threads | `DiscardedRanges::Set`, `DiscardWatch::Publish`/`ObserveGpuRead` | `src/video_core/texture_cache/depth_color_conversion.h` | Which shader converter a copy between a depth and a colour image of the same bytes takes (CopyImage, ConvertImage); X8_D24 <-> A8B8G8R8 ported from Frizti/Fritchii 4f5c531. |
 | `src/video_core/texture_cache/discarded_ranges.h`, `discard_watch.h` |
-| Trecho contíguo GPU→dispositivo, com cache | `MemoryManager::DeviceContiguousSize` (32 entradas `contiguous_runs`) e `mapping_generation` (sobe em `Map`, `MapSparse`, `Unmap`) | `src/video_core/memory_manager.h`, `.cpp` |
+| Trecho contíguo GPU→dispositivo, com cache | `MemoryManager::DeviceContiguousSize` (32 entradas `contiguous_runs`) e `mapping_generation` (`video_core/map_generation.h`: sobe na entrada e na saída de `Map`, `MapSparse`, `Unmap`; protocolo do leitor no cabeçalho) | `src/video_core/memory_manager.h`, `.cpp` |
 | Memória modificada pela GPU ou pela CPU, por página | `memory_tracker_base.h` e `word_manager.h`; `BufferCache::IsRegionGpuModified` (`gpu_modified_ranges`) | `src/video_core/buffer_cache/` |
 | Estatísticas da thread de trás e do quadro | `BackStats` (`Enabled()`, `Stamp()`, `Add`), FrameStats (`frame_stats.h`), D2 a D5 | `src/video_core/back_thread_stats.h`, `frame_stats.h`, `fence_wait_stats.h` |
 | Escolha de comportamento com valor padrão, log e A/B | políticas L4 (`EDEN_POLICY`) | `src/core/policy_registry.h`; `docs/l4-policy-design.md` |
@@ -162,6 +162,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/frame_stats_session.h` | Glue of the completion-cadence statistics (docs/frame-stats-design.md): the real clock, the |
 | `src/video_core/gpu_timestamp.h` | The GPU timestamp of query reports (docs/ocarina-walk-design.md 9.1, P-1). Own port of |
 | `src/video_core/held_write_merge.h` | Compatibility signature; the leaf owns the strict parser and the registry reports errors. |
+| `src/video_core/map_generation.h` | The mapping generation of one GPU address space (docs/gpu-contract-inventory.md 7.9.37, P1): a change scope that bumps on entry and on exit, and the reader protocol of every result kept from the page table |
 | `src/video_core/mesh_draw.h` | Task and mesh pipelines and draws (B4 step 7, docs/native-shader-gaps.md S15.44 and S15.48; S15-D15 in S15.37): |
 | `src/video_core/mesh_state.h` | The state a Switch 2 task or mesh program is translated with (B4, docs/native-shader-gaps.md S15.37 S15-B4, S15-D16 |
 | `src/video_core/mesh_stats.h` | The [Mesh] line (B4 step 8, docs/native-shader-gaps.md S15.44 and S15.48): task and mesh pipelines and draws per |

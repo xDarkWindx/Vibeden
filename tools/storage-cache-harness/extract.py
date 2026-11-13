@@ -22,6 +22,7 @@ def generate(root=ROOT):
     cache = (root/'src/video_core/buffer_cache/buffer_cache.h').read_text()
     base = (root/'src/video_core/buffer_cache/buffer_cache_base.h').read_text()
     stats = (root/'src/video_core/back_thread_stats.cpp').read_text()
+    mm = (root/'src/video_core/memory_manager.cpp').read_text()
     vk = (root/'src/video_core/renderer_vulkan/vk_rasterizer.cpp').read_text()
     gl = (root/'src/video_core/renderer_opengl/gl_rasterizer.cpp').read_text()
     result = []
@@ -36,6 +37,9 @@ def generate(root=ROOT):
                    'Binding BufferCache<P>::StorageBufferBinding', 'Binding BufferCache<P>::NativeStorageBinding',
                    'VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding']:
         result.append('template<class P>\n' + block(cache, anchor))
+    # Inventory 7.9.37 (P1): the three writers of the page table, over a fake page table that records what it sees.
+    for anchor in ['GPUVAddr MemoryManager::Map(', 'GPUVAddr MemoryManager::MapSparse(', 'void MemoryManager::Unmap(']:
+        result.append(block(mm, anchor).replace('MemoryManager::', 'FakeMemoryManager::', 1))
     result.append('template<class P>\n' + block(base, 'void QueueDownload').replace('void QueueDownload', 'void BufferCache<P>::QueueDownload',1))
     # The whole report block, including counter exchange and real format arguments.
     pos = stats.index('const u64 native_bindings = Take(')

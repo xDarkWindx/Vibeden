@@ -24,3 +24,8 @@ Queue bytes count spans submitted after the CPU-read filter, before coalescing (
 Copied bytes count actual live intersections written to guest memory by PopAsyncBuffers. These are all buffer
 ranges, not exclusively native SSBOs; synchronous downloads are outside this async-copy counter. Native dispatches
 count recorded native commands, including indirect commands, not attempts rejected before recording or GPU completion.
+
+Inventory 7.9.37 (CQ2). P1: `video_core/map_generation.h` is compiled as is, and the real bodies of
+`MemoryManager::Map`, `MapSparse` and `Unmap` are extracted over `FakeMemoryManager` (fakes.h), whose table operations
+record the generation they see and whether the command map mutex is held. Not covered: that the exit bump happens
+before the mutex is released (the fake cannot observe the order of the two destructors), and the real page table.

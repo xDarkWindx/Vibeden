@@ -31,7 +31,16 @@ GROUPS=[
  (ROOT/'src/video_core/buffer_cache/cache_buffer_size.h','video_core/buffer_cache/cache_buffer_size.h', {
    'cache-narrowing-restored': ('if (end < begin || size == 0 || size > (std::numeric_limits<u32>::max)()) {','if (false) {'),
  }),
+ # Inventory 7.9.37 (P1): the change scope of the map generation.
+ (ROOT/'src/video_core/map_generation.h','video_core/map_generation.h', {
+   'generation-no-exit-bump': ('~ChangeScope() {\n            generation.Bump();', '~ChangeScope() {\n            (void)generation;'),
+   'generation-no-entry-bump': ('noexcept : generation{generation_} {\n            generation.Bump();', 'noexcept : generation{generation_} {\n            (void)generation;'),
+ }),
  (recipes,'recipes.h', {
+   'map-without-scope': ('const auto change = mapping_generation.Change();\n    if (is_big_pages)\n        return BigPageTableOp(gpu_addr, dev_addr', 'if (is_big_pages)\n        return BigPageTableOp(gpu_addr, dev_addr'),
+   'map-sparse-without-scope': ('const auto change = mapping_generation.Change();\n    if (is_big_pages)\n        return BigPageTableOp(gpu_addr, 0,', 'if (is_big_pages)\n        return BigPageTableOp(gpu_addr, 0,'),
+   'unmap-without-scope': ('const auto change = mapping_generation.Change();\n    // Local scratch', '// Local scratch'),
+   'unmap-scope-before-the-early-return': ('    if (size == 0) {\n        return;\n    }\n    std::unique_lock<std::shared_mutex> command_lock;', '    const auto early_change = mapping_generation.Change();\n    if (size == 0) {\n        return;\n    }\n    std::unique_lock<std::shared_mutex> command_lock;'),
    'native-cache-page-omitted': ('EffectiveStorageRangeLimit(runtime.GetMaxStorageBufferRange(), CACHING_PAGESIZE)', 'EffectiveStorageRangeLimit(runtime.GetMaxStorageBufferRange())'),
    'union-narrowing-restored': ('size = VideoCommon::CheckedCacheBufferRange(overlap.begin, overlap.end).size;', 'size = static_cast<u32>(overlap.end - overlap.begin);'),
    'refused-union-left-picked': ('slot_buffers[id].Unpick();', '(void)id;'),

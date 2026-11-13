@@ -125,3 +125,35 @@ public:
     void TouchBuffer(Buffer&,BufferId) {}
     void DeleteBuffer(BufferId id,bool) { slot_buffers.values[id.index].reset(); }
 };
+
+// Inventory 7.9.37 (P1): the members the real Map, MapSparse and Unmap use. The table operations only record the
+// generation they see and whether the command map mutex is held.
+enum class PTEKind : u8 { PITCH = 0, INVALID = 0xff };
+struct FakeMemoryManager {
+    enum class EntryType : u64 { Free = 0, Reserved = 1, Mapped = 2 };
+    struct Op { u64 generation; bool big; EntryType type; bool locked; };
+    struct Rasterizer {
+        FakeMemoryManager* owner{};
+        void UnmapMemory(DAddr, size_t) { owner->Record(false, EntryType::Free); }
+    };
+    std::unique_ptr<std::shared_mutex> command_map_mutex;
+    VideoCommon::MapGeneration mapping_generation;
+    std::vector<Op> ops;
+    Rasterizer raster{this};
+    Rasterizer* rasterizer = &raster;
+    bool Locked() const {
+        if (!command_map_mutex) return false;
+        if (command_map_mutex->try_lock_shared()) { command_map_mutex->unlock_shared(); return false; }
+        return true;
+    }
+    void Record(bool big, EntryType type) { ops.push_back({mapping_generation.Read(), big, type, Locked()}); }
+    GPUVAddr PageTableOp(GPUVAddr a, DAddr, size_t, PTEKind, EntryType t) { Record(false, t); return a; }
+    GPUVAddr BigPageTableOp(GPUVAddr a, DAddr, size_t, PTEKind, EntryType t) { Record(true, t); return a; }
+    template <bool is_gpu_address>
+    void GetSubmappedRangeImpl(GPUVAddr, size_t, boost::container::small_vector<std::pair<DAddr, size_t>, 32>& r) const {
+        r.emplace_back(DAddr{0x1000}, size_t{0x1000});
+    }
+    GPUVAddr Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size, PTEKind kind, bool is_big_pages);
+    GPUVAddr MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages);
+    void Unmap(GPUVAddr gpu_addr, std::size_t size);
+};

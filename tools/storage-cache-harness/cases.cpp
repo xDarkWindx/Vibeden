@@ -7,6 +7,8 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <shared_mutex>
+#include <stdexcept>
 #include <span>
 #include <string>
 #include <vector>
@@ -21,6 +23,7 @@
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/buffer_base.h"
 #include "video_core/buffer_cache/usage_tracker.h"
+#include "video_core/map_generation.h"
 
 namespace VideoCommon::BackStats {
 extern const int mode = std::getenv("EDEN_BACK_THREAD_STATS") ? 1 : 0;
@@ -509,4 +512,76 @@ TEST_CASE("A compute storage binding marks what its dispatch resolves from the p
     // A null pointer binds nothing.
     cache.gpu.words[descriptor]=0;
     REQUIRE(cache.ComputeStorageBufferBinding(descriptor,0,true,extent).size==0);
+}
+
+TEST_CASE("A change scope moves the map generation on entry and on exit, also on an early return", "[storage-cache]") {
+    // Inventory 7.9.37 (P1): video_core/map_generation.h.
+    VideoCommon::MapGeneration generation;
+    const u64 start=generation.Read();
+    {
+        const auto change=generation.Change();
+        REQUIRE(generation.Read()==start+1);
+    }
+    REQUIRE(generation.Read()==start+2);
+    const auto early=[&](bool leave) {
+        const auto change=generation.Change();
+        if (leave) return 1;
+        return 2;
+    };
+    REQUIRE(early(true)==1);
+    REQUIRE(generation.Read()==start+4);
+    REQUIRE_THROWS_AS([&] { const auto change=generation.Change(); throw std::runtime_error("x"); }(),std::runtime_error);
+    REQUIRE(generation.Read()==start+6);
+    // A reader that follows the protocol: a value read during a change never matches once the change is over.
+    u64 seen{};
+    {
+        const auto change=generation.Change();
+        seen=generation.Read();
+    }
+    REQUIRE(seen!=generation.Read());
+}
+
+TEST_CASE("Map, MapSparse and Unmap change the page table inside one change scope, under the command lock", "[storage-cache]") {
+    // Inventory 7.9.37 (P1): the real bodies over a recording page table. Each table operation sees the entry bump and
+    // not yet the exit bump; once the writer returns, the generation is past both.
+    using Type=FakeMemoryManager::EntryType;
+    for (const bool with_mutex : {false,true}) {
+        INFO("command map mutex " << with_mutex);
+        FakeMemoryManager mm;
+        if (with_mutex) mm.command_map_mutex=std::make_unique<std::shared_mutex>();
+        u64 before=mm.mapping_generation.Read();
+        for (const bool big : {false,true}) {
+            mm.ops.clear();
+            REQUIRE(mm.Map(0x10000,0x20000,0x1000,PTEKind::PITCH,big)==0x10000);
+            REQUIRE(mm.ops.size()==1);
+            REQUIRE(mm.ops[0].big==big);
+            REQUIRE(mm.ops[0].type==Type::Mapped);
+            REQUIRE(mm.ops[0].generation==before+1);
+            REQUIRE(mm.ops[0].locked==with_mutex);
+            REQUIRE(mm.mapping_generation.Read()==before+2);
+            before+=2;
+            mm.ops.clear();
+            REQUIRE(mm.MapSparse(0x10000,0x1000,big)==0x10000);
+            REQUIRE(mm.ops.size()==1);
+            REQUIRE(mm.ops[0].type==Type::Reserved);
+            REQUIRE(mm.ops[0].generation==before+1);
+            REQUIRE(mm.ops[0].locked==with_mutex);
+            REQUIRE(mm.mapping_generation.Read()==before+2);
+            before+=2;
+        }
+        mm.ops.clear();
+        mm.Unmap(0x10000,0x1000);
+        REQUIRE(mm.ops.size()==3); // the rasterizer unmap, then the big and the small table
+        for (const auto& op : mm.ops) {
+            REQUIRE(op.generation==before+1);
+            REQUIRE(op.locked==with_mutex);
+        }
+        REQUIRE(mm.mapping_generation.Read()==before+2);
+        before+=2;
+        // An empty unmap changes nothing and does not move the generation.
+        mm.ops.clear();
+        mm.Unmap(0x10000,0);
+        REQUIRE(mm.ops.empty());
+        REQUIRE(mm.mapping_generation.Read()==before);
+    }
 }

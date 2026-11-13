@@ -22,6 +22,7 @@
 #include "common/scratch_buffer.h"
 #include "common/sparse_large_vector.h"
 #include "video_core/invalidation_accumulator.h"
+#include "video_core/map_generation.h"
 #include "video_core/cache_types.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/pte_kind.h"
@@ -182,7 +183,8 @@ public:
 
 public:
     std::shared_mutex* CommandMapMutex() const { return command_map_mutex.get(); }
-    u64 CommandMapGeneration() const { return mapping_generation.load(std::memory_order_acquire); }
+    /// Inventory 7.9.37 (P1): see the reader protocol in video_core/map_generation.h.
+    u64 CommandMapGeneration() const { return mapping_generation.Read(); }
 private:
     std::unique_ptr<std::shared_mutex> command_map_mutex;
     template <typename FuncMapped, typename FuncReserved, typename FuncUnmapped>
@@ -218,7 +220,7 @@ private:
         bool complete{}; ///< The walk stopped at a discontinuity, not at its length limit.
     };
     [[nodiscard]] ContiguousRun WalkContiguousRun(GPUVAddr gpu_addr, std::size_t limit) const;
-    std::atomic<u64> mapping_generation{1};
+    VideoCommon::MapGeneration mapping_generation;
     mutable std::mutex contiguous_mutex;
     mutable std::array<ContiguousRun, 32> contiguous_runs{};
     mutable std::size_t contiguous_next{};

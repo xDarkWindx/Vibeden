@@ -221,7 +221,8 @@ void MemoryManager::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) 
 GPUVAddr MemoryManager::Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size, PTEKind kind, bool is_big_pages) {
     std::unique_lock<std::shared_mutex> command_lock;
     if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
-    ++mapping_generation;
+    // Inventory 7.9.37 (P1): declared after the lock, so the exit bump happens before it is released.
+    const auto change = mapping_generation.Change();
     if (is_big_pages)
         return BigPageTableOp(gpu_addr, dev_addr, size, kind, EntryType::Mapped);
     return PageTableOp(gpu_addr, dev_addr, size, kind, EntryType::Mapped);
@@ -230,7 +231,8 @@ GPUVAddr MemoryManager::Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size,
 GPUVAddr MemoryManager::MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages) {
     std::unique_lock<std::shared_mutex> command_lock;
     if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
-    ++mapping_generation;
+    // Inventory 7.9.37 (P1): declared after the lock, so the exit bump happens before it is released.
+    const auto change = mapping_generation.Change();
     if (is_big_pages)
         return BigPageTableOp(gpu_addr, 0, size, PTEKind::INVALID, EntryType::Reserved);
     return PageTableOp(gpu_addr, 0, size, PTEKind::INVALID, EntryType::Reserved);
@@ -242,7 +244,8 @@ void MemoryManager::Unmap(GPUVAddr gpu_addr, std::size_t size) {
     }
     std::unique_lock<std::shared_mutex> command_lock;
     if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
-    ++mapping_generation;
+    // Inventory 7.9.37 (P1): declared after the lock, so the exit bump happens before it is released.
+    const auto change = mapping_generation.Change();
     // Local scratch (not the shared member): Unmap runs on service threads while the GPU thread flushes
     // the invalidation accumulator, and a shared small_vector corrupted under that overlap (host access
     // violation in GetSubmappedRangeImpl during MKW's native compute).
@@ -734,7 +737,8 @@ MemoryManager::ContiguousRun MemoryManager::WalkContiguousRun(GPUVAddr gpu_addr,
 }
 
 std::size_t MemoryManager::DeviceContiguousSize(GPUVAddr gpu_addr, std::size_t max_size) const {
-    const u64 generation = mapping_generation.load(std::memory_order_acquire);
+    // Reader protocol of video_core/map_generation.h: the generation before any entry of the table.
+    const u64 generation = mapping_generation.Read();
     std::scoped_lock lock{contiguous_mutex};
     for (const ContiguousRun& run : contiguous_runs) {
         if (run.generation != generation || gpu_addr < run.gpu_addr ||
