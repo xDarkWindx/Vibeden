@@ -15,5 +15,5 @@ Resposta: modelo 4.2 de `docs/handoff-template.md`, como uma seção nova no fim
 ```
 
 Material: o log do FE na RX 9070 XT está em `docs/logs/2026-11-13-fe-amd-daa290cd/`; o perfil da RTX 5060 Ti em
-`docs/reference/host-rtx5060ti-610.88/`. O `vulkaninfo --json` da RX 9070 XT ainda não está no repositório: se o usuário
-o entregar, guardar em `docs/reference/host-rx9070xt-<driver>/` no mesmo formato.
+`docs/reference/host-rtx5060ti-610.88/`. O da RX 9070 XT está em `docs/reference/host-rx9070xt-2.0.416/` (a tabela
+lado a lado em `docs/reference/README.md`): mínimo de subgrupo 32, compute entre os estágios em que o tamanho pode ser exigido.

@@ -75,3 +75,23 @@ conjunto; alinhamento mínimo de storage 16; `maxComputeSharedMemorySize` 49.152
 fp32, **sem** preservação nem descarte de denormal em fp32 (o que tira o M-12 de `native-shader-gaps.md` S16.16 desta
 máquina). Tem identificadores do dispositivo: uso interno, como o resto da pasta.
 
+**Segunda placa do usuário (`host-rx9070xt-2.0.416/`).** `vulkaninfo-profile.json.xz`: o mesmo perfil para a **AMD Radeon RX
+9070 XT**, driver 2.0.416 (`26.10.2 (LLPC)`), mandado em 2026-11-13. O que já se lê dele (conferido no arquivo), ao lado do
+da RTX 5060 Ti:
+
+| | RTX 5060 Ti (610.88) | RX 9070 XT (2.0.416) |
+| --- | --- | --- |
+| subgrupo: tamanho, mínimo, máximo | 32, 32, 32 | **64, 32, 64** |
+| `subgroupSizeControl`, `computeFullSubgroups` | sim | sim, sim |
+| estágios em que se pode **exigir** o tamanho | todos os listados, com task e mesh | **fragmento, compute, task, mesh** (vértice, tesselação e geometria não) |
+| estágios com operações de subgrupo | todos, com task e mesh | todos, com task e mesh |
+| operações de subgrupo | 11 | 10 (com shuffle, shuffle relativo, voto, cédula, quad) |
+| `VK_EXT_mesh_shader` | sim | sim (256 vértices, 256 primitivas) |
+| `VK_KHR_cooperative_matrix` | não conferido | sim |
+| alinhamento mínimo de storage | 16 | **4** |
+| `maxComputeSharedMemorySize` | 49.152 | **32.768** |
+| denormal em fp32 (preservar, descartar) | não, não | sim, sim; independência só em 32 bits |
+
+**O que isso responde para o pedido de `hmma-design.md`:** na RX 9070 XT o subgrupo pode ser exigido em 32 lanes em
+compute (mínimo 32, compute entre os estágios exigíveis, controle de tamanho presente). A etapa 1 do pedido cobre a placa.
+

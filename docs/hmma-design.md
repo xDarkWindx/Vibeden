@@ -110,9 +110,11 @@ pulados; log em `docs/logs/2026-11-13-fe-amd-daa290cd/`).
   conferir e dizer).
 - **Não muda:** nada na NVIDIA (o perfil já garante 32); a recusa continua, com a mesma mensagem, onde 32 não pode ser
   exigido; nenhuma conta do HMMA; as operações de warp fora do HMMA (ficam para um item próprio, com o mesmo critério).
-- **Precisa do `vulkaninfo --json` da RX 9070 XT** (o usuário gera na máquina dela) para saber `minSubgroupSize`,
-  `maxSubgroupSize` e `requiredSubgroupSizeStages`. Sem ele, o codador implementa a condição geral e diz que não sabe se
-  a placa cai nela; não supõe valores.
+- **O `vulkaninfo` da RX 9070 XT chegou em 2026-11-13** (`docs/reference/host-rx9070xt-2.0.416/`, tabela em
+  `docs/reference/README.md`; conferido no arquivo): subgrupo 64, **mínimo 32**, máximo 64; `subgroupSizeControl` e
+  `computeFullSubgroups` presentes; tamanho exigível em **fragmento, compute, task e mesh**. Logo a etapa 1 cobre a
+  placa em compute. Atenção a duas diferenças do mesmo perfil que o caminho do HMMA pode tocar:
+  `maxComputeSharedMemorySize` 32.768 (49.152 na NVIDIA) e alinhamento mínimo de storage 4 (16 na NVIDIA).
 - Testes: os casos de HMMA que já existem (`tools/native-hmma-harness`, casos de `native_shader.cpp` com o perfil em
   modos) ganham um perfil "máximo 64, 32 exigível" (aceita, mesma emissão do perfil de 32) e um "máximo 64, 32 não
   exigível" (recusa); cada um falha sem a mudança. `CACHE_VERSION` não muda (nenhum programa aceito hoje muda de saída).
