@@ -355,6 +355,16 @@ TEST_CASE("The environment of a dumped shader is read back as written, and a dam
     REQUIRE_FALSE(Parse(std::string{text}.insert(text.find("end"), "unknown 1\n")).env);
     REQUIRE_FALSE(Parse("vibeden-shader-env 2\nend\n").env);
     REQUIRE_FALSE(Parse("").env);
+    // S15-B8: a constant buffer word given twice (even with the same value) and anything after the terminator are
+    // refused; blank lines after it are not content.
+    const auto repeated = Parse(std::string{text}.insert(text.find("end"), "cbuf 1 0x10 0x63\n"));
+    REQUIRE_FALSE(repeated.env);
+    REQUIRE(repeated.error.find("read twice") != std::string::npos);
+    REQUIRE_FALSE(Parse(std::string{text}.insert(text.find("end"), "cbuf 1 0x10 0xdeadbeef\n")).env);
+    const auto trailing = Parse(text + "unknown 1\n");
+    REQUIRE_FALSE(trailing.env);
+    REQUIRE(trailing.error.find("after end") != std::string::npos);
+    REQUIRE(Parse(text + "\n  \n").env.has_value());
 
     // S15.60: the optional graphics fields round-trip; a file without them (as the dumps of c5ab548) still reads.
     REQUIRE_FALSE(parsed.env->stage.has_value());

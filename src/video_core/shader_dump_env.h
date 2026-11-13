@@ -143,6 +143,12 @@ struct Parsed {
             if (words.size() != 1 || std::ranges::find(seen, false) != seen.end()) {
                 return {{}, "line " + std::to_string(index + 1) + ": end before every field"};
             }
+            // S15-B8: nothing but blank lines after the terminator.
+            for (std::size_t after = index + 1; after < lines.size(); ++after) {
+                if (lines[after].find_first_not_of(" \t\r") != std::string_view::npos) {
+                    return {{}, "line " + std::to_string(after + 1) + ": content after end"};
+                }
+            }
             return {env, {}};
         }
         static constexpr std::array<std::string_view, 6> scalar_keys{
@@ -206,6 +212,12 @@ struct Parsed {
         if (key != "cbuf" || words.size() != 4 || !number(words[1], read.bank) || !number(words[2], read.offset) ||
             !number(words[3], read.value)) {
             return bad();
+        }
+        // S15-B8: one value per constant buffer word; a second one would make the reader pick by file order.
+        if (std::ranges::any_of(env.cbuf_reads, [&](const CbufRead& other) {
+                return other.bank == read.bank && other.offset == read.offset;
+            })) {
+            return {{}, "line " + std::to_string(index + 1) + ": constant buffer word read twice"};
         }
         env.cbuf_reads.push_back(read);
     }
