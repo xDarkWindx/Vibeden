@@ -17,6 +17,7 @@
 #include "shader_recompiler/frontend/ampere/instruction.h"
 #include "shader_recompiler/frontend/ampere/lowering/context.h"
 #include "shader_recompiler/frontend/ampere/lowering/dispatch.h"
+#include "shader_recompiler/frontend/ampere/lowering/flow.h"
 #include "shader_recompiler/frontend/ampere/lowering/scan.h"
 #include "shader_recompiler/frontend/ampere/lowering/encodings.h"
 #include "shader_recompiler/frontend/ampere/lowering/registers.h"
@@ -66,97 +67,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
     const auto fail = [&](u32 index, std::string_view reason) { return program.Fail(index, reason); };
     const auto finish = [&](u32 index) { return program.Finish(index); };
     if (code.empty() || code.size() > 65536) return fail(0, "invalid native program size");
-    const auto branches_to = [&](u32 at, u32 pred, s64 destination) {
-        if (at >= code.size()) return false;
-        const auto& branch = code[at];
-        return branch.words[0] == ((pred << 12) | 0x947) && branch.words[2] == 0x03800000 &&
-               s64{at + 1} * 16 + static_cast<s32>(branch.words[1]) == destination;
-    };
-    // A branch at `at` (guard `pred`, no second condition) to straight-line code that reaches
-    // `join` by falling into it or through one unconditional branch to it, and that nothing else
-    // enters: the instruction before the code is an unconditional branch, and no other branch
-    // lands in it. For a cancellation, the canceled tokens then meet the join's SYNC exactly as
-    // when the branch goes to the join itself (a loop break in Donkey Kong Bananza's compute,
-    // @P0 BREAK B3; @P0 BRA to moves and a BRA to BSYNC B2).
-    const auto branches_through_exclusive_path_to = [&](u32 at, u32 pred, s64 join) {
-        if (at >= code.size() || join < 0 || join % 16 || static_cast<u64>(join / 16) >= code.size()) return false;
-        const auto& branch = code[at];
-        if (branch.words[0] != ((pred << 12) | 0x947) || branch.words[2] != 0x03800000) return false;
-        const s64 target = s64{at + 1} * 16 + static_cast<s32>(branch.words[1]);
-        if (target == join) return true;
-        if (target <= 0 || target % 16 || target > join) return false;
-        const auto unconditional = [](const Instruction& op) {
-            return op.Bits(0, 12) == 0x947 && op.Bits(12, 4) == 7 && op.words[2] == 0x03800000;
-        };
-        const auto destination = [&](u32 where) {
-            return s64{where + 1} * 16 + static_cast<s32>(code[where].words[1]);
-        };
-        if (!unconditional(code[target / 16 - 1])) return false;
-        s64 end = join / 16; // the last instruction of the path (exclusive of the join itself)
-        for (s64 k = target / 16; k < join / 16; ++k) {
-            const u32 op = code[k].Bits(0, 12);
-            const bool control = op == 0x947 || op == 0x945 || op == 0x941 || op == 0x942 || op == 0x944 ||
-                                 op == 0x948 || op == 0x949 || op == 0x94d || op == 0x950 || op == 0x958 ||
-                                 op == 0x95b;
-            if (!control) continue;
-            if (!unconditional(code[k]) || destination(static_cast<u32>(k)) != join) return false;
-            end = k;
-            break;
-        }
-        for (u32 other = 0; other < code.size(); ++other) {
-            if (other == at || code[other].Bits(0, 12) != 0x947) continue;
-            const u64 raw = code[other].words[1] | (u64{code[other].words[2] & 0x3ffff} << 32);
-            const s64 landing = s64{other + 1} * 16 + (static_cast<s64>(raw << 14) >> 14);
-            if (landing >= target && landing <= end * 16) return false;
-        }
-        return true;
-    };
-    if (has_barrier_break) {
-        std::vector<u32> scopes;
-        for (u32 at = 0; at < code.size(); ++at) {
-            const auto& op = code[at];
-            if (op.Bits(0, 12) == 0x945) scopes.push_back(at);
-            else if (op.Bits(0, 12) == 0x941 && !scopes.empty()) scopes.pop_back();
-            else if (op.Bits(0, 12) == 0x942 && scopes.size() >= 2 && at + 1 < code.size()) {
-                const auto& inner = code[scopes.back()];
-                const u32 parent_index = scopes[scopes.size() - 2];
-                const auto& parent = code[parent_index];
-                const s64 join = s64{parent_index} * 16 + static_cast<s32>(parent.words[1]);
-                const s64 inner_join = s64{scopes.back()} * 16 + static_cast<s32>(inner.words[1]);
-                const u32 pred = op.Bits(12, 4);
-                const bool split_exit = (pred & 7) != 7 &&
-                    branches_to(at + 1, pred ^ 8U, inner_join) && branches_to(at + 2, 7, join);
-                if (op.Bits(16, 4) == inner.Bits(16, 4) &&
-                    (branches_through_exclusive_path_to(at + 1, pred, join) || split_exit))
-                    cancellation_parent_scopes.push_back(parent_index);
-            }
-        }
-    }
-    const auto writes_link = [](const Instruction& instruction, u32 link) {
-        const u32 op = instruction.Bits(0, 12);
-        if (op == 0x20c || op == 0x80c || op == 0xa0c || op == 0xc0c ||
-            op == 0x20b || op == 0x80b || op == 0xa0b || op == 0x918 || op == 0x947 || op == 0x950) return false;
-        const u32 destination = instruction.Bits(16, 8);
-        const u32 count = op == 0x83b ? 4U : op == 0x23c || op == 0x225 || op == 0x625 || op == 0x311 ? 2U : 1U;
-        return destination != 255 && link >= destination && link - destination < count;
-    };
-    // True when control can enter (first, last] from outside it: a branch, call or reconvergence
-    // target there, or a computed branch anywhere.
-    const auto entered_from_outside = [&](u32 first, u32 last) {
-        for (u32 at = 0; at < code.size(); ++at) {
-            const u32 op = code[at].Bits(0, 12);
-            if (op == 0x949 || op == 0x958) return true;
-            if (op != 0x947 && op != 0x945 && op != 0x944) continue;
-            if (at > first && at <= last) continue;
-            const auto& branch = code[at];
-            const u64 raw = branch.words[1] | (u64{branch.words[2] & 0x3ffffU} << 32);
-            s64 relative = op == 0x945 ? s64{static_cast<s32>(branch.words[1])} : (static_cast<s64>(raw << 14) >> 14);
-            if (op == 0x947 && (branch.words[2] & ~0x3ffffU) == 0x0b800000U) relative &= ~s64{3};
-            const s64 target = s64{at} * 16 + 16 + relative;
-            if (target > s64{first} * 16 && target <= s64{last} * 16) return true;
-        }
-        return false;
-    };
+    Lowering::ScanCancellationParentScopes(program);
     for (u32 index = 0; index < code.size(); ++index) {
         // The instruction's state lives in Lowering::Context (lowering/context.h), built anew for every instruction;
         // the names below refer to its members, so the helpers read the values the forms leave there.
@@ -174,7 +85,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                     active_link = call_links[call];
                 }
             }
-            if (active_link && writes_link(insn, *active_link))
+            if (active_link && Lowering::WritesLink(insn, *active_link))
                 return fail(index, "native callee overwrites link register");
         }
         // Scratch values and emulated uniform state occupy reserved high GPRs.
@@ -3425,9 +3336,9 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 if (setup == ~0U) return fail(index, "native call linkage mode");
                 link = code[setup].Bits(16, 8);
                 for (u32 cursor = setup + 1; cursor < index; ++cursor) {
-                    if (writes_link(code[cursor], link)) return fail(index, "native call linkage mode");
+                    if (Lowering::WritesLink(code[cursor], link)) return fail(index, "native call linkage mode");
                 }
-                if (entered_from_outside(setup, index)) return fail(index, "native call linkage mode");
+                if (Lowering::EnteredFromOutside(code, setup, index)) return fail(index, "native call linkage mode");
             }
             const u64 raw = insn.words[1] | (u64{insn.words[2] & 0x3ffff} << 32);
             const s64 relative = static_cast<s64>(raw << 14) >> 14;
@@ -3464,7 +3375,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                          op != 0x210 && op != 0x810 && op != 0x311 && op != 0x312 &&
                          op != 0x20c && op != 0x207 && op != 0x807 &&
                          op != 0xe24 && op != 0x348 && op != 0x589) ||
-                        writes_link(body, return_reg)) {
+                        Lowering::WritesLink(body, return_reg)) {
                         inplace_link = false;
                         break;
                     }
@@ -3478,7 +3389,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 upper_link_ready = false;
                 for (u32 cursor = index; cursor > active_entry; --cursor) {
                     const auto& body = code[cursor - 1];
-                    if (!writes_link(body, return_reg + 1)) continue;
+                    if (!Lowering::WritesLink(body, return_reg + 1)) continue;
                     upper_link_setup = cursor - 1;
                     upper_link_ready = body.words[1] == 0 &&
                         ((body.words[0] == (0x7802U | ((return_reg + 1) << 16)) && body.words[2] == 0xf00) ||
@@ -3494,15 +3405,15 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                   code[index - 2].words[1] == *active_link && code[index - 2].words[2] == 0xf00 && upper_link_ready)) {
                 u32 copy = ~0U, upper = ~0U;
                 for (u32 cursor = index; cursor > active_entry; --cursor) {
-                    if (copy == ~0U && writes_link(code[cursor - 1], return_reg)) copy = cursor - 1;
-                    if (upper == ~0U && writes_link(code[cursor - 1], return_reg + 1)) upper = cursor - 1;
+                    if (copy == ~0U && Lowering::WritesLink(code[cursor - 1], return_reg)) copy = cursor - 1;
+                    if (upper == ~0U && Lowering::WritesLink(code[cursor - 1], return_reg + 1)) upper = cursor - 1;
                 }
                 if (copy != ~0U && upper != ~0U && code[copy].words[0] == (0x00007202U | (return_reg << 16)) &&
                     code[copy].words[1] == *active_link && code[copy].words[2] == 0xf00 && code[upper].words[1] == 0 &&
                     ((code[upper].words[0] == (0x7802U | ((return_reg + 1) << 16)) && code[upper].words[2] == 0xf00) ||
                      (code[upper].words[0] == (0xff007424U | ((return_reg + 1) << 16)) &&
                       code[upper].words[2] == 0x078e00ff)) &&
-                    !entered_from_outside(std::min(copy, upper), index)) {
+                    !Lowering::EnteredFromOutside(code, std::min(copy, upper), index)) {
                     moved_link = true;
                     upper_link_ready = true;
                 }
@@ -3614,9 +3525,9 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const s64 join = barrier_targets[barrier_targets.size() - 2] - 16;
                 const s64 inner_join = barrier_targets.back() - 16;
                 const bool split_exit = (native_predicate & 7) != 7 &&
-                    branches_to(index + 1, native_predicate ^ 8U, inner_join) &&
-                    branches_to(index + 2, 7, join);
-                if ((branches_through_exclusive_path_to(index + 1, native_predicate, join) || split_exit) &&
+                    Lowering::BranchesTo(code, index + 1, native_predicate ^ 8U, inner_join) &&
+                    Lowering::BranchesTo(code, index + 2, 7, join);
+                if ((Lowering::BranchesThroughExclusivePathTo(code, index + 1, native_predicate, join) || split_exit) &&
                     join >= barrier_targets.back() && join % 16 == 0 &&
                     static_cast<u64>(join / 16) < code.size() &&
                     code[join / 16].words[0] == ((barrier_tokens[barrier_tokens.size() - 2] << 16) | 0x7941) &&
