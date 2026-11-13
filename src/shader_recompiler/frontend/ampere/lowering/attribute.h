@@ -29,10 +29,10 @@ inline Outcome LowerAttributeLoadStore(Context& ctx) {
     if (address % 4 || address + components * 4 > 0x400 || ctx.insn.Bits(24, 8) != 255) {
         return ctx.Fail("native attribute address or indexing");
     }
-    const u32 value_reg = ctx.opcode == 0x321 ? static_cast<u32>(ctx.dest) : ctx.insn.Bits(32, 8);
+    const u32 value_reg = ctx.opcode == 0x321 ? static_cast<u32>(ctx.dest) : ctx.Reg(32);
     if (value_reg + components > ctx.program.reserved_register && !(ctx.opcode == 0x322 && value_reg == 255))
         return ctx.Fail("native attribute register range");
-    const u32 vertex = ctx.opcode == 0x321 ? ctx.insn.Bits(32, 8) : ctx.insn.Bits(64, 8);
+    const u32 vertex = ctx.opcode == 0x321 ? ctx.Reg(32) : ctx.Reg(64);
     if (ctx.opcode == 0x322 && value_reg == 255 && components > 1) { // [merge-ast-rz]
         // Maxwell increments a vector store's source register, which would wrap RZ.
         // Preserve the native all-zero vector by emitting scalar RZ stores instead.
@@ -81,13 +81,13 @@ inline Outcome LowerGeometryOutput(Context& ctx) {
     // host keeps no output handle, so OUTFINAL only passes the handle through.
     const u32 type = ctx.insn.Bits(78, 2);
     if (ctx.insn.Bits(80, 12) || ctx.insn.Bits(64, 14)) return ctx.Fail("native OUT mode");
-    const u32 a = ctx.insn.Bits(24, 8);
+    const u32 a = ctx.Reg(24);
     if (type == 0) {
         if (ctx.dest != 255) ctx.Emit(ctx.Base(MaxwellOp::MovRegister) | (u64{15} << 39) | (u64{a} << 20));
         return Outcome::Lowered;
     }
     if (ctx.opcode == 0x324) {
-        ctx.Emit(ctx.Base(MaxwellOp::OutRegister) | (u64{a} << 8) | (u64{ctx.insn.Bits(32, 8)} << 20) |
+        ctx.Emit(ctx.Base(MaxwellOp::OutRegister) | (u64{a} << 8) | (u64{ctx.Reg(32)} << 20) |
              (u64{type} << 39));
     } else {
         if (ctx.insn.words[1] >= (1U << 19)) return ctx.Fail("native OUT stream immediate");
@@ -132,7 +132,7 @@ inline Outcome LowerInternalStageBuffer(Context& ctx) {
         if (ctx.opcode != 0x923 || ctx.insn.Bits(75, 5) || ctx.insn.Bits(40, 24))
             return ctx.Fail("native geometry ISBERD mode");
         if (ctx.dest != 255) {
-            ctx.Emit(ctx.Base(MaxwellOp::MovRegister) | (u64{15} << 39) | (u64{ctx.insn.Bits(24, 8)} << 20));
+            ctx.Emit(ctx.Base(MaxwellOp::MovRegister) | (u64{15} << 39) | (u64{ctx.Reg(24)} << 20));
         }
         return Outcome::Lowered;
     }
@@ -148,8 +148,8 @@ inline Outcome LowerInternalStageBuffer(Context& ctx) {
     if ((ctx.insn.words[2] & ~0xf800U) != 0 || (region != 0 && region != 3) || write != output ||
         (!write && region != 3) || (!write && ctx.dest == 255))
         return ctx.Fail("native stage buffer access mode");
-    ctx.Emit(MaxwellOp::IsbeNx2 | ctx.predicate | (write ? u64{ctx.insn.Bits(32, 8)} : u64{ctx.dest}) |
-         (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{ctx.insn.Bits(40, 24)} << 20) |
+    ctx.Emit(MaxwellOp::IsbeNx2 | ctx.predicate | (write ? u64{ctx.Reg(32)} : u64{ctx.dest}) |
+         (u64{ctx.Reg(24)} << 8) | (u64{ctx.insn.Bits(40, 24)} << 20) |
          (u64{ctx.insn.Bits(75, 1)} << 44) | (u64{region == 3} << 45) |
          (u64{ctx.insn.Bits(78, 1)} << 46) | (u64{output} << 47) | (u64{write} << 48));
     return Outcome::Lowered;
@@ -236,35 +236,43 @@ inline constexpr RegisterOperand AttributeStoreRegisters[]{Src(32, &AttributeCom
 inline constexpr RegisterOperand StageBufferReadRegisters[]{Dst(16), Src(24)};
 inline constexpr RegisterOperand StageBufferWriteRegisters[]{Src(24), Src(32)};
 
+// IPA writes Rd (its 64-71 is the attribute index; 0x326 requires Rb = RZ and 0x526 reads a uniform offset); OUT writes
+// the new handle and reads the old one at 24 and the stream at 32 in the register form; LEPC writes a pair; CS2R writes
+// a pair (a form check keeps it below the reserve). The geometry exit stub, CSMTEST and S2UR name no vector register.
+inline constexpr RegisterOperand InterpolateRegisters[]{Dst(16)};
+inline constexpr RegisterOperand GeometryOutputRegisters[]{Dst(16), Src(24), Src(32)};
+inline constexpr RegisterOperand GeometryOutputImmediateRegisters[]{Dst(16), Src(24)};
+inline constexpr RegisterOperand RegisterPairDestinationRegisters[]{Dst(16, 2)};
+
 inline constexpr std::array AttributeHandlers{
     HandlerEntry{.opcode = 0x321, .handler = &LowerAttributeLoadStore, .registers = Declare(AttributeLoadRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x322, .handler = &LowerAttributeLoadStore, .registers = Declare(AttributeStoreRegisters, Shadow::Borrow)},
-    HandlerEntry{0x326, &LowerInterpolate},
+    HandlerEntry{.opcode = 0x326, .handler = &LowerInterpolate, .registers = Declare(InterpolateRegisters)},
     // No ISA row (S16.13). Rd and the uniform index (0-31), the base register field (32-39, which the form requires to be
     // RZ) and the attribute, bit 78 and mode that LowerInterpolateUniformOffset copies or compares (64-71, 78, 81-83, 91).
     HandlerEntry{.opcode = 0x526, .handler = &LowerInterpolateUniformOffset,
-                 .own = {{0xffffffffU, 0x000000ffU, 0x080e40ffU, 0xfffffe00U}, "IPA.UR (no ISA row)"}},
-    HandlerEntry{0x324, &LowerGeometryOutput},
-    HandlerEntry{0x924, &LowerGeometryOutput},
+                 .own = {{0xffffffffU, 0x000000ffU, 0x080e40ffU, 0xfffffe00U}, "IPA.UR (no ISA row)"}, .registers = Declare(InterpolateRegisters)},
+    HandlerEntry{.opcode = 0x324, .handler = &LowerGeometryOutput, .registers = Declare(GeometryOutputRegisters)},
+    HandlerEntry{.opcode = 0x924, .handler = &LowerGeometryOutput, .registers = Declare(GeometryOutputImmediateRegisters)},
     // No ISA row (S16.13): LEPC writes Rd (16-23) and nothing else may be set, as LowerLoadProgramCounter requires.
     HandlerEntry{.opcode = 0x34e, .handler = &LowerLoadProgramCounter,
-                 .own = {{0x00ffffffU, 0, 0, 0xfffffe00U}, "LEPC (no ISA row)"}},
+                 .own = {{0x00ffffffU, 0, 0, 0xfffffe00U}, "LEPC (no ISA row)"}, .registers = Declare(RegisterPairDestinationRegisters)},
     // No ISA row (S16.13): the geometry exit stub pair. 0x357 names a register in 24-31 (the Eglantine words carry R3)
     // and requires 16-23 and 32-95 clear; 0x957, which its form never checked (S16.9 M4), takes the same mask.
     HandlerEntry{.opcode = 0x357, .handler = &LowerGeometryExitStubSet,
-                 .own = {{0xff00ffffU, 0, 0, 0xfffffe00U}, "geometry exit setup (no ISA row)"}},
+                 .own = {{0xff00ffffU, 0, 0, 0xfffffe00U}, "geometry exit setup (no ISA row)"}, .registers = NoRegisters},
     HandlerEntry{.opcode = 0x957, .handler = &LowerGeometryExitStubFinish,
-                 .own = {{0xff00ffffU, 0, 0, 0xfffffe00U}, "geometry exit finish (no ISA row)"}},
+                 .own = {{0xff00ffffU, 0, 0, 0xfffffe00U}, "geometry exit finish (no ISA row)"}, .registers = NoRegisters},
     HandlerEntry{.opcode = 0x923, .handler = &LowerInternalStageBuffer, .registers = Declare(StageBufferReadRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x927, .handler = &LowerInternalStageBuffer, .registers = Declare(StageBufferWriteRegisters, Shadow::Borrow)},
     // No ISA row (S16.13; the only one the zip holds, 4 instances in Kirby Air Riders): the operand word (32-63), which
     // LowerShadingModeTest says does not matter, the two selector bits it accepts (77-78), the outputs (81-86) and the
     // input predicate (87-90). Rd/Ra (16-31) and every other selector bit stay refused, by the form or by this mask.
     HandlerEntry{.opcode = 0x80d, .handler = &LowerShadingModeTest,
-                 .own = {{0x0000ffffU, 0xffffffffU, 0x07fe6000U, 0xfffffe00U}, "CSMTEST (no ISA row)"}},
+                 .own = {{0x0000ffffU, 0xffffffffU, 0x07fe6000U, 0xfffffe00U}, "CSMTEST (no ISA row)"}, .registers = NoRegisters},
     HandlerEntry{.opcode = 0x919, .handler = &LowerSpecialRegister, .registers = Declare(SpecialRegisterRegisters, Shadow::Borrow)},
-    HandlerEntry{0x9c3, &LowerSpecialRegister},
-    HandlerEntry{0x805, &LowerSpecialRegisterPair},
+    HandlerEntry{.opcode = 0x9c3, .handler = &LowerSpecialRegister, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x805, .handler = &LowerSpecialRegisterPair, .registers = Declare(RegisterPairDestinationRegisters)},
 };
 
 } // namespace Shader::Ampere::Lowering
