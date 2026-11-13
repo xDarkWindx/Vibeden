@@ -84,7 +84,9 @@ using VideoCommon::GraphicsEnvironment;
 // 42: the native lowering refuses a SHFL lane register, a SUST data register or a multi-register operand that reaches
 // its reserve instead of reading its own state there (native-shader-gaps.md S16.28). No known program does; the bump
 // follows the rule that every change of the lowering's output drops the cached programs.
-constexpr u32 CACHE_VERSION = 42;
+// 43: constant propagation folds products by 0 and 1 and the recombined halves of an XMAD by 1 (native-shader-gaps.md
+// M16): the translation of any program with such multiplies changes, and a storage binding can move to its pointer.
+constexpr u32 CACHE_VERSION = 43;
 constexpr size_t VULKAN_CACHE_FLUSH_PIPELINES = 128;
 constexpr size_t VULKAN_CACHE_FLUSH_MIN_SECONDS = 30;
 constexpr std::array<char, 8> VULKAN_CACHE_MAGIC_NUMBER{'y', 'u', 'z', 'u', 'v', 'k', 'c', 'h'};

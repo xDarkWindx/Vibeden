@@ -337,6 +337,38 @@ bool FoldXmadMultiply(IR::Block& block, IR::Inst& inst) {
     return true;
 }
 
+/// Replaces (BitFieldUExtract(a, 16, 16) << 16) + BitFieldUExtract(a, 0, 16), in either operand order, with a. It is
+/// what an XMAD multiplication by 1 leaves once FoldIMul32 has folded its products by 0 and 1, and it is exact for any
+/// 32-bit a: the high half moved back into place plus the low half. Own port of FoldHalvesRecombine from Frizti/Fritchii
+/// 691c3a066f (also in Lichii); native-shader-gaps.md M16. The caller (FoldAdd) already leaves an addition with flag
+/// users alone.
+bool FoldHalvesRecombine(IR::Inst& inst) {
+    const IR::Value sixteen{16U};
+    for (size_t shifted = 0; shifted < 2; ++shifted) {
+        IR::Inst* const shl{inst.Arg(shifted).TryInstRecursive()};
+        IR::Inst* const low{inst.Arg(1 - shifted).TryInstRecursive()};
+        if (!shl || !low || shl->GetOpcode() != IR::Opcode::ShiftLeftLogical32 || shl->Arg(1) != sixteen) {
+            continue;
+        }
+        if (low->GetOpcode() != IR::Opcode::BitFieldUExtract || low->Arg(1) != IR::Value{0U} ||
+            low->Arg(2) != sixteen) {
+            continue;
+        }
+        IR::Inst* const high{shl->Arg(0).TryInstRecursive()};
+        if (!high || high->GetOpcode() != IR::Opcode::BitFieldUExtract || high->Arg(1) != sixteen ||
+            high->Arg(2) != sixteen) {
+            continue;
+        }
+        const IR::Value value{low->Arg(0).Resolve()};
+        if (high->Arg(0).Resolve() != value) {
+            continue;
+        }
+        inst.ReplaceUsesWith(value);
+        return true;
+    }
+    return false;
+}
+
 template <typename T>
 void FoldAdd(IR::Block& block, IR::Inst& inst) {
     if (inst.HasAssociatedPseudoOperation()) {
@@ -351,10 +383,41 @@ void FoldAdd(IR::Block& block, IR::Inst& inst) {
         return;
     }
     if constexpr (std::is_same_v<T, u32>) {
+        if (FoldHalvesRecombine(inst)) {
+            return;
+        }
         if (FoldXmadMultiply(block, inst)) {
             return;
         }
         if (FoldXmadMultiplyAdd(block, inst)) {
+            return;
+        }
+    }
+}
+
+/// Folds a 32-bit product by an immediate 0 (to 0) or 1 (to the other operand), exact for unsigned 32-bit arithmetic.
+/// An XMAD multiplication by a 16-bit immediate leaves such products behind (the products of the halves), and a native
+/// IMAD.WIDE pointer * 1 + offset then hid the pointer behind them from storage buffer tracking, which follows only
+/// additions. Own port of FoldIMul32 from Frizti/Fritchii 691c3a066f (also in Lichii); native-shader-gaps.md M16. A
+/// product with flag users is kept: none is emitted today, but folding it would orphan them.
+void FoldIMul32(IR::Inst& inst) {
+    if (FoldWhenAllImmediates(inst, [](u32 a, u32 b) { return a * b; })) {
+        return;
+    }
+    if (inst.HasAssociatedPseudoOperation()) {
+        return;
+    }
+    for (size_t factor = 0; factor < 2; ++factor) {
+        const IR::Value value{inst.Arg(factor)};
+        if (!value.IsImmediate()) {
+            continue;
+        }
+        if (value.U32() == 0) {
+            inst.ReplaceUsesWith(IR::Value{0U});
+            return;
+        }
+        if (value.U32() == 1) {
+            inst.ReplaceUsesWith(inst.Arg(1 - factor));
             return;
         }
     }
@@ -964,8 +1027,7 @@ void ConstantPropagation(Environment& env, IR::Block& block, IR::Inst& inst) {
     case IR::Opcode::ISub32:
         return FoldISub32(inst);
     case IR::Opcode::IMul32:
-        FoldWhenAllImmediates(inst, [](u32 a, u32 b) { return a * b; });
-        return;
+        return FoldIMul32(inst);
     case IR::Opcode::ShiftRightArithmetic32:
         FoldWhenAllImmediates(inst, [](s32 a, s32 b) { return static_cast<u32>(a >> b); });
         return;

@@ -17201,3 +17201,127 @@ TEST_CASE("Task and mesh programs converge every exit on one return", "[native-s
     REQUIRE(returns(Shader::Stage::VertexB) == 2);
     REQUIRE(returns(Shader::Stage::Fragment) == 2);
 }
+
+// native-shader-gaps.md M16 (own port of Frizti/Fritchii 691c3a066f): constant propagation folds products by an
+// immediate 0 or 1 and the halves an XMAD multiplication by 1 leaves, so a pointer * 1 + offset address shows its
+// pointer to storage buffer tracking.
+namespace {
+/// One block of IR around the real ConstantPropagationPass.
+struct FoldProgram {
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    IR::Program program;
+    EmptyEnvironment env;
+
+    IR::U32 Word(u32 offset) { return ir.GetCbuf(ir.Imm32(0U), ir.Imm32(offset)); }
+    IR::U32 Half(const IR::U32& value, u32 offset) { return ir.BitFieldExtract(value, ir.Imm32(offset), ir.Imm32(16U), false); }
+    /// Keeps a value used, as a register write does in a translated program.
+    void Keep(const IR::U32& value, IR::Reg reg = IR::Reg::R9) { ir.SetReg(reg, value); }
+    void Run() {
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        Shader::Optimization::ConstantPropagationPass(env, program);
+    }
+};
+
+/// What the XMAD lowering of value * 1 leaves: lo16 * 1 + ((hi16 * 1 + lo16 * 0) << 16).
+IR::U32 XmadTimesOne(IR::IREmitter& ir, const IR::U32& value) {
+    const auto half = [&](u32 offset) { return ir.BitFieldExtract(value, ir.Imm32(offset), ir.Imm32(16U), false); };
+    const IR::U32 low{ir.IMul(half(0), ir.Imm32(1U))};
+    const IR::U32 middle{ir.IAdd(ir.IMul(half(16), ir.Imm32(1U)), ir.IMul(half(0), ir.Imm32(0U)))};
+    return ir.IAdd(low, ir.ShiftLeftLogical(middle, ir.Imm32(16U)));
+}
+
+bool IsOpcode(const IR::Value& value, IR::Opcode opcode) {
+    const IR::Value resolved{value.Resolve()};
+    return !resolved.IsImmediate() && resolved.InstRecursive()->GetOpcode() == opcode;
+}
+} // namespace
+
+TEST_CASE("Constant propagation folds a product by an immediate 0 or 1 in either operand", "[native-shader][fold-multiply]") {
+    FoldProgram p;
+    const IR::U32 x{p.Word(0x10)};
+    const IR::U32 by_one{p.ir.IMul(x, p.ir.Imm32(1U))};
+    const IR::U32 one_by{p.ir.IMul(p.ir.Imm32(1U), x)};
+    const IR::U32 by_zero{p.ir.IMul(x, p.ir.Imm32(0U))};
+    const IR::U32 zero_by{p.ir.IMul(p.ir.Imm32(0U), x)};
+    const IR::U32 by_two{p.ir.IMul(x, p.ir.Imm32(2U))};
+    const IR::U32 two_by{p.ir.IMul(p.ir.Imm32(2U), x)};
+    const IR::U32 both{p.ir.IMul(p.ir.Imm32(6U), p.ir.Imm32(7U))};
+    p.Keep(by_one, IR::Reg::R1);
+    p.Keep(one_by, IR::Reg::R2);
+    p.Keep(by_zero, IR::Reg::R3);
+    p.Keep(zero_by, IR::Reg::R4);
+    p.Keep(by_two, IR::Reg::R5);
+    p.Keep(two_by, IR::Reg::R6);
+    p.Keep(both, IR::Reg::R7);
+    p.Run();
+    REQUIRE(by_one.Resolve() == IR::Value{x});
+    REQUIRE(one_by.Resolve() == IR::Value{x});
+    REQUIRE(by_zero.Resolve() == IR::Value{0U});
+    REQUIRE(zero_by.Resolve() == IR::Value{0U});
+    // A product by any other immediate is kept, and two immediates still fold to their product.
+    REQUIRE(IsOpcode(by_two, IR::Opcode::IMul32));
+    REQUIRE(IsOpcode(two_by, IR::Opcode::IMul32));
+    REQUIRE(both.Resolve() == IR::Value{42U});
+}
+
+TEST_CASE("Constant propagation recombines the two halves of one value and nothing else", "[native-shader][fold-multiply]") {
+    FoldProgram p;
+    const IR::U32 a{p.Word(0x10)};
+    const IR::U32 b{p.Word(0x14)};
+    const auto shifted = [&](const IR::U32& value, u32 shift) { return p.ir.ShiftLeftLogical(p.Half(value, 16), p.ir.Imm32(shift)); };
+    const IR::U32 high_first{p.ir.IAdd(shifted(a, 16), p.Half(a, 0))};
+    const IR::U32 low_first{p.ir.IAdd(p.Half(a, 0), shifted(a, 16))};
+    const IR::U32 two_values{p.ir.IAdd(shifted(a, 16), p.Half(b, 0))};
+    const IR::U32 other_shift{p.ir.IAdd(shifted(a, 8), p.Half(a, 0))};
+    const IR::U32 high_twice{p.ir.IAdd(shifted(a, 16), p.Half(a, 16))};
+    const IR::U32 narrow_low{p.ir.IAdd(shifted(a, 16), p.ir.BitFieldExtract(a, p.ir.Imm32(0U), p.ir.Imm32(15U), false))};
+    const IR::U32 signed_high{p.ir.IAdd(p.ir.ShiftLeftLogical(p.ir.BitFieldExtract(a, p.ir.Imm32(16U), p.ir.Imm32(16U), true), p.ir.Imm32(16U)), p.Half(a, 0))};
+    p.Keep(high_first, IR::Reg::R1);
+    p.Keep(low_first, IR::Reg::R2);
+    p.Keep(two_values, IR::Reg::R3);
+    p.Keep(other_shift, IR::Reg::R4);
+    p.Keep(high_twice, IR::Reg::R5);
+    p.Keep(narrow_low, IR::Reg::R6);
+    p.Keep(signed_high, IR::Reg::R7);
+    p.Run();
+    REQUIRE(high_first.Resolve() == IR::Value{a});
+    REQUIRE(low_first.Resolve() == IR::Value{a});
+    for (const IR::U32& kept : {two_values, other_shift, high_twice, narrow_low, signed_high}) {
+        REQUIRE(IsOpcode(kept, IR::Opcode::IAdd32));
+    }
+}
+
+TEST_CASE("Constant propagation folds what an XMAD multiplication by 1 leaves back to the value", "[native-shader][fold-multiply]") {
+    FoldProgram p;
+    const IR::U32 a{p.Word(0x10)};
+    const IR::U32 product{XmadTimesOne(p.ir, a)};
+    p.Keep(product);
+    p.Run();
+    REQUIRE(product.Resolve() == IR::Value{a});
+}
+
+TEST_CASE("A pointer times 1 plus an offset word binds the pointer's buffer", "[native-shader][fold-multiply]") {
+    // The Ocarina's sky ambient compute in the reference: IMAD.WIDE pointer * 1 + offset, the offset from another
+    // constant buffer. The offset word is not a pointer (bank 1 is not one for this environment), so without the folds
+    // the access is not tracked at all; with them it is rebased on the pointer.
+    StoreExtentProgram p;
+    const IR::U32 pointer{p.Pointer()};
+    const IR::U32 offset{p.ir.GetCbuf(p.ir.Imm32(1U), p.ir.Imm32(0U))};
+    const IR::U32 low{p.ir.IAdd(XmadTimesOne(p.ir, pointer), offset)};
+    const IR::U64 address{p.ir.PackUint2x32(p.ir.CompositeConstruct(low, p.ir.GetCbuf(p.ir.Imm32(0U), p.ir.Imm32(EXTENT_POINTER + 4))))};
+    p.ir.SetReg(IR::Reg::R9, IR::U32{p.ir.GlobalAtomicIAdd(address, p.ir.Imm32(3U))});
+    p.program.blocks = {&p.block};
+    p.program.post_order_blocks = {&p.block};
+    Shader::Optimization::ConstantPropagationPass(p.env, p.program);
+    p.Run();
+    REQUIRE(p.program.info.untracked_global_accesses == 0);
+    REQUIRE(p.program.info.storage_buffers_descriptors.size() == 1);
+    REQUIRE(p.Descriptor().is_written);
+    const bool rebased = std::ranges::any_of(p.block.Instructions(), [](const IR::Inst& inst) {
+        return inst.GetOpcode() == IR::Opcode::StorageAtomicIAdd32;
+    });
+    REQUIRE(rebased);
+}
