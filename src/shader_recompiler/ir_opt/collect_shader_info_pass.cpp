@@ -1006,9 +1006,18 @@ void CollectShaderInfoPass(Environment& env, IR::Program& program) {
         info.uses_local_invocation_id = true;
     }
 
+    // H3 (docs/native-shader-gaps.md S16.16): the undefined values that reach the backend, counted after dead code
+    // elimination. Counted afresh: the merged VertexA+B program starts from a copy of VertexA's info.
+    info.undefined_u1_values = 0;
+    info.undefined_u32_values = 0;
     for (IR::Block* const block : program.post_order_blocks) {
         for (IR::Inst& inst : block->Instructions()) {
             Visit(info, inst);
+            if (inst.GetOpcode() == IR::Opcode::UndefU1) {
+                ++info.undefined_u1_values;
+            } else if (inst.GetOpcode() == IR::Opcode::UndefU32) {
+                ++info.undefined_u32_values;
+            }
         }
     }
     GatherInfoFromHeader(env, info);

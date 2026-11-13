@@ -14233,6 +14233,41 @@ TEST_CASE("Global accesses with no tracked storage buffer are counted for the pr
     }
 }
 
+TEST_CASE("Values read before any write that reach the backend are counted for the program", "[native-shader][undefined-values]") {
+    // S16.16 H3: a register or predicate read before any write becomes OpUndef in the SPIR-V backend. The count is of
+    // what survives dead code elimination, split U32 (registers) and U1 (predicates and flags).
+    for (const u32 used : {0U, 1U, 2U}) {
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::IREmitter ir{block};
+        for (u32 read = 0; read < used; ++read) {
+            const IR::U32 value{ir.GetReg(static_cast<IR::Reg>(static_cast<u32>(IR::Reg::R5) + read))};
+            // One predicate read only, so a swap of the two counts is seen.
+            const IR::U1 condition{read == 0 ? ir.GetPred(IR::Pred::P2) : ir.Imm1(true)};
+            ir.WriteShared(32, ir.Imm32(read * 4), ir.Select(condition, value, ir.Imm32(7U)));
+        }
+        // A written register read back is defined, and a read nothing uses is dead code: neither is counted.
+        ir.SetReg(IR::Reg::R9, ir.Imm32(3U));
+        ir.WriteShared(32, ir.Imm32(64U), ir.GetReg(IR::Reg::R9));
+        (void)ir.GetReg(IR::Reg::R10);
+        (void)ir.GetPred(IR::Pred::P4);
+        IR::Program program;
+        program.stage = Shader::Stage::Compute;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        Shader::Optimization::SsaRewritePass(program);
+        Shader::Optimization::DeadCodeEliminationPass(program);
+        EmptyEnvironment env;
+        // Twice, as the merged VertexA+B program does (it starts from a copy of an info already counted).
+        for (u32 pass = 0; pass < 2; ++pass) {
+            Shader::Optimization::CollectShaderInfoPass(env, program);
+            INFO("used=" << used << " pass=" << pass);
+            REQUIRE(program.info.undefined_u32_values == used);
+            REQUIRE(program.info.undefined_u1_values == (used == 0 ? 0U : 1U));
+        }
+    }
+}
+
 TEST_CASE("Native pointer tracing rejects a nearer additive stride", "[native-shader]") {
     class PointerEnvironment final : public EmptyEnvironment {
     public:

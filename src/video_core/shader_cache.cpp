@@ -51,6 +51,22 @@ void NoteUntrackedGlobalAccesses(const Shader::Info& info, u64 unique_hash) {
     }
 }
 
+void NoteUndefinedValues(const Shader::Info& info, u64 unique_hash, bool native) {
+    if (!native || (info.undefined_u32_values == 0 && info.undefined_u1_values == 0)) {
+        return;
+    }
+    static Common::LogBudget budget;
+    static std::atomic<u64> programs{};
+    const u64 programs_so_far{++programs};
+    if (const auto note = budget.Next(); note.log) {
+        LOG_WARNING(Shader,
+                    "Native program {:016x} reads values never written: {} undefined 32-bit values (registers) and {} "
+                    "undefined 1-bit values (predicates or flags), emitted as OpUndef (programs in this game: {}; in "
+                    "the process: {})",
+                    unique_hash, info.undefined_u32_values, info.undefined_u1_values, note.total, programs_so_far);
+    }
+}
+
 void ShaderCache::InvalidateRegion(VAddr addr, size_t size) {
     std::scoped_lock lock{invalidation_mutex};
     DropRejections(addr, size);
