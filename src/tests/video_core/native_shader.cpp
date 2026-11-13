@@ -13,6 +13,7 @@
 #include <limits>
 #include <stdexcept>
 #include <span>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -16026,6 +16027,124 @@ TEST_CASE("Native unsigned 64-bit funnel right shift keeps the low word", "[nati
             INFO("shift=" << shift << " low=" << low << " high=" << high);
             REQUIRE(machine.regs[14] == static_cast<u32>(((u64{high} << 32) | low) >> shift));
             REQUIRE(machine.regs[17] == high);
+        }
+    }
+}
+
+namespace {
+// Smell-D9 step 2 (S15.60), test only: whether a lowered sequence reads one of `operands` after the sequence itself
+// wrote that register, i.e. a scratch (or the target) clobbered a native operand before its last read. Knows the
+// encodings of the shift family (Decode names); any other instruction in the sequence fails the check.
+bool ClobbersOperand(std::span<const u64> lowered, std::span<const u32> operands) {
+    using Shader::Maxwell::Opcode;
+    std::set<u32> written;
+    for (const u64 word : lowered) {
+        const auto field = [&](u32 bit) { return static_cast<u32>((word >> bit) & 0xff); };
+        std::vector<u32> reads;
+        switch (Shader::Maxwell::Decode(word)) {
+        case Opcode::MOV32I: break;
+        case Opcode::IADD32I: case Opcode::SHR_imm: case Opcode::SHL_imm: reads = {field(8)}; break;
+        case Opcode::IADD_reg: case Opcode::SHR_reg: case Opcode::SHL_reg: case Opcode::LOP_reg:
+            reads = {field(8), field(20)}; break;
+        case Opcode::SHF_r_reg: case Opcode::SHF_l_reg: reads = {field(8), field(20), field(39)}; break;
+        case Opcode::SHF_r_imm: case Opcode::SHF_l_imm: reads = {field(8), field(39)}; break;
+        default: return true; // outside the family this check knows: refuse rather than pass
+        }
+        for (const u32 reg : reads) {
+            if (reg != 255 && written.contains(reg) && std::ranges::find(operands, reg) != operands.end()) return true;
+        }
+        written.insert(field(0));
+    }
+    return false;
+}
+
+// S15.58 item 2: the low word of the 64-bit funnel (high:low) >> shift, as SHF.R.U64 gives it for shifts 0 to 63.
+u32 FunnelLow(u32 low, u32 high, u32 shift) {
+    return static_cast<u32>(((u64{high} << 32) | low) >> shift);
+}
+
+constexpr std::array FunnelValues{std::pair{0x89abcdefU, 0x01234567U}, std::pair{0xffffffffU, 0U},
+                                  std::pair{0U, 0xffffffffU}, std::pair{0x80000001U, 0x80000001U}};
+} // Anonymous namespace
+
+TEST_CASE("Native 64-bit funnel right shift by a register keeps the low word", "[native-shader][native-funnel]") {
+    // S15.58 item 2: the two words of the c5ab548 round (SHF.R.U64 R43, R3, R44, R45 and R20, R9, R43, R24; 57 refusals),
+    // lowered as Fritchii 4f5c531 does (right_shift_u64_low), and the same form with the target on each operand.
+    struct Form { Native word; u32 dest, low, shift, high; };
+    std::vector<Form> forms{
+        {{{0x032b7219, 0x0000002c, 0x0000122d, 0x000fe200}}, 43, 3, 44, 45},
+        {{{0x09147219, 0x0000002b, 0x00001218, 0x004fc400}}, 20, 9, 43, 24},
+    };
+    const auto with_dest = [](Native word, u32 dest) { word.words[0] = (word.words[0] & ~0x00ff0000U) | (dest << 16); return word; };
+    forms.push_back({with_dest(forms[0].word, 3), 3, 3, 44, 45});   // target on the low word
+    forms.push_back({with_dest(forms[0].word, 45), 45, 3, 44, 45}); // on the high word
+    forms.push_back({with_dest(forms[0].word, 44), 44, 3, 44, 45}); // on the shift
+    for (const Form& form : forms) {
+        const std::array<Native, 2> input{{form.word, VertexTransform.back()}};
+        const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+        INFO("dest=" << form.dest << " error=" << lowered.error);
+        REQUIRE(lowered);
+        const std::array operands{form.low, form.shift, form.high};
+        REQUIRE_FALSE(ClobbersOperand(std::span{lowered.instructions}.first(lowered.instructions.size() - 1), operands));
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block);
+        for (u32 shift = 0; shift < 64; ++shift) {
+            for (const auto [low, high] : FunnelValues) {
+                ScalarNativeMachine machine;
+                machine.regs[form.low] = low;
+                machine.regs[form.high] = high;
+                machine.regs[form.shift] = shift;
+                machine.Execute(block);
+                const u32 expected_low = form.low == form.shift ? shift : low;
+                const u32 expected_high = form.high == form.shift ? shift : high;
+                INFO("shift=" << shift << " low=" << low << " high=" << high);
+                REQUIRE(machine.regs[form.dest] == FunnelLow(expected_low, expected_high, shift));
+            }
+        }
+    }
+    // A native operand in the scratch registers is refused, with and without spills (the shadowing does not take this
+    // form), so the sequence never runs over a native value it clobbers.
+    const Native scratch_operands = [&] {
+        Native word = forms[0].word;
+        word.words[0] = (word.words[0] & 0x00ffffffU) | (250U << 24); // Ra = R250 (ScratchA)
+        word.words[2] = (word.words[2] & ~0xffU) | 251U;              // Rc = R251 (ScratchB)
+        return word;
+    }();
+    const std::array<Native, 2> scratch_input{{scratch_operands, VertexTransform.back()}};
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(scratch_input));
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(scratch_input, {}, true));
+}
+
+TEST_CASE("Native uniform 64-bit funnel right shift by an immediate keeps the low word", "[native-shader][native-funnel]") {
+    // S15.58 item 2: USHF.R.U64 URd, URa, imm, URc of the round (UR8, UR6, 24, UR7 and UR19, UR10, 16, UR12; 43 refusals);
+    // URn below 16 is R(216 + n), UR19 is R203.
+    struct Form { Native word; u32 dest, low, high; };
+    const std::array forms{
+        Form{{{0x06087899, 0x00000018, 0x08001207, 0x004fe400}}, 216 + 8, 216 + 6, 216 + 7},
+        Form{{{0x0a137899, 0x00000010, 0x0800120c, 0x004fe200}}, 203, 216 + 10, 216 + 12},
+    };
+    for (const Form& form : forms) {
+        for (u32 shift = 0; shift < 64; ++shift) {
+            Native word = form.word;
+            word.words[1] = shift;
+            const std::array<Native, 2> input{{word, VertexTransform.back()}};
+            const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+            INFO("shift=" << shift << " error=" << lowered.error);
+            REQUIRE(lowered);
+            const std::array operands{form.low, form.high};
+            REQUIRE_FALSE(ClobbersOperand(std::span{lowered.instructions}.first(lowered.instructions.size() - 1), operands));
+            Shader::ObjectPool<IR::Inst> pool;
+            IR::Block block{pool};
+            TranslateScalarNative(input, block);
+            for (const auto [low, high] : FunnelValues) {
+                ScalarNativeMachine machine;
+                machine.regs[form.low] = low;
+                machine.regs[form.high] = high;
+                machine.Execute(block);
+                INFO("low=" << low << " high=" << high);
+                REQUIRE(machine.regs[form.dest] == FunnelLow(low, high, shift));
+            }
         }
     }
 }

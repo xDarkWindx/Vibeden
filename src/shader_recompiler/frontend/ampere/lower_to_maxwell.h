@@ -442,6 +442,26 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         const auto mov_imm = [&](u32 reg, u32 value) {
             emit(0x0100000000000000ULL | predicate | reg | (u64{15} << 12) | (u64{value} << 20));
         };
+        // SHF.R.U64 with the low word of the funnel as the result: (high:low) >> shift, for any shift amount, in seven
+        // Maxwell instructions: (low >> shift) | (high << (32 - shift)) | (high >> (shift - 32)), where a Maxwell SHR
+        // or SHL by 32 or more (unsigned, so a negative amount too) gives 0. Ported from Frizti/Fritchii
+        // fritchii-v5.8.4 4f5c531 (right_shift_u64_low; S15.58 item 2). It writes ScratchA and ScratchB before its
+        // last read of `low`, `high` and `shift`, so none of them may be a scratch register (the reserve keeps native
+        // operands out; the uniform form passes its immediate in ScratchC); `target` is written last and may be any.
+        const auto right_shift_u64_low = [&](u32 target, u32 low, u32 high, u32 shift) {
+            mov_imm(ScratchA, 32);
+            emit(MaxwellShift::IAddRegister | predicate | ScratchB | (u64{ScratchA} << 8) | (u64{shift} << 20) |
+                 (u64{1} << 48)); // 32 - shift
+            emit(MaxwellShift::ShrRegister | predicate | ScratchA | (u64{low} << 8) | (u64{shift} << 20));
+            emit(MaxwellShift::ShlRegister | predicate | ScratchB | (u64{high} << 8) | (u64{ScratchB} << 20));
+            emit(MaxwellShift::LopRegister | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{ScratchB} << 20) |
+                 (u64{1} << 41) | (u64{7} << 48)); // OR
+            emit(MaxwellShift::IAdd32Immediate | predicate | ScratchB | (u64{shift} << 8) |
+                 (u64{0xffffffe0U} << 20)); // shift - 32
+            emit(MaxwellShift::ShrRegister | predicate | ScratchB | (u64{high} << 8) | (u64{ScratchB} << 20));
+            emit(MaxwellShift::LopRegister | predicate | target | (u64{ScratchA} << 8) | (u64{ScratchB} << 20) |
+                 (u64{1} << 41) | (u64{7} << 48)); // OR
+        };
         const auto transpose_matrix = [&](u32 target, u32 source) {
             // Each lane owns two adjacent b16 elements of an 8x8 row-major matrix.
             emit(0xf0c8000000000000ULL | predicate | 244);
@@ -1360,6 +1380,16 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         }
         case 0x899: { // USHF; accept a zero word outside the selected half.
             const u32 dst = insn.Bits(16, 8), low = insn.Bits(24, 8), high = insn.Bits(64, 8);
+            // USHF.R.U64 URd, URa, imm, URc: the low word of the funnel (S15.58 item 2; Fritchii 4f5c531).
+            if (insn.words[2] == (0x08001200U | high) && dst != 63) {
+                const u32 dst_reg = uniform_register(dst), low_reg = uniform_register(low);
+                const u32 high_reg = uniform_register(high);
+                if (dst_reg == ~0U || low_reg == ~0U || high_reg == ~0U)
+                    return fail(index, "native uniform shift mode");
+                mov_imm(ScratchC, insn.words[1]);
+                right_shift_u64_low(dst_reg, low_reg, high_reg, ScratchC);
+                break;
+            }
             const bool signed_right = insn.words[2] == (0x08011400U | high);
             const bool unsigned_right = insn.words[2] == (0x08011600U | high);
             if ((signed_right || unsigned_right) && low == 63 && high < 63 &&
@@ -1711,6 +1741,11 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                               : opcode == 0xc19 ? uniform_register(insn.Bits(32, 8))
                                                 : insn.Bits(32, 8);
             const bool right = insn.Bits(76, 1) != 0, high_result = insn.Bits(80, 1) != 0;
+            // SHF.R.U64 Rd, Ra, Rb, Rc: the low word of the funnel, shift in a register (S15.58 item 2; Fritchii 4f5c531).
+            if (opcode == 0x219 && insn.words[1] <= 255 && (insn.words[2] & ~0xffU) == 0x00001200U) {
+                right_shift_u64_low(static_cast<u32>(dest), low, high, shift);
+                break;
+            }
             const u32 known_bits = 0x000118ffU | (opcode == 0xc19 ? 0x08000000U : 0U);
             if ((opcode != 0xa19 && insn.words[1] > 255) || shift == ~0U ||
                 (opcode == 0xa19 && insn.Bits(62, 2)) || insn.Bits(73, 2) != 3 ||

@@ -50,6 +50,15 @@ FAMILIES = {
    'b2a-0x802-not-listed': ("return ((op == 0x202 || op == 0x802) && move.words[2] == 0xf00) ||", "return (op == 0x202 && move.words[2] == 0xf00) ||"),
    'b2a-0x202-any-form': ("return ((op == 0x202 || op == 0x802) && move.words[2] == 0xf00) ||", "return (op == 0x202 || (op == 0x802 && move.words[2] == 0xf00)) ||"),
  }}),
+ # S15.58 item 2 (S15.60): SHF.R.U64 low word of the funnel, register shift (0x219) and uniform immediate (0x899).
+ 'funnel-low-word': ('Native 64-bit funnel right shift by a register*,Native uniform 64-bit funnel right shift*', {L: {
+   'funnel-no-high-left-part': ("            emit(MaxwellShift::LopRegister | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{ScratchB} << 20) |", "            emit(MaxwellShift::LopRegister | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{255} << 20) |"),
+   'funnel-complement-not-negated': ("(u64{shift} << 20) |\n                 (u64{1} << 48)); // 32 - shift", "(u64{shift} << 20) |\n                 (u64{0} << 48)); // 32 - shift"),
+   'funnel-high-right-off-by-one': ("(u64{0xffffffe0U} << 20)); // shift - 32", "(u64{0xffffffe1U} << 20)); // shift - 32"),
+   'funnel-target-early': ("            emit(MaxwellShift::ShrRegister | predicate | ScratchA | (u64{low} << 8) | (u64{shift} << 20));", "            emit(MaxwellShift::ShrRegister | predicate | target | (u64{low} << 8) | (u64{shift} << 20));\n            emit(MaxwellShift::ShrRegister | predicate | ScratchA | (u64{low} << 8) | (u64{shift} << 20));"),
+   'funnel-register-form-refused': ("            if (opcode == 0x219 && insn.words[1] <= 255 && (insn.words[2] & ~0xffU) == 0x00001200U) {", "            if (false) {"),
+   'funnel-uniform-form-refused': ("            if (insn.words[2] == (0x08001200U | high) && dst != 63) {", "            if (false) {"),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])
