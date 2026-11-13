@@ -68,4 +68,5 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
     S16.6; `gpu-contract-inventory.md` 7.9.41; `perf-ledger.md` 9.4. Os de código estão marcados no `validation-log.md`.
 14. **P-2a (planejador, 2026-11-13):** `ocarina-walk-design.md` 39, o envio da imagem nova pulado quando a cópia de um alias a
     escreve inteira (porte do Fritchii `overwritten_by_copies`, só o ramo de alias, com conferência pelo predicado de D1).
+15. **CQ3, delta de Perf-B2 (planejador, 2026-11-13):** `perf-ledger.md` 9.3.1. Volta só o ponto bloqueado.
 

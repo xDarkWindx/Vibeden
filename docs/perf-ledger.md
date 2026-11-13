@@ -68,7 +68,7 @@ por último o que é contrato. **Ganho** é por quadro no ponto de medida da lin
 | B1 | **CQ4**: `IsRegionGpuModified` com mapa de páginas na frente da árvore | ~0,7 ms da trás (estimativa: 2,48% de tempo próprio; 830 mil consultas/s, 98,6% negativas) | localizada | `entregue` (9.4), sem revisão do diff, falta Windows | — | seções 9.1 a 9.3 |
 | B2 | **CQ2 + CQ2b**: o binding guarda a chave e o resultado (storage, uniform, vértice, índice) | ~1 ms da trás no storage (4,3%), mais parte dos 2,97% de `GpuToCpuAddress` | P1 contrato, P2–P4 localizadas | CQ2: desenho `aprovado` (7.9.38); geração publicada depois da tabela, três memos; caches por thread decididos pela rodada | — | `gpu-contract-inventory.md` 7.9.37/38; seção 6, item 11 |
 | B3 | **CQ1**: alarme de faixa descartada sem trava e sem conferir duas vezes | ~0,2 ms na frente e ~0,2 ms numa thread do jogo | contrato (threads) | `aprovado` (desenho, delta 7.10.36) | mesma estrutura de CQ4 | `gpu-contract-inventory.md` 7.10.34 a 7.10.36 |
-| B4 | **CQ3**: tabela em buffer de 1 elemento decodificada direto, sem copiar nem comparar | o reaproveitamento por bytes nunca acerta na cabana (0%); ganho não medido | localizada | `bloqueado` por Perf-B2 (teste, 9.3) | — | seções 9.1 a 9.3 |
+| B4 | **CQ3**: tabela em buffer de 1 elemento decodificada direto, sem copiar nem comparar | o reaproveitamento por bytes nunca acerta na cabana (0%); ganho não medido | localizada | `em desenho`: delta de Perf-B2 em 9.3.1, no revisor | — | seções 9.1 a 9.3.1 |
 | B6 | **CQ6**: `ConfigureImpl` calcula por draw fatos que só dependem do pipeline e testa 12 guardas de `static thread_local` por draw (Smell-D10) | não medido; roda em todo draw | localizada | `aberto` (estrutura e desempenho juntos, quando a área for tocada) | — | `history/code-smells-2026-11-12.md` 2 e 6 |
 | B5 | **CQ5**: classe do método numa tabela de um byte, na frente | pequeno (o `switch` é 6,9% do `FrontWrite`) | mecânica | `entregue` (9.4), sem revisão do diff, falta Windows | — | seções 9.1 a 9.3 |
 | **C. A cadeia do Ocarina parado (o maior ganho; contrato)** | | | | | | |
@@ -1361,6 +1361,20 @@ o CQ4 não espera o delta de CQ3. Sem regressão medida que bloqueie os dois apr
 **Rodou:** só leitura dos desenhos e dos consumidores reais (`buffer_cache.h`, `range_sets.h/.inc`,
 `vk_graphics_pipeline.cpp`, `maxwell_3d.cpp`). **Não rodou:** harness, mutação, build ou jogo: são desenhos sem código;
 Perf-B2 foi demonstrado pelo fluxo já existente, sem repetir suíte. Próximos ids: Perf-B3/D7.
+
+### 9.3.1 CQ3, delta para Perf-B2 (planejador, 2026-11-13; para o revisor, só o ponto bloqueado)
+
+**Perf-B2 aceito:** o teste de 9.2 passava sem a otimização. **Desenho revisto:** a decisão de guardar e comparar os bytes de
+uma tabela em buffer (`vk_graphics_pipeline.cpp`, lambda `buffer_handles`: a comparação `cached->bytes ==
+buffer_texture_bytes`, a cópia `decoded.bytes = buffer_texture_bytes` e o `compact.Build`) sai para um cabeçalho puro
+pequeno, `BufferTableCache`, com a política "tabela de um elemento não guarda nem compara bytes". O cabeçalho conta, por
+chamada, os bytes comparados e os guardados. **Teste:** sequência de draws com tabela de um elemento e de vários: para um
+elemento, bytes comparados e guardados em zero e o handle novo quando o registro muda; para vários, o comportamento de hoje
+(reaproveita com bytes iguais, decodifica com bytes diferentes). **Mutação que fecha Perf-B2:** a política volta a guardar e
+comparar para um elemento; o contador de bytes guardados sai de zero e a asserção cai.
+**Perf-D6 aceita:** a leitura coerente do registro (`prepare_buffer_table`: faixa, download do que a GPU escreveu) e o
+`DecodeTableElements` (limites, exclusões, views nulas) continuam em todo draw; só o guardar/comparar sai.
+**Ganho:** pequeno e não medido (a comparação e a cópia de um registro por draw); entra na fila atrás de C-2 e P-2a.
 
 ### 9.4 Relato: CQ4 e CQ5 implementados (subagente codador, conferido só pelo planejador; 2026-11-13; `21a2b44a`, `33f190af`)
 
