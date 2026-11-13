@@ -1143,6 +1143,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                      (u64{insn.Bits(64, 8)} << 20));
                 break;
             }
+            const u32 multiplier = insn.words[1];
+            if (insn.Bits(64, 8) == 255 && multiplier > 1 && std::has_single_bit(multiplier) &&
+                (insn.words[2] & ~0x2ffU) == 0x078e0000) {
+                emit(base(MaxwellShift::ShlImmediate) | (u64{insn.Bits(24, 8)} << 8) |
+                     (u64{static_cast<u32>(std::countr_zero(multiplier))} << 20));
+                break;
+            }
             if (insn.words[1] != 48 || insn.words[2] != 0x078e02ff) {
                 if ((insn.words[2] & ~0x2ffU) != 0x078e0000)
                     return fail(index, "native integer multiply mode");
