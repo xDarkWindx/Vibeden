@@ -1460,6 +1460,11 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
     }
 
     auto program{TranslateProgram(pools.inst, pools.block, env, cfg, host_info)};
+    // S15-D34: the dump above keeps the program if the translation crashes; this one rewrites it with the constant
+    // buffer reads the translation made, which the environment of the first one lacks (54 of 89 in S15.61).
+    if (Settings::values.dump_guest_shaders) {
+        env.Dump(hash, key.unique_hash);
+    }
     if (env.HasNativeRegisterCopies()) {
         // Inventory 7.9.26: a written descriptor without a proven write extent keeps the mark window; say which
         // program and why. This is the only place that has the program's hash. Limited by a pure function, with the

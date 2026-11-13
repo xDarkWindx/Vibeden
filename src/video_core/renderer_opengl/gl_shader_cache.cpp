@@ -600,6 +600,10 @@ std::unique_ptr<ComputePipeline> ShaderCache::CreateComputePipeline(
     }
 
     auto program{TranslateProgram(pools.inst, pools.block, env, cfg, host_info)};
+    // S15-D34: again after the translation, with its constant buffer reads in the environment (as the Vulkan cache).
+    if (Settings::values.dump_guest_shaders) {
+        env.Dump(hash, key.unique_hash);
+    }
     const u32 num_storage_buffers{Shader::NumDescriptors(program.info.storage_buffers_descriptors)};
     Shader::RuntimeInfo info;
     info.glasm_use_storage_buffers = num_storage_buffers <= device.GetMaxGLASMStorageBufferBlocks();
