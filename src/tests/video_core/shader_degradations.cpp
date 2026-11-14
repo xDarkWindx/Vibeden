@@ -19,6 +19,7 @@
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/degradation.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
+#include "shader_recompiler/frontend/ir/flow_test.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/frontend/ir/program.h"
 #include "shader_recompiler/frontend/maxwell/control_flow.h"
@@ -338,6 +339,46 @@ TEST_CASE("Demotes of a program with more than one return, not combined for a ho
             INFO("two exits " << two_exits << " reorder " << reorder);
             RequireOnlyRecorded(degradations, Degradation::DemoteCombinationSkipped, two_exits && reorder ? 1U : 0U);
         }
+    }
+}
+
+TEST_CASE("The FCSM_TR condition code test, read as false, is counted where it is asked for", "[degradations]") {
+    constexpr u64 FcsmTr = 28; // IR::FlowTest::FCSM_TR
+    static_assert(static_cast<u64>(IR::FlowTest::FCSM_TR) == FcsmTr);
+    for (const u64 test : {u64{15} /* T */, FcsmTr}) {
+        const u32 expected{test == FcsmTr ? 1U : 0U};
+        RequireOnlyRecorded(TranslateOne([&](auto& v) { v.CSET(0x5098000000000001ULL | (test << 8) | (u64{7} << 39)); }),
+                            Degradation::FlowTestFcsmTrFalse, expected);
+        RequireOnlyRecorded(TranslateOne([&](auto& v) {
+                                v.CSETP(0x50a0000000000000ULL | (u64{0} << 3) | (u64{7} << 0) | (test << 8) |
+                                        (u64{7} << 39));
+                            }),
+                            Degradation::FlowTestFcsmTrFalse, expected);
+    }
+    // A branch condition: BRA.FCSM_TR over one instruction, then EXIT (a compute program through BuildASL).
+    constexpr u64 Exit = 0xe30000000000000fULL | (u64{7} << 16);
+    for (const u64 test : {u64{15}, FcsmTr}) {
+        const u64 bra{0xe240000000000000ULL | test | (u64{7} << 16) | (u64{8} << 20)};
+        std::vector<u64> code(0x50 / 8);
+        for (const u64 word : {bra, Exit, Exit}) {
+            if ((code.size() * 8) % 32 == 0) code.push_back(0);
+            code.push_back(word);
+        }
+        class CodeEnvironment final : public EmptyEnvironment {
+        public:
+            explicit CodeEnvironment(const std::vector<u64>& code_) : code{code_} { stage = Stage::Compute; }
+            u64 ReadInstruction(u32 address) override { return code.at(address / 8); }
+            const std::vector<u64>& code;
+        } env{code};
+        Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+        Shader::ObjectPool<IR::Inst> inst_pool;
+        Shader::ObjectPool<IR::Block> block_pool;
+        Shader::Maxwell::Flow::CFG cfg{env, flow_pool, 0x50};
+        Shader::HostTranslateInfo host;
+        Shader::Degradations degradations;
+        (void)Shader::Maxwell::BuildASL(inst_pool, block_pool, env, cfg, host, degradations);
+        INFO("branch test " << test);
+        REQUIRE(degradations.Count(Degradation::FlowTestFcsmTrFalse) == (test == FcsmTr ? 1U : 0U));
     }
 }
 

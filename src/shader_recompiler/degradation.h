@@ -68,6 +68,8 @@ enum class DegradationSeverity : u8 {
       "FSWZADD with the NDV mode bit translated as without it")                                                        \
     X(ActiveMaskInstructionSkipped, "active_mask_instruction_skipped", Image, false,                                   \
       "SAM or RAM (set or restore the active mask) translated to nothing")                                             \
+    X(FlowTestFcsmTrFalse, "flow_test_fcsm_tr_false", Image, false,                                                    \
+      "FCSM_TR condition code test read as false (CSET, CSETP, a branch condition)")                                   \
     X(DemoteCombinationSkipped, "demote_combination_skipped", Image, false,                                            \
       "demotes of a program with more than one return not combined, although the host needs the demote reorder")       \
     /* IR passes. */                                                                                                   \
