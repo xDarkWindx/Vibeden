@@ -9,7 +9,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
-| DP0 | medida: contadores do caminho do draw e simulação das formas de guardar | rodada feita e lida (7.3); `aberto` o recorte que falta: simulação só dos draws com tabela compacta | 7.3 |
+| DP0 | medida: contadores do caminho do draw e simulação das formas de guardar | rodada feita e lida (7.3); recorte por tabela compacta `entregue` (7.2; falta MSVC e uma partida do Ocarina e do FE) | 7.2, 7.3 |
 | DP1 | geração por slot nos caches (view, imagem, sampler, buffer) | `em desenho` | 4.2, 7 |
 | DP2 | draw guardado, seção de texturas | `em desenho`; espera DP0 | 4, 7 |
 | DP3 | draw guardado, seções de storage e de buffers | `em desenho`; espera DP2 no Windows | 4.4, 7 |
