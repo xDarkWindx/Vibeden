@@ -743,6 +743,9 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
         }
 
         workers.QueueWork([this, key, env_ = std::move(env), &state, &callback]() mutable {
+            // V4.3: a load build keeps its stages and its inline driver compile out of the in-game totals.
+            VideoCommon::ShaderBuildStats::Scope measure{VideoCommon::BackStats::Enabled(),
+                                                         VideoCommon::ShaderBuildStats::Event::Load};
             ShaderPools pools;
             auto pipeline{CreateComputePipeline(pools, key, env_, state.statistics.get(), false)};
             std::scoped_lock lock{state.mutex};
@@ -808,6 +811,9 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
         }
 
         workers.QueueWork([this, key, envs_ = std::move(envs), &state, &callback]() mutable {
+            // V4.3: a load build keeps its stages and its inline driver compile out of the in-game totals.
+            VideoCommon::ShaderBuildStats::Scope measure{VideoCommon::BackStats::Enabled(),
+                                                         VideoCommon::ShaderBuildStats::Event::Load};
             ShaderPools pools;
             boost::container::static_vector<Shader::Environment*, 5> env_ptrs;
             for (auto& env : envs_) {
@@ -1038,16 +1044,20 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         Shader::Environment& env{*envs[env_index]};
         ++env_index;
 
-        const u32 cfg_offset{static_cast<u32>(env.StartAddress() + sizeof(Shader::ProgramHeader))};
-        Shader::Maxwell::Flow::CFG cfg(env, pools.flow_block, cfg_offset, index == 0);
-        if (!uses_vertex_a || index != 1) {
-            // Normal path
-            programs[index] = TranslateProgram(pools.inst, pools.block, env, cfg, host_info);
-        } else {
-            // VertexB path when VertexA is present.
-            auto& program_va{programs[0]};
-            auto program_vb{TranslateProgram(pools.inst, pools.block, env, cfg, host_info)};
-            programs[index] = MergeDualVertexPrograms(program_va, program_vb, env);
+        {
+            // V4.3 (statistics): the translation stage of the build this thread measures, if any.
+            VideoCommon::ShaderBuildStats::StageTimer stage{VideoCommon::ShaderBuildStats::Stage::Translation};
+            const u32 cfg_offset{static_cast<u32>(env.StartAddress() + sizeof(Shader::ProgramHeader))};
+            Shader::Maxwell::Flow::CFG cfg(env, pools.flow_block, cfg_offset, index == 0);
+            if (!uses_vertex_a || index != 1) {
+                // Normal path
+                programs[index] = TranslateProgram(pools.inst, pools.block, env, cfg, host_info);
+            } else {
+                // VertexB path when VertexA is present.
+                auto& program_va{programs[0]};
+                auto program_vb{TranslateProgram(pools.inst, pools.block, env, cfg, host_info)};
+                programs[index] = MergeDualVertexPrograms(program_va, program_vb, env);
+            }
         }
         // R4: what the translation gave up is said once the emission has added its own (NoteProgramDegradations).
         native_stage[index] = env.HasNativeRegisterCopies();
@@ -1097,9 +1107,11 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
             NoteRefusal(key, VideoCommon::MeshDraw::Name(refusal));
             return nullptr;
         }
+        VideoCommon::ShaderBuildStats::StageTimer spirv_stage{VideoCommon::ShaderBuildStats::Stage::Spirv};
         const auto runtime_info{MakeRuntimeInfo(programs, key, program, previous_stage, device)};
         ConvertLegacyToGeneric(program, runtime_info);
         const std::vector<u32> code{EmitSPIRV(profile, runtime_info, program, binding)};
+        spirv_stage.Stop();
         if (key.unique_hashes[index] != 0) {
             VideoCommon::NoteProgramDegradations(program.info, key.unique_hashes[index], native_stage[index]);
         }
@@ -1160,8 +1172,11 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
                 return nullptr;
             }
         }
-        device.SaveShader(code);
-        modules[stage_index] = BuildShader(device, code);
+        {
+            VideoCommon::ShaderBuildStats::StageTimer stage{VideoCommon::ShaderBuildStats::Stage::Module};
+            device.SaveShader(code);
+            modules[stage_index] = BuildShader(device, code);
+        }
 
         // Text log + .spv dump. Text log is gated by gpu_log_level != Off; .spv dump
         // is independent and gated only by gpu_log_shader_dumps.
@@ -1306,17 +1321,25 @@ TranslationReport& GetTranslationReport() {
 } // Anonymous namespace
 
 std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline() {
+    // V4.3 (statistics): a graphics build on this thread, by stage; its driver compile is queued to the workers and
+    // counted there.
+    VideoCommon::ShaderBuildStats::Scope measure{VideoCommon::BackStats::Enabled(),
+                                                 VideoCommon::ShaderBuildStats::Event::GraphicsSync};
+    measure.AddPrograms(graphics_key.unique_hashes);
     GraphicsEnvironments environments;
-    GetGraphicsEnvironments(environments, graphics_key.unique_hashes);
+    {
+        VideoCommon::ShaderBuildStats::StageTimer stage{VideoCommon::ShaderBuildStats::Stage::Environment};
+        GetGraphicsEnvironments(environments, graphics_key.unique_hashes);
+    }
 
     main_pools.ReleaseContents();
     auto pipeline{
         CreateGraphicsPipeline(main_pools, graphics_key, environments.Span(), nullptr, true)};
-    if (!pipeline || pipeline_cache_filename.empty()) {
-        return pipeline;
+    if (pipeline && !pipeline_cache_filename.empty()) {
+        SerializeGraphicsPipeline(graphics_key, std::move(environments.envs));
+        QueueVulkanPipelineCacheFlush();
     }
-    SerializeGraphicsPipeline(graphics_key, std::move(environments.envs));
-    QueueVulkanPipelineCacheFlush();
+    VideoCommon::BackStats::ShaderBuildDone(measure.Finish(VideoCommon::BackStats::shared.shader_builds));
     return pipeline;
 }
 
@@ -1421,6 +1444,10 @@ void PipelineCache::TranslateGraphicsPipeline(const GraphicsPipelineCacheKey& ke
         }
     }
     std::unique_ptr<GraphicsPipeline> pipeline;
+    // V4.3 (statistics): the build on this worker by stage, its driver compile included.
+    VideoCommon::ShaderBuildStats::Scope measure{VideoCommon::BackStats::Enabled(),
+                                                 VideoCommon::ShaderBuildStats::Event::GraphicsWorker};
+    measure.AddPrograms(key.unique_hashes);
     try {
         // Not built in parallel: the driver compile runs here too, so the pipeline can be drawn
         // with as soon as the GPU thread adopts it.
@@ -1430,6 +1457,7 @@ void PipelineCache::TranslateGraphicsPipeline(const GraphicsPipelineCacheKey& ke
         LOG_ERROR(Render_Vulkan, "Graphics pipeline translation failed: {}", exception.what());
         NoteRefusal(key, std::string{"translation failed: "} + exception.what());
     }
+    VideoCommon::BackStats::ShaderBuildDone(measure.Finish(VideoCommon::BackStats::shared.shader_builds));
     {
         std::scoped_lock lock{translated_mutex};
         translated_graphics.push_back({
@@ -1465,11 +1493,18 @@ void PipelineCache::AdoptTranslatedGraphicsPipelines() {
 
 std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
     const ComputePipelineCacheKey& key, const ShaderInfo* shader) {
+    // V4.3 (statistics): a compute build on this thread, by stage; its driver compile is queued to the workers and
+    // counted there (the Vulkan worker waits for it before the dispatch).
+    VideoCommon::ShaderBuildStats::Scope measure{VideoCommon::BackStats::Enabled(),
+                                                 VideoCommon::ShaderBuildStats::Event::Compute};
+    measure.AddProgram(key.unique_hash);
+    VideoCommon::ShaderBuildStats::StageTimer env_stage{VideoCommon::ShaderBuildStats::Stage::Environment};
     const GPUVAddr program_base{kepler_compute->regs.code_loc.Address()};
     const auto& qmd{kepler_compute->launch_description};
     ComputeEnvironment env{*kepler_compute, *gpu_memory, program_base, qmd.program_start,
                            shader->lowered_native};
     env.SetCachedSize(shader->size_bytes);
+    env_stage.Stop();
 
     main_pools.ReleaseContents();
     auto pipeline{CreateComputePipeline(main_pools, key, env, nullptr, true)};
@@ -1484,14 +1519,14 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
             [&env](u32 bank, u32 offset) { (void)env.ReadCbufValue(bank, offset); });
         env.Dump(key.Hash(), key.unique_hash);
     }
-    if (!pipeline || pipeline_cache_filename.empty()) {
-        return pipeline;
+    if (pipeline && !pipeline_cache_filename.empty()) {
+        serialization_thread.QueueWork([this, key, env_ = std::move(env)] {
+            SerializePipeline(key, std::array<const GenericEnvironment*, 1>{&env_},
+                              pipeline_cache_filename, CACHE_VERSION);
+        });
+        QueueVulkanPipelineCacheFlush();
     }
-    serialization_thread.QueueWork([this, key, env_ = std::move(env)] {
-        SerializePipeline(key, std::array<const GenericEnvironment*, 1>{&env_},
-                          pipeline_cache_filename, CACHE_VERSION);
-    });
-    QueueVulkanPipelineCacheFlush();
+    VideoCommon::BackStats::ShaderBuildDone(measure.Finish(VideoCommon::BackStats::shared.shader_builds));
     return pipeline;
 }
 
@@ -1506,6 +1541,9 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
 
     LOG_DEBUG(Render_Vulkan, "{:#016x}", hash);
 
+    // V4.3 (statistics): the translation stage of the build this thread measures, if any (the dump inside it only
+    // with dump_guest_shaders).
+    VideoCommon::ShaderBuildStats::StageTimer translation_stage{VideoCommon::ShaderBuildStats::Stage::Translation};
     Shader::Maxwell::Flow::CFG cfg{env, pools.flow_block, env.StartAddress()};
 
     // Dump it before error.
@@ -1514,6 +1552,7 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
     }
 
     auto program{TranslateProgram(pools.inst, pools.block, env, cfg, host_info)};
+    translation_stage.Stop();
     // S15-D34: the dump above keeps the program if the translation crashes; this one rewrites it with the constant
     // buffer reads the translation made, which the environment of the first one lacks (54 of 89 in S15.61).
     if (Settings::values.dump_guest_shaders) {
@@ -1551,13 +1590,17 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
                     max_shared_memory / 1024);
         program.shared_memory_size = max_shared_memory;
     }
+    VideoCommon::ShaderBuildStats::StageTimer spirv_stage{VideoCommon::ShaderBuildStats::Stage::Spirv};
     const Shader::Profile compute_profile{
         VideoCommon::HostShaderCaps::ComputeProfileFromCaps(device_caps, profile, env.HasNativeRegisterCopies())};
     const std::vector<u32> code{EmitSPIRV(compute_profile, program)};
+    spirv_stage.Stop();
     // R4: once per program, after the emission recorded its own degradations.
     VideoCommon::NoteProgramDegradations(program.info, key.unique_hash, env.HasNativeRegisterCopies());
+    VideoCommon::ShaderBuildStats::StageTimer module_stage{VideoCommon::ShaderBuildStats::Stage::Module};
     device.SaveShader(code);
     vk::ShaderModule spv_module{BuildShader(device, code)};
+    module_stage.Stop();
 
     // Text log + .spv dump. Same split as the graphics path.
     const bool should_log = GPU::Logging::IsActive();

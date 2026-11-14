@@ -70,6 +70,13 @@ void BeginSession() {
     Common::BeginLogSession();
     // R5 (docs/architecture-plan.md 12.6.6): the health signs of the [Health] block start again with it too.
     VideoCommon::BeginHealthSession();
+    // V4.3 (docs/speed-round.md): the shader build totals and the per-session budget of [Shaders] slow lines.
+    shared.shader_builds.Reset();
+}
+
+void ShaderBuildDone(const std::optional<std::string>& line) {
+    // The [Shaders] slow lines are not printed yet (V4.3 item 3 prints them); the totals are already counted.
+    (void)line;
 }
 
 void Report() {
@@ -873,6 +880,8 @@ void Report() {
              "space {:.0f} us/s",
              cpu_write, cached_writes, other_locks, draw_thread_locks, per_s(drains),
              us_per_s(drain_ticks), us_per_s(space_ticks));
+    // V4.3 item 4 (docs/speed-round.md): shader builds of the window, after every older line of the report.
+    LOG_INFO(Render_Vulkan, "{}", ShaderBuildStats::FormatPeriodic(ShaderBuildStats::Take(shared.shader_builds)));
 }
 
 } // namespace VideoCommon::BackStats

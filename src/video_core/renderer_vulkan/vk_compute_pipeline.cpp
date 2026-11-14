@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <span>
 #include <vector>
 
 #include <boost/container/small_vector.hpp>
@@ -19,6 +20,7 @@
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
+#include "video_core/back_thread_stats.h"
 #include "video_core/shader_notify.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -117,6 +119,10 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
             .basePipelineHandle = 0,
             .basePipelineIndex = 0,
         };
+        // V4.3 (docs/speed-round.md, statistics): the driver compile, a stage of the build this thread measures (the
+        // load) or an event of its own on a pipeline worker. A failed compile is not counted.
+        const bool timed = VideoCommon::BackStats::Enabled();
+        const u64 driver_start = timed ? VideoCommon::ShaderBuildStats::NowNs() : 0;
         try {
             pipeline = device.GetLogical().CreateComputePipeline(compute_ci, *pipeline_cache);
         } catch (const vk::Exception& exception) {
@@ -129,6 +135,12 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
                 shader_notify->MarkShaderComplete();
             }
             return;
+        }
+
+        if (timed) {
+            VideoCommon::BackStats::ShaderBuildDone(VideoCommon::ShaderBuildStats::NoteDriver(
+                VideoCommon::BackStats::shared.shader_builds, VideoCommon::ShaderBuildStats::Event::ComputeDriver,
+                std::span<const u64>{&shader_hash, 1}, VideoCommon::ShaderBuildStats::NowNs() - driver_start));
         }
 
         // Log compute pipeline creation
@@ -270,8 +282,20 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     if (!is_built.load(std::memory_order::relaxed)) {
         // Wait for the pipeline to be built
         scheduler.Record([this](vk::CommandBuffer) {
-            std::unique_lock lock{build_mutex};
-            build_condvar.wait(lock, [this] { return is_built.load(std::memory_order::relaxed); });
+            // V4.3 (docs/speed-round.md, statistics): how long the Vulkan worker waits here, only when it does.
+            u64 wait_start = 0;
+            {
+                std::unique_lock lock{build_mutex};
+                if (VideoCommon::BackStats::Enabled() && !is_built.load(std::memory_order::relaxed)) {
+                    wait_start = VideoCommon::ShaderBuildStats::NowNs();
+                }
+                build_condvar.wait(lock, [this] { return is_built.load(std::memory_order::relaxed); });
+            }
+            if (wait_start != 0) {
+                VideoCommon::BackStats::ShaderBuildDone(VideoCommon::ShaderBuildStats::NoteWait(
+                    VideoCommon::BackStats::shared.shader_builds, VideoCommon::ShaderBuildStats::Event::ComputeWait,
+                    std::span<const u64>{&shader_hash, 1}, VideoCommon::ShaderBuildStats::NowNs() - wait_start));
+            }
         });
     }
 
