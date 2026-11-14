@@ -20,6 +20,7 @@
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/frontend/ir/value.h"
 #include "shader_recompiler/host_translate_info.h"
+#include "shader_recompiler/ir_opt/global_memory_opcodes.h"
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/storage_write_extent.h"
 
@@ -138,224 +139,19 @@ struct StorageInfo {
     u32 holders_dropped{};
 };
 
-/// Returns true when the instruction is a global memory instruction
+/// Returns true when the instruction is a global memory instruction (global_memory_opcodes.h, R2 of
+/// docs/architecture-plan.md 12.6: one table for the family).
 bool IsGlobalMemory(const IR::Inst& inst) {
-    switch (inst.GetOpcode()) {
-    case IR::Opcode::LoadGlobalS8:
-    case IR::Opcode::LoadGlobalU8:
-    case IR::Opcode::LoadGlobalS16:
-    case IR::Opcode::LoadGlobalU16:
-    case IR::Opcode::LoadGlobal32:
-    case IR::Opcode::LoadGlobal64:
-    case IR::Opcode::LoadGlobal128:
-    case IR::Opcode::WriteGlobalS8:
-    case IR::Opcode::WriteGlobalU8:
-    case IR::Opcode::WriteGlobalS16:
-    case IR::Opcode::WriteGlobalU16:
-    case IR::Opcode::WriteGlobal32:
-    case IR::Opcode::WriteGlobal64:
-    case IR::Opcode::WriteGlobal128:
-    case IR::Opcode::GlobalAtomicIAdd32:
-    case IR::Opcode::GlobalAtomicSMin32:
-    case IR::Opcode::GlobalAtomicUMin32:
-    case IR::Opcode::GlobalAtomicSMax32:
-    case IR::Opcode::GlobalAtomicUMax32:
-    case IR::Opcode::GlobalAtomicInc32:
-    case IR::Opcode::GlobalAtomicDec32:
-    case IR::Opcode::GlobalAtomicAnd32:
-    case IR::Opcode::GlobalAtomicOr32:
-    case IR::Opcode::GlobalAtomicXor32:
-    case IR::Opcode::GlobalAtomicExchange32:
-    case IR::Opcode::GlobalAtomicIAdd64:
-    case IR::Opcode::GlobalAtomicSMin64:
-    case IR::Opcode::GlobalAtomicUMin64:
-    case IR::Opcode::GlobalAtomicSMax64:
-    case IR::Opcode::GlobalAtomicUMax64:
-    case IR::Opcode::GlobalAtomicAnd64:
-    case IR::Opcode::GlobalAtomicOr64:
-    case IR::Opcode::GlobalAtomicXor64:
-    case IR::Opcode::GlobalAtomicExchange64:
-    case IR::Opcode::GlobalAtomicIAdd32x2:
-    case IR::Opcode::GlobalAtomicSMin32x2:
-    case IR::Opcode::GlobalAtomicUMin32x2:
-    case IR::Opcode::GlobalAtomicSMax32x2:
-    case IR::Opcode::GlobalAtomicUMax32x2:
-    case IR::Opcode::GlobalAtomicAnd32x2:
-    case IR::Opcode::GlobalAtomicOr32x2:
-    case IR::Opcode::GlobalAtomicXor32x2:
-    case IR::Opcode::GlobalAtomicExchange32x2:
-    case IR::Opcode::GlobalAtomicAddF32:
-    case IR::Opcode::GlobalAtomicAddF16x2:
-    case IR::Opcode::GlobalAtomicAddF32x2:
-    case IR::Opcode::GlobalAtomicMinF16x2:
-    case IR::Opcode::GlobalAtomicMinF32x2:
-    case IR::Opcode::GlobalAtomicMaxF16x2:
-    case IR::Opcode::GlobalAtomicMaxF32x2:
-        return true;
-    default:
-        return false;
-    }
+    return GlobalMemory::IsGlobalMemory(inst.GetOpcode());
 }
 
-/// Returns true when the instruction is a global memory instruction
+/// Returns true when the instruction is a global store or atomic
 bool IsGlobalMemoryWrite(const IR::Inst& inst) {
-    switch (inst.GetOpcode()) {
-    case IR::Opcode::WriteGlobalS8:
-    case IR::Opcode::WriteGlobalU8:
-    case IR::Opcode::WriteGlobalS16:
-    case IR::Opcode::WriteGlobalU16:
-    case IR::Opcode::WriteGlobal32:
-    case IR::Opcode::WriteGlobal64:
-    case IR::Opcode::WriteGlobal128:
-    case IR::Opcode::GlobalAtomicIAdd32:
-    case IR::Opcode::GlobalAtomicSMin32:
-    case IR::Opcode::GlobalAtomicUMin32:
-    case IR::Opcode::GlobalAtomicSMax32:
-    case IR::Opcode::GlobalAtomicUMax32:
-    case IR::Opcode::GlobalAtomicInc32:
-    case IR::Opcode::GlobalAtomicDec32:
-    case IR::Opcode::GlobalAtomicAnd32:
-    case IR::Opcode::GlobalAtomicOr32:
-    case IR::Opcode::GlobalAtomicXor32:
-    case IR::Opcode::GlobalAtomicExchange32:
-    case IR::Opcode::GlobalAtomicIAdd64:
-    case IR::Opcode::GlobalAtomicSMin64:
-    case IR::Opcode::GlobalAtomicUMin64:
-    case IR::Opcode::GlobalAtomicSMax64:
-    case IR::Opcode::GlobalAtomicUMax64:
-    case IR::Opcode::GlobalAtomicAnd64:
-    case IR::Opcode::GlobalAtomicOr64:
-    case IR::Opcode::GlobalAtomicXor64:
-    case IR::Opcode::GlobalAtomicExchange64:
-    case IR::Opcode::GlobalAtomicIAdd32x2:
-    case IR::Opcode::GlobalAtomicSMin32x2:
-    case IR::Opcode::GlobalAtomicUMin32x2:
-    case IR::Opcode::GlobalAtomicSMax32x2:
-    case IR::Opcode::GlobalAtomicUMax32x2:
-    case IR::Opcode::GlobalAtomicAnd32x2:
-    case IR::Opcode::GlobalAtomicOr32x2:
-    case IR::Opcode::GlobalAtomicXor32x2:
-    case IR::Opcode::GlobalAtomicExchange32x2:
-    case IR::Opcode::GlobalAtomicAddF32:
-    case IR::Opcode::GlobalAtomicAddF16x2:
-    case IR::Opcode::GlobalAtomicAddF32x2:
-    case IR::Opcode::GlobalAtomicMinF16x2:
-    case IR::Opcode::GlobalAtomicMinF32x2:
-    case IR::Opcode::GlobalAtomicMaxF16x2:
-    case IR::Opcode::GlobalAtomicMaxF32x2:
-        return true;
-    default:
-        return false;
-    }
+    return GlobalMemory::IsGlobalMemoryWrite(inst.GetOpcode());
 }
 
 /// Converts a global memory opcode to its storage buffer equivalent
-IR::Opcode GlobalToStorage(IR::Opcode opcode) {
-    switch (opcode) {
-    case IR::Opcode::LoadGlobalS8:
-        return IR::Opcode::LoadStorageS8;
-    case IR::Opcode::LoadGlobalU8:
-        return IR::Opcode::LoadStorageU8;
-    case IR::Opcode::LoadGlobalS16:
-        return IR::Opcode::LoadStorageS16;
-    case IR::Opcode::LoadGlobalU16:
-        return IR::Opcode::LoadStorageU16;
-    case IR::Opcode::LoadGlobal32:
-        return IR::Opcode::LoadStorage32;
-    case IR::Opcode::LoadGlobal64:
-        return IR::Opcode::LoadStorage64;
-    case IR::Opcode::LoadGlobal128:
-        return IR::Opcode::LoadStorage128;
-    case IR::Opcode::WriteGlobalS8:
-        return IR::Opcode::WriteStorageS8;
-    case IR::Opcode::WriteGlobalU8:
-        return IR::Opcode::WriteStorageU8;
-    case IR::Opcode::WriteGlobalS16:
-        return IR::Opcode::WriteStorageS16;
-    case IR::Opcode::WriteGlobalU16:
-        return IR::Opcode::WriteStorageU16;
-    case IR::Opcode::WriteGlobal32:
-        return IR::Opcode::WriteStorage32;
-    case IR::Opcode::WriteGlobal64:
-        return IR::Opcode::WriteStorage64;
-    case IR::Opcode::WriteGlobal128:
-        return IR::Opcode::WriteStorage128;
-    case IR::Opcode::GlobalAtomicIAdd32:
-        return IR::Opcode::StorageAtomicIAdd32;
-    case IR::Opcode::GlobalAtomicSMin32:
-        return IR::Opcode::StorageAtomicSMin32;
-    case IR::Opcode::GlobalAtomicUMin32:
-        return IR::Opcode::StorageAtomicUMin32;
-    case IR::Opcode::GlobalAtomicSMax32:
-        return IR::Opcode::StorageAtomicSMax32;
-    case IR::Opcode::GlobalAtomicUMax32:
-        return IR::Opcode::StorageAtomicUMax32;
-    case IR::Opcode::GlobalAtomicInc32:
-        return IR::Opcode::StorageAtomicInc32;
-    case IR::Opcode::GlobalAtomicDec32:
-        return IR::Opcode::StorageAtomicDec32;
-    case IR::Opcode::GlobalAtomicAnd32:
-        return IR::Opcode::StorageAtomicAnd32;
-    case IR::Opcode::GlobalAtomicOr32:
-        return IR::Opcode::StorageAtomicOr32;
-    case IR::Opcode::GlobalAtomicXor32:
-        return IR::Opcode::StorageAtomicXor32;
-    case IR::Opcode::GlobalAtomicExchange32:
-        return IR::Opcode::StorageAtomicExchange32;
-    case IR::Opcode::GlobalAtomicIAdd64:
-        return IR::Opcode::StorageAtomicIAdd64;
-    case IR::Opcode::GlobalAtomicSMin64:
-        return IR::Opcode::StorageAtomicSMin64;
-    case IR::Opcode::GlobalAtomicUMin64:
-        return IR::Opcode::StorageAtomicUMin64;
-    case IR::Opcode::GlobalAtomicSMax64:
-        return IR::Opcode::StorageAtomicSMax64;
-    case IR::Opcode::GlobalAtomicUMax64:
-        return IR::Opcode::StorageAtomicUMax64;
-    case IR::Opcode::GlobalAtomicAnd64:
-        return IR::Opcode::StorageAtomicAnd64;
-    case IR::Opcode::GlobalAtomicOr64:
-        return IR::Opcode::StorageAtomicOr64;
-    case IR::Opcode::GlobalAtomicXor64:
-        return IR::Opcode::StorageAtomicXor64;
-    case IR::Opcode::GlobalAtomicExchange64:
-        return IR::Opcode::StorageAtomicExchange64;
-    case IR::Opcode::GlobalAtomicIAdd32x2:
-        return IR::Opcode::StorageAtomicIAdd32x2;
-    case IR::Opcode::GlobalAtomicSMin32x2:
-        return IR::Opcode::StorageAtomicSMin32x2;
-    case IR::Opcode::GlobalAtomicUMin32x2:
-        return IR::Opcode::StorageAtomicUMin32x2;
-    case IR::Opcode::GlobalAtomicSMax32x2:
-        return IR::Opcode::StorageAtomicSMax32x2;
-    case IR::Opcode::GlobalAtomicUMax32x2:
-        return IR::Opcode::StorageAtomicUMax32x2;
-    case IR::Opcode::GlobalAtomicAnd32x2:
-        return IR::Opcode::StorageAtomicAnd32x2;
-    case IR::Opcode::GlobalAtomicOr32x2:
-        return IR::Opcode::StorageAtomicOr32x2;
-    case IR::Opcode::GlobalAtomicXor32x2:
-        return IR::Opcode::StorageAtomicXor32x2;
-    case IR::Opcode::GlobalAtomicExchange32x2:
-        return IR::Opcode::StorageAtomicExchange32x2;
-    case IR::Opcode::GlobalAtomicAddF32:
-        return IR::Opcode::StorageAtomicAddF32;
-    case IR::Opcode::GlobalAtomicAddF16x2:
-        return IR::Opcode::StorageAtomicAddF16x2;
-    case IR::Opcode::GlobalAtomicMinF16x2:
-        return IR::Opcode::StorageAtomicMinF16x2;
-    case IR::Opcode::GlobalAtomicMaxF16x2:
-        return IR::Opcode::StorageAtomicMaxF16x2;
-    case IR::Opcode::GlobalAtomicAddF32x2:
-        return IR::Opcode::StorageAtomicAddF32x2;
-    case IR::Opcode::GlobalAtomicMinF32x2:
-        return IR::Opcode::StorageAtomicMinF32x2;
-    case IR::Opcode::GlobalAtomicMaxF32x2:
-        return IR::Opcode::StorageAtomicMaxF32x2;
-    default:
-        throw InvalidArgument("Invalid global memory opcode {}", opcode);
-    }
-}
+using GlobalMemory::GlobalToStorage;
 
 /// Returns true when a storage buffer address satisfies a bias
 bool MeetsBias(const StorageBufferAddr& storage_buffer, const Bias& bias) noexcept {
@@ -1054,120 +850,23 @@ void ReplaceAtomic(IR::Block& block, IR::Inst& inst, const IR::U32& storage_inde
 /// Replace a global memory instruction with its storage buffer equivalent
 void Replace(IR::Block& block, IR::Inst& inst, const IR::U32& storage_index,
              const IR::U32& offset) {
-    switch (inst.GetOpcode()) {
-    case IR::Opcode::LoadGlobalS8:
-    case IR::Opcode::LoadGlobalU8:
-    case IR::Opcode::LoadGlobalS16:
-    case IR::Opcode::LoadGlobalU16:
-    case IR::Opcode::LoadGlobal32:
-    case IR::Opcode::LoadGlobal64:
-    case IR::Opcode::LoadGlobal128:
-        return ReplaceLoad(block, inst, storage_index, offset);
-    case IR::Opcode::WriteGlobalS8:
-    case IR::Opcode::WriteGlobalU8:
-    case IR::Opcode::WriteGlobalS16:
-    case IR::Opcode::WriteGlobalU16:
-    case IR::Opcode::WriteGlobal32:
-    case IR::Opcode::WriteGlobal64:
-    case IR::Opcode::WriteGlobal128:
-        return ReplaceWrite(block, inst, storage_index, offset);
-    case IR::Opcode::GlobalAtomicIAdd32:
-    case IR::Opcode::GlobalAtomicSMin32:
-    case IR::Opcode::GlobalAtomicUMin32:
-    case IR::Opcode::GlobalAtomicSMax32:
-    case IR::Opcode::GlobalAtomicUMax32:
-    case IR::Opcode::GlobalAtomicInc32:
-    case IR::Opcode::GlobalAtomicDec32:
-    case IR::Opcode::GlobalAtomicAnd32:
-    case IR::Opcode::GlobalAtomicOr32:
-    case IR::Opcode::GlobalAtomicXor32:
-    case IR::Opcode::GlobalAtomicExchange32:
-    case IR::Opcode::GlobalAtomicIAdd64:
-    case IR::Opcode::GlobalAtomicSMin64:
-    case IR::Opcode::GlobalAtomicUMin64:
-    case IR::Opcode::GlobalAtomicSMax64:
-    case IR::Opcode::GlobalAtomicUMax64:
-    case IR::Opcode::GlobalAtomicAnd64:
-    case IR::Opcode::GlobalAtomicOr64:
-    case IR::Opcode::GlobalAtomicXor64:
-    case IR::Opcode::GlobalAtomicExchange64:
-    case IR::Opcode::GlobalAtomicIAdd32x2:
-    case IR::Opcode::GlobalAtomicSMin32x2:
-    case IR::Opcode::GlobalAtomicUMin32x2:
-    case IR::Opcode::GlobalAtomicSMax32x2:
-    case IR::Opcode::GlobalAtomicUMax32x2:
-    case IR::Opcode::GlobalAtomicAnd32x2:
-    case IR::Opcode::GlobalAtomicOr32x2:
-    case IR::Opcode::GlobalAtomicXor32x2:
-    case IR::Opcode::GlobalAtomicExchange32x2:
-    case IR::Opcode::GlobalAtomicAddF32:
-    case IR::Opcode::GlobalAtomicAddF16x2:
-    case IR::Opcode::GlobalAtomicAddF32x2:
-    case IR::Opcode::GlobalAtomicMinF16x2:
-    case IR::Opcode::GlobalAtomicMinF32x2:
-    case IR::Opcode::GlobalAtomicMaxF16x2:
-    case IR::Opcode::GlobalAtomicMaxF32x2:
-        return ReplaceAtomic(block, inst, storage_index, offset);
-    default:
+    const GlobalMemory::Row* const row{GlobalMemory::Find(inst.GetOpcode())};
+    if (row == nullptr) {
         throw InvalidArgument("Invalid global memory opcode {}", inst.GetOpcode());
     }
+    switch (row->kind) {
+    case GlobalMemory::Kind::Load:
+        return ReplaceLoad(block, inst, storage_index, offset);
+    case GlobalMemory::Kind::Write:
+        return ReplaceWrite(block, inst, storage_index, offset);
+    case GlobalMemory::Kind::Atomic:
+        return ReplaceAtomic(block, inst, storage_index, offset);
+    }
+    throw InvalidArgument("Invalid global memory opcode {}", inst.GetOpcode());
 }
 
 /// Bytes a store or an atomic writes from its address.
-u32 GlobalWriteWidth(IR::Opcode opcode) {
-    switch (opcode) {
-    case IR::Opcode::WriteGlobalS8:
-    case IR::Opcode::WriteGlobalU8:
-        return 1;
-    case IR::Opcode::WriteGlobalS16:
-    case IR::Opcode::WriteGlobalU16:
-        return 2;
-    case IR::Opcode::WriteGlobal32:
-    case IR::Opcode::GlobalAtomicIAdd32:
-    case IR::Opcode::GlobalAtomicSMin32:
-    case IR::Opcode::GlobalAtomicUMin32:
-    case IR::Opcode::GlobalAtomicSMax32:
-    case IR::Opcode::GlobalAtomicUMax32:
-    case IR::Opcode::GlobalAtomicInc32:
-    case IR::Opcode::GlobalAtomicDec32:
-    case IR::Opcode::GlobalAtomicAnd32:
-    case IR::Opcode::GlobalAtomicOr32:
-    case IR::Opcode::GlobalAtomicXor32:
-    case IR::Opcode::GlobalAtomicExchange32:
-    case IR::Opcode::GlobalAtomicAddF32:
-    case IR::Opcode::GlobalAtomicAddF16x2:
-    case IR::Opcode::GlobalAtomicMinF16x2:
-    case IR::Opcode::GlobalAtomicMaxF16x2:
-        return 4;
-    case IR::Opcode::WriteGlobal64:
-    case IR::Opcode::GlobalAtomicIAdd64:
-    case IR::Opcode::GlobalAtomicSMin64:
-    case IR::Opcode::GlobalAtomicUMin64:
-    case IR::Opcode::GlobalAtomicSMax64:
-    case IR::Opcode::GlobalAtomicUMax64:
-    case IR::Opcode::GlobalAtomicAnd64:
-    case IR::Opcode::GlobalAtomicOr64:
-    case IR::Opcode::GlobalAtomicXor64:
-    case IR::Opcode::GlobalAtomicExchange64:
-    case IR::Opcode::GlobalAtomicIAdd32x2:
-    case IR::Opcode::GlobalAtomicSMin32x2:
-    case IR::Opcode::GlobalAtomicUMin32x2:
-    case IR::Opcode::GlobalAtomicSMax32x2:
-    case IR::Opcode::GlobalAtomicUMax32x2:
-    case IR::Opcode::GlobalAtomicAnd32x2:
-    case IR::Opcode::GlobalAtomicOr32x2:
-    case IR::Opcode::GlobalAtomicXor32x2:
-    case IR::Opcode::GlobalAtomicExchange32x2:
-    case IR::Opcode::GlobalAtomicAddF32x2:
-    case IR::Opcode::GlobalAtomicMinF32x2:
-    case IR::Opcode::GlobalAtomicMaxF32x2:
-        return 8;
-    case IR::Opcode::WriteGlobal128:
-        return 16;
-    default:
-        throw InvalidArgument("Invalid global memory write opcode {}", opcode);
-    }
-}
+using GlobalMemory::GlobalWriteWidth;
 
 /// The write extent of one store, or why it has none.
 struct StoreProof {
