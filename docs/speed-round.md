@@ -9,7 +9,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=idle|force`) | `entregue` (`dd05584e..05b43bd8`; espera revisão do diff e o build do usuário) | V1.1 a V1.3 |
 | V2 | **caminho de apagar imagem e vida da imagem apagada** (portes de `dbd9572a`, `3871de9d`; depois `75385e99`, `446c34aa`) | V2.1 `entregue` (`1f7e5ce5..3a2cc6d9`; espera revisão do diff e o build do usuário); V2.2 `aberto` | V2.1, V2.1.1 |
 | V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | V3.1 `entregue` (`b31763e6..edd5bf71`; espera revisão do diff e o build do usuário): item 1 sem submit vazio `entregue`; item 2 `TickWork` com atômico `entregue`; item 3 staging mantido `entregue`; item 4 política `vk_pipeline_cache=auto\|driver\|app` `entregue`; EXP56 fica para desenho próprio; leitura do planejador em V3.3, roteiro da rodada em W | V3.1 a V3.3, W |
-| V4 | medida de carga e engasgo de shader (P7): o engasgo medido é a partida fria (V4.1, V4.2); medida por etapa, espera do Vulkan worker, compute, carga e atribuição na ferramenta | `desenho fechado` (V4.3) | V4.1 a V4.3 |
+| V4 | medida de carga e engasgo de shader (P7): o engasgo medido é a partida fria (V4.1, V4.2); medida por etapa, espera do Vulkan worker, compute, carga e atribuição na ferramenta | `entregue` (`b1456cd2..3ee5b043`; espera revisão do diff e o build do usuário) | V4.1 a V4.4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
 | V6 | acquire conferido sem dreno (`CheckWithoutDrain` da referência; C-3 do mapa) | `aberto`; depois de V1 medido | V1.2, último parágrafo |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
@@ -690,6 +690,124 @@ está em W.
 (guardar o programa antes do lowering, ou refazer o lowering na carga em vez de apagar o arquivo; a referência faz:
 "programs of another build lowered again"); (b) compute fora da trás ou pré-construído na carga; (c) o teto do coletor
 como sugestão por comportamento.
+
+### V4.4 Relato: medida de carga e de construção de shaders, esperas do Vulkan worker e atribuição na ferramenta (codador, 2026-11-14; `b1456cd2..3ee5b043`)
+
+Seis commits, um por item (o (2) e o (4) juntos, como pedido), mais este do relato. Nenhum comportamento muda: nada do
+que é construído, quando, onde ou em que thread; nada do que é pulado; nem formato, nem versão do cache, nem a tradução
+(`TRANSLATION_REVISION` intocado).
+
+**Por item:**
+
+- **(6) orçamento** (`b1456cd2`): `Device::GetDeviceMemoryUsage(u64* heap_budget = nullptr)` soma `heapBudget` dos mesmos
+  heaps na mesma consulta; o `TextureCacheRuntime` do Vulkan pede só com as estatísticas e guarda em
+  `BackStats::shared.image_memory_budget`. O item (7) da linha `View resolution (P8)` ganha, depois de `MiB critical`:
+  `; the driver's budget for the same heaps at the last frame N MiB (0: not reported)`.
+- **(1) carga** (`c0b00cd5`): uma linha por partida, estatísticas ligadas ou não:
+  `[Shaders] load: N records read; G graphics and C compute pipelines built, F failed; skipped S by an older translation, D by a device feature, K duplicate keys; X.XX s on T threads[; stopped before the end]`.
+  "Device feature" são os `return` de estado dinâmico e de vértice provocante de `load_graphics`; "failed" é pipeline
+  enfileirado que voltou nulo. Os contadores de leitura e pulo ficam na thread da carga; os de construção, nos workers,
+  sob o `state.mutex` que já existia (como `built`). Em `VideoCommon::LoadPipelines`, depois de `Deleting old pipeline
+  cache`: `[Shaders] pipeline cache deleted: version R read, E expected; every pipeline is built again`. O `{}` do
+  caminho em `Loaded Vulkan driver pipeline cache: {}`.
+- **(2)+(4) construção por etapa e linha periódica** (`831a31a1`): cabeçalho puro novo `video_core/shader_build_stats.h`
+  (`VideoCommon::ShaderBuildStats`). Eventos: `graphics-sync` (gráfico na trás, `CreateGraphicsPipeline()`),
+  `graphics-worker` (`TranslateGraphicsPipeline`, tradução e driver no worker), `compute` (na trás), `new-program` (o
+  primeiro encontro de um programa em `ShaderCache::RefreshStages` e `ComputeShader`: o ambiente e, no nativo, o
+  lowering), `graphics-driver` e `compute-driver` (`vkCreate*Pipelines` num worker de pipeline, fora de uma construção:
+  é o caso do gráfico síncrono e do compute, que enfileiram o driver), `graphics-wait` e `compute-wait` (o Vulkan worker
+  no `build_condvar.wait`, medido só quando `is_built` ainda é falso). Etapas: ambiente, tradução (CFG e
+  `TranslateProgram`), SPIR-V (`MakeRuntimeInfo` a `EmitSPIRV`), módulo (`SaveShader` e `BuildShader`), driver.
+  O `Scope` mede na thread que constrói (ponteiro `thread_local`, só existe com as estatísticas); o driver que roda
+  dentro de uma construção (worker de tradução, carga) vira a etapa driver dela; as construções da carga abrem um
+  escopo `load` que não entra nos totais. Totais em atômicos relaxados de `BackStats::shared.shader_builds`, zerados em
+  `BackStats::BeginSession`. Linha nova no fim de cada relatório de 4 s, depois de `Cache locks`:
+  `Shader builds: graphics-sync N in X ms (max Y ms; environment A, translation B, SPIR-V C, module D, driver E ms), graphics-worker ... (idem), compute ... (idem), new-program N in X ms (max Y ms); driver compiles outside a build: graphics-driver N in X ms (max Y ms), compute-driver ...; Vulkan worker waits: graphics-wait N in X ms (max Y ms), compute-wait ...; slow (over 50 ms) N; slow lines this session P, over the limit of 200 Q`.
+- **(3) construção lenta** (`ee43e674`): `BackStats::ShaderBuildDone` imprime a linha que a medida devolve acima de 50 ms
+  (estritamente):
+  `[Shaders] slow: <evento> X.X ms on the <back thread|translation worker|pipeline worker|Vulkan worker>; programs <16 hex>...; environment A ms, translation B ms, SPIR-V C ms, module D ms, driver E ms; slow line N of at most 200 this session`
+  (a espera diz `; a wait, no stages` no lugar das etapas; sem programa, `programs none`). Limite de 200 por sessão com
+  um `fetch_add` atômico (`slow_lines`); o resto conta em `slow_over_limit`, que a linha periódica mostra. **De que
+  thread sai:** da que mediu, no fim do evento (trás, worker de tradução, worker de pipeline, Vulkan worker).
+  **Logger (verificado em `common/logging.cpp`, `FmtLogMessageImpl` e `FileBackend::Write`; `common/fs/file.h`,
+  `WriteSpan`):** não tem fila nem mutex; cada linha é formatada num buffer da pilha e escrita com um `fwrite` só no
+  `FILE` do log, que a biblioteca C trava, então linhas de threads diferentes não se misturam. Já é chamado de workers
+  (`LOG_CRITICAL` do build gráfico que falha, `LOG_ERROR` da tradução que falha). **Ressalva preexistente:**
+  `FileBackend::bytes_written` (o teto de 100 MiB do log) é `size_t` sem atômico, uma corrida de contagem que já existe
+  com qualquer log fora da thread principal; esta entrega acrescenta no máximo 200 linhas por sessão de outras threads.
+- **(5) D2** (`7b5942c6`): `WorkKind::ComputeBuilt = 4` (`kWorkKinds` 5); `CurrentComputePipeline` cronometra
+  `CreateComputePipeline` na trás (construído ou recusado) e entrega ao recorder. O texto do D2 ganha no fim de cada
+  tally `; computes novos N (X ms)` e, no fim da frase do que os tempos cobrem, `; computes novos: CreateComputePipeline
+  na thread de tras, construidos ou recusados (a compilacao do driver fica num worker)`.
+- **(7) ferramenta** (`3ee5b043`): `perf_report.py --summary` imprime, depois das linhas `health`, `shaders:` (fria ou
+  quente e por quê), `shaders load:`, `shaders builds over ...` (as linhas `Shader builds` do trecho jogado somadas por
+  evento, cada uma posta no tempo do relatório `Back thread:` que ela fecha; a contagem de linhas lentas da sessão) e
+  `shaders attribution:` (dos quadros acima de 100 ms do trecho, quantos se sobrepõem a um evento `[Shaders] slow:`,
+  por tipo, e quantos ficam sem explicação). Evento: `[t − ms, t]`, `t` o tempo da linha (impressa no fim). Quadro:
+  `[t − intervalo, t]` na base de tempo do log. **Origem do `t_ms` do CSV (verificado, `frame_stats.h`,
+  `Session::Add`):** o primeiro present da sessão (`origin_`), não a linha `[FrameStats] ligado`; a ferramenta já
+  posiciona o CSV pelas janelas (`check_csv`) e reaproveita isso (`load_frames`). O trecho jogado da cauda virou
+  `played_stretch()`, usado pela cauda e pela atribuição; o texto da cauda não mudou (os 28 casos antigos passam).
+  Conferido à mão: a partida `212152` (`docs/logs/2026-11-13-dev-1b3b73b/`) diz `shaders: cold: the pipeline cache was
+  deleted ("Deleting old pipeline cache"; the versions are not in this log)` e `not in this log` para carga,
+  construções e atribuição; a `073647` (`2026-11-13-noite-e05e3f1/`) diz `warm: 1458 records read`.
+
+**Procurei antes de construir:** `code-index.md` (estatísticas da thread de trás, FrameStats, `fence_wait_stats.h`),
+`tools/README.md`. Reaproveitei o `frame-stats-harness` (já hospeda cabeçalhos puros de estatística com TSan, que serve
+aos atômicos escritos de várias threads) em vez do `policy-harness` ou do `ir_suite.sh`; o executor de mutações
+`tools/common/header_mutants.py`; o `BackStats::shared` e o padrão `Fixed` com locale clássico de `fence_wait_stats.h`;
+o `check_csv`/`load_frames` e o trecho da cauda da ferramenta. A `TranslationReport` de 10 s ficou como está (só cobre o
+ramo assíncrono e só soma); a linha nova não a substitui.
+
+**Verificado:**
+
+- `frame-stats-harness/run.sh`: 86 casos / 5.898 asserções em -O2, TSan e ASan+UBSan (eram 76; novos: 10
+  `[shader-build-stats]` / 508 asserções, um deles com 8 threads, e o W17).
+- `work-mutants.sh`: 43 de 43 derrubadas por asserção (3 novas: compute fora do tally, contagem de imagem no lugar do
+  compute, frase de cobertura sem compute), controle 0 de 18.
+- Mutações temporárias de `shader_build_stats.h` (script no rascunho, executor compartilhado, cada caso sozinho): 23 de
+  23 derrubadas, controle 0 de 10 — troca de pulo antigo e de recurso na linha de carga, parada não dita, segundos com
+  uma casa, carga contada, limite de 50 ms inclusivo, sem limite de linhas, limite com um a mais, excedente não contado,
+  máximo como último, etapas não somadas, `Reset` sem zerar as linhas, `Take` sem zerar, `Take` zerando as linhas da
+  sessão, número da linha a partir de zero, hash invertido, espera com etapas, nome de thread errado, esperas trocadas
+  na linha periódica, escopo sem restaurar, escopo inerte ativo, aninhado sem restaurar, driver sempre evento, driver na
+  etapa errada.
+- `test_perf_report.py`: 28 verdes antes; 34 depois (6 novos na classe `Shaders`: fria com versões, quente pelos
+  registros, quadro explicado por evento que acaba dentro e por evento impresso depois do quadro, evento que acaba antes
+  do quadro, log antigo, estatísticas desligadas). 13 mutações temporárias do código novo, todas derrubadas por asserção,
+  controle verde.
+- `storage-cache-harness/run.sh` (inclui `back_thread_stats.h` com `Shared shared`): 28 casos, 18 execuções verdes.
+  `log_stub.cpp` do `ir_suite` e um uso de `Counters` compilados só em sintaxe com o `back_thread_stats.h` novo.
+- `msvc-check 62c87fb2`: 14 arquivos, 14 conferidos, 0 parciais, 0 achados. `code_index --check`: 0 problemas.
+
+**Não rodou:** a fiação nos arquivos que a nuvem não compila não tem caso (só `msvc-check`); `ir_suite.sh` e
+`native-mesh-harness` (nenhum arquivo deles mudou; o `back_thread_stats.h` só ganhou um include puro e uma
+declaração); impressão digital da tradução (nada em `shader_recompiler/` mudou); `list-diag-harness`,
+`query-*-harness` (não tocam o código mudado); Windows, jogo, build MSVC.
+
+**Só compila no Windows:** `vulkan_device.cpp`, `vk_texture_cache.cpp`, `vk_pipeline_cache.cpp`,
+`vk_graphics_pipeline.cpp`, `vk_compute_pipeline.cpp`, `back_thread_stats.cpp`, `shader_environment.cpp`,
+`shader_cache.cpp`.
+
+**Custo com tudo desligado:** uma leitura de `BackStats::Enabled()` por construção, por compilação de driver, por espera
+gravada do Vulkan worker (já existia a gravação; a leitura entra no lambda) e por primeiro encontro de programa; uma
+leitura do ponteiro `thread_local` por etapa (nenhuma é por draw); a linha de carga, uma por partida. Com as
+estatísticas ligadas: dois `steady_clock::now` por etapa e por evento, e alguns atômicos relaxados.
+
+**Decisões locais:** (a) um evento `new-program` a mais (o primeiro encontro do programa, onde o lowering nativo
+roda, que acontece fora de `CreateGraphicsPipeline`); (b) o driver do gráfico síncrono e do compute é evento próprio
+(`graphics-driver`, `compute-driver`), porque roda num worker depois de a construção na trás acabar, e na linha
+`slow` desses a etapa `driver` fica 0; (c) programa rejeitado no primeiro encontro e construção que sai por exceção
+não são contados (a linha de rejeição já existe); compilação de driver que falha também não; (d) clock
+`steady_clock` em ns, não os ticks do `BackStats::Stamp`, porque a linha lenta precisa de ms no ato e os eventos são de
+milissegundos; (e) a escrita do `BackStats::ShaderBuildDone` em commit próprio (o (2)+(4) já contava as linhas lentas,
+sem imprimi-las); (f) a ferramenta põe cada `Shader builds` no tempo do relatório que ele fecha, para não pegar a linha
+do relatório anterior ao trecho nem perder a do último.
+
+**Só o Windows confirma:** build MSVC; numa partida fria (pasta do cache de shaders renomeada) e numa quente do Ocarina,
+com `EDEN_BACK_THREAD_STATS=1`: a linha `[Shaders] load:` (fria: `0 records read` e a linha `pipeline cache deleted`
+quando a versão mudou), `Shader builds:` a cada 4 s, linhas `[Shaders] slow:` nos engasgos e, no `perf_report.py
+--summary`, a atribuição dos quadros acima de 100 ms; o item (7) da linha P8 com o orçamento; o D2 com `computes novos`.
 
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
