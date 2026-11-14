@@ -9935,3 +9935,22 @@ backend, MSVC, GPU ou jogo. Receita e limites: `history/reviewer-structure-2026-
   separados, o relato diz que essa proteção é só por leitura, sem inventar caso que não a exercite).
 - **Pare se:** a identidade de arquivo não for testável de forma portátil no `sh` do harness.
 
+### S16.52 Relato: S16-B2, a prova não substitui a referência (codador, 2026-11-14; `8b00cd2..8b7166f`, mais o commit deste relato)
+
+- **O que mudou:** `tools/native-lowering-diff/proof.sh` recusa (saída 2, antes do `mkdir`, do build e do `hash`, sem tocar em nada) quando o
+  arquivo de saída e a base são o mesmo arquivo: a identidade vem de `[ a -ef b ]` (dispositivo e inode, segue link simbólico), então
+  cobre caminho igual, normalizado, link simbólico e link físico. O `cmp` e o `diff` agora usam `digests.new` ainda na pasta de
+  trabalho; o `mv` vem depois, nos dois resultados, e as mensagens, o formato e os códigos de saída são os de antes (o texto do `diff`
+  é guardado e impresso depois do `sha256`, na mesma ordem de antes). O `-ef` funciona no `sh` do harness (dash), então a condição "Pare se" não se aplicou.
+- **Procurado antes de construir:** `docs/code-index.md` e `tools/README.md` apontam `proof_tests.sh` como o teste do `proof.sh`; ampliado, sem arquivo novo.
+- **Testes:** `proof_tests.sh` passou de 15 para 20 casos: saída igual à base por caminho idêntico, por caminho com `./` e `..`,
+  por link simbólico e por link físico (produtor completo, digests diferentes da base: saída 2, nenhum veredito no stdout, base
+  igual byte a byte à cópia), e um caso com arquivos separados que confere saída 1, base intacta e arquivo de saída publicado com a
+  saída nova. Os 15 antigos passam sem mudança.
+- **Mutações:** (1) sem a recusa (a guarda vira `if false`): derruba os quatro casos de identidade (os dois de caminho porque a
+  base mudava e a saída ainda dizia 1; os de link porque a saída era 1 no lugar de 2); (2) voltar o `mv` para antes do `cmp`, com a
+  recusa mantida: **nenhum caso derruba** (20 de 20 passam). Com a recusa ligada, publicar antes ou depois só é distinguível com
+  arquivos coincidentes, que a recusa já barra; com arquivos separados o resultado é o mesmo. Essa proteção é, portanto, **só por
+  leitura**; não inventei caso que não a exercite. (3) Ordem antiga e sem recusa (o `proof.sh` de antes): derruba os quatro casos, os
+  dois de caminho com saída 0 (EQUAL indevido, o defeito do revisor) e os de link com saída 1.
+- **Não rodou:** build real do `hash.cpp`, o corpus de 3.202 programas e o `msvc-check` (só `sh`); as mutações e o corpus de S16.49 não foram repetidos.

@@ -1970,6 +1970,43 @@ geometry, MSVC ou jogo. Não é uma prova executada de interleaving. Próximos i
   O que o faria subir: um dispositivo de usuário sem geometry shader, ou outra leitura do canal pelo worker fora dessa
   condição.
 
+### 12.9 Relato: R1-B2, identidade de build dos objetos (codador, 2026-11-14; `8b00cd2..d584a97`, mais o commit deste relato)
+
+- **O que mudou:** `tools/native-shader-harness/build_identity.sh` (novo) tem a única função `build_identity_sync <pasta de objetos> <candidato>`,
+  usada por `ir_suite.sh` e por `native-mesh-harness/run.sh` (a função `backend()`). A identidade é a raiz resolvida (`pwd -P`; no
+  `ir_suite.sh` a raiz passou a ser resolvida, o que não muda nome de objeto), a linha de versão de `g++ --version`, o comando de
+  compilação inteiro (no backend ele carrega a pasta do Sirit e a do `ir`) e a lista de fontes. Fica em `build-identity.txt` na
+  pasta de objetos. Com objetos na pasta e identidade guardada diferente ou ausente, os `.o` e `.d` são apagados antes do `make`, com a
+  linha `build identity: ...` dizendo por quê; pasta nova ou identidade igual não muda nada. `fingerprint.sh` não mudou.
+- **Procurado antes de construir:** `docs/code-index.md` e `tools/README.md` não têm helper de identidade de build; reaproveitado o
+  próprio construtor incremental (`ir_suite.sh`, `run.sh`) e o estilo de `proof_tests.sh`. Nada paralelo foi criado além da função
+  pedida.
+- **Testes:** `tools/native-shader-harness/build_identity_tests.sh`, 13 casos, com o `ir_suite.sh` e o `run.sh` reais (copiados em
+  duas árvores mínimas A/B preparadas antes de qualquer build, fontes com mtime de 2 dias atrás, g++ e make reais, nada baixado; o
+  Sirit é uma pasta de fontes vazias): A depois B na mesma saída dá 1 e 2 (mais a linha que diz por quê); A, B, A dá 1, 2, 1;
+  a mesma árvore duas vezes não reconstrói (carimbo do objeto igual, nenhuma linha); saídas separadas dão 1 e 2; a mesma árvore por
+  link simbólico não reconstrói; flags diferentes na mesma árvore reconstroem (a única forma de variar as flags é editar uma
+  cópia do script com `sed`, ou seja, esse caso usa o `ir_suite.sh` real editado em uma linha); outra versão do compilador
+  (um `g++` na frente do `PATH`) reconstrói; objetos sem identidade guardada são refeitos; e, no construtor do backend, A depois B,
+  controles separados, mesma árvore e Sirit duas vezes sem reconstruir e outra pasta de Sirit reconstruindo. O caso do backend
+  coube sem o Sirit real: não foi preciso deixá-lo por leitura.
+- **Mutações** (cópias mutadas em pasta fora do repositório, passada como argumento): sem a invalidação (o `rm` vira `true`):
+  7 casos derrubados por asserção, entre eles "A depois B" (1,1) e "A, B, A" (1,1,1) e "A depois B" do backend; identidade ausente
+  tratada como confiável: derruba "sem identidade guardada"; sem a linha de versão do compilador: derruba "outro compilador";
+  raiz não resolvida: derruba o caso do link simbólico. Controle sem mutação: 13 de 13.
+- **Validação pedida:** `NATIVE_MESH_SIRIT=/tmp/claude-0/sirit/sirit-src` (Sirit v1.0.5) `sh tools/native-shader-harness/fingerprint.sh check`, nesta
+  árvore: `fingerprint: case ran in 47 s (exit 1; ...)`, `fingerprint check: 1899 (modules 1766, report lines 1766); case totals: test cases: 3 | 2 passed | 1 failed; assertions: 8 | 7 passed | 1 failed`,
+  `fingerprint check: OK, digest 1c938d8584c751f0 (revision 8, Vulkan cache 47)`; **saída 0**. O "1 failed" é do caso do corpus
+  (`native_shader_captured.cpp:992`, 14 programas de compute que não despejam), que o `fingerprint.sh` já tolera; não foi
+  comparado com a base e `src/` não foi tocado. O arquivo da impressão digital não foi regenerado nem commitado.
+- **Limite conhecido (verificado por leitura):** o P6 (`NATIVE_MESH_BASE`) extrai a base com `git archive`, e o `ir_suite.sh` dela
+  é o do commit base: se esse commit for anterior a este, a pasta `base-ir` não ganha a identidade (mesma raiz, conteúdo de outro
+  commit fica com o `make`, como a seção 12.8 já deixa). Não mudei isso.
+- **Não rodou:** `msvc-check` (só `sh`/Python, nenhum `.cpp` de produto); harnesses de produto; Windows e jogo (sem efeito). Os dois
+  scripts `.sh` foram exercidos no sistema real, mas o `run.sh` só até `NATIVE_MESH_BUILD_ONLY=1` na fixture e, no fingerprint, até o fim.
+- **Lacunas locais decididas:** o candidato da identidade é escrito pelo construtor (`build-identity.candidate`) e a função junta a
+  versão do compilador; nome do arquivo `build-identity.txt`; a raiz do `ir_suite.sh` passou a `pwd -P`.
+
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)
