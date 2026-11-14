@@ -28,6 +28,37 @@ TEST_CASE("Shader load line: an empty cache is zero records, and a stop is said"
     CHECK(stopped.ends_with("; 1.00 s on 2 threads; stopped before the end"));
 }
 
+TEST_CASE("Shader load line: what the load did with the file comes last", "[shader-build-stats]") {
+    // docs/speed-round.md V7.2 item 3.
+    const LoadTotals base{.records = 9, .seconds = 1.0, .threads = 2};
+    const std::string head = "[Shaders] load: 9 records read; 0 graphics and 0 compute pipelines built, 0 failed; "
+                             "skipped 0 by an older translation, 0 by a device feature, 0 duplicate keys; 1.00 s on 2 "
+                             "threads";
+    CHECK(FormatLoad(base) == head);
+    LoadTotals t = base;
+    t.file = LoadTotals::File::None;
+    CHECK(FormatLoad(t) == head + "; no cache file");
+    t.file = LoadTotals::File::NothingToRemove;
+    t.bytes_before = 4096;
+    CHECK(FormatLoad(t) == head + "; file kept, no record to remove, 4096 bytes");
+    t.file = LoadTotals::File::Rewritten;
+    t.removed = 6;
+    t.removed_failed = 1;
+    t.removed_stale = 2;
+    t.removed_duplicates = 3;
+    t.bytes_after = 1000;
+    CHECK(FormatLoad(t) == head + "; file rewritten without 6 records (1 failed, 2 by an older translation, 3 duplicate "
+                                  "keys), 4096 -> 1000 bytes");
+    t.file = LoadTotals::File::NotRewritten;
+    t.reason = "the load was stopped";
+    t.stopped = true;
+    CHECK(FormatLoad(t) == head + "; stopped before the end; file not rewritten (the load was stopped), 4096 bytes");
+    t.stopped = false;
+    t.file = LoadTotals::File::RewriteFailed;
+    CHECK(FormatLoad(t) == head + "; file not rewritten: the rewrite failed (the error above), the old file is kept, "
+                                  "4096 bytes");
+}
+
 namespace {
 constexpr std::uint64_t Ms = 1'000'000;
 

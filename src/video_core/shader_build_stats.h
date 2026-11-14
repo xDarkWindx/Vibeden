@@ -46,6 +46,23 @@ struct LoadTotals {
     double seconds{};               ///< From the start of the load to the end of the last build
     std::uint64_t threads{};        ///< Pipeline workers that built them
     bool stopped{};                 ///< The load was asked to stop before the end
+    // docs/speed-round.md V7.2 item 3: what the load did with the file (video_core/pipeline_cache_compaction.h).
+    enum class File : std::uint8_t {
+        NotReported,     ///< Nothing said (a backend that does not compact)
+        None,            ///< There was no file to read (first run, or the file was dropped for its version)
+        NothingToRemove, ///< Read whole; no record to remove
+        Rewritten,       ///< Rewritten without the removed records
+        NotRewritten,    ///< Not rewritten, for `reason`
+        RewriteFailed,   ///< The rewrite failed (an error line says why); the old file is kept
+    };
+    File file{File::NotReported};
+    std::string_view reason{};         ///< NotRewritten: why (PipelineCacheCompaction::Reason*)
+    std::uint64_t removed{};           ///< Rewritten: records removed (the three below)
+    std::uint64_t removed_failed{};
+    std::uint64_t removed_stale{};
+    std::uint64_t removed_duplicates{};
+    std::uint64_t bytes_before{};      ///< The file's size as read
+    std::uint64_t bytes_after{};       ///< Rewritten: its size after
 };
 
 /// `[Shaders] load: ...`, printed always (statistics on or off): it is one line per run.
@@ -58,6 +75,30 @@ struct LoadTotals {
                        Fixed(t.seconds, 2) + " s on " + std::to_string(t.threads) + " threads";
     if (t.stopped) {
         text += "; stopped before the end";
+    }
+    // V7.2 item 3, at the end so the fields before it read as before.
+    const std::string before = std::to_string(t.bytes_before) + " bytes";
+    switch (t.file) {
+    case LoadTotals::File::NotReported:
+        break;
+    case LoadTotals::File::None:
+        text += "; no cache file";
+        break;
+    case LoadTotals::File::NothingToRemove:
+        text += "; file kept, no record to remove, " + before;
+        break;
+    case LoadTotals::File::Rewritten:
+        text += "; file rewritten without " + std::to_string(t.removed) + " records (" +
+                std::to_string(t.removed_failed) + " failed, " + std::to_string(t.removed_stale) +
+                " by an older translation, " + std::to_string(t.removed_duplicates) + " duplicate keys), " +
+                std::to_string(t.bytes_before) + " -> " + std::to_string(t.bytes_after) + " bytes";
+        break;
+    case LoadTotals::File::NotRewritten:
+        text += "; file not rewritten (" + std::string{t.reason} + "), " + before;
+        break;
+    case LoadTotals::File::RewriteFailed:
+        text += "; file not rewritten: the rewrite failed (the error above), the old file is kept, " + before;
+        break;
     }
     return text;
 }
