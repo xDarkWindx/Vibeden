@@ -4,6 +4,7 @@ Atualizado: 2026-11-14 (delta de R1-B1 e R5-B1 na branch `speed`; blocos de refa
 
 ## 1. Agora
 
+- Em curso: nenhum. Logs-B1 (formato) e Logs-B3 entregues no branch `coder-logs5` (`57c2e52` e o commit do relato; Logs.6); espera revisão do delta e integração pelo planejador.
 - Em curso: nenhum. Deltas de ferramenta do marco entregues na branch `coder-tools` (`0294abc` S16-B2, `00c2c38` Logs-B1/B2/D1, `9693fde` Stats-D1; relatos S16.59, Logs.3 e 3.36); espera revisão do delta e integração pelo planejador.
 - Em curso: nenhum. Delta de R1-B1 e R5-B1 (`architecture-plan.md` 12.6.13) na branch `speed`: `cc9ec811`, `19a28463`, `441e89da` e o commit do relato (12.6.14); espera a revisão do delta dos dois [B] e o build do usuário (bloco `[Health]`).
 - Em curso: nenhum. S16.44 (`native-shader-gaps.md`; política `compute_write_order=barrier|legacy`, porte próprio do Fritchii `57ed438cdc`) entregue na branch `compute-order`: `95fb80f6..d8b71b28` e o commit do relato S16.45; espera revisão do diff, integração ao `dev` e a rodada do Windows (validação, piscada, A/B Ocarina e Fire Emblem contra `legacy`).

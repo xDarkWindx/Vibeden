@@ -186,7 +186,7 @@ abertos; a primeira tem o perfil de CPU); `2026-11-11-passo3-f2c2daf/` (7.5 pass
 
 | Item | Estado | Quem age | Fonte |
 | --- | --- | --- | --- |
-| logs_index.py | `bloqueado`; Logs-B1 (não finitos) e Logs-B3 (CSV secundário) com o codador pelo pedido revisto; Logs-B2 fechado e Logs-D1 incorporada | codador | Logs.4, Logs.5 |
+| logs_index.py | `entregue`; Logs-B1 (formato) e Logs-B3 (todo CSV) em Logs.6, espera revisão do delta; Logs-B2 fechado e Logs-D1 incorporada | revisor | Logs.4, Logs.5, Logs.6 |
 
 ### Logs.1 Parecer do lote do índice sobre `b3acd9f` (revisor, 2026-11-12)
 
@@ -339,3 +339,22 @@ de "o CSV", quando a partida pode ter vários. Os dois [B] de Logs.4 são aceito
 - **Pare se** o `--check` sobre o `docs/logs/` real acusar CSV quebrado com a regra nova (um formato antigo do escritor,
   por exemplo): reporte os arquivos e a forma das linhas, não afrouxe a regra nem mexa nos logs.
 - **Não fazer:** checar coerência entre timestamps e frametimes; mexer no `perf-report`; CSV órfão (limite de Logs.3).
+
+### Logs.6 Relato: Logs-B1 por formato e Logs-B3 (codador, 2026-11-14; `a90c74c..57c2e52`)
+
+`57c2e52`, em `tools/logs-index/logs_index.py` e `test_logs_index.py`.
+
+- **Logs-B1:** a validação deixou de ser `float()`. Cada campo tem de casar com `^[0-9]+\.[0-9]{3}$` (`MsText`, `%llu.%03llu`
+  em `video_core/frame_stats.h`): o timestamp de toda linha de dado, inclusive a primeira, e o frametime de toda linha
+  menos a primeira, que tem de ser vazio. `NaN`, `inf`, `1e1`, sinais, número sem três casas e vazio fora da primeira
+  linha caem sem lista de exceções. Espaço nas pontas continua tolerado (`strip()`, para o CRLF).
+- **Logs-B3:** todo `<partida>.frametimes*.csv` é validado; o quebrado vira `PROBLEM: broken frame CSV: <pasta>/<arquivo>`
+  e a partida não publica números de quadro. Com todos válidos, os números vêm do maior, como antes.
+- **Testes:** `test_logs_index.py` 14 casos (10 + 4): frametime com `NaN`, `inf`, `-inf`, `1e1`, `-16.667`, `16.6`,
+  `+16.667` e vazio; timestamp com `NaN`, `inf`, `1e1`, `-33.334` e `33`; `NaN` e `inf` no timestamp da primeira linha de
+  dado; segundo CSV menor quebrado com o primeiro válido (nomeado); controle com dois CSVs válidos (números do maior).
+  **Mutações** (2 de 2 derrubadas por asserção; controle 0): voltar ao `float()` derruba 15 subcasos; validar só o maior
+  CSV derruba o do segundo CSV quebrado.
+- **`--check` no `docs/logs/` real, com a regra nova:** `0 problem(s), 9 warning(s)`, os mesmos de antes; `INDEX.md` sem
+  diferença. Nenhum CSV real acusou (o "Pare se" não disparou); nenhum log tocado.
+- **Não rodou:** `msvc-check` (só Python); nada no emulador. **Lacunas locais:** nenhuma.
