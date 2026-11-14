@@ -24,6 +24,9 @@ void TranslatorVisitor::CSET(u64 insn) {
     const IR::U32 fp_one{ir.Imm32(0x3f800000)};
     const IR::U32 zero{ir.Imm32(0)};
     const IR::U32 pass_result{cset.bf == 0 ? one_mask : fp_one};
+    if (cset.cc_test == IR::FlowTest::FCSM_TR) {
+        Degrade(Degradation::FlowTestFcsmTrFalse); // read as false by the IR emitter
+    }
     const IR::U1 cc_test_result{ir.GetFlowTestResult(cset.cc_test)};
     const IR::U1 bop_pred{ir.GetPred(cset.bop_pred, cset.neg_bop_pred != 0)};
     const IR::U1 pred_result{PredicateCombine(ir, cc_test_result, bop_pred, cset.bop)};
@@ -55,6 +58,9 @@ void TranslatorVisitor::CSETP(u64 insn) {
 
     const BooleanOp bop{csetp.bop};
     const IR::U1 bop_pred{ir.GetPred(csetp.bop_pred, csetp.neg_bop_pred != 0)};
+    if (csetp.cc_test == IR::FlowTest::FCSM_TR) {
+        Degrade(Degradation::FlowTestFcsmTrFalse); // read as false by the IR emitter
+    }
     const IR::U1 cc_test_result{ir.GetFlowTestResult(csetp.cc_test)};
     const IR::U1 result_a{PredicateCombine(ir, cc_test_result, bop_pred, bop)};
     const IR::U1 result_b{PredicateCombine(ir, ir.LogicalNot(cc_test_result), bop_pred, bop)};
