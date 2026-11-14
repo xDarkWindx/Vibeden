@@ -1830,6 +1830,14 @@ u64 TextureCacheRuntime::GetDeviceLocalMemory() const {
 }
 
 u64 TextureCacheRuntime::GetDeviceMemoryUsage() const {
+    if (VideoCommon::BackStats::Enabled()) {
+        // docs/speed-round.md V4.3 item 6 (statistics only): the heap budget of the same query, for item (7) of the
+        // View resolution (P8) line. Called once per frame by TickFrame; the usage returned is the same.
+        u64 budget{};
+        const u64 usage = device.GetDeviceMemoryUsage(&budget);
+        VideoCommon::BackStats::shared.image_memory_budget.store(budget, std::memory_order_relaxed);
+        return usage;
+    }
     return device.GetDeviceMemoryUsage();
 }
 

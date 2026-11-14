@@ -451,6 +451,9 @@ struct Shared {
     /// before deleting), the time inside them, and the images it downloaded.
     std::atomic<u64> collector_gpu_waits{}, collector_gpu_wait_ticks{}, collector_downloads{};
     std::atomic<u64> image_memory_used{}, image_memory_expected{}, image_memory_critical{};
+    /// docs/speed-round.md V4.3 item 6: the heapBudget sum of the same heaps at the last frame (Vulkan texture runtime;
+    /// 0 when nothing stored it: another backend, or a driver without VK_EXT_memory_budget).
+    std::atomic<u64> image_memory_budget{};
     /// Guest writes that marked an image as modified by the CPU (TextureCache::WriteMemory), and those that cover
     /// less than 1% of the image's bytes, with the bytes of the images they marked.
     std::atomic<u64> image_marks{}, image_small_marks{}, image_small_mark_bytes{};

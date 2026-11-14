@@ -347,7 +347,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                  "(7) deleted by: the collector {:.0f}/s, the collector above the expected memory {:.0f}/s, above the "
                  "critical memory {:.0f}/s, an unmapped range {:.0f}/s, an overlap copied into a new image {:.0f}/s, an "
                  "overlap not merged {:.0f}/s, other {:.0f}/s; texture memory at the last frame {} MiB used, {} MiB "
-                 "expected, {} MiB critical. "
+                 "expected, {} MiB critical; the driver's budget for the same heaps at the last frame {} MiB (0: not "
+                 "reported). "
                  "(8) created at an address where an image was deleted in this interval or the last: the same shape "
                  "{:.0f}/s, another size {:.0f}/s, another format {:.0f}/s; nowhere such {:.0f}/s. "
                  "(9) render targets created: by a clear that covers them, without upload {:.0f}/s, {:.0f} KiB/s not "
@@ -389,6 +390,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                  shared.image_memory_used.load(std::memory_order_relaxed) >> 20,
                  shared.image_memory_expected.load(std::memory_order_relaxed) >> 20,
                  shared.image_memory_critical.load(std::memory_order_relaxed) >> 20,
+                 shared.image_memory_budget.load(std::memory_order_relaxed) >> 20,
                  per_s(Take(shared.images_created_from[1])), per_s(Take(shared.images_created_from[2])),
                  per_s(Take(shared.images_created_from[3])), per_s(Take(shared.images_created_from[0])),
                  per_s(Take(shared.render_targets_created_in_clear[0])),

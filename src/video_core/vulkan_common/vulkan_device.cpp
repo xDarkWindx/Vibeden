@@ -1668,14 +1668,21 @@ void Device::ReleaseCustomBorderColorSamplers(size_t count) const {
     custom_border_color_samplers_used.fetch_sub(count, std::memory_order_relaxed);
 }
 
-u64 Device::GetDeviceMemoryUsage() const {
+u64 Device::GetDeviceMemoryUsage(u64* heap_budget) const {
     VkPhysicalDeviceMemoryBudgetPropertiesEXT budget;
     budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
     budget.pNext = nullptr;
     physical.GetMemoryProperties(&budget);
     u64 result{};
+    u64 budget_sum{};
     for (const size_t heap : valid_heap_memory) {
         result += budget.heapUsage[heap];
+        budget_sum += budget.heapBudget[heap];
+    }
+    // docs/speed-round.md V4.3 item 6 (statistics only): the budget of the same heaps from the same query, so a caller
+    // can say how close the usage is to what the system grants the process.
+    if (heap_budget != nullptr) {
+        *heap_budget = budget_sum;
     }
     return result;
 }
