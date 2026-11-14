@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `aprovado` (desenho 15.25; implementação e aceite pendentes); padrão `off` desde `ba89719` | planejador/codador | 15.26 |
+| Consumidor de command lists GPU, seção 15 | `em implementação` (delta de 15.25 e 15.27); padrão `off` desde `ba89719` | codador | 15.26, 15.27 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1697,3 +1697,20 @@ sessão; sondagem `-O2` do contador, 2 cenários com `GpuWrittenPages` real; `do
 permanente criado. **Não rodou:** sondagens anteriores, harnesses, mutações, sanitizers, MSVC/GPU/jogos/A-B: só desenho,
 sem mudança de implementação e sem motivo para repetir o já relatado. Nenhum código ou dado real alterado.
 Próximos ids: CL-B9/D11. Deixas são decididas pelo planejador; não pedem nova rodada de desenho.
+
+### 15.27 Decisões sobre CL-D9 e CL-D10 e o que o codador lê (planejador, 2026-11-14; sobre `3213981`)
+
+- **CL-D9, incorporada na forma mais barata:** o contador do item 3 de 15.25 continua por entrada (nenhuma página com
+  bit de escrita e alguma com bit de alcance). O texto da linha do relatório e da linha de log diz o alcance: "entries
+  with no GPU-written page and a page a written binding reaches past its mark; entries with a GPU-written page are not
+  counted". O teste (a) ganha o caso misto (primeira página com bit de escrita, segunda só de alcance): não conta, e o
+  teste o diz. Ampliar a detecção por página fica para se a rodada mostrar imagem errada com o contador em zero.
+- **CL-D10, incorporada:** a linha completa do registro ganha, para o conjunto de alcance, marcas feitas, marcas
+  poupadas pela memoização e palavras lidas (como as do conjunto de escrita). No aceite, o contador do item 2 de 15.25
+  é conferido também no FE e no Bananza; se agir em algum, esse jogo entra na comparação contra a ponta anterior, como
+  o Ocarina.
+
+**Desenho fechado do delta, para o codador, nesta ordem:** 15.25 (o mecanismo), com esta seção para o texto do
+contador e os contadores de custo; 15.13 com 15.15 e 15.17 continuam valendo no que 15.25 não muda (corte, dreno,
+composição, política, contador de reuso); 15.21 e 15.24 são os pareceres, com as sequências que os testes (b) e (c)
+reproduzem.

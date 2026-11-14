@@ -7,9 +7,9 @@ que a sessão seguinte do planejador precisa para continuar.
 
 ## 1. Agora
 
-- Em curso: fechamento 15.25 do delta das command lists com o revisor (pedido 41, só delta). Depois: pedido ao
-  codador (ordem de commits: item 2 do cache primeiro, em commit próprio); padrão `off` (`ba89719`) até o aceite.
-- Revisor, depois do 41: pedido 38 (`tools/docs-check`), os diffs da rodada de velocidade (`plan.md` 1, item 2).
+- Em curso: delta das command lists com o codador (`inbox/coder.md`; 15.25 com 15.27). Depois: ler a entrega, diff
+  ao revisor, linha do Windows (aceite de 15.25); padrão `off` (`ba89719`) até o aceite.
+- Revisor: pedido 38 (`tools/docs-check`), os diffs da rodada de velocidade (`plan.md` 1, item 2).
 - Caminho do draw: revisão das fronteiras e dos portões em `draw-path-plan.md` 3 e 7 antes do fechamento; continua rascunho.
 
 ## 2. Leia antes de agir
