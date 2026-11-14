@@ -103,6 +103,11 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   decidir nada.
 - **Outra sessão mexeu no `vibeden.ps1` em 2026-11-14 (`afc60507..e80b389d`):** perfil composto e variável digitada no
   `run`. Empurra direto no `dev`: sempre `git fetch origin dev` e conferir antes de cada push.
+- **Ferramenta de saúde e cauda no `perf-report` (2026-11-14, integrado; `native-shader-gaps.md` S16.40, `AGENTS.md`
+  7):** o `--summary` (que o `vibeden.ps1` grava no `.info`) passa a trazer as linhas `health` e a cauda do trecho
+  jogado. Usar na análise de toda rodada em vez de grep à mão. A âncora do FE relida não tem os contadores novos (não dá para datar os 30 mil bindings nulos
+  `unmapped` e os milhões de índices além do pool da `203814`; S16.40): ficam como item aberto de imagem do FE.
+  Lowering conferido no corpus novo: zero vazamento em 3.146 nativos (S16.39).
 - **FASE 2 DE M17 E CHAVES INTEGRADAS NO `dev` (2026-11-14; `gpu-contract-inventory.md` 7.9.52).** O `dev` é o ponto de
   build; roteiro na primeira linha de `windows-pending.md`. Primeira compilação MSVC do cache de buffers com 128 em
   compute. Cache de shaders 46. Depois disso, na branch `refactor-lowering` (que volta a ser igual ao `dev` e recebe o

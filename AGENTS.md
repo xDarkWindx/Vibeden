@@ -455,6 +455,13 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
   que não chega a isso (Ocarina): janela dita em segundos do log.
 - **Ferramenta:** `python3 -I tools/perf-report/perf_report.py <log>[.gz] ...` tira os números abaixo do log e do CSV e
   avisa quando a janela não é estacionária. Use-a em vez de contas à mão.
+  **Desde 2026-11-14 ela também imprime:** (a) em toda execução, a **cauda do trecho jogado** (a métrica 0 abaixo):
+  com `--from/--to` sobre o trecho dado; sem eles, sobre um trecho automático (a maior sequência de relatórios com
+  draws/s acima de 25% do percentil 75 da partida), **que inclui compilação de shaders e precisa ser lido antes de usar
+  o número**; (b) com `--summary`, as linhas `health` (programas com acesso global não rastreado, bindings nulos por
+  motivo, views nulas por motivo, índices além do pool, políticas fora do padrão). Aviso que o log raleia (os oito
+  primeiros e depois potências de dois) se lê pelo **contador do próprio emulador** que a linha traz, não pelo número
+  de linhas. O que um log antigo não tem aparece como "not in this log", não como zero.
 - **Métricas, nesta ordem (auditadas em 2026-11-10, `docs/perf-ledger.md` 3; cauda à frente da média pelo usuário em
   2026-11-11):**
   0. **cauda no tempo de jogo, sem carga:** quadros acima de 40, 50 e 100 ms **por minuto** (frequência das quedas) e
@@ -506,7 +513,8 @@ continua); `EDEN_NX2_MACRO_REFRESH=1` (releitura de macro do Switch 2). Lista co
 ao vivo** (validado em 2026-11-09 no Ocarina; desligar "Coherent Memory Write Watches" nas opções Vulkan e o cache de pipelines em
 disco do emulador para abrir; o replay de arquivo, no Nsight e no RenderDoc, falha com os endereços de GPU do descriptor buffer;
 interferência: serializa o quadro). A lista de eventos exportada (`events.csv`) basta para o planejador seguir a ordem. Ainda não
-existem: o relatório de saúde, o verificador por amostragem.
+existe: o verificador por amostragem. O relatório de saúde tem a primeira forma na ferramenta (seção 7, linhas `health`
+do `perf_report.py --summary`); dentro do emulador ainda não.
 
 ## 9. Leitura por tarefa
 

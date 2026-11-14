@@ -9431,3 +9431,22 @@ visto; Fire Emblem 112; Bananza 33; `040077201be50000` 2), 3.146 distintos.
   pelo NoOp, nenhum `diff`. Ampliar o filtro é mecânico e entra no próximo lote de ferramentas.
 - O zip tem 33 nativos do Bananza (chegadas antigas): entraram nas verificações acima sem achado.
 
+### S16.40 Correções e achados que a ferramenta de saúde trouxe ao reler as partidas guardadas (planejador, 2026-11-14; `tools/perf-report`, relato no `README.md` dela, "History")
+
+- **Correção a S16.36 ("de 4 para 11" programas com `native_table_pointers=off`): o número certo é 64.** Eu contei
+  linhas; o aviso `NoteUntrackedGlobalAccesses` é raleado (as oito primeiras ocorrências e depois potências de dois), e o
+  contador que a própria linha traz ("programs in this game") chega a 64 na partida `215651`. Com `bind` são 4 nos dois
+  modos de contar. É o mesmo 64 da partida `165754` (S16.34). O texto de S16.36 fica como está; vale esta linha.
+- **Fire Emblem `203814`, sinais que a leitura à mão não pegou (medidos pela ferramenta, uma partida):** 30.095
+  bindings nativos de storage ligados como nulos por `unmapped` até o fim da partida; `image view index … is past the
+  pool` 4.194.304 ocorrências e `sampler index … is past the pool` 1.048.576 (27 e 25 linhas raleadas); `null table
+  elements … excluded by tag` até 23.224/s. **Não dá para datar pelos logs guardados:** relidas com a ferramenta, a
+  partida da âncora (`091337`, `c95aa82`) e a de `2258780` (`215807`) não têm esses contadores ("not in this log"; eles
+  entraram depois, com a auditoria de S16.16), então o que mudou foi a visibilidade, não necessariamente o
+  comportamento. **Não se sabe se têm efeito na imagem**; os índices além do pool já eram achado lateral aberto
+  (S16.24). No mais, a âncora relida dá 20,5 FPS com 3.703 draws por quadro e cauda de 1.119 quadros acima de 40 ms por
+  minuto; a `203814` dá 20,4 FPS, 3.570 draws e 897 por minuto: **não aparece regressão do FE** (dias diferentes).
+- **Cauda automática do Ocarina `212152`:** 116 a 350 s, 460 quadros acima de 40 ms por minuto, `1% low` 1,4 FPS, com a
+  compilação de shaders dentro. No trecho escolhido à mão (173 a 222 s) a ferramenta dá 262 por minuto e 6,6 FPS, contra
+  261 e 6,3 da conta manual de S16.34.
+
