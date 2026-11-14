@@ -613,6 +613,56 @@ emulador, MSVC ou jogo. Sonda e limites em `history/reviewer-structure-2026-11-1
   aritmética para cabeçalho puro, que é outro desenho); ou se o esvaziamento exigir tocar `shared` fora da thread do
   relatório.
 
+### 3.26 Relato: o primeiro relatório da partida esvazia os contadores de intervalo (codador, 2026-11-14; `8d3ebc1..26a2e68` e o commit deste relato)
+
+**Mudou (`back_thread_stats.cpp`):** o corpo de `Report` virou `static void Report(bool drain, now_time, now_stamp)` (mesmo nome, para
+que o prefixo do log continue `Report`); o `Report()` público decide: `window_stamp == 0` chama `Report(true, ...)` (o esvaziamento) e só
+depois abre a janela e zera `draw_thread`; a regra dos 4 s e o relatório normal são os de antes. No esvaziamento `emit` é falso, os
+divisores valem 1,0 (`seconds`, `wall_ticks`, `ticks_per_us`), `d` é um `DrawThread{}` local e a janela e o `draw_thread` global não são
+tocados. **Não há segunda lista de contadores:** dentro da função `LOG_INFO` é redefinido localmente (`push_macro`/`pop_macro`) para
+`if (emit) FmtLogMessage(...) else DiscardLogLine(args...)`; os argumentos, e com eles todo `Take`, são avaliados nos dois casos, e as
+linhas do relatório não mudaram de texto nem de ordem (o `storage-cache-harness` extrai trechos dele por âncora e continua passando).
+`BeginSession` não mudou. Sem estatísticas o custo é o mesmo: `Report` só roda com elas ligadas (`MaybeReport` testa `Enabled()`).
+
+**Efeitos de `Report` que não são `Take` nem log, e o que o esvaziamento faz:**
+1. `window_time`, `window_stamp`, `draw_thread` (zerado, com `last`, `report_check`, `draw_serial`, `last_compute_serial` preservados): no
+   esvaziamento **não são tocados** pelo corpo; o ramo do primeiro relatório já abre a janela e zera o `draw_thread`, como antes.
+2. `shared.image_upload_interval.fetch_add(1)`: **o esvaziamento avança**. É o fim do intervalo para quem o lê (a cache de texturas conta os
+   reenvios de uma imagem do zero no seguinte) e a validade dos registros `image_upload_top_*`, `upload_cost_*` e `join_top_*` é por esse
+   id. Sem avançar, o registro da imagem mais reenviada da partida anterior continuaria válido na primeira janela da próxima (a mutação
+   `drain-keeps-interval` mostra o caso). É escrita da thread do relatório, a mesma de sempre. Este ponto estende o texto de 3.25 (4), que
+   só dizia "não é tocado" para o id: fica como decisão local e o revisor pode contestar.
+3. `register_write_repeats.Reset()` (tabela da thread de draw, onde o relatório roda): **o esvaziamento zera**; é resíduo de intervalo e
+   `MostRepeated()`/`Outside()` são lidos antes, no mesmo trecho.
+4. `static Core::DirtyGuardReader guard_reader` (base de diferença das tomadas do guarda): **o esvaziamento a avança**; a base é por
+   (serial, índice) do gerenciador, então a partida nova começa sem somar tomadas antigas.
+5. `ListDiag::ReportLines` (`last_report_` da sessão do diagnóstico, base de diferença): **o esvaziamento a avança** (devolve `{}` com o
+   diagnóstico desligado).
+6. `MeshStats::Report`: faz o próprio `exchange(0)`, não é `Take` deste arquivo; **o esvaziamento o executa**, então o `[Mesh]` esvazia
+   também.
+7. Leituras de totais do processo, sem escrita: `DiscardWatch::counters`, `binding_memo_mismatches`, `native_storage_*`,
+   `uniform_binding_unmapped`, `allocator_*`, `image_memory_*`, `astc_transcode_allocation_failures`, `shared.drain_ticks`/`space_ticks`/
+   `drains` (lidos antes do `Take`): **sem mudança**. Totais lidos por diferença em outros lugares (`delivered_*_total` do `puller.cpp`,
+   `shared.frame`): `Report` não os lê com `Take`, **não são tocados** (o teste confere).
+8. Arquivos e CSV: nenhum é escrito por `Report`; o CSV de quadros é do FrameStats.
+
+**Testes:** procurei antes o que compilava o `back_thread_stats.cpp` real na nuvem: nada o fazia (o `storage-cache-harness` extrai trechos
+do texto, o `msvc-check` só confere a sintaxe). Verifiquei que o arquivo inteiro compila com g++ e fmt 10 e deixa indefinido só
+`Common::Log::FmtLogMessageImpl`; **não era caso de "Pare se"**. Harness novo `tools/back-stats-harness` (`cases.cpp`, `run.sh`,
+`mutants.py`): o teste inclui o `.cpp` real, define aquele símbolo para capturar as linhas e, por estar na mesma unidade, envelhece
+`window_time`/`window_stamp` em 10 s em vez de dormir 4 s (sem semente no código de produção). Reaproveitei do que existia: a busca do
+fmt 10 de `frame-stats-harness/setting.sh` e o executor `tools/common/catch2_executor.py` nas mutações. Cinco casos: (1) o primeiro
+relatório não imprime e abre a janela; (2) a primeira janela da segunda partida, com resíduo 7 do fim da primeira, diz zero em fences,
+amostras, esperas, `images_deleted_by`, pico de ASTC, razão de `IsRegionGpuModified`, `[Mesh]`, draws, escritas repetidas de registrador
+e reenvios; (3) com atividade nova conhecida (3) diz exatamente ela, e a janela seguinte (1) também; (4) totais por diferença e
+`shared.frame` atravessam as sessões; (5) linhas, ordem e nome da função iguais entre duas janelas normais.
+
+**Limites:** o teste não cobre os chamadores (`System`, renderizadores), escritas concorrentes de outras threads em `shared`, nem a ordem
+real entre `BeginSession` e os produtores da partida nova (`core.cpp`, que a comenta); `back_thread_stats.cpp` na MSVC é conferido só pelo
+`msvc-check`. Entre o último `Take` do esvaziamento e a abertura da janela, outra thread pode somar um evento: ele cai na
+primeira janela com o instante de abertura poucos microssegundos depois do evento (erro de um evento, a mesma tolerância das leituras
+sem corte consistente dos outros relatórios).
+
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 
 Só no caminho de descriptor buffer do **graphics**, que é onde ninguém lê o payload quando a alocação é
