@@ -5454,6 +5454,66 @@ comparação, 1 caso / 2 asserções passam. Motivo, receitas e saídas em `hist
 - **Pare se:** a medida no zip mostrar programa que perde binding por orçamento depois da correção, ou se a correção
   pedir mudança no backend além da identidade.
 
+#### 7.9.55 Relato: identidade completa do candidato de storage, 7.9-B9 (codador, 2026-11-14; `c8b4e9f..c6a54c8`)
+
+Um commit (`c6a54c8`), pelo fechamento 7.9.54. Classe localizada; nenhuma lacuna de contrato.
+
+- **O que mudou (verificado):** `ir_opt/global_memory_to_storage_buffer_pass.cpp`, `Track`, lambda `add_candidate`: `same`
+  passou a ser `o == result`, a igualdade do próprio `StorageBufferAddr` (índice, deslocamento e `indirect`), para ponteiro
+  direto e para entrada de tabela; o comentário acima da lambda foi reescrito. `CACHE_VERSION` do Vulkan 46 para 47
+  (`vk_pipeline_cache.cpp`, com a linha de histórico) e do OpenGL 24 para 25 (`gl_shader_cache.cpp`; o comentário que
+  espelha o número do Vulkan dizia 45, atrasado desde o 46, e agora diz 47). Nada mais foi tocado.
+- **Os outros pontos de identidade (verificado, por leitura, nomes de símbolo):** já usam o banco: `StorageBufferAddr` com
+  `operator<=>` padrão (ordem e igualdade do `info.set`, `info.writes`, `info.set.contains/find/index_of`);
+  `CollectPointerSlots` (`std::ranges::find(slots, pointer)` e o teste de `phi_bases`, que compara `other.index`);
+  `DynamicTableEntries` (`std::ranges::find(entries, entry)`, entrada com `.index`); `ResolvePhiBases`
+  (`array.index == phi_base.index`, `declared_slots`/`declared_entries` por valor inteiro); `BindPhaseTwoCandidates`
+  (`info.set.contains`, o holder montado com `.index = entry.index`); `CollectStorageBuffers` (o holder inserido em
+  `info.set` com `.index = candidate.index`); `MeetsBias` (`storage_buffer.index == bias.index`); `JoinStorageInfo`
+  (compara `cbuf_index`, `cbuf_offset`, `count` e `indirect_offset`); no backend, `spirv_emit_context.cpp`,
+  `table_entry_address` acha o holder por `cbuf_index`, `cbuf_offset` e `indirect_offset == ~0U`. Nenhum omitia o banco;
+  o único era o `add_candidate`. O roteamento por acesso no backend lê os descritores do `info`, que já os traz com o banco.
+  Backend GLSL: só vi que `glsl_emit_context.cpp` itera `storage_buffers_descriptors`; GLASM não li (hipótese: não deduplica por conta própria).
+- **Harness:** `sh tools/native-shader-harness/ir_suite.sh`, GCC, `-O0`, Catch2 3.4.0. Filtro `[storage-table],[storage-array]`:
+  base `c8b4e9f` 12 casos / 197 asserções, entrega 14 / 267, tudo passa. Filtro completo de armazenamento
+  (`[storage-table],[storage-array],[storage-ranges],[storage-untracked],[storage-write-extent]`): base 25 casos / 1069
+  asserções, entrega 27 / 1139, tudo passa (os 2 casos novos e 70 asserções são a única diferença; nenhum caso existente
+  mudou de resultado).
+- **Casos novos** (`native_shader.cpp`, junto de `LoadTableEntry`/`TABLE_HOLDER`; helper `LoadTableEntryIn` com o banco):
+  "Candidates of two constant buffers at the same offset are two candidates, table entries" (`Select` entre a entrada `+8`
+  do holder de cb0 e a de cb1, leitura e escrita: 4 descritores na ordem entrada/holder por banco, escrita só nas entradas,
+  nenhum acesso não rastreado, o acesso continua global, 2 `LoadStorage64` dos holders) e "... direct pointers" (`Select`
+  entre `cb0[0x120]` e `cb1[0x120]`: 2 descritores, escrita marcada nos dois, acesso global, nenhuma troca por `LoadStorage32`).
+- **Mutação (verificada):** voltar a comparação a `offset` e `indirect` derruba os dois casos por **asserção**: o de tabelas
+  em `REQUIRE(descriptors.size() == 4)` (3 == 4) e o de ponteiros diretos em `REQUIRE(descriptors.size() == 2)` (1 == 2);
+  2 de 2 derrubadas, 71 asserções no filtro `[storage-table]`, 2 falhas. Sem a mutação, 0 falhas. Mutação desfeita (o arquivo
+  do passe foi comparado byte a byte com a cópia boa).
+- **Medida no corpus (medido, uma execução por braço, determinística):** `docs/dumps/shaders.zip` extraído fora do
+  repositório (8524 arquivos), caso oculto `[.native-shader-captured]` (`NATIVE_IR_TEST=native_shader_captured.cpp`,
+  `EDEN_NATIVE_SHADER_FIXTURES`, `EDEN_NATIVE_INFO_REPORT`), no `c8b4e9f` e na entrega. O relatório de informação não traz os
+  descritores de storage; acrescentei **só em cópias de trabalho dos dois braços, fora do commit**, ao fim de cada linha, a
+  contagem e a lista `índice:offset:indirect:count:is_written` de `storage_buffers_descriptors`. Resultado: **1766 programas
+  traduzidos em cada braço (894 sem storage, 872 com), relatórios idênticos byte a byte depois de ordenados: 0 programas
+  mudam o conjunto de storage** (nem a lista, nem `untracked_global`, nem `dropped`). Nenhum programa perde binding por
+  orçamento, então a condição "Pare se" não vale. Hipótese do planejador confirmada neste corpus. O caso oculto termina com
+  1 de 3 casos falhando **nos dois braços, com a mesma saída** (14 de 206 computes recusam com "constant read the emulator did
+  not make", antes de chegar ao relatório; o fragmento/vértice terminam com 833 e 713 traduzidos): é defeito herdado do
+  caso oculto neste ambiente, não da entrega; não investiguei a causa.
+- **msvc-check:** `sh tools/msvc-check/run.sh c8b4e9f` sobre a entrega inteira (3 commits, incluindo o commit de ferramenta):
+  `msvc-check: 4 file(s): 4 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)`.
+- **Não compilou na nuvem:** `vk_pipeline_cache.cpp` e `gl_shader_cache.cpp` (só uma constante e comentário; passaram pelo
+  `msvc-check` como `checked`, que analisa a sintaxe, não o link). O passe e o teste compilam e rodam no harness.
+- **Só o Windows confirma:** que o cache de shaders refeito (versão 47) abre e que os jogos de referência traduzem como antes
+  (no corpus do Ocarina nenhum programa mudou; Pokopia/FE/Bananza não têm dumps neste zip). Sem partida própria, como o
+  fechamento manda: entra no build da primeira linha de `windows-pending.md`.
+- **Custo esperado:** nenhum caminho por draw, report ou dispatch tocado; é uma comparação a mais por candidato na tradução
+  (uma vez por programa).
+- **Lacunas locais decididas:** o comentário de espelho do GL passou a citar 47 e o `CACHE_VERSION` do GL subiu 1 (24 para
+  25), não para o número do Vulkan, porque as sequências são independentes; o helper `LoadTableEntryIn` fica no namespace
+  anônimo dos casos novos, em vez de ampliar `LoadTableEntry` (que tem muitos chamadores); o caso das tabelas escolhe pelo
+  endereço baixo por `Select` e usa a palavra alta da primeira entrada, como o caso vizinho "an address from either of two entries".
+- **Parei por:** fim da entrega.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com

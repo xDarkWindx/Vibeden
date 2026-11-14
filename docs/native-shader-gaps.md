@@ -9839,3 +9839,52 @@ MSVC, driver ou jogo já relatados/fora da nuvem. Scheduler/rasterizador só lid
 - **Validação:** uma execução real de `proof.sh` sobre o zip, contra uma base gerada na mesma árvore, para mostrar que o
   corpus verdadeiro passa pela conferência (programas, modos e linhas no relato). Sem Windows.
 - **Pare se:** a completude exigir mudar o formato das linhas de `hash.cpp`.
+
+### S16.49 Relato: a prova do lowering recusa produtor falho e saída parcial, S16-B1 (codador, 2026-11-14; `c8b4e9f..5f52e5a`)
+
+Um commit (`5f52e5a`), pelo fechamento S16.48. Classe localizada; o formato das linhas de `hash.cpp` não mudou (a condição
+"Pare se" não valeu).
+
+- **O que mudou (verificado):** `tools/native-lowering-diff/proof.sh`: (1) `hash` escreve num arquivo de `$out` e o seu
+  retorno é lido; diferente de 0 é saída 2, dizendo o retorno, e o arquivo de digests não é criado nem substituído; (2) o
+  `sort` vem depois e o arquivo final aparece por `mv` só depois das conferências; (3) completude: o conjunto de modos vem de
+  `hash --modes` e todo programa tem todos os modos, uma linha cada (modo repetido, modo desconhecido, linha malformada e
+  programa incompleto são saída 2, com o primeiro programa incompleto); (4) a base é conferida do mesmo jeito antes de tudo
+  (ilegível, vazia ou parcial é saída 2, nunca `EQUAL` nem `DIFFERENT`); (5) dump sem programa nativo continua saída 2.
+  `hash.cpp`: `ForEachMode` é a lista única dos 12 modos, percorrida pelo laço do lowering e por `--modes`; as linhas
+  impressas e a ordem não mudaram. `modes.sh`: as duas execuções de `hash` deixaram o pipe (`hash > arquivo`, depois
+  `sort`); a de `cfg_cmp` já redirecionava para arquivo e fica como estava. Novo: `proof_tests.sh`; `tools/README.md` e
+  `docs/code-index.md` atualizados, `python3 -I tools/code-index/code_index.py --check`: 271 arquivos, 0 problemas.
+- **Testes (`proof_tests.sh`, 15 casos, todos passam):** `CXX` substituto instala um `hash` de roteiro (`--modes` lista A, B,
+  C; num dump imprime um texto fixo e sai com um retorno fixo). Sucesso completo, sem base (0), com base igual (0) e com base
+  diferente (1); falha depois de saída parcial (2, sem arquivo) e com um arquivo anterior (2, o anterior intacto); falha
+  depois de saída completa (2); saída vazia com retorno 0 (2); programa sem um modo (2); modo repetido (2); modo que o
+  `hash` não lista (2); mesma contagem de linhas com modos errados (2); base parcial (2); base vazia (2); base inexistente
+  (2); base completa com menos programas (1, é base válida e diferente). Todo caso de recusa confere que o `stdout` não
+  anuncia `programs:`, `EQUAL` nem `DIFFERENT`.
+- **Mutações (verificadas, cada uma em cópia de `proof.sh` na mesma pasta, apagada depois):** (a) voltar o pipe de `hash` com
+  `cat`: derruba 1 caso, "failure after complete output" (a saída parcial sozinha ainda é pega pela completude, que é uma
+  segunda barreira); (b) tirar a conferência de completude dos digests: derruba 4 casos (programa sem modo, modo repetido, modo
+  desconhecido, mesma contagem de linhas); (c) tirar a conferência da base: derruba 2 casos (base parcial, base vazia). 3 de 3
+  derrubadas por asserção do próprio roteiro (código de saída ou arquivo errado); o controle sem mutação passa 15 de 15.
+- **Corpus real (medido):** `docs/dumps/shaders.zip` extraído fora do repositório; o `proof.sh` **antigo** (`c8b4e9f`) gerou a
+  base: `programs: 3202, modes: 12, lines: 38424, accepted lines: 37384`, `sha256 6e5bad16...5121f`. O novo, com essa base:
+  mesmos números e **`EQUAL to the baseline`**, saída 0, o mesmo `sha256`; uma segunda geração do novo contra a primeira, também
+  `EQUAL`. Isto mostra que o corpus verdadeiro passa pela conferência de completude (3202 programas x 12 modos = 38424
+  linhas, uma cada) e que a mudança em `hash.cpp` não alterou nenhuma linha. Com `LOWERING_REPORT=1` e
+  `LOWERING_FORM_BITS=warn` a mesma contagem (3202/12/38424), sem base. Árvores: a antiga e a nova diferem só no passe de
+  storage e nos caches, que o lowering não lê; é a prova da ferramenta, não do lowering.
+- **msvc-check:** a mesma execução de 7.9.55 (`sh tools/msvc-check/run.sh c8b4e9f`, 0 achados); `hash.cpp` e os scripts não
+  são C++ de `src/`, a ferramenta não os cobre; `hash.cpp` compilou com g++ 13 nas execuções acima.
+- **Não rodou:** `modes.sh` inteira (monta o harness de IR e o `cfg_cmp`, minutos; só `sh -n` e leitura, a edição é a troca de
+  dois pipes por redirecionamentos, a propagação de erro vem do `set -eu` e não tem teste próprio); `leak_tests.sh` e as
+  outras ferramentas da pasta não foram tocadas. Sem Windows. Não refiz as provas guardadas, como o fechamento manda.
+- **Só o Windows confirma:** nada; a ferramenta é de nuvem.
+- **Custo esperado:** nenhum caminho do emulador tocado.
+- **Lacunas locais decididas:** a lista de modos é a função `ForEachMode` em `hash.cpp` (sob `LEGACY_WORDS` não existe:
+  `--modes` fica de fora desse modo, que o `modes.sh` usa e que não precisa dela); a base é conferida **antes** de gerar
+  (uma base ruim não custa a execução); o caso "base com menos programas" é saída 1 e não 2, porque uma base completa com
+  outro conjunto de programas é uma base válida, só diferente; `proof_tests.sh` aceita um `proof.sh` alternativo como
+  argumento para as mutações (a cópia mutada tem de estar na pasta da ferramenta, que acha o `hash.cpp` pelo próprio
+  caminho).
+- **Parei por:** fim da entrega.
