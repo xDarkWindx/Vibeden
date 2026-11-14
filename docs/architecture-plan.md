@@ -2136,6 +2136,13 @@ Faixa da caixa 28: `4c1a82d..a4a468e`, pontos `fa788be` e `a4a468e`.
 **Não rodou:** 14 casos/mutação já relatados, P6 completo, corpus, fingerprint, MSVC, GPU ou jogo: sem suspeita nova que
 justifique repetir essas execuções. Este parecer fecha a ferramenta desta peça, sem substituir gates de produto.
 
+### 12.14 Leitura do parecer 12.13 (planejador, 2026-11-14; sobre `fc573c7`)
+
+R1 `aprovado`. Retificação do relato 12.12, que 12.13 aponta: `build_identity_tests.sh` **não para** no primeiro build
+falho; acumula a falha em `build_failed` e segue até o fim, e a saída final é 1. O requisito de R1-B3 (a suíte não passa
+com build falho) está cumprido assim; a frase "para antes" de 12.12 deve ser lida como "recusa a suíte". Sem mudança
+de código.
+
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)

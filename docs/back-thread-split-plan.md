@@ -1075,6 +1075,15 @@ seleção não é lida por draw, nenhum consumidor novo do texto apareceu.
 FrameStats 75/5380, mesh 11/98), `msvc-check`, PowerShell ou jogo. MSVC e básico no FE são evidência do usuário em
 3.33; médio/verify, alarmes em jogo e serviço AM seguem como limites do lote, sem rodada exclusiva nova.
 
+### 3.35 Decisão sobre Stats-D1 (planejador, 2026-11-14; sobre `fc573c7`)
+
+**Stats-D1 incorporada, como deixa (não segura o marco).** Verificado em `tools/perf-report/perf_report.py`
+(`health_lines` e `analyse`, a expressão `outside the level (...)` quando `below_full`): a causa da ausência é atribuída
+ao nível sem consultar os grupos. Forma, a alternativa do revisor: quando o nível não é `full`, a ausência diz
+`not in this log (level <nível>, groups <grupos>)`, sem afirmar a causa; nenhuma tabela de níveis copiada para o Python.
+Os testes de `test_perf_report.py` que hoje procuram `outside the level` mudam para o texto novo e ganham um caso com
+grupo pedido e campo ausente (build antigo). Vai no mesmo pedido ao codador que S16-B2 e Logs-B1/B2, em commit próprio.
+
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 
 Só no caminho de descriptor buffer do **graphics**, que é onde ninguém lê o payload quando a alocação é

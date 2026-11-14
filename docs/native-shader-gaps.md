@@ -32,7 +32,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | famílias nativas do Ocarina e B4 task/mesh | `aprovado`; pareceres anteriores preservados; lote curto e deltas SHR/F2I/voto uniforme/subgrupos aprovados em S15.78; validações e defeitos visuais restantes em `windows-pending.md` | S15.60, S15.62, S15.78 |
-| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; S16-B1 fechado; S16-B2 persiste: saída em diretório pode sobrescrever a referência `digests.new` | S16.57 |
+| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; S16-B1 fechado; S16-B2 persiste (saída em diretório); terceiro fechamento em S16.58, com o codador | S16.57, S16.58 |
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
@@ -10073,3 +10073,20 @@ Faixa da caixa 28: `4c1a82d..a4a468e`, ponto `0057505`.
 **Rodou:** três cenários novos do wrapper e os três controles causais acima (6 execuções; sem traduzir shaders).
 **Não rodou:** 29 casos e mutação já relatados, build real de `hash.cpp`, corpus, MSVC, GPU ou jogo. Os artefatos da sonda
 ficaram em `/workspace/work/review-proof-directory/`; resultados e receita estão descritos neste parecer.
+
+### S16.58 S16-B2, terceiro fechamento: destino que é diretório é recusado (planejador, 2026-11-14; sobre `fc573c7`)
+
+**Decisão:** S16-B2 incorporado como S16.57 propõe, sem contestação (verificado em `proof.sh`: o `mv` final aceita um
+diretório e publica dentro dele com o nome do temporário; a guarda `-ef` compara o diretório, não o arquivo publicado).
+Forma escolhida, a do controle causal do revisor: logo depois da checagem de argumentos e **antes de qualquer build,
+`mkdir` ou escrita**, `proof.sh` recusa com saída 2 e mensagem explícita um `<digest file>` que é diretório (`[ -d ]`,
+que segue link simbólico, cobre os dois casos). Motivo de não usar `mv -T`: é GNU, e a ferramenta roda também fora do
+Linux do CI; a recusa cedo também não gasta a execução.
+
+- **Testes (em `proof_tests.sh`, ampliando, não arquivo novo):** saída em diretório e saída em link simbólico para
+  diretório, os dois com a referência em `<saída>/digests.new`: saída 2, referência igual byte a byte, nenhum arquivo
+  novo no diretório e nenhuma pasta `run.*` deixada. O controle de saída em arquivo com referência separada continua
+  (1/`DIFFERENT`, referência intacta). **Mutação:** tirar a guarda tem de derrubar os dois casos por asserção.
+- **Não fazer:** rever o lowering, os temporários (S16.54) ou os casos antigos; nada além da guarda, dos dois casos e
+  do comentário do cabeçalho.
+- **Verificação:** `proof_tests.sh` inteiro (29 + 2) e a mutação; `msvc-check` não se aplica (só shell).

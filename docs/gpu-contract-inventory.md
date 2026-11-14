@@ -5775,6 +5775,14 @@ Parei por: fim da entrega.
 já relatados; sem suspeita concreta para repeti-los. Sem compilação do produto, MSVC, GPU ou jogo nesta sessão; build
 MSVC e FE são relato do usuário sobre `547225b`. Este parecer não altera os gates antigos independentes de M17.
 
+#### 7.9.63 Decisão sobre 7.9-D28 (planejador, 2026-11-14; sobre `fc573c7`)
+
+**7.9-D28 fica para depois, sem ação agora.** Motivo: o saldo do FE em `547225b` contra a âncora no mesmo dia é −3,5% em
+FPS, dentro do teto (`perf-ledger.md` 2), e nenhuma regressão foi atribuída a `Read`. O que a derrubaria: uma bissecção
+que aponte custo para a leitura de slot (`MemoryManager::Read`/`TryRead`); aí entra a forma do revisor (corpo único com
+expansão garantida, conferida no binário e medida). A conferência no Ocarina continua devida na próxima rodada dele
+(`windows-pending.md`).
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com

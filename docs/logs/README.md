@@ -186,7 +186,7 @@ abertos; a primeira tem o perfil de CPU); `2026-11-11-passo3-f2c2daf/` (7.5 pass
 
 | Item | Estado | Quem age | Fonte |
 | --- | --- | --- | --- |
-| logs_index.py | `bloqueado`; Logs-B1/B2, arquivo quebrado aceito sem diagnóstico | planejador | Logs.1 |
+| logs_index.py | `bloqueado`; Logs-B1/B2 fechados no desenho (Logs.2), com o codador | codador | Logs.1, Logs.2 |
 
 ### Logs.1 Parecer do lote do índice sobre `b3acd9f` (revisor, 2026-11-12)
 
@@ -234,3 +234,23 @@ com as falhas descritas, e assert do status; leitura de todas as funções e reg
 **Não rodou:** não repetidos os checks de dados reais/defeitos plantados já relatados na validation-log, não refeito
 INDEX.md real, nenhuma exclusão/migração de logs, nenhum jogo, MSVC ou GPU. Nenhum resultado desta revisão demonstra
 corrupção dos logs já guardados. Corrigir como delta dos bloqueantes, sem exigir revisão nova da retenção inteira.
+
+### Logs.2 Logs-B1 e Logs-B2: fechamento (planejador, 2026-11-14; sobre `fc573c7`)
+
+**Decisão:** Logs-B1 e Logs-B2 incorporados com os critérios "fecha quando" de Logs.1, sem contestação. Entram agora
+porque são os únicos [B] abertos de ferramenta além de S16-B2 e o `main` espera o `dev` sem item bloqueado pela metade.
+
+- **Logs-B1:** em `frame_numbers`, só o cabeçalho (primeira linha não numérica antes de qualquer dado) e as linhas que o
+  formato do CSV de quadros declara como não-dado são puladas; uma linha de dado ilegível depois disso é **problema** no
+  `--check` e a partida não publica números de quadro no índice (aparece como CSV quebrado, não com números parciais).
+  O codador confere no escritor do CSV (`frame_stats_session.cpp`) o que é cabeçalho e o que pode vir antes do primeiro
+  quadro, e diz no relato.
+- **Logs-B2:** todo `.gz` sob `docs/logs/` que não seja anexo nem perfil é testado como gzip legível; ilegível é
+  problema, qualquer que seja o nome. Arquivo com nome fora do padrão `RUN` vira aviso nomeado (hoje some sem
+  diagnóstico); anexos e perfis válidos continuam aceitos.
+- **Logs-D1, incorporada:** `.info` vazio ou sem commit vira aviso que diz que o commit veio do nome do arquivo.
+  Barata e do mesmo tipo de falha (5.1).
+- **Testes:** os casos que Logs.1 pede (CSV legível, CSV ausente como aviso, corrupção depois de um intervalo válido,
+  gzip reconhecido ilegível, nome inesperado, `.info` vazio), num teste junto da ferramenta; cada mutação que volta a
+  pular em silêncio derruba asserção. `--check` sobre o `docs/logs/` real sem `PROBLEM` novo (se aparecer um, é dado
+  real quebrado: pare e reporte, não apague).
