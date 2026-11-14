@@ -1832,3 +1832,95 @@ V8.3 e V9:** se o build falhar, o erro é o resultado. O `dev` grava o cache de 
 | 2 | `speed`, `EDEN_POLICY=native_acquire_fences=quiet` | **brilho estável** (é o que decide se o modo vive); tempo de quadro contra a 1; `quiet waits skipped` na linha D5 |
 | 3 | `dev`, `base` | a base do dia |
 | 4 a 6 | `dev` com `front_instance_loop=off`, com `compute_write_order=legacy`, com `native_table_pointers=direct` (esta com a pasta do cache de shaders renomeada) | quanto rende ou custa o que já está no `dev` (C-2, as barreiras de compute, a fase 2 de M17) |
+
+## I. Integração no dev
+
+Codador de integração, 2026-11-14. A `speed` (`0533387a`) levada por cherry-pick, um commit por commit, sem merge,
+para cima do `origin/dev` **`c5039a36`**, na branch local `speed-to-dev` (sem push; o planejador confere e avança o
+`dev`). Dos 79 commits de `d286e787^..0533387a`, **71 entraram**, com mensagem, autoria e trailers de origem.
+
+### I.1 Correspondência de SHAs (`speed` → integrado)
+
+`d286e787` → `d766319d`; `15b0323c` → `4adfb084`; `519d40ee` → `e05f3bee`; `df76cfc1` → `f3d658b3`; `f52bbf5b` → (pulado); `cc9ec811` → (pulado); `19a28463` → (pulado); `441e89da` → (pulado); `34544d8c` → (pulado); `9b1111f8` → (pulado); `16c577a3` → (pulado); `dd05584e` → `ceb901e2`; `5b8f7ead` → `ee758677`; `b1f364ea` → `1a2bf0b4`; `05b43bd8` → `46a746be`; `0a0019a8` → `2d53c63c`; `4aa2d554` → `adc3a9dc`; `1f7e5ce5` → `0caca8b8`; `75f07a8d` → `fd94ad4d`; `3a2cc6d9` → `d47cf004`; `3c2dd254` → `27785494`; `f9a44cca` → `65c40479`; `a504b100` → `4ccfb7be`; `b31763e6` → `78728ccd`; `ea46a651` → `3619d2ea`; `95a5b82e` → `72bfa129`; `50f5ffaa` → `ee9cfdeb`; `0f3131f5` → `ccf1848a`; `edd5bf71` → `a0d51a03`; `a2fcaeee` → `a47a5bd3`; `e0a55f08` → `cb9881ed`; `09aaf97a` → `8e6d8d44`; `5d80b25f` → `780f96f6`; `62c87fb2` → `f75e7643`; `b1456cd2` → `8f427adf`; `c0b00cd5` → `cc46ce4d`; `831a31a1` → `68d0d876`; `ee43e674` → `fff40fd2`; `7b5942c6` → `7b334b85`; `3ee5b043` → `e740cd0c`; `a94d9c17` → `6d66ffea`; `cf460d17` → `7fccfb64`; `03f34909` → `6eae363e`; `4a82fe4d` → `b13128ed`; `6dc2f0fb` → `d2c08c0b`; `f7d159db` → `f310900f`; `52242ec9` → `275d109f`; `2dae9db8` → `24bbda4f`; `69e55e29` → `02904e33`; `c01d0f28` → `47ec0838`; `e4b04c87` → `644196f6`; `830b3cfe` → `856ff63f`; `5ebb4911` → `67a0a5c6`; `1cc6ac8f` → `1d8df622`; `a25f2806` → `7d33726c`; `adea28da` → `d354e4c8`; `32a506e6` → (pulado); `bee98525` → `067f3fbc`; `af650276` → `b44b720c`; `c271e1c4` → `b0b3693e`; `5b15eb23` → `4b49562f`; `ff17df74` → `64a477b5`; `81b31c49` → `26fdc242`; `118ceab1` → `ff4460f8`; `4b07f817` → `3b256519`; `87193816` → `1d0d5b90`; `bdf13e9e` → `953ef558`; `53d0a78a` → `72dd06d0`; `8a3b3bb2` → `d19b26e4`; `2b6774e2` → `ed3d12e9`; `d21af9cd` → `f159ffb3`; `84c56d50` → `e32891d5`; `a493d769` → `4830ed50`; `923a8113` → `1be0831f`; `92fb43f3` → `8b297a8d`; `bad9c134` → `3d37ebe3`; `f0a53f8d` → `e1cd9188`; `8ad76ac7` → `c6d347b3`; `0533387a` → `41b21e29`.
+
+**Pulados (8):** `f52bbf5b`, `cc9ec811`, `19a28463`, `441e89da`, `34544d8c` já estão no `dev` com outros SHAs
+(`0248db78`, `23d7e8a3`, `f57ab30b`, `771948a2`, `ad691517`; o mesmo `patch-id` nos quatro últimos; no primeiro só o
+contexto do `handoff-branch.md` difere). `9b1111f8`, `16c577a3` e `32a506e6` ficaram vazios: só mexiam em
+`docs/handoff-branch.md`, que o `dev` apagou de propósito em `07c6daec` ("the branch state file stays on speed only").
+Nos commits que tocavam esse arquivo junto com outros, ele continuou apagado. **Atenção:** `32a506e6` registrava ali a
+decisão do usuário de 2026-11-14 de que a ordem do desempenho passa a esta linha; ela continua na `speed` e em V8.2.
+
+### I.2 Conflitos e resoluções
+
+- **Relatório de estatísticas por níveis e grupos** (`back-thread-split-plan.md` 3.29): toda linha que a `speed` pôs em
+  `Report` entrou como `STATS_LINE`, com os `Take` antes dela (rodam em todo nível e no dreno); texto das linhas
+  no nível completo igual ao da `speed`. Grupo novo `shaders` em `back_stats_selection.h` (bit 11, nome
+  `shaders`, depois de `held`). As `[Shaders] slow:` saem de `ShaderBuildDone`, fora do `Report`, com as
+  estatísticas ligadas (como na `speed`); `[Shaders] load:` sempre. Os acréscimos ao fim de linhas existentes seguem a
+  linha: V1.2 (`Split drains by caller`, split/médio), V2.1 (`View resolution (P8)` item 13, textures/completo), V9
+  (`Acquire fence waits (D5)`, split/completo, com o alarme do `dev`), V8.3 (`Native storage bindings`,
+  storage/médio), V4.3 item 6 (`View resolution`).
+
+  | Linha nova | Grupo | Nível | Vizinha |
+  | --- | --- | --- | --- |
+  | `Shader builds:` (V4.3) | shaders | médio | última do relatório |
+  | `Texture spans by compact table (V10.3 item 3 ...` | textures | completo | `Back thread draw spans` |
+  | `Back thread ring by engine (V10.3 items 5 and 6) ...` | engine | completo | `Back thread ring` |
+  | `Draw coherence with the last use of the same pipeline (V10.3 item 1) ...` | descriptors | completo | `Back thread descriptors:` |
+  | `Front macro writes, 3D engine (V10.3 item 5) ...` | engine | completo | `Register writes applied` |
+  | `Fast uniform copies (V10.3 item 2) ...` | storage | completo | `Native storage bindings` |
+  | `Flush caching batches by origin (V10.3 item 4) ...` | held | completo | `Invalidation batches:` |
+
+  Linhas por nível no `back-stats-harness`: básico 6, médio **17**, completo **39** (eram 6, 16 e 32); "1,storage"
+  dá 10 (eram 9); o parser lê o grupo `shaders`. A atualização entrou nos commits `68d0d876` (Shader builds) e
+  `e1cd9188` (as seis do V10.3); entre `f159ffb3` e `3d37ebe3` o caso das linhas por nível não bate (espera 33), por
+  construção. Três linhas do V10.3 tinham entrado sem conflito como `LOG_INFO` (`e32891d5`, `1be0831f`,
+  `3d37ebe3`): corrigidas por fixup no próprio commit.
+- **`perf_report.py`:** o bloco `shaders` entrou sem conflito; sem linha `Shader builds` e com relatórios abaixo do
+  nível completo, `shaders builds` e `shaders attribution` dizem `not in this log (level L, groups G)` (o
+  `absence_text` do `dev`; a forma `outside the level` foi trocada por essa em Stats-D1), em vez de "a build before
+  V4.3". Caso novo em `test_perf_report.py` (falha sem a mudança, conferido). Fixup em `e740cd0c`.
+- **Revisões de tradução** (`4a82fe4d` → `b13128ed`): `RECORD_REVISION = 8`, `TRANSLATION_REVISION = 8`; Vulkan 47
+  (39 + 8), OpenGL 25 (17 + 8); `static_assert(RECORD_REVISION != 8 || CACHE_VERSION == 47)` e `== 25`; histórico do
+  cabeçalho: até 8 uma revisão só, a separação chegou ao `dev` depois da 8 e começou as duas em 8. O
+  `test_fingerprint.py` que lia a revisão da árvore passou a esperar `record_revision 18 -> 8` (fixup em
+  `d2c08c0b`). `docs/dumps/translation.fingerprint` regenerado com `fingerprint.sh write` (formato 2) em `d2c08c0b`:
+  digest **`1c938d8584c751f0`** (o mesmo do `dev`), 1.899 programas (1.766 módulos), lowering 3.202 aceitos, digest do
+  lowering **`61fdf9ad296b262d`**. Construtores dos harnesses de shader e `build_identity.sh` do `dev` intactos.
+- `address_tracking.cpp`: nenhum conflito; vale o do `dev`.
+- **Docs:** `AGENTS.md` 6 (linha da impressão digital: texto da `speed` com a lista de rodada inválida e o 12.6.14 do
+  `dev`) e 11 (texto da `speed`, que substitui o parágrafo de uma revisão só); `tools/README.md` (linha do
+  `back-stats-harness` do `dev` mais a do `cq-harness` da `speed`); `tools/storage-cache-harness/README.md` (os
+  dois parágrafos, 7.9.59 e V8.3); `docs/handoff-coder.md` (as linhas dos dois lados); `validation-log.md` (todas as
+  linhas, as da `speed` no fim, na ordem); `docs/logs/INDEX.md` regenerado. `handoff-planner.md` e
+  `windows-pending.md` sem mudança. `tools/command-list-harness`: só o README e o fake da `speed` (sem conflito; a nota
+  diz o padrão `force`); não foi compilado nesta integração.
+
+### I.3 O que rodou na árvore integrada (`41b21e29` mais este commit)
+
+- `msvc-check` contra `c5039a36`: 65 arquivos, 64 conferidos, 1 parcial; **0 achados nos arquivos do build**; os 28
+  achados são todos de `src/tests/video_core/fence_manager_deferred.cpp` (o parcial), fora do `CMakeLists.txt`
+  (`test-suite-health.md`, Rot-D6) e já quebrado no `dev` (`Settings::FenceMode` não existe); a `speed` já registrava o
+  mesmo.
+- `back-stats-harness/run.sh`: 13 casos, 12 passam; falha o caso E2E (`perf-report` num relatório básico), que **falha
+  igual no `origin/dev`** (espera `outside the level (basic)`; a ferramenta diz `not in this log (level basic, groups
+  none)` desde Stats-D1): preexistente. Por isso o `mutants.py` dele recusa a rodada (controle sem mutação falha):
+  **mutação não rodou**.
+- `frame-stats-harness/run.sh`: -O2, TSan, ASan+UBSan, 114 casos, 6.306 asserções cada. Antes da ordem de encurtar
+  também rodaram, todos mortos: `compaction-mutants` 19/19, `contiguous-run-mutants` 14/14, `draw-path-mutants`
+  35/35, `work-mutants` 43/43.
+- `policy-harness/run.sh`: passou (68 casos, 945 asserções, por seleção). `policy-harness/mutants.sh`: interrompido
+  pela ordem de encurtar (as 26 primeiras mutações mortas por asserção; o resto **não rodou**).
+- `storage-cache-harness/run.sh`: 31 casos em todas as rodadas (1.476, 1.522 e 1.529 asserções por configuração).
+  `upload-staging-harness/run.sh`: 6 casos, 31 asserções, 3 rodadas. `query-publication-harness/fence.sh`: 9 casos,
+  42 asserções, 9 rodadas.
+- `test_perf_report.py` 42 OK; `test_fingerprint.py` 41 OK; `fingerprint.sh check` **OK** (revisões 8/8, Vulkan 47).
+- `code_index.py --check` 0 problemas; `logs_index.py --check` 0 problemas, 10 avisos (pastas acima de 1 MiB, CSV
+  faltando, um perfil solto; todos de antes).
+- **Não rodou:** mutações do `back-stats-harness` (acima) e o resto das do `policy-harness`; os mutantes de
+  `storage-cache`, `upload-staging` e `query-publication`; `command-list-harness`; compilação de cada commit
+  intermediário (só a ponta). Só o Windows compila `back_thread_stats.cpp`, `vk_*`, `gl_shader_cache.cpp`,
+  `shader_cache.cpp`, `gpu.cpp`, `puller.cpp`.
+- **Para a rodada do Windows:** com os níveis, `EDEN_BACK_THREAD_STATS=1` é o nível básico; as linhas que os roteiros
+  de W.2 pedem (D5, `Native storage bindings`, V10.3, `Shader builds`) precisam de `=3` ou dos grupos
+  (`split,storage,shaders,...`).
