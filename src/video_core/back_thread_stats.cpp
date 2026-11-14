@@ -100,6 +100,7 @@ void BeginSession() {
     // V10.3 (docs/speed-round.md) items 5 and 6: the engines of the last game and its ring counts.
     engine_registry.Reset();
     ring_by_engine = {};
+    method_costs.Reset();
 }
 
 void ShaderBuildDone(const std::optional<std::string>& line) {
@@ -237,9 +238,10 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                                                      : 0.0);
     // V10.3 items 5 and 6 (docs/speed-round.md): the same method entries by the engine they went to.
     STATS_LINE(Engine, Full, false, "{}{}",
-             DrawPathStats::FormatRing(std::exchange(ring_by_engine, DrawPathStats::RingByEngine{}),
-                                       DrawPathStats::MethodCosts{}, ticks_per_us, wall_ticks, seconds),
+             DrawPathStats::FormatRing(std::exchange(ring_by_engine, DrawPathStats::RingByEngine{}), method_costs,
+                                       ticks_per_us, wall_ticks, seconds),
              engine_registry.Full() ? " (engine registry full: later engines are not known)" : "");
+    method_costs.Reset();
     const u64 readbacks = Take(shared.semaphore_readbacks);
     STATS_LINE(Queries, Medium, false,
              "Fences: coalesced signals run at once {:.0f}/s, at a fence {:.0f}/s; fences {:.0f}/s; "

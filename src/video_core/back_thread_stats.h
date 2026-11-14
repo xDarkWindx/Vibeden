@@ -589,6 +589,17 @@ inline RegisterWrites::Table register_write_repeats;
 /// back's ring entries by engine (the draw thread's, reported and reset by Report on it).
 inline DrawPathStats::EngineRegistry<64> engine_registry;
 inline DrawPathStats::RingByEngine ring_by_engine;
+/// V10.3 item 6: the 3D engine's single-word ring entries by method, without what they trigger (draw thread only).
+inline DrawPathStats::MethodCosts method_costs;
+
+/// V10.3 item 6: the work a ring entry can set off on the draw thread and that has its own counter (prepared draws,
+/// clears, compute, DMA, inline uploads, the method sink), in ticks. Report resets them: a value lower than the last one
+/// means a report came in between.
+[[nodiscard]] inline u64 TriggeredWork() {
+    return draw_thread.prepare + draw_thread.sink_ticks + shared.clear.load(std::memory_order_relaxed) +
+           shared.compute.load(std::memory_order_relaxed) + shared.dma.load(std::memory_order_relaxed) +
+           shared.inline_upload.load(std::memory_order_relaxed);
+}
 
 /// Marks the writes applied in its scope as a macro's, with the statistics on.
 class MacroWriteScope {
