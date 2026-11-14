@@ -25,6 +25,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/buffer_cache/cache_buffer_size.h"
+#include "video_core/buffer_cache/compute_storage_mask.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/table_entry.h"
 #include "video_core/buffer_cache/buffer_base.h"
@@ -1151,4 +1152,77 @@ TEST_CASE("Storage report carries the table entry counters and their null reason
     ReportStorage(4);
     REQUIRE(report.find("table entries (7.9.42) 0/s, of them in GPU-written memory 0/s;")!=std::string::npos);
     for (auto& total : VideoCommon::native_storage_null) total=0;
+}
+
+TEST_CASE("The compute storage mask sets, tests, clears, counts and walks both words in order", "[storage-cache]") {
+    // Inventory 7.9.50 point 3: video_core/buffer_cache/compute_storage_mask.h as is.
+    using VideoCommon::ComputeStorageMask;
+    ComputeStorageMask mask;
+    REQUIRE(mask.None());
+    REQUIRE(mask.Count()==0);
+    const std::vector<u32> set{0,31,32,63,64,100,127};
+    for (const u32 index : set) mask.Set(index);
+    for (u32 index=0; index<ComputeStorageMask::BITS; ++index) {
+        INFO("index "<<index);
+        REQUIRE(mask.Test(index)==(std::ranges::find(set,index)!=set.end()));
+    }
+    REQUIRE(mask.Count()==set.size());
+    REQUIRE_FALSE(mask.None());
+    std::vector<u32> walked;
+    mask.ForEach([&](u32 index) { walked.push_back(index); });
+    REQUIRE(walked==set);
+    // The written mask: only a written position sets its bit, and a later unwritten one does not clear it.
+    ComputeStorageMask written;
+    written.SetIf(5,false);
+    written.SetIf(70,false);
+    REQUIRE(written.None());
+    written.SetIf(5,true);
+    written.SetIf(70,true);
+    written.SetIf(70,false);
+    REQUIRE(written.Test(5));
+    REQUIRE(written.Test(70));
+    REQUIRE(written.Count()==2);
+    REQUIRE_FALSE(written==mask);
+    ComputeStorageMask copy=mask;
+    REQUIRE(copy==mask);
+    mask.Reset();
+    REQUIRE(mask.None());
+    REQUIRE(mask.Count()==0);
+    for (const u32 index : set) REQUIRE_FALSE(mask.Test(index));
+    walked.clear();
+    mask.ForEach([&](u32 index) { walked.push_back(index); });
+    REQUIRE(walked.empty());
+    // Every position, and the upper word alone.
+    for (u32 index=0; index<ComputeStorageMask::BITS; ++index) mask.Set(index);
+    REQUIRE(mask.Count()==128);
+    mask.ForEach([&](u32 index) { walked.push_back(index); });
+    REQUIRE(walked.size()==128);
+    for (u32 index=0; index<128; ++index) REQUIRE(walked[index]==index);
+    ComputeStorageMask upper;
+    upper.Set(64);
+    upper.Set(127);
+    REQUIRE(upper.Count()==2);
+    REQUIRE_FALSE(upper.None());
+    REQUIRE_FALSE(upper.Test(0));
+    REQUIRE_FALSE(upper.Test(63));
+    walked.clear();
+    upper.ForEach([&](u32 index) { walked.push_back(index); });
+    REQUIRE(walked==std::vector<u32>{64,127});
+}
+
+TEST_CASE("A wide compute dispatch is noted by its bindings and nulls, a narrow one not at all", "[storage-cache]") {
+    // Inventory 7.9.50 point 7: NoteWideComputeStorage as is.
+    using VideoCommon::ComputeStorageMask;
+    ComputeStorageMask mask;
+    for (u32 index=0; index<32; ++index) mask.Set(index);
+    const auto all_null=[](u32) { return true; };
+    auto note=VideoCommon::NoteWideComputeStorage(mask,32,all_null);
+    REQUIRE_FALSE(note.wide);
+    REQUIRE(note.bindings==0);
+    REQUIRE(note.nulls==0);
+    mask.Set(100);
+    note=VideoCommon::NoteWideComputeStorage(mask,32,[](u32 index) { return index==7 || index==100 || index==101; });
+    REQUIRE(note.wide);
+    REQUIRE(note.bindings==33);
+    REQUIRE(note.nulls==2); // 101 is not enabled
 }

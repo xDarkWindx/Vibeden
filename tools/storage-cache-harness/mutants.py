@@ -34,6 +34,20 @@ GROUPS=[
    'table-null-entry-bound': ('if (entry.pointer == 0) {', 'if (false) {'),
    'table-reasons-swapped': ('entry.null_reason = NativeStorageNull::TableEntryNull;', 'entry.null_reason = NativeStorageNull::TableEntryUnmapped;'),
  }),
+ # Inventory 7.9.50: the compute storage mask and the note of a wide dispatch.
+ (ROOT/'src/video_core/buffer_cache/compute_storage_mask.h','video_core/buffer_cache/compute_storage_mask.h', {
+   'mask-set-low-word': ('words[index >> 6] |= u64{1} << (index & 63);', 'words[0] |= u64{1} << (index & 63);'),
+   'mask-setif-ignores-value': ('u64{value ? 1U : 0U} << (index & 63);', 'u64{1U} << (index & 63);'),
+   'mask-test-low-word': ('return ((words[index >> 6] >> (index & 63)) & 1) != 0;', 'return ((words[0] >> (index & 63)) & 1) != 0;'),
+   'mask-reset-low-word': ('        words = {};', '        words[0] = 0;'),
+   'mask-count-low-word': ('std::popcount(words[0]) + std::popcount(words[1])', 'std::popcount(words[0])'),
+   'mask-none-low-word': ('return (words[0] | words[1]) == 0;', 'return words[0] == 0;'),
+   'mask-walk-low-word': ('for (u32 word = 0; word < words.size(); ++word) {', 'for (u32 word = 0; word < 1; ++word) {'),
+   'mask-walk-without-word-offset': ('func(word * 64 + bit);', 'func(bit);'),
+   'wide-limit-exclusive': ('if (bindings <= narrow_limit) {', 'if (bindings < narrow_limit) {'),
+   'wide-nulls-not-counted': ('            ++note.nulls;', '            (void)index;'),
+   'wide-bindings-dropped': ('    note.bindings = bindings;', '    (void)bindings;'),
+ }),
  (ROOT/'src/shader_recompiler/storage_write_extent.h','shader_recompiler/storage_write_extent.h', {
    'resolve-group-stride-without-grid': ('if (!grid || !add_product(extent.group_stride[i], u64{(*grid)[i]} - 1)) {', 'if (grid && !add_product(extent.group_stride[i], u64{(*grid)[i]} - 1)) {'),
  }),
