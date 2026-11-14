@@ -922,6 +922,92 @@ medida, e fica dita assim em 7.9.58.
 
 **Pare se:** as condições do ponto 11 de 3.29, mais a do ajuste 2.
 
+### 3.31 Relato: níveis e grupos do relatório de estatísticas (codador, 2026-11-14; `4c519a1..218ceec` e o commit deste relato)
+
+**Commits:** `4c519a1` analisador puro (`video_core/back_stats_selection.h`); `ce5b04a` cada linha de `Report` declara grupo,
+nível e alarme; `71c064e` cabeçalho do relatório e anúncio em `BeginSession`; `c1a1a49` linha `[Mesh] <estágio> program` no grupo
+`mesh`; `9a78718` `perf_report.py`; `28a897a` harnesses; `2a923ae` `tools/windows`; `7cd4716` docs; `218ceec` (separado, pode cair)
+linha `Native image queued for display` com `LogBudget` e total exato no fechamento.
+
+**Mudou (verificado no diff):**
+- `back_stats_selection.h`: `Parse` (partes separadas por vírgula, aparadas, vazias puladas, nomes em minúsculas comparados exatos;
+  vários níveis, o maior; sem nível, básico; parte não reconhecida vai para `unknown`), `FromVariable(value, on)` (o `on` é o
+  `Core::StatsEnvEnabled` do chamador, a definição única de sempre), `Mode` (0/1/2), `Prints` (`on` e (alarme, ou nível da linha <=
+  pedido, ou grupo pedido)), `GroupList`, `LevelName`, `ValidParts`. Sem estado nem log.
+- `back_thread_stats.cpp`: a seleção é lida uma vez com o processo, antes de `mode`, que passa a ser `Mode(seleção)`: `Enabled()`,
+  `VerifyBindingMemos()`, `Stamp()` e os chamadores não mudam. O `LOG_INFO` local de Stats-B1 virou `STATS_LINE(grupo, nível, alarme,
+  ...)`: no esvaziamento e fora do nível chama `DiscardLogLine` com os argumentos (todo `Take` roda em todo nível); o alarme só é avaliado
+  quando o relatório escreve e não tem efeito. Grupos e níveis das 32 linhas: os da tabela de 3.29 ponto 3; `[ListDiag]` e o cabeçalho
+  ficam no grupo `Ungrouped` (nível básico, saem sempre). Texto e ordem no nível completo iguais, fora o trecho da linha 16
+  (`hits not checked, EDEN_BACK_THREAD_STATS=...,verify checks them`).
+- Os oito alarmes, todos pela contagem da janela: `WorkOutcomes::Alarm` (os sete baldes de rejeição), `DrawEndOutcomes::Alarm`
+  (`execution failed`), `FenceWaitStats::Alarm` (`unknown`, `quiet_bytes` ou `quiet_batches`, os dois "expected 0" do cabeçalho),
+  `MeshStats::Report(..., &refusals)` (parâmetro opcional que soma as recusas de pipeline e de draw tomadas; texto igual), e no `.cpp`
+  `Composite off-owner` (os dois contadores), `Native storage windows` (`multi_range`), `Native storage bindings` e `Upload path`
+  (totais do processo: alarme quando subiram desde o último relatório). Os testes de texto exato dos ajudantes não mudaram e passam.
+- Cabeçalho `Statistics report #<n>: window <s> s; level <nome>; groups <lista|none>` (o `n` recomeça em `BeginSession`); `BeginSession`
+  com as estatísticas ligadas escreve `Statistics on: EDEN_BACK_THREAD_STATS=<valor>; level ...; groups ...; verify on|off` e, com parte
+  recusada, um `LOG_ERROR` com as partes entre aspas e a lista das válidas.
+- `vk_pipeline_cache.cpp`, `CreateGraphicsPipeline`: a linha `[Mesh] ... program` sai só se `BackStats::LinePrints(Mesh, Medium)`;
+  lida na criação do pipeline, nunca por draw; os contadores do `[Mesh]` periódico continuam contados.
+- `perf_report.py`: com cabeçalho, o bloco de um relatório vai do cabeçalho anterior à linha `Back thread:` até o próximo cabeçalho (ou
+  o fim do log); sem cabeçalho, as 32 linhas de antes. Valor ausente com nível abaixo de `full` sai `outside the level (<nível>)`; a nota
+  das linhas `health` vira `not in this log, outside the level (<nível>): ...`; `--summary` ganha a linha `statistics level:` (do
+  cabeçalho, ou do anúncio, ou "not in the log" para build antigo, ou "statistics off"). Sem tabela de linha por nível.
+- `tools/windows`: `EDEN_BACK_THREAD_STATS` entrou em `$ListVariables` do `vibeden.ps1`; perfis `medio` (`2`), `full` e `verify` no
+  exemplo e no README; `base` continua `1`.
+- Docs e comentários: linha da variável em `env-switches.md`; `settings.h` e `shared_translation.cpp` dizem "com as estatísticas
+  ligadas"; os comentários `=2` da conferência em `buffer_cache.h` (três) e `binding_memo.h` passaram a `...,verify` (efeito direto da
+  mudança de significado do `2`); linhas do `back-stats-harness` em `AGENTS.md` 6, `tools/README.md` e `code-index.md`.
+- Serviço AM (`graphics_supervisor.cpp`, `IVi2Session`): membro `m_images_queued` e `Common::LogBudget m_queued_budget`; a linha sai nas
+  8 primeiras e nas potências de dois com `(#N of this session)`; `~IVi2Session` escreve o total exato quando não é zero. **Ponto de
+  encerramento:** `~IVi2Session` roda em `System::ShutdownMainProcess` por `kernel.CloseServices()` (limpa os `ServerManager`),
+  antes de `VideoCommon::ReportHealth()`, que ainda loga (verificado por leitura de `core.cpp` e `kernel.cpp`); no log `101549` os avisos
+  `UnpinHandle` de `nvmap.cpp:250` em 61,23 s vêm do `~NativeImageRegistry`, que o `IVi2Session` co-possui por `m_images`, antes do
+  `[Health]` em 62,32 s (medido em um log; que o destrutor da sessão rode ali é dedução desse encadeamento). Por isso o commit foi entregue.
+
+**Efeitos de `Report` que não são `Take` nem log (complementa 3.26):** duas bases novas, `static` locais, avançadas também no
+esvaziamento: `astc_failures_reported` (total de falhas de alocação temporária do ASTC) e `mismatches_reported` (soma dos três
+`binding_memo_mismatches`). Servem só ao alarme; a partida nova começa com a base no total do processo, então o resto da partida
+anterior não dispara alarme. `report_number` é zerado em `BeginSession` e sobe só no relatório com janela.
+
+**Procurado antes de construir:** `code-index.md` (nada que lesse a variável além de `ReadMode`; o analisador do `EDEN_LIST_DIAG` em
+`list_diag/protocol.h` está preso ao protocolo dele e não serve), `log_budget.h` reaproveitado no commit 9, o harness de Stats-B1
+ampliado (não criei outro), o executor `tools/common/catch2_executor.py` nas mutações, a busca do fmt 10 do próprio `run.sh`.
+
+**Rodou (nuvem):**
+- `back-stats-harness/run.sh`: 13 casos / 368 asserções em cada uma das 6 execuções (`-O2` e ASan+UBSan; ordem declarada e sementes 11 e
+  12). `mutants.py`: controle 0 de 13; 13 de 13 mutações derrubadas por asserção (as 5 de Stats-B1 e 8 novas: `outside-skips-takes`,
+  `alarm-ignored`, `perf-line-to-medium`, `no-header`, `no-error-line`, `mesh-line-always`, `parser-accepts-unknown` e `two-is-verify`
+  no cabeçalho puro).
+- `storage-cache-harness/run.sh` (com `1,verify`): 18 execuções, 28 casos cada, 1370 asserções desligado, 1377 ligado, 1324 com
+  `verify` (as mesmas contagens de antes com `2`). `mutants.py` nas 6 mutações que dependem da conferência e nas 23 `report-*` (as que
+  mexem no trecho extraído do relatório): 29 de 29 derrubadas, controle 0 de 28 nos modos `on` e `verify`. As outras mutações do
+  harness não rodaram (não tocam código mudado).
+- `test_perf_report.py`: 33 testes, OK (5 novos na classe `Levels`); mutações à mão, cada uma derruba teste: bloco sem cabeçalho,
+  nota `outside` tirada, nota da saúde sem nível, `--summary` sem a linha, janela antiga de 33 linhas.
+- `frame-stats-harness/run.sh` (inclui `work_outcomes.cpp`, `draw_end_outcomes.cpp`, `fence_wait_stats.cpp`): 75 casos / 5380
+  asserções nos 3 builds. `mesh-state-harness/run.sh` (inclui `mesh_stats.cpp`): 11 casos / 98 asserções nos 3 builds.
+- `perf_report.py` antes e depois sobre os **55 logs** de `docs/logs` (inclusive os três de `2026-11-14-carga-d1930fc`): saída sem
+  `--summary` idêntica nos 55; com `--summary` a única diferença é a linha nova, `statistics level: not in the log (a build before the
+  levels: every report line)` em 48 e `statistics level: statistics off (no report in the log)` em 7.
+- `msvc-check db51249`: `13 file(s): 12 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s)`; não conferido:
+  `shared_translation.cpp` (falta `QObject`).
+- `code_index.py --check`: 0 problemas.
+
+**Não rodou / só o Windows confirma:** compilação MSVC real de `back_thread_stats.cpp`, `vk_pipeline_cache.cpp`, `buffer_cache.h`
+(comentários) e `graphics_supervisor.cpp`; o `vibeden.ps1` (sem PowerShell na nuvem: mudança só por leitura; a junção `1,2` de
+`base medio` é a mesma função das outras listas); numa rodada com `base`, a linha `Statistics on`, o cabeçalho e as 6 linhas; com
+`base medio`, as 16; o `.info` com `statistics level`; a linha `Native image queued` rala e o total no fechamento. O harness não roda a
+fiação em `vk_pipeline_cache.cpp` nem os chamadores.
+
+**Lacunas locais decididas:** grupo sem grupo chamado `Ungrouped` (o X11 define `None` como macro); nomes das partes só em minúsculas,
+com espaço aparado e parte vazia ignorada; o alarme de `Acquire fence waits` usa `quiet_bytes` e `quiet_batches` (os dois
+"expected 0" de `fence_wait_stats.h`), não `quiet_image_bytes`; alarmes dos totais de processo por "subiu desde o último relatório";
+`[Mesh] ... program` sem alarme (recusa já vai ao log por `NoteRefusal`); total do serviço AM só quando não é zero; `perf_report` pega o
+bloco até o próximo cabeçalho ou o fim do log. Nenhuma condição de "Pare se" apareceu: os alarmes dos ajudantes não mudaram texto, a
+seleção não é lida por draw, nenhum consumidor novo do texto apareceu.
+
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 
 Só no caminho de descriptor buffer do **graphics**, que é onde ninguém lê o payload quando a alocação é
