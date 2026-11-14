@@ -8,7 +8,8 @@ out=${POLICY_OUT:-"${TMPDIR:-/tmp}/policy-harness"}
 mkdir -p "$out"
 CXX=${CXX:-g++}
 common="-std=c++20 -Wall -Wextra -Werror -pthread -I $root/tools/list-diag-harness/stub -I $root/src"
-src="$root/src/tests/common/policy.cpp $root/src/tests/common/policy_session_peer.cpp"
+# compute_write_order.cpp: the pure recipes of the compute_write_order policy (docs/native-shader-gaps.md S16.44).
+src="$root/src/tests/common/policy.cpp $root/src/tests/common/policy_session_peer.cpp $root/src/tests/video_core/compute_write_order.cpp"
 rm -f "$out/ph" "$out/ph-asan"
 printf '== build: -O2\n'
 $CXX $common -O2 $src -lCatch2Main -lCatch2 -o "$out/ph"

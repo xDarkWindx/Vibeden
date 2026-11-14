@@ -82,6 +82,7 @@ add_executable(tests
     video_core/register_write_stats.cpp
     video_core/front_method_class.cpp
     video_core/front_instance_loop.cpp
+    video_core/compute_write_order.cpp
     input_common/calibration_configuration_job.cpp
 )
 

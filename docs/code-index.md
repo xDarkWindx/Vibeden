@@ -149,6 +149,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | --- | --- |
 | `src/tests/video_core/alias_cover.cpp` | D1 (docs/ocarina-walk-design.md 9.2) and the upload decision of P-2a (same doc, 39 and 41.2) against the real video_core/texture_cache/alias_cover.h. |
 | `src/tests/video_core/clear_cover.cpp` | "The clear covers the image" and "the range lies inside": the two pure decisions of |
+| `src/tests/video_core/compute_write_order.cpp` | S16.44: as receitas e o bit pendente de `renderer_vulkan/compute_write_order.h` (`[policy-pure]`, `policy-harness`) |
 | `src/tests/video_core/command_list_diag.cpp` | testes do diagnóstico `EDEN_LIST_DIAG=cmd` (`[cmd-diag]`, `command-list-harness`) |
 | `src/tests/video_core/composite_owner.cpp` | Inventory 7.8 step 1: the production tracker (video_core/composite_owner.h) with real threads. |
 | `src/tests/video_core/depth_color_conversion.cpp` | The converter of every depth/colour view pair and the A8B8G8R8 views of a colour image aliased with X8_D24, against the real video_core/texture_cache/depth_color_conversion.h (`ir_suite.sh` with `NATIVE_IR_TEST`). |
@@ -255,6 +256,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
+| `src/video_core/renderer_vulkan/compute_write_order.h` | S16.44: as barreiras da ordem das escritas de compute (antes do dispatch, antes do render pass seguinte, no `WaitForIdle`) por modo da política `compute_write_order`, e o bit "escrita de compute pendente" do scheduler (`Tracker`); só inteiros, conferidos por `static_assert` em `vk_rasterizer.cpp` e `vk_scheduler.cpp`; porte próprio do Fritchii `57ed438cdc` |
 | `src/video_core/renderer_vulkan/query_value_copy.h` | The dependency between two copies of query values (inventory 7.5.40 part 2, 7.5-B9): a transfer write that |
 
 ### `src/video_core/texture_cache/`

@@ -21,6 +21,7 @@ OUT = Path(os.environ.get("POLICY_MUTANTS_OUT", "/tmp/policy-mutants"))
 MACHINE = "common/policy.h"
 REGISTRY = "core/policy_registry.h"
 LEAF = "core/held_write_policy.h"
+CWO = "video_core/renderer_vulkan/compute_write_order.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -106,6 +107,24 @@ MUTATIONS = [
     ("depth-compare-projection-reads-depth-on-color", REGISTRY, r'resolution\.selected\[11\]\.mode == 1;', 'resolution.selected[4].mode == 1;'),
     ("depth-compare-null-classified-compat", REGISTRY, r'\{"null", "experimental", "bisection:', '{"null", "compat", "bisection:'),
     ("depth-compare-note-missing", REGISTRY, r'"bisection: depth-compare descriptors of buffer-backed texture tables sample the null view"', '""'),
+    # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
+    ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
+    ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),
+    ("cwo-take-without-dispatch", CWO, r'pending && mode == Mode::Barrier;', 'mode == Mode::Barrier;'),
+    ("cwo-note-dispatch-lost", CWO, r'        pending = true;\n', ''),
+    ("cwo-mode-check-reversed", CWO, r'if \(mode == Mode::Legacy\) \{\n        // Before S16.44', 'if (mode != Mode::Legacy) {\n        // Before S16.44'),
+    ("cwo-legacy-indirect-gets-barrier", CWO, r'return \{false, 0, 0, 0, 0\};', 'return {true, Stage::GraphicsComputeTransfer, Stage::ComputeShader, Access::MemoryWrite, Access::MemoryRead};'),
+    ("cwo-legacy-direct-widened", CWO, r'Stage::GraphicsComputeTransfer, Stage::ComputeShader, Access::MemoryWrite, Access::MemoryRead\}', 'Stage::GraphicsComputeTransfer, Stage::DrawIndirect | Stage::ComputeShader, Access::MemoryWrite, Access::MemoryRead}'),
+    ("cwo-dispatch-no-indirect-stage", CWO, r'Stage::DrawIndirect \| Stage::ComputeShader, Access::MemoryWrite,', 'Stage::ComputeShader, Access::MemoryWrite,'),
+    ("cwo-dispatch-dst-read-only", CWO, r'Access::MemoryWrite,\n            Access::MemoryRead \| Access::MemoryWrite\};', 'Access::MemoryWrite,\n            Access::MemoryRead};'),
+    ("cwo-gct-without-transfer", CWO, r'AllGraphics \| ComputeShader \| Transfer;', 'AllGraphics | ComputeShader;'),
+    ("cwo-compute-stage-value", CWO, r'ComputeShader = 0x00000800;', 'ComputeShader = 0x00000400;'),
+    ("cwo-render-pass-src-access", CWO, r'Access::ShaderWrite,', 'Access::MemoryWrite,'),
+    ("cwo-render-pass-dst-stage", CWO, r'Stage::AllGraphics, Access::ShaderWrite', 'Stage::AllCommands, Access::ShaderWrite'),
+    ("cwo-render-pass-not-recorded", CWO, r'kRenderPassBarrier\{true,', 'kRenderPassBarrier{false,'),
+    ("cwo-wfi-keeps-event", CWO, r'return \{false, Stage::AllCommands,', 'return {true, Stage::AllCommands,'),
+    ("cwo-wfi-legacy-drops-event", CWO, r'return \{true, 0, 0, 0\};', 'return {false, 0, 0, 0};'),
+    ("cwo-wfi-dst-read-only", CWO, r'Access::MemoryWrite, Access::MemoryRead \| Access::MemoryWrite\};\n\}', 'Access::MemoryWrite, Access::MemoryRead};\n}'),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
     ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
     ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),
@@ -133,6 +152,7 @@ def compile_binary(directory):
     command = [os.environ.get("CXX", "g++"), "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread", "-O1",
                "-I", str(directory), "-I", str(ROOT / "tools/list-diag-harness/stub"), "-I", str(ROOT / "src"),
                str(ROOT / "src/tests/common/policy.cpp"), str(ROOT / "src/tests/common/policy_session_peer.cpp"),
+               str(ROOT / "src/tests/video_core/compute_write_order.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)
