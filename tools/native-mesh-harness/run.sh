@@ -78,6 +78,19 @@ if [ -z "${NATIVE_MESH_BASE:-}" ]; then
 fi
 # The base tree gets its own frontend objects too: IR::Program changed layout in step 5.
 base="$out/base-tree"
+# The base objects are kept between runs (incremental), but the extracted tree's sources get the base commit's date, older
+# than the objects, and the ir_suite.sh of an old base may not know the build identity (R1-D1, architecture-plan.md 12.11):
+# another NATIVE_MESH_BASE in the same output directory would hand out the objects of the previous base. So the resolved
+# commit is stored; when it differs or is missing and base objects exist, they are deleted before building.
+basecommit=$(git -C "$root" rev-parse "$NATIVE_MESH_BASE^{commit}")
+if [ -d "$out/base-ir/obj" ] || [ -d "$out/base-obj" ]; then
+    stored=$(cat "$out/base-commit.txt" 2> /dev/null || true)
+    if [ "$stored" != "$basecommit" ]; then
+        echo "P6 base objects dropped: base commit is $basecommit, stored ${stored:-none}" >&2
+        rm -rf "$out/base-ir/obj" "$out/base-obj"
+    fi
+fi
+printf '%s\n' "$basecommit" > "$out/base-commit.txt"
 rm -rf "$base"
 mkdir -p "$base" "$out/base-ir/fmtinc" "$out/base-ir/spvinc"
 git -C "$root" archive "$NATIVE_MESH_BASE" src tools/native-shader-harness | tar -x -C "$base"
