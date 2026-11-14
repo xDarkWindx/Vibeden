@@ -1554,6 +1554,43 @@ continua `WriteGlobal32`). Coube sem mexer no provador. Mutações que o derruba
 native-shader-harness rodaram (6 de 6), mas cobrem o lowering, não este arquivo; o caminho GL e GLASM não têm nada próprio aqui
 (o passe é comum aos backends e a impressão digital cobre o SPIR-V).
 
+#### 12.6.10 Leitura do planejador sobre R5 e R7, ensaio da integração e o que fica para depois do `main` (2026-11-14; `fde6ee85..4c155bd7`)
+
+- **R5, conferido pelo planejador (verificado):** lidos no diff os sítios que a nuvem não compila (`buffer_cache.h`,
+  `texture_cache.h`, `vk_rasterizer.cpp`, `core.cpp`, `back_thread_stats.cpp`, `shader_cache.cpp`): cada `NoteHealth` está
+  dentro de um ramo que já devolvia nulo, cortava ou recusava; `InvalidTextureEntryReason` segue os três testes de
+  `IsValidEntry` (`texture_cache/util.cpp`) na mesma ordem; o draw adiado pela compilação em segundo plano não conta como
+  recusa. `msvc-check` rodado por ele sobre `74f569f6`: 13 arquivos, 0 achados. Contagens de casos e mutações: do relato
+  12.6.8. Aceitos: a flag de sessão (`CloseHealthSession`), os dois sinais do NVN não exclusivos, a recusa por exceção só
+  no `catch` de draw, as recusas do OpenGL fora (o desenho só nomeava o Vulkan).
+- **R7, conferido pelo planejador (verificado):** `fingerprint.sh check` OK na ponta sem regravar (digest `1c938d85`, o
+  mesmo de antes) e `docs/dumps/translation.fingerprint` sem diferença contra `244a7992`; `git diff -M --stat`: 1.485
+  inserções e 1.218 remoções em 10 arquivos de `src`, o passe com 8 linhas novas. A contagem de linhas movidas e as 50
+  mutações: do relato 12.6.9.
+- **Uma leitura de saúde que muda como se lê o R5 no Fire Emblem:** `view_index_past_pool` e `sampler_index_past_pool`
+  vão marcar toda partida do jogo, porque as palavras lidas como handle são dado de ponto flutuante
+  (`native-shader-gaps.md` S16.42, no `dev`). Não é regressão; a origem (qual descritor lê palavras a mais) é item de
+  ruído, depois do `main`.
+- **Ferramenta:** o `msvc-check` ganhou no `dev` as raízes de include de `externals/glad/include` e `externals/tz`
+  (`1a8eb243`); `gl_shader_cache.cpp` e `core.cpp`, que saíam como `not checked` em R1, R4 e R5, passam a ser conferidos.
+- **Ensaio da integração (verificado, comandos rodados pelo planejador):** a branch rebaseada sobre o `dev` `1a8eb243`
+  num branch de ensaio (27 commits, nenhum conflito; o `validation-log.md` com `merge=union`): `msvc-check` sobre a
+  faixa inteira com a ferramenta nova, **62 arquivos, 62 conferidos, 0 achados**; `code_index.py --check` 0 problemas;
+  `fingerprint.sh check` OK; `test_perf_report.py` 28 testes. O branch de ensaio foi apagado: o rebase de verdade é o da
+  integração, que registra a correspondência de SHAs. Conferido também por script: os 67 campos de `DeviceCaps` (R3) são
+  preenchidos em `vk_pipeline_cache.cpp` cada um pelo getter que o cabeçalho documenta para ele.
+- **O que fecha a parte de refatoração do portão do `main`, e o que fica para depois (decisão do planejador; o usuário
+  corrige se faltar ou sobrar):** entram **R1 a R5 e R7**, que são os que respondem a uma classe de defeito já vivida (cache
+  velho escondendo correção, opcode sem rastreio calado, réplica que diverge do produto, degradação sem canal, falha de
+  ligação sem contagem) e o que cada fase de M17 edita. Ficam para depois do `main`, com o motivo:
+  - **R6** (decodificação do handle em cabeçalho): mexe em `ConfigureImpl`, no caminho de todo draw; pede medida de saldo
+    própria e não tem defeito aberto que dependa dele.
+  - **R10** (dividir `native_shader.cpp`): vinte scripts de `tools/` leem ou mutam esse arquivo; provar que cada um continua
+    derrubando os mesmos casos pede horas de mutações, e um harness quebrado em silêncio custa mais do que o arquivo grande.
+    Entra numa sessão própria, sem build do usuário esperando.
+  - **R8, R9, R11, R12:** sem defeito documentado atrás (R8, R11), mudança de como as chaves são lidas que mexe nos perfis
+    do usuário (R9) ou levantamento ainda por fazer (R12). Entram quando a área for tocada, como manda `AGENTS.md` 4.
+
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)
