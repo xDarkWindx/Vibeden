@@ -1,32 +1,35 @@
 # Handoff: revisor
 
-Atualizado: 2026-11-14 · `dev` no commit deste parecer, sobre `c70f8c2` · `main` em `85beb24` (marco de 2026-11-14)
+Atualizado: 2026-11-14 · `dev` no commit deste parecer, sobre `ef6f5b90` · `main` em `85beb24`.
 
 ## 1. Agora
-- Em curso: nenhum; item 37 atendido.
-- Próximo passo: preparar a execução da etapa 1 conforme o fechamento aprovado · quem: planejador · pronto quando: prompt aponta para 15.13 + 15.15 e o parecer 15.16.
-- Depois, em ordem: revisão da entrega completa, com testes e medidas do fechamento.
-- Bloqueio: nenhum no desenho da etapa 1; implementação/validação ainda devidas.
+- Em curso: nenhum.
+- Próximo passo: decidir o contorno e corrigir CL-B5 a B7 · quem: planejador/codador · pronto quando: delta atende 15.21.
+- Depois, em ordem: caixa 38 (`tools/docs-check`), depois diffs da rodada de velocidade; pedidos pelo planejador.
+- Bloqueio: CL-B5 a B7; o consumidor `cut` não tem aceite de jogo.
 
 ## 2. Leia antes de agir
-- `gpu-produced-data-plan.md` 15.16: parecer do item 37 e CL-D4.
-- `gpu-produced-data-plan.md` 15.13 + 15.15: fechamento vigente da etapa 1.
-- `gpu-produced-data-plan.md` 15.12 e 15.15: decisões vinculantes de corte/base e dos quatro limites.
+- `gpu-produced-data-plan.md` 15.21: parecer da caixa 39, reprodução de CL-B6 e CL-D5.
+- `gpu-produced-data-plan.md` 15.20: contexto da regressão; resultado do teste `off` registrado em 15.21.
+- Fechamento: 15.12, 15.13 com 15.15 e 15.17; só o delta volta.
 
 ## 3. Aguardando validação
-nenhum (fonte do lote Windows: `windows-pending.md`).
+Fonte única: `windows-pending.md`.
 
 ## 4. Passagens em aberto
-- Para planejador: CL-D4, alcance do contador de reuso · este parecer sobre `c70f8c2` · espera: decisão local no fechamento, conferida no diff.
+- Planejador/codador: CL-B5 a B7 e decisão sobre CL-D5, em 15.21.
 
 ## 5. Decisões vigentes
-- Desenho aprovado não equivale a código validado. CL-B3/B4 seguem fora da etapa 1 síncrona.
-- Quarto limite aceito em 15.15; não reabrir corte/base de 15.12 nem os limites decididos pelo usuário.
+- `off` resolveu os sintomas segundo o usuário; não identifica sozinho a causa dentro do consumidor.
+- CL-B6 reproduz comandos antigos sem cair nos quatro limites aceitos; causa do sintoma em jogo ainda é hipótese.
+- Revisor commita só documentos; retorno provisório do padrão a `off` é decisão/execução do planejador (15.20).
 
 ## 6. Aberto
 `backlog.md`; 7.9-B6, 7.5-B11 e VIC-B1 a B8 independentes continuam; Windows em `windows-pending.md`.
+
 ## 7. Retirado
-CL-B1/B2 saem dos bloqueios do desenho da etapa 1; histórico preservado em 15.7/15.10/15.14.
+nenhum.
+
 ## 8. Armadilhas desta tarefa
-- Memoização da proveniência não pode pular os efeitos de nova sujeira/tracker após um flush.
-- Zero reuso em páginas já conhecidas não prova ausência de reuso anterior à primeira classificação.
+- Verde do modelo `cut` não cobre a interação entre upload por janela, marca de página inteira e download real.
+- Não confundir bit de alcance inteiro com proveniência: esta começa na faixa marcada e depois abrange páginas de lista.
