@@ -674,9 +674,10 @@ class TranslatePass {
 public:
     TranslatePass(ObjectPool<IR::Inst>& inst_pool_, ObjectPool<IR::Block>& block_pool_,
                   ObjectPool<Statement>& stmt_pool_, Environment& env_, Statement& root_stmt,
-                  IR::AbstractSyntaxList& syntax_list_, const HostTranslateInfo& host_info)
+                  IR::AbstractSyntaxList& syntax_list_, const HostTranslateInfo& host_info,
+                  Degradations& degradations_)
         : stmt_pool{stmt_pool_}, inst_pool{inst_pool_}, block_pool{block_pool_}, env{env_},
-          syntax_list{syntax_list_} {
+          syntax_list{syntax_list_}, degradations{degradations_} {
         Visit(root_stmt, nullptr, nullptr);
 
         IR::Block& first_block{*syntax_list.front().data.block};
@@ -713,7 +714,7 @@ private:
                                       stmt.block->end.Offset());
                 } else {
                     Translate(env, current_block, stmt.block->begin.Offset(),
-                              stmt.block->end.Offset());
+                              stmt.block->end.Offset(), degradations);
                 }
                 break;
             }
@@ -929,7 +930,8 @@ private:
             return;
         }
         if (num_epilogues > 1) {
-            LOG_DEBUG(Shader, "Combining demotes with more than one return is not implemented.");
+            // Combining demotes with more than one return is not implemented: the reorder the host needs is skipped.
+            degradations.Record(Degradation::DemoteCombinationSkipped);
             return;
         }
         s64 last_iterator_offset{};
@@ -1004,6 +1006,7 @@ private:
     ObjectPool<IR::Block>& block_pool;
     Environment& env;
     IR::AbstractSyntaxList& syntax_list;
+    Degradations& degradations;
     bool uses_demote_to_helper{};
     const Flow::Block dummy_flow_block{};
 };
@@ -1011,13 +1014,13 @@ private:
 
 IR::AbstractSyntaxList BuildASL(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Block>& block_pool,
                                 Environment& env, Flow::CFG& cfg,
-                                const HostTranslateInfo& host_info) {
+                                const HostTranslateInfo& host_info, Degradations& degradations) {
     ObjectPool<Statement> stmt_pool{64};
     const Stage stage{env.ShaderStage()};
     GotoPass goto_pass{cfg, stmt_pool, stage == Stage::Task || stage == Stage::Mesh};
     Statement& root{goto_pass.RootStatement()};
     IR::AbstractSyntaxList syntax_list;
-    TranslatePass{inst_pool, block_pool, stmt_pool, env, root, syntax_list, host_info};
+    TranslatePass{inst_pool, block_pool, stmt_pool, env, root, syntax_list, host_info, degradations};
     stmt_pool.ReleaseContents();
     return syntax_list;
 }

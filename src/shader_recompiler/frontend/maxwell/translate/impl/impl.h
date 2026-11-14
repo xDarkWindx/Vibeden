@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "shader_recompiler/degradation.h"
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
@@ -57,9 +58,18 @@ enum class FPCompareOp : u64 {
 };
 
 struct TranslatorVisitor {
-    explicit TranslatorVisitor(Environment& env_, IR::Block& block) : env{env_}, ir(block) {}
+    explicit TranslatorVisitor(Environment& env_, IR::Block& block, Degradations& degradations_)
+        : env{env_}, ir(block), degradations{degradations_} {}
     Environment& env;
     IR::IREmitter ir;
+    /// The counters of the program being translated (its Info's, R4 of docs/architecture-plan.md 12.6).
+    Degradations& degradations;
+
+    /// Records one degradation of the program, as EmitContext::Degrade does in the backend. Called only inside the
+    /// branch that degrades.
+    void Degrade(Degradation id, u32 times = 1) noexcept {
+        degradations.Record(id, times);
+    }
 
 #define INST(name, cute, encode) void name(u64 insn);
 #include "shader_recompiler/frontend/maxwell/maxwell.inc"
