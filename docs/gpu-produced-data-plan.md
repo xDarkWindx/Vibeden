@@ -1472,3 +1472,9 @@ em Accurate? E com `EDEN_GPU_SPLIT=0` + bit 1? O Lichii em Fast desenha o chão?
 com o bit 1, confirmado por uma segunda captura com `EDEN_GPU_HIGH_PARTS=1` e `EDEN_GPU_SPLIT=1` na tela do script):** o chão sai com a **cor certa** (não preto, ao contrário de 2026-11-05), e os polígonos pretos
 são lascas grandes e serrilhadas no alto à direita e na borda direita, não triângulos pequenos: forma de vértices com
 posição errada (contagem ou base de um draw), coerente com a hipótese acima, sem prová-la.
+**Direção (usuário, 2026-11-14):** andando para a esquerda as lascas aparecem mais à direita, e vice-versa: do lado de
+onde a cena **sai**. Leitura (hipótese): é a assinatura de dados de **quadros diferentes** usados juntos num draw
+gerado pela GPU, por exemplo a lista de pedaços visíveis (o recorte pela câmera feito no compute) de um quadro com a
+contagem ou a base de outro. Na borda que sai da tela, o que um quadro ainda inclui o outro já descartou. Reforça a
+hipótese da releitura que mistura pedaços relidos (novos) com pedaços da submissão (velhos), sem prová-la: o mesmo
+sintoma sairia de uma releitura feita antes de o compute do quadro terminar.
