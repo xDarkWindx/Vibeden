@@ -156,6 +156,25 @@ nanossegundos por entrada sem o que ela dispara (linhas `Front macro writes` e `
   um build do usuário com `verify` e A/B na sacada no mesmo dia.
 - **Conta de teto, não previsão:** DP2 e DP3 a 80% de acerto, DP5 e DP6 no meio da faixa: ~12 a 15 ms dos 51 da sacada.
 
+### 7.1 DP0, simulação: especificação (planejador, 2026-11-14; classe localizada, só estatística; sobre `2eee4220`)
+
+- **Problema (verificado):** a linha `Draw coherence` (`draw_path_stats.h`, `vk_graphics_pipeline.cpp`) compara o draw só
+  com o último uso do mesmo pipeline; não diz se guardar 2, 4 ou 8 resultados por pipeline acertaria mais, nem se o
+  acerto se repete de um quadro para o outro.
+- **Mecanismo:** (1) por pipeline e por campo (`handle words`, `view and sampler ids`, `uniform bindings`, `storage
+  bindings`, `fast uniform bytes`, e os cinco juntos), os últimos 8 hashes distintos em ordem de uso, com o quadro do
+  último uso de cada um; (2) a cada draw comparado, conta a posição em que o hash atual estava (1, até 2, até 4, até 8,
+  fora) e, nos achados, a idade (mesmo quadro, quadro anterior, mais velho); move o hash para a frente; (3) uma linha
+  nova no relatório, depois de `Draw coherence`, no mesmo grupo e nível dela, com as taxas por campo.
+- **Dono, thread e lifetime:** estado no pipeline, ao lado de `coherence_last`, escrito só pela trás e só com as
+  estatísticas ligadas; alocado no primeiro draw medido do pipeline; morre com ele.
+- **Não muda:** nenhum comportamento; o texto das linhas existentes; o custo com as estatísticas desligadas.
+- **Testes:** casos do acumulador puro (posição e idade, despejo do nono hash, campos independentes) no harness que já
+  hospeda `draw_path_stats.h`, com mutações; a contagem de linhas por nível do `back-stats-harness`.
+- **Medidas e validação:** `msvc-check`; Windows: a linha nova nas partidas de 7 ("Rodada de DP0").
+- **Pare se:** o estado por pipeline precisar ser lido por outra thread, ou o hash de um campo não estiver disponível no
+  ponto em que `Draw coherence` é contada.
+
 ## 8. Aproveitar a obra (`AGENTS.md` 4): o que já estava documentado para esta área
 
 | Otimização documentada | Decisão | Motivo |
