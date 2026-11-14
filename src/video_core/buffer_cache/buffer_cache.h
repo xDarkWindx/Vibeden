@@ -406,6 +406,12 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
     const bool hit = found != nullptr && current.device_addr == *found && current.size == size;
     if (use_memo && BackStats::Enabled()) {
         BackStats::Add(hit ? BackStats::shared.uniform_memo_hits : BackStats::shared.uniform_memo_misses, 1);
+        if (!hit) {
+            // V10.3 item 2 (docs/speed-round.md): why it missed.
+            namespace DrawPathStats = VideoCommon::DrawPathStats;
+            DrawPathStats::NoteUniformMiss(BackStats::shared.uniform_misses,
+                                           DrawPathStats::ClassifyUniformMiss(memo.StoredKey(), key));
+        }
     }
     if (hit) {
         bool keep = true;
@@ -1138,8 +1144,10 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             std::memcpy(mapped.data(), data.data(), data.size());
         }
         if (VideoCommon::BackStats::Enabled()) {
-            // V10.3 item 1 (docs/speed-round.md), statistics only: a root table's bytes are copied too.
+            // V10.3 item 1 (docs/speed-round.md), statistics only: a root table's bytes are copied too; item 2, how many.
             auto& draw_stats = VideoCommon::BackStats::draw_thread;
+            ++draw_stats.uniform_root_calls;
+            draw_stats.uniform_root_bytes += data.size();
             draw_stats.uniform_bytes_hash = Common::CityHash64WithSeeds(
                 reinterpret_cast<const char*>(data.data()), data.size(), draw_stats.uniform_bytes_hash,
                 stage << 8 | index);
@@ -1194,8 +1202,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
         device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
         if (VideoCommon::BackStats::Enabled()) {
-            // V10.3 item 1 (docs/speed-round.md), statistics only: the bytes this draw copied, chained by slot.
+            // V10.3 item 1 (docs/speed-round.md), statistics only: the bytes this draw copied, chained by slot; item 2,
+            // how many.
             auto& draw_stats = VideoCommon::BackStats::draw_thread;
+            ++draw_stats.uniform_fast_calls;
+            draw_stats.uniform_fast_bytes += size;
             draw_stats.uniform_bytes_hash = Common::CityHash64WithSeeds(
                 reinterpret_cast<const char*>(span.data()), size, draw_stats.uniform_bytes_hash, stage << 8 | index);
         }
