@@ -38,15 +38,15 @@ struct ChannelState;
 
 namespace VideoCommon {
 
-/// S15-D40: a program with global accesses no storage buffer was tracked for (Shader::Info::untracked_global_accesses)
-/// is said with its hash, under a log budget that starts again with each game. The accesses with no low address to
-/// track (untracked_global_no_low_address, S16.16 H2a) are said in the same line, apart.
-void NoteUntrackedGlobalAccesses(const Shader::Info& info, u64 unique_hash);
-
-/// S16.16 H3: a native program with values that have no write on some path (Shader::Info::undefined_u1_values and
-/// undefined_u32_values, emitted as OpUndef) is said with its hash at Info level, under a log budget that starts again
-/// with each game. It is a count, not a defect by itself (S16.18). A Switch 1 program is not said (`native` false).
-void NoteUndefinedValues(const Shader::Info& info, u64 unique_hash, bool native);
+/// R4 (docs/architecture-plan.md 12.6; mechanism D of 12.5): the one place that says what the translation of a program
+/// gave up (Shader::Info::degradations and the mirrored fields, shader_recompiler/degradation.h). Called once per
+/// program, after its emission, by the pipeline caches. Every nonzero entry goes in one line with the program's hash,
+/// at Warning when the worst entry is of severity image and at Info otherwise, under a log budget per worst severity that
+/// starts again with each game. The S15-D40 line of the untracked global accesses (untracked_global_accesses,
+/// untracked_global_no_low_address, storage_candidates_dropped, undeclared_dynamic_pointer_leaves; tools/perf-report
+/// reads it) is written as before, with its own budget. The undefined values (S16.16 H3) are said for native programs
+/// only (`native`), as before.
+void NoteProgramDegradations(const Shader::Info& info, u64 unique_hash, bool native);
 
 class GenericEnvironment;
 

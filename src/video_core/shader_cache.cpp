@@ -8,6 +8,9 @@
 #include <bit>
 #include <algorithm>
 #include <array>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 #include <boost/container/small_vector.hpp>
 
@@ -33,10 +36,10 @@
 
 namespace VideoCommon {
 
+namespace {
+// S15-D40, with H2a (docs/native-shader-gaps.md S16.16) and inventory 7.9.46: the line tools/perf-report reads (its HEALTH
+// signs), kept word for word inside NoteProgramDegradations, with its own budget and program counts.
 void NoteUntrackedGlobalAccesses(const Shader::Info& info, u64 unique_hash) {
-    // H2a (docs/native-shader-gaps.md S16.16): the accesses with no low address are counted too, and said apart.
-    // Inventory 7.9.46: so are the phase 2 candidates the stage limit left out and the dynamic pointer leaves no
-    // descriptor covers.
     if (info.untracked_global_accesses == 0 && info.untracked_global_no_low_address == 0 &&
         info.storage_candidates_dropped == 0 && info.undeclared_dynamic_pointer_leaves == 0) {
         return;
@@ -55,23 +58,37 @@ void NoteUntrackedGlobalAccesses(const Shader::Info& info, u64 unique_hash) {
                     programs_so_far);
     }
 }
+} // Anonymous namespace
 
-void NoteUndefinedValues(const Shader::Info& info, u64 unique_hash, bool native) {
-    if (!native || (info.undefined_u32_values == 0 && info.undefined_u1_values == 0)) {
+void NoteProgramDegradations(const Shader::Info& info, u64 unique_hash, bool native) {
+    NoteUntrackedGlobalAccesses(info, unique_hash);
+    const std::optional<Shader::DegradationSeverity> worst{Shader::WorstDegradation(info, native)};
+    if (!worst) {
         return;
     }
-    static Common::LogBudget budget;
-    static std::atomic<u64> programs{};
-    const u64 programs_so_far{++programs};
-    if (const auto note = budget.Next(); note.log) {
-        // S16.18: Info, not Warning, and no claim that the value is read. Over the dumped programs about half have
-        // such values, from two structural sources: the native lowering swapping the predicate banks (it loads the
-        // uniform predicates from a register no instruction wrote yet) and a fragment path that leaves a colour
-        // output unwritten.
+    // One budget and one count per worst severity, so the programs that may draw a wrong image are never hidden behind
+    // the many with only a precision or informational entry.
+    constexpr size_t severities{3};
+    static std::array<Common::LogBudget, severities> budgets;
+    static std::array<std::atomic<u64>, severities> programs{};
+    const size_t level{static_cast<size_t>(*worst)};
+    const u64 programs_so_far{++programs[level]};
+    const auto note{budgets[level].Next()};
+    if (!note.log) {
+        return;
+    }
+    const std::string entries{Shader::DegradationList(info, native)};
+    const std::string_view severity{Shader::SeverityName(*worst)};
+    if (*worst == Shader::DegradationSeverity::Image) {
+        LOG_WARNING(Shader,
+                    "Shader program {:016x} degrades in translation, worst {}:{} (programs whose worst is {} in this "
+                    "game: {}; in the process: {})",
+                    unique_hash, severity, entries, severity, note.total, programs_so_far);
+    } else {
         LOG_INFO(Shader,
-                 "Native program {:016x} has values with no write on some path, emitted as OpUndef: {} of 32 bits "
-                 "(registers) and {} of 1 bit (predicates or flags) (programs in this game: {}; in the process: {})",
-                 unique_hash, info.undefined_u32_values, info.undefined_u1_values, note.total, programs_so_far);
+                 "Shader program {:016x} degrades in translation, worst {}:{} (programs whose worst is {} in this "
+                 "game: {}; in the process: {})",
+                 unique_hash, severity, entries, severity, note.total, programs_so_far);
     }
 }
 

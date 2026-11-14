@@ -10,8 +10,11 @@
 #include <vector>
 #include <bitset>
 #include <map>
+#include <optional>
+#include <string>
 
 #include "common/common_types.h"
+#include "shader_recompiler/degradation.h"
 #include "shader_recompiler/frontend/ir/type.h"
 #include "shader_recompiler/storage_write_extent.h"
 #include "shader_recompiler/varying_state.h"
@@ -406,6 +409,10 @@ struct Info {
     /// program; the pipeline caches say it for native programs only (docs/native-shader-gaps.md S16.16, H3).
     u32 undefined_u1_values{};
     u32 undefined_u32_values{};
+    /// R4 (docs/architecture-plan.md 12.6): what the translation gave up in this program, counted by the IR passes and
+    /// the SPIR-V backend (degradation.h). The six fields above are mirrored entries of the same list; read every
+    /// entry through DegradationCount.
+    Degradations degradations;
     /// Native global accesses whose pointer is chosen at run time: every storage buffer descriptor
     /// is a candidate and its bound length (not an NVN size word) limits the range.
     bool native_global_bounds{};
@@ -442,6 +449,58 @@ struct Info {
     std::vector<std::vector<u32>> index_programs;
     ImageDescriptors image_descriptors;
 };
+
+/// The count of one degradation of a program: the mirrored entries read their field of Info, the others the counters.
+[[nodiscard]] inline u32 DegradationCount(const Info& info, Degradation id) noexcept {
+    switch (id) {
+    case Degradation::UntrackedGlobalAccess:
+        return info.untracked_global_accesses;
+    case Degradation::UntrackedGlobalNoLowAddress:
+        return info.untracked_global_no_low_address;
+    case Degradation::StorageCandidateDropped:
+        return info.storage_candidates_dropped;
+    case Degradation::UndeclaredDynamicPointerLeaf:
+        return info.undeclared_dynamic_pointer_leaves;
+    case Degradation::UndefinedU32:
+        return info.undefined_u32_values;
+    case Degradation::UndefinedU1:
+        return info.undefined_u1_values;
+    default:
+        return info.degradations.Count(id);
+    }
+}
+
+/// Whether an entry is said for a program: the undefined values (S16.16 H3) only for a native one, as before R4 (S16.18).
+[[nodiscard]] inline bool DegradationSaidFor(Degradation id, bool native) noexcept {
+    return native || (id != Degradation::UndefinedU32 && id != Degradation::UndefinedU1);
+}
+
+/// The worst severity among the entries said for the program, or nothing when none is.
+[[nodiscard]] inline std::optional<DegradationSeverity> WorstDegradation(const Info& info, bool native) noexcept {
+    std::optional<DegradationSeverity> worst;
+    for (const DegradationEntry& entry : DEGRADATIONS) {
+        if (DegradationSaidFor(entry.id, native) && DegradationCount(info, entry.id) != 0 &&
+            (!worst || entry.severity > *worst)) {
+            worst = entry.severity;
+        }
+    }
+    return worst;
+}
+
+/// " name=count" for every entry said for the program, in list order (the text of NoteProgramDegradations).
+[[nodiscard]] inline std::string DegradationList(const Info& info, bool native) {
+    std::string list;
+    for (const DegradationEntry& entry : DEGRADATIONS) {
+        const u32 count{DegradationSaidFor(entry.id, native) ? DegradationCount(info, entry.id) : 0U};
+        if (count != 0) {
+            list += ' ';
+            list += entry.name;
+            list += '=';
+            list += std::to_string(count);
+        }
+    }
+    return list;
+}
 
 template <typename Descriptors>
 u32 NumDescriptors(const Descriptors& descriptors) {
