@@ -13,8 +13,11 @@ Atualizado: 2026-11-14, tarde · `dev` no commit deste handoff · `main` em `8c3
   mapeado (os 453 `assert false`; `gpu-contract-inventory.md` 7.9.59 a 7.9.61, `inbox/reviewer.md` item 31). **Aberto sem
   pedido:** o roteamento compacto para a primeira carga. **Saldo do FE medido em `547225b` com a âncora no mesmo dia:
   −3,5% em FPS (20,14 contra 20,87; uma partida por braço; `perf-ledger.md` 2); o build compila e os
-  níveis funcionam no `base` (`back-thread-split-plan.md` 3.33). Falta para o marco:** Ocarina `base medio`
-  (`windows-pending.md`, primeira linha) e os pareceres devidos (itens 28, 30 e 31). **O tempo de construção de cada pipeline no log já existe na `speed` (V4 de
+  níveis funcionam no `base` (`back-thread-split-plan.md` 3.33). Para o marco falta só o revisor** (usuário,
+  2026-11-14: "esquece o Zelda... só esperar o revisor voltar"): pareceres dos itens 28, 30 e 31 de `inbox/reviewer.md`.
+  O Ocarina `base medio` vira conferência da próxima rodada dele. 7.9-B6 não segura o marco: é preexistente
+  (`backlog.md`, crítico só deduzido). Com os pareceres sem [B], o `dev` vai ao `main` sem merge; com [B], volta como
+  delta antes. **O tempo de construção de cada pipeline no log já existe na `speed` (V4 de
   `docs/speed-round.md` de lá): não pedir de novo.** No rebase da `speed` sobre o `dev`: grupo `shaders` nos níveis do
   relatório e o `perf_report.py`, que os dois lados mudam (7.9.58). **Entregue e no `dev`:** níveis e grupos do
   relatório de estatísticas (`back-thread-split-plan.md` 3.29 a 3.32; `3e19b3f..4be408d`); fechado e integrado sem parecer
