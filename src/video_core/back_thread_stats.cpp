@@ -103,6 +103,7 @@ void BeginSession() {
     method_costs.Reset();
     // V10.3 item 1: nothing of the last game is compared (its pipelines are gone).
     draw_coherence.Reset();
+    draw_simulation.Reset();
 }
 
 void ShaderBuildDone(const std::optional<std::string>& line) {
@@ -274,6 +275,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              us_per_s(d.ring_frame_wait));
     // V10.3 item 1 (docs/speed-round.md): how many draws repeat the last use of their pipeline.
     STATS_LINE(Descriptors, Full, false, "{}", DrawPathStats::FormatCoherence(draw_coherence.Take(), seconds));
+    // DP0 (docs/draw-path-plan.md 7.1): the hit rate of keeping 1, 2, 4 or 8 results per pipeline.
+    STATS_LINE(Descriptors, Full, false, "{}", DrawPathStats::FormatSimulation(draw_simulation.Take(), seconds));
 
     const u64 gm_queries = Take(shared.gpu_modified_queries);
     STATS_LINE(Textures, Medium, false,

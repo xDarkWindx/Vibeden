@@ -185,6 +185,202 @@ private:
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// docs/draw-path-plan.md 7.1 (DP0, the simulation of the ways to keep a draw): the same draw fields as item 1, but
+// against the last 8 DISTINCT hashes the pipeline used instead of only the last one. The position the current hash had
+// in that list says how often keeping 1, 2, 4 or 8 results per pipeline would have hit; the frame of its last use says
+// how old the hit was. Nothing is built or kept for a draw: only hashes (16 bytes each) and counters.
+
+/// The fields simulated: those item 1 compares that a persistent draw would keep (vertex and index bindings are not part
+/// of the draw's resolved result), and the five together (a draw is reusable only when all of them are equal).
+enum class SimField : std::size_t {
+    Handles,
+    Banks,
+    Uniform,
+    Storage,
+    UniformBytes,
+    All,
+    Count,
+};
+inline constexpr std::size_t SimFieldCount = static_cast<std::size_t>(SimField::Count);
+inline constexpr std::size_t SimInputs = SimFieldCount - 1; ///< The fields that are inputs; All is derived from them
+inline constexpr std::size_t RecentCount = 8;
+
+/// Where the current hash stood in the pipeline's list of recent hashes (the list is most recent first).
+enum class Position : std::size_t {
+    First,     ///< Position 1: keeping one result would hit
+    UpToTwo,   ///< Position 2
+    UpToFour,  ///< Positions 3 and 4
+    UpToEight, ///< Positions 5 to 8
+    Outside,   ///< Not in the list
+    Count,
+};
+inline constexpr std::size_t PositionCount = static_cast<std::size_t>(Position::Count);
+
+/// How old the last use of the hash found was, in frames (BackStats::shared.frame).
+enum class Age : std::size_t {
+    SameFrame,
+    PreviousFrame,
+    Older, ///< Two or more frames, or a frame counter that went backwards (a new session)
+    Count,
+};
+inline constexpr std::size_t AgeCount = static_cast<std::size_t>(Age::Count);
+
+[[nodiscard]] inline Position PositionOfIndex(std::size_t index) {
+    if (index == 0) {
+        return Position::First;
+    }
+    if (index == 1) {
+        return Position::UpToTwo;
+    }
+    return index < 4 ? Position::UpToFour : Position::UpToEight;
+}
+
+[[nodiscard]] inline Age AgeOf(std::uint64_t last_use_frame, std::uint64_t frame) {
+    if (frame == last_use_frame) {
+        return Age::SameFrame;
+    }
+    return frame == last_use_frame + 1 ? Age::PreviousFrame : Age::Older;
+}
+
+/// Mixes the five inputs into the hash of "the five together" (order dependent; statistics, so a collision is noise).
+[[nodiscard]] inline std::uint64_t CombineHashes(const std::array<std::uint64_t, SimInputs>& inputs) {
+    std::uint64_t hash = 0x9E3779B97F4A7C15ULL;
+    for (const std::uint64_t input : inputs) {
+        hash ^= input + 0x9E3779B97F4A7C15ULL + (hash << 6) + (hash >> 2);
+        hash *= 0xFF51AFD7ED558CCDULL;
+    }
+    return hash;
+}
+
+/// One field's last distinct hashes of one pipeline, most recent first.
+struct RecentHashes {
+    struct Entry {
+        std::uint64_t hash{};
+        std::uint64_t frame{};
+    };
+    std::array<Entry, RecentCount> entries{};
+    std::size_t size{};
+
+    /// Looks `hash` up and moves it to the front with `frame` as its use. Returns the index it had, or RecentCount when it
+    /// was not there (then it is inserted and the oldest entry falls off a full list); `last_frame` is its previous use.
+    std::size_t Touch(std::uint64_t hash, std::uint64_t frame, std::uint64_t& last_frame) {
+        std::size_t found = RecentCount;
+        for (std::size_t i = 0; i < size; ++i) {
+            if (entries[i].hash == hash) {
+                found = i;
+                break;
+            }
+        }
+        std::size_t from;
+        if (found != RecentCount) {
+            last_frame = entries[found].frame;
+            from = found;
+        } else {
+            last_frame = 0;
+            from = size < RecentCount ? size++ : RecentCount - 1;
+        }
+        for (std::size_t i = from; i > 0; --i) {
+            entries[i] = entries[i - 1];
+        }
+        entries[0] = {hash, frame};
+        return found;
+    }
+};
+
+/// What one pipeline keeps (allocated by the draw thread at the pipeline's first measured draw, with the statistics on).
+struct SimulationState {
+    std::array<RecentHashes, SimFieldCount> fields{};
+    bool started{}; ///< At least one draw was noted
+};
+
+struct SimulationCounters {
+    std::uint64_t draws{};
+    std::uint64_t first_use{}; ///< Draws that were the first of their pipeline (nothing to compare with)
+    /// [field][position]: the compared draws by where the field's hash stood (exclusive buckets)
+    std::array<std::array<std::uint64_t, PositionCount>, SimFieldCount> position{};
+    /// [field][age]: the hits within 8 positions by the age of the hash's last use
+    std::array<std::array<std::uint64_t, AgeCount>, SimFieldCount> age{};
+};
+
+/// The draw thread's accumulator.
+class Simulation {
+public:
+    void Note(SimulationState& kept, const std::array<std::uint64_t, SimInputs>& inputs, std::uint64_t frame) {
+        ++counters.draws;
+        std::array<std::uint64_t, SimFieldCount> hashes{};
+        std::copy(inputs.begin(), inputs.end(), hashes.begin());
+        hashes[static_cast<std::size_t>(SimField::All)] = CombineHashes(inputs);
+        const bool compared = kept.started;
+        if (!compared) {
+            ++counters.first_use;
+        }
+        for (std::size_t field = 0; field < SimFieldCount; ++field) {
+            std::uint64_t last_frame = 0;
+            const std::size_t index = kept.fields[field].Touch(hashes[field], frame, last_frame);
+            if (!compared) {
+                continue;
+            }
+            if (index == RecentCount) {
+                ++counters.position[field][static_cast<std::size_t>(Position::Outside)];
+            } else {
+                ++counters.position[field][static_cast<std::size_t>(PositionOfIndex(index))];
+                ++counters.age[field][static_cast<std::size_t>(AgeOf(last_frame, frame))];
+            }
+        }
+        kept.started = true;
+    }
+
+    [[nodiscard]] SimulationCounters Take() {
+        return std::exchange(counters, SimulationCounters{});
+    }
+
+    /// A new session: nothing of the last game is counted.
+    void Reset() {
+        counters = {};
+    }
+
+private:
+    SimulationCounters counters{};
+};
+
+[[nodiscard]] inline std::string FormatSimulation(const SimulationCounters& c, double seconds) {
+    static constexpr const char* names[SimFieldCount] = {"handle words", "view and sampler ids", "uniform bindings",
+                                                         "storage bindings", "fast uniform bytes",
+                                                         "the five together"};
+    const std::uint64_t compared = c.draws - c.first_use;
+    std::string line = "Draw storage simulation (DP0): draws ";
+    line += Fixed(Detail::PerSecond(c.draws, seconds), 0) + "/s, of which a pipeline's first use ";
+    line += Fixed(Detail::PerSecond(c.first_use, seconds), 0) + "/s. Of the compared draws, the hit rate of keeping ";
+    line += "1/2/4/8 results per pipeline: ";
+    for (std::size_t field = 0; field < SimFieldCount; ++field) {
+        std::uint64_t cumulative = 0;
+        line += field == 0 ? "" : ", ";
+        line += names[field];
+        line += " ";
+        for (std::size_t position = 0; position + 1 < PositionCount; ++position) {
+            cumulative += c.position[field][position];
+            line += Fixed(Detail::Percent(cumulative, compared), 1) + "%";
+            line += position + 2 < PositionCount ? "/" : "";
+        }
+    }
+    line += ". Age of the hits within 8, last use in the same frame/previous frame/older: ";
+    for (std::size_t field = 0; field < SimFieldCount; ++field) {
+        std::uint64_t hits = 0;
+        for (std::size_t age = 0; age < AgeCount; ++age) {
+            hits += c.age[field][age];
+        }
+        line += field == 0 ? "" : ", ";
+        line += names[field];
+        line += " ";
+        for (std::size_t age = 0; age < AgeCount; ++age) {
+            line += Fixed(Detail::Percent(c.age[field][age], hits), 1) + "%";
+            line += age + 1 < AgeCount ? "/" : "";
+        }
+    }
+    return line;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Item 2: the fast uniform path (BufferCache::BindHostGraphicsUniformBuffer) and why the uniform bind memo misses.
 
 /// Why a BindGraphicsUniformBuffer looked up in its memo did not hit: the first part of the key that differs from the

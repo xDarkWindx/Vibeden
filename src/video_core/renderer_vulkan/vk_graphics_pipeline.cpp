@@ -1328,6 +1328,15 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         now.epochs[static_cast<size_t>(DrawPathStats::Epoch::Buffers)] = bindings.epoch;
         now.epochs[static_cast<size_t>(DrawPathStats::Epoch::Textures)] = texture_cache.BankGeneration();
         VideoCommon::BackStats::draw_coherence.Note(coherence_last, now);
+        // DP0 (docs/draw-path-plan.md 7.1): the same hashes against the last 8 distinct ones of this pipeline.
+        if (!simulation_state) {
+            simulation_state = std::make_unique<DrawPathStats::SimulationState>();
+        }
+        VideoCommon::BackStats::draw_simulation.Note(
+            *simulation_state,
+            {handles_hash, banks_hash, bindings.uniform, bindings.storage,
+             VideoCommon::BackStats::draw_thread.uniform_bytes_hash},
+            VideoCommon::BackStats::shared.frame.load(std::memory_order_relaxed));
         // V10.3 item 3 (gate G1): what this draw added to the three spans, by whether it had a compact table.
         auto& draw_stats = VideoCommon::BackStats::draw_thread;
         draw_stats.table_split.Note(!compact_blocks.empty(), tex_spans_before,

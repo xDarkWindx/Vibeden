@@ -142,6 +142,145 @@ TEST_CASE("Coherence: the line", "[draw-path-stats]") {
     CHECK(Contains(D::FormatCoherence(D::CoherenceCounters{}, 0.0), "draws 0/s"));
 }
 
+namespace {
+using Inputs = std::array<std::uint64_t, D::SimInputs>;
+Inputs In(std::uint64_t handles, std::uint64_t banks = 2, std::uint64_t uniform = 3, std::uint64_t storage = 4,
+          std::uint64_t bytes = 5) {
+    return {handles, banks, uniform, storage, bytes};
+}
+constexpr std::size_t kHandles = static_cast<std::size_t>(D::SimField::Handles);
+constexpr std::size_t kBanks = static_cast<std::size_t>(D::SimField::Banks);
+constexpr std::size_t kAll = static_cast<std::size_t>(D::SimField::All);
+std::uint64_t Pos(const D::SimulationCounters& c, std::size_t field, D::Position position) {
+    return c.position[field][static_cast<std::size_t>(position)];
+}
+std::uint64_t AgeCount(const D::SimulationCounters& c, std::size_t field, D::Age age) {
+    return c.age[field][static_cast<std::size_t>(age)];
+}
+} // namespace
+
+TEST_CASE("Simulation: position of the hash among the last distinct ones", "[draw-path-stats]") {
+    D::Simulation simulation;
+    D::SimulationState kept;
+    // Handles 1..9 once each (the first draw is the pipeline's first use, the rest are all new), then hash 1 again: it
+    // was evicted by the ninth distinct hash, so outside; then 9 is at position 2 (1 just took the front).
+    for (std::uint64_t h = 1; h <= 9; ++h) {
+        simulation.Note(kept, In(h), 10);
+    }
+    simulation.Note(kept, In(1), 10);
+    simulation.Note(kept, In(9), 10);
+    D::SimulationCounters c = simulation.Take();
+    CHECK(c.draws == 11);
+    CHECK(c.first_use == 1);
+    CHECK(Pos(c, kHandles, D::Position::Outside) == 9); // 8 new hashes after the first, then the evicted 1
+    CHECK(Pos(c, kHandles, D::Position::UpToTwo) == 1);
+    CHECK(Pos(c, kHandles, D::Position::First) == 0);
+    // The other fields never changed: always position 1.
+    CHECK(Pos(c, kBanks, D::Position::First) == 10);
+    CHECK(Pos(c, kBanks, D::Position::Outside) == 0);
+}
+
+TEST_CASE("Simulation: the four position buckets and the move to the front", "[draw-path-stats]") {
+    D::Simulation simulation;
+    D::SimulationState kept;
+    for (std::uint64_t h = 1; h <= 8; ++h) {
+        simulation.Note(kept, In(h), 1); // list, most recent first: 8 7 6 5 4 3 2 1
+    }
+    (void)simulation.Take();
+    simulation.Note(kept, In(8), 1); // position 1; list unchanged
+    simulation.Note(kept, In(7), 1); // position 2; list 7 8 6 5 4 3 2 1
+    simulation.Note(kept, In(6), 1); // position 3 (up to 4); list 6 7 8 5 4 3 2 1
+    simulation.Note(kept, In(4), 1); // position 5 (up to 8); list 4 6 7 8 5 3 2 1
+    simulation.Note(kept, In(1), 1); // position 8 (up to 8); list 1 4 6 7 8 5 3 2
+    simulation.Note(kept, In(7), 1); // position 4 (up to 4), the edge of the bucket
+    const D::SimulationCounters c = simulation.Take();
+    CHECK(Pos(c, kHandles, D::Position::First) == 1);
+    CHECK(Pos(c, kHandles, D::Position::UpToTwo) == 1);
+    CHECK(Pos(c, kHandles, D::Position::UpToFour) == 2);
+    CHECK(Pos(c, kHandles, D::Position::UpToEight) == 2);
+    CHECK(Pos(c, kHandles, D::Position::Outside) == 0);
+}
+
+TEST_CASE("Simulation: fields are independent and the five together need all of them", "[draw-path-stats]") {
+    D::Simulation simulation;
+    D::SimulationState kept;
+    simulation.Note(kept, In(1, 10), 1);
+    simulation.Note(kept, In(2, 20), 1);
+    (void)simulation.Take();
+    // Handles and banks each go back to their older value, but not both from the same draw: the pair is new.
+    simulation.Note(kept, In(1, 20), 1);
+    const D::SimulationCounters c = simulation.Take();
+    CHECK(Pos(c, kHandles, D::Position::UpToTwo) == 1);
+    CHECK(Pos(c, kBanks, D::Position::First) == 1);
+    CHECK(Pos(c, kAll, D::Position::Outside) == 1);
+    // And the same pair again is a hit of the five together.
+    simulation.Note(kept, In(1, 20), 1);
+    CHECK(Pos(simulation.Take(), kAll, D::Position::First) == 1);
+}
+
+TEST_CASE("Simulation: pipelines keep separate lists and a first use is not compared", "[draw-path-stats]") {
+    D::Simulation simulation;
+    D::SimulationState a, b;
+    simulation.Note(a, In(1), 1);
+    simulation.Note(b, In(1), 1); // hash 1 is in a's list, not in b's: b's first use
+    simulation.Note(a, In(1), 1);
+    const D::SimulationCounters c = simulation.Take();
+    CHECK(c.draws == 3);
+    CHECK(c.first_use == 2);
+    CHECK(Pos(c, kHandles, D::Position::First) == 1);
+    CHECK(Pos(c, kHandles, D::Position::Outside) == 0);
+}
+
+TEST_CASE("Simulation: the age of a hit", "[draw-path-stats]") {
+    D::Simulation simulation;
+    D::SimulationState kept;
+    simulation.Note(kept, In(1), 5);
+    simulation.Note(kept, In(2), 5);
+    (void)simulation.Take();
+    simulation.Note(kept, In(2), 5); // used in this frame
+    simulation.Note(kept, In(1), 6); // last used in the frame before
+    simulation.Note(kept, In(2), 9); // last used at 5: older
+    simulation.Note(kept, In(2), 3); // the frame counter went backwards: older, not a wrap to "same"
+    const D::SimulationCounters c = simulation.Take();
+    CHECK(AgeCount(c, kHandles, D::Age::SameFrame) == 1);
+    CHECK(AgeCount(c, kHandles, D::Age::PreviousFrame) == 1);
+    CHECK(AgeCount(c, kHandles, D::Age::Older) == 2);
+}
+
+TEST_CASE("Simulation: Take empties the counters and keeps the lists; Reset empties the counters", "[draw-path-stats]") {
+    D::Simulation simulation;
+    D::SimulationState kept;
+    simulation.Note(kept, In(1), 1);
+    CHECK(simulation.Take().draws == 1);
+    simulation.Note(kept, In(1), 1);
+    D::SimulationCounters c = simulation.Take();
+    CHECK(c.draws == 1);
+    CHECK(c.first_use == 0);
+    CHECK(Pos(c, kHandles, D::Position::First) == 1);
+    simulation.Note(kept, In(1), 1);
+    simulation.Reset();
+    CHECK(simulation.Take().draws == 0);
+}
+
+TEST_CASE("Simulation: the line", "[draw-path-stats]") {
+    D::SimulationCounters c;
+    c.draws = 400;
+    c.first_use = 200; // compared: 200
+    c.position[0] = {100, 20, 20, 20, 40};
+    c.position[1] = {200, 0, 0, 0, 0};
+    c.position[5] = {10, 10, 10, 10, 160};
+    c.age[0] = {80, 40, 40};
+    c.age[5] = {0, 0, 0};
+    const std::string line = D::FormatSimulation(c, 4.0);
+    CHECK(Contains(line, "Draw storage simulation (DP0): draws 100/s, of which a pipeline's first use 50/s. Of the "
+                         "compared draws, the hit rate of keeping 1/2/4/8 results per pipeline: handle words "
+                         "50.0%/60.0%/70.0%/80.0%, view and sampler ids 100.0%/100.0%/100.0%/100.0%, "));
+    CHECK(Contains(line, "the five together 5.0%/10.0%/15.0%/20.0%. Age of the hits within 8, last use in the same "
+                         "frame/previous frame/older: handle words 50.0%/25.0%/25.0%, "));
+    CHECK(Contains(line, "the five together 0.0%/0.0%/0.0%"));
+    CHECK(Contains(D::FormatSimulation(D::SimulationCounters{}, 0.0), "draws 0/s"));
+}
+
 TEST_CASE("Uniform memo misses: the first difference", "[draw-path-stats]") {
     int channel_a = 0, channel_b = 0;
     const Key kept{&channel_a, 1, 10, 20, 0x1000, 256};

@@ -608,6 +608,9 @@ inline DrawPathStats::RingByEngine ring_by_engine;
 inline DrawPathStats::MethodCosts method_costs;
 /// V10.3 item 1: each draw against the last use of its pipeline (draw thread only; each pipeline keeps its snapshot).
 inline DrawPathStats::Coherence draw_coherence;
+/// DP0 (docs/draw-path-plan.md 7.1): the same draw fields against the last 8 distinct hashes of the pipeline (draw thread
+/// only; each pipeline keeps its own list).
+inline DrawPathStats::Simulation draw_simulation;
 
 /// V10.3 item 6: the work a ring entry can set off on the draw thread and that has its own counter (prepared draws,
 /// clears, compute, DMA, inline uploads, the method sink), in ticks. Report resets them: a value lower than the last one

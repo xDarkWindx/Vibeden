@@ -224,6 +224,9 @@ private:
     /// docs/speed-round.md V10.3 item 1, statistics only: this pipeline's last draw as BackStats::draw_coherence saw
     /// it (written only with the statistics on; 88 bytes).
     VideoCommon::DrawPathStats::Snapshot coherence_last{};
+    /// docs/draw-path-plan.md 7.1 (DP0), statistics only: the last 8 distinct hashes of each draw field of this pipeline.
+    /// Allocated at the pipeline's first measured draw, read and written only by the draw thread, dies with the pipeline.
+    std::unique_ptr<VideoCommon::DrawPathStats::SimulationState> simulation_state;
     std::array<u32, 5> enabled_uniform_buffer_masks{};
     VideoCommon::UniformBufferSizes uniform_buffer_sizes{};
     u32 num_descriptor_entries{};
