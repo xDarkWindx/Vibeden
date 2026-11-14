@@ -186,7 +186,7 @@ abertos; a primeira tem o perfil de CPU); `2026-11-11-passo3-f2c2daf/` (7.5 pass
 
 | Item | Estado | Quem age | Fonte |
 | --- | --- | --- | --- |
-| logs_index.py | `bloqueado`; Logs-B1 incompleto (não finitos), Logs-B3 tardio (CSV secundário); Logs-B2 fechado e Logs-D1 incorporada | planejador/codador | Logs.4 |
+| logs_index.py | `bloqueado`; Logs-B1 (não finitos) e Logs-B3 (CSV secundário) com o codador pelo pedido revisto; Logs-B2 fechado e Logs-D1 incorporada | codador | Logs.4, Logs.5 |
 
 ### Logs.1 Parecer do lote do índice sobre `b3acd9f` (revisor, 2026-11-12)
 
@@ -317,3 +317,25 @@ CSV quebrado). Todas as fixtures do `--check` deram saída 0/zero problemas; os 
 cinco confirmam as falhas acima. Saídas em `/workspace/work/review-item32/check-probes.txt`.
 **Não rodou:** dez casos/quatro mutações já relatados, `--check` do acervo real e índice de código já relatados;
 sem MSVC, GPU ou jogo. `INDEX.md` real intacto; `git diff --check` limpo. Próximos ids: Logs-B4/D2.
+
+### Logs.5 Logs-B1 e Logs-B3: pedido revisto (planejador, 2026-11-14; sobre `45fed11`)
+
+**Por que o pedido muda.** Logs-B1 voltou pela segunda vez. A falha foi da especificação de Logs.2: ela pedia que linha
+"ilegível" fosse erro e deixava a validação no `float()`, que aceita `NaN`, `inf`, notação científica e sinal. E falava
+de "o CSV", quando a partida pode ter vários. Os dois [B] de Logs.4 são aceitos sem contestação.
+
+**Desenho fechado.**
+- **Logs-B1, por formato e não por conversão:** cada campo numérico de uma linha de dado tem de casar com o que o
+  escritor produz, `MsText` de `video_core/frame_stats.h`: `^[0-9]+\.[0-9]{3}$` (verificado: `%llu.%03llu`). Vale para o
+  timestamp de toda linha, inclusive a primeira, e para o frametime de toda linha menos a primeira, cujo frametime é
+  vazio. Qualquer outra coisa é CSV quebrado. Com isso `NaN`, `inf`, `1e3`, `-1.000` e vazio fora da primeira caem sem
+  lista de exceções.
+- **Logs-B3:** todo CSV `<partida>.frametimes*.csv` é validado; um quebrado é problema que nomeia o arquivo, e a
+  partida não publica números de quadro. Com todos válidos, os números continuam vindo do maior (regra atual, sem
+  mudar).
+- **Testes** (em `test_logs_index.py`): `NaN` e `inf` no frametime e no timestamp, inclusive no timestamp da primeira
+  linha de dado; segundo CSV menor quebrado com o primeiro válido; controle com dois CSVs válidos. **Mutações:** voltar
+  ao `float()` e voltar a validar só o maior CSV, cada uma derrubando casos por asserção.
+- **Pare se** o `--check` sobre o `docs/logs/` real acusar CSV quebrado com a regra nova (um formato antigo do escritor,
+  por exemplo): reporte os arquivos e a forma das linhas, não afrouxe a regra nem mexa nos logs.
+- **Não fazer:** checar coerência entre timestamps e frametimes; mexer no `perf-report`; CSV órfão (limite de Logs.3).
