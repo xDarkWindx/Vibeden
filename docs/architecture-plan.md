@@ -1140,6 +1140,70 @@ S16.17), o caso oculto e o `EDEN_NATIVE_INFO_REPORT` (S16.18), o `ir_suite.sh` c
 
 **Não rodou:** Windows; o braço AMD da medida (`NATIVE_FP_FACTS`); `policy-harness` (nenhuma política tocada).
 
+#### 12.6.5 Relato: R4, delta do frontend Maxwell, pelo carregador explícito (codador, 2026-11-14; `a301ba63..8c037463` e o commit deste relato)
+
+Decisão do planejador sobre a parada de 12.6.4 (o parágrafo de lá fica como histórico): parâmetro explícito, sem registro por
+thread e nada no `Environment`; nenhuma recusa neste bloco (`unknown_case` vai para R12).
+
+```text
+Item: R4, delta do frontend. Commits: `a301ba63`, `224b1b64`, `8c037463` e o deste relato (4 commits, branch `refactor-lowering`, sobre `4d2b2304`). Relato: `architecture-plan.md` 12.6.5.
+Harnesses: ir_suite [degradations] (backend ligado): 33 casos / 4.584 asserções; `native_shader.cpp` caso a caso (backend ligado) em `bcb6863c` e em `224b1b64`: 475 casos, os mesmos 473 passam e os mesmos 2 dão SIGSEGV (também em `a301ba63`); `native-s7-probe` compila e liga; impressão digital: `check-modules` OK antes de cada regravação (1.766 módulos idênticos de 1.899 programas), arquivo regenerado em `8c037463` (digest 1c938d85…, 0 diferenças na coluna dos módulos), `check` OK; code-index --check 0 problemas.
+Mutações: 14 de 14 derrubadas por asserção (cada registro novo tirado: MOV com máscara, VOTE_vtg, STL, afinidade, registrador desconhecido, FSWZADD, RAM, SAM, combinação de demotes, FCSM_TR em CSET, em CSETP e no desvio; `Translate` e `TranslateProgram` passando um `Degradations` local).
+msvc-check: 17 file(s): 17 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s) (contra `4d2b2304`).
+Não compilou na nuvem: nenhum (frontend e testes compilam no ir_suite).
+Só o Windows confirma: o build (assinaturas de `BuildASL`, `Translate` e do `TranslatorVisitor`).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (um incremento dentro do ramo que degrada, na tradução; uma comparação do teste de fluxo em CSET, CSETP e por condição de desvio).
+Lacunas locais decididas: nomes e gravidades das entradas; os dois SR_WSCALEFACTOR sem entrada no frontend; o FCSM_TR registrado nos três chamadores; `VisitExpr` recebe o `Degradations`.
+Parei por: fim da entrega.
+```
+
+**O carregador.** `BuildASL(..., Degradations&)` → `TranslatePass` (referência membro) → `Maxwell::Translate(env, block, begin, end,
+degradations)` → `TranslatorVisitor` (membro `Degradations& degradations` e `Degrade(Degradation, u32 = 1)`, a forma de
+`EmitContext::Degrade`). `TranslateProgram` passa `program.info.degradations`. Os outros chamadores (os 52 `TranslatorVisitor` de
+`native_shader.cpp`, as 3 de `tools/native-s7-probe/s7_probe.cpp`, o `BuildASL` do caso de mesh e os casos novos) passam um local.
+`Ampere::Translate` não mudou: `ops_float.cpp:149` (frontend Ampere, fora do modo padrão) continua com o `LOG_INFO` (não convertido).
+Nenhum dono, thread ou lifetime novo: o `Degradations` é da `Info` do programa, que vive durante toda a tradução, na thread que traduz.
+
+**Entradas novas (9; todas no grupo "Maxwell frontend" de `degradation.h`):**
+
+| Entrada | Grav. | Sítio (antes: o aviso) | Teste |
+| --- | --- | --- | --- |
+| `masked_move_skipped` | image | `move_register.cpp`, `MOV` (M-10; MOV_reg, MOV_cbuf, MOV_imm, MOV32I) | sim (reg e MOV32I; controles 0xf e 0x1) |
+| `vote_vtg_skipped` | image | `vote.cpp`, `VOTE_vtg` (M-10) | sim (controle: `VOTE`) |
+| `local_store_out_of_bounds_dropped` | image | `load_store_local_shared.cpp`, `STL` com deslocamento imediato além do tamanho local | sim |
+| `special_register_affinity_zero` | informational | `move_special_register.cpp`, `SR_AFFINITY` (o valor padrão do hardware) | sim |
+| `special_register_unknown_zero` | image | `move_special_register.cpp`, `default:` (era `LOG_CRITICAL`) | sim (controle: `SR_TID`) |
+| `swizzled_add_ndv_ignored` | image | `floating_point_swizzled_add.cpp`, NDV | sim |
+| `active_mask_instruction_skipped` | image | `not_implemented.cpp`, `RAM` e `SAM` (mesmo efeito, uma entrada) | sim (os dois) |
+| `flow_test_fcsm_tr_false` | image | `condition_code_set.cpp` (`CSET`, `CSETP`) e `structured_control_flow.cpp` (`VisitExpr`, condição de desvio); o aviso de `ir_emitter.cpp` (`GetFlowTest`) saiu, o valor continua falso | sim (os três, com controle `T`) |
+| `demote_combination_skipped` | image | `structured_control_flow.cpp`, `DemoteCombinationPass` com mais de um retorno (era `LOG_DEBUG`) | sim (via `BuildASL`, os quatro braços: um ou dois retornos, host com ou sem a reordenação) |
+
+Mais um caso do carregador inteiro: um compute com MOV mascarado por `TranslateProgram` chega a `program.info` com a contagem 1.
+
+**Decisões locais.** (1) **`SR_WSCALEFACTOR_XY/Z` (os outros dois stubs de `move_special_register.cpp`) perderam o aviso sem entrada
+no frontend:** o backend SPIR-V já registra `system_value_stubbed` quando emite a constante deles (12.6.4); registrar também no
+frontend contaria cada leitura duas vezes (e a do frontend contaria leituras que a eliminação de código morto tira). Nos backends
+GLSL e GLASM, que não registram, essas leituras ficam sem contagem. (2) **FCSM_TR:** o pedido dizia registrar no visitante se ele
+soubesse; os três chamadores de `GetFlowTest` sabem (dois no visitante, um no `TranslatePass`), então o aviso do emissor saiu.
+`VisitExpr` (função livre, recursiva) ganhou o parâmetro. (3) `Read` de `move_special_register.cpp` (função livre) também.
+(4) `ISBERD` (`internal_stage_buffer_entry_read.cpp`) mantém o `LOG_DEBUG` de traço: não é degradação.
+
+**Medida: programas por entrada nova, por título** (caso oculto sobre o zip inteiro, fatos da RTX 5060 Ti 610.88, 1.766 programas:
+Ocarina 1.094, FE 662, outros 10): **as nove entradas dão zero em todos os títulos.** MOV com máscara e VOTE de vértice/geometria (M-10)
+não aparecem nem no Ocarina nem no FE; nenhuma escrita local é descartada. Uma passada extra com os fatos da AMD (RX 9070 XT
+2.0.416, `NATIVE_FP_FACTS`, arquivo fora do repositório e apagado), porque `demote_combination_skipped` só age com
+`needs_demote_reorder`, que a RTX não tem:
+
+| Entrada (AMD) | Ocarina | FE | outros | ocorrências | estágios |
+| --- | --- | --- | --- | --- | --- |
+| `demote_combination_skipped` | 109 | 74 | 0 | 183 | fs 183 |
+
+As outras oito dão zero também na AMD (medido no estado de `a301ba63`; FCSM_TR foi medido só com a RTX). **Chama atenção:** na AMD,
+183 fragmentos (109 do Ocarina, 74 do FE) têm demote e mais de um retorno, e a reordenação de demote que o host pede não é feita
+neles. Sem ação.
+
+**Não rodou:** Windows; FCSM_TR com os fatos da AMD; `policy-harness` (nada tocado).
+
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)
