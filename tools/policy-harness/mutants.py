@@ -88,6 +88,12 @@ MUTATIONS = [
     ("form-bits-projection-reads-float-arm", REGISTRY, r'resolution\.selected\[8\]\.mode == 0;', 'resolution.selected[6].mode == 0;'),
     ("form-bits-warn-classified-compat", REGISTRY, r'\{"warn", "experimental",', '{"warn", "compat",'),
     ("form-bits-mitigation-note-missing", REGISTRY, r'"mitigation: a native instruction with a bit or field its form does not model is lowered as the form it "\s*"matches and a warning names it; move the shader disk cache away when changing the mode"', '""'),
+    # alias_copy_upload (docs/native-shader-gaps.md S16.37).
+    ("alias-copy-default-upload", REGISTRY, r'kAliasCopyUploadModes, 0,', 'kAliasCopyUploadModes, 1,'),
+    ("alias-copy-projection-reversed", REGISTRY, r'resolution\.selected\[9\]\.mode == 0;', 'resolution.selected[9].mode != 0;'),
+    ("alias-copy-projection-reads-form-bits", REGISTRY, r'resolution\.selected\[9\]\.mode == 0;', 'resolution.selected[8].mode == 0;'),
+    ("alias-copy-skip-classified-compat", REGISTRY, r'\{"skip", "experimental",', '{"skip", "compat",'),
+    ("alias-copy-note-missing", REGISTRY, r'"new default; A/B against upload owed before main"', '""'),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
     ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
     ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),

@@ -123,8 +123,9 @@ constexpr std::array<LevelBlocks, 1> OneLevel{{{64, 32}}};
 const std::vector<ImageCopy> OneLevelCovering{Whole(0, 1, 64, 32)};
 
 Upload Decide(const std::vector<AliasCopy>& aliases, std::span<const LevelBlocks> levels = OneLevel,
-              const ImageFacts& target = Target, bool covering_clear = false, bool deferred = false) {
-    return DecideUpload(covering_clear, AnyWritesWholeImage(aliases, target, levels, 1), deferred);
+              const ImageFacts& target = Target, bool covering_clear = false, bool deferred = false,
+              AliasCopyUpload policy = AliasCopyUpload::Skip) {
+    return DecideUpload(covering_clear, AnyWritesWholeImage(aliases, target, levels, 1), deferred, policy);
 }
 } // namespace
 
@@ -176,12 +177,23 @@ TEST_CASE("alias cover: P-2a uploads when no copied alias covers the image", "[a
 }
 
 TEST_CASE("alias cover: P-2a keeps the covering clear first and the deferred upload", "[alias-cover]") {
-    CHECK(DecideUpload(true, false, false) == Upload::SkippedCoveringClear);
-    CHECK(DecideUpload(true, true, false) == Upload::SkippedCoveringClear);
-    CHECK(DecideUpload(true, false, true) == Upload::SkippedCoveringClear);
+    CHECK(DecideUpload(true, false, false, AliasCopyUpload::Skip) == Upload::SkippedCoveringClear);
+    CHECK(DecideUpload(true, true, false, AliasCopyUpload::Skip) == Upload::SkippedCoveringClear);
+    CHECK(DecideUpload(true, false, true, AliasCopyUpload::Skip) == Upload::SkippedCoveringClear);
     // An asynchronous decode lands after the copies: the upload stays.
     CHECK(Decide({{GoodAlias(), OneLevelCovering}}, OneLevel, Target, false, true) == Upload::Guest);
-    CHECK(DecideUpload(false, false, false) == Upload::Guest);
+    CHECK(DecideUpload(false, false, false, AliasCopyUpload::Skip) == Upload::Guest);
+}
+
+TEST_CASE("alias cover: with alias_copy_upload=upload the image is uploaded as before P-2a", "[alias-cover]") {
+    // docs/native-shader-gaps.md S16.37: the same covering alias that skips the upload by default.
+    CHECK(Decide({{GoodAlias(), OneLevelCovering}}) == Upload::SkippedWholeAliasCopy);
+    CHECK(Decide({{GoodAlias(), OneLevelCovering}}, OneLevel, Target, false, false, AliasCopyUpload::Upload) ==
+          Upload::Guest);
+    CHECK(DecideUpload(false, true, false, AliasCopyUpload::Upload) == Upload::Guest);
+    // The covering clear is not this policy's: it still skips.
+    CHECK(DecideUpload(true, true, false, AliasCopyUpload::Upload) == Upload::SkippedCoveringClear);
+    CHECK(DecideUpload(true, false, false, AliasCopyUpload::Upload) == Upload::SkippedCoveringClear);
 }
 
 TEST_CASE("alias cover: the address recreated most and its distinct sizes", "[alias-cover]") {

@@ -2104,11 +2104,11 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     // P-2a (docs/ocarina-walk-design.md 39, 41.2): an alias copy that the copy loop below runs, with the copies
     // AddImageAlias made above, writes every texel of the new image; the upload would be overwritten before anything
     // reads it. The covering clear keeps priority. Not when the upload is deferred (an asynchronous decode lands after
-    // the copies and overwrites them).
+    // the copies and overwrites them), nor with the policy alias_copy_upload=upload (S16.37, bisection).
     const bool whole_alias_copy = JoinHasWholeAliasCopy(new_image);
     const AliasCover::Upload upload =
         AliasCover::DecideUpload(created_by_covering_clear, whole_alias_copy,
-                                 True(new_image.flags & ImageFlagBits::AsynchronousDecode));
+                                 True(new_image.flags & ImageFlagBits::AsynchronousDecode), alias_copy_upload);
     if (upload != AliasCover::Upload::Guest) {
         // A render target created for a clear that writes every byte of it, with no overlap or alias to receive
         // from (docs/gpu-contract-inventory.md 7.10.11, step 1), or an image an alias copy writes whole (P-2a): the
@@ -3531,7 +3531,8 @@ void TextureCache<P>::NoteJoinForStats(const Image& new_image, const RenderTarge
     if (uploaded && !join_copies_to_do.empty()) {
         BackStats::Add(shared.join_with_copy_n, 1);
         BackStats::Add(shared.join_with_copy_bytes, bytes);
-        // Since P-2a an upload with a whole alias copy is only the deferred one (asynchronous decode).
+        // Since P-2a an upload with a whole alias copy is only the deferred one (asynchronous decode), or every one
+        // with the policy alias_copy_upload=upload (S16.37), as before P-2a.
         if (whole_alias_copy) {
             BackStats::Add(shared.join_whole_copy_n, 1);
             BackStats::Add(shared.join_whole_copy_bytes, bytes);

@@ -48,7 +48,10 @@ const std::string float_arm_text =
 const std::string form_bits_text =
     "experimental: mitigation: a native instruction with a bit or field its form does not model is lowered as the form "
     "it matches and a warning names it; move the shader disk cache away when changing the mode; boundary: process)";
-const std::string form_bits_default = ", native_form_bits=warn (origin: default; " + form_bits_text;
+// The tenth (docs/native-shader-gaps.md S16.37, alias_copy_upload) at its default ends every effective line.
+const std::string alias_copy_text = "experimental: new default; A/B against upload owed before main; boundary: process)";
+const std::string alias_copy_default = ", alias_copy_upload=skip (origin: default; " + alias_copy_text;
+const std::string form_bits_default = ", native_form_bits=warn (origin: default; " + form_bits_text + alias_copy_default;
 const std::string table_pointers_text =
     "experimental: new default; A/B against off owed before main; move the shader disk cache away when changing the "
     "mode; boundary: process)";
@@ -735,14 +738,16 @@ TEST_CASE("policy native_form_bits: warn by default, refuse selectable, said in 
         CHECK(s.native_table_pointers == P::NativeTablePointers::Bind);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", native_form_bits=refuse (origin: EDEN_POLICY; compat; boundary: process)"));
+        CHECK(lines[0].text.ends_with(", native_form_bits=refuse (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      alias_copy_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "native_form_bits=warn"}});
         CHECK(s.native_form_bits_warn);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", native_form_bits=warn (origin: EDEN_POLICY; " + form_bits_text));
+        CHECK(lines[0].text.ends_with(", native_form_bits=warn (origin: EDEN_POLICY; " + form_bits_text +
+                                      alias_copy_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "texture_handle_float_arm=refuse,native_form_bits=refuse"}});
@@ -760,6 +765,53 @@ TEST_CASE("policy native_form_bits: warn by default, refuse selectable, said in 
     CHECK(P::kEntries[8].name == "native_form_bits");
     CHECK(P::kEntries[8].alias.empty());
     CHECK(P::kEntries[8].parse_alias == nullptr);
+}
+
+TEST_CASE("policy alias_copy_upload: skip by default, upload selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/native-shader-gaps.md S16.37: P-2a can be turned back for bisection.
+    CHECK(Resolve().alias_copy_upload_skip);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "alias_copy_upload=upload"}});
+        CHECK_FALSE(s.alias_copy_upload_skip);
+        CHECK(s.resolution.problems.empty());
+        // The others keep their defaults.
+        CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+        CHECK(s.held_write_merge);
+        CHECK(s.discard_contained_images);
+        CHECK(s.native_gpu_nanoseconds);
+        CHECK_FALSE(s.buffer_table_depth_on_color_bind);
+        CHECK(s.barrier_noop_fallback);
+        CHECK(s.texture_handle_float_arm_accept);
+        CHECK(s.native_table_pointers == P::NativeTablePointers::Bind);
+        CHECK(s.native_form_bits_warn);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", alias_copy_upload=upload (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "alias_copy_upload=skip"}});
+        CHECK(s.alias_copy_upload_skip);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", alias_copy_upload=skip (origin: EDEN_POLICY; " + alias_copy_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "native_form_bits=refuse,alias_copy_upload=upload"}});
+        CHECK_FALSE(s.alias_copy_upload_skip);
+        CHECK_FALSE(s.native_form_bits_warn);
+    }
+    for (const char* raw : {"alias_copy_upload=on", "alias_copy_upload=", "alias_copy_upload=Upload",
+                            "alias_copy_upload=upload,alias_copy_upload=skip"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.alias_copy_upload_skip);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[9].name == "alias_copy_upload");
+    CHECK(P::kEntries[9].alias.empty());
+    CHECK(P::kEntries[9].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {

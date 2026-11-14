@@ -115,7 +115,15 @@ inline constexpr std::array<Machine::Mode, 2> kNativeFormBitsModes{{
      "matches and a warning names it; move the shader disk cache away when changing the mode"},
     {"refuse", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 9> kEntries{{
+// docs/native-shader-gaps.md S16.37 (bisection switches): P-2a (docs/ocarina-walk-design.md 39 and 43). "skip" (the
+// default, as since a7d8fd81) leaves out the guest upload of an image JoinImages creates when one alias copy of the join
+// writes it whole; "upload" uploads it always, as before 0cd4d43c. Read once by the texture cache when it is built. No
+// alias.
+inline constexpr std::array<Machine::Mode, 2> kAliasCopyUploadModes{{
+    {"skip", "experimental", "new default; A/B against upload owed before main"},
+    {"upload", "compat", ""},
+}};
+inline constexpr std::array<Machine::Entry, 10> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -139,6 +147,7 @@ inline constexpr std::array<Machine::Entry, 9> kEntries{{
     {"texture_handle_float_arm", kTextureHandleFloatArmModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_table_pointers", kNativeTablePointersModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_form_bits", kNativeFormBitsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"alias_copy_upload", kAliasCopyUploadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -155,6 +164,7 @@ struct Snapshot {
     bool texture_handle_float_arm_accept;
     NativeTablePointers native_table_pointers;
     bool native_form_bits_warn;
+    bool alias_copy_upload_skip;
 };
 
 template <class Reader>
@@ -191,8 +201,9 @@ Snapshot Resolve(Reader&& reader) {
                                                : resolution.selected[7].mode == 1 ? NativeTablePointers::Direct
                                                                                   : NativeTablePointers::Off;
     const bool form_bits_warn = resolution.selected[8].mode == 0;
+    const bool alias_copy_skip = resolution.selected[9].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
-            barrier_noop, float_arm_accept, table_pointers, form_bits_warn};
+            barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

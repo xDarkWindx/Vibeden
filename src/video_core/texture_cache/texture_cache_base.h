@@ -31,6 +31,7 @@
 #include "video_core/texture_cache/pending_download.h"
 #include "video_core/texture_cache/resolve_stats.h"
 #include "common/thread_worker.h"
+#include "core/policy_registry.h"
 #include "video_core/compatible_formats.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/delayed_destruction_ring.h"
@@ -569,6 +570,11 @@ private:
     size_t join_clear_reason_stats{0};
     FrameStats::Recorder* frame_stats_recorder{};
     AliasCover::RecreatedSizes recreated_sizes_stats;
+    /// Policy alias_copy_upload (docs/native-shader-gaps.md S16.37), read once when the cache is built: whether
+    /// JoinImages may skip the upload of an image an alias copy writes whole (P-2a).
+    const AliasCover::AliasCopyUpload alias_copy_upload = Core::Policy::Session().alias_copy_upload_skip
+                                                              ? AliasCover::AliasCopyUpload::Skip
+                                                              : AliasCover::AliasCopyUpload::Upload;
     /// The path that created each image and the path in progress (statistics only; P8, metric 13). Callers that create
     /// images name it with a ResolveStats::CreatePathScope; a render target names its own (RenderTargetRequest).
     ResolveStats::CreatedTable created_stats;
