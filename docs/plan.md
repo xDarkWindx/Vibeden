@@ -12,8 +12,8 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
 | 1 | **Chão do Bananza em Fast:** etapa 1 do consumidor de command lists escritas pela GPU | desenho aprovado; pedido aberto; depois: leitura da entrega, diff ao revisor, Windows (Bananza `cut`/`off`, FE contra a âncora, Ocarina) | codador | `inbox/coder.md`; `gpu-produced-data-plan.md` 15.17 |
-| 2 | **Rodada de velocidade do Ocarina** (itens V): já no `dev` por cherry-pick, sem revisão do diff e sem build do usuário | escrever o pedido ao revisor (V2.1, V3, V4, V7 passo 1, V8.3, V9, V10.3); rodada W.2 na sacada | planejador, depois revisor e usuário | `speed-round.md` (quadro, I, W.2) |
-| 3 | **Draw persistente e macro em bloco** (V10): 30 dos 42 ms da trás na sacada | medida entregue (V10.4); o desenho espera os números da sacada | planejador | `speed-round.md` V10 |
+| 2 | **Rodada de velocidade do Ocarina** (itens V): já no `dev` por cherry-pick, sem revisão do diff e sem build do usuário | escrever o pedido ao revisor quando a caixa dele esvaziar (V2.1, V3, V4, V7 passo 1, V8.3, V9, V10.3); rodada W.2 na sacada com `EDEN_BACK_THREAD_STATS=3` | planejador de desempenho, depois revisor e usuário | `speed-round.md` (quadro, I, W.2) |
+| 3 | **Caminho do draw** (DP0 a DP6): draw guardado, escritas de macro em bloco e custos fixos; 30 dos 42 ms da trás na sacada | plano em rascunho, para o usuário e para o revisor; DP0 (simulação) com o codador; depois a rodada de medida nos quatro jogos decide a ordem das etapas | planejador de desempenho, codador, usuário | `draw-path-plan.md` |
 | 4 | **Fila de desempenho** fora da rodada | na ordem de `perf-ledger.md` M.2; a rodada de velocidade executa parte dela (V8.2) | planejador | `perf-ledger.md` M.2 |
 | 5 | **Imagem do Ocarina:** a sombra que pisca e a conferência dos meshes | adiadas pelo usuário (2026-11-14); entram na próxima rodada do Ocarina | usuário decide | `native-shader-gaps.md` S16.43, S16.56 |
 
@@ -29,6 +29,7 @@ Nenhum desenho em aberto aqui hoje.
 | De quem | O quê | Onde |
 | --- | --- | --- |
 | Codador | etapa 1 das command lists (item 1) | `inbox/coder.md` |
+| Codador (subagente do planejador de desempenho) | DP0, a simulação das formas de guardar (item 3) | `draw-path-plan.md` 7 |
 | Revisor | revisão de `tools/docs-check` (pedido aberto); a seguir, os diffs da rodada de velocidade (item 2), quando o planejador escrever o pedido | `inbox/reviewer.md` |
 | Usuário (Windows) | o lote, por item, com o que cada partida precisa mostrar | `windows-pending.md`; `speed-round.md` W.2 |
 | Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |
@@ -42,6 +43,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | Decisão | Fonte |
 | --- | --- |
 | Velocidade e compatibilidade vencem arquitetura rígida; na dúvida, o rápido | `AGENTS.md` 1 e 4.1 |
+| O trabalho de desempenho e a sua ordem são do planejador de desempenho, com liberdade para ser agressivo; o outro planejador cuida das adaptações para o Zelda rodar e da refatoração rumo ao `main` (usuário, 2026-11-14) | `draw-path-plan.md` 3 |
 | Orçamento cumulativo contra âncora fixa; decide o tempo de quadro, não o tempo da trás por draw | `AGENTS.md` 4; `perf-ledger.md` 2 |
 | O FE mira 30 FPS no console: a meta da praça é contra um teto de 30 | `perf-ledger.md` 7 |
 | Custo no Bananza só se afirma com método que resolva 5% em draws/s | `history/planner-2026-11.md` 4.1 |

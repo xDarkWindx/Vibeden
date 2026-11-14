@@ -51,6 +51,9 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | O pacote da branch speed (V2.1 + V3) acelerou o Ocarina na sacada? | Não demonstrado: 19,1 contra 19,5 FPS, 16,91 contra 16,86 µs por draw; nenhum item mexe no custo por draw (a escolha seguiu os ganhos anunciados pela referência). | medido | `speed-round.md` W.1 |
 | Quanto a memória de texturas do Ocarina andando cresce? | ~80 MiB/s, de 5,9 a 13,4 GiB em 95 s (placa de 16 GB); a referência se mantém em ~6 GB com teto de 7.680 MiB. | medido | `speed-round.md` V4.1 |
 | Quantos submits por segundo o Ocarina faz hoje? | `Vulkan worker: 601 submits/s`; os 4.840/s do ledger são de antes dos fences coalescidos, então o ganho do submit vazio aqui é menor que o citado. | medido | `speed-round.md` V2 |
+| A resolução de view já separa resolver de aplicar? | Sim: VisitImageView resolve (lê a TIC, compara, acha ou cria a view) e chama PrepareImageView, o efeito por uso (envio da imagem suja, aliases, LRU); um draw guardado pode pular a primeira e manter a segunda. | verificado | `draw-path-plan.md` 2 |
+| Uma época global do cache de texturas serve para validar um draw guardado? | Provavelmente não: parado na sacada são 127 imagens criadas e 93 apagadas por segundo, então bank_generation muda várias vezes por quadro; o plano usa geração por slot. | hipótese | `draw-path-plan.md` 2; 4.2 |
+| Qual o plano para os 30 ms de preparo de draw e de escritas de registrador? | Draw guardado por seção, validado por conteúdo e por geração de slot, com o caminho atual como construtor e modo verify; escritas de macro em bloco; etapas DP0 a DP6 com portões medidos. | hipótese | `draw-path-plan.md` |
 
 ## Desempenho: o que os forks fazem
 
