@@ -83,8 +83,7 @@ std::optional<OutAttr> OutputAttrPointer(EmitContext& ctx, IR::Attribute attr) {
         const u32 base{static_cast<u32>(IR::Attribute::ClipDistance0)};
         const u32 index{static_cast<u32>(attr) - base};
         if (index >= ctx.profile.max_user_clip_distances) {
-            LOG_WARNING(Shader, "Ignoring clip distance store {} >= {} supported", index,
-                        ctx.profile.max_user_clip_distances);
+            ctx.Degrade(Degradation::ClipDistanceStoreDropped);
             return std::nullopt;
         }
         const Id clip_num{ctx.Const(index)};
@@ -95,19 +94,22 @@ std::optional<OutAttr> OutputAttrPointer(EmitContext& ctx, IR::Attribute attr) {
             ctx.stage == Shader::Stage::Geometry) {
             return OutAttr{ctx.layer, ctx.U32[1]};
         }
+        ctx.Degrade(Degradation::LayerStoreDropped);
         return std::nullopt;
     case IR::Attribute::ViewportIndex:
         if (!ctx.profile.support_multi_viewport) {
-            LOG_WARNING(Shader, "Ignoring viewport index store on non-supporting driver");
+            ctx.Degrade(Degradation::ViewportIndexStoreDropped);
             return std::nullopt;
         }
         if (ctx.profile.support_viewport_index_layer_non_geometry ||
             ctx.stage == Shader::Stage::Geometry) {
             return OutAttr{ctx.viewport_index, ctx.U32[1]};
         }
+        ctx.Degrade(Degradation::ViewportIndexStoreDropped);
         return std::nullopt;
     case IR::Attribute::ViewportMask:
         if (!ctx.profile.support_viewport_mask) {
+            ctx.Degrade(Degradation::ViewportMaskStoreDropped);
             return std::nullopt;
         }
         return OutAttr{ctx.OpAccessChain(ctx.output_u32, ctx.viewport_mask, ctx.u32_zero_value),
@@ -311,7 +313,7 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Inst* inst, IR::Attribute attr, Id ver
     // `builtin` is a read of FragCoord or PointCoord. FragCoord has no centroid location (the
     // Centroid decoration is ignored on it) and glslang refuses interpolateAt* on both builtins, so no
     // reference compiler emits that form; the NVIDIA driver crashes creating a pipeline that has it.
-    // Such a read is a plain load, counted in the context so that EmitSPIRV can report it. The stage
+    // Such a read is a plain load, recorded as a degradation of the program (R4). The stage
     // refusal stays ahead of this branch: outside a fragment input a centroid read has no meaning.
     const auto load = [&](Id type, Id pointer, bool flat = false, bool builtin = false) {
         if (inst->Flags<IR::AttributeSample>() != IR::AttributeSample::Centroid || flat)
@@ -319,8 +321,8 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Inst* inst, IR::Attribute attr, Id ver
         if (ctx.stage != Stage::Fragment || type.value != ctx.F32[1].value)
             throw NotImplementedException("Centroid interpolation outside a floating-point fragment input");
         if (builtin) {
-            ++(attr == IR::Attribute::PositionW ? ctx.centroid_position_w_loads
-                                                : ctx.centroid_builtin_loads);
+            ctx.Degrade(attr == IR::Attribute::PositionW ? Degradation::CentroidPositionWAtCenter
+                                                         : Degradation::CentroidBuiltinAtCenter);
             return ctx.OpLoad(type, pointer);
         }
         ctx.AddCapability(spv::Capability::InterpolationFunction);
@@ -596,7 +598,7 @@ Id EmitInvocationInfo(EmitContext& ctx) {
     case Stage::Geometry:
         return ctx.OpShiftLeftLogical(ctx.U32[1], ctx.Const(InputTopologyVertices::vertices(ctx.runtime_info.input_topology)), ctx.Const(16u));
     default:
-        LOG_WARNING(Shader, "(STUBBED) called");
+        ctx.Degrade(Degradation::SystemValueStubbed);
         return ctx.Const(0x00ff0000u);
     }
 }
@@ -610,12 +612,12 @@ Id EmitIsHelperInvocation(EmitContext& ctx) {
 }
 
 Id EmitSR_WScaleFactorXY(EmitContext& ctx) {
-    LOG_WARNING(Shader, "(STUBBED) called");
+    ctx.Degrade(Degradation::SystemValueStubbed);
     return ctx.Const(0x00ff0000u);
 }
 
 Id EmitSR_WScaleFactorZ(EmitContext& ctx) {
-    LOG_WARNING(Shader, "(STUBBED) called");
+    ctx.Degrade(Degradation::SystemValueStubbed);
     return ctx.Const(0x00ff0000u);
 }
 

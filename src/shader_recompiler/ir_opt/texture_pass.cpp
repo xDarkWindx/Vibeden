@@ -1029,7 +1029,11 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                     .size_shift = size_shift,
                 });
             } else {
-                if (!cbuf.buffer_source.enabled) count = std::min(count, sampled_dynamic_cap);
+                if (!cbuf.buffer_source.enabled && count > sampled_dynamic_cap) {
+                    // S16.16 M-4: an index past the host's cap reads the last element (the clamp below).
+                    program.info.degradations.Record(Degradation::TextureArrayCapped);
+                    count = sampled_dynamic_cap;
+                }
                 const bool is_integer{!cbuf.buffer_source.enabled && is_texture_pixel_format_integer(cbuf)};
                 index = descriptors.Add(TextureDescriptor{
                     .type = flags.type,
@@ -1056,6 +1060,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
         inst->SetFlags(flags);
 
         if (count > 1) {
+            program.info.degradations.Record(Degradation::DynamicTextureIndexClamped);
             const auto insert_point{IR::Block::InstructionList::s_iterator_to(*inst)};
             IR::IREmitter ir{*texture_inst.block, insert_point};
             const IR::U32 shift{ir.Imm32(size_shift)};

@@ -354,7 +354,11 @@ void LowerInt64ToInt32(IR::Program& program) {
     for (auto it = program.post_order_blocks.rbegin(); it != end; ++it) {
         IR::Block* const block{*it};
         for (IR::Inst& inst : block->Instructions()) {
+            const IR::Opcode before{inst.GetOpcode()};
             Lower(*block, inst);
+            if (inst.GetOpcode() != before) {
+                program.info.degradations.Record(Degradation::Int64LoweredToInt32);
+            }
         }
     }
 }

@@ -226,9 +226,21 @@ public:
         return it->second;
     }
 
+    /// R4 (docs/architecture-plan.md 12.6): records one degradation of the program being emitted, in its
+    /// Shader::Info::degradations, which the pipeline caches say once per program (NoteProgramDegradations). Called only
+    /// inside the branch that degrades.
+    void Degrade(Degradation id, u32 times = 1) noexcept {
+        degradations.Record(id, times);
+    }
+
     const Profile& profile;
     const RuntimeInfo& runtime_info;
     Stage stage{};
+    /// The counters of the program being emitted (its Info's).
+    Degradations& degradations;
+    /// The program writes a storage buffer, an image or global memory: a workgroup barrier with workgroup memory
+    /// semantics only does not order those writes for the other invocations (S16.16 M-3).
+    bool writes_device_memory{};
 
     Id void_id{};
     Id U1{};
@@ -370,14 +382,6 @@ public:
     Id input_position{};
     std::array<InputGenericInfo, 32> input_generics{};
 
-    /// Centroid reads of a fragment builtin that this module takes at the fragment center, because
-    /// FragCoord has no centroid location and glslang refuses interpolateAt* on FragCoord and
-    /// PointCoord alike (EmitGetAttribute). EmitSPIRV reports them,
-    /// so the approximation is never silent. The W of the position is counted apart: the perspective
-    /// cancel reads it at the same location as the varying it scales, which keeps that varying at its
-    /// centroid, while the other reads can only differ under multisample rasterization.
-    u32 centroid_position_w_loads{};
-    u32 centroid_builtin_loads{};
 
     Id output_point_size{};
     Id output_position{};
