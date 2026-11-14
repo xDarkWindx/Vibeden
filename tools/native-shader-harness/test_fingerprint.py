@@ -144,6 +144,15 @@ class RunValidity(unittest.TestCase):
             self.assertEqual(code, 0, text)
             self.assertIn('OK', text)
 
+    def test_catch2_aligned_totals_are_its_form(self):
+        # Catch2 right-aligns the numbers of the two rows: with ten assertions or more the test case counts are padded.
+        log = KNOWN_FAILURE.replace('test cases: 3 | 2 passed | 1 failed\nassertions: 8 | 7 passed | 1 failed',
+                                    'test cases:  3 |  2 passed | 1 failed\nassertions: 12 | 11 passed | 1 failed')
+        code, text = measurer('write', make_run(self.directory, log=log), self.file)
+        self.assertEqual(code, 0, text)
+        self.assertIn('catch_totals test cases:  3 |  2 passed | 1 failed; assertions: 12 | 11 passed | 1 failed',
+                      self.file.read_text(encoding='utf-8'))
+
     def test_a_fatal_signal_with_catch2_totals_is_refused(self):
         # The reviewer's case (history/reviewer-2026-11-14.md 2.3): Catch2 prints its totals after the signal; here
         # with a status that agrees with them, as a wrapper that lost the real status would leave it.
