@@ -10006,3 +10006,26 @@ backend, MSVC, GPU ou jogo. Receita e limites: `history/reviewer-structure-2026-
   pasta da execução não sobra depois de sucesso, de diferença e de erro.
 - **Pare se:** `mktemp -d` não estiver disponível no `sh` do harness de forma portátil.
 
+
+### S16.55 Relato: S16-B2, os artefatos de trabalho da prova numa pasta criada pela execução (codador, 2026-11-14; `4c1a82d..a4a468e`, o ponto de S16-B2 é `0057505`)
+
+- **O que mudou:** `tools/native-lowering-diff/proof.sh` cria, logo depois do `mkdir -p "$out"`, uma pasta nova com
+  `mktemp -d "$out/run.XXXXXX"` e a remove em qualquer saída (`trap` em `EXIT`, e `INT`, `TERM`, `HUP` saem com 130, 143 e 129
+  para o `EXIT` rodar). O `hash`, `modes.txt`, `digests.raw` e `digests.new` vão para ela; o `rm -f "$out/hash"` sumiu e nada
+  é escrito nem removido em `$out` fora dela. A recusa `-ef` e a conferência da referência (legível, completa) ficam como
+  estavam; como a conferência precisa do `hash --modes`, ela continua depois do build, e o que garante a ordem é a pasta nova
+  (nada que possa ser referência é escrito antes). Mensagens, formato e códigos de saída: os de antes.
+- **Quem lê artefatos depois da execução:** procurei `LOWERING_PROOF_OUT` e `native-lowering-proof` em `tools/` e `docs/`:
+  só `proof.sh` e `proof_tests.sh` (mais citações em docs). O `proof_tests.sh` instala o `hash` roteirizado por um `CXX`
+  substituto que recebe `-o <caminho>` e continua funcionando sem mudança nesse ponto. Nada lê `$LOWERING_PROOF_OUT/hash`
+  depois da execução. Procurado antes de construir: `proof_tests.sh` ampliado, sem arquivo novo.
+- **Testes:** `proof_tests.sh` passou de 20 para 29 casos (os 20 antigos sem mudança): referência válida em cada um dos
+  quatro nomes antigos (`hash`, `modes.txt`, `digests.raw`, `digests.new`) dentro da pasta de trabalho, um alias por link
+  simbólico (para `digests.raw`) e um por caminho normalizado (para `digests.new`), com produtor completo e digests
+  diferentes: saída 1, `DIFFERENT`, referência igual byte a byte; e três casos em que a pasta de trabalho fica vazia depois de
+  sucesso, de diferença e de erro.
+- **Mutação:** com os artefatos de volta a nomes fixos em `$out` (`wd=$out` e o `rm -f` do `hash`, sem `mktemp` nem `trap`),
+  **os 9 casos novos caem** por asserção (saída 2 nos casos de `hash` e `modes.txt`, saída 0 nos de `digests.raw` e
+  `digests.new` e nos dois aliases, pasta com restos nos três de limpeza); os 20 antigos passam. Desfeita.
+- **Não rodou:** build real do `hash.cpp`, o corpus de dumps e o `msvc-check` (só `sh`, nenhum C++ tocado). Lacunas locais: nenhuma.
+  A condição "Pare se" (`mktemp -d`) não se aplicou: funciona no `sh` do harness (dash).

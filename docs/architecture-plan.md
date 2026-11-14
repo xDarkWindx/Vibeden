@@ -2075,6 +2075,42 @@ condição normal, mutações e fingerprint já relatados; produto, MSVC, GPU ou
   não couber sem montar um repositório git inteiro com o harness dentro, o relato diz e fica por leitura.
 - **Pare se:** o caso de R1-D1 exigir mudar o `ir_suite.sh` de commits antigos.
 
+### 12.12 Relato: R1-B3 e R1-D1, build_identity_tests recusa build falho e P6 troca de base (codador, 2026-11-14; `4c1a82d..a4a468e`, R1-B3 em `fa788be`, R1-D1 em `a4a468e`)
+
+**R1-B3**
+
+- **O que mudou:** em `tools/native-shader-harness/build_identity_tests.sh`, `ir_build` e `be_build` guardam o status do
+  construtor e, se for diferente de 0, chamam `build_failed`: caso reprovado com as últimas linhas do log daquele build e
+  suíte com saída 1 (não conta como caso a mais quando tudo passa, então os 13 continuam 13). Como os dois são os únicos
+  pontos de chamada dos construtores, a conferência vale para **todas** as chamadas do roteiro: `ir_build` 15 (casos 1, 2, 3, 4, 5,
+  6 com 4, 7) e `be_build` 7 (caso 8). Além disso, carimbo ou objeto ausente nunca vale como "recompilou" nem como
+  "sem mudança": os casos 3, 5, 6 (flags e compilador), 7 e 8 (Sirit) exigem os carimbos não vazios. Os casos 1, 2, 4 e 8
+  (A/B) já comparavam com valores literais, então o objeto ausente os reprova.
+- **Caso dirigido (14º):** a suíte roda por dentro (`sh "$0" "$srcdir"`, com `BUILD_IDENTITY_INNER` contra recursão e saída em
+  `$work/directed`) sob um `g++` no `PATH` que devolve 42 só quando recebe `-DBUILD_IDENTITY_EXTRA=1` e delega o resto, `--version`
+  incluído, ao g++ real. Esperado: saída diferente de 0, linha `FAIL build failed with status ...` e nenhum `all cases passed`.
+- **Resultado:** `build_identity_tests.sh` em condição normal: **14 casos, all cases passed** (13 antigos sem mudança de nome nem de
+  ordem, mais o dirigido). Por dentro, o log do dirigido mostra `build failed with status 2` e a falha do caso das flags.
+- **Mutação:** tirar a conferência do status das duas funções faz o caso dirigido falhar (a suíte de dentro ainda reprova o caso
+  das flags, pelo carimbo vazio, mas sem a linha de build falho; o dirigido exige essa linha), saída 1 com `FAILED:|a failing build is
+  refused`. Desfeita. As conferências de carimbo não vazio ficam **só por leitura**: com o status conferido, o build falho
+  para antes delas e nenhum caso as exercita sozinho.
+
+**R1-D1**
+
+- **O que mudou:** `tools/native-mesh-harness/run.sh`, parte P6: grava `git rev-parse "$NATIVE_MESH_BASE^{commit}"` em
+  `$out/base-commit.txt`; se existe `base-ir/obj` ou `base-obj` e o guardado é outro ou não existe, apaga os dois e imprime em
+  stderr `P6 base objects dropped: base commit is <novo>, stored <antigo|none>`; base igual: nada muda. Não toca no
+  `ir_suite.sh` de commits antigos (a condição "Pare se" não se aplicou).
+- **Teste:** **não há caso**. Exercitar o trecho pede um repositório git com dois commits de base carregando o harness e um
+  Sirit, e chega ao P6 depois de compilar `native_mesh.cpp` com o Catch2 e o backend; não cabe na fixture sem montar isso inteiro, e
+  `NATIVE_MESH_BUILD_ONLY` sai antes. Fica por leitura. Verificação extra, fora do repositório: o trecho extraído para um script
+  de rascunho com pastas de objetos vazias deu: sem arquivo guardado, apagou e disse `stored none`; mesma base, manteve `base-obj`;
+  outra base, apagou e disse os dois commits (grau: verificado no rascunho, não no `run.sh` inteiro).
+- **Não rodou:** `run.sh` do mesh de ponta a ponta (precisa do Sirit e de rede para o SPIRV-Headers), o corpus de shaders, o
+  `fingerprint.sh check` e o `msvc-check` (nenhum C++ tocado). Lacunas locais: nome do arquivo (`base-commit.txt`) e lugar do
+  guarda (antes do `rm -rf "$base"`), decididos aqui.
+
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)
