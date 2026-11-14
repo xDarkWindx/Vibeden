@@ -29,6 +29,7 @@
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/memory_manager.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/health.h"
 #include "video_core/mesh_stats.h"
 #include "video_core/shader_cache.h"
 #include "video_core/shader_environment.h"
@@ -62,6 +63,8 @@ void NoteUntrackedGlobalAccesses(const Shader::Info& info, u64 unique_hash) {
 
 void NoteProgramDegradations(const Shader::Info& info, u64 unique_hash, bool native) {
     NoteUntrackedGlobalAccesses(info, unique_hash);
+    // R5 (docs/architecture-plan.md 12.6.6): the session totals of the [Health] block, a program once per session.
+    NoteProgramHealth(info, unique_hash, native);
     const std::optional<Shader::DegradationSeverity> worst{Shader::WorstDegradation(info, native)};
     if (!worst) {
         return;
