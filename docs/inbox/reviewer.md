@@ -106,3 +106,7 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
 22. **Lote de chaves de bissecção (2026-11-14):** `native-shader-gaps.md` S16.37 (desenho) e S16.38 (relato); políticas
     `alias_copy_upload`, `front_instance_loop`, `buffer_table_depth_compare`. Olhar: que cada modo não padrão reproduz o
     comportamento anterior ao commit citado; nenhuma leitura de política em caminho por draw.
+23. **Ordem das escritas de compute no Vulkan (2026-11-14):** `native-shader-gaps.md` S16.43 (evidência), S16.44
+    (desenho), S16.45 (relato), S16.46 (leitura do planejador); commits `95fb80f6..d8b71b28`. Olhar: a validade das
+    máscaras de cada barreira contra a especificação; se algum leitor de dado escrito por compute fica fora (o achado do
+    `BlitImageHelper`, as cópias de download); que `legacy` reproduz o que se gravava antes; o custo por render pass.

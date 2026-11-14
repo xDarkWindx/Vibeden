@@ -4,6 +4,20 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
 
 ## 1. Agora
 
+- **ESTADO AO FIM DA NOITE DE 2026-11-14 (ler primeiro; os itens abaixo que o contradisserem são anteriores).**
+  **Ponto de build: `dev` em `980fc262`** (ou qualquer commit depois, só docs). Nada depois de `7dc0cfc8` foi compilado
+  pelo MSVC; a aproximação da nuvem sobre a faixa inteira dá 34 de 34 arquivos conferidos, 0 achados. O build traz:
+  (1) fase 2 de M17 (até 128 storage buffers em compute; 7.9.52); (2) as três chaves de bissecção (S16.38); (3) **a
+  ordem das escritas de compute no Vulkan, política `compute_write_order=barrier|legacy`, padrão `barrier`** (S16.43 a
+  S16.46): é o candidato mais forte para a sombra que pisca, achado na busca do histórico da referência (`57ed438cdc`,
+  geral) e conferido no nosso código. **Roteiro da rodada: primeira linha de `windows-pending.md`** (com a atribuição:
+  se não piscar, `compute_write_order=legacy` e `native_table_pointers=direct` dizem qual resolveu; A/B de custo devido
+  no Ocarina e no FE). **Se a piscada continuar com tudo ligado:** as chaves antigas e depois os candidatos 3, 2 e 6 da
+  tabela de S16.43. **Na branch local, fora do `dev`, guardados em `origin/tempo`:** os blocos de refatoração R1 a R5 e
+  R7 (item próprio abaixo); entram no `dev` depois de este build compilar e rodar. **Hipóteses descartadas na noite, com
+  evidência:** a barreira de workgroup dos computes (S16.41) e entrada de tabela em memória escrita pela GPU (0/s na
+  `212152`). **Fire Emblem:** os índices além do pool são dado de ponto flutuante lido como handle, não regressão
+  (S16.42).
 - **Reestruturação do tradutor de shaders nativos, na branch `refactor-lowering`** (coordenação e regras em
   `native-shader-gaps.md` S16.7; corridas A a F em S16.8 a S16.15; achados em S16.9). O `switch` acabou
   (`lower_to_maxwell.h` de 4.442 para ~230 linhas, 17 famílias em `frontend/ampere/lowering/`), com despacho por tabela, a
@@ -89,10 +103,12 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   linha (leitura do planejador; o usuário corrige se faltar ou sobrar):
   1. fase 2 de M17: etapa A (na branch), etapa B (cache de buffers, com a contagem de dispatches por programa e o memo de
      compute), integração e rodada;
-  2. a sombra que pisca: causa achada e corrigida, ou mitigada com política;
+  2. a sombra que pisca: causa achada e corrigida, ou mitigada com política (candidato integrado em `980fc262`:
+     `compute_write_order`, S16.44; falta a rodada);
   3. modo selecionável para P-2a e C-2 e a regra da view nula da tabela de sombras (lote de chaves);
-  4. refatoração: a análise ampla (critérios mais acima nesta seção) e os blocos escolhidos dela; os mecanismos D a F de
-     `architecture-plan.md` 12.5 (canal único de degradação, contadores de ligação, relatório de saúde);
+  4. refatoração: a análise ampla (critérios mais acima nesta seção) e os blocos escolhidos dela, **R1 a R5 e R7**
+     (prontos na branch local, ensaio de integração feito; os mecanismos D a F de `architecture-plan.md` 12.5 são o R4 e
+     o R5); R6 e R8 a R12 ficam para depois do `main`, com o motivo em 12.6.10 da branch;
   5. **conferência final: FE sem regressão** (critério na linha do FE em `windows-pending.md`), e então `git fetch
      origin`, conferir que o `main` é ancestral do `dev` e `git push origin dev:main` (sem merge; `AGENTS.md` 3).
   Vai por decisão do usuário: o que não tiver passado pelo papel revisor até lá fica dito no relato, com os itens de

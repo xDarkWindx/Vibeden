@@ -9719,3 +9719,23 @@ comandos do Vulkan, então a fiação dos três sítios só foi conferida por le
 **Para `tools/README.md` e `AGENTS.md` 6 (texto sugerido; o codador não edita o `AGENTS.md`):** na linha "Políticas
 (L4)", acrescentar depois do comando: "também os casos puros de `renderer_vulkan/compute_write_order.h`
 (`src/tests/video_core/compute_write_order.cpp`, S16.44; não cobre a gravação no rasterizador nem no scheduler)".
+
+### S16.46 Ordem das escritas de compute: leitura do planejador e integração no `dev` (planejador, 2026-11-14; `95fb80f6..980fc262`)
+
+- **Integrado por `--ff-only`** (o `dev` não tinha andado; SHAs do relato S16.45 valem como estão). Ponto de build: `980fc262`.
+- **Conferido pelo planejador (verificado, lido no diff de `e901b647` e `d8b71b28`):** no modo `legacy` os três sítios gravam
+  o que gravavam (a receita do dispatch direto é igual às máscaras antigas por `static_assert`; o ramo indireto não grava
+  barreira; o `WaitForIdle` usa o par de eventos; `TakeRenderPassBarrier` devolve falso); o bit é membro do `Scheduler`,
+  lido e escrito só por quem chama `Record`, e o comando leva a cópia; a ordem do inicializador do construtor bate com a
+  das declarações (C5038); o padrão "cabeçalho de inteiros com `static_assert` contra `VK_*`" já existe em código que o MSVC
+  do usuário compilou (`upload_reorder_flow.h` em `vk_buffer_cache.cpp` e `vk_scheduler.cpp`, `7dc0cfc8`); os contadores só
+  somam com as estatísticas ligadas. Rodado por ele: `msvc-check` sobre `d9efb4cc` (9 de 9 conferidos, 0 achados) e sobre a
+  faixa do build inteira `7dc0cfc8..980fc262` (**34 de 34 conferidos, 0 achados**); `policy-harness/run.sh` verde.
+  Contagens de casos e as 109 mutações: do relato.
+- **Aceito como está:** a escrita no destino da barreira do dispatch (desvio dito no desenho); os passes internos de
+  `vk_compute_pass.cpp` com as barreiras próprias, sem pôr o bit.
+- **Achado lateral, aberto, sem ocorrência conhecida (do relato):** `BlitImageHelper` abre render pass dentro do próprio
+  comando, sem passar por `BeginRenderPassImpl`; esses passes não recebem a barreira nem consomem o bit (o próximo render
+  pass comum a recebe). Igual na referência. Entra só se um blit ler dado que um compute acabou de escrever.
+- **Sem parecer do papel revisor** (`inbox/reviewer.md`, item 23). **A/B devido antes do `main`** e o que a rodada mostra:
+  `windows-pending.md`, primeira linha.
