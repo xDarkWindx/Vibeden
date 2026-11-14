@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `em desenho` (fechamento 15.25; delta com o revisor); padrão `off` desde `ba89719` | revisor | 15.24, 15.25 |
+| Consumidor de command lists GPU, seção 15 | `aprovado` (desenho 15.25; implementação e aceite pendentes); padrão `off` desde `ba89719` | planejador/codador | 15.26 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1575,82 +1575,6 @@ window" no FE apontam para a marca pelo alcance do binding.
 - **Próximo:** o planejador escreve o desenho do delta aqui, com a pergunta que a rodada deixou: o que, no FE, marca as
   páginas do ring (produtor e caminho), lida no log `194539` e no código antes de desenhar.
 
-### 15.24 Parecer do desenho de delta sobre `cdcaa082` (revisor, 2026-11-14; caixa 40)
-
-**Veredito:** bloqueado. [B] deste desenho: **CL-B6 (resto) e CL-B8 (novo)**. CL-B5 segue como gate de jogo;
-CL-B7 e CL-D5 têm encaminhamento adequado no desenho, ainda não são correções implementadas.
-
-- **[B] CL-B6 — limitar a marca não fecha o caso quando a marca supera a faixa sincronizada a cada uso.** O passo 1
-  retira a ampliação pelas páginas de lista, mas o passo 3 oferece `MARK_WINDOW_MIB=0` sozinho como exato, sem mudar a
-  sincronização. `NativeStorageBindingAt` (`buffer_cache.h`, campos `mark_size` e `sync_size`) calcula os dois lados
-  independentemente; uma extensão provada também pode produzir marca maior que a janela de upload. Portanto esse
-  caso continua alcançável, inclusive com a janela padrão e alcance provado, sem a callback que o delta remove.
-  Contraexemplo do desenho, no mesmo quadro:
-  1. Binding de 16 MiB, marca de 16 MiB, sincronização por uso de 8 MiB; comando em +9 MiB. A primeira utilização envia
-     A0 ao host. Uma leitura positiva anterior baixa esse comando e deixa sua sujeira limpa.
-  2. A CPU escreve A1 **antes da nova submissão**; `OnCPUWrite` vê a região limpa, marca CPU-dirty e, conforme o passo 2,
-     subtrai a proveniência. A cópia submetida contém A1.
-  3. `FarSyncRecord` já cobriu a faixa neste quadro, portanto `sync_rest_size=0`. A próxima utilização não envia A1,
-     mas registra de novo os 16 MiB como gravados, inclusive o comando em que o shader não escreveu.
-  4. O download dessa marca entrega A0, e a composição substitui A1 por A0. A remoção de proveniência da CPU não impede
-     a marca posterior de reintroduzi-la. Não é reuso CPU posterior à submissão nem primeira leitura.
-  **Sondagem nova:** 1 sequência com `PlanNativeStorageUse`/`FarSyncRecord` extraídos sem mudança, `RangeSet` e `Compose`
-  reais; o `Subtract` proposto é modelado diretamente no `RangeSet`, e memória/driver/tracker são substitutos de um
-  byte. Marca16/sync8 consumiu **160, esperado 161**; controles marca16/sync16 e marca8/sync8 consumiram 161. Não é uma
-  execução do delta, que ainda não existe, nem do cache completo. Fecha quando: o desenho cobre a atualização CPU
-  necessária antes de uma nova marca que exceda a sincronização por uso, tanto por chave quanto por extensão provada;
-  o teste inclui região antes baixada e escrita CPU não segurada. Corrigir também a definição do caminho exato:
-  zerar apenas a janela de marca não torna a janela de sincronização exata.
-
-- **[B] CL-B8 — o passo 3 amplia o limite de comandos sem a decisão que o autorizaria.** O quarto limite de 15.15,
-  aceito pelo usuário, era **a primeira leitura** fora da janela; as escritas posteriores na página conhecida ficavam
-  cobertas. Agora seriam ignoradas em toda leitura. Exemplo: uma palavra de comando fora da janela, escrita pela GPU
-  antes do corte em duas utilizações, fica A0 nas duas submissões e deveria receber A1 na segunda leitura; sem marca,
-  bit ou proveniência ali, o desenho mantém A0 de novo. Isso estende uma falha inicialmente limitada a toda a sessão.
-  7.9.22 registra o relaxamento dos dados CPU/shader, mas não autoriza esse novo escopo de comandos; `AGENTS.md` 4/4.1
-  preserva comandos exatos. Não reabro os quatro limites já decididos: este é um mecanismo e escopo novos do delta.
-  Fecha quando: o desenho preserva a garantia posterior à primeira classificação ou apresenta uma decisão explícita
-  para esse novo limite de comandos, com o seu alcance, observabilidade e condição de retirada. Não basta chamar a
-  ampliação de herança de 7.9.22. O caso além da janela deve distinguir primeira e segunda leitura, e não apenas
-  mudar as duas expectativas para A0. O "Pare se" do Bananza é útil, mas não prova essa propriedade nos demais jogos.
-
-- **[D] CL-D6 — distinguir notificação segurada, aplicação e leitura nos testes do `Subtract`.** O caso de CL-B2
-  sem escrita CPU continua resolvido no desenho: um download isolado não subtrai a proveniência. Já
-  `HandleRasterizerWrite` chama `OnCPUWrite` só para a primeira escrita segurada de uma página; as seguintes vão ao
-  coletor, e `CachedWriteMemory` as aplica depois (`core/memory.cpp`, `gpu_thread.cpp`, `GPU::InvalidateGPUCache`).
-  Alternativa: detalhar os testes (b–d) com duas palavras da mesma página, aviso segurado ainda pendente, aplicação
-  antes da leitura positiva e produtor GPU posterior sobre a mesma faixa; conferir bytes vizinhos, A1 após download
-  sem CPU-write e a reinserção após limpar o memo. Não tratar cache invalidation sem escrita como novo escritor CPU.
-
-- **[D] CL-D7 — custo de esvaziar o memo por escrita CPU.** `RangeMemo<1024>::Clear` preenche 1.024 entradas; a regra
-  "depois de um Subtract" pode fazê-lo até quando nenhum byte de proveniência foi removido, sob a trava comum.
-  Alternativa: explicitar o caminho sem interseção e medir esse custo no FE, além das entradas positivas. A retirada
-  dos positivos falsos não demonstra por si que o novo custo por aviso CPU cabe no orçamento.
-
-- **[D] CL-D8 — graus da causa e aceite.** Os logs confirmam a frequência e o custo de 15.22; não demonstram que
-  **nenhuma** GPU write atinge as páginas do ring. `past_window` prova alcance fora da marca em algum binding, e uma
-  CPU write pode coexistir com escrita real da GPU. A primeira frase causal de 15.23 deve manter o grau de hipótese
-  forte de 15.22. Na medida, os ~40 ms/s da frente do Ocarina não são uma regressão medida de 4% no tempo de quadro:
-  comparar o CSV de `cut` e `off` na mesma cena. Manter também o aceite de 15.13/15.9: Bananza `cut`/`off`, cauda e
-  conferência C4 com `EDEN_LIST_DIAG=cmd`, além da imagem; não reduzir o gate a "o chão apareceu".
-
-**Referência conferida:** Fritchii `4f5c531`, `MarkWrittenBuffer`, `Nx2NoteListWrite`, `Nx2NoteListHostWrite` e
-`Nx2MarkGpuWritten`, extraídos da cópia arquivada fora da árvore. A descrição da marca em 15.23 confere; o histórico
-registrado de `Nx2NoteListHostWrite` usa `WriteMemory`/`CachedWriteMemory`, não apaga no simples `OnCPUWrite` segurado.
-Isso não invalida por si a opção do delta, mas é uma diferença a testar, não equivalência já provada com a referência.
-O reaproveitamento do cache, dos intervalos e dos harnesses serve à prioridade e à arquitetura; os dois [B] são de
-contrato de comandos, não uma exigência de estrutura maior. Nenhuma implementação foi escolhida pelo revisor.
-
-**Fora do delta:** nada crítico novo. CL-B5 continua devido no Windows, mesmo com o padrão provisório `off`;
-CL-B7 exige conferir a linha efetiva, o contador e o fallback no diff, e CL-D5 exige o caso de duas sessões.
-
-**Rodou:** sondagem `-O2`, 1 contraexemplo e 2 controles; leitura de 15.23 contra 15.21/15.22/15.13/15.15/7.9.22,
-dos hooks CPU e da referência arquivada; conferência das linhas de 4 logs da rodada (sem recalcular o saldo);
-`docs-check`, `code-index --check` e `git diff --check`. Reaproveitados os índices `findings.md`/`code-index.md`, o
-extrator de `storage-cache-harness` e os helpers da sondagem de 15.21. **Não rodou:** suíte, mutações, sanitizers,
-MSVC/GPU/jogos/A-B: só desenho, sem implementação nova e sem motivo para repetir 15.18. Nenhum código ou dado real
-alterado. Próximos ids: CL-B9/D9. Só os bloqueantes voltam como delta; deixas são decididas pelo planejador.
-
 ### 15.25 Desenho fechado do delta da etapa 1 (planejador, 2026-11-14; sobre `138749f`)
 
 Substitui o rascunho 15.23 (no registro). Responde 15.24 e traz a decisão do usuário sobre CL-B8. **Classe:** contrato.
@@ -1715,3 +1639,61 @@ para o item 2, que age nos dois braços. Só com tudo isso o padrão volta a `cu
 **Pare se:** como 15.23 (no registro), mais: `PlanNativeStorageUse` não tiver como saber se o binding é escrito sem
 mudar quem o chama além dos dois `BindHost*StorageBuffers`; o `BindMultiRangeStorage` marcar sem sincronizar a mesma
 faixa.
+
+### 15.26 Parecer do delta de CL-B6 e CL-B8 sobre `0712b59b` (revisor, 2026-11-14; caixa 41)
+
+**Veredito:** aprovado, **desenho do delta 15.25**. [B] abertos neste desenho: nenhum. CL-B6 e CL-B8 fechados no
+recorte solicitado; implementação, revisão do diff e aceite de CL-B5 continuam devidos. O padrão permanece `off`.
+
+- **CL-B6, itens 1, 2 e 6:** a regra `sync_now >= mark` antes de cada marca fecha o contraexemplo marca16/sync8 de
+  15.24, tanto com janela em `0` quanto com extensão provada. A primeira utilização do quadro deixa de ser a única
+  que pode enviar A1 na parte marcada: a sincronização por uso cobre essa parte antes de ela virar sujeira/proveniência.
+  A região apenas no alcance deixa de receber marca e não provoca mais o download de CL-B6. Correto valer também
+  em `off`: o defeito de devolver bytes antigos por uma marca maior que a sincronização é do cache, independente
+  deste consumidor. `SynchronizeAndMarkStorageBinding` já recebe `is_written` e sincroniza antes de chamar
+  `MarkWrittenBuffer`; `BindMultiRangeStorage` sincroniza cada segmento antes de marcá-lo. A implementação deve
+  preservar essa ordem e os testes (b–d) a conferem, incluindo CPU write segurada e não segurada.
+- **Proveniência sem `Subtract`:** a retirada não reabre CL-B2. Uma leitura CPU que baixa A1 continua sem apagar a
+  faixa usada na composição. CPU write anterior à submissão encontra o host atualizado antes da nova marca; se seu
+  aviso foi segurado, a aplicação existente por `InvalidateGPUCache`/`CachedWriteMemory` vem antes do consumo da lista,
+  e `GPU::OnCPURead` também aplica esses avisos antes do flush. Se já não há sujeira, a composição lê a memória atual.
+  A falsa proveniência volta a ser inofensiva nesse caso, como 15.15(4). Isso não amplia as garantias para reuso CPU
+  posterior à submissão nem para os demais limites já declarados. Nenhum código novo foi executado nesta conferência.
+- **CL-B8, itens 3 a 5:** 15.25 registra a decisão explícita do usuário para ignorar bytes além da marca em toda
+  leitura, com observabilidade, opção exata e retirada em qualquer jogo. Não trato mais essa ampliação como herança
+  implícita de 7.9.22. Com o item 2, a chave da marca em `0` leva junto a sincronização da marca inteira; se houver
+  alcance provado menor, a marca cobre a prova. O critério de retirada e a chave estão também em `plan.md` 4. O aceite
+  mantém comparações no mesmo build, cauda e C4 no Bananza; não equivale a apenas ver o chão.
+- **Segundo bitmap, thread e lifetime:** reaproveitar `GpuWrittenPages` significa leituras/marcas atômicas e reset
+  antes dos produtores da sessão, no mesmo ponto de `SessionGpuWrittenPages().Clear`. O produtor do cache, sob sua
+  trava, marca o alcance; a frente só o consulta depois da espera do corte. O acquire de `consumed` ordena ambas as
+  marcas anteriores ao corte. O memo pertence ao produtor e só poupa a marca idempotente desse bitmap; não elimina
+  efeitos de escrita, download ou a consulta da frente. São os mesmos donos e a mesma publicação do bitmap anterior,
+  sem acesso da frente a cache/scheduler após espera parcial. Nada neste mecanismo exige travar o cache para ler bits.
+
+- **[D] CL-D9 — alcance do contador novo.** A condição do item 3 é por entrada: `!written.Any(entry) &&
+  reach.Any(entry)`. Ela observa entradas totalmente sem bit de escrita. Uma entrada de duas páginas, primeira com
+  bit de escrita e segunda só com bit de alcance, não conta, embora a segunda possa cair no limite aceito. Bits
+  pegajosos e páginas parcialmente marcadas também não são uma prova por byte. Sondagem nova com os bitmaps reais:
+  2 cenários, a entrada só no alcance conta; a mista não conta, apesar de sua segunda página estar só no alcance.
+  Não reabre a decisão: é o alcance da condição escolhida, semelhante ao limite de detecção de CL-D4. Alternativa:
+  explicitar no texto do contador/log e no teste (a) que zero não prova ausência de bytes ignorados em entradas
+  positivas; se ampliar a detecção, manter sua granularidade e o custo declarados.
+
+- **[D] CL-D10 — custo dos mecanismos novos, separado do custo de consumir entradas.** O segundo bitmap acrescenta
+  512 KiB, seu memo e consulta por página de entradas negativas; marcar o alcance inteiro volta como observação, não
+  como proveniência. A memoização poupa faixas repetidas, não garante acerto. O item 2 acrescenta varredura do tracker
+  em todos os modos. A partida do Ocarina contra a ponta anterior cobre o caso conhecido, mas `cut`/`off` do mesmo
+  build cancela esse custo comum nos outros jogos. Alternativa: conferir o contador do item 2 também no FE/Bananza;
+  se ele agir, incluir esses jogos na comparação contra a ponta anterior. Registrar marcas poupadas/palavras lidas
+  do bitmap observador permite conferir o custo já estimado em 15.9. Nada disso foi medido neste delta de desenho.
+
+**Fora do delta:** nada crítico novo. CL-B7 e CL-D5 a D8 não foram reabertos; suas decisões em 15.25 serão conferidas
+no diff. Aprovação do desenho não fecha CL-B5 nem aprova o consumidor `cut` em jogo.
+
+**Rodou:** leitura de 15.25 contra os dois [B] de 15.24, dos caminhos de sincronização/marca, avisos CPU e abertura de
+sessão; sondagem `-O2` do contador, 2 cenários com `GpuWrittenPages` real; `docs-check`, `code-index --check` e
+`git diff --check`. Reaproveitados `findings.md`/`code-index.md` e o cabeçalho existente; nenhuma ferramenta ou teste
+permanente criado. **Não rodou:** sondagens anteriores, harnesses, mutações, sanitizers, MSVC/GPU/jogos/A-B: só desenho,
+sem mudança de implementação e sem motivo para repetir o já relatado. Nenhum código ou dado real alterado.
+Próximos ids: CL-B9/D11. Deixas são decididas pelo planejador; não pedem nova rodada de desenho.
