@@ -12,6 +12,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V4 | medida de carga e engasgo de shader (P7): o engasgo medido é a partida fria (V4.1, V4.2); medida por etapa, espera do Vulkan worker, compute, carga e atribuição na ferramenta | `entregue` (`b1456cd2..3ee5b043`; espera revisão do diff e o build do usuário) | V4.1 a V4.4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
 | V6 | acquire conferido sem dreno (`CheckWithoutDrain` da referência; C-3 do mapa) | `aberto`; depois de V1 medido | V1.2, último parágrafo |
+| V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `desenho fechado` (V7.2), fica na branch até o revisor ver (muda a regra de R1) | V7.1 a V7.3 |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
 
 ## V1. Acquire nativo sem a espera forçada de fence
@@ -849,6 +850,98 @@ fria; os quadros acima de 40 ms são o nível médio; o log de hoje não diz o q
   construção do pipeline); o driver do gráfico síncrono e do compute como eventos próprios; relógio em `steady_clock`.
 - **Ponto para o revisor:** a linha `[Shaders] slow:` sai de workers e do Vulkan worker; o logger não tem mutex
   próprio (cada linha é um `fwrite`), como já era para as outras linhas de worker.
+
+## V7. O cache de shaders em disco sobrevive a uma mudança de tradução
+
+### V7.1 Problema e fatos (planejador, 2026-11-14; levantamento de subagente de leitura da mesma data, conferido por mim nos pontos citados)
+
+- **Problema medido:** V4.2. A partida fria tem mais de dez vezes a cauda acima de 100 ms da quente, e toda subida de
+  `TRANSLATION_REVISION` apaga o `vulkan.bin` inteiro (`VideoCommon::LoadPipelines`, por `CACHE_VERSION = base +
+  TRANSLATION_REVISION`).
+- **O que um registro guarda (verificado, `GenericEnvironment::Serialize`):** o `code` **depois do lowering nativo**, as
+  respostas às leituras que a tradução fez (`cbuf_values`, `texture_types`, `texture_pixel_formats`,
+  `storage_pointer_types`, `cbuf_replacements`), o `sph`, tamanhos, e a chave do pipeline. **Não guarda IR nem
+  SPIR-V:** a carga (`PipelineCache::LoadDiskResources`) traduz, emite e constrói cada pipeline de novo com o código do
+  build que lê.
+- **Consequência (verificado):** uma mudança que só altera o que se calcula **a partir** do registro (passes de IR,
+  backend SPIR-V) já chega a todo pipeline na carga, sem apagar nada. Das sete revisões do histórico de
+  `translation_revision.h`, três são do lowering (1, 2, 4) e quatro são de passes de IR (3, 5, 6, 7), além da base 39
+  do Vulkan: mais da metade das partidas frias dos últimos dias não precisava ser fria.
+- **O que realmente invalida um registro:** (1) o lowering mudar a saída: o `code` guardado e o hash do programa, que
+  é calculado sobre ele (`GenericEnvironment::Analyze`), deixam de ser os do build; (2) o formato do registro mudar;
+  (3) o **ambiente vivo** passar a responder diferente a uma pergunta gravada (a resposta velha fica no registro).
+- **O que acontece quando a tradução nova faz uma pergunta que o registro não tem (verificado):** o
+  `FileEnvironment` lança `Shader::LogicError("Uncached read …")`, `CreateGraphicsPipeline` loga e devolve nulo, e a
+  carga conta o registro como falha (`[Shaders] load:`, V4). O pipeline é construído quando o jogo o usa e gravado de
+  novo, no fim do arquivo.
+- **Defeito que isso expõe (verificado, `load_graphics`):** chave gráfica repetida fica com o **primeiro** registro
+  (`state.graphics_keys.insert`). O registro velho que falha continua na frente do novo que funciona: o pipeline seria
+  construído em jogo e regravado **a cada partida**, e o arquivo cresceria sem fim. Em compute não há esse conjunto: os
+  dois são construídos e fica o primeiro que deu certo.
+- **A referência** (Lichii, `shader_cache_v2/`): guarda o programa **original** por registro, com um carimbo do
+  lowering; na carga, registro de outro lowering é baixado de novo em paralelo e os registros de pipeline são movidos
+  para o hash novo. É o passo seguinte (V7.3), não este: pede função de lowering pura (o nosso lê políticas de sessão e
+  memória do jogo no mesmo trecho), formato novo e regravação de chaves.
+
+### V7.2 Desenho curto do passo 1: duas revisões e compactação (planejador, 2026-11-14; classe **contrato**: muda a regra de invalidação de R1, `architecture-plan.md` 12.6.1; fica nesta branch até o revisor ver)
+
+1. **Duas revisões em `shader_recompiler/translation_revision.h`:**
+   - `RECORD_REVISION`: o que um registro **significa**. Sobe quando muda a saída do lowering nativo, o formato do
+     registro, ou a forma como um ambiente vivo responde a uma leitura gravada. **É a única que entra no
+     `CACHE_VERSION`** (`base + RECORD_REVISION`), nos dois backends.
+   - `TRANSLATION_REVISION`: o que se calcula a partir do registro. Continua a subir a cada mudança de saída da
+     tradução (a disciplina da impressão digital não muda), **mas deixa de apagar o cache**.
+   - Valores de partida escolhidos para o `CACHE_VERSION` de hoje não mudar (Vulkan 46, OpenGL 24): os caches
+     existentes continuam válidos. **Na dúvida sobre qual subir, sobe `RECORD_REVISION`** (o comentário diz).
+2. **A impressão digital acusa a revisão certa** (`tools/native-shader-harness/fingerprint.*`): uma coluna nova por
+   programa com o hash do código depois do lowering (o `unique_hash` do ambiente, se o caso capturado o tiver; senão
+   o que o codador achar equivalente e disser). `check`: hash do lowering mudou sem `RECORD_REVISION` subir é falha;
+   módulo ou relatório mudou sem `TRANSLATION_REVISION` subir continua falha. Formato do arquivo sobe para 2; o
+   arquivo é regenerado no mesmo commit, e o digest dos módulos tem de continuar `1c938d85` (nada da tradução muda).
+   Casos em `test_fingerprint.py` para as duas falhas e para as duas subidas aceitas.
+3. **Compactação na carga** (`VideoCommon::LoadPipelines` e `LoadDiskResources`): a leitura passa a dizer a faixa de
+   bytes de cada registro; a carga guarda o desfecho por registro. Ao fim, se a carga **não foi interrompida** e há
+   registro que **falhou**, que está **velho pelo salt** ou que é **chave repetida**, o arquivo é reescrito sem eles
+   (cabeçalho mais as faixas mantidas, num arquivo temporário trocado pelo original), antes de o jogo começar a
+   gravar. De uma chave gráfica repetida fica o **último** registro que não falhou; o que foi pulado por recurso do
+   dispositivo **fica** (vale em outra configuração). A linha `[Shaders] load:` ganha, no fim, quantos registros
+   saíram e o tamanho antes e depois; falha na troca do arquivo é linha de erro e o arquivo antigo fica.
+   **Thread:** tudo na thread da carga, depois de `workers.WaitForRequests`, onde nada grava no arquivo. Se o codador
+   achar quem possa gravar nesse intervalo, para e reporta.
+4. **Chave gráfica repetida na mesma carga:** para o registro novo não esperar a partida seguinte, quando um registro
+   gráfico falha a chave sai do conjunto de vistas **se** a falha acontecer antes de a leitura passar pelo repetido;
+   o caso geral fica com a compactação (o codador escolhe a forma mais simples que não crie corrida: o conjunto é da
+   thread de leitura, os workers só marcam o desfecho sob o `state.mutex`).
+5. **Regras e docs no mesmo lote:** o comentário de `translation_revision.h`; `AGENTS.md` 6 (linha da impressão
+   digital) e 11 (a armadilha do cache: qual revisão sobe quando); `docs/dumps/README.md` se citar a regra;
+   `tools/dumps/pipeline_cache.py` só se o formato do registro mudar (não muda).
+
+**O que não muda:** o formato do registro, o que é gravado, a chave, a tradução (digest igual), o momento em que os
+pipelines são construídos na carga. **O que muda de comportamento:** uma subida de `TRANSLATION_REVISION` não apaga
+mais o cache; o arquivo é reescrito quando tem lixo.
+
+**Risco declarado, e o que o segura:** classificar errado uma mudança (subir `TRANSLATION_REVISION` quando o registro
+mudou de sentido) faz uma rodada usar registros velhos, que é o defeito de S15.73. Seguram: a coluna do lowering na
+impressão digital (pega toda mudança de saída do lowering no corpus); a regra "na dúvida, `RECORD_REVISION`"; a linha
+`[Shaders] load:`, que diz quantos pipelines vieram do arquivo; e, para uma rodada que valida correção de tradução, o
+roteiro continua podendo pedir a pasta do cache renomeada. O que **não** tem trava automática: a mudança de resposta
+do ambiente vivo (item 3 de V7.1).
+
+**Testes:** o plano de compactação num cabeçalho puro (desfechos → faixas mantidas; último que não falhou; pulado por
+dispositivo fica; interrompida não compacta), com mutações; ida e volta em disco (gravar registros com
+`SerializePipeline`, ler com `LoadPipelines`, compactar, reler) no harness que já compila `shader_environment.cpp`
+(o caso de ida e volta de compute de `src/tests/video_core/native_shader.cpp` roda em algum: achar e ampliar);
+`test_fingerprint.py`; `fingerprint.sh check` OK com o arquivo novo; `msvc-check`. **Windows:** depois do build, a
+primeira partida do Ocarina **não** apaga o cache (`[Shaders] load:` com os registros construídos); o arquivo não
+cresce entre duas partidas iguais.
+
+### V7.3 Passo 2, na fila (não entra agora)
+
+Sobreviver também à mudança do **lowering**: guardar no registro o programa original e o que o lowering usa
+(instruções capturadas com a cauda do BRX, guardas de trap verificadas, endereço, cabeçalho, as políticas que ele lê),
+extrair o lowering como função pura, e refazê-lo na carga com a regravação das chaves, como a referência. Decide-se
+depois de a medida do V4 dizer quanto da cauda fria sobra com o passo 1.
+
 
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
