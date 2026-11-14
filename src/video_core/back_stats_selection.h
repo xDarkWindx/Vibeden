@@ -37,6 +37,7 @@ enum class Group : std::uint8_t {
     Descriptors,
     Mesh,
     Held,
+    Shaders, ///< docs/speed-round.md V4.3: the Shader builds line (the [Shaders] slow and load lines are not report lines)
     Ungrouped, ///< a line of no group: with level Basic it prints at every level (the report header, the [ListDiag] lines)
 };
 
@@ -44,6 +45,7 @@ inline constexpr std::size_t GroupCount = static_cast<std::size_t>(Group::Ungrou
 
 inline constexpr std::array<std::string_view, GroupCount> GROUP_NAMES{
     "perf", "work", "storage", "textures", "upload", "queries", "split", "engine", "descriptors", "mesh", "held",
+    "shaders",
 };
 
 [[nodiscard]] constexpr std::uint32_t Bit(Group group) {

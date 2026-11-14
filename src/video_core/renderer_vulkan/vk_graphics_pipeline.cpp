@@ -365,6 +365,10 @@ GraphicsPipeline::GraphicsPipeline(
     auto func{[this, shader_notify, &render_pass_cache, pipeline_statistics] {
         const VkRenderPass render_pass{render_pass_cache.Get(MakeRenderPassKey(key.state, device))};
         Validate();
+        // V4.3 (docs/speed-round.md, statistics): the driver compile, a stage of the build this thread measures
+        // (translation worker, load) or an event of its own on a pipeline worker. A failed compile is not counted.
+        const bool timed = VideoCommon::BackStats::Enabled();
+        const u64 driver_start = timed ? VideoCommon::ShaderBuildStats::NowNs() : 0;
         try {
             MakePipeline(render_pass);
         } catch (const vk::Exception& exception) {
@@ -376,6 +380,11 @@ GraphicsPipeline::GraphicsPipeline(
                 shader_notify->MarkShaderComplete();
             }
             return;
+        }
+        if (timed) {
+            VideoCommon::BackStats::ShaderBuildDone(VideoCommon::ShaderBuildStats::NoteDriver(
+                VideoCommon::BackStats::shared.shader_builds, VideoCommon::ShaderBuildStats::Event::GraphicsDriver,
+                key.unique_hashes, VideoCommon::ShaderBuildStats::NowNs() - driver_start));
         }
         if (pipeline_statistics) {
             pipeline_statistics->Collect(device, *pipeline);
@@ -1297,8 +1306,20 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     if (!is_built.load(std::memory_order::relaxed)) {
         // Wait for the pipeline to be built
         scheduler.Record([this](vk::CommandBuffer) {
-            std::unique_lock lock{build_mutex};
-            build_condvar.wait(lock, [this] { return is_built.load(std::memory_order::relaxed); });
+            // V4.3 (docs/speed-round.md, statistics): how long the Vulkan worker waits here, only when it does.
+            u64 wait_start = 0;
+            {
+                std::unique_lock lock{build_mutex};
+                if (VideoCommon::BackStats::Enabled() && !is_built.load(std::memory_order::relaxed)) {
+                    wait_start = VideoCommon::ShaderBuildStats::NowNs();
+                }
+                build_condvar.wait(lock, [this] { return is_built.load(std::memory_order::relaxed); });
+            }
+            if (wait_start != 0) {
+                VideoCommon::BackStats::ShaderBuildDone(VideoCommon::ShaderBuildStats::NoteWait(
+                    VideoCommon::BackStats::shared.shader_builds, VideoCommon::ShaderBuildStats::Event::GraphicsWait,
+                    key.unique_hashes, VideoCommon::ShaderBuildStats::NowNs() - wait_start));
+            }
         });
     }
     const bool is_rescaling{texture_cache.IsRescaling()};

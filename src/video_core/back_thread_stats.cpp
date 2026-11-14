@@ -94,6 +94,13 @@ void BeginSession() {
                       selection.value, parts, BackStatsSelection::ValidParts());
         }
     }
+    // V4.3 (docs/speed-round.md): the shader build totals and the per-session budget of [Shaders] slow lines.
+    shared.shader_builds.Reset();
+}
+
+void ShaderBuildDone(const std::optional<std::string>& line) {
+    // The [Shaders] slow lines are not printed yet (V4.3 item 3 prints them); the totals are already counted.
+    (void)line;
 }
 
 bool LinePrints(BackStatsSelection::Group group, BackStatsSelection::Level level) {
@@ -949,6 +956,9 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              "space {:.0f} us/s",
              cpu_write, cached_writes, other_locks, draw_thread_locks, per_s(drains),
              us_per_s(drain_ticks), us_per_s(space_ticks));
+    // V4.3 item 4 (docs/speed-round.md): shader builds of the window, after every older line of the report.
+    STATS_LINE(Shaders, Medium, false, "{}",
+               ShaderBuildStats::FormatPeriodic(ShaderBuildStats::Take(shared.shader_builds)));
 }
 #undef STATS_LINE
 

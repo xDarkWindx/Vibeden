@@ -221,9 +221,14 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
             }
             const u32 start_address{native ? 0 : shader_config.offset};
             try {
+                // V4.3 (docs/speed-round.md, statistics): a program met for the first time; a native one is lowered
+                // in its environment's constructor. A rejected program is not counted (its own line says it).
+                ShaderBuildStats::Scope measure{BackStats::Enabled(), ShaderBuildStats::Event::NewProgram};
                 GraphicsEnvironment env{*maxwell3d, *gpu_memory, program, native ? shader_addr : base_addr,
                                         start_address, {}, mesh_state};
                 shader_info = MakeShaderInfo(env, *cpu_shader_addr);
+                measure.AddProgram(shader_info->unique_hash);
+                BackStats::ShaderBuildDone(measure.Finish(BackStats::shared.shader_builds));
             } catch (const Shader::Exception& error) {
                 if (native) {
                     RememberRejection(*cpu_shader_addr, shader_addr, error.what());
@@ -276,8 +281,13 @@ const ShaderInfo* ShaderCache::ComputeShader() {
         ThrowIfRejected(*cpu_shader_addr, shader_addr);
     }
     try {
+        // V4.3 (docs/speed-round.md, statistics): as in RefreshStages.
+        ShaderBuildStats::Scope measure{BackStats::Enabled(), ShaderBuildStats::Event::NewProgram};
         ComputeEnvironment env{*kepler_compute, *gpu_memory, program_base, qmd.program_start};
-        return MakeShaderInfo(env, *cpu_shader_addr);
+        const ShaderInfo* const info = MakeShaderInfo(env, *cpu_shader_addr);
+        measure.AddProgram(info->unique_hash);
+        BackStats::ShaderBuildDone(measure.Finish(BackStats::shared.shader_builds));
+        return info;
     } catch (const Shader::Exception& error) {
         if (kepler_compute->IsNativeMode()) {
             RememberRejection(*cpu_shader_addr, shader_addr, error.what());

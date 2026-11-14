@@ -8,7 +8,9 @@
 #include <chrono>
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -26,6 +28,7 @@
 #include "video_core/fence_wait_stats.h"
 #include "video_core/held_shape.h"
 #include "video_core/register_write_stats.h"
+#include "video_core/shader_build_stats.h"
 #include "video_core/work_outcomes.h"
 
 // Where the thread that prepares draws (the GPU back thread with the split, the GPU thread
@@ -454,6 +457,9 @@ struct Shared {
     /// docs/speed-round.md V4.3 item 6: the heapBudget sum of the same heaps at the last frame (Vulkan texture runtime;
     /// 0 when nothing stored it: another backend, or a driver without VK_EXT_memory_budget).
     std::atomic<u64> image_memory_budget{};
+    /// docs/speed-round.md V4.3 items 2 to 4: shader builds by stage, driver compiles and the Vulkan worker's waits for
+    /// them (back thread, translation and pipeline workers, Vulkan worker); the `Shader builds:` line.
+    ShaderBuildStats::Counters shader_builds;
     /// Guest writes that marked an image as modified by the CPU (TextureCache::WriteMemory), and those that cover
     /// less than 1% of the image's bytes, with the bytes of the images they marked.
     std::atomic<u64> image_marks{}, image_small_marks{}, image_small_mark_bytes{};
@@ -817,6 +823,9 @@ private:
 
 /// Logs and resets the counters every 4 s (draw thread only).
 void Report();
+/// V4.3 (docs/speed-round.md): where a shader build measure ends, from the thread that measured it; `line` is what
+/// ShaderBuildStats returned (empty: nothing to say).
+void ShaderBuildDone(const std::optional<std::string>& line);
 /// A new game in the same process starts a new report window (Smell-D19). Only while no producer runs.
 void BeginSession();
 

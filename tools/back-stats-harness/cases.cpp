@@ -262,7 +262,7 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 32> LINES{{
+const std::array<ExpectedLine, 33> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Work outcomes:", Level::Medium, Group::Work},
@@ -295,6 +295,7 @@ const std::array<ExpectedLine, 32> LINES{{
     {"held_write_grain", Level::Full, Group::Held},
     {"Held pieces by size and alignment", Level::Full, Group::Held},
     {"Cache locks:", Level::Basic, Group::Perf},
+    {"Shader builds:", Level::Medium, Group::Shaders},
 }};
 
 /// A new game at `value`, its drain done: the next RunReport after Age is its first window, with no residue.
@@ -369,7 +370,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
     CHECK(BackStatsSelection::Mode(read("2,verify")) == 2);
     CHECK(BackStatsSelection::Mode(read("1,verify")) == 2);
     // On without a level: basic. Every group name is read.
-    const auto groups = read("perf,work,storage,textures,upload,queries,split,engine,descriptors,mesh,held");
+    const auto groups = read("perf,work,storage,textures,upload,queries,split,engine,descriptors,mesh,held,shaders");
     CHECK(groups.level == Level::Basic);
     CHECK(groups.groups == (1u << BackStatsSelection::GroupCount) - 1);
     CHECK(groups.unknown.empty());
@@ -392,7 +393,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 6}, {"2", Level::Medium, 16}, {"3", Level::Full, 32}}}) {
+             {{"1", Level::Basic, 6}, {"2", Level::Medium, 17}, {"3", Level::Full, 33}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
