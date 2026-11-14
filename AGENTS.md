@@ -369,7 +369,7 @@ rodar, ou o faz devagar demais, entra uma mitigação, **declarada**. O que se c
 | Contratos | `sh tools/gpu-contract-harness/run.sh` | modelo; vários minutos |
 | Rastreador de uso | `sh tools/usage-tracker-bench/run.sh` | microbenchmark |
 | Políticas (L4) | `sh tools/policy-harness/run.sh`; `sh tools/policy-harness/mutants.sh` (precisa de `catch2`, Python 3) | `-O2` e ASan+UBSan, ordem declarada e sementes 11 e 12, mais os processos isolados de `scenarios.py`; mutações: cada uma derruba casos por **falha de asserção**, controle sem mutação 0; saída 0. Roda também os casos puros de `renderer_vulkan/compute_write_order.h` (`src/tests/video_core/compute_write_order.cpp`, S16.44; não cobre a gravação no rasterizador nem no scheduler) |
-| Impressão digital da tradução | `NATIVE_MESH_SIRIT=<sirit v1.0.5> sh tools/native-shader-harness/fingerprint.sh check` (o que o `ir_suite.sh` e o `native-mesh-harness` pedem) | `OK`; saída 1 lista os programas cuja saída mudou sem a revisão subir; `STALE` (2) pede `write` quando o zip ou os fatos mudaram; saída 3 é rodada inválida (sinal, totais, seleção vazia, rodada incompleta), nunca referência; ~1 min depois do primeiro build. **Toda entrega que toca `shader_recompiler/` roda o `check`** (`architecture-plan.md` 12.6.1 e 12.6.14) |
+| Impressão digital da tradução | `NATIVE_MESH_SIRIT=<sirit v1.0.5> sh tools/native-shader-harness/fingerprint.sh check` (o que o `ir_suite.sh` e o `native-mesh-harness` pedem) | `OK` com o digest dos módulos e o do lowering; saída 1 lista os programas cuja saída mudou sem a revisão certa subir: lowering de um programa nativo do zip sem `RECORD_REVISION`, módulo ou linha do relatório sem `TRANSLATION_REVISION` (ou a base de um backend); `STALE` (2) pede `write` quando o zip ou os fatos mudaram; saída 3 é rodada inválida (sinal, totais, seleção vazia, rodada incompleta), nunca referência; ~1 min depois do primeiro build. **Toda entrega que toca `shader_recompiler/` roda o `check`** (`architecture-plan.md` 12.6.1 e 12.6.14, `speed-round.md` V7.2) |
 | Tradutor nativo, lowering puro | `sh tools/native-shader-harness/run.sh`; `mutants.sh` (Catch2, Python 3) | casos `[red-type]` de `native_shader.cpp` contra o `lower_to_maxwell.h` real |
 | Tradutor nativo, IR | `sh tools/native-shader-harness/ir_suite.sh '<filtro Catch2>'` | rode só os casos da área, caso a caso contra a base; o `log_stub.cpp` é um stub: o logger descarta e as estatísticas da thread de trás ficam desligadas; o `Settings` é o `common/settings.cpp` real (desde `ab07f18`); o backend SPIR-V entra só com `NATIVE_IR_BACKEND_OBJ` (os objetos do `native-mesh-harness`); caso que alcança outro código não ligado dá SIGSEGV e nunca conta como verde |
 | HMMA compacto, backend SPIR-V | `tools/native-hmma-harness/README.md` (precisa do Sirit) | valor das instruções emitidas em 32 lanes e medida de tamanho |
@@ -600,10 +600,16 @@ de preencher; não invente campo, estado nem formato.
   para o branch padrão: em 2026-11-11 o planejador leu o `nx2` do Fritchii, concluiu que o fork não tratava um caso e
   desenhou do zero o que os commits `f93124a6` e `8921f9ba` da tag `fritchii-v5.7` já faziam, e que `docs/perf-ledger.md`
   6 já listava (itens 14 e 15). Antes de desenhar, procure o assunto na tabela do ledger e leia o diff na tag.
-- **O cache de shaders em disco guarda o programa depois do lowering nativo** (`native-shader-gaps.md` S15.73): uma
-  correção do lowering não chega a programa guardado, e uma rodada com o cache antigo não testa nada. Quem muda a saída da
-  tradução sobe `TRANSLATION_REVISION` (`shader_recompiler/translation_revision.h`), que move os dois `CACHE_VERSION`;
-  mudança que só um backend vê sobe o `CACHE_VERSION_BASE` dele; nos dois casos, `fingerprint.sh write` e o arquivo novo
-  (`docs/dumps/translation.fingerprint`) no mesmo commit. Quem muda o zip de dumps (`add`, `drop`) também regenera o
-  arquivo.
+- **O cache de shaders em disco guarda o programa depois do lowering nativo** (`native-shader-gaps.md` S15.73), e a
+  carga traduz cada registro de novo com o código do build que lê (`speed-round.md` V7.1). Duas revisões em
+  `shader_recompiler/translation_revision.h`: **`RECORD_REVISION`** sobe quando muda o que um registro significa (a
+  saída do lowering, o formato do registro, a resposta de um ambiente vivo a uma leitura gravada) e é a única no
+  `CACHE_VERSION` dos dois backends (apaga os caches); **`TRANSLATION_REVISION`** sobe a cada mudança de saída do que se
+  calcula a partir do registro (frontend, passes de IR, backends) e não apaga nada. Uma mudança do lowering costuma
+  mudar as duas. **Na dúvida, `RECORD_REVISION`**: subir só a outra quando o registro mudou de sentido faz uma rodada
+  usar registros velhos, que é o defeito de S15.73. Mudança que só um backend vê e que muda o sentido do registro sobe
+  o `CACHE_VERSION_BASE` dele. Nos três casos, `fingerprint.sh write` e o arquivo novo (`docs/dumps/translation.fingerprint`)
+  no mesmo commit; quem muda o zip de dumps (`add`, `drop`) também regenera o arquivo. Uma rodada que valida correção de
+  tradução pode pedir a pasta do cache renomeada: a linha `[Shaders] load:` diz quantos pipelines vieram do arquivo e o
+  que a carga tirou dele.
 - **As políticas do Eden não valem aqui** (`git show 7c60cbf:docs/policies/Coding.md` para consulta).

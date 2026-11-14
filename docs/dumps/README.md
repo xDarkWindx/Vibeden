@@ -73,13 +73,17 @@ de `8a93fa6` até a ponta; a versão subiu pela saída do lowering) e outra vers
 ## Impressão digital da tradução (`translation.fingerprint`)
 
 `translation.fingerprint` é gerado por `tools/native-shader-harness/fingerprint.sh write` (R1 de
-`docs/architecture-plan.md` 12.6): o caso oculto sobre o zip inteiro, com os fatos da RTX
-(`docs/reference/host-rtx5060ti-610.88/host-facts.txt`) e o backend SPIR-V real, e um digest por programa do módulo
-emitido e da linha do relatório do `Shader::Info`, com a revisão de tradução (`TRANSLATION_REVISION`), a versão do cache
-do Vulkan, o `sha256` do manifesto deste zip e o dos fatos. Não se edita à mão. `fingerprint.sh check` falha quando a
-saída muda com a revisão e a versão iguais, dizendo quais programas mudaram; quando o zip ou os fatos mudaram, diz STALE
-e pede o arquivo regenerado. **Quem muda o zip (`add`, `drop`) regenera o arquivo no mesmo commit**, e quem sobe a
-revisão ou a base de um backend também.
+`docs/architecture-plan.md` 12.6; formato 2 desde `docs/speed-round.md` V7.2): o caso oculto sobre o zip inteiro, com os
+fatos da RTX (`docs/reference/host-rtx5060ti-610.88/host-facts.txt`) e o backend SPIR-V real, e um digest por programa
+do módulo emitido e da linha do relatório do `Shader::Info`; e, numa segunda tabela, um digest por programa nativo do
+zip (`<id>_native_<endereço>_*.bin`, as instruções antes do lowering) do que o lowering desta árvore faz dele (os `.ash`
+são o código depois do lowering do build que os dumpou e não veem uma mudança do lowering). O cabeçalho traz as duas
+revisões (`RECORD_REVISION` e `TRANSLATION_REVISION`), a versão do cache do Vulkan (base mais `RECORD_REVISION`), o
+`sha256` do manifesto deste zip e o dos fatos. Não se edita à mão. `fingerprint.sh check` falha quando o lowering de um
+programa nativo muda sem `RECORD_REVISION` subir, ou quando um módulo ou uma linha do relatório muda sem
+`TRANSLATION_REVISION` (ou a base de um backend) subir, dizendo quais programas mudaram; quando o zip ou os fatos
+mudaram, diz STALE e pede o arquivo regenerado. **Quem muda o zip (`add`, `drop`) regenera o arquivo no mesmo commit**,
+e quem sobe uma das revisões ou a base de um backend também.
 
 ## Como ler
 
