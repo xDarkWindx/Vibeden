@@ -8,8 +8,8 @@ log seconds for a scene that never crosses it. Everything is read from the log a
 Per-frame figures divide a per-second counter by the frames the CSV has in the window, so a cost outside the back
 thread shows up even when the time per draw does not move.
 
---summary also prints the health signs (HEALTH, a table: adding a sign is one entry). Every run ends with the tail of the
-played stretch (frames above 40, 50 and 100 ms per minute and the 1% low, AGENTS.md 7 metric 0), over --from/--to or over
+--summary also prints the health signs (HEALTH, a table: adding a sign is one entry) and the emulator's own [Health]
+block of the session when the log has it (R5). Every run ends with the tail of the played stretch (frames above 40, 50 and 100 ms per minute and the 1% low, AGENTS.md 7 metric 0), over --from/--to or over
 an automatic stretch (see tail_report) that is printed with the figures; when it cannot be established nothing is printed.
 
 Usage: perf_report.py LOG[.gz] [LOG ...] [--threshold 40000] [--from S --to S] [--summary]
@@ -270,6 +270,32 @@ def health_lines(lines):
     else:
         changed = [f'{m[1]}={m[2]} (origin {m[3]})' for m in POLICY_ENTRY.finditer(effective[-1]) if m[3].strip() != 'default']
         out.append('   health policies not at their default origin: ' + (', '.join(changed) or 'none'))
+    return out + session_health_lines(lines)
+
+
+# R5 (docs/architecture-plan.md 12.6.6): the emulator's own [Health] block, printed once when a game session ends
+# (src/video_core/health.h, FormatHealth). It opens with its summary line; the signs above stay for older logs.
+SESSION_HEALTH = re.compile(r'\[Health\] (.*?)\s*$')
+SESSION_SUMMARY = 'session summary: '
+
+
+def session_health_lines(lines):
+    """The last [Health] block of the log, one health line per line of it, or a line saying it is absent (a build
+    before R5, or a run that did not close from the menu: absent is not healthy)."""
+    blocks = []
+    for line in lines:
+        if not (m := SESSION_HEALTH.search(line)):
+            continue
+        if m[1].startswith(SESSION_SUMMARY):
+            blocks.append([])
+        if blocks:
+            blocks[-1].append(m[1])
+    if not blocks:
+        return ['   health session: no [Health] block in the log (a build before R5, or the run did not close from the menu)']
+    last = blocks[-1]
+    sessions = f' (the last of {len(blocks)} sessions in the log)' if len(blocks) > 1 else ''
+    out = [f'   health session summary{sessions}: ' + last[0][len(SESSION_SUMMARY):]]
+    out += [f'   health session {text}' for text in last[1:]]
     return out
 
 

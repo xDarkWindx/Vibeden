@@ -231,6 +231,37 @@ class HealthSigns(unittest.TestCase):
         for group in ('shaders', 'storage', 'textures'):
             self.assertIn(f'health {group}: none', text)
 
+    def test_the_emulators_health_block_is_printed_when_the_log_has_it(self):
+        def block(t, summary, storage):
+            prefix = f'[{t:12.6f}] HW.GPU <Info> video_core\\health.cpp:15:ReportHealth: [Health] '
+            return [prefix + f'session summary: signs that weigh and are not zero: {summary}',
+                    prefix + 'translation: programs said 2; image: untracked_global_access=1/3; precision: none; '
+                             'informational: loop_safety_guard=1/5',
+                    prefix + f'storage: {storage}', prefix + 'textures: none', prefix + 'rejections: none']
+        text = health([rep(5)] + block(90, '1 (storage 1, textures 0, rejections 0, translation image 0)',
+                                       'native_null_unmapped=4'))
+        self.assertIn('health session summary: signs that weigh and are not zero: 1 (storage 1, textures 0, '
+                      'rejections 0, translation image 0)', text)
+        self.assertIn('health session translation: programs said 2; image: untracked_global_access=1/3', text)
+        self.assertIn('health session storage: native_null_unmapped=4', text)
+        self.assertIn('health session textures: none', text)
+        self.assertIn('health session rejections: none', text)
+        # Two sessions in one log: the last block is the one shown, and the count is said.
+        two = health([rep(5)] + block(90, '1 (storage 1, textures 0, rejections 0, translation image 0)',
+                                      'native_null_unmapped=4') +
+                     block(200, '0 (storage 0, textures 0, rejections 0, translation image 0)', 'none'))
+        self.assertIn('health session summary (the last of 2 sessions in the log): signs that weigh and are not zero: 0',
+                      two)
+        self.assertIn('health session storage: none', two)
+        self.assertNotIn('native_null_unmapped=4', two)
+        # The old signs are still read beside it.
+        self.assertIn('health storage: none', text)
+
+    def test_no_health_block_is_said_not_taken_as_healthy(self):
+        text = health([rep(5)])
+        self.assertIn('health session: no [Health] block in the log', text)
+        self.assertNotIn('health session summary', text)
+
     def test_statistics_off_is_said_not_printed_as_zeros(self):
         text = health([untracked(6, 'aaaaaaaaaaaaaaaa', 1)])
         self.assertIn('health storage: statistics off', text)
