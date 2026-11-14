@@ -5,8 +5,9 @@
 
   python3 -I tools/docs-check/docs_check.py --check
       Exit 1 and one PROBLEM line per: doc above its budget (budgets.tsv), line above the line budget, project
-      doc at the top of docs/ that docs/README.md does not list, doc path cited by src/ or tools/ that no longer
-      exists, cited section label found neither in the doc nor in its record.
+      doc at the top of docs/ that docs/README.md does not list, doc the index lists that does not exist, doc
+      path cited by src/ or tools/ that no longer exists, cited section label found neither in the doc nor in
+      its record.
   python3 -I tools/docs-check/docs_check.py --tighten
       Lowers each size budget above the default to the doc's present size: a budget only goes down.
   python3 -I tools/docs-check/docs_check.py --commits <base>..<head>
@@ -300,6 +301,8 @@ CITED = re.compile(r'docs/([A-Za-z0-9_./-]+\.md)(?:[`\'")]*,?\s+(?:se[cç][aã]o
                    r'([A-Za-z]{0,6}[.-]?\d[\w-]*(?:\.\w+)*))?')
 
 
+# A doc named by the index: a backticked file name, with no folder and no placeholder.
+INDEXED = re.compile(r'`([A-Za-z0-9_-]+\.md)`')
 CITING = re.compile(r'\.(h|hpp|cpp|inc|py|sh|ps1|psd1|comp|frag|vert|cmake|txt|md)$')
 
 
@@ -351,6 +354,10 @@ def check():
     for name in project_docs():
         if name != 'README.md' and ('`' + name + '`') not in index:
             problems.append('docs/%s: not listed in docs/README.md (a new doc needs a row and a reason)' % name)
+    for name in sorted(set(INDEXED.findall(index.split('## Inherited from Eden')[0]))):
+        folders = [ROOT] + [os.path.join(DOCS, folder) for folder in [''] + sorted(os.listdir(DOCS))]
+        if not any(os.path.exists(os.path.join(folder, name)) for folder in folders):
+            problems.append('docs/README.md: lists `%s`, which does not exist (the row leaves with the doc)' % name)
     known = {}
     for doc, label, source, number in citations():
         full = os.path.join(DOCS, doc)

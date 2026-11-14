@@ -11,7 +11,7 @@ python3 -I tools/docs-check/test_docs_check.py
 ```
 
 - `--check` fails on: a doc above its size budget or a line above its line budget (`budgets.tsv`); a project doc at the
-  top of `docs/` with no row in `docs/README.md`; a doc cited by `src/` or `tools/` that does not exist; a cited section
+  top of `docs/` with no row in `docs/README.md`; a row of that index whose doc is gone; a doc cited by `src/` or `tools/` that does not exist; a cited section
   label found neither in the doc nor in `docs/history/<doc>-record.md`.
 - `archive` moves the named sections to the end of the doc's record, text and labels unchanged. Use it in the commit
   that writes the section replacing them.

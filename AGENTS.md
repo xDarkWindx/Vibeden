@@ -113,9 +113,7 @@ de padrão.
   `tools/README.md` (harnesses), os casos de teste da área (inclusive as tags ocultas `[.…]`), `docs/env-switches.md` e
   os forks pela ponta mais nova (seção 4). Diga na entrega o que achou e reaproveitou. Achou algo parecido: amplie-o, em
   commit próprio, em vez de criar um paralelo.
-- **Índices em dia, no mesmo commit:** quem cria, apaga ou renomeia um arquivo nosso em `src/` ou `tools/` atualiza
-  `docs/code-index.md` (`python3 -I tools/code-index/code_index.py --check`); quem conclui uma pesquisa ou medida põe a
-  linha em `docs/findings.md`; quem mexe em docs roda `python3 -I tools/docs-check/docs_check.py --check`.
+- **Índices em dia, no mesmo commit** que cria, apaga, renomeia ou conclui: a tabela da seção 10 diz qual e como.
 - **Windows:** junte num build tudo o que está pronto e diga, por item, o que a rodada precisa mostrar
   (`docs/windows-pending.md`). Jogo só quando a mudança pode alterar o que ele faz ou mostra, e só o que passa pelo
   caminho. A/B só com chance real de custo; custo desprezível fora do caminho quente vai na próxima medição.
@@ -305,6 +303,24 @@ linha por doc, por área), e confira no código o que for usar. Atalhos:
 - **Um fato, um lugar.** A ordem em `docs/plan.md`; o estado do item no quadro do topo do doc da área; pendência de
   Windows em `docs/windows-pending.md`; sem pedido nem dono em `docs/backlog.md`; o que rodou por commit no
   `validation-log.md`; o que já se sabe em `docs/findings.md`. O resto aponta.
+- **Índices: consulte antes, atualize no mesmo commit.** Ninguém cria, procura ou pesquisa sem passar pelo índice, e
+  ninguém deixa o índice para depois.
+
+  | Índice | Consulte antes de | Entra | Sai ou muda |
+  | --- | --- | --- | --- |
+  | `docs/README.md` (docs, por área) | abrir, procurar ou criar um doc | doc novo: linha na área, motivo no commit | doc apagado, renomeado ou fundido: a linha sai ou muda; doc que o código cita não se apaga |
+  | `docs/findings.md` (o que já se sabe) | pesquisar em fork, código, log ou web; abrir um desenho | pesquisa ou medida concluída: uma linha na área (`handoff-template.md` 4.7) | resposta que mudou: a linha é reescrita; resposta que caiu: ganha "**retirada:**" e o motivo, não se apaga |
+  | `docs/code-index.md` (código nosso) | criar arquivo, estrutura, teste, harness ou ferramenta | arquivo nosso criado em `src/` ou `tools/` (`code_index.py --skeleton` dá a linha) | arquivo apagado ou renomeado |
+  | `docs/logs/INDEX.md` (partidas guardadas) | reler ou pedir uma rodada | gerado por `logs_index.py --check` ao guardar a partida | idem, ao tirar |
+
+  Conferem: `python3 -I tools/docs-check/docs_check.py --check` (docs e índice de docs) e
+  `python3 -I tools/code-index/code_index.py --check`, os dois sem `PROBLEM` antes do push.
+- **Concluiu, tira, no mesmo commit que conclui.** O histórico é o git e o registro; texto vivo só tem o que está aberto.
+  - Handoff: entrega feita, pedido atendido, parecer dado e rodada analisada saem. Handoff não lista o que já foi feito.
+  - `docs/plan.md`: item concluído sai da ordem; decisão que deixou de valer sai (vai a "Retirado" só se ainda engana).
+  - `docs/inbox/<papel>.md`: um pedido por vez; o planejador o tira ao ler a entrega ou o parecer.
+  - `docs/windows-pending.md`: o item validado sai no commit da análise. `docs/backlog.md`: o item que ganha pedido sai.
+  - Quadro do doc da área: a linha do item muda de estado; item `encerrado` fica com uma linha e o resto vai ao registro.
 - **Sobrescrever, não acrescentar.** Seção nova que substitui outra (desenho fechado sobre rascunho, relato novo sobre o
   anterior, parecer sobre parecer) manda a substituída para o registro **no mesmo commit**:
   `python3 -I tools/docs-check/docs_check.py archive docs/<doc>.md <rótulo>...` move para
@@ -316,14 +332,13 @@ linha por doc, por área), e confira no código o que for usar. Atalhos:
   desce (`--tighten`, do planejador, ao consolidar).
 - **`docs/plan.md`** é do planejador: ordem, quem espera o quê, decisões vigentes. O desenho de um item em foco pode
   morar nele enquanto é decidido (até três); quando fecha, desce para o doc da área.
-- **Handoff** (`docs/handoff-<papel>.md`): só o que a próxima sessão do papel precisa para continuar; não é diário nem
-  lista de entregas. Atualize antes de parar, no último commit da sessão.
+- **Handoff** (`docs/handoff-<papel>.md`): só o que a próxima sessão do papel precisa para continuar, em até 40 linhas.
+  Atualize antes de parar, no último commit da sessão.
 - **Relato do codador** é o bloco de `docs/handoff-template.md` 4.2 e nada mais, salvo o que o diff não mostra: desvio
   do desenho e o motivo, lacuna decidida, o que foi tentado e não serviu, surpresa, número medido. **Não descreva o
   código em prosa.** A leitura do planejador é veredito, o que conferiu e onde discorda. O parecer do revisor são os
   [B] e [D], com evidência, sem resumir o diff.
-- **Pesquisa e medida** (fork, código, log, web) terminam com uma linha em `docs/findings.md`: pergunta, resposta, grau
-  e onde está o detalhe. Sem a linha, a pesquisa não foi entregue.
+- **Pesquisa e medida** sem a linha em `docs/findings.md` não foram entregues.
 - **Referência a código** em texto vivo: arquivo e função ou símbolo; número de linha só em seção datada com commit.
 - Modelos de passagem e o vocabulário fechado de estados: `docs/handoff-template.md`. Não invente campo nem estado.
 

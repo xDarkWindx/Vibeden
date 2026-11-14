@@ -212,6 +212,13 @@ class Check(Tree):
         self.assertEqual(len(found), 1)
         self.assertIn('docs/round-of-today.md: not listed in docs/README.md', found[0])
 
+    def test_index_row_of_a_doc_that_is_gone(self):
+        self.put('docs/README.md', 'index: `area.md` `plan.md` `gone.md` `area-record.md`\n## Inherited from Eden\n`Old.md`\n')
+        self.put('docs/history/area-record.md', 'record\n')
+        code, found = self.problems()
+        self.assertEqual(code, 1)
+        self.assertEqual(found, ['PROBLEM: docs/README.md: lists `gone.md`, which does not exist (the row leaves with the doc)'])
+
     def test_inherited_doc_needs_no_row(self):
         self.put('docs/Build.md', 'inherited\n')
         self.assertEqual(self.problems(), (0, []))
