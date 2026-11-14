@@ -1741,6 +1741,31 @@ memo compara, em vez de um bit global que o primeiro leitor apaga); (3) uniform 
 endereço de buffer evitaria a cópia por draw, mas muda o shader gerado: é a parte mais cara de adotar; (4) nada disso
 dispensa a medida de V10.3: num emulador quem decide o draw é o jogo, e a taxa de repetição é do jogo, não nossa.
 
+### V10.6 Pistas do Bananza para o desenho do draw: o que evitar (planejador, 2026-11-14, a pedido do usuário; lido em `gpu-produced-data-plan.md` 14 a 15.13 do `dev` `c5039a36`)
+
+O defeito de lá: o chão do Bananza usa contagens de draw que um compute escreve; a frente lê a entrada da cópia da
+submissão, anterior ao compute, e o chão não sai. Ligar a releitura de parâmetros de macro desenha o chão, mas põe
+lascas pretas do lado de onde a cena sai. O que isso ensina a um draw guardado:
+
+1. **"A memória de agora" não é a versão certa.** Ler tarde pega dado do quadro seguinte (o jogo reaproveita a
+   memória); ler cedo pega dado de antes do produtor. A versão certa é definida pelos pontos de espera do hardware
+   (acquire, `sync`), não pelo instante da leitura. Um draw guardado que valide "relendo a memória atual" herda o
+   mesmo erro: a dependência precisa dizer **de que versão** do dado ela é.
+2. **Reler tudo quando uma parte sujou mistura quadros.** As lascas vêm de `current_macro_dirty` ser por macro, não
+   por segmento. A validade tem de ser **por peça**: o draw guardado invalida a dependência que mudou, não o pacote
+   inteiro, e nunca recompõe metade nova com metade velha.
+3. **O que a GPU escreve entra como dependência com proveniência.** Contagem, base ou handle escritos por compute não
+   aparecem como escrita da CPU nem como método. Um acerto de memo que ignore o produtor na GPU desenha com dado velho
+   e não acusa nada. Onde não houver sinal do produtor, o draw não é guardável (e isso é contado).
+4. **Marca larga e pegajosa é segura só com a base certa.** Lá o falso positivo é inofensivo porque a base é a cópia
+   da submissão. Aqui: um sinal grosso pode invalidar demais (custa velocidade), nunca de menos.
+5. **Conserto de um jogo não pode mudar o caminho de todos.** O bit da releitura tira as macros da frente em todo
+   jogo. O draw novo entra por política, com o custo medido em cada jogo de referência, e o caminho antigo fica.
+6. **Uma espera por item anula o ganho.** O dreno por entrada é exato e mata o split. O draw guardado não pode pedir
+   uma espera nem uma leitura de volta por draw para validar.
+7. **O nome diz o que é.** Lá a política não se chama `exact` enquanto houver limite declarado, e cada limite tem
+   contador. O mesmo aqui: o modo que pula releitura diz que pula, e conta quando age.
+
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
 O braço novo é a ponta da `speed` na segunda árvore (`vibeden.ps1 pai -Commit <ponta>`); o braço antigo é o `dev` que
