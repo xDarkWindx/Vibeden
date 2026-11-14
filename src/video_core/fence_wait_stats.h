@@ -62,6 +62,12 @@ struct Totals {
     std::uint64_t pending_image_bytes{};
     std::uint64_t quiet_batches{};  ///< Query flush batches published during quiet waits (expected 0)
     std::uint64_t pending_batches{};
+    /// docs/speed-round.md V9.1: the time of the forced waits by kind, in microseconds over the window (the wait and
+    /// the read of the word after it; unknown waits are not timed by kind), and the quiet waits that
+    /// native_acquire_fences=quiet skipped at an unmet acquire (not among `quiet`, which counts waits done).
+    double pending_wait_us{};
+    double quiet_wait_us{};
+    std::uint64_t quiet_skipped{};
 };
 
 /// Which counters one wait adds to (the shared atomics mirror Totals field by field).
@@ -111,7 +117,9 @@ inline std::string Report(const Totals& t, double seconds) {
         << " guest-size bytes of images written back/s (a ceiling: it includes linear padding) and "
         << rate(t.pending_batches) << " query batches completed on the host/s; by quiet waits " << rate(t.quiet_bytes)
         << " buffer bytes/s, " << rate(t.quiet_image_bytes) << " image bytes/s and " << rate(t.quiet_batches)
-        << " batches/s";
+        << " batches/s; forced wait time: pending " << t.pending_wait_us / seconds << " us/s, quiet "
+        << t.quiet_wait_us / seconds << " us/s; quiet waits skipped (native_acquire_fences=quiet) "
+        << rate(t.quiet_skipped) << "/s";
     return out.str();
 }
 

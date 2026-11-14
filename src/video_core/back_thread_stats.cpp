@@ -774,6 +774,9 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         fence_waits.pending_image_bytes = Take(shared.fence_wait_pending_image_bytes);
         fence_waits.quiet_batches = Take(shared.fence_wait_quiet_batches);
         fence_waits.pending_batches = Take(shared.fence_wait_pending_batches);
+        fence_waits.pending_wait_us = static_cast<double>(Take(shared.fence_wait_pending_ticks)) / ticks_per_us;
+        fence_waits.quiet_wait_us = static_cast<double>(Take(shared.fence_wait_quiet_ticks)) / ticks_per_us;
+        fence_waits.quiet_skipped = Take(shared.fence_wait_quiet_skipped);
         STATS_LINE(Split, Full, FenceWaitStats::Alarm(fence_waits), "{}", FenceWaitStats::Report(fence_waits, seconds));
         // B4 step 8 (docs/native-shader-gaps.md S15.44): task and mesh pipelines and draws; zeros on a game without them.
         std::uint64_t mesh_refusals{};

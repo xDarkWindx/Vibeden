@@ -63,12 +63,16 @@ TEST_CASE("Fence wait report gives each field as a rate", "[fence-wait-stats]") 
     t.pending_image_bytes = 8192;
     t.quiet_image_bytes = 48;
     t.quiet_batches = 44;
+    t.pending_wait_us = 52.0;
+    t.quiet_wait_us = 56.0;
+    t.quiet_skipped = 60;
     CHECK(Report(t, 4.0) ==
           "Acquire fence waits (D5): quiet 1/s, pending 2/s (fences in flight 3/s, uncommitted operations 4/s, "
           "committed flushes 5/s, uncommitted flushes 6/s), unknown 7/s, coalesced mark 8/s; delivered by pending "
           "waits 1024 buffer download bytes/s, 2048 guest-size bytes of images written back/s (a ceiling: it includes "
           "linear padding) and 9 query batches completed on the host/s; by quiet waits 10 buffer bytes/s, 12 image "
-          "bytes/s and 11 batches/s");
+          "bytes/s and 11 batches/s; forced wait time: pending 13 us/s, quiet 14 us/s; quiet waits skipped "
+          "(native_acquire_fences=quiet) 15/s");
 }
 
 TEST_CASE("A query batch started before the baseline counts once it completes during the wait", "[fence-wait-stats]") {

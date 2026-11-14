@@ -242,20 +242,25 @@ struct Shared {
     std::atomic<u64> acquire_ready_after_fences{};
     std::atomic<u64> acquire_suspended{};
     /// The front releasing fences at an unmet acquire: ReleaseFences(true) with native_acquire_fences=force,
-    /// ReleaseFences(false) with idle (docs/speed-round.md V1.2); the word read again included.
+    /// ReleaseFences(false) with idle (docs/speed-round.md V1.2); with quiet (V9.1) the first when fence work is pending
+    /// or unknown, the second when it is quiet; the word read again included.
     std::atomic<u64> acquire_fence_ticks{};
     /// V1.2: the forced waits (ReleaseFences(true)) of a suspended native acquire on an idle turn of the front loop
     /// (once per suspension, native_acquire_fences=idle), and their time. Their D5 notes go to the fence_wait_* below.
     std::atomic<u64> acquire_idle_forced{};
     std::atomic<u64> acquire_idle_force_ticks{};
-    /// D5 (docs/ocarina-walk-design.md 30): the forced fence waits of native acquires (at the acquire with force, on
-    /// the idle turn with idle) by the fence manager's state at the call (FenceWaitStats::Totals, field by field), and
+    /// D5 (docs/ocarina-walk-design.md 30): the forced fence waits of native acquires (at the acquire with force and
+    /// quiet, on the idle turn with idle) by the fence manager's state at the call (FenceWaitStats::Totals, field by field), and
     /// what they delivered.
     std::atomic<u64> fence_wait_quiet{}, fence_wait_pending{}, fence_wait_unknown{}, fence_wait_coalesced{};
     std::array<std::atomic<u64>, static_cast<size_t>(FenceWaitStats::Reason::Count)> fence_wait_reasons{};
     std::atomic<u64> fence_wait_quiet_bytes{}, fence_wait_pending_bytes{};
     std::atomic<u64> fence_wait_quiet_image_bytes{}, fence_wait_pending_image_bytes{};
     std::atomic<u64> fence_wait_quiet_batches{}, fence_wait_pending_batches{};
+    /// docs/speed-round.md V9.1: the time of those forced waits by kind (the wait and the read of the word after it),
+    /// and the quiet waits native_acquire_fences=quiet skipped at an unmet acquire.
+    std::atomic<u64> fence_wait_quiet_ticks{}, fence_wait_pending_ticks{};
+    std::atomic<u64> fence_wait_quiet_skipped{};
     /// Never reset (the D5 waits read them before and after), counted where a fence's downloads are written to guest
     /// memory (PopAsyncFlushes): buffer bytes, exact (the buffer cache's copies and the texture cache's buffer
     /// downloads); the guest size of the images written back, a ceiling (it includes the padding a linear image's pitch
@@ -721,18 +726,22 @@ private:
     u64 start;
 };
 
-/// D5: one forced fence wait of an unmet native acquire, with what was delivered during it (any thread).
-inline void NoteAcquireFenceWait(const FenceWaitStats::WaitNote& note, u64 bytes, u64 image_bytes, u64 batches) {
+/// D5: one forced fence wait of an unmet native acquire, with what was delivered during it and its time in Stamp ticks
+/// (any thread).
+inline void NoteAcquireFenceWait(const FenceWaitStats::WaitNote& note, u64 bytes, u64 image_bytes, u64 batches,
+                                 u64 ticks) {
     using Kind = FenceWaitStats::WaitNote::Kind;
     switch (note.kind) {
     case Kind::Quiet:
         Add(shared.fence_wait_quiet, 1);
+        Add(shared.fence_wait_quiet_ticks, ticks);
         Add(shared.fence_wait_quiet_bytes, bytes);
         Add(shared.fence_wait_quiet_image_bytes, image_bytes);
         Add(shared.fence_wait_quiet_batches, batches);
         break;
     case Kind::Pending:
         Add(shared.fence_wait_pending, 1);
+        Add(shared.fence_wait_pending_ticks, ticks);
         Add(shared.fence_wait_pending_bytes, bytes);
         Add(shared.fence_wait_pending_image_bytes, image_bytes);
         Add(shared.fence_wait_pending_batches, batches);

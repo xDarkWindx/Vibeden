@@ -92,18 +92,19 @@ NativeAcquireFences::Mode AcquireFencesMode() {
 // The forced fence wait for an unmet native acquire (FenceManager::WaitPendingFences(true): the front waits for the
 // host GPU to finish all it was given), then the word again; its time goes to `ticks`. Called by the front after a full
 // drain (the back is idle), before it sends anything else. D5, statistics only (`probe`): the fence manager's state
-// before the wait (`known_work`, when the caller already read it after the same drain; read here otherwise), and what
-// the wait delivered; the counters below grow only when fences complete.
+// before the wait (`known_work`, when the caller already read it after the same drain; read here otherwise), what the
+// wait delivered and its time by kind; the delivery counters grow only when fences complete.
 u32 ForceFencesForAcquire(DmaPusher& dma_pusher, GPUVAddr address, bool probe, std::atomic<u64>& ticks,
                           const std::optional<VideoCommon::FenceWaitStats::FenceWork>* known_work = nullptr) {
     namespace BackStats = VideoCommon::BackStats;
     std::optional<VideoCommon::FenceWaitStats::FenceWork> fence_work;
-    u64 bytes_before = 0, image_bytes_before = 0, batches_before = 0;
+    u64 bytes_before = 0, image_bytes_before = 0, batches_before = 0, start = 0;
     if (probe) {
         fence_work = known_work ? *known_work : dma_pusher.rasterizer->PendingFenceWork();
         bytes_before = BackStats::shared.delivered_buffer_bytes_total.load(std::memory_order_relaxed);
         image_bytes_before = BackStats::shared.delivered_image_guest_bytes_total.load(std::memory_order_relaxed);
         batches_before = BackStats::shared.delivered_query_batches_total.load(std::memory_order_relaxed);
+        start = BackStats::Stamp();
     }
     u32 word;
     {
@@ -112,11 +113,13 @@ u32 ForceFencesForAcquire(DmaPusher& dma_pusher, GPUVAddr address, bool probe, s
         word = ReadNativeSemaphoreWord(dma_pusher, address);
     }
     if (probe) {
+        const u64 wait_ticks = BackStats::Stamp() - start;
         BackStats::NoteAcquireFenceWait(
             VideoCommon::FenceWaitStats::Classify(fence_work),
             BackStats::shared.delivered_buffer_bytes_total.load(std::memory_order_relaxed) - bytes_before,
             BackStats::shared.delivered_image_guest_bytes_total.load(std::memory_order_relaxed) - image_bytes_before,
-            BackStats::shared.delivered_query_batches_total.load(std::memory_order_relaxed) - batches_before);
+            BackStats::shared.delivered_query_batches_total.load(std::memory_order_relaxed) - batches_before,
+            wait_ticks);
     }
     return word;
 }
@@ -339,6 +342,9 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                                                      NativeAcquireFences::ReadsFenceWork(fences_mode) ? &fence_work
                                                                                                       : nullptr);
                     } else {
+                        if (probe && fences_mode == NativeAcquireFences::Mode::Quiet) {
+                            BackStats::Add(BackStats::shared.fence_wait_quiet_skipped, 1);
+                        }
                         const BackStats::ScopedSharedTime fence_time{BackStats::shared.acquire_fence_ticks};
                         dma_pusher.rasterizer->ReleaseFences(false);
                         word = ReadNativeSemaphoreWord(dma_pusher, regs.semaphore_address.SemaphoreAddress());
