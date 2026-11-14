@@ -247,6 +247,10 @@ function Resolve-ProfileSpec($cfg, $spec) {
         $labels += $profileName
         $read += $profileName
     }
+    # One profile alone (by its number, say) is that profile, not a custom run: no spec lines, no recent entry.
+    if (-not $typed -and $labels.Count -eq 1) {
+        return @{ Label = $labels[0]; Vars = $cfg.Profiles[$labels[0]]; Spec = $labels[0]; Typed = $typedSpec; Custom = $false }
+    }
     # A composition of named profiles keeps their names in the log file; anything typed is 'custom' (the .info lists
     # every variable either way).
     $label = if ($typed) { 'custom' } else { $labels -join '+' }
