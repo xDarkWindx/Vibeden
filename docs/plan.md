@@ -29,7 +29,7 @@ Nenhum desenho em aberto aqui hoje.
 | De quem | O quê | Onde |
 | --- | --- | --- |
 | Codador | etapa 1 das command lists (item 1) | `inbox/coder.md` |
-| Revisor | fila em `inbox/reviewer.md` (os itens que já voltaram estão ditos lá); falta entrar o pedido da rodada de velocidade (item 2) | `inbox/reviewer.md` |
+| Revisor | revisão de `tools/docs-check` (pedido aberto); a seguir, os diffs da rodada de velocidade (item 2), quando o planejador escrever o pedido | `inbox/reviewer.md` |
 | Usuário (Windows) | o lote, por item, com o que cada partida precisa mostrar | `windows-pending.md`; `speed-round.md` W.2 |
 | Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |
 
