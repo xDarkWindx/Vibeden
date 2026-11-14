@@ -134,3 +134,13 @@ TEST_CASE("Compaction: an empty file of only a header is kept", "[pipeline-cache
     CHECK(plan.reason.empty());
     CHECK(plan.bytes_before == Header);
 }
+
+TEST_CASE("Compaction: only a failed earlier record hands its key to a later one in the same load",
+          "[pipeline-cache-compaction]") {
+    // V7.2 item 4.
+    CHECK(ReplacesEarlier(Outcome::Failed));
+    for (const Outcome outcome :
+         {Outcome::Pending, Outcome::Built, Outcome::Stale, Outcome::Device, Outcome::Duplicate}) {
+        CHECK_FALSE(ReplacesEarlier(outcome));
+    }
+}

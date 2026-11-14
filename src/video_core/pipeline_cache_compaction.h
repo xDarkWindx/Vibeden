@@ -38,6 +38,13 @@ enum class Outcome : std::uint8_t {
     Duplicate, ///< Not queued: an earlier record of the same key was queued
 };
 
+/// V7.2 item 4: a later record of a graphics key is built in this load, in place of the earlier record that holds the
+/// key, only when that one already failed (the newer write of a pipeline an old record could not build). An earlier
+/// record still building, built, or skipped keeps the key, and the later one is a Duplicate.
+[[nodiscard]] constexpr bool ReplacesEarlier(Outcome earlier) noexcept {
+    return earlier == Outcome::Failed;
+}
+
 /// Records of no group (a stale record, whose key is not looked at) never collide with another.
 inline constexpr std::uint32_t NoGroup = ~std::uint32_t{0};
 
