@@ -654,8 +654,13 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
         if (IsValidEntry(*gpu_memory, descriptor)) {
             // Is new (registered view) on the texture cache side?
             const auto [pair, is_new_tc] = channel_state->image_views.try_emplace(descriptor);
-            if (is_new_tc)
+            if (is_new_tc) {
                 pair->second = CreateImageView(descriptor);
+                // The null view belongs to no image and is never removed: no record (V2.1).
+                if (pair->second != NULL_IMAGE_VIEW_ID) {
+                    image_view_descriptors.Record(pair->second, current_channel_id, descriptor);
+                }
+            }
             PrepareImageView(pair->second, false, false);
             channel_state->image_view_ids.insert_or_assign(map_index, pair->second);
             return pair->second;
@@ -3006,18 +3011,10 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
 
 template <class P>
 void TextureCache<P>::RemoveImageViewReferences(std::span<const ImageViewId> removed_views) {
-    for (size_t c : active_channel_ids) {
-        auto& channel_info = channel_storage[c];
-        auto it = channel_info.image_views.begin();
-        while (it != channel_info.image_views.end()) {
-            const auto found = std::ranges::find(removed_views, it->second);
-            if (found != removed_views.end()) {
-                it = channel_info.image_views.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    }
+    // The entries recorded for these views, in the active channels, that still point to them: what a scan of every
+    // active channel's map found (V2.1 of docs/speed-round.md; Frizti/Fritchii 3871de9d).
+    image_view_descriptors.Remove(removed_views, active_channel_ids,
+                                  [this](size_t c) -> auto& { return channel_storage[c].image_views; });
 }
 
 template <class P>
