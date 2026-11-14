@@ -47,6 +47,7 @@
 #include "video_core/texture_cache/render_targets.h"
 #include "video_core/texture_cache/texture_bank_reuse.h"
 #include "video_core/texture_cache/types.h"
+#include "video_core/texture_cache/view_descriptor_index.h"
 #include "video_core/textures/texture.h"
 
 namespace Tegra {
@@ -489,6 +490,11 @@ private:
 
     /// Remove image views references from the cache
     void RemoveImageViewReferences(std::span<const ImageViewId> removed_views);
+
+    /// Per image view, the (channel, descriptor) entries of the channels' image_views maps recorded for it, so that
+    /// RemoveImageViewReferences erases just those instead of scanning every map (V2.1 of docs/speed-round.md; ported
+    /// from Frizti/Fritchii 3871de9d). Filled in VisitImageView, the one place an entry enters a map.
+    ViewDescriptorIndex<ImageViewId, TICEntry> image_view_descriptors;
 
     /// Remove framebuffers using the given image views from the cache
     void RemoveFramebuffers(std::span<const ImageViewId> removed_views);
