@@ -15,6 +15,7 @@
 #include <span>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include <bit>
@@ -56,6 +57,7 @@
 #include "video_core/shader_dump_env.h"
 #include "video_core/shader_environment.h"
 #include "video_core/shader_notify.h"
+#include "video_core/pipeline_cache_compaction.h"
 #include "video_core/shader_build_stats.h"
 #include "video_core/surface.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -724,13 +726,27 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
             LoadVulkanPipelineCache(vulkan_pipeline_cache_filename, CACHE_VERSION);
     }
 
+    using VideoCommon::PipelineCacheCompaction::NoGroup;
+    using Outcome = VideoCommon::PipelineCacheCompaction::Outcome;
+    // V7.2 item 3: the record of the file that holds a graphics key (the first one read), and its group (the records
+    // of one key).
+    struct KeyOwner {
+        u32 group{};
+        size_t record{};
+    };
     struct {
         std::mutex mutex;
         size_t total{};
         size_t built{};
         bool has_loaded{};
         std::unique_ptr<PipelineStatistics> statistics;
-        std::unordered_set<GraphicsPipelineCacheKey> graphics_keys;
+        // On this thread only (LoadPipelines calls back here).
+        std::unordered_map<GraphicsPipelineCacheKey, KeyOwner> graphics_owners;
+        std::unordered_map<ComputePipelineCacheKey, u32> compute_groups;
+        u32 next_group{};
+        // V7.2 item 3: one entry per record, in file order: pushed by this thread, the outcome of a queued one set by
+        // its worker; under `mutex` both.
+        std::vector<VideoCommon::PipelineCacheCompaction::Record> records_out;
         size_t duplicates{};
         // V4.3 item 1. Read and skipped: on this thread (LoadPipelines calls back here). Built and failed: on the
         // workers, under `mutex` like `built`.
@@ -745,16 +761,26 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     if (device.IsKhrPipelineExecutablePropertiesEnabled()) {
         state.statistics = std::make_unique<PipelineStatistics>(device);
     }
+    // The record just read (its index is its place in the file, as LoadPipelines' ranges count them).
+    const auto add_record{[&state](u32 group, Outcome outcome) {
+        std::scoped_lock lock{state.mutex};
+        state.records_out.push_back({.group = group, .outcome = outcome});
+        return state.records_out.size() - 1;
+    }};
     const auto load_compute{[&](std::ifstream& file, FileEnvironment env) {
         ComputePipelineCacheKey key;
         file.read(reinterpret_cast<char*>(&key), sizeof(key));
         ++state.records;
         if (env.IsStale()) {
             ++state.stale;
+            add_record(NoGroup, Outcome::Stale);
             return;
         }
+        const auto emplaced = state.compute_groups.try_emplace(key, state.next_group);
+        state.next_group += emplaced.second ? 1 : 0;
+        const size_t record = add_record(emplaced.first->second, Outcome::Pending);
 
-        workers.QueueWork([this, key, env_ = std::move(env), &state, &callback]() mutable {
+        workers.QueueWork([this, key, record, env_ = std::move(env), &state, &callback]() mutable {
             // V4.3: a load build keeps its stages and its inline driver compile out of the in-game totals.
             VideoCommon::ShaderBuildStats::Scope measure{VideoCommon::BackStats::Enabled(),
                                                          VideoCommon::ShaderBuildStats::Event::Load};
@@ -762,6 +788,7 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
             auto pipeline{CreateComputePipeline(pools, key, env_, state.statistics.get(), false)};
             std::scoped_lock lock{state.mutex};
             ++(pipeline ? state.compute_built : state.failed);
+            state.records_out[record].outcome = pipeline ? Outcome::Built : Outcome::Failed;
             if (pipeline) {
                 compute_cache.emplace(key, std::move(pipeline));
             }
@@ -779,6 +806,7 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
 
         if (std::ranges::any_of(envs, &FileEnvironment::IsStale)) {
             ++state.stale;
+            add_record(NoGroup, Outcome::Stale);
             return;
         }
         // Older caches stored the alpha reference even with the test off (see
@@ -787,10 +815,19 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
             FixedPipelineState::PackComparisonOp(Maxwell::ComparisonOp::Always_GL)) {
             key.state.alpha_test_ref = 0;
         }
-        if (!state.graphics_keys.insert(key).second) {
+        const auto emplaced = state.graphics_owners.try_emplace(key, KeyOwner{.group = state.next_group});
+        const auto owner = emplaced.first;
+        const bool is_new = emplaced.second;
+        state.next_group += is_new ? 1 : 0;
+        if (!is_new) {
             ++state.duplicates;
+            add_record(owner->second.group, Outcome::Duplicate);
             return;
         }
+        const auto skip_for_device = [&] {
+            ++state.device_skipped;
+            owner->second.record = add_record(owner->second.group, Outcome::Device);
+        };
         if ((key.state.extended_dynamic_state != 0) !=
                 dynamic_features.has_extended_dynamic_state ||
             (key.state.extended_dynamic_state_2 != 0) !=
@@ -805,24 +842,26 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
                 dynamic_features.has_color_write_enable ||
             (key.state.dynamic_vertex_input != 0) !=
                 dynamic_features.has_dynamic_vertex_input) {
-            ++state.device_skipped;
+            skip_for_device();
             return;
         }
 
         const bool key_requests_provoking_last = key.state.provoking_vertex_last != 0;
         if (key_requests_provoking_last && !dynamic_features.has_provoking_vertex_last_mode) {
-            ++state.device_skipped;
+            skip_for_device();
             return;
         }
 
         const bool key_uses_transform_feedback = key.state.xfb_enabled != 0;
         if (key_uses_transform_feedback && key_requests_provoking_last &&
             !dynamic_features.has_provoking_vertex_tf_preserve) {
-            ++state.device_skipped;
+            skip_for_device();
             return;
         }
+        const size_t record = add_record(owner->second.group, Outcome::Pending);
+        owner->second.record = record;
 
-        workers.QueueWork([this, key, envs_ = std::move(envs), &state, &callback]() mutable {
+        workers.QueueWork([this, key, record, envs_ = std::move(envs), &state, &callback]() mutable {
             // V4.3: a load build keeps its stages and its inline driver compile out of the in-game totals.
             VideoCommon::ShaderBuildStats::Scope measure{VideoCommon::BackStats::Enabled(),
                                                          VideoCommon::ShaderBuildStats::Event::Load};
@@ -836,6 +875,7 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
 
             std::scoped_lock lock{state.mutex};
             ++(pipeline ? state.graphics_built : state.failed);
+            state.records_out[record].outcome = pipeline ? Outcome::Built : Outcome::Failed;
             if (pipeline) {
                 graphics_cache.emplace(key, std::move(pipeline));
             }
@@ -846,12 +886,13 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
         });
         ++state.total;
     }};
-    VideoCommon::LoadPipelines(stop_loading, pipeline_cache_filename, CACHE_VERSION, load_compute,
-                               load_graphics);
+    const VideoCommon::PipelineFileRead file_read{VideoCommon::LoadPipelines(
+        stop_loading, pipeline_cache_filename, CACHE_VERSION, load_compute, load_graphics)};
 
     LOG_INFO(Render_Vulkan, "Total Pipeline Count: {} ({} duplicate keys skipped)", state.total,
              state.duplicates);
-    state.graphics_keys = {};
+    state.graphics_owners = {};
+    state.compute_groups = {};
 
     std::unique_lock lock{state.mutex};
     callback(VideoCore::LoadCallbackStage::Build, 0, state.total);
@@ -860,6 +901,50 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
 
     workers.WaitForRequests(stop_loading);
     // The workers are done (or the load was stopped and a few may still run: read under their mutex, log outside it).
+    lock.lock();
+    std::vector<VideoCommon::PipelineCacheCompaction::Record> records = state.records_out;
+    lock.unlock();
+    // V7.2 item 3: rewrite the file without the records this load could not use, before the game writes to it. Nothing
+    // else writes the file now: SerializePipeline runs on serialization_thread, fed only by the back thread's builds
+    // (CreateGraphicsPipeline(), AdoptTranslatedGraphicsPipelines, CreateComputePipeline), and every frontend calls this
+    // before the guest runs (emu_thread.cpp: before gpu.Start and OnGpuReady, or with the system paused and the GPU
+    // idle on a reload; yuzu_cmd and android: before System::Run); the serialization worker was drained above. A stop
+    // rewrites nothing (the plan says so).
+    VideoCommon::ShaderBuildStats::LoadTotals compaction;
+    using File = VideoCommon::ShaderBuildStats::LoadTotals::File;
+    compaction.bytes_before = file_read.file_size;
+    if (!file_read.read) {
+        compaction.file = File::None;
+    } else if (records.size() != file_read.records.size()) {
+        // A callback that did not end its record (an exception between the key and the outcome): never guess.
+        compaction.file = File::NotRewritten;
+        compaction.reason = VideoCommon::PipelineCacheCompaction::ReasonRanges;
+    } else {
+        for (size_t index = 0; index < records.size(); ++index) {
+            records[index].begin = file_read.records[index].begin;
+            records[index].end = file_read.records[index].end;
+        }
+        const auto plan = VideoCommon::PipelineCacheCompaction::MakePlan(
+            records, file_read.header_size, file_read.file_size, stop_loading.stop_requested(),
+            file_read.read_to_end);
+        if (plan.rewrite) {
+            const bool rewritten = VideoCommon::RewritePipelineFile(pipeline_cache_filename, plan.keep,
+                                                                    plan.bytes_before, plan.bytes_after);
+            compaction.file = rewritten ? File::Rewritten : File::RewriteFailed;
+            if (rewritten) {
+                compaction.removed = plan.removed;
+                compaction.removed_failed = plan.removed_failed;
+                compaction.removed_stale = plan.removed_stale;
+                compaction.removed_duplicates = plan.removed_duplicates;
+                compaction.bytes_after = plan.bytes_after;
+            }
+        } else if (!plan.reason.empty()) {
+            compaction.file = File::NotRewritten;
+            compaction.reason = plan.reason;
+        } else {
+            compaction.file = File::NothingToRemove;
+        }
+    }
     lock.lock();
     const VideoCommon::ShaderBuildStats::LoadTotals load_totals{
         .records = state.records,
@@ -872,6 +957,14 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
         .seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - load_start).count(),
         .threads = device.HasBrokenParallelShaderCompiling() ? size_t{1} : GetTotalPipelineWorkers(),
         .stopped = stop_loading.stop_requested(),
+        .file = compaction.file,
+        .reason = compaction.reason,
+        .removed = compaction.removed,
+        .removed_failed = compaction.removed_failed,
+        .removed_stale = compaction.removed_stale,
+        .removed_duplicates = compaction.removed_duplicates,
+        .bytes_before = compaction.bytes_before,
+        .bytes_after = compaction.bytes_after,
     };
     lock.unlock();
     LOG_INFO(Render_Vulkan, "{}", VideoCommon::ShaderBuildStats::FormatLoad(load_totals));
