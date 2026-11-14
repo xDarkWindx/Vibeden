@@ -1,9 +1,10 @@
 # Handoff: codador
 
-Atualizado: 2026-11-14 (M17 fase 2, etapa B, e as chaves de bissecção de S16.37 entregues na branch `refactor-lowering`) · `dev` no commit deste handoff (último código: `b7ef48d6`; última ferramenta: `047d9535`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-14 (S16.44, ordem das escritas de compute no Vulkan, entregue na branch `compute-order`) · `dev` no commit deste handoff (último código: `b7ef48d6`; última ferramenta: `047d9535`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
+- Em curso: nenhum. S16.44 (`native-shader-gaps.md`; política `compute_write_order=barrier|legacy`, porte próprio do Fritchii `57ed438cdc`) entregue na branch `compute-order`: `95fb80f6..d8b71b28` e o commit do relato S16.45; espera revisão do diff, integração ao `dev` e a rodada do Windows (validação, piscada, A/B Ocarina e Fire Emblem contra `legacy`).
 - Em curso: nenhum. M17 fase 2, etapa B (`gpu-contract-inventory.md` 7.9.50), na branch `refactor-lowering`: `3dc6b0fd..cdb86cf0`, relato 7.9.51; aceite do zip cumprido (só os cinco computes mudam, zero não rastreado e zero descarte); espera revisão do diff e a rodada do Ocarina. Etapa A (`426ff4e8`, `a90ba798`, `a0cd294e`; relatos 7.9.47 e 7.9.49) espera revisão do diff.
 - Em curso: nenhum. Chaves de bissecção de `native-shader-gaps.md` S16.37 (`alias_copy_upload`, `front_instance_loop`, `buffer_table_depth_compare`) na branch `refactor-lowering`: `76e2f1b0..72083ed2`, relato S16.38; espera revisão do diff e uma partida por chave.
 - Em curso: nenhum. HMMA na AMD, etapa 1, entregue no branch `amd-hmma` (`hmma-design.md`, "Pedido AMD.1"), espera revisão, integração pelo planejador e a rodada do FE na RX 9070 XT. M17 fase 1 entregue (`gpu-contract-inventory.md` 7.9.43: `cf922880..047d9535`; 38 programas do Ocarina a zero acesso não rastreado), espera revisão do diff e a rodada do Ocarina fora da cabana com o A/B contra `native_table_pointers=off`. Passada de paridade de sombra entregue (S16.22: `8a335a5d`; zero vazamentos na ponta, controle em `29cdf14f` acusa os 175 `ISBEWR`). M15 entregue (S16.21: `0332423`, `4393817`), espera revisão e a porta no Windows. Cunhas do mesh resolvidas (S15.74: task e mesh sem subgrupo no perfil, lane 0; `3782668`; sem cunhas em `2fd0127`, S15.73); `5428491` (teste e recusas) espera revisão e Windows. Porta, heras e sombra: sem notícia depois da correção.
@@ -23,6 +24,7 @@ nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows e
 
 ## 4. Passagens em aberto
 
+- Para o revisor e o planejador: `95fb80f6..d8b71b28` (S16.44; relato `native-shader-gaps.md` S16.45; achado lateral do `BlitImageHelper` lá) · espera: revisão do diff e integração ao `dev`.
 - Para o planejador e o revisor: `426ff4e8`, `a90ba798`, `a0cd294e` (M17 fase 2, etapa A; relatos `gpu-contract-inventory.md` 7.9.47 e 7.9.49; desenho ajustado em 7.9.48) · espera: revisão do diff.
 - Para o planejador e o revisor: `3dc6b0fd..cdb86cf0` (M17 fase 2, etapa B; relato `gpu-contract-inventory.md` 7.9.51) e `76e2f1b0..72083ed2` (chaves de S16.37; relato `native-shader-gaps.md` S16.38) · espera: revisão do diff e integração ao `dev`.
 - Para o revisor: `fc713ed`, `1b8f10a`, `98438f9`, `e0e5184`, `746db98`, relato S15.65; e `f3023d0`, `6f846c6` `73ec512`, `3782668` e `5428491` (S15.71, S15.74) · espera: revisão do diff.

@@ -35,7 +35,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `entregue` | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
-| S16.44 | ordem das escritas de compute antes dos draws, do dispatch indireto e do `WaitForIdle` (porte próprio de `57ed438cdc`), política `compute_write_order` | `em implementação` (desenho fechado pelo planejador, pré-revisão própria) | S16.44 |
+| S16.44 | ordem das escritas de compute antes dos draws, do dispatch indireto e do `WaitForIdle` (porte próprio de `57ed438cdc`), política `compute_write_order` | `entregue` (`95fb80f6..d8b71b28`, branch `compute-order`); falta revisão do diff e o Windows (validação, piscada, A/B) | S16.45, S16.44 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -9626,3 +9626,96 @@ ponto de S16.34 com `base` e com `compute_write_order=legacy`; os três contador
 **O que derrubaria:** custo acima do orçamento num jogo de referência (aí o padrão volta a `legacy` e a barreira fica
 selecionável, com o item aberto); erro de validação ou `device lost` com a barreira (volta a `legacy` e o desenho é
 revisto).
+
+### S16.45 Relato: ordem das escritas de compute no Vulkan, política `compute_write_order` (codador, 2026-11-14; `95fb80f6..d8b71b28`)
+
+```text
+Item: S16.44. Commits: `95fb80f6..d8b71b28` (4 commits de código) e o commit deste relato, branch `compute-order` sobre `d9efb4cc`. Relato: `native-shader-gaps.md` S16.45.
+Harnesses: policy-harness: 57 casos / 736 asserções (56 / 695 no primeiro commit), -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12, scenarios.py verde; storage-cache-harness (inclui back_thread_stats.h): 27 casos, todas as execuções verdes.
+Mutações: 22 de 22 novas derrubadas por asserção (17 do cabeçalho, 5 do registro); rodada completa do `policy-harness/mutants.sh` na ponta: 109 de 109 derrubadas, controle 0 de 59, controles do executor 10 classificados corretamente.
+msvc-check: `sh tools/msvc-check/run.sh d9efb4cc` na ponta: 9 file(s): 9 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `vk_rasterizer.cpp`, `vk_scheduler.cpp`, `vk_scheduler.h`, `back_thread_stats.cpp` (sintaxe só pelo msvc-check).
+Só o Windows confirma: a linha `[Policy] effective` com `compute_write_order=barrier`; nenhum erro de validação nem `device lost`; a piscada no ponto de S16.34 com `base` e com `compute_write_order=legacy`; os três contadores novos; o custo (A/B).
+Custo esperado: caminho por dispatch, por render pass depois de dispatch e por `WaitForIdle`, em todos os jogos (Vulkan); medida que falta: A/B Ocarina e Fire Emblem, `base` contra `EDEN_POLICY=compute_write_order=legacy`, no mesmo dia.
+Lacunas locais decididas: onde mora o bit e quem guarda o modo (o `Scheduler`); a forma do helper do rasterizador; o harness dos testes do cabeçalho (o `policy-harness`); a linha de estatística como linha nova.
+Parei por: fim da entrega.
+```
+
+**O que mudou (verificado no diff).**
+
+| commit | o quê |
+| --- | --- |
+| `95fb80f6` | `renderer_vulkan/compute_write_order.h`, puro (só inteiros): `Mode`, `DispatchForm`, os estágios e acessos com os valores do Vulkan, `DispatchBarrier(mode, form)`, `kRenderPassBarrier`, `WaitForIdleRecipe(mode)` e o `Tracker` (`NoteDispatch`, `TakeRenderPassBarrier`). Testes em `src/tests/video_core/compute_write_order.cpp` (3 casos, máscaras esperadas escritas como números do Vulkan), ligados ao `policy-harness` e ao alvo `tests` |
+| `a7e0ce6d` | 13ª entrada do registro L4: `compute_write_order`, `barrier` (padrão; `experimental`, "new default; A/B against legacy owed before main") e `legacy` (`compat`); `Snapshot::compute_write_order_barrier`; caso em `policy.cpp`; `env-switches.md` |
+| `e901b647` | os três sítios: `RasterizerVulkan::DispatchCompute` (helper `RecordDispatchBarrier` antes do dispatch direto e do indireto; `Scheduler::NoteComputeDispatch` depois de gravar cada um), `Scheduler::BeginRenderPassImpl` (toma o bit e grava a barreira no mesmo comando do `BeginRenderPass`, antes dele), `RasterizerVulkan::WaitForIdle` (barreira de pipeline em `barrier`, o par de eventos em `legacy`). `static_assert` das constantes do cabeçalho contra `VK_*` nos dois `.cpp`, e da receita `legacy` do dispatch direto contra as máscaras de antes |
+| `d8b71b28` | três contadores em `BackStats::Shared` e uma linha nova no relatório |
+
+**Onde mora o bit (decisão local, verificada no modelo de gravação).** `Scheduler::Record` é chamado pela thread que grava
+(a de trás); os lambdas rodam no worker. O estado `state` (render pass atual) já é da thread que grava, sem lock, e
+`BeginRenderPassImpl` roda nela (chamado por `RequestRenderpass` e `RealizeDeferredClear`). O bit é um membro do
+`Scheduler` ao lado de `state` (`ComputeWriteOrder::Tracker compute_write_order`), posto por `NoteComputeDispatch` (o
+rasterizador, na mesma thread) e tomado em `BeginRenderPassImpl`; o lambda leva o `bool` por cópia. `Flush` e
+`SubmitExecution` não tocam nele (a barreira continua devida no command buffer seguinte, e uma barreira de pipeline ordena
+contra tudo o que veio antes na ordem de submissão da fila). O modo é lido uma vez de `Core::Policy::Session()` no
+construtor do `Scheduler`; o rasterizador o pede ao scheduler (`ComputeWriteOrderMode`), sem segunda leitura.
+
+**Sítios que gravam dispatch, procurados (`grep` de `Dispatch(` e `DispatchIndirect(` em `renderer_vulkan/`):**
+- `vk_rasterizer.cpp`, `DispatchCompute`: os dois que a política trata.
+- `vk_compute_pass.cpp`: `Uint8Pass::Assemble`, `QuadIndexedPass::Assemble`, `ConditionalRenderingResolvePass::Resolve`,
+  `QueriesSegmentSumPass::Run`, `QueriesPrefixScanPass::Run`, `ASTCDecoderPass::AssembleInto`,
+  `BlockLinearUnswizzle3DPass::UnswizzleChunk` gravam a sua barreira depois do dispatch; `BcEncoderPass::Encode` não, mas o
+  chamador (`vk_texture_cache.cpp`, depois de `bc_encoder_pass->Encode`) grava `COMPUTE_SHADER` → `TRANSFER`,
+  `SHADER_WRITE` → `TRANSFER_READ`. Nenhum foi mudado e nenhum põe o bit.
+- `present/lsfg_*.cpp` e `vk_turbo_mode.cpp`: command buffers próprios, fora do scheduler. Não mudados.
+- Não há fallback de mesh que grave dispatch.
+
+**Achado lateral (fora do escopo, não mudado):** `BlitImageHelper` (`blit_image.cpp`, `BlitColor` e a cópia de
+profundidade/stencil) abre render pass **dentro do próprio comando** (`BeginRenderPass` local), sem passar por
+`BeginRenderPassImpl`; esses render passes não recebem a barreira de compute para gráficos nem consomem o bit. A
+referência tem o mesmo buraco. Se a fonte de um blit for imagem escrita por compute logo antes, a leitura dele continua
+sem dependência declarada (hipótese; sem ocorrência conhecida). Fica para o planejador.
+
+**Validade das máscaras (conferida contra a especificação, sem camada de validação na nuvem).** `MEMORY_READ` e
+`MEMORY_WRITE` valem com qualquer estágio; `SHADER_WRITE` com `COMPUTE_SHADER`; as barreiras de dispatch e de render pass
+são gravadas fora de render pass (depois de `RequestOutsideRenderPassOperationContext`, e antes do `BeginRenderPass`). A
+barreira do `WaitForIdle` usa como origem os mesmos estágios que o `SetEvent`/`WaitEvents` já usavam (inclusive geometria,
+tesselação e transform feedback condicionado ao suporte): não traz VUID de estágio que o código de antes não tivesse. O
+wrapper troca para `vkCmdPipelineBarrier2` quando existe, convertendo as máscaras como em toda barreira do backend.
+
+**Testes e mutações.** Casos novos (`[policy-pure]`): "the render pass barrier comes once, and only after a dispatch",
+"legacy records what the backend recorded before S16.44", "barrier records the masks of the design" (cabeçalho), e
+"policy compute_write_order: barrier by default, legacy selectable, said in the effective line; no alias" (registro). As
+linhas efetivas esperadas dos outros casos passam a terminar em `, compute_write_order=barrier (origin: default;
+experimental: new default; A/B against legacy owed before main; boundary: process)`. Mutações novas em
+`tools/policy-harness/mutants.py`: 17 do cabeçalho (`cwo-*`: o bit não é limpo, o modo ignorado, a barreira sem dispatch,
+o `NoteDispatch` perdido, o teste de modo invertido, barreira no indireto em `legacy`, `legacy` alargado, sem
+`DRAW_INDIRECT`, destino só leitura (o da referência), `GRAPHICS_COMPUTE_TRANSFER` sem `TRANSFER`, valor de estágio errado,
+acesso de origem e estágio de destino do render pass, render pass sem barreira, `WaitForIdle` com evento em `barrier` e sem
+evento em `legacy`, destino do `WaitForIdle` só leitura), cada uma derrubada por asserção (rodada isolada no primeiro
+commit: 17 de 17, controle 0 de 58); 5 do registro (`compute-order-*`), 5 de 5 (controle 0 de 59).
+
+**Estatística nova (texto exato, uma linha nova depois de `Native storage bindings (7.9.2)`, só com
+`EDEN_BACK_THREAD_STATS`):** `Compute write order (S16.44): compute-to-graphics barriers recorded {:.0f}/s; indirect
+dispatches recorded {:.0f}/s; WaitForIdle calls {:.0f}/s`. A primeira conta as barreiras que `BeginRenderPassImpl` grava
+(zero com `legacy`); a segunda, os dispatches indiretos gravados (os dois modos); a terceira, toda chamada de
+`WaitForIdle` (os dois modos). Nenhum texto existente do relatório mudou.
+
+**O que continua rodando com as estatísticas desligadas (custo, `AGENTS.md` 5.10), por modo `barrier`:** por dispatch, a
+escolha da receita (um ramo sobre o modo guardado), um `Record` da barreira (o direto já tinha um; o indireto ganha um) e
+a escrita do bit; por `BeginRenderPassImpl`, um teste e uma escrita do bit, um `bool` a mais no lambda e, depois de
+dispatch, uma barreira; por `WaitForIdle`, uma barreira no lugar de dois comandos de evento; três testes de
+`BackStats::Enabled()`. Na GPU, as barreiras serializam compute e gráficos onde antes podiam se sobrepor: é aí que pode
+estar o custo, e só o A/B diz. Em `legacy`, os mesmos testes de CPU e os comandos de antes.
+
+**Suposições herdadas da referência.** Basta a barreira no começo do próximo render pass; leitores que não são draw (cópias
+de download do cache de buffers, blits do `BlitImageHelper`) ficam com as barreiras que já têm. A barreira do render pass
+tem como origem só `COMPUTE_SHADER` (as escritas de transferência continuam ordenadas pelas barreiras do cache de buffers e
+pela barreira de antes do dispatch).
+
+**Não rodou.** Windows (nada disto foi compilado pelo MSVC nem rodou com a camada de validação); nenhum harness grava
+comandos do Vulkan, então a fiação dos três sítios só foi conferida por leitura e pelo `msvc-check`; os outros harnesses
+(nenhum cobre `vk_rasterizer.cpp` nem `vk_scheduler.cpp`).
+
+**Para `tools/README.md` e `AGENTS.md` 6 (texto sugerido; o codador não edita o `AGENTS.md`):** na linha "Políticas
+(L4)", acrescentar depois do comando: "também os casos puros de `renderer_vulkan/compute_write_order.h`
+(`src/tests/video_core/compute_write_order.cpp`, S16.44; não cobre a gravação no rasterizador nem no scheduler)".
