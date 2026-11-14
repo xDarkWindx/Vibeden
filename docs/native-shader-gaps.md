@@ -35,7 +35,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `entregue` | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
-| S16.44 | ordem das escritas de compute antes dos draws, do dispatch indireto e do `WaitForIdle` (porte próprio de `57ed438cdc`), política `compute_write_order` | desenho `aprovado` (pré-revisão do planejador) | S16.44 |
+| S16.44 | ordem das escritas de compute antes dos draws, do dispatch indireto e do `WaitForIdle` (porte próprio de `57ed438cdc`), política `compute_write_order` | `em implementação` (desenho fechado pelo planejador, pré-revisão própria) | S16.44 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
