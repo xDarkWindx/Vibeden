@@ -83,14 +83,24 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   módulos não são comparáveis entre os dois hosts. O padrão sem a variável não mudou (deixa para o revisor: trocar o
   padrão). Os caches de pipelines não trazem programa que o zip não tenha; trazem a chave e as variantes de ambiente
   (183 programas do Ocarina e 174 do FE leem outras palavras de cbuf em outro pipeline).
-- **DECISÃO DO USUÁRIO (2026-11-14): "se não houver regressão no Fire Emblem, jogamos pra main."** Quando a partida
-  do FE chegar (critério escrito na primeira linha de `windows-pending.md`) e passar: `git fetch origin`, conferir que o
-  `main` é ancestral do `dev` e `git push origin dev:main` (sem merge; `AGENTS.md` 3). Vai por decisão do usuário, fora
-  da regra do marco: **o código destes dias não passou pelo papel revisor** (`inbox/reviewer.md`, itens 12 a 21, ficam
-  abertos e a revisão vem depois) e os A/B de padrão novo ficam devidos e ditos no relato. A fase 2 de M17 está só na
-  branch `refactor-lowering`: o `dev` não tem item pela metade. A sombra que pisca não condiciona o `main` (o usuário
-  pôs só o FE como condição). **Também confirmado ("exatamente"): depois da sombra, destravar a rodada de otimização
-  (R1), começando pelos drenos de `macro memory` e pela recriação do alvo de resolução dinâmica.**
+- **PORTÃO DO `main` (usuário, 2026-11-14): "se não houver regressão no Fire Emblem, jogamos pra main", e logo depois:
+  "depois de terminar todas essas fases de refatoração e melhorias, claro."** O `main` **não** avança quando a próxima
+  partida do FE chegar; avança no fim desta linha de trabalho, com o FE como última conferência. Lista do que fecha a
+  linha (leitura do planejador; o usuário corrige se faltar ou sobrar):
+  1. fase 2 de M17: etapa A (na branch), etapa B (cache de buffers, com a contagem de dispatches por programa e o memo de
+     compute), integração e rodada;
+  2. a sombra que pisca: causa achada e corrigida, ou mitigada com política;
+  3. modo selecionável para P-2a e C-2 e a regra da view nula da tabela de sombras (lote de chaves);
+  4. refatoração: a análise ampla (critérios mais acima nesta seção) e os blocos escolhidos dela; os mecanismos D a F de
+     `architecture-plan.md` 12.5 (canal único de degradação, contadores de ligação, relatório de saúde);
+  5. **conferência final: FE sem regressão** (critério na linha do FE em `windows-pending.md`), e então `git fetch
+     origin`, conferir que o `main` é ancestral do `dev` e `git push origin dev:main` (sem merge; `AGENTS.md` 3).
+  Vai por decisão do usuário: o que não tiver passado pelo papel revisor até lá fica dito no relato, com os itens de
+  `inbox/reviewer.md` abertos. **A rodada de otimização (R1) fica para depois do `main`** (leitura do planejador:
+  "melhorias" são as de imagem e confiabilidade em curso; o `main` serve de ponto estável antes de mexer em caminho
+  quente). Ordem confirmada para ela ("exatamente"): drenos de `macro memory` e recriação do alvo de resolução dinâmica.
+  Uma partida do FE antes do fim continua útil como aviso cedo (a reestruturação muda a tradução de todo nativo), sem
+  decidir nada.
 - **Outra sessão mexeu no `vibeden.ps1` em 2026-11-14 (`afc60507..e80b389d`):** perfil composto e variável digitada no
   `run`. Empurra direto no `dev`: sempre `git fetch origin dev` e conferir antes de cada push.
 - **Rodada do marco, primeira partida (2026-11-14; `native-shader-gaps.md` S16.34):** o `dev` `1b3b73bd` compila no
