@@ -109,14 +109,17 @@ using VideoCommon::FileEnvironment;
 using VideoCommon::GenericEnvironment;
 using VideoCommon::GraphicsEnvironment;
 
-// The pipeline cache version: this backend's base plus the translation revision both shader caches share
-// (shader_recompiler/translation_revision.h, where the history of the bumps is). Bump TRANSLATION_REVISION for a change
-// of the shared translation's output; bump this base only for a change that only the Vulkan translation sees (as the
-// compute storage buffer limit of inventory 7.9.50, the base's last bump, 38 -> 39).
+// The pipeline cache version: this backend's base plus the record revision both shader caches share
+// (shader_recompiler/translation_revision.h, where the rule and the history of the bumps are). A change of what a
+// record means bumps RECORD_REVISION; a change of only what is computed from a record bumps TRANSLATION_REVISION, which
+// does not drop the cache (the load translates every record again). Bump this base only for a change of what a record
+// means that only the Vulkan translation sees (as the compute storage buffer limit of inventory 7.9.50, the base's last
+// bump, 38 -> 39).
 constexpr u32 CACHE_VERSION_BASE = 39;
-constexpr u32 CACHE_VERSION = CACHE_VERSION_BASE + Shader::TRANSLATION_REVISION;
-// R1 (docs/architecture-plan.md 12.6) kept the number the cache had when the revision was split out.
-static_assert(Shader::TRANSLATION_REVISION != 7 || CACHE_VERSION == 46);
+constexpr u32 CACHE_VERSION = CACHE_VERSION_BASE + Shader::RECORD_REVISION;
+// R1 (docs/architecture-plan.md 12.6) and the split of the record revision (docs/speed-round.md V7.2) kept the number
+// the cache had: the caches written before them stay valid.
+static_assert(Shader::RECORD_REVISION != 8 || CACHE_VERSION == 47);
 constexpr size_t VULKAN_CACHE_FLUSH_PIPELINES = 128;
 constexpr size_t VULKAN_CACHE_FLUSH_MIN_SECONDS = 30;
 constexpr std::array<char, 8> VULKAN_CACHE_MAGIC_NUMBER{'y', 'u', 'z', 'u', 'v', 'k', 'c', 'h'};

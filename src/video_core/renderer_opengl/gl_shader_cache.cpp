@@ -56,13 +56,15 @@ using VideoCommon::LoadPipelines;
 using VideoCommon::SerializePipeline;
 using Context = ShaderContext::Context;
 
-// The shader cache version: this backend's base plus the translation revision both shader caches share
-// (shader_recompiler/translation_revision.h, where the history of the bumps is). Bump this base only for a change that
-// only the OpenGL translation sees.
+// The shader cache version: this backend's base plus the record revision both shader caches share
+// (shader_recompiler/translation_revision.h, where the rule and the history of the bumps are). TRANSLATION_REVISION does
+// not drop the cache (the load translates every record again). Bump this base only for a change of what a record means
+// that only the OpenGL translation sees.
 constexpr u32 CACHE_VERSION_BASE = 17;
-constexpr u32 CACHE_VERSION = CACHE_VERSION_BASE + Shader::TRANSLATION_REVISION;
-// R1 (docs/architecture-plan.md 12.6) kept the number the cache had when the revision was split out.
-static_assert(Shader::TRANSLATION_REVISION != 7 || CACHE_VERSION == 24);
+constexpr u32 CACHE_VERSION = CACHE_VERSION_BASE + Shader::RECORD_REVISION;
+// R1 (docs/architecture-plan.md 12.6) and the split of the record revision (docs/speed-round.md V7.2) kept the number
+// the cache had: the caches written before them stay valid.
+static_assert(Shader::RECORD_REVISION != 8 || CACHE_VERSION == 25);
 
 template <typename Container>
 auto MakeSpan(Container& container) {
