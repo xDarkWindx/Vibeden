@@ -1,0 +1,47 @@
+# Handoff da branch `refactor-lowering` (linha paralela ao `dev`)
+
+Atualizado: 2026-11-14 (manhã). Estado e ponteiros desta linha, só. Existe porque o usuário passou o `dev` ao revisor e a
+outro planejador (2026-11-14: "revisor e outro planejador vão cuidar da dev… decida o próximo passo agressivo aqui nesta
+branch") e dois planejadores não editam o mesmo `handoff-planner.md`. Quem trabalha aqui lê `AGENTS.md`, este arquivo e o
+doc do item; não edita `handoff-planner.md` nem `windows-pending.md` (são do `dev`).
+
+## 1. Agora
+
+- **O que a branch é:** o `dev` `b5ebb5b7` mais 28 commits dos blocos de refatoração R1 a R5 e R7
+  (`architecture-plan.md` 12.6.1 a 12.6.11; SHAs depois do rebase em 12.6.11). A tradução não mudou em nenhum bloco
+  (impressão digital do zip, digest `1c938d85`). Nada da branch foi compilado pelo MSVC.
+- **Onde está no remoto:** só em `origin/tempo`, dentro de commits de merge cujo **primeiro pai é a ponta da branch**
+  (push sem `--force`; o `origin/refactor-lowering` guarda um histórico antigo e sobrescrevê-lo foi recusado pelo sistema
+  de permissões: não contornar). Recuperar: `git fetch origin tempo` e `git branch refactor-lowering <ponta do tempo>^1`.
+  O usuário compila uma ponta com `vibeden.ps1 pai -Commit <sha>` (a segunda árvore), o que dá o A/B contra o `dev` no
+  mesmo dia sem mexer na árvore principal.
+- **Decisão do passo agressivo (planejador, 2026-11-14, depois de reler `perf-ledger.md` M.1 a M.2.1, 5, 6 e 6.1,
+  `future-optimizations-plan.md`, `ocarina-walk-design.md` 30 e 37 e `native-shader-gaps.md` S16.43):** abrir aqui, já,
+  a **rodada de velocidade**, sem esperar o `main`, como um **pacote de portes da referência com ganho medido**, num
+  build só, cada um atrás de política. Motivo: a referência roda a mesma cena do Ocarina com o mesmo trabalho por
+  quadro a 42 a 45 FPS contra os nossos ~28 (`perf-ledger.md`, A1), tem a mesma divisão frente/trás e chegou lá por
+  uma pilha de correções pequenas com número (submits vazios, reports e fences sem alocação, dreno de `FenceRelease`,
+  escrita de registrador repetida, coletor de texturas, apagar imagem); nós só portamos as de imagem. O `dev` fica
+  estável para a rodada da sombra; o risco fica aqui. Doc do item: `docs/speed-round.md` (a criar com o levantamento).
+- **Ordem:** (1) levantamento de leitura dos candidatos contra a ponta da referência e contra esta árvore (subagente),
+  conferido pelo planejador; (2) desenhos curtos por grupo em `speed-round.md`; (3) codador por grupo, um por vez;
+  (4) no mesmo build, a medida de carga e engasgo de shader (P7 de `perf-ledger.md` 4), que é a prioridade que o usuário
+  deu para a rodada e decide o passo seguinte (tradução fora da thread da GPU, pré-compilação); (5) ponta guardada no
+  `tempo` e roteiro de A/B contra o `dev` para o usuário.
+- **Alvo, dito como hipótese:** Ocarina parado na saída da cabana de ~28 para 33 FPS ou mais com o primeiro pacote; o
+  número de cada item é o que o commit da referência diz, numa RTX 4080, e só a nossa medida vale.
+
+## 2. Leia antes de agir
+
+- `docs/perf-ledger.md`: M.1 (onde o tempo vai), M.2 (a fila), 6 e 6.1 (os portes candidatos), 0 e 3 (métricas).
+- `AGENTS.md` 4 (orçamento, forks primeiro, políticas), 4.1 e 7.
+
+## 3. Aguardando validação
+
+- Tudo da branch espera o primeiro build MSVC. O que cada bloco precisa mostrar: `architecture-plan.md` 12.6.6 (R5) e os
+  relatos 12.6.1 a 12.6.9.
+
+## 4. Decisões vigentes desta linha
+
+- A branch só anda por cima do `dev` (rebase, sem merge); a integração é decisão de quem cuida do `dev`.
+- Fecham a refatoração do portão do `main`: R1 a R5 e R7. R6, R8 a R12 ficam para depois (12.6.10).
