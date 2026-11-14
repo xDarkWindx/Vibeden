@@ -14,6 +14,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
+. "$root/tools/native-shader-harness/build_identity.sh"
 ir=${NATIVE_IR_OUT:-"${TMPDIR:-/tmp}/native-ir"}
 out=${NATIVE_MESH_OUT:-"${TMPDIR:-/tmp}/native-mesh"}
 : "${NATIVE_MESH_SIRIT:?set NATIVE_MESH_SIRIT to the Sirit v1.0.5 source}"
@@ -29,6 +30,8 @@ root, sirit, ir, out, headers = [Path(x).resolve() for x in sys.argv[1:]]
 sources = [sirit / 'src/sirit.cpp', *sorted((sirit / 'src/instructions').glob('*.cpp')),
            *sorted((root / 'src/shader_recompiler/backend/spirv').glob('*.cpp'))]
 flags = f'-std=c++20 -O0 -g0 -w -DFMT_HEADER_ONLY -I {ir}/fmtinc -I {headers} -I {ir}/spvinc -I {sirit}/include -I {sirit}/src -I {root}/src'
+# The identity of this build (build_identity.sh): resolved root, the compile command (it carries the Sirit folder) and the sources.
+(out / 'build-identity.candidate').write_text(f'root: {root}\ncxx: g++ {flags}\nsources:\n' + ''.join(f'{x}\n' for x in sources))
 lines = ['.DELETE_ON_ERROR:', 'all: ' + ' '.join(str(out / f'{i}.o') for i in range(len(sources)))]
 for i, src in enumerate(sources):
     obj = out / f'{i}.o'
@@ -39,6 +42,7 @@ for i, src in enumerate(sources):
 lines += [f'-include $(wildcard {out}/*.d)']
 (out / 'objects.mk').write_text('\n'.join(lines) + '\n')
 PY
+    build_identity_sync "$2" "$2/build-identity.candidate"
     make -s -j "$(nproc)" -f "$2/objects.mk"
 }
 

@@ -20,7 +20,8 @@
 #        NATIVE_IR_BACKEND_OBJ  SPIR-V backend and Sirit objects to link (for EDEN_NATIVE_SPIRV_CHECK)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-root="$here/../.."
+root=$(cd "$here/../.." && pwd -P)
+. "$here/build_identity.sh"
 out=${NATIVE_IR_OUT:-"${TMPDIR:-/tmp}/native-ir"}
 test=${NATIVE_IR_TEST:-native_shader.cpp}
 spec=${1:-"Native full warp*,Native scalar attribute*,Native predicated loop*,Native unsigned global*,Native mip count*,Native global reduction*"}
@@ -45,6 +46,9 @@ list="$out/sources.txt"
 # consumer, a failing compile fails this script (make stops, and .DELETE_ON_ERROR removes the half-written object), and
 # an object whose source left the list (or has no dependency file) is deleted, and a recipe deletes its object before
 # compiling, so a stale object can never reach the link.
+# The objects of $out/obj belong to one build identity (tree root, compile command, source list): see build_identity.sh.
+{ echo "root: $root"; echo "cxx: g++ $flags"; echo "sources:"; cat "$list"; } > "$out/obj/build-identity.candidate"
+build_identity_sync "$out/obj" "$out/obj/build-identity.candidate"
 mk="$out/objects.mk"
 {
     echo ".DELETE_ON_ERROR:"
