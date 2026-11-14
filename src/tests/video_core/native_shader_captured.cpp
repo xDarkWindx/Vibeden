@@ -51,41 +51,67 @@ using NativeShaderTests::EmptyEnvironment;
 // translation-time counts of the silent paths that Shader::Info carries, so that a question such as "is this path live
 // in the game?" is answered over the dump archive and not by waiting for a run. The undefined values are also counted
 // by their uses: an operand of a phi (no write on some path) or of any other instruction (no write on any path to it).
-void ReportInfo(const std::filesystem::path& path, IR::Program& program) {
-    const char* const report = std::getenv("EDEN_NATIVE_INFO_REPORT");
-    if (report == nullptr) {
-        return;
-    }
-    u32 instructions{};
-    u32 phi_uses{};
-    u32 direct_uses{};
-    for (IR::Block* const block : program.post_order_blocks) {
-        for (IR::Inst& inst : block->Instructions()) {
-            ++instructions;
-            const bool phi{inst.GetOpcode() == IR::Opcode::Phi};
-            for (size_t index = 0; index < inst.NumArgs(); ++index) {
-                const IR::Value arg{inst.Arg(index)};
-                if (arg.IsImmediate()) {
-                    continue;
-                }
-                const IR::Opcode opcode{arg.InstRecursive()->GetOpcode()};
-                if (opcode == IR::Opcode::UndefU1 || opcode == IR::Opcode::UndefU32) {
-                    ++(phi ? phi_uses : direct_uses);
+/// One line per translated program in EDEN_NATIVE_INFO_REPORT. Made after the translation and written when it goes out of
+/// scope, after the emission (or the exception that stops it), so that the degradations the SPIR-V backend records are
+/// in it (R4, docs/architecture-plan.md 12.6).
+class InfoReport {
+public:
+    InfoReport(const std::filesystem::path& path_, const IR::Program& program_)
+        : report{std::getenv("EDEN_NATIVE_INFO_REPORT")}, path{path_}, program{program_} {
+        if (report == nullptr) {
+            return;
+        }
+        for (IR::Block* const block : program.post_order_blocks) {
+            for (const IR::Inst& inst : block->Instructions()) {
+                ++instructions;
+                const bool phi{inst.GetOpcode() == IR::Opcode::Phi};
+                for (size_t index = 0; index < inst.NumArgs(); ++index) {
+                    const IR::Value arg{inst.Arg(index)};
+                    if (arg.IsImmediate()) {
+                        continue;
+                    }
+                    const IR::Opcode opcode{arg.InstRecursive()->GetOpcode()};
+                    if (opcode == IR::Opcode::UndefU1 || opcode == IR::Opcode::UndefU32) {
+                        ++(phi ? phi_uses : direct_uses);
+                    }
                 }
             }
         }
     }
-    std::ofstream output(report, std::ios::app);
-    output << path.filename().string() << " instructions=" << instructions
-           << " untracked_global=" << program.info.untracked_global_accesses
-           << " no_low_address=" << program.info.untracked_global_no_low_address
-           << " undefined_u32=" << program.info.undefined_u32_values
-           << " undefined_u1=" << program.info.undefined_u1_values << " undefined_phi_uses=" << phi_uses
-           << " undefined_direct_uses=" << direct_uses
-           // Inventory 7.9.46: at the end, so the fields before them compare with reports written before.
-           << " dropped=" << program.info.storage_candidates_dropped
-           << " undeclared_leaves=" << program.info.undeclared_dynamic_pointer_leaves << '\n';
-}
+    InfoReport(const InfoReport&) = delete;
+    InfoReport& operator=(const InfoReport&) = delete;
+
+    ~InfoReport() {
+        if (report == nullptr) {
+            return;
+        }
+        std::ofstream output(report, std::ios::app);
+        output << path.filename().string() << " instructions=" << instructions
+               << " untracked_global=" << program.info.untracked_global_accesses
+               << " no_low_address=" << program.info.untracked_global_no_low_address
+               << " undefined_u32=" << program.info.undefined_u32_values
+               << " undefined_u1=" << program.info.undefined_u1_values << " undefined_phi_uses=" << phi_uses
+               << " undefined_direct_uses=" << direct_uses
+               // Inventory 7.9.46: at the end, so the fields before them compare with reports written before.
+               << " dropped=" << program.info.storage_candidates_dropped
+               << " undeclared_leaves=" << program.info.undeclared_dynamic_pointer_leaves;
+        // R4: every entry of the degradation list that is not one of the fields above, by its name, after them.
+        for (const Shader::DegradationEntry& entry : Shader::DEGRADATIONS) {
+            if (!entry.mirrored) {
+                output << ' ' << entry.name << '=' << program.info.degradations.Count(entry.id);
+            }
+        }
+        output << '\n';
+    }
+
+private:
+    const char* report;
+    const std::filesystem::path& path;
+    const IR::Program& program;
+    u32 instructions{};
+    u32 phi_uses{};
+    u32 direct_uses{};
+};
 
 // The code of a dumped program as DumpImpl wrote it: loaded from `start` (the environment's initial offset, or 0x50
 // for a compute dump without one), the zero words that pad the file dropped unless they belong to the native address
@@ -920,7 +946,7 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
             Shader::Maxwell::Flow::CFG cfg{env, flow_pool, cfg_start};
             step = "translate";
             auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
-            ReportInfo(path, program);
+            const InfoReport report{path, program};
             // Inventory 7.9.46 point 9: the translated IR of each compute program, as the other two dump cases write it.
             if (const char* out = std::getenv("EDEN_NATIVE_IR_DUMP")) {
                 std::filesystem::create_directories(out);
@@ -1091,7 +1117,7 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
             Shader::Maxwell::Flow::CFG cfg{env, flow_pool, dump_env.start_address + static_cast<u32>(sizeof(Shader::ProgramHeader))};
             step = "translate";
             auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
-            ReportInfo(path, program);
+            const InfoReport report{path, program};
             if (const char* out = std::getenv("EDEN_NATIVE_IR_DUMP")) {
                 std::filesystem::create_directories(out);
                 std::ofstream ir(std::filesystem::path{out} / (path.stem().string() + ".ir"));
@@ -1227,7 +1253,7 @@ TEST_CASE("Dumped fragment, vertex and geometry programs translate and emit with
             step = "translate";
             auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
             ++count.translated;
-            ReportInfo(path, program);
+            const InfoReport report{path, program};
             if (const char* out = std::getenv("EDEN_NATIVE_IR_DUMP")) {
                 std::filesystem::create_directories(out);
                 std::ofstream ir(std::filesystem::path{out} / (path.stem().string() + ".ir"));
