@@ -87,6 +87,7 @@ add_executable(tests
     video_core/front_instance_loop.cpp
     video_core/compute_write_order.cpp
     video_core/native_acquire_fences.cpp
+    video_core/descriptor_table.cpp
     input_common/calibration_configuration_job.cpp
 )
 

@@ -19,7 +19,7 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   `gpu-timestamp-harness` (`run.sh` and `mutants.py`; the native GPU report timestamp of P-1),
   `register-write-harness` (`run.sh` and `mutants.py`; the repeated register write table of D3),
   `back-stats-harness` (`run.sh` and `mutants.py`; the real `back_thread_stats.cpp` `Report` and `BeginSession` with the log captured: two sessions, the drain of the first report of a session, Stats-B1; the levels of the report, `docs/back-thread-split-plan.md` 3.29: the real parser, the lines of each level, the eight alarms, the header and the announcement, and one basic report read by `tools/perf-report`; fetches the fmt 10 headers once),
-  `cq-harness` (`run.sh` and `mutants.py`; the hot path items of `docs/perf-ledger.md` 9.2: CQ4's page map and CQ5's method class table; C-2's front instance loop tracker, `docs/ocarina-walk-design.md` 38; `fmt.sh` fetches the fmt 12 headers once),
+  `cq-harness` (`run.sh` and `mutants.py`; the hot path items of `docs/perf-ledger.md` 9.2: CQ4's page map and CQ5's method class table; C-2's front instance loop tracker, `docs/ocarina-walk-design.md` 38; the deferred clear of the descriptor table, V2.1 of `docs/speed-round.md`; `fmt.sh` fetches the fmt 12 headers once),
   `native-mesh-harness` (`run.sh` and `mutants.py`; task and mesh SPIR-V emission with the real backend and Sirit, B4
   step 5), `mesh-state-harness` (`run.sh` and `mutants.py`; `video_core/mesh_state.h`, `mesh_draw.h` and `mesh_stats.h`, B4 steps 6 to 8).
 - `native-shader-harness/fingerprint.sh check|check-modules|write` (R1 of `docs/architecture-plan.md` 12.6): the hidden case

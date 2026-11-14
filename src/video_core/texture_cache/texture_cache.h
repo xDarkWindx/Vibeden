@@ -642,7 +642,7 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
     auto const map_index = index | (compute ? Common::SlotId::TAGGED_VALUE : 0);
     // Statistics: whether the entry was read before, to tell a rewritten entry from a first read (Read says "new" for both).
     const bool stats = BackStats::Enabled();
-    const bool read_before = stats && (table.read_descriptors[index / 64] & (1ULL << (index % 64))) != 0;
+    const bool read_before = stats && table.IsRead(index);
     // Is new (on the tegra engine side)?
     auto const [descriptor, is_new] = table.Read(*gpu_memory, index);
     if (is_new) {
@@ -1683,10 +1683,14 @@ void TextureCache<P>::InvalidateScale(Image& image) {
     image.image_view_infos.clear();
     for (size_t c : active_channel_ids) {
         auto& channel_info = channel_storage[c];
-
+#ifndef NDEBUG
+        // A walk over every entry of every channel for each image: debug builds only (V2.1 of
+        // docs/speed-round.md; Frizti/Fritchii dbd9572a, Eglantine). The tables are invalidated
+        // below, so every entry is written again before VisitImageView reads it.
         if constexpr (ENABLE_VALIDATION)
             for (auto& e : channel_info.image_view_ids)
                 e.second = CORRUPT_ID;
+#endif
         channel_info.graphics_image_table.Invalidate();
         channel_info.compute_image_table.Invalidate();
     }
@@ -2975,9 +2979,12 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
     const u64 tables_start = time_delete ? BackStats::Stamp() : 0;
     for (size_t c : active_channel_ids) {
         auto& channel_info = channel_storage[c];
+#ifndef NDEBUG
+        // Debug builds only, as in InvalidateScale (V2.1 of docs/speed-round.md).
         if constexpr (ENABLE_VALIDATION)
             for (auto& e : channel_info.image_view_ids)
                 e.second = CORRUPT_ID;
+#endif
         channel_info.graphics_image_table.Invalidate();
         channel_info.compute_image_table.Invalidate();
     }
@@ -3156,9 +3163,7 @@ bool TextureCache<P>::CaptureBank(TextureBankKey& entry, u64 hash, std::span<con
             continue;
         }
         const u8* const captured = entry.snapshot.Entry(index);
-        if (!captured || index / 64 >= table.read_descriptors.size() ||
-            (table.read_descriptors[index / 64] & (1ULL << (index % 64))) == 0 ||
-            index >= table.descriptors.size() ||
+        if (!captured || !table.IsRead(index) || index >= table.descriptors.size() ||
             std::memcmp(captured, &table.descriptors[index], sizeof(Descriptor)) != 0) {
             entry.snapshot.Clear();
             return false;
