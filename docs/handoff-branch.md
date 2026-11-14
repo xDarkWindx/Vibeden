@@ -19,18 +19,15 @@ doc do item; não edita `handoff-planner.md` nem `windows-pending.md` (são do `
 - **Limpeza do remoto (usuário, 2026-11-14):** ficam `speed`, `dev`, `main` e `tempo`; as outras 19 branches foram
   auditadas e podem ser apagadas (`docs/history/branch-archive-2026-11-14/README.md`, com os três patches que só
   existiam nelas). Quem apaga é o usuário.
-- **A refatoração está pronta para o `dev` (2026-11-14).** Os dois bloqueantes do revisor foram reparados nesta branch
-  (`cc9ec811`, `19a28463`, `441e89da`, relato `34544d8c`, `architecture-plan.md` 12.6.13 e 12.6.14). **Linha de
-  integração: `07c6daec`** (branch local `refactor-for-dev`; no remoto, primeiro pai da ponta `631efc96` do `tempo`): é o
-  `dev` `c6fb0b19` mais 35 commits, os 34 da refatoração (R1 a R5, R7 e o delta) sem nada da velocidade e o commit de
-  fecho do planejador (seção 12.6.15 de lá com a correspondência de SHAs, `AGENTS.md` 6 e 11, item 24 da caixa do
-  revisor). Conferida: `msvc-check` 62 de 62 e 0 achados, `code_index`, `policy-harness`, impressão digital OK. Avançar o
-  `dev`: `git push origin 07c6daec:dev` enquanto o `dev` estiver em `c6fb0b19`; se ele andar, refazer os cherry-picks
-  (lista em 12.6.15). **Quem empurra é decisão do usuário** (perguntado, sem resposta ainda); esta sessão não tocou no
-  `dev`. Depois disso a `speed` e o `dev` têm os mesmos blocos com SHAs diferentes: a rodada de velocidade segue na
-  `speed` e, na hora de ir ao `dev`, entram só os commits dela.
-- **O V1 da velocidade** foi parado antes de escrever código; o desenho está em `speed-round.md` V1.2 e o coder é
-  relançado depois da integração.
+- **A refatoração está no `dev` (usuário: "joga na dev", 2026-11-14).** `origin/dev` avançou por fast-forward de
+  `c6fb0b19` a **`07c6daec`**: os 34 commits de R1 a R5, R7 e do delta de R1-B1 e R5-B1, mais o commit de fecho
+  (`architecture-plan.md` 12.6.15 de lá: correspondência de SHAs, o que foi conferido, o que fica aberto e com quem).
+  A `speed` tem os mesmos blocos com outros SHAs; **daqui em diante só os commits da rodada de velocidade são desta
+  linha**, e são eles que entram no `dev` quando for a hora (por cherry-pick, como a refatoração entrou). Aberto no
+  `dev`, com quem cuida dele: o parecer do delta (item 24 da caixa do revisor), 7.9-B9 em
+  `ir_opt/global_memory/address_tracking.cpp`, o primeiro build MSVC. Quando 7.9-B9 for consertado lá, trazer o mesmo
+  commit para cá.
+- **Agora: V1 da velocidade**, relançado (desenho em `speed-round.md` V1.2).
 - **Decisão do passo agressivo (planejador, 2026-11-14, depois de reler `perf-ledger.md` M.1 a M.2.1, 5, 6 e 6.1,
   `future-optimizations-plan.md`, `ocarina-walk-design.md` 30 e 37 e `native-shader-gaps.md` S16.43):** abrir aqui, já,
   a **rodada de velocidade**, sem esperar o `main`, como um **pacote de portes da referência com ganho medido**, num
