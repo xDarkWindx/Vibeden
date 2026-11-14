@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | CQ2 e M17 fases 1/2 `aprovado`; 7.9-B9 fechado na árvore integrada (7.9.57), falta Windows/custo; janelas de 8 MiB mantêm a mitigação; 7.9-B6 continua crítico separado | 7.9.22, 7.9.33–7.9.34, 7.9.53–7.9.57 |
+| 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | CQ2 e M17 fases 1/2 `aprovado`; 7.9-B9 fechado na árvore integrada (7.9.57), falta Windows/custo; janelas de 8 MiB mantêm a mitigação; 7.9-B6 continua crítico separado; **fase 2 de M17 `com defeito` na carga do Ocarina (7.9.57): cada compute novo segura o quadro por ~27 s; contorno `native_table_pointers=direct`** | 7.9.22, 7.9.33–7.9.34, 7.9.53–7.9.57 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4 | 7.10.1 a 7.10.36 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
@@ -5552,6 +5552,40 @@ independente** e as deixas D26/D27 continuam como em 7.9.53.
 **Rodou:** só leitura do delta integrado, testes e relatos. **Não rodou:** harness/corpus/mutações já relatados, MSVC,
 GPU, jogo ou A/B. A revisão estrutural está em `history/reviewer-structure-2026-11-14.md`, G06/G09; a falha nova do
 cache de objetos R1-B2 não invalida retroativamente um relato que usou pastas separadas. Próximos ids: 7.9-B10/D28.
+
+#### 7.9.57 Ocarina não passa da carga do save em `d1930fc`: análise da partida `093557` (planejador, 2026-11-14)
+
+Rodada: `docs/logs/2026-11-14-carga-d1930fc/`, uma partida, `base`, Ocarina. É o primeiro build do usuário depois de
+`7dc0cfc8`: traz a fase 2 de M17 (7.9.46 a 7.9.52), a ordem das escritas de compute, R1 a R7 e 7.9-B9.
+
+- **O que a partida mostra (medido, uma partida):** até os 42 s o jogo roda (40 a 60 FPS nas janelas do menu). Depois, no
+  CSV, quadros de **27,7 s, 27,1 s e 19,4 s**, e 41 s sem nenhum present até a parada forçada aos 147 s. Cada parada
+  começa logo depois das linhas de tradução de um dos quatro computes que a fase 2 passou a rastrear: `e28a0a96482ffe9c`
+  aos 42,78 s, `c98a0371caf8c2c2` aos 69,96 s, o seguinte aos 98,6 s, o quarto aos ~117,7 s. Nos relatórios desses
+  trechos a thread do Vulkan está 90% a 99% ocupada com 0 a 11 submissões/s e `record to submit` máximo de 26 s.
+- **Mecanismo (verificado no código):** `vk_compute_pipeline.cpp`, `ComputePipeline::Configure`, grava um comando que
+  espera `build_condvar` enquanto o pipeline não está construído; a espera roda na thread do Vulkan, que por isso
+  aparece ocupada e não submete nada.
+- **Causa (hipótese, forte):** o tempo de compilação desses quatro módulos no driver. Na nuvem, a impressão digital os
+  emite com 0,84 a 1,14 MiB de SPIR-V e 17,5 a 19,9 mil instruções de IR cada (`/tmp/native-fp/run/spv` da sessão;
+  relato de ferramenta, não do driver). É o custo que 7.9-D26 deixou sem medida: o roteamento linear de cada acesso
+  global por 66 a 106 candidatos. O log não tem o tempo de `vkCreateComputePipelines`; a atribuição é pela coincidência
+  de quatro em quatro.
+- **O que não é:** 7.9-B9. Os descritores novos em `cb3` (`0x650` em diante, passo 16) são os slots do array de
+  ponteiros da fase 2 (declaração estrutural, sem poda por mapeamento); a comparação por banco não muda slot de array.
+  Vários desses slots não são ponteiros neste draw (`gpu_addr=0x3f8000003f800000`, `0x8d`): ligam nulo, contado
+  (`null so far: unmapped 376`), como 7.9.46 declarou. Os dois `assert false` de `memory_manager.cpp` (leitura de GPU
+  não mapeada) aparecem junto e ficam por investigar; não param o jogo no `Release`.
+- **Estado do item:** fase 2 de M17 `com defeito` na carga do Ocarina (prioridade 1 de `AGENTS.md` 1: impede chegar ao
+  jogo). **Contorno sem recompilar:** `EDEN_POLICY=native_table_pointers=direct` (só a fase 1), com o cache de shaders
+  fora do lugar.
+- **Próximo passo, nesta ordem:** (1) a partida de confirmação (`windows-pending.md`, primeira linha): com `direct` a
+  carga passa? (2) se passar, o padrão volta a `direct` no `dev` (mitigação declarada, 4.1: o rápido que roda) e a fase
+  2 fica selecionável; (3) desenho do roteamento compacto (uma função por tipo de acesso, ou um laço sobre uma tabela de
+  bases e tamanhos, em vez da cadeia embutida em cada acesso), com a medida do tamanho do módulo na nuvem como critério
+  antes de pedir partida; (4) tempo de construção de cada pipeline no log (linha por pipeline acima de um limiar), para
+  a próxima vez não depender de coincidência.
+- **O que derrubaria a hipótese:** a carga travar igual com `direct`.
 
 ### Pendências de localização
 

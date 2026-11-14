@@ -180,3 +180,8 @@ Resposta: modelo 4.4; a resposta é o commit do parecer.
     (com a conferência do retorno ligada, a falha do build para o caso antes); em R1-D1 não há caso de teste (chegar ao
     P6 pede repositório com duas bases, Sirit e o build de `native_mesh.cpp`): o trecho foi rodado isolado e o `run.sh`
     não foi executado de ponta a ponta.
+
+29. **Dois rascunhos e uma análise, sem pressa (2026-11-14):** `back-thread-split-plan.md` 3.28 (níveis de detalhe do
+    relatório de estatísticas, pedido do usuário; desenho curto, classe localizada) e `gpu-contract-inventory.md` 7.9.57
+    (análise da partida `093557`: a carga do Ocarina para ~27 s em cada compute da fase 2 de M17; a hipótese de causa e
+    o que a derrubaria). O desenho do roteamento compacto vem depois da partida de confirmação.

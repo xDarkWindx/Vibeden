@@ -710,6 +710,38 @@ sem corte consistente dos outros relatórios).
 **Rodou:** só leitura do delta, de todos os efeitos do corpo e dos testes/relatos; nenhum teste repetido.
 **Não rodou:** harnesses/mutações/sanitizers já relatados, MSVC ou jogo. Próximos ids: Stats-B2/D1.
 
+### 3.28 Níveis de detalhe do relatório de estatísticas: rascunho (planejador, 2026-11-14; pedido do usuário; sem revisão)
+
+- **Problema (medido na partida `093557`, `docs/logs/2026-11-14-carga-d1930fc/`):** cada relatório de
+  `EDEN_BACK_THREAD_STATS=1` tem cerca de 45 linhas, várias com mais de 400 caracteres, a cada 4 s: em 147 s de partida
+  o log tem 761 KiB, a maior parte disso. Quem lê (o usuário, o planejador, um subagente) paga por linhas de itens já
+  encerrados para achar as cinco ou seis que decidem.
+- **Proposta:** cada linha do relatório ganha um **grupo**, e a variável escolhe o nível e os grupos.
+  1. `EDEN_BACK_THREAD_STATS=1` passa a ser o **resumo**: só as linhas que as métricas de `AGENTS.md` 7 e as linhas
+     `health` do `perf_report.py` leem (thread de trás e resultado do trabalho, thread do Vulkan, esperas, split, locks
+     dos caches, bindings de storage nativo), mais **qualquer linha cujo contador de alarme seja diferente de zero** na
+     janela (recusas, nulos por motivo novo, quedas de dispositivo): o que está errado aparece sem ser pedido.
+  2. `EDEN_BACK_THREAD_STATS=full` é o relatório de hoje, inteiro. `2` continua sendo o que é (inteiro, com a
+     conferência dos memos de CQ2).
+  3. Grupos por nome, somados ao resumo: `EDEN_BACK_THREAD_STATS=1,upload,storage,queries,mesh,held,split`.
+  4. O primeiro relatório de cada partida diz o nível e os grupos ativos, e o `.info` da partida os mostra.
+- **Mecanismo:** o `LOG_INFO` local que Stats-B1 pôs em `Report` (3.25, 3.26) já separa "percorrer os contadores" de
+  "emitir": o nível só decide o `emit` de cada linha. **Todo contador continua sendo lido e esvaziado a cada janela, em
+  qualquer nível**, senão uma linha desligada acumularia resíduo (o defeito de Stats-B1 por outro caminho). Nenhum
+  contador muda de lugar e o custo de contar não muda.
+- **Uma fonte só:** o grupo de cada linha fica junto da linha. O conjunto do resumo é derivado do que o
+  `perf_report.py` lê, com um teste que falha se a ferramenta passar a ler uma linha que o resumo não emite.
+- **Não muda:** o texto das linhas; o CSV de quadros; o FrameStats; o custo com as estatísticas desligadas.
+- **Ferramenta:** o `perf_report.py` já distingue "not in this log" de zero; passa a dizer também "fora do nível desta
+  partida" quando a linha existe no código e não foi pedida.
+- **Testes:** no `back-stats-harness`: no resumo, uma linha de detalhe com contador de alarme zero não sai e com
+  alarme diferente de zero sai; um contador de linha desligada não aparece inflado quando a linha é ligada na partida
+  seguinte; `full` é igual, linha a linha, ao relatório de antes.
+- **Decisões que são do usuário (gosto):** o nome dos grupos e se o padrão de `=1` muda para o resumo (proposta: sim,
+  com `full` para quem quer tudo) ou se o resumo ganha um valor novo e `=1` continua inteiro.
+- **Custo e ordem:** uma entrega pequena de codador, classe localizada; é item de diagnóstico (ordem 5 de `AGENTS.md`
+  1) e entra atrás da carga do Ocarina (7.9.57), a não ser que o usuário peça antes.
+
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 
 Só no caminho de descriptor buffer do **graphics**, que é onde ninguém lê o payload quando a alocação é
