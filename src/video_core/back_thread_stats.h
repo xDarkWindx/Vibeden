@@ -164,6 +164,9 @@ struct DrawThread {
     u64 resolve_worst_upload_bytes{};
     u64 resolve_worst_new_entries{};
     DrawEndOutcomes::Counters draw_end{}; ///< D4: where each draw.end went (engines/draw_manager.cpp)
+    /// docs/speed-round.md V10.3 item 1: the bytes the fast uniform path copied for the draw being configured, hashed
+    /// (GraphicsPipeline::ConfigureImpl sets it to 0 at its start; BindHostGraphicsUniformBuffer chains them).
+    u64 uniform_bytes_hash{};
 };
 extern DrawThread draw_thread;
 
@@ -591,6 +594,8 @@ inline DrawPathStats::EngineRegistry<64> engine_registry;
 inline DrawPathStats::RingByEngine ring_by_engine;
 /// V10.3 item 6: the 3D engine's single-word ring entries by method, without what they trigger (draw thread only).
 inline DrawPathStats::MethodCosts method_costs;
+/// V10.3 item 1: each draw against the last use of its pipeline (draw thread only; each pipeline keeps its snapshot).
+inline DrawPathStats::Coherence draw_coherence;
 
 /// V10.3 item 6: the work a ring entry can set off on the draw thread and that has its own counter (prepared draws,
 /// clears, compute, DMA, inline uploads, the method sink), in ticks. Report resets them: a value lower than the last one

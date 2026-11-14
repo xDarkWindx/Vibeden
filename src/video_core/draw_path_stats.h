@@ -84,6 +84,15 @@ struct Snapshot {
     std::array<std::uint64_t, EpochCount> epochs{};
 };
 
+/// What BufferCache::HashDrawBindings gives: the hashes of the draw's bindings and the cache's binding epoch.
+struct BindingHashes {
+    std::uint64_t uniform{};
+    std::uint64_t storage{};
+    std::uint64_t vertex{};
+    std::uint64_t index{};
+    std::uint64_t epoch{};
+};
+
 struct CoherenceCounters {
     std::uint64_t draws{};          ///< Draws noted
     std::uint64_t first_use{};      ///< ... whose pipeline had no use kept (not compared)

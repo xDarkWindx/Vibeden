@@ -16,6 +16,7 @@
 #include <string_view>
 #include <thread>
 
+#include "common/cityhash.h"
 #include "common/log_budget.h"
 #include "common/range_sets.inc"
 #include "shader_recompiler/exception.h"
@@ -874,6 +875,43 @@ bool BufferCache<P>::IsRegionGpuModified(DAddr addr, size_t size) {
 }
 
 template <class P>
+VideoCommon::DrawPathStats::BindingHashes BufferCache<P>::HashDrawBindings() const {
+    static thread_local std::vector<u64> words;
+    const auto take = [] {
+        const u64 hash = Common::CityHash64(reinterpret_cast<const char*>(words.data()), words.size() * sizeof(u64));
+        words.clear();
+        return hash;
+    };
+    const auto add = [](u64 slot, const Binding& binding) {
+        words.push_back(slot);
+        words.push_back(binding.device_addr);
+        words.push_back(binding.size);
+    };
+    VideoCommon::DrawPathStats::BindingHashes hashes;
+    words.clear();
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        ForEachEnabledBit(channel_state->enabled_uniform_buffer_masks[stage], [&](u32 index) {
+            add(stage << 8 | index, channel_state->uniform_buffers[stage][index]);
+        });
+    }
+    hashes.uniform = take();
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        ForEachEnabledBit(channel_state->enabled_storage_buffers[stage], [&](u32 index) {
+            add(stage << 8 | index, channel_state->storage_buffers[stage][index]);
+        });
+    }
+    hashes.storage = take();
+    for (size_t index = 0; index < NUM_VERTEX_BUFFERS; ++index) {
+        add(index, channel_state->vertex_buffers[index]);
+    }
+    hashes.vertex = take();
+    add(0, channel_state->index_buffer);
+    hashes.index = take();
+    hashes.epoch = binding_epoch;
+    return hashes;
+}
+
+template <class P>
 bool BufferCache<P>::IsRegionRegistered(DAddr addr, size_t size) {
     const DAddr end_addr = addr + size;
     const u64 page_end = Common::DivCeil(end_addr, CACHING_PAGESIZE);
@@ -1099,6 +1137,13 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             const auto mapped = runtime.BindMappedUniformBuffer(stage, binding_index, static_cast<u32>(data.size()));
             std::memcpy(mapped.data(), data.data(), data.size());
         }
+        if (VideoCommon::BackStats::Enabled()) {
+            // V10.3 item 1 (docs/speed-round.md), statistics only: a root table's bytes are copied too.
+            auto& draw_stats = VideoCommon::BackStats::draw_thread;
+            draw_stats.uniform_bytes_hash = Common::CityHash64WithSeeds(
+                reinterpret_cast<const char*>(data.data()), data.size(), draw_stats.uniform_bytes_hash,
+                stage << 8 | index);
+        }
         channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
         channel_state->uniform_buffer_binding_sizes[stage][binding_index] = static_cast<u32>(data.size());
         return;
@@ -1148,6 +1193,12 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         // Stream buffer path to avoid stalling on non-Nvidia drivers or Vulkan
         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
         device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
+        if (VideoCommon::BackStats::Enabled()) {
+            // V10.3 item 1 (docs/speed-round.md), statistics only: the bytes this draw copied, chained by slot.
+            auto& draw_stats = VideoCommon::BackStats::draw_thread;
+            draw_stats.uniform_bytes_hash = Common::CityHash64WithSeeds(
+                reinterpret_cast<const char*>(span.data()), size, draw_stats.uniform_bytes_hash, stage << 8 | index);
+        }
         return;
     }
     // Classic cached path

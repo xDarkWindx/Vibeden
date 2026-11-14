@@ -391,6 +391,12 @@ public:
     /// Return true when a region is registered on the cache
     [[nodiscard]] bool IsRegionRegistered(DAddr addr, size_t size);
 
+    /// docs/speed-round.md V10.3 item 1, statistics only (the draw thread, under the cache locks, after the draw's
+    /// buffers were updated): Common::CityHash64 of the graphics bindings as bound now (device address and size, by
+    /// stage and slot for the enabled uniform and storage buffers; every vertex binding; the index binding), and the
+    /// binding epoch.
+    [[nodiscard]] VideoCommon::DrawPathStats::BindingHashes HashDrawBindings() const;
+
     /// Return true when a CPU region is modified from the CPU
     [[nodiscard]] bool IsRegionCpuModified(DAddr addr, size_t size);
 

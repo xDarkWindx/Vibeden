@@ -19,6 +19,7 @@
 
 #include "common/thread_worker.h"
 #include "shader_recompiler/shader_info.h"
+#include "video_core/draw_path_stats.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/pipeline_helper.h"
@@ -220,6 +221,9 @@ private:
         VideoCommon::CompactTextureTable table;
     };
     std::deque<SingleRecordHandle> single_record_handles;
+    /// docs/speed-round.md V10.3 item 1, statistics only: this pipeline's last draw as BackStats::draw_coherence saw
+    /// it (written only with the statistics on; 88 bytes).
+    VideoCommon::DrawPathStats::Snapshot coherence_last{};
     std::array<u32, 5> enabled_uniform_buffer_masks{};
     VideoCommon::UniformBufferSizes uniform_buffer_sizes{};
     u32 num_descriptor_entries{};
