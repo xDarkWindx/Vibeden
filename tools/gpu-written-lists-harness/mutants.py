@@ -46,6 +46,23 @@ GROUPS = [
             "memo-clear-keeps": ("        slots.fill(Slot{});\n", ""),
         },
     },
+    {
+        "name": "list",
+        "header": "video_core/gpu_written_list.h",
+        "test": "src/tests/video_core/gpu_written_list.cpp",
+        "tag": "[gpu-written-list]",
+        "mutations": {
+            "split-ignores-page-end": ("(std::min)(size - offset, page + PageSize - at)", "(size - offset)"),
+            "split-loses-offset-in-page": ("*base + (at - page)", "*base"),
+            "base-not-the-submission": ("    if (submitted.empty()) {", "    if (submitted.empty() || true) {"),
+            "gpu-range-not-read": ("            read(from, out.data() + chunk.offset + (from - begin), to - from);\n", ""),
+            "resume-not-read": ("                read(*chunk.device, out.data() + chunk.offset, chunk.size);\n", ""),
+            "no-clip-at-start": ("(std::max)(start, begin)", "start"),
+            "no-clip-at-end": ("(std::min)(stop, end)", "stop"),
+            "chunk-offset-ignored": ("out.data() + chunk.offset + (from - begin)", "out.data() + (from - begin)"),
+            "gpu-bytes-not-counted": ("            result.gpu_bytes += to - from;\n", ""),
+        },
+    },
 ]
 
 if __name__ == "__main__":
