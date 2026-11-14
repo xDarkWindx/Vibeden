@@ -167,6 +167,8 @@ struct DrawThread {
     /// docs/speed-round.md V10.3 item 1: the bytes the fast uniform path copied for the draw being configured, hashed
     /// (GraphicsPipeline::ConfigureImpl sets it to 0 at its start; BindHostGraphicsUniformBuffer chains them).
     u64 uniform_bytes_hash{};
+    /// V10.3 item 3 (gate G1): the handles, resolve and push images spans of draws with a compact table and without.
+    DrawPathStats::TableSplit table_split{};
 };
 extern DrawThread draw_thread;
 

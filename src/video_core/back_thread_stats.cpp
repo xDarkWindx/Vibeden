@@ -218,6 +218,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     STATS_LINE(Split, Full, composite_off_owner != 0 || composite_no_owner != 0,
                "Composite off-owner: {} (before any TickWork: {})", composite_off_owner, composite_no_owner);
     STATS_LINE(Perf, Basic, false, "Back thread draw spans (% of wall time): {}", spans);
+    // V10.3 item 3 (docs/speed-round.md): three of those spans split by whether the draw had a compact table.
+    STATS_LINE(Textures, Full, false, "{}", DrawPathStats::FormatTableSplit(d.table_split, ticks_per_us, seconds));
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
     // run inside method entries; composites and TickWork inside calls (or inside draws).
