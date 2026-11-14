@@ -1029,6 +1029,171 @@ réplica detecta, e Ampere fora da NVIDIA, que é o valor inicial do membro.
 
 **Não rodou:** Windows; o caso `[.host-facts]` na base (o dump campo a campo cobre a mesma pergunta); OpenGL não foi tocado.
 
+#### 12.6.4 Relato: R4, canal único de degradação da tradução (codador, 2026-11-14; `440e7035..39afbb30` e o commit deste relato)
+
+```text
+Item: R4. Commits: `440e7035`, `bb8a6c7a`, `bfe98c22`, `39afbb30` e o deste relato (5 commits, branch `refactor-lowering`). Relato: `architecture-plan.md` 12.6.4.
+Harnesses: ir_suite [degradations] (`shader_degradations.cpp`, backend ligado): 24 casos / 2.852 asserções; no commit `bb8a6c7a` sozinho (árvore própria, objetos do zero): build verde, 4 casos / 320 asserções; "Mesh outputs without an emission target*",[storage-untracked],[undefined-values]: 3 casos / 61 asserções; `native_shader.cpp` caso a caso (backend ligado) em `bcb6863c` e na entrega: 475 casos, os mesmos 473 passam e os mesmos 2 dão SIGSEGV (código não ligado, nos dois); impressão digital: `check` OK no estado de `bfe98c22` (digest 30824a19…, módulos e linhas iguais), `check-modules` OK com o relatório novo (1.766 módulos idênticos de 1.899 programas; prefixo antigo das 1.766 linhas idêntico byte a byte), arquivo regenerado em `39afbb30` (digest 79a296fc…, só a coluna do relatório mudou); test_fingerprint.py 6 testes; test_perf_report.py 26 testes; code-index --check 0 problemas.
+Mutações: 42 de 42 derrubadas por asserção (41 no [degradations]: um registro tirado por entrada alcançável, a troca W/outro do centroide, `writes_device_memory` sem a memória global, o `switch` dos espelhos, `DegradationSaidFor`, a ordem da pior gravidade, o `Join`; 1 no caso de mesh); test_fingerprint.py: 2 de 2.
+msvc-check: 27 file(s): 26 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s) (contra `bcb6863c`).
+Não compilou na nuvem: `shader_cache.cpp`, `shader_cache.h`, `vk_pipeline_cache.cpp` (sintaxe pelo msvc-check), `gl_shader_cache.cpp` (not checked: glad).
+Só o Windows confirma: o build; que o log de uma partida traz a linha nova (texto abaixo) e a linha S15-D40 como antes, e que nenhum aviso por instrução do backend sobrou.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (um incremento dentro de cada ramo que degrada, na tradução; um laço de 43 entradas por programa na criação do pipeline).
+Lacunas locais decididas: campos soltos espelhados; três gravidades; um orçamento de log por gravidade pior; a chamada depois da emissão; o relatório depois da emissão; as linhas do H3 e do centroide absorvidas; o `Join` do VertexB.
+Parei por: fim da entrega, com uma parte parada: o frontend Maxwell (abaixo).
+```
+
+**O que mudou, por commit.** `440e7035` (ferramenta): `fingerprint.sh check-modules` compara só a coluna dos módulos (e os
+totais do caso, e o STALE), com o teste `test_fingerprint.py`. `bb8a6c7a` (`[EMULATOR CODE]`): `shader_recompiler/degradation.h`
+(lista `SHADER_DEGRADATIONS` e contadores `Degradations`), o membro `Shader::Info::degradations`, `DegradationCount`,
+`WorstDegradation` e `DegradationList` em `shader_info.h`; `VideoCommon::NoteProgramDegradations(info, hash, native)` no lugar de
+`NoteUntrackedGlobalAccesses` e `NoteUndefinedValues`, chamada uma vez por programa **depois da emissão** nos dois caches (gráfico
+e compute). `bfe98c22` (`[EMULATOR CODE]`): cada caminho registra a sua entrada (backend por `EmitContext::Degrade`, passes por
+`program.info.degradations.Record`), os avisos por instrução saem, a fusão VertexA+B soma as entradas do VertexB; um caso por
+entrada. `39afbb30` (teste e arquivo gerado): a linha do `EDEN_NATIVE_INFO_REPORT` é escrita depois da emissão e acrescenta as
+entradas não espelhadas, `nome=contagem`, depois dos campos de antes; `docs/dumps/translation.fingerprint` regenerado, sem
+`TRANSLATION_REVISION` novo (revisão 7, Vulkan 46).
+
+**Gravidade (decisão local).** `image`: a imagem pode sair errada (valor descartado, lido como zero ou de outro lugar, escrita ou
+instrução pulada, memória compartilhada sem a ordem do convidado). `precision`: só valores especiais (denormais, zero com sinal,
+NaN, infinito), a posição de amostragem dentro do pixel ou a largura de um tipo aritmético. `informational`: fato do programa que
+não é defeito sozinho (guarda que só age passado um limite, valor sem escrita em algum caminho). A linha sai em Warning quando a
+pior entrada é `image` e em Info nas outras duas (Info e não Debug, para o H3 continuar visível como S16.18 decidiu).
+
+**Campos soltos (decisão local): ficaram campos, com entrada espelhada.** `DegradationCount` lê o campo; ninguém registra a
+entrada espelhada (o caso de lista confere). É o diff menor: os escritores dos seis campos, os casos `[storage-untracked]`,
+`[undefined-values]` e os de 7.9.46, a linha S15-D40 que o `perf_report.py` lê e o prefixo do relatório do caso oculto ficam como
+estavam.
+
+**As entradas, onde são registradas e o teste** (`shader_degradations.cpp`, salvo dito; "sim" = caso com controle em zero e
+mutação derrubada):
+
+| Entrada | Grav. | Onde | Teste |
+| --- | --- | --- | --- |
+| `untracked_global_access`, `untracked_global_no_low_address` | image | espelhos de `Info::untracked_global_accesses` e `untracked_global_no_low_address` (passe de storage) | `[storage-untracked]` (existente) |
+| `storage_candidate_dropped`, `undeclared_dynamic_pointer_leaf` | image | espelhos de `storage_candidates_dropped` e `undeclared_dynamic_pointer_leaves` (7.9.46) | casos de 7.9.46 (existentes) |
+| `undefined_u32`, `undefined_u1` | informational | espelhos de `undefined_u32_values`, `undefined_u1_values` (H3); ditos só para programa nativo, como antes | `[undefined-values]` (existente) |
+| `storage_tracked_without_bias` | informational | `CollectStorageBuffers`, rastreio sem o viés NVN (era `LOG_DEBUG` por acesso) | sim |
+| `conditional_barrier_removed` | image | `ConditionalBarrierPass` (era `LOG_WARNING` por barreira) | sim |
+| `texture_array_capped` | image | `TexturePass`, array dinâmico cortado ao teto do host (M-4) | sim |
+| `dynamic_texture_index_clamped` | informational | `TexturePass`, `UMin` no índice dinâmico (S13.43 item 1) | sim |
+| `fp64_lowered_to_fp32`, `fp16_lowered_to_fp32`, `int64_lowered_to_int32` | precision | os três passes de rebaixamento, por instrução cujo opcode o passe mudou | sim |
+| `mesh_header_line_without_output` | informational | `SetMeshInfo` (era `LOG_WARNING` por programa; a linha do Vulkan das aproximações de mesh continua dizendo o número) | caso de mesh de `native_shader.cpp` |
+| `loop_safety_guard` | informational | `Traverse`, nó `Repeat` com a guarda (H1) | sim |
+| `signed_zero_inf_nan_not_preserved` | precision | `SetupSignedNanCapabilities`, saída cedo por fp16 quebrado (M-1) | sim |
+| `fp16_denorm_mode_skipped` | precision | `SetupDenormControl`, modo fp16 não declarado (sem comportamento separado ou fp16 quebrado) | sim |
+| `fp32_denorm_flush_and_preserve`, `fp32_denorm_preserve_unsupported`, `fp16_denorm_flush_and_preserve`, `fp16_denorm_preserve_unsupported` | precision | `SetupDenormControl` (eram os quatro `LOG_DEBUG`; M-12) | sim |
+| `centroid_position_w_at_center`, `centroid_builtin_at_center` | precision | `EmitGetAttribute` (eram contadores do contexto e o aviso por módulo `NoteCentroidBuiltinLoads`, que saiu) | sim |
+| `single_lane_subgroup_form` | image | `StageSupportsSubgroups`, estágio sem subgrupos que não é recusado (M-2: fragmento, vértice…) | sim |
+| `barrier_without_device_memory` | image | `EmitBarrier` em programa que escreve SSBO, imagem ou memória global (M-3) | sim |
+| `texture_offset_dropped`, `gather_offsets_ignored` | image | `ImageOperands::AddOffset` (calado) e o construtor do PTP (aviso) (M-7) | sim |
+| `implicit_lod_bias_dropped` | image | `EmitImageSampleImplicitLod` e `…DrefImplicitLod` fora do fragmento (M-8) | sim (o ramo implícito) |
+| `indexed_attribute_access` | informational | `DefineAttributeMemAccess`, funções indexadas de leitura e de escrita (M-9) | sim (a leitura) |
+| `global_memory_without_int64` | image | 8 sítios em `emit_spirv_memory.cpp`, 2 em `emit_spirv_atomic.cpp` | sim (`LoadGlobal32`, `WriteGlobal32`) |
+| `atomic_without_descriptor_aliasing`, `atomic64_not_atomic` | image | `StorageAtomicU64`, `StorageAtomicU32x2` e quatro atômicos de 64 bits | sim (`StorageAtomicU64`) |
+| `typeless_image_read_null` | image | `EmitImageRead` | sim |
+| `non_uniform_decoration_omitted` | image | `MarkNonUniform`, índice dinâmico sem o recurso (calado) | sim |
+| `demote_as_kill` | image | `EmitDemoteToHelperInvocation` sem demote (calado) | sim |
+| `clip_distance_store_dropped`, `layer_store_dropped`, `viewport_index_store_dropped`, `viewport_mask_store_dropped` | image | `OutputAttrPointer` (dois avisos, três sítios calados) | sim (os dois sítios do viewport) |
+| `geometry_passthrough_unsupported`, `geometry_stream_not_immediate` | image | `DefineEntryPoint`; `EmitEmitVertex` e `EmitEndPrimitive` | sim (`EmitVertex`) |
+| `system_value_stubbed` | image | `EmitInvocationInfo` fora de tesselação e geometria, `EmitSR_WScaleFactorXY/Z` | sim |
+| `unknown_case` | image | `CasFunction`, o `default:` do `switch` de `Operation` | **não**: inalcançável (o `switch` nomeia as cinco operações do enum local) |
+
+43 entradas, 6 espelhadas. Exaustiva e consistente por `static_assert` (ordem do enum, nome `lower_snake_case` único, descrição
+não vazia) e pelo caso de lista. Sítios sem mutação própria (a entrada tem outro sítio mutado): os outros 9 de
+`global_memory_without_int64`, os outros 5 de `atomic64_not_atomic` e 1 de aliasing, o dref de `implicit_lod_bias_dropped`, a
+escrita de `indexed_attribute_access`, `EmitEndPrimitive`.
+
+**Avisos soltos de `backend/spirv/*` e `ir_opt/*`:** 36 pelo `grep` (o levantamento dizia 35); 33 viraram entradas. Ficaram os três
+`LOG_INFO` de `texture_pass.cpp` (`[BufferTexture]`): um é o resumo por programa das formas de handle (não é degradação), os dois
+outros precedem a recusa (`throw`) da junção VertexA+B.
+
+**`default:` calados nesses arquivos.** Conferidos um a um. No backend, só o de `CasFunction` é `default` de `switch` exaustivo que
+seguiria com resultado inválido (agora conta `unknown_case`); os outros escolhem por estágio (`DefineInput`, `AttrPointer`,
+`EmitGetAttributeIndexed`, `DefineOutputs`), dão a identidade a `InputGenericLoadOp::None`, caem no deslocamento em execução
+(`AddOffset`) ou não precisam do ajuste (`ImageGatherSubpixelOffset`); o de `EmitInvocationInfo` virou `system_value_stubbed`. Em
+`ir_opt`, todo `default: break` é filtro de opcode, não degradação.
+
+**Os que eu tornaria recusa (para o planejador; nenhum mudou; todos dão zero no zip com a RTX):** `unknown_case` (`CasFunction`
+devolveria um `Id` vazio: `LogicError`); `atomic_without_descriptor_aliasing` (devolve zero sem escrever);
+`global_memory_without_int64` (leitura zero, escrita perdida); `typeless_image_read_null`; `gather_offsets_ignored` (S16.16 já
+sugeria); `system_value_stubbed` de `InvocationInfo` fora de tesselação e geometria.
+
+**Parei: o frontend Maxwell (registrar pede estado que o lugar não tem).** O `TranslatorVisitor` (`frontend/maxwell/translate/impl`)
+e `structured_control_flow.cpp` só têm o `Environment` e o bloco; o `Program` e a `Info` não chegam lá (`BuildASL` →
+`TranslatePass` → `Translate(env, block, …)`). Seria um carregador novo (parâmetro em `BuildASL`, `Translate` e no visitante, ou
+um registro por thread) para 11 sítios, todos com o aviso de antes: `move_register.cpp:21` (MOV com máscara, M-10), `vote.cpp:50`
+(`VOTE` em vértice, tesselação ou geometria, M-10), `load_store_local_shared.cpp:158` (escrita local descartada),
+`move_special_register.cpp:141`, `:144`, `:161`, `:164` (SR stubs), `floating_point_swizzled_add.cpp:22`, `not_implemented.cpp:203`
+e `:215` (RAM, SAM), `structured_control_flow.cpp:932` (demotes com mais de um retorno); fora da contagem, `frontend/ir/ir_emitter.cpp:267`
+(FCSM_TR) e `frontend/ampere/ops_float.cpp:149` (frontend Ampere, fora do modo padrão). O único sítio do frontend com o programa
+(`translate_program.cpp`, linhas de mesh) foi convertido. Decisão pedida: o carregador (linhas lidas em `bcb6863c`).
+
+**Medida: programas por entrada, por título** (caso oculto sobre o zip inteiro, fatos da RTX 5060 Ti 610.88, uma passada; a
+tradução é determinística). 1.766 programas traduzidos e emitidos: Ocarina `0400486024dec000` 1.094 (cs 132, fs 507, vs 427, ms 26,
+ts 2), Fire Emblem `04007ef01f8ae000` 662 (cs 50, fs 326, vs 286), outros 10 (`040077201be50000` 6 cs, `0400d4201c6ea000` 4 cs).
+Só as entradas com algum programa:
+
+| Entrada | Ocarina | FE | outros | ocorrências | estágios (programas) |
+| --- | --- | --- | --- | --- | --- |
+| `undefined_u32` | 656 | 351 | 4 | 7.332 | fs 508, vs 354, cs 124, ms 24, ts 1 |
+| `undefined_u1` | 446 | 242 | 3 | 1.988 | fs 337, vs 227, cs 103, ms 23, ts 1 |
+| `undeclared_dynamic_pointer_leaf` | 5 | 3 | 0 | 26 | cs 6, fs 2 |
+| `dynamic_texture_index_clamped` | 95 | 79 | 0 | 2.046 | fs 173, cs 1 |
+| `fp16_lowered_to_fp32` | 340 | 12 | 2 | 823.759 | fs 303, cs 51 |
+| `loop_safety_guard` | 344 | 126 | 3 | 761 | fs 396, cs 52, vs 24, ts 1 |
+| `fp32_denorm_flush_and_preserve` | 582 | 366 | 3 | 951 | fs 486, vs 357, cs 100, ms 8 |
+| `fp32_denorm_preserve_unsupported` | 1 | 9 | 0 | 10 | cs 10 |
+| `centroid_position_w_at_center` | 114 | 0 | 0 | 351 | fs 114 |
+| `barrier_without_device_memory` | 27 | 15 | 6 | 557 | cs 48 |
+| `indexed_attribute_access` | 1 | 0 | 0 | 1 | fs 1 |
+
+Zero em todos os títulos: os outros 32 (os espelhos de acesso não rastreado e de candidato cortado, `storage_tracked_without_bias`,
+`conditional_barrier_removed`, `texture_array_capped`, os rebaixamentos fp64 e int64, as linhas de mesh, M-1, o modo fp16, os dois de
+fp16 denormal, `centroid_builtin_at_center`, M-2, M-7, M-8 e todas as de host sem recurso).
+
+**O que chama atenção (sem ação):**
+1. **`fp16_lowered_to_fp32`: 354 programas, 823.759 instruções.** Na RTX o tradutor não usa fp16: `vulkan_device.cpp` desliga
+   `shaderFloat16` na NVIDIA Ampere e mais nova ("Ampere and newer have broken float16 math"), e a réplica do caso oculto faz o
+   mesmo. Todo fp16 do Ocarina vira fp32 (um compute sozinho, `04e590f4ebe8b638_cs`, tem 46.184 instruções rebaixadas).
+   Consequência: **M-1 dá zero na máquina do usuário**, porque depois do rebaixamento o programa não tem fp16; a leitura de S16.16
+   ("vale para todo programa nativo com fp16 na NVIDIA") não ocorre com este perfil.
+2. **M-12 em 951 de 1.766 programas** sem modo de denormal fp32 declarado; na RTX nem flush nem preserve fp32 existem
+   (`shaderDenormFlushToZeroFloat32` e `shaderDenormPreserveFloat32` falsos nos fatos), então ali o efeito é nenhum.
+3. **M-3 em 48 computes de todos os títulos** (Kirby e Mario Tennis inclusive), 557 barreiras; S16.19 media 31 (o zip cresceu).
+4. **Centroide de `PositionW` no centro em 114 fragmentos do Ocarina** (351 leituras; S16.19 via 32 com o aviso antigo).
+5. **O FE toma os mesmos caminhos do Ocarina** (H1 em 126 programas, `UMin` de textura em 79 fragmentos, M-3 em 15 computes): não
+   tinha números em S16.19.
+6. Nenhuma entrada de host sem recurso dispara na RTX, como esperado; a medida com os fatos da AMD não foi feita.
+
+**Texto exato da linha nova** (classe `Shader`; Warning quando a pior é `image`, Info nas outras; um `LogBudget` por gravidade
+pior: os 8 primeiros programas de cada uma por partida e depois potências de dois):
+
+```text
+Shader program {:016x} degrades in translation, worst {image|precision|informational}: name=count name=count ... (programs whose worst is {same severity} in this game: {n}; in the process: {p})
+```
+
+Exemplo, com os números do zip para o compute nativo `04e590f4ebe8b638`: `Shader program 04e590f4ebe8b638 degrades in translation,
+worst image: undefined_u32=4 undefined_u1=7 fp16_lowered_to_fp32=46184 loop_safety_guard=1 fp32_denorm_flush_and_preserve=1
+barrier_without_device_memory=5 (programs whose worst is image in this game: 1; in the process: 1)`. A linha S15-D40 (`Storage
+buffer failed to track for …`) continua igual, com o seu orçamento, antes da nova.
+
+**Outras decisões locais.** (1) A chamada vai depois da emissão; um programa recusado entre tradução e emissão (mesh sem a
+extensão, "known issues" fora da NVIDIA, geometria nativa sem geometry shader) deixa de ter as linhas, e essas recusas têm a sua;
+o estágio de geometria emulado (hash 0) não é dito, como antes. (2) Um orçamento e uma contagem por gravidade pior, para que os
+`image` não fiquem atrás dos muitos `precision`. (3) Saíram a linha do H3 (`has values with no write on some path`) e o aviso de
+centroide por módulo: as contagens estão na linha nova; nenhuma ferramenta lia os dois textos (`grep` em `tools`). (4)
+`MergeDualVertexPrograms` soma as entradas do VertexB (`Degradations::Join`); os campos espelhados mantêm a junção que tinham (o
+achado de S16.17 sobre os não rastreados do VertexB continua aberto). (5) `DegradationList` e `WorstDegradation` ficaram puros em
+`shader_info.h`, para o texto da linha ser testado na nuvem (`shader_cache.cpp` não compila aqui).
+
+**Procure antes de construir.** Reaproveitados: `common/log_budget.h`, o modelo de contagem na `Info` com aviso no cache (S15-D40,
+S16.17), o caso oculto e o `EDEN_NATIVE_INFO_REPORT` (S16.18), o `ir_suite.sh` com o backend do `native-mesh-harness`, o
+`EmptyEnvironment`, o caso de mesh existente. A impressão digital não comparava só módulos: ganhou o modo, no próprio
+`fingerprint.py`, em commit próprio, com teste.
+
+**Não rodou:** Windows; o braço AMD da medida (`NATIVE_FP_FACTS`); `policy-harness` (nenhuma política tocada).
+
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)

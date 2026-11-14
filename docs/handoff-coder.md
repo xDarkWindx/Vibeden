@@ -1,9 +1,10 @@
 # Handoff: codador
 
-Atualizado: 2026-11-14 (blocos de refatoração R1 a R3 de `architecture-plan.md` 12.6 entregues na branch `refactor-lowering`, fora do `dev`) · `dev` no commit deste handoff (último código: `b7ef48d6`; última ferramenta: `047d9535`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-14 (blocos de refatoração R1 a R4 de `architecture-plan.md` 12.6 entregues na branch `refactor-lowering`, fora do `dev`) · `dev` no commit deste handoff (último código: `b7ef48d6`; última ferramenta: `047d9535`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
+- Em curso: nenhum. R4 de `architecture-plan.md` 12.6 na branch `refactor-lowering`, fora do `dev`: `440e7035..39afbb30` e o commit do relato (12.6.4); espera revisão do diff, a decisão do planejador sobre o carregador do frontend Maxwell (11 sítios ainda com aviso solto) e sobre os `default:`/entradas que virariam recusa, e o build do usuário.
 - Em curso: nenhum. R1, R2 e R3 de `architecture-plan.md` 12.6 na branch `refactor-lowering`, fora do `dev`: `a4a82e49..c3c77c7f` (4 commits), relatos 12.6.1 a 12.6.3; espera revisão do diff e a decisão do planejador sobre a entrada no `dev` e as linhas de `AGENTS.md` 6 e 11 (texto proposto em 12.6.1).
 - Em curso: nenhum. M17 fase 2, etapa B (`gpu-contract-inventory.md` 7.9.50), na branch `refactor-lowering`: `3dc6b0fd..cdb86cf0`, relato 7.9.51; aceite do zip cumprido (só os cinco computes mudam, zero não rastreado e zero descarte); espera revisão do diff e a rodada do Ocarina. Etapa A (`426ff4e8`, `a90ba798`, `a0cd294e`; relatos 7.9.47 e 7.9.49) espera revisão do diff.
 - Em curso: nenhum. Chaves de bissecção de `native-shader-gaps.md` S16.37 (`alias_copy_upload`, `front_instance_loop`, `buffer_table_depth_compare`) na branch `refactor-lowering`: `76e2f1b0..72083ed2`, relato S16.38; espera revisão do diff e uma partida por chave.
@@ -24,6 +25,7 @@ nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows e
 
 ## 4. Passagens em aberto
 
+- Para o revisor e o planejador: `440e7035`, `bb8a6c7a`, `bfe98c22`, `39afbb30` (R4; relato `architecture-plan.md` 12.6.4: entradas, medida por título, frontend Maxwell parado, candidatos a recusa) · espera: revisão do diff e decisões.
 - Para o revisor e o planejador: `a4a82e49`, `6cf77d5f` (R1), `6e0820c3` (R2), `c3c77c7f` (R3) (relatos `architecture-plan.md` 12.6.1 a 12.6.3) · espera: revisão do diff e integração.
 - Para o planejador e o revisor: `426ff4e8`, `a90ba798`, `a0cd294e` (M17 fase 2, etapa A; relatos `gpu-contract-inventory.md` 7.9.47 e 7.9.49; desenho ajustado em 7.9.48) · espera: revisão do diff.
 - Para o planejador e o revisor: `3dc6b0fd..cdb86cf0` (M17 fase 2, etapa B; relato `gpu-contract-inventory.md` 7.9.51) e `76e2f1b0..72083ed2` (chaves de S16.37; relato `native-shader-gaps.md` S16.38) · espera: revisão do diff e integração ao `dev`.
@@ -54,6 +56,7 @@ nenhum.
 
 ## 8. Armadilhas desta tarefa
 
+- Impressão digital: mudança que só acrescenta campos à linha do `EDEN_NATIVE_INFO_REPORT` usa `fingerprint.sh check-modules` e regenera o arquivo no mesmo commit (R4). Disco da sessão apertado (~1,5 GB livres): reaproveite `scratchpad/refblocks/fp`.
 - Impressão digital da tradução: `NATIVE_MESH_SIRIT=<sirit v1.0.5> sh tools/native-shader-harness/fingerprint.sh check` (~1 min depois do primeiro build; o dump de IR do zip passa de 1 GB, por isso fica de fora).
 - Caso dos dumps: `NATIVE_IR_TEST=native_shader_captured.cpp ir_suite.sh`. Armadilhas antigas: `history/coder-handoff-2026-11-12.md`.
 - O `tempo` remoto guarda um braço de A/B de outra sessão: não sobrescreva; código provisório vai como patch em `docs/history/`.
