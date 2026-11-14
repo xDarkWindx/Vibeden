@@ -9,8 +9,9 @@ Atualizado: 2026-11-14, tarde · `dev` no commit deste handoff · `main` em `8c3
   M17 segura o quadro por ~27 s na primeira construção (hipótese forte: tempo de compilação no driver de módulos de ~1
   MiB com roteamento linear). **Espera o usuário:** a partida com `EDEN_POLICY=native_table_pointers=direct`
   (`windows-pending.md`, primeira linha). Se passar: padrão de volta a `direct` no `dev` (mitigação 4.1) e desenho do
-  roteamento compacto. O build compila no MSVC (refatoração, 7.9-B9, Stats-B1). **Rascunho à espera do usuário e do
-  revisor:** níveis de detalhe das estatísticas (`back-thread-split-plan.md` 3.28).
+  roteamento compacto. O build compila no MSVC (refatoração, 7.9-B9, Stats-B1). **Desenho com o revisor:**
+  níveis e grupos do relatório de estatísticas (`back-thread-split-plan.md` 3.29; `inbox/reviewer.md` item 29); depois
+  do parecer, fechamento e codador.
 - **2026-11-14, noite (planejador do `dev`): os bloqueantes dos pareceres do dia estão corrigidos e entregues.**
   Fechados pelo revisor: 7.9-B9, S16-B1, R1-B1, R5-B1, R1-B2 e Stats-B1 (este espera só o Windows, `windows-pending.md`).
   **Com o revisor, como delta (`inbox/reviewer.md` item 28):** o resto de S16-B2 (`native-shader-gaps.md` S16.54 e

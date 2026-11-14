@@ -4,7 +4,8 @@
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Smell-D19: reinício do relatório por partida | `aprovado`; Stats-B1 fechado, falta MSVC e validação em duas partidas | usuário | 3.28; `windows-pending.md` |
+| Smell-D19: reinício do relatório por partida | `aprovado`; Stats-B1 fechado; compila no MSVC (partida `093557` em `d1930fc`), falta a validação em duas partidas | usuário | 3.28; `windows-pending.md` |
+| Níveis e grupos do relatório de estatísticas | `em desenho`: rascunho em revisão | revisor | 3.29 |
 
 **Estado (2026-11-07, planejador).** Este plano nasceu no eden-fefw; o branch `perf/back-thread-split` e os commits
 das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do que vale hoje:
@@ -710,37 +711,172 @@ sem corte consistente dos outros relatórios).
 **Rodou:** só leitura do delta, de todos os efeitos do corpo e dos testes/relatos; nenhum teste repetido.
 **Não rodou:** harnesses/mutações/sanitizers já relatados, MSVC ou jogo. Próximos ids: Stats-B2/D1.
 
-### 3.28 Níveis de detalhe do relatório de estatísticas: rascunho (planejador, 2026-11-14; pedido do usuário; sem revisão)
+### 3.29 Níveis e grupos do relatório de estatísticas: desenho para revisão (planejador, 2026-11-14; pedido do usuário; sobre `163f5a9`)
 
-- **Problema (medido na partida `093557`, `docs/logs/2026-11-14-carga-d1930fc/`):** cada relatório de
-  `EDEN_BACK_THREAD_STATS=1` tem cerca de 45 linhas, várias com mais de 400 caracteres, a cada 4 s: em 147 s de partida
-  o log tem 761 KiB, a maior parte disso. Quem lê (o usuário, o planejador, um subagente) paga por linhas de itens já
-  encerrados para achar as cinco ou seis que decidem.
-- **Proposta:** cada linha do relatório ganha um **grupo**, e a variável escolhe o nível e os grupos.
-  1. `EDEN_BACK_THREAD_STATS=1` passa a ser o **resumo**: só as linhas que as métricas de `AGENTS.md` 7 e as linhas
-     `health` do `perf_report.py` leem (thread de trás e resultado do trabalho, thread do Vulkan, esperas, split, locks
-     dos caches, bindings de storage nativo), mais **qualquer linha cujo contador de alarme seja diferente de zero** na
-     janela (recusas, nulos por motivo novo, quedas de dispositivo): o que está errado aparece sem ser pedido.
-  2. `EDEN_BACK_THREAD_STATS=full` é o relatório de hoje, inteiro. `2` continua sendo o que é (inteiro, com a
-     conferência dos memos de CQ2).
-  3. Grupos por nome, somados ao resumo: `EDEN_BACK_THREAD_STATS=1,upload,storage,queries,mesh,held,split`.
-  4. O primeiro relatório de cada partida diz o nível e os grupos ativos, e o `.info` da partida os mostra.
-- **Mecanismo:** o `LOG_INFO` local que Stats-B1 pôs em `Report` (3.25, 3.26) já separa "percorrer os contadores" de
-  "emitir": o nível só decide o `emit` de cada linha. **Todo contador continua sendo lido e esvaziado a cada janela, em
-  qualquer nível**, senão uma linha desligada acumularia resíduo (o defeito de Stats-B1 por outro caminho). Nenhum
-  contador muda de lugar e o custo de contar não muda.
-- **Uma fonte só:** o grupo de cada linha fica junto da linha. O conjunto do resumo é derivado do que o
-  `perf_report.py` lê, com um teste que falha se a ferramenta passar a ler uma linha que o resumo não emite.
-- **Não muda:** o texto das linhas; o CSV de quadros; o FrameStats; o custo com as estatísticas desligadas.
-- **Ferramenta:** o `perf_report.py` já distingue "not in this log" de zero; passa a dizer também "fora do nível desta
-  partida" quando a linha existe no código e não foi pedida.
-- **Testes:** no `back-stats-harness`: no resumo, uma linha de detalhe com contador de alarme zero não sai e com
-  alarme diferente de zero sai; um contador de linha desligada não aparece inflado quando a linha é ligada na partida
-  seguinte; `full` é igual, linha a linha, ao relatório de antes.
-- **Decisões que são do usuário (gosto):** o nome dos grupos e se o padrão de `=1` muda para o resumo (proposta: sim,
-  com `full` para quem quer tudo) ou se o resumo ganha um valor novo e `=1` continua inteiro.
-- **Custo e ordem:** uma entrega pequena de codador, classe localizada; é item de diagnóstico (ordem 5 de `AGENTS.md`
-  1) e entra atrás da carga do Ocarina (7.9.57), a não ser que o usuário peça antes.
+Substitui o rascunho que estava aqui como 3.28 (o número colidia com o parecer 3.28 do revisor). Classe **localizada**:
+diagnóstico, sem thread, dono nem lifetime novos; `Enabled()` e o caminho por draw não mudam. Levantamento que sustenta
+o desenho: relato de subagente (`stats-survey.md`, na pasta de rascunho da sessão), conferido pelo planejador nos pontos
+citados com arquivo.
+
+**Retirado do rascunho, com o motivo:** dizia "cerca de 45 linhas" e que o relatório era "a maior parte" do log da
+partida `093557`. Medido no log: são **32 linhas por relatório** (33 pontos de log em `Report`; o 33º são as linhas do
+`EDEN_LIST_DIAG`, 0 a 8), **16.987 bytes por relatório**, e os 8 relatórios somam **17,9%** dos 761 KiB. A maior fatia
+do log é outra linha, fora do relatório (ponto 7).
+
+**1. Problema (medido, uma partida).** Cada relatório tem 17 KiB; quatro linhas somam um terço (`View resolution (P8)`
+2.824 B, `Native storage bindings` 1.077, `Upload path` 900, `New images from a join` 780). O `perf_report.py` lê 7 das
+32 linhas para as métricas de desempenho e mais 3 para as linhas `health`; 22 nunca são lidas pela ferramenta. Hoje não
+há como pedir menos, e um valor inválido da variável não diz nada: `EDEN_BACK_THREAD_STATS=off` **liga** as estatísticas
+(`ReadMode` só olha o primeiro caractere; `back_thread_stats.cpp`), sem linha no log (`AGENTS.md` 5.1).
+
+**2. A variável.** `EDEN_BACK_THREAD_STATS=<parte>[,<parte>...]`, partes em qualquer ordem:
+
+| Parte | Efeito |
+| --- | --- |
+| `1` ou `basic` | nível **básico**: desempenho (6 linhas, 2,4 KiB por relatório, 14% do de hoje) |
+| `2` ou `medium` | nível **médio**: o básico mais resultado do trabalho e saúde (16 linhas, 7,2 KiB, 42%) |
+| `3` ou `full` | nível **completo**: as 32 linhas de hoje |
+| nome de grupo (`perf`, `work`, `storage`, `textures`, `upload`, `queries`, `split`, `engine`, `descriptors`, `mesh`, `held`) | soma ao nível **todas** as linhas do grupo, de qualquer nível |
+| `verify` | o que o valor `2` faz hoje: confere os memos de binding e serializa os carimbos (`lfence`) |
+
+- Ligado ou desligado continua sendo `Core::StatsEnvEnabled` (vazio, ausente ou começando por `0` é desligado): uma
+  definição só, a mesma do contador da guarda suja. Ligado sem nível vale o básico. Vários níveis: vale o maior (é o que
+  deixa os perfis do `vibeden.ps1` comporem).
+- **Parte que não se reconhece** (`off`, `true`, `uplod`): as estatísticas ficam ligadas com o que foi entendido e o
+  log ganha uma linha de **erro** com a parte recusada e a lista das válidas. A linha sai no começo de cada partida
+  (`BeginSession`), não na leitura da variável, que acontece antes de o log existir (`AGENTS.md` 5.6).
+- **Mudança de significado, decidida com o usuário:** `2` deixa de ser a conferência e passa a ser o nível médio. Quem
+  quer a conferência escreve `1,verify` (ou `2,verify`). A linha `Native storage bindings` passa a dizer
+  `hits not checked, EDEN_BACK_THREAD_STATS=...,verify checks them`; é a única mudança de texto numa linha existente.
+
+**3. As linhas: grupo, nível e alarme.** Bytes: média por linha na partida `093557`, com o prefixo do log.
+
+| # | Linha (começo) | Grupo | Nível | Alarme (a linha sai em qualquer nível) | Bytes |
+| --- | --- | --- | --- | --- | --- |
+| 2 | `Back thread:` | `perf` | básico | | 318 |
+| 6 | `Back thread draw spans` | `perf` | básico | | 561 |
+| 20 | `Back thread waits:` | `perf` | básico | | 501 |
+| 21 | `Vulkan worker:` | `perf` | básico | | 258 |
+| 25 | `Split handoffs:` | `perf` | básico | | 426 |
+| 33 | `Cache locks:` | `perf` | básico | | 308 |
+| 3 | `Work outcomes:` | `work` | médio | algum draw ou dispatch **rejeitado** na janela (qualquer motivo) | 344 |
+| 4 | `Draw ends (D4):` | `work` | médio | `execution failed` acima de zero | 374 |
+| 8 | `Fences:` | `queries` | médio | | 206 |
+| 19 | `Sample segments (7.5.32):` | `queries` | médio | | 540 |
+| 10 | `Back thread tables and ranges:` | `textures` | médio | | 733 |
+| 11 | `Single records (S13c):` | `textures` | médio | | 367 |
+| 16 | `Native storage bindings (7.9.2):` | `storage` | médio | `memo mismatches` subiu na janela | 1.077 |
+| 17 | `Compute write order (S16.44):` | `storage` | médio | | 212 |
+| 22 | `Split drains by caller` | `split` | médio | | 572 |
+| 24 | `[Mesh] pipelines:` | `mesh` | médio | pipeline ou draw de mesh **recusado** na janela | 371 |
+| 12 | `View resolution (P8):` | `textures` | completo | | 2.824 |
+| 18 | `Native storage windows (7.9.19):` | `storage` | completo | bindings por vários intervalos físicos acima de zero (a guarda "expected 0" da própria linha) | 744 |
+| 1 | `Download staging:` | `upload` | completo | | 130 |
+| 13 | `Upload path (P8, metric 13):` | `upload` | completo | `temporary allocation failures` subiu na janela | 900 |
+| 14 | `New images from a join` | `upload` | completo | | 780 |
+| 28 | `Upload reordering.` | `upload` | completo | | 600 |
+| 5 | `Composite off-owner:` | `split` | completo | | 129 |
+| 23 | `Acquire fence waits (D5):` | `split` | completo | `unknown` acima de zero, ou bytes ou lotes entregues por espera quieta (os "expected 0" de `fence_wait_stats.h`) | 513 |
+| 7 | `Back thread ring` | `engine` | completo | | 394 |
+| 15 | `Register writes applied` | `engine` | completo | | 438 |
+| 9 | `Back thread descriptors:` | `descriptors` | completo | | 413 |
+| 26 | `Invalidation batches:` | `held` | completo | | 303 |
+| 27 | `Guest CPU writes to cached pages:` | `held` | completo | | 229 |
+| 29 | `Dirty 2 KiB crossings:` | `held` | completo | | 328 |
+| 30 | `held_write_grain` | `held` | completo | | 334 |
+| 31 | `Held pieces by size and alignment` | `held` | completo | | 758 |
+| 32 | linhas do `[ListDiag]` | (sem grupo) | sempre que o `EDEN_LIST_DIAG` estiver ligado | | n/d |
+
+- **Critério do básico:** as linhas que o `perf_report.py` lê para as métricas de `AGENTS.md` 7 (alinhamento e trás por
+  draw na linha 2; esperas e locks nas 20, 25 e 33; trechos na 6; thread do Vulkan na 21). Fica fora só o
+  `PrepareCounter` da linha 19, que é custo de oclusão: sai no médio.
+- **Critério do alarme:** só contador que o próprio código chama de recusa, falha ou guarda que deveria ser zero. As
+  contagens de nulo "por desenho" (linhas 10, 11 e os `null so far` da 16) **não** são alarme: no Ocarina são diferentes
+  de zero o tempo todo e a linha sairia sempre. O alarme usa a contagem da janela, não a taxa arredondada (uma rejeição
+  em 4 s imprime `0/s`). As linhas 3, 4, 23 e 24 são montadas por ajudantes com testes de texto exato: o predicado do
+  alarme fica ao lado do ajudante, sem mudar o texto.
+- **Aberto para o revisor:** `Composite off-owner` (linha 5) parece guarda, mas ninguém conferiu que zero é o esperado;
+  fica sem alarme até alguém conferir no inventário 7.8.
+
+**4. Mecanismo.**
+1. Um cabeçalho puro novo, `video_core/back_stats_selection.h`: o analisador da variável (nível, máscara de grupos,
+   `verify`, partes recusadas), os nomes dos grupos e a decisão "esta linha sai?" (`nível da linha <= nível pedido`, ou
+   grupo pedido, ou alarme). Sem estado e sem log: testável no harness.
+2. `mode` continua `0`, `1` ou `2` **com o mesmo significado para o código** (2 = conferência ligada, agora pela parte
+   `verify`): `Enabled()`, `VerifyBindingMemos()` e `Stamp()` não mudam, nem os cerca de 150 pontos que os chamam, nem
+   os stubs dos harnesses. A seleção é uma segunda constante do processo, lida só por `Report` e por `BeginSession`.
+3. Em `Report`, cada linha declara grupo, nível e, quando tem, o predicado de alarme, **no próprio ponto do log** (uma
+   fonte só). O `LOG_INFO` local de Stats-B1 (3.25) já avalia os argumentos e só escreve com `emit`: a decisão de nível
+   entra nesse `emit`. **Todo `Take` continua rodando em todo nível**; uma linha que não sai não acumula resíduo.
+4. Cada relatório com janela ganha uma **primeira linha nova**, em todo nível:
+   `Statistics report #<n>: window <s> s; level <nome>; groups <lista ou none>`. Serve de delimitador do bloco (hoje a
+   ferramenta conta 32 linhas a partir da `Back thread:`), diz o nível mesmo num pedaço solto do log e traz o tamanho
+   real da janela, que hoje não está em linha nenhuma.
+5. `BeginSession`, com as estatísticas ligadas, escreve uma linha com o valor lido, o nível, os grupos e `verify`, e a
+   linha de erro do ponto 2 quando houver parte recusada.
+6. O esvaziamento do primeiro relatório (Stats-B1) não escreve nada, nem o cabeçalho.
+
+**5. Quem lê as linhas (muda na mesma entrega).**
+- `tools/perf-report/perf_report.py`: (a) com o cabeçalho no log, o bloco de um relatório vai de um cabeçalho ao
+  seguinte; **sem** cabeçalho (todos os logs guardados) vale a janela de 32 linhas de hoje, sem mudança de número;
+  (b) um valor cuja linha não está no bloco deixa de sumir calado: sai como `outside the level (<nome>)` quando o
+  cabeçalho diz um nível abaixo do completo, e o `[not in this log: ...]` das linhas `health` ganha a mesma nota;
+  (c) o `--summary` diz o nível da partida. A ferramenta **não** ganha tabela de linha por nível: lê o nível do log.
+- `tools/storage-cache-harness`: `cases.cpp` passa a usar o analisador real no lugar da leitura própria (que hoje
+  discorda da real para `0` e vazio) e o `run.sh` troca `2` por `1,verify`; as âncoras do `extract.py` ficam.
+- `tools/back-stats-harness`: os casos de hoje rodam no nível completo.
+- `tools/windows`: perfis de exemplo `medio` (`2`), `full` e `verify`, para compor com `base` (`base medio keep`); o
+  `vibeden.ps1` passa a tratar `EDEN_BACK_THREAD_STATS` como lista, como já faz com `EDEN_POLICY` e `EDEN_LIST_DIAG`
+  (hoje dois valores diferentes da mesma variável param a rodada). `base` continua `1`, que agora é o básico.
+- `docs/env-switches.md`: a linha da variável, reescrita. `settings.h` e a tradução da opção de janela do FrameStats
+  dizem "só com `=1`": o texto passa a dizer "com as estatísticas ligadas".
+- Na integração, o planejador acrescenta a cada linha de `windows-pending.md` que cita uma linha do relatório o nível
+  ou grupo que ela pede (15 linhas; a de CQ2 troca `=2` por `1,verify`).
+
+**6. Não muda.** O texto e a ordem das 32 linhas no nível completo (fora o trecho da linha 16 dito acima e a linha de
+cabeçalho); o CSV de quadros e o FrameStats; os contadores e onde são contados; o custo com as estatísticas desligadas;
+o custo por draw com elas ligadas. Uma linha que não sai ainda monta o texto dela uma vez a cada 4 s: custo declarado,
+não medido, fora de qualquer caminho por draw.
+
+**7. Fora do relatório, a mesma dor (aproveitar a obra, `AGENTS.md` 4).** No log da `093557`:
+- `Native image queued for display` (`graphics_supervisor.cpp`, `QueueNativeImage`), uma linha por quadro apresentado:
+  **320 KiB, 42% do log**, e não depende das estatísticas. **Entra junto, em commit próprio:** passa por um
+  `Common::LogBudget` (as 8 primeiras da partida e depois as potências de dois), com o total na linha, para a contagem
+  que `frame-stats-design.md` usa como comparação continuar legível.
+- `[NativeStorage] no proven write extent` (100 KiB, 13%; uma linha por descritor de cada programa) e
+  `[BufferTexture] handles resolved` (51 KiB): **ficam para depois**; são evidência por programa das investigações em
+  curso, e resumi-las pede olhar quem as lê.
+
+**8. Testes.** No `back-stats-harness`, com o `Report` real:
+- o analisador: cada nível pelos dois nomes, grupos, `verify`, ordem livre, dois níveis (vale o maior), sem nível
+  (básico), partes recusadas (`off`, `true`, grupo com erro de digitação) devolvidas para a linha de erro, e `0`/vazio
+  desligado pela mesma função de hoje;
+- por nível, o conjunto das linhas que saem é o da tabela do ponto 3 (6, 16 e 32), na ordem do completo; `1,storage`
+  soma as três linhas do grupo;
+- alarme: no básico, cada uma das sete linhas com alarme não sai com o contador em zero e sai com ele acima de zero;
+- sem resíduo: um contador de linha do nível completo recebe um valor, a janela roda no básico (a linha não sai), a
+  seguinte roda no completo e mostra zero;
+- o cabeçalho abre cada relatório com janela e o esvaziamento não escreve nada; a linha de `BeginSession` e a de erro;
+- **ponta a ponta com a ferramenta:** um relatório do harness no nível básico, gravado em formato de log, passa pelo
+  `perf_report.py` e dá os valores de desempenho; o `PrepareCounter` sai como `outside the level (basic)`;
+- `perf_report.py`: um log guardado em `docs/logs` dá, antes e depois da mudança, a mesma saída (o relato diz qual).
+- Mutações, cada uma derrubando caso por asserção: a linha fora do nível deixa de avaliar os argumentos (o resíduo
+  aparece); o alarme é ignorado; uma linha `perf` vai para o médio; o analisador aceita parte desconhecida calado; `2`
+  volta a ligar a conferência; o cabeçalho some.
+
+**9. Medidas e validação.** `msvc-check` sobre a entrega; os harnesses tocados (`back-stats`, `storage-cache`,
+`frame-stats` se o texto da opção mudar algo que ele compile) e os testes do `perf-report`. Windows, sem partida
+própria: na próxima rodada com `base`, o log traz a linha de `BeginSession`, o cabeçalho e as 6 linhas; o `.info` traz o
+nível; uma partida `base medio` traz as 16. O PowerShell não roda na nuvem: a mudança no `vibeden.ps1` é a parte que só
+o Windows confirma.
+
+**10. Achados do levantamento que ficam fora (vão para o `backlog.md`).** (a) Com o split desligado a linha 2 imprime
+`busy n/a (split off)` e a expressão do `perf_report.py` não casa: a ferramenta diz que não há relatório (deduzido, não
+rodado). (b) Dois padrões das linhas `health` (`excluded by tag`, `handle past the TIC or TSC table`) casam com as
+linhas 10 e 11 ao mesmo tempo (conferido no log).
+
+**11. Pare se:** o alarme de uma linha de ajudante exigir mudar o texto que os testes de texto exato conferem; a
+seleção precisar ser lida num caminho por draw; aparecer consumidor do texto do relatório que este desenho não lista.
 
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 

@@ -181,7 +181,21 @@ Resposta: modelo 4.4; a resposta é o commit do parecer.
     P6 pede repositório com duas bases, Sirit e o build de `native_mesh.cpp`): o trecho foi rodado isolado e o `run.sh`
     não foi executado de ponta a ponta.
 
-29. **Dois rascunhos e uma análise, sem pressa (2026-11-14):** `back-thread-split-plan.md` 3.28 (níveis de detalhe do
-    relatório de estatísticas, pedido do usuário; desenho curto, classe localizada) e `gpu-contract-inventory.md` 7.9.57
-    (análise da partida `093557`: a carga do Ocarina para ~27 s em cada compute da fase 2 de M17; a hipótese de causa e
-    o que a derrubaria). O desenho do roteamento compacto vem depois da partida de confirmação.
+29. **Um desenho e uma análise (2026-11-14):**
+
+```text
+Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
+Peça: níveis e grupos do relatório de estatísticas, desenho; nova.
+Faixa: não há (desenho sem código). Classe: localizada.
+Desenho ou fechamento: `back-thread-split-plan.md` 3.29. Relato: não há (desenho).
+Já rodou, não repetir: nada rodou; o levantamento das 32 linhas e de quem as lê é relato de subagente, dito no desenho.
+Mecânicas desde o último lote: nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```
+
+    Olhar primeiro: a troca de significado do valor `2` (ponto 2); a lista de alarmes e o critério dela (ponto 3); a
+    linha de cabeçalho nova, que muda o que o nível completo escreve (ponto 4); o que a ferramenta faz com logs
+    antigos (ponto 5); o limitador na linha por quadro do serviço AM (ponto 7).
+    **Também, sem rodada própria:** `gpu-contract-inventory.md` 7.9.57, a análise da partida `093557` (a carga do Ocarina
+    para ~27 s em cada compute da fase 2 de M17; a hipótese de causa e o que a derrubaria). O desenho do roteamento
+    compacto vem depois da partida de confirmação.
