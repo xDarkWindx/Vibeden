@@ -1147,6 +1147,79 @@ TEST_CASE("A storage binding behind a pointer table binds the entry as a native 
     }
 }
 
+TEST_CASE("A storage slot whose constant buffer word is not mapped binds null with its own reason", "[storage-cache]") {
+    // Inventory 7.9.59: the real StorageBufferBinding and ComputeStorageBufferBinding over FakeGpu::TryRead. An unmapped
+    // slot is never read as a zero word: it binds null as SlotUnmapped, on the table, native and NVN paths, and is not
+    // counted as a null table holder. A mapped slot, zero or a pointer, binds as before.
+    using VideoCommon::HealthSign;
+    using VideoCommon::NativeStorageNull;
+    // The pure decision.
+    REQUIRE(VideoCommon::ResolveSlotWord(std::nullopt).null_reason==NativeStorageNull::SlotUnmapped);
+    REQUIRE(VideoCommon::ResolveSlotWord(std::nullopt).value==0);
+    REQUIRE_FALSE(VideoCommon::ResolveSlotWord(u64{0}).null_reason);
+    REQUIRE(VideoCommon::ResolveSlotWord(u64{0x1234}).value==0x1234);
+    REQUIRE_FALSE(VideoCommon::ResolveSlotWord(u64{0x1234}).null_reason);
+    const auto sign=[](HealthSign which) { return VideoCommon::TakeHealthSnapshot().signs[static_cast<size_t>(which)]; };
+    VideoCommon::BeginHealthSession();
+    const GPUVAddr slot=0x7000, direct=0x7100, holder=0x200000000ULL, pointer=0x100000000ULL;
+    BufferCache<int> cache;
+    cache.gpu.words[slot]=holder;
+    cache.gpu.words[holder+8]=pointer;
+    cache.gpu.words[direct]=pointer;
+    const Binding expected=cache.StorageBufferBinding(direct,0,false,true);
+    REQUIRE(expected!=NULL_BINDING);
+    const StorageCounters before=ReadStorageCounters();
+    const auto nulls=[&](NativeStorageNull reason) {
+        return Difference(ReadStorageCounters(),before).nulls[static_cast<size_t>(reason)];
+    };
+    // A mapped slot with a holder, and one with a pointer: as before, one read of the slot word each.
+    u64 reads=cache.gpu.try_reads;
+    REQUIRE(cache.StorageBufferBinding(slot,0,false,true,{},1,2,8)==expected);
+    REQUIRE(cache.StorageBufferBinding(direct,0,false,true,{},1,3)==expected);
+    REQUIRE(cache.gpu.try_reads==reads+2);
+    // Not mapped: the table path, a native pointer, the NVN path and compute, each null with the new reason.
+    cache.gpu.unmapped_at.insert(slot);
+    cache.gpu.unmapped_at.insert(direct);
+    REQUIRE(cache.StorageBufferBinding(slot,0,false,true,{},1,2,8)==NULL_BINDING);
+    REQUIRE(cache.StorageBufferBinding(slot,0,true,false,{},cache.NO_STORAGE_MEMO,0,8)==NULL_BINDING);
+    REQUIRE(cache.StorageBufferBinding(direct,0,false,true,{},1,3)==NULL_BINDING);
+    REQUIRE(cache.StorageBufferBinding(direct,0,false,false)==NULL_BINDING);
+    REQUIRE(cache.ComputeStorageBufferBinding(slot,0,false,{},cache.NO_STORAGE_MEMO,8)==NULL_BINDING);
+    REQUIRE(nulls(NativeStorageNull::SlotUnmapped)==5);
+    REQUIRE(nulls(NativeStorageNull::TableHolderNull)==0);
+    REQUIRE(sign(HealthSign::NativeNullSlotUnmapped)==5);
+    REQUIRE(sign(HealthSign::NativeNullTableHolderNull)==0);
+    // Mapped again: the memo of the positions still gives the binding (a null result was never kept).
+    cache.gpu.unmapped_at.clear();
+    REQUIRE(cache.StorageBufferBinding(slot,0,false,true,{},1,2,8)==expected);
+    REQUIRE(cache.StorageBufferBinding(direct,0,false,true,{},1,3)==expected);
+    // A mapped slot holding zero is still a null holder, and only that.
+    cache.gpu.words[slot]=0;
+    REQUIRE(cache.StorageBufferBinding(slot,0,false,true,{},1,2,8)==NULL_BINDING);
+    REQUIRE(nulls(NativeStorageNull::TableHolderNull)==1);
+    REQUIRE(nulls(NativeStorageNull::SlotUnmapped)==5);
+    REQUIRE(sign(HealthSign::NativeNullTableHolderNull)==1);
+    // NVN: a size word that is not mapped is read as zero, as before (the same binding as a zero size word), and
+    // counted under the slot's reason; the binding is not null.
+    const GPUVAddr nvn=0x7200, nvn_zero=0x7300;
+    cache.gpu.words[nvn]=pointer;
+    cache.gpu.words[nvn+8]=0x1000;
+    cache.gpu.words[nvn_zero]=pointer;
+    const Binding zero_word=cache.StorageBufferBinding(nvn_zero,0,false,false);
+    REQUIRE(zero_word!=NULL_BINDING);
+    REQUIRE(nulls(NativeStorageNull::SlotUnmapped)==5);
+    cache.gpu.unmapped_at.insert(nvn+8);
+    reads=cache.gpu.try_reads;
+    REQUIRE(cache.StorageBufferBinding(nvn,0,false,false)==zero_word);
+    REQUIRE(cache.gpu.try_reads==reads+2);
+    REQUIRE(nulls(NativeStorageNull::SlotUnmapped)==6);
+    REQUIRE(sign(HealthSign::NativeNullSlotUnmapped)==6);
+    // The [Health] block says the reason by its name.
+    const std::vector<std::string> block=VideoCommon::FormatHealth(VideoCommon::TakeHealthSnapshot());
+    REQUIRE(std::any_of(block.begin(),block.end(),[](const std::string& line) {
+        return line.find("native_null_slot_unmapped=6")!=std::string::npos; }));
+}
+
 TEST_CASE("Storage report carries the table entry counters and their null reasons", "[storage-cache]") {
     // Inventory 7.9.42: the "Native storage bindings" line, through the real report block.
     namespace BS=VideoCommon::BackStats;

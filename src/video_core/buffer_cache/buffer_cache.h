@@ -2653,7 +2653,22 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
                                              const VideoCommon::NativeWriteReach& write_reach, size_t memo_stage,
                                              size_t memo_index, u32 indirect_offset) const {
     // The pointer in the cbuf is read on every binding: it is the input that changes without notice.
-    const GPUVAddr gpu_addr = gpu_memory->Read<u64>(ssbo_addr);
+    // Inventory 7.9.59: the slot word itself can be unmapped (the slots of M17 phase 2 are declared by the program, not
+    // by this draw). TryRead is the same single page lookup as Read, without its assert; no value binds null with its
+    // own reason (VideoCommon::ResolveSlotWord), never as a zero word.
+    const VideoCommon::SlotWord slot = VideoCommon::ResolveSlotWord(gpu_memory->TryRead<u64>(ssbo_addr));
+    if (slot.null_reason) {
+        VideoCommon::NativeStorageEffects effects{
+            .gpu_addr = ssbo_addr,
+            .is_written = is_written,
+            .reach_state = write_reach.state,
+            .is_null = true,
+            .null_reason = *slot.null_reason,
+        };
+        ApplyNativeStorageEffects(effects, cbuf_index);
+        return NULL_BINDING;
+    }
+    const GPUVAddr gpu_addr = slot.value;
 
     if (indirect_offset != VideoCommon::NO_TABLE_ENTRY) {
         // Inventory 7.9.42 (M17 phase 1; ported from zortos293/lichii 87d84d5, BindGraphicsStorageBuffer and
@@ -2696,7 +2711,19 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
         return NativeStorageBindingAt(memo_stage, memo_index, gpu_addr, cbuf_index, is_written, write_reach);
     }
     const u64 mapped_size = gpu_memory->GetMemoryLayoutSize(gpu_addr);
-    const u64 following_word = gpu_memory->Read<u64>(ssbo_addr + 8);
+    // Inventory 7.9.59: an unmapped size word is read as zero, as before, and counted under the slot's reason; the
+    // binding is not null for it (the size falls back below), so the warning says what happened instead.
+    const VideoCommon::SlotWord size_word = VideoCommon::ResolveSlotWord(gpu_memory->TryRead<u64>(ssbo_addr + 8));
+    if (size_word.null_reason) {
+        const auto note = VideoCommon::NoteNativeStorageNull(VideoCommon::native_storage_null, *size_word.null_reason);
+        VideoCommon::NoteHealth(VideoCommon::HealthSignOf(*size_word.null_reason));
+        if (note.log) {
+            LOG_WARNING(HW_GPU,
+                        "NVN storage size word not mapped ({}, total {}): cbuf index {} word at {:#x}, read as zero",
+                        VideoCommon::Name(*size_word.null_reason), note.total, cbuf_index, ssbo_addr + 8);
+        }
+    }
+    const u64 following_word = size_word.value;
     // R5 (S16.16 M-5): the fallback without a size word is counted inside its own branch only.
     u32 size = static_cast<u32>(
         StorageBufferSize(mapped_size, following_word, false, VideoCommon::NoteNvnStorageFallback));

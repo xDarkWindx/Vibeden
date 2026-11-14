@@ -56,7 +56,8 @@ enum class HealthGroup : u8 {
     X(NativeNullTableEntryNull, Storage, "native_null_table_entry_null", true,                                         \
       "pointer table entry is a null pointer: bound as null (inventory 7.9.42)")                                       \
     X(NativeNullSlotUnmapped, Storage, "native_null_slot_unmapped", true,                                              \
-      "constant buffer word of a storage slot not mapped: bound as null (inventory 7.9.59)")                           \
+      "constant buffer word of a storage slot not mapped: bound as null; an NVN size word not mapped counts here "    \
+      "too and is read as zero (inventory 7.9.59)")                                                                    \
     X(NativeClipped, Storage, "native_clipped", true,                                                                  \
       "native storage range the host cannot represent whole: bound clipped (inventory 7.9.5)")                         \
     X(UniformUnmapped, Storage, "uniform_unmapped", true, "uniform buffer address that does not translate: bound as null") \

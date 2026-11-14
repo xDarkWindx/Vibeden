@@ -24,6 +24,9 @@ GROUPS=[
    'mark-extent-without-min': ('reach.bytes < room ? prefix + reach.bytes : binding_size', '(reach.bytes < room || true) ? prefix + reach.bytes : binding_size'),
    'mark-extent-unresolved-taken': ('if (reach.state == NativeWriteReach::State::Resolved) {', 'if (reach.state >= NativeWriteReach::State::Unresolved) {'),
    'mark-extent-never': ('if (reach.state == NativeWriteReach::State::Resolved) {', 'if (false) {'),
+   # Inventory 7.9.59: the name and the health sign of an unmapped slot.
+   'slot-unmapped-named-as-holder': ('        return "slot unmapped";', '        return "table holder null";'),
+   'slot-unmapped-sign-of-holder': ('        return HealthSign::NativeNullSlotUnmapped;\n    case NativeStorageNull::Count:', '        return HealthSign::NativeNullTableHolderNull;\n    case NativeStorageNull::Count:'),
  }),
  # Inventory 7.9.42: the pure resolution of a table entry.
  (ROOT/'src/video_core/buffer_cache/table_entry.h','video_core/buffer_cache/table_entry.h', {
@@ -33,6 +36,9 @@ GROUPS=[
    'table-wrap-not-checked': ('if (entry.entry_addr < holder) {', 'if (false) {'),
    'table-null-entry-bound': ('if (entry.pointer == 0) {', 'if (false) {'),
    'table-reasons-swapped': ('entry.null_reason = NativeStorageNull::TableEntryNull;', 'entry.null_reason = NativeStorageNull::TableEntryUnmapped;'),
+   # Inventory 7.9.59: a slot without a value treated as a zero word (the mutation the design asks for), or as a null holder.
+   'slot-unmapped-read-as-zero': ('return SlotWord{.value = 0, .null_reason = NativeStorageNull::SlotUnmapped};', 'return SlotWord{.value = 0, .null_reason = std::nullopt};'),
+   'slot-unmapped-as-holder-null': ('return SlotWord{.value = 0, .null_reason = NativeStorageNull::SlotUnmapped};', 'return SlotWord{.value = 0, .null_reason = NativeStorageNull::TableHolderNull};'),
  }),
  # Inventory 7.9.50: the compute storage mask and the note of a wide dispatch.
  (ROOT/'src/video_core/buffer_cache/compute_storage_mask.h','video_core/buffer_cache/compute_storage_mask.h', {
@@ -201,6 +207,12 @@ GROUPS=[
    'table-off-gate-removed': ('        if (VideoCommon::BackStats::Enabled()) {\n            namespace BackStats = VideoCommon::BackStats;\n            BackStats::Add(BackStats::shared.native_table_entry_bindings, 1);', '        if (true) {\n            namespace BackStats = VideoCommon::BackStats;\n            BackStats::Add(BackStats::shared.native_table_entry_bindings, 1);'),
    'report-table-holder-null-omitted': ('native_storage_null[static_cast<size_t>(NativeStorageNull::TableHolderNull)].load(std::memory_order_relaxed),', 'u64{0},'),
    'report-table-entries-not-reset': ('const u64 table_entries = Take(shared.native_table_entry_bindings);', 'const u64 table_entries = shared.native_table_entry_bindings.load();'),
+   # Inventory 7.9.59: the unmapped slot word in the real StorageBufferBinding and in the report line.
+   'slot-read-with-assert': ('VideoCommon::ResolveSlotWord(gpu_memory->TryRead<u64>(ssbo_addr))', 'VideoCommon::ResolveSlotWord(std::optional<u64>{gpu_memory->Read<u64>(ssbo_addr)})'),
+   'slot-null-not-counted': ('        .null_reason = *slot.null_reason,\n        };\n        ApplyNativeStorageEffects(effects, cbuf_index);', '        .null_reason = *slot.null_reason,\n        };\n        (void)effects;'),
+   'size-word-read-with-assert': ('VideoCommon::ResolveSlotWord(gpu_memory->TryRead<u64>(ssbo_addr + 8))', 'VideoCommon::ResolveSlotWord(std::optional<u64>{gpu_memory->Read<u64>(ssbo_addr + 8)})'),
+   'size-word-not-counted': ('    if (size_word.null_reason) {', '    if (false) {'),
+   'report-slot-unmapped-omitted': ('native_storage_null[static_cast<size_t>(NativeStorageNull::SlotUnmapped)].load(std::memory_order_relaxed),', 'u64{0},'),
    'report-table-gpu-written-omitted': ('const u64 table_gpu_written = Take(shared.native_table_entry_gpu_written);', 'const u64 table_gpu_written = 0;'),
    # Inventory 7.9.50: the compute positions past 32, their masks and the wide dispatch statistics.
    'compute-written-ignores-flag': ('channel_state->written_compute_storage_buffers.SetIf(static_cast<u32>(ssbo_index), is_written);', 'channel_state->written_compute_storage_buffers.Set(static_cast<u32>(ssbo_index));'),

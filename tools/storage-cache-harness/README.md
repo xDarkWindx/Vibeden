@@ -64,3 +64,10 @@ compute masks and the note of a dispatch with more than 32 storage buffers), and
 them null, a position past the array refused, the driver limit of dynamic storage buffers (a fake runtime switch), the
 compute row of the resolution memo past 32, and the report line. The fake channel and memos follow the real sizes. Not
 covered: `BindHostComputeStorageBuffers` (it calls the multi-range runtime) and the pipelines that call the binding.
+Inventory 7.9.59: `ResolveSlotWord` (`table_entry.h`) is compiled as is, and the real `StorageBufferBinding` reads the slot
+word through `FakeGpu::TryRead`, which is empty only for the addresses in `unmapped_at` (the switch `unmapped` stands for
+the buffer pointers' mapping, so the cases of the pointer's own reasons keep reading their slot) and counts the reads. An
+unmapped slot binds null as `slot unmapped` on the table, native, NVN and compute paths and is not counted as `table
+holder null`; a mapped zero holder still is; a mapped slot binds as before, with one read per word; an unmapped NVN size
+word reads as zero (the same binding as a zero size word) and counts under the same reason; the `[Health]` block and the
+report line carry it. Not covered: `MemoryManager::TryRead` itself (memory_manager.cpp does not build here).

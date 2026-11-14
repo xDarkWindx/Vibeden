@@ -120,6 +120,15 @@ struct FakeGpu {
     std::map<GPUVAddr,u64> words;
     u64 mapped_size=u64{34}<<20;
     template<class T> T Read(GPUVAddr addr) const { const auto it=words.find(addr); return it==words.end()?T{}:static_cast<T>(it->second); }
+    // Inventory 7.9.59: MemoryManager::TryRead, empty where the address is not mapped. Only `unmapped_at` makes a word
+    // unreadable: the switch for everything stands for the buffer pointers' mapping (the cases of the pointer's own
+    // reasons keep reading their slot). `try_reads` counts the reads, one per word.
+    mutable u64 try_reads=0;
+    template<class T> std::optional<T> TryRead(GPUVAddr addr) const {
+        ++try_reads;
+        if (unmapped_at.contains(addr)) return std::nullopt;
+        return Read<T>(addr);
+    }
     u64 GetMemoryLayoutSize(GPUVAddr) const { return mapped_size; }
 };
 using VideoCommon::StorageBufferSize;

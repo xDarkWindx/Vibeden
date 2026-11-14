@@ -23,6 +23,23 @@ struct TableEntry {
     std::optional<NativeStorageNull> null_reason;
 };
 
+/// Inventory 7.9.59: a word a storage binding reads from a constant buffer (the slot's pointer or holder, or the NVN size
+/// word after it). The slots of M17 phase 2 are declared by the program's structure, not by whether they exist in this
+/// draw, so the word can be unmapped: that is a reason of its own, never a zero word (a zero holder is
+/// TableHolderNull, a zero pointer an unbound slot).
+struct SlotWord {
+    u64 value{}; ///< the word; 0 with a null reason
+    std::optional<NativeStorageNull> null_reason;
+};
+
+/// Inventory 7.9.59: `word` is what MemoryManager::TryRead returned (empty when the address is not mapped).
+[[nodiscard]] constexpr SlotWord ResolveSlotWord(const std::optional<u64>& word) {
+    if (!word) {
+        return SlotWord{.value = 0, .null_reason = NativeStorageNull::SlotUnmapped};
+    }
+    return SlotWord{.value = *word, .null_reason = std::nullopt};
+}
+
 /// Inventory 7.9.42: resolves one table entry. `translate(GPUVAddr) -> std::optional<DAddr>` is the GPU page table and
 /// `read(GPUVAddr) -> u64` reads a guest word; the entry is read only when it is mapped, because a read of an unmapped
 /// address asserts (MemoryManager::Read) and reads 0, which would be counted as a null entry. Every way to a null
