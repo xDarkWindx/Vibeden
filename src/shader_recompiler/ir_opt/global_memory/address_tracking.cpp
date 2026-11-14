@@ -168,12 +168,11 @@ std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias,
     // that held another buffer's address before) can reach several pointers.
     std::optional<StorageBufferAddr> first;
     small_vector<StorageBufferAddr, 4> others;
-    // Candidates are told apart by offset (as before 7.9.42: the index is not compared) and by the table entry, so the
-    // five entries of one table are five candidates.
+    // Candidates are told apart by the whole address (inventory 7.9.54, 7.9-B9): the constant buffer index, the offset and
+    // the table entry. Two buffers with a pointer at the same offset are two candidates, and the five entries of one
+    // table are five candidates. The comparison is the type's own, so a field added later cannot be left out.
     const auto add_candidate = [&](const StorageBufferAddr& result) {
-        const auto same = [&](const StorageBufferAddr& o) {
-            return o.offset == result.offset && o.indirect == result.indirect;
-        };
+        const auto same = [&](const StorageBufferAddr& o) { return o == result; };
         if (!first) {
             first = result;
         } else if (!same(*first) && std::ranges::find_if(others, same) == others.end()) {

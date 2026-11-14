@@ -39,6 +39,9 @@
 //   Vulkan base 38 -> 39 (Vulkan 46, OpenGL unchanged at 24): native compute programs are translated with 128 storage
 //     buffers, the limit the Vulkan buffer cache now binds (7.9.50, M17 phase 2 stage B): the programs that went past
 //     32 keep more descriptors. OpenGL still passes 32.
+//   8 (47, 25): storage buffer candidates are told apart by the constant buffer index too
+//     (gpu-contract-inventory.md 7.9.54, 7.9-B9): two buffers with a pointer at the same offset are two candidates, so
+//     a stored program can bind and route differently.
 namespace Shader {
-inline constexpr u32 TRANSLATION_REVISION = 7;
+inline constexpr u32 TRANSLATION_REVISION = 8;
 } // namespace Shader

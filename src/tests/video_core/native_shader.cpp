@@ -14501,6 +14501,103 @@ TEST_CASE("A pointer loaded from a constant buffer pointer's table binds the ent
     }
 }
 
+namespace {
+/// Like LoadTableEntry, for the holder in constant buffer `bank` (the holder is cb[bank][TABLE_HOLDER]).
+IR::Value LoadTableEntryIn(IR::IREmitter& ir, u32 bank, u32 entry) {
+    const IR::U64 holder{ir.PackUint2x32(ir.CompositeConstruct(ir.GetCbuf(ir.Imm32(bank), ir.Imm32(TABLE_HOLDER)),
+                                                               ir.GetCbuf(ir.Imm32(bank), ir.Imm32(TABLE_HOLDER + 4))))};
+    return ir.LoadGlobal64(IR::U64{ir.IAdd(holder, ir.Imm64(u64{entry}))});
+}
+} // Anonymous namespace
+
+// Inventory 7.9.54 (7.9-B9): a candidate is told apart by its whole address, the constant buffer index included. Two
+// holders at the same offset of two banks are two holders; losing one left the shader without that buffer.
+TEST_CASE("Candidates of two constant buffers at the same offset are two candidates, table entries", "[native-shader][storage-table]") {
+    for (const bool write : {false, true}) {
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::IREmitter ir{block};
+        const IR::Value first{LoadTableEntryIn(ir, 0, 8)};
+        const IR::Value second{LoadTableEntryIn(ir, 1, 8)};
+        const IR::U32 low{ir.Select(ir.GetPred(IR::Pred::P0), IR::U32{ir.CompositeExtract(first, 0)},
+                                    IR::U32{ir.CompositeExtract(second, 0)})};
+        const IR::U32 high{ir.CompositeExtract(first, 1)};
+        const IR::U64 address{ir.PackUint2x32(ir.CompositeConstruct(ir.IAdd(low, ir.GetReg(IR::Reg::R1)), high))};
+        if (write) {
+            ir.WriteGlobal32(address, ir.Imm32(5U));
+        } else {
+            (void)ir.LoadGlobal32(address);
+        }
+        IR::Program program;
+        program.stage = Shader::Stage::VertexB;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        TablePointerEnvironment env;
+        Shader::HostTranslateInfo host;
+        host.native_table_pointers = Shader::NativeTablePointers::Bind;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+        INFO("write=" << write);
+        const auto& descriptors = program.info.storage_buffers_descriptors;
+        // Sorted by (bank, offset, indirect): each entry, then its holder, in bank 0 and then in bank 1.
+        REQUIRE(descriptors.size() == 4);
+        const u32 banks[4]{0, 0, 1, 1};
+        for (u32 i = 0; i < 4; ++i) {
+            INFO("descriptor=" << i);
+            REQUIRE(descriptors[i].cbuf_index == banks[i]);
+            REQUIRE(descriptors[i].cbuf_offset == TABLE_HOLDER);
+            REQUIRE(descriptors[i].indirect_offset == ((i & 1) == 0 ? 8U : ~0U));
+            // Only the entries are written by the access; the holders are read.
+            REQUIRE(descriptors[i].is_written == (write && (i & 1) == 0));
+        }
+        REQUIRE(program.info.untracked_global_accesses == 0);
+        REQUIRE(program.info.native_global_bounds);
+        // The access stays global; both table reads go to a holder.
+        REQUIRE(CountOpcode(program, write ? IR::Opcode::WriteGlobal32 : IR::Opcode::LoadGlobal32) == 1);
+        REQUIRE(CountOpcode(program, IR::Opcode::LoadGlobal64) == 0);
+        REQUIRE(CountOpcode(program, IR::Opcode::LoadStorage64) == 2);
+    }
+}
+
+TEST_CASE("Candidates of two constant buffers at the same offset are two candidates, direct pointers", "[native-shader][storage-table]") {
+    for (const bool write : {false, true}) {
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::IREmitter ir{block};
+        const IR::U32 low{ir.Select(ir.GetPred(IR::Pred::P0), ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER)),
+                                    ir.GetCbuf(ir.Imm32(1U), ir.Imm32(TABLE_HOLDER)))};
+        const IR::U32 high{ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER + 4))};
+        const IR::U64 address{ir.PackUint2x32(ir.CompositeConstruct(ir.IAdd(low, ir.GetReg(IR::Reg::R1)), high))};
+        if (write) {
+            ir.WriteGlobal32(address, ir.Imm32(5U));
+        } else {
+            (void)ir.LoadGlobal32(address);
+        }
+        IR::Program program;
+        program.stage = Shader::Stage::VertexB;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        TablePointerEnvironment env;
+        Shader::HostTranslateInfo host;
+        host.native_table_pointers = Shader::NativeTablePointers::Bind;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+        INFO("write=" << write);
+        const auto& descriptors = program.info.storage_buffers_descriptors;
+        REQUIRE(descriptors.size() == 2);
+        for (u32 bank = 0; bank < 2; ++bank) {
+            INFO("bank=" << bank);
+            REQUIRE(descriptors[bank].cbuf_index == bank);
+            REQUIRE(descriptors[bank].cbuf_offset == TABLE_HOLDER);
+            REQUIRE(descriptors[bank].indirect_offset == ~0U);
+            REQUIRE(descriptors[bank].is_written == write);
+        }
+        REQUIRE(program.info.untracked_global_accesses == 0);
+        // Two candidates: the access stays global and the backend picks the buffer at run time.
+        REQUIRE(program.info.native_global_bounds);
+        REQUIRE(CountOpcode(program, write ? IR::Opcode::WriteGlobal32 : IR::Opcode::LoadGlobal32) == 1);
+        REQUIRE(CountOpcode(program, write ? IR::Opcode::WriteStorage32 : IR::Opcode::LoadStorage32) == 0);
+    }
+}
+
 TEST_CASE("Without the policy, a pointer behind a table stays untracked as before", "[native-shader][storage-table]") {
     // Policy native_table_pointers=off: the program of the case above keeps one descriptor and one untracked access.
     Shader::ObjectPool<IR::Inst> pool;
