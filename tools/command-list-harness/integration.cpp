@@ -304,7 +304,7 @@ struct FenceBackend : VideoCore::RasterizerInterface {
 void SetWord(Fixture& f,u32 value) { std::memcpy(f.channel->memory_manager_owner->data.data()+8192,&value,4); }
 }
 TEST_CASE("cmd real native acquire fences (V1.2), idle: busy checks do nothing; first idle check forces, later ones release", "[cmd-integration]") {
-    REQUIRE(Core::Policy::Session().native_acquire_fences_idle);
+    REQUIRE(Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Idle);
     Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
     FenceBackend b; f.p.BindRasterizer(&b);
     SetWord(f,1);
@@ -323,7 +323,7 @@ TEST_CASE("cmd real native acquire fences (V1.2), idle: busy checks do nothing; 
     CHECK(b.forced==2); CHECK(b.released==1);
 }
 TEST_CASE("cmd real native acquire fences (V1.2), idle: the word written by the forced wait or the release resumes the channel", "[cmd-integration]") {
-    REQUIRE(Core::Policy::Session().native_acquire_fences_idle);
+    REQUIRE(Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Idle);
     Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
     FenceBackend b; f.p.BindRasterizer(&b);
     SetWord(f,1);

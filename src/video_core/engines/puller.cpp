@@ -73,24 +73,34 @@ void DrainBack(VideoCommon::BackStats::DrainSite site) {
     }
 }
 
-// docs/speed-round.md V1.2: policy native_acquire_fences, read once by the front.
+// docs/speed-round.md V1.2 and V9.1: policy native_acquire_fences, read once by the front.
 NativeAcquireFences::Mode AcquireFencesMode() {
-    static const NativeAcquireFences::Mode mode = Core::Policy::Session().native_acquire_fences_idle
-                                                      ? NativeAcquireFences::Mode::Idle
-                                                      : NativeAcquireFences::Mode::Force;
+    static const NativeAcquireFences::Mode mode = [] {
+        switch (Core::Policy::Session().native_acquire_fences) {
+        case Core::Policy::NativeAcquireFences::Idle:
+            return NativeAcquireFences::Mode::Idle;
+        case Core::Policy::NativeAcquireFences::Quiet:
+            return NativeAcquireFences::Mode::Quiet;
+        case Core::Policy::NativeAcquireFences::Force:
+            break;
+        }
+        return NativeAcquireFences::Mode::Force;
+    }();
     return mode;
 }
 
 // The forced fence wait for an unmet native acquire (FenceManager::WaitPendingFences(true): the front waits for the
 // host GPU to finish all it was given), then the word again; its time goes to `ticks`. Called by the front after a full
 // drain (the back is idle), before it sends anything else. D5, statistics only (`probe`): the fence manager's state
-// before the wait, and what the wait delivered; the counters below grow only when fences complete.
-u32 ForceFencesForAcquire(DmaPusher& dma_pusher, GPUVAddr address, bool probe, std::atomic<u64>& ticks) {
+// before the wait (`known_work`, when the caller already read it after the same drain; read here otherwise), and what
+// the wait delivered; the counters below grow only when fences complete.
+u32 ForceFencesForAcquire(DmaPusher& dma_pusher, GPUVAddr address, bool probe, std::atomic<u64>& ticks,
+                          const std::optional<VideoCommon::FenceWaitStats::FenceWork>* known_work = nullptr) {
     namespace BackStats = VideoCommon::BackStats;
     std::optional<VideoCommon::FenceWaitStats::FenceWork> fence_work;
     u64 bytes_before = 0, image_bytes_before = 0, batches_before = 0;
     if (probe) {
-        fence_work = dma_pusher.rasterizer->PendingFenceWork();
+        fence_work = known_work ? *known_work : dma_pusher.rasterizer->PendingFenceWork();
         bytes_before = BackStats::shared.delivered_buffer_bytes_total.load(std::memory_order_relaxed);
         image_bytes_before = BackStats::shared.delivered_image_guest_bytes_total.load(std::memory_order_relaxed);
         batches_before = BackStats::shared.delivered_query_batches_total.load(std::memory_order_relaxed);
@@ -311,13 +321,23 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                 }
                 const bool ready_at_once = ready();
                 if (!ready_at_once) {
-                    // docs/speed-round.md V1.1 and V1.2: the release that satisfies an unmet native acquire comes
-                    // from command lists of another channel or from the guest CPU, not from the GPU finishing. With
-                    // native_acquire_fences=idle only release what the GPU already finished; the forced wait moves to
-                    // the idle turns of the suspension (CanResumeNativeAcquire). force: the forced wait, as before.
-                    if (NativeAcquireFences::AtAcquire(AcquireFencesMode()) == NativeAcquireFences::Action::Force) {
+                    // docs/speed-round.md V1.1, V1.2 and V9.1: the release that satisfies an unmet native acquire
+                    // comes from command lists of another channel or from the guest CPU, not from the GPU finishing;
+                    // but the forced wait also delivers what the fence manager holds, which the guest may read (V1.5).
+                    // force: the forced wait, as before. idle: only release what the GPU already finished; the forced
+                    // wait moves to the idle turns of the suspension (CanResumeNativeAcquire). quiet: the forced wait
+                    // unless the fence manager has nothing to deliver; its state is read here, after the full drain
+                    // above and before anything else goes to the back (the exception AGENTS.md 4 allows).
+                    const NativeAcquireFences::Mode fences_mode = AcquireFencesMode();
+                    std::optional<VideoCommon::FenceWaitStats::FenceWork> fence_work;
+                    if (NativeAcquireFences::ReadsFenceWork(fences_mode)) {
+                        fence_work = dma_pusher.rasterizer->PendingFenceWork();
+                    }
+                    if (NativeAcquireFences::AtAcquire(fences_mode, fence_work) == NativeAcquireFences::Action::Force) {
                         word = ForceFencesForAcquire(dma_pusher, regs.semaphore_address.SemaphoreAddress(), probe,
-                                                     BackStats::shared.acquire_fence_ticks);
+                                                     BackStats::shared.acquire_fence_ticks,
+                                                     NativeAcquireFences::ReadsFenceWork(fences_mode) ? &fence_work
+                                                                                                      : nullptr);
                     } else {
                         const BackStats::ScopedSharedTime fence_time{BackStats::shared.acquire_fence_ticks};
                         dma_pusher.rasterizer->ReleaseFences(false);
