@@ -12,6 +12,7 @@
 #include <cstring>
 #include <string_view>
 #include "common/alignment.h"
+#include "common/log_budget.h"
 #include "common/settings.h"
 #include "core/hle/service/nvdrv/core/nvmap.h"
 #include "core/core.h"
@@ -636,6 +637,14 @@ public:
     }
 
     ~IVi2Session() override {
+        // The exact count of the per-image line, which the budget thins (docs/back-thread-split-plan.md 3.29 point 7,
+        // 3.30 adjustment 2). Runs when the session closes; at the end of a game that is System::ShutdownMainProcess
+        // (kernel.CloseServices), with the log still running.
+        if (m_images_queued != 0) {
+            LOG_INFO(Service_AM, "Native images queued for display by this session: {} (exact total; the line per image "
+                                 "is logged for the first 8 and then for the powers of two)",
+                     m_images_queued);
+        }
         if (m_release_poll) system.CoreTiming().UnscheduleEvent(m_release_poll);
         if (m_group_tick) system.CoreTiming().UnscheduleEvent(m_group_tick);
         if (m_display_service) {
@@ -978,8 +987,15 @@ private:
             });
             system.CoreTiming().ScheduleLoopingEvent(std::chrono::milliseconds{1}, std::chrono::milliseconds{1}, m_release_poll);
         }
-        LOG_INFO(Service_AM, "Native image queued for display: image={}, slot={}, fence={}/{}, dimensions={}x{}, outstanding={}",
-                 image->id, slot, fence_id, packet[24], native->width, native->height, OutstandingPresents(state));
+        // One line per presented frame was 29 to 42% of the logs read in docs/back-thread-split-plan.md 3.29 (point 7):
+        // the first 8 of the game and then the powers of two, each with the running total of this session.
+        ++m_images_queued;
+        if (m_queued_budget.Next().log) {
+            LOG_INFO(Service_AM, "Native image queued for display (#{} of this session): image={}, slot={}, fence={}/{}, "
+                                 "dimensions={}x{}, outstanding={}",
+                     m_images_queued, image->id, slot, fence_id, packet[24], native->width, native->height,
+                     OutstandingPresents(state));
+        }
         R_SUCCEED();
     }
     void PresentClientBuffer(HLERequestContext& ctx) {
@@ -1475,6 +1491,8 @@ private:
     }
 
     std::shared_ptr<NativeImageRegistry> m_images;
+    u64 m_images_queued{};              ///< images queued for display by this session (QueueNativeImage), exact
+    Common::LogBudget m_queued_budget{}; ///< which of them get a log line
     std::shared_ptr<Core::Timing::EventType> m_release_poll;
     std::shared_ptr<Core::Timing::EventType> m_group_tick;
     std::array<ClientState, 16> m_client_states{};
