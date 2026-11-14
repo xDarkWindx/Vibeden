@@ -90,9 +90,17 @@ variable that leaves the code leaves the example in the same commit; `run` warns
 | `EDEN_BACK_THREAD_STATS=1; EDEN_LIST_DIAG=pop,blk` | only the typed variables |
 | `2 9` | profiles by their number in the list |
 
-- Separators: spaces, `;` or `+`. Quotes are optional and removed (`EDEN_POLICY="a=b,c=d"` is the same as without
-  them): no `EDEN_*` value needs one, and a quote kept in the value would reach the emulator as part of it. A value
-  with a space needs quotes.
+- Separators: spaces, `;` or `+`, any number of them in a row (`A=1 ;;  B=2` is two variables). Spaces next to `=` or
+  `,` are dropped, so `EDEN_POLICY = contained_images=keep, native_table_pointers=off` is one variable with two items.
+- Quotes, `"..."` or `'...'`, are optional and removed; inside them every character is kept, so a value with a space
+  needs them (`DXVK_HUD="fps, frametimes"`). An unclosed quote stops the run.
+- `EDEN_POLICY` and `EDEN_LIST_DIAG` are comma lists: the spaces around their items and around the `=` of each item
+  are dropped, and empty items too. The value of any other variable keeps its inner spaces.
+- Variable names are upper case. A lower-case `key=value` on its own (`EDEN_POLICY=a=b c=d`, a missing comma) stops
+  the run instead of becoming a variable named `c`.
+- An empty value (`EDEN_POLICY=""`) stops the run: it would unset the variable.
+- The console and the `.info` show the line as typed and as read (`profile typed:`, `profile read as:`, one canonical
+  line, `NAME=value` separated by `; `), then every variable the emulator got. The recent list keeps the line as read.
 - Composing: the same variable with the same value in two parts is fine (`base` and `keep` both set the statistics).
   `EDEN_POLICY` and `EDEN_LIST_DIAG` are comma lists, so their items are joined (`keep tpoff` runs with
   `EDEN_POLICY=contained_images=keep,native_table_pointers=off`). Any other variable with two values, or one policy key

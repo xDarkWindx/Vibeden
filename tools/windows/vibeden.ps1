@@ -150,35 +150,92 @@ function Merge-ProfileVars($into, $vars, $origin) {
     }
 }
 
+# Splits a typed spec into tokens. Outside quotes: whitespace, ';' and '+' separate tokens, any number of them in a row;
+# whitespace next to '=' or ',' is dropped, so "EDEN_POLICY = a=b, c=d" is one token. Inside "..." or '...' every
+# character is kept (a value with a space needs them) and the quotes themselves are removed. An unclosed quote is an
+# error, not a guess.
+function Split-ProfileSpec($spec) {
+    $tokens = [System.Collections.Generic.List[string]]::new()
+    $current = [System.Text.StringBuilder]::new()
+    $open = $false
+    $quote = [char]0
+    $quoted = $false
+    $afterQuote = $false   # the last character of the token came from inside quotes: a '=' there joins nothing
+    for ($i = 0; $i -lt $spec.Length; $i++) {
+        $c = $spec[$i]
+        if ($open) {
+            if ($c -eq $quote) { $open = $false; $afterQuote = $true } else { [void]$current.Append($c) }
+            continue
+        }
+        if ($c -eq [char]'"' -or $c -eq [char]"'") { $open = $true; $quote = $c; $quoted = $true; continue }
+        if ([char]::IsWhiteSpace($c)) {
+            $last = if ($current.Length -gt 0 -and -not $afterQuote) { $current.ToString()[-1] } else { [char]0 }
+            $j = $i
+            while ($j -lt $spec.Length -and [char]::IsWhiteSpace($spec[$j])) { $j++ }
+            $next = if ($j -lt $spec.Length) { $spec[$j] } else { [char]0 }
+            if ($last -eq [char]'=' -or $last -eq [char]',' -or $next -eq [char]'=' -or $next -eq [char]',') { continue }
+        }
+        if ([char]::IsWhiteSpace($c) -or $c -eq [char]';' -or $c -eq [char]'+') {
+            if ($current.Length -gt 0 -or $quoted) { $tokens.Add($current.ToString()) }
+            [void]$current.Clear()
+            $quoted = $false
+            $afterQuote = $false
+            continue
+        }
+        [void]$current.Append($c)
+        $afterQuote = $false
+    }
+    if ($open) { throw "Unclosed $quote in '$spec'." }
+    if ($current.Length -gt 0 -or $quoted) { $tokens.Add($current.ToString()) }
+    return , $tokens.ToArray()
+}
+
+# The value a typed variable gets: no space at the ends; for a comma list (EDEN_POLICY, EDEN_LIST_DIAG) no space around
+# the items or their '=', and no empty item. Spaces inside a value of any other variable are kept.
+function Normalize-ProfileValue($name, $value) {
+    $value = "$value".Trim()
+    if ($ListVariables -notcontains $name) { return $value }
+    $items = @($value -split ',' | ForEach-Object { ($_.Trim() -replace '\s*=\s*', '=') } | Where-Object { $_ })
+    return $items -join ','
+}
+
 # What to run, from a profile spec: a profile name or its number in the list, several of them composed ("base keep",
-# "base+keep"), NAME=value pairs typed on the spot, or a mix ("base EDEN_POLICY=contained_images=keep"). Separators:
-# spaces, ';' or '+'. Quotes are optional and removed: no EDEN_* value needs one, and a quote left in the value would
-# reach the emulator as part of it. Returns @{ Label; Vars; Spec; Custom }: Label names the log file.
+# "base+keep"), NAME=value pairs typed on the spot, or a mix ("base; EDEN_POLICY=contained_images=keep"). Token rules:
+# Split-ProfileSpec. Variable names are upper case, so a lower-case "key=value" left outside the value by a stray
+# space or comma is refused instead of becoming a variable. Returns @{ Label; Vars; Spec; Typed; Custom }: Label names
+# the log file, Spec is the spec as read (one canonical line, also what the recent list keeps), Typed as typed.
 function Resolve-ProfileSpec($cfg, $spec) {
-    $spec = "$spec".Trim()
+    $typedSpec = "$spec"
+    $spec = $typedSpec.Trim()
     $names = @(Get-ProfileNames $cfg)
     if (-not $spec) { throw "No profile given. Profiles: $($names -join ', ')" }
     if ($cfg.Profiles.ContainsKey($spec)) {
-        return @{ Label = $spec; Vars = $cfg.Profiles[$spec]; Spec = $spec; Custom = $false }
+        return @{ Label = $spec; Vars = $cfg.Profiles[$spec]; Spec = $spec; Typed = $typedSpec; Custom = $false }
     }
     $vars = @{}
     $labels = @()
+    $read = @()
     $typed = $false
-    $tokens = @([regex]::Matches($spec, '(?:[^\s;+"'']|"[^"]*"|''[^'']*'')+') | ForEach-Object { $_.Value })
+    $tokens = Split-ProfileSpec $spec
+    if ($tokens.Count -eq 0) { throw "Nothing to run in '$spec'." }
     foreach ($token in $tokens) {
-        $plain = $token.Replace('"', '').Replace("'", '')
-        if ($plain -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
-            $name = $Matches[1]; $value = $Matches[2].Trim()
+        if ($token -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
+            $name = $Matches[1]
+            if ($name -cnotmatch '^[A-Z_][A-Z0-9_]*$') {
+                throw "'$token': variable names are upper case. If it belongs to the value before it, quote that value or drop the space."
+            }
+            $value = Normalize-ProfileValue $name $Matches[2]
             if (-not $value) { throw "$name has no value in '$token' (an empty value would unset it; leave it out instead)." }
             Merge-ProfileVars $vars @{ $name = $value } "'$token'"
+            $read += $(if ($value -match '[\s;+]') { "$name=""$value""" } else { "$name=$value" })
             $typed = $true
             continue
         }
         $profileName = $null
-        if ($cfg.Profiles.ContainsKey($plain)) { $profileName = $plain }
-        elseif ($plain -match '^\d{1,4}$') {
-            $n = [int]$plain
-            if ($n -lt 1 -or $n -gt $names.Count) { throw "No profile number $plain (1 to $($names.Count))." }
+        if ($cfg.Profiles.ContainsKey($token)) { $profileName = $token }
+        elseif ($token -match '^\d{1,4}$') {
+            $n = [int]$token
+            if ($n -lt 1 -or $n -gt $names.Count) { throw "No profile number $token (1 to $($names.Count))." }
             $profileName = $names[$n - 1]
         }
         if (-not $profileName) {
@@ -186,12 +243,12 @@ function Resolve-ProfileSpec($cfg, $spec) {
         }
         Merge-ProfileVars $vars $cfg.Profiles[$profileName] "profile '$profileName'"
         $labels += $profileName
+        $read += $profileName
     }
-    if ($tokens.Count -eq 0) { throw "Nothing to run in '$spec'." }
     # A composition of named profiles keeps their names in the log file; anything typed is 'custom' (the .info lists
     # every variable either way).
     $label = if ($typed) { 'custom' } else { $labels -join '+' }
-    return @{ Label = $label; Vars = $vars; Spec = $spec; Custom = $true }
+    return @{ Label = $label; Vars = $vars; Spec = ($read -join '; '); Typed = $typedSpec; Custom = $true }
 }
 
 # The custom specs run lately, newest first, next to the local config so they survive checkouts and deploys.
@@ -471,7 +528,10 @@ function Invoke-Run($cfg, $tree, $spec) {
 
     $start = Get-Date
     Write-Host "Running $name.exe with profile '$profileName':" -ForegroundColor Cyan
-    if ($resolved.Custom) { Write-Host "  spec: $($resolved.Spec)" }
+    if ($resolved.Custom) {
+        Write-Host "  typed:   $($resolved.Typed)"
+        Write-Host "  read as: $($resolved.Spec)"
+    }
     $deployedCommit = Get-DeployedCommit $cfg $tree
     if ($deployedCommit) { Write-Host "  build: $deployedCommit" }
     else { Write-Host "  build: unknown (no BUILD-INFO-$name.txt; deploy with this script to record it)" -ForegroundColor Yellow }
@@ -512,7 +572,7 @@ function Invoke-Run($cfg, $tree, $spec) {
     }
 
     if ((Test-Path $log) -and ((Get-Item $log).LastWriteTime -ge $start)) {
-        $savedLog = Save-RunLog $cfg $tree $profileName $vars $log $start $notes $(if ($resolved.Custom) { $resolved.Spec })
+        $savedLog = Save-RunLog $cfg $tree $profileName $vars $log $start $notes $(if ($resolved.Custom) { $resolved })
         Show-RunReport $cfg $savedLog
     } else {
         Write-Host "No new log at $log." -ForegroundColor Yellow
@@ -520,7 +580,7 @@ function Invoke-Run($cfg, $tree, $spec) {
     if ($resolved.Custom) { Add-RecentSpec $cfg $resolved.Spec }
 }
 
-function Save-RunLog($cfg, $tree, $profileName, $vars, $log, $start, $notes = @(), $spec = $null) {
+function Save-RunLog($cfg, $tree, $profileName, $vars, $log, $start, $notes = @(), $custom = $null) {
     # The deployed build, from its BUILD-INFO: the tree may be on another commit by now.
     $name = Get-DeployedName $cfg $tree
     $infoFile = Join-Path $cfg.Install "BUILD-INFO-$name.txt"
@@ -541,7 +601,11 @@ function Save-RunLog($cfg, $tree, $profileName, $vars, $log, $start, $notes = @(
     Copy-Item $log $file
     # A header the planner reads first: which build and which variables this log really is.
     $header = @("# Vibeden run: tree=$tree exe=$name.exe profile=$profileName")
-    if ($spec) { $header += "# profile spec: $spec" }
+    # A custom run says what was typed and how it was read; the variables below are what the emulator got.
+    if ($custom) {
+        $header += "# profile typed: $($custom.Typed)"
+        $header += "# profile read as: $($custom.Spec)"
+    }
     if ($info.Count -gt 0) { foreach ($l in $info) { $header += "# $l" } }
     else { $header += "# WARNING: $infoFile not found; the build of this run is unknown" }
     foreach ($k in ($vars.Keys | Sort-Object)) { $header += "# $k=$($vars[$k])" }
