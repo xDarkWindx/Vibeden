@@ -2876,6 +2876,10 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
         deleted_stats.Note(image.gpu_addr, ShapeForStats(image),
                            BackStats::shared.image_upload_interval.load(std::memory_order_relaxed));
     }
+    // Statistics (V2.1, docs/speed-round.md): the time of this deletion by part, after the statistics above. Five
+    // clock reads per deleted image, with the statistics on only.
+    const bool time_delete = BackStats::Enabled();
+    const u64 delete_start = time_delete ? BackStats::Stamp() : 0;
     // Drop every decode still queued for it: a result left behind would be uploaded into the next
     // image to take this slot (garbage textures, or a staging overrun if that image is smaller).
     for (auto& async_decode : async_decodes) {
@@ -2925,7 +2929,9 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
             render_targets.depth_buffer_id = ImageViewId{};
         }
     }
+    const u64 references_start = time_delete ? BackStats::Stamp() : 0;
     RemoveImageViewReferences(image_view_ids);
+    const u64 references_end = time_delete ? BackStats::Stamp() : 0;
     RemoveFramebuffers(image_view_ids);
 
     for (const AliasedImage& alias : image.aliased_images) {
@@ -2966,6 +2972,7 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
     if (alloc_images.empty()) {
         image_allocs_table.erase(alloc_it);
     }
+    const u64 tables_start = time_delete ? BackStats::Stamp() : 0;
     for (size_t c : active_channel_ids) {
         auto& channel_info = channel_storage[c];
         if constexpr (ENABLE_VALIDATION)
@@ -2973,6 +2980,17 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
                 e.second = CORRUPT_ID;
         channel_info.graphics_image_table.Invalidate();
         channel_info.compute_image_table.Invalidate();
+    }
+    if (time_delete) {
+        const u64 tables_end = BackStats::Stamp();
+        const u64 references = references_end - references_start;
+        const u64 before_tables = tables_start - delete_start;
+        BackStats::Add(BackStats::shared.image_delete_ticks[0], tables_end - tables_start);
+        BackStats::Add(BackStats::shared.image_delete_ticks[1], references);
+        // The clock reads are not serialized: never let a reordering of a few cycles wrap the rest around.
+        BackStats::Add(BackStats::shared.image_delete_ticks[2],
+                       before_tables > references ? before_tables - references : 0);
+        BackStats::Add(BackStats::shared.image_delete_timed, 1);
     }
     has_deleted_images = true;
     ++bank_generation; // Views erased: their ids may be reused

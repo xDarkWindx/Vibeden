@@ -413,6 +413,12 @@ struct Shared {
     /// (ResolveStats::Origin), and the texture cache's memory as of its last TickFrame: used, and the two limits of
     /// its garbage collector (P8, metrics 7 and 8).
     std::array<std::atomic<u64>, 8> images_deleted_by{};
+    /// V2.1 (docs/speed-round.md): the time of TextureCache::DeleteImage by part (ticks): [0] the channel tables (the
+    /// validation stamp over every channel's image_view_ids and the invalidation of its image tables), [1]
+    /// RemoveImageViewReferences, [2] the rest of the deletion after the statistics above; and the deletions timed
+    /// (those that reach the end of DeleteImage).
+    std::array<std::atomic<u64>, 3> image_delete_ticks{};
+    std::atomic<u64> image_delete_timed{};
     std::array<std::atomic<u64>, 4> images_created_from{};
     /// Render targets created (docs/gpu-contract-inventory.md 7.10.11, step 1; P8, metric 9). Inside a clear, by
     /// what the cache decided: [0] the clear covers the image and it was created without an upload (and its guest

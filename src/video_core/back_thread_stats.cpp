@@ -264,6 +264,14 @@ void Report() {
         };
         const auto kib_per_s = [seconds](u64 bytes) { return static_cast<double>(bytes) / 1024.0 / seconds; };
         const auto ms = [ticks_per_us](u64 ticks) { return static_cast<double>(ticks) / ticks_per_us / 1000.0; };
+        // V2.1 (docs/speed-round.md): the image delete path by part, per deleted image.
+        const u64 delete_timed = Take(shared.image_delete_timed);
+        const std::array<u64, 3> delete_ticks{Take(shared.image_delete_ticks[0]), Take(shared.image_delete_ticks[1]),
+                                              Take(shared.image_delete_ticks[2])};
+        const auto per_delete = [ticks_per_us, delete_timed](u64 ticks) {
+            return delete_timed != 0 ? static_cast<double>(ticks) / ticks_per_us / static_cast<double>(delete_timed)
+                                     : 0.0;
+        };
         LOG_INFO(Render_Vulkan,
                  "View resolution (P8): {:.0f} calls/s for {:.0f} views/s. "
                  "(1) images resent {:.0f}/s, {:.0f} KiB/s, of which with the bytes of the last upload {:.1f}% of the bytes "
@@ -301,7 +309,10 @@ void Report() {
                  "inside a discarded range: {} command lists, {} lists captured at submission, {} indirect draw "
                  "arguments, {} indirect draw counts, {} indirect dispatch arguments. "
                  "(12) allocator memory at the first frame of the interval: device-local heaps {} MiB reserved in "
-                 "blocks, {} MiB allocated inside them; all heaps {} MiB reserved, {} MiB allocated",
+                 "blocks, {} MiB allocated inside them; all heaps {} MiB reserved, {} MiB allocated. "
+                 "(13) image deletions timed {:.0f}/s, us per deleted image: the channel tables (validation stamp and "
+                 "invalidation) {:.2f}, the view references {:.2f}, the rest of the deletion {:.2f} (five clock reads per "
+                 "deletion, included)",
                  per_s(d.resolve_calls), per_s(d.resolve_views),
                  per_s(resent_n), kib_per_s(resent_bytes), share(same_bytes, resent_bytes), per_s(same_n),
                  kib_per_s(same_bytes), per_s(first_n), kib_per_s(first_bytes), per_s(unhashed), kib_per_s(unhashed_bytes),
@@ -347,7 +358,9 @@ void Report() {
                  shared.allocator_device_local_reserved.load(std::memory_order_relaxed) >> 20,
                  shared.allocator_device_local_allocated.load(std::memory_order_relaxed) >> 20,
                  shared.allocator_reserved.load(std::memory_order_relaxed) >> 20,
-                 shared.allocator_allocated.load(std::memory_order_relaxed) >> 20);
+                 shared.allocator_allocated.load(std::memory_order_relaxed) >> 20,
+                 per_s(delete_timed), per_delete(delete_ticks[0]), per_delete(delete_ticks[1]),
+                 per_delete(delete_ticks[2]));
 
         // perf-ledger.md 4, P8, metric 13: the upload path by step. Only uploads that read and convert guest bytes on the
         // CPU are timed (the async decode and unswizzle and MSAA are not); the acquisition of the staging buffer and the
