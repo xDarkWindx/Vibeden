@@ -288,25 +288,22 @@ view e sampler, os acertos 1/2/4/8 e a idade contados só nesses draws, com o n�
 mais no fim da linha `Draw storage simulation (DP0)`. Os campos e os números que a linha já tem não mudam. Pare se o
 critério de "tem tabela" não estiver disponível no ponto em que a simulação é anotada sem ler estado de outra thread.
 
-### 7.2 Relato: simulação das formas de guardar o draw (codador, 2026-11-14; sobre `43e18b9a`)
+### 7.2 Relato: recorte dos draws com tabela compacta na simulação (codador, 2026-11-14; sobre `d793af52`)
 
 ```text
-Item: DP0 (simulação). Commits: `43e18b9a..b8a4b597` (1 commit de código; docs no commit seguinte). Relato: `draw-path-plan.md` 7.2.
-Harnesses: frame-stats-harness: 121 casos / 6.338 asserções, -O2, TSan e ASan (7 casos novos de `[draw-path-stats]`); back-stats-harness: 13 casos, 375 de 376 asserções, 1 falha que já existe na base (`cases.cpp` "PrepareCounter (occlusion segments): outside the level (basic)", 374 de 375 sem a mudança); a contagem por nível passa (40 linhas no completo).
-Mutações: 10 de 10 derrubadas por asserção (`draw-path-mutants.sh`: 45 aplicadas no total, controle 0 de 22); a primeira versão do teste deixou `sim-bucket-boundary` viva, e o caso de posição 4 foi acrescentado.
-msvc-check: 6 file(s): 6 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
-Não compilou na nuvem: `vk_graphics_pipeline.cpp` e `back_thread_stats.cpp` (o `msvc-check` os leu sem achados).
-Só o Windows confirma: a primeira compilação MSVC desses dois arquivos; a linha nova nas partidas de "Rodada de DP0" (7), com `EDEN_BACK_THREAD_STATS=3`.
-Custo esperado: nenhum com as estatísticas desligadas (o bloco inteiro está atrás de `measure`); ligadas, por draw 6 buscas lineares em até 8 hashes e 1 mistura, mais a alocação de ~770 bytes por pipeline no primeiro draw medido.
-Lacunas locais decididas: "cinco juntos" é uma mistura própria dos 5 hashes (`CombineHashes`), vertex e index ficam fora (7.1 lista só cinco campos); idade é a do último uso do hash, contador de quadros `BackStats::shared.frame`; `Position` é mutuamente exclusiva e a linha imprime o acumulado 1/2/4/8; o draw conta como "primeiro uso" quando o estado do pipeline é novo (não entra no denominador).
-Parei por: fim da entrega.
+Item: DP0 (simulação), acréscimo de 7.1. Commits: `d793af52..4ebd4a55` (1 de código; docs no seguinte). Relato: `draw-path-plan.md` 7.2.
+Harnesses: frame-stats-harness 122 casos / 6.359 asserções, -O2, TSan e ASan (1 caso novo; o da linha ampliado); back-stats-harness 13 casos, 377 de 378 asserções, a falha que já existe na base ("PrepareCounter (occlusion segments): outside the level (basic)"), idêntico sem a mudança (377 de 378 em `origin/dev`); 40 linhas no completo.
+Mutações: 10 novas de 10 derrubadas por asserção (`draw-path-mutants.sh`: 55 aplicadas no total, todas derrubadas; controle 0 de 23).
+msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `vk_graphics_pipeline.cpp` (o `msvc-check` o leu sem achados).
+Só o Windows confirma: a primeira compilação MSVC do `vk_graphics_pipeline.cpp`; a frase nova nas partidas com `EDEN_BACK_THREAD_STATS=3`.
+Custo esperado: nenhum com as estatísticas desligadas (dentro de `measure`); ligadas, 2 contas a mais por draw com tabela.
+Lacunas locais decididas: o critério é `!compact_blocks.empty()` (o mesmo de `table_split.Note`), passado a `Simulation::Note` como parâmetro `has_table` sem valor padrão; o histórico por pipeline continua um só, alimentado por todos os draws; "primeiro uso" do recorte é o primeiro draw do pipeline que também tem tabela; as taxas são sobre os draws comparados com tabela.
+Parei por: fim da entrega. Nenhuma condição de "Pare se" ocorreu (o critério está em escopo, só a trás).
 ```
 
-Texto exato da linha nova (grupo `Descriptors`, nível `Full`, depois de `Draw coherence`; `<n>` e `<n.n>` são números):
-`Draw storage simulation (DP0): draws <n>/s, of which a pipeline's first use <n>/s. Of the compared draws, the hit rate of keeping 1/2/4/8 results per pipeline: handle words <n.n>%/<n.n>%/<n.n>%/<n.n>%, view and sampler ids <...>, uniform bindings <...>, storage bindings <...>, fast uniform bytes <...>, the five together <...>. Age of the hits within 8, last use in the same frame/previous frame/older: handle words <n.n>%/<n.n>%/<n.n>%, view and sampler ids <...>, uniform bindings <...>, storage bindings <...>, fast uniform bytes <...>, the five together <...>`
-
-- A idade é do último uso do hash: um hash usado no quadro atual e no anterior aparece como "mesmo quadro". A recorrência pura entre quadros não sai disto.
-- Nenhuma condição de "Pare se" de 7.1 ocorreu: o estado só é lido pela trás; os hashes já existiam no ponto de `Draw coherence`.
+Frase nova, no fim da linha `Draw storage simulation (DP0)` (a linha e a contagem por nível não mudam):
+`... . Draws with a compact table: <n>/s, of which a pipeline's first use <n>/s. Of those compared, the hit rate of keeping 1/2/4/8 results per pipeline: handle words <n.n>%/<n.n>%/<n.n>%/<n.n>%, view and sampler ids <...>; age of the hits within 8, same frame/previous frame/older: handle words <n.n>%/<n.n>%/<n.n>%, view and sampler ids <...>`
 
 ### 7.3 Leitura da rodada de DP0 (planejador, 2026-11-14; `dev` `73a8ed95`; partidas `191657`, `191839`, `192120`, `192431` em `logs/2026-11-14-dp0-73a8ed9/`)
 
