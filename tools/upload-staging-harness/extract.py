@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Copies, unchanged, the reuse logic of the Vulkan staging pool out of vk_staging_buffer_pool.cpp:
-Request, FreeDeferred, GetStagingBuffer, TryGetReservedBuffer and GetCache. The harness compiles them
+Request, FreeDeferred, GetStagingBuffer, TryGetReservedBuffer, GetCache and ReleaseLevel (the sweep, with the idle
+upload buffers it keeps since docs/speed-round.md V3.1 item 3). The harness compiles them
 against substitutes for the device, the allocator and the scheduler's tick clock (pool.cpp)."""
 import re
 import sys
@@ -9,7 +10,7 @@ from pathlib import Path
 
 source = Path(sys.argv[1]).read_text()
 out = Path(sys.argv[2])
-NAMES = ['Request', 'FreeDeferred', 'GetStagingBuffer', 'TryGetReservedBuffer', 'GetCache']
+NAMES = ['Request', 'FreeDeferred', 'GetStagingBuffer', 'TryGetReservedBuffer', 'GetCache', 'ReleaseLevel']
 chunks = []
 for name in NAMES:
     found = list(re.finditer(r'StagingBufferPool::' + name + r'\(', source))

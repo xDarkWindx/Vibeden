@@ -336,6 +336,26 @@ void StagingBufferPool::ReleaseLevel(StagingBuffersCache& cache, size_t log2) {
     auto& entries = staging.entries;
     const size_t old_size = entries.size();
 
+    // docs/speed-round.md V3.1 item 3 (our port of bit 1 of Frizti/Fritchii 7d75f913, EXP8): keep two idle upload
+    // buffers per level up to 32 MiB instead of freeing every idle one. Each level is swept every 64 frames, so after a
+    // pause each upload larger than the stream buffer's region got a new dedicated allocation, written to for the first
+    // time. Cost: up to 2 x (32 + 16 + ... ) MiB, under 128 MiB of idle upload staging. Buffers still in use (and
+    // deferred ones, whose tick is the maximum) are never deleted, as before; the other caches and larger upload levels
+    // keep the sweep below.
+    constexpr size_t keep_max_log2 = 25;
+    constexpr size_t keep_per_level = 2;
+    if (&cache == &upload_cache && log2 <= keep_max_log2) {
+        size_t idle = 0;
+        std::erase_if(entries, [this, &idle](const StagingBuffer& entry) {
+            return scheduler.IsFree(entry.tick) && ++idle > keep_per_level;
+        });
+        staging.delete_index = 0;
+        if (staging.iterate_index > entries.size()) {
+            staging.iterate_index = 0;
+        }
+        return;
+    }
+
     const auto is_deletable = [this](const StagingBuffer& entry) {
         return scheduler.IsFree(entry.tick);
     };
