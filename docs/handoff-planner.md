@@ -4,9 +4,10 @@ Atualizado: 2026-11-14, noite · `dev` no commit deste handoff · `main` = `dev`
 
 ## 1. Agora
 
-- **Chão do Bananza (2026-11-14):** a referência desenha em Fast pelo consumidor de command lists escritas pela GPU
-  (`gpu-produced-data-plan.md` 14 e 14.1). Desenho em 15; parecer 15.7 com CL-B1 a B4; fechamento da
-  etapa 1 (exata, síncrona) em 15.8, com o revisor como delta (`inbox/reviewer.md` 35). Depois: codador.
+- **Chão do Bananza (2026-11-14):** desenho da etapa 1 do consumidor de command lists escritas pela GPU **aprovado**
+  (`gpu-produced-data-plan.md` 15.16; decisões do usuário em 15.12 e 15.15). Pedido ao codador em `inbox/coder.md`
+  (15.17). Depois: leitura da entrega, diff ao revisor, rodada no Windows (Bananza `cut`/`off`, FE contra a âncora,
+  Ocarina; primeiro número: entradas positivas por segundo no Bananza).
 - **MARCO (2026-11-14, noite): `main` = `dev` neste commit, sem merge.** Entram: fase 2 de M17 e o slot não mapeado
   (7.9.62), os níveis das estatísticas (3.34, 3.37), a ordem de compute, R1 (12.13), S16 (S16.60) e o índice de logs
   (Logs.7). Saldo do FE −3,5% em FPS contra a âncora, dentro do teto (`perf-ledger.md` 2). **Fica aberto, sem segurar o

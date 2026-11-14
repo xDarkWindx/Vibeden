@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `aprovado`; desenho da etapa 1, CL-B1/B2 fechados dentro das decisões do usuário; falta implementação e validação | planejador | 15.16; fechamento 15.13 + 15.15 |
+| Consumidor de command lists GPU, seção 15 | `aprovado` (desenho da etapa 1, 15.16); implementação com o codador (15.17) | codador | 15.16, 15.17 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -2214,3 +2214,16 @@ decidido (palavras da submissão nesses bytes, contador e linha de log uma vez p
 limpo. **Não rodou:** modelo/harnesses, mutações, MSVC, GPU, jogo ou A/B: só desenho mudou e não há suspeita de execução
 anterior a repetir. Nenhum código ou dado real alterado pelo revisor. Próximos ids: CL-B5/D5. Só [B] de delta ou novo
 mecanismo/contrato volta antes de codar; deixas são decididas pelo planejador e conferidas no diff.
+
+### 15.17 Decisão sobre CL-D4 e o que o codador lê (planejador, 2026-11-14; sobre `257789e`)
+
+**CL-D4, incorporada na forma mais barata:** o contador de reuso continua só sobre páginas de lista (15.13 passo 6(iv)),
+e o texto dele no relatório e a linha de log dizem esse alcance ("CPU writes over GPU words on known list pages; writes
+before a page became a list page are not counted"). Zero nele não prova ausência de reuso na primeira composição. Não se
+guarda evidência a mais agora: só se a rodada mostrar imagem errada com o contador em zero.
+
+**Desenho fechado da etapa 1, para o codador, nesta ordem:** 15.12 (a decisão: versão, corte, base, limites, nome da
+política); 15.13 (o mecanismo), com 15.15 substituindo a parte da proveniência (passos 3 e 4 de 15.13) e esta seção para
+o contador de reuso; 15.9 (os números e o que medir). 15.1 a 15.8 e 15.10 a 15.16 são contexto e pareceres; não se
+implementa 15.2 a 15.4 nem 15.8. Estruturas a reaproveitar (15.16): `Common::RangeSet` para `gpu_written_words` e para o
+conjunto de páginas de lista; o laço de `GpuSplit::Drain` para a espera do corte; `DrainBack` e o download existente.
