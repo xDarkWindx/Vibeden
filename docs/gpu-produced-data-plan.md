@@ -1,6 +1,6 @@
 # Plano: dados que a GPU produz (Bananza) sem custo para o Fortune's Weave
 
-**Estado (2026-11-09).** Seções 0 a 8: o plano (primeiro diagnóstico, depois o consumidor de command lists), com três
+**Estado (2026-11-14): a bissecção do High achou a parte que desenha o chão do Bananza (seção 14).** **Estado (2026-11-09).** Seções 0 a 8: o plano (primeiro diagnóstico, depois o consumidor de command lists), com três
 revisões (9 a 11). O que já saiu dele: o harness de contratos no modelo (`tools/gpu-contract-harness`, seção 11), o diagnóstico
 `EDEN_LIST_DIAG` (`list-diag-design.md`) e a fatia A3/A4 em diagnóstico (seção 13: `aprovado`; falta o Windows,
 `handoff-planner.md` 3). A seção 12 são os requisitos que este plano passou ao T4 (`t4-coherence-fix-plan.md`;
@@ -1426,3 +1426,34 @@ fontes e binários de controle não reaproveitam uma compilação falha.
 originais de B1/B2 foram conferidas nos caminhos corrigidos, sem surgir razão para sondagem profunda.
 Nenhum build, harness, sonda, mutante, sanitizer, MSVC, Vulkan, jogo, A/B ou consulta externa executado.
 Diff check documental limpo. Retorno só por delta novo ou evidência dos gates, conforme AGENTS 2.
+
+## 14. Bissecção do High no Bananza (usuário e planejador, 2026-11-14)
+
+**Resultado do usuário (2026-11-14, build da ponta do `dev` do dia, sem log anexado; relato verbal, uma partida por
+configuração, GPU em Fast salvo dito):**
+
+| Configuração | Chão |
+| --- | --- |
+| `EDEN_GPU_SPLIT=0` | não |
+| `EDEN_GPU_SPLIT=0` e GPU em Accurate | sim |
+| GPU em Accurate | sim |
+| `EDEN_GPU_HIGH_PARTS=1` | sim |
+| `EDEN_GPU_HIGH_PARTS=15` | sim |
+| `EDEN_GPU_SPLIT=0` + `EDEN_GPU_HIGH_PARTS=1` | sim |
+| `EDEN_GPU_SPLIT=1` + `EDEN_GPU_HIGH_PARTS=1` | sim |
+
+**Leitura (medido pelo usuário; mecanismo verificado no código):** a parte do High que faz o chão aparecer é **só a
+releitura dos parâmetros de macro** (bit 1, `HighAccuracyPart::MacroParameters`). O split não causa nem conserta (sem
+chão com `SPLIT=0` sozinho; com chão em qualquer modo de split com o bit 1). Isso confirma a frase de `accuracy_parts.h`
+(os draws do terreno tomam contagens escritas por programas de compute) e põe de lado, para o chão, os bits 2, 4 e 8,
+o DMA Safe e as fences. O mecanismo já relê só o que a GPU sujou: `DmaPusher` marca `current_dirty` por
+`IsMemoryDirty` nos payloads de macro, e `Maxwell3D::RefreshParameters` só relê com `current_macro_dirty`
+(`maxwell_3d.h`, `maxwell_3d.cpp` `RefreshParametersImpl`, por `ReadBlock`, que faz flush). O custo vem de outro
+lugar: com o bit 1 (ou `EDEN_NX2_MACRO_REFRESH=1`) as macros saem da thread da frente em **todo** jogo
+(`gpu_split.cpp`, `front_macros`), e o FE tem a trás como limite.
+
+**Abertos:** (a) a cor do chão desenhado (em 2026-11-05 o bit 1 dava chão **preto**; o relato de hoje diz só "com
+chão"); (b) as paredes pretas, que podem ser outro defeito; (c) o custo do bit 1 no FE e no Ocarina, nunca medido.
+**Próximo passo:** a medida de custo e um contador de "macro com parâmetros sujos" por jogo, que decidem entre ligar a
+releitura sempre (se o custo couber no orçamento) e uma escolha automática por comportamento observado (4.1 de
+`AGENTS.md`: só tirar as macros da frente quando a trás vir parâmetros sujos), sem nada por título.
