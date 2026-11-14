@@ -1719,6 +1719,115 @@ Desenho do reparo (classe localizada):
   (`handoff-branch.md`). Não é corrigido aqui por conta própria para não haver duas formas do mesmo conserto.
 - **R3-D1:** aceito; o limite e os dois arquivos de fatos já estão ditos em 12.6.3.
 
+#### 12.6.14 Relato: delta de R1-B1 e R5-B1 (codador, 2026-11-14; `f52bbf5b..441e89da` e o commit deste relato)
+
+```text
+Item: R1-B1 e R5-B1 (delta do fechamento 12.6.13). Commits: `cc9ec811`, `19a28463` (R1-B1), `441e89da` (R5-B1) e o deste relato (4 commits, branch `speed`, sobre `f52bbf5b`). Relato: `architecture-plan.md` 12.6.14.
+Harnesses: test_fingerprint.py 23 testes (17 novos de validade, com o script real em subprocesso); fingerprint.sh check real sobre o zip: OK, digest 1c938d85, 1.899 programas, 1.766 módulos e linhas de relatório, revisão 7, cache do Vulkan 46, arquivo não regravado; check-modules: OK, 1.766 módulos idênticos; ir_suite NATIVE_IR_TEST=health.cpp '[health]': 11 casos / 486 asserções; storage-cache-harness run.sh: 18 execuções verdes (28 casos; 1.324, 1.370 e 1.377 asserções conforme o modo); test_perf_report.py 28 testes OK; code_index --check 0 problemas.
+Mutações: fingerprint.py 17 de 17 derrubadas (controle 0 falhas); caso oculto 1 de 1 (sem a linha de fecho do compute, o check real dá INVALID); health.h 6 de 6 derrubadas por asserção, "primeiro hash vence" incluída (controle: 486 asserções, 0 falhas).
+msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s) (contra `f52bbf5b`).
+Não compilou na nuvem: nenhum arquivo tocado; os consumidores de `health.h` (`shader_cache.cpp`, `vk_rasterizer.cpp`, `core.cpp`, `back_thread_stats.cpp`) não mudaram e não foram compilados aqui.
+Só o Windows confirma: o build; o bloco `[Health]` de uma partida fechada pelo menu, com o texto de sempre.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; o livro de programas continua uma vez por criação de pipeline com degradação dita, agora com um array de contagens por hash e os atômicos atualizados sob o mutex.
+Lacunas locais decididas: abaixo (o retorno do Catch2 é o de asserções falhadas; formato da linha de fecho; saída 3; checagem de casos falhados contra laços com recusas; alinhamento dos totais).
+Parei por: fim da entrega.
+```
+
+**R1-B1, o que mudou (`cc9ec811`, `19a28463`).** `fingerprint.sh` escreve o retorno do caso em `status.txt` e passa
+`--cases 3` (`CASES=3`, dito no cabeçalho: os três casos do filtro `[.native-shader-captured]`); o `grep | tr | sed` que
+montava `totals.txt` saiu, e não sobrou pipeline no wrapper. `fingerprint.py`, `measure`, antes de qualquer escrita ou
+comparação, recusa com saída **3** (`INVALID run (...)`: motivo; nada escrito nem comparado), nos três modos: retorno
+124 ou ≥ 128; `status.txt` ausente ou não numérico; totais ausentes, repetidos, fora da forma do Catch2 (regex dos
+`printTestRunTotals`, com o alinhamento de colunas) ou com outro número de casos que `--cases`; retorno diferente do que
+o Catch2 devolve para os totais; faixa `due to a fatal error condition`, linha `SIG… - ` ou `terminate called` no log;
+`No test cases matched`/`No tests ran`; linha de fecho ausente, repetida, malformada ou com contagem que não bate. As
+saídas `sys.exit` antigas de validade da rodada (programa repetido no relatório, linha sem `.ash`, pasta sem `.ash`)
+passaram a ser a mesma recusa 3. O caso oculto escreve, no fim normal de cada um dos três laços, `#closing <sufixos>
+read=… skipped=… translated=… emitted=… refused=…` no `EDEN_NATIVE_INFO_REPORT` (`WriteClosingLine`, em
+`native_shader_captured.cpp`); o medidor confere, por família (`cs`; `ms,ts`; `fs,gs,vs`), `read` contra os `.ash` do zip
+com esses sufixos, `translated` contra as linhas de programa, `emitted` contra os módulos em disco, a coerência interna, e
+recusa módulo sem `.ash` ou de sufixo que nenhum laço lê (os 16 `uk` não são lidos). Na rodada real: `cs read=206
+skipped=0 translated=192 emitted=192 refused=14`, `ms,ts read=28 … 28 … 28 … 0`, `fs,gs,vs read=1649 skipped=103
+translated=1546 emitted=1546 refused=0`. As linhas `#` ficam fora dos digests e do digest geral: o arquivo
+`docs/dumps/translation.fingerprint` **não foi regenerado** (o formato não mudou) e o `check` real dá o digest de antes.
+A tradução não mudou: `TRANSLATION_REVISION` e os `CACHE_VERSION` intactos; `check-modules` com os 1.766 módulos idênticos.
+
+**R1-B1, sonda do revisor antes e depois.** Com o wrapper real e um `std::raise(SIGSEGV)` posto no fim do último laço
+(depois das três linhas de fecho, o caso mais difícil: só o retorno e o log denunciam), mutação desfeita: os totais saem
+`test cases: 3 | 1 passed | 2 failed; assertions: 8 | 6 passed | 2 failed`, retorno 139. **Antes** (`fingerprint.py` de
+`f52bbf5b` sobre a mesma pasta, com o `totals.txt` montado pelo pipeline antigo): `write` saída 0 e `check` contra o que
+gravou saída 0, `OK`. **Depois:** `fingerprint.sh write` saída 3, `INVALID run (...): the case exited with 139: killed by
+a signal or a timeout`. O caso só com log fatal e retorno coerente (o que um wrapper que perdeu o retorno deixaria) é
+o teste `test_a_fatal_signal_with_catch2_totals_is_refused` (recusa pela faixa fatal).
+
+**R1-B1, testes e mutações.** `test_fingerprint.py`, classe `RunValidity` (o script real, como o wrapper o chama, sobre
+pastas sintéticas com seis `.ash`, três módulos, relatório com linhas de fecho, log e retorno): rodada válida com a falha
+conhecida aceita (`write` e depois `check` e `check-modules` OK; as linhas de fecho fora do arquivo); sinal fatal com
+totais; `terminate called`; retorno 139 com totais normais; retorno 124; sem `status.txt`; retorno 0 e 2 contra 1
+asserção falhada; totais ausentes; repetidos; fora da forma; seleção vazia (retorno 2); outro número de casos; sem a
+linha de fecho de `fs,gs,vs`; contagem de fecho errada (emitted, translated, read, uma por família); caso falhado sem
+laço com recusa; validade antes da revisão (rodada válida contra arquivo de outra revisão dá 0 "regenerate"; o mesmo com
+retorno 139 dá 3 em `check` e `check-modules`); totais alinhados do Catch2 aceitos. Mutações em `fingerprint.py`, cada
+uma derrubando o seu teste (os demais verdes): sem a faixa fatal e a linha de sinal; sem `terminate called`; sem o
+corte ≥ 128; sem o 124; `status.txt` ausente vira 1; sem o confronto retorno × totais; retorno exigido 0 (derruba a
+rodada válida e mais 8); totais ausentes ignorados; repetidos ignorados; forma ignorada; seleção vazia ignorada; número
+de casos ignorado; linha de fecho ausente ignorada; contagens ignoradas; caso falhado sem recusa ignorado; linha de fecho
+lida como programa (derruba 8); um espaço só nos totais (derruba o alinhado). No C++: o laço de compute sem a linha de
+fecho faz o `check` real sair 3, "no closing line for cs".
+
+**R1-B1, o pipeline do `ir_suite.sh` (item 5, só dito).** No trecho que o wrapper usa há dois padrões que engolem retorno:
+`(cd … && find …; find …; echo …) | sort -u > sources.txt` (um `find` que falhe não para o script) e
+`[ -n "$NATIVE_IR_BACKEND_OBJ" ] && backend_objects=$(ls …/*.o)` (dentro de uma lista `&&`, o `set -e` não age). Os dois
+só podem deixar o binário sem um objeto; o link usa `--unresolved-symbols=ignore-all`, então a falta vira SIGSEGV quando
+o símbolo é chamado (retorno 139 e faixa fatal, recusados agora) ou não muda nada quando não é chamado. O último comando
+do `ir_suite.sh` é o binário do caso, então o retorno do caso chega ao wrapper. O veredito não depende deles: não mexi.
+O `native-mesh-harness/run.sh` com `NATIVE_MESH_BUILD_ONLY=1` sai antes do seu único pipeline (`git archive | tar`).
+
+**R1-B1, decisões locais.**
+- **O retorno do Catch2 é o número de asserções falhadas, não de casos (verificado; difere do texto de 12.6.13 item 1).**
+  Catch2 3.4.0 local: um caso com dois `CHECK(false)` e outro verde dá `test cases: 2 | 1 passed | 1 failed`,
+  `assertions: 3 | 1 passed | 2 failed` e **retorno 2**; seleção vazia dá retorno 2 com `No tests ran`. O medidor compara
+  o retorno com `min(asserções falhadas, 255)`. No corpus os dois números são 1 (cada laço tem um só `CHECK` de
+  falhas), então a falha conhecida passa igual; comparar com casos recusaria uma rodada válida que tivesse duas asserções
+  falhadas num caso.
+- **Casos falhados contra laços com recusas:** a falha conhecida é aceita "pelo que é" quando o número de casos falhados é o
+  número de linhas de fecho com `refused` diferente de zero; um caso que falhe por outro motivo (um `REQUIRE` do caminho
+  do par, uma asserção nova) recusa a rodada.
+- **Saída 3** para rodada inválida (0, 1 e 2 já eram dos resultados de comparação); o `argparse` continua com 2 para uso
+  errado, como antes.
+- **Linha de fecho** com `#` no início (nenhum nome de programa começa assim), os sufixos que o laço lê como família, e
+  `skipped` para o que o laço de fragmento, vértice e geometria pula por desenho (sem `.env` ou `.env` antigo).
+- **Alinhamento dos totais (`19a28463`):** o Catch2 alinha os números das duas linhas à direita; com dez asserções ou mais
+  aparecem espaços a mais (`test cases:  11 |   9 passed`, visto na suíte `[health]`). A forma exata aceita esses espaços;
+  o texto guardado continua literal.
+
+**R5-B1, o que mudou (`441e89da`).** `HealthProgramLedger` guarda `unordered_map<u64, array<u32, NUM_DEGRADATIONS>>` (o
+array começa em zero). `NoteProgramHealth`, depois do teste sem lock (`WorstDegradation`): sob o mutex, para cada entrada
+dita, se a contagem nova passa da guardada, as ocorrências da sessão sobem pela diferença, os programas da entrada sobem 1
+quando a guardada era zero, e a guardada vira a nova; `programs said` sobe 1 quando o hash passa de nenhuma entrada a
+alguma. Os atômicos agora sobem sob o mutex (antes, depois dele): uma vez por criação de pipeline com degradação, nunca
+por draw. `BeginHealthSession` limpa o mapa. O texto do bloco não mudou (`FormatHealth` intacto; `test_perf_report.py` 28
+testes OK).
+
+**R5-B1, sonda do revisor antes e depois.** `first.undefined_u32_values = 1`, `second.untracked_global_accesses = 1`, mesmo
+hash `0x1234`, nativo. Antes: `translation image 0`, `image: none` (o teste novo falha assim na mutação "primeiro hash
+vence"). Depois: `[Health] session summary: … 1 (…, translation image 1)` e `[Health] translation: programs said 1; image:
+untracked_global_access=1/1; precision: none; informational: undefined_u32=1/1`.
+
+**R5-B1, testes e mutações.** Dois casos novos em `src/tests/video_core/health.cpp`: a sonda do revisor (retrato e as duas
+primeiras linhas do bloco); e o máximo por entrada: 3 depois 5 e 5 depois 3 dão 5 com o mesmo retrato inteiro (sinais,
+programas, ocorrências, programs said), cada entrada com o seu máximo (uma entrada só do primeiro `Info`, outra só do
+segundo), a repetição idêntica não muda o retrato, dois hashes somam (2 programas, 8 ocorrências). O caso antigo "A program
+counts once per session" continua verde sem mudança. Rodado como em 12.6.8: `NATIVE_IR_TEST=health.cpp sh
+tools/native-shader-harness/ir_suite.sh '[health]'`, 11 casos / 486 asserções. Mutações (6 de 6 derrubadas por asserção):
+primeiro hash vence (2 casos falham); soma em vez de máximo (1); programas sobem a cada aumento (1); `programs said` a
+cada chamada (3, inclusive o caso antigo); a última contagem vence (1); contagem menor rebaixa (1). O `health.h` entra no
+`storage-cache-harness` (por `storage_buffer_size.h`): 18 execuções verdes.
+
+**Não rodou:** Windows e jogo (só o build e o bloco no fim de uma partida confirmam o R5-B1 no produto); sanitizers do
+`[health]` (o `ir_suite.sh` não tem; o ASan+UBSan do `storage-cache-harness` compila o `health.h`, mas não chama o
+livro); o `proof.sh` do `dev` (S16-B1, de quem cuida do `dev`).
+
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)
