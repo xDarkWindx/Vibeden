@@ -22,6 +22,7 @@ MACHINE = "common/policy.h"
 REGISTRY = "core/policy_registry.h"
 LEAF = "core/held_write_policy.h"
 CWO = "video_core/renderer_vulkan/compute_write_order.h"
+NAF = "video_core/engines/native_acquire_fences.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -131,6 +132,15 @@ MUTATIONS = [
     ("cwo-wfi-keeps-event", CWO, r'return \{false, Stage::AllCommands,', 'return {true, Stage::AllCommands,'),
     ("cwo-wfi-legacy-drops-event", CWO, r'return \{true, 0, 0, 0\};', 'return {false, 0, 0, 0};'),
     ("cwo-wfi-dst-read-only", CWO, r'Access::MemoryWrite, Access::MemoryRead \| Access::MemoryWrite\};\n\}', 'Access::MemoryWrite, Access::MemoryRead};\n}'),
+    # native_acquire_fences decision (docs/speed-round.md V1.2), the pure header.
+    ("naf-acquire-forces-in-idle", NAF, r'return mode == Mode::Force \? Action::Force : Action::Release;', '(void)mode; return Action::Force;'),
+    ("naf-acquire-nothing-in-idle", NAF, r'return mode == Mode::Force \? Action::Force : Action::Release;', 'return mode == Mode::Force ? Action::Force : Action::None;'),
+    ("naf-busy-turn-acts", NAF, r'if \(mode == Mode::Force \|\| !idle\) \{', '(void)idle; if (mode == Mode::Force) {'),
+    ("naf-force-acts-when-idle", NAF, r'if \(mode == Mode::Force \|\| !idle\) \{', '(void)mode; if (!idle) {'),
+    ("naf-forces-every-idle-turn", NAF, r'            forced = true;\n', ''),
+    ("naf-never-forces", NAF, r'if \(!forced\) \{', 'if (false) {'),
+    ("naf-later-idle-turns-nothing", NAF, r'return Action::Release;\n    \}\n\n    \[\[nodiscard\]\] bool Forced', 'return Action::None;\n    }\n\n    [[nodiscard]] bool Forced'),
+    ("naf-begin-keeps-forced", NAF, r'        forced = false;\n', ''),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
     ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
     ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),
@@ -159,6 +169,7 @@ def compile_binary(directory):
                "-I", str(directory), "-I", str(ROOT / "tools/list-diag-harness/stub"), "-I", str(ROOT / "src"),
                str(ROOT / "src/tests/common/policy.cpp"), str(ROOT / "src/tests/common/policy_session_peer.cpp"),
                str(ROOT / "src/tests/video_core/compute_write_order.cpp"),
+               str(ROOT / "src/tests/video_core/native_acquire_fences.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)

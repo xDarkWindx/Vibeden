@@ -1,0 +1,65 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <cstdint>
+
+// docs/speed-round.md V1.2: when the front waits for the host GPU on a native semaphore acquire that is still unmet
+// after its drain (policy native_acquire_fences, Core::Policy). The releases that satisfy those acquires come from
+// command lists of another channel, not yet processed, or from the guest CPU: a forced wait for the GPU delivers none
+// of them (V1.1, measured: 7 of 126,449 acquires in the Ocarina). "idle" keeps the forced wait only for when the channel
+// is suspended and the front has nothing else from the guest to process, once per suspension; "force" waits at every
+// unmet acquire, as before. Pure: the caller (Tegra::Engines::Puller) does what the action says.
+namespace Tegra::Engines::NativeAcquireFences {
+
+enum class Mode : std::uint8_t {
+    Idle,  ///< The default: no forced wait at the acquire; one per suspension on an idle turn.
+    Force, ///< As before V1: the forced wait at every unmet acquire, none while suspended.
+};
+
+/// What the caller does with the fences, after its drain and with the word still unmet.
+enum class Action : std::uint8_t {
+    None,    ///< Nothing (and no second read of the word).
+    Release, ///< ReleaseFences(false): release what the GPU finished, then read the word again.
+    Force,   ///< ReleaseFences(true): wait for the GPU to finish all it was given, then read the word again.
+};
+
+/// At the acquire method (Puller::ProcessSemaphoreTriggerMethod), the word unmet after the drain.
+[[nodiscard]] constexpr Action AtAcquire(Mode mode) {
+    return mode == Mode::Force ? Action::Force : Action::Release;
+}
+
+/// The pending acquire's own state: whether this suspension already had its forced wait. Kept with the pending
+/// acquire by the thread that runs the channel's methods and resumes it (the GPU thread's front).
+class Suspension {
+public:
+    /// A new suspension starts: it owes its forced wait again.
+    void Begin() {
+        forced = false;
+    }
+
+    /// A check of the suspended acquire (Puller::CanResumeNativeAcquire), after its drain and with the word unmet.
+    /// `idle`: the guest queue was empty on this turn of the front loop (nothing else to process).
+    [[nodiscard]] Action OnCheck(Mode mode, bool idle) {
+        if (mode == Mode::Force || !idle) {
+            // Force: before V1 a check neither waited nor released. Idle mode on a busy turn: the release most
+            // likely comes with the next guest command list.
+            return Action::None;
+        }
+        if (!forced) {
+            forced = true;
+            return Action::Force;
+        }
+        return Action::Release;
+    }
+
+    [[nodiscard]] bool Forced() const {
+        return forced;
+    }
+
+private:
+    bool forced = false;
+};
+
+} // namespace Tegra::Engines::NativeAcquireFences
