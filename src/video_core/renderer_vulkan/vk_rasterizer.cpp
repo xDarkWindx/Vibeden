@@ -1555,6 +1555,17 @@ void RasterizerVulkan::FlushCommands() {
         return;
     }
     draw_counter = 0;
+    // docs/speed-round.md V3.1 item 1 (our port of Frizti/Fritchii c338269b, default since
+    // 0d9dc6e3): nothing recorded since the last submit, nothing to send. A fence with pending
+    // draws is flushed by InnerFence::Queue and then again here by SignalFence; the second submit
+    // carried an empty command buffer. Nobody reads the tick of this flush (the function returns
+    // nothing, and Scheduler::Wait flushes by itself when it waits on the current tick).
+    if (!scheduler.RecordedSinceSubmit()) {
+        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.flushes_skipped, 1);
+        }
+        return;
+    }
     scheduler.Flush();
 }
 

@@ -686,16 +686,17 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 dispatches = Take(shared.dispatches);
     const u64 dispatch_queue_sum = Take(shared.dispatch_queue_sum);
     const u64 dispatch_queue_max = Take(shared.dispatch_queue_max);
+    const u64 flushes_skipped = Take(shared.flushes_skipped);
     STATS_LINE(Perf, Basic, false,
              "Vulkan worker: busy {:.1f}% (idle {:.1f}%), {:.0f} chunks/s, queue at dispatch avg "
              "{:.2f} max {}, oldest command age max {} frames; {:.0f} submits/s, record to submit "
-             "avg {:.0f} us max {:.0f} us",
+             "avg {:.0f} us max {:.0f} us; {:.0f} empty flushes skipped/s",
              pct(worker_busy), pct(worker_idle), per_s(chunks), avg(dispatch_queue_sum, dispatches),
              dispatch_queue_max, age_max, per_s(submits),
              submits != 0 ? static_cast<double>(submit_latency) / ticks_per_us /
                                 static_cast<double>(submits)
                           : 0.0,
-             static_cast<double>(submit_latency_max) / ticks_per_us);
+             static_cast<double>(submit_latency_max) / ticks_per_us, per_s(flushes_skipped));
 
     const auto lock_text = [&](const char* name, LockCounters& counters) {
         const u64 count = Take(counters.count);
