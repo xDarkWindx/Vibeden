@@ -1,0 +1,141 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Tests of proof.sh (native-shader-gaps.md S16.48, S16-B1): the real script is driven with a substitute CXX that, instead
+# of compiling hash.cpp, installs a scripted `hash` (it prints a fixed list of modes for --modes, and for a dump prints
+# a fixed text and exits with a fixed status). What is under test is the wrapper: a failing producer, a partial or empty
+# output, a program with a missing, repeated or unknown mode, and a bad or different baseline must never be reported as
+# a proof. Exit status 0/1/2 and the digest file are checked for each case.
+#
+# Usage: sh tools/native-lowering-diff/proof_tests.sh [<proof.sh to test, default the one beside this file>]
+# The second form is how the mutations of the S16.48 run are applied: a mutated copy of proof.sh is passed here. It must
+# sit next to hash.cpp (the script finds its sources by its own path), so the copy goes in this folder and is deleted.
+#   PROOF_TESTS_OUT (default ${TMPDIR:-/tmp}/native-proof-tests): work directory.
+# Exit 0 when every case passes; exit 1 and the names of the failing cases otherwise.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+proof=${1:-"$here/proof.sh"}
+work=${PROOF_TESTS_OUT:-"${TMPDIR:-/tmp}/native-proof-tests"}
+rm -rf "$work"
+mkdir -p "$work"
+
+# The substitute CXX: copies the scripted hash to the -o target.
+cat > "$work/cxx" <<EOF
+#!/bin/sh
+while [ \$# -gt 0 ]; do
+    if [ "\$1" = -o ]; then shift; target=\$1; fi
+    shift
+done
+cp "$work/scripted_hash" "\$target" && chmod +x "\$target"
+EOF
+chmod +x "$work/cxx"
+
+failed=""
+cases=0
+
+# line <program> <mode>: one digest line as hash prints it.
+line() { printf '%s %s 00000000000000000000000000000000 OK 0 \n' "$1" "$2"; }
+# program <program> <modes...>: all lines of one program.
+program() { p=$1; shift; for m in "$@"; do line "$p" "$m"; done; }
+# full: two programs with the three modes of the scripted hash (A, B, C).
+full() { program p1 A B C; program p2 A B C; }
+
+# script_hash <status> <stdout file>: installs the scripted hash (--modes lists A, B, C).
+script_hash() {
+    cat > "$work/scripted_hash" <<EOF
+#!/bin/sh
+if [ "\$1" = --modes ]; then printf 'A\nB\nC\n'; exit 0; fi
+cat "$2"
+exit $1
+EOF
+}
+
+# run_case <name> <expected status> <expected digest file: present|absent|old> [baseline file]: runs proof.sh.
+run_case() {
+    name=$1 want=$2 file=$3 base=${4:-}
+    cases=$((cases + 1))
+    rm -f "$work/digests"
+    [ "$file" = old ] && echo "previous digests" > "$work/digests"
+    if [ -n "$base" ]; then
+        CXX="$work/cxx" LOWERING_PROOF_OUT="$work/proof_out" sh "$proof" "$work/dump" "$work/digests" "$base" > "$work/stdout" 2> "$work/stderr"
+    else
+        CXX="$work/cxx" LOWERING_PROOF_OUT="$work/proof_out" sh "$proof" "$work/dump" "$work/digests" > "$work/stdout" 2> "$work/stderr"
+    fi
+    got=$?
+    ok=1
+    [ "$got" = "$want" ] || ok=0
+    case $file in
+        absent) [ ! -e "$work/digests" ] || ok=0 ;;
+        present) [ -s "$work/digests" ] || ok=0 ;;
+        old) [ "$(cat "$work/digests" 2> /dev/null)" = "previous digests" ] || ok=0 ;;
+    esac
+    # A refusal must say so: nothing may announce a proof on a refused run.
+    if [ "$want" = 2 ] && grep -q 'EQUAL\|DIFFERENT\|^programs:' "$work/stdout"; then ok=0; fi
+    if [ "$ok" = 1 ]; then
+        echo "ok   $name (exit $got)"
+    else
+        echo "FAIL $name: exit $got (wanted $want), digest file wanted $file"
+        sed 's/^/       stdout: /' "$work/stdout"
+        sed 's/^/       stderr: /' "$work/stderr"
+        failed="$failed $name"
+    fi
+}
+
+mkdir -p "$work/dump"
+full > "$work/full.txt"
+full > "$work/baseline_equal.txt"
+# The digests of the scripted hash are sorted by proof.sh; the baselines are written in sorted order.
+LC_ALL=C sort "$work/baseline_equal.txt" -o "$work/baseline_equal.txt"
+{ program p1 A B C; program p2 A B C | sed 's/00000000000000000000000000000000/11111111111111111111111111111111/'; } | LC_ALL=C sort > "$work/baseline_diff.txt"
+program p1 A B C > "$work/p1_only.txt"
+program p1 A B > "$work/p1_short.txt"
+: > "$work/empty.txt"
+
+script_hash 0 "$work/full.txt"
+run_case "complete output, no baseline" 0 present
+run_case "complete output, equal baseline" 0 present "$work/baseline_equal.txt"
+run_case "complete output, different baseline" 1 present "$work/baseline_diff.txt"
+
+# The producer fails after printing part of the output (what the reviewer's probe did: one line, exit 42).
+printf '%s\n' "$(line p1 A)" > "$work/partial.txt"
+script_hash 42 "$work/partial.txt"
+run_case "failure after partial output" 2 absent
+run_case "failure after partial output keeps the previous file" 2 old
+# The producer fails after printing everything: still not a proof.
+script_hash 3 "$work/full.txt"
+run_case "failure after complete output" 2 absent
+
+script_hash 0 "$work/empty.txt"
+run_case "empty output with status 0" 2 absent
+
+{ program p1 A B C; program p2 A C; } > "$work/missing_mode.txt"
+script_hash 0 "$work/missing_mode.txt"
+run_case "a program without one of the modes" 2 absent
+
+{ program p1 A B C; program p2 A B C; line p2 B; } > "$work/repeated_mode.txt"
+script_hash 0 "$work/repeated_mode.txt"
+run_case "a mode twice in one program" 2 absent
+
+{ program p1 A B C; program p2 A B C D; } > "$work/unknown_mode.txt"
+script_hash 0 "$work/unknown_mode.txt"
+run_case "a mode the hash does not list" 2 absent
+
+# Same count of lines as a complete output, but one program has a mode twice and lacks another.
+{ program p1 A B C; program p2 A A C; } > "$work/swapped_mode.txt"
+script_hash 0 "$work/swapped_mode.txt"
+run_case "right line count, wrong modes" 2 absent
+
+script_hash 0 "$work/full.txt"
+run_case "partial baseline against a complete run" 2 absent "$work/p1_short.txt"
+# A complete baseline with fewer programs is a valid, different baseline (not a partial one).
+run_case "complete baseline of fewer programs" 1 present "$work/p1_only.txt"
+run_case "empty baseline" 2 absent "$work/empty.txt"
+run_case "missing baseline" 2 absent "$work/no_such_baseline.txt"
+
+echo "cases: $cases"
+if [ -n "$failed" ]; then
+    echo "FAILED:$failed"
+    exit 1
+fi
+echo "all cases passed"

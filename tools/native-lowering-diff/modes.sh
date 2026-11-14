@@ -24,10 +24,13 @@ g++ $flags -I "$root/src" -c "$here/cfg_cmp.cpp" -o "$out/cfg_cmp.o"
 g++ -o "$out/cfg_cmp" "$out/cfg_cmp.o" "$n"/obj/*.o -pthread -Wl,--unresolved-symbols=ignore-all 2>/dev/null
 hash_flags() { echo -DLEGACY_WORDS; grep -q "barrier_noop_fallback" "$1/src/shader_recompiler/frontend/ampere/lower_to_maxwell.h" && echo -DBARRIER_NOOP_FALLBACK || true; }
 g++ -std=c++20 -O1 -w $(hash_flags "$root") -I "$root/src" "$here/hash.cpp" -o "$out/hash"
-"$out/hash" "$dump" | sort > "$out/hash.txt"
+# No pipe from a producer: the status of hash is the script's (S16.48, S16-B1); a failure stops here.
+"$out/hash" "$dump" > "$out/hash.raw"
+sort "$out/hash.raw" > "$out/hash.txt"
 if [ $# -ge 2 ]; then
     g++ -std=c++20 -O1 -w $(hash_flags "$2") -I "$2/src" "$here/hash.cpp" -o "$out/hash_base"
-    "$out/hash_base" "$dump" | sort > "$out/hash_base.txt"
+    "$out/hash_base" "$dump" > "$out/hash_base.raw"
+    sort "$out/hash_base.raw" > "$out/hash_base.txt"
     awk '{print $1"/"$2, $3, $4}' "$out/hash_base.txt" > "$out/hash_base.key"
     awk '{print $1"/"$2, $3, $4}' "$out/hash.txt" > "$out/hash.key"
     echo "== lowered words, base -> this tree (a program the base accepts must lower to the same words)"

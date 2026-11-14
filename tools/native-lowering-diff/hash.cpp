@@ -101,12 +101,34 @@ Shader::Ampere::LoweredProgram ForcedMode(std::span<const Shader::Ampere::Instru
         floor = result.uniform_floor_needed;
     }
 }
+
+// The one list of modes: `--modes` prints it and the lowering loop below walks it, so the count and the names that
+// proof.sh checks every program against cannot drift from the modes that are produced (S16.48). `barrier` is '0'
+// (LowerToMaxwell without the policy), '1' (with it) or 'N' (the forced NoOp mode).
+template <typename F>
+void ForEachMode(F&& f) {
+    for (bool spills : {false, true}) {
+        for (bool geometry : {false, true}) {
+            for (const char barrier : {'0', '1', 'N'}) {
+                char mode[16];
+                std::snprintf(mode, sizeof(mode), "s%dg%db%c", spills, geometry, barrier);
+                f(static_cast<const char*>(mode), spills, geometry, barrier);
+            }
+        }
+    }
+}
 #endif
 } // namespace
 
 int main(int argc, char** argv) {
+#ifndef LEGACY_WORDS
+    if (argc == 2 && std::strcmp(argv[1], "--modes") == 0) {
+        ForEachMode([](const char* mode, bool, bool, char) { std::printf("%s\n", mode); });
+        return 0;
+    }
+#endif
     if (argc < 2) {
-        std::fprintf(stderr, "usage: %s <dump dir> [refuse|warn] [report]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <dump dir> [refuse|warn] [report] | --modes\n", argv[0]);
         return 2;
     }
 #ifndef LEGACY_WORDS
@@ -149,18 +171,14 @@ int main(int argc, char** argv) {
             if (code[index].Bits(0, 12) == 0x95c) traps.push_back(index * sizeof(Shader::Ampere::Instruction));
         const size_t at = name.find("_native_") + 8;
         const u64 address = std::strtoull(name.c_str() + at, nullptr, 16);
-        for (bool spills : {false, true}) {
-            for (bool geometry : {false, true}) {
-                char mode[16];
-                for (bool fallback : {false, true}) {
-                    std::snprintf(mode, sizeof(mode), "s%dg%db%d", spills, geometry, fallback);
-                    Print(name, mode,
-                          Shader::Ampere::LowerToMaxwell(code, traps, spills, geometry, address, fallback, form_bits));
-                }
-                std::snprintf(mode, sizeof(mode), "s%dg%dbN", spills, geometry);
+        ForEachMode([&](const char* mode, bool spills, bool geometry, char barrier) {
+            if (barrier == 'N') {
                 Print(name, mode, ForcedMode(code, traps, spills, geometry, address, Shader::Ampere::BarrierMode::NoOp));
+            } else {
+                Print(name, mode,
+                      Shader::Ampere::LowerToMaxwell(code, traps, spills, geometry, address, barrier == '1', form_bits));
             }
-        }
+        });
 #endif
     });
 }

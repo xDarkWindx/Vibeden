@@ -13,7 +13,10 @@
 #   LOWERING_REPORT=1: each line also carries the mode and the report members (hash.cpp says the columns).
 #   <dump dir>: python3 -I tools/dumps/shader_zip.py extract <dir> (docs/dumps/README.md), outside the repository.
 #   With a baseline, compares the two files (cmp) and lists the first differing lines; exit 1 when they differ.
-# Exit 2 on a build failure or when the dump holds no native program.
+# Exit 2 (nothing is published, S16.48): a build failure, hash exiting with a status other than 0, a dump with no native
+# program, a digest file in which any program lacks a mode or has one twice or has a mode hash does not list, and a
+# baseline that is unreadable, empty or fails the same check. The digest file is written only after every check passed,
+# so a failed run never leaves a partial file and never replaces the previous one.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root="$here/../.."
@@ -26,11 +29,58 @@ rm -f "$out/hash"
 ${CXX:-g++} -std=c++20 -O1 -w -I "$root/src" "$here/hash.cpp" -o "$out/hash" || { echo "build failed" >&2; exit 2; }
 report=""
 [ "${LOWERING_REPORT:-0}" = 1 ] && report=report
-"$out/hash" "$dump" "${LOWERING_FORM_BITS:-refuse}" $report | LC_ALL=C sort > "$digests"
-programs=$(cut -d' ' -f1 "$digests" | sort -u | wc -l)
-modes=$(cut -d' ' -f2 "$digests" | sort -u | wc -l)
-[ "$programs" -gt 0 ] || { echo "no native programs in $dump" >&2; exit 2; }
-echo "programs: $programs, modes: $modes, lines: $(wc -l < "$digests"), accepted lines: $(grep -c ' OK ' "$digests" || true)"
+
+# The set of modes is whatever hash.cpp produces (one list there); every program must have each of them once.
+status=0
+"$out/hash" --modes > "$out/modes.txt" || status=$?
+[ "$status" -eq 0 ] || { echo "hash --modes failed with status $status" >&2; exit 2; }
+[ -s "$out/modes.txt" ] || { echo "hash --modes listed no mode" >&2; exit 2; }
+
+# check_complete <file> <what>: prints "programs modes lines" and returns 0 when every program of the file has every
+# mode of $out/modes.txt exactly once; otherwise says why on stderr (the first program that is incomplete) and returns 2.
+check_complete() {
+    LC_ALL=C awk -v modes="$out/modes.txt" -v what="$2" '
+        BEGIN {
+            while ((getline m < modes) > 0) { if (m != "" && !(m in want)) { want[m] = 1; n++ } }
+            fail = ""
+        }
+        fail == "" {
+            if (NF < 2) { fail = what ": line " NR " is malformed"; next }
+            if (!($2 in want)) { fail = what ": program " $1 " has a mode this hash does not list: " $2; next }
+            if (($1 SUBSEP $2) in seen) { fail = what ": program " $1 " has mode " $2 " more than once"; next }
+            seen[$1 SUBSEP $2] = 1
+            if (!($1 in count)) { programs[++np] = $1 }
+            count[$1]++
+            lines++
+        }
+        END {
+            if (fail == "" && np == 0) fail = what ": no program"
+            for (i = 1; fail == "" && i <= np; ++i)
+                if (count[programs[i]] != n) fail = what ": program " programs[i] " has " count[programs[i]] " of " n " modes"
+            if (fail != "") { print fail > "/dev/stderr"; exit 2 }
+            print np, n, lines
+        }' "$1"
+}
+
+# A baseline is checked first, so a bad one costs no run.
+if [ $# -ge 3 ]; then
+    [ -r "$3" ] || { echo "baseline $3 is not readable" >&2; exit 2; }
+    check_complete "$3" "baseline $3" > /dev/null || exit 2
+fi
+
+# hash writes to a file of its own, so its status is seen (a pipe to sort would report sort's).
+status=0
+"$out/hash" "$dump" "${LOWERING_FORM_BITS:-refuse}" $report > "$out/digests.raw" || status=$?
+[ "$status" -eq 0 ] || { echo "hash failed with status $status; no digest file written" >&2; exit 2; }
+[ -s "$out/digests.raw" ] || { echo "no native programs in $dump" >&2; exit 2; }
+LC_ALL=C sort "$out/digests.raw" > "$out/digests.new"
+counts=$(check_complete "$out/digests.new" "digests") || exit 2
+mv "$out/digests.new" "$digests"
+programs=${counts%% *}
+rest=${counts#* }
+modes=${rest%% *}
+lines=${rest#* }
+echo "programs: $programs, modes: $modes, lines: $lines, accepted lines: $(grep -c ' OK ' "$digests" || true)"
 echo "sha256: $(sha256sum "$digests" | cut -d' ' -f1)  $digests"
 if [ $# -ge 3 ]; then
     if cmp -s "$3" "$digests"; then
