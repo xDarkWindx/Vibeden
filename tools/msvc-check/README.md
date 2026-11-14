@@ -59,6 +59,12 @@ libboost-dev catch2`). The Vulkan renderer files (`vk_*`) also need the system X
 (`apt-get install -y libx11-dev libavcodec-dev libavutil-dev libswscale-dev libavfilter-dev`); without them they stay
 `not checked`. With them, `vk_query_cache.cpp` and `vk_rasterizer.cpp` were checked on 2026-11-10.
 
+Headers the repository carries under an include root of their own are on the include path since 2026-11-14:
+`externals/glad/include` (the OpenGL files) and `externals/tz` (`core/core.cpp`). Before that
+`renderer_opengl/gl_shader_cache.cpp` and `core/core.cpp` ended as `not checked` (missing `glad/glad.h` and `tz/tz.h`) in
+every delivery that touched them, and the user's build was their first check. A file that stops at another vendored
+header gets its root added to the same list in `check.py`, with the file named here.
+
 
 ## Review on 8afad4f (2026-11-09)
 

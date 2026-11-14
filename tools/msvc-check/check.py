@@ -100,6 +100,10 @@ def check(root, include, path, wanted, deletion_only=False):
     (a removed brace breaks lines that did not change), warnings are not reported (no line was added)."""
     full = os.path.join(root, path)
     includes = ["-I", os.path.join(root, "src"), "-I", include, "-I", os.path.join(root, "externals")]
+    # Headers the repository itself carries under their own include roots (glad for the OpenGL files, tz for
+    # core.cpp): without them those files stopped at "not checked" and the user's build was their first check.
+    for vendored in ("glad/include", "tz"):
+        includes += ["-I", os.path.join(root, "externals", vendored)]
     if path.endswith(HEADERS):
         tu = tempfile.NamedTemporaryFile("w", suffix=".cpp", delete=False)
         tu.write(f'#include "{full}"\n')
