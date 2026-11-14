@@ -8,14 +8,15 @@
 // docs/speed-round.md V1.2: when the front waits for the host GPU on a native semaphore acquire that is still unmet
 // after its drain (policy native_acquire_fences, Core::Policy). The releases that satisfy those acquires come from
 // command lists of another channel, not yet processed, or from the guest CPU: a forced wait for the GPU delivers none
-// of them (V1.1, measured: 7 of 126,449 acquires in the Ocarina). "idle" keeps the forced wait only for when the channel
-// is suspended and the front has nothing else from the guest to process, once per suspension; "force" waits at every
-// unmet acquire, as before. Pure: the caller (Tegra::Engines::Puller) does what the action says.
+// of them (V1.1, measured: 7 of 126,449 acquires in the Ocarina). "force" (the default) waits at every unmet acquire, as
+// before V1; "idle" (selectable, breaks the image: V1.5) keeps the forced wait only for when the channel is suspended
+// and the front has nothing else from the guest to process, once per suspension.
+// Pure: the caller (Tegra::Engines::Puller) does what the action says.
 namespace Tegra::Engines::NativeAcquireFences {
 
 enum class Mode : std::uint8_t {
-    Idle,  ///< The default: no forced wait at the acquire; one per suspension on an idle turn.
-    Force, ///< As before V1: the forced wait at every unmet acquire, none while suspended.
+    Idle,  ///< Not the default (V1.5): no forced wait at the acquire; one per suspension on an idle turn.
+    Force, ///< The default, as before V1: the forced wait at every unmet acquire, none while suspended.
 };
 
 /// What the caller does with the fences, after its drain and with the word still unmet.

@@ -146,12 +146,17 @@ inline constexpr std::array<Machine::Mode, 2> kComputeWriteOrderModes{{
     {"barrier", "experimental", "new default; A/B against legacy owed before main"},
     {"legacy", "compat", ""},
 }};
-// docs/speed-round.md V1.2: when the front waits for the host GPU on an unmet native semaphore acquire. "idle" (the
-// default) releases the fences without forcing at the acquire and forces them once per suspension, when the front has
-// nothing else from the guest to process; "force" forces them at every unmet acquire, as before
-// (video_core/engines/native_acquire_fences.h). Read once by the Puller. No alias.
+// docs/speed-round.md V1.2: when the front waits for the host GPU on an unmet native semaphore acquire. "force" (the
+// default, as before V1) forces the fences at every unmet acquire; "idle" releases them without forcing at the acquire
+// and forces them once per suspension, when the front has nothing else from the guest to process
+// (video_core/engines/native_acquire_fences.h). "idle" is not the default because it breaks the image: the forced wait
+// also delivered to the guest the downloads of GPU buffers that it reads, and without it they arrive late (Ocarina: the
+// brightness of the screen varies; V1.5 of docs/speed-round.md, measured on Windows on 2026-11-14). It stays
+// selectable as an option. Read once by the Puller. No alias.
 inline constexpr std::array<Machine::Mode, 2> kNativeAcquireFencesModes{{
-    {"idle", "experimental", "new default; A/B against force owed before main"},
+    {"idle", "experimental",
+     "breaks the image: data the guest reads from GPU buffers arrives late (Ocarina: the brightness varies); kept "
+     "selectable"},
     {"force", "compat", ""},
 }};
 // docs/speed-round.md V3.1 item 4: who keeps the cache of built pipelines on Vulkan (our port of Frizti/Fritchii 70b39fe1).
@@ -196,7 +201,7 @@ inline constexpr std::array<Machine::Entry, 15> kEntries{{
     {"front_instance_loop", kFrontInstanceLoopModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"buffer_table_depth_compare", kBufferTableDepthCompareModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"compute_write_order", kComputeWriteOrderModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"native_acquire_fences", kNativeAcquireFencesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"native_acquire_fences", kNativeAcquireFencesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"vk_pipeline_cache", kVkPipelineCacheModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 

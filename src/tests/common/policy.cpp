@@ -57,10 +57,12 @@ const std::string pipeline_cache_text =
     "experimental: new default: driver on the NVIDIA and AMD proprietary drivers, app on the others; A/B against app owed "
     "before main; boundary: process)";
 const std::string pipeline_cache_default = ", vk_pipeline_cache=auto (origin: default; " + pipeline_cache_text;
-// The fourteenth (docs/speed-round.md V1.2, native_acquire_fences) at its default comes before it.
-const std::string acquire_fences_text = "experimental: new default; A/B against force owed before main; boundary: process)";
+// The fourteenth (docs/speed-round.md V1.2, native_acquire_fences) at its default (force, V1.5) comes before it.
+const std::string acquire_fences_text =
+    "experimental: breaks the image: data the guest reads from GPU buffers arrives late (Ocarina: the brightness varies); "
+    "kept selectable; boundary: process)";
 const std::string acquire_fences_default =
-    ", native_acquire_fences=idle (origin: default; " + acquire_fences_text + pipeline_cache_default;
+    ", native_acquire_fences=force (origin: default; compat; boundary: process)" + pipeline_cache_default;
 // The thirteenth (S16.44, compute_write_order) at its default comes before it.
 const std::string compute_order_text = "experimental: new default; A/B against legacy owed before main; boundary: process)";
 const std::string compute_order_default =
@@ -963,7 +965,7 @@ TEST_CASE("policy compute_write_order: barrier by default, legacy selectable, sa
         CHECK(s.alias_copy_upload_skip);
         CHECK(s.front_instance_loop);
         CHECK_FALSE(s.buffer_table_depth_compare_null);
-        CHECK(s.native_acquire_fences_idle);
+        CHECK_FALSE(s.native_acquire_fences_idle);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", compute_write_order=legacy (origin: EDEN_POLICY; compat; boundary: process)" +
@@ -995,14 +997,14 @@ TEST_CASE("policy compute_write_order: barrier by default, legacy selectable, sa
     CHECK(P::kEntries[12].parse_alias == nullptr);
 }
 
-TEST_CASE("policy native_acquire_fences: idle by default, force selectable, said in the effective line; no alias",
+TEST_CASE("policy native_acquire_fences: force by default, idle selectable, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/speed-round.md V1.2: when the front waits for the host GPU on an unmet native semaphore acquire.
-    CHECK(Resolve().native_acquire_fences_idle);
+    CHECK_FALSE(Resolve().native_acquire_fences_idle);
     CHECK(Resolve().resolution.selected[13].origin == M::Origin::Default);
     {
-        const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=force"}});
-        CHECK_FALSE(s.native_acquire_fences_idle);
+        const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=idle"}});
+        CHECK(s.native_acquire_fences_idle);
         CHECK(s.resolution.problems.empty());
         // The others keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
@@ -1021,27 +1023,27 @@ TEST_CASE("policy native_acquire_fences: idle by default, force selectable, said
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", compute_write_order=barrier (origin: default; " + compute_order_text +
-                                      ", native_acquire_fences=force (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      ", native_acquire_fences=idle (origin: EDEN_POLICY; " + acquire_fences_text +
                                       pipeline_cache_default));
     }
     {
-        const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=idle"}});
-        CHECK(s.native_acquire_fences_idle);
+        const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=force"}});
+        CHECK_FALSE(s.native_acquire_fences_idle);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", native_acquire_fences=idle (origin: EDEN_POLICY; " + acquire_fences_text +
+        CHECK(lines[0].text.ends_with(", native_acquire_fences=force (origin: EDEN_POLICY; compat; boundary: process)" +
                                       pipeline_cache_default));
     }
     {
-        const auto s = Resolve({{"EDEN_POLICY", "compute_write_order=legacy,native_acquire_fences=force"}});
-        CHECK_FALSE(s.native_acquire_fences_idle);
+        const auto s = Resolve({{"EDEN_POLICY", "compute_write_order=legacy,native_acquire_fences=idle"}});
+        CHECK(s.native_acquire_fences_idle);
         CHECK_FALSE(s.compute_write_order_barrier);
     }
     for (const char* raw : {"native_acquire_fences=off", "native_acquire_fences=", "native_acquire_fences=Force",
                             "native_acquire_fences=force,native_acquire_fences=idle"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.native_acquire_fences_idle);
+        CHECK_FALSE(s.native_acquire_fences_idle);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -1073,10 +1075,10 @@ TEST_CASE("policy vk_pipeline_cache: auto by default, driver and app selectable,
         CHECK(s.front_instance_loop);
         CHECK_FALSE(s.buffer_table_depth_compare_null);
         CHECK(s.compute_write_order_barrier);
-        CHECK(s.native_acquire_fences_idle);
+        CHECK_FALSE(s.native_acquire_fences_idle);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", native_acquire_fences=idle (origin: default; " + acquire_fences_text +
+        CHECK(lines[0].text.ends_with(", native_acquire_fences=force (origin: default; compat; boundary: process)"
                                       ", vk_pipeline_cache=app (origin: EDEN_POLICY; compat; boundary: process)"));
     }
     {
@@ -1095,8 +1097,8 @@ TEST_CASE("policy vk_pipeline_cache: auto by default, driver and app selectable,
         CHECK(lines[0].text.ends_with(", vk_pipeline_cache=auto (origin: EDEN_POLICY; " + pipeline_cache_text));
     }
     {
-        const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=force,vk_pipeline_cache=driver"}});
-        CHECK_FALSE(s.native_acquire_fences_idle);
+        const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=idle,vk_pipeline_cache=driver"}});
+        CHECK(s.native_acquire_fences_idle);
         CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::Driver);
     }
     for (const char* raw : {"vk_pipeline_cache=off", "vk_pipeline_cache=", "vk_pipeline_cache=App",
