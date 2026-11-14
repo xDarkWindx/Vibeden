@@ -83,6 +83,16 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   módulos não são comparáveis entre os dois hosts. O padrão sem a variável não mudou (deixa para o revisor: trocar o
   padrão). Os caches de pipelines não trazem programa que o zip não tenha; trazem a chave e as variantes de ambiente
   (183 programas do Ocarina e 174 do FE leem outras palavras de cbuf em outro pipeline).
+- **DECISÃO DO USUÁRIO (2026-11-14): "se não houver regressão no Fire Emblem, jogamos pra main."** Quando a partida
+  do FE chegar (critério escrito na primeira linha de `windows-pending.md`) e passar: `git fetch origin`, conferir que o
+  `main` é ancestral do `dev` e `git push origin dev:main` (sem merge; `AGENTS.md` 3). Vai por decisão do usuário, fora
+  da regra do marco: **o código destes dias não passou pelo papel revisor** (`inbox/reviewer.md`, itens 12 a 21, ficam
+  abertos e a revisão vem depois) e os A/B de padrão novo ficam devidos e ditos no relato. A fase 2 de M17 está só na
+  branch `refactor-lowering`: o `dev` não tem item pela metade. A sombra que pisca não condiciona o `main` (o usuário
+  pôs só o FE como condição). **Também confirmado ("exatamente"): depois da sombra, destravar a rodada de otimização
+  (R1), começando pelos drenos de `macro memory` e pela recriação do alvo de resolução dinâmica.**
+- **Outra sessão mexeu no `vibeden.ps1` em 2026-11-14 (`afc60507..e80b389d`):** perfil composto e variável digitada no
+  `run`. Empurra direto no `dev`: sempre `git fetch origin dev` e conferir antes de cada push.
 - **Rodada do marco, primeira partida (2026-11-14; `native-shader-gaps.md` S16.34):** o `dev` `1b3b73bd` compila no
   MSVC e roda o Ocarina; M17 fase 1 e M16 agem no log; velocidade igual à da partida anterior (ruim: 28 FPS, cauda
   longe da meta). **Defeito novo relatado: sombra escura que pisca em alguns objetos com a câmera em movimento.** Três
