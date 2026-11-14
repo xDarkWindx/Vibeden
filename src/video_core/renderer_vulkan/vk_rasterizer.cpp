@@ -39,6 +39,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/health.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/renderer_vulkan/blit_image.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
@@ -566,6 +567,10 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
     if (!pipeline) {
         // A draw withheld for an asynchronous pipeline build is not a failure of the native work.
         submitted = pipeline_cache.TakeDeferredDraw();
+        if (!submitted) {
+            // R5 (docs/architecture-plan.md 12.6.6): a refusal; a draw deferred for an asynchronous build is not one.
+            VideoCommon::NoteHealth(VideoCommon::HealthSign::DrawNoPipeline);
+        }
         if (BackStats::Enabled()) {
             note_outcome(!submitted ? WorkEvent::DrawNoPipeline :
                 pipeline_cache.LastDeferredDrawReason() == PipelineCache::DeferredDrawReason::Translating
@@ -605,6 +610,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
             if (BackStats::Enabled()) {
                 VideoCommon::MeshStats::NoteDrawRefusal(VideoCommon::MeshStats::Get(), refusal);
             }
+            VideoCommon::NoteHealth(VideoCommon::HealthSign::DrawConfigure);
             note_outcome(WorkEvent::DrawConfigure);
             return;
         }
@@ -629,10 +635,12 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
     pipeline->SetEngine(maxwell3d, gpu_memory);
     try {
         if (!pipeline->Configure(is_indexed)) {
+            VideoCommon::NoteHealth(VideoCommon::HealthSign::DrawConfigure);
             note_outcome(WorkEvent::DrawConfigure);
             return;
         }
     } catch (const Shader::Exception& exception) {
+        VideoCommon::NoteHealth(VideoCommon::HealthSign::DrawException);
         note_outcome(WorkEvent::DrawException);
         // Smell-D3: once per draw while it lasts; the first 8 and then every power of two, with the count, like the
         // native draw failure above (the exception itself stays: Smell-D10).
@@ -1094,6 +1102,8 @@ void RasterizerVulkan::DispatchCompute() {
 
     ComputePipeline* const pipeline{pipeline_cache.CurrentComputePipeline()};
     if (!pipeline) {
+        // R5 (docs/architecture-plan.md 12.6.6): the refusals of a dispatch, each in its own branch.
+        VideoCommon::NoteHealth(VideoCommon::HealthSign::DispatchNoPipeline);
         note_outcome(WorkEvent::DispatchNoPipeline);
         if (kepler_compute->IsNativeMode()) throw Shader::RuntimeError("Native compute pipeline unavailable");
         return;
@@ -1104,6 +1114,7 @@ void RasterizerVulkan::DispatchCompute() {
     SCOPE_EXIT { if (dispatched) buffer_cache.runtime.FlushStorageWrites(); };
     if (!pipeline->Configure(*kepler_compute, *gpu_memory, scheduler, buffer_cache,
                              texture_cache)) {
+        VideoCommon::NoteHealth(VideoCommon::HealthSign::DispatchConfigure);
         note_outcome(WorkEvent::DispatchConfigure);
         if (kepler_compute->IsNativeMode()) throw Shader::RuntimeError("Native compute resources unavailable");
         return;
@@ -1141,6 +1152,7 @@ void RasterizerVulkan::DispatchCompute() {
     const std::array<u32, 3> dim{qmd.grid_dim_x, qmd.grid_dim_y, qmd.grid_dim_z};
     const std::array<u32, 3> max_dim{device.GetMaxComputeWorkGroupCount()};
     if (dim[0] > max_dim[0] || dim[1] > max_dim[1] || dim[2] > max_dim[2]) {
+        VideoCommon::NoteHealth(VideoCommon::HealthSign::DispatchGridLimit);
         note_outcome(WorkEvent::DispatchGridLimit);
         return;
     }
