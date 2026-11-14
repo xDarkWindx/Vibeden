@@ -356,7 +356,7 @@ class Levels(unittest.TestCase):
         self.assertIn('Vulkan worker busy: 20.0%', text)
         self.assertIn('query prepare span: 2.0%', text)
         # The line of PrepareCounter (Sample segments) is not in the basic level: said, not dropped.
-        self.assertIn('PrepareCounter (occlusion segments): outside the level (basic)', text)
+        self.assertIn('PrepareCounter (occlusion segments): not in this log (level basic, groups none)', text)
 
     def test_a_block_does_not_borrow_from_the_next_report(self):
         # The Cache locks line of each report is missing; at level full the figure is simply absent (as before the
@@ -368,7 +368,7 @@ class Levels(unittest.TestCase):
         text, ok = analyse_lines(lines)
         self.assertTrue(ok, text)
         self.assertNotIn('front waiting on the back (split drains)', text)
-        self.assertNotIn('outside the level', text)
+        self.assertNotIn('not in this log (level', text)
 
     def test_a_log_before_the_levels_keeps_the_32_line_window(self):
         # No header: the 32 lines from "Back thread:" as always; a value 31 lines after it is read, one 32 after is not.
@@ -381,14 +381,25 @@ class Levels(unittest.TestCase):
         self.assertIn('Vulkan worker busy: 20.0%', inside)
         outside = analyse_lines([line for n in range(1, 8) for line in old_report(4.0 * n, 31)])[0]
         self.assertNotIn('Vulkan worker busy', outside)
-        self.assertNotIn('outside the level', outside)
+        self.assertNotIn('not in this log (level', outside)
 
     def test_health_absence_says_the_level(self):
         text = health(basic_report(5.0, 1))
-        self.assertIn('not in this log, outside the level (basic): clipped so far', text)
+        self.assertIn('not in this log (level basic, groups none): clipped so far', text)
         full = health([header(5.0, 1, 'full'), rep(5.0), storage_line(6.0)])
         self.assertIn('not in this log: dispatches with more than 32 storage buffers (7.9.50)', full)
-        self.assertNotIn('outside the level', full)
+        self.assertNotIn('not in this log (level', full)
+
+    def test_absence_with_a_requested_group_does_not_claim_the_level_as_the_cause(self):
+        # Stats-D1 (back-thread-split-plan.md 3.35): the level is basic but a group was asked for, and the sign is still
+        # missing (an older build that does not print it): the text gives level and groups and no cause.
+        lines = [header(5.0, 1, 'basic', groups='storage')] + basic_report(5.0, 1)[1:]
+        text = health(lines)
+        self.assertIn('not in this log (level basic, groups storage): clipped so far', text)
+        self.assertNotIn('outside the level', text)
+        report = analyse_lines([line for n in range(1, 8) for line in
+                                [header(4.0 * n, n, 'basic', groups='storage')] + basic_report(4.0 * n, n)[1:]])[0]
+        self.assertIn('PrepareCounter (occlusion segments): not in this log (level basic, groups storage)', report)
 
     def test_summary_says_the_level(self):
         def summary_of(lines):

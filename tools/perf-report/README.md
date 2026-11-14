@@ -7,7 +7,7 @@ the back thread's time per frame and per draw, and what the other threads were w
 **Levels of the report** (`docs/back-thread-split-plan.md` 3.29). Since the levels, every report opens with
 `Statistics report #N: window S s; level L; groups G`, and the block of a report runs from its header to the next one.
 A log without that header (every build before the levels, all of `docs/logs` today) is read as before: 32 lines from the
-`Back thread:` line, with the same numbers. A figure whose line the level left out prints `outside the level (L)` instead
+`Back thread:` line, with the same numbers. A figure that is absent below the level full prints `not in this log (level L, groups G)` instead
 of being dropped; at level `basic` that is `PrepareCounter`, whose line (`Sample segments`) is in `medium`. The script
 reads the level from the log and keeps no table of which line belongs to which level.
 
@@ -40,7 +40,7 @@ per-second value over the reports; `range` is over the reports where it is not z
 
 Absent is not zero: a sign that lives in a per-second report (`stats`) says `not in this log: ...` when the log has
 reports but this build never printed that field (the 7.9.50 fields, `depth compare off by policy (S16.37)` and the
-`slot unmapped` reason of `null so far`, inventory 7.9.59, in older logs), or `not in this log, outside the level (L): ...` when the report headers say a level below `full`, and a log with no `Back thread:` report says `statistics off` for those instead of printing zeros. The warnings
+`slot unmapped` reason of `null so far`, inventory 7.9.59, in older logs), or `not in this log (level L, groups G): ...` when the report headers say a level below `full` (it names the level and the groups, not the cause), and a log with no `Back thread:` report says `statistics off` for those instead of printing zeros. The warnings
 (untracked global accesses, `Software HMMA requires`, `Lane operation in a ... program`, `Storage buffer limit`, the
 form-bit warnings, `... is past the pool`, `Buffer-backed texture entry`) are counted with or without the statistics.
 Policies: the last `[Policy] effective` line, every entry whose origin is not `default`.

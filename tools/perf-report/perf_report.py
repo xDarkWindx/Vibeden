@@ -14,8 +14,9 @@ an automatic stretch (see tail_report) that is printed with the figures; when it
 
 The report block of a run is read from its header line ("Statistics report #N: ...; level L; groups G", since the levels of
 docs/back-thread-split-plan.md 3.29) to the next one; a log without the header (every build before the levels) is read as
-before, 32 lines from "Back thread:". A figure whose line the level left out says "outside the level (L)": the level is
-read from the log, the script keeps no table of which line belongs to which level.
+before, 32 lines from "Back thread:". A figure that is absent while the level is below full says "not in this log (level L, groups G)": the level and the
+groups are read from the log, the script keeps no table of which line belongs to which level or group, so it does not
+claim the cause (a build without the line looks the same).
 
 Usage: perf_report.py LOG[.gz] [LOG ...] [--threshold 40000] [--from S --to S] [--summary]
 The CSV is LOG + '.frametimes1.csv' (strip '.gz' first). Exit code 1 when a self-check fails.
@@ -63,20 +64,29 @@ def report_headers(lines):
 
 
 def report_block(lines, headers, index):
-    """The lines of the report whose "Back thread:" line is lines[index], and its level (None before the levels). With
+    """The lines of the report whose "Back thread:" line is lines[index], its level and its groups (None before the
+    levels). With
     headers: from the last header at or before the line to the next header (or the end of the log). Without: the 32
     lines from the "Back thread:" line, as always."""
     before = [h for h in headers if h[0] <= index]
     if not before:
-        return lines[index:index + OLD_BLOCK_LINES], None
-    start, level, _ = before[-1]
+        return lines[index:index + OLD_BLOCK_LINES], None, None
+    start, level, groups = before[-1]
     after = [h[0] for h in headers if h[0] > start]
-    return lines[start:after[0] if after else len(lines)], level
+    return lines[start:after[0] if after else len(lines)], level, groups
 
 
 def level_text(levels):
     """The level(s) of some reports as one name ('basic', or 'basic/full' when they differ)."""
     return '/'.join(sorted(set(levels)))
+
+
+def absence_text(levels, groups):
+    """What an absent figure says: nothing at level full (or before the levels), else the level and the groups read from
+    the log, without naming a cause: "not in this log (level basic, groups none)"."""
+    if not below_full(levels):
+        return ''
+    return f' (level {level_text(levels)}, groups {"/".join(sorted({g for g in groups if g is not None})) or "?"})'
 
 
 def below_full(levels):
@@ -298,7 +308,8 @@ def health_lines(lines):
     is not zero; a clean group says "none"; the per-second signs say "statistics off" when the log has no report
     line, and "not in this log" for a sign the build did not print (absent is not zero)."""
     stats_on = any(REPORT.match(line) for line in lines)
-    levels = [h[1] for h in report_headers(lines)]
+    headers_seen = report_headers(lines)
+    levels = [h[1] for h in headers_seen]
     found = collect_health(lines)
     out = []
     for group in HEALTH_GROUPS:
@@ -321,7 +332,7 @@ def health_lines(lines):
         if stats_on:
             missing = [sign.label for sign, (count, _, _) in entries if sign.stats and count == 0]
             if missing:
-                where = f', outside the level ({level_text(levels)})' if below_full(levels) else ''
+                where = absence_text(levels, [h[2] for h in headers_seen])
                 notes.append(f'not in this log{where}: ' + ', '.join(missing))
         out.append(f'   health {group}: ' + ('; '.join(shown) or 'none') + (f' [{"; ".join(notes)}]' if notes else ''))
     effective = [m[1] for line in lines if (m := POLICY_LINE.search(line))]
@@ -513,9 +524,9 @@ def analyse(path, args):
         out.append(f'   NOT STATIONARY: the time per draw moves {100 * drift:+.0f}% across the window, one way; read it as a trend')
     out.append(f'   other busy (methods outside draws, not attributed): {statistics.mean(r[3] for r in window):.1f}%')
     headers = report_headers(lines)
-    blocks, levels = zip(*(report_block(lines, headers, r[4]) for r in window))
+    blocks, levels, groups = zip(*(report_block(lines, headers, r[4]) for r in window))
     # A figure whose line the level left out is said, not dropped (absent is not zero).
-    outside = f'outside the level ({level_text(levels)})' if below_full(levels) else None
+    outside = f'not in this log{absence_text(levels, groups)}' if below_full(levels) else None
     for label, pattern in PER_SECOND_US:
         values = [float(m[1]) for block in blocks for line in block if (m := re.search(pattern, line))]
         if values:
