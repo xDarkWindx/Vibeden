@@ -21,6 +21,9 @@
 # a hard link; S16.51): it is refused before anything runs. The comparison with the baseline is made on the new digests
 # while they are still in the work directory and the digest file is published only afterwards, so publishing can never
 # replace the reference that is being compared.
+# Exit 2 also when the digest file is a directory, or a symbolic link to one (S16.58, S16-B2): mv would publish inside it
+# under the name of the temporary, and the -ef guard compares the directory, not the file that would be published. It is
+# refused before anything is built or written.
 # Work artifacts (the hash binary, modes.txt, the raw and new digests) live in a directory this run creates inside the
 # work directory and removes on every exit path (S16.54), so a baseline kept under any of their names is never written,
 # replaced or removed: the baseline is checked before anything that could be a baseline is written.
@@ -30,6 +33,12 @@ root="$here/../.."
 [ $# -ge 2 ] || { echo "usage: $0 <dump dir> <digest file> [<baseline>]" >&2; exit 2; }
 dump=$1
 digests=$2
+# A directory is not a place to publish to (S16.58): mv would put the digests inside it under the name of the temporary file.
+# [ -d ] follows symbolic links, so a link to a directory is refused too. Refused before the build, the mkdir and any write.
+if [ -d "$digests" ]; then
+    echo "the digest file $digests is a directory; give the path of the file to write" >&2
+    exit 2
+fi
 # Identity of the file, not of the path text (-ef compares device and inode and follows symbolic links). Checked before
 # anything is built or written. A digest file that does not exist yet cannot be the baseline.
 if [ $# -ge 3 ] && [ -e "$digests" ] && [ "$digests" -ef "$3" ]; then

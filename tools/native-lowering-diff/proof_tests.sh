@@ -10,6 +10,7 @@
 # S16.51 (S16-B2) adds the cases in which the digest file and the baseline are the same file (by identical path, by a
 # path with ./ and .., by a symbolic link, by a hard link): refused with exit 2 and the baseline intact byte for byte;
 # and a case with separate files that checks the baseline stays untouched while the digest file is published.
+# S16.58 adds the cases in which the digest file is a directory or a link to one (refused, exit 2, nothing written).
 # S16.54 adds the cases in which the baseline sits under an old fixed name of the tool's artifacts in the work directory
 # (and no run directory is left behind).
 #
@@ -264,6 +265,41 @@ leftover_case "no run directory left after success" 0
 leftover_case "no run directory left after a difference" 1 "$work/baseline_diff.txt"
 script_hash 42 "$work/partial.txt"
 leftover_case "no run directory left after an error" 2
+
+# S16.58 (S16-B2): the digest file argument is a directory, or a symbolic link to one, holding a file named digests.new
+# (the reference, as the reviewer's probe had it). Wanted: exit 2, the reference intact byte for byte, nothing new in the
+# directory, no run directory left, no verdict on stdout.
+# dir_case <name> <how: dir|symlink>
+dir_case() {
+    name=$1 how=$2
+    cases=$((cases + 1))
+    rm -rf "$work/proof_out" "$work/dirout"
+    mkdir -p "$work/proof_out" "$work/dirout/real"
+    cp "$work/baseline_diff.txt" "$work/dirout/real/digests.new"
+    case $how in
+        dir) target="$work/dirout/real" ;;
+        symlink) ln -s real "$work/dirout/link"; target="$work/dirout/link" ;;
+    esac
+    CXX="$work/cxx" LOWERING_PROOF_OUT="$work/proof_out" sh "$proof" "$work/dump" "$target" "$work/dirout/real/digests.new" > "$work/stdout" 2> "$work/stderr"
+    got=$?
+    ok=1
+    [ "$got" = 2 ] || ok=0
+    cmp -s "$work/baseline_diff.txt" "$work/dirout/real/digests.new" || ok=0
+    [ "$(ls -A "$work/dirout/real")" = "digests.new" ] || ok=0
+    [ -z "$(ls -A "$work/proof_out")" ] || ok=0
+    if grep -q 'EQUAL\|DIFFERENT\|^programs:' "$work/stdout"; then ok=0; fi
+    if [ "$ok" = 1 ]; then
+        echo "ok   $name (exit $got)"
+    else
+        echo "FAIL $name: exit $got (wanted 2); directory holds: $(ls -A "$work/dirout/real" | tr '\n' ' ')"
+        sed 's/^/       stdout: /' "$work/stdout"
+        sed 's/^/       stderr: /' "$work/stderr"
+        failed="$failed $name"
+    fi
+}
+script_hash 0 "$work/full.txt"
+dir_case "digest file is a directory" dir
+dir_case "digest file is a symbolic link to a directory" symlink
 
 echo "cases: $cases"
 if [ -n "$failed" ]; then
