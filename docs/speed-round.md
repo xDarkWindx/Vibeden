@@ -351,3 +351,22 @@ em release: verificado aqui pelo caminho de leitura, não só aceito da referên
 em `1f7e5ce5` (antes, só a medida) e uma em `3a2cc6d9`, no mesmo dia: o item (13) por imagem nas três partes (o esperado
 é a primeira e a segunda caírem perto de zero); imagens apagadas por segundo parecidas nas duas; nenhuma textura velha ou
 errada depois de o coletor agir; quedas por minuto e `1% low` contra o `dev`.
+
+### V2.1.2 Leitura do planejador sobre a entrega de V2.1 (2026-11-14; `1f7e5ce5..3c2dd254`)
+
+- **Conferido (verificado, lido no diff de `descriptor_table.h` e `texture_cache.h`):** `Invalidate` só marca e o `Read`
+  seguinte zera o bitmap; os dois leitores do bitmap fora do `Read` (a estatística `read_before` e `CaptureBank`) passam
+  por `IsRead`, que responde falso com a marca posta; o carimbo `CORRUPT_ID` ficou sob `#ifndef NDEBUG` nos dois sítios;
+  o índice reverso é gravado só quando a entrada entra em `image_views` e a view não é a nula; `RemoveImageViewReferences`
+  usa o índice. Rodado pelo planejador: `msvc-check` sobre `4aa2d554` (8 de 8 conferidos, 0 achados), `cq-harness/run.sh`
+  ("all runs passed", com os casos `dt` e `vdi`), `code_index --check`; `texture_cache.h` continua em CRLF.
+- **Decisão do codador que o desenho mandava parar e reportar, aceita depois de lida:** a forma literal de `dbd9572a`
+  mudaria o que os dois leitores acima veem entre o `Invalidate` e o `Read` seguinte; o codador acrescentou `IsRead` e o
+  teste diferencial prova o mesmo resultado em todo passo. É o que o Lichii faz (`MemoizeTextures` confere a marca).
+  Fica registrado que a regra era parar: aqui a correção mantém o resultado e veio com a prova, então fica.
+- **Limite dos testes, dito pelo relato:** os diferenciais passariam no código antigo (o oráculo é ele); o que mostra que
+  pegam uma forma errada são as mutações (4 de 4 e 5 de 5). A fiação no cache só compila no MSVC.
+- **Sem revisão do papel revisor.** **Windows:** duas partidas do Ocarina andando com as estatísticas, em `1f7e5ce5`
+  (antes) e na ponta (depois): o item (13) da linha `View resolution (P8)` nas três partes, apagadas por segundo
+  parecidas, quedas por minuto e `1% low` contra o `dev`.
+
