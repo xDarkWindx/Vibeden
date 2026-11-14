@@ -983,7 +983,9 @@ FN_MAX_LIMIT_LIST
         return extensions.memory_budget;
     }
 
-    u64 GetDeviceMemoryUsage() const;
+    /// The usage of the device-local heaps (VK_EXT_memory_budget). With `heap_budget`, also the sum of their
+    /// heapBudget from the same query (statistics only, docs/speed-round.md V4.3 item 6).
+    u64 GetDeviceMemoryUsage(u64* heap_budget = nullptr) const;
 
     u32 GetSetsPerPool() const {
         return sets_per_pool;
