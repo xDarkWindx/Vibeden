@@ -121,6 +121,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | Arquivo | O que é |
 | --- | --- |
 | `src/shader_recompiler/index_program.h` | A record index computed for each draw (docs/native-shader-gaps.md S13.25 and S13.28). The expression of the index of a |
+| `src/shader_recompiler/translation_revision.h` | `TRANSLATION_REVISION`, the revision of the shader translation both shader caches share, and the history of its bumps; each backend's `CACHE_VERSION` is its own `CACHE_VERSION_BASE` plus it (`vk_pipeline_cache.cpp`, `gl_shader_cache.cpp`); `tools/native-shader-harness/fingerprint.sh check` fails when the archive's translation changed without a bump (`docs/architecture-plan.md` 12.6, R1) |
 
 ### `src/tests/common/`
 

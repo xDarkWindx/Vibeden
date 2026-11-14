@@ -26,6 +26,7 @@
 #include "shader_recompiler/frontend/maxwell/control_flow.h"
 #include "shader_recompiler/frontend/maxwell/translate_program.h"
 #include "shader_recompiler/profile.h"
+#include "shader_recompiler/translation_revision.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
@@ -55,7 +56,13 @@ using VideoCommon::LoadPipelines;
 using VideoCommon::SerializePipeline;
 using Context = ShaderContext::Context;
 
-constexpr u32 CACHE_VERSION = 24; // as the Vulkan cache's 45 (native-shader-gaps.md S15.73, S16.21, S16.28, M16; inventory 7.9.42, 7.9.46, 7.9.48)
+// The shader cache version: this backend's base plus the translation revision both shader caches share
+// (shader_recompiler/translation_revision.h, where the history of the bumps is). Bump this base only for a change that
+// only the OpenGL translation sees.
+constexpr u32 CACHE_VERSION_BASE = 17;
+constexpr u32 CACHE_VERSION = CACHE_VERSION_BASE + Shader::TRANSLATION_REVISION;
+// R1 (docs/architecture-plan.md 12.6) kept the number the cache had when the revision was split out.
+static_assert(Shader::TRANSLATION_REVISION != 7 || CACHE_VERSION == 24);
 
 template <typename Container>
 auto MakeSpan(Container& container) {
