@@ -12,8 +12,8 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V4 | medida de carga e engasgo de shader (P7): o engasgo medido é a partida fria (V4.1, V4.2); medida por etapa, espera do Vulkan worker, compute, carga e atribuição na ferramenta | `entregue` (`b1456cd2..3ee5b043`; espera revisão do diff e o build do usuário) | V4.1 a V4.4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
 | V6 | acquire conferido sem dreno (C-3 do mapa; pré-desenho em `ocarina-walk-design.md` 40) | `aberto` (V8.2, terceiro da ordem) | V8.2 |
-| V8 | **onde o tempo está na sacada**: perfil de CPU do `dev` e a fila que ele ordena (memo do tamanho contíguo; acquire satisfeito sem dreno; macro sem dreno; escrita repetida; relógio) | leitura feita (V8.1) e conferida contra o mapa do `perf-ledger.md` (V8.2): a espera quieta do acquire (`quiet`, V9), o memo do tamanho contíguo (V8.3, `entregue`: `4b07f817..87193816`; espera revisão do diff e o build do usuário) e C-3 | V8.1 a V8.4 |
-| V9 | **espera forçada do acquire só quando há o que entregar** (modo `quiet` de `native_acquire_fences`; C-1 do mapa, a parte segura) | `entregue` (`5b15eb23..81b31c49`; espera revisão do diff e o build do usuário: a sacada com `quiet` contra o padrão) | V9.1, V9.2 |
+| V8 | **onde o tempo está na sacada**: perfil de CPU do `dev`, conferido contra o mapa do `perf-ledger.md`; o memo do tamanho contíguo sobrevive a um mapeamento que não o toca | V8.3 `entregue` (`4b07f817..87193816`; lido pelo planejador, V8.5; falta MSVC e a sacada) | V8.1 a V8.5 |
+| V9 | **espera forçada do acquire só quando há o que entregar** (modo `quiet` de `native_acquire_fences`; C-1 do mapa, a parte segura) | `entregue` (`5b15eb23..81b31c49`; lido pelo planejador, V9.3; padrão `force`; falta MSVC e a sacada) | V9.1 a V9.3 |
 | V10 | **o caminho do draw e as escritas de registrador**: 30 dos 42 ms da trás na sacada; draw persistente validado por épocas e macro aplicada em bloco | `aberto` (V10.1: medida; estudo antes do desenho) | V10.1 |
 | V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `entregue` (`4a82fe4d..e4b04c87`; espera revisão do diff e o build do usuário), fica na branch até o revisor ver (muda a regra de R1); passo 2 `aberto` | V7.1 a V7.4 |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
@@ -1315,6 +1315,31 @@ puros andam numa tabela própria e a fiação usa uma caminhada programável); o
 `DeviceContiguousSize` (a cadeia do `BufferCache` no harness usa um `gpu` falso, `contiguous_calls`); o `mutants.py`
 inteiro do storage-cache-harness (só as 21 desta entrega, com o controle); Windows, jogo, medida.
 
+### V8.5 Leitura do planejador sobre a entrega do memo (2026-11-14; `4b07f817..87193816`, relato V8.4)
+
+Lido por mim o diff de `memory_manager.cpp` e `.h` (não compilam na nuvem) e o protocolo em
+`contiguous_run_cache.h`:
+- **Escritores:** `PageTableOp` e `BigPageTableOp` só são chamados de `Map`, `MapSparse` e `Unmap` (`grep`), e os três
+  abrem o `ContiguousChange` depois do `ChangeScope` da geração, então ele fecha antes da subida de saída. Nenhum outro
+  escritor da tabela ficou de fora.
+- **Leitor:** `DeviceContiguousSize` procura sob o mutex do memo, anda a tabela **sem lock** e só guarda com o ticket
+  da procura; o valor da caminhada é devolvido de qualquer forma, como antes. A geração global deixou de ser lida
+  aqui e continua valendo para os outros memos.
+- **Desvios do desenho, aceitos:** a época sobe só no fim da mudança (a marca de mudança em curso cobre o começo; com
+  as duas, a mutação sobreviveria); trecho vazio não é guardado; a estatística entra antes de `; uniform bindings
+  unmapped`, porque o `perf_report.py` lê o fim da linha.
+- **O salto por página grande (E1 de `perf-ledger.md` 8.4) não entrou, com motivo verificado pelo codador no código:**
+  a caminhada já avança uma página grande por passo; o bit `big_page_continuous` fala dos ponteiros do host, não do
+  mapeamento das páginas pequenas, e não é limpo em `Free` nem em `Reserved`. **A ideia de 8.4 fica retirada** como
+  estava escrita.
+- **Rodado por mim:** `msvc-check` sobre `c271e1c4` (18 arquivos; 17 conferidos com 0 achados; o 18º,
+  `src/tests/video_core/fence_manager_deferred.cpp`, dá 28 achados e é parcial: só existe no harness `fence.sh`, fora
+  de `src/tests/CMakeLists.txt`, e não entra no build do Windows); `code_index --check` (0 problemas). Harnesses e
+  mutações do codador não repetidos (contagens em V8.4).
+- **Ganho:** hipótese até a sacada. O que decide é a linha nova: `dropped by mapping changes` e `mapping changes` por
+  segundo dizem se a causa era a invalidação; `valid runs evicted`, se era despejo; e as caminhadas por draw contra as
+  0,04 de hoje.
+
 ## V9. A espera forçada do acquire só quando há o que entregar (C-1 do mapa, a parte segura)
 
 ### V9.1 Desenho curto (planejador, 2026-11-14; classe **contrato**: semântica do acquire e leitura do estado dos fences pela frente; modo novo de política, padrão inalterado)
@@ -1429,6 +1454,24 @@ acompanha a projeção nova); o sítio do acquire continua sem harness (stub no 
 os quatro mutantes antigos do `fence_manager.h` (não tocam o que mudou, salvo as 27 reescritas e novas que rodaram);
 OpenGL e nulo (sem `PendingFenceWork`: `quiet` força sempre ali, comportamento de `force`); Windows, jogo, A/B.
 
+### V9.3 Leitura do planejador sobre a entrega do modo `quiet` (2026-11-14; `5b15eb23..81b31c49`, relato V9.2)
+
+Lido por mim o diff de `puller.cpp`, `fence_manager.h` e do cabeçalho da decisão:
+- **Decisão:** `AtAcquire(mode, work)` só devolve "não forçar" em `quiet` com estado presente **e** quieto; estado
+  ausente força. `force` e `idle` não leem o estado (não pagam a leitura). Enquanto suspenso, `quiet` faz o que
+  `force` faz (nada).
+- **Onde a frente lê o estado:** em `ProcessSemaphoreTriggerMethod`, depois do `DrainBack(DrainSemaphoreAcquire)` e
+  antes de qualquer envio à trás; é o mesmo ponto em que o D5 já lia.
+- **Fences em voo:** somado em `SignalFence` e tirado nos dois lugares que retiram um fence da fila, **depois** dos
+  downloads e das operações dele, com `release` no decremento e `acquire` na leitura (o TSan acusou a versão
+  `relaxed` no caso novo; decisão do codador, aceita). O caminho em que a contagem não fecha é a parada da thread de
+  fences no fim da sessão: sem leitor depois.
+- **Projeção da política:** virou enum (`Core::Policy::NativeAcquireFences`); os índices de `idle` e `force` não
+  mudaram, o padrão continua `force`.
+- **Rodado por mim:** o mesmo `msvc-check` de V8.5. Harnesses e mutações não repetidos (contagens em V9.2).
+- **Ganho:** hipótese. A linha D5 passa a dizer o tempo das esperas pendentes e das quietas; com o padrão, o tempo das
+  quietas **é** o teto do modo.
+
 ## V10. O caminho do draw e as escritas de registrador: os dois blocos grandes (usuário, 2026-11-14: "pode ser agressivo"; "não precisa usar a referência, podemos ser melhores que ela")
 
 ### V10.1 Onde estão os 42 ms da trás na sacada (planejador, 2026-11-14; partida `105948`, `dev` `3e19b3fb`, seis relatórios de 53 a 75 s; medido, uma partida)
@@ -1519,3 +1562,17 @@ curta (V1 `dd05584e..0a0019a8`, V2.1 `1f7e5ce5..3c2dd254`, V3 `b31763e6` em dian
   intermediárias, que não vieram. Primeiro eu disse ao usuário que o aviso não tinha se confirmado; **retirado**.
 - **Próximo passo:** um perfil de CPU de 30 s na sacada com o `dev`, para escolher o item seguinte pelo que pesa nos
   16,9 µs por draw; a rampa de 10 a 25 FPS nos 40 s depois do save entra na mesma leitura.
+
+### W.2 Segunda rodada: a ponta com `quiet`, o memo, o cache e o padrão do V1 de volta (planejador, 2026-11-14)
+
+Ponta: a `speed` deste commit, na árvore `Pai` (`vibeden.ps1 pai -Commit <ponta>`). **Primeira compilação MSVC de V7,
+V8.3 e V9:** se o build falhar, o erro é o resultado. O `dev` grava o cache de shaders na versão 47 e esta ponta na
+46: a primeira partida depois de trocar de executável é fria; rode uma antes da que vale. Tudo na sacada, 30 s parado,
+`EDEN_BACK_THREAD_STATS=1`, mesmo dia.
+
+| # | Partida | O que precisa mostrar |
+| --- | --- | --- |
+| 1 | `speed`, `base` (o padrão já é `force`) | brilho estável; `[Policy] effective` com `native_acquire_fences=force`; na linha `Native storage bindings`, `DeviceContiguousSize walks` por draw (era 0,04) e o trecho novo `DeviceContiguousSize runs (V8.3): dropped by mapping changes N/s, mapping changes N/s, valid runs evicted N/s, walks not kept N/s`; na linha D5, `forced wait time: pending N us/s, quiet N us/s`; µs por draw da trás contra 16,9; `[Shaders] load:` terminando em `file kept` ou `file rewritten` |
+| 2 | `speed`, `EDEN_POLICY=native_acquire_fences=quiet` | **brilho estável** (é o que decide se o modo vive); tempo de quadro contra a 1; `quiet waits skipped` na linha D5 |
+| 3 | `dev`, `base` | a base do dia |
+| 4 a 6 | `dev` com `front_instance_loop=off`, com `compute_write_order=legacy`, com `native_table_pointers=direct` (esta com a pasta do cache de shaders renomeada) | quanto rende ou custa o que já está no `dev` (C-2, as barreiras de compute, a fase 2 de M17) |

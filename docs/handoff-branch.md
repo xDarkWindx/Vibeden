@@ -33,6 +33,12 @@ doc do item; não edita `handoff-planner.md` nem `windows-pending.md` (são do `
   base medida e é lido antes de desenhar qualquer item (`speed-round.md` V8.2); a ordem vigente fica em
   `speed-round.md` V8.2 até a integração, quando volta para o mapa. Não muda: push no `dev` e no `main` só por ordem
   do usuário.
+- **Estado no fim de 2026-11-14 (segunda rodada pedida, `speed-round.md` W.2):** padrão do V1 de volta a `force`
+  (`bee98525`); V7 passo 1, V8.3 (memo do tamanho contíguo) e V9 (modo `quiet`) `entregue` e lidos pelo planejador
+  (V7.5, V8.5, V9.3); nada disso compilado pelo MSVC. Próximo: o estudo do caminho do draw e das escritas de
+  registrador (V10.1), que são 30 dos 42 ms da trás na sacada; depois C-3 pelo pré-desenho de `ocarina-walk-design.md`
+  40. O limite de uso do modelo dos codadores estourou às ~17h UTC de 2026-11-14 (volta às 17h50 UTC); o agente do
+  codador tinha fechado as duas entregas antes.
 - **Agora (2026-11-14, depois da primeira rodada do usuário; `speed-round.md` W.1):** o MSVC compilou V1 a V4
   (`cf460d17`). **O V1 quebra a imagem do Ocarina** (o brilho varia): `retirado`, padrão de volta a `force` (V1.5); V6
   `parado`. **Com o V1 fora, o pacote não ganha FPS sobre o `dev`** na sacada (19,1 contra 19,5 FPS, 16,9 µs por draw
