@@ -7,7 +7,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | # | Item | Estado | Onde |
 | --- | --- | --- | --- |
 | V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=idle|force`) | `entregue` (`dd05584e..05b43bd8`; espera revisão do diff e o build do usuário) | V1.1 a V1.3 |
-| V2 | **caminho de apagar imagem e vida da imagem apagada** (portes de `dbd9572a`, `3871de9d`, `75385e99`, `446c34aa`) | `aberto`; desenho depois de ler os diffs | V2 |
+| V2 | **caminho de apagar imagem e vida da imagem apagada** (portes de `dbd9572a`, `3871de9d`; depois `75385e99`, `446c34aa`) | V2.1 `em implementação` (desenho curto do planejador); V2.2 `aberto` | V2.1 |
 | V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | `aberto` | V2 |
 | V4 | medida de carga e engasgo de shader (P7): o que os relatórios de 10 s de `TranslationReport` já dão e o que falta (compute, etapas, cache em disco) | `aberto` | V4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
@@ -191,6 +191,23 @@ mudança de comportamento (o `ReleaseFences(false)` dele ainda espera, `FenceMan
 falso um `FrontInstanceLoop::Tracker` (`front_instance_loop.h` inclui o `maxwell_3d.h`, que no harness é o falso), fora
 do escopo desta entrega. Anotado no `README.md` do harness.
 
+### V1.4 Leitura do planejador sobre a entrega de V1 (2026-11-14; `dd05584e..0a0019a8`)
+
+- **Conferido (verificado, lido no diff de `b1f364ea`):** em `force` o acquire usa o mesmo código de antes, agora no helper
+  `ForceFencesForAcquire`; em `idle` o acquire chama `ReleaseFences(false)` com o argumento explícito; a suspensão começa
+  (`acquire_fences.Begin()`) onde `native_acquire` é posto; a forma ociosa só é chamada pelo laço da frente quando o
+  `TryPop` falha, e o laço não dorme se nenhum canal ficou pendente; `Scheduler::Push` e `Puller` passam a forma não
+  ociosa. Rodado pelo planejador: `msvc-check` sobre `16c577a3` (12 de 12 conferidos, 0 achados), `policy-harness/run.sh`
+  verde, `code_index --check` 0 problemas, `test_perf_report.py` OK. Casos e mutações: do relato V1.3.
+- **Aceito:** a releitura da palavra também depois do `ReleaseFences(false)` da volta ociosa; o dreno e a leitura a mais
+  por volta ociosa também em `force` (o estado ocioso com canal suspenso soma ~3 ms por segundo nas partidas guardadas);
+  o OpenGL sem mudança (lá o `ReleaseFences(false)` ainda espera).
+- **Achado do relato, fora desta entrega e que vale para o `dev`:** o `command-list-harness` não compila desde `84c9e69c`
+  (C-2): o `FrontState` falso do `Maxwell3D` não tem o `loop`. Os casos novos da fiação rodaram num build de rascunho. Um
+  harness que não compila não protege nada: consertá-lo é item próprio (avisar quem cuida do `dev`).
+- **Sem revisão do papel revisor.** **A/B devido:** Ocarina e Bananza, esta branch contra o `dev` no mesmo dia e contra
+  `EDEN_POLICY=native_acquire_fences=force`.
+
 ## V2. O levantamento dos portes (subagente de leitura, 2026-11-14; relato inteiro em `history/speed-survey-2026-11-14.md`)
 
 Dezesseis candidatos de `perf-ledger.md` 6 e 6.1 lidos no diff da referência (Fritchii `v5.8.4`, com o estado no Lichii
@@ -211,4 +228,34 @@ abaixo como conferido.** Resumo do que muda a fila:
   coalescidos), logo o ganho do submit vazio aqui é menor que o citado lá.
 - **Os de teto do coletor** (`669751e2`, `78f38e07` sobem; `c43b2932`, `5b970411` baixam) empurram em sentidos opostos e
   dependem de quanto a memória cai com o resto: ficam para depois da medida de V2.
+
+### V2.1 Desenho curto: o caminho de apagar imagem (portes próprios de `dbd9572a` e `3871de9d`, Eglantine pelo Fritchii; classe localizada)
+
+**Problema (verificado pelo levantamento no código, `history/speed-survey-2026-11-14.md` 15; medido no log `212152`):** cada
+imagem apagada (a) carimba `CORRUPT_ID` nas tabelas `image_view_ids` de todos os canais, porque `ENABLE_VALIDATION` é
+`true` em release nos dois backends; (b) faz `DescriptorTable::Invalidate` zerar o bitmap inteiro na hora; (c) em
+`RemoveImageViewReferences` varre as `image_views` de cada canal ativo procurando a view. O coletor apaga 89 imagens por
+segundo no trecho jogado do Ocarina (até ~230 andando, `gpu-contract-inventory.md` 7.10.29). A referência mediu 362 µs e
+50 a 130 µs por imagem nesses dois pontos, noutro jogo; **o nosso custo por imagem não foi medido** e é a primeira coisa
+que a entrega mede.
+
+**Mecanismo.**
+1. **Medida primeiro, em commit próprio:** tempo e contagem do caminho de apagar na linha de estatísticas da resolução de
+   views (só com as estatísticas ligadas), para o antes e o depois saírem do mesmo instrumento.
+2. **Carimbo só em build de depuração** e **`Invalidate` preguiçoso** (marca a tabela e zera o bitmap no próximo `Read`),
+   como `dbd9572a`. O que protege o uso de id velho continua sendo a invalidação da tabela, que não muda de efeito.
+3. **Índice reverso** view → (canal, descritor), preenchido onde a view entra em `image_views`, usado por
+   `RemoveImageViewReferences` no lugar da varredura, como `3871de9d`; canal inativo é pulado como hoje.
+4. Sem política: não é escolha de comportamento (o resultado de cada `Read` e de cada remoção é o mesmo). Se o codador
+   achar um caso em que o resultado observável muda, para e reporta.
+
+**Prova.** `DescriptorTable` é cabeçalho de molde: diferencial da forma preguiçosa contra a de hoje, em sequências
+aleatórias de `Read`, escrita de memória e `Invalidate` (mesmo par `(descritor, is_new)` em todo `Read`). O índice
+reverso como estrutura pura, contra a varredura de hoje como oráculo, em sequências aleatórias de inserir, remover e
+trocar de canal. Mutações ditas. `texture_cache.h` não compila na nuvem: `msvc-check`, CRLF preservado.
+
+**O que não muda:** quando a imagem morre (isso é V2.2, `446c34aa`, com desenho próprio porque muda a vida da imagem), os
+limiares do coletor, o que é apagado. **Windows:** a linha nova de custo por imagem apagada antes e depois, no Ocarina
+andando; quedas por minuto contra o `dev`. **O que derrubaria:** o custo medido por imagem já ser pequeno aqui (aí o
+ganho é nenhum e o item fecha só com a medida).
 
