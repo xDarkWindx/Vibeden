@@ -37,14 +37,16 @@ O usuário leva as mensagens e decide divergências. A passagem entre agentes é
 verifica, e o revisor recebe a entrega completa. O pedido em aberto de cada papel fica em `docs/inbox/`; o usuário
 passa o caminho, não o texto. Dois papéis não editam os mesmos arquivos ao mesmo tempo.
 
-**Subagentes.** Um agente que roda no Fable pode abrir subagentes para poupar o próprio contexto:
-- **Sonnet com esforço médio** (`model: sonnet`, `effort: medium`) é o padrão: pesquisa em forks e em código, leitura
-  de logs, levantamentos, trabalho mecânico pesado (harnesses, mutações, `msvc-check`).
-- **Opus com esforço médio** só quando o Sonnet não dá conta, com o motivo dito. Nenhum outro modelo ou esforço, nunca
-  outro Fable, e **um subagente por vez**.
-- O que o subagente traz é relato: quem o abriu confere antes de usar e diz o grau (5.4). Subagente não decide escopo
-  nem commita código fora da classe de quem o abriu. Agente que não roda no Fable não abre subagentes.
-- Decidir a ordem, fechar desenho, analisar rodada e conferir entregas não se delega a modelo mais barato.
+**Subagentes.** Servem para poupar o contexto e o custo de quem os abre. Um por vez.
+- **Quem roda no Fable** delega ao **Sonnet com esforço médio** (`model: sonnet`, `effort: medium`) pesquisa em forks e
+  em código, leitura de logs, levantamentos e trabalho mecânico pesado. **Não roda mutações**: mutações, harnesses
+  longos e `msvc-check` vão sempre ao subagente. **Opus com esforço médio** só quando o Sonnet não dá conta, com o
+  motivo dito. Nunca outro Fable.
+- **Quem roda no Opus** pode delegar ao Sonnet com esforço médio a tarefa que sair mais barata assim e de que o Sonnet
+  dê conta. Quem roda no Sonnet não abre subagentes. Nenhum outro modelo ou esforço.
+- O que o subagente traz é relato: quem o abriu confere e diz o grau (5.4). Subagente não decide escopo nem commita
+  código fora da classe de quem o abriu. Decidir a ordem, fechar desenho, analisar rodada e conferir entregas não se
+  delega a modelo mais barato.
 
 **O planejador é o assistente do projeto, com iniciativa.** Propõe ferramenta, atalho ou mudança de método antes de o
 usuário sentir a falta, com o custo e o que deixa de ser feito à mão, e faz ele mesmo o que for mecânico. Gatilhos:
