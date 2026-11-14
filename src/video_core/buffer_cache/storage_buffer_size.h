@@ -10,13 +10,20 @@
 #include <string>
 #include <string_view>
 #include "common/common_types.h"
+#include "video_core/health.h"
 
 namespace VideoCommon {
+
+/// The size an NVN descriptor without a plausible length word is bound with: the mapped size up to this ceiling.
+inline constexpr u64 NVN_STORAGE_FALLBACK_CEILING = u64{8 * 1024 * 1024};
 
 /// Size wanted for a storage binding. An NVN descriptor keeps its length word when plausible and otherwise falls back to
 /// min(mapped, 8 MiB) (unchanged). A native pointer has no length: the program may touch anything in the allocation, so
 /// the answer is the whole mapped size, and the host limit alone narrows it (FitNativeStorageRange, inventory 7.9.2).
-inline u64 StorageBufferSize(u64 mapped_size, u64 following_word, bool native_pointer) {
+/// R5 (docs/architecture-plan.md 12.6.6, S16.16 M-5): `on_fallback(mapped_size)` is called only in the NVN fallback
+/// branch, so its health sign costs nothing on the descriptors that have their length word.
+template <typename OnFallback>
+inline u64 StorageBufferSize(u64 mapped_size, u64 following_word, bool native_pointer, OnFallback&& on_fallback) {
     // Native global addresses are bare pointers. Adjacent constants may be
     // texture handles or dimensions, rather than an NVN descriptor length.
     if (native_pointer) {
@@ -25,7 +32,22 @@ inline u64 StorageBufferSize(u64 mapped_size, u64 following_word, bool native_po
     if (following_word != 0 && following_word <= mapped_size && (following_word >> 32) == 0) {
         return following_word;
     }
-    return (std::min)(mapped_size, u64{8 * 1024 * 1024});
+    on_fallback(mapped_size);
+    return (std::min)(mapped_size, NVN_STORAGE_FALLBACK_CEILING);
+}
+
+/// The form without a fallback note (native pointers, tests).
+inline u64 StorageBufferSize(u64 mapped_size, u64 following_word, bool native_pointer) {
+    return StorageBufferSize(mapped_size, following_word, native_pointer, [](u64) {});
+}
+
+/// R5: the health sign of the NVN fallback. Every fallback is a descriptor without a size word; past the ceiling the
+/// binding is also cut, the sign that weighs.
+inline void NoteNvnStorageFallback(u64 mapped_size) {
+    NoteHealth(HealthSign::NvnNoSizeWord);
+    if (mapped_size > NVN_STORAGE_FALLBACK_CEILING) {
+        NoteHealth(HealthSign::NvnClippedAtCeiling);
+    }
 }
 
 /// The windows of a native storage binding (inventory 7.9.19), read once from the environment.
@@ -254,6 +276,28 @@ enum class NativeStorageNull : u8 {
         break;
     }
     return "unknown";
+}
+
+/// R5: the health sign of each reason (in the [Health] block of the session, besides the process totals below).
+[[nodiscard]] constexpr HealthSign HealthSignOf(NativeStorageNull reason) {
+    switch (reason) {
+    case NativeStorageNull::Unmapped:
+        return HealthSign::NativeNullUnmapped;
+    case NativeStorageNull::NoContiguousRun:
+        return HealthSign::NativeNullNoContiguousRun;
+    case NativeStorageNull::EmptyRange:
+        return HealthSign::NativeNullEmptyRange;
+    case NativeStorageNull::TableHolderNull:
+        return HealthSign::NativeNullTableHolderNull;
+    case NativeStorageNull::TableEntryUnmapped:
+        return HealthSign::NativeNullTableEntryUnmapped;
+    case NativeStorageNull::TableEntryNull:
+        return HealthSign::NativeNullTableEntryNull;
+    case NativeStorageNull::Count:
+        break;
+    }
+    // Count is not a reason; the null binding is still counted, under the last reason, rather than not at all.
+    return HealthSign::NativeNullTableEntryNull;
 }
 
 /// Process totals of null native bindings, by reason (shown with the clips in the "Native storage bindings" line).
