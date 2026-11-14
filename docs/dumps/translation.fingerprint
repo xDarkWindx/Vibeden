@@ -1,6 +1,6 @@
 # vibeden translation fingerprint 1 (tools/native-shader-harness/fingerprint.sh; generated, do not edit)
-translation_revision 7
-vulkan_cache_version 46
+translation_revision 8
+vulkan_cache_version 47
 archive_manifest_sha256 72a33e40a4f4b24570eee816613f9361e9daa9b08ca1f4d1910766110800bb0e
 host_facts docs/reference/host-rtx5060ti-610.88/host-facts.txt 11ef3d12a3b120f4ab9fec1d4374d465d1f79232d37de33da71ce8d6bb442a66
 catch_totals test cases: 3 | 2 passed | 1 failed; assertions: 8 | 7 passed | 1 failed
