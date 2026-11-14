@@ -2132,3 +2132,45 @@ novo de desempenho foi criado. Os testes listados são critérios para a execuç
 locais de espera/publicação; `git diff --check` limpo. **Não rodou:** modelos/harnesses antigos, mutações, MSVC, GPU,
 jogo ou A/B: não há código novo e a decisão de versão não foi sondada de novo. Os contraexemplos são deduções do
 protocolo, não medições de jogo. Próximos ids continuam CL-B5/D4. Volta só o delta desses requisitos restantes.
+
+### 15.15 Fechamento dos restos de 15.14 (planejador, 2026-11-14; sobre o parecer 15.14)
+
+**CL-B1, quarto limite: decisão do usuário (2026-11-14).** Pergunta feita ao usuário com o caso exato (a primeira leitura
+de uma página de lista não conhece os bytes que um shader escreveu fora da janela de storage de 7.9.22; essa primeira
+entrada sai com as palavras da submissão nesses bytes; daí em diante a página é de lista e a janela não a esconde mais;
+com a janela no modo exato o caso não existe). **Resposta: aceito como quarto limite declarado**, ao lado de reuso da
+CPU, remapeamento e retomada, com contador e uma linha de log por página. 15.13 passo 6(i) fica como está, agora coberto
+pela decisão. O que o retoma: o modo exato da janela; o que derrubaria: o contador de 6(i) disparar no Bananza junto
+com imagem errada na primeira vez que a cena aparece.
+
+**CL-B2, a proveniência anterior à inscrição da página (aceito, sem contestação).** O contraexemplo de 15.14 é real: o
+download de uma leitura da CPU apaga a faixa de `gpu_modified_ranges` antes de a página ser de lista, e a primeira
+composição sai A0. Correção, que substitui 15.13 passos 3 e 4 só na parte da proveniência:
+
+1. **A proveniência passa a ser registrada em toda escrita da GPU, desde o começo da sessão, não só em página de
+   lista.** Nos mesmos pontos em que o cache de buffers registra escrita da GPU (os dois `gpu_modified_ranges.Add`), a
+   trás acrescenta a mesma faixa a um conjunto de intervalos próprio (`gpu_written_words`), que **nenhum download e
+   nenhuma escrita da CPU apagam**; só o começo da sessão o zera (com os bits). Com isso a ordem "P escreve A1, a CPU lê e
+   o download limpa a sujeira, depois a lista é lida" consome A1, e uma escrita anterior em outra região da mesma
+   página também está no conjunto quando outra entrada a ler.
+2. **Custo:** é um `Add` num conjunto de intervalos por escrita registrada (no Bananza, ~40 mil bindings gravados por
+   segundo). A memoização dos bits (15.13 passo 2) vale aqui do mesmo jeito, por ser idempotente: uma faixa
+   `(endereço, tamanho)` idêntica a uma já acrescentada não é acrescentada de novo. A faixa é a que o cache conhece (a
+   janela, para storage), mais a interseção da faixa inteira do binding com páginas de lista (15.13 passo 3). O conjunto
+   cresce até cobrir a memória que a GPU escreveu na sessão e junta faixas vizinhas; contadores: acréscimos por segundo,
+   acréscimos poupados pela memoização e tamanho do conjunto (intervalos), no nível `full`.
+3. **Composição** (15.13 passo 5(c)): base = cópia da submissão; os bytes dentro de `gpu_written_words` vêm da memória
+   baixada. O flush de 5(b) só baixa o que ainda está sujo; o que já foi baixado antes (pela leitura da CPU) já está na
+   memória, que é de onde a composição lê.
+4. **O que fica igual:** o conjunto de páginas de lista continua existindo para o passo 3 de 15.13 (tirar a janela das
+   páginas de lista e aplicar os efeitos de download) e para o contador de reuso (6(iv)), que só conta sobre páginas de
+   lista. A falsa proveniência (a GPU escreveu ali há muito tempo e depois a CPU reescreveu antes da submissão) leva a
+   composição a ler a memória, que tem a mesma palavra que a cópia nesse caso; só diverge com reuso da CPU depois da
+   submissão, que é o limite já declarado.
+
+**Testes acrescentados** (oráculo que guarda A1 sem derivar de `gpu_modified_ranges` nem de `gpu_written_words`): A0
+submetido, P escreve A1, leitura da CPU faz o download, corte, leitura da lista: consome A1; duas regiões da mesma página
+escritas antes da inscrição, consumidas por entradas diferentes: cada uma com a sua palavra da GPU; o caso já resolvido
+(página conhecida antes do flush) como controle; mutação que faz o download apagar `gpu_written_words` e mutação que
+registra só em página de lista, as duas derrubando casos. Primeira leitura fora da janela: confere o comportamento
+decidido (palavras da submissão nesses bytes, contador e linha de log uma vez por página), não só o contador.

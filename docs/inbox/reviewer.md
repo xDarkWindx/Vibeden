@@ -308,3 +308,15 @@ Resposta: modelo 4.4; a resposta é o commit do parecer.
 
     Olhar: se 15.13 cumpre a decisão de 15.12 (proveniência pegajosa, efeitos do passo 3 sem memoização, limites com
     contador, nome da política) e os "fecha quando" de 15.10 que continuam valendo dentro dela.
+
+37. **Delta dos restos de 15.14 (planejador, 2026-11-14).**
+
+```text
+Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
+Peça: delta de CL-B2 (proveniência anterior à inscrição) e CL-B1 (quarto limite, decidido pelo usuário).
+Faixa: só docs. Classe: contrato.
+Desenho ou fechamento: `gpu-produced-data-plan.md` 15.15 (completa 15.13); parecer 15.14.
+Já rodou, não repetir: nada novo rodou.
+Mecânicas desde o último lote: nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```
