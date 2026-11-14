@@ -287,6 +287,10 @@ struct RecentHashes {
     }
 };
 
+/// The fields counted again for the draws with a compact table: they are SimField::Handles and SimField::Banks.
+inline constexpr std::size_t TableFieldCount = 2;
+static_assert(static_cast<std::size_t>(SimField::Handles) == 0 && static_cast<std::size_t>(SimField::Banks) == 1);
+
 /// What one pipeline keeps (allocated by the draw thread at the pipeline's first measured draw, with the statistics on).
 struct SimulationState {
     std::array<RecentHashes, SimFieldCount> fields{};
@@ -300,12 +304,21 @@ struct SimulationCounters {
     std::array<std::array<std::uint64_t, PositionCount>, SimFieldCount> position{};
     /// [field][age]: the hits within 8 positions by the age of the hash's last use
     std::array<std::array<std::uint64_t, AgeCount>, SimFieldCount> age{};
+    /// The same counts restricted to the draws that had a compact table (docs/draw-path-plan.md 7.1, addition): the
+    /// pipelines' lists are the same ones, fed by every draw; only the counting is restricted. Indexed by
+    /// TableField, not SimField.
+    std::uint64_t table_draws{};
+    std::uint64_t table_first_use{};
+    std::array<std::array<std::uint64_t, PositionCount>, TableFieldCount> table_position{};
+    std::array<std::array<std::uint64_t, AgeCount>, TableFieldCount> table_age{};
 };
 
 /// The draw thread's accumulator.
 class Simulation {
 public:
-    void Note(SimulationState& kept, const std::array<std::uint64_t, SimInputs>& inputs, std::uint64_t frame) {
+    /// `has_table`: the draw had a compact table; it only decides which draws the table_* counters take in.
+    void Note(SimulationState& kept, const std::array<std::uint64_t, SimInputs>& inputs, std::uint64_t frame,
+              bool has_table) {
         ++counters.draws;
         std::array<std::uint64_t, SimFieldCount> hashes{};
         std::copy(inputs.begin(), inputs.end(), hashes.begin());
@@ -313,6 +326,10 @@ public:
         const bool compared = kept.started;
         if (!compared) {
             ++counters.first_use;
+        }
+        if (has_table) {
+            ++counters.table_draws;
+            counters.table_first_use += compared ? 0 : 1;
         }
         for (std::size_t field = 0; field < SimFieldCount; ++field) {
             std::uint64_t last_frame = 0;
@@ -325,6 +342,14 @@ public:
             } else {
                 ++counters.position[field][static_cast<std::size_t>(PositionOfIndex(index))];
                 ++counters.age[field][static_cast<std::size_t>(AgeOf(last_frame, frame))];
+            }
+            if (has_table && field < TableFieldCount) {
+                if (index == RecentCount) {
+                    ++counters.table_position[field][static_cast<std::size_t>(Position::Outside)];
+                } else {
+                    ++counters.table_position[field][static_cast<std::size_t>(PositionOfIndex(index))];
+                    ++counters.table_age[field][static_cast<std::size_t>(AgeOf(last_frame, frame))];
+                }
             }
         }
         kept.started = true;
@@ -374,6 +399,36 @@ private:
         line += " ";
         for (std::size_t age = 0; age < AgeCount; ++age) {
             line += Fixed(Detail::Percent(c.age[field][age], hits), 1) + "%";
+            line += age + 1 < AgeCount ? "/" : "";
+        }
+    }
+    // The draws with a compact table, for handle words and view and sampler ids only.
+    const std::uint64_t table_compared = c.table_draws - c.table_first_use;
+    line += ". Draws with a compact table: " + Fixed(Detail::PerSecond(c.table_draws, seconds), 0) +
+            "/s, of which a pipeline's first use " + Fixed(Detail::PerSecond(c.table_first_use, seconds), 0) +
+            "/s. Of those compared, the hit rate of keeping 1/2/4/8 results per pipeline: ";
+    for (std::size_t field = 0; field < TableFieldCount; ++field) {
+        std::uint64_t cumulative = 0;
+        line += field == 0 ? "" : ", ";
+        line += names[field];
+        line += " ";
+        for (std::size_t position = 0; position + 1 < PositionCount; ++position) {
+            cumulative += c.table_position[field][position];
+            line += Fixed(Detail::Percent(cumulative, table_compared), 1) + "%";
+            line += position + 2 < PositionCount ? "/" : "";
+        }
+    }
+    line += "; age of the hits within 8, same frame/previous frame/older: ";
+    for (std::size_t field = 0; field < TableFieldCount; ++field) {
+        std::uint64_t hits = 0;
+        for (std::size_t age = 0; age < AgeCount; ++age) {
+            hits += c.table_age[field][age];
+        }
+        line += field == 0 ? "" : ", ";
+        line += names[field];
+        line += " ";
+        for (std::size_t age = 0; age < AgeCount; ++age) {
+            line += Fixed(Detail::Percent(c.table_age[field][age], hits), 1) + "%";
             line += age + 1 < AgeCount ? "/" : "";
         }
     }

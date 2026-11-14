@@ -1336,7 +1336,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             *simulation_state,
             {handles_hash, banks_hash, bindings.uniform, bindings.storage,
              VideoCommon::BackStats::draw_thread.uniform_bytes_hash},
-            VideoCommon::BackStats::shared.frame.load(std::memory_order_relaxed));
+            VideoCommon::BackStats::shared.frame.load(std::memory_order_relaxed), !compact_blocks.empty());
         // V10.3 item 3 (gate G1): what this draw added to the three spans, by whether it had a compact table.
         auto& draw_stats = VideoCommon::BackStats::draw_thread;
         draw_stats.table_split.Note(!compact_blocks.empty(), tex_spans_before,
