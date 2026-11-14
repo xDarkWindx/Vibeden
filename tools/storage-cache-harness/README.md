@@ -56,3 +56,9 @@ an indirect offset: the entry binds as the same pointer read straight from a con
 the memo and with the write reach, and every null is counted by its reason; `FakeGpu::unmapped_at` leaves single
 addresses unmapped. The report case reads the new reasons and the table counters in the real line. Not covered: the
 callers' positions (`BindGraphicsStorageBuffer`, `BindComputeStorageBuffer`) and the pipelines that pass the offset.
+Inventory 7.9.50 (M17 phase 2, stage B): `video_core/buffer_cache/compute_storage_mask.h` is compiled as is (the 128-bit
+compute masks and the note of a dispatch with more than 32 storage buffers), and the real `UnbindComputeStorageBuffers`,
+`BindComputeStorageBuffer` and `NoteWideComputeStorageStats` are extracted: 106 positions through the real binding, two of
+them null, a position past the array refused, the driver limit of dynamic storage buffers (a fake runtime switch), the
+compute row of the resolution memo past 32, and the report line. The fake channel and memos follow the real sizes. Not
+covered: `BindHostComputeStorageBuffers` (it calls the multi-range runtime) and the pipelines that call the binding.

@@ -6205,6 +6205,134 @@ descritores), com o cache de shaders fora do lugar.
   `compute_storage_buffers` no repositório, com o que mudou em cada uma (a nuvem não compila esses arquivos; o que
   protege é a leitura).
 
+#### 7.9.51 Relato: M17 fase 2, etapa B, até 128 storage buffers em compute no Vulkan (codador, 2026-11-14; `3dc6b0fd..cdb86cf0`)
+
+```text
+Item: M17 fase 2, etapa B (7.9.50). Commits: `3dc6b0fd..cdb86cf0` (4 commits, branch `refactor-lowering`). Relato: `gpu-contract-inventory.md` 7.9.51.
+Harnesses: storage-cache-harness: 27 casos / 1.303 a 1.356 asserções (conforme o modo), -O2 e ASan+UBSan, estatísticas off/on/verify, sementes 1, 11 e 12, em `3dc6b0fd` (25 casos) e em `90d661b0`; ir_suite [shader-dump-env]: 2 casos / 27 asserções; caso oculto [.native-shader-captured] sobre o zip inteiro (8.524 arquivos, fatos da RTX) na base `b78e8a56` e na entrega: tabela abaixo.
+Mutações: 25 de 25 novas derrubadas por asserção (11 do cabeçalho, 11 das receitas extraídas, 3 do dump); mutants.py inteiro do storage-cache-harness em `90d661b0`: 171 de 171 derrubadas por asserção nos modos off, on e verify, controle 0 de 27 em cada grupo, saída 0.
+msvc-check: 10 file(s): 9 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s) (contra `b78e8a56`); `--all-lines` em `vk_buffer_cache_base.cpp` (a instanciação do `BufferCache` do Vulkan) e `vk_compute_pipeline.cpp`: 0 finding(s).
+Não compilou na nuvem: `buffer_cache.h` e `buffer_cache_base.h` (templates; a instanciação do Vulkan passou pelo clang do msvc-check, a do OpenGL não: glad), `vk_pipeline_cache.cpp`, `vk_compute_pipeline.h`, `back_thread_stats.cpp` (sintaxe pelo msvc-check), `gl_shader_cache.cpp` (not checked: glad).
+Só o Windows confirma: que os cinco computes ligam 66 a 106 storage buffers sem erro de validação nem queda de quadro; a linha nova da medida; a sombra que pisca (S16.35).
+Custo esperado: caminho por dispatch de compute: nos cinco programas, 66 a 106 ligações por dispatch (eram 8 ou 9); quantos dispatches deles por quadro só a linha nova diz (Ocarina). Gráficos e computes de até 32 descritores: as mesmas operações; `MarkWrittenBuffer` percorre 128 ligações de compute (eram 32) a cada buffer apagado.
+Lacunas locais decididas: forma dos memos (segunda dimensão 128 para todas as linhas); critério de "nulo" na medida; dump só no caminho vivo (abaixo).
+Parei por: fim da entrega.
+```
+
+**O que mudou.**
+- `3dc6b0fd`: cabeçalho puro `video_core/buffer_cache/compute_storage_mask.h`: `ComputeStorageMask` (dois `u64`; `Set`, `SetIf`,
+  `Test`, `Reset`, `Count`, `None`, `ForEach` em ordem crescente) e `NoteWideComputeStorage` (a conta de um dispatch com
+  mais de 32). Ainda sem uso no emulador.
+- `90d661b0`: pontos 1, 2, 3, 5, 6 e 7. `NUM_STORAGE_BUFFERS` continua 32 com `static_assert` de igualdade com
+  `Shader::Info::MAX_GRAPHICS_SSBOS`; `NUM_COMPUTE_STORAGE_BUFFERS = Shader::Info::MAX_SSBOS` (128), com `static_assert`
+  contra `ComputeStorageMask::BITS`. Crescem só `compute_storage_buffers`, as duas máscaras de compute (agora
+  `ComputeStorageMask`) e a segunda dimensão dos dois memos de 7.9.37. `ForEachEnabledBit(u32, …)` não muda; entra uma
+  sobrecarga para `ComputeStorageMask`. Ponto 7: `NoteWideComputeStorageStats`, chamada no começo de
+  `BindHostComputeStorageBuffers`, volta na hora com as estatísticas desligadas.
+- `5a7732f5`: pontos 4 e 9. O cache de pipelines do Vulkan passa `NUM_COMPUTE_STORAGE_BUFFERS`; o do OpenGL continua com
+  `NUM_STORAGE_BUFFERS` (só o comentário muda). `CACHE_VERSION` do Vulkan 46; **o do OpenGL não subiu** (continua 24: a
+  tradução do OpenGL não muda). As duas réplicas do host no caso oculto passam 128;
+  `EDEN_NATIVE_COMPUTE_STORAGE_BUFFERS` continua dando o braço de 32.
+- `cdb86cf0`: ponto 8, em commit próprio (abaixo).
+
+**Linha nova (ponto 7), dentro de `Native storage bindings (7.9.2)`, depois das entradas de tabela:** `dispatches with more
+than 32 storage buffers (7.9.50) N/s, their storage bindings N/s, of them null N/s;`. Conta, por chamada de
+`BindHostComputeStorageBuffers` (uma por dispatch configurado), o programa com mais de 32 posições ligadas, as suas
+ligações e as que saíram nulas.
+
+**Decisões locais.**
+- **Memos:** segunda dimensão `NUM_COMPUTE_STORAGE_BUFFERS` em todas as linhas (a de compute é `NUM_STAGES`). As linhas de
+  gráficos usam as 32 primeiras posições como antes; o acesso não muda. Custo: memória (as cinco linhas de gráficos
+  ficam com 96 posições sem uso cada), nenhum caminho a mais.
+- **"Nulo" na medida:** ligação com `device_addr == 0`, que é o `NULL_BINDING` de todos os motivos contados na mesma linha
+  (e o caso em que `FindBuffer` devolve o buffer nulo). Uma ligação pulada por cbuf desligado ("Skipped binding SSBO")
+  não é nula por esse critério (comportamento herdado: a posição fica ligada com o que tinha).
+- **Medida por chamada de `BindHostComputeStorageBuffers`**, não em `UpdateComputeStorageBuffers`: esta repete quando um
+  buffer é apagado no meio da atualização e contaria duas vezes.
+
+**Ponto 8 (`cdb86cf0`).** Com o dump de shaders ligado, depois de criar um pipeline de compute **nativo** a partir do
+ambiente vivo, as duas palavras do ponteiro de cada descritor de storage (`cbuf_offset` e `+4`, só nos bancos que o QMD
+liga) são lidas para o ambiente e o programa é gravado de novo (`ShaderDumpEnv::ReadStorageDescriptorWords`; a lista vem de
+`ComputePipeline::StorageBufferDescriptors`). **Não mexe no formato do `.env` nem no do registro do cache de pipelines:**
+são mais leituras de cbuf do mesmo ambiente. Consequência dita: com o dump ligado, o registro que o cache de pipelines
+grava para esse programa também guarda essas palavras (mesmo formato; o leitor só as usa se o tradutor as pedir). Fica
+só no caminho vivo: um programa vindo do cache em disco tem `FileEnvironment`, que recusaria (exceção) uma palavra que
+não gravou; o banco desligado não é lido porque `ComputeEnvironment::ReadCbufValue` tem `ASSERT` sobre ele. Fora do
+ponto: gráficos e o dump depois de uma tradução que falhou.
+
+**Zip (caso oculto, fatos da RTX `host-rtx5060ti-610.88`, `EDEN_NATIVE_INFO_REPORT`, `EDEN_NATIVE_SPIRV_CHECK`,
+`EDEN_NATIVE_SPIRV_OUT`, backend com Sirit v1.0.5; uma execução por braço; medido).** Totais iguais nos dois braços:
+
+| estágio | base `b78e8a56` | entrega |
+| --- | --- | --- |
+| compute | 206 programas (174 com `.env`), 14 falhas, 192 traduzidos e emitidos | igual |
+| fragmento | 888 (49 sem `.env`, 6 com `.env` sem estágio), 833 traduzidos e emitidos | igual |
+| vértice | 761 (48 sem `.env`), 713 traduzidos e emitidos | igual |
+| mesh / task | 26 / 2 traduzidos e emitidos | igual |
+
+As 14 falhas são as mesmas de 7.9.47 (12 "constant read the emulator did not make", 1 "Failed to track indirect branch").
+Das 1.766 linhas do relatório e 1.766 módulos, **só os cinco mudam** (linhas comparadas ordenadas; módulos byte a byte):
+
+| programa | base (32): não rastreados / descartes / folhas | entrega (128): não rastreados / descartes / folhas | módulo, bytes |
+| --- | --- | --- | --- |
+| `46ead977825609d9` | 20 / 34 / 11 | 0 / 0 / 5 | 511.632 → 844.232 |
+| `c98a0371caf8c2c2` | 34 / 50 / 22 | 0 / 0 / 5 | 491.192 → 943.696 |
+| `e28a0a96482ffe9c` | 34 / 50 / 21 | 0 / 0 / 4 | 473.160 → 925.680 |
+| `81ae3d1dcfd15a60` | 34 / 50 / 22 | 0 / 0 / 5 | 491.192 → 943.696 |
+| `a4a5ce9a34962bfd` | 33 / 74 / 21 | 0 / 0 / 4 | 489.812 → 1.141.708 |
+
+`spirv-val --target-env vulkan1.3 --scalar-block-layout` sobre os 1.766 módulos de cada braço: 1.765 passam nos dois; a
+mesma falha nos dois, `04007ef01f8ae000_2cc7874b7b861059_fs` (FE: `OpDecorate %gl_PrimitiveID BuiltIn PrimitiveId` sem a
+capacidade), anterior a esta etapa. Os cinco passam.
+
+**Leitura cruzada (o que a nuvem não compila).** Toda ocorrência de `enabled_compute_storage_buffers`,
+`written_compute_storage_buffers`, `compute_storage_buffers`, `total_compute_storage_buffers`, `NUM_STORAGE_BUFFERS` e
+`NUM_COMPUTE_STORAGE_BUFFERS` em `src` e `tools` (no commit `cdb86cf0`):
+
+| onde | lado | o que mudou |
+| --- | --- | --- |
+| `buffer_cache_base.h`, constantes e `static_assert` | ambos | `NUM_COMPUTE_STORAGE_BUFFERS` novo; asserts de igualdade com `MAX_GRAPHICS_SSBOS` e com `ComputeStorageMask::BITS` |
+| `buffer_cache_base.h`, `storage_buffers` | gráficos | nada (32) |
+| `buffer_cache_base.h`, `compute_storage_buffers`, as duas máscaras | compute | 128; `ComputeStorageMask` |
+| `buffer_cache_base.h`, `total_compute_storage_buffers` | compute | nada (`u32`; o desconto usa `Count()`) |
+| `buffer_cache_base.h`, `native_storage_memo`, `storage_resolve_memo` | ambos (linha 5 = compute) | segunda dimensão 128 |
+| `buffer_cache.h`, `UnbindComputeStorageBuffers` | compute | `Count()` e `Reset()` |
+| `buffer_cache.h`, `BindComputeStorageBuffer` | compute | `Test`, `Set`, `SetIf`; o limite de posição é `size()` (128) |
+| `buffer_cache.h`, `BindHostComputeStorageBuffers` e `NoteWideComputeStorageStats` | compute | `Test`; medida |
+| `buffer_cache.h`, `DoUpdateComputeBuffers` (armazenamento agrupado) | compute | `Test` |
+| `buffer_cache.h`, `UpdateComputeStorageBuffers` | compute | `Test`; linha `NUM_STAGES` do memo, índice até 127 |
+| `buffer_cache.h`, `replace` em `MarkWrittenBuffer` | compute | nada no código (`std::span`); percorre 128 |
+| `vk_pipeline_cache.cpp`, `max_compute_storage_buffers` | compute | 128 |
+| `gl_shader_cache.cpp`, `max_compute_storage_buffers` | compute | nada (32), comentário |
+| `global_memory_to_storage_buffer_pass.cpp`, `StorageBufferLimit`; `shader_info.h`; `host_translate_info.h` | ambos | nada (a etapa A já lê o limite) |
+| `native_shader_captured.cpp`, as duas réplicas e `UserHost` | compute | 128; comentário |
+| `native_shader.cpp` (quatro casos com 128 explícito), `native-ir-diff/drv.cpp` | compute | nada |
+| `storage-cache-harness` `fakes.h` e `cases.cpp` | ambos | a réplica acompanha (constante, máscaras, memos, `ForEachEnabledBit`, campos que as receitas novas leem) |
+
+Também conferido por leitura, sem mudança: o layout e a alocação de descritores do Vulkan dependem só dos tamanhos
+(`DescriptorLayoutBuilder` e `NumDescriptorEntries` em `pipeline_helper.h`, `MakeBankInfo`/`AllocatePool` em
+`vk_descriptor_pool.cpp`, `UpdateDescriptorQueue::Acquire` pelo número de entradas, o anel de descriptor buffer pelo
+tamanho do layout com recuo para conjuntos quando não cabe); o descritor por push cai para os outros dois quando passa
+de `MaxPushDescriptors`. O limite dinâmico de storage buffers de alguns drivers (`ShouldLimitDynamicStorageBuffers`)
+continua contando compute; com ele ligado, as posições além do limite são puladas com o aviso de sempre.
+
+**Mutações (todas por asserção, desfeitas).** Cabeçalho (11): palavra baixa em `Set`, `Test`, `Reset`, `Count`, `None` e no
+percurso; `SetIf` sem o valor; percurso sem o deslocamento da palavra; limite exclusivo; nulos e ligações não contados.
+Receitas extraídas (11): `SetIf` virando `Set`; `Unbind` sem limpar a escrita e sem descontar o total; posição além do
+array aceita; total contado em toda ligação; portão das estatísticas tirado (modo off); dispatch não contado; nulo pelo
+buffer em vez do endereço; limite de gráficos trocado pelo de compute; nulos e reset fora do relatório. Dump (3): segunda
+palavra, primeira palavra, máscara de bancos ignorada.
+
+**Não rodou.** Windows; o caso oculto com `EDEN_NATIVE_COMPUTE_STORAGE_BUFFERS=32` (a etapa A já tem esse braço, e o
+tradutor não mudou); o resto do `native_shader.cpp` (o tradutor não mudou); policy-harness (nenhuma política tocada); a
+instanciação do OpenGL (`gl_buffer_cache_base.cpp`, glad).
+
+**O que a rodada no Windows precisa mostrar.** `[Policy] effective` com `native_table_pointers=bind`; com
+`EDEN_BACK_THREAD_STATS=1`, na linha `Native storage bindings (7.9.2)` o trecho `dispatches with more than 32 storage
+buffers (7.9.50) N/s, their storage bindings N/s, of them null N/s;` com N > 0 no Ocarina; nenhum `Storage buffer index
+… exceeds maximum storage buffer count`; nenhum `Compute pipeline … failed` dos cinco hashes; o cache de shaders é
+refeito (versão 46).
+
 ### 7.10 Imagem recriada a cada mudança de tamanho, com upload da memória do jogo
 
 #### 7.10.1 Medida no Ocarina com os contadores do P8 (planejador, 2026-11-11; build `db36b27`; zip `vibeden-logs-20261111-060133`)
