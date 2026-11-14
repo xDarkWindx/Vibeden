@@ -180,6 +180,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/native_acquire_fences.cpp` | V1 (docs/speed-round.md V1.2): a decisão de `engines/native_acquire_fences.h` (`[policy-pure]`, `policy-harness`) |
 | `src/tests/video_core/native_shader_captured.cpp` | o caso oculto dos dumps (`[.native-shader-captured]`: compute, task e mesh e, desde S16.19, fragmento, vértice e geometria com o host e o perfil da NVIDIA do usuário, `UserHost` e `UserProfile`, ou, com `EDEN_NATIVE_HOST_FACTS`, os de um arquivo de fatos pela réplica do construtor do `PipelineCache` (`HostFacts`, `ReplicaDevice`, `HostFromFacts`, `ProfileFromFacts`, `ComputeProfile`, `MeshLimitsFromFacts`; S16.33, conferida pelo caso oculto `[.host-facts]`); fase pelo endereço gravado, `.env` de S15-D33 quando existe; `LoadDumpedCode`, `ReadDumpEnv` e `DumpedGraphicsEnvironment` são o carregador comum) e o formato `[shader-dump-env]`; separado de `native_shader.cpp` (Smell-D12) |
 | `src/tests/video_core/native_shader_environment.h` | `EmptyEnvironment`, o ambiente comum dos casos do tradutor nativo (`native_shader.cpp` e `native_shader_captured.cpp`) |
+| `src/tests/video_core/pipeline_cache_owner.cpp` | V3.1 item 4 (docs/speed-round.md): a decisão e a linha de log de `renderer_vulkan/pipeline_cache_owner.h` (`[policy-pure]`, `policy-harness`) |
 | `src/tests/video_core/query_publication.cpp` | 7.5.13: the publication sections of the query cache (video_core/query_cache/query_publication.h, the code |
 | `src/tests/video_core/query_segments.cpp` | testes dos segmentos de oclusão (7.5, `query-segments-harness`) |
 | `src/tests/video_core/query_segments_cases.h` | Scenarios of the occlusion packet (inventory 7.5.47) shared by the CPU test (query_segments.cpp) and the harness that |
@@ -274,6 +275,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | Arquivo | O que é |
 | --- | --- |
 | `src/video_core/renderer_vulkan/compute_write_order.h` | S16.44: as barreiras da ordem das escritas de compute (antes do dispatch, antes do render pass seguinte, no `WaitForIdle`) por modo da política `compute_write_order`, e o bit "escrita de compute pendente" do scheduler (`Tracker`); só inteiros, conferidos por `static_assert` em `vk_rasterizer.cpp` e `vk_scheduler.cpp`; porte próprio do Fritchii `57ed438cdc` |
+| `src/video_core/renderer_vulkan/pipeline_cache_owner.h` | V3.1 item 4 (docs/speed-round.md): quem guarda o cache dos pipelines construídos no Vulkan, pela política `vk_pipeline_cache=auto/driver/app` (`auto` resolvido pelo `VkDriverId`: o driver nos proprietários da NVIDIA e da AMD), e a linha de log do valor efetivo; só inteiros e texto, ids conferidos por `static_assert` em `vk_pipeline_cache.cpp`; porte próprio do Fritchii `70b39fe1` |
 | `src/video_core/renderer_vulkan/query_value_copy.h` | The dependency between two copies of query values (inventory 7.5.40 part 2, 7.5-B9): a transfer write that |
 
 ### `src/video_core/texture_cache/`

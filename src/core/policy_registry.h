@@ -154,7 +154,21 @@ inline constexpr std::array<Machine::Mode, 2> kNativeAcquireFencesModes{{
     {"idle", "experimental", "new default; A/B against force owed before main"},
     {"force", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 14> kEntries{{
+// docs/speed-round.md V3.1 item 4: who keeps the cache of built pipelines on Vulkan (our port of Frizti/Fritchii 70b39fe1).
+// "auto" (the default) is "driver" on the drivers that keep a disk cache of built pipelines of their own (the NVIDIA and
+// AMD proprietary drivers, the criterion of the reference) and "app" on the others, resolved where the pipeline cache is
+// created (video_core/renderer_vulkan/pipeline_cache_owner.h); "driver" leaves it to the driver on every driver: the
+// emulator does not create, load or save its own VkPipelineCache blob (vulkan_pipelines.bin); "app" does what the
+// emulator did before on every driver (the setting use_vulkan_driver_pipeline_cache decides). The emulator's shader disk
+// cache (programs and keys, vulkan.bin) does not change. Read once by the Vulkan pipeline cache. No alias.
+inline constexpr std::array<Machine::Mode, 3> kVkPipelineCacheModes{{
+    {"auto", "experimental",
+     "new default: driver on the NVIDIA and AMD proprietary drivers, app on the others; A/B against app owed before "
+     "main"},
+    {"driver", "experimental", "no VkPipelineCache of the emulator on any driver"},
+    {"app", "compat", ""},
+}};
+inline constexpr std::array<Machine::Entry, 15> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -183,10 +197,15 @@ inline constexpr std::array<Machine::Entry, 14> kEntries{{
     {"buffer_table_depth_compare", kBufferTableDepthCompareModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"compute_write_order", kComputeWriteOrderModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_acquire_fences", kNativeAcquireFencesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"vk_pipeline_cache", kVkPipelineCacheModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
 enum class NativeTablePointers : std::uint8_t { Off = 0, Direct = 1, Bind = 2 };
+
+/// Projection of vk_pipeline_cache, in the order of its modes. Auto is resolved against the driver by the Vulkan
+/// pipeline cache (video_core/renderer_vulkan/pipeline_cache_owner.h), not here: the registry does not know the device.
+enum class VkPipelineCacheOwner : std::uint8_t { Auto = 0, Driver = 1, App = 2 };
 
 struct Snapshot {
     Machine::Resolution resolution;
@@ -204,6 +223,7 @@ struct Snapshot {
     bool buffer_table_depth_compare_null;
     bool compute_write_order_barrier;
     bool native_acquire_fences_idle;
+    VkPipelineCacheOwner vk_pipeline_cache;
 };
 
 template <class Reader>
@@ -245,9 +265,12 @@ Snapshot Resolve(Reader&& reader) {
     const bool depth_compare_null = resolution.selected[11].mode == 1;
     const bool compute_order_barrier = resolution.selected[12].mode == 0;
     const bool acquire_fences_idle = resolution.selected[13].mode == 0;
+    const VkPipelineCacheOwner pipeline_cache = resolution.selected[14].mode == 0   ? VkPipelineCacheOwner::Auto
+                                                : resolution.selected[14].mode == 1 ? VkPipelineCacheOwner::Driver
+                                                                                    : VkPipelineCacheOwner::App;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
-            depth_compare_null, compute_order_barrier, acquire_fences_idle};
+            depth_compare_null, compute_order_barrier, acquire_fences_idle, pipeline_cache};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
