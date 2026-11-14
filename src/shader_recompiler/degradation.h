@@ -111,9 +111,11 @@ enum class DegradationSeverity : u8 {
       "centroid read of another fragment builtin taken at the fragment center")                                        \
     X(SingleLaneSubgroupForm, "single_lane_subgroup_form", Image, false,                                               \
       "lane operation in a stage without subgroup operations, emitted as if the invocation were alone (S16.16 M-2)")   \
-    X(BarrierWithoutDeviceMemory, "barrier_without_device_memory", Image, false,                                       \
+    X(BarrierWithoutDeviceMemory, "barrier_without_device_memory", Informational, false,                               \
       "workgroup barrier of a program that writes storage buffers or images, with workgroup memory semantics only "    \
-      "(S16.16 M-3)")                                                                                                  \
+      "(S16.16 M-3); informational since R5: the reference emits the same barrier for every program of the dump "      \
+      "archive, and the two instruction forms it orders device memory for are refused here and absent from the "       \
+      "archive (S16.41), so as an image entry it would mark every game session")                                       \
     X(TextureOffsetDropped, "texture_offset_dropped", Image, false,                                                    \
       "texture offset that is not constant dropped where the operation takes only constant offsets (S16.16 M-7)")      \
     X(GatherOffsetsIgnored, "gather_offsets_ignored", Image, false,                                                    \
