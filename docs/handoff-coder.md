@@ -5,7 +5,7 @@ Atualizado: 2026-11-14 · `dev` no commit deste handoff
 ## 1. Agora
 
 - Em curso: nenhum. DP0 (simulação) entregue em `draw-path-plan.md` 7.2, branch `dp0-sim`, sem push.
-- Próximo passo: o pedido de `inbox/coder.md` (etapa 1 do consumidor de command lists escritas pela GPU).
+- Próximo passo: nenhum; etapa 1 do consumidor de command lists GPU entregue (`gpu-produced-data-plan.md` 15.18).
 
 ## 2. Leia antes de agir
 
