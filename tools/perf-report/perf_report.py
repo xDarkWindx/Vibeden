@@ -9,7 +9,8 @@ Per-frame figures divide a per-second counter by the frames the CSV has in the w
 thread shows up even when the time per draw does not move.
 
 --summary also prints the health signs (HEALTH, a table: adding a sign is one entry) and the emulator's own [Health]
-block of the session when the log has it (R5). Every run ends with the tail of the played stretch (frames above 40, 50 and 100 ms per minute and the 1% low, AGENTS.md 7 metric 0), over --from/--to or over
+block of the session when the log has it (R5), then the shaders block (docs/speed-round.md V4.3: cold or warm run, the
+load, the builds of the played stretch and which of its frames above 100 ms a [Shaders] slow line overlaps). Every run ends with the tail of the played stretch (frames above 40, 50 and 100 ms per minute and the 1% low, AGENTS.md 7 metric 0), over --from/--to or over
 an automatic stretch (see tail_report) that is printed with the figures; when it cannot be established nothing is printed.
 
 Usage: perf_report.py LOG[.gz] [LOG ...] [--threshold 40000] [--from S --to S] [--summary]
@@ -530,20 +531,19 @@ def tail_figures(intervals_ms):
             'over': [(limit, count, count / minutes) for limit, count in over]}
 
 
-def tail_report(path, lines, args):
-    """The tail of the played stretch, as text. With --from/--to the stretch is that interval of the log. Without them it
-    is found from the reports (see scene_runs): the longest run of consecutive scene reports, from 4 s before its first
-    report (a report covers the 4 s before it) to its last. Whatever is taken is printed with the figures; when the
-    stretch cannot be established, or the CSV is not this run's, nothing is computed and the text says why."""
-    head = '   tail of the played stretch (AGENTS.md 7, metric 0): '
+def played_stretch(path, lines, args):
+    """The played stretch and its frames: (frames as (log time s, interval ms), begin, end, how, notes), or (None, text)
+    when it cannot be established or the CSV is not this run's. With --from/--to the stretch is that interval of the log.
+    Without them it is found from the reports (see scene_runs): the longest run of consecutive scene reports, from 4 s
+    before its first report (a report covers the 4 s before it) to its last."""
     csv_path = (path[:-3] if path.endswith('.gz') else path) + '.frametimes1.csv'
     try:
         with open(csv_path, encoding='utf-8-sig') as handle:
             frames, error = load_frames(lines, handle.read())
     except OSError:
-        return head + 'no frame CSV next to the log, no tail'
+        return None, 'no frame CSV next to the log'
     if frames is None:
-        return head + f'no tail, {error}'
+        return None, error
     notes = []
     if args.start is not None:
         begin, end = args.start, args.end
@@ -551,12 +551,12 @@ def tail_report(path, lines, args):
     else:
         reports = [(float(m[1]), int(m[2])) for line in lines if (m := REPORT.match(line))]
         if len(reports) < MIN_RUN_REPORTS:
-            return head + (f'no tail, the played stretch cannot be established automatically (only {len(reports)} '
-                           '"Back thread:" reports; the statistics may be off): give --from and --to')
+            return None, (f'the played stretch cannot be established automatically (only {len(reports)} '
+                          '"Back thread:" reports; the statistics may be off): give --from and --to')
         runs, level, cut = scene_runs(reports)
         runs.sort(key=len, reverse=True)
         if not runs or len(runs[0]) < MIN_STRETCH_REPORTS:
-            return head + 'no tail, no run of scene reports long enough to be the played stretch: give --from and --to'
+            return None, 'no run of scene reports long enough to be the played stretch: give --from and --to'
         run = runs[0]
         begin, end = run[0][0] - 4.0, run[-1][0]
         bridged = sum(1 for r in run if r[1] < cut)
@@ -570,6 +570,17 @@ def tail_report(path, lines, args):
             if len(others[0]) * 2 >= len(run):
                 notes.append('WARNING: another stretch is at least half as long; the automatic choice is ambiguous, '
                              'give --from and --to')
+    return (frames, begin, end, how, notes), None
+
+
+def tail_report(path, lines, args):
+    """The tail of the played stretch (see played_stretch), as text. Whatever is taken is printed with the figures; when
+    the stretch cannot be established, or the CSV is not this run's, nothing is computed and the text says why."""
+    head = '   tail of the played stretch (AGENTS.md 7, metric 0): '
+    stretch, error = played_stretch(path, lines, args)
+    if stretch is None:
+        return head + (error + ', no tail' if error == 'no frame CSV next to the log' else 'no tail, ' + error)
+    frames, begin, end, how, notes = stretch
     taken = [iv for st, iv in frames if begin <= st <= end]
     before = sum(1 for st, _ in frames if st < begin)
     after = sum(1 for st, _ in frames if st > end)
@@ -585,6 +596,108 @@ def tail_report(path, lines, args):
         out.append(f'     WARNING: {fig["n"]} frames, under {MIN_TAIL_FRAMES}: the 1% low rests on {fig["k"]} frames')
     out += ['     ' + note for note in notes]
     return '\n'.join(out)
+
+
+# docs/speed-round.md V4.3 item 7: the shader builds of a run (src/video_core/shader_build_stats.h prints the lines).
+SHADER_EVENTS = ('graphics-sync', 'graphics-worker', 'compute', 'new-program', 'graphics-driver', 'compute-driver',
+                 'graphics-wait', 'compute-wait')
+SHADER_SLOW = re.compile(r'^\[\s*([\d.]+)\].*\[Shaders\] slow: ([a-z-]+) ([\d.]+) ms on the ')
+SHADER_BUILDS = re.compile(r'^\[\s*([\d.]+)\].*Shader builds: (.*)$')
+SHADER_BUILDS_EVENT = re.compile(r'([a-z-]+) (\d+) in ([\d.]+) ms \(max ([\d.]+) ms')
+SHADER_BUILDS_SESSION = re.compile(r'slow lines this session (\d+), over the limit of \d+ (\d+)')
+SHADER_LOAD = re.compile(r'\[Shaders\] load: (.*?)\s*$')
+SHADER_LOAD_RECORDS = re.compile(r'^(\d+) records read')
+SHADER_DELETED = re.compile(r'\[Shaders\] pipeline cache deleted: version (\d+) read, (\d+) expected')
+OLD_CACHE_READ = re.compile(r'Pipeline cache read (\d+) entries')
+SLOW_FRAME_MS = 100.0
+NOT_IN_LOG = 'not in this log (a build before docs/speed-round.md V4.3)'
+
+
+def cache_state(lines):
+    """Cold or warm, and why, from what the pipeline cache load printed (the new lines first, then the older ones)."""
+    deleted = [m for line in lines if (m := SHADER_DELETED.search(line))]
+    if deleted:
+        return f'cold: the pipeline cache was deleted (version {deleted[-1][1]} read, {deleted[-1][2]} expected)'
+    if any('Deleting old pipeline cache' in line for line in lines):
+        return 'cold: the pipeline cache was deleted ("Deleting old pipeline cache"; the versions are not in this log)'
+    if any('Invalid pipeline cache file' in line for line in lines):
+        return 'cold: the pipeline cache file was invalid and deleted'
+    loads = [m[1] for line in lines if (m := SHADER_LOAD.search(line))]
+    if loads and (r := SHADER_LOAD_RECORDS.match(loads[-1])):
+        return (f'warm: {r[1]} records read from the pipeline cache' if int(r[1])
+                else 'cold: no record read (no pipeline cache file, or an empty one)')
+    read = [m[1] for line in lines if (m := OLD_CACHE_READ.search(line))]
+    if read:
+        return (f'warm: {read[-1]} records read from the pipeline cache ("Pipeline cache read")' if int(read[-1])
+                else 'cold: the pipeline cache had no record')
+    return 'cold or warm not in this log (no line of the pipeline cache load)'
+
+
+def shader_lines(path, lines, args):
+    """--summary: the block `shaders` (V4.3 item 7): cold or warm, the load line, the builds of the played stretch and
+    the attribution of its frames above 100 ms to the [Shaders] slow lines. A slow event covers [t - its ms, t], t being
+    the log time of its line (printed at its end); a frame covers [t - its interval, t] on the log's time base (the CSV
+    placed by check_csv). A frame is explained by an event that overlaps it. Lines this build does not print are "not in
+    this log", never zero."""
+    out = ['   shaders: ' + cache_state(lines)]
+    loads = [m[1] for line in lines if (m := SHADER_LOAD.search(line))]
+    out.append('   shaders load: ' + (loads[-1] + (f' (the last of {len(loads)})' if len(loads) > 1 else '')
+                                      if loads else NOT_IN_LOG))
+    # Each Shader builds line closes the 4 s report printed just before it: it is placed at that report's time.
+    builds, report_t = [], None
+    for line in lines:
+        if m := REPORT.match(line):
+            report_t = float(m[1])
+        elif m := SHADER_BUILDS.match(line):
+            builds.append((report_t if report_t is not None else float(m[1]), m[2]))
+    slow = [(float(m[1]), m[2], float(m[3])) for line in lines if (m := SHADER_SLOW.match(line))]
+    stretch, error = played_stretch(path, lines, args)
+    if not builds:
+        out.append('   shaders builds: ' + (NOT_IN_LOG if any(REPORT.match(line) for line in lines)
+                                            else 'statistics off (no "Back thread:" report), nothing counted'))
+        out.append('   shaders attribution: ' + ('no Shader builds line, so no [Shaders] slow line either: ' + NOT_IN_LOG
+                                                 if not slow else 'the build prints [Shaders] slow lines but no Shader '
+                                                 'builds line: not this tool\'s format'))
+        return out
+    if stretch is None:
+        begin, end, taken_frames, where = None, None, None, f'the whole log (no played stretch: {error})'
+    else:
+        frames, begin, end, how, _ = stretch
+        taken_frames = [(st, iv) for st, iv in frames if begin <= st <= end]
+        where = f'the played stretch, {how}'
+    inside = [text for t, text in builds if begin is None or begin < t <= end]
+    totals = {name: [0, 0.0, 0.0] for name in SHADER_EVENTS}
+    for text in inside:
+        for m in SHADER_BUILDS_EVENT.finditer(text):
+            if m[1] in totals:
+                slot = totals[m[1]]
+                slot[0] += int(m[2])
+                slot[1] += float(m[3])
+                slot[2] = max(slot[2], float(m[4]))
+    session = [m for _, text in builds if (m := SHADER_BUILDS_SESSION.search(text))]
+    lines_total = (f'; [Shaders] slow lines in the session {session[-1][1]}, past the limit {session[-1][2]}'
+                   if session else '')
+    out.append(f'   shaders builds over {where} ({len(inside)} "Shader builds" lines): '
+               + ', '.join(f'{name} {n} in {ms:.1f} ms (max {longest:.1f} ms)' for name, (n, ms, longest) in totals.items())
+               + lines_total)
+    if taken_frames is None:
+        out.append(f'   shaders attribution: no frames to attribute ({error})')
+        return out
+    events = [(t - ms / 1000.0, t, name) for t, name, ms in slow]
+    long_frames = [(st - iv / 1000.0, st) for st, iv in taken_frames if iv > SLOW_FRAME_MS]
+    by_kind = {}
+    explained = 0
+    for start, stop in long_frames:
+        kinds = {name for e_start, e_stop, name in events if e_start < stop and e_stop > start}
+        explained += 1 if kinds else 0
+        for name in kinds:
+            by_kind[name] = by_kind.get(name, 0) + 1
+    kinds_text = ', '.join(f'{name} {by_kind[name]}' for name in SHADER_EVENTS if name in by_kind) or 'none'
+    out.append(f'   shaders attribution: of {len(long_frames)} frames above {SLOW_FRAME_MS:.0f} ms in the stretch, '
+               f'{explained} overlap a [Shaders] slow event (by kind, a frame may count under several: {kinds_text}); '
+               f'{len(long_frames) - explained} without explanation (only events above 50 ms have a line; '
+               f'{len(slow)} slow lines in the log)')
+    return out
 
 
 def main():
@@ -603,6 +716,7 @@ def main():
     for path in args.logs:
         if args.summary:
             print(summary(path))
+            print('\n'.join(shader_lines(path, read_lines(path), args)))
         text, ok = analyse(path, args)
         print(text)
         print(tail_report(path, read_lines(path), args))

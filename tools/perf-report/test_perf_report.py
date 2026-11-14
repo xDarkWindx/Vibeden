@@ -420,5 +420,122 @@ class Tail(unittest.TestCase):
         self.assertIn('WARNING: another stretch is at least half as long', text)
 
 
+
+def vk_line(t, text):
+    return f'[{t:12.6f}] Render.Vulkan <Info> video_core\\x.cpp:1:F: {text}'
+
+
+def builds_line(t, graphics=(0, 0.0, 0.0), wait=(0, 0.0, 0.0), session=(0, 0)):
+    """A Shader builds line as src/video_core/shader_build_stats.h FormatPeriodic prints it."""
+    def event(name, values, stages):
+        n, ms, longest = values
+        text = f'{name} {n} in {ms:.1f} ms (max {longest:.1f} ms'
+        return text + ('; environment 0.0, translation 0.0, SPIR-V 0.0, module 0.0, driver 0.0 ms)' if stages else ')')
+    zero = (0, 0.0, 0.0)
+    return vk_line(t, 'Shader builds: ' + event('graphics-sync', graphics, True) + ', ' + event('graphics-worker', zero, True)
+                   + ', ' + event('compute', zero, True) + ', ' + event('new-program', zero, False)
+                   + '; driver compiles outside a build: ' + event('graphics-driver', zero, False) + ', '
+                   + event('compute-driver', zero, False) + '; Vulkan worker waits: ' + event('graphics-wait', wait, False)
+                   + ', ' + event('compute-wait', zero, False) + f'; slow (over 50 ms) 0; slow lines this session '
+                   f'{session[0]}, over the limit of 200 {session[1]}')
+
+
+def slow_line(t, event, ms):
+    return vk_line(t, f'[Shaders] slow: {event} {ms:.1f} ms on the back thread; programs 0000000000000abc; environment '
+                      '0.0 ms, translation 0.0 ms, SPIR-V 0.0 ms, module 0.0 ms, driver 0.0 ms; slow line 1 of at most '
+                      '200 this session')
+
+
+def frame_end(intervals, index, first_present_s=1.0):
+    """The log time of the present that ends frame `index` of play_pair."""
+    return first_present_s + sum(intervals[:index + 1]) / 1000.0
+
+
+class Shaders(unittest.TestCase):
+    LOAD = vk_line(0.9, '[Shaders] load: 1458 records read; 1300 graphics and 150 compute pipelines built, 2 failed; '
+                        'skipped 3 by an older translation, 4 by a device feature, 5 duplicate keys; 12.35 s on 15 threads')
+
+    def run_summary(self, lines, intervals, start=None, end=None):
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, 'run.txt')
+            with open(log, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(lines) + '\n')
+            with open(log + '.frametimes1.csv', 'w', encoding='utf-8') as handle:
+                handle.write(csv_text(intervals))
+            return '\n'.join(perf_report.shader_lines(
+                log, lines, types.SimpleNamespace(start=start, end=end, threshold=40000)))
+
+    def played(self, extra):
+        lines, intervals = play_pair()
+        builds = [builds_line(11.6 + 4 * k, graphics=(2, 30.0, 20.0), wait=(1, 5.0, 5.0), session=(k, 0)) for k in range(5)]
+        builds.insert(0, builds_line(7.6, graphics=(99, 999.0, 999.0)))  # closes the 7.5 s report: before the stretch
+        # closes a report after the stretch (a menu at 43.5 s): not summed; the session's counts are its own
+        builds.append(builds_line(43.6, graphics=(99, 999.0, 999.0), session=(9, 1)))
+        out = with_reports(lines + builds + extra, GOOD + [(43.5, 100)])
+        out.sort(key=lambda line: float(line[1:13]))
+        return out, intervals
+
+    def test_cold_with_the_versions_and_the_load_line(self):
+        deleted = vk_line(0.8, '[Shaders] pipeline cache deleted: version 46 read, 47 expected; every pipeline is built '
+                               'again')
+        lines, intervals = self.played([vk_line(0.8, 'Deleting old pipeline cache'), deleted, self.LOAD])
+        text = self.run_summary(lines, intervals)
+        self.assertIn('shaders: cold: the pipeline cache was deleted (version 46 read, 47 expected)', text)
+        self.assertIn('shaders load: 1458 records read; 1300 graphics', text)
+        # the five lines that close the reports of the stretch (11.5..27.5 s); the ones of 7.5 s and after it left out
+        self.assertIn('(5 "Shader builds" lines): graphics-sync 10 in 150.0 ms (max 20.0 ms)', text)
+        self.assertIn('graphics-wait 5 in 25.0 ms (max 5.0 ms)', text)
+        self.assertIn('[Shaders] slow lines in the session 9, past the limit 1', text)
+
+    def test_warm_by_the_records_read(self):
+        lines, intervals = self.played([self.LOAD])
+        self.assertIn('shaders: warm: 1458 records read from the pipeline cache', self.run_summary(lines, intervals))
+        empty = self.LOAD.replace('1458 records read', '0 records read')
+        lines, intervals = self.played([empty])
+        self.assertIn('shaders: cold: no record read', self.run_summary(lines, intervals))
+
+    def test_a_slow_event_explains_the_frames_it_overlaps(self):
+        lines, intervals = play_pair()
+        first, second = frame_end(intervals, 400), frame_end(intervals, 500)
+        # an 80 ms compute that ends 20 ms into the first 150 ms frame; a 400 ms wait that starts 50 ms before the end of
+        # the second and is printed 350 ms after it (its line is after the frame: only its length places it); a 60 ms
+        # build far from both
+        lines, intervals = self.played([slow_line(first - 0.130, 'compute', 80.0),
+                                        slow_line(second + 0.350, 'graphics-wait', 400.0),
+                                        slow_line(second - 2.0, 'graphics-sync', 60.0)])
+        text = self.run_summary(lines, intervals)
+        self.assertIn('of 2 frames above 100 ms in the stretch, 2 overlap a [Shaders] slow event (by kind, a frame may '
+                      'count under several: compute 1, graphics-wait 1); 0 without explanation', text)
+        self.assertIn('3 slow lines in the log', text)
+
+    def test_an_event_that_ends_before_the_frame_starts_explains_nothing(self):
+        lines, intervals = play_pair()
+        first = frame_end(intervals, 400)
+        lines, intervals = self.played([slow_line(first - 0.151, 'compute-wait', 60.0)])
+        text = self.run_summary(lines, intervals)
+        self.assertIn('of 2 frames above 100 ms in the stretch, 0 overlap', text)
+        self.assertIn('2 without explanation', text)
+
+    def test_an_old_log_says_not_in_this_log_and_still_tells_a_cold_run(self):
+        lines, intervals = play_pair()
+        lines = with_reports(lines + [vk_line(0.8, 'Deleting old pipeline cache')], GOOD)
+        text = self.run_summary(lines, intervals)
+        self.assertIn('shaders: cold: the pipeline cache was deleted ("Deleting old pipeline cache"; the versions are not '
+                      'in this log)', text)
+        self.assertIn('shaders load: not in this log', text)
+        self.assertIn('shaders builds: not in this log', text)
+        self.assertIn('shaders attribution: no Shader builds line', text)
+        self.assertNotIn(' 0 overlap', text)
+        warm = with_reports(play_pair()[0] + [vk_line(0.8, 'Pipeline cache read 1458 entries (123 bytes)')], GOOD)
+        self.assertIn('shaders: warm: 1458 records read', self.run_summary(warm, intervals))
+        self.assertIn('cold or warm not in this log', self.run_summary(with_reports(play_pair()[0], GOOD), intervals))
+
+    def test_statistics_off_is_said(self):
+        lines, intervals = play_pair()
+        text = self.run_summary(lines + [self.LOAD], intervals)
+        self.assertIn('shaders load: 1458 records read', text)  # printed with the statistics off too
+        self.assertIn('shaders builds: statistics off', text)
+
+
 if __name__ == '__main__':
     unittest.main()
