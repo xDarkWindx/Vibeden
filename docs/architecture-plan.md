@@ -1513,6 +1513,101 @@ storage buffers de compute (`buffer_cache/compute_storage_mask.h`, 7.9.50); os s
 (a tradução não mudou: `check` da impressão digital OK); o caminho GL (`gl_rasterizer.cpp` não ganhou recusas: o desenho nomeia
 só o `vk_rasterizer.cpp`).
 
+#### 12.6.9 Relato: R7, o passe de storage em quatro unidades (codador, 2026-11-14; `dcac0847`, `b359ce8d` e o commit deste relato)
+
+```text
+Item: R7. Commits: `dcac0847`, `b359ce8d` e o deste relato (3 commits, branch `refactor-lowering`, sobre `244a7992`). Relato: `architecture-plan.md` 12.6.9.
+Harnesses: impressão digital `fingerprint.sh check` OK sem regravar (1.899 programas; 1.766 módulos e linhas de relatório; digest 1c938d85, revisão 7, cache do Vulkan 46); `native_shader.cpp` caso a caso com o backend ligado, na base `244a7992` e na entrega: 475 casos na base e 476 na entrega (o caso novo), nenhum caso comum muda de resultado (473 passam, os mesmos 2 dão SIGSEGV), o novo passa; ir_suite '[store-extent],[storage-write-extent]': 8 casos / 19.860 asserções; native-shader-harness `run.sh` 4 casos / 104 asserções; code-index --check 0 problemas.
+Mutações: `store_extent_mutants.py` com os grupos novos por arquivo: 50 de 50 derrubadas por asserção (cabeçalho `storage_write_extent.h` 13, `address_tracking.cpp` 4, `store_extent_prover.cpp` 27, passe 6), controle sem mutação 0 de 8 casos em cada grupo; native-shader-harness `mutants.sh` 6 de 6 (lowering, não toca este arquivo).
+msvc-check: 9 file(s): 9 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 1 non-C++ file(s) out of scope (contra `244a7992`).
+Não compilou na nuvem: nenhum (as unidades e o passe compilam no ir_suite e cada uma sozinha com -Wall -Wextra, sem aviso).
+Só o Windows confirma: o build (MSVC com as unidades novas no CMakeLists.txt).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; na tradução, chamadas entre unidades deixam de poder ser expandidas em linha pelo compilador (sem LTO), custo de tradução não medido.
+Lacunas locais decididas: o cabeçalho comum `storage_info.h`; onde ficam `Track`, `CollectStorageBuffers`, `ProveWriteExtents` e os invólucros `IsGlobalMemory`; o `using namespace` no passe; o caso direto do provador (abaixo).
+Parei por: fim da entrega.
+```
+
+**O que foi para onde** (linhas do arquivo de `244a7992`; "movidas" conta as linhas de lá, inclusive as em branco de dentro dos
+trechos):
+
+| Arquivo (`ir_opt/`) | Linhas hoje | Movidas de lá | O quê |
+| --- | --- | --- | --- |
+| `global_memory/storage_info.h` (comum) | 140 | 106 (29–45, 55–143) | `StorageBufferAddr`, `StorageInst`, os `using` de `flat_set`/`small_vector` e dos conjuntos, `TrackResult`, `DynamicLeaf`, `PendingAccess`, `StorageInfo` |
+| `global_memory/address_tracking.h`, `.cpp` (unidade 1) | 38 + 389 | 4 + 355 (165–168; 47–53, 145–154, 159–163, 170–214, 513–678, 680–801) | `LowAddrInfo` (cabeçalho), `Bias` e `MeetsBias` (internos), os invólucros `IsGlobalMemory`/`IsGlobalMemoryWrite` de instrução, `TrackLowAddress`, `Track` (interno), `CollectStorageBuffers` (o rastreio com e sem o viés do NVN) |
+| `global_memory/pointer_tables.h`, `.cpp` (unidade 2) | 40 + 449 | 418 (216–251, 253–368, 370–511, 1190–1201, 1203–1250, 1252–1315) | `TableEntryCandidate`, as constantes, `IsPointerSlot`, `ArrayForm`, `OffsetForm`, `DynamicArrayForm` (internos), `CollectPointerSlots`, `DynamicTableEntries`, `StorageBufferLimit`, `ResolvePhiBases` (interno), `BindPhaseTwoCandidates` |
+| `global_memory/store_extent_prover.h`, `.cpp` (unidade 3) | 34 + 337 | 6 + 312 (1134–1139; 870–1132, 1141–1189) | `BufferWriteProof` (cabeçalho), `StoreProof` e `StoreExtentProver` (internos, com o `using GlobalMemory::GlobalWriteWidth`), `ProveWriteExtents` |
+| `global_memory_to_storage_buffer_pass.cpp` (unidade 4) | 200 | 187 (1–26, 156–157, 803–868, 1318–1410) | o `using GlobalMemory::GlobalToStorage`, `StorageOffset`, `ReplaceLoad`/`Write`/`Atomic`, `Replace` (internos, como antes), `GlobalMemoryToStorageBufferPass`, `JoinStorageInfo` |
+
+As 22 linhas de `244a7992` que não estão em trecho nenhum são as em branco entre trechos e as três de moldura (o `namespace
+Shader::Optimization {` e o `namespace {` do topo, o fecho do anônimo); o arquivo novo do passe tem a sua moldura própria.
+
+**Contagem de linhas movidas e mudadas.** `git diff -M --stat 244a7992 dcac0847`: 12 arquivos, 1.485 inserções, 1.233 remoções
+(o passe: 8 inserções e 1.218 remoções; sete arquivos novos). Comparação por conjunto de linhas (script do relato, linhas não vazias): as **1.353
+linhas não vazias** do arquivo antigo estão **todas** nos arquivos novos com o mesmo texto; **nenhuma linha antiga foi removida
+ou alterada**. `git diff --color-moved=plain --color-moved-ws=allow-indentation-change 244a7992 dcac0847` nos mesmos arquivos:
+1.218 linhas removidas, todas marcadas como movidas; 151 linhas novas não vazias fora de bloco movido, que são **todas
+moldura**, nesta lista:
+- licença: seis linhas por arquivo novo (as duas de Eden e yuzu do arquivo de origem e as duas de "Vibeden contributors",
+  porque a divisão é nossa e o `code-index` precisa ver os arquivos), 7 arquivos;
+- `#pragma once` e os `#include` de cada arquivo novo; no passe, 4 `#include` novos (os cabeçalhos das unidades), nenhum tirado;
+- `namespace Shader::Optimization::GlobalMemory {` e o fecho, por arquivo; os pares `namespace {` / `} // Anonymous namespace`
+  que cercam o que continua interno (3 em `address_tracking.cpp`, 2 em `pointer_tables.cpp`, 1 em `store_extent_prover.cpp`);
+- as declarações dos cabeçalhos (cópia da primeira linha da definição, terminada em `;`): `IsGlobalMemory(const IR::Inst&)`,
+  `IsGlobalMemoryWrite(const IR::Inst&)`, `TrackLowAddress`, `CollectStorageBuffers`, `TableEntryCandidate`,
+  `CollectPointerSlots`, `DynamicTableEntries`, `StorageBufferLimit`, `BindPhaseTwoCandidates`, `ProveWriteExtents`;
+- comentários novos: um de cabeçalho por arquivo `.h` (o que a unidade é), uma linha "Moved without change from
+  global_memory_to_storage_buffer_pass.cpp" em `storage_info.h` e nos três `.cpp`, e um sobre os invólucros em
+  `address_tracking.h`;
+- no passe: `using namespace GlobalMemory;` e as duas linhas de comentário sobre ele.
+
+**O que mudou para as unidades compilarem em separado, um a um.** (1) **Saíram do namespace anônimo e ganharam ligação externa**
+em `Shader::Optimization::GlobalMemory`: `IsGlobalMemory(const IR::Inst&)`, `IsGlobalMemoryWrite(const IR::Inst&)`,
+`TrackLowAddress`, `CollectStorageBuffers`, `TableEntryCandidate`, `CollectPointerSlots`, `DynamicTableEntries`,
+`StorageBufferLimit`, `BindPhaseTwoCandidates`, `ProveWriteExtents`; e os tipos de `storage_info.h`, `LowAddrInfo` e
+`BufferWriteProof`, que passam ao namespace com nome. Nenhum outro arquivo de `src/` define esses nomes nesse namespace
+(conferido por `grep`). (2) Os invólucros `IsGlobalMemory`/`IsGlobalMemoryWrite` de instrução agora ficam no mesmo namespace das
+formas de opcode de `global_memory_opcodes.h`, como sobrecarga: o corpo `return GlobalMemory::IsGlobalMemory(inst.GetOpcode());`
+continua igual e escolhe a forma de opcode pela assinatura. (3) O passe lê os nomes das unidades sem qualificar pelo `using
+namespace GlobalMemory;`; o `using GlobalMemory::GlobalToStorage;` antigo continua no anônimo do passe e o `using
+GlobalMemory::GlobalWriteWidth;` continua, igual, no anônimo do provador. (4) Os argumentos padrão de `Track` continuam na
+definição: `Track` é interno à unidade 1, sem declaração em cabeçalho. **Nenhum corpo, assinatura ou ordem de chamada mudou.**
+
+**Decisões locais.** (a) **`storage_info.h` como cabeçalho comum, sem `.cpp`**: `StorageBufferAddr` e `TrackResult` (que o
+fechamento põe na unidade 1) são lidos pelas quatro unidades através de `StorageInfo`, e `DynamicLeaf`/`PendingAccess` pela 1 e
+pela 2; um cabeçalho só para os tipos evita que a unidade 2 dependa da 1 por causa deles. `Bias` só a unidade 1 usa e foi para o
+anônimo dela. (b) **`Track` e `CollectStorageBuffers` na unidade 1** ("o rastreio com e sem viés"); a unidade 1 chama
+`TableEntryCandidate`, `CollectPointerSlots` e `DynamicTableEntries` da 2, e a 2 chama `TrackLowAddress` da 1 (dependência nos
+dois sentidos entre os `.cpp`, pelos cabeçalhos; nenhum ciclo de inclusão). (c) **`ProveWriteExtents` na unidade 3**: é quem
+constrói os `BufferWriteProof`; `StoreExtentProver` fica interno, e o caso direto chama `ProveWriteExtents`. (d) **Os invólucros
+`IsGlobalMemory`/`IsGlobalMemoryWrite` de instrução** declarados em `address_tracking.h` e definidos em `address_tracking.cpp`
+(usuários: unidades 1 e 3 e o passe). (e) **`using namespace`** no passe em vez de uma lista de `using` por nome: uma linha, e o
+passe é o único consumidor. (f) Nome da pasta: `ir_opt/global_memory/`, como o fechamento.
+
+**Unity build e cabeçalhos pré-compilados.** Procurados nos `CMakeLists.txt` e `*.cmake` do projeto (`UNITY_BUILD`,
+`precompile_headers`, `SKIP_UNITY`, `pch`, `jumbo`) e em `tools/windows`: **não há** (a única menção é o comentário do `/Zm` em
+`src/CMakeLists.txt`). Mesmo assim, as quatro unidades compilam juntas numa unidade só: `tools/native-shader-harness/pass_unit.cpp`
+as inclui (os nomes internos dos quatro anônimos não colidem), o que um unity build futuro também precisaria.
+
+**Listas de fontes.** `src/shader_recompiler/CMakeLists.txt`: os sete arquivos novos. `ir_suite.sh` e `tools/native-ir-diff/run.sh`
+acham os `.cpp` de `ir_opt` por `find` recursivo (os objetos novos aparecem como `src_shader_recompiler_ir_opt_global_memory_*`;
+nada a mudar). `tools/native-shader-harness/pass_unit.cpp` incluía o passe inteiro para `store_extent_mutants.py` compilar a cópia
+mutada; agora inclui as quatro fontes, e o script separa as mutações do passe por arquivo (`TRACKING_MUTATIONS` em
+`address_tracking.cpp`, as três saídas que deixam uma escrita global; `PROVER_MUTATIONS` em `store_extent_prover.cpp`;
+`PASS_MUTATIONS` no passe, os descritores e o `JoinStorageInfo`), com o texto de cada mutação igual, e tira da ligação os quatro
+objetos. Nenhum outro script de `tools/` cita o arquivo (`grep global_memory_to_storage_buffer_pass tools/`); o
+`native-mesh-harness` só compila o backend; o `msvc-check` não tem lista de fontes. **`gpu-contract-harness`:** não compila o
+arquivo (nenhuma menção a `shader_recompiler` ou `ir_opt` nos scripts dele): não rodou. `docs/code-index.md`: quatro linhas novas.
+
+**O caso direto do provador** (`b359ce8d`, "The store extent prover answers on its own, without the pass", `[native-gpu][store-extent]`
+de `native_shader.cpp`): monta com o `StoreExtentProgram` existente a `StorageInfo` que o passe teria coletado para um buffer e
+chama `GlobalMemory::ProveWriteExtents` direto; prova aceita (ponteiro + 8 × local x + 16: limitado, fim 20, passo local 8) e
+recusada (produto de dois valores: `NotAffine` com detalhe `IMul32`, alcance desconhecido); confere que nada foi trocado (a escrita
+continua `WriteGlobal32`). Coube sem mexer no provador. Mutações que o derrubam (entre as 50 acima): `end-without-width`, `unproven-store-skipped` e `product-of-values-accepted`; as outras do provador caem nos casos que passam pelo passe. **A execução das mutações** passou do limite de 30 minutos de um comando em segundo plano depois de 42 (cabeçalho, rastreio e 25 do provador); as 8 que faltavam (`nvn-program-analysed`, `graphics-stage-analysed` e as 6 do passe) rodaram numa segunda execução, com o seu controle.
+
+**Não rodou:** Windows (build do MSVC); `gpu-contract-harness` (não compila o arquivo); as mutações do `mutants.sh` do
+native-shader-harness rodaram (6 de 6), mas cobrem o lowering, não este arquivo; o caminho GL e GLASM não têm nada próprio aqui
+(o passe é comum aos backends e a impressão digital cobre o SPIR-V).
+
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)

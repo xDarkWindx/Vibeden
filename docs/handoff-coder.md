@@ -1,9 +1,10 @@
 # Handoff: codador
 
-Atualizado: 2026-11-14 (blocos de refatoração R1 a R5 de `architecture-plan.md` 12.6 entregues na branch `refactor-lowering`, fora do `dev`) · `dev` no commit deste handoff (último código: `b7ef48d6`; última ferramenta: `047d9535`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-14 (blocos de refatoração R1 a R5 e R7 de `architecture-plan.md` 12.6 entregues na branch `refactor-lowering`, fora do `dev`) · `dev` no commit deste handoff (último código: `b7ef48d6`; última ferramenta: `047d9535`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
+- Em curso: nenhum. R7 de `architecture-plan.md` 12.6 (o passe de storage em quatro unidades em `ir_opt/global_memory/`, só movimento) na branch `refactor-lowering`, fora do `dev`: `dcac0847`, `b359ce8d` e o commit do relato (12.6.9); espera revisão do diff e o build do usuário (só compilação: a tradução é a mesma pela impressão digital).
 - Em curso: nenhum. R5 de `architecture-plan.md` 12.6 (sinais de saúde e bloco `[Health]`) na branch `refactor-lowering`, fora do `dev`: `fde6ee85..91818e88` e o commit do relato (12.6.8); espera revisão do diff e o build do usuário (bloco no fim de uma partida fechada pelo menu).
 - Em curso: nenhum. R4 de `architecture-plan.md` 12.6 na branch `refactor-lowering`, fora do `dev`: `440e7035..39afbb30` (12.6.4) e o delta do frontend Maxwell `a301ba63..8c037463` com o carregador explícito decidido pelo planejador (12.6.5); espera revisão do diff e o build do usuário.
 - Em curso: nenhum. R1, R2 e R3 de `architecture-plan.md` 12.6 na branch `refactor-lowering`, fora do `dev`: `a4a82e49..c3c77c7f` (4 commits), relatos 12.6.1 a 12.6.3; espera revisão do diff e a decisão do planejador sobre a entrada no `dev` e as linhas de `AGENTS.md` 6 e 11 (texto proposto em 12.6.1).
@@ -26,6 +27,7 @@ nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows e
 
 ## 4. Passagens em aberto
 
+- Para o revisor e o planejador: `dcac0847`, `b359ce8d` (R7; relato `architecture-plan.md` 12.6.9, com a lista das linhas que não são movimento) · espera: revisão do diff.
 - Para o revisor e o planejador: `fde6ee85..91818e88` (R5; relato `architecture-plan.md` 12.6.8, com a linha sugerida para `AGENTS.md` 6 e uma nota sobre o texto de Windows de 12.6.6) · espera: revisão do diff.
 - Para o revisor e o planejador: `440e7035`, `bb8a6c7a`, `bfe98c22`, `39afbb30` (R4; relato `architecture-plan.md` 12.6.4) e `a301ba63`, `224b1b64`, `8c037463` (delta do frontend Maxwell; relato 12.6.5) · espera: revisão do diff.
 - Para o revisor e o planejador: `a4a82e49`, `6cf77d5f` (R1), `6e0820c3` (R2), `c3c77c7f` (R3) (relatos `architecture-plan.md` 12.6.1 a 12.6.3) · espera: revisão do diff e integração.
