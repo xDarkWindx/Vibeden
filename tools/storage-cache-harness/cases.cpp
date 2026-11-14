@@ -438,6 +438,51 @@ TEST_CASE("Storage binding records its use and its write mark after the synchron
     REQUIRE(cache.written[0].size==16*MiB);
 }
 
+TEST_CASE("A written storage binding synchronizes its mark before marking it", "[storage-cache]") {
+    // docs/gpu-produced-data-plan.md 15.25 item 2 (CL-B6) through the real SynchronizeAndMarkStorageBinding: a mark past
+    // the synchronization window is synchronized on every use, before the mark, in every frame.
+    constexpr u32 MiB=1U<<20;
+    BufferCache<int> cache;
+    const DAddr base=0x100000000ULL;
+    const BufferId id=cache.slot_buffers.insert(cache.runtime,base,u64{64}<<20,false);
+    Buffer& buffer=cache.slot_buffers[id];
+    const auto binding=[&](u32 size,u32 mark,u32 sync) {
+        Binding b; b.device_addr=base; b.size=size; b.buffer_id=id; b.mark_size=mark; b.sync_size=sync; return b;
+    };
+    using Range=std::pair<DAddr,u32>;
+    const auto reset=[&] { cache.written.clear(); cache.synchronized.clear(); call_order.clear(); };
+    // Mark 16 MiB (the key at 0, or a proven extent), synchronization 8 MiB: the first use syncs the 16 MiB now.
+    cache.frame_tick=7;
+    reset();
+    cache.SynchronizeAndMarkStorageBinding(buffer,binding(16*MiB,0,8*MiB),true,false);
+    REQUIRE(cache.synchronized==std::vector<Range>{{base,16*MiB}});
+    REQUIRE(cache.written.size()==1);
+    REQUIRE(cache.written[0].size==16*MiB);
+    REQUIRE(call_order==std::vector<char>{'S','U','M'});
+    // Same frame (15.24: FarSyncRecord already covered it): still the whole mark, before the mark.
+    reset();
+    cache.SynchronizeAndMarkStorageBinding(buffer,binding(16*MiB,0,8*MiB),true,false);
+    REQUIRE(cache.synchronized==std::vector<Range>{{base,16*MiB}});
+    REQUIRE(call_order==std::vector<char>{'S','U','M'});
+    // A mark of 12 MiB: 12 now, the 4 past the mark only as the far rest.
+    cache.frame_tick=8;
+    reset();
+    cache.SynchronizeAndMarkStorageBinding(buffer,binding(16*MiB,12*MiB,8*MiB),true,false);
+    REQUIRE(cache.synchronized==std::vector<Range>{{base,12*MiB},{base+12*MiB,4*MiB}});
+    reset();
+    cache.SynchronizeAndMarkStorageBinding(buffer,binding(16*MiB,12*MiB,8*MiB),true,false);
+    REQUIRE(cache.synchronized==std::vector<Range>{{base,12*MiB}});
+    REQUIRE(cache.written[0].size==12*MiB);
+    // Not written: the synchronization window, as before.
+    cache.frame_tick=9;
+    reset();
+    cache.SynchronizeAndMarkStorageBinding(buffer,binding(16*MiB,0,8*MiB),false,false);
+    reset();
+    cache.SynchronizeAndMarkStorageBinding(buffer,binding(16*MiB,0,8*MiB),false,false);
+    REQUIRE(cache.synchronized==std::vector<Range>{{base,8*MiB}});
+    REQUIRE(cache.written.empty());
+}
+
 TEST_CASE("A compute storage binding marks what its dispatch resolves from the proven write extent", "[storage-cache]") {
     // Inventory 7.9.26 (7.9-B5): the real ComputeStorageBufferBinding -> StorageBufferBinding -> NativeStorageBinding. The
     // engine and the guest memory are data; the block, the grid, the indirect mode and the decision of the mark are the

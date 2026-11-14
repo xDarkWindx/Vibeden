@@ -2312,7 +2312,7 @@ VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding(B
     // write mark follow the synchronization in this order, for both BindHost*StorageBuffers (inventory 7.9.28).
     const VideoCommon::NativeStorageUse use = VideoCommon::PlanNativeStorageUse(
         binding.size, binding.mark_size, binding.sync_size, buffer.Offset(binding.device_addr), frame_tick,
-        buffer.far_sync);
+        buffer.far_sync, is_written);
     SynchronizeBuffer(buffer, binding.device_addr, use.sync_now);
     if (use.sync_rest_size != 0) {
         SynchronizeBuffer(buffer, binding.device_addr + use.sync_now, use.sync_rest_size);

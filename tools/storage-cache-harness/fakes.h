@@ -242,7 +242,7 @@ public:
     // Inventory 7.9.28: the use and the write mark are part of the real method; both fakes only record, in one order.
     struct Written { BufferId id; DAddr addr; u32 size; bool needs_sync; };
     std::vector<Written> written;
-    void MarkWrittenBuffer(BufferId id,DAddr addr,u32 size,bool needs_sync=false) {
+    void MarkWrittenBuffer(BufferId id,DAddr addr,u32 size,bool needs_sync=false,u64 /*whole_size*/=0) {
         call_order.push_back('M');
         written.push_back({id,addr,size,needs_sync});
     }

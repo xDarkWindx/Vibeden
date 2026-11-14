@@ -30,6 +30,8 @@ MUTATIONS = {
     'window-forgets-the-prefix': ('return (std::min)(binding_size, prefix + window);', 'return (std::min)(binding_size, window);'),
     'window-exceeds-the-binding': ('return (std::min)(binding_size, prefix + window);', 'return prefix + window;'),
     'window-zero-is-empty': ('    if (window == 0) {\n        return binding_size;', '    if (window == 0) {\n        return 0;'),
+    # docs/gpu-produced-data-plan.md 15.25 item 2 (CL-B6): a written binding synchronizes its mark.
+    'written-sync-ignores-the-mark': ('use.sync_now = (std::max)(use.sync_now, use.mark);', 'use.sync_now = use.sync_now;'),
     'mark-window-off-by-default': ('u64 mark_window_bytes{8 * 1024 * 1024};', 'u64 mark_window_bytes{};'),
     'sync-window-off-by-default': ('u64 sync_window_bytes{8 * 1024 * 1024};', 'u64 sync_window_bytes{};'),
     'window-keys-swapped': ('caps.mark_window_bytes = ParseNativeStorageWindowMiB(', 'caps.sync_window_bytes = ParseNativeStorageWindowMiB('),

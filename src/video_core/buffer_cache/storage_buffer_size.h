@@ -171,7 +171,11 @@ struct FarSyncRecord {
 /// What one use of a storage binding does with its windows (inventory 7.9.19, 7.9.25). `size`, `mark_size` and
 /// `sync_size` are the fields of the Binding (zero window = the whole size) and `offset` is the binding's offset in its buffer.
 /// All ranges start at the binding's own start. Pure, so the decision that the two BindHost*StorageBuffers share is
-/// tested without the cache; the Claim on `far_sync` is the only state it changes.
+/// tested without the cache; the Claim on `far_sync` is the only state it changes. `written`: a written binding
+/// synchronizes at least its mark on every use (docs/gpu-produced-data-plan.md 15.25 item 2, CL-B6): every byte the
+/// cache will download as written by the GPU holds the CPU's latest bytes on the host first, so a download never puts
+/// older bytes than the CPU's in guest memory. With the mark window key at 0 the mark is the whole binding, and so is
+/// the synchronization.
 struct NativeStorageUse {
     u32 mark{};           ///< Bytes a written binding marks as written by the GPU
     u32 used{};           ///< Bytes MarkUsage records: the whole binding, whatever the windows
@@ -180,11 +184,14 @@ struct NativeStorageUse {
 };
 
 [[nodiscard]] constexpr NativeStorageUse PlanNativeStorageUse(u32 size, u32 mark_size, u32 sync_size, u64 offset,
-                                                              u64 frame_tick, FarSyncRecord& far_sync) {
+                                                              u64 frame_tick, FarSyncRecord& far_sync, bool written) {
     NativeStorageUse use;
     use.mark = mark_size != 0 ? (std::min)(mark_size, size) : size;
     use.used = size;
     use.sync_now = sync_size != 0 ? (std::min)(sync_size, size) : size;
+    if (written) {
+        use.sync_now = (std::max)(use.sync_now, use.mark);
+    }
     if (use.sync_now != size && far_sync.Claim(frame_tick, offset + use.sync_now, offset + size)) {
         use.sync_rest_size = size - use.sync_now;
     }
