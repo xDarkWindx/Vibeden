@@ -586,6 +586,36 @@ padrão calculado; `pipeline_cache_owner.h` sem incluir o registro.
   de cada; ou o cache do driver se mostrar pequeno para o número de pipelines (carga que não melhora da primeira para a
   segunda partida). **A/B devido antes do `main`.**
 
+## V4. Engasgo: o que para a thread de trás (medida antes de mexer)
+
+### V4.1 Problema medido no log guardado (planejador, 2026-11-14; partida `212152` do Ocarina, `docs/logs/2026-11-13-dev-1b3b73b/`, uma partida; contas feitas com o CSV de quadros e as linhas `View resolution (P8)` e `Graphics pipelines translated on workers`)
+
+- **Os quadros acima de 40 ms são o nível médio, não engasgo.** A média do trecho é 35,2 ms; em janelas de 4 s sem
+  nenhuma criação nem deleção de imagem há 20 a 56 quadros acima de 40 ms e nenhum acima de 50 (por exemplo 213 s e
+  273 s). Esse número cai com a média (V1 a V3), não com medida de engasgo.
+- **O engasgo são paradas longas da thread de trás.** Entre 150 e 300 s há 40 quadros acima de 100 ms (16 por minuto),
+  de 104 ms a 4,5 s. Em 32 deles a única coisa que o log mostra dentro do quadro é a linha `Native image queued for
+  display` repetida (de 5 a 120 vezes): o jogo continua entregando quadros no ritmo dele enquanto a trás não conclui
+  nenhum `Composite`. Em 8 não há linha nenhuma.
+- **Não é o coletor de texturas nem a criação de imagens** na maior parte: há paradas de 263 a 386 ms em janelas com
+  zero imagens criadas e apagadas (185 a 193 s). O coletor só age a partir de 169 s (quando a memória de texturas chega
+  ao teto do modo de VRAM `Aggressive`, 11.800 MiB) e em poucas janelas (84/s em 173 s, com 42 ms/s de espera pela GPU
+  para baixar imagens; nessa janela não há nenhum quadro acima de 50 ms).
+- **Não é a espera pela tradução de pipelines gráficos**, pelo que a linha de 10 s mostra: entre 180 e 300 s ela soma
+  39 ms de espera na thread da GPU em 23 pipelines (e a linha só sai quando há evento). No começo da cena é outra
+  história: 76 pipelines numa janela, 22,5 s de trabalho nos workers (~300 ms cada), e 22 quadros acima de 100 ms em
+  20 s.
+- **O que o log não diz (por isso o item):** onde a trás estava em cada parada. Candidatos, todos **hipótese**:
+  criação de pipeline no driver, pipeline de compute novo (a referência mediu dispatch esperando até 2,8 s,
+  `perf-ledger.md` 6), tradução de um programa nativo grande na thread da GPU, memória de vídeo acima do que o sistema
+  concede ao processo (a memória de texturas cresce ~80 MiB/s andando, de 5,9 a 13,4 GiB em 95 s, numa placa de 16 GB;
+  o log não tem o orçamento do heap), ou outra espera.
+- **Dado lateral, para V2.2 e para o teto do coletor:** a memória só para de crescer no teto. A referência fixou um
+  teto de 7.680 MiB e diz que a mesma cena se mantém em ~6 GB (`5b970411`); nós chegamos a 13,4 GiB. Não muda nada
+  agora: é escolha do jogador (modo de VRAM) e entra como sugestão por comportamento observado (`AGENTS.md` 4) quando a
+  medida do orçamento existir.
+
+
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
 O braço novo é a ponta da `speed` na segunda árvore (`vibeden.ps1 pai -Commit <ponta>`); o braço antigo é o `dev` que
