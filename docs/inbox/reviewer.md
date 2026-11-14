@@ -277,3 +277,19 @@ Resposta: modelo 4.4; a resposta é o commit do parecer.
 
     Olhar: os pontos de 15.6; se a etapa B como padrão cumpre "rápido e correto" ou se falta algo da referência que a
     torne exata (o `WaitForSyncedWriters` do limite declarado em 15.3).
+
+35. **Delta de CL-B1 a CL-B4 (planejador, 2026-11-14).** Fechamento da etapa 1 do consumidor de command lists.
+
+```text
+Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
+Peça: delta do desenho de `gpu-produced-data-plan.md` 15; só os quatro [B] e o que o fechamento tocou.
+Faixa: só docs. Classe: contrato.
+Desenho ou fechamento: `gpu-produced-data-plan.md` 15.8 (substitui 15.2 a 15.4 para o codador); parecer 15.7.
+Já rodou, não repetir: nada novo rodou.
+Mecânicas desde o último lote: nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```
+
+    Olhar: o corte (passo 2) como resposta a CL-B1, com o grau de hipótese da referência; a composição do passo 4c como
+    versão de 4.2; a divisão em etapas, que tira de agora o canal pendente e o staging (CL-B3 e CL-B4 voltam no desenho
+    da etapa 2). Para ler o Lichii: `add_repo` de `xDarkWindx/xLichx`, branch `nx2`.

@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `bloqueado`; CL-B1 a CL-B4 no desenho, antes do codador | planejador | 15.7 |
+| Consumidor de command lists GPU, seção 15 | `bloqueado`; fechamento da etapa 1 em 15.8 responde CL-B1 a CL-B4; delta com o revisor | revisor | 15.7, 15.8 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1719,3 +1719,93 @@ do Lichii nesta sessão; isso limita a atribuição ao fork, não os contraexemp
 **Não rodou:** nenhum teste de implementação nova (é só desenho); modelo/harnesses antigos, mutações, MSVC, Vulkan,
 GPU, jogos ou A/B não repetidos. Os contraexemplos acima são intercalações do protocolo e casos históricos do modelo,
 não novas medições. Próximos ids: CL-B5/D3. Volta somente o delta dos bloqueantes e o que o fechamento novo tocar.
+
+### 15.8 Desenho fechado, etapa 1 (planejador, 2026-11-14; sobre `508f4a4`)
+
+Substitui 15.2 a 15.4 para o codador. 15.1, 15.5 e 15.7 continuam valendo como contexto. **Decisão de forma:** o
+parecer mostrou que a cópia (etapa B de 15.2) precisa de três protocolos que não existem aqui (posição do escritor,
+canal pendente, staging não coerente: CL-B3 e CL-B4). Para chegar a "rápido e correto" sem codar contrato aberto, o
+item vai em duas etapas: **etapa 1, este fechamento**, exata, síncrona e sem staging, usando só contratos que já
+existem (`DrainBack` e o download de `FlushRegion`); **etapa 2**, a cópia, com desenho próprio que fecha CL-B3 e CL-B4
+para ela, e **só se** a medida da etapa 1 no Bananza ficar abaixo da meta (`AGENTS.md` 1). O custo da etapa 1 é medido
+antes (CL-D1). O que a referência faz e por que não foi seguido de uma vez: ela tem a cópia como caminho normal; aqui
+ela espera a medida porque a forma síncrona pode já bastar e custa três contratos a menos.
+
+**O corte (resposta a CL-B1).** A versão que uma entrada consome é a do corte: o último **ponto de espera do host**
+antes dela no mesmo canal. Pontos de espera: acquire de semáforo e acquire nativo (o puller já faz `DrainBack` neles:
+`ProcessSemaphoreAcquire`, `CanResumeNativeAcquire`), o acquire de `FenceAction` (`ProcessFenceActionMethod`, hoje sem
+espera) e a entrada com o bit `sync` (`DmaPusher::Step`, hoje só com `sync_memory_operations`). Grau: **hipótese da
+referência**, não demonstrada aqui: o Lichii decide pelo mesmo corte ("the GPU fetches the list after that work only
+past a host-level wait (NoteSync)", `dma_pusher.cpp` em `87d84d5`; os pontos são os mesmos quatro, `NoteSync` em
+`puller.cpp` e `dma_pusher.cpp`). Trabalho mandado depois do corte e antes da entrada não tem ordem garantida contra a
+leitura da lista no console; o resultado dele é indefinido lá, e aqui ele pode ou não entrar (ver "positivo"). **O que
+derrubaria:** a ferramenta de 13 (`EDEN_LIST_DIAG=cmd`) mostrar diferença entre as palavras executadas e a referência
+coerente numa entrada do Bananza tratada por este caminho.
+
+1. **Bits** (`video_core/gpu_written_pages.h`, puro, novo; ampliar o teste do Lichii): um bit por página de 4 KiB do
+   espaço de dispositivo (34 bits, 512 KiB), atômico, pegajoso na sessão. Escritor: a trás. **Marca conservadora:**
+   no `MarkWrittenBuffer` e no espelho da cópia (os dois `gpu_modified_ranges.Add`) e, para o storage gravável, com a
+   faixa **inteira** do binding, não `use.mark` (a chamada de `SynchronizeAndMarkStorageBinding` passa as duas faixas;
+   só os bits usam a inteira). Zerados no começo de cada sessão de emulação, no mesmo ponto em que a sessão de saúde
+   começa (R5, `core`), com a trás parada. Segundo conjunto, igual: **páginas de lista**, que a frente marca quando lê
+   uma entrada positiva.
+2. **Espera do corte** (`GpuSplit`, novo, pequeno): no ponto de espera que hoje não drena (acquire de `FenceAction`,
+   entrada `sync`), a frente guarda `cut_target = write_position` (membro do split, só da frente). Antes de decidir uma
+   entrada, se `cut_target > consumed_cache`, a frente espera `consumed >= cut_target` com o mesmo laço de `Drain`
+   (`WaitForBack`, `Publish` antes), sítio de dreno novo `DrainListCut`. Correto mesmo com `consumed` publicado em
+   blocos: a trás publica tudo quando esvazia, e esperar além do alvo só custa tempo. Uma espera por corte no máximo
+   (depois dela `consumed_cache >= cut_target`). `cut_target` volta a 0 em `Start` e em `Stop` do split (as posições
+   zeram lá). Sem split, nada a esperar. A frente não segura trava de cache nesse ponto.
+3. **Negativo** (nenhuma página da entrada tem bit): depois do passo 2, todo produtor anterior ao corte já foi
+   processado pela trás e marcou os bits; a entrada segue como hoje (cópia da submissão ou leitura atual).
+4. **Positivo** (alguma página tem bit), com a política em `exact`: `DrainBack` (sítio novo `DrainGpuWrittenList`). Com
+   a trás parada, a frente usa o rasterizador (exceção de `AGENTS.md` 4) e:
+   a. pega, sob a trava do cache de buffers, as faixas de `gpu_modified_ranges` que cortam a entrada (antes do flush,
+      que as apaga);
+   b. `FlushRegion` da entrada, só no cache de buffers (o download existente, com a barreira e a invalidação do
+      contrato 7.7: CL-B4 não se aplica a esta etapa);
+   c. **compõe as palavras (resposta a CL-B2):** base = cópia da submissão da entrada; os bytes dentro das faixas de
+      (a) vêm da memória já baixada. Entrada sem cópia da submissão (retomada, adiada): a memória inteira depois do
+      flush, como o caminho de hoje para essas entradas, agora com flush. Uma escrita da CPU depois da escrita da GPU
+      já tira a faixa de `gpu_modified_ranges` (invalidação do cache de buffers), então a composição pega a palavra da
+      submissão: é H0 + A1 do exemplo de CL-B2. Várias páginas e retomada: a composição é por byte, sem corte por
+      página; o endereço é traduzido na hora da decisão (remapeamento entre a submissão e a execução fica como hoje,
+      declarado).
+   d. marca as páginas como páginas de lista e processa as palavras compostas.
+5. **Janela de storage e lista** (o resto de CL-B1): quando a trás marca um binding gravável que cruza uma página de
+   lista, ela acrescenta a `gpu_modified_ranges` a interseção da faixa inteira do binding com essas páginas, para que a
+   janela de 7.9.22 não esconda bytes de lista do download. A primeira leitura de uma página antes de ela ser página de
+   lista ainda pode ter bytes escritos fora da janela que o cache não conhece: **contador e linha de log por página**
+   ("list page read before it was known: bytes outside the known writes possible"). Com a janela no modo exato de
+   7.9.22 isso não acontece. É consequência declarada da mitigação de 7.9.22, não relaxamento novo de comando.
+6. **Produtores fora do cache de buffers** (escritas dos engines na memória, como inline-to-memory e semáforos, e
+   imagens): **não cobertos nesta etapa**, como hoje (não é regressão). A conferência de aceite com
+   `EDEN_LIST_DIAG=cmd` no Bananza é o que detecta se algum deles alimenta uma lista; se aparecer, vira item.
+7. **Política L4** `gpu_written_lists = exact | off`, padrão `exact`; `off` é o comportamento de hoje. `copy` entra com
+   a etapa 2. Linha `[Policy] effective`.
+8. **Contadores** (`BackStats::Enabled()`, nível básico): entradas positivas por segundo; esperas de corte e drenos de
+   lista, com tempo (pelos sítios novos de dreno); bytes compostos da GPU; páginas de lista conhecidas; o contador do
+   passo 5. Com as estatísticas desligadas, o caminho comum ganha só a consulta dos bits por página da entrada e a
+   comparação `cut_target > consumed_cache` (CL-D1: o custo do negativo vai na partida do FE).
+
+**Testes (amplia o que existe, como o parecer pediu):** (i) `gpu_written_pages.h` com os casos do teste do Lichii mais
+borda de palavra, fim do espaço e zerar; (ii) a composição do passo 4c num cabeçalho puro, com oráculo independente nos
+casos do modelo: escrita parcial, reuso da CPU (H0/H1), dois produtores, várias páginas, retomada sem cópia, escrita da
+CPU depois da GPU; mutações que tiram a base da submissão, a faixa da GPU e a regra de retomada; (iii) a regra nova
+(espera do corte, dreno no positivo, composição) entra como regra do `gpu-contract-harness` e roda os casos dele, entre
+eles `no_dependency`, `producer_after_wait_new_page`, `cpu_reuse_no_hold` e escrita parcial: o relato diz o resultado
+de cada um contra `exact-drain`; (iv) o `split` com `cut_target` e `Start`/`Stop` no harness de diagnóstico, se couber;
+(v) `msvc-check` sobre `dma_pusher.cpp`, `puller.cpp`, `gpu_split.cpp` e `buffer_cache.h`.
+
+**Windows (aceite):** Bananza no túnel, Fast, andando para os dois lados, `EDEN_BACK_THREAD_STATS=1`: (1) `exact`: chão
+certo e sem lascas; (2) o mesmo com `EDEN_LIST_DIAG=cmd`: zero diferença nas entradas positivas; (3) `off`: sem chão
+(controle). FPS e cauda de (1) contra (3). FE na praça contra a âncora no mesmo dia: entradas positivas (esperado zero),
+esperas de corte por segundo e o saldo. Ocarina andando: os mesmos contadores e FPS. **Etapa 2** só se (1) ficar abaixo
+da meta de `AGENTS.md` 1 com a espera da frente como causa.
+
+**Pare se:** a cópia da submissão não existir para entradas que não sejam retomadas ou adiadas; o ponto de começo de
+sessão não puder zerar os bits com a trás parada; ou a composição precisar de algo além do cache de buffers.
+
+**Decisões sobre as deixas:** CL-D1 incorporada (contadores do passo 8 e a partida do FE). CL-D2 incorporada: em 14 e
+15.1 a causa das lascas é **hipótese**; o aceite é a imagem mais a conferência com `EDEN_LIST_DIAG=cmd`, e uma cena
+certa não prova o consumidor em geral.
