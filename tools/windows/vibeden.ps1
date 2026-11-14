@@ -19,7 +19,8 @@
       deploy     copy the build into the install folder, renamed, with BUILD-INFO
       all        update, build and deploy
       pai        fetch, check out a chosen commit in the Pai tree (-Commit, or asked), build and deploy it
-      run        start the deployed executable with a profile; save the log of the run when it closes
+      run        start the deployed executable with a profile; save the log of the run when it closes. -Profile
+                 takes a name, several composed ('base keep'), NAME=value pairs, or a mix (README, "Profiles")
       logs       list the saved logs, pack them into a zip to send (-Pack), or push them to the logs branch of
                  origin for the planner to fetch (-Push)
       tests      configure and build the Catch2 'tests' target in its own build folder (TestBuildDir), run it
@@ -35,6 +36,8 @@
     .\vibeden.ps1 pai -Commit 9657d6d
     .\vibeden.ps1 run -Profile legacy64
     .\vibeden.ps1 run -Profile base -Tree Pai
+    .\vibeden.ps1 run -Profile 'base keep'
+    .\vibeden.ps1 run -Profile 'base EDEN_POLICY=contained_images=keep,native_table_pointers=off'
     .\vibeden.ps1 logs -Pack
     .\vibeden.ps1 logs -Push
     .\vibeden.ps1 tests
@@ -117,6 +120,95 @@ function Get-GitInfo($dir) {
 
 function Get-ProfileNames($cfg) {
     return @($cfg.Profiles.Keys | Sort-Object)
+}
+
+# Variables whose value is a comma list: composing two profiles joins their items instead of conflicting.
+$ListVariables = @('EDEN_POLICY', 'EDEN_LIST_DIAG')
+
+# Adds $vars to $into. A variable set twice to different values is an error, except the list variables, whose items
+# are joined; two EDEN_POLICY items with the same key and different values are an error too (the emulator would take
+# one of them, and the run would not be the one asked for).
+function Merge-ProfileVars($into, $vars, $origin) {
+    foreach ($k in @($vars.Keys)) {
+        $v = [string]$vars[$k]
+        if (-not $into.ContainsKey($k) -or $into[$k] -eq $v) { $into[$k] = $v; continue }
+        if ($ListVariables -notcontains $k) {
+            throw "$k gets '$($into[$k])' and '$v' (from $origin): one variable, two values. Keep one."
+        }
+        $items = [System.Collections.Generic.List[string]]::new()
+        foreach ($item in (("$($into[$k]),$v") -split ',')) {
+            $item = $item.Trim()
+            if (-not $item -or $items.Contains($item)) { continue }
+            $key = ($item -split '=', 2)[0]
+            $clash = @($items | Where-Object { ($_ -split '=', 2)[0] -eq $key -and $_ -ne $item })
+            if ($key -ne $item -and $clash.Count -gt 0) {
+                throw "$k sets '$($clash[0])' and '$item' (from $origin): one key, two values. Keep one."
+            }
+            $items.Add($item)
+        }
+        $into[$k] = $items -join ','
+    }
+}
+
+# What to run, from a profile spec: a profile name or its number in the list, several of them composed ("base keep",
+# "base+keep"), NAME=value pairs typed on the spot, or a mix ("base EDEN_POLICY=contained_images=keep"). Separators:
+# spaces, ';' or '+'. Quotes are optional and removed: no EDEN_* value needs one, and a quote left in the value would
+# reach the emulator as part of it. Returns @{ Label; Vars; Spec; Custom }: Label names the log file.
+function Resolve-ProfileSpec($cfg, $spec) {
+    $spec = "$spec".Trim()
+    $names = @(Get-ProfileNames $cfg)
+    if (-not $spec) { throw "No profile given. Profiles: $($names -join ', ')" }
+    if ($cfg.Profiles.ContainsKey($spec)) {
+        return @{ Label = $spec; Vars = $cfg.Profiles[$spec]; Spec = $spec; Custom = $false }
+    }
+    $vars = @{}
+    $labels = @()
+    $typed = $false
+    $tokens = @([regex]::Matches($spec, '(?:[^\s;+"'']|"[^"]*"|''[^'']*'')+') | ForEach-Object { $_.Value })
+    foreach ($token in $tokens) {
+        $plain = $token.Replace('"', '').Replace("'", '')
+        if ($plain -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
+            $name = $Matches[1]; $value = $Matches[2].Trim()
+            if (-not $value) { throw "$name has no value in '$token' (an empty value would unset it; leave it out instead)." }
+            Merge-ProfileVars $vars @{ $name = $value } "'$token'"
+            $typed = $true
+            continue
+        }
+        $profileName = $null
+        if ($cfg.Profiles.ContainsKey($plain)) { $profileName = $plain }
+        elseif ($plain -match '^\d{1,4}$') {
+            $n = [int]$plain
+            if ($n -lt 1 -or $n -gt $names.Count) { throw "No profile number $plain (1 to $($names.Count))." }
+            $profileName = $names[$n - 1]
+        }
+        if (-not $profileName) {
+            throw "'$token' is neither a profile nor NAME=value. Profiles: $($names -join ', ')"
+        }
+        Merge-ProfileVars $vars $cfg.Profiles[$profileName] "profile '$profileName'"
+        $labels += $profileName
+    }
+    if ($tokens.Count -eq 0) { throw "Nothing to run in '$spec'." }
+    # A composition of named profiles keeps their names in the log file; anything typed is 'custom' (the .info lists
+    # every variable either way).
+    $label = if ($typed) { 'custom' } else { $labels -join '+' }
+    return @{ Label = $label; Vars = $vars; Spec = $spec; Custom = $true }
+}
+
+# The custom specs run lately, newest first, next to the local config so they survive checkouts and deploys.
+function Get-RecentSpecsPath($cfg) {
+    return Join-Path ([System.IO.Path]::GetDirectoryName((Resolve-Path $cfg.Path).Path)) 'vibeden.recent.txt'
+}
+
+function Get-RecentSpecs($cfg) {
+    $path = Get-RecentSpecsPath $cfg
+    if (-not (Test-Path $path)) { return @() }
+    return @(Get-Content $path | Where-Object { "$_".Trim() })
+}
+
+function Add-RecentSpec($cfg, $spec) {
+    $recent = @($spec) + @(Get-RecentSpecs $cfg | Where-Object { $_ -ne $spec }) | Select-Object -First 8
+    try { Set-Content (Get-RecentSpecsPath $cfg) $recent -Encoding UTF8 }
+    catch { Write-Host "NOTE: could not save the recent specs ($($_.Exception.Message))." -ForegroundColor Yellow }
 }
 
 # The EDEN_* names the emulator's source reads in a tree (the tests' own variables are left out), to catch a
@@ -354,12 +446,11 @@ function Invoke-Deploy($cfg, $tree) {
 
 # ---------------------------------------------------------------------------------------------- run
 
-function Invoke-Run($cfg, $tree, $profileName) {
-    if (-not $profileName) { throw "run needs -Profile <name>. Profiles: $((Get-ProfileNames $cfg) -join ', ')" }
-    if (-not $cfg.Profiles.ContainsKey($profileName)) {
-        throw "Unknown profile '$profileName'. Profiles: $((Get-ProfileNames $cfg) -join ', ')"
-    }
-    $vars = $cfg.Profiles[$profileName]
+function Invoke-Run($cfg, $tree, $spec) {
+    if (-not "$spec".Trim()) { throw "run needs -Profile <name, composition or NAME=value list>. Profiles: $((Get-ProfileNames $cfg) -join ', ')" }
+    $resolved = Resolve-ProfileSpec $cfg $spec
+    $profileName = $resolved.Label
+    $vars = $resolved.Vars
     $install = $cfg.Install
     $name = Get-DeployedName $cfg $tree
     $exe = Join-Path $install "$name.exe"
@@ -369,13 +460,18 @@ function Invoke-Run($cfg, $tree, $profileName) {
     $log = Join-Path $logDir 'eden_log.txt'
 
     # The run gets exactly the profile: every EDEN_* variable of this session is cleared first and put back after.
+    # A non-EDEN variable the profile sets (a typed DXVK_HUD, say) is saved too, so the session gets its value back.
     $saved = @{}
     Get-ChildItem Env: | Where-Object { $_.Name -like 'EDEN_*' } | ForEach-Object { $saved[$_.Name] = $_.Value }
-    foreach ($k in $saved.Keys) { Remove-Item "Env:$k" }
+    foreach ($k in $vars.Keys) {
+        if (-not $saved.ContainsKey($k) -and (Test-Path "Env:$k")) { $saved[$k] = (Get-Item "Env:$k").Value }
+    }
+    foreach ($k in @($saved.Keys)) { Remove-Item "Env:$k" }
     foreach ($k in $vars.Keys) { Set-Item "Env:$k" ([string]$vars[$k]) }
 
     $start = Get-Date
     Write-Host "Running $name.exe with profile '$profileName':" -ForegroundColor Cyan
+    if ($resolved.Custom) { Write-Host "  spec: $($resolved.Spec)" }
     $deployedCommit = Get-DeployedCommit $cfg $tree
     if ($deployedCommit) { Write-Host "  build: $deployedCommit" }
     else { Write-Host "  build: unknown (no BUILD-INFO-$name.txt; deploy with this script to record it)" -ForegroundColor Yellow }
@@ -416,14 +512,15 @@ function Invoke-Run($cfg, $tree, $profileName) {
     }
 
     if ((Test-Path $log) -and ((Get-Item $log).LastWriteTime -ge $start)) {
-        $savedLog = Save-RunLog $cfg $tree $profileName $log $start $notes
+        $savedLog = Save-RunLog $cfg $tree $profileName $vars $log $start $notes $(if ($resolved.Custom) { $resolved.Spec })
         Show-RunReport $cfg $savedLog
     } else {
         Write-Host "No new log at $log." -ForegroundColor Yellow
     }
+    if ($resolved.Custom) { Add-RecentSpec $cfg $resolved.Spec }
 }
 
-function Save-RunLog($cfg, $tree, $profileName, $log, $start, $notes = @()) {
+function Save-RunLog($cfg, $tree, $profileName, $vars, $log, $start, $notes = @(), $spec = $null) {
     # The deployed build, from its BUILD-INFO: the tree may be on another commit by now.
     $name = Get-DeployedName $cfg $tree
     $infoFile = Join-Path $cfg.Install "BUILD-INFO-$name.txt"
@@ -443,8 +540,8 @@ function Save-RunLog($cfg, $tree, $profileName, $log, $start, $notes = @()) {
     $file = Join-Path $out "${stamp}_${tree}_${profileName}_${short}.txt"
     Copy-Item $log $file
     # A header the planner reads first: which build and which variables this log really is.
-    $vars = $cfg.Profiles[$profileName]
     $header = @("# Vibeden run: tree=$tree exe=$name.exe profile=$profileName")
+    if ($spec) { $header += "# profile spec: $spec" }
     if ($info.Count -gt 0) { foreach ($l in $info) { $header += "# $l" } }
     else { $header += "# WARNING: $infoFile not found; the build of this run is unknown" }
     foreach ($k in ($vars.Keys | Sort-Object)) { $header += "# $k=$($vars[$k])" }
@@ -670,15 +767,19 @@ function Show-Staleness($cfg) {
     }
 }
 
-# The menu's profile prompt: a name, or the number shown in the status above it.
+# The menu's profile prompt: anything Resolve-ProfileSpec takes, or r<n> for a recent custom spec listed above it.
 function Read-ProfileChoice($cfg) {
-    $names = @(Get-ProfileNames $cfg)
-    $answer = "$(Read-Host 'Profile (number or name)')".Trim()
-    if ($cfg.Profiles.ContainsKey($answer)) { return $answer }
-    if ($answer -match '^\d{1,4}$') {
-        $n = [int]$answer
-        if ($n -ge 1 -and $n -le $names.Count) { return $names[$n - 1] }
-        throw "No profile number $answer (1 to $($names.Count))."
+    $recent = @(Get-RecentSpecs $cfg)
+    if ($recent.Count -gt 0) {
+        Write-Host 'Recent custom runs:'
+        for ($i = 0; $i -lt $recent.Count; $i++) { Write-Host ("  r{0}) {1}" -f ($i + 1), $recent[$i]) }
+    }
+    Write-Host 'Profile: a number or name; several to compose (base keep); NAME=value pairs (base EDEN_POLICY=x=y); r<n>.'
+    $answer = "$(Read-Host 'Profile')".Trim()
+    if ($answer -match '^r(\d{1,2})$') {
+        $n = [int]$Matches[1]
+        if ($n -lt 1 -or $n -gt $recent.Count) { throw "No recent spec r$n." }
+        return $recent[$n - 1]
     }
     return $answer
 }

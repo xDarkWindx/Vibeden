@@ -68,7 +68,7 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
   the run next to it. `-NoWait` starts it without waiting; that run's log is not saved (copy it by hand).
 - The diagnostic has one session per game session (validated 2026-11-07): loading another game in the same process
   starts clean. The variables are still read once per process, so a different profile needs a new run.
-- In the menu, the profile prompt takes the name or the number shown in the list.
+- In the menu, the profile prompt takes anything `-Profile` takes (below), plus `r<n>` for a recent custom run.
 
 ## Profiles
 
@@ -79,3 +79,26 @@ mytest = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_merge=off' }
 The variables and their values are in `docs/env-switches.md`. The example file keeps three groups: everyday profiles,
 the arms of the open A/B runs and, commented, the ones already done. A
 variable that leaves the code leaves the example in the same commit; `run` warns if a local profile still sets it.
+
+**Without editing the file.** `-Profile` (and the menu prompt) also takes:
+
+| Spec | Runs with |
+| --- | --- |
+| `base keep` or `base+keep` | the variables of both profiles |
+| `base EDEN_POLICY=contained_images=keep` | `base` plus a variable typed on the spot |
+| `EDEN_BACK_THREAD_STATS=1; EDEN_LIST_DIAG=pop,blk` | only the typed variables |
+| `2 9` | profiles by their number in the list |
+
+- Separators: spaces, `;` or `+`. Quotes are optional and removed (`EDEN_POLICY="a=b,c=d"` is the same as without
+  them): no `EDEN_*` value needs one, and a quote kept in the value would reach the emulator as part of it. A value
+  with a space needs quotes.
+- Composing: the same variable with the same value in two parts is fine (`base` and `keep` both set the statistics).
+  `EDEN_POLICY` and `EDEN_LIST_DIAG` are comma lists, so their items are joined (`keep tpoff` runs with
+  `EDEN_POLICY=contained_images=keep,native_table_pointers=off`). Any other variable with two values, or one policy key
+  with two values, stops the run with the two values: the run would not be the one asked for.
+- The log file is named after the composed profiles (`base+keep`), or `custom` when something was typed; the `.info`
+  has the spec and every variable either way.
+- Every custom spec that ran goes to `vibeden.recent.txt` next to the config (newest first, eight kept); the menu lists
+  them as `r1`, `r2`, ... A one-off run does not need a profile in the file any more: keep the file for the profiles
+  you reuse, and arms you compose.
+- A typed variable outside `EDEN_*` (a driver's, say) is set for the run and the session gets its old value back.
