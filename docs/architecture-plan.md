@@ -1645,7 +1645,7 @@ native-shader-harness rodaram (6 de 6), mas cobrem o lowering, não este arquivo
   - **R8, R9, R11, R12:** sem defeito documentado atrás (R8, R11), mudança de como as chaves são lidas que mexe nos perfis
     do usuário (R9) ou levantamento ainda por fazer (R12). Entram quando a área for tocada, como manda `AGENTS.md` 4.
 
-#### 12.6.11 A branch rebaseada sobre o `dev` `b5ebb5b7`: correspondência de SHAs (planejador, 2026-11-14)
+#### 12.6.12 A branch rebaseada sobre o `dev` `b5ebb5b7`: correspondência de SHAs (planejador, 2026-11-14; era 12.6.11 nesta branch até `df76cfc1`: o número 12.6.11 é do parecer do revisor, que está no `dev` `c6fb0b19`)
 
 O usuário passou o `dev` ao revisor e a outro planejador; esta linha segue na branch `refactor-lowering`, que foi rebaseada
 sobre o `dev` `b5ebb5b7` (que já tem a fase 2 de M17 e a ordem das escritas de compute, `native-shader-gaps.md` S16.44). Os
@@ -1654,6 +1654,70 @@ relatos 12.6.1 a 12.6.10 citam os SHAs de antes; valem os de depois: `a4a82e49` 
 `msvc-check` sobre `b5ebb5b7`, 62 arquivos, 62 conferidos, 0 achados; `code_index --check` 0 problemas;
 `policy-harness/run.sh` verde; `fingerprint.sh check` OK (digest `1c938d85`, revisão 7, cache do Vulkan 46). O estado desta
 linha daqui em diante: `docs/handoff-branch.md`.
+
+#### 12.6.13 Fechamento dos bloqueantes R1-B1 e R5-B1 do parecer do revisor (planejador, 2026-11-14; parecer em `architecture-plan.md` 12.6.11 **do `dev`** `c6fb0b19` e `history/reviewer-2026-11-14.md` 2.3 e 2.4 de lá; código lido nesta branch em `df76cfc1`)
+
+Os dois procedem (conferidos pelo planejador no código, abaixo). Nenhum é contestado. O delta volta ao revisor só
+nesses dois pontos.
+
+**R1-B1, a impressão digital aceita execução fatal (verificado).** `tools/native-shader-harness/fingerprint.sh` guarda o
+retorno do caso em `status` e só o imprime; os totais saem de um `grep` do log; `fingerprint.py`, `measure`, só exige a
+palavra `test cases` nos totais. Um caso morto por sinal imprime totais do Catch2 e vira referência válida.
+
+Desenho do reparo (classe localizada; ferramenta de verificação, não mecânica):
+1. **O retorno do caso chega ao medidor** (um arquivo `status.txt` na pasta da rodada, escrito pelo wrapper) e é
+   conferido contra os totais: o Catch2 devolve o número de casos falhados (no máximo 255). Recusa, em `write`, `check`
+   e `check-modules`, com mensagem que diz o motivo e saída diferente de 0: retorno de sinal ou de `timeout` (124, 137
+   e todo valor de 128 para cima); retorno diferente do número de casos falhados que os totais dizem; totais ausentes,
+   repetidos ou que não casam com a forma exata do Catch2; log com a faixa de erro fatal do Catch2 (`due to a fatal
+   error condition`, linha de sinal `SIG… - `) ou com `terminate called`; nenhum caso selecionado (`No test cases
+   matched`, zero casos); número de casos diferente do que o wrapper espera para o filtro (constante no script, hoje
+   3, dita no cabeçalho dele).
+2. **Rodada completa:** o caso oculto escreve, no fim normal do laço sobre a pasta, uma **linha de fecho** no
+   `EDEN_NATIVE_INFO_REPORT` (programas lidos, traduzidos, emitidos e recusados). O medidor recusa a rodada sem a linha
+   de fecho ou com contagens que não batem com as linhas do relatório e com os módulos em disco. A linha de fecho não
+   entra no digest por programa (o medidor a separa), para que os digests de hoje continuem comparáveis; o arquivo
+   `docs/dumps/translation.fingerprint` é regenerado só se o formato pedir, e o relato diz.
+3. **As falhas conhecidas do corpus continuam aceitas pelo que são:** um caso falhado por asserção (as 14 traduções de
+   compute recusadas, 7.9.47), com retorno igual ao número de casos falhados. Não se confunde com execução inválida.
+4. **Validade antes da revisão:** as recusas acima rodam antes de qualquer comparação de revisão ou de base; subir a
+   revisão não transforma rodada inválida em sucesso.
+5. **Nenhum pipeline do wrapper pode engolir um retorno** (`sh` não tem `pipefail`): comandos cujo retorno importa
+   escrevem em arquivo e são conferidos um a um. O mesmo padrão em `ir_suite.sh` no trecho que o wrapper usa é
+   conferido e dito no relato (S16-B1 do `dev` é o `proof.sh`, de quem cuida do `dev`).
+6. **Testes** (`test_fingerprint.py`, com o medidor real): sinal fatal com totais do Catch2 (o caso do revisor),
+   retorno 139 com totais normais, retorno que não bate com os totais, totais ausentes, seleção vazia, relatório sem
+   linha de fecho, linha de fecho com contagem que não bate, e a rodada válida com a falha conhecida aceita. Cada um
+   cai sem o código (mutação dita). A rodada completa do zip continua OK e comparável.
+
+**R5-B1, o resumo de saúde esconde degradação de outro pipeline (verificado; o defeito é do desenho 12.6.6, que mandava
+somar só na primeira vez do hash).** `video_core/health.h`, `NoteProgramHealth`: depois da primeira `Info` de um hash,
+toda outra é descartada. O mesmo programa tem `Info` diferente por pipeline (ambiente, variantes de cbuf).
+
+Desenho do reparo (classe localizada):
+1. **Agregação por programa e por entrada, pelo máximo.** O ledger guarda, por hash, a contagem de cada entrada de
+   `Shader::DEGRADATIONS` (zero no começo). A cada `NoteProgramHealth(info, hash, native)`, para cada entrada dita
+   (`DegradationSaidFor`): se a contagem nova passa da guardada, as ocorrências da sessão sobem pela diferença, os
+   programas daquela entrada sobem em 1 quando a guardada era zero, e a guardada vira a nova. `programs said` conta
+   os hashes com alguma entrada diferente de zero, uma vez.
+2. **Propriedades, que os testes provam:** degradação nova numa variante posterior aparece; a ordem de construção dos
+   pipelines não muda o resumo (o máximo é comutativo); a repetição idêntica não muda nada; contagem menor depois de
+   maior não diminui. Por que máximo e não soma: as variantes de um programa repetem quase todas as ocorrências, e a
+   soma contaria o mesmo ponto do código uma vez por pipeline.
+3. O programa sem nada a dizer continua sem tomar o mutex. O texto do bloco `[Health]` não muda.
+4. **Testes** (`src/tests/video_core/health.cpp`): a sonda do revisor (primeiro `undefined_u32_values=1`, depois
+   `untracked_global_accesses=1`, mesmo hash: `translation image 1`); as duas ordens dão o mesmo retrato; repetição
+   idêntica; 3 depois 5 e 5 depois 3 dão 5; dois hashes somam. Mutações ditas (a de voltar ao "primeiro hash vence"
+   tem de derrubar).
+
+**Deixas do mesmo parecer, decididas aqui:**
+- **R5-D1 (o sinal do índice além do pool é quente no Fire Emblem):** aceito como dito no desenho; o custo entra na
+  medida de saldo do FE, e o sinal sai desse ramo se passar do orçamento. Nada a mudar agora.
+- **R7-D1 (7.9-B9, dois bancos viram um candidato):** o defeito veio movido para
+  `ir_opt/global_memory/address_tracking.cpp` (`add_candidate` compara `offset` e `indirect`, sem `index`). O conserto é
+  de quem cuida do `dev`; **esta linha traz o mesmo delta, com o caso de dois bancos, quando ele existir lá**
+  (`handoff-branch.md`). Não é corrigido aqui por conta própria para não haver duas formas do mesmo conserto.
+- **R3-D1:** aceito; o limite e os dois arquivos de fatos já estão ditos em 12.6.3.
 
 ## 13. Critérios de robustez e protótipo
 
