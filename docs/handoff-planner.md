@@ -5,11 +5,11 @@ Atualizado: 2026-11-14, noite · `dev` no commit deste handoff · `main` em `8c3
 ## 1. Agora
 
 - **AGORA (2026-11-14, depois dos pareceres do marco, `fc573c7`):** aprovados R1 (12.13), os níveis das estatísticas
-  (`back-thread-split-plan.md` 3.34) e o slot não mapeado (`gpu-contract-inventory.md` 7.9.62). **Resta só [B] de
-  ferramenta:** S16-B2 (`proof.sh` aceita diretório como destino e sobrescreve a referência; S16.57) e Logs-B1/B2
-  (desde 2026-11-12). Decididos e com o codador num pedido só (`inbox/coder.md`: S16.58, Logs.2, 3.35 com Stats-D1).
-  7.9-D28 adiada (7.9.63); retificação do relato de R1 em 12.14. **Próximo:** ler a entrega, mandar o delta ao revisor
-  e, sem [B], levar o `dev` ao `main` sem merge. Nenhuma rodada no Windows depende disso.
+  (3.34) e o slot não mapeado (7.9.62). Os [B] de ferramenta que restavam (S16-B2, Logs-B1/B2) e Stats-D1 foram
+  entregues pelo codador e integrados no `dev` (`bc1f6fe..6943464`; relatos S16.59, Logs.3, 3.36; conferência do
+  planejador: `proof_tests.sh` 31/31, testes do índice 10 e do `perf_report` 35, `--check` dos logs reais 0 problemas).
+  **Com o revisor como delta: `inbox/reviewer.md` item 32.** Sem [B] nele, o `dev` vai ao `main` sem merge.
+  7.9-D28 adiada (7.9.63); retificação do relato de R1 em 12.14.
 - **PRIMEIRO (2026-11-14, noite): o build `d1930fc` compila e o Ocarina chega à cena 3D** nos dois braços
   (`gpu-contract-inventory.md` 7.9.57 e 7.9.58; `docs/logs/2026-11-14-carga-d1930fc/`). A parada da primeira partida era
   a primeira construção dos quatro computes da fase 2 de M17 (~27 s cada, hipótese forte: compilação no driver, que

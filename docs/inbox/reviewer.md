@@ -229,3 +229,20 @@ Resposta: modelo 4.4; a resposta é o commit do parecer.
 
     Olhar: `Read` passando por `TryRead` (custo para todos os chamadores se o MSVC não expandir a chamada); o caminho
     NVN que passa a contar e avisar; o contador `slot unmapped` incluindo a palavra de tamanho.
+
+32. **Deltas de ferramenta do marco (planejador, 2026-11-14).** É o que falta para o `dev` ir ao `main`.
+
+```text
+Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
+Peça: delta de S16-B2, Logs-B1/B2 (com Logs-D1) e Stats-D1; só delta.
+Faixa: `bc1f6fe..6943464` (`0294abc` S16-B2, `00c2c38` Logs, `9693fde` Stats-D1). Classe: localizada.
+Desenho ou fechamento: `native-shader-gaps.md` S16.58; `logs/README.md` Logs.2; `back-thread-split-plan.md` 3.35.
+Relato: S16.59; Logs.3; 3.36.
+Já rodou, não repetir: `validation-log.md`, a linha do codador e a do planejador de 2026-11-14 sobre essa faixa.
+Mecânicas desde o último lote: nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```
+
+    Olhar: em `frame_numbers`, a linha de dado com frametime vazio só é aceita como a primeira (confere com o escritor
+    `CsvText` de `frame_stats.h`?); `.gz` fora do padrão `RUN` lido como log; o texto novo de ausência quando os
+    relatórios da janela têm grupos diferentes.
