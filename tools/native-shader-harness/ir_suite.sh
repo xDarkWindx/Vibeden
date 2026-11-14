@@ -18,6 +18,11 @@
 #        NATIVE_IR_TEST  test file of src/tests/video_core to build (default native_shader.cpp); the hidden case of
 #                        dumped shaders, [.native-shader-captured], is native_shader_captured.cpp (Smell-D12)
 #        NATIVE_IR_BACKEND_OBJ  SPIR-V backend and Sirit objects to link (for EDEN_NATIVE_SPIRV_CHECK)
+#        NATIVE_IR_VIDEO_ENV=1  also builds and links src/video_core/shader_environment.cpp (the environments and the
+#                        disk pipeline cache file: SerializePipeline, LoadPipelines, RewritePipelineFile), for the
+#                        cases that serialize and read records ([pipeline-cache-file], docs/speed-round.md V7.2; the
+#                        storage pointer round trip of native_shader.cpp). What it reaches beyond them (GPU memory, the
+#                        engines, common/fs, the policies) is still not linked and crashes visibly.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd -P)
@@ -40,7 +45,8 @@ fi
 
 flags="-std=c++20 -O0 -g0 -w -DFMT_HEADER_ONLY -I $out/fmtinc -I $out/spvinc -I $root/src"
 list="$out/sources.txt"
-(cd "$root" && find src/shader_recompiler/frontend src/shader_recompiler/ir_opt -name '*.cpp'; find src/shader_recompiler -maxdepth 1 -name '*.cpp'; echo src/common/assert.cpp; echo src/common/cityhash.cpp; echo src/common/settings.cpp; echo src/common/settings_common.cpp; echo tools/native-shader-harness/log_stub.cpp) | sort -u > "$list"
+(cd "$root" && find src/shader_recompiler/frontend src/shader_recompiler/ir_opt -name '*.cpp'; find src/shader_recompiler -maxdepth 1 -name '*.cpp'; echo src/common/assert.cpp; echo src/common/cityhash.cpp; echo src/common/settings.cpp; echo src/common/settings_common.cpp; echo tools/native-shader-harness/log_stub.cpp
+    [ "${NATIVE_IR_VIDEO_ENV:-0}" = 1 ] && echo src/video_core/shader_environment.cpp || true) | sort -u > "$list"
 
 # Objects come from a generated Makefile with header dependency tracking (-MMD): a changed header rebuilds every
 # consumer, a failing compile fails this script (make stops, and .DELETE_ON_ERROR removes the half-written object), and

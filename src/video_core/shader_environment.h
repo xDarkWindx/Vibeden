@@ -25,6 +25,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/mesh_state.h"
+#include "video_core/pipeline_cache_compaction.h"
 
 namespace Tegra {
 class Memorymanager;
@@ -394,8 +395,27 @@ void SerializePipeline(const Key& key, const Envs& envs, const std::filesystem::
     SerializePipeline(std::span(reinterpret_cast<const char*>(&key), sizeof(key)), std::span(envs.data(), envs.size()), filename, cache_version);
 }
 
-void LoadPipelines(std::stop_token stop_loading, const std::filesystem::path& filename, u32 expected_cache_version,
-    Common::UniqueFunction<void, std::ifstream&, FileEnvironment> load_compute,
+/// docs/speed-round.md V7.2 item 3: what LoadPipelines read of the file, so that the load can rewrite it without the
+/// records it could not use (video_core/pipeline_cache_compaction.h).
+struct PipelineFileRead {
+    bool read{};        ///< The file existed with the expected version and its records were read (it was not dropped)
+    bool read_to_end{}; ///< Every record was read, up to the end of the file (no stop, no error)
+    u64 header_size{};
+    u64 file_size{};
+    /// [begin, end) in bytes of each record, in the order the callbacks were called (one entry per call).
+    std::vector<PipelineCacheCompaction::Range> records;
+};
+
+PipelineFileRead LoadPipelines(std::stop_token stop_loading, const std::filesystem::path& filename,
+    u32 expected_cache_version, Common::UniqueFunction<void, std::ifstream&, FileEnvironment> load_compute,
     Common::UniqueFunction<void, std::ifstream&, std::vector<FileEnvironment>> load_graphics);
+
+/// V7.2 item 3: rewrites `filename` with only the byte ranges `keep` of it, through `<filename>.compact`, written,
+/// closed and checked, then renamed over it. The file must still be `expected_size` bytes (as it was read) and the
+/// new one `expected_after`. Returns false after an error line when anything fails: the temporary file is removed and
+/// `filename` is left as it was. Only for a file nothing else writes meanwhile (the caller's contract).
+[[nodiscard]] bool RewritePipelineFile(const std::filesystem::path& filename,
+                                       std::span<const PipelineCacheCompaction::Range> keep, u64 expected_size,
+                                       u64 expected_after);
 
 } // namespace VideoCommon

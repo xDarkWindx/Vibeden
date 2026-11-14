@@ -1366,10 +1366,13 @@ void SerializePipeline(std::span<const char> key, std::span<const GenericEnviron
     }
 }
 
-void LoadPipelines(
+namespace {
+/// LoadPipelines' reading; `result` says how far it got (V7.2 item 3).
+void ReadPipelineFile(
     std::stop_token stop_loading, const std::filesystem::path& filename, u32 expected_cache_version,
-    Common::UniqueFunction<void, std::ifstream&, FileEnvironment> load_compute,
-    Common::UniqueFunction<void, std::ifstream&, std::vector<FileEnvironment>> load_graphics) try {
+    Common::UniqueFunction<void, std::ifstream&, FileEnvironment>& load_compute,
+    Common::UniqueFunction<void, std::ifstream&, std::vector<FileEnvironment>>& load_graphics,
+    PipelineFileRead& result) try {
     std::ifstream file(filename, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
         return;
@@ -1403,12 +1406,17 @@ void LoadPipelines(
         }
         return;
     }
+    result.read = true;
+    result.header_size = static_cast<u64>(file.tellg());
+    result.file_size = static_cast<u64>(end);
     size_t entries{};
     while (file.tellg() != end) {
         if (stop_loading.stop_requested()) {
             LOG_INFO(Common_Filesystem, "Pipeline cache load stopped after {} entries", entries);
             return;
         }
+        // V7.2 item 3: the record's bytes, from its env count to the end of its key (read by the callback).
+        const u64 record_begin = static_cast<u64>(file.tellg());
         u32 num_envs{};
         file.read(reinterpret_cast<char*>(&num_envs), sizeof(num_envs));
         std::vector<FileEnvironment> envs(num_envs);
@@ -1420,8 +1428,10 @@ void LoadPipelines(
         } else {
             load_graphics(file, std::move(envs));
         }
+        result.records.push_back({record_begin, static_cast<u64>(file.tellg())});
         ++entries;
     }
+    result.read_to_end = true;
     LOG_INFO(Common_Filesystem, "Pipeline cache read {} entries ({} bytes)", entries,
              static_cast<s64>(end));
 
@@ -1431,6 +1441,94 @@ void LoadPipelines(
         LOG_ERROR(Common_Filesystem, "Failed to delete pipeline cache file {}",
                   Common::FS::PathToUTF8String(filename));
     }
+    // The file is gone (or could not be removed): nothing of it is to be rewritten.
+    result.read_to_end = false;
+}
+
+/// The path as UTF-8 for a log line, without common/fs (the cloud harness of the file round trip does not link it).
+std::string Utf8Path(const std::filesystem::path& path) {
+    const std::u8string text = path.u8string();
+    return std::string(text.begin(), text.end());
+}
+
+/// Copies the ranges of `filename` into `temporary`; an empty result is success, otherwise what failed. Both streams
+/// are closed when it returns, so the caller can remove or rename the files (Windows refuses an open one).
+std::string CopyRanges(const std::filesystem::path& filename, const std::filesystem::path& temporary,
+                       std::span<const PipelineCacheCompaction::Range> keep) {
+    std::ifstream input(filename, std::ios::binary);
+    if (!input.is_open()) {
+        return "the file could not be opened";
+    }
+    std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+    if (!output.is_open()) {
+        return "the new file could not be created";
+    }
+    std::vector<char> buffer(size_t{1} << 20);
+    for (const PipelineCacheCompaction::Range& range : keep) {
+        input.seekg(static_cast<std::streamoff>(range.begin));
+        for (u64 left = range.end - range.begin; left != 0;) {
+            const u64 chunk = std::min<u64>(left, buffer.size());
+            if (!input.read(buffer.data(), static_cast<std::streamsize>(chunk))) {
+                return "reading the file failed";
+            }
+            if (!output.write(buffer.data(), static_cast<std::streamsize>(chunk))) {
+                return "writing the new file failed";
+            }
+            left -= chunk;
+        }
+    }
+    output.close();
+    if (output.fail()) {
+        return "closing the new file failed";
+    }
+    return {};
+}
+} // Anonymous namespace
+
+PipelineFileRead LoadPipelines(
+    std::stop_token stop_loading, const std::filesystem::path& filename, u32 expected_cache_version,
+    Common::UniqueFunction<void, std::ifstream&, FileEnvironment> load_compute,
+    Common::UniqueFunction<void, std::ifstream&, std::vector<FileEnvironment>> load_graphics) {
+    PipelineFileRead result;
+    ReadPipelineFile(stop_loading, filename, expected_cache_version, load_compute, load_graphics, result);
+    return result;
+}
+
+bool RewritePipelineFile(const std::filesystem::path& filename,
+                         std::span<const PipelineCacheCompaction::Range> keep, u64 expected_size,
+                         u64 expected_after) {
+    std::filesystem::path temporary = filename;
+    temporary += ".compact";
+    const auto fail = [&](std::string_view what) {
+        LOG_ERROR(Common_Filesystem,
+                  "[Shaders] pipeline cache file not rewritten: {}; the old file is kept as it was ({})", what,
+                  Utf8Path(filename));
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        return false;
+    };
+    std::error_code error;
+    const u64 size = std::filesystem::file_size(filename, error);
+    if (error) {
+        return fail("its size could not be read: " + error.message());
+    }
+    if (size != expected_size) {
+        return fail("it is " + std::to_string(size) + " bytes, " + std::to_string(expected_size) +
+                    " when it was read: something wrote to it");
+    }
+    if (const std::string copy_error = CopyRanges(filename, temporary, keep); !copy_error.empty()) {
+        return fail(copy_error);
+    }
+    const u64 written = std::filesystem::file_size(temporary, error);
+    if (error || written != expected_after) {
+        return fail("the new file is " + std::to_string(written) + " bytes, " + std::to_string(expected_after) +
+                    " expected");
+    }
+    std::filesystem::rename(temporary, filename, error);
+    if (error) {
+        return fail("replacing it failed: " + error.message());
+    }
+    return true;
 }
 
 } // namespace VideoCommon

@@ -10,7 +10,10 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
 - Recurring harnesses: `list-diag-harness`, `frame-stats-harness`, `gpu-contract-harness`, `policy-harness`,
   `native-shader-harness`, `native-hmma-harness`, `upload-reorder-harness`, `usage-tracker-bench` (microbenchmark).
   `frame-stats-harness` also has `setting.sh` and `setting-mutants.py`: the FrameStats window option from the real
-  `common/settings.h` and `settings.cpp` to the session's window (fetches the fmt 10 headers once).
+  `common/settings.h` and `settings.cpp` to the session's window (fetches the fmt 10 headers once), and
+  `compaction-mutants.sh`: the compaction plan of the disk pipeline cache file (`video_core/pipeline_cache_compaction.h`,
+  `docs/speed-round.md` V7.2). `native-shader-harness/ir_suite.sh` with `NATIVE_IR_VIDEO_ENV=1` also links
+  `video_core/shader_environment.cpp`, for the cases that write and read that file (`[pipeline-cache-file]`).
 - Per-item harnesses: `query-segments-harness`, `query-publication-harness`, `storage-cache-harness`,
   `command-list-harness`, `memory-tracker-harness`, `address-arbiter-harness`, `nx2-audio-harness`, `audio-sink-harness`,
   `native-av1-harness`, `native-video-name-harness`, `native-interpolation-harness`, `qmd-harness`,
