@@ -21,7 +21,7 @@ diagnósticos de suspensão e as escritas perdidas).
 
 | Arquivo | Conteúdo |
 | --- | --- |
-| `contracts.h` | `Dependency`, `Transfer`, `MemoryContract`, `VisibilityRule` (com `AfterSatisfiedDependency`, `ExactDrain` e o controle `NeverWait`) e `ListFetchConsumer`. É o que vai para `src/video_core/` no T3. |
+| `contracts.h` | `Dependency`, `Transfer`, `MemoryContract`, `VisibilityRule` (com `AfterSatisfiedDependency`, `ExactDrain`, `Cut` e o controle `NeverWait`) e `ListFetchConsumer`. É o que vai para `src/video_core/` no T3. |
 | `model.h`, `model.cpp` | Ring SPSC, frente (canais, consumidor, CPU do jogo), thread de trás (filtro de páginas, uploads, cópias ordenadas, conferência de escrita perdida) e "GPU" (único dono do buffer do host). |
 | `cases.cpp` | Os casos, com a versão esperada de cada fetch escrita à mão, e o executor. |
 
@@ -170,6 +170,29 @@ Negativos dos mecanismos (cada um desliga uma peça e tem de falhar com as duas 
 
 `NeverWait` é um controle do harness, não o comportamento atual do emulador: mostra quais casos dependem
 de alguma espera da regra.
+
+### Regra `cut` (etapa 1 das command lists escritas pela GPU, `docs/gpu-produced-data-plan.md` 15.12 e 15.13)
+
+`Cut` é a regra que o emulador implementa com `EDEN_POLICY=gpu_written_lists=cut`: antes da busca, espera a trás passar a
+última **espera do host** do canal (entrada com bit `sync`, acquire de semáforo, acquire de syncpoint); **WFI não é
+corte**. A cópia pedida depois é ordenada depois de tudo o que foi mandado, como o caminho positivo do `DmaPusher`
+(`DrainBack` antes do download). A expectativa de um caso para `cut` é a de `exact-drain`, salvo `Case::cut`: os casos
+em que a versão esperada inclui um produtor que só um WFI (ou nada) separa da busca ficam **informativos** (15.12: esse
+produtor pode ou não aparecer), com o resultado relatado: `first_write`, `no_dependency`, `cpu_reuse`, `two_producers`,
+`producer_after_wait_new_page`, `partial_page_write`, `remap`, `never_arrives`, `never_arrives_continue`,
+`stale_empty_transfer` e `stale_two_pages` falham sob `cut` (`WordMismatch`), e passam sob `exact-drain`. Os negativos
+de mecanismo (`cpu_reuse_no_hold`, `partial_page_write_page_upload`, `remap_ignore_valid_until`) continuam com a
+expectativa de `exact-drain` e falham do mesmo jeito.
+
+| Caso | Roteiro | Prova |
+| --- | --- | --- |
+| `first_write_sync` | `first_write` com o bit `sync` no lugar do WFI | o produtor antes do corte entra na versão |
+| `producer_before_cut_new_page` | P1, WFI, P2 em página nova, bit `sync`, busca | o corte cobre P2, que nenhuma página marcada antecipava |
+| `partial_page_write_sync` | `partial_page_write` com o bit `sync` | o mesmo, com a escrita da CPU ao lado |
+| `cpu_reuse_sync` | `cpu_reuse` com o bit `sync` | a reescrita da CPU depois da conclusão antecipada não entra; o produtor, sim |
+
+Mutações da regra (2026-11-14, relato em `docs/gpu-produced-data-plan.md` 15.18): ignorar o bit `sync` como corte e
+não esperar nunca derrubam as quatro variantes e `small_args_new_page`.
 
 ### Blocos de 64 bytes (segundo problema, separado da janela do pop)
 

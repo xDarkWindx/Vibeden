@@ -164,6 +164,10 @@ struct Case {
     ModelKnobs knobs{};
     Expect after_satisfied = Expect::MustPass();
     Expect exact_drain = Expect::MustPass();
+    // The rule cut (docs/gpu-produced-data-plan.md 15.13): unset means the same as exact_drain. A case whose expected
+    // words include a producer pushed after the last host-level wait before the fetch (only a WFI between them, or
+    // nothing) is outside what cut guarantees (15.12: such a producer may or may not appear): Informative, reported.
+    std::optional<Expect> cut;
     // Overrides for the host-early mode; unset means the same as in host-deferred.
     std::optional<Expect> early_after_satisfied;
     std::optional<Expect> early_exact_drain;

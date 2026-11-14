@@ -209,6 +209,37 @@ public:
     }
 };
 
+// docs/gpu-produced-data-plan.md 15.12 and 15.13 step 1, the rule the emulator implements (policy gpu_written_lists=cut):
+// the version an entry consumes is the one at the last host-level wait before it in its channel: an entry with the
+// sync bit, a semaphore acquire or a syncpoint acquire. A WFI is not one (it orders the engines, not the host's fetch).
+// The front waits for the back to pass that point once; a producer after it may or may not be included. The copy the
+// consumer then requests is ordered after everything pushed (DmaPusher: DrainBack before the download), so a page the
+// filter already marked brings every producer up to the entry, as in the emulator's positive path.
+class Cut final : public VisibilityRule {
+public:
+    const char* Name() const override {
+        return "cut";
+    }
+    WaitPlan BeforeFetch(const FetchContext& ctx) const override {
+        if (ctx.new_dependencies == nullptr) {
+            return {};
+        }
+        bool any = false;
+        Seq position = 0;
+        for (const Dependency& dep : *ctx.new_dependencies) {
+            if (dep.kind == DependencyKind::Wfi) {
+                continue;
+            }
+            any = true;
+            position = std::max(position, dep.position);
+        }
+        if (!any) {
+            return {};
+        }
+        return {true, position, "host-level wait (cut)"};
+    }
+};
+
 // Harness-only negative control: never waits beyond what the synchronisation contract
 // already enforces. It is NOT a model of what the emulator does today.
 class NeverWait final : public VisibilityRule {

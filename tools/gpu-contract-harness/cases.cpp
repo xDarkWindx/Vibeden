@@ -173,6 +173,7 @@ std::vector<Case> BuildCases() {
     { // First write: the page was never marked; the producer is still in the ring when
       // the front reaches the entry, with a WFI between them.
         Case c{"first_write", "primeira escrita (WFI entre produtor e fetch)"};
+        c.cut = Expect::Informative(); // 15.12: only a WFI (or nothing) before the fetch
         c.entries[1] = {Page(3), 128};
         c.channels = {{Produce(1, Page(3), 64), Simple(OpKind::Wfi), Submit(1),
                        Fetch(1, 0, Expected(Page(3), 128).Put(0, ProducerValues(1, 64)))}};
@@ -180,6 +181,7 @@ std::vector<Case> BuildCases() {
     }
     { // Negative for the hypothesis: nothing between producer and fetch.
         Case c{"no_dependency", "produtor sem dependencia (negativo da regra)"};
+        c.cut = Expect::Informative(); // 15.12: only a WFI (or nothing) before the fetch
         c.entries[1] = {Page(4), 64};
         c.channels = {{Produce(1, Page(4) + 16, 32), Submit(1),
                        Fetch(1, 0, Expected(Page(4), 64).Put(16, ProducerValues(1, 32)))}};
@@ -210,12 +212,14 @@ std::vector<Case> BuildCases() {
     { // Fast signals completion early; the game sees it and reuses the submitted memory
       // before the emulator fetched the entry. The entry still needs submission + producer.
         Case c{"cpu_reuse", "reuso pela CPU depois de conclusao antecipada"};
+        c.cut = Expect::Informative(); // 15.12: only a WFI (or nothing) before the fetch
         c.entries[1] = {Page(7), 64};
         c.channels = {{Submit(1), Produce(1, Page(7), 32), SyncptIncr(1), Simple(OpKind::Wfi),
                        GuestObserve(1, 1), CpuWrite(Page(7), garbage),
                        Fetch(1, 0, Expected(Page(7), 64).Put(0, ProducerValues(1, 32)))}};
         cases.push_back(c);
         c.name = "cpu_reuse_no_hold";
+        c.cut.reset(); // the mechanism fails under cut as under exact-drain
         c.title = "reuso pela CPU sem segurar escritas (negativo do mecanismo)";
         c.knobs.hold_cpu_writes = false;
         c.after_satisfied = c.exact_drain = Expect::MustFail(FailureKind::WordMismatch);
@@ -223,6 +227,7 @@ std::vector<Case> BuildCases() {
     }
     { // Two producers on the same range, the second one after the wait: the later wins.
         Case c{"two_producers", "dois produtores na mesma faixa (P2 depois da espera)"};
+        c.cut = Expect::Informative(); // 15.12: only a WFI (or nothing) before the fetch
         c.entries[1] = {Page(8), 64};
         c.channels = {{Submit(1), Produce(1, Page(8), 32), Simple(OpKind::Wfi),
                        Produce(2, Page(8), 32),
@@ -233,6 +238,7 @@ std::vector<Case> BuildCases() {
       // is trusted, and P2 is not in it yet. The definition still includes P2.
         Case c{"producer_after_wait_new_page",
                "produtor entre a espera e o fetch, em pagina nova (negativo da regra)"};
+        c.cut = Expect::Informative(); // 15.12: only a WFI (or nothing) before the fetch
         const std::uint32_t va = Page(8) + 992;
         c.entries[1] = {va, 64};
         c.channels = {{Submit(1), Produce(1, va, 32), Simple(OpKind::Wfi), Produce(2, Page(9), 32),
@@ -241,6 +247,47 @@ std::vector<Case> BuildCases() {
                                  .Put(0, ProducerValues(1, 32))
                                  .Put(32, ProducerValues(2, 32)))}};
         c.after_satisfied = Expect::MustFail(FailureKind::WordMismatch);
+        cases.push_back(c);
+    }
+    { // docs/gpu-produced-data-plan.md 15.13: the cases above that order the producer with a WFI only, with the sync
+      // bit of the entry instead (a host-level wait, the cut). The rule cut must see every producer before it.
+        Case c{"first_write_sync", "primeira escrita com bit sync (corte)"};
+        c.entries[1] = {Page(3), 128};
+        c.channels = {{Produce(1, Page(3), 64), Simple(OpKind::SyncBit), Submit(1),
+                       Fetch(1, 0, Expected(Page(3), 128).Put(0, ProducerValues(1, 64)))}};
+        cases.push_back(c);
+    }
+    {
+        Case c{"producer_before_cut_new_page", "produtor em pagina nova antes do corte (P2, depois um WFI e o sync)"};
+        const std::uint32_t va = Page(8) + 992;
+        c.entries[1] = {va, 64};
+        c.channels = {{Submit(1), Produce(1, va, 32), Simple(OpKind::Wfi), Produce(2, Page(9), 32),
+                       Simple(OpKind::SyncBit),
+                       Fetch(1, 0,
+                             Expected(va, 64)
+                                 .Put(0, ProducerValues(1, 32))
+                                 .Put(32, ProducerValues(2, 32)))}};
+        cases.push_back(c);
+    }
+    {
+        Case c{"partial_page_write_sync", "escrita parcial de pagina com bit sync (corte)"};
+        const std::vector<Word> structure{0x51, 0x52, 0x53, 0x54};
+        c.entries[1] = {Page(11), 16};
+        c.channels = {{Produce(1, Page(11), 8), CpuWrite(Page(11) + 8, structure),
+                       Simple(OpKind::SyncBit), Submit(1),
+                       Fetch(1, 0,
+                             Expected(Page(11), 16)
+                                 .Put(0, ProducerValues(1, 8))
+                                 .Put(8, structure))}};
+        cases.push_back(c);
+    }
+    {
+        Case c{"cpu_reuse_sync", "reuso pela CPU depois de conclusao antecipada, com bit sync (corte)"};
+        std::vector<Word> reuse(64, 0xDEADBEEFu);
+        c.entries[1] = {Page(7), 64};
+        c.channels = {{Submit(1), Produce(1, Page(7), 32), SyncptIncr(1), Simple(OpKind::SyncBit),
+                       GuestObserve(1, 1), CpuWrite(Page(7), reuse),
+                       Fetch(1, 0, Expected(Page(7), 64).Put(0, ProducerValues(1, 32)))}};
         cases.push_back(c);
     }
     { // Hyrule Warriors (Lichii 9e33027): compute writes 4 argument words to a page the
@@ -254,6 +301,7 @@ std::vector<Case> BuildCases() {
     { // Lichii b13c4c1 (#103): the CPU writes a small structure next to GPU words on the
       // same page; the upload before the copy must not clobber the GPU words.
         Case c{"partial_page_write", "escrita parcial de pagina (CPU ao lado da GPU)"};
+        c.cut = Expect::Informative(); // 15.12: only a WFI (or nothing) before the fetch
         const std::vector<Word> structure{0x51, 0x52, 0x53, 0x54};
         c.entries[1] = {Page(11), 16};
         c.channels = {{Produce(1, Page(11), 8), CpuWrite(Page(11) + 8, structure),
@@ -264,6 +312,7 @@ std::vector<Case> BuildCases() {
                                  .Put(8, structure))}};
         cases.push_back(c);
         c.name = "partial_page_write_page_upload";
+        c.cut.reset(); // the mechanism fails under cut as under exact-drain
         c.title = "escrita parcial com upload por pagina (negativo do mecanismo)";
         c.knobs.page_granular_upload = true;
         c.after_satisfied = c.exact_drain = Expect::MustFail(FailureKind::WordMismatch);
@@ -272,6 +321,7 @@ std::vector<Case> BuildCases() {
     { // The GPU address space is remapped between the producer and a later consumer of
       // the same GPU address: the second entry must see the new physical page only.
         Case c{"remap", "remapeamento do espaco da GPU entre produtor e consumidor"};
+        c.cut = Expect::Informative(); // 15.12: only a WFI (or nothing) before the fetch
         c.entries[1] = {Page(12), 64};
         c.entries[2] = {Page(12), 64};
         c.channels = {{Produce(1, Page(12), 64), Simple(OpKind::Wfi), Submit(1),
@@ -279,6 +329,7 @@ std::vector<Case> BuildCases() {
                        Remap(12, 13), Submit(2), Fetch(2, 0, Expected(Page(13), 64))}};
         cases.push_back(c);
         c.name = "remap_ignore_valid_until";
+        c.cut.reset(); // the mechanism fails under cut as under exact-drain
         c.title = "remapeamento ignorando valid_until (negativo do mecanismo)";
         c.knobs.honor_valid_until = false;
         c.after_satisfied = c.exact_drain = Expect::MustFail(FailureKind::WordMismatch);
@@ -296,6 +347,7 @@ std::vector<Case> BuildCases() {
     { // A value that never arrives: channel 0 ends suspended with a diagnostic and its
       // entry is not executed; channel 1 keeps running meanwhile.
         Case c{"never_arrives", "valor que nunca chega (timeout -> suspend)"};
+        c.cut = Expect::Informative(); // 15.12: only a WFI (or nothing) before the fetch
         c.entries[1] = {Page(14), 16};
         c.entries[2] = {Page(15), 16};
         const Satisfier client{SatisfierKind::Host1xClient, 7};
@@ -318,6 +370,7 @@ std::vector<Case> BuildCases() {
     { // A transfer that found no GPU data is information too: once a producer writes the
       // page, a cached empty transfer must stop being valid.
         Case c{"stale_empty_transfer", "transferencia vazia em cache, produtor depois"};
+        c.cut = Expect::Informative(); // 15.12: only a WFI (or nothing) before the fetch
         c.entries[1] = {Page(0), 64};
         c.channels = {{Submit(1), Fetch(1, 0, Expected(Page(0), 64)), Produce(1, Page(0), 32),
                        Simple(OpKind::Wfi),
@@ -327,6 +380,7 @@ std::vector<Case> BuildCases() {
     { // The entry spans two pages; the first fetch copies only the marked one. A later
       // producer on the other page must invalidate the cached transfer.
         Case c{"stale_two_pages", "transferencia em cache, produtor na pagina que o filtro descartou"};
+        c.cut = Expect::Informative(); // 15.12: only a WFI (or nothing) before the fetch
         const std::uint32_t va = Page(1) + 1000;
         c.entries[1] = {va, 48};
         c.channels = {{Produce(1, va, 8), Simple(OpKind::Wfi), Submit(1),
@@ -557,8 +611,9 @@ int main(int argc, char** argv) {
 
     const contracts::AfterSatisfiedDependency after_satisfied;
     const contracts::ExactDrain exact_drain;
+    const contracts::Cut cut;
     const contracts::NeverWait never_wait;
-    const contracts::VisibilityRule* rules[] = {&after_satisfied, &exact_drain, &never_wait};
+    const contracts::VisibilityRule* rules[] = {&after_satisfied, &exact_drain, &cut, &never_wait};
     const Schedule schedules[] = {Schedule::Random, Schedule::BackLags, Schedule::GpuLags,
                                   Schedule::BothLag, Schedule::Eager};
 
@@ -584,6 +639,7 @@ int main(int argc, char** argv) {
         for (const contracts::VisibilityRule* rule : rules) {
             const Expect expect = rule == &after_satisfied ? c.ExpectFor(true, host_mode)
                                   : rule == &exact_drain   ? c.ExpectFor(false, host_mode)
+                                  : rule == &cut           ? c.cut.value_or(c.ExpectFor(false, host_mode))
                                                            : Expect::Informative();
             Tally tallies[5];
             for (int s = 0; s < 5; ++s) {
