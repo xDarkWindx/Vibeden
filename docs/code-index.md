@@ -120,6 +120,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
+| `src/shader_recompiler/ir_opt/global_memory_opcodes.h` | R2 (`docs/architecture-plan.md` 12.6): the one table of the IR's global memory opcodes (`ROWS`: global opcode, storage pair, kind load/write/atomic, write width) and the functions the storage buffer pass reads from it (`Find`, `IsGlobalMemory`, `IsGlobalMemoryWrite`, `GlobalToStorage`, `GlobalWriteWidth`); a `static_assert` fails the build when an opcode of `opcodes.inc` named `...Global...` has no row or a row does not fit its name |
 | `src/shader_recompiler/index_program.h` | A record index computed for each draw (docs/native-shader-gaps.md S13.25 and S13.28). The expression of the index of a |
 | `src/shader_recompiler/translation_revision.h` | `TRANSLATION_REVISION`, the revision of the shader translation both shader caches share, and the history of its bumps; each backend's `CACHE_VERSION` is its own `CACHE_VERSION_BASE` plus it (`vk_pipeline_cache.cpp`, `gl_shader_cache.cpp`); `tools/native-shader-harness/fingerprint.sh check` fails when the archive's translation changed without a bump (`docs/architecture-plan.md` 12.6, R1) |
 
@@ -174,6 +175,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/query_segments.cpp` | testes dos segmentos de oclusão (7.5, `query-segments-harness`) |
 | `src/tests/video_core/query_segments_cases.h` | Scenarios of the occlusion packet (inventory 7.5.47) shared by the CPU test (query_segments.cpp) and the harness that |
 | `src/tests/video_core/front_instance_loop.cpp` | C-2: o rastreador de laço de instância da frente contra uma réplica da máquina de modos de draw da trás, em fluxos aleatórios com e sem as escritas puladas (`[front-instance-loop]`; `cq-harness`) |
+| `src/tests/video_core/global_memory_opcodes.cpp` | R2: the global memory table against frozen copies of the four `switch` of the storage buffer pass and of its `Replace` (51133b6a), for every opcode; every `...Global...` opcode with its row and storage pair; `MayHaveSideEffects` against the write and atomic rows (`[global-memory-opcodes]`; `NATIVE_IR_TEST=global_memory_opcodes.cpp ir_suite.sh`) |
 | `src/tests/video_core/front_method_class.cpp` | CQ5: a tabela de classe de método contra os dois `switch` que ela substituiu, congelados ali (`[front-method-class]`; `cq-harness`) |
 | `src/tests/video_core/register_write_stats.cpp` | D3 (docs/ocarina-walk-design.md 9.3) against the real video_core/register_write_stats.h. |
 | `src/tests/video_core/staging_invalidate.cpp` | Inventory 7.7.4/7.7.5: the immutable invalidation descriptor and InvalidateForRead are the production |
