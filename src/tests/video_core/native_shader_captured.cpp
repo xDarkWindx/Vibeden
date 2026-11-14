@@ -706,6 +706,22 @@ void KeepModule(const std::filesystem::path& path, const std::vector<u32>& binar
         module.write(reinterpret_cast<const char*>(binary.data()), static_cast<std::streamsize>(binary.size() * 4));
     }
 }
+
+// R1-B1 (docs/architecture-plan.md 12.6.13): the closing line of one dump loop in EDEN_NATIVE_INFO_REPORT, written at the
+// normal end of the loop over the folder and only there, so that a run that stopped early (a signal, an exception that
+// left the loop) has no closing line and the translation fingerprint refuses it. The fingerprint checks the counts
+// against the program lines of the report and the modules on disk; it keeps this line out of the per-program digests.
+// `family` names the file suffixes the loop reads (comma separated); read: the files of those suffixes; skipped: the
+// ones not translated by design (a dump without a usable .env); translated: the ones with a program line; emitted: the
+// modules emitted (kept with EDEN_NATIVE_SPIRV_OUT); refused: the entries of the loop's failure list.
+void WriteClosingLine(const char* family, size_t read, size_t skipped, size_t translated, size_t emitted,
+                      size_t refused) {
+    if (const char* report = std::getenv("EDEN_NATIVE_INFO_REPORT")) {
+        std::ofstream output(report, std::ios::app);
+        output << "#closing " << family << " read=" << read << " skipped=" << skipped << " translated=" << translated
+               << " emitted=" << emitted << " refused=" << refused << '\n';
+    }
+}
 } // Anonymous namespace
 
 TEST_CASE("Captured native shader pair compiles through existing control flow and shader IR", "[.native-shader-captured]") {
@@ -899,6 +915,8 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
     const Shader::Profile compute_profile = UserComputeProfile();
     size_t compute_programs{};
     size_t with_env{};
+    size_t compute_translated{};
+    size_t compute_emitted{};
     const char* only = std::getenv("EDEN_NATIVE_SHADER_CS");
     std::vector<std::filesystem::path> dumped;
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
@@ -946,6 +964,7 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
             Shader::Maxwell::Flow::CFG cfg{env, flow_pool, cfg_start};
             step = "translate";
             auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
+            ++compute_translated;
             const InfoReport report{path, program};
             // Inventory 7.9.46 point 9: the translated IR of each compute program, as the other two dump cases write it.
             if (const char* out = std::getenv("EDEN_NATIVE_IR_DUMP")) {
@@ -957,12 +976,14 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
                 step = "emit";
                 const auto binary = Shader::Backend::SPIRV::EmitSPIRV(compute_profile, program);
                 if (binary.size() <= 5 || binary[0] != 0x07230203) throw std::logic_error("empty module");
+                ++compute_emitted;
                 KeepModule(path, binary);
             }
         } catch (const std::exception& error) {
             failures.push_back(path.filename().string() + " " + step + ": " + error.what());
         }
     }
+    WriteClosingLine("cs", dumped.size(), 0, compute_translated, compute_emitted, failures.size());
     std::string list;
     for (const auto& failure : failures) list += failure + "\n";
     INFO("dumped compute programs " << compute_programs << " (with environment " << with_env << "), failed "
@@ -1093,6 +1114,8 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
         facts ? std::optional{MeshLimitsFromFacts(*facts)} : std::nullopt;
     std::vector<std::string> failures;
     size_t programs{};
+    size_t translated{};
+    size_t emitted{};
     for (const auto& path : dumped) {
         auto parsed = ReadDumpEnv(std::filesystem::path{path}.replace_extension(".env"));
         if (!parsed.env || !parsed.env->stage || !parsed.env->header) {
@@ -1117,6 +1140,7 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
             Shader::Maxwell::Flow::CFG cfg{env, flow_pool, dump_env.start_address + static_cast<u32>(sizeof(Shader::ProgramHeader))};
             step = "translate";
             auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
+            ++translated;
             const InfoReport report{path, program};
             if (const char* out = std::getenv("EDEN_NATIVE_IR_DUMP")) {
                 std::filesystem::create_directories(out);
@@ -1136,6 +1160,7 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
                 Shader::Backend::Bindings bindings;
                 const auto binary = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime, program, bindings);
                 if (binary.size() <= 5 || binary[0] != 0x07230203) throw std::logic_error("empty module");
+                ++emitted;
                 KeepModule(path, binary);
                 if (mesh_limits) {
                     // CreateGraphicsPipeline (S15-D15): the device limits against what the emission declared.
@@ -1161,6 +1186,8 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
             failures.push_back(path.filename().string() + " " + step + ": " + error.what());
         }
     }
+    // A pipeline refusal after the emission counts as emitted and refused (the module is kept).
+    WriteClosingLine("ms,ts", dumped.size(), 0, translated, emitted, failures.size());
     std::string list;
     for (const auto& failure : failures) list += failure + "\n";
     INFO("task and mesh programs " << programs << ", failed " << failures.size() << "\n" << list);
@@ -1273,6 +1300,17 @@ TEST_CASE("Dumped fragment, vertex and geometry programs translate and emit with
         } catch (const std::exception& error) {
             failures.push_back(name + " " + step + ": " + error.what());
         }
+    }
+    {
+        size_t skipped{};
+        size_t translated{};
+        size_t emitted{};
+        for (const auto& [suffix, count] : counts) {
+            skipped += count.no_env + count.old_env;
+            translated += count.translated;
+            emitted += count.emitted;
+        }
+        WriteClosingLine("fs,gs,vs", dumped.size(), skipped, translated, emitted, failures.size());
     }
     std::string summary;
     for (const auto& [suffix, count] : counts) {
