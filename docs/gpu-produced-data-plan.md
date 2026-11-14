@@ -9,6 +9,10 @@ syncpoint, o consumidor da 4.2 e a decisão sobre o `6d3dd9a` (seção 5, passos
 (`EDEN_NX2_MACRO_REFRESH`). **Leitura da seção 13:** o desenho fechado é 13.13, que manda ler 13.1 a 13.10 com as decisões
 dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.18 e 13.20 (delta aprovado, sem [B]).
 
+| Item atual | Estado | Quem age | Parecer |
+| --- | --- | --- | --- |
+| Consumidor de command lists GPU, seção 15 | `bloqueado`; CL-B1 a CL-B4 no desenho, antes do codador | planejador | 15.7 |
+
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
 e do Lichii (`zortos293/Lichii`, `nx2` em `8813b44`).
@@ -1613,3 +1617,105 @@ medida da etapa B mostrar espera da frente acima da meta no Bananza.
   depois toma a das cópias; a frente nunca toma a do cache).
 - Lifetime do staging: cópia aposentada só depois do tick; o que acontece no fim da sessão e na troca de modo do split.
 - Se `WaitForWriters` (posição do último escritor) cabe no nosso `GpuSplit` como espera de posição, sem virar dreno.
+
+### 15.7 Parecer do desenho sobre `85b12b8` (revisor, 2026-11-14; caixa 34)
+
+**Veredito:** bloqueado. [B] abertos: CL-B1, CL-B2, CL-B3, CL-B4. Todos os bloqueantes desta rodada estão abaixo.
+Revisão do rascunho 15, com contexto 14/14.1 e requisitos ainda vigentes de 4.2/11; não é revisão de implementação.
+
+**Direção aceita:** corrigir o consumidor no fetch atende à prioridade de compatibilidade do Bananza; manter as macros
+na frente e preservar a saída do produtor são direções adequadas. Bits atômicos conservadores, ledger de cópias separado
+e fallback no dono do cache cabem nos contratos de memória e sincronização de `architecture-plan.md` 2.2. O tamanho de
+512 KiB por bitmap confere com os 34 bits de `MaxwellDeviceTraits`. A etapa C pode ficar fora. A etapa B pode ser padrão
+se cumprir os contratos abaixo; trocar o nome do caminho para “exato” não é suficiente para cumprir esses contratos.
+
+- **[B] CL-B1 — o filtro negativo ainda permite executar comando antigo.** (Verificado no desenho: 15.2 passos 1/2 e
+  limite de 15.3.) A espera só acontece depois de achar o bit ligado. Intercalação permitida: frente envia P para uma
+  página nunca escrita, trás ainda não executa P, frente lê bit 0 e consome o snapshot. A espera do passo 5 nunca é
+  alcançada. `relaxed` não é por si o erro: uma espera/publicação anterior à decisão negativa precisa estabelecer a
+  ordem; usar acquire no bit não faz um produtor ainda não executado aparecer. O modelo existente já tem
+  `no_dependency` e `producer_after_wait_new_page` (`gpu-contract-harness/cases.cpp`); não foram rodados de novo.
+  `WaitForSyncedWriters` sozinho não prova a versão de 4.2 para produtor enviado depois do último sync. Referência
+  Fritchii: `DmaPusher::Step` espera/reconsulta também no caminho inicialmente não marcado, com limites experimentais
+  declarados; não sustenta dispensar essa ordem por diagnóstico desligado.
+  **Fecha quando:** fechar uma regra que cubra, antes de confiar no negativo, todo produtor anterior ao corte escolhido
+  da entrada, desde a primeira página, em `copy` e em `drain`; definir publicação e observação do alvo. Não se pode
+  admitir “uma leitura velha por página” nem condicionar o conserto à observação de um contador: `AGENTS.md` 4/4.1 não
+  permite relaxar comandos. Delimitar também os produtores cobertos pelo filtro: os dois `gpu_modified_ranges.Add`
+  não provam cobertura de toda escrita possível. Em particular, `SynchronizeAndMarkStorageBinding` passa `use.mark`
+  (janela/alcance), não necessariamente todo `binding.size`; uma marca conservadora para comandos não pode herdar uma
+  falsa ausência de escrita fora da janela. Decidir suporte/fallback para produtores fora do buffer cache, como 4.2
+  já exigia. Casos dirigidos devem cobrir primeira escrita, produtor posterior ao sync e faixa fora da marca parcial.
+
+- **[B] CL-B2 — uma cópia por página e contador só de GPU não definem a versão das palavras.** (Verificado em 15.2
+  passos 3–5.) Exemplo: snapshot contém cabeçalho H0 e argumento A0; compute escreve apenas A1; CPU reutiliza o cabeçalho
+  com H1 depois de uma conclusão antecipada. Copiar a página inteira pode fornecer cabeçalho antigo não sincronizado
+  ou H1; drenar, descarregar A1 e fazer `UnsafeRead` fornece H1+A1. Nenhum é necessariamente H0+A1, a versão de 4.2.
+  Drenar a trás resolve ordem, não reuso da CPU. O próprio modelo tem `cpu_reuse_no_hold`, negativo inclusive para
+  `exact-drain`. Contador só das escritas GPU também não invalida cópia quando a CPU reescreve os bytes; em retomada
+  ou após remapeamento, a identidade física da página não substitui a identidade da entrada.
+  A referência preservada tem `copy_begin/end`, `synced_writes`, acompanhamento de host writes e `gpu_words`
+  (`Nx2ReadListCopy`, `Nx2ReadListWords`, `Nx2NoteListHostWrite`); parte está condicionada a EXP40 e não constitui
+  garantia universal. O rascunho não pode reduzir isso à igualdade de contador sem definir outra prova suficiente.
+  **Fecha quando:** fechar a versão consumida (ou substituir explicitamente 4.2 com prova equivalente), a composição
+  de faixas GPU com as demais palavras preservadas, a validade perante escrita CPU/remapeamento e o corte comum para
+  entradas de várias páginas/retomadas. Definir quando a cópia e o fallback são admissíveis; nenhum byte fora da faixa
+  válida do staging pode ser interpretado como comando. Reaproveitar os casos de escrita parcial, reuso CPU, dois
+  produtores, remapeamento e retomada, com oráculo independente e mutações; só testar a tabela de decisão não basta.
+
+- **[B] CL-B3 — posição, Pending e destruição ainda são lacunas de contrato.** (Verificado por leitura do código e
+  15.2/15.6.) O `GpuSplit` local só fornece `Publish`, `Drain` e espera de espaço; não rastreia último escritor/sync.
+  Seu `consumed` é publicado em blocos e `Stop` zera as posições inclusive na troca de precisão. O scheduler local
+  (`control/scheduler.cpp`, `Push`/`ResumePending`) mantém e retoma apenas `HasPendingNativeAcquire`; retornar de
+  `DmaPusher::Step` sem integrar outro motivo pendente não garante nova tentativa e pode deixar o canal esquecido.
+  15.6 pergunta pelo fim da sessão/troca de split, mas o rascunho não decide quem conserva canal, entrada, posição e
+  cópia enquanto se espera, nem o que acontece se a sessão termina. Essas escolhas não são lacunas locais do codador.
+  **Fecha quando:** fechar os eventos que avançam o alvo (incluindo produtores por macro/draw/DMA e o corte de canal),
+  publicação/acquire e progresso da espera de posição; definir estado pendente, dono e identidade de canal/entrada,
+  gatilho de retomada, revisão de validade e erro/cancelamento. Espera não pode segurar mutex necessário ao produtor.
+  Definir reset/época de posições e descarte de pedidos no stop/restart, mudança de split e fim da sessão, sem leitura
+  de staging liberado. Casos dirigidos: alvo entre publicações de `consumed`, outro canal progride enquanto um espera,
+  retomada sem submissão nova, troca de split e duas sessões no mesmo processo. Não exige escolher uma implementação
+  particular de fila, mas exige o protocolo antes de codar.
+
+- **[B] CL-B4 — tick concluído não basta para ler staging não coerente.** (Verificado no passo 5: tick livre → copia
+  palavras, sem etapa de visibilidade CPU.) O contrato local de download exige barreira de transferência para leitura
+  host, conclusão real e `InvalidateStaging` antes de acessar bytes não coerentes. `vk_rasterizer.cpp`, o `Env::Copy`
+  de `CaptureCommandList`, já grava TRANSFER_WRITE→HOST_READ e seu `Env::Invalidate` usa o descritor imutável do ref;
+  `vk_staging_buffer_pool.h`/`staging_invalidate.h` distinguem memória coerente, não coerente e descritor ausente.
+  Um tick concluído não invalida o cache da CPU. Copiar esse trecho da referência sem o contrato local regrediria 7.7.
+  **Fecha quando:** declarar o protocolo completo GPU-write→copy→host-read, submissão efetiva e conclusão da cópia,
+  invalidação conforme o descritor e tratamento de falha antes de publicar bytes. Reaproveitar a receita existente;
+  a frente não pode consultar/mutar pool ou scheduler não autorizado sob a promessa de “só a trava das cópias”.
+  Lifetime exige GPU concluída e exclusão de leitor CPU antes de devolver o ref ao pool; isso vale para aposentadoria
+  normal e shutdown. Ampliar os casos existentes de staging/invalidação e lifetime, com ramo não coerente e mutação
+  que retire a invalidação, além do relógio de ticks substituto.
+
+- **[D] CL-D1 — custo do negativo e das cópias precisa de medida própria.** O contador de entradas marcadas perto de
+  zero no FE não mede espera por produtor antes da decisão negativa (CL-B1). Espera de posição pode custar tanto quanto
+  um dreno quando o último escritor está no fim do ring; submissão por escrita e bits pegajosos podem amplificar cópias
+  por falso positivo. Alternativa: medir alvos/posições esperados, bytes efetivamente copiados, submits e esperas também
+  nas entradas não marcadas, com stats desligadas no caminho comum preservado. A/B `copy`/`drain`/`off` e saldo por jogo
+  continuam devidos antes do `main`, incluindo o Bananza que motivou o item; uma captura a 29 FPS não é esse A/B.
+- **[D] CL-D2 — atribuição das lascas ainda é hipótese.** A imagem e a bissecção de 14 sustentam a investigação, mas
+  não demonstram que `RefreshParametersImpl` misturou quadros. Em 15.1/14.1 há frases que apresentam essa causa como
+  estabelecida. Alternativa: manter o grau de hipótese e validar a primeira divergência; mesmo chão sem lascas em uma
+  cena não prova exatidão universal do consumidor.
+- **Fora do diff:** nenhum bloqueante independente novo de produto. CL-B1 a B4 são requisitos do desenho proposto,
+  conferidos também contra contratos e consumidores existentes, não autorização para ampliar o escopo por conta própria.
+
+**Procurado/reaproveitável (verificado):** `code-index.md` aponta para `GpuSplit`, `command-list-harness`, o modelo de
+contratos e staging; 4.2/11 e `gpu-contract-harness` já têm os oráculos de versões/esperas, `CaptureCommandList` a
+receita de cópia/visibilidade e o descritor de staging já é seguro para leitura sem acessar o pool. Os bits atômicos
+novos têm motivo (publicação concorrente/pegajosa); `PageFilteredRangeSet` não é substituto concorrente pronto.
+Os testes devem ampliar esses mecanismos; um harness novo só da decisão pura não verifica a integração do contrato.
+
+**Referência e limite:** leitura da árvore Fritchii `4f5c531` guardada em `docs/reference/`, extraída só em scratch,
+nos símbolos citados e em `WaitForWriters`/`WaitForSyncedWriters`/`WaitForSync`. A tentativa de ler `xDarkWindx/xLichx`
+`87d84d5` via conector retornou 404; não havia ferramenta `add_repo` disponível. Não foi possível conferir essa ponta
+do Lichii nesta sessão; isso limita a atribuição ao fork, não os contraexemplos locais nem é bloqueante por si só.
+
+**Rodou:** só leitura de desenho, código local, referência preservada, testes/modelo e registros; `git diff --check`.
+**Não rodou:** nenhum teste de implementação nova (é só desenho); modelo/harnesses antigos, mutações, MSVC, Vulkan,
+GPU, jogos ou A/B não repetidos. Os contraexemplos acima são intercalações do protocolo e casos históricos do modelo,
+não novas medições. Próximos ids: CL-B5/D3. Volta somente o delta dos bloqueantes e o que o fechamento novo tocar.
