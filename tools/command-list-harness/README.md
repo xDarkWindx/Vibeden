@@ -29,3 +29,15 @@ and rejection of a later Ready retry. A terminal-transition mutant removes only 
 
 The full engine/backend/MSVC build and game observations still belong to Windows. Since the required
 macro bodies now fit this harness, no B1 case is deferred to tests.exe as a substitute for cloud coverage.
+
+V1.2 of `docs/speed-round.md` (policy `native_acquire_fences`, default `idle`): the extraction also takes the two
+puller helpers (`AcquireFencesMode`, `ForceFencesForAcquire`), the fake rasterizer gains `ReleaseFences(bool)` and
+`FenceWorkForStats`, and two `[cmd-integration]` cases call the real `DmaPusher::CanResumeNativeAcquire(idle)` without
+the split, with a backend that counts forced and plain releases: busy checks do nothing, the first idle check of a
+suspension forces, later ones release, a new suspension forces again, and the word is read again after either. They
+need the process default (`EDEN_POLICY` without `native_acquire_fences=force`). Five source mutants cover the wiring.
+The acquire site (`ProcessSemaphoreTriggerMethod`) stays a throwing stub here; its decision is the pure
+`AtAcquire` of `policy-harness`.
+Known at 2026-11-14 (`16c577a3`): the integration binary does not build since C-2 (`84c9e69c`): the fake `Maxwell3D`
+`FrontState` has no `loop` (`FrontInstanceLoop::Tracker`) that the extracted front bodies use. The V1.2 cases were run
+from this file with the four front bodies replaced by throwing stubs (a scratch build, not part of the harness).

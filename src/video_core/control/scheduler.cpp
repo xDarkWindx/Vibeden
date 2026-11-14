@@ -50,13 +50,14 @@ void Scheduler::Push(GPU& gpu, s32 channel, CommandList&& entries) {
         std::find(pending_native_channels.begin(), pending_native_channels.end(), channel_state) == pending_native_channels.end()) {
         pending_native_channels.push_back(channel_state);
     }
-    if (!pending_native_channels.empty()) ResumePending(gpu);
+    if (!pending_native_channels.empty()) ResumePending(gpu, false);
 }
 
-void Scheduler::ResumePending(GPU& gpu) {
+void Scheduler::ResumePending(GPU& gpu, bool idle) {
+    // No lock is held here: the forced fence wait an idle check may do (V1.2) blocks only this thread.
     ResumeReadyNativeChannels(pending_native_channels,
-        [](const auto& state) { return state->payload->dma_pusher.HasPendingNativeAcquire() &&
-                                     state->payload->dma_pusher.CanResumeNativeAcquire(); },
+        [idle](const auto& state) { return state->payload->dma_pusher.HasPendingNativeAcquire() &&
+                                         state->payload->dma_pusher.CanResumeNativeAcquire(idle); },
         [&](const auto& state) {
             BindChannel(gpu, state->bind_id);
             state->payload->dma_pusher.DispatchCalls();

@@ -140,7 +140,10 @@ public:
 
     void DispatchCalls();
     [[nodiscard]] bool HasPendingNativeAcquire() const { return puller.HasPendingNativeAcquire(); }
-    [[nodiscard]] bool CanResumeNativeAcquire() { return !HasFailedNativeWork() && puller.CanResumeNativeAcquire(*this); }
+    /// `idle`: the guest queue was empty on this turn of the front loop (docs/speed-round.md V1.2).
+    [[nodiscard]] bool CanResumeNativeAcquire(bool idle) {
+        return !HasFailedNativeWork() && puller.CanResumeNativeAcquire(*this, idle);
+    }
 
     void BindSubchannel(Engines::EngineInterface* engine, u32 subchannel_id, Engines::EngineTypes engine_type) {
         subchannels[subchannel_id] = engine;

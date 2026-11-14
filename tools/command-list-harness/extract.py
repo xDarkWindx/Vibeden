@@ -22,7 +22,9 @@ def function(name):
         end+=1
     return s[start:end]
 functions=[function(n) for n in ('bool Puller::CanResumeNativeAcquire(', 'bool Puller::ResumeNativeAcquire(', 'void Puller::CallPullerMethod(', 'void Puller::CallMultiMethod(', '[[nodiscard]] bool Puller::ExecuteMethodOnEngine(')]
-Path(sys.argv[1]).write_text('''#include "common/assert.h"
+Path(sys.argv[1]).write_text('''#include <atomic>
+#include <optional>
+#include "common/assert.h"
 #include "common/logging.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/gpu_split.h"
@@ -31,9 +33,10 @@ Path(sys.argv[1]).write_text('''#include "common/assert.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/list_diag/thread_mark.h"
+#include "core/policy_registry.h"
 namespace Tegra::Engines {
 namespace {
-'''+function('u32 ReadNativeSemaphoreWord(')+'\n'+function('template <typename Func>\nvoid OnBack(')+'\n'+function('void DrainBack(')+'''
+'''+function('u32 ReadNativeSemaphoreWord(')+'\n'+function('template <typename Func>\nvoid OnBack(')+'\n'+function('void DrainBack(')+'\n'+function('NativeAcquireFences::Mode AcquireFencesMode(')+'\n'+function('u32 ForceFencesForAcquire(')+'''
 }
 '''+ '\n'.join(functions)+ '\n}\n')
 # The full real front consumers and runners, including all non-macro branches. Only their

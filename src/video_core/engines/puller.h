@@ -14,6 +14,7 @@
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "video_core/engines/engine_interface.h"
+#include "video_core/engines/native_acquire_fences.h"
 #include "video_core/native_semaphore.h"
 
 namespace Core {
@@ -78,7 +79,9 @@ public:
     };
 
     [[nodiscard]] bool HasPendingNativeAcquire() const { return native_acquire.has_value(); }
-    [[nodiscard]] bool CanResumeNativeAcquire(DmaPusher& dma_pusher) const;
+    /// `idle`: the guest queue was empty on this turn of the front loop (docs/speed-round.md V1.2); the GPU thread's
+    /// front only, like every method of the puller.
+    [[nodiscard]] bool CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle);
     bool ResumeNativeAcquire(DmaPusher& dma_pusher);
 
     void CallMethod(DmaPusher& dma_pusher, const MethodCall& method_call);
@@ -139,6 +142,8 @@ private:
     [[nodiscard]] bool ExecuteMethodOnEngine(DmaPusher& dma_pusher, u32 method);
 
     std::optional<NativeSemaphoreWait> native_acquire;
+    /// docs/speed-round.md V1.2: whether the pending acquire's suspension already had its forced fence wait.
+    NativeAcquireFences::Suspension acquire_fences;
 
     /// Mapping of command subchannels to their bound engine ids
     std::array<EngineID, 8> bound_engines{};

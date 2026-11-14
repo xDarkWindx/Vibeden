@@ -11,6 +11,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
+#include "core/policy_registry.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/engines/fermi_2d.h"
@@ -70,6 +71,44 @@ void DrainBack(VideoCommon::BackStats::DrainSite site) {
     if (split.Active()) {
         VideoCommon::ListDiag::MarkThread(VideoCommon::ListDiag::ThreadRole::Front);
     }
+}
+
+// docs/speed-round.md V1.2: policy native_acquire_fences, read once by the front.
+NativeAcquireFences::Mode AcquireFencesMode() {
+    static const NativeAcquireFences::Mode mode = Core::Policy::Session().native_acquire_fences_idle
+                                                      ? NativeAcquireFences::Mode::Idle
+                                                      : NativeAcquireFences::Mode::Force;
+    return mode;
+}
+
+// The forced fence wait for an unmet native acquire (FenceManager::WaitPendingFences(true): the front waits for the
+// host GPU to finish all it was given), then the word again; its time goes to `ticks`. Called by the front after a full
+// drain (the back is idle), before it sends anything else. D5, statistics only (`probe`): the fence manager's state
+// before the wait, and what the wait delivered; the counters below grow only when fences complete.
+u32 ForceFencesForAcquire(DmaPusher& dma_pusher, GPUVAddr address, bool probe, std::atomic<u64>& ticks) {
+    namespace BackStats = VideoCommon::BackStats;
+    std::optional<VideoCommon::FenceWaitStats::FenceWork> fence_work;
+    u64 bytes_before = 0, image_bytes_before = 0, batches_before = 0;
+    if (probe) {
+        fence_work = dma_pusher.rasterizer->FenceWorkForStats();
+        bytes_before = BackStats::shared.delivered_buffer_bytes_total.load(std::memory_order_relaxed);
+        image_bytes_before = BackStats::shared.delivered_image_guest_bytes_total.load(std::memory_order_relaxed);
+        batches_before = BackStats::shared.delivered_query_batches_total.load(std::memory_order_relaxed);
+    }
+    u32 word;
+    {
+        const BackStats::ScopedSharedTime fence_time{ticks};
+        dma_pusher.rasterizer->ReleaseFences(true);
+        word = ReadNativeSemaphoreWord(dma_pusher, address);
+    }
+    if (probe) {
+        BackStats::NoteAcquireFenceWait(
+            VideoCommon::FenceWaitStats::Classify(fence_work),
+            BackStats::shared.delivered_buffer_bytes_total.load(std::memory_order_relaxed) - bytes_before,
+            BackStats::shared.delivered_image_guest_bytes_total.load(std::memory_order_relaxed) - image_bytes_before,
+            BackStats::shared.delivered_query_batches_total.load(std::memory_order_relaxed) - batches_before);
+    }
+    return word;
 }
 
 } // Anonymous namespace
@@ -150,16 +189,41 @@ void Puller::ProcessFenceActionMethod(DmaPusher& dma_pusher) {
     }
 }
 
-bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher) const {
+bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
     if (!native_acquire) {
         return false;
     }
     // The release may still be queued for the split GPU thread's back half (and the caches
-    // ReadNativeSemaphoreWord asks are its state).
+    // ReadNativeSemaphoreWord asks are its state). From here on the back is idle, and the front
+    // may use the rasterizer (the fences below) until it sends more.
     DrainBack(VideoCommon::BackStats::DrainNativeAcquire);
     if (!native_acquire || dma_pusher.memory_manager.IsShuttingDown()) return false;
-    const u32 observed = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);
-    const bool matched = native_acquire->Matches(observed);
+    u32 observed = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);
+    bool matched = native_acquire->Matches(observed);
+    if (!matched) {
+        // docs/speed-round.md V1.2: with native_acquire_fences=idle the acquire did not wait for the GPU. When the
+        // front has nothing else from the guest to process (an idle turn), the release may depend on the GPU
+        // finishing (or, with delayed fence operations, on the next fence): wait for it once per suspension, as the
+        // acquire did before; later idle turns only release what the GPU finished. Busy turns and force: nothing.
+        namespace BackStats = VideoCommon::BackStats;
+        switch (acquire_fences.OnCheck(AcquireFencesMode(), idle)) {
+        case NativeAcquireFences::Action::None:
+            break;
+        case NativeAcquireFences::Action::Release:
+            dma_pusher.rasterizer->ReleaseFences(false);
+            observed = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);
+            matched = native_acquire->Matches(observed);
+            break;
+        case NativeAcquireFences::Action::Force:
+            if (BackStats::Enabled()) {
+                BackStats::Add(BackStats::shared.acquire_idle_forced, 1);
+            }
+            observed = ForceFencesForAcquire(dma_pusher, native_acquire->address, BackStats::Enabled(),
+                                             BackStats::shared.acquire_idle_force_ticks);
+            matched = native_acquire->Matches(observed);
+            break;
+        }
+    }
     if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) {
         auto& split = VideoCommon::GpuSplit::Get();
         VideoCommon::CmdDiag::NoteDependency({reinterpret_cast<u64>(&dma_pusher.channel_state),
@@ -171,7 +235,8 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher) const {
 
 bool Puller::ResumeNativeAcquire(DmaPusher& dma_pusher) {
     if (!native_acquire) return true;
-    if (!CanResumeNativeAcquire(dma_pusher)) return false;
+    // A step of the channel (DmaPusher::Step), not an idle turn of the front loop.
+    if (!CanResumeNativeAcquire(dma_pusher, false)) return false;
     // Suspending a native channel on a semaphore and resuming it is the normal flow (Bananza: ~40/s each). Log the
     // first ones and then a running total, instead of a warning per event; the statistics count them all.
     static std::atomic<u64> resumes{};
@@ -246,29 +311,17 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                 }
                 const bool ready_at_once = ready();
                 if (!ready_at_once) {
-                    // D5, statistics only: the fence manager's state before the wait, and what the wait delivered.
-                    // The back is drained and the counters below grow only when fences complete.
-                    std::optional<VideoCommon::FenceWaitStats::FenceWork> fence_work;
-                    u64 bytes_before = 0, image_bytes_before = 0, batches_before = 0;
-                    if (probe) {
-                        fence_work = dma_pusher.rasterizer->FenceWorkForStats();
-                        bytes_before = BackStats::shared.delivered_buffer_bytes_total.load(std::memory_order_relaxed);
-                        image_bytes_before =
-                            BackStats::shared.delivered_image_guest_bytes_total.load(std::memory_order_relaxed);
-                        batches_before = BackStats::shared.delivered_query_batches_total.load(std::memory_order_relaxed);
-                    }
-                    {
+                    // docs/speed-round.md V1.1 and V1.2: the release that satisfies an unmet native acquire comes
+                    // from command lists of another channel or from the guest CPU, not from the GPU finishing. With
+                    // native_acquire_fences=idle only release what the GPU already finished; the forced wait moves to
+                    // the idle turns of the suspension (CanResumeNativeAcquire). force: the forced wait, as before.
+                    if (NativeAcquireFences::AtAcquire(AcquireFencesMode()) == NativeAcquireFences::Action::Force) {
+                        word = ForceFencesForAcquire(dma_pusher, regs.semaphore_address.SemaphoreAddress(), probe,
+                                                     BackStats::shared.acquire_fence_ticks);
+                    } else {
                         const BackStats::ScopedSharedTime fence_time{BackStats::shared.acquire_fence_ticks};
-                        dma_pusher.rasterizer->ReleaseFences(true);
+                        dma_pusher.rasterizer->ReleaseFences(false);
                         word = ReadNativeSemaphoreWord(dma_pusher, regs.semaphore_address.SemaphoreAddress());
-                    }
-                    if (probe) {
-                        BackStats::NoteAcquireFenceWait(
-                            VideoCommon::FenceWaitStats::Classify(fence_work),
-                            BackStats::shared.delivered_buffer_bytes_total.load(std::memory_order_relaxed) - bytes_before,
-                            BackStats::shared.delivered_image_guest_bytes_total.load(std::memory_order_relaxed) -
-                                image_bytes_before,
-                            BackStats::shared.delivered_query_batches_total.load(std::memory_order_relaxed) - batches_before);
                     }
                 }
                 if (BackStats::Enabled()) {
@@ -283,6 +336,7 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                         LOG_ERROR(HW_GPU, "Unsupported native semaphore operation {}", static_cast<u32>(op));
                     } else {
                         native_acquire = NativeSemaphoreWait{regs.semaphore_address.SemaphoreAddress(), regs.semaphore_sequence, static_cast<u32>(op)};
+                        acquire_fences.Begin(); // a new suspension owes its forced wait (V1.2)
                         static std::atomic<u64> suspensions{}; // rate-limited like the resume above
                         if (const u64 count = ++suspensions; count <= 16 || count % 4096 == 0) {
                             LOG_WARNING(HW_GPU, "Native channel suspended for semaphore: channel={}, address={:#x}, current={}, required={} (suspensions so far: {})",

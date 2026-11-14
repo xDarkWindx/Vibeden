@@ -37,6 +37,11 @@ struct CommandListDiagnosticHarness {
         p.puller.native_acquire = NativeSemaphoreWait{address,value,1};
     }
     static size_t ResumeOffset(DmaPusher& p) { return p.command_resume_offset; }
+    // docs/speed-round.md V1.2: a suspension as ProcessSemaphoreTriggerMethod starts one (the forced wait owed again).
+    static void Suspend(DmaPusher& p,u64 address,u32 value) {
+        p.puller.native_acquire = NativeSemaphoreWait{address,value,1};
+        p.puller.acquire_fences.Begin();
+    }
     static u32 Payload(DmaPusher& p) { return p.puller.regs.semaphore_sequence; }
     static size_t Parse(DmaPusher& p,std::span<const CommandHeader> w,size_t offset=0) { return p.ProcessCommands(w,offset); }
     static void Observe(DmaPusher& p,std::span<const u32> words,size_t resume=0) {
@@ -288,4 +293,50 @@ TEST_CASE("cmd real Maxwell front macro ends in a batch across entries with a ch
 }
 TEST_CASE("cmd real Kepler front macro ends in a batch across entries with a changing span", "[cmd-integration]") {
     CheckRealFrontMacro<Tegra::Engines::KeplerCompute>(Tegra::Engines::EngineTypes::KeplerCompute);
+}
+#include "core/policy_registry.h"
+namespace {
+struct FenceBackend : VideoCore::RasterizerInterface {
+    int forced=0, released=0;
+    std::function<void(bool)> on_release;
+    void ReleaseFences(bool force) override { (force ? forced : released)++; if (on_release) on_release(force); }
+};
+void SetWord(Fixture& f,u32 value) { std::memcpy(f.channel->memory_manager_owner->data.data()+8192,&value,4); }
+}
+TEST_CASE("cmd real native acquire fences (V1.2), idle: busy checks do nothing; first idle check forces, later ones release", "[cmd-integration]") {
+    REQUIRE(Core::Policy::Session().native_acquire_fences_idle);
+    Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
+    FenceBackend b; f.p.BindRasterizer(&b);
+    SetWord(f,1);
+    Tegra::CommandListDiagnosticHarness::Suspend(f.p,8192,7);
+    CHECK_FALSE(f.p.CanResumeNativeAcquire(false));
+    CHECK(b.forced==0); CHECK(b.released==0);
+    CHECK_FALSE(f.p.CanResumeNativeAcquire(true));
+    CHECK(b.forced==1); CHECK(b.released==0);
+    CHECK_FALSE(f.p.CanResumeNativeAcquire(true));
+    CHECK(b.forced==1); CHECK(b.released==1);
+    CHECK_FALSE(f.p.CanResumeNativeAcquire(false));
+    CHECK(b.forced==1); CHECK(b.released==1);
+    // A new suspension owes the forced wait again.
+    Tegra::CommandListDiagnosticHarness::Suspend(f.p,8192,7);
+    CHECK_FALSE(f.p.CanResumeNativeAcquire(true));
+    CHECK(b.forced==2); CHECK(b.released==1);
+}
+TEST_CASE("cmd real native acquire fences (V1.2), idle: the word written by the forced wait or the release resumes the channel", "[cmd-integration]") {
+    REQUIRE(Core::Policy::Session().native_acquire_fences_idle);
+    Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
+    FenceBackend b; f.p.BindRasterizer(&b);
+    SetWord(f,1);
+    b.on_release=[&](bool force) { if (force) SetWord(f,7); };
+    Tegra::CommandListDiagnosticHarness::Suspend(f.p,8192,7);
+    CHECK_FALSE(f.p.CanResumeNativeAcquire(false));
+    CHECK(f.p.CanResumeNativeAcquire(true)); // the word is read again after the forced wait
+    CHECK(b.forced==1);
+    SetWord(f,1);
+    b.on_release=[&](bool force) { if (!force) SetWord(f,7); };
+    Tegra::CommandListDiagnosticHarness::Suspend(f.p,8192,7);
+    CHECK_FALSE(f.p.CanResumeNativeAcquire(true)); // forced: the GPU delivered nothing
+    CHECK(b.forced==2);
+    CHECK(f.p.CanResumeNativeAcquire(true)); // the later release is read again too
+    CHECK(b.released==1);
 }

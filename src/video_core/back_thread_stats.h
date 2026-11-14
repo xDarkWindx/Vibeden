@@ -229,13 +229,21 @@ struct Shared {
     WaitCounters wait_tick_other; ///< On other threads (fence release, present, ...)
     std::array<LockCounters, 9> drain_sites{}; ///< GpuSplit::Drain by caller (DrainSite)
     // Native semaphore acquires after their drain: ready at once, ready after the front released
-    // fences (it waited for the GPU), or not ready (the channel is suspended).
+    // fences (it waited for the GPU with native_acquire_fences=force; it only released what the GPU
+    // finished with idle, docs/speed-round.md V1.2), or not ready (the channel is suspended).
     std::atomic<u64> acquire_ready{};
     std::atomic<u64> acquire_ready_after_fences{};
     std::atomic<u64> acquire_suspended{};
-    std::atomic<u64> acquire_fence_ticks{}; ///< The front in ReleaseFences(true) for an acquire
-    /// D5 (docs/ocarina-walk-design.md 30): those fence waits by the fence manager's state at the call
-    /// (FenceWaitStats::Totals, field by field), and what they delivered.
+    /// The front releasing fences at an unmet acquire: ReleaseFences(true) with native_acquire_fences=force,
+    /// ReleaseFences(false) with idle (docs/speed-round.md V1.2); the word read again included.
+    std::atomic<u64> acquire_fence_ticks{};
+    /// V1.2: the forced waits (ReleaseFences(true)) of a suspended native acquire on an idle turn of the front loop
+    /// (once per suspension, native_acquire_fences=idle), and their time. Their D5 notes go to the fence_wait_* below.
+    std::atomic<u64> acquire_idle_forced{};
+    std::atomic<u64> acquire_idle_force_ticks{};
+    /// D5 (docs/ocarina-walk-design.md 30): the forced fence waits of native acquires (at the acquire with force, on
+    /// the idle turn with idle) by the fence manager's state at the call (FenceWaitStats::Totals, field by field), and
+    /// what they delivered.
     std::atomic<u64> fence_wait_quiet{}, fence_wait_pending{}, fence_wait_unknown{}, fence_wait_coalesced{};
     std::array<std::atomic<u64>, static_cast<size_t>(FenceWaitStats::Reason::Count)> fence_wait_reasons{};
     std::atomic<u64> fence_wait_quiet_bytes{}, fence_wait_pending_bytes{};
