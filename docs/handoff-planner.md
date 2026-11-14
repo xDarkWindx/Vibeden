@@ -103,6 +103,12 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   decidir nada.
 - **Outra sessão mexeu no `vibeden.ps1` em 2026-11-14 (`afc60507..e80b389d`):** perfil composto e variável digitada no
   `run`. Empurra direto no `dev`: sempre `git fetch origin dev` e conferir antes de cada push.
+- **Chegada de 2026-11-14 (`native-shader-gaps.md` S16.36):** logs dos braços e do FE, Bananza, Pokopia e Mario
+  Tennis no código unificado, e o dump com 1.448 nativos aceitos do Ocarina (zip em 8.524 arquivos, 32,4 MiB). FE sem
+  regressão demonstrada (aviso cedo, não é a conferência do `main`). **Fila depois do codador:** um subagente de leitura
+  roda os verificadores do lowering e o caso oculto sobre o corpus novo. O Bananza tem 7 programas com acesso global não
+  rastreado e nenhum dump: se o usuário mandar um dump dele, entra na medida da fase 2 (não pedir de novo: ele dispensou
+  Bananza e Pokopia em 2026-11-13).
 - **Sombra que pisca, depois das três partidas sem recompilar (2026-11-14; `native-shader-gaps.md` S16.35):** `win0` e
   `keep` não tiram o defeito (janelas e descarte eliminados); com `tpoff` volta o "tudo claro" (a fase 1 de M17 é o que
   corrigiu a claridade, e a piscada só existe com ela). Pelas capturas é a luz direta do sol ligando e desligando na cena

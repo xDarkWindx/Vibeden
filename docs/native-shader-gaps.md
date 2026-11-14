@@ -9292,3 +9292,37 @@ errado muda de quadro para quadro. **Não demonstrado:** continuam possíveis a 
 build leva a fase 2 inteira (o teste da hipótese) **e** as três chaves que faltam (P-2a, C-2, view nula na tabela de
 sombras), para que, se a piscada continuar, a bissecção saia sem recompilar.
 
+### S16.36 Chegada de 2026-11-14: logs dos braços e dos outros jogos no código unificado, e o dump com os nativos aceitos (planejador; zip `vibeden-logs-20261113-221438` e pasta de dump; partidas em `docs/logs/2026-11-13-dev-6423987/` e `2026-11-13-dev-daa290cd/`)
+
+**Fire Emblem no código unificado, aviso cedo (não é a conferência do `main`).** Partida `203814`, `1afafbb` (o mesmo
+código de emulador de `1b3b73bd`), `base`, cópia de medida. 20,4 FPS na janela 83 a 103 s (3.570 draws por quadro, 49,1 ms
+de quadro, trás ocupada 41,3 ms por quadro, 11,6 µs por draw; a ferramenta marca a janela como **não estacionária**) e 19,6
+FPS em 163 a 179 s (3.706 draws). Âncora `c95aa82`, outro dia: 20,2 FPS, 49,5 ms, 3.765 a 3.776 draws, trás 41,0 ms.
+**Não foi demonstrada regressão** no tempo de quadro; os draws por quadro não batem com os da âncora (5% a menos na
+primeira janela; o padrão `native_gpu_time=nanoseconds` mudou o trabalho da cena, `windows-pending.md`, linha P-1) e não
+houve par no mesmo dia nem relato de imagem. Nenhuma recusa de shader, nenhum programa com acesso global não rastreado,
+nenhum `Software HMMA`. 4.395 dispatches por segundo (~215 por quadro).
+
+**Os braços da sombra que pisca, agora com log (confirma S16.35).** `win0`: a linha `[NativeStorage] windows` diz 0 MiB
+nas duas janelas; `keep`: `contained_images=keep`; `tpoff`: `native_table_pointers=off`, e os programas com acesso global
+não rastreado sobem de 4 para **11** (voltam nove dos da fase 1). As três chaves agiram; nenhuma tirou a piscada (relato).
+- Custo do exato no Ocarina, uma partida de cada: `win0` 27,3 FPS com 1.591 draws por quadro e 17,9 µs por draw (janela
+  141 a 165 s); `base` em `daa290cd` 27,3 FPS com 1.686 draws e 17,1 µs (143 a 243 s, estacionária). **Não aparece no
+  Ocarina o custo que as janelas evitam no FE** (lá o exato custou 35% do FPS, 7.9.30). Dado para quando 7.9.22 for
+  revisto; nada muda agora.
+
+**Outros jogos no código unificado (`6423987`).** Bananza `221015`: abre e roda (20,5 FPS na janela, shaders compilando,
+não estacionária), nenhuma recusa, **7 programas com acesso global não rastreado** (`cb9c6440ee5a7601`,
+`94c3a2f4564bcea3`, `ecc39b40125130b4`, `5d282e5b61c7e69c`, `a89dd8c91ac9c01d`, `8e354255c1c3c438` com 18 acessos cada e
+`79936d09521a33aa` com 5): M17 não é só do Ocarina, e sem dump do Bananza não dá para dizer se a fase 2 os cobre.
+Pokopia `221433`: 53,3 FPS, sem aviso de shader. Mario Tennis Fever `221142`: para no `Configure` do vídeo (G1, conhecido).
+Kirby Air Riders `221048`: 19 s de log, sem relatório (não guardada).
+
+**O dump (`2026-11-14-ocarina-6423987`, `docs/dumps/README.md`).** 2.587 arquivos novos: **1.448 nativos aceitos do
+Ocarina** (o corpus que faltava para o lowering: até aqui só os recusados e os do FE), 58 programas novos com ambiente
+(4 de mesh, 3 computes) e 154 `brx`. O FE não trouxe nada novo. O zip foi a 32,4 MiB (limite subiu para ~40).
+- **O que fazer com ele (fila, um subagente, depois do codador da fase 2):** o verificador de vazamento, a paridade de
+  proteção e o hash de prova do lowering sobre os 1.448 aceitos (a classe da porta, S16.28, conferida num corpus dez
+  vezes maior); o caso oculto sobre os 58 programas novos com os fatos da RTX; e, quando a fase 2 integrar, o critério
+  "nenhum outro programa muda" de 7.9.46 de novo sobre o zip inteiro.
+
