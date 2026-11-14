@@ -323,3 +323,369 @@ sonda, mutações, sanitizers, MSVC, Vulkan, jogo ou A/B, nem reconsultei fork e
 codador, não reproduções desta revisão. `git diff --check` é só conferência documental. Retorno: delta de B1/B2
 e do que sua correção tocar; os gates Windows/hardware continuam separados do aceite estático do diff.
 
+
+<!-- moved from docs/gpu-produced-data-plan.md -->
+
+### 15.2 Mecanismo
+
+**Etapa A, base (comum às duas formas):**
+1. **Páginas escritas pela GPU** (`video_core/gpu_written_pages.h`, novo, puro): bits por página de 4 KiB do espaço de
+   dispositivo (34 bits, `gpu_device_memory_manager.h`: 2^22 bits, 512 KiB), atômicos, **pegajosos na partida**
+   (zerados no começo de cada sessão de emulação, nunca durante: a escrita que regrava uma página pode estar ainda na fila
+   da trás quando a frente lê a lista). Escritor único: a trás, nos dois pontos onde o cache de buffers registra escrita
+   da GPU (`BufferCache::MarkWrittenBuffer` e o espelho da cópia, os dois `gpu_modified_ranges.Add`). Leitor: a frente,
+   sem trava (`relaxed`; a ordem vem da espera do passo 3). Segundo conjunto, também pegajoso: **páginas de command
+   list** (a frente marca a página quando lê dela uma lista que caiu no passo 2).
+2. **Frente, por entrada** (`DmaPusher::Step`, antes de escolher a fonte das palavras): a entrada toca página escrita
+   pela GPU? Não: tudo como hoje (cópia da submissão ou leitura atual). Sim: nem a cópia da submissão nem a memória
+   atual servem; vai para a etapa B (padrão) ou para o dreno.
+3. **Reserva exata, o dreno** (o caminho lento do Lichii, `FlushGpuWrittenCommands`): `DrainBack` (sítio novo
+   `DrainGpuWrittenList`), depois, com a trás parada, a frente usa o rasterizador (a exceção de `AGENTS.md` 4 depois de
+   `DrainBack` completo): `FlushRegion` das páginas da entrada só no cache de buffers, e leitura `UnsafeRead`. Exato pela
+   ordem: tudo o que foi mandado antes da entrada rodou e voltou.
+
+**Etapa B, a forma rápida (padrão):**
+4. **Cópia logo depois de quem escreve:** quando a trás marca escrita da GPU numa página de command list, ela registra
+   um pedido de cópia daquela página para um staging de download, gravado logo depois do trabalho que escreve e submetido
+   na hora (o `Nx2NoteListWrite`, `Nx2CopyListPages` e `SubmitNx2ListCopies` do Lichii). Por página: contador de
+   escritas, a cópia viva com o tick e o contador da hora em que foi feita, e a cópia antiga só volta ao pool depois do
+   tick dela (`IsFree`).
+5. **Frente lê a cópia:** espera a trás chegar ao último escritor mandado (`WaitForWriters` do Lichii: espera de posição
+   no ring, não dreno) e pergunta ao cache pela cópia da página, sob uma trava **só das cópias** (não a do cache): cópia
+   do mesmo contador de escritas e com o tick livre → copia as palavras e segue; tick ainda na GPU → **o canal fica
+   pendente** e a frente volta a ele quando o tick passa, sem prender os outros canais (`Pending` e `IsGpuTickDone` do
+   Lichii); sem cópia válida (primeira vez da página, página também escrita por draws, contador diferente) → dreno
+   (passo 3). Página escrita por draws pede a espera do último sync do host antes da leitura, como no Lichii
+   (`NeedsSync`, `WaitForSync`).
+6. Nada disso mexe na releitura de parâmetros de macro (continua opt-in, `EDEN_GPU_HIGH_PARTS=1` e
+   `EDEN_NX2_MACRO_REFRESH`): com as palavras certas na entrada, as macros recebem os parâmetros certos de primeira e
+   continuam na frente.
+
+**Etapa C, depois da medida (fora deste desenho):** o que o Fritchii faz para a contagem de draw de macro 3D (marcadores
+resolvidos na GPU, sem esperar a cópia) e o que o Lichii faz para o grid de compute (`TakeListGrid`). Entram só se a
+medida da etapa B mostrar espera da frente acima da meta no Bananza.
+
+### 15.3 Política, sinais e o que não muda
+
+- **Política L4 nova** `gpu_written_lists = copy | drain | off` (`core/policy_registry.h`, `docs/env-switches.md`),
+  padrão `copy`: `drain` é a reserva exata (passo 3 para toda entrada), `off` é o comportamento de hoje (para A/B e
+  bissecção). Linha `[Policy] effective` como as outras.
+- **Contadores** (nível básico do relatório, grupo novo `lists` se o básico não couber; `BackStats::Enabled()`):
+  entradas em página escrita pela GPU por segundo, por caminho (cópia na hora, cópia pendente, dreno, sync), tempo de
+  espera da frente por caminho, páginas de command list conhecidas, cópias por segundo e bytes. Uma linha de log por
+  página de command list nova (limitada), e uma quando uma página passa a ser também escrita por draws.
+- **Não muda:** a cópia da submissão para entradas fora de páginas escritas pela GPU (o caso do FE, esperado); a
+  releitura de macro; o dono do cache de buffers (só a trás escreve nele; a frente só lê as cópias, sob a trava delas);
+  o conjunto exato `gpu_modified_ranges` (os bits são um conjunto a mais, pegajoso, e não o substituem).
+- **Limite declarado (Lichii também tem):** a primeira escrita da GPU numa página ainda na fila da trás quando a frente
+  lê a lista não está marcada; essa leitura sai como hoje (velha), uma vez por página na partida. O Lichii cobre parte
+  disso com `WaitForSyncedWriters` (espera até o último sync antes de decidir); entra aqui se o contador de "página
+  marcada depois de lida" (diagnóstico, desligado por padrão) mostrar ocorrência.
+
+### 15.4 Testes e medidas
+
+- **Puro:** `gpu_written_pages.h` (marcar exatamente as páginas que a faixa toca, bordas de palavra de 64 bits, limite
+  do espaço, zerar na sessão), ampliando o padrão do teste do Lichii (`src/tests/video_core/gpu_written_pages.cpp`).
+  Regra de decisão da frente (fonte das palavras por estado da página: fora, cópia válida, pendente, sem cópia, escrita
+  por draws) num cabeçalho puro com teste, como `front_method_class.h`. Mutações que derrubam cada ramo.
+- **Harness:** o `cq-harness` ou um novo pequeno para a regra de decisão; o ciclo de vida das cópias (pedido, cópia,
+  aposentadoria por tick) com relógio de ticks substituto, aproveitando a forma do `upload-staging-harness`.
+- **Não compila na nuvem:** `dma_pusher.cpp`, `buffer_cache.h` (templates), `vk_rasterizer.cpp`, `gpu_split.cpp`:
+  `msvc-check` e o build do usuário.
+- **Windows (aceite):** Bananza no túnel, Fast, andando para os dois lados: chão certo e **sem lascas** com `copy` e com
+  `drain`; sem chão com `off`. FPS de `copy` contra `drain` e contra a partida `131909`. FE na praça, `base`, com a
+  âncora no mesmo dia: contador de entradas em página escrita pela GPU (esperado zero ou quase) e saldo. Ocarina andando:
+  o contador (pode não ser zero: o Lichii cita Mario Kart e o Ocarina para `TakeListGrid`) e FPS.
+
+### 15.6 Pontos para o revisor
+
+- A leitura da frente sobre um conjunto que a trás escreve sem trava (bits `relaxed`): a ordem que importa vem da espera
+  de posição do passo 5 ou do dreno; conferir que não há leitura da frente que dependa do bit sem uma das duas.
+- A trava só das cópias tomada pela frente: dono e ordem contra a trava do cache (a trás grava a cópia com a do cache e
+  depois toma a das cópias; a frente nunca toma a do cache).
+- Lifetime do staging: cópia aposentada só depois do tick; o que acontece no fim da sessão e na troca de modo do split.
+- Se `WaitForWriters` (posição do último escritor) cabe no nosso `GpuSplit` como espera de posição, sem virar dreno.
+
+### 15.7 Parecer do desenho sobre `85b12b8` (revisor, 2026-11-14; caixa 34)
+
+**Veredito:** bloqueado. [B] abertos: CL-B1, CL-B2, CL-B3, CL-B4. Todos os bloqueantes desta rodada estão abaixo.
+Revisão do rascunho 15, com contexto 14/14.1 e requisitos ainda vigentes de 4.2/11; não é revisão de implementação.
+
+**Direção aceita:** corrigir o consumidor no fetch atende à prioridade de compatibilidade do Bananza; manter as macros
+na frente e preservar a saída do produtor são direções adequadas. Bits atômicos conservadores, ledger de cópias separado
+e fallback no dono do cache cabem nos contratos de memória e sincronização de `architecture-plan.md` 2.2. O tamanho de
+512 KiB por bitmap confere com os 34 bits de `MaxwellDeviceTraits`. A etapa C pode ficar fora. A etapa B pode ser padrão
+se cumprir os contratos abaixo; trocar o nome do caminho para “exato” não é suficiente para cumprir esses contratos.
+
+- **[B] CL-B1 — o filtro negativo ainda permite executar comando antigo.** (Verificado no desenho: 15.2 passos 1/2 e
+  limite de 15.3.) A espera só acontece depois de achar o bit ligado. Intercalação permitida: frente envia P para uma
+  página nunca escrita, trás ainda não executa P, frente lê bit 0 e consome o snapshot. A espera do passo 5 nunca é
+  alcançada. `relaxed` não é por si o erro: uma espera/publicação anterior à decisão negativa precisa estabelecer a
+  ordem; usar acquire no bit não faz um produtor ainda não executado aparecer. O modelo existente já tem
+  `no_dependency` e `producer_after_wait_new_page` (`gpu-contract-harness/cases.cpp`); não foram rodados de novo.
+  `WaitForSyncedWriters` sozinho não prova a versão de 4.2 para produtor enviado depois do último sync. Referência
+  Fritchii: `DmaPusher::Step` espera/reconsulta também no caminho inicialmente não marcado, com limites experimentais
+  declarados; não sustenta dispensar essa ordem por diagnóstico desligado.
+  **Fecha quando:** fechar uma regra que cubra, antes de confiar no negativo, todo produtor anterior ao corte escolhido
+  da entrada, desde a primeira página, em `copy` e em `drain`; definir publicação e observação do alvo. Não se pode
+  admitir “uma leitura velha por página” nem condicionar o conserto à observação de um contador: `AGENTS.md` 4/4.1 não
+  permite relaxar comandos. Delimitar também os produtores cobertos pelo filtro: os dois `gpu_modified_ranges.Add`
+  não provam cobertura de toda escrita possível. Em particular, `SynchronizeAndMarkStorageBinding` passa `use.mark`
+  (janela/alcance), não necessariamente todo `binding.size`; uma marca conservadora para comandos não pode herdar uma
+  falsa ausência de escrita fora da janela. Decidir suporte/fallback para produtores fora do buffer cache, como 4.2
+  já exigia. Casos dirigidos devem cobrir primeira escrita, produtor posterior ao sync e faixa fora da marca parcial.
+
+- **[B] CL-B2 — uma cópia por página e contador só de GPU não definem a versão das palavras.** (Verificado em 15.2
+  passos 3–5.) Exemplo: snapshot contém cabeçalho H0 e argumento A0; compute escreve apenas A1; CPU reutiliza o cabeçalho
+  com H1 depois de uma conclusão antecipada. Copiar a página inteira pode fornecer cabeçalho antigo não sincronizado
+  ou H1; drenar, descarregar A1 e fazer `UnsafeRead` fornece H1+A1. Nenhum é necessariamente H0+A1, a versão de 4.2.
+  Drenar a trás resolve ordem, não reuso da CPU. O próprio modelo tem `cpu_reuse_no_hold`, negativo inclusive para
+  `exact-drain`. Contador só das escritas GPU também não invalida cópia quando a CPU reescreve os bytes; em retomada
+  ou após remapeamento, a identidade física da página não substitui a identidade da entrada.
+  A referência preservada tem `copy_begin/end`, `synced_writes`, acompanhamento de host writes e `gpu_words`
+  (`Nx2ReadListCopy`, `Nx2ReadListWords`, `Nx2NoteListHostWrite`); parte está condicionada a EXP40 e não constitui
+  garantia universal. O rascunho não pode reduzir isso à igualdade de contador sem definir outra prova suficiente.
+  **Fecha quando:** fechar a versão consumida (ou substituir explicitamente 4.2 com prova equivalente), a composição
+  de faixas GPU com as demais palavras preservadas, a validade perante escrita CPU/remapeamento e o corte comum para
+  entradas de várias páginas/retomadas. Definir quando a cópia e o fallback são admissíveis; nenhum byte fora da faixa
+  válida do staging pode ser interpretado como comando. Reaproveitar os casos de escrita parcial, reuso CPU, dois
+  produtores, remapeamento e retomada, com oráculo independente e mutações; só testar a tabela de decisão não basta.
+
+- **[B] CL-B3 — posição, Pending e destruição ainda são lacunas de contrato.** (Verificado por leitura do código e
+  15.2/15.6.) O `GpuSplit` local só fornece `Publish`, `Drain` e espera de espaço; não rastreia último escritor/sync.
+  Seu `consumed` é publicado em blocos e `Stop` zera as posições inclusive na troca de precisão. O scheduler local
+  (`control/scheduler.cpp`, `Push`/`ResumePending`) mantém e retoma apenas `HasPendingNativeAcquire`; retornar de
+  `DmaPusher::Step` sem integrar outro motivo pendente não garante nova tentativa e pode deixar o canal esquecido.
+  15.6 pergunta pelo fim da sessão/troca de split, mas o rascunho não decide quem conserva canal, entrada, posição e
+  cópia enquanto se espera, nem o que acontece se a sessão termina. Essas escolhas não são lacunas locais do codador.
+  **Fecha quando:** fechar os eventos que avançam o alvo (incluindo produtores por macro/draw/DMA e o corte de canal),
+  publicação/acquire e progresso da espera de posição; definir estado pendente, dono e identidade de canal/entrada,
+  gatilho de retomada, revisão de validade e erro/cancelamento. Espera não pode segurar mutex necessário ao produtor.
+  Definir reset/época de posições e descarte de pedidos no stop/restart, mudança de split e fim da sessão, sem leitura
+  de staging liberado. Casos dirigidos: alvo entre publicações de `consumed`, outro canal progride enquanto um espera,
+  retomada sem submissão nova, troca de split e duas sessões no mesmo processo. Não exige escolher uma implementação
+  particular de fila, mas exige o protocolo antes de codar.
+
+- **[B] CL-B4 — tick concluído não basta para ler staging não coerente.** (Verificado no passo 5: tick livre → copia
+  palavras, sem etapa de visibilidade CPU.) O contrato local de download exige barreira de transferência para leitura
+  host, conclusão real e `InvalidateStaging` antes de acessar bytes não coerentes. `vk_rasterizer.cpp`, o `Env::Copy`
+  de `CaptureCommandList`, já grava TRANSFER_WRITE→HOST_READ e seu `Env::Invalidate` usa o descritor imutável do ref;
+  `vk_staging_buffer_pool.h`/`staging_invalidate.h` distinguem memória coerente, não coerente e descritor ausente.
+  Um tick concluído não invalida o cache da CPU. Copiar esse trecho da referência sem o contrato local regrediria 7.7.
+  **Fecha quando:** declarar o protocolo completo GPU-write→copy→host-read, submissão efetiva e conclusão da cópia,
+  invalidação conforme o descritor e tratamento de falha antes de publicar bytes. Reaproveitar a receita existente;
+  a frente não pode consultar/mutar pool ou scheduler não autorizado sob a promessa de “só a trava das cópias”.
+  Lifetime exige GPU concluída e exclusão de leitor CPU antes de devolver o ref ao pool; isso vale para aposentadoria
+  normal e shutdown. Ampliar os casos existentes de staging/invalidação e lifetime, com ramo não coerente e mutação
+  que retire a invalidação, além do relógio de ticks substituto.
+
+- **[D] CL-D1 — custo do negativo e das cópias precisa de medida própria.** O contador de entradas marcadas perto de
+  zero no FE não mede espera por produtor antes da decisão negativa (CL-B1). Espera de posição pode custar tanto quanto
+  um dreno quando o último escritor está no fim do ring; submissão por escrita e bits pegajosos podem amplificar cópias
+  por falso positivo. Alternativa: medir alvos/posições esperados, bytes efetivamente copiados, submits e esperas também
+  nas entradas não marcadas, com stats desligadas no caminho comum preservado. A/B `copy`/`drain`/`off` e saldo por jogo
+  continuam devidos antes do `main`, incluindo o Bananza que motivou o item; uma captura a 29 FPS não é esse A/B.
+- **[D] CL-D2 — atribuição das lascas ainda é hipótese.** A imagem e a bissecção de 14 sustentam a investigação, mas
+  não demonstram que `RefreshParametersImpl` misturou quadros. Em 15.1/14.1 há frases que apresentam essa causa como
+  estabelecida. Alternativa: manter o grau de hipótese e validar a primeira divergência; mesmo chão sem lascas em uma
+  cena não prova exatidão universal do consumidor.
+- **Fora do diff:** nenhum bloqueante independente novo de produto. CL-B1 a B4 são requisitos do desenho proposto,
+  conferidos também contra contratos e consumidores existentes, não autorização para ampliar o escopo por conta própria.
+
+**Procurado/reaproveitável (verificado):** `code-index.md` aponta para `GpuSplit`, `command-list-harness`, o modelo de
+contratos e staging; 4.2/11 e `gpu-contract-harness` já têm os oráculos de versões/esperas, `CaptureCommandList` a
+receita de cópia/visibilidade e o descritor de staging já é seguro para leitura sem acessar o pool. Os bits atômicos
+novos têm motivo (publicação concorrente/pegajosa); `PageFilteredRangeSet` não é substituto concorrente pronto.
+Os testes devem ampliar esses mecanismos; um harness novo só da decisão pura não verifica a integração do contrato.
+
+**Referência e limite:** leitura da árvore Fritchii `4f5c531` guardada em `docs/reference/`, extraída só em scratch,
+nos símbolos citados e em `WaitForWriters`/`WaitForSyncedWriters`/`WaitForSync`. A tentativa de ler `xDarkWindx/xLichx`
+`87d84d5` via conector retornou 404; não havia ferramenta `add_repo` disponível. Não foi possível conferir essa ponta
+do Lichii nesta sessão; isso limita a atribuição ao fork, não os contraexemplos locais nem é bloqueante por si só.
+
+**Rodou:** só leitura de desenho, código local, referência preservada, testes/modelo e registros; `git diff --check`.
+**Não rodou:** nenhum teste de implementação nova (é só desenho); modelo/harnesses antigos, mutações, MSVC, Vulkan,
+GPU, jogos ou A/B não repetidos. Os contraexemplos acima são intercalações do protocolo e casos históricos do modelo,
+não novas medições. Próximos ids: CL-B5/D3. Volta somente o delta dos bloqueantes e o que o fechamento novo tocar.
+
+### 15.10 Parecer do delta de CL-B1 a CL-B4 sobre `e8db0b1` (revisor, 2026-11-14; caixa 35)
+
+**Veredito:** bloqueado. [B] abertos nesta etapa: CL-B1 e CL-B2, correções incompletas. Nenhum [B] novo independente.
+15.8 e seu complemento 15.9 foram lidos como um fechamento; não se reabre a etapa B do rascunho original.
+
+**Recorte aceito:** implementar primeiro o consumidor síncrono é decisão de escopo válida. Sem canal pendente novo,
+sem staging privado novo e usando o download existente, **CL-B3 e CL-B4 não se aplicam à etapa 1**. Isso não aprova os
+protocolos retirados para a etapa 2. `DrainBack` completo permite o uso do rasterizador pela frente; o download real
+usa `ReadDownload` (espera + invalidação). `Publish` seguido do laço de `WaitForBack`, com `consumed` adquirido,
+serve para esperar um alvo processado; publicação em blocos só amplia a espera. Reset junto das posições em stop/start
+é consistente com o recorte síncrono, sem pedido sobrevivendo à troca. Não exige importar a fila pendente da referência.
+
+- **[B] CL-B1, incompleto — o corte não prova dependência satisfeita nem cobre a primeira lista fora da janela.**
+  **Parte que melhora (verificado):** o passo 2 coloca uma espera antes do teste negativo; o bitmap inteiro do binding
+  impede a falsa ausência que vinha de usar só `use.mark`. A existência de corte de host é uma hipótese de referência
+  explicitamente declarada, o que melhora o grau da afirmação, mas não demonstra a exatidão da nova versão.
+  **O que falta:** (a) 15.8 substitui a versão de 4.2 por “antes do último ponto de espera”, permitindo ignorar produtor
+  enviado depois dele. Os casos históricos `no_dependency`/`producer_after_wait_new_page` deixam de ser requisitos
+  satisfeitos e passam a ser resultados a relatar. É mudança de contrato, não conserto daqueles casos. Aceitar esse
+  corte exige sustentar a premissa de visibilidade do hardware e definir a versão escolhida; zero diferenças num jogo
+  não demonstra essa premissa. (b) O acquire de `FenceAction` local não espera a condição: `puller.cpp`,
+  `ProcessFenceActionMethod`, tem `WaitFence` comentado e só manda `ReleaseFences` para a trás. Esperar o alvo desse
+  callback não garante que o produtor de outro canal já foi enviado/satisfez o syncpoint. A etapa 1 precisa definir
+  o comportamento desse acquire ou não usá-lo como prova de dependência satisfeita. (c) O próprio passo 5 ainda admite
+  bytes de comando produzidos fora da janela na primeira lista; o aviso não recupera os bytes. A mitigação de dados
+  de 7.9.22 não pode ser estendida a comandos sob o nome `exact` (`AGENTS.md` 4/4.1).
+  **Outro efeito do complemento 15.9 (verificado):** memorizar a consulta das páginas por geração pode poupar a busca,
+  mas não pode pular a marca de nova escrita em `gpu_modified_ranges`: um flush apaga a sujeira, sem mudar a geração
+  das páginas de lista. Além disso, `DownloadBufferMemory` começa em `memory_tracker.ForEachDownloadRangeAndClear`;
+  adicionar só uma interseção ao conjunto de intervalos não basta se o tracker não a considera suja para download.
+  **Fecha quando:** fechar e justificar o corte/condição que autoriza o negativo, incluindo outro canal e o acquire
+  de syncpoint; preservar comportamento definido nos casos sem dependência conforme o contrato escolhido, sem chamar
+  hipótese de prova. Recuperar bytes fora da janela desde a primeira lista ou recusar/suspender explicitamente a
+  execução cuja versão não se pode garantir, sem executar comando conhecido como incompleto. Garantir que cada nova
+  escrita nas páginas candidatas chega aos dois mecanismos que habilitam o download; memoização pode eliminar busca,
+  não esses efeitos. Casos dirigidos: primeira leitura fora da janela, nova escrita após flush com a mesma geração,
+  produtor posterior ao corte, acquire ainda não satisfeito e produtor de outro canal.
+
+- **[B] CL-B2, incompleto — sujeira atual não é proveniência das palavras da entrada.** (Verificado no passo 4a–c
+  e em `BufferCache::DownloadBufferMemory`/`WriteMemory`/`OnCPUWrite`.) A composição resolve H0+A1 apenas enquanto A1
+  continua nas faixas sujas e disponível no host. **Contraexemplo que a regra do desenho permite:** duas entradas já
+  submetidas têm A0 na cópia, P escreve A1 antes do corte de ambas, sem reescrita intermediária. O primeiro positivo
+  guarda a faixa, faz flush e compõe A1. O flush subtrai a faixa. O segundo continua positivo pelo bitmap pegajoso,
+  mas 4a encontra conjunto vazio e 4c escolhe A0 do snapshot. Ambos deveriam consumir A1, inclusive pela nova versão
+  de 15.8. Uma leitura anterior da CPU que descarregue a faixa produz a mesma perda de proveniência.
+  **Reuso CPU ainda não resolvido:** quando `WriteMemory` retira uma faixa depois de reuso, escolher A0 da submissão
+  não recupera A1 do produtor anterior ao corte. E a afirmação “uma escrita CPU já tira a faixa” não vale em geral:
+  `OnCPUWrite` retorna `true` para escrita segurada sem chamar `WriteMemory`; `CachedWriteMemory` aplica esse aviso
+  depois. Confundir notificação, gravação guest e upload omite a janela que o modelo existente já separa.
+  **Retomada/remapeamento:** usar toda a memória atual sem snapshot e traduzir pelo mapeamento atual “como hoje”
+  mantém os riscos anteriores; não os transforma em contrato exato. Não há identidade que ligue as palavras originais,
+  o produtor e o mapeamento no novo passo 4.
+  **Fecha quando:** fechar uma proveniência/validade que sobreviva a downloads e reuso e permita compor a versão
+  definida para cada entrada, inclusive depois de flush anterior, retomada e mudança de mapeamento. O conjunto de
+  sujeira pode continuar decidindo downloads, mas não pode ser o único registro de quais palavras substituem o snapshot.
+  Se uma versão não estiver disponível, declarar um terminal seguro, sem executar palavras de época indefinida.
+  Ampliar os testes existentes com dois fetches submetidos antes de P separados por flush, CPU-read que limpa a faixa,
+  reuso com aviso segurado ainda não aplicado, remapeamento e retomada. O oráculo precisa preservar A1, sem ser uma
+  réplica que derive o esperado do mesmo conjunto de sujeira.
+
+**Sobre CL-D1/D2 e 15.9:** deixas incorporadas por decisão do planejador; não pedem rodada própria. A preocupação
+com o custo do bitmap inteiro é pertinente: os contadores de `ApplyNativeStorageEffects` somam `binding_size`,
+não bytes comprovadamente gravados pelo shader. Converter o volume em páginas/64 é uma estimativa da varredura ingênua,
+não medição de custo da implementação ainda inexistente. O conjunto de faixas memorizadas e sua geração podem reduzir
+esse custo; precisam conservar os efeitos de CL-B1 e declarar crescimento/limpeza. A atribuição das lascas continua
+hipótese, como o fechamento corrigiu.
+
+- **[D] CL-D3 — rastreabilidade e grau das medidas de 15.9.** A partida Bananza `131909`/`547225b` citada na tabela
+  não está entre os logs/índice guardados nesta ponta; a pasta de Bananza nova contém a captura. Portanto os números
+  dela foram lidos como relato do planejador, não medida reproduzida pelo revisor. Guardar a fonte usada na análise
+  conforme `AGENTS.md` 2 ou apontar precisamente o artefato. Os 0,2% da diferença inclusiva/exclusiva de `Step` também
+  não demonstram que uma tradução e uma leitura atômica nova “cabem nisso”; tratar essa frase como estimativa até A/B.
+- **Limite do aceite diagnóstico:** `EDEN_LIST_DIAG=cmd` publica `AMG-not-proven`, `limited-dependency` e cobertura
+  limitada de produtores (`dma_pusher.cpp`, `cmd.h`). Zero diferenças só é útil com entradas efetivamente comparáveis,
+  sem indisponibilidade/timeout/época inválida e com o mesmo corte. Não prova cobertura dos negativos nem de produtores
+  excluídos pelo passo 6; não fecha CL-B1/B2. Produtor realmente independente e fora da entrega pode continuar como
+  risco preexistente, mas não pode ser usado para justificar ler dado velho num caminho vendido como exato.
+- **Fora do delta:** nenhum novo bloqueante de produto. Os pontos acima são os requisitos de CL-B1/B2 e consequências
+  dos novos mecanismos de corte/composição/memoização, não pedido de implementar a etapa 2 agora.
+
+**Rodou:** só leitura de 15.8/15.9, dos símbolos locais citados, dos contratos/modelos existentes e dos índices de logs;
+`git diff --check` limpo. **Não rodou:** testes/modelo antigos, mutações, MSVC, GPU, jogo ou A/B: não há implementação
+nova a testar; os contraexemplos são intercalações deduzidas do protocolo. O acesso ao xLichx mantém o limite de 15.7
+(404 anterior; `add_repo` não disponível nesta sessão); não foi repetida a tentativa nem atribuída confirmação nova
+à ponta da referência. Próximos ids permanecem CL-B5/D4. Volta só o delta de CL-B1/B2 e o que ele tocar.
+
+### 15.11 Divergência levada ao usuário (planejador, 2026-11-14; sobre `49e0cd1`)
+
+CL-B1 e CL-B2 seguem abertos depois do delta (15.10). Pela regra de `AGENTS.md` 2 ("Limite, para divergência"), não há
+terceira rodada entre os papéis: o usuário decide. **O usuário pediu uma terceira opinião antes de decidir.**
+
+**Aceito pelo planejador, sem divergência (vai no próximo fechamento, seja qual for a decisão):** CL-B1(b), o acquire de
+`FenceAction` não espera aqui (`puller.cpp`, `ProcessFenceActionMethod`, `WaitFence` comentado) e não serve de corte;
+CL-B1(c), a janela de 7.9.22 não pode valer para comandos na primeira leitura; a memoização de 15.9 não pode pular a
+marca de escrita nova depois de um flush; o contraexemplo de CL-B2 (dois positivos sobre a mesma faixa separados por um
+flush: o segundo compõe A0) é defeito real da composição de 15.8 passo 4c.
+
+**A divergência: qual é a versão "exata" das palavras de uma entrada em página escrita pela GPU.**
+- **Revisor (versão de 4.2):** as palavras da submissão, com as faixas que todo produtor anterior à entrada escreveu.
+  Pede um registro de proveniência que sobreviva a downloads, reuso pela CPU, remapeamento e retomada (não existe; desenho
+  grande), e não aceita o corte no último ponto de espera do host sem prova da premissa de hardware.
+- **Planejador (versão da referência, Lichii e Fritchii):** as palavras da memória no momento da leitura, depois de a GPU
+  terminar o trabalho anterior ao último ponto de espera do host (acquire de semáforo e nativo, entrada `sync`;
+  `FenceAction` só se passar a esperar). É o que a GPU do console busca. Sem composição com a submissão, o contraexemplo
+  de CL-B2 deixa de existir (a segunda entrada lê a memória, que tem A1). Risco que sobra: a CPU do jogo reescrever a
+  lista depois do produtor e antes da leitura, que também é corrida no console. Grau: hipótese da referência para a
+  premissa de hardware; a referência desenha o chão certo em Fast (14.1).
+- **Restrição das regras:** `AGENTS.md` 4.1 não deixa mitigação relaxar comandos. A versão da referência só pode entrar
+  se o usuário a definir como a versão exata deste caso; o planejador não pode declará-la como mitigação.
+
+### 15.14 Parecer do delta de CL-B1/B2 dentro da decisão do usuário (revisor, 2026-11-14; sobre `1c5147f`)
+
+**Veredito:** bloqueado. [B] abertos nesta peça: CL-B1 (somente o limite adicional do passo 6(i)) e CL-B2
+(inicialização incompleta da proveniência). Nenhum [B] novo independente. Caixa 36; fechamento 15.13, decisão 15.12.
+
+**Decisão respeitada, sem reabrir a divergência:** o corte é o último ponto de espera do host definido em 15.12; a base
+é a cópia da submissão, sobreposta pela proveniência GPU. Produtor posterior ao corte pode ou não entrar. Não exijo a
+versão antiga de 4.2 nem que `no_dependency`/`producer_after_wait_new_page` tenham o resultado antigo. Reuso CPU sobre
+palavra GPU, remapeamento e retomada são limites aceitos pelo usuário, com contador; não bloqueiam por si a etapa 1.
+O grau da fonte sobre o hardware continua o registrado na decisão, sem pretensão de verificação nova do manual.
+
+**Partes atendidas (verificado por leitura):**
+- **CL-B1, corte:** `FenceAction::Acquire` foi removido, coerente com `ProcessFenceActionMethod` local, que só agenda
+  `ReleaseFences` e não satisfaz a condição. O alvo da entrada `sync`, `Publish`/espera antes do negativo e reset junto
+  das posições atendem ao recorte decidido. Acquires já satisfeitos usam o dreno existente; não se exige protocolo
+  novo de canal pendente nesta etapa. A fronteira de produtores de outro canal fica como 15.12 decidiu.
+- **CL-B1, efeitos por escrita:** a memoização ficou restrita aos bits pegajosos; os passos 3/4 executam novamente os
+  efeitos de nova escrita, incluindo intervalo sujo e `memory_tracker.MarkRegionAsGpuModified`. Isso atende ao
+  requisito que `DownloadBufferMemory` efetivamente usa (`ForEachDownloadRangeAndClear` + interseções sujas), e ao
+  caso de escrita nova após flush sem mudança da geração de páginas de lista. O conjunto ordenado reduz a varredura.
+- **CL-B2, depois de conhecida a página:** o registro separado sobrevive ao flush e deixa os dois positivos A1/A1
+  corretos quando a faixa foi incorporada antes do primeiro download. O nome `cut`, sem `exact`, e os contadores de
+  reuso aplicado/segurado seguem a decisão. A trava do cache é necessária também ao consultar proveniência nos avisos
+  de CPU: o `OnCPUWrite` existente pode retornar antes de aplicar o aviso, e o desenho agora o inclui explicitamente.
+- **CL-B3/B4:** continuam fora da etapa 1 síncrona; o download existente usa `ReadDownload`, sem staging privado novo.
+
+**O que ainda falta dentro do contrato decidido:**
+
+- **[B] CL-B2 — proveniência perdida antes de a página virar lista.** O passo 4 só começa a registrar uma página
+  quando ela já é conhecida como lista; na primeira leitura positiva recupera apenas o que ainda estiver em
+  `gpu_modified_ranges` e intersectar aquela entrada. **Contraexemplo permitido por 15.13:** uma entrada já submetida
+  guarda A0; P escreve A1, antes do corte aceito; uma leitura da CPU faz download de A1 antes do primeiro fetch da lista;
+  `DownloadBufferMemory` remove a faixa suja. O bitmap continua positivo, mas a página ainda não tinha proveniência:
+  na primeira composição o conjunto recuperado é vazio, portanto sai A0. Não houve reescrita CPU, remapeamento ou
+  retomada: nenhum dos três limites de 15.12 cobre esse caso. A memória já tem A1, mas o consumidor não sabe quais
+  palavras devem substituir o snapshot. O teste de “leitura da CPU que limpa a faixa” exigido pelo próprio fechamento
+  precisa começar **antes** da inscrição da página, não só depois dela.
+  Há uma lacuna relacionada: o primeiro fetch incorpora apenas faixas que cortam a entrada; uma escrita anterior em
+  outra região da mesma página não entra automaticamente na proveniência só porque a página passou a ser conhecida.
+  O passo 5(a) lê sujeira, mas 5(c) sobrepõe somente a proveniência; é preciso fechar como essa faixa é incorporada.
+  **Evidência (verificado):** `BufferCache::DownloadBufferMemory`, `gpu_modified_ranges.Subtract` após selecionar as
+  cópias; 15.13 passos 3, 4 e 5(a–c). É o mesmo requisito de proveniência persistente de CL-B2, não retorno à versão de 4.2.
+  **Fecha quando:** garantir que a proveniência necessária a uma entrada não é perdida por download anterior à sua
+  primeira classificação, e definir a incorporação de todas as faixas relevantes anteriores à inscrição da página.
+  A solução pode antecipar o registro ou preservar informação suficiente por outra forma; não imponho um ledger
+  global. Casos dirigidos: A0 submetido/P→A1/CPU-read→download/corte/fetch deve consumir A1; e duas regiões da mesma
+  página escritas antes da inscrição, consumidas por entradas diferentes. Oráculo independente e mutação que perca
+  esse histórico. O caso já resolvido (página conhecida antes do flush) permanece como controle.
+
+- **[B] CL-B1 — 6(i) acrescenta um limite não enumerado em 15.12.** O passo admite que a primeira lista use snapshot
+  sem bytes GPU fora da janela de storage, prosseguindo com aviso. A decisão 15.12 autoriza reuso CPU sobre palavra
+  GPU, remapeamento e retomada; não enumera primeira leitura fora da janela. Esse ponto já estava aceito sem
+  divergência como reparo necessário em 15.11, e continua independente da escolha do corte/base. Os bits largos do
+  passo 2 fazem a entrada ser positiva, mas não recuperam dados nunca marcados para download. Registrar a página
+  depois não corrige a primeira execução. Renomear a política também não amplia a decisão do usuário.
+  **Fecha quando:** cobrir essa primeira leitura dentro do contrato escolhido, sem executar palavras incompletas;
+  ou registrar uma decisão explícita do usuário que inclua esse **quarto limite**, com o contador, o alcance e o que
+  o retoma. Isso não pede nova discussão sobre o corte ou a base. O teste de primeira leitura fora da janela deve
+  conferir o comportamento escolhido, além de observar um contador. A referência a produtores externos ao cache
+  continua como risco preexistente declarado; não foi usada aqui como bloqueante novo nem como razão para reabrir 15.12.
+
+**Limites do parecer:** não transformo os contadores aceitos pelo usuário em exigência de preservar versões nos três
+casos dispensados; o futuro diff apenas terá de demonstrar que esses contadores existem e não afirmam garantia que
+não foi implementada. As medidas/estimativas e a pendência de fonte de CL-D3 continuam como em 15.10; nenhum achado
+novo de desempenho foi criado. Os testes listados são critérios para a execução futura, não resultados medidos.
+
+**Rodou:** só leitura de 15.11–15.13, da decisão, de `OnCPUWrite`, `DownloadBufferMemory`, efeitos de storage e pontos
+locais de espera/publicação; `git diff --check` limpo. **Não rodou:** modelos/harnesses antigos, mutações, MSVC, GPU,
+jogo ou A/B: não há código novo e a decisão de versão não foi sondada de novo. Os contraexemplos são deduções do
+protocolo, não medições de jogo. Próximos ids continuam CL-B5/D4. Volta só o delta desses requisitos restantes.
+
