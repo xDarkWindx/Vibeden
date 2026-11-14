@@ -293,3 +293,18 @@ Resposta: modelo 4.4; a resposta é o commit do parecer.
     Olhar: o corte (passo 2) como resposta a CL-B1, com o grau de hipótese da referência; a composição do passo 4c como
     versão de 4.2; a divisão em etapas, que tira de agora o canal pendente e o staging (CL-B3 e CL-B4 voltam no desenho
     da etapa 2). Para ler o Lichii: `add_repo` de `xDarkWindx/xLichx`, branch `nx2`.
+
+36. **Delta final de CL-B1 e CL-B2 (planejador, 2026-11-14).** A divergência de 15.11 foi decidida pelo usuário (15.12).
+
+```text
+Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
+Peça: delta de CL-B1 e CL-B2 dentro da decisão de 15.12; não reabre a versão (corte e base), que o usuário decidiu.
+Faixa: só docs. Classe: contrato.
+Desenho ou fechamento: `gpu-produced-data-plan.md` 15.13 (substitui 15.8); decisão 15.12; parecer 15.10.
+Já rodou, não repetir: nada novo rodou.
+Mecânicas desde o último lote: nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```
+
+    Olhar: se 15.13 cumpre a decisão de 15.12 (proveniência pegajosa, efeitos do passo 3 sem memoização, limites com
+    contador, nome da política) e os "fecha quando" de 15.10 que continuam valendo dentro dela.

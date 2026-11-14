@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `bloqueado`; CL-B1/B2: divergência sobre a versão exata com o usuário (terceira opinião pedida) | usuário | 15.10, 15.11 |
+| Consumidor de command lists GPU, seção 15 | `bloqueado`; decisão do usuário em 15.12; fechamento revisto em 15.13, delta final de CL-B1/B2 com o revisor | revisor | 15.10 a 15.13 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1965,3 +1965,99 @@ flush: o segundo compõe A0) é defeito real da composição de 15.8 passo 4c.
   premissa de hardware; a referência desenha o chão certo em Fast (14.1).
 - **Restrição das regras:** `AGENTS.md` 4.1 não deixa mitigação relaxar comandos. A versão da referência só pode entrar
   se o usuário a definir como a versão exata deste caso; o planejador não pode declará-la como mitigação.
+
+### 15.12 Terceira opinião e decisão do usuário (2026-11-14; registrada pelo planejador)
+
+O usuário pediu uma terceira opinião sobre a divergência de 15.11 e passou ao planejador a decisão dela. Resumo fiel:
+
+- **Quais escritas da GPU contam: o corte no último ponto de espera do host.** É o contrato do hardware, não um
+  relaxamento. Pelo manual do PBDMA da geração Volta (gv100, lido pela terceira opinião, não conferido pelo
+  planejador), o Host pode buscar um segmento de pushbuffer muito antes de processar o anterior. Mesmo o bit `sync` da
+  entrada não espera os engines: para isso o software precisa de um WFI ou de um acquire de semáforo liberado pelo
+  engine, mais o `sync` na entrada seguinte. A própria 4.2 já dizia que a visibilidade sem espera é indefinida e que
+  incluir esses produtores "é uma escolha". A versão estrita obrigaria a frente a drenar a cada entrada, o que anula o
+  split. **Grau:** documentado numa geração vizinha, não verificado no chip do Switch 2.
+- **Qual é a base das palavras: a cópia da submissão, não a memória na hora da leitura.** Em Fast o emulador sinaliza a
+  conclusão antes de executar, e o jogo reaproveita a memória de forma legítima (`nvhost_gpu.cpp`, o comentário da
+  cópia; item 6 da 4.2). A própria referência registra o perigo (o `DmaPusher::Step` do Fritchii documenta a leitura
+  tardia que pegou os comandos do quadro seguinte em Hyrule Warriors). A marca é larga de propósito (pegajosa, por
+  página, com a faixa inteira do binding): falso positivo é esperado, e com a cópia como base ele é inofensivo.
+- **A proveniência não precisa ser o desenho grande:** basta, só para páginas de lista, um conjunto pegajoso das
+  palavras que a GPU escreveu, mantido pela trás e que o flush não apaga. Resolve o contraexemplo de CL-B2.
+- **Limites declarados, com contador, sem bloquear a etapa 1** (preexistentes, só deduzidos, e hoje essas entradas
+  saem sempre erradas; regra "crítico continua crítico" de `AGENTS.md` 2): a CPU reescrever uma palavra da GPU antes do
+  consumo, o remapeamento e a retomada. O conserto do primeiro é a cópia na hora do produtor (etapa 2).
+- **Risco a olhar primeiro:** com a marca larga, quase toda entrada do Bananza pode sair positiva, e cada uma custa um
+  dreno. Se confirmar, o Fritchii tem um filtro geral: só trata como escrita pela GPU a entrada que começa dentro dos
+  dados de um método (verificado pelo planejador: `EDEN_NX2_LIST_WAIT_SKIP` em `DmaPusher::Step`, `4f5c531`, com a
+  conferência na trás das entradas que pularam a espera).
+- **Decisão:** a versão de uma entrada em página escrita pela GPU é **a cópia da submissão, com as palavras que a GPU
+  escreveu por trabalho anterior ao último ponto de espera do host** (acquire de semáforo, acquire nativo, entrada
+  `sync`). Trabalho posterior ao corte pode ou não aparecer. A proveniência é um registro pegajoso por página de lista
+  que o flush não apaga. Reuso da CPU sobre palavra da GPU, remapeamento e retomada ficam como limites declarados, com
+  contador. **O valor da política não se chama `exact`** enquanto esses limites existirem.
+- **O que derrubaria:** `EDEN_LIST_DIAG=cmd` mostrar um jogo de referência dependendo de produtor posterior ao corte, ou
+  o contador de reuso disparar em jogo (aí a etapa 2 sobe na fila).
+
+### 15.13 Desenho fechado, etapa 1, revisto (planejador, 2026-11-14; sobre `3e9ed7f`)
+
+Substitui 15.8 para o codador. 15.9 continua valendo nos números e riscos, com as correções abaixo. Responde ao que
+ficou aberto de CL-B1 e CL-B2 em 15.10, dentro da decisão de 15.12.
+
+1. **Corte.** Pontos de espera do host: acquire de semáforo e acquire nativo (já drenam: `ProcessSemaphoreAcquire`,
+   `CanResumeNativeAcquire`) e a entrada com o bit `sync`. **O acquire de `FenceAction` não é corte** (não espera aqui:
+   `ProcessFenceActionMethod`, `WaitFence` comentado; CL-B1(b)). Na entrada `sync` a frente guarda
+   `cut_target = write_position`; antes de decidir a próxima entrada, se `cut_target > consumed_cache`, espera
+   `consumed >= cut_target` (laço de `Drain`, sítio `DrainListCut`), com reset em `Start` e `Stop` do split (como 15.8
+   passo 2). Outro canal: o produtor de outro canal só entra na versão se houver acquire liberado por ele antes da
+   entrada, que já drena; sem isso ele é trabalho sem ordem garantida, o caso "pode ou não aparecer" da decisão.
+2. **Bits para a frente** (filtro): como 15.8 passo 1, com a faixa inteira do binding. A memoização de 15.9 vale **só
+   para os bits**, que são idempotentes: uma faixa `(endereço, tamanho)` já marcada não é relida. Ela nunca pula os
+   efeitos dos passos 3 e 4.
+3. **Páginas de lista** (conjunto pequeno e ordenado na trás, não um bitmap varrido): a frente pede, num `Defer`, que a
+   página de uma entrada positiva entre no conjunto. A partir daí, **toda** escrita da GPU registrada pelo cache de
+   buffers que cruza uma página de lista (os dois `gpu_modified_ranges.Add` e o storage gravável, este com a faixa
+   inteira do binding, não a janela) aplica, sempre, os três efeitos na interseção com a página: `gpu_modified_ranges`,
+   `memory_tracker.MarkRegionAsGpuModified` (os dois que habilitam o download, CL-B1 de 15.10) e o registro de
+   proveniência do passo 4. A consulta "cruza página de lista" é uma busca no conjunto ordenado (poucas páginas), não a
+   varredura de 15.9.
+4. **Proveniência** (CL-B2): um conjunto de intervalos na trás, pegajoso na sessão, só dentro de páginas de lista, com
+   as faixas que a GPU escreveu (passo 3). O flush não o apaga; a escrita da CPU também não (ela é contada, passo 7).
+   Na primeira leitura positiva de uma página que ainda não é de lista, as faixas de `gpu_modified_ranges` que cortam a
+   entrada entram na proveniência antes do flush.
+5. **Entrada positiva** (algum bit da entrada ligado): `DrainBack` (sítio `DrainGpuWrittenList`); com a trás parada, a
+   frente usa o rasterizador (exceção de `AGENTS.md` 4): (a) pega a proveniência e as faixas de `gpu_modified_ranges`
+   da entrada, sob a trava do cache de buffers; (b) `FlushRegion` da entrada, só no cache de buffers (download existente,
+   `ReadDownload` com espera e invalidação); (c) **compõe:** base = cópia da submissão; os bytes dentro da proveniência
+   vêm da memória baixada. O contraexemplo de 15.10 (dois positivos separados por flush) consome A1 nos dois.
+6. **Entradas sem versão garantida** (CL-B1(c) e os limites da decisão): a frente não as executa como se fossem certas
+   sem dizer. (i) **primeira leitura de uma página com bytes dentro de um binding gravado e fora da janela** (o cache não
+   os conhece): contador e linha de log por página; a entrada segue com a composição (melhor que hoje, que usa só a
+   cópia), e a página passa a ser de lista, o que tira a janela dela dali em diante (passo 3). Com a janela no modo exato
+   de 7.9.22 o caso não existe; (ii) **retomada** (sem cópia da submissão): memória depois do flush, contador;
+   (iii) **remapeamento** entre a submissão e a execução: tradução atual, contador quando o diagnóstico de geração do
+   mapa (`CommandMapGeneration`) está ligado; (iv) **reuso da CPU sobre palavra da GPU:** contador de escritas da CPU
+   (avisos de `OnCPUWrite`, aplicados ou segurados) sobre faixas da proveniência.
+7. **Política L4** `gpu_written_lists = cut | off`, padrão `cut` (o nome não diz `exact`, 15.12); `off` é o
+   comportamento de hoje. Contadores do passo 8 de 15.8, mais os de 6(i) a 6(iv), entradas positivas por segundo e
+   páginas de lista conhecidas. Linha `[Policy] effective`.
+8. **Produtores fora do cache de buffers** (engines escrevendo na memória, imagens): como 15.8 passo 6, não cobertos;
+   entram no "pode ou não aparecer" só quando posteriores ao corte. Os anteriores ao corte e não cobertos são o risco
+   preexistente que `EDEN_LIST_DIAG=cmd` detecta.
+9. **Filtro do Fritchii** (só a entrada que começa dentro dos dados de um método é candidata): **não entra agora**.
+   Entra em delta próprio se a rodada mostrar drenos de lista acima do orçamento no Bananza, com a conferência na trás
+   das entradas que pularam, como lá.
+
+**Testes** (amplia 15.8): os casos de 15.10 com oráculo que guarda A1 sem derivar do conjunto de sujeira: dois fetches
+submetidos antes de P separados por flush; leitura da CPU que limpa a faixa; reuso com aviso segurado ainda não
+aplicado (contador dispara, a composição segue a proveniência); retomada; remapeamento (contador); primeira leitura fora
+da janela (contador); escrita nova depois de flush na mesma página de lista (chega a `gpu_modified_ranges`, ao tracker e à
+proveniência); produtor posterior ao corte e produtor de outro canal sem acquire (resultado relatado, não exigido).
+Mutações que tirem a proveniência, os efeitos do passo 3 e a espera do corte. O `gpu-contract-harness` recebe a regra
+`cut` e o relato diz o resultado de cada caso antigo contra `exact-drain`.
+
+**Windows (aceite):** o de 15.8 e 15.9, com `cut` no lugar de `exact` e os contadores novos; o primeiro número é o de
+entradas positivas por segundo no Bananza.
+
+**Pare se:** como 15.8, mais: a proveniência precisar de algo além do cache de buffers; ou a página de uma entrada
+positiva não puder entrar no conjunto pela trás antes da composição.
