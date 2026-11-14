@@ -152,12 +152,18 @@ inline constexpr std::array<Machine::Mode, 2> kComputeWriteOrderModes{{
 // (video_core/engines/native_acquire_fences.h). "idle" is not the default because it breaks the image: the forced wait
 // also delivered to the guest the downloads of GPU buffers that it reads, and without it they arrive late (Ocarina: the
 // brightness of the screen varies; V1.5 of docs/speed-round.md, measured on Windows on 2026-11-14). It stays
-// selectable as an option. Read once by the Puller. No alias.
-inline constexpr std::array<Machine::Mode, 2> kNativeAcquireFencesModes{{
+// selectable as an option. "quiet" (V9.1) skips the forced wait only when the fence manager has nothing to deliver
+// (no fence in flight, no uncommitted operation, no committed or uncommitted flush: FenceWaitStats::IsQuiet), and
+// forces it otherwise, as "force" does; a backend that does not give that state is treated as pending. The modes keep
+// their indices (idle 0, force 1, quiet 2). Read once by the Puller. No alias.
+inline constexpr std::array<Machine::Mode, 3> kNativeAcquireFencesModes{{
     {"idle", "experimental",
      "breaks the image: data the guest reads from GPU buffers arrives late (Ocarina: the brightness varies); kept "
      "selectable"},
     {"force", "compat", ""},
+    {"quiet", "experimental",
+     "mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to deliver); A/B "
+     "against force owed"},
 }};
 // docs/speed-round.md V3.1 item 4: who keeps the cache of built pipelines on Vulkan (our port of Frizti/Fritchii 70b39fe1).
 // "auto" (the default) is "driver" on the drivers that keep a disk cache of built pipelines of their own (the NVIDIA and
@@ -212,6 +218,9 @@ enum class NativeTablePointers : std::uint8_t { Off = 0, Direct = 1, Bind = 2 };
 /// pipeline cache (video_core/renderer_vulkan/pipeline_cache_owner.h), not here: the registry does not know the device.
 enum class VkPipelineCacheOwner : std::uint8_t { Auto = 0, Driver = 1, App = 2 };
 
+/// Projection of native_acquire_fences, in the order of its modes (docs/speed-round.md V1.2 and V9.1).
+enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -227,7 +236,7 @@ struct Snapshot {
     bool front_instance_loop;
     bool buffer_table_depth_compare_null;
     bool compute_write_order_barrier;
-    bool native_acquire_fences_idle;
+    NativeAcquireFences native_acquire_fences;
     VkPipelineCacheOwner vk_pipeline_cache;
 };
 
@@ -269,13 +278,15 @@ Snapshot Resolve(Reader&& reader) {
     const bool instance_loop_skip = resolution.selected[10].mode == 0;
     const bool depth_compare_null = resolution.selected[11].mode == 1;
     const bool compute_order_barrier = resolution.selected[12].mode == 0;
-    const bool acquire_fences_idle = resolution.selected[13].mode == 0;
+    const NativeAcquireFences acquire_fences = resolution.selected[13].mode == 0   ? NativeAcquireFences::Idle
+                                               : resolution.selected[13].mode == 1 ? NativeAcquireFences::Force
+                                                                                   : NativeAcquireFences::Quiet;
     const VkPipelineCacheOwner pipeline_cache = resolution.selected[14].mode == 0   ? VkPipelineCacheOwner::Auto
                                                 : resolution.selected[14].mode == 1 ? VkPipelineCacheOwner::Driver
                                                                                     : VkPipelineCacheOwner::App;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
-            depth_compare_null, compute_order_barrier, acquire_fences_idle, pipeline_cache};
+            depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

@@ -117,8 +117,17 @@ MUTATIONS = [
     ("compute-order-note-missing", REGISTRY, r'"new default; A/B against legacy owed before main"', '""'),
     # native_acquire_fences (docs/speed-round.md V1.2), the registry entry.
     ("acquire-fences-default-idle", REGISTRY, r'kNativeAcquireFencesModes, 1,', 'kNativeAcquireFencesModes, 0,'),
-    ("acquire-fences-projection-reversed", REGISTRY, r'resolution\.selected\[13\]\.mode == 0;', 'resolution.selected[13].mode != 0;'),
-    ("acquire-fences-projection-reads-compute-order", REGISTRY, r'resolution\.selected\[13\]\.mode == 0;', 'resolution.selected[12].mode == 0;'),
+    ("acquire-fences-projection-idle-is-quiet", REGISTRY, r'resolution\.selected\[13\]\.mode == 0   \? NativeAcquireFences::Idle', 'resolution.selected[13].mode == 2   ? NativeAcquireFences::Idle'),
+    ("acquire-fences-projection-reads-compute-order", REGISTRY, r'resolution\.selected\[13\]\.mode == 1 \? NativeAcquireFences::Force', 'resolution.selected[12].mode == 1 ? NativeAcquireFences::Force'),
+    # V9.1: the mode quiet.
+    ("acquire-fences-default-quiet", REGISTRY, r'kNativeAcquireFencesModes, 1,', 'kNativeAcquireFencesModes, 2,'),
+    ("acquire-fences-projection-quiet-is-force", REGISTRY, r': NativeAcquireFences::Quiet;', ': NativeAcquireFences::Force;'),
+    ("acquire-fences-quiet-classified-compat", REGISTRY, r'\{"quiet", "experimental",', '{"quiet", "compat",'),
+    ("acquire-fences-quiet-note-missing", REGISTRY, r'"mitigation: no forced fence wait at an unmet acquire when no fence work is pending \(nothing to deliver\); A/B "\n     "against force owed"', '""'),
+    # The order of the modes is their meaning (the projection reads indices): quiet moved before force.
+    ("acquire-fences-quiet-before-force", REGISTRY,
+     r'    \{"force", "compat", ""\},\n    \{"quiet", "experimental",\n     "mitigation: no forced fence wait at an unmet acquire when no fence work is pending \(nothing to deliver\); A/B "\n     "against force owed"\},\n',
+     '    {"quiet", "experimental",\n     "mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to deliver); A/B "\n     "against force owed"},\n    {"force", "compat", ""},\n'),
     ("acquire-fences-idle-classified-compat", REGISTRY, r'\{"idle", "experimental",\n     "breaks the image', '{"idle", "compat",\n     "breaks the image'),
     ("acquire-fences-note-missing", REGISTRY, r'"breaks the image: data the guest reads from GPU buffers arrives late \(Ocarina: the brightness varies\); kept "\n     "selectable"', '""'),
     # vk_pipeline_cache (docs/speed-round.md V3.1 item 4), the registry entry.
@@ -146,10 +155,19 @@ MUTATIONS = [
     ("cwo-wfi-legacy-drops-event", CWO, r'return \{true, 0, 0, 0\};', 'return {false, 0, 0, 0};'),
     ("cwo-wfi-dst-read-only", CWO, r'Access::MemoryWrite, Access::MemoryRead \| Access::MemoryWrite\};\n\}', 'Access::MemoryWrite, Access::MemoryRead};\n}'),
     # native_acquire_fences decision (docs/speed-round.md V1.2), the pure header.
-    ("naf-acquire-forces-in-idle", NAF, r'return mode == Mode::Force \? Action::Force : Action::Release;', '(void)mode; return Action::Force;'),
-    ("naf-acquire-nothing-in-idle", NAF, r'return mode == Mode::Force \? Action::Force : Action::Release;', 'return mode == Mode::Force ? Action::Force : Action::None;'),
-    ("naf-busy-turn-acts", NAF, r'if \(mode == Mode::Force \|\| !idle\) \{', '(void)idle; if (mode == Mode::Force) {'),
-    ("naf-force-acts-when-idle", NAF, r'if \(mode == Mode::Force \|\| !idle\) \{', '(void)mode; if (!idle) {'),
+    ("naf-acquire-forces-in-idle", NAF, r'case Mode::Idle:\n        return Action::Release;', 'case Mode::Idle:\n        return Action::Force;'),
+    ("naf-acquire-nothing-in-idle", NAF, r'case Mode::Idle:\n        return Action::Release;', 'case Mode::Idle:\n        return Action::None;'),
+    ("naf-busy-turn-acts", NAF, r'if \(mode != Mode::Idle \|\| !idle\) \{', '(void)idle; if (mode != Mode::Idle) {'),
+    ("naf-force-acts-when-idle", NAF, r'if \(mode != Mode::Idle \|\| !idle\) \{', '(void)mode; if (!idle) {'),
+    # V9.1: the quiet decision.
+    ("naf-quiet-check-acts-when-idle", NAF, r'if \(mode != Mode::Idle \|\| !idle\) \{', 'if (mode == Mode::Force || !idle) {'),
+    ("naf-quiet-always-forces", NAF, r'IsQuiet\(\*work\) \? Action::Release : Action::Force;', 'IsQuiet(*work) ? Action::Force : Action::Force;'),
+    ("naf-quiet-pending-skips", NAF, r'IsQuiet\(\*work\) \? Action::Release : Action::Force;', 'IsQuiet(*work) ? Action::Release : Action::Release;'),
+    ("naf-quiet-absent-is-quiet", NAF, r'return work && VideoCommon::FenceWaitStats::IsQuiet\(\*work\)', 'return (!work || VideoCommon::FenceWaitStats::IsQuiet(*work))'),
+    ("naf-quiet-ignores-coalesced-rule", NAF, r'return work && VideoCommon::FenceWaitStats::IsQuiet\(\*work\)', 'return work && !work->coalesced_pending && VideoCommon::FenceWaitStats::IsQuiet(*work)'),
+    ("naf-quiet-is-force", NAF, r'    case Mode::Quiet:\n        return work &&', '    case Mode::Quiet:\n        if (true) break;\n        return work &&'),
+    ("naf-quiet-reads-nothing", NAF, r'return mode == Mode::Quiet;', '(void)mode; return false;'),
+    ("naf-every-mode-reads", NAF, r'return mode == Mode::Quiet;', '(void)mode; return true;'),
     ("naf-forces-every-idle-turn", NAF, r'            forced = true;\n', ''),
     ("naf-never-forces", NAF, r'if \(!forced\) \{', 'if (false) {'),
     ("naf-later-idle-turns-nothing", NAF, r'return Action::Release;\n    \}\n\n    \[\[nodiscard\]\] bool Forced', 'return Action::None;\n    }\n\n    [[nodiscard]] bool Forced'),
