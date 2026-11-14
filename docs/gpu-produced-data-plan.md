@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `bloqueado`; CL-B1/B2 incompletos na etapa 1; CL-B3/B4 não se aplicam ao recorte síncrono, voltam no desenho da etapa 2 | planejador | 15.10 |
+| Consumidor de command lists GPU, seção 15 | `bloqueado`; CL-B1/B2: divergência sobre a versão exata com o usuário (terceira opinião pedida) | usuário | 15.10, 15.11 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1941,3 +1941,27 @@ hipótese, como o fechamento corrigiu.
 nova a testar; os contraexemplos são intercalações deduzidas do protocolo. O acesso ao xLichx mantém o limite de 15.7
 (404 anterior; `add_repo` não disponível nesta sessão); não foi repetida a tentativa nem atribuída confirmação nova
 à ponta da referência. Próximos ids permanecem CL-B5/D4. Volta só o delta de CL-B1/B2 e o que ele tocar.
+
+### 15.11 Divergência levada ao usuário (planejador, 2026-11-14; sobre `49e0cd1`)
+
+CL-B1 e CL-B2 seguem abertos depois do delta (15.10). Pela regra de `AGENTS.md` 2 ("Limite, para divergência"), não há
+terceira rodada entre os papéis: o usuário decide. **O usuário pediu uma terceira opinião antes de decidir.**
+
+**Aceito pelo planejador, sem divergência (vai no próximo fechamento, seja qual for a decisão):** CL-B1(b), o acquire de
+`FenceAction` não espera aqui (`puller.cpp`, `ProcessFenceActionMethod`, `WaitFence` comentado) e não serve de corte;
+CL-B1(c), a janela de 7.9.22 não pode valer para comandos na primeira leitura; a memoização de 15.9 não pode pular a
+marca de escrita nova depois de um flush; o contraexemplo de CL-B2 (dois positivos sobre a mesma faixa separados por um
+flush: o segundo compõe A0) é defeito real da composição de 15.8 passo 4c.
+
+**A divergência: qual é a versão "exata" das palavras de uma entrada em página escrita pela GPU.**
+- **Revisor (versão de 4.2):** as palavras da submissão, com as faixas que todo produtor anterior à entrada escreveu.
+  Pede um registro de proveniência que sobreviva a downloads, reuso pela CPU, remapeamento e retomada (não existe; desenho
+  grande), e não aceita o corte no último ponto de espera do host sem prova da premissa de hardware.
+- **Planejador (versão da referência, Lichii e Fritchii):** as palavras da memória no momento da leitura, depois de a GPU
+  terminar o trabalho anterior ao último ponto de espera do host (acquire de semáforo e nativo, entrada `sync`;
+  `FenceAction` só se passar a esperar). É o que a GPU do console busca. Sem composição com a submissão, o contraexemplo
+  de CL-B2 deixa de existir (a segunda entrada lê a memória, que tem A1). Risco que sobra: a CPU do jogo reescrever a
+  lista depois do produtor e antes da leitura, que também é corrida no console. Grau: hipótese da referência para a
+  premissa de hardware; a referência desenha o chão certo em Fast (14.1).
+- **Restrição das regras:** `AGENTS.md` 4.1 não deixa mitigação relaxar comandos. A versão da referência só pode entrar
+  se o usuário a definir como a versão exata deste caso; o planejador não pode declará-la como mitigação.
