@@ -5888,6 +5888,120 @@ entrada de tabela lida da memória do jogo na ligação e do buffer do holder no
 - `native-ir-diff` nos cinco: diferenças contra a referência listadas e explicadas.
 - Harnesses da área, mutações, `msvc-check`, `code-index`.
 
+#### 7.9.47 Relato: M17 fase 2, etapa A, no tradutor; aceite do zip a 128 **não atingido** (codador, 2026-11-14; `a48aef5b..a90ba798` e o commit deste relato)
+
+```text
+Item: M17 fase 2, etapa A (7.9.46, pontos 1 a 9). Commits: `89dabad2`, `426ff4e8`, `a90ba798` (3) e o deste relato. Relato: `gpu-contract-inventory.md` 7.9.47.
+Harnesses: ir_suite [storage-table],[storage-untracked],[storage-array],[store-extent]: 17 casos / 19.959 asserções (7 novos ou ampliados); [native-shader],[native-gpu],[store-extent] caso a caso: 470 passam, as mesmas 3 falhas da base (463 + 7); policy-harness: 50 casos / 547 asserções nos seis builds, scenarios.py verde; caso oculto sobre o zip inteiro: tabelas abaixo.
+Mutações: passe 21 de 21 derrubadas por asserção (nenhuma por crash), desfeitas; policy-harness mutants.sh 72 de 72 (3 novas).
+msvc-check: 10 file(s): 9 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: vk_pipeline_cache.cpp (sintaxe pelo msvc-check), gl_shader_cache.cpp (not checked: glad).
+Só o Windows confirma: nada desta etapa sozinha (a etapa B liga os 128); com o limite 32 de hoje, os cinco programas mudam de 8-9 para 32 descritores.
+Custo esperado: por dispatch dos cinco computes, até 32 ligações nativas (hoje 8-9) com o limite 32; com 128, até 128; módulos de 1,2-1,3 MB.
+Lacunas locais decididas: lista em "Decisões locais".
+Parei por: aceite do zip a 128 não atingido pelas regras de 7.9.46 lidas ao pé da letra (7.9.46: "zero descarte ... 82, 82, 98, 82, 106"); a regra é do planejador.
+```
+
+**O que mudou, por commit.**
+- `89dabad2` (ferramenta, do codador anterior; conferido): o caso oculto de compute aceita `EDEN_NATIVE_IR_DUMP` (ponto 9).
+- `426ff4e8` (política, ponto 7): `native_table_pointers` = `bind` | `direct` | `off`; `HostTranslateInfo::native_table_pointers`
+  passa a enum de três níveis (`Shader::NativeTablePointers`, mesmos valores de `Core::Policy::NativeTablePointers`,
+  conferidos por `static_assert` em `vk_pipeline_cache.cpp`); `env-switches.md`, testes e mutações da L4. Neste commit
+  `direct` e `bind` traduzem igual (fase 1); sem `CACHE_VERSION`.
+- `a90ba798` (tradutor, pontos 1 a 6 e 8): em `global_memory_to_storage_buffer_pass.cpp`, `DynamicArrayForms`,
+  `CollectPointerSlots`, `DynamicTableEntries` (porte do Lichii `87d84d5`, com os desvios de 7.9.46), folhas de ponteiro
+  dinâmico registradas no `Track` nativo, acessos com candidato de fase 2 pendentes até o orçamento
+  (`BindPhaseTwoCandidates`), `StorageBufferLimit` por estágio; `Info::MAX_SSBOS` 128, `MAX_GRAPHICS_SSBOS` 32,
+  `storage_candidates_dropped`, `undeclared_dynamic_pointer_leaves`; `HostTranslateInfo::max_compute_storage_buffers`
+  (os dois caches de pipelines passam `VideoCommon::NUM_STORAGE_BUFFERS`, 32); `NoteUntrackedGlobalAccesses` diz os dois
+  campos; a linha do `EDEN_NATIVE_INFO_REPORT` ganha `dropped=` e `undeclared_leaves=` no fim; o caso oculto aceita
+  `EDEN_NATIVE_COMPUTE_STORAGE_BUFFERS` (só teste); `native-ir-diff` traduz com 128; `CACHE_VERSION` 44 (Vulkan) e 23
+  (OpenGL).
+
+**O trabalho herdado (13 arquivos sem commit, do codador anterior).** Lido inteiro antes de usar. Ficou quase todo: o
+reconhecimento, o orçamento, a política, os campos e as réplicas do host seguem 7.9.46. Mudei: `JoinStorageInfo`
+recusa com `>=` em vez de `==` (com a capacidade em 128 o `==` deixava de ser a guarda); o caso existente "More storage
+buffers than a program can have" e a junção dos estágios de vértice usavam `MAX_SSBOS` como limite de gráficos e
+quebravam com 128 (passam a `MAX_GRAPHICS_SSBOS`); dois casos novos tinham a expectativa errada (esqueciam que a leitura
+da tabela pelo slot é ela mesma um acesso global: 3 não rastreados e 3 folhas em vez de 2 e 2; 41 descartes em vez de
+25); o caso "holder behind a phi" ganhou o braço de compute (7.9.46 pede holder atrás de phi; só havia select). Nada foi
+jogado fora. O trabalho foi separado em dois commits (política; tradutor) para a bissecção.
+
+**Zip (caso oculto, fatos da RTX, `EDEN_NATIVE_INFO_REPORT`, `EDEN_NATIVE_SPIRV_CHECK`, `EDEN_NATIVE_SPIRV_OUT`; base
+`89dabad2`; uma execução por braço; medido).**
+- Limite 128 (`EDEN_NATIVE_COMPUTE_STORAGE_BUFFERS=128`), padrão (32) e `direct`: das 1.686 linhas, **só as dos cinco
+  programas mudam** nos campos de antes; dos 1.686 módulos, só os cinco mudam; com `direct`, relatório (campos de antes)
+  e os 1.686 módulos **iguais byte a byte** à base. As mesmas 14 falhas de tradução de compute nos quatro braços.
+- Campos novos fora dos cinco: `undeclared_leaves=1` em três programas do FE (`3184f1ab53f37092_cs`, `543f140dc26e2160_fs`,
+  `b31b1f0be44c6d0e_fs`), em todos os braços: um `LoadGlobal64` cujo endereço não é holder de cbuf (forma não
+  reconhecida); nada mais muda neles (linha e módulo iguais). Com `direct`, os cinco dizem 27-28 folhas não declaradas.
+- `spirv-val --target-env vulkan1.3 --scalar-block-layout`: os módulos que mudaram passam nos braços 32, 128 e sem limite.
+
+| programa | base (fase 1) | limite 32: descritores / não rastreados / descartes / folhas | limite 128: descritores (palavras + entradas) / não rastreados / descartes / folhas | sem limite (regras ao pé da letra): palavras + entradas | módulo: base → 32 → 128 → sem limite |
+| --- | --- | --- | --- | --- | --- |
+| `46ead977825609d9` | 8, 41 não rastreados | 32 / 30 / 110 / 15 | 128 (102 + 26) / 0 / 14 / 0 | 142 (102 + 40) | 332 → 512 → 1.316 → 1.466 KB |
+| `c98a0371caf8c2c2` | 8, 40 | 32 / 36 / 114 / 20 | 128 (106 + 22) / 0 / 18 / 0 | 146 (106 + 40) | 311 → 491 → 1.283 → 1.476 KB |
+| `e28a0a96482ffe9c` | 8, 41 | 32 / 36 / 114 / 20 | 128 (106 + 22) / 0 / 18 / 0 | 146 (106 + 40) | 293 → 473 → 1.265 → 1.458 KB |
+| `81ae3d1dcfd15a60` | 8, 40 | 32 / 36 / 114 / 20 | 128 (106 + 22) / 0 / 18 / 0 | 146 (106 + 40) | 311 → 491 → 1.283 → 1.476 KB |
+| `a4a5ce9a34962bfd` | 9, 41 | 32 / 36 / 132 / 21 | 128 (118 + 10) / **4** / 36 / **3** | 164 (118 + 46) | 317 → 490 → 1.242 → 1.628 KB |
+
+"Palavras" são os pares `(cbuf, deslocamento)` distintos com `indirect = ~0` (ponteiros diretos, slots e holders, que
+coincidem com slots); "entradas" são os descritores de tabela. Sem limite (capacidade aumentada numa cópia de rascunho,
+não commitada), os cinco chegam a **zero não rastreado, zero folha não declarada e zero descarte**: as regras cobrem
+tudo, mas pedem 142 a 164 posições.
+
+**Por que 142-164 e não 82-106 (explicado pelas regras de 7.9.46; medido com sonda temporária no passe).** A diferença
+vem inteira da forma "base em phi/select de imediatos" (ponto 2) aplicada às phis que a busca encontra seguindo o
+deslocamento (o deslocamento de várias leituras de `cb4` é uma phi de registrador que, em outros caminhos, guardava
+outras contas). As bases em phi encontradas, por programa: `Phi(#3, #128)` (a prevista), `Phi(#8, #128)`,
+`Phi(#2048, #224)`, `Phi(#4096, #224)` e, no `46ead`, `Phi(#137, #288)` de passo 64 (vindo de uma conta de deslocamento
+do `cb5`). Cada folha alinhada vira um array de 16: `cb4` 8..248 (passo 16), 2048..2288, 4096..4336 e, no `46ead`,
+288..1248 (passo 64). Com a forma desligada (variante de rascunho), os cinco ficam em 66, 82, 106, 82, 82 descritores
+(42/58/76/58/58 palavras + 24/24/30/24/24 entradas), módulos de 0,84 a 1,14 MB, mas com **2 acessos não rastreados e 2
+folhas não declaradas por programa** (as leituras de `Phi(#3, #128)`, que precisam da forma). Os números de 7.9.45 por
+programa também não batem com essa variante (`46ead` 66 contra 82, `e28a` 82 contra 98): a atribuição da tabela de
+7.9.45 parece trocada ou contada de outro jeito; não investiguei mais.
+
+**`native-ir-diff` contra o Lichii `87d84d5` (drv com 128 do nosso lado; a referência responde "mapeado" a tudo).** Sem
+o nosso limite, os nossos descritores contêm todos os da referência nos quatro que ela traduz, menos o fantasma
+`cb4:1120403456` (excluído pelo ponto 2). Ela para em 64 (43 a 59 diretos + 5 a 21 entradas, o resto cortado em
+silêncio) e não traduz `a4a5ce9a34962bfd` ("Binding 76 storage buffers"). O que temos a mais: as entradas que ela corta,
+os arrays de base em phi e a forma `Phi(#3, #128)`. As outras diferenças de IR (12 hunks `FPClamp32`/`SelectF32` em três
+programas) são anteriores a esta entrega.
+
+**Decisões locais.**
+- A ordem dos descritores continua a do conjunto ordenado (`(cbuf, deslocamento, indirect)`), como antes; a "ordem de
+  entrada" do ponto 5 decide só **quem entra** no orçamento. Programas sem as formas não mudam de índice (medido: módulos
+  iguais).
+- Holders além do oitavo numa leitura de tabela contam em `storage_candidates_dropped` (nada some calado); nos cinco: 0.
+- `IAdd32` da lista "passagens aceitas na busca" (ponto 3) vale para a busca do endereço do acesso (o `Track`, que já
+  a segue), não para a do holder: holder mais um termo não é o holder, e a entrada lida pela palavra do cbuf seria outra.
+  `ShuffleIndex` e `CompositeExtractU32x2` valem nas duas; a do holder também segue `ShuffleIndex` (a referência não).
+- Escrita por candidato de fase 2: marca escrito nos slots e entradas declarados e deixa `global_write_left`, como a
+  fase 1 com vários candidatos (7.9.42). Holder não é marcado escrito.
+- `undeclared_dynamic_pointer_leaves` conta em todo programa nativo, em qualquer estágio e nível (é o que mostra os três
+  do FE e as 27-28 folhas dos cinco com `direct`).
+- O limite do estágio também é cortado por `max_descriptor_set_storage_buffers` (o único limite de storage do host em
+  `HostTranslateInfo`).
+- `EDEN_NATIVE_COMPUTE_STORAGE_BUFFERS` (1 a 128) só no caso oculto; as réplicas do host passam 32, como os caches.
+
+**Onde me afastei de 7.9.46.** Em nada do mecanismo. O aceite do zip a 128 não foi atingido (acima); parei aqui como o
+pedido manda, sem mudar regra.
+
+**Para o planejador decidir (contrato).** Uma das três, ou outra: (a) restringir a base em phi a quando a phi está no
+próprio deslocamento lido (sem passar por outra phi do deslocamento) — a `Phi(#3, #128)` dos cinco chega por
+`Phi(Undef, ...)`, então isso a perderia, a menos que `Undef` seja pulada; (b) aceitar a base em phi só para folhas que
+caiam dentro de um array já reconhecido de base imediata no mesmo cbuf; (c) manter as regras e levar a etapa B a 192 ou
+256. O desenho também precisa conferir o tamanho: 1,2-1,6 MB de SPIR-V por compute (o roteamento cresce ~8 KB por base).
+
+**Para a etapa B.** Dispatches por quadro: 80 a 110 (rodada do usuário de 2026-11-13). Por dispatch dos cinco, com as
+regras de hoje: 102-118 palavras distintas de cbuf (resolução direta) + 10-26 entradas de tabela a 128; 102-118 + 40-46
+sem limite (as palavras incluem os holders das entradas; quantos holders são também lidos como ponteiro direto não foi separado). Um memo de
+ligação por `(cbuf, deslocamento)` resolve as palavras; cada entrada pede as duas leituras de 7.9.42.
+
+**Não feito.** Etapa B (fora do pedido). Nenhuma rodada de jogo. A variante sem base em phi e a capacidade aumentada
+foram só sondas de rascunho (não commitadas).
+
 ### 7.10 Imagem recriada a cada mudança de tamanho, com upload da memória do jogo
 
 #### 7.10.1 Medida no Ocarina com os contadores do P8 (planejador, 2026-11-11; build `db36b27`; zip `vibeden-logs-20261111-060133`)
