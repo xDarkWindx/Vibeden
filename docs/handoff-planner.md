@@ -157,7 +157,12 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   ao usuário):** R1 a R5 e R7. R6 (caminho de todo draw), R10 (vinte scripts leem o arquivo de testes) e R8, R9, R11,
   R12 ficam para depois do `main`, cada um com o motivo lá. **Ao
   integrar no `dev`** (depois do build da fase 2 no Windows): rebasear no worktree (`docs/history/validation-log.md`
-  já tem `merge=union` em `.git/info/attributes`), registrar a correspondência de SHAs, acrescentar
+  já tem `merge=union` em `.git/info/attributes`). **Ensaio refeito sobre o `dev` `3250deb8`, já com a ordem das
+  escritas de compute:** 28 commits, um conflito só, em `docs/handoff-coder.md` no commit dos relatos de R1 a R3 (ficar
+  com as linhas dos dois lados: as de S16.44/S16.45 do `dev` e as dos blocos); o código aplica limpo (R5 e o porte tocam
+  `vk_rasterizer.cpp` e `back_thread_stats.cpp` em lugares diferentes); na árvore do ensaio, `msvc-check` 62 de 62
+  conferidos e 0 achados, `code_index --check` 0 problemas, `policy-harness/run.sh` verde, impressão digital OK. Depois
+  do rebase: registrar a correspondência de SHAs, acrescentar
   em `AGENTS.md` 6 a linha do `fingerprint.sh check` e em 11 a regra de subir `TRANSLATION_REVISION` (texto sugerido em
   12.6.1 da branch), pôr os blocos em `inbox/reviewer.md` e rodar o `msvc-check` sobre a faixa inteira.
 - **Refatoração, levantamento amplo feito e ordenado (2026-11-14; `architecture-plan.md` 12.6):** doze blocos
