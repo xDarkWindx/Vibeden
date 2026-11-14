@@ -277,7 +277,8 @@ ShaderCache::ShaderCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
             Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_SPIRV
                 ? static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers)
                 : Shader::NativeTablePointers::Off,
-        // Inventory 7.9.46 (M17 phase 2, stage A): the compute storage buffers the buffer cache binds (still 32).
+        // Inventory 7.9.46 and 7.9.50: OpenGL keeps 32 compute storage buffers (its binding limits were not checked);
+        // only the Vulkan cache passes VideoCommon::NUM_COMPUTE_STORAGE_BUFFERS.
         .max_compute_storage_buffers = VideoCommon::NUM_STORAGE_BUFFERS,
       } {
     host_info.ApplyDescriptorLimitPolicy();

@@ -195,8 +195,9 @@ Shader::HostTranslateInfo HandWrittenHost() {
         .accept_float_handle_arm = true, // policy texture_handle_float_arm, mode 0 (accept) by default
         // Policy native_table_pointers (inventory 7.9.42), as the Vulkan cache reads it: EDEN_POLICY selects the mode.
         .native_table_pointers = static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers),
-        // Inventory 7.9.46: VideoCommon::NUM_STORAGE_BUFFERS, as the Vulkan cache passes it (UserHost may override it).
-        .max_compute_storage_buffers = 32,
+        // Inventory 7.9.50: VideoCommon::NUM_COMPUTE_STORAGE_BUFFERS, as the Vulkan cache passes it (UserHost may
+        // override it).
+        .max_compute_storage_buffers = 128,
     };
     host.ApplyDescriptorLimitPolicy();
     return host;
@@ -596,7 +597,7 @@ Shader::HostTranslateInfo HostFromFacts(const HostFacts& facts) {
         .support_null_descriptor = device.null_descriptor, // HasNullDescriptor
         .accept_float_handle_arm = Core::Policy::Session().texture_handle_float_arm_accept,
         .native_table_pointers = static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers),
-        .max_compute_storage_buffers = 32, // VideoCommon::NUM_STORAGE_BUFFERS (inventory 7.9.46, stage A)
+        .max_compute_storage_buffers = 128, // VideoCommon::NUM_COMPUTE_STORAGE_BUFFERS (inventory 7.9.50, stage B)
     };
     host.ApplyDescriptorLimitPolicy();
     return host;
@@ -639,8 +640,8 @@ VideoCommon::MeshDraw::Limits MeshLimitsFromFacts(const HostFacts& facts) {
 
 /// The host of the dumps: from the facts file when EDEN_NATIVE_HOST_FACTS names one, else the hand-written one.
 /// Inventory 7.9.46: EDEN_NATIVE_COMPUTE_STORAGE_BUFFERS=<n> (1 to Shader::Info::MAX_SSBOS) replaces the compute
-/// storage buffer limit both replicas take from the pipeline cache (32 while the buffer cache binds 32, stage A), so
-/// the dumps can be translated with the limit stage B gives (128). Test only; anything else fails the case.
+/// storage buffer limit both replicas take from the Vulkan pipeline cache (128 since stage B, 7.9.50), so the dumps can
+/// be translated with the limit of stage A and of OpenGL (32). Test only; anything else fails the case.
 Shader::HostTranslateInfo UserHost() {
     const HostFacts* facts = HostFacts::Selected();
     Shader::HostTranslateInfo host = facts ? HostFromFacts(*facts) : HandWrittenHost();

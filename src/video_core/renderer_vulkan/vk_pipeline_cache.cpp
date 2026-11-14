@@ -95,7 +95,9 @@ using VideoCommon::GraphicsEnvironment;
 // 44: pointer arrays and tables behind a phi, a select or an array slot in native compute programs
 // (gpu-contract-inventory.md 7.9.46, M17 phase 2): more descriptors, and those accesses stay global.
 // 45: a base that is a phi or select of immediates creates no pointer array of its own (7.9.48).
-constexpr u32 CACHE_VERSION = 45;
+// 46: native compute programs are translated with 128 storage buffers, the limit the buffer cache now binds
+// (7.9.50, M17 phase 2 stage B): the programs that went past 32 keep more descriptors.
+constexpr u32 CACHE_VERSION = 46;
 constexpr size_t VULKAN_CACHE_FLUSH_PIPELINES = 128;
 constexpr size_t VULKAN_CACHE_FLUSH_MIN_SECONDS = 30;
 constexpr std::array<char, 8> VULKAN_CACHE_MAGIC_NUMBER{'y', 'u', 'z', 'u', 'v', 'k', 'c', 'h'};
@@ -595,9 +597,9 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         // pointer array. The two enums share their values (static_assert below).
         .native_table_pointers =
             static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers),
-        // Inventory 7.9.46 (M17 phase 2, stage A): the compute storage buffers the buffer cache binds. Still 32; the
-        // translator budgets the phase 2 candidates in it and counts what does not fit.
-        .max_compute_storage_buffers = VideoCommon::NUM_STORAGE_BUFFERS,
+        // Inventory 7.9.46 and 7.9.50 (M17 phase 2, stage B): the compute storage buffers the buffer cache binds, 128 on
+        // Vulkan; the translator budgets the phase 2 candidates in it and counts what does not fit.
+        .max_compute_storage_buffers = VideoCommon::NUM_COMPUTE_STORAGE_BUFFERS,
     };
     host_info.ApplyDescriptorLimitPolicy();
     // Which buffer-backed texture forms the translator accepts depends on these two (native-shader-gaps.md S13.11).
