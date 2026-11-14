@@ -13,7 +13,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
 | V6 | acquire conferido sem dreno (C-3 do mapa; pré-desenho em `ocarina-walk-design.md` 40) | `aberto` (V8.2, terceiro da ordem) | V8.2 |
 | V8 | **onde o tempo está na sacada**: perfil de CPU do `dev` e a fila que ele ordena (memo do tamanho contíguo; acquire satisfeito sem dreno; macro sem dreno; escrita repetida; relógio) | leitura feita (V8.1) e conferida contra o mapa do `perf-ledger.md` (V8.2): a espera quieta do acquire (`quiet`), o memo do tamanho contíguo (V8.3, `desenho fechado`) e C-3 | V8.1 a V8.3 |
-| V9 | **espera forçada do acquire só quando há o que entregar** (modo `quiet` de `native_acquire_fences`; C-1 do mapa, a parte segura) | `desenho fechado` (V9.1) | V9.1 |
+| V9 | **espera forçada do acquire só quando há o que entregar** (modo `quiet` de `native_acquire_fences`; C-1 do mapa, a parte segura) | `entregue` (`5b15eb23..81b31c49`; espera revisão do diff e o build do usuário: a sacada com `quiet` contra o padrão) | V9.1, V9.2 |
 | V10 | **o caminho do draw e as escritas de registrador**: 30 dos 42 ms da trás na sacada; draw persistente validado por épocas e macro aplicada em bloco | `aberto` (V10.1: medida; estudo antes do desenho) | V10.1 |
 | V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `entregue` (`4a82fe4d..e4b04c87`; espera revisão do diff e o build do usuário), fica na branch até o revisor ver (muda a regra de R1); passo 2 `aberto` | V7.1 a V7.4 |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
@@ -1288,6 +1288,74 @@ ganha o fim); o contador de fences em voo no harness que já compila `fence_mana
 (`query-publication-harness`, `fence.sh`). `msvc-check`. `puller.cpp` e `vk_rasterizer.cpp` não compilam na nuvem.
 **Windows:** a sacada com `EDEN_POLICY=native_acquire_fences=quiet` contra o padrão, no mesmo dia: brilho estável,
 tempo de quadro, e a linha D5 com os tempos por tipo.
+
+### V9.2 Relato: modo `quiet` de `native_acquire_fences`, contador de fences em voo sem as estatísticas, tempo por tipo na linha D5 (codador, 2026-11-14; `5b15eb23..81b31c49`)
+
+```text
+Item: V9. Commits: `5b15eb23`, `ff17df74`, `81b31c49` (3 commits de código) e o commit deste relato, branch `speed`. Relato: `speed-round.md` V9.2.
+Harnesses: policy-harness run.sh: 68 casos / 945 asserções, -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12, processos isolados verdes; query-publication-harness fence.sh: 9 casos / 42 asserções, -O2, ASan+UBSan e TSan, ordem declarada e sementes 11 e 12; frame-stats-harness run.sh: 94 casos / 5.977 asserções, três builds.
+Mutações: policy-harness 27 de 27 derrubadas por asserção (as do registro e do cabeçalho puro desta política, antigas reescritas e novas), controle 0 de 70; query-publication-harness (fence_manager.h) 6 de 6 novas derrubadas, controle 0 de 8; ordem relaxed na leitura e no decremento da thread de fences: data race acusado pelo TSan no caso novo (mutação à mão, desfeita).
+msvc-check: msvc-check: 13 file(s): 13 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s) (base `af650276`; abaixo, o 14º arquivo).
+Não compilou na nuvem: `puller.cpp`, `vk_rasterizer.cpp`, `back_thread_stats.cpp` (só msvc-check).
+Só o Windows confirma: build MSVC; Ocarina na sacada com `EDEN_POLICY=native_acquire_fences=quiet` contra o padrão no mesmo dia: brilho estável, tempo de quadro, linha D5 com os tempos por tipo e as quietas puladas; `native_acquire_fences = quiet` no `[Policy] effective`.
+Custo esperado: com o padrão, um add relaxed e um sub release atômicos por fence; com `quiet`, por acquire nativo não satisfeito, a leitura do estado dos fences (dois locks dos caches, já pagos hoje pela D5 com as estatísticas) no lugar de uma espera forçada quando o estado é quieto.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+**O que mudou (verificado no diff):**
+
+- `5b15eb23`, `fence_manager.h`: `fences_in_flight_stats` vira `fences_in_flight`, mantido sempre. Entra em
+  `SignalFence`, logo depois do `fences.push` (com a thread de fences, sob o `guard`, antes de ela poder tirar o
+  fence). Sai nos dois únicos pontos que tiram um fence da fila, depois dos downloads e das operações dele:
+  `TryReleasePendingFences` (sem thread de fences; é por onde passam o `SignalOrdering`, o `SignalFence` e o
+  `WaitPendingFences` do OpenGL) e `ReleaseThreadFunc` (com a thread de fences, `can_async_check`; o fence stubbed
+  passa pelo mesmo decremento, só pula o `WaitFence`). Nenhum outro código mexe em `fences` (membro privado; conferido
+  por grep). O decremento é `release` e a leitura `acquire`: contagem zero quer dizer que o que as operações escreveram
+  na memória do jogo é visível para quem leu. Quem sai sem decrementar: só a parada da thread de fences
+  (`stop_requested`), no fim da sessão. `DiagnosticFenceWork` vira `PendingFenceWork`;
+  `RasterizerInterface::FenceWorkForStats` vira `PendingFenceWork` (o Vulkan sobrescreve; os outros backends dão vazio).
+- `ff17df74`: `policy_registry.h`, terceiro modo `quiet` (`experimental`, nota "mitigation: no forced fence wait at an
+  unmet acquire when no fence work is pending (nothing to deliver); A/B against force owed"), índices `idle` 0,
+  `force` 1 (padrão), `quiet` 2; a projeção vira o enum `Core::Policy::NativeAcquireFences` (`Idle`, `Force`,
+  `Quiet`) no lugar do `bool native_acquire_fences_idle`. `engines/native_acquire_fences.h`: `Mode::Quiet`,
+  `ReadsFenceWork(mode)` (só `quiet`) e `AtAcquire(mode, work)`: `idle` solta, `force` força, `quiet` solta só com
+  estado presente e quieto (`FenceWaitStats::IsQuiet`) e força com estado pendente ou ausente; `Suspension::OnCheck`
+  só age em `idle` (em `quiet`, como `force`, nada). `puller.cpp`: `AcquireFencesMode` mapeia o enum; no acquire não
+  satisfeito, com `quiet`, `PendingFenceWork()` é lido depois do `DrainBack(DrainSemaphoreAcquire)` completo e antes de
+  qualquer `OnBack` (entre os dois só há leituras da palavra, cujo `FlushRegion` roda na própria frente);
+  `ForceFencesForAcquire` recebe o estado já lido para a D5 não ler duas vezes. Linha efetiva com `quiet`:
+  `, native_acquire_fences=quiet (origin: EDEN_POLICY; experimental: mitigation: no forced fence wait at an unmet
+  acquire when no fence work is pending (nothing to deliver); A/B against force owed; boundary: process)`.
+  `env-switches.md` com o modo.
+- `81b31c49`, só com as estatísticas: cada espera forçada é cronometrada (espera e releitura da palavra) e somada ao
+  total pendente ou quieto pela classificação D5 (a de tipo desconhecido não é separada); com `quiet`, as esperas
+  puladas são contadas. A linha `Acquire fence waits (D5)` mantém o texto e ganha no fim, exatamente:
+  `; forced wait time: pending {:.0f} us/s, quiet {:.0f} us/s; quiet waits skipped (native_acquire_fences=quiet) {:.0f}/s`.
+
+**Leitura pela frente (verificado em `puller.cpp`, `ProcessSemaphoreTriggerMethod`, `ff17df74`):** o caminho nativo do
+acquire é `DrainBack` → leitura da palavra → (sem satisfazer) leitura do estado → espera ou soltura → releitura →
+suspensão ou retomada, tudo no mesmo `do`, que sempre termina em `break` no caminho nativo; nenhum `OnBack` antes da
+decisão. Não achei caminho em que a leitura venha antes do dreno ou depois de mandar trabalho à trás.
+
+**Lacunas locais decididas:** (1) a projeção é um enum de três valores na ordem dos modos, como `VkPipelineCacheOwner`,
+e o `Puller` o mapeia uma vez para o `Mode` do cabeçalho puro; (2) `AtAcquire` recebe o `std::optional<FenceWork>` (o
+cabeçalho puro inclui `fence_wait_stats.h`, também puro) para o caso "estado ausente conta como pendente" ser testado
+e mutado ali, e `ReadsFenceWork` diz quando ler, para `force` e `idle` não pagarem a leitura; (3) as esperas puladas
+ficam fora de `quiet` da D5 (que conta esperas feitas) e têm contador próprio; (4) os tempos por tipo vão em
+`FenceWaitStats::Totals` como microssegundos (`double`), convertidos em `back_thread_stats.cpp` pelo `ticks_per_us`
+da janela; (5) ordem `acquire`/`release` no contador (o desenho dizia "um atômico"; com `relaxed` o zero não garantia a
+visibilidade do que a operação escreveu, e o TSan acusa isso no caso novo); (6) o 14º arquivo do `msvc-check`,
+`src/tests/video_core/fence_manager_deferred.cpp`, só existe no harness (fora de `src/tests/CMakeLists.txt`, compila com
+os stubs de `tools/query-publication-harness/stub`): contra os cabeçalhos reais ele dá 28 erros de montagem que não
+são do MSVC; com os stubs e as flags do `msvc-check` (`clang++ -fsyntax-only`), só o aviso `-Wshadow-field` da linha 53,
+preexistente.
+
+**Não rodou e por quê:** `command-list-harness` (não compila desde `84c9e69c`, preexistente, V1.3; o `integration.cpp`
+acompanha a projeção nova); o sítio do acquire continua sem harness (stub no `command-list-harness`): a decisão é o
+`AtAcquire` puro e a leitura do estado é a mesma chamada que a D5 já fazia; o `mutants.py` inteiro do policy-harness e
+os quatro mutantes antigos do `fence_manager.h` (não tocam o que mudou, salvo as 27 reescritas e novas que rodaram);
+OpenGL e nulo (sem `PendingFenceWork`: `quiet` força sempre ali, comportamento de `force`); Windows, jogo, A/B.
 
 ## V10. O caminho do draw e as escritas de registrador: os dois blocos grandes (usuário, 2026-11-14: "pode ser agressivo"; "não precisa usar a referência, podemos ser melhores que ela")
 
