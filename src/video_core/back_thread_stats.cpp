@@ -799,6 +799,8 @@ void Report() {
     const std::string held_text = invalidation_text("held guest writes", shared.held_writes);
     const std::string flush_text = invalidation_text("flush caching", shared.flush_caching);
     LOG_INFO(Render_Vulkan, "Invalidation batches: {}; {}", held_text, flush_text);
+    // V10.3 item 4 (docs/speed-round.md): the flush caching batches above by origin and by what they changed.
+    LOG_INFO(Render_Vulkan, "{}", DrawPathStats::FormatFlush(DrawPathStats::TakeFlush(shared.flush_batches), seconds));
     const u64 drains = Take(shared.drains);
     const u64 drain_ticks = Take(shared.drain_ticks);
     const u64 space_ticks = Take(shared.space_ticks);

@@ -376,6 +376,9 @@ struct Shared {
     std::atomic<u64> uniform_memo_hits{}, uniform_memo_misses{};
     /// docs/speed-round.md V10.3 item 2: those misses by the first part of the key that differed.
     DrawPathStats::UniformMissCounters uniform_misses;
+    /// docs/speed-round.md V10.3 item 4: FlushCaching's accumulator additions by origin, and its batches by origin and
+    /// effect (MemoryManager::WriteBlockCached and AccumulateInvalidation; RasterizerVulkan::InnerInvalidation).
+    DrawPathStats::FlushCounters flush_batches;
     // Texture cache work behind the view resolution (docs/perf-ledger.md 4, P8), from whichever thread holds its lock.
     // Uploads of guest bytes whose hash was taken: the first of an image, and those of an image uploaded before
     // (resent), of which the ones whose bytes hash as the last upload's did.
@@ -585,6 +588,8 @@ inline void NoteRelease(u64 gpu_address, ReleaseSource source) {
 inline thread_local bool is_draw_thread{};
 /// Whether this thread holds the cache locks for a draw.
 inline thread_local bool in_draw_lock{};
+/// V10.3 item 4: the origins of the batch MemoryManager::FlushCaching hands to InnerInvalidation on this thread.
+inline thread_local u8 flush_batch_origins{};
 /// D3: the thread applying 3D register writes is applying a macro's (statistics only; set by MacroWriteScope).
 inline thread_local bool applying_macro_write{};
 /// D3: the repeats per method of the interval. Written by the thread that applies the writes, read and reset by the
