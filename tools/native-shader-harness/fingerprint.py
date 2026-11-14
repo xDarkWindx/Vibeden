@@ -23,6 +23,25 @@ the host facts file, the case's totals, one overall digest and the sorted per-pr
       overall digest are not compared (a change that adds fields to the info report line, and not to the modules,
       shows its modules identical before the file is regenerated, docs/architecture-plan.md 12.6 R4). Exit codes as
       check; the revision is not consulted (the modules must be the same whatever it says)
+  every mode: 3 (INVALID) for a run that is not valid, before anything is written or compared (below)
+
+A run is valid before anything is compared or written (R1-B1, docs/architecture-plan.md 12.6.13); otherwise every mode
+refuses it with exit 3 and the reason (INVALID), whatever the revision says:
+  - status.txt (the case's exit status, written by fingerprint.sh) is a number below 128 and not 124 (timeout); 128 and
+    above is a signal (139: SIGSEGV through the shell);
+  - case.log has exactly one Catch2 totals block in Catch2's exact form ("test cases: N | ..." then "assertions: ...", or
+    "All tests passed (...)"), with N the number of test cases the wrapper expects for its filter (--cases); "No test
+    cases matched" or "No tests ran" is an empty selection;
+  - the status is what Catch2 returns for those totals: the number of failed assertions, at most 255 (Catch2 3.4,
+    Session::run; checked in 12.6.14: one case with two failed assertions returns 2);
+  - case.log has no fatal-error banner ("due to a fatal error condition", a "SIG... - " signal line) nor
+    "terminate called";
+  - the report has one closing line per dump loop of the case (FAMILIES: written at the normal end of the loop), whose
+    counts agree with the .ash files of its suffixes, its program lines, the modules on disk, and whose refusals account
+    for the failed test cases (each failed test case is a loop that refused programs, as the 14 known compute
+    refusals of docs/gpu-contract-inventory.md 7.9.47 are: that failure is accepted, it is part of the fingerprint).
+The closing lines are not part of the per-program digests nor of the overall digest, so fingerprints written before
+them stay comparable.
 
 Dump contents are data: this script only hashes bytes.
 """
@@ -35,6 +54,112 @@ from pathlib import Path
 FORMAT = '# vibeden translation fingerprint 1 (tools/native-shader-harness/fingerprint.sh; generated, do not edit)'
 ROOT = Path(__file__).resolve().parents[2]
 SHORT = 16  # hex digits of a part digest: 64 bits, enough to tell 2 000 programs apart from their own past
+INVALID = 3  # exit status of a run that is not valid (R1-B1)
+# The dump loops of the hidden case, by the suffixes their closing line names (native_shader_captured.cpp,
+# WriteClosingLine): compute; task and mesh; fragment, geometry and vertex. Other .ash files (uk) are read by none.
+FAMILIES = ('cs', 'ms,ts', 'fs,gs,vs')
+CLOSING = re.compile(r'#closing (\S+) read=(\d+) skipped=(\d+) translated=(\d+) emitted=(\d+) refused=(\d+)')
+# Catch2's totals (catch_reporter_helpers.cpp, printTestRunTotals): a count, then " | <n> <column>" for each nonzero
+# column, or "- none -" for a zero count; or the all-passed line.
+COLUMNS = r'(?: \| \d+ (?:passed|failed|skipped|failed as expected))*'
+TEST_CASES = re.compile(rf'test cases: (?:(\d+)({COLUMNS})|- none -)')
+ASSERTIONS = re.compile(rf'assertions: (?:(\d+)({COLUMNS})|- none -)')
+ALL_PASSED = re.compile(r'All tests passed \((\d+) assertions? in (\d+) test cases?\)')
+FATAL = (re.compile(r'due to a fatal error condition'), re.compile(r'^\s*SIG[A-Z]+ - ', re.M),
+         re.compile(r'terminate called'))
+
+
+class Invalid(Exception):
+    """A run that cannot be fingerprinted (R1-B1)."""
+
+
+def column(columns: str, name: str) -> int:
+    found = re.search(rf' \| (\d+) {name}(?: \||$)', columns)
+    return int(found.group(1)) if found else 0
+
+
+def case_totals(log: str, cases: int, status: int) -> str:
+    """The case's totals as the fingerprint keeps them, once the log and the status say the run is valid."""
+    for pattern in FATAL:
+        found = pattern.search(log)
+        if found:
+            raise Invalid(f'the case log has a fatal error ({found.group(0).strip()!r}): the case did not end normally')
+    if 'No test cases matched' in log or re.search(r'^No tests ran$', log, re.M):
+        raise Invalid('no test case was selected (the filter matched nothing)')
+    lines = log.splitlines()
+    starts = [index for index, line in enumerate(lines)
+              if line.startswith('test cases:') or line.startswith('All tests passed')]
+    if not starts:
+        raise Invalid('the case log has no Catch2 totals: the case did not finish')
+    if len(starts) != 1 or sum(line.startswith('assertions:') for line in lines) > 1:
+        raise Invalid('the case log has more than one Catch2 totals block')
+    first = lines[starts[0]]
+    passed = ALL_PASSED.fullmatch(first)
+    if passed:
+        if any(line.startswith('assertions:') for line in lines):
+            raise Invalid('the case log has an assertions line beside "All tests passed"')
+        total, failed_cases, failed_assertions, totals = int(passed.group(2)), 0, 0, first
+    else:
+        second = lines[starts[0] + 1] if starts[0] + 1 < len(lines) else ''
+        test_cases, assertions = TEST_CASES.fullmatch(first), ASSERTIONS.fullmatch(second)
+        if not test_cases or not assertions:
+            raise Invalid(f'the Catch2 totals are not in Catch2\'s form: {first!r}, {second!r}')
+        total = int(test_cases.group(1) or 0)
+        failed_cases = column(test_cases.group(2) or '', 'failed')
+        failed_assertions = column(assertions.group(2) or '', 'failed')
+        totals = f'{first}; {second}'
+    if total != cases:
+        raise Invalid(f'the case ran {total} test case(s); the wrapper expects {cases} for its filter')
+    if status != min(failed_assertions, 255):
+        raise Invalid(f'the case exited with {status} but its totals say {failed_assertions} failed assertion(s) '
+                      f'({failed_cases} failed test case(s)): the status and the log are not of the same run')
+    return totals
+
+
+def run_status(run: Path) -> int:
+    try:
+        text = (run / 'status.txt').read_text(encoding='utf-8').strip()
+    except OSError:
+        raise Invalid('no status.txt: the exit status of the case did not reach the measurer') from None
+    if not re.fullmatch(r'\d+', text):
+        raise Invalid(f'status.txt is not an exit status: {text!r}')
+    status = int(text)
+    if status == 124 or status >= 128:
+        raise Invalid(f'the case exited with {status}: killed by a signal or a timeout (124, 137, 128 and above)')
+    return status
+
+
+def closing_counts(closing: dict, stems: list, report: dict, modules: set, failed_cases: int) -> None:
+    """The closing lines against the archive, the report's program lines and the modules on disk."""
+    if sorted(closing) != sorted(FAMILIES):
+        missing = sorted(set(FAMILIES) - set(closing))
+        raise Invalid(f'the report has no closing line for {", ".join(missing) or "-"} (closing lines: '
+                      f'{", ".join(sorted(closing)) or "none"}): a dump loop did not reach its normal end')
+    refusing = 0
+    for family in FAMILIES:
+        read, skipped, translated, emitted, refused = closing[family]
+        suffixes = family.split(',')
+        mine = [stem for stem in stems if stem.rsplit('_', 1)[-1] in suffixes]
+        lines = sum(1 for stem in report if stem.rsplit('_', 1)[-1] in suffixes)
+        kept = sum(1 for stem in modules if stem.rsplit('_', 1)[-1] in suffixes)
+        problems = []
+        if read != len(mine):
+            problems.append(f'read {read}, the archive has {len(mine)}')
+        if translated != lines:
+            problems.append(f'translated {translated}, the report has {lines} program line(s)')
+        if emitted != kept:
+            problems.append(f'emitted {emitted}, {kept} module(s) on disk')
+        if skipped + translated > read or emitted > translated or refused > read:
+            problems.append('the counts contradict each other')
+        if problems:
+            raise Invalid(f'the closing line of {family} does not agree with the run: {"; ".join(problems)}')
+        refusing += refused != 0
+    stray = sorted(stem for stem in modules if stem.rsplit('_', 1)[-1] not in ','.join(FAMILIES).split(','))
+    if stray:
+        raise Invalid(f'modules of programs no dump loop reads: {", ".join(stray[:5])}')
+    if failed_cases != refusing:
+        raise Invalid(f'{failed_cases} failed test case(s), {refusing} dump loop(s) with refusals: a test case failed '
+                      'for another reason than its refused programs')
 
 
 def sha256(data: bytes) -> str:
@@ -54,19 +179,33 @@ def header_of_tree() -> dict:
     return {'translation_revision': str(revision), 'vulkan_cache_version': str(base + revision)}
 
 
-def measure(run: Path) -> tuple[dict, dict]:
-    """The header fields and the per-program parts of one run directory (what fingerprint.sh left there)."""
+def measure(run: Path, cases: int) -> tuple[dict, dict]:
+    """The header fields and the per-program parts of one run directory (what fingerprint.sh left there). Raises
+    Invalid, before anything is compared, for a run that is not valid (the module docstring)."""
+    status = run_status(run)
+    try:
+        log = (run / 'case.log').read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        raise Invalid('no case.log') from None
+    totals = case_totals(log, cases, status)
     dump = run / 'dump'
     stems = sorted(path.stem for path in dump.glob('*.ash'))
     if not stems:
-        sys.exit(f'fingerprint: no .ash program in {dump}')
+        raise Invalid(f'no .ash program in {dump}')
     report = {}
+    closing = {}
     report_path = run / 'report.txt'
     for line in report_path.read_text(encoding='utf-8').splitlines() if report_path.exists() else []:
+        if line.startswith('#'):
+            found = CLOSING.fullmatch(line)
+            if not found or found.group(1) in closing:
+                raise Invalid(f'malformed or repeated closing line in the info report: {line!r}')
+            closing[found.group(1)] = tuple(int(value) for value in found.groups()[1:])
+            continue
         name = line.split(' ', 1)[0]
         stem = name.rsplit('.', 1)[0]
         if stem in report:
-            sys.exit(f'fingerprint: {stem} has two lines in the info report')
+            raise Invalid(f'{stem} has two lines in the info report')
         report[stem] = sha256(line.encode())[:SHORT]
     programs = {}
     counts = {'modules': 0, 'report': 0}
@@ -83,10 +222,13 @@ def measure(run: Path) -> tuple[dict, dict]:
         programs[stem] = ' '.join(parts)
     stray = sorted(set(report) - set(stems))
     if stray:
-        sys.exit(f'fingerprint: report lines for programs without an .ash: {", ".join(stray[:5])}')
-    totals = (run / 'totals.txt').read_text(encoding='utf-8').strip()
-    if 'test cases' not in totals:
-        sys.exit(f'fingerprint: the case did not finish (totals: {totals!r})')
+        raise Invalid(f'report lines for programs without an .ash: {", ".join(stray[:5])}')
+    spv = run / 'spv'
+    modules = {path.stem for path in spv.glob('*.spv')} if spv.is_dir() else set()
+    if modules - set(stems):
+        raise Invalid(f'modules without an .ash: {", ".join(sorted(modules - set(stems))[:5])}')
+    failed_cases = 0 if totals.startswith('All tests passed') else column(totals.split(';')[0], 'failed')
+    closing_counts(closing, stems, report, modules, failed_cases)
     manifest = ROOT / 'docs/dumps/shaders.manifest.tsv'
     facts = Path((run / 'facts.txt').read_text(encoding='utf-8').strip())
     header = header_of_tree()
@@ -170,8 +312,14 @@ def main() -> int:
     parser.add_argument('mode', choices=('write', 'check', 'check-modules'))
     parser.add_argument('run', type=Path)
     parser.add_argument('file', type=Path)
+    parser.add_argument('--cases', type=int, required=True,
+                        help='the number of test cases the wrapper\'s filter selects (fingerprint.sh says it)')
     args = parser.parse_args()
-    header, programs = measure(args.run)
+    try:
+        header, programs = measure(args.run, args.cases)
+    except Invalid as error:
+        print(f'fingerprint {args.mode}: INVALID run ({args.run}): {error}; nothing written or compared')
+        return INVALID
     if args.mode == 'write':
         args.file.write_text(render(header, programs), encoding='utf-8')
         print(f'fingerprint written: {args.file} (revision {header["translation_revision"]}, Vulkan cache '

@@ -24,6 +24,15 @@
 # defaults. Its own failures (14 compute programs of the archive, docs/gpu-contract-inventory.md 7.9.47) are part of
 # the fingerprint, not an error of this script; a case that does not finish is. About 90 s for the run, plus the build
 # the first time (about 5 minutes on 4 cores). Needs what ir_suite.sh and native-mesh-harness/run.sh need.
+#
+# Validity (R1-B1, docs/architecture-plan.md 12.6.13): the case's exit status goes to $run/status.txt and its whole
+# output to $run/case.log; fingerprint.py refuses the run (exit 3, INVALID, in every mode and before any comparison)
+# when the status is a signal or a timeout, disagrees with the Catch2 totals, the totals are missing, repeated or not
+# Catch2's, the log has a fatal error, nothing was selected, the case count is not CASES, or a dump loop did not write
+# its closing line or wrote counts the run does not show. CASES is the number of test cases of the filter
+# [.native-shader-captured] in src/tests/video_core/native_shader_captured.cpp: 3 (the compute, the task and mesh, and
+# the fragment, vertex and geometry loops); change it with the file. No command whose status matters is in a pipeline
+# (sh has no pipefail): each writes a file and is checked on its own.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -33,6 +42,7 @@ file=${2:-"$root/docs/dumps/translation.fingerprint"}
 out=${NATIVE_FP_OUT:-"${TMPDIR:-/tmp}/native-fp"}
 facts=${NATIVE_FP_FACTS:-"$root/docs/reference/host-rtx5060ti-610.88/host-facts.txt"}
 facts=$(cd "$(dirname "$facts")" && pwd)/$(basename "$facts")
+CASES=3
 : "${NATIVE_MESH_SIRIT:?set NATIVE_MESH_SIRIT to the Sirit v1.0.5 source}"
 
 # The IR objects (ir_suite.sh) and the backend objects, rebuilt from this tree when a source or header changed.
@@ -50,8 +60,7 @@ env -i PATH="$PATH" HOME="${HOME:-/tmp}" TMPDIR="${TMPDIR:-/tmp}" \
     EDEN_NATIVE_SHADER_FIXTURES="$run/dump" EDEN_NATIVE_HOST_FACTS="$facts" EDEN_NATIVE_SPIRV_CHECK=1 \
     EDEN_NATIVE_SPIRV_OUT="$run/spv" EDEN_NATIVE_INFO_REPORT="$run/report.txt" \
     sh "$here/ir_suite.sh" '[.native-shader-captured]' > "$run/case.log" 2>&1 || status=$?
+echo "$status" > "$run/status.txt"
 echo "fingerprint: case ran in $(( $(date +%s) - start )) s (exit $status; its log: $run/case.log)"
-# The case's totals: "test cases: ... / assertions: ..." on two lines, or "All tests passed (...)".
-{ grep -E '^(test cases|assertions):' "$run/case.log" | tr '\n' ';' | sed 's/;$//; s/;/; /'
-  grep -E '^All tests passed' "$run/case.log" || true; } > "$run/totals.txt"
-python3 -I "$here/fingerprint.py" "$mode" "$run" "$file"
+# The totals are read from case.log by fingerprint.py, against status.txt and CASES.
+python3 -I "$here/fingerprint.py" "$mode" "$run" "$file" --cases "$CASES"
