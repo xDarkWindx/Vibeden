@@ -127,14 +127,21 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   rodado por ele: 13 arquivos, 12 conferidos, `core.cpp` não conferido (falta `tz/tz.h`; lá são duas linhas), 0
   achados. Contagens de casos e mutações: do relato. **Só o build do usuário compila esses sítios.** O que a rodada
   precisa mostrar está em 12.6.6 (a barreira aparece em `informational`, não em `image`). Texto sugerido para a célula
-  do `storage-cache-harness` em `AGENTS.md` 6: no relato 12.6.8. **Cópia de segurança:** `origin/tempo` em
-  `c798bac8`, um commit de merge cujo primeiro pai é a ponta da branch (`244a7992`); cada atualização é um merge novo
-  sobre o `tempo` anterior, por push sem `--force`. Para recuperar: `git fetch origin tempo` e
-  `git branch refactor-lowering <ponta do tempo>^1`. Os merges **não** vão ao `dev`: os blocos entram como os commits
-  lineares deles. O `origin/refactor-lowering` continua com o histórico antigo (sobrescrevê-lo foi recusado pelo sistema
-  de permissões; não contornar). **Em implementação: R7** (o passe de storage em quatro unidades, só movimento; desenho
-  12.6.7; relato esperado em 12.6.9). Depois, R10 (12.6.7). **Ao
-  integrar no `dev`** (depois do build da fase 2 no Windows): rebasear, registrar a correspondência de SHAs, acrescentar
+  do `storage-cache-harness` em `AGENTS.md` 6: no relato 12.6.8. **R7 entregue e conferido (2026-11-14):** `dcac0847` (o passe de storage em
+  quatro unidades em `ir_opt/global_memory/`, só movimento), `b359ce8d` (primeiro caso direto do provador de alcance),
+  relato `4c155bd7` (12.6.9); `fingerprint.sh check` OK sem regravar, rodado pelo planejador. `4b2f6a88` é a leitura do
+  planejador sobre R5 e R7 (12.6.10). **Ensaio da integração feito (2026-11-14):** a branch rebaseada sobre o `dev`
+  `1a8eb243` num branch de ensaio, 27 commits sem conflito, `msvc-check` sobre a faixa inteira com **62 de 62 arquivos
+  conferidos e 0 achados**, `code_index --check` 0 problemas, impressão digital OK; o ensaio foi apagado. **Cópia de
+  segurança:** `origin/tempo` em `d6fdafc3`, um commit de merge cujo primeiro pai é a ponta da branch (`4b2f6a88`); cada
+  atualização é um merge novo sobre o `tempo` anterior, por push sem `--force`. Para recuperar: `git fetch origin tempo`
+  e `git branch refactor-lowering <ponta do tempo>^1`. Os merges **não** vão ao `dev`. O `origin/refactor-lowering`
+  continua com o histórico antigo (sobrescrevê-lo foi recusado pelo sistema de permissões; não contornar). **Nenhum bloco
+  em implementação.** **O que fecha a refatoração no portão do `main` (decisão do planejador, 12.6.10 da branch; dizer
+  ao usuário):** R1 a R5 e R7. R6 (caminho de todo draw), R10 (vinte scripts leem o arquivo de testes) e R8, R9, R11,
+  R12 ficam para depois do `main`, cada um com o motivo lá. **Ao
+  integrar no `dev`** (depois do build da fase 2 no Windows): rebasear no worktree (`docs/history/validation-log.md`
+  já tem `merge=union` em `.git/info/attributes`), registrar a correspondência de SHAs, acrescentar
   em `AGENTS.md` 6 a linha do `fingerprint.sh check` e em 11 a regra de subir `TRANSLATION_REVISION` (texto sugerido em
   12.6.1 da branch), pôr os blocos em `inbox/reviewer.md` e rodar o `msvc-check` sobre a faixa inteira.
 - **Refatoração, levantamento amplo feito e ordenado (2026-11-14; `architecture-plan.md` 12.6):** doze blocos
