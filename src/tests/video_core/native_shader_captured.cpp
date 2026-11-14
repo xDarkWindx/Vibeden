@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -722,6 +723,81 @@ void WriteClosingLine(const char* family, size_t read, size_t skipped, size_t tr
                << " emitted=" << emitted << " refused=" << refused << '\n';
     }
 }
+
+// V7.2 item 2 (docs/speed-round.md): with EDEN_NATIVE_LOWERED_REPORT=<file>, one line per native program of the folder
+// (<title>_native_<base>_*.bin: the accepted, indirect-branch and refused programs the emulator dumps before lowering)
+// with a digest of what this tree's lowering makes of it, and a closing line. The .ash files are the code after the
+// lowering of the build that dumped them, so the dump loops above cannot see a change of the lowering; these programs
+// can. The translation fingerprint keeps the digests in its own table and fails when one changed while RECORD_REVISION
+// did not (a cached record holds the lowered code, shader_recompiler/translation_revision.h).
+// The lowering is called as shader_environment.cpp (LowerNativeCode) calls it, with what the folder does not keep put
+// as tools/native-lowering-diff/hash.cpp puts it: every TRAP offset as a verified trap (the emulator refuses a program
+// whose guards it cannot verify before lowering), register spills on, geometry for stage 3 (the stage index of the
+// file name; a refused program has none and lowers as not geometry), the code address the program base of the file
+// name (the emulator adds the header size: LEPC values differ by it, the same for every run), the barrier and form-bit
+// modes of the session's policies (the defaults: the fingerprint runs without EDEN_POLICY). The digest covers what the
+// cache record is built from (the words, the source offsets of the address map, the source size, the texture buffer)
+// and the acceptance with its offset, not the error text. No assertion: the case's totals are part of the fingerprint.
+void WriteLoweredReport(const std::filesystem::path& directory) {
+    const char* report = std::getenv("EDEN_NATIVE_LOWERED_REPORT");
+    if (report == nullptr) {
+        return;
+    }
+    std::vector<std::filesystem::path> programs;
+    for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+        const auto name = entry.path().filename().string();
+        if (entry.path().extension() == ".bin" && name.find("_native_") != std::string::npos) {
+            programs.push_back(entry.path());
+        }
+    }
+    std::ranges::sort(programs);
+    const bool fallback = Core::Policy::Session().barrier_noop_fallback;
+    const auto form_bits = Core::Policy::Session().native_form_bits_warn ? Shader::Ampere::FormBitsMode::Warn
+                                                                         : Shader::Ampere::FormBitsMode::Refuse;
+    std::ofstream output(report, std::ios::trunc);
+    size_t accepted{};
+    size_t refused{};
+    size_t failed{};
+    for (const auto& path : programs) {
+        const std::string name = path.filename().string();
+        std::ifstream file(path, std::ios::binary);
+        const std::vector<char> bytes{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+        std::vector<Native> code(bytes.size() / sizeof(Native));
+        std::memcpy(code.data(), bytes.data(), code.size() * sizeof(Native));
+        std::vector<u32> traps;
+        for (u32 index = 0; index < code.size(); ++index) {
+            if (code[index].Bits(0, 12) == 0x95c) traps.push_back(index * static_cast<u32>(sizeof(Native)));
+        }
+        const u64 address = std::strtoull(name.c_str() + name.find("_native_") + 8, nullptr, 16);
+        const bool geometry = name.find("_stage3.bin") != std::string::npos;
+        // FNV-1a over every value, each container prefixed with its length.
+        u64 digest = 1469598103934665603ULL;
+        const auto mix = [&digest](u64 value) {
+            for (int byte = 0; byte < 8; ++byte) digest = (digest ^ ((value >> (byte * 8)) & 0xff)) * 1099511628211ULL;
+        };
+        try {
+            const auto lowered = Shader::Ampere::LowerToMaxwell(code, traps, true, geometry, address, fallback, form_bits);
+            mix(lowered.instructions.size());
+            for (const u64 word : lowered.instructions) mix(word);
+            mix(lowered.source_instruction_offsets.size());
+            for (const auto offset : lowered.source_instruction_offsets) mix(offset);
+            mix(lowered.source_size);
+            mix(lowered.required_texture_buffer);
+            mix(lowered ? 1 : 0);
+            mix(lowered.error_offset);
+            ++(lowered ? accepted : refused);
+            char hex[17];
+            std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(digest));
+            output << name << ' ' << hex << '\n';
+        } catch (const std::exception&) {
+            ++failed;
+            output << name << " exception\n";
+        }
+    }
+    // Written only here, at the normal end of the loop, as WriteClosingLine.
+    output << "#closing lowered read=" << programs.size() << " accepted=" << accepted << " refused=" << refused
+           << " exceptions=" << failed << '\n';
+}
 } // Anonymous namespace
 
 TEST_CASE("Captured native shader pair compiles through existing control flow and shader IR", "[.native-shader-captured]") {
@@ -984,6 +1060,7 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
         }
     }
     WriteClosingLine("cs", dumped.size(), 0, compute_translated, compute_emitted, failures.size());
+    WriteLoweredReport(directory);
     std::string list;
     for (const auto& failure : failures) list += failure + "\n";
     INFO("dumped compute programs " << compute_programs << " (with environment " << with_env << "), failed "
