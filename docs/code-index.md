@@ -164,6 +164,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/frame_stats.cpp` | Tests of video_core/frame_stats.h (docs/frame-stats-design.md 8.9). T1..T27 follow that |
 | `src/tests/video_core/frame_stats_setting.cpp` | The FrameStats window option from the configuration file to the session's window (docs/ocarina-walk-design.md 21 and |
 | `src/tests/video_core/gpu_timestamp.cpp` | docs/ocarina-walk-design.md 9.1 (P-1): the GPU timestamp of reports, against the real |
+| `src/tests/video_core/health.cpp` | R5 (docs/architecture-plan.md 12.6.6): the [Health] block text (`FormatHealth`), the session reset, the program ledger (a hash once per session), the two forms of `StorageBufferSize` (fallback note only in the fallback branch), the native null reasons and the texture entry reasons (`[health]`; `NATIVE_IR_TEST=health.cpp ir_suite.sh`) |
 | `src/tests/video_core/hmma_spirv_interpreter.h` | Test-only interpreter of the ACTUAL software HMMA function emitted by Sirit. No HMMA algorithm is implemented here: |
 | `src/tests/video_core/mesh_draw.cpp` | B4 step 7 (docs/native-shader-gaps.md S15.44, S15-D15): video_core/mesh_draw.h, the pipeline and draw refusals of |
 | `src/tests/video_core/mesh_state.cpp` | B4 step 6 (docs/native-shader-gaps.md S15.37 S15-B4, S15.44): video_core/mesh_state.h, the copy of the mesh state |
@@ -216,6 +217,8 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/frame_stats_session.cpp` | Numbers `sessao N` in the log and in the file name. The only process-wide state of the feature, |
 | `src/video_core/frame_stats_session.h` | Glue of the completion-cadence statistics (docs/frame-stats-design.md): the real clock, the |
 | `src/video_core/gpu_timestamp.h` | The GPU timestamp of query reports (docs/ocarina-walk-design.md 9.1, P-1). Own port of |
+| `src/video_core/health.h` | R5 (docs/architecture-plan.md 12.6.6): the health signs of a session (`VIDEO_HEALTH_SIGNS`: storage, textures, rejections; `NoteHealth`, only inside failing branches), the translation degradations summed per session (`NoteProgramHealth`, a ledger that counts a program hash once), `BeginHealthSession`, `TakeHealthSnapshot` and `FormatHealth`, the text of the `[Health]` block; pure |
+| `src/video_core/health.cpp` | R5: `ReportHealth`, the `[Health]` block logged once per session (called by `System::ShutdownMainProcess`) |
 | `src/video_core/host_shader_caps.h` | R3 (`docs/architecture-plan.md` 12.6): the Vulkan device to `Shader::Profile` and `Shader::HostTranslateInfo` mapping, pure: `DeviceCaps` (the device facts, one per `Device` getter), `HostPolicies` (the policies and the compute storage buffer limit, as parameters), `ProfileFromCaps`, `HostFromCaps`, `ComputeProfileFromCaps`, with the driver rules; the Vulkan `PipelineCache` fills `DeviceCaps` from the getters, the hidden case of the dumps from a facts file (`[.host-facts]` tests it) |
 | `src/video_core/held_write_merge.h` | Compatibility signature; the leaf owns the strict parser and the registry reports errors. |
 | `src/video_core/map_generation.h` | The mapping generation of one GPU address space (docs/gpu-contract-inventory.md 7.9.37, P1): a change scope that bumps on entry and on exit, and the reader protocol of every result kept from the page table |
@@ -276,6 +279,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/texture_cache/discarded_ranges.h` | The record of the images discarded without a download (docs/gpu-contract-inventory.md 7.10.16 and 7.10.18, step 2). |
 | `src/video_core/texture_cache/resolve_stats.h` | What the view resolution of a graphics draw (TextureCache::FillImageViews, the `resolve` span) spends its time on: |
 | `src/video_core/texture_cache/upload_staging.h` | Inventory 7.11-B4 (docs/gpu-contract-inventory.md 7.11.14, 7.11.15): the input staging buffer of |
+| `src/video_core/texture_cache/view_null_reason.h` | R5 (docs/architecture-plan.md 12.6.6, S16.16 M-6): `InvalidTextureEntryReason`, why a texture entry got the null view (address zero, past 40 bits, not mapped), classified only after `IsValidEntry` said no; pure |
 
 ## 3. Ferramentas nossas em `tools/`, por pasta
 
