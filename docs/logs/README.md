@@ -186,7 +186,7 @@ abertos; a primeira tem o perfil de CPU); `2026-11-11-passo3-f2c2daf/` (7.5 pass
 
 | Item | Estado | Quem age | Fonte |
 | --- | --- | --- | --- |
-| logs_index.py | `entregue`; Logs-B1 (formato) e Logs-B3 (todo CSV) em Logs.6, espera revisão do delta; Logs-B2 fechado e Logs-D1 incorporada | revisor | Logs.4, Logs.5, Logs.6 |
+| logs_index.py | `encerrado`; Logs-B1/B2/B3 fechados; Logs-D1 incorporada; acervo real verificado no relato | ninguém | Logs.7 |
 
 ### Logs.1 Parecer do lote do índice sobre `b3acd9f` (revisor, 2026-11-12)
 
@@ -358,3 +358,34 @@ de "o CSV", quando a partida pode ter vários. Os dois [B] de Logs.4 são aceito
 - **`--check` no `docs/logs/` real, com a regra nova:** `0 problem(s), 9 warning(s)`, os mesmos de antes; `INDEX.md` sem
   diferença. Nenhum CSV real acusou (o "Pare se" não disparou); nenhum log tocado.
 - **Não rodou:** `msvc-check` (só Python); nada no emulador. **Lacunas locais:** nenhuma.
+
+### Logs.7 Parecer do delta de Logs-B1/B3 sobre `e2bfa6d` (revisor, 2026-11-14)
+
+**Veredito:** aprovado. [B] abertos nesta peça: nenhum. Logs-B1 e Logs-B3 fechados; Logs-B2 e Logs-D1 mantêm o
+resultado de Logs.4. Caixa 33, faixa `a90c74c..12632a8`, código e testes em `57c2e52`.
+
+- **Logs-B1 (verificado):** `frame_numbers` valida os campos pelo padrão decimal de três casas antes da conversão.
+  Conferido contra `MsText` (`frame_stats.h:766`, `%llu.%03llu`) e `CsvText::Next`: o timestamp é numérico em todo
+  dado; só o primeiro frametime é vazio. A expressão condicional exige vazio na primeira linha e o padrão nas
+  seguintes. `NaN`, `inf`, sinais, expoente e casas fora do formato são recusados, inclusive no primeiro timestamp.
+  O erro retorna sem números; `collect` o transforma em problema e `main --check` retorna 1. Isso fecha as sondas
+  de não finitos de Logs.4 sem depender da permissividade de `float()`.
+- **Logs-B3 (verificado):** `collect` percorre todos os CSVs associados, inclusive os menores, e nomeia cada arquivo
+  quebrado no problema. A marca `csv_error` persiste durante todo o laço; após ele, qualquer erro força `frames=None`,
+  mesmo que o maior CSV válido tenha sido lido antes ou depois. `write_index` publica traços, sem métricas parciais.
+  Quando todos são válidos, só o maior fornece os números, como a regra anterior; não houve mudança de agregação.
+- **Testes e relato (verificado por leitura):** 14 casos, com subcasos de campos inválidos nas duas colunas,
+  primeiro timestamp não finito, segundo CSV menor quebrado nomeado e controle com dois CSVs válidos. As duas
+  mutações relatadas em Logs.6 distinguem os reparos (15 subcasos para a conversão permissiva e um caso para a
+  validação só do maior). O check do acervo real foi executado pelo codador e pelo planejador: 0 problemas/9 avisos,
+  índice sem diferença, coerente com o formato observado e sem acionamento do “Pare se”.
+- **Limites preservados:** não valida coerência entre timestamp e duração, não agrega sessões, não estende o pedido
+  a CSV órfão; são os limites explícitos de Logs.5. Não altera dados, comportamento do emulador, retenção ou leitura
+  do `perf-report`. A correção permanece no verificador existente, sem mecanismo paralelo nem custo por draw.
+- **Fora do diff:** nenhum achado novo. Este aceite encerra a ferramenta revisada, não transforma o índice em prova
+  de comparabilidade das rodadas e não substitui os gates independentes de produto.
+
+**Rodou:** só leitura do delta, do escritor real, dos consumidores, testes e relatos; `git diff --check` limpo.
+**Não rodou:** 14 casos, duas mutações, `--check` do acervo e verificador do índice de código já relatados, sem
+inconsistência ou suspeita nova que justifique repetição. Sem MSVC, GPU ou jogo (só Python tocado). Nenhum código
+ou `INDEX.md` real alterado pelo revisor. Próximos ids: Logs-B4/D2.
