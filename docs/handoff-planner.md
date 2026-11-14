@@ -8,8 +8,12 @@ Atualizado: 2026-11-14, noite · `dev` no commit deste handoff · `main` = `dev`
   (7.9.62), os níveis das estatísticas (3.34, 3.37), a ordem de compute, R1 (12.13), S16 (S16.60) e o índice de logs
   (Logs.7). Saldo do FE −3,5% em FPS contra a âncora, dentro do teto (`perf-ledger.md` 2). **Fica aberto, sem segurar o
   marco:** 7.9-B6 (preexistente, só deduzido, `backlog.md`); a conferência do Ocarina `base medio` e a sombra que pisca
-  (S16.56), na próxima rodada dele; 7.9-D28 adiada (7.9.63). **Próximo:** a refatoração de desempenho do Ocarina e a
-  integração da `speed`/`refactor-lowering` por cima do `dev` (as branches se adaptam, sem merge).
+  (S16.56), na próxima rodada dele; 7.9-D28 adiada (7.9.63). **A `refactor-lowering` já está no `dev` e foi ao `main`** (R1 a R5 e R7,
+  `architecture-plan.md` 12.6.11 e 12.6.15; conferido em 2026-11-14: dos 60 commits do `origin/tempo` que não são
+  ancestrais do `dev`, 57 são as cópias de antes do rebase, com o mesmo assunto no `dev`; os 3 restantes são o braço de
+  A/B "tempo only" e dois docs da `speed`). Os itens abaixo que dizem "nada disso está no `dev`" ou "na branch
+  `refactor-lowering`" são anteriores e estão superados. **Próximo:** a refatoração de desempenho do Ocarina e a `speed`
+  rebaseada por cima do `dev` (96 commits fora dele; ela se adapta, sem merge).
 - **PRIMEIRO (2026-11-14, noite): o build `d1930fc` compila e o Ocarina chega à cena 3D** nos dois braços
   (`gpu-contract-inventory.md` 7.9.57 e 7.9.58; `docs/logs/2026-11-14-carga-d1930fc/`). A parada da primeira partida era
   a primeira construção dos quatro computes da fase 2 de M17 (~27 s cada, hipótese forte: compilação no driver, que
