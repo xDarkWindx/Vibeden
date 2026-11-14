@@ -4,14 +4,17 @@ Atualizado: 2026-11-14, tarde · `dev` no commit deste handoff · `main` em `8c3
 
 ## 1. Agora
 
-- **2026-11-14, tarde (planejador do `dev`): 7.9-B9 e S16-B1 corrigidos e entregues, delta com o revisor**
-  (`inbox/reviewer.md` item 25). Fechamentos em `gpu-contract-inventory.md` 7.9.54 e `native-shader-gaps.md` S16.48;
-  relatos 7.9.55 e S16.49; rebase sobre a refatoração (`07c6dae`) e o que foi refeito, em 7.9.56; código em `4a07a34` e `f3b3b80`. A identidade do candidato de storage passou a ser o endereço
-  inteiro, também para ponteiro direto (medido no zip pelo codador: 0 programas mudam). **Ponto de build do Windows:
-  a ponta do `dev`; revisão da tradução 8, cache de shaders na versão 47** (`windows-pending.md`, primeira linha). O
-  reparo já está em `global_memory/address_tracking.cpp`. Continuam abertos, do mesmo parecer: os deltas de R1-B1 e
-  R5-B1 esperam o revisor (`inbox/reviewer.md` item 24); Logs-B1/B2; 7.9-B6. **Regra do usuário (2026-11-14): o planejador do `dev`
-  commita no `dev`; quem trabalha em outra branch fica nela até o trabalho todo estar pronto.**
+- **2026-11-14, noite (planejador do `dev`): os bloqueantes dos dois pareceres do dia estão corrigidos e entregues.**
+  Fechados pelo revisor: 7.9-B9 e S16-B1 (`gpu-contract-inventory.md` 7.9.54 a 7.9.56; `native-shader-gaps.md` S16.48 a
+  S16.50), e os deltas de R1-B1 e R5-B1. **Com o revisor, como delta (`inbox/reviewer.md` itens 26 e 27):** R1-B2
+  (`architecture-plan.md` 12.8 e 12.9, `d584a97`), S16-B2 (`native-shader-gaps.md` S16.51 e S16.52, `8b7166f`) e Stats-B1
+  (`back-thread-split-plan.md` 3.25 a 3.27, `26a2e68`). **Cache-B1** fica no `backlog.md` (decisão em
+  `architecture-plan.md` 12.8: o canal vivo só é lido em placa sem geometry shader). Continuam abertos: Logs-B1/B2 sem
+  delta; 7.9-B6. **Ponto de build do Windows: a ponta do `dev`; revisão da tradução 8, cache de shaders na versão 47**
+  (`windows-pending.md`). **Regra do usuário (2026-11-14): o planejador do `dev` commita no `dev`; quem trabalha em outra
+  branch fica nela até o trabalho todo estar pronto. O planejador pode abrir subagente codador desde que tenha tudo sob
+  controle (worktree próprio, sem push, `dev` só anda depois da leitura).** O branch remoto `ccr-0afb0e61-kppax0` ficou
+  com uma cópia pré-rebase e pode ser apagado.
 
 - **PASSAGEM (usuário, 2026-11-14, manhã): o `dev` passa a ser cuidado pelo revisor e por outro planejador.** A sessão
   que escreveu o item abaixo **não empurra mais no `dev`**: segue na branch `refactor-lowering` (local à sessão dela,
