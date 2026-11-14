@@ -19,7 +19,7 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 | P6 | perfil de CPU e uso da GPU, uma captura por jogo (usuário) | `aberto`; sem código; GPU em ~70% segundo o usuário | seção 4; Ocarina: `181030` (andando) e `084755` (parado na saída da cabana, seção 2) |
 | P7 | carga e engasgo de shader: pipelines criados, tempo de cada etapa, reaproveitamento do cache em disco | `aberto`; **primeiro item da rodada** (usuário, 2026-11-10) | seção 5 |
 | R1 | **rodada de otimização** (P1 a P6 e o que eles apontarem; não confundir com CQ1 a CQ5 da seção 9) | `parado`; decisão do usuário de 2026-11-10: primeiro o Ocarina rodar razoavelmente | seção 5 |
-| Lev-9 | código desde 10/11 e caminho quente: CQ1 a CQ5 | CQ1/CQ4/CQ5: desenho `aprovado`; CQ3: `bloqueado` por Perf-B2; CQ2: desenho `aprovado` (7.9.38); ordem no mapa | seções 9 a 9.3; `gpu-contract-inventory.md` 7.9.38 e 7.10.36 |
+| Lev-9 | código desde 10/11 e caminho quente: CQ1 a CQ5 | CQ1: desenho `aprovado`; CQ4/CQ5: diffs `aprovado` (9.5); CQ3: delta do desenho `aprovado`, Perf-B2 fechado (9.5), falta fechamento/implementação; CQ2: diff `aprovado` (7.9.53); ordem no mapa | seções 9 a 9.3; `gpu-contract-inventory.md` 7.9.38 e 7.10.36 |
 | Lev-8 | API Vulkan (1.1/1.2 contra 1.3), estruturas de dados e número de chamadas no caminho quente | `encerrado`; nada a ganhar na API; candidatos E1 a E7 em P-5, escritas de macro em bloco em P-4, a opção B no Ocarina em `future-optimizations-plan.md` 10.8; corrige a leitura do laço do anel (8.3) | seção 8 |
 
 ## Mapa de desempenho: o lugar único da ordem (planejador, 2026-11-12; pedido do usuário)
@@ -65,12 +65,12 @@ por último o que é contrato. **Ganho** é por quadro no ponto de medida da lin
 | A3 | **C-00** (`play` contra `base`) e **C-0** (`Force maximum clocks`) | o custo das estatísticas e do relógio forçado | medida | `aberto` (pedida ao usuário) | — | seção 2, "Parado na saída da cabana" |
 | A4 | **D4 e D5** no Windows (destino de cada `draw.end`; o que a espera forçada de fence entrega) | decide C-2 e quanto de C-1 é seguro | medida (diagnóstico pronto) | **feito** (`0edacc7`, `180606`): ~11 mil pares por quadro só acumulam instância; os vazios são ~30; 28% das esperas forçadas são quietas, e as pendentes entregam ~41 MB/s | — | `ocarina-walk-design.md` 37 |
 | **B. Baratos, localizados, já medidos (podem ir ao codador em paralelo ao shader)** | | | | | | |
-| B1 | **CQ4**: `IsRegionGpuModified` com mapa de páginas na frente da árvore | ~0,7 ms da trás (estimativa: 2,48% de tempo próprio; 830 mil consultas/s, 98,6% negativas) | localizada | `entregue` (9.4), sem revisão do diff, falta Windows | — | seções 9.1 a 9.3 |
-| B2 | **CQ2 + CQ2b**: o binding guarda a chave e o resultado (storage, uniform, vértice, índice) | ~1 ms da trás no storage (4,3%), mais parte dos 2,97% de `GpuToCpuAddress` | P1 contrato, P2–P4 localizadas | CQ2: desenho `aprovado` (7.9.38); geração publicada depois da tabela, três memos; caches por thread decididos pela rodada | — | `gpu-contract-inventory.md` 7.9.37/38; seção 6, item 11 |
+| B1 | **CQ4**: `IsRegionGpuModified` com mapa de páginas na frente da árvore | ~0,7 ms da trás (estimativa: 2,48% de tempo próprio; 830 mil consultas/s, 98,6% negativas) | localizada | `aprovado` (9.5), falta Windows | — | seções 9.1 a 9.3 |
+| B2 | **CQ2 + CQ2b**: o binding guarda a chave e o resultado (storage, uniform, vértice, índice) | ~1 ms da trás no storage (4,3%), mais parte dos 2,97% de `GpuToCpuAddress` | P1 contrato, P2–P4 localizadas | CQ2: diff `aprovado` (7.9.53), falta Windows; geração publicada depois da tabela, três memos; caches por thread decididos pela rodada | — | `gpu-contract-inventory.md` 7.9.37/38/53; seção 6, item 11 |
 | B3 | **CQ1**: alarme de faixa descartada sem trava e sem conferir duas vezes | ~0,2 ms na frente e ~0,2 ms numa thread do jogo | contrato (threads) | `aprovado` (desenho, delta 7.10.36) | mesma estrutura de CQ4 | `gpu-contract-inventory.md` 7.10.34 a 7.10.36 |
-| B4 | **CQ3**: tabela em buffer de 1 elemento decodificada direto, sem copiar nem comparar | o reaproveitamento por bytes nunca acerta na cabana (0%); ganho não medido | localizada | `em desenho`: delta de Perf-B2 em 9.3.1, no revisor | — | seções 9.1 a 9.3.1 |
+| B4 | **CQ3**: tabela em buffer de 1 elemento decodificada direto, sem copiar nem comparar | o reaproveitamento por bytes nunca acerta na cabana (0%); ganho não medido | localizada | `em desenho`: delta de Perf-B2 aprovado em 9.5, com o planejador para fechamento | — | seções 9.1 a 9.3.1 |
 | B6 | **CQ6**: `ConfigureImpl` calcula por draw fatos que só dependem do pipeline e testa 12 guardas de `static thread_local` por draw (Smell-D10) | não medido; roda em todo draw | localizada | `aberto` (estrutura e desempenho juntos, quando a área for tocada) | — | `history/code-smells-2026-11-12.md` 2 e 6 |
-| B5 | **CQ5**: classe do método numa tabela de um byte, na frente | pequeno (o `switch` é 6,9% do `FrontWrite`) | mecânica | `entregue` (9.4), sem revisão do diff, falta Windows | — | seções 9.1 a 9.3 |
+| B5 | **CQ5**: classe do método numa tabela de um byte, na frente | pequeno (o `switch` é 6,9% do `FrontWrite`) | mecânica | `aprovado` (9.5), falta Windows | — | seções 9.1 a 9.3 |
 | **C. A cadeia do Ocarina parado (o maior ganho; contrato)** | | | | | | |
 | C1 | **C-1**: não bloquear a frente em `ReleaseFences(true)` quando a espera não muda a resposta | até 5,6 ms (teto, hipótese) | contrato | `aberto` | A1, A4 (D5) | seção 2 (tabela C); `ocarina-walk-design.md` 30; fork: itens 4 e 5 da seção 6 |
 | C2 | **C-3**: acquire satisfeito sem dreno; o que só outro canal satisfaz, suspenso sem dreno | dentro de ~2,5 ms de sobreposição perdida | contrato | `aberto` (junto com C-1) | A1 | idem |
@@ -1396,3 +1396,25 @@ das deixas: Perf-D4 aceita (a classe encaminha a interface inteira usada, inclus
 - **Conferência do planejador:** leitura de `page_filtered_range_set.h` inteiro (invariante no `Add`, no `Subtract` e na
   consulta).
 - **Rodada:** `windows-pending.md`, linha "CQ4 e CQ5".
+
+### 9.5 Parecer do delta CQ3 e dos diffs CQ4/CQ5 sobre `84d19a3` (revisor, 2026-11-14)
+
+**Veredito:** delta do desenho CQ3 `aprovado` (**Perf-B2 fechado no desenho**); diffs CQ4/CQ5 `aprovado`.
+[B] novos abertos: nenhum. CQ3 ainda precisa do fechamento do planejador e de implementação; este parecer não
+aprova código que ainda não existe. Caixa 13/15; 9.3.1 e relato 9.4.
+
+(Verificado por leitura) CQ3 agora mede o que a otimização elimina: bytes guardados/comparados, em vez de só o
+handle final; restaurar o cache de um elemento faz a asserção de zero cair. Mantém leitura coerente e decodificação.
+CQ4 mantém o RangeSet como autoridade, bits exatos por página, Subtract apaga páginas completas e só recalcula as
+pontas, consultas além do mapa vão à árvore. Gancho de ListDiag recebe o conjunto exato, sob o lock que já havia.
+CQ5 conserva a classificação dos dois switches em tabela constexpr; a guarda NUM_REGS permanece antes da leitura.
+
+- **[D] Perf-D7:** ganho de CQ4/CQ5 e custo de manter o mapa não foram medidos por esta revisão. Os 48.055 asserts
+  e 11 mutações de 9.4 são evidência relatada de correção, não ganho de tempo. Medida no lote Windows existente.
+- **[D] Perf-D8:** cauda automática do perf-report precisa de conferência do trecho para decidir a meta; compilação
+  pode entrar e travada longa pode sair pelo corte de duas taxas baixas. Triagem útil, não janela escolhida pelo jogo.
+  Leitura da ferramenta e restante das mecânicas em `history/reviewer-2026-11-14.md` 3.
+- **Fora do diff:** nenhum crítico novo nos memos/RangeSet desta peça; CQ2 tem parecer próprio em 7.9.53.
+
+**Rodou:** só leitura, contagens e mutações dos relatos conferidas. **Não rodou:** harness, mutações, perfil,
+MSVC ou jogo já relatados. Nenhuma medida de desempenho nova. Próximos ids: Perf-B3/D9.

@@ -31,11 +31,11 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). Dump com mesh e a tabela grande nomeada em S15.66; próximo: mesh, item 4, S16.1. Dump de `2a4a2cf` e a cunha do lado de fora, com sombras aparentes, em S15.67. Cunhas do mesh: o `SHR` por 32 ou mais corrigido (S15.68, `f3023d0`), mas as cunhas continuam; bissecção em S15.71: o `a95602c` destrava os dois meshes principais, cujo código bate com a referência; com a janela de storage em `0` as cunhas continuam (janela retirada como causa). Revisão em S15.71: o tradutor da referência compilado na nuvem mostrou a diferença no task `81abcecd`, o `F2I` f32 → s32 com valor fora da faixa; porte `entregue` (S15.71), falta revisão e Windows. Item 4 (tabela de 180.225, `30fc73a6`): índice uniforme sob `VoteAny(true)`, forma (c) `entregue` (S15.70, `18e1f214`), falta revisão e Windows. **Cunhas: sem elas em `2fd0127` (S15.73); causa em S15.74:** task e mesh fora dos estágios com subgrupo no perfil, a lane saía como 0 (`3782668`, já contido em `2fd0127`; `5428491` com teste e recusas, falta revisão e Windows). | S15.39 a S15.74 |
-| S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
-| S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `entregue` | S16.33 |
+| S15 | famílias nativas do Ocarina e B4 task/mesh | `aprovado`; pareceres anteriores preservados; lote curto e deltas SHR/F2I/voto uniforme/subgrupos aprovados em S15.78; validações e defeitos visuais restantes em `windows-pending.md` | S15.60, S15.62, S15.78 |
+| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; código lido favoravelmente, ferramenta de prova com S16-B1 aberto; M17 é peça separada (7.9.53); retorno só dos deltas bloqueados | S16.47 |
+| S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
-| S16.44 | ordem das escritas de compute antes dos draws, do dispatch indireto e do `WaitForIdle` (porte próprio de `57ed438cdc`), política `compute_write_order` | `entregue` (`95fb80f6..d8b71b28`, branch `compute-order`); falta revisão do diff e o Windows (validação, piscada, A/B) | S16.45, S16.44 |
+| S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -7411,6 +7411,27 @@ o dump ligado, nada muda. `tools/dumps/shader_zip.py` conta o tipo novo (`aceito
 na nuvem; nenhum teste (é escrita de arquivo de diagnóstico). **Só o Windows confirma:** com o dump ligado e o cache fora do
 lugar, aparecem arquivos `accepted_stage` ao lado dos `.ash`.
 
+### S15.78 Parecer do lote curto e dos deltas de imagem sobre `84d19a3` (revisor, 2026-11-14)
+
+**Veredito:** `aprovado`. [B] novos abertos: nenhum. Caixa 11/13: S15.63/65, S15.68/70/71/73/74,
+`fc713ed`, `1b8f10a`, `98438f9`, `e0e5184`, `746db98`, `f3023d0`, `18e1f21`, `73ec512`, `3782668`, `5428491`;
+evolução posterior do lowering conferida no estado integrado.
+
+(Verificado por leitura) IMAD potência de dois com addend RZ vira um SHL sem truncar outro modo; `0x499`/`0x2bf`
+passam pela reserva uniforme; comentário D38 mantém a hipótese explícita. Dump depois da tradução em Vulkan/GL,
+contagem de não rastreado com hash; SHR fora da largura usa zero ou sinal da **base**, sem derivá-lo do resultado
+indefinido; F2I f32→s32 converte só a faixa representável e seleciona saturação depois; voto de condição uniforme
+vira a própria condição no programa de índice, sem aceitar voto por lane. Task/mesh entram nos estágios do perfil
+e a falta do recurso é recusa. O `CACHE_VERSION` atual já invalida programas das correções anteriores.
+Testes de valor/estrutura e mutações dos relatos correspondem aos caminhos alterados; sem [B] novo de fidelidade.
+
+- **[D] S15-D41:** não confundir módulos válidos e cunhas ausentes numa rodada com a correção de luz, sombra e
+  folhagem: permanecem os resultados e limites das rodadas S16.34–36. Custo e imagem ficam no lote Windows vigente.
+- **Fora do diff:** nada crítico novo nesta peça. M17 é outra peça, bloqueada em 7.9.53; não é aprovado por este parecer.
+
+**Rodou:** só leitura; conferência de relatos/registro, sem repetir asserções e mutações já executadas.
+**Não rodou:** corpus, IR, backend, MSVC, jogo, imagem ou A/B. Próximos ids: S15-B9/D42.
+
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
 **Pedido do usuário (2026-11-13):** "pegar e implementar todos os shaders que tem no Fritchii", sem patinar recusa por
@@ -9739,3 +9760,52 @@ comandos do Vulkan, então a fiação dos três sítios só foi conferida por le
   pass comum a recebe). Igual na referência. Entra só se um blit ler dado que um compute acabou de escrever.
 - **Sem parecer do papel revisor** (`inbox/reviewer.md`, item 23). **A/B devido antes do `main`** e o que a rodada mostra:
   `windows-pending.md`, primeira linha.
+
+### S16.47 Parecer dos diffs integrados e de compute_write_order sobre `84d19a3` (revisor, 2026-11-14)
+
+**Veredito:** código das peças S16.17/21/26/28/30/33/38/45 `aprovado`, exceto M17 (parecer 7.9.53).
+A ferramenta de prova da reestruturação fica **`bloqueado` por S16-B1**. Aprovação de código não encerra a
+reestruturação inteira enquanto sua prova ainda puder aceitar execução incompleta.
+
+- **[B] S16-B1: `proof.sh` dá sucesso depois de falha do analisador.** (Verificado)
+  `tools/native-lowering-diff/proof.sh:29` perde o retorno de `hash` no pipeline com `sort`; linhas 30–37
+  aceitam qualquer quantidade positiva e podem anunciar igualdade de dois arquivos parciais. Controle dirigido
+  pelo `CXX` do próprio script: executável imprime uma linha e sai 42; geração sai 0 e comparação sai 0,
+  `EQUAL to the baseline`, com apenas um dos 12 modos. **Fecha quando:** falha do produtor da prova é recusada
+  explicitamente, nenhuma prova parcial é publicada/aceita, há conferência de completude dos modos por programa
+  e testes do wrapper distinguem sucesso, falha depois de saída parcial e entrada vazia. Conferir a mesma perda
+  em `modes.sh` no delta. Não exige repetir corpus sem suspeita de integridade dos artefatos existentes.
+- **Lowering/guardas, leitura favorável:** `Program` por passe e `Context` por instrução; despacho com duplicata
+  recusada em compilação; modo de forma explícito; declaração de operandos alimenta decisão e reescrita; `Reg`
+  recusa campo ausente e span na reserva; guardas de SHFL/SUST/M18 não emprestam formas não provadas; epílogo
+  confere erro adiado inclusive em `Finished`. M15 protege dados do ISBEWR. A regra de cache foi aplicada pelo
+  planejador depois da corrida G. Os hashes por commit e corpus capturado são relato, não prova formal universal.
+- **H2a/H3/M-2 e M16:** contadores são por tradução; não afirmam leitura executada de OpUndef. Compute sem
+  subgrupo recusa; dobras IMul por 0/1 e metades só na aritmética correta e respeitando usuários de flags.
+- **Host/fatos e leitor de cache:** mapeamento da réplica com limites declarados (Vulkan ≥1.3 e ramo NVIDIA);
+  cache lido como dados, com tamanhos/versão conferidos e recusa explícita. Não equivale a emulação das APIs.
+- **Chaves de bissecção, aprovadas por leitura:** alias-copy upload, instance-loop e depth-compare guardam a
+  escolha ao construir o dono, sem nova leitura de política por draw; padrão preservado. O modo de upload
+  conserva o clear cobridor. Casos e mutações de S16.38 conferidos no relato.
+- **compute_write_order, desenho e diff aprovados por leitura:** máscaras compatíveis com os estágios usados;
+  comandos fora do render pass; lambdas levam receitas e bit por valor. Bit sobrevive à troca de command buffer,
+  consumido no começo do próximo render pass. Indireto ganha dependência para DRAW_INDIRECT; WFI mantém NotifyWFI
+  e SignalOrdering. `legacy` conserva as receitas antigas. Casos 57/736 e 109 mutações do relato, não repetidos.
+- **[D] S16-D4:** custo de barreiras por dispatch/render pass é de primeira classe: A/B Ocarina e FE contra
+  `legacy`, antes do `main`, já previsto em `windows-pending.md`. Nuvem não demonstra impacto nem resolve piscada.
+- **[D] S16-D5:** retirada a generalização do achado lateral do BlitImageHelper de S16.45/46. (Verificado) o BlitColor de
+  `ImageView` vai a `BlitImpl`, e `Convert`/`ConvertDepthStencil` usam `RecordShaderReadBarrier` e
+  `RequestRenderpass`; a barreira própria inclui COMPUTE_SHADER/SHADER_WRITE. O overload de imagem bruta
+  (`blit_image.cpp`, BlitColor de VkImage) abre pass local e sua transição não inclui SHADER_WRITE: é o caminho
+  a investigar se receber imagem de compute. Não afirmar que todo blit/conversão de profundidade tem o buraco.
+  Downloads comuns têm a barreira GRAPHICS_COMPUTE_TRANSFER→TRANSFER no runtime de buffers.
+- **[D] S16-D6:** `native_form_bits=warn` mantém semântica não provada para bits desconhecidos, como mitigação
+  declarada; preservar log/modo `refuse` e não chamar paridade do corpus de cobertura de formas ausentes.
+- **[D] S16-D7:** sem `EDEN_NATIVE_HOST_FACTS`, o caso oculto ainda escolhe host escrito à mão diferente da RTX.
+  Para evidência da máquina, manter a variável explícita; R3 no `tempo` elimina a duplicação, mas não está no `dev`.
+- **Fora do diff:** consulta aos blocos do `tempo` trouxe R1-B1/R5-B1 (`architecture-plan.md` 12.6.11).
+  Não são defeitos de `compute_write_order` nem justificam bloquear sua rodada Windows.
+
+**Rodou:** sonda nova do wrapper de prova (saída parcial + erro), sem repetir tradução; receitas e saídas em
+`history/reviewer-2026-11-14.md` 2.2. **Não rodou:** corpus, provas por commit, mutantes, sanitizers, SPIR-V,
+MSVC, driver ou jogo já relatados/fora da nuvem. Scheduler/rasterizador só lidos. Próximos ids: S16-B2/D8.

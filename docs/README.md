@@ -14,6 +14,7 @@ datadas ainda em uso. O que elas substituíram está em `history/*-record.md`, c
 | `handoff-planner.md`, `handoff-coder.md`, `handoff-reviewer.md` | estado atual de cada papel | vivos |
 | `handoff-template.md` | modelos de handoff e de passagem entre papéis; vocabulário fechado de estados | vivo |
 | `history/validation-log.md` | uma linha por entrega e por rodada: o que rodou e o que não rodou em cada commit | vivo, só se acrescenta |
+| `history/reviewer-2026-11-14.md` | mapa da fila revisada e quatro sondas dirigidas; pareceres nos docs de cada item | registro da revisão sobre `84d19a3` e `tempo` `d6fdafc` |
 | `dumps/README.md` | dumps de `dump_guest_shaders` que um item em aberto precisa ler (zip, uso interno); como extrair e o que é cada arquivo | vivo |
 | `windows-pending.md` | o lote do Windows: o que falta mostrar numa rodada, por item (lugar único; era `handoff-planner.md` 3) | vivo |
 | `backlog.md` | itens abertos sem pedido nem dono (era `handoff-planner.md` 6) | vivo |

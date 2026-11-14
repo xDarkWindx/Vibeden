@@ -3,6 +3,10 @@
 Detalha o S11 de `native-shader-gaps.md`. Classe: **localizada com desenho** (muda a geração de código de todo programa com HMMA,
 mas sem thread, dono, memória ou sincronização novos). Evidência do problema: `ocarina-plan.md` O0.15 e O0.15.2.
 
+| Item | Estado | Quem age | Parecer |
+| --- | --- | --- | --- |
+| AMD.1 | `aprovado`; falta rodada FE na RX 9070 XT e controle na RTX | usuário | Pedido AMD.2; roteiro em `windows-pending.md` |
+
 ## 1. Problema (verificado)
 
 - O tradutor nativo baixa cada `HMMA.1688/.16816.F16` para uma sequência de instruções Maxwell (`lower_to_maxwell.h:813` em diante:
@@ -197,3 +201,19 @@ sinal; a precondição continua coberta pelo modo 2 do caso de recusa.
    `subgroup_size_ci` no pipeline gráfico, mudança que toca todos os programas gráficos com warp.
 3. As operações de warp fora do HMMA (`UseSubgroupBallotReduction` e afins) continuam olhando só o máximo, como o pedido
    manda.
+
+
+### Pedido AMD.2 Parecer do diff sobre `84d19a3` (revisor, 2026-11-14)
+
+**Veredito:** `aprovado`. [B] novos abertos: nenhum. Peça AMD.1, `0a69915`/`2f6818d` e ligação no perfil;
+relato AMD.1. (Verificado por leitura) só compute recebe o bit de tamanho exigido, depois da capacidade do
+estágio; `TensorMulAdd` marca uso de warp, que faz o pipeline encadear a exigência de 32. Estágio sem subgrupo,
+shuffle quebrado e SPIR-V antigo continuam recusados. O perfil de 32 continua aceito, sem saída alterada.
+
+- **[D] AMD-D1:** largura garantida não é todas as lanes ativas. A hipótese de warp completo é herdada da função,
+  inclusive na NVIDIA; não ampliar este aceite para bloco parcial nem para HMMA em gráficos. As deixas AMD.1
+  sobre outros estágios e o chain incondicional fora do HMMA continuam registradas.
+- **Fora do diff:** nada crítico novo; recusa de task/mesh na AMD continua fora desta etapa.
+
+**Rodou:** só leitura; 5 casos/448.987 asserções, 2 casos/1.485.992 asserções e 8 mutações do relato conferidos,
+sem repetir. **Não rodou:** os harnesses já relatados, driver, MSVC, FE nas duas placas ou A/B.

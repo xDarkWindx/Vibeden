@@ -15,8 +15,9 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | Janela | janela do FrameStats como opção de Debug, padrão 4 s | `aprovado`; Walk-B6 fechado no parecer 29; UI/erro no arquivo a conferir no Windows | usuário | 26, 27, 29 |
 | P-3 | as sombras e as travadas: S13d (a forma A) | `aprovado`; Windows feito (S13.46): a forma A traduz, **a sombra não aparece**; os suspeitos são B2b, B3 e B4 (`native-shader-gaps.md` S15), na rodada da noite de 2026-11-12 | usuário | `native-shader-gaps.md` S13.43, S13.46, S13.49 |
 | P-3a | lembrar a recusa de tradução por programa | `parado`; D2 mostrou 48 combinações distintas em 54 recusas: a lembrança na sessão não ajuda; retoma só se sobrar recusa repetida depois do S13d | ninguém | 3 |
-| P-2 | envio pulado da imagem nova; alvo substituído (memória) | P-2a `entregue` (seção 43; sem revisão do diff, falta Windows); P-2b `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
+| P-2 | envio pulado da imagem nova; alvo substituído (memória) | P-2a `aprovado` (parecer 44; falta Windows); P-2b `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; **premissa revista em 2026-11-12**: a frente já descarta a repetição sem efeito e os métodos que repetem são gatilhos de draw; o que sobra é o par de draw vazio (nota no fim da seção 5; `perf-ledger.md` 2, "Parado na saída da cabana", itens 5 e 6) e, desde 2026-11-12, as escritas de macro em bloco (`perf-ledger.md` 8.5); um desenho só para os dois, depois da rodada do D4 e de C-R | planejador | 5 |
+| C-2 | pulo das escritas sem efeito do laço de instância na frente | `aprovado`; parecer 44, falta Windows/custo | usuário | 38, 41.1, 42, 44 |
 | D4 | destino de cada `draw.end` (desenhou, retorno cedo por motivo, instância acumulada, diferidos) | `aprovado`; falta Windows e medida de custo (Walk-D9) | usuário | 30, 31, 32 |
 | D5 | o que a espera forçada de fence do acquire nativo entrega (quieta ou pendente, bytes e lotes de queries) | `aprovado`; Walk-B7/B8 fechados no delta; faltam linha e medida no Windows | usuário | 30, 31, 33 a 36 |
 | P-5 | custo por draw e esperas das threads do jogo | `aberto`; ponteiros e os candidatos E1 a E7 de `perf-ledger.md` 8.4 (estruturas e chamadas por draw); espera perfil novo | planejador | 6 |
@@ -1952,3 +1953,26 @@ que sair deles entra no `dev` marcado assim.
 - **Não compila na nuvem:** `back_thread_stats.cpp` (só sintaxe), a instância do OpenGL (falta `glad`).
 - **Rodada:** `windows-pending.md`, linha "P-2a".
 
+## 44. Parecer dos desenhos e diffs C-2/P-2a sobre `84d19a3` (revisor, 2026-11-14)
+
+**Veredito:** C-2 e P-2a `aprovado`. [B] novos abertos: nenhum. Caixa 12/14; fechamentos 38+41.1 e 39+41.2;
+relatos 42/43. Partes independentes; os dois padrões continuam selecionáveis pelas chaves de S16.38.
+
+(Verificado por leitura) C-2 só pula valor repetido com sombra preservada e sink vazio; modo Instance só é
+acreditado depois de draw.begin interpretado. Multi-método, chamada de macro que consome sink e bind do motor
+atualizam/resetam a crença. O draw.end pulado fica contado na frente. O novo tracker conserva o caso inseguro
+como envio, não como descarte. P-2a registra aliases antes da decisão; usa cópias reais, segurança, níveis,
+camadas, formato e amostras, preserva clear cobridor e não pula upload assíncrono. `AddImageAlias` só muda os
+metadados conferidos e o runtime de escala não os lê no trecho movido. CRLF de texture_cache.h preservado.
+
+- **[D] Walk-D12:** leitura favorável não é medida de ganho. Usar os contadores de C-2 e P-2a e o tempo de quadro
+  no lote Windows já previsto, com as políticas de retorno; nenhum novo ensaio exclusivo pedido.
+- **[D] Walk-D13:** réplica do draw manager no teste de C-2 não cobre a fiação inteira. Conservar no relato o
+  limite do oracle e conferir resets quando mudar um caminho que passe métodos sem a frente interpretá-los.
+- **Fora do diff:** a cópia de registradores da frente pode ficar velha em rebind como MAXWELL_B, como já relatado
+  em 42; o reset do tracker reduz o risco de C-2 mas não conserta essa condição herdada. Continua hipótese sem
+  ocorrência de jogo; não há nova evidência para bloquear estes diffs.
+
+**Rodou:** só leitura, incluindo chamadores e copy loop. Conferidos os relatos: C-2 6 casos dirigidos + 400 sementes,
+8 mutações; P-2a 70 casos/2.388 asserções, 143 mutações. **Não rodou:** esses testes já relatados, templates de
+produto, MSVC, jogo ou A/B. Próximos ids: Walk-B9/D14.
