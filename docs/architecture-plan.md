@@ -778,7 +778,7 @@ A e B valem enquanto a referência renderizar certo o jogo em questão.
 
 | Item | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| R1 (refatoração) | `bloqueado`; R1-B2 fechado nos construtores correntes; novo R1-B3, teste aceita falha do build (fechamento do planejador em 12.11, com R1-D1 incorporada; correção no codador) | codador | 12.10, 12.11 |
+| R1 (refatoração) | `bloqueado`; R1-B2 fechado nos construtores correntes; R1-B3 (teste aceita falha do build) e R1-D1: correção `entregue` (12.11, relato 12.12; delta com o revisor) | revisor | 12.10 a 12.12 |
 | R2/R3/R4 | `aprovado`; integrado, falta build/validação | usuário | 12.6.11; 12.6.15–12.6.16 |
 | R5 | `aprovado`; R5-B1 fechado, falta Windows/custo | usuário | 12.6.16 |
 | R7 | `aprovado`; integrado com 7.9-B9 corrigido, falta build/validação | usuário | 12.6.16; `gpu-contract-inventory.md` 7.9.57 |

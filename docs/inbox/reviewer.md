@@ -163,3 +163,20 @@ Resposta: modelo 4.4; a resposta é o commit do parecer.
 
     Olhar: o desvio de 3.25 (o esvaziamento avança `image_upload_interval`), a lista dos efeitos de `Report` que não
     são `Take` nem log (3.26) e o macro `LOG_INFO` local, que só o MSVC do usuário compila de verdade.
+
+28. **Deltas de S16-B2 (resto) e de R1-B3, com R1-D1 (2026-11-14):** os itens 26 e 27 voltaram no parecer sobre `d1930fc`.
+
+```text
+Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
+Peça: S16-B2 e R1-B3, diff; delta de S16-B2 (o mesmo requisito, incompleto) e de R1-B3.
+Faixa: `4c1a82d..a4a468e` (`0057505` é S16-B2, `fa788be` é R1-B3, `a4a468e` é R1-D1). Classe: localizada.
+Desenho ou fechamento: `native-shader-gaps.md` S16.54 e `architecture-plan.md` 12.11. Relato: S16.55 e 12.12.
+Já rodou, não repetir: `validation-log.md`, as três linhas do codador e a do planejador de 2026-11-14 sobre essa faixa.
+Mecânicas desde o último lote: nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```
+
+    Ditos pelo relato, para conferir: em R1-B3, as guardas de carimbo não vazio não têm caso que as exercite sozinhas
+    (com a conferência do retorno ligada, a falha do build para o caso antes); em R1-D1 não há caso de teste (chegar ao
+    P6 pede repositório com duas bases, Sirit e o build de `native_mesh.cpp`): o trecho foi rodado isolado e o `run.sh`
+    não foi executado de ponta a ponta.
