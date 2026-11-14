@@ -778,10 +778,10 @@ A e B valem enquanto a referência renderizar certo o jogo em questão.
 
 | Item | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| R1 (refatoração) | `entregue`: delta de R1-B1 em 12.6.13 (desenho) e 12.6.14 (relato), aguarda o revisor nesse ponto | revisor | 12.6.11; 12.6.14 |
-| R2/R3/R4 | `aprovado`; integração e build ainda pendentes | planejador/usuário | 12.6.11 |
-| R5 | `entregue`: delta de R5-B1 em 12.6.13 (desenho) e 12.6.14 (relato), aguarda o revisor nesse ponto | revisor | 12.6.11; 12.6.14 |
-| R7 | `aprovado` quanto ao movimento; herda 7.9-B9 no código movido | planejador/codador | 12.6.11 |
+| R1 (refatoração) | `bloqueado`; R1-B1 fechado, novo R1-B2: identidade da árvore dos objetos | planejador/codador | 12.6.16 |
+| R2/R3/R4 | `aprovado`; integrado, falta build/validação | usuário | 12.6.11; 12.6.15–12.6.16 |
+| R5 | `aprovado`; R5-B1 fechado, falta Windows/custo | usuário | 12.6.16 |
+| R7 | `aprovado`; integrado com 7.9-B9 corrigido, falta build/validação | usuário | 12.6.16; `gpu-contract-inventory.md` 7.9.57 |
 
 **Critérios do levantamento** (das causas raiz dos defeitos demorados, `native-shader-gaps.md` S16.20.2): (1) conhecimento
 escrito à mão em mais de um lugar que precisa concordar; (2) padrão permissivo para o desconhecido; (3) verificador que
@@ -1849,6 +1849,87 @@ de cada bloco: dos relatos, não repetidos.
   entra lá. A primeira compilação MSVC de tudo isto, e o bloco `[Health]` no fim do log de uma partida fechada pelo menu
   (o que a rodada mostra: 12.6.6 e 12.6.8).
 - **Depois do `main`:** R6 e R8 a R12 (12.6.10).
+
+#### 12.6.16 Parecer dos deltas R1/R5 e da identidade dos objetos (revisor, 2026-11-14; `9fb206d`)
+
+**Veredito:** **R1-B1 e R5-B1 fechados**, incluindo os desenhos de 12.6.13. R5 `aprovado`, falta Windows/custo.
+R1 continua `bloqueado` pelo **novo R1-B2 (tardio)**. R2/R3/R4/R7 mantêm o aceite por leitura; já estão integrados, falta build.
+O delta de 7.9-B9 também está integrado no arquivo movido por R7, aprovado em `gpu-contract-inventory.md` 7.9.57.
+
+(Verificado por leitura do código integrado e dos testes) R1 agora transporta status, confronta totais/fatal/seleção,
+confere o fecho das três famílias e só depois compara a revisão. A decisão local de usar asserções falhadas, em vez de
+casos, está sustentada pela medição de Catch2 de 12.6.14. A falha conhecida do corpus continua distinguida de rodada
+inválida. R5 guarda máximo por hash/entrada, acrescenta só a diferença e não perde um motivo que apareça depois; os
+contadores mudam sob o mutex e uma repetição não infla programas. Casos da sonda antiga, comutatividade, máximo e
+mutações relatados são coerentes. Não foram repetidos.
+
+- **[B] R1-B2 (tardio): os objetos não carregam a identidade da árvore que a impressão digital afirma ter traduzido.**
+  (Verificado) `ir_suite.sh:48-66` nomeia o alvo por caminho **relativo** da fonte. O Makefile gerado não é dependência
+  dos objetos e mudança da raiz/comando de compilação não os invalida. Se worktrees A/B já existem antes do build,
+  depois de construir A no mesmo `NATIVE_IR_OUT`, as fontes de B e as de A nos `.d` podem ser anteriores aos objetos.
+  O make aceita os objetos de A como atuais ao executar o script em B. Nenhum processo falha; as guardas de R1-B1 não
+  detectam que o código executado não é o da árvore dita. `fingerprint.sh` usa uma saída padrão comum (`/tmp/native-fp`)
+  e chama esse construtor para o frontend; `native-mesh-harness` também usa nomes reaproveitados no backend. A
+  revisão/cache lida pelo Python é da árvore atual, não uma identidade comprovada do build que gerou os módulos.
+- **Reprodução:** duas árvores mínimas com o `ir_suite.sh` real sem alteração, fontes anteriores ao build e helper que
+  retorna 1 em A/2 em B. `BUILD_ONLY=1`, g++/make reais. A com pasta comum retorna 1; B com a mesma pasta retorna **1**,
+  objeto não reconstruído; B com pasta própria retorna **2**. Nenhum paralelismo, símbolo não resolvido ou erro de
+  ferramenta. A fixture não traduz shaders: isola o mecanismo real de escolher seus objetos. O defeito é herdado do
+  harness e exposto pela promessa do R1 de comparar a tradução da árvore corrente, não pelo reparo de log fatal.
+  É tardio em relação ao aceite inicial do R1; não foi introduzido pelo delta de R1-B1.
+- **Fecha quando:** toda saída de fingerprint é ligada a objetos construídos para a árvore, fontes e configuração
+  que ela declara; troca de raiz/worktree deve invalidar ou separar o build mesmo quando a segunda árvore tem mtime
+  mais antigo que os objetos. O contrato inclui frontend e backend e os seus conjuntos de fontes/dependências;
+  não basta registrar a revisão no arquivo final. Um teste de duas árvores preparadas antes dos builds, com saída
+  compartilhada e controles separados, deve produzir os dois resultados corretos; retirar a invalidação deve falhar.
+  Não exige apagar todo cache a cada caso, repetir corpus sem suspeita sobre uma rodada identificada ou impor um
+  mecanismo específico de build.
+- **Escopo da evidência existente:** relatos com `NATIVE_IR_OUT`/backend separados por braço conservam sua evidência;
+  não há base para chamá-los inválidos em bloco. Rodadas que compartilharam objetos entre árvores precisam confirmar
+  sua origem antes de servir de prova. O hash de saída e o sucesso do Catch2, sozinhos, não confirmam isso.
+- **Fora deste delta:** Stats-B1 (`back-thread-split-plan.md` 3.24) afeta o relatório antigo de BackStats, não a união
+  corrigida de Health; Cache-B1 (12.7) é preexistente e independente. R5-D1 continua com a medida de saldo devida.
+
+**Rodou:** apenas sonda nova do construtor incremental, duas raízes/saída comum e controle isolado; GCC 14.2/C++20/O0,
+como o script. **Não rodou:** suites, fingerprint, mutações, corpus e sanitizers já relatados, MSVC, driver ou jogo.
+Detalhes: `history/reviewer-structure-2026-11-14.md` 4.3. Próximos ids: R1-B3; R5-B2/D2.
+
+### 12.7 Parecer estrutural da faixa acumulada (revisor, 2026-11-14; `8c35f3f..9fb206d`)
+
+**Escopo e resultado por lote:** `history/reviewer-structure-2026-11-14.md`, com inventário de todos os caminhos
+alterados em `src/`/`tools/`. São 12 grupos estruturais, 1.174 commits (459 tocam essas pastas), não uma revisão isolada
+por commit. S16-B2, R1-B2 e Stats-B1 estão nos docs responsáveis; o achado abaixo é outro contrato, fora da faixa.
+
+| Item | Estado | Quem age | Fonte |
+| --- | --- | --- | --- |
+| Cache-B1: ambiente destacado e canal vivo na compilação assíncrona | `aberto`; crítico preexistente independente, sem ocorrência medida em jogo | planejador, por prioridade de efeito | este parecer; `backlog.md` |
+
+- **[B] Cache-B1, fora da faixa: o tradutor assíncrono ainda consulta o canal vivo.** (Verificado por leitura)
+  `vk_pipeline_cache.cpp:972-974`, `CreateGraphicsPipeline`, decide recusar geometry num dispositivo sem suporte lendo
+  `this->maxwell3d` e `native_turing` do engine. A mesma função é chamada por `TranslateGraphicsPipeline` no worker
+  (1333–1373), depois de `GraphicsEnvironment::Detach` copiar o estado do draw e **zerar o ponteiro do ambiente**
+  (`shader_environment.cpp:1006-1053`). O ponteiro lido pela guarda é o do cache, outro objeto, que continua vivo e
+  mutável. `ChannelSetupCaches::BindToChannel` o escreve sob `config_mutex` (`channel_state_cache.inc:55-61`);
+  `EraseChannel` também o zera. O worker não toma esse mutex nem retém o engine para a leitura. `SwitchChannel` do
+  rasterizador volta a chamar o bind enquanto a tradução pode estar na fila ou executando.
+- **Consequência:** no caminho com geometry habilitado e dispositivo sem geometry shaders, o worker pode observar
+  outro canal e aceitar/recusar pelo ABI errado; havendo sobreposição com a escrita do ponteiro, há data race C++.
+  Enfileirar em A nativo e depois ligar B não nativo muda a decisão da guarda sem mudar o ambiente da tradução A.
+  (Hipótese de ocorrência) não foi medido num jogo; a RTX tem geometry shaders e o short-circuit não lê o ponteiro
+  nesse ramo. Nenhum crash na máquina do usuário é atribuído a isso.
+- **Proveniência/fluxo:** `git blame` dá `0343eab` (2026-11-05) para a guarda e `376ba6a` para o enfileiramento; os dois
+  são anteriores à base `8c35f3f`. O achado veio do cruzamento de estruturas, não de uma regressão atribuível aos
+  1.174 commits. É crítico deduzido, preexistente e independente: **não bloqueia M17, R2/R3/R4/R5/R7 nem a rodada
+  Windows por dependência inventada**. O planejador o encaminha depois do que impede os jogos de rodar, pela regra
+  de crítico fora do diff (`AGENTS.md` 2).
+- **Fecha quando:** decisões do worker usam fatos com identidade/lifetime da tradução enfileirada; mudança ou remoção
+  do canal ativo não muda esses fatos nem concorre com sua leitura. Teste deve parar a tradução depois de destacar o
+  ambiente, trocar/remover o canal, retomar e obter a decisão do ambiente original, sem acesso ao engine vivo.
+  Conferir os consumidores de `CreateGraphicsPipeline`, inclusive leitura de cache do disco. Não exige uma solução
+  específica, uma thread nova nem lock de cache mantido durante compilação.
+
+**Rodou:** leitura dos dois donos, chamadores e proveniência. **Não rodou:** TSan, compilação de pipeline, driver sem
+geometry, MSVC ou jogo. Não é uma prova executada de interleaving. Próximos ids: Cache-B2/D1.
 
 ## 13. Critérios de robustez e protótipo
 

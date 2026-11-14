@@ -2,6 +2,10 @@
 
 **Ordem do trabalho de desempenho de hoje:** `perf-ledger.md`, "Mapa de desempenho". Este plano é registro e referência.
 
+| Item atual | Estado | Quem age | Parecer |
+| --- | --- | --- | --- |
+| Smell-D19: reinício do relatório por partida | `bloqueado`; Stats-B1, contadores de intervalo sobrevivem à sessão | planejador/codador | 3.24 |
+
 **Estado (2026-11-07, planejador).** Este plano nasceu no eden-fefw; o branch `perf/back-thread-split` e os commits
 das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do que vale hoje:
 - **Feito e padrão:** a fase 0 (`EDEN_BACK_THREAD_STATS`, `back_thread_stats.*`), o envio a cada 128 draws nos títulos
@@ -545,6 +549,34 @@ validação da L4 (`l4-policy-design.md` 5.17). É o perfil novo do item B7 de `
   lock do draw 26,6%; `OnCPUWrite` 99 mil/s esperando só 14 ms/s, com **37 mil/s não registradas** (o caso que um filtro
   de páginas pularia, ausente no FE); a frente espera o jogo 574 ms/s e espera a trás 349 ms/s (`signal sync` 1.378/s,
   313 ms/s; acquire 1.978/s, 35 ms/s). Só push descriptors.
+
+### 3.24 Parecer do reinício das estatísticas por partida (revisor, 2026-11-14; `9fb206d`)
+
+**Veredito:** o reparo de Smell-D19 fica `bloqueado` por **Stats-B1 (tardio)**. Achado da revisão estrutural
+`history/reviewer-structure-2026-11-14.md`, G11. Não é bloqueante novo do `[Health]`, FrameStats ou da execução do jogo.
+
+- **[B] Stats-B1: contadores da partida anterior entram nas taxas da próxima.** (Verificado)
+  `back_thread_stats.cpp:59-72`, `Shared shared` é global; `BeginSession` reinicia `window_time`, `window_stamp` e
+  `draw_thread`, mas não os contadores de intervalo de `shared`. O primeiro `Report` (78–82) também não os limpa;
+  o próximo faz `Take`/`exchange(0)` e divide pelo tempo **da partida nova** (`Report`, por exemplo 165–172 para fences).
+  Entre o último report da partida A e seu shutdown podem ficar 400 fences e 800 reports de amostras. Após
+  `BeginSession` de B os dois ainda estão lá; sem fence nova, uma janela de quatro segundos pode dizer 100 fences/s.
+  O pedido de Smell-D19 era que a segunda partida fosse a mesma medida da primeira, não só reiniciar o denominador
+  (`history/code-smells-2026-11-12.md`, decisões do planejador). Origem da mudança: `2171939`; por isso o achado é tardio.
+- **Fecha quando:** cada contador usado como delta/taxa de um intervalo pertence só à sessão e janela que o denominador
+  descreve. Totais explicitamente do processo devem conservar essa semântica separada; não basta zerar tudo sem
+  distinguir contadores que outro consumidor usa por diferença. Cobrir duas partidas no mesmo processo, resíduo no
+  fim da primeira, zero atividade na segunda e atividade nova conhecida; conferir que o primeiro report da segunda
+  não herda nada e que a fronteira da primeira janela não mistura intervalos. Uma mutação que retire o reinício ou a
+  base de delta deve falhar. Não exige partida nova no Windows para demonstrar a aritmética do reparo.
+- **Prioridade/alcance:** bloqueia o aceite do reparo de estatísticas e o uso desses primeiros intervalos como evidência
+  entre partidas; não afirma que medidas feitas em processos separados estejam contaminadas. Não altera os gates de
+  custo/jogo existentes nem pede refazer todos os logs. Para log com múltiplas partidas, não usar o primeiro intervalo
+  da seguinte como evidência até o reparo ou até excluir sua contaminação.
+
+**Rodou:** corpo real de `BeginSession` extraído sem alteração, tipos reais e globais mínimos em C++20/O2: draws zera,
+fences 400 e samples 800 persistem; controle limpo dá zero. **Não rodou:** `Report` completo, suítes já relatadas,
+emulador, MSVC ou jogo. Sonda e limites em `history/reviewer-structure-2026-11-14.md` 4.2. Próximos ids: Stats-B2/D1.
 
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 

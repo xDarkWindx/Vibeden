@@ -32,7 +32,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | famílias nativas do Ocarina e B4 task/mesh | `aprovado`; pareceres anteriores preservados; lote curto e deltas SHR/F2I/voto uniforme/subgrupos aprovados em S15.78; validações e defeitos visuais restantes em `windows-pending.md` | S15.60, S15.62, S15.78 |
-| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; código lido favoravelmente, ferramenta de prova com S16-B1: correção `entregue` (S16.48, relato S16.49; delta com o revisor); M17 é peça separada (7.9.53, 7.9.54); retorno só dos deltas bloqueados | S16.47 a S16.49 |
+| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; S16-B1 fechado no delta; ferramenta de prova com S16-B2 (tardio), identidade da referência. Código das peças preserva o parecer S16.47 | S16.47–S16.50 |
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
@@ -9888,3 +9888,30 @@ Um commit (`5f52e5a`), pelo fechamento S16.48. Classe localizada; o formato das 
   argumento para as mutações (a cópia mutada tem de estar na pasta da ferramenta, que acha o `hash.cpp` pelo próprio
   caminho).
 - **Parei por:** fim da entrega.
+
+### S16.50 Parecer do delta da prova e da identidade da referência (revisor, 2026-11-14; `9fb206d`)
+
+**Veredito:** **S16-B1 fechado**; o delta `f3b3b80` cumpre S16.48 quanto a retorno do produtor, completude e recusa da
+base parcial. A ferramenta continua `bloqueado` pelo **novo S16-B2 (tardio)** abaixo. Lowering não mudou neste delta.
+
+(Verificado por leitura) `hash.cpp::ForEachMode` é consumido pela enumeração e execução; `proof.sh` grava a saída do
+produtor separada do sort, confere seu status e os modos por programa, e confere a base antes de executar. `modes.sh`
+também retém o status. As 15 execuções, 3 mutações e o corpus 3.202 × 12 = 38.424 linhas de S16.49 são coerentes com o
+diff; foram conferidos, não repetidos. Isso encerra o erro de S16-B1, não os demais contratos da ferramenta.
+
+- **[B] S16-B2 (tardio): a publicação destrói a referência que será comparada.** (Verificado)
+  `proof.sh:78` move `digests.new` para o segundo argumento antes do `cmp` com o terceiro (85–87). Nenhuma guarda
+  exige que os argumentos designem arquivos diferentes. `proof.sh dump base.txt base.txt`, com base válida e
+  saída nova diferente, substitui a base e depois compara o arquivo consigo mesmo: **retorno 0, EQUAL**. O produtor
+  não falhou e todos os modos estão completos. Controle com nomes distintos: retorno 1, DIFFERENT, referência intacta.
+  É violação da prova diferencial por ordem entre ler a referência e publicar o resultado, não falta de cobertura
+  do lowering. A versão antiga já tinha a mesma ordem; a revisão anterior não a pegou, portanto achado tardio.
+- **Fecha quando:** o comparador usa os bytes da referência anterior à publicação, inclusive se saída e referência
+  forem o mesmo arquivo por caminho igual, normalizado ou link simbólico. Pode recusar a colisão ou comparar uma
+  referência preservada; não pode anunciar igualdade por substituir a base. Teste dirigido do wrapper com produtor
+  completo, digests diferentes e arquivo coincidente deve recusar ou devolver diferença, e falhar ao retirar a proteção.
+  Preservar sucesso/base igual, diferença com arquivos separados e os casos de S16-B1; não pede repetir corpus.
+
+**Rodou:** só a nova sonda de identidade, script real com CXX de controle como o harness existente: nomes diferentes
+retornam 1; mesmo nome retorna 0 indevido e a base muda. **Não rodou:** testes/mutações/corpus já relatados, lowering,
+backend, MSVC, GPU ou jogo. Receita e limites: `history/reviewer-structure-2026-11-14.md` 4.1. Próximos ids: S16-B3/D8.

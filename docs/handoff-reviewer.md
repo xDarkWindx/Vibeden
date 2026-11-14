@@ -1,37 +1,36 @@
 # Handoff: revisor
 
-Atualizado: 2026-11-14 · `dev` no commit deste parecer, sobre `84d19a3` · `main` em `8c35f3f` (marco T1)
+Atualizado: 2026-11-14 · `dev` no commit deste parecer, sobre `9fb206d` · `main` em `8c35f3f` (marco T1)
 
 ## 1. Agora
-- Em curso: nenhum; fila da caixa atendida, mapa em `history/reviewer-2026-11-14.md` 1.
-- Próximo passo: corrigir 7.9-B9 (M17 perde candidato de outro banco) · quem: codador/planejador · pronto quando: identidade completa e caso de IR/mutação do parecer.
-- Depois, em ordem: S16-B1 (wrapper da prova); R1-B1/R5-B1 no tempo; Logs-B1/B2 sem delta.
-- Bloqueio: 7.9-B9/S16-B1 no dev; R1-B1/R5-B1 nos blocos do tempo. Windows não substitui esses reparos.
+- Em curso: nenhum; revisão estrutural da faixa `8c35f3f..9fb206d` em 12 grupos concluída, com inventário em `history/reviewer-structure-2026-11-14.md` 1–3.
+- Próximo passo: encaminhar R1-B2, identidade da árvore dos objetos usados na impressão digital · quem: planejador/codador · pronto quando: duas raízes preparadas antes dos builds não compartilham objeto errado.
+- Depois, em ordem: S16-B2 (referência da prova); Stats-B1 (contadores por partida); Logs-B1/B2 sem delta. Cache-B1 é preexistente independente, com prioridade do backlog.
+- Bloqueio: aceite da ferramenta R1 por R1-B2, da prova por S16-B2 e do reinício de BackStats por Stats-B1. A rodada Windows existente não ganha dependência desses reparos.
 
 ## 2. Leia antes de agir
-- `gpu-contract-inventory.md` 7.9.53: CQ2 aprovado; M17 bloqueado; próximos 7.9-B10/D28.
-- `native-shader-gaps.md` S15.78/S16.47: diffs aprovados com limites; ferramenta da prova bloqueada; próximos S15-B9/D42 e S16-B2/D8.
-- `architecture-plan.md` 12.6.11: R1/R5 bloqueados no tempo `d6fdafc`; R2/R3/R4/R7 lidos favoravelmente; R7 herda 7.9-B9.
-- `ocarina-walk-design.md` 44 e `perf-ledger.md` 9.5: C-2/P-2a/CQ4/CQ5 aprovados; Perf-B2 fechado no desenho CQ3; próximos Walk-B9/D14 e Perf-B3/D9.
-- `history/reviewer-2026-11-14.md`: escopo/sondas/limites; `hmma-design.md` Pedido AMD.2: aceite do diff.
+- `history/reviewer-structure-2026-11-14.md` e inventário TSV: 1.174 commits, 459 com src/tools; alcance real, três sondas e limites.
+- `architecture-plan.md` 12.6.16/12.7: R1-B1/R5-B1 fechados; R1-B2 novo; Cache-B1 fora da faixa, worker consulta canal vivo.
+- `native-shader-gaps.md` S16.50: S16-B1 fechado; S16-B2 (tardio), comparação após substituir a referência; próximo S16-B3/D8.
+- `back-thread-split-plan.md` 3.24: Stats-B1 (tardio), contadores de intervalo sobrevivem à sessão; próximo Stats-B2/D1.
+- `gpu-contract-inventory.md` 7.9.57: 7.9-B9 fechado, M17 aprovado; próximos 7.9-B10/D28. R5 aprovado em `architecture-plan.md` 12.6.16.
 
 ## 3. Aguardando validação
 nenhum (fonte do lote Windows: `windows-pending.md`).
 
 ## 4. Passagens em aberto
-- Para codador/planejador: 7.9-B9 e S16-B1 · `84d19a3` · espera: delta dos bloqueantes e do que a correção tocar.
-- Para planejador: R1-B1/R5-B1 · `d6fdafc` no tempo · espera: corrigir integridade da impressão digital e agregação da saúde antes de integrar essas peças.
-- Para planejador: CQ3 delta aprovado; falta fechamento/implementação. Deixas dos pareceres são decisões dele, sem rodada própria.
-- Para planejador: Logs-B1/B2 continuam em `logs/README.md` Logs.1; não há delta a revisar.
+- Para planejador/codador: R1-B2/S16-B2/Stats-B1 · `9fb206d` · espera: delta de cada bloqueante e do que a correção tocar.
+- Para planejador: Cache-B1 crítico deduzido independente, no `backlog.md`; Logs-B1/B2 continuam sem delta; CQ3 ainda espera fechamento/implementação.
 
 ## 5. Decisões vigentes
-- Revisor commita documentos, não correções de código. Quatro sondas novas só pelas suspeitas registradas; suítes já relatadas não repetidas.
-- Aprovação por leitura não encerra a validação/custo de Windows nem o gate do main definido pelo usuário.
+- Revisor commita só documentos. Três sondas novas pelas suspeitas registradas; testes relatados coerentes não repetidos. Cache-B1 só leitura.
+- Os quatro bloqueantes do parecer anterior foram fechados nos deltas integrados; aprovação não encerra Windows/custo nem o gate do main.
 
 ## 6. Aberto
-`backlog.md`; 7.9-B6 crítico separado continua como estava; Windows em `windows-pending.md`.
+`backlog.md`; 7.9-B6, 7.5-B11 e VIC-B1 a B8 independentes continuam; Windows em `windows-pending.md`.
 ## 7. Retirado
-A caixa atendida no handoff de 13/11 foi substituída pela fila posterior; estado antigo está no git.
+A limitação do parecer anterior à caixa foi ampliada pela revisão estrutural; o escopo de cada um permanece no respectivo registro.
 ## 8. Armadilhas desta tarefa
-- No R7 do tempo, Track foi movido para `global_memory/address_tracking.cpp`: aplicar lá também o reparo de 7.9-B9.
-- Atualizar dev não traz os blocos do tempo; a revisão deles foi sobre `d6fdafc`, sem integração nesta sessão.
+- Não confundir inventário de caminhos com leitura linha a linha: a revisão foi de contratos e ligações por estrutura.
+- Não usar a mesma saída de build em árvores diferentes como prova de qual árvore produziu o objeto; R1-B2 tem reprodução sem paralelismo.
+- R1-B2 não invalida automaticamente relato com saídas separadas; Cache-B1 não é regressão causada pela faixa revisada.

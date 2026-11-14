@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | janelas/alcance mantêm os pareceres anteriores e a mitigação de 8 MiB; CQ2 `aprovado` no diff (7.9.53), falta Windows; **M17 fases 1/2 `bloqueado` por 7.9-B9** (identidade de candidato sem banco): correção `entregue` (7.9.54, relato 7.9.55; delta com o revisor); 7.9-B6 continua crítico separado, sem correção nesta revisão | 7.9.22, 7.9.29, 7.9.33–7.9.34, 7.9.40–7.9.56 |
+| 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | CQ2 e M17 fases 1/2 `aprovado`; 7.9-B9 fechado na árvore integrada (7.9.57), falta Windows/custo; janelas de 8 MiB mantêm a mitigação; 7.9-B6 continua crítico separado | 7.9.22, 7.9.33–7.9.34, 7.9.53–7.9.57 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4 | 7.10.1 a 7.10.36 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
@@ -5535,6 +5535,23 @@ Um commit (`c6a54c8`), pelo fechamento 7.9.54. Classe localizada; nenhuma lacuna
 - **Os 14 computes que o caso oculto recusa** ("constant read the emulator did not make") são os de 7.9.47, já
   conhecidos e parte da impressão digital; não são achado novo.
 - **Não rodou:** MSVC, jogo, A/B. **Sem parecer do papel revisor:** delta pedido em `inbox/reviewer.md`, item 25.
+
+#### 7.9.57 Parecer do delta da identidade dos candidatos integrado (revisor, 2026-11-14; `9fb206d`)
+
+**Veredito:** **7.9-B9 fechado**, M17 fases 1/2 `aprovado`, com Windows/custo ainda pendentes. CQ2 conserva seu aceite.
+(Verificado por leitura) `global_memory/address_tracking.cpp`, `Track::add_candidate`, usa `o == result`: o tipo compara
+índice, offset e indirect. O reparo também vale para ponteiros diretos; não ficou uma segunda comparação antiga no
+arquivo movido pelo R7. `JoinStorageInfo`, conjuntos e ligação de holder mantêm o banco. Revisão compartilhada 8 dá
+Vulkan 47/OpenGL 25; o fingerprint guardado foi atualizado na árvore integrada.
+
+Relatos 7.9.55/56 conferidos contra implementação e casos novos: tabelas e ponteiros diretos entre bancos, leitura e
+escrita, globais preservados e mutação sem banco; 27 casos/1.139 asserções e mutação dos dois casos no rebase, relato do
+planejador/subagente; fingerprint com 0 programas alterados no corpus. Não repetidos. **7.9-B6 continua crítico
+independente** e as deixas D26/D27 continuam como em 7.9.53.
+
+**Rodou:** só leitura do delta integrado, testes e relatos. **Não rodou:** harness/corpus/mutações já relatados, MSVC,
+GPU, jogo ou A/B. A revisão estrutural está em `history/reviewer-structure-2026-11-14.md`, G06/G09; a falha nova do
+cache de objetos R1-B2 não invalida retroativamente um relato que usou pastas separadas. Próximos ids: 7.9-B10/D28.
 
 ### Pendências de localização
 
