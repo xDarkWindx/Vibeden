@@ -1,9 +1,10 @@
 # Handoff: codador
 
-Atualizado: 2026-11-14 (delta de R1-B1 e R5-B1 na branch `speed`; blocos de refatoração R1 a R5 e R7 de `architecture-plan.md` 12.6 entregues na branch `refactor-lowering`, fora do `dev`) · `dev` no commit deste handoff (último código: `b7ef48d6`; última ferramenta: `047d9535`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-14 (V1 da rodada de velocidade entregue na branch `speed`; blocos de refatoração R1 a R5 e R7 de `architecture-plan.md` 12.6 entregues antes) · `dev` no commit deste handoff (último código: `b7ef48d6`; última ferramenta: `047d9535`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
+- Em curso: nenhum. V1 de `speed-round.md` (política `native_acquire_fences=idle|force`) entregue na branch `speed`: `dd05584e..05b43bd8` e o commit do relato V1.3; espera revisão do diff e o build do usuário (Ocarina e Bananza contra o `dev` e contra `force`).
 - Em curso: nenhum. Delta de R1-B1 e R5-B1 (`architecture-plan.md` 12.6.13) na branch `speed`: `cc9ec811`, `19a28463`, `441e89da` e o commit do relato (12.6.14); espera a revisão do delta dos dois [B] e o build do usuário (bloco `[Health]`).
 - Em curso: nenhum. S16.44 (`native-shader-gaps.md`; política `compute_write_order=barrier|legacy`, porte próprio do Fritchii `57ed438cdc`) entregue na branch `compute-order`: `95fb80f6..d8b71b28` e o commit do relato S16.45; espera revisão do diff, integração ao `dev` e a rodada do Windows (validação, piscada, A/B Ocarina e Fire Emblem contra `legacy`).
 - Em curso: nenhum. R7 de `architecture-plan.md` 12.6 (o passe de storage em quatro unidades em `ir_opt/global_memory/`, só movimento) na branch `refactor-lowering`, fora do `dev`: `dcac0847`, `b359ce8d` e o commit do relato (12.6.9); espera revisão do diff e o build do usuário (só compilação: a tradução é a mesma pela impressão digital).
@@ -29,6 +30,7 @@ nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows e
 
 ## 4. Passagens em aberto
 
+- Para o revisor e o planejador: `dd05584e`, `5b8f7ead`, `b1f364ea`, `05b43bd8` (V1; relato `speed-round.md` V1.3; o `command-list-harness` não compila desde `84c9e69c`, preexistente, dito lá) · espera: revisão do diff.
 - Para o revisor e o planejador: `cc9ec811`, `19a28463` (R1-B1) e `441e89da` (R5-B1) na branch `speed` (relato `architecture-plan.md` 12.6.14; o retorno do Catch2 é o de asserções falhadas, não de casos, decisão local dita lá) · espera: revisão do delta.
 - Para o revisor e o planejador: `95fb80f6..d8b71b28` (S16.44; relato `native-shader-gaps.md` S16.45; achado lateral do `BlitImageHelper` lá) · espera: revisão do diff e integração ao `dev`.
 - Para o revisor e o planejador: `dcac0847`, `b359ce8d` (R7; relato `architecture-plan.md` 12.6.9, com a lista das linhas que não são movimento) · espera: revisão do diff.
