@@ -778,7 +778,7 @@ A e B valem enquanto a referência renderizar certo o jogo em questão.
 
 | Item | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| R1 (refatoração) | `bloqueado`; R1-B1 fechado, novo R1-B2: identidade da árvore dos objetos (fechamento do planejador em 12.8, correção no codador) | codador | 12.6.16, 12.8 |
+| R1 (refatoração) | `bloqueado`; R1-B1 fechado, R1-B2 (identidade da árvore dos objetos): correção `entregue` (12.8, relato 12.9; delta com o revisor) | revisor | 12.6.16, 12.8, 12.9 |
 | R2/R3/R4 | `aprovado`; integrado, falta build/validação | usuário | 12.6.11; 12.6.15–12.6.16 |
 | R5 | `aprovado`; R5-B1 fechado, falta Windows/custo | usuário | 12.6.16 |
 | R7 | `aprovado`; integrado com 7.9-B9 corrigido, falta build/validação | usuário | 12.6.16; `gpu-contract-inventory.md` 7.9.57 |

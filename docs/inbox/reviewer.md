@@ -130,3 +130,21 @@ Resposta: modelo 4.4; a resposta é o commit do parecer.
 
     Decisão do planejador que vai além do [B], para conferir: a identidade completa vale também para ponteiro direto
     (medida no zip: 0 programas mudam). Não coberto por teste: a propagação do erro em `modes.sh` (só leitura).
+
+26. **Deltas de R1-B2 e S16-B2 (2026-11-14):** o item 25 voltou fechado no parecer estrutural.
+
+```text
+Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
+Peça: R1-B2 e S16-B2, diff; delta de R1-B2 e de S16-B2.
+Faixa: `8b00cd2..d584a97` (`8b7166f` é S16-B2, `d584a97` é R1-B2). Classe: localizada.
+Desenho ou fechamento: `architecture-plan.md` 12.8 e `native-shader-gaps.md` S16.51. Relato: 12.9 e S16.52.
+Já rodou, não repetir: `validation-log.md`, as duas linhas do codador e a do planejador de 2026-11-14 sobre essa faixa.
+Mecânicas desde o último lote: nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```
+
+    Ditos pelo relato, para conferir: em S16-B2, a ordem "comparar antes de publicar" não é distinguida por nenhum
+    caso (com a recusa da colisão no lugar, os 20 passam nas duas ordens): é proteção por leitura. Em R1-B2, a pasta
+    `base-ir` do P6 é construída pelo `ir_suite.sh` do commit base; base anterior a esta mudança não grava identidade.
+    Cache-B1: decisão do planejador em `architecture-plan.md` 12.8 (fica no backlog; só é lido em placa sem geometry
+    shader). Stats-B1: fechamento em `back-thread-split-plan.md` 3.25, correção ainda no codador.

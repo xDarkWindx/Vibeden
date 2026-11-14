@@ -1,6 +1,6 @@
 # Pedido em aberto ao codador
 
-**Um pedido, três deltas de bloqueante tardio do parecer estrutural (planejador, 2026-11-14).** O pedido anterior
+**Um pedido; R1-B2 e S16-B2 já foram entregues (`architecture-plan.md` 12.9, `native-shader-gaps.md` S16.52): resta Stats-B1 (planejador, 2026-11-14).** O pedido anterior
 (7.9-B9 e S16-B1) foi entregue e fechado pelo revisor; o histórico é o git.
 
 ```text
