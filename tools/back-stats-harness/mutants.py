@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Assertion-only mutations of video_core/back_thread_stats.cpp (docs/back-thread-split-plan.md 3.25, Stats-B1). Each must
-be killed by an assertion in its named case; the unmutated control must fail none. Uses tools/common/catch2_executor.py."""
+"""Assertion-only mutations of video_core/back_thread_stats.cpp (docs/back-thread-split-plan.md 3.25, Stats-B1) and of the
+levels of the report (3.29, 3.30), in back_thread_stats.cpp and video_core/back_stats_selection.h. Each must be killed by an
+assertion in its named case; the unmutated control must fail none. Uses tools/common/catch2_executor.py."""
 import os
 from pathlib import Path
 import subprocess
@@ -19,28 +20,32 @@ ENV = os.environ.copy()
 PROTOCOL = run_controls(OUT / 'controls', ENV)
 CXX = ENV.get('CXX', 'g++')
 SOURCE = ROOT / 'src/video_core/back_thread_stats.cpp'
+SELECTION = ROOT / 'src/video_core/back_stats_selection.h'
 TEST = ROOT / 'tools/back-stats-harness/cases.cpp'
 FMT = BASE / 'fmtinc'
 if not (FMT / 'fmt/format.h').exists():
     raise RuntimeError('run tools/back-stats-harness/run.sh once first (it fetches the fmt headers)')
 
 
-def build(name, text):
+def build(name, text, relative='video_core/back_thread_stats.cpp'):
     folder = OUT / name
-    target = folder / 'video_core/back_thread_stats.cpp'
+    target = folder / relative
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text)
     binary = folder / 'bsh'
     binary.unlink(missing_ok=True)
     with (folder / 'build.log').open('w') as log:
-        # The mutated copy comes first on the include path, so the test includes it instead of the real file.
-        subprocess.run([CXX, '-std=c++20', '-w', '-O2', '-pthread', '-DFMT_HEADER_ONLY', '-I', str(folder), '-I', str(FMT),
+        # The mutated copy comes first on the include path, so the test includes it instead of the real file (both files
+        # are included as "video_core/...", which no directory of an including file resolves first).
+        subprocess.run([CXX, '-std=c++20', '-w', '-O2', '-pthread', '-DFMT_HEADER_ONLY', f'-DBACK_STATS_ROOT="{ROOT}"',
+                        '-I', str(folder), '-I', str(FMT),
                         '-I', str(ROOT / 'src'), str(TEST), '-lCatch2Main', '-lCatch2', '-o', str(binary)], check=True,
                        stdout=log, stderr=subprocess.STDOUT)
     return binary
 
 
 original = SOURCE.read_text()
+selection_original = SELECTION.read_text()
 control = build('control', original)
 cases = list_cases(control, '[back-stats]', ENV)
 for i, case in enumerate(cases):
@@ -53,6 +58,14 @@ QUIET = 'BackStats session: the first window of the second game has none of the 
 EXACT = 'BackStats session: the first window of the second game says exactly its own activity'
 TOTALS = 'BackStats session: a process total read by difference crosses the sessions unzeroed'
 SHAPE = 'BackStats session: a normal report keeps its lines, their order and the function that logs them'
+PARSER = 'BackStats levels: the parser reads levels, groups and verify in any order'
+PER_LEVEL = 'BackStats levels: each level prints the lines of the table, in the order of the full report'
+ALARMS = 'BackStats levels: each of the eight alarms prints its line at the basic level'
+MESH = 'BackStats levels: the per-pipeline Mesh program line follows the group mesh'
+RESIDUE = 'BackStats levels: a line out of the level still takes its counters, so no residue reaches a later window'
+HEADER = 'BackStats levels: every windowed report opens with its header and the drain writes nothing'
+ANNOUNCE = 'BackStats levels: BeginSession announces the selection and logs an error for a part not recognised'
+E2E = 'BackStats levels: a basic report written as a log gives tools/perf-report its figures'
 MUTATIONS = [
     # The item itself: the first report of a session no longer empties the counters of the game before.
     ('no-drain', '        Report(true, now_time, now_stamp);\n', '', [QUIET, EXACT, TOTALS]),
@@ -69,7 +82,40 @@ MUTATIONS = [
      [EXACT]),
     # The normal report loses its function name (the log line prefix).
     ('wrong-function-name', 'static void Report(bool drain,', 'static void ReportWindow(bool drain,', [SHAPE]),
+ # Levels: a line out of the level no longer evaluates its arguments, so its counters keep a residue.
+    ('outside-skips-takes', 'DiscardLogLine(__VA_ARGS__); /* outside the level */', '(void)0; /* outside the level */',
+     [RESIDUE]),
+    # Levels: the alarm is ignored.
+    ('alarm-ignored', 'BackStatsSelection::Level::level, (alarm))) {', 'BackStatsSelection::Level::level, false)) {',
+     [ALARMS]),
+    # Levels: a perf line goes to the medium level.
+    ('perf-line-to-medium', 'STATS_LINE(Perf, Basic, false,\n             "Vulkan worker:',
+     'STATS_LINE(Perf, Medium, false,\n             "Vulkan worker:', [PER_LEVEL, E2E]),
+    # Levels: the report loses its header.
+    ('no-header', 'STATS_LINE(Ungrouped, Basic, false, "Statistics report #{}', 'DiscardLogLine("Statistics report #{}',
+     [HEADER, E2E]),
+    # Levels: a part not recognised is not said at the start of the game.
+    ('no-error-line', '        if (!selection.unknown.empty()) {', '        if (false) {', [ANNOUNCE]),
+    # Levels: the line outside the report prints whatever the selection.
+    ('mesh-line-always', '    return BackStatsSelection::Prints(selection, group, level, false);', '    return true;', [MESH]),
 ]
+SELECTION_MUTATIONS = [
+    # The parser accepts a part it does not know, silently.
+    ('parser-accepts-unknown', '                selection.unknown.emplace_back(part);', '                (void)part;',
+     [PARSER, ANNOUNCE]),
+    # "2" turns the verification on again, as before the levels.
+    ('two-is-verify', '        } else if (part == "2" || part == "medium") {\n            take_level(Level::Medium);',
+     '        } else if (part == "2" || part == "medium") {\n            take_level(Level::Medium);\n'
+     '            selection.verify = selection.verify || part == "2";', [PARSER]),
+]
+for name, old, new, targets in SELECTION_MUTATIONS:
+    if selection_original.count(old) != 1:
+        raise RuntimeError(f'{name}: mutation target absent or not unique')
+    binary = build(name, selection_original.replace(old, new, 1), 'video_core/back_stats_selection.h')
+    for case in targets:
+        if run_case(binary, case_spec(case), ENV, OUT / f'{name}.xml', PROTOCOL) != 'kill':
+            raise RuntimeError(f'{name} survived in {case}')
+        print(f'{name}: assertion kill: {case}', flush=True)
 for name, old, new, targets in MUTATIONS:
     if original.count(old) != 1:
         raise RuntimeError(f'{name}: mutation target absent or not unique')
@@ -82,4 +128,4 @@ for name, old, new, targets in MUTATIONS:
         if run_case(binary, case_spec(case), ENV, OUT / f'{name}.xml', PROTOCOL) != 'kill':
             raise RuntimeError(f'{name} survived in {case}')
         print(f'{name}: assertion kill: {case}', flush=True)
-print(f'{len(MUTATIONS)} mutations killed by normal assertions', flush=True)
+print(f'{len(MUTATIONS) + len(SELECTION_MUTATIONS)} mutations killed by normal assertions', flush=True)

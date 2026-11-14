@@ -1,16 +1,29 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Stats-B1 (docs/back-thread-split-plan.md 3.25): the REAL BackStats::Report and BeginSession of
+// Stats-B1 (docs/back-thread-split-plan.md 3.25) and the levels of the report (3.29, 3.30): the REAL BackStats::Report and
+// BeginSession of
 // src/video_core/back_thread_stats.cpp (the .cpp itself is included, so the test also reaches the window clock in its
 // anonymous namespace and ages it instead of sleeping four seconds), with the log captured: the only symbol the file
 // leaves undefined here is Common::Log::FmtLogMessageImpl, defined below. Two sessions in one process; interval
-// counters left over at the end of the first; the first windowed report of the second.
+// counters left over at the end of the first; the first windowed report of the second. Levels: the real parser
+// (video_core/back_stats_selection.h), the lines each level prints, the eight alarms, the header and the announcement,
+// and one basic report written in log format and read by tools/perf-report (BACK_STATS_ROOT is the repository).
 
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <regex>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
+
+#include <unistd.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
@@ -20,13 +33,15 @@
 namespace {
 std::vector<std::string> captured_lines;
 std::vector<std::string> captured_functions;
+std::vector<Common::Log::Level> captured_levels;
 } // namespace
 
 namespace Common::Log {
-void FmtLogMessageImpl(Class, Level, const char*, unsigned int, const char* function, fmt::string_view format,
+void FmtLogMessageImpl(Class, Level level, const char*, unsigned int, const char* function, fmt::string_view format,
                        const fmt::format_args& args) {
     captured_lines.push_back(fmt::vformat(format, args));
     captured_functions.emplace_back(function);
+    captured_levels.push_back(level);
 }
 } // namespace Common::Log
 
@@ -77,6 +92,7 @@ void Age() {
 std::vector<std::string> RunReport() {
     captured_lines.clear();
     captured_functions.clear();
+    captured_levels.clear();
     Report();
     return captured_lines;
 }
@@ -231,4 +247,349 @@ TEST_CASE("BackStats session: a normal report keeps its lines, their order and t
     const std::vector<std::string> third = RunReport();
     CHECK(LineHeads(third) == LineHeads(second));
     CHECK(third.size() == second.size());
+}
+
+// ---- Levels and groups of the report (docs/back-thread-split-plan.md 3.29 and 3.30) ----------------------------------
+
+namespace {
+using BackStatsSelection::Group;
+using BackStatsSelection::Level;
+
+/// The lines of a report at level full, in their order, with the group and level of the table of 3.29 point 3 (the
+/// [ListDiag] lines are absent: EDEN_LIST_DIAG is off here). The oracle of the cases below, written from the design.
+struct ExpectedLine {
+    const char* head;
+    Level level;
+    Group group;
+};
+const std::array<ExpectedLine, 32> LINES{{
+    {"Download staging:", Level::Full, Group::Upload},
+    {"Back thread: ", Level::Basic, Group::Perf},
+    {"Work outcomes:", Level::Medium, Group::Work},
+    {"Draw ends (D4):", Level::Medium, Group::Work},
+    {"Composite off-owner:", Level::Full, Group::Split},
+    {"Back thread draw spans", Level::Basic, Group::Perf},
+    {"Back thread ring", Level::Full, Group::Engine},
+    {"Fences:", Level::Medium, Group::Queries},
+    {"Back thread descriptors:", Level::Full, Group::Descriptors},
+    {"Back thread tables and ranges:", Level::Medium, Group::Textures},
+    {"Single records (S13c):", Level::Medium, Group::Textures},
+    {"View resolution (P8):", Level::Full, Group::Textures},
+    {"Upload path (P8, metric 13):", Level::Full, Group::Upload},
+    {"New images from a join", Level::Full, Group::Upload},
+    {"Register writes applied", Level::Full, Group::Engine},
+    {"Native storage bindings (7.9.2):", Level::Medium, Group::Storage},
+    {"Compute write order (S16.44):", Level::Medium, Group::Storage},
+    {"Native storage windows (7.9.19):", Level::Full, Group::Storage},
+    {"Sample segments (7.5.32):", Level::Medium, Group::Queries},
+    {"Back thread waits:", Level::Basic, Group::Perf},
+    {"Vulkan worker:", Level::Basic, Group::Perf},
+    {"Split drains by caller", Level::Medium, Group::Split},
+    {"Acquire fence waits (D5):", Level::Full, Group::Split},
+    {"[Mesh] pipelines:", Level::Medium, Group::Mesh},
+    {"Split handoffs:", Level::Basic, Group::Perf},
+    {"Invalidation batches:", Level::Full, Group::Held},
+    {"Guest CPU writes to cached pages:", Level::Full, Group::Held},
+    {"Upload reordering.", Level::Full, Group::Upload},
+    {"Dirty 2 KiB crossings:", Level::Full, Group::Held},
+    {"held_write_grain", Level::Full, Group::Held},
+    {"Held pieces by size and alignment", Level::Full, Group::Held},
+    {"Cache locks:", Level::Basic, Group::Perf},
+}};
+
+/// A new game at `value`, its drain done: the next RunReport after Age is its first window, with no residue.
+void NewGame(const char* value) {
+    UseSelection(value);
+    BeginSession();
+    captured_lines.clear();
+    captured_levels.clear();
+    REQUIRE(RunReport().empty());
+}
+
+std::vector<std::string> Window() {
+    Age();
+    return RunReport();
+}
+
+/// The head of the table each report line starts with ("?" for a line the table does not know), the header excluded.
+std::vector<std::string> Heads(const std::vector<std::string>& lines) {
+    std::vector<std::string> heads;
+    for (size_t i = 1; i < lines.size(); ++i) {
+        std::string head = "?";
+        for (const ExpectedLine& line : LINES) {
+            if (lines[i].rfind(line.head, 0) == 0) {
+                head = line.head;
+            }
+        }
+        heads.push_back(head);
+    }
+    return heads;
+}
+
+std::vector<std::string> ExpectedHeads(const std::function<bool(const ExpectedLine&)>& prints) {
+    std::vector<std::string> heads;
+    for (const ExpectedLine& line : LINES) {
+        if (prints(line)) {
+            heads.emplace_back(line.head);
+        }
+    }
+    return heads;
+}
+
+bool Has(const std::vector<std::string>& lines, const char* head) {
+    return !Find(lines, head).empty();
+}
+} // namespace
+
+TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any order", "[back-stats]") {
+    using BackStatsSelection::FromVariable;
+    const auto read = [](const char* value) { return FromVariable(value, Core::StatsEnvEnabled(value)); };
+    for (const auto& [value, level] : std::array<std::pair<const char*, Level>, 6>{{{"1", Level::Basic},
+                                                                                   {"basic", Level::Basic},
+                                                                                   {"2", Level::Medium},
+                                                                                   {"medium", Level::Medium},
+                                                                                   {"3", Level::Full},
+                                                                                   {"full", Level::Full}}}) {
+        INFO(value);
+        const auto selection = read(value);
+        CHECK(selection.on);
+        CHECK(selection.level == level);
+        CHECK(selection.groups == 0);
+        CHECK_FALSE(selection.verify);
+        CHECK(selection.unknown.empty());
+        CHECK(BackStatsSelection::Mode(selection) == 1); // "2" is the medium level, not the verification
+    }
+    // Any order; several levels: the highest; a group adds its bit; verify sets mode 2.
+    const auto mixed = read("storage,verify,3,1, mesh ");
+    CHECK(mixed.level == Level::Full);
+    CHECK(mixed.groups == (BackStatsSelection::Bit(Group::Storage) | BackStatsSelection::Bit(Group::Mesh)));
+    CHECK(mixed.verify);
+    CHECK(BackStatsSelection::Mode(mixed) == 2);
+    CHECK(BackStatsSelection::GroupList(mixed) == "storage,mesh");
+    CHECK(BackStatsSelection::Mode(read("2,verify")) == 2);
+    CHECK(BackStatsSelection::Mode(read("1,verify")) == 2);
+    // On without a level: basic. Every group name is read.
+    const auto groups = read("perf,work,storage,textures,upload,queries,split,engine,descriptors,mesh,held");
+    CHECK(groups.level == Level::Basic);
+    CHECK(groups.groups == (1u << BackStatsSelection::GroupCount) - 1);
+    CHECK(groups.unknown.empty());
+    CHECK(read("verify").level == Level::Basic);
+    // Parts not recognised are kept for the error line; the rest still counts and the statistics stay on.
+    const auto wrong = read("off,true,uplod,2");
+    CHECK(wrong.on);
+    CHECK(wrong.level == Level::Medium);
+    CHECK((wrong.unknown == std::vector<std::string>{"off", "true", "uplod"}));
+    CHECK(BackStatsSelection::Mode(wrong) == 1);
+    // Off is Core::StatsEnvEnabled, as before the levels: unset, empty and a leading 0.
+    for (const char* value : {static_cast<const char*>(nullptr), "", "0", "0,full"}) {
+        INFO((value != nullptr ? value : "(unset)"));
+        const auto off = read(value);
+        CHECK_FALSE(off.on);
+        CHECK(BackStatsSelection::Mode(off) == 0);
+        CHECK_FALSE(BackStatsSelection::Prints(off, Group::Perf, Level::Basic, true));
+    }
+}
+
+TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
+    for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
+             {{"1", Level::Basic, 6}, {"2", Level::Medium, 16}, {"3", Level::Full, 32}}}) {
+        INFO(value);
+        NewGame(value);
+        const std::vector<std::string> lines = Window();
+        const auto expected = ExpectedHeads([level](const ExpectedLine& line) { return line.level <= level; });
+        CHECK(expected.size() == count);
+        CHECK(Heads(lines) == expected);
+        CHECK(lines.size() == count + 1); // the header and the lines
+    }
+    // A group adds all of its lines, of any level, to the level asked.
+    NewGame("1,storage");
+    const auto expected = ExpectedHeads(
+        [](const ExpectedLine& line) { return line.level == Level::Basic || line.group == Group::Storage; });
+    CHECK(expected.size() == 9);
+    CHECK(Heads(Window()) == expected);
+    NewGame("basic,upload,held");
+    CHECK(Heads(Window()) == ExpectedHeads([](const ExpectedLine& line) {
+              return line.level == Level::Basic || line.group == Group::Upload || line.group == Group::Held;
+          }));
+}
+
+TEST_CASE("BackStats levels: each of the eight alarms prints its line at the basic level", "[back-stats]") {
+    struct Alarm {
+        const char* head;
+        std::function<void()> trip;
+    };
+    const std::vector<Alarm> alarms{
+        {"Work outcomes:", [] { ++draw_thread.work_outcomes[static_cast<size_t>(WorkOutcomes::Bucket::DrawNoPipeline)]; }},
+        {"Work outcomes:", [] { ++draw_thread.work_outcomes[static_cast<size_t>(WorkOutcomes::Bucket::DrawConfigure)]; }},
+        {"Work outcomes:", [] { ++draw_thread.work_outcomes[static_cast<size_t>(WorkOutcomes::Bucket::DrawException)]; }},
+        {"Work outcomes:", [] { ++draw_thread.work_outcomes[static_cast<size_t>(WorkOutcomes::Bucket::DispatchNoPipeline)]; }},
+        {"Work outcomes:", [] { ++draw_thread.work_outcomes[static_cast<size_t>(WorkOutcomes::Bucket::DispatchConfigure)]; }},
+        {"Work outcomes:", [] { ++draw_thread.work_outcomes[static_cast<size_t>(WorkOutcomes::Bucket::DispatchGridLimit)]; }},
+        {"Work outcomes:", [] { ++draw_thread.work_outcomes[static_cast<size_t>(WorkOutcomes::Bucket::DispatchException)]; }},
+        {"Draw ends (D4):",
+         [] { ++draw_thread.draw_end.ends[static_cast<size_t>(DrawEndOutcomes::Outcome::ExecutionFailed)]; }},
+        {"Composite off-owner:", [] { Add(shared.composite_off_owner, 1); }},
+        {"Composite off-owner:", [] { Add(shared.composite_no_owner, 1); }},
+        {"Native storage bindings (7.9.2):", [] { NoteBindingMemoMismatch(BindingMemoKind::NativeStorage); }},
+        {"Native storage bindings (7.9.2):", [] { NoteBindingMemoMismatch(BindingMemoKind::StorageResolution); }},
+        {"Native storage bindings (7.9.2):", [] { NoteBindingMemoMismatch(BindingMemoKind::Uniform); }},
+        {"Native storage windows (7.9.19):", [] { Add(shared.native_ssbo_multi_range, 1); }},
+        {"[Mesh] pipelines:", [] { MeshStats::Add(MeshStats::Get().pipeline_refusals[1]); }},
+        {"[Mesh] pipelines:", [] { MeshStats::Add(MeshStats::Get().draw_refusals[1]); }},
+        {"Upload path (P8, metric 13):", [] { Add(shared.astc_transcode_allocation_failures, 1); }},
+        {"Acquire fence waits (D5):", [] { Add(shared.fence_wait_unknown, 1); }},
+        {"Acquire fence waits (D5):", [] { Add(shared.fence_wait_quiet_bytes, 64); }},
+        {"Acquire fence waits (D5):", [] { Add(shared.fence_wait_quiet_batches, 1); }},
+    };
+    // Counters of the same lines that are not alarms: the line stays out.
+    const std::vector<Alarm> quiet{
+        {"Work outcomes:", [] { ++draw_thread.work_outcomes[static_cast<size_t>(WorkOutcomes::Bucket::DrawTranslating)]; }},
+        {"Draw ends (D4):",
+         [] { ++draw_thread.draw_end.ends[static_cast<size_t>(DrawEndOutcomes::Outcome::ConditionFalse)]; }},
+        {"Native storage windows (7.9.19):", [] { Add(shared.native_ssbo_extent_unproven, 1); }},
+        {"[Mesh] pipelines:", [] { MeshStats::Add(MeshStats::Get().task_pipelines); }},
+        {"Acquire fence waits (D5):", [] { Add(shared.fence_wait_quiet, 1); }},
+        {"Native storage bindings (7.9.2):", [] { Add(shared.native_ssbo_bindings, 1); }},
+    };
+    std::vector<std::string> heads;
+    for (const Alarm& alarm : alarms) {
+        heads.emplace_back(alarm.head);
+    }
+    std::sort(heads.begin(), heads.end());
+    heads.erase(std::unique(heads.begin(), heads.end()), heads.end());
+    CHECK(heads.size() == 8);
+    for (size_t i = 0; i < alarms.size(); ++i) {
+        INFO("alarm " << i << ": " << alarms[i].head);
+        NewGame("1");
+        CHECK_FALSE(Has(Window(), alarms[i].head)); // zero in the window: out at basic
+        alarms[i].trip();
+        CHECK(Has(Window(), alarms[i].head)); // above zero: printed at basic
+        CHECK_FALSE(Has(Window(), alarms[i].head)); // nothing new in the next window (a process total did not rise)
+    }
+    for (size_t i = 0; i < quiet.size(); ++i) {
+        INFO("not an alarm " << i << ": " << quiet[i].head);
+        NewGame("1");
+        quiet[i].trip();
+        CHECK_FALSE(Has(Window(), quiet[i].head));
+    }
+}
+
+TEST_CASE("BackStats levels: the per-pipeline Mesh program line follows the group mesh", "[back-stats]") {
+    // The decision vk_pipeline_cache.cpp asks for (its wiring there is read, not run).
+    UseSelection("1");
+    CHECK_FALSE(LinePrints(Group::Mesh, Level::Medium));
+    UseSelection("2");
+    CHECK(LinePrints(Group::Mesh, Level::Medium));
+    UseSelection("1,mesh");
+    CHECK(LinePrints(Group::Mesh, Level::Medium));
+    UseSelection("1,storage");
+    CHECK_FALSE(LinePrints(Group::Mesh, Level::Medium));
+    UseSelection("0");
+    CHECK_FALSE(LinePrints(Group::Mesh, Level::Medium));
+}
+
+TEST_CASE("BackStats levels: a line out of the level still takes its counters, so no residue reaches a later window",
+          "[back-stats]") {
+    NewGame("1");
+    Add(shared.download_invalidations, 40);  // full level
+    Add(shared.fences_signaled, 70);         // medium level
+    Add(shared.native_ssbo_extent_unproven, 90);
+    const std::vector<std::string> basic = Window();
+    CHECK_FALSE(Has(basic, "Download staging:"));
+    CHECK_FALSE(Has(basic, "Fences:"));
+    UseSelection("3");
+    const std::vector<std::string> full = Window();
+    CHECK(Find(full, "Download staging:") == "Download staging: 0 non-coherent invalidations/s");
+    CHECK(Contains(Find(full, "Fences:"), "; fences 0/s;"));
+    CHECK(Contains(Find(full, "Native storage windows (7.9.19):"), "no proven extent 0/s"));
+}
+
+TEST_CASE("BackStats levels: every windowed report opens with its header and the drain writes nothing", "[back-stats]") {
+    UseSelection("1,storage,mesh");
+    BeginSession();
+    CHECK(RunReport().empty()); // the drain
+    const std::vector<std::string> first = Window();
+    REQUIRE_FALSE(first.empty());
+    CHECK(first[0] == "Statistics report #1: window 10.0 s; level basic; groups storage,mesh");
+    const std::vector<std::string> second = Window();
+    REQUIRE_FALSE(second.empty());
+    CHECK(second[0] == "Statistics report #2: window 10.0 s; level basic; groups storage,mesh");
+    CHECK(captured_functions.front() == "Report");
+    // A new game numbers its reports from 1 again.
+    NewGame("full");
+    const std::vector<std::string> next = Window();
+    REQUIRE_FALSE(next.empty());
+    CHECK(next[0] == "Statistics report #1: window 10.0 s; level full; groups none");
+}
+
+TEST_CASE("BackStats levels: BeginSession announces the selection and logs an error for a part not recognised",
+          "[back-stats]") {
+    const auto begin = [](const char* value) {
+        UseSelection(value);
+        captured_lines.clear();
+        captured_functions.clear();
+        captured_levels.clear();
+        BeginSession();
+    };
+    begin("2,storage,verify,uplod,off");
+    REQUIRE(captured_lines.size() == 2);
+    CHECK(captured_lines[0] ==
+          "Statistics on: EDEN_BACK_THREAD_STATS=2,storage,verify,uplod,off; level medium; groups storage; verify on");
+    CHECK(captured_levels[0] == Common::Log::Level::Info);
+    CHECK(captured_functions[0] == "BeginSession");
+    CHECK(captured_levels[1] == Common::Log::Level::Error);
+    CHECK(Contains(captured_lines[1], "parts not recognised, ignored: 'uplod', 'off'"));
+    CHECK(Contains(captured_lines[1], "valid parts: " + BackStatsSelection::ValidParts()));
+    begin("1");
+    REQUIRE(captured_lines.size() == 1);
+    CHECK(captured_lines[0] == "Statistics on: EDEN_BACK_THREAD_STATS=1; level basic; groups none; verify off");
+    begin("0");
+    CHECK(captured_lines.empty()); // statistics off: nothing to announce
+}
+
+TEST_CASE("BackStats levels: a basic report written as a log gives tools/perf-report its figures", "[back-stats]") {
+    NewGame("1");
+    // Five reports of 50000 draws/s, written as the emulator writes them (time, class, file and function, text).
+    std::string log;
+    for (int n = 1; n <= 5; ++n) {
+        draw_thread.draws += 500000;
+        draw_thread.back_loop = true;
+        draw_thread.back_busy += 15'000'000'000ULL;
+        for (const std::string& line : Window()) {
+            log += fmt::format("[{:12.6f}] Render.Vulkan <Info> video_core\\back_thread_stats.cpp:1:Report: {}\n",
+                               4.0 * n, line);
+        }
+    }
+    CHECK(Contains(log, "level basic"));
+    CHECK_FALSE(Contains(log, "Sample segments"));
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / fmt::format("back-stats-e2e-{}.txt", static_cast<long>(getpid()));
+    {
+        std::ofstream file(path);
+        file << log;
+    }
+    const std::string command = fmt::format("python3 -I {}/tools/perf-report/perf_report.py {} --from 0 --to 100 2>&1",
+                                            BACK_STATS_ROOT, path.string());
+    std::string output;
+    if (FILE* pipe = popen(command.c_str(), "r")) {
+        std::array<char, 4096> buffer{};
+        while (fgets(buffer.data(), static_cast<int>(buffer.size()), pipe) != nullptr) {
+            output += buffer.data();
+        }
+        CHECK(pclose(pipe) == 0);
+    }
+    std::filesystem::remove(path);
+    INFO(output);
+    CHECK(Contains(output, "window 0..20 s of the log, 5 reports"));
+    // 50000 draws/s over a window of ten seconds and the few microseconds the test itself takes.
+    CHECK(std::regex_search(output, std::regex{R"(back thread: busy [0-9.]+%, (49[0-9]{3}|50000) draws/s, )"}));
+    // The figures of the basic lines, with a value (not "outside the level").
+    for (const char* figure : {"Vulkan worker busy: [0-9.]+%", "front waiting on the back \\(split drains\\): [0-9.]+% of a second",
+                               "front waiting for guest submissions: [0-9.]+% of a second",
+                               "other threads in Wait\\(tick\\): [0-9.]+% of a second", "query prepare span: [0-9.]+%",
+                               "guest threads waiting for the cache locks \\(OnCPUWrite, all threads\\): [0-9.]+% of a second"}) {
+        INFO(figure);
+        CHECK(std::regex_search(output, std::regex{figure}));
+    }
+    CHECK(Contains(output, "PrepareCounter (occlusion segments): outside the level (basic)"));
 }

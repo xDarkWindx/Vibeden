@@ -33,8 +33,10 @@ P2: the real `NativeStorageBindingAt` (the memo), `ComputeNativeStorageBinding` 
 through the real `StorageBufferBinding`; `FakeGpu` carries an address space id, a `MapGeneration`, a mapping the cases
 change with or without the generation (the latter stands for a writer outside the protocol) and a hook inside
 `DeviceContiguousSize`. The same sequence runs with the memo on and off (`binding_memos_enabled`, a test-only member)
-and must give equal bindings and equal counters. A third mode, `EDEN_BACK_THREAD_STATS=2`, runs every case with the
-verification of the memo hits (7.9-D24); `mutants.py` runs the verification mutants in that mode. Not covered: the
+and must give equal bindings and equal counters. A third mode, `EDEN_BACK_THREAD_STATS=1,verify`, runs every case with the
+verification of the memo hits (7.9-D24); `mutants.py` runs the verification mutants in that mode. `cases.cpp` reads the
+variable with the real parser (`video_core/back_stats_selection.h`); since `docs/back-thread-split-plan.md` 3.29 the value
+`2` is the medium level of the report and no longer turns the verification on. Not covered: the
 walk counter inside `MemoryManager::DeviceContiguousSize` (memory_manager.cpp does not build here) and the callers'
 positions (`BindGraphicsStorageBuffer`, `BindComputeStorageBuffer`). The mutant that drops the off switch from the lookup
 is equivalent (the store is also skipped when off) and is not in the list.

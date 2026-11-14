@@ -221,12 +221,13 @@ if __name__=='__main__':
     if set(sys.argv[1:])-names: raise SystemExit('unknown mutant')
     # Each group runs only the applicable mode: every counter mutation also has an off-gate mutant.
     off_names={'wide-off-gate-removed','queue-off-gate-removed','copied-off-gate-removed','skipped-off-gate-removed','extent-off-gate-removed','table-off-gate-removed'}
-    # Inventory 7.9.37 (7.9-D24): the verification of the memo hits acts only with EDEN_BACK_THREAD_STATS=2.
+    # Inventory 7.9.37 (7.9-D24): the verification of the memo hits acts only with the part verify (EDEN_BACK_THREAD_STATS=1,verify;
+    # docs/back-thread-split-plan.md 3.29).
     verify_names={'memo-verify-skipped','memo-mismatch-not-counted','resolve-verify-skipped','resolve-mismatch-not-counted','uniform-verify-skipped','uniform-mismatch-not-counted'}
     def mode_of(name): return 'off' if name in off_names else 'verify' if name in verify_names else 'on'
     for mode in ('off','on','verify'):
         if mode=='on': os.environ['EDEN_BACK_THREAD_STATS']='1'
-        elif mode=='verify': os.environ['EDEN_BACK_THREAD_STATS']='2'
+        elif mode=='verify': os.environ['EDEN_BACK_THREAD_STATS']='1,verify'
         else: os.environ.pop('EDEN_BACK_THREAD_STATS',None)
         for index,(header,rel,group) in enumerate(GROUPS):
             selected={name:mutation for name,mutation in group.items() if mode_of(name)==mode}

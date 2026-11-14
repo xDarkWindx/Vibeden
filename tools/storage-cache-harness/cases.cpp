@@ -23,6 +23,8 @@
 #include "common/range_sets.inc"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/storage_write_extent.h"
+#include "core/gpu_dirty_memory_manager.h"
+#include "video_core/back_stats_selection.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/buffer_cache/cache_buffer_size.h"
@@ -34,8 +36,12 @@
 #include "video_core/map_generation.h"
 
 namespace VideoCommon::BackStats {
-// As back_thread_stats.cpp: "2" also checks every hit of the binding memos (7.9-D24).
-extern const int mode = std::getenv("EDEN_BACK_THREAD_STATS") ? (std::getenv("EDEN_BACK_THREAD_STATS")[0] == '2' ? 2 : 1) : 0;
+// As back_thread_stats.cpp, with the real parser (docs/back-thread-split-plan.md 3.29): the part `verify` also checks
+// every hit of the binding memos (7.9-D24); unset, empty or a leading 0 is off (Core::StatsEnvEnabled).
+extern const int mode = [] {
+    const char* const value = std::getenv("EDEN_BACK_THREAD_STATS");
+    return BackStatsSelection::Mode(BackStatsSelection::FromVariable(value, Core::StatsEnvEnabled(value)));
+}();
 Shared shared;
 DrawThread draw_thread;
 }
@@ -700,7 +706,7 @@ TEST_CASE("The native storage memo misses when any field of its key changes and 
     VideoCommon::NativeWriteReach reach=Reach(State::Resolved,4096);
     bool written=true;
     const auto bind=[&] { return cache.StorageBufferBinding(desc,0,written,true,reach,1,3); };
-    // The computations: the walks, or the misses when every hit is computed again (EDEN_BACK_THREAD_STATS=2).
+    // The computations: the walks, or the misses when every hit is computed again (EDEN_BACK_THREAD_STATS=1,verify).
     const auto walks=[&] { return BS::VerifyBindingMemos() ? BS::shared.native_storage_memo_misses.load() : cache.gpu.contiguous_calls; };
     const Binding first=bind();
     REQUIRE(walks()==1);
@@ -786,7 +792,7 @@ TEST_CASE("The native storage memo follows the reader protocol of the map genera
     REQUIRE(walks()==5);
 }
 
-TEST_CASE("With EDEN_BACK_THREAD_STATS=2 a native storage memo hit is computed again and a difference is counted", "[storage-cache]") {
+TEST_CASE("With EDEN_BACK_THREAD_STATS=1,verify a native storage memo hit is computed again and a difference is counted", "[storage-cache]") {
     // Inventory 7.9.37 (7.9-D24). A mapping changed without the generation stands for a writer outside the protocol:
     // only the verification sees it; otherwise the kept binding is what the memo gives.
     namespace BS=VideoCommon::BackStats;
