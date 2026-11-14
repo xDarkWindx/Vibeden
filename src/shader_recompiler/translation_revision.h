@@ -5,20 +5,32 @@
 
 #include "common/common_types.h"
 
-// The revision of the shader translation the two shader caches share (docs/architecture-plan.md 12.6, R1).
+// The two revisions of the shader translation the two shader caches share (docs/architecture-plan.md 12.6, R1;
+// docs/speed-round.md V7.2).
 //
-// The cached programs are the code after the native lowering, and the pipelines rebuilt from a cache are translated
-// again by the code of the build that reads it: a change of the lowering's or the translator's output does not reach
-// a cached program unless the cache is dropped (AGENTS.md 11, docs/native-shader-gaps.md S15.73). Each backend's
-// CACHE_VERSION is its own base plus this revision:
-//   - a change of the shared translation's output (lowering, frontend, IR passes, the host or profile fields both
-//     backends fill alike) bumps TRANSLATION_REVISION here, which drops both caches;
-//   - a change that only one backend's translation sees (a field only that backend's pipeline cache passes, such as
-//     the compute storage buffer limit of inventory 7.9.50) bumps that backend's base in its pipeline cache.
-// tools/native-shader-harness/fingerprint.sh check fails when the translation of the dump archive changed while this
-// revision and the Vulkan cache version did not (docs/dumps/translation.fingerprint).
+// A cached record holds the program code after the native lowering, the answers the translation's reads got from the
+// environment, and the pipeline key. It holds no IR and no SPIR-V: loading a cache translates, emits and builds every
+// pipeline again with the code of the build that reads it. So the two revisions answer different questions:
+//   - RECORD_REVISION is what a record means. Bump it when the native lowering's output changes (the cached code and
+//     the program hash computed on it stop being this build's: docs/native-shader-gaps.md S15.73), when the record
+//     format changes, or when a live environment starts answering a recorded read differently (the old answer stays
+//     in the record). It is the only one in each backend's CACHE_VERSION (its own base plus RECORD_REVISION), so a
+//     bump drops both caches.
+//   - TRANSLATION_REVISION is what is computed from a record: frontend, IR passes, backends, the host or profile fields
+//     both backends fill alike. Bump it on every change of the translation's output, as before; it no longer drops the
+//     caches, because the load already translates each record with this build's code.
+//   A lowering change usually changes the translation's output too: then both go up. When in doubt about which one a
+//   change needs, bump RECORD_REVISION: a wrong TRANSLATION_REVISION bump makes a run use records of an older lowering,
+//   which is the defect of S15.73.
+//   A change that only one backend's translation sees and that changes what its records mean bumps that backend's
+//   base in its pipeline cache (as the compute storage buffer limit of inventory 7.9.50).
+// tools/native-shader-harness/fingerprint.sh check fails when the lowered code of a program of the dump archive changed
+// while RECORD_REVISION did not, and when its translation changed while TRANSLATION_REVISION did not
+// (docs/dumps/translation.fingerprint).
 //
-// History (the Vulkan and OpenGL versions each bump gave):
+// History (the Vulkan and OpenGL versions each bump gave). Up to 7 there was one revision, TRANSLATION_REVISION, and
+// every bump dropped both caches; the split (V7.2) started both revisions at 7, so the cache versions stayed Vulkan 46
+// and OpenGL 24. From there on the two count separately, and an entry says which one went up.
 //   (Vulkan 38: task and mesh environments carry their mesh state, B4, docs/native-shader-gaps.md S15.37 contract 2;
 //    OpenGL 17. Before this revision existed: the bases below start after it.)
 //   1 (Vulkan 39, OpenGL 18): the cached programs are the code after the native lowering, so a lowering fix does not
@@ -40,5 +52,6 @@
 //     buffers, the limit the Vulkan buffer cache now binds (7.9.50, M17 phase 2 stage B): the programs that went past
 //     32 keep more descriptors. OpenGL still passes 32.
 namespace Shader {
+inline constexpr u32 RECORD_REVISION = 7;
 inline constexpr u32 TRANSLATION_REVISION = 7;
 } // namespace Shader
