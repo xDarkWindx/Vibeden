@@ -4,6 +4,14 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
 
 ## 1. Agora
 
+- **PASSAGEM (usuário, 2026-11-14, manhã): o `dev` passa a ser cuidado pelo revisor e por outro planejador.** A sessão
+  que escreveu o item abaixo **não empurra mais no `dev`**: segue na branch `refactor-lowering` (local à sessão dela,
+  rebaseada sobre `84d19a3d`; cópia em `origin/tempo`, cujo primeiro pai é sempre a ponta da branch), com os blocos R1 a
+  R5 e R7 e, daqui em diante, a rodada de velocidade. O estado dessa linha fica **na branch**, em
+  `docs/handoff-branch.md`, para não disputar este arquivo. O que é do `dev` e fica com quem assumir: a rodada do
+  Windows da primeira linha de `windows-pending.md` (ponto de build `980fc262` ou depois), a análise dela, os itens 12 a
+  23 de `inbox/reviewer.md`, o portão do `main`, e a decisão de quando trazer a branch (ensaio de integração descrito
+  mais abaixo; a branch só anda por cima do `dev`, sem merge).
 - **ESTADO AO FIM DA NOITE DE 2026-11-14 (ler primeiro; os itens abaixo que o contradisserem são anteriores).**
   **Ponto de build: `dev` em `980fc262`** (ou qualquer commit depois, só docs). Nada depois de `7dc0cfc8` foi compilado
   pelo MSVC; a aproximação da nuvem sobre a faixa inteira dá 34 de 34 arquivos conferidos, 0 achados. O build traz:
