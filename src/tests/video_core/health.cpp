@@ -118,6 +118,75 @@ TEST_CASE("A program counts once per session, with the entries said for it", "[h
     REQUIRE(VideoCommon::TakeHealthSnapshot().programs_said == 3);
 }
 
+TEST_CASE("A degradation that only a later pipeline of the same program has reaches the block", "[health]") {
+    // R5-B1 (docs/architecture-plan.md 12.6.13): the reviewer's probe. The same program has another Info in another
+    // pipeline (environment, constant buffer variants); the first one seen used to stand for all of them, and the image
+    // entry of the second was lost.
+    VideoCommon::BeginHealthSession();
+    Shader::Info first;
+    first.undefined_u32_values = 1;
+    Shader::Info second;
+    second.untracked_global_accesses = 1;
+    VideoCommon::NoteProgramHealth(first, 0x1234, true);
+    VideoCommon::NoteProgramHealth(second, 0x1234, true);
+    const auto snapshot = VideoCommon::TakeHealthSnapshot();
+    const auto at = [](Degradation id) { return static_cast<size_t>(id); };
+    REQUIRE(snapshot.programs_said == 1);
+    REQUIRE(snapshot.programs[at(Degradation::UntrackedGlobalAccess)] == 1);
+    REQUIRE(snapshot.occurrences[at(Degradation::UntrackedGlobalAccess)] == 1);
+    REQUIRE(snapshot.programs[at(Degradation::UndefinedU32)] == 1);
+    REQUIRE(snapshot.occurrences[at(Degradation::UndefinedU32)] == 1);
+    const std::vector<std::string> block = VideoCommon::FormatHealth(snapshot);
+    REQUIRE(block[0] == "[Health] session summary: signs that weigh and are not zero: 1 (storage 0, textures 0, "
+                        "rejections 0, translation image 1)");
+    REQUIRE(block[1] == "[Health] translation: programs said 1; image: untracked_global_access=1/1; precision: none; "
+                        "informational: undefined_u32=1/1");
+}
+
+TEST_CASE("The ledger keeps the largest count of each entry, whatever the order of the pipelines", "[health]") {
+    const auto at = [](Degradation id) { return static_cast<size_t>(id); };
+    const auto run = [](const std::vector<std::pair<Shader::Info, u64>>& notes) {
+        VideoCommon::BeginHealthSession();
+        for (const auto& [info, hash] : notes) {
+            VideoCommon::NoteProgramHealth(info, hash, true);
+        }
+        return VideoCommon::TakeHealthSnapshot();
+    };
+    const auto same = [](const VideoCommon::HealthSnapshot& a, const VideoCommon::HealthSnapshot& b) {
+        return a.signs == b.signs && a.programs == b.programs && a.occurrences == b.occurrences &&
+               a.programs_said == b.programs_said;
+    };
+    Shader::Info three;
+    three.untracked_global_accesses = 3;
+    three.degradations.Record(Degradation::Fp64LoweredToFp32, 2);
+    Shader::Info five;
+    five.untracked_global_accesses = 5;
+    five.degradations.Record(Degradation::LoopSafetyGuard, 1);
+
+    // 3 then 5 and 5 then 3 give 5; each entry takes its own largest count; both orders give the same snapshot.
+    const auto rising = run({{three, 0x1}, {five, 0x1}});
+    const auto falling = run({{five, 0x1}, {three, 0x1}});
+    REQUIRE(same(rising, falling));
+    REQUIRE(rising.programs_said == 1);
+    REQUIRE(rising.programs[at(Degradation::UntrackedGlobalAccess)] == 1);
+    REQUIRE(rising.occurrences[at(Degradation::UntrackedGlobalAccess)] == 5);
+    REQUIRE(rising.programs[at(Degradation::Fp64LoweredToFp32)] == 1);
+    REQUIRE(rising.occurrences[at(Degradation::Fp64LoweredToFp32)] == 2);
+    REQUIRE(rising.programs[at(Degradation::LoopSafetyGuard)] == 1);
+    REQUIRE(rising.occurrences[at(Degradation::LoopSafetyGuard)] == 1);
+
+    // An identical repetition changes nothing.
+    REQUIRE(same(run({{three, 0x1}, {five, 0x1}, {five, 0x1}, {three, 0x1}}), rising));
+
+    // Two hashes add up.
+    const auto two = run({{three, 0x1}, {five, 0x2}});
+    REQUIRE(two.programs_said == 2);
+    REQUIRE(two.programs[at(Degradation::UntrackedGlobalAccess)] == 2);
+    REQUIRE(two.occurrences[at(Degradation::UntrackedGlobalAccess)] == 8);
+    REQUIRE(two.programs[at(Degradation::Fp64LoweredToFp32)] == 1);
+    REQUIRE(two.programs[at(Degradation::LoopSafetyGuard)] == 1);
+}
+
 TEST_CASE("A new session starts every total and the ledger again", "[health]") {
     VideoCommon::BeginHealthSession();
     VideoCommon::NoteHealth(HealthSign::DrawConfigure, 9);
