@@ -282,6 +282,12 @@ para dizer se memória está em dia, nem presume que uma nova alocação Vulkan 
 - **Pare se:** o estado por pipeline precisar ser lido por outra thread, ou o hash de um campo não estiver disponível no
   ponto em que `Draw coherence` é contada.
 
+**Acréscimo de 2026-11-14 (depois de 7.3; mesma classe, só estatística):** a simulação ganha o recorte dos draws
+**com tabela compacta** (o mesmo critério da linha `Texture spans by compact table`): para palavras de handle e ids de
+view e sampler, os acertos 1/2/4/8 e a idade contados só nesses draws, com o número deles por segundo, como frase a
+mais no fim da linha `Draw storage simulation (DP0)`. Os campos e os números que a linha já tem não mudam. Pare se o
+critério de "tem tabela" não estiver disponível no ponto em que a simulação é anotada sem ler estado de outra thread.
+
 ### 7.2 Relato: simulação das formas de guardar o draw (codador, 2026-11-14; sobre `43e18b9a`)
 
 ```text
@@ -338,7 +344,7 @@ O que a rodada decide:
 - **DP5 vale menos que o estimado.** Corridas de ~2,2 escritas; teto de ordem de 2 a 3 ms por quadro no Ocarina
   (~1 M de escritas não executáveis por s, se cada uma poupasse ~45 ns), menos nos outros. Dois registradores pesam
   sozinhos no Ocarina: `0x6c3` (50 mil/s, 654 ns cada, sempre dispara trabalho: ~1,9 ms por quadro) e `0x556`
-  (47 mil/s, 315 ns). Olhar esses dois handlers é mais barato que o bloco e vem antes dele.
+  (47 mil/s, 315 ns); pela numeração herdada seriam o report de query e o modo do render condicional (hipótese). Olhar esses dois handlers é mais barato que o bloco e vem antes dele.
 - **DP4, cópia pulada por bytes iguais:** portão de 30% cumprido só no FE (44%) e no limite no Bananza (28%); no
   Ocarina 8%. A falha do memo é por endereço novo em todos (1,6 a 4,9 por draw): o caminho é o cache de tradução do
   endereço (6), não a comparação de bytes. Hipótese a conferir no código: se o tamanho copiado (1,6 a 3 KB por
