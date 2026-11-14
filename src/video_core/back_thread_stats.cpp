@@ -13,6 +13,7 @@
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/binding_memo.h"
+#include "video_core/health.h"
 #include "video_core/mesh_stats.h"
 #include "video_core/texture_cache/alias_cover.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
@@ -67,6 +68,8 @@ void BeginSession() {
     draw_thread = DrawThread{};
     // Smell-D4: every LogBudget starts again with this game.
     Common::BeginLogSession();
+    // R5 (docs/architecture-plan.md 12.6.6): the health signs of the [Health] block start again with it too.
+    VideoCommon::BeginHealthSession();
 }
 
 void Report() {

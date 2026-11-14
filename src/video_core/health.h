@@ -162,6 +162,10 @@ inline std::array<std::atomic<u64>, Shader::NUM_DEGRADATIONS> health_degradation
 /// Programs of the session with at least one entry said (the "programs said" of the block).
 inline std::atomic<u64> health_programs_said{};
 
+/// Whether a session began and its block was not printed yet: a shutdown without a game (a load that failed before
+/// the session began, a second shutdown) prints nothing instead of the previous game's block again.
+inline std::atomic<bool> health_session_open{false};
+
 /// One program counts once per session, even when it is in several pipelines (or several caches build it).
 struct HealthProgramLedger {
     std::mutex mutex;
@@ -209,8 +213,16 @@ inline void BeginHealthSession() {
         health_degradation_occurrences[index].store(0, std::memory_order_relaxed);
     }
     health_programs_said.store(0, std::memory_order_relaxed);
-    std::scoped_lock lock{health_program_ledger.mutex};
-    health_program_ledger.hashes.clear();
+    {
+        std::scoped_lock lock{health_program_ledger.mutex};
+        health_program_ledger.hashes.clear();
+    }
+    health_session_open.store(true, std::memory_order_relaxed);
+}
+
+/// Ends the session for the report: true once per session begun (ReportHealth prints only then).
+[[nodiscard]] inline bool CloseHealthSession() {
+    return health_session_open.exchange(false, std::memory_order_relaxed);
 }
 
 struct HealthSnapshot {
@@ -307,7 +319,8 @@ struct HealthSnapshot {
     return lines;
 }
 
-/// Logs the block of the session (health.cpp; System::ShutdownMainProcess, once the producers are joined).
+/// Logs the block of the session (health.cpp; System::ShutdownMainProcess, once the producers are joined), once per
+/// session begun (CloseHealthSession).
 void ReportHealth();
 
 } // namespace VideoCommon
