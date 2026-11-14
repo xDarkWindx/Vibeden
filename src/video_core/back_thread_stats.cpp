@@ -700,6 +700,9 @@ void Report() {
         fence_waits.pending_image_bytes = Take(shared.fence_wait_pending_image_bytes);
         fence_waits.quiet_batches = Take(shared.fence_wait_quiet_batches);
         fence_waits.pending_batches = Take(shared.fence_wait_pending_batches);
+        fence_waits.pending_wait_us = static_cast<double>(Take(shared.fence_wait_pending_ticks)) / ticks_per_us;
+        fence_waits.quiet_wait_us = static_cast<double>(Take(shared.fence_wait_quiet_ticks)) / ticks_per_us;
+        fence_waits.quiet_skipped = Take(shared.fence_wait_quiet_skipped);
         LOG_INFO(Render_Vulkan, "{}", FenceWaitStats::Report(fence_waits, seconds));
         // B4 step 8 (docs/native-shader-gaps.md S15.44): task and mesh pipelines and draws; zeros on a game without them.
         LOG_INFO(Render_Vulkan, "{}", MeshStats::Report(MeshStats::Get(), seconds));
