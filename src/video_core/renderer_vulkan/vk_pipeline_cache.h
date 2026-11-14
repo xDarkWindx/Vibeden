@@ -31,6 +31,7 @@
 #include "shader_recompiler/profile.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
+#include "video_core/host_shader_caps.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
@@ -248,6 +249,8 @@ private:
 
     ShaderPools main_pools;
 
+    /// The device facts profile and host_info come from (host_shader_caps.h), kept for compute_profile.
+    VideoCommon::HostShaderCaps::DeviceCaps device_caps;
     Shader::Profile profile;
     Shader::HostTranslateInfo host_info;
 
