@@ -9,7 +9,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
-| DP0 | medida: contadores do caminho do draw e simulação das formas de guardar | contadores `entregue` (`speed-round.md` V10.4; falta MSVC e a rodada); simulação `entregue` (7.2; falta o MSVC e a rodada) | 7 |
+| DP0 | medida: contadores do caminho do draw e simulação das formas de guardar | rodada feita e lida (7.3); `aberto` o recorte que falta: simulação só dos draws com tabela compacta | 7.3 |
 | DP1 | geração por slot nos caches (view, imagem, sampler, buffer) | `em desenho` | 4.2, 7 |
 | DP2 | draw guardado, seção de texturas | `em desenho`; espera DP0 | 4, 7 |
 | DP3 | draw guardado, seções de storage e de buffers | `em desenho`; espera DP2 no Windows | 4.4, 7 |
@@ -301,6 +301,57 @@ Texto exato da linha nova (grupo `Descriptors`, nível `Full`, depois de `Draw c
 
 - A idade é do último uso do hash: um hash usado no quadro atual e no anterior aparece como "mesmo quadro". A recorrência pura entre quadros não sai disto.
 - Nenhuma condição de "Pare se" de 7.1 ocorreu: o estado só é lido pela trás; os hashes já existiam no ponto de `Draw coherence`.
+
+### 7.3 Leitura da rodada de DP0 (planejador, 2026-11-14; `dev` `73a8ed95`; partidas `191657`, `191839`, `192120`, `192431` em `logs/2026-11-14-dp0-73a8ed9/`)
+
+Grau: medido, uma partida por jogo, um relatório de 4 s de cada (o penúltimo), nível completo das estatísticas (o
+Ocarina cai de ~20 para ~17,5 FPS com ele; os tempos por draw incluem os hashes da própria medida). Não é medida de
+velocidade. A sacada tinha ~3.170 draws por quadro contra 2.521 na partida `105948`: não comparo as duas.
+
+| | Ocarina, sacada | FE, praça | Bananza, caverna |
+| --- | --- | --- | --- |
+| FPS; draws por quadro; µs por draw | 17,5; ~3.170; 8,57 | 18,4; ~3.660; 9,17 | 27,6; ~7.450; 3,48 |
+| trás: preparar draw / outras escritas (% do tempo) | 47,6 / 23,8 | 61,8 / 15,4 | 71,5 / 11,8 |
+| acerto guardando 1 / 8 por pipeline: palavras de handle | 75 / 85% | 78 / 86% | 97,5 / 98% |
+| idem: ids de view e sampler | 78 / 94% | 78 / 86% | 98,5 / 99,9% |
+| idem: bindings de storage | 87 / 97% | 81 / 83% | 91 / 91,5% |
+| idem: bindings de uniforme | 6 / 22% | 23 / 31% | 35 / 38% |
+| idem: bytes de uniforme copiados | 8 / 15% | 44 / 46% | 28 / 30% |
+| idem: os cinco juntos | 5 / 10% | 16 / 17% | 26,5 / 28% |
+| draws com tabela compacta: parcela; µs de handles + views + descritores | 27%; 8,5 | 9%; 26,9 | 0%; — |
+| os mesmos três spans nos draws sem tabela (µs) | 0,81 | 0,51 | 0,49 |
+| escritas de uma palavra no 3D, sem o que disparam: por s; ns cada | 2,55 M; 68 | 2,99 M; 37 | 3,36 M; 36 |
+| corridas de escritas não executáveis: tamanho médio; parcela em corridas de 4 ou mais | 2,21; 16% | 2,20; 27% | 1,62; 17% |
+| cópias de uniforme por draw; falhas do memo por endereço novo, por draw | 5,4 × 3,0 KB; 3,2 | 3,4 × 1,7 KB; 4,9 | 4,3 × 1,6 KB; 1,6 |
+| lotes do `FlushCaching` com faixa em buffer registrado | 100% | 100% | 100% |
+
+O que a rodada decide:
+
+- **O draw inteiro guardado não paga** (os cinco juntos: 5 a 28%): os uniformes mudam quase sempre. Seções
+  independentes (4.4) confirmadas como a forma. Guardar 8 em vez de 1 rende pouco fora das views do Ocarina; os
+  acertos são do mesmo quadro em 80 a 97% (o último draw do mesmo pipeline basta como primeira tentativa).
+- **DP2 encolhe para os draws com tabela compacta.** Neles está 80% (Ocarina) e 83% (FE) do tempo de texturas; os sem
+  tabela já custam 0,5 a 0,8 µs e o Bananza não tem nenhum. Teto, se todo draw com tabela acertasse: ~7 ms por quadro
+  no Ocarina (15,1 mil/s × 8,5 µs) e ~8,7 ms no FE (6,0 mil/s × 26,9 µs); nada no Bananza. **Falta um número:** a
+  simulação não separa os draws com tabela; se as faltas (15 a 25%) se concentrarem neles, o acerto ali pode ser
+  baixo. O portão de 7 (≥ ~50% em dois jogos) vale para esse recorte, ainda não medido.
+- **DP5 vale menos que o estimado.** Corridas de ~2,2 escritas; teto de ordem de 2 a 3 ms por quadro no Ocarina
+  (~1 M de escritas não executáveis por s, se cada uma poupasse ~45 ns), menos nos outros. Dois registradores pesam
+  sozinhos no Ocarina: `0x6c3` (50 mil/s, 654 ns cada, sempre dispara trabalho: ~1,9 ms por quadro) e `0x556`
+  (47 mil/s, 315 ns). Olhar esses dois handlers é mais barato que o bloco e vem antes dele.
+- **DP4, cópia pulada por bytes iguais:** portão de 30% cumprido só no FE (44%) e no limite no Bananza (28%); no
+  Ocarina 8%. A falha do memo é por endereço novo em todos (1,6 a 4,9 por draw): o caminho é o cache de tradução do
+  endereço (6), não a comparação de bytes. Hipótese a conferir no código: se o tamanho copiado (1,6 a 3 KB por
+  binding) é o que o shader usa ou o que o jogo liga.
+- **DP6, filtro do `FlushCaching`:** a condição ("a maioria não toca buffer registrado") é falsa nos três: 100% dos
+  lotes têm faixa em buffer registrado. O filtro negativo por página **não se aplica**; sai da lista.
+- **Bananza** não ganha com DP2: o draw dele (3,48 µs, 7.450 por quadro) está em buffers (0,72 µs), uniformes
+  (0,62 µs) e `post configure` (0,64 µs, que inclui os hashes da medida). Ganho ali vem de DP3 (buffers de vértice
+  iguais em 60%) e de DP4.
+
+Ordem que sai disto: (1) a simulação separada por draws com tabela, mais a leitura dos handlers `0x6c3` e `0x556`
+(baratos, decidem DP2 e adiam DP5); (2) DP2 restrito à tabela compacta, se o recorte passar o portão; (3) tradução do
+endereço dos uniformes (DP4); (4) DP3; DP5 só depois, se os dois handlers não explicarem as escritas.
 
 ## 8. Aproveitar a obra (`AGENTS.md` 4): o que já estava documentado para esta área
 

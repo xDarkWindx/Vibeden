@@ -1,0 +1,64 @@
+﻿# Vibeden run: tree=Pai exe=vibeden-pai.exe profile=custom
+# profile typed: EDEN_BACK_THREAD_STATS=3;EDEN_TEXTURE_TABLE_STATS=1
+# profile read as: EDEN_BACK_THREAD_STATS=3; EDEN_TEXTURE_TABLE_STATS=1
+# Tree:      Pai (E:\GitRepos\Vibeden-pai)
+# Commit:    73a8ed9516af1c41fddde4c625c5fba1f6763dc5
+# Branch:    HEAD
+# Subject:   docs: validation log line for the uniform hash fix
+# Built:     2026-11-14 19:10:13
+# Deployed:  2026-11-14 19:10:16 as vibeden-pai.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# EDEN_BACK_THREAD_STATS=3
+# EDEN_TEXTURE_TABLE_STATS=1
+# [   3.611150] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:475:PipelineCache: [Policy] vk_pipeline_cache: effective driver (policy auto; driver Nvidia, id 4, which keeps its own disk cache of built pipelines): no VkPipelineCache of the emulator; the driver keeps the built pipelines
+# [   4.959689] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; compat; boundary: process), contained_images=discard (origin: default; experimental: mitigation: bytes of a discarded image that the new target does not cover are not written back; a read of them through the GPU caches or as a command logs an error; boundary: process), native_gpu_time=nanoseconds (origin: default; experimental: new default; A/B against legacy-ticks owed before main; boundary: process), buffer_table_depth_on_color=null (origin: default; compat; boundary: process), barrier_noop_fallback=on (origin: default; experimental: mitigation: programs the token model refuses at a barrier run with BSSY/BSYNC/BREAK as no-ops; lane reconvergence there is not proven; move the shader disk cache away when changing the mode; boundary: process), texture_handle_float_arm=accept (origin: default; experimental: mitigation: if the unproven arm runs, the use samples the other arms' handle instead of what the arm's bits would name; move the shader disk cache away when changing the mode; boundary: process), native_table_pointers=bind (origin: default; experimental: new default; A/B against off owed before main; move the shader disk cache away when changing the mode; boundary: process), native_form_bits=warn (origin: default; experimental: mitigation: a native instruction with a bit or field its form does not model is lowered as the form it matches and a warning names it; move the shader disk cache away when changing the mode; boundary: process), alias_copy_upload=skip (origin: default; experimental: new default; A/B against upload owed before main; boundary: process), front_instance_loop=on (origin: default; experimental: new default; A/B against off owed before main; boundary: process), buffer_table_depth_compare=bind (origin: default; compat; boundary: process), compute_write_order=barrier (origin: default; experimental: new default; A/B against legacy owed before main; boundary: process), native_acquire_fences=force (origin: default; compat; boundary: process), vk_pipeline_cache=auto (origin: default; experimental: new default: driver on the NVIDIA and AMD proprietary drivers, app on the others; A/B against app owed before main; boundary: process)
+# [   4.959722] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] observed (raw values, effect not interpreted; not owned by registry): EDEN_TEXTURE_TABLE_STATS=1
+# [   4.959733] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+# [   4.959743] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+# frametimes CSV: frametimes_2026-11-14-19-16_The Legend of Zelda Ocarina of Time_0400486024DEC000_s1.csv -> 20261114-191657_Pai_custom_73a8ed9.txt.frametimes1.csv
+#
+# run report (tools/perf-report --summary):
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261114-191657_Pai_custom_73a8ed9.txt
+#    settings watched (* = not the default): vram_usage_mode=Aggressive*, astc_recompression=Bc3*, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, System.fast_gpu_time=Normal (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate
+#    signs: 1 userspace panics, 157 unmapped device reads
+#    statistics level: full (groups none, verify off; from the report headers)
+#    health shaders: programs with untracked global accesses: 4 distinct in 4 lines (e28a0a96482ffe9c, c98a0371caf8c2c2, 46ead977825609d9, a4a5ce9a34962bfd); programs counted by the emulator ("in this game", budgeted lines): 4 (last value of the counter); dynamic pointer leaves without a descriptor: 18 (summed over 4 logged lines; budgeted lines make it a lower bound)
+#    health storage: null, unmapped: 11888 (last value of the counter); null, table holder null: 2456 (last value of the counter); null, table entry null: 2448 (last value of the counter); null, slot unmapped (7.9.59): 617 (last value of the counter); table entries (7.9.42): 84 to 8592/s in 11 of 15 reports; table entries in GPU-written memory: 14 to 228/s in 11 of 15 reports; dispatches with more than 32 storage buffers (7.9.50): 1 to 19/s in 11 of 15 reports; their storage bindings (7.9.50): 118 to 1498/s in 11 of 15 reports; of them null (7.9.50): 67 to 854/s in 11 of 15 reports
+#    health textures: none
+#    health policies not at their default origin: none
+#    health session summary: signs that weigh and are not zero: 5 (storage 4, textures 0, rejections 0, translation image 1)
+#    health session translation: programs said 554; image: undeclared_dynamic_pointer_leaf=4/18; precision: fp16_lowered_to_fp32=194/30881 fp32_denorm_flush_and_preserve=368/368 fp32_denorm_preserve_unsupported=1/1 centroid_position_w_at_center=86/263; informational: undefined_u32=455/2928 undefined_u1=275/853 dynamic_texture_index_clamped=36/984 loop_safety_guard=213/279 barrier_without_device_memory=9/145 indexed_attribute_access=1/1
+#    health session storage: native_null_unmapped=13175 native_null_table_holder_null=2720 native_null_table_entry_null=2712 native_null_slot_unmapped=683
+#    health session textures: view_null_address_zero=182
+#    health session rejections: none
+#    FPS by window (4 s; time in the log): 16s:47 20s:53 24s:52 28s:58 32s:60 36s:44 41s:6 45s:11 49s:13 53s:16 57s:16 61s:17 65s:17 69s:18 73s:19 77s:18 81s:17
+#    shaders: warm: 1110 records read from the pipeline cache
+#    shaders load: 1110 records read; 1025 graphics and 85 compute pipelines built, 0 failed; skipped 0 by an older translation, 0 by a device feature, 0 duplicate keys; 1.27 s on 15 threads; file kept, no record to remove, 30203017 bytes
+#    shaders builds over the played stretch, automatic, 41.2..77.2 s of the log: the longest run of 9 consecutive reports with draws/s >= 12788 (25% of the run's 75th percentile, 51154) (9 "Shader builds" lines): graphics-sync 12 in 202.6 ms (max 21.2 ms), graphics-worker 0 in 0.0 ms (max 0.0 ms), compute 0 in 0.0 ms (max 0.0 ms), new-program 49 in 13.4 ms (max 0.7 ms), graphics-driver 12 in 9.4 ms (max 1.8 ms), compute-driver 0 in 0.0 ms (max 0.0 ms), graphics-wait 1 in 0.5 ms (max 0.5 ms), compute-wait 0 in 0.0 ms (max 0.0 ms); [Shaders] slow lines in the session 0, past the limit 0
+#    shaders attribution: of 9 frames above 100 ms in the stretch, 0 overlap a [Shaders] slow event (by kind, a frame may count under several: none); 9 without explanation (only events above 50 ms have a line; 0 slow lines in the log)
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261114-191657_Pai_custom_73a8ed9.txt
+#    window 53..73 s of the log, 5 reports
+#    CSV t=0 (first present) at 11.604 s of the log; 16 FrameStats windows match the CSV
+#    settings watched (* = not the default): vram_usage_mode=Aggressive*, astc_recompression=Bc3*, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, System.fast_gpu_time=Normal (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate
+#    frames 349: 17.50 FPS, mean 57.1 ms, median 57.4 ms, p95 65.1 ms
+#    draws per frame 2973 (compare runs only when this matches)
+#    back thread: busy 80.7%, 52048 draws/s, 15.60 us per draw (per report: 17.38 16.42 15.81 14.42 13.95; sd 9.1%)
+#    back thread per frame: busy 46.1 ms, not busy 11.0 ms
+#    NOT STATIONARY: the time per draw moves -22% across the window, one way; read it as a trend
+#    other busy (methods outside draws, not attributed): 23.6%
+#    front waiting on the back (split drains): 64.9% of a second, 37.1 ms per frame
+#    front waiting for guest submissions: 0.0% of a second, 0.0 ms per frame
+#    guest threads waiting for the cache locks (OnCPUWrite, all threads): 6.0% of a second, 3.4 ms per frame
+#    other threads in Wait(tick): 15.4% of a second, 8.8 ms per frame
+#    PrepareCounter (occlusion segments): 0.2% of a second, 0.1 ms per frame
+#    query prepare span: 0.4%
+#    lock wait span: 0.7%
+#    Vulkan worker busy: 19.9%
+#    tail of the played stretch (AGENTS.md 7, metric 0): automatic, 41.2..77.2 s of the log: the longest run of 9 consecutive reports with draws/s >= 12788 (25% of the run's 75th percentile, 51154)
+#      excluded as outside the stretch: 1315 frames before, 65 after (loading, menus and anything the rule did not take); 584 frames taken, 36.1 s
+#      above 40 ms 970/min (584), above 50 ms 907/min (546), above 100 ms 15/min (9); 1% low 6.4 FPS (mean of the worst 6 frames); mean 16.2 FPS
+#      WARNING: 584 frames, under 1000: the 1% low rests on 6 frames
+#
