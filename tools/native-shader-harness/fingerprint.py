@@ -60,10 +60,11 @@ INVALID = 3  # exit status of a run that is not valid (R1-B1)
 FAMILIES = ('cs', 'ms,ts', 'fs,gs,vs')
 CLOSING = re.compile(r'#closing (\S+) read=(\d+) skipped=(\d+) translated=(\d+) emitted=(\d+) refused=(\d+)')
 # Catch2's totals (catch_reporter_helpers.cpp, printTestRunTotals): a count, then " | <n> <column>" for each nonzero
-# column, or "- none -" for a zero count; or the all-passed line.
-COLUMNS = r'(?: \| \d+ (?:passed|failed|skipped|failed as expected))*'
-TEST_CASES = re.compile(rf'test cases: (?:(\d+)({COLUMNS})|- none -)')
-ASSERTIONS = re.compile(rf'assertions: (?:(\d+)({COLUMNS})|- none -)')
+# column, or "- none -" for a zero count; or the all-passed line. The numbers of the two rows are right-aligned to the
+# wider of the two, so a count has as many spaces before it as the other row has more digits.
+COLUMNS = r'(?: \| +\d+ (?:passed|failed|skipped|failed as expected))*'
+TEST_CASES = re.compile(rf'test cases: +(?:(\d+)({COLUMNS})|- none -)')
+ASSERTIONS = re.compile(rf'assertions: +(?:(\d+)({COLUMNS})|- none -)')
 ALL_PASSED = re.compile(r'All tests passed \((\d+) assertions? in (\d+) test cases?\)')
 FATAL = (re.compile(r'due to a fatal error condition'), re.compile(r'^\s*SIG[A-Z]+ - ', re.M),
          re.compile(r'terminate called'))
@@ -74,7 +75,7 @@ class Invalid(Exception):
 
 
 def column(columns: str, name: str) -> int:
-    found = re.search(rf' \| (\d+) {name}(?: \||$)', columns)
+    found = re.search(rf' \| +(\d+) {name}(?: \||$)', columns)
     return int(found.group(1)) if found else 0
 
 
