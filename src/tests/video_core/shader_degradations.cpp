@@ -213,6 +213,10 @@ TEST_CASE("The line of a program lists its entries and its worst severity, undef
     info.degradations.Record(Degradation::Fp32DenormFlushAndPreserve);
     REQUIRE(Shader::WorstDegradation(info, true) == Shader::DegradationSeverity::Precision);
     info.degradations.Record(Degradation::BarrierWithoutDeviceMemory, 2);
+    // R5 (docs/architecture-plan.md 12.6.6): the barrier entry is informational, so it alone keeps Precision the worst.
+    REQUIRE(Shader::EntryOf(Degradation::BarrierWithoutDeviceMemory).severity ==
+            Shader::DegradationSeverity::Informational);
+    REQUIRE(Shader::WorstDegradation(info, true) == Shader::DegradationSeverity::Precision);
     info.untracked_global_accesses = 4;
     REQUIRE(Shader::WorstDegradation(info, false) == Shader::DegradationSeverity::Image);
     REQUIRE(Shader::DegradationList(info, true) ==
