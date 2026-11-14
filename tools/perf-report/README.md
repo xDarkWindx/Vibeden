@@ -45,6 +45,26 @@ reports but this build never printed that field (the 7.9.50 fields, `depth compa
 form-bit warnings, `... is past the pool`, `Buffer-backed texture entry`) are counted with or without the statistics.
 Policies: the last `[Policy] effective` line, every entry whose origin is not `default`.
 
+## Shaders (`--summary`, docs/speed-round.md V4.3)
+
+After the health lines, four `shaders` lines (`shader_lines` in the script):
+
+- `shaders:` cold or warm. Cold when the log has `[Shaders] pipeline cache deleted: version R read, E expected` (with the
+  versions), or, in older logs, `Deleting old pipeline cache` or `Invalid pipeline cache file`, or a load of 0 records;
+  warm with the records read (`[Shaders] load:`, or `Pipeline cache read N entries` in older logs).
+- `shaders load:` the `[Shaders] load:` line (records, pipelines built and failed, skipped by reason, seconds, threads).
+- `shaders builds:` the `Shader builds:` lines of the played stretch (the stretch of the tail, below; the whole log when
+  it cannot be established), summed per event (count, ms, the longest), and the session's `[Shaders] slow` line counts.
+  Each line is placed at the time of the `Back thread:` report printed just before it, which it closes.
+- `shaders attribution:` of the frames above 100 ms in the stretch, how many overlap a `[Shaders] slow:` event, by
+  kind, and how many have none. An event covers `[t - its ms, t]` (`t`: the log time of its line, printed at its end); a
+  frame covers `[t - its interval, t]` on the log's time base, the CSV placed by the identity check (the CSV's `t_ms`
+  counts from the session's first present, not from the `[FrameStats] ligado` line). Only events above 50 ms have a line,
+  so "without explanation" includes frames made of several shorter builds.
+
+A log of a build before V4.3 says `not in this log` for the load, the builds and the attribution (never zero), and still
+says cold or warm from the older lines. Cases: the `Shaders` class of `test_perf_report.py`.
+
 ## Tail of the played stretch
 
 Every run ends with `AGENTS.md` 7, metric 0, from the frame CSV: frames above 40, 50 and 100 ms per minute (count in
