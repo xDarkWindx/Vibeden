@@ -1478,3 +1478,30 @@ gerado pela GPU, por exemplo a lista de pedaços visíveis (o recorte pela câme
 contagem ou a base de outro. Na borda que sai da tela, o que um quadro ainda inclui o outro já descartou. Reforça a
 hipótese da releitura que mistura pedaços relidos (novos) com pedaços da submissão (velhos), sem prová-la: o mesmo
 sintoma sairia de uma releitura feita antes de o compute do quadro terminar.
+
+### 14.1 A referência resolve em Fast (planejador, 2026-11-14)
+
+**Captura do usuário (2026-11-14):** o **Fritchii v5.8.4 em Fast** desenha o chão do Bananza certo e sem lascas, no
+mesmo túnel (29 FPS na captura; não guardada). Pelo `AGENTS.md` 8 passo 0, o defeito está na diferença contra ele.
+
+**O que a referência faz (verificado na leitura; Lichii `xLichx` `nx2` `87d84d5`, Fritchii `4f5c531` em
+`docs/reference/`):** a releitura de macro deles é igual à nossa e só liga em High (`Maxwell3D::RefreshParametersImpl`),
+então **não é ela** que desenha o chão em Fast. O que existe lá e não existe aqui é o consumidor de command lists
+escritas pela GPU, o que a seção 4.2 deste plano previa e nunca começou:
+- `buffer_cache.h` marca as páginas que trabalho da GPU escreveu (`Tegra::Nx2MarkGpuWritten`, conjunto de páginas em
+  `nx2.h`);
+- `DmaPusher::Step`, na frente, pergunta por entrada se ela está numa página escrita pela GPU
+  (`IsGpuWrittenCommands`), espera os escritores já sincronizados (`GpuSplit::WaitForSyncedWriters`) e, nesse caso, não
+  usa a cópia da submissão nem a memória atual: lê as palavras de volta da GPU do host
+  (`ReadGpuWrittenCommands` → `RasterizerVulkan::ReadGpuWrittenCommandList`), uma ida e volta por entrada;
+- otimizações por cima, que não fazem parte da correção: o Lichii toma as chamadas de macro de compute sem ler as
+  palavras (`nx2_list_grid.h`, `TakeListGrid`); o Fritchii também faz isso para a contagem de draw de macro 3D, com
+  marcadores resolvidos na GPU (`nx2_indirect_grid.h`, `DrawPlaceholder`), que é exatamente a forma do terreno.
+
+**Consequência:** a correção do chão não é consertar a releitura de macro (as lascas da seção 14 vêm de reler tarde ou
+misturado, e a referência nem usa esse caminho em Fast). É portar o consumidor exato, como a 4.2 previa, com a
+referência como desenho: classe **contrato** (frente e trás do split, espera entre threads, leitura de volta da GPU).
+**Próximo passo:** desenho curto aqui, com o mapa completo do mecanismo do Lichii (onde marca, quando limpa, o que a
+frente espera e o que a trás copia), o custo no FE (as entradas em páginas escritas pela GPU por segundo, que se espera
+perto de zero, e a checagem por entrada) e o critério de aceite: o chão certo e sem lascas em Fast no Bananza. As
+otimizações (`TakeListGrid`, `DrawPlaceholder`) ficam para depois da medida.
