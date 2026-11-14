@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `bloqueado` (desenho 15.23: resto de CL-B6 e CL-B8); padrão `off` desde `ba89719` | planejador | 15.24 |
+| Consumidor de command lists GPU, seção 15 | `em desenho` (fechamento 15.25; delta com o revisor); padrão `off` desde `ba89719` | revisor | 15.24, 15.25 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1193,7 +1193,7 @@ otimizações (`TakeListGrid`, `DrawPlaceholder`) ficam para depois da medida.
 
 ## 15. Desenho: command lists escritas pela GPU, exatas e rápidas (planejador, 2026-11-14; rascunho para o revisor)
 
-Rascunho, pareceres e a divergência que este fechamento substituiu (15.2 a 15.4, 15.6, 15.7, 15.10, 15.11, 15.14; e a leitura 15.19 e o relato 15.20) estão em
+Rascunho, pareceres e a divergência que este fechamento substituiu (15.2 a 15.4, 15.6, 15.7, 15.10, 15.11, 15.14; a leitura 15.19, o relato 15.20 e o rascunho 15.23) estão em
 `history/gpu-produced-data-plan-record.md`. O que vale: 15.1, 15.5, 15.8 com 15.9, 15.12, 15.13, 15.15, 15.16 e 15.17.
 
 **Classe:** contrato (frente e trás do split, estrutura lida pela frente e escrita pela trás, espera entre threads,
@@ -1575,74 +1575,6 @@ window" no FE apontam para a marca pelo alcance do binding.
 - **Próximo:** o planejador escreve o desenho do delta aqui, com a pergunta que a rodada deixou: o que, no FE, marca as
   páginas do ring (produtor e caminho), lida no log `194539` e no código antes de desenhar.
 
-### 15.23 Desenho do delta da etapa 1: marcar o que o cache sabe, não o alcance (planejador, 2026-11-14; rascunho para o revisor; sobre `0b1967f`)
-
-**Classe:** contrato (muda 15.13 passos 2 e 3 e 15.15 passo 1: o que entra nos bits e na proveniência). Responde
-CL-B5 (com nova medida), CL-B6, CL-B7 e CL-D5.
-
-**Causa no FE (verificado no log `194539` e no código; o efeito do jogo é hipótese forte).** As páginas de lista do FE
-não são escritas pela GPU: (a) a soma do contador "first read past a storage window" ao longo da partida (~240/s em
-relatórios de 4 s, ~970 páginas) bate com as ~1.000 páginas de lista, então quase todas ganharam o bit só pelo
-**alcance inteiro** de um binding de storage escrito, fora do que o cache marca; (b) as páginas formam blocos de
-1 MiB e de 256 KiB (`0x20e21000`, `0x20f21000`, …; `0x24121000`, `0x24161000`, …) e a CPU escreve palavras de 4 bytes
-nelas 0,4 s depois da primeira leitura (`0x21721008`, `0x21521238`): é o ring de comandos que a CPU monta. O FE liga
-bindings nativos que cobrem dado da CPU (o motivo do PR #816 do Lichii, `gpu-contract-inventory.md` 7.9.20). O passo 2
-de 15.13 ("a faixa inteira do binding") pôs esse ring nos bits; daí toda entrada drena (CL-B5) e a aplicação "sempre, a
-faixa inteira" nas páginas de lista suja e compõe bytes que a GPU não escreveu (CL-B6).
-
-**A referência (verificado em `docs/reference/fritchii-v5.8.4-4f5c531`, `buffer_cache.h`, `MarkWrittenBuffer` e
-`Nx2NoteListWrite`; `nx2.h`, `Nx2MarkGpuWritten`):** os bits recebem só a marca (`mark`: o alcance provado ou o teto de
-8 MiB), a mesma faixa que entra em `gpu_modified_ranges`; nas páginas de lista, a escrita marca as palavras da faixa
-marcada e só estende ao fim da página quando o teto cortou a marca. A referência desenha o chão do Bananza em Fast assim.
-
-**Mecanismo:**
-1. **Bits e proveniência = o que o cache registra como escrito pela GPU** (os dois `gpu_modified_ranges.Add`: a marca
-   do binding, que é o alcance provado ou a janela de 7.9.22, e a `DMACopy`). Saem: o alcance inteiro em
-   `MarkWrittenBuffer` (`whole_size`), o conjunto `past_window` e a aplicação "sempre, a faixa inteira" nas páginas de
-   lista (`GpuWrittenRegistry::NoteWrite`, o `apply`). A página de lista continua existindo só para o contador de reuso
-   da CPU e para os indicadores.
-2. **A escrita da CPU tira a proveniência** dos bytes que escreve (`OnCPUWrite`, aplicada ou segurada, e
-   `CachedWriteMemory`): o último escritor desses bytes é a CPU, e a cópia da submissão já os tem quando ela escreveu
-   antes da submissão. Substitui o "a escrita da CPU também não" de 15.13 passo 4 e 15.15 passo 1; o download por
-   leitura da CPU continua sem apagá-la (CL-B2 segue resolvido). Depois de um `Subtract`, a memoização da proveniência é
-   esvaziada (uma escrita da GPU seguinte na mesma faixa tem de entrar de novo). O contador de reuso continua contando
-   essas escritas sobre páginas de lista, antes do `Subtract`.
-3. **Bytes escritos pela GPU além da janela** passam a ser, para o consumidor, o que já são para o resto do emulador
-   (7.9.22: não chegam à memória do jogo, à CPU nem ao cache de texturas): a entrada usa a cópia da submissão neles,
-   sempre, não só na primeira leitura. É a exceção de 4.1 que o usuário já decidiu (janela de 8 MiB, 7.9.22), agora
-   valendo também aqui; substitui o "quarto limite" de 15.15, que era só a primeira leitura. Exato continua
-   selecionável: `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0` (o binding inteiro vira marca, de verdade, para todos). Linha e
-   texto da política dizem isso; o contador "first read past a storage window" sai.
-4. **CL-B7:** o rasterizador diz se tem o consumidor (`SupportsGpuWrittenLists`, falso por padrão, verdadeiro no
-   Vulkan). Sem ele, `cut` pedido vira `off` efetivo na sessão, com uma linha `[GpuWrittenLists]` de nível aviso
-   ("requested cut, the renderer has no consumer: off") e sem espera de corte nem registro. `ReadGpuWrittenList`
-   devolvendo `nullopt` com suporte declarado vira erro contado e logado (uma linha por sessão), nunca silêncio.
-5. **CL-D5:** indicadores (`known_pages`, `word_intervals`) zerados no começo da sessão, e os limites de linhas de log
-   por sessão com `Common::LogBudget`, como o parecer sugere.
-
-**O que não muda:** o corte (passo 1 de 15.13), o dreno da entrada positiva e a composição (passo 5), a política
-(nome e modos), o filtro do Fritchii fora (15.13 passo 9), a releitura de macro, o padrão `off` até o aceite.
-
-**Testes** (ampliar `gpu-written-lists-harness`, não criar outro): (a) binding com alcance maior que a marca: bits e
-proveniência só na marca; página só no alcance nunca é positiva (mutação: marcar o alcance derruba); (b) a sequência de
-CL-B6 do revisor (A0 no host, A1 da CPU antes da submissão, sem escrita real da GPU): consome A1, com o controle do
-parecer; (c) CPU escreve sobre proveniência e a composição usa a cópia; depois a GPU escreve de novo a mesma faixa e a
-composição usa a GPU (mutação: não esvaziar a memoização derruba); (d) leitura da CPU com download continua não apagando
-a proveniência (o caso de CL-B2, mantido); (e) backend sem consumidor: `off` efetivo, linha e contador; com suporte e
-`nullopt`: erro contado; (f) duas sessões: indicadores e limites de log zerados (`back-stats-harness`). Os casos de
-"primeira leitura além da janela" mudam de expectativa (item 3) e o relato diz quais. `gpu-contract-harness`: sem
-mudança de regra.
-
-**Medida e aceite (Windows, com `EDEN_POLICY=gpu_written_lists=cut`, `base`):** FE na praça com entradas positivas
-perto de zero e FPS dentro do orçamento contra uma partida `off` do mesmo build; Ocarina parado na sacada sem as pedras
-brilhantes, com o número de positivas e o tempo da frente nelas (era ~310/s e ~40 ms/s: se continuar acima de 5% do
-quadro, o filtro do Fritchii entra, 15.13 passo 9); Bananza no túnel em Fast com o chão. Só com os três o padrão volta
-a `cut`.
-
-**Pare se:** o Bananza só desenhar o chão com bytes além da janela (aí a saída é o alcance provado cobrir o produtor do
-chão, não voltar ao alcance inteiro); houver outro caminho em que a CPU escreve bytes que o cache de buffers vê além de
-`OnCPUWrite` e `CachedWriteMemory`.
-
 ### 15.24 Parecer do desenho de delta sobre `cdcaa082` (revisor, 2026-11-14; caixa 40)
 
 **Veredito:** bloqueado. [B] deste desenho: **CL-B6 (resto) e CL-B8 (novo)**. CL-B5 segue como gate de jogo;
@@ -1718,3 +1650,68 @@ dos hooks CPU e da referência arquivada; conferência das linhas de 4 logs da r
 extrator de `storage-cache-harness` e os helpers da sondagem de 15.21. **Não rodou:** suíte, mutações, sanitizers,
 MSVC/GPU/jogos/A-B: só desenho, sem implementação nova e sem motivo para repetir 15.18. Nenhum código ou dado real
 alterado. Próximos ids: CL-B9/D9. Só os bloqueantes voltam como delta; deixas são decididas pelo planejador.
+
+### 15.25 Desenho fechado do delta da etapa 1 (planejador, 2026-11-14; sobre `138749f`)
+
+Substitui o rascunho 15.23 (no registro). Responde 15.24 e traz a decisão do usuário sobre CL-B8. **Classe:** contrato.
+Como traz mecanismo que o revisor não viu (itens 2 e 4), volta a ele como delta antes do codador (`AGENTS.md` 2).
+
+**Causa (grau corrigido por CL-D8):** no FE quase todas as ~1.000 páginas de lista ganharam o bit só pelo alcance inteiro
+de bindings de storage escritos, e a CPU escreve nelas (medido no log `194539`); que a GPU **nunca** escreva ali é
+hipótese forte, não verificada.
+
+**Decisão do usuário sobre CL-B8 (2026-11-14):** aceito o limite "escrita da GPU além da marca do binding nunca chega à
+command list", em toda leitura, com três condições, que são os itens 3, 4 e 5 abaixo. Também pediu a medida de CL-D7 no
+FE; ela deixa de existir com o item 6.
+
+1. **Bits e proveniência = o que o cache registra como escrito pela GPU** (os dois `gpu_modified_ranges.Add`: a marca do
+   binding, que é o alcance provado ou a janela de 7.9.22, e a `DMACopy`), como na referência (Fritchii `4f5c531`,
+   `MarkWrittenBuffer` → `Nx2MarkGpuWritten(device_addr, mark)`). Saem o alcance inteiro em `MarkWrittenBuffer`, a
+   aplicação "sempre, a faixa inteira" nas páginas de lista e o conjunto `past_window`.
+2. **CL-B6: todo byte marcado é sincronizado antes, no mesmo uso.** Num binding escrito, a sincronização por uso cobre
+   pelo menos a marca: `PlanNativeStorageUse` passa a saber se o binding é escrito e faz `sync_now = max(sync_now, mark)`
+   nesse caso. `SynchronizeBuffer` só sobe as páginas que a CPU sujou, então o custo a mais é a varredura do tracker na
+   parte da marca além da janela de sincronização (hoje: alcance provado maior que 8 MiB, como o `bd700` do Ocarina, de
+   15,8 MiB). Vale com qualquer valor da política, por ser regra do cache: sem ela, o download de uma marca maior que o
+   que foi sincronizado leva bytes velhos do host para a memória do jogo também com `off` (preexistente, deduzido; a
+   sondagem de 15.24 é a sequência). Contador novo na linha `Native storage windows`: bytes sincronizados por esta regra.
+3. **Condição 1 do usuário, nada em silêncio:** um segundo conjunto de bits por página (`GpuWrittenPages` de novo, com
+   memoização), marcado pelo **alcance inteiro** dos bindings escritos, só para observar. A frente, com `cut`, ao achar
+   uma entrada sem bit de escrita mas com bit de alcance: contador "entries a written binding reaches past its mark (not
+   consumed)" na linha básica do item e uma linha de log por página com `Common::LogBudget` por sessão. No FE ele deve
+   ser alto (o ring está no alcance): é o limite visível, não erro.
+4. **Condição 2, o exato existe de verdade:** com o item 2, `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0` leva a sincronização
+   junto (marca inteira ⇒ sincronização inteira); com alcance provado, a marca é a prova. O exato é essa chave em `0`,
+   e o texto da política, `env-switches.md` e a linha `[NativeStorage] windows` dizem isso. Teste: com a chave em `0`,
+   `sync_now` cobre o binding inteiro.
+5. **Condição 3, retirada:** se o contador do item 3 aparecer junto com imagem errada em **qualquer** jogo, a saída é o
+   alcance provado cobrir aquele produtor (7.9.26), nunca voltar ao alcance inteiro. Escrito também na subseção do limite
+   em `plan.md` 4 (obrigação de 4.1).
+6. **Sem `Subtract` da proveniência pela escrita da CPU (15.23 passo 2 retirado).** Com o item 2, o host tem os bytes
+   atuais da CPU antes de cada marca, e o download nunca põe na memória algo mais velho que ela; a composição lê a memória,
+   então proveniência falsa lê o byte da CPU (15.15 ponto 4 volta a valer). É o que a referência faz
+   (`Nx2NoteListHostWrite` não apaga no `OnCPUWrite` segurado). Com isso CL-D6 vira só teste (abaixo) e CL-D7 some.
+7. **CL-B7 e CL-D5:** como 15.23 itens 4 e 5 (no registro): `SupportsGpuWrittenLists`, `cut` sem consumidor vira `off`
+   efetivo com linha de aviso; `nullopt` com suporte é erro contado e logado; indicadores e `LogBudget` por sessão.
+
+**O que não muda:** o corte, o dreno da entrada positiva e a composição (15.13 passos 1 e 5), a política, o filtro do
+Fritchii fora (15.13 passo 9), a releitura de macro, o padrão `off` até o aceite.
+
+**Testes** (ampliar `gpu-written-lists-harness` e `storage-cache-harness`): (a) alcance maior que a marca: bits e
+proveniência só na marca; entrada só no alcance não é positiva e conta no item 3 (mutações: marcar o alcance; não
+contar); (b) a sequência de 15.24 (marca 16 MiB, sincronização 8 MiB, região baixada antes, escrita da CPU não segurada
+antes da submissão): consome A1, com os dois controles do parecer (mutação: sem o `max` derruba); (c) a de 15.21:
+consome A1; (d) CL-D6: duas palavras da mesma página, aviso segurado pendente, aplicação antes da leitura positiva e
+produtor da GPU depois sobre a mesma faixa, conferindo vizinhos; reuso segurado conta no contador de reuso; (e) CL-B2
+mantido; (f) chave de marca em `0`: sincronização inteira; (g) backend sem consumidor e `nullopt` com suporte; (h) duas
+sessões (`back-stats-harness`).
+
+**Aceite (Windows; CL-D8):** cada jogo com `cut` e `off` no mesmo build e na mesma cena, `base`, comparando o CSV:
+FE na praça (positivas perto de zero, o contador do item 3, FPS e cauda dentro do orçamento); Ocarina parado na sacada
+(sem as pedras; positivas e tempo da frente; o contador do item 2); Bananza no túnel em Fast (chão certo e sem lascas,
+cauda, e a conferência C4 com `EDEN_LIST_DIAG=cmd`, 15.13 e 15.9). Mais uma partida do Ocarina contra a ponta anterior
+para o item 2, que age nos dois braços. Só com tudo isso o padrão volta a `cut`.
+
+**Pare se:** como 15.23 (no registro), mais: `PlanNativeStorageUse` não tiver como saber se o binding é escrito sem
+mudar quem o chama além dos dois `BindHost*StorageBuffers`; o `BindMultiRangeStorage` marcar sem sincronizar a mesma
+faixa.
