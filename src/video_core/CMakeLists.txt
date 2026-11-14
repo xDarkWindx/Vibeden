@@ -125,6 +125,7 @@ add_library(video_core STATIC
     gpu_thread.h
     gpu_timestamp.h
     guest_memory.h
+    host_shader_caps.h
     invalidation_accumulator.h
     memory_manager.cpp
     memory_manager.h

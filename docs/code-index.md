@@ -214,6 +214,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/frame_stats_session.cpp` | Numbers `sessao N` in the log and in the file name. The only process-wide state of the feature, |
 | `src/video_core/frame_stats_session.h` | Glue of the completion-cadence statistics (docs/frame-stats-design.md): the real clock, the |
 | `src/video_core/gpu_timestamp.h` | The GPU timestamp of query reports (docs/ocarina-walk-design.md 9.1, P-1). Own port of |
+| `src/video_core/host_shader_caps.h` | R3 (`docs/architecture-plan.md` 12.6): the Vulkan device to `Shader::Profile` and `Shader::HostTranslateInfo` mapping, pure: `DeviceCaps` (the device facts, one per `Device` getter), `HostPolicies` (the policies and the compute storage buffer limit, as parameters), `ProfileFromCaps`, `HostFromCaps`, `ComputeProfileFromCaps`, with the driver rules; the Vulkan `PipelineCache` fills `DeviceCaps` from the getters, the hidden case of the dumps from a facts file (`[.host-facts]` tests it) |
 | `src/video_core/held_write_merge.h` | Compatibility signature; the leaf owns the strict parser and the registry reports errors. |
 | `src/video_core/map_generation.h` | The mapping generation of one GPU address space (docs/gpu-contract-inventory.md 7.9.37, P1): a change scope that bumps on entry and on exit, and the reader protocol of every result kept from the page table |
 | `src/video_core/mesh_draw.h` | Task and mesh pipelines and draws (B4 step 7, docs/native-shader-gaps.md S15.44 and S15.48; S15-D15 in S15.37): |

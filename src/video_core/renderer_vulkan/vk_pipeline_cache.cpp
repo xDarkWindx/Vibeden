@@ -58,6 +58,7 @@
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/gpu_logging/gpu_logging.h"
+#include "video_core/host_shader_caps.h"
 
 #ifdef __ANDROID__
 #include "../../android/app/src/main/jni/android_settings.h"
@@ -68,6 +69,29 @@ static_assert(static_cast<u8>(Core::Policy::NativeTablePointers::Off) == static_
 static_assert(static_cast<u8>(Core::Policy::NativeTablePointers::Direct) ==
               static_cast<u8>(Shader::NativeTablePointers::Direct));
 static_assert(static_cast<u8>(Core::Policy::NativeTablePointers::Bind) == static_cast<u8>(Shader::NativeTablePointers::Bind));
+
+// The Vulkan values host_shader_caps.h compares with, written there as numbers so the header stays free of Vulkan.
+namespace HostCapsCheck = VideoCommon::HostShaderCaps;
+static_assert(HostCapsCheck::DriverAmdProprietary == VK_DRIVER_ID_AMD_PROPRIETARY);
+static_assert(HostCapsCheck::DriverAmdOpenSource == VK_DRIVER_ID_AMD_OPEN_SOURCE);
+static_assert(HostCapsCheck::DriverMesaRadv == VK_DRIVER_ID_MESA_RADV);
+static_assert(HostCapsCheck::DriverNvidiaProprietary == VK_DRIVER_ID_NVIDIA_PROPRIETARY);
+static_assert(HostCapsCheck::DriverIntelProprietaryWindows == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS);
+static_assert(HostCapsCheck::DriverIntelOpenSourceMesa == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA);
+static_assert(HostCapsCheck::DriverQualcommProprietary == VK_DRIVER_ID_QUALCOMM_PROPRIETARY);
+static_assert(HostCapsCheck::DriverMesaTurnip == VK_DRIVER_ID_MESA_TURNIP);
+static_assert(HostCapsCheck::DriverSamsungProprietary == VK_DRIVER_ID_SAMSUNG_PROPRIETARY);
+static_assert(HostCapsCheck::VkStageVertex == VK_SHADER_STAGE_VERTEX_BIT);
+static_assert(HostCapsCheck::VkStageTessellationControl == VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT);
+static_assert(HostCapsCheck::VkStageTessellationEvaluation == VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT);
+static_assert(HostCapsCheck::VkStageGeometry == VK_SHADER_STAGE_GEOMETRY_BIT);
+static_assert(HostCapsCheck::VkStageFragment == VK_SHADER_STAGE_FRAGMENT_BIT);
+static_assert(HostCapsCheck::VkStageCompute == VK_SHADER_STAGE_COMPUTE_BIT);
+static_assert(HostCapsCheck::FloatControlsIndependenceAll == VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_ALL);
+static_assert(HostCapsCheck::NvidiaArchPascal == static_cast<u32>(Vulkan::NvidiaArchitecture::Arch_Pascal));
+static_assert(HostCapsCheck::QualcommSubgroupMaskFixedVersion == VK_MAKE_VERSION(512, 672, 0));
+static_assert(VideoCommon::MeshDraw::VkTaskStage == VK_SHADER_STAGE_TASK_BIT_EXT);
+static_assert(VideoCommon::MeshDraw::VkMeshStage == VK_SHADER_STAGE_MESH_BIT_EXT);
 
 namespace Vulkan {
 
@@ -431,135 +455,69 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                  "{:.1f} ms",
                  num_translation_threads, translation_wait_budget.count() / 1000.0);
     }
+    // R3 (docs/architecture-plan.md 12.6): the device facts the shader mapping reads, one getter per field; the
+    // mapping itself (driver rules, subgroup stages, policies, descriptor limit fallback) is
+    // VideoCommon::HostShaderCaps (host_shader_caps.h), which the hidden case of the dumps runs on the facts of real
+    // machines.
     const auto& float_control{device.FloatControlProperties()};
-    const VkDriverId driver_id{device.GetDriverID()};
-    const VkShaderStageFlags subgroup_stages{device.GetSubgroupSupportedStages()};
-    const auto subgroup_stage_bit{[subgroup_stages](VkShaderStageFlags flag, Shader::Stage stage) {
-        return (subgroup_stages & flag) != 0 ? (1u << static_cast<u32>(stage)) : 0u;
-    }};
-    u32 supported_subgroup_stages{
-        subgroup_stage_bit(VK_SHADER_STAGE_VERTEX_BIT, Shader::Stage::VertexA) |
-        subgroup_stage_bit(VK_SHADER_STAGE_VERTEX_BIT, Shader::Stage::VertexB) |
-        subgroup_stage_bit(VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT,
-                           Shader::Stage::TessellationControl) |
-        subgroup_stage_bit(VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT,
-                           Shader::Stage::TessellationEval) |
-        subgroup_stage_bit(VK_SHADER_STAGE_GEOMETRY_BIT, Shader::Stage::Geometry) |
-        subgroup_stage_bit(VK_SHADER_STAGE_FRAGMENT_BIT, Shader::Stage::Fragment) |
-        subgroup_stage_bit(VK_SHADER_STAGE_COMPUTE_BIT, Shader::Stage::Compute) |
-        // S15.74 (Frizti/Fritchii fritchii-v5.8.4 4f5c531): task and mesh programs read their lane and vote across the
-        // warp like compute ones. Without these two bits the backend emitted the lane as the constant 0 for all 32
-        // invocations, so a mesh program wrote only the vertices of lane 0 (the Ocarina's wedges).
-        VideoCommon::MeshDraw::ProfileSubgroupStages(subgroup_stages)};
-    static_assert(VideoCommon::MeshDraw::VkTaskStage == VK_SHADER_STAGE_TASK_BIT_EXT);
-    static_assert(VideoCommon::MeshDraw::VkMeshStage == VK_SHADER_STAGE_MESH_BIT_EXT);
-    static_assert(VideoCommon::MeshDraw::TaskStageNumber == static_cast<u32>(Shader::Stage::Task));
-    static_assert(VideoCommon::MeshDraw::MeshStageNumber == static_cast<u32>(Shader::Stage::Mesh));
-    if (driver_id == VK_DRIVER_ID_MESA_TURNIP) {
-        supported_subgroup_stages &= ~(1u << static_cast<u32>(Shader::Stage::Geometry));
-    }
-    // Only ComputePipeline chains requiredSubgroupSize = 32 (for programs with warp operations, which every
-    // program that relies on this bit has); graphics pipelines leave it unchained, so no graphics stage is listed.
-    const u32 required_guest_warp_size_stages{
-        device.IsExtSubgroupSizeControlSupported() && device.IsGuestWarpSizeSupported(VK_SHADER_STAGE_COMPUTE_BIT)
-            ? 1u << static_cast<u32>(Shader::Stage::Compute)
-            : 0u};
-    profile = Shader::Profile{
+    device_caps = VideoCommon::HostShaderCaps::DeviceCaps{
+        .driver_id = static_cast<u32>(device.GetDriverID()),
+        .driver_version = device.GetDriverVersion(),
+        .is_nvidia = device.IsNvidia(),
+        .nvidia_arch = static_cast<u32>(device.GetNvidiaArch()),
         .supported_spirv = device.SupportedSpirvVersion(),
-        .unified_descriptor_binding = true,
-        .support_descriptor_aliasing = device.IsDescriptorAliasingSupported(),
-        .support_int8 = device.IsInt8Supported(),
-        .support_uniform_and_storage_buffer_8bit =
-            device.IsUniformAndStorageBuffer8BitAccessSupported(),
-        .support_storage_buffer_8bit = device.IsStorageBuffer8BitAccessSupported(),
-        .support_int16 = device.IsShaderInt16Supported(),
-        .support_uniform_and_storage_buffer_16bit =
-            device.IsUniformAndStorageBuffer16BitAccessSupported(),
-        .support_storage_buffer_16bit = device.IsStorageBuffer16BitAccessSupported(),
-        .support_int64 = device.IsShaderInt64Supported(),
-        .support_vertex_instance_id = false,
-        .support_float_controls = device.IsKhrShaderFloatControlsSupported(),
-        .support_separate_denorm_behavior =
-            float_control.denormBehaviorIndependence == VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_ALL,
-        .support_separate_rounding_mode =
-            float_control.roundingModeIndependence == VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_ALL,
-        .support_fp16_denorm_preserve = float_control.shaderDenormPreserveFloat16 != VK_FALSE,
-        .support_fp32_denorm_preserve = float_control.shaderDenormPreserveFloat32 != VK_FALSE,
-        .support_fp16_denorm_flush = float_control.shaderDenormFlushToZeroFloat16 != VK_FALSE,
-        .support_fp32_denorm_flush = float_control.shaderDenormFlushToZeroFloat32 != VK_FALSE,
-        .support_fp16_signed_zero_nan_preserve =
-            float_control.shaderSignedZeroInfNanPreserveFloat16 != VK_FALSE,
-        .support_fp32_signed_zero_nan_preserve =
-            float_control.shaderSignedZeroInfNanPreserveFloat32 != VK_FALSE,
-        .support_fp64_signed_zero_nan_preserve =
-            float_control.shaderSignedZeroInfNanPreserveFloat64 != VK_FALSE,
-        .support_explicit_workgroup_layout = device.IsKhrWorkgroupMemoryExplicitLayoutSupported(),
-        .support_workgroup_layout_8bit_access =
-            device.IsWorkgroupMemoryExplicitLayout8BitAccessSupported(),
-        .support_workgroup_layout_16bit_access =
-            device.IsWorkgroupMemoryExplicitLayout16BitAccessSupported(),
-        .support_shader_quad_control = device.IsKhrShaderQuadControlSupported(),
-        .support_quad_shuffles = device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_QUAD_BIT),
-        .support_vote = device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_VOTE_BIT),
-        .support_shuffle_relative =
-            device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_SHUFFLE_RELATIVE_BIT),
-        .supported_subgroup_stages = supported_subgroup_stages,
-        .support_viewport_index_layer_non_geometry =
-            device.IsExtShaderViewportIndexLayerSupported(),
-        .support_viewport_mask = device.IsNvViewportArray2Supported(),
-        .support_typeless_image_loads = device.IsFormatlessImageLoadSupported(),
-        .support_demote_to_helper_invocation =
-            device.IsExtShaderDemoteToHelperInvocationSupported(),
-        .support_int64_atomics = device.IsExtShaderAtomicInt64Supported(),
-        .support_shared_int64_atomics = device.IsSharedInt64AtomicsSupported(),
-        .support_derivative_control = true,
-        .support_geometry_shader_passthrough = device.IsNvGeometryShaderPassthroughSupported(),
-        .support_native_ndc = device.IsExtDepthClipControlSupported(),
-        .support_scaled_attributes = !device.MustEmulateScaledFormats(),
-        .support_multi_viewport = device.SupportsMultiViewport(),
-        .support_geometry_streams = device.AreTransformFeedbackGeometryStreamsSupported(),
-        .support_sampled_image_array_nonuniform_indexing =
-            device.IsSampledImageArrayNonUniformIndexingSupported(),
-        .support_storage_image_array_nonuniform_indexing =
-            device.IsStorageImageArrayNonUniformIndexingSupported(),
-        .support_uniform_texel_buffer_array_nonuniform_indexing =
-            device.IsUniformTexelBufferArrayNonUniformIndexingSupported(),
-        .support_storage_texel_buffer_array_nonuniform_indexing =
-            device.IsStorageTexelBufferArrayNonUniformIndexingSupported(),
-
-        .warp_size_potentially_larger_than_guest = device.IsWarpSizePotentiallyBiggerThanGuest(),
-
-        .lower_left_origin_mode = false,
-        .need_declared_frag_colors = false,
-        .need_gather_subpixel_offset = driver_id == VK_DRIVER_ID_AMD_PROPRIETARY ||
-                                       driver_id == VK_DRIVER_ID_AMD_OPEN_SOURCE ||
-                                       driver_id == VK_DRIVER_ID_MESA_RADV ||
-                                       driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS ||
-                                       driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA ||
-                                       driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ||
-                                       driver_id == VK_DRIVER_ID_MESA_TURNIP,
-
-        .has_broken_spirv_clamp = driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS,
-        .has_broken_spirv_position_input = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
-        .has_broken_unsigned_image_offsets = false,
-        .has_broken_signed_operations = false,
-        .has_broken_fp16_float_controls = driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY,
-        .has_broken_fp32_denorm_flush = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
-        .ignore_nan_fp_comparisons = false,
-        .has_broken_spirv_subgroup_mask_vector_extract_dynamic =
-            driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY &&
-            device.GetDriverVersion() < VK_MAKE_VERSION(512, 672, 0),
-        .has_broken_spirv_subgroup_shuffle = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        .descriptor_aliasing = device.IsDescriptorAliasingSupported(),
+        .int8 = device.IsInt8Supported(),
+        .uniform_and_storage_buffer_8bit = device.IsUniformAndStorageBuffer8BitAccessSupported(),
+        .storage_buffer_8bit = device.IsStorageBuffer8BitAccessSupported(),
+        .int16 = device.IsShaderInt16Supported(),
+        .uniform_and_storage_buffer_16bit = device.IsUniformAndStorageBuffer16BitAccessSupported(),
+        .storage_buffer_16bit = device.IsStorageBuffer16BitAccessSupported(),
+        .int64 = device.IsShaderInt64Supported(),
+        .float64 = device.IsFloat64Supported(),
+        .float16 = device.IsFloat16Supported(),
+        .float_controls = device.IsKhrShaderFloatControlsSupported(),
+        .denorm_behavior_independence = static_cast<u32>(float_control.denormBehaviorIndependence),
+        .rounding_mode_independence = static_cast<u32>(float_control.roundingModeIndependence),
+        .denorm_preserve_float16 = float_control.shaderDenormPreserveFloat16 != VK_FALSE,
+        .denorm_preserve_float32 = float_control.shaderDenormPreserveFloat32 != VK_FALSE,
+        .denorm_flush_to_zero_float16 = float_control.shaderDenormFlushToZeroFloat16 != VK_FALSE,
+        .denorm_flush_to_zero_float32 = float_control.shaderDenormFlushToZeroFloat32 != VK_FALSE,
+        .signed_zero_inf_nan_preserve_float16 = float_control.shaderSignedZeroInfNanPreserveFloat16 != VK_FALSE,
+        .signed_zero_inf_nan_preserve_float32 = float_control.shaderSignedZeroInfNanPreserveFloat32 != VK_FALSE,
+        .signed_zero_inf_nan_preserve_float64 = float_control.shaderSignedZeroInfNanPreserveFloat64 != VK_FALSE,
+        .workgroup_memory_explicit_layout = device.IsKhrWorkgroupMemoryExplicitLayoutSupported(),
+        .workgroup_memory_explicit_layout_8bit = device.IsWorkgroupMemoryExplicitLayout8BitAccessSupported(),
+        .workgroup_memory_explicit_layout_16bit = device.IsWorkgroupMemoryExplicitLayout16BitAccessSupported(),
+        .shader_quad_control = device.IsKhrShaderQuadControlSupported(),
+        .subgroup_quad = device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_QUAD_BIT),
+        .subgroup_vote = device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_VOTE_BIT),
+        .subgroup_shuffle_relative = device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_SHUFFLE_RELATIVE_BIT),
+        .subgroup_arithmetic = device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_ARITHMETIC_BIT),
+        .subgroup_supported_stages = static_cast<u32>(device.GetSubgroupSupportedStages()),
+        .subgroup_size_control = device.IsExtSubgroupSizeControlSupported(),
+        .guest_warp_size_compute = device.IsGuestWarpSizeSupported(VK_SHADER_STAGE_COMPUTE_BIT),
         .max_subgroup_size = device.GetMaxSubgroupSize(),
-        .required_guest_warp_size_stages = required_guest_warp_size_stages,
-        .has_broken_robust =
-            device.IsNvidia() && device.GetNvidiaArch() <= NvidiaArchitecture::Arch_Pascal,
-        .min_ssbo_alignment = device.GetStorageBufferAlignment(),
-        .max_user_clip_distances = device.GetMaxUserClipDistances()
-    };
-
-    host_info = Shader::HostTranslateInfo{
-        .min_ssbo_alignment = device.GetStorageBufferAlignment(),
+        .warp_size_potentially_bigger = device.IsWarpSizePotentiallyBiggerThanGuest(),
+        .shader_viewport_index_layer = device.IsExtShaderViewportIndexLayerSupported(),
+        .nv_viewport_array2 = device.IsNvViewportArray2Supported(),
+        .formatless_image_load = device.IsFormatlessImageLoadSupported(),
+        .demote_to_helper_invocation = device.IsExtShaderDemoteToHelperInvocationSupported(),
+        .shader_atomic_int64 = device.IsExtShaderAtomicInt64Supported(),
+        .shared_int64_atomics = device.IsSharedInt64AtomicsSupported(),
+        .nv_geometry_shader_passthrough = device.IsNvGeometryShaderPassthroughSupported(),
+        .depth_clip_control = device.IsExtDepthClipControlSupported(),
+        .must_emulate_scaled_formats = device.MustEmulateScaledFormats(),
+        .multi_viewport = device.SupportsMultiViewport(),
+        .transform_feedback_geometry_streams = device.AreTransformFeedbackGeometryStreamsSupported(),
+        .sampled_image_array_nonuniform_indexing = device.IsSampledImageArrayNonUniformIndexingSupported(),
+        .storage_image_array_nonuniform_indexing = device.IsStorageImageArrayNonUniformIndexingSupported(),
+        .uniform_texel_buffer_array_nonuniform_indexing = device.IsUniformTexelBufferArrayNonUniformIndexingSupported(),
+        .storage_texel_buffer_array_nonuniform_indexing = device.IsStorageTexelBufferArrayNonUniformIndexingSupported(),
+        .conditional_barriers = device.SupportsConditionalBarriers(),
+        .null_descriptor = device.HasNullDescriptor(),
+        .storage_buffer_alignment = device.GetStorageBufferAlignment(),
+        .max_user_clip_distances = device.GetMaxUserClipDistances(),
         .max_per_stage_descriptor_sampled_images = device.GetMaxPerStageDescriptorSampledImages(),
         .max_per_stage_resources = device.GetMaxPerStageResources(),
         .max_descriptor_set_samplers = device.GetMaxDescriptorSetSamplers(),
@@ -569,31 +527,20 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .max_descriptor_set_storage_buffers_dynamic = device.GetMaxDescriptorSetStorageBuffersDynamic(),
         .max_descriptor_set_sampled_images = device.GetMaxDescriptorSetSampledImages(),
         .max_descriptor_set_storage_images = device.GetMaxDescriptorSetStorageImages(),
-        .max_descriptor_set_input_attachements = device.GetMaxDescriptorSetInputAttachments(),
-        .support_float64 = device.IsFloat64Supported(),
-        .support_float16 = device.IsFloat16Supported(),
-        .support_int64 = device.IsShaderInt64Supported(),
-        .needs_demote_reorder = driver_id == VK_DRIVER_ID_AMD_PROPRIETARY ||
-                                driver_id == VK_DRIVER_ID_AMD_OPEN_SOURCE ||
-                                driver_id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY,
-        .support_snorm_render_buffer = true,
-        .support_viewport_index_layer = device.IsExtShaderViewportIndexLayerSupported(),
-        .support_viewport_mask = device.IsNvViewportArray2Supported(),
-        .support_geometry_shader_passthrough = device.IsNvGeometryShaderPassthroughSupported(),
-        .support_conditional_barrier = device.SupportsConditionalBarriers(),
-        .single_lane_geometry_subgroups = !profile.SupportsSubgroupStage(Shader::Stage::Geometry),
-        .support_buffer_texture_handles = profile.support_sampled_image_array_nonuniform_indexing,
-        .support_null_descriptor = device.HasNullDescriptor(),
-        .accept_float_handle_arm = Core::Policy::Session().texture_handle_float_arm_accept,
-        // Policy native_table_pointers (inventory 7.9.42 and 7.9.46): storage buffers behind a pointer table or in a
-        // pointer array. The two enums share their values (static_assert below).
-        .native_table_pointers =
-            static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers),
-        // Inventory 7.9.46 and 7.9.50 (M17 phase 2, stage B): the compute storage buffers the buffer cache binds, 128 on
-        // Vulkan; the translator budgets the phase 2 candidates in it and counts what does not fit.
-        .max_compute_storage_buffers = VideoCommon::NUM_COMPUTE_STORAGE_BUFFERS,
+        .max_descriptor_set_input_attachments = device.GetMaxDescriptorSetInputAttachments(),
     };
-    host_info.ApplyDescriptorLimitPolicy();
+    profile = VideoCommon::HostShaderCaps::ProfileFromCaps(device_caps);
+    host_info = VideoCommon::HostShaderCaps::HostFromCaps(
+        device_caps, profile,
+        VideoCommon::HostShaderCaps::HostPolicies{
+            .accept_float_handle_arm = Core::Policy::Session().texture_handle_float_arm_accept,
+            // Policy native_table_pointers (inventory 7.9.42 and 7.9.46). The two enums share their values
+            // (static_assert at the top of this file).
+            .native_table_pointers =
+                static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers),
+            // Inventory 7.9.46 and 7.9.50: the compute storage buffers the Vulkan buffer cache binds.
+            .max_compute_storage_buffers = VideoCommon::NUM_COMPUTE_STORAGE_BUFFERS,
+        });
     // Which buffer-backed texture forms the translator accepts depends on these two (native-shader-gaps.md S13.11).
     // S13d (S13.43 item 3): a table counts the records whose read words fit in the size, and an index past it reads the
     // last element.
@@ -1549,10 +1496,8 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
                     max_shared_memory / 1024);
         program.shared_memory_size = max_shared_memory;
     }
-    auto compute_profile = profile;
-    compute_profile.prefer_subgroup_ballot_reduction =
-        env.HasNativeRegisterCopies() && device.IsNvidia() &&
-        device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_ARITHMETIC_BIT);
+    const Shader::Profile compute_profile{
+        VideoCommon::HostShaderCaps::ComputeProfileFromCaps(device_caps, profile, env.HasNativeRegisterCopies())};
     const std::vector<u32> code{EmitSPIRV(compute_profile, program)};
     device.SaveShader(code);
     vk::ShaderModule spv_module{BuildShader(device, code)};

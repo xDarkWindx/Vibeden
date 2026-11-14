@@ -38,6 +38,7 @@
 #include "shader_recompiler/profile.h"
 #include "shader_recompiler/program_header.h"
 #include "native_shader_environment.h"
+#include "video_core/host_shader_caps.h"
 #include "video_core/mesh_draw.h"
 #include "video_core/shader_dump_env.h"
 
@@ -261,13 +262,15 @@ Shader::Profile HandWrittenProfile() {
 // (docs/reference/host-*/host-facts.txt, written by tools/host-profile/host_profile.py from a vulkaninfo profile) instead
 // of the hand-written ones above.
 //
-// REPLICA: HostFromFacts, ProfileFromFacts, ComputeProfile and MeshLimitsFromFacts repeat the mapping of the
-// PipelineCache constructor (src/video_core/renderer_vulkan/vk_pipeline_cache.cpp), of CreateComputePipeline's
-// compute_profile, and of the Device code it reads (src/video_core/vulkan_common/vulkan_device.h accessors, and in
-// vulkan_device.cpp the constructor's driver overrides, GetSuitability and RemoveUnsuitableExtensions). Whoever changes
-// any of them changes this replica in the same commit. Only Vulkan 1.3 and later devices are replicated (the 1.2
-// extension-structure paths of GetSuitability are not). A fact the mapping needs and the file lacks, or has as
-// `missing`, fails the case naming the key; nothing falls back to a default.
+// REPLICA (R3, docs/architecture-plan.md 12.6): ReplicaDevice and MeshLimitsFromFacts repeat the Device code the
+// pipeline cache reads (src/video_core/vulkan_common/vulkan_device.h accessors, and in vulkan_device.cpp the
+// constructor's driver overrides, GetSuitability and RemoveUnsuitableExtensions); whoever changes that code changes this
+// replica in the same commit. Only Vulkan 1.3 and later devices are replicated (the 1.2 extension-structure paths of
+// GetSuitability are not). The mapping from those device facts to the profile, the host and the compute profile is
+// NOT replicated: CapsFromFacts fills the same VideoCommon::HostShaderCaps::DeviceCaps the PipelineCache constructor
+// fills, and ProfileFromFacts, HostFromFacts and ComputeProfile call the product's functions (host_shader_caps.h). A
+// fact the mapping needs and the file lacks, or has as `missing`, fails the case naming the key; nothing falls back to
+// a default.
 class HostFacts {
 public:
     /// The facts file EDEN_NATIVE_HOST_FACTS names, read once; nullptr without the variable.
@@ -460,118 +463,112 @@ struct ReplicaDevice {
     u64 storage_alignment{};
 };
 
-// Vulkan bit values the mapping tests (vulkan_core.h): shader stages and subgroup operations.
-constexpr u32 VkVertex = 0x1, VkTessControl = 0x2, VkTessEval = 0x4, VkGeometry = 0x8, VkFragment = 0x10,
-              VkCompute = 0x20;
+// Vulkan bit values the replica tests (vulkan_core.h): the compute stage and subgroup operations.
+constexpr u32 VkCompute = 0x20;
 constexpr u32 VkSubgroupVote = 0x2, VkSubgroupArithmetic = 0x4, VkSubgroupShuffleRelative = 0x20,
               VkSubgroupQuad = 0x80;
 
-// The PipelineCache constructor's `profile`, field by field.
-Shader::Profile ProfileFromFacts(const HostFacts& facts) {
+/// A VkDriverId enumerant of the facts as its number; only the drivers the mapping names (host_shader_caps.h) are
+/// known, any other one fails naming it.
+u32 DriverNumber(const HostFacts& facts, const std::string& driver) {
+    namespace Caps = VideoCommon::HostShaderCaps;
+    static const std::map<std::string, u32> numbers{
+        {"VK_DRIVER_ID_AMD_PROPRIETARY", Caps::DriverAmdProprietary},
+        {"VK_DRIVER_ID_AMD_OPEN_SOURCE", Caps::DriverAmdOpenSource},
+        {"VK_DRIVER_ID_MESA_RADV", Caps::DriverMesaRadv},
+        {"VK_DRIVER_ID_NVIDIA_PROPRIETARY", Caps::DriverNvidiaProprietary},
+        {"VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS", Caps::DriverIntelProprietaryWindows},
+        {"VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA", Caps::DriverIntelOpenSourceMesa},
+        {"VK_DRIVER_ID_QUALCOMM_PROPRIETARY", Caps::DriverQualcommProprietary},
+        {"VK_DRIVER_ID_MESA_TURNIP", Caps::DriverMesaTurnip},
+        {"VK_DRIVER_ID_SAMSUNG_PROPRIETARY", Caps::DriverSamsungProprietary},
+    };
+    const auto found = numbers.find(driver);
+    if (found == numbers.end()) {
+        throw std::runtime_error("host facts " + facts.Path() + ": driver " + driver + " is not replicated");
+    }
+    return found->second;
+}
+
+/// A VkShaderFloatControlsIndependence enumerant as its number; the structure is fetched only with
+/// VK_KHR_shader_float_controls (FloatControlProperties()), zero otherwise.
+u32 FloatIndependence(const ReplicaDevice& device, const std::string& member) {
+    if (!device.float_controls) return 0;
+    const std::string& value = device.facts.Enum("VkPhysicalDeviceVulkan12Properties." + member);
+    if (value == "VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_32_BIT_ONLY") return 0;
+    if (value == "VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_ALL") return 1;
+    if (value == "VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE") return 2;
+    throw std::runtime_error("host facts " + device.facts.Path() + ": " + member + " is not an independence: " + value);
+}
+
+// R3 (docs/architecture-plan.md 12.6): the DeviceCaps the PipelineCache constructor fills from the Device getters,
+// filled from the replica of the device instead, field by field (the getter each field names, as the replica above
+// leaves it). The mapping from here on is the product's: VideoCommon::HostShaderCaps.
+VideoCommon::HostShaderCaps::DeviceCaps CapsFromFacts(const HostFacts& facts) {
     const ReplicaDevice device{facts};
     const auto& f = facts;
     const std::string v11f{"VkPhysicalDeviceVulkan11Features."};
     const std::string v12f{"VkPhysicalDeviceVulkan12Features."};
-    // supported_subgroup_stages: subgroup_stage_bit per stage, MeshDraw::ProfileSubgroupStages, Turnip drops geometry.
-    const auto stage_bit = [&](u32 flag, Shader::Stage stage) {
-        return (device.subgroup_stages & flag) != 0 ? (1U << static_cast<u32>(stage)) : 0U;
-    };
-    u32 subgroup_stages = stage_bit(VkVertex, Shader::Stage::VertexA) | stage_bit(VkVertex, Shader::Stage::VertexB) |
-                          stage_bit(VkTessControl, Shader::Stage::TessellationControl) |
-                          stage_bit(VkTessEval, Shader::Stage::TessellationEval) |
-                          stage_bit(VkGeometry, Shader::Stage::Geometry) |
-                          stage_bit(VkFragment, Shader::Stage::Fragment) | stage_bit(VkCompute, Shader::Stage::Compute) |
-                          VideoCommon::MeshDraw::ProfileSubgroupStages(device.subgroup_stages);
-    if (device.is_turnip) subgroup_stages &= ~(1U << static_cast<u32>(Shader::Stage::Geometry));
-    const std::string& driver = device.driver;
-    Shader::Profile profile{};
-    profile.supported_spirv = 0x00010600;       // SupportedSpirvVersion: instance_version >= 1.3
-    profile.unified_descriptor_binding = true;
-    profile.support_descriptor_aliasing = !device.is_qualcomm; // IsDescriptorAliasingSupported
-    profile.support_int8 = device.int8;                         // IsInt8Supported
-    profile.support_uniform_and_storage_buffer_8bit = f.Bool(v12f + "uniformAndStorageBuffer8BitAccess");
-    profile.support_storage_buffer_8bit = f.Bool(v12f + "storageBuffer8BitAccess");
-    profile.support_int16 = device.int16; // IsShaderInt16Supported
-    profile.support_uniform_and_storage_buffer_16bit = f.Bool(v11f + "uniformAndStorageBuffer16BitAccess");
-    profile.support_storage_buffer_16bit = f.Bool(v11f + "storageBuffer16BitAccess");
-    profile.support_int64 = device.int64; // IsShaderInt64Supported
-    profile.support_vertex_instance_id = false;
-    profile.support_float_controls = device.float_controls; // IsKhrShaderFloatControlsSupported
-    profile.support_separate_denorm_behavior = device.FloatIndependenceAll("denormBehaviorIndependence");
-    profile.support_separate_rounding_mode = device.FloatIndependenceAll("roundingModeIndependence");
-    profile.support_fp16_denorm_preserve = device.FloatControl("shaderDenormPreserveFloat16");
-    profile.support_fp32_denorm_preserve = device.FloatControl("shaderDenormPreserveFloat32");
-    profile.support_fp16_denorm_flush = device.FloatControl("shaderDenormFlushToZeroFloat16");
-    profile.support_fp32_denorm_flush = device.FloatControl("shaderDenormFlushToZeroFloat32");
-    profile.support_fp16_signed_zero_nan_preserve = device.FloatControl("shaderSignedZeroInfNanPreserveFloat16");
-    profile.support_fp32_signed_zero_nan_preserve = device.FloatControl("shaderSignedZeroInfNanPreserveFloat32");
-    profile.support_fp64_signed_zero_nan_preserve = device.FloatControl("shaderSignedZeroInfNanPreserveFloat64");
-    profile.support_explicit_workgroup_layout = device.explicit_layout; // IsKhrWorkgroupMemoryExplicitLayoutSupported
-    profile.support_workgroup_layout_8bit_access = device.explicit_layout_8bit;
-    profile.support_workgroup_layout_16bit_access = device.explicit_layout_16bit;
-    profile.support_shader_quad_control = device.quad_control; // IsKhrShaderQuadControlSupported
-    profile.support_quad_shuffles = device.SubgroupOperation(VkSubgroupQuad);
-    profile.support_vote = device.SubgroupOperation(VkSubgroupVote);
-    profile.support_shuffle_relative = device.SubgroupOperation(VkSubgroupShuffleRelative);
-    profile.supported_subgroup_stages = subgroup_stages;
-    profile.support_viewport_index_layer_non_geometry = f.Extension("VK_EXT_shader_viewport_index_layer");
-    profile.support_viewport_mask = f.Extension("VK_NV_viewport_array2"); // IsNvViewportArray2Supported
-    profile.support_typeless_image_loads = f.Bool("VkPhysicalDeviceFeatures.shaderStorageImageReadWithoutFormat");
-    profile.support_demote_to_helper_invocation = f.Bool("VkPhysicalDeviceVulkan13Features.shaderDemoteToHelperInvocation");
-    profile.support_int64_atomics = device.atomic_int64; // IsExtShaderAtomicInt64Supported
-    profile.support_shared_int64_atomics = device.atomic_int64; // IsSharedInt64AtomicsSupported (both required above)
-    profile.support_derivative_control = true;
-    profile.support_geometry_shader_passthrough = f.Extension("VK_NV_geometry_shader_passthrough");
-    profile.support_native_ndc = device.depth_clip_control; // IsExtDepthClipControlSupported
-    profile.support_scaled_attributes = !device.is_qualcomm;  // !MustEmulateScaledFormats
-    profile.support_multi_viewport = f.Bool("VkPhysicalDeviceFeatures.multiViewport");
-    profile.support_geometry_streams = device.geometry_streams; // AreTransformFeedbackGeometryStreamsSupported
-    profile.support_sampled_image_array_nonuniform_indexing = f.Bool(v12f + "shaderSampledImageArrayNonUniformIndexing");
-    profile.support_storage_image_array_nonuniform_indexing = f.Bool(v12f + "shaderStorageImageArrayNonUniformIndexing");
-    profile.support_uniform_texel_buffer_array_nonuniform_indexing =
-        f.Bool(v12f + "shaderUniformTexelBufferArrayNonUniformIndexing");
-    profile.support_storage_texel_buffer_array_nonuniform_indexing =
-        f.Bool(v12f + "shaderStorageTexelBufferArrayNonUniformIndexing");
-    profile.warp_size_potentially_larger_than_guest = device.warp_potentially_bigger;
-    profile.lower_left_origin_mode = false;
-    profile.need_declared_frag_colors = false;
-    profile.need_gather_subpixel_offset =
-        driver == "VK_DRIVER_ID_AMD_PROPRIETARY" || driver == "VK_DRIVER_ID_AMD_OPEN_SOURCE" ||
-        driver == "VK_DRIVER_ID_MESA_RADV" || driver == "VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS" ||
-        driver == "VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA" || driver == "VK_DRIVER_ID_QUALCOMM_PROPRIETARY" ||
-        driver == "VK_DRIVER_ID_MESA_TURNIP";
-    profile.has_broken_spirv_clamp = driver == "VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS";
-    profile.has_broken_spirv_position_input = device.is_qualcomm;
-    profile.has_broken_unsigned_image_offsets = false;
-    profile.has_broken_signed_operations = false;
-    profile.has_broken_fp16_float_controls = device.is_nvidia;
-    profile.has_broken_fp32_denorm_flush = device.is_qualcomm;
-    profile.ignore_nan_fp_comparisons = false;
-    if (device.is_qualcomm) {
-        // has_broken_spirv_subgroup_mask_vector_extract_dynamic compares the driver version: not replicated.
-        throw std::runtime_error("host facts " + f.Path() + ": the Qualcomm driver version test is not replicated");
-    }
-    profile.has_broken_spirv_subgroup_mask_vector_extract_dynamic = false;
-    profile.has_broken_spirv_subgroup_shuffle = false; // Qualcomm only
-    profile.max_subgroup_size = device.MaxSubgroupSize();
-    // required_guest_warp_size_stages: size control on and compute in requiredSubgroupSizeStages.
-    profile.required_guest_warp_size_stages =
-        device.subgroup_size_control && (device.required_size_stages & VkCompute) != 0
-            ? 1U << static_cast<u32>(Shader::Stage::Compute)
-            : 0U;
-    profile.has_broken_robust = false; // IsNvidia && arch <= Pascal: the replicated NVIDIA is Turing or newer
-    profile.min_ssbo_alignment = device.storage_alignment; // GetStorageBufferAlignment
-    profile.max_user_clip_distances = device.Limit("maxClipDistances");
-    return profile;
-}
-
-// The PipelineCache constructor's `host_info`, field by field, ApplyDescriptorLimitPolicy included.
-Shader::HostTranslateInfo HostFromFacts(const HostFacts& facts) {
-    const ReplicaDevice device{facts};
-    const Shader::Profile profile = ProfileFromFacts(facts);
-    const std::string& driver = device.driver;
-    Shader::HostTranslateInfo host{
-        .min_ssbo_alignment = device.storage_alignment,
+    return VideoCommon::HostShaderCaps::DeviceCaps{
+        .driver_id = DriverNumber(facts, device.driver),
+        .driver_version = static_cast<u32>(f.Uint("VkPhysicalDeviceProperties.driverVersion")),
+        .is_nvidia = device.is_nvidia,
+        // GetNvidiaArch: Arch_AmpereOrNewer (5) or Arch_Turing (4), as the replica detects it; the member's initial
+        // Arch_AmpereOrNewer on other drivers.
+        .nvidia_arch = device.is_nvidia && !device.nvidia_ampere_or_newer ? 4U : 5U,
+        .supported_spirv = 0x00010600, // SupportedSpirvVersion: instance_version >= 1.3
+        .descriptor_aliasing = !device.is_qualcomm,
+        .int8 = device.int8,
+        .uniform_and_storage_buffer_8bit = f.Bool(v12f + "uniformAndStorageBuffer8BitAccess"),
+        .storage_buffer_8bit = f.Bool(v12f + "storageBuffer8BitAccess"),
+        .int16 = device.int16,
+        .uniform_and_storage_buffer_16bit = f.Bool(v11f + "uniformAndStorageBuffer16BitAccess"),
+        .storage_buffer_16bit = f.Bool(v11f + "storageBuffer16BitAccess"),
+        .int64 = device.int64,
+        .float64 = f.Bool("VkPhysicalDeviceFeatures.shaderFloat64"),
+        .float16 = device.float16,
+        .float_controls = device.float_controls,
+        .denorm_behavior_independence = FloatIndependence(device, "denormBehaviorIndependence"),
+        .rounding_mode_independence = FloatIndependence(device, "roundingModeIndependence"),
+        .denorm_preserve_float16 = device.FloatControl("shaderDenormPreserveFloat16"),
+        .denorm_preserve_float32 = device.FloatControl("shaderDenormPreserveFloat32"),
+        .denorm_flush_to_zero_float16 = device.FloatControl("shaderDenormFlushToZeroFloat16"),
+        .denorm_flush_to_zero_float32 = device.FloatControl("shaderDenormFlushToZeroFloat32"),
+        .signed_zero_inf_nan_preserve_float16 = device.FloatControl("shaderSignedZeroInfNanPreserveFloat16"),
+        .signed_zero_inf_nan_preserve_float32 = device.FloatControl("shaderSignedZeroInfNanPreserveFloat32"),
+        .signed_zero_inf_nan_preserve_float64 = device.FloatControl("shaderSignedZeroInfNanPreserveFloat64"),
+        .workgroup_memory_explicit_layout = device.explicit_layout,
+        .workgroup_memory_explicit_layout_8bit = device.explicit_layout_8bit,
+        .workgroup_memory_explicit_layout_16bit = device.explicit_layout_16bit,
+        .shader_quad_control = device.quad_control,
+        .subgroup_quad = device.SubgroupOperation(VkSubgroupQuad),
+        .subgroup_vote = device.SubgroupOperation(VkSubgroupVote),
+        .subgroup_shuffle_relative = device.SubgroupOperation(VkSubgroupShuffleRelative),
+        .subgroup_arithmetic = device.SubgroupOperation(VkSubgroupArithmetic),
+        .subgroup_supported_stages = device.subgroup_stages,
+        .subgroup_size_control = device.subgroup_size_control,
+        .guest_warp_size_compute = (device.required_size_stages & VkCompute) != 0,
+        .max_subgroup_size = device.MaxSubgroupSize(),
+        .warp_size_potentially_bigger = device.warp_potentially_bigger,
+        .shader_viewport_index_layer = f.Extension("VK_EXT_shader_viewport_index_layer"),
+        .nv_viewport_array2 = f.Extension("VK_NV_viewport_array2"),
+        .formatless_image_load = f.Bool("VkPhysicalDeviceFeatures.shaderStorageImageReadWithoutFormat"),
+        .demote_to_helper_invocation = f.Bool("VkPhysicalDeviceVulkan13Features.shaderDemoteToHelperInvocation"),
+        .shader_atomic_int64 = device.atomic_int64,
+        .shared_int64_atomics = device.atomic_int64, // both atomics are required for the extension above
+        .nv_geometry_shader_passthrough = f.Extension("VK_NV_geometry_shader_passthrough"),
+        .depth_clip_control = device.depth_clip_control,
+        .must_emulate_scaled_formats = device.is_qualcomm,
+        .multi_viewport = f.Bool("VkPhysicalDeviceFeatures.multiViewport"),
+        .transform_feedback_geometry_streams = device.geometry_streams,
+        .sampled_image_array_nonuniform_indexing = f.Bool(v12f + "shaderSampledImageArrayNonUniformIndexing"),
+        .storage_image_array_nonuniform_indexing = f.Bool(v12f + "shaderStorageImageArrayNonUniformIndexing"),
+        .uniform_texel_buffer_array_nonuniform_indexing = f.Bool(v12f + "shaderUniformTexelBufferArrayNonUniformIndexing"),
+        .storage_texel_buffer_array_nonuniform_indexing = f.Bool(v12f + "shaderStorageTexelBufferArrayNonUniformIndexing"),
+        .conditional_barriers = device.conditional_barriers,
+        .null_descriptor = device.null_descriptor,
+        .storage_buffer_alignment = device.storage_alignment,
+        .max_user_clip_distances = device.Limit("maxClipDistances"),
         .max_per_stage_descriptor_sampled_images = device.Limit("maxPerStageDescriptorSampledImages"),
         .max_per_stage_resources = device.Limit("maxPerStageResources"),
         .max_descriptor_set_samplers = device.Limit("maxDescriptorSetSamplers"),
@@ -581,34 +578,33 @@ Shader::HostTranslateInfo HostFromFacts(const HostFacts& facts) {
         .max_descriptor_set_storage_buffers_dynamic = device.Limit("maxDescriptorSetStorageBuffersDynamic"),
         .max_descriptor_set_sampled_images = device.Limit("maxDescriptorSetSampledImages"),
         .max_descriptor_set_storage_images = device.Limit("maxDescriptorSetStorageImages"),
-        .max_descriptor_set_input_attachements = device.Limit("maxDescriptorSetInputAttachments"),
-        .support_float64 = facts.Bool("VkPhysicalDeviceFeatures.shaderFloat64"), // IsFloat64Supported
-        .support_float16 = device.float16,                                        // IsFloat16Supported
-        .support_int64 = device.int64,                                            // IsShaderInt64Supported
-        .needs_demote_reorder = driver == "VK_DRIVER_ID_AMD_PROPRIETARY" || driver == "VK_DRIVER_ID_AMD_OPEN_SOURCE" ||
-                                driver == "VK_DRIVER_ID_SAMSUNG_PROPRIETARY",
-        .support_snorm_render_buffer = true,
-        .support_viewport_index_layer = facts.Extension("VK_EXT_shader_viewport_index_layer"),
-        .support_viewport_mask = facts.Extension("VK_NV_viewport_array2"),
-        .support_geometry_shader_passthrough = facts.Extension("VK_NV_geometry_shader_passthrough"),
-        .support_conditional_barrier = device.conditional_barriers, // SupportsConditionalBarriers
-        .single_lane_geometry_subgroups = !profile.SupportsSubgroupStage(Shader::Stage::Geometry),
-        .support_buffer_texture_handles = profile.support_sampled_image_array_nonuniform_indexing,
-        .support_null_descriptor = device.null_descriptor, // HasNullDescriptor
-        .accept_float_handle_arm = Core::Policy::Session().texture_handle_float_arm_accept,
-        .native_table_pointers = static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers),
-        .max_compute_storage_buffers = 128, // VideoCommon::NUM_COMPUTE_STORAGE_BUFFERS (inventory 7.9.50, stage B)
+        .max_descriptor_set_input_attachments = device.Limit("maxDescriptorSetInputAttachments"),
     };
-    host.ApplyDescriptorLimitPolicy();
-    return host;
 }
 
-// CreateComputePipeline's compute_profile: ballot reductions for programs with native register copies (every dumped
-// native program here) on NVIDIA with arithmetic subgroup operations.
-Shader::Profile ComputeProfile(const HostFacts& facts, Shader::Profile profile) {
-    const ReplicaDevice device{facts};
-    profile.prefer_subgroup_ballot_reduction = device.is_nvidia && device.SubgroupOperation(VkSubgroupArithmetic);
-    return profile;
+// The PipelineCache constructor's `profile`: the product's mapping over the facts.
+Shader::Profile ProfileFromFacts(const HostFacts& facts) {
+    return VideoCommon::HostShaderCaps::ProfileFromCaps(CapsFromFacts(facts));
+}
+
+// The PipelineCache constructor's `host_info`, with the policies as it reads them (Core::Policy::Session, EDEN_POLICY
+// here) and the Vulkan buffer cache's compute limit, VideoCommon::NUM_COMPUTE_STORAGE_BUFFERS (inventory 7.9.50).
+Shader::HostTranslateInfo HostFromFacts(const HostFacts& facts) {
+    const auto caps = CapsFromFacts(facts);
+    return VideoCommon::HostShaderCaps::HostFromCaps(
+        caps, VideoCommon::HostShaderCaps::ProfileFromCaps(caps),
+        VideoCommon::HostShaderCaps::HostPolicies{
+            .accept_float_handle_arm = Core::Policy::Session().texture_handle_float_arm_accept,
+            .native_table_pointers =
+                static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers),
+            .max_compute_storage_buffers = 128,
+        });
+}
+
+// CreateComputePipeline's compute_profile, for programs with native register copies (every dumped native program
+// here).
+Shader::Profile ComputeProfile(const HostFacts& facts, const Shader::Profile& profile) {
+    return VideoCommon::HostShaderCaps::ComputeProfileFromCaps(CapsFromFacts(facts), profile, true);
 }
 
 // Device::MeshLimits (RemoveUnsuitableExtensions), for the refusals of task and mesh pipelines.
