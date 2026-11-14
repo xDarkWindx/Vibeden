@@ -75,8 +75,12 @@ void BeginSession() {
 }
 
 void ShaderBuildDone(const std::optional<std::string>& line) {
-    // The [Shaders] slow lines are not printed yet (V4.3 item 3 prints them); the totals are already counted.
-    (void)line;
+    // V4.3 item 3: a build, driver compile or wait above 50 ms, at most 200 per session (the limit is the atomic claim in
+    // ShaderBuildStats::Record). Printed from the thread that measured it (back thread, translation or pipeline worker,
+    // Vulkan worker), at its end: tools/perf-report places it against the frames by the log time.
+    if (line) {
+        LOG_INFO(Render_Vulkan, "{}", *line);
+    }
 }
 
 void Report() {
