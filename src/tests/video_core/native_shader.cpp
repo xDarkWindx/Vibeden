@@ -690,7 +690,8 @@ void TranslateScalarNative(std::span<const Native> input, IR::Block& block, bool
     REQUIRE(lowered);
     EmptyEnvironment env;
     env.local_size = local_size;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (u64 word : lowered.instructions) {
         const auto opcode = Shader::Maxwell::Decode(word);
         if (opcode == Shader::Maxwell::Opcode::EXIT) continue;
@@ -730,7 +731,8 @@ void ExecutePredicatedScalarNative(std::span<const Native> input, ScalarNativeMa
         IR::Block block{pool};
         EmptyEnvironment env;
         env.local_size = local_size;
-        Shader::Maxwell::TranslatorVisitor visitor{env, block};
+        Shader::Degradations degradations;
+        Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
         switch (opcode) {
 #define INST(name, cute, encode) case Shader::Maxwell::Opcode::name: visitor.name(word); break;
 #include "shader_recompiler/frontend/maxwell/maxwell.inc"
@@ -750,7 +752,8 @@ TEST_CASE("Native vertex lowering preserves attribute transforms through existin
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (const u64 word : lowered.instructions) {
         using Shader::Maxwell::Opcode;
         switch (Shader::Maxwell::Decode(word)) {
@@ -817,7 +820,8 @@ TEST_CASE("Native scalar texture sampling preserves coordinates and split output
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.TEXS(result.instructions.front());
     std::vector<u32> reads;
     std::vector<u32> writes;
@@ -872,7 +876,8 @@ TEST_CASE("F2I to a signed 32-bit integer converts only in-range values and satu
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.F2I_reg(lowered.instructions[0]);
     // No conversion of a value outside the integer's range: every ConvertS32F32 reads a clamp below 2^31.
     u32 conversions{};
@@ -922,7 +927,8 @@ TEST_CASE("Native texel fetch keeps integer coordinates and RGB outputs", "[nati
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.F2I_reg(lowered.instructions[0]);
     visitor.TLDS(lowered.instructions[1]);
     std::vector<u32> writes;
@@ -972,7 +978,8 @@ TEST_CASE("Native texture component masks preserve sampled components", "[native
         Shader::ObjectPool<IR::Inst> pool;
         IR::Block block{pool};
         EmptyEnvironment env;
-        Shader::Maxwell::TranslatorVisitor visitor{env, block};
+        Shader::Degradations degradations;
+        Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
         visitor.TEXS(lowered.instructions.front());
         std::vector<u32> extracted;
         std::vector<u32> writes;
@@ -1016,7 +1023,8 @@ TEST_CASE("Native half packing and arithmetic preserve lane order numerically", 
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (const u64 word : lowered.instructions) {
         using Shader::Maxwell::Opcode;
         switch (Shader::Maxwell::Decode(word)) {
@@ -1178,7 +1186,8 @@ TEST_CASE("Native integer shader forms preserve signed arithmetic and immediate 
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (const u64 word : lowered.instructions) {
         using Shader::Maxwell::Opcode;
         switch (Shader::Maxwell::Decode(word)) {
@@ -1215,7 +1224,8 @@ TEST_CASE("Native single-channel texel fetch writes only its selected result", "
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.TLDS(lowered.instructions.front());
     std::vector<u32> writes;
     u32 fetches = 0;
@@ -1250,7 +1260,8 @@ TEST_CASE("Native ALU constants preserve high buffer slots and byte offsets", "[
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (const u64 word : lowered.instructions) {
         using Shader::Maxwell::Opcode;
         switch (Shader::Maxwell::Decode(word)) {
@@ -1285,7 +1296,8 @@ TEST_CASE("Native IMAD move loads the actual constant-buffer value", "[native-sh
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     REQUIRE(Shader::Maxwell::Decode(lowered.instructions.front()) == Shader::Maxwell::Opcode::MOV_cbuf);
     visitor.MOV_cbuf(lowered.instructions[0]);
     visitor.AST(lowered.instructions[1]);
@@ -1341,7 +1353,8 @@ TEST_CASE("Native floating min/max clamps actual shader input", "[native-shader]
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (const auto word : lowered.instructions) {
         using Shader::Maxwell::Opcode;
         switch (Shader::Maxwell::Decode(word)) {
@@ -1372,7 +1385,8 @@ TEST_CASE("Native boolean float comparison preserves register moves and absolute
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (const auto word : lowered.instructions) {
         using Shader::Maxwell::Opcode;
         switch (Shader::Maxwell::Decode(word)) {
@@ -1411,7 +1425,8 @@ TEST_CASE("Native unsigned conversion saturates, clears NaNs, and extracts the l
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (const auto word : lowered.instructions) {
         using Shader::Maxwell::Opcode;
         switch (Shader::Maxwell::Decode(word)) {
@@ -1452,7 +1467,8 @@ TEST_CASE("Native depth-comparison sample preserves XY coordinates and reference
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.TEXS(lowered.instructions.front());
     u32 samples = 0;
     std::vector<u32> writes;
@@ -1487,7 +1503,8 @@ TEST_CASE("Native array texel fetch preserves layer and separates XY registers",
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.MOV_reg(lowered.instructions[0]);
     visitor.MOV_reg(lowered.instructions[1]);
     visitor.TLDS(lowered.instructions[2]);
@@ -1543,7 +1560,8 @@ TEST_CASE("Native bitwise LUT forms preserve source bits without changing predic
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (const auto word : lowered.instructions) {
         using Shader::Maxwell::Opcode;
         switch (Shader::Maxwell::Decode(word)) {
@@ -1581,7 +1599,8 @@ TEST_CASE("Native texture gathers preserve coordinates component and split resul
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.TLD4S(lowered.instructions.front());
     u32 gathers{};
     std::vector<u32> writes, channels;
@@ -1623,7 +1642,8 @@ TEST_CASE("Native array image stores retain a descriptor bank distinct from text
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.TLD4S(lowered.instructions[0]);
     REQUIRE(Shader::Maxwell::Decode(lowered.instructions[1]) == Shader::Maxwell::Opcode::MOV_cbuf);
     visitor.MOV_cbuf(lowered.instructions[1]);
@@ -1659,7 +1679,8 @@ TEST_CASE("Native one-dimensional texel fetch preserves its integer coordinate",
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.TLDS(lowered.instructions.front());
     u32 fetches = 0;
     for (const auto& inst : block.Instructions()) {
@@ -1684,7 +1705,8 @@ TEST_CASE("Native scalar attribute stores accept the zero register without wrapp
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.AST(lowered.instructions.front());
     u32 stores = 0;
     for (const auto& instruction : block.Instructions()) {
@@ -1704,7 +1726,8 @@ TEST_CASE("Native scalar attribute stores accept the zero register without wrapp
         REQUIRE(wide_lowered);
         Shader::ObjectPool<IR::Inst> wide_pool;
         IR::Block wide_block{wide_pool};
-        Shader::Maxwell::TranslatorVisitor wide_visitor{env, wide_block};
+        Shader::Degradations wide_visitor_degradations;
+        Shader::Maxwell::TranslatorVisitor wide_visitor{env, wide_block, wide_visitor_degradations};
         u32 translated = 0;
         for (const u64 word : wide_lowered.instructions) {
             if (Shader::Maxwell::Decode(word) != Shader::Maxwell::Opcode::AST) continue;
@@ -2096,7 +2119,8 @@ TEST_CASE("Native full warp synchronization retains ordering after reconvergence
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.MEMBAR(lowered.instructions.at(lowered.source_instruction_offsets[2]));
     REQUIRE(block.Instructions().front().GetOpcode() == IR::Opcode::DeviceMemoryBarrier);
     auto broken = input;
@@ -2116,7 +2140,8 @@ TEST_CASE("Native full warp synchronization retains ordering after reconvergence
     Shader::ObjectPool<IR::Inst> bare_pool;
     IR::Block bare_block{bare_pool};
     EmptyEnvironment bare_env;
-    Shader::Maxwell::TranslatorVisitor bare_visitor{bare_env, bare_block};
+    Shader::Degradations bare_visitor_degradations;
+    Shader::Maxwell::TranslatorVisitor bare_visitor{bare_env, bare_block, bare_visitor_degradations};
     bare_visitor.NOP(bare.instructions.at(bare.source_instruction_offsets[2]));
     REQUIRE(bare_block.Instructions().empty());
     // A WARPSYNC that a branch does reach is not bare: the lowering still rejects it.
@@ -2243,7 +2268,8 @@ TEST_CASE("Native scaled multiplication preserves captured power-of-two scales",
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.ALD(lowered.instructions[0]);
     visitor.FMUL_reg(lowered.instructions[1]);
     visitor.AST(lowered.instructions[2]);
@@ -2266,7 +2292,8 @@ TEST_CASE("Native integer multiply preserves high words and modular multiply-add
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (const auto word : lowered.instructions) {
         using Shader::Maxwell::Opcode;
         switch (Shader::Maxwell::Decode(word)) {
@@ -2342,7 +2369,8 @@ TEST_CASE("Native uniform constants keep their indexed load and arithmetic value
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (const auto word : lowered.instructions) {
         using Shader::Maxwell::Opcode;
         switch (Shader::Maxwell::Decode(word)) {
@@ -2379,7 +2407,8 @@ TEST_CASE("Native predicate-output LUTs preserve boolean bit tests", "[native-sh
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (const auto word : lowered.instructions) {
         using Shader::Maxwell::Opcode;
         switch (Shader::Maxwell::Decode(word)) {
@@ -2446,7 +2475,8 @@ TEST_CASE("Native cube sampling preserves XYZ, explicit LOD, and split color des
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (const auto word : lowered.instructions) {
         using Shader::Maxwell::Opcode;
         switch (Shader::Maxwell::Decode(word)) {
@@ -2593,7 +2623,8 @@ TEST_CASE("Native register-to-predicate writes only masked predicate bits", "[na
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.R2P_imm(lowered.instructions[0]);
     for (u32 value = 0; value < 128; ++value) {
         std::array<bool, 7> predicates{true, false, true, false, true, false, true};
@@ -2636,7 +2667,8 @@ TEST_CASE("Native 2D explicit LOD sampling preserves its paired coordinates", "[
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.TEXS(lowered.instructions[0]);
     u32 samples = 0;
     for (const auto& inst : block.Instructions()) {
@@ -2665,7 +2697,8 @@ TEST_CASE("Native warp uniform transfers use the first selected active lane and 
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (const auto word : lowered.instructions) {
         using Shader::Maxwell::Opcode;
         switch (Shader::Maxwell::Decode(word)) {
@@ -2733,7 +2766,8 @@ TEST_CASE("Native uniform 64-bit loads populate consecutive registers", "[native
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     for (const auto word : lowered.instructions) {
         using Shader::Maxwell::Opcode;
         switch (Shader::Maxwell::Decode(word)) {
@@ -2759,7 +2793,8 @@ TEST_CASE("Native texture dimension queries retain mip input and width-height ou
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.TXQ(lowered.instructions[0]);
     std::vector<std::pair<u32, u32>> outputs;
     u32 queries = 0;
@@ -2802,7 +2837,8 @@ TEST_CASE("Native scalar global stores retain both uniform address words and sou
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.STG(lowered.instructions.front());
     std::vector<u32> registers;
     u32 stores{};
@@ -3377,7 +3413,8 @@ TEST_CASE("Native predicated loop exits retain cleanup and the active reconverge
         Shader::ObjectPool<IR::Inst> immediate_pool;
         IR::Block immediate_block{immediate_pool};
         EmptyEnvironment immediate_env;
-        Shader::Maxwell::TranslatorVisitor immediate_visitor{immediate_env, immediate_block};
+        Shader::Degradations immediate_visitor_degradations;
+        Shader::Maxwell::TranslatorVisitor immediate_visitor{immediate_env, immediate_block, immediate_visitor_degradations};
         immediate_visitor.MOV32I(word);
         u32 immediate_writes = 0;
         for (const auto& inst : immediate_block.Instructions()) {
@@ -4930,7 +4967,8 @@ TEST_CASE("Native local spill retains byte address data and execution predicate"
     public:
         u32 LocalMemorySize() const override { return 32; }
     } env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.STL(lowered.instructions[0]);
     visitor.LDL(lowered.instructions[1]);
     u32 loads{}, stores{};
@@ -4981,7 +5019,8 @@ TEST_CASE("Native predicated half ReLU guards its complete expansion including p
         Shader::ObjectPool<IR::Inst> pool;
         IR::Block block{pool};
         EmptyEnvironment env;
-        Shader::Maxwell::TranslatorVisitor visitor{env, block};
+        Shader::Degradations degradations;
+        Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
         for (size_t i = 1; i + 1 < lowered.instructions.size(); ++i) {
             const u64 word = lowered.instructions[i];
             REQUIRE(((word >> 16) & 15) == 7);
@@ -5122,7 +5161,8 @@ TEST_CASE("Native IPA centroid preserves the varying and reciprocal W sampling l
             REQUIRE(lowered);
             Shader::ObjectPool<IR::Inst> pool;
             IR::Block block{pool};
-            Shader::Maxwell::TranslatorVisitor visitor{env, block};
+            Shader::Degradations degradations;
+            Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
             visitor.IPA(lowered.instructions.front());
             ScalarNativeMachine machine;
             const auto bits = [](float x) { return std::bit_cast<u32>(x); };
@@ -5161,7 +5201,8 @@ TEST_CASE("Native IPA location extension leaves legacy Maxwell attribute reads u
     } env;
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
-    Shader::Maxwell::TranslatorVisitor visitor{env,block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.IPA(lowered.instructions.front());
     ScalarNativeMachine machine;
     for (u32 attr = 0; attr < 128; ++attr) {
@@ -5206,7 +5247,8 @@ TEST_CASE("Native constant interpolation retains attribute and flat input behavi
     } env;
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.IPA(lowered.instructions[0]);
     u32 reads{};
     for (const auto& inst : block.Instructions()) {
@@ -5314,7 +5356,8 @@ TEST_CASE("Native predicated uniform address arithmetic uses the selected unifor
             IR::Block block{pool};
             const std::span prefix{lowered.instructions.data(), size_t{4}};
             EmptyEnvironment env;
-            Shader::Maxwell::TranslatorVisitor visitor{env, block};
+            Shader::Degradations degradations;
+            Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
             visitor.P2R_imm(prefix[0]);
             visitor.SHR_imm(prefix[1]);
             visitor.SHL_imm(prefix[2]);
@@ -5759,7 +5802,8 @@ TEST_CASE("Native uniform moves read the zero register without aliasing the bank
         Shader::ObjectPool<IR::Inst> pool;
         IR::Block block{pool};
         EmptyEnvironment env;
-        Shader::Maxwell::TranslatorVisitor visitor{env, block};
+        Shader::Degradations degradations;
+        Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
         visitor.MOV_reg(lowered.instructions[0]);
         ScalarNativeMachine machine;
         machine.regs.fill(0xa5a5a5a5);
@@ -12101,7 +12145,8 @@ TEST_CASE("Native scaled multiplication preserves captured power-of-two scales (
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.ALD(lowered.instructions[0]);
     visitor.FMUL_reg(lowered.instructions[1]);
     visitor.AST(lowered.instructions[2]);
@@ -12119,7 +12164,8 @@ TEST_CASE("Native register-to-predicate writes only masked predicate bits (main 
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.R2P_imm(lowered.instructions[0]);
     for (u32 value = 0; value < 128; ++value) {
         std::array<bool, 7> predicates{true, false, true, false, true, false, true};
@@ -13819,7 +13865,8 @@ TEST_CASE("Native mip count queries preserve aliased input and scalar output", "
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     visitor.TXQ(lowered.instructions[0]);
     u32 queries = 0, writes = 0;
     for (const auto& inst : block.Instructions()) {
@@ -13855,7 +13902,8 @@ TEST_CASE("Native mip count queries preserve aliased input and scalar output", "
     Shader::ObjectPool<IR::Inst> indirect_pool;
     IR::Block indirect_block{indirect_pool};
     EmptyEnvironment indirect_env;
-    Shader::Maxwell::TranslatorVisitor indirect_visitor{indirect_env, indirect_block};
+    Shader::Degradations indirect_visitor_degradations;
+    Shader::Maxwell::TranslatorVisitor indirect_visitor{indirect_env, indirect_block, indirect_visitor_degradations};
     indirect_visitor.TXQ(indirect_lowered.instructions[0]);
     indirect_visitor.MOV_reg(indirect_lowered.instructions[1]);
     u32 indirect_queries = 0;
@@ -15303,7 +15351,8 @@ TEST_CASE("Native uniform float comparison retains unordered GE and float output
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     EmptyEnvironment env;
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     u32 comparisons{};
     for (auto word : lowered.instructions) {
         if (Shader::Maxwell::Decode(word) != Shader::Maxwell::Opcode::FSET_reg) continue;
@@ -16651,7 +16700,8 @@ TEST_CASE("Resolution scaling preserves repeated shuffles of shared and independ
     } env;
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
-    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
     // Real legacy Maxwell IPA, bypassing native lowering. The active scaling path calls RescalingPass below.
     visitor.IPA(0xe000000000000000ULL | (u64{static_cast<u32>(IR::Attribute::PositionX)} << 30) | (u64{255} << 20));
     visitor.IPA(0xe000000000000000ULL | 1 | (u64{static_cast<u32>(IR::Attribute::PositionY)} << 30) | (u64{255} << 20));
@@ -16803,7 +16853,8 @@ TEST_CASE("Half predicate H_AND matches independent truth tables on legacy and n
             Shader::ObjectPool<IR::Inst> pool;IR::Block block{pool};
             if(form==0) {
                 // Direct Maxwell register instruction, no native lowering or native environment.
-                Shader::Maxwell::TranslatorVisitor visitor{env,block};
+                Shader::Degradations degradations;
+                Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
                 visitor.HSETP2_reg(0x5d20000000000000ULL | 1 | (u64{15}<<8) | (u64{20}<<20) |
                     (u64{4}<<35) | (u64{accumulator}<<39) | (u64{negate}<<42) | (u64{combine}<<45) | (u64{horizontal}<<49));
             } else {
@@ -17021,7 +17072,8 @@ TEST_CASE("The stage buffer pseudo instruction translates only in task and mesh 
         Shader::ObjectPool<IR::Inst> pool;
         IR::Block block{pool};
         StageEnvironment env{stage};
-        Shader::Maxwell::TranslatorVisitor visitor{env, block};
+        Shader::Degradations degradations;
+        Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
         visitor.ISBE_nx2(word);
         std::vector<IR::Opcode> opcodes;
         for (const IR::Inst& inst : block) opcodes.push_back(inst.GetOpcode());
@@ -17641,7 +17693,8 @@ TEST_CASE("Task and mesh programs converge every exit on one return", "[native-s
         Shader::ObjectPool<IR::Block> block_pool;
         Shader::Maxwell::Flow::CFG cfg{env, flow_pool, 0x50};
         Shader::HostTranslateInfo host;
-        const auto list = Shader::Maxwell::BuildASL(inst_pool, block_pool, env, cfg, host);
+        Shader::Degradations degradations;
+        const auto list = Shader::Maxwell::BuildASL(inst_pool, block_pool, env, cfg, host, degradations);
         u32 count = 0;
         for (const auto& node : list) count += node.type == IR::AbstractSyntaxNode::Type::Return;
         return count;

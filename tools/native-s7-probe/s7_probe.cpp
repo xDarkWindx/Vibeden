@@ -209,7 +209,8 @@ TEST_CASE("S7 c2f00 tail", "[s7run]") {
         Shader::ObjectPool<IR::Inst> pool;
         IR::Block block{pool};
         EmptyEnvironment env;
-        Shader::Maxwell::TranslatorVisitor visitor{env, block};
+        Shader::Degradations degradations;
+        Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
         switch (opcode) {
 #define INST(name, cute, encode) case Shader::Maxwell::Opcode::name: visitor.name(word); break;
 #include "shader_recompiler/frontend/maxwell/maxwell.inc"
@@ -311,7 +312,8 @@ TEST_CASE("S7 generic tail", "[s7gen]") {
         Shader::ObjectPool<IR::Inst> pool;
         IR::Block block{pool};
         EmptyEnvironment env;
-        Shader::Maxwell::TranslatorVisitor visitor{env, block};
+        Shader::Degradations degradations;
+        Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
         switch (opcode) {
 #define INST(name, cute, encode) case Shader::Maxwell::Opcode::name: visitor.name(word); break;
 #include "shader_recompiler/frontend/maxwell/maxwell.inc"
@@ -347,7 +349,8 @@ TEST_CASE("S7 sweep", "[s7sweep]") {
             Shader::ObjectPool<IR::Inst> pool;
             IR::Block block{pool};
             EmptyEnvironment env;
-            Shader::Maxwell::TranslatorVisitor visitor{env, block};
+            Shader::Degradations degradations;
+            Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
             switch (opcode) {
 #define INST(name, cute, encode) case Shader::Maxwell::Opcode::name: visitor.name(word); break;
 #include "shader_recompiler/frontend/maxwell/maxwell.inc"

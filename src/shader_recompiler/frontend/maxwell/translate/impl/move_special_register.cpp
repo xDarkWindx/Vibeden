@@ -110,7 +110,7 @@ enum class SpecialRegister : u64 {
     SR_CIRCULARQUEUEENTRYADDRESSHIGH = 99,
 };
 
-[[nodiscard]] IR::U32 Read(IR::IREmitter& ir, SpecialRegister special_register) {
+[[nodiscard]] IR::U32 Read(IR::IREmitter& ir, SpecialRegister special_register, Degradations& degradations) {
     switch (special_register) {
     case SpecialRegister::SR_INVOCATION_ID:
         return ir.InvocationId();
@@ -138,10 +138,10 @@ enum class SpecialRegister : u64 {
     case SpecialRegister::SR_CTAID_Z:
         return ir.WorkgroupIdZ();
     case SpecialRegister::SR_WSCALEFACTOR_XY:
-        LOG_WARNING(Shader, "(STUBBED) SR_WSCALEFACTOR_XY");
+        // Recorded by the SPIR-V backend, which emits the constant (system_value_stubbed), for the reads that survive.
         return ir.SR_WScaleFactorXY();
     case SpecialRegister::SR_WSCALEFACTOR_Z:
-        LOG_WARNING(Shader, "(STUBBED) SR_WSCALEFACTOR_Z");
+        // Recorded by the SPIR-V backend, as SR_WSCALEFACTOR_XY.
         return ir.SR_WScaleFactorZ();
     case SpecialRegister::SR_LANEID:
         return ir.LaneId();
@@ -158,10 +158,10 @@ enum class SpecialRegister : u64 {
     case SpecialRegister::SR_Y_DIRECTION:
         return ir.BitCast<IR::U32>(ir.YDirection());
     case SpecialRegister::SR_AFFINITY:
-        LOG_WARNING(Shader, "(STUBBED) SR_AFFINITY");
+        degradations.Record(Degradation::SpecialRegisterAffinityZero);
         return ir.Imm32(0); // This is the default value hardware returns.
     default:
-        LOG_CRITICAL(Shader, "(STUBBED) Special register {}", special_register);
+        degradations.Record(Degradation::SpecialRegisterUnknownZero);
         return ir.Imm32(0); // This is the default value hardware returns.
     }
 }
@@ -174,7 +174,7 @@ void TranslatorVisitor::S2R(u64 insn) {
         BitField<20, 8, SpecialRegister> src_reg;
     } const s2r{insn};
 
-    X(s2r.dest_reg, Read(ir, s2r.src_reg));
+    X(s2r.dest_reg, Read(ir, s2r.src_reg, degradations));
 }
 
 } // namespace Shader::Maxwell

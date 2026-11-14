@@ -47,7 +47,8 @@ void TranslatorVisitor::VOTE(u64 insn) {
 }
 
 void TranslatorVisitor::VOTE_vtg(u64) {
-    LOG_WARNING(Shader, "(STUBBED) called");
+    // S16.16 M-10: the vote of a vertex, tessellation or geometry program writes nothing.
+    Degrade(Degradation::VoteVtgSkipped);
 }
 
 } // namespace Shader::Maxwell

@@ -200,7 +200,7 @@ void TranslatorVisitor::R2B(u64) {
 }
 
 void TranslatorVisitor::RAM(u64) {
-    LOG_WARNING(Shader, "(STUBBED) RAM Instruction");
+    Degrade(Degradation::ActiveMaskInstructionSkipped);
 }
 
 void TranslatorVisitor::RET(u64) {
@@ -212,7 +212,7 @@ void TranslatorVisitor::RTT(u64) {
 }
 
 void TranslatorVisitor::SAM(u64) {
-    LOG_WARNING(Shader, "(STUBBED) SAM Instruction");
+    Degrade(Degradation::ActiveMaskInstructionSkipped);
 }
 
 void TranslatorVisitor::SETCRSPTR(u64) {
