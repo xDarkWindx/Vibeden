@@ -32,7 +32,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | famílias nativas do Ocarina e B4 task/mesh | `aprovado`; pareceres anteriores preservados; lote curto e deltas SHR/F2I/voto uniforme/subgrupos aprovados em S15.78; validações e defeitos visuais restantes em `windows-pending.md` | S15.60, S15.62, S15.78 |
-| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; S16-B1 fechado no delta; ferramenta de prova com S16-B2 (tardio), identidade da referência. Código das peças preserva o parecer S16.47 | S16.47–S16.50 |
+| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; S16-B1 fechado no delta; ferramenta de prova com S16-B2 (tardio), identidade da referência (fechamento do planejador em S16.51, correção no codador). Código das peças preserva o parecer S16.47 | S16.47–S16.51 |
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
@@ -9915,3 +9915,23 @@ diff; foram conferidos, não repetidos. Isso encerra o erro de S16-B1, não os d
 **Rodou:** só a nova sonda de identidade, script real com CXX de controle como o harness existente: nomes diferentes
 retornam 1; mesmo nome retorna 0 indevido e a base muda. **Não rodou:** testes/mutações/corpus já relatados, lowering,
 backend, MSVC, GPU ou jogo. Receita e limites: `history/reviewer-structure-2026-11-14.md` 4.1. Próximos ids: S16-B3/D8.
+
+### S16.51 S16-B2: fechamento do planejador, a referência da prova não é tocada pela publicação (planejador, 2026-11-14; sobre `356fbfd`)
+
+- **Problema (verificado):** `tools/native-lowering-diff/proof.sh` publica o arquivo de digests (`mv`) antes do `cmp`
+  com a base e não exige que os dois caminhos sejam arquivos diferentes; com o mesmo arquivo, a base é substituída e
+  comparada consigo mesma. A sonda do revisor (`history/reviewer-structure-2026-11-14.md` 4.1) é relato dele.
+- **Decisão:** aceito sem contestação, com as duas proteções, porque cada uma cobre o que a outra não cobre.
+- **Mecanismo:** (1) **colisão recusada:** se o arquivo de saída e a base designam o mesmo arquivo (caminho igual,
+  caminho normalizado, link simbólico ou link físico), saída 2 antes de rodar o `hash`, sem tocar em nada; a
+  comparação é por identidade do arquivo, não por texto do caminho. (2) **comparar antes de publicar:** o `cmp` e o
+  `diff` usam o arquivo novo ainda na pasta de trabalho contra a base; só depois vem o `mv`. O arquivo de saída é
+  publicado nos dois resultados (igual e diferente), como hoje.
+- **Não muda:** os códigos de saída, as mensagens `EQUAL`/`DIFFERENT`, o formato, o que S16.48 fechou.
+- **Testes:** casos novos em `proof_tests.sh`: saída igual à base por caminho idêntico, por caminho com `./` e `..`, por
+  link simbólico e por link físico, todos com produtor completo e digests diferentes: saída 2 e a base intacta byte a
+  byte; os 15 casos existentes continuam passando. Mutações: tirar a recusa da colisão derruba os quatro; voltar o `mv`
+  para antes do `cmp` é derrubado por um caso que confere a ordem (se nenhum caso existente a distinguir com arquivos
+  separados, o relato diz que essa proteção é só por leitura, sem inventar caso que não a exercite).
+- **Pare se:** a identidade de arquivo não for testável de forma portátil no `sh` do harness.
+

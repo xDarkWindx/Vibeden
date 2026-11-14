@@ -4,7 +4,7 @@
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Smell-D19: reinício do relatório por partida | `bloqueado`; Stats-B1, contadores de intervalo sobrevivem à sessão | planejador/codador | 3.24 |
+| Smell-D19: reinício do relatório por partida | `bloqueado`; Stats-B1, contadores de intervalo sobrevivem à sessão (fechamento do planejador em 3.25, correção no codador) | codador | 3.24, 3.25 |
 
 **Estado (2026-11-07, planejador).** Este plano nasceu no eden-fefw; o branch `perf/back-thread-split` e os commits
 das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do que vale hoje:
@@ -577,6 +577,41 @@ validação da L4 (`l4-policy-design.md` 5.17). É o perfil novo do item B7 de `
 **Rodou:** corpo real de `BeginSession` extraído sem alteração, tipos reais e globais mínimos em C++20/O2: draws zera,
 fences 400 e samples 800 persistem; controle limpo dá zero. **Não rodou:** `Report` completo, suítes já relatadas,
 emulador, MSVC ou jogo. Sonda e limites em `history/reviewer-structure-2026-11-14.md` 4.2. Próximos ids: Stats-B2/D1.
+
+### 3.25 Stats-B1: fechamento do planejador, o primeiro relatório da partida esvazia os contadores de intervalo (planejador, 2026-11-14; sobre `356fbfd`)
+
+- **Problema (verificado):** `back_thread_stats.cpp`: `BeginSession` zera `window_time`, `window_stamp` e `draw_thread`;
+  `shared` é global e os contadores que `Report` lê com `Take` ficam com o resíduo da partida anterior. O ramo do
+  primeiro relatório (`window_stamp == 0`) só abre a janela. A sonda do revisor
+  (`history/reviewer-structure-2026-11-14.md` 4.2) é relato dele.
+- **Decisão:** aceito sem contestação. **Não se escreve uma lista dos contadores de intervalo** (são cerca de 200
+  `Take` em `Report`, e uma segunda lista à mão é o defeito de S16.20.2): quem define "contador de intervalo" é o próprio
+  `Report`, pelo `Take`.
+- **Mecanismo:** (1) o corpo de `Report` passa a servir a dois usos, o relatório e o **esvaziamento**: o mesmo código
+  percorre todos os `Take` e todas as bases de diferença que ele guarda, com a emissão (as linhas de log e qualquer
+  outra saída) desligada no esvaziamento. (2) O ramo do primeiro relatório da sessão (`window_stamp == 0`) chama o
+  esvaziamento antes de abrir a janela: numerador e denominador da primeira janela começam no mesmo instante, como já
+  acontece com `draw_thread`. (3) No esvaziamento não há divisão por tempo de janela inválido (a janela ainda não
+  existe): os divisores recebem um valor fixo e o resultado é descartado. (4) Contador que `Report` não lê com `Take`
+  (totais do processo lidos por diferença em `puller.cpp`, `shared.frame`, os identificadores de intervalo de upload)
+  **não é tocado**. O codador lista no relato todo efeito de `Report` que não é `Take` nem log (o avanço de
+  `image_upload_interval`, bases guardadas, arquivos) e diz, um a um, o que o esvaziamento faz com ele e por quê.
+- **Dono, thread e lifetime:** não muda: o esvaziamento roda onde o primeiro `Report` da sessão já roda.
+  `BeginSession` continua sem tocar em `shared` (outras threads escrevem nele).
+- **Não muda:** o texto e a ordem das linhas de um relatório; o custo com as estatísticas desligadas; os relatórios
+  seguintes da mesma partida.
+- **Testes:** primeiro procure o que já compila o `back_thread_stats.cpp` real na nuvem (`frame-stats-harness`,
+  `storage-cache-harness`, a extração da sonda do revisor). O teste usa o **`Report` real**, com o log capturado: duas
+  sessões no mesmo processo; resíduo conhecido em contadores de intervalo no fim da primeira (ao menos fences e
+  amostras, os da sonda, e um de cada tipo que o relatório trate diferente); na segunda, sem atividade, o primeiro
+  relatório com janela diz zero nesses campos; com atividade nova conhecida, diz exatamente ela; um total de processo
+  lido por diferença atravessa as sessões sem ser zerado. Mutação: tirar o esvaziamento do ramo do primeiro relatório
+  derruba o caso por asserção.
+- **Validação:** `msvc-check` sobre a entrega. Windows: nenhuma partida própria; a próxima rodada com duas partidas no
+  mesmo processo mostra o primeiro intervalo da segunda sem taxas herdadas.
+- **Pare se:** o `Report` real não puder ser compilado na nuvem nem com substitutos de log (aí o teste pede extrair a
+  aritmética para cabeçalho puro, que é outro desenho); ou se o esvaziamento exigir tocar `shared` fora da thread do
+  relatório.
 
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 
