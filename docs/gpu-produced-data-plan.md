@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `bloqueado`; corte/base de 15.12 aceitos; proveniência desde o começo da sessão (CL-B2) e quarto limite decidido pelo usuário (CL-B1) em 15.15, delta com o revisor | revisor | 15.14, 15.15 |
+| Consumidor de command lists GPU, seção 15 | `aprovado`; desenho da etapa 1, CL-B1/B2 fechados dentro das decisões do usuário; falta implementação e validação | planejador | 15.16; fechamento 15.13 + 15.15 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -2174,3 +2174,43 @@ escritas antes da inscrição, consumidas por entradas diferentes: cada uma com 
 (página conhecida antes do flush) como controle; mutação que faz o download apagar `gpu_written_words` e mutação que
 registra só em página de lista, as duas derrubando casos. Primeira leitura fora da janela: confere o comportamento
 decidido (palavras da submissão nesses bytes, contador e linha de log uma vez por página), não só o contador.
+
+### 15.16 Parecer do delta final de CL-B1/B2 sobre `c70f8c2` (revisor, 2026-11-14; caixa 37)
+
+**Veredito:** aprovado, **desenho da etapa 1**. [B] abertos nesta peça: nenhum. CL-B1 e CL-B2 fechados no recorte
+15.13 + 15.15. Não é aprovação de código nem da etapa 2; implementação e validação continuam devidas.
+
+- **CL-B1 (decisão do usuário):** 15.15 registra explicitamente a aceitação do quarto limite, com o caso, o efeito
+  na primeira entrada, contador/log por página, modo exato da janela como contorno e condição que o retoma. A
+  divergência de escopo apontada em 15.14 está resolvida. Não reabro o corte/base de 15.12 nem exijo suspender essa
+  primeira entrada contra a decisão. A política continua `cut`, sem afirmar exatidão nos quatro limites declarados.
+- **CL-B2 (verificado no desenho):** o registro `gpu_written_words` começa em toda escrita registrada pelo cache,
+  antes de qualquer inscrição como página de lista. Download e escrita CPU não o apagam; reset é por sessão.
+  Portanto, no caso A0 submetido/P→A1/CPU-read→download/corte/fetch, o flush anterior pode limpar sujeira, mas não
+  retira a faixa usada na composição: os bytes já baixados A1 substituem A0. A outra região escrita antes de a página
+  ser reconhecida também permanece representada. Isso resolve os dois contraexemplos de inicialização de 15.14.
+- **Separação de efeitos (verificado):** a memoização nova só poupa o `Add` idempotente da proveniência/bits. Não
+  altera a obrigação de cada nova escrita em página de lista alimentar novamente o conjunto de sujeira e o tracker
+  para download, já aceita em 15.13. Não confundir “faixa já conhecida como escrita” com “conteúdo atual já baixado”.
+  O caminho de download local (`DownloadBufferMemory`/`ReadDownload`) continua responsável pela conclusão e visibilidade
+  CPU; não se introduz staging privado nem canal pendente nesta etapa.
+- **Testes futuros:** os dois casos de bootstrap, o controle com página conhecida antes do flush e as duas mutações
+  propostas distinguem proveniência persistente de sujeira. O oráculo deve conservar A1 independentemente de ambos
+  os conjuntos. O teste do quarto limite confere palavras, contador e log, como a decisão pede. Esses testes ainda
+  não rodaram, pois não há implementação neste delta; serão conferidos na revisão do diff.
+- **[D] CL-D4 — alcance do contador de reuso.** 15.15 mantém a contagem apenas em páginas já conhecidas como listas,
+  enquanto a proveniência passa a existir globalmente. Uma CPU write anterior à primeira inscrição pode não ser
+  contada; zero nesse contador não prova ausência de reuso na primeira composição. É limite da detecção, não nova
+  oposição ao reuso aceito pelo usuário. Alternativa: explicitar esse alcance no contador/log e, se necessário à
+  investigação, guardar evidência suficiente para a primeira classificação. Não ampliar o aceite a “nenhum reuso”.
+- **Custo e arquitetura:** o novo conjunto usa a estrutura de intervalos já disponível (`Common::RangeSet` fornece
+  Add/Clear/Intersects/ForEachInRange); não precisa de implementação paralela de intervalos. Crescimento até as faixas
+  tocadas na sessão e memoização estão declarados, com contadores. São custos por escrita e por interseção, ainda sem
+  medida; as rodadas de 15.9/15.13 continuam devidas, inclusive no Bananza. CL-D3 mantém seu encaminhamento anterior.
+- **Fora do delta:** nenhum achado crítico novo. Escritas CPU posteriores à submissão sobre região de proveniência,
+  remapeamento e retomada permanecem os limites aceitos, sem serem promovidos a garantias pelo registro pegajoso.
+
+**Rodou:** só leitura do delta 15.15 contra 15.12–15.14 e dos contratos locais de intervalo/download; `git diff --check`
+limpo. **Não rodou:** modelo/harnesses, mutações, MSVC, GPU, jogo ou A/B: só desenho mudou e não há suspeita de execução
+anterior a repetir. Nenhum código ou dado real alterado pelo revisor. Próximos ids: CL-B5/D5. Só [B] de delta ou novo
+mecanismo/contrato volta antes de codar; deixas são decididas pelo planejador e conferidas no diff.
