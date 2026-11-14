@@ -42,9 +42,9 @@ Como medir em casa, o que cada número diz e que ferramenta liga o quê. O usuá
   save na praça; o log a mostra como `Booting game: 04007EF01F8AE000 | main (64-bit)`, sem o nome do jogo, porque
   título carregado pela pasta não traz metadados (o ID continua certo). A outra é a que o usuário joga normalmente,
   com outro save: partida dela não serve de medida da praça. O Pokopia também é carregado pela pasta.
-- Ponto de medida: FE ~25 s depois de carregar o save, parado; Bananza ~40 s parado na caverna; Ocarina ~30 s **andando**
-  pela cena 3D depois do save (parado engana: os draws por quadro sobem ~4 vezes ao andar,
-  `docs/gpu-contract-inventory.md` 7.5.26); fechar pelo menu.
+- Ponto de medida: FE ~25 s depois de carregar o save, parado; Bananza ~40 s parado na caverna; Ocarina ~30 s **parado na
+  sacada** (usuário, 2026-11-14; o ponto "andando pela cena 3D", de `docs/gpu-contract-inventory.md` 7.5.26, foi
+  aposentado: linha antiga de `windows-pending.md` que diz "andando" vale como "na sacada"); fechar pelo menu.
 - `EDEN_BACK_THREAD_STATS=1` nos dois braços de um A/B.
 - **Alinhamento:** o primeiro relatório acima de 40 mil draws/s é o início da cena; descarte-o e use os 5 seguintes. Cena
   que não chega a isso (Ocarina): janela dita em segundos do log.

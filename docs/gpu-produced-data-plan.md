@@ -1608,3 +1608,17 @@ Contagens não repetidas. Decisões sobre o que o relato deixou ao planejador:
 - **Preexistentes, fora do item:** `command-list-harness` não compila desde `84c9e69c` e um caso do
   `back-stats-harness` falha na base `2c04ac5` (relato 15.18). Ficam como estão até a revisão do diff; o planejador abre
   item se o revisor confirmar.
+
+### 15.20 Regressão relatada no Windows (usuário, 2026-11-14; registrada pelo planejador)
+
+**Relato do usuário, sem log ainda:** com o build depois da etapa 1, o FE não passa de 7 FPS (era ~18 na praça em
+`73a8ed95`, `draw-path-plan.md` 7.3) e o Ocarina tem várias pedras que viraram "lava" brilhante.
+**Suspeito (verificado):** entre `73a8ed95` e a ponta, o único código em `src/` são os 7 commits da etapa 1, com o
+padrão `cut`. **Hipótese do planejador (a conferir com os logs):** o bit pegajoso e a proveniência são marcados pelo
+alcance inteiro do binding de storage (`MarkWrittenBuffer` com `binding.size`), não pelo que a GPU escreveu. Se um
+ring de pushbuffer cai dentro desse alcance, (1) toda entrada vira positiva e drena a trás (FE a 7 FPS) e (2) a
+composição troca bytes da cópia da submissão pelos da memória atual, que a CPU já reescreveu (comandos de outro
+quadro: imagem errada). O que a derrubaria: `positive` baixo na linha `GPU-written command lists (15.13)`.
+**Primeiro passo, sem recompilar:** FE na praça e Ocarina parado na sacada com `EDEN_POLICY=gpu_written_lists=off`, mais
+uma partida de cada sem a variável, perfil `base` (o nível 1 já imprime a linha do item). Se `off` resolve,
+o padrão volta a `off` (mecânico, do planejador) até a correção, e o defeito entra no parecer 39 como [B].
