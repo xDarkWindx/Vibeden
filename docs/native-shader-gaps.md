@@ -9356,3 +9356,52 @@ cada um falhando sob mutação. `msvc-check`. Nenhum desses commits muda a tradu
 
 **No Windows (depois):** uma partida por chave no lugar da piscada, só se ela continuar com a fase 2 de M17.
 
+### S16.38 Relato: as três chaves de bissecção de S16.37 (codador, 2026-11-14; `76e2f1b0..72083ed2`)
+
+```text
+Item: S16.37 (chaves de bissecção). Commits: `76e2f1b0..72083ed2` (3 commits, um por chave, branch `refactor-lowering`). Relato: `native-shader-gaps.md` S16.38.
+Harnesses: policy-harness: 51, 52 e 53 casos (658 asserções no último), -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12, scenarios.py verde, um por commit; clear-cover-harness: 71 casos / 2.393 asserções, seis execuções; cq-harness: as três suítes passam nos seis builds (front_instance_loop 8 casos / 48.055 asserções); ir_suite [buffer-texture-view]: 3 casos / 1.988 asserções.
+Mutações: 29 de 29 rodadas derrubadas por asserção: 26 novas ou com o padrão atualizado (15 do registro de políticas, 5 da decisão de P-2a, 2 de C-2, 4 da seleção da view) e 3 antigas da mesma área; controles sem mutação 0.
+msvc-check: 0 finding(s) em cada commit (contra o pai); `--all-lines` em `vk_texture_cache_base.cpp`, `vk_graphics_pipeline.cpp` e `vk_compute_pipeline.cpp`: 0 finding(s).
+Não compilou na nuvem: `texture_cache.h` e `texture_cache_base.h` (templates), `maxwell_3d.cpp`, `pipeline_helper.h`, `vk_graphics_pipeline.*`, `vk_compute_pipeline.*`, `back_thread_stats.cpp` (sintaxe pelo msvc-check).
+Só o Windows confirma: a linha `[Policy] effective` com as três entradas e cada modo agindo no jogo.
+Custo esperado: nenhum caminho por draw ou por método novo com os padrões (um `bool` constante por pipeline, por cache de texturas e por estado da frente; um `&&` a mais na decisão de C-2 e na de P-2a).
+Lacunas locais decididas: onde cada consumidor guarda o valor; o que "null age" conta (abaixo).
+Parei por: fim da entrega.
+```
+
+**As três chaves (cada uma idêntica ao comportamento de hoje no padrão; verificado por leitura e por caso).**
+
+| política | padrão (hoje) | modo de bissecção | quem guarda o valor | o que volta |
+| --- | --- | --- | --- | --- |
+| `alias_copy_upload` (`76e2f1b0`) | `skip` | `upload` | `TextureCache`, membro `const` lido na construção | antes de `0cd4d43c`: a imagem nova do `JoinImages` sempre recebe o envio da memória do jogo. `0cd4d43c` só reordenou o registro dos aliases (comportamento igual); o pulo é de `a7d8fd81`. O clear que cobre a imagem continua pulando nos dois modos |
+| `front_instance_loop` (`0eb0903b`) | `on` | `off` | `FrontInstanceLoop::Tracker` (`SetSkipping`), posto por `Maxwell3D::Front` ao criar o estado da frente | antes de `84c9e69c`: `SkipExecutable` nunca devolve `true`, então `FrontWrite` segue o caminho de antes para as três escritas (mandada, `instance_pending` e registradores como antes, a trás limpa as falhas nativas como antes). O rastreador ainda segue o modo de draw, sem decidir nada; `Reset` não muda a chave |
+| `buffer_table_depth_compare` (`72083ed2`) | `bind` | `null` | cada pipeline do Vulkan (gráficos e compute), membro `const` lido na criação, passado a `PushImageDescriptors` | descritor de comparação de profundidade de tabela em buffer liga a view nula onde ligaria uma view; contador `depth compare off by policy (S16.37)` |
+
+**Decisões locais.**
+- **`buffer_table_depth_compare=null` age só onde muda a ligação:** registro que já seria nulo pelo motivo próprio (S13.47)
+  fica com o motivo dele; o contador novo diz quantas ligações a política tirou. Com `buffer_table_depth_on_color=bind`, a
+  view de cor que seria ligada também vira nula.
+- **Valor guardado:** P-2a no cache de texturas (um por processo), C-2 no estado da frente (recriado a cada início do
+  split), a tabela em cada pipeline. A leitura de `buffer_table_depth_on_color` em `PushImageDescriptors`, que já existia
+  por chamada, ficou como estava (fora do pedido).
+- **Classificação no registro:** `skip` e `on` como `experimental` com a nota "new default; A/B against … owed before
+  main" (mudaram o padrão sem A/B, `AGENTS.md` 4); `null` como `experimental` com a nota "bisection: …".
+
+**Testes (cada um derrubado por mutação).** `alias_cover.cpp`: o mesmo alias que cobre a imagem pula no padrão e envia
+com `upload`; o clear que cobre continua pulando. `front_instance_loop.cpp`: com o rastreador desligado nenhuma escrita é
+deixada de fora e a trás acumula como a frente completa; `Reset` mantém a chave. `native_shader.cpp`: as 320 combinações
+contra a regra escrita, nos dois modos. `policy.cpp`, um caso por chave: padrão, valor selecionável, valor inválido
+recusado em ERROR com o padrão mantido, linha efetiva e índice no registro.
+
+**Não rodou.** Windows; o resto do `native_shader.cpp` (só a seleção da view mudou); frame-stats-harness (a linha D4 não
+mudou de forma).
+
+**O que a rodada no Windows precisa mostrar.** No log, `[Policy] effective: ...` terminando em `, alias_copy_upload=skip
+(origin: default; experimental: new default; A/B against upload owed before main; boundary: process),
+front_instance_loop=on (origin: default; experimental: new default; A/B against off owed before main; boundary:
+process), buffer_table_depth_compare=bind (origin: default; compat; boundary: process)`, e com cada chave a sua entrada com
+`(origin: EDEN_POLICY; ...)`. Com `EDEN_BACK_THREAD_STATS=1`: `alias_copy_upload=upload` leva a zero `Upload skipped, a
+whole alias copy covers it` na linha D1; `front_instance_loop=off` leva a zero `not sent by the front` na linha D4;
+`buffer_table_depth_compare=null` dá `depth compare off by policy (S16.37)` acima de zero na linha `Back thread tables and
+ranges` do Ocarina. Uma partida por chave no lugar da piscada (S16.37).
