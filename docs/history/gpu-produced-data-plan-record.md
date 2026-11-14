@@ -732,3 +732,40 @@ limpo. **Não rodou:** modelo/harnesses, mutações, MSVC, GPU, jogo ou A/B: só
 anterior a repetir. Nenhum código ou dado real alterado pelo revisor. Próximos ids: CL-B5/D5. Só [B] de delta ou novo
 mecanismo/contrato volta antes de codar; deixas são decididas pelo planejador e conferidas no diff.
 
+
+<!-- moved from docs/gpu-produced-data-plan.md -->
+
+### 15.19 Leitura da entrega pelo planejador (2026-11-14; sobre `daa2fdd`)
+
+Leitura superficial (`AGENTS.md` 2): relato, diff de `dma_pusher.cpp`, `gpu_split.*`, `buffer_cache.h` e `vk_rasterizer.cpp`.
+Contagens não repetidas. Decisões sobre o que o relato deixou ao planejador:
+
+- **Inscrição das páginas de lista pela frente, aceita.** `DmaPusher::ProcessGpuWrittenEntry` chama `GpuSplit::Drain`
+  antes de `RasterizerVulkan::ReadGpuWrittenList`, que inscreve sob a trava do cache de buffers e só depois baixa e
+  compõe (verificado no diff). Com a trás parada é o mesmo ponto do anel do `Defer`, dentro da exceção de `AGENTS.md` 4;
+  o "Pare se" de 15.13 (a página entrar antes da composição) é cumprido. O que a derrubaria: um caminho que inscreva sem o
+  `Drain` completo antes.
+- **Corte valendo para a própria entrada com `sync`, aceito.** 15.13 passo 1 dizia "a próxima entrada"; esperar já
+  nessa entrada é mais estrito, só custa a espera dela, e segue a referência citada no relato (Lichii, `NoteSync` antes da
+  decisão; hipótese quanto ao hardware). Entra na medida do aceite (sítio `DrainListCut`).
+- **Para o revisor olhar (não decidido aqui):** sem Vulkan, `RasterizerInterface::ReadGpuWrittenList` devolve
+  `nullopt` e a entrada segue pela cópia sem log nem contador, com a política dizendo `cut` (falha silenciosa, `AGENTS.md` 5.1?); e se
+  `WaitListCut` antes de toda entrada pode esperar a trás num ponto em que ela depende da frente.
+- **Preexistentes, fora do item:** `command-list-harness` não compila desde `84c9e69c` e um caso do
+  `back-stats-harness` falha na base `2c04ac5` (relato 15.18). Ficam como estão até a revisão do diff; o planejador abre
+  item se o revisor confirmar.
+
+### 15.20 Regressão relatada no Windows (usuário, 2026-11-14; registrada pelo planejador)
+
+**Relato do usuário, sem log ainda:** com o build depois da etapa 1, o FE não passa de 7 FPS (era ~18 na praça em
+`73a8ed95`, `draw-path-plan.md` 7.3) e o Ocarina tem várias pedras que viraram "lava" brilhante.
+**Suspeito (verificado):** entre `73a8ed95` e a ponta, o único código em `src/` são os 7 commits da etapa 1, com o
+padrão `cut`. **Hipótese do planejador (a conferir com os logs):** o bit pegajoso e a proveniência são marcados pelo
+alcance inteiro do binding de storage (`MarkWrittenBuffer` com `binding.size`), não pelo que a GPU escreveu. Se um
+ring de pushbuffer cai dentro desse alcance, (1) toda entrada vira positiva e drena a trás (FE a 7 FPS) e (2) a
+composição troca bytes da cópia da submissão pelos da memória atual, que a CPU já reescreveu (comandos de outro
+quadro: imagem errada). O que a derrubaria: `positive` baixo na linha `GPU-written command lists (15.13)`.
+**Primeiro passo, sem recompilar:** FE na praça e Ocarina parado na sacada com `EDEN_POLICY=gpu_written_lists=off`, mais
+uma partida de cada sem a variável, perfil `base` (o nível 1 já imprime a linha do item). Se `off` resolve,
+o padrão volta a `off` (mecânico, do planejador) até a correção, e o defeito entra no parecer 39 como [B].
+

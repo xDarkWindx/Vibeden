@@ -11,7 +11,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Chão do Bananza em Fast:** etapa 1 do consumidor de command lists escritas pela GPU | bloqueado (CL-B5 a B7): `cut` derrubou o FE a 7 FPS e quebrou pedras no Ocarina; padrão de volta a `off` (`ba89719`); próximo: desenho do delta (CL-B6, CL-B7, CL-D5) depois de achar o que marca o ring do FE | planejador | `gpu-produced-data-plan.md` 15.21 e 15.22 |
+| 1 | **Chão do Bananza em Fast:** etapa 1 do consumidor de command lists escritas pela GPU | em desenho: causa achada (o alcance inteiro dos bindings de storage marcava o ring de comandos do FE como escrito pela GPU); delta 15.23 (marcar só o que o cache sabe, como a referência) com o revisor (pedido 40); padrão `off` (`ba89719`) até o aceite | revisor, depois codador | `gpu-produced-data-plan.md` 15.22 e 15.23 |
 | 2 | **Rodada de velocidade do Ocarina** (itens V): já no `dev` por cherry-pick, sem revisão do diff e sem build do usuário | escrever o pedido ao revisor quando a caixa dele esvaziar (V2.1, V3, V4, V7 passo 1, V8.3, V9, V10.3); rodada W.2 na sacada com `EDEN_BACK_THREAD_STATS=3` | planejador de desempenho, depois revisor e usuário | `speed-round.md` (quadro, I, W.2) |
 | 3 | **Caminho do draw** (DP0 a DP6): draw guardado, escritas de macro em bloco e custos fixos; 30 dos 42 ms da trás na sacada | plano em rascunho, revisto pelo usuário (camadas e fronteiras, 3.1 a 3.3), ainda sem revisor; rodada de DP0 feita e lida (7.3): seções sim, draw inteiro não; DP2 só nos draws com tabela compacta; próximo: simulação separada por tabela e os handlers `0x6c3` e `0x556` | planejador de desempenho, codador | `draw-path-plan.md` |
 | 4 | **Fila de desempenho** fora da rodada | na ordem de `perf-ledger.md` M.2; a rodada de velocidade executa parte dela (V8.2) | planejador | `perf-ledger.md` M.2 |
@@ -29,7 +29,7 @@ Nenhum desenho em aberto aqui hoje.
 | De quem | O quê | Onde |
 | --- | --- | --- |
 | Codador | nada em aberto (espera o desenho do delta da etapa 1) | `inbox/coder.md` |
-| Revisor | `tools/docs-check` (38, de volta à caixa); a seguir, os diffs da rodada de velocidade (item 2) e o desenho do delta das command lists | `inbox/reviewer.md` |
+| Revisor | desenho do delta das command lists (40); a seguir, `tools/docs-check` (38) e os diffs da rodada de velocidade (item 2) | `inbox/reviewer.md` |
 | Usuário (Windows) | o lote, por item, com o que cada partida precisa mostrar | `windows-pending.md`; `speed-round.md` W.2 |
 | Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |
 
