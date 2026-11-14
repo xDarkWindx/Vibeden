@@ -293,7 +293,7 @@ struct MeshInfo {
     boost::container::static_vector<u32, 136> vertex_lines;
     boost::container::static_vector<u32, 136> primitive_lines;
     /// S15-D23: lines kept in the layout without an output (PrimitiveId, layer or viewport per vertex; point size or
-    /// position per primitive), as the reference does; the translation warns once per program.
+    /// position per primitive), as the reference does; recorded as a degradation of the program (R4).
     u32 dropped_lines{};
 
     /// Vertex indices per primitive, which is also its byte count in the map region.

@@ -29,7 +29,7 @@ void ConditionalBarrierPass(IR::Program& program) {
             for (IR::Inst& inst : node.data.block->Instructions()) {
                 if ((conditional_control_flow_count > 0 || conditional_return_count > 0) &&
                     inst.GetOpcode() == IR::Opcode::Barrier) {
-                    LOG_WARNING(Shader, "Barrier within conditional control flow");
+                    program.info.degradations.Record(Degradation::ConditionalBarrierRemoved);
                     inst.ReplaceOpcode(IR::Opcode::Identity);
                 }
             }

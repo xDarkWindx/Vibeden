@@ -17578,6 +17578,11 @@ TEST_CASE("Mesh outputs without an emission target are refused, never dropped", 
         return false;
     };
     REQUIRE_FALSE(refuses([](MeshEnvironment&) {}));
+    {
+        MeshEnvironment env{ValidMeshEnvironment()};
+        const IR::Program program{MeshProgram(env)};
+        REQUIRE(program.info.degradations.Count(Shader::Degradation::MeshHeaderLineWithoutOutput) == 0);
+    }
     REQUIRE(refuses([](MeshEnvironment& env) { env.Header()[OmapSystemC] = 0x01; }));          // clip distance 0
     REQUIRE(refuses([](MeshEnvironment& env) { env.PrimitiveHeader()[OmapSystemC] = 0x80; })); // clip distance 7
     REQUIRE(refuses([](MeshEnvironment& env) { env.Header()[OmapSystemC + 1] = 0x01; }));      // point sprite S
@@ -17593,6 +17598,8 @@ TEST_CASE("Mesh outputs without an emission target are refused, never dropped", 
         env.Header()[OmapSystemB] |= static_cast<u8>(1U << bit);
         const IR::Program program{MeshProgram(env)};
         REQUIRE(program.mesh.dropped_lines == 1);
+        // R4: the line kept without an output is a degradation of the program (informational).
+        REQUIRE(program.info.degradations.Count(Shader::Degradation::MeshHeaderLineWithoutOutput) == 1);
         REQUIRE(program.mesh.vertex_lines.size() == 10);
         REQUIRE(program.mesh.vertex_lines.front() == static_cast<u32>(IR::Attribute::PrimitiveId) + bit);
     }
@@ -17601,6 +17608,7 @@ TEST_CASE("Mesh outputs without an emission target are refused, never dropped", 
         env.PrimitiveHeader()[OmapSystemB] |= static_cast<u8>(1U << bit);
         const IR::Program program{MeshProgram(env)};
         REQUIRE(program.mesh.dropped_lines == 1);
+        REQUIRE(program.info.degradations.Count(Shader::Degradation::MeshHeaderLineWithoutOutput) == 1);
         REQUIRE(program.mesh.primitive_lines.size() == 4);
     }
     REQUIRE(refuses([](MeshEnvironment& env) { SetOutputGeneric(env.PrimitiveHeader(), 0, 0x2); })); // generic 0 twice

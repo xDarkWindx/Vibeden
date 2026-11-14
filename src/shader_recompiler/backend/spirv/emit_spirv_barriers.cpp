@@ -16,6 +16,10 @@ void MemoryBarrier(EmitContext& ctx, spv::Scope scope) {
 } // Anonymous namespace
 
 void EmitBarrier(EmitContext& ctx) {
+    if (ctx.writes_device_memory) {
+        // S16.16 M-3: the semantics below order workgroup memory only.
+        ctx.Degrade(Degradation::BarrierWithoutDeviceMemory);
+    }
     const auto execution{spv::Scope::Workgroup};
     const auto memory{spv::Scope::Workgroup};
     const auto memory_semantics{spv::MemorySemanticsMask::AcquireRelease |

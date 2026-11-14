@@ -366,6 +366,7 @@ Id CasFunction(EmitContext& ctx, Operation operation, Id value_type) {
         result = ctx.OpFMax(value_type, op_a, op_b);
         break;
     default:
+        ctx.Degrade(Degradation::UnknownCase);
         break;
     }
     ctx.OpReturnValue(result);
@@ -469,8 +470,15 @@ void VectorTypes::Define(Sirit::Module& sirit_ctx, Id base_type, std::string_vie
 EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_info_,
                          IR::Program& program, Bindings& bindings)
     : Sirit::Module(profile_.supported_spirv), profile{profile_}, runtime_info{runtime_info_},
-      stage{program.stage}, texture_rescaling_index{bindings.texture_scaling_index},
+      stage{program.stage}, degradations{program.info.degradations},
+      texture_rescaling_index{bindings.texture_scaling_index},
       image_rescaling_index{bindings.image_scaling_index} {
+    const Info& written{program.info};
+    writes_device_memory =
+        written.stores_global_memory ||
+        std::ranges::any_of(written.storage_buffers_descriptors, [](const auto& desc) { return desc.is_written; }) ||
+        std::ranges::any_of(written.image_descriptors, [](const auto& desc) { return desc.is_written; }) ||
+        std::ranges::any_of(written.image_buffer_descriptors, [](const auto& desc) { return desc.is_written; });
     const bool is_unified{profile.unified_descriptor_binding};
     u32& uniform_binding{is_unified ? bindings.unified : bindings.uniform_buffer};
     u32& storage_binding{is_unified ? bindings.unified : bindings.storage_buffer};
@@ -1034,9 +1042,13 @@ void EmitContext::DefineAttributeMemAccess(const Info& info) {
         return func;
     }};
     if (info.loads_indexed_attributes) {
+        // S16.16 M-9: an index that matches no declared attribute reads 0.0.
+        Degrade(Degradation::IndexedAttributeAccess);
         indexed_load_func = make_load();
     }
     if (info.stores_indexed_attributes) {
+        // S16.16 M-9: an index that matches no declared attribute drops the store.
+        Degrade(Degradation::IndexedAttributeAccess);
         indexed_store_func = make_store();
     }
 }

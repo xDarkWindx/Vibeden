@@ -27,6 +27,9 @@ bool StageSupportsSubgroups(EmitContext& ctx) {
                                       : ctx.stage == Stage::Mesh ? "mesh"
                                                                  : "compute");
     }
+    if (!supported) {
+        ctx.Degrade(Degradation::SingleLaneSubgroupForm);
+    }
     return supported;
 }
 

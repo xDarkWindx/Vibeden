@@ -180,7 +180,11 @@ void Lower(IR::Block& block, IR::Inst& inst) {
 void LowerFp64ToFp32(IR::Program& program) {
     for (IR::Block* const block : program.blocks) {
         for (IR::Inst& inst : block->Instructions()) {
+            const IR::Opcode before{inst.GetOpcode()};
             Lower(*block, inst);
+            if (inst.GetOpcode() != before) {
+                program.info.degradations.Record(Degradation::Fp64LoweredToFp32);
+            }
         }
     }
 }

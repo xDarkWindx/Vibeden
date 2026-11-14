@@ -440,10 +440,7 @@ void SetMeshInfo(IR::Program& program, Environment& env) {
     program.mesh.dropped_lines = AddMeshLines(env.SPH(), false, program.mesh.vertex_lines) +
                                  AddMeshLines(env.MeshPrimitiveHeader(), true, program.mesh.primitive_lines);
     if (program.mesh.dropped_lines != 0) {
-        LOG_WARNING(Shader, "Mesh program keeps {} header lines without an output (system values B: {:#04x} per "
-                            "vertex, {:#04x} per primitive), as the reference does",
-                    program.mesh.dropped_lines, env.SPH().vtg.omap_systemb.raw & 0x07u,
-                    env.MeshPrimitiveHeader().vtg.omap_systemb.raw & 0xf8u);
+        program.info.degradations.Record(Degradation::MeshHeaderLineWithoutOutput, program.mesh.dropped_lines);
     }
     // A generic location is either per vertex or per primitive: two outputs at one location are invalid SPIR-V.
     const auto generic_of = [](u32 line) -> std::optional<u32> {
@@ -585,6 +582,8 @@ IR::Program MergeDualVertexPrograms(IR::Program& vertex_a, IR::Program& vertex_b
 
     Optimization::JoinTextureInfo(result.info, vertex_b.info);
     Optimization::JoinStorageInfo(result.info, vertex_b.info);
+    // R4: the degradations the passes recorded for VertexB (the mirrored fields keep their own join, S16.17).
+    result.info.degradations.Join(vertex_b.info.degradations);
     Optimization::DeadCodeEliminationPass(result);
     if (Settings::values.renderer_debug) {
         Optimization::VerificationPass(result);

@@ -5,7 +5,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
-#include <atomic>
 #include <span>
 #include <tuple>
 #include <type_traits>
@@ -168,6 +167,7 @@ void Traverse(EmitContext& ctx, IR::Program& program) {
         case IR::AbstractSyntaxNode::Type::Repeat: {
             Id cond{ctx.Def(node.data.repeat.cond)};
             if (!Settings::values.disable_shader_loop_safety_checks) {
+                ctx.Degrade(Degradation::LoopSafetyGuard);
                 const Id pointer_type{ctx.TypePointer(spv::StorageClass::Private, ctx.U32[1])};
                 const Id safety_counter{ctx.AddGlobalVariable(
                     pointer_type, spv::StorageClass::Private, ctx.Const(0x2000u))};
@@ -320,7 +320,7 @@ void DefineEntryPoint(const IR::Program& program, EmitContext& ctx, Id main) {
                 ctx.AddExtension("SPV_NV_geometry_shader_passthrough");
                 ctx.AddCapability(spv::Capability::GeometryShaderPassthroughNV);
             } else {
-                LOG_WARNING(Shader_SPIRV, "Geometry shader passthrough used with no support");
+                ctx.Degrade(Degradation::GeometryPassthroughUnsupported);
             }
         }
         break;
@@ -353,7 +353,7 @@ void SetupDenormControl(const Profile& profile, const IR::Program& program, Emit
                         Id main_func) {
     const Info& info{program.info};
     if (info.uses_fp32_denorms_flush && info.uses_fp32_denorms_preserve) {
-        LOG_DEBUG(Shader_SPIRV, "Fp32 denorm flush and preserve on the same shader");
+        ctx.Degrade(Degradation::Fp32DenormFlushAndPreserve);
     } else if (info.uses_fp32_denorms_flush) {
         if (profile.support_fp32_denorm_flush && !profile.has_broken_fp32_denorm_flush) {
             ctx.AddCapability(spv::Capability::DenormFlushToZero);
@@ -366,15 +366,18 @@ void SetupDenormControl(const Profile& profile, const IR::Program& program, Emit
             ctx.AddCapability(spv::Capability::DenormPreserve);
             ctx.AddExecutionMode(main_func, spv::ExecutionMode::DenormPreserve, 32U);
         } else {
-            LOG_DEBUG(Shader_SPIRV, "Fp32 denorm preserve used in shader without host support");
+            ctx.Degrade(Degradation::Fp32DenormPreserveUnsupported);
         }
     }
     if (!profile.support_separate_denorm_behavior || profile.has_broken_fp16_float_controls) {
         // No separate denorm behavior
+        if (info.uses_fp16_denorms_flush || info.uses_fp16_denorms_preserve) {
+            ctx.Degrade(Degradation::Fp16DenormModeSkipped);
+        }
         return;
     }
     if (info.uses_fp16_denorms_flush && info.uses_fp16_denorms_preserve) {
-        LOG_DEBUG(Shader_SPIRV, "Fp16 denorm flush and preserve on the same shader");
+        ctx.Degrade(Degradation::Fp16DenormFlushAndPreserve);
     } else if (info.uses_fp16_denorms_flush) {
         if (profile.support_fp16_denorm_flush) {
             ctx.AddCapability(spv::Capability::DenormFlushToZero);
@@ -387,7 +390,7 @@ void SetupDenormControl(const Profile& profile, const IR::Program& program, Emit
             ctx.AddCapability(spv::Capability::DenormPreserve);
             ctx.AddExecutionMode(main_func, spv::ExecutionMode::DenormPreserve, 16U);
         } else {
-            LOG_DEBUG(Shader_SPIRV, "Fp16 denorm preserve used in shader without host support");
+            ctx.Degrade(Degradation::Fp16DenormPreserveUnsupported);
         }
     }
 }
@@ -395,6 +398,8 @@ void SetupDenormControl(const Profile& profile, const IR::Program& program, Emit
 void SetupSignedNanCapabilities(const Profile& profile, const IR::Program& program,
                                 EmitContext& ctx, Id main_func) {
     if (profile.has_broken_fp16_float_controls && program.info.uses_fp16) {
+        // S16.16 M-1: the fp32 and fp64 modes are skipped too.
+        ctx.Degrade(Degradation::SignedZeroInfNanNotPreserved);
         return;
     }
     if (program.info.uses_fp16 && profile.support_fp16_signed_zero_nan_preserve) {
@@ -639,22 +644,6 @@ void RecordMeshStats(const EmitContext& ctx, IR::Program& program) {
     stats.workgroup_bytes = regions * 4 + program.shared_memory_size;
 }
 
-void NoteCentroidBuiltinLoads(const EmitContext& ctx) {
-    if (ctx.centroid_position_w_loads == 0 && ctx.centroid_builtin_loads == 0) {
-        return;
-    }
-    static std::atomic<u64> modules{}, position_w{}, other{};
-    const u64 total_w = position_w += ctx.centroid_position_w_loads;
-    const u64 total_other = other += ctx.centroid_builtin_loads;
-    const u64 count = ++modules;
-    if (count <= 32 || count % 1024 == 0) {
-        LOG_WARNING(Shader_SPIRV,
-                    "Centroid reads of fragment builtins taken at the fragment center: this module "
-                    "PositionW {} other {}; modules {}, totals PositionW {} other {}",
-                    ctx.centroid_position_w_loads, ctx.centroid_builtin_loads, count, total_w,
-                    total_other);
-    }
-}
 } // Anonymous namespace
 
 std::vector<u32> EmitSPIRV(const Profile& profile, const RuntimeInfo& runtime_info, IR::Program& program, Bindings& bindings) {
@@ -674,7 +663,6 @@ std::vector<u32> EmitSPIRV(const Profile& profile, const RuntimeInfo& runtime_in
     RewriteOpcodes(code, ctx.opcode_rewrites);
     PatchMeshInstructions(code, ctx);
     RecordMeshStats(ctx, program);
-    NoteCentroidBuiltinLoads(ctx);
     return code;
 }
 

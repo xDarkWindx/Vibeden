@@ -118,6 +118,9 @@ struct StorageInfo {
     /// IAdd64 with an offset that is not immediate). They keep the global memory fallbacks too; counted apart from
     /// untracked_accesses because the reason differs (docs/native-shader-gaps.md S16.16, H2a).
     u32 no_low_address_accesses{};
+    /// Global accesses bound to a storage buffer found only by the unbiased fallback track (R4: a degradation of the
+    /// program, informational).
+    u32 tracked_without_bias{};
     /// Track results by the instruction the search starts from, for the first attempt and the
     /// unbiased fallback: accesses through the same address share them, and a search can walk
     /// thousands of instructions (the IR does not change while storage buffers are collected).
@@ -783,8 +786,7 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
             info.global_write_left |= IsGlobalMemoryWrite(inst); // no pointer
             return;
         }
-        LOG_DEBUG(Shader, "Storage buffer tracked without bias, index {} offset {}",
-                    storage_buffer->index, storage_buffer->offset);
+        ++info.tracked_without_bias;
     }
     // Collect storage buffer and the instruction
     if (IsGlobalMemoryWrite(inst)) {
@@ -1335,9 +1337,12 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program, con
         throw RuntimeError("Storage buffer limit: {} storage buffers, at most {}", info.set.size(), limit);
     }
     BindPhaseTwoCandidates(info, limit, program.info);
-    // S15-D40: the count goes to the program; the pipeline cache, which has its hash, says it (NoteUntrackedGlobalAccesses).
+    // S15-D40: the count goes to the program; the pipeline cache, which has its hash, says it (NoteProgramDegradations).
     program.info.untracked_global_accesses = info.untracked_accesses;
     program.info.untracked_global_no_low_address = info.no_low_address_accesses;
+    if (info.tracked_without_bias != 0) {
+        program.info.degradations.Record(Degradation::StorageTrackedWithoutBias, info.tracked_without_bias);
+    }
     program.info.native_global_bounds |= info.native_runtime_bounds;
     const auto write_proofs{ProveWriteExtents(info, env, program)};
     size_t proof_index{};
