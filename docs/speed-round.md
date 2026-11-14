@@ -8,7 +8,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | --- | --- | --- | --- |
 | V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=idle|force`) | `entregue` (`dd05584e..05b43bd8`; espera revisão do diff e o build do usuário) | V1.1 a V1.3 |
 | V2 | **caminho de apagar imagem e vida da imagem apagada** (portes de `dbd9572a`, `3871de9d`; depois `75385e99`, `446c34aa`) | V2.1 `entregue` (`1f7e5ce5..3a2cc6d9`; espera revisão do diff e o build do usuário); V2.2 `aberto` | V2.1, V2.1.1 |
-| V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | V3.1 `entregue` (`b31763e6..edd5bf71`; espera revisão do diff e o build do usuário): item 1 sem submit vazio `entregue`; item 2 `TickWork` com atômico `entregue`; item 3 staging mantido `entregue`; item 4 política `vk_pipeline_cache=auto\|driver\|app` `entregue`; EXP56 fica para desenho próprio | V3.1, V3.2 |
+| V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | V3.1 `entregue` (`b31763e6..edd5bf71`; espera revisão do diff e o build do usuário): item 1 sem submit vazio `entregue`; item 2 `TickWork` com atômico `entregue`; item 3 staging mantido `entregue`; item 4 política `vk_pipeline_cache=auto\|driver\|app` `entregue`; EXP56 fica para desenho próprio; leitura do planejador em V3.3, roteiro da rodada em W | V3.1 a V3.3, W |
 | V4 | medida de carga e engasgo de shader (P7): o que os relatórios de 10 s de `TranslationReport` já dão e o que falta (compute, etapas, cache em disco) | `aberto` | V4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
 | V6 | acquire conferido sem dreno (`CheckWithoutDrain` da referência; C-3 do mapa) | `aberto`; depois de V1 medido | V1.2, último parágrafo |
@@ -533,3 +533,74 @@ o enum real: só o `msvc-check` (sintaxe com clang) e o build do Windows. `uploa
 nossos consumidores, acima); item 3, os números de 32 MiB e dois por nível (medidos lá numa RTX 4080); item 4, que os
 drivers proprietários da NVIDIA e da AMD guardam em disco os pipelines construídos e que construir sem o
 `VkPipelineCache` não é mais lento (medido lá numa partida de dez minutos de um título; não medido aqui).
+
+### V3.3 Leitura do planejador sobre a entrega do lote (2026-11-14; diff `a504b100..edd5bf71` lido inteiro nos arquivos que a nuvem não compila)
+
+**Conferido por mim (verificado, com o lugar):**
+- **Item 1.** Todo comando chega ao chunk por `Scheduler::RecordWithUploadBuffer` (`vk_scheduler.h`; o único outro
+  `chunk->` de gravação é o `MarkSubmit` do próprio submit), então o contador vê tudo, inclusive início e fim de render
+  pass. Nenhum fence depende do submit pulado: `InnerFence::Queue` (`vk_fence_manager.cpp`) pega o tick e faz o
+  `scheduler.Flush()` **dele**, sem passar por `FlushCommands`; o fence stubbed não espera tick; `Scheduler::Wait` faz o
+  flush sozinho quando o tick pedido é o corrente. Chamadores de `FlushCommands`: `SignalFence` (`fence_manager.h`),
+  `OnGpuThreadIdle`, `FlushCommandsBatched` e `GPU::FlushCommands`; nenhum lê tick. O que muda de fato: um recurso
+  marcado com o tick corrente sem comando gravado só fica livre no próximo submit real (antes, no vazio). A
+  apresentação submete por `Flush` direto a cada quadro, então esse atraso é de no máximo um quadro. O contador é
+  estado da thread que grava, como o `state` do scheduler; não achei outra thread que chame `Record`.
+- **Item 2.** A bandeira é posta e limpa só sob `sync_request_mutex` (`gpu.cpp`, `RequestSyncOperation` e o fim do
+  laço de `TickWork`), então "bandeira falsa" implica "fila vazia quando foi limpa". Os seis lugares que enfileiram
+  (`gpu.cpp`; o de `RequestFlush` espera em `gpu_thread.cpp`) chamam `TickGPU` depois de enfileirar e antes de esperar; o tick que eles pedem passa
+  pela fila da thread da GPU, que ordena a gravação da bandeira antes da leitura. `composite_owner.RecordOwner()`
+  continua antes do retorno. Não achei pedido que fique sem atendimento.
+- **Item 3.** O ramo novo só age em `upload_cache` e em níveis até 32 MiB; os outros caches e os níveis maiores seguem
+  a varredura antiga. Buffer em uso e adiado (tick máximo) nunca é apagado, como antes. **Diferença que o relato não
+  diz:** a varredura antiga apagava no máximo 16 entradas por passada; a nova apaga de uma vez todos os ociosos além
+  de dois. Depois de uma carga com muitos uploads grandes isso é uma rajada de liberações num quadro só. É **hipótese**
+  de engasgo pontual, não medida; aparece, se existir, como quadro longo logo depois de uma carga, e se resolve
+  limitando as liberações por passada. Fica para o revisor como ponto a olhar e para a cauda da rodada.
+- **Item 4.** `use_vulkan_pipeline_cache` falso é o caminho que já existia com a opção desligada (`vk_pipeline_cache.cpp`:
+  criação, leitura, as três gravações e o `Read` de tamanho, todos atrás da mesma variável); os pipelines são criados
+  com o handle nulo, como já eram nesse caso. O inicializador usa o parâmetro `device_`, não o membro.
+- **Mudança minha, mecânica (`vk_pipeline_cache.cpp`, commit próprio):** os dois `static_assert` comparavam uma
+  constante `u32` com o enumerador `VK_DRIVER_ID_*`, que para o MSVC é `int`; o build transforma C4388 e C4389 em erro
+  (`src/CMakeLists.txt`). Não sei se o MSVC acusa nesse caso com constantes (**hipótese**); o cast custa nada e tira a
+  dúvida do primeiro build.
+- **Rodado por mim:** `msvc-check` sobre `a504b100` com a minha mudança (12 arquivos, 12 conferidos, 0 achados);
+  `code_index --check` (0 problemas); `upload-staging-harness/run.sh` (6 casos, 31 asserções, três builds). As
+  mutações e o `policy-harness` não foram repetidos (contagens no relato e no `validation-log.md`).
+
+**Decisões locais do codador, aceitas:** o clear adiado conta como trabalho gravado (é nosso, a referência não tem; sem
+isso um flush com clear pendente seria pulado); três modos na política (`auto|driver|app`), porque o registro não tem
+padrão calculado; `pipeline_cache_owner.h` sem incluir o registro.
+
+#### V3.3.1 Mudança de padrão do item 4, declarada (`AGENTS.md` 4.1)
+
+- **Evidência:** só a da referência (`70b39fe1`: memória privada −373 MiB, quadros acima de 100 ms de 30 para 21, pior
+  quadro de 141 para 94 ms, numa RTX 4080, uma partida de dez minutos). **Aqui é hipótese** até a rodada.
+- **O que muda e para quem:** em NVIDIA e AMD proprietários o emulador deixa de criar, ler e gravar o
+  `vulkan_pipelines.bin`; o driver guarda os pipelines construídos no cache dele. Nenhum dado do jogo muda; o cache de
+  shaders em disco do emulador (programas e chaves) continua igual. Nos outros drivers nada muda.
+- **Critério automático:** `VkDriverId` 4 ou 1, propriedade do driver, escrito em `pipeline_cache_owner.h` e testado.
+- **Como voltar:** `EDEN_POLICY=vk_pipeline_cache=app` (o código de antes, com a opção da interface decidindo).
+- **Log:** a linha `[Policy] vk_pipeline_cache: effective …` na criação do cache de pipelines, com o motivo.
+- **O que derruba:** carga mais lenta ou mais quadros acima de 100 ms com o padrão do que com `app`, na segunda partida
+  de cada; ou o cache do driver se mostrar pequeno para o número de pipelines (carga que não melhora da primeira para a
+  segunda partida). **A/B devido antes do `main`.**
+
+## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
+
+O braço novo é a ponta da `speed` na segunda árvore (`vibeden.ps1 pai -Commit <ponta>`); o braço antigo é o `dev` que
+já estiver compilado na árvore principal. **É a primeira compilação MSVC de tudo desta linha: se o build falhar, o erro
+é o resultado.** Todas as partidas com `EDEN_BACK_THREAD_STATS=1`, no mesmo dia, e `logs -Push` no fim.
+
+| # | Partida | Braço | O que precisa mostrar |
+| --- | --- | --- | --- |
+| 1 | Ocarina, ~60 s andando na cena de sempre | `dev` | a base do dia |
+| 2 | a mesma | `speed` | FPS, cauda (quadros acima de 40 ms por minuto, `1% low`); `front waiting` e `releasing fences` por quadro (V1); item (13) da linha `View resolution (P8)` (V2.1); `empty flushes skipped/s` na linha `Vulkan worker:` e submits/s (V3 item 1); a linha `[Policy] vk_pipeline_cache: effective driver` |
+| 3 | a mesma, **de novo** | `speed` | a segunda partida com o cache do driver já povoado: carga e quadros acima de 100 ms (V3 item 4) |
+| 4 | a mesma | `speed`, `EDEN_POLICY=native_acquire_fences=force` | quanto do ganho é do V1 |
+| 5 | a mesma, duas vezes | `speed`, `EDEN_POLICY=vk_pipeline_cache=app` | a segunda contra a 3: carga e quadros acima de 100 ms |
+| 6 | Bananza, ~40 s na caverna | `dev` e `speed` | não piora; `releasing fences` (lá o acquire forçado nunca serviu, V1.1) |
+| 7 | FE na praça | `speed` | aviso cedo: imagem certa, FPS contra a última medida do `dev` |
+
+Imagem errada, travamento ou perda de dispositivo em qualquer partida da `speed`: dizer em qual, que a bissecção é
+curta (V1 `dd05584e..0a0019a8`, V2.1 `1f7e5ce5..3c2dd254`, V3 `b31763e6` em diante, um commit por efeito).
