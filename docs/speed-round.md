@@ -12,7 +12,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V4 | medida de carga e engasgo de shader (P7): o engasgo medido é a partida fria (V4.1, V4.2); medida por etapa, espera do Vulkan worker, compute, carga e atribuição na ferramenta | `entregue` (`b1456cd2..3ee5b043`; espera revisão do diff e o build do usuário) | V4.1 a V4.4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
 | V6 | acquire conferido sem dreno (`CheckWithoutDrain` da referência; C-3 do mapa) | `aberto` de novo (V8.2 item 2: não é o mecanismo do V1; metade dos drenos de acquire já chega satisfeita) | V1.5, V8 |
-| V8 | **onde o tempo está na sacada**: perfil de CPU do `dev` e a fila que ele ordena (memo do tamanho contíguo; acquire satisfeito sem dreno; macro sem dreno; escrita repetida; relógio) | leitura feita (V8.1); item 1 `aberto`, o próximo | V8.1, V8.2 |
+| V8 | **onde o tempo está na sacada**: perfil de CPU do `dev` e a fila que ele ordena (memo do tamanho contíguo; acquire satisfeito sem dreno; macro sem dreno; escrita repetida; relógio) | leitura feita (V8.1); item 1 `desenho fechado` (V8.3) | V8.1 a V8.3 |
 | V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `entregue` (`4a82fe4d..e4b04c87`; espera revisão do diff e o build do usuário), fica na branch até o revisor ver (muda a regra de R1); passo 2 `aberto` | V7.1 a V7.4 |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
 
@@ -1162,6 +1162,57 @@ partida deu 18,4 FPS, 2.315 draws por quadro.
 **Decisão:** o item 1 primeiro (pequeno, mede-se em µs por draw na mesma sacada), depois o 2. O 3 é o maior ganho
 provável e o mais caro; o levantamento do diff da referência começa em paralelo com o 1. V2.2 e EXP56 saem da frente:
 o perfil não aponta para eles nesta cena.
+
+### V8.3 Item 1: o memo do tamanho contíguo sobrevive a um mapeamento que não o toca (planejador, 2026-11-14; desenho curto, classe **contrato**: threads de serviço escrevem a tabela, a trás lê)
+
+**Problema (verificado no código, `memory_manager.cpp` e `.h`; medido na partida `112545`).**
+- O memo existe: `MemoryManager::DeviceContiguousSize` guarda 32 trechos (`contiguous_runs`) e só anda a tabela
+  (`WalkContiguousRun`) quando nenhum serve. Um trecho só vale enquanto `mapping_generation` não muda, e ela muda em
+  **todo** `Map`, `MapSparse` e `Unmap` do espaço de endereços (`map_generation.h`), toque ou não o trecho.
+- O log dá 0,04 caminhada por draw (~1.700 por segundo, ~92 por quadro); cada uma anda até o dobro do pedido (até
+  16 MiB, 4.096 passos em páginas de 4 KiB, cada passo com duas ou três consultas à tabela). O perfil dá ~8% da thread
+  de trás nisso. **Hipótese da causa:** o jogo mapeia ou desmapeia algumas vezes por quadro e cada mudança invalida os
+  32 trechos; a alternativa é despejo (32 entradas em rodízio). O log de hoje não separa as duas.
+
+**Mecanismo.** A validade do trecho deixa de ser a geração global e passa a ser por faixa, com protocolo próprio sob o
+`contiguous_mutex` que já existe. Num cabeçalho puro novo (`video_core/contiguous_run_cache.h`), usado por
+`MemoryManager`:
+1. **Quem muda a tabela** (`Map`, `MapSparse`, `Unmap`, dentro do `ChangeScope` que já abrem): antes da primeira
+   escrita, sob o mutex, invalida os trechos que **tocam** a faixa mudada e marca "mudança em curso" (contador e uma
+   época que só cresce); depois da última escrita, sob o mutex, invalida de novo os que tocam e desmarca. **Tocar** é
+   sobrepor ou encostar: a faixa mudada é alargada para fora até os limites de página grande (uma mudança dentro de uma
+   página grande muda a entrada dela) e comparada como intervalo fechado com o trecho (um mapeamento que começa onde um
+   trecho `complete` terminou pode alongá-lo).
+2. **Quem lê** (`DeviceContiguousSize`): sob o mutex, um trecho guardado e não invalidado serve, sem olhar a geração.
+   Na falta, lê a época, solta o mutex, anda a tabela, retoma o mutex e **só guarda** se não há mudança em curso e a
+   época é a mesma; o valor da caminhada é devolvido de qualquer forma, como hoje.
+3. **Por que não há acerto velho:** um trecho que a mudança toca é invalidado sob o mutex antes de qualquer escrita
+   dela; um acerto anterior a isso vê a tabela de antes. Um trecho calculado durante uma mudança não é guardado. A
+   geração global continua existindo para os outros memos (binding, uniformes), sem mudança.
+4. **Tabela:** 32 → 128 trechos, com despejo em rodízio como hoje (a busca é linear sob o mutex: ~16 mil chamadas por
+   segundo).
+5. **Estatística** (com as estatísticas ligadas, acrescentada no fim do trecho `binding memos (7.9.37)` da linha
+   `Native storage bindings`): caminhadas por draw (já existe), trechos invalidados por mudança de mapeamento por
+   segundo, mudanças por segundo, despejos de trecho válido por segundo, caminhadas não guardadas por mudança em curso.
+
+**O que não muda:** o valor devolvido para uma tabela parada; `WalkContiguousRun`; a geração e os memos que a usam;
+`Map`/`Unmap` fora das duas chamadas novas. **Thread e dono:** o cache é do `MemoryManager`; escritores são as threads
+de serviço que já seguram o `command_map_mutex` (quando existe) e o `ChangeScope`; a ordem dos locks é
+`command_map_mutex` → `contiguous_mutex`, e o leitor nunca pega o primeiro com o segundo na mão (o codador confere e
+para se achar o contrário). A corrida herdada de 7.9-D22 (entradas da tabela escritas sem atômico) fica como está.
+
+**Aproveitar a obra (`AGENTS.md` 4):** passo maior da caminhada quando a página grande é contínua
+(`SetBigPageContinuous`): **fica para depois**, decide-se com a estatística nova (se as caminhadas caírem para perto de
+zero, não vale). Caminhar só o pedido em vez do dobro: **não entra**, sem medida do que o dobro economiza.
+
+**Testes:** o cabeçalho puro num harness com TSan (o `frame-stats-harness` já roda TSan; o codador diz qual
+reaproveitou): acerto, falta, invalidação por sobreposição, por encosto nas duas pontas, alargamento à página grande,
+trecho distante sobrevive, caminhada durante mudança não é guardada, duas mudanças sobrepostas no tempo, despejo; um
+caso com threads (um escritor de faixas, leitores) contra um oráculo simples; mutações (não invalidar o encosto, não
+alargar, guardar durante a mudança, invalidar tudo). A fiação em `memory_manager.cpp` não compila na nuvem: leitura e
+`msvc-check`. **Windows:** a mesma sacada; caminhadas por draw e a estatística nova no log; µs por draw da trás contra
+os 16,9 de hoje. **O que derrubaria:** caminhadas iguais depois da mudança (a causa seria outra: a estatística diz
+qual).
 
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
