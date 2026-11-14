@@ -905,6 +905,12 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
             step = "translate";
             auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
             ReportInfo(path, program);
+            // Inventory 7.9.46 point 9: the translated IR of each compute program, as the other two dump cases write it.
+            if (const char* out = std::getenv("EDEN_NATIVE_IR_DUMP")) {
+                std::filesystem::create_directories(out);
+                std::ofstream ir(std::filesystem::path{out} / (path.stem().string() + ".ir"));
+                ir << IR::DumpProgram(program);
+            }
             if (std::getenv("EDEN_NATIVE_SPIRV_CHECK")) {
                 step = "emit";
                 const auto binary = Shader::Backend::SPIRV::EmitSPIRV(compute_profile, program);
