@@ -320,3 +320,8 @@ Já rodou, não repetir: nada novo rodou.
 Mecânicas desde o último lote: nenhuma.
 Resposta: modelo 4.4; a resposta é o commit do parecer.
 ```
+
+38. **`tools/docs-check`, revisão de lote (planejador, 2026-11-14; classe localizada: script de validação, nunca passou
+    pelo revisor).** `docs_check.py` e `test_docs_check.py`; regras em `AGENTS.md` 10 e `tools/docs-check/README.md`.
+    Já rodou, não repetir: 17 testes e 16 mutações derrubadas (`validation-log.md`, linha de 2026-11-14). Olhar: o que
+    `--check` deixa passar, e a regra em lote `plan` (o que ela moveu está no commit `f8a66196`).
