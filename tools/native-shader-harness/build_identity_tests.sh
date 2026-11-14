@@ -61,8 +61,13 @@ int main() { std::printf("%d\n", backend_value()); }
 XX
 
 # ir_build <tree> <out>: runs the tree's ir_suite.sh; the output goes to $work/last.log. Value of the object left: ir_value.
+# R1-B3: a build that a case expects to succeed and that does not fails the suite at once (build_failed), with the tail of
+# the log of that very build; the case that reads the object afterwards cannot then count a missing object as a rebuild.
 ir_build() {
     NATIVE_IR_BUILD_ONLY=1 NATIVE_IR_OUT="$2" sh "$1/tools/native-shader-harness/ir_suite.sh" > "$work/last.log" 2>&1
+    rc=$?
+    [ "$rc" = 0 ] || build_failed "ir_build $1 -> $2" "$rc"
+    return 0
 }
 ir_value() { # <out>
     g++ -w "$work/main_ir.cpp" "$1"/obj/*.o -o "$work/ir_probe" > /dev/null 2>&1 && "$work/ir_probe"
@@ -71,11 +76,22 @@ ir_value() { # <out>
 be_build() {
     NATIVE_MESH_BUILD_ONLY=1 NATIVE_IR_OUT="$2" NATIVE_MESH_OUT="$3" NATIVE_MESH_SIRIT="$4" \
         sh "$1/tools/native-mesh-harness/run.sh" > "$work/last.log" 2>&1
+    rc=$?
+    [ "$rc" = 0 ] || build_failed "be_build $1 -> $3" "$rc"
+    return 0
 }
 be_value() { # <mesh out>
     g++ -w "$work/main_be.cpp" "$1"/obj/*.o -o "$work/be_probe" > /dev/null 2>&1 && "$work/be_probe"
 }
 objstamp() { stat -c '%y' "$1"/obj/src_shader_recompiler_frontend_probe.cpp.o 2> /dev/null; }
+
+# build_failed <what> <status>: counts as a failed case (the builds are not cases of their own, so a passing run keeps its
+# case count).
+build_failed() {
+    cases=$((cases + 1))
+    echo "FAIL build failed with status $2: $1"; sed 's/^/       log: /' "$work/last.log" 2> /dev/null | tail -8
+    failed="$failed|build failed: $1"
+}
 
 # check <name> <condition ok: 1|0> [detail]
 check() {
@@ -115,14 +131,14 @@ check "separate outputs give 1 and 2" "$([ "$a,$b" = 1,2 ] && echo 1 || echo 0)"
 ln -s "$work/A" "$work/A_link"
 s1=$(objstamp "$work/out_a"); sleep 1
 ir_build "$work/A_link" "$work/out_a"; s2=$(objstamp "$work/out_a")
-check "the same tree through a symbolic link does not rebuild" "$([ "$s1" = "$s2" ] && ! grep -q '^build identity:' "$work/last.log" && echo 1 || echo 0)" "($s1 / $s2)"
+check "the same tree through a symbolic link does not rebuild" "$([ -n "$s1" ] && [ "$s1" = "$s2" ] && ! grep -q '^build identity:' "$work/last.log" && echo 1 || echo 0)" "($s1 / $s2)"
 
 # 6. A different compile command on the same tree: the flags edited in a copy of the script (the only way to vary them),
 #    and a compiler that reports another version (a g++ in front of PATH).
 ir_build "$work/C" "$work/out_flags"; f1=$(objstamp "$work/out_flags"); sleep 1
 sed -i 's/^flags="-std=c++20/flags="-DBUILD_IDENTITY_EXTRA=1 -std=c++20/' "$work/C/tools/native-shader-harness/ir_suite.sh"
 ir_build "$work/C" "$work/out_flags"; f2=$(objstamp "$work/out_flags")
-check "other flags on the same tree rebuild" "$([ "$f1" != "$f2" ] && grep -q '^build identity:' "$work/last.log" && echo 1 || echo 0)" "($f1 / $f2)"
+check "other flags on the same tree rebuild" "$([ -n "$f1" ] && [ -n "$f2" ] && [ "$f1" != "$f2" ] && grep -q '^build identity:' "$work/last.log" && echo 1 || echo 0)" "($f1 / $f2)"
 mkdir -p "$work/fakecc"
 cat > "$work/fakecc/g++" <<EOF
 #!/bin/sh
@@ -132,12 +148,12 @@ EOF
 chmod +x "$work/fakecc/g++"
 ir_build "$work/A" "$work/out_cc"; c1=$(objstamp "$work/out_cc"); sleep 1
 PATH="$work/fakecc:$PATH" ir_build "$work/A" "$work/out_cc"; c2=$(objstamp "$work/out_cc")
-check "another compiler version on the same tree rebuilds" "$([ "$c1" != "$c2" ] && grep -q '^build identity:' "$work/last.log" && echo 1 || echo 0)" "($c1 / $c2)"
+check "another compiler version on the same tree rebuilds" "$([ -n "$c1" ] && [ -n "$c2" ] && [ "$c1" != "$c2" ] && grep -q '^build identity:' "$work/last.log" && echo 1 || echo 0)" "($c1 / $c2)"
 
 # 7. Objects with no stored identity (built before this existed) are not trusted.
 ir_build "$work/A" "$work/out_noid"; rm -f "$work/out_noid/obj/build-identity.txt"; n1=$(objstamp "$work/out_noid"); sleep 1
 ir_build "$work/A" "$work/out_noid"; n2=$(objstamp "$work/out_noid")
-check "objects without a stored identity are rebuilt" "$([ "$n1" != "$n2" ] && grep -q 'no build identity' "$work/last.log" && echo 1 || echo 0)" "($n1 / $n2)"
+check "objects without a stored identity are rebuilt" "$([ -n "$n1" ] && [ -n "$n2" ] && [ "$n1" != "$n2" ] && grep -q 'no build identity' "$work/last.log" && echo 1 || echo 0)" "($n1 / $n2)"
 
 # 8. The backend builder (run.sh), with a fixture Sirit: A then B in the same output, and another Sirit folder.
 mksirit "$work/sirit1"; mksirit "$work/sirit2"
@@ -154,9 +170,37 @@ be_build "$work/B" "$work/ir_be_ctl_b" "$work/mesh_be_ctl_b" "$work/sirit1"; yb=
 check "backend: separate outputs give 1 and 2" "$([ "$ya,$yb" = 1,2 ] && echo 1 || echo 0)" "(got $ya,$yb)"
 be_build "$work/A" "$work/ir_be_sirit" "$work/mesh_be_sirit" "$work/sirit1"; z1=$(stat -c '%y' "$work/mesh_be_sirit/obj/0.o"); sleep 1
 be_build "$work/A" "$work/ir_be_sirit" "$work/mesh_be_sirit" "$work/sirit1"; z2=$(stat -c '%y' "$work/mesh_be_sirit/obj/0.o")
-check "backend: the same tree and Sirit twice does not rebuild" "$([ "$z1" = "$z2" ] && echo 1 || echo 0)" "($z1 / $z2)"
+check "backend: the same tree and Sirit twice does not rebuild" "$([ -n "$z1" ] && [ "$z1" = "$z2" ] && echo 1 || echo 0)" "($z1 / $z2)"
 be_build "$work/A" "$work/ir_be_sirit" "$work/mesh_be_sirit" "$work/sirit2"; z3=$(stat -c '%y' "$work/mesh_be_sirit/obj/0.o")
-check "backend: another Sirit folder on the same tree rebuilds" "$([ "$z1" != "$z3" ] && grep -q '^build identity:' "$work/last.log" && echo 1 || echo 0)" "($z1 / $z3)"
+check "backend: another Sirit folder on the same tree rebuilds" "$([ -n "$z1" ] && [ -n "$z3" ] && [ "$z1" != "$z3" ] && grep -q '^build identity:' "$work/last.log" && echo 1 || echo 0)" "($z1 / $z3)"
+
+# 9. R1-B3, directed: the suite itself is run from inside under a g++ that fails (status 42) only when it receives the
+#    marked flag that case 6 adds, and delegates everything else (--version included) to the real g++. The suite must
+#    REFUSE: exit 1 and say that a build failed. Without the status check the flags case used to count the missing object
+#    as a rebuild and the suite announced success. BUILD_IDENTITY_INNER stops the inner run from recursing.
+if [ -z "${BUILD_IDENTITY_INNER:-}" ]; then
+    realcxx=$(command -v g++)
+    mkdir -p "$work/failcc"
+    cat > "$work/failcc/g++" <<EOF
+#!/bin/sh
+for a in "\$@"; do
+    if [ "\$a" = -DBUILD_IDENTITY_EXTRA=1 ]; then echo "fixture g++: failing on the marked flag" >&2; exit 42; fi
+done
+exec $realcxx "\$@"
+EOF
+    chmod +x "$work/failcc/g++"
+    BUILD_IDENTITY_INNER=1 BUILD_IDENTITY_TESTS_OUT="$work/directed" PATH="$work/failcc:$PATH" \
+        sh "$0" "$srcdir" > "$work/directed.log" 2>&1
+    drc=$?
+    cases=$((cases + 1))
+    if [ "$drc" != 0 ] && grep -q '^FAIL build failed with status' "$work/directed.log" && ! grep -q 'all cases passed' "$work/directed.log"; then
+        echo "ok   a failing build is refused by the suite (inner exit $drc)"
+    else
+        echo "FAIL a failing build is refused by the suite: inner exit $drc"
+        sed 's/^/       inner: /' "$work/directed.log" | tail -12
+        failed="$failed|a failing build is refused"
+    fi
+fi
 
 echo "cases: $cases"
 if [ -n "$failed" ]; then echo "FAILED:$failed"; exit 1; fi
