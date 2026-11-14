@@ -9487,3 +9487,40 @@ tem dump e fica fora da afirmação).
   num defeito, o teste é decorar `Coherent` e somar `UniformMemory` nos programas com barreira que escrevem memória de
   dispositivo (os 48), atrás de política, com medida de custo. **O que derrubaria a conclusão de hoje:** um dump com a forma
   `0x0c1ebd00` ou com `.BA`, ou a referência passando a marcar por outro critério.
+
+### S16.42 Fire Emblem: os índices além do pool são palavras de ponto flutuante lidas como handle; não são evidência para `TextureHeaderIndex` (planejador, 2026-11-14; partida `203814`, relida linha a linha)
+
+**Por que foi olhado.** S15.75 deixou o critério: se um índice de view além do pool couber como deslocamento de cabeçalho
+(`índice × 32`, a regra `TextureHeaderIndex` do Lichii e do Fritchii), o porte entra com essa evidência. A partida `203814` do
+Fire Emblem tem 4.194.304 ocorrências de view e 1.048.576 de sampler além do pool (S16.40), e seis das linhas raleadas dizem
+`0x80000 … would be index 0x4000, inside the pool`. Parecia a evidência.
+
+**O que as linhas mostram (medido, as 27 linhas de view e as 25 de sampler da partida).**
+- **Views:** 20 valores distintos em 27 linhas, espalhados por todo o intervalo de 20 bits (`0x1bc10`, `0x3126f`, `0x7a661`,
+  `0xc50aa`, `0xe88c6`, …). Seis são múltiplos de 32 e caem dentro do pool (`0x80000`, `0x7f000`, `0x72d80`, `0x256c0`,
+  `0xaad80`, `0xd4b80`); catorze não são múltiplos de 32.
+- **Samplers** (limite `0x1ff`), entre eles: `0x340`, `0x3a0`, `0x3f0`, `0x434`, `0x44e`, `0x469`, `0xba3`, `0xba8`,
+  `0xbe5`, `0xbf0`, `0xc08`, `0xc12`, `0xc13`, `0xc17`, `0xc20`. O índice de sampler são os 12 bits altos da palavra. Como
+  12 bits altos de um `float` de 32 bits, esses valores são números comuns: `0x3f0` é 0,5 a 0,56; `0xbf0`, −0,5; `0x434`,
+  ~200; `0x44e` e `0x469`, milhares; `0xc08` a `0xc20`, −4 a −36; `0x340` e `0x3a0`, coeficientes pequenos.
+- Os outros três jogos da rodada (Bananza `221015`, Pokopia `221433`, Mario Tennis `221142`) e o Ocarina `212152` não têm
+  nenhuma linha dessas.
+
+**Leitura (hipótese forte, pelo padrão dos valores; a origem não foi rastreada).** As palavras lidas como handle são dado de
+ponto flutuante do jogo, não handles em outra forma: algum descritor de textura do Fire Emblem lê palavras de um cbuf além
+de onde os handles estão. Candidato natural, não verificado: um array de texturas de índice dinâmico cujo tamanho o tradutor
+estima para cima (`dynamic_texture_index_clamped` em 79 fragmentos do jogo na medida do R4), de modo que cada montagem de
+descritor lê também os vizinhos do array. Isso casa com o volume por draw e com a imagem do jogo não mostrar defeito: o shader
+só indexa os elementos de verdade. Os seis múltiplos de 32 são acaso.
+
+**Decisões.**
+- **Nada se porta com esta evidência.** `TextureHeaderIndex` continua sem ocorrência medida em jogo nosso; o critério de
+  S15.75 fica como está, e passa a exigir que o valor seja handle plausível (os 12 bits altos dentro do pool de samplers,
+  ou zero), não só que caiba.
+- **Para o bloco `[Health]` do R5** (`architecture-plan.md` 12.6.8, na branch): no Fire Emblem `view_index_past_pool` e
+  `sampler_index_past_pool` vão marcar toda partida. Enquanto a origem não for separada, esses dois sinais ficam dizendo
+  o total, mas a leitura da rodada do FE não os trata como regressão (anotado em `windows-pending.md`, linha do FE).
+- **Item aberto, de custo e de ruído, não de imagem (ordem 5 de `AGENTS.md` 1):** achar qual descritor lê as palavras a mais
+  (um `EDEN_NATIVE_INFO_REPORT` com o tamanho de cada array dinâmico por programa do FE, ou o aviso dizendo o hash do
+  programa e o elemento) e cortar o array no tamanho que o programa prova. **O que derrubaria a leitura:** a origem ser um
+  handle direto (não elemento de array), ou um jogo em que o valor além do pool seja handle plausível.
