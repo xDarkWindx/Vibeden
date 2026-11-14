@@ -3,7 +3,7 @@
 Roda os mesmos arquivos Catch2 do alvo integrado `tests`: `common/policy.cpp`,
 `policy_session_peer.cpp` e `video_core/compute_write_order.cpp` (as receitas puras da política `compute_write_order`,
 `renderer_vulkan/compute_write_order.h`, `docs/native-shader-gaps.md` S16.44; não cobre a gravação no rasterizador nem no scheduler) e `video_core/native_acquire_fences.cpp` (a decisão pura da política `native_acquire_fences`,
-`engines/native_acquire_fences.h`, `docs/speed-round.md` V1.2; não cobre a fiação no `Puller`, no `Scheduler` nem no laço da frente). A máquina, a folha, o registro, os wrappers grain/merge e o gerenciador são os headers reais.
+`engines/native_acquire_fences.h`, `docs/speed-round.md` V1.2; não cobre a fiação no `Puller`, no `Scheduler` nem no laço da frente) e `video_core/pipeline_cache_owner.cpp` (a decisão e a linha de log da política `vk_pipeline_cache`, `renderer_vulkan/pipeline_cache_owner.h`, `docs/speed-round.md` V3.1 item 4; não cobre a fiação no `PipelineCache` do Vulkan). A máquina, a folha, o registro, os wrappers grain/merge e o gerenciador são os headers reais.
 O único stub é `tools/list-diag-harness/stub/core/device_memory_manager.h` (tamanho de página);
 não há cópia do gerenciador ou de seus consumidores. O vínculo de `GPU::InvalidateGPUCache`,
 o anúncio de `GPU::Start`, o diagnóstico de `core.cpp` e o relatório de `back_thread_stats.cpp`

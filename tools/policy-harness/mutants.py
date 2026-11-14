@@ -23,6 +23,7 @@ REGISTRY = "core/policy_registry.h"
 LEAF = "core/held_write_policy.h"
 CWO = "video_core/renderer_vulkan/compute_write_order.h"
 NAF = "video_core/engines/native_acquire_fences.h"
+PCO = "video_core/renderer_vulkan/pipeline_cache_owner.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -120,6 +121,12 @@ MUTATIONS = [
     ("acquire-fences-projection-reads-compute-order", REGISTRY, r'resolution\.selected\[13\]\.mode == 0;', 'resolution.selected[12].mode == 0;'),
     ("acquire-fences-idle-classified-compat", REGISTRY, r'\{"idle", "experimental", "new default; A/B against force owed before main"\}', '{"idle", "compat", "new default; A/B against force owed before main"}'),
     ("acquire-fences-note-missing", REGISTRY, r'"new default; A/B against force owed before main"', '""'),
+    # vk_pipeline_cache (docs/speed-round.md V3.1 item 4), the registry entry.
+    ("pipeline-cache-default-app", REGISTRY, r'kVkPipelineCacheModes, 0,', 'kVkPipelineCacheModes, 2,'),
+    ("pipeline-cache-projection-auto-is-app", REGISTRY, r'resolution\.selected\[14\]\.mode == 0   \?', 'resolution.selected[14].mode == 2   ?'),
+    ("pipeline-cache-projection-reads-acquire-fences", REGISTRY, r'resolution\.selected\[14\]\.mode == 1 \?', 'resolution.selected[13].mode == 1 ?'),
+    ("pipeline-cache-auto-classified-compat", REGISTRY, r'\{"auto", "experimental",', '{"auto", "compat",'),
+    ("pipeline-cache-driver-note-missing", REGISTRY, r'"no VkPipelineCache of the emulator on any driver"', '""'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),
@@ -147,6 +154,15 @@ MUTATIONS = [
     ("naf-never-forces", NAF, r'if \(!forced\) \{', 'if (false) {'),
     ("naf-later-idle-turns-nothing", NAF, r'return Action::Release;\n    \}\n\n    \[\[nodiscard\]\] bool Forced', 'return Action::None;\n    }\n\n    [[nodiscard]] bool Forced'),
     ("naf-begin-keeps-forced", NAF, r'        forced = false;\n', ''),
+    # vk_pipeline_cache decision and log line (docs/speed-round.md V3.1 item 4), the pure header.
+    ("pco-amd-not-listed", PCO, r'driver_id == DriverIdNvidiaProprietary \|\| driver_id == DriverIdAmdProprietary', 'driver_id == DriverIdNvidiaProprietary'),
+    ("pco-every-driver-keeps", PCO, r'return driver_id == DriverIdNvidiaProprietary \|\| driver_id == DriverIdAmdProprietary;', '(void)driver_id; return true;'),
+    ("pco-auto-is-always-app", PCO, r'\(DriverKeepsOwnCache\(driver_id\) \? Mode::Driver : Mode::App\)', '((void)driver_id, Mode::App)'),
+    ("pco-app-ignores-setting", PCO, r'effective == Mode::App && setting\}', '((void)setting, effective == Mode::App)}'),
+    ("pco-driver-keeps-app-cache", PCO, r'effective == Mode::App && setting\}', 'setting}'),
+    ("pco-from-policy-swaps-driver-app", PCO, r'case PolicyMode::Driver:\n        return Mode::Driver;', 'case PolicyMode::Driver:\n        return Mode::App;'),
+    ("pco-log-says-policy-mode", PCO, r'text \+= Name\(decision\.effective\);', 'text += Name(mode);'),
+    ("pco-log-no-reason", PCO, r'text \+= DriverKeepsOwnCache\(driver_id\) \? ", which keeps its own disk cache of built pipelines"\n\s*: ", not one of the NVIDIA and AMD proprietary drivers";', 'text += "";'),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
     ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
     ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),
@@ -176,6 +192,7 @@ def compile_binary(directory):
                str(ROOT / "src/tests/common/policy.cpp"), str(ROOT / "src/tests/common/policy_session_peer.cpp"),
                str(ROOT / "src/tests/video_core/compute_write_order.cpp"),
                str(ROOT / "src/tests/video_core/native_acquire_fences.cpp"),
+               str(ROOT / "src/tests/video_core/pipeline_cache_owner.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)

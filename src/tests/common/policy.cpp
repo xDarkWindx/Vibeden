@@ -52,9 +52,15 @@ const std::string form_bits_text =
 const std::string alias_copy_text = "experimental: new default; A/B against upload owed before main; boundary: process)";
 // The eleventh (S16.37, front_instance_loop) at its default ends every effective line.
 const std::string instance_loop_text = "experimental: new default; A/B against off owed before main; boundary: process)";
-// The fourteenth (docs/speed-round.md V1.2, native_acquire_fences) at its default ends every effective line.
+// The fifteenth (docs/speed-round.md V3.1 item 4, vk_pipeline_cache) at its default ends every effective line.
+const std::string pipeline_cache_text =
+    "experimental: new default: driver on the NVIDIA and AMD proprietary drivers, app on the others; A/B against app owed "
+    "before main; boundary: process)";
+const std::string pipeline_cache_default = ", vk_pipeline_cache=auto (origin: default; " + pipeline_cache_text;
+// The fourteenth (docs/speed-round.md V1.2, native_acquire_fences) at its default comes before it.
 const std::string acquire_fences_text = "experimental: new default; A/B against force owed before main; boundary: process)";
-const std::string acquire_fences_default = ", native_acquire_fences=idle (origin: default; " + acquire_fences_text;
+const std::string acquire_fences_default =
+    ", native_acquire_fences=idle (origin: default; " + acquire_fences_text + pipeline_cache_default;
 // The thirteenth (S16.44, compute_write_order) at its default comes before it.
 const std::string compute_order_text = "experimental: new default; A/B against legacy owed before main; boundary: process)";
 const std::string compute_order_default =
@@ -1015,14 +1021,16 @@ TEST_CASE("policy native_acquire_fences: idle by default, force selectable, said
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", compute_write_order=barrier (origin: default; " + compute_order_text +
-                                      ", native_acquire_fences=force (origin: EDEN_POLICY; compat; boundary: process)"));
+                                      ", native_acquire_fences=force (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      pipeline_cache_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=idle"}});
         CHECK(s.native_acquire_fences_idle);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", native_acquire_fences=idle (origin: EDEN_POLICY; " + acquire_fences_text));
+        CHECK(lines[0].text.ends_with(", native_acquire_fences=idle (origin: EDEN_POLICY; " + acquire_fences_text +
+                                      pipeline_cache_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "compute_write_order=legacy,native_acquire_fences=force"}});
@@ -1040,6 +1048,68 @@ TEST_CASE("policy native_acquire_fences: idle by default, force selectable, said
     CHECK(P::kEntries[13].name == "native_acquire_fences");
     CHECK(P::kEntries[13].alias.empty());
     CHECK(P::kEntries[13].parse_alias == nullptr);
+}
+
+TEST_CASE("policy vk_pipeline_cache: auto by default, driver and app selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/speed-round.md V3.1 item 4: who keeps the cache of built pipelines on Vulkan.
+    CHECK(Resolve().vk_pipeline_cache == P::VkPipelineCacheOwner::Auto);
+    CHECK(Resolve().resolution.selected[14].origin == M::Origin::Default);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "vk_pipeline_cache=app"}});
+        CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::App);
+        CHECK(s.resolution.problems.empty());
+        // The others keep their defaults.
+        CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+        CHECK(s.held_write_merge);
+        CHECK(s.discard_contained_images);
+        CHECK(s.native_gpu_nanoseconds);
+        CHECK_FALSE(s.buffer_table_depth_on_color_bind);
+        CHECK(s.barrier_noop_fallback);
+        CHECK(s.texture_handle_float_arm_accept);
+        CHECK(s.native_table_pointers == P::NativeTablePointers::Bind);
+        CHECK(s.native_form_bits_warn);
+        CHECK(s.alias_copy_upload_skip);
+        CHECK(s.front_instance_loop);
+        CHECK_FALSE(s.buffer_table_depth_compare_null);
+        CHECK(s.compute_write_order_barrier);
+        CHECK(s.native_acquire_fences_idle);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", native_acquire_fences=idle (origin: default; " + acquire_fences_text +
+                                      ", vk_pipeline_cache=app (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "vk_pipeline_cache=driver"}});
+        CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::Driver);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", vk_pipeline_cache=driver (origin: EDEN_POLICY; experimental: no VkPipelineCache "
+                                      "of the emulator on any driver; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "vk_pipeline_cache=auto"}});
+        CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::Auto);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", vk_pipeline_cache=auto (origin: EDEN_POLICY; " + pipeline_cache_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=force,vk_pipeline_cache=driver"}});
+        CHECK_FALSE(s.native_acquire_fences_idle);
+        CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::Driver);
+    }
+    for (const char* raw : {"vk_pipeline_cache=off", "vk_pipeline_cache=", "vk_pipeline_cache=App",
+                            "vk_pipeline_cache=app,vk_pipeline_cache=driver"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::Auto);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[14].name == "vk_pipeline_cache");
+    CHECK(P::kEntries[14].alias.empty());
+    CHECK(P::kEntries[14].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
