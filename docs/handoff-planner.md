@@ -8,7 +8,7 @@ que a sessão seguinte do planejador precisa para continuar.
 ## 1. Agora
 
 - Em curso: delta da etapa 1 das command lists (`gpu-produced-data-plan.md` 15.22: CL-B6, CL-B7, CL-D5; CL-B5 mitigado
-  com o padrão `off`, `d11e23a`). Primeiro passo: achar no log `194539` e no código o que marca as ~1.000 páginas do
+  com o padrão `off`, `ba89719`). Primeiro passo: achar no log `194539` e no código o que marca as ~1.000 páginas do
   ring do FE como escritas pela GPU; depois o desenho do delta na seção 15, para o revisor.
 - Revisor: pedido 38 (`tools/docs-check`) de volta à caixa; depois, os diffs da rodada de velocidade (`plan.md` 1, item 2).
 - Caminho do draw: revisão das fronteiras e dos portões em `draw-path-plan.md` 3 e 7 antes do fechamento; continua rascunho.

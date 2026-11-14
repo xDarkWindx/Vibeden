@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `bloqueado` (CL-B5 a B7; etapa 1); padrão `off` desde `d11e23a`, desenho do delta a escrever (15.22) | planejador | 15.21, 15.22 |
+| Consumidor de command lists GPU, seção 15 | `bloqueado` (CL-B5 a B7; etapa 1); padrão `off` desde `ba89719`, desenho do delta a escrever (15.22) | planejador | 15.21, 15.22 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1678,7 +1678,7 @@ escrito pela GPU sem ser (hipótese forte; casa com CL-B6 e com 15.20). As 64 li
 window" no FE apontam para a marca pelo alcance do binding.
 
 **Decisões:**
-- **CL-B5:** aceito. Padrão de volta a `off` (`d11e23a`, mecânico); `cut` continua selecionável e bloqueado. Não fecha o
+- **CL-B5:** aceito. Padrão de volta a `off` (`ba89719`, mecânico); `cut` continua selecionável e bloqueado. Não fecha o
   defeito: o consumidor continua aberto, com novo aceite (FE, Ocarina e o chão do Bananza).
 - **CL-B6:** aceito. É a correção que vem primeiro; pede desenho de delta (contrato de memória: o que marca bit e
   proveniência, e o upload antes da marca), porque muda o que o desenho fechado diz em 15.13 passo 3.
