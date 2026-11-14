@@ -1024,6 +1024,24 @@ TEST_CASE("The environment of a dumped shader is read back as written, and a dam
     REQUIRE_FALSE(Parse(long_stage).env);
 }
 
+TEST_CASE("A dump reads both words of every storage descriptor whose bank the dispatch enables", "[shader-dump-env]") {
+    // Inventory 7.9.50 point 8: VideoCommon::ShaderDumpEnv::ReadStorageDescriptorWords, with the real descriptor type.
+    decltype(Shader::Info::storage_buffers_descriptors) descriptors;
+    descriptors.push_back({.cbuf_index = 4, .cbuf_offset = 0x10, .count = 1});
+    descriptors.push_back({.cbuf_index = 0, .cbuf_offset = 0x200, .count = 1, .indirect_offset = 8}); // table holder
+    descriptors.push_back({.cbuf_index = 3, .cbuf_offset = 0x40, .count = 1});                     // bank off
+    descriptors.push_back({.cbuf_index = 4, .cbuf_offset = 0x7f8, .count = 1});
+    std::vector<std::pair<u32, u32>> reads;
+    VideoCommon::ShaderDumpEnv::ReadStorageDescriptorWords(descriptors, (1U << 0) | (1U << 4),
+                                                           [&](u32 bank, u32 offset) { reads.emplace_back(bank, offset); });
+    const std::vector<std::pair<u32, u32>> expected{{4, 0x10}, {4, 0x14}, {0, 0x200}, {0, 0x204}, {4, 0x7f8}, {4, 0x7fc}};
+    REQUIRE(reads == expected);
+    reads.clear();
+    VideoCommon::ShaderDumpEnv::ReadStorageDescriptorWords(descriptors, 0,
+                                                           [&](u32 bank, u32 offset) { reads.emplace_back(bank, offset); });
+    REQUIRE(reads.empty());
+}
+
 TEST_CASE("Dumped task and mesh programs translate and emit with their environment", "[.native-shader-captured]") {
     // S15-D24 (S15.66/S15.68): every <title>_<hash>_{ts,ms}.ash with a .env that carries the stage, the program header
     // and the mesh state (f23deb3 and later). The .ash starts at the environment's initial offset, past the header, as

@@ -56,6 +56,11 @@ public:
         return static_cast<bool>(pipeline);
     }
 
+    /// The storage descriptors the pipeline binds (inventory 7.9.50 point 8: the shader dump reads their words).
+    [[nodiscard]] const auto& StorageBufferDescriptors() const noexcept {
+        return info.storage_buffers_descriptors;
+    }
+
 private:
     const Device& device;
     vk::PipelineCache& pipeline_cache;

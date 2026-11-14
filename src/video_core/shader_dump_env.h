@@ -224,4 +224,24 @@ struct Parsed {
     return {{}, "no \"end\" line (truncated)"};
 }
 
+/// Inventory 7.9.50 point 8: the constant buffer words of the storage descriptors of a native program, read into its
+/// environment before the .env is written, so that a dump keeps the pointers the bindings take even where the
+/// translation did not read them (the structural declaration of 7.9.45 reads none). `descriptors` are
+/// Shader::StorageBufferDescriptor (a template so this header stays free of the shader recompiler); `read(bank,
+/// offset)` reads one word into the environment. The pointer is 64 bits: the word at the offset and the next one. A
+/// bank the dispatch does not enable (`enabled_banks`, the QMD's constant buffer mask) is not read: the binding does
+/// not read it either, and the environment asserts on it. The format of the .env does not change: these are more
+/// constant buffer reads.
+template <typename Descriptors, typename Read>
+void ReadStorageDescriptorWords(const Descriptors& descriptors, std::uint32_t enabled_banks, Read&& read) {
+    for (const auto& descriptor : descriptors) {
+        const std::uint32_t bank = descriptor.cbuf_index;
+        if (bank >= 32 || ((enabled_banks >> bank) & 1U) == 0) {
+            continue;
+        }
+        read(bank, descriptor.cbuf_offset);
+        read(bank, descriptor.cbuf_offset + 4);
+    }
+}
+
 } // namespace VideoCommon::ShaderDumpEnv

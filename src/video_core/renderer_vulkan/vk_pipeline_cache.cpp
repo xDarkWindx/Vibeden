@@ -50,6 +50,7 @@
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
 #include "video_core/shader_cache.h"
+#include "video_core/shader_dump_env.h"
 #include "video_core/shader_environment.h"
 #include "video_core/shader_notify.h"
 #include "video_core/surface.h"
@@ -1477,6 +1478,17 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
 
     main_pools.ReleaseContents();
     auto pipeline{CreateComputePipeline(main_pools, key, env, nullptr, true)};
+    // Inventory 7.9.50 point 8: with the shader dump on, the .env of a native program also keeps the constant buffer
+    // words of every storage descriptor (the pointers its bindings take), which the translation may not have read.
+    // Only here, with the live environment: a program loaded from the disk cache has a FileEnvironment, which would
+    // refuse a word it never recorded. The words are more constant buffer reads of this environment, so the pipeline
+    // cache record below keeps them too (same format). Without the dump nothing here runs.
+    if (pipeline && Settings::values.dump_guest_shaders && env.HasNativeRegisterCopies()) {
+        VideoCommon::ShaderDumpEnv::ReadStorageDescriptorWords(
+            pipeline->StorageBufferDescriptors(), qmd.const_buffer_enable_mask.Value(),
+            [&env](u32 bank, u32 offset) { (void)env.ReadCbufValue(bank, offset); });
+        env.Dump(key.Hash(), key.unique_hash);
+    }
     if (!pipeline || pipeline_cache_filename.empty()) {
         return pipeline;
     }
