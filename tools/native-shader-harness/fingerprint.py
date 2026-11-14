@@ -19,6 +19,10 @@ the host facts file, the case's totals, one overall digest and the sorted per-pr
       1  the output changed while the revision, the Vulkan cache version, the archive and the facts are the same: the
          programs that changed are listed, with the parts (module, report) that differ. A malformed file also gives 1
       2  the archive or the facts file changed: nothing is compared program by program; regenerate the fingerprint
+  check-modules <run dir> <fingerprint file>   the same comparison of the modules only: the report column and the
+      overall digest are not compared (a change that adds fields to the info report line, and not to the modules,
+      shows its modules identical before the file is regenerated, docs/architecture-plan.md 12.6 R4). Exit codes as
+      check; the revision is not consulted (the modules must be the same whatever it says)
 
 Dump contents are data: this script only hashes bytes.
 """
@@ -127,23 +131,43 @@ def parse(path: Path) -> tuple[dict, dict]:
     return header, programs
 
 
-def differences(old: dict, new: dict) -> list[str]:
+def differences(old: dict, new: dict, modules_only: bool = False) -> list[str]:
     out = []
     for stem in sorted(set(old) | set(new)):
-        if old.get(stem) == new.get(stem):
-            continue
         if stem not in old or stem not in new:
             out.append(f'{stem}: {"added" if stem in new else "removed"}')
             continue
-        changed = [kind for kind, a, b in zip(('module', 'report'), old[stem].split(), new[stem].split())
-                   if a != b]
-        out.append(f'{stem}: {", ".join(changed)} ({old[stem]} -> {new[stem]})')
+        kinds = ('module',) if modules_only else ('module', 'report')
+        changed = [kind for kind, a, b in zip(kinds, old[stem].split(), new[stem].split()) if a != b]
+        if changed:
+            out.append(f'{stem}: {", ".join(changed)} ({old[stem]} -> {new[stem]})')
     return out
+
+
+def check_modules(header: dict, programs: dict, old_header: dict, old_programs: dict) -> int:
+    """check-modules: the module column only (see the docstring)."""
+    for key in ('archive_manifest_sha256', 'host_facts'):
+        if old_header[key] != header[key]:
+            print(f'fingerprint check-modules: STALE: {key} changed ({old_header[key]} -> {header[key]}); nothing '
+                  'compared')
+            return 2
+    changed = differences(old_programs, programs, modules_only=True)
+    if old_header['catch_totals'] != header['catch_totals']:
+        changed.append(f'case totals: {old_header["catch_totals"]} -> {header["catch_totals"]}')
+    modules = sum(1 for parts in programs.values() if parts.split()[0] != '-')
+    if not changed:
+        print(f'fingerprint check-modules: OK, {modules} modules identical over {len(programs)} programs (report '
+              'lines not compared)')
+        return 0
+    print(f'fingerprint check-modules: FAILED: {len(changed)} change(s):')
+    for line in changed:
+        print('  ' + line)
+    return 1
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('mode', choices=('write', 'check'))
+    parser.add_argument('mode', choices=('write', 'check', 'check-modules'))
     parser.add_argument('run', type=Path)
     parser.add_argument('file', type=Path)
     args = parser.parse_args()
@@ -158,6 +182,8 @@ def main() -> int:
     except (OSError, ValueError) as error:
         print(f'fingerprint check: FAILED: {args.file}: {error}')
         return 1
+    if args.mode == 'check-modules':
+        return check_modules(header, programs, old_header, old_programs)
     print(f'fingerprint check: {header["programs"]}; case totals: {header["catch_totals"]}')
     for key in ('archive_manifest_sha256', 'host_facts'):
         if old_header[key] != header[key]:
