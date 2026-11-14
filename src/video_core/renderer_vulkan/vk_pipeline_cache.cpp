@@ -955,6 +955,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
 
     // Layer passthrough generation for devices without VK_EXT_shader_viewport_index_layer
     Shader::IR::Program* layer_source_program{};
+    std::array<bool, Maxwell::MaxShaderProgram> native_stage{};
 
     for (size_t index = 0; index < Maxwell::MaxShaderProgram; ++index) {
         const bool is_emulated_stage = layer_source_program != nullptr &&
@@ -994,9 +995,8 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
             auto program_vb{TranslateProgram(pools.inst, pools.block, env, cfg, host_info)};
             programs[index] = MergeDualVertexPrograms(program_va, program_vb, env);
         }
-        VideoCommon::NoteUntrackedGlobalAccesses(programs[index].info, key.unique_hashes[index]);
-        VideoCommon::NoteUndefinedValues(programs[index].info, key.unique_hashes[index],
-                                         env.HasNativeRegisterCopies());
+        // R4: what the translation gave up is said once the emission has added its own (NoteProgramDegradations).
+        native_stage[index] = env.HasNativeRegisterCopies();
 
         if (device.GetDriverID() != VK_DRIVER_ID_NVIDIA_PROPRIETARY && Shader::Optimization::HasBrokenPattern(programs[index])) {
             LOG_WARNING(Render_Vulkan, "0x{:016x}: Skipping shader with known issues", key.unique_hashes[index]);
@@ -1046,6 +1046,9 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         const auto runtime_info{MakeRuntimeInfo(programs, key, program, previous_stage, device)};
         ConvertLegacyToGeneric(program, runtime_info);
         const std::vector<u32> code{EmitSPIRV(profile, runtime_info, program, binding)};
+        if (key.unique_hashes[index] != 0) {
+            VideoCommon::NoteProgramDegradations(program.info, key.unique_hashes[index], native_stage[index]);
+        }
         if (program.stage == Shader::Stage::Task || program.stage == Shader::Stage::Mesh) {
             // S15-D15: checked against the device once the emission knows the module's memory.
             const auto& stats{program.mesh.emit_stats};
@@ -1457,8 +1460,6 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
     }
 
     auto program{TranslateProgram(pools.inst, pools.block, env, cfg, host_info)};
-    VideoCommon::NoteUntrackedGlobalAccesses(program.info, key.unique_hash);
-    VideoCommon::NoteUndefinedValues(program.info, key.unique_hash, env.HasNativeRegisterCopies());
     // S15-D34: the dump above keeps the program if the translation crashes; this one rewrites it with the constant
     // buffer reads the translation made, which the environment of the first one lacks (54 of 89 in S15.61).
     if (Settings::values.dump_guest_shaders) {
@@ -1499,6 +1500,8 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
     const Shader::Profile compute_profile{
         VideoCommon::HostShaderCaps::ComputeProfileFromCaps(device_caps, profile, env.HasNativeRegisterCopies())};
     const std::vector<u32> code{EmitSPIRV(compute_profile, program)};
+    // R4: once per program, after the emission recorded its own degradations.
+    VideoCommon::NoteProgramDegradations(program.info, key.unique_hash, env.HasNativeRegisterCopies());
     device.SaveShader(code);
     vk::ShaderModule spv_module{BuildShader(device, code)};
 
