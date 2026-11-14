@@ -5629,6 +5629,40 @@ lugar (o que a `093557` deixou). O usuário relata que "agora carregou".
   raras: acima de 50 ms, no máximo 200 por partida); `[Shaders] load:` sempre. Quem fizer o rebase da `speed` sobre o
   `dev` aplica isso, e acerta o `perf_report.py`, que as duas linhas de trabalho mudam.
 
+#### 7.9.59 Slot de storage em memória não mapeada: desenho curto e fechamento (planejador, 2026-11-14; sobre `54cc92c`; sem parecer do revisor, por ordem do usuário de fechar o `dev`)
+
+- **Problema (verificado no código, medido no log):** `buffer_cache.h`, `StorageBufferBinding`, começa por
+  `gpu_memory->Read<u64>(ssbo_addr)`, a palavra do slot no constant buffer (`endereço do cbuf + deslocamento`).
+  `MemoryManager::Read` faz `ASSERT(false)` e devolve zero quando o endereço não está mapeado. Com a fase 2 de M17 os
+  slots são declarados pela estrutura do programa, sem perguntar se existem neste draw: na partida `101549` isso dá 453
+  asserts (15 a 20 por segundo na cena), e o zero lido é contado como `table holder null` (1.622 no fim da partida),
+  **o motivo errado**. A entrada da tabela já é lida só quando mapeada (`table_entry.h`, `ResolveTableEntry`); o slot
+  não. O mesmo vale para a segunda leitura do caminho NVN (`ssbo_addr + 8`).
+- **Mecanismo:** (1) `MemoryManager` ganha uma leitura que não afirma: `TryRead<T>(addr)`, com o mesmo corpo de `Read`
+  (inclusive o ramo do syncpoint) devolvendo vazio no lugar do `ASSERT`; `Read` passa a ser `TryRead` mais o `ASSERT`,
+  para ninguém mais mudar de comportamento. (2) `StorageBufferBinding` lê o slot com `TryRead`; sem valor, o binding é
+  nulo com um **motivo novo**, `NativeStorageNull::SlotUnmapped` ("a palavra do slot no constant buffer não está
+  mapeada"), contado e avisado pelo caminho que os outros motivos já usam (`ApplyNativeStorageEffects`). (3) A segunda
+  leitura do caminho NVN usa `TryRead`; sem valor vale zero, como hoje, e conta no mesmo motivo. (4) A decisão "slot sem
+  valor vira nulo com este motivo" mora num cabeçalho puro ao lado de `ResolveTableEntry`, para o harness.
+- **Custo:** nenhuma consulta a mais por binding (a leitura de hoje já faz a mesma busca de página); é caminho por
+  binding de todo jogo, por isso o relato diz o que mudou nele linha a linha.
+- **Texto que muda:** a linha `Native storage bindings` ganha o motivo novo em `null so far`; o `perf_report.py`
+  (padrões de `null so far` das linhas `health`), o bloco `[Health]` (`native_null_*`) e os testes que conferem a lista
+  de motivos acompanham.
+- **Não muda:** o que é ligado quando o slot está mapeado; o memo de CQ2; `Read` para todos os outros chamadores.
+- **Não fazer:** conferir o deslocamento do slot contra o tamanho do constant buffer (a "palavra além do fim do array"
+  de 7.9-D27): é outra decisão, com risco de mudar jogo que hoje roda.
+- **Testes:** no `storage-cache-harness`: slot não mapeado dá binding nulo com o motivo novo e **não** conta `table
+  holder null`; slot mapeado com zero continua `table holder null`; slot mapeado com ponteiro segue como antes; a
+  linha do relatório e o `[Health]` mostram o motivo. Mutação: tratar o slot sem valor como zero derruba o primeiro
+  caso. `test_perf_report.py`: o sinal novo.
+- **Validação:** `msvc-check`; `memory_manager.cpp` e os gabaritos de `buffer_cache.h` não compilam na nuvem. Windows:
+  Ocarina `base medio` na cena: zero `assert false` de `memory_manager.cpp`, `table holder null` caindo e o motivo novo
+  aparecendo no lugar.
+- **Pare se:** `TryRead` não puder compartilhar o corpo de `Read` sem mudar o caminho rápido de `Read`; ou se o motivo
+  novo exigir mexer na chave ou no conteúdo do memo de binding.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
