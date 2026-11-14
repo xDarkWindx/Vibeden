@@ -1505,3 +1505,111 @@ referência como desenho: classe **contrato** (frente e trás do split, espera e
 frente espera e o que a trás copia), o custo no FE (as entradas em páginas escritas pela GPU por segundo, que se espera
 perto de zero, e a checagem por entrada) e o critério de aceite: o chão certo e sem lascas em Fast no Bananza. As
 otimizações (`TakeListGrid`, `DrawPlaceholder`) ficam para depois da medida.
+
+## 15. Desenho: command lists escritas pela GPU, exatas e rápidas (planejador, 2026-11-14; rascunho para o revisor)
+
+**Classe:** contrato (frente e trás do split, estrutura lida pela frente e escrita pela trás, espera entre threads,
+cópia na GPU com lifetime de staging). **Origem:** porte próprio do Lichii (`xDarkWindx/xLichx` `nx2`
+`87d84d513c67275ad0d6ae50ba51cce76e7e3ded`; no histórico dele: zortos #752 `3099486`, `266cb620`, `6baafdd7`, e
+`9479d8fa`, `e3d8e9c6`; itens 16 e "listas de comando" de `perf-ledger.md` 6), com a ideia do Fritchii (`4f5c531`,
+`nx2_indirect_grid.h`) guardada para a etapa C. **Pedido do usuário (2026-11-14): "o nosso tem que ser rápido e
+correto".** Por isso a meta é o caminho por cópia (exato e sem dreno), não o dreno por entrada; o dreno fica como
+reserva exata, selecionável.
+
+### 15.1 Problema (verificado)
+
+Uma entrada de command list numa página que trabalho da GPU escreveu (o Bananza: contagens de draw de terreno que o
+compute de recorte preenche a cada quadro) é lida hoje pela frente da **cópia da submissão** (`DmaPusher::Step`,
+`submitted`) ou da memória atual sem flush (`UnsafeRead`): as duas são anteriores ao compute. Resultado medido pelo
+usuário (seção 14): sem chão em Fast. Ligar a releitura de parâmetros de macro desenha o chão, mas lê tarde e misturado
+e põe lascas pretas (seção 14), e tira as macros da frente em todo jogo. A referência (Fritchii em Fast, seção 14.1)
+desenha certo.
+
+### 15.2 Mecanismo
+
+**Etapa A, base (comum às duas formas):**
+1. **Páginas escritas pela GPU** (`video_core/gpu_written_pages.h`, novo, puro): bits por página de 4 KiB do espaço de
+   dispositivo (34 bits, `gpu_device_memory_manager.h`: 2^22 bits, 512 KiB), atômicos, **pegajosos na partida**
+   (zerados no começo de cada sessão de emulação, nunca durante: a escrita que regrava uma página pode estar ainda na fila
+   da trás quando a frente lê a lista). Escritor único: a trás, nos dois pontos onde o cache de buffers registra escrita
+   da GPU (`BufferCache::MarkWrittenBuffer` e o espelho da cópia, os dois `gpu_modified_ranges.Add`). Leitor: a frente,
+   sem trava (`relaxed`; a ordem vem da espera do passo 3). Segundo conjunto, também pegajoso: **páginas de command
+   list** (a frente marca a página quando lê dela uma lista que caiu no passo 2).
+2. **Frente, por entrada** (`DmaPusher::Step`, antes de escolher a fonte das palavras): a entrada toca página escrita
+   pela GPU? Não: tudo como hoje (cópia da submissão ou leitura atual). Sim: nem a cópia da submissão nem a memória
+   atual servem; vai para a etapa B (padrão) ou para o dreno.
+3. **Reserva exata, o dreno** (o caminho lento do Lichii, `FlushGpuWrittenCommands`): `DrainBack` (sítio novo
+   `DrainGpuWrittenList`), depois, com a trás parada, a frente usa o rasterizador (a exceção de `AGENTS.md` 4 depois de
+   `DrainBack` completo): `FlushRegion` das páginas da entrada só no cache de buffers, e leitura `UnsafeRead`. Exato pela
+   ordem: tudo o que foi mandado antes da entrada rodou e voltou.
+
+**Etapa B, a forma rápida (padrão):**
+4. **Cópia logo depois de quem escreve:** quando a trás marca escrita da GPU numa página de command list, ela registra
+   um pedido de cópia daquela página para um staging de download, gravado logo depois do trabalho que escreve e submetido
+   na hora (o `Nx2NoteListWrite`, `Nx2CopyListPages` e `SubmitNx2ListCopies` do Lichii). Por página: contador de
+   escritas, a cópia viva com o tick e o contador da hora em que foi feita, e a cópia antiga só volta ao pool depois do
+   tick dela (`IsFree`).
+5. **Frente lê a cópia:** espera a trás chegar ao último escritor mandado (`WaitForWriters` do Lichii: espera de posição
+   no ring, não dreno) e pergunta ao cache pela cópia da página, sob uma trava **só das cópias** (não a do cache): cópia
+   do mesmo contador de escritas e com o tick livre → copia as palavras e segue; tick ainda na GPU → **o canal fica
+   pendente** e a frente volta a ele quando o tick passa, sem prender os outros canais (`Pending` e `IsGpuTickDone` do
+   Lichii); sem cópia válida (primeira vez da página, página também escrita por draws, contador diferente) → dreno
+   (passo 3). Página escrita por draws pede a espera do último sync do host antes da leitura, como no Lichii
+   (`NeedsSync`, `WaitForSync`).
+6. Nada disso mexe na releitura de parâmetros de macro (continua opt-in, `EDEN_GPU_HIGH_PARTS=1` e
+   `EDEN_NX2_MACRO_REFRESH`): com as palavras certas na entrada, as macros recebem os parâmetros certos de primeira e
+   continuam na frente.
+
+**Etapa C, depois da medida (fora deste desenho):** o que o Fritchii faz para a contagem de draw de macro 3D (marcadores
+resolvidos na GPU, sem esperar a cópia) e o que o Lichii faz para o grid de compute (`TakeListGrid`). Entram só se a
+medida da etapa B mostrar espera da frente acima da meta no Bananza.
+
+### 15.3 Política, sinais e o que não muda
+
+- **Política L4 nova** `gpu_written_lists = copy | drain | off` (`core/policy_registry.h`, `docs/env-switches.md`),
+  padrão `copy`: `drain` é a reserva exata (passo 3 para toda entrada), `off` é o comportamento de hoje (para A/B e
+  bissecção). Linha `[Policy] effective` como as outras.
+- **Contadores** (nível básico do relatório, grupo novo `lists` se o básico não couber; `BackStats::Enabled()`):
+  entradas em página escrita pela GPU por segundo, por caminho (cópia na hora, cópia pendente, dreno, sync), tempo de
+  espera da frente por caminho, páginas de command list conhecidas, cópias por segundo e bytes. Uma linha de log por
+  página de command list nova (limitada), e uma quando uma página passa a ser também escrita por draws.
+- **Não muda:** a cópia da submissão para entradas fora de páginas escritas pela GPU (o caso do FE, esperado); a
+  releitura de macro; o dono do cache de buffers (só a trás escreve nele; a frente só lê as cópias, sob a trava delas);
+  o conjunto exato `gpu_modified_ranges` (os bits são um conjunto a mais, pegajoso, e não o substituem).
+- **Limite declarado (Lichii também tem):** a primeira escrita da GPU numa página ainda na fila da trás quando a frente
+  lê a lista não está marcada; essa leitura sai como hoje (velha), uma vez por página na partida. O Lichii cobre parte
+  disso com `WaitForSyncedWriters` (espera até o último sync antes de decidir); entra aqui se o contador de "página
+  marcada depois de lida" (diagnóstico, desligado por padrão) mostrar ocorrência.
+
+### 15.4 Testes e medidas
+
+- **Puro:** `gpu_written_pages.h` (marcar exatamente as páginas que a faixa toca, bordas de palavra de 64 bits, limite
+  do espaço, zerar na sessão), ampliando o padrão do teste do Lichii (`src/tests/video_core/gpu_written_pages.cpp`).
+  Regra de decisão da frente (fonte das palavras por estado da página: fora, cópia válida, pendente, sem cópia, escrita
+  por draws) num cabeçalho puro com teste, como `front_method_class.h`. Mutações que derrubam cada ramo.
+- **Harness:** o `cq-harness` ou um novo pequeno para a regra de decisão; o ciclo de vida das cópias (pedido, cópia,
+  aposentadoria por tick) com relógio de ticks substituto, aproveitando a forma do `upload-staging-harness`.
+- **Não compila na nuvem:** `dma_pusher.cpp`, `buffer_cache.h` (templates), `vk_rasterizer.cpp`, `gpu_split.cpp`:
+  `msvc-check` e o build do usuário.
+- **Windows (aceite):** Bananza no túnel, Fast, andando para os dois lados: chão certo e **sem lascas** com `copy` e com
+  `drain`; sem chão com `off`. FPS de `copy` contra `drain` e contra a partida `131909`. FE na praça, `base`, com a
+  âncora no mesmo dia: contador de entradas em página escrita pela GPU (esperado zero ou quase) e saldo. Ocarina andando:
+  o contador (pode não ser zero: o Lichii cita Mario Kart e o Ocarina para `TakeListGrid`) e FPS.
+
+### 15.5 Aproveitar a obra (`AGENTS.md` 4)
+
+- `perf-ledger.md` 6, item 16 (a frente deixa de drenar por entrada de command list): é o próprio passo 5; entra junto.
+- Item 8 (leituras e escritas do jogo sem as travas dos caches em página nunca escrita pela GPU): usa o mesmo conjunto
+  de bits do passo 1. **Fica para depois**, em item próprio, porque o Fritchii reverteu uma forma disso que custou
+  (`e74510aa`, revertido em `4f5c5314`, −4,6% de FPS) e o desenho pede medida; o conjunto do passo 1 nasce pronto para
+  ele.
+- "Listas de comando" (zortos #752): é o passo 5 (canal pendente); entra junto.
+
+### 15.6 Pontos para o revisor
+
+- A leitura da frente sobre um conjunto que a trás escreve sem trava (bits `relaxed`): a ordem que importa vem da espera
+  de posição do passo 5 ou do dreno; conferir que não há leitura da frente que dependa do bit sem uma das duas.
+- A trava só das cópias tomada pela frente: dono e ordem contra a trava do cache (a trás grava a cópia com a do cache e
+  depois toma a das cópias; a frente nunca toma a do cache).
+- Lifetime do staging: cópia aposentada só depois do tick; o que acontece no fim da sessão e na troca de modo do split.
+- Se `WaitForWriters` (posição do último escritor) cabe no nosso `GpuSplit` como espera de posição, sem virar dreno.

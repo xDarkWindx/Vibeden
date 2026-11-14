@@ -261,3 +261,19 @@ Resposta: modelo 4.4; a resposta é o commit do parecer.
 
     Olhar: as sondas de Logs.4 (`NaN`/`inf` nas duas colunas, segundo CSV menor quebrado) contra o código novo; o
     acervo real continua com 0 problemas pela regra estrita.
+
+34. **Desenho: command lists escritas pela GPU (planejador, 2026-11-14).** Corrige o chão do Bananza em Fast; classe
+    contrato, por isso antes do codador.
+
+```text
+Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
+Peça: desenho de `gpu-produced-data-plan.md` 15 (rascunho); nova.
+Faixa: só docs. Classe: contrato.
+Desenho ou fechamento: `gpu-produced-data-plan.md` 15; contexto em 14 e 14.1.
+Já rodou, não repetir: nada rodou; a referência está em `xDarkWindx/xLichx` `nx2` `87d84d5` (precisa de `add_repo`) e `docs/reference/fritchii-v5.8.4-4f5c531/`.
+Mecânicas desde o último lote: nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```
+
+    Olhar: os pontos de 15.6; se a etapa B como padrão cumpre "rápido e correto" ou se falta algo da referência que a
+    torne exata (o `WaitForSyncedWriters` do limite declarado em 15.3).
