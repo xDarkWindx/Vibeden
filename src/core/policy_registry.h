@@ -146,7 +146,15 @@ inline constexpr std::array<Machine::Mode, 2> kComputeWriteOrderModes{{
     {"barrier", "experimental", "new default; A/B against legacy owed before main"},
     {"legacy", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 13> kEntries{{
+// docs/speed-round.md V1.2: when the front waits for the host GPU on an unmet native semaphore acquire. "idle" (the
+// default) releases the fences without forcing at the acquire and forces them once per suspension, when the front has
+// nothing else from the guest to process; "force" forces them at every unmet acquire, as before
+// (video_core/engines/native_acquire_fences.h). Read once by the Puller. No alias.
+inline constexpr std::array<Machine::Mode, 2> kNativeAcquireFencesModes{{
+    {"idle", "experimental", "new default; A/B against force owed before main"},
+    {"force", "compat", ""},
+}};
+inline constexpr std::array<Machine::Entry, 14> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -174,6 +182,7 @@ inline constexpr std::array<Machine::Entry, 13> kEntries{{
     {"front_instance_loop", kFrontInstanceLoopModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"buffer_table_depth_compare", kBufferTableDepthCompareModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"compute_write_order", kComputeWriteOrderModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"native_acquire_fences", kNativeAcquireFencesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -194,6 +203,7 @@ struct Snapshot {
     bool front_instance_loop;
     bool buffer_table_depth_compare_null;
     bool compute_write_order_barrier;
+    bool native_acquire_fences_idle;
 };
 
 template <class Reader>
@@ -234,9 +244,10 @@ Snapshot Resolve(Reader&& reader) {
     const bool instance_loop_skip = resolution.selected[10].mode == 0;
     const bool depth_compare_null = resolution.selected[11].mode == 1;
     const bool compute_order_barrier = resolution.selected[12].mode == 0;
+    const bool acquire_fences_idle = resolution.selected[13].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
-            depth_compare_null, compute_order_barrier};
+            depth_compare_null, compute_order_barrier, acquire_fences_idle};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
