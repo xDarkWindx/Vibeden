@@ -71,3 +71,10 @@ unmapped slot binds null as `slot unmapped` on the table, native, NVN and comput
 holder null`; a mapped zero holder still is; a mapped slot binds as before, with one read per word; an unmapped NVN size
 word reads as zero (the same binding as a zero size word) and counts under the same reason; the `[Health]` block and the
 report line carry it. Not covered: `MemoryManager::TryRead` itself (memory_manager.cpp does not build here).
+
+`docs/speed-round.md` V8.3 (the `DeviceContiguousSize` memo, `video_core/contiguous_run_cache.h`): the real
+`MemoryManager::ContiguousChange` and `DeviceContiguousSize` are extracted too, with the real memo in the fake memory
+manager and a programmable walk: each table operation of `Map`, `MapSparse` and `Unmap` sees the change in progress and
+the touching run dropped, a far run survives, a walk across a change is not kept, a full table counts its evictions, and
+the report line carries the four new counters. Not covered: `WalkContiguousRun` over the real page table (the pure
+header's own cases, in `frame-stats-harness`, walk a table of their own) and the native storage binding calling it.

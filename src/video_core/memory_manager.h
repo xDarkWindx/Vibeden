@@ -21,6 +21,7 @@
 #include "common/range_map.h"
 #include "common/scratch_buffer.h"
 #include "common/sparse_large_vector.h"
+#include "video_core/contiguous_run_cache.h"
 #include "video_core/invalidation_accumulator.h"
 #include "video_core/map_generation.h"
 #include "video_core/cache_types.h"
@@ -216,19 +217,14 @@ private:
 
     std::atomic<GPUVAddr> native_syncpoint_shim{};
 
-    /// DeviceContiguousSize results, valid while mapping_generation is unchanged.
-    struct ContiguousRun {
-        GPUVAddr gpu_addr{};
-        DAddr device_addr{};
-        std::size_t size{};
-        u64 generation{};
-        bool complete{}; ///< The walk stopped at a discontinuity, not at its length limit.
-    };
-    [[nodiscard]] ContiguousRun WalkContiguousRun(GPUVAddr gpu_addr, std::size_t limit) const;
+    [[nodiscard]] VideoCommon::ContiguousRun WalkContiguousRun(GPUVAddr gpu_addr, std::size_t limit) const;
+    /// Opens the DeviceContiguousSize memo's side of a change of the table (docs/speed-round.md V8.3); declared by Map,
+    /// MapSparse and Unmap after their MapGeneration change, so it closes before the generation's exit bump.
+    class ContiguousChange;
     VideoCommon::MapGeneration mapping_generation;
-    mutable std::mutex contiguous_mutex;
-    mutable std::array<ContiguousRun, 32> contiguous_runs{};
-    mutable std::size_t contiguous_next{};
+    /// DeviceContiguousSize results (docs/speed-round.md V8.3): a run stays valid until a change of the table touches
+    /// it; its own mutex (was contiguous_mutex) is taken after the command map mutex, never before it.
+    VideoCommon::ContiguousRunCache<128> contiguous_runs;
 
     Core::System& system;
     MaxwellDeviceMemoryManager& memory;
