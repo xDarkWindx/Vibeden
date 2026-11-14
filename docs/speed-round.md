@@ -12,7 +12,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V4 | medida de carga e engasgo de shader (P7): o engasgo medido é a partida fria (V4.1, V4.2); medida por etapa, espera do Vulkan worker, compute, carga e atribuição na ferramenta | `entregue` (`b1456cd2..3ee5b043`; espera revisão do diff e o build do usuário) | V4.1 a V4.4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
 | V6 | acquire conferido sem dreno (C-3 do mapa; pré-desenho em `ocarina-walk-design.md` 40) | `aberto` (V8.2, terceiro da ordem) | V8.2 |
-| V8 | **onde o tempo está na sacada**: perfil de CPU do `dev` e a fila que ele ordena (memo do tamanho contíguo; acquire satisfeito sem dreno; macro sem dreno; escrita repetida; relógio) | leitura feita (V8.1) e conferida contra o mapa do `perf-ledger.md` (V8.2): a espera quieta do acquire (`quiet`), o memo do tamanho contíguo (V8.3, `desenho fechado`) e C-3 | V8.1 a V8.3 |
+| V8 | **onde o tempo está na sacada**: perfil de CPU do `dev` e a fila que ele ordena (memo do tamanho contíguo; acquire satisfeito sem dreno; macro sem dreno; escrita repetida; relógio) | leitura feita (V8.1) e conferida contra o mapa do `perf-ledger.md` (V8.2): a espera quieta do acquire (`quiet`, V9), o memo do tamanho contíguo (V8.3, `entregue`: `4b07f817..87193816`; espera revisão do diff e o build do usuário) e C-3 | V8.1 a V8.4 |
 | V9 | **espera forçada do acquire só quando há o que entregar** (modo `quiet` de `native_acquire_fences`; C-1 do mapa, a parte segura) | `entregue` (`5b15eb23..81b31c49`; espera revisão do diff e o build do usuário: a sacada com `quiet` contra o padrão) | V9.1, V9.2 |
 | V10 | **o caminho do draw e as escritas de registrador**: 30 dos 42 ms da trás na sacada; draw persistente validado por épocas e macro aplicada em bloco | `aberto` (V10.1: medida; estudo antes do desenho) | V10.1 |
 | V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `entregue` (`4a82fe4d..e4b04c87`; espera revisão do diff e o build do usuário), fica na branch até o revisor ver (muda a regra de R1); passo 2 `aberto` | V7.1 a V7.4 |
@@ -1242,6 +1242,78 @@ alargar, guardar durante a mudança, invalidar tudo). A fiação em `memory_mana
 `msvc-check`. **Windows:** a mesma sacada; caminhadas por draw e a estatística nova no log; µs por draw da trás contra
 os 16,9 de hoje. **O que derrubaria:** caminhadas iguais depois da mudança (a causa seria outra: a estatística diz
 qual).
+
+### V8.4 Relato: o memo do tamanho contíguo sobrevive a um mapeamento que não o toca (codador, 2026-11-14; `4b07f817..87193816`)
+
+```text
+Item: V8.3. Commits: `4b07f817` (cabeçalho puro), `87193816` (fiação e estatística) e o commit deste relato, branch `speed`. Relato: `speed-round.md` V8.4.
+Harnesses: frame-stats-harness run.sh: 99 casos / 6.091 asserções, -O2, TSan e ASan+UBSan (5 casos novos `[contiguous-run]`); storage-cache-harness run.sh: 30 casos (1.444, 1.490 e 1.497 asserções conforme o modo das estatísticas), -O2 e ASan+UBSan, estatísticas off, on e verify, sementes 1, 11 e 12.
+Mutações: contiguous-run-mutants.sh 14 de 14 derrubadas por asserção, controle 0 de 5; storage-cache-harness mutants.py 21 novas ou reescritas de 21, controle 0 de 29 e 0 de 30.
+msvc-check: msvc-check: 6 file(s): 6 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s) (base `118ceab1`).
+Não compilou na nuvem: `memory_manager.cpp` e `back_thread_stats.cpp` inteiros (as funções novas compilam extraídas no storage-cache-harness).
+Só o Windows confirma: build MSVC; a sacada do Ocarina: caminhadas por draw e os quatro contadores novos na linha `Native storage bindings`; µs por draw da trás contra os 16,9 de hoje.
+Custo esperado: por mudança de mapeamento, duas tomadas do mutex do memo com uma varredura de 128 trechos; por chamada de `DeviceContiguousSize`, a busca em 128 trechos (eram 32) e, na falta, duas tomadas do mutex em vez de uma.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+**Commit da ideia barata de `perf-ledger.md` 8.4 E1 (saltar pela continuidade de página grande): não feito.** Pelo
+código (`memory_manager.cpp`, lido em `118ceab1`): (1) `WalkContiguousRun` já anda uma página
+grande inteira num passo quando a entrada grande está `Mapped`, e dentro dela o endereço de dispositivo é linear por
+construção (`GpuToCpuAddress`: base de `big_page_table_dev` mais o deslocamento na página grande); (2) o bit
+`big_page_continuous` (`BigPageTableOp`, `SetBigPageContinuous`) diz se os **ponteiros do host**
+(`memory.GetPointer`) das páginas de dispositivo daquela página grande são contíguos, não se as páginas pequenas estão
+mapeadas nem contíguas no dispositivo; (3) ele só é escrito quando a página grande é mapeada e não é limpo em `Free`
+nem em `Reserved`. O bit não garante o que o salto precisaria, e o salto que ele permitiria já existe.
+
+**O que mudou (verificado no diff):**
+
+- `4b07f817`, `video_core/contiguous_run_cache.h` (novo, puro): `ContiguousRunCache<128>` com o protocolo de V8.3:
+  `Find` (sob o mutex, a mesma resposta de antes para um trecho válido que contém o endereço), `Store(ticket, run)` (guarda só
+  sem mudança em curso e com a época do `Find`), `BeginChange` (derruba os trechos que a mudança toca e marca a mudança;
+  contador, porque mudanças podem se sobrepor no tempo) e `EndChange` (derruba de novo, desmarca e sobe a época).
+  `Touches`: a faixa mudada alargada para fora até a página grande, comparada como intervalo fechado com o trecho.
+- `87193816`, `memory_manager.h/.cpp`: `contiguous_runs` vira o cache (128 trechos; o `contiguous_mutex` passa a ser
+  o mutex dele); `MemoryManager::ContiguousChange` (RAII) é declarado em `Map`, `MapSparse` e `Unmap` logo depois do
+  `mapping_generation.Change()`, e por isso fecha antes da subida de saída da geração e depois da última escrita da
+  operação (também num retorno antecipado ou exceção); o `return BigPageTableOp(...)`/`PageTableOp(...)` direto ficou
+  como estava, sem mudar valor nem ordem das escritas; `Unmap` com tamanho zero continua saindo antes de tudo.
+  `DeviceContiguousSize`: `Find`; na falta, `WalkContiguousRun` (sem mudança) **fora** do mutex e `Store` com o
+  ticket. Linha `Native storage bindings`: o texto existente fica, e depois de `uniform binds hits {:.2f}, misses {:.2f}`
+  entra exatamente `; DeviceContiguousSize runs (V8.3): dropped by mapping changes {:.0f}/s, mapping changes {:.0f}/s,
+  valid runs evicted {:.0f}/s, walks not kept (change in progress) {:.0f}/s`, antes de `; uniform bindings unmapped`.
+
+**Locks e threads (verificado no código, `87193816`):** escritores são as threads de serviço em `Map`, `MapSparse` e
+`Unmap`, com o `command_map_mutex` exclusivo quando ele existe (`EDEN_LIST_DIAG=cmd`) e depois o mutex do memo, por
+instantes, sem nenhum outro lock na mão (o `guard` do `kind_map` e as chamadas ao rasterizador ficam entre `Begin` e
+`End`, sem o mutex do memo). O leitor (a trás, pelo binding de storage nativo) segura o mutex do memo só dentro de
+`Find` e de `Store`; a caminhada não toma lock (`GetEntry` e `GpuToCpuAddress` leem os vetores direto). Os leitores que
+seguram o `command_map_mutex` compartilhado (`vk_rasterizer.cpp`, `nvhost_gpu.cpp`) o pegam antes, na mesma ordem dos
+escritores. **Não achei caminho em que o leitor segure o mutex do memo e peça o `command_map_mutex`.** Caminhar fora do
+mutex não muda a corrida herdada (7.9-D22): antes os escritores também não tomavam o `contiguous_mutex`.
+
+**Lacunas locais decididas:** (1) a época sobe só em `EndChange`: subir também em `BeginChange` é redundante com a
+marca de mudança em curso (uma caminhada que cruza uma mudança vê a marca no `Store` ou a subida do fim), e nenhum caso
+distingue as duas formas (a mutação sobreviveria); o ticket também não guarda a marca do `Find`, pelo mesmo motivo; (2) a
+segunda derrubada, em `EndChange`, não acha nada por esse protocolo; ficou porque o desenho a fecha, como guarda, e o
+contador dela entra no mesmo `dropped by mapping changes`; (3) trecho vazio (início não mapeado) não é guardado (antes
+ocupava uma vaga sem poder ser achado); (4) `ChangeInProgress()` no cabeçalho, para os casos da fiação; (5) o harness
+com TSan reaproveitado é o `frame-stats-harness` (cabeçalhos puros de `video_core`, três builds); a fiação foi para o
+`storage-cache-harness`, que já extraía `Map`, `MapSparse` e `Unmap` reais (P1 de 7.9.37) e o bloco real do relatório:
+agora extrai também `ContiguousChange` e `DeviceContiguousSize`, com uma caminhada programável; (6) a estatística entra
+antes de `; uniform bindings unmapped` e não no fim da linha, porque o `perf_report.py` lê `uniform (\d+)\s*$` no fim
+dela.
+
+**Mutações (5.3):** as quatro do desenho derrubadas (`touch-open-interval`, `no-big-page-widening`,
+`keep-during-change`, `drop-every-run`); na fiação, `Map`, `MapSparse` e `Unmap` sem a mudança do memo, faixa sem o
+alargamento, mudança nunca fechada, `DeviceContiguousSize` sem guardar, com ticket tardio e ignorando o acerto, e cada
+contador e campo do relatório. As três mutações antigas de escopo da geração (`map-without-scope` e irmãs) foram
+reescritas para a linha nova e continuam derrubadas.
+
+**Não rodou e por quê:** `WalkContiguousRun` sobre a tabela de páginas real (não compila fora do emulador; os casos
+puros andam numa tabela própria e a fiação usa uma caminhada programável); o binding de storage nativo chamando
+`DeviceContiguousSize` (a cadeia do `BufferCache` no harness usa um `gpu` falso, `contiguous_calls`); o `mutants.py`
+inteiro do storage-cache-harness (só as 21 desta entrega, com o controle); Windows, jogo, medida.
 
 ## V9. A espera forçada do acquire só quando há o que entregar (C-1 do mapa, a parte segura)
 
