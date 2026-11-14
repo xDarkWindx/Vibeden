@@ -148,11 +148,14 @@ public:
     void BindSubchannel(Engines::EngineInterface* engine, u32 subchannel_id, Engines::EngineTypes engine_type) {
         subchannels[subchannel_id] = engine;
         subchannel_type[subchannel_id] = engine_type;
+        NoteBoundEngine(engine, engine_type);
     }
 
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
 
 private:
+    /// docs/speed-round.md V10.3 items 5 and 6, statistics only: the engine's class for the back's ring by engine.
+    static void NoteBoundEngine(const Engines::EngineInterface* engine, Engines::EngineTypes engine_type);
     static constexpr u32 non_puller_methods = 0x40;
     static constexpr u32 max_subchannels = 8;
     bool HasFailedNativeWork() const;

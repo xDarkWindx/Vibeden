@@ -24,6 +24,33 @@
 
 namespace Tegra {
 
+void DmaPusher::NoteBoundEngine(const Engines::EngineInterface* engine, Engines::EngineTypes engine_type) {
+    namespace BackStats = VideoCommon::BackStats;
+    if (!BackStats::Enabled()) {
+        return;
+    }
+    using VideoCommon::DrawPathStats::EngineClass;
+    EngineClass engine_class = EngineClass::Other;
+    switch (engine_type) {
+    case Engines::EngineTypes::Maxwell3D:
+        engine_class = EngineClass::Maxwell3D;
+        break;
+    case Engines::EngineTypes::KeplerCompute:
+        engine_class = EngineClass::Compute;
+        break;
+    case Engines::EngineTypes::MaxwellDMA:
+        engine_class = EngineClass::Dma;
+        break;
+    case Engines::EngineTypes::Fermi2D:
+        engine_class = EngineClass::TwoD;
+        break;
+    case Engines::EngineTypes::Nv01Timer:
+    case Engines::EngineTypes::KeplerMemory:
+        break;
+    }
+    BackStats::engine_registry.Note(engine, engine_class);
+}
+
 constexpr u32 MacroRegistersStart = 0xE00;
 constexpr u32 ComputeInline = 0x6D;
 

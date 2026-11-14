@@ -605,6 +605,14 @@ public:
     [[nodiscard]] bool Full() const {
         return full.load(std::memory_order_relaxed);
     }
+    /// A new session (no producer runs): the last game's engines are forgotten.
+    void Reset() {
+        for (std::size_t slot = 0; slot < Slots; ++slot) {
+            engines[slot].store(0, std::memory_order_relaxed);
+            classes[slot].store(0, std::memory_order_relaxed);
+        }
+        full.store(false, std::memory_order_relaxed);
+    }
 
 private:
     std::array<std::atomic<std::uintptr_t>, Slots> engines{};

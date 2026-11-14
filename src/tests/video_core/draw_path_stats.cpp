@@ -351,6 +351,11 @@ TEST_CASE("Engine registry: classes by pointer, unknown when not bound", "[draw-
     registry.Note(&c, D::EngineClass::TwoD);
     CHECK(registry.Full());
     CHECK(registry.Find(&c) == D::EngineClass::Unknown);
+    registry.Reset();
+    CHECK_FALSE(registry.Full());
+    CHECK(registry.Find(&a) == D::EngineClass::Unknown);
+    registry.Note(&c, D::EngineClass::TwoD);
+    CHECK(registry.Find(&c) == D::EngineClass::TwoD);
 }
 
 TEST_CASE("Method costs: net time, triggering entries and the dearest", "[draw-path-stats]") {

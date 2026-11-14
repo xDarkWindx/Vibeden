@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <string_view>
 
 #include <fmt/format.h>
@@ -72,6 +73,9 @@ void BeginSession() {
     VideoCommon::BeginHealthSession();
     // V4.3 (docs/speed-round.md): the shader build totals and the per-session budget of [Shaders] slow lines.
     shared.shader_builds.Reset();
+    // V10.3 (docs/speed-round.md) items 5 and 6: the engines of the last game and its ring counts.
+    engine_registry.Reset();
+    ring_by_engine = {};
 }
 
 void ShaderBuildDone(const std::optional<std::string>& line) {
@@ -174,6 +178,11 @@ void Report() {
              pct(list_start), pct(list_end),
              d.ring_ticks[3] > list_start + list_end ? pct(d.ring_ticks[3] - list_start - list_end)
                                                      : 0.0);
+    // V10.3 items 5 and 6 (docs/speed-round.md): the same method entries by the engine they went to.
+    LOG_INFO(Render_Vulkan, "{}{}",
+             DrawPathStats::FormatRing(std::exchange(ring_by_engine, DrawPathStats::RingByEngine{}),
+                                       DrawPathStats::MethodCosts{}, ticks_per_us, wall_ticks, seconds),
+             engine_registry.Full() ? " (engine registry full: later engines are not known)" : "");
     const u64 readbacks = Take(shared.semaphore_readbacks);
     LOG_INFO(Render_Vulkan,
              "Fences: coalesced signals run at once {:.0f}/s, at a fence {:.0f}/s; fences {:.0f}/s; "
@@ -491,6 +500,10 @@ void Report() {
                  per_s(Take(shared.register_writes_applied[1])), per_s(Take(shared.register_writes_repeated[1])),
                  most_text.empty() ? "none" : most_text,
                  outside != 0 ? fmt::format(" (and {} outside the table)", outside) : std::string{});
+        // V10.3 item 5 (docs/speed-round.md): the same macros' writes as the split's front sent them, and the runs of
+        // not-executable writes a block would carry. Zeros without the split's front macros.
+        LOG_INFO(Render_Vulkan, "{}",
+                 DrawPathStats::FormatMacroWrites(DrawPathStats::TakeMacro(shared.macro_writes), seconds));
     }
 
     {

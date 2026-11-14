@@ -22,6 +22,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/gpu.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/draw_path_stats.h"
 #include "video_core/gpu_split.h"
 #ifdef ARCHITECTURE_x86_64
 #include "video_core/macro_turing_jit.h"
@@ -60,6 +61,11 @@ struct Maxwell3D::FrontState {
     /// C-2: whether the back's draw manager is in an instance loop and its method sink is empty, to leave out
     /// the instance loop writes the back would ignore (front_instance_loop.h). A new state starts with Reset's.
     FrontInstanceLoop::Tracker loop;
+    /// docs/speed-round.md V10.3 item 5, statistics only: whether they are on (read once per front state, so that a
+    /// write costs a branch on this flag and nothing else with them off), and the macro write runs, published at the
+    /// end of each macro into BackStats::shared.macro_writes.
+    bool stats{VideoCommon::BackStats::Enabled()};
+    VideoCommon::DrawPathStats::MacroRuns runs;
 };
 
 Maxwell3D::Maxwell3D(MemoryManager& memory_manager_)
@@ -815,6 +821,10 @@ void Maxwell3D::LeaveFront() {
     if (!front) {
         return;
     }
+    if (front->stats) {
+        // V10.3 item 5: what the last macro left unpublished (the command stream repeats since it).
+        VideoCommon::DrawPathStats::Publish(front->runs, VideoCommon::BackStats::shared.macro_writes);
+    }
     // The back thread is gone: hand an unfinished macro call back to ProcessMacro.
     executing_macro = front->executing_macro;
     macro_params = std::move(front->parameters);
@@ -826,10 +836,12 @@ void Maxwell3D::LeaveFront() {
     front_macros = false;
 }
 
-void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 method,
-                           u32 argument, bool is_last_call, bool from_macro) {
+VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs,
+                                                                u32 method, u32 argument, bool is_last_call,
+                                                                bool from_macro) {
+    using Outcome = VideoCommon::DrawPathStats::WriteOutcome;
     if (method >= Regs::NUM_REGS) [[unlikely]] {
-        return;
+        return Outcome::OutsideRegisters;
     }
     // As ProcessShadowRam does on the back.
     u32 value = argument;
@@ -843,11 +855,13 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
     }
     // CQ5: one table read for the method class (the guard above keeps it inside the table).
     const bool instance_loop = (FrontMethodClass::Of(method) & FrontMethodClass::InstanceLoop) != 0;
+    Outcome sent = Outcome::ExecutableSent;
     if (!execution_mask[method]) {
+        sent = Outcome::NotExecutableSent;
         // Nothing would change on the back: the register holds the value already and the shadow
         // RAM (tracked by default) too. Only dirty flags would be set, for state that is equal.
         if (fs.regs[method] == value && shadow_kept && !fs.instance_pending) {
-            return;
+            return Outcome::NotExecutableRepeat;
         }
         fs.regs[method] = value;
         if (!instance_loop) {
@@ -864,7 +878,7 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
             }
             // The back would clear the failure flags after the macro as if it had written (FrontRunMacro).
             fs.macro_wrote |= from_macro;
-            return;
+            return Outcome::ExecutableLeftOut;
         }
         // Executable methods outside the instance loop issue a deferred draw on the back too
         // (ProcessDirtyRegisters); the loop's own methods may add instances to one.
@@ -911,6 +925,7 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
     } else {
         split.Method(this, method, argument, is_last_call, nullptr);
     }
+    return sent;
 }
 
 void Maxwell3D::FrontCallMethod(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
@@ -926,7 +941,10 @@ void Maxwell3D::FrontCallMethod(Core::System& system, VideoCommon::GpuSplit& spl
         }
         return;
     }
-    FrontWrite(split, fs, method, argument, is_last_call, false);
+    const auto outcome = FrontWrite(split, fs, method, argument, is_last_call, false);
+    if (fs.stats && outcome == VideoCommon::DrawPathStats::WriteOutcome::NotExecutableRepeat) {
+        fs.runs.NoteDirectRepeat(); // V10.3 item 5, published with the next macro
+    }
 }
 
 void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit& split,
@@ -1039,7 +1057,10 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         if (address >= MacroRegistersStart) {
             return false;
         }
-        FrontWrite(split, fs, address, value, true, true);
+        const auto outcome = FrontWrite(split, fs, address, value, true, true);
+        if (fs.stats) {
+            fs.runs.Note(outcome); // V10.3 item 5
+        }
         return true;
     };
     // FIFO DMA reads (indirect draw arguments a culling dispatch wrote, ...) read memory as of
@@ -1065,6 +1086,11 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     }();
     const size_t consumed = fs.parameters.size();
     fs.parameters.clear();
+    if (fs.stats) {
+        // V10.3 item 5: the macro's runs end here; its counts go to the report (relaxed atomics, once per macro).
+        fs.runs.EndMacro();
+        VideoCommon::DrawPathStats::Publish(fs.runs, VideoCommon::BackStats::shared.macro_writes);
+    }
     // The end of the macro on the back, as CallMacroMethod and DmaPusher have it on one thread:
     // a failed macro sets the failure flag, which skips the deferred draw it ends with; the
     // deferred draw; then the failure flags clear (a failure its writes caused on the back,
