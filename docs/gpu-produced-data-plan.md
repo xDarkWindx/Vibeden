@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `entregue` (etapa 1, relato 15.18) | revisor | 15.16, 15.17 |
+| Consumidor de command lists GPU, seção 15 | `entregue` (etapa 1, relato 15.18; leitura do planejador 15.19) | revisor | 15.16, 15.17 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1588,3 +1588,23 @@ Parei por: fim da entrega.
   `exact-drain`: passam nas duas `small_args_new_page`, `other_channel`, `resume_inside_entry`, `syncpoint_before_gpu`, os de download pendente e os de escrita segurada; falham só sob `cut` (`WordMismatch`, informativos) `first_write`, `no_dependency`, `cpu_reuse`, `two_producers`, `producer_after_wait_new_page`, `partial_page_write`, `remap`, `never_arrives`, `never_arrives_continue`, `stale_empty_transfer`, `stale_two_pages`; `cpu_reuse_no_hold` e a escrita parcial com upload por página falham nas duas, como esperado.
 - **Surpresa:** a mutação que tirava o recorte das faixas de página de lista sobreviveu porque
   `Common::RangeSet::ForEachInRange` já recorta (`range_sets.inc`); o recorte redundante saiu do registro.
+
+### 15.19 Leitura da entrega pelo planejador (2026-11-14; sobre `daa2fdd`)
+
+Leitura superficial (`AGENTS.md` 2): relato, diff de `dma_pusher.cpp`, `gpu_split.*`, `buffer_cache.h` e `vk_rasterizer.cpp`.
+Contagens não repetidas. Decisões sobre o que o relato deixou ao planejador:
+
+- **Inscrição das páginas de lista pela frente, aceita.** `DmaPusher::ProcessGpuWrittenEntry` chama `GpuSplit::Drain`
+  antes de `RasterizerVulkan::ReadGpuWrittenList`, que inscreve sob a trava do cache de buffers e só depois baixa e
+  compõe (verificado no diff). Com a trás parada é o mesmo ponto do anel do `Defer`, dentro da exceção de `AGENTS.md` 4;
+  o "Pare se" de 15.13 (a página entrar antes da composição) é cumprido. O que a derrubaria: um caminho que inscreva sem o
+  `Drain` completo antes.
+- **Corte valendo para a própria entrada com `sync`, aceito.** 15.13 passo 1 dizia "a próxima entrada"; esperar já
+  nessa entrada é mais estrito, só custa a espera dela, e segue a referência citada no relato (Lichii, `NoteSync` antes da
+  decisão; hipótese quanto ao hardware). Entra na medida do aceite (sítio `DrainListCut`).
+- **Para o revisor olhar (não decidido aqui):** sem Vulkan, `RasterizerInterface::ReadGpuWrittenList` devolve
+  `nullopt` e a entrada segue pela cópia sem log nem contador, com a política dizendo `cut` (falha silenciosa, `AGENTS.md` 5.1?); e se
+  `WaitListCut` antes de toda entrada pode esperar a trás num ponto em que ela depende da frente.
+- **Preexistentes, fora do item:** `command-list-harness` não compila desde `84c9e69c` e um caso do
+  `back-stats-harness` falha na base `2c04ac5` (relato 15.18). Ficam como estão até a revisão do diff; o planejador abre
+  item se o revisor confirmar.

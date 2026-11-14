@@ -11,7 +11,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Chão do Bananza em Fast:** etapa 1 do consumidor de command lists escritas pela GPU | desenho aprovado; pedido aberto; depois: leitura da entrega, diff ao revisor, Windows (Bananza `cut`/`off`, FE contra a âncora, Ocarina) | codador | `inbox/coder.md`; `gpu-produced-data-plan.md` 15.17 |
+| 1 | **Chão do Bananza em Fast:** etapa 1 do consumidor de command lists escritas pela GPU | entregue (`b848d12..daa2fdd`), lida pelo planejador; revisão do diff pedida (`inbox/reviewer.md` 39); depois Windows (Bananza `cut`/`off`, FE contra a âncora, Ocarina) | revisor | `gpu-produced-data-plan.md` 15.18 e 15.19; `windows-pending.md` |
 | 2 | **Rodada de velocidade do Ocarina** (itens V): já no `dev` por cherry-pick, sem revisão do diff e sem build do usuário | escrever o pedido ao revisor quando a caixa dele esvaziar (V2.1, V3, V4, V7 passo 1, V8.3, V9, V10.3); rodada W.2 na sacada com `EDEN_BACK_THREAD_STATS=3` | planejador de desempenho, depois revisor e usuário | `speed-round.md` (quadro, I, W.2) |
 | 3 | **Caminho do draw** (DP0 a DP6): draw guardado, escritas de macro em bloco e custos fixos; 30 dos 42 ms da trás na sacada | plano em rascunho, revisto pelo usuário (camadas e fronteiras, 3.1 a 3.3), ainda sem revisor; rodada de DP0 feita e lida (7.3): seções sim, draw inteiro não; DP2 só nos draws com tabela compacta; próximo: simulação separada por tabela e os handlers `0x6c3` e `0x556` | planejador de desempenho, codador | `draw-path-plan.md` |
 | 4 | **Fila de desempenho** fora da rodada | na ordem de `perf-ledger.md` M.2; a rodada de velocidade executa parte dela (V8.2) | planejador | `perf-ledger.md` M.2 |
@@ -28,8 +28,8 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | etapa 1 das command lists (item 1) | `inbox/coder.md` |
-| Revisor | revisão de `tools/docs-check` (pedido aberto); a seguir, os diffs da rodada de velocidade (item 2), quando o planejador escrever o pedido | `inbox/reviewer.md` |
+| Codador | nada em aberto (etapa 1 entregue; espera o parecer) | `inbox/coder.md` |
+| Revisor | diff da etapa 1 das command lists (pedido 39); a seguir, `tools/docs-check` (38, adiado) e os diffs da rodada de velocidade (item 2) | `inbox/reviewer.md` |
 | Usuário (Windows) | o lote, por item, com o que cada partida precisa mostrar | `windows-pending.md`; `speed-round.md` W.2 |
 | Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |
 

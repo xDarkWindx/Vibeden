@@ -7,9 +7,10 @@ que a sessão seguinte do planejador precisa para continuar.
 
 ## 1. Agora
 
-- Em curso: nenhum. Os docs foram enxugados em 2026-11-14 (`AGENTS.md` 10; `tools/docs-check`).
-- Próximo passo: escrever em `inbox/reviewer.md` o pedido de revisão dos diffs da rodada de velocidade (`plan.md` 1,
-  item 2) e ler a entrega da etapa 1 das command lists quando chegar (item 1).
+- Em curso: revisão do diff da etapa 1 das command lists (`inbox/reviewer.md` 39; leitura em
+  `gpu-produced-data-plan.md` 15.19). Fila do revisor depois dela: `tools/docs-check` (pedido 38, adiado), diffs da
+  rodada de velocidade (`plan.md` 1, item 2).
+- Próximo passo: fechar as deixas do parecer da etapa 1 e mandar o build ao Windows (`windows-pending.md`, primeira linha).
 - Caminho do draw: revisão das fronteiras e dos portões em `draw-path-plan.md` 3 e 7 antes do fechamento; continua rascunho.
 
 ## 2. Leia antes de agir
