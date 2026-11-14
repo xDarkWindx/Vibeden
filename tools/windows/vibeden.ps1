@@ -220,11 +220,13 @@ function Resolve-ProfileSpec($cfg, $spec) {
     if ($tokens.Count -eq 0) { throw "Nothing to run in '$spec'." }
     foreach ($token in $tokens) {
         if ($token -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
+            # Both groups now: any later -match (the case test below included) replaces $Matches.
             $name = $Matches[1]
+            $rawValue = $Matches[2]
             if ($name -cnotmatch '^[A-Z_][A-Z0-9_]*$') {
                 throw "'$token': variable names are upper case. If it belongs to the value before it, quote that value or drop the space."
             }
-            $value = Normalize-ProfileValue $name $Matches[2]
+            $value = Normalize-ProfileValue $name $rawValue
             if (-not $value) { throw "$name has no value in '$token' (an empty value would unset it; leave it out instead)." }
             Merge-ProfileVars $vars @{ $name = $value } "'$token'"
             $read += $(if ($value -match '[\s;+]') { "$name=""$value""" } else { "$name=$value" })
