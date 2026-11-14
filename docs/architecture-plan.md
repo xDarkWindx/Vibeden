@@ -778,7 +778,7 @@ A e B valem enquanto a referência renderizar certo o jogo em questão.
 
 | Item | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| R1 (refatoração) | `bloqueado`; R1-B2 fechado nos construtores correntes; R1-B3 (teste aceita falha do build) e R1-D1: correção `entregue` (12.11, relato 12.12; delta com o revisor) | revisor | 12.10 a 12.12 |
+| R1 (refatoração) | `aprovado`; R1-B3 fechado e R1-D1 incorporada; validações de produto seguem o lote existente | usuário | 12.13 |
 | R2/R3/R4 | `aprovado`; integrado, falta build/validação | usuário | 12.6.11; 12.6.15–12.6.16 |
 | R5 | `aprovado`; R5-B1 fechado, falta Windows/custo | usuário | 12.6.16 |
 | R7 | `aprovado`; integrado com 7.9-B9 corrigido, falta build/validação | usuário | 12.6.16; `gpu-contract-inventory.md` 7.9.57 |
@@ -2111,6 +2111,30 @@ condição normal, mutações e fingerprint já relatados; produto, MSVC, GPU ou
 - **Não rodou:** `run.sh` do mesh de ponta a ponta (precisa do Sirit e de rede para o SPIRV-Headers), o corpus de shaders, o
   `fingerprint.sh check` e o `msvc-check` (nenhum C++ tocado). Lacunas locais: nome do arquivo (`base-commit.txt`) e lugar do
   guarda (antes do `rm -rf "$base"`), decididos aqui.
+
+### 12.13 Parecer do delta de R1-B3 sobre `49b4dc1` (revisor, 2026-11-14)
+
+**Veredito:** aprovado. [B] abertos nesta peça: nenhum. R1-B3 fechado; R1-D1 incorporada por leitura.
+Faixa da caixa 28: `4c1a82d..a4a468e`, pontos `fa788be` e `a4a468e`.
+
+- **R1-B3 (verificado):** `build_identity_tests.sh`, `ir_build` e `be_build`, conferem o status de todas as chamadas dos
+  construtores; `build_failed` acrescenta a falha ao acumulador que determina a saída 1. Carimbo vazio é recusado nas
+  comparações de igualdade e de diferença; os outros casos exigem valores literais dos objetos ligados. O caso dirigido
+  roda o roteiro real sob compilador que falha na flag marcada e exige status não zero, diagnóstico e ausência de sucesso.
+  Não basta uma diferença entre carimbo válido e vazio para passar. As 14 verificações e a mutação de 12.12 são coerentes
+  com o diff; não repetidas.
+- **R1-D1 (verificado):** `native-mesh-harness/run.sh`, P6, resolve a base e descarta ambos os conjuntos de objetos quando
+  o commit guardado falta ou difere, antes da extração e dos dois builds; mantém o reuso quando coincide. Resolve o caso
+  da fonte extraída com data antiga sem modificar scripts históricos. O P6 inteiro continua sem execução nesta entrega;
+  o teste do trecho isolado é evidência limitada, como 12.12 declara.
+- **Limite do relato:** `build_failed` não interrompe imediatamente o roteiro: acumula a falha e ele continua até o
+  retorno final. Isso satisfaz o requisito de recusar a suíte, mas a frase “para antes” de 12.12 não descreve o controle
+  de fluxo. As guardas de carimbo não vazio continuam conferidas só por leitura.
+- **Fora do diff:** nenhum achado crítico novo; Cache-B1 e Logs-B1/B2 preservam o encaminhamento anterior.
+
+**Rodou:** só leitura do delta, dos chamadores e dos relatos; `git diff --check` limpo.
+**Não rodou:** 14 casos/mutação já relatados, P6 completo, corpus, fingerprint, MSVC, GPU ou jogo: sem suspeita nova que
+justifique repetir essas execuções. Este parecer fecha a ferramenta desta peça, sem substituir gates de produto.
 
 ## 13. Critérios de robustez e protótipo
 

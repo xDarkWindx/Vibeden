@@ -5,7 +5,7 @@
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
 | Smell-D19: reinício do relatório por partida | `aprovado`; Stats-B1 fechado; compila no MSVC (partida `093557` em `d1930fc`), falta a validação em duas partidas | usuário | 3.28; `windows-pending.md` |
-| Níveis e grupos do relatório de estatísticas | `entregue`; desenho 3.29 fechado em 3.30 **sem parecer commitado**; falta o parecer do desenho e do diff, o MSVC e uma partida | revisor | 3.29 a 3.32 |
+| Níveis e grupos do relatório de estatísticas | `aprovado`; MSVC e básico no FE vistos; médio/verify e serviço AM seguem no lote existente | usuário | 3.34; `windows-pending.md` |
 
 **Estado (2026-11-07, planejador).** Este plano nasceu no eden-fefw; o branch `perf/back-thread-split` e os commits
 das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do que vale hoje:
@@ -1041,6 +1041,39 @@ seleção não é lida por draw, nenhum consumidor novo do texto apareceu.
   (basic)` e os sinais de saúde fora do nível listados como tais. O log inteiro tem 213 kB.
 - **Ainda não visto:** `base medio` (a junção `1,2` pelo `vibeden.ps1` e as 16 linhas), `verify`, uma linha saindo por
   alarme em jogo, e a linha do serviço AM limitada (o FE não passa por ela).
+
+### 3.34 Parecer do desenho e diff dos níveis sobre `49b4dc1` (revisor, 2026-11-14)
+
+**Veredito:** aprovado. [B] abertos nesta peça: nenhum. Caixas 29/30, faixa `3e19b3f..4be408d`.
+
+- **Desenho e prioridade (verificado):** reduz o volume de diagnóstico sem mudar contadores ou decisões por draw;
+  seleção pura ao lado do relatório, sem dono/thread novo. A troca explícita de `2` para nível médio está nos perfis,
+  documentação e harnesses; `verify` preserva o modo interno 2 e a serialização dos carimbos. Desconhecidos geram erro
+  em `BeginSession`, com o log vivo. Os oito alarmes definidos em 3.30 preservam as recusas e guardas listadas.
+- **Diff (verificado):** cada ramo de `STATS_LINE` avalia os argumentos; o esvaziamento e a filtragem continuam tomando
+  os contadores. Os dois totais de processo usados como alarme avançam também no esvaziamento. A tabela independente
+  do teste confere 6/16/32 linhas e a ordem; casos cobrem os oito alarmes, os não alarmes, o resíduo e o cabeçalho.
+  `MeshStats::Report` entrega as recusas dos mesmos valores tomados; `LinePrints` é consultado ao criar pipeline.
+- **Serviço AM (verificado por leitura):** `IVi2Session::HandleSyncRequest` usa o `LockService` da base no caminho
+  registrado de `QueueNativeImage`; o contador simples é serializado. `kernel.CloseServices` destrói os servidores,
+  cujo destrutor espera os processadores e solta as sessões, antes de `ReportHealth` em `ShutdownMainProcess`.
+  O total é da sessão VI2, como o texto novo declara. Frequência e total exato em jogo continuam sem observação;
+  o FE não passa pelo caminho. O limitador reutiliza `Common::LogBudget`.
+- **Ferramenta e perfis (verificado):** leitura por cabeçalhos conserva o fallback para logs antigos; a lista nova do
+  PowerShell reutiliza a junção existente, permitindo `1,2`. A mudança do trecho de memos acompanha `verify`.
+- **[D] Stats-D1:** `perf_report.py`, `health_lines` e `analyse`, atribui qualquer campo ausente a “outside the level”
+  quando o nível é abaixo de `full`, mesmo que o grupo daquele campo tenha sido solicitado ou que o build ainda não
+  possua o campo. (Verificado por leitura das condições, que não consultam grupos.) A ausência continua explícita,
+  sem número inventado, portanto não bloqueia. Alternativa: dizer “not in this log; level basic, groups ...” sem
+  atribuir a causa quando ela não é conhecida; não requer copiar a tabela de níveis para o Python.
+- **Fora do diff:** nenhum crítico novo. A hipótese de compilação lenta do driver em 7.9.57/58 está corretamente
+  limitada; uma partida com cache quente não prova frequência universal da primeira compilação.
+
+**Rodou:** só leitura de desenho, diff, testes, mutações e relatos; contagem direta no gzip do FE `120613`:
+1 anúncio, 10 cabeçalhos e 6 linhas de desempenho em cada bloco, coerentes com 3.33; `git diff --check` limpo.
+**Não rodou:** suítes/mutações já relatadas (13/368, 13 mutações, storage 28 casos/29 mutações dirigidas, Python 33,
+FrameStats 75/5380, mesh 11/98), `msvc-check`, PowerShell ou jogo. MSVC e básico no FE são evidência do usuário em
+3.33; médio/verify, alarmes em jogo e serviço AM seguem como limites do lote, sem rodada exclusiva nova.
 
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 

@@ -32,7 +32,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | famílias nativas do Ocarina e B4 task/mesh | `aprovado`; pareceres anteriores preservados; lote curto e deltas SHR/F2I/voto uniforme/subgrupos aprovados em S15.78; validações e defeitos visuais restantes em `windows-pending.md` | S15.60, S15.62, S15.78 |
-| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; S16-B1 fechado; S16-B2 continua aberto no delta: referência pode coincidir com temporário da prova: correção `entregue` (S16.54, relato S16.55; delta com o revisor) | S16.47–S16.55 |
+| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; S16-B1 fechado; S16-B2 persiste: saída em diretório pode sobrescrever a referência `digests.new` | S16.57 |
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
@@ -10042,3 +10042,34 @@ sombra, que continua piscando**; no Fire Emblem "não notei nada de estranho".
 - **Adiado pelo usuário:** a sombra que pisca e a conferência de que todos os meshes aparecem ("deixamos pra depois").
 - **Não medido:** o Fire Emblem contra a âncora `c95aa82` (o relato é de imagem, não de saldo); o custo das barreiras.
 
+
+### S16.57 Parecer do delta de S16-B2 sobre `49b4dc1` (revisor, 2026-11-14)
+
+**Veredito:** bloqueado. [B] aberto: S16-B2, mesmo requisito de preservar a referência; caso adicional tardio.
+Faixa da caixa 28: `4c1a82d..a4a468e`, ponto `0057505`.
+
+- **Reparo conferido (verificado):** `proof.sh` põe os quatro artefatos numa pasta exclusiva criada por `mktemp -d`,
+  remove-a por `trap` e compara antes de publicar. Isso protege as referências nos nomes fixos antigos e nos aliases
+  cobertos pelos 29 casos de S16.55. As contagens e a mutação dos nove casos novos batem com o diff; não repetidas.
+- **[B] S16-B2, ainda incompleto (tardio neste caso):** `proof.sh:111`, `mv "$wd/digests.new" "$digests"`, aceita um
+  **diretório** como segundo argumento. A guarda `-ef` compara o diretório com a referência, mas `mv` publica dentro
+  dele como `digests.new`. Se a referência for `<saída>/digests.new`, ela é sobrescrita depois da comparação. O mesmo
+  ocorre quando a saída é link simbólico para esse diretório. Uma saída inválida não pode destruir a referência.
+  **Sonda nova, motivada por essa semântica de `mv`:** script real, compilador substituto reaproveitando a forma de
+  `proof_tests.sh`, produtor completo com um programa/modo e digest diferente. Controle com saída em arquivo:
+  saída 1/`DIFFERENT`, referência preservada. Saída em diretório: saída 1/`DIFFERENT`, referência **alterada**; link para
+  diretório: igual. `grep`/`sha256sum` ainda reclamam “Is a directory”, após a alteração. Nenhum dado real foi tocado.
+  **Fecha quando:** destino que é diretório (inclusive link para diretório) é recusado com erro explícito antes de
+  publicar/tocar a referência, ou a publicação garante a identidade exata do arquivo validado. Acrescentar os dois
+  casos com referência `digests.new` preservada byte a byte e mutação que derrube asserção; manter o controle de saída
+  em arquivo. Não pede rever o lowering nem enumerar os temporários de novo.
+- **Controle causal (verificado, só rascunho):** cópia temporária do script com guarda `-d` antes do trabalho devolve 2
+  para os dois diretórios, preserva ambas as referências e mantém o controle de arquivo em 1/`DIFFERENT`. É uma forma
+  suficiente, não uma exigência de implementação. Não foi commitada alteração de ferramenta.
+- **Fora do diff:** nenhum achado novo no tradutor. A análise de carga 7.9.57/58 distingue observação de hipótese;
+  cache quente chegando à cena não mede custo do driver frio nem custo em execução. O usuário dispensou a rodada do
+  Ocarina neste marco (`windows-pending.md`), sem demonstrar que a piscada foi corrigida.
+
+**Rodou:** três cenários novos do wrapper e os três controles causais acima (6 execuções; sem traduzir shaders).
+**Não rodou:** 29 casos e mutação já relatados, build real de `hash.cpp`, corpus, MSVC, GPU ou jogo. Os artefatos da sonda
+ficaram em `/workspace/work/review-proof-directory/`; resultados e receita estão descritos neste parecer.
