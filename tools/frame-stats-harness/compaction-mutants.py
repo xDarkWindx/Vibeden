@@ -40,6 +40,8 @@ MUTATIONS = {
     "no-merge": ("if (!keep.empty() && keep.back().end == record.begin) {", "if (false) {"),
     "size-after-whole": ("    plan.bytes_after = kept_bytes;\n", ""),
     "rewrite-with-nothing": ("    if (plan.removed == 0) {\n        return plan;\n    }\n", ""),
+    "pending-replaces": ("    return earlier == Outcome::Failed;", "    return earlier == Outcome::Failed || earlier == Outcome::Pending;"),
+    "nothing-replaces": ("    return earlier == Outcome::Failed;", "    return earlier == Outcome::Failed && earlier == Outcome::Built;"),
     "duplicates-not-counted": ("plan.removed = plan.removed_failed + plan.removed_stale + plan.removed_duplicates;",
                                "plan.removed = plan.removed_failed + plan.removed_stale;"),
 }

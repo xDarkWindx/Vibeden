@@ -728,8 +728,8 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
 
     using VideoCommon::PipelineCacheCompaction::NoGroup;
     using Outcome = VideoCommon::PipelineCacheCompaction::Outcome;
-    // V7.2 item 3: the record of the file that holds a graphics key (the first one read), and its group (the records
-    // of one key).
+    // V7.2 items 3 and 4: the record of the file that holds a graphics key (the first one read, or the one read after
+    // it failed), and its group (the records of one key).
     struct KeyOwner {
         u32 group{};
         size_t record{};
@@ -820,9 +820,20 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
         const bool is_new = emplaced.second;
         state.next_group += is_new ? 1 : 0;
         if (!is_new) {
-            ++state.duplicates;
-            add_record(owner->second.group, Outcome::Duplicate);
-            return;
+            // V7.2 item 4: a later record of a key whose earlier record already failed is built in its place, so the
+            // new write of a pipeline that an old record could not build is used in this load and not only after the
+            // file is rewritten. An earlier record still building, built or skipped keeps the key.
+            bool earlier_failed{};
+            {
+                std::scoped_lock lock{state.mutex};
+                earlier_failed = VideoCommon::PipelineCacheCompaction::ReplacesEarlier(
+                    state.records_out[owner->second.record].outcome);
+            }
+            if (!earlier_failed) {
+                ++state.duplicates;
+                add_record(owner->second.group, Outcome::Duplicate);
+                return;
+            }
         }
         const auto skip_for_device = [&] {
             ++state.device_skipped;
