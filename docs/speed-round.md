@@ -13,6 +13,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
 | V6 | acquire conferido sem dreno (C-3 do mapa; pré-desenho em `ocarina-walk-design.md` 40) | `aberto` (V8.2, terceiro da ordem) | V8.2 |
 | V8 | **onde o tempo está na sacada**: perfil de CPU do `dev` e a fila que ele ordena (memo do tamanho contíguo; acquire satisfeito sem dreno; macro sem dreno; escrita repetida; relógio) | leitura feita (V8.1) e conferida contra o mapa do `perf-ledger.md` (V8.2): a espera quieta do acquire (`quiet`), o memo do tamanho contíguo (V8.3, `desenho fechado`) e C-3 | V8.1 a V8.3 |
+| V9 | **espera forçada do acquire só quando há o que entregar** (modo `quiet` de `native_acquire_fences`; C-1 do mapa, a parte segura) | `desenho fechado` (V9.1) | V9.1 |
 | V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `entregue` (`4a82fe4d..e4b04c87`; espera revisão do diff e o build do usuário), fica na branch até o revisor ver (muda a regra de R1); passo 2 `aberto` | V7.1 a V7.4 |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
 
@@ -1240,6 +1241,52 @@ alargar, guardar durante a mudança, invalidar tudo). A fiação em `memory_mana
 `msvc-check`. **Windows:** a mesma sacada; caminhadas por draw e a estatística nova no log; µs por draw da trás contra
 os 16,9 de hoje. **O que derrubaria:** caminhadas iguais depois da mudança (a causa seria outra: a estatística diz
 qual).
+
+## V9. A espera forçada do acquire só quando há o que entregar (C-1 do mapa, a parte segura)
+
+### V9.1 Desenho curto (planejador, 2026-11-14; classe **contrato**: semântica do acquire e leitura do estado dos fences pela frente; modo novo de política, padrão inalterado)
+
+**Problema (medido).** No acquire nativo ainda não satisfeito depois do dreno, a frente chama `ReleaseFences(true)`
+(`FenceManager::WaitPendingFences`): cria um fence, submete e espera a GPU do host terminar tudo o que recebeu. Na
+sacada isso soma ~7 ms por quadro (`releasing fences` 128 ms/s a 18,4 FPS, partida `112545`). O D5 separa as esperas:
+**pendentes** (há fence em voo, operação ou flush por entregar) entregam 0,4 a 21 MB/s de download de buffer ao jogo e
+não podem ser puladas (V1.5: pular quebra a imagem); **quietas** (nada em voo, nada por entregar) são 43 a 45 de ~155
+por segundo e entregam zero em todos os relatórios de todas as partidas guardadas (`by quiet waits 0 buffer bytes/s, 0
+image bytes/s and 0 batches/s`; `ocarina-walk-design.md` 37 já dizia que são o caso seguro). A espera quieta ainda
+custa: submete e espera a GPU. Quanto, o log não diz (o tempo não é separado por tipo).
+
+**Referência:** Fritchii `fritchii-v5.8.4`, `FenceManager::FencesQuiet` (a condição estrita que `fence_wait_stats.h`,
+`IsQuiet`, já reproduz), usada pelo EXP3 de lá para pular o dreno. Aqui a condição é a mesma; o uso é outro (pular a
+espera forçada, não o dreno) e é desenho nosso.
+
+**Mecanismo.**
+1. Política `native_acquire_fences` ganha o modo **`quiet`** (o padrão continua `force`; `idle` continua como está):
+   no acquire não satisfeito depois do dreno, a frente lê o estado dos fences; **quieto** (`IsQuiet`): não força
+   (`ReleaseFences(false)`, que só trata a marca de coalescência como hoje) e suspende o canal; **pendente ou estado
+   não disponível**: força, como `force`. Enquanto suspenso, igual a `force` (nada). A decisão mora no cabeçalho puro
+   `engines/native_acquire_fences.h` (`AtAcquire(mode, quiet)`), com casos.
+2. **O estado tem de valer sem as estatísticas.** Hoje `fences_in_flight` só é contado com `EDEN_BACK_THREAD_STATS`
+   (`FenceManager::DiagnosticFenceWork`). O contador de fences em voo passa a ser mantido sempre (um atômico por fence
+   criado e por fence concluído), e a leitura usada na decisão deixa de se chamar diagnóstico. Backend sem a leitura
+   (`RasterizerInterface` devolve vazio): trata como pendente.
+3. **Quem lê e quando:** a frente, depois do `DrainBack` completo do acquire e antes de mandar qualquer coisa à trás,
+   que é a exceção que `AGENTS.md` 4 permite e o ponto onde o D5 já lê hoje.
+4. **Estatística** (acrescentada no fim da linha `Acquire fence waits (D5)`): tempo em esperas pendentes e em esperas
+   quietas, em µs por segundo, e esperas quietas puladas por segundo.
+
+**O que fica relaxado e para quem (`AGENTS.md` 4.1), só com `quiet` ligado:** o jogo deixa de esperar a GPU do host
+num acquire em que não há nada nosso por entregar; nada que ele lê muda de valor. **Como voltar:** o padrão é o
+comportamento exato; `quiet` é escolha por variável. **Log:** a linha `[Policy] effective` e os contadores do item 4.
+**O que derrubaria:** brilho variando ou imagem diferente com `quiet`; `quiet waits` entregando algo diferente de zero
+em qualquer jogo (a linha D5 diz); nenhum ganho de tempo de quadro (aí as quietas não custam e o modo sai).
+
+**Testes:** casos do cabeçalho puro (os três modos, quieto e pendente, estado ausente); a política no
+`policy-harness` com mutações (quieto força; pendente não força; estado ausente tratado como quieto; `quiet`
+classificado como padrão); a linha D5 nos casos que já a conferem por texto exato (o texto existente não muda, só
+ganha o fim); o contador de fences em voo no harness que já compila `fence_manager.h`
+(`query-publication-harness`, `fence.sh`). `msvc-check`. `puller.cpp` e `vk_rasterizer.cpp` não compilam na nuvem.
+**Windows:** a sacada com `EDEN_POLICY=native_acquire_fences=quiet` contra o padrão, no mesmo dia: brilho estável,
+tempo de quadro, e a linha D5 com os tempos por tipo.
 
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
