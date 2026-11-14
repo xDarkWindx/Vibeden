@@ -218,6 +218,7 @@ struct Shared {
     std::atomic<u64> worker_chunks{};
     std::atomic<u64> worker_age_max{}; ///< Frames since the oldest command of a chunk was recorded
     std::atomic<u64> submits{};
+    std::atomic<u64> flushes_skipped{}; ///< FlushCommands with nothing recorded since the last submit (V3.1)
     std::atomic<u64> submit_latency{}; ///< From recording a submission to running it
     std::atomic<u64> submit_latency_max{};
     std::atomic<u64> dispatches{};
