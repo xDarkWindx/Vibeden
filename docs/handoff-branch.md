@@ -27,6 +27,12 @@ doc do item; não edita `handoff-planner.md` nem `windows-pending.md` (são do `
   `dev`, com quem cuida dele: o parecer do delta (item 24 da caixa do revisor), 7.9-B9 em
   `ir_opt/global_memory/address_tracking.cpp`, o primeiro build MSVC. Quando 7.9-B9 for consertado lá, trazer o mesmo
   commit para cá.
+- **Dono do desempenho (usuário, 2026-11-14: "o outro planejador está cuidando só dos detalhes para jogar as adaptações
+  para o Zelda rodar e a refatoração para a main; o trabalho agora é de performance e você tem toda a liberdade"):** a
+  ordem do trabalho de desempenho passa a ser desta linha. O mapa do `perf-ledger.md` (M.1 a M.2.1) continua sendo a
+  base medida e é lido antes de desenhar qualquer item (`speed-round.md` V8.2); a ordem vigente fica em
+  `speed-round.md` V8.2 até a integração, quando volta para o mapa. Não muda: push no `dev` e no `main` só por ordem
+  do usuário.
 - **Agora (2026-11-14, depois da primeira rodada do usuário; `speed-round.md` W.1):** o MSVC compilou V1 a V4
   (`cf460d17`). **O V1 quebra a imagem do Ocarina** (o brilho varia): `retirado`, padrão de volta a `force` (V1.5); V6
   `parado`. **Com o V1 fora, o pacote não ganha FPS sobre o `dev`** na sacada (19,1 contra 19,5 FPS, 16,9 µs por draw
