@@ -225,6 +225,13 @@ add_library(shader_recompiler STATIC
     ir_opt/dead_code_elimination_pass.cpp
     ir_opt/dual_vertex_pass.cpp
     ir_opt/geometry_compaction_pass.cpp
+    ir_opt/global_memory/address_tracking.cpp
+    ir_opt/global_memory/address_tracking.h
+    ir_opt/global_memory/pointer_tables.cpp
+    ir_opt/global_memory/pointer_tables.h
+    ir_opt/global_memory/storage_info.h
+    ir_opt/global_memory/store_extent_prover.cpp
+    ir_opt/global_memory/store_extent_prover.h
     ir_opt/global_memory_opcodes.h
     ir_opt/global_memory_to_storage_buffer_pass.cpp
     ir_opt/identity_removal_pass.cpp
