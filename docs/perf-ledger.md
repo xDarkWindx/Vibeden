@@ -224,6 +224,21 @@ e o zip `vibeden-logs-20261110-092030`). O que veio antes dela não tem medida c
 | âncora `c95aa82` | 20,28 · 20,15 | 49,5 ms | 3.765–3.776 | 41,0 ms | 8,6 ms | — |
 | `dev` `8dc7044` | 19,52 · 19,32 | 51,5 ms | 3.773–3.774 | 42,2 ms | 9,5 ms | **−4,0% em FPS** (+4,1% em tempo de quadro) |
 
+**Leitura de 2026-11-14, `dev` `547225b`, uma partida, sem a âncora no mesmo dia** (`docs/logs/2026-11-14-fe-547225b/`,
+partida `120613`, `base`). O usuário decidiu não repetir a âncora ("meu PC não mudou"); pela regra (`AGENTS.md` 4) isso
+**não atualiza o saldo**, que pede os dois braços no mesmo dia (o nível do dia varia ~3,5%). O que a partida mostra:
+
+| Estado | FPS | Quadro médio | Draws por quadro | Trás ocupada por quadro | Trás por draw |
+| --- | --- | --- | --- | --- | --- |
+| âncora `c95aa82` (2026-11-10) | 20,28 · 20,15 | 49,5 ms | 3.765–3.776 | 41,0 ms | — |
+| `dev` `547225b` (2026-11-14) | 20,14 | 49,7 ms | 3.735 | 41,0 ms | 10,99 µs |
+
+Contra a média da âncora de quatro dias antes: −0,4% em FPS, +0,4% em tempo de quadro, com 1% menos draws por quadro
+(fora do ±0,2% que torna duas partidas comparáveis). **Não foi demonstrada regressão; a medida não distingue nada abaixo
+da variação de dia.** É o primeiro FE com a fase 2 de M17, a ordem das escritas de compute, R1 a R7, os níveis das
+estatísticas e a leitura `TryRead` (`gpu-contract-inventory.md` 7.9.61): o suspeito declarado lá não aparece (10,99 µs
+por draw, contra 11,6 a 11,7 das partidas de 2026-11-11). O saldo registrado continua o de 2026-11-10 (−4,0%).
+
 **A/B de 2026-11-11, `dev` `42b3a6b` contra `8dc7044`** (pai fixado nele; `docs/logs/2026-11-11-fe-ab-42b3a6b/`; zip
 `vibeden-logs-20261110-213705`), ordem pai, `dev`, pai:
 

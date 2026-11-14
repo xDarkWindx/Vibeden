@@ -1031,6 +1031,17 @@ seleção não é lida por draw, nenhum consumidor novo do texto apareceu.
 - **Não rodou:** MSVC, jogo, PowerShell (a junção `1,2` no `vibeden.ps1` é só por leitura). **Sem parecer do papel
   revisor**, nem do desenho nem do diff: `inbox/reviewer.md`, item 30.
 
+### 3.33 Níveis das estatísticas no Windows: partida `120613` do FE em `547225b` (planejador, 2026-11-14)
+
+- **O build compila no MSVC** (`back_thread_stats.cpp` com o `STATS_LINE`, `vk_pipeline_cache.cpp`,
+  `graphics_supervisor.cpp`, `memory_manager.cpp` com `TryRead`).
+- **Medido no log (uma partida, `base`):** a linha `Statistics on: EDEN_BACK_THREAD_STATS=1; level basic; groups none;
+  verify off` em `BeginSession`; 10 relatórios, cada um com o cabeçalho `Statistics report #N` e as 6 linhas do básico
+  (nenhuma linha por alarme); o `.info` traz `statistics level: basic`, o `PrepareCounter` como `outside the level
+  (basic)` e os sinais de saúde fora do nível listados como tais. O log inteiro tem 213 kB.
+- **Ainda não visto:** `base medio` (a junção `1,2` pelo `vibeden.ps1` e as 16 linhas), `verify`, uma linha saindo por
+  alarme em jogo, e a linha do serviço AM limitada (o FE não passa por ela).
+
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 
 Só no caminho de descriptor buffer do **graphics**, que é onde ninguém lê o payload quando a alocação é
