@@ -409,6 +409,8 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
     // V10.3 items 5 and 6 (docs/speed-round.md), statistics only: the class of back_engine, looked up in the front's
     // registry of bound engines when an Engine entry changes it.
     VideoCommon::DrawPathStats::EngineClass engine_class = VideoCommon::DrawPathStats::EngineClass::Unknown;
+    // V10.3 item 6: BackStats::TriggeredWork after the last entry, to tell what each entry set off.
+    u64 triggered_last = idle_start != 0 ? BackStats::TriggeredWork() : 0;
     while (!stop_token.stop_requested()) {
         u64 available = published.load(std::memory_order_acquire);
         if (available == read_position) {
@@ -469,6 +471,17 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
                 } else if ((head & 0xf) == static_cast<u64>(Kind::Engine)) {
                     engine_class = BackStats::engine_registry.Find(back_engine);
                 }
+                // V10.3 item 6: a 3D single-word entry's time without what it triggered (no stamp of its own).
+                const u64 triggered = BackStats::TriggeredWork();
+                if (kind < 2 && engine_class == VideoCommon::DrawPathStats::EngineClass::Maxwell3D) {
+                    if (triggered >= triggered_last) {
+                        BackStats::method_costs.Note(static_cast<u32>((head >> 8) & 0xffff), now - entry_start,
+                                                     triggered - triggered_last);
+                    } else {
+                        BackStats::method_costs.NoteUnmeasured();
+                    }
+                }
+                triggered_last = triggered;
                 entry_start = now;
             }
             read_position += size != 0 ? size : RingWords - index;
