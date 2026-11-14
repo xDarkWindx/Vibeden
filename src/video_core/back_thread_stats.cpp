@@ -161,6 +161,8 @@ void Report() {
     LOG_INFO(Render_Vulkan, "Composite off-owner: {} (before any TickWork: {})", Take(shared.composite_off_owner),
              Take(shared.composite_no_owner));
     LOG_INFO(Render_Vulkan, "Back thread draw spans (% of wall time): {}", spans);
+    // V10.3 item 3 (docs/speed-round.md): three of those spans split by whether the draw had a compact table.
+    LOG_INFO(Render_Vulkan, "{}", DrawPathStats::FormatTableSplit(d.table_split, ticks_per_us, seconds));
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
     // run inside method entries; composites and TickWork inside calls (or inside draws).

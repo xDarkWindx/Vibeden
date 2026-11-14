@@ -498,8 +498,14 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     // docs/speed-round.md V10.3: the statistics' one read of the flag for the measures of this function (items 1 and
     // 3); nothing below hashes or counts without it.
     const bool measure = VideoCommon::BackStats::Enabled();
+    // Item 3: the handles, resolve and push images spans before this draw adds to them.
+    std::array<u64, VideoCommon::DrawPathStats::TexSpanCount> tex_spans_before{};
     if (measure) {
-        VideoCommon::BackStats::draw_thread.uniform_bytes_hash = 0; // item 1, chained by BindHostStageBuffers
+        auto& draw_stats = VideoCommon::BackStats::draw_thread;
+        draw_stats.uniform_bytes_hash = 0; // item 1, chained by BindHostStageBuffers
+        tex_spans_before = {draw_stats.draw[VideoCommon::BackStats::Handles],
+                            draw_stats.draw[VideoCommon::BackStats::Resolve],
+                            draw_stats.draw[VideoCommon::BackStats::PushImages]};
     }
 
     // Kept between draws (ConfigureImpl does not nest): buffer-backed arrays add hundreds of
@@ -1322,6 +1328,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         now.epochs[static_cast<size_t>(DrawPathStats::Epoch::Buffers)] = bindings.epoch;
         now.epochs[static_cast<size_t>(DrawPathStats::Epoch::Textures)] = texture_cache.BankGeneration();
         VideoCommon::BackStats::draw_coherence.Note(coherence_last, now);
+        // V10.3 item 3 (gate G1): what this draw added to the three spans, by whether it had a compact table.
+        auto& draw_stats = VideoCommon::BackStats::draw_thread;
+        draw_stats.table_split.Note(!compact_blocks.empty(), tex_spans_before,
+                                    {draw_stats.draw[VideoCommon::BackStats::Handles],
+                                     draw_stats.draw[VideoCommon::BackStats::Resolve],
+                                     draw_stats.draw[VideoCommon::BackStats::PushImages]});
     }
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::PostConfigure);
     if (IsBuilt() && !pipeline) {
