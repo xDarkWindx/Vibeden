@@ -100,6 +100,12 @@ MUTATIONS = [
     ("instance-loop-projection-reads-alias-copy", REGISTRY, r'resolution\.selected\[10\]\.mode == 0;', 'resolution.selected[9].mode == 0;'),
     ("instance-loop-on-classified-compat", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\}', '{"on", "compat", "new default; A/B against off owed before main"}'),
     ("instance-loop-note-missing", REGISTRY, r'"new default; A/B against off owed before main"', '""'),
+    # buffer_table_depth_compare (docs/native-shader-gaps.md S16.37).
+    ("depth-compare-default-null", REGISTRY, r'kBufferTableDepthCompareModes, 0,', 'kBufferTableDepthCompareModes, 1,'),
+    ("depth-compare-projection-reversed", REGISTRY, r'resolution\.selected\[11\]\.mode == 1;', 'resolution.selected[11].mode != 1;'),
+    ("depth-compare-projection-reads-depth-on-color", REGISTRY, r'resolution\.selected\[11\]\.mode == 1;', 'resolution.selected[4].mode == 1;'),
+    ("depth-compare-null-classified-compat", REGISTRY, r'\{"null", "experimental", "bisection:', '{"null", "compat", "bisection:'),
+    ("depth-compare-note-missing", REGISTRY, r'"bisection: depth-compare descriptors of buffer-backed texture tables sample the null view"', '""'),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
     ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
     ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),

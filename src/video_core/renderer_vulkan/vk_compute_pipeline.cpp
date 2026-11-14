@@ -265,7 +265,7 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     const VideoCommon::SamplerId* samplers_it{samplers.data()};
     const VideoCommon::ImageViewInOut* views_it{views.data()};
     PushImageDescriptors(texture_cache, guest_descriptor_queue, info, rescaling, samplers_it,
-                         views_it);
+                         views_it, null_depth_compare_tables);
 
     if (!is_built.load(std::memory_order::relaxed)) {
         // Wait for the pipeline to be built

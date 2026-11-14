@@ -9672,6 +9672,45 @@ TEST_CASE("The view of a buffer-backed record follows the descriptor's depth and
     REQUIRE(cases == 320);
 }
 
+TEST_CASE("With buffer_table_depth_compare=null a depth descriptor binds no record of a buffer-backed table",
+          "[native-shader][buffer-texture-view]") {
+    // docs/native-shader-gaps.md S16.37: the policy turns into the null view what a depth descriptor would have bound,
+    // and only that; colour descriptors and records null for their own reason are as in the bind mode.
+    using VideoCommon::BufferTextureView;
+    using VideoCommon::ViewAspect;
+    const auto select = [](bool depth, bool handle, bool integer, ViewAspect aspect, bool compare, bool empty,
+                           bool bind, bool null) {
+        return VideoCommon::SelectBufferTextureView({depth, empty, handle, integer, aspect, compare, bind, null});
+    };
+    REQUIRE(select(true, true, false, ViewAspect::Depth, true, false, false, false) == BufferTextureView::Use);
+    REQUIRE(select(true, true, false, ViewAspect::Depth, true, false, false, true) ==
+            BufferTextureView::NullDepthComparePolicy);
+    REQUIRE(select(true, true, false, ViewAspect::Color, false, false, true, true) ==
+            BufferTextureView::NullDepthComparePolicy);
+    REQUIRE(select(true, true, false, ViewAspect::Depth, false, false, false, true) ==
+            BufferTextureView::NullNoDepthCompare);
+    REQUIRE(select(true, true, false, ViewAspect::Depth, true, true, false, true) == BufferTextureView::NullEmpty);
+    REQUIRE(select(false, true, false, ViewAspect::Depth, true, false, false, true) == BufferTextureView::Use);
+    REQUIRE(std::string_view{VideoCommon::BufferTextureViewName(BufferTextureView::NullDepthComparePolicy)} ==
+            "depth compare off by policy");
+    constexpr std::array aspects{ViewAspect::None, ViewAspect::Color, ViewAspect::Depth, ViewAspect::Stencil,
+                                 ViewAspect::DepthStencil};
+    u32 cases{};
+    for (const bool empty : {false, true}) for (const bool depth : {false, true}) for (const bool handle : {false, true})
+    for (const bool integer : {false, true}) for (const ViewAspect aspect : aspects) for (const bool compare : {false, true})
+    for (const bool bind : {false, true}) {
+        const auto off = select(depth, handle, integer, aspect, compare, empty, bind, false);
+        const auto on = select(depth, handle, integer, aspect, compare, empty, bind, true);
+        const bool bound = off == BufferTextureView::Use || off == BufferTextureView::UseColorUnderDepth;
+        INFO("empty " << empty << " depth " << depth << " handle " << handle << " integer " << integer << " aspect "
+             << static_cast<int>(aspect) << " compare " << compare << " bind " << bind);
+        REQUIRE(on == (depth && bound ? BufferTextureView::NullDepthComparePolicy : off));
+        REQUIRE(off != BufferTextureView::NullDepthComparePolicy);
+        ++cases;
+    }
+    REQUIRE(cases == 320);
+}
+
 // S13.47: one warning per distinct combination of (choice, format, descriptor type, depth), up to 32, then one line for
 // the limit and silence; a combination said once is not said again.
 TEST_CASE("The null views of buffer-backed records warn once per combination, up to a limit", "[native-shader][buffer-texture-view]") {

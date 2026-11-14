@@ -130,7 +130,15 @@ inline constexpr std::array<Machine::Mode, 2> kFrontInstanceLoopModes{{
     {"on", "experimental", "new default; A/B against off owed before main"},
     {"off", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 11> kEntries{{
+// docs/native-shader-gaps.md S16.37 (bisection switches): the depth-compare descriptors of buffer-backed texture tables.
+// "bind" (the default, as today) binds the view a record resolves to, or the null view for the reasons of S13.47;
+// "null" binds the null view for every record of such a descriptor, which is what the reference ends up doing for the 76
+// fragment programs of the table at CB0+0x520 (S16.32). Read by each Vulkan pipeline when it is created. No alias.
+inline constexpr std::array<Machine::Mode, 2> kBufferTableDepthCompareModes{{
+    {"bind", "compat", ""},
+    {"null", "experimental", "bisection: depth-compare descriptors of buffer-backed texture tables sample the null view"},
+}};
+inline constexpr std::array<Machine::Entry, 12> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -156,6 +164,7 @@ inline constexpr std::array<Machine::Entry, 11> kEntries{{
     {"native_form_bits", kNativeFormBitsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"alias_copy_upload", kAliasCopyUploadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"front_instance_loop", kFrontInstanceLoopModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"buffer_table_depth_compare", kBufferTableDepthCompareModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -174,6 +183,7 @@ struct Snapshot {
     bool native_form_bits_warn;
     bool alias_copy_upload_skip;
     bool front_instance_loop;
+    bool buffer_table_depth_compare_null;
 };
 
 template <class Reader>
@@ -212,8 +222,10 @@ Snapshot Resolve(Reader&& reader) {
     const bool form_bits_warn = resolution.selected[8].mode == 0;
     const bool alias_copy_skip = resolution.selected[9].mode == 0;
     const bool instance_loop_skip = resolution.selected[10].mode == 0;
+    const bool depth_compare_null = resolution.selected[11].mode == 1;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
-            barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip};
+            barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
+            depth_compare_null};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

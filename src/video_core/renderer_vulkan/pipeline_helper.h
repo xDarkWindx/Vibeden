@@ -385,6 +385,7 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                                  const Shader::Info& info, RescalingPushConstant& rescaling,
                                  const VideoCommon::SamplerId*& samplers,
                                  const VideoCommon::ImageViewInOut*& views,
+                                 bool null_depth_compare_tables,
                                  CompactTextureBinding* compact = nullptr) {
     const u32 num_texture_buffers = Shader::NumDescriptors(info.texture_buffer_descriptors);
     const u32 num_image_buffers = Shader::NumDescriptors(info.image_buffer_descriptors);
@@ -420,6 +421,8 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                     .aspect = ToViewAspect(image_view.ViewAspectMask()),
                     .supports_depth_compare = image_view.SupportsDepthComparison(),
                     .bind_color_under_depth = Core::Policy::Session().buffer_table_depth_on_color_bind,
+                    // Policy buffer_table_depth_compare (S16.37), kept by the pipeline from its creation.
+                    .null_depth_compare = null_depth_compare_tables,
                 });
                 if (choice == VideoCommon::BufferTextureView::UseColorUnderDepth && VideoCommon::BackStats::Enabled()) {
                     VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_view_color_under_depth, 1);
@@ -433,7 +436,9 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                         BackStats::Add(choice == VideoCommon::BufferTextureView::NullInteger ? shared.buffer_view_null_integer
                                        : choice == VideoCommon::BufferTextureView::NullNoHandle ? shared.buffer_view_null_no_handle
                                        : choice == VideoCommon::BufferTextureView::NullNotDepth ? shared.buffer_view_null_not_depth
-                                                                                                  : shared.buffer_view_null_no_depth_compare,
+                                       : choice == VideoCommon::BufferTextureView::NullDepthComparePolicy
+                                           ? shared.buffer_view_null_depth_compare_policy
+                                           : shared.buffer_view_null_no_depth_compare,
                                        1);
                     }
                     // One line per distinct (choice, format, type, depth), up to 32, then one line for the limit

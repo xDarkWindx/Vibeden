@@ -52,7 +52,13 @@ const std::string form_bits_text =
 const std::string alias_copy_text = "experimental: new default; A/B against upload owed before main; boundary: process)";
 // The eleventh (S16.37, front_instance_loop) at its default ends every effective line.
 const std::string instance_loop_text = "experimental: new default; A/B against off owed before main; boundary: process)";
-const std::string instance_loop_default = ", front_instance_loop=on (origin: default; " + instance_loop_text;
+// The twelfth (S16.37, buffer_table_depth_compare) at its default ends every effective line.
+const std::string depth_compare_default = ", buffer_table_depth_compare=bind (origin: default; compat; boundary: process)";
+const std::string depth_compare_text =
+    "experimental: bisection: depth-compare descriptors of buffer-backed texture tables sample the null view; boundary: "
+    "process)";
+const std::string instance_loop_default =
+    ", front_instance_loop=on (origin: default; " + instance_loop_text + depth_compare_default;
 const std::string alias_copy_default = ", alias_copy_upload=skip (origin: default; " + alias_copy_text + instance_loop_default;
 const std::string form_bits_default = ", native_form_bits=warn (origin: default; " + form_bits_text + alias_copy_default;
 const std::string table_pointers_text =
@@ -840,14 +846,16 @@ TEST_CASE("policy front_instance_loop: on by default, off selectable, said in th
         CHECK(s.alias_copy_upload_skip);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", front_instance_loop=off (origin: EDEN_POLICY; compat; boundary: process)"));
+        CHECK(lines[0].text.ends_with(", front_instance_loop=off (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      depth_compare_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "front_instance_loop=on"}});
         CHECK(s.front_instance_loop);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", front_instance_loop=on (origin: EDEN_POLICY; " + instance_loop_text));
+        CHECK(lines[0].text.ends_with(", front_instance_loop=on (origin: EDEN_POLICY; " + instance_loop_text +
+                                      depth_compare_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "alias_copy_upload=upload,front_instance_loop=off"}});
@@ -865,6 +873,55 @@ TEST_CASE("policy front_instance_loop: on by default, off selectable, said in th
     CHECK(P::kEntries[10].name == "front_instance_loop");
     CHECK(P::kEntries[10].alias.empty());
     CHECK(P::kEntries[10].parse_alias == nullptr);
+}
+
+TEST_CASE("policy buffer_table_depth_compare: bind by default, null selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/native-shader-gaps.md S16.37: the depth-compare descriptors of buffer-backed tables, for bisection.
+    CHECK_FALSE(Resolve().buffer_table_depth_compare_null);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "buffer_table_depth_compare=null"}});
+        CHECK(s.buffer_table_depth_compare_null);
+        CHECK(s.resolution.problems.empty());
+        // The others keep their defaults, buffer_table_depth_on_color among them (a different policy).
+        CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+        CHECK(s.held_write_merge);
+        CHECK(s.discard_contained_images);
+        CHECK(s.native_gpu_nanoseconds);
+        CHECK_FALSE(s.buffer_table_depth_on_color_bind);
+        CHECK(s.barrier_noop_fallback);
+        CHECK(s.texture_handle_float_arm_accept);
+        CHECK(s.native_table_pointers == P::NativeTablePointers::Bind);
+        CHECK(s.native_form_bits_warn);
+        CHECK(s.alias_copy_upload_skip);
+        CHECK(s.front_instance_loop);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", buffer_table_depth_compare=null (origin: EDEN_POLICY; " + depth_compare_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "buffer_table_depth_compare=bind"}});
+        CHECK_FALSE(s.buffer_table_depth_compare_null);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", buffer_table_depth_compare=bind (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "buffer_table_depth_on_color=bind,buffer_table_depth_compare=null"}});
+        CHECK(s.buffer_table_depth_compare_null);
+        CHECK(s.buffer_table_depth_on_color_bind);
+    }
+    for (const char* raw : {"buffer_table_depth_compare=off", "buffer_table_depth_compare=", "buffer_table_depth_compare=Null",
+                            "buffer_table_depth_compare=null,buffer_table_depth_compare=bind"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK_FALSE(s.buffer_table_depth_compare_null);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[11].name == "buffer_table_depth_compare");
+    CHECK(P::kEntries[11].alias.empty());
+    CHECK(P::kEntries[11].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {

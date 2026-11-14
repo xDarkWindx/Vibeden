@@ -195,7 +195,8 @@ void Report() {
              "null table elements decoded (S13d): outside the buffer {:.0f}/s, excluded by tag {:.0f}/s, "
              "handle past the TIC or TSC table {:.0f}/s; "
              "null views of buffer-backed records (S13.47): integer format {:.0f}/s, no view of the type {:.0f}/s, "
-             "aspect is not depth {:.0f}/s, no depth comparison {:.0f}/s, bound colour under depth compare {:.0f}/s; "
+             "aspect is not depth {:.0f}/s, no depth comparison {:.0f}/s, bound colour under depth compare {:.0f}/s, "
+             "depth compare off by policy (S16.37) {:.0f}/s; "
              "IsRegionGpuModified {:.0f}/s, true {:.1f}%, within one page {:.1f}%, answered by the page map {:.1f}%",
              per_s(d.table_downloads), avg(d.table_download_ticks, d.table_downloads) / ticks_per_us,
              avg(d.table_draws_since_compute, d.table_downloads),
@@ -212,6 +213,7 @@ void Report() {
              per_s(Take(shared.buffer_view_null_integer)), per_s(Take(shared.buffer_view_null_no_handle)),
              per_s(Take(shared.buffer_view_null_not_depth)), per_s(Take(shared.buffer_view_null_no_depth_compare)),
              per_s(Take(shared.buffer_view_color_under_depth)),
+             per_s(Take(shared.buffer_view_null_depth_compare_policy)),
              per_s(gm_queries),
              gm_queries != 0 ? static_cast<double>(Take(shared.gpu_modified_true)) * 100.0 /
                                    static_cast<double>(gm_queries)

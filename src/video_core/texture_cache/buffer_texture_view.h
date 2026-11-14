@@ -29,6 +29,8 @@ struct BufferTextureViewInput {
     bool supports_depth_compare; ///< The view's format supports depth comparison sampling
     /// Policy buffer_table_depth_on_color=bind (S13.47): a colour view in a depth descriptor is bound as it is
     bool bind_color_under_depth{};
+    /// Policy buffer_table_depth_compare=null (S16.37): a depth descriptor binds the null view for every record
+    bool null_depth_compare{};
 };
 
 /// What to bind for that record.
@@ -42,6 +44,10 @@ enum class BufferTextureView : u8 {
     /// The record's colour view in a depth descriptor, bound as it is (policy buffer_table_depth_on_color=bind, S13.47):
     /// sampling with comparison a format without that support is undefined by Vulkan; a declared mitigation
     UseColorUnderDepth,
+    /// The null view; a depth descriptor whose record would have been bound, with the policy
+    /// buffer_table_depth_compare=null (docs/native-shader-gaps.md S16.37, bisection): what the reference ends up
+    /// binding for the shadow table of CB0+0x520 (S16.32)
+    NullDepthComparePolicy,
 };
 
 /// The selection of the view of a buffer-backed table record. The table binds every record, including records this
@@ -49,7 +55,7 @@ enum class BufferTextureView : u8 {
 /// typed null view instead of a view the descriptor cannot use. A depth descriptor needs exactly a depth aspect (a
 /// stencil-only view of a combined format and a color view do not qualify) whose format supports comparison sampling.
 /// A color descriptor keeps what it accepted before S13b: any aspect, the depth one included.
-constexpr BufferTextureView SelectBufferTextureView(const BufferTextureViewInput& in) {
+constexpr BufferTextureView SelectBufferTextureViewOfRecord(const BufferTextureViewInput& in) {
     if (in.empty_slot) return BufferTextureView::NullEmpty;
     if (in.integer_format) return BufferTextureView::NullInteger;
     if (!in.has_handle) return BufferTextureView::NullNoHandle;
@@ -64,6 +70,18 @@ constexpr BufferTextureView SelectBufferTextureView(const BufferTextureViewInput
     return BufferTextureView::Use;
 }
 
+/// The selection, then the policy buffer_table_depth_compare (S16.37): with null, a depth descriptor binds the null
+/// view where the record would have been bound. Only then: a record that is null for its own reason keeps it, so the
+/// policy's counter says how many bindings it took away.
+constexpr BufferTextureView SelectBufferTextureView(const BufferTextureViewInput& in) {
+    const BufferTextureView chosen = SelectBufferTextureViewOfRecord(in);
+    if (in.descriptor_depth && in.null_depth_compare &&
+        (chosen == BufferTextureView::Use || chosen == BufferTextureView::UseColorUnderDepth)) {
+        return BufferTextureView::NullDepthComparePolicy;
+    }
+    return chosen;
+}
+
 constexpr const char* BufferTextureViewName(BufferTextureView view) {
     switch (view) {
     case BufferTextureView::Use: return "use";
@@ -73,6 +91,7 @@ constexpr const char* BufferTextureViewName(BufferTextureView view) {
     case BufferTextureView::NullNotDepth: return "aspect is not depth";
     case BufferTextureView::NullNoDepthCompare: return "no depth comparison";
     case BufferTextureView::UseColorUnderDepth: return "bound colour under depth compare";
+    case BufferTextureView::NullDepthComparePolicy: return "depth compare off by policy";
     }
     return "unknown";
 }

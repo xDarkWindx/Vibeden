@@ -467,6 +467,9 @@ struct Shared {
     /// sampled image is made for one (per distinct pair of a compact table, per element otherwise).
     std::atomic<u64> buffer_view_null_integer{}, buffer_view_null_no_handle{}, buffer_view_null_not_depth{};
     std::atomic<u64> buffer_view_null_no_depth_compare{};
+    /// S16.37: records a depth-compare descriptor would have bound and binds as the null view because of the policy
+    /// buffer_table_depth_compare=null.
+    std::atomic<u64> buffer_view_null_depth_compare_policy{};
     /// ... and records whose colour view is bound under a depth comparison (policy buffer_table_depth_on_color=bind).
     std::atomic<u64> buffer_view_color_under_depth{};
     /// Inventory 7.9.11 (E1-C): the same bindings split by side.

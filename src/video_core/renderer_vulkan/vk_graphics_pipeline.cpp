@@ -1184,7 +1184,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         buffer_cache.BindHostStageBuffers(stage);
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::StageBuffers);
         PushImageDescriptors(texture_cache, guest_descriptor_queue, stage_infos[stage], rescaling,
-                             samplers_it, views_it, compact_blocks.empty() ? nullptr : &compact_binding);
+                             samplers_it, views_it, null_depth_compare_tables,
+                             compact_blocks.empty() ? nullptr : &compact_binding);
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::PushImages);
         const auto& info{stage_infos[stage]};
         if (info.uses_render_area) {

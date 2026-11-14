@@ -40,6 +40,11 @@ MUTATIONS = {
     'bind-accepts-integer': ('if (in.integer_format) return BufferTextureView::NullInteger;', 'if (in.integer_format && !in.bind_color_under_depth) return BufferTextureView::NullInteger;'),
     'null-accepts-colour': ('if (in.aspect == ViewAspect::Color && in.bind_color_under_depth)', 'if (in.aspect == ViewAspect::Color)'),
     'bind-binds-as-plain-use': ('return BufferTextureView::UseColorUnderDepth;', 'return BufferTextureView::Use;'),
+    # S16.37: the policy buffer_table_depth_compare=null.
+    'null-depth-policy-ignored': ('    if (in.descriptor_depth && in.null_depth_compare &&', '    if (false &&'),
+    'null-depth-policy-on-colour-descriptors': ('    if (in.descriptor_depth && in.null_depth_compare &&', '    if (in.null_depth_compare &&'),
+    'null-depth-policy-hides-own-reason': ('        (chosen == BufferTextureView::Use || chosen == BufferTextureView::UseColorUnderDepth)) {', '        true) {'),
+    'null-depth-policy-skips-colour-under-depth': ('        (chosen == BufferTextureView::Use || chosen == BufferTextureView::UseColorUnderDepth)) {', '        chosen == BufferTextureView::Use) {'),
     'warning-ignores-format': ('        bool operator==(const Combination&) const = default;',
                                '        bool operator==(const Combination& o) const { return choice == o.choice && type == o.type && depth == o.depth; }'),
 }

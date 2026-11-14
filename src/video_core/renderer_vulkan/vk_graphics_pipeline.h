@@ -249,6 +249,9 @@ private:
     std::atomic_bool is_built{false};
     bool uses_push_descriptor{false};
     bool uses_descriptor_buffer{false};
+    /// Policy buffer_table_depth_compare=null (docs/native-shader-gaps.md S16.37), read once when the pipeline is
+    /// created: depth-compare descriptors of buffer-backed texture tables bind the null view.
+    const bool null_depth_compare_tables{Core::Policy::Session().buffer_table_depth_compare_null};
 };
 
 } // namespace Vulkan
