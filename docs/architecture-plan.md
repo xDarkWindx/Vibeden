@@ -1407,6 +1407,112 @@ Os dois são mecânicos e **provados inteiros na nuvem**: nenhum muda uma instru
   com o backend), inclusive os que caem por código não ligado; as mutações de `mutants.sh` derrubam os mesmos casos.
   Os scripts e o `CMakeLists.txt` que citam o arquivo mudam no mesmo commit; `fingerprint.sh check` OK.
 
+#### 12.6.8 Relato: R5, sinais de saúde no ramo de falha e o bloco `[Health]` da partida (codador, 2026-11-14; `fde6ee85..91818e88` e o commit deste relato)
+
+```text
+Item: R5. Commits: `fde6ee85`, `f161b9f8`, `e47351f5`, `cae94d84`, `f1df98a5`, `c52238e9`, `9bccc548`, `91818e88` e o deste relato (9 commits, branch `refactor-lowering`, sobre `74f569f6`). Relato: `architecture-plan.md` 12.6.8.
+Harnesses: ir_suite `NATIVE_IR_TEST=health.cpp` '[health]': 9 casos / 465 asserções; storage-cache-harness (`run.sh`): 28 casos (um novo), opt e ASan+UBSan × estatísticas off/on/verify × sementes 1, 11, 12, as 18 execuções verdes (1.324, 1.370 e 1.377 asserções conforme o modo); ir_suite [degradations] com o backend: 33 casos / 4.586 asserções; impressão digital `fingerprint.sh check` OK (1.899 programas, 1.766 módulos e linhas de relatório; digest 1c938d85, revisão 7, cache do Vulkan 46), sem regravar; test_perf_report.py 28 testes (26 + 2), os 44 sinais de `HEALTH` intactos; code-index --check 0 problemas.
+Mutações: 22 de 22 derrubadas por asserção; controle sem mutação 0 falhas (465 asserções). Lista abaixo.
+msvc-check: 13 file(s): 12 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s) (contra `74f569f6`; o não verificado é `src/core/core.cpp`, falta `tz/tz.h`).
+Não compilou na nuvem: `core.cpp` (nem o msvc-check), `vk_rasterizer.cpp`, `texture_cache.h`, `shader_cache.cpp`, `back_thread_stats.cpp` (estes quatro só pela sintaxe do msvc-check); os métodos de `buffer_cache.h` tocados compilam extraídos no storage-cache-harness.
+Só o Windows confirma: o build; o bloco `[Health]` no fim do log de uma partida fechada pelo menu; os totais contra os avisos raleados (S16.40).
+Custo esperado: nada no caminho saudável; um `fetch_add` relaxado por ocorrência nos ramos de falha (o do índice além do pool ocorre por draw no Fire Emblem, ao lado do `LogBudget::Next` que já existia); um mutex por programa com degradação dita, na criação do pipeline; o bloco uma vez por partida. Vai na medida de saldo devida.
+Lacunas locais decididas: ver "Decisões locais" abaixo.
+Parei por: fim da entrega.
+```
+
+**O que mudou, por commit.**
+
+| Commit | O quê |
+| --- | --- |
+| `fde6ee85` | `video_core/health.h` (lista `VIDEO_HEALTH_SIGNS`, 24 sinais em três grupos, `static_assert` de consistência; `NoteHealth`; `NoteProgramHealth` com o livro de hashes; `BeginHealthSession`, `TakeHealthSnapshot`, `FormatHealth`); `health.cpp` (`ReportHealth`); as peças puras dos ramos: `StorageBufferSize` com chamável só no ramo de queda (a forma de três argumentos passa um vazio), `NoteNvnStorageFallback`, `HealthSignOf(NativeStorageNull)` em `storage_buffer_size.h`; `texture_cache/view_null_reason.h` (`InvalidTextureEntryReason`); `src/tests/video_core/health.cpp` |
+| `f161b9f8` | `BeginHealthSession` em `BackStats::BeginSession`; `ReportHealth` em `System::ShutdownMainProcess`, depois de `ListDiag::EndSession`; a marca de sessão aberta (`CloseHealthSession`) |
+| `e47351f5` | `buffer_cache.h`: os seis motivos nativos e o corte (`ApplyNativeStorageEffects`), o uniforme não mapeado (`BindGraphicsUniformBuffer`), o NVN nulo por motivo (o `LOG_DEBUG` vira aviso com `LogBudget`, índice do cbuf, endereço, mapeado e total) e a queda sem palavra de tamanho pelo chamável; caso novo no storage-cache-harness |
+| `cae94d84` | `texture_cache.h` (CRLF preservado): índice de vista e de sampler além do pool; o motivo da entrada recusada, classificado depois de `IsValidEntry` dizer não (aviso com `LogBudget` em `view_null_unmapped`); `view_null_no_image` no `!image_id` de `CreateImageView` (aviso com `LogBudget`) |
+| `f1df98a5` | `NoteProgramHealth` chamado por `NoteProgramDegradations` |
+| `c52238e9` | `barrier_without_device_memory` de `Image` para `Informational`, com o motivo na descrição; assertiva nova em `shader_degradations.cpp` |
+| `9bccc548` | `perf_report.py --summary`: linhas `health session ...` com o último bloco `[Health]` do log (e quantas sessões o log tinha), ou a linha que diz que o bloco falta |
+| `91818e88` | `vk_rasterizer.cpp`: recusas nos sítios que passam evento de recusa (fora do lambda `note_outcome`) |
+
+**O bloco, texto exato** (cinco linhas Info de `HW_GPU`, uma vez por partida; `N` conta sinais, não ocorrências). Exemplo (o
+texto dourado de `health.cpp`, casos "One sign per group" e "translation line"; numa partida real as linhas vêm juntas):
+
+```text
+[Health] session summary: signs that weigh and are not zero: 5 (storage 2, textures 1, rejections 1, translation image 1)
+[Health] translation: programs said 3; image: untracked_global_access=1/3; precision: fp64_lowered_to_fp32=2/3; informational: loop_safety_guard=1/5
+[Health] storage: native_null_unmapped=5 uniform_unmapped=1
+[Health] textures: view_index_past_pool=7 view_null_address_zero=3
+[Health] rejections: dispatch_grid_limit=2
+```
+
+Partida saudável: `... not zero: 0 (storage 0, textures 0, rejections 0, translation image 0)`, `translation: none` (ou só
+`precision`/`informational`, com `image: none`) e `storage: none`, `textures: none`, `rejections: none`. Em `translation`, cada
+entrada é `nome=programas/ocorrências`; uma gravidade vazia imprime `none`.
+
+**Sinais (`health.h`).** storage: `native_null_unmapped`, `native_null_no_contiguous_run`, `native_null_empty_range`,
+`native_null_table_holder_null`, `native_null_table_entry_unmapped`, `native_null_table_entry_null`, `native_clipped`,
+`uniform_unmapped`, `nvn_null_unmapped`, `nvn_null_size_zero`, `nvn_no_size_word` (não pesa), `nvn_clipped_at_ceiling`.
+textures: `view_index_past_pool`, `sampler_index_past_pool`, `view_null_address_zero` (não pesa, sem aviso),
+`view_null_address_out_of_range` (sem aviso), `view_null_unmapped`, `view_null_no_image`. rejections: `draw_no_pipeline`,
+`draw_configure` (Configure e limites do mesh), `draw_exception`, `dispatch_no_pipeline`, `dispatch_configure`,
+`dispatch_grid_limit`.
+
+**Decisões locais.**
+- `nvn_no_size_word` conta toda queda sem palavra de tamanho e não pesa (o binding cobre o mapeado até 8 MiB, nada se perde);
+  `nvn_clipped_at_ceiling` conta, além dele, a queda com mais de 8 MiB mapeados, e pesa. Não são exclusivos.
+- `ReportHealth` imprime só uma vez por sessão começada (`CloseHealthSession`, um `atomic<bool>` posto por
+  `BeginHealthSession`): o `ShutdownMainProcess` também roda depois de um `Load` que falha antes da sessão e numa segunda
+  parada, e sem a marca imprimiria de novo o bloco do jogo anterior. Não é contrato novo: o dono e a ordem são os do gancho
+  existente.
+- `ReportHealth` mora em `video_core/health.cpp` (o cabeçalho fica puro, sem log); a classificação da entrada de textura em
+  `texture_cache/view_null_reason.h`, com o limite `1 << 40` repetido de `IsValidEntry` (que não mudou).
+- `NoteProgramHealth` não toma o mutex quando o programa não tem entrada dita; um programa assim não entra no livro e conta
+  se reaparecer com entradas.
+- `draw_exception` conta só a captura de `Shader::Exception`, sempre ativa; outra exceção num draw (deduzida no `SCOPE_EXIT`
+  que depende das estatísticas) e qualquer exceção num dispatch (não há captura em `DispatchCompute`) ficam fora, como o
+  desenho manda.
+- O teste puro roda pelo `ir_suite.sh` com `NATIVE_IR_TEST=health.cpp` (o cabeçalho lê a lista de degradação e a
+  `Shader::Info`); a fiação do cache de buffers ganhou um caso no storage-cache-harness, que já extrai os métodos reais.
+- O `perf-report` mostra o bloco como veio, sem reinterpretar números; o que falta diz "absent is not healthy".
+
+**Mutações (22 de 22 derrubadas por asserção; controle 0).** `[health]` (14): total sem `n`; `weighs` ignorado; livro
+ignorado; `DegradationSaidFor` ignorado; livro não limpo; sinais não zerados; entradas de imagem fora do resumo; gravidade na
+casa errada; marca de sessão sempre verdadeira; nota da queda em todo NVN; teto com `>=`; motivo nulo trocado; limite de
+textura com `>`; programa limpo entrando no livro. storage-cache-harness (5): queda NVN sem nota; motivos NVN trocados; uniforme
+sem nota; corte sem nota; nulo nativo sem nota. `[degradations]` (1): a barreira de volta a `Image`. test_perf_report (2): o
+primeiro bloco no lugar do último; a linha de bloco ausente tirada. Duas tentativas não contam: uma com padrão inexistente
+(pulada pelo script, refeita no sítio certo) e uma que não mudava o comportamento (`[] or [...]`, refeita como `return []`).
+
+**Impressão digital.** A linha do `EDEN_NATIVE_INFO_REPORT` não tem coluna de gravidade, então a mudança da barreira não move
+nada: `check` (completo, não só `check-modules`) OK no estado final, digest 1c938d85, igual ao de 12.6.5a; arquivo não regenerado.
+
+**Custo com tudo desligado (5.10).** Continua rodando: nada no caminho saudável (o chamável do NVN só é chamado no ramo de
+queda; a classificação da entrada só depois de `IsValidEntry` falso; as recusas nos seus ramos). Nos ramos de falha, um
+`fetch_add` relaxado por ocorrência; o índice além do pool é o único que ocorre por draw num jogo de referência (FE, ~4,2
+milhões por partida em S16.40), ao lado do laço de CAS do `LogBudget` que já estava ali. Um `scoped_lock` por programa com
+degradação dita (fora do draw). Não foi medido.
+
+**Procure antes de construir.** Achado e reaproveitado: `common/log_budget.h` (o molde de atômicos e os avisos novos);
+`shader_recompiler/degradation.h` (o molde da lista X e do `static_assert`; o bloco soma as suas entradas);
+`Shader::DegradationSaidFor`/`WorstDegradation`/`DegradationCount` (as entradas ditas por programa); o gancho
+`BackStats::BeginSession` e o fim em `ShutdownMainProcess` (os da `LogBudget` e do `ListDiag`); `NativeStorageNull` e os
+totais do processo (ficam; o sinal soma ao lado); `tools/storage-cache-harness` (já extrai `StorageBufferBinding`,
+`ApplyNativeStorageEffects`, `BindGraphicsUniformBuffer`: ganhou um caso e o include de `log_budget.h`); `ir_suite.sh` com
+`NATIVE_IR_TEST` para o teste puro; `work_outcomes.h` (a separação pulado/recusado). Não serviu: `BackStats` (só com as
+estatísticas ligadas), por isso o sinal é próprio.
+
+**Nota ao planejador.** O "Windows, o que a rodada precisa mostrar" de 12.6.6 pede `barrier_without_device_memory` em
+`translation image` no Ocarina; pelo item 4 do mesmo desenho ela agora sai em `informational`, não no resumo.
+
+**Linha sugerida para `AGENTS.md` 6** (cobertura do storage-cache-harness), célula "Cobre": "... e a máscara de 128 bits dos
+storage buffers de compute (`buffer_cache/compute_storage_mask.h`, 7.9.50); os sinais de saúde dos ramos de falha de storage
+(R5, `architecture-plan.md` 12.6.6)". E, se o planejador quiser listar o teste puro: `health.cpp` por
+`NATIVE_IR_TEST=health.cpp ir_suite.sh '[health]'` (já está em `code-index.md`).
+
+**Não rodou:** Windows (build, bloco no log real); `policy-harness` (nenhuma política tocada); `native_shader.cpp` caso a caso
+(a tradução não mudou: `check` da impressão digital OK); o caminho GL (`gl_rasterizer.cpp` não ganhou recusas: o desenho nomeia
+só o `vk_rasterizer.cpp`).
+
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)
