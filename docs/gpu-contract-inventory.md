@@ -5604,7 +5604,8 @@ lugar (o que a `093557` deixou). O usuário relata que "agora carregou".
   resultado. Coerente também com a `093557`: o PANIC do `prepo:u` (O1i, acontece em toda partida na entrada da cena)
   saiu lá aos 147,7 s, no instante da parada forçada: o jogo tinha acabado de passar da carga.
 - **Decisão:** o padrão continua `bind`. O defeito que fica é **a primeira carga com o cache do driver frio**: ~27 s por
-  compute da fase 2, quatro vezes, uma vez por máquina e por versão de driver. Sai da prioridade 1 (o jogo chega à
+  compute da fase 2, quatro vezes. Que isso aconteça só uma vez por máquina e por versão de driver é **hipótese** sobre
+  o cache do driver (ponto do revisor, 2026-11-14): nenhuma partida repetiu o cache frio. Sai da prioridade 1 (o jogo chega à
   cena) e fica como item de velocidade da carga, atrás da imagem. Voltar o padrão a `direct` não se justifica sem saber o
   que a fase 2 muda na imagem; **falta o relato do usuário sobre a imagem** nos dois braços (folhagem, névoa, a sombra
   que pisca), que é o que a primeira linha de `windows-pending.md` pergunta.

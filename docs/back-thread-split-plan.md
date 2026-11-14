@@ -5,7 +5,7 @@
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
 | Smell-D19: reinício do relatório por partida | `aprovado`; Stats-B1 fechado; compila no MSVC (partida `093557` em `d1930fc`), falta a validação em duas partidas | usuário | 3.28; `windows-pending.md` |
-| Níveis e grupos do relatório de estatísticas | `em desenho`: rascunho em revisão | revisor | 3.29 |
+| Níveis e grupos do relatório de estatísticas | `em implementação`; desenho 3.29 fechado em 3.30 **sem parecer commitado** (o revisor parou por limite de uso; o usuário mandou seguir) | codador | 3.29, 3.30 |
 
 **Estado (2026-11-07, planejador).** Este plano nasceu no eden-fefw; o branch `perf/back-thread-split` e os commits
 das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do que vale hoje:
@@ -893,6 +893,34 @@ linhas 10 e 11 ao mesmo tempo (conferido no log).
 
 **11. Pare se:** o alarme de uma linha de ajudante exigir mudar o texto que os testes de texto exato conferem; a
 seleção precisar ser lida num caminho por draw; aparecer consumidor do texto do relatório que este desenho não lista.
+
+### 3.30 Níveis e grupos do relatório de estatísticas: fechamento (planejador, 2026-11-14; sobre `377b3f2`)
+
+**Situação da revisão, dita como é:** o parecer do revisor sobre 3.29 **não está commitado**. A sessão dele parou por
+limite de uso; o usuário trouxe o texto parcial ("não encontrei bloqueante no desenho", com três ajustes para o
+fechamento) e mandou seguir para não atrasar. O parecer formal e a revisão do diff continuam devidos; se o parecer
+commitado trouxer [B], volta como delta.
+
+**O desenho fechado é 3.29 inteiro, com estes três ajustes:**
+
+1. **Roteiro de mutações na migração para `verify`** (incorporada; verificado: `tools/storage-cache-harness/mutants.py`
+   roda com `EDEN_BACK_THREAD_STATS=2`, como o `run.sh` e o `README.md` de lá). Os três passam a `1,verify`, e o relato
+   mostra que as mutações que dependem da conferência continuam derrubando casos depois da troca.
+2. **A contagem limitada perde precisão** (incorporada). Com o `LogBudget`, a linha `Native image queued for display`
+   só sai nas 8 primeiras e nas potências de dois: o total exato da partida deixa de ser contável pelo log. Cada linha
+   que sai leva o total até ali, **e o total exato sai numa linha no encerramento** do estado de apresentação nativa
+   (`graphics_supervisor.cpp`). Se não houver ponto de encerramento que rode com o log ainda vivo, o codador **não
+   entrega esse commit**, relata, e o resto segue: é o commit separado do ponto 7 de 3.29.
+3. **`Composite off-owner` vira alarme** (incorporada; a linha 5 sai em qualquer nível quando um dos dois contadores é
+   diferente de zero na janela). Grau: os cabeçalhos dizem que são o `Composite` fora da thread dona e antes de qualquer
+   `TickWork` (inventário 7.8); medido, os dois ficam em zero em todos os relatórios das partidas `101435` e `101549`
+   (Ocarina), `203814` (FE) e `171524`. São oito linhas com alarme, não sete; os testes de 3.29 seguem o número.
+
+**Sobre a análise do Ocarina (7.9.58):** o revisor aponta que os logs sustentam a hipótese de compilação e **não
+provam** "uma vez por máquina e por versão de driver". Aceito: essa frase é hipótese sobre o cache do driver, não
+medida, e fica dita assim em 7.9.58.
+
+**Pare se:** as condições do ponto 11 de 3.29, mais a do ajuste 2.
 
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 
