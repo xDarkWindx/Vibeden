@@ -176,7 +176,10 @@ int main(int argc, char** argv) {
         const auto name = path.filename().string();
         if (path.extension() != ".bin") continue;
         const bool brx = name.find("_brx_stage") != std::string::npos;
-        if (!brx && name.find("_rejected_at_") == std::string::npos) continue;
+        // The accepted native dumps ("_accepted_stage") are the bulk of a corpus (1,448 of 1,491 programs of the archive):
+        // a filter that left them out measured only the programs the token mode had refused (S16.39, "Lacuna de ferramenta").
+        const bool taken = name.find("_rejected_at_") != std::string::npos || name.find("_accepted_stage") != std::string::npos;
+        if (!brx && !taken) continue;
         std::ifstream f(path, std::ios::binary);
         std::vector<char> bytes((std::istreambuf_iterator<char>(f)), {});
         std::vector<Native> native(bytes.size() / 16);

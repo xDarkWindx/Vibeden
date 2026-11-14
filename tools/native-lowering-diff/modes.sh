@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Investigation tools for the barrier modes of the native lowering (docs/native-shader-gaps.md S15.16, S15.22); not a
-# harness. Over an unzipped dump (rejected_at_*.bin and brx_stage*.bin with their .txt):
+# harness. Over an unzipped dump (accepted_stage*.bin, rejected_at_*.bin and brx_stage*.bin with their .txt):
 #   hash.cpp:    the lowered words of every program, with geometry off and on, in this tree (with the policy argument on)
 #                and, given a second tree, in that one: a program the base accepts must lower to the same words here;
 #   cfg_cmp.cpp: for every program both modes lower, the per-thread control flow the real Maxwell CFG builds, at native
