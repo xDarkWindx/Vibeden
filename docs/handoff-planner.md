@@ -98,29 +98,36 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   Vai por decisão do usuário: o que não tiver passado pelo papel revisor até lá fica dito no relato, com os itens de
   `inbox/reviewer.md` abertos. **A rodada de otimização (R1) fica para depois do `main`** (leitura do planejador:
   "melhorias" são as de imagem e confiabilidade em curso; o `main` serve de ponto estável antes de mexer em caminho
-  quente). Ordem confirmada para ela ("exatamente"): drenos de `macro memory` e recriação do alvo de resolução dinâmica.
+  quente). O planejador tinha proposto começá-la pelos drenos de `macro memory` e pela recriação do alvo de resolução
+  dinâmica, e o usuário concordou ("exatamente"). **Correção do planejador (2026-11-14, relendo `perf-ledger.md` seção 2,
+  "Parado na saída da cabana", item 2):** a conta medida diz que tirar **todos** os drenos rende no máximo ~2,5 ms por
+  quadro, porque o resto da espera da frente é o tempo de trabalho da trás; o que se remove de verdade é a espera de
+  fence (C-1, 5,6 ms, dos quais ~28% são o caso seguro pelo D5 de `ocarina-walk-design.md` 37) e o custo por draw da
+  trás. A rodada segue a ordem do mapa (`perf-ledger.md` M.2), não os drenos; dizer isso ao usuário no relato.
   Uma partida do FE antes do fim continua útil como aviso cedo (a reestruturação muda a tradução de todo nativo), sem
   decidir nada.
 - **Outra sessão mexeu no `vibeden.ps1` em 2026-11-14 (`afc60507..e80b389d`):** perfil composto e variável digitada no
   `run`. Empurra direto no `dev`: sempre `git fetch origin dev` e conferir antes de cada push.
 - **R1 a R4 entregues na branch local e guardados no `tempo` (2026-11-14).** Worktree `/home/user/Vibeden-refactor`,
-  branch `refactor-lowering`, sobre `51133b6a`: `a4a82e49` revisão única de tradução, `6cf77d5f` impressão digital do
-  zip, `6e0820c3` tabela dos opcodes globais, `c3c77c7f` mapa dispositivo → perfil em cabeçalho puro, `bcb6863c` relatos
-  12.6.1 a 12.6.3; R4, canal único de degradação: `440e7035`, `bb8a6c7a`, `bfe98c22`, `39afbb30`, `4d2b2304` (relato
-  12.6.4). **Os relatos 12.6.1 em diante só existem na branch.** Prova de cada bloco: a coluna de módulos da impressão
-  digital do zip igual à de antes (1.766 módulos; conferido pelo planejador no R4: coluna idêntica à de `bcb6863c` e
-  `fingerprint.sh check` OK na ponta, digest `79a296fc`), 181 de 181 campos de perfil e host iguais nas duas placas.
-  **Cópia de segurança:** `origin/tempo` em `51726cfd`, um commit de merge cujo primeiro pai é a ponta da branch
-  (`4d2b2304`) e o segundo o braço de A/B antigo que o `tempo` guardava (push sem `--force`, nada sobrescrito). Para
-  recuperar: `git fetch origin tempo` e `git branch refactor-lowering 51726cfd^1`. O merge **não** vai ao `dev`: os
-  blocos entram como os commits lineares deles. O `origin/refactor-lowering` continua com o histórico antigo de antes
-  do rebase (sobrescrevê-lo foi recusado pelo sistema de permissões; não contornar). **R4 parou num ponto, decidido
-  pelo planejador:** o frontend Maxwell não alcançava os contadores do programa; o carregador é um parâmetro explícito
-  (`BuildASL` → `TranslatePass` → `Translate` → visitante), sem registro por thread e sem nada no `Environment`; em
-  implementação como complemento (relato 12.6.5 na branch). Nenhuma das seis entradas que o codador sugeriu tornar
-  recusa muda neste bloco (`unknown_case` vai para o R12). **Ao integrar no `dev`** (depois do build da fase 2 no
-  Windows): acrescentar em `AGENTS.md` 6 a linha do `fingerprint.sh check` e em 11 a regra de subir
-  `TRANSLATION_REVISION` (texto sugerido em 12.6.1 da branch).
+  branch `refactor-lowering`, sobre `51133b6a`: R1 `a4a82e49` e `6cf77d5f` (revisão única de tradução, impressão digital
+  do zip), R2 `6e0820c3` (tabela dos opcodes globais), R3 `c3c77c7f` (mapa dispositivo → perfil em cabeçalho puro),
+  relatos `bcb6863c`; R4, canal único de degradação: `440e7035`, `bb8a6c7a`, `bfe98c22`, `39afbb30`, `4d2b2304`, e o
+  complemento do frontend Maxwell `a301ba63`, `224b1b64`, `8c037463`, `9ade269c`; `74f569f6` é a leitura do planejador
+  e os desenhos fechados de R5, R7 e R10. **Os relatos 12.6.1 a 12.6.5, a leitura 12.6.5a e os desenhos 12.6.6 e 12.6.7
+  só existem na branch.** Prova de cada bloco: a coluna de módulos da impressão digital do zip idêntica à de antes
+  (conferida pelo planejador em `4d2b2304` e em `9ade269c`, com `fingerprint.sh check` OK nas duas pontas), 181 de 181
+  campos de perfil e host iguais nas duas placas. Medida do R4 no zip: 43 + 9 entradas; as de imagem que disparam são
+  `undeclared_dynamic_pointer_leaf` (5 programas do Ocarina, 3 do FE) e a barreira de workgroup (48 computes), que
+  S16.41 mostrou igual à da referência e que desce para informativa no R5. **Cópia de segurança:** `origin/tempo` em
+  `bfd750cb`, um commit de merge cujo primeiro pai é a ponta da branch (`74f569f6`); cada atualização é um merge novo
+  sobre o `tempo` anterior, por push sem `--force`. Para recuperar: `git fetch origin tempo` e
+  `git branch refactor-lowering <ponta do tempo>^1`. Os merges **não** vão ao `dev`: os blocos entram como os commits
+  lineares deles. O `origin/refactor-lowering` continua com o histórico antigo (sobrescrevê-lo foi recusado pelo sistema
+  de permissões; não contornar). **Em implementação: R5** (sinais de saúde no ramo de falha e bloco `[Health]` no fim da
+  partida; desenho 12.6.6; relato esperado em 12.6.8). Depois, R7 e R10 (12.6.7), provados inteiros na nuvem. **Ao
+  integrar no `dev`** (depois do build da fase 2 no Windows): rebasear, registrar a correspondência de SHAs, acrescentar
+  em `AGENTS.md` 6 a linha do `fingerprint.sh check` e em 11 a regra de subir `TRANSLATION_REVISION` (texto sugerido em
+  12.6.1 da branch), pôr os blocos em `inbox/reviewer.md` e rodar o `msvc-check` sobre a faixa inteira.
 - **Refatoração, levantamento amplo feito e ordenado (2026-11-14; `architecture-plan.md` 12.6):** doze blocos
   independentes (R1 a R12). **Em implementação na branch `refactor-lowering`, fora do `dev`:** R1 (revisão única de
   tradução e impressão digital do zip), R2 (tabela única dos opcodes globais), R3 (mapa dispositivo → perfil em
