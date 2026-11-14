@@ -14,7 +14,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V6 | acquire conferido sem dreno (C-3 do mapa; pré-desenho em `ocarina-walk-design.md` 40) | `aberto` (V8.2, terceiro da ordem) | V8.2 |
 | V8 | **onde o tempo está na sacada**: perfil de CPU do `dev`, conferido contra o mapa do `perf-ledger.md`; o memo do tamanho contíguo sobrevive a um mapeamento que não o toca | V8.3 `entregue` (`4b07f817..87193816`; lido pelo planejador, V8.5; falta MSVC e a sacada) | V8.1 a V8.5 |
 | V9 | **espera forçada do acquire só quando há o que entregar** (modo `quiet` de `native_acquire_fences`; C-1 do mapa, a parte segura) | `entregue` (`5b15eb23..81b31c49`; lido pelo planejador, V9.3; padrão `force`; falta MSVC e a sacada) | V9.1 a V9.3 |
-| V10 | **o caminho do draw e as escritas de registrador**: 30 dos 42 ms da trás na sacada; draw persistente validado por épocas e macro aplicada em bloco | `aberto` (V10.1: medida; estudo antes do desenho) | V10.1 |
+| V10 | **o caminho do draw e as escritas de registrador**: 30 dos 42 ms da trás na sacada; draw persistente validado por épocas e macro aplicada em bloco | estudo feito (V10.2); medida `desenho fechado` (V10.3), antes do desenho do mecanismo | V10.1 a V10.3 |
 | V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `entregue` (`4a82fe4d..e4b04c87`; espera revisão do diff e o build do usuário), fica na branch até o revisor ver (muda a regra de R1); passo 2 `aberto` | V7.1 a V7.4 |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
 
@@ -1509,6 +1509,75 @@ imagem bater e o número aparecer.
 uso anterior do mesmo pipeline (a taxa de acerto possível); o que `future-optimizations-plan.md` (opções C0 e C) e
 `back-thread-split-plan.md` 4 já decidiram sobre descritores persistentes; quem mais lê o estado que o objeto
 guardaria.
+
+### V10.2 O que já existe no caminho do draw e nas escritas (planejador, 2026-11-14; consolidação de um levantamento de leitura de subagente sobre `53d0a78a`; quatro fatos conferidos por mim no código, o resto é relato)
+
+**O draw já tem memos em quase todo trecho; o que eles não evitam é ler e comparar.**
+- `Handles` (1,50 µs): as palavras de handle são relidas da memória do jogo e comparadas por bytes em todo draw
+  (`cbuf_words`, `BufferTextureHandles::bytes`); o acerto só pula a decodificação. As tabelas em buffer são baixadas
+  0,66 vez por draw e **100% vêm com os mesmos bytes do último download** (medido, `105948`). Os registros únicos
+  reavaliam o programa de índice; 61% repetem o resultado.
+- `Resolve` (1,13 µs): o banco de views é reaproveitado por `TryReuseViewBank` (geração do cache de texturas mais
+  `memcmp` do trecho da tabela), mas todo draw ainda refaz o `memcmp`, o `PrepareImage` dos aliases e a resolução dos
+  registros únicos e dos elementos soltos (~5,6 views por draw).
+- `StageBuffers` (1,12 µs): todo uniform pequeno é **copiado da memória do jogo para o stream a cada draw**
+  (`use_fast_buffer`, `BindHostGraphicsUniformBuffer`; conferido). Não há contador dos bytes copiados.
+- `Buffers` (0,89 µs): vértice e índice pulam por flag suja; storage e texture buffers são localizados em todo draw; o
+  memo de uniform acerta só 13% (0,52 contra 3,48 por draw), sem contador do motivo.
+- `StorageBind` (0,80 µs): a palavra do ponteiro é relida a cada binding de propósito ("a entrada que muda sem
+  aviso"); o memo acerta 84 a 92%.
+- `PushImages` (0,56 µs): nesta máquina o caminho é push (45 mil/s; `buffer 0/s`): **a identidade do payload da fase
+  1a não age aqui** (`back-thread-split-plan.md` 4 já dizia: "na RTX é push ou set"). Corrige V10.1, que dizia que
+  gravar descritores "já foi refeito": o custo de comparar é ~zero, mas a cópia do payload por draw está neste trecho.
+- `FlushCaching` (0,55 µs): 58 mil lotes por segundo, mais de um por draw, cada um com dois locks; a origem provável é
+  o upload de cbuf (`ProcessCBMultiData` → `WriteBlockCached`; hipótese, o log não separa).
+
+**O sinal que falta.** Existem a geração de mapeamento (global), a época do cache de buffers (`binding_epoch`), a
+geração do cache de texturas (`bank_generation`), as flags sujas do `Maxwell3D` e o rastreador de páginas. **Nenhum
+diz "esta memória não foi escrita desde a última leitura"**: os bits de página são consumidos ao sincronizar e não há
+carimbo que só cresce. É por isso que todo memo relê e compara. Escrita de handle feita pela GPU passa pelo fluxo de
+métodos, que a trás vê; escrita feita pelo jogo na CPU só é vista se a página está registrada no cache de buffers
+(14,2 mil escritas por segundo, todas em página registrada, nesta partida).
+
+**As escritas de registrador.** A macro roda na frente e publica **uma entrada por escrita** (2,20 milhões por
+segundo, ~45 por draw); a trás aplica cada uma com chamada virtual, sombra, flags sujas e o `switch` de efeitos. O que
+já existe: a frente descarta a escrita não executável que repete o valor; as escritas comuns sem efeito vão em lote
+(`method_sink`, conferido); C-2 tira 164 mil por segundo. O lote para escritas de macro (P-4 de
+`ocarina-walk-design.md` 5) está desenhado em esboço, com cinco provas pedidas, e **a medida que o decide nunca foi
+feita** (quantas escritas de macro fora da máscara de execução por quadro, e em corridas de que tamanho).
+
+**Planos antigos (`future-optimizations-plan.md` 3, 4 e 10):** C0 (descriptor set por banco) e C (heap bindless)
+estão parados atrás de portões de medida que não foram medidos (G1: que fração do custo vem de draws com banco).
+
+**Restrições que o desenho herda:** a trás é dona dos registradores e das flags; os dois locks dos caches ficam
+tomados o `PrepareDraw` inteiro e a thread do jogo espera por eles (não alongar); comandos exatos (`AGENTS.md` 4): um
+bloco aplica cada escrita na ordem, com o draw diferido emitido onde seria; a escrita `Direct` não limpa as falhas
+nativas; `CheckFeedbackLoop` precisa de todos os ids do draw.
+
+### V10.3 Medida antes do desenho (planejador, 2026-11-14; classe localizada: só estatística, nenhum comportamento muda)
+
+Uma partida na sacada com estes contadores decide o tamanho de cada ideia. Tudo atrás de `BackStats::Enabled()`,
+acrescentado no fim de linhas existentes ou em linha nova, sem mudar texto.
+
+1. **Coerência do draw:** por draw, comparado com o uso anterior do **mesmo pipeline**: pipeline igual ao do draw
+   anterior; palavras de handle iguais (hash); bancos de view e sampler iguais; bindings de uniform, storage, vértice
+   e índice iguais (endereço e tamanho); bytes dos uniforms pequenos iguais (hash); e "tudo igual". Mais as épocas que
+   mudaram entre os dois usos (mapeamento, buffers, texturas). É a taxa de acerto possível de um draw persistente.
+2. **Uniform rápido:** chamadas e bytes copiados por draw; e, no memo de uniform, o motivo de cada falta (endereço,
+   tamanho, geração ou época).
+3. **Fração de banco (o portão G1):** tempo de `Handles`, `Resolve` e `PushImages` separado entre draws com tabela
+   compacta e sem.
+4. **`FlushCaching`:** lotes por origem (upload de cbuf por método, DMA, inline) e quantos mudam algo nos caches.
+5. **Escritas de macro:** invocações de macro por segundo, escritas por invocação, escritas fora da máscara de
+   execução e o tamanho das corridas seguidas delas; escritas que a frente descarta por repetição; o anel separado por
+   motor (fecha a diferença entre 2,20 milhões no anel e 1,74 milhão no D3).
+6. **Custo da escrita sem o draw:** tempo dos métodos de maior volume dentro do `Execute`, sem o que eles disparam.
+7. **Páginas com handle escritas pelo jogo:** das escritas do jogo em página registrada, quantas caem num uniform
+   ligado. Diz se um carimbo de escrita por página serviria de sinal de validade.
+
+Na mesma partida, `EDEN_TEXTURE_TABLE_STATS=1` (contadores de banco que já existem). **Custo da medida:** hashes por
+draw com as estatísticas ligadas; declarado, e por isso os números de tempo dessa partida não valem como medida de
+velocidade. **Testes:** o que for puro (acumuladores, formatação) em cabeçalho com casos e mutações; `msvc-check`.
 
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
