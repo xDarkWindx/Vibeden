@@ -25,6 +25,7 @@
 #include "common/common_types.h"
 #include "video_core/back_stats_selection.h"
 #include "video_core/draw_end_outcomes.h"
+#include "video_core/draw_path_stats.h"
 #include "video_core/fence_wait_stats.h"
 #include "video_core/held_shape.h"
 #include "video_core/register_write_stats.h"
@@ -416,6 +417,9 @@ struct Shared {
     /// (Maxwell3D::ProcessDirtyRegisters), by origin ([0] direct from the command stream, [1] a macro), and those that
     /// repeat the value the register already held.
     std::array<std::atomic<u64>, 2> register_writes_applied{}, register_writes_repeated{};
+    /// docs/speed-round.md V10.3 item 5: the 3D engine's macro writes as the split's front sent them, published by the
+    /// front at the end of each macro (Maxwell3D::FrontRunMacro).
+    DrawPathStats::MacroCounters macro_writes;
     /// Inventory 7.11.12, item 9: ASTC uploads transcoded to BC on the GPU (and their guest bytes), ASTC uploads
     /// converted on the CPU (synchronous and queued for the asynchronous decode), the peak bytes of the transcode's
     /// temporaries in flight and free in the interval, ASTC images created off the transcode route that asked for it,
@@ -580,6 +584,11 @@ inline thread_local bool applying_macro_write{};
 /// report, which runs on the same thread (the draw thread). The front of the split applies writes too, but only while
 /// the back is drained (Maxwell3D::Front), which orders those writes before the back's next ones.
 inline RegisterWrites::Table register_write_repeats;
+/// docs/speed-round.md V10.3 items 5 and 6: the engines the front bound to subchannels (written by the front in
+/// DmaPusher::BindSubchannel, read by the back when the ring changes engine; relaxed atomics, statistics only), and the
+/// back's ring entries by engine (the draw thread's, reported and reset by Report on it).
+inline DrawPathStats::EngineRegistry<64> engine_registry;
+inline DrawPathStats::RingByEngine ring_by_engine;
 
 /// Marks the writes applied in its scope as a macro's, with the statistics on.
 class MacroWriteScope {

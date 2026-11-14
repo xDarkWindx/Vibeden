@@ -71,6 +71,7 @@ MUTATIONS = {
     "registry-class-not-updated": ("            if (seen == address) {\n                classes[slot].store",
                                    "            if (seen == address && false) {\n                classes[slot].store"),
     "registry-never-full": ("        full.store(true, std::memory_order_relaxed);", ""),
+    "registry-reset-keeps-engines": ("            engines[slot].store(0, std::memory_order_relaxed);\n", ""),
     "costs-gross-time": ("        const std::uint64_t net = ticks > triggered ? ticks - triggered : 0;",
                          "        const std::uint64_t net = ticks;"),
     "costs-triggering-uncounted": ("        if (triggered != 0) {\n            ++entries_triggering;", "        if (false) {\n            ++entries_triggering;"),

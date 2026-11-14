@@ -406,6 +406,9 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
     }
     u64 read_position = 0;
     u64 idle_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+    // V10.3 items 5 and 6 (docs/speed-round.md), statistics only: the class of back_engine, looked up in the front's
+    // registry of bound engines when an Engine entry changes it.
+    VideoCommon::DrawPathStats::EngineClass engine_class = VideoCommon::DrawPathStats::EngineClass::Unknown;
     while (!stop_token.stop_requested()) {
         u64 available = published.load(std::memory_order_acquire);
         if (available == read_position) {
@@ -461,6 +464,11 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
                 const u64 now = BackStats::Stamp();
                 BackStats::draw_thread.ring_ticks[kind] += now - entry_start;
                 ++BackStats::draw_thread.ring_count[kind];
+                if (kind < 3) {
+                    BackStats::ring_by_engine.Note(engine_class, kind, now - entry_start);
+                } else if ((head & 0xf) == static_cast<u64>(Kind::Engine)) {
+                    engine_class = BackStats::engine_registry.Find(back_engine);
+                }
                 entry_start = now;
             }
             read_position += size != 0 ? size : RingWords - index;

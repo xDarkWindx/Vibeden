@@ -42,6 +42,10 @@ namespace VideoCommon {
 class GpuSplit;
 }
 
+namespace VideoCommon::DrawPathStats {
+enum class WriteOutcome : std::uint8_t; // video_core/draw_path_stats.h
+}
+
 namespace VideoCore {
 class RasterizerInterface;
 }
@@ -3348,8 +3352,9 @@ private:
     // GPU thread split, macros on the front (gpu_split.h).
     struct FrontState;
     FrontState& Front(Core::System& system, VideoCommon::GpuSplit& split);
-    void FrontWrite(VideoCommon::GpuSplit& split, FrontState& state, u32 method, u32 argument,
-                    bool is_last_call, bool from_macro);
+    /// Returns what it did with the write (docs/speed-round.md V10.3 item 5; statistics only).
+    VideoCommon::DrawPathStats::WriteOutcome FrontWrite(VideoCommon::GpuSplit& split, FrontState& state, u32 method,
+                                                        u32 argument, bool is_last_call, bool from_macro);
     void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state);
     /// The split stopped mid-session: macros run here again (on the single GPU thread).
     void LeaveFront();
