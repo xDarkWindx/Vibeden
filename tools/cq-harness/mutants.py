@@ -81,6 +81,11 @@ C2 = {
     "c2-skip-shadow-changed": ("return shadow_kept && current == value && !sink_pending;",
                                "return current == value && !sink_pending;"),
     "c2-direct-write-not-in-sink": ("sink_pending = !from_macro;", "sink_pending = false;"),
+    # docs/native-shader-gaps.md S16.37: the policy front_instance_loop=off.
+    "c2-policy-ignored": ("if (skipping && Skips(method, value, current, shadow_kept)) {",
+                          "if (Skips(method, value, current, shadow_kept)) {"),
+    "c2-policy-cleared-by-reset": ("        instance_loop = false;\n        sink_pending = true;\n    }",
+                                   "        instance_loop = false;\n        sink_pending = true;\n        skipping = true;\n    }"),
 }
 
 

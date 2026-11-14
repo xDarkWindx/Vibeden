@@ -94,6 +94,12 @@ MUTATIONS = [
     ("alias-copy-projection-reads-form-bits", REGISTRY, r'resolution\.selected\[9\]\.mode == 0;', 'resolution.selected[8].mode == 0;'),
     ("alias-copy-skip-classified-compat", REGISTRY, r'\{"skip", "experimental",', '{"skip", "compat",'),
     ("alias-copy-note-missing", REGISTRY, r'"new default; A/B against upload owed before main"', '""'),
+    # front_instance_loop (docs/native-shader-gaps.md S16.37).
+    ("instance-loop-default-off", REGISTRY, r'kFrontInstanceLoopModes, 0,', 'kFrontInstanceLoopModes, 1,'),
+    ("instance-loop-projection-reversed", REGISTRY, r'resolution\.selected\[10\]\.mode == 0;', 'resolution.selected[10].mode != 0;'),
+    ("instance-loop-projection-reads-alias-copy", REGISTRY, r'resolution\.selected\[10\]\.mode == 0;', 'resolution.selected[9].mode == 0;'),
+    ("instance-loop-on-classified-compat", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\}', '{"on", "compat", "new default; A/B against off owed before main"}'),
+    ("instance-loop-note-missing", REGISTRY, r'"new default; A/B against off owed before main"', '""'),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
     ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
     ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),

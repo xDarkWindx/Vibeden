@@ -35,7 +35,7 @@ public:
     [[nodiscard]] bool SkipExecutable(std::uint32_t method, std::uint32_t value, std::uint32_t current,
                                       bool shadow_kept) noexcept {
         NoteDrawMode(method, value);
-        if (Skips(method, value, current, shadow_kept)) {
+        if (skipping && Skips(method, value, current, shadow_kept)) {
             return true;
         }
         sink_pending = false; // Sent: the back consumes the engine's sink before it runs the method
@@ -84,6 +84,13 @@ public:
         }
     }
 
+    /// Policy front_instance_loop (docs/native-shader-gaps.md S16.37), set when the front's state is created: with
+    /// false nothing is left out and every write is sent, as before C-2 (84c9e69c). The beliefs are still followed;
+    /// they decide nothing then. Reset does not change it.
+    void SetSkipping(bool enabled) noexcept {
+        skipping = enabled;
+    }
+
     /// The front lost track of the back: something reached the back without the front interpreting it word by word,
     /// or the front's state starts over. Assume the worst of both.
     void Reset() noexcept {
@@ -120,6 +127,8 @@ private:
     bool instance_loop{};
     /// The back's method sink of this engine may hold writes. True at the start: the front assumes the worst.
     bool sink_pending{true};
+    /// Policy front_instance_loop=on (the default).
+    bool skipping{true};
 };
 
 } // namespace Tegra::Engines::FrontInstanceLoop

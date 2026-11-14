@@ -15,6 +15,7 @@
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/policy_registry.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/engines/front_instance_loop.h"
 #include "video_core/engines/front_method_class.h"
@@ -786,6 +787,8 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
         split.Drain(VideoCommon::BackStats::DrainFront3D);
         ConsumeSink(system);
         front = std::make_unique<FrontState>();
+        // Policy front_instance_loop (docs/native-shader-gaps.md S16.37): read once per front state, never per method.
+        front->loop.SetSkipping(Core::Policy::Session().front_instance_loop);
         std::memcpy(front->regs.data(), regs.reg_array.data(), sizeof(front->regs));
         std::memcpy(front->shadow.data(), shadow_state.reg_array.data(), sizeof(front->shadow));
         front->control = shadow_state.shadow_ram_control;

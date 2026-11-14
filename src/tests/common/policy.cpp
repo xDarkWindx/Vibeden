@@ -50,7 +50,10 @@ const std::string form_bits_text =
     "it matches and a warning names it; move the shader disk cache away when changing the mode; boundary: process)";
 // The tenth (docs/native-shader-gaps.md S16.37, alias_copy_upload) at its default ends every effective line.
 const std::string alias_copy_text = "experimental: new default; A/B against upload owed before main; boundary: process)";
-const std::string alias_copy_default = ", alias_copy_upload=skip (origin: default; " + alias_copy_text;
+// The eleventh (S16.37, front_instance_loop) at its default ends every effective line.
+const std::string instance_loop_text = "experimental: new default; A/B against off owed before main; boundary: process)";
+const std::string instance_loop_default = ", front_instance_loop=on (origin: default; " + instance_loop_text;
+const std::string alias_copy_default = ", alias_copy_upload=skip (origin: default; " + alias_copy_text + instance_loop_default;
 const std::string form_bits_default = ", native_form_bits=warn (origin: default; " + form_bits_text + alias_copy_default;
 const std::string table_pointers_text =
     "experimental: new default; A/B against off owed before main; move the shader disk cache away when changing the "
@@ -787,14 +790,16 @@ TEST_CASE("policy alias_copy_upload: skip by default, upload selectable, said in
         CHECK(s.native_form_bits_warn);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", alias_copy_upload=upload (origin: EDEN_POLICY; compat; boundary: process)"));
+        CHECK(lines[0].text.ends_with(", alias_copy_upload=upload (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      instance_loop_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "alias_copy_upload=skip"}});
         CHECK(s.alias_copy_upload_skip);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", alias_copy_upload=skip (origin: EDEN_POLICY; " + alias_copy_text));
+        CHECK(lines[0].text.ends_with(", alias_copy_upload=skip (origin: EDEN_POLICY; " + alias_copy_text +
+                                      instance_loop_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "native_form_bits=refuse,alias_copy_upload=upload"}});
@@ -812,6 +817,54 @@ TEST_CASE("policy alias_copy_upload: skip by default, upload selectable, said in
     CHECK(P::kEntries[9].name == "alias_copy_upload");
     CHECK(P::kEntries[9].alias.empty());
     CHECK(P::kEntries[9].parse_alias == nullptr);
+}
+
+TEST_CASE("policy front_instance_loop: on by default, off selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/native-shader-gaps.md S16.37: C-2 can be turned back for bisection.
+    CHECK(Resolve().front_instance_loop);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "front_instance_loop=off"}});
+        CHECK_FALSE(s.front_instance_loop);
+        CHECK(s.resolution.problems.empty());
+        // The others keep their defaults.
+        CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+        CHECK(s.held_write_merge);
+        CHECK(s.discard_contained_images);
+        CHECK(s.native_gpu_nanoseconds);
+        CHECK_FALSE(s.buffer_table_depth_on_color_bind);
+        CHECK(s.barrier_noop_fallback);
+        CHECK(s.texture_handle_float_arm_accept);
+        CHECK(s.native_table_pointers == P::NativeTablePointers::Bind);
+        CHECK(s.native_form_bits_warn);
+        CHECK(s.alias_copy_upload_skip);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", front_instance_loop=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "front_instance_loop=on"}});
+        CHECK(s.front_instance_loop);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", front_instance_loop=on (origin: EDEN_POLICY; " + instance_loop_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "alias_copy_upload=upload,front_instance_loop=off"}});
+        CHECK_FALSE(s.front_instance_loop);
+        CHECK_FALSE(s.alias_copy_upload_skip);
+    }
+    for (const char* raw : {"front_instance_loop=skip", "front_instance_loop=", "front_instance_loop=Off",
+                            "front_instance_loop=off,front_instance_loop=on"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.front_instance_loop);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[10].name == "front_instance_loop");
+    CHECK(P::kEntries[10].alias.empty());
+    CHECK(P::kEntries[10].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
