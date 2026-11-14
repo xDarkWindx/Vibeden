@@ -124,6 +124,7 @@ add_library(video_core STATIC
     gpu_thread.cpp
     gpu_thread.h
     gpu_timestamp.h
+    gpu_written_pages.h
     guest_memory.h
     health.cpp
     health.h

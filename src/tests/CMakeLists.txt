@@ -79,6 +79,7 @@ add_executable(tests
     video_core/clear_cover.cpp
     video_core/discarded_ranges.cpp
     video_core/gpu_timestamp.cpp
+    video_core/gpu_written_pages.cpp
     video_core/health.cpp
     video_core/alias_cover.cpp
     video_core/depth_color_conversion.cpp
