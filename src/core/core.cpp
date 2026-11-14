@@ -65,6 +65,7 @@
 #include "network/network.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/host1x/host1x.h"
+#include "video_core/health.h"
 #include "video_core/held_write_merge.h"
 #include "video_core/list_diag.h"
 #include "video_core/renderer_base.h"
@@ -471,6 +472,8 @@ struct System::Impl {
         // The producers of this game are joined (GPU thread, back thread, guest cores, services): the diagnostic session ends here, and
         // its summary is exact if no operation is still in flight. Harmless without a session (a Load that failed before the Begin).
         VideoCommon::ListDiag::EndSession();
+        // R5 (docs/architecture-plan.md 12.6.6): the [Health] block of the game, exact for the same reason.
+        VideoCommon::ReportHealth();
         stop_event = {};
         Network::RestartSocketOperations();
 

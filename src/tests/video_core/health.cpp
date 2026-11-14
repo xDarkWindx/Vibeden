@@ -135,6 +135,15 @@ TEST_CASE("A new session starts every total and the ledger again", "[health]") {
     REQUIRE(VideoCommon::NoteHealth(HealthSign::DrawConfigure) == 1);
 }
 
+TEST_CASE("The block is reported once per session begun", "[health]") {
+    VideoCommon::BeginHealthSession();
+    REQUIRE(VideoCommon::CloseHealthSession());
+    // A second shutdown, or one after a load that failed before the session began: nothing to report.
+    REQUIRE_FALSE(VideoCommon::CloseHealthSession());
+    VideoCommon::BeginHealthSession();
+    REQUIRE(VideoCommon::CloseHealthSession());
+}
+
 TEST_CASE("StorageBufferSize gives the same size with and without the fallback note, which acts only there",
           "[health]") {
     VideoCommon::BeginHealthSession();
