@@ -4,11 +4,11 @@ Atualizado: 2026-11-14, noite · `dev` no commit deste handoff · `main` em `8c3
 
 ## 1. Agora
 
-- **AGORA (2026-11-14, depois do parecer do item 32, `45fed11`):** aprovados R1 (12.13), níveis (3.34, 3.37 com
-  Stats-D1), slot não mapeado (7.9.62) e S16-B2 (S16.60). **O único [B] antes do `main`: `logs_index.py`**, Logs-B1
-  (aceita `NaN`/`inf`, segunda volta) e Logs-B3 (só o maior CSV é validado), Logs.4. Pedido revisto em Logs.5 (validar
-  pelo formato do `MsText`, todo CSV da partida) e com o codador (`inbox/coder.md`). Depois: leitura, delta ao revisor e,
-  sem [B], `dev` ao `main` sem merge. 7.9-D28 adiada (7.9.63); retificação do relato de R1 em 12.14.
+- **AGORA (2026-11-14, noite):** aprovados R1 (12.13), níveis (3.34, 3.37), slot não mapeado (7.9.62) e S16-B2
+  (S16.60). O último [B] antes do `main`, `logs_index.py` (Logs-B1 e Logs-B3, Logs.4), foi entregue pelo pedido revisto
+  (Logs.5, relato Logs.6, `a90c74c..12632a8`) e integrado; conferência do planejador: 14 testes OK, `--check` real
+  0 problemas. **Com o revisor: `inbox/reviewer.md` item 33.** Sem [B], `dev` ao `main` sem merge. 7.9-D28 adiada
+  (7.9.63); retificação do relato de R1 em 12.14.
 - **PRIMEIRO (2026-11-14, noite): o build `d1930fc` compila e o Ocarina chega à cena 3D** nos dois braços
   (`gpu-contract-inventory.md` 7.9.57 e 7.9.58; `docs/logs/2026-11-14-carga-d1930fc/`). A parada da primeira partida era
   a primeira construção dos quatro computes da fase 2 de M17 (~27 s cada, hipótese forte: compilação no driver, que

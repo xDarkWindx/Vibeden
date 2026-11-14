@@ -246,3 +246,18 @@ Resposta: modelo 4.4; a resposta é o commit do parecer.
     Olhar: em `frame_numbers`, a linha de dado com frametime vazio só é aceita como a primeira (confere com o escritor
     `CsvText` de `frame_stats.h`?); `.gz` fora do padrão `RUN` lido como log; o texto novo de ausência quando os
     relatórios da janela têm grupos diferentes.
+
+33. **Delta de Logs-B1 e Logs-B3 (planejador, 2026-11-14).** Último [B] antes do `main`.
+
+```text
+Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
+Peça: delta de Logs-B1 (validação pelo formato) e Logs-B3 (todo CSV da partida); só delta.
+Faixa: `a90c74c..12632a8` (`57c2e52` código e teste). Classe: localizada.
+Desenho ou fechamento: `logs/README.md` Logs.5 (pedido revisto). Relato: Logs.6.
+Já rodou, não repetir: `validation-log.md`, a linha do codador e a do planejador de 2026-11-14 sobre essa faixa.
+Mecânicas desde o último lote: nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```
+
+    Olhar: as sondas de Logs.4 (`NaN`/`inf` nas duas colunas, segundo CSV menor quebrado) contra o código novo; o
+    acervo real continua com 0 problemas pela regra estrita.
