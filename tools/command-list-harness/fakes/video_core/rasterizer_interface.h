@@ -18,6 +18,6 @@ class RasterizerInterface { public:
     virtual void SignalReference() {} virtual void WaitForIdle() {} virtual void InvalidateGPUCache() {}
     // docs/speed-round.md V1.2: the native acquire releases or forces the fences; a test that counts them overrides this.
     virtual void ReleaseFences(bool) {}
-    virtual std::optional<VideoCommon::FenceWaitStats::FenceWork> FenceWorkForStats() { return std::nullopt; }
+    virtual std::optional<VideoCommon::FenceWaitStats::FenceWork> PendingFenceWork() { return std::nullopt; }
 };
 }

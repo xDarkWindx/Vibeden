@@ -123,7 +123,7 @@ public:
     void SignalSyncPoint(u32 value) override;
     void SignalReference() override;
     void ReleaseFences(bool force = true) override;
-    std::optional<VideoCommon::FenceWaitStats::FenceWork> FenceWorkForStats() override;
+    std::optional<VideoCommon::FenceWaitStats::FenceWork> PendingFenceWork() override;
     void FlushAndInvalidateRegion(
         DAddr addr, u64 size, VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     void WaitForIdle() override;

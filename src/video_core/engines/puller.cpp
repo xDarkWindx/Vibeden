@@ -90,7 +90,7 @@ u32 ForceFencesForAcquire(DmaPusher& dma_pusher, GPUVAddr address, bool probe, s
     std::optional<VideoCommon::FenceWaitStats::FenceWork> fence_work;
     u64 bytes_before = 0, image_bytes_before = 0, batches_before = 0;
     if (probe) {
-        fence_work = dma_pusher.rasterizer->FenceWorkForStats();
+        fence_work = dma_pusher.rasterizer->PendingFenceWork();
         bytes_before = BackStats::shared.delivered_buffer_bytes_total.load(std::memory_order_relaxed);
         image_bytes_before = BackStats::shared.delivered_image_guest_bytes_total.load(std::memory_order_relaxed);
         batches_before = BackStats::shared.delivered_query_batches_total.load(std::memory_order_relaxed);

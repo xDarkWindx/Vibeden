@@ -66,6 +66,11 @@ DEFERRED = """        uncommitted_operations.emplace_back(std::move(func));
     }
 
     /// Creates the fence that covers pending coalesced signals, if any."""
+# ReleaseThreadFunc from its pop to the end of its loop (V9.1: where a fence leaves the count).
+_fence_text = (ROOT / "src" / FENCE_REL).read_text()
+_pop = _fence_text.index("                fences.pop();\n                pending_operations.pop_front();\n")
+_end = _fence_text.index("    bool ShouldWait() const")
+THREAD_POP = _fence_text[_pop:_end]
 FENCE_MUTATIONS = {
     # The sample is queued but nothing makes a fence for it: it is never published.
     "deferred-not-marked-pending": (DEFERRED, DEFERRED.replace("        coalesced_pending = true;\n", "")),
@@ -82,6 +87,20 @@ FENCE_MUTATIONS = {
             return;
         }
         uncommitted_operations.emplace_back(std::move(func));"""),
+    # docs/speed-round.md V9.1: the count of fences in flight that native_acquire_fences=quiet decides with.
+    "in-flight-not-counted": ("        fences_in_flight.fetch_add(1, std::memory_order_relaxed);\n", ""),
+    # Counted only with the statistics on, as before V9.1 (the stub's BackStats::Enabled() is false).
+    "in-flight-only-with-stats": ("        fences_in_flight.fetch_add(1, std::memory_order_relaxed);\n",
+                                  "        if (BackStats::Enabled()) fences_in_flight.fetch_add(1, std::memory_order_relaxed);\n"),
+    "in-flight-sync-pop-not-counted": ("            fences_in_flight.fetch_sub(1, std::memory_order_release); // after its downloads and operations\n", ""),
+    "in-flight-thread-pop-not-counted": ("            fences_in_flight.fetch_sub(1, std::memory_order_release);\n        }\n    }\n\n    bool ShouldWait",
+                                         "        }\n    }\n\n    bool ShouldWait"),
+    # The fencing thread drops the fence from the count when it pops it, before its operations ran.
+    "in-flight-thread-leaves-at-pop": (THREAD_POP, THREAD_POP.replace(
+        "                pending_operations.pop_front();\n",
+        "                pending_operations.pop_front();\n                fences_in_flight.fetch_sub(1, std::memory_order_release);\n").replace(
+        "            fences_in_flight.fetch_sub(1, std::memory_order_release);\n        }\n", "        }\n")),
+    "in-flight-not-read": (".fences_in_flight = fences_in_flight.load(std::memory_order_acquire) != 0,", ".fences_in_flight = false,"),
 }
 if __name__ == "__main__":
     names = set(sys.argv[1:])
