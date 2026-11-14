@@ -288,8 +288,10 @@ std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr addr, std::size_t s
     return std::nullopt;
 }
 
+// Inventory 7.9.59: Read is TryRead plus the assert, so both keep one body (one page lookup, the shim branch) and no
+// caller of Read changes behaviour. TryRead is defined first in this file so Read can inline it.
 template <typename T>
-T MemoryManager::Read(GPUVAddr addr) const {
+std::optional<T> MemoryManager::TryRead(GPUVAddr addr) const {
     if constexpr (sizeof(T) == sizeof(u32)) {
         const auto shim = native_syncpoint_shim.load(std::memory_order_acquire);
         if (shim && addr >= shim && addr - shim < 192 * sizeof(u32) &&
@@ -304,6 +306,15 @@ T MemoryManager::Read(GPUVAddr addr) const {
         T value;
         std::memcpy(&value, page_pointer, sizeof(T));
         return value;
+    }
+
+    return std::nullopt;
+}
+
+template <typename T>
+T MemoryManager::Read(GPUVAddr addr) const {
+    if (const std::optional<T> value = TryRead<T>(addr)) {
+        return *value;
     }
 
     ASSERT(false);
@@ -322,6 +333,10 @@ void MemoryManager::Write(GPUVAddr addr, T data) {
     ASSERT(false);
 }
 
+template std::optional<u8> MemoryManager::TryRead<u8>(GPUVAddr addr) const;
+template std::optional<u16> MemoryManager::TryRead<u16>(GPUVAddr addr) const;
+template std::optional<u32> MemoryManager::TryRead<u32>(GPUVAddr addr) const;
+template std::optional<u64> MemoryManager::TryRead<u64>(GPUVAddr addr) const;
 template u8 MemoryManager::Read<u8>(GPUVAddr addr) const;
 template u16 MemoryManager::Read<u16>(GPUVAddr addr) const;
 template u32 MemoryManager::Read<u32>(GPUVAddr addr) const;

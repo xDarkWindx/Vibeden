@@ -68,6 +68,11 @@ public:
     template <typename T>
     [[nodiscard]] T Read(GPUVAddr addr) const;
 
+    /// The same read as Read (the syncpoint shim included), empty where Read asserts: for a caller whose address can
+    /// legitimately be unmapped and that says so itself (docs/gpu-contract-inventory.md 7.9.59).
+    template <typename T>
+    [[nodiscard]] std::optional<T> TryRead(GPUVAddr addr) const;
+
     template <typename T>
     void Write(GPUVAddr addr, T data);
 
