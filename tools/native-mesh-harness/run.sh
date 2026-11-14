@@ -7,7 +7,7 @@
 # through spirv-val --target-env vulkan1.3 when SPIRV_VAL is set, and the P6 check: the modules of programs that are not
 # task or mesh are word for word the ones the base commit emits.
 #
-# Usage: NATIVE_MESH_SIRIT=/path/to/sirit-v1.0.5 [SPIRV_VAL=spirv-val] [NATIVE_MESH_BASE=<commit>] sh tools/native-mesh-harness/run.sh
+# Usage: NATIVE_MESH_SIRIT=/path/to/sirit-v1.0.5 [SPIRV_VAL=spirv-val] [NATIVE_MESH_BASE=<commit>] [NATIVE_MESH_BUILD_ONLY=1] sh tools/native-mesh-harness/run.sh
 # The IR objects come from tools/native-shader-harness/ir_suite.sh (NATIVE_IR_OUT); the backend objects go to
 # NATIVE_MESH_OUT (default ${TMPDIR:-/tmp}/native-mesh). Without NATIVE_MESH_BASE the P6 comparison is skipped, and
 # says so. Needs g++, make, Catch2 3, Boost, git.
@@ -50,6 +50,9 @@ if [ ! -f "$headers/include/spirv/unified1/spirv.hpp" ]; then
     git clone -q --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git "$headers"
 fi
 backend "$root" "$out/obj"
+# NATIVE_MESH_BUILD_ONLY=1 stops here: the backend objects for ir_suite.sh NATIVE_IR_BACKEND_OBJ (the fingerprint of
+# tools/native-shader-harness/fingerprint.sh), without the mesh cases.
+[ "${NATIVE_MESH_BUILD_ONLY:-0}" = 1 ] && exit 0
 cxx="g++ -std=c++20 -O0 -g0 -w -DFMT_HEADER_ONLY -I $ir/fmtinc -I $headers/include -I $ir/spvinc -I $NATIVE_MESH_SIRIT/include"
 rm -f "$out/mesh"
 $cxx -I "$root/src" "$root/src/tests/video_core/native_mesh.cpp" "$out"/obj/*.o "$ir"/obj/*.o -lCatch2Main -lCatch2 -pthread \

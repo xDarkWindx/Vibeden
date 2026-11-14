@@ -70,6 +70,17 @@ de `8a93fa6` até a ponta; a versão subiu pela saída do lowering) e outra vers
   M15. Conferido contra o zip: os 1.608 `.ash` dos dois caches são iguais byte a byte aos do zip, e o `.env` de cada um dos
   programas do zip é igual a uma das variantes do cache. O caso oculto lê a pasta extraída como uma pasta de dumps.
 
+## Impressão digital da tradução (`translation.fingerprint`)
+
+`translation.fingerprint` é gerado por `tools/native-shader-harness/fingerprint.sh write` (R1 de
+`docs/architecture-plan.md` 12.6): o caso oculto sobre o zip inteiro, com os fatos da RTX
+(`docs/reference/host-rtx5060ti-610.88/host-facts.txt`) e o backend SPIR-V real, e um digest por programa do módulo
+emitido e da linha do relatório do `Shader::Info`, com a revisão de tradução (`TRANSLATION_REVISION`), a versão do cache
+do Vulkan, o `sha256` do manifesto deste zip e o dos fatos. Não se edita à mão. `fingerprint.sh check` falha quando a
+saída muda com a revisão e a versão iguais, dizendo quais programas mudaram; quando o zip ou os fatos mudaram, diz STALE
+e pede o arquivo regenerado. **Quem muda o zip (`add`, `drop`) regenera o arquivo no mesmo commit**, e quem sobe a
+revisão ou a base de um backend também.
+
 ## Como ler
 
 ```sh
