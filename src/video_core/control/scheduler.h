@@ -25,7 +25,9 @@ class Scheduler {
 public:
     void Push(GPU& gpu, s32 channel, CommandList&& entries);
 
-    void ResumePending(GPU& gpu);
+    /// Resumes the suspended native channels whose acquire is met. `idle`: the guest queue was empty on this turn of
+    /// the front loop, nothing else to process (docs/speed-round.md V1.2: the acquire may then wait for the GPU).
+    void ResumePending(GPU& gpu, bool idle);
     [[nodiscard]] bool HasPendingNativeChannels() const { return !pending_native_channels.empty(); }
 
     void DeclareChannel(std::shared_ptr<ChannelState> new_channel);

@@ -56,6 +56,12 @@ MUTANTS={
  'no-ring-observation':('gpu_split.cpp','if (observation) observation->Ring({reinterpret_cast<const u32*>(entry + head), piece}, word_offset);','(void)observation;'),
  'no-immediate-publish':('gpu_split.cpp','Commit(words);\n    Publish();','Commit(words);'),
  'no-suffix-resume':('dma_pusher.cpp','id.resume = command_resume_offset;','id.resume = 0;'),
+ # docs/speed-round.md V1.2: the native acquire's fences when a suspended channel is checked again.
+ 'acquire-check-ignores-idle':('engines/puller.cpp','acquire_fences.OnCheck(AcquireFencesMode(), idle)','acquire_fences.OnCheck(AcquireFencesMode(), true)'),
+ 'acquire-idle-release-forces':('engines/puller.cpp','ReleaseFences(false);\n            observed','ReleaseFences(true);\n            observed'),
+ 'acquire-idle-release-no-reread':('engines/puller.cpp','            observed = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);\n            matched = native_acquire->Matches(observed);\n            break;\n        case NativeAcquireFences::Action::Force:','            break;\n        case NativeAcquireFences::Action::Force:'),
+ 'acquire-idle-force-no-reread':('engines/puller.cpp','BackStats::shared.acquire_idle_force_ticks);\n            matched = native_acquire->Matches(observed);','BackStats::shared.acquire_idle_force_ticks);'),
+ 'acquire-forced-wait-releases':('engines/puller.cpp','dma_pusher.rasterizer->ReleaseFences(true);\n        word','dma_pusher.rasterizer->ReleaseFences(false);\n        word'),
 }
 def build(directory,mutation=None):
     directory.mkdir(parents=True,exist_ok=True)

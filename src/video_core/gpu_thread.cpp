@@ -45,9 +45,18 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
         while (!stop_token.stop_requested()) {
             split.MaybeStart(system);
             if (scheduler.HasPendingNativeChannels()) {
-                scheduler.ResumePending(system.GPU());
+                scheduler.ResumePending(system.GPU(), false);
                 if (!state.queue.TryPop(next)) {
+                    // Nothing else from the guest to process: check the suspended channels again in the idle form,
+                    // where an unmet acquire may wait for the GPU (docs/speed-round.md V1.2), and sleep only if a
+                    // channel is still suspended.
+                    if (scheduler.HasPendingNativeChannels()) {
+                        scheduler.ResumePending(system.GPU(), true);
+                    }
                     split.Publish();
+                    if (!scheduler.HasPendingNativeChannels()) {
+                        continue;
+                    }
                     const VideoCommon::BackStats::ScopedSharedTime sleep_time{
                         VideoCommon::BackStats::shared.front_pending_sleep};
                     std::this_thread::sleep_for(std::chrono::milliseconds{1});
