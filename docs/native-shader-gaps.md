@@ -32,7 +32,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | famílias nativas do Ocarina e B4 task/mesh | `aprovado`; pareceres anteriores preservados; lote curto e deltas SHR/F2I/voto uniforme/subgrupos aprovados em S15.78; validações e defeitos visuais restantes em `windows-pending.md` | S15.60, S15.62, S15.78 |
-| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; S16-B1 fechado; S16-B2 continua aberto no delta: referência pode coincidir com temporário da prova | S16.47–S16.53 |
+| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; S16-B1 fechado; S16-B2 continua aberto no delta: referência pode coincidir com temporário da prova (segundo fechamento em S16.54, correção no codador) | S16.47–S16.54 |
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
@@ -9983,3 +9983,26 @@ backend, MSVC, GPU ou jogo. Receita e limites: `history/reviewer-structure-2026-
 **Rodou:** duas chamadas dirigidas do wrapper com produtor completo controlado: controle 1/base intacta, alias interno
 0/EQUAL/base removida. Logs e receita em `/tmp/vibeden-review-proof-staging/` (`separate.log`, `temporary_alias.log`).
 **Não rodou:** suíte/corpus/mutações já relatados, build real de hash, MSVC, GPU ou jogo. Próximos ids: S16-B3/D8.
+
+### S16.54 S16-B2, segundo fechamento: os artefatos de trabalho da prova ficam numa pasta que não existia (planejador, 2026-11-14; sobre `516f817`)
+
+- **O que faltou em S16.51 (erro do fechamento, não do codador):** a proteção foi pedida só entre o arquivo de saída e a
+  referência. A ferramenta também escreve e apaga arquivos de nome fixo na pasta de trabalho (`hash`, `modes.txt`,
+  `digests.raw`, `digests.new`), e uma referência que seja um deles é destruída antes da comparação (verificado em
+  `proof.sh`: o `rm -f` do `hash`, as três escritas e o `mv`; a sonda do parecer S16.53 é relato do revisor).
+- **Mecanismo (isolar, não enumerar):** (1) todo artefato de trabalho de uma execução vai para uma **pasta nova, criada
+  pela própria execução** dentro de `$out` (`mktemp -d`), e é removida no fim, em qualquer saída (`trap`). Um arquivo
+  que já existe, que é o que uma referência tem de ser, não pode estar numa pasta que ainda não existia: a proteção vale
+  para qualquer artefato de hoje e para os que forem acrescentados, sem lista de nomes. (2) Nenhuma escrita nem
+  remoção acontece em `$out` fora dessa pasta; em particular some o `rm -f "$out/hash"`. (3) A recusa `-ef` entre saída
+  e referência fica como está (S16.51), e a referência continua conferida (legível, completa) antes de qualquer
+  escrita. (4) O codador confere se algum script ou doc lê `$LOWERING_PROOF_OUT/hash` ou outro artefato depois da
+  execução (o planejador só achou `proof.sh` e `proof_tests.sh`) e ajusta o que depender disso, dizendo no relato.
+- **Não muda:** saídas, mensagens, formato, os 20 casos.
+- **Testes:** em `proof_tests.sh`, referência válida colocada em cada um dos quatro nomes fixos antigos dentro da
+  pasta de trabalho, mais um alias por link simbólico e um por caminho normalizado para um deles, com produtor completo
+  e digests diferentes: o resultado é o de uma referência qualquer (saída 1, `DIFFERENT`) e a referência fica intacta
+  byte a byte. Mutação: voltar os artefatos para nomes fixos em `$out` derruba esses casos. Um caso confere que a
+  pasta da execução não sobra depois de sucesso, de diferença e de erro.
+- **Pare se:** `mktemp -d` não estiver disponível no `sh` do harness de forma portátil.
+

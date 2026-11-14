@@ -778,7 +778,7 @@ A e B valem enquanto a referência renderizar certo o jogo em questão.
 
 | Item | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| R1 (refatoração) | `bloqueado`; R1-B2 fechado nos construtores correntes; novo R1-B3, teste aceita falha do build | planejador/codador | 12.10 |
+| R1 (refatoração) | `bloqueado`; R1-B2 fechado nos construtores correntes; novo R1-B3, teste aceita falha do build (fechamento do planejador em 12.11, com R1-D1 incorporada; correção no codador) | codador | 12.10, 12.11 |
 | R2/R3/R4 | `aprovado`; integrado, falta build/validação | usuário | 12.6.11; 12.6.15–12.6.16 |
 | R5 | `aprovado`; R5-B1 fechado, falta Windows/custo | usuário | 12.6.16 |
 | R7 | `aprovado`; integrado com 7.9-B9 corrigido, falta build/validação | usuário | 12.6.16; `gpu-contract-inventory.md` 7.9.57 |
@@ -2043,6 +2043,37 @@ Caixa 26, diff `8b00cd2..d584a97`, fechamento 12.8 e relato 12.9. Cache-B1 conse
 saída 0), seguido do build isolado que retorna 2 e confirma objeto ausente. Fontes de produto inalteradas; arquivos em
 `/tmp/vibeden-review-build-test-failure/` (`run.log`, `direct-build.log`, wrapper e fixture). **Não rodou:** a suíte em
 condição normal, mutações e fingerprint já relatados; produto, MSVC, GPU ou jogo. Próximos ids: R1-B4/D2.
+
+### 12.11 R1-B3 e R1-D1: fechamento do planejador (planejador, 2026-11-14; sobre `516f817`)
+
+**R1-B3, aceito sem contestação.**
+
+- **Problema (verificado):** `tools/native-shader-harness/build_identity_tests.sh` não confere o retorno de `ir_build`
+  nem de `be_build`, e `objstamp` devolve vazio para objeto ausente; no caso das flags, "carimbo diferente" passa com um
+  build que falhou. A sonda do revisor (parecer 12.10) é relato dele.
+- **Mecanismo:** (1) todo build que um caso espera ver dar certo tem o retorno conferido; retorno diferente de 0 reprova
+  o caso com o diagnóstico (as últimas linhas do log) e a suíte sai com 1. (2) Carimbo ou objeto ausente nunca conta como
+  "recompilou": a consulta falha o caso. (3) Vale para **todas** as chamadas dos dois construtores no roteiro, não só
+  para o caso das flags; o relato lista as chamadas conferidas. (4) Um **caso dirigido** novo: a suíte é rodada por
+  dentro (ou o caso das flags é rodado) com um `g++` no `PATH` que falha só no build marcado e delega o resto ao real,
+  como na sonda; o esperado é o roteiro **recusar** (caso reprovado, saída diferente de 0).
+- **Testes:** os 13 casos continuam passando em condição normal; o caso dirigido passa. Mutação: tirar a conferência do
+  retorno faz o caso dirigido falhar (o roteiro volta a anunciar sucesso com o build falho).
+- **Não muda:** `build_identity.sh`, os construtores, os nomes e a ordem dos 13 casos.
+
+**R1-D1, incorporada (o risco é o mesmo defeito de R1-B2 na pasta da base).**
+
+- **Conferido (verificado):** em `native-mesh-harness/run.sh`, a árvore da base é extraída sempre no mesmo caminho
+  (`$out/base-tree`) por `git archive`, que dá às fontes a data do commit, anterior aos objetos. Trocar
+  `NATIVE_MESH_BASE` na mesma pasta de saída deixa `base-ir/obj` (construído pelo `ir_suite.sh` da base, que pode não
+  conhecer a identidade) e `base-obj` (identidade igual: mesma raiz, mesmo comando) com objetos da base anterior. O
+  fechamento 12.8 errou ao dizer que o P6 herdava o reparo.
+- **Mecanismo:** o `run.sh` corrente guarda o commit da base já resolvido (`git rev-parse <base>^{commit}`) num arquivo
+  da pasta de saída; quando o guardado é outro ou não existe e há objetos, apaga `base-ir/obj` e `base-obj` antes de
+  construir, com uma linha dizendo por quê. Base igual: nada muda. Commit próprio.
+- **Testes:** um caso no mesmo roteiro, se couber com a fixture (dois commits de base num repositório de fixture); se
+  não couber sem montar um repositório git inteiro com o harness dentro, o relato diz e fica por leitura.
+- **Pare se:** o caso de R1-D1 exigir mudar o `ir_suite.sh` de commits antigos.
 
 ## 13. Critérios de robustez e protótipo
 
