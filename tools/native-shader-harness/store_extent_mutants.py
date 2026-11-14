@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Mutation check of the proven write extent (docs/gpu-contract-inventory.md 7.9.26) on the shared assertion-only
-executor: the pure header storage_write_extent.h, and the proof and the join in global_memory_to_storage_buffer_pass.cpp.
-Each is mutated on a copy and the [storage-write-extent] and [store-extent] cases of native_shader.cpp run against it,
-one case at a time. The pass is a source file: its mutated copy is compiled through pass_unit.cpp and its object from
-ir_suite.sh is left out of the link.
+executor: the pure header storage_write_extent.h; the exits of the address tracking that leave a write global
+(ir_opt/global_memory/address_tracking.cpp), the proof (ir_opt/global_memory/store_extent_prover.cpp), and the descriptors
+and the join of the pass (global_memory_to_storage_buffer_pass.cpp). Each is mutated on a copy and the
+[storage-write-extent] and [store-extent] cases of native_shader.cpp run against it, one case at a time. The pass and its
+units are source files: pass_unit.cpp includes the four of them, so a mutated copy of one is what compiles, and their
+objects from ir_suite.sh are left out of the link (docs/architecture-plan.md 12.6.7, R7: the pass in units).
 
 Usage: python3 store_extent_mutants.py [mutation-name...]   (builds the IR objects through ir_suite.sh first)"""
 import os
@@ -19,8 +21,14 @@ import header_mutants  # noqa: E402
 IR = Path(os.environ.get('NATIVE_IR_OUT', Path(os.environ.get('TMPDIR', '/tmp')) / 'native-ir'))
 OUT = Path(os.environ.get('NATIVE_STORE_EXTENT_MUTANTS_OUT', Path(os.environ.get('TMPDIR', '/tmp')) / 'native-store-extent-mutants'))
 HEADER_REL = 'shader_recompiler/storage_write_extent.h'
+TRACKING_REL = 'shader_recompiler/ir_opt/global_memory/address_tracking.cpp'
+PROVER_REL = 'shader_recompiler/ir_opt/global_memory/store_extent_prover.cpp'
 PASS_REL = 'shader_recompiler/ir_opt/global_memory_to_storage_buffer_pass.cpp'
-PASS_OBJECT = 'src_shader_recompiler_ir_opt_global_memory_to_storage_buffer_pass.cpp.o'
+# The objects ir_suite.sh builds for the pass and its units; pass_unit.cpp compiles the four from source instead.
+PASS_OBJECTS = {
+    'src_' + rel.replace('/', '_') + '.o'
+    for rel in (PASS_REL, TRACKING_REL, PROVER_REL, 'shader_recompiler/ir_opt/global_memory/pointer_tables.cpp')
+}
 SPEC = '[storage-write-extent],[store-extent]'
 
 # Each pattern must occur exactly once in its file.
@@ -43,12 +51,14 @@ HEADER_MUTATIONS = {
     'merge-unknown-base-replaced': ('    if (!base.bounded || !other.bounded) {\n        base = StorageWriteExtent{};\n        return;',
                                     '    if (!base.bounded || !other.bounded) {\n        base = other.bounded ? other : StorageWriteExtent{};\n        return;'),
 }
-PASS_MUTATIONS = {
+TRACKING_MUTATIONS = {
     # The three exits of CollectStorageBuffers that leave a write global.
     'global-write-no-low-address-ignored': ('info.global_write_left |= IsGlobalMemoryWrite(inst); // no low address', '(void)0;'),
     'global-write-several-candidates-ignored': ('info.global_write_left |= IsGlobalMemoryWrite(inst); // several candidates', '(void)0;'),
     'global-write-no-pointer-ignored': ('info.global_write_left |= IsGlobalMemoryWrite(inst); // no pointer', '(void)0;'),
     'global-read-counts-as-write': ('info.global_write_left |= IsGlobalMemoryWrite(inst); // no pointer', 'info.global_write_left = true;'),
+}
+PROVER_MUTATIONS = {
     'global-write-left-keeps-read-descriptors': ('if (info.global_write_left || info.writes.contains(storage_buffer)) {', 'if (info.writes.contains(storage_buffer)) {'),
     'global-write-left-still-proves': ('if (!native_compute || info.global_write_left) {', 'if (!native_compute) {'),
     # The proof.
@@ -82,6 +92,8 @@ PASS_MUTATIONS = {
     'depth-unlimited': ('        if (depth > MAX_DEPTH) {', '        if (false) {'),
     'nvn-program-analysed': ('const bool native_compute{env.HasNativeRegisterCopies() && program.stage == Stage::Compute};', 'const bool native_compute{program.stage == Stage::Compute};'),
     'graphics-stage-analysed': ('const bool native_compute{env.HasNativeRegisterCopies() && program.stage == Stage::Compute};', 'const bool native_compute{env.HasNativeRegisterCopies()};'),
+}
+PASS_MUTATIONS = {
     'descriptor-without-extent': ('            .write_extent = proof.extent,', '            .write_extent = {},'),
     'descriptor-proofs-shifted': ('const BufferWriteProof& proof{write_proofs[proof_index++]};', 'const BufferWriteProof& proof{write_proofs[proof_index ? 0 : proof_index++]};'),
     # JoinStorageInfo.
@@ -104,7 +116,7 @@ def run(header, rel, mutations, out, label, objects, argv, link_extra=()):
 
 if __name__ == '__main__':
     argv = sys.argv[1:]
-    unknown = set(argv) - set(HEADER_MUTATIONS) - set(PASS_MUTATIONS)
+    unknown = set(argv) - set(HEADER_MUTATIONS) - set(TRACKING_MUTATIONS) - set(PROVER_MUTATIONS) - set(PASS_MUTATIONS)
     if unknown:
         print(f'EXECUTOR ERROR: unknown mutation: {unknown}', file=sys.stderr)
         raise SystemExit(2)
@@ -116,15 +128,23 @@ if __name__ == '__main__':
     if not objects:
         print('EXECUTOR ERROR: no IR objects after the build', file=sys.stderr)
         raise SystemExit(2)
-    # The header is included by the pass too: a header mutant has to rebuild the pass against the mutated copy, or the
-    # pass's own Merge would stay the real one. So both groups compile the pass from source (pass_unit.cpp includes it by
-    # the path the mutant directory precedes) and drop its prebuilt object.
-    without_pass = [o for o in objects if Path(o).name != PASS_OBJECT]
-    if len(without_pass) != len(objects) - 1:
-        print('EXECUTOR ERROR: the object of the pass is not where expected', file=sys.stderr)
+    # The header is included by the pass and the prover too: a header mutant has to rebuild them against the mutated copy,
+    # or their own Merge would stay the real one. So every group compiles the pass and its units from source
+    # (pass_unit.cpp includes them by the path the mutant directory precedes) and drops their prebuilt objects.
+    without_pass = [o for o in objects if Path(o).name not in PASS_OBJECTS]
+    if len(without_pass) != len(objects) - len(PASS_OBJECTS):
+        print('EXECUTOR ERROR: the objects of the pass and its units are not where expected', file=sys.stderr)
         raise SystemExit(2)
     unit = [str(HERE / 'pass_unit.cpp')]
     code = run(ROOT / 'src' / HEADER_REL, HEADER_REL, HEADER_MUTATIONS, OUT / 'header', 'storage write extent header mutants',
+               without_pass, argv, unit)
+    if code:
+        raise SystemExit(code)
+    code = run(ROOT / 'src' / TRACKING_REL, TRACKING_REL, TRACKING_MUTATIONS, OUT / 'tracking',
+               'store extent address tracking mutants', without_pass, argv, unit)
+    if code:
+        raise SystemExit(code)
+    code = run(ROOT / 'src' / PROVER_REL, PROVER_REL, PROVER_MUTATIONS, OUT / 'prover', 'store extent prover mutants',
                without_pass, argv, unit)
     if code:
         raise SystemExit(code)
