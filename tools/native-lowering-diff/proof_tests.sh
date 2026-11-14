@@ -7,6 +7,9 @@
 # a fixed text and exits with a fixed status). What is under test is the wrapper: a failing producer, a partial or empty
 # output, a program with a missing, repeated or unknown mode, and a bad or different baseline must never be reported as
 # a proof. Exit status 0/1/2 and the digest file are checked for each case.
+# S16.51 (S16-B2) adds the cases in which the digest file and the baseline are the same file (by identical path, by a
+# path with ./ and .., by a symbolic link, by a hard link): refused with exit 2 and the baseline intact byte for byte;
+# and a case with separate files that checks the baseline stays untouched while the digest file is published.
 #
 # Usage: sh tools/native-lowering-diff/proof_tests.sh [<proof.sh to test, default the one beside this file>]
 # The second form is how the mutations of the S16.48 run are applied: a mutated copy of proof.sh is passed here. It must
@@ -132,6 +135,57 @@ run_case "partial baseline against a complete run" 2 absent "$work/p1_short.txt"
 run_case "complete baseline of fewer programs" 1 present "$work/p1_only.txt"
 run_case "empty baseline" 2 absent "$work/empty.txt"
 run_case "missing baseline" 2 absent "$work/no_such_baseline.txt"
+
+# S16.51: the digest file and the baseline are the same file (a valid baseline that differs from the new output).
+# same_case <name> <how: path|dotted|symlink|hardlink>: the baseline is a copy of baseline_diff.txt; the digest file
+# argument designates it in the given way. Wanted: exit 2, no verdict on stdout, the baseline intact byte for byte.
+same_case() {
+    name=$1 how=$2
+    cases=$((cases + 1))
+    rm -rf "$work/same"
+    mkdir -p "$work/same/sub"
+    cp "$work/baseline_diff.txt" "$work/same/base.txt"
+    cp "$work/baseline_diff.txt" "$work/same/orig.txt"
+    case $how in
+        path) target="$work/same/base.txt" ;;
+        dotted) target="$work/same/sub/../base.txt" ;;
+        symlink) ln -s base.txt "$work/same/link.txt"; target="$work/same/link.txt" ;;
+        hardlink) ln "$work/same/base.txt" "$work/same/hard.txt"; target="$work/same/hard.txt" ;;
+    esac
+    CXX="$work/cxx" LOWERING_PROOF_OUT="$work/proof_out" sh "$proof" "$work/dump" "$target" "$work/same/base.txt" > "$work/stdout" 2> "$work/stderr"
+    got=$?
+    ok=1
+    [ "$got" = 2 ] || ok=0
+    cmp -s "$work/same/orig.txt" "$work/same/base.txt" || ok=0
+    [ ! -L "$target" ] || [ -L "$work/same/link.txt" ] || ok=0
+    if grep -q 'EQUAL\|DIFFERENT\|^programs:' "$work/stdout"; then ok=0; fi
+    if [ "$ok" = 1 ]; then
+        echo "ok   $name (exit $got)"
+    else
+        echo "FAIL $name: exit $got (wanted 2), baseline intact: $(cmp -s "$work/same/orig.txt" "$work/same/base.txt" && echo yes || echo NO)"
+        sed 's/^/       stdout: /' "$work/stdout"
+        sed 's/^/       stderr: /' "$work/stderr"
+        failed="$failed $name"
+    fi
+}
+script_hash 0 "$work/full.txt"
+same_case "digest file is the baseline (same path)" path
+same_case "digest file is the baseline (path with ./ and ..)" dotted
+same_case "digest file is the baseline (symbolic link)" symlink
+same_case "digest file is the baseline (hard link)" hardlink
+
+# Separate files, different digests: the baseline is untouched and the digest file is published with the new output.
+cases=$((cases + 1))
+cp "$work/baseline_diff.txt" "$work/base_sep.txt"
+rm -f "$work/digests"
+CXX="$work/cxx" LOWERING_PROOF_OUT="$work/proof_out" sh "$proof" "$work/dump" "$work/digests" "$work/base_sep.txt" > "$work/stdout" 2> "$work/stderr"
+got=$?
+if [ "$got" = 1 ] && cmp -s "$work/baseline_diff.txt" "$work/base_sep.txt" && cmp -s "$work/digests" "$work/baseline_equal.txt" && grep -q '^DIFFERENT' "$work/stdout"; then
+    echo "ok   separate files: baseline untouched, digest file published (exit $got)"
+else
+    echo "FAIL separate files: baseline untouched, digest file published: exit $got"
+    failed="$failed separate-files"
+fi
 
 echo "cases: $cases"
 if [ -n "$failed" ]; then

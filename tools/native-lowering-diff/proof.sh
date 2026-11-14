@@ -17,12 +17,22 @@
 # program, a digest file in which any program lacks a mode or has one twice or has a mode hash does not list, and a
 # baseline that is unreadable, empty or fails the same check. The digest file is written only after every check passed,
 # so a failed run never leaves a partial file and never replaces the previous one.
+# Exit 2 also when the digest file and the baseline are the same file (same path, a normalized path, a symbolic link or
+# a hard link; S16.51): it is refused before anything runs. The comparison with the baseline is made on the new digests
+# while they are still in the work directory and the digest file is published only afterwards, so publishing can never
+# replace the reference that is being compared.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root="$here/../.."
 [ $# -ge 2 ] || { echo "usage: $0 <dump dir> <digest file> [<baseline>]" >&2; exit 2; }
 dump=$1
 digests=$2
+# Identity of the file, not of the path text (-ef compares device and inode and follows symbolic links). Checked before
+# anything is built or written. A digest file that does not exist yet cannot be the baseline.
+if [ $# -ge 3 ] && [ -e "$digests" ] && [ "$digests" -ef "$3" ]; then
+    echo "the digest file $digests and the baseline $3 are the same file; refusing to run" >&2
+    exit 2
+fi
 out=${LOWERING_PROOF_OUT:-"${TMPDIR:-/tmp}/native-lowering-proof"}
 mkdir -p "$out"
 rm -f "$out/hash"
@@ -75,6 +85,18 @@ status=0
 [ -s "$out/digests.raw" ] || { echo "no native programs in $dump" >&2; exit 2; }
 LC_ALL=C sort "$out/digests.raw" > "$out/digests.new"
 counts=$(check_complete "$out/digests.new" "digests") || exit 2
+# Compare while the new digests are still in the work directory: publishing first would replace a baseline that is the
+# same file (S16.51). The file is published in both outcomes (equal and different).
+verdict=""
+difftext=""
+if [ $# -ge 3 ]; then
+    if cmp -s "$3" "$out/digests.new"; then
+        verdict=equal
+    else
+        verdict=different
+        difftext=$(diff "$3" "$out/digests.new" | head -20) || true
+    fi
+fi
 mv "$out/digests.new" "$digests"
 programs=${counts%% *}
 rest=${counts#* }
@@ -82,12 +104,10 @@ modes=${rest%% *}
 lines=${rest#* }
 echo "programs: $programs, modes: $modes, lines: $lines, accepted lines: $(grep -c ' OK ' "$digests" || true)"
 echo "sha256: $(sha256sum "$digests" | cut -d' ' -f1)  $digests"
-if [ $# -ge 3 ]; then
-    if cmp -s "$3" "$digests"; then
-        echo "EQUAL to the baseline $3"
-    else
-        echo "DIFFERENT from the baseline $3:"
-        diff "$3" "$digests" | head -20
-        exit 1
-    fi
+if [ "$verdict" = equal ]; then
+    echo "EQUAL to the baseline $3"
+elif [ "$verdict" = different ]; then
+    echo "DIFFERENT from the baseline $3:"
+    printf '%s\n' "$difftext"
+    exit 1
 fi
