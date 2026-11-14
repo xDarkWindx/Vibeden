@@ -103,6 +103,17 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   decidir nada.
 - **Outra sessão mexeu no `vibeden.ps1` em 2026-11-14 (`afc60507..e80b389d`):** perfil composto e variável digitada no
   `run`. Empurra direto no `dev`: sempre `git fetch origin dev` e conferir antes de cada push.
+- **ORDEM DO USUÁRIO PARA A NOITE (2026-11-14): "pode ir continuando sem minha permissão; depois dessa fase estar ok,
+  pode enviar pra dev; depois continuar ou adiantar algum plano nessa branch, a seu critério"; "pode ir além depois de
+  integrar na dev e terminar C-2"; "quando acordar quero boas novidades".** Estado: etapa A da fase 2 entregue e lida
+  (branch `refactor-lowering`, rebaseada sobre o `dev`; os cinco computes com 66 a 106 descritores, zero não rastreado
+  a 128; 7.9.47 a 7.9.49 da branch). **Em curso, um codador:** etapa B (desenho 7.9.50 da branch: 128 em compute, só
+  Vulkan, máscaras num cabeçalho puro, medida de dispatches) e depois o lote de chaves (S16.37 da branch:
+  `alias_copy_upload`, `front_instance_loop`, `buffer_table_depth_compare`). **Depois dele, nesta ordem:** leitura do
+  planejador; subagente de verificação sobre o corpus novo (1.448 nativos aceitos; zip inteiro); integração no `dev`
+  por `--ff-only` com o roteiro do build em `windows-pending.md`; e então adiantar na branch (análise ampla de
+  refatoração; canal de degradação e relatório de saúde de `architecture-plan.md` 12.5), podendo implementar. O `main`
+  não se toca (portão acima).
 - **Fase 2 de M17, etapa A: o codador parou no aceite e o planejador ajustou o desenho (2026-11-14).** Na branch
   `refactor-lowering` (`89dabad2`, `426ff4e8`, `a90ba798`, relato em 7.9.47 **só na branch**): as regras de 7.9.46 dão
   142 a 164 descritores nos cinco programas, não 82 a 106. Causa: a regra que eu acrescentei ("a base pode ser phi de
