@@ -189,8 +189,8 @@ inline constexpr std::array<Machine::Mode, 3> kVkPipelineCacheModes{{
 // buffer cache. No alias.
 inline constexpr std::array<Machine::Mode, 2> kGpuWrittenListsModes{{
     {"cut", "experimental",
-     "new default: GPU-written command list entries take the GPU's bytes written before the last host wait; four limits "
-     "declared and counted; A/B against off owed before main"},
+     "blocked: the Fire Emblem front drains on every entry (7 FPS) and Ocarina terrain breaks "
+     "(docs/gpu-produced-data-plan.md 15.21 and 15.22); kept selectable"},
     {"off", "compat", ""},
 }};
 inline constexpr std::array<Machine::Entry, 16> kEntries{{
@@ -223,7 +223,7 @@ inline constexpr std::array<Machine::Entry, 16> kEntries{{
     {"compute_write_order", kComputeWriteOrderModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_acquire_fences", kNativeAcquireFencesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"vk_pipeline_cache", kVkPipelineCacheModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"gpu_written_lists", kGpuWrittenListsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"gpu_written_lists", kGpuWrittenListsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
