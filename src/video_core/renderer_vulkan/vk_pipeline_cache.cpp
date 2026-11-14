@@ -47,6 +47,7 @@
 #include "video_core/mesh_stats.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "shader_recompiler/translation_revision.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
 #include "video_core/shader_cache.h"
@@ -81,24 +82,14 @@ using VideoCommon::FileEnvironment;
 using VideoCommon::GenericEnvironment;
 using VideoCommon::GraphicsEnvironment;
 
-// 38: task and mesh environments carry their mesh state (B4, docs/native-shader-gaps.md S15.37 contract 2).
-// 39: the cached programs are the code after the native lowering, so a lowering fix does not reach a cached program:
-// the lowering of 2026-11-13 (native-shader-gaps.md S15.73) drops the caches written before it. Bump this with every
-// change of the lowering's output.
-// 40: the ISBEWR data register and the other store data operands are shadowed (native-shader-gaps.md S16.21).
-// 41: storage buffers behind a pointer table (gpu-contract-inventory.md 7.9.42): more descriptors in the programs that
-// read one, so the pipelines of the caches written before it go.
-// 42: the native lowering refuses a SHFL lane register, a SUST data register or a multi-register operand that reaches
-// its reserve instead of reading its own state there (native-shader-gaps.md S16.28). No known program does; the bump
-// follows the rule that every change of the lowering's output drops the cached programs.
-// 43: constant propagation folds products by 0 and 1 and the recombined halves of an XMAD by 1 (native-shader-gaps.md
-// M16): the translation of any program with such multiplies changes, and a storage binding can move to its pointer.
-// 44: pointer arrays and tables behind a phi, a select or an array slot in native compute programs
-// (gpu-contract-inventory.md 7.9.46, M17 phase 2): more descriptors, and those accesses stay global.
-// 45: a base that is a phi or select of immediates creates no pointer array of its own (7.9.48).
-// 46: native compute programs are translated with 128 storage buffers, the limit the buffer cache now binds
-// (7.9.50, M17 phase 2 stage B): the programs that went past 32 keep more descriptors.
-constexpr u32 CACHE_VERSION = 46;
+// The pipeline cache version: this backend's base plus the translation revision both shader caches share
+// (shader_recompiler/translation_revision.h, where the history of the bumps is). Bump TRANSLATION_REVISION for a change
+// of the shared translation's output; bump this base only for a change that only the Vulkan translation sees (as the
+// compute storage buffer limit of inventory 7.9.50, the base's last bump, 38 -> 39).
+constexpr u32 CACHE_VERSION_BASE = 39;
+constexpr u32 CACHE_VERSION = CACHE_VERSION_BASE + Shader::TRANSLATION_REVISION;
+// R1 (docs/architecture-plan.md 12.6) kept the number the cache had when the revision was split out.
+static_assert(Shader::TRANSLATION_REVISION != 7 || CACHE_VERSION == 46);
 constexpr size_t VULKAN_CACHE_FLUSH_PIPELINES = 128;
 constexpr size_t VULKAN_CACHE_FLUSH_MIN_SECONDS = 30;
 constexpr std::array<char, 8> VULKAN_CACHE_MAGIC_NUMBER{'y', 'u', 'z', 'u', 'v', 'k', 'c', 'h'};
