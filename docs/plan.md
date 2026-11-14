@@ -1,0 +1,69 @@
+# Plano
+
+O que vem agora, em que ordem e com quem. É o lugar único da **ordem**; o **estado** de cada item fica no quadro do doc
+dele (`README.md` diz qual). Dono: o planejador, que o reescreve (não acrescenta) a cada mudança de ordem.
+
+Atualizado: 2026-11-14 · `dev` no commit deste arquivo · `main` em `85beb24` (marco de 2026-11-14).
+
+## 1. Ordem agora
+
+Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocidade.
+
+| # | O quê | Estado e próximo passo | Com quem | Onde |
+| --- | --- | --- | --- | --- |
+| 1 | **Chão do Bananza em Fast:** etapa 1 do consumidor de command lists escritas pela GPU | desenho aprovado; pedido aberto; depois: leitura da entrega, diff ao revisor, Windows (Bananza `cut`/`off`, FE contra a âncora, Ocarina) | codador | `inbox/coder.md`; `gpu-produced-data-plan.md` 15.17 |
+| 2 | **Rodada de velocidade do Ocarina** (itens V): já no `dev` por cherry-pick, sem revisão do diff e sem build do usuário | escrever o pedido ao revisor (V2.1, V3, V4, V7 passo 1, V8.3, V9, V10.3); rodada W.2 na sacada | planejador, depois revisor e usuário | `speed-round.md` (quadro, I, W.2) |
+| 3 | **Draw persistente e macro em bloco** (V10): 30 dos 42 ms da trás na sacada | medida entregue (V10.4); o desenho espera os números da sacada | planejador | `speed-round.md` V10 |
+| 4 | **Fila de desempenho** fora da rodada | na ordem de `perf-ledger.md` M.2; a rodada de velocidade executa parte dela (V8.2) | planejador | `perf-ledger.md` M.2 |
+| 5 | **Imagem do Ocarina:** a sombra que pisca e a conferência dos meshes | adiadas pelo usuário (2026-11-14); entram na próxima rodada do Ocarina | usuário decide | `native-shader-gaps.md` S16.43, S16.56 |
+
+## 2. Em foco
+
+Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
+área e aqui fica só a linha da seção 1.
+
+Nenhum desenho em aberto aqui hoje.
+
+## 3. Esperando
+
+| De quem | O quê | Onde |
+| --- | --- | --- |
+| Codador | etapa 1 das command lists (item 1) | `inbox/coder.md` |
+| Revisor | fila em `inbox/reviewer.md` (os itens que já voltaram estão ditos lá); falta entrar o pedido da rodada de velocidade (item 2) | `inbox/reviewer.md` |
+| Usuário (Windows) | o lote, por item, com o que cada partida precisa mostrar | `windows-pending.md`; `speed-round.md` W.2 |
+| Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |
+
+Sem pedido nem dono: `backlog.md`.
+
+## 4. Decisões vigentes
+
+Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitigação nova (`AGENTS.md` 4.1) entra aqui.
+
+| Decisão | Fonte |
+| --- | --- |
+| Velocidade e compatibilidade vencem arquitetura rígida; na dúvida, o rápido | `AGENTS.md` 1 e 4.1 |
+| Orçamento cumulativo contra âncora fixa; decide o tempo de quadro, não o tempo da trás por draw | `AGENTS.md` 4; `perf-ledger.md` 2 |
+| O FE mira 30 FPS no console: a meta da praça é contra um teto de 30 | `perf-ledger.md` 7 |
+| Custo no Bananza só se afirma com método que resolva 5% em draws/s | `history/planner-2026-11.md` 4.1 |
+| Medir em `Release`, nos dois braços | `src/CMakeLists.txt` |
+| O `dev` compila no MSVC antes de qualquer roteiro, e o roteiro manda conferir o commit no título da janela | `history/handoff-planner-record.md` |
+| Nenhuma rodada pedida ao usuário até um build em que se esperem as sombras na cabana e ≥40 FPS parado nela (usuário, 2026-11-12) | `history/handoff-planner-record.md` |
+| Grão segurado de 4 B como padrão (mitigação; `EDEN_DIRTY_GRAIN=64` volta ao legado) | `t4-coherence-fix-plan.md`, resumo e 4.1 |
+| D1, T4.0 e T4.1 sempre ligados | `t4-coherence-fix-plan.md` 9 |
+| Binding de ponteiro nativo até o limite do host; marca e sincronização por janela de 8 MiB (mitigação, confirmada pelo usuário) | `gpu-contract-inventory.md` 7.9.22 |
+| `contained_images=discard` (mitigação): imagem contida num alvo criado por clear que a cobre é apagada sem download, com alarme | `gpu-contract-inventory.md` 7.10.27 |
+| Relógio de GPU em nanossegundos para canal nativo (`native_gpu_time=nanoseconds`) | `ocarina-walk-design.md` 9.1 |
+| `native_form_bits=warn` (mitigação): bit que a forma não modela é baixado como antes, com aviso | `native-shader-gaps.md` S16 |
+| `native_acquire_fences=force` continua o padrão (`idle` quebra o brilho do Ocarina; `quiet` espera a sacada) | `speed-round.md` V1.5, V9 |
+| HMMA compacto como padrão; inline só sob guarda de predicado | `hmma-design.md` |
+| Releitura de macro do Switch 2 continua opt-in | `gpu-produced-data-plan.md`, topo |
+
+## 5. Retirado
+
+Conclusões que caíram e ainda enganam quem chega. As demais: `history/handoff-planner-record.md`.
+
+| Conclusão | Por que caiu |
+| --- | --- |
+| "A reversão do 7.9 tirou uma correção de que o Ocarina dependia" | a reversão não toca o tradutor; a queda era o O5 (`ocarina-plan.md` O0.18.4) |
+| "Vulkan emite `OpInterpolateAtCentroid` para FragCoord.w" como certo | o Vulkan não tem `FragCoord` centroid e o driver cai com a forma (O0.19.2) |
+| "No FE cada binding nativo escrito tem 210 a 254 MiB" | o rótulo é a média de todos; o escrito é ~34 MiB por dispatch (`gpu-contract-inventory.md` 7.9.9) |

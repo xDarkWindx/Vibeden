@@ -4,7 +4,8 @@ Tools for Eden and other subprojects. When adding new scripts please use `#!/bin
 
 ## Vibeden: cloud verification
 
-Rules, commands and expected results are in [AGENTS.md](../AGENTS.md), section 6. Every harness builds the **real** production
+The rules are in [AGENTS.md](../AGENTS.md), section 6; the commands and expected results are in the tables at the end of
+this section (they lived in AGENTS.md 6 until 2026-11-14). Every harness builds the **real** production
 headers or sources named in its `run.sh` header against small stand-ins, with Catch2; read the case count of each run.
 
 - Recurring harnesses: `list-diag-harness`, `frame-stats-harness`, `gpu-contract-harness`, `policy-harness`,
@@ -63,8 +64,78 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   `tools/` and nothing that is gone (`--check`); `--skeleton` prints the missing rows.
 - `logs-index`: generates `docs/logs/INDEX.md` (one row per kept run) and checks the rules of `docs/logs/README.md`
   (`python3 -I tools/logs-index/logs_index.py --check`; the script's docstring says what fails and what only warns).
+- `docs-check`: keeps the project docs small and findable (AGENTS.md 10): size and line budgets (`budgets.tsv`), every
+  project doc listed in `docs/README.md`, every doc and section label cited by `src/` and `tools/` still found
+  (`python3 -I tools/docs-check/docs_check.py --check`); `archive` moves sections to the doc's record, text unchanged;
+  `--commits <base>..<head>` checks the commit message limits of AGENTS.md 3. Tests:
+  `python3 -I tools/docs-check/test_docs_check.py`.
 - `common`: shared pieces of the harnesses (the mutation executor).
 - [Windows build, deploy and profiles](./windows/README.md) (`vibeden.ps1`).
+
+### Harness tables: commands and expected results
+
+| Ferramenta | Comando | Esperado |
+| --- | --- | --- |
+| Diagnóstico e gerenciador | `sh tools/list-diag-harness/run.sh` (precisa de `catch2`, `libboost-dev`, `libfmt-dev`) | `-O2`, TSan e ASan+UBSan, cada um sem a variável (grão padrão, 4 B) e com `EDEN_DIRTY_GRAIN=64`, mais o `-O2` em ordem aleatória; saída 0 |
+| Mutantes do diagnóstico | `LIST_DIAG_FORCE_MUTANT=coverage` e `=open` no binário `-O2` (`$LIST_DIAG_OUT/ldh`) | os dois derrubam casos |
+| FrameStats | `sh tools/frame-stats-harness/run.sh`; `sh tools/frame-stats-harness/work-mutants.sh` (D2 de `ocarina-walk-design.md` 12) | três builds passam; cada mutação de `work-mutants` derruba casos por asserção |
+| Contratos | `sh tools/gpu-contract-harness/run.sh` | modelo; vários minutos |
+| Rastreador de uso | `sh tools/usage-tracker-bench/run.sh` | microbenchmark |
+| Políticas (L4) | `sh tools/policy-harness/run.sh`; `sh tools/policy-harness/mutants.sh` (precisa de `catch2`, Python 3) | `-O2` e ASan+UBSan, ordem declarada e sementes 11 e 12, mais os processos isolados de `scenarios.py`; mutações: cada uma derruba casos por **falha de asserção**, controle sem mutação 0; saída 0. Roda também os casos puros de `renderer_vulkan/compute_write_order.h` (`src/tests/video_core/compute_write_order.cpp`, S16.44; não cobre a gravação no rasterizador nem no scheduler) |
+| Impressão digital da tradução | `NATIVE_MESH_SIRIT=<sirit v1.0.5> sh tools/native-shader-harness/fingerprint.sh check` (o que o `ir_suite.sh` e o `native-mesh-harness` pedem) | `OK` com o digest dos módulos e o do lowering; saída 1 lista os programas cuja saída mudou sem a revisão certa subir: lowering de um programa nativo do zip sem `RECORD_REVISION`, módulo ou linha do relatório sem `TRANSLATION_REVISION` (ou a base de um backend); `STALE` (2) pede `write` quando o zip ou os fatos mudaram; saída 3 é rodada inválida (sinal, totais, seleção vazia, rodada incompleta), nunca referência; ~1 min depois do primeiro build. **Toda entrega que toca `shader_recompiler/` roda o `check`** (`architecture-plan.md` 12.6.1 e 12.6.14, `speed-round.md` V7.2) |
+| Tradutor nativo, lowering puro | `sh tools/native-shader-harness/run.sh`; `mutants.sh` (Catch2, Python 3) | casos `[red-type]` de `native_shader.cpp` contra o `lower_to_maxwell.h` real |
+| Tradutor nativo, IR | `sh tools/native-shader-harness/ir_suite.sh '<filtro Catch2>'` | rode só os casos da área, caso a caso contra a base; o `log_stub.cpp` é um stub: o logger descarta e as estatísticas da thread de trás ficam desligadas; o `Settings` é o `common/settings.cpp` real (desde `ab07f18`); o backend SPIR-V entra só com `NATIVE_IR_BACKEND_OBJ` (os objetos do `native-mesh-harness`); caso que alcança outro código não ligado dá SIGSEGV e nunca conta como verde |
+| HMMA compacto, backend SPIR-V | `tools/native-hmma-harness/README.md` (precisa do Sirit) | valor das instruções emitidas em 32 lanes e medida de tamanho |
+| Build MSVC, aproximação | `sh tools/msvc-check/run.sh <base>` (clang, Python 3; `apt-get install -y libboost-dev catch2`; para os `vk_*`, também `libx11-dev libavcodec-dev libavutil-dev libswscale-dev libavfilter-dev`) | linha final com verificados, parciais, não verificados e achados; 0 achados. Pega a maioria dos erros que só o MSVC dava (`tools/msvc-check/README.md`: mapa, calibração, o que não vê) |
+| Reordenação de uploads (T4.2, T4.3) | `sh tools/upload-reorder-harness/run.sh` (precisa de `catch2`); `sh tools/upload-reorder-harness/mutants.sh` | `-O2` e ASan+UBSan, em ordem declarada e aleatória (sementes 11 e 12); nenhum caso tem `[!shouldfail]` desde o T4.3 (o `run.sh` diz "none"); `mutants.sh`: cada mutação derruba casos, o controle sem mutação não derruba nenhum; saída 0 |
+
+Harnesses de um item só (rode quando a entrega tocar o código coberto; contagens no relato do item):
+
+| Harness (`tools/...`) | Cobre | Item |
+| --- | --- | --- |
+| `query-segments-harness` (`run.sh`, `gpu.sh`, `mutants.py`), `query-publication-harness` (`run.sh`, `fence.sh`, `mutants.py`) | segmentos de oclusão, publicação de queries e o `fence_manager.h` real | `gpu-contract-inventory.md` 7.5 |
+| `storage-cache-harness` | binding de storage por ponteiro nativo e a máscara de 128 bits dos storage buffers de compute (`buffer_cache/compute_storage_mask.h`, 7.9.50); os sinais de saúde dos ramos de falha de storage (R5, `architecture-plan.md` 12.6.6). Os casos puros de `video_core/health.h` rodam por `NATIVE_IR_TEST=health.cpp sh tools/native-shader-harness/ir_suite.sh '[health]'` | 7.9 |
+| `command-list-harness` | diagnóstico `EDEN_LIST_DIAG=cmd` (A3/A4) | `gpu-produced-data-plan.md` 13 |
+| `memory-tracker-harness` | `memory_tracker_base.h` e `word_manager.h` reais | `test-suite-health.md` |
+| `address-arbiter-harness` | K1: helpers e wrappers de SVC da arbitragem | `ocarina-plan.md` O1 |
+| `nx2-audio-harness` (`run.sh`, `lifecycle.sh`) | áudio do Switch 2: anel do `audsmx:u` e ciclo de vida | `ocarina-plan.md` O1c |
+| `audio-sink-harness` | `CircularBufferSinkInfo::CleanUp` | `game-notes.md` G1.1 |
+| `native-av1-harness`, `native-video-name-harness` | adaptador AV1; nome do codec no `Configure` | `video-plan.md` O1g e V1 |
+| `native-interpolation-harness` | emissão SPIR-V do `GetAttribute` (IPA) | `native-shader-gaps.md` S10 |
+| `qmd-harness` (`run.sh`, `mutants.sh`) | casos do escalonador de QMD nativo (G3 do T1) | `test-suite-health.md` T1.5 |
+| `clear-cover-harness` (`run.sh`, `mutants.sh`) | cabeçalhos puros de 7.10: `texture_cache/clear_cover.h` (o clear cobre a imagem; faixa contida) e `texture_cache/discarded_ranges.h` (conjunto de intervalos dos descartes, função de cobertura, consulta da cópia publicada); e `texture_cache/alias_cover.h` (D1: a cópia de alias que escreve a imagem inteira e os tamanhos recriados, só estatística); não cobre a fiação no cache, nos rasterizadores nem nos leitores | `gpu-contract-inventory.md` 7.10; `ocarina-walk-design.md` 9.2 |
+| `bc-encoder-harness` (`gpu.sh`, `mutants.py`) | shaders reais ASTC→RGBA8→BC1/BC3 na GPU, oráculo BC e layout `bc_transcode.h`; não cobre reserva, pool, cópia para a imagem BC nem scheduler de produção | `gpu-contract-inventory.md` 7.11 |
+| `gpu-timestamp-harness` (`run.sh`, `mutants.py`) | P-1: `video_core/gpu_timestamp.h` real (fórmula do timestamp de report e regra de sessão); não cobre a fiação no `GPU::Impl` nem a política (essa é do `policy-harness`) | `ocarina-walk-design.md` 9.1 |
+| `back-stats-harness` (`run.sh`, `mutants.py`) | Stats-B1: o `Report` e o `BeginSession` reais de `video_core/back_thread_stats.cpp` (o `.cpp` é incluído no teste, com o log capturado): duas partidas no mesmo processo, o esvaziamento do primeiro relatório de cada partida e a primeira janela da segunda; os níveis do relatório: o analisador real (`video_core/back_stats_selection.h`), as linhas de cada nível e grupo, os oito alarmes, o cabeçalho, o anúncio e a linha de erro, e um relatório básico lido pelo `perf_report.py` (precisa de `python3`); não cobre os chamadores, as outras threads que escrevem em `shared` nem a fiação da linha `[Mesh] ... program` em `vk_pipeline_cache.cpp` | `back-thread-split-plan.md` 3.25, 3.26, 3.29 e 3.31 |
+| `register-write-harness` (`run.sh`, `mutants.py`) | D3: `video_core/register_write_stats.h` real (tabela dos métodos que repetem o valor do registrador, só estatística); não cobre a contagem em `Maxwell3D::ProcessDirtyRegisters` nem a origem da escrita | `ocarina-walk-design.md` 9.3 |
+| `native-mesh-harness` (`run.sh`, `mutants.py`; precisa do Sirit v1.0.5) | B4 passo 5: emissão SPIR-V de task e mesh com o backend real (`native_mesh.cpp`): epílogos, terminador, poda P1, P2/P3, `PerPrimitiveEXT` do fragmento; `spirv-val --target-env vulkan1.3`; P6 (`p6_words.cpp`, com `NATIVE_MESH_BASE`): vértice, geometria e fragmento iguais palavra a palavra ao commit base. Programas montados no IR, não os do jogo | `native-shader-gaps.md` S15.44 e S15.48 |
+| `mesh-state-harness` (`run.sh`, `mutants.py`) | B4 passos 6 a 8: `video_core/mesh_state.h` real (hash, cópia, decisão de releitura do cabeçalho), `video_core/mesh_draw.h` (recusas de pipeline e de draw de task/mesh contra os limites do dispositivo) e `video_core/mesh_stats.h` (a linha `[Mesh]`); não cobre a fiação no `ShaderCache`, no cache de pipelines nem no rasterizador | `native-shader-gaps.md` S15.44 |
+| `cq-harness` (`run.sh`, `mutants.py`) | itens do caminho quente de `docs/perf-ledger.md` 9.2: CQ4, `common/page_filtered_range_set.h` real com o `range_sets.inc` real (oráculo diferencial contra o `RangeSet` puro, mapa exato por página, consultas à árvore num `Subtract` enorme e esparso); CQ5, `video_core/engines/front_method_class.h` real contra os `switch` congelados, para todo método abaixo de `NUM_REGS` (precisa de `curl` para os cabeçalhos do fmt 12, ou da pasta do `msvc-check`); C-2, `video_core/engines/front_instance_loop.h` real contra uma réplica da trás (modos do gerenciador de draws, sink de métodos, sombra), em fluxos aleatórios com e sem as escritas que a frente pula; não cobre a fiação no cache de buffers (`IsRegionGpuModified` e os escritores de `gpu_modified_ranges`) nem no `FrontWrite` (o teste de C-2 replica as chamadas da frente ao rastreador) | `perf-ledger.md` 9.2; `ocarina-walk-design.md` 38 |
+| `upload-staging-harness` (`run.sh`, `mutants.py`) | 7.11-B4: a guarda `texture_cache/upload_staging.h` com a lógica real de reuso do `StagingBufferPool` do Vulkan (`Request`, `FreeDeferred`, `GetStagingBuffer`, `TryGetReservedBuffer`, `GetCache`, extraídos sem alteração) e relógio de ticks substituto; não cobre o `RefreshContents` real nem a GPU | `gpu-contract-inventory.md` 7.11 |
+
+- Ferramenta de análise de rodada, que não é harness: `tools/perf-report` (números de `docs/perf-ledger.md`; seção 7).
+- Índice e verificador do código nosso, que não é harness: `tools/code-index` (confere `docs/code-index.md`; seção 2,
+  "Índice do código sempre em dia").
+- Índice e verificador dos logs guardados, que não é harness: `tools/logs-index` (gera `docs/logs/INDEX.md`; seção 2,
+  "Histórico para voltar atrás").
+- Ferramentas de investigação, que não são harness e não contam como rodada: `native-lowering-diff` (S8; `modes.sh` com `hash.cpp` e
+  `cfg_cmp.cpp`, os dois modos de barreira do lowering, `docs/native-shader-gaps.md` S15.22; `shadow_parity.sh`, a
+  proteção de registradores do lowering contra a tabela de operandos da referência, S16.22), `native-s7-probe`
+  (S7; não vale como evidência sem reparo, `handoff-reviewer.md` 5), `native-texture-handle-probe` (S13 e S15.17: forma do
+  handle de textura em buffer nos programas do zip).
+- Harness novo entra numa das duas tabelas no commit que o cria, com uma linha em `tools/README.md`.
+- Dependências dos harnesses numa sessão nova: `apt-get install -y catch2 libboost-dev libfmt-dev` (o Catch2 do apt
+  serve; um harness que para em `catch2/catch_test_macros.hpp` só precisa disso). O `query-segments-harness` precisa também
+  de `libvulkan-dev` (os cabeçalhos do Vulkan, desde 7.5.38). Instale antes de começar a entrega.
+  Se o sistema for só de leitura, monte numa pasta local, como fez o lote 3 (`docs/history/coder-lot3-validation.md`:
+  Catch2 amalgamado oficial e os `.deb` do Boost e do fmt extraídos); nunca conte zero casos como rodada.
+- Leia a contagem de casos de cada execução, não só a linha final.
+- Os casos `[!shouldfail]` documentam defeitos conhecidos (G a 64 B, residuais a 4 B). Não os apague. Cada um tem um caso
+  irmão, sem a tag, que confere a montagem.
+- Não compilam na nuvem (ffmpeg, Vulkan, MSVC): `core/memory.cpp`, `core/core.cpp`, `video_core/gpu.cpp`, `vk_*`,
+  templates do `buffer_cache.h`, `back_thread_stats.cpp`, `list_diag.cpp`, `frame_stats_session.cpp`. Liste-os na entrega;
+  o build do usuário é a primeira compilação deles. O `tools/msvc-check` analisa a sintaxe dos que conseguir (o
+  `back_thread_stats.cpp` passa); os que ele marca `not checked` também vão na lista.
 
 The sections below are inherited from Eden and not maintained here.
 

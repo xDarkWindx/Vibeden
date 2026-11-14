@@ -1,0 +1,99 @@
+# Medição e diagnóstico
+
+Como medir em casa, o que cada número diz e que ferramenta liga o quê. O usuário roda; o planejador analisa. Veio de
+`AGENTS.md` 7 em 2026-11-14, sem mudar o texto da seção 1. Regras que não mudam com a ferramenta: `AGENTS.md` 5 e 7.
+
+| Assunto | Onde |
+| --- | --- |
+| Roteiro de uma rodada, ponto de medida, métricas na ordem em que decidem | seção 1 deste doc |
+| Ferramentas de diagnóstico e a interferência de cada uma | seção 2 deste doc |
+| Variáveis `EDEN_*` e a linha `[Policy]` | `env-switches.md` |
+| O que as métricas medem e não medem (auditoria); âncoras e saldo | `perf-ledger.md` 0, 2 e 3 |
+| Níveis e grupos do relatório de estatísticas da thread de trás | `back-thread-split-plan.md` 3.29 a 3.32 |
+| CSV de quadros (FrameStats) | `frame-stats-design.md` |
+| `EDEN_LIST_DIAG` (coerência das escritas seguradas) | `list-diag-design.md`, resumo e 12 |
+| Ferramenta que tira os números do log e do CSV | `tools/perf-report/README.md` |
+| Perfil de CPU do Visual Studio em JSON | `tools/diagsession-json/README.md` |
+| Logs guardados das rodadas | `logs/INDEX.md`, `logs/README.md` |
+| Build, deploy e perfis no Windows | `tools/windows/README.md` |
+
+## 1. Medição em casa
+
+- **Pastas na máquina do usuário:**
+
+  | Pasta | O que é |
+  | --- | --- |
+  | `E:\EmuRoms\Emuladores\Vibeden` | instalação: executáveis (`vibeden.exe`, `vibeden-pai.exe`), `user\`, `logs\` |
+  | `E:\GitRepos\Vibeden` | árvore principal (`Source`, `-Tree Main`), acompanha o `dev` |
+  | `E:\GitRepos\Vibeden-pai` | segunda árvore (`ParentSource`, `-Tree Pai`), para o braço antigo de um A/B; o commit é fixado à mão |
+  | `E:\GitRepos\vibeden-tools` | cópia do `vibeden.ps1` e do `vibeden.local.psd1`, fora das árvores para sobreviver a checkouts; **não é repositório git** |
+
+  Para fixar o braço antigo: `vibeden.ps1 pai -Commit <hash>` (busca, faz o checkout destacado, compila e instala como
+  `vibeden-pai.exe`; `tools/windows/README.md`). À mão: `git -C E:\GitRepos\Vibeden-pai checkout <commit>`, depois
+  `build -Tree Pai` e `deploy -Tree Pai`. O `update`/`all` só avança a árvore principal. Um `vibeden.ps1` novo no repositório só chega ao
+  `vibeden-tools` quando o usuário o copia.
+  Fora de uma bissecção, a árvore pai fica na âncora do FE (`docs/perf-ledger.md` 2), para que qualquer rodada com o FE
+  possa incluir uma partida dela sem recompilar.
+- O usuário compila e roda com `tools/windows/vibeden.ps1` (perfis em `vibeden.local.psd1`, `Release`). Logs em
+  `logs\` da instalação, cada um com um `.info` (árvore, commit, tipo de build, variáveis, e o resumo da partida que o
+  script imprime ao fechar o jogo) e o CSV de quadros. As rodadas chegam por `vibeden.ps1 logs -Push`, que as manda para o
+  branch `logs` (o usuário diz o hash curto; como ler: `docs/logs/README.md`); o zip de `logs -Pack` é a alternativa.
+- **Duas cópias do FE na máquina do usuário (2026-11-12):** a **de medida** é carregada pela pasta (arquivo `main`), com o
+  save na praça; o log a mostra como `Booting game: 04007EF01F8AE000 | main (64-bit)`, sem o nome do jogo, porque
+  título carregado pela pasta não traz metadados (o ID continua certo). A outra é a que o usuário joga normalmente,
+  com outro save: partida dela não serve de medida da praça. O Pokopia também é carregado pela pasta.
+- Ponto de medida: FE ~25 s depois de carregar o save, parado; Bananza ~40 s parado na caverna; Ocarina ~30 s **andando**
+  pela cena 3D depois do save (parado engana: os draws por quadro sobem ~4 vezes ao andar,
+  `docs/gpu-contract-inventory.md` 7.5.26); fechar pelo menu.
+- `EDEN_BACK_THREAD_STATS=1` nos dois braços de um A/B.
+- **Alinhamento:** o primeiro relatório acima de 40 mil draws/s é o início da cena; descarte-o e use os 5 seguintes. Cena
+  que não chega a isso (Ocarina): janela dita em segundos do log.
+- **Ferramenta:** `python3 -I tools/perf-report/perf_report.py <log>[.gz] ...` tira os números abaixo do log e do CSV e
+  avisa quando a janela não é estacionária. Use-a em vez de contas à mão.
+  **Desde 2026-11-14 ela também imprime:** (a) em toda execução, a **cauda do trecho jogado** (a métrica 0 abaixo):
+  com `--from/--to` sobre o trecho dado; sem eles, sobre um trecho automático (a maior sequência de relatórios com
+  draws/s acima de 25% do percentil 75 da partida), **que inclui compilação de shaders e precisa ser lido antes de usar
+  o número**; (b) com `--summary`, as linhas `health` (programas com acesso global não rastreado, bindings nulos por
+  motivo, views nulas por motivo, índices além do pool, políticas fora do padrão). Aviso que o log raleia (os oito
+  primeiros e depois potências de dois) se lê pelo **contador do próprio emulador** que a linha traz, não pelo número
+  de linhas. O que um log antigo não tem aparece como "not in this log", não como zero.
+- **Métricas, nesta ordem (auditadas em 2026-11-10, `docs/perf-ledger.md` 3; cauda à frente da média pelo usuário em
+  2026-11-11):**
+  0. **cauda no tempo de jogo, sem carga:** quadros acima de 40, 50 e 100 ms **por minuto** (frequência das quedas) e
+     `1% low` (FPS médio do pior 1% de quadros: profundidade), no CSV, **sobre todo o trecho jogado** (parado e
+     andando), excluídas as telas de carga. O usuário trocou o `0,1% low` pelo `1% low` em 2026-11-11: com partidas de
+     30 s a 3 min o `0,1% low` é um quadro só. O `1% low` pede ~1.000 quadros (~30 s a 35 FPS) para ter 10 na cauda;
+     com menos, diga quantos entraram;
+  1. **tempo de quadro e FPS, do CSV de quadros na janela**, com os **draws por quadro** como prova de que as partidas
+     são comparáveis (no FE, ±0,2%). É o que vai para o saldo. Ruído entre partidas no FE: ±0,5%;
+  2. **repartição por quadro:** trás ocupada, espera pelo jogo (`front waiting for guest submissions`), espera da frente
+     pela trás, espera das threads do jogo pelos locks dos caches. Diz **onde** o quadro piorou;
+  3. **tempo da thread de trás por draw** (`busy` ÷ draws/s): localiza dentro da trás e só vale quando ela é o limite. É
+     **cego a custo nas threads do jogo** (com as janelas do 7.9 em `0` o FE perde 35% do FPS e ele não se mexe). Entre
+     partidas, ±0,5% na média dos cinco relatórios; um relatório solto varia 3 a 4%.
+- `1% low` e `p99` das janelas do FrameStats (tamanho da opção de Debug, padrão 4 s; eram 5 s até 2026-11-12) são um quadro só: não decidem nada. A cauda (item 0) é sobre o trecho jogado inteiro;
+  mediana e p95 da janela inteira servem para a média.
+- As estatísticas custam até ~0,5 FPS no FE saudável. Perto do limite de uma meta, confirme com uma partida no perfil `play`.
+- Uma rodada por configuração é triagem. Repita, alternando os braços, quando o resultado for inesperado ou decidir algo.
+- O diagnóstico tem uma sessão por partida (validado em 2026-11-07): parar a emulação e carregar outra partida no mesmo
+  processo começa uma sessão nova, sem estado da anterior.
+- Confira a configuração de cada rodada pelas linhas que o log imprime (`held_write_grain = ...`, `[ListDiag] ligado`),
+  não pelo nome do arquivo.
+- **Perfil de CPU** (Visual Studio, Performance Profiler, "CPU Usage"): o usuário converte a captura com
+  `python tools\diagsession-json\diagsession_json.py <captura>.diagsession` e manda o JSON, não imagens das telas. Converter
+  **antes de recompilar**: o nome das funções vem do PDB, usado só quando o GUID bate com o da captura; sem isso o frame
+  fica `módulo+RVA` e o JSON diz por quê. O que o JSON traz e o que não traz (espera e bloqueio não aparecem; pilhas que
+  passam pelo JIT perdem os chamadores): `tools/diagsession-json/README.md`.
+
+## 2. Ferramentas de diagnóstico
+
+| Ferramenta | Liga com | Mostra | Interferência declarada |
+| --- | --- | --- | --- |
+| Estatísticas da thread de trás e CSV de quadros | `EDEN_BACK_THREAD_STATS=1` (níveis `2`, `3` e grupos) | relatório por janela, repartição do quadro, alarmes | até ~0,5 FPS no FE saudável |
+| Coerência das escritas seguradas | `EDEN_LIST_DIAG=pop,blk[,blkcmp]` | o que a lista leu contra o que estava segurado | o `Finish` do `blkcmp` zera as queries de oclusão |
+| Configuração efetiva | `EDEN_POLICY`; linha `[Policy] effective` do log | o valor de cada política e de onde veio | nenhuma |
+| Releitura de macro do Switch 2 | `EDEN_NX2_MACRO_REFRESH=1` | — | muda o comportamento: é opt-in |
+| Saúde da tradução e dos bindings | `perf_report.py --summary`, linhas `health` | acesso global não rastreado, bindings e views nulos por motivo, políticas fora do padrão | nenhuma (lê o log) |
+| Captura de quadro | NVIDIA Nsight Graphics, Frame Debugger ao vivo | draws, recursos e a lista de eventos (`events.csv`) | serializa o quadro; desligar "Coherent Memory Write Watches" e o cache de pipelines em disco; replay de arquivo falha com descriptor buffer |
+
+Ainda não existe: o verificador por amostragem; o relatório de saúde dentro do emulador.

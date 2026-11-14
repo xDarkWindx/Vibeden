@@ -7,8 +7,9 @@ Leia só o modelo que vai preencher. Cada modelo é um bloco para copiar; `<...>
 
 1. **Só o que o próximo precisa para agir:** estado, com quem está a bola, próxima ação, ponteiros. Sem narrativa, sem histórico,
    sem justificativa que já está no doc do item.
-2. **Um fato, um lugar.** Estado do item: quadro do topo do doc do item. Pendência de Windows: `handoff-planner.md` 3. Contagens e
-   medidas: relato ou parecer no doc do item. O que rodou por commit: `history/validation-log.md`. Os outros textos apontam.
+2. **Um fato, um lugar.** Estado do item: quadro do topo do doc do item. A ordem: `plan.md`. Pendência de Windows:
+   `windows-pending.md`. Contagens e medidas: relato ou parecer no doc da área. O que rodou por commit:
+   `history/validation-log.md`. O que já se sabe: `findings.md`. Os outros textos apontam.
 3. **Uma linha por item.** Frase com sujeito e verbo, sem "ver acima", "idem", "como dito" nem pronome sem referente.
 4. **Campo vazio se escreve `nenhum`.** Campo omitido é erro de preenchimento, não "vazio".
 5. **Identificadores, sempre na mesma forma:**
@@ -18,8 +19,11 @@ Leia só o modelo que vai preencher. Cada modelo é um bloco para copiar; `<...>
    - data `AAAA-MM-DD`; contagem `N casos / M asserções`; zip de logs pelo nome do arquivo.
 6. **Afirmação técnica leva o grau** (`AGENTS.md` 5.4): `(verificado)`, `(medido)` ou `(hipótese)`. Ponteiro e estado não levam.
 7. **Estado só com as palavras da seção 2.**
-8. **Tamanho:** handoff do codador e do revisor, até 40 linhas; do planejador, até 110. Prompt e pedido, até 12 linhas. Passou
-   disso, o excesso é conteúdo do doc do item.
+8. **Tamanho:** handoff de qualquer papel, até 40 linhas. Prompt e pedido, até 12 linhas. Relato: o bloco de 4.2. Passou
+   disso, o excesso é conteúdo do doc da área, ou não é conteúdo. Os tetos em bytes estão em `tools/docs-check/budgets.tsv`.
+9. **Não descreva o código em prosa.** O diff e a mensagem de commit dizem o que mudou; o texto diz o que eles não dizem.
+10. **Substituiu, arquive.** A seção que a sua substitui vai para o registro no mesmo commit
+    (`python3 -I tools/docs-check/docs_check.py archive docs/<doc>.md <rótulo>`).
 
 ## 2. Estados de um item (vocabulário fechado)
 
@@ -41,67 +45,34 @@ Qualificador permitido depois do estado, separado por ponto e vírgula: o que fa
 
 ## 3. Handoff do papel (`handoff-planner.md`, `handoff-coder.md`, `handoff-reviewer.md`)
 
-A numeração das seções é fixa: outros docs citam `handoff-planner.md` 3 e 6.
+Só o que a próxima sessão do papel precisa para continuar. Não é diário nem lista de entregas: a ordem está em `plan.md`
+e o estado de cada item, no quadro do doc da área. Entrega feita sai do handoff no commit seguinte.
 
 ```markdown
 # Handoff: <papel>
 
-Atualizado: <AAAA-MM-DD> · `dev` em `<sha>` · `main` em `<sha>` (<marco>)
+Atualizado: <data> · `dev` no commit deste handoff
 
 ## 1. Agora
-
-- Em curso: <item> · com <papel ou usuário> · volta: <o que se espera de volta>. | nenhum
-- Próximo passo: <uma ação> · quem: <papel> · pronto quando: <critério verificável>.
-- Depois, em ordem: <itens, separados por ponto e vírgula>. | nenhum
-- Bloqueio: <o que impede e de quem depende>. | nenhum
+- Em curso: <item e o que falta> | nenhum.
+- Próximo passo: <ação> · quem: <papel> · pronto quando: <condição>.
+- Bloqueio: <qual, de quem depende> | nenhum.
 
 ## 2. Leia antes de agir
-
-- `<doc.md>` <seção>: <por quê, em meia linha>.        (máximo 5 linhas; `AGENTS.md` e este arquivo não entram)
+- `<doc.md>` <seção>: <por quê, em até 10 palavras>.
 
 ## 3. Aguardando validação
-
-| Item | Falta mostrar | Relato |
-| --- | --- | --- |
-| <id> | <harness, jogo ou A/B, e o que conta como passou> | `<doc.md>` <seção> |
+`windows-pending.md`.
 
 ## 4. Passagens em aberto
+- Para <papel>: <o quê> · `<doc.md>` <seção> | `plan.md` 3.
 
-- Para <papel>: <item> · `<sha>` · espera: <relato | parecer | rodada>. | nenhum
-
-## 5. Decisões vigentes
-
-| Decisão | O que a derrubaria | Fonte |
-| --- | --- | --- |
-
-## 6. Aberto
-
-| Item | Prioridade | Fonte |
-| --- | --- | --- |
-
-## 7. Retirado
-
-| Conclusão | Por que caiu |
-| --- | --- |
-
-## 8. Armadilhas desta tarefa
-
-- <o que já fez alguém errar aqui>.
+## 5. Armadilhas desta tarefa
+- <o que engana quem chega, em uma linha> | nenhuma.
 ```
 
-Regras do handoff:
-
-- **Seção 1** é a única obrigatória por inteiro: quem ler só ela não erra o próximo passo. Um "próximo passo" só; o resto vai em
-  "Depois".
-- **Seção 3** existe só no handoff do planejador e aponta para `docs/windows-pending.md`, o lote Windows, lugar único
-  dessas pendências (desde 2026-11-12). Nos outros: `nenhum`.
-- **Seção 5** guarda só decisão que muda o que o próximo faz; a evidência fica na fonte, não se copia.
-- **Seção 6** aponta para `docs/backlog.md`, que guarda o que não tem pedido nem dono. Item que ganhou pedido sai daqui e passa a valer o quadro do doc dele.
-- **Seção 7**: no máximo 5 linhas, as mais recentes; as demais ficam no doc do item.
-- **Seção 8**: só as desta tarefa. As gerais estão em `AGENTS.md` 11.
-- **Não entram:** lista de commits feitos, contagens, texto de parecer, "entrega anterior", como rodar os harnesses
-  (`AGENTS.md` 6).
-- Item que muda para `encerrado` sai do handoff no mesmo commit.
+O do planejador mantém os números 3 a 8 de antes (validação, passagens, decisões, aberto, retirado, armadilhas), cada um
+com uma linha que aponta para `windows-pending.md`, `plan.md` ou `backlog.md`: docs antigos citam esses números.
 
 ## 4. Passagens entre papéis
 
@@ -138,6 +109,13 @@ Parei por: fim da entrega | lacuna de contrato em `<arquivo>`, `<símbolo>`: <qu
 
 Título da subseção: `### <id>.<n> Relato: <o que mudou> (codador, <data>; `<base..head>`)`.
 
+**O relato é o bloco acima.** Abaixo dele só entra o que o diff e os commits não mostram, uma linha por ponto: desvio do
+desenho e o motivo; lacuna decidida; o que foi tentado e não serviu; surpresa encontrada; número medido. Lista de arquivos
+tocados, descrição do que cada função faz e resumo do desenho não entram. Relato novo do mesmo item arquiva o anterior.
+
+**Leitura do planejador** (quando houver, logo depois do relato): `Veredito: <segue ao revisor | volta ao codador>.
+Conferi: <o quê, com grau>. Discordo de: <ponto> | nada. Decisões locais: <aceitas | qual não>.` Sem resumir o relato.
+
 ### 4.3 Pedido ao revisor (planejador)
 
 ```text
@@ -167,7 +145,8 @@ Subseção no doc do item, junto das outras do mesmo item. No mesmo commit: a li
 **Rodou:** <o quê, com contagem> | só leitura. **Não rodou:** <o quê e por quê>.
 ```
 
-Um [B] diz o que o fecha; sem isso, quem corrige não sabe quando parar. Um [D] não volta ao revisor.
+Um [B] diz o que o fecha; sem isso, quem corrige não sabe quando parar. Um [D] não volta ao revisor. O parecer não
+descreve o diff nem repete o relato: só os achados e o que rodou.
 
 ### 4.5 Desenho fechado (planejador)
 
@@ -200,3 +179,19 @@ Rodada de medida: o pedido diz jogo, cena e perfil de cada partida e quantas por
 
 Depois da análise, o planejador acrescenta a linha em `history/validation-log.md` (colunas no topo do arquivo), dizendo quais itens
 da seção 3 do handoff a rodada validou, e tira esses itens da seção 3 no mesmo commit.
+
+### 4.7 Linha de `findings.md` (quem pesquisou ou mediu)
+
+Uma linha na tabela da área, até 400 bytes: `| <pergunta, como alguém a procuraria> | <resposta em uma frase> |
+<verificado | medido | hipótese> | <`doc.md` rótulo, ou repositório e SHA> |`. Resposta que caiu não se apaga: ganha
+"**retirada:** <motivo>" na mesma linha.
+
+### 4.8 Mensagem de commit
+
+```text
+[EMULATOR CODE] <área>: <o que mudou>            (uma linha, até 100 caracteres; a marca só em commit que toca src/)
+
+<por que, se o assunto não diz>                   (opcional; até 6 linhas no total)
+Symptom: <o que se veria no jogo ou no log se este commit fosse o culpado>
+```
+
