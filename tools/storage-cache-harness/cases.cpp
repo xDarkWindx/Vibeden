@@ -19,6 +19,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include "common/div_ceil.h"
+#include "common/log_budget.h"
 #include "common/range_sets.inc"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/storage_write_extent.h"
@@ -1324,4 +1325,57 @@ TEST_CASE("Storage report carries the wide compute dispatches", "[storage-cache]
     ReportStorage(4);
     REQUIRE(report.find("dispatches with more than 32 storage buffers (7.9.50) 0/s, their storage bindings 0/s, of them "
                         "null 0/s;")!=std::string::npos);
+}
+
+TEST_CASE("The failing storage branches count their health signs and the healthy ones none", "[storage-cache]") {
+    // R5 (docs/architecture-plan.md 12.6.6): the real StorageBufferBinding (NVN and native), ApplyNativeStorageEffects
+    // and BindGraphicsUniformBuffer. Each sign moves only in its failing branch.
+    using VideoCommon::HealthSign;
+    constexpr u64 MiB=u64{1}<<20;
+    const auto sign=[](HealthSign which) { return VideoCommon::TakeHealthSnapshot().signs[static_cast<size_t>(which)]; };
+    const auto total=[] { u64 sum=0; for (const u64 n : VideoCommon::TakeHealthSnapshot().signs) sum+=n; return sum; };
+    VideoCommon::BeginHealthSession();
+    BufferCache<int> cache;
+    cache.binding_memos_enabled=false;
+    const GPUVAddr A=0x100000000ULL;
+    cache.gpu.words[0x7000]=A;
+    cache.gpu.words[0x7008]=0x1000; // an NVN descriptor with its size word
+    cache.gpu.words[0x7100]=A;      // one without (the following word reads zero)
+    const auto nvn=[&](GPUVAddr desc) { return cache.StorageBufferBinding(desc,0,false,false); };
+    const auto native=[&] { return cache.StorageBufferBinding(0x7000,0,false,true); };
+    // Healthy: an NVN binding with its size word and a native binding inside the host limit.
+    REQUIRE(nvn(0x7000).size!=0);
+    REQUIRE(native().size!=0);
+    REQUIRE(total()==0);
+    // NVN without a size word, more than 8 MiB mapped (the fake maps 34 MiB): bound at 8 MiB, cut.
+    REQUIRE(nvn(0x7100).size!=0);
+    REQUIRE(sign(HealthSign::NvnNoSizeWord)==1);
+    REQUIRE(sign(HealthSign::NvnClippedAtCeiling)==1);
+    // Without a size word inside the ceiling: not cut.
+    cache.gpu.mapped_size=4*MiB;
+    REQUIRE(nvn(0x7100).size!=0);
+    REQUIRE(sign(HealthSign::NvnNoSizeWord)==2);
+    REQUIRE(sign(HealthSign::NvnClippedAtCeiling)==1);
+    // Nothing mapped behind it: the size is zero and the binding null.
+    cache.gpu.mapped_size=0;
+    REQUIRE(nvn(0x7100).device_addr==0);
+    REQUIRE(sign(HealthSign::NvnNullSizeZero)==1);
+    REQUIRE(sign(HealthSign::NvnNoSizeWord)==3);
+    cache.gpu.mapped_size=34*MiB;
+    // Unmapped: the NVN, the native and the uniform bindings are null, each with its sign.
+    cache.gpu.unmapped=true;
+    REQUIRE(nvn(0x7000).device_addr==0);
+    REQUIRE(sign(HealthSign::NvnNullUnmapped)==1);
+    REQUIRE(native().device_addr==0);
+    REQUIRE(sign(HealthSign::NativeNullUnmapped)==1);
+    cache.channel_a.enabled_uniform_buffer_masks[2]=1U<<5;
+    cache.BindGraphicsUniformBuffer(2,5,A+0x40,0x100);
+    REQUIRE(cache.channel_a.uniform_buffers[2][5].device_addr==0);
+    REQUIRE(sign(HealthSign::UniformUnmapped)==1);
+    cache.gpu.unmapped=false;
+    // Past the host limit: the native binding is clipped.
+    cache.gpu.mapped_size=u64{6}<<30;
+    REQUIRE(native().size!=0);
+    REQUIRE(sign(HealthSign::NativeClipped)==1);
+    REQUIRE(total()==9);
 }

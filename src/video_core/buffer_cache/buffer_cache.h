@@ -16,6 +16,7 @@
 #include <string_view>
 #include <thread>
 
+#include "common/log_budget.h"
 #include "common/range_sets.inc"
 #include "shader_recompiler/exception.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
@@ -431,6 +432,7 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
     const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
     if (!device_addr) {
         const u64 total = ++VideoCommon::uniform_binding_unmapped;
+        VideoCommon::NoteHealth(VideoCommon::HealthSign::UniformUnmapped);
         if (VideoCommon::ShouldLogUniformUnmapped(total)) {
             LOG_WARNING(HW_GPU,
                         "uniform buffer binding does not translate (total {}): stage {} slot {} gpu_addr={:#x} "
@@ -2695,7 +2697,9 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
     }
     const u64 mapped_size = gpu_memory->GetMemoryLayoutSize(gpu_addr);
     const u64 following_word = gpu_memory->Read<u64>(ssbo_addr + 8);
-    u32 size = static_cast<u32>(StorageBufferSize(mapped_size, following_word, false));
+    // R5 (S16.16 M-5): the fallback without a size word is counted inside its own branch only.
+    u32 size = static_cast<u32>(
+        StorageBufferSize(mapped_size, following_word, false, VideoCommon::NoteNvnStorageFallback));
     // Alignment only applies to the offset of the buffer
     const u32 alignment = runtime.GetStorageBufferAlignment();
     const GPUVAddr aligned_gpu_addr = Common::AlignDown(gpu_addr, alignment);
@@ -2703,7 +2707,16 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
 
     const std::optional<DAddr> aligned_device_addr = gpu_memory->GpuToCpuAddress(aligned_gpu_addr);
     if (!aligned_device_addr || size == 0) {
-        LOG_DEBUG(HW_GPU, "Failed to find storage buffer for cbuf index {}", cbuf_index);
+        // R5 (S16.16 M-5): was a debug line; the shader reads zeros and its writes go nowhere, so it is counted by
+        // reason and said with a limit.
+        const bool unmapped = !aligned_device_addr;
+        [[maybe_unused]] const u64 total = VideoCommon::NoteHealth(unmapped ? VideoCommon::HealthSign::NvnNullUnmapped
+                                                                            : VideoCommon::HealthSign::NvnNullSizeZero);
+        static Common::LogBudget budget;
+        if (budget.Next().log) {
+            LOG_WARNING(HW_GPU, "NVN storage binding is null ({}, total {}): cbuf index {} gpu_addr={:#x} mapped={:#x}",
+                        unmapped ? "unmapped" : "size zero", total, cbuf_index, gpu_addr, mapped_size);
+        }
         return NULL_BINDING;
     }
     const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
@@ -2871,6 +2884,7 @@ template <class P>
 void BufferCache<P>::ApplyNativeStorageEffects(const VideoCommon::NativeStorageEffects& effects, u32 cbuf_index) const {
     if (effects.clipped) {
         const u64 total = ++VideoCommon::native_storage_range_clipped;
+        VideoCommon::NoteHealth(VideoCommon::HealthSign::NativeClipped);
         if (VideoCommon::ShouldLogNativeStorageClip(total)) {
             LOG_WARNING(HW_GPU,
                         "native storage range clipped (total {}): gpu_addr={:#x} mapped={:#x} contiguous={:#x} "
@@ -2881,6 +2895,7 @@ void BufferCache<P>::ApplyNativeStorageEffects(const VideoCommon::NativeStorageE
     }
     if (effects.is_null) {
         const auto note = VideoCommon::NoteNativeStorageNull(VideoCommon::native_storage_null, effects.null_reason);
+        VideoCommon::NoteHealth(VideoCommon::HealthSignOf(effects.null_reason));
         if (note.log) {
             LOG_WARNING(HW_GPU,
                         "native storage binding is null ({}, total {}): cbuf index {} gpu_addr={:#x} mapped={:#x} "
