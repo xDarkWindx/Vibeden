@@ -5619,6 +5619,15 @@ lugar (o que a `093557` deixou). O usuário relata que "agora carregou".
 - **Fila que decorre:** (1) o relato de imagem do usuário; (2) a correção das leituras não mapeadas; (3) o tempo de
   construção de cada pipeline no log, acima de um limiar; (4) o roteamento compacto, com o tamanho do módulo medido na
   nuvem, para a primeira carga. Nenhum dos três últimos tem pedido ainda.
+- **O item (3) já existe na branch `speed` e não se pede de novo** (aviso do planejador de lá, 2026-11-14; conferido:
+  `b1456cd2..3ee5b043` estão em `origin/speed`, descritos em `docs/speed-round.md` V4.3 a V4.5 de lá). O V4 mede a
+  espera da thread do Vulkan por compute não construído, que é o mecanismo de 7.9.57, e o tempo do driver por
+  pipeline: linha `[Shaders] load:` na carga, `Shader builds:` no relatório periódico e `[Shaders] slow:` acima de 50 ms.
+  Chega ao `dev` quando a `speed` vier; até lá a hipótese de 7.9.57 continua sem o tempo do driver medido.
+- **Encaixe dessas linhas nos níveis do relatório** (`back-thread-split-plan.md` 3.29; sugestão do planejador da
+  `speed`, aceita): grupo novo `shaders`, com `Shader builds:` no nível médio; `[Shaders] slow:` em qualquer nível (são
+  raras: acima de 50 ms, no máximo 200 por partida); `[Shaders] load:` sempre. Quem fizer o rebase da `speed` sobre o
+  `dev` aplica isso, e acerta o `perf_report.py`, que as duas linhas de trabalho mudam.
 
 ### Pendências de localização
 
