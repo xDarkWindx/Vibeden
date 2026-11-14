@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `bloqueado`; decisão do usuário em 15.12; fechamento revisto em 15.13, delta final de CL-B1/B2 com o revisor | revisor | 15.10 a 15.13 |
+| Consumidor de command lists GPU, seção 15 | `bloqueado`; corte/base de 15.12 aceitos; falta inicialização da proveniência (CL-B2) e alinhar o limite adicional de 15.13 6(i) (CL-B1) | planejador | 15.14 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -2061,3 +2061,74 @@ entradas positivas por segundo no Bananza.
 
 **Pare se:** como 15.8, mais: a proveniência precisar de algo além do cache de buffers; ou a página de uma entrada
 positiva não puder entrar no conjunto pela trás antes da composição.
+
+### 15.14 Parecer do delta de CL-B1/B2 dentro da decisão do usuário (revisor, 2026-11-14; sobre `1c5147f`)
+
+**Veredito:** bloqueado. [B] abertos nesta peça: CL-B1 (somente o limite adicional do passo 6(i)) e CL-B2
+(inicialização incompleta da proveniência). Nenhum [B] novo independente. Caixa 36; fechamento 15.13, decisão 15.12.
+
+**Decisão respeitada, sem reabrir a divergência:** o corte é o último ponto de espera do host definido em 15.12; a base
+é a cópia da submissão, sobreposta pela proveniência GPU. Produtor posterior ao corte pode ou não entrar. Não exijo a
+versão antiga de 4.2 nem que `no_dependency`/`producer_after_wait_new_page` tenham o resultado antigo. Reuso CPU sobre
+palavra GPU, remapeamento e retomada são limites aceitos pelo usuário, com contador; não bloqueiam por si a etapa 1.
+O grau da fonte sobre o hardware continua o registrado na decisão, sem pretensão de verificação nova do manual.
+
+**Partes atendidas (verificado por leitura):**
+- **CL-B1, corte:** `FenceAction::Acquire` foi removido, coerente com `ProcessFenceActionMethod` local, que só agenda
+  `ReleaseFences` e não satisfaz a condição. O alvo da entrada `sync`, `Publish`/espera antes do negativo e reset junto
+  das posições atendem ao recorte decidido. Acquires já satisfeitos usam o dreno existente; não se exige protocolo
+  novo de canal pendente nesta etapa. A fronteira de produtores de outro canal fica como 15.12 decidiu.
+- **CL-B1, efeitos por escrita:** a memoização ficou restrita aos bits pegajosos; os passos 3/4 executam novamente os
+  efeitos de nova escrita, incluindo intervalo sujo e `memory_tracker.MarkRegionAsGpuModified`. Isso atende ao
+  requisito que `DownloadBufferMemory` efetivamente usa (`ForEachDownloadRangeAndClear` + interseções sujas), e ao
+  caso de escrita nova após flush sem mudança da geração de páginas de lista. O conjunto ordenado reduz a varredura.
+- **CL-B2, depois de conhecida a página:** o registro separado sobrevive ao flush e deixa os dois positivos A1/A1
+  corretos quando a faixa foi incorporada antes do primeiro download. O nome `cut`, sem `exact`, e os contadores de
+  reuso aplicado/segurado seguem a decisão. A trava do cache é necessária também ao consultar proveniência nos avisos
+  de CPU: o `OnCPUWrite` existente pode retornar antes de aplicar o aviso, e o desenho agora o inclui explicitamente.
+- **CL-B3/B4:** continuam fora da etapa 1 síncrona; o download existente usa `ReadDownload`, sem staging privado novo.
+
+**O que ainda falta dentro do contrato decidido:**
+
+- **[B] CL-B2 — proveniência perdida antes de a página virar lista.** O passo 4 só começa a registrar uma página
+  quando ela já é conhecida como lista; na primeira leitura positiva recupera apenas o que ainda estiver em
+  `gpu_modified_ranges` e intersectar aquela entrada. **Contraexemplo permitido por 15.13:** uma entrada já submetida
+  guarda A0; P escreve A1, antes do corte aceito; uma leitura da CPU faz download de A1 antes do primeiro fetch da lista;
+  `DownloadBufferMemory` remove a faixa suja. O bitmap continua positivo, mas a página ainda não tinha proveniência:
+  na primeira composição o conjunto recuperado é vazio, portanto sai A0. Não houve reescrita CPU, remapeamento ou
+  retomada: nenhum dos três limites de 15.12 cobre esse caso. A memória já tem A1, mas o consumidor não sabe quais
+  palavras devem substituir o snapshot. O teste de “leitura da CPU que limpa a faixa” exigido pelo próprio fechamento
+  precisa começar **antes** da inscrição da página, não só depois dela.
+  Há uma lacuna relacionada: o primeiro fetch incorpora apenas faixas que cortam a entrada; uma escrita anterior em
+  outra região da mesma página não entra automaticamente na proveniência só porque a página passou a ser conhecida.
+  O passo 5(a) lê sujeira, mas 5(c) sobrepõe somente a proveniência; é preciso fechar como essa faixa é incorporada.
+  **Evidência (verificado):** `BufferCache::DownloadBufferMemory`, `gpu_modified_ranges.Subtract` após selecionar as
+  cópias; 15.13 passos 3, 4 e 5(a–c). É o mesmo requisito de proveniência persistente de CL-B2, não retorno à versão de 4.2.
+  **Fecha quando:** garantir que a proveniência necessária a uma entrada não é perdida por download anterior à sua
+  primeira classificação, e definir a incorporação de todas as faixas relevantes anteriores à inscrição da página.
+  A solução pode antecipar o registro ou preservar informação suficiente por outra forma; não imponho um ledger
+  global. Casos dirigidos: A0 submetido/P→A1/CPU-read→download/corte/fetch deve consumir A1; e duas regiões da mesma
+  página escritas antes da inscrição, consumidas por entradas diferentes. Oráculo independente e mutação que perca
+  esse histórico. O caso já resolvido (página conhecida antes do flush) permanece como controle.
+
+- **[B] CL-B1 — 6(i) acrescenta um limite não enumerado em 15.12.** O passo admite que a primeira lista use snapshot
+  sem bytes GPU fora da janela de storage, prosseguindo com aviso. A decisão 15.12 autoriza reuso CPU sobre palavra
+  GPU, remapeamento e retomada; não enumera primeira leitura fora da janela. Esse ponto já estava aceito sem
+  divergência como reparo necessário em 15.11, e continua independente da escolha do corte/base. Os bits largos do
+  passo 2 fazem a entrada ser positiva, mas não recuperam dados nunca marcados para download. Registrar a página
+  depois não corrige a primeira execução. Renomear a política também não amplia a decisão do usuário.
+  **Fecha quando:** cobrir essa primeira leitura dentro do contrato escolhido, sem executar palavras incompletas;
+  ou registrar uma decisão explícita do usuário que inclua esse **quarto limite**, com o contador, o alcance e o que
+  o retoma. Isso não pede nova discussão sobre o corte ou a base. O teste de primeira leitura fora da janela deve
+  conferir o comportamento escolhido, além de observar um contador. A referência a produtores externos ao cache
+  continua como risco preexistente declarado; não foi usada aqui como bloqueante novo nem como razão para reabrir 15.12.
+
+**Limites do parecer:** não transformo os contadores aceitos pelo usuário em exigência de preservar versões nos três
+casos dispensados; o futuro diff apenas terá de demonstrar que esses contadores existem e não afirmam garantia que
+não foi implementada. As medidas/estimativas e a pendência de fonte de CL-D3 continuam como em 15.10; nenhum achado
+novo de desempenho foi criado. Os testes listados são critérios para a execução futura, não resultados medidos.
+
+**Rodou:** só leitura de 15.11–15.13, da decisão, de `OnCPUWrite`, `DownloadBufferMemory`, efeitos de storage e pontos
+locais de espera/publicação; `git diff --check` limpo. **Não rodou:** modelos/harnesses antigos, mutações, MSVC, GPU,
+jogo ou A/B: não há código novo e a decisão de versão não foi sondada de novo. Os contraexemplos são deduções do
+protocolo, não medições de jogo. Próximos ids continuam CL-B5/D4. Volta só o delta desses requisitos restantes.
