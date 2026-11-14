@@ -103,6 +103,16 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   decidir nada.
 - **Outra sessão mexeu no `vibeden.ps1` em 2026-11-14 (`afc60507..e80b389d`):** perfil composto e variável digitada no
   `run`. Empurra direto no `dev`: sempre `git fetch origin dev` e conferir antes de cada push.
+- **Fase 2 de M17, etapa A: o codador parou no aceite e o planejador ajustou o desenho (2026-11-14).** Na branch
+  `refactor-lowering` (`89dabad2`, `426ff4e8`, `a90ba798`, relato em 7.9.47 **só na branch**): as regras de 7.9.46 dão
+  142 a 164 descritores nos cinco programas, não 82 a 106. Causa: a regra que eu acrescentei ("a base pode ser phi de
+  imediatos") cria arrays de campos escalares e de merges de registrador (bases 8, 2048, 4096). **Decisão: só base
+  imediata cria array; folha de base em phi só vale se cair num array já declarado por base imediata no mesmo programa, e
+  não cria descritor; a que não cair é contada como folha não declarada.** Esperado: 66 a 106 descritores, cabe em 128.
+  O codador retomou com essa regra e a transcreve em 7.9.48 da branch (o arquivo é disputado; o planejador confere o
+  texto ao ler). Dados dele para a etapa B: ~8 KB de SPIR-V por base de roteamento (módulos de ~1 MB), 102 a 118 palavras
+  de cbuf distintas mais 10 a 46 entradas de tabela por dispatch. Achado lateral: 3 programas do FE com ponteiro
+  carregado cujo holder não é de cbuf.
 - **Chegada de 2026-11-14 (`native-shader-gaps.md` S16.36):** logs dos braços e do FE, Bananza, Pokopia e Mario
   Tennis no código unificado, e o dump com 1.448 nativos aceitos do Ocarina (zip em 8.524 arquivos, 32,4 MiB). FE sem
   regressão demonstrada (aviso cedo, não é a conferência do `main`). **Fila depois do codador:** um subagente de leitura
