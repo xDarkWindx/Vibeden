@@ -569,7 +569,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         STATS_LINE(Storage, Medium, mismatches_rose,
                  "Native storage bindings (7.9.2): {:.0f}/s ({:.0f}/s written, {:.0f}/s read), written {:.2f} MiB/s ({:.1f} KiB per bound binding), "
                  "read {:.2f} MiB/s; clipped so far {}; null so far: unmapped {}, no contiguous run {}, empty range {}, "
-                 "table holder null {}, table entry unmapped {}, table entry null {}; "
+                 "table holder null {}, table entry unmapped {}, table entry null {}, slot unmapped {}; "
                  "table entries (7.9.42) {:.0f}/s, of them in GPU-written memory {:.0f}/s; "
                  "dispatches with more than 32 storage buffers (7.9.50) {:.0f}/s, their storage bindings {:.0f}/s, "
                  "of them null {:.0f}/s; "
@@ -590,6 +590,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                  native_storage_null[static_cast<size_t>(NativeStorageNull::TableHolderNull)].load(std::memory_order_relaxed),
                  native_storage_null[static_cast<size_t>(NativeStorageNull::TableEntryUnmapped)].load(std::memory_order_relaxed),
                  native_storage_null[static_cast<size_t>(NativeStorageNull::TableEntryNull)].load(std::memory_order_relaxed),
+                 native_storage_null[static_cast<size_t>(NativeStorageNull::SlotUnmapped)].load(std::memory_order_relaxed),
                  per_s(table_entries), per_s(table_gpu_written),
                  per_s(wide_dispatches), per_s(wide_bindings), per_s(wide_nulls),
                  per_s(native_dispatches),

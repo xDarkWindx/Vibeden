@@ -255,6 +255,9 @@ enum class NativeStorageNull : u8 {
     TableHolderNull,    ///< the constant buffer word that points to the table is null
     TableEntryUnmapped, ///< the table entry (holder + indirect offset) is not mapped
     TableEntryNull,     ///< the table entry is a null pointer
+    // Inventory 7.9.59: the constant buffer word of the slot is not mapped (table_entry.h, ResolveSlotWord). Last, so
+    // the reasons before it keep their place in the report line and in its parsers.
+    SlotUnmapped, ///< the constant buffer word of the storage slot is not mapped
     Count,
 };
 
@@ -272,6 +275,8 @@ enum class NativeStorageNull : u8 {
         return "table entry unmapped";
     case NativeStorageNull::TableEntryNull:
         return "table entry null";
+    case NativeStorageNull::SlotUnmapped:
+        return "slot unmapped";
     case NativeStorageNull::Count:
         break;
     }
@@ -293,11 +298,13 @@ enum class NativeStorageNull : u8 {
         return HealthSign::NativeNullTableEntryUnmapped;
     case NativeStorageNull::TableEntryNull:
         return HealthSign::NativeNullTableEntryNull;
+    case NativeStorageNull::SlotUnmapped:
+        return HealthSign::NativeNullSlotUnmapped;
     case NativeStorageNull::Count:
         break;
     }
     // Count is not a reason; the null binding is still counted, under the last reason, rather than not at all.
-    return HealthSign::NativeNullTableEntryNull;
+    return HealthSign::NativeNullSlotUnmapped;
 }
 
 /// Process totals of null native bindings, by reason (shown with the clips in the "Native storage bindings" line).

@@ -1079,6 +1079,7 @@ TEST_CASE("A table entry resolves only through a nonzero holder and a mapped ent
     REQUIRE(VideoCommon::Name(NativeStorageNull::TableHolderNull)=="table holder null");
     REQUIRE(VideoCommon::Name(NativeStorageNull::TableEntryUnmapped)=="table entry unmapped");
     REQUIRE(VideoCommon::Name(NativeStorageNull::TableEntryNull)=="table entry null");
+    REQUIRE(VideoCommon::Name(NativeStorageNull::SlotUnmapped)=="slot unmapped");
 }
 
 TEST_CASE("A storage binding behind a pointer table binds the entry as a native pointer and counts its nulls", "[storage-cache]") {
@@ -1154,11 +1155,12 @@ TEST_CASE("Storage report carries the table entry counters and their null reason
     VideoCommon::native_storage_null[static_cast<size_t>(NativeStorageNull::TableHolderNull)]=3;
     VideoCommon::native_storage_null[static_cast<size_t>(NativeStorageNull::TableEntryUnmapped)]=5;
     VideoCommon::native_storage_null[static_cast<size_t>(NativeStorageNull::TableEntryNull)]=7;
+    VideoCommon::native_storage_null[static_cast<size_t>(NativeStorageNull::SlotUnmapped)]=11; // inventory 7.9.59
     BS::shared.native_table_entry_bindings=40;
     BS::shared.native_table_entry_gpu_written=8;
     ReportStorage(4);
     INFO(report);
-    REQUIRE(report.find("empty range 0, table holder null 3, table entry unmapped 5, table entry null 7;")!=std::string::npos);
+    REQUIRE(report.find("empty range 0, table holder null 3, table entry unmapped 5, table entry null 7, slot unmapped 11;")!=std::string::npos);
     REQUIRE(report.find("table entries (7.9.42) 10/s, of them in GPU-written memory 2/s;")!=std::string::npos);
     ReportStorage(4);
     REQUIRE(report.find("table entries (7.9.42) 0/s, of them in GPU-written memory 0/s;")!=std::string::npos);

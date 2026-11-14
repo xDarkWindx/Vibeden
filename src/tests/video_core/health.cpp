@@ -258,6 +258,9 @@ TEST_CASE("Each null reason of a native storage binding has its own sign", "[hea
     REQUIRE(VideoCommon::HealthSignOf(NativeStorageNull::TableEntryUnmapped) ==
             HealthSign::NativeNullTableEntryUnmapped);
     REQUIRE(VideoCommon::HealthSignOf(NativeStorageNull::TableEntryNull) == HealthSign::NativeNullTableEntryNull);
+    REQUIRE(VideoCommon::HealthSignOf(NativeStorageNull::SlotUnmapped) == HealthSign::NativeNullSlotUnmapped);
+    REQUIRE(VideoCommon::EntryOf(HealthSign::NativeNullSlotUnmapped).name == "native_null_slot_unmapped");
+    REQUIRE(VideoCommon::EntryOf(HealthSign::NativeNullSlotUnmapped).weighs);
 }
 
 TEST_CASE("The reason of a refused texture entry follows IsValidEntry's order", "[health]") {

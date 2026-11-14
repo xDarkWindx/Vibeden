@@ -219,6 +219,7 @@ HEALTH = (
     Sign('storage', 'null, table holder null', _nullso('table holder null'), 'last', True),
     Sign('storage', 'null, table entry unmapped', _nullso('table entry unmapped'), 'last', True),
     Sign('storage', 'null, table entry null', _nullso('table entry null'), 'last', True),
+    Sign('storage', 'null, slot unmapped (7.9.59)', _nullso('slot unmapped'), 'last', True),
     Sign('storage', 'table entries (7.9.42)', r'table entries \(7\.9\.42\) (\d+)/s', 'range', True),
     Sign('storage', 'table entries in GPU-written memory', r'of them in GPU-written memory (\d+)/s', 'range', True),
     Sign('storage', 'dispatches with more than 32 storage buffers (7.9.50)', r'dispatches with more than 32 storage buffers \(7\.9\.50\) (\d+)/s', 'range', True),

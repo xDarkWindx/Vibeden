@@ -39,8 +39,8 @@ per-second value over the reports; `range` is over the reports where it is not z
 (captures, with the values when there are 8 or fewer).
 
 Absent is not zero: a sign that lives in a per-second report (`stats`) says `not in this log: ...` when the log has
-reports but this build never printed that field (the 7.9.50 fields and `depth compare off by policy (S16.37)` in older
-logs), or `not in this log, outside the level (L): ...` when the report headers say a level below `full`, and a log with no `Back thread:` report says `statistics off` for those instead of printing zeros. The warnings
+reports but this build never printed that field (the 7.9.50 fields, `depth compare off by policy (S16.37)` and the
+`slot unmapped` reason of `null so far`, inventory 7.9.59, in older logs), or `not in this log, outside the level (L): ...` when the report headers say a level below `full`, and a log with no `Back thread:` report says `statistics off` for those instead of printing zeros. The warnings
 (untracked global accesses, `Software HMMA requires`, `Lane operation in a ... program`, `Storage buffer limit`, the
 form-bit warnings, `... is past the pool`, `Buffer-backed texture entry`) are counted with or without the statistics.
 Policies: the last `[Policy] effective` line, every entry whose origin is not `default`.
@@ -88,6 +88,9 @@ Mutations and the effect on published numbers: `docs/perf-ledger.md` 3, items 6 
 
 ## History
 
+- 2026-11-14, null reason `slot unmapped` (inventory 7.9.59): one `HEALTH` entry, `null, slot unmapped (7.9.59)`, read from
+  `null so far` where the emulator prints it last, so `null, unmapped` still reads the first reason; one test (the reason
+  read, the first reason unchanged, absent in an older line).
 - 2026-11-14, health signs and tail (this delivery; `validation-log.md`): `python3 -I tools/perf-report/test_perf_report.py`
   26 tests (6 old, 20 new: every kind of sign, absent against zero, statistics off, the policies, the tail figures by hand,
   the stretch rule with its bridge and its holes, loading and menu excluded with counts, `--from/--to`, no tail when it

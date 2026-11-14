@@ -1405,7 +1405,8 @@ Partida saudável: `... not zero: 0 (storage 0, textures 0, rejections 0, transl
 entrada é `nome=programas/ocorrências`; uma gravidade vazia imprime `none`.
 
 **Sinais (`health.h`).** storage: `native_null_unmapped`, `native_null_no_contiguous_run`, `native_null_empty_range`,
-`native_null_table_holder_null`, `native_null_table_entry_unmapped`, `native_null_table_entry_null`, `native_clipped`,
+`native_null_table_holder_null`, `native_null_table_entry_unmapped`, `native_null_table_entry_null`,
+`native_null_slot_unmapped` (desde `gpu-contract-inventory.md` 7.9.59), `native_clipped`,
 `uniform_unmapped`, `nvn_null_unmapped`, `nvn_null_size_zero`, `nvn_no_size_word` (não pesa), `nvn_clipped_at_ceiling`.
 textures: `view_index_past_pool`, `sampler_index_past_pool`, `view_null_address_zero` (não pesa, sem aviso),
 `view_null_address_out_of_range` (sem aviso), `view_null_unmapped`, `view_null_no_image`. rejections: `draw_no_pipeline`,

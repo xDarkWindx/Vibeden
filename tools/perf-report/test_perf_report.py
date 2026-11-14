@@ -131,13 +131,15 @@ def rep(t, draws=50000, extra=''):
     return f'[{t:12.6f}] HW.GPU <Info> x: Back thread: {draws} draws/s; busy 50.0%, other busy 10.0%{extra}'
 
 
-def storage_line(t, clipped=0, unmapped=0, entries=0, wide=None):
+def storage_line(t, clipped=0, unmapped=0, entries=0, wide=None, slot=0):
+    # slot: the reason of inventory 7.9.59 (None: a line from before it, which does not have the field)
+    slot_text = '' if slot is None else f', slot unmapped {slot}'
     wide_text = '' if wide is None else (f'dispatches with more than 32 storage buffers (7.9.50) {wide}/s, their storage '
                                         f'bindings {wide}/s, of them null 0/s; ')
     return (f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Native storage bindings (7.9.2): 5/s (1/s written, 4/s read), '
             f'written 1.00 MiB/s (1.0 KiB per bound binding), read 1.00 MiB/s; clipped so far {clipped}; null so far: '
             f'unmapped {unmapped}, no contiguous run 0, empty range 0, table holder null 0, table entry unmapped 0, '
-            f'table entry null 0; table entries (7.9.42) {entries}/s, of them in GPU-written memory 0/s; {wide_text}'
+            f'table entry null 0{slot_text}; table entries (7.9.42) {entries}/s, of them in GPU-written memory 0/s; {wide_text}'
             'native dispatches recorded 1/s; memo mismatches so far (x): native storage 0, storage resolution 0, uniform 0')
 
 
@@ -194,6 +196,15 @@ class HealthSigns(unittest.TestCase):
         text = health([rep(5), storage_line(6, clipped=3, unmapped=10), storage_line(10, clipped=5, unmapped=40)])
         self.assertIn('clipped so far: 5 (last value of the counter)', text)
         self.assertIn('null, unmapped: 40 (last value of the counter)', text)
+
+    def test_slot_unmapped_is_its_own_reason_and_absent_in_older_lines(self):
+        # Inventory 7.9.59: the reason is last in "null so far"; "null, unmapped" still reads the first reason.
+        text = health([rep(5), storage_line(6, unmapped=2), storage_line(10, unmapped=3, slot=6)])
+        self.assertIn('null, slot unmapped (7.9.59): 6 (last value of the counter)', text)
+        self.assertIn('null, unmapped: 3 (last value of the counter)', text)
+        older = health([rep(5), storage_line(6, unmapped=3, slot=None)])
+        self.assertIn('not in this log: null, slot unmapped (7.9.59)', older)
+        self.assertIn('null, unmapped: 3 (last value of the counter)', older)
 
     def test_range_is_over_the_reports_where_it_is_not_zero(self):
         text = health([rep(5), storage_line(6, entries=0), storage_line(10, entries=6300), storage_line(14, entries=6800),
