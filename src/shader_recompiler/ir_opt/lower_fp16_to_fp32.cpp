@@ -131,7 +131,12 @@ IR::Opcode Replace(IR::Opcode op) {
 void LowerFp16ToFp32(IR::Program& program) {
     for (IR::Block* const block : program.blocks) {
         for (IR::Inst& inst : block->Instructions()) {
-            inst.ReplaceOpcode(Replace(inst.GetOpcode()));
+            const IR::Opcode before{inst.GetOpcode()};
+            const IR::Opcode after{Replace(before)};
+            if (after != before) {
+                program.info.degradations.Record(Degradation::Fp16LoweredToFp32);
+            }
+            inst.ReplaceOpcode(after);
         }
     }
 }

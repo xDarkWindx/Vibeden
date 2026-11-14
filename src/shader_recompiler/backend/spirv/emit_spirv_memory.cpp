@@ -80,7 +80,7 @@ void WriteStorageByCasLoop(EmitContext& ctx, const IR::Value& binding, const IR:
 // Sub-word stores through a raw 64-bit address update the containing aligned word atomically.
 void WriteGlobalSubword(EmitContext& ctx, Id address, Id value, u32 bits) {
     if (!ctx.profile.support_int64) {
-        LOG_WARNING(Shader_SPIRV, "Int64 not supported, ignoring memory operation");
+        ctx.Degrade(Degradation::GlobalMemoryWithoutInt64);
         return;
     }
     const Id aligned{ctx.OpBitwiseAnd(ctx.U64, address, ctx.Constant(ctx.U64, ~u64{3}))};
@@ -94,7 +94,7 @@ void WriteGlobalSubword(EmitContext& ctx, Id address, Id value, u32 bits) {
 // element (little endian); a naturally aligned element never straddles two words.
 Id LoadGlobalSubword(EmitContext& ctx, Id address, u32 bits, bool is_signed) {
     if (!ctx.profile.support_int64) {
-        LOG_WARNING(Shader_SPIRV, "Int64 not supported, ignoring memory operation");
+        ctx.Degrade(Degradation::GlobalMemoryWithoutInt64);
         return ctx.Const(0u);
     }
     const Id aligned{ctx.OpBitwiseAnd(ctx.U64, address, ctx.Constant(ctx.U64, ~u64{3}))};
@@ -128,7 +128,7 @@ Id EmitLoadGlobal32(EmitContext& ctx, Id address) {
     if (ctx.profile.support_int64) {
         return ctx.OpFunctionCall(ctx.U32[1], ctx.load_global_func_u32, address);
     }
-    LOG_WARNING(Shader_SPIRV, "Int64 not supported, ignoring memory operation");
+    ctx.Degrade(Degradation::GlobalMemoryWithoutInt64);
     return ctx.Const(0u);
 }
 
@@ -136,7 +136,7 @@ Id EmitLoadGlobal64(EmitContext& ctx, Id address) {
     if (ctx.profile.support_int64) {
         return ctx.OpFunctionCall(ctx.U32[2], ctx.load_global_func_u32x2, address);
     }
-    LOG_WARNING(Shader_SPIRV, "Int64 not supported, ignoring memory operation");
+    ctx.Degrade(Degradation::GlobalMemoryWithoutInt64);
     return ctx.Const(0u, 0u);
 }
 
@@ -144,7 +144,7 @@ Id EmitLoadGlobal128(EmitContext& ctx, Id address) {
     if (ctx.profile.support_int64) {
         return ctx.OpFunctionCall(ctx.U32[4], ctx.load_global_func_u32x4, address);
     }
-    LOG_WARNING(Shader_SPIRV, "Int64 not supported, ignoring memory operation");
+    ctx.Degrade(Degradation::GlobalMemoryWithoutInt64);
     return ctx.Const(0u, 0u, 0u, 0u);
 }
 
@@ -169,7 +169,7 @@ void EmitWriteGlobal32(EmitContext& ctx, Id address, Id value) {
         ctx.OpFunctionCall(ctx.void_id, ctx.write_global_func_u32, address, value);
         return;
     }
-    LOG_WARNING(Shader_SPIRV, "Int64 not supported, ignoring memory operation");
+    ctx.Degrade(Degradation::GlobalMemoryWithoutInt64);
 }
 
 void EmitWriteGlobal64(EmitContext& ctx, Id address, Id value) {
@@ -177,7 +177,7 @@ void EmitWriteGlobal64(EmitContext& ctx, Id address, Id value) {
         ctx.OpFunctionCall(ctx.void_id, ctx.write_global_func_u32x2, address, value);
         return;
     }
-    LOG_WARNING(Shader_SPIRV, "Int64 not supported, ignoring memory operation");
+    ctx.Degrade(Degradation::GlobalMemoryWithoutInt64);
 }
 
 void EmitWriteGlobal128(EmitContext& ctx, Id address, Id value) {
@@ -185,7 +185,7 @@ void EmitWriteGlobal128(EmitContext& ctx, Id address, Id value) {
         ctx.OpFunctionCall(ctx.void_id, ctx.write_global_func_u32x4, address, value);
         return;
     }
-    LOG_WARNING(Shader_SPIRV, "Int64 not supported, ignoring memory operation");
+    ctx.Degrade(Degradation::GlobalMemoryWithoutInt64);
 }
 
 Id EmitLoadStorageU8(EmitContext& ctx, const IR::Value& binding, const IR::Value& offset) {

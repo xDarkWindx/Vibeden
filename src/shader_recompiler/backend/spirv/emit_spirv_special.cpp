@@ -168,7 +168,7 @@ void EmitEmitVertex(EmitContext& ctx, const IR::Value& stream) {
     } else if (stream.IsImmediate()) {
         ctx.OpEmitStreamVertex(ctx.Def(stream));
     } else {
-        LOG_WARNING(Shader_SPIRV, "Stream is not immediate");
+        ctx.Degrade(Degradation::GeometryStreamNotImmediate);
         ctx.OpEmitStreamVertex(ctx.u32_zero_value);
     }
     // Restore fixed pipeline point size after emitting the vertex
@@ -184,7 +184,7 @@ void EmitEndPrimitive(EmitContext& ctx, const IR::Value& stream) {
     } else if (stream.IsImmediate()) {
         ctx.OpEndStreamPrimitive(ctx.Def(stream));
     } else {
-        LOG_WARNING(Shader_SPIRV, "Stream is not immediate");
+        ctx.Degrade(Degradation::GeometryStreamNotImmediate);
         ctx.OpEndStreamPrimitive(ctx.u32_zero_value);
     }
 }

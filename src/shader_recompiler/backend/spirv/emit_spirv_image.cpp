@@ -46,7 +46,11 @@ void DecorateNonUniform(EmitContext& ctx, Id object) {
 
 [[nodiscard]] bool MarkNonUniform(EmitContext& ctx, Id idx, const IR::Value& index,
                                   NonUniformKind kind) {
-    if (index.IsImmediate() || !IsNonUniformSupported(ctx.profile, kind)) {
+    if (index.IsImmediate()) {
+        return false;
+    }
+    if (!IsNonUniformSupported(ctx.profile, kind)) {
+        ctx.Degrade(Degradation::NonUniformDecorationOmitted);
         return false;
     }
     DecorateNonUniform(ctx, idx);
@@ -98,7 +102,7 @@ public:
         }
         const std::array values{offset.InstRecursive(), offset2.InstRecursive()};
         if (!values[0]->AreAllArgsImmediates() || !values[1]->AreAllArgsImmediates()) {
-            LOG_WARNING(Shader_SPIRV, "Not all arguments in PTP are immediate, ignoring");
+            ctx.Degrade(Degradation::GatherOffsetsIgnored);
             return;
         }
         const IR::Opcode opcode{values[0]->GetOpcode()};
@@ -219,6 +223,8 @@ private:
         }
         if (runtime_offset_allowed) {
             Add(spv::ImageOperandsMask::Offset, ctx.Def(offset));
+        } else {
+            ctx.Degrade(Degradation::TextureOffsetDropped);
         }
     }
 
@@ -571,6 +577,9 @@ Id EmitImageSampleImplicitLod(EmitContext& ctx, IR::Inst* inst, const IR::Value&
         // We can't use implicit lods on non-fragment stages on SPIR-V. Maxwell hardware behaves as
         // if the lod was explicitly zero.  This may change on Turing with implicit compute
         // derivatives
+        if (info.has_bias != 0) {
+            ctx.Degrade(Degradation::ImplicitLodBiasDropped);
+        }
         const Id lod{ctx.Const(0.0f)};
         const ImageOperands operands(ctx, false, true, info.has_lod_clamp != 0, lod, offset);
         color = Emit(&EmitContext::OpImageSparseSampleExplicitLod,
@@ -611,6 +620,9 @@ Id EmitImageSampleDrefImplicitLod(EmitContext& ctx, IR::Inst* inst, const IR::Va
     } else {
         // Implicit lods in compute behave on hardware as if sampling from LOD 0.
         // This check is to ensure all drivers behave this way.
+        if (info.has_bias != 0) {
+            ctx.Degrade(Degradation::ImplicitLodBiasDropped);
+        }
         const Id lod{ctx.Const(0.0f)};
         const ImageOperands operands(ctx, false, true, false, lod, offset);
         return Emit(&EmitContext::OpImageSparseSampleDrefExplicitLod,
@@ -737,7 +749,7 @@ Id EmitImageGradient(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, I
 Id EmitImageRead(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id coords) {
     const auto info{inst->Flags<IR::TextureInstInfo>()};
     if (info.image_format == ImageFormat::Typeless && !ctx.profile.support_typeless_image_loads) {
-        LOG_WARNING(Shader_SPIRV, "Typeless image read not supported by host");
+        ctx.Degrade(Degradation::TypelessImageReadNull);
         return ctx.ConstantNull(ctx.U32[4]);
     }
     const auto [image, is_integer] = Image(ctx, index, info);
