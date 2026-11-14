@@ -12,9 +12,11 @@ Atualizado: 2026-11-14, tarde · `dev` no commit deste handoff · `main` em `8c3
   leituras de GPU não mapeada da ligação de storage com `bind` (453 `assert false` por partida); o roteamento compacto
   para a primeira carga. **O tempo de construção de cada pipeline no log já existe na `speed` (V4 de
   `docs/speed-round.md` de lá): não pedir de novo.** No rebase da `speed` sobre o `dev`: grupo `shaders` nos níveis do
-  relatório e o `perf_report.py`, que os dois lados mudam (7.9.58). **Em implementação:** níveis e grupos do
-  relatório de estatísticas (`back-thread-split-plan.md` 3.29 e 3.30; fechado sem parecer commitado, por ordem do
-  usuário; parecer e revisão do diff devidos).
+  relatório e o `perf_report.py`, que os dois lados mudam (7.9.58). **Entregue e no `dev`:** níveis e grupos do
+  relatório de estatísticas (`back-thread-split-plan.md` 3.29 a 3.32; `3e19b3f..4be408d`); fechado e integrado sem parecer
+  commitado, por ordem do usuário: parecer do desenho e do diff devidos (`inbox/reviewer.md` item 30). **O perfil `base`
+  agora escreve só o básico**: os roteiros de `windows-pending.md` dizem o nível que cada linha pede. **Ordem do usuário
+  (2026-11-14): deixar tudo funcionando no `dev` e levar ao `main`; a `speed` se adapta depois.**
 - **2026-11-14, noite (planejador do `dev`): os bloqueantes dos pareceres do dia estão corrigidos e entregues.**
   Fechados pelo revisor: 7.9-B9, S16-B1, R1-B1, R5-B1, R1-B2 e Stats-B1 (este espera só o Windows, `windows-pending.md`).
   **Com o revisor, como delta (`inbox/reviewer.md` item 28):** o resto de S16-B2 (`native-shader-gaps.md` S16.54 e

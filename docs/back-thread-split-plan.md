@@ -5,7 +5,7 @@
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
 | Smell-D19: reinício do relatório por partida | `aprovado`; Stats-B1 fechado; compila no MSVC (partida `093557` em `d1930fc`), falta a validação em duas partidas | usuário | 3.28; `windows-pending.md` |
-| Níveis e grupos do relatório de estatísticas | `em implementação`; desenho 3.29 fechado em 3.30 **sem parecer commitado** (o revisor parou por limite de uso; o usuário mandou seguir) | codador | 3.29, 3.30 |
+| Níveis e grupos do relatório de estatísticas | `entregue`; desenho 3.29 fechado em 3.30 **sem parecer commitado**; falta o parecer do desenho e do diff, o MSVC e uma partida | revisor | 3.29 a 3.32 |
 
 **Estado (2026-11-07, planejador).** Este plano nasceu no eden-fefw; o branch `perf/back-thread-split` e os commits
 das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do que vale hoje:
@@ -1007,6 +1007,29 @@ com espaço aparado e parte vazia ignorada; o alarme de `Acquire fence waits` us
 `[Mesh] ... program` sem alarme (recusa já vai ao log por `NoteRefusal`); total do serviço AM só quando não é zero; `perf_report` pega o
 bloco até o próximo cabeçalho ou o fim do log. Nenhuma condição de "Pare se" apareceu: os alarmes dos ajudantes não mudaram texto, a
 seleção não é lida por draw, nenhum consumidor novo do texto apareceu.
+
+### 3.32 Níveis e grupos: leitura do planejador e integração no `dev` (planejador, 2026-11-14)
+
+- **SHAs no `dev`** (a entrega foi rebaseada sobre `3e19b3f`; os de 3.31 são os de antes): `58087a0` analisador puro,
+  `aa03755` grupo, nível e alarme por linha, `0afcaea` cabeçalho e anúncio, `2ec480a` linha de mesh, `850c30f`
+  `perf_report`, `a535f50` harnesses, `e356475` perfis e `vibeden.ps1`, `5de2afd` docs, `22a7234` linha do serviço AM,
+  `4be408d` relato.
+- **Leitura (verificado no diff):** `back_stats_selection.h` é puro e faz o que 3.29 fecha (níveis pelos dois nomes,
+  vale o maior, parte desconhecida guardada para a linha de erro); `mode` sai da seleção com o mesmo significado, e
+  `Enabled()`, `VerifyBindingMemos()` e `Stamp()` não mudaram; o `STATS_LINE` avalia os argumentos nos três ramos
+  (esvaziamento, fora do nível, escrito), então todo `Take` roda em todo nível; `BeginSession` anuncia e dá erro para
+  parte não reconhecida; a linha `[Mesh] ... program` decide uma vez por pipeline. **Rodado pelo planejador:**
+  `back-stats-harness/run.sh` (13 casos, todas as execuções passam), `test_perf_report.py` (33 testes), `code_index
+  --check` (0 problemas), e o `perf_report.py --summary` novo sobre a partida `101549`: 19,18 FPS e 16,83 µs por draw,
+  os mesmos números do `.info` que a ferramenta antiga gravou, mais a linha `statistics level: not in the log`.
+  Mutações, `storage-cache-harness`, `frame-stats`, `mesh-state` e `msvc-check`: do relato.
+- **Fora do pedido, aceito:** os comentários de `buffer_cache.h` e `binding_memo.h` que diziam `=2` (ficariam errados).
+- **Pontos para a revisão do diff:** `selection` é global não constante só para o harness; duas bases novas dentro do
+  relatório (falhas de alocação do ASTC e divergências de memo), que o esvaziamento também avança; o contador da linha
+  do serviço AM é um membro simples de `IVi2Session` (conferir que `QueueNativeImage` roda sob a trava do serviço); que o
+  destrutor da sessão rode com o log vivo é dedução de um log.
+- **Não rodou:** MSVC, jogo, PowerShell (a junção `1,2` no `vibeden.ps1` é só por leitura). **Sem parecer do papel
+  revisor**, nem do desenho nem do diff: `inbox/reviewer.md`, item 30.
 
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 

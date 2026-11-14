@@ -199,3 +199,17 @@ Resposta: modelo 4.4; a resposta é o commit do parecer.
     **Também, sem rodada própria:** `gpu-contract-inventory.md` 7.9.57, a análise da partida `093557` (a carga do Ocarina
     para ~27 s em cada compute da fase 2 de M17; a hipótese de causa e o que a derrubaria). O desenho do roteamento
     compacto vem depois da partida de confirmação.
+
+30. **Níveis e grupos do relatório de estatísticas, diff (2026-11-14):** o desenho do item 29 foi fechado e implementado
+    sem o parecer commitado (a sessão do revisor parou por limite de uso; o usuário mandou seguir). O parecer pode
+    cobrir desenho e diff de uma vez.
+
+```text
+Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
+Peça: níveis e grupos do relatório de estatísticas, desenho e diff; nova.
+Faixa: `3e19b3f..4be408d` (10 commits; `22a7234`, a linha do serviço AM, é separável). Classe: localizada.
+Desenho ou fechamento: `back-thread-split-plan.md` 3.29 e 3.30. Relato: 3.31; leitura do planejador e SHAs: 3.32.
+Já rodou, não repetir: `validation-log.md`, a linha do codador e a do planejador de 2026-11-14 sobre essa faixa.
+Mecânicas desde o último lote: nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```
