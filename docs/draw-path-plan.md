@@ -9,9 +9,9 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
-| DP0 | medida: contadores do caminho do draw e simulação das formas de guardar | rodada feita e lida (7.3); recorte por tabela compacta `entregue` (7.2; falta MSVC e uma partida do Ocarina e do FE) | 7.2, 7.3 |
+| DP0 | medida: contadores do caminho do draw e simulação das formas de guardar | `encerrado`: rodada e recorte por tabela lidos (7.3) | 7.3 |
 | DP1 | geração por slot nos caches (view, imagem, sampler, buffer) | `em desenho` | 4.2, 7 |
-| DP2 | draw guardado, seção de texturas | `em desenho`; espera DP0 | 4, 7 |
+| DP2 | draw guardado, seção de texturas | `em desenho`, adiado: o recorte por tabela só passa o portão no Ocarina (7.3) | 4, 7.3 |
 | DP3 | draw guardado, seções de storage e de buffers | `em desenho`; espera DP2 no Windows | 4.4, 7 |
 | DP4 | uniformes: cópia de bytes iguais pulada; tradução do endereço | `aberto`; espera DP0 | 6, 7 |
 | DP5 | escritas de macro em bloco | `em desenho` (pré-desenho em `ocarina-walk-design.md` 5); espera DP0 | 5, 7 |
@@ -355,6 +355,26 @@ O que a rodada decide:
 Ordem que sai disto: (1) a simulação separada por draws com tabela, mais a leitura dos handlers `0x6c3` e `0x556`
 (baratos, decidem DP2 e adiam DP5); (2) DP2 restrito à tabela compacta, se o recorte passar o portão; (3) tradução do
 endereço dos uniformes (DP4); (4) DP3; DP5 só depois, se os dois handlers não explicarem as escritas.
+
+**Recorte por tabela compacta (planejador, 2026-11-14; partidas `194357` Ocarina e `194539` FE em
+`logs/2026-11-14-gpu-lists-cut-614ff48/`, `dev` `614ff486`; medido, uma partida, três relatórios iguais em ±1 ponto no
+Ocarina).** As duas rodaram com `gpu_written_lists=cut` no padrão (o FE a 7 a 8 FPS por isso, `gpu-produced-data-plan.md`
+15.22); a taxa é por draw e não deveria depender disso, mas no FE é hipótese até uma partida em `off`.
+
+| Draws com tabela, acerto guardando 1 / 2 / 4 / 8 | Ocarina, sacada | FE, praça |
+| --- | --- | --- |
+| palavras de handle | 54 / 64 / 70 / 70% | 23–30 / 28–35 / 31–40 / 32–45% |
+| ids de view e sampler | 58 / 72 / 81 / 84% | igual às palavras de handle |
+| idade dos acertos | 94% do mesmo quadro (handles) | 100% do mesmo quadro |
+
+- O portão de DP2 (≥ ~50% em dois jogos) **só passa no Ocarina**. Ganho estimado: ~4 a 5 ms por quadro no Ocarina
+  (teto de ~7 ms × 54 a 70%), ~2 a 3,5 ms no FE (teto de ~8,7 ms × 25 a 40%), nada no Bananza.
+- Guardar 4 por pipeline rende +16 pontos no Ocarina e +8 a 10 no FE sobre guardar 1: aqui N > 1 paga.
+- No FE quase nada se repete entre quadros nesses draws, e a tabela tem ~1.010 elementos a ~35 ns cada: ali o custo é
+  o tamanho da tabela, não a falta de memória do draw. Guardar o draw não é a resposta para o FE; a pergunta certa é
+  por que o draw liga 1.010 elementos (quantos o shader usa), a conferir no código antes de qualquer desenho.
+- **Decisão:** DP2 não vai a desenho fechado agora. Custa DP1 mais a separação dos efeitos (4.1) para ~4 ms num jogo.
+  Antes dele: os handlers `0x6c3` e `0x556`, a tradução do endereço dos uniformes e o tamanho da tabela do FE.
 
 ## 8. Aproveitar a obra (`AGENTS.md` 4): o que já estava documentado para esta área
 
