@@ -6002,6 +6002,147 @@ ligação por `(cbuf, deslocamento)` resolve as palavras; cada entrada pede as d
 **Não feito.** Etapa B (fora do pedido). Nenhuma rodada de jogo. A variante sem base em phi e a capacidade aumentada
 foram só sondas de rascunho (não commitadas).
 
+#### 7.9.48 M17, fase 2: ajuste do desenho fechado depois do relato da etapa A (planejador, 2026-11-14; decisão passada ao codador por mensagem e transcrita por ele)
+
+**Texto do planejador** (passado por mensagem ao codador em 2026-11-14; transcrito em português pelo codador, sem mudar o
+conteúdo). Substitui, no ponto 2 de 7.9.46, a frase "com `base` imediata **ou phi/select de imediatos** (cada folha válida
+é um array)", e os itens de aceite do zip de 7.9.46 que não puderam ser cumpridos.
+
+**Motivo.** A medida do codador (7.9.47): as regras de 7.9.46 ao pé da letra declaram 142 a 164 candidatos nos cinco
+computes. As bases em phi encontradas pelas phis do deslocamento foram `Phi(#3, #128)` (a prevista), `Phi(#8, #128)`,
+`Phi(#2048, #224)`, `Phi(#4096, #224)` e, no `46ead977825609d9`, `Phi(#137, #288)` de passo 64. O defeito é do desenho:
+o ponto 2 deixou "base que é phi/select de imediatos" criar arrays, e isso transforma campos escalares e outras junções de
+registrador em arrays de 16 slots (bases 8, 2048, 4096); a referência os poda com a pergunta de mapeamento, que nós não
+temos.
+
+**Regra que substitui "a base pode ser phi/select de imediatos".**
+1. **Só uma base imediata cria array** (as formas portadas, como na referência).
+2. Uma base que é phi/select de imediatos **não cria array nem descritor novo**. Cada folha L dela é tratada assim:
+   - L não é slot de ponteiro (não alinhada a 8, ou não abaixo de `MaxConstBufferSize`): ignorada; não pode guardar
+     ponteiro e não é contada em lugar nenhum.
+   - L está num array **declarado por base imediata em qualquer lugar do mesmo programa**, mesmo constant buffer e mesmo
+     passo (L == F.base + k * passo, com 0 <= k < `ARRAY_SLOTS`): a leitura é coberta por esse array; os candidatos dela
+     são os slots dos arrays declarados que ela alcança (L + j * passo, j de 0 a `ARRAY_SLOTS` − 1) **que já estão
+     declarados**; nenhum é acrescentado.
+   - L é slot de ponteiro mas não está em array declarado: nenhum candidato; conta em `undeclared_dynamic_pointer_leaves`
+     (é exatamente para isso que o contador existe).
+   Isso exige conhecer os arrays de base imediata do programa inteiro antes de resolver as leituras de base em phi (uma
+   primeira passada pelo programa, ou uma resolução adiada para o fim da coleta: escolha do codador, que diz qual). O
+   resultado não pode depender da ordem dos blocos.
+3. Um acesso cujas únicas folhas dinâmicas são folhas de base em phi sobre arrays declarados é rastreado pelos
+   descritores desses arrays, como qualquer acesso com vários candidatos.
+4. Todo o resto de 7.9.46 continua (holders, tabelas, ponteiros carregados que competem, ordem do orçamento, limites por
+   estágio, política, contadores, `CACHE_VERSION`).
+
+**Opções rejeitadas.** (c) manter as regras e levar a etapa B a 192 ou 256: módulos de 1,6 MB e 164 ligações por dispatch,
+com 80 a 110 dispatches por quadro. (a) aceitar a base em phi só quando a phi está no próprio deslocamento lido: ad hoc
+demais.
+
+**Aceite novo (substitui os itens do zip de 7.9.46 que não puderam ser cumpridos).**
+- Os cinco programas com limite de compute 128: **zero acesso não rastreado, zero descarte**; contagem de descritores
+  como sair (a variante do codador sem a forma deu 66/82/106/82/82: dizer as finais e por que diferem dela, se diferirem;
+  não gastar tempo conciliando com os 82/82/98/82/106 de 7.9.45, só dizer os dois). `undeclared_dynamic_pointer_leaves`
+  pode ser diferente de zero só por folhas de base em phi fora de array declarado: listá-las por programa (cbuf, folha,
+  passo) no relato. Se um acesso ficar não rastreado, parar e relatar a forma do endereço.
+- Continua exigido: nenhum outro programa do zip muda de linha no relatório (fora os campos novos) nem de módulo, em 32,
+  em 128 e com `direct`; `direct` igual byte a byte à base; limite 32 com descartes contados e sem estouro; `spirv-val`
+  nos cinco; tamanhos dos módulos dos cinco em 128.
+- Casos de IR novos, cada um derrubado por uma mutação: base em phi com folha num array declarado em outro lugar do
+  programa por base imediata (coberta, sem descritor novo, acesso rastreado); o mesmo com a leitura de base imediata num
+  bloco **depois** da leitura de base em phi (independência de ordem); base em phi com folha que é slot de ponteiro fora
+  de array declarado (sem descritor, contada); base em phi com folha desalinhada (ignorada, não contada). Ajustar ou
+  tirar os casos que afirmavam a regra antiga, dizendo quais.
+- Rodar de novo o que a mudança pode afetar: os casos de storage/IR, o policy-harness só se a política for tocada,
+  `msvc-check a48aef5b`, `code-index --check`.
+
+#### 7.9.49 Relato: M17 fase 2, etapa A, ajuste de 7.9.48 (codador, 2026-11-14; `a0cd294e` e o commit deste relato)
+
+```text
+Item: M17 fase 2, etapa A, ajuste de 7.9.48. Commits: `a0cd294e` (1) e o deste relato. Relato: `gpu-contract-inventory.md` 7.9.49.
+Harnesses: ir_suite [storage-table],[storage-untracked],[storage-array],[store-extent]: 18 casos / 19.986 asserções; [native-shader],[native-gpu],[store-extent] caso a caso: 471 passam (463 da base + 8 novos ou ampliados), as mesmas 3 falhas da base; caso oculto sobre o zip inteiro nos braços 128, 32 e `direct`: tabela abaixo. policy-harness não rodou (a política não foi tocada).
+Mutações: 29 de 29 derrubadas por asserção, desfeitas (8 novas para a regra de 7.9.48; as 21 de 7.9.47 de novo, 5 com o padrão atualizado).
+msvc-check: 10 file(s): 9 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: vk_pipeline_cache.cpp (sintaxe pelo msvc-check), gl_shader_cache.cpp (not checked: glad).
+Só o Windows confirma: nada desta etapa sozinha (a etapa B liga os 128).
+Custo esperado: com o limite 32 de hoje, até 32 ligações por dispatch nos cinco (hoje 8-9); com 128, 66 a 106; módulos de 0,84 a 1,14 MB.
+Lacunas locais decididas: resolução adiada para o fim da coleta; forma da contagem (abaixo).
+Parei por: fim da entrega.
+```
+
+**O que mudou (`a0cd294e`).** Em `global_memory_to_storage_buffer_pass.cpp`: `DynamicArrayForm` (antes `DynamicArrayForms`)
+só cria array com base imediata; com base em phi/select de imediatos devolve as folhas e o passo. `CollectPointerSlots`
+registra no `DynamicLeaf` os arrays de base imediata que reconhece (`arrays`) e as folhas de base em phi que podem guardar
+ponteiro (`phi_bases`, com o `indirect` da leitura: `~0` para ponteiro lido do array, o deslocamento da entrada quando a
+leitura é de tabela pelo slot); a folha que não pode guardar ponteiro é ignorada ali. `ResolvePhiBases`, chamada no
+começo de `BindPhaseTwoCandidates`, resolve cada folha contra os arrays do programa inteiro. `CACHE_VERSION` 45 (Vulkan) e
+24 (OpenGL).
+
+**Decisões locais.**
+- **Resolução adiada para o fim da coleta**, não uma primeira passada: os arrays e os slots declarados são juntados de
+  todas as folhas antes de resolver qualquer uma, então a ordem dos blocos não muda o resultado (caso de IR nos dois
+  sentidos).
+- "Já declarados": slot com `indirect = ~0` que alguma folha declarou como ponteiro de array; entrada `(slot, indirect)`
+  que alguma leitura de tabela declarou. "Array declarado": qualquer array de base imediata reconhecido no programa,
+  também o de holders de uma leitura de tabela.
+- **Contagem de `undeclared_dynamic_pointer_leaves`:** cada folha de base em phi fora de array conta uma vez (por leitura
+  e por `indirect`); uma leitura sem nada ligado e sem essa folha conta uma vez, como antes. Assim uma leitura de base em
+  phi descoberta não é contada duas vezes.
+- Uma leitura cuja única forma é uma base em phi (folhas que podem guardar ponteiro) já entra como acesso de fase 2 na
+  coleta (fica global, pendente do orçamento); se a resolução não lhe der candidato, fica não rastreada e contada.
+
+**Casos de IR (mudados e novos; cada um derrubado por mutação).**
+- Mudado: "a base that is a phi or select of immediates is one array per leaf..." (afirmava a regra antiga) virou "...
+  declares no array of its own (7.9.48)": `Select(#3, #128)` sozinha não liga nada, 1 não rastreado, 1 folha; e, atrás de
+  um select do deslocamento com um array de base imediata, o acesso é rastreado pelo array e a folha `#2048` ainda conta.
+- Novos: folha num array declarado em outra leitura (`Select(#3, #144)` sobre o array de base 128: nenhum descritor novo,
+  os dois acessos rastreados); independência de ordem (a leitura de base em phi num bloco coletado antes e depois da de
+  base imediata); folha além dos 16 slots, entre dois slots e com outro passo (não coberta, contada); folhas que não podem
+  guardar ponteiro (`#12`, `#0x10000`) ignoradas e não contadas.
+- Mutações novas, todas derrubadas: folha sempre "no array"; folhas não registradas; folha desalinhada contada; resolução
+  não chamada; resolução que acrescenta slots não declarados; folha descoberta não contada; resolução só contra os arrays
+  da própria leitura; resolução na ordem de coleta (arrays acumulados acesso a acesso).
+
+**Zip (caso oculto, fatos da RTX; base `89dabad2`; uma execução por braço; medido).** Em 128, 32 e `direct`, das 1.686
+linhas e 1.686 módulos só os cinco programas mudam (campos de antes e módulo); `direct` igual byte a byte à base; as mesmas
+14 falhas de tradução de compute; os três do FE com `undeclared_leaves=1` em todos os braços, como em 7.9.47. Os módulos
+dos cinco passam no `spirv-val` em 128 e em 32.
+
+| programa | limite 128: descritores (palavras + entradas) / não rastreados / descartes / folhas não declaradas | limite 32: não rastreados / descartes / folhas | módulo: base → 32 → 128 |
+| --- | --- | --- | --- |
+| `46ead977825609d9` | 66 (42 + 24) / 0 / 0 / 5 | 20 / 34 / 11 | 332 → 512 → 844 KB |
+| `c98a0371caf8c2c2` | 82 (58 + 24) / 0 / 0 / 5 | 34 / 50 / 22 | 311 → 491 → 944 KB |
+| `e28a0a96482ffe9c` | 82 (58 + 24) / 0 / 0 / 4 | 34 / 50 / 21 | 293 → 473 → 926 KB |
+| `81ae3d1dcfd15a60` | 82 (58 + 24) / 0 / 0 / 5 | 34 / 50 / 22 | 311 → 491 → 944 KB |
+| `a4a5ce9a34962bfd` | 106 (76 + 30) / 0 / 0 / 4 | 33 / 74 / 21 | 317 → 490 → 1.142 KB |
+
+**Contagens.** As finais (66/82/106/82/82) são as da variante de rascunho sem a forma (7.9.47): as folhas cobertas (`#128`
+e `#224`, passo 16) não acrescentam descritor; a diferença para a variante é a cobertura (lá 2 acessos não rastreados por
+programa, aqui 0). 7.9.45 dizia 82/82/98/82/106 para `46ead`/`c98a`/`e28a`/`81ae`/`a4a5`; não conciliei.
+
+**Folhas de base em phi fora de array declarado** (todas no `cb4`; a que tem "holder" é leitura de tabela pelo slot,
+`indirect` 0):
+
+| programa | folhas |
+| --- | --- |
+| `46ead977825609d9` | 2048 passo 16; 4096 passo 16; 288 passo 64; 8 passo 16; 8 passo 16 (holder) |
+| `c98a0371caf8c2c2` | 2048/16; 4096/16; 8/16 em duas leituras; 8/16 (holder) |
+| `e28a0a96482ffe9c` | 2048/16; 4096/16; 8/16; 8/16 (holder) |
+| `81ae3d1dcfd15a60` | 2048/16; 4096/16; 8/16 em duas leituras; 8/16 (holder) |
+| `a4a5ce9a34962bfd` | 2048/16; 4096/16; 8/16; 8/16 (holder) |
+
+**`native-ir-diff` contra o Lichii `87d84d5`.** Os nossos descritores contêm todos os da referência nos quatro que ela
+traduz, menos o fantasma `cb4:1120403456`; temos a mais 3 (`46ead`) e 19 (os outros três) entradas que ela corta no teto
+de 64; `a4a5ce9a34962bfd` ela não traduz.
+
+**Achado lateral (sem ação).** Os três do FE com `undeclared_leaves=1` têm um `LoadGlobal64` cujo endereço não é holder
+de cbuf. No `3184f1ab53f37092_cs` (lido no IR depois dos passes, sem identificar qual dos `LoadGlobal64` é a folha), os
+endereços de 64 bits são `PackUint2x32(CompositeConstructU32x2(Phi(...), Phi(...)))` em que a palavra baixa é uma phi de
+palavras do `cb0` (`[432]`, `[352]`, `[360]`) somadas a deslocamentos calculados (`(x << 1)`, `IAdd32` de registradores)
+e de valores inteiros (`SMin32(...) << 3`, selects): ponteiro de cbuf mais deslocamento não imediato dentro de uma phi,
+forma que nenhuma das fases reconhece como holder.
+
+**Não rodou.** Windows; policy-harness (política intocada); storage-cache-harness (cache de buffers intocado).
+
 ### 7.10 Imagem recriada a cada mudança de tamanho, com upload da memória do jogo
 
 #### 7.10.1 Medida no Ocarina com os contadores do P8 (planejador, 2026-11-11; build `db36b27`; zip `vibeden-logs-20261111-060133`)
