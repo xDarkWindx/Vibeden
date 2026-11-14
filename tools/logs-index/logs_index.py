@@ -20,8 +20,8 @@ Attachments (anexo-<what>.<jpg|png|webp|csv|txt|json|gz>: screenshots and other 
 get a third table: folder, file, kind, size. --check fails on an attachment above 1 MiB and warns about one the
 folder's README row does not name, because a picture without a caption is not evidence.
 
---check fails on: an unreadable .gz (whatever its name), a frame CSV with a line that is not the header, a comment or a
-number pair (the run then publishes no frame numbers); two files with the same content; a log without its .info; a folder that is not in
+--check fails on: an unreadable .gz (whatever its name), any frame CSV of a run with a line that is not the header, a comment or a
+pair of `%llu.%03llu` numbers (the first frametime empty) (the run then publishes no frame numbers); two files with the same content; a log without its .info; a folder that is not in
 the table of docs/logs/README.md, or a row there without its folder; the whole directory above 50 MiB. It warns (without
 failing) about a file whose name is none of run, profile, attachment, .info or frame CSV, a .info without a commit
 (the commit then comes from the file name), a run no doc cites outside docs/logs and the validation log, a run without a frame CSV, a folder
@@ -87,13 +87,14 @@ def info_fields(path):
 
 
 CSV_HEADER = 't_ms,frametime_ms'
+MS_TEXT = re.compile(r'^[0-9]+\.[0-9]{3}$')  # MsText in video_core/frame_stats.h
 
 
 def frame_numbers(path):
     """(numbers, error). The writer (CsvText in video_core/frame_stats.h) emits a `# frametimes:` comment line, the
     header `t_ms,frametime_ms`, rows `<t>,<frametime>` (the first row has an EMPTY frametime: no previous frame) and
     `#` comment lines (the footer). Only those are skipped; any other line is an error and the run gets no frame
-    numbers at all, never the numbers of a subset (Logs-B1, docs/logs/README.md Logs.2)."""
+    numbers at all, never the numbers of a subset (Logs-B1, docs/logs/README.md Logs.2 and Logs.5)."""
     times = []
     rows = 0
     with open(path, encoding='utf-8', errors='replace') as file:
@@ -102,16 +103,14 @@ def frame_numbers(path):
             if not text or text.startswith('#') or (text == CSV_HEADER and rows == 0):
                 continue
             parts = text.split(',')
-            try:
-                if len(parts) != 2:
-                    raise ValueError
-                float(parts[0])
-                if parts[1] == '' and rows == 0:
-                    rows += 1
-                    continue
-                times.append(float(parts[1]))
-            except ValueError:
+            # By format, not by conversion (Logs.5): float() accepts NaN, inf, 1e3 and signs, which the writer never
+            # emits. A field is what MsText prints (`%llu.%03llu`); the frametime is empty on the first data row only.
+            valid = len(parts) == 2 and MS_TEXT.match(parts[0]) and (
+                parts[1] == '' if rows == 0 else MS_TEXT.match(parts[1]))
+            if not valid:
                 return None, f'unreadable frame row at line {number}: {text[:40]!r}'
+            if rows:
+                times.append(float(parts[1]))
             rows += 1
     if not times:
         return None, None
@@ -219,9 +218,18 @@ def collect(root):
                 warnings.append(f'.info without a commit, the commit comes from the file name: {folder}/{name}')
             csvs = [os.path.join(base, other) for other in os.listdir(base)
                     if other.startswith(os.path.basename(stem) + '.frametimes') and other.endswith('.csv')]
-            frames, csv_error = frame_numbers(max(csvs, key=os.path.getsize)) if csvs else (None, None)
+            # Every CSV of the run is validated (Logs-B3); the numbers come from the largest one when all are valid.
+            largest = max(csvs, key=os.path.getsize) if csvs else None
+            frames, csv_error = None, None
+            for csv_path in sorted(csvs):
+                csv_frames, error = frame_numbers(csv_path)
+                if error:
+                    csv_error = True
+                    problems.append(f'broken frame CSV: {folder}/{os.path.basename(csv_path)} ({error})')
+                elif csv_path == largest:
+                    frames = csv_frames
             if csv_error:
-                problems.append(f'broken frame CSV: {folder}/{name} ({csv_error})')
+                frames = None
             elif frames is None:
                 warnings.append(f'no frame CSV: {folder}/{name}' if not csvs else f'frame CSV without frame rows: {folder}/{name}')
             game, last, failed, rejected = log_numbers(lines)

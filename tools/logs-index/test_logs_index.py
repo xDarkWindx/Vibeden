@@ -83,6 +83,39 @@ class LogsIndexCheck(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn('broken frame CSV', out)
 
+    def assert_broken(self, csv_text, name='.frametimes1.csv'):
+        self.put(RUN + name, csv_text)
+        code, out, index = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn('broken frame CSV', out)
+        self.assertIn('— | — | — | —', index)
+
+    def test_non_finite_and_non_writer_numbers_are_refused(self):
+        # Logs-B1 by format (Logs.5): float() accepts all of these, MsText never prints them.
+        for bad in ('NaN', 'inf', '-inf', '1e1', '-16.667', '16.6', '+16.667', ''):
+            with self.subTest(frametime=bad):
+                self.assert_broken(GOOD_CSV.replace('33.334,16.667', f'33.334,{bad}'))
+        for bad in ('NaN', 'inf', '1e1', '-33.334', '33'):
+            with self.subTest(timestamp=bad):
+                self.assert_broken(GOOD_CSV.replace('33.334,16.667', f'{bad},16.667'))
+
+    def test_non_finite_timestamp_on_the_first_data_row(self):
+        self.assert_broken(GOOD_CSV.replace('0.000,\n', 'NaN,\n'))
+        self.assert_broken(GOOD_CSV.replace('0.000,\n', 'inf,\n'))
+
+    def test_second_smaller_csv_broken_is_named(self):
+        self.put(RUN + '.frametimes2.csv', 't_ms,frametime_ms\n0.000,\n16.667,16.667\n33.334,BROKEN\n')
+        code, out, index = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn(f'PROBLEM: broken frame CSV: {FOLDER}/{RUN}.frametimes2.csv', out)
+        self.assertIn('— | — | — | —', index)
+
+    def test_two_valid_csvs_publish_the_numbers_of_the_largest(self):
+        self.put(RUN + '.frametimes2.csv', 't_ms,frametime_ms\n0.000,\n20.000,20.000\n')
+        code, out, index = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn('| 2 | 60.0 |', index)
+
     def test_unreadable_gzip_with_a_run_name(self):
         self.put(RUN + '.gz', 'not gzip')
         code, out, _ = self.check()
