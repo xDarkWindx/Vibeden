@@ -213,6 +213,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
+| `src/video_core/back_stats_selection.h` | Which lines of the statistics report print (docs/back-thread-split-plan.md 3.29 and 3.30): the parser of `EDEN_BACK_THREAD_STATS` (levels `1` or `basic`, `2` or `medium`, `3` or `full`; groups; `verify`; parts not recognised kept for the error line), `Mode` (the 0/1/2 of `BackStats::mode`) and `Prints` (level, group or alarm); on or off stays `Core::StatsEnvEnabled`; pure |
 | `src/video_core/composite_owner.h` | Inventory 7.8, step 1: observe which thread runs Composite relative to the thread that runs TickWork. |
 | `src/video_core/download_staging.h` | The wait may be empty only when the caller already owns a completed fence (async pop). |
 | `src/video_core/draw_end_outcomes.h` | D4 (docs/ocarina-walk-design.md 30 and 31), statistics only: where each draw.end of the 3D engine goes. The |
