@@ -11,8 +11,8 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | V3.1 `entregue` (`b31763e6..edd5bf71`; espera revisão do diff e o build do usuário): item 1 sem submit vazio `entregue`; item 2 `TickWork` com atômico `entregue`; item 3 staging mantido `entregue`; item 4 política `vk_pipeline_cache=auto\|driver\|app` `entregue`; EXP56 fica para desenho próprio; leitura do planejador em V3.3, roteiro da rodada em W | V3.1 a V3.3, W |
 | V4 | medida de carga e engasgo de shader (P7): o engasgo medido é a partida fria (V4.1, V4.2); medida por etapa, espera do Vulkan worker, compute, carga e atribuição na ferramenta | `entregue` (`b1456cd2..3ee5b043`; espera revisão do diff e o build do usuário) | V4.1 a V4.4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
-| V6 | acquire conferido sem dreno (`CheckWithoutDrain` da referência; C-3 do mapa) | `aberto` de novo (V8.2 item 2: não é o mecanismo do V1; metade dos drenos de acquire já chega satisfeita) | V1.5, V8 |
-| V8 | **onde o tempo está na sacada**: perfil de CPU do `dev` e a fila que ele ordena (memo do tamanho contíguo; acquire satisfeito sem dreno; macro sem dreno; escrita repetida; relógio) | leitura feita (V8.1); item 1 `desenho fechado` (V8.3) | V8.1 a V8.3 |
+| V6 | acquire conferido sem dreno (C-3 do mapa; pré-desenho em `ocarina-walk-design.md` 40) | `aberto` (V8.2, terceiro da ordem) | V8.2 |
+| V8 | **onde o tempo está na sacada**: perfil de CPU do `dev` e a fila que ele ordena (memo do tamanho contíguo; acquire satisfeito sem dreno; macro sem dreno; escrita repetida; relógio) | leitura feita (V8.1) e conferida contra o mapa do `perf-ledger.md` (V8.2): a espera quieta do acquire (`quiet`), o memo do tamanho contíguo (V8.3, `desenho fechado`) e C-3 | V8.1 a V8.3 |
 | V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `entregue` (`4a82fe4d..e4b04c87`; espera revisão do diff e o build do usuário), fica na branch até o revisor ver (muda a regra de R1); passo 2 `aberto` | V7.1 a V7.4 |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
 
@@ -1133,35 +1133,62 @@ partida deu 18,4 FPS, 2.315 draws por quadro.
 - **Dos acquires que drenam, metade não precisava:** `before the drain: ready 1136/s, word changed by the drain
   980/s`. Em 1.136 de 2.190 por segundo a palavra do semáforo já estava satisfeita antes do dreno.
 - **A trás, por dentro (percentual do tempo de CPU da thread):** `RasterizerVulkan::Draw` 41,7% (espalhado:
-  `ConfigureImpl` ~33% entre buffers, storage, views; nenhum item acima de 4%); compute 16,0%; **o próprio laço
-  `GpuSplit::BackLoopImpl` 13,6% de tempo próprio**, mais `Execute` 3,0%: é o custo por entrada do anel, com 3,2
-  milhões de entradas por segundo, das quais 2,1 milhões são escritas de registrador vindas de macros (43 por draw);
-  clear com `RescaleRenderTargets` 7,3%; upload inline 5,6%.
+  `ConfigureImpl` ~33% entre buffers, storage, views; nenhum item acima de 4%); compute 16,0% (o binding de storage de
+  compute passou de 2,4% para 5,6% desde o perfil `084755`); clear 7,5%, quase todo em recriar alvo
+  (`FindRenderTargetView` → `JoinImages` → apagar, criar e enviar imagem; era 1,6% na saída da cabana); upload inline
+  5,6%. `GpuSplit::BackLoopImpl` tem 13,6% de tempo próprio: **é o giro de espera da trás, não custo por entrada do
+  anel** (`perf-ledger.md` 8.3, verificado lá no log e no código; a primeira versão deste parágrafo dizia o contrário,
+  **retirado**).
 - **Um ponto quente localizado:** `MemoryManager::DeviceContiguousSize` 5,8% de tempo próprio da trás, mais a parte de
   `GpuToCpuAddress` que ele chama (58% de 4,1%): **~8% da thread de trás**, 99,65% chamado de
   `BufferCache::ComputeNativeStorageBinding` (o binding de storage nativo, 7.9).
 - **Escritas de registrador repetidas** (linha D3 do log): das 1,72 milhão por segundo vindas de macros, 579 mil
   repetem o valor que o registrador já tem (34%); das 609 mil diretas, 160 mil (26%). Um só método, `0x586`, soma 292
   mil por segundo.
-- **A thread principal do jogo está quase no limite e parte disso é nossa:** em `CPUCore_0`, 64% é código do jogo
-  (JIT), **~15% é leitura de relógio** (`WallClock::GetCNTPCT` 10,7% de tempo próprio, mais `GetClockTicks` e o
-  callback), e ~10% é leitura de memória pelo caminho lento de página em cache da GPU (`Read32` →
-  `HandleRasterizerDownload`, `IsCommittedPage`, `GetPointerFromRasterizerCachedMemory`). Se a trás ficar mais rápida,
-  esse núcleo é o próximo limite.
+- **A thread principal do jogo:** em `CPUCore_0`, 64% é código do jogo (JIT), ~15% é leitura de relógio
+  (`WallClock::GetCNTPCT`) e ~10% é leitura pelo caminho lento de página em cache da GPU. `perf-ledger.md` (seção 2,
+  "Parado na saída da cabana", item 1, e 9.1) já olhou os dois: o relógio é um `rdtsc` com multiplicação e o custo é o
+  jogo consultando; a frente nunca espera o jogo, então isso não limita o quadro hoje. **Retirado** o "parte disso é
+  nossa" da primeira versão. O que mudou em quatro dias, nos cinco perfis guardados: o relógio foi de 4,3% para 10,7%
+  desse núcleo (sem explicação; o jogo consulta mais com o quadro mais longo é hipótese).
+- **Os cinco perfis guardados (2026-11-11 a 2026-11-14) dão a mesma forma:** giro da trás 14 a 17,5%, `Drain` 54 a 59%
+  do tempo da frente, draw 37 a 42%, compute 12 a 17%. O que cresceu: `DeviceContiguousSize` (3,1 a 4,4% → 7,9%) e o
+  clear nesta vista.
 
-### V8.2 A fila que o perfil ordena (planejador, 2026-11-14; nada disto tem desenho ainda)
+### V8.2 O que a leitura dos planos antigos muda (planejador, 2026-11-14, a pedido do usuário; `perf-ledger.md` Mapa M.1 a M.2.1, 8.3 a 8.5 e 9.1, `ocarina-walk-design.md` 37 e 40, `gpu-contract-inventory.md` 7.9.37, lidos no `dev` `9fb5ec86`)
 
-| Ordem | Item | Evidência | Tamanho e risco | Ganho esperado (hipótese) |
-| --- | --- | --- | --- | --- |
-| 1 | **memo do tamanho contíguo no binding de storage nativo** (`DeviceContiguousSize` chamado de `ComputeNativeStorageBinding`) | ~8% da trás | localizado; procurar antes o memo que a árvore já tem (`contiguous_runs`, `gpu-contract-inventory.md` 7.9.35) e a invalidação por mapeamento | até ~3 ms por quadro |
-| 2 | **acquire já satisfeito não drena** (V6, `CheckWithoutDrain` da referência) | 1.136 de 2.190 drenos de acquire por segundo; 321 ms/s de espera no total | contrato (ordem frente/trás); **não é o mecanismo do V1**: aqui a liberação que satisfaz o acquire já foi executada pela trás, e tudo o que vinha antes dela também. V6 volta de `parado` a `aberto` | parte dos ~9 ms de ociosidade da trás |
-| 3 | **leitura de memória de macro sem dreno** (`526b9f24` na referência: 46,5 → 52,3 FPS lá) | 16.720 drenos por segundo, 354 ms/s | grande, contrato; desenho próprio a partir do diff da referência | o resto da ociosidade da trás |
-| 4 | **escrita de registrador repetida filtrada na frente** | 34% das escritas de macro; laço do anel 13,6% + 3,0% | médio; "um repeat não prova que a escrita não tem efeito" (a própria linha D3): precisa da lista de registradores com efeito colateral | parte dos ~17% do anel |
-| 5 | **relógio do jogo mais barato** (`WallClock::GetCNTPCT`) e leitura lenta de página em cache | ~15% e ~10% de `CPUCore_0` | localizado o primeiro; o segundo é do contrato de memória | só aparece quando a trás deixar de ser o limite |
+**A fila que eu tinha escrito aqui repetia, pior, o que o mapa do `perf-ledger.md` já tem. Retirada; o que vale:**
 
-**Decisão:** o item 1 primeiro (pequeno, mede-se em µs por draw na mesma sacada), depois o 2. O 3 é o maior ganho
-provável e o mais caro; o levantamento do diff da referência começa em paralelo com o 1. V2.2 e EXP56 saem da frente:
-o perfil não aponta para eles nesta cena.
+| O que eu tinha posto | O que os docs já diziam | Fica |
+| --- | --- | --- |
+| "macro lendo memória sem dreno: o maior ganho provável" | `perf-ledger.md` seção 2, item 2 (medido): dos ~21 ms de frente esperando a trás, só ~2,5 ms são paralelismo perdido; o resto é a trás trabalhando. "Tirar todos os drenos renderia no máximo esses 2,5 ms." A referência reverteu o próprio estreitamento (`274ce2d1`, sem ganho) | **retirado** |
+| "filtrar escrita de registrador repetida" | 9.1: o `FrontWrite` já descarta a escrita que repete o valor; o volume que sobra é o do laço de instância (C-2, entregue no `dev`, `front_instance_loop`) e as escritas de macro em bloco (P-4) | **retirado**; é C-2 e P-4 do mapa |
+| "o laço do anel custa 13,6%" | 8.3: é giro de espera | **retirado** |
+| "relógio do jogo mais barato" | 9.1: olhado, não é candidato | **retirado** |
+| "acquire já satisfeito não drena" (V6) | é o C-3 do mapa, com pré-desenho em `ocarina-walk-design.md` 40; teto dentro dos ~2,5 ms | fica, pelo pré-desenho de lá |
+| "memo do tamanho contíguo" (V8.3) | é o E1 de 8.4 e o P5 de 7.9.37 ("fica para depois da rodada"; a referência usa cache por thread de 1.024 entradas, também invalidado por qualquer mapeamento) | fica; a medida de hoje é a rodada que P5 esperava: 0,04 caminhada por draw e ~8% da trás |
+
+**O V1 já estava respondido antes de eu desenhá-lo.** `ocarina-walk-design.md` 37 (D5 no Windows, 2026-11-12): as
+esperas forçadas pendentes entregam ~41 MB/s de download de buffer; "só as quietas (~28%) são o caso seguro de C-1".
+O V1 pulou todas. **Retirado também** o que escrevi em V1.5, que a variante só das quietas "não vale" (dito sem
+medida). Ela é o C-1 do mapa: na sacada as quietas são 43 a 45 de ~155 esperas por segundo, e a espera de fence soma
+~7 ms por quadro; se uma quieta custa o que custa uma pendente, o teto é ~2 ms por quadro (**hipótese**; o D5 não
+separa o tempo por tipo).
+
+**O que eu faço nesta branch, em ordem (cada um pequeno, cada um ligável por variável ou só estatística):**
+1. **`native_acquire_fences=quiet`:** a espera forçada é pulada só quando não há nada pendente para entregar (a
+   classificação do D5, `fence_wait_stats.h`), mais o tempo por tipo de espera na linha D5. Padrão continua `force`.
+2. **V8.3** (o memo do tamanho contíguo), com a estatística que separa as causas; antes do codador, somar ao desenho
+   a ideia barata de 8.4 (saltar pela continuidade de página grande) como primeiro commit.
+3. **C-3**, pelo pré-desenho de `ocarina-walk-design.md` 40.
+
+**O que não é desta branch:** a ordem geral (mora no mapa, que é de quem cuida do `dev`); a medida de C-2, CQ2, CQ4 e
+CQ5, que entraram no `dev` e têm nas partidas de hoje (`105948`, `112545`) os primeiros números de Windows; P-4; o
+alvo recriado no clear (D1/P-2 do mapa). As partidas e o perfil estão em `docs/logs/2026-11-14-speed-cf460d1/` desta
+branch, para quem cuida do `dev` ler.
+
+**Regra que fica para esta linha:** antes de desenhar um item de desempenho, ler a linha dele no mapa do
+`perf-ledger.md` e a seção que ela aponta. Dois erros de hoje (V1 e a fila acima) eram evitáveis assim.
 
 ### V8.3 Item 1: o memo do tamanho contíguo sobrevive a um mapeamento que não o toca (planejador, 2026-11-14; desenho curto, classe **contrato**: threads de serviço escrevem a tabela, a trás lê)
 
