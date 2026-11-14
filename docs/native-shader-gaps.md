@@ -9450,3 +9450,40 @@ visto; Fire Emblem 112; Bananza 33; `040077201be50000` 2), 3.146 distintos.
   compilação de shaders dentro. No trecho escolhido à mão (173 a 222 s) a ferramenta dá 262 por minuto e 6,6 FPS, contra
   261 e 6,3 da conta manual de S16.34.
 
+
+### S16.41 M-3 conferido contra a referência nos programas do zip: não é diferença, e não explica a sombra que pisca (planejador, 2026-11-14; código lido em `66af9008` e no Lichii `87d84d5`; varredura do `docs/dumps/shaders.zip`)
+
+**Por que foi conferido.** A medida do canal de degradação (R4, `architecture-plan.md` 12.6.4, na branch) mostrou a entrada de M-3
+(`BAR.SYNC` emitido como `OpControlBarrier` só com `WorkgroupMemory`) em 48 computes do zip, 27 do Ocarina. S16.16 dizia que o
+fork difere aí, e a hipótese da sombra de S16.35 aponta para computes de culling. Era candidato barato de conferir.
+
+**O que a referência faz (verificado).** Só marca memória coerente em dois casos, e os dois partem de uma forma da instrução:
+1. `LDG` nativo `0x981` com a palavra 2 igual a `0x0c1ebd00` (endereço por descritor, 128 bits, ordenação 5): o lowering dela põe
+   o bit 46 no `LDG` do Maxwell (`frontend/ampere/lower_to_maxwell.h`, `scoped_descriptor`), o frontend lê `LoadCache::CG` só em
+   programa nativo (`load_store_memory.cpp`), o `Info` ganha `requires_coherent_global_memory`, o membro do SSBO é decorado
+   `Coherent` e a barreira soma `UniformMemory`. Para o bit 77 nas outras formas, o comentário dela: "needs nothing extra".
+2. `SUST` com `.BA` (endereço em bytes) em compute nativo: `image_coherent`, imagem `Coherent`, barreira com `ImageMemory`.
+
+**O que o nosso faz com essas duas formas (verificado).** Recusa as duas, não degrada: a palavra 2 `0x0c1ebd00` cai em
+`native global load uniform addressing mode` (`lowering/memory.h`, `LowerGlobalLoad`: não casa com a forma de descritor
+`0x0c1e1100` nem com a uniforme `0x081e8100`), e `.BA` lança `NotImplementedException("BA")` em `surface_load_store.cpp`. Para o
+bit 77 a 80 igual a 5 nas formas que aceitamos, o nosso lowering é mais forte que o dela: um `MEMBAR` de escopo de dispositivo
+antes e depois da leitura.
+
+**Ocorrência no zip (medido, uma varredura).** 3.202 binários nativos (`*_native_*.bin`): 33.093 palavras na forma uniforme do
+`LDG`; **nenhuma** na forma de descritor, forte ou não. Logo nenhum programa do Ocarina, do Fire Emblem nem dos outros títulos do
+zip pediria memória coerente na referência, e ela emite para eles a mesma barreira que nós. Como ela mostra a cena certa com
+essa emissão, **M-3 não é candidato à sombra que pisca** (grau: verificado no código das duas e medido no zip; o Bananza não
+tem dump e fica fora da afirmação).
+
+**Consequências.**
+- A linha de M-3 em S16.16 ("difere") vale só para as duas formas acima, que aqui são recusa. Portar a marcação coerente passa a
+  ser parte de **aceitar** essas formas, quando um jogo as trouxer (a recusa aparece no log com o motivo); não é item hoje.
+- A entrada `barrier_without_device_memory` do R4 desce de `image` para `informational`, com este motivo na descrição: com
+  gravidade de imagem ela marcaria toda partida do Ocarina e do Fire Emblem para sempre, escondendo sinal de verdade. Entra com
+  o próximo bloco que tocar `degradation.h`.
+- Fica de pé, como possibilidade nossa e não da referência: no console a memória é sempre coerente, e no host um SSBO sem
+  `Coherent` pode ter leitura reaproveitada pelo compilador do driver através da barreira. Se um compute com barreira aparecer
+  num defeito, o teste é decorar `Coherent` e somar `UniformMemory` nos programas com barreira que escrevem memória de
+  dispositivo (os 48), atrás de política, com medida de custo. **O que derrubaria a conclusão de hoje:** um dump com a forma
+  `0x0c1ebd00` ou com `.BA`, ou a referência passando a marcar por outro critério.
