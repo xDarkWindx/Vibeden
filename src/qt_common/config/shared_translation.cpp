@@ -322,7 +322,7 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     // Debugging
     INSERT(Settings, frame_stats_window_s, tr("FrameStats window:"),
            tr("Size of the window of the [FrameStats] lines and of the period of the D2 diagnostic.\n"
-              "Only acts with EDEN_BACK_THREAD_STATS=1; read when a game starts."));
+              "Only acts with the statistics on (EDEN_BACK_THREAD_STATS); read when a game starts."));
 
     // Debugging Graphics
 

@@ -408,7 +408,7 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
     }
     if (hit) {
         bool keep = true;
-        // 7.9-D24 (EDEN_BACK_THREAD_STATS=2): translate and resolve again and compare; the computation wins.
+        // 7.9-D24 (EDEN_BACK_THREAD_STATS=...,verify): translate and resolve again and compare; the computation wins.
         if (BackStats::VerifyBindingMemos()) {
             const std::optional<DAddr> fresh = gpu_memory->GpuToCpuAddress(gpu_addr);
             const bool same_buffer = !current.buffer_id || (fresh && FindBuffer(*fresh, size, false) == current.buffer_id);
@@ -1342,7 +1342,7 @@ void BufferCache<P>::ResolveStorageBinding(size_t memo_stage, u32 index, Binding
     }
     binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
     ResolveMultiRangeStorage(binding, is_written, pool);
-    // 7.9-D24 (EDEN_BACK_THREAD_STATS=2): a hit is resolved again and compared; the resolution wins.
+    // 7.9-D24 (EDEN_BACK_THREAD_STATS=...,verify): a hit is resolved again and compared; the resolution wins.
     if (hit && (kept != binding.buffer_id || binding.segment_count != 0) &&
         VideoCommon::NoteBindingMemoMismatch(VideoCommon::BindingMemoKind::StorageResolution)) {
         LOG_ERROR(HW_GPU,
@@ -2792,7 +2792,7 @@ Binding BufferCache<P>::NativeStorageBindingAt(size_t memo_stage, size_t memo_in
     VideoCommon::NativeStorageEffects effects;
     const Binding binding = ComputeNativeStorageBinding(gpu_addr, is_written, gpu_memory->GetMemoryLayoutSize(gpu_addr),
                                                         write_reach, effects);
-    // 7.9-D24 (EDEN_BACK_THREAD_STATS=2): a hit is computed again and compared; the computation wins.
+    // 7.9-D24 (EDEN_BACK_THREAD_STATS=...,verify): a hit is computed again and compared; the computation wins.
     if (hit && (hit->binding != binding || hit->effects != effects) &&
         VideoCommon::NoteBindingMemoMismatch(VideoCommon::BindingMemoKind::NativeStorage)) {
         LOG_ERROR(HW_GPU,

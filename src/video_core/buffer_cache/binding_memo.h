@@ -110,7 +110,7 @@ struct NativeStorageEffects {
     bool operator==(const NativeStorageEffects&) const = default;
 };
 
-/// D24: which memo a verified hit (EDEN_BACK_THREAD_STATS=2) found different from the computation.
+/// D24: which memo a verified hit (EDEN_BACK_THREAD_STATS=...,verify) found different from the computation.
 enum class BindingMemoKind : u8 {
     NativeStorage,
     StorageResolution,
