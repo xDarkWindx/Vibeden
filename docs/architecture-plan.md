@@ -774,13 +774,13 @@ A e B valem enquanto a referência renderizar certo o jogo em questão.
 
 ### 12.6 Blocos de refatoração: o levantamento amplo e a ordem (planejador, 2026-11-14; pedido do usuário de 2026-11-13; levantamento de leitura por subagente em `9d42509c`, contagens dele por `wc` e `grep`, não repetidas pelo planejador)
 
-**Estado depois da revisão de 2026-11-14 (código guardado no `tempo` `d6fdafc`, sem integração):**
+**Estado depois da revisão de 2026-11-14 e do delta dos dois bloqueantes (código integrado no `dev`, 12.6.15):**
 
 | Item | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| R1 (refatoração) | `bloqueado`; R1-B1 | codador/planejador | 12.6.11 |
+| R1 (refatoração) | `entregue`: delta de R1-B1 em 12.6.13 (desenho) e 12.6.14 (relato), aguarda o revisor nesse ponto | revisor | 12.6.11; 12.6.14 |
 | R2/R3/R4 | `aprovado`; integração e build ainda pendentes | planejador/usuário | 12.6.11 |
-| R5 | `bloqueado`; R5-B1 | planejador (agregação), depois codador | 12.6.11 |
+| R5 | `entregue`: delta de R5-B1 em 12.6.13 (desenho) e 12.6.14 (relato), aguarda o revisor nesse ponto | revisor | 12.6.11; 12.6.14 |
 | R7 | `aprovado` quanto ao movimento; herda 7.9-B9 no código movido | planejador/codador | 12.6.11 |
 
 **Critérios do levantamento** (das causas raiz dos defeitos demorados, `native-shader-gaps.md` S16.20.2): (1) conhecimento
@@ -839,51 +839,6 @@ linhas no caminho de todo draw: a única parte pura grande é R6); o que é herd
 **Onde entram:** na branch `refactor-lowering`, **fora do `dev`** até o build da fase 2 de M17 compilar e rodar (o `dev`
 já tem código que o MSVC nunca viu; não se empilha mais em cima). R1 a R3 primeiro, depois R4 e R5.
 
-#### 12.6.11 Parecer dos blocos R1–R5/R7 guardados em `d6fdafc` (revisor, 2026-11-14)
-
-**Veredito:** R1 `bloqueado` por **R1-B1**; R5 `bloqueado` por **R5-B1**. R2/R3/R4/R7 `aprovado` por leitura
-quanto aos respectivos movimentos e instrumentação. São peças independentes. Os relatos 12.6.1–12.6.10 estão
-**no `tempo` `d6fdafc`, não no `dev` `84d19a3`**; esta subseção registra a revisão sem integrar código. R7
-conserva 7.9-B9 no rastreio movido e não o resolve. Nenhum desses pareceres autoriza avançar o `main`.
-
-- **[B] R1-B1: execução fatal pode virar impressão digital válida.** (Verificado)
-  `fingerprint.sh:47-57` captura e imprime qualquer retorno do caso, sem classificar falha; `fingerprint.py`,
-  `measure:87-89`, só exige `test cases` nos totais. Catch2 também imprime totais de um caso com sinal fatal.
-  Log de um caso mínimo Catch2 que executou `raise(SIGSEGV)` (sinal -11), seus totais e fixture com programa
-  sem módulo são aceitos por `measure`; `write` sai 0 e `check` dessa referência também sai 0. Não foi crash do
-  emulador nem execução do wrapper completo: a perda do status no wrapper foi conferida por leitura. **Fecha quando:** `write` e `check` recusam sinal/fatal, falha de ferramenta,
-  seleção vazia e rodada incompleta, distinguindo-os das falhas normais de asserção conhecidas do corpus; testes
-  de wrapper/medidor cobrem esses casos e a rodada completa permanece comparável. Subir a revisão/base não pode
-  transformar execução inválida em sucesso. Não pede que os 14 erros conhecidos de tradução sejam corrigidos aqui.
-- **[B] R5-B1: ledger por hash esconde degradação de outro pipeline.** (Verificado)
-  `health.h:184-200`, `NoteProgramHealth`, abandona todo Info posterior do mesmo hash. Um primeiro pipeline com
-  `undefined_u32_values=1` seguido de outro com `untracked_global_accesses=1` imprime `translation image 0` e
-  `image: none`. Com outro hash, o mesmo Info conta 1: controle causal. Ambientes distintos do mesmo código
-  são reais (S16.33: variantes de cbuf por pipeline); não existe invariante de Info único por hash. O desenho
-  12.6.6 já exigia o primeiro hash, então **o defeito está também no desenho**, não é desvio do codador.
-  **Fecha quando:** degradação nova numa variante posterior é preservada, o resumo não depende da ordem de
-  construção dos pipelines e repetição idêntica não infla programas/ocorrências; definir e testar a agregação
-  por motivo/variante. Não exige uma implementação específica de ledger.
-- **R2/R3/R4/R7, restante lido:** tabela de globais exaustiva e oracle congelado; DeviceCaps preenchido pelos
-  getters e funções compartilhadas pelo produto/caso oculto; degradação com destino explícito por programa no
-  frontend e backend, sem registro por thread; unidades do passe com estado por chamada e CMake atualizado.
-  Shutdown do R5 imprime depois do reset da GPU/Host1x/serviços, não antes da união dos produtores. Nenhum [B]
-  novo de dono/lifetime encontrado nesses pontos.
-- **[D] R3-D1:** a extração elimina a cópia do PipelineCache, mas ainda depende da réplica das regras do Device.
-  Manter o limite Vulkan ≥1.3 e os dois fatos reais explícitos, sem afirmar paridade em outros drivers.
-- **[D] R5-D1:** índice fora do pool ocorre milhões de vezes no FE; um ramo denominado falha não é frio por
-  definição. O fetch_add extra continua com stats desligadas. Custo entra no saldo do FE já previsto, conforme
-  12.6.6; se medido acima do orçamento, retirar o sinal desse caminho conforme o próprio desenho.
-- **[D] R7-D1:** movimento conserva o comportamento defeituoso herdado de M17; quando 7.9-B9 for corrigido no
-  `dev`, trazer o delta também para `global_memory/address_tracking.cpp` antes da integração. Conferir não só
-  conflitos textuais: a impressão digital não substitui o caso novo de dois bancos.
-- **Fora do diff:** S16-B1 pertence ao proof.sh já no dev, independente da impressão digital de R1; ambos os
-  wrappers precisam recusar execução incompleta. Logs-B1/B2 continuam sem delta.
-
-**Rodou:** duas sondas novas: log fatal real de 1 caso Catch2 no Python real (`write` 0/`check` 0 indevidos); header health real
-em C++20/O2 (motivo perdido para hash repetido, presente para outro hash). Detalhes e limites em
-`history/reviewer-2026-11-14.md` 2.3–2.4. **Não rodou:** fingerprint/corpus/IR, mutações, sanitizers e msvc-check
-já relatados no tempo; sem integrar a branch, sem MSVC, GPU, jogo ou A/B. R6/R8–R12 continuam fora da entrega.
 #### 12.6.1 Relato: R1, revisão única de tradução e impressão digital do zip (codador, 2026-11-14; `a4a82e49..6cf77d5f`)
 
 ```text
@@ -1645,6 +1600,52 @@ native-shader-harness rodaram (6 de 6), mas cobrem o lowering, não este arquivo
   - **R8, R9, R11, R12:** sem defeito documentado atrás (R8, R11), mudança de como as chaves são lidas que mexe nos perfis
     do usuário (R9) ou levantamento ainda por fazer (R12). Entram quando a área for tocada, como manda `AGENTS.md` 4.
 
+#### 12.6.11 Parecer dos blocos R1–R5/R7 guardados em `d6fdafc` (revisor, 2026-11-14)
+
+**Veredito:** R1 `bloqueado` por **R1-B1**; R5 `bloqueado` por **R5-B1**. R2/R3/R4/R7 `aprovado` por leitura
+quanto aos respectivos movimentos e instrumentação. São peças independentes. Os relatos 12.6.1–12.6.10 estão
+**no `tempo` `d6fdafc`, não no `dev` `84d19a3`**; esta subseção registra a revisão sem integrar código. R7
+conserva 7.9-B9 no rastreio movido e não o resolve. Nenhum desses pareceres autoriza avançar o `main`.
+
+- **[B] R1-B1: execução fatal pode virar impressão digital válida.** (Verificado)
+  `fingerprint.sh:47-57` captura e imprime qualquer retorno do caso, sem classificar falha; `fingerprint.py`,
+  `measure:87-89`, só exige `test cases` nos totais. Catch2 também imprime totais de um caso com sinal fatal.
+  Log de um caso mínimo Catch2 que executou `raise(SIGSEGV)` (sinal -11), seus totais e fixture com programa
+  sem módulo são aceitos por `measure`; `write` sai 0 e `check` dessa referência também sai 0. Não foi crash do
+  emulador nem execução do wrapper completo: a perda do status no wrapper foi conferida por leitura. **Fecha quando:** `write` e `check` recusam sinal/fatal, falha de ferramenta,
+  seleção vazia e rodada incompleta, distinguindo-os das falhas normais de asserção conhecidas do corpus; testes
+  de wrapper/medidor cobrem esses casos e a rodada completa permanece comparável. Subir a revisão/base não pode
+  transformar execução inválida em sucesso. Não pede que os 14 erros conhecidos de tradução sejam corrigidos aqui.
+- **[B] R5-B1: ledger por hash esconde degradação de outro pipeline.** (Verificado)
+  `health.h:184-200`, `NoteProgramHealth`, abandona todo Info posterior do mesmo hash. Um primeiro pipeline com
+  `undefined_u32_values=1` seguido de outro com `untracked_global_accesses=1` imprime `translation image 0` e
+  `image: none`. Com outro hash, o mesmo Info conta 1: controle causal. Ambientes distintos do mesmo código
+  são reais (S16.33: variantes de cbuf por pipeline); não existe invariante de Info único por hash. O desenho
+  12.6.6 já exigia o primeiro hash, então **o defeito está também no desenho**, não é desvio do codador.
+  **Fecha quando:** degradação nova numa variante posterior é preservada, o resumo não depende da ordem de
+  construção dos pipelines e repetição idêntica não infla programas/ocorrências; definir e testar a agregação
+  por motivo/variante. Não exige uma implementação específica de ledger.
+- **R2/R3/R4/R7, restante lido:** tabela de globais exaustiva e oracle congelado; DeviceCaps preenchido pelos
+  getters e funções compartilhadas pelo produto/caso oculto; degradação com destino explícito por programa no
+  frontend e backend, sem registro por thread; unidades do passe com estado por chamada e CMake atualizado.
+  Shutdown do R5 imprime depois do reset da GPU/Host1x/serviços, não antes da união dos produtores. Nenhum [B]
+  novo de dono/lifetime encontrado nesses pontos.
+- **[D] R3-D1:** a extração elimina a cópia do PipelineCache, mas ainda depende da réplica das regras do Device.
+  Manter o limite Vulkan ≥1.3 e os dois fatos reais explícitos, sem afirmar paridade em outros drivers.
+- **[D] R5-D1:** índice fora do pool ocorre milhões de vezes no FE; um ramo denominado falha não é frio por
+  definição. O fetch_add extra continua com stats desligadas. Custo entra no saldo do FE já previsto, conforme
+  12.6.6; se medido acima do orçamento, retirar o sinal desse caminho conforme o próprio desenho.
+- **[D] R7-D1:** movimento conserva o comportamento defeituoso herdado de M17; quando 7.9-B9 for corrigido no
+  `dev`, trazer o delta também para `global_memory/address_tracking.cpp` antes da integração. Conferir não só
+  conflitos textuais: a impressão digital não substitui o caso novo de dois bancos.
+- **Fora do diff:** S16-B1 pertence ao proof.sh já no dev, independente da impressão digital de R1; ambos os
+  wrappers precisam recusar execução incompleta. Logs-B1/B2 continuam sem delta.
+
+**Rodou:** duas sondas novas: log fatal real de 1 caso Catch2 no Python real (`write` 0/`check` 0 indevidos); header health real
+em C++20/O2 (motivo perdido para hash repetido, presente para outro hash). Detalhes e limites em
+`history/reviewer-2026-11-14.md` 2.3–2.4. **Não rodou:** fingerprint/corpus/IR, mutações, sanitizers e msvc-check
+já relatados no tempo; sem integrar a branch, sem MSVC, GPU, jogo ou A/B. R6/R8–R12 continuam fora da entrega.
+
 #### 12.6.12 A branch rebaseada sobre o `dev` `b5ebb5b7`: correspondência de SHAs (planejador, 2026-11-14; era 12.6.11 nesta branch até `df76cfc1`: o número 12.6.11 é do parecer do revisor, que está no `dev` `c6fb0b19`)
 
 O usuário passou o `dev` ao revisor e a outro planejador; esta linha segue na branch `refactor-lowering`, que foi rebaseada
@@ -1827,6 +1828,27 @@ cada chamada (3, inclusive o caso antigo); a última contagem vence (1); contage
 **Não rodou:** Windows e jogo (só o build e o bloco no fim de uma partida confirmam o R5-B1 no produto); sanitizers do
 `[health]` (o `ir_suite.sh` não tem; o ASan+UBSan do `storage-cache-harness` compila o `health.h`, mas não chama o
 livro); o `proof.sh` do `dev` (S16-B1, de quem cuida do `dev`).
+
+#### 12.6.15 Integração no `dev`: os blocos R1 a R5 e R7 com o delta de R1-B1 e R5-B1 (planejador, 2026-11-14)
+
+Por ordem do usuário ("antes de seguir na velocidade, termina a rodada de refatoração para poder jogar na dev"). Os 34
+commits da refatoração foram trazidos da branch `speed` (a antiga `refactor-lowering`) para cima do `dev` `c6fb0b19`, um a
+um, sem os commits da rodada de velocidade, que ficam na `speed`. **Os SHAs que os relatos 12.6.1 a 12.6.14 citam são os
+de antes; valem estes** (`speed` → `dev`): `af37653e` → `271c295e`, `b9cb2e68` → `e103d0a4`, `462194a9` → `e97c4851`, `8e02f4ae` → `87aa0a00`, `845327aa` → `753bc8a8`, `48025893` → `fae887d3`, `1c9c581a` → `cbde3527`, `55150450` → `4ac6d32c`, `9c59503c` → `770dbea8`, `f06b9811` → `2c81874b`, `86272939` → `3c785ce8`, `31808bbb` → `0e7725b1`, `ea4095f0` → `f3c2735e`, `5a0dfa63` → `65711580`, `36031760` → `f961fc5b`, `546ea476` → `33929a83`, `f25b1f39` → `7d64c131`, `451da62b` → `759a06d4`, `77a86b27` → `ada2ea09`, `ff62decd` → `7ed93c78`, `d6b7e176` → `152825e9`, `47b8f03e` → `ebf642df`, `92b8f3e3` → `4f4a6391`, `634f457c` → `46846937`, `2e064834` → `378b967c`, `e1c90fe8` → `e30b8b91`, `77553476` → `243cb3e2`, `c71045ef` → `77e9b1be`, `6309ff50` → `75273d66`, `f52bbf5b` → `0248db78`, `cc9ec811` → `23d7e8a3`, `19a28463` → `f57ab30b`, `441e89da` → `771948a2`, `34544d8c` → `ad691517`. Os de antes do primeiro rebase estão em 12.6.12. O arquivo
+`docs/handoff-branch.md`, que 12.6.12 e 12.6.13 citam, é o estado da linha da `speed` e fica só lá.
+
+**Conferido na árvore integrada (rodado pelo planejador):** `msvc-check` sobre `c6fb0b19`; `code_index.py --check`;
+`policy-harness/run.sh`; `fingerprint.sh check` (digest `1c938d85`, revisão 7, cache do Vulkan 46);
+`test_fingerprint.py` e `test_perf_report.py`. Contagens na linha de `validation-log.md` deste commit. Casos e mutações
+de cada bloco: dos relatos, não repetidos.
+
+**O que fica aberto, e com quem:**
+- **Revisor:** o delta de R1-B1 e de R5-B1 (12.6.13 e 12.6.14), só nesses dois pontos (`inbox/reviewer.md`).
+- **Quem cuida do `dev`:** 7.9-B9 (dois bancos viram um candidato) está agora em
+  `ir_opt/global_memory/address_tracking.cpp`, `add_candidate`, para onde o R7 moveu o rastreio (R7-D1); o conserto
+  entra lá. A primeira compilação MSVC de tudo isto, e o bloco `[Health]` no fim do log de uma partida fechada pelo menu
+  (o que a rodada mostra: 12.6.6 e 12.6.8).
+- **Depois do `main`:** R6 e R8 a R12 (12.6.10).
 
 ## 13. Critérios de robustez e protótipo
 

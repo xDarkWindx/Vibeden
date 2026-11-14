@@ -369,6 +369,7 @@ rodar, ou o faz devagar demais, entra uma mitigação, **declarada**. O que se c
 | Contratos | `sh tools/gpu-contract-harness/run.sh` | modelo; vários minutos |
 | Rastreador de uso | `sh tools/usage-tracker-bench/run.sh` | microbenchmark |
 | Políticas (L4) | `sh tools/policy-harness/run.sh`; `sh tools/policy-harness/mutants.sh` (precisa de `catch2`, Python 3) | `-O2` e ASan+UBSan, ordem declarada e sementes 11 e 12, mais os processos isolados de `scenarios.py`; mutações: cada uma derruba casos por **falha de asserção**, controle sem mutação 0; saída 0. Roda também os casos puros de `renderer_vulkan/compute_write_order.h` (`src/tests/video_core/compute_write_order.cpp`, S16.44; não cobre a gravação no rasterizador nem no scheduler) |
+| Impressão digital da tradução | `NATIVE_MESH_SIRIT=<sirit v1.0.5> sh tools/native-shader-harness/fingerprint.sh check` (o que o `ir_suite.sh` e o `native-mesh-harness` pedem) | `OK`; saída 1 lista os programas cuja saída mudou sem a revisão subir; `STALE` (2) pede `write` quando o zip ou os fatos mudaram; saída 3 é rodada inválida (sinal, totais, seleção vazia, rodada incompleta), nunca referência; ~1 min depois do primeiro build. **Toda entrega que toca `shader_recompiler/` roda o `check`** (`architecture-plan.md` 12.6.1 e 12.6.14) |
 | Tradutor nativo, lowering puro | `sh tools/native-shader-harness/run.sh`; `mutants.sh` (Catch2, Python 3) | casos `[red-type]` de `native_shader.cpp` contra o `lower_to_maxwell.h` real |
 | Tradutor nativo, IR | `sh tools/native-shader-harness/ir_suite.sh '<filtro Catch2>'` | rode só os casos da área, caso a caso contra a base; o `log_stub.cpp` é um stub: o logger descarta e as estatísticas da thread de trás ficam desligadas; o `Settings` é o `common/settings.cpp` real (desde `ab07f18`); o backend SPIR-V entra só com `NATIVE_IR_BACKEND_OBJ` (os objetos do `native-mesh-harness`); caso que alcança outro código não ligado dá SIGSEGV e nunca conta como verde |
 | HMMA compacto, backend SPIR-V | `tools/native-hmma-harness/README.md` (precisa do Sirit) | valor das instruções emitidas em 32 lanes e medida de tamanho |
@@ -380,7 +381,7 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
 | Harness (`tools/...`) | Cobre | Item |
 | --- | --- | --- |
 | `query-segments-harness` (`run.sh`, `gpu.sh`, `mutants.py`), `query-publication-harness` (`run.sh`, `fence.sh`, `mutants.py`) | segmentos de oclusão, publicação de queries e o `fence_manager.h` real | `gpu-contract-inventory.md` 7.5 |
-| `storage-cache-harness` | binding de storage por ponteiro nativo e a máscara de 128 bits dos storage buffers de compute (`buffer_cache/compute_storage_mask.h`, 7.9.50) | 7.9 |
+| `storage-cache-harness` | binding de storage por ponteiro nativo e a máscara de 128 bits dos storage buffers de compute (`buffer_cache/compute_storage_mask.h`, 7.9.50); os sinais de saúde dos ramos de falha de storage (R5, `architecture-plan.md` 12.6.6). Os casos puros de `video_core/health.h` rodam por `NATIVE_IR_TEST=health.cpp sh tools/native-shader-harness/ir_suite.sh '[health]'` | 7.9 |
 | `command-list-harness` | diagnóstico `EDEN_LIST_DIAG=cmd` (A3/A4) | `gpu-produced-data-plan.md` 13 |
 | `memory-tracker-harness` | `memory_tracker_base.h` e `word_manager.h` reais | `test-suite-health.md` |
 | `address-arbiter-harness` | K1: helpers e wrappers de SVC da arbitragem | `ocarina-plan.md` O1 |
@@ -599,6 +600,9 @@ de preencher; não invente campo, estado nem formato.
   desenhou do zero o que os commits `f93124a6` e `8921f9ba` da tag `fritchii-v5.7` já faziam, e que `docs/perf-ledger.md`
   6 já listava (itens 14 e 15). Antes de desenhar, procure o assunto na tabela do ledger e leia o diff na tag.
 - **O cache de shaders em disco guarda o programa depois do lowering nativo** (`native-shader-gaps.md` S15.73): uma
-  correção do lowering não chega a programa guardado, e uma rodada com o cache antigo não testa nada. Quem muda a saída do
-  lowering sobe o `CACHE_VERSION` de `vk_pipeline_cache.cpp` e de `gl_shader_cache.cpp` no mesmo commit.
+  correção do lowering não chega a programa guardado, e uma rodada com o cache antigo não testa nada. Quem muda a saída da
+  tradução sobe `TRANSLATION_REVISION` (`shader_recompiler/translation_revision.h`), que move os dois `CACHE_VERSION`;
+  mudança que só um backend vê sobe o `CACHE_VERSION_BASE` dele; nos dois casos, `fingerprint.sh write` e o arquivo novo
+  (`docs/dumps/translation.fingerprint`) no mesmo commit. Quem muda o zip de dumps (`add`, `drop`) também regenera o
+  arquivo.
 - **As políticas do Eden não valem aqui** (`git show 7c60cbf:docs/policies/Coding.md` para consulta).

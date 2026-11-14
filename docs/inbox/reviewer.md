@@ -110,3 +110,8 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
     (desenho), S16.45 (relato), S16.46 (leitura do planejador); commits `95fb80f6..d8b71b28`. Olhar: a validade das
     máscaras de cada barreira contra a especificação; se algum leitor de dado escrito por compute fica fora (o achado do
     `BlitImageHelper`, as cópias de download); que `legacy` reproduz o que se gravava antes; o custo por render pass.
+24. **Delta de R1-B1 e R5-B1 (2026-11-14), só esses dois pontos:** `architecture-plan.md` 12.6.13 (fechamento do
+    planejador) e 12.6.14 (relato); SHAs no `dev` em 12.6.15. R1-B1: `tools/native-shader-harness/fingerprint.sh`,
+    `fingerprint.py`, `test_fingerprint.py` e a linha de fecho em `native_shader_captured.cpp`. R5-B1:
+    `video_core/health.h`, `NoteProgramHealth`, e `src/tests/video_core/health.cpp`. Um desvio do desenho dito no
+    relato: o retorno do Catch2 é o número de asserções falhadas, não de casos.
