@@ -83,6 +83,15 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   módulos não são comparáveis entre os dois hosts. O padrão sem a variável não mudou (deixa para o revisor: trocar o
   padrão). Os caches de pipelines não trazem programa que o zip não tenha; trazem a chave e as variantes de ambiente
   (183 programas do Ocarina e 174 do FE leem outras palavras de cbuf em outro pipeline).
+- **Rodada do marco, primeira partida (2026-11-14; `native-shader-gaps.md` S16.34):** o `dev` `1b3b73bd` compila no
+  MSVC e roda o Ocarina; M17 fase 1 e M16 agem no log; velocidade igual à da partida anterior (ruim: 28 FPS, cauda
+  longe da meta). **Defeito novo relatado: sombra escura que pisca em alguns objetos com a câmera em movimento.** Três
+  candidatos (janelas de 7.9.22 nos dados que M17/M16 passaram a ligar; `contained_images=discard` e P-2a na recriação
+  do alvo de resolução dinâmica; a tabela de sombras das luzes resolvendo para profundidade errada), nenhum demonstrado.
+  **Próxima rodada, sem recompilar: perfis `win0`, `keep`, `tpoff`** (`windows-pending.md`, primeira linha). Não
+  perguntar de novo o que o usuário já disse; se nenhuma tirar o defeito, o próximo build leva políticas para P-2a,
+  C-2 e a regra da view nula da referência (hoje sem modo selecionável). **Para a etapa B da fase 2:** 80 a 110
+  dispatches nativos por quadro: contar dispatches por programa e fazer o memo de compute antes.
 - **M17 fase 2 (2026-11-14):** medida feita (`gpu-contract-inventory.md` 7.9.45: são cinco computes, a declaração
   estrutural dá 82 a 106 descritores, a referência com 64 corta tabelas e não traduz um deles) e desenho fechado com
   pré-revisão (7.9.46): 128 bindings só em compute, sem poda por mapeamento, descartes contados. É a candidata mais forte

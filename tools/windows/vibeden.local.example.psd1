@@ -60,6 +60,11 @@
         # values, the cmd list diagnostic) is not an arm and gets no profile here: add it locally.
         # Native storage windows off: the exact 7.9.2 behavior, the other arm of the windows A/B (inventory 7.9.20).
         win0     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NATIVE_SSBO_MARK_WINDOW_MIB = '0'; EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB = '0' }
+        # The two arms that, with win0, bisect the flickering dark shadow of the Ocarina without a rebuild
+        # (native-shader-gaps.md S16.34): contained images kept (exact 7.10.18), and the pointer tables of M17 not bound
+        # (move the shader disk cache away for tpoff: the cache does not tell the modes apart).
+        keep     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'contained_images=keep' }
+        tpoff    = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'native_table_pointers=off' }
         # AV1 through ffmpeg instead of the default gav1 (video-plan.md O1g; Cpu or Gpu follows the emulator setting).
         av1ff    = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NX2_AV1_DECODER = 'ffmpeg' }
         # The decoder's image release completes at once after the end of a video (video-plan.md 3 and 4): the "with"

@@ -9200,3 +9200,65 @@ asserções sobre os dois arquivos reais, que têm fragmento e compute: entrou a
 os braços com `EDEN_NATIVE_IR_DUMP` (a contagem de módulos e as linhas de informação bastaram para atribuir as mudanças).
 A réplica não foi comparada com um log do emulador na RX 9070 XT linha a linha (o log `daa290cd` é anterior ao AMD.1); a
 comparação possível foi a da recusa de HMMA acima. Nada do zip mudou (`shaders.zip` intocado).
+
+### S16.34 Rodada do marco no Windows: `dev` `1b3b73bd` compila e roda o Ocarina; sombra escura que pisca; o que o log diz do que foi feito e do que vem (planejador, 2026-11-14; partida `212152`, `base`, em `docs/logs/2026-11-13-dev-1b3b73b/`)
+
+**Relato do usuário:** "tá quase boa, apesar da velocidade ruim"; "às vezes agora pisca uma sombra escura em alguns mesh,
+mas não é tão comum como eram as luzes. Depende de como mexe a câmera; ela parada não pisca." Sem captura.
+
+**O que a rodada valida (medido no log, uma partida).**
+- **Primeira compilação MSVC (19.51) de tudo o que entrou depois de `daa290cd`**: a reestruturação do lowering, a
+  corrida G, M16, a etapa 1 do HMMA na AMD, o cache 43. Compila e roda.
+- Nenhuma recusa de shader (`Work outcomes`: rejeitados por exceção 0/s em draws e dispatches), nenhum aviso de bit fora
+  da forma (`native_form_bits=warn`), nenhum `Lane operation in a compute program without subgroup operations`,
+  nenhum `Storage buffer limit`. `[Mesh] pipelines: task 1, mesh 1, refused 0`.
+- **M17 fase 1 age e liga sem nulo:** `table entries (7.9.42)` 6,3 a 6,8 mil/s; `table holder null`, `table entry
+  unmapped` e `table entry null` em zero; **nenhuma entrada em memória escrita pela GPU** (a limitação declarada de
+  7.9.42 não ocorre nesta cena). Os programas com acesso global não rastreado caem de 64 (partida `165754`) para **4**:
+  `e28a0a96482ffe9c`, `c98a0371caf8c2c2`, `46ead977825609d9`, `a4a5ce9a34962bfd`, exatamente os da fase 2 que a sessão
+  usa (7.9.45).
+- **M16 age:** `b8f58972561fa477` saiu da lista de `Storage buffer failed to track`.
+- **Custo, contra a partida `165754` do mesmo dia (outra base de código, sem M15 nem M17; não é A/B controlado):** 28,3 FPS
+  com 1.402 draws por quadro e 18,7 µs da trás por draw, contra 27,5 FPS, 1.448 e 19,5 µs. Spans (% do tempo de
+  parede): `handles` 4,4 → 7,9, `resolve` 3,9 → 5,0, `storage bind` 2,9 → 3,8. Não foi demonstrada regressão; o braço
+  `native_table_pointers=off` continua devido.
+
+**A sombra que pisca: três candidatos com mecanismo, nenhum demonstrado.** O que muda com a câmera é a **resolução
+dinâmica**: o alvo principal é recriado até 57 vezes em 4 s, com 57 tamanhos (lados de 1.811 a 1.920), e fica em 0 a 2
+recriações com a câmera parada (linha D1, por janela).
+1. **As janelas de 7.9.22 nos dados que a fase 1 e M16 passaram a ligar.** Fora dos 8 MiB a partir do ponteiro, o que
+   a GPU escreve fica só no buffer do host e **é apagado quando a página sobe de novo**, e o dado da CPU chega com
+   atraso de até um quadro. No log: 447 bindings de compute escritos por segundo **sem alcance provado** (só a janela é
+   marcada); 25,5 mil usos por segundo em que a parte além da janela não foi sincronizada; o tamanho por binding
+   ligado subiu de 12,6 para 30 a 43 MiB. A referência precisou de três rodadas de tamanho para as mesmas tabelas
+   (8 MiB, 64 MiB, 1 GiB). **Teste sem recompilar: perfil `win0`** (as duas janelas em zero, o exato de 7.9.2; mais lento).
+2. **`contained_images=discard`** (7.10.18) e o envio pulado de P-2a, que agem justamente quando o alvo é recriado.
+   **Teste sem recompilar: perfil `keep`** (`EDEN_POLICY=contained_images=keep`). P-2a não tem chave.
+3. **A tabela de sombras das luzes locais (`CB0+0x520`).** `aspect is not depth` vai de 0 a 6.655/s por janela, sem
+   acompanhar as recriações (277 a 289 s: 0 a 2 recriações e ~5 mil/s): o índice lido resolve para imagem que não é de
+   profundidade de forma estável, e aí ligamos a view nula, como a referência faz sempre (S16.32). **O que o log não
+   conta é quando ele resolve para uma imagem de profundidade que não é o mapa de sombra**; isso daria sombra errada
+   sem aviso. S16.32 fechou este fio cedo demais: "os dois lados recebem view nula" só vale para os casos avisados.
+   Sem chave para testar; pede build.
+- Também sem chave: C-2 (o laço de instâncias na frente; `not sent by the front` 183 mil/s).
+- **Roteiro (windows-pending, primeira linha):** `win0`, `keep` e `tpoff`, uma partida curta de cada, mexendo a câmera do
+  mesmo jeito no lugar onde pisca. Se nenhuma tirar o defeito, o próximo build leva chaves para P-2a, C-2 e a regra
+  da view nula da referência.
+
+**Impacto no que vem.**
+- **Fase 2 de M17 (7.9.46): a suposição "poucos dispatches por quadro" é falsa no geral.** São 2,1 a 3,3 mil dispatches
+  nativos por segundo (80 a 110 por quadro), e o compute é 4,4% do tempo de parede da trás. Quantos são dos cinco
+  programas, o log não diz. Antes da etapa B: contagem de dispatches por programa (estatística barata), e o memo de
+  ligação de compute deixa de ser "para depois". A etapa A (tradutor) não muda.
+- **Chaves que faltam:** P-2a e C-2 mudaram padrão sem modo selecionável (`AGENTS.md` 4.1). Entram como política no
+  próximo build com código, junto com a regra da view nula da tabela de sombras, para a bissecção sair sem recompilar.
+- **Velocidade (o usuário: "a velocidade anterior já era péssima").** A frente espera a trás 72% de cada segundo em
+  drenos (`macro memory` 21 mil/s, 41%; `semaphore acquire` 26%; `native acquire` 5%); a trás está ocupada 74 a 84%
+  (`prepare draw` 37,7%, não atribuído 20%, **`clear` 11,3%**, composite 6,7%, compute 4,4%, upload em linha 3,9%). A
+  recriação do alvo a cada tamanho custa 20 a 33 ms/s só em criação de imagem. Cauda, **com o cache de shaders sendo
+  refeito** (não vale como medida da meta): quadros acima de 40 ms, 260 a 500 por minuto; `1% low` 4 a 6 FPS. Nada
+  disso é novo em relação ao mapa de `perf-ledger.md`; a rodada R1 está parada por decisão de 2026-11-10 ("primeiro o
+  Ocarina rodar razoavelmente").
+- **Preexistentes, iguais na partida anterior:** `Userspace PANIC` aos 98 s (uma vez, o jogo segue); 1.032
+  `Unmapped Device ReadBlock` (281 na partida `165754`, mais curta).
+

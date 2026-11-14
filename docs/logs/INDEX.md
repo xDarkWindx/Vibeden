@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 12114 KiB em 18 pastas, 39 partidas.
+- Total guardado: 12817 KiB em 19 pastas, 40 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -30,6 +30,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
 | Ocarina | `2026-11-13-noite-e05e3f1` | `073647` | `e05e3f1` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 115 | 2746 | 31.8 | 258 | 4.1 (27) | 0 | 0 | `native-shader-gaps.md` S15.72, S15.73 | `74f88155` | 191 |
 | Ocarina | `2026-11-13-mesh-dump-34b0d3c` | `224839` | `34b0d3c` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 185 | 3712 | 28.8 | 592 | 2.1 (37) | 36 | 36 | `native-shader-gaps.md` S15.66 | `0e870c77` | 304 |
 | Ocarina | `2026-11-13-feixes-fc713ed` | `223636` | `fc713ed` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 190 | 4340 | 26.7 | 510 | 1.2 (43) | 46 | 44 | `native-shader-gaps.md` S15.64 | `83c40754` | 316 |
+| Ocarina | `2026-11-13-dev-1b3b73b` | `212152` | `1b3b73b` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 356 | 7040 | 30.2 | 345 | 0.7 (70) | 0 | 0 | `native-shader-gaps.md` S16.34 | `7e64fb61` | 575 |
 | Ocarina | `2026-11-13-branch-1c0ce82` | `165754` | `1c0ce82` | `Pai` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 123 | 3454 | 31.4 | 361 | 4.2 (34) | 0 | 0 | `native-shader-gaps.md` S16.25 | `106ac075` | 242 |
 | Ocarina | `2026-11-13-b4-c5ab548` | `212449` | `c5ab548` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 328 | 5259 | 32.7 | 407 | 2.6 (52) | 80 | 89 | `native-shader-gaps.md` S15.58 | `1e31e9aa` | 399 |
 | Ocarina | `2026-11-13-b4-c5ab548` | `202015` | `8e5cd7c` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 140 | 3286 | 32.3 | 415 | 1.4 (32) | 61 | 79 | `native-shader-gaps.md` S15.58 | `3f581edf` | 280 |
