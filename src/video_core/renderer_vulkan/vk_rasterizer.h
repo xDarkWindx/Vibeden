@@ -147,6 +147,9 @@ public:
     void LoadDiskResources(u64 title_id, std::stop_token stop_loading,
                            const VideoCore::DiskResourceLoadCallback& callback) override;
 
+    std::optional<VideoCommon::GpuWrittenList::EntryRead> ReadGpuWrittenList(
+        std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, std::span<const u8> submitted,
+        std::span<u8> out) override;
     bool SupportsCommandCapture() const override { return true; }
     void CaptureCommandList(const std::shared_ptr<VideoCommon::CmdDiag::Session>& session,
         const std::shared_ptr<VideoCommon::CmdDiag::Request>& request,

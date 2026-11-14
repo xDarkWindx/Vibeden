@@ -135,7 +135,9 @@ struct Session {
     std::atomic<u64> observed{}, different{}, front_consumed{}, no_split{}, unclassified{}, stale{}, unavailable{};
     std::atomic<u64> host_prefetch{}, empty{}, overflow{}, pin_bytes{}, pending_engine{};
     std::array<std::atomic<u64>,4> observed_classes{}, difference_classes{};
-    std::array<std::atomic<u64>,3> observed_sources{}, difference_sources{};
+    /// By the entry's source: C1 submitted copy, C2 safe read, C3 unsafe read, C4 composed for an entry in a page
+    /// the GPU wrote (docs/gpu-produced-data-plan.md 15.13 step 5).
+    std::array<std::atomic<u64>,4> observed_sources{}, difference_sources{};
     std::atomic<u64> copied_bytes{}, wait_us{}, unknown_words{}, logged_differences{};
     u64 next_attempt{};
     bool channel_overflow{};

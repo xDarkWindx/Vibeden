@@ -171,6 +171,16 @@ TEST_CASE("cmd pinned allocation survives cache deletion and slot reuse until GP
     REQUIRE_FALSE(observer.expired()); REQUIRE(pin.handle==0); REQUIRE_FALSE(pin.retired);
     normal_retirement.clear(); REQUIRE(observer.expired());
 }
+TEST_CASE("cmd report counts the composed source C4 of a GPU-written entry", "[cmd-diag]") {
+    // docs/gpu-produced-data-plan.md 15.13 step 5: the DmaPusher marks an entry it composed as source 3 (C4).
+    auto s=std::make_shared<Session>(7); auto id=Id(); id.source=3;
+    REQUIRE(s->observed_sources.size()==4); REQUIRE(s->difference_sources.size()==4);
+    auto r=s->Admit(id); Fake env; Capture(*s,r,env);
+    Observation o{s,r,[] { return 3; }};
+    o.Scalar(0,0,Word::Header); o.Finalize();
+    REQUIRE(s->observed_sources[3]==1); REQUIRE(s->difference_sources[3]==1);
+    REQUIRE(s->observed_sources[0]==0); REQUIRE(s->observed_sources[2]==0);
+}
 TEST_CASE("cmd report qualifies reference and aggregates classes and sources", "[cmd-diag]") {
     auto s=std::make_shared<Session>(7); auto id=Id(); id.source=2;
     auto r=s->Admit(id); Fake env; Capture(*s,r,env);

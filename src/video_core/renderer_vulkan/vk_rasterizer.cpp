@@ -1229,6 +1229,15 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
     }
 }
 
+std::optional<VideoCommon::GpuWrittenList::EntryRead> RasterizerVulkan::ReadGpuWrittenList(
+    std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, std::span<const u8> submitted, std::span<u8> out) {
+    // docs/gpu-produced-data-plan.md 15.13 step 5: only the buffer cache, as FlushRegion's BufferCache part.
+    const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
+    std::scoped_lock lock{buffer_cache.mutex};
+    lock_timer.Acquired();
+    return buffer_cache.ReadGpuWrittenList(chunks, submitted, out);
+}
+
 bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};

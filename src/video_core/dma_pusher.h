@@ -160,6 +160,11 @@ private:
     static constexpr u32 max_subchannels = 8;
     bool HasFailedNativeWork() const;
     bool Step();
+    /// docs/gpu-produced-data-plan.md 15.13 step 3: whether a page of [address, + bytes) has its GPU-written bit.
+    [[nodiscard]] bool InGpuWrittenPage(GPUVAddr address, u64 bytes) const;
+    /// 15.13 step 5: drains the back, reads the entry from the buffer cache (rasterizer) and processes it. False: the
+    /// backend does not do it; nothing was processed.
+    bool ProcessGpuWrittenEntry(const CommandList& command_list, const CommandListHeader& header);
     size_t ProcessCommands(std::span<const CommandHeader> commands, size_t word_offset = 0);
     template <bool Observe> size_t ProcessCommandsImpl(std::span<const CommandHeader> commands, size_t word_offset);
     std::unique_ptr<VideoCommon::CmdDiag::Observation> command_observation;

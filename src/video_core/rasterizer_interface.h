@@ -18,6 +18,7 @@
 #include "video_core/engines/fermi_2d.h"
 #include "video_core/fence_wait_stats.h"
 #include "video_core/gpu.h"
+#include "video_core/gpu_written_list.h"
 #include "video_core/query_cache/types.h"
 #include "video_core/rasterizer_download_area.h"
 
@@ -221,6 +222,16 @@ public:
     /// Initialize disk cached resources for the game being emulated
     virtual void LoadDiskResources(u64 title_id, std::stop_token stop_loading,
                                    const DiskResourceLoadCallback& callback) {}
+
+    /// docs/gpu-produced-data-plan.md 15.13 step 5 with 15.15: the words of a command list entry in a page the GPU
+    /// wrote, from the buffer cache (the entry's pages become list pages, the entry is downloaded, the copy from the
+    /// submission is composed with the bytes the GPU wrote). Called by the front with the back drained, or by the only
+    /// GPU thread. nullopt: the backend does not do it, and the entry is read as before.
+    [[nodiscard]] virtual std::optional<VideoCommon::GpuWrittenList::EntryRead> ReadGpuWrittenList(
+        [[maybe_unused]] std::span<const VideoCommon::GpuWrittenList::Chunk> chunks,
+        [[maybe_unused]] std::span<const u8> submitted, [[maybe_unused]] std::span<u8> out) {
+        return std::nullopt;
+    }
 
     virtual bool SupportsCommandCapture() const { return false; }
     virtual void CaptureCommandList(const std::shared_ptr<VideoCommon::CmdDiag::Session>& session,

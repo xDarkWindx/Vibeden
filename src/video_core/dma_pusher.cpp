@@ -18,7 +18,10 @@
 #include "video_core/gpu.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/gpu_split.h"
+#include "video_core/gpu_written_list.h"
+#include "video_core/gpu_written_pages.h"
 #include "video_core/guest_memory.h"
+#include "video_core/list_diag/thread_mark.h"
 #include "video_core/memory_manager.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/texture_cache/discard_watch.h"
@@ -203,6 +206,11 @@ bool DmaPusher::Step() {
         // (the split only starts with unsafe reads; the settings can change mid-game).
         const bool use_safe = !VideoCommon::GpuSplit::Get().Active() &&
                               (Settings::IsDMALevelDefault() ? Settings::IsGPULevelHigh() : Settings::IsDMALevelSafe());
+        // docs/gpu-produced-data-plan.md 15.13 steps 3 and 5: an entry in a page the GPU wrote takes the copy from its
+        // submission with the bytes the GPU wrote before the last cut (the wait above made its bits current). Not on
+        // the safe read, which flushes and reads memory as before. With gpu_written_lists=off, never.
+        const bool gpu_written = GpuWrittenListsCut() && !use_safe && rasterizer != nullptr &&
+                                 InGpuWrittenPage(dma_state.dma_get, u64{header.size} * sizeof(u32));
         // The words as submitted, unless this entry resumes after an acquire (the words after it
         // may be new) or the GPU has newer words that the safe read would flush.
         const bool submitted = command_resume_offset == 0 &&
@@ -216,7 +224,8 @@ bool DmaPusher::Step() {
             if (session && channel_state.native_abi && channel_state.memory_manager_owner && rasterizer->SupportsCommandCapture()) {
                 auto& split = VideoCommon::GpuSplit::Get();
                 Identity id{};
-                id.source = submitted ? 0 : use_safe ? 1 : 2;
+                // C4: an entry in a page the GPU wrote, composed (15.13 step 5).
+                id.source = gpu_written ? 3 : submitted ? 0 : use_safe ? 1 : 2;
                 id.channel = reinterpret_cast<u64>(&channel_state);
                 id.address_space = memory_manager.GetID();
                 id.submission = command_list.diagnostic_submission;
@@ -264,7 +273,8 @@ bool DmaPusher::Step() {
                     command_observation->generation = [memory = channel->memory_manager_owner] { return memory->CommandMapGeneration(); };
                     LOG_INFO(HW_GPU, "[CmdDiag] session={} attempt={} epoch={} channel={} AS={} submission={} entry={} resume={} cut={} source={} terminal={} reason={} tick={} pin-bytes={} queue-us={} cpu-wait-us={} owner-us={} AMG-not-proven limited-dependency pending-engine-work={} evidence-overflow={} occlusion-queries-perturbed",
                         request->id.session, request->id.attempt, request->id.epoch, id.channel, id.address_space,
-                        id.submission, id.entry, id.resume, id.position, submitted ? "C1" : use_safe ? "C2" : "C3",
+                        id.submission, id.entry, id.resume, id.position,
+                        gpu_written ? "C4" : submitted ? "C1" : use_safe ? "C2" : "C3",
                         static_cast<int>(request->state), request->reason, request->tick.load(), request->pin_bytes.load(), request->queue_us.load(), request->wait_us.load(), request->owner_us.load(),
                         request->pending_engine.load(), request->evidence_overflow.load());
                     if (request->state == State::Ready) {
@@ -293,7 +303,9 @@ bool DmaPusher::Step() {
                 LOG_ERROR(HW_GPU, "[CmdDiag] front capture failed; continuing legacy source: {}", error.what());
             }
         }
-        if (submitted) {
+        if (gpu_written && ProcessGpuWrittenEntry(command_list, header)) {
+            // Processed from the composed words.
+        } else if (submitted) {
             const std::span<const CommandHeader> commands{
                 command_list.submitted_words.data() +
                     command_list.submitted_offsets[dma_pushbuffer_subindex],
@@ -340,6 +352,67 @@ bool DmaPusher::Step() {
         });
     }
 
+    return true;
+}
+
+bool DmaPusher::InGpuWrittenPage(GPUVAddr address, u64 bytes) const {
+    // 15.9 item 4: a translation and an atomic load per page of the entry.
+    const auto& pages = VideoCommon::SessionGpuWrittenPages();
+    const GPUVAddr end = address + bytes;
+    for (GPUVAddr at = address; at < end;) {
+        const GPUVAddr page_end = (at & ~GPUVAddr{VideoCommon::GpuWrittenList::PageSize - 1}) +
+                                  VideoCommon::GpuWrittenList::PageSize;
+        const u64 piece = (std::min)(end, page_end) - at;
+        if (const auto device = memory_manager.GpuToCpuAddress(at); device && pages.Any(*device, piece)) {
+            return true;
+        }
+        at += piece;
+    }
+    return false;
+}
+
+bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const CommandListHeader& header) {
+    namespace List = VideoCommon::GpuWrittenList;
+    // 15.13 step 5: the back runs everything sent before this entry (every producer before the cut and the bits it
+    // set); from here the front uses the rasterizer until it sends more (AGENTS.md 4, the exception after a DrainBack).
+    auto& split = VideoCommon::GpuSplit::Get();
+    split.Drain(VideoCommon::BackStats::DrainGpuWrittenList);
+    if (split.Active()) {
+        VideoCommon::ListDiag::MarkThread(VideoCommon::ListDiag::ThreadRole::Front);
+    }
+    const u64 bytes = u64{header.size} * sizeof(u32);
+    // The copy from the submission, unless the entry resumes after an acquire or has none (15.13 step 6(ii)).
+    const bool has_copy =
+        command_resume_offset == 0 && dma_pushbuffer_subindex < command_list.submitted_offsets.size();
+    // The address is translated now, page by page (a remap between the submission and the execution is a declared
+    // limit, 15.13 step 6(iii)).
+    const List::Chunks chunks =
+        List::SplitByPage(dma_state.dma_get, bytes, [this](GPUVAddr page) { return memory_manager.GpuToCpuAddress(page); });
+    command_headers.resize_destructive(header.size);
+    const std::span<u8> out{reinterpret_cast<u8*>(command_headers.data()), static_cast<size_t>(bytes)};
+    std::span<const u8> submitted_bytes;
+    if (has_copy) {
+        submitted_bytes = {reinterpret_cast<const u8*>(command_list.submitted_words.data() +
+                                                       command_list.submitted_offsets[dma_pushbuffer_subindex]),
+                           static_cast<size_t>(bytes)};
+    }
+    const std::optional<List::EntryRead> read = rasterizer->ReadGpuWrittenList(chunks, submitted_bytes, out);
+    if (!read) {
+        return false;
+    }
+    if (read->past_window_pages != 0) {
+        // 15.13 step 6(i), the fourth limit of 15.15: once per page (the registry registers a page once).
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 64) {
+            LOG_WARNING(HW_GPU,
+                        "[GpuWrittenLists] list page {:#x} read before it was known: bytes outside the known writes "
+                        "possible (past a storage window, inventory 7.9.22); this first read keeps the submitted words "
+                        "there; {} such page(s) in this entry (lines after 64 are not printed)",
+                        read->first_past_window_page, read->past_window_pages);
+        }
+    }
+    const std::span<const CommandHeader> commands{command_headers.data(), header.size};
+    command_resume_offset += ProcessCommands(commands.subspan(command_resume_offset), command_resume_offset);
     return true;
 }
 
