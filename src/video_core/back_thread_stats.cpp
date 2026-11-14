@@ -875,6 +875,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const std::string held_text = invalidation_text("held guest writes", shared.held_writes);
     const std::string flush_text = invalidation_text("flush caching", shared.flush_caching);
     STATS_LINE(Held, Full, false, "Invalidation batches: {}; {}", held_text, flush_text);
+    // V10.3 item 4 (docs/speed-round.md): the flush caching batches above by origin and by what they changed.
+    STATS_LINE(Held, Full, false, "{}", DrawPathStats::FormatFlush(DrawPathStats::TakeFlush(shared.flush_batches), seconds));
     const u64 drains = Take(shared.drains);
     const u64 drain_ticks = Take(shared.drain_ticks);
     const u64 space_ticks = Take(shared.space_ticks);

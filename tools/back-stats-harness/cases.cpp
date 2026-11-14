@@ -262,23 +262,28 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 33> LINES{{
+const std::array<ExpectedLine, 39> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Work outcomes:", Level::Medium, Group::Work},
     {"Draw ends (D4):", Level::Medium, Group::Work},
     {"Composite off-owner:", Level::Full, Group::Split},
     {"Back thread draw spans", Level::Basic, Group::Perf},
+    {"Texture spans by compact table (V10.3 item 3", Level::Full, Group::Textures},
     {"Back thread ring", Level::Full, Group::Engine},
+    {"Back thread ring by engine (V10.3", Level::Full, Group::Engine},
     {"Fences:", Level::Medium, Group::Queries},
     {"Back thread descriptors:", Level::Full, Group::Descriptors},
+    {"Draw coherence with the last use", Level::Full, Group::Descriptors},
     {"Back thread tables and ranges:", Level::Medium, Group::Textures},
     {"Single records (S13c):", Level::Medium, Group::Textures},
     {"View resolution (P8):", Level::Full, Group::Textures},
     {"Upload path (P8, metric 13):", Level::Full, Group::Upload},
     {"New images from a join", Level::Full, Group::Upload},
     {"Register writes applied", Level::Full, Group::Engine},
+    {"Front macro writes, 3D engine (V10.3", Level::Full, Group::Engine},
     {"Native storage bindings (7.9.2):", Level::Medium, Group::Storage},
+    {"Fast uniform copies (V10.3 item 2)", Level::Full, Group::Storage},
     {"Compute write order (S16.44):", Level::Medium, Group::Storage},
     {"Native storage windows (7.9.19):", Level::Full, Group::Storage},
     {"Sample segments (7.5.32):", Level::Medium, Group::Queries},
@@ -289,6 +294,7 @@ const std::array<ExpectedLine, 33> LINES{{
     {"[Mesh] pipelines:", Level::Medium, Group::Mesh},
     {"Split handoffs:", Level::Basic, Group::Perf},
     {"Invalidation batches:", Level::Full, Group::Held},
+    {"Flush caching batches by origin (V10.3", Level::Full, Group::Held},
     {"Guest CPU writes to cached pages:", Level::Full, Group::Held},
     {"Upload reordering.", Level::Full, Group::Upload},
     {"Dirty 2 KiB crossings:", Level::Full, Group::Held},
@@ -393,7 +399,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 6}, {"2", Level::Medium, 17}, {"3", Level::Full, 33}}}) {
+             {{"1", Level::Basic, 6}, {"2", Level::Medium, 17}, {"3", Level::Full, 39}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
@@ -406,7 +412,7 @@ TEST_CASE("BackStats levels: each level prints the lines of the table, in the or
     NewGame("1,storage");
     const auto expected = ExpectedHeads(
         [](const ExpectedLine& line) { return line.level == Level::Basic || line.group == Group::Storage; });
-    CHECK(expected.size() == 9);
+    CHECK(expected.size() == 10);
     CHECK(Heads(Window()) == expected);
     NewGame("basic,upload,held");
     CHECK(Heads(Window()) == ExpectedHeads([](const ExpectedLine& line) {

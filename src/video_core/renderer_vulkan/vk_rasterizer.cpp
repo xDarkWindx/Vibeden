@@ -1303,21 +1303,41 @@ void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::Cache
 
 void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::size_t>> sequences) {
     VideoCommon::BackStats::CountInvalidations(VideoCommon::BackStats::shared.flush_caching, sequences);
+    // V10.3 item 4 (docs/speed-round.md), statistics only: whether the batch marked an image (the bank generation
+    // moves only then under this lock) and whether a range lies on a registered buffer.
+    const bool stats = VideoCommon::BackStats::Enabled();
+    bool texture_changed = false;
+    bool buffer_touched = false;
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
         lock_timer.Acquired();
+        const u64 generation = stats ? texture_cache.BankGeneration() : 0;
         for (const auto& [addr, size] : sequences) {
             texture_cache.WriteMemory(addr, size);
         }
+        texture_changed = stats && texture_cache.BankGeneration() != generation;
     }
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
         lock_timer.Acquired();
+        if (stats) {
+            for (const auto& [addr, size] : sequences) {
+                if (buffer_cache.IsRegionRegistered(addr, size)) {
+                    buffer_touched = true;
+                    break;
+                }
+            }
+        }
         for (const auto& [addr, size] : sequences) {
             buffer_cache.WriteMemory(addr, size);
         }
+    }
+    if (stats) {
+        VideoCommon::DrawPathStats::NoteBatch(VideoCommon::BackStats::shared.flush_batches,
+                                              std::exchange(VideoCommon::BackStats::flush_batch_origins, u8{0}),
+                                              texture_changed, buffer_touched);
     }
     for (const auto& [addr, size] : sequences) {
         query_cache.InvalidateRegion(addr, size);

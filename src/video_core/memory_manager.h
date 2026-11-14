@@ -180,9 +180,7 @@ public:
 
     /// Leaves the caches' invalidation of a range already written in guest memory to the next
     /// FlushCaching (which every use of the caches runs first), merged with the other ranges.
-    void AccumulateInvalidation(GPUVAddr gpu_addr, std::size_t size) {
-        accumulator.Add(gpu_addr, size);
-    }
+    void AccumulateInvalidation(GPUVAddr gpu_addr, std::size_t size);
 
     const u8* GetSpan(const GPUVAddr src_addr, const std::size_t size) const;
     u8* GetSpan(const GPUVAddr src_addr, const std::size_t size);
@@ -275,6 +273,9 @@ private:
 
     const size_t unique_identifier;
     VideoCommon::InvalidationAccumulator accumulator;
+    /// docs/speed-round.md V10.3 item 4, statistics only: what added ranges to `accumulator` since the last batch
+    /// (DrawPathStats::OriginBit); written only with the statistics on, by the accumulator's own thread.
+    u8 flush_origins{};
 
     static std::atomic<size_t> unique_identifier_generator;
 
