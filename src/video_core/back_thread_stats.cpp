@@ -43,6 +43,7 @@ u64 Take(std::atomic<u64>& counter) {
 
 std::chrono::steady_clock::time_point window_time{};
 u64 window_stamp{};
+u64 report_number{}; ///< windowed reports of this session, for the header line
 
 constexpr std::array<const char*, DrawCount> DRAW_NAMES{
     "flush work",     "flush caching", "pipeline",      "query prepare",  "lock wait",      "setup",
@@ -70,10 +71,29 @@ void BeginSession() {
     window_time = {};
     window_stamp = 0;
     draw_thread = DrawThread{};
+    report_number = 0;
     // Smell-D4: every LogBudget starts again with this game.
     Common::BeginLogSession();
     // R5 (docs/architecture-plan.md 12.6.6): the health signs of the [Health] block start again with it too.
     VideoCommon::BeginHealthSession();
+    // docs/back-thread-split-plan.md 3.29: what the report of this game prints, at its start (the variable is read before
+    // the log exists, so it is said here); a part not recognised is an error, not a silent default (AGENTS.md 5.1).
+    if (selection.on) {
+        LOG_INFO(Render_Vulkan, "Statistics on: EDEN_BACK_THREAD_STATS={}; level {}; groups {}; verify {}",
+                 selection.value, BackStatsSelection::LevelName(selection.level),
+                 BackStatsSelection::GroupList(selection), selection.verify ? "on" : "off");
+        if (!selection.unknown.empty()) {
+            std::string parts;
+            for (const std::string& part : selection.unknown) {
+                parts += parts.empty() ? "" : ", ";
+                parts += "'" + part + "'";
+            }
+            LOG_ERROR(Render_Vulkan,
+                      "EDEN_BACK_THREAD_STATS={}: parts not recognised, ignored: {}; the statistics stay on with the "
+                      "rest; valid parts: {}",
+                      selection.value, parts, BackStatsSelection::ValidParts());
+        }
+    }
 }
 
 bool LinePrints(BackStatsSelection::Group group, BackStatsSelection::Level level) {
@@ -116,6 +136,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
 
     DrawThread d = drain ? DrawThread{} : draw_thread;
     if (!drain) {
+        ++report_number;
         window_time = now_time;
         window_stamp = now_stamp;
         draw_thread = DrawThread{};
@@ -135,6 +156,10 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         return count != 0 ? static_cast<double>(sum) / static_cast<double>(count) : 0.0;
     };
 
+    // The first line of every windowed report, at every level: it delimits the block (tools/perf-report), says the level
+    // even in a loose piece of the log and carries the real length of the window.
+    STATS_LINE(Ungrouped, Basic, false, "Statistics report #{}: window {:.1f} s; level {}; groups {}", report_number, seconds,
+               BackStatsSelection::LevelName(selection.level), BackStatsSelection::GroupList(selection));
     STATS_LINE(Upload, Full, false, "Download staging: {:.0f} non-coherent invalidations/s",
              per_s(Take(shared.download_invalidations)));
 
