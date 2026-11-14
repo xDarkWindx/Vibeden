@@ -1200,16 +1200,22 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
         // Stream buffer path to avoid stalling on non-Nvidia drivers or Vulkan
         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
-        device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
-        if (VideoCommon::BackStats::Enabled()) {
-            // V10.3 item 1 (docs/speed-round.md), statistics only: the bytes this draw copied, chained by slot; item 2,
-            // how many.
-            auto& draw_stats = VideoCommon::BackStats::draw_thread;
-            ++draw_stats.uniform_fast_calls;
-            draw_stats.uniform_fast_bytes += size;
-            draw_stats.uniform_bytes_hash = Common::CityHash64WithSeeds(
-                reinterpret_cast<const char*>(span.data()), size, draw_stats.uniform_bytes_hash, stage << 8 | index);
+        if (!VideoCommon::BackStats::Enabled()) {
+            device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
+            return;
         }
+        // V10.3 item 1 (docs/speed-round.md), statistics only: the bytes this draw copied, chained by slot; item 2, how
+        // many. The span is mapped GPU memory (write-combined on the host): reading it back to hash cost hundreds of
+        // microseconds per draw, so the bytes are read once into ordinary memory, hashed there and copied to the span.
+        static thread_local std::vector<u8> stats_copy;
+        stats_copy.resize(size);
+        device_memory.ReadBlockUnsafe(device_addr, stats_copy.data(), size);
+        std::memcpy(span.data(), stats_copy.data(), size);
+        auto& draw_stats = VideoCommon::BackStats::draw_thread;
+        ++draw_stats.uniform_fast_calls;
+        draw_stats.uniform_fast_bytes += size;
+        draw_stats.uniform_bytes_hash = Common::CityHash64WithSeeds(
+            reinterpret_cast<const char*>(stats_copy.data()), size, draw_stats.uniform_bytes_hash, stage << 8 | index);
         return;
     }
     // Classic cached path
