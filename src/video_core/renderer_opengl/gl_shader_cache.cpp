@@ -55,7 +55,7 @@ using VideoCommon::LoadPipelines;
 using VideoCommon::SerializePipeline;
 using Context = ShaderContext::Context;
 
-constexpr u32 CACHE_VERSION = 22; // as the Vulkan cache's 43 (native-shader-gaps.md S15.73, S16.21, S16.28, M16; inventory 7.9.42)
+constexpr u32 CACHE_VERSION = 23; // as the Vulkan cache's 44 (native-shader-gaps.md S15.73, S16.21, S16.28, M16; inventory 7.9.42, 7.9.46)
 
 template <typename Container>
 auto MakeSpan(Container& container) {
@@ -277,6 +277,8 @@ ShaderCache::ShaderCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
             Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_SPIRV
                 ? static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers)
                 : Shader::NativeTablePointers::Off,
+        // Inventory 7.9.46 (M17 phase 2, stage A): the compute storage buffers the buffer cache binds (still 32).
+        .max_compute_storage_buffers = VideoCommon::NUM_STORAGE_BUFFERS,
       } {
     host_info.ApplyDescriptorLimitPolicy();
     if (use_asynchronous_shaders) {

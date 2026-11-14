@@ -314,7 +314,10 @@ struct MeshInfo {
 struct Info {
     static constexpr size_t MAX_INDIRECT_CBUFS{14};
     static constexpr size_t MAX_CBUFS{32};
-    static constexpr size_t MAX_SSBOS{32};
+    /// Inventory 7.9.46 (M17 phase 2): the storage buffers a compute program may have (the host may allow fewer,
+    /// HostTranslateInfo::max_compute_storage_buffers); graphics programs keep MAX_GRAPHICS_SSBOS.
+    static constexpr size_t MAX_SSBOS{128};
+    static constexpr size_t MAX_GRAPHICS_SSBOS{32};
 
     bool is_task{}; ///< Switch 2 task program (Stage::Task, B4)
     bool is_mesh{}; ///< Switch 2 mesh program (Stage::Mesh, B4)
@@ -391,6 +394,13 @@ struct Info {
     /// Global accesses whose low address word could not be found, so no storage buffer was looked for: they keep the
     /// global memory fallbacks too. Said in the same S15-D40 line, apart (docs/native-shader-gaps.md S16.16, H2a).
     u32 untracked_global_no_low_address{};
+    /// Inventory 7.9.46 (M17 phase 2): pointer array slots and table entries (and table holders past the eighth) of a
+    /// native compute program left out because the stage's storage buffer limit was reached. Said with the two above.
+    u32 storage_candidates_dropped{};
+    /// Dynamic pointer leaves of a native program's global accesses (a constant buffer word read at a computed offset
+    /// or index, or a pointer loaded from memory that is not a phase 1 table entry) that no storage buffer descriptor
+    /// covers. Said with the two above.
+    u32 undeclared_dynamic_pointer_leaves{};
     /// Undefined values left in the program after the optimization passes (CollectShaderInfoPass): a register (U32) or a
     /// predicate or flag (U1) read before any write, which the SPIR-V backend emits as OpUndef. Counted for every
     /// program; the pipeline caches say it for native programs only (docs/native-shader-gaps.md S16.16, H3).

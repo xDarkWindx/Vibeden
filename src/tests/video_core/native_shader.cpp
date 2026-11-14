@@ -14477,27 +14477,49 @@ TEST_CASE("Entries of one table are separate descriptors, and a holder behind a 
         }
     }
     SECTION("holder behind a phi (phase 2)") {
-        Shader::ObjectPool<IR::Inst> pool;
-        IR::Block left{pool}, right{pool}, merge{pool};
-        IR::IREmitter left_ir{left}, right_ir{right}, ir{merge};
-        const IR::U32 first{left_ir.GetCbuf(left_ir.Imm32(0U), left_ir.Imm32(TABLE_HOLDER))};
-        const IR::U32 second{right_ir.GetCbuf(right_ir.Imm32(0U), right_ir.Imm32(TABLE_HOLDER + 0x10))};
-        const auto phi = merge.PrependNewInst(merge.begin(), IR::Opcode::Phi);
-        phi->SetFlags(IR::Type::U32);
-        phi->AddPhiOperand(&left, first);
-        phi->AddPhiOperand(&right, second);
-        (void)ir.LoadGlobal32(TableAccessAddress(ir, LoadTableEntry(ir, IR::U32{IR::Value{&*phi}}, 8)));
-        IR::Program program;
-        program.blocks = {&left, &right, &merge};
-        program.post_order_blocks = {&merge, &right, &left};
-        TablePointerEnvironment env;
-        Shader::HostTranslateInfo host;
-        host.native_table_pointers = Shader::NativeTablePointers::Bind;
-        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
-        // The table read itself has two candidate holders and binds both; the access through it is untracked.
-        for (const auto& desc : program.info.storage_buffers_descriptors) REQUIRE(desc.indirect_offset == ~0U);
-        REQUIRE(program.info.storage_buffers_descriptors.size() == 2);
-        REQUIRE(program.info.untracked_global_accesses == 1);
+        // Inventory 7.9.46 point 3: phase 2 binds the entries of both holders in compute only.
+        for (const auto stage : {Shader::Stage::VertexB, Shader::Stage::Compute}) {
+            Shader::ObjectPool<IR::Inst> pool;
+            IR::Block left{pool}, right{pool}, merge{pool};
+            IR::IREmitter left_ir{left}, right_ir{right}, ir{merge};
+            const IR::U32 first{left_ir.GetCbuf(left_ir.Imm32(0U), left_ir.Imm32(TABLE_HOLDER))};
+            const IR::U32 second{right_ir.GetCbuf(right_ir.Imm32(0U), right_ir.Imm32(TABLE_HOLDER + 0x10))};
+            const auto phi = merge.PrependNewInst(merge.begin(), IR::Opcode::Phi);
+            phi->SetFlags(IR::Type::U32);
+            phi->AddPhiOperand(&left, first);
+            phi->AddPhiOperand(&right, second);
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, LoadTableEntry(ir, IR::U32{IR::Value{&*phi}}, 8)));
+            IR::Program program;
+            program.stage = stage;
+            program.blocks = {&left, &right, &merge};
+            program.post_order_blocks = {&merge, &right, &left};
+            TablePointerEnvironment env;
+            Shader::HostTranslateInfo host;
+            host.native_table_pointers = Shader::NativeTablePointers::Bind;
+            host.max_compute_storage_buffers = 128;
+            Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+            const auto& descriptors = program.info.storage_buffers_descriptors;
+            INFO("stage=" << static_cast<u32>(stage));
+            if (stage != Shader::Stage::Compute) {
+                // The table read itself has two candidate holders and binds both; the access through it is untracked.
+                for (const auto& desc : descriptors) REQUIRE(desc.indirect_offset == ~0U);
+                REQUIRE(descriptors.size() == 2);
+                REQUIRE(program.info.untracked_global_accesses == 1);
+                REQUIRE(program.info.undeclared_dynamic_pointer_leaves == 1);
+                continue;
+            }
+            REQUIRE(descriptors.size() == 4);
+            for (const u32 holder : {TABLE_HOLDER, TABLE_HOLDER + 0x10}) {
+                for (const u32 indirect : {8U, ~0U}) {
+                    REQUIRE(std::ranges::any_of(descriptors, [&](const auto& desc) {
+                        return desc.cbuf_index == 0 && desc.cbuf_offset == holder && desc.indirect_offset == indirect;
+                    }));
+                }
+            }
+            REQUIRE(program.info.untracked_global_accesses == 0);
+            REQUIRE(program.info.undeclared_dynamic_pointer_leaves == 0);
+            REQUIRE(program.info.native_global_bounds);
+        }
     }
 }
 
@@ -14517,7 +14539,8 @@ TEST_CASE("More storage buffers than a program can have is refused with its reas
         Shader::HostTranslateInfo host;
         host.native_table_pointers = Shader::NativeTablePointers::Bind;
         INFO("entries=" << entries);
-        if (entries + 1 <= Shader::Info::MAX_SSBOS) {
+        // A program of the default stage (not compute): the graphics limit (inventory 7.9.46 point 1).
+        if (entries + 1 <= Shader::Info::MAX_GRAPHICS_SSBOS) {
             Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
             REQUIRE(program.info.storage_buffers_descriptors.size() == entries + 1);
         } else {
@@ -14531,15 +14554,313 @@ TEST_CASE("More storage buffers than a program can have is refused with its reas
     }
     SECTION("the joined vertex stages") {
         Shader::Info base, source;
-        for (u32 i = 0; i < Shader::Info::MAX_SSBOS; ++i) {
+        for (u32 i = 0; i < Shader::Info::MAX_GRAPHICS_SSBOS; ++i) {
             base.storage_buffers_descriptors.push_back({.cbuf_index = 0, .cbuf_offset = i * 8, .count = 1, .is_written = false});
         }
         source.storage_buffers_descriptors.push_back(base.storage_buffers_descriptors[0]); // joined, not added
         Shader::Optimization::JoinStorageInfo(base, source);
-        REQUIRE(base.storage_buffers_descriptors.size() == Shader::Info::MAX_SSBOS);
+        REQUIRE(base.storage_buffers_descriptors.size() == Shader::Info::MAX_GRAPHICS_SSBOS);
         source.storage_buffers_descriptors[0].indirect_offset = 8; // another buffer at the same word
         REQUIRE_THROWS_AS(Shader::Optimization::JoinStorageInfo(base, source), Shader::RuntimeError);
     }
+}
+
+// Inventory 7.9.46 (M17 phase 2): pointer arrays read at a computed constant buffer offset, and tables whose holder is
+// behind a phi, a select or such an array slot, in native compute programs.
+namespace {
+constexpr u32 ARRAY_BANK = 4;
+
+/// A one-block native program with the global accesses `build` emits, through the pass, at `stage` and `level`.
+struct PhaseTwoProgram {
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::Program program;
+
+    template <typename Build>
+    PhaseTwoProgram(Build&& build, Shader::Stage stage = Shader::Stage::Compute,
+                    Shader::NativeTablePointers level = Shader::NativeTablePointers::Bind, u32 compute_limit = 128) {
+        IR::IREmitter ir{block};
+        build(ir);
+        program.stage = stage;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        TablePointerEnvironment env;
+        Shader::HostTranslateInfo host;
+        host.native_table_pointers = level;
+        host.max_compute_storage_buffers = compute_limit;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+    }
+
+    const auto& Descriptors() const { return program.info.storage_buffers_descriptors; }
+
+    /// The (bank, offset, indirect) of every descriptor, in order.
+    std::vector<std::array<u32, 3>> Words() const {
+        std::vector<std::array<u32, 3>> words;
+        for (const auto& desc : Descriptors()) words.push_back({desc.cbuf_index, desc.cbuf_offset, desc.indirect_offset});
+        return words;
+    }
+};
+
+/// The pointer at a computed offset of ARRAY_BANK (a GetCbufU32x2), as the culling computes read it.
+IR::Value ArrayPointer(IR::IREmitter& ir, const IR::U32& offset) {
+    return ir.GetCbuf(ir.Imm32(ARRAY_BANK), offset, 64, false);
+}
+
+/// (R2 << 4) + base: an array of stride 16.
+IR::U32 ShiftedIndex(IR::IREmitter& ir, const IR::U32& base) {
+    return ir.IAdd(IR::U32{ir.ShiftLeftLogical(ir.GetReg(IR::Reg::R2), ir.Imm32(4U))}, base);
+}
+
+/// The table entry `entry` bytes past where `pointer` (a U32x2) points.
+IR::Value LoadEntryThrough(IR::IREmitter& ir, const IR::Value& pointer, u32 entry) {
+    const IR::U64 holder{ir.PackUint2x32(ir.CompositeConstruct(IR::U32{ir.CompositeExtract(pointer, 0)},
+                                                               IR::U32{ir.CompositeExtract(pointer, 1)}))};
+    return ir.LoadGlobal64(entry == 0 ? holder : IR::U64{ir.IAdd(holder, ir.Imm64(u64{entry}))});
+}
+
+/// Every slot of a 16-slot array of stride `stride` from `base` in ARRAY_BANK, without indirect.
+std::vector<std::array<u32, 3>> ArraySlots(u32 base, u32 stride) {
+    std::vector<std::array<u32, 3>> slots;
+    for (u32 k = 0; k < 16; ++k) slots.push_back({ARRAY_BANK, base + k * stride, ~0U});
+    return slots;
+}
+
+size_t CountGlobalAccesses(const IR::Program& program) {
+    return CountOpcode(program, IR::Opcode::LoadGlobal32) + CountOpcode(program, IR::Opcode::WriteGlobal32);
+}
+} // Anonymous namespace
+
+TEST_CASE("A pointer array read at a computed offset declares its sixteen slots, in compute", "[native-shader][storage-array]") {
+    SECTION("(index << 4) + base") {
+        const PhaseTwoProgram p{[](IR::IREmitter& ir) {
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, ShiftedIndex(ir, ir.Imm32(64U)))));
+        }};
+        REQUIRE(p.Words() == ArraySlots(64, 16));
+        REQUIRE(p.program.info.untracked_global_accesses == 0);
+        REQUIRE(p.program.info.undeclared_dynamic_pointer_leaves == 0);
+        REQUIRE(p.program.info.storage_candidates_dropped == 0);
+        REQUIRE(p.program.info.native_global_bounds);
+        REQUIRE(CountGlobalAccesses(p.program) == 1);
+    }
+    SECTION("index * stride + base, and a write marks every slot") {
+        const PhaseTwoProgram p{[](IR::IREmitter& ir) {
+            const IR::U32 offset{ir.IAdd(ir.IMul(ir.GetReg(IR::Reg::R2), ir.Imm32(24U)), ir.Imm32(1616U))};
+            ir.WriteGlobal32(TableAccessAddress(ir, ArrayPointer(ir, offset)), ir.Imm32(1U));
+        }};
+        REQUIRE(p.Words() == ArraySlots(1616, 24));
+        for (const auto& desc : p.Descriptors()) {
+            REQUIRE(desc.is_written);
+            REQUIRE(desc.write_proof == Shader::StorageWriteProof::GlobalWriteLeft);
+        }
+        REQUIRE(p.program.info.untracked_global_accesses == 0);
+    }
+    SECTION("a stride below 8 or not a multiple of 8 is no array") {
+        for (const u32 shift : {2U, 3U}) {
+            const PhaseTwoProgram p{[shift](IR::IREmitter& ir) {
+                const IR::U32 offset{ir.IAdd(IR::U32{ir.ShiftLeftLogical(ir.GetReg(IR::Reg::R2), ir.Imm32(shift))},
+                                             ir.Imm32(64U))};
+                (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, offset)));
+            }};
+            INFO("shift=" << shift);
+            REQUIRE(p.Descriptors().size() == (shift == 3 ? 16U : 0U));
+            REQUIRE(p.program.info.untracked_global_accesses == (shift == 3 ? 0U : 1U));
+            REQUIRE(p.program.info.undeclared_dynamic_pointer_leaves == (shift == 3 ? 0U : 1U));
+        }
+    }
+}
+
+TEST_CASE("A computed offset is followed through phis and selects, and its immediate leaves are slots that can be pointer words", "[native-shader][storage-array]") {
+    SECTION("select of an array and an immediate slot") {
+        const PhaseTwoProgram p{[](IR::IREmitter& ir) {
+            const IR::U32 offset{ir.Select(ir.GetPred(IR::Pred::P0), ShiftedIndex(ir, ir.Imm32(224U)), ir.Imm32(8U))};
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, offset)));
+        }};
+        auto expected = ArraySlots(224, 16);
+        expected.insert(expected.begin(), {ARRAY_BANK, 8, ~0U});
+        REQUIRE(p.Words() == expected);
+        REQUIRE(p.program.info.untracked_global_accesses == 0);
+    }
+    SECTION("phi of an array, a misaligned leaf and leaves past a constant buffer") {
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block left{pool}, middle{pool}, right{pool}, far{pool}, merge{pool};
+        IR::IREmitter left_ir{left}, ir{merge};
+        const IR::U32 array_offset{ShiftedIndex(left_ir, left_ir.Imm32(128U))};
+        const auto phi = merge.PrependNewInst(merge.begin(), IR::Opcode::Phi);
+        phi->SetFlags(IR::Type::U32);
+        phi->AddPhiOperand(&left, array_offset);
+        phi->AddPhiOperand(&middle, IR::Value{u32{12}});         // not 8-byte aligned
+        phi->AddPhiOperand(&right, IR::Value{u32{0x10000}});     // past a constant buffer
+        phi->AddPhiOperand(&far, IR::Value{u32{1120403456}});    // the bits of 100.0f, the reference's phantom slot
+        (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, IR::U32{IR::Value{&*phi}})));
+        IR::Program program;
+        program.stage = Shader::Stage::Compute;
+        program.blocks = {&left, &middle, &right, &far, &merge};
+        program.post_order_blocks = {&merge, &far, &right, &middle, &left};
+        TablePointerEnvironment env;
+        Shader::HostTranslateInfo host;
+        host.native_table_pointers = Shader::NativeTablePointers::Bind;
+        host.max_compute_storage_buffers = 128;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+        std::vector<std::array<u32, 3>> words;
+        for (const auto& desc : program.info.storage_buffers_descriptors) {
+            words.push_back({desc.cbuf_index, desc.cbuf_offset, desc.indirect_offset});
+        }
+        REQUIRE(words == ArraySlots(128, 16));
+        REQUIRE(program.info.untracked_global_accesses == 0);
+    }
+    SECTION("a base that is a phi or select of immediates is one array per leaf that can be a pointer word") {
+        // The form the reference does not recognize, ((i - 4) << 4) + Phi(#3, #128): #3 is not an array.
+        const PhaseTwoProgram p{[](IR::IREmitter& ir) {
+            const IR::U32 base{ir.Select(ir.GetPred(IR::Pred::P1), ir.Imm32(3U), ir.Imm32(128U))};
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, ShiftedIndex(ir, base))));
+        }};
+        REQUIRE(p.Words() == ArraySlots(128, 16));
+        REQUIRE(p.program.info.untracked_global_accesses == 0);
+    }
+    SECTION("a base leaf that is not immediate refuses the form") {
+        const PhaseTwoProgram p{[](IR::IREmitter& ir) {
+            const IR::U32 base{ir.Select(ir.GetPred(IR::Pred::P1), ir.GetReg(IR::Reg::R7), ir.Imm32(128U))};
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, ShiftedIndex(ir, base))));
+        }};
+        REQUIRE(p.Descriptors().empty());
+        REQUIRE(p.program.info.untracked_global_accesses == 1);
+        REQUIRE(p.program.info.undeclared_dynamic_pointer_leaves == 1);
+    }
+}
+
+TEST_CASE("A table whose holder is behind a phi, a select or an array slot binds its entries with their holders, in compute", "[native-shader][storage-array]") {
+    SECTION("holder behind a select of two constant buffer pointers") {
+        const PhaseTwoProgram p{[](IR::IREmitter& ir) {
+            const IR::U32 holder_low{ir.Select(ir.GetPred(IR::Pred::P0), ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER)),
+                                               ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER + 0x10)))};
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, LoadTableEntry(ir, holder_low, 8)));
+        }};
+        const std::vector<std::array<u32, 3>> expected{
+            {0, TABLE_HOLDER, 8}, {0, TABLE_HOLDER, ~0U}, {0, TABLE_HOLDER + 0x10, 8}, {0, TABLE_HOLDER + 0x10, ~0U}};
+        REQUIRE(p.Words() == expected);
+        REQUIRE(p.program.info.untracked_global_accesses == 0);
+        REQUIRE(p.program.info.undeclared_dynamic_pointer_leaves == 0);
+    }
+    SECTION("holder in a slot of a pointer array, made uniform by ShuffleIndex") {
+        const PhaseTwoProgram p{[](IR::IREmitter& ir) {
+            const IR::Value slot{ArrayPointer(ir, ShiftedIndex(ir, ir.Imm32(0U)))};
+            const IR::U32 low{ir.ShuffleIndex(IR::U32{ir.CompositeExtract(slot, 0)}, ir.Imm32(0U), ir.Imm32(31U),
+                                              ir.Imm32(0U))};
+            const IR::U64 holder{ir.PackUint2x32(ir.CompositeConstruct(low, IR::U32{ir.CompositeExtract(slot, 1)}))};
+            const IR::Value entry{ir.LoadGlobal64(IR::U64{ir.IAdd(holder, ir.Imm64(u64{16}))})};
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, entry));
+        }};
+        std::vector<std::array<u32, 3>> expected;
+        for (u32 k = 0; k < 16; ++k) {
+            expected.push_back({ARRAY_BANK, k * 16, 16});
+            expected.push_back({ARRAY_BANK, k * 16, ~0U});
+        }
+        REQUIRE(p.Words() == expected);
+        REQUIRE(p.program.info.untracked_global_accesses == 0);
+        REQUIRE(p.program.info.native_global_bounds);
+    }
+    SECTION("a pointer loaded from a holder of another form is an undeclared leaf") {
+        const PhaseTwoProgram p{[](IR::IREmitter& ir) {
+            const IR::U32 holder_low{ir.IAdd(ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER)), ir.GetReg(IR::Reg::R4))};
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, LoadTableEntry(ir, holder_low, 8)));
+        }};
+        REQUIRE(p.program.info.untracked_global_accesses == 1);
+        REQUIRE(p.program.info.undeclared_dynamic_pointer_leaves == 1);
+    }
+}
+
+TEST_CASE("A loaded pointer that competes with a constant buffer pointer binds both and keeps the access global", "[native-shader][storage-array]") {
+    // Before 7.9.46 the constant buffer pointer was the one candidate: the access was rebased on it, and the path
+    // through the table entry read the wrong buffer. The leaf that was left out is now declared.
+    const PhaseTwoProgram p{[](IR::IREmitter& ir) {
+        const IR::Value slot{ArrayPointer(ir, ShiftedIndex(ir, ir.Imm32(0U)))};
+        const IR::Value loaded{LoadEntryThrough(ir, slot, 8)};
+        const IR::U32 low{ir.Select(ir.GetPred(IR::Pred::P0), IR::U32{ir.CompositeExtract(loaded, 0)},
+                                    ir.GetCbuf(ir.Imm32(0U), ir.Imm32(0x200U)))};
+        const IR::U32 high{ir.Select(ir.GetPred(IR::Pred::P0), IR::U32{ir.CompositeExtract(loaded, 1)},
+                                     ir.GetCbuf(ir.Imm32(0U), ir.Imm32(0x204U)))};
+        (void)ir.LoadGlobal32(IR::U64{ir.PackUint2x32(ir.CompositeConstruct(low, high))});
+    }};
+    REQUIRE(p.Descriptors().size() == 1 + 32);
+    REQUIRE(p.Words().front() == std::array<u32, 3>{0, 0x200, ~0U});
+    REQUIRE(p.program.info.untracked_global_accesses == 0);
+    REQUIRE(p.program.info.undeclared_dynamic_pointer_leaves == 0);
+    REQUIRE(CountGlobalAccesses(p.program) == 1);
+    REQUIRE(CountOpcode(p.program, IR::Opcode::LoadStorage32) == 0);
+}
+
+TEST_CASE("The phase 2 forms declare nothing outside compute nor with the policy at direct", "[native-shader][storage-array]") {
+    const auto build = [](IR::IREmitter& ir) {
+        (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, ShiftedIndex(ir, ir.Imm32(1024U)))));
+        const IR::Value slot{ArrayPointer(ir, ShiftedIndex(ir, ir.Imm32(0U)))};
+        (void)ir.LoadGlobal32(TableAccessAddress(ir, LoadEntryThrough(ir, slot, 8)));
+        // A phase 1 entry, bound at every level but off.
+        (void)ir.LoadGlobal32(TableAccessAddress(ir, LoadTableEntry(ir, ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER)), 8)));
+    };
+    for (const auto stage : {Shader::Stage::VertexB, Shader::Stage::Fragment, Shader::Stage::Compute}) {
+        for (const auto level : {Shader::NativeTablePointers::Direct, Shader::NativeTablePointers::Bind}) {
+            if (stage == Shader::Stage::Compute && level == Shader::NativeTablePointers::Bind) continue;
+            const PhaseTwoProgram p{build, stage, level};
+            INFO("stage=" << static_cast<u32>(stage) << " level=" << static_cast<u32>(level));
+            const std::vector<std::array<u32, 3>> phase_one{{0, TABLE_HOLDER, 8}, {0, TABLE_HOLDER, ~0U}};
+            REQUIRE(p.Words() == phase_one);
+            // The array read, the table read through the other array's slot (a global access too) and the access
+            // through the pointer it loads.
+            REQUIRE(p.program.info.untracked_global_accesses == 3);
+            // Counted at every level: the two array reads and the pointer loaded from a slot.
+            REQUIRE(p.program.info.undeclared_dynamic_pointer_leaves == 3);
+            REQUIRE(p.program.info.storage_candidates_dropped == 0);
+        }
+    }
+    const PhaseTwoProgram bind{build};
+    REQUIRE(bind.Descriptors().size() == 2 + 16 + 16 + 16);
+    REQUIRE(bind.program.info.untracked_global_accesses == 0);
+}
+
+TEST_CASE("Phase 2 candidates past the stage's storage buffer limit are left out in a fixed order and counted", "[native-shader][storage-array]") {
+    // Inventory 7.9.46 point 5: a direct pointer and 40 slots (0 to 184 and 512 to 632, stride 8) under a limit of 32:
+    // the direct pointer, then the slots by offset; the 9 highest are dropped, then every table entry.
+    const auto build = [](IR::IREmitter& ir) {
+        (void)ir.LoadGlobal32(TableAccessAddress(ir, ir.GetCbuf(ir.Imm32(0U), ir.Imm32(0x300U), 64, false)));
+        for (const u32 base : {0U, 64U, 512U}) {
+            const IR::U32 offset{ir.IAdd(IR::U32{ir.ShiftLeftLogical(ir.GetReg(IR::Reg::R2), ir.Imm32(3U))}, ir.Imm32(base))};
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, offset)));
+        }
+        // A table behind a slot of a fourth array: the table read is a global access through that array (16 more
+        // slots, past the others by offset), and the entries it loads come last; none of them fits.
+        const IR::Value slot{ArrayPointer(ir, ShiftedIndex(ir, ir.Imm32(2048U)))};
+        (void)ir.LoadGlobal32(TableAccessAddress(ir, LoadEntryThrough(ir, slot, 8)));
+    };
+    const PhaseTwoProgram p{build, Shader::Stage::Compute, Shader::NativeTablePointers::Bind, 32};
+    std::vector<std::array<u32, 3>> expected{{0, 0x300, ~0U}};
+    for (u32 offset = 0; offset <= 184; offset += 8) expected.push_back({ARRAY_BANK, offset, ~0U});
+    for (u32 offset = 512; offset < 512 + 7 * 8; offset += 8) expected.push_back({ARRAY_BANK, offset, ~0U});
+    std::ranges::sort(expected);
+    REQUIRE(p.Words() == expected);
+    // 9 slots of the third array, the 16 of the fourth and the 16 table entries.
+    REQUIRE(p.program.info.storage_candidates_dropped == 9 + 16 + 16);
+    // The fourth array's read and the pointer loaded through it have nothing bound: the table read and the access
+    // through what it loads stay untracked.
+    REQUIRE(p.program.info.undeclared_dynamic_pointer_leaves == 2);
+    REQUIRE(p.program.info.untracked_global_accesses == 2);
+    // With the limit of stage B everything fits: the entries with their 16 holders.
+    const PhaseTwoProgram wide{build};
+    REQUIRE(wide.Descriptors().size() == 1 + 40 + 16 + 16);
+    REQUIRE(wide.program.info.storage_candidates_dropped == 0);
+}
+
+TEST_CASE("The storage buffer limit is 32 in graphics and the host's in compute", "[native-shader][storage-array]") {
+    // Inventory 7.9.46 point 1: 32 entries of one table and its holder are 33 direct descriptors (phase 1, not budgeted).
+    const auto build = [](IR::IREmitter& ir) {
+        for (u32 entry = 0; entry < 32; ++entry) {
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, LoadTableEntry(ir, ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER)), entry * 8)));
+        }
+    };
+    REQUIRE_THROWS_AS(PhaseTwoProgram(build, Shader::Stage::Fragment), Shader::RuntimeError);
+    REQUIRE_THROWS_AS(PhaseTwoProgram(build, Shader::Stage::Compute, Shader::NativeTablePointers::Bind, 0), Shader::RuntimeError);
+    REQUIRE_THROWS_AS(PhaseTwoProgram(build, Shader::Stage::Compute, Shader::NativeTablePointers::Bind, 32), Shader::RuntimeError);
+    const PhaseTwoProgram compute{build};
+    REQUIRE(compute.Descriptors().size() == 33);
 }
 
 TEST_CASE("Values read before any write that reach the backend are counted for the program", "[native-shader][undefined-values]") {

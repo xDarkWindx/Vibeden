@@ -125,7 +125,10 @@ Shader::HostTranslateInfo DesktopHost() {
     host.support_buffer_texture_handles = true;
     host.support_null_descriptor = true;
     host.accept_float_handle_arm = true; // policy texture_handle_float_arm, default accept (core/policy_registry.h)
-    host.native_table_pointers = Shader::NativeTablePointers::Bind; // policy native_table_pointers, default bind (7.9.42)
+    host.native_table_pointers = Shader::NativeTablePointers::Bind; // policy native_table_pointers, default bind (7.9.42, 7.9.46)
+    // Inventory 7.9.46: the compute limit stage B gives (the pipeline caches still pass 32), to compare what the
+    // translator declares against the reference without our budget cutting it.
+    host.max_compute_storage_buffers = 128;
 #endif
     return host;
 }

@@ -80,7 +80,10 @@ void ReportInfo(const std::filesystem::path& path, IR::Program& program) {
            << " no_low_address=" << program.info.untracked_global_no_low_address
            << " undefined_u32=" << program.info.undefined_u32_values
            << " undefined_u1=" << program.info.undefined_u1_values << " undefined_phi_uses=" << phi_uses
-           << " undefined_direct_uses=" << direct_uses << '\n';
+           << " undefined_direct_uses=" << direct_uses
+           // Inventory 7.9.46: at the end, so the fields before them compare with reports written before.
+           << " dropped=" << program.info.storage_candidates_dropped
+           << " undeclared_leaves=" << program.info.undeclared_dynamic_pointer_leaves << '\n';
 }
 
 // The code of a dumped program as DumpImpl wrote it: loaded from `start` (the environment's initial offset, or 0x50
@@ -192,6 +195,8 @@ Shader::HostTranslateInfo HandWrittenHost() {
         .accept_float_handle_arm = true, // policy texture_handle_float_arm, mode 0 (accept) by default
         // Policy native_table_pointers (inventory 7.9.42), as the Vulkan cache reads it: EDEN_POLICY selects the mode.
         .native_table_pointers = static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers),
+        // Inventory 7.9.46: VideoCommon::NUM_STORAGE_BUFFERS, as the Vulkan cache passes it (UserHost may override it).
+        .max_compute_storage_buffers = 32,
     };
     host.ApplyDescriptorLimitPolicy();
     return host;
@@ -591,6 +596,7 @@ Shader::HostTranslateInfo HostFromFacts(const HostFacts& facts) {
         .support_null_descriptor = device.null_descriptor, // HasNullDescriptor
         .accept_float_handle_arm = Core::Policy::Session().texture_handle_float_arm_accept,
         .native_table_pointers = static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers),
+        .max_compute_storage_buffers = 32, // VideoCommon::NUM_STORAGE_BUFFERS (inventory 7.9.46, stage A)
     };
     host.ApplyDescriptorLimitPolicy();
     return host;
@@ -632,9 +638,22 @@ VideoCommon::MeshDraw::Limits MeshLimitsFromFacts(const HostFacts& facts) {
 }
 
 /// The host of the dumps: from the facts file when EDEN_NATIVE_HOST_FACTS names one, else the hand-written one.
+/// Inventory 7.9.46: EDEN_NATIVE_COMPUTE_STORAGE_BUFFERS=<n> (1 to Shader::Info::MAX_SSBOS) replaces the compute
+/// storage buffer limit both replicas take from the pipeline cache (32 while the buffer cache binds 32, stage A), so
+/// the dumps can be translated with the limit stage B gives (128). Test only; anything else fails the case.
 Shader::HostTranslateInfo UserHost() {
     const HostFacts* facts = HostFacts::Selected();
-    return facts ? HostFromFacts(*facts) : HandWrittenHost();
+    Shader::HostTranslateInfo host = facts ? HostFromFacts(*facts) : HandWrittenHost();
+    if (const char* raw = std::getenv("EDEN_NATIVE_COMPUTE_STORAGE_BUFFERS")) {
+        char* end{};
+        const unsigned long limit = std::strtoul(raw, &end, 10);
+        if (*raw == '\0' || *end != '\0' || limit == 0 || limit > Shader::Info::MAX_SSBOS) {
+            throw std::invalid_argument(std::string{"EDEN_NATIVE_COMPUTE_STORAGE_BUFFERS: not 1 to 128: "} + raw);
+        }
+        host.max_compute_storage_buffers = static_cast<u32>(limit);
+        WARN("compute storage buffer limit " << limit << " (EDEN_NATIVE_COMPUTE_STORAGE_BUFFERS)");
+    }
+    return host;
 }
 
 /// The profile of the dumps, likewise.

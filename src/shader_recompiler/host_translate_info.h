@@ -67,6 +67,9 @@ struct HostTranslateInfo {
     /// of tables whose holder is behind a phi, a select or such a slot. Off unless the host says (the backend must read
     /// the entry through the holder's buffer: SPIR-V only).
     NativeTablePointers native_table_pointers{NativeTablePointers::Off};
+    /// Inventory 7.9.46 (M17 phase 2): the storage buffers the host binds for one compute program, at most
+    /// Info::MAX_SSBOS; zero is Info::MAX_GRAPHICS_SSBOS. The pipeline caches pass the buffer cache's compute limit.
+    u32 max_compute_storage_buffers{};
 
     void ApplyDescriptorLimitPolicy() noexcept {
         if (min_ssbo_alignment == 0) {

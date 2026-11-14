@@ -92,7 +92,9 @@ using VideoCommon::GraphicsEnvironment;
 // follows the rule that every change of the lowering's output drops the cached programs.
 // 43: constant propagation folds products by 0 and 1 and the recombined halves of an XMAD by 1 (native-shader-gaps.md
 // M16): the translation of any program with such multiplies changes, and a storage binding can move to its pointer.
-constexpr u32 CACHE_VERSION = 43;
+// 44: pointer arrays and tables behind a phi, a select or an array slot in native compute programs
+// (gpu-contract-inventory.md 7.9.46, M17 phase 2): more descriptors, and those accesses stay global.
+constexpr u32 CACHE_VERSION = 44;
 constexpr size_t VULKAN_CACHE_FLUSH_PIPELINES = 128;
 constexpr size_t VULKAN_CACHE_FLUSH_MIN_SECONDS = 30;
 constexpr std::array<char, 8> VULKAN_CACHE_MAGIC_NUMBER{'y', 'u', 'z', 'u', 'v', 'k', 'c', 'h'};
@@ -592,6 +594,9 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         // pointer array. The two enums share their values (static_assert below).
         .native_table_pointers =
             static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers),
+        // Inventory 7.9.46 (M17 phase 2, stage A): the compute storage buffers the buffer cache binds. Still 32; the
+        // translator budgets the phase 2 candidates in it and counts what does not fit.
+        .max_compute_storage_buffers = VideoCommon::NUM_STORAGE_BUFFERS,
     };
     host_info.ApplyDescriptorLimitPolicy();
     // Which buffer-backed texture forms the translator accepts depends on these two (native-shader-gaps.md S13.11).

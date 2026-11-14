@@ -64,6 +64,25 @@ using StorageWritesSet =
 struct TrackResult {
     std::optional<StorageBufferAddr> storage_buffer;
     small_vector<StorageBufferAddr, 4> candidates;
+    /// Inventory 7.9.46 (M17 phase 2): the dynamic pointer leaves the search reached (a constant buffer word read at a
+    /// computed offset or index, or a pointer loaded from memory that is not a phase 1 table entry). Their candidates,
+    /// if any, are in StorageInfo::dynamic_leaves; they are bound or dropped by the budget, after collection.
+    small_vector<const IR::Inst*, 4> dynamic_leaves;
+};
+
+/// Inventory 7.9.46: what a dynamic pointer leaf can be, as declared candidates. Array slots and table entries are bound
+/// in the bindings the program's direct pointers and phase 1 entries leave free (BindPhaseTwoCandidates).
+struct DynamicLeaf {
+    small_vector<StorageBufferAddr, 16> array_slots; ///< indirect ~0U
+    small_vector<StorageBufferAddr, 16> table_entries; ///< indirect != ~0U; the holder goes with each
+};
+
+/// Inventory 7.9.46: a native global access whose candidates include dynamic pointer leaves. Tracked once a candidate
+/// is bound, which only the budget decides.
+struct PendingAccess {
+    small_vector<StorageBufferAddr, 4> candidates; ///< direct pointers and phase 1 entries, already in the set
+    small_vector<const IR::Inst*, 4> leaves;
+    bool write;
 };
 
 struct StorageInfo {
@@ -92,6 +111,13 @@ struct StorageInfo {
     /// 593 ms -> 75 ms). From PokeDinner ce968650.
     std::unordered_set<const IR::Inst*> first_exhausted;
     std::unordered_set<const IR::Inst*> fallback_exhausted;
+    /// Inventory 7.9.46: every dynamic pointer leaf a native search reached, with what it declares (nothing outside
+    /// phase 2, or for a form phase 2 does not recognize).
+    std::unordered_map<const IR::Inst*, DynamicLeaf> dynamic_leaves;
+    /// Accesses with dynamic leaves among their candidates, in collection order.
+    std::vector<PendingAccess> pending;
+    /// Holders past the eighth of one table read, left out and counted as dropped candidates.
+    u32 holders_dropped{};
 };
 
 /// Returns true when the instruction is a global memory instruction
@@ -407,11 +433,241 @@ std::optional<StorageBufferAddr> TableEntryCandidate(const IR::Inst& load) {
     return entry;
 }
 
+/// Bytes of a constant buffer (Tegra::Engines::Maxwell3D::Regs::MaxConstBufferSize). Inventory 7.9.46: an immediate
+/// constant buffer offset at or past it cannot be a pointer word (the reference declared cb4:1120403456, the bits of
+/// 100.0f, as a slot).
+constexpr u32 MAX_CONST_BUFFER_SIZE = 0x10000;
+/// Inventory 7.9.46 point 2: the slots one pointer array declares, base + k * stride for k below 16, without asking the
+/// environment whether they hold a mapped pointer (zortos293/lichii 87d84d5, NativePointerCandidates, declares as many,
+/// asking).
+constexpr u32 ARRAY_SLOTS = 16;
+/// Inventory 7.9.46 point 3: the constant buffer words one table read may take its holder from through phis and selects.
+constexpr u32 MAX_TABLE_HOLDERS = 8;
+
+/// A constant buffer word that can hold a pointer: 8-byte aligned and inside a constant buffer.
+bool IsPointerSlot(u64 offset) {
+    return offset % 8 == 0 && offset + 8 <= MAX_CONST_BUFFER_SIZE;
+}
+
+/// A pointer array read at a computed offset: its first slot and its stride.
+struct ArrayForm {
+    u32 base;
+    u32 stride;
+    auto operator<=>(const ArrayForm&) const noexcept = default;
+};
+
+/// Inventory 7.9.46 point 2, ported from zortos293/lichii 87d84d5 (DynamicPointerSlots): the arrays an offset
+/// (index << shift) + base or index * stride + base reads, the stride a multiple of 8 and at least 8. Ours: the base may
+/// also be a phi or select of immediates (each leaf that can be a pointer word is an array); a base leaf that is not
+/// immediate refuses the form.
+small_vector<ArrayForm, 2> DynamicArrayForms(const IR::Value& offset) {
+    const auto stride_of = [](const IR::Value& value) -> std::optional<u32> {
+        if (value.IsImmediate()) {
+            return std::nullopt;
+        }
+        const IR::Inst* const inst{value.InstRecursive()};
+        if (inst->GetOpcode() == IR::Opcode::ShiftLeftLogical32 && inst->Arg(1).IsImmediate() &&
+            inst->Arg(1).U32() < 16) {
+            return 1U << inst->Arg(1).U32();
+        }
+        if (inst->GetOpcode() == IR::Opcode::IMul32 && inst->Arg(1).IsImmediate()) {
+            return inst->Arg(1).U32();
+        }
+        return std::nullopt;
+    };
+    // The immediate leaves of a phi or select of immediates; false when one leaf is not immediate.
+    const auto immediate_leaves = [](const IR::Value& root, small_vector<u32, 4>& leaves) {
+        small_vector<IR::Value, 8> pending{root};
+        std::unordered_set<const IR::Inst*> visited;
+        while (!pending.empty()) {
+            const IR::Value value{pending.back()};
+            pending.pop_back();
+            if (value.IsImmediate()) {
+                if (std::ranges::find(leaves, value.U32()) == leaves.end()) {
+                    leaves.push_back(value.U32());
+                }
+                continue;
+            }
+            const IR::Inst* const inst{value.InstRecursive()};
+            if (!visited.insert(inst).second) {
+                continue;
+            }
+            if (inst->GetOpcode() == IR::Opcode::Phi) {
+                for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
+                    pending.push_back(inst->Arg(arg));
+                }
+            } else if (inst->GetOpcode() == IR::Opcode::SelectU32) {
+                pending.push_back(inst->Arg(1));
+                pending.push_back(inst->Arg(2));
+            } else {
+                return false;
+            }
+        }
+        return true;
+    };
+    small_vector<ArrayForm, 2> forms;
+    small_vector<u32, 4> bases{0};
+    std::optional<u32> stride{stride_of(offset)};
+    if (!stride && !offset.IsImmediate() && offset.InstRecursive()->GetOpcode() == IR::Opcode::IAdd32) {
+        const IR::Inst* const add{offset.InstRecursive()};
+        for (size_t arg = 0; arg < 2 && !stride; ++arg) {
+            const IR::Value base{add->Arg(arg ^ 1)};
+            small_vector<u32, 4> leaves;
+            if (base.IsImmediate()) {
+                leaves.push_back(base.U32());
+            } else if (!immediate_leaves(base, leaves)) {
+                continue;
+            }
+            if ((stride = stride_of(add->Arg(arg)))) {
+                bases = leaves;
+            }
+        }
+    }
+    if (!stride || *stride < 8 || !Common::IsAligned(*stride, 8)) {
+        return forms;
+    }
+    for (const u32 base : bases) {
+        if (IsPointerSlot(base)) {
+            forms.push_back(ArrayForm{base, *stride});
+        }
+    }
+    return forms;
+}
+
+/// Inventory 7.9.46 point 2, ported from zortos293/lichii 87d84d5 (CollectPointerSlots): the slots a constant buffer
+/// read at a computed offset can take, following phis and selects of the offset. An immediate leaf is one slot when it
+/// can be a pointer word (ours: below MAX_CONST_BUFFER_SIZE too); an array declares its ARRAY_SLOTS slots that fit in a
+/// constant buffer. A leaf of another form adds nothing.
+void CollectPointerSlots(u32 index, const IR::Value& offset, small_vector<StorageBufferAddr, 16>& slots,
+                         std::unordered_set<const IR::Inst*>& visited) {
+    const auto add = [&](u64 slot) {
+        const StorageBufferAddr pointer{.index = index, .offset = static_cast<u32>(slot)};
+        if (IsPointerSlot(slot) && std::ranges::find(slots, pointer) == slots.end()) {
+            slots.push_back(pointer);
+        }
+    };
+    if (offset.IsImmediate()) {
+        add(offset.U32());
+        return;
+    }
+    const IR::Inst* const inst{offset.InstRecursive()};
+    if (!visited.insert(inst).second) {
+        return;
+    }
+    if (const auto forms{DynamicArrayForms(offset)}; !forms.empty()) {
+        for (const ArrayForm& form : forms) {
+            for (u32 slot = 0; slot < ARRAY_SLOTS; ++slot) {
+                add(u64{form.base} + u64{slot} * form.stride);
+            }
+        }
+        return;
+    }
+    switch (inst->GetOpcode()) {
+    case IR::Opcode::Phi:
+        for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
+            CollectPointerSlots(index, inst->Arg(arg), slots, visited);
+        }
+        break;
+    case IR::Opcode::SelectU32:
+        CollectPointerSlots(index, inst->Arg(1), slots, visited);
+        CollectPointerSlots(index, inst->Arg(2), slots, visited);
+        break;
+    default:
+        break;
+    }
+}
+
+/// Inventory 7.9.46 point 3, ported from zortos293/lichii 87d84d5 (NativePointerCandidates, case LoadGlobal64): the
+/// table entries a LoadGlobal64 reads when it is not a phase 1 entry (TableEntryCandidate): its holder is a constant
+/// buffer pointer behind phis, selects and ShuffleIndex (at most MAX_TABLE_HOLDERS words; the others are counted in
+/// `dropped`), or a slot of a pointer array read at a computed offset. The entry offset is immediate, >= 0, a multiple
+/// of 8. Ours: no mapping question for the holder nor the entry.
+small_vector<StorageBufferAddr, 16> DynamicTableEntries(const IR::Inst& load, u32& dropped) {
+    small_vector<StorageBufferAddr, 16> entries;
+    const std::optional<LowAddrInfo> holder_addr{TrackLowAddress(const_cast<IR::Inst*>(&load))};
+    if (!holder_addr || holder_addr->value.IsImmediate()) {
+        return entries;
+    }
+    if (holder_addr->imm_offset < 0 || !Common::IsAligned(holder_addr->imm_offset, 8)) {
+        return entries;
+    }
+    const u32 indirect{static_cast<u32>(holder_addr->imm_offset)};
+    small_vector<const IR::Inst*, 16> pending{holder_addr->value.InstRecursive()};
+    std::unordered_set<const IR::Inst*> visited{pending.front()};
+    const auto enqueue = [&](const IR::Value& value) {
+        if (!value.IsImmediate() && visited.insert(value.InstRecursive()).second) {
+            pending.push_back(value.InstRecursive());
+        }
+    };
+    u32 holders{};
+    for (size_t next = 0; next < pending.size(); ++next) {
+        const IR::Inst* const holder{pending[next]};
+        switch (holder->GetOpcode()) {
+        case IR::Opcode::CompositeExtractU32x2:
+            if (holder->Arg(1).IsImmediate() && holder->Arg(1).U32() == 0) {
+                enqueue(holder->Arg(0));
+            }
+            continue;
+        case IR::Opcode::Phi:
+            for (size_t arg = 0; arg < holder->NumArgs(); ++arg) {
+                enqueue(holder->Arg(arg));
+            }
+            continue;
+        case IR::Opcode::SelectU32:
+            enqueue(holder->Arg(1));
+            enqueue(holder->Arg(2));
+            continue;
+        case IR::Opcode::ShuffleIndex:
+            // A pointer made uniform (R2UR broadcasts the first active lane's value).
+            enqueue(holder->Arg(0));
+            continue;
+        case IR::Opcode::GetCbufU32:
+        case IR::Opcode::GetCbufU32x2:
+            break;
+        default:
+            continue;
+        }
+        if (!holder->Arg(0).IsImmediate()) {
+            continue;
+        }
+        const u32 index{holder->Arg(0).U32()};
+        const auto add = [&](const StorageBufferAddr& slot) {
+            const StorageBufferAddr entry{.index = slot.index, .offset = slot.offset, .indirect = indirect};
+            if (std::ranges::find(entries, entry) == entries.end()) {
+                entries.push_back(entry);
+            }
+        };
+        if (holder->Arg(1).IsImmediate()) {
+            if (!IsPointerSlot(holder->Arg(1).U32())) {
+                continue;
+            }
+            if (holders == MAX_TABLE_HOLDERS) {
+                ++dropped;
+                continue;
+            }
+            ++holders;
+            add(StorageBufferAddr{.index = index, .offset = holder->Arg(1).U32()});
+            continue;
+        }
+        small_vector<StorageBufferAddr, 16> slots;
+        std::unordered_set<const IR::Inst*> slot_visited;
+        CollectPointerSlots(index, holder->Arg(1), slots, slot_visited);
+        for (const StorageBufferAddr& slot : slots) {
+            add(slot);
+        }
+    }
+    return entries;
+}
+
 /// Tries to track the storage buffer address used by a global memory instruction
+/// Native searches (inventory 7.9.46): with `leaves`, the dynamic pointer leaves the search reaches are recorded in
+/// `info` (as `leaves` of the result); with `phase_two` as well, they declare the slots and entries of phase 2, and
+/// ShuffleIndex passes the pointer on.
 std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias, Environment* native_env = nullptr,
                                        small_vector<StorageBufferAddr, 4>* candidates = nullptr,
                                        std::unordered_set<const IR::Inst*>* exhausted = nullptr,
-                                       bool table_pointers = false) {
+                                       bool table_pointers = false, StorageInfo* info = nullptr,
+                                       small_vector<const IR::Inst*, 4>* leaves = nullptr, bool phase_two = false) {
     const auto pred{[bias, native_env](const IR::Inst* inst) -> std::optional<StorageBufferAddr> {
         if (inst->GetOpcode() != IR::Opcode::GetCbufU32 &&
             inst->GetOpcode() != IR::Opcode::GetCbufU32x2) {
@@ -488,6 +744,22 @@ std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias,
             others.push_back(result);
         }
     };
+    // Inventory 7.9.46: a leaf is recorded once per program with what it declares, and once per search.
+    const auto add_leaf = [&](const IR::Inst* leaf, auto&& declare) {
+        if (!info || !leaves) {
+            return;
+        }
+        if (!info->dynamic_leaves.contains(leaf)) {
+            DynamicLeaf declared;
+            if (phase_two) {
+                declare(declared);
+            }
+            info->dynamic_leaves.emplace(leaf, std::move(declared));
+        }
+        if (std::ranges::find(*leaves, leaf) == leaves->end()) {
+            leaves->push_back(leaf);
+        }
+    };
     for (size_t next = 0; next < pending.size(); ++next) {
         const auto* inst = pending[next];
         if (const auto result = pred(inst)) {
@@ -508,13 +780,39 @@ std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias,
                 enqueue(inst->Arg(0));
             }
             break;
+        case IR::Opcode::ShuffleIndex:
+            // Inventory 7.9.46 (ported from zortos293/lichii 87d84d5): a pointer made uniform (R2UR broadcasts the
+            // first active lane's value). Phase 2 only, so that no other program finds new candidates.
+            if (phase_two) {
+                enqueue(inst->Arg(0));
+            }
+            break;
+        case IR::Opcode::GetCbufU32:
+        case IR::Opcode::GetCbufU32x2:
+            // Not a pointer word of immediate index and offset (pred): a word read at a computed offset or index is
+            // a dynamic pointer leaf. Phase 2 declares the slots of a computed offset (inventory 7.9.46 point 2).
+            if (!inst->Arg(0).IsImmediate() || !inst->Arg(1).IsImmediate()) {
+                add_leaf(inst, [inst](DynamicLeaf& declared) {
+                    if (inst->Arg(0).IsImmediate()) {
+                        std::unordered_set<const IR::Inst*> visited;
+                        CollectPointerSlots(inst->Arg(0).U32(), inst->Arg(1), declared.array_slots, visited);
+                    }
+                });
+            }
+            break;
         case IR::Opcode::LoadGlobal64:
             // Inventory 7.9.42 (M17 phase 1): a pointer loaded from the memory a constant buffer pointer points to.
             if (table_pointers) {
                 if (const auto entry = TableEntryCandidate(*inst)) {
                     add_candidate(*entry);
+                    break;
                 }
             }
+            // Any other loaded pointer is a dynamic pointer leaf; phase 2 declares the entries of a holder behind a
+            // phi, a select or an array slot (inventory 7.9.46 point 3).
+            add_leaf(inst, [inst, info](DynamicLeaf& declared) {
+                declared.table_entries = DynamicTableEntries(*inst, info->holders_dropped);
+            });
             break;
         default:
             break;
@@ -529,7 +827,7 @@ std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias,
 
 /// Collects the storage buffer used by a global memory instruction and the instruction itself
 void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, Environment& env,
-                           bool table_pointers) {
+                           bool table_pointers, bool phase_two) {
     // NVN puts storage buffers in a specific range, we have to bias towards these addresses to
     // avoid getting false positives
     static constexpr Bias nvn_bias{
@@ -567,11 +865,40 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
         TrackResult result;
         result.storage_buffer = Track(low_addr, native ? nullptr : &nvn_bias, native ? &env : nullptr,
                                       native ? &result.candidates : nullptr,
-                                      native ? nullptr : &info.first_exhausted, native && table_pointers);
+                                      native ? nullptr : &info.first_exhausted, native && table_pointers,
+                                      native ? &info : nullptr, native ? &result.dynamic_leaves : nullptr,
+                                      native && phase_two);
         return result;
     });
     const small_vector<StorageBufferAddr, 4>& candidates = first_track.candidates;
     std::optional<StorageBufferAddr> storage_buffer{first_track.storage_buffer};
+    // Inventory 7.9.46 (M17 phase 2): an access with a phase 2 slot or entry among its candidates stays global. Its
+    // direct pointers and phase 1 entries are bound now; the slots and entries are bound or dropped by the budget
+    // (BindPhaseTwoCandidates), which also says whether the access is tracked. Without phase 2 candidates the access
+    // goes on as before, so no program without the forms changes.
+    const bool declares_phase_two{std::ranges::any_of(first_track.dynamic_leaves, [&info](const IR::Inst* leaf) {
+        const DynamicLeaf& declared{info.dynamic_leaves.at(leaf)};
+        return !declared.array_slots.empty() || !declared.table_entries.empty();
+    })};
+    if (declares_phase_two) {
+        const bool write{IsGlobalMemoryWrite(inst)};
+        for (const StorageBufferAddr& candidate : candidates) {
+            info.set.insert(candidate);
+            if (write) {
+                info.writes.insert(candidate);
+            }
+            if (candidate.indirect != ~0U) {
+                info.set.insert(StorageBufferAddr{.index = candidate.index, .offset = candidate.offset});
+            }
+        }
+        info.pending.push_back(PendingAccess{
+            .candidates = candidates,
+            .leaves = first_track.dynamic_leaves,
+            .write = write,
+        });
+        info.global_write_left |= write; // phase 2 candidates
+        return;
+    }
     // Inventory 7.9.42: an access through a table entry stays global even with that one candidate. The entry's pointer is
     // read by the backend through the holder's buffer, so it cannot be a constant buffer word to rebase on.
     const bool table_entry{std::ranges::any_of(candidates, [](const StorageBufferAddr& c) { return c.indirect != ~0U; })};
@@ -1106,28 +1433,110 @@ small_vector<BufferWriteProof, 16> ProveWriteExtents(const StorageInfo& info, En
     }
     return proofs;
 }
+/// Inventory 7.9.46 point 1: the storage buffers a stage binds. Graphics Info::MAX_GRAPHICS_SSBOS; compute what the host
+/// says (zero is MAX_GRAPHICS_SSBOS), never above Info::MAX_SSBOS; both cut by the device's descriptor set limit.
+size_t StorageBufferLimit(const HostTranslateInfo& host_info, Stage stage) {
+    size_t limit{Info::MAX_GRAPHICS_SSBOS};
+    if (stage == Stage::Compute && host_info.max_compute_storage_buffers != 0) {
+        limit = (std::min)(size_t{host_info.max_compute_storage_buffers}, Info::MAX_SSBOS);
+    }
+    if (host_info.max_descriptor_set_storage_buffers != 0) {
+        limit = (std::min)(limit, size_t{host_info.max_descriptor_set_storage_buffers});
+    }
+    return limit;
+}
+
+/// Inventory 7.9.46 point 5: binds the phase 2 candidates in the bindings the direct pointers and the phase 1 entries
+/// leave free, in a fixed order: array slots by (constant buffer, offset), then table entries (each with its holder) in
+/// the same order. What does not fit is counted in `dropped`, never left out in silence. Then says, for every access
+/// with phase 2 candidates, whether one of its candidates is bound (tracked), and counts the dynamic pointer leaves no
+/// bound descriptor covers.
+void BindPhaseTwoCandidates(StorageInfo& info, size_t limit, Info& program_info) {
+    StorageBufferSet slots;
+    StorageBufferSet entries;
+    for (const auto& [leaf, declared] : info.dynamic_leaves) {
+        slots.insert(declared.array_slots.begin(), declared.array_slots.end());
+        entries.insert(declared.table_entries.begin(), declared.table_entries.end());
+    }
+    u32 dropped{info.holders_dropped};
+    for (const StorageBufferAddr& slot : slots) {
+        if (info.set.contains(slot)) {
+            continue;
+        }
+        if (info.set.size() < limit) {
+            info.set.insert(slot);
+        } else {
+            ++dropped;
+        }
+    }
+    for (const StorageBufferAddr& entry : entries) {
+        if (info.set.contains(entry)) {
+            continue;
+        }
+        const StorageBufferAddr holder{.index = entry.index, .offset = entry.offset};
+        const size_t needed{info.set.contains(holder) ? 1U : 2U};
+        if (info.set.size() + needed <= limit) {
+            info.set.insert(entry);
+            info.set.insert(holder);
+        } else {
+            ++dropped;
+        }
+    }
+    const auto leaf_bound = [&info](const IR::Inst* leaf) {
+        const DynamicLeaf& declared{info.dynamic_leaves.at(leaf)};
+        const auto bound = [&info](const StorageBufferAddr& c) { return info.set.contains(c); };
+        return std::ranges::any_of(declared.array_slots, bound) || std::ranges::any_of(declared.table_entries, bound);
+    };
+    for (const PendingAccess& access : info.pending) {
+        const bool tracked{!access.candidates.empty() || std::ranges::any_of(access.leaves, leaf_bound)};
+        if (!tracked) {
+            ++info.untracked_accesses;
+            continue;
+        }
+        info.native_runtime_bounds = true;
+        if (access.write) {
+            for (const IR::Inst* const leaf : access.leaves) {
+                const DynamicLeaf& declared{info.dynamic_leaves.at(leaf)};
+                info.writes.insert(declared.array_slots.begin(), declared.array_slots.end());
+                info.writes.insert(declared.table_entries.begin(), declared.table_entries.end());
+            }
+        }
+    }
+    u32 undeclared{};
+    for (const auto& [leaf, declared] : info.dynamic_leaves) {
+        undeclared += leaf_bound(leaf) ? 0U : 1U;
+    }
+    program_info.storage_candidates_dropped = dropped;
+    program_info.undeclared_dynamic_pointer_leaves = undeclared;
+}
 } // Anonymous namespace
 
 void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program, const HostTranslateInfo& host_info) {
     StorageInfo info;
+    // Inventory 7.9.46: phase 2 only in compute (the reference lost the device with these forms in graphics, 749e026c14).
+    const bool phase_two{host_info.native_table_pointers == NativeTablePointers::Bind &&
+                         program.stage == Stage::Compute};
     for (IR::Block* const block : program.post_order_blocks) {
         for (IR::Inst& inst : block->Instructions()) {
             if (!IsGlobalMemory(inst)) {
                 continue;
             }
             CollectStorageBuffers(*block, inst, info, env,
-                                  host_info.native_table_pointers != NativeTablePointers::Off);
+                                  host_info.native_table_pointers != NativeTablePointers::Off, phase_two);
         }
     }
+    // Inventory 7.9.42: refused with its reason, not an overflow of the static_vector (and a backend never sees more
+    // descriptors than the host binds per stage). Inventory 7.9.46: the direct pointers and the phase 1 entries are
+    // not budgeted; the phase 2 candidates take what they leave.
+    const size_t limit{StorageBufferLimit(host_info, program.stage)};
+    if (info.set.size() > limit) {
+        throw RuntimeError("Storage buffer limit: {} storage buffers, at most {}", info.set.size(), limit);
+    }
+    BindPhaseTwoCandidates(info, limit, program.info);
     // S15-D40: the count goes to the program; the pipeline cache, which has its hash, says it (NoteUntrackedGlobalAccesses).
     program.info.untracked_global_accesses = info.untracked_accesses;
     program.info.untracked_global_no_low_address = info.no_low_address_accesses;
     program.info.native_global_bounds |= info.native_runtime_bounds;
-    // Inventory 7.9.42: refused with its reason, not an overflow of the static_vector (and a backend never sees more
-    // descriptors than the host binds per stage).
-    if (info.set.size() > Info::MAX_SSBOS) {
-        throw RuntimeError("Storage buffer limit: {} storage buffers, at most {}", info.set.size(), Info::MAX_SSBOS);
-    }
     const auto write_proofs{ProveWriteExtents(info, env, program)};
     size_t proof_index{};
     for (const StorageBufferAddr& storage_buffer : info.set) {
@@ -1182,10 +1591,10 @@ void JoinStorageInfo(Info& base, Info& source) {
             it->is_written |= desc.is_written;
             continue;
         }
-        if (descriptors.size() == Info::MAX_SSBOS) {
+        if (descriptors.size() >= Info::MAX_GRAPHICS_SSBOS) {
             // Inventory 7.9.42: the two vertex stages together, refused as one program would be.
             throw RuntimeError("Storage buffer limit: more than {} storage buffers in the joined vertex stages",
-                               Info::MAX_SSBOS);
+                               Info::MAX_GRAPHICS_SSBOS);
         }
         descriptors.push_back(desc);
     }
