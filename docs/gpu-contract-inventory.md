@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | janelas/alcance mantêm os pareceres anteriores e a mitigação de 8 MiB; CQ2 `aprovado` no diff (7.9.53), falta Windows; **M17 fases 1/2 `bloqueado` por 7.9-B9** (identidade de candidato sem banco); 7.9-B6 continua crítico separado, sem correção nesta revisão | 7.9.22, 7.9.29, 7.9.33–7.9.34, 7.9.40–7.9.53 |
+| 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | janelas/alcance mantêm os pareceres anteriores e a mitigação de 8 MiB; CQ2 `aprovado` no diff (7.9.53), falta Windows; **M17 fases 1/2 `bloqueado` por 7.9-B9** (identidade de candidato sem banco; fechamento do planejador em 7.9.54, correção no codador); 7.9-B6 continua crítico separado, sem correção nesta revisão | 7.9.22, 7.9.29, 7.9.33–7.9.34, 7.9.40–7.9.54 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4 | 7.10.1 a 7.10.36 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
@@ -5414,6 +5414,45 @@ Peças independentes: CQ2, fechamento 7.9.37/7.9.40, relato 7.9.41; M17, desenho
 comparação, 1 caso / 2 asserções passam. Motivo, receitas e saídas em `history/reviewer-2026-11-14.md` 2.1.
 **Não rodou:** harnesses/mutações/sanitizers/corpus já relatados, sem suspeita sobre as contagens; backend,
 `buffer_cache.h`, pipelines, MSVC, jogo e A/B. As sondas não medem execução de GPU. Próximos ids: 7.9-B10/D28.
+
+#### 7.9.54 7.9-B9: fechamento do planejador, identidade completa do candidato (planejador, 2026-11-14; sobre `c6fb0b1`)
+
+- **Problema (verificado):** `ir_opt/global_memory_to_storage_buffer_pass.cpp`, `Track`, lambda `add_candidate`: `same`
+  compara `offset` e `indirect` e deixa `index` de fora, embora `StorageBufferAddr` tenha os três e a comparação padrão
+  (`operator<=>`) os use. Dois candidatos de bancos diferentes no mesmo deslocamento viram um; o segundo some sem contador.
+  A sonda do revisor (`history/reviewer-2026-11-14.md` 2.1) é relato dele; o planejador conferiu a causa por leitura.
+- **Decisão:** o [B] é aceito, sem contestação. A identidade passa a ser a do tipo inteiro (`index`, `offset`,
+  `indirect`), **também para ponteiro direto** (`indirect == ~0U`), e não só para as entradas de M17: a omissão do banco no
+  ponteiro direto é o mesmo defeito, só sem ocorrência conhecida (`AGENTS.md` 5.2), e dois caminhos de comparação
+  seriam conhecimento duplicado. Consequência declarada: um acesso que hoje fica com um candidato direto e é rebaseado
+  num storage buffer estático passa, quando houver outro banco no mesmo deslocamento, a dois candidatos e a acesso global
+  com roteamento (o caminho que já existe para vários candidatos). Hipótese do planejador: nenhum programa do zip cai
+  nisso; **a medida abaixo decide**, e o relato lista os programas que mudarem.
+- **Mecanismo:** (1) `same` compara o `StorageBufferAddr` inteiro (a igualdade do próprio tipo, sem lista de campos à
+  mão); o comentário acima da lambda deixa de dizer que o índice não é comparado. (2) O codador confere os outros pontos
+  do passe e do backend que identificam candidato, entrada ou holder (deduplicação de `table_entries`, `array_slots`,
+  `phi_bases`, a inserção do holder em `info.set`, o roteamento por acesso) e diz no relato, com símbolo, quais já usam o
+  banco; um que não use é o mesmo [B] e entra no mesmo commit. (3) `CACHE_VERSION` sobe em `vk_pipeline_cache.cpp` e
+  `gl_shader_cache.cpp` (a saída da tradução muda; `AGENTS.md` 11).
+- **Dono, thread e lifetime:** não muda.
+- **Não muda:** o orçamento de bindings e a ordem dele; a política `native_table_pointers`; quem não é nativo (o viés
+  NVN devolve um candidato só); a regra "acesso por entrada continua global".
+- **Testes:** em `src/tests/video_core/native_shader.cpp`, junto dos casos de tabela (`LoadTableEntry`, `TABLE_HOLDER`):
+  compute que escolhe por `Select` entre a entrada `+8` de `cb0[TABLE_HOLDER]` e a de `cb1[TABLE_HOLDER]`, com leitura
+  e com escrita: as duas entradas e os dois holders declarados, a escrita marcada nas duas, o acesso global, nenhum
+  acesso não rastreado. Um caso irmão com ponteiros diretos de `cb0` e `cb1` no mesmo deslocamento. Mutação: tirar
+  `index` da comparação derruba os dois por asserção.
+- **Medidas e validação:** `ir_suite.sh` com o filtro dos casos de storage e de tabela, caso a caso contra a base; o
+  caso oculto do zip (`[.native-shader-captured]`, com `EDEN_NATIVE_INFO_REPORT`) antes e depois: número de programas
+  cujo conjunto de storage muda (esperado 0; qualquer outro número vai listado). `msvc-check` sobre a entrega. Windows:
+  nenhuma partida própria; entra no build da primeira linha de `windows-pending.md`, que passa a ter este commit como
+  ponto de build e o cache de shaders refeito.
+- **R7 do `tempo`:** o mesmo reparo é devido em `global_memory/address_tracking.cpp` quando a branch for rebaseada sobre
+  o `dev`; é de quem cuida da branch (`handoff-branch.md` de lá), não desta entrega.
+- **Deixas:** 7.9-D26 e 7.9-D27 ficam como o parecer as deixou: a medida de custo vai na rodada já prevista e as
+  limitações continuam declaradas em 7.9.46.
+- **Pare se:** a medida no zip mostrar programa que perde binding por orçamento depois da correção, ou se a correção
+  pedir mudança no backend além da identidade.
 
 ### Pendências de localização
 

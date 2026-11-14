@@ -1,19 +1,15 @@
 # Pedido em aberto ao codador
 
-**Um pedido, para uma sessão separada da que está no lowering (planejador, 2026-11-13).** O pedido anterior desta caixa
-(o lote de três frentes da madrugada de 2026-11-13) foi atendido ou absorvido; o histórico é o git.
+**Um pedido, dois deltas de bloqueante do revisor (planejador, 2026-11-14).** O pedido anterior desta caixa (HMMA por
+software na AMD) foi entregue e aceito (`hmma-design.md`, Pedido AMD.2); o histórico é o git.
 
 ```text
 Papel: codador. Traga a ponta do `dev` (este arquivo está nela).
-Item: HMMA por software em placa com subgrupo máximo maior que 32 (FE na AMD).
-Classe: localizada, porque uma condição do backend passa a olhar o tamanho de subgrupo exigível; vira contrato se precisar da etapa 2.
-Especificação: `docs/hmma-design.md`, seção "Pedido: HMMA por software em placa com subgrupo máximo maior que 32" (e a nota de 2026-11-13 logo acima dela).
-Não fazer: a etapa 2; mexer no lowering (`src/shader_recompiler/frontend/ampere/`), em `tools/native-lowering-diff/`, `tools/native-shader-harness/` ou `src/tests/video_core/native_lowering/`; push no `dev`.
-Onde trabalhar: branch `amd-hmma`, criado do `dev`; push só nesse branch. O planejador integra.
-Pare: no fim da entrega; ou antes, se a placa não puder exigir 32 lanes em compute (aí é a etapa 2, que pede desenho) ou se achar lacuna de contrato (`AGENTS.md` 2).
-Resposta: modelo 4.2 de `docs/handoff-template.md`, como uma seção nova no fim de `docs/hmma-design.md`, e uma linha no `docs/history/validation-log.md`.
+Item: 7.9-B9 e S16-B1, deltas dos bloqueantes do parecer de 2026-11-14.
+Classe: localizada, porque as duas são correções pequenas com decisão técnica já tomada; a primeira muda a saída da tradução, a segunda é script de prova (não é mecânica: pode esconder falha).
+Especificação: `docs/gpu-contract-inventory.md` 7.9.54 (7.9-B9) e `docs/native-shader-gaps.md` S16.48 (S16-B1).
+Não fazer: nada além do que as duas seções pedem; não refazer provas guardadas; não tocar a branch `refactor-lowering` nem o `tempo`; push no `dev`.
+Onde trabalhar: worktree próprio, branch `coder/b9-b1` criado do `dev`; um commit por bloqueante (mais o de relato). O planejador lê e integra.
+Pare: no fim da entrega; ou antes, pelas condições "Pare se" das duas seções ou por lacuna de contrato (`AGENTS.md` 2).
+Resposta: modelo 4.2 de `docs/handoff-template.md`: relato 7.9.55 em `gpu-contract-inventory.md` e S16.49 em `native-shader-gaps.md`, e uma linha por item no `docs/history/validation-log.md`.
 ```
-
-Material: o log do FE na RX 9070 XT está em `docs/logs/2026-11-13-fe-amd-daa290cd/`; o perfil da RTX 5060 Ti em
-`docs/reference/host-rtx5060ti-610.88/`. O da RX 9070 XT está em `docs/reference/host-rx9070xt-2.0.416/` (a tabela
-lado a lado em `docs/reference/README.md`): mínimo de subgrupo 32, compute entre os estágios em que o tamanho pode ser exigido.

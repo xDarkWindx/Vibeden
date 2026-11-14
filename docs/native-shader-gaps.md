@@ -32,7 +32,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | famílias nativas do Ocarina e B4 task/mesh | `aprovado`; pareceres anteriores preservados; lote curto e deltas SHR/F2I/voto uniforme/subgrupos aprovados em S15.78; validações e defeitos visuais restantes em `windows-pending.md` | S15.60, S15.62, S15.78 |
-| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; código lido favoravelmente, ferramenta de prova com S16-B1 aberto; M17 é peça separada (7.9.53); retorno só dos deltas bloqueados | S16.47 |
+| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; código lido favoravelmente, ferramenta de prova com S16-B1 aberto (fechamento do planejador em S16.48, correção no codador); M17 é peça separada (7.9.53, 7.9.54); retorno só dos deltas bloqueados | S16.47, S16.48 |
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
@@ -9809,3 +9809,33 @@ reestruturação inteira enquanto sua prova ainda puder aceitar execução incom
 **Rodou:** sonda nova do wrapper de prova (saída parcial + erro), sem repetir tradução; receitas e saídas em
 `history/reviewer-2026-11-14.md` 2.2. **Não rodou:** corpus, provas por commit, mutantes, sanitizers, SPIR-V,
 MSVC, driver ou jogo já relatados/fora da nuvem. Scheduler/rasterizador só lidos. Próximos ids: S16-B2/D8.
+
+
+### S16.48 S16-B1: fechamento do planejador, a prova recusa produtor falho e saída parcial (planejador, 2026-11-14; sobre `c6fb0b1`)
+
+- **Problema (verificado):** `tools/native-lowering-diff/proof.sh` manda a saída de `hash` por um pipe a `sort`; o
+  `sh` só vê o retorno do `sort`. Depois disso o script aceita qualquer número positivo de programas e compara com a
+  base sem conferir se uma das duas está completa. `modes.sh` tem o mesmo pipe nas duas execuções de `hash`. A sonda do
+  revisor (`history/reviewer-2026-11-14.md` 2.2) é relato dele; o planejador conferiu a causa por leitura.
+- **Decisão:** o [B] é aceito, sem contestação. As provas já guardadas não são refeitas: não há suspeita sobre elas (o
+  parecer também não pede).
+- **Mecanismo, em `proof.sh`:** (1) `hash` escreve num arquivo temporário dentro de `$out`; retorno diferente de 0 é
+  erro (saída 2, com o retorno dito) e o arquivo de digests **não é criado nem substituído**. (2) Só depois o `sort`, e
+  o arquivo final aparece por `mv`, depois das conferências. (3) Completude: o conjunto de modos tem de ser o que
+  `hash.cpp` produz (12; o número e os nomes vêm de uma fonte só, de preferência do próprio `hash`, não de uma segunda
+  lista escrita à mão no script) e **todo programa tem todos os modos, uma linha cada**; senão saída 2, com o primeiro
+  programa incompleto. (4) Com base: a base passa pela mesma conferência de completude antes do `cmp`; base ilegível,
+  vazia ou parcial é saída 2, nunca `EQUAL` nem `DIFFERENT`. (5) Dump sem programa nativo continua saída 2.
+- **`modes.sh`:** as duas execuções de `hash` e a de `cfg_cmp` falham o script quando o processo falha (sem pipe que
+  esconda o retorno). É ferramenta de investigação, sem conferência de modos; só a propagação do erro.
+- **Não muda:** o formato das linhas e o digest (`hash.cpp` só ganha o que a completude precisar, sem tocar o que as
+  linhas dizem: uma base antiga continua comparável); os códigos de saída 0, 1 e 2 e o que significam.
+- **Testes:** `tools/native-lowering-diff/proof_tests.sh` (ao lado de `leak_tests.sh`, mesmo estilo), com um `CXX`
+  substituto que instala um `hash` de roteiro, como na sonda do revisor: sucesso completo (0); falha depois de saída
+  parcial (2, arquivo de digests inexistente e o anterior intacto); saída vazia com retorno 0 (2); um programa sem um
+  dos modos (2); modo repetido (2); base parcial contra geração completa (2); base completa e diferente (1); base igual
+  (0). Mutações, cada uma derrubando ao menos um caso: voltar o pipe; tirar a conferência de completude; tirar a
+  conferência da base. Entra em `tools/README.md` e em `docs/code-index.md` no mesmo commit.
+- **Validação:** uma execução real de `proof.sh` sobre o zip, contra uma base gerada na mesma árvore, para mostrar que o
+  corpus verdadeiro passa pela conferência (programas, modos e linhas no relato). Sem Windows.
+- **Pare se:** a completude exigir mudar o formato das linhas de `hash.cpp`.
