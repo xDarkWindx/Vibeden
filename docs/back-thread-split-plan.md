@@ -4,7 +4,7 @@
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Smell-D19: reinício do relatório por partida | `bloqueado`; Stats-B1, contadores de intervalo sobrevivem à sessão (fechamento do planejador em 3.25, correção no codador) | codador | 3.24, 3.25 |
+| Smell-D19: reinício do relatório por partida | `bloqueado`; Stats-B1: correção `entregue` (3.25, relato 3.26, leitura do planejador 3.27; delta com o revisor) | revisor | 3.24 a 3.27 |
 
 **Estado (2026-11-07, planejador).** Este plano nasceu no eden-fefw; o branch `perf/back-thread-split` e os commits
 das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do que vale hoje:
@@ -662,6 +662,24 @@ real entre `BeginSession` e os produtores da partida nova (`core.cpp`, que a com
 `msvc-check`. Entre o último `Take` do esvaziamento e a abertura da janela, outra thread pode somar um evento: ele cai na
 primeira janela com o instante de abertura poucos microssegundos depois do evento (erro de um evento, a mesma tolerância das leituras
 sem corte consistente dos outros relatórios).
+
+### 3.27 Stats-B1: leitura do planejador e integração no `dev` (planejador, 2026-11-14; `8d3ebc1..55f3c98`)
+
+- **Leitura (verificado no diff de `back_thread_stats.cpp`):** o corpo virou `Report(bool drain, ...)`; o `Report()`
+  público chama o esvaziamento no ramo `window_stamp == 0` e depois abre a janela como antes. O `LOG_INFO` local tem a
+  mesma chamada do de `common/logging.h` (`FmtLogMessage` com classe, nível, arquivo, linha e função) e avalia os
+  argumentos nos dois ramos, então todo `Take` roda no esvaziamento; não há outro nível de log dentro do corpo.
+  `BeginSession` não mudou. Rodado pelo planejador: `back-stats-harness/run.sh`, 5 casos / 151 asserções, todas as
+  execuções passam. Mutações (5 de 5) e `msvc-check` (1 de 1, 0 achados): do relato.
+- **Desvio do fechamento, aceito:** 3.25 dizia que os identificadores de intervalo de upload não seriam tocados; o
+  esvaziamento **avança `shared.image_upload_interval`**. Motivo do codador, com a mutação `drain-keeps-interval` que o
+  mostra: sem o avanço, o registro "imagem mais reenviada" da partida anterior continua válido na primeira janela da
+  seguinte. É escrita da própria thread do relatório, como sempre foi. 3.25 estava errado nesse ponto.
+- **Limite declarado (do relato):** um evento que caia entre o último `Take` do esvaziamento e a abertura da janela
+  entra na primeira janela; erro de um evento. O harness não cobre os chamadores nem os escritores concorrentes.
+- **Devido:** primeira compilação MSVC de `back_thread_stats.cpp` com o macro local (`#pragma push_macro`); a rodada
+  com duas partidas no mesmo processo (`windows-pending.md`). **Sem parecer do papel revisor:** `inbox/reviewer.md`,
+  item 27.
 
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 

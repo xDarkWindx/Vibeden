@@ -148,3 +148,18 @@ Resposta: modelo 4.4; a resposta é o commit do parecer.
     `base-ir` do P6 é construída pelo `ir_suite.sh` do commit base; base anterior a esta mudança não grava identidade.
     Cache-B1: decisão do planejador em `architecture-plan.md` 12.8 (fica no backlog; só é lido em placa sem geometry
     shader). Stats-B1: fechamento em `back-thread-split-plan.md` 3.25, correção ainda no codador.
+
+27. **Delta de Stats-B1 (2026-11-14):**
+
+```text
+Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
+Peça: Stats-B1, diff; delta de Stats-B1.
+Faixa: `8d3ebc1..55f3c98` (`26a2e68` é o código e o harness). Classe: localizada.
+Desenho ou fechamento: `back-thread-split-plan.md` 3.25. Relato: 3.26; leitura do planejador e um desvio aceito: 3.27.
+Já rodou, não repetir: `validation-log.md`, a linha do codador e a do planejador de 2026-11-14 sobre essa faixa.
+Mecânicas desde o último lote: nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```
+
+    Olhar: o desvio de 3.25 (o esvaziamento avança `image_upload_interval`), a lista dos efeitos de `Report` que não
+    são `Take` nem log (3.26) e o macro `LOG_INFO` local, que só o MSVC do usuário compila de verdade.
