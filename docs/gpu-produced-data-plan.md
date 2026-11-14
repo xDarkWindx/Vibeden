@@ -1809,3 +1809,49 @@ sessão não puder zerar os bits com a trás parada; ou a composição precisar 
 **Decisões sobre as deixas:** CL-D1 incorporada (contadores do passo 8 e a partida do FE). CL-D2 incorporada: em 14 e
 15.1 a causa das lascas é **hipótese**; o aceite é a imagem mais a conferência com `EDEN_LIST_DIAG=cmd`, e uma cena
 certa não prova o consumidor em geral.
+
+### 15.9 Colaterais conferidos nos logs e perfis guardados (planejador, 2026-11-14; faz parte do fechamento 15.8)
+
+Pedido do usuário: ver nos logs e perfis se o caminho de 15.8 traz efeito colateral. Medido (uma partida por jogo,
+`base` ou `full`, builds de 2026-11-12 a 2026-11-14; números das linhas do relatório de estatísticas):
+
+| Jogo (partida) | Bindings de storage gravados | Volume gravado (faixa inteira) | Janela marcada | Drenos que já existem |
+| --- | --- | --- | --- | --- |
+| Bananza (`131909`, `547225b`) | 39.665/s | **8.379.507 MiB/s** (~100 MiB por binding) | 158.746 MiB/s | semáforo 484/s com **470 ms/s** de espera da frente; nativo 413/s; macro 663/s |
+| FE (`224210`, `fc713ed`) | 4.406/s | 137.691 MiB/s | 2.145 MiB/s | semáforo 776/s, 667 ms/s |
+| Ocarina (`101549`, `d1930fc`) | 2.980/s | 114.652 MiB/s | 1.857 MiB/s | semáforo 2.187/s; macro 17.655/s; nativo 715/s |
+| Pokopia (`172427`, `23e3908`) | 299/s | 50.195 MiB/s | (não lido) | semáforo 2.064/s |
+
+1. **[colateral real] Marcar a faixa inteira do binding (passo 1) no Bananza:** 8,4 TB/s de faixa gravada são ~2,1 mil
+   milhões de páginas/s, ~33 milhões de palavras de 64 bits por segundo a ler na trás, que é o limite dele (86% ocupada).
+   Mesmo com o `load` antes do `fetch_or` (o que o Lichii faz), é custo por binding no caminho quente. O passo 5 (procurar
+   páginas de lista na faixa) tem o mesmo volume. Nos outros jogos é 50 a 300 vezes menor. **Correção do desenho:** os
+   bits são pegajosos, então uma faixa já marcada nunca precisa de nova marcação: o passo 1 guarda as faixas
+   `(endereço, tamanho)` já marcadas (conjunto pequeno na trás, zerado com os bits na sessão) e só marca a faixa nova; o
+   passo 5 só olha a faixa quando o conjunto de páginas de lista mudou desde a última vez que aquela faixa foi vista
+   (um número de geração do conjunto). Custo esperado: proporcional às faixas distintas, não aos bindings. Contador:
+   faixas marcadas de novo por segundo e palavras lidas por segundo (nível `full`).
+2. **[risco a medir] Dreno por entrada positiva (passo 4):** no Bananza cada dreno de semáforo já custa ~1 ms de espera
+   da frente (470 ms/s em 484/s). Se as entradas positivas forem centenas por segundo, a etapa 1 pode custar centenas
+   de ms/s: é o caso em que a etapa 2 (cópia) entra. Atenuante da própria forma: um segundo dreno sem trabalho novo
+   desde o anterior volta na hora (`Drain` compara `consumed` com `write_position`), e sem faixa nova da GPU o flush não
+   baixa nada. O número de entradas positivas por segundo não existe em nenhum log guardado; é o primeiro número da
+   rodada de aceite. Referência: o Lichii cita ~400 idas e voltas por segundo numa corrida de Mario Kart World pelo
+   mesmo caminho lento, e foi por isso que fez a cópia.
+3. **[risco a medir] Espera do corte (passo 2):** a frequência dos acquires de `FenceAction` e das entradas com bit
+   `sync` não está em nenhum log (não há contador). Nos jogos nativos os pontos de espera vistos são acquires de semáforo
+   e nativos, que já drenam; se `FenceAction` e `sync` forem raros, a espera do corte custa perto de zero. Se forem
+   frequentes no FE, cada uma serializa a frente com a trás, que é o limite dele. **Correção do desenho:** o passo 8
+   conta os dois pontos por segundo e o tempo da espera (sítio `DrainListCut`) desde o primeiro build, e a partida do
+   FE na rodada de aceite decide; se passar do orçamento, a espera vira preguiçosa como no Lichii (só quando algum
+   escritor de compute ou cópia foi mandado depois do último ponto satisfeito), em delta próprio.
+4. **[pequeno] Consulta dos bits por entrada (passo 3):** no perfil de CPU do Ocarina (`171936`, `23e3908`)
+   `DmaPusher::Step` tem 3,98% inclusivo e 3,77% em `ProcessCommandsImpl`: a escolha da fonte das palavras hoje é
+   ~0,2%. Uma tradução de página e uma leitura atômica por página da entrada cabem nisso.
+5. **[pequeno, só onde há lista] Faixas a mais em `gpu_modified_ranges` (passo 5):** só em páginas de lista (zero no FE
+   se ele não tiver entrada positiva); geram downloads dessas páginas nos pontos de flush, que é o que o passo 4 precisa.
+
+**Para o aceite (acrescenta a 15.8):** a partida do Bananza com `exact` e `off` traz entradas positivas por segundo,
+drenos de lista e esperas de corte com tempo, faixas marcadas por segundo; a do FE traz os mesmos contadores (esperados
+perto de zero) e o saldo contra a âncora. Se o item 2 passar do orçamento no Bananza, a etapa 2 vai a desenho com esse
+número.
