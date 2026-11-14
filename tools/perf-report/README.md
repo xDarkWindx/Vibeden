@@ -18,6 +18,49 @@ option changed from its default. Two runs are comparable only when these lines m
 mean trouble (alarms of the contained-image discard, failed draws, refused programs, panics) and the FPS of each FrameStats
 window (its size, from the log's `ligado` line). `vibeden.ps1 run` calls it when the emulator closes, so the user sees at once whether the run is worth sending.
 
+## Health signs (`--summary`)
+
+After the `signs:` line, one `health <group>:` line for shaders, storage and textures and one for the policies. A sign is
+shown only when it is not zero, and a clean group says `none`. The signs are the `HEALTH` table in the script (a `Sign` is
+group, label, regex with one capture, kind, `stats`, optional `total`): adding one is one entry, with the text copied from
+the source that prints it (`shader_cache.cpp`, `back_thread_stats.cpp`, `texture_cache.h`, `shader_environment.cpp`,
+`pipeline_helper.h`). Kinds: `count` (lines that match; `total` reads the emulator's own running count on the line,
+which matters for warnings that the log budget thins to the first 8 and then the powers of two), `last` (final value of
+a "so far" counter), `sum` (over the logged lines, a lower bound when the lines are budgeted), `max` and `range` (a
+per-second value over the reports; `range` is over the reports where it is not zero, with how many), `distinct`
+(captures, with the values when there are 8 or fewer).
+
+Absent is not zero: a sign that lives in a per-second report (`stats`) says `not in this log: ...` when the log has
+reports but this build never printed that field (the 7.9.50 fields and `depth compare off by policy (S16.37)` in older
+logs), and a log with no `Back thread:` report says `statistics off` for those instead of printing zeros. The warnings
+(untracked global accesses, `Software HMMA requires`, `Lane operation in a ... program`, `Storage buffer limit`, the
+form-bit warnings, `... is past the pool`, `Buffer-backed texture entry`) are counted with or without the statistics.
+Policies: the last `[Policy] effective` line, every entry whose origin is not `default`.
+
+## Tail of the played stretch
+
+Every run ends with `AGENTS.md` 7, metric 0, from the frame CSV: frames above 40, 50 and 100 ms per minute (count in
+parentheses; strictly above, per minute of the stretch's own frame time) and the `1% low` (the recorder's rule,
+`frame_stats.h`: `k = max(1, ceil(n/100))`, `1e6 * k / sum of the k longest intervals`), with the frames that entered and a
+warning under 1,000. With `--from S --to S` the stretch is that interval of the log. Without them it is found from the
+`Back thread:` reports, and **what was taken is printed with the figures**:
+
+- A report is a *scene report* when its draws/s reach 25% of the run's 75th percentile. Loading and menus draw 10 to 700
+  draws/s where the scene draws tens of thousands.
+- The stretch is the longest run of consecutive scene reports, from 4 s before its first report (a report covers the 4 s
+  before it) to its last. **One** low report between two scene reports is bridged and stays in the tail (a 4 s stall in
+  play is what the tail counts, and 4 s cannot tell it from a loading screen; the line says how many were bridged); two
+  in a row, a hole of more than 10 s between reports, or a low report at an edge ends or is left out of the run.
+- Printed: the seconds of the log, the rule's numbers, the frames outside the stretch (before and after), the other
+  stretches of the log that were not measured, and a WARNING when another is at least half as long (the choice is then
+  ambiguous: give `--from/--to`).
+- Nothing is printed for the tail, and the line says why, when there are fewer than 5 reports (statistics off), no run of
+  3 reports, no frame CSV, or the CSV fails the identity check of the window analysis (another run's CSV).
+
+Limits, stated: this is a rule on 4 s reports, not on frames; it does not know the game. It includes a slow, stuttering
+start (the Ocarina log below counts 117 to 350 s, shader cache being rebuilt, not the steady 173 to 222 s the planner
+picked by hand); read the printed stretch before using the numbers, and give `--from/--to` for a deliberate scene.
+
 It is an analysis tool, not a harness. The CSV's `t_ms = 0` is the session's first present, not the `[FrameStats] ligado`
 line (a menu or loading screens sit between them). The tool replays the windows from the CSV by the recorder's own rule
 (`frame_stats.h`, `WindowAccumulator`) and requires each closed `[FrameStats] #N` line to match its replayed window:
@@ -34,3 +77,38 @@ python3 -I tools/perf-report/test_perf_report.py
 ```
 
 Mutations and the effect on published numbers: `docs/perf-ledger.md` 3, items 6 and 8.
+
+## History
+
+- 2026-11-14, health signs and tail (this delivery; `validation-log.md`): `python3 -I tools/perf-report/test_perf_report.py`
+  26 tests (6 old, 20 new: every kind of sign, absent against zero, statistics off, the policies, the tail figures by hand,
+  the stretch rule with its bridge and its holes, loading and menu excluded with counts, `--from/--to`, no tail when it
+  cannot be established or the CSV is another run's, the ambiguity warning). Mutations: 26 temporary mutations of the
+  code, every one fails at least one test (distinct as lines, last as first, sum as max, max as last, range with zeros,
+  never absent, statistics always on, policy defaults shown, running total off, zeros shown, no bridge, leading low report
+  kept, every report a scene, `>=` instead of `>`, floor instead of ceil for `k`, start or end of the stretch not
+  enforced, no warning under 1,000 frames, no ambiguity warning, health not in the summary, the two minimums off, a
+  wrong position in the Work outcomes pattern, the gap rule off, the CSV identity check ignored, the `signs:` line
+  changed). Real logs: see `docs/native-shader-gaps.md` S16.34 and S16.36 for the hand numbers and the reconciliation in
+  the validation-log line.
+- 2026-11-14, reconciliation with the hand numbers of `native-shader-gaps.md` S16.34 and S16.36 (graus: medido, the
+  logs in `docs/logs/2026-11-13-dev-1b3b73b/` and `2026-11-13-dev-6423987/`):
+  - Ocarina `212152`: 4 programs with untracked accesses (same hashes), 1,032 unmapped device reads, 1 panic,
+    `aspect is not depth` up to 6,655/s: all equal. Table entries: the tool's range is the whole run (4 to 9,815/s in
+    66 of 72 reports); the hand "6.3 to 6.8 thousand" was a sub-window (in 173..222 s the reports go from 6,082 to
+    8,771/s): the tool's is the complete one. The null reasons are zero in both. Tail over `--from 173 --to 222`: the
+    tool gives 1,380 frames, 262/min above 40 ms, 1% low 6.6 FPS (worst 14); the hand 1,379, 261/min, 6.3. The rate
+    differs by 0.4% (one frame at the edge or the denominator, 49.0 s of frame time); the 1% low is the mean of 14
+    frames and moves 0.3 FPS with the choice of edge; the hand window is not reproducible from the notes, and the
+    tool's figures follow the recorder's own rule.
+  - Bananza `221015`: 7 distinct programs in 8 lines, as S16.36 says; the emulator's own count is 8 (the program with
+    5 accesses is logged twice, two pipelines).
+  - Tpoff arm `215651` (no statistics, no CSV): 10 distinct programs in 11 lines, and the emulator's own count is
+    **64**: S16.36's "sobem de 4 para 11" counts logged lines, which the budget thins to the first 8 and the powers of
+    two; the program count is 64 (the figure of `165754` that S16.34 compares with). The tool prints both.
+  - FE `203814`: no untracked program, no rejection, as S16.36; new in the tool: `null so far: unmapped` 30,095,
+    `excluded by tag` up to 23,224/s, `image view index ... past the pool` 27 lines of 4,194,304 occurrences and
+    `sampler index ... past the pool` 25 lines of 1,048,576 (the logged lines are the budget, not the count).
+  - Automatic stretch on `212152`: 116.5 to 350.2 s (235 s, 5,254 frames), 460/min above 40 ms, 1% low 1.4 FPS, against
+    the hand pick 173 to 222 (262/min, 6.6): the automatic stretch includes the shader-cache rebuild of 117 to 170 s,
+    which S16.34 itself says is not a measure of the goal.
