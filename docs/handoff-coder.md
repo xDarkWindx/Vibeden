@@ -4,6 +4,7 @@ Atualizado: 2026-11-14 (blocos de refatoração R1 a R5 e R7 de `architecture-pl
 
 ## 1. Agora
 
+- Em curso: nenhum. S16.44 (`native-shader-gaps.md`; política `compute_write_order=barrier|legacy`, porte próprio do Fritchii `57ed438cdc`) entregue na branch `compute-order`: `95fb80f6..d8b71b28` e o commit do relato S16.45; espera revisão do diff, integração ao `dev` e a rodada do Windows (validação, piscada, A/B Ocarina e Fire Emblem contra `legacy`).
 - Em curso: nenhum. R7 de `architecture-plan.md` 12.6 (o passe de storage em quatro unidades em `ir_opt/global_memory/`, só movimento) na branch `refactor-lowering`, fora do `dev`: `dcac0847`, `b359ce8d` e o commit do relato (12.6.9); espera revisão do diff e o build do usuário (só compilação: a tradução é a mesma pela impressão digital).
 - Em curso: nenhum. R5 de `architecture-plan.md` 12.6 (sinais de saúde e bloco `[Health]`) na branch `refactor-lowering`, fora do `dev`: `fde6ee85..91818e88` e o commit do relato (12.6.8); espera revisão do diff e o build do usuário (bloco no fim de uma partida fechada pelo menu).
 - Em curso: nenhum. R4 de `architecture-plan.md` 12.6 na branch `refactor-lowering`, fora do `dev`: `440e7035..39afbb30` (12.6.4) e o delta do frontend Maxwell `a301ba63..8c037463` com o carregador explícito decidido pelo planejador (12.6.5); espera revisão do diff e o build do usuário.
@@ -27,6 +28,7 @@ nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows e
 
 ## 4. Passagens em aberto
 
+- Para o revisor e o planejador: `95fb80f6..d8b71b28` (S16.44; relato `native-shader-gaps.md` S16.45; achado lateral do `BlitImageHelper` lá) · espera: revisão do diff e integração ao `dev`.
 - Para o revisor e o planejador: `dcac0847`, `b359ce8d` (R7; relato `architecture-plan.md` 12.6.9, com a lista das linhas que não são movimento) · espera: revisão do diff.
 - Para o revisor e o planejador: `fde6ee85..91818e88` (R5; relato `architecture-plan.md` 12.6.8, com a linha sugerida para `AGENTS.md` 6 e uma nota sobre o texto de Windows de 12.6.6) · espera: revisão do diff.
 - Para o revisor e o planejador: `440e7035`, `bb8a6c7a`, `bfe98c22`, `39afbb30` (R4; relato `architecture-plan.md` 12.6.4) e `a301ba63`, `224b1b64`, `8c037463` (delta do frontend Maxwell; relato 12.6.5) · espera: revisão do diff.

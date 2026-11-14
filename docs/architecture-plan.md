@@ -1645,6 +1645,16 @@ native-shader-harness rodaram (6 de 6), mas cobrem o lowering, não este arquivo
   - **R8, R9, R11, R12:** sem defeito documentado atrás (R8, R11), mudança de como as chaves são lidas que mexe nos perfis
     do usuário (R9) ou levantamento ainda por fazer (R12). Entram quando a área for tocada, como manda `AGENTS.md` 4.
 
+#### 12.6.11 A branch rebaseada sobre o `dev` `b5ebb5b7`: correspondência de SHAs (planejador, 2026-11-14)
+
+O usuário passou o `dev` ao revisor e a outro planejador; esta linha segue na branch `refactor-lowering`, que foi rebaseada
+sobre o `dev` `b5ebb5b7` (que já tem a fase 2 de M17 e a ordem das escritas de compute, `native-shader-gaps.md` S16.44). Os
+relatos 12.6.1 a 12.6.10 citam os SHAs de antes; valem os de depois: `a4a82e49` → `af37653e`, `6cf77d5f` → `b9cb2e68`, `6e0820c3` → `462194a9`, `c3c77c7f` → `8e02f4ae`, `bcb6863c` → `845327aa`, `440e7035` → `48025893`, `bb8a6c7a` → `1c9c581a`, `bfe98c22` → `55150450`, `39afbb30` → `9c59503c`, `4d2b2304` → `f06b9811`, `a301ba63` → `86272939`, `224b1b64` → `31808bbb`, `8c037463` → `ea4095f0`, `9ade269c` → `5a0dfa63`, `74f569f6` → `36031760`, `fde6ee85` → `546ea476`, `f161b9f8` → `f25b1f39`, `e47351f5` → `451da62b`, `cae94d84` → `77a86b27`, `f1df98a5` → `ff62decd`, `c52238e9` → `d6b7e176`, `9bccc548` → `47b8f03e`, `91818e88` → `92b8f3e3`, `244a7992` → `634f457c`, `dcac0847` → `2e064834`, `b359ce8d` → `e1c90fe8`, `4c155bd7` → `77553476`, `4b2f6a88` → `c71045ef`. Um conflito só no rebase, em
+`docs/handoff-coder.md` (ficaram as linhas dos dois lados). **Conferido na árvore rebaseada (rodado pelo planejador):**
+`msvc-check` sobre `b5ebb5b7`, 62 arquivos, 62 conferidos, 0 achados; `code_index --check` 0 problemas;
+`policy-harness/run.sh` verde; `fingerprint.sh check` OK (digest `1c938d85`, revisão 7, cache do Vulkan 46). O estado desta
+linha daqui em diante: `docs/handoff-branch.md`.
+
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)
