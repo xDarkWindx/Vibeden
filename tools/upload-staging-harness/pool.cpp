@@ -3,7 +3,7 @@
 
 // Inventory 7.11-B4 (docs/gpu-contract-inventory.md 7.11.14, 7.11.15). The reuse logic of the real
 // Vulkan staging pool (extracted unchanged by extract.py) with substitutes for what it needs from the
-// device: a tick clock in place of the scheduler, an entry factory in place of CreateStagingBuffer
+// device (and, since docs/speed-round.md V3.1 item 3, the sweep ReleaseLevel): a tick clock in place of the scheduler, an entry factory in place of CreateStagingBuffer
 // (it stamps the tick the same way), and a stream buffer that is only recognized. The guard the
 // texture cache uses (texture_cache/upload_staging.h) is the real header.
 
@@ -78,6 +78,15 @@ public:
     void FreeDeferred(StagingBufferRef& ref);
     size_t created = 0;
 
+    /// One step of the 64-frame sweep (TickFrame calls ReleaseCache, which calls ReleaseLevel on one level).
+    void Sweep(MemoryUsage usage, size_t log2) {
+        ReleaseLevel(GetCache(usage), log2);
+    }
+    /// Buffers the level holds, in use or idle.
+    [[nodiscard]] size_t Held(MemoryUsage usage, size_t log2) {
+        return GetCache(usage)[log2].entries.size();
+    }
+
 private:
     struct StagingBuffer {
         MemoryUsage usage;
@@ -116,6 +125,7 @@ private:
         return entry.Ref();
     }
     StagingBuffersCache& GetCache(MemoryUsage usage);
+    void ReleaseLevel(StagingBuffersCache& cache, size_t log2);
 
     Scheduler& scheduler;
     StagingBuffersCache device_local_cache;
@@ -224,5 +234,73 @@ TEST_CASE("Upload staging below the stream region leaves the stream when held de
         f.runtime.FreeDeferredStagingBuffer(held);
     }
     CHECK(f.pool.created == 1);
+    CHECK(failed_asserts == 0);
+}
+
+namespace {
+constexpr size_t Level32 = 25; // log2 of 32 MiB, the largest upload level that keeps idle buffers
+constexpr size_t Level64 = 26;
+
+// Hands out `count` buffers of `size` at once (none given back), then lets the GPU pass all of them.
+void MakeIdle(Fixture& f, size_t size, MemoryUsage usage, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        (void)f.pool.Request(size, usage, false);
+    }
+    f.scheduler.Finish();
+    f.scheduler.Finish();
+}
+} // namespace
+
+TEST_CASE("Upload staging sweep keeps two idle buffers per level up to 32 MiB, and they are reused",
+          "[upload-staging]") {
+    // docs/speed-round.md V3.1 item 3 (Fritchii 7d75f913 bit 1).
+    Fixture f;
+    MakeIdle(f, Big, MemoryUsage::Upload, 4);
+    REQUIRE(f.pool.created == 4);
+    REQUIRE(f.pool.Held(MemoryUsage::Upload, Level32) == 4);
+    f.pool.Sweep(MemoryUsage::Upload, Level32);
+    CHECK(f.pool.Held(MemoryUsage::Upload, Level32) == 2);
+    // A second sweep keeps them: only idle buffers past the second are deleted.
+    f.pool.Sweep(MemoryUsage::Upload, Level32);
+    CHECK(f.pool.Held(MemoryUsage::Upload, Level32) == 2);
+    // After the pause, the next uploads of that size get the kept buffers, not new allocations.
+    (void)f.pool.Request(Big, MemoryUsage::Upload, false);
+    (void)f.pool.Request(Big, MemoryUsage::Upload, false);
+    CHECK(f.pool.created == 4);
+    (void)f.pool.Request(Big, MemoryUsage::Upload, false);
+    CHECK(f.pool.created == 5);
+    CHECK(failed_asserts == 0);
+}
+
+TEST_CASE("Upload staging sweep never deletes buffers in use or held deferred", "[upload-staging]") {
+    Fixture f;
+    MakeIdle(f, Big, MemoryUsage::Upload, 6);
+    // Two in use (the GPU has not passed them) and one held deferred (tick at the maximum), all reusing idle ones.
+    (void)f.pool.Request(Big, MemoryUsage::Upload, false);
+    (void)f.pool.Request(Big, MemoryUsage::Upload, false);
+    StagingBufferRef held = f.pool.Request(Big, MemoryUsage::Upload, true);
+    REQUIRE(f.pool.created == 6);
+    // Three idle left: one goes, the two in use, the deferred one and two idle stay.
+    f.pool.Sweep(MemoryUsage::Upload, Level32);
+    CHECK(f.pool.Held(MemoryUsage::Upload, Level32) == 5);
+    // Given back and passed by the GPU: five idle, two stay.
+    f.pool.FreeDeferred(held);
+    f.scheduler.Finish();
+    f.scheduler.Finish();
+    f.pool.Sweep(MemoryUsage::Upload, Level32);
+    CHECK(f.pool.Held(MemoryUsage::Upload, Level32) == 2);
+    CHECK(failed_asserts == 0);
+}
+
+TEST_CASE("Staging sweep frees every idle buffer above 32 MiB and outside the upload cache", "[upload-staging]") {
+    Fixture f;
+    MakeIdle(f, 2 * Big, MemoryUsage::Upload, 3);
+    REQUIRE(f.pool.Held(MemoryUsage::Upload, Level64) == 3);
+    f.pool.Sweep(MemoryUsage::Upload, Level64);
+    CHECK(f.pool.Held(MemoryUsage::Upload, Level64) == 0);
+    MakeIdle(f, Big, MemoryUsage::Download, 3);
+    REQUIRE(f.pool.Held(MemoryUsage::Download, Level32) == 3);
+    f.pool.Sweep(MemoryUsage::Download, Level32);
+    CHECK(f.pool.Held(MemoryUsage::Download, Level32) == 0);
     CHECK(failed_asserts == 0);
 }

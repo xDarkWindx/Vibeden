@@ -52,6 +52,9 @@ print(f'control: 0/{len(cases)} cases failed', flush=True)
 PENDING = 'Upload staging is not reused while the upload that read it after a GPU wait is pending'
 EXCEPTION = 'Upload staging is given back on an exception and reused only after its tick'
 SMALL = 'Upload staging below the stream region leaves the stream when held deferred'
+KEEP = 'Upload staging sweep keeps two idle buffers per level up to 32 MiB, and they are reused'
+BUSY = 'Upload staging sweep never deletes buffers in use or held deferred'
+OTHERS = 'Staging sweep frees every idle buffer above 32 MiB and outside the upload cache'
 # (name, file, old, new, cases)
 MUTATIONS = [
     ('guard-not-deferred', 'guard', 'ref{runtime_.UploadStagingBuffer(size, true)}',
@@ -61,6 +64,14 @@ MUTATIONS = [
      '    it->deferred = false;', [PENDING]),
     ('pool-deferred-small-uses-stream', 'pool', 'if (!deferred && usage == MemoryUsage::Upload && size <= region_size)',
      'if (usage == MemoryUsage::Upload && size <= region_size)', [SMALL]),
+    # docs/speed-round.md V3.1 item 3: the idle upload buffers the sweep keeps.
+    ('sweep-keeps-none', 'pool', 'if (&cache == &upload_cache && log2 <= keep_max_log2) {', 'if (false) {', [KEEP]),
+    ('sweep-keeps-three', 'pool', 'constexpr size_t keep_per_level = 2;', 'constexpr size_t keep_per_level = 3;',
+     [KEEP]),
+    ('sweep-deletes-busy', 'pool', 'return scheduler.IsFree(entry.tick) && ++idle > keep_per_level;',
+     'return ++idle > keep_per_level;', [BUSY]),
+    ('sweep-keeps-64-mib', 'pool', 'log2 <= keep_max_log2) {', 'log2 <= keep_max_log2 + 1) {', [OTHERS]),
+    ('sweep-keeps-every-cache', 'pool', 'if (&cache == &upload_cache && log2', 'if (log2', [OTHERS]),
 ]
 for name, target, old, new, targets in MUTATIONS:
     text = guard if target == 'guard' else pool
