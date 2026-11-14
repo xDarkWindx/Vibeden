@@ -103,15 +103,24 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   decidir nada.
 - **Outra sessão mexeu no `vibeden.ps1` em 2026-11-14 (`afc60507..e80b389d`):** perfil composto e variável digitada no
   `run`. Empurra direto no `dev`: sempre `git fetch origin dev` e conferir antes de cada push.
-- **R1, R2 e R3 entregues na branch local, NÃO enviados (2026-11-14).** Worktree `/home/user/Vibeden-refactor`, branch
-  `refactor-lowering`, cinco commits sobre `51133b6a` (`a4a82e49` revisão única de tradução, `6cf77d5f` impressão
-  digital do zip, `6e0820c3` tabela dos opcodes globais, `c3c77c7f` mapa dispositivo → perfil em cabeçalho puro,
-  `bcb6863c` relatos 12.6.1 a 12.6.3 **que só existem na branch**). Prova de cada bloco: impressão digital do zip
-  igual (1.766 módulos), 181 de 181 campos de perfil e host iguais nas duas placas. **Só existem no contêiner da
-  sessão:** o `origin/refactor-lowering` tem o histórico antigo de antes do rebase (já todo no `dev`), o envio pediria
-  sobrescrevê-lo e o sistema de permissões recusou; não contornar. Se o contêiner se perder, refazer pelo desenho de
-  12.6. **Ao integrar no `dev`** (depois do build da fase 2 no Windows): acrescentar em `AGENTS.md` 6 a linha do
-  `fingerprint.sh check` e em 11 a regra de subir `TRANSLATION_REVISION` (texto sugerido em 12.6.1 da branch).
+- **R1 a R4 entregues na branch local e guardados no `tempo` (2026-11-14).** Worktree `/home/user/Vibeden-refactor`,
+  branch `refactor-lowering`, sobre `51133b6a`: `a4a82e49` revisão única de tradução, `6cf77d5f` impressão digital do
+  zip, `6e0820c3` tabela dos opcodes globais, `c3c77c7f` mapa dispositivo → perfil em cabeçalho puro, `bcb6863c` relatos
+  12.6.1 a 12.6.3; R4, canal único de degradação: `440e7035`, `bb8a6c7a`, `bfe98c22`, `39afbb30`, `4d2b2304` (relato
+  12.6.4). **Os relatos 12.6.1 em diante só existem na branch.** Prova de cada bloco: a coluna de módulos da impressão
+  digital do zip igual à de antes (1.766 módulos; conferido pelo planejador no R4: coluna idêntica à de `bcb6863c` e
+  `fingerprint.sh check` OK na ponta, digest `79a296fc`), 181 de 181 campos de perfil e host iguais nas duas placas.
+  **Cópia de segurança:** `origin/tempo` em `51726cfd`, um commit de merge cujo primeiro pai é a ponta da branch
+  (`4d2b2304`) e o segundo o braço de A/B antigo que o `tempo` guardava (push sem `--force`, nada sobrescrito). Para
+  recuperar: `git fetch origin tempo` e `git branch refactor-lowering 51726cfd^1`. O merge **não** vai ao `dev`: os
+  blocos entram como os commits lineares deles. O `origin/refactor-lowering` continua com o histórico antigo de antes
+  do rebase (sobrescrevê-lo foi recusado pelo sistema de permissões; não contornar). **R4 parou num ponto, decidido
+  pelo planejador:** o frontend Maxwell não alcançava os contadores do programa; o carregador é um parâmetro explícito
+  (`BuildASL` → `TranslatePass` → `Translate` → visitante), sem registro por thread e sem nada no `Environment`; em
+  implementação como complemento (relato 12.6.5 na branch). Nenhuma das seis entradas que o codador sugeriu tornar
+  recusa muda neste bloco (`unknown_case` vai para o R12). **Ao integrar no `dev`** (depois do build da fase 2 no
+  Windows): acrescentar em `AGENTS.md` 6 a linha do `fingerprint.sh check` e em 11 a regra de subir
+  `TRANSLATION_REVISION` (texto sugerido em 12.6.1 da branch).
 - **Refatoração, levantamento amplo feito e ordenado (2026-11-14; `architecture-plan.md` 12.6):** doze blocos
   independentes (R1 a R12). **Em implementação na branch `refactor-lowering`, fora do `dev`:** R1 (revisão única de
   tradução e impressão digital do zip), R2 (tabela única dos opcodes globais), R3 (mapa dispositivo → perfil em
