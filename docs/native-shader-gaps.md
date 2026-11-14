@@ -9405,3 +9405,29 @@ process), buffer_table_depth_compare=bind (origin: default; compat; boundary: pr
 whole alias copy covers it` na linha D1; `front_instance_loop=off` leva a zero `not sent by the front` na linha D4;
 `buffer_table_depth_compare=null` dá `depth compare off by policy (S16.37)` acima de zero na linha `Back thread tables and
 ranges` do Ocarina. Uma partida por chave no lugar da piscada (S16.37).
+
+### S16.39 O lowering conferido no corpus novo: 3.146 programas nativos, zero vazamento (planejador, 2026-11-14; rodada de subagente de leitura em `08f0c288`, nada commitado; números verificados por comando no relato dele, não repetidos pelo planejador)
+
+**Corpus:** os 3.202 nativos `.bin` do zip (Ocarina 3.055, dos quais **1.448 aceitos** que nenhuma verificação tinha
+visto; Fire Emblem 112; Bananza 33; `040077201be50000` 2), 3.146 distintos.
+
+| verificação | cobertura | resultado | contra S16.22 e S16.28 (corpus antigo) |
+| --- | --- | --- | --- |
+| verificador de vazamento (`leak_check.sh`, modos `s1g0b1` e `s1g1b1`) | 3.146 programas, 427.914 e 415.209 codificações; só os 1.448: 126.043 e 112.732 | **0 vazamentos**; 0 palavra de saída fora da tabela de decodificação | igual (0) |
+| bits fora da forma (`proof.sh`, `native_form_bits` `warn` e `refuse`, 12 modos) | 38.424 linhas por execução | 0 anomalia e 0 nota em todas; nenhuma recusa por forma em `refuse` | igual (0 em 19.200) |
+| aceitação hoje dos 1.448 | 1.448 | **1.448 aceitos** no modo do emulador (`s1g0b1`); 2 só entram pelo modo de barreira NoOp, como já era | — |
+| aceito em `b0` baixa igual em `b1` (digests do `proof.sh`) | 1.446 aceitos, 1.623 `brx`, 79 antes recusados | todos iguais; nenhum aceito em `b0` é recusado em `b1` | — |
+| paridade de proteção (`shadow_parity.sh`) | o zip inteiro | (a), (a2), (b), (c): 0 instruções; **(e-refuse): 4 instruções em 2 programas** | novo: (e) era 0 |
+
+- **O achado (e-refuse):** opcodes `0x213` e `0x827` em `0400486024dec000_native_296c6c7500_accepted_stage0.bin` (e num
+  gêmeo de mesmo conteúdo): o nosso lowering protege os registradores da instrução e a tabela da referência a recusaria.
+  Não é vazamento (é o contrário: aceitamos com proteção o que ela recusa). Fica anotado para a paridade por commit de
+  correção (`architecture-plan.md` 12.5 A); nenhuma ação agora.
+- **Âncoras para a próxima mudança do lowering** (não havia base para este corpus): sha256 dos digests do `proof.sh`
+  sobre o zip inteiro, `54486fef…214a3` (`refuse`) e `c5a92181…2546c` (`warn`); os arquivos ficaram no rascunho da
+  sessão e não foram guardados: quem mexer no lowering gera a base na própria árvore antes de mudar.
+- **Lacuna de ferramenta:** o `cfg_cmp` de `modes.sh` ignora os `_accepted_` (o filtro só deixa passar `brx` e
+  `rejected_at`); com o filtro ampliado num adaptador de rascunho, os 1.448 dão 429 iguais, 1.017 sem barreira, 2 só
+  pelo NoOp, nenhum `diff`. Ampliar o filtro é mecânico e entra no próximo lote de ferramentas.
+- O zip tem 33 nativos do Bananza (chegadas antigas): entraram nas verificações acima sem achado.
+
