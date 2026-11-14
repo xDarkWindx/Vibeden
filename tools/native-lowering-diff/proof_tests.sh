@@ -10,6 +10,8 @@
 # S16.51 (S16-B2) adds the cases in which the digest file and the baseline are the same file (by identical path, by a
 # path with ./ and .., by a symbolic link, by a hard link): refused with exit 2 and the baseline intact byte for byte;
 # and a case with separate files that checks the baseline stays untouched while the digest file is published.
+# S16.54 adds the cases in which the baseline sits under an old fixed name of the tool's artifacts in the work directory
+# (and no run directory is left behind).
 #
 # Usage: sh tools/native-lowering-diff/proof_tests.sh [<proof.sh to test, default the one beside this file>]
 # The second form is how the mutations of the S16.48 run are applied: a mutated copy of proof.sh is passed here. It must
@@ -186,6 +188,82 @@ else
     echo "FAIL separate files: baseline untouched, digest file published: exit $got"
     failed="$failed separate-files"
 fi
+
+# S16.54: the baseline is a file kept in the work directory under a name the tool once used for its own artifacts
+# (hash, modes.txt, digests.raw, digests.new), or reached through a symbolic link or a normalized path to one of them.
+# The producer is complete and its digests differ: the answer is that of any baseline (exit 1, DIFFERENT) and the
+# baseline is intact byte for byte. The tool's artifacts now live in a directory the run creates and removes.
+# artifact_case <name> <how: plain:<file>|symlink|dotted>
+artifact_case() {
+    name=$1 how=$2
+    cases=$((cases + 1))
+    rm -rf "$work/proof_out"
+    mkdir -p "$work/proof_out/sub"
+    case $how in
+        plain:*) base="$work/proof_out/${how#plain:}" ;;
+        symlink) base="$work/proof_out/link.txt" ;;
+        dotted) base="$work/proof_out/sub/../digests.new" ;;
+    esac
+    case $how in
+        symlink) cp "$work/baseline_diff.txt" "$work/proof_out/digests.raw"; ln -s digests.raw "$base" ;;
+        dotted) cp "$work/baseline_diff.txt" "$work/proof_out/digests.new" ;;
+        *) cp "$work/baseline_diff.txt" "$base" ;;
+    esac
+    rm -f "$work/digests"
+    CXX="$work/cxx" LOWERING_PROOF_OUT="$work/proof_out" sh "$proof" "$work/dump" "$work/digests" "$base" > "$work/stdout" 2> "$work/stderr"
+    got=$?
+    ok=1
+    [ "$got" = 1 ] || ok=0
+    grep -q '^DIFFERENT' "$work/stdout" || ok=0
+    case $how in
+        symlink) [ -L "$base" ] && cmp -s "$work/baseline_diff.txt" "$work/proof_out/digests.raw" || ok=0 ;;
+        dotted) cmp -s "$work/baseline_diff.txt" "$work/proof_out/digests.new" || ok=0 ;;
+        *) cmp -s "$work/baseline_diff.txt" "$base" || ok=0 ;;
+    esac
+    if [ "$ok" = 1 ]; then
+        echo "ok   $name (exit $got)"
+    else
+        echo "FAIL $name: exit $got (wanted 1, DIFFERENT, baseline intact)"
+        sed 's/^/       stdout: /' "$work/stdout"
+        sed 's/^/       stderr: /' "$work/stderr"
+        failed="$failed $name"
+    fi
+}
+script_hash 0 "$work/full.txt"
+artifact_case "baseline kept as the old hash name" plain:hash
+artifact_case "baseline kept as the old modes.txt name" plain:modes.txt
+artifact_case "baseline kept as the old digests.raw name" plain:digests.raw
+artifact_case "baseline kept as the old digests.new name" plain:digests.new
+artifact_case "baseline reached by a symbolic link to digests.raw" symlink
+artifact_case "baseline reached by a normalized path to digests.new" dotted
+
+# The run directory does not remain after success, difference or error: the work directory is left as it was found.
+# leftover_case <name> <expected status> <baseline or empty>
+leftover_case() {
+    name=$1 want=$2 base=${3:-}
+    cases=$((cases + 1))
+    rm -rf "$work/proof_out"
+    mkdir -p "$work/proof_out"
+    rm -f "$work/digests"
+    if [ -n "$base" ]; then
+        CXX="$work/cxx" LOWERING_PROOF_OUT="$work/proof_out" sh "$proof" "$work/dump" "$work/digests" "$base" > "$work/stdout" 2> "$work/stderr"
+    else
+        CXX="$work/cxx" LOWERING_PROOF_OUT="$work/proof_out" sh "$proof" "$work/dump" "$work/digests" > "$work/stdout" 2> "$work/stderr"
+    fi
+    got=$?
+    left=$(ls -A "$work/proof_out")
+    if [ "$got" = "$want" ] && [ -z "$left" ]; then
+        echo "ok   $name (exit $got, nothing left)"
+    else
+        echo "FAIL $name: exit $got (wanted $want), left in the work directory: $left"
+        failed="$failed $name"
+    fi
+}
+script_hash 0 "$work/full.txt"
+leftover_case "no run directory left after success" 0
+leftover_case "no run directory left after a difference" 1 "$work/baseline_diff.txt"
+script_hash 42 "$work/partial.txt"
+leftover_case "no run directory left after an error" 2
 
 echo "cases: $cases"
 if [ -n "$failed" ]; then

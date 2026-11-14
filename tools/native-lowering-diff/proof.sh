@@ -21,6 +21,9 @@
 # a hard link; S16.51): it is refused before anything runs. The comparison with the baseline is made on the new digests
 # while they are still in the work directory and the digest file is published only afterwards, so publishing can never
 # replace the reference that is being compared.
+# Work artifacts (the hash binary, modes.txt, the raw and new digests) live in a directory this run creates inside the
+# work directory and removes on every exit path (S16.54), so a baseline kept under any of their names is never written,
+# replaced or removed: the baseline is checked before anything that could be a baseline is written.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root="$here/../.."
@@ -35,21 +38,29 @@ if [ $# -ge 3 ] && [ -e "$digests" ] && [ "$digests" -ef "$3" ]; then
 fi
 out=${LOWERING_PROOF_OUT:-"${TMPDIR:-/tmp}/native-lowering-proof"}
 mkdir -p "$out"
-rm -f "$out/hash"
-${CXX:-g++} -std=c++20 -O1 -w -I "$root/src" "$here/hash.cpp" -o "$out/hash" || { echo "build failed" >&2; exit 2; }
+# Every work artifact of the run (hash, modes.txt, digests.raw, digests.new, anything added later) lives in a directory
+# this run creates (S16.54): a file that already exists, which is what a baseline has to be, cannot be inside a
+# directory that did not exist. Nothing in $out outside it is written or removed. Removed on every exit path.
+wd=$(mktemp -d "$out/run.XXXXXX") || { echo "cannot create a work directory in $out" >&2; exit 2; }
+[ -n "$wd" ] && [ -d "$wd" ] || { echo "cannot create a work directory in $out" >&2; exit 2; }
+trap 'rm -rf "$wd"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+${CXX:-g++} -std=c++20 -O1 -w -I "$root/src" "$here/hash.cpp" -o "$wd/hash" || { echo "build failed" >&2; exit 2; }
 report=""
 [ "${LOWERING_REPORT:-0}" = 1 ] && report=report
 
 # The set of modes is whatever hash.cpp produces (one list there); every program must have each of them once.
 status=0
-"$out/hash" --modes > "$out/modes.txt" || status=$?
+"$wd/hash" --modes > "$wd/modes.txt" || status=$?
 [ "$status" -eq 0 ] || { echo "hash --modes failed with status $status" >&2; exit 2; }
-[ -s "$out/modes.txt" ] || { echo "hash --modes listed no mode" >&2; exit 2; }
+[ -s "$wd/modes.txt" ] || { echo "hash --modes listed no mode" >&2; exit 2; }
 
 # check_complete <file> <what>: prints "programs modes lines" and returns 0 when every program of the file has every
-# mode of $out/modes.txt exactly once; otherwise says why on stderr (the first program that is incomplete) and returns 2.
+# mode of $wd/modes.txt exactly once; otherwise says why on stderr (the first program that is incomplete) and returns 2.
 check_complete() {
-    LC_ALL=C awk -v modes="$out/modes.txt" -v what="$2" '
+    LC_ALL=C awk -v modes="$wd/modes.txt" -v what="$2" '
         BEGIN {
             while ((getline m < modes) > 0) { if (m != "" && !(m in want)) { want[m] = 1; n++ } }
             fail = ""
@@ -80,24 +91,24 @@ fi
 
 # hash writes to a file of its own, so its status is seen (a pipe to sort would report sort's).
 status=0
-"$out/hash" "$dump" "${LOWERING_FORM_BITS:-refuse}" $report > "$out/digests.raw" || status=$?
+"$wd/hash" "$dump" "${LOWERING_FORM_BITS:-refuse}" $report > "$wd/digests.raw" || status=$?
 [ "$status" -eq 0 ] || { echo "hash failed with status $status; no digest file written" >&2; exit 2; }
-[ -s "$out/digests.raw" ] || { echo "no native programs in $dump" >&2; exit 2; }
-LC_ALL=C sort "$out/digests.raw" > "$out/digests.new"
-counts=$(check_complete "$out/digests.new" "digests") || exit 2
+[ -s "$wd/digests.raw" ] || { echo "no native programs in $dump" >&2; exit 2; }
+LC_ALL=C sort "$wd/digests.raw" > "$wd/digests.new"
+counts=$(check_complete "$wd/digests.new" "digests") || exit 2
 # Compare while the new digests are still in the work directory: publishing first would replace a baseline that is the
 # same file (S16.51). The file is published in both outcomes (equal and different).
 verdict=""
 difftext=""
 if [ $# -ge 3 ]; then
-    if cmp -s "$3" "$out/digests.new"; then
+    if cmp -s "$3" "$wd/digests.new"; then
         verdict=equal
     else
         verdict=different
-        difftext=$(diff "$3" "$out/digests.new" | head -20) || true
+        difftext=$(diff "$3" "$wd/digests.new" | head -20) || true
     fi
 fi
-mv "$out/digests.new" "$digests"
+mv "$wd/digests.new" "$digests"
 programs=${counts%% *}
 rest=${counts#* }
 modes=${rest%% *}
