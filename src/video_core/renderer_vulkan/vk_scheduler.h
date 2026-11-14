@@ -119,6 +119,10 @@ public:
     template <typename T>
         requires std::is_invocable_v<T, vk::CommandBuffer, vk::CommandBuffer>
     void RecordWithUploadBuffer(T&& command) {
+        // Every command reaches the chunk here (Record forwards to this function): counting here
+        // is what lets RecordedSinceSubmit see all recorded work, render pass begin and end and
+        // the submission itself included.
+        ++record_serial;
         if (chunk->Record(command)) {
             return;
         }
@@ -133,6 +137,14 @@ public:
             [command = std::move(c)](vk::CommandBuffer cmdbuf, vk::CommandBuffer) {
                 command(cmdbuf);
             });
+    }
+
+    /// docs/speed-round.md V3.1 item 1 (our port of Frizti/Fritchii c338269b): whether anything
+    /// was recorded since the last Flush or Finish. A pending deferred clear counts as recorded:
+    /// it is work the next submission realizes, so a flush with one pending is not empty.
+    /// Recording-thread state, like `state`: call it only from the thread that calls Record.
+    [[nodiscard]] bool RecordedSinceSubmit() const noexcept {
+        return record_serial != submitted_serial || deferred_clear.framebuffer != nullptr;
     }
 
     /// T4.3 M2: true for the first reordered upload copy that the WORKER records into the current upload command buffer, false for the
@@ -357,6 +369,12 @@ private:
     VideoCommon::UploadFlow::UploadBeginGate upload_begin_gate;
 
     DeferredClear deferred_clear;
+
+    /// V3.1 item 1: commands recorded (RecordWithUploadBuffer), and record_serial at the last
+    /// Flush or Finish. Recording-thread state, not atomic: Record, Flush and Finish already run
+    /// on that one thread (the chunk they share has no lock either).
+    u64 record_serial = 0;
+    u64 submitted_serial = 0;
 
     std::unique_ptr<CommandChunk> chunk;
     std::function<void()> on_submit;

@@ -65,6 +65,8 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
     // When flushing, we only send data to the worker thread; no waiting is necessary.
     const u64 signal_value = SubmitExecution(signal_semaphore, wait_semaphore);
     AllocateNewContext();
+    // V3.1 item 1: everything recorded so far, the submission included, went with it.
+    submitted_serial = record_serial;
     return signal_value;
 }
 
@@ -76,6 +78,7 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore)
     SubmitExecution(signal_semaphore, wait_semaphore);
     Wait(presubmit_tick);
     AllocateNewContext();
+    submitted_serial = record_serial; // V3.1 item 1, as in Flush
 }
 
 void Scheduler::WaitWorker() {
