@@ -103,6 +103,10 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   decidir nada.
 - **Outra sessão mexeu no `vibeden.ps1` em 2026-11-14 (`afc60507..e80b389d`):** perfil composto e variável digitada no
   `run`. Empurra direto no `dev`: sempre `git fetch origin dev` e conferir antes de cada push.
+- **FASE 2 DE M17 E CHAVES INTEGRADAS NO `dev` (2026-11-14; `gpu-contract-inventory.md` 7.9.52).** O `dev` é o ponto de
+  build; roteiro na primeira linha de `windows-pending.md`. Primeira compilação MSVC do cache de buffers com 128 em
+  compute. Cache de shaders 46. Depois disso, na branch `refactor-lowering` (que volta a ser igual ao `dev` e recebe o
+  que vier): verificação do lowering sobre os 1.448 nativos aceitos (subagente de leitura) e os próximos planos.
 - **ORDEM DO USUÁRIO PARA A NOITE (2026-11-14): "pode ir continuando sem minha permissão; depois dessa fase estar ok,
   pode enviar pra dev; depois continuar ou adiantar algum plano nessa branch, a seu critério"; "pode ir além depois de
   integrar na dev e terminar C-2"; "quando acordar quero boas novidades".** Estado: etapa A da fase 2 entregue e lida

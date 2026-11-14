@@ -380,7 +380,7 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
 | Harness (`tools/...`) | Cobre | Item |
 | --- | --- | --- |
 | `query-segments-harness` (`run.sh`, `gpu.sh`, `mutants.py`), `query-publication-harness` (`run.sh`, `fence.sh`, `mutants.py`) | segmentos de oclusão, publicação de queries e o `fence_manager.h` real | `gpu-contract-inventory.md` 7.5 |
-| `storage-cache-harness` | binding de storage por ponteiro nativo | 7.9 |
+| `storage-cache-harness` | binding de storage por ponteiro nativo e a máscara de 128 bits dos storage buffers de compute (`buffer_cache/compute_storage_mask.h`, 7.9.50) | 7.9 |
 | `command-list-harness` | diagnóstico `EDEN_LIST_DIAG=cmd` (A3/A4) | `gpu-produced-data-plan.md` 13 |
 | `memory-tracker-harness` | `memory_tracker_base.h` e `word_manager.h` reais | `test-suite-health.md` |
 | `address-arbiter-harness` | K1: helpers e wrappers de SVC da arbitragem | `ocarina-plan.md` O1 |

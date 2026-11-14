@@ -97,7 +97,12 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
     `tools/dumps/pipeline_cache.py`. Sem código de emulador. Olhar: a fidelidade da réplica (só Vulkan 1.3, só o primeiro
     ramo da arquitetura NVIDIA; o planejador conferiu por amostra `support_float16`, `compute_profile` e o desligamento
     de mesh na AMD); [D] já aberto pelo planejador: trocar o padrão sem variável para os fatos da RTX.
-21. **M17, fase 2: desenho de classe contrato fechado só com pré-revisão do planejador (2026-11-14):**
-    `gpu-contract-inventory.md` 7.9.44 (rascunho), 7.9.45 (medida) e 7.9.46 (fechado). Olhar primeiro: 128 bindings só
-    em compute; declaração estrutural sem poda por mapeamento e o risco da palavra além do fim do array; o custo do
-    roteamento com até 128 bases. A etapa A está na branch `refactor-lowering`, fora do `dev`.
+21. **M17, fase 2: desenho de classe contrato fechado só com pré-revisão do planejador, implementado e integrado no
+    `dev` (2026-11-14):** `gpu-contract-inventory.md` 7.9.44 (rascunho), 7.9.45 (medida), 7.9.46 (fechado), 7.9.48 (ajuste
+    depois do relato da etapa A: só base imediata cria array), 7.9.50 (etapa B), relatos 7.9.47, 7.9.49 e 7.9.51, leitura e
+    SHAs em 7.9.52. Olhar primeiro: 128 bindings só em compute e só no Vulkan; declaração estrutural sem poda por
+    mapeamento e o risco da palavra além do fim do array; o custo do roteamento com 66 a 106 bases; o diff do cache de
+    buffers, que a nuvem não compila.
+22. **Lote de chaves de bissecção (2026-11-14):** `native-shader-gaps.md` S16.37 (desenho) e S16.38 (relato); políticas
+    `alias_copy_upload`, `front_instance_loop`, `buffer_table_depth_compare`. Olhar: que cada modo não padrão reproduz o
+    comportamento anterior ao commit citado; nenhuma leitura de política em caminho por draw.
