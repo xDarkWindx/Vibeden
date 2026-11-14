@@ -720,10 +720,12 @@ citados com arquivo.
 
 **Retirado do rascunho, com o motivo:** dizia "cerca de 45 linhas" e que o relatório era "a maior parte" do log da
 partida `093557`. Medido no log: são **32 linhas por relatório** (33 pontos de log em `Report`; o 33º são as linhas do
-`EDEN_LIST_DIAG`, 0 a 8), **16.987 bytes por relatório**, e os 8 relatórios somam **17,9%** dos 761 KiB. A maior fatia
+`EDEN_LIST_DIAG`, 0 a 8), **16.987 bytes por relatório**, e os 8 relatórios somam **17,9%** dos 761 kB. A maior fatia
 do log é outra linha, fora do relatório (ponto 7).
 
-**1. Problema (medido, uma partida).** Cada relatório tem 17 KiB; quatro linhas somam um terço (`View resolution (P8)`
+**1. Problema (medido em três partidas; os números por linha são da `093557`).** Nas duas partidas que chegam à cena
+(`101435` e `101549`, mesma pasta) o relatório também tem 32 linhas e 17,2 kB, e soma 22% e 16% do log. Cada relatório
+tem 17 kB; quatro linhas somam um terço (`View resolution (P8)`
 2.824 B, `Native storage bindings` 1.077, `Upload path` 900, `New images from a join` 780). O `perf_report.py` lê 7 das
 32 linhas para as métricas de desempenho e mais 3 para as linhas `health`; 22 nunca são lidas pela ferramenta. Hoje não
 há como pedir menos, e um valor inválido da variável não diz nada: `EDEN_BACK_THREAD_STATS=off` **liga** as estatísticas
@@ -733,8 +735,8 @@ há como pedir menos, e um valor inválido da variável não diz nada: `EDEN_BAC
 
 | Parte | Efeito |
 | --- | --- |
-| `1` ou `basic` | nível **básico**: desempenho (6 linhas, 2,4 KiB por relatório, 14% do de hoje) |
-| `2` ou `medium` | nível **médio**: o básico mais resultado do trabalho e saúde (16 linhas, 7,2 KiB, 42%) |
+| `1` ou `basic` | nível **básico**: desempenho (6 linhas, 2,4 kB por relatório, 14% do de hoje) |
+| `2` ou `medium` | nível **médio**: o básico mais resultado do trabalho e saúde (16 linhas, 7,2 kB, 42%) |
 | `3` ou `full` | nível **completo**: as 32 linhas de hoje |
 | nome de grupo (`perf`, `work`, `storage`, `textures`, `upload`, `queries`, `split`, `engine`, `descriptors`, `mesh`, `held`) | soma ao nível **todas** as linhas do grupo, de qualquer nível |
 | `verify` | o que o valor `2` faz hoje: confere os memos de binding e serializa os carimbos (`lfence`) |
@@ -782,7 +784,7 @@ há como pedir menos, e um valor inválido da variável não diz nada: `EDEN_BAC
 | 9 | `Back thread descriptors:` | `descriptors` | completo | | 413 |
 | 26 | `Invalidation batches:` | `held` | completo | | 303 |
 | 27 | `Guest CPU writes to cached pages:` | `held` | completo | | 229 |
-| 29 | `Dirty 2 KiB crossings:` | `held` | completo | | 328 |
+| 29 | `Dirty 2 kB crossings:` | `held` | completo | | 328 |
 | 30 | `held_write_grain` | `held` | completo | | 334 |
 | 31 | `Held pieces by size and alignment` | `held` | completo | | 758 |
 | 32 | linhas do `[ListDiag]` | (sem grupo) | sempre que o `EDEN_LIST_DIAG` estiver ligado | | n/d |
@@ -797,6 +799,14 @@ há como pedir menos, e um valor inválido da variável não diz nada: `EDEN_BAC
   alarme fica ao lado do ajudante, sem mudar o texto.
 - **Aberto para o revisor:** `Composite off-owner` (linha 5) parece guarda, mas ninguém conferiu que zero é o esperado;
   fica sem alarme até alguém conferir no inventário 7.8.
+- **Conferido em jogo:** nas partidas `101435` e `101549` (Ocarina na cena 3D, 15 e 10 relatórios) os sete alarmes
+  ficam em zero em todos os relatórios: no básico, nenhum deles faria sair linha a mais nessas partidas. Não há partida
+  do FE nem do Bananza nessa conferência.
+- **Linha fora do relatório que segue o grupo:** `[Mesh] <estágio> program ...` (`vk_pipeline_cache.cpp`,
+  `CreateGraphicsPipeline`), uma por pipeline de task ou mesh, só sai com as estatísticas ligadas e soma 57 e 70 kB
+  nessas duas partidas (5% e 6% do log, um terço do que o relatório inteiro soma). Passa a seguir o grupo `mesh`, nível
+  médio. É lida na criação do pipeline, não por draw. As linhas do `[FrameStats]` ficam como estão: a ferramenta as
+  lê e elas somam 1,4%.
 
 **4. Mecanismo.**
 1. Um cabeçalho puro novo, `video_core/back_stats_selection.h`: o analisador da variável (nível, máscara de grupos,
@@ -804,7 +814,8 @@ há como pedir menos, e um valor inválido da variável não diz nada: `EDEN_BAC
    grupo pedido, ou alarme). Sem estado e sem log: testável no harness.
 2. `mode` continua `0`, `1` ou `2` **com o mesmo significado para o código** (2 = conferência ligada, agora pela parte
    `verify`): `Enabled()`, `VerifyBindingMemos()` e `Stamp()` não mudam, nem os cerca de 150 pontos que os chamam, nem
-   os stubs dos harnesses. A seleção é uma segunda constante do processo, lida só por `Report` e por `BeginSession`.
+   os stubs dos harnesses. A seleção é uma segunda constante do processo, lida por `Report`, por `BeginSession` e pela
+   linha `[Mesh] ... program` da criação de pipeline; nunca num caminho por draw.
 3. Em `Report`, cada linha declara grupo, nível e, quando tem, o predicado de alarme, **no próprio ponto do log** (uma
    fonte só). O `LOG_INFO` local de Stats-B1 (3.25) já avalia os argumentos e só escreve com `emit`: a decisão de nível
    entra nesse `emit`. **Todo `Take` continua rodando em todo nível**; uma linha que não sai não acumula resíduo.
@@ -838,14 +849,17 @@ cabeçalho); o CSV de quadros e o FrameStats; os contadores e onde são contados
 o custo por draw com elas ligadas. Uma linha que não sai ainda monta o texto dela uma vez a cada 4 s: custo declarado,
 não medido, fora de qualquer caminho por draw.
 
-**7. Fora do relatório, a mesma dor (aproveitar a obra, `AGENTS.md` 4).** No log da `093557`:
+**7. Fora do relatório, a mesma dor (aproveitar a obra, `AGENTS.md` 4).** Nos três logs da pasta:
 - `Native image queued for display` (`graphics_supervisor.cpp`, `QueueNativeImage`), uma linha por quadro apresentado:
-  **320 KiB, 42% do log**, e não depende das estatísticas. **Entra junto, em commit próprio:** passa por um
+  **320 kB, 42% do log** na `093557`, 465 kB (40%) na `101435` e 311 kB (29%) na `101549`, e não depende das
+  estatísticas. **Entra junto, em commit próprio:** passa por um
   `Common::LogBudget` (as 8 primeiras da partida e depois as potências de dois), com o total na linha, para a contagem
   que `frame-stats-design.md` usa como comparação continuar legível.
-- `[NativeStorage] no proven write extent` (100 KiB, 13%; uma linha por descritor de cada programa) e
-  `[BufferTexture] handles resolved` (51 KiB): **ficam para depois**; são evidência por programa das investigações em
-  curso, e resumi-las pede olhar quem as lê.
+- `[BufferTexture] handles resolved` (142 kB, 12% a 13% nas partidas que chegam à cena; uma linha por programa
+  traduzido), `native BRX at instruction` (47 a 52 kB, 4%) e `[NativeStorage] no proven write extent` (100 kB na
+  `093557`; uma linha por descritor de cada programa): **ficam para depois**; saem na tradução (com o cache de shaders
+  no lugar e sem versão nova, não saem), são evidência por programa das investigações em curso, e resumi-las pede
+  olhar quem as lê.
 
 **8. Testes.** No `back-stats-harness`, com o `Report` real:
 - o analisador: cada nível pelos dois nomes, grupos, `verify`, ordem livre, dois níveis (vale o maior), sem nível
@@ -854,6 +868,8 @@ não medido, fora de qualquer caminho por draw.
 - por nível, o conjunto das linhas que saem é o da tabela do ponto 3 (6, 16 e 32), na ordem do completo; `1,storage`
   soma as três linhas do grupo;
 - alarme: no básico, cada uma das sete linhas com alarme não sai com o contador em zero e sai com ele acima de zero;
+- a linha `[Mesh] ... program` não sai no básico e sai no médio e com o grupo `mesh` (pelo ponto de decisão do
+  cabeçalho puro, que o harness alcança; a fiação em `vk_pipeline_cache.cpp` fica por leitura);
 - sem resíduo: um contador de linha do nível completo recebe um valor, a janela roda no básico (a linha não sai), a
   seguinte roda no completo e mostra zero;
 - o cabeçalho abre cada relatório com janela e o esvaziamento não escreve nada; a linha de `BeginSession` e a de erro;

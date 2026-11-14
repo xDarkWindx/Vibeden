@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | CQ2 e M17 fases 1/2 `aprovado`; 7.9-B9 fechado na árvore integrada (7.9.57), falta Windows/custo; janelas de 8 MiB mantêm a mitigação; 7.9-B6 continua crítico separado; **a validação no Windows da fase 2 de M17 falhou na carga do Ocarina (7.9.57): cada compute novo segura o quadro por ~27 s; contorno `native_table_pointers=direct`** | 7.9.22, 7.9.33–7.9.34, 7.9.53–7.9.57 |
+| 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | CQ2 e M17 fases 1/2 `aprovado`; 7.9-B9 fechado na árvore integrada (7.9.57), falta Windows/custo; janelas de 8 MiB mantêm a mitigação; 7.9-B6 continua crítico separado; **fase 2 de M17 no Windows: a primeira carga com o cache do driver frio para ~27 s por compute (7.9.57); com o cache quente o Ocarina carrega e chega à cena (7.9.58); leituras de GPU não mapeada com `bind` abertas como item; falta o relato de imagem** | 7.9.22, 7.9.33–7.9.34, 7.9.53–7.9.57 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4 | 7.10.1 a 7.10.36 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
@@ -5567,7 +5567,7 @@ Rodada: `docs/logs/2026-11-14-carga-d1930fc/`, uma partida, `base`, Ocarina. É 
   espera `build_condvar` enquanto o pipeline não está construído; a espera roda na thread do Vulkan, que por isso
   aparece ocupada e não submete nada.
 - **Causa (hipótese, forte):** o tempo de compilação desses quatro módulos no driver. Na nuvem, a impressão digital os
-  emite com 0,84 a 1,14 MiB de SPIR-V e 17,5 a 19,9 mil instruções de IR cada (`/tmp/native-fp/run/spv` da sessão;
+  emite com 0,84 a 1,14 MB de SPIR-V e 17,5 a 19,9 mil instruções de IR cada (`/tmp/native-fp/run/spv` da sessão;
   relato de ferramenta, não do driver). É o custo que 7.9-D26 deixou sem medida: o roteamento linear de cada acesso
   global por 66 a 106 candidatos. O log não tem o tempo de `vkCreateComputePipelines`; a atribuição é pela coincidência
   de quatro em quatro.
@@ -5586,6 +5586,38 @@ Rodada: `docs/logs/2026-11-14-carga-d1930fc/`, uma partida, `base`, Ocarina. É 
   antes de pedir partida; (4) tempo de construção de cada pipeline no log (linha por pipeline acima de um limiar), para
   a próxima vez não depender de coincidência.
 - **O que derrubaria a hipótese:** a carga travar igual com `direct`.
+
+#### 7.9.58 A carga do Ocarina passa: partidas `101435` (`direct`) e `101549` (`base`) em `d1930fc` (planejador, 2026-11-14)
+
+Rodada: `docs/logs/2026-11-14-carga-d1930fc/`, as duas partidas novas, uma por braço, Ocarina, cache de shaders no
+lugar (o que a `093557` deixou). O usuário relata que "agora carregou".
+
+- **Medido (uma partida por braço):** as duas chegam à cena 3D. `101435`, `native_table_pointers=direct`: maior quadro
+  2,29 s, 18,4 FPS na janela de 55 a 75 s, 2.754 draws por quadro, 16,5 µs de trás por draw. `101549`, padrão (`bind`):
+  maior quadro 1,24 s, 19,2 FPS na janela de 42 a 58 s, 2.565 draws por quadro, 16,8 µs por draw. Os draws por quadro
+  diferem 7%: **os dois FPS não são comparáveis** e não dizem nada sobre o custo da fase 2 (7.9-D26 continua sem
+  medida).
+- **A hipótese de 7.9.57 se mantém, mais forte (ainda hipótese):** o que a derrubaria era a carga travar com `direct`,
+  e não travou. E com `bind` os mesmos quatro computes (`e28a0a96482ffe9c`, `c98a0371caf8c2c2`, `46ead977825609d9`,
+  `a4a5ce9a34962bfd`) aparecem traduzidos aos 4,9 a 5,1 s do log, na carga do cache de pipelines, com o primeiro present
+  aos 13,2 s: sem as paradas de ~27 s. É o que se espera se o custo era a primeira compilação no driver, que guarda o
+  resultado. Coerente também com a `093557`: o PANIC do `prepo:u` (O1i, acontece em toda partida na entrada da cena)
+  saiu lá aos 147,7 s, no instante da parada forçada: o jogo tinha acabado de passar da carga.
+- **Decisão:** o padrão continua `bind`. O defeito que fica é **a primeira carga com o cache do driver frio**: ~27 s por
+  compute da fase 2, quatro vezes, uma vez por máquina e por versão de driver. Sai da prioridade 1 (o jogo chega à
+  cena) e fica como item de velocidade da carga, atrás da imagem. Voltar o padrão a `direct` não se justifica sem saber o
+  que a fase 2 muda na imagem; **falta o relato do usuário sobre a imagem** nos dois braços (folhagem, névoa, a sombra
+  que pisca), que é o que a primeira linha de `windows-pending.md` pergunta.
+- **Defeito novo, só com `bind` (medido):** 453 linhas `memory_manager.cpp: assert false` na `101549` (15 a 20 por
+  segundo na cena) e nenhuma na `101435`. São leituras de memória de GPU não mapeada feitas pela ligação de storage
+  nativo (`buffer_cache.h`, as três leituras `gpu_memory->Read<u64>` junto de `ApplyNativeStorageEffects`: o ponteiro
+  do slot, a entrada da tabela e a palavra seguinte), quando o slot declarado pela fase 2 não é ponteiro neste draw. O
+  binding vira nulo e é contado, mas a leitura passa antes pelo `ASSERT` de `MemoryManager::Read`. No `Release` não
+  para o jogo; suja o log e esconde um `assert` de verdade. **Item aberto (localizada):** conferir o mapeamento antes
+  de ler e contar no motivo de nulo que já existe (`table entry unmapped` está em 0 enquanto os asserts são 453).
+- **Fila que decorre:** (1) o relato de imagem do usuário; (2) a correção das leituras não mapeadas; (3) o tempo de
+  construção de cada pipeline no log, acima de um limiar; (4) o roteamento compacto, com o tamanho do módulo medido na
+  nuvem, para a primeira carga. Nenhum dos três últimos tem pedido ainda.
 
 ### Pendências de localização
 

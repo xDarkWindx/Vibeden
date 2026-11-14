@@ -4,14 +4,15 @@ Atualizado: 2026-11-14, tarde · `dev` no commit deste handoff · `main` em `8c3
 
 ## 1. Agora
 
-- **PRIMEIRO (2026-11-14, noite): o Ocarina não passa da carga do save no build `d1930fc`**
-  (`gpu-contract-inventory.md` 7.9.57; `docs/logs/2026-11-14-carga-d1930fc/`). Cada um dos quatro computes da fase 2 de
-  M17 segura o quadro por ~27 s na primeira construção (hipótese forte: tempo de compilação no driver de módulos de ~1
-  MiB com roteamento linear). **Espera o usuário:** a partida com `EDEN_POLICY=native_table_pointers=direct`
-  (`windows-pending.md`, primeira linha). Se passar: padrão de volta a `direct` no `dev` (mitigação 4.1) e desenho do
-  roteamento compacto. O build compila no MSVC (refatoração, 7.9-B9, Stats-B1). **Desenho com o revisor:**
-  níveis e grupos do relatório de estatísticas (`back-thread-split-plan.md` 3.29; `inbox/reviewer.md` item 29); depois
-  do parecer, fechamento e codador.
+- **PRIMEIRO (2026-11-14, noite): o build `d1930fc` compila e o Ocarina chega à cena 3D** nos dois braços
+  (`gpu-contract-inventory.md` 7.9.57 e 7.9.58; `docs/logs/2026-11-14-carga-d1930fc/`). A parada da primeira partida era
+  a primeira construção dos quatro computes da fase 2 de M17 (~27 s cada, hipótese forte: compilação no driver, que
+  depois guarda). O padrão continua `bind`. **Espera o usuário:** o que a imagem mostra em `bind` e em `direct`
+  (folhagem, névoa, a sombra que pisca; `windows-pending.md`, primeira linha). **Abertos sem pedido, nesta ordem:** as
+  leituras de GPU não mapeada da ligação de storage com `bind` (453 `assert false` por partida); o tempo de construção
+  de cada pipeline no log; o roteamento compacto para a primeira carga. **Desenho com o revisor:** níveis e grupos do
+  relatório de estatísticas (`back-thread-split-plan.md` 3.29; `inbox/reviewer.md` item 29); depois do parecer,
+  fechamento e codador.
 - **2026-11-14, noite (planejador do `dev`): os bloqueantes dos pareceres do dia estão corrigidos e entregues.**
   Fechados pelo revisor: 7.9-B9, S16-B1, R1-B1, R5-B1, R1-B2 e Stats-B1 (este espera só o Windows, `windows-pending.md`).
   **Com o revisor, como delta (`inbox/reviewer.md` item 28):** o resto de S16-B2 (`native-shader-gaps.md` S16.54 e
