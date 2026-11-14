@@ -9,7 +9,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <unordered_set>
+#include <unordered_map>
 #include <vector>
 
 #include "common/common_types.h"
@@ -166,10 +166,14 @@ inline std::atomic<u64> health_programs_said{};
 /// the session began, a second shutdown) prints nothing instead of the previous game's block again.
 inline std::atomic<bool> health_session_open{false};
 
-/// One program counts once per session, even when it is in several pipelines (or several caches build it).
+/// Per program hash of the session, the count of each entry of Shader::DEGRADATIONS said for it so far: the largest
+/// any of its translations gave (R5-B1, docs/architecture-plan.md 12.6.13). The same program has another Info in
+/// another pipeline (environment, constant buffer variants), so the first one seen cannot stand for all of them; the
+/// variants repeat almost all of their occurrences, so a sum would count one point of the code once per pipeline. The
+/// maximum is the same whatever order the pipelines are built in.
 struct HealthProgramLedger {
     std::mutex mutex;
-    std::unordered_set<u64> hashes;
+    std::unordered_map<u64, std::array<u32, Shader::NUM_DEGRADATIONS>> programs;
 };
 inline HealthProgramLedger health_program_ledger;
 
@@ -178,28 +182,37 @@ inline u64 NoteHealth(HealthSign sign, u64 n = 1) noexcept {
     return health_signs[static_cast<size_t>(sign)].fetch_add(n, std::memory_order_relaxed) + n;
 }
 
-/// What the translation gave up for one program (R4), summed into the session the first time its hash is seen. The
-/// entries said are those NoteProgramDegradations says (Shader::DegradationSaidFor). A program with nothing to say does
-/// not take the lock.
+/// What the translation gave up for one program (R4), folded into the session by program and by entry, keeping the
+/// largest count (HealthProgramLedger): a count above the stored one raises the session's occurrences by the difference,
+/// and the entry's programs by one when the stored count was zero; a hash counts once in "programs said", the first time
+/// any entry is nonzero. The entries said are those NoteProgramDegradations says (Shader::DegradationSaidFor). A program
+/// with nothing to say does not take the lock.
 inline void NoteProgramHealth(const Shader::Info& info, u64 unique_hash, bool native) {
     if (!Shader::WorstDegradation(info, native)) {
         return;
     }
-    {
-        std::scoped_lock lock{health_program_ledger.mutex};
-        if (!health_program_ledger.hashes.insert(unique_hash).second) {
-            return;
-        }
-    }
+    std::scoped_lock lock{health_program_ledger.mutex};
+    // A new hash starts with every count at zero (the array is value-initialized).
+    std::array<u32, Shader::NUM_DEGRADATIONS>& stored =
+        health_program_ledger.programs.try_emplace(unique_hash).first->second;
+    bool said_before = false;
+    bool said_now = false;
     for (size_t index = 0; index < Shader::NUM_DEGRADATIONS; ++index) {
         const Shader::DegradationEntry& entry = Shader::DEGRADATIONS[index];
         const u32 count = Shader::DegradationSaidFor(entry.id, native) ? Shader::DegradationCount(info, entry.id) : 0U;
-        if (count != 0) {
-            health_degradation_programs[index].fetch_add(1, std::memory_order_relaxed);
-            health_degradation_occurrences[index].fetch_add(count, std::memory_order_relaxed);
+        said_before = said_before || stored[index] != 0;
+        if (count > stored[index]) {
+            if (stored[index] == 0) {
+                health_degradation_programs[index].fetch_add(1, std::memory_order_relaxed);
+            }
+            health_degradation_occurrences[index].fetch_add(count - stored[index], std::memory_order_relaxed);
+            stored[index] = count;
         }
+        said_now = said_now || stored[index] != 0;
     }
-    health_programs_said.fetch_add(1, std::memory_order_relaxed);
+    if (said_now && !said_before) {
+        health_programs_said.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 
 /// A new game session: every total and the ledger start again. Called by BackStats::BeginSession, before any producer
@@ -215,7 +228,7 @@ inline void BeginHealthSession() {
     health_programs_said.store(0, std::memory_order_relaxed);
     {
         std::scoped_lock lock{health_program_ledger.mutex};
-        health_program_ledger.hashes.clear();
+        health_program_ledger.programs.clear();
     }
     health_session_open.store(true, std::memory_order_relaxed);
 }
