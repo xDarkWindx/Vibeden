@@ -1,0 +1,163 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+
+// docs/speed-round.md V8.3: the memo of MemoryManager::DeviceContiguousSize. A run is a stretch of GPU addresses mapped
+// to one contiguous range of device addresses, found by walking the page table. Before V8.3 every run was dropped by
+// any change of the address space's mapping (MapGeneration); here a run is dropped only by a change that touches it,
+// with a protocol of its own under this cache's mutex:
+//   writer (MemoryManager::Map, MapSparse, Unmap, inside the change they already open): BeginChange before the first
+//     write of the table, EndChange after the last one. Both drop the runs the change touches; BeginChange marks a
+//     change in progress (a count: changes may overlap in time), EndChange clears its mark and bumps the epoch. The
+//     second drop finds nothing by this protocol (nothing is kept while a change is in progress); it stays as the
+//     design closed it (docs/speed-round.md V8.3), as a guard, and its count is in the statistics.
+//   reader: Find; on a miss walk the table with no lock held, then Store with the ticket Find gave. The walk is kept
+//     only if no change is in progress at Store and the epoch did not move since Find; its value is returned either
+//     way, as before. A change in progress at Find either still is at Store or has ended, and its end moved the epoch.
+// Why a hit is never stale: a run a change touches is dropped under the mutex before any write of that change, and a
+// run computed while a change was in progress is never kept. A hit before BeginChange saw the table from before.
+// "Touches": the changed range is widened outwards to big page boundaries (a change inside a big page changes the
+// entry of that big page) and compared as a closed interval with the run, so that a mapping that starts where a
+// complete run stopped (which may lengthen it) drops it too.
+// What this does not do (inventory 7.9-D22): the walk still reads entries that service threads write without atomics;
+// a walk made during a change is not kept, but its value is returned, as before.
+// Pure: no emulator header; the caller does the walk and the statistics.
+namespace VideoCommon {
+
+struct ContiguousRun {
+    std::uint64_t gpu_addr{};
+    std::uint64_t device_addr{};
+    std::uint64_t size{};
+    bool complete{}; ///< The walk stopped at an unmapped page or a discontinuity, not at its length limit.
+};
+
+template <std::size_t Capacity = 128>
+class ContiguousRunCache {
+    static_assert(Capacity != 0);
+
+public:
+    /// What a reader takes from Find to Store: the epoch at the miss.
+    struct Ticket {
+        std::uint64_t epoch{};
+    };
+
+    struct FindResult {
+        bool hit{};
+        std::uint64_t size{}; ///< With a hit: the contiguous size from the address, at most the request
+        Ticket ticket{};      ///< Without a hit: give it back to Store with the walk
+    };
+
+    enum class StoreResult : std::uint8_t {
+        Kept,               ///< Kept in a free or invalid slot
+        KeptEvictingValid,  ///< Kept in place of a valid run (round robin)
+        NotKeptChange,      ///< A change was in progress or happened during the walk: returned, not kept
+        NotKeptEmpty,       ///< An empty run (unmapped start) can never be found again: not kept
+    };
+
+    /// The same answer as before V8.3 for a valid run that contains the address: the request when the run reaches it,
+    /// what is left of a complete run otherwise; an incomplete run that ends short is not an answer (walk again).
+    [[nodiscard]] FindResult Find(std::uint64_t gpu_addr, std::uint64_t max_size) const {
+        std::scoped_lock lock{mutex};
+        for (const Slot& slot : slots) {
+            const ContiguousRun& run = slot.run;
+            if (!slot.valid || gpu_addr < run.gpu_addr || gpu_addr - run.gpu_addr >= run.size) {
+                continue;
+            }
+            const std::uint64_t remaining = run.gpu_addr + run.size - gpu_addr;
+            if (remaining >= max_size) {
+                return {.hit = true, .size = max_size};
+            }
+            if (run.complete) {
+                return {.hit = true, .size = remaining};
+            }
+        }
+        return {.ticket = {.epoch = epoch}};
+    }
+
+    [[nodiscard]] StoreResult Store(const Ticket& ticket, const ContiguousRun& run) const {
+        std::scoped_lock lock{mutex};
+        if (changes_in_progress != 0 || ticket.epoch != epoch) {
+            return StoreResult::NotKeptChange;
+        }
+        if (run.size == 0) {
+            return StoreResult::NotKeptEmpty;
+        }
+        Slot& slot = slots[next];
+        next = (next + 1) % Capacity;
+        const bool evicted = slot.valid;
+        slot = Slot{.run = run, .valid = true};
+        return evicted ? StoreResult::KeptEvictingValid : StoreResult::Kept;
+    }
+
+    /// Before the first write of a change of [gpu_addr, gpu_addr + size): returns how many valid runs it dropped.
+    std::size_t BeginChange(std::uint64_t gpu_addr, std::uint64_t size, std::uint64_t big_page_size) {
+        std::scoped_lock lock{mutex};
+        // No epoch bump here: a walk that overlaps this change sees it in progress at Store, or its end's bump.
+        ++changes_in_progress;
+        return DropTouched(gpu_addr, size, big_page_size);
+    }
+
+    /// After the last write of the change BeginChange opened, with the same range: returns how many valid runs it
+    /// dropped (none expected: nothing is kept while a change is in progress).
+    std::size_t EndChange(std::uint64_t gpu_addr, std::uint64_t size, std::uint64_t big_page_size) {
+        std::scoped_lock lock{mutex};
+        --changes_in_progress;
+        ++epoch;
+        return DropTouched(gpu_addr, size, big_page_size);
+    }
+
+    /// Whether a change is in progress (BeginChange without its EndChange yet); for tests and assertions.
+    [[nodiscard]] bool ChangeInProgress() const {
+        std::scoped_lock lock{mutex};
+        return changes_in_progress != 0;
+    }
+
+    [[nodiscard]] std::size_t ValidRuns() const {
+        std::scoped_lock lock{mutex};
+        std::size_t count = 0;
+        for (const Slot& slot : slots) {
+            count += slot.valid ? 1 : 0;
+        }
+        return count;
+    }
+
+    /// Closed-interval test of a run against a change widened to big pages (big_page_size: a power of two).
+    [[nodiscard]] static constexpr bool Touches(const ContiguousRun& run, std::uint64_t gpu_addr, std::uint64_t size,
+                                                std::uint64_t big_page_size) {
+        const std::uint64_t mask = big_page_size - 1;
+        const std::uint64_t first = gpu_addr & ~mask;
+        const std::uint64_t end = gpu_addr + size;
+        const std::uint64_t last = (end + mask) & ~mask; // exclusive end of the change, widened
+        return run.gpu_addr <= last && first <= run.gpu_addr + run.size;
+    }
+
+private:
+    struct Slot {
+        ContiguousRun run{};
+        bool valid{};
+    };
+
+    std::size_t DropTouched(std::uint64_t gpu_addr, std::uint64_t size, std::uint64_t big_page_size) {
+        std::size_t dropped = 0;
+        for (Slot& slot : slots) {
+            if (slot.valid && Touches(slot.run, gpu_addr, size, big_page_size)) {
+                slot.valid = false;
+                ++dropped;
+            }
+        }
+        return dropped;
+    }
+
+    mutable std::mutex mutex;
+    mutable std::array<Slot, Capacity> slots{};
+    mutable std::size_t next{};
+    std::uint64_t epoch{};
+    std::size_t changes_in_progress{};
+};
+
+} // namespace VideoCommon
