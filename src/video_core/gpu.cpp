@@ -275,6 +275,8 @@ struct GPU::Impl {
         std::unique_lock lck{sync_request_mutex};
         const u64 fence = ++last_sync_fence;
         sync_requests.emplace_back(std::forward<Func>(action));
+        // V3.1 item 2: set under the lock, with the request already queued (see TickWork).
+        has_sync_requests.store(true, std::memory_order_release);
         return fence;
     }
 
@@ -298,6 +300,19 @@ struct GPU::Impl {
     void TickWork() {
         // Inventory 7.8: this thread is the owner for the diagnostic. Observation only.
         composite_owner.RecordOwner();
+        // docs/speed-round.md V3.1 item 2 (our port of Frizti/Fritchii bc83af56, EXP29 bit 2): TickWork runs for every
+        // draw, clear and dispatch, and almost always finds the queue empty; look at the flag before taking the mutex.
+        // Why no request is left unserved:
+        //  - The flag is true whenever the queue holds a request, as seen under the lock: RequestSyncOperation sets it
+        //    under the lock after queueing, and the only clear is below, under the lock, with the queue empty.
+        //  - A request whose store this load does not see was queued while this test ran. It is served by the next
+        //    TickWork, exactly as a request queued right after the loop below releases the lock is today.
+        //  - A caller that queues and then makes this thread tick (TickGPU: the GPU thread's queue, and under the split
+        //    the deferral to the back) has its release store ordered before that tick by those queues, so the tick it
+        //    asked for sees the flag set (or a later clear, which happens only after that request was served).
+        if (!has_sync_requests.load(std::memory_order_acquire)) {
+            return;
+        }
         std::unique_lock lck{sync_request_mutex};
         while (!sync_requests.empty()) {
             auto request = std::move(sync_requests.front());
@@ -308,6 +323,8 @@ struct GPU::Impl {
             sync_request_mutex.lock();
             sync_request_cv.notify_all();
         }
+        // Under the lock with the queue empty: no request can be queued between the loop's last check and this store.
+        has_sync_requests.store(false, std::memory_order_relaxed);
     }
 
     [[nodiscard]] u64 GetTicks() const {
@@ -546,6 +563,9 @@ struct GPU::Impl {
     std::condition_variable sync_cv;
 
     std::list<std::function<void()>> sync_requests;
+    /// V3.1 item 2: set with each request queued, cleared under sync_request_mutex once TickWork emptied the queue;
+    /// TickWork reads it without the lock.
+    std::atomic<bool> has_sync_requests{};
     std::atomic<u64> current_sync_fence{};
     /// The report timestamp's session state (docs/ocarina-walk-design.md 9.1, P-1); the policy is frozen per process.
     GpuTimestampSession timestamp_session{Core::Policy::Session().native_gpu_nanoseconds};
