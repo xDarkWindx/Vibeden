@@ -458,8 +458,10 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
       translation_workers(num_translation_threads, "VkPipelineTranslator", {},
                           Common::ThreadPlacement::Background) {
     // The pure header's driver ids are Vulkan's.
-    static_assert(PipelineCacheOwner::DriverIdAmdProprietary == VK_DRIVER_ID_AMD_PROPRIETARY);
-    static_assert(PipelineCacheOwner::DriverIdNvidiaProprietary == VK_DRIVER_ID_NVIDIA_PROPRIETARY);
+    // Cast: the enum is signed for MSVC, and the build turns C4388/C4389 (signed/unsigned mismatch) into errors.
+    static_assert(PipelineCacheOwner::DriverIdAmdProprietary == static_cast<u32>(VK_DRIVER_ID_AMD_PROPRIETARY));
+    static_assert(PipelineCacheOwner::DriverIdNvidiaProprietary ==
+                  static_cast<u32>(VK_DRIVER_ID_NVIDIA_PROPRIETARY));
     LOG_INFO(Render_Vulkan, "{}",
              PipelineCacheOwner::LogLine(PipelineCacheOwner::FromPolicy(Core::Policy::Session().vk_pipeline_cache),
                                          static_cast<u32>(device.GetDriverID()), device.GetDriverName(),
