@@ -8,7 +8,7 @@ doc do item; não edita `handoff-planner.md` nem `windows-pending.md` (são do `
 ## 1. Agora
 
 - **O que a branch é:** o `dev` `b5ebb5b7` mais os blocos de refatoração R1 a R5 e R7
-  (`architecture-plan.md` 12.6.1 a 12.6.11; SHAs depois do rebase em 12.6.11). A tradução não mudou em nenhum bloco
+  (`architecture-plan.md` 12.6.1 a 12.6.13; SHAs depois do rebase em 12.6.12). A tradução não mudou em nenhum bloco
   (impressão digital do zip, digest `1c938d85`). Nada da branch foi compilado pelo MSVC.
 - **Onde está no remoto:** `origin/speed` (nome dado pelo usuário em 2026-11-14; push comum, sem `--force`). A branch
   local chama `speed` e acompanha `origin/speed`. O usuário compila uma ponta com `vibeden.ps1 pai -Commit <sha>` (a
@@ -19,6 +19,13 @@ doc do item; não edita `handoff-planner.md` nem `windows-pending.md` (são do `
 - **Limpeza do remoto (usuário, 2026-11-14):** ficam `speed`, `dev`, `main` e `tempo`; as outras 19 branches foram
   auditadas e podem ser apagadas (`docs/history/branch-archive-2026-11-14/README.md`, com os três patches que só
   existiam nelas). Quem apaga é o usuário.
+- **ORDEM DO USUÁRIO (2026-11-14): antes de seguir na velocidade, terminar a refatoração para ela poder ir ao `dev`.**
+  O que falta: os dois bloqueantes do revisor, R1-B1 (a impressão digital aceita execução fatal) e R5-B1 (o resumo de
+  saúde esconde degradação de outro pipeline), fechados em `architecture-plan.md` 12.6.13 e em implementação; depois, a
+  linha de integração: os commits de R1 a R5 e R7 e dos reparos, **sem** os da rodada de velocidade, por cima do `dev`
+  do momento (renumerar as seções 12.6.x que colidirem com o 12.6.11 do revisor; trazer o conserto de 7.9-B9 para
+  `ir_opt/global_memory/address_tracking.cpp` se ele já existir no `dev`), conferida (`msvc-check`, impressão digital,
+  `code_index`, `policy-harness`). O V1 da velocidade foi parado antes de escrever código e volta depois.
 - **Decisão do passo agressivo (planejador, 2026-11-14, depois de reler `perf-ledger.md` M.1 a M.2.1, 5, 6 e 6.1,
   `future-optimizations-plan.md`, `ocarina-walk-design.md` 30 e 37 e `native-shader-gaps.md` S16.43):** abrir aqui, já,
   a **rodada de velocidade**, sem esperar o `main`, como um **pacote de portes da referência com ganho medido**, num
