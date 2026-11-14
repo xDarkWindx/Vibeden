@@ -27,7 +27,8 @@ void RunQueryBatch(Run&& run, std::atomic<std::uint64_t>* delivered) {
     }
 }
 
-/// The fence manager's state when the wait is called (FenceManager::DiagnosticFenceWork).
+/// The fence manager's state when the wait is called (FenceManager::PendingFenceWork; docs/speed-round.md V9.1 decides
+/// native_acquire_fences=quiet with it, so it is valid with the statistics off).
 struct FenceWork {
     bool fences_in_flight{};       ///< Fences queued or still being waited on by the fence thread
     bool uncommitted_operations{}; ///< Operations waiting for the next fence

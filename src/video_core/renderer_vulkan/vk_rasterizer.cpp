@@ -1488,8 +1488,8 @@ void RasterizerVulkan::ReleaseFences(bool force) {
     fence_manager.WaitPendingFences(force);
 }
 
-std::optional<VideoCommon::FenceWaitStats::FenceWork> RasterizerVulkan::FenceWorkForStats() {
-    return fence_manager.DiagnosticFenceWork();
+std::optional<VideoCommon::FenceWaitStats::FenceWork> RasterizerVulkan::PendingFenceWork() {
+    return fence_manager.PendingFenceWork();
 }
 
 void RasterizerVulkan::FlushAndInvalidateRegion(DAddr addr, u64 size,

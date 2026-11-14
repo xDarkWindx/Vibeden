@@ -149,9 +149,10 @@ public:
             func();
         }
         fences.push(std::move(new_fence));
-        if (BackStats::Enabled()) {
-            fences_in_flight_stats.fetch_add(1, std::memory_order_relaxed);
-        }
+        // docs/speed-round.md V9.1: kept with the statistics off too, as native_acquire_fences=quiet decides with it.
+        // With the fence thread this runs under `guard`, before the thread can pop the fence: the count never goes
+        // below the fences really queued.
+        fences_in_flight.fetch_add(1, std::memory_order_relaxed);
         if (should_flush) {
             rasterizer.FlushCommands();
         }
@@ -198,11 +199,14 @@ public:
         }
     }
 
-    /// D5 statistics: what WaitPendingFences(true) would have to wait for. Owner thread only (the GPU thread after a
-    /// full drain of the split, the one that then calls it). Fences in flight are counted only with the statistics on.
-    FenceWaitStats::FenceWork DiagnosticFenceWork() const {
+    /// What WaitPendingFences(true) would have to wait for or deliver: read by native_acquire_fences=quiet to decide
+    /// (docs/speed-round.md V9.1) and by the D5 statistics. Owner thread only (the GPU thread after a full drain of the
+    /// split, the one that then calls WaitPendingFences); every field is kept with the statistics off. A fence leaves
+    /// the count only after its downloads and operations ran; the acquire load pairs with that release, so a zero
+    /// count means what they wrote to guest memory is visible to this thread.
+    FenceWaitStats::FenceWork PendingFenceWork() const {
         return {
-            .fences_in_flight = fences_in_flight_stats.load(std::memory_order_relaxed) != 0,
+            .fences_in_flight = fences_in_flight.load(std::memory_order_acquire) != 0,
             .uncommitted_operations = !uncommitted_operations.empty(),
             .committed_flushes = ShouldWait(),
             .uncommitted_flushes = ShouldFlush(),
@@ -268,9 +272,7 @@ private:
                 delayed_destruction_ring.Push(std::move(current_fence));
             }
             fences.pop();
-            if (BackStats::Enabled()) {
-                fences_in_flight_stats.fetch_sub(1, std::memory_order_relaxed);
-            }
+            fences_in_flight.fetch_sub(1, std::memory_order_release); // after its downloads and operations
         }
     }
 
@@ -304,10 +306,9 @@ private:
                 std::unique_lock lock(ring_guard);
                 delayed_destruction_ring.Push(std::move(current_fence));
             }
-            // After its downloads and operations: until then the fence still has work to deliver.
-            if (BackStats::Enabled()) {
-                fences_in_flight_stats.fetch_sub(1, std::memory_order_relaxed);
-            }
+            // After its downloads and operations: until then the fence still has work to deliver. Release: they
+            // happen before a reader's acquire load that sees the count drop (PendingFenceWork).
+            fences_in_flight.fetch_sub(1, std::memory_order_release);
         }
     }
 
@@ -343,7 +344,9 @@ private:
 
     bool coalesced_pending{};
     u32 coalesced_count{};
-    std::atomic<u32> fences_in_flight_stats{}; ///< D5 statistics: queued fences whose operations have not run
+    /// Queued fences whose downloads and operations have not run yet (SignalFence adds, TryReleasePendingFences and
+    /// ReleaseThreadFunc remove; docs/speed-round.md V9.1). Always kept, read by PendingFenceWork.
+    std::atomic<u32> fences_in_flight{};
 
     std::chrono::steady_clock::time_point last_coalesced_fence{std::chrono::steady_clock::now()};
     std::queue<TFence> fences;

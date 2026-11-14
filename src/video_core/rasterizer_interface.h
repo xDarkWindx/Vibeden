@@ -116,9 +116,10 @@ public:
     /// Release all pending fences.
     virtual void ReleaseFences(bool force = true) = 0;
 
-    /// D5 statistics: what ReleaseFences(true) would wait for, called by the thread that then calls it. Empty when
-    /// the backend does not say (counted as unknown).
-    [[nodiscard]] virtual std::optional<VideoCommon::FenceWaitStats::FenceWork> FenceWorkForStats() {
+    /// What ReleaseFences(true) would wait for or deliver, called by the thread that then calls it (the front after a
+    /// full drain). Read by native_acquire_fences=quiet to decide (docs/speed-round.md V9.1) and by the D5 statistics;
+    /// valid with the statistics off. Empty when the backend does not say: quiet then forces, D5 counts it as unknown.
+    [[nodiscard]] virtual std::optional<VideoCommon::FenceWaitStats::FenceWork> PendingFenceWork() {
         return std::nullopt;
     }
 

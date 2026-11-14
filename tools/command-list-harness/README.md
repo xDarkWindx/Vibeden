@@ -32,7 +32,7 @@ macro bodies now fit this harness, no B1 case is deferred to tests.exe as a subs
 
 V1.2 of `docs/speed-round.md` (policy `native_acquire_fences`; the default is `force` again since V1.5): the extraction also takes the two
 puller helpers (`AcquireFencesMode`, `ForceFencesForAcquire`), the fake rasterizer gains `ReleaseFences(bool)` and
-`FenceWorkForStats`, and two `[cmd-integration]` cases call the real `DmaPusher::CanResumeNativeAcquire(idle)` without
+`PendingFenceWork` (named `FenceWorkForStats` until V9.1), and two `[cmd-integration]` cases call the real `DmaPusher::CanResumeNativeAcquire(idle)` without
 the split, with a backend that counts forced and plain releases: busy checks do nothing, the first idle check of a
 suspension forces, later ones release, a new suspension forces again, and the word is read again after either. They
 need `EDEN_POLICY=native_acquire_fences=idle` in the environment. Five source mutants cover the wiring.
