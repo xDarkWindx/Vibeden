@@ -34,6 +34,8 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). Dump com mesh e a tabela grande nomeada em S15.66; próximo: mesh, item 4, S16.1. Dump de `2a4a2cf` e a cunha do lado de fora, com sombras aparentes, em S15.67. Cunhas do mesh: o `SHR` por 32 ou mais corrigido (S15.68, `f3023d0`), mas as cunhas continuam; bissecção em S15.71: o `a95602c` destrava os dois meshes principais, cujo código bate com a referência; com a janela de storage em `0` as cunhas continuam (janela retirada como causa). Revisão em S15.71: o tradutor da referência compilado na nuvem mostrou a diferença no task `81abcecd`, o `F2I` f32 → s32 com valor fora da faixa; porte `entregue` (S15.71), falta revisão e Windows. Item 4 (tabela de 180.225, `30fc73a6`): índice uniforme sob `VoteAny(true)`, forma (c) `entregue` (S15.70, `18e1f214`), falta revisão e Windows. **Cunhas: sem elas em `2fd0127` (S15.73); causa em S15.74:** task e mesh fora dos estágios com subgrupo no perfil, a lane saía como 0 (`3782668`, já contido em `2fd0127`; `5428491` com teste e recusas, falta revisão e Windows). | S15.39 a S15.74 |
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `entregue` | S16.33 |
+| S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
+| S16.44 | ordem das escritas de compute antes dos draws, do dispatch indireto e do `WaitForIdle` (porte próprio de `57ed438cdc`), política `compute_write_order` | desenho `aprovado` (pré-revisão do planejador) | S16.44 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -9524,3 +9526,103 @@ só indexa os elementos de verdade. Os seis múltiplos de 32 são acaso.
   (um `EDEN_NATIVE_INFO_REPORT` com o tamanho de cada array dinâmico por programa do FE, ou o aviso dizendo o hash do
   programa e o elemento) e cortar o array no tamanho que o programa prova. **O que derrubaria a leitura:** a origem ser um
   handle direto (não elemento de array), ou um jogo em que o valor além do pool seja handle plausível.
+
+### S16.43 A sombra que pisca: busca no histórico da referência, e o primeiro candidato conferido no código (planejador, 2026-11-14; levantamento de leitura por subagente sobre `docs/reference/fritchii-v5.8.4-4f5c531/patches-since-2026-10-01.txt.xz`, 1.368 commits de 2026-10-02 a 2026-11-11; conferido pelo planejador só o que está dito como verificado)
+
+**Método (`AGENTS.md` 8, passo 0).** As mensagens e os comentários acrescentados dos 1.368 commits foram varridos por 40
+palavras do sintoma (flicker, shadow, sun, culling, stale, fence, barrier, indirect, …); 458 mensagens casaram, ~90 foram
+lidas inteiras e ~60 commits entraram na tabela do relato, cada um com veredito por `grep` de um identificador do patch em
+`src`. Scripts e contagens em `scratchpad/refsearch` da sessão (não guardados). Não coberto: patches antes de 2026-10-02; a
+paridade de comportamento de M17 fase 2 e da publicação de queries contra a referência.
+
+**Candidatos que não temos, na ordem em que casam com o sintoma (relato do subagente; grau por linha):**
+
+| # | Commit da referência | O que corrige, nas palavras dele | Condição | Aqui |
+| --- | --- | --- | --- | --- |
+| 1 | `57ed438cdc` (zortos #295, 2026-11-06) | "Nothing ordered a dispatch's writes before the draws of the next render pass"; a barreira antes do dispatch não cobria os argumentos indiretos; o wait-for-idle era um evento sem barreira de memória e nunca rearmado | nenhuma | **não temos; verificado pelo planejador (abaixo)** |
+| 2 | `fbc7b11276`, `d65fd98e1a`, `b47e55dbc6` | leitura da CPU em página escrita pela GPU baixa a página na hora ("read traps"), em vez de devolver o que o último fence deixou | título e `EDEN_NX2_PREFLUSH` | não temos; é a concessão C15 de `gpu-contract-inventory.md` (relato) |
+| 3 | `d7fd2f283d` (zortos #72) | a operação visível do fence rodava antes de os downloads dele chegarem à memória do jogo | `EDEN_NX2_DOWNLOAD_FENCE` | não temos (`fence_manager.h`, `SignalFence`; relato) |
+| 4 | `0c822822c1`, `8f09b0fd90` | o download não pode escrever a cópia antiga da GPU por cima de escrita mais nova da CPU ("the Z-target reticle use values from two frames before") | nenhuma | identificadores ausentes; lógica equivalente não rastreada (relato) |
+| 5 | `d603d98bb3` | handle que é endereço de storage buffer liga textura nula | `EXP21` | não temos; já anotado em S16.24 |
+| 6 | `759487157e`, `d79572d28a` (Eglantine) | banco de uniformes nativo de 64 KiB com palavras velhas por um quadro ("white flashes in Ocarina of Time") | nenhuma | não temos (relato) |
+| 7 | `b4b6240de2`, `115e2dbbe1` | bytes escritos além do alcance provado voltam velhos no próximo upload | `EXP44`/`EXP45` | não temos; achado lateral (b) de 7.9.42 |
+| 8 | `8dcd2947a4` | ponteiro carregado que compete com um ponteiro de cbuf pareado ("OoT near foliage") | nenhuma | forma ausente; pode estar coberta por M17 fase 2, não verificado |
+| 9 | `d1c00f1206`, `e7c60bdbf2`, `40e67d9b1e` | recompilar o compute nativo quando um slot de ponteiro nulo na tradução passa a estar mapeado | nenhuma | não temos; achado lateral (a) de 7.9.42 |
+| 10 | `5df8c96da7`, `93b903987d` | leitura de DMA de macro espera os resultados de query publicados ("leaves and lights flickered") | nenhuma | temos em parte, por mecanismo nosso (o dreno de `macro memory` antes de `ReadMacroMemory`); o caso "pronto mas não publicado" no modo de fence rápido não foi conferido |
+
+Já temos, por mecanismo igual ou nosso (relato): a pausa do contador de oclusão (`5b89a3daf4`), o report de query marcado por
+fence (`42a398c3dd`), o gather de comparação de profundidade (`2185d56086`), o clear que cobre o envio (`27226d2568`), M15, M16
+e M17. Não se aplicam: os que a própria referência deixou desligados (`INDIRECT_GRID`, `SEM_FAST`), os de upscaler e de
+frame generation.
+
+**O candidato 1, conferido no nosso código em `8ab4c474` (verificado):**
+- `RasterizerVulkan::DispatchCompute` (`vk_rasterizer.cpp`): o ramo de **dispatch indireto** chama
+  `RequestOutsideRenderPassOperationContext` e grava o `DispatchIndirect` **sem barreira nenhuma**; o ramo direto grava
+  uma barreira `MEMORY_WRITE` → `MEMORY_READ` de `PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER` para `COMPUTE_SHADER` só.
+- `Scheduler::BeginRenderPassImpl` (`vk_scheduler.cpp`): nenhuma barreira antes do `BeginRenderPass`; as únicas do
+  scheduler são as de `EndRenderPass`, para as imagens dos attachments. **Nada declara que os draws do render pass
+  seguinte leem o que o dispatch escreveu.**
+- `RasterizerVulkan::WaitForIdle`: `SetEvent` e `WaitEvents(..., TOP_OF_PIPE, {}, {}, {})` no mesmo evento, sem barreira
+  de memória e sem `ResetEvent`.
+
+**Por que casa com o sintoma (hipótese, a mais forte até aqui).** Sem dependência de memória declarada, o Vulkan deixa
+indefinido se o draw vê a escrita do compute; em placa de mesa, dispatch e draw consecutivos podem se sobrepor. Com a câmera
+parada o compute escreve o mesmo dado a cada quadro e um draw adiantado lê o valor igual do quadro anterior; com a câmera
+em movimento ele lê lista de luz ou resultado de culling velho ou pela metade, por um quadro. A piscada apareceu quando a
+fase 1 de M17 passou a ligar esses buffers aos draws (antes a cena saía clara demais, sem culling). É também o tipo de
+coisa que `AGENTS.md` 5.2 chama de defeito mesmo sem sintoma: funciona por acaso. **O que derrubaria:** a piscada continuar
+igual com a barreira ligada (aí os próximos são 3, 2, 6 e 9 da tabela), ou sumir já com a fase 2 e a barreira desligada.
+
+**Fora desta leitura, para a rodada em AMD:** a outra metade do mesmo commit separa em palavras os acessos de 64 e 128 bits
+desalinhados em relação ao início do binding, que desloca cores de luz quando `minStorageBufferOffsetAlignment` é 4 (AMD);
+aqui o acesso por vetor continua (`emit_spirv_memory.cpp`, `StoragePointer`). Não é item na RTX.
+
+### S16.44 Ordem das escritas de compute no Vulkan: porte próprio do `57ed438cdc`, atrás de política. Desenho curto (planejador, 2026-11-14; classe localizada com desenho por tocar caminho de todo jogo; pré-revisão própria por ordem do usuário, sem revisão do papel revisor)
+
+**Problema:** S16.43, candidato 1 (verificado no código).
+
+**Origem.** `Frizti/Fritchii` `57ed438cdc` (cherry-pick de zortos293/Lichii #295, `18cfe85563`; baseado em mja00/Lichii
+`c7b8715240`), metade "vulkan: order compute writes before later draws, indirect reads and idle waits". Porte próprio (toca
+o scheduler e o rasterizador de todos os jogos). **Suposição da referência que herdamos:** basta a barreira no começo do
+próximo render pass; leitores que não são draw (cópias de download do cache de buffers) ficam com as barreiras que já têm.
+
+**Mecanismo.** Política L4 `compute_write_order=barrier|legacy`, lida uma vez por sessão; padrão **`barrier`**.
+1. **Antes de todo dispatch, direto ou indireto:** uma barreira de `PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER` para
+   `DRAW_INDIRECT | COMPUTE_SHADER`, `MEMORY_WRITE` → `MEMORY_READ | MEMORY_WRITE` (a referência usa só `MEMORY_READ` no
+   destino; aqui entra a escrita, para ordenar também escrita sobre escrita; mesmo custo).
+2. **Depois de um dispatch gravado, o próximo render pass começa por uma barreira** `COMPUTE_SHADER` → `ALL_GRAPHICS`,
+   `SHADER_WRITE` → `MEMORY_READ | MEMORY_WRITE`, gravada no mesmo comando do `BeginRenderPass`, antes dele. O scheduler
+   guarda um bit "há escrita de compute pendente", posto pelo rasterizador ao gravar o dispatch e consumido por
+   `BeginRenderPassImpl`. É estado da thread que grava (a de trás); o lambda leva o valor por cópia. O bit atravessa
+   `Flush`: a barreira continua devida no próximo command buffer.
+3. **`WaitForIdle`:** uma barreira de pipeline dos estágios que ele já lista para `ALL_COMMANDS`, com `MEMORY_WRITE` →
+   `MEMORY_READ | MEMORY_WRITE`, no lugar do par de eventos.
+Com `legacy`, os três sítios gravam exatamente o que gravam hoje (o ramo indireto sem barreira, o direto com a de hoje,
+o render pass sem barreira, o `WaitForIdle` com o evento).
+
+**Decisão pura, com teste.** As máscaras e o bit ficam num cabeçalho puro (`renderer_vulkan/compute_write_order.h`, só
+inteiros, sem Vulkan): o modo, `NoteDispatch`, `TakeRenderPassBarrier` (verdadeiro uma vez depois de um ou mais
+dispatches; nunca em `legacy`), e as máscaras de estágio e de acesso de cada barreira por modo e por forma de dispatch,
+conferidas por `static_assert` contra as constantes do Vulkan no `.cpp` que as usa. Casos: a barreira do render pass sai
+uma vez e só depois de dispatch; `legacy` devolve as máscaras de hoje e nenhuma barreira no indireto nem no render pass;
+`barrier` devolve as do desenho. Cada caso cai sem o código (mutação dita). Harness existente (o codador procura e diz).
+
+**Estatística (só com `EDEN_BACK_THREAD_STATS`):** na linha da thread de trás, por segundo: barreiras de compute para
+gráficos gravadas, dispatches indiretos, e `WaitForIdle`. Serve para ler o volume e para a medida de custo.
+
+**O que não muda.** Tradução de shaders e versões de cache; OpenGL; `query_cache.NotifyWFI` e
+`fence_manager.SignalOrdering`; as barreiras de `EndRenderPass` e as do cache de buffers. Nenhum `getenv`.
+
+**Custo.** Por dispatch, uma barreira que o ramo direto já tinha; por render pass que segue um dispatch, uma barreira
+(no máximo uma por dispatch: 80 a 110 por quadro no Ocarina, ~215 no Fire Emblem, S16.34); por `WaitForIdle` do jogo,
+uma barreira no lugar de dois comandos de evento. Não medido. **A/B devido antes do `main`** (`AGENTS.md` 4.1: o padrão
+muda no `dev` porque é correção de imagem): Ocarina e Fire Emblem, `base` contra
+`EDEN_POLICY=compute_write_order=legacy` no mesmo dia.
+
+**Não compila na nuvem:** `vk_rasterizer.cpp`, `vk_scheduler.cpp` (só `msvc-check`); nenhum harness grava comandos do
+Vulkan. **Windows, o que a rodada mostra:** `compute_write_order = barrier` na linha `[Policy] effective`; a piscada no
+ponto de S16.34 com `base` e com `compute_write_order=legacy`; os três contadores novos.
+
+**O que derrubaria:** custo acima do orçamento num jogo de referência (aí o padrão volta a `legacy` e a barreira fica
+selecionável, com o item aberto); erro de validação ou `device lost` com a barreira (volta a `legacy` e o desenho é
+revisto).
