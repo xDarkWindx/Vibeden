@@ -25,6 +25,8 @@ public:
     void Subtract(AddressType base_address, size_t size);
     void Clear();
     bool Empty() const;
+    /// The number of disjoint ranges held (constant time).
+    size_t IntervalCount() const;
 
     /// Whether any range overlaps [base_address, base_address + size): one lookup.
     bool Intersects(AddressType base_address, size_t size) const;

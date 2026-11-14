@@ -120,6 +120,19 @@ TEST_CASE("gpu written pages: word borders and whole words", "[gpu-written-pages
     CHECK_FALSE(pages->Test(base + 9 * page));
 }
 
+TEST_CASE("gpu written pages: Mark counts the words of the bitmap it read", "[gpu-written-pages]") {
+    // 15.9 item 1 (statistics): one word per 64 pages a range touches, wherever it starts.
+    auto pages = Fresh();
+    constexpr u64 base = 0x40000000;
+    CHECK(pages->Mark(base, 128 * page) == 2);
+    CHECK(pages->Mark(base + 64 * page - 1, 2) == 2);
+    CHECK(pages->Mark(base + 3 * page, page) == 1);
+    CHECK(pages->Mark(base + 10 * page, 0) == 0);
+    CHECK(pages->Mark(GpuWrittenPages::Pages * page, page) == 0);
+    // Already marked: the words are still read (the memo of the caller is what spares them).
+    CHECK(pages->Mark(base, 65 * page) == 2);
+}
+
 TEST_CASE("gpu written pages: the end of the address space", "[gpu-written-pages]") {
     auto pages = Fresh();
     const u64 space_end = GpuWrittenPages::Pages * page;

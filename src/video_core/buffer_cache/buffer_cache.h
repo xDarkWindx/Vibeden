@@ -189,6 +189,21 @@ void BufferCache<P>::CachedWriteMemory(DAddr device_addr, u64 size) {
 template <class P>
 bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
     namespace BackStats = VideoCommon::BackStats;
+    // docs/gpu-produced-data-plan.md 15.13 step 6(iv) with the scope of 15.17: a CPU write (applied or held) over bytes
+    // the GPU wrote on a known list page. A declared limit: an entry submitted before it and consumed after it reads
+    // the CPU's bytes there.
+    if (gpu_written_lists && gpu_written_registry.CpuWriteOverListWords(device_addr, size)) {
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
+            LOG_WARNING(HW_GPU,
+                        "[GpuWrittenLists] CPU write at {:#x} ({} bytes) over GPU words on a known list page; writes "
+                        "before a page became a list page are not counted (lines after 16 are not printed)",
+                        device_addr, size);
+        }
+        if (BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.gpu_lists.cpu_reuse, 1);
+        }
+    }
     const bool is_dirty = IsRegionRegistered(device_addr, size);
     if (!is_dirty) {
         if (BackStats::Enabled()) {
@@ -2000,10 +2015,22 @@ void BufferCache<P>::NoteGpuWrite(DAddr device_addr, u64 size, DAddr whole_addr,
     }
     // 15.13 step 3: a piece of the whole reach inside a list page is recorded as the cache records a GPU write it can
     // download (the dirty set and the tracker), so the window of inventory 7.9.22 does not hide list bytes.
-    gpu_written_registry.NoteWrite(device_addr, size, whole_addr, whole_size, [this](DAddr address, u64 length) {
-        memory_tracker.MarkRegionAsGpuModified(address, length);
-        gpu_modified_ranges.Add(address, length);
-    });
+    const auto written =
+        gpu_written_registry.NoteWrite(device_addr, size, whole_addr, whole_size, [this](DAddr address, u64 length) {
+            memory_tracker.MarkRegionAsGpuModified(address, length);
+            gpu_modified_ranges.Add(address, length);
+        });
+    namespace BackStats = VideoCommon::BackStats;
+    if (BackStats::Enabled()) {
+        auto& lists = BackStats::shared.gpu_lists;
+        BackStats::Add(written.bits_marked ? lists.bit_marks : lists.bit_marks_saved, 1);
+        BackStats::Add(lists.bit_words, written.bit_words);
+        BackStats::Add(written.words_added ? lists.word_adds : lists.word_adds_saved, 1);
+        BackStats::Add(lists.list_pieces, written.list_pieces);
+        if (written.words_added || written.list_pieces != 0) {
+            lists.word_intervals.store(gpu_written_registry.ProvenanceIntervals(), std::memory_order_relaxed);
+        }
+    }
 }
 
 template <class P>
@@ -2013,6 +2040,10 @@ VideoCommon::GpuWrittenList::EntryRead BufferCache<P>::ReadGpuWrittenList(
     // 15.13 step 3: the pages become list pages first. A page first read with bytes past a storage window keeps the
     // submitted words there in this read (the fourth limit of 15.15); the caller logs it.
     const auto pages = gpu_written_registry.RegisterListPages(chunks);
+    if (pages.new_pages != 0 && VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::shared.gpu_lists.known_pages.store(gpu_written_registry.KnownListPages(),
+                                                                  std::memory_order_relaxed);
+    }
     result.new_list_pages = pages.new_pages;
     result.past_window_pages = pages.past_window_pages;
     result.first_past_window_page = pages.first_past_window_page;

@@ -224,6 +224,11 @@ bool RangeSet<AddressType>::Empty() const {
 }
 
 template <typename AddressType>
+size_t RangeSet<AddressType>::IntervalCount() const {
+    return m_impl->m_ranges_set.iterative_size();
+}
+
+template <typename AddressType>
 bool RangeSet<AddressType>::Intersects(AddressType base_address, size_t size) const {
     const auto& set = m_impl->m_ranges_set;
     if (set.empty() || size == 0) {

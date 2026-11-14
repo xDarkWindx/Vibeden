@@ -55,6 +55,7 @@ public:
     /// What one NoteWrite did, for the statistics.
     struct Written {
         bool bits_marked{};  ///< false: the memo spared the marking of the bits
+        std::uint64_t bit_words{}; ///< words of the bitmap read by the marking
         bool words_added{};  ///< false: the memo spared the Add to the provenance
         std::uint32_t list_pieces{}; ///< pieces of list pages applied whole
     };
@@ -68,7 +69,7 @@ public:
                       std::uint64_t whole_size, Apply&& apply) {
         Written written;
         if (!bits_memo.Seen(whole_address, whole_size)) {
-            pages->Mark(whole_address, whole_size);
+            written.bit_words = pages->Mark(whole_address, whole_size);
             written.bits_marked = true;
         }
         if (!words_memo.Seen(known_address, known_size)) {
@@ -143,6 +144,11 @@ public:
 
     [[nodiscard]] bool IsListPage(std::uint64_t address) const {
         return list_pages.Intersects(address & ~(GpuWrittenList::PageSize - 1), GpuWrittenList::PageSize);
+    }
+
+    /// The disjoint ranges of the provenance (15.15 step 2, statistics).
+    [[nodiscard]] std::size_t ProvenanceIntervals() const {
+        return gpu_written_words.IntervalCount();
     }
 
     /// The pages registered as list pages in this session.

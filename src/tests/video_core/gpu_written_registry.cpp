@@ -175,6 +175,27 @@ TEST_CASE("gpu written registry: CPU writes over GPU words, only on known list p
     CHECK_FALSE(f.registry.CpuWriteOverListWords(0xB00000, 16));
 }
 
+TEST_CASE("gpu written registry: what a write reports for the statistics", "[gpu-written-registry]") {
+    // 15.9 item 1 and 15.15 step 2: words of the bitmap read, intervals of the provenance.
+    Fixture f;
+    auto note = [&](u64 known, u64 known_size, u64 whole, u64 whole_size) {
+        return f.registry.NoteWrite(known, known_size, whole, whole_size, [](u64, u64) {});
+    };
+    const auto first = note(0xD00000, Page, 0xD00000, 128 * Page); // 128 pages from a word border: two words
+    CHECK(first.bits_marked);
+    CHECK(first.bit_words == 2);
+    CHECK(first.words_added);
+    const auto again = note(0xD00000, Page, 0xD00000, 128 * Page);
+    CHECK_FALSE(again.bits_marked);
+    CHECK(again.bit_words == 0);
+    CHECK_FALSE(again.words_added);
+    CHECK(f.registry.ProvenanceIntervals() == 1);
+    note(0xE00000, 16, 0xE00000, 16);
+    CHECK(f.registry.ProvenanceIntervals() == 2);
+    note(0xD00000 + Page, 16, 0xD00000 + Page, 16); // touches the first: joined
+    CHECK(f.registry.ProvenanceIntervals() == 2);
+}
+
 TEST_CASE("gpu written registry: Clear forgets the session", "[gpu-written-registry]") {
     Fixture f;
     f.Write(0xC00000, Page, 0xC00000, 4 * Page);

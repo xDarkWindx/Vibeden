@@ -216,8 +216,33 @@ struct InvalidationCounters {
     std::atomic<u64> pages{};
 };
 
+/// docs/gpu-produced-data-plan.md 15.13 step 8, 15.9 and 15.15: the consumer of command lists the GPU writes (policy
+/// gpu_written_lists). Written by the front (entries, cuts) and by the buffer cache (registry, CPU writes).
+struct GpuWrittenListCounters {
+    std::atomic<u64> positive{};   ///< Entries executed from composed words (a page with its GPU-written bit)
+    std::atomic<u64> resumed{};    ///< ... of them without a copy from the submission (15.13 step 6(ii))
+    std::atomic<u64> remapped{};   ///< ... of them whose map generation moved since the submission (6(iii); cmd diag on)
+    std::atomic<u64> read_ticks{}; ///< Front time on them: the drain, the download and the composition
+    std::atomic<u64> gpu_bytes{};  ///< Bytes taken from memory because the GPU wrote them
+    std::atomic<u64> cut_points{}; ///< Entries with the sync bit (cuts noted)
+    std::atomic<u64> cut_waits{};  ///< Waits for the back to reach a cut, and their time
+    std::atomic<u64> cut_ticks{};
+    std::atomic<u64> past_window_pages{}; ///< List pages first read with bytes past a storage window (6(i))
+    std::atomic<u64> cpu_reuse{};  ///< CPU writes over GPU words on known list pages (6(iv), scope of 15.17)
+    std::atomic<u64> known_pages{}; ///< Gauge: list pages registered in the session
+    // Full level: the registry's cost (15.9 item 1, 15.15 step 2).
+    std::atomic<u64> bit_marks{};       ///< Ranges marked in the bits
+    std::atomic<u64> bit_marks_saved{}; ///< ... spared by the memo
+    std::atomic<u64> bit_words{};       ///< Words of the bitmap read by the marking
+    std::atomic<u64> word_adds{};       ///< Adds to the provenance
+    std::atomic<u64> word_adds_saved{}; ///< ... spared by the memo
+    std::atomic<u64> word_intervals{};  ///< Gauge: disjoint ranges of the provenance
+    std::atomic<u64> list_pieces{};     ///< Pieces of list pages applied whole
+};
+
 /// Written by other threads (worker, guest CPU threads, the split's front).
 struct Shared {
+    GpuWrittenListCounters gpu_lists;
     std::atomic<u64> download_invalidations{}; ///< Non-coherent completed staging reads.
     std::atomic<u64> frame{}; ///< TickFrame count of the draw thread
     std::atomic<u64> composite{}; ///< RendererVulkan::Composite (may run on a syncpoint action)

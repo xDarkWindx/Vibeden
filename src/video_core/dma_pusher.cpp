@@ -172,6 +172,9 @@ bool DmaPusher::Step() {
     if (auto& cut_split = VideoCommon::GpuSplit::Get(); GpuWrittenListsCut() && cut_split.Active()) {
         if (header.sync && command_resume_offset == 0) {
             cut_split.NoteListCut();
+            if (VideoCommon::BackStats::Enabled()) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.gpu_lists.cut_points, 1);
+            }
         }
         if (header.size > 0) {
             cut_split.WaitListCut();
@@ -375,8 +378,10 @@ bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const Co
     namespace List = VideoCommon::GpuWrittenList;
     // 15.13 step 5: the back runs everything sent before this entry (every producer before the cut and the bits it
     // set); from here the front uses the rasterizer until it sends more (AGENTS.md 4, the exception after a DrainBack).
+    namespace BackStats = VideoCommon::BackStats;
+    const u64 read_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
     auto& split = VideoCommon::GpuSplit::Get();
-    split.Drain(VideoCommon::BackStats::DrainGpuWrittenList);
+    split.Drain(BackStats::DrainGpuWrittenList);
     if (split.Active()) {
         VideoCommon::ListDiag::MarkThread(VideoCommon::ListDiag::ThreadRole::Front);
     }
@@ -399,6 +404,23 @@ bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const Co
     const std::optional<List::EntryRead> read = rasterizer->ReadGpuWrittenList(chunks, submitted_bytes, out);
     if (!read) {
         return false;
+    }
+    if (read_start != 0) {
+        auto& lists = BackStats::shared.gpu_lists;
+        BackStats::Add(lists.positive, 1);
+        BackStats::Add(lists.read_ticks, BackStats::Stamp() - read_start);
+        BackStats::Add(lists.gpu_bytes, read->composed.gpu_bytes);
+        BackStats::Add(lists.past_window_pages, read->past_window_pages);
+        if (!has_copy) {
+            BackStats::Add(lists.resumed, 1);
+        }
+        // 15.13 step 6(iii): the generation of the command map is kept per entry only with EDEN_LIST_DIAG=cmd.
+        if (has_copy && dma_pushbuffer_subindex < command_list.submitted_generations.size()) {
+            const u64 submitted_generation = command_list.submitted_generations[dma_pushbuffer_subindex];
+            if (submitted_generation != 0 && submitted_generation != memory_manager.CommandMapGeneration()) {
+                BackStats::Add(lists.remapped, 1);
+            }
+        }
     }
     if (read->past_window_pages != 0) {
         // 15.13 step 6(i), the fourth limit of 15.15: once per page (the registry registers a page once).

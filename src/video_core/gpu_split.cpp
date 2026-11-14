@@ -294,6 +294,8 @@ void GpuSplit::WaitListCutSlow() {
         auto& counters = BackStats::shared.drain_sites[BackStats::DrainListCut];
         BackStats::Add(counters.count, 1);
         BackStats::Add(counters.ticks, ticks);
+        BackStats::Add(BackStats::shared.gpu_lists.cut_waits, 1);
+        BackStats::Add(BackStats::shared.gpu_lists.cut_ticks, ticks);
     }
 }
 

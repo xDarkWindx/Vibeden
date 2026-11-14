@@ -34,15 +34,17 @@ public:
     static constexpr std::uint64_t Pages = std::uint64_t{1} << (AddressBits - PageBits);
     static constexpr std::size_t Words = static_cast<std::size_t>(Pages / 64);
 
-    /// Marks every page [address, address + size) touches. Past the address space: the pages up to its end.
-    void Mark(std::uint64_t address, std::uint64_t size) {
+    /// Marks every page [address, address + size) touches. Past the address space: the pages up to its end. Returns
+    /// the words of the bitmap read (15.9 item 1, statistics).
+    std::uint64_t Mark(std::uint64_t address, std::uint64_t size) {
         if (size == 0) {
-            return;
+            return 0;
         }
         const std::uint64_t first = address >> PageBits;
         if (first >= Pages) {
-            return;
+            return 0;
         }
+        std::uint64_t read = 0;
         const std::uint64_t end = address + size - 1;
         // An end that wraps around the 64-bit range marks up to the end of the space.
         const std::uint64_t last = end < address ? Pages - 1 : (std::min)(end >> PageBits, Pages - 1);
@@ -55,8 +57,10 @@ public:
             if ((word.load(std::memory_order_relaxed) & mask) != mask) {
                 word.fetch_or(mask, std::memory_order_relaxed);
             }
+            ++read;
             page += bits;
         }
+        return read;
     }
 
     /// Whether the page of `address` is marked. Past the address space: false (no device page there).
