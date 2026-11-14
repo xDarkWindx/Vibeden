@@ -35,6 +35,7 @@
 #include "video_core/texture_cache/texture_cache_base.h"
 #include "video_core/texture_cache/util.h"
 #include "video_core/texture_cache/upload_staging.h"
+#include "video_core/texture_cache/view_null_reason.h"
 #include "video_core/frame_stats_session.h"
 #include "video_core/textures/decoders.h"
 
@@ -385,6 +386,7 @@ template <class P>
 SamplerId TextureCache<P>::GetSamplerId(u32 index, bool compute) {
     auto& table = compute ? channel_state->compute_sampler_table : channel_state->graphics_sampler_table;
     if (index > table.current_limit) {
+        VideoCommon::NoteHealth(VideoCommon::HealthSign::SamplerIndexPastPool);
         static Common::LogBudget budget; // was a trace line (native-shader-gaps.md S15.75)
         if (const auto note = budget.Next(); note.log) {
             LOG_WARNING(HW_GPU, "sampler index {:#x} is past the pool (limit {:#x}, {}, total {}): the null sampler is bound",
@@ -625,6 +627,7 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
         // Was a trace line: the shader then samples the null view and nothing said so (native-shader-gaps.md S15.75).
         // The warning also says whether the index would be a header byte offset (index * 32) inside the pool, the
         // form Frizti/Fritchii fritchii-v5.8.4 (4f5c531, textures/texture.h TextureHeaderIndex) reads on Switch 2.
+        VideoCommon::NoteHealth(VideoCommon::HealthSign::ViewIndexPastPool);
         static Common::LogBudget budget;
         if (const auto note = budget.Next(); note.log) {
             LOG_WARNING(HW_GPU,
@@ -656,6 +659,17 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
             PrepareImageView(pair->second, false, false);
             channel_state->image_view_ids.insert_or_assign(map_index, pair->second);
             return pair->second;
+        }
+        // R5 (S16.16 M-6): why the entry got the null view, classified only now that IsValidEntry said no.
+        const GPUVAddr entry_address = descriptor.Address();
+        const VideoCommon::HealthSign reason = VideoCommon::InvalidTextureEntryReason(entry_address);
+        const u64 total = VideoCommon::NoteHealth(reason);
+        if (reason == VideoCommon::HealthSign::ViewNullUnmapped) {
+            static Common::LogBudget budget;
+            if (budget.Next().log) {
+                LOG_WARNING(HW_GPU, "texture entry not mapped: the null view is bound (gpu_addr={:#x}, total {})",
+                            entry_address, total);
+            }
         }
         channel_state->image_view_ids.insert_or_assign(map_index, NULL_IMAGE_VIEW_ID);
         return NULL_IMAGE_VIEW_ID;
@@ -1533,6 +1547,13 @@ ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config) {
         image_id = FindOrInsertImage(info, image_gpu_addr);
     }
     if (!image_id) {
+        // R5 (S16.16 M-6): the entry was valid but no image could be found or inserted for it.
+        const u64 total = VideoCommon::NoteHealth(VideoCommon::HealthSign::ViewNullNoImage);
+        static Common::LogBudget budget;
+        if (budget.Next().log) {
+            LOG_WARNING(HW_GPU, "texture entry without an image: the null view is bound (gpu_addr={:#x}, total {})",
+                        image_gpu_addr, total);
+        }
         return NULL_IMAGE_VIEW_ID;
     }
     ImageBase& image = slot_images[image_id];
