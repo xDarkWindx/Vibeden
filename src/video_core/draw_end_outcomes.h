@@ -61,6 +61,12 @@ inline void NoteDeferred(Counters& counters, std::uint32_t instances) {
     counters.deferred_instances += instances;
 }
 
+/// The alarm of the report line (docs/back-thread-split-plan.md 3.29): a draw.end that returned early because the native
+/// execution had already failed, in the window (the count, not the rounded rate).
+[[nodiscard]] inline bool Alarm(const Counters& counts) {
+    return counts.ends[static_cast<std::size_t>(Outcome::ExecutionFailed)] != 0;
+}
+
 /// `not_sent_by_front`: draw.end the split's front left out inside an instance loop (C-2, docs/ocarina-walk-design.md
 /// 38); with the instances accumulated on the back, they add up to what the back alone counted before C-2.
 inline std::string Report(const Counters& counts, std::uint64_t not_sent_by_front, double seconds) {

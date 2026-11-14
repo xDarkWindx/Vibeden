@@ -89,6 +89,12 @@ struct WaitNote {
     return note;
 }
 
+/// The alarm of the report line (docs/back-thread-split-plan.md 3.29): a wait whose fence state is unknown, or buffer
+/// bytes or query batches delivered by a quiet wait (the "expected 0" of Totals), in the window.
+[[nodiscard]] inline bool Alarm(const Totals& t) {
+    return t.unknown != 0 || t.quiet_bytes != 0 || t.quiet_batches != 0;
+}
+
 inline std::string Report(const Totals& t, double seconds) {
     std::ostringstream out;
     out.imbue(std::locale::classic());

@@ -37,17 +37,17 @@ enum class Group : std::uint8_t {
     Descriptors,
     Mesh,
     Held,
-    None, ///< a line of no group: with level Basic it prints at every level (the report header, the [ListDiag] lines)
+    Ungrouped, ///< a line of no group: with level Basic it prints at every level (the report header, the [ListDiag] lines)
 };
 
-inline constexpr std::size_t GroupCount = static_cast<std::size_t>(Group::None);
+inline constexpr std::size_t GroupCount = static_cast<std::size_t>(Group::Ungrouped);
 
 inline constexpr std::array<std::string_view, GroupCount> GROUP_NAMES{
     "perf", "work", "storage", "textures", "upload", "queries", "split", "engine", "descriptors", "mesh", "held",
 };
 
 [[nodiscard]] constexpr std::uint32_t Bit(Group group) {
-    return group == Group::None ? 0u : 1u << static_cast<unsigned>(group);
+    return group == Group::Ungrouped ? 0u : 1u << static_cast<unsigned>(group);
 }
 
 [[nodiscard]] constexpr std::string_view LevelName(Level level) {

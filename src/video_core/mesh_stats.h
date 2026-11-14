@@ -72,8 +72,10 @@ inline void NoteDrawRefusal(Counters& counters, MeshDraw::DrawRefusal refusal) {
     Add(counters.draw_refusals[static_cast<std::size_t>(refusal)]);
 }
 
-/// The [Mesh] line of one report: takes the counters (and resets them) over `seconds`.
-[[nodiscard]] inline std::string Report(Counters& counters, double seconds) {
+/// The [Mesh] line of one report: takes the counters (and resets them) over `seconds`. `refusals`, when given, receives the
+/// pipelines and draws refused among the counters taken: the alarm of the line (docs/back-thread-split-plan.md 3.29),
+/// from the same values the text prints.
+[[nodiscard]] inline std::string Report(Counters& counters, double seconds, std::uint64_t* refusals = nullptr) {
     const auto take = [](std::atomic<std::uint64_t>& counter) {
         return counter.exchange(0, std::memory_order_relaxed);
     };
@@ -91,6 +93,9 @@ inline void NoteDrawRefusal(Counters& counters, MeshDraw::DrawRefusal refusal) {
         if (const std::uint64_t value{take(counters.pipeline_refusals[index])}; value != 0) {
             out << (any ? "; " : " ") << MeshDraw::Name(static_cast<MeshDraw::PipelineRefusal>(index)) << " " << value;
             any = true;
+            if (refusals != nullptr) {
+                *refusals += value;
+            }
         }
     }
     out << (any ? "" : " 0") << "; constant stage buffer addresses clamped at translation "
@@ -105,6 +110,9 @@ inline void NoteDrawRefusal(Counters& counters, MeshDraw::DrawRefusal refusal) {
         if (const std::uint64_t value{take(counters.draw_refusals[index])}; value != 0) {
             out << (any ? "; " : " ") << MeshDraw::Name(static_cast<MeshDraw::DrawRefusal>(index)) << " " << value;
             any = true;
+            if (refusals != nullptr) {
+                *refusals += value;
+            }
         }
     }
     out << (any ? "" : " 0") << "; primitive header changed in memory " << take(counters.header_refreshes);

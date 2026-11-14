@@ -62,9 +62,9 @@ def generate(root=ROOT):
                   'const auto per_s = [seconds](u64 n) { return double(n)/seconds; };\n'
                   'const auto avg = [](u64 n, u64 d) { return d ? double(n)/d : 0.; };\n'
                   + block(stats[stats.rfind('{', 0, pos):], '{') + '\n}')
-    # The windows line (7.9.19, M6) is the statement after that block: LOG_INFO up to the next one.
-    win = stats[stats.index('LOG_INFO(Render_Vulkan,\n             "Native storage windows'):]
-    win = win[:win.index('LOG_INFO(', 1)].rstrip()
+    # The windows line (7.9.19, M6) is the block that holds it and its guard (docs/back-thread-split-plan.md 3.29).
+    pos = stats.index('"Native storage windows')
+    win = block(stats[stats.rfind('{', 0, pos):], '{')
     result.append('inline void ReportWindows(double seconds) { using namespace VideoCommon; using namespace VideoCommon::BackStats;\n'
                   'const auto per_s = [seconds](u64 n) { return double(n)/seconds; };\n' + win + '\n}')
     vk = vk[vk.index('void RasterizerVulkan::DispatchCompute()'):]

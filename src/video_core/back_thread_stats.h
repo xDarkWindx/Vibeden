@@ -21,6 +21,7 @@
 #endif
 
 #include "common/common_types.h"
+#include "video_core/back_stats_selection.h"
 #include "video_core/draw_end_outcomes.h"
 #include "video_core/fence_wait_stats.h"
 #include "video_core/held_shape.h"
@@ -29,22 +30,24 @@
 
 // Where the thread that prepares draws (the GPU back thread with the split, the GPU thread
 // without it) spends its time, and what it waits for (docs/back-thread-split-plan.md, phase 0).
-// EDEN_BACK_THREAD_STATS=1 logs it every 4 s; =2 also serializes the stamps (lfence before rdtsc),
-// to check the buckets a decision rests on. Off, every probe is one load and a branch.
+// EDEN_BACK_THREAD_STATS=<parts> logs it every 4 s: a level (1|basic, 2|medium, 3|full), groups and `verify`, which also
+// serializes the stamps (lfence before rdtsc) and checks the binding memos (docs/back-thread-split-plan.md 3.29;
+// video_core/back_stats_selection.h). Off, every probe is one load and a branch.
 //
 // Ownership: DrawThread is touched only by the thread that prepares draws (one at a time: the
 // split hands it over with a join or a drain). Everything other threads write is in Shared, as
 // relaxed atomics: each value is atomic by itself and a report a chunk late does not matter.
 namespace VideoCommon::BackStats {
 
-/// 0 off, 1 on, 2 on with serialized stamps.
+/// 0 off, 1 on, 2 on with the verification (the part `verify`: serialized stamps, binding memos checked). The level and
+/// the groups of the report are not here: they decide only which report lines print (LinePrints, back_thread_stats.cpp).
 extern const int mode;
 
 [[nodiscard]] inline bool Enabled() {
     return mode != 0;
 }
 
-/// Inventory 7.9.37 (7.9-D24): with mode 2, every hit of a binding memo is computed again and compared; a difference is
+/// Inventory 7.9.37 (7.9-D24): with mode 2 (the part `verify`), every hit of a binding memo is computed again and compared; a difference is
 /// counted in the "Native storage bindings" line and the first of each memo is logged. Costs the computation the memo
 /// saves, so only for checking.
 [[nodiscard]] inline bool VerifyBindingMemos() {
@@ -798,6 +801,10 @@ private:
 void Report();
 /// A new game in the same process starts a new report window (Smell-D19). Only while no producer runs.
 void BeginSession();
+
+/// Whether a log line of `group` and `level` outside the report prints with the selection of the process (a line without
+/// an alarm). Read where such a line is made, never on a per-draw path (docs/back-thread-split-plan.md 3.29).
+[[nodiscard]] bool LinePrints(BackStatsSelection::Group group, BackStatsSelection::Level level);
 
 /// Calls Report every so many draws (draw thread only).
 inline void MaybeReport() {

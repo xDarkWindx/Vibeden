@@ -11,6 +11,7 @@
 #include "common/log_budget.h"
 #include "common/logging.h"
 #include "core/gpu_dirty_memory_manager.h"
+#include "video_core/back_stats_selection.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/health.h"
@@ -25,13 +26,16 @@ namespace VideoCommon::BackStats {
 
 namespace {
 
-int ReadMode() {
+BackStatsSelection::Selection ReadSelection() {
     const char* const value = std::getenv("EDEN_BACK_THREAD_STATS");
-    if (!Core::StatsEnvEnabled(value)) { // the one definition of "the statistics are on" (also the counter of the dirty guard)
-        return 0;
-    }
-    return value[0] == '2' ? 2 : 1;
+    // Core::StatsEnvEnabled is the one definition of "the statistics are on" (also the counter of the dirty guard).
+    return BackStatsSelection::FromVariable(value, Core::StatsEnvEnabled(value));
 }
+
+// The level, groups and verification asked (docs/back-thread-split-plan.md 3.29), read once with the process like
+// `mode`, before it. Read by Report, BeginSession and LinePrints, never on a per-draw path. Not const only because the
+// back-stats harness, which includes this file, sets it to run the real report at each level; nothing else writes it.
+BackStatsSelection::Selection selection = ReadSelection();
 
 u64 Take(std::atomic<u64>& counter) {
     return counter.exchange(0, std::memory_order_relaxed);
@@ -55,7 +59,7 @@ constexpr std::array<const char*, 9> DRAIN_NAMES{
 
 } // Anonymous namespace
 
-extern const int mode = ReadMode();
+extern const int mode = BackStatsSelection::Mode(selection);
 DrawThread draw_thread;
 std::array<ReleaseNote, 1024> release_notes{};
 Shared shared;
@@ -72,24 +76,32 @@ void BeginSession() {
     VideoCommon::BeginHealthSession();
 }
 
+bool LinePrints(BackStatsSelection::Group group, BackStatsSelection::Level level) {
+    return BackStatsSelection::Prints(selection, group, level, false);
+}
+
 namespace {
-/// Evaluates the arguments of a log line that is not emitted (see the LOG_INFO below).
+/// Evaluates the arguments of a log line that is not emitted (see STATS_LINE below).
 template <typename... Args>
 void DiscardLogLine(Args&&...) {}
 } // Anonymous namespace
 
 // Stats-B1 (docs/back-thread-split-plan.md 3.25): the body of the report also serves as the drain of the first report of a
-// session. Inside it LOG_INFO still evaluates every argument (the Take calls are among them) and emits only when `emit`
-// is set, so the drain walks exactly the counters the report reads and no second list of them exists.
-#pragma push_macro("LOG_INFO")
-#undef LOG_INFO
-#define LOG_INFO(log_class, ...)                                                                                       \
+// session. Every line of it is a STATS_LINE, which evaluates every argument (the Take calls are among them) whether or not
+// it writes, so the drain walks exactly the counters the report reads and no second list of them exists.
+// Levels (3.29): each line declares here its group, its level and its alarm (`false` for a line without one); it writes
+// only when the selection asks for it (BackStatsSelection::Prints). A line that does not write still takes its counters,
+// so it leaves no residue for a later window. The alarm is evaluated only when the report writes, and has no effects.
+#define STATS_LINE(group, level, alarm, ...)                                                                           \
     do {                                                                                                               \
-        if (emit) {                                                                                                    \
-            ::Common::Log::FmtLogMessage(::Common::Log::Class::log_class, ::Common::Log::Level::Info, __FILE__,       \
+        if (!emit) {                                                                                                   \
+            DiscardLogLine(__VA_ARGS__); /* the drain */                                                               \
+        } else if (BackStatsSelection::Prints(selection, BackStatsSelection::Group::group,                             \
+                                              BackStatsSelection::Level::level, (alarm))) {                            \
+            ::Common::Log::FmtLogMessage(::Common::Log::Class::Render_Vulkan, ::Common::Log::Level::Info, __FILE__,    \
                                          __LINE__, __func__, __VA_ARGS__);                                             \
         } else {                                                                                                       \
-            DiscardLogLine(__VA_ARGS__);                                                                               \
+            DiscardLogLine(__VA_ARGS__); /* outside the level */                                                       \
         }                                                                                                              \
     } while (false)
 
@@ -123,7 +135,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         return count != 0 ? static_cast<double>(sum) / static_cast<double>(count) : 0.0;
     };
 
-    LOG_INFO(Render_Vulkan, "Download staging: {:.0f} non-coherent invalidations/s",
+    STATS_LINE(Upload, Full, false, "Download staging: {:.0f} non-coherent invalidations/s",
              per_s(Take(shared.download_invalidations)));
 
     u64 marked{};
@@ -141,7 +153,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 inline_upload = Take(shared.inline_upload);
     // DMA and inline uploads run inside engine methods, outside PrepareDraw: subtracted too.
     const u64 known = d.prepare + composite + clear + compute + dma + inline_upload;
-    LOG_INFO(Render_Vulkan,
+    STATS_LINE(Perf, Basic, false,
              "Back thread: {:.0f} draws/s; busy {}; prepare draw {:.1f}% ({:.2f} us/draw, spans "
              "{:.1f}%), composite {:.1f}%, clear {:.1f}%, compute {:.1f}%, dma {:.1f}%, inline "
              "upload {:.1f}%, other busy (all of the above subtracted) {}; draw lock held {:.1f}%",
@@ -154,11 +166,15 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              d.back_loop ? fmt::format("{:.1f}%", busy > known ? pct(busy - known) : 0.0)
                          : std::string{"n/a"},
              pct(d.lock_hold));
-    LOG_INFO(Render_Vulkan, "{}", WorkOutcomes::Report(d.work_outcomes, seconds));
-    LOG_INFO(Render_Vulkan, "{}", DrawEndOutcomes::Report(d.draw_end, Take(shared.draw_end_not_sent), seconds));
-    LOG_INFO(Render_Vulkan, "Composite off-owner: {} (before any TickWork: {})", Take(shared.composite_off_owner),
-             Take(shared.composite_no_owner));
-    LOG_INFO(Render_Vulkan, "Back thread draw spans (% of wall time): {}", spans);
+    STATS_LINE(Work, Medium, WorkOutcomes::Alarm(d.work_outcomes), "{}", WorkOutcomes::Report(d.work_outcomes, seconds));
+    STATS_LINE(Work, Medium, DrawEndOutcomes::Alarm(d.draw_end), "{}", DrawEndOutcomes::Report(d.draw_end, Take(shared.draw_end_not_sent), seconds));
+    // Inventory 7.8: both are guards (Composite off the TickWork thread, and before any TickWork); zero in every report
+    // of the runs read (3.30), so a window with either prints the line at every level.
+    const u64 composite_off_owner = Take(shared.composite_off_owner);
+    const u64 composite_no_owner = Take(shared.composite_no_owner);
+    STATS_LINE(Split, Full, composite_off_owner != 0 || composite_no_owner != 0,
+               "Composite off-owner: {} (before any TickWork: {})", composite_off_owner, composite_no_owner);
+    STATS_LINE(Perf, Basic, false, "Back thread draw spans (% of wall time): {}", spans);
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
     // run inside method entries; composites and TickWork inside calls (or inside draws).
@@ -166,7 +182,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 inside_methods = d.prepare + clear + compute + dma + inline_upload;
     const u64 list_start = Take(shared.list_start);
     const u64 list_end = Take(shared.list_end);
-    LOG_INFO(Render_Vulkan,
+    STATS_LINE(Engine, Full, false,
              "Back thread ring (% of wall time, entries/s): methods {:.1f}% {:.0f}/s, macro writes "
              "{:.1f}% {:.0f}/s, multi-word {:.1f}% {:.0f}/s, calls {:.1f}% {:.0f}/s, other {:.1f}%; "
              "methods minus draws/clears/compute/DMA/inline {:.1f}% (method sink {:.1f}%); calls: "
@@ -180,7 +196,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              d.ring_ticks[3] > list_start + list_end ? pct(d.ring_ticks[3] - list_start - list_end)
                                                      : 0.0);
     const u64 readbacks = Take(shared.semaphore_readbacks);
-    LOG_INFO(Render_Vulkan,
+    STATS_LINE(Queries, Medium, false,
              "Fences: coalesced signals run at once {:.0f}/s, at a fence {:.0f}/s; fences {:.0f}/s; "
              "semaphore readbacks from GPU buffers {:.1f}/s, {:.0f} us/s",
              per_s(Take(shared.coalesced_now)), per_s(Take(shared.coalesced_delayed)),
@@ -188,7 +204,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              us_per_s(Take(shared.semaphore_readback_ticks)));
 
     const u64 paths = d.paths[PathBuffer] + d.paths[PathPush] + d.paths[PathSet] + d.paths[PathNone];
-    LOG_INFO(Render_Vulkan,
+    STATS_LINE(Descriptors, Full, false,
              "Back thread descriptors: buffer {:.0f}/s, push {:.0f}/s, set {:.0f}/s, none {:.0f}/s "
              "(of {:.0f}/s); sets kept {:.0f}/s, rewritten for a pipeline bind {:.0f}/s ({:.0f}/s with "
              "the pipeline's last entries); buffer "
@@ -207,7 +223,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              us_per_s(d.ring_frame_wait));
 
     const u64 gm_queries = Take(shared.gpu_modified_queries);
-    LOG_INFO(Render_Vulkan,
+    STATS_LINE(Textures, Medium, false,
              "Back thread tables and ranges: handle table downloads {:.1f}/s, {:.0f} us each, {:.0f} "
              "draws since the last compute dispatch, bytes same as the last download {:.0f}%; "
              "compact table builds {:.0f}/s, {:.0f} elements, {:.1f}% changed ({:.0f}/s resized); "
@@ -244,7 +260,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                                    static_cast<double>(gm_queries)
                              : 0.0);
 
-    LOG_INFO(Render_Vulkan,
+    STATS_LINE(Textures, Medium, false,
              "Single records (S13c): resolved {:.0f}/s, excluded by tag {:.0f}/s, null view for an undefined index {:.0f}/s, "
              "an index past the table {:.0f}/s, an unmapped record {:.0f}/s, a handle past the TIC or TSC table {:.0f}/s; "
              "index words read from an unbound constant buffer {:.0f}/s; one-element tables reused {:.0f}/s, rebuilt {:.0f}/s",
@@ -280,7 +296,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         };
         const auto kib_per_s = [seconds](u64 bytes) { return static_cast<double>(bytes) / 1024.0 / seconds; };
         const auto ms = [ticks_per_us](u64 ticks) { return static_cast<double>(ticks) / ticks_per_us / 1000.0; };
-        LOG_INFO(Render_Vulkan,
+        STATS_LINE(Textures, Full, false,
                  "View resolution (P8): {:.0f} calls/s for {:.0f} views/s. "
                  "(1) images resent {:.0f}/s, {:.0f} KiB/s, of which with the bytes of the last upload {:.1f}% of the bytes "
                  "({:.0f}/s, {:.0f} KiB/s); first uploads {:.0f}/s, {:.0f} KiB/s; not hashed {:.0f}/s, of which accelerated "
@@ -387,9 +403,14 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                               shared.upload_cost_extent[slot].load(std::memory_order_relaxed)};
             }
         }
+        // The alarm of the line: a temporary allocation failure since the last report (the counter is a process total).
+        const u64 astc_failures = shared.astc_transcode_allocation_failures.load(std::memory_order_relaxed);
+        static u64 astc_failures_reported{};
+        const bool astc_failures_rose = astc_failures > astc_failures_reported;
+        astc_failures_reported = astc_failures;
         const char* const top_path_name = VideoCommon::ResolveStats::CreatePathName(
             top_valid ? shared.image_upload_top_path.load(std::memory_order_relaxed) : 0);
-        LOG_INFO(Render_Vulkan,
+        STATS_LINE(Upload, Full, astc_failures_rose,
                  "Upload path (P8, metric 13): {:.0f} uploads/s timed; us/s by step: guest memory read {:.0f}, "
                  "unswizzle {:.0f}, format conversion {:.0f}, recording the command {:.0f} (the accelerated upload "
                  "unswizzles on the GPU: its dispatch is in the command), the diagnostic's own hash {:.0f}. "
@@ -411,7 +432,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                  per_s(Take(shared.astc_cpu_conversions)),
                  Take(shared.astc_temporary_in_flight_peak) >> 10, Take(shared.astc_temporary_free_peak) >> 10,
                  per_s(Take(shared.astc_route_refused[0])), per_s(Take(shared.astc_route_refused[1])),
-                 shared.astc_transcode_allocation_failures.load(std::memory_order_relaxed));
+                 astc_failures);
 
         // D1 (docs/ocarina-walk-design.md 9.2): why a new image of 1 MiB or more was uploaded. Interference: a loop over
         // the join's copies already computed, for those images only; no guest memory is read.
@@ -423,7 +444,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const auto join_top = [&](const std::atomic<u64>& field) {
             return join_top_valid ? field.load(std::memory_order_relaxed) : 0;
         };
-        LOG_INFO(Render_Vulkan,
+        STATS_LINE(Upload, Full, false,
                  "New images from a join, 1 MiB or more (D1): uploaded / not uploaded, per s and KiB/s, by path: render "
                  "target in a clear {:.0f} ({:.0f}) / {:.0f} ({:.0f}), sampled texture {:.0f} ({:.0f}) / {:.0f} ({:.0f}), "
                  "other {:.0f} ({:.0f}) / {:.0f} ({:.0f}). Upload skipped, a whole alias copy covers it (P-2a), per s "
@@ -473,7 +494,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         }
         const u64 outside = register_write_repeats.Outside();
         register_write_repeats.Reset();
-        LOG_INFO(Render_Vulkan,
+        STATS_LINE(Engine, Full, false,
                  "Register writes applied to the 3D engine (D3): direct {:.0f}/s, of which repeating the register's "
                  "value {:.0f}/s; from macros {:.0f}/s, of which repeating {:.0f}/s. Methods repeated most, per s: "
                  "{}{}. A repeat is not proof that the write has no effect",
@@ -509,10 +530,18 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 resolve_misses = Take(shared.storage_resolve_memo_misses);
         const u64 uniform_hits = Take(shared.uniform_memo_hits);
         const u64 uniform_misses = Take(shared.uniform_memo_misses);
-        const auto mismatches = [](BindingMemoKind kind) {
+        const auto mismatch_total = [](BindingMemoKind kind) {
             return binding_memo_mismatches[static_cast<size_t>(kind)].load(std::memory_order_relaxed);
         };
-        LOG_INFO(Render_Vulkan,
+        // The alarm of the line: a memo mismatch since the last report (the counters are process totals, read once here
+        // so that the line and its alarm see the same values).
+        const u64 mismatch_native = mismatch_total(BindingMemoKind::NativeStorage);
+        const u64 mismatch_resolution = mismatch_total(BindingMemoKind::StorageResolution);
+        const u64 mismatch_uniform = mismatch_total(BindingMemoKind::Uniform);
+        static u64 mismatches_reported{};
+        const bool mismatches_rose = mismatch_native + mismatch_resolution + mismatch_uniform > mismatches_reported;
+        mismatches_reported = mismatch_native + mismatch_resolution + mismatch_uniform;
+        STATS_LINE(Storage, Medium, mismatches_rose,
                  "Native storage bindings (7.9.2): {:.0f}/s ({:.0f}/s written, {:.0f}/s read), written {:.2f} MiB/s ({:.1f} KiB per bound binding), "
                  "read {:.2f} MiB/s; clipped so far {}; null so far: unmapped {}, no contiguous run {}, empty range {}, "
                  "table holder null {}, table entry unmapped {}, table entry null {}; "
@@ -543,33 +572,36 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                  per_draw(memo_calls), per_draw(memo_hits), per_draw(memo_misses), per_draw(contiguous_walks),
                  per_draw(resolve_hits), per_draw(resolve_misses), per_draw(uniform_hits), per_draw(uniform_misses),
                  uniform_binding_unmapped.load(std::memory_order_relaxed),
-                 VerifyBindingMemos() ? "every hit checked" : "hits not checked, EDEN_BACK_THREAD_STATS=2 checks them",
-                 mismatches(BindingMemoKind::NativeStorage), mismatches(BindingMemoKind::StorageResolution),
-                 mismatches(BindingMemoKind::Uniform));
+                 VerifyBindingMemos() ? "every hit checked" : "hits not checked, EDEN_BACK_THREAD_STATS=...,verify checks them",
+                 mismatch_native, mismatch_resolution, mismatch_uniform);
     }
 
     // docs/native-shader-gaps.md S16.44: volume of the compute_write_order barriers, recorded on the draw thread.
-    LOG_INFO(Render_Vulkan,
+    STATS_LINE(Storage, Medium, false,
              "Compute write order (S16.44): compute-to-graphics barriers recorded {:.0f}/s; indirect dispatches recorded "
              "{:.0f}/s; WaitForIdle calls {:.0f}/s",
              per_s(Take(shared.compute_to_graphics_barriers)), per_s(Take(shared.indirect_dispatches)),
              per_s(Take(shared.wait_for_idle_calls)));
-    LOG_INFO(Render_Vulkan,
-             "Native storage windows (7.9.19): written bindings mark {:.2f} MiB/s (bound and not marked is "
-             "'written' of the line above minus this); synchronizations of the part past the window {:.0f}/s (at "
-             "most one per buffer range and frame); skipped because that part was not synchronized on the use "
-             "{:.0f}/s, {:.2f} MiB/s; native bindings through several physical ranges, where no window applies "
-             "(guard, expected 0; other than 0 means diverging contiguity criteria or an old non-native binding) "
-             "{:.0f}/s; written compute bindings (7.9.26) marked by their proven write extent {:.0f}/s, {:.2f} "
-             "MiB/s, marked by the window for no proven extent {:.0f}/s, for an extent the dispatch does not "
-             "resolve {:.0f}/s",
-             per_s(Take(shared.native_ssbo_marked_bytes)) / (1024.0 * 1024.0),
-             per_s(Take(shared.native_ssbo_far_syncs)), per_s(Take(shared.native_ssbo_skipped_syncs)),
-             per_s(Take(shared.native_ssbo_skipped_bytes)) / (1024.0 * 1024.0),
-             per_s(Take(shared.native_ssbo_multi_range)), per_s(Take(shared.native_ssbo_extent_marks)),
-             per_s(Take(shared.native_ssbo_extent_marked_bytes)) / (1024.0 * 1024.0),
-             per_s(Take(shared.native_ssbo_extent_unproven)), per_s(Take(shared.native_ssbo_extent_unresolved)));
-    LOG_INFO(Render_Vulkan,
+    {
+        // The guard of the line ("expected 0"): native bindings through several physical ranges in the window.
+        const u64 multi_range = Take(shared.native_ssbo_multi_range);
+        STATS_LINE(Storage, Full, multi_range != 0,
+                 "Native storage windows (7.9.19): written bindings mark {:.2f} MiB/s (bound and not marked is "
+                 "'written' of the line above minus this); synchronizations of the part past the window {:.0f}/s (at "
+                 "most one per buffer range and frame); skipped because that part was not synchronized on the use "
+                 "{:.0f}/s, {:.2f} MiB/s; native bindings through several physical ranges, where no window applies "
+                 "(guard, expected 0; other than 0 means diverging contiguity criteria or an old non-native binding) "
+                 "{:.0f}/s; written compute bindings (7.9.26) marked by their proven write extent {:.0f}/s, {:.2f} "
+                 "MiB/s, marked by the window for no proven extent {:.0f}/s, for an extent the dispatch does not "
+                 "resolve {:.0f}/s",
+                 per_s(Take(shared.native_ssbo_marked_bytes)) / (1024.0 * 1024.0),
+                 per_s(Take(shared.native_ssbo_far_syncs)), per_s(Take(shared.native_ssbo_skipped_syncs)),
+                 per_s(Take(shared.native_ssbo_skipped_bytes)) / (1024.0 * 1024.0),
+                 per_s(multi_range), per_s(Take(shared.native_ssbo_extent_marks)),
+                 per_s(Take(shared.native_ssbo_extent_marked_bytes)) / (1024.0 * 1024.0),
+                 per_s(Take(shared.native_ssbo_extent_unproven)), per_s(Take(shared.native_ssbo_extent_unresolved)));
+    }
+    STATS_LINE(Queries, Medium, false,
              "Sample segments (7.5.32): reports {:.0f}/s; packets from a synchronization {:.0f}/s, from a full "
              "report list {:.0f}/s, from a crossing report region {:.0f}/s, from a reset (the packet was at its 256 steps) {:.0f}/s, from the 256-step limit {:.0f}/s, from the bank block "
              "{:.0f}/s; resets that became a zeroing step {:.0f}/s, resets on a tail already zeroed {:.0f}/s; drains with the ring full {:.0f}/s, after the 256-step seal {:.0f}/s, before a report or "
@@ -602,7 +634,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const std::string wait_worker = wait_text("WaitWorker", shared.wait_worker);
     const std::string wait_tick = wait_text("Wait(tick, also inside Finish)", shared.wait_tick);
     const std::string wait_tick_other = wait_text("Wait(tick) on other threads", shared.wait_tick_other);
-    LOG_INFO(Render_Vulkan, "Back thread waits: {}; {}; {}; {}", finish, wait_worker, wait_tick,
+    STATS_LINE(Perf, Basic, false, "Back thread waits: {}; {}; {}; {}", finish, wait_worker, wait_tick,
              wait_tick_other);
 
     const u64 worker_busy = Take(shared.worker_busy);
@@ -615,7 +647,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 dispatches = Take(shared.dispatches);
     const u64 dispatch_queue_sum = Take(shared.dispatch_queue_sum);
     const u64 dispatch_queue_max = Take(shared.dispatch_queue_max);
-    LOG_INFO(Render_Vulkan,
+    STATS_LINE(Perf, Basic, false,
              "Vulkan worker: busy {:.1f}% (idle {:.1f}%), {:.0f} chunks/s, queue at dispatch avg "
              "{:.2f} max {}, oldest command age max {} frames; {:.0f} submits/s, record to submit "
              "avg {:.0f} us max {:.0f} us",
@@ -653,7 +685,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 op_equal = Take(shared.acquire_ops[0]);
     const u64 op_gequal = Take(shared.acquire_ops[1]);
     const u64 op_mask = Take(shared.acquire_ops[2]);
-    LOG_INFO(Render_Vulkan,
+    STATS_LINE(Split, Medium, false,
              "Split drains by caller (count/s, front waiting): {}. Native acquires: ready {:.0f}/s, "
              "ready after releasing fences {:.0f}/s, suspended {:.0f}/s; releasing fences {:.0f} us/s; "
              "before the drain: ready {:.0f}/s, word changed by the drain {:.0f}/s; ops equal "
@@ -685,9 +717,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         fence_waits.pending_image_bytes = Take(shared.fence_wait_pending_image_bytes);
         fence_waits.quiet_batches = Take(shared.fence_wait_quiet_batches);
         fence_waits.pending_batches = Take(shared.fence_wait_pending_batches);
-        LOG_INFO(Render_Vulkan, "{}", FenceWaitStats::Report(fence_waits, seconds));
+        STATS_LINE(Split, Full, FenceWaitStats::Alarm(fence_waits), "{}", FenceWaitStats::Report(fence_waits, seconds));
         // B4 step 8 (docs/native-shader-gaps.md S15.44): task and mesh pipelines and draws; zeros on a game without them.
-        LOG_INFO(Render_Vulkan, "{}", MeshStats::Report(MeshStats::Get(), seconds));
+        std::uint64_t mesh_refusals{};
+        const std::string mesh_line = MeshStats::Report(MeshStats::Get(), seconds, &mesh_refusals);
+        STATS_LINE(Mesh, Medium, mesh_refusals != 0, "{}", mesh_line);
     }
     const u64 drains_seen = shared.drains.load(std::memory_order_relaxed);
     const u64 front_slept = Take(shared.front_slept);
@@ -712,7 +746,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         return count != 0 ? static_cast<double>(ticks) / ticks_per_us / static_cast<double>(count)
                           : 0.0;
     };
-    LOG_INFO(Render_Vulkan,
+    STATS_LINE(Perf, Basic, false,
              "Split handoffs: front slept {:.2f} times per drain, woke {:.1f} us after the back's call; "
              "drain end to next publish {:.1f} us; back idle {:.0f} times/s ({:.1f} us each), slept "
              "{:.0f}% of them, woke {:.1f} us after the front's call; front waiting for guest "
@@ -738,14 +772,14 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     };
     const std::string held_text = invalidation_text("held guest writes", shared.held_writes);
     const std::string flush_text = invalidation_text("flush caching", shared.flush_caching);
-    LOG_INFO(Render_Vulkan, "Invalidation batches: {}; {}", held_text, flush_text);
+    STATS_LINE(Held, Full, false, "Invalidation batches: {}; {}", held_text, flush_text);
     const u64 drains = Take(shared.drains);
     const u64 drain_ticks = Take(shared.drain_ticks);
     const u64 space_ticks = Take(shared.space_ticks);
     const u64 unregistered = Take(shared.cpu_write_unregistered);
     const u64 held = Take(shared.cpu_write_held);
     const u64 written = Take(shared.cpu_write_written);
-    LOG_INFO(Render_Vulkan,
+    STATS_LINE(Held, Full, false,
              "Guest CPU writes to cached pages: buffer cache answered unregistered {:.0f}/s, held "
              "{:.0f}/s, written {:.0f}/s; held on one of the core's last 16 held pages {:.0f}/s",
              per_s(unregistered), per_s(held), per_s(written), per_s(Take(shared.cpu_write_would_hit)));
@@ -753,7 +787,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         // Two different things (docs/t4-coherence-fix-plan.md, 9.4): the PERMISSION is what CanReorderUpload said at its
         // two callers; the EFFECT is the path CopyBuffer took (the upload_cmdbuf only for the stream buffer AND the permission).
         const auto bps = [&](u64 bytes) { return static_cast<double>(bytes) / 1024.0 / seconds; };
-        LOG_INFO(Render_Vulkan,
+        STATS_LINE(Upload, Full, false,
                  "Upload reordering. PERMISSION (CanReorderUpload at MappedUploadMemory/InlineMemoryImplementation): "
                  "can {:.1f}/s ({:.1f} KiB/s), cannot {:.1f}/s ({:.1f} KiB/s). EFFECT (CopyBuffer path): to the "
                  "upload command buffer {:.1f}/s ({:.1f} KiB/s), in order from the stream buffer {:.1f}/s ({:.1f} KiB/s), "
@@ -776,7 +810,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 inv_total = Take(shared.invalidate_total);
         const u64 inv_empty = Take(shared.invalidate_empty);
         const u64 inv_data = Take(shared.invalidate_data);
-        LOG_INFO(Render_Vulkan,
+        STATS_LINE(Held, Full, false,
                  "Dirty 2 KiB crossings: held pieces {:.0f}/s, crossing 2 KiB "
                  "{:.1f}/s ({:.0f} B/s, {:.2f}% of held); by source: Write<T> {:.1f}/s, WriteBlock "
                  "{:.1f}/s, ZeroBlock {:.1f}/s, cache op {:.1f}/s, exclusive {:.1f}/s, other {:.1f}/s; "
@@ -797,7 +831,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         // The caveat of grain-4 at the end of the line (the same text as the start-up line); nothing for legacy-64. The beginning of the
         // line and the "guard taken ... of the held pieces" part keep their format: the planner's scripts read them.
         const std::string_view note = Core::HeldWriteGrainMitigationNote(Core::SessionDirtyGrain());
-        LOG_INFO(Render_Vulkan,
+        STATS_LINE(Held, Full, false,
                  "held_write_grain {} ({} B, transformation {} B, origin: {}): guard taken (transformation swaps) {:.1f}/s, "
                  "{:.2f}% of the held pieces; Collect-side only, the Gather ranges are in \"Invalidation batches\"{}{}",
                  Core::HeldWriteGrainName(Core::SessionDirtyGrain()), grain, grain * 32,
@@ -846,7 +880,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                                pct_of_held(a[static_cast<size_t>(HeldShape::Align::SizeOnly)]),
                                pct_of_held(a[static_cast<size_t>(HeldShape::Align::Neither)]));
         };
-        LOG_INFO(Render_Vulkan,
+        STATS_LINE(Held, Full, false,
                  "Held pieces by size and alignment (sizes the writes outside the O1 guarantee; does not measure "
                  "diverging neighbour bytes or losses): pieces {:.0f}/s, {:.0f} B/s, zero-size {:.1f}/s; by source: "
                  "Write<T> [{}], WriteBlock [{}], ZeroBlock [{}], cache op [{}], exclusive [{}], other [{}]; "
@@ -862,15 +896,15 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     }
     // EDEN_LIST_DIAG (parts pop, blk): totals and rate of its counters, empty when it is off.
     for (const std::string& line : ListDiag::ReportLines(seconds)) {
-        LOG_INFO(Render_Vulkan, "{}", line);
+        STATS_LINE(Ungrouped, Basic, false, "{}", line);
     }
-    LOG_INFO(Render_Vulkan,
+    STATS_LINE(Perf, Basic, false,
              "Cache locks: {}; {}; {}; {}. Split front: {:.0f} drains/s waiting {:.0f} us/s, ring "
              "space {:.0f} us/s",
              cpu_write, cached_writes, other_locks, draw_thread_locks, per_s(drains),
              us_per_s(drain_ticks), us_per_s(space_ticks));
 }
-#pragma pop_macro("LOG_INFO")
+#undef STATS_LINE
 
 void Report() {
     const auto now_time = std::chrono::steady_clock::now();

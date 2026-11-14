@@ -41,6 +41,18 @@ constexpr Bucket Classify(Event event) {
     return Bucket::Count;
 }
 using Counters = std::array<std::uint64_t, static_cast<std::size_t>(Bucket::Count)>;
+/// The alarm of the report line (docs/back-thread-split-plan.md 3.29): a draw or a dispatch rejected in the window, for any
+/// reason. It uses the counts, not the rounded rates, so that one rejection in a window that prints "0/s" still counts.
+[[nodiscard]] inline bool Alarm(const Counters& counts) {
+    for (const Bucket bucket : {Bucket::DrawNoPipeline, Bucket::DrawConfigure, Bucket::DrawException,
+                                Bucket::DispatchNoPipeline, Bucket::DispatchConfigure, Bucket::DispatchGridLimit,
+                                Bucket::DispatchException}) {
+        if (counts[static_cast<std::size_t>(bucket)] != 0) {
+            return true;
+        }
+    }
+    return false;
+}
 inline std::string Report(const Counters& counts, double seconds) {
     std::ostringstream out;
     out.imbue(std::locale::classic());

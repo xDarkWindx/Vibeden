@@ -36,6 +36,11 @@ using namespace VideoCommon::BackStats;
 
 constexpr u64 TOP_ADDRESS = 0xabc000;
 
+/// The selection the real report runs with, as the variable would give it (on, through the real parser).
+void UseSelection(const char* value) {
+    selection = BackStatsSelection::FromVariable(value, Core::StatsEnvEnabled(value));
+}
+
 /// The interval counters the report reads, set to a known multiple `scale` of a base activity. Kinds that the report
 /// treats differently: a rate (Take / seconds), a ratio of two Takes, a count printed as it is (the mesh line takes its
 /// own counters), a peak, an array element, a draw-thread field, the table of repeated register writes, and the
@@ -149,6 +154,7 @@ std::vector<std::string> LineHeads(const std::vector<std::string>& lines) {
 } // namespace
 
 TEST_CASE("BackStats session: the first report of a session prints nothing and opens the window", "[back-stats]") {
+    UseSelection("3"); // the cases of Stats-B1 run at level full
     BeginSession();
     CHECK(window_stamp == 0);
     Load(5, true);
@@ -163,6 +169,7 @@ TEST_CASE("BackStats session: the first report of a session prints nothing and o
 }
 
 TEST_CASE("BackStats session: the first window of the second game has none of the residue of the first", "[back-stats]") {
+    UseSelection("3"); // the cases of Stats-B1 run at level full
     FirstGame(7);
     BeginSession();
     CHECK(RunReport().empty());
@@ -171,6 +178,7 @@ TEST_CASE("BackStats session: the first window of the second game has none of th
 }
 
 TEST_CASE("BackStats session: the first window of the second game says exactly its own activity", "[back-stats]") {
+    UseSelection("3"); // the cases of Stats-B1 run at level full
     FirstGame(7);
     BeginSession();
     CHECK(RunReport().empty());
@@ -184,6 +192,7 @@ TEST_CASE("BackStats session: the first window of the second game says exactly i
 }
 
 TEST_CASE("BackStats session: a process total read by difference crosses the sessions unzeroed", "[back-stats]") {
+    UseSelection("3"); // the cases of Stats-B1 run at level full
     shared.delivered_buffer_bytes_total.store(12345, std::memory_order_relaxed);
     shared.delivered_image_guest_bytes_total.store(678, std::memory_order_relaxed);
     shared.delivered_query_batches_total.store(9, std::memory_order_relaxed);
@@ -203,6 +212,7 @@ TEST_CASE("BackStats session: a process total read by difference crosses the ses
 
 TEST_CASE("BackStats session: a normal report keeps its lines, their order and the function that logs them",
           "[back-stats]") {
+    UseSelection("3"); // the cases of Stats-B1 run at level full
     FirstGame(7);
     // The windowed report of the first game, then that of the second after its drain: same lines, same order.
     BeginSession();

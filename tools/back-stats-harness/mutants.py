@@ -57,7 +57,7 @@ MUTATIONS = [
     # The item itself: the first report of a session no longer empties the counters of the game before.
     ('no-drain', '        Report(true, now_time, now_stamp);\n', '', [QUIET, EXACT, TOTALS]),
     # The drain runs but its log lines do not evaluate their arguments, so no Take runs.
-    ('drain-skips-takes', '            DiscardLogLine(__VA_ARGS__);', '            (void)0;', [QUIET, EXACT, TOTALS]),
+    ('drain-skips-takes', 'DiscardLogLine(__VA_ARGS__); /* the drain */', '(void)0; /* the drain */', [QUIET, EXACT, TOTALS]),
     # The drain prints.
     ('drain-emits', '    const bool emit = !drain;', '    const bool emit = true;', [FIRST]),
     # The drain leaves the interval id of the upload records where it was: the "most resent" record of the game before

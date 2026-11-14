@@ -47,6 +47,9 @@ template<class... Args> void Capture(fmt::format_string<Args...> format,Args&&..
 #undef LOG_INFO
 #undef LOG_ERROR
 #define LOG_INFO(category, ...) Capture(__VA_ARGS__)
+// A report line of back_thread_stats.cpp (docs/back-thread-split-plan.md 3.29): captured whatever its level; its alarm is
+// compiled and evaluated here too.
+#define STATS_LINE(group, level, alarm, ...) ((void)(alarm), Capture(__VA_ARGS__))
 #define LOG_ERROR(...) ((void)0)
 #undef LOG_DEBUG
 #undef LOG_WARNING
