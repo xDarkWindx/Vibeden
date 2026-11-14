@@ -7,8 +7,9 @@ Atualizado: 2026-11-14, tarde · `dev` no commit deste handoff · `main` em `8c3
 - **PRIMEIRO (2026-11-14, noite): o build `d1930fc` compila e o Ocarina chega à cena 3D** nos dois braços
   (`gpu-contract-inventory.md` 7.9.57 e 7.9.58; `docs/logs/2026-11-14-carga-d1930fc/`). A parada da primeira partida era
   a primeira construção dos quatro computes da fase 2 de M17 (~27 s cada, hipótese forte: compilação no driver, que
-  depois guarda). O padrão continua `bind`. **Espera o usuário:** o que a imagem mostra em `bind` e em `direct`
-  (folhagem, névoa, a sombra que pisca; `windows-pending.md`, primeira linha). **Abertos sem pedido, nesta ordem:** as
+  depois guarda). O padrão continua `bind`. **Relato do usuário (S16.56 de `native-shader-gaps.md`):** no Ocarina a imagem
+  está certa "aparentemente", fora o desempenho e **a sombra, que continua piscando** (a ordem de compute não a
+  resolveu); no FE nada de estranho. A piscada e a conferência dos meshes ficam para depois, por decisão dele. **Abertos sem pedido, nesta ordem:** as
   leituras de GPU não mapeada da ligação de storage com `bind` (453 `assert false` por partida); o roteamento compacto
   para a primeira carga. **O tempo de construção de cada pipeline no log já existe na `speed` (V4 de
   `docs/speed-round.md` de lá): não pedir de novo.** No rebase da `speed` sobre o `dev`: grupo `shaders` nos níveis do

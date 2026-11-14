@@ -10029,3 +10029,16 @@ backend, MSVC, GPU ou jogo. Receita e limites: `history/reviewer-structure-2026-
   `digests.new` e nos dois aliases, pasta com restos nos três de limpeza); os 20 antigos passam. Desfeita.
 - **Não rodou:** build real do `hash.cpp`, o corpus de dumps e o `msvc-check` (só `sh`, nenhum C++ tocado). Lacunas locais: nenhuma.
   A condição "Pare se" (`mktemp -d`) não se aplicou: funciona no `sh` do harness (dash).
+
+### S16.56 Relato do usuário sobre a imagem no build `d1930fc` (planejador, 2026-11-14)
+
+Relato do usuário, sem captura nem log novo além das partidas `101435` e `101549`
+(`docs/logs/2026-11-14-carga-d1930fc/`): no Ocarina "tá tudo certo, aparentemente", tirando o desempenho ruim e **a
+sombra, que continua piscando**; no Fire Emblem "não notei nada de estranho".
+
+- **O que isso decide (grau: relato, uma sessão de jogo):** a ordem das escritas de compute (S16.43 a S16.46, padrão
+  `barrier`) **não resolveu a piscada**. Continua sem atribuição: nenhuma partida com `compute_write_order=legacy` nem com
+  `native_table_pointers=direct` foi comparada pela imagem. Os candidatos seguintes são os da tabela de S16.43 (3, 2 e 6).
+- **Adiado pelo usuário:** a sombra que pisca e a conferência de que todos os meshes aparecem ("deixamos pra depois").
+- **Não medido:** o Fire Emblem contra a âncora `c95aa82` (o relato é de imagem, não de saldo); o custo das barreiras.
+
