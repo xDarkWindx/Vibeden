@@ -136,6 +136,12 @@ MUTATIONS = [
     ("pipeline-cache-projection-reads-acquire-fences", REGISTRY, r'resolution\.selected\[14\]\.mode == 1 \?', 'resolution.selected[13].mode == 1 ?'),
     ("pipeline-cache-auto-classified-compat", REGISTRY, r'\{"auto", "experimental",', '{"auto", "compat",'),
     ("pipeline-cache-driver-note-missing", REGISTRY, r'"no VkPipelineCache of the emulator on any driver"', '""'),
+    # gpu_written_lists (docs/gpu-produced-data-plan.md 15.13 step 7), the registry entry.
+    ("gpu-lists-default-off", REGISTRY, r'kGpuWrittenListsModes, 0,', 'kGpuWrittenListsModes, 1,'),
+    ("gpu-lists-projection-inverted", REGISTRY, r'resolution\.selected\[15\]\.mode == 0;', 'resolution.selected[15].mode != 0;'),
+    ("gpu-lists-projection-reads-pipeline-cache", REGISTRY, r'resolution\.selected\[15\]\.mode == 0;', 'resolution.selected[14].mode == 0;'),
+    ("gpu-lists-cut-classified-compat", REGISTRY, r'\{"cut", "experimental",', '{"cut", "compat",'),
+    ("gpu-lists-cut-named-exact", REGISTRY, r'\{"cut", "experimental",', '{"exact", "experimental",'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),

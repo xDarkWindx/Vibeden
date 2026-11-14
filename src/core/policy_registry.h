@@ -179,7 +179,21 @@ inline constexpr std::array<Machine::Mode, 3> kVkPipelineCacheModes{{
     {"driver", "experimental", "no VkPipelineCache of the emulator on any driver"},
     {"app", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 15> kEntries{{
+// docs/gpu-produced-data-plan.md 15.12, 15.13 and 15.15: command list entries in pages the GPU wrote (stage 1). "cut"
+// (the default) waits, at an entry with the sync bit, for the back to run what the front sent before it (the cut), and
+// executes an entry in a page the GPU wrote with the copy from its submission plus the bytes the GPU wrote before the
+// cut, after a drain and a flush of the buffer cache (video_core/gpu_written_list.h). The name does not say exact: four
+// limits are declared (a CPU rewrite of a GPU word after the submission, a remap between the submission and the
+// execution, a resumed entry, the first read of a page with bytes past a storage window), each with a counter. "off"
+// is the behaviour before: the copy from the submission or memory without a flush. Read once by the DmaPusher and the
+// buffer cache. No alias.
+inline constexpr std::array<Machine::Mode, 2> kGpuWrittenListsModes{{
+    {"cut", "experimental",
+     "new default: GPU-written command list entries take the GPU's bytes written before the last host wait; four limits "
+     "declared and counted; A/B against off owed before main"},
+    {"off", "compat", ""},
+}};
+inline constexpr std::array<Machine::Entry, 16> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -209,6 +223,7 @@ inline constexpr std::array<Machine::Entry, 15> kEntries{{
     {"compute_write_order", kComputeWriteOrderModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_acquire_fences", kNativeAcquireFencesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"vk_pipeline_cache", kVkPipelineCacheModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"gpu_written_lists", kGpuWrittenListsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -238,6 +253,8 @@ struct Snapshot {
     bool compute_write_order_barrier;
     NativeAcquireFences native_acquire_fences;
     VkPipelineCacheOwner vk_pipeline_cache;
+    /// gpu_written_lists: true for "cut" (docs/gpu-produced-data-plan.md 15.13), false for "off".
+    bool gpu_written_lists_cut;
 };
 
 template <class Reader>
@@ -284,9 +301,10 @@ Snapshot Resolve(Reader&& reader) {
     const VkPipelineCacheOwner pipeline_cache = resolution.selected[14].mode == 0   ? VkPipelineCacheOwner::Auto
                                                 : resolution.selected[14].mode == 1 ? VkPipelineCacheOwner::Driver
                                                                                     : VkPipelineCacheOwner::App;
+    const bool gpu_written_lists_cut = resolution.selected[15].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
-            depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache};
+            depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

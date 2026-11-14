@@ -56,7 +56,13 @@ const std::string instance_loop_text = "experimental: new default; A/B against o
 const std::string pipeline_cache_text =
     "experimental: new default: driver on the NVIDIA and AMD proprietary drivers, app on the others; A/B against app owed "
     "before main; boundary: process)";
-const std::string pipeline_cache_default = ", vk_pipeline_cache=auto (origin: default; " + pipeline_cache_text;
+// The sixteenth (docs/gpu-produced-data-plan.md 15.13, gpu_written_lists) at its default ends every effective line.
+const std::string gpu_lists_text =
+    "experimental: new default: GPU-written command list entries take the GPU's bytes written before the last host "
+    "wait; four limits declared and counted; A/B against off owed before main; boundary: process)";
+const std::string gpu_lists_default = ", gpu_written_lists=cut (origin: default; " + gpu_lists_text;
+const std::string pipeline_cache_default =
+    ", vk_pipeline_cache=auto (origin: default; " + pipeline_cache_text + gpu_lists_default;
 // The fourteenth (docs/speed-round.md V1.2, native_acquire_fences) at its default (force, V1.5) comes before it.
 const std::string acquire_fences_text =
     "experimental: breaks the image: data the guest reads from GPU buffers arrives late (Ocarina: the brightness varies); "
@@ -1111,7 +1117,8 @@ TEST_CASE("policy vk_pipeline_cache: auto by default, driver and app selectable,
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", native_acquire_fences=force (origin: default; compat; boundary: process)"
-                                      ", vk_pipeline_cache=app (origin: EDEN_POLICY; compat; boundary: process)"));
+                                      ", vk_pipeline_cache=app (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      gpu_lists_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "vk_pipeline_cache=driver"}});
@@ -1119,14 +1126,16 @@ TEST_CASE("policy vk_pipeline_cache: auto by default, driver and app selectable,
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", vk_pipeline_cache=driver (origin: EDEN_POLICY; experimental: no VkPipelineCache "
-                                      "of the emulator on any driver; boundary: process)"));
+                                      "of the emulator on any driver; boundary: process)" +
+                                      gpu_lists_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "vk_pipeline_cache=auto"}});
         CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::Auto);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", vk_pipeline_cache=auto (origin: EDEN_POLICY; " + pipeline_cache_text));
+        CHECK(lines[0].text.ends_with(", vk_pipeline_cache=auto (origin: EDEN_POLICY; " + pipeline_cache_text +
+                                      gpu_lists_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=idle,vk_pipeline_cache=driver"}});
@@ -1144,6 +1153,57 @@ TEST_CASE("policy vk_pipeline_cache: auto by default, driver and app selectable,
     CHECK(P::kEntries[14].name == "vk_pipeline_cache");
     CHECK(P::kEntries[14].alias.empty());
     CHECK(P::kEntries[14].parse_alias == nullptr);
+}
+
+TEST_CASE("policy gpu_written_lists: cut by default, off selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/gpu-produced-data-plan.md 15.13 step 7: the consumer of command lists the GPU writes, stage 1.
+    CHECK(Resolve().gpu_written_lists_cut);
+    CHECK(Resolve().resolution.selected[15].origin == M::Origin::Default);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "gpu_written_lists=off"}});
+        CHECK_FALSE(s.gpu_written_lists_cut);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[15].mode == 1);
+        CHECK(s.resolution.selected[15].origin == M::Origin::Policy);
+        // The others keep their defaults.
+        CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+        CHECK(s.held_write_merge);
+        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Force);
+        CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::Auto);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", vk_pipeline_cache=auto (origin: default; " + pipeline_cache_text +
+                                      ", gpu_written_lists=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "gpu_written_lists=cut"}});
+        CHECK(s.gpu_written_lists_cut);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", gpu_written_lists=cut (origin: EDEN_POLICY; " + gpu_lists_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "vk_pipeline_cache=app,gpu_written_lists=off"}});
+        CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::App);
+        CHECK_FALSE(s.gpu_written_lists_cut);
+    }
+    // Not "exact" (15.12): the name of the default does not claim it.
+    for (const char* raw : {"gpu_written_lists=exact", "gpu_written_lists=", "gpu_written_lists=Cut",
+                            "gpu_written_lists=copy", "gpu_written_lists=off,gpu_written_lists=cut"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.gpu_written_lists_cut);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[15].name == "gpu_written_lists");
+    CHECK(P::kEntries[15].modes.size() == 2);
+    CHECK(P::kEntries[15].modes[0].name == "cut");
+    CHECK(P::kEntries[15].modes[1].name == "off");
+    CHECK(P::kEntries[15].default_mode == 0);
+    CHECK(P::kEntries[15].alias.empty());
+    CHECK(P::kEntries[15].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
