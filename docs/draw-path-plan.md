@@ -3,7 +3,9 @@
 Plano do trabalho grande de desempenho na thread de trás: o draw guardado, as escritas de registrador em bloco e os
 custos fixos por draw. A ordem entre este e os outros itens está em `plan.md`; a medida que o motiva, em
 `speed-round.md` V10.1 a V10.6. Estado: **rascunho para o usuário e para o revisor**; nada daqui foi ao codador além
-da medida (DP0).
+da medida (DP0). Revisão arquitetural de 2026-11-14: separação de responsabilidades, Regra da Dependência e camadas
+concêntricas (3.1 a 3.3). São requisitos propostos para o desenho fechado; não há ganho nem integração demonstrados.
+As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-plan-record.md`.
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
@@ -26,93 +28,180 @@ da medida (DP0).
 - **Varia com a cena e com o jogo:** as tabelas de handle repetem os bytes em 100% dos downloads na sacada e em 0% na
   cabana (`findings.md`); o FE liga bancos de ~2.950 entradas. Nenhuma decisão daqui se apoia numa cena só.
 
-## 2. O que existe e o que falta (`speed-round.md` V10.2; relato de leitura, cinco pontos conferidos no código)
+## 2. O que existe e o que falta
 
-- Quase todo trecho tem memo (bancos de view, tabelas compactas, memos de binding), mas cada um **relê a memória do
-  jogo e compara** a cada draw, e antes disso traduz endereços e anda tabelas. O custo está em derivar, não em comparar.
-- A resolução de uma view já separa as duas metades: `TextureCache::VisitImageView` resolve (lê a entrada TIC, compara,
-  acha ou cria a view) e chama `PrepareImageView`, que é o efeito por uso (envia a imagem suja, sincroniza aliases,
-  toca a LRU) (verificado).
-- As épocas que existem são globais (`binding_epoch`, `bank_generation`, geração de mapeamento). Com 127 imagens criadas
-  e 93 apagadas por segundo parado na sacada, uma época global do cache de texturas muda várias vezes por quadro: um
-  draw guardado validado por ela nunca acertaria (hipótese; a linha `Draw coherence` de DP0 mede).
-- Os dez fatos que não se misturam num número só de "versão" (bytes, geração de descritor, mapeamento, vida na GPU,
-  dependência, trabalho processado, conclusão, publicação, invalidação com motivo, aposentadoria) estão em
-  `future-optimizations-plan.md` 1 e valem aqui.
+Base conferida em `2c04ac55` (leitura estática, sem execução):
+
+- `TextureCache::VisitImageView`, em `texture_cache.h`, lê a TIC, consulta/cria a view e chama `PrepareImageView`.
+  A preparação delega a `PrepareImage`; a separação existe como funções, mas a resolução ainda dispara o efeito.
+- `GraphicsPipeline::ConfigureImpl`, em `vk_graphics_pipeline.cpp`, coordena caches, barreira pós-cópia, atualização
+  dos alvos e `CheckFeedbackLoop`. A chamada de `draw_coherence.Note` recebe hashes calculados nesse adaptador.
+- `draw_path_stats.h` já recebe valores e hashes sem conhecer Vulkan nem a função de hash. DP0 amplia esse núcleo;
+  `src/tests/video_core/draw_path_stats.cpp` e `tools/frame-stats-harness` já o exercitam.
+- `Common::SlotId`, em `common/slot_vector.h`, guarda índice, sem geração. DP1 precisa ampliar o armazenamento existente
+  de identidade, mantendo os caches como donos; não abre um gerenciador de recursos paralelo.
+- `MapGeneration`, em `map_generation.h`, carimba resultados derivados do mapeamento, mas documenta que **não elimina
+  a corrida herdada** entre escrita e leitura da tabela. Igualdade de geração não prova segurança de um ponteiro.
+
+O levantamento anterior de memos está em `speed-round.md` V10.2: derivar custa mesmo quando comparar acerta. É hipótese
+que a geração global de texturas invalide demais; DP0 mede. Os dez fatos distintos (bytes, descritor, mapeamento, vida
+na GPU, dependência, processamento, conclusão, publicação, invalidação e aposentadoria) de
+`future-optimizations-plan.md` 1 continuam distintos neste desenho.
 
 ## 3. Princípios, e o mecanismo que cada um vira
 
-Os do usuário (2026-11-14): confiável, fácil de adaptar e de mudar, veloz; a velocidade é a prioridade e, onde os
-princípios colidem, uma política escolhe. Mais `architecture-plan.md` 0 (maleável, idempotente) e 2.1.
+Os do usuário (2026-11-14): confiável, fácil de adaptar e de mudar, veloz; velocidade é a prioridade e, onde houver
+colisão medida, uma política escolhe (`AGENTS.md` 4.1). Mais `architecture-plan.md` 0, 2.1 e os contratos de 2.2.
+A revisão aplica os princípios do texto anexado ao emulador, preservando a semântica de comandos e os donos existentes.
 
-| Tensão | Mecanismo | Custo assumido | O que se ganha |
+| Princípio | Decisão proposta | Custo e prova exigida |
+| --- | --- | --- |
+| Separação de responsabilidades | armazenamento possui os dados; funções decidem validade; caso de uso coordena; adaptadores executam efeitos | inventário de efeitos e teste diferencial, incluindo a ordem |
+| Regra da Dependência | dependências de código apontam para dentro; contratos pertencem a quem precisa deles | núcleo compila sem Vulkan, caches concretos, logger ou registro L4 |
+| Camadas concêntricas | regras e valores no centro; caso de uso, adaptadores e composição ao redor (3.1) | nenhuma nova hierarquia virtual obrigatória no caminho quente |
+| Validade por conteúdo | acerto compara bytes efetivamente usados e gerações, não só notificações | custo da captura/observação/validação medido; ~0,1 µs é hipótese, não orçamento confirmado |
+| Semântica única | falta e modo `off` usam o mesmo construtor; `verify` usa esse caminho como referência | regra nova entra uma vez, com captura automática das dependências |
+| Identidade estável | índice e geração por slot, com domínio do cache/canal | custo por slot e por consulta medido; wrap/reuso sem aceitar identidade antiga |
+| Localidade e limite | blocos contíguos limitados; estado explícito entregue às funções | teto por pipeline e sessão; sem alocação por draw após aquecimento |
+
+### 3.1 Camadas concêntricas e direção das dependências
+
+Os círculos abaixo descrevem **dependência de código**. L0 a L6 de `architecture-plan.md` 3 descrevem áreas funcionais;
+não são níveis de inclusão nem uma sequência para este draw. Memória, sincronização e apresentação continuam com seus
+contratos e donos; não são substituídos por estes círculos.
+
+| Círculo (de dentro para fora) | Responsabilidade | Pode conhecer | Não pode conhecer |
 | --- | --- | --- | --- |
-| veloz × confiável | o acerto é validado **pelo conteúdo que o resultado usou** (os bytes lidos e a geração de cada recurso), não por um aviso de escrita que pode faltar | uma comparação de ~0,1 µs por draw (hipótese) | pula a derivação sem poder ficar mais velho do que o caminho de hoje fica |
-| veloz × maleável | o caminho de hoje é o **construtor** do draw guardado: na falta ele roda e o resultado é gravado. Regra nova de um jogo novo entra nele, num lugar só | o caminho de hoje continua vivo | uma implementação da semântica, não duas |
-| maleável × confiável | as leituras passam por um **leitor que anota** o que leu (dependência por construção); o modo `verify` roda os dois caminhos e compara | uma indireção nas leituras do preparo do draw | quem acrescenta uma leitura não esquece a dependência; divergência é contada, nunca silenciosa |
-| idempotente | **validar** não tem efeito; **aplicar** é "garanta que está em dia" e roda em todo uso, com acerto ou sem | o aplicar continua por draw | repetir é inofensivo; nada depende de um aviso chegar exatamente uma vez |
-| estável × veloz | recurso referenciado por **índice e geração do slot**, não por época global | 4 bytes por slot, um incremento ao liberar | o que muda só invalida quem o usa |
-| veloz × exato | onde colidirem, política L4: o padrão é o rápido que a medida sustenta, o exato continua selecionável e há contador de quando o relaxamento age (`AGENTS.md` 4.1) | uma política por colisão | decisão reversível por variável, sem recompilar |
+| Núcleo de regras e dados | valores do estado, testemunhas, referências tipadas, comparação, motivos de falta e limites | tipos comuns, bytes possuídos, spans com validade delimitada | Vulkan, pipeline concreto, ponteiro persistente de host, cache concreto, locks, ambiente e log |
+| Caso de uso do draw | escolher acerto/falta, chamar resolver, validar e aplicar; decidir descarte e modo `verify` | núcleo e contratos de leitura/recursos/execução que ele próprio define | `vk::*`, layout de descriptor buffer, internals dos caches e leitura de `EDEN_POLICY` |
+| Adaptadores | capturar estado do motor; ler memória; resolver recursos; executar preparação, barreiras e emissão; formatar diagnóstico | contratos internos e implementações existentes de memória, caches e backend | decidir uma segunda regra de validade ou uma política por título |
+| Composição e infraestrutura | conectar adaptadores, política efetiva, pipeline, armazenamento e fim de sessão | todos os contratos necessários à montagem | empurrar tipos concretos para a API interna |
+
+Dependências de código permitidas: **composição → adaptadores → contratos do caso de uso → núcleo**; o caso de uso
+também depende do núcleo. Uma chamada do caso de uso ao adaptador atravessa um contrato definido dentro: fluxo de
+execução para fora não cria dependência de código para fora. Os adaptadores de memória, recursos e Vulkan são pares,
+coordenados pelo caso de uso; não ganham dependências circulares entre si.
+
+Aplicação mínima em C++: valores e funções/templates onde bastarem, contratos pequenos por capacidade. Injeção na
+montagem por referência ou parâmetro de template; não exige interface virtual, service locator, novo ECS ou nova RHI.
+Os nomes e arquivos dos contratos fecham por etapa após a revisão, reaproveitando os pontos da seção 2.
+
+### 3.2 Fronteiras: dados, contratos e propriedade
+
+| Fronteira | Entrada e saída propostas | Quem possui e o que garante |
+| --- | --- | --- |
+| Leitura com captura | estado/faixas solicitadas → bytes observados, dependências e condição de leitura | adaptador usa a autoridade atual de memória/coerência; cópia retida pertence ao pacote; não devolve ponteiro de host persistente ao núcleo |
+| Consulta de recursos | referência tipada (domínio, índice, geração) → vivo/inválido e versão pertinente | cache possui slot e geração; consulta não prepara nem toca LRU; reuso, reset e troca de canal não ressuscitam referência antiga |
+| Resolução | entradas observadas → descrição lógica da seção e testemunhas, ou motivo de não guardar | caminho atual, separado de seus efeitos por uso; criação de recurso permanece no cache e pode ter efeitos de manutenção |
+| Aplicação | descrição lógica validada e contexto deste uso → resultado ou erro | adaptadores chamam as operações existentes de coerência e backend, na ordem exigida; erro nunca vira acerto |
+| Observação | resultado/motivo → contadores e log | adaptador externo; o núcleo devolve valores, sem consultar `BackStats::Enabled()` nem o logger |
+
+O pacote interno descreve referências, bindings, faixas e acessos de leitura/escrita em tipos neutros. Bytes de
+`VkDescriptor*`, handles Vulkan, endereços e offsets com lifetime da API são artefatos do adaptador Vulkan, guardados
+fora do pacote lógico. Seus carimbos próprios de validade e aposentadoria são obrigatórios se forem reutilizados.
+Não se cria um IR gráfico universal: só se representa o necessário à seção otimizada.
+
+O armazenamento é explícito e mutável; validar é função das testemunhas e dos fatos observados, sem I/O nem efeitos.
+Obter fatos pode consultar memória e caches sob o contrato de leitura. Resolver e aplicar têm estado e efeitos nos
+adaptadores; chamá-los de funções puras seria incorreto. A captura registra cada leitura sem impor despacho virtual.
+A política efetiva chega como valor ao caso de uso; os círculos internos não leem variáveis de ambiente.
+
+### 3.3 Regras de evolução e critérios arquiteturais
+
+- Alterar Vulkan muda o adaptador e a composição; alterar a validade muda o contrato responsável e seus casos. Uma
+  regra do hardware descoberta por um jogo entra no construtor/contrato existente, nunca em outro caminho por título.
+- Dependências de uma seção são dados explícitos. DP2 não introduz frame graph para reordenar comandos: barreiras,
+  feedback, aliases, queries e comandos continuam respeitando a ordem do hardware emulado.
+- O desenho fechado de cada etapa lista tipos que cruzam fronteiras, donos, locks, lifetime, erro, caminho afetado
+  e custo desligado. Falta de testemunha torna a seção não guardável e executa o caminho atual com motivo contado.
+- A compilação dos casos reais do núcleo sem backend e o exame dos includes/assinaturas conferem a direção das
+  dependências. Stubs de Vulkan ou réplicas da validação não provam essa separação.
 
 ## 4. O draw guardado
 
 ### 4.1 Três operações
 
-1. **Resolver** (o código de hoje): lê estado do motor, memória do jogo e caches; pode criar o recurso que falta;
-   devolve ids, bindings e o payload de descritores. Repetir dá o mesmo resultado.
-2. **Validar** (novo, sem efeito): confere as testemunhas gravadas com o resultado. Tudo igual: o resultado vale.
-3. **Aplicar** (o que hoje está misturado ao resolver): os efeitos por uso, cada um do tipo "garanta": enviar a imagem
-   que a CPU sujou, sincronizar aliases, sincronizar o buffer sujo, marcar o que este draw escreve, tocar a LRU.
+1. **Resolver:** usa o construtor atual para obter a descrição lógica e capturar as entradas que a determinaram.
+   Pode criar recursos pelo cache; não é puro. A extração separa os efeitos por uso hoje chamados na resolução.
+2. **Validar:** compara as testemunhas com fatos observados válidos. Não grava comandos, não cria recurso, não toca
+   LRU nem sincroniza dados; devolve acerto ou falta com motivo.
+3. **Aplicar:** executa os efeitos deste uso com funções existentes: preparação de imagem, aliases, sincronização
+   de buffer, marcação de escrita, feedback, barreiras, observadores e emissão no ponto original.
 
-Draw com acerto: validar e aplicar. Draw sem acerto: resolver (gravando), aplicar. O que hoje roda entre os dois
-(`CheckFeedbackLoop`, barreiras, observadores como `DiscardWatch::ObserveGpuRead`) é inventariado no desenho fechado
-de cada seção: ou está no aplicar, ou há prova de que não depende do uso.
+Acerto: observar, validar e aplicar. Falta ou `off`: resolver e aplicar. `verify` escolhe um resultado antes de aplicar
+(4.5). Consultas de coerência que precisem de efeitos para obter bytes corretos pertencem ao contrato de leitura e
+continuam na posição exigida; não são escondidas em validar.
+
+Idempotência vale para operações "garanta que está em dia" dentro do mesmo contexto de uso; **não** autoriza repetir
+emissão de draw, query, marcação ou evento. O desenho fechado inventaria a ordem por seção e confere se preparar um
+alias ou buffer invalida uma referência: nesse caso ela é resolvida de novo antes de emitir, ou a seção não é guardada.
+O inventário inclui `CheckFeedbackLoop`, barreiras e `DiscardWatch::ObserveGpuRead`; comparar payload não o substitui.
 
 ### 4.2 Testemunhas: o que um resultado guarda para poder ser validado
 
-| Tipo | Guarda | Valida por | Cobre |
+| Tipo | Guarda no núcleo | Fatos fornecidos pelo adaptador | Cobre |
 | --- | --- | --- | --- |
-| Estado | os valores do estado do motor que a seção leu (bindings de cbuf usados, endereço e limite das tabelas, modos) | comparação dos valores | mudança de registrador ou de binding |
-| Memória | ponteiro de host, tamanho e os bytes lidos (palavras de handle, entradas TIC e TSC, palavra de ponteiro, raiz de tabela) | o filtro `IsRegionGpuModified` que já existe e `memcmp`; o ponteiro vale enquanto a geração de mapeamento não muda | escrita do jogo e escrita da GPU já registrada |
-| Recurso | id e geração do slot (view, imagem, sampler, buffer) | comparação da geração | recurso apagado ou recriado |
-| Versão | carimbo de escrita do buffer, quando os bytes vieram de volta da GPU | comparação do carimbo | produtor na GPU (`speed-round.md` V10.6, lição 3) |
-| Global | serial do que muda raramente (reescala, canal, limites do dispositivo) | comparação | mudança de modo |
+| Estado | valores realmente lidos (bindings de cbuf, tabelas, limites, modos) | estado deste uso | mudança de registrador/binding |
+| Memória | identidade do espaço, faixa, bytes copiados e identidade do mapeamento | bytes cuja leitura é válida e condição de coerência da faixa | escrita da CPU e produtor GPU registrado |
+| Recurso | domínio, tipo, índice e geração, mais versão de conteúdo quando necessária | existência e carimbos do cache dono | destruição/reuso; mudança de conteúdo não é geração de slot |
+| Versão | proveniência e versão exigida quando houver produtor GPU | versão disponível, conclusão e publicação pertinentes ao consumidor | produtor processado não equivale a bytes concluídos/publicados |
+| Global | contexto raro pertinente (reescala, canal, limites) | contexto atual | mudança de modo |
 
-- **O que não tem testemunha não é guardado:** a seção fica "não guardável" naquele draw, contada por motivo.
-- **A memória lida é a de agora, como hoje.** O defeito do Bananza (a versão certa é a do ponto de espera, não a do
-  instante) não é consertado nem agravado aqui; o leitor é o lugar único onde esse conserto entrará.
-- **Geração por slot (DP1):** os vetores de slots dos caches ganham um contador por posição, que sobe quando a posição
-  é liberada. Dono: o cache, sob a trava dele; leitor: a trás, com as duas travas na mão como hoje.
+- **O que não tem testemunha não é guardado**, contado por motivo. Hash serve à busca, nunca é prova de igualdade;
+  aceitar um acerto exige comparação completa das entradas e identidades que a seção usou.
+- `IsRegionGpuModified` continua filtro da autoridade atual; resultado negativo não substitui bytes nem testemunhas.
+  Ponteiro de host, se memoizado, fica privado do adaptador; mapeamento e lifetime são conferidos **antes** de dereferir.
+  A extração não promete corrigir a corrida herdada de `MapGeneration` (2); o fechamento deve mostrar leitura segura
+  para o ponteiro retido, ou usar leitura/cópia pelo caminho existente sem reter esse ponteiro.
+- **Versão consumida:** preserva-se a seleção de bytes do caminho atual. O contrato de leitura é o ponto de integração
+  da regra de versão dos pontos de espera (`gpu-produced-data-plan.md` 15.17); não cria outra autoridade de coerência.
+  Igualdade de bytes agora não prova que são a versão exigida pelo guest. Falta de proveniência necessária impede
+  guardar; DP2 não se declara conserto do defeito do Bananza nem exatidão além do caminho atual.
+- **DP1:** cache possui geração sob a trava existente; trás consulta com os locks de hoje, na ordem de hoje. Definir
+  incremento no descarte/reuso, reset de cache/canal e wrap no desenho fechado. Antes de repetir uma identidade,
+  invalidar seus consumidores; geração não é fence e não mantém recurso vivo na GPU. Os 4 bytes por slot são proposta
+  a confirmar; aposentadoria da GPU continua no mecanismo existente.
 
 ### 4.3 Onde mora e como é achado
 
-- No objeto do pipeline, em memória contígua (um bloco por pipeline, liberado com ele); sem alocação por draw.
-- Primeira tentativa: o último uso do mesmo pipeline. Se a simulação de DP0 mostrar alternância (o mesmo pipeline com
-  materiais diferentes em sequência), N posições achadas por um hash do estado e dos bytes seletores. O tamanho sai da
-  medida, com teto de memória declarado e despejo do menos usado.
+A composição associa ao pipeline um bloco contíguo de pacotes lógicos, sem exigir que o núcleo inclua a classe do
+pipeline. O pipeline possui o armazenamento; os caches possuem os recursos. Referência guardada não impede despejo.
+Os artefatos Vulkan ficam no adaptador, com lifetime próprio; destruir o pacote não antecipa liberação na GPU.
+
+Primeira tentativa: último uso do mesmo pipeline. DP0 decide se N posições por hash de seletores pagam o custo;
+colisão sempre confere entradas. Antes de implementar, fechar capacidade por seção, teto por pipeline **e sessão**,
+limite de bytes capturados, crescimento e despejo. Ao exceder, caminho atual com motivo contado, sem alocação
+inesperada por draw. O bloco pode nascer no primeiro uso e ser reutilizado; não usa frame allocator para dados que
+precisam sobreviver ao quadro. Layout AoS/SoA é escolha por acesso medido, não exigência de ECS.
 
 ### 4.4 Seções independentes
 
-Texturas (handles, views e samplers, payload de imagem: 3,19 µs hoje), storage (0,80), buffers (parte de 0,89) e
-uniformes (1,12). Cada seção tem as suas testemunhas e é validada sozinha: a de uniformes muda a cada draw sem derrubar
-a de texturas. Dentro de uma seção nunca se recompõe metade nova com metade velha (`speed-round.md` V10.6, lição 2).
+Texturas (handles, views e samplers: 3,19 µs hoje), storage (0,80), buffers (parte de 0,89) e uniformes (1,12).
+Cada seção tem testemunhas próprias; uniformes mudarem não derruba texturas. Não se mistura metade velha com metade
+nova dentro de uma seção. Dependência cruzada real (buffer que contém handles, alias, mapeamento) é registrada e
+invalida todos os resultados afetados; seção independente não significa coerência independente.
 
 ### 4.5 Conferência e contadores
 
-- `draw_packets=verify`: em todo acerto, resolve de novo e compara ids, bindings e bytes do payload. Divergência:
-  contador, linha de log com orçamento (pipeline, seção, tipo da testemunha que deveria ter pegado), o resultado novo
-  é o usado e aquele pipeline deixa de guardar até o fim da sessão (mudança automática só para o lado seguro).
-- Toda falta diz o motivo (primeiro uso, tipo de testemunha, não guardável, despejo): a linha do relatório explica a
-  taxa de acerto sem perfil.
-- Na nuvem: o núcleo (testemunhas, validação, a estrutura contígua) é cabeçalho puro com casos, mutações e TSan; um
-  oráculo diferencial compara "sempre resolver" com "guardar" em sequências sintéticas com escritas no meio.
+- `draw_packets=verify`: no acerto, recalcula pelo construtor de referência sobre entradas equivalentes e compara
+  referências, bindings e conteúdo lógico; artefatos Vulkan têm comparação no adaptador. Efeitos por uso e emissão
+  executam **uma vez**, com o resultado escolhido. Se a referência não puder ser separada dos efeitos, essa seção
+  não entra até existir um procedimento diferencial que preserve a ordem sem duplicá-los.
+- Divergência: usa o resultado novo, conta e registra (pipeline, seção, testemunha), desliga a retenção daquele pipeline
+  até o fim da sessão. Falta por primeiro uso, testemunha, limite, despejo e não guardável tem motivo distinto.
+- Testes no núcleo real: comparação de bytes, colisão de hash, gerações, reuso/reset/wrap, limites e invalidação
+  cruzada. Oráculo diferencial em sequências com escritas; adaptadores falsos conferem ordem e quantidade de efeitos,
+  incluindo acerto, falta e `verify`. Casos dos adaptadores reais e imagem no Windows cobrem a fiação que o núcleo não vê.
+- Reaproveitar harnesses da seção 2; casos novos derrubados por mutação. TSan cobre acessos concorrentes reais de
+  publicação/adaptadores quando existirem; rodar só o validador puro não prova ausência de corrida na integração.
 
 ### 4.6 Política
 
-`draw_packets = off | on | verify` (L4). Padrão `off` no primeiro build. Passa a `on` no `dev` quando, nos quatro jogos
-de referência, `verify` der zero divergência e a sacada mostrar ganho acima do ruído; o A/B fica devido antes do
-`main`. Enquanto o padrão for exato por conteúdo não há relaxamento a declarar; um modo que confie em época em vez de
-comparar bytes, se a medida o pedir, entra como mitigação de `AGENTS.md` 4.1, com nome que diga o que ele pula.
+`draw_packets = off | on | verify` (L4), entregue à composição como valor. Padrão inicial `off`. Passa a `on` no `dev`
+quando, nos quatro jogos de referência, `verify` der zero divergência, imagem/workload equivalentes e a sacada mostrar
+ganho acima do ruído; A/B devido antes do `main`. A comparação é exata quanto às entradas observadas, com as limitações
+do caminho atual descritas em 4.2. Confiar só em época em vez de comparar bytes, se a medida pedir, exige mitigação de
+`AGENTS.md` 4.1, com nome que diga o que pula; comandos continuam exatos em todos os modos.
 
 ## 5. Escritas de registrador em bloco (DP5)
 
@@ -122,7 +211,16 @@ de sujeira de cada uma, em ordem, sem chamada virtual nem o `switch`. Gatilhos c
 exatos. O tamanho sai de DP0: escritas por macro, parcela fora da máscara de execução, tamanho das corridas e
 nanossegundos por entrada sem o que ela dispara (linhas `Front macro writes` e `Back thread ring by engine`).
 
+Aplicação das fronteiras propostas: classificar métodos reaproveita `front_method_class.h`; a frente monta dados de
+escritas, sem consultar caches/scheduler; o anel transporta o bloco; a trás aplica sombra, dirty e efeitos na ordem
+original. O desenho fechado define quem possui o bloco até o consumo e como ele é reutilizado. O núcleo que decide
+se uma corrida pode ser agrupada recebe métodos/valores; não inclui `GpuSplit`, motor concreto ou Vulkan. A extração
+não muda os donos das threads nem transforma gatilho em escrita simples.
+
 ## 6. Custos fixos por draw (DP4 e DP6)
+
+Cada item fica no dono existente; o caso de uso só recebe o resultado. Nenhum filtro ou memo cria outra autoridade
+para dizer se memória está em dia, nem presume que uma nova alocação Vulkan preserva endereço antigo.
 
 - **`FlushCaching`:** 58 mil lotes por segundo, cada um com duas travas. Se a linha `Flush caching batches by origin`
   mostrar que a maioria não toca imagem nem buffer registrado, um filtro negativo por página (o padrão de CQ4) antes
@@ -132,28 +230,34 @@ nanossegundos por entrada sem o que ela dispara (linhas `Front macro writes` e `
   (`gpu-contract-inventory.md` 7.9.37, P5).
 - **Chave do pipeline** recalculada só quando um registrador dela muda (`perf-ledger.md` 8.4, E4): risco de imagem, entra
   com a comparação das duas chaves no modo `verify`.
-- **LRU** tocada uma vez por quadro (E7); fatos fixos por pipeline calculados na criação (E6, CQ6), junto de DP2.
+- **LRU** tocada uma vez por quadro (E7), se preservar a política de retenção do cache; não é regra do núcleo do draw.
+  Fatos fixos por pipeline calculados na criação (E6, CQ6), junto de DP2.
 
 ## 7. Etapas, portões e o que cada rodada decide
 
 | Etapa | Classe | Portão (o que precisa estar medido) | Teto de ganho (hipótese; por draw, vezes a taxa de acerto) |
 | --- | --- | --- | --- |
 | DP0: contadores (V10.3) e **simulação** | localizada, só estatística | build MSVC do `dev` | nenhum; decide o resto |
-| DP1: geração por slot | contrato (dono: os caches) | nenhum; não muda comportamento | nenhum; habilita |
-| DP2: seção de texturas | contrato | acerto simulado da seção ≥ ~50% em pelo menos dois jogos | ~2,7 µs |
+| DP1: geração por slot | contrato (dono: os caches) | desenho revisto de identidade, descarte e wrap; comportamento de draw preservado | nenhum; habilita |
+| DP2: seção de texturas | contrato | recorrência simulada ≥ ~50% em pelo menos dois jogos; contrato de leitura e efeitos fechado | ~2,7 µs |
 | DP3: storage e buffers | contrato | DP2 limpo no `verify`; acerto simulado das seções | ~1,3 µs |
 | DP4: uniformes | contrato (toca T4.3) | bytes iguais ≥ ~30%, ou falta por endereço dominante | ~1 µs |
 | DP5: macro em bloco | contrato (comandos exatos) | parcela fora da máscara e corridas que paguem o bloco | (ns por entrada − ns no bloco) × escritas; até ~5 ms por quadro |
-| DP6: custos fixos | localizada, um commit por item | a linha de cada um | ~0,5 a 1 µs |
+| DP6: custos fixos | classe por efeito; LRU/chave podem ser contrato; um commit por item | a linha de cada um e prova da semântica preservada | ~0,5 a 1 µs |
 
 - **Simulação (o que falta em DP0):** com as estatísticas ligadas, por pipeline e por seção, uma lista dos últimos 8
   hashes distintos; a cada draw conta em que posição o hash atual estava (1, até 2, até 4, até 8, fora). Dá a taxa de
-  acerto de guardar 1, 2, 4 ou 8 resultados por pipeline, sem construir nada. Mais a recorrência entre quadros (o hash
-  apareceu no quadro anterior). Uma linha de log; o custo é da partida de medida.
+  recorrência estimada para 1, 2, 4 ou 8 resultados por pipeline. Mais a recorrência entre quadros (o hash apareceu no
+  quadro anterior). É estimativa: colisão, testemunhas ausentes e recurso invalidado podem reduzir o acerto real;
+  hashes iguais não autorizam reutilizar nada. Uma linha de log; o custo é da partida de medida.
 - **Rodada de DP0:** Ocarina na sacada e na cabana, FE na praça, Bananza na caverna, uma partida de cada com
   `EDEN_BACK_THREAD_STATS=3` e `EDEN_TEXTURE_TABLE_STATS=1`. Não valem como medida de velocidade.
-- **Ordem:** DP0 e DP1 já; depois o maior entre DP2 e DP5 pela medida; DP3, DP4 e DP6 conforme os portões. Cada etapa é
-  um build do usuário com `verify` e A/B na sacada no mesmo dia.
+- **Ordem:** DP0 agora; DP1 prepara-se em paralelo à medida, após revisão do seu contrato; depois o maior entre DP2
+  e DP5 pela medida; DP3, DP4 e DP6 conforme portões. DP2/DP3 usam `verify`; demais etapas usam seu teste diferencial.
+  Cada mudança de comportamento/custo pede build do usuário e A/B pertinente, no mesmo dia.
+- **Portão arquitetural comum:** cada fechamento traz a matriz de fronteiras de 3.2 aplicada à seção, lista de efeitos
+  em ordem, limites numéricos, erro, custo desligado e prova de que o núcleo compila sem backend. O plano continua em
+  desenho até a revisão; DP0 já especificado abaixo continua somente estatística, sem implantar a arquitetura inteira.
 - **Conta de teto, não previsão:** DP2 e DP3 a 80% de acerto, DP5 e DP6 no meio da faixa: ~12 a 15 ms dos 51 da sacada.
 
 ### 7.1 DP0, simulação: especificação (planejador, 2026-11-14; classe localizada, só estatística; sobre `2eee4220`)
@@ -166,6 +270,9 @@ nanossegundos por entrada sem o que ela dispara (linhas `Front macro writes` e `
   último uso de cada um; (2) a cada draw comparado, conta a posição em que o hash atual estava (1, até 2, até 4, até 8,
   fora) e, nos achados, a idade (mesmo quadro, quadro anterior, mais velho); move o hash para a frente; (3) uma linha
   nova no relatório, depois de `Draw coherence`, no mesmo grupo e nível dela, com as taxas por campo.
+- **Fronteira:** o acumulador em `draw_path_stats.h` recebe hashes e índice de quadro como valores; o chamador Vulkan
+  calcula/captura e o relatório externo imprime. Não recebe pipeline concreto, cache, logger ou política. Os cinco
+  campos de 7.1 são aproximação estatística, não testemunhas completas de DP2.
 - **Dono, thread e lifetime:** estado no pipeline, ao lado de `coherence_last`, escrito só pela trás e só com as
   estatísticas ligadas; alocado no primeiro draw medido do pipeline; morre com ele.
 - **Não muda:** nenhum comportamento; o texto das linhas existentes; o custo com as estatísticas desligadas.
@@ -199,15 +306,27 @@ nanossegundos por entrada sem o que ela dispara (linhas `Front macro writes` e `
   GPU ler (`gpu-produced-data-plan.md` 15.12); pede sinalização exata de conclusão primeiro.
 - **Segurar as travas dos caches por vários draws; terceira thread; juntar a gravação do Vulkan:**
   `perf-ledger.md` 8.5 já decidiu, e nada aqui muda as premissas.
-- **Trocar o backend:** o Vulkan worker está em 20% de um núcleo (`speed-round.md` V10.1).
+- **Trocar o backend:** o Vulkan worker está em 20% de um núcleo (`speed-round.md` V10.1). A fronteira neutra preserva
+  a possibilidade de mudar API; não exige portar nem redesenhar todos os backends agora.
+- **ECS, work-stealing, triple buffering e timestep fixo:** o texto de engines inspira localidade e fronteiras, mas
+  esses mecanismos não têm gargalo/requisito demonstrado aqui. Donos de thread e a ordem do guest continuam os mesmos;
+  snapshot é do uso observado, não licença para consumir o quadro anterior.
+- **Frame graph e fallback visual genérico:** sem reordenar comandos do guest ou mascarar shader recusado com textura
+  padrão. Falhas têm resultado/diagnóstico explícito; falha de memo usa o construtor atual. Hot reload não é objetivo.
+- **Asserts como única defesa:** builds de produção também recusam referência inválida e contam o motivo; assertions
+  e validation layers complementam os contratos, não são a garantia de correção.
 
 ## 10. Riscos e o que derrubaria
 
-- **Efeito por uso esquecido no aplicar** (o risco maior): o `verify` compara resultados, não efeitos. Segura: o
-  inventário por seção no desenho fechado, o aplicar reaproveitando as funções de hoje (`PrepareImageView`,
-  `SynchronizeBuffer`) em vez de reescrevê-las, e a imagem nos quatro jogos.
-- **Taxa de acerto baixa** (materiais ou tabelas que mudam a cada draw): é o que a simulação responde antes de codar;
-  abaixo do portão a seção não é construída.
-- **Custo com a política desligada:** uma leitura da política por draw; medido no A/B.
-- **Derruba o plano:** a simulação abaixo dos portões nos jogos de referência; divergência no `verify` que não se
-  explique por testemunha faltante; ou ganho medido na sacada abaixo do ruído depois de DP2.
+- **Efeito esquecido ou repetido** (risco maior): `verify` de payload não prova ordem. Exige inventário, casos de
+  efeitos por acerto/falta/verify e integração real, reaproveitando `PrepareImageView` e `SynchronizeBuffer`.
+- **Ponteiro obsoleto, reuso ou versão errada:** geração de slot, mapeamento e versão de bytes são fatos distintos.
+  Identidade não retém recurso; versão não conclui GPU. Fechamento sem lifetime seguro ou proveniência é incompleto.
+- **Acoplamento por tipos ou duplicação:** pacote com `Vk*`, núcleo lendo cache concreto, regra de validade no backend
+  ou novo gerenciador paralelo viola 3.1; corrigir a fronteira antes de entregar a etapa.
+- **Taxa de acerto baixa:** simulação responde recorrência antes de codar; acerto real inclui todas as testemunhas.
+  Abaixo do portão não se constrói a seção; simulação não mede ganho nem certifica correção.
+- **Custo residual:** política `off` mantém uma leitura por draw proposta; não aloca/captura/testemunha nesse caminho.
+  `on` observa entradas e aplica efeitos em todo uso; custo de indireções, cópias e memória retida entra no A/B.
+- **Derruba o plano:** simulação abaixo dos portões; divergência sem explicação por testemunha faltante; ganho da
+  sacada abaixo do ruído após DP2; regressão de imagem ou custo acima do orçamento nos jogos que passam pelo caminho.

@@ -10,6 +10,7 @@ que a sessão seguinte do planejador precisa para continuar.
 - Em curso: nenhum. Os docs foram enxugados em 2026-11-14 (`AGENTS.md` 10; `tools/docs-check`).
 - Próximo passo: escrever em `inbox/reviewer.md` o pedido de revisão dos diffs da rodada de velocidade (`plan.md` 1,
   item 2) e ler a entrega da etapa 1 das command lists quando chegar (item 1).
+- Caminho do draw: revisão das fronteiras e dos portões em `draw-path-plan.md` 3 e 7 antes do fechamento; continua rascunho.
 
 ## 2. Leia antes de agir
 
