@@ -1270,3 +1270,26 @@ TEST_CASE("W15 the warning of calls outside the session prints the D2 work with 
         CHECK(line.find("trabalho_d2_antes_do_inicio=0 trabalho_d2_tardio=2") != std::string::npos);
     }
 }
+
+TEST_CASE("W17 a new compute pipeline is its own kind of work, in the totals, the worst interval and the line",
+          "[frame_stats][frame_stats_work]") {
+    // docs/speed-round.md V4.3 item 5: CreateComputePipeline on the back thread, apart from the graphics builds.
+    TestHub hub{ScriptClock({0, 16'000, 140'000})};
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
+    (void)hub.Push();
+    hub.NoteWork(WorkKind::ComputeBuilt, 120'000);
+    hub.NoteWork(WorkKind::PipelineBuilt, 3'000);
+    (void)hub.Push();
+    const auto p = hub.ReadWork();
+    REQUIRE(p.has_value());
+    CHECK(p->totals == Tally({{WorkKind::ComputeBuilt, 120'000}, {WorkKind::PipelineBuilt, 3'000}}));
+    CHECK(p->totals.count[static_cast<int>(WorkKind::ImageUpload)] == 0);
+    REQUIRE(p->worst.has_value());
+    CHECK(p->worst->work.count[static_cast<int>(WorkKind::ComputeBuilt)] == 1);
+    CHECK(p->worst->work.us[static_cast<int>(WorkKind::ComputeBuilt)] == 120'000);
+    const std::string line = FormatWorkLine(*p, 1);
+    INFO(line);
+    CHECK(line.find("totais: pipelines construidos 1 (3.0 ms), recusados 0 (0.0 ms), enfileirados 0 (0.0 ms); envios de "
+                    "imagem 0 (0.0 ms); computes novos 1 (120.0 ms)") != std::string::npos);
+    CHECK(line.find("computes novos: CreateComputePipeline na thread de tras") != std::string::npos);
+}

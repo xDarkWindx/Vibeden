@@ -79,6 +79,11 @@ MUTATIONS = {
     "refusal-class-keeps-digits": ("        if (hex_prefix || (c >= '0' && c <= '9')) {", "        if (hex_prefix) {"),
     "refusal-class-keeps-hex-letters": ("(hex_prefix && ((message[i] >= 'a' && message[i] <= 'f') || (message[i] >= 'A' && message[i] <= 'F')))",
                                         "(hex_prefix && message[i] >= 'a' && message[i] <= 'f')"),
+    # docs/speed-round.md V4.3 item 5: the compute builds as their own kind.
+    "compute-not-in-tally-line": ('"envios de imagem %llu (%.1f ms); computes novos %llu (%.1f ms)",', '"envios de imagem %llu (%.1f ms)",'),
+    "compute-shows-image-count": ("static_cast<unsigned long long>(t.count[at(WorkKind::ComputeBuilt)]), ms(t.us[at(WorkKind::ComputeBuilt)]));",
+                                  "static_cast<unsigned long long>(t.count[at(WorkKind::ImageUpload)]), ms(t.us[at(WorkKind::ImageUpload)]));"),
+    "compute-coverage-not-said": ('nao sao cronometrados; computes novos: "', 'nao sao cronometrados; "'),
 }
 
 if __name__ == "__main__":
