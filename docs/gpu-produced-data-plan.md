@@ -1457,3 +1457,14 @@ chão"); (b) as paredes pretas, que podem ser outro defeito; (c) o custo do bit 
 **Próximo passo:** a medida de custo e um contador de "macro com parâmetros sujos" por jogo, que decidem entre ligar a
 releitura sempre (se o custo couber no orçamento) e uma escolha automática por comportamento observado (4.1 de
 `AGENTS.md`: só tirar as macros da frente quando a trás vir parâmetros sujos), sem nada por título.
+
+**Acréscimo (usuário, 2026-11-14):** com o bit 1, **triângulos pretos aleatórios** aparecem quando a câmera se mexe. Já
+havia sido notado no High (`history/planner-2026-11.md`, "triângulos pretos", sem investigação). **Hipótese principal
+(não demonstrada):** `RefreshParametersImpl` relê **todos** os segmentos da macro da memória atual quando **qualquer**
+um está sujo (`current_macro_dirty` é por macro, não por segmento). Um segmento que a CPU do jogo já reaproveitou para o
+quadro seguinte volta "novo demais" (o risco da seção 0, item 3), e a macro desenha com contagem ou base erradas.
+**Referência:** o Lichii (`xLichx` `nx2` `87d84d5`) tem a mesma releitura, só com a GPU em High (`maxwell_3d.cpp`
+`RefreshParametersImpl`), e nenhuma releitura em Fast; ele traz traços de draw indireto com o rótulo do jogo (`DKB
+indirect`, `vk_rasterizer.cpp` `CollectIndirectTrace`), só diagnóstico. O reset de registros indiretos dele
+(`TryNx2IndirectReset`) já existe aqui (`indirect_reset.h`). **Perguntas que separam:** os triângulos aparecem também
+em Accurate? E com `EDEN_GPU_SPLIT=0` + bit 1? O Lichii em Fast desenha o chão?
