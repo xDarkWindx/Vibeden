@@ -166,6 +166,9 @@ struct DrawThread {
     u64 uniform_bytes_hash{};
     /// V10.3 item 3 (gate G1): the handles, resolve and push images spans of draws with a compact table and without.
     DrawPathStats::TableSplit table_split{};
+    /// V10.3 item 2: the fast uniform path's copies (BindHostGraphicsUniformBuffer): from guest memory into the stream
+    /// buffer, and of native root tables; count and bytes.
+    u64 uniform_fast_calls{}, uniform_fast_bytes{}, uniform_root_calls{}, uniform_root_bytes{};
 };
 extern DrawThread draw_thread;
 
@@ -371,6 +374,8 @@ struct Shared {
     /// Inventory 7.9.37 (P4, 7.9-D25): uniform binds kept by the memo of their slot, and those translated while the memo
     /// was in use. Separate from P2 and P3: the memo only pays when a game binds the same range again on every draw.
     std::atomic<u64> uniform_memo_hits{}, uniform_memo_misses{};
+    /// docs/speed-round.md V10.3 item 2: those misses by the first part of the key that differed.
+    DrawPathStats::UniformMissCounters uniform_misses;
     // Texture cache work behind the view resolution (docs/perf-ledger.md 4, P8), from whichever thread holds its lock.
     // Uploads of guest bytes whose hash was taken: the first of an image, and those of an image uploaded before
     // (resent), of which the ones whose bytes hash as the last upload's did.

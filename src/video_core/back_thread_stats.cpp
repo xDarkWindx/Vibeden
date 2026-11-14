@@ -587,6 +587,19 @@ void Report() {
                  mismatches(BindingMemoKind::Uniform));
     }
 
+    {
+        // V10.3 item 2 (docs/speed-round.md): what the fast uniform path copies, and why the uniform memo of the line
+        // above misses. Outside that line's block: tools/storage-cache-harness extracts the block as it is.
+        DrawPathStats::UniformTotals uniform_totals;
+        uniform_totals.draws = d.draws;
+        uniform_totals.fast_calls = d.uniform_fast_calls;
+        uniform_totals.fast_bytes = d.uniform_fast_bytes;
+        uniform_totals.root_calls = d.uniform_root_calls;
+        uniform_totals.root_bytes = d.uniform_root_bytes;
+        DrawPathStats::TakeMisses(shared.uniform_misses, uniform_totals);
+        LOG_INFO(Render_Vulkan, "{}", DrawPathStats::FormatUniform(uniform_totals));
+    }
+
     // docs/native-shader-gaps.md S16.44: volume of the compute_write_order barriers, recorded on the draw thread.
     LOG_INFO(Render_Vulkan,
              "Compute write order (S16.44): compute-to-graphics barriers recorded {:.0f}/s; indirect dispatches recorded "

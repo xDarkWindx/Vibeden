@@ -33,6 +33,11 @@ public:
         valid = false;
     }
 
+    /// The key kept, or nullptr (docs/speed-round.md V10.3 item 2: why a lookup missed; statistics only).
+    [[nodiscard]] const Key* StoredKey() const {
+        return valid ? &stored_key : nullptr;
+    }
+
 private:
     Key stored_key{};
     Value stored_value{};
