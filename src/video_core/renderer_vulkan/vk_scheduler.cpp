@@ -140,6 +140,9 @@ void Scheduler::BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass
     // resources); nothing else orders those reads after the dispatch. Taken here, on the recording thread; the command
     // gets the value by copy.
     const bool after_compute = compute_write_order.TakeRenderPassBarrier();
+    if (after_compute && VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.compute_to_graphics_barriers, 1);
+    }
     Record([renderpass, framebuffer_handle, render_area, values, clear_value_count, after_compute](
                vk::CommandBuffer cmdbuf) {
         const VkRenderPassBeginInfo renderpass_bi{

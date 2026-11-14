@@ -529,6 +529,12 @@ void Report() {
                  mismatches(BindingMemoKind::Uniform));
     }
 
+    // docs/native-shader-gaps.md S16.44: volume of the compute_write_order barriers, recorded on the draw thread.
+    LOG_INFO(Render_Vulkan,
+             "Compute write order (S16.44): compute-to-graphics barriers recorded {:.0f}/s; indirect dispatches recorded "
+             "{:.0f}/s; WaitForIdle calls {:.0f}/s",
+             per_s(Take(shared.compute_to_graphics_barriers)), per_s(Take(shared.indirect_dispatches)),
+             per_s(Take(shared.wait_for_idle_calls)));
     LOG_INFO(Render_Vulkan,
              "Native storage windows (7.9.19): written bindings mark {:.2f} MiB/s (bound and not marked is "
              "'written' of the line above minus this); synchronizations of the part past the window {:.0f}/s (at "

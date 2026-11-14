@@ -479,6 +479,9 @@ struct Shared {
     std::atomic<u64> buffer_download_queued_bytes{}, buffer_download_copied_bytes{};
     /// Native compute commands recorded (not GPU completion); denominator in the same report window.
     std::atomic<u64> native_dispatches{};
+    /// docs/native-shader-gaps.md S16.44 (compute_write_order): compute-to-graphics barriers recorded before a render pass
+    /// (zero with legacy), indirect dispatches recorded (both modes), and RasterizerVulkan::WaitForIdle calls.
+    std::atomic<u64> compute_to_graphics_barriers{}, indirect_dispatches{}, wait_for_idle_calls{};
     std::atomic<u64> gpu_modified_queries{};
     std::atomic<u64> gpu_modified_true{};
     std::atomic<u64> gpu_modified_one_page{}; ///< Queries within one 4 KiB page

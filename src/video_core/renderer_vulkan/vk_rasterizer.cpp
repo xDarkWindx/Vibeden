@@ -1131,6 +1131,9 @@ void RasterizerVulkan::DispatchCompute() {
             cmdbuf.DispatchIndirect(indirect_buffer, indirect_offset);
         });
         scheduler.NoteComputeDispatch();
+        if (BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.indirect_dispatches, 1);
+        }
         note_outcome(WorkEvent::DispatchRecorded);
         dispatched = true;
         return;
@@ -1498,6 +1501,9 @@ void RasterizerVulkan::WaitForIdle() {
         flags |= VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT;
     }
 
+    if (VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.wait_for_idle_calls, 1);
+    }
     query_cache.NotifyWFI();
 
     scheduler.RequestOutsideRenderPassOperationContext();
