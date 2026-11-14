@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `bloqueado`; fechamento da etapa 1 em 15.8 responde CL-B1 a CL-B4; delta com o revisor | revisor | 15.7, 15.8 |
+| Consumidor de command lists GPU, seção 15 | `bloqueado`; CL-B1/B2 incompletos na etapa 1; CL-B3/B4 não se aplicam ao recorte síncrono, voltam no desenho da etapa 2 | planejador | 15.10 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1855,3 +1855,89 @@ Pedido do usuário: ver nos logs e perfis se o caminho de 15.8 traz efeito colat
 drenos de lista e esperas de corte com tempo, faixas marcadas por segundo; a do FE traz os mesmos contadores (esperados
 perto de zero) e o saldo contra a âncora. Se o item 2 passar do orçamento no Bananza, a etapa 2 vai a desenho com esse
 número.
+
+### 15.10 Parecer do delta de CL-B1 a CL-B4 sobre `e8db0b1` (revisor, 2026-11-14; caixa 35)
+
+**Veredito:** bloqueado. [B] abertos nesta etapa: CL-B1 e CL-B2, correções incompletas. Nenhum [B] novo independente.
+15.8 e seu complemento 15.9 foram lidos como um fechamento; não se reabre a etapa B do rascunho original.
+
+**Recorte aceito:** implementar primeiro o consumidor síncrono é decisão de escopo válida. Sem canal pendente novo,
+sem staging privado novo e usando o download existente, **CL-B3 e CL-B4 não se aplicam à etapa 1**. Isso não aprova os
+protocolos retirados para a etapa 2. `DrainBack` completo permite o uso do rasterizador pela frente; o download real
+usa `ReadDownload` (espera + invalidação). `Publish` seguido do laço de `WaitForBack`, com `consumed` adquirido,
+serve para esperar um alvo processado; publicação em blocos só amplia a espera. Reset junto das posições em stop/start
+é consistente com o recorte síncrono, sem pedido sobrevivendo à troca. Não exige importar a fila pendente da referência.
+
+- **[B] CL-B1, incompleto — o corte não prova dependência satisfeita nem cobre a primeira lista fora da janela.**
+  **Parte que melhora (verificado):** o passo 2 coloca uma espera antes do teste negativo; o bitmap inteiro do binding
+  impede a falsa ausência que vinha de usar só `use.mark`. A existência de corte de host é uma hipótese de referência
+  explicitamente declarada, o que melhora o grau da afirmação, mas não demonstra a exatidão da nova versão.
+  **O que falta:** (a) 15.8 substitui a versão de 4.2 por “antes do último ponto de espera”, permitindo ignorar produtor
+  enviado depois dele. Os casos históricos `no_dependency`/`producer_after_wait_new_page` deixam de ser requisitos
+  satisfeitos e passam a ser resultados a relatar. É mudança de contrato, não conserto daqueles casos. Aceitar esse
+  corte exige sustentar a premissa de visibilidade do hardware e definir a versão escolhida; zero diferenças num jogo
+  não demonstra essa premissa. (b) O acquire de `FenceAction` local não espera a condição: `puller.cpp`,
+  `ProcessFenceActionMethod`, tem `WaitFence` comentado e só manda `ReleaseFences` para a trás. Esperar o alvo desse
+  callback não garante que o produtor de outro canal já foi enviado/satisfez o syncpoint. A etapa 1 precisa definir
+  o comportamento desse acquire ou não usá-lo como prova de dependência satisfeita. (c) O próprio passo 5 ainda admite
+  bytes de comando produzidos fora da janela na primeira lista; o aviso não recupera os bytes. A mitigação de dados
+  de 7.9.22 não pode ser estendida a comandos sob o nome `exact` (`AGENTS.md` 4/4.1).
+  **Outro efeito do complemento 15.9 (verificado):** memorizar a consulta das páginas por geração pode poupar a busca,
+  mas não pode pular a marca de nova escrita em `gpu_modified_ranges`: um flush apaga a sujeira, sem mudar a geração
+  das páginas de lista. Além disso, `DownloadBufferMemory` começa em `memory_tracker.ForEachDownloadRangeAndClear`;
+  adicionar só uma interseção ao conjunto de intervalos não basta se o tracker não a considera suja para download.
+  **Fecha quando:** fechar e justificar o corte/condição que autoriza o negativo, incluindo outro canal e o acquire
+  de syncpoint; preservar comportamento definido nos casos sem dependência conforme o contrato escolhido, sem chamar
+  hipótese de prova. Recuperar bytes fora da janela desde a primeira lista ou recusar/suspender explicitamente a
+  execução cuja versão não se pode garantir, sem executar comando conhecido como incompleto. Garantir que cada nova
+  escrita nas páginas candidatas chega aos dois mecanismos que habilitam o download; memoização pode eliminar busca,
+  não esses efeitos. Casos dirigidos: primeira leitura fora da janela, nova escrita após flush com a mesma geração,
+  produtor posterior ao corte, acquire ainda não satisfeito e produtor de outro canal.
+
+- **[B] CL-B2, incompleto — sujeira atual não é proveniência das palavras da entrada.** (Verificado no passo 4a–c
+  e em `BufferCache::DownloadBufferMemory`/`WriteMemory`/`OnCPUWrite`.) A composição resolve H0+A1 apenas enquanto A1
+  continua nas faixas sujas e disponível no host. **Contraexemplo que a regra do desenho permite:** duas entradas já
+  submetidas têm A0 na cópia, P escreve A1 antes do corte de ambas, sem reescrita intermediária. O primeiro positivo
+  guarda a faixa, faz flush e compõe A1. O flush subtrai a faixa. O segundo continua positivo pelo bitmap pegajoso,
+  mas 4a encontra conjunto vazio e 4c escolhe A0 do snapshot. Ambos deveriam consumir A1, inclusive pela nova versão
+  de 15.8. Uma leitura anterior da CPU que descarregue a faixa produz a mesma perda de proveniência.
+  **Reuso CPU ainda não resolvido:** quando `WriteMemory` retira uma faixa depois de reuso, escolher A0 da submissão
+  não recupera A1 do produtor anterior ao corte. E a afirmação “uma escrita CPU já tira a faixa” não vale em geral:
+  `OnCPUWrite` retorna `true` para escrita segurada sem chamar `WriteMemory`; `CachedWriteMemory` aplica esse aviso
+  depois. Confundir notificação, gravação guest e upload omite a janela que o modelo existente já separa.
+  **Retomada/remapeamento:** usar toda a memória atual sem snapshot e traduzir pelo mapeamento atual “como hoje”
+  mantém os riscos anteriores; não os transforma em contrato exato. Não há identidade que ligue as palavras originais,
+  o produtor e o mapeamento no novo passo 4.
+  **Fecha quando:** fechar uma proveniência/validade que sobreviva a downloads e reuso e permita compor a versão
+  definida para cada entrada, inclusive depois de flush anterior, retomada e mudança de mapeamento. O conjunto de
+  sujeira pode continuar decidindo downloads, mas não pode ser o único registro de quais palavras substituem o snapshot.
+  Se uma versão não estiver disponível, declarar um terminal seguro, sem executar palavras de época indefinida.
+  Ampliar os testes existentes com dois fetches submetidos antes de P separados por flush, CPU-read que limpa a faixa,
+  reuso com aviso segurado ainda não aplicado, remapeamento e retomada. O oráculo precisa preservar A1, sem ser uma
+  réplica que derive o esperado do mesmo conjunto de sujeira.
+
+**Sobre CL-D1/D2 e 15.9:** deixas incorporadas por decisão do planejador; não pedem rodada própria. A preocupação
+com o custo do bitmap inteiro é pertinente: os contadores de `ApplyNativeStorageEffects` somam `binding_size`,
+não bytes comprovadamente gravados pelo shader. Converter o volume em páginas/64 é uma estimativa da varredura ingênua,
+não medição de custo da implementação ainda inexistente. O conjunto de faixas memorizadas e sua geração podem reduzir
+esse custo; precisam conservar os efeitos de CL-B1 e declarar crescimento/limpeza. A atribuição das lascas continua
+hipótese, como o fechamento corrigiu.
+
+- **[D] CL-D3 — rastreabilidade e grau das medidas de 15.9.** A partida Bananza `131909`/`547225b` citada na tabela
+  não está entre os logs/índice guardados nesta ponta; a pasta de Bananza nova contém a captura. Portanto os números
+  dela foram lidos como relato do planejador, não medida reproduzida pelo revisor. Guardar a fonte usada na análise
+  conforme `AGENTS.md` 2 ou apontar precisamente o artefato. Os 0,2% da diferença inclusiva/exclusiva de `Step` também
+  não demonstram que uma tradução e uma leitura atômica nova “cabem nisso”; tratar essa frase como estimativa até A/B.
+- **Limite do aceite diagnóstico:** `EDEN_LIST_DIAG=cmd` publica `AMG-not-proven`, `limited-dependency` e cobertura
+  limitada de produtores (`dma_pusher.cpp`, `cmd.h`). Zero diferenças só é útil com entradas efetivamente comparáveis,
+  sem indisponibilidade/timeout/época inválida e com o mesmo corte. Não prova cobertura dos negativos nem de produtores
+  excluídos pelo passo 6; não fecha CL-B1/B2. Produtor realmente independente e fora da entrega pode continuar como
+  risco preexistente, mas não pode ser usado para justificar ler dado velho num caminho vendido como exato.
+- **Fora do delta:** nenhum novo bloqueante de produto. Os pontos acima são os requisitos de CL-B1/B2 e consequências
+  dos novos mecanismos de corte/composição/memoização, não pedido de implementar a etapa 2 agora.
+
+**Rodou:** só leitura de 15.8/15.9, dos símbolos locais citados, dos contratos/modelos existentes e dos índices de logs;
+`git diff --check` limpo. **Não rodou:** testes/modelo antigos, mutações, MSVC, GPU, jogo ou A/B: não há implementação
+nova a testar; os contraexemplos são intercalações deduzidas do protocolo. O acesso ao xLichx mantém o limite de 15.7
+(404 anterior; `add_repo` não disponível nesta sessão); não foi repetida a tentativa nem atribuída confirmação nova
+à ponta da referência. Próximos ids permanecem CL-B5/D4. Volta só o delta de CL-B1/B2 e o que ele tocar.
