@@ -219,11 +219,42 @@ void MemoryManager::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) 
     rasterizer = rasterizer_;
 }
 
+// docs/speed-round.md V8.3: the writer's side of the DeviceContiguousSize memo, for one change of [gpu_addr,
+// gpu_addr + size). It drops the runs the change touches and marks the change in progress before the first write of the
+// table (constructor) and drops them again and clears the mark after the last one (destructor, also on an early return
+// or an exception). Each takes only the memo's mutex, briefly, under the command map mutex when it exists.
+class MemoryManager::ContiguousChange {
+public:
+    ContiguousChange(MemoryManager& manager_, GPUVAddr gpu_addr_, std::size_t size_)
+        : manager{manager_}, gpu_addr{gpu_addr_}, size{size_} {
+        const std::size_t dropped = manager.contiguous_runs.BeginChange(gpu_addr, size, manager.big_page_size);
+        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.contiguous_mapping_changes, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.contiguous_runs_dropped, dropped);
+        }
+    }
+    ~ContiguousChange() {
+        const std::size_t dropped = manager.contiguous_runs.EndChange(gpu_addr, size, manager.big_page_size);
+        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.contiguous_runs_dropped, dropped);
+        }
+    }
+    ContiguousChange(const ContiguousChange&) = delete;
+    ContiguousChange& operator=(const ContiguousChange&) = delete;
+
+private:
+    MemoryManager& manager;
+    GPUVAddr gpu_addr;
+    std::size_t size;
+};
+
 GPUVAddr MemoryManager::Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size, PTEKind kind, bool is_big_pages) {
     std::unique_lock<std::shared_mutex> command_lock;
     if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
     // Inventory 7.9.37 (P1): declared after the lock, so the exit bump happens before it is released.
     const auto change = mapping_generation.Change();
+    // V8.3: after the generation's change, so it closes before the exit bump (after the op's last write).
+    const ContiguousChange contiguous_change{*this, gpu_addr, size};
     if (is_big_pages)
         return BigPageTableOp(gpu_addr, dev_addr, size, kind, EntryType::Mapped);
     return PageTableOp(gpu_addr, dev_addr, size, kind, EntryType::Mapped);
@@ -234,6 +265,7 @@ GPUVAddr MemoryManager::MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_b
     if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
     // Inventory 7.9.37 (P1): declared after the lock, so the exit bump happens before it is released.
     const auto change = mapping_generation.Change();
+    const ContiguousChange contiguous_change{*this, gpu_addr, size}; // V8.3, as in Map
     if (is_big_pages)
         return BigPageTableOp(gpu_addr, 0, size, PTEKind::INVALID, EntryType::Reserved);
     return PageTableOp(gpu_addr, 0, size, PTEKind::INVALID, EntryType::Reserved);
@@ -247,6 +279,7 @@ void MemoryManager::Unmap(GPUVAddr gpu_addr, std::size_t size) {
     if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
     // Inventory 7.9.37 (P1): declared after the lock, so the exit bump happens before it is released.
     const auto change = mapping_generation.Change();
+    const ContiguousChange contiguous_change{*this, gpu_addr, size}; // V8.3, as in Map
     // Local scratch (not the shared member): Unmap runs on service threads while the GPU thread flushes
     // the invalidation accumulator, and a shared small_vector corrupted under that overlap (host access
     // violation in GetSubmappedRangeImpl during MKW's native compute).
@@ -704,9 +737,8 @@ bool MemoryManager::IsFullyMappedRange(GPUVAddr gpu_addr, std::size_t size) cons
     return result;
 }
 
-MemoryManager::ContiguousRun MemoryManager::WalkContiguousRun(GPUVAddr gpu_addr,
-                                                             std::size_t limit) const {
-    ContiguousRun run{.gpu_addr = gpu_addr, .complete = true};
+VideoCommon::ContiguousRun MemoryManager::WalkContiguousRun(GPUVAddr gpu_addr, std::size_t limit) const {
+    VideoCommon::ContiguousRun run{.gpu_addr = gpu_addr, .complete = true};
     const std::optional<DAddr> start = GpuToCpuAddress(gpu_addr);
     if (!start) {
         return run;
@@ -738,32 +770,30 @@ MemoryManager::ContiguousRun MemoryManager::WalkContiguousRun(GPUVAddr gpu_addr,
 }
 
 std::size_t MemoryManager::DeviceContiguousSize(GPUVAddr gpu_addr, std::size_t max_size) const {
-    // Reader protocol of video_core/map_generation.h: the generation before any entry of the table.
-    const u64 generation = mapping_generation.Read();
-    std::scoped_lock lock{contiguous_mutex};
-    for (const ContiguousRun& run : contiguous_runs) {
-        if (run.generation != generation || gpu_addr < run.gpu_addr ||
-            gpu_addr >= run.gpu_addr + run.size) {
-            continue;
-        }
-        const std::size_t remaining = run.gpu_addr + run.size - gpu_addr;
-        if (remaining >= max_size) {
-            return max_size;
-        }
-        if (run.complete) {
-            return remaining;
-        }
+    // docs/speed-round.md V8.3: a kept run serves until a change of the table touches it (protocol in
+    // video_core/contiguous_run_cache.h). The walk runs with no lock held: this thread never holds the memo's mutex
+    // while it asks for anything else.
+    namespace BackStats = VideoCommon::BackStats;
+    const auto found = contiguous_runs.Find(gpu_addr, max_size);
+    if (found.hit) {
+        return static_cast<std::size_t>(found.size);
     }
     // Inventory 7.9.37 (7.9-D23): how many calls still walk the table; decides P5 (per-thread caches).
-    if (VideoCommon::BackStats::Enabled()) {
-        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.device_contiguous_walks, 1);
+    if (BackStats::Enabled()) {
+        BackStats::Add(BackStats::shared.device_contiguous_walks, 1);
     }
     // Walk past the request so bindings that slide forward through the same run hit the cache.
-    ContiguousRun run = WalkContiguousRun(gpu_addr, max_size * 2);
-    run.generation = generation;
-    const std::size_t result = (std::min)(run.size, max_size);
-    contiguous_runs[contiguous_next] = run;
-    contiguous_next = (contiguous_next + 1) % contiguous_runs.size();
+    const VideoCommon::ContiguousRun run = WalkContiguousRun(gpu_addr, max_size * 2);
+    const std::size_t result = static_cast<std::size_t>((std::min<u64>)(run.size, max_size));
+    using Store = VideoCommon::ContiguousRunCache<128>::StoreResult;
+    const Store stored = contiguous_runs.Store(found.ticket, run);
+    if (BackStats::Enabled()) {
+        if (stored == Store::KeptEvictingValid) {
+            BackStats::Add(BackStats::shared.contiguous_valid_evicted, 1);
+        } else if (stored == Store::NotKeptChange) {
+            BackStats::Add(BackStats::shared.contiguous_walks_not_kept, 1);
+        }
+    }
     return result;
 }
 

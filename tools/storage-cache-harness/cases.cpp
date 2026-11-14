@@ -31,6 +31,7 @@
 #include "video_core/buffer_cache/table_entry.h"
 #include "video_core/buffer_cache/buffer_base.h"
 #include "video_core/buffer_cache/usage_tracker.h"
+#include "video_core/contiguous_run_cache.h"
 #include "video_core/map_generation.h"
 
 namespace VideoCommon::BackStats {
@@ -595,6 +596,110 @@ TEST_CASE("Map, MapSparse and Unmap change the page table inside one change scop
     }
 }
 
+TEST_CASE("Map, MapSparse and Unmap drop the contiguous runs they touch, inside their change", "[storage-cache]") {
+    // docs/speed-round.md V8.3: the real bodies and the real ContiguousChange over the real memo. Each table operation
+    // sees the change in progress and the touching run already dropped; once the writer returns the change is over, a
+    // run far away is still there and a run kept across it is refused.
+    using Store=VideoCommon::ContiguousRunCache<128>::StoreResult;
+    namespace BS=VideoCommon::BackStats;
+    const auto run=[](GPUVAddr gpu_addr) {
+        return VideoCommon::ContiguousRun{.gpu_addr=gpu_addr,.device_addr=0x80000000+gpu_addr,.size=0x2000,.complete=true};
+    };
+    const auto keep=[](FakeMemoryManager& mm,const VideoCommon::ContiguousRun& r) {
+        const auto found=mm.contiguous_runs.Find(r.gpu_addr,1);
+        REQUIRE_FALSE(found.hit);
+        REQUIRE(mm.contiguous_runs.Store(found.ticket,r)==Store::Kept);
+    };
+    for (const bool with_mutex : {false,true}) {
+        INFO("command map mutex " << with_mutex);
+        FakeMemoryManager mm;
+        if (with_mutex) mm.command_map_mutex=std::make_unique<std::shared_mutex>();
+        const auto writers=std::array<std::function<void()>,3>{
+            [&] { REQUIRE(mm.Map(0x10000,0x20000,0x1000,PTEKind::PITCH,true)==0x10000); },
+            [&] { REQUIRE(mm.MapSparse(0x10000,0x1000,false)==0x10000); },
+            [&] { mm.Unmap(0x10000,0x1000); }};
+        for (size_t writer=0; writer<writers.size(); ++writer) {
+            INFO("writer " << writer);
+            mm.ops.clear();
+            // A run in the same big page as the change (no byte in common) and one far away.
+            keep(mm,run(0x18000));
+            keep(mm,run(0x400000));
+            const u64 changes=BS::shared.contiguous_mapping_changes.load();
+            const u64 dropped=BS::shared.contiguous_runs_dropped.load();
+            const auto pending=mm.contiguous_runs.Find(0x800000,1); // a walk across the change
+            writers[writer]();
+            REQUIRE_FALSE(mm.ops.empty());
+            for (const auto& op : mm.ops) {
+                REQUIRE(op.contiguous_change);
+                REQUIRE(op.contiguous_runs_left==1);
+            }
+            REQUIRE_FALSE(mm.contiguous_runs.ChangeInProgress());
+            REQUIRE_FALSE(mm.contiguous_runs.Find(0x18000,1).hit);
+            REQUIRE(mm.contiguous_runs.Find(0x400000,1).hit);
+            REQUIRE(mm.contiguous_runs.Store(pending.ticket,run(0x800000))==Store::NotKeptChange);
+            if (BS::Enabled()) {
+                REQUIRE(BS::shared.contiguous_mapping_changes.load()==changes+1);
+                REQUIRE(BS::shared.contiguous_runs_dropped.load()==dropped+1);
+            } else {
+                REQUIRE(BS::shared.contiguous_mapping_changes.load()==changes);
+                REQUIRE(BS::shared.contiguous_runs_dropped.load()==dropped);
+            }
+            // Leave only the far run for the next writer (drop it too).
+            mm.contiguous_runs.BeginChange(0x400000,0x1000,mm.big_page_size);
+            mm.contiguous_runs.EndChange(0x400000,0x1000,mm.big_page_size);
+            REQUIRE(mm.contiguous_runs.ValidRuns()==0);
+        }
+        // An empty unmap opens no change.
+        keep(mm,run(0x10000));
+        mm.Unmap(0x10000,0);
+        REQUIRE(mm.contiguous_runs.Find(0x10000,1).hit);
+    }
+}
+
+TEST_CASE("DeviceContiguousSize walks once, then serves the run until a change touches it", "[storage-cache]") {
+    // docs/speed-round.md V8.3: the real DeviceContiguousSize and the real writers over the real memo; the walk is a
+    // stand-in that says what the table holds (here: 64 KiB contiguous from the address, then a discontinuity).
+    namespace BS=VideoCommon::BackStats;
+    FakeMemoryManager mm;
+    std::function<void()> during_walk;
+    mm.walk=[&](GPUVAddr gpu_addr, std::size_t limit) {
+        if (during_walk) during_walk();
+        const u64 size=(std::min<u64>)(0x10000,limit);
+        return VideoCommon::ContiguousRun{.gpu_addr=gpu_addr,.device_addr=0x80000000+gpu_addr,.size=size,
+                                          .complete=size<limit};
+    };
+    const GPUVAddr A=0x100000;
+    REQUIRE(mm.DeviceContiguousSize(A,0x4000)==0x4000); // walks to twice the request
+    REQUIRE(mm.walks==1);
+    REQUIRE(mm.DeviceContiguousSize(A+0x2000,0x6000)==0x6000);
+    REQUIRE(mm.walks==1);
+    // A change far away does not cost a walk (before V8.3 it dropped every run).
+    mm.Map(0x900000,0x20000,0x1000,PTEKind::PITCH,false);
+    REQUIRE(mm.DeviceContiguousSize(A,0x4000)==0x4000);
+    REQUIRE(mm.walks==1);
+    // A change that touches the run (in its big page) does.
+    mm.Unmap(A+0x9000,0x1000);
+    REQUIRE(mm.DeviceContiguousSize(A,0x4000)==0x4000);
+    REQUIRE(mm.walks==2);
+    // A walk across a change is returned but not kept: the next call walks again.
+    const u64 not_kept=BS::shared.contiguous_walks_not_kept.load();
+    during_walk=[&] { mm.Map(0x900000,0x20000,0x1000,PTEKind::PITCH,false); };
+    REQUIRE(mm.DeviceContiguousSize(0x300000,0x1000)==0x1000);
+    during_walk=nullptr;
+    REQUIRE(mm.walks==3);
+    REQUIRE(mm.DeviceContiguousSize(0x300000,0x1000)==0x1000);
+    REQUIRE(mm.walks==4);
+    REQUIRE(mm.DeviceContiguousSize(0x300000,0x1000)==0x1000);
+    REQUIRE(mm.walks==4);
+    REQUIRE(BS::shared.contiguous_walks_not_kept.load()==not_kept+(BS::Enabled() ? 1 : 0));
+    // A full table evicts a valid run, counted.
+    const u64 evicted=BS::shared.contiguous_valid_evicted.load();
+    for (u64 i=0; i<128; ++i) {
+        (void)mm.DeviceContiguousSize(0x10000000+i*0x100000,0x1000);
+    }
+    REQUIRE(BS::shared.contiguous_valid_evicted.load()==evicted+(BS::Enabled() ? 2 : 0));
+}
+
 namespace {
 // Inventory 7.9.37 (P2): every counter the native storage binding moves, the process totals as differences.
 struct StorageCounters {
@@ -819,7 +924,15 @@ TEST_CASE("Storage report carries the binding memo counters per draw", "[storage
     BS::shared.storage_resolve_memo_misses=40;
     BS::shared.uniform_memo_hits=300;
     BS::shared.uniform_memo_misses=100;
+    // docs/speed-round.md V8.3: the DeviceContiguousSize run memo, per second.
+    BS::shared.contiguous_runs_dropped=48;
+    BS::shared.contiguous_mapping_changes=20;
+    BS::shared.contiguous_valid_evicted=12;
+    BS::shared.contiguous_walks_not_kept=8;
     ReportStorage(4,400);
+    REQUIRE(report.find("uniform binds hits 0.75, misses 0.25; DeviceContiguousSize runs (V8.3): dropped by mapping "
+                        "changes 12/s, mapping changes 5/s, valid runs evicted 3/s, walks not kept (change in progress) "
+                        "2/s; uniform bindings unmapped")!=std::string::npos);
     REQUIRE(report.find("native storage calls 2.00, hits 1.50, misses 0.50, DeviceContiguousSize walks 0.25")!=std::string::npos);
     REQUIRE(report.find("storage resolution hits 2.50, misses 0.10")!=std::string::npos);
     REQUIRE(report.find("uniform binds hits 0.75, misses 0.25")!=std::string::npos);
@@ -829,6 +942,8 @@ TEST_CASE("Storage report carries the binding memo counters per draw", "[storage
     REQUIRE(report.find("native storage calls 0.00, hits 0.00, misses 0.00, DeviceContiguousSize walks 0.00")!=std::string::npos);
     REQUIRE(report.find("storage resolution hits 0.00, misses 0.00")!=std::string::npos);
     REQUIRE(report.find("uniform binds hits 0.00, misses 0.00")!=std::string::npos);
+    REQUIRE(report.find("dropped by mapping changes 0/s, mapping changes 0/s, valid runs evicted 0/s, walks not kept "
+                        "(change in progress) 0/s;")!=std::string::npos);
     ReportStorage(4,0); // no draws: no division
     REQUIRE(report.find("native storage calls 0.00")!=std::string::npos);
 }

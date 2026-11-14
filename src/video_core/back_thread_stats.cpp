@@ -510,6 +510,10 @@ void Report() {
         const u64 memo_hits = Take(shared.native_storage_memo_hits);
         const u64 memo_misses = Take(shared.native_storage_memo_misses);
         const u64 contiguous_walks = Take(shared.device_contiguous_walks);
+        const u64 contiguous_changes = Take(shared.contiguous_mapping_changes);
+        const u64 contiguous_dropped = Take(shared.contiguous_runs_dropped);
+        const u64 contiguous_evicted = Take(shared.contiguous_valid_evicted);
+        const u64 contiguous_not_kept = Take(shared.contiguous_walks_not_kept);
         const u64 table_entries = Take(shared.native_table_entry_bindings);
         const u64 table_gpu_written = Take(shared.native_table_entry_gpu_written);
         const u64 wide_dispatches = Take(shared.wide_compute_dispatches);
@@ -534,7 +538,9 @@ void Report() {
                  "copied to guest (PopAsyncBuffers) {:.2f} MiB/s; "
                  "binding memos (7.9.37) per draw: native storage calls {:.2f}, hits {:.2f}, misses {:.2f}, "
                  "DeviceContiguousSize walks {:.2f}; storage resolution hits {:.2f}, misses {:.2f}; uniform binds hits "
-                 "{:.2f}, misses {:.2f}; uniform bindings unmapped (bound as null) so far {}; "
+                 "{:.2f}, misses {:.2f}; DeviceContiguousSize runs (V8.3): dropped by mapping changes {:.0f}/s, mapping "
+                 "changes {:.0f}/s, valid runs evicted {:.0f}/s, walks not kept (change in progress) {:.0f}/s; "
+                 "uniform bindings unmapped (bound as null) so far {}; "
                  "memo mismatches so far ({}): native storage {}, storage resolution {}, uniform {}",
                  per_s(native_bindings), per_s(written_bindings), per_s(read_bindings),
                  per_s(native_written) / (1024.0 * 1024.0),
@@ -552,6 +558,8 @@ void Report() {
                  per_s(queued) / (1024.0 * 1024.0), per_s(copied) / (1024.0 * 1024.0),
                  per_draw(memo_calls), per_draw(memo_hits), per_draw(memo_misses), per_draw(contiguous_walks),
                  per_draw(resolve_hits), per_draw(resolve_misses), per_draw(uniform_hits), per_draw(uniform_misses),
+                 per_s(contiguous_dropped), per_s(contiguous_changes), per_s(contiguous_evicted),
+                 per_s(contiguous_not_kept),
                  uniform_binding_unmapped.load(std::memory_order_relaxed),
                  VerifyBindingMemos() ? "every hit checked" : "hits not checked, EDEN_BACK_THREAD_STATS=2 checks them",
                  mismatches(BindingMemoKind::NativeStorage), mismatches(BindingMemoKind::StorageResolution),

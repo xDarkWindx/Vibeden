@@ -62,3 +62,10 @@ compute masks and the note of a dispatch with more than 32 storage buffers), and
 them null, a position past the array refused, the driver limit of dynamic storage buffers (a fake runtime switch), the
 compute row of the resolution memo past 32, and the report line. The fake channel and memos follow the real sizes. Not
 covered: `BindHostComputeStorageBuffers` (it calls the multi-range runtime) and the pipelines that call the binding.
+
+`docs/speed-round.md` V8.3 (the `DeviceContiguousSize` memo, `video_core/contiguous_run_cache.h`): the real
+`MemoryManager::ContiguousChange` and `DeviceContiguousSize` are extracted too, with the real memo in the fake memory
+manager and a programmable walk: each table operation of `Map`, `MapSparse` and `Unmap` sees the change in progress and
+the touching run dropped, a far run survives, a walk across a change is not kept, a full table counts its evictions, and
+the report line carries the four new counters. Not covered: `WalkContiguousRun` over the real page table (the pure
+header's own cases, in `frame-stats-harness`, walk a table of their own) and the native storage binding calling it.

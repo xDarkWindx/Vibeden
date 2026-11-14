@@ -347,6 +347,11 @@ struct Shared {
     /// DeviceContiguousSize calls that walked the page table (its only caller is the native storage binding).
     std::atomic<u64> native_storage_memo_calls{}, native_storage_memo_hits{}, native_storage_memo_misses{};
     std::atomic<u64> device_contiguous_walks{};
+    /// docs/speed-round.md V8.3 (video_core/contiguous_run_cache.h): changes of a page table (Map, MapSparse, Unmap),
+    /// kept runs they dropped (at their start and end), valid runs evicted by a new one, and walks not kept because a
+    /// change was in progress or happened during the walk.
+    std::atomic<u64> contiguous_mapping_changes{}, contiguous_runs_dropped{};
+    std::atomic<u64> contiguous_valid_evicted{}, contiguous_walks_not_kept{};
     /// Inventory 7.9.42: storage bindings whose pointer is a table entry, and those whose entry lies in a range the GPU
     /// wrote (the shader reads that entry from the holder's buffer on the host, the binding from guest memory).
     std::atomic<u64> native_table_entry_bindings{}, native_table_entry_gpu_written{};

@@ -247,13 +247,18 @@ public:
 enum class PTEKind : u8 { PITCH = 0, INVALID = 0xff };
 struct FakeMemoryManager {
     enum class EntryType : u64 { Free = 0, Reserved = 1, Mapped = 2 };
-    struct Op { u64 generation; bool big; EntryType type; bool locked; };
+    /// contiguous_change and contiguous_runs_left: the DeviceContiguousSize memo seen by the operation (V8.3).
+    struct Op { u64 generation; bool big; EntryType type; bool locked; bool contiguous_change; std::size_t contiguous_runs_left; };
     struct Rasterizer {
         FakeMemoryManager* owner{};
         void UnmapMemory(DAddr, size_t) { owner->Record(false, EntryType::Free); }
     };
     std::unique_ptr<std::shared_mutex> command_map_mutex;
     VideoCommon::MapGeneration mapping_generation;
+    // docs/speed-round.md V8.3: the real memo and the real ContiguousChange (extract.py), with 64 KiB big pages.
+    class ContiguousChange;
+    VideoCommon::ContiguousRunCache<128> contiguous_runs;
+    u64 big_page_size = 0x10000;
     std::vector<Op> ops;
     Rasterizer raster{this};
     Rasterizer* rasterizer = &raster;
@@ -262,13 +267,24 @@ struct FakeMemoryManager {
         if (command_map_mutex->try_lock_shared()) { command_map_mutex->unlock_shared(); return false; }
         return true;
     }
-    void Record(bool big, EntryType type) { ops.push_back({mapping_generation.Read(), big, type, Locked()}); }
+    void Record(bool big, EntryType type) {
+        ops.push_back({mapping_generation.Read(), big, type, Locked(), contiguous_runs.ChangeInProgress(),
+                       contiguous_runs.ValidRuns()});
+    }
     GPUVAddr PageTableOp(GPUVAddr a, DAddr, size_t, PTEKind, EntryType t) { Record(false, t); return a; }
     GPUVAddr BigPageTableOp(GPUVAddr a, DAddr, size_t, PTEKind, EntryType t) { Record(true, t); return a; }
     template <bool is_gpu_address>
     void GetSubmappedRangeImpl(GPUVAddr, size_t, boost::container::small_vector<std::pair<DAddr, size_t>, 32>& r) const {
         r.emplace_back(DAddr{0x1000}, size_t{0x1000});
     }
+    // docs/speed-round.md V8.3: the real DeviceContiguousSize (extract.py) over a programmable walk.
+    mutable int walks = 0;
+    std::function<VideoCommon::ContiguousRun(GPUVAddr, std::size_t)> walk;
+    VideoCommon::ContiguousRun WalkContiguousRun(GPUVAddr gpu_addr, std::size_t limit) const {
+        ++walks;
+        return walk(gpu_addr, limit);
+    }
+    std::size_t DeviceContiguousSize(GPUVAddr gpu_addr, std::size_t max_size) const;
     GPUVAddr Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size, PTEKind kind, bool is_big_pages);
     GPUVAddr MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages);
     void Unmap(GPUVAddr gpu_addr, std::size_t size);

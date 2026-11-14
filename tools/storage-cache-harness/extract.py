@@ -51,7 +51,12 @@ def generate(root=ROOT):
                    'void BufferCache<P>::UpdateUniformBuffers']:
         result.append('template<class P>\n' + block(cache, anchor))
     # Inventory 7.9.37 (P1): the three writers of the page table, over a fake page table that records what it sees.
-    for anchor in ['GPUVAddr MemoryManager::Map(', 'GPUVAddr MemoryManager::MapSparse(', 'void MemoryManager::Unmap(']:
+    # docs/speed-round.md V8.3: the writers' side of the DeviceContiguousSize memo, as is.
+    result.append(block(mm, 'class MemoryManager::ContiguousChange {')
+                  .replace('MemoryManager::ContiguousChange', 'FakeMemoryManager::ContiguousChange', 1)
+                  .replace('MemoryManager& manager', 'FakeMemoryManager& manager') + ';')
+    for anchor in ['GPUVAddr MemoryManager::Map(', 'GPUVAddr MemoryManager::MapSparse(', 'void MemoryManager::Unmap(',
+                   'std::size_t MemoryManager::DeviceContiguousSize(']:
         result.append(block(mm, anchor).replace('MemoryManager::', 'FakeMemoryManager::', 1))
     result.append('template<class P>\ntemplate <bool insert>\n' + block(cache, 'void BufferCache<P>::ChangeRegister'))
     result.append('template<class P>\n' + block(base, 'void QueueDownload').replace('void QueueDownload', 'void BufferCache<P>::QueueDownload',1))
