@@ -7,9 +7,12 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | # | Item | Estado | Onde |
 | --- | --- | --- | --- |
 | V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=idle|force`) | `desenho fechado` (pré-revisão do planejador; sem revisão do papel revisor) | V1.1 a V1.3 |
-| V2 | pacote de portes da referência com ganho medido (submits vazios, reports e fences sem alocação, dreno de `FenceRelease`, escrita repetida, coletor de texturas, apagar imagem) | `aberto`; levantamento de leitura em curso | V2 |
-| V3 | acquire conferido sem dreno (o `CheckWithoutDrain` da referência; C-3 do mapa) | `aberto`; depois de V1 medido | V1.2, último parágrafo |
+| V2 | **caminho de apagar imagem e vida da imagem apagada** (portes de `dbd9572a`, `3871de9d`, `75385e99`, `446c34aa`) | `aberto`; desenho depois de ler os diffs | V2 |
+| V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | `aberto` | V2 |
 | V4 | medida de carga e engasgo de shader (P7): o que os relatórios de 10 s de `TranslationReport` já dão e o que falta (compute, etapas, cache em disco) | `aberto` | V4 |
+| V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
+| V6 | acquire conferido sem dreno (`CheckWithoutDrain` da referência; C-3 do mapa) | `aberto`; depois de V1 medido | V1.2, último parágrafo |
+| — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
 
 ## V1. Acquire nativo sem a espera forçada de fence
 
@@ -105,3 +108,25 @@ Política L4 `native_acquire_fences=idle|force`, lida uma vez por sessão; padr�
 e não há escrita de semáforo na fila da trás para ela (`CheckWithoutDrain`). São os nossos 2.668 drenos por segundo de
 `semaphore acquire` (299 ms/s de frente esperando, que em boa parte é tempo de trabalho da trás). Pede saber o que está
 na fila (contrato maior); fica para depois da medida de V1.
+
+## V2. O levantamento dos portes (subagente de leitura, 2026-11-14; relato inteiro em `history/speed-survey-2026-11-14.md`)
+
+Dezesseis candidatos de `perf-ledger.md` 6 e 6.1 lidos no diff da referência (Fritchii `v5.8.4`, com o estado no Lichii
+`87d84d5`) e conferidos contra esta árvore por `grep` e leitura. **Grau: relato; o planejador conferiu só o que está dito
+abaixo como conferido.** Resumo do que muda a fila:
+
+- **Não temos, pequenos e locais** (viram V2 e V3): os da tabela do topo. O de maior efeito provável na cauda é o
+  caminho de apagar imagem: aqui o carimbo `CORRUPT_ID` sobre as tabelas de todos os canais roda em release
+  (`ENABLE_VALIDATION` é `true` nos dois backends) e `RemoveImageViewReferences` varre as tabelas; a referência mediu
+  362 µs → 3,7 µs por imagem apagada, e o nosso coletor apaga 89 imagens por segundo no trecho jogado do Ocarina, com a
+  memória de textura acima do "esperado" o tempo todo (12.342 MiB usados, 11.800 esperados, 13.438 críticos; partida
+  `212152`, relatório lido pelo planejador).
+- **Já temos, por mecanismo nosso:** a escrita de registrador repetida descartada na frente (`9b8b6fdd`; o relato diz
+  "igual", não conferido pelo planejador), a cópia de alias que cobre o envio (P-2a), o cache de faixa contígua.
+- **Não se aplicam:** dreno por entrada de command list (nunca tivemos), ritmo de leitura de arquivo (não existe aqui).
+- **Conferido pelo planejador:** o parâmetro de `ReleaseFences` tem padrão `true` nas duas árvores (V1.1); os números
+  da partida `212152`; `Vulkan worker: 601 submits/s` hoje (os 4.840 de `perf-ledger.md` 6 são de antes dos fences
+  coalescidos), logo o ganho do submit vazio aqui é menor que o citado lá.
+- **Os de teto do coletor** (`669751e2`, `78f38e07` sobem; `c43b2932`, `5b970411` baixam) empurram em sentidos opostos e
+  dependem de quanto a memória cai com o resto: ficam para depois da medida de V2.
+
