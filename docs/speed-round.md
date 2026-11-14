@@ -8,7 +8,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | --- | --- | --- | --- |
 | V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=idle|force`) | `entregue` (`dd05584e..05b43bd8`; espera revisão do diff e o build do usuário) | V1.1 a V1.3 |
 | V2 | **caminho de apagar imagem e vida da imagem apagada** (portes de `dbd9572a`, `3871de9d`; depois `75385e99`, `446c34aa`) | V2.1 `entregue` (`1f7e5ce5..3a2cc6d9`; espera revisão do diff e o build do usuário); V2.2 `aberto` | V2.1, V2.1.1 |
-| V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | V3.1 `em implementação` (quatro itens; EXP56 fica para desenho próprio) | V3.1 |
+| V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | V3.1 `entregue` (`b31763e6..edd5bf71`; espera revisão do diff e o build do usuário): item 1 sem submit vazio `entregue`; item 2 `TickWork` com atômico `entregue`; item 3 staging mantido `entregue`; item 4 política `vk_pipeline_cache=auto\|driver\|app` `entregue`; EXP56 fica para desenho próprio | V3.1, V3.2 |
 | V4 | medida de carga e engasgo de shader (P7): o que os relatórios de 10 s de `TranslationReport` já dão e o que falta (compute, etapas, cache em disco) | `aberto` | V4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
 | V6 | acquire conferido sem dreno (`CheckWithoutDrain` da referência; C-3 do mapa) | `aberto`; depois de V1 medido | V1.2, último parágrafo |
@@ -409,3 +409,127 @@ dita; estatísticas só com `BackStats::Enabled()`, acrescentadas sem mudar text
 (`f93124a6`, EXP56; é o passo 3b de `gpu-contract-inventory.md` 7.10.19, contrato de 7.10); a vida da imagem apagada
 (`75385e99`, `446c34aa`, V2.2).
 
+
+### V3.2 Relato: o lote pequeno e local, quatro itens (codador, 2026-11-14; `b31763e6..edd5bf71`)
+
+```text
+Item: V3 (V3.1, itens 1 a 4). Commits: `b31763e6..edd5bf71` (6 commits de código) e o commit deste relato, branch `speed`. Relato: `speed-round.md` V3.2.
+Harnesses: upload-staging-harness: 6 casos / 31 asserções, -O2 em ordem declarada e semente 11, ASan+UBSan semente 12; policy-harness: 66 casos / 902 asserções, -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12, scenarios.py verde; perf-report test_perf_report.py: 28 testes verdes.
+Mutações: upload-staging 9 de 9 derrubadas por asserção (5 novas), controle 0 de 6; policy-harness `mutants.py` completo, 135 de 135 derrubadas por asserção (13 novas: 5 no registro, 8 no cabeçalho), linha de base 0 de 68 casos isolados.
+msvc-check: msvc-check: 12 file(s): 12 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 1 non-C++ file(s) out of scope (base `a504b100`).
+Não compilou na nuvem: `vk_scheduler.h/.cpp`, `vk_rasterizer.cpp`, `back_thread_stats.cpp`, `gpu.cpp`, `vk_staging_buffer_pool.cpp` (só as funções extraídas pelo harness), `vk_pipeline_cache.cpp`.
+Só o Windows confirma: build MSVC; o contador novo do item 1; carga e quadros acima de 100 ms do item 4 com `auto` (= `driver` na RTX) e com `EDEN_POLICY=vk_pipeline_cache=app`; jogo sem travar (itens 1 e 2).
+Custo esperado: item 1, um incremento por comando gravado e uma comparação por FlushCommands; item 2, um load atômico no lugar do lock por draw, clear e dispatch (ganho); item 3, até 128 MiB de staging de upload parado; item 4, nenhum caminho por draw.
+Lacunas locais decididas: abaixo, por item.
+Parei por: fim da entrega.
+```
+
+**Item 1, sem submit vazio** (`b31763e6`, `ea46a651`; porte próprio do Fritchii `c338269b`, padrão desde `0d9dc6e3`; sem
+política, como o desenho manda).
+
+- O que mudou (verificado no diff): `Scheduler` conta os comandos em `RecordWithUploadBuffer` (por onde passam `Record`, o
+  começo e o fim de render pass, os comandos das queries e o próprio submit); `Flush` e `Finish` igualam a marca de
+  submetido; `RecordedSinceSubmit()` diz se algo foi gravado desde então. `RasterizerVulkan::FlushCommands`, depois do
+  teste e do zero de `draw_counter` (como antes), retorna sem `Scheduler::Flush` quando nada foi gravado.
+- Caminhos de gravação conferidos (verificado): `chunk->Record` só é chamado em `RecordWithUploadBuffer`; este só é
+  chamado direto por `vk_buffer_cache.cpp` e por `SubmitExecution`; todo `Record` (137 chamadas de `scheduler.Record` na busca) encaminha para ele. O clear
+  adiado (`DeferColorClear`, `DeferDepthStencilClear`) é estado, não comando: **decisão local**, `RecordedSinceSubmit`
+  também é verdadeiro com um clear adiado pendente, para que um flush com ele não seja pulado (a referência não tem
+  clear adiado).
+- Quem depende do tick ou do fence do flush (verificado): `FlushCommands` não devolve nada; `InnerFence::Queue` pega o
+  tick antes do próprio `Flush` e não passa por `FlushCommands`; `Scheduler::Wait` dá `Flush` sozinho quando espera o
+  tick corrente; `on_submit` só marca a hora do submit para o `TurboMode` (sem efeito sobre o que a GPU faz). Um recurso
+  marcado com o tick corrente sem comando gravado (pedido de staging antes da cópia) fica livre um submit mais tarde: é
+  atraso, não erro. Nenhum efeito observável do submit vazio achado; o item não parou.
+- Threads (verificado): `record_serial` e `submitted_serial` são estado da thread que grava, como o `chunk` que
+  `Record`, `Flush` e `Finish` já compartilham sem lock; não são atômicos.
+- Estatística (só com `BackStats::Enabled()`): a linha `Vulkan worker:` termina, sem mudar o texto de antes, com
+  `; {:.0f} empty flushes skipped/s`. O `perf_report.py` lê só `Vulkan worker: busy N%`; `test_perf_report.py` verde.
+- Testes: nenhum novo. Não há parte pura: a contagem mora em `vk_scheduler.h`, que a nuvem não compila, e um teste de
+  uma cópia não protegeria a fiação, que é o risco. A cobertura é o build do Windows e o contador.
+- Windows: com `EDEN_BACK_THREAD_STATS=1`, o contador acima de zero no Ocarina (onde o fence com draws pendentes é
+  frequente) e `submits/s` menor pelo mesmo tanto; jogo sem travar depois de fences e no ocioso.
+
+**Item 2, `GPU::TickWork` sem o mutex quando não há pedido** (`95a5b82e`; porte próprio do bit 2 do Fritchii
+`bc83af56`, EXP29; bits 1 e 4 não portados; sem política).
+
+- O que mudou (verificado no diff): `std::atomic<bool> has_sync_requests` em `GPU::Impl`; `RequestSyncOperation` grava
+  `true` (release) sob `sync_request_mutex` depois de enfileirar; `TickWork`, depois de `composite_owner.RecordOwner()`
+  (que continua o primeiro comando), retorna se um load acquire lê `false`; o laço de antes não muda; ao fim, sob o lock
+  e com a fila vazia, grava `false` (relaxed).
+- Argumento de ordem (verificado no código, `gpu.cpp`; também no comentário): (a) a bandeira é verdadeira sempre que a
+  fila tem pedido visto sob o lock: só `RequestSyncOperation` enfileira, e grava `true` sob o lock depois do push; o
+  único `false` é sob o lock com a fila vazia, então não apaga pedido não atendido. (b) Um pedido cuja gravação o load
+  não vê foi enfileirado durante o teste e é atendido no `TickWork` seguinte, como hoje um pedido enfileirado logo
+  depois do unlock do laço. (c) Quem enfileira e depois faz esta thread tocar (`TickGPU`: a fila da thread da GPU,
+  `PushCommand`, e com o split o `Defer` para a trás, `gpu_thread.cpp`) tem a gravação ordenada antes desse tick por
+  essas filas; o tick pedido vê `true` ou um `false` posterior, que só existe depois de esse pedido ser atendido. Nenhum
+  pedido fica sem atendimento além do que o mutex já permitia; o item não parou.
+- Testes: nenhum. São três linhas em `gpu.cpp`, que a nuvem não compila; um modelo do protocolo testaria uma cópia.
+- Windows: jogo sem travar em `WaitForIdle`, `FlushRegion` pedido pelo jogo e `RequestComposite`; nenhum contador novo.
+
+**Item 3, staging de upload ocioso mantido** (`50f5ffaa`; porte próprio do bit 1 do Fritchii `7d75f913`, EXP8; bits 2, 4
+e 8 não portados: o 2 é o nosso `alias_copy_upload`, o 8 não se aplica; sem política).
+
+- O que mudou (verificado no diff): `StagingBufferPool::ReleaseLevel`, no cache de upload e nos níveis até log2 25 (32
+  MiB), apaga todo buffer ocioso de um nível depois do segundo (`std::erase_if` no nível inteiro), zera `delete_index` e
+  corrige `iterate_index` como o caminho de antes. Buffers em uso e os segurados como adiados (tick no máximo) nunca são
+  apagados; os caches de device-local e de download e os níveis de upload acima de 32 MiB seguem a varredura de antes.
+  Custo declarado: no máximo dois buffers ociosos por nível, menos de 128 MiB de staging de upload visível ao host.
+- Testes (no harness existente, que agora extrai também `ReleaseLevel` sem alteração): três casos novos (dois ociosos
+  mantidos e reusados depois da pausa, sem buffer novo; em uso e adiado nunca apagados; tudo ocioso apagado acima de 32
+  MiB e no cache de download). 6 casos / 31 asserções, -O2 ordem declarada e semente 11, ASan+UBSan semente 12.
+  Mutações do código real (5 novas, 9 no total) derrubadas por asserção: ramo removido (o código de antes), manter 3,
+  ignorar `IsFree`, manter em 64 MiB, manter em todo cache; controle 0 de 6.
+- Windows: nenhum contador novo (o desenho não pede); a memória do processo pode subir até 128 MiB.
+
+**Item 4, política `vk_pipeline_cache=auto|driver|app`** (`0f3131f5`, `edd5bf71`; porte próprio do Fritchii `70b39fe1`).
+
+- Critério da referência (verificado no diff de `70b39fe1`, `vk_pipeline_cache.cpp`, `DriverCachesPipelines`):
+  `VK_DRIVER_ID_NVIDIA_PROPRIETARY` e `VK_DRIVER_ID_AMD_PROPRIETARY` (4 e 1); lá `use_vulkan_pipeline_cache` vira
+  `setting && !DriverCachesPipelines(device)`.
+- **Decisão local, dita como o prompt permite:** nenhuma política do registro tem padrão calculado (o padrão de cada
+  entrada é um índice fixo em `kEntries`, e o registro não conhece o dispositivo), então a política tem três modos:
+  `auto` (padrão, `experimental`, "new default: driver on the NVIDIA and AMD proprietary drivers, app on the others; A/B
+  against app owed before main"), `driver` (`experimental`) e `app` (`compat`). `auto` é resolvido onde o cache de
+  pipelines é criado.
+- O que mudou (verificado no diff): `core/policy_registry.h`, 15ª entrada `vk_pipeline_cache`, enum
+  `VkPipelineCacheOwner` e `Snapshot::vk_pipeline_cache`; sem apelido, sem `getenv`. `renderer_vulkan/pipeline_cache_owner.h`
+  (novo, puro, sem Vulkan nem o registro): `Mode`, `FromPolicy` (do enum do registro, por `switch`), os dois ids,
+  `DriverKeepsOwnCache`, `Decide(mode, driver_id, setting)` e `LogLine`. `vk_pipeline_cache.cpp`: o membro
+  `use_vulkan_pipeline_cache` vem de `Decide(...).app_cache`; os ids conferidos por `static_assert` contra `VK_DRIVER_ID_*`;
+  uma linha de log no construtor. `app` é o código de antes em todo driver (a opção `use_vulkan_driver_pipeline_cache`
+  decide); com `driver` o membro é falso e nenhum dos usos (criar, carregar, salvar periódico, salvar no fim, salvar
+  ao trocar de título) roda, e os pipelines são criados com `VkPipelineCache` nulo, como já acontecia com a opção
+  desligada. O cache de shaders em disco do emulador (`vulkan.bin`) não muda. Um `vulkan_pipelines.bin` antigo fica no
+  disco sem uso.
+- **Decisão local:** o cabeçalho puro não inclui o registro. Na primeira forma ele incluía, e a mutação existente
+  `session-private-per-TU` deixou de compilar (a unidade de teste nova passava a ver um `Session()` estático sem uso, que
+  `-Werror` recusa): o executor de mutações acusou erro de build, não morte. Com o enum próprio e `FromPolicy`, a
+  mutação volta a ser derrubada; o mapa do enum é testado com um enum substituto de mesmos nomes.
+- Linha de log, exata (uma por criação do cache de pipelines, nível INFO, `Render_Vulkan`):
+  `[Policy] vk_pipeline_cache: effective <driver|app> (policy <auto|driver|app>; driver <nome>, id <n>[, which keeps its
+  own disk cache of built pipelines | , not one of the NVIDIA and AMD proprietary drivers]): <motivo>`, com o motivo
+  `no VkPipelineCache of the emulator; the driver keeps the built pipelines`, `the emulator's VkPipelineCache
+  (vulkan_pipelines.bin) is created, loaded and saved` ou `no VkPipelineCache, the setting
+  use_vulkan_driver_pipeline_cache is off`. A linha `[Policy] effective` termina com `, vk_pipeline_cache=auto (origin:
+  default; experimental: new default: driver on the NVIDIA and AMD proprietary drivers, app on the others; A/B against
+  app owed before main; boundary: process)`.
+- Testes: `policy.cpp`, caso novo (padrão, `driver` e `app` selecionáveis, as outras no padrão, linha efetiva, quatro
+  valores inválidos recusados em ERROR, índice, sem apelido; os casos de `native_acquire_fences` e `compute_write_order`
+  passam a esperar a cauda nova). `src/tests/video_core/pipeline_cache_owner.cpp`, novo, no `policy-harness` e no alvo
+  `tests`: critério do driver, `driver` e `app` iguais em todo driver, `app` obedece a opção, mapa do enum, quatro
+  linhas de log exatas. Mutações novas, 13, todas derrubadas por asserção: no registro, padrão `app`, `auto` projetado como `app`, projeção lendo a entrada 13, `auto` classificado `compat`, nota de `driver` faltando; no cabeçalho, AMD fora do critério, todo driver guarda, `auto` sempre `app`, `app` ignora a opção, `driver` com o cache do emulador, `FromPolicy` trocando `driver` e `app`, log com o modo da política no lugar do efetivo, log sem o motivo. **Correção:** a mensagem de `0f3131f5` diz "14 new: 5 registry, 9 header"; são 13 (8 no cabeçalho), como aqui e no `mutants.py`.
+- Windows (o que o desenho pede): na RTX, o log com `effective driver (policy auto; driver NVIDIA ...)`; tempo de carga
+  e quadros acima de 100 ms com o padrão e com `EDEN_POLICY=vk_pipeline_cache=app`, na segunda partida de cada (a
+  primeira repovoa o cache do driver).
+
+**Não rodou e por quê:** testes dos itens 1 e 2 (sem parte pura; acima). `vk_pipeline_cache.cpp` e o `FromPolicy` com
+o enum real: só o `msvc-check` (sintaxe com clang) e o build do Windows. `upload-staging-harness` não cobre o
+`TickFrame` real nem a GPU. `command-list-harness`: não toca código desta entrega (e continua sem compilar desde
+`84c9e69c`, preexistente, V1.3). Windows, jogo, A/B.
+
+**Suposições da referência:** item 1, que um command buffer vazio submetido não tem efeito (conferido aqui para os
+nossos consumidores, acima); item 3, os números de 32 MiB e dois por nível (medidos lá numa RTX 4080); item 4, que os
+drivers proprietários da NVIDIA e da AMD guardam em disco os pipelines construídos e que construir sem o
+`VkPipelineCache` não é mais lento (medido lá numa partida de dez minutos de um título; não medido aqui).

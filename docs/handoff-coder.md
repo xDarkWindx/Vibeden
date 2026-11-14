@@ -1,9 +1,10 @@
 # Handoff: codador
 
-Atualizado: 2026-11-14 (V1 e V2.1 da rodada de velocidade entregues na branch `speed`; blocos de refatoração R1 a R5 e R7 de `architecture-plan.md` 12.6 entregues antes) · `dev` no commit deste handoff (último código: `b7ef48d6`; última ferramenta: `047d9535`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-14 (V1, V2.1 e V3 da rodada de velocidade entregues na branch `speed`; blocos de refatoração R1 a R5 e R7 de `architecture-plan.md` 12.6 entregues antes) · `dev` no commit deste handoff (último código: `b7ef48d6`; última ferramenta: `047d9535`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
+- Em curso: nenhum. V3 de `speed-round.md` (lote de V3.1: sem submit vazio, `TickWork` com atômico, staging de upload mantido, política `vk_pipeline_cache=auto|driver|app`) entregue na branch `speed`: `b31763e6..edd5bf71` e o commit do relato V3.2; espera revisão do diff e o build do usuário (contador `empty flushes skipped/s`; carga e quadros acima de 100 ms com `auto` e com `vk_pipeline_cache=app`).
 - Em curso: nenhum. V2.1 de `speed-round.md` (caminho de apagar imagem: medida, `Invalidate` preguiçoso, índice reverso) entregue na branch `speed`: `1f7e5ce5..3a2cc6d9` e o commit do relato V2.1.1; espera revisão do diff (inclui o `IsRead`, decisão local dita lá) e o build do usuário (Ocarina andando, antes `1f7e5ce5` e depois `3a2cc6d9`).
 - Em curso: nenhum. V1 de `speed-round.md` (política `native_acquire_fences=idle|force`) entregue na branch `speed`: `dd05584e..05b43bd8` e o commit do relato V1.3; espera revisão do diff e o build do usuário (Ocarina e Bananza contra o `dev` e contra `force`).
 - Em curso: nenhum. Delta de R1-B1 e R5-B1 (`architecture-plan.md` 12.6.13) na branch `speed`: `cc9ec811`, `19a28463`, `441e89da` e o commit do relato (12.6.14); espera a revisão do delta dos dois [B] e o build do usuário (bloco `[Health]`).
@@ -31,6 +32,7 @@ nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows e
 
 ## 4. Passagens em aberto
 
+- Para o revisor e o planejador: `b31763e6`, `ea46a651` (item 1), `95a5b82e` (item 2), `50f5ffaa` (item 3), `0f3131f5`, `edd5bf71` (item 4) (V3; relato `speed-round.md` V3.2, com a correção da contagem de mutações da mensagem de `0f3131f5`) · espera: revisão do diff.
 - Para o revisor e o planejador: `1f7e5ce5`, `75f07a8d`, `3a2cc6d9` (V2.1; relato `speed-round.md` V2.1.1, com o caso do bitmap lido fora do `Read` resolvido por `IsRead`) · espera: revisão do diff.
 - Para o revisor e o planejador: `dd05584e`, `5b8f7ead`, `b1f364ea`, `05b43bd8` (V1; relato `speed-round.md` V1.3; o `command-list-harness` não compila desde `84c9e69c`, preexistente, dito lá) · espera: revisão do diff.
 - Para o revisor e o planejador: `cc9ec811`, `19a28463` (R1-B1) e `441e89da` (R5-B1) na branch `speed` (relato `architecture-plan.md` 12.6.14; o retorno do Catch2 é o de asserções falhadas, não de casos, decisão local dita lá) · espera: revisão do delta.
