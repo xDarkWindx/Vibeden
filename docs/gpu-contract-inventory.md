@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): `entregue` (7.9.41; desenho fechado em 7.9.40), sem revisão do diff, falta Windows; 7.9-B7/B8 fechados no delta 7.9.37, com P1 contrato e P2 a P4 localizadas **M17 (storage atrás de tabela de ponteiros): fase 1 desenhada em 7.9.42 e implementada em `a31d5ec1..b7ef48d6` (7.9.43), `implementado, aguardando Windows`; lida pelo planejador, sem revisão do papel revisor. Fase 2 (array de ponteiros, 64 buffers só em compute): `em implementação` na branch `refactor-lowering` (etapa A, tradutor), desenho fechado em 7.9.46 com a medida de 7.9.45 (128 bindings só em compute, declaração estrutural); etapa B (cache de buffers) depois da rodada do marco; sem revisão do papel revisor.** | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.39; 7.9.23 foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): `entregue` (7.9.41; desenho fechado em 7.9.40), sem revisão do diff, falta Windows; 7.9-B7/B8 fechados no delta 7.9.37, com P1 contrato e P2 a P4 localizadas **M17 (storage atrás de tabela de ponteiros): fase 1 desenhada em 7.9.42 e implementada em `a31d5ec1..b7ef48d6` (7.9.43), `implementado, aguardando Windows`; lida pelo planejador, sem revisão do papel revisor. Fase 2 (array de ponteiros, 64 buffers só em compute): `em implementação`: etapa A (tradutor) entregue (7.9.47 a 7.9.49; desenho 7.9.46 ajustado em 7.9.48: só base imediata cria array; os cinco computes com 66 a 106 descritores, zero não rastreado a 128); etapa B (ligação de 128 em compute, só Vulkan) com desenho fechado em 7.9.50; sem revisão do papel revisor.** | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.39; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4 | 7.10.1 a 7.10.36 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
@@ -6142,6 +6142,68 @@ e de valores inteiros (`SMin32(...) << 3`, selects): ponteiro de cbuf mais deslo
 forma que nenhuma das fases reconhece como holder.
 
 **Não rodou.** Windows; policy-harness (política intocada); storage-cache-harness (cache de buffers intocado).
+
+#### 7.9.50 M17, fase 2, etapa B: ligação de até 128 storage buffers em compute. Desenho fechado (planejador, 2026-11-14; pré-revisão própria por ordem do usuário, sem revisão do papel revisor)
+
+**Por que agora.** A rodada da fase 1 que esta etapa esperava está feita (`native-shader-gaps.md` S16.34 a S16.36), e a
+fase 2 é o teste da hipótese mais forte para a sombra que pisca (S16.35). A etapa A (7.9.47 a 7.9.49) deixa os cinco
+computes com 66 a 106 descritores quando o limite de compute é 128; hoje o cache de buffers passa 32 e o tradutor corta
+(20 a 34 acessos continuam sem buffer). Esta etapa sobe o limite **só no Vulkan e só em compute**.
+
+**Fatos medidos que a condicionam.** 80 a 110 dispatches nativos por quadro no Ocarina e ~215 no FE (S16.34, S16.36),
+quantos dos cinco programas não se sabe; por dispatch desses programas, 42 a 76 palavras de cbuf distintas e 24 a 30
+entradas de tabela (7.9.49).
+
+**Desenho.**
+1. **Constantes** (`buffer_cache_base.h`): `NUM_STORAGE_BUFFERS` continua 32 e passa a ter `static_assert` de igualdade
+   com `Shader::Info::MAX_GRAPHICS_SSBOS`; `NUM_COMPUTE_STORAGE_BUFFERS = Shader::Info::MAX_SSBOS` (128).
+2. **Só o lado de compute cresce:** `compute_storage_buffers`, a linha de compute dos dois memos de 7.9.37
+   (`native_storage_memo`, `storage_resolve_memo`; a forma fica a critério do codador: segunda dimensão em 128 ou vetor
+   próprio de compute, desde que o acesso de gráficos não mude), e o que mais for indexado por posição de storage de
+   compute (o codador lista no relato tudo o que achou com `NUM_STORAGE_BUFFERS` e diz, por ocorrência, gráficos ou
+   compute).
+3. **Máscaras de compute** (`enabled_compute_storage_buffers`, `written_compute_storage_buffers`): tipo de 128 bits num
+   cabeçalho puro novo (dois `u64`; ligar, testar, limpar, contar, percorrer os bits ligados em ordem crescente), com
+   harness na nuvem e mutações. **As máscaras `u32` de gráficos e o `ForEachEnabledBit(u32, …)` não mudam.**
+4. **Quem passa o limite:** o cache de pipelines do Vulkan passa `NUM_COMPUTE_STORAGE_BUFFERS`; **o do OpenGL continua
+   passando 32** (o usuário roda Vulkan; os limites de binding do GL não foram conferidos). A réplica do caso oculto
+   (`native_shader_captured.cpp`) acompanha o Vulkan, e a chave de teste `EDEN_NATIVE_COMPUTE_STORAGE_BUFFERS` continua
+   valendo para o braço de 32.
+5. **Sem pergunta nova na ligação:** cada posição segue o caminho que já existe (`BindComputeStorageBuffer` com
+   `indirect_offset`, `ResolveTableEntry`, os motivos de binding nulo contados). Slot nulo ou não mapeado sai cedo.
+6. **Memo:** o de 7.9.37 já cobre o binding nativo por posição; passa a ter 128 posições na linha de compute. **Nada de
+   memo novo nesta etapa**: primeiro a medida (ponto 7). As duas leituras de cada entrada de tabela ficam como na fase 1.
+7. **Medida embutida** (sob `BackStats::Enabled()`, na linha `Native storage bindings` ou numa linha própria): dispatches
+   por segundo de programas com mais de 32 storage buffers, bindings de storage por segundo vindos deles, e quantos
+   desses saíram como binding nulo. É o dado que decide se a etapa seguinte precisa de memo por dispatch.
+8. **O dump passa a gravar as palavras dos descritores** (commit próprio): quando o dump de shaders está ligado, as
+   palavras de cbuf de cada descritor de storage de um programa nativo são lidas para o ambiente antes de gravar o
+   `.env` (hoje só entram as que o tradutor leu, e a declaração estrutural não lê nenhuma: 7.9.45). Sem o dump ligado,
+   nada muda. Se isso exigir mexer no formato do `.env` ou no registro do cache de pipelines, parar e reportar.
+9. `CACHE_VERSION` do Vulkan sobe (a tradução dos cinco muda com o limite); o do OpenGL não precisa (continua em 32) e o
+   codador diz se subiu assim mesmo.
+
+**O que não muda:** todo o caminho de gráficos (constante, máscaras, vetores, custo por draw); o OpenGL; programas de
+compute com até 32 descritores (mesmos índices, mesmas ligações); as janelas de 7.9.22; o roteamento no shader.
+
+**Riscos declarados.** (a) `buffer_cache.h`, `buffer_cache_base.h`, os pipelines e o cache de pipelines **não compilam
+na nuvem**: a primeira compilação é a do usuário; por isso o cabeçalho puro e o mínimo de lógica nova nos arquivos que
+só o MSVC vê. (b) Custo por dispatch com até 106 posições (ponto 7 mede). (c) Módulos de ~1 MB nesses cinco programas:
+compilação mais lenta na primeira vez. (d) A palavra além do fim do array (7.9.44, ponto 3).
+
+**Volta sem recompilar:** `EDEN_POLICY=native_table_pointers=direct` devolve a fase 1 (os cinco voltam a 8 ou 9
+descritores), com o cache de shaders fora do lugar.
+
+**Testes e aceite.**
+- Harness do tipo de máscara (ligar/testar/limpar/contar/percorrer nas duas metades, bit 63/64/127, ordem), com mutações.
+- `storage-cache-harness` e os harnesses que cobrem cabeçalhos tocados; `msvc-check` sobre a entrega, zero achados, e a
+  lista do que ele não confere.
+- Caso oculto no zip **novo** (8.524 arquivos, `docs/dumps/README.md`, chegada `2026-11-14-ocarina-6423987`), fatos da
+  RTX: com o limite que o Vulkan passa (128), os cinco programas com zero não rastreado e zero descarte; **nenhum outro
+  programa muda** de linha nem de módulo contra a base desta etapa; `spirv-val`.
+- Leitura cruzada obrigatória, dita no relato: toda ocorrência das duas máscaras de compute e de
+  `compute_storage_buffers` no repositório, com o que mudou em cada uma (a nuvem não compila esses arquivos; o que
+  protege é a leitura).
 
 ### 7.10 Imagem recriada a cada mudança de tamanho, com upload da memória do jogo
 

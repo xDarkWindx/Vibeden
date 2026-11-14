@@ -9326,3 +9326,33 @@ Ocarina** (o corpus que faltava para o lowering: até aqui só os recusados e os
   vezes maior); o caso oculto sobre os 58 programas novos com os fatos da RTX; e, quando a fase 2 integrar, o critério
   "nenhum outro programa muda" de 7.9.46 de novo sobre o zip inteiro.
 
+### S16.37 Lote de chaves de bissecção: P-2a, C-2 e a tabela de sombras. Desenho curto (planejador, 2026-11-14; classe localizada, cada chave em commit próprio)
+
+**Por quê.** A sombra que pisca (S16.34, S16.35) tem três suspeitos sem modo selecionável: P-2a e C-2 mudaram o padrão
+sem deixar como voltar (falta contra `AGENTS.md` 4.1), e a tabela de sombras das luzes locais não tem como ser igualada à
+referência. Com as chaves, a próxima bissecção sai sem recompilar.
+
+**As três políticas (L4, `core/policy_registry.h`; lidas uma vez, fronteira de processo, ditas na linha `[Policy]
+effective`; `docs/env-switches.md` e `policy-harness` no mesmo commit de cada uma).**
+1. `alias_copy_upload=skip|upload`. `skip` (padrão) é o P-2a de hoje (`ocarina-walk-design.md` 39 e 43): o envio da
+   imagem nova é pulado quando uma cópia de alias a escreve inteira. `upload` devolve o comportamento anterior a
+   `0cd4d43c`: envia sempre. A decisão pura está em `texture_cache/alias_cover.h`; `texture_cache.h` usa CRLF.
+2. `front_instance_loop=on|off`. `on` (padrão) é o C-2 de hoje (`ocarina-walk-design.md` 38 e 42): a frente não manda à
+   trás as escritas do laço de instâncias. `off` devolve o comportamento anterior a `84c9e69c`: a frente manda tudo. A
+   política é lida pela thread da frente na criação; nada de leitura por método.
+3. `buffer_table_depth_compare=bind|null`. `bind` (padrão) é o de hoje: o registro de uma tabela de texturas em buffer
+   usado num descritor de comparação de profundidade liga a view que o índice resolve (ou a nula, pelos motivos de
+   S13.47). `null` liga **sempre a view nula** nesses descritores, que é o que a referência acaba fazendo nos 76
+   fragmentos da tabela de `CB0+0x520` (S16.32). A decisão pura está em `texture_cache/buffer_texture_view.h`. Contador
+   próprio na linha de S13.47 quando `null` age.
+
+**O que não muda:** com os três padrões, comportamento idêntico ao de hoje (conferir por leitura e, onde houver harness,
+por caso). Nenhuma leitura de política em caminho por draw: cada consumidor guarda o valor na criação.
+
+**Testes:** casos da política (padrão, valor selecionável, valor inválido recusado em voz alta, linha efetiva) no
+`policy-harness`, com mutações; onde a decisão é cabeçalho puro (`alias_cover.h`, `buffer_texture_view.h`,
+`front_instance_loop.h`), um caso por modo no harness que já o cobre (`clear-cover-harness`, o de S13, `cq-harness`),
+cada um falhando sob mutação. `msvc-check`. Nenhum desses commits muda a tradução: `CACHE_VERSION` fica.
+
+**No Windows (depois):** uma partida por chave no lugar da piscada, só se ela continuar com a fase 2 de M17.
+
