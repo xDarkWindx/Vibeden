@@ -772,6 +772,64 @@ voltar a rodar.
 **Limite:** isto reduz o tempo até a causa e fecha classes conhecidas. Não substitui a comparação com o hardware real, e
 A e B valem enquanto a referência renderizar certo o jogo em questão.
 
+### 12.6 Blocos de refatoração: o levantamento amplo e a ordem (planejador, 2026-11-14; pedido do usuário de 2026-11-13; levantamento de leitura por subagente em `9d42509c`, contagens dele por `wc` e `grep`, não repetidas pelo planejador)
+
+**Critérios do levantamento** (das causas raiz dos defeitos demorados, `native-shader-gaps.md` S16.20.2): (1) conhecimento
+escrito à mão em mais de um lugar que precisa concordar; (2) padrão permissivo para o desconhecido; (3) verificador que
+herda a suposição do que verifica; (4) decisão presa em arquivo que a nuvem não compila e que caberia em cabeçalho puro
+com harness; (5) degradação sem canal; (6) ambiente ou configuração lidos fora da camada de políticas.
+
+**O que já está feito e não entra:** o lowering dividido e com operandos declarados (`lowering/*`, S16.28); o orçamento de
+log zerado por partida (`common/log_budget.h`); contadores de falha parcial no `Shader::Info` e no binding nativo.
+
+**Blocos, na ordem recomendada. Independentes entre si; comportamento idêntico salvo dito; cada um em commits próprios.**
+
+| # | bloco | critério | onde | tamanho | o que tira | prova de comportamento idêntico | nuvem |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| R1 | **revisão única de tradução e impressão digital do zip** | 1, 3 | `CACHE_VERSION` de `vk_pipeline_cache.cpp` e `gl_shader_cache.cpp`, hoje acertados por comentário (cinco subidas em seis dias; uma esquecida, S16.29) | pequeno | cache de shaders velho escondendo uma correção (`AGENTS.md` 11) | os dois números iguais aos de hoje; a impressão digital acusa saída mudada sem a revisão subir | sim |
+| R2 | **tabela única das famílias de opcode global** | 1, 2 | `global_memory_to_storage_buffer_pass.cpp`: `IsGlobalMemory`, `IsGlobalMemoryWrite`, `GlobalToStorage`, `GlobalWriteWidth` | pequeno | opcode global novo que cai num `default: return false` e fica sem rastreio, calado | equivalência contra os quatro `switch` congelados, para todo opcode | sim |
+| R3 | **o mapa dispositivo → `Profile`/`HostTranslateInfo` num cabeçalho puro** | 1, 3, 4 | construtor do `PipelineCache` do Vulkan e `compute_profile`; a réplica de `native_shader_captured.cpp` (S16.33) | médio | réplica que precisa concordar com o produto; teste que não executa o código do produto | os dois arquivos de fatos dão os mesmos `Profile` e host de antes, campo a campo; o zip inteiro com módulos iguais nos dois hosts | o cabeçalho sim; o preenchimento a partir do `Device`, só `msvc-check` |
+| R4 | **canal único de degradação da tradução** (mecanismo D de 12.5) | 5, 2 | 35 avisos soltos em `backend/spirv/*` e `ir_opt/*`; os campos soltos do `Shader::Info`; os `Note*` de `shader_cache.cpp` | médio | S16.16 inteiro (caminhos que degradam sem contador); aviso repetido por instrução | IR e SPIR-V iguais no zip; só mudam log e contadores | sim para a tradução |
+| R5 | **contadores no ramo de falha da ligação e relatório de saúde no emulador** (E e F de 12.5) | 5, 4 | ramo NVN de `StorageBufferBinding`, `VisitImageView`, `CreateImageView`; `video_core/health.h` novo | médio | metade preta (O1f), folhas, "flashes": binding ou view nula sem contagem | só soma contadores em ramos que hoje já devolvem nulo | o cabeçalho sim; os três sítios não |
+| R6 | decodificação do handle de textura: cinco cópias para um cabeçalho | 1, 4 | `read_handle` e `cbuf_handles` dos pipelines do Vulkan e do OpenGL | pequeno a médio | handle com deslocamento errado numa das cópias | diferencial contra as cinco formas congeladas | o cabeçalho sim |
+| R7 | dividir o passe de storage (1.706 linhas) em unidades | 4 | o mesmo arquivo de R2 | grande, mecânico | cada fase de M17 edita o mesmo arquivo; o provador de alcance sem harness próprio | IR igual no zip | sim |
+| R8 | mapas do `RuntimeInfo` (topologia, comparação, tesselação) | 1, 2 | `MakeRuntimeInfo` dos dois backends | pequeno | mapa duplicado, `default` que escolhe um valor | tabela exaustiva | sim |
+| R9 | `getenv` fora da L4 (~19 sítios, 17 chaves) | 6 | `vk_rasterizer.cpp`, `buffer_cache.h`, `compact_texture_table.h` e outros | pequeno a médio | Smell-D13 | mesma leitura, mesmo parser | `policy-harness` |
+| R10 | dividir `native_shader.cpp` (17.769 linhas, 480 casos) | 3 | o arquivo de testes e os scripts que o constroem | médio, mecânico | Smell-D12 | mesma lista e mesmas contagens caso a caso | sim |
+| R11 | `BackStats::Report` em formatadores com teste dourado | 4 | `back_thread_stats.cpp` (776 linhas) | médio a grande | custo de mexer; sem defeito documentado | texto igual | parcial |
+| R12 | padrões permissivos em conversões de enum | 2 | `maxwell_to_vk.cpp`, `vk_texture_cache.cpp`, `surface.cpp` | levantamento antes | classe "cor/flash", sem ocorrência medida | — | parcial |
+
+**Não vale tocar agora:** dividir `texture_cache.h` e `buffer_cache.h` em vários arquivos (a nuvem não os compila e não há
+prova de identidade; continuar extraindo **decisões** para cabeçalhos puros); `GraphicsPipeline::ConfigureImpl` (828
+linhas no caminho de todo draw: a única parte pura grande é R6); o que é herdado e estável.
+
+**Forma fechada dos quatro primeiros (o que o codador lê).**
+
+- **R1.** `shader_recompiler/translation_revision.h` com `TRANSLATION_REVISION` e o histórico das subidas (os comentários
+  de hoje mudam para lá). Cada backend passa a `CACHE_VERSION = <base própria> + TRANSLATION_REVISION`, **com os mesmos
+  números de hoje** (46 e 24). Mudança da saída do tradutor sobe a revisão (os dois caches); mudança só de um backend
+  (como o limite de compute de 7.9.50) sobe a base dele. **Impressão digital:** ferramenta que roda o caso oculto sobre
+  o zip com os fatos da RTX, resume IR e módulos num digest e o guarda com a revisão num arquivo do repositório; o modo
+  `check` falha quando o digest muda com a revisão igual, dizendo quais programas mudaram. Entra no mínimo de toda
+  entrega que toca `shader_recompiler/` (o planejador acrescenta a linha em `AGENTS.md` 6 e 11 ao integrar).
+- **R2.** Uma tabela (X-macro ou vetor `constexpr`) com as colunas {opcode global, par de storage, largura, é escrita}
+  gera as quatro funções. Teste: todo opcode de `opcodes.inc` cujo nome contém `Global` está na tabela, com par
+  existente; equivalência contra cópias congeladas dos quatro `switch` para todo opcode. Um opcode global fora da
+  tabela vira erro de compilação ou de teste, não `false`.
+- **R3.** `video_core/host_shader_caps.h` puro: `DeviceCaps` (os fatos que o construtor lê do `Device`, com o nome do
+  fato), `ProfileFromCaps`, `HostFromCaps`, `ComputeProfileFromCaps`, com as regras de driver que hoje estão no
+  construtor e uma vista das políticas e do limite de compute como parâmetro (sem estado global). O construtor do
+  Vulkan preenche o `DeviceCaps` com os getters, um para um, e chama as funções. O caso oculto preenche o `DeviceCaps`
+  pelo arquivo de fatos e chama **as mesmas funções do produto**; some da réplica o que era cópia do construtor, e fica
+  declarado o que continua réplica (as regras de `vulkan_device.cpp`). OpenGL não muda.
+- **R4.** `shader_recompiler/degradation.h`: lista única (nome, gravidade), contagem por programa no `Shader::Info`
+  (os campos soltos de hoje viram entradas), `ctx.Degrade(...)` no lugar de cada aviso solto, um aviso por programa com
+  o hash em `shader_cache.cpp`, com orçamento de log. `default:` do backend que hoje segue calado passa a contar. Primeiro
+  consumidor: M-1 de S16.16 (controles de ponto flutuante pulados na NVIDIA). Nenhuma mudança de IR nem de SPIR-V.
+
+**Onde entram:** na branch `refactor-lowering`, **fora do `dev`** até o build da fase 2 de M17 compilar e rodar (o `dev`
+já tem código que o MSVC nunca viu; não se empilha mais em cima). R1 a R3 primeiro, depois R4 e R5.
+
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)

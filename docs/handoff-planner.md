@@ -103,6 +103,11 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   decidir nada.
 - **Outra sessão mexeu no `vibeden.ps1` em 2026-11-14 (`afc60507..e80b389d`):** perfil composto e variável digitada no
   `run`. Empurra direto no `dev`: sempre `git fetch origin dev` e conferir antes de cada push.
+- **Refatoração, levantamento amplo feito e ordenado (2026-11-14; `architecture-plan.md` 12.6):** doze blocos
+  independentes (R1 a R12). **Em implementação na branch `refactor-lowering`, fora do `dev`:** R1 (revisão única de
+  tradução e impressão digital do zip), R2 (tabela única dos opcodes globais), R3 (mapa dispositivo → perfil em
+  cabeçalho puro); depois R4 (canal de degradação) e R5 (saúde no emulador). Entram no `dev` só depois de o build da
+  fase 2 compilar e rodar no Windows.
 - **Ferramenta de saúde e cauda no `perf-report` (2026-11-14, integrado; `native-shader-gaps.md` S16.40, `AGENTS.md`
   7):** o `--summary` (que o `vibeden.ps1` grava no `.info`) passa a trazer as linhas `health` e a cauda do trecho
   jogado. Usar na análise de toda rodada em vez de grep à mão. A âncora do FE relida não tem os contadores novos (não dá para datar os 30 mil bindings nulos
