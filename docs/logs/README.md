@@ -119,6 +119,7 @@ O método de medida (alinhamento pelo primeiro relatório acima de 40 mil draws/
 
 | Pasta | Build | Partidas | Analisada em |
 | --- | --- | --- | --- |
+| `2026-11-14-bananza-macro-547225b/` | `dev` `547225b`, `Release`, GPU em Fast | sem partida guardada (o log da sessão não veio). `anexo-bananza-bit1-triangulos.jpg`: Bananza no túnel da mina com a releitura de parâmetros de macro (`EDEN_GPU_HIGH_PARTS=1`, presumido pelo contexto da conversa: a captura veio sem a configuração): o chão desenhado com a cor certa e **polígonos pretos** no alto à direita e na borda direita, os "triângulos pretos" que aparecem ao mexer a câmera | `gpu-produced-data-plan.md` 14 |
 | `2026-11-11-710-passo2-4ef53cd/` | `dev` `4ef53cd`, `Release` | Ocarina, `base`, `Conservative`, cabana, parado e girando, com o passo 2 de 7.10: `082639` com `astc_recompression=Bc3` e `083706` com `Uncompressed` (os dois braços do A/B); `perfil-cpu-20261111-082639_Main_base_4ef53cd_bc3.json.gz`: perfil de CPU do braço `Bc3`, saída de `tools/diagsession-json` | `gpu-contract-inventory.md` 7.10.22 e 7.10.24 |
 | `2026-11-11-passo3-f2c2daf/` | `dev` `f2c2daf`, `Release` | Ocarina `053437` `base` (cabana, andando e girando a câmera, com o passo 3 da oclusão e o delta do S13c); FE na praça `053719` `base` | `gpu-contract-inventory.md` 7.5.52 |
 | `2026-11-11-fe-ab-42b3a6b/` | `dev` `42b3a6b` e pai `8dc7044`, `Release` | FE na praça, `base`: `213538` `dev` e `213659` pai (a outra partida do pai, `213319`, e a partida lenta `211858` não entram) | `perf-ledger.md` 2 (FE) |
