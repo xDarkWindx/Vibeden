@@ -6,12 +6,12 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 
 | # | Item | Estado | Onde |
 | --- | --- | --- | --- |
-| V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=idle|force`) | `entregue` (`dd05584e..05b43bd8`; espera revisão do diff e o build do usuário) | V1.1 a V1.3 |
+| V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=force|idle`) | `retirado` como ganho: `idle` quebra a imagem do Ocarina (o brilho varia); o padrão voltou a `force` (V1.5) | V1.1 a V1.5 |
 | V2 | **caminho de apagar imagem e vida da imagem apagada** (portes de `dbd9572a`, `3871de9d`; depois `75385e99`, `446c34aa`) | V2.1 `entregue` (`1f7e5ce5..3a2cc6d9`; espera revisão do diff e o build do usuário); V2.2 `aberto` | V2.1, V2.1.1 |
 | V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | V3.1 `entregue` (`b31763e6..edd5bf71`; espera revisão do diff e o build do usuário): item 1 sem submit vazio `entregue`; item 2 `TickWork` com atômico `entregue`; item 3 staging mantido `entregue`; item 4 política `vk_pipeline_cache=auto\|driver\|app` `entregue`; EXP56 fica para desenho próprio; leitura do planejador em V3.3, roteiro da rodada em W | V3.1 a V3.3, W |
 | V4 | medida de carga e engasgo de shader (P7): o engasgo medido é a partida fria (V4.1, V4.2); medida por etapa, espera do Vulkan worker, compute, carga e atribuição na ferramenta | `entregue` (`b1456cd2..3ee5b043`; espera revisão do diff e o build do usuário) | V4.1 a V4.4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
-| V6 | acquire conferido sem dreno (`CheckWithoutDrain` da referência; C-3 do mapa) | `aberto`; depois de V1 medido | V1.2, último parágrafo |
+| V6 | acquire conferido sem dreno (`CheckWithoutDrain` da referência; C-3 do mapa) | `parado`: mesma dependência do V1 (V1.5) | V1.2, último parágrafo; V1.5 |
 | V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `entregue` (`4a82fe4d..e4b04c87`; espera revisão do diff e o build do usuário), fica na branch até o revisor ver (muda a regra de R1); passo 2 `aberto` | V7.1 a V7.4 |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
 
@@ -208,6 +208,28 @@ do escopo desta entrega. Anotado no `README.md` do harness.
   harness que não compila não protege nada: consertá-lo é item próprio (avisar quem cuida do `dev`).
 - **Sem revisão do papel revisor.** **A/B devido:** Ocarina e Bananza, esta branch contra o `dev` no mesmo dia e contra
   `EDEN_POLICY=native_acquire_fences=force`.
+
+### V1.5 O V1 quebra a imagem: o padrão volta a `force` (planejador, 2026-11-14; rodada `docs/logs/2026-11-14-speed-cf460d1/`, uma partida por braço)
+
+- **Sintoma (usuário, com duas capturas):** no build da `speed` `cf460d17`, o brilho da tela do Ocarina varia sozinho,
+  a cada segundo ou menos (tela lavada num quadro, normal no seguinte). No `dev` `3e19b3fb` não acontece; na `speed`
+  com `EDEN_POLICY=native_acquire_fences=force` também não. **Medido pelo usuário, três partidas: é o V1.**
+- **O que o log mostra (medido, uma partida por braço, parado na sacada):** a linha `Acquire fence waits (D5)` diz o
+  que a espera forçada do acquire entrega. No `dev`: 25 a 130 esperas com algo pendente por segundo, **0,4 a 20,9 MB
+  de download de buffer por segundo** e 12 a 78 lotes de queries. Na `speed` com `idle`: 0 a 21 esperas, **0 a
+  0,1 MB/s**, 0 a 21 lotes. Na `speed` com `force`: 82 a 126 esperas, 6,8 a 21,2 MB/s. Com `idle` esses dados chegam
+  ao jogo depois, em momento irregular.
+- **Mecanismo (hipótese quanto ao dado exato):** o jogo lê, sem sincronizar, um buffer que a GPU escreve (a exposição
+  é o candidato: luminância média calculada na GPU e lida na CPU) e conta com a entrega que o acquire fazia.
+- **Erro do desenho, meu (V1.1 e V1.2):** a evidência era "a espera forçada atendeu o acquire 7 vezes em 130.772
+  suspensões". Isso mede se o acquire foi satisfeito, não o que a espera entrega de passagem. A linha D5 já dizia a
+  entrega e não foi lida. **Retirado:** "a espera forçada não serve para nada no acquire" (V1.1).
+- **Decisão:** o padrão da política volta a `force` (commit próprio, com os testes). `idle` continua selecionável só
+  para investigação, com a nota de que quebra a imagem, e sai quando ninguém mais precisar dele. **V1 `retirado` como
+  ganho.** Uma variante que pule só as esperas sem nada pendente não vale: são a minoria (43 a 45 por segundo contra
+  ~110) e não entregam nada, então também quase não custam. **V6 fica `parado`:** é a continuação do V1 e tem o mesmo
+  risco enquanto não houver outra forma de entregar esses dados.
+- **O que derrubaria:** o brilho variar com `force`, ou não variar com `idle` numa partida repetida.
 
 ## V2. O levantamento dos portes (subagente de leitura, 2026-11-14; relato inteiro em `history/speed-survey-2026-11-14.md`)
 
@@ -1077,6 +1099,22 @@ load:` com os registros construídos, sem `pipeline cache deleted`) e termina em
 `; file rewritten without ...`; duas partidas iguais seguidas: o tamanho do `vulkan.bin` não cresce entre elas, e a
 segunda diz `file kept`; nenhuma linha `pipeline cache file not rewritten`.
 
+### V7.5 Leitura do planejador sobre a entrega do passo 1 (2026-11-14; `4a82fe4d..e4b04c87`, relato V7.4)
+
+Lido por mim o diff de `shader_environment.cpp` e de `vk_pipeline_cache.cpp` (nenhum dos dois compila na nuvem):
+- **Carga:** o desfecho de cada registro é gravado e lido sob o `state.mutex` que os workers já usavam; os mapas de
+  chaves são só da thread de leitura. Contagem de registros diferente da de faixas não reescreve nada. Carga parada não
+  reescreve.
+- **Troca do arquivo:** temporário escrito e fechado, tamanhos conferidos antes e depois, e só então a troca; qualquer
+  falha é linha de erro, apaga o temporário e deixa o original. **Hipótese só do Windows:** que
+  `std::filesystem::rename` do MSVC substitui o arquivo existente; se não, sai a linha de erro e nada se perde.
+- **Decisão local aceita:** de uma chave repetida fica no disco o último registro que não falhou, mesmo que nunca
+  tentado; se ele falhar na carga seguinte, sai e o jogo o regrava: converge.
+- **O que a rodada W.1 muda na expectativa:** a cauda da partida quente não é shader, então o V7 não mexe nela; o que
+  ele evita é a partida fria depois de mudança de tradução.
+- **Não rodei** os harnesses do codador de novo (contagens em V7.4). `msvc-check` e a impressão digital rodam de novo
+  depois da junção com o `dev`, que traz a revisão 8.
+
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
 O braço novo é a ponta da `speed` na segunda árvore (`vibeden.ps1 pai -Commit <ponta>`); o braço antigo é o `dev` que
@@ -1096,3 +1134,36 @@ já estiver compilado na árvore principal. **É a primeira compilação MSVC de
 
 Imagem errada, travamento ou perda de dispositivo em qualquer partida da `speed`: dizer em qual, que a bissecção é
 curta (V1 `dd05584e..0a0019a8`, V2.1 `1f7e5ce5..3c2dd254`, V3 `b31763e6` em diante, um commit por efeito).
+
+### W.1 Primeira rodada: `speed` `cf460d17` contra `dev` `3e19b3fb` (planejador, 2026-11-14; `docs/logs/2026-11-14-speed-cf460d1/`; Ocarina parado na sacada, uma partida por braço, mesmo dia)
+
+| | `dev` `105948` | `speed` com `force` `111133` | `speed` com `idle` `105437` (imagem errada) |
+| --- | --- | --- | --- |
+| FPS na janela de 20 s | 19,5 | 19,1 | 23,0 |
+| draws por quadro | 2.521 | 2.570 | 2.337 |
+| trás por draw | 16,86 µs | 16,91 µs | 16,52 µs |
+| trás ocupada por quadro | 42,3 ms | 43,4 ms | 38,6 ms |
+| frente esperando a trás por quadro | 36,0 ms | 37,2 ms | 32,7 ms |
+| acima de 100 ms por minuto (quadros) | 11 (6) | 15 (10) | 17 (9) |
+| `1% low` (quadros) | 7,5 FPS (7) | 5,9 FPS (9) | 2,9 FPS (7) |
+| submits por segundo | 709 | 645 | 598 |
+
+- **Sem ganho demonstrado do pacote (V2.1, V3) sobre o `dev`:** com o V1 fora, FPS, tempo por draw e cauda ficam
+  iguais dentro do ruído (draws por quadro a 2%; a cauda se apoia em 6 a 10 quadros). Alinhadas pelo início da cena, as
+  duas partidas sobem igual janela a janela, de ~10 a ~25 FPS em 40 s. Os 23,0 FPS do `idle` não valem: 8% menos draws
+  por quadro e trabalho que o jogo precisava deixado de fazer.
+- **Por que:** nesse ponto o quadro é a trás (2.500 draws × 16,9 µs ≈ 43 ms). V3 tirou submits vazios (150 pulados por
+  segundo) e V2.1 barateou apagar imagem (93 por segundo aqui); nenhum dos dois mexe no custo por draw. A escolha do
+  primeiro pacote seguiu os ganhos que os commits da referência anunciam, não o lugar onde o nosso tempo está.
+- **O que a rodada confirma:** o MSVC compilou V1 a V4; as linhas do V4 saem (`[Shaders] load:` 1.110 registros em
+  1,26 s; um pipeline gráfico de 1,06 s no driver com o Vulkan worker 1,04 s parado nele; dos quadros acima de 100 ms,
+  2 de 9 e 0 de 10 têm construção de shader acima de 50 ms dentro: **a maior parte da cauda quente não é shader**);
+  `vk_pipeline_cache: effective driver`; orçamento de memória 15.282 MiB contra 8.451 MiB usados (não há falta de
+  memória de vídeo nessa partida).
+- **Cache entre os dois executáveis (hipótese, não conferida):** as três partidas enviadas são quentes e nenhuma tem
+  `Deleting old pipeline cache`, mas a pasta de cache é a mesma (`user\cache\shader\<título>`, dita no log do `dev`) e
+  as contagens lidas (1.110 na `speed`, 1.185 no `dev`, 1.064 na `speed` de novo) só fecham se o arquivo foi recriado
+  entre elas: o `dev` grava a versão 47 e a `speed` a 46, e cada um apaga o do outro. As partidas que apagaram seriam as
+  intermediárias, que não vieram. Primeiro eu disse ao usuário que o aviso não tinha se confirmado; **retirado**.
+- **Próximo passo:** um perfil de CPU de 30 s na sacada com o `dev`, para escolher o item seguinte pelo que pesa nos
+  16,9 µs por draw; a rampa de 10 a 25 FPS nos 40 s depois do save entra na mesma leitura.
