@@ -127,5 +127,267 @@ class CheckCsv(unittest.TestCase):
         self.assertIn('SELF-CHECK FAILED', text)
 
 
+def rep(t, draws=50000, extra=''):
+    return f'[{t:12.6f}] HW.GPU <Info> x: Back thread: {draws} draws/s; busy 50.0%, other busy 10.0%{extra}'
+
+
+def storage_line(t, clipped=0, unmapped=0, entries=0, wide=None):
+    wide_text = '' if wide is None else (f'dispatches with more than 32 storage buffers (7.9.50) {wide}/s, their storage '
+                                        f'bindings {wide}/s, of them null 0/s; ')
+    return (f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Native storage bindings (7.9.2): 5/s (1/s written, 4/s read), '
+            f'written 1.00 MiB/s (1.0 KiB per bound binding), read 1.00 MiB/s; clipped so far {clipped}; null so far: '
+            f'unmapped {unmapped}, no contiguous run 0, empty range 0, table holder null 0, table entry unmapped 0, '
+            f'table entry null 0; table entries (7.9.42) {entries}/s, of them in GPU-written memory 0/s; {wide_text}'
+            'native dispatches recorded 1/s; memo mismatches so far (x): native storage 0, storage resolution 0, uniform 0')
+
+
+def work_line(t, draws_rej=(0, 0, 0), disp_rej=(0, 0, 0, 0)):
+    return (f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Work outcomes: draws recorded 10/s, skipped (async build: '
+            f'translating 0/s, not built 0/s), replaced 0/s, rejected (no pipeline {draws_rej[0]}/s, configure '
+            f'{draws_rej[1]}/s, exception {draws_rej[2]}/s); dispatches recorded 5/s, rejected (no pipeline '
+            f'{disp_rej[0]}/s, configure {disp_rej[1]}/s, grid limit {disp_rej[2]}/s, exception {disp_rej[3]}/s)')
+
+
+def views_line(t, aspect=0, policy=None):
+    extra = '' if policy is None else f', depth compare off by policy (S16.37) {policy}/s'
+    return (f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Back thread tables and ranges: null views of buffer-backed '
+            f'records (S13.47): integer format 0/s, no view of the type 0/s, aspect is not depth {aspect}/s, no depth '
+            f'comparison 0/s, bound colour under depth compare 0/s{extra}; IsRegionGpuModified 5/s')
+
+
+def untracked(t, program, in_game, tail=''):
+    return (f'[{t:12.6f}] Shader <Warning> video_core\\shader_cache.cpp:50:NoteUntrackedGlobalAccesses: Storage buffer '
+            f'failed to track for 5 global accesses of program {program}, and 0 more had no low address to track, '
+            f'using global memory fallbacks{tail} (programs in this game: {in_game}; in the process: {in_game})')
+
+
+def health(lines):
+    return '\n'.join(perf_report.health_lines(lines))
+
+
+class HealthSigns(unittest.TestCase):
+    def test_distinct_programs_and_the_emulators_own_count(self):
+        # Two lines for the same program and one for another: 2 distinct in 3 lines; the budgeted "in this game"
+        # counter is the emulator's own count and can be larger than what was logged.
+        text = health([rep(5), untracked(6, 'aaaaaaaaaaaaaaaa', 1), untracked(7, 'bbbbbbbbbbbbbbbb', 2),
+                       untracked(8, 'aaaaaaaaaaaaaaaa', 9)])
+        self.assertIn('programs with untracked global accesses: 2 distinct in 3 lines (aaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbb)', text)
+        self.assertIn('"in this game", budgeted lines): 9', text)
+
+    def test_sum_of_left_out_and_dynamic_leaves_when_the_line_has_them(self):
+        tail = ('; 7 pointer array slots or table entries left out at the storage buffer limit, 3 dynamic pointer leaves '
+                'without a descriptor (inventory 7.9.46)')
+        text = health([rep(5), untracked(6, 'aaaaaaaaaaaaaaaa', 1, tail), untracked(7, 'bbbbbbbbbbbbbbbb', 2, tail)])
+        self.assertIn('left out at the storage buffer limit: 14', text)
+        self.assertIn('dynamic pointer leaves without a descriptor: 6', text)
+        # an older line without them says nothing about them (not a stats sign: absent is simply zero)
+        self.assertNotIn('left out', health([rep(5), untracked(6, 'aaaaaaaaaaaaaaaa', 1)]))
+
+    def test_max_of_a_per_second_value_per_reason(self):
+        text = health([rep(5), work_line(6, (0, 0, 0), (0, 3, 0, 0)), work_line(10, (0, 0, 2), (0, 9, 0, 0)),
+                       work_line(14, (0, 0, 1), (0, 4, 0, 0))])
+        self.assertIn('dispatches rejected, configure: up to 9/s', text)
+        self.assertIn('draws rejected, exception: up to 2/s', text)
+        self.assertNotIn('draws rejected, no pipeline', text.split('[')[0])  # zero is not shown
+
+    def test_last_value_of_a_so_far_counter(self):
+        text = health([rep(5), storage_line(6, clipped=3, unmapped=10), storage_line(10, clipped=5, unmapped=40)])
+        self.assertIn('clipped so far: 5 (last value of the counter)', text)
+        self.assertIn('null, unmapped: 40 (last value of the counter)', text)
+
+    def test_range_is_over_the_reports_where_it_is_not_zero(self):
+        text = health([rep(5), storage_line(6, entries=0), storage_line(10, entries=6300), storage_line(14, entries=6800),
+                       storage_line(18, entries=0)])
+        self.assertIn('table entries (7.9.42): 6300 to 6800/s in 2 of 4 reports', text)
+
+    def test_count_with_the_emulators_running_total(self):
+        pool = ('[   9.000000] HW.GPU <Warning> x: VisitImageView: image view index 0x1bc10 is past the pool (limit 0x7fff, '
+                'graphics, total {}): the null view is bound; as a header byte offset')
+        text = health([rep(5), pool.format(1), pool.format(2), pool.format(4)])
+        self.assertIn("image view index past the pool: 3 lines, the emulator's own count 4", text)
+
+    def test_distinct_reasons_of_buffer_backed_entries(self):
+        line = ('[   9.000000] Render.Vulkan <Warning> pipeline_helper.h:454:operator (): Buffer-backed texture entry 0 '
+                '(CB0+0x520, field 0x0) has format 21; sampling a null view ({}); said once for this combination')
+        text = health([rep(5), line.format('aspect is not depth'), line.format('integer format'), line.format('integer format')])
+        self.assertIn('Buffer-backed texture entry warnings: 3 lines', text)
+        self.assertIn('reasons: 2 distinct in 3 lines (aspect is not depth, integer format)', text)
+
+    def test_absent_is_not_zero(self):
+        # Statistics on. A report that has the 7.9.50 fields at zero: not shown, not "absent". One that lacks them:
+        # "not in this log".
+        with_fields = health([rep(5), storage_line(6, wide=0), views_line(7, policy=0)])
+        self.assertNotIn('7.9.50', with_fields)
+        self.assertNotIn('S16.37', with_fields)
+        without = health([rep(5), storage_line(6), views_line(7)])
+        self.assertIn('not in this log: dispatches with more than 32 storage buffers (7.9.50)', without)
+        self.assertIn('not in this log: null view, depth compare off by policy (S16.37)', without)
+        shown = health([rep(5), storage_line(6, wide=12), views_line(7, policy=77)])
+        self.assertIn('dispatches with more than 32 storage buffers (7.9.50): 12 to 12/s in 1 of 1 reports', shown)
+        self.assertIn('depth compare off by policy (S16.37): up to 77/s', shown)
+
+    def test_a_clean_run_says_none_per_group(self):
+        text = health([rep(5), storage_line(6, wide=0), work_line(7), views_line(8, policy=0)])
+        for group in ('shaders', 'storage', 'textures'):
+            self.assertIn(f'health {group}: none', text)
+
+    def test_statistics_off_is_said_not_printed_as_zeros(self):
+        text = health([untracked(6, 'aaaaaaaaaaaaaaaa', 1)])
+        self.assertIn('health storage: statistics off', text)
+        self.assertIn('programs with untracked global accesses: 1 distinct', text)  # the warnings still count
+        self.assertIn('per-second counters not available: statistics off', text)
+        self.assertNotIn('draws rejected', text)
+
+    def test_warning_lines_are_counted(self):
+        text = health([rep(5), '[   6.0] Shader <Error> x: Software HMMA requires a guaranteed 32-lane subgroup',
+                       '[   7.0] Shader <Error> x: Storage buffer limit: 33 storage buffers, at most 32',
+                       '[   8.0] Shader <Error> x: Lane operation in a compute program without subgroup operations in that stage',
+                       '[   9.0] Shader <Warning> x: ampere frontend: key=1 at 0x0 stage 4 lowers 2 instructions the form check '
+                       'flags as their form (policy native_form_bits=warn; programs with such instructions in this game: 6): x'])
+        for needle in ('Software HMMA requires: 1 lines', 'Storage buffer limit: 1 lines',
+                       'Lane operation without subgroup operations: 1 lines',
+                       "form-bit warnings (programs): 1 lines, the emulator's own count 6"):
+            self.assertIn(needle, text)
+
+    def test_policies_other_than_default(self):
+        line = ('[   4.0] Core <Info> video_core\\gpu.cpp:74:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 '
+                '(origin: default; experimental: x; boundary: process), contained_images=keep (origin: EDEN_POLICY; '
+                'experimental: y; boundary: process), native_table_pointers=off (origin: per-game; z)')
+        text = health([rep(5), line])
+        self.assertIn('contained_images=keep (origin EDEN_POLICY), native_table_pointers=off (origin per-game)', text)
+        self.assertNotIn('held_write_grain', text)
+        self.assertIn('no "[Policy] effective" line', health([rep(5)]))
+        self.assertIn('not at their default origin: none', health([rep(5), line.replace('EDEN_POLICY', 'default').replace('per-game', 'default')]))
+
+    def test_summary_keeps_the_signs_line_and_adds_the_health_lines(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, 'run.txt')
+            with open(log, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join([rep(5), '[   6.0] Core <Error> Userspace PANIC at x', storage_line(7, unmapped=2)]) + '\n')
+            text = perf_report.summary(log)
+        self.assertIn('   signs: 1 userspace panics', text)
+        self.assertLess(text.index('   signs:'), text.index('   health shaders:'))
+        self.assertIn('null, unmapped: 2', text)
+
+
+def play_pair():
+    """A run with a loading stretch, a played stretch with known slow frames and a menu at the end. First present at
+    1.0 s. Frames: 24 x 250 ms (loading, ends at 7.0 s), then 800 x 30 ms with ten 45 ms and two 150 ms frames
+    (the slow ones are far from the edges), then 10 x 200 ms (menu). Reports every 4 s: the first two are loading."""
+    intervals = [250.0] * 24 + [30.0] * 800 + [200.0] * 10
+    for k in range(10):
+        intervals[100 + 20 * k] = 45.0
+    intervals[400], intervals[500] = 150.0, 150.0
+    times, ivals, _ = perf_report.read_csv_text(csv_text(intervals))
+    windows = [((c - o) / 1e6, n, m) for o, c, n, m in perf_report.replay_windows(times, ivals, WINDOW_US)]
+    lines = [line for line in log_lines(1.0, windows) if 'Back thread' not in line]
+    return lines, intervals
+
+
+def with_reports(lines, reports):
+    out = lines + [rep(t, d) for t, d in reports]
+    out.sort(key=lambda line: float(line[1:13]))
+    return out
+
+
+GOOD = [(3.5, 100), (7.5, 100)] + [(11.5 + 4 * k, 50000) for k in range(5)]  # scene 7.5..27.5 s
+
+
+class Tail(unittest.TestCase):
+    def run_tail(self, lines, intervals, start=None, end=None, csv=True):
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, 'run.txt')
+            with open(log, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(lines) + '\n')
+            if csv:
+                with open(log + '.frametimes1.csv', 'w', encoding='utf-8') as handle:
+                    handle.write(csv_text(intervals))
+            return perf_report.tail_report(log, lines, types.SimpleNamespace(start=start, end=end, threshold=40000))
+
+    def test_figures_by_hand(self):
+        # 200 frames: 190 of 20 ms, 8 of 50 ms, 2 of 120 ms. k = ceil(200/100) = 2, the two 120 ms frames: 8.33 FPS.
+        fig = perf_report.tail_figures([20.0] * 190 + [50.0] * 8 + [120.0] * 2)
+        self.assertEqual((fig['n'], fig['k']), (200, 2))
+        self.assertAlmostEqual(fig['low'], 1000 * 2 / 240)
+        self.assertAlmostEqual(fig['minutes'], 4440 / 60000)
+        counts = {limit: count for limit, count, _ in fig['over']}
+        self.assertEqual(counts, {40: 10, 50: 2, 100: 2})  # strictly above the limit: the 50 ms frames are not above 50
+        self.assertAlmostEqual(fig['over'][0][2], 10 / (4440 / 60000))
+        self.assertEqual(perf_report.tail_figures([30.0] * 50)['k'], 1)
+
+    def test_scene_runs_bridge_one_low_report_but_not_two_or_a_hole(self):
+        base = [(4.0 * k, 50000) for k in range(1, 20)]
+        low = lambda ks: [(t, 100 if k in ks else d) for k, (t, d) in enumerate(base, 1)]
+        runs, level, cut = perf_report.scene_runs(low({5}))
+        self.assertEqual([len(r) for r in runs], [19])  # one low report inside: bridged, kept
+        self.assertEqual((level, cut), (50000, 12500))
+        runs, _, _ = perf_report.scene_runs(low({5, 6}))
+        self.assertEqual([len(r) for r in runs], [4, 13])  # two in a row end the run
+        runs, _, _ = perf_report.scene_runs(low({1, 19}))
+        self.assertEqual([len(r) for r in runs], [17])  # low reports at the ends are not part of it
+        gap = base[:8] + [(t + 20.0, d) for t, d in base[8:]]
+        runs, _, _ = perf_report.scene_runs(gap)
+        self.assertEqual(len(runs), 2)  # a hole of more than 10 s between reports ends the run
+
+    def test_automatic_stretch_excludes_loading_and_the_menu_and_says_so(self):
+        lines, intervals = play_pair()
+        text = self.run_tail(with_reports(lines, GOOD), intervals)
+        self.assertIn('automatic, 7.5..27.5 s of the log: the longest run of 5 consecutive reports', text)
+        self.assertIn('draws/s >= 12500 (25% of the run\'s 75th percentile, 50000)', text)
+        self.assertIn('above 40 ms 36/min (12)', text)  # the ten 45 ms and the two 150 ms frames
+        self.assertIn('above 50 ms 6/min (2)', text)
+        self.assertIn('above 100 ms 6/min (2)', text)
+        self.assertIn('1% low 13.3 FPS (mean of the worst 7 frames)', text)  # n = 654: k = 7; 150, 150 and five 45 ms
+        before = int(text.split('outside the stretch: ')[1].split(' frames before')[0])
+        # the 24 loading frames end at 7.0 s, the stretch starts at 7.5: 16 played frames (7.03..7.48) are before it too
+        self.assertEqual(before, 24 + 16)
+        taken = int(text.split(' frames taken')[0].split()[-1])
+        after = int(text.split('frames before, ')[1].split(' after')[0])
+        self.assertEqual(before + taken + after, len(intervals))
+        self.assertGreaterEqual(after, 10)  # the whole menu
+        self.assertIn('WARNING: ' + str(taken) + ' frames, under 1000', text)
+
+    def test_given_stretch_is_used_as_given(self):
+        lines, intervals = play_pair()
+        text = self.run_tail(with_reports(lines, GOOD), intervals, 7.5, 27.5)
+        self.assertIn('given by --from/--to (7.5..27.5 s of the log)', text)
+        self.assertNotIn('automatic', text)
+        # the same stretch as the automatic one gives the same figures
+        auto = self.run_tail(with_reports(lines, GOOD), intervals)
+        self.assertEqual(text.split('above 40 ms')[1].split('; mean')[0], auto.split('above 40 ms')[1].split('; mean')[0])
+        # a stretch that includes the loading has a different, worse tail: the loading is counted when the user says so
+        loading = self.run_tail(with_reports(lines, GOOD), intervals, 1.0, 28.0)
+        self.assertNotEqual(loading.split('above 40 ms')[1][:12], auto.split('above 40 ms')[1][:12])
+
+    def test_an_unestablished_stretch_prints_no_figure(self):
+        lines, intervals = play_pair()
+        for reports, why in ((GOOD[:3], 'only 3 "Back thread:" reports'),
+                             ([(3.5, 50000), (7.5, 50000), (11.5, 100), (15.5, 100), (19.5, 50000), (23.5, 50000), (27.5, 100), (31.5, 100), (35.5, 50000)],
+                              'no run of scene reports long enough')):
+            text = self.run_tail(with_reports(lines, reports), intervals)
+            self.assertIn(why, text)
+            self.assertNotIn('above 40 ms', text)
+            self.assertNotIn('1% low', text)
+        text = self.run_tail(lines, intervals)  # statistics off: no reports at all
+        self.assertIn('cannot be established automatically', text)
+        self.assertNotIn('1% low', text)
+
+    def test_no_csv_or_another_runs_csv_gives_no_tail(self):
+        lines, intervals = play_pair()
+        self.assertIn('no frame CSV', self.run_tail(with_reports(lines, GOOD), intervals, csv=False))
+        reviewer_lines, _ = reviewer_counterexample()
+        text = self.run_tail(reviewer_lines, intervals, 5.0, 30.0)
+        self.assertIn('no tail, SELF-CHECK FAILED', text)
+        self.assertNotIn('1% low', text)
+
+    def test_ambiguity_is_warned(self):
+        lines, intervals = play_pair()
+        # two low reports split a long scene into two stretches of 4 and 3 reports: the longer is taken, the other said
+        reports = [(3.5, 100), (7.5, 100)] + [(11.5 + 4 * k, 50000) for k in range(4)] + [(27.5, 100), (31.5, 100)] + [(35.5 + 4 * k, 50000) for k in range(3)]
+        text = self.run_tail(with_reports(lines, reports), intervals)
+        self.assertIn('other scene stretches in the log (not measured): ', text)
+        self.assertIn('WARNING: another stretch is at least half as long', text)
+
+
 if __name__ == '__main__':
     unittest.main()

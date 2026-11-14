@@ -8,14 +8,20 @@ log seconds for a scene that never crosses it. Everything is read from the log a
 Per-frame figures divide a per-second counter by the frames the CSV has in the window, so a cost outside the back
 thread shows up even when the time per draw does not move.
 
-Usage: perf_report.py LOG[.gz] [LOG ...] [--threshold 40000] [--from S --to S]
+--summary also prints the health signs (HEALTH, a table: adding a sign is one entry). Every run ends with the tail of the
+played stretch (frames above 40, 50 and 100 ms per minute and the 1% low, AGENTS.md 7 metric 0), over --from/--to or over
+an automatic stretch (see tail_report) that is printed with the figures; when it cannot be established nothing is printed.
+
+Usage: perf_report.py LOG[.gz] [LOG ...] [--threshold 40000] [--from S --to S] [--summary]
 The CSV is LOG + '.frametimes1.csv' (strip '.gz' first). Exit code 1 when a self-check fails.
 """
 import argparse
 import gzip
+import math
 import re
 import statistics
 import sys
+from typing import NamedTuple, Optional
 
 REPORT = re.compile(r'\[\s*([\d.]+)\].*Back thread: (\d+) draws/s; busy ([\d.]+)%.*other busy[^0-9]*([\d.]+)%')
 # Counters summed over the window, as (label, pattern with one group of microseconds per second).
@@ -86,6 +92,7 @@ def summary(path):
     out = [f'== {path}'] + settings_lines(lines)
     counts = [(label, sum(1 for line in lines if needle in line)) for label, needle in SIGNS]
     out.append('   signs: ' + (', '.join(f'{n} {label}' for label, n in counts if n) or 'none of the ones counted'))
+    out += health_lines(lines)
     windows = [(float(m[1]), int(m[2]), float(m[3])) for line in lines if (m := FRAME_WINDOW.match(line))]
     if windows:
         sizes = {m[1] for line in lines if (m := FRAME_WINDOW_SIZE.search(line))}
@@ -95,6 +102,175 @@ def summary(path):
     else:
         out.append('   no [FrameStats] window: the run had no frame statistics (profile without EDEN_BACK_THREAD_STATS?)')
     return '\n'.join(out)
+
+
+class Sign(NamedTuple):
+    """One health sign. kind: count (lines that match; `total` is a pattern for the emulator's own running total on
+    the line, for warnings that are budgeted), last (final value of a "so far" counter), sum (of the logged lines),
+    max / range (of a per-second value over the reports; range is over the reports where it is not zero), distinct
+    (set of captures). `stats` marks a sign that lives in a per-second report: absent when the statistics are off,
+    and "not in this log" when they are on but this build did not print it (absent is not zero)."""
+    group: str
+    label: str
+    pattern: str
+    kind: str
+    stats: bool = False
+    total: Optional[str] = None
+
+
+def _wo(which, position):
+    """Work outcomes: one reason of the rejected draws or dispatches (the line is `draws ... rejected (no pipeline
+    A/s, configure B/s, exception C/s); dispatches ... rejected (no pipeline A/s, configure B/s, grid limit C/s,
+    exception D/s)`)."""
+    draws = ['no pipeline', 'configure', 'exception']
+    dispatches = ['no pipeline', 'configure', 'grid limit', 'exception']
+    names = draws if which == 'draws' else dispatches
+    parts = [r'(\d+)' if k == position else r'\d+' for k in range(len(names))]
+    body = ', '.join(f'{name} {part}/s' for name, part in zip(names, parts))
+    if which == 'draws':
+        return rf'Work outcomes: draws recorded .*?rejected \({body}\); dispatches'
+    return rf'Work outcomes: .*?dispatches recorded \d+/s, rejected \({body}\)'
+
+
+def _nullso(reason):
+    return rf'null so far: .*?\b{reason} (\d+)'
+
+
+# The first name in the pattern text is what the log prints (src/video_core/shader_cache.cpp, back_thread_stats.cpp,
+# texture_cache.h, shader_environment.cpp, pipeline_helper.h); a wording change there turns a sign into "not in this log".
+HEALTH = (
+    Sign('shaders', 'programs with untracked global accesses', r'failed to track for \d+ global accesses of program ([0-9a-f]+)', 'distinct'),
+    Sign('shaders', 'programs counted by the emulator ("in this game", budgeted lines)', r'failed to track for .*programs in this game: (\d+)', 'last'),
+    Sign('shaders', 'pointer array slots or table entries left out at the storage buffer limit', r'(\d+) pointer array slots or table entries left out at the storage buffer limit', 'sum'),
+    Sign('shaders', 'dynamic pointer leaves without a descriptor', r'(\d+) dynamic pointer leaves without a descriptor', 'sum'),
+    Sign('shaders', 'draws rejected, no pipeline', _wo('draws', 0), 'max', True),
+    Sign('shaders', 'draws rejected, configure', _wo('draws', 1), 'max', True),
+    Sign('shaders', 'draws rejected, exception', _wo('draws', 2), 'max', True),
+    Sign('shaders', 'dispatches rejected, no pipeline', _wo('dispatches', 0), 'max', True),
+    Sign('shaders', 'dispatches rejected, configure', _wo('dispatches', 1), 'max', True),
+    Sign('shaders', 'dispatches rejected, grid limit', _wo('dispatches', 2), 'max', True),
+    Sign('shaders', 'dispatches rejected, exception', _wo('dispatches', 3), 'max', True),
+    Sign('shaders', 'Software HMMA requires', r'Software HMMA requires', 'count'),
+    Sign('shaders', 'Lane operation without subgroup operations', r'Lane operation in a \w+ program', 'count'),
+    Sign('shaders', 'Storage buffer limit', r'Storage buffer limit', 'count'),
+    Sign('shaders', 'form-bit warnings (programs)', r'the form check flags as their form', 'count', False,
+         r'programs with such instructions in this game: (\d+)'),
+    Sign('storage', 'clipped so far', r'Native storage bindings .*?clipped so far (\d+)', 'last', True),
+    Sign('storage', 'null, unmapped', _nullso('unmapped'), 'last', True),
+    Sign('storage', 'null, no contiguous run', _nullso('no contiguous run'), 'last', True),
+    Sign('storage', 'null, empty range', _nullso('empty range'), 'last', True),
+    Sign('storage', 'null, table holder null', _nullso('table holder null'), 'last', True),
+    Sign('storage', 'null, table entry unmapped', _nullso('table entry unmapped'), 'last', True),
+    Sign('storage', 'null, table entry null', _nullso('table entry null'), 'last', True),
+    Sign('storage', 'table entries (7.9.42)', r'table entries \(7\.9\.42\) (\d+)/s', 'range', True),
+    Sign('storage', 'table entries in GPU-written memory', r'of them in GPU-written memory (\d+)/s', 'range', True),
+    Sign('storage', 'dispatches with more than 32 storage buffers (7.9.50)', r'dispatches with more than 32 storage buffers \(7\.9\.50\) (\d+)/s', 'range', True),
+    Sign('storage', 'their storage bindings (7.9.50)', r'their storage bindings (\d+)/s', 'range', True),
+    Sign('storage', 'of them null (7.9.50)', r'of them null (\d+)/s', 'range', True),
+    Sign('storage', 'uniform bindings unmapped (bound as null)', r'uniform bindings unmapped \(bound as null\) so far (\d+)', 'last', True),
+    Sign('storage', 'memo mismatches, native storage', r'memo mismatches so far .*?native storage (\d+)', 'last', True),
+    Sign('storage', 'memo mismatches, storage resolution', r'memo mismatches so far .*?storage resolution (\d+)', 'last', True),
+    Sign('storage', 'memo mismatches, uniform', r'memo mismatches so far .*?uniform (\d+)\s*$', 'last', True),
+    Sign('textures', 'null view, integer format', r'null views of buffer-backed records \(S13\.47\): integer format (\d+)/s', 'max', True),
+    Sign('textures', 'null view, no view of the type', r'no view of the type (\d+)/s', 'max', True),
+    Sign('textures', 'null view, aspect is not depth', r'aspect is not depth (\d+)/s', 'max', True),
+    Sign('textures', 'null view, no depth comparison', r'no depth comparison (\d+)/s', 'max', True),
+    Sign('textures', 'null view, bound colour under depth compare', r'bound colour under depth compare (\d+)/s', 'max', True),
+    Sign('textures', 'null view, depth compare off by policy (S16.37)', r'depth compare off by policy \(S16\.37\) (\d+)/s', 'max', True),
+    Sign('textures', 'null table elements, outside the buffer', r'null table elements decoded \(S13d\): outside the buffer (\d+)/s', 'max', True),
+    Sign('textures', 'null table elements, excluded by tag', r'excluded by tag (\d+)/s', 'max', True),
+    Sign('textures', 'null table elements, handle past the TIC or TSC table', r'handle past the TIC or TSC table (\d+)/s', 'max', True),
+    Sign('textures', 'image view index past the pool', r'image view index \S+ is past the pool', 'count', False,
+         r'is past the pool \(limit \S+, \w+, total (\d+)\)'),
+    Sign('textures', 'sampler index past the pool', r'sampler index \S+ is past the pool', 'count', False,
+         r'is past the pool \(limit \S+, \w+, total (\d+)\)'),
+    Sign('textures', 'Buffer-backed texture entry warnings', r'Buffer-backed texture entry ', 'count'),
+    Sign('textures', 'Buffer-backed texture entry, reasons', r'Buffer-backed texture entry .*sampling a null view \(([^)]*)\)', 'distinct'),
+)
+HEALTH_GROUPS = ('shaders', 'storage', 'textures')
+POLICY_LINE = re.compile(r'\[Policy\] effective: (.*)$')
+POLICY_ENTRY = re.compile(r'(\w+)=(\S+) \(origin: ([^;)]+)')
+_COMPILED = [(sign, re.compile(sign.pattern), re.compile(sign.total) if sign.total else None) for sign in HEALTH]
+
+
+def collect_health(lines):
+    """Per sign: (lines that matched, captured values in order, last running total or None)."""
+    found = [[0, [], None] for _ in HEALTH]
+    for line in lines:
+        for slot, (sign, rx, total_rx) in zip(found, _COMPILED):
+            if not (m := rx.search(line)):
+                continue
+            slot[0] += 1
+            if m.groups():
+                slot[1].append(m[1])
+            if total_rx and (t := total_rx.search(line)):
+                slot[2] = int(t[1])
+    return found
+
+
+def render_sign(sign, count, values, total):
+    """The text of one sign, or None when it is zero (a sign is shown only when it is not zero)."""
+    if sign.kind == 'count':
+        if count == 0:
+            return None
+        return f'{sign.label}: {count} lines' + (f", the emulator's own count {total}" if total is not None else '')
+    if sign.kind == 'distinct':
+        distinct = list(dict.fromkeys(values))
+        if not distinct:
+            return None
+        names = f' ({", ".join(distinct)})' if len(distinct) <= 8 else ''
+        return f'{sign.label}: {len(distinct)} distinct in {count} lines{names}'
+    numbers = [int(v) for v in values]
+    if not numbers or max(numbers) == 0:
+        return None
+    if sign.kind == 'last':
+        return f'{sign.label}: {numbers[-1]} (last value of the counter)'
+    if sign.kind == 'sum':
+        return f'{sign.label}: {sum(numbers)} (summed over {len([n for n in numbers if n])} logged lines; budgeted lines make it a lower bound)'
+    if sign.kind == 'max':
+        return f'{sign.label}: up to {max(numbers)}/s'
+    if sign.kind == 'range':
+        nonzero = [n for n in numbers if n]
+        return f'{sign.label}: {min(nonzero)} to {max(nonzero)}/s in {len(nonzero)} of {len(numbers)} reports'
+    raise ValueError(f'unknown sign kind {sign.kind}')
+
+
+def health_lines(lines):
+    """The health signs of a run, one line per group and one for the policies (--summary). A sign is shown only when it
+    is not zero; a clean group says "none"; the per-second signs say "statistics off" when the log has no report
+    line, and "not in this log" for a sign the build did not print (absent is not zero)."""
+    stats_on = any(REPORT.match(line) for line in lines)
+    found = collect_health(lines)
+    out = []
+    for group in HEALTH_GROUPS:
+        entries = [(sign, slot) for sign, slot in zip(HEALTH, found) if sign.group == group]
+        has_stats = any(sign.stats for sign, _ in entries)
+        shown = []
+        for sign, (count, values, total) in entries:
+            if sign.stats and not stats_on:
+                continue
+            text = render_sign(sign, count, values, total)
+            if text:
+                shown.append(text)
+        notes = []
+        if not stats_on and has_stats:
+            if all(sign.stats for sign, _ in entries):
+                out.append(f'   health {group}: statistics off (no "Back thread:" report in the log; EDEN_BACK_THREAD_STATS=1 '
+                           'was not set), nothing counted')
+                continue
+            notes.append('per-second counters not available: statistics off')
+        if stats_on:
+            missing = [sign.label for sign, (count, _, _) in entries if sign.stats and count == 0]
+            if missing:
+                notes.append('not in this log: ' + ', '.join(missing))
+        out.append(f'   health {group}: ' + ('; '.join(shown) or 'none') + (f' [{"; ".join(notes)}]' if notes else ''))
+    effective = [m[1] for line in lines if (m := POLICY_LINE.search(line))]
+    if not effective:
+        out.append('   health policies: no "[Policy] effective" line in the log')
+    else:
+        changed = [f'{m[1]}={m[2]} (origin {m[3]})' for m in POLICY_ENTRY.finditer(effective[-1]) if m[3].strip() != 'default']
+        out.append('   health policies not at their default origin: ' + (', '.join(changed) or 'none'))
+    return out
 
 
 # Closed windows only: the partial one is printed by End, not by a present, so its time is not the window's end.
@@ -264,6 +440,127 @@ def analyse(path, args):
     return '\n'.join(out), ok
 
 
+# The played stretch and its tail (AGENTS.md 7, metric 0).
+SCENE_FRACTION = 0.25   # a report is "scene" when its draws/s reach this fraction of the run's 75th percentile
+MAX_REPORT_GAP_S = 10.0  # reports are 4 s apart; a longer hole between two reports ends a stretch
+MIN_STRETCH_REPORTS = 3  # about 12 s: below this there is no stretch to measure
+MIN_RUN_REPORTS = 5      # the reports needed to find the run's own level (the percentile)
+TAIL_LIMITS_MS = (40, 50, 100)
+MIN_TAIL_FRAMES = 1000   # AGENTS.md 7: the 1% low wants ~1,000 frames for 10 in the tail
+
+
+def scene_runs(reports):
+    """Reports as (log time s, draws/s) -> (runs, level, cut). A scene report has draws/s >= SCENE_FRACTION x the 75th
+    percentile of the run (Ocarina: loading and menus draw 10 to 700 draws/s against ~40 thousand in the scene). A run is
+    consecutive reports from a scene report to a scene report; ONE low report between two scene reports is bridged
+    (a 4 s stall inside play is exactly what the tail has to count, and 4 s cannot tell it from a loading screen);
+    two or more in a row, or a hole of more than MAX_REPORT_GAP_S between reports, end the run. Low reports at the ends
+    are never part of a run."""
+    draws = sorted(d for _, d in reports)
+    level = draws[min(len(draws) - 1, (3 * len(draws)) // 4)]
+    cut = SCENE_FRACTION * level
+    runs, current, hole, previous = [], [], [], None
+    for report in reports:
+        if previous is not None and report[0] - previous > MAX_REPORT_GAP_S:
+            if current:
+                runs.append(current)
+            current, hole = [], []
+        previous = report[0]
+        if report[1] < cut:
+            hole.append(report)
+            if len(hole) > 1:
+                if current:
+                    runs.append(current)
+                current, hole = [], []
+            continue
+        current += (hole if current else []) + [report]
+        hole = []
+    if current:
+        runs.append(current)
+    return runs, level, cut
+
+
+def load_frames(lines, csv_text):
+    """The frames of the CSV placed on the log's time base: (frames as (log time s, interval ms), error text or None).
+    Uses the same identity check as the window analysis, so a CSV of another run gives no frames."""
+    times, intervals, csv_window = read_csv_text(csv_text)
+    if not times:
+        return None, 'the frame CSV has no frames'
+    origin, notes, ok = check_csv(lines, times, intervals, csv_window)
+    if not ok or origin is None:
+        return None, (notes[0].strip() if notes else 'the frame CSV does not match the log')
+    return [(t / 1e6 + origin, iv) for t, iv in zip(times, intervals) if iv is not None], None
+
+
+def tail_figures(intervals_ms):
+    """Counts above each limit per minute and the 1% low (frames.h WorstCount rule: the mean of the worst ceil(n/100)
+    intervals, as FPS) over the intervals of the stretch."""
+    n = len(intervals_ms)
+    minutes = sum(intervals_ms) / 60000.0
+    k = max(1, math.ceil(n / 100))
+    worst = sorted(intervals_ms, reverse=True)[:k]
+    over = [(limit, sum(1 for v in intervals_ms if v > limit)) for limit in TAIL_LIMITS_MS]
+    return {'n': n, 'minutes': minutes, 'k': k, 'low': 1000.0 * k / sum(worst), 'mean_fps': n / (minutes * 60.0),
+            'over': [(limit, count, count / minutes) for limit, count in over]}
+
+
+def tail_report(path, lines, args):
+    """The tail of the played stretch, as text. With --from/--to the stretch is that interval of the log. Without them it
+    is found from the reports (see scene_runs): the longest run of consecutive scene reports, from 4 s before its first
+    report (a report covers the 4 s before it) to its last. Whatever is taken is printed with the figures; when the
+    stretch cannot be established, or the CSV is not this run's, nothing is computed and the text says why."""
+    head = '   tail of the played stretch (AGENTS.md 7, metric 0): '
+    csv_path = (path[:-3] if path.endswith('.gz') else path) + '.frametimes1.csv'
+    try:
+        with open(csv_path, encoding='utf-8-sig') as handle:
+            frames, error = load_frames(lines, handle.read())
+    except OSError:
+        return head + 'no frame CSV next to the log, no tail'
+    if frames is None:
+        return head + f'no tail, {error}'
+    notes = []
+    if args.start is not None:
+        begin, end = args.start, args.end
+        how = f'given by --from/--to ({begin:g}..{end:g} s of the log)'
+    else:
+        reports = [(float(m[1]), int(m[2])) for line in lines if (m := REPORT.match(line))]
+        if len(reports) < MIN_RUN_REPORTS:
+            return head + (f'no tail, the played stretch cannot be established automatically (only {len(reports)} '
+                           '"Back thread:" reports; the statistics may be off): give --from and --to')
+        runs, level, cut = scene_runs(reports)
+        runs.sort(key=len, reverse=True)
+        if not runs or len(runs[0]) < MIN_STRETCH_REPORTS:
+            return head + 'no tail, no run of scene reports long enough to be the played stretch: give --from and --to'
+        run = runs[0]
+        begin, end = run[0][0] - 4.0, run[-1][0]
+        bridged = sum(1 for r in run if r[1] < cut)
+        how = (f'automatic, {begin:.1f}..{end:.1f} s of the log: the longest run of {len(run)} consecutive reports with '
+               f'draws/s >= {cut:.0f} ({100 * SCENE_FRACTION:.0f}% of the run\'s 75th percentile, {level})'
+               + (f', {bridged} lone low report(s) inside it bridged and kept as stalls' if bridged else ''))
+        others = [r for r in runs[1:] if len(r) >= MIN_STRETCH_REPORTS]
+        if others:
+            notes.append('other scene stretches in the log (not measured): ' + ', '.join(
+                f'{r[0][0] - 4:.1f}..{r[-1][0]:.1f} s ({len(r)} reports)' for r in sorted(others, key=lambda r: r[0][0])))
+            if len(others[0]) * 2 >= len(run):
+                notes.append('WARNING: another stretch is at least half as long; the automatic choice is ambiguous, '
+                             'give --from and --to')
+    taken = [iv for st, iv in frames if begin <= st <= end]
+    before = sum(1 for st, _ in frames if st < begin)
+    after = sum(1 for st, _ in frames if st > end)
+    if len(taken) < 10:
+        return head + f'no tail, only {len(taken)} frames in {begin:g}..{end:g} s'
+    fig = tail_figures(taken)
+    out = [head + how,
+           f'     excluded as outside the stretch: {before} frames before, {after} after (loading, menus and anything the '
+           f'rule did not take); {fig["n"]} frames taken, {fig["minutes"] * 60:.1f} s',
+           '     ' + ', '.join(f'above {limit} ms {per_min:.0f}/min ({count})' for limit, count, per_min in fig['over'])
+           + f'; 1% low {fig["low"]:.1f} FPS (mean of the worst {fig["k"]} frames); mean {fig["mean_fps"]:.1f} FPS']
+    if fig['n'] < MIN_TAIL_FRAMES:
+        out.append(f'     WARNING: {fig["n"]} frames, under {MIN_TAIL_FRAMES}: the 1% low rests on {fig["k"]} frames')
+    out += ['     ' + note for note in notes]
+    return '\n'.join(out)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('logs', nargs='+')
@@ -282,6 +579,7 @@ def main():
             print(summary(path))
         text, ok = analyse(path, args)
         print(text)
+        print(tail_report(path, read_lines(path), args))
         # A summary is asked for whatever the run was: a log with no window to analyse is not a failure of it.
         status |= 0 if ok or args.summary else 1
     return status
