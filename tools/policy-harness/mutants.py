@@ -107,6 +107,12 @@ MUTATIONS = [
     ("depth-compare-projection-reads-depth-on-color", REGISTRY, r'resolution\.selected\[11\]\.mode == 1;', 'resolution.selected[4].mode == 1;'),
     ("depth-compare-null-classified-compat", REGISTRY, r'\{"null", "experimental", "bisection:', '{"null", "compat", "bisection:'),
     ("depth-compare-note-missing", REGISTRY, r'"bisection: depth-compare descriptors of buffer-backed texture tables sample the null view"', '""'),
+    # compute_write_order (docs/native-shader-gaps.md S16.44), the registry entry.
+    ("compute-order-default-legacy", REGISTRY, r'kComputeWriteOrderModes, 0,', 'kComputeWriteOrderModes, 1,'),
+    ("compute-order-projection-reversed", REGISTRY, r'resolution\.selected\[12\]\.mode == 0;', 'resolution.selected[12].mode != 0;'),
+    ("compute-order-projection-reads-depth-compare", REGISTRY, r'resolution\.selected\[12\]\.mode == 0;', 'resolution.selected[11].mode == 0;'),
+    ("compute-order-barrier-classified-compat", REGISTRY, r'\{"barrier", "experimental", "new default; A/B against legacy owed before main"\}', '{"barrier", "compat", "new default; A/B against legacy owed before main"}'),
+    ("compute-order-note-missing", REGISTRY, r'"new default; A/B against legacy owed before main"', '""'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),

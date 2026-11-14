@@ -138,7 +138,15 @@ inline constexpr std::array<Machine::Mode, 2> kBufferTableDepthCompareModes{{
     {"bind", "compat", ""},
     {"null", "experimental", "bisection: depth-compare descriptors of buffer-backed texture tables sample the null view"},
 }};
-inline constexpr std::array<Machine::Entry, 12> kEntries{{
+// docs/native-shader-gaps.md S16.44: order of compute writes on the Vulkan backend (our port of Fritchii 57ed438cdc).
+// "barrier" (the default) records a barrier before every dispatch, direct or indirect, one before the render pass that
+// follows a dispatch, and a pipeline barrier with memory visibility in WaitForIdle; "legacy" records what the backend did
+// before (video_core/renderer_vulkan/compute_write_order.h). Read once by the Vulkan scheduler when it is built. No alias.
+inline constexpr std::array<Machine::Mode, 2> kComputeWriteOrderModes{{
+    {"barrier", "experimental", "new default; A/B against legacy owed before main"},
+    {"legacy", "compat", ""},
+}};
+inline constexpr std::array<Machine::Entry, 13> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -165,6 +173,7 @@ inline constexpr std::array<Machine::Entry, 12> kEntries{{
     {"alias_copy_upload", kAliasCopyUploadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"front_instance_loop", kFrontInstanceLoopModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"buffer_table_depth_compare", kBufferTableDepthCompareModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"compute_write_order", kComputeWriteOrderModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -184,6 +193,7 @@ struct Snapshot {
     bool alias_copy_upload_skip;
     bool front_instance_loop;
     bool buffer_table_depth_compare_null;
+    bool compute_write_order_barrier;
 };
 
 template <class Reader>
@@ -223,9 +233,10 @@ Snapshot Resolve(Reader&& reader) {
     const bool alias_copy_skip = resolution.selected[9].mode == 0;
     const bool instance_loop_skip = resolution.selected[10].mode == 0;
     const bool depth_compare_null = resolution.selected[11].mode == 1;
+    const bool compute_order_barrier = resolution.selected[12].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
-            depth_compare_null};
+            depth_compare_null, compute_order_barrier};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

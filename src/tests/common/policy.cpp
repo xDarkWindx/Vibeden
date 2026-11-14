@@ -52,8 +52,12 @@ const std::string form_bits_text =
 const std::string alias_copy_text = "experimental: new default; A/B against upload owed before main; boundary: process)";
 // The eleventh (S16.37, front_instance_loop) at its default ends every effective line.
 const std::string instance_loop_text = "experimental: new default; A/B against off owed before main; boundary: process)";
-// The twelfth (S16.37, buffer_table_depth_compare) at its default ends every effective line.
-const std::string depth_compare_default = ", buffer_table_depth_compare=bind (origin: default; compat; boundary: process)";
+// The thirteenth (S16.44, compute_write_order) at its default ends every effective line.
+const std::string compute_order_text = "experimental: new default; A/B against legacy owed before main; boundary: process)";
+const std::string compute_order_default = ", compute_write_order=barrier (origin: default; " + compute_order_text;
+// The twelfth (S16.37, buffer_table_depth_compare) at its default comes before it.
+const std::string depth_compare_default =
+    ", buffer_table_depth_compare=bind (origin: default; compat; boundary: process)" + compute_order_default;
 const std::string depth_compare_text =
     "experimental: bisection: depth-compare descriptors of buffer-backed texture tables sample the null view; boundary: "
     "process)";
@@ -895,16 +899,19 @@ TEST_CASE("policy buffer_table_depth_compare: bind by default, null selectable, 
         CHECK(s.native_form_bits_warn);
         CHECK(s.alias_copy_upload_skip);
         CHECK(s.front_instance_loop);
+        CHECK(s.compute_write_order_barrier);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", buffer_table_depth_compare=null (origin: EDEN_POLICY; " + depth_compare_text));
+        CHECK(lines[0].text.ends_with(", buffer_table_depth_compare=null (origin: EDEN_POLICY; " + depth_compare_text +
+                                      compute_order_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "buffer_table_depth_compare=bind"}});
         CHECK_FALSE(s.buffer_table_depth_compare_null);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", buffer_table_depth_compare=bind (origin: EDEN_POLICY; compat; boundary: process)"));
+        CHECK(lines[0].text.ends_with(", buffer_table_depth_compare=bind (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      compute_order_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "buffer_table_depth_on_color=bind,buffer_table_depth_compare=null"}});
@@ -922,6 +929,57 @@ TEST_CASE("policy buffer_table_depth_compare: bind by default, null selectable, 
     CHECK(P::kEntries[11].name == "buffer_table_depth_compare");
     CHECK(P::kEntries[11].alias.empty());
     CHECK(P::kEntries[11].parse_alias == nullptr);
+}
+
+TEST_CASE("policy compute_write_order: barrier by default, legacy selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/native-shader-gaps.md S16.44: the order of compute writes on the Vulkan backend.
+    CHECK(Resolve().compute_write_order_barrier);
+    CHECK(Resolve().resolution.selected[12].origin == M::Origin::Default);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "compute_write_order=legacy"}});
+        CHECK_FALSE(s.compute_write_order_barrier);
+        CHECK(s.resolution.problems.empty());
+        // The others keep their defaults.
+        CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+        CHECK(s.held_write_merge);
+        CHECK(s.discard_contained_images);
+        CHECK(s.native_gpu_nanoseconds);
+        CHECK_FALSE(s.buffer_table_depth_on_color_bind);
+        CHECK(s.barrier_noop_fallback);
+        CHECK(s.texture_handle_float_arm_accept);
+        CHECK(s.native_table_pointers == P::NativeTablePointers::Bind);
+        CHECK(s.native_form_bits_warn);
+        CHECK(s.alias_copy_upload_skip);
+        CHECK(s.front_instance_loop);
+        CHECK_FALSE(s.buffer_table_depth_compare_null);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", compute_write_order=legacy (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "compute_write_order=barrier"}});
+        CHECK(s.compute_write_order_barrier);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", compute_write_order=barrier (origin: EDEN_POLICY; " + compute_order_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "buffer_table_depth_compare=null,compute_write_order=legacy"}});
+        CHECK_FALSE(s.compute_write_order_barrier);
+        CHECK(s.buffer_table_depth_compare_null);
+    }
+    for (const char* raw : {"compute_write_order=off", "compute_write_order=", "compute_write_order=Legacy",
+                            "compute_write_order=legacy,compute_write_order=barrier"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.compute_write_order_barrier);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[12].name == "compute_write_order");
+    CHECK(P::kEntries[12].alias.empty());
+    CHECK(P::kEntries[12].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
