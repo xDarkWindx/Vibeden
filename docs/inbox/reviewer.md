@@ -213,3 +213,19 @@ Já rodou, não repetir: `validation-log.md`, a linha do codador e a do planejad
 Mecânicas desde o último lote: nenhuma.
 Resposta: modelo 4.4; a resposta é o commit do parecer.
 ```
+
+31. **Slot de storage em memória não mapeada, desenho e diff (2026-11-14):** fechado e implementado sem parecer, pela
+    ordem do usuário de fechar o `dev`.
+
+```text
+Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
+Peça: slot de storage não mapeado, desenho e diff; nova.
+Faixa: `9fb5ec8..fe4daab` (`c04c456`, `ed81ee8`, `f8a5b2f`). Classe: localizada.
+Desenho ou fechamento: `gpu-contract-inventory.md` 7.9.59. Relato: 7.9.60; leitura do planejador e SHAs: 7.9.61.
+Já rodou, não repetir: `validation-log.md`, a linha do codador e a do planejador de 2026-11-14 sobre essa faixa.
+Mecânicas desde o último lote: nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```
+
+    Olhar: `Read` passando por `TryRead` (custo para todos os chamadores se o MSVC não expandir a chamada); o caminho
+    NVN que passa a contar e avisar; o contador `slot unmapped` incluindo a palavra de tamanho.

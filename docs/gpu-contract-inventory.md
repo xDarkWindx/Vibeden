@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | CQ2 e M17 fases 1/2 `aprovado`; 7.9-B9 fechado na árvore integrada (7.9.57), falta Windows/custo; janelas de 8 MiB mantêm a mitigação; 7.9-B6 continua crítico separado; **fase 2 de M17 no Windows: a primeira carga com o cache do driver frio para ~27 s por compute (7.9.57); com o cache quente o Ocarina carrega e chega à cena (7.9.58); leituras de GPU não mapeada com `bind` abertas como item; falta o relato de imagem** | 7.9.22, 7.9.33–7.9.34, 7.9.53–7.9.57 |
+| 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | CQ2 e M17 fases 1/2 `aprovado`; 7.9-B9 fechado na árvore integrada (7.9.57), falta Windows/custo; janelas de 8 MiB mantêm a mitigação; 7.9-B6 continua crítico separado; **fase 2 de M17 no Windows: a primeira carga com o cache do driver frio para ~27 s por compute (7.9.57); com o cache quente o Ocarina carrega e chega à cena (7.9.58); a correção das leituras de slot não mapeado está `entregue` (7.9.59 a 7.9.61, sem parecer); imagem certa pelo relato do usuário, fora a sombra que pisca (`native-shader-gaps.md` S16.56)** | 7.9.22, 7.9.33–7.9.34, 7.9.53–7.9.57 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4 | 7.10.1 a 7.10.36 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
@@ -5723,6 +5723,25 @@ Parei por: fim da entrega.
   tabela continua com `Read`, depois da tradução de `ResolveTableEntry`.
 - **Texto de referência que acompanha:** `docs/env-switches.md` (os nulos da linha `Native storage bindings`),
   `docs/architecture-plan.md` 12.6.6 (a lista de sinais) e os README do `perf-report` e do `storage-cache-harness`.
+
+#### 7.9.61 Slot não mapeado: leitura do planejador e integração no `dev` (planejador, 2026-11-14)
+
+- **SHAs no `dev`** (rebaseados sobre `9fb5ec8`; os de 7.9.60 são os de antes): `c04c456` `TryRead`, `ed81ee8` o motivo
+  novo em todas as listas, `f8a5b2f` a ligação e o harness, `fe4daab` o relato.
+- **Leitura (verificado no diff):** `MemoryManager::TryRead` é o corpo antigo de `Read` e `Read` é `TryRead` mais o
+  `ASSERT`; `StorageBufferBinding` troca a leitura do slot por `TryRead` e devolve nulo com `SlotUnmapped` antes de
+  qualquer outra coisa, sem tocar o memo; a decisão é `ResolveSlotWord`, pura, em `table_entry.h`. **Rodado pelo
+  planejador:** `storage-cache-harness/run.sh` (29 casos, todas as execuções passam; precisa de `FMT_INCLUDE` com um
+  fmt 10 ou mais novo, o do sistema é o 9) e `test_perf_report.py` (34). As 180 mutações, o `[health]`, o `back-stats` e
+  o `msvc-check` (8 de 8, 0 achados): do relato.
+- **Lacunas do codador, aceitas:** o motivo novo por último em todas as listas; o slot não mapeado passa a contar e a
+  avisar também no caminho NVN sem tabela (antes era nulo calado); a palavra de tamanho NVN não mapeada conta no mesmo
+  motivo com aviso próprio, embora o binding não fique nulo (o contador `slot unmapped` pode então incluir bindings que
+  não são nulos: dito no texto do sinal).
+- **Risco declarado, sem medida:** `Read` agora passa por `TryRead`. No GCC e no Clang a chamada é expandida no lugar
+  (relato); **no MSVC não foi conferido**. Se não for, todo chamador de `Read` paga uma chamada a mais. Entra na medida
+  de saldo do FE da próxima rodada; se o saldo piorar além do ruído, este é um suspeito a bissectar.
+- **Não rodou:** MSVC, jogo. **Sem parecer do papel revisor**, nem do desenho nem do diff: `inbox/reviewer.md`, item 31.
 
 ### Pendências de localização
 
