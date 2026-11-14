@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 16704 KiB em 23 pastas, 53 partidas.
+- Total guardado: 17855 KiB em 24 pastas, 56 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -31,6 +31,9 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
 | FE | `2026-11-10-pai-alcance-8dc7044` | `091337` | `c95aa82` | `Pai` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 73 | 1017 | 21.1 | 864 | 1.9 (10) | 0 | 0 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `f4ef40ab` | 60 |
 | FE | `2026-11-10-pai-alcance-8dc7044` | `091218` | `8dc7044` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 73 | 912 | 20.6 | 799 | 1.7 (9) | 0 | 0 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `956044ea` | 42 |
 | Mario Tennis Fever | `2026-11-13-dev-6423987` | `221142` | `6423987` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 43 | 2181 | 60.0 | 2 | 51.4 (21) | 0 | 0 | `native-shader-gaps.md` S16.36 | `04c77473` | 91 |
+| Ocarina | `2026-11-14-speed-cf460d1` | `111133` | `cf460d1` | `Pai` `custom`: `EDEN_BACK_THREAD_STATS=1; EDEN_POLICY=native_acquire_fences=force` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 80 | 1996 | 56.7 | 608 | 3.6 (19) | 0 | 0 | `speed-round.md` V1.5 e W.1 | `13d58f05` | 174 |
+| Ocarina | `2026-11-14-speed-cf460d1` | `105948` | `3e19b3f` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 87 | 2387 | 59.9 | 503 | 3.8 (23) | 0 | 0 | `speed-round.md` V1.5 e W.1 | `6229e802` | 174 |
+| Ocarina | `2026-11-14-speed-cf460d1` | `105437` | `cf460d1` | `Pai` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 99 | 2193 | 59.9 | 401 | 3.2 (21) | 0 | 0 | `speed-round.md` V1.5 e W.1 | `2ba2e7f0` | 170 |
 | Ocarina | `2026-11-14-carga-d1930fc` | `101549` | `d1930fc` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 62 | 1504 | 60.0 | 572 | 3.1 (15) | 0 | 0 | `gpu-contract-inventory.md` 7.9.57 e 7.9.58 | `a25c26e5` | 125 |
 | Ocarina | `2026-11-14-carga-d1930fc` | `101435` | `d1930fc` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=1; EDEN_POLICY=native_table_pointers=direct` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 81 | 2246 | 60.0 | 532 | 2.5 (22) | 0 | 0 | `gpu-contract-inventory.md` 7.9.57 e 7.9.58 | `20883e74` | 160 |
 | Ocarina | `2026-11-14-carga-d1930fc` | `093557` | `d1930fc` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 159 | 1546 | 60.0 | 30 | 0.2 (15) | 0 | 0 | `gpu-contract-inventory.md` 7.9.57 e 7.9.58 | `d7f1cffc` | 97 |
@@ -88,6 +91,8 @@ está na linha da pasta no `README.md`.
 
 | Pasta | Anexo | Tipo | Analisada em | `sha256` | KiB |
 | --- | --- | --- | --- | --- | --- |
+| `2026-11-14-speed-cf460d1` | `anexo-brilho-varia-normal-cf460d1.webp` | webp | `speed-round.md` V1.5 e W.1 | `aa867e45` | 285 |
+| `2026-11-14-speed-cf460d1` | `anexo-brilho-varia-claro-cf460d1.webp` | webp | `speed-round.md` V1.5 e W.1 | `ef99e113` | 212 |
 | `2026-11-14-dev-e80b389d` | `anexo-sombra-pisca-escuro-e80b389d.webp` | webp | `native-shader-gaps.md` S16.35 | `44c9d216` | 108 |
 | `2026-11-14-dev-e80b389d` | `anexo-sombra-pisca-claro-e80b389d.webp` | webp | `native-shader-gaps.md` S16.35 | `c7548583` | 108 |
 | `2026-11-14-bananza-macro-547225b` | `anexo-bananza-bit1-triangulos.jpg` | jpg | `gpu-produced-data-plan.md` 14 | `59ec5b38` | 228 |
