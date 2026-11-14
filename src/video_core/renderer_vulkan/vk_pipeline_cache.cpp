@@ -679,7 +679,16 @@ ComputePipeline* PipelineCache::CurrentComputePipeline() {
     if (!is_new) {
         return pipeline.get();
     }
+    // D2 (docs/speed-round.md V4.3 item 5): the build's time on this thread, built or refused.
+    const bool timed = frame_stats != nullptr && VideoCommon::BackStats::Enabled();
+    const auto build_start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     pipeline = CreateComputePipeline(key, shader);
+    if (timed) {
+        frame_stats->NoteWork(VideoCommon::FrameStats::WorkKind::ComputeBuilt,
+                              static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                                   std::chrono::steady_clock::now() - build_start)
+                                                   .count()));
+    }
     return pipeline.get();
 }
 

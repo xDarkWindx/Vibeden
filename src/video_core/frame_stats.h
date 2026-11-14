@@ -236,8 +236,11 @@ enum class WorkKind : u8 {
     PipelineRefused = 1, ///< The build ended without a pipeline
     PipelineQueued = 2,  ///< Left to a translation worker (not ready in the call)
     ImageUpload = 3,     ///< An image upload from guest memory
+    /// docs/speed-round.md V4.3 item 5: a new compute pipeline built on this thread (CreateComputePipeline, built or
+    /// refused; its driver compile is queued to a worker and not in the time).
+    ComputeBuilt = 4,
 };
-inline constexpr int kWorkKinds = 4;
+inline constexpr int kWorkKinds = 5;
 
 /// Count and microseconds per kind of work.
 struct WorkTally {
@@ -794,11 +797,12 @@ inline std::string Format(const char* fmt, ...) {
     const auto at = [](WorkKind kind) { return static_cast<int>(kind); };
     const auto ms = [](u64 us) { return static_cast<double>(us) / 1000.0; };
     return Format("pipelines construidos %llu (%.1f ms), recusados %llu (%.1f ms), enfileirados %llu (%.1f ms); "
-                  "envios de imagem %llu (%.1f ms)",
+                  "envios de imagem %llu (%.1f ms); computes novos %llu (%.1f ms)",
                   static_cast<unsigned long long>(t.count[at(WorkKind::PipelineBuilt)]), ms(t.us[at(WorkKind::PipelineBuilt)]),
                   static_cast<unsigned long long>(t.count[at(WorkKind::PipelineRefused)]), ms(t.us[at(WorkKind::PipelineRefused)]),
                   static_cast<unsigned long long>(t.count[at(WorkKind::PipelineQueued)]), ms(t.us[at(WorkKind::PipelineQueued)]),
-                  static_cast<unsigned long long>(t.count[at(WorkKind::ImageUpload)]), ms(t.us[at(WorkKind::ImageUpload)]));
+                  static_cast<unsigned long long>(t.count[at(WorkKind::ImageUpload)]), ms(t.us[at(WorkKind::ImageUpload)]),
+                  static_cast<unsigned long long>(t.count[at(WorkKind::ComputeBuilt)]), ms(t.us[at(WorkKind::ComputeBuilt)]));
 }
 
 /// D2 (docs/ocarina-walk-design.md 12 and 20): one report period, for the FrameStats window `window` (0: the session
@@ -847,7 +851,8 @@ inline std::string Format(const char* fmt, ...) {
                         "olha intervalos fechados";
     text += ". Tempos: decorridos na thread de tras, em BuildNewGraphicsPipeline (preparo e espera incluidos) e no envio "
             "de RefreshContents; traducao que fica no worker conta como enfileirada e sua duracao nao entra; envios "
-            "assincronos (QueueAsyncDecode, QueueAsyncUnswizzle) nao sao cronometrados";
+            "assincronos (QueueAsyncDecode, QueueAsyncUnswizzle) nao sao cronometrados; computes novos: "
+            "CreateComputePipeline na thread de tras, construidos ou recusados (a compilacao do driver fica num worker)";
     return text;
 }
 
