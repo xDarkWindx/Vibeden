@@ -11,7 +11,8 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | V3.1 `entregue` (`b31763e6..edd5bf71`; espera revisão do diff e o build do usuário): item 1 sem submit vazio `entregue`; item 2 `TickWork` com atômico `entregue`; item 3 staging mantido `entregue`; item 4 política `vk_pipeline_cache=auto\|driver\|app` `entregue`; EXP56 fica para desenho próprio; leitura do planejador em V3.3, roteiro da rodada em W | V3.1 a V3.3, W |
 | V4 | medida de carga e engasgo de shader (P7): o engasgo medido é a partida fria (V4.1, V4.2); medida por etapa, espera do Vulkan worker, compute, carga e atribuição na ferramenta | `entregue` (`b1456cd2..3ee5b043`; espera revisão do diff e o build do usuário) | V4.1 a V4.4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
-| V6 | acquire conferido sem dreno (`CheckWithoutDrain` da referência; C-3 do mapa) | `parado`: mesma dependência do V1 (V1.5) | V1.2, último parágrafo; V1.5 |
+| V6 | acquire conferido sem dreno (`CheckWithoutDrain` da referência; C-3 do mapa) | `aberto` de novo (V8.2 item 2: não é o mecanismo do V1; metade dos drenos de acquire já chega satisfeita) | V1.5, V8 |
+| V8 | **onde o tempo está na sacada**: perfil de CPU do `dev` e a fila que ele ordena (memo do tamanho contíguo; acquire satisfeito sem dreno; macro sem dreno; escrita repetida; relógio) | leitura feita (V8.1); item 1 `aberto`, o próximo | V8.1, V8.2 |
 | V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `entregue` (`4a82fe4d..e4b04c87`; espera revisão do diff e o build do usuário), fica na branch até o revisor ver (muda a regra de R1); passo 2 `aberto` | V7.1 a V7.4 |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
 
@@ -1114,6 +1115,53 @@ Lido por mim o diff de `shader_environment.cpp` e de `vk_pipeline_cache.cpp` (ne
   ele evita é a partida fria depois de mudança de tradução.
 - **Não rodei** os harnesses do codador de novo (contagens em V7.4). `msvc-check` e a impressão digital rodam de novo
   depois da junção com o `dev`, que traz a revisão 8.
+
+## V8. Onde o tempo está na sacada: perfil de CPU do `dev` e o que ele ordena
+
+### V8.1 Leitura do perfil e do log da mesma partida (planejador, 2026-11-14; partida `112545`, `dev` `3e19b3fb`, Ocarina parado na sacada; `docs/logs/2026-11-14-speed-cf460d1/`, o perfil e o log; uma captura de 32,6 s, PDB casado)
+
+Grau: **medido, uma captura**. O perfil só vê CPU em uso; espera bloqueada não aparece. Com o perfilador ligado a
+partida deu 18,4 FPS, 2.315 draws por quadro.
+
+- **Quem ocupa núcleo:** `CPUCore_0` 94% de um núcleo; `GPUBack` (a trás) 83%; `CPUCore_4` e `CPUCore_5` 78% e 74%;
+  `GPU` (a frente) 49%; `VulkanWorker` 20%.
+- **A frente e a trás quase não andam juntas.** 59% do tempo de CPU da frente é `GpuSplit::Drain` (ela gira esperando a
+  trás). No log: a frente espera a trás 70% de cada segundo, em **16.720 drenos por segundo de `macro memory`
+  (354 ms/s)** e **2.190 de `semaphore acquire` (321 ms/s)**; a trás fica ociosa 18,6% do tempo em 50.800 intervalos
+  de 3,7 µs por segundo, que são as trocas de mão. O teto de ganho de tirar as esperas é a ociosidade da trás: de
+  ~51 ms para ~42 ms por quadro (**hipótese de teto, ~20%**).
+- **Dos acquires que drenam, metade não precisava:** `before the drain: ready 1136/s, word changed by the drain
+  980/s`. Em 1.136 de 2.190 por segundo a palavra do semáforo já estava satisfeita antes do dreno.
+- **A trás, por dentro (percentual do tempo de CPU da thread):** `RasterizerVulkan::Draw` 41,7% (espalhado:
+  `ConfigureImpl` ~33% entre buffers, storage, views; nenhum item acima de 4%); compute 16,0%; **o próprio laço
+  `GpuSplit::BackLoopImpl` 13,6% de tempo próprio**, mais `Execute` 3,0%: é o custo por entrada do anel, com 3,2
+  milhões de entradas por segundo, das quais 2,1 milhões são escritas de registrador vindas de macros (43 por draw);
+  clear com `RescaleRenderTargets` 7,3%; upload inline 5,6%.
+- **Um ponto quente localizado:** `MemoryManager::DeviceContiguousSize` 5,8% de tempo próprio da trás, mais a parte de
+  `GpuToCpuAddress` que ele chama (58% de 4,1%): **~8% da thread de trás**, 99,65% chamado de
+  `BufferCache::ComputeNativeStorageBinding` (o binding de storage nativo, 7.9).
+- **Escritas de registrador repetidas** (linha D3 do log): das 1,72 milhão por segundo vindas de macros, 579 mil
+  repetem o valor que o registrador já tem (34%); das 609 mil diretas, 160 mil (26%). Um só método, `0x586`, soma 292
+  mil por segundo.
+- **A thread principal do jogo está quase no limite e parte disso é nossa:** em `CPUCore_0`, 64% é código do jogo
+  (JIT), **~15% é leitura de relógio** (`WallClock::GetCNTPCT` 10,7% de tempo próprio, mais `GetClockTicks` e o
+  callback), e ~10% é leitura de memória pelo caminho lento de página em cache da GPU (`Read32` →
+  `HandleRasterizerDownload`, `IsCommittedPage`, `GetPointerFromRasterizerCachedMemory`). Se a trás ficar mais rápida,
+  esse núcleo é o próximo limite.
+
+### V8.2 A fila que o perfil ordena (planejador, 2026-11-14; nada disto tem desenho ainda)
+
+| Ordem | Item | Evidência | Tamanho e risco | Ganho esperado (hipótese) |
+| --- | --- | --- | --- | --- |
+| 1 | **memo do tamanho contíguo no binding de storage nativo** (`DeviceContiguousSize` chamado de `ComputeNativeStorageBinding`) | ~8% da trás | localizado; procurar antes o memo que a árvore já tem (`contiguous_runs`, `gpu-contract-inventory.md` 7.9.35) e a invalidação por mapeamento | até ~3 ms por quadro |
+| 2 | **acquire já satisfeito não drena** (V6, `CheckWithoutDrain` da referência) | 1.136 de 2.190 drenos de acquire por segundo; 321 ms/s de espera no total | contrato (ordem frente/trás); **não é o mecanismo do V1**: aqui a liberação que satisfaz o acquire já foi executada pela trás, e tudo o que vinha antes dela também. V6 volta de `parado` a `aberto` | parte dos ~9 ms de ociosidade da trás |
+| 3 | **leitura de memória de macro sem dreno** (`526b9f24` na referência: 46,5 → 52,3 FPS lá) | 16.720 drenos por segundo, 354 ms/s | grande, contrato; desenho próprio a partir do diff da referência | o resto da ociosidade da trás |
+| 4 | **escrita de registrador repetida filtrada na frente** | 34% das escritas de macro; laço do anel 13,6% + 3,0% | médio; "um repeat não prova que a escrita não tem efeito" (a própria linha D3): precisa da lista de registradores com efeito colateral | parte dos ~17% do anel |
+| 5 | **relógio do jogo mais barato** (`WallClock::GetCNTPCT`) e leitura lenta de página em cache | ~15% e ~10% de `CPUCore_0` | localizado o primeiro; o segundo é do contrato de memória | só aparece quando a trás deixar de ser o limite |
+
+**Decisão:** o item 1 primeiro (pequeno, mede-se em µs por draw na mesma sacada), depois o 2. O 3 é o maior ganho
+provável e o mais caro; o levantamento do diff da referência começa em paralelo com o 1. V2.2 e EXP56 saem da frente:
+o perfil não aponta para eles nesta cena.
 
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
