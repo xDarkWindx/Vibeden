@@ -371,7 +371,10 @@ void ShaderCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading,
         });
         ++state.total;
     }};
-    LoadPipelines(stop_loading, shader_cache_filename, CACHE_VERSION, load_compute, load_graphics);
+    // docs/speed-round.md V7.2 item 3: the record ranges LoadPipelines returns are not used here. This load keeps no
+    // outcome per record (no stale check, no failure count; with a strict context it builds on this thread), so the
+    // OpenGL file is not rewritten; the Vulkan load is the one that compacts.
+    (void)LoadPipelines(stop_loading, shader_cache_filename, CACHE_VERSION, load_compute, load_graphics);
 
     LOG_INFO(Render_OpenGL, "Total Pipeline Count: {}", state.total);
 

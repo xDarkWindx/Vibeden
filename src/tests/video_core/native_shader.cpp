@@ -15177,6 +15177,114 @@ TEST_CASE("Native storage pointer classifications survive shader cache serializa
     REQUIRE(restored.SharedMemorySize() == 4096);
 }
 
+// docs/speed-round.md V7.2 item 3: the disk pipeline cache file through the real SerializePipeline, LoadPipelines and
+// RewritePipelineFile, with the plan of video_core/pipeline_cache_compaction.h, as PipelineCache::LoadDiskResources
+// chains them. Needs shader_environment.cpp linked: NATIVE_IR_TEST=native_shader.cpp NATIVE_IR_VIDEO_ENV=1
+// sh tools/native-shader-harness/ir_suite.sh '[pipeline-cache-file]'.
+TEST_CASE("A disk pipeline cache file is read with its record ranges, rewritten without the dropped records and read "
+          "again",
+          "[pipeline-cache-file]") {
+    using namespace VideoCommon::PipelineCacheCompaction;
+    class CacheEnvironment final : public VideoCommon::GenericEnvironment {
+    public:
+        explicit CacheEnvironment(u32 id) {
+            stage = Shader::Stage::Compute;
+            code = {0x1234'0000'0000'0000ULL | id};
+            cached_lowest = cached_highest = 0;
+            cbuf_values.emplace(0x168, id * 7);
+            workgroup_size = {id, 1, 1};
+            shared_memory_size = 1024 * id; // records of different sizes
+        }
+        u32 ReadCbufValue(u32, u32) override { return 0; }
+        Shader::TextureType ReadTextureType(u32) override { return {}; }
+        Shader::TexturePixelFormat ReadTexturePixelFormat(u32) override { return {}; }
+        bool IsTexturePixelFormatInteger(u32) override { return false; }
+        u32 ReadViewportTransformState() override { return 1; }
+        std::optional<Shader::ReplaceConstant> GetReplaceConstBuffer(u32, u32) override { return {}; }
+    };
+    struct Key {
+        u64 id;
+    };
+    constexpr u32 Version = 77;
+    const auto path = std::filesystem::temp_directory_path() / "vibeden-pipeline-cache-compaction-test.bin";
+    auto temporary = path;
+    temporary += ".compact";
+    std::filesystem::remove(path);
+    std::filesystem::remove(temporary);
+    // Keys 10, 20, 10 (a newer write of 10) and 30, by environments 1 to 4.
+    const std::array<std::pair<u64, u32>, 4> written{{{10, 1}, {20, 2}, {10, 3}, {30, 4}}};
+    for (const auto& [id, env_id] : written) {
+        const CacheEnvironment env{env_id};
+        VideoCommon::SerializePipeline(Key{id}, std::array<const VideoCommon::GenericEnvironment*, 1>{&env}, path,
+                                       Version);
+    }
+    // Each record: its key and the environment it restores (the workgroup's x is the environment's id).
+    std::vector<std::pair<u64, u32>> seen;
+    const auto read = [&](std::stop_token stop) {
+        seen.clear();
+        return VideoCommon::LoadPipelines(
+            stop, path, Version,
+            [&](std::ifstream& file, VideoCommon::FileEnvironment env) {
+                Key key{};
+                file.read(reinterpret_cast<char*>(&key), sizeof(key));
+                REQUIRE(env.ReadCbufValue(0, 0x168) == env.WorkgroupSize()[0] * 7);
+                seen.emplace_back(key.id, env.WorkgroupSize()[0]);
+            },
+            [&](std::ifstream&, std::vector<VideoCommon::FileEnvironment>) { FAIL("no graphics record was written"); });
+    };
+    const VideoCommon::PipelineFileRead first = read({});
+    REQUIRE(first.read);
+    REQUIRE(first.read_to_end);
+    REQUIRE(first.header_size == 12);
+    REQUIRE(first.file_size == std::filesystem::file_size(path));
+    REQUIRE(seen == std::vector<std::pair<u64, u32>>{{10, 1}, {20, 2}, {10, 3}, {30, 4}});
+    REQUIRE(first.records.size() == 4);
+    REQUIRE(first.records.front().begin == first.header_size);
+    REQUIRE(first.records.back().end == first.file_size);
+    for (size_t index = 1; index < first.records.size(); ++index) {
+        REQUIRE(first.records[index].begin == first.records[index - 1].end);
+    }
+    // The record of key 20 failed to build; key 10 has two records that built.
+    std::vector<Record> records;
+    const std::array<std::pair<u32, Outcome>, 4> outcomes{
+        {{0, Outcome::Built}, {1, Outcome::Failed}, {0, Outcome::Built}, {2, Outcome::Built}}};
+    for (size_t index = 0; index < 4; ++index) {
+        records.push_back({first.records[index].begin, first.records[index].end, outcomes[index].first,
+                           outcomes[index].second});
+    }
+    const Plan plan = MakePlan(records, first.header_size, first.file_size, false, first.read_to_end);
+    REQUIRE(plan.rewrite);
+    REQUIRE(plan.removed == 2);
+    REQUIRE(VideoCommon::RewritePipelineFile(path, plan.keep, plan.bytes_before, plan.bytes_after));
+    REQUIRE(std::filesystem::file_size(path) == plan.bytes_after);
+    REQUIRE_FALSE(std::filesystem::exists(temporary));
+    // Read again: the newer write of key 10 and key 30, whole.
+    const VideoCommon::PipelineFileRead second = read({});
+    REQUIRE(second.read_to_end);
+    REQUIRE(seen == std::vector<std::pair<u64, u32>>{{10, 3}, {30, 4}});
+    REQUIRE(second.records.size() == 2);
+    // A file that grew since it was read (another writer) is not rewritten: it stays byte for byte, and no temporary
+    // file is left.
+    {
+        std::ofstream append(path, std::ios::binary | std::ios::app);
+        append.put('x');
+    }
+    const auto grown = std::filesystem::file_size(path);
+    REQUIRE_FALSE(VideoCommon::RewritePipelineFile(path, std::vector<Range>{{0, 12}}, second.file_size, 12));
+    REQUIRE(std::filesystem::file_size(path) == grown);
+    REQUIRE_FALSE(std::filesystem::exists(temporary));
+    // A stopped load reads the header and no record, and says it did not read to the end.
+    std::filesystem::resize_file(path, second.file_size);
+    std::stop_source stop;
+    stop.request_stop();
+    const VideoCommon::PipelineFileRead stopped = read(stop.get_token());
+    REQUIRE(stopped.read);
+    REQUIRE_FALSE(stopped.read_to_end);
+    REQUIRE(stopped.records.empty());
+    REQUIRE(seen.empty());
+    std::filesystem::remove(path);
+}
+
 TEST_CASE("Native half matrix rounding matches measured hardware fragments", "[native-shader]") {
     const u32 depth = GENERATE(8U, 16U);
     // RTX 4090 driver-API MMA samples, seed zero with a nonzero C fragment.
