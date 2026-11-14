@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Assertion-only mutations of video_core/back_thread_stats.cpp (docs/back-thread-split-plan.md 3.25, Stats-B1). Each must
+be killed by an assertion in its named case; the unmutated control must fail none. Uses tools/common/catch2_executor.py."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+sys.dont_write_bytecode = True
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools/common'))
+from catch2_executor import case_spec, list_cases, run_case, run_controls
+
+BASE = Path(os.environ.get('BACK_STATS_OUT', '/tmp/back-stats-harness'))
+OUT = BASE / 'mutants'
+OUT.mkdir(parents=True, exist_ok=True)
+ENV = os.environ.copy()
+PROTOCOL = run_controls(OUT / 'controls', ENV)
+CXX = ENV.get('CXX', 'g++')
+SOURCE = ROOT / 'src/video_core/back_thread_stats.cpp'
+TEST = ROOT / 'tools/back-stats-harness/cases.cpp'
+FMT = BASE / 'fmtinc'
+if not (FMT / 'fmt/format.h').exists():
+    raise RuntimeError('run tools/back-stats-harness/run.sh once first (it fetches the fmt headers)')
+
+
+def build(name, text):
+    folder = OUT / name
+    target = folder / 'video_core/back_thread_stats.cpp'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text)
+    binary = folder / 'bsh'
+    binary.unlink(missing_ok=True)
+    with (folder / 'build.log').open('w') as log:
+        # The mutated copy comes first on the include path, so the test includes it instead of the real file.
+        subprocess.run([CXX, '-std=c++20', '-w', '-O2', '-pthread', '-DFMT_HEADER_ONLY', '-I', str(folder), '-I', str(FMT),
+                        '-I', str(ROOT / 'src'), str(TEST), '-lCatch2Main', '-lCatch2', '-o', str(binary)], check=True,
+                       stdout=log, stderr=subprocess.STDOUT)
+    return binary
+
+
+original = SOURCE.read_text()
+control = build('control', original)
+cases = list_cases(control, '[back-stats]', ENV)
+for i, case in enumerate(cases):
+    if run_case(control, case_spec(case), ENV, OUT / f'control-{i}.xml', PROTOCOL) != 'pass':
+        raise RuntimeError(f'unmutated control failed: {case}')
+print(f'control: 0/{len(cases)} cases failed', flush=True)
+
+FIRST = 'BackStats session: the first report of a session prints nothing and opens the window'
+QUIET = 'BackStats session: the first window of the second game has none of the residue of the first'
+EXACT = 'BackStats session: the first window of the second game says exactly its own activity'
+TOTALS = 'BackStats session: a process total read by difference crosses the sessions unzeroed'
+SHAPE = 'BackStats session: a normal report keeps its lines, their order and the function that logs them'
+MUTATIONS = [
+    # The item itself: the first report of a session no longer empties the counters of the game before.
+    ('no-drain', '        Report(true, now_time, now_stamp);\n', '', [QUIET, EXACT, TOTALS]),
+    # The drain runs but its log lines do not evaluate their arguments, so no Take runs.
+    ('drain-skips-takes', '            DiscardLogLine(__VA_ARGS__);', '            (void)0;', [QUIET, EXACT, TOTALS]),
+    # The drain prints.
+    ('drain-emits', '    const bool emit = !drain;', '    const bool emit = true;', [FIRST]),
+    # The drain leaves the interval id of the upload records where it was: the "most resent" record of the game before
+    # is still valid in the first window of the next.
+    ('drain-keeps-interval',
+     'const u64 interval = shared.image_upload_interval.fetch_add(1, std::memory_order_relaxed);',
+     'const u64 interval = drain ? shared.image_upload_interval.load(std::memory_order_relaxed)\n'
+     '                                     : shared.image_upload_interval.fetch_add(1, std::memory_order_relaxed);',
+     [EXACT]),
+    # The normal report loses its function name (the log line prefix).
+    ('wrong-function-name', 'static void Report(bool drain,', 'static void ReportWindow(bool drain,', [SHAPE]),
+]
+for name, old, new, targets in MUTATIONS:
+    if original.count(old) != 1:
+        raise RuntimeError(f'{name}: mutation target absent or not unique')
+    text = original.replace(old, new, 1)
+    if name == 'wrong-function-name':
+        text = text.replace('Report(true, now_time, now_stamp);', 'ReportWindow(true, now_time, now_stamp);')
+        text = text.replace('    Report(false, now_time, now_stamp);', '    ReportWindow(false, now_time, now_stamp);')
+    binary = build(name, text)
+    for case in targets:
+        if run_case(binary, case_spec(case), ENV, OUT / f'{name}.xml', PROTOCOL) != 'kill':
+            raise RuntimeError(f'{name} survived in {case}')
+        print(f'{name}: assertion kill: {case}', flush=True)
+print(f'{len(MUTATIONS)} mutations killed by normal assertions', flush=True)

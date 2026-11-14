@@ -72,30 +72,46 @@ void BeginSession() {
     VideoCommon::BeginHealthSession();
 }
 
-void Report() {
-    const auto now_time = std::chrono::steady_clock::now();
-    const u64 now_stamp = Stamp();
-    if (window_stamp == 0) {
+namespace {
+/// Evaluates the arguments of a log line that is not emitted (see the LOG_INFO below).
+template <typename... Args>
+void DiscardLogLine(Args&&...) {}
+} // Anonymous namespace
+
+// Stats-B1 (docs/back-thread-split-plan.md 3.25): the body of the report also serves as the drain of the first report of a
+// session. Inside it LOG_INFO still evaluates every argument (the Take calls are among them) and emits only when `emit`
+// is set, so the drain walks exactly the counters the report reads and no second list of them exists.
+#pragma push_macro("LOG_INFO")
+#undef LOG_INFO
+#define LOG_INFO(log_class, ...)                                                                                       \
+    do {                                                                                                               \
+        if (emit) {                                                                                                    \
+            ::Common::Log::FmtLogMessage(::Common::Log::Class::log_class, ::Common::Log::Level::Info, __FILE__,       \
+                                         __LINE__, __func__, __VA_ARGS__);                                             \
+        } else {                                                                                                       \
+            DiscardLogLine(__VA_ARGS__);                                                                               \
+        }                                                                                                              \
+    } while (false)
+
+// Named Report so that the log lines keep the function name they always had. `drain`: the first report of the session,
+// for which no window exists yet: nothing is emitted, the window and draw_thread are not touched, the divisors have a
+// fixed value and every result is discarded.
+static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u64 now_stamp) {
+    const bool emit = !drain;
+    const double seconds = drain ? 1.0 : std::chrono::duration<double>(now_time - window_time).count();
+    const double wall_ticks = drain ? 1.0 : static_cast<double>(now_stamp - window_stamp);
+    const double ticks_per_us = drain ? 1.0 : wall_ticks / (seconds * 1e6);
+
+    DrawThread d = drain ? DrawThread{} : draw_thread;
+    if (!drain) {
         window_time = now_time;
         window_stamp = now_stamp;
         draw_thread = DrawThread{};
-        return;
+        draw_thread.last = d.last;
+        draw_thread.report_check = d.report_check;
+        draw_thread.draw_serial = d.draw_serial;
+        draw_thread.last_compute_serial = d.last_compute_serial;
     }
-    if (now_time - window_time < std::chrono::seconds{4}) {
-        return;
-    }
-    const double seconds = std::chrono::duration<double>(now_time - window_time).count();
-    const double wall_ticks = static_cast<double>(now_stamp - window_stamp);
-    const double ticks_per_us = wall_ticks / (seconds * 1e6);
-    window_time = now_time;
-    window_stamp = now_stamp;
-
-    DrawThread d = draw_thread;
-    draw_thread = DrawThread{};
-    draw_thread.last = d.last;
-    draw_thread.report_check = d.report_check;
-    draw_thread.draw_serial = d.draw_serial;
-    draw_thread.last_compute_serial = d.last_compute_serial;
 
     // Percentages of the wall time (100% = one core busy), and per-second rates.
     const auto pct = [wall_ticks](u64 ticks) { return static_cast<double>(ticks) * 100.0 / wall_ticks; };
@@ -853,6 +869,25 @@ void Report() {
              "space {:.0f} us/s",
              cpu_write, cached_writes, other_locks, draw_thread_locks, per_s(drains),
              us_per_s(drain_ticks), us_per_s(space_ticks));
+}
+#pragma pop_macro("LOG_INFO")
+
+void Report() {
+    const auto now_time = std::chrono::steady_clock::now();
+    const u64 now_stamp = Stamp();
+    if (window_stamp == 0) {
+        // Stats-B1: the counters of the previous game are emptied before the window opens, so that numerator and
+        // denominator of the first window start at the same instant (as draw_thread already does).
+        Report(true, now_time, now_stamp);
+        window_time = now_time;
+        window_stamp = now_stamp;
+        draw_thread = DrawThread{};
+        return;
+    }
+    if (now_time - window_time < std::chrono::seconds{4}) {
+        return;
+    }
+    Report(false, now_time, now_stamp);
 }
 
 } // namespace VideoCommon::BackStats
