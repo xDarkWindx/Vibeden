@@ -9,7 +9,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
-| DP0 | medida: contadores do caminho do draw e simulação das formas de guardar | contadores `entregue` (`speed-round.md` V10.4; falta MSVC e a rodada); simulação `aberto` | 7 |
+| DP0 | medida: contadores do caminho do draw e simulação das formas de guardar | contadores `entregue` (`speed-round.md` V10.4; falta MSVC e a rodada); simulação `entregue` (7.2; falta o MSVC e a rodada) | 7 |
 | DP1 | geração por slot nos caches (view, imagem, sampler, buffer) | `em desenho` | 4.2, 7 |
 | DP2 | draw guardado, seção de texturas | `em desenho`; espera DP0 | 4, 7 |
 | DP3 | draw guardado, seções de storage e de buffers | `em desenho`; espera DP2 no Windows | 4.4, 7 |
@@ -281,6 +281,26 @@ para dizer se memória está em dia, nem presume que uma nova alocação Vulkan 
 - **Medidas e validação:** `msvc-check`; Windows: a linha nova nas partidas de 7 ("Rodada de DP0").
 - **Pare se:** o estado por pipeline precisar ser lido por outra thread, ou o hash de um campo não estiver disponível no
   ponto em que `Draw coherence` é contada.
+
+### 7.2 Relato: simulação das formas de guardar o draw (codador, 2026-11-14; sobre `43e18b9a`)
+
+```text
+Item: DP0 (simulação). Commits: `43e18b9a..b8a4b597` (1 commit de código; docs no commit seguinte). Relato: `draw-path-plan.md` 7.2.
+Harnesses: frame-stats-harness: 121 casos / 6.338 asserções, -O2, TSan e ASan (7 casos novos de `[draw-path-stats]`); back-stats-harness: 13 casos, 375 de 376 asserções, 1 falha que já existe na base (`cases.cpp` "PrepareCounter (occlusion segments): outside the level (basic)", 374 de 375 sem a mudança); a contagem por nível passa (40 linhas no completo).
+Mutações: 10 de 10 derrubadas por asserção (`draw-path-mutants.sh`: 45 aplicadas no total, controle 0 de 22); a primeira versão do teste deixou `sim-bucket-boundary` viva, e o caso de posição 4 foi acrescentado.
+msvc-check: 6 file(s): 6 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `vk_graphics_pipeline.cpp` e `back_thread_stats.cpp` (o `msvc-check` os leu sem achados).
+Só o Windows confirma: a primeira compilação MSVC desses dois arquivos; a linha nova nas partidas de "Rodada de DP0" (7), com `EDEN_BACK_THREAD_STATS=3`.
+Custo esperado: nenhum com as estatísticas desligadas (o bloco inteiro está atrás de `measure`); ligadas, por draw 6 buscas lineares em até 8 hashes e 1 mistura, mais a alocação de ~770 bytes por pipeline no primeiro draw medido.
+Lacunas locais decididas: "cinco juntos" é uma mistura própria dos 5 hashes (`CombineHashes`), vertex e index ficam fora (7.1 lista só cinco campos); idade é a do último uso do hash, contador de quadros `BackStats::shared.frame`; `Position` é mutuamente exclusiva e a linha imprime o acumulado 1/2/4/8; o draw conta como "primeiro uso" quando o estado do pipeline é novo (não entra no denominador).
+Parei por: fim da entrega.
+```
+
+Texto exato da linha nova (grupo `Descriptors`, nível `Full`, depois de `Draw coherence`; `<n>` e `<n.n>` são números):
+`Draw storage simulation (DP0): draws <n>/s, of which a pipeline's first use <n>/s. Of the compared draws, the hit rate of keeping 1/2/4/8 results per pipeline: handle words <n.n>%/<n.n>%/<n.n>%/<n.n>%, view and sampler ids <...>, uniform bindings <...>, storage bindings <...>, fast uniform bytes <...>, the five together <...>. Age of the hits within 8, last use in the same frame/previous frame/older: handle words <n.n>%/<n.n>%/<n.n>%, view and sampler ids <...>, uniform bindings <...>, storage bindings <...>, fast uniform bytes <...>, the five together <...>`
+
+- A idade é do último uso do hash: um hash usado no quadro atual e no anterior aparece como "mesmo quadro". A recorrência pura entre quadros não sai disto.
+- Nenhuma condição de "Pare se" de 7.1 ocorreu: o estado só é lido pela trás; os hashes já existiam no ponto de `Draw coherence`.
 
 ## 8. Aproveitar a obra (`AGENTS.md` 4): o que já estava documentado para esta área
 
