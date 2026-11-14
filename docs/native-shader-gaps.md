@@ -32,7 +32,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | famílias nativas do Ocarina e B4 task/mesh | `aprovado`; pareceres anteriores preservados; lote curto e deltas SHR/F2I/voto uniforme/subgrupos aprovados em S15.78; validações e defeitos visuais restantes em `windows-pending.md` | S15.60, S15.62, S15.78 |
-| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; S16-B1 fechado; S16-B2 persiste (saída em diretório); terceiro fechamento em S16.58, com o codador | S16.57, S16.58 |
+| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; S16-B1 fechado; S16-B2 fechado na guarda de destino em diretório (S16.58); `entregue`, espera revisão do delta | S16.58, S16.59 |
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
@@ -10090,3 +10090,16 @@ Linux do CI; a recusa cedo também não gasta a execução.
 - **Não fazer:** rever o lowering, os temporários (S16.54) ou os casos antigos; nada além da guarda, dos dois casos e
   do comentário do cabeçalho.
 - **Verificação:** `proof_tests.sh` inteiro (29 + 2) e a mutação; `msvc-check` não se aplica (só shell).
+
+### S16.59 Relato: `proof.sh` recusa destino que é diretório (codador, 2026-11-14; `bc1f6fe..0294abc`)
+
+`0294abc`. Guarda `[ -d "$digests" ]` logo depois da checagem de argumentos, antes do `-ef`, do build e do `mkdir`:
+saída 2 e mensagem que diz que o destino é um diretório; cobre o link simbólico para diretório. Comentário do cabeçalho
+atualizado; nada além disso mudou (lowering, temporários e casos antigos intactos).
+
+- **Testes:** `proof_tests.sh` 31 casos (29 + 2: diretório e link para diretório, os dois com a referência em
+  `<saída>/digests.new`): exit 2, referência igual byte a byte, o diretório só com `digests.new`, nenhuma pasta `run.*`
+  deixada, sem veredito no stdout. **Mutação:** guarda trocada por `if false` derruba os dois casos por asserção (exit 1
+  e referência sobrescrita); controle sem mutação passa.
+- **Não rodou:** `msvc-check` (só shell, como S16.58 diz); nenhuma execução de `proof.sh` com o `hash.cpp` real.
+- **Só o Windows confirma:** nada.

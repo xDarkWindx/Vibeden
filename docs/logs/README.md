@@ -186,7 +186,7 @@ abertos; a primeira tem o perfil de CPU); `2026-11-11-passo3-f2c2daf/` (7.5 pass
 
 | Item | Estado | Quem age | Fonte |
 | --- | --- | --- | --- |
-| logs_index.py | `bloqueado`; Logs-B1/B2 fechados no desenho (Logs.2), com o codador | codador | Logs.1, Logs.2 |
+| logs_index.py | `entregue`; Logs-B1/B2/D1 em Logs.3, espera revisão do delta | revisor | Logs.1, Logs.2, Logs.3 |
 
 ### Logs.1 Parecer do lote do índice sobre `b3acd9f` (revisor, 2026-11-12)
 
@@ -254,3 +254,24 @@ porque são os únicos [B] abertos de ferramenta além de S16-B2 e o `main` espe
   gzip reconhecido ilegível, nome inesperado, `.info` vazio), num teste junto da ferramenta; cada mutação que volta a
   pular em silêncio derruba asserção. `--check` sobre o `docs/logs/` real sem `PROBLEM` novo (se aparecer um, é dado
   real quebrado: pare e reporte, não apague).
+
+### Logs.3 Relato: Logs-B1, Logs-B2 e Logs-D1 (codador, 2026-11-14; `bc1f6fe..00c2c38`)
+
+`00c2c38`, em `tools/logs-index/logs_index.py` e o novo `test_logs_index.py`.
+
+- **O que o escritor do CSV emite** (`CsvText` em `video_core/frame_stats.h`): uma linha `# frametimes: ...`, o cabeçalho
+  `t_ms,frametime_ms`, linhas `<t>,<frametime>` com o frametime **vazio só na primeira linha** (não há quadro anterior), e
+  linhas `# ...` no rodapé. Só isso é pulado; qualquer outra linha é `PROBLEM: broken frame CSV` com o número da linha, e
+  a partida não publica números de quadro (aparece `—`). Conferido nos 50 CSV reais: nenhum acusa.
+- **Logs-B2:** todo `.gz` fora do padrão de partida, anexo e perfil é lido como gzip (ilegível é `PROBLEM`, qualquer
+  nome); nome que não é partida, perfil, anexo, `.info` nem CSV de partida vira aviso nomeado. Partida com nome certo e
+  gzip ilegível continua `PROBLEM` (e ganhou `ValueError` na captura).
+- **Logs-D1:** `.info` sem commit avisa que o commit veio do nome do arquivo.
+- **Testes:** `python3 -I tools/logs-index/test_logs_index.py`, 10 casos (partida válida, CSV ausente como aviso,
+  corrupção depois de um intervalo válido, número errado de campos, frametime vazio fora da primeira linha, gzip ilegível
+  com nome de partida e com nome inesperado, gzip legível de nome inesperado como aviso, auxiliares válidos sem aviso,
+  `.info` vazio). **Mutações** (4 de 4 derrubadas por asserção): linha ruim pulada de novo (3 casos), sem a leitura do
+  gzip fora do padrão (1), sem o aviso de nome (1), sem o aviso do `.info` (1); controle sem mutação 0.
+- **`--check` no `docs/logs/` real:** `0 problem(s), 9 warning(s)`, os mesmos de antes; `INDEX.md` sem diferença.
+- **Lacuna local decidida:** o `.info` e o CSV de partida (`.frametimes`) não geram o aviso de nome; um `.info` ou CSV
+  órfão (sem partida) continua sem aviso, fora do pedido.

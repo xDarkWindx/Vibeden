@@ -5,7 +5,7 @@
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
 | Smell-D19: reinício do relatório por partida | `aprovado`; Stats-B1 fechado; compila no MSVC (partida `093557` em `d1930fc`), falta a validação em duas partidas | usuário | 3.28; `windows-pending.md` |
-| Níveis e grupos do relatório de estatísticas | `aprovado`; MSVC e básico no FE vistos; médio/verify e serviço AM seguem no lote existente | usuário | 3.34; `windows-pending.md` |
+| Níveis e grupos do relatório de estatísticas | `aprovado`; Stats-D1 entregue em 3.36; MSVC e básico no FE vistos; médio/verify e serviço AM seguem no lote existente | usuário | 3.34; `windows-pending.md` |
 
 **Estado (2026-11-07, planejador).** Este plano nasceu no eden-fefw; o branch `perf/back-thread-split` e os commits
 das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do que vale hoje:
@@ -1083,6 +1083,17 @@ ao nível sem consultar os grupos. Forma, a alternativa do revisor: quando o ní
 `not in this log (level <nível>, groups <grupos>)`, sem afirmar a causa; nenhuma tabela de níveis copiada para o Python.
 Os testes de `test_perf_report.py` que hoje procuram `outside the level` mudam para o texto novo e ganham um caso com
 grupo pedido e campo ausente (build antigo). Vai no mesmo pedido ao codador que S16-B2 e Logs-B1/B2, em commit próprio.
+
+### 3.36 Relato: Stats-D1 (codador, 2026-11-14; `bc1f6fe..9693fde`)
+
+`9693fde`, em `tools/perf-report`. Com o nível abaixo de `full`, a ausência de um sinal (`health_lines`) ou de uma figura
+(`analyse`) diz `not in this log (level <nível>, groups <grupos>)`, lidos dos cabeçalhos; não afirma a causa e a ferramenta
+não ganhou tabela de níveis. `report_block` agora devolve também os grupos; `README.md` da ferramenta atualizado.
+
+- **Testes:** `test_perf_report.py` 35 casos (34 + 1: grupo pedido e campo ausente); os quatro que procuravam
+  `outside the level` mudaram para o texto novo. **Mutação:** grupos trocados por `?` derruba 3 casos por asserção;
+  controle 0.
+- **Não rodou:** `msvc-check` (só Python); nenhuma execução sobre log real além dos casos.
 
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 
