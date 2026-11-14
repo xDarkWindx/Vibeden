@@ -8,7 +8,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | --- | --- | --- | --- |
 | V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=idle|force`) | `entregue` (`dd05584e..05b43bd8`; espera revisão do diff e o build do usuário) | V1.1 a V1.3 |
 | V2 | **caminho de apagar imagem e vida da imagem apagada** (portes de `dbd9572a`, `3871de9d`; depois `75385e99`, `446c34aa`) | V2.1 `entregue` (`1f7e5ce5..3a2cc6d9`; espera revisão do diff e o build do usuário); V2.2 `aberto` | V2.1, V2.1.1 |
-| V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | `aberto` | V2 |
+| V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | V3.1 `em implementação` (quatro itens; EXP56 fica para desenho próprio) | V3.1 |
 | V4 | medida de carga e engasgo de shader (P7): o que os relatórios de 10 s de `TranslationReport` já dão e o que falta (compute, etapas, cache em disco) | `aberto` | V4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
 | V6 | acquire conferido sem dreno (`CheckWithoutDrain` da referência; C-3 do mapa) | `aberto`; depois de V1 medido | V1.2, último parágrafo |
@@ -369,4 +369,43 @@ errada depois de o coletor agir; quedas por minuto e `1% low` contra o `dev`.
 - **Sem revisão do papel revisor.** **Windows:** duas partidas do Ocarina andando com as estatísticas, em `1f7e5ce5`
   (antes) e na ponta (depois): o item (13) da linha `View resolution (P8)` nas três partes, apagadas por segundo
   parecidas, quedas por minuto e `1% low` contra o `dev`.
+
+## V3. Pequenos e locais
+
+### V3.1 Desenho curto do lote (planejador, 2026-11-14; portes próprios, cada um em commits próprios; fatos de `history/speed-survey-2026-11-14.md` 1, 5, 9 e 16.7, que é relato: o codador confere no diff da referência e no nosso código antes de escrever)
+
+Quatro itens independentes. Um que se mostrar errado ou maior que o dito sai do lote sem prender os outros (o codador
+para nele, reporta e segue nos demais).
+
+1. **Sem submit vazio** (`c338269b`, padrão lá desde `0d9dc6e3`). Hoje um fence com draws pendentes dá dois submits:
+   `InnerFence::Queue` faz `scheduler.Flush()` e em seguida `SignalFence` chama `rasterizer.FlushCommands()`, que só
+   retorna cedo com `draw_counter == 0`. O scheduler passa a contar o que foi gravado desde o último submit
+   (`Record` e as outras formas de gravar; `Flush` e `Finish` igualam os contadores) e `RasterizerVulkan::FlushCommands`
+   retorna quando nada foi gravado. **Sem política:** um command buffer vazio submetido não tem efeito que se observe;
+   se o codador achar quem dependa do tick ou do fence desse submit vazio, para e reporta. Estatística: flushes pulados
+   por segundo, na linha `Vulkan worker`. Os 601 submits/s de hoje dizem que o ganho é menor que o citado lá.
+2. **`GPU::TickWork` sem tomar o mutex quando não há pedido** (`bc83af56`, bit 2): um atômico posto em
+   `RequestSyncOperation` e limpo sob o lock quando a fila esvazia; `TickWork`, chamado por draw, clear e dispatch,
+   retorna antes do mutex. O registro do dono do `Composite` (`composite_owner.RecordOwner()`) continua antes do
+   retorno. **Contrato entre threads** (quem pede e a trás): a ordem tem de ser a que o mutex já permitia (um pedido
+   que chega durante o teste é visto no `TickWork` seguinte, como hoje quando chega logo depois do unlock); o codador
+   escreve o argumento no comentário e no relato, e para se achar um pedido que possa ficar sem ser atendido.
+3. **Buffers de staging de upload ociosos mantidos** (`7d75f913`, bit 1): `StagingBufferPool::ReleaseLevel` mantém dois
+   buffers ociosos por nível, até 32 MiB cada, em vez de liberar tudo a cada varredura de 64 quadros. Custo dito: até
+   128 MiB de staging parado. O `upload-staging-harness` extrai a lógica real desse pool: os casos entram lá.
+4. **Sem `VkPipelineCache` próprio nos drivers que já guardam o deles** (`70b39fe1`; lá: memória privada −373 MiB,
+   quadros acima de 100 ms 30 → 21, pior quadro 141 → 94 ms, pipelines construídos tão rápido quanto). Muda o que é
+   lido e gravado em disco, então vai atrás de política L4: `vk_pipeline_cache=driver|app`, padrão `driver` nos drivers
+   proprietários da NVIDIA e da AMD (o critério exato é o do commit da referência, lido no diff) e `app` nos outros;
+   `app` reproduz o código de hoje em todo driver. O log diz o valor efetivo e o motivo. O cache de shaders em disco
+   do emulador (os programas e as chaves) **não** muda: só o blob do driver.
+
+**Para todos:** `msvc-check` sobre a entrega com 0 achados e todo arquivo conferido; testes do que for puro, com mutação
+dita; estatísticas só com `BackStats::Enabled()`, acrescentadas sem mudar texto existente; `code_index`. Nada de
+`getenv`. **Windows:** os contadores novos; para o item 4, tempo de carga e quadros acima de 100 ms com `driver` e com
+`EDEN_POLICY=vk_pipeline_cache=app`, na segunda partida de cada (a primeira repovoa o cache do driver).
+
+**Fora deste lote, com desenho próprio depois:** o alvo de profundidade do próprio clear maior que os alvos de cor
+(`f93124a6`, EXP56; é o passo 3b de `gpu-contract-inventory.md` 7.10.19, contrato de 7.10); a vida da imagem apagada
+(`75385e99`, `446c34aa`, V2.2).
 
