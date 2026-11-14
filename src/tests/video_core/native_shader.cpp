@@ -47,6 +47,8 @@
 #include "shader_recompiler/frontend/maxwell/indirect_branch_table_track.h"
 #include "shader_recompiler/host_translate_info.h"
 #include "shader_recompiler/ir_opt/passes.h"
+#include "shader_recompiler/ir_opt/global_memory/address_tracking.h"
+#include "shader_recompiler/ir_opt/global_memory/store_extent_prover.h"
 #include "shader_recompiler/ir_opt/buffer_texture.h"
 #include "shader_recompiler/index_program.h"
 #include "shader_recompiler/ir_opt/conditional_phi.h"
@@ -12868,6 +12870,47 @@ TEST_CASE("A write that stays global makes every storage descriptor of the progr
         (void)p.ir.LoadGlobal32(IR::U64{p.ir.UConvert(64, p.Pointer())});
         p.Run();
         p.RequireProven(20);
+    }
+}
+
+TEST_CASE("The store extent prover answers on its own, without the pass", "[native-gpu][store-extent]") {
+    // The prover unit (ir_opt/global_memory/store_extent_prover.h, docs/architecture-plan.md 12.6.7) called directly,
+    // with the storage info the pass would have collected for one buffer: nothing is replaced and the stores stay.
+    namespace GlobalMemory = Shader::Optimization::GlobalMemory;
+    const GlobalMemory::StorageBufferAddr buffer{.index = 0, .offset = EXTENT_POINTER};
+    const auto prove = [&buffer](StoreExtentProgram& p) {
+        p.program.blocks = {&p.block};
+        p.program.post_order_blocks = {&p.block};
+        p.program.stage = Shader::Stage::Compute;
+        GlobalMemory::StorageInfo info;
+        info.set.insert(buffer);
+        info.writes.insert(buffer);
+        for (IR::Inst& inst : p.block.Instructions()) {
+            if (GlobalMemory::IsGlobalMemoryWrite(inst)) {
+                info.to_replace.push_back({.storage_buffer = buffer, .inst = &inst, .block = &p.block});
+            }
+        }
+        REQUIRE(info.to_replace.size() == 1);
+        const auto proofs{GlobalMemory::ProveWriteExtents(info, p.env, p.program)};
+        REQUIRE(proofs.size() == 1);
+        REQUIRE(info.to_replace.front().inst->GetOpcode() == IR::Opcode::WriteGlobal32);
+        return proofs.front();
+    };
+    SECTION("accepted: pointer plus a stride of local x plus a constant") {
+        StoreExtentProgram p;
+        p.Store(p.Plus(p.Plus(p.Pointer(), p.Scaled(p.Local(0), 8)), p.ir.Imm32(16U)));
+        const GlobalMemory::BufferWriteProof proof{prove(p)};
+        REQUIRE(proof.reason == StorageWriteProof::Proven);
+        REQUIRE(proof.detail == 0);
+        REQUIRE(proof.extent == StorageWriteExtent{true, 20, {8, 0, 0}, {}});
+    }
+    SECTION("refused: a product of two values is not a stride") {
+        StoreExtentProgram p;
+        p.Store(p.Plus(p.Pointer(), IR::U32{p.ir.IMul(p.Local(0), p.Local(1))}));
+        const GlobalMemory::BufferWriteProof proof{prove(p)};
+        REQUIRE(proof.reason == StorageWriteProof::NotAffine);
+        REQUIRE(proof.detail == static_cast<u32>(IR::Opcode::IMul32));
+        REQUIRE(proof.extent == StorageWriteExtent{});
     }
 }
 
