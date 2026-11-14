@@ -333,6 +333,10 @@ struct Shared {
     /// Inventory 7.9.42: storage bindings whose pointer is a table entry, and those whose entry lies in a range the GPU
     /// wrote (the shader reads that entry from the holder's buffer on the host, the binding from guest memory).
     std::atomic<u64> native_table_entry_bindings{}, native_table_entry_gpu_written{};
+    /// Inventory 7.9.50 point 7: dispatches of compute programs with more storage buffers than a graphics stage binds
+    /// (32), the storage bindings of those dispatches and how many of them were bound as null. Decides whether the
+    /// binding of those programs needs a memo per dispatch.
+    std::atomic<u64> wide_compute_dispatches{}, wide_compute_storage_bindings{}, wide_compute_storage_nulls{};
     /// Inventory 7.9.37 (P3): storage resolutions (FindBuffer and ResolveMultiRangeStorage) given by the memo of their
     /// position, and those computed while the memo was in use.
     std::atomic<u64> storage_resolve_memo_hits{}, storage_resolve_memo_misses{};

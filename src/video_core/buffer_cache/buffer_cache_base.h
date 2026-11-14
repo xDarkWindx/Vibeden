@@ -30,10 +30,12 @@
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/slot_vector.h"
+#include "shader_recompiler/shader_info.h"
 #include "shader_recompiler/storage_write_extent.h"
 #include "video_core/buffer_cache/buffer_base.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/binding_memo.h"
+#include "video_core/buffer_cache/compute_storage_mask.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/buffer_cache/table_entry.h"
@@ -65,13 +67,21 @@ constexpr u32 NUM_TRANSFORM_FEEDBACK_BUFFERS = 4;
 constexpr u32 NUM_GRAPHICS_UNIFORM_BUFFERS = 32;
 constexpr u32 NUM_COMPUTE_UNIFORM_BUFFERS = 8;
 // Native Switch 2 compute programs bind up to 18 global memory ranges (Donkey Kong Bananza),
-// so 16 was too few. The tracking bitmasks are u32, which caps this at 32.
+// so 16 was too few. The tracking bitmasks of the graphics stages are u32, which caps this at 32.
 constexpr u32 NUM_STORAGE_BUFFERS = 32;
+// Inventory 7.9.50 (M17 phase 2, stage B): native compute programs behind pointer arrays and tables bind 66 to 106
+// storage buffers. Only compute grows (its masks are ComputeStorageMask); only the Vulkan pipeline cache passes this
+// limit to the translator, OpenGL keeps NUM_STORAGE_BUFFERS.
+constexpr u32 NUM_COMPUTE_STORAGE_BUFFERS = static_cast<u32>(Shader::Info::MAX_SSBOS);
 constexpr u32 NUM_TEXTURE_BUFFERS = 32;
 constexpr u32 NUM_STAGES = 5;
 
 static_assert(NUM_GRAPHICS_UNIFORM_BUFFERS <= 32, "fast bitmask must fit u32");
 static_assert(NUM_STORAGE_BUFFERS <= 32, "fast bitmask must fit u32");
+static_assert(NUM_STORAGE_BUFFERS == Shader::Info::MAX_GRAPHICS_SSBOS,
+              "the graphics storage buffers the translator gives are the ones the cache binds");
+static_assert(NUM_COMPUTE_STORAGE_BUFFERS == ComputeStorageMask::BITS, "the compute masks hold every position");
+static_assert(NUM_COMPUTE_STORAGE_BUFFERS >= NUM_STORAGE_BUFFERS);
 
 using UniformBufferSizes = std::array<std::array<u32, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES>;
 using ComputeUniformBufferSizes = std::array<u32, NUM_COMPUTE_UNIFORM_BUFFERS>;
@@ -152,7 +162,7 @@ public:
     Binding indirect_buffer_binding;
 
     std::array<Binding, NUM_COMPUTE_UNIFORM_BUFFERS> compute_uniform_buffers;
-    std::array<Binding, NUM_STORAGE_BUFFERS> compute_storage_buffers;
+    std::array<Binding, NUM_COMPUTE_STORAGE_BUFFERS> compute_storage_buffers;
     std::array<TextureBufferBinding, NUM_TEXTURE_BUFFERS> compute_texture_buffers;
 
     std::array<u32, NUM_STAGES> enabled_uniform_buffer_masks{};
@@ -163,8 +173,8 @@ public:
 
     std::array<u32, NUM_STAGES> enabled_storage_buffers{};
     std::array<u32, NUM_STAGES> written_storage_buffers{};
-    u32 enabled_compute_storage_buffers = 0;
-    u32 written_compute_storage_buffers = 0;
+    ComputeStorageMask enabled_compute_storage_buffers{};
+    ComputeStorageMask written_compute_storage_buffers{};
 
     u32 total_graphics_storage_buffers = 0;
     u32 total_compute_storage_buffers = 0;
@@ -416,6 +426,12 @@ private:
         }
     }
 
+    /// Inventory 7.9.50: the compute storage masks, in the same increasing order.
+    template <typename Func>
+    static void ForEachEnabledBit(const ComputeStorageMask& enabled_mask, Func&& func) {
+        enabled_mask.ForEach(func);
+    }
+
     template <typename Func>
     void ForEachBufferInRange(DAddr device_addr, u64 size, Func&& func) {
         const u64 page_end = Common::DivCeil(device_addr + size, CACHING_PAGESIZE);
@@ -461,6 +477,10 @@ private:
     void BindHostComputeUniformBuffers();
 
     void BindHostComputeStorageBuffers();
+
+    /// Inventory 7.9.50 point 7: the statistics of one dispatch of a program with more storage buffers than a graphics
+    /// stage binds; returns at once with the statistics off.
+    void NoteWideComputeStorageStats() const;
 
     void BindHostComputeTextureBuffers();
 
@@ -692,13 +712,14 @@ private:
     /// choice and have no key).
     bool binding_memos_enabled = true;
     /// Inventory 7.9.37 (P2): the last native storage binding of each position (row NUM_STAGES: compute) and its
-    /// effects. Mutable because the binding methods are const; touched only by the thread that binds.
+    /// effects. Inventory 7.9.50: the rows are NUM_COMPUTE_STORAGE_BUFFERS wide for compute; the graphics rows use
+    /// their first NUM_STORAGE_BUFFERS positions, as before. Mutable because the binding methods are const; touched only by the thread that binds.
     struct NativeStorageMemoValue {
         Binding binding;
         VideoCommon::NativeStorageEffects effects;
     };
     mutable std::array<std::array<VideoCommon::BindingMemo<VideoCommon::NativeStorageMemoKey, NativeStorageMemoValue>,
-                                  NUM_STORAGE_BUFFERS>,
+                                  NUM_COMPUTE_STORAGE_BUFFERS>,
                        NUM_STAGES + 1>
         native_storage_memo{};
     /// Inventory 7.9.37 (P3): bumped whenever a buffer is registered or unregistered (ChangeRegister: creation, join,
@@ -710,8 +731,9 @@ private:
                NUM_STAGES>
         uniform_bind_memo{};
     /// Inventory 7.9.37 (P3): the buffer the last resolution of each storage position found when it found a single
-    /// range (no segments). Row NUM_STAGES is compute.
-    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::StorageResolveMemoKey, BufferId>, NUM_STORAGE_BUFFERS>,
+    /// range (no segments). Row NUM_STAGES is compute (7.9.50: NUM_COMPUTE_STORAGE_BUFFERS wide, graphics as before).
+    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::StorageResolveMemoKey, BufferId>,
+                          NUM_COMPUTE_STORAGE_BUFFERS>,
                NUM_STAGES + 1>
         storage_resolve_memo{};
     u64 minimum_memory = 0;

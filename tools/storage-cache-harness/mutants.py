@@ -202,13 +202,25 @@ GROUPS=[
    'report-table-holder-null-omitted': ('native_storage_null[static_cast<size_t>(NativeStorageNull::TableHolderNull)].load(std::memory_order_relaxed),', 'u64{0},'),
    'report-table-entries-not-reset': ('const u64 table_entries = Take(shared.native_table_entry_bindings);', 'const u64 table_entries = shared.native_table_entry_bindings.load();'),
    'report-table-gpu-written-omitted': ('const u64 table_gpu_written = Take(shared.native_table_entry_gpu_written);', 'const u64 table_gpu_written = 0;'),
+   # Inventory 7.9.50: the compute positions past 32, their masks and the wide dispatch statistics.
+   'compute-written-ignores-flag': ('channel_state->written_compute_storage_buffers.SetIf(static_cast<u32>(ssbo_index), is_written);', 'channel_state->written_compute_storage_buffers.Set(static_cast<u32>(ssbo_index));'),
+   'compute-unbind-keeps-written': ('    channel_state->written_compute_storage_buffers.Reset();\n    channel_state->image_compute_texture_buffers = 0;', '    channel_state->image_compute_texture_buffers = 0;'),
+   'compute-unbind-total-kept': ('            channel_state->total_compute_storage_buffers -=\n                channel_state->enabled_compute_storage_buffers.Count();', '            (void)0;'),
+   'compute-bound-check-removed': ('    if (ssbo_index >= channel_state->compute_storage_buffers.size()) [[unlikely]] {\n        LOG_ERROR(HW_GPU, "Storage buffer index {} exceeds maximum storage buffer count",\n                  ssbo_index);\n        return;\n    }', '    if (ssbo_index >= channel_state->compute_storage_buffers.size()) [[unlikely]] {\n        ssbo_index = 0;\n    }'),
+   'compute-total-on-every-bind': ('        if (runtime.ShouldLimitDynamicStorageBuffers() && !already_enabled) {\n            ++channel_state->total_compute_storage_buffers;', '        if (runtime.ShouldLimitDynamicStorageBuffers()) {\n            ++channel_state->total_compute_storage_buffers;'),
+   'wide-off-gate-removed': ('    if (!BackStats::Enabled()) {\n        return;\n    }\n    // A null binding', '    // A null binding'),
+   'wide-dispatch-not-counted': ('BackStats::Add(BackStats::shared.wide_compute_dispatches, 1);', '(void)0;'),
+   'wide-null-by-buffer': ('return channel_state->compute_storage_buffers[index].device_addr == 0;', 'return !channel_state->compute_storage_buffers[index].buffer_id;'),
+   'wide-graphics-limit-is-compute': ('channel_state->enabled_compute_storage_buffers, NUM_STORAGE_BUFFERS,', 'channel_state->enabled_compute_storage_buffers, NUM_COMPUTE_STORAGE_BUFFERS,'),
+   'report-wide-nulls-omitted': ('const u64 wide_nulls = Take(shared.wide_compute_storage_nulls);', 'const u64 wide_nulls = 0;'),
+   'report-wide-dispatches-not-reset': ('const u64 wide_dispatches = Take(shared.wide_compute_dispatches);', 'const u64 wide_dispatches = shared.wide_compute_dispatches.load();'),
  }),
 ]
 if __name__=='__main__':
     names={name for _,_,group in GROUPS for name in group}
     if set(sys.argv[1:])-names: raise SystemExit('unknown mutant')
     # Each group runs only the applicable mode: every counter mutation also has an off-gate mutant.
-    off_names={'queue-off-gate-removed','copied-off-gate-removed','skipped-off-gate-removed','extent-off-gate-removed','table-off-gate-removed'}
+    off_names={'wide-off-gate-removed','queue-off-gate-removed','copied-off-gate-removed','skipped-off-gate-removed','extent-off-gate-removed','table-off-gate-removed'}
     # Inventory 7.9.37 (7.9-D24): the verification of the memo hits acts only with EDEN_BACK_THREAD_STATS=2.
     verify_names={'memo-verify-skipped','memo-mismatch-not-counted','resolve-verify-skipped','resolve-mismatch-not-counted','uniform-verify-skipped','uniform-mismatch-not-counted'}
     def mode_of(name): return 'off' if name in off_names else 'verify' if name in verify_names else 'on'

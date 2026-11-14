@@ -603,11 +603,11 @@ void BufferCache<P>::UnbindComputeStorageBuffers() {
     if constexpr (requires { runtime.ShouldLimitDynamicStorageBuffers(); }) {
         if (runtime.ShouldLimitDynamicStorageBuffers()) {
             channel_state->total_compute_storage_buffers -=
-                static_cast<u32>(std::popcount(channel_state->enabled_compute_storage_buffers));
+                channel_state->enabled_compute_storage_buffers.Count();
         }
     }
-    channel_state->enabled_compute_storage_buffers = 0;
-    channel_state->written_compute_storage_buffers = 0;
+    channel_state->enabled_compute_storage_buffers.Reset();
+    channel_state->written_compute_storage_buffers.Reset();
     channel_state->image_compute_texture_buffers = 0;
 }
 
@@ -620,7 +620,7 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
         return;
     }
     const bool already_enabled =
-        ((channel_state->enabled_compute_storage_buffers >> ssbo_index) & 1U) != 0;
+        channel_state->enabled_compute_storage_buffers.Test(static_cast<u32>(ssbo_index));
     if constexpr (requires { runtime.ShouldLimitDynamicStorageBuffers(); }) {
         if (runtime.ShouldLimitDynamicStorageBuffers() && !already_enabled) {
             const u32 max_bindings = runtime.GetMaxDynamicStorageBuffers();
@@ -632,8 +632,8 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
             }
         }
     }
-    channel_state->enabled_compute_storage_buffers |= 1U << ssbo_index;
-    channel_state->written_compute_storage_buffers |= (is_written ? 1U : 0U) << ssbo_index;
+    channel_state->enabled_compute_storage_buffers.Set(static_cast<u32>(ssbo_index));
+    channel_state->written_compute_storage_buffers.SetIf(static_cast<u32>(ssbo_index), is_written);
     if constexpr (requires { runtime.ShouldLimitDynamicStorageBuffers(); }) {
         if (runtime.ShouldLimitDynamicStorageBuffers() && !already_enabled) {
             ++channel_state->total_compute_storage_buffers;
@@ -1548,12 +1548,30 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
 }
 
 template <class P>
+void BufferCache<P>::NoteWideComputeStorageStats() const {
+    namespace BackStats = VideoCommon::BackStats;
+    if (!BackStats::Enabled()) {
+        return;
+    }
+    // A null binding is NULL_BINDING (address 0), whatever the reason the binding path counted for it.
+    const auto note = VideoCommon::NoteWideComputeStorage(
+        channel_state->enabled_compute_storage_buffers, NUM_STORAGE_BUFFERS,
+        [&](u32 index) { return channel_state->compute_storage_buffers[index].device_addr == 0; });
+    if (!note.wide) {
+        return;
+    }
+    BackStats::Add(BackStats::shared.wide_compute_dispatches, 1);
+    BackStats::Add(BackStats::shared.wide_compute_storage_bindings, note.bindings);
+    BackStats::Add(BackStats::shared.wide_compute_storage_nulls, note.nulls);
+}
+
+template <class P>
 void BufferCache<P>::BindHostComputeStorageBuffers() {
+    NoteWideComputeStorageStats();
     u32 binding_index = 0;
     ForEachEnabledBit(channel_state->enabled_compute_storage_buffers, [&](u32 index) {
         const Binding& binding = channel_state->compute_storage_buffers[index];
-        const bool is_written =
-            ((channel_state->written_compute_storage_buffers >> index) & 1) != 0;
+        const bool is_written = channel_state->written_compute_storage_buffers.Test(index);
         if (BindMultiRangeStorage(binding, is_written, compute_segments)) {
             return;
         }
@@ -1649,7 +1667,7 @@ void BufferCache<P>::DoUpdateComputeBuffers() {
                 bindings.clear();
                 ForEachEnabledBit(channel_state->enabled_compute_storage_buffers, [&](u32 index) {
                     bindings.emplace_back(&channel_state->compute_storage_buffers[index],
-                        ((channel_state->written_compute_storage_buffers >> index) & 1) != 0);
+                        channel_state->written_compute_storage_buffers.Test(index));
                 });
                 PrepareGroupedStorage(bindings, compute_segments);
             }
@@ -1875,8 +1893,7 @@ void BufferCache<P>::UpdateComputeStorageBuffers() {
         if constexpr (requires { runtime.UseGroupedStorage(); }) {
             if (runtime.UseGroupedStorage()) { binding.buffer_id = NULL_BUFFER_ID; return; }
         }
-        const bool is_written =
-            ((channel_state->written_compute_storage_buffers >> index) & 1) != 0;
+        const bool is_written = channel_state->written_compute_storage_buffers.Test(index);
         ResolveStorageBinding(NUM_STAGES, index, binding, is_written, compute_segments);
     });
 }

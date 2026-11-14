@@ -42,6 +42,9 @@ def generate(root=ROOT):
                    'BufferId BufferCache<P>::FindBuffer',
                    'void BufferCache<P>::ResolveStorageBinding', 'void BufferCache<P>::UpdateStorageBuffers',
                    'void BufferCache<P>::UpdateComputeStorageBuffers', 'void BufferCache<P>::Register',
+                   # Inventory 7.9.50: the compute positions past 32, their masks and the wide dispatch statistics.
+                   'void BufferCache<P>::UnbindComputeStorageBuffers', 'void BufferCache<P>::BindComputeStorageBuffer',
+                   'void BufferCache<P>::NoteWideComputeStorageStats',
                    'void BufferCache<P>::Unregister',
                    # Inventory 7.9.37 (P4): the uniform memo.
                    'void BufferCache<P>::BindGraphicsUniformBuffer', 'void BufferCache<P>::DisableGraphicsUniformBuffer',

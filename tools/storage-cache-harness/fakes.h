@@ -8,6 +8,9 @@ struct BufferId {
 };
 inline constexpr size_t NUM_STAGES = 5;
 inline constexpr size_t NUM_STORAGE_BUFFERS = 32;
+// Inventory 7.9.50: the compute positions and their masks (the real ComputeStorageMask).
+inline constexpr size_t NUM_COMPUTE_STORAGE_BUFFERS = 128;
+using VideoCommon::ComputeStorageMask;
 inline constexpr size_t NUM_GRAPHICS_UNIFORM_BUFFERS = 32;
 // Inventory 7.9.37 (P4): UpdateUniformBuffers skips the native root-table banks; none here.
 namespace Tegra::NativeRootTables { inline bool IsBank(u32) { return false; } }
@@ -29,6 +32,11 @@ struct Runtime {
     int allocations=0, clears=0;
     bool grouped=false;
     bool UseGroupedStorage() const { return grouped; }
+    // Inventory 7.9.50: the driver limit of the bound storage buffers some Vulkan drivers have.
+    bool limit_dynamic=false;
+    u32 max_dynamic=0;
+    bool ShouldLimitDynamicStorageBuffers() const { return limit_dynamic; }
+    u32 GetMaxDynamicStorageBuffers() const { return max_dynamic; }
     u64 GetMaxStorageBufferRange() const { return u64{1}<<40; }
     u32 GetStorageBufferAlignment() const { return 256; }
     std::vector<BufferCopy> joins;
@@ -64,7 +72,10 @@ struct Engine {
     int checks=0;
     bool IsNativeMode() { ++checks; return native; }
     // Inventory 7.9.26: the QMD fields and the indirect mode the real adapter reads. Data only.
-    struct { u32 block_dim_x=1,block_dim_y=1,block_dim_z=1,grid_dim_x=1,grid_dim_y=1,grid_dim_z=1; } launch_description;
+    // Inventory 7.9.50: the constant buffers BindComputeStorageBuffer reads its descriptor from. Data only.
+    struct Cbuf { GPUVAddr address{}; GPUVAddr Address() const { return address; } };
+    struct { u32 block_dim_x=1,block_dim_y=1,block_dim_z=1,grid_dim_x=1,grid_dim_y=1,grid_dim_z=1;
+             u32 const_buffer_enable_mask=0; std::array<Cbuf,8> const_buffer_config{}; } launch_description;
     std::optional<GPUVAddr> indirect;
     std::optional<GPUVAddr> GetIndirectComputeAddress() const { return indirect; }
 };
@@ -139,8 +150,9 @@ public:
     struct Channel {
         std::array<std::array<Binding,NUM_STORAGE_BUFFERS>,NUM_STAGES> storage_buffers{};
         std::array<u32,NUM_STAGES> enabled_storage_buffers{}, written_storage_buffers{};
-        std::array<Binding,NUM_STORAGE_BUFFERS> compute_storage_buffers{};
-        u32 enabled_compute_storage_buffers{}, written_compute_storage_buffers{};
+        std::array<Binding,NUM_COMPUTE_STORAGE_BUFFERS> compute_storage_buffers{};
+        ComputeStorageMask enabled_compute_storage_buffers{}, written_compute_storage_buffers{};
+        u32 total_compute_storage_buffers{}, image_compute_texture_buffers{};
         std::array<std::array<Binding,NUM_GRAPHICS_UNIFORM_BUFFERS>,NUM_STAGES> uniform_buffers{};
         std::array<u32,NUM_STAGES> enabled_uniform_buffer_masks{}, dirty_uniform_buffers{};
     } channel_a, channel_b;
@@ -162,9 +174,14 @@ public:
             func(index);
         }
     }
+    // Inventory 7.9.50: as buffer_cache_base.h, the compute masks.
+    template <typename Func>
+    static void ForEachEnabledBit(const ComputeStorageMask& enabled_mask, Func&& func) {
+        enabled_mask.ForEach(func);
+    }
     // P3: the real resolution and its memo over the real FindBuffer, ChangeRegister and the update loops.
     u64 binding_epoch=1;
-    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::StorageResolveMemoKey,BufferId>,NUM_STORAGE_BUFFERS>,NUM_STAGES+1> storage_resolve_memo{};
+    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::StorageResolveMemoKey,BufferId>,NUM_COMPUTE_STORAGE_BUFFERS>,NUM_STAGES+1> storage_resolve_memo{};
     std::vector<MultiRangeSegment> graphics_segments, compute_segments;
     int fence_waits=0;
     void SynchronizeBufferWrites(Buffer&) { ++fence_waits; }
@@ -181,6 +198,10 @@ public:
     void ResolveStorageBinding(size_t,u32,Binding&,bool,std::vector<MultiRangeSegment>&);
     void UpdateStorageBuffers(size_t);
     void UpdateComputeStorageBuffers();
+    // Inventory 7.9.50: the real compute bind, unbind and the statistics of a wide dispatch.
+    void UnbindComputeStorageBuffers();
+    void BindComputeStorageBuffer(size_t,u32,u32,bool,const Shader::StorageWriteExtent&,u32);
+    void NoteWideComputeStorageStats() const;
     template <bool insert> void ChangeRegister(BufferId);
     void Unregister(BufferId);
     u64 total_used_memory=0;
@@ -188,7 +209,7 @@ public:
     Channel* channel_state=&channel_a;
     bool binding_memos_enabled=true;
     struct NativeStorageMemoValue { Binding binding; VideoCommon::NativeStorageEffects effects; };
-    mutable std::array<std::array<VideoCommon::BindingMemo<VideoCommon::NativeStorageMemoKey,NativeStorageMemoValue>,NUM_STORAGE_BUFFERS>,NUM_STAGES+1> native_storage_memo{};
+    mutable std::array<std::array<VideoCommon::BindingMemo<VideoCommon::NativeStorageMemoKey,NativeStorageMemoValue>,NUM_COMPUTE_STORAGE_BUFFERS>,NUM_STAGES+1> native_storage_memo{};
     Slots slot_buffers;
     std::map<u64,BufferId> page_table;
     bool full_download=false;

@@ -912,7 +912,8 @@ TEST_CASE("The storage resolution memo keeps the buffer of a single range while 
     REQUIRE_FALSE(update());
     cache.runtime.grouped=false;
     // Compute has its own row.
-    channel.enabled_compute_storage_buffers=1U<<4;
+    channel.enabled_compute_storage_buffers.Reset();
+    channel.enabled_compute_storage_buffers.Set(4);
     Binding& compute=channel.compute_storage_buffers[4];
     compute.device_addr=base+0x100; compute.gpu_addr=0x5000100; compute.size=0x1000;
     cache.page_table[base>>CACHING_PAGEBITS]=first;
@@ -1225,4 +1226,102 @@ TEST_CASE("A wide compute dispatch is noted by its bindings and nulls, a narrow 
     REQUIRE(note.wide);
     REQUIRE(note.bindings==33);
     REQUIRE(note.nulls==2); // 101 is not enabled
+}
+
+TEST_CASE("Compute storage positions past 32 bind, resolve and unbind through the real compute path", "[storage-cache]") {
+    // Inventory 7.9.50: the real UnbindComputeStorageBuffers, BindComputeStorageBuffer, UpdateComputeStorageBuffers and
+    // NoteWideComputeStorageStats over 106 positions (the largest of the five programs), two of them null.
+    namespace BS=VideoCommon::BackStats;
+    const u64 on=BS::Enabled()?1:0;
+    BufferCache<int> cache;
+    auto& channel=*cache.channel_state;
+    auto& qmd=cache.engine.launch_description;
+    const GPUVAddr cbuf=0x9000;
+    qmd.const_buffer_enable_mask=1;
+    qmd.const_buffer_config[0].address=cbuf;
+    constexpr u32 count=106;
+    const auto pointer=[](u32 index) { return GPUVAddr{0x200000000ULL}+GPUVAddr{index}*0x100000; };
+    for (u32 index=0; index<count; ++index) {
+        cache.gpu.words[cbuf+8*index]=(index==40 || index==100) ? 0 : pointer(index);
+    }
+    const auto bind_program=[&](u32 positions) {
+        cache.UnbindComputeStorageBuffers();
+        for (u32 index=0; index<positions; ++index) {
+            cache.BindComputeStorageBuffer(index,0,8*index,index%3==0,Shader::StorageWriteExtent{},VideoCommon::NO_TABLE_ENTRY);
+        }
+    };
+    bind_program(count);
+    REQUIRE(channel.enabled_compute_storage_buffers.Count()==count);
+    REQUIRE(channel.enabled_compute_storage_buffers.Test(count-1));
+    REQUIRE_FALSE(channel.enabled_compute_storage_buffers.Test(count));
+    for (u32 index=0; index<count; ++index) {
+        INFO("index "<<index);
+        REQUIRE(channel.written_compute_storage_buffers.Test(index)==(index%3==0));
+        const Binding& binding=channel.compute_storage_buffers[index];
+        if (index==40 || index==100) {
+            REQUIRE(binding.device_addr==0);
+        } else {
+            REQUIRE(binding.device_addr!=0);
+            REQUIRE(binding.device_addr<=pointer(index));
+            REQUIRE(binding.device_addr+binding.size>pointer(index));
+        }
+    }
+    // A position past the array is refused and changes nothing.
+    cache.BindComputeStorageBuffer(128,0,8,true,Shader::StorageWriteExtent{},VideoCommon::NO_TABLE_ENTRY);
+    REQUIRE(channel.enabled_compute_storage_buffers.Count()==count);
+    REQUIRE(channel.compute_storage_buffers[0].device_addr<=pointer(0));
+    REQUIRE(channel.compute_storage_buffers[0].device_addr+channel.compute_storage_buffers[0].size>pointer(0));
+    REQUIRE(channel.compute_storage_buffers[0].device_addr+0x100000>pointer(0));
+    // The statistics of the dispatch: wide, 106 bindings, 2 null.
+    BS::shared.wide_compute_dispatches=0;
+    BS::shared.wide_compute_storage_bindings=0;
+    BS::shared.wide_compute_storage_nulls=0;
+    cache.NoteWideComputeStorageStats();
+    REQUIRE(BS::shared.wide_compute_dispatches.load()==on);
+    REQUIRE(BS::shared.wide_compute_storage_bindings.load()==on*count);
+    REQUIRE(BS::shared.wide_compute_storage_nulls.load()==on*2);
+    // Every enabled position resolves in the compute row of the memo, also past 32 and in the upper word.
+    cache.UpdateComputeStorageBuffers();
+    for (u32 index=0; index<count; ++index) {
+        INFO("index "<<index);
+        REQUIRE(bool(channel.compute_storage_buffers[index].buffer_id)==(index!=40 && index!=100));
+    }
+    // A program of 32 is not wide: nothing more is counted, and the positions it does not bind are off.
+    bind_program(32);
+    REQUIRE(channel.enabled_compute_storage_buffers.Count()==32);
+    REQUIRE(channel.written_compute_storage_buffers.Count()==11);
+    cache.NoteWideComputeStorageStats();
+    REQUIRE(BS::shared.wide_compute_dispatches.load()==on);
+    REQUIRE(BS::shared.wide_compute_storage_bindings.load()==on*count);
+    // With the driver limit of some Vulkan drivers: what passes it is skipped, the total follows the mask.
+    cache.UnbindComputeStorageBuffers();
+    cache.runtime.limit_dynamic=true;
+    cache.runtime.max_dynamic=50;
+    channel.total_compute_storage_buffers=0;
+    bind_program(count);
+    REQUIRE(channel.enabled_compute_storage_buffers.Count()==50);
+    REQUIRE(channel.total_compute_storage_buffers==50);
+    REQUIRE_FALSE(channel.enabled_compute_storage_buffers.Test(50));
+    cache.BindComputeStorageBuffer(20,0,8*20,false,Shader::StorageWriteExtent{},VideoCommon::NO_TABLE_ENTRY);
+    REQUIRE(channel.total_compute_storage_buffers==50); // already enabled
+    cache.UnbindComputeStorageBuffers();
+    REQUIRE(channel.total_compute_storage_buffers==0);
+    REQUIRE(channel.enabled_compute_storage_buffers.None());
+    REQUIRE(channel.written_compute_storage_buffers.None());
+    cache.runtime.limit_dynamic=false;
+}
+
+TEST_CASE("Storage report carries the wide compute dispatches", "[storage-cache]") {
+    // Inventory 7.9.50 point 7: the "Native storage bindings" line, through the real report block.
+    namespace BS=VideoCommon::BackStats;
+    BS::shared.wide_compute_dispatches=8;
+    BS::shared.wide_compute_storage_bindings=800;
+    BS::shared.wide_compute_storage_nulls=4;
+    ReportStorage(4);
+    INFO(report);
+    REQUIRE(report.find("dispatches with more than 32 storage buffers (7.9.50) 2/s, their storage bindings 200/s, of them "
+                        "null 1/s;")!=std::string::npos);
+    ReportStorage(4);
+    REQUIRE(report.find("dispatches with more than 32 storage buffers (7.9.50) 0/s, their storage bindings 0/s, of them "
+                        "null 0/s;")!=std::string::npos);
 }
