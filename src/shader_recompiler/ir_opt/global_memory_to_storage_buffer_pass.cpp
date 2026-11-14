@@ -1115,7 +1115,8 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program, con
             if (!IsGlobalMemory(inst)) {
                 continue;
             }
-            CollectStorageBuffers(*block, inst, info, env, host_info.native_table_pointers);
+            CollectStorageBuffers(*block, inst, info, env,
+                                  host_info.native_table_pointers != NativeTablePointers::Off);
         }
     }
     // S15-D40: the count goes to the program; the pipeline cache, which has its hash, says it (NoteUntrackedGlobalAccesses).

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <cstdlib>
 #include <stdexcept>
 #include <utility>
@@ -88,14 +89,19 @@ inline constexpr std::array<Machine::Mode, 2> kTextureHandleFloatArmModes{{
      "name; move the shader disk cache away when changing the mode"},
     {"refuse", "compat", ""},
 }};
-// docs/gpu-contract-inventory.md 7.9.42 (M17 phase 1): a native program's global access through a pointer loaded from a
-// table that a constant buffer pointer points to. "bind" (the new default) binds the table entry as a storage buffer
-// (Shader::StorageBufferDescriptor::indirect_offset), as zortos293/lichii 87d84d5 does for the immediate holder form;
-// "off" leaves the access on the global path, which reads zero there, as before (bisection and the A/B arm). Read at
-// translation (HostTranslateInfo::native_table_pointers): the shader disk cache does not tell the modes apart. No alias.
-inline constexpr std::array<Machine::Mode, 2> kNativeTablePointersModes{{
+// docs/gpu-contract-inventory.md 7.9.42 (M17 phase 1) and 7.9.46 (phase 2): a native program's global access through a
+// pointer loaded from a table that a constant buffer pointer points to, or read from a constant buffer array at a
+// computed offset. "bind" (the new default) binds phases 1 and 2: the table entry as a storage buffer
+// (Shader::StorageBufferDescriptor::indirect_offset), as zortos293/lichii 87d84d5 does for the immediate holder form,
+// and, in compute programs only, the slots of pointer arrays and the entries of tables behind a phi, a select or an
+// array slot (7.9.46); "direct" binds phase 1 only (bisection and the A/B arm of phase 2); "off" leaves those accesses
+// on the global path, which reads zero there, as before (bisection and the A/B arm of phase 1). Read at translation
+// (HostTranslateInfo::native_table_pointers): the shader disk cache does not tell the modes apart. No alias.
+inline constexpr std::array<Machine::Mode, 3> kNativeTablePointersModes{{
     {"bind", "experimental",
      "new default; A/B against off owed before main; move the shader disk cache away when changing the mode"},
+    {"direct", "experimental",
+     "phase 1 only (no pointer arrays nor dynamic tables); move the shader disk cache away when changing the mode"},
     {"off", "compat", ""},
 }};
 // docs/native-shader-gaps.md S16.14 (run F): a native instruction the form check of the lowering flags (a bit its ISA row
@@ -135,6 +141,9 @@ inline constexpr std::array<Machine::Entry, 9> kEntries{{
     {"native_form_bits", kNativeFormBitsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
+/// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
+enum class NativeTablePointers : std::uint8_t { Off = 0, Direct = 1, Bind = 2 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -144,7 +153,7 @@ struct Snapshot {
     bool buffer_table_depth_on_color_bind;
     bool barrier_noop_fallback;
     bool texture_handle_float_arm_accept;
-    bool native_table_pointers_bind;
+    NativeTablePointers native_table_pointers;
     bool native_form_bits_warn;
 };
 
@@ -178,10 +187,12 @@ Snapshot Resolve(Reader&& reader) {
     const bool depth_on_color_bind = resolution.selected[4].mode == 1;
     const bool barrier_noop = resolution.selected[5].mode == 0;
     const bool float_arm_accept = resolution.selected[6].mode == 0;
-    const bool table_pointers_bind = resolution.selected[7].mode == 0;
+    const NativeTablePointers table_pointers = resolution.selected[7].mode == 0   ? NativeTablePointers::Bind
+                                               : resolution.selected[7].mode == 1 ? NativeTablePointers::Direct
+                                                                                  : NativeTablePointers::Off;
     const bool form_bits_warn = resolution.selected[8].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
-            barrier_noop, float_arm_accept, table_pointers_bind, form_bits_warn};
+            barrier_noop, float_arm_accept, table_pointers, form_bits_warn};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

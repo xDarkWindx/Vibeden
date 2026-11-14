@@ -10,6 +10,15 @@
 
 namespace Shader {
 
+/// Policy native_table_pointers (docs/gpu-contract-inventory.md 7.9.42 and 7.9.46), as the host passes it: what a
+/// native program's global accesses through loaded or dynamically indexed pointers bind. The values are those of
+/// Core::Policy::NativeTablePointers.
+enum class NativeTablePointers : u8 {
+    Off = 0,    ///< nothing: those accesses stay global without a buffer, as before 7.9.42
+    Direct = 1, ///< phase 1: the entry of a table whose holder is a constant buffer word (any stage)
+    Bind = 2,   ///< phases 1 and 2: also pointer arrays and tables behind a phi, a select or an array slot (compute)
+};
+
 // Try to keep entries here to a minimum
 // They can accidentally change the cached information in a shader
 
@@ -51,11 +60,13 @@ struct HostTranslateInfo {
     /// Policy texture_handle_float_arm=accept (native-shader-gaps.md S15.21, S15.25, a declared mitigation): a handle Phi
     /// whose one unproven arm is a listed arithmetic or depth-compare sample result resolves to the other arms' handle.
     bool accept_float_handle_arm{};
-    /// Policy native_table_pointers=bind (docs/gpu-contract-inventory.md 7.9.42, M17 phase 1): a native program's global
-    /// access through a pointer loaded from a table a constant buffer pointer points to binds the table entry as a
-    /// storage buffer (Shader::StorageBufferDescriptor::indirect_offset). Off unless the host says (the backend must
-    /// read the entry through the holder's buffer: SPIR-V only).
-    bool native_table_pointers{};
+    /// Policy native_table_pointers (docs/gpu-contract-inventory.md 7.9.42, M17 phase 1; 7.9.46, phase 2): from Direct
+    /// on, a native program's global access through a pointer loaded from a table a constant buffer pointer points to
+    /// binds the table entry as a storage buffer (Shader::StorageBufferDescriptor::indirect_offset); with Bind, a native
+    /// compute program also binds the slots of pointer arrays read at a computed constant buffer offset and the entries
+    /// of tables whose holder is behind a phi, a select or such a slot. Off unless the host says (the backend must read
+    /// the entry through the holder's buffer: SPIR-V only).
+    NativeTablePointers native_table_pointers{NativeTablePointers::Off};
 
     void ApplyDescriptorLimitPolicy() noexcept {
         if (min_ssbo_alignment == 0) {

@@ -274,8 +274,9 @@ ShaderCache::ShaderCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         // holder's buffer; GLSL and GLASM refuse the form, so it is not asked of them (their programs keep the global
         // path, as before).
         .native_table_pointers =
-            Core::Policy::Session().native_table_pointers_bind &&
-            Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_SPIRV,
+            Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_SPIRV
+                ? static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers)
+                : Shader::NativeTablePointers::Off,
       } {
     host_info.ApplyDescriptorLimitPolicy();
     if (use_asynchronous_shaders) {

@@ -191,7 +191,7 @@ Shader::HostTranslateInfo HandWrittenHost() {
         .support_null_descriptor = true,
         .accept_float_handle_arm = true, // policy texture_handle_float_arm, mode 0 (accept) by default
         // Policy native_table_pointers (inventory 7.9.42), as the Vulkan cache reads it: EDEN_POLICY selects the mode.
-        .native_table_pointers = Core::Policy::Session().native_table_pointers_bind,
+        .native_table_pointers = static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers),
     };
     host.ApplyDescriptorLimitPolicy();
     return host;
@@ -590,7 +590,7 @@ Shader::HostTranslateInfo HostFromFacts(const HostFacts& facts) {
         .support_buffer_texture_handles = profile.support_sampled_image_array_nonuniform_indexing,
         .support_null_descriptor = device.null_descriptor, // HasNullDescriptor
         .accept_float_handle_arm = Core::Policy::Session().texture_handle_float_arm_accept,
-        .native_table_pointers = Core::Policy::Session().native_table_pointers_bind,
+        .native_table_pointers = static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers),
     };
     host.ApplyDescriptorLimitPolicy();
     return host;

@@ -72,12 +72,16 @@ MUTATIONS = [
     ("float-arm-projection-reads-barrier", REGISTRY, r'resolution\.selected\[6\]\.mode == 0;', 'resolution.selected[5].mode == 0;'),
     ("float-arm-accept-classified-compat", REGISTRY, r'\{"accept", "experimental",', '{"accept", "compat",'),
     ("float-arm-mitigation-note-missing", REGISTRY, r'"mitigation: if the unproven arm runs, the use samples the other arms\' handle instead of what the arm\'s bits would "\s*"name; move the shader disk cache away when changing the mode"', '""'),
-    # native_table_pointers (docs/gpu-contract-inventory.md 7.9.42).
-    ("table-pointers-default-off", REGISTRY, r'kNativeTablePointersModes, 0,', 'kNativeTablePointersModes, 1,'),
-    ("table-pointers-projection-reversed", REGISTRY, r'resolution\.selected\[7\]\.mode == 0;', 'resolution.selected[7].mode != 0;'),
-    ("table-pointers-projection-reads-float-arm", REGISTRY, r'resolution\.selected\[7\]\.mode == 0;', 'resolution.selected[6].mode == 0;'),
+    # native_table_pointers (docs/gpu-contract-inventory.md 7.9.42 and 7.9.46).
+    ("table-pointers-default-off", REGISTRY, r'kNativeTablePointersModes, 0,', 'kNativeTablePointersModes, 2,'),
+    ("table-pointers-default-direct", REGISTRY, r'kNativeTablePointersModes, 0,', 'kNativeTablePointersModes, 1,'),
+    ("table-pointers-projection-reversed", REGISTRY, r'resolution\.selected\[7\]\.mode == 0   \? NativeTablePointers::Bind', 'resolution.selected[7].mode == 0   ? NativeTablePointers::Off'),
+    ("table-pointers-projection-reads-float-arm", REGISTRY, r'resolution\.selected\[7\]\.mode == 0   \?', 'resolution.selected[6].mode == 0   ?'),
+    # Inventory 7.9.46: direct is phase 1 only, not bind.
+    ("table-pointers-direct-projected-as-bind", REGISTRY, r'resolution\.selected\[7\]\.mode == 1 \? NativeTablePointers::Direct', 'resolution.selected[7].mode == 1 ? NativeTablePointers::Bind'),
     ("table-pointers-bind-classified-compat", REGISTRY, r'\{"bind", "experimental",\s*"new default; A/B against off', '{"bind", "compat",\n     "new default; A/B against off'),
     ("table-pointers-note-missing", REGISTRY, r'"new default; A/B against off owed before main; move the shader disk cache away when changing the mode"', '""'),
+    ("table-pointers-direct-note-missing", REGISTRY, r'"phase 1 only \(no pointer arrays nor dynamic tables\); move the shader disk cache away when changing the mode"', '""'),
     # native_form_bits (docs/native-shader-gaps.md S16.14).
     ("form-bits-default-refuse", REGISTRY, r'kNativeFormBitsModes, 0,', 'kNativeFormBitsModes, 1,'),
     ("form-bits-projection-reversed", REGISTRY, r'resolution\.selected\[8\]\.mode == 0;', 'resolution.selected[8].mode != 0;'),

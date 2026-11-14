@@ -14346,7 +14346,7 @@ TEST_CASE("A pointer loaded from a constant buffer pointer's table binds the ent
         program.post_order_blocks = {&block};
         TablePointerEnvironment env;
         Shader::HostTranslateInfo host;
-        host.native_table_pointers = true;
+        host.native_table_pointers = Shader::NativeTablePointers::Bind;
         Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
         INFO("write=" << write);
         const auto& descriptors = program.info.storage_buffers_descriptors;
@@ -14402,7 +14402,7 @@ TEST_CASE("Entries of one table are separate descriptors, and a holder behind a 
         program.post_order_blocks = {&block};
         TablePointerEnvironment env;
         Shader::HostTranslateInfo host;
-        host.native_table_pointers = true;
+        host.native_table_pointers = Shader::NativeTablePointers::Bind;
         Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
         const auto& descriptors = program.info.storage_buffers_descriptors;
         REQUIRE(descriptors.size() == 6);
@@ -14425,7 +14425,7 @@ TEST_CASE("Entries of one table are separate descriptors, and a holder behind a 
         program.post_order_blocks = {&block};
         TablePointerEnvironment env;
         Shader::HostTranslateInfo host;
-        host.native_table_pointers = true;
+        host.native_table_pointers = Shader::NativeTablePointers::Bind;
         Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
         const auto& descriptors = program.info.storage_buffers_descriptors;
         REQUIRE(descriptors.size() == 3);
@@ -14448,7 +14448,7 @@ TEST_CASE("Entries of one table are separate descriptors, and a holder behind a 
         TablePointerEnvironment env;
         env.holder_mapped = false;
         Shader::HostTranslateInfo host;
-        host.native_table_pointers = true;
+        host.native_table_pointers = Shader::NativeTablePointers::Bind;
         Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
         const auto& descriptors = program.info.storage_buffers_descriptors;
         REQUIRE(descriptors.size() == 2);
@@ -14469,7 +14469,7 @@ TEST_CASE("Entries of one table are separate descriptors, and a holder behind a 
             program.post_order_blocks = {&block};
             TablePointerEnvironment env;
             Shader::HostTranslateInfo host;
-            host.native_table_pointers = true;
+            host.native_table_pointers = Shader::NativeTablePointers::Bind;
             Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
             INFO("entry=" << entry);
             REQUIRE(program.info.storage_buffers_descriptors.size() == 1);
@@ -14492,7 +14492,7 @@ TEST_CASE("Entries of one table are separate descriptors, and a holder behind a 
         program.post_order_blocks = {&merge, &right, &left};
         TablePointerEnvironment env;
         Shader::HostTranslateInfo host;
-        host.native_table_pointers = true;
+        host.native_table_pointers = Shader::NativeTablePointers::Bind;
         Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
         // The table read itself has two candidate holders and binds both; the access through it is untracked.
         for (const auto& desc : program.info.storage_buffers_descriptors) REQUIRE(desc.indirect_offset == ~0U);
@@ -14515,7 +14515,7 @@ TEST_CASE("More storage buffers than a program can have is refused with its reas
         program.post_order_blocks = {&block};
         TablePointerEnvironment env;
         Shader::HostTranslateInfo host;
-        host.native_table_pointers = true;
+        host.native_table_pointers = Shader::NativeTablePointers::Bind;
         INFO("entries=" << entries);
         if (entries + 1 <= Shader::Info::MAX_SSBOS) {
             Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);

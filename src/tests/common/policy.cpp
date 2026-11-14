@@ -656,12 +656,12 @@ TEST_CASE("policy texture_handle_float_arm: accept by default, refuse selectable
     CHECK(P::kEntries[6].parse_alias == nullptr);
 }
 
-TEST_CASE("policy native_table_pointers: bind by default, off selectable, said in the effective line; no alias",
+TEST_CASE("policy native_table_pointers: bind by default, direct and off selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    CHECK(Resolve().native_table_pointers_bind);
+    CHECK(Resolve().native_table_pointers == P::NativeTablePointers::Bind);
     {
         const auto s = Resolve({{"EDEN_POLICY", "native_table_pointers=off"}});
-        CHECK_FALSE(s.native_table_pointers_bind);
+        CHECK(s.native_table_pointers == P::NativeTablePointers::Off);
         CHECK(s.resolution.problems.empty());
         // The other eight keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
@@ -679,22 +679,36 @@ TEST_CASE("policy native_table_pointers: bind by default, off selectable, said i
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "native_table_pointers=bind"}});
-        CHECK(s.native_table_pointers_bind);
+        CHECK(s.native_table_pointers == P::NativeTablePointers::Bind);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", native_table_pointers=bind (origin: EDEN_POLICY; " + table_pointers_text +
                                       form_bits_default));
     }
     {
+        // Inventory 7.9.46: phase 1 only, for bisection and the A/B arm of phase 2.
+        const auto s = Resolve({{"EDEN_POLICY", "native_table_pointers=direct"}});
+        CHECK(s.native_table_pointers == P::NativeTablePointers::Direct);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.texture_handle_float_arm_accept);
+        CHECK(s.native_form_bits_warn);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(
+            ", native_table_pointers=direct (origin: EDEN_POLICY; experimental: phase 1 only (no pointer arrays nor "
+            "dynamic tables); move the shader disk cache away when changing the mode; boundary: process)" +
+            form_bits_default));
+    }
+    {
         const auto s = Resolve({{"EDEN_POLICY", "texture_handle_float_arm=refuse,native_table_pointers=off"}});
-        CHECK_FALSE(s.native_table_pointers_bind);
+        CHECK(s.native_table_pointers == P::NativeTablePointers::Off);
         CHECK_FALSE(s.texture_handle_float_arm_accept);
     }
     for (const char* raw : {"native_table_pointers=on", "native_table_pointers=", "native_table_pointers=Off",
-                            "native_table_pointers=off,native_table_pointers=bind"}) {
+                            "native_table_pointers=Direct", "native_table_pointers=off,native_table_pointers=bind"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.native_table_pointers_bind);
+        CHECK(s.native_table_pointers == P::NativeTablePointers::Bind);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -718,7 +732,7 @@ TEST_CASE("policy native_form_bits: warn by default, refuse selectable, said in 
         CHECK_FALSE(s.buffer_table_depth_on_color_bind);
         CHECK(s.barrier_noop_fallback);
         CHECK(s.texture_handle_float_arm_accept);
-        CHECK(s.native_table_pointers_bind);
+        CHECK(s.native_table_pointers == P::NativeTablePointers::Bind);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", native_form_bits=refuse (origin: EDEN_POLICY; compat; boundary: process)"));

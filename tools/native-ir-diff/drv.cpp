@@ -125,7 +125,7 @@ Shader::HostTranslateInfo DesktopHost() {
     host.support_buffer_texture_handles = true;
     host.support_null_descriptor = true;
     host.accept_float_handle_arm = true; // policy texture_handle_float_arm, default accept (core/policy_registry.h)
-    host.native_table_pointers = true; // policy native_table_pointers, default bind (inventory 7.9.42)
+    host.native_table_pointers = Shader::NativeTablePointers::Bind; // policy native_table_pointers, default bind (7.9.42)
 #endif
     return host;
 }

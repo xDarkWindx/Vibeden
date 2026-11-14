@@ -61,6 +61,12 @@
 #include "../../android/app/src/main/jni/android_settings.h"
 #endif
 
+// Policy native_table_pointers reaches the translator by value (PipelineCache constructor).
+static_assert(static_cast<u8>(Core::Policy::NativeTablePointers::Off) == static_cast<u8>(Shader::NativeTablePointers::Off));
+static_assert(static_cast<u8>(Core::Policy::NativeTablePointers::Direct) ==
+              static_cast<u8>(Shader::NativeTablePointers::Direct));
+static_assert(static_cast<u8>(Core::Policy::NativeTablePointers::Bind) == static_cast<u8>(Shader::NativeTablePointers::Bind));
+
 namespace Vulkan {
 
 namespace {
@@ -582,8 +588,10 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_buffer_texture_handles = profile.support_sampled_image_array_nonuniform_indexing,
         .support_null_descriptor = device.HasNullDescriptor(),
         .accept_float_handle_arm = Core::Policy::Session().texture_handle_float_arm_accept,
-        // Policy native_table_pointers (inventory 7.9.42): storage buffers behind a pointer table.
-        .native_table_pointers = Core::Policy::Session().native_table_pointers_bind,
+        // Policy native_table_pointers (inventory 7.9.42 and 7.9.46): storage buffers behind a pointer table or in a
+        // pointer array. The two enums share their values (static_assert below).
+        .native_table_pointers =
+            static_cast<Shader::NativeTablePointers>(Core::Policy::Session().native_table_pointers),
     };
     host_info.ApplyDescriptorLimitPolicy();
     // Which buffer-backed texture forms the translator accepts depends on these two (native-shader-gaps.md S13.11).
