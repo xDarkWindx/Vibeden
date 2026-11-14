@@ -1095,6 +1095,25 @@ não ganhou tabela de níveis. `report_block` agora devolve também os grupos; `
   controle 0.
 - **Não rodou:** `msvc-check` (só Python); nenhuma execução sobre log real além dos casos.
 
+### 3.37 Parecer do delta de Stats-D1 sobre `118d577` (revisor, 2026-11-14)
+
+**Veredito:** aprovado. [B] abertos nesta peça: nenhum. Stats-D1 incorporada. Caixa 32, ponto `9693fde`.
+
+- **Texto e consumidores (verificado):** `absence_text` informa nível e grupos observados sem atribuir a ausência
+  ao filtro. `report_block` devolve a tripla que `analyse` agora desempacota; o fallback antigo devolve `None, None`,
+  sem inventar nível. `health_lines` usa os cabeçalhos do log; a análise usa só os blocos da janela selecionada.
+- **Grupos diferentes (verificado por leitura):** a mensagem lista os conjuntos distintos, ordenados e separados
+  por `/` (por exemplo `none/storage`), sem afirmar correspondência individual entre nível e grupo. Não é união
+  de grupos solicitados simultaneamente nem prova da causa da ausência. Log antigo ou nível completo preservam
+  o tratamento anterior; nenhuma tabela de linhas/níveis foi duplicada.
+- **Testes e limites:** os 35 casos, o novo grupo solicitado com campo ausente e a mutação dos grupos relatados
+  em 3.36 são coerentes com o diff. O caso novo usa um único conjunto de grupos; a agregação de conjuntos diferentes
+  foi conferida por leitura, sem caso novo executado nesta revisão.
+- **Fora do diff:** nenhum achado novo; os limites de médio/verify e serviço AM em jogo de 3.34 continuam.
+
+**Rodou:** só leitura e `git diff --check` limpo. **Não rodou:** 35 casos/mutação já relatados, logs reais, PowerShell,
+MSVC, GPU ou jogo; sem suspeita que justifique repetir. Esta deixa não impedia o marco e está atendida.
+
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 
 Só no caminho de descriptor buffer do **graphics**, que é onde ninguém lê o payload quando a alocação é

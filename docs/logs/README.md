@@ -186,7 +186,7 @@ abertos; a primeira tem o perfil de CPU); `2026-11-11-passo3-f2c2daf/` (7.5 pass
 
 | Item | Estado | Quem age | Fonte |
 | --- | --- | --- | --- |
-| logs_index.py | `entregue`; Logs-B1/B2/D1 em Logs.3, espera revisão do delta | revisor | Logs.1, Logs.2, Logs.3 |
+| logs_index.py | `bloqueado`; Logs-B1 incompleto (não finitos), Logs-B3 tardio (CSV secundário); Logs-B2 fechado e Logs-D1 incorporada | planejador/codador | Logs.4 |
 
 ### Logs.1 Parecer do lote do índice sobre `b3acd9f` (revisor, 2026-11-12)
 
@@ -275,3 +275,45 @@ porque são os únicos [B] abertos de ferramenta além de S16-B2 e o `main` espe
 - **`--check` no `docs/logs/` real:** `0 problem(s), 9 warning(s)`, os mesmos de antes; `INDEX.md` sem diferença.
 - **Lacuna local decidida:** o `.info` e o CSV de partida (`.frametimes`) não geram o aviso de nome; um `.info` ou CSV
   órfão (sem partida) continua sem aviso, fora do pedido.
+
+### Logs.4 Parecer do delta de Logs-B1/B2 sobre `118d577` (revisor, 2026-11-14)
+
+**Veredito:** bloqueado. [B] abertos: Logs-B1 (incompleto), Logs-B3 (tardio). Logs-B2 fechado; Logs-D1 incorporada.
+Caixa 32, `bc1f6fe..6943464`, ponto `00c2c38`. Nenhum log real foi modificado pela revisão.
+
+- **Reparos conferidos (verificado):** `CsvText::Next`, em `frame_stats.h`, só deixa o frametime vazio no primeiro
+  dado (`row_ == 0`); as demais linhas usam `MsText` de inteiros. A nova contagem `rows` aceita esse primeiro dado,
+  cabeçalho/comentários e recusa campos vazios posteriores e o `BROKEN` da sonda original, sem publicar subconjunto.
+  Logs-B2: o `.gz` que não é partida/anexo/perfil é aberto como gzip; erro vira problema e nome inesperado ganha aviso.
+  O caminho reconhecido continua recusando gzip ilegível. Logs-D1: `.info` existente sem commit recebe aviso explícito
+  de fallback para o nome. Os dez casos e quatro mutações relatados correspondem ao diff; não repetidos.
+- **[B] Logs-B1, incompleto (caso tardio): não finitos viram métricas válidas.** `logs_index.py:108–112`,
+  `frame_numbers`, toma sucesso de `float()` como validação, mas `NaN` e `inf` convertem sem `ValueError`.
+  Esses valores não pertencem ao CSV que `CsvText` escreve. **Sondas novas no script real com `--root/--check`:**
+  substituir o último `33.334,16.667` por `33.334,NaN` ou `33.334,inf`, depois de um intervalo válido, dá saída 0,
+  zero problemas e publica dois quadros, FPS mediano **0,0** e 1% low **0,0**, sem avisar da corrupção. Substituir só
+  o timestamp por `NaN` também dá saída 0 e métricas **60,0** sem aviso. Não há inferência de integridade pela conversão.
+  **Fecha quando:** valores não finitos em qualquer coluna numérica são recusados como CSV quebrado, com saída não
+  zero e nenhuma métrica da partida apresentada como válida; incluir casos de `NaN` e infinito em ambas as colunas
+  (inclusive timestamp do primeiro dado), controle válido e mutação que desfaça a recusa. Não exige auditar a
+  consistência física entre timestamps e frametimes nem reimplementar o `perf-report`.
+- **[B] Logs-B3 (tardio): CSV corrompido fora do maior arquivo é ignorado pelo verificador.** `collect`,
+  `logs_index.py:220–222`, encontra todos os CSVs da partida, mas só valida `max(csvs, key=os.path.getsize)`.
+  **Sonda nova:** partida válida com `.frametimes1.csv` completo de 111 bytes e `.frametimes2.csv` menor contendo
+  `t_ms,frametime_ms`, `0.000,`, `16.667,16.667`, `33.334,BROKEN`: saída **0**, **0 problemas**, métricas válidas do
+  primeiro CSV. O segundo arquivo quebrado não aparece em diagnóstico. A seleção pelo maior arquivo é preexistente;
+  o delta depende dela para validar a integridade e o teste novo de auxiliares também admite dois CSVs. É defeito do
+  verificador, independente do jogo, não evidência de corrupção no acervo real.
+  **Fecha quando:** todo CSV associado à partida é validado; corrupção em qualquer um gera erro nomeando o arquivo
+  e impede apresentar a partida como íntegra. Pode manter o maior CSV para os números se todos forem válidos, sem
+  mudar a regra de agregação. Caso com segundo CSV menor quebrado, controle com ambos válidos e mutação da seleção
+  única precisam distinguir o defeito. CSV órfão é o limite fora do pedido declarado em Logs.3, não este caso.
+- **Fora do diff:** nenhuma suspeita de corrupção dos arquivos reais; nenhuma alteração em retenção, seleção de
+  rodadas ou critérios de jogabilidade. Os dois bloqueantes restantes são da ferramenta de integridade.
+
+**Rodou:** quatro consultas dirigidas ao `frame_numbers` (controle finito, NaN, +inf, -inf), uma fixture de dois CSVs
+no `--check`, e cinco fixtures de ponta a ponta (controle válido, timestamp NaN, frametime NaN, frametime inf, segundo
+CSV quebrado). Todas as fixtures do `--check` deram saída 0/zero problemas; os quatro casos corrompidos da rodada de
+cinco confirmam as falhas acima. Saídas em `/workspace/work/review-item32/check-probes.txt`.
+**Não rodou:** dez casos/quatro mutações já relatados, `--check` do acervo real e índice de código já relatados;
+sem MSVC, GPU ou jogo. `INDEX.md` real intacto; `git diff --check` limpo. Próximos ids: Logs-B4/D2.

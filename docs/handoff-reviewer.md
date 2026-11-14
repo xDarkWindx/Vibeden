@@ -1,35 +1,32 @@
 # Handoff: revisor
 
-Atualizado: 2026-11-14 · `dev` no commit deste parecer, sobre `49b4dc1` · `main` em `8c35f3f` (marco T1)
+Atualizado: 2026-11-14 · `dev` no commit deste parecer, sobre `118d577` · `main` em `8c35f3f` (marco T1)
 
 ## 1. Agora
-- Em curso: nenhum; caixas 28 a 31 atendidas nos pareceres abaixo.
-- Próximo passo: proteger a referência quando a saída da prova é diretório · quem: planejador/codador · pronto quando: S16-B2 satisfaz S16.57, inclusive link para diretório.
-- Depois, em ordem: Logs-B1/B2 aguardam delta; decisões das deixas com o planejador.
-- Bloqueio: S16-B2 persiste na prova; Logs-B1/B2 continuam independentes, sem delta. R1-B3 fechado; níveis e slot aprovados.
+- Em curso: nenhum; item 32 atendido.
+- Próximo passo: completar a integridade dos CSVs no índice · quem: planejador/codador · pronto quando: Logs-B1/B3 satisfazem Logs.4.
+- Depois, em ordem: nenhum pedido novo ao revisor.
+- Bloqueio: Logs-B1 (não finitos) e Logs-B3 tardio (CSV secundário ignorado). S16-B2 e Logs-B2 fechados; Stats-D1 atendida.
 
 ## 2. Leia antes de agir
-- `native-shader-gaps.md` S16.57: sonda de saída em diretório e requisito restante de S16-B2.
-- `architecture-plan.md` 12.13: R1-B3 fechado e R1-D1 incorporada; P6 completo não executado.
-- `back-thread-split-plan.md` 3.34: desenho e diff dos níveis aprovados; Stats-D1.
-- `gpu-contract-inventory.md` 7.9.62: slot não mapeado aprovado; 7.9-D28 e limites da rodada.
-- `logs/README.md` Logs.1: Logs-B1/B2 sem reparo; independentes dos diffs de jogo.
+- `logs/README.md` Logs.4: duas falhas reproduzidas do verificador, critérios de fechamento e testes.
+- `native-shader-gaps.md` S16.60: delta de S16-B2 aprovado; gates de produto anteriores preservados.
+- `back-thread-split-plan.md` 3.37: Stats-D1 atendida, grupos distintos conferidos por leitura.
 
 ## 3. Aguardando validação
 nenhum (fonte do lote Windows: `windows-pending.md`).
 
 ## 4. Passagens em aberto
-- Para planejador/codador: S16-B2 · este parecer sobre `49b4dc1` · espera: delta e testes de preservação da referência.
-- Para planejador: Stats-D1 e 7.9-D28; Logs-B1/B2 sem delta; Cache-B1 já no backlog.
+- Para planejador/codador: Logs-B1/B3 · este parecer sobre `118d577` · espera: delta com os dois casos restantes, juntos.
 
 ## 5. Decisões vigentes
-- Revisor commita só documentos. A guarda temporária da sonda não foi aplicada ao produto.
-- Dispensa do Ocarina neste marco é do usuário; não transforma ausência de observação em validação. Gates antigos independentes continuam no lote.
+- Revisor commita só documentos; sondas só em scratch, sem tocar logs ou índice reais.
+- Os bloqueantes são do verificador, independentes do jogo; nenhum gate antigo foi fechado por extensão.
 
 ## 6. Aberto
 `backlog.md`; 7.9-B6, 7.5-B11 e VIC-B1 a B8 independentes continuam; Windows em `windows-pending.md`.
 ## 7. Retirado
-R1-B3 sai dos bloqueios. Os casos dos nomes fixos de S16-B2 estão reparados; o requisito de preservar a base ainda não está completo.
+S16-B2 e Logs-B2 saem dos bloqueios; Logs-D1 e Stats-D1 atendidas. Pareceres antigos preservados.
 ## 8. Armadilhas desta tarefa
-- `mv origem diretório` publica sob o basename da origem: a identidade desse arquivo não foi validada pelo `-ef` do diretório.
-- `build_failed` acumula a falha; não interrompe imediatamente o roteiro, embora impeça a saída final 0.
+- `float()` aceita NaN e infinito sem ValueError; isso não valida o formato que CsvText escreve.
+- Escolher um CSV para as métricas não verifica os demais CSVs associados à partida.

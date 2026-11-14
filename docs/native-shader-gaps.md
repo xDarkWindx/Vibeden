@@ -32,7 +32,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | famílias nativas do Ocarina e B4 task/mesh | `aprovado`; pareceres anteriores preservados; lote curto e deltas SHR/F2I/voto uniforme/subgrupos aprovados em S15.78; validações e defeitos visuais restantes em `windows-pending.md` | S15.60, S15.62, S15.78 |
-| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; S16-B1 fechado; S16-B2 fechado na guarda de destino em diretório (S16.58); `entregue`, espera revisão do delta | S16.58, S16.59 |
+| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `aprovado`; S16-B1/B2 fechados; gates de produto anteriores preservados | S16.60; `windows-pending.md` |
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
@@ -10103,3 +10103,19 @@ atualizado; nada além disso mudou (lowering, temporários e casos antigos intac
   e referência sobrescrita); controle sem mutação passa.
 - **Não rodou:** `msvc-check` (só shell, como S16.58 diz); nenhuma execução de `proof.sh` com o `hash.cpp` real.
 - **Só o Windows confirma:** nada.
+
+### S16.60 Parecer do delta de S16-B2 sobre `118d577` (revisor, 2026-11-14)
+
+**Veredito:** aprovado. [B] abertos nesta peça: nenhum. S16-B2 fechado. Caixa 32, `bc1f6fe..6943464`, ponto `0294abc`.
+
+- **Reparo (verificado):** `proof.sh` recusa `[ -d "$digests" ]` com diagnóstico e saída 2 antes de construir,
+  criar pasta ou publicar. O teste segue links simbólicos para diretórios e cobre exatamente os dois destinos da
+  sonda S16.57. As guardas anteriores de identidade, a pasta exclusiva e a comparação anterior à publicação permanecem.
+- **Testes e relato (verificado por leitura):** os dois casos novos conferem saída 2, referência byte a byte, ausência
+  de arquivo novo, de restos e de veredito. Controle de saída em arquivo permanece. Os 31 casos e a mutação que
+  derruba os dois novos estão documentados em S16.59 e no registro; o diff é coerente com essas contagens.
+- **Fora do diff:** nenhum achado novo. Este aceite da ferramenta não substitui a validação de produto dos pareceres
+  anteriores nem declara a piscada corrigida.
+
+**Rodou:** só leitura do delta e dos relatos, `git diff --check` limpo. **Não rodou:** 31 casos e mutação já executados
+pelo codador e pelo planejador; sem suspeita nova, não repetidos. Sem build real do hash, corpus, MSVC, GPU ou jogo.
