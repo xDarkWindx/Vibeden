@@ -14,6 +14,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V6 | acquire conferido sem dreno (C-3 do mapa; pré-desenho em `ocarina-walk-design.md` 40) | `aberto` (V8.2, terceiro da ordem) | V8.2 |
 | V8 | **onde o tempo está na sacada**: perfil de CPU do `dev` e a fila que ele ordena (memo do tamanho contíguo; acquire satisfeito sem dreno; macro sem dreno; escrita repetida; relógio) | leitura feita (V8.1) e conferida contra o mapa do `perf-ledger.md` (V8.2): a espera quieta do acquire (`quiet`), o memo do tamanho contíguo (V8.3, `desenho fechado`) e C-3 | V8.1 a V8.3 |
 | V9 | **espera forçada do acquire só quando há o que entregar** (modo `quiet` de `native_acquire_fences`; C-1 do mapa, a parte segura) | `desenho fechado` (V9.1) | V9.1 |
+| V10 | **o caminho do draw e as escritas de registrador**: 30 dos 42 ms da trás na sacada; draw persistente validado por épocas e macro aplicada em bloco | `aberto` (V10.1: medida; estudo antes do desenho) | V10.1 |
 | V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `entregue` (`4a82fe4d..e4b04c87`; espera revisão do diff e o build do usuário), fica na branch até o revisor ver (muda a regra de R1); passo 2 `aberto` | V7.1 a V7.4 |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
 
@@ -1287,6 +1288,44 @@ ganha o fim); o contador de fences em voo no harness que já compila `fence_mana
 (`query-publication-harness`, `fence.sh`). `msvc-check`. `puller.cpp` e `vk_rasterizer.cpp` não compilam na nuvem.
 **Windows:** a sacada com `EDEN_POLICY=native_acquire_fences=quiet` contra o padrão, no mesmo dia: brilho estável,
 tempo de quadro, e a linha D5 com os tempos por tipo.
+
+## V10. O caminho do draw e as escritas de registrador: os dois blocos grandes (usuário, 2026-11-14: "pode ser agressivo"; "não precisa usar a referência, podemos ser melhores que ela")
+
+### V10.1 Onde estão os 42 ms da trás na sacada (planejador, 2026-11-14; partida `105948`, `dev` `3e19b3fb`, seis relatórios de 53 a 75 s; medido, uma partida)
+
+Por quadro (51,3 ms; a trás ocupada 82,1%): **preparar o draw 19,9 ms** (38,8% do tempo; 7,96 µs por draw, 2.521
+draws); **`other busy` 10,3 ms** (20,1%: as escritas de registrador que chegam pelo anel, fora de draw, clear e
+compute); clear 4,4 ms; compute 3,6 ms; upload inline 2,7 ms; composite 1,2 ms. **Os dois primeiros somam 30 dos 42 ms.**
+
+O draw por dentro (linha `Back thread draw spans`, em µs por draw):
+
+| Trecho | µs por draw | O que é |
+| --- | --- | --- |
+| `handles` | 1,50 | ler os handles de textura do draw (palavras em buffers do jogo, tabelas compactas) |
+| `resolve` | 1,13 | resolver cada handle em view e sampler no cache de texturas |
+| `stage buffers` | 1,12 | ligar os uniform buffers de cada estágio |
+| `buffers` | 0,89 | localizar vértice, índice, uniform e storage no cache de buffers |
+| `storage bind` | 0,80 | binding de storage (onde está o tamanho contíguo de V8.3) |
+| `push images` | 0,56 | montar os descritores de imagem |
+| `flush caching` | 0,55 | aplicar as invalidações acumuladas antes do draw |
+| pipeline, setup, estados, queries, gravação, locks | 1,41 | o resto, nenhum acima de 0,3 |
+
+Gravar descritores já custa ~zero (`desc compare` 0,02; `allocate`, `write` e `assign` 0,00): essa parte já foi refeita
+aqui (identidade do payload, `back-thread-split-plan.md` 4). O Vulkan worker está em 20% de um núcleo. **O backend não
+é o limite.**
+
+**O que é herança e segura:** o modelo de derivar o draw inteiro do estado dos registradores e da memória do jogo a
+cada draw (handles relidos, views resolvidas, buffers localizados por endereço, tudo de novo, 2.500 vezes por quadro),
+e o de aplicar cada escrita de registrador uma a uma na trás. **Direção (sem desenho ainda):** o draw como objeto
+persistente, validado por épocas (mapeamento, cache de buffers, cache de texturas, as palavras de handle), que no
+acerto pula leitura, resolução e localização e vai direto à gravação; e o resultado de uma macro aplicado em bloco. É
+desenho nosso; a referência serve de comparação, não de molde. O caminho antigo fica selecionável por política até a
+imagem bater e o número aparecer.
+
+**Antes do desenho (o que falta saber, e é barato):** quantos draws repetem os handles, os buffers e o pipeline do
+uso anterior do mesmo pipeline (a taxa de acerto possível); o que `future-optimizations-plan.md` (opções C0 e C) e
+`back-thread-split-plan.md` 4 já decidiram sobre descritores persistentes; quem mais lê o estado que o objeto
+guardaria.
 
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
