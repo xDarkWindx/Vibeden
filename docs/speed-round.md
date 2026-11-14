@@ -591,20 +591,22 @@ padrão calculado; `pipeline_cache_owner.h` sem incluir o registro.
 ### V4.1 Problema medido no log guardado (planejador, 2026-11-14; partida `212152` do Ocarina, `docs/logs/2026-11-13-dev-1b3b73b/`, uma partida; contas feitas com o CSV de quadros e as linhas `View resolution (P8)` e `Graphics pipelines translated on workers`)
 
 - **Os quadros acima de 40 ms são o nível médio, não engasgo.** A média do trecho é 35,2 ms; em janelas de 4 s sem
-  nenhuma criação nem deleção de imagem há 20 a 56 quadros acima de 40 ms e nenhum acima de 50 (por exemplo 213 s e
-  273 s). Esse número cai com a média (V1 a V3), não com medida de engasgo.
-- **O engasgo são paradas longas da thread de trás.** Entre 150 e 300 s há 40 quadros acima de 100 ms (16 por minuto),
-  de 104 ms a 4,5 s. Em 32 deles a única coisa que o log mostra dentro do quadro é a linha `Native image queued for
-  display` repetida (de 5 a 120 vezes): o jogo continua entregando quadros no ritmo dele enquanto a trás não conclui
-  nenhum `Composite`. Em 8 não há linha nenhuma.
-- **Não é o coletor de texturas nem a criação de imagens** na maior parte: há paradas de 263 a 386 ms em janelas com
-  zero imagens criadas e apagadas (185 a 193 s). O coletor só age a partir de 169 s (quando a memória de texturas chega
-  ao teto do modo de VRAM `Aggressive`, 11.800 MiB) e em poucas janelas (84/s em 173 s, com 42 ms/s de espera pela GPU
-  para baixar imagens; nessa janela não há nenhum quadro acima de 50 ms).
-- **Não é a espera pela tradução de pipelines gráficos**, pelo que a linha de 10 s mostra: entre 180 e 300 s ela soma
+  nenhuma criação nem deleção de imagem há ~50 quadros acima de 40 ms e no máximo um acima de 50 (277 a 285 s, com a
+  origem certa do CSV, V4.5). Esse número cai com a média (V1 a V3), não com medida de engasgo.
+- **Retirado (planejador, 2026-11-14, mesma data; motivo em V4.5):** os dois parágrafos que estavam aqui diziam que,
+  nos quadros longos, o jogo continuava entregando imagens enquanto a trás não concluía `Composite`, e que havia
+  paradas em janelas sem nenhuma imagem criada. As contas usaram a origem errada do CSV de quadros (a linha
+  `[FrameStats] ligado`, 4,4 s do log, no lugar do primeiro present, 12,0 s). **Com a origem certa** (a que o
+  `perf_report.py` calcula): entre 150 e 300 s há 43 quadros acima de 100 ms (17 por minuto), de 104 ms a 4,5 s,
+  **cada um com exatamente uma imagem entregue** (nada de fila do jogo); em 14 deles o log mostra tradução de programa
+  dentro do quadro (`LowerNativeCode`, `ReportBufferTextureForms`, `CreateGraphicsPipeline`, `MakePipeline`), em 29
+  nada além da entrega da imagem. Os quadros longos caem tanto em janelas com criação de imagens (193 a 201 s, 228 a
+  265 s) quanto numa sem nenhuma (273 s, um quadro de 998 ms). O coletor age em poucas janelas (84/s em 173 s, com
+  42 ms/s de espera pela GPU; nessa janela o pior quadro é de 52 ms).
+- **A linha de 10 s não mostra espera grande pela tradução de pipelines gráficos:** entre 180 e 300 s ela soma
   39 ms de espera na thread da GPU em 23 pipelines (e a linha só sai quando há evento). No começo da cena é outra
-  história: 76 pipelines numa janela, 22,5 s de trabalho nos workers (~300 ms cada), e 22 quadros acima de 100 ms em
-  20 s.
+  história: 76 pipelines numa janela, 22,5 s de trabalho nos workers (~300 ms cada). (A contagem de quadros longos
+  que estava aqui foi retirada: origem errada do CSV, V4.5.)
 - **O que o log não diz (por isso o item):** onde a trás estava em cada parada. Candidatos, todos **hipótese**:
   criação de pipeline no driver, pipeline de compute novo (a referência mediu dispatch esperando até 2,8 s,
   `perf-ledger.md` 6), tradução de um programa nativo grande na thread da GPU, memória de vídeo acima do que o sistema
@@ -618,14 +620,21 @@ padrão calculado; `pipeline_cache_owner.h` sem incluir o registro.
 
 ### V4.2 O que o código já mede e a segunda leitura do log (levantamento de subagente, 2026-11-14, conferido por amostra pelo planejador; contas do planejador)
 
-- **A partida `212152` é fria** (o log tem `Deleting old pipeline cache`: a versão do cache tinha subido). Na partida
-  quente guardada do Ocarina (`073647`, `docs/logs/2026-11-13-noite-e05e3f1/`, 1.458 entradas lidas do disco), no
-  trecho de cena (44 s, 575 quadros): **nenhum quadro acima de 100 ms**, pior quadro 51 ms, `1% low` 21,1 FPS. Na
-  fria (222 s de cena, 4.979 quadros): 17 quadros acima de 100 ms por minuto, pior 4,5 s, `1% low` 1,6 FPS. **Medido,
-  uma partida de cada, trechos e commits diferentes:** o engasgo é a partida fria. E toda subida de `CACHE_VERSION` ou
-  de `TRANSLATION_REVISION` apaga o arquivo inteiro (`VideoCommon::LoadPipelines`, `shader_environment.cpp`), então
-  **toda rodada do usuário depois de uma mudança de tradução é fria**, e a de um jogador depois de cada atualização
-  também.
+- **A partida `212152` é fria** (o log tem `Deleting old pipeline cache`: a versão do cache tinha subido). A partida
+  quente guardada do Ocarina é a `073647` (`docs/logs/2026-11-13-noite-e05e3f1/`, 1.458 entradas lidas do disco).
+  **Medido, uma partida de cada, trechos e commits diferentes, com a origem do CSV que a ferramenta calcula**
+  (os números da primeira versão deste parágrafo, "nenhum quadro acima de 100 ms, pior 51 ms, `1% low` 21,1", estavam
+  **errados** pela mesma origem trocada; retirados, V4.5):
+  - quente, depois dos 4 s de entrada na cena (63 a 111 s do log, 1.295 quadros): **1 quadro acima de 100 ms**
+    (1,2 por minuto), pior 171 ms, `1% low` 12,3 FPS, média 37,1 ms. A entrada na cena (59 a 63 s) tem 11 quadros
+    acima de 100 ms, com 311 imagens criadas por segundo e o lowering dos programas;
+  - fria (150 a 300 s, 3.246 quadros): **43 quadros acima de 100 ms** (17 por minuto), pior 4,5 s, `1% low` 1,4 FPS,
+    média 46,3 ms.
+  A direção se mantém: a cauda acima de 100 ms é mais de dez vezes maior na partida fria. E toda subida de
+  `CACHE_VERSION` ou de `TRANSLATION_REVISION` apaga o arquivo inteiro (`VideoCommon::LoadPipelines`,
+  `shader_environment.cpp`), então **toda rodada do usuário depois de uma mudança de tradução é fria**, e a de um
+  jogador depois de cada atualização também. O que continua sem explicação medida: os 29 quadros longos da fria sem
+  linha de tradução, e o `1% low` de 12 FPS da quente.
 - **Onde a espera acontece e não é medida (verificado no código pelo levantamento; lugares abaixo):**
   - **compute novo é sempre síncrono:** `PipelineCache::CreateComputePipeline` traduz e emite o SPIR-V na trás, e o
     dispatch nunca é pulado: `ComputePipeline::ConfigureImpl` grava no scheduler a espera por `is_built`, que roda
@@ -809,6 +818,38 @@ com `EDEN_BACK_THREAD_STATS=1`: a linha `[Shaders] load:` (fria: `0 records read
 quando a versão mudou), `Shader builds:` a cada 4 s, linhas `[Shaders] slow:` nos engasgos e, no `perf_report.py
 --summary`, a atribuição dos quadros acima de 100 ms; o item (7) da linha P8 com o orçamento; o D2 com `computes novos`.
 
+### V4.5 Leitura do planejador sobre a entrega e correção das contas de V4.1 e V4.2 (2026-11-14)
+
+**Correção, erro meu.** As contas de V4.1 e do primeiro parágrafo de V4.2 cruzaram o CSV de quadros com o log somando
+o tempo da linha `[FrameStats] ligado`. O `t_ms` do CSV conta a partir do **primeiro present** da sessão
+(`frame_stats.h`, `origin_`; verificado pelo codador e pela ferramenta, que alinha o CSV pelas janelas: 12,036 s na
+`212152`, 30,222 s na `073647`). O deslocamento era de 7,7 s numa e de 25,8 s na outra. Caíram, e estão marcados como
+retirados nos lugares: o jogo entregando várias imagens dentro de um quadro longo (é sempre uma); as paradas "sem
+nenhuma imagem criada" entre 185 e 193 s; "nenhum quadro acima de 100 ms" na partida quente (é 1 em 48 s depois da
+entrada na cena, e 11 na entrada). **O que se mantém:** a cauda acima de 100 ms é mais de dez vezes maior na partida
+fria; os quadros acima de 40 ms são o nível médio; o log de hoje não diz o que ocupa a maior parte dos quadros longos.
+**Regra que fica para esta linha:** cruzamento de CSV com log se faz com a origem que o `perf_report.py` imprime
+(`CSV t=0 (first present) at … s`), nunca à mão.
+
+**Entrega do V4.3 (`b1456cd2..3ee5b043`), conferido por mim (diff dos arquivos que a nuvem não compila lido):**
+- **As duas esperas do Vulkan worker** (`vk_graphics_pipeline.cpp`, `vk_compute_pipeline.cpp`): mesmo mutex, mesmo
+  predicado, mesma `wait`; o relógio só é lido quando `is_built` ainda é falso sob o lock, e a nota sai depois de
+  soltar o lock. Nada muda na ordem.
+- **`CreateGraphicsPipeline` e `CreateComputePipeline`:** o retorno cedo virou um `if` em volta da serialização, com o
+  mesmo efeito (serializa só com pipeline e com arquivo); os relógios de etapa são escopos em volta do código que já
+  existia. O contexto da medida é uma variável `thread_local` com pilha (construtor guarda o anterior, destrutor
+  restaura), então uma exceção no meio não deixa ponteiro pendurado.
+- **Carga:** os contadores novos são lidos sob o `state.mutex` que os workers já usavam; a linha sai uma vez.
+- **Orçamento:** a mesma consulta de `GetDeviceMemoryUsage`, com um ponteiro opcional; o valor devolvido é o mesmo.
+- **Rodado por mim:** `msvc-check` sobre `62c87fb2` (14 arquivos, 14 conferidos, 0 achados); `code_index --check`
+  (0 problemas); `test_perf_report.py` (34 casos); a ferramenta nas duas partidas guardadas (`212152`: `cold`, e
+  "not in this log" nas três linhas novas; `073647`: `warm: 1458 records read`). Os harnesses e as mutações do codador
+  não foram repetidos.
+- **Decisões locais aceitas:** o evento `new-program` (o lowering nativo roda no primeiro encontro do programa, fora da
+  construção do pipeline); o driver do gráfico síncrono e do compute como eventos próprios; relógio em `steady_clock`.
+- **Ponto para o revisor:** a linha `[Shaders] slow:` sai de workers e do Vulkan worker; o logger não tem mutex
+  próprio (cada linha é um `fwrite`), como já era para as outras linhas de worker.
+
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
 O braço novo é a ponta da `speed` na segunda árvore (`vibeden.ps1 pai -Commit <ponta>`); o braço antigo é o `dev` que
@@ -823,7 +864,7 @@ já estiver compilado na árvore principal. **É a primeira compilação MSVC de
 | 4 | a mesma | `speed`, `EDEN_POLICY=native_acquire_fences=force` | quanto do ganho é do V1 |
 | 5 | a mesma, duas vezes | `speed`, `EDEN_POLICY=vk_pipeline_cache=app` | a segunda contra a 3: carga e quadros acima de 100 ms |
 | 6 | Bananza, ~40 s na caverna | `dev` e `speed` | não piora; `releasing fences` (lá o acquire forçado nunca serviu, V1.1) |
-| 8 | Ocarina **fria** (pasta do cache de shaders renomeada), a mesma cena, e em seguida a quente | `speed`, quando o V4 estiver na ponta | a linha `[Shaders] load:`; as linhas `[Shaders] slow:` e `Shader builds:`; `perf_report.py --summary` com o bloco `shaders` e a atribuição dos quadros acima de 100 ms |
+| 8 | Ocarina **fria** (pasta do cache de shaders renomeada), a mesma cena, e em seguida a quente | `speed` | a linha `[Shaders] load:`; as linhas `[Shaders] slow:` e `Shader builds:`; `perf_report.py --summary` com o bloco `shaders` e a atribuição dos quadros acima de 100 ms |
 | 7 | FE na praça | `speed` | aviso cedo: imagem certa, FPS contra a última medida do `dev` |
 
 Imagem errada, travamento ou perda de dispositivo em qualquer partida da `speed`: dizer em qual, que a bissecção é

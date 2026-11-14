@@ -27,12 +27,15 @@ doc do item; não edita `handoff-planner.md` nem `windows-pending.md` (são do `
   `dev`, com quem cuida dele: o parecer do delta (item 24 da caixa do revisor), 7.9-B9 em
   `ir_opt/global_memory/address_tracking.cpp`, o primeiro build MSVC. Quando 7.9-B9 for consertado lá, trazer o mesmo
   commit para cá.
-- **Agora (2026-11-14, tarde):** V1, V2.1 e V3 (quatro itens) `entregue` na `speed`, conferidos pelo planejador
-  (`speed-round.md` V1.4, V2.1.2, V3.3); nada compilado pelo MSVC nem visto pelo revisor. O roteiro da rodada do usuário
-  está em `speed-round.md` W. Próximos na fila, um codador por vez: V2.2 (vida da imagem apagada), EXP56 (alvo de
-  profundidade que o clear cobre, contra `gpu-contract-inventory.md` 7.10.19 passo 3b), V4 (medida de carga e engasgo
-  de shader), V5 (fixar threads, ler o diff antes), V6. Para quem cuida do `dev`: o `command-list-harness` não compila
-  desde `84c9e69c` (o `FrontState` falso não tem `loop`; `speed-round.md` V1.3), preexistente e fora desta linha.
+- **Agora (2026-11-14, noite):** V1, V2.1, V3 (quatro itens) e V4 (medida de carga e de construção de shaders)
+  `entregue` na `speed`, conferidos pelo planejador (`speed-round.md` V1.4, V2.1.2, V3.3, V4.5); nada compilado pelo
+  MSVC nem visto pelo revisor. O roteiro da rodada do usuário está em `speed-round.md` W (inclui uma partida fria e
+  uma quente do Ocarina). **Achado que ordena a fila** (V4.2, com a correção de V4.5): a cauda acima de 100 ms é mais
+  de dez vezes maior na partida fria, e toda subida da versão do cache apaga o arquivo. Próximos, um codador por vez:
+  (a) o cache em disco sobreviver a uma mudança de tradução (levantamento da referência antes do desenho); V2.2 (vida
+  da imagem apagada); EXP56 (`gpu-contract-inventory.md` 7.10.19 passo 3b); V5; V6. Cruzamento de CSV com log só com a
+  origem que o `perf_report.py` imprime. Para quem cuida do `dev`: o `command-list-harness` não compila desde
+  `84c9e69c` (`speed-round.md` V1.3), preexistente e fora desta linha.
 - **Decisão do passo agressivo (planejador, 2026-11-14, depois de reler `perf-ledger.md` M.1 a M.2.1, 5, 6 e 6.1,
   `future-optimizations-plan.md`, `ocarina-walk-design.md` 30 e 37 e `native-shader-gaps.md` S16.43):** abrir aqui, já,
   a **rodada de velocidade**, sem esperar o `main`, como um **pacote de portes da referência com ganho medido**, num
