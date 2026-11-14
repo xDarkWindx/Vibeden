@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 16415 KiB em 23 pastas, 52 partidas.
+- Total guardado: 16475 KiB em 23 pastas, 53 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -18,6 +18,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
 | Bananza | `2026-11-13-b4-c5ab548` | `212759` | `c5ab548` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 108 | 4359 | 60.0 | 45 | 5.1 (43) | 0 | 0 | `native-shader-gaps.md` S15.58 | `4e370f99` | 209 |
 | Bananza | `2026-11-12-s13d-shaders-d89f3c5` | `064330` | `d89f3c5` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 139 | 2924 | 60.0 | 289 | 5.0 (29) | 22 | 22 | `native-shader-gaps.md` S13.46 | `4be038e2` | 170 |
 | Bananza | `2026-11-12-noite-23e3908` | `172143` | `23e3908` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 91 | 2880 | 60.0 | 62 | 6.9 (28) | 0 | 0 | `perf-ledger.md` 2, "Noite de 2026-11-12" e "Bananza e Pokopia" | `ab57e54e` | 142 |
+| FE | `2026-11-14-fe-547225b` | `121720` | `c95aa82` | `Pai` `base`: `EDEN_BACK_THREAD_STATS=1` | force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 60 | 979 | 21.4 | 854 | 1.8 (9) | 0 | 0 | `perf-ledger.md` 2; `back-thread-split-plan.md` 3.33 | `cb7db569` | 39 |
 | FE | `2026-11-14-fe-547225b` | `120613` | `547225b` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 58 | 913 | 21.2 | 830 | 1.8 (9) | 0 | 0 | `perf-ledger.md` 2; `back-thread-split-plan.md` 3.33 | `4759d26e` | 25 |
 | FE | `2026-11-13-mesh-dump-34b0d3c` | `224210` | `fc713ed` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 142 | 2347 | 30.0 | 406 | 1.2 (23) | 0 | 0 | `native-shader-gaps.md` S15.66 | `d7718d52` | 168 |
 | FE | `2026-11-13-dev-6423987` | `203814` | `1afafbb` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 181 | 3598 | 28.0 | 566 | 1.9 (35) | 0 | 0 | `native-shader-gaps.md` S16.36 | `a66419b9` | 312 |

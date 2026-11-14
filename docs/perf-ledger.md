@@ -6,7 +6,7 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 | # | Item | Estado | Onde |
 | --- | --- | --- | --- |
 | Mapa | **a ordem do trabalho de desempenho, num lugar só** (A a H) | vivo | "Mapa de desempenho", logo abaixo |
-| L1 | âncora e saldo do FE (praça) | vivo; saldo −4,0% em FPS em 2026-11-10 | seção 2 |
+| L1 | âncora e saldo do FE (praça) | vivo; saldo −3,5% em FPS em 2026-11-14 (`dev` `547225b`, uma partida por braço) | seção 2 |
 | L2 | âncora do Ocarina (cena 3D andando) | `aberto`; sem rota reproduzível, só razões por draw | seção 2 |
 | L3 | âncoras do Bananza e do Pokopia | `aberto`; nenhuma medida neste método | seção 2 |
 | Perf-report | alinhamento e conferência do CSV | `encerrado`; Perf-B1 fechado no delta | seção 3, itens 7 a 9 |
@@ -238,6 +238,24 @@ Contra a média da âncora de quatro dias antes: −0,4% em FPS, +0,4% em tempo 
 da variação de dia.** É o primeiro FE com a fase 2 de M17, a ordem das escritas de compute, R1 a R7, os níveis das
 estatísticas e a leitura `TryRead` (`gpu-contract-inventory.md` 7.9.61): o suspeito declarado lá não aparece (10,99 µs
 por draw, contra 11,6 a 11,7 das partidas de 2026-11-11). O saldo registrado continua o de 2026-11-10 (−4,0%).
+
+**Saldo de 2026-11-14, com a âncora no mesmo dia** (o usuário rodou a âncora 11 minutos depois da partida do `dev`;
+mesma pasta, partida `121720`, árvore `Pai`). Substitui a leitura do parágrafo acima, que comparava com a âncora de
+outro dia:
+
+| Braço | FPS | Quadro médio | Draws por quadro | Trás ocupada por quadro | Trás por draw | Espera pelo jogo por quadro |
+| --- | --- | --- | --- | --- | --- | --- |
+| âncora `c95aa82` (`121720`) | 20,87 | 47,9 ms | 3.718 | 39,5 ms | 10,63 µs | 8,5 ms |
+| `dev` `547225b` (`120613`) | 20,14 | 49,7 ms | 3.735 | 41,0 ms | 10,99 µs | 8,8 ms |
+
+**Saldo: −3,5% em FPS (+3,8% em tempo de quadro), dentro do teto de 10%.** Grau: medido, **uma partida por braço**, ordem
+`dev` e depois âncora; os draws por quadro diferem 0,5% (fora do ±0,2% de partidas idênticas; ruído entre partidas no FE
+±0,5%). Onde está: na thread de trás (+1,5 ms ocupada por quadro, +3,4% por draw); a espera pelo jogo é a mesma. É o
+mesmo tamanho do saldo de 2026-11-10 (−4,0%): **o que entrou desde então (fase 2 de M17, ordem das escritas de compute,
+R1 a R7, CQ2 a CQ5, C-2, P-2a, os níveis das estatísticas, `TryRead`) não mostra custo somado no FE** além do ruído.
+**Retirado, com o motivo:** a frase do parágrafo acima de que o suspeito `TryRead` "não aparece" comparava com partidas
+de outro dia; o dia de hoje é ~3,5% mais rápido que o de 2026-11-10 (a âncora fez 20,87 contra 20,22), e uma partida
+por braço não separa um item de 1%. Vale o saldo, não a atribuição.
 
 **A/B de 2026-11-11, `dev` `42b3a6b` contra `8dc7044`** (pai fixado nele; `docs/logs/2026-11-11-fe-ab-42b3a6b/`; zip
 `vibeden-logs-20261110-213705`), ordem pai, `dev`, pai:

@@ -11,8 +11,8 @@ Atualizado: 2026-11-14, tarde · `dev` no commit deste handoff · `main` em `8c3
   está certa "aparentemente", fora o desempenho e **a sombra, que continua piscando** (a ordem de compute não a
   resolveu); no FE nada de estranho. A piscada e a conferência dos meshes ficam para depois, por decisão dele. **Entregue e no `dev`, sem parecer:** a correção das leituras de slot não
   mapeado (os 453 `assert false`; `gpu-contract-inventory.md` 7.9.59 a 7.9.61, `inbox/reviewer.md` item 31). **Aberto sem
-  pedido:** o roteamento compacto para a primeira carga. **FE medido em `547225b` (partida `120613`): 20,14 FPS, sem
-  regressão demonstrada, sem a âncora no mesmo dia por decisão do usuário (`perf-ledger.md` 2); o build compila e os
+  pedido:** o roteamento compacto para a primeira carga. **Saldo do FE medido em `547225b` com a âncora no mesmo dia:
+  −3,5% em FPS (20,14 contra 20,87; uma partida por braço; `perf-ledger.md` 2); o build compila e os
   níveis funcionam no `base` (`back-thread-split-plan.md` 3.33). Falta para o marco:** Ocarina `base medio`
   (`windows-pending.md`, primeira linha) e os pareceres devidos (itens 28, 30 e 31). **O tempo de construção de cada pipeline no log já existe na `speed` (V4 de
   `docs/speed-round.md` de lá): não pedir de novo.** No rebase da `speed` sobre o `dev`: grupo `shaders` nos níveis do

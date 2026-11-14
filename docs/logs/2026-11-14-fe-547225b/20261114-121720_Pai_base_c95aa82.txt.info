@@ -1,0 +1,48 @@
+﻿# Vibeden run: tree=Pai exe=vibeden-pai.exe profile=base
+# Tree:      Pai (E:\GitRepos\Vibeden-pai)
+# Commit:    c95aa82cd79d51d032f591659e8c25c741ed0b1d
+# Branch:    HEAD
+# Subject:   docs: 7.9.2 points to the StorageBufferSize tests at their post-S10.1 lines
+# Built:     2026-11-14 12:14:36
+# Deployed:  2026-11-14 12:14:38 as vibeden-pai.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# EDEN_BACK_THREAD_STATS=1
+# [   7.626826] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; compat; boundary: process)
+# [   7.626842] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+# [   7.626851] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+# frametimes CSV: frametimes_2026-11-14-12-17_semtitulo_04007EF01F8AE000_s1.csv -> 20261114-121720_Pai_base_c95aa82.txt.frametimes1.csv
+#
+# run report (tools/perf-report --summary):
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261114-121720_Pai_base_c95aa82.txt
+#    settings watched (* = not the default): vram_usage_mode=Conservative, astc_recompression=Uncompressed, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, Renderer.fsr_sharpening_slider=21 (per game), Renderer.max_anisotropy=X16 (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate (per game)
+#    signs: 1 userspace panics, 227 unmapped device reads
+#    statistics level: not in the log (a build before the levels: every report line)
+#    health shaders: none
+#    health storage: none [not in this log: clipped so far, null, unmapped, null, no contiguous run, null, empty range, null, table holder null, null, table entry unmapped, null, table entry null, null, slot unmapped (7.9.59), table entries (7.9.42), table entries in GPU-written memory, dispatches with more than 32 storage buffers (7.9.50), their storage bindings (7.9.50), of them null (7.9.50), uniform bindings unmapped (bound as null), memo mismatches, native storage, memo mismatches, storage resolution, memo mismatches, uniform]
+#    health textures: none [not in this log: null view, integer format, null view, no view of the type, null view, aspect is not depth, null view, no depth comparison, null view, bound colour under depth compare, null view, depth compare off by policy (S16.37), null table elements, outside the buffer, null table elements, excluded by tag, null table elements, handle past the TIC or TSC table]
+#    health policies not at their default origin: none
+#    health session: no [Health] block in the log (a build before R5, or the run did not close from the menu)
+#    FPS by window (5 s; time in the log): 16s:15 21s:27 26s:16 31s:24 36s:20 41s:20 46s:21 51s:21 56s:21 59s:21
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261114-121720_Pai_base_c95aa82.txt
+#    window 28..48 s of the log, 5 reports
+#    CSV t=0 (first present) at 11.068 s of the log; 9 FrameStats windows match the CSV
+#    settings watched (* = not the default): vram_usage_mode=Conservative, astc_recompression=Uncompressed, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, Renderer.fsr_sharpening_slider=21 (per game), Renderer.max_anisotropy=X16 (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate (per game)
+#    frames 416: 20.87 FPS, mean 47.9 ms, median 48.1 ms, p95 52.6 ms
+#    draws per frame 3718 (compare runs only when this matches)
+#    back thread: busy 82.5%, 77580 draws/s, 10.63 us per draw (per report: 10.14 11.01 10.75 10.72 10.55; sd 3.0%)
+#    back thread per frame: busy 39.5 ms, not busy 8.4 ms
+#    other busy (methods outside draws, not attributed): 15.2%
+#    front waiting on the back (split drains): 64.8% of a second, 31.1 ms per frame
+#    front waiting for guest submissions: 17.8% of a second, 8.5 ms per frame
+#    guest threads waiting for the cache locks (OnCPUWrite, all threads): 96.7% of a second, 46.4 ms per frame
+#    other threads in Wait(tick): 13.5% of a second, 6.5 ms per frame
+#    lock wait span: 3.2%
+#    Vulkan worker busy: 20.0%
+#    tail of the played stretch (AGENTS.md 7, metric 0): automatic, 23.6..55.6 s of the log: the longest run of 8 consecutive reports with draws/s >= 19683 (25% of the run's 75th percentile, 78731)
+#      excluded as outside the stretch: 231 frames before, 69 after (loading, menus and anything the rule did not take); 679 frames taken, 32.0 s
+#      above 40 ms 1105/min (590), above 50 ms 198/min (106), above 100 ms 6/min (3); 1% low 7.0 FPS (mean of the worst 7 frames); mean 21.2 FPS
+#      WARNING: 679 frames, under 1000: the 1% low rests on 7 frames
+#
