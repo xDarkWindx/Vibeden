@@ -1258,6 +1258,155 @@ neles. Sem ação.
 
 **Não rodou:** Windows; FCSM_TR com os fatos da AMD; `policy-harness` (nada tocado).
 
+#### 12.6.5a Leitura do planejador sobre R4 e o complemento (2026-11-14; `440e7035..9ade269c`)
+
+- **Conferido pelo planejador (verificado, comandos rodados por ele):** a coluna de módulos de
+  `docs/dumps/translation.fingerprint` é idêntica à de `bcb6863c` em `4d2b2304` e em `9ade269c` (1.899 linhas, `cmp`); e
+  `fingerprint.sh check` dá OK nas duas pontas (digests `79a296fc` e `1c938d85`, revisão 7, cache do Vulkan 46). A tradução
+  não mudou em R4. Lido no diff: `degradation.h`, `shader_info.h`, a fiação em `shader_cache.cpp` e nos dois caches de
+  pipeline, o carregador do frontend e uma amostra dos sítios do backend. Contagens de casos e de mutações: do relato, não
+  repetidas.
+- **Decisões:** o carregador do frontend é parâmetro explícito (12.6.5), sem registro por thread e sem nada no
+  `Environment` (a tradução roda em threads de trabalho; o `Environment` é entrada do jogo e é o que o cache em disco guarda).
+  Nenhuma das seis entradas que o codador tornaria recusa muda neste bloco: `unknown_case` vai para o R12; as outras cinco
+  ficam como entradas (todas dão zero na RTX), e virar recusa é decisão de quando um host as disparar, com o jogo na mão.
+- **Aceito como está:** a chamada depois da emissão (o programa recusado entre tradução e emissão perde as linhas, e a recusa
+  tem a sua); os avisos de `SR_WSCALEFACTOR` sem entrada de frontend (o backend SPIR-V já conta; GLSL e GLASM ficam sem
+  contagem, dito); o `Ampere::Translate` sem o parâmetro (frontend fora do modo padrão).
+- **Achados da medida que viram nota, não item:** `fp16_lowered_to_fp32` em 354 programas porque a RTX fica sem `shaderFloat16`
+  (`vulkan_device.cpp`, igual na referência), logo M-1 de S16.16 não ocorre na máquina do usuário; `demote_combination_skipped`
+  em 183 fragmentos com os fatos da AMD (109 do Ocarina, 74 do Fire Emblem) e zero na RTX: fica para quando houver rodada em
+  AMD. As nove entradas do frontend dão zero em todos os títulos do zip, M-10 inclusive.
+- **Sem revisão do papel revisor** (entra em `docs/inbox/reviewer.md` ao integrar no `dev`).
+
+#### 12.6.6 Desenho fechado: R5, sinais de saúde no ramo de falha e o relatório de saúde da partida (planejador, 2026-11-14; código lido em `66af9008` e, para R4, em `4d2b2304`)
+
+Classe: localizada, com desenho curto porque toca caminhos comuns (cache de buffers, cache de texturas, rasterizador). Sem
+mudança de contrato, dono nem thread: só contadores atômicos em ramos que hoje já devolvem nulo, cortam ou recusam.
+
+**Problema (verificado).** Os sinais de saúde existem, mas espalhados e cada um do seu jeito: `tools/perf-report` precisa de
+44 expressões regulares sobre linhas de aviso raleadas e sobre as linhas de taxa de `EDEN_BACK_THREAD_STATS` (tabela `HEALTH`
+de `perf_report.py`); metade só existe com as estatísticas ligadas; e três ramos seguem calados: o ramo NVN de
+`BufferCache::StorageBufferBinding` (endereço alinhado não mapeado ou tamanho zero: `LOG_DEBUG` e `NULL_BINDING`; sem palavra de
+tamanho plausível, `min(mapeado, 8 MiB)` sem dizer que cortou, `storage_buffer_size.h`, `StorageBufferSize`), a entrada
+inválida de `TextureCache::VisitImageView` (`IsValidEntry` falso: vista nula sem log) e o `FindOrInsertImage` sem sucesso de
+`CreateImageView`. São M-5 e M-6 de `native-shader-gaps.md` S16.16. O R4 já conta o que a tradução cede, por programa; falta
+somar por partida.
+
+**Mecanismo.**
+
+1. **`src/video_core/health.h`, puro (só atômicos, como `common/log_budget.h`).**
+   - Lista única `VIDEO_HEALTH_SIGNS(X)`: `X(id, grupo, nome, pesa, descrição)`. Grupos: `storage`, `textures`, `rejections`.
+     `pesa` diz se o sinal conta para a linha de resumo (um endereço zero numa entrada de textura é normal e não pesa).
+     `static_assert` de consistência no molde de `degradation.h` (nome único em `lower_snake_case`, descrição, ordem do enum).
+   - `NoteHealth(HealthSign, u64 n = 1)` devolve o total da partida depois da soma (`fetch_add` relaxado). **Regra escrita no
+     cabeçalho:** só se chama dentro de um ramo que já falha (devolve nulo, corta, pula, recusa). O caminho saudável não
+     ganha instrução.
+   - Tradução: dois vetores atômicos por entrada de `Shader::DEGRADATIONS` (programas com a entrada, ocorrências) e um
+     `HealthProgramLedger` (mutex e conjunto de hashes) para que um programa conte uma vez por partida mesmo estando em vários
+     pipelines. `NoteProgramHealth(const Shader::Info&, u64 unique_hash, bool native)` soma só na primeira vez do hash e
+     respeita `DegradationSaidFor`.
+   - `BeginHealthSession()` zera tudo. `HealthSnapshot TakeHealthSnapshot()`; `std::vector<std::string> FormatHealth(const
+     HealthSnapshot&)` puro, que é o texto do bloco.
+2. **Texto do bloco** (estável; `perf-report` passa a lê-lo). Classe `HW_GPU`, nível Info, sem orçamento (uma vez por partida):
+
+   ```text
+   [Health] session summary: signs that weigh and are not zero: N (storage a, textures b, rejections c, translation image d)
+   [Health] translation: programs said P; image: nome=programas/ocorrências ...; precision: ...; informational: ...
+   [Health] storage: nome=contagem ...
+   [Health] textures: nome=contagem ...
+   [Health] rejections: nome=contagem ...
+   ```
+
+   Grupo sem sinal diferente de zero imprime `none`. Em `translation`, só as entradas de gravidade `image` pesam no resumo.
+   Partida saudável: `N` igual a 0 e quatro linhas `none` (ou só `precision`/`informational` na tradução).
+3. **Onde começa e onde imprime.** `BeginHealthSession()` dentro de `BackStats::BeginSession()` (`back_thread_stats.cpp`),
+   ao lado de `Common::BeginLogSession()`: é o gancho que o `System` já chama antes de existir qualquer produtor da partida.
+   `ReportHealth()` em `System::ShutdownMainProcess` (`core.cpp`), ao lado de `ListDiag::EndSession()`: os produtores já
+   foram unidos, o bloco é exato. Não há relatório periódico nesta forma: os avisos com orçamento de cada sítio continuam
+   como estão, e são o que sobra se a partida não fechar pelo menu (dito no cabeçalho como limite).
+4. **Sinais ligados neste bloco (cada um num ramo de falha existente):**
+   - `storage`: os seis motivos de `NativeStorageNull` (em `ApplyNativeStorageEffects`, onde hoje somam em
+     `native_storage_null`); o corte do binding nativo ("clipped so far"); o uniforme não mapeado ligado como nulo;
+     **novos, M-5:** `nvn_null_unmapped`, `nvn_null_size_zero` (o `LOG_DEBUG` vira aviso com `LogBudget`, com o índice do
+     cbuf e o total) e `nvn_no_size_word` e `nvn_clipped_at_ceiling` (este só quando o mapeado passa dos 8 MiB).
+     Para o caminho saudável do NVN não ganhar instrução, `StorageBufferSize` vira um molde que recebe um chamável invocado
+     **só no ramo de queda** (`return (std::min)(mapped_size, 8 MiB)`); a forma de três argumentos de hoje continua e passa um
+     chamável vazio. Diferencial no teste: as duas formas dão o mesmo tamanho numa varredura.
+   - `textures`: índice de vista e de sampler além do pool (junto do `budget.Next()` que já existe); **novos, M-6:**
+     `view_null_address_zero` (não pesa, sem aviso), `view_null_address_out_of_range`, `view_null_unmapped` e
+     `view_null_no_image` (os três pesam; aviso com `LogBudget` nos dois últimos, com o endereço). `IsValidEntry` continua
+     como está no caminho saudável: o motivo é classificado **depois** de ele devolver falso, por uma função pura nova em
+     cabeçalho próprio da área (o codador escolhe o lugar e diz).
+   - `rejections`: draws e dispatches recusados por motivo (sem pipeline, configuração, limite de grade), **nos sítios de
+     `vk_rasterizer.cpp` que chamam `note_outcome` com um evento de recusa**, não dentro do lambda comum (ele roda em todo
+     draw, e o caminho saudável não ganha instrução). `video_core/work_outcomes.h` já separa o draw pulado pela compilação
+     em segundo plano (`DrawTranslating`, `DrawNotBuilt`), que não é recusa e não entra. A recusa por exceção entra só se
+     houver um ramo de captura sempre ativo onde somar (hoje ela é deduzida num `SCOPE_EXIT` que depende das estatísticas
+     ligadas); se não houver, fica fora e o relato diz. **Em commit próprio**, o último do código.
+   - `translation`: `NoteProgramHealth` chamado por `NoteProgramDegradations` (`shader_cache.cpp`). **No mesmo bloco, em
+     commit próprio:** a entrada `barrier_without_device_memory` desce de `image` para `informational`, com o motivo na
+     descrição. A referência emite a mesma barreira para todo programa do zip (ela só marca memória coerente em duas formas
+     de instrução que aqui são recusa, e nenhuma ocorre nos 3.202 binários nativos do zip: `native-shader-gaps.md` S16.41, no
+     `dev`); com gravidade de imagem a entrada marcaria toda partida do Ocarina e do Fire Emblem para sempre.
+5. **`tools/perf-report`:** uma entrada nova que lê o bloco `[Health]` quando o log o tem e o imprime nas linhas `health`;
+   os sinais antigos continuam para logs anteriores. Teste em `test_perf_report.py`.
+
+**O que não muda.** Nenhum binding, nenhuma vista, nenhuma recusa e nenhum texto de aviso existente (as 44 expressões do
+`perf-report` continuam casando; confira com `test_perf_report.py`). A tradução não muda: `fingerprint.sh check` fica OK sem
+regenerar. Nenhuma política nova, nenhuma variável nova. Os contadores de `EDEN_BACK_THREAD_STATS` ficam onde estão.
+
+**Custo.** Com tudo desligado continua rodando: nada no caminho saudável; um `fetch_add` relaxado por ocorrência nos ramos de
+falha (o do índice além do pool ocorre por draw no Fire Emblem, 4,2 milhões por partida em S16.40, ao lado de um
+`LogBudget::Next` que já é um laço de CAS); um mutex por criação de pipeline (fora do draw); o bloco uma vez por partida. Não
+pede A/B próprio: vai na medida de saldo que já está devida (`windows-pending.md`).
+
+**Testes (todo caso novo falha sem o código, por mutação dita).** `src/tests/video_core/health.cpp`, puro: texto dourado de
+`FormatHealth` (tudo zero; um sinal por grupo; entrada de tradução de cada gravidade), reinício por sessão, o ledger contando
+um hash uma vez, o diferencial das duas formas de `StorageBufferSize` e a classificação do motivo da entrada de textura.
+Entra num harness existente (procure antes: `storage-cache-harness` já cobre `storage_buffer_size.h`); diga qual e por quê.
+`msvc-check` sobre a entrega; `code_index.py --check`; `fingerprint.sh check`.
+
+**Não compila na nuvem** (só `msvc-check`): `buffer_cache.h`, `texture_cache.h`, `vk_rasterizer.cpp`, `shader_cache.cpp`,
+`core.cpp`. O primeiro build do usuário é a primeira compilação desses sítios.
+
+**Windows, o que a rodada precisa mostrar:** o bloco `[Health]` no fim do log de uma partida fechada pelo menu; no Ocarina,
+`translation image` com `undeclared_dynamic_pointer_leaf` e `barrier_without_device_memory`; no Fire Emblem, os índices além
+do pool e os nulos `unmapped` com os totais que os avisos raleados já davam (S16.40).
+
+**O que derrubaria:** um ramo "de falha" que se mostre caminho normal e quente num jogo de referência com custo medido (sai
+o sinal, fica a estatística); texto do bloco que a `vibeden.ps1` ou outra ferramenta não consiga ler sem ambiguidade.
+
+#### 12.6.7 Forma fechada de R7 e de R10 (planejador, 2026-11-14; estrutura lida em `4d2b2304`)
+
+Os dois são mecânicos e **provados inteiros na nuvem**: nenhum muda uma instrução do que roda no jogo.
+
+- **R7, o passe de storage em unidades.** `ir_opt/global_memory_to_storage_buffer_pass.cpp` (1.410 linhas depois do R2)
+  vira quatro unidades numa pasta `ir_opt/global_memory/`, no namespace `Shader::Optimization::GlobalMemory` que o R2
+  abriu, cada uma com cabeçalho interno e `.cpp`:
+  1. **rastreio do endereço** (`StorageBufferAddr`, `Bias`, `TrackResult`, `TrackLowAddress`, o rastreio com e sem viés);
+  2. **arrays e tabelas de ponteiros, fases 1 e 2 de M17** (`TableEntryCandidate`, `IsPointerSlot`, `ArrayForm`,
+     `OffsetForm`, `DynamicArrayForm`, `DynamicTableEntries`, a coleta de slots, `ResolvePhiBases`,
+     `BindPhaseTwoCandidates`, `StorageBufferLimit`);
+  3. **provador de alcance das escritas** (`StoreProof`, `StoreExtentProver`, `BufferWriteProof`);
+  4. **o passe** (o laço de `GlobalMemoryToStorageBufferPass`, `StorageOffset`, a troca dos opcodes, `JoinStorageInfo`),
+     que fica no arquivo de hoje.
+  Só movimento: nenhuma função muda de corpo, de assinatura (salvo sair do namespace anônimo) nem de ordem de chamada;
+  o que precisar mudar para compilar em unidades separadas é dito por nome no relato. **Prova:** `fingerprint.sh check`
+  OK sem regenerar (módulos e linhas de relato dos 1.766 programas iguais); os casos de `native_shader.cpp` caso a caso
+  contra a base, com o backend ligado; `git diff --stat` com as linhas movidas (`git diff -M --color-moved` no relato:
+  quantas linhas mudaram de texto e quais). O provador ganha o seu primeiro caso direto (uma prova aceita e uma
+  recusada, chamando a unidade 3 sem o passe) só se couber sem mexer nele; se não couber, o relato diz o que hoje o
+  cobre. `TRANSLATION_REVISION` não sobe. `CMakeLists.txt`, os scripts de `tools/` que listam os fontes do tradutor
+  (`ir_suite.sh`, `native-mesh-harness`, `msvc-check` se tiver mapa) e `docs/code-index.md` no mesmo commit.
+- **R10, `native_shader.cpp` em arquivos por área.** O arquivo de testes (17,7 mil linhas, 480 casos) vira um
+  cabeçalho com os construtores e ajudantes comuns e um arquivo por área (lowering e formas; storage e memória global;
+  texturas e handles; mesh e task; controle de fluxo e barreiras; atômicos e lanes; o resto), sem mudar o texto de
+  nenhum caso nem as tags. **Prova:** a lista de casos (`--list-tests` com as ocultas) idêntica, e o resultado caso a
+  caso igual ao da base nos dois modos em que o arquivo roda hoje (`run.sh` do `native-shader-harness` e `ir_suite.sh`
+  com o backend), inclusive os que caem por código não ligado; as mutações de `mutants.sh` derrubam os mesmos casos.
+  Os scripts e o `CMakeLists.txt` que citam o arquivo mudam no mesmo commit; `fingerprint.sh check` OK.
+
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)
