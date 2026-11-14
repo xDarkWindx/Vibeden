@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): `entregue` (7.9.41; desenho fechado em 7.9.40), sem revisão do diff, falta Windows; 7.9-B7/B8 fechados no delta 7.9.37, com P1 contrato e P2 a P4 localizadas **M17 (storage atrás de tabela de ponteiros): fase 1 desenhada em 7.9.42 e implementada em `a31d5ec1..b7ef48d6` (7.9.43), `implementado, aguardando Windows`; lida pelo planejador, sem revisão do papel revisor. Fase 2 (array de ponteiros, 64 buffers só em compute): `aberto`, rascunho de desenho em 7.9.44, falta a medida do ponto 3 e a revisão.** | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.39; 7.9.23 foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): `entregue` (7.9.41; desenho fechado em 7.9.40), sem revisão do diff, falta Windows; 7.9-B7/B8 fechados no delta 7.9.37, com P1 contrato e P2 a P4 localizadas **M17 (storage atrás de tabela de ponteiros): fase 1 desenhada em 7.9.42 e implementada em `a31d5ec1..b7ef48d6` (7.9.43), `implementado, aguardando Windows`; lida pelo planejador, sem revisão do papel revisor. Fase 2 (array de ponteiros, 64 buffers só em compute): `em implementação` na branch `refactor-lowering` (etapa A, tradutor), desenho fechado em 7.9.46 com a medida de 7.9.45 (128 bindings só em compute, declaração estrutural); etapa B (cache de buffers) depois da rodada do marco; sem revisão do papel revisor.** | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.39; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4 | 7.10.1 a 7.10.36 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
@@ -5673,17 +5673,17 @@ zip antigo; esta é separada. Os `_uk.ash` (estágio não resolvido) não entram
   `f8ecdc33b9ad28c8`, 139 acessos cada) contam pela queda dos acessos não rastreados a zero e pelo módulo que mudou; os
   descritores deles não foram impressos.
 
-#### 7.9.44 M17, fase 2: array de ponteiros e tabela atrás de slot dinâmico, em compute. **Rascunho** (planejador, 2026-11-13; ainda sem a medida que decide o ponto 3 e sem revisão)
+#### 7.9.44 M17, fase 2: array de ponteiros e tabela atrás de slot dinâmico, em compute. **Rascunho** (planejador, 2026-11-13; pontos 1, 3 e os testes reescritos em 2026-11-14 com a medida de 7.9.45; sem revisão)
 
-**Estado:** rascunho. Não vai ao codador antes de (a) a medida do ponto 3 e (b) uma rodada de revisão (classe contrato:
+**Estado:** rascunho, com a medida feita (7.9.45). Não vai ao codador antes de uma rodada de revisão (classe contrato:
 muda o limite de bindings de storage de compute no cache de buffers). A rodada do Windows da fase 1 não precisa vir
 antes do desenho, mas vem antes do código: se a folhagem que falta aparecer só com a fase 1, a prioridade desta cai.
 
-**Problema.** Quatro computes de culling do Ocarina (`46ead977825609d9`, `c98a0371caf8c2c2`, `e28a0a96482ffe9c` e
-`81ae3d1dcfd15a60`, este fora da última chegada) ficam com 203 acessos globais não rastreados depois da fase 1 (7.9.43):
+**Problema.** Cinco computes do Ocarina (`46ead977825609d9`, `c98a0371caf8c2c2`, `e28a0a96482ffe9c`,
+`81ae3d1dcfd15a60` e `a4a5ce9a34962bfd`; 7.9.45) ficam com 203 acessos globais não rastreados depois da fase 1 (7.9.43):
 o ponteiro vem de um **array de ponteiros num cbuf, lido em deslocamento calculado** (`base + i * passo`), ou de uma
 **tabela cujo holder está atrás de phi, select ou slot dinâmico**. Sem buffer ligado, a leitura dá zero. A referência
-liga até 64 buffers nesses programas, e o histórico dela atribui a esse passe árvores, folhas, névoa e luz do sol
+liga até 64 buffers em quatro deles (o quinto ela não traduz), e o histórico dela atribui a esse passe árvores, folhas, névoa e luz do sol
 (`8262db06fc`); o usuário ainda vê falta de "algumas gramas e heras" depois da fase 1. **Que estes quatro sejam o que
 falta é hipótese** (grau: histórico da referência, não medido aqui).
 
@@ -5701,41 +5701,47 @@ falta é hipótese** (grau: histórico da referência, não medido aqui).
 
 **Desenho proposto.**
 
-1. **64 bindings só em compute (nosso).** `Info::MAX_SSBOS` vai a 64 (capacidade do `static_vector` e do vetor
-   `ssbos` do backend), mas o limite conferido pelo passe é por estágio: 32 em gráficos, 64 em compute (os dois
-   cortados pelos limites do dispositivo). No cache de buffers, só `compute_storage_buffers`, as duas máscaras de
-   compute (`enabled_compute_storage_buffers`, `written_compute_storage_buffers`, que já são variáveis separadas das
-   de gráficos; verificado em `buffer_cache_base.h`), o memo de CQ2 de compute e `compute_storage_write_marks` crescem;
-   **o caminho de gráficos por draw não muda** (máscaras `u32`, 32 posições). A referência alargou tudo; aqui o custo
-   fica onde o uso está. `ForEachEnabledBit` precisa aceitar `u64` (conferir).
+1. **128 bindings só em compute (nosso; era 64 no primeiro rascunho).** A medida (7.9.45) mostra que 64 não basta:
+   a declaração estrutural dá 82 a 106 descritores nesses programas, e a própria referência, com 64, corta entradas de
+   tabela em silêncio e **não traduz** um dos cinco (`a4a5ce9a34962bfd`, 76 > 64). `Info::MAX_SSBOS` vai a 128
+   (capacidade do `static_vector` e do vetor `ssbos` do backend); o limite conferido pelo passe é por estágio: 32 em
+   gráficos, 128 em compute, cortados pelos limites do dispositivo (nas duas placas do usuário o limite por conjunto é
+   de 1 milhão para cima; `host-facts.txt`). No cache de buffers, só o lado de compute cresce: `compute_storage_buffers`,
+   as duas máscaras de compute (que já são variáveis separadas das de gráficos, verificado em `buffer_cache_base.h`;
+   passam a um par de `u64` ou `std::bitset<128>`, com um `ForEachEnabledBit` próprio), o memo de CQ2 de compute e
+   `compute_storage_write_marks`. **O caminho de gráficos por draw não muda** (máscaras `u32`, 32 posições).
 2. **Reconhecimento (porte).** As duas formas de deslocamento dinâmico, com phi e select do deslocamento; o holder de
    tabela atrás de phi, select (limite de 8) e slot dinâmico; `ShuffleIndex` e `CompositeExtractU32x2` como passagem.
    Só em compute. O acesso fica global com `native_runtime_bounds`, como na fase 1.
-3. **Quais slots declarar: decisão pendente de medida.** A fase 1 declara de forma estrutural, sem perguntar ao
-   ambiente (7.9.42). Num array de comprimento desconhecido isso significa declarar os 16 slots de cada forma, inclusive
-   os que passam do fim do array. Duas consequências a medir antes de fechar:
-   - **cabe em 64?** A referência, que poda os não mapeados, já chega a 64 nesses programas. Se a declaração estrutural
-     passa de 64, sobra binding de menos para os reais;
-   - **palavra além do fim do array que seja um endereço mapeado** entra como base e pode roubar o acesso de um buffer
-     real no roteamento ("a base ligada mais próxima abaixo do endereço"). A referência tem o mesmo risco no instante da
-     tradução; aqui ele seria por dispatch.
-   **Medida:** nos quatro programas, com os `.env` do zip: quantos arrays e de que passo, quantos slots dos 16 têm
-   palavra não nula, quantos holders, e a contagem de descritores em cada regra (estrutural; estrutural limitada aos
-   slots não nulos no `.env`; a da referência). Sai do IR do caso oculto e do `drv` do `native-ir-diff`, sem código de
-   produção. Com ela se escolhe entre:
-   - **3a, estrutural com orçamento determinístico:** diretos primeiro, depois arrays por ordem de slot, depois tabelas;
-     o que não cabe é **contado no `Info` e dito no log do pipeline** (não some em silêncio como na referência);
-   - **3b, poda por mapeamento na tradução, como a referência:** traz o que a fase 1 evitou (resposta dependente do
-     instante, registro novo no ambiente do cache em disco, reconstrução quando um slot nulo nasce). Só se 3a não couber.
+3. **Quais slots declarar: estrutural, sem pergunta de mapeamento (decidido pela medida de 7.9.45).**
+   - Cada array declara os slots que o índice **pode** produzir quando isso sai do IR (phi de imediatos: nestes
+     programas, 10 slots por array, e os padrões de base 128 e 288 são os mesmos arrays de base 64 e 224 com o índice
+     deslocado); quando o índice não é limitável, os 16 da referência. É um aperto, não uma condição: com 128
+     posições até a forma de 16 cabe (82 a 106).
+   - **Não se porta o slot fantasma da referência:** folha imediata de uma phi de deslocamento só vira slot se for
+     múltipla de 8 e couber num constant buffer (ela declara `cb4:1120403456`, que é a constante `100.0f`).
+   - A forma que a referência não reconhece (`((i-4)<<4) + Phi(#3,#128)`, uma por programa) entra: base como phi de
+     imediatos.
+   - Orçamento determinístico quando ainda assim não couber: diretos, depois arrays por ordem de slot, depois tabelas;
+     **o que ficar de fora é contado no `Info` e dito no log do pipeline**.
+   - Na ligação, slot nulo ou não mapeado vira binding nulo, contado por motivo (como na fase 1).
+   - **Limitação declarada:** palavra além do fim real do array que seja um endereço de GPU mapeado entra como base e
+     pode roubar um acesso no roteamento pela base mais próxima. A referência tem o mesmo risco na tradução. O que se
+     sabe (7.9.45): nos constant buffers gravados, o que vem depois do último ponteiro é dado não nulo que não parece
+     endereço. As palavras dos arrays de fato não estão gravadas em lugar nenhum, e a declaração estrutural não as lê:
+     para conferir, o dump precisa gravar a palavra de cada descritor de storage (item próprio, já na fila).
+   - Poda por mapeamento na tradução (a da referência) **não entra**: traria resposta dependente do instante, registro
+     novo no cache em disco e reconstrução de pipeline, para economizar posições que deixaram de ser escassas.
 4. **Ponteiro carregado que compete com o par do cbuf:** porte, com a queda para o par **contada** quando estoura.
 5. **Ligação.** Nada novo além do tamanho: cada entrada já passa por `ResolveTableEntry` (fase 1), com os motivos de
-   binding nulo contados. Custo por dispatch: até 64 resoluções e, nas tabelas, duas leituras cada; são poucos
+   binding nulo contados. Custo por dispatch: até 128 resoluções e, nas tabelas, duas leituras cada; são poucos
    dispatches por quadro (medir no log: `Native storage bindings` por segundo antes e depois).
 6. **Política:** `native_table_pointers` ganha o valor `direct` (só a fase 1) entre `off` e `bind`, para bissecção.
+   O caso oculto de compute ganha `EDEN_NATIVE_IR_DUMP` (falta medida em 7.9.45), em commit próprio.
 7. `CACHE_VERSION` novo.
 
 **Aproveitar a obra (seção 4):** E1 de `perf-ledger.md` (o `std::mutex` de `DeviceContiguousSize` por binding nativo)
-pesa mais com até 64 bindings por dispatch: **fica para depois**, decide a medida do ponto 5. O achado lateral (a) de
+pesa mais com até 128 bindings por dispatch: **fica para depois**, decide a medida do ponto 5. O achado lateral (a) de
 7.9.42 (ponteiro direto nulo na tradução excluído para sempre) é da mesma área e **entra junto se 3a for o caminho**:
 a declaração estrutural também dos diretos acaba com a pergunta de mapeamento na tradução; em commit próprio, com a
 contagem de descritores a mais no zip (FE incluído) como medida.
@@ -5746,11 +5752,141 @@ contagem de descritores a mais no zip (FE incluído) como medida.
 **Riscos:** mais descritores por pipeline de compute (o AMD tem os mesmos limites grandes de storage por estágio:
 conferir no `host-facts` da RX 9070 XT); base errada por palavra além do array (ponto 3); custo por dispatch.
 
-**Testes de aceite (rascunho):** casos de IR por forma (shift, multiplicação, phi do deslocamento, holder em phi, holder
-em slot dinâmico, competição com o par), cada um falhando sem a mudança; limite: 33 descritores em gráficos recusa, em
-compute passa, 65 em compute segue a regra do ponto 3; zip: os quatro programas a zero acesso não rastreado, nenhum
-outro campo do relatório muda, módulos válidos; `native-ir-diff`: diferenças contra a referência só onde a regra do
-ponto 3 difere, listadas. Windows: a folhagem que falta, a linha `Native storage bindings`, FPS andando contra `direct`.
+**Testes de aceite (rascunho):** casos de IR por forma (shift, multiplicação, phi do deslocamento, base em phi de
+imediatos, holder em phi, holder em slot dinâmico, competição com o par, folha imediata que não é slot), cada um falhando
+sem a mudança; limite: 33 descritores em gráficos recusa, em compute passa; 129 em compute segue o orçamento, com o
+contador. **Critério no zip (corrigido por 7.9.45):** não basta "zero acesso não rastreado", porque 15 acessos (3 por
+programa) já contam como rastreados na fase 1 com folhas dinâmicas que nenhum descritor declara; o `Info` ganha a
+contagem de folhas de ponteiro dinâmico não declaradas, e o aceite é zero nela **e** zero não rastreado nos **cinco**
+programas (`a4a5ce9a34962bfd` incluído: os 203 acessos são dos cinco). Nenhum outro campo do relatório muda; módulos
+válidos; `native-ir-diff`: diferenças contra a referência listadas (o fantasma, a forma a mais, os cortes de orçamento
+dela). Windows: a folhagem que falta, a névoa e a sombra do sol; a linha `Native storage bindings` (bindings por segundo
+antes e depois); FPS andando contra `direct`.
+
+#### 7.9.45 Medida para o ponto 3 de 7.9.44 (planejador, 2026-11-14; levantamento de leitura por subagente, `dev` `1b3b73bd`, Lichii `87d84d5`; conferidos pelo planejador: o padrão `true` das duas perguntas de mapeamento em `environment.h` da referência, o resultado `FAIL Binding 76 storage buffers` e as cinco linhas do relatório de informação)
+
+Saídas e scripts em `scratchpad/m17p2/` da sessão (não guardados); os comandos estão no fim.
+
+**Os 203 acessos não rastreados são de cinco programas**, não de quatro: 41, 40, 41, 40 e 41
+(`46ead977825609d9`, `c98a0371caf8c2c2`, `e28a0a96482ffe9c`, `81ae3d1dcfd15a60`, `a4a5ce9a34962bfd`; medido com o caso
+oculto e os fatos da RTX). O `a4a5ce9a34962bfd` tem as mesmas formas dos outros.
+
+| forma do endereço (classificação por script sobre o IR final; soma confere com o relatório) | 46ead | c98a | e28a | 81ae | a4a5 |
+| --- | --- | --- | --- | --- | --- |
+| ponteiro de array de cbuf, deslocamento `i*passo+base` | 17 | 16 | 16 | 16 | 18 |
+| idem, deslocamento por phi ou select | 2 | 1 | 1 | 1 | 1 |
+| leitura dinâmica com base em phi de imediatos (a referência não reconhece) | 1 | 1 | 1 | 1 | 1 |
+| tabela, holder = array de cbuf em deslocamento dinâmico | 19 | 20 | 20 | 20 | 19 |
+| tabela, holder em slot dinâmico por phi ou select | 1 | 0 | 0 | 0 | 0 |
+| ponteiro dinâmico de cbuf competindo com o carregado da tabela dele | 1 | 2 | 3 | 2 | 2 |
+| **não rastreados** | 41 | 40 | 41 | 40 | 41 |
+| contados como rastreados na fase 1, com folha dinâmica não declarada (inferido da contagem) | 3 | 3 | 3 | 3 | 3 |
+
+Nove dos acessos por array, em cada programa, são atômicos (soma e máximo): o passe **escreve** por esses ponteiros.
+Arrays: `cb4`, passo 16, 24 slots efetivos em dois trechos (0 a 208 e 224 a 368); `cb3` a partir de 1616, passo 16, 10
+slots. Holders de tabela: `cb4` 0 a 208 (e mais em dois programas).
+
+| programa | fase 1 hoje | referência no `drv` (tudo mapeado) | estrutural, 16 slots | efetivo (índice limitado pelo IR) |
+| --- | --- | --- | --- | --- |
+| `46ead977825609d9` | 8 | 64: 43 + 21 entradas de tabela, o resto cortado | 82 | 56 |
+| `c98a0371caf8c2c2` | 8 | 64: 59 + 5 de tabela | 82 | 56 |
+| `e28a0a96482ffe9c` | 8 | 64: 59 + 5 de tabela | 98 | 66 |
+| `81ae3d1dcfd15a60` | 8 | 64: 59 + 5 de tabela | 82 | 56 |
+| `a4a5ce9a34962bfd` | 9 | **não traduz**: 76 > 64 | 106 | 57 |
+
+- **O "64 da referência" é teto, não necessidade.** O `drv` do `native-ir-diff` responde "mapeado" a tudo (o padrão de
+  `environment.h` dela); no emulador ela poda pelos ponteiros não nulos e mapeados no instante da tradução, e esse
+  número real não é conhecido. As entradas de tabela que não cabem somem sem aviso.
+- **As palavras dos slots não estão gravadas em lugar nenhum** (`.env` do zip e cache de pipelines: nenhuma palavra de
+  `cb4`, nenhuma de `cb3` de 1616 em diante; uma entrada só por programa no cache). Motivo: o nosso tradutor só lê
+  palavra de deslocamento imediato. "Quantos slots são ponteiros de verdade" não é medível sem uma partida.
+- **Limite do array:** o índice é uma phi com folhas imediatas 0 a 9 mais o id global da thread; os 10 slots saem daí.
+  Não é contador de laço, e o caminho da folha do id da thread não foi resolvido: **o limite de 10 é hipótese**, e por
+  isso o desenho o usa só como aperto, com os 16 por baixo.
+- **Depois do último ponteiro** de um array gravado (`cb0`, os diretos): palavras não nulas que não parecem endereço
+  (`0x19f00384`, `0x19000385`). Analogia, não medida dos arrays dinâmicos.
+
+**Ligação com os sintomas (hipótese, do histórico da referência):** `8262db06fc` diz que sem essa ligação o passe de
+culling "escondia árvores, folhas, névoa e luz do sol". Aqui faltam parte da folhagem e a sombra do sol, e fora há uma
+névoa branca; S16.32 não achou causa para a sombra no tradutor nem na oclusão. Esta fase é a candidata mais forte que
+resta para os três, e sobe na ordem: é imagem errada num jogo de referência (seção 1 de `AGENTS.md`, nível 2).
+
+Comandos: `shader_zip.py extract`; `NATIVE_IR_DIFF_OUT=… sh tools/native-ir-diff/run.sh <dump> /home/user/xlichx/src
+'(46ead977825609d9|c98a0371caf8c2c2|e28a0a96482ffe9c|81ae3d1dcfd15a60|a4a5ce9a34962bfd)_cs\.ash$'`; o caso oculto de
+compute com `EDEN_NATIVE_INFO_REPORT` e `EDEN_NATIVE_HOST_FACTS` da RTX; `pipeline_cache.py list` e `extract --hash …
+--variants`. **Não feito:** IR de antes do passe (o caso de compute não tem `EDEN_NATIVE_IR_DUMP`); dispatches por quadro.
+
+#### 7.9.46 M17, fase 2: desenho fechado (planejador, 2026-11-14; pré-revisão própria por ordem do usuário, sem revisão do papel revisor; substitui 7.9.44 para o codador, com a medida de 7.9.45)
+
+**Por que agora e onde.** A medida pôs esta fase como candidata a três defeitos de imagem do Ocarina (folhagem que
+falta, névoa, sombra do sol; hipótese). Vai em **duas etapas na branch `refactor-lowering`, sem entrar no `dev` antes de
+a rodada do marco compilar e rodar a fase 1**: a etapa A (tradutor, toda verificável na nuvem) agora; a etapa B (cache
+de buffers, não compila na nuvem) depois da rodada. As duas entram juntas.
+
+**Etapa A, tradutor (`shader_recompiler`, testes).**
+1. **Limites.** `Info::MAX_SSBOS` = 128. O limite que o passe confere é por estágio: gráficos 32
+   (`Info::MAX_GRAPHICS_SSBOS`), compute o que o host disser em `HostTranslateInfo::max_compute_storage_buffers`
+   (0 = 32), os dois cortados pelos limites de descritores do dispositivo. Os caches de pipelines (Vulkan e OpenGL)
+   preenchem o campo com a constante do cache de buffers, **que nesta etapa continua 32**; os testes e o caso oculto
+   usam 128. Acima do limite: o orçamento do ponto 5; a recusa `Storage buffer limit` continua para o que não é
+   candidato de orçamento (diretos e entradas da fase 1).
+2. **Arrays de ponteiros diretos (só compute, só nativo).** `GetCbufU32`/`GetCbufU32x2` de índice imediato e
+   deslocamento `(i << n) + base` ou `i * passo + base` (passo múltiplo de 8, ≥ 8), seguindo phi e select do
+   deslocamento, com `base` imediata **ou phi/select de imediatos** (cada folha válida é um array). Cada array declara
+   16 slots (`base + k * passo`, k de 0 a 15), sem pergunta de mapeamento. Folha imediata de deslocamento só é slot se
+   for múltipla de 8 e menor que `MaxConstBufferSize` (0x10000): o fantasma `cb4:1120403456` da referência não entra.
+3. **Tabelas (só compute).** `LoadGlobal64` cujo holder é: um ponteiro de cbuf atrás de phi/select (até 8 holders), ou
+   um slot de array dinâmico (as formas do ponto 2, 16 slots). `indirect` imediato, ≥ 0, múltiplo de 8. O holder de
+   deslocamento imediato sem phi é a fase 1 e não muda. Passagens aceitas na busca: `IAdd32`, phi, select,
+   `ShuffleIndex`, `CompositeExtractU32x2` de índice 0.
+4. **Ponteiro carregado que compete com o par do cbuf** num phi/select: liga os dois, o acesso fica global.
+5. **Orçamento determinístico, contado.** Ordem de entrada: diretos e fase 1; depois slots de array por
+   `(cbuf, deslocamento)` crescente; depois entradas de tabela (com o holder) na mesma ordem. O que não couber no limite
+   do estágio fica de fora e soma em `Info::storage_candidates_dropped`. Um acesso global com pelo menos um candidato
+   ligado conta como rastreado; `Info::undeclared_dynamic_pointer_leaves` conta as folhas de ponteiro dinâmico (das
+   formas acima ou não reconhecidas) que nenhum descritor cobre. Os dois campos vão para a linha do relatório
+   (`EDEN_NATIVE_INFO_REPORT`) e para `NoteUntrackedGlobalAccesses` (o aviso por pipeline, com o hash).
+6. **Backend:** o mecanismo de roteamento da fase 1 (base ligada mais próxima abaixo do endereço; base de entrada de
+   tabela lida pelo SSBO do holder) não muda; só o número de bases. Relatar o tamanho dos cinco módulos antes e depois.
+7. **Política:** `native_table_pointers` = `off` | `direct` (só a fase 1) | `bind` (padrão, fases 1 e 2);
+   `HostTranslateInfo` carrega o nível. `docs/env-switches.md` e `policy-harness` no mesmo commit.
+8. **`CACHE_VERSION`** de Vulkan e OpenGL sobe no commit que muda a saída.
+9. **Ferramenta, commit próprio:** o caso oculto de compute aceita `EDEN_NATIVE_IR_DUMP`.
+
+**Etapa B, ligação (depois da rodada; não é este pedido).** `NUM_COMPUTE_STORAGE_BUFFERS` = 128 no cache de buffers:
+vetor de bindings, máscaras de compute (par de `u64` ou `bitset`), memo de CQ2 de compute, `compute_storage_write_marks`;
+gráficos intocado. O dump grava a palavra de cada descritor de storage.
+
+**O que não muda:** gráficos (nenhuma forma nova, limite 32); programas sem as formas; a fase 1; NVN; com
+`native_table_pointers=direct`, relatório e módulos iguais byte a byte aos da base.
+
+**Limitações declaradas:** a palavra além do fim do array (7.9.44, ponto 3); o roteamento cresce linearmente com o
+número de bases (custo de GPU por acesso, a medir no Windows pelo tempo do dispatch e pelo FPS contra `direct`);
+entrada de tabela lida da memória do jogo na ligação e do buffer do holder no shader (como na fase 1).
+
+**Pré-revisão do planejador.**
+- [conferido no código] as máscaras e vetores de compute já são separados dos de gráficos (`buffer_cache_base.h`); a
+  fila de descritores de compute tem carga própria por quadro (`COMPUTE_FRAME_PAYLOAD_SIZE`, `vk_update_descriptor.h`),
+  o estouro que derrubou o dispositivo na referência foi em gráficos; a recusa de limite atual está no fim do passe
+  (`GlobalMemoryToStorageBufferPass`); os limites de descritores das duas placas não cortam 128 (`host-facts.txt`); a
+  referência responde "mapeado" a tudo no `drv` e não traduz `a4a5ce9a34962bfd`.
+- [relato de subagente, não conferido linha a linha] a classificação das formas e as contagens 82 a 106 de 7.9.45.
+- [risco aceito] 128 bases numa função de roteamento: tamanho de módulo e custo de GPU não medidos antes do Windows.
+- [para o revisor do diff] a divergência da referência em três pontos: 128 só em compute, sem poda por mapeamento, e os
+  descartes contados.
+
+**Testes e aceite da etapa A.**
+- Casos de IR, cada um falhando sem a mudança (mutação dita): as duas formas de deslocamento; deslocamento por phi e por
+  select; base em phi de imediatos, com uma folha desalinhada que não vira array; folha imediata fora de
+  `MaxConstBufferSize` que não vira slot; holder atrás de phi; holder em slot dinâmico; competição com o par; as mesmas
+  formas num programa de **vértice** não declaram nada; orçamento: limite 32 com 40 candidatos → 32 descritores na ordem
+  do ponto 5 e `storage_candidates_dropped` = 8; política `direct` → só a fase 1.
+- Zip inteiro, caso oculto com `EDEN_NATIVE_HOST_FACTS` da RTX e limite de compute 128: os cinco programas com zero
+  acesso não rastreado, zero folha não declarada e zero descarte; contagem de descritores por programa (esperado pela
+  medida: 82, 82, 98, 82, 106, sem o fantasma); **nenhum outro programa muda** de linha no relatório nem de módulo (FE
+  incluído); módulos válidos no `spirv-val`. Com limite 32: os cinco com descartes contados, nenhum estouro.
+- `native-ir-diff` nos cinco: diferenças contra a referência listadas e explicadas.
+- Harnesses da área, mutações, `msvc-check`, `code-index`.
 
 ### 7.10 Imagem recriada a cada mudança de tamanho, com upload da memória do jogo
 

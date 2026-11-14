@@ -83,9 +83,13 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   módulos não são comparáveis entre os dois hosts. O padrão sem a variável não mudou (deixa para o revisor: trocar o
   padrão). Os caches de pipelines não trazem programa que o zip não tenha; trazem a chave e as variantes de ambiente
   (183 programas do Ocarina e 174 do FE leem outras palavras de cbuf em outro pipeline).
-- **Em curso na nuvem enquanto a rodada não vem:** a medida do ponto 3 de `gpu-contract-inventory.md` 7.9.44 (rascunho
-  da fase 2 de M17), que decide entre declaração estrutural e poda por mapeamento. Depois dela: pedido de revisão do
-  desenho. **Código da fase 2 só depois da rodada da fase 1.**
+- **M17 fase 2 (2026-11-14):** medida feita (`gpu-contract-inventory.md` 7.9.45: são cinco computes, a declaração
+  estrutural dá 82 a 106 descritores, a referência com 64 corta tabelas e não traduz um deles) e desenho fechado com
+  pré-revisão (7.9.46): 128 bindings só em compute, sem poda por mapeamento, descartes contados. É a candidata mais forte
+  para folhagem, névoa e sombra do sol (hipótese, do histórico da referência). **Etapa A (tradutor) em implementação na
+  branch `refactor-lowering`, que NÃO entra no `dev` antes da rodada do marco:** o ponto de build continua sendo a ponta
+  do `dev`. Etapa B (cache de buffers) depois da rodada; as duas entram juntas. Mudou de "código só depois da rodada"
+  para isto porque a etapa A é toda verificável na nuvem e não toca o que o usuário vai compilar.
 - **Folhagem no `dev` de `daa290cd` (usuário, 2026-11-13, relato): "ainda faltam algumas gramas e heras".** A fase 1 de
   M17 trouxe parte; o que falta tem dois suspeitos já anotados: a fase 2 (os 4 computes de culling com array de
   ponteiros, que na referência escondiam árvores e folhas) e a renderização condicional (no log `165754`, 37% dos draws

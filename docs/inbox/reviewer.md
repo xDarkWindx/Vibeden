@@ -97,6 +97,7 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
     `tools/dumps/pipeline_cache.py`. Sem código de emulador. Olhar: a fidelidade da réplica (só Vulkan 1.3, só o primeiro
     ramo da arquitetura NVIDIA; o planejador conferiu por amostra `support_float16`, `compute_profile` e o desligamento
     de mesh na AMD); [D] já aberto pelo planejador: trocar o padrão sem variável para os fatos da RTX.
-21. **M17, fase 2: rascunho de desenho de classe contrato (planejador, 2026-11-13):** `gpu-contract-inventory.md` 7.9.44.
-    Ainda falta a medida do ponto 3 (entra no mesmo rascunho antes do pedido valer). Olhar primeiro: 64 bindings só em
-    compute; declaração estrutural contra poda por mapeamento; o risco da palavra além do fim do array.
+21. **M17, fase 2: desenho de classe contrato fechado só com pré-revisão do planejador (2026-11-14):**
+    `gpu-contract-inventory.md` 7.9.44 (rascunho), 7.9.45 (medida) e 7.9.46 (fechado). Olhar primeiro: 128 bindings só
+    em compute; declaração estrutural sem poda por mapeamento e o risco da palavra além do fim do array; o custo do
+    roteamento com até 128 bases. A etapa A está na branch `refactor-lowering`, fora do `dev`.
