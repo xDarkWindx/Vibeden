@@ -6,7 +6,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 
 | # | Item | Estado | Onde |
 | --- | --- | --- | --- |
-| V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=idle|force`) | `desenho fechado` (pré-revisão do planejador; sem revisão do papel revisor) | V1.1 a V1.3 |
+| V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=idle|force`) | `entregue` (`dd05584e..05b43bd8`; espera revisão do diff e o build do usuário) | V1.1 a V1.3 |
 | V2 | **caminho de apagar imagem e vida da imagem apagada** (portes de `dbd9572a`, `3871de9d`, `75385e99`, `446c34aa`) | `aberto`; desenho depois de ler os diffs | V2 |
 | V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | `aberto` | V2 |
 | V4 | medida de carga e engasgo de shader (P7): o que os relatórios de 10 s de `TranslationReport` já dão e o que falta (compute, etapas, cache em disco) | `aberto` | V4 |
@@ -108,6 +108,88 @@ Política L4 `native_acquire_fences=idle|force`, lida uma vez por sessão; padr�
 e não há escrita de semáforo na fila da trás para ela (`CheckWithoutDrain`). São os nossos 2.668 drenos por segundo de
 `semaphore acquire` (299 ms/s de frente esperando, que em boa parte é tempo de trabalho da trás). Pede saber o que está
 na fila (contrato maior); fica para depois da medida de V1.
+
+### V1.3 Relato: acquire nativo sem a espera forçada, política `native_acquire_fences` (codador, 2026-11-14; `16c577a3..05b43bd8`)
+
+```text
+Item: V1. Commits: `16c577a3..05b43bd8` (4 commits de código) e o commit deste relato, branch `speed`. Relato: `speed-round.md` V1.3.
+Harnesses: policy-harness: 61 casos / 799 asserções, -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12, scenarios.py verde; command-list-harness: não compila desde `84c9e69c` (preexistente, abaixo); os 2 casos novos rodaram num build de rascunho com os corpos da frente trocados por stubs: 2 casos / 24 asserções, ASan+UBSan, e o caso antigo do acquire (11 asserções) verde.
+Mutações: policy-harness 13 de 13 derrubadas por asserção (8 no cabeçalho puro, 5 no registro), controle 0 de 62 e 0 de 63; wiring de `CanResumeNativeAcquire` 5 de 5 derrubadas no build de rascunho (as mesmas 5 entraram no `mutants.py` do command-list-harness).
+msvc-check: msvc-check: 12 file(s): 12 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s) (base `16c577a3`).
+Não compilou na nuvem: `gpu_thread.cpp`, `control/scheduler.cpp`, `back_thread_stats.cpp`, `puller.cpp` inteiro (só as funções extraídas).
+Só o Windows confirma: build MSVC; Ocarina e Bananza sem travar (carga, troca de área, fechar pelo menu); `native_acquire_fences = idle` no `[Policy] effective`; `releasing fences` perto de zero; o contador novo; FPS e cauda contra o `dev` e contra `force`.
+Custo esperado: caminho por acquire nativo e por volta ociosa da frente com canal suspenso; nenhum caminho por draw; medida no Ocarina e no Bananza (V1.2).
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+**O que mudou (verificado no diff):**
+
+- `engines/native_acquire_fences.h` (novo, só `<cstdint>`): `Mode` (`Idle`, `Force`), `Action` (`None`, `Release`,
+  `Force`), `AtAcquire(mode)` e `Suspension` (`Begin`, `OnCheck(mode, idle)`, `Forced`). `OnCheck`: `force` ou volta
+  ocupada dá `None`; volta ociosa dá `Force` uma vez por suspensão e `Release` depois.
+- `core/policy_registry.h`: 14ª entrada, `native_acquire_fences`, `idle` (padrão, `experimental`, "new default; A/B
+  against force owed before main") e `force` (`compat`); `Snapshot::native_acquire_fences_idle`; sem apelido, sem
+  `getenv`. Linha efetiva termina em `, native_acquire_fences=idle (origin: default; experimental: new default; A/B
+  against force owed before main; boundary: process)`. `env-switches.md` atualizado.
+- `puller.cpp`: `AcquireFencesMode()` lê a política uma vez (estático local); `ForceFencesForAcquire` é a espera forçada
+  de antes, com a classificação D5 (`FenceWorkForStats`, `NoteAcquireFenceWait`) e o tempo num contador dado.
+  `ProcessSemaphoreTriggerMethod`: com `force`, chama o helper com `acquire_fence_ticks` (o mesmo código de antes, na
+  mesma ordem); com `idle`, `ReleaseFences(false)` e a releitura sob `acquire_fence_ticks`; ao suspender,
+  `acquire_fences.Begin()`. `CanResumeNativeAcquire(dma_pusher, idle)` deixa de ser `const`: depois do `DrainBack` e
+  com a palavra não satisfeita, faz o que `OnCheck` diz (`Release`: `ReleaseFences(false)` e releitura; `Force`: conta
+  `acquire_idle_forced` e chama o helper com `acquire_idle_force_ticks`, e relê). `ResumeNativeAcquire` (de `Step`)
+  passa `false`.
+- `dma_pusher.h`: `CanResumeNativeAcquire(bool idle)`. `control/scheduler.*`: `ResumePending(gpu, idle)`; `Push` passa
+  `false`. `gpu_thread.cpp`: a volta chama `ResumePending(gpu, false)` como antes; se o `TryPop` falha e ainda há canal
+  pendente, chama `ResumePending(gpu, true)`; publica; se nenhum canal ficou pendente, não dorme.
+- `back_thread_stats.h/.cpp`: contadores `acquire_idle_forced` e `acquire_idle_force_ticks`; a linha
+  `Split drains by caller` mantém o texto e ganha no fim, exatamente:
+  `. Suspended native acquires on an idle turn (V1.2): forced fence waits {:.0f}/s, {:.0f} us/s`.
+
+**Contadores de antes (o que cada um mede agora):** `ready`, `ready after releasing fences` e `suspended` continuam
+contados no acquire; com `idle`, "after releasing fences" é a palavra satisfeita depois do `ReleaseFences(false)`.
+`releasing fences` (`acquire_fence_ticks`) mede só o que ainda roda no acquire: a espera forçada com `force`, a
+liberação sem forçar e a releitura com `idle`. A classificação D5 (linha de `FenceWaitStats`) acompanha a espera
+forçada: no acquire com `force`, na volta ociosa com `idle`; os bytes, lotes e o motivo têm o mesmo sentido.
+
+**Threads e locks (verificado no código, `16c577a3`):** `Scheduler::Push`, `ResumePending`, `DmaPusher::DispatchCalls`
+e `Step` e todo o `Puller` rodam só na thread da GPU, no laço da frente (`gpu_thread.cpp`); os envios do jogo chegam pela
+fila (`gpu.cpp`, `PushGPUEntries` → `SubmitList`). O estado "já forçou" mora no `Puller` ao lado de `native_acquire` e é
+dessa thread. `ResumePending` não segura lock: `scheduling_guard` só é tomado em `BindChannel` (adiado para a trás com o
+split) e em `Push`/`DeclareChannel`, por instantes; a espera forçada bloqueia só a frente, como a do acquire bloqueava.
+O rasterizador é usado ali só depois do `DrainBack` completo de `CanResumeNativeAcquire`: `ResumeReadyNativeChannels`
+confere cada canal (dreno primeiro) antes de despachá-lo, e o despacho de um canal vem antes do dreno da conferência do
+seguinte. Sem o split, `DrainBack` é vazio e o mesmo código roda.
+
+**Lacunas locais decididas:** (1) `CanResumeNativeAcquire` deixou de ser `const` (o estado da suspensão muda na
+conferência; os dois chamadores já eram não `const`); (2) o modo é lido por um estático local de `puller.cpp`, como a
+política tem fronteira de processo; (3) a releitura da palavra também depois do `Release` da volta ociosa (o desenho diz
+"`ReleaseFences(false)`"; reler é o que permite retomar o canal na mesma volta); (4) a espera forçada virou um helper
+comum aos dois sítios, para a D5 não ter duas cópias; (5) a primeira chamada de `ResumePending` pode ter retomado
+todos os canais: aí o laço também não chama a forma ociosa nem dorme.
+
+**O que continua rodando com as estatísticas desligadas (custo, AGENTS 5.10):** por acquire nativo não satisfeito, um
+`ReleaseFences(false)` (sinaliza o fence coalescido pela regra dele; no Vulkan não espera) e uma releitura da palavra, no
+lugar da espera forçada; por volta ociosa da frente com canal suspenso, mais uma chamada de `ResumePending` (um
+`DrainBack` com a trás já parada, uma leitura da palavra e o `OnCheck`) antes do sono de 1 ms, nos dois modos (com
+`force` sem fence); a primeira volta ociosa de cada suspensão faz a espera forçada que antes o acquire fazia. Cada
+consulta da política é um estático já inicializado.
+
+**Não rodou e por quê:** `command-list-harness` (`run.sh` e `mutants.py`) como está: o binário de integração não compila
+desde C-2 (`84c9e69c`), porque o `FrontState` falso do `Maxwell3D` não tem o `loop` que os corpos extraídos da frente
+usam (preexistente, independente desta entrega; os erros de compilação são só esses). Os casos novos e as 5 mutações
+rodaram num build de rascunho com o `integration.cpp` real e os quatro corpos da frente trocados por stubs que lançam
+(os 3 casos da frente falham ali, como esperado). O sítio do acquire (`ProcessSemaphoreTriggerMethod`) não é coberto por
+nenhum harness (é stub no command-list-harness); a decisão dele é o `AtAcquire` puro, e `Begin()` ao suspender também
+só tem o build do Windows. `mutants.py` completo do policy-harness: só as 13 mutações novas e o controle rodaram (as
+outras não tocam código mudado). Split ativo no harness: os casos rodam sem o split (`DrainBack` vazio). OpenGL: sem
+mudança de comportamento (o `ReleaseFences(false)` dele ainda espera, `FenceManager::WaitPendingFences` com
+`can_async_check` falso). Windows, jogo, A/B.
+
+**Achado lateral:** o command-list-harness está quebrado desde `84c9e69c` (acima); a correção é dar ao `FrontState`
+falso um `FrontInstanceLoop::Tracker` (`front_instance_loop.h` inclui o `maxwell_3d.h`, que no harness é o falso), fora
+do escopo desta entrega. Anotado no `README.md` do harness.
 
 ## V2. O levantamento dos portes (subagente de leitura, 2026-11-14; relato inteiro em `history/speed-survey-2026-11-14.md`)
 
