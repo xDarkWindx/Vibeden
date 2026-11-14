@@ -118,13 +118,22 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   (conferida pelo planejador em `4d2b2304` e em `9ade269c`, com `fingerprint.sh check` OK nas duas pontas), 181 de 181
   campos de perfil e host iguais nas duas placas. Medida do R4 no zip: 43 + 9 entradas; as de imagem que disparam são
   `undeclared_dynamic_pointer_leaf` (5 programas do Ocarina, 3 do FE) e a barreira de workgroup (48 computes), que
-  S16.41 mostrou igual à da referência e que desce para informativa no R5. **Cópia de segurança:** `origin/tempo` em
-  `bfd750cb`, um commit de merge cujo primeiro pai é a ponta da branch (`74f569f6`); cada atualização é um merge novo
+  S16.41 mostrou igual à da referência e que desce para informativa no R5. **R5 entregue e conferido (2026-11-14):** `fde6ee85`, `f161b9f8`,
+  `e47351f5`, `cae94d84`, `f1df98a5`, `c52238e9`, `9bccc548`, `91818e88`, relato `244a7992` (12.6.8): 24 sinais de saúde
+  em ramos que já falhavam (storage, texturas, recusas), os totais da tradução por partida e o bloco `[Health]` impresso
+  ao fechar o jogo pelo menu; `perf-report` lê o bloco. Conferência do planejador: lidos os trechos que a nuvem não
+  compila (`buffer_cache.h`, `texture_cache.h`, `vk_rasterizer.cpp`, `core.cpp`, `back_thread_stats.cpp`,
+  `shader_cache.cpp`), o classificador de entrada de textura contra `IsValidEntry`, e `msvc-check` sobre `74f569f6`
+  rodado por ele: 13 arquivos, 12 conferidos, `core.cpp` não conferido (falta `tz/tz.h`; lá são duas linhas), 0
+  achados. Contagens de casos e mutações: do relato. **Só o build do usuário compila esses sítios.** O que a rodada
+  precisa mostrar está em 12.6.6 (a barreira aparece em `informational`, não em `image`). Texto sugerido para a célula
+  do `storage-cache-harness` em `AGENTS.md` 6: no relato 12.6.8. **Cópia de segurança:** `origin/tempo` em
+  `c798bac8`, um commit de merge cujo primeiro pai é a ponta da branch (`244a7992`); cada atualização é um merge novo
   sobre o `tempo` anterior, por push sem `--force`. Para recuperar: `git fetch origin tempo` e
   `git branch refactor-lowering <ponta do tempo>^1`. Os merges **não** vão ao `dev`: os blocos entram como os commits
   lineares deles. O `origin/refactor-lowering` continua com o histórico antigo (sobrescrevê-lo foi recusado pelo sistema
-  de permissões; não contornar). **Em implementação: R5** (sinais de saúde no ramo de falha e bloco `[Health]` no fim da
-  partida; desenho 12.6.6; relato esperado em 12.6.8). Depois, R7 e R10 (12.6.7), provados inteiros na nuvem. **Ao
+  de permissões; não contornar). **Em implementação: R7** (o passe de storage em quatro unidades, só movimento; desenho
+  12.6.7; relato esperado em 12.6.9). Depois, R10 (12.6.7). **Ao
   integrar no `dev`** (depois do build da fase 2 no Windows): rebasear, registrar a correspondência de SHAs, acrescentar
   em `AGENTS.md` 6 a linha do `fingerprint.sh check` e em 11 a regra de subir `TRANSLATION_REVISION` (texto sugerido em
   12.6.1 da branch), pôr os blocos em `inbox/reviewer.md` e rodar o `msvc-check` sobre a faixa inteira.
