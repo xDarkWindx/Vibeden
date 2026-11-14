@@ -31,12 +31,29 @@ public:
         return ret;
     }
 
+    /// Every entry reads as new on its next Read. The bitmap is cleared on that Read, not here: the texture cache
+    /// invalidates every channel's image tables for each image it deletes, dozens of times a frame while its
+    /// collector runs (V2.1 of docs/speed-round.md; ported from Frizti/Fritchii dbd9572a, Eglantine).
     void Invalidate() noexcept {
-        std::ranges::fill(read_descriptors, 0);
+        invalidated = true;
     }
 
-    [[nodiscard]] std::pair<T, bool> Read(Tegra::MemoryManager const& gpu_memory, u32 index) noexcept {
+    /// Whether entry `index` was read since the last Invalidate or Refresh, as Read sees it. Readers of the bitmap
+    /// other than Read go through here, so the deferred clear is never visible to them.
+    [[nodiscard]] bool IsRead(u32 index) const noexcept {
+        return !invalidated && index / 64 < read_descriptors.size() &&
+               (read_descriptors[index / 64] & (1ULL << (index % 64))) != 0;
+    }
+
+    /// A template on the memory manager so the cloud test reads guest memory through a stand-in
+    /// (src/tests/video_core/descriptor_table.cpp); the texture cache passes Tegra::MemoryManager.
+    template <class MemoryManager>
+    [[nodiscard]] std::pair<T, bool> Read(MemoryManager const& gpu_memory, u32 index) noexcept {
         DEBUG_ASSERT(index <= current_limit);
+        if (invalidated) [[unlikely]] {
+            std::ranges::fill(read_descriptors, 0);
+            invalidated = false;
+        }
         const GPUVAddr gpu_addr = current_gpu_addr + index * sizeof(T);
         std::pair<T, bool> result;
         // This runs for every texture and sampler of every draw. An entry within one device page is
@@ -69,6 +86,7 @@ public:
         read_descriptors.resize(Common::DivCeil(num_descriptors, 64U));
         old_size = (std::min)(old_size, read_descriptors.size());
         std::fill(read_descriptors.begin(), read_descriptors.begin() + old_size, 0);
+        invalidated = false; // The whole bitmap is clear already
         //
         descriptors.resize(num_descriptors);
     }
@@ -77,6 +95,7 @@ public:
     std::vector<T> descriptors;
     GPUVAddr current_gpu_addr{};
     u32 current_limit{};
+    bool invalidated{}; ///< read_descriptors is to be cleared before the next Read (see IsRead)
 };
 
 } // namespace VideoCommon
