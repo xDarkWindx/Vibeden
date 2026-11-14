@@ -38,10 +38,20 @@ suspended channels` 3,4 ms/s): quem satisfaz a palavra chega logo, e não é a G
 (`gpu_thread.cpp`) retoma o canal suspenso em `Scheduler::ResumePending`, depois de processar o próximo comando da fila do
 jogo. As liberações que satisfazem esses acquires vêm de **listas de comando de outro canal, ainda não processadas**
 (`Acquires the drain satisfied, by the last release there: compute QMD 373/s, compute QMD add 605/s`), ou da CPU do jogo.
-Nenhuma espera pela GPU as adianta. O Lichii (`87d84d5`, `engines/puller.cpp`) descreve o mesmo: "Switch 2 waits on
+Nenhuma espera pela GPU as adianta. O Lichii (`87d84d5`, `engines/puller.cpp`) descreve o mesmo padrão: "Switch 2 waits on
 semaphores the CPU (or another channel) releases, e.g. once it has written the commands this channel runs next: suspend
-the channel until the value is met"; lá o acquire não satisfeito manda um `ReleaseFences` **sem forçar**, pela trás, e
-suspende; enquanto espera, solta fences de novo no máximo a cada 1 ms. Não existe espera bloqueante pela GPU nesse caminho.
+the channel until the value is met".
+
+**Retirado (planejador, no mesmo dia, antes de qualquer código):** a primeira versão deste parágrafo dizia que a referência
+não tem espera bloqueante pela GPU nesse caminho. **Está errado.** O `ReleaseFences(dma_pusher)` dela é
+`GpuSplit::Run(…rasterizer->ReleaseFences()…, DrainSite::FenceRelease)`, e o padrão do parâmetro é `force = true` (lá e
+aqui, `rasterizer_interface.h`): ela também força os fences, pela trás e com dreno, antes de suspender. O que ela tem a
+mais fica antes: `CheckWithoutDrain` deixa passar sem dreno a maior parte dos acquires (V3), e o `0d8c7444` pula o dreno de
+`FenceRelease` quando a trás não tinha nada a soltar. O motivo que o comentário dela dá para soltar fences na espera é o
+caso de operações de fence atrasadas (modos exatos): "a release queued after the acquire released the fences waits in the
+caches for the next fence. With every channel waiting none comes". Ou seja, a espera forçada serve para quando **nenhum
+canal anda**; V1 a mantém exatamente nesse caso. **V1 passa a ser criação nossa, apoiada na nossa medida, não paridade
+com a referência** (`AGENTS.md` 4: referência não é teto; aqui ela paga o mesmo custo).
 
 **Grau:** as contagens são medidas (uma soma por partida, instrumento nosso, D5 de `ocarina-walk-design.md` 37); o motivo
 é verificado no código das duas árvores; **o ganho no quadro é hipótese** (teto: os 7,8 ms; a GPU ainda tem de fazer o
@@ -49,12 +59,13 @@ trabalho, e parte da espera pode reaparecer no fim do quadro). `ocarina-walk-des
 "quietas" (28%) eram o caso seguro; a leitura de hoje é mais larga porque o que decide não é o que a espera entrega, é que
 ela nunca satisfaz o acquire que a pediu, e o que ela entrega chega de qualquer modo pela ordem dos fences.
 
-### V1.2 Desenho fechado (classe contrato: muda o momento em que a frente espera a GPU; porte próprio do comportamento do Lichii `87d84d5`, com o resto nosso)
+### V1.2 Desenho fechado (classe contrato: muda o momento em que a frente espera a GPU; criação nossa, com o padrão de liberação por outro canal confirmado no Lichii `87d84d5`)
 
 Política L4 `native_acquire_fences=idle|force`, lida uma vez por sessão; padrão **`idle`** nesta branch.
 
 - **No acquire não satisfeito (`ProcessSemaphoreTriggerMethod`), modo `idle`:** no lugar de `ReleaseFences(true)`, um
-  `ReleaseFences()` sem forçar (solta os fences que a GPU já terminou e sinaliza o fence coalescido pela regra dele), relê
+  **`ReleaseFences(false)`** (o argumento é obrigatório: o padrão do parâmetro é `true`; sem forçar ele só sinaliza o
+  fence coalescido pela regra dele, e a thread de fences do Vulkan solta os que a GPU termina), relê
   a palavra uma vez como hoje e, se não satisfeita, suspende. A frente continua usando o rasterizador só depois do
   `DrainBack` completo, como hoje (`AGENTS.md` 4).
 - **Enquanto o canal está suspenso:** `Scheduler::ResumePending` ganha a informação "a fila do jogo está vazia". O laço da
@@ -62,7 +73,7 @@ Política L4 `native_acquire_fences=idle|force`, lida uma vez por sessão; padr�
   comando do jogo para processar) ele o chama na forma ociosa, antes do `sleep` de 1 ms. Na forma ociosa,
   `Puller::CanResumeNativeAcquire`, depois do `DrainBack` e de a palavra continuar não satisfeita, faz **uma vez por
   suspensão** a espera forçada de hoje (`ReleaseFences(true)`) e relê a palavra; nas voltas ociosas seguintes da mesma
-  suspensão, `ReleaseFences()` sem forçar. Se o canal deixou de estar pendente, o laço não dorme.
+  suspensão, `ReleaseFences(false)`. Se o canal deixou de estar pendente, o laço não dorme.
 - **O que isso garante:** todo estado alcançável antes continua alcançável. A espera forçada não some: muda de "a cada
   acquire não satisfeito" para "quando o canal está suspenso e a frente não tem mais nada do jogo para processar". No
   padrão medido (outro canal libera) a fila não está vazia e a espera não acontece; num jogo em que a liberação dependa
@@ -83,6 +94,9 @@ Política L4 `native_acquire_fences=idle|force`, lida uma vez por sessão; padr�
 - **Windows, o que a rodada mostra:** `native_acquire_fences = idle` na linha `[Policy] effective`; no Ocarina e no
   Bananza, `releasing fences` perto de zero, o contador novo, FPS e cauda contra o `dev` no mesmo dia e contra
   `EDEN_POLICY=native_acquire_fences=force`; nenhum travamento na carga, na troca de área nem no fechar pelo menu.
+- **Modo de fence com operações atrasadas (GPU `High`):** uma liberação que espera o próximo fence pode demorar até a
+  regra do fence coalescido (4 ms ou 256 sinais) quando a fila do jogo nunca esvazia; com a fila vazia, a espera forçada
+  da volta ociosa a solta como hoje. O usuário roda em `Low`, em que a operação roda ao ser gravada.
 - **O que derrubaria:** canal que fica suspenso por tempo visível (travada, tela parada) com `idle` e não com `force`;
   o contador da volta ociosa alto num jogo (aí a liberação depende da GPU e o ganho ali é zero, sem perda); nenhuma
   mudança no tempo de quadro (aí a espera só mudou de lugar e o limite é a GPU).
