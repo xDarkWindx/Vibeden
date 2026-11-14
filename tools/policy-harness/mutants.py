@@ -114,6 +114,12 @@ MUTATIONS = [
     ("compute-order-projection-reads-depth-compare", REGISTRY, r'resolution\.selected\[12\]\.mode == 0;', 'resolution.selected[11].mode == 0;'),
     ("compute-order-barrier-classified-compat", REGISTRY, r'\{"barrier", "experimental", "new default; A/B against legacy owed before main"\}', '{"barrier", "compat", "new default; A/B against legacy owed before main"}'),
     ("compute-order-note-missing", REGISTRY, r'"new default; A/B against legacy owed before main"', '""'),
+    # native_acquire_fences (docs/speed-round.md V1.2), the registry entry.
+    ("acquire-fences-default-force", REGISTRY, r'kNativeAcquireFencesModes, 0,', 'kNativeAcquireFencesModes, 1,'),
+    ("acquire-fences-projection-reversed", REGISTRY, r'resolution\.selected\[13\]\.mode == 0;', 'resolution.selected[13].mode != 0;'),
+    ("acquire-fences-projection-reads-compute-order", REGISTRY, r'resolution\.selected\[13\]\.mode == 0;', 'resolution.selected[12].mode == 0;'),
+    ("acquire-fences-idle-classified-compat", REGISTRY, r'\{"idle", "experimental", "new default; A/B against force owed before main"\}', '{"idle", "compat", "new default; A/B against force owed before main"}'),
+    ("acquire-fences-note-missing", REGISTRY, r'"new default; A/B against force owed before main"', '""'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),

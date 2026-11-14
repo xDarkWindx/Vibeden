@@ -52,9 +52,13 @@ const std::string form_bits_text =
 const std::string alias_copy_text = "experimental: new default; A/B against upload owed before main; boundary: process)";
 // The eleventh (S16.37, front_instance_loop) at its default ends every effective line.
 const std::string instance_loop_text = "experimental: new default; A/B against off owed before main; boundary: process)";
-// The thirteenth (S16.44, compute_write_order) at its default ends every effective line.
+// The fourteenth (docs/speed-round.md V1.2, native_acquire_fences) at its default ends every effective line.
+const std::string acquire_fences_text = "experimental: new default; A/B against force owed before main; boundary: process)";
+const std::string acquire_fences_default = ", native_acquire_fences=idle (origin: default; " + acquire_fences_text;
+// The thirteenth (S16.44, compute_write_order) at its default comes before it.
 const std::string compute_order_text = "experimental: new default; A/B against legacy owed before main; boundary: process)";
-const std::string compute_order_default = ", compute_write_order=barrier (origin: default; " + compute_order_text;
+const std::string compute_order_default =
+    ", compute_write_order=barrier (origin: default; " + compute_order_text + acquire_fences_default;
 // The twelfth (S16.37, buffer_table_depth_compare) at its default comes before it.
 const std::string depth_compare_default =
     ", buffer_table_depth_compare=bind (origin: default; compat; boundary: process)" + compute_order_default;
@@ -953,16 +957,19 @@ TEST_CASE("policy compute_write_order: barrier by default, legacy selectable, sa
         CHECK(s.alias_copy_upload_skip);
         CHECK(s.front_instance_loop);
         CHECK_FALSE(s.buffer_table_depth_compare_null);
+        CHECK(s.native_acquire_fences_idle);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", compute_write_order=legacy (origin: EDEN_POLICY; compat; boundary: process)"));
+        CHECK(lines[0].text.ends_with(", compute_write_order=legacy (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      acquire_fences_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "compute_write_order=barrier"}});
         CHECK(s.compute_write_order_barrier);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", compute_write_order=barrier (origin: EDEN_POLICY; " + compute_order_text));
+        CHECK(lines[0].text.ends_with(", compute_write_order=barrier (origin: EDEN_POLICY; " + compute_order_text +
+                                      acquire_fences_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "buffer_table_depth_compare=null,compute_write_order=legacy"}});
@@ -980,6 +987,59 @@ TEST_CASE("policy compute_write_order: barrier by default, legacy selectable, sa
     CHECK(P::kEntries[12].name == "compute_write_order");
     CHECK(P::kEntries[12].alias.empty());
     CHECK(P::kEntries[12].parse_alias == nullptr);
+}
+
+TEST_CASE("policy native_acquire_fences: idle by default, force selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/speed-round.md V1.2: when the front waits for the host GPU on an unmet native semaphore acquire.
+    CHECK(Resolve().native_acquire_fences_idle);
+    CHECK(Resolve().resolution.selected[13].origin == M::Origin::Default);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=force"}});
+        CHECK_FALSE(s.native_acquire_fences_idle);
+        CHECK(s.resolution.problems.empty());
+        // The others keep their defaults.
+        CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+        CHECK(s.held_write_merge);
+        CHECK(s.discard_contained_images);
+        CHECK(s.native_gpu_nanoseconds);
+        CHECK_FALSE(s.buffer_table_depth_on_color_bind);
+        CHECK(s.barrier_noop_fallback);
+        CHECK(s.texture_handle_float_arm_accept);
+        CHECK(s.native_table_pointers == P::NativeTablePointers::Bind);
+        CHECK(s.native_form_bits_warn);
+        CHECK(s.alias_copy_upload_skip);
+        CHECK(s.front_instance_loop);
+        CHECK_FALSE(s.buffer_table_depth_compare_null);
+        CHECK(s.compute_write_order_barrier);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", compute_write_order=barrier (origin: default; " + compute_order_text +
+                                      ", native_acquire_fences=force (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=idle"}});
+        CHECK(s.native_acquire_fences_idle);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", native_acquire_fences=idle (origin: EDEN_POLICY; " + acquire_fences_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "compute_write_order=legacy,native_acquire_fences=force"}});
+        CHECK_FALSE(s.native_acquire_fences_idle);
+        CHECK_FALSE(s.compute_write_order_barrier);
+    }
+    for (const char* raw : {"native_acquire_fences=off", "native_acquire_fences=", "native_acquire_fences=Force",
+                            "native_acquire_fences=force,native_acquire_fences=idle"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.native_acquire_fences_idle);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[13].name == "native_acquire_fences");
+    CHECK(P::kEntries[13].alias.empty());
+    CHECK(P::kEntries[13].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
