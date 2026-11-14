@@ -20,9 +20,11 @@ Attachments (anexo-<what>.<jpg|png|webp|csv|txt|json|gz>: screenshots and other 
 get a third table: folder, file, kind, size. --check fails on an attachment above 1 MiB and warns about one the
 folder's README row does not name, because a picture without a caption is not evidence.
 
---check fails on: an unreadable .gz; two files with the same content; a log without its .info; a folder that is not in
+--check fails on: an unreadable .gz (whatever its name), a frame CSV with a line that is not the header, a comment or a
+number pair (the run then publishes no frame numbers); two files with the same content; a log without its .info; a folder that is not in
 the table of docs/logs/README.md, or a row there without its folder; the whole directory above 50 MiB. It warns (without
-failing) about a run no doc cites outside docs/logs and the validation log, a run without a frame CSV, a folder
+failing) about a file whose name is none of run, profile, attachment, .info or frame CSV, a .info without a commit
+(the commit then comes from the file name), a run no doc cites outside docs/logs and the validation log, a run without a frame CSV, a folder
 above 1 MiB, and a reference game with fewer than two runs kept. It reads files as data and runs nothing from them.
 """
 import argparse
@@ -84,19 +86,35 @@ def info_fields(path):
     return fields
 
 
+CSV_HEADER = 't_ms,frametime_ms'
+
+
 def frame_numbers(path):
+    """(numbers, error). The writer (CsvText in video_core/frame_stats.h) emits a `# frametimes:` comment line, the
+    header `t_ms,frametime_ms`, rows `<t>,<frametime>` (the first row has an EMPTY frametime: no previous frame) and
+    `#` comment lines (the footer). Only those are skipped; any other line is an error and the run gets no frame
+    numbers at all, never the numbers of a subset (Logs-B1, docs/logs/README.md Logs.2)."""
     times = []
+    rows = 0
     with open(path, encoding='utf-8', errors='replace') as file:
-        for line in file:
-            parts = line.strip().split(',')
-            if len(parts) != 2:
+        for number, line in enumerate(file, 1):
+            text = line.strip()
+            if not text or text.startswith('#') or (text == CSV_HEADER and rows == 0):
                 continue
+            parts = text.split(',')
             try:
+                if len(parts) != 2:
+                    raise ValueError
+                float(parts[0])
+                if parts[1] == '' and rows == 0:
+                    rows += 1
+                    continue
                 times.append(float(parts[1]))
             except ValueError:
-                continue
+                return None, f'unreadable frame row at line {number}: {text[:40]!r}'
+            rows += 1
     if not times:
-        return None
+        return None, None
     ordered = sorted(times)
     total_ms = sum(times)
     worst = ordered[-max(1, len(ordered) // 100):]
@@ -107,7 +125,7 @@ def frame_numbers(path):
         'over40_per_min': sum(1 for value in times if value > 40.0) * 60000.0 / total_ms if total_ms > 0 else 0.0,
         'low1_fps': 1000.0 * len(worst) / sum(worst) if sum(worst) > 0 else 0.0,
         'low1_frames': len(worst),
-    }
+    }, None
 
 
 def log_numbers(lines):
@@ -179,22 +197,33 @@ def collect(root):
                 continue
             match = RUN.match(name)
             if not match:
+                if name.endswith('.gz'):
+                    try:
+                        read_log(path)
+                    except (OSError, EOFError, ValueError) as error:
+                        problems.append(f'unreadable: {folder}/{name} ({error})')
+                if not name.endswith('.info') and '.frametimes' not in name:
+                    warnings.append(f'file name not recognised (not a run, profile or attachment): {folder}/{name}')
                 continue
             stem = path[:-len('.gz')]
             try:
                 lines = read_log(path)
-            except (OSError, EOFError) as error:
+            except (OSError, EOFError, ValueError) as error:
                 problems.append(f'unreadable: {folder}/{name} ({error})')
                 continue
             info = info_fields(stem + '.info')
             if info is None:
                 problems.append(f'log without .info: {folder}/{name}')
                 info = {'env': [], 'watched': ''}
+            elif not info.get('Commit'):
+                warnings.append(f'.info without a commit, the commit comes from the file name: {folder}/{name}')
             csvs = [os.path.join(base, other) for other in os.listdir(base)
                     if other.startswith(os.path.basename(stem) + '.frametimes') and other.endswith('.csv')]
-            frames = frame_numbers(max(csvs, key=os.path.getsize)) if csvs else None
-            if frames is None:
-                warnings.append(f'no frame CSV: {folder}/{name}')
+            frames, csv_error = frame_numbers(max(csvs, key=os.path.getsize)) if csvs else (None, None)
+            if csv_error:
+                problems.append(f'broken frame CSV: {folder}/{name} ({csv_error})')
+            elif frames is None:
+                warnings.append(f'no frame CSV: {folder}/{name}' if not csvs else f'frame CSV without frame rows: {folder}/{name}')
             game, last, failed, rejected = log_numbers(lines)
             runs.append({
                 'folder': folder, 'stem': name[:-len('.txt.gz')], 'run': match.group(2), 'tree': match.group(3), 'profile': match.group(4),
