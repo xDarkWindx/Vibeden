@@ -5663,6 +5663,67 @@ lugar (o que a `093557` deixou). O usuário relata que "agora carregou".
 - **Pare se:** `TryRead` não puder compartilhar o corpo de `Read` sem mudar o caminho rápido de `Read`; ou se o motivo
   novo exigir mexer na chave ou no conteúdo do memo de binding.
 
+#### 7.9.60 Relato: slot de storage não mapeado vira nulo com motivo próprio (codador, 2026-11-14; `bd8bf40..` este commit e os três anteriores)
+
+```text
+Item: slot de storage em memória não mapeada (7.9.59). Commits: `9c4dfa6`, `3578648`, `e7d4b6a` e este (4 commits). Relato: `gpu-contract-inventory.md` 7.9.60.
+Harnesses: storage-cache-harness: 29 casos (28 antes), opt e ASan+UBSan × estatísticas off/on/verify × sementes 1, 11 e 12 = 18 execuções, todas passam (1402 asserções off, 1409 on, 1356 verify); back-stats-harness: 13 casos / 368 asserções, 6 execuções (opt e ASan, ordem declarada e sementes 11 e 12); casos [health] (`NATIVE_IR_TEST=health.cpp ir_suite.sh`): 11 casos / 489 asserções; test_perf_report.py: 34 testes OK (33 antes).
+Mutações: storage-cache-harness `mutants.py` inteiro: 180 de 180 derrubadas por asserção, controle 0 de 29 em cada um dos 9 grupos; das novas, 9 de 9 (`slot-unmapped-read-as-zero`, a pedida, derruba o caso novo; `slot-unmapped-as-holder-null`, `slot-unmapped-named-as-holder`, `slot-unmapped-sign-of-holder`, `slot-read-with-assert`, `slot-null-not-counted`, `size-word-read-with-assert`, `size-word-not-counted`, `report-slot-unmapped-omitted`). À mão, desfeitas: `HealthSignOf(SlotUnmapped)` trocado para o sinal do holder derruba `health.cpp:261` (1 de 11 casos); no `perf_report.py`, tirar o sinal novo ou lê-lo como `unmapped` derruba o teste novo (controle 34 OK).
+msvc-check: msvc-check: 8 file(s): 8 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s).
+Não compilou na nuvem: `memory_manager.cpp` (inteiro; o `msvc-check` só analisa a sintaxe, com as instanciações explícitas) e os gabaritos de `buffer_cache.h` no `BufferCache` real. Os corpos reais de `StorageBufferBinding` e vizinhos foram instanciados sobre o `FakeGpu` (harness, g++ `-Wall -Wextra -Werror`) e, à mão, com `clang++ -fsyntax-only` e as advertências que fazem as vezes do `/we` do MSVC (`-Wshadow`, `-Wshorten-64-to-32`, `-Wsign-compare`, `-Wswitch`, `-Wunused-*`) sobre o `cases.cpp` do harness: 0 diagnósticos.
+Só o Windows confirma: Ocarina `base medio` na cena: zero `memory_manager.cpp: assert false`; `table holder null` caindo e `slot unmapped` aparecendo na linha `Native storage bindings` e como `native_null_slot_unmapped` no `[Health]`; o build MSVC de `memory_manager.cpp` e de `buffer_cache.h`.
+Custo esperado: caminho por binding de storage de todo jogo (FE, Bananza, Pokopia, Ocarina). Nenhuma consulta a mais por binding (motivo abaixo); a diferença é o retorno `std::optional<u64>` de `TryRead` no lugar de `u64`, e um teste do motivo. Sem medida; cabe na próxima rodada de saldo que já for acontecer.
+Lacunas locais decididas: (1) motivo novo por último em todas as listas; (2) slot não mapeado conta e avisa em todos os caminhos, inclusive NVN sem tabela, onde antes era nulo silencioso; (3) a palavra de tamanho NVN não mapeada conta no motivo, com aviso próprio (o binding não é nulo); (4) `FakeGpu::TryRead` só obedece a `unmapped_at`; (5) a explicação de cada uma vem abaixo.
+Parei por: fim da entrega.
+```
+
+- **As linhas que mudaram em `StorageBufferBinding` (`buffer_cache.h`):** a primeira leitura passou de
+  `const GPUVAddr gpu_addr = gpu_memory->Read<u64>(ssbo_addr);` para
+  `const VideoCommon::SlotWord slot = VideoCommon::ResolveSlotWord(gpu_memory->TryRead<u64>(ssbo_addr));`, seguida de
+  `if (slot.null_reason) { NativeStorageEffects{.gpu_addr = ssbo_addr, .is_written, .reach_state, .is_null = true,
+  .null_reason = *slot.null_reason}; ApplyNativeStorageEffects(...); return NULL_BINDING; }` e de
+  `const GPUVAddr gpu_addr = slot.value;`. No ramo NVN, `gpu_memory->Read<u64>(ssbo_addr + 8)` passou a
+  `ResolveSlotWord(gpu_memory->TryRead<u64>(ssbo_addr + 8))`; sem valor, `NoteNativeStorageNull` e `NoteHealth` no
+  motivo do slot e o aviso `NVN storage size word not mapped (slot unmapped, total N): ... read as zero` com o orçamento
+  dos motivos; o valor usado continua zero. O resto da função não mudou.
+- **Por que não há consulta a mais por binding (verificado no código):** `MemoryManager::TryRead`
+  (`memory_manager.cpp`) é o corpo que `MemoryManager::Read` tinha, ramo do shim do syncpoint incluído: uma chamada a
+  `GetPointer`, que faz a única tradução (`GpuToCpuAddress`), e o `memcpy`. `StorageBufferBinding` trocou uma chamada
+  por outra, sem `GpuToCpuAddress` antes da leitura. `ResolveSlotWord` (`table_entry.h`) é `constexpr` e só testa o
+  `optional`. `Read` passou a ser `TryRead` mais o `ASSERT(false)` e o mesmo `return {}`; `TryRead` está definido antes
+  de `Read` no mesmo arquivo para poder ser expandido nele. **Medido num modelo, não no MSVC:** um arquivo com o mesmo
+  formato (`TryRead` e `Read` como gabaritos com instanciação explícita no mesmo `.cpp`) compilado com `clang++ -O2` e
+  `g++ -O2`: o `Read<u64>` gerado chama só `GetPointer` e a função do assert, sem chamar `TryRead`. O MSVC não foi
+  conferido; se ele não expandir, o custo é uma chamada a mais em `Read` (o caminho de todos os outros chamadores), e
+  aí a forma seria trocar para uma função auxiliar com `__forceinline`, que não existe no projeto hoje.
+- **Lacunas locais, com o motivo:**
+  1. `SlotUnmapped` entra por último em `NativeStorageNull`, em `Name`, em `HealthSignOf`, no sinal
+     `native_null_slot_unmapped` (depois dos três de tabela, antes de `native_clipped`) e em `null so far`
+     (`..., table entry null N, slot unmapped N;`). Por último porque é o que menos quebra leitores: o padrão
+     `null, unmapped` do `perf_report.py` pega o primeiro `unmapped N` depois de `null so far:`, que continua sendo o
+     primeiro motivo (o teste novo confere). O retorno de `HealthSignOf` para `Count` passou ao último motivo, como o
+     comentário dele já dizia.
+  2. O desenho pede o motivo novo "contado e avisado pelo caminho que os outros motivos usam". Apliquei aos três
+     caminhos que leem o slot (tabela, ponteiro nativo, NVN) e ao compute, que passa por `StorageBufferBinding`. No
+     caminho NVN sem tabela, um slot não mapeado era nulo **silencioso** (zero lido, `return NULL_BINDING`); agora sai
+     como `native storage binding is null (slot unmapped, ...)`, com o nome "native" no aviso mesmo para um programa
+     NVN, porque o aviso é o de `ApplyNativeStorageEffects`.
+  3. A palavra de tamanho NVN não mapeada "conta no mesmo motivo" (7.9.59, passo 3), mas o binding não é nulo: o
+     tamanho cai no recurso de sempre. Contei em `native_storage_null[SlotUnmapped]` e no sinal de saúde, cuja descrição
+     diz isso, e não passei por `ApplyNativeStorageEffects`, cujo aviso diria "binding is null". O contador da linha
+     `null so far` passa a incluir esses casos; com o descritor NVN alinhado a 16 bytes, a palavra seguinte cai na
+     mesma página do slot, então isso é raro (hipótese, sem medida).
+  4. `FakeGpu::TryRead` (harness) é vazio só para endereços de `unmapped_at`; a chave `unmapped`, que desmapeia tudo,
+     continua valendo só para a tradução dos ponteiros, para que os casos antigos dos motivos do ponteiro (`Unmapped`,
+     `NvnNullUnmapped`) continuem lendo o slot e medindo o que mediam. O fake conta as leituras (`try_reads`): o caso
+     novo confere uma por palavra.
+- **Não feito, como pede 7.9.59:** nada confere o deslocamento do slot contra o tamanho do constant buffer; a chave e o
+  conteúdo do memo de CQ2 não mudaram (o nulo retorna antes de `NativeStorageBindingAt`; o caso novo confere que, ao
+  remapear, a posição volta ao mesmo binding). `Read` não muda para nenhum outro chamador; a leitura da entrada da
+  tabela continua com `Read`, depois da tradução de `ResolveTableEntry`.
+- **Texto de referência que acompanha:** `docs/env-switches.md` (os nulos da linha `Native storage bindings`),
+  `docs/architecture-plan.md` 12.6.6 (a lista de sinais) e os README do `perf-report` e do `storage-cache-harness`.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
