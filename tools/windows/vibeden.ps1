@@ -122,8 +122,10 @@ function Get-ProfileNames($cfg) {
     return @($cfg.Profiles.Keys | Sort-Object)
 }
 
-# Variables whose value is a comma list: composing two profiles joins their items instead of conflicting.
-$ListVariables = @('EDEN_POLICY', 'EDEN_LIST_DIAG')
+# Variables whose value is a comma list: composing two profiles joins their items instead of conflicting. The parts of
+# EDEN_BACK_THREAD_STATS (a level, groups, verify; docs/back-thread-split-plan.md 3.29) are such a list: "base medio"
+# runs with "1,2", and the emulator takes the highest level.
+$ListVariables = @('EDEN_POLICY', 'EDEN_LIST_DIAG', 'EDEN_BACK_THREAD_STATS')
 
 # Adds $vars to $into. A variable set twice to different values is an error, except the list variables, whose items
 # are joined; two EDEN_POLICY items with the same key and different values are an error too (the emulator would take
@@ -190,7 +192,7 @@ function Split-ProfileSpec($spec) {
     return , $tokens.ToArray()
 }
 
-# The value a typed variable gets: no space at the ends; for a comma list (EDEN_POLICY, EDEN_LIST_DIAG) no space around
+# The value a typed variable gets: no space at the ends; for a comma list ($ListVariables) no space around
 # the items or their '=', and no empty item. Spaces inside a value of any other variable are kept.
 function Normalize-ProfileValue($name, $value) {
     $value = "$value".Trim()

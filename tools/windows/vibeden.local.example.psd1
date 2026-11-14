@@ -47,7 +47,14 @@
     # "status" lists the profiles of this example that your vibeden.local.psd1 lacks.
     Profiles     = @{
         play     = @{ }
+        # The statistics at the basic level: the performance lines only (docs/back-thread-split-plan.md 3.29).
         base     = @{ EDEN_BACK_THREAD_STATS = '1' }
+        # Levels and the memo check, to compose with base ("base medio keep"): the parts of the variable are a list, so
+        # the items are joined and the emulator takes the highest level. medio adds the outcome of the work and the
+        # health counters, full every line of the report, verify the check of the binding memos (costs ~1-2%).
+        medio    = @{ EDEN_BACK_THREAD_STATS = '2' }
+        full     = @{ EDEN_BACK_THREAD_STATS = 'full' }
+        verify   = @{ EDEN_BACK_THREAD_STATS = 'verify' }
         # The held-write grain is 4 B by default (held_write_grain = grain-4); legacy64 selects the old 64 B.
         legacy64 = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_grain=legacy-64' }
         diag     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_LIST_DIAG = 'pop,blk' }

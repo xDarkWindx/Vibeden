@@ -78,7 +78,9 @@ In `vibeden.local.psd1`, under `Profiles`:
 mytest = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_merge=off' }
 ```
 The variables and their values are in `docs/env-switches.md`. The example file keeps three groups: everyday profiles,
-the arms of the open A/B runs and, commented, the ones already done. A
+the arms of the open A/B runs and, commented, the ones already done. Among the everyday ones, `base` turns the statistics
+on at the basic level (the performance lines of the report) and `medio`, `full` and `verify` add a level or the check of
+the binding memos to it: `base medio`, `base full keep`, `base verify` (`docs/back-thread-split-plan.md` 3.29). A
 variable that leaves the code leaves the example in the same commit; `run` warns if a local profile still sets it.
 
 **Without editing the file.** `-Profile` (and the menu prompt) also takes:
@@ -94,16 +96,17 @@ variable that leaves the code leaves the example in the same commit; `run` warns
   `,` are dropped, so `EDEN_POLICY = contained_images=keep, native_table_pointers=off` is one variable with two items.
 - Quotes, `"..."` or `'...'`, are optional and removed; inside them every character is kept, so a value with a space
   needs them (`DXVK_HUD="fps, frametimes"`). An unclosed quote stops the run.
-- `EDEN_POLICY` and `EDEN_LIST_DIAG` are comma lists: the spaces around their items and around the `=` of each item
-  are dropped, and empty items too. The value of any other variable keeps its inner spaces.
+- `EDEN_POLICY`, `EDEN_LIST_DIAG` and `EDEN_BACK_THREAD_STATS` are comma lists: the spaces around their items and
+  around the `=` of each item are dropped, and empty items too. The value of any other variable keeps its inner spaces.
 - Variable names are upper case. A lower-case `key=value` on its own (`EDEN_POLICY=a=b c=d`, a missing comma) stops
   the run instead of becoming a variable named `c`.
 - An empty value (`EDEN_POLICY=""`) stops the run: it would unset the variable.
 - The console and the `.info` show the line as typed and as read (`profile typed:`, `profile read as:`, one canonical
   line, `NAME=value` separated by `; `), then every variable the emulator got. The recent list keeps the line as read.
 - Composing: the same variable with the same value in two parts is fine (`base` and `keep` both set the statistics).
-  `EDEN_POLICY` and `EDEN_LIST_DIAG` are comma lists, so their items are joined (`keep tpoff` runs with
-  `EDEN_POLICY=contained_images=keep,native_table_pointers=off`). Any other variable with two values, or one policy key
+  `EDEN_POLICY`, `EDEN_LIST_DIAG` and `EDEN_BACK_THREAD_STATS` are comma lists, so their items are joined (`keep tpoff`
+  runs with `EDEN_POLICY=contained_images=keep,native_table_pointers=off`; `base medio` with
+  `EDEN_BACK_THREAD_STATS=1,2`, the medium level, as the emulator takes the highest level of the list). Any other variable with two values, or one policy key
   with two values, stops the run with the two values: the run would not be the one asked for.
 - The log file is named after the composed profiles (`base+keep`), or `custom` when something was typed; the `.info`
   has the spec and every variable either way.
