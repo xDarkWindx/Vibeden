@@ -19,6 +19,7 @@
 
 #include "common/settings.h"
 #include "common/thread.h"
+#include "core/policy_registry.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "video_core/renderer_vulkan/vk_command_pool.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
@@ -49,7 +50,9 @@ void Scheduler::CommandChunk::ExecuteAll(vk::CommandBuffer cmdbuf,
 Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
     : device{device_}, state_tracker{state_tracker_},
       master_semaphore{std::make_unique<MasterSemaphore>(device)},
-      command_pool{std::make_unique<CommandPool>(*master_semaphore, device)} {
+      command_pool{std::make_unique<CommandPool>(*master_semaphore, device)},
+      compute_write_order{Core::Policy::Session().compute_write_order_barrier ? ComputeWriteOrder::Mode::Barrier
+                                                                              : ComputeWriteOrder::Mode::Legacy} {
 
     AcquireNewChunk();
     AllocateWorkerCommandBuffer();
@@ -133,7 +136,11 @@ void Scheduler::BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass
     for (u32 i = 0; i < clear_value_count && i < values.size(); ++i) {
         values[i] = clear_values[i];
     }
-    Record([renderpass, framebuffer_handle, render_area, values, clear_value_count](
+    // S16.44: the draws of this render pass read what earlier dispatches wrote (as indirect arguments, vertices and
+    // resources); nothing else orders those reads after the dispatch. Taken here, on the recording thread; the command
+    // gets the value by copy.
+    const bool after_compute = compute_write_order.TakeRenderPassBarrier();
+    Record([renderpass, framebuffer_handle, render_area, values, clear_value_count, after_compute](
                vk::CommandBuffer cmdbuf) {
         const VkRenderPassBeginInfo renderpass_bi{
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
@@ -148,6 +155,20 @@ void Scheduler::BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass
             .clearValueCount = clear_value_count,
             .pClearValues = clear_value_count != 0 ? values.data() : nullptr,
         };
+        if (after_compute) {
+            constexpr ComputeWriteOrder::Barrier recipe = ComputeWriteOrder::kRenderPassBarrier;
+            static_assert(recipe.src_stage == VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT &&
+                          recipe.dst_stage == VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT &&
+                          recipe.src_access == VK_ACCESS_SHADER_WRITE_BIT &&
+                          recipe.dst_access == (VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT));
+            static constexpr VkMemoryBarrier COMPUTE_TO_GRAPHICS{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = recipe.src_access,
+                .dstAccessMask = recipe.dst_access,
+            };
+            cmdbuf.PipelineBarrier(recipe.src_stage, recipe.dst_stage, 0, COMPUTE_TO_GRAPHICS);
+        }
         cmdbuf.BeginRenderPass(renderpass_bi, VK_SUBPASS_CONTENTS_INLINE);
     });
     num_renderpass_images = framebuffer->NumImages();

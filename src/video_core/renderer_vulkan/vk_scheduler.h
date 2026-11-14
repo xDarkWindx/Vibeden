@@ -21,6 +21,7 @@
 #include "common/settings.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/upload_reorder_flow.h"
+#include "video_core/renderer_vulkan/compute_write_order.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -74,6 +75,18 @@ public:
     /// Requests the current execution context to be able to execute operations only allowed outside
     /// of a renderpass.
     void RequestOutsideRenderPassOperationContext();
+
+    /// S16.44 (docs/native-shader-gaps.md): the mode of the policy compute_write_order, read once when the scheduler is
+    /// built.
+    [[nodiscard]] ComputeWriteOrder::Mode ComputeWriteOrderMode() const {
+        return compute_write_order.GetMode();
+    }
+
+    /// S16.44: a dispatch was recorded, so the next render pass begins after a compute-to-graphics barrier (barrier
+    /// mode). Recording-thread state, like `state`: call it only from the thread that calls Record.
+    void NoteComputeDispatch() {
+        compute_write_order.NoteDispatch();
+    }
 
     /// Returns true when a render pass is currently active in the scheduler state.
     bool IsRenderPassActive() const {
@@ -350,6 +363,9 @@ private:
 
 
     State state;
+    /// S16.44: the "compute writes pending" bit and the mode. Read and written only by the recording thread (Record's
+    /// caller): set by RasterizerVulkan::DispatchCompute, taken by BeginRenderPassImpl. Not reset by Flush.
+    ComputeWriteOrder::Tracker compute_write_order;
 
     u32 num_renderpass_images = 0;
     std::array<VkImage, 9> renderpass_images{};

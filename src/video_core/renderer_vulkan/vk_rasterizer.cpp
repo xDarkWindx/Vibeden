@@ -52,6 +52,7 @@
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 #include "video_core/indirect_reset.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
+#include "video_core/renderer_vulkan/compute_write_order.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
@@ -1027,6 +1028,39 @@ void RasterizerVulkan::Clear(u32 layer_count) {
     }
 }
 
+namespace {
+// S16.44 (docs/native-shader-gaps.md): the barrier before a dispatch, as compute_write_order.h decides it for the mode
+// and the form. Called after RequestOutsideRenderPassOperationContext. Nothing is recorded when the recipe says so (an
+// indirect dispatch in legacy mode, as before S16.44).
+void RecordDispatchBarrier(Scheduler& scheduler, ComputeWriteOrder::DispatchForm form) {
+    namespace CWO = ComputeWriteOrder;
+    static_assert(CWO::Stage::GraphicsComputeTransfer == vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER &&
+                  CWO::Stage::DrawIndirect == VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT &&
+                  CWO::Stage::ComputeShader == VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT &&
+                  CWO::Stage::AllCommands == VK_PIPELINE_STAGE_ALL_COMMANDS_BIT &&
+                  CWO::Access::MemoryRead == VK_ACCESS_MEMORY_READ_BIT &&
+                  CWO::Access::MemoryWrite == VK_ACCESS_MEMORY_WRITE_BIT);
+    // Legacy is what the direct branch recorded before (GRAPHICS_COMPUTE_TRANSFER -> COMPUTE_SHADER, MEMORY_WRITE ->
+    // MEMORY_READ).
+    static_assert(CWO::DispatchBarrier(CWO::Mode::Legacy, CWO::DispatchForm::Direct) ==
+                  CWO::Barrier{true, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                               VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT});
+    const CWO::Barrier recipe = CWO::DispatchBarrier(scheduler.ComputeWriteOrderMode(), form);
+    if (!recipe.record) {
+        return;
+    }
+    scheduler.Record([recipe](vk::CommandBuffer cmdbuf) {
+        const VkMemoryBarrier barrier{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = recipe.src_access,
+            .dstAccessMask = recipe.dst_access,
+        };
+        cmdbuf.PipelineBarrier(recipe.src_stage, recipe.dst_stage, 0, barrier);
+    });
+}
+} // Anonymous namespace
+
 void RasterizerVulkan::DispatchCompute() {
     namespace BackStats = VideoCommon::BackStats;
     using WorkEvent = VideoCommon::WorkOutcomes::Event;
@@ -1088,6 +1122,7 @@ void RasterizerVulkan::DispatchCompute() {
         const auto [buffer, offset] =
             buffer_cache.ObtainBuffer(*indirect_address, 12, sync_info, post_op);
         scheduler.RequestOutsideRenderPassOperationContext();
+        RecordDispatchBarrier(scheduler, ComputeWriteOrder::DispatchForm::Indirect);
         scheduler.Record([pipeline, indirect_buffer = buffer->Handle(),
                           indirect_offset = offset](vk::CommandBuffer cmdbuf) {
             if (!pipeline->IsBound()) {
@@ -1095,6 +1130,7 @@ void RasterizerVulkan::DispatchCompute() {
             }
             cmdbuf.DispatchIndirect(indirect_buffer, indirect_offset);
         });
+        scheduler.NoteComputeDispatch();
         note_outcome(WorkEvent::DispatchRecorded);
         dispatched = true;
         return;
@@ -1106,20 +1142,14 @@ void RasterizerVulkan::DispatchCompute() {
         return;
     }
     scheduler.RequestOutsideRenderPassOperationContext();
-    static constexpr VkMemoryBarrier READ_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT,
-    };
-    scheduler.Record([](vk::CommandBuffer cmdbuf) { cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                               0, READ_BARRIER); });
+    RecordDispatchBarrier(scheduler, ComputeWriteOrder::DispatchForm::Direct);
     scheduler.Record([pipeline, dim](vk::CommandBuffer cmdbuf) {
         if (!pipeline->IsBound()) {
             return;
         }
         cmdbuf.Dispatch(dim[0], dim[1], dim[2]);
     });
+    scheduler.NoteComputeDispatch();
     note_outcome(WorkEvent::DispatchRecorded);
     dispatched = true;
 
@@ -1471,10 +1501,25 @@ void RasterizerVulkan::WaitForIdle() {
     query_cache.NotifyWFI();
 
     scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([event = *wfi_event, flags](vk::CommandBuffer cmdbuf) {
-        cmdbuf.SetEvent(event, flags);
-        cmdbuf.WaitEvents(event, flags, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, {}, {}, {});
-    });
+    // S16.44 (docs/native-shader-gaps.md): the event pair waits for the stages but makes no write visible, and the event
+    // is never reset; the barrier mode records one pipeline barrier with memory visibility to every later command.
+    const ComputeWriteOrder::WaitForIdleOrder order = ComputeWriteOrder::WaitForIdleRecipe(scheduler.ComputeWriteOrderMode());
+    if (order.use_event) {
+        scheduler.Record([event = *wfi_event, flags](vk::CommandBuffer cmdbuf) {
+            cmdbuf.SetEvent(event, flags);
+            cmdbuf.WaitEvents(event, flags, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, {}, {}, {});
+        });
+    } else {
+        scheduler.Record([order, flags](vk::CommandBuffer cmdbuf) {
+            const VkMemoryBarrier barrier{
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = order.src_access,
+                .dstAccessMask = order.dst_access,
+            };
+            cmdbuf.PipelineBarrier(flags, order.dst_stage, 0, barrier);
+        });
+    }
     fence_manager.SignalOrdering();
 }
 
