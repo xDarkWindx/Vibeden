@@ -653,14 +653,18 @@ private:
     return nullptr;
 }
 
-[[nodiscard]] IR::U1 VisitExpr(IR::IREmitter& ir, const Statement& stmt) {
+[[nodiscard]] IR::U1 VisitExpr(IR::IREmitter& ir, const Statement& stmt, Degradations& degradations) {
     switch (stmt.type) {
     case StatementType::Identity:
+        if (stmt.guest_cond.GetFlowTest() == IR::FlowTest::FCSM_TR) {
+            // The IR emitter reads this flow test as false (GetFlowTest).
+            degradations.Record(Degradation::FlowTestFcsmTrFalse);
+        }
         return ir.Condition(stmt.guest_cond);
     case StatementType::Not:
-        return ir.LogicalNot(IR::U1{VisitExpr(ir, *stmt.op)});
+        return ir.LogicalNot(IR::U1{VisitExpr(ir, *stmt.op, degradations)});
     case StatementType::Or:
-        return ir.LogicalOr(VisitExpr(ir, *stmt.op_a), VisitExpr(ir, *stmt.op_b));
+        return ir.LogicalOr(VisitExpr(ir, *stmt.op_a, degradations), VisitExpr(ir, *stmt.op_b, degradations));
     case StatementType::Variable:
         return ir.GetGotoVariable(stmt.id);
     case StatementType::IndirectBranchCond:
@@ -721,7 +725,7 @@ private:
             case StatementType::SetVariable: {
                 ensure_block();
                 IR::IREmitter ir{*current_block};
-                ir.SetGotoVariable(stmt.id, VisitExpr(ir, *stmt.op));
+                ir.SetGotoVariable(stmt.id, VisitExpr(ir, *stmt.op, degradations));
                 break;
             }
             case StatementType::SetIndirectBranchVariable: {
@@ -737,7 +741,7 @@ private:
 
                 // Implement if header block
                 IR::IREmitter ir{*current_block};
-                const IR::U1 cond{ir.ConditionRef(VisitExpr(ir, *stmt.cond))};
+                const IR::U1 cond{ir.ConditionRef(VisitExpr(ir, *stmt.cond, degradations))};
 
                 const size_t if_node_index{syntax_list.size()};
                 syntax_list.emplace_back();
@@ -787,7 +791,7 @@ private:
 
                 // The continue block is located at the end of the loop
                 IR::IREmitter ir{*continue_block};
-                const IR::U1 cond{ir.ConditionRef(VisitExpr(ir, *stmt.cond))};
+                const IR::U1 cond{ir.ConditionRef(VisitExpr(ir, *stmt.cond, degradations))};
 
                 IR::Block* const body_block{syntax_list.at(body_block_index).data.block};
                 loop_header_block->AddBranch(body_block);
@@ -823,7 +827,7 @@ private:
                 IR::Block* const skip_block{MergeBlock(parent, stmt)};
 
                 IR::IREmitter ir{*current_block};
-                const IR::U1 cond{ir.ConditionRef(VisitExpr(ir, *stmt.cond))};
+                const IR::U1 cond{ir.ConditionRef(VisitExpr(ir, *stmt.cond, degradations))};
                 current_block->AddBranch(break_block);
                 current_block->AddBranch(skip_block);
                 current_block = skip_block;
