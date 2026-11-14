@@ -830,6 +830,151 @@ linhas no caminho de todo draw: a única parte pura grande é R6); o que é herd
 **Onde entram:** na branch `refactor-lowering`, **fora do `dev`** até o build da fase 2 de M17 compilar e rodar (o `dev`
 já tem código que o MSVC nunca viu; não se empilha mais em cima). R1 a R3 primeiro, depois R4 e R5.
 
+#### 12.6.1 Relato: R1, revisão única de tradução e impressão digital do zip (codador, 2026-11-14; `a4a82e49..6cf77d5f`)
+
+```text
+Item: R1. Commits: `51133b6a..6cf77d5f` (2 commits, branch `refactor-lowering`). Relato: `architecture-plan.md` 12.6.1.
+Harnesses: fingerprint.sh write duas vezes na árvore (arquivo idêntico: 1.899 programas, 1.766 módulos, 1.766 linhas do relatório, digest 30824a19…); caminhos de check (OK, FAILED, revisão movida, só a base do Vulkan movida, STALE, arquivo malformado) conferidos; o static_assert compilado sozinho (base 39 compila, 40 falha).
+Mutações: 1 de 1 derrubada: FoldIMul32 (constant_propagation_pass.cpp) sem dobrar o produto por 1 faz check falhar (saída 1) nomeando 5 computes do Ocarina (3 com módulo e relatório, 2 só módulo); desfeita.
+msvc-check: 3 file(s): 2 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s) (contra `51133b6a`).
+Não compilou na nuvem: `vk_pipeline_cache.cpp` (sintaxe pelo msvc-check), `gl_shader_cache.cpp` (not checked: glad).
+Só o Windows confirma: que os dois caches carregam com as mesmas versões de antes (Vulkan 46, OpenGL 24), sem descartar o cache do usuário.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
+Lacunas locais decididas: as bases (abaixo); o digest sem o IR; um arquivo só; os códigos de saída do check.
+Parei por: fim da entrega.
+```
+
+**O que mudou.** `shader_recompiler/translation_revision.h` tem `TRANSLATION_REVISION = 7` e o histórico das subidas (os
+comentários de `vk_pipeline_cache.cpp` foram para lá). `CACHE_VERSION = CACHE_VERSION_BASE + TRANSLATION_REVISION` nos dois
+backends: Vulkan `39 + 7 = 46`, OpenGL `17 + 7 = 24`, com `static_assert(TRANSLATION_REVISION != 7 || CACHE_VERSION == 46)` (e
+`24`), que segura a igualdade deste commit sem obrigar quem subir a revisão a mexer nele. **Bases (decisão local, verificado
+pelo histórico dos comentários e de `native-shader-gaps.md` linha "38 → 39 no Vulkan e 17 → 18 no OpenGL"):** as sete subidas
+conjuntas desde a 38/17 são a revisão 1 a 7; a subida só do Vulkan (46, limite de compute de 7.9.50) é a base 38 → 39.
+
+**Impressão digital.** `tools/native-shader-harness/fingerprint.sh check|write [arquivo]` (com `fingerprint.py`): monta os
+objetos (o `ir_suite.sh` e o backend do `native-mesh-harness`, que ganhou `NATIVE_MESH_BUILD_ONLY=1` em vez de uma cópia da
+receita), extrai o zip inteiro, roda o caso oculto `[.native-shader-captured]` com ambiente limpo (`env -i`: sem `EDEN_POLICY`
+nem outra `EDEN_*` de quem chama), os fatos da RTX, o limite de compute do caso (128, o que o Vulkan passa), `EDEN_NATIVE_SPIRV_CHECK`,
+`EDEN_NATIVE_SPIRV_OUT` e `EDEN_NATIVE_INFO_REPORT`. Digest por programa (todo `.ash` do zip; parte que a rodada não produziu é
+`-`) do módulo e da linha do relatório do `Info`; o arquivo `docs/dumps/translation.fingerprint` (131 KB, um arquivo só,
+ordenado) guarda a revisão, a versão do cache do Vulkan, o `sha256` do manifesto e dos fatos, os totais do caso e um digest
+geral. `check`: 0 igual ou revisão/base movida (diz "regenerate"); 1 saída mudou com revisão e versão iguais (lista programa e
+parte) ou arquivo malformado; 2 STALE (zip ou fatos mudaram; nada comparado por programa). **O IR ficou de fora (decisão local):**
+o dump de IR do zip passa de 1 GB e encheu o disco da sessão; o módulo é a saída que um cache velho guardaria. As 14 falhas
+conhecidas do caso (7.9.47) entram na impressão como programas sem módulo e nos totais. **Tempo:** ~50 s por execução depois do
+primeiro build (caso: 47 a 48 s); o primeiro build, ~5 min em 4 núcleos (backend ~2 min). Reaproveitado: `ir_suite.sh`, o
+backend do `native-mesh-harness`, `shader_zip.py extract`, o caso oculto como está; procurado e não servia: `native-lowering-diff/proof.sh`
+(digere o lowering, não a tradução).
+
+**O que `AGENTS.md` deveria dizer (o planejador acrescenta; não editei).** Seção 6, na tabela recorrente: "Impressão digital da
+tradução | `NATIVE_MESH_SIRIT=… sh tools/native-shader-harness/fingerprint.sh check` | `OK`; saída 1 lista os programas cuja
+saída mudou sem subir a revisão; STALE pede `write` quando o zip ou os fatos mudaram; ~1 min", e no mínimo do codador: "toda
+entrega que toca `shader_recompiler/` roda o `check`". Seção 11, a armadilha do cache: "Quem muda a saída da tradução sobe
+`TRANSLATION_REVISION` (`shader_recompiler/translation_revision.h`), que move os dois `CACHE_VERSION`; mudança que só um backend
+vê sobe o `CACHE_VERSION_BASE` dele; nos dois casos, `fingerprint.sh write` e o arquivo novo no mesmo commit. Quem muda o zip
+(`add`, `drop`) também regenera o arquivo."
+
+**Não rodou:** Windows; o `check` contra a base `51133b6a` (lá não existe a revisão; a tradução não muda neste bloco: só os
+números são reescritos).
+
+#### 12.6.2 Relato: R2, tabela única das famílias de opcode global (codador, 2026-11-14; `6e0820c3`)
+
+```text
+Item: R2. Commits: `6e0820c3` (1 commit, branch `refactor-lowering`). Relato: `architecture-plan.md` 12.6.2.
+Harnesses: ir_suite [global-memory-opcodes]: 3 casos / 3.392 asserções; ir_suite global_address_tracking.cpp: 1 caso / 3 asserções; native_shader.cpp caso a caso (475 casos) em `51133b6a` e na entrega: os mesmos 473 passam e os mesmos 2 dão SIGSEGV (código não ligado, nos dois); impressão digital do zip igual (digest 30824a19…, 1.766 módulos).
+Mutações: 6 de 6 derrubadas: largura de WriteGlobal64 (asserção); IsGlobalMemoryWrite sem olhar o tipo (asserção); linha removida (erro de build no static_assert); linha removida com o assert desligado (asserção, 2 casos); tipo Atomic como Write com o assert desligado (asserção); MayHaveSideEffects sem WriteGlobal128 (asserção). Controle: 3 de 3 passam.
+msvc-check: 6 file(s): 5 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s) (contra `51133b6a`, árvore com R1 e R2).
+Não compilou na nuvem: nenhum (o passe e o cabeçalho compilam no ir_suite).
+Só o Windows confirma: nada além do build.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (o passe roda na tradução; a consulta passa de switch a índice constexpr por opcode).
+Lacunas locais decididas: o lugar da tabela (cabeçalho próprio); o Replace também lê a tabela; MayHaveSideEffects fica com a sua lista e um teste.
+Parei por: fim da entrega.
+```
+
+**O que mudou.** `shader_recompiler/ir_opt/global_memory_opcodes.h`: `ROWS` (50 linhas: opcode global, par de storage, tipo
+`Load`/`Write`/`Atomic`, largura escrita; 0 nas cargas), índice `constexpr` por opcode e `Find`, `IsGlobalMemory`,
+`IsGlobalMemoryWrite`, `GlobalToStorage`, `GlobalWriteWidth` (as duas últimas lançam `InvalidArgument` com o texto de antes).
+Um `static_assert` (`TableMatchesOpcodes`) derruba o build quando um opcode de `opcodes.inc` com `Global` no nome não tem
+linha, uma linha aparece duas vezes, o par não é o mesmo nome com `Storage`, ou o tipo e a largura não batem com o nome. O
+passe mantém `IsGlobalMemory(inst)` e `IsGlobalMemoryWrite(inst)` como invólucros e o `Replace` despacha pelo tipo da linha.
+
+**Decisões locais.** (1) A tabela foi para um cabeçalho, não para o `.cpp` do passe: as funções estavam num namespace anônimo
+e o teste precisa chamar as do produto. (2) **O `Replace`** do passe era um quinto `switch` da mesma família (carga, escrita,
+atômico) e passou a ler a tabela; o teste compara com a cópia congelada dele também. (3) **A lista de
+`IR::Inst::MayHaveSideEffects` (`microinstruction.cpp`)** é da mesma família só em parte: lista todo opcode com efeito
+colateral (shared, storage, local, atributos…). Não foi para a tabela; o teste confere que as entradas globais dela são
+exatamente as linhas `Write` e `Atomic`.
+
+**Teste.** `src/tests/video_core/global_memory_opcodes.cpp` (`[global-memory-opcodes]`): para todo opcode, as quatro funções e
+o tipo do `Replace` contra as cópias congeladas (de `51133b6a`); todo opcode `…Global…` com a sua linha e o par de mesmo nome;
+`MayHaveSideEffects` contra as linhas de escrita. Contagens: 50 globais, 43 de escrita.
+
+**Não rodou:** Windows. **Independência:** o código não depende de R1; o `code-index.md` tem as linhas de R1 e de R2 vizinhas
+(conflito de uma linha de doc se R1 sair).
+
+#### 12.6.3 Relato: R3, mapa dispositivo → `Profile`/`HostTranslateInfo` num cabeçalho puro (codador, 2026-11-14; `c3c77c7f`)
+
+```text
+Item: R3. Commits: `c3c77c7f` (1 commit, branch `refactor-lowering`). Relato: `architecture-plan.md` 12.6.3.
+Harnesses: campos dumpados antes (`51133b6a`) e depois, com os dois arquivos de fatos: 77 do Profile, 77 do perfil de compute, 27 do HostTranslateInfo, 181 de 181 iguais em cada máquina; ir_suite [.host-facts],[shader-dump-env]: 3 casos / 65 asserções; impressão digital (RTX) igual (digest 30824a19…); braço AMD pela mesma ferramenta (`NATIVE_FP_FACTS`) antes e depois: igual (digest 6b2b1f94…, 1.738 módulos).
+Mutações: 4 de 5 derrubadas por asserção do [.host-facts]: teste de driver de has_broken_fp16_float_controls; needs_demote_reorder sem o AMD proprietário; ballot reduction sem o teste de NVIDIA; separate_denorm_behavior comparando outro valor. Sobreviveu: required_guest_warp_size_stages sem o teste de subgroup_size_control (equivalente nos dispositivos replicados: no Vulkan 1.3 as propriedades só vêm com o recurso, então guest_warp_size_compute já é falso sem ele). Constante Vulkan errada no cabeçalho (Turnip 19): o msvc-check acusa pelo static_assert.
+msvc-check: 9 file(s): 8 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s) (contra `51133b6a`, árvore com R1 a R3); --all-lines em vk_pipeline_cache.cpp e host_shader_caps.h: 2 checked, 0 finding(s).
+Não compilou na nuvem: `vk_pipeline_cache.cpp`, `vk_pipeline_cache.h` (sintaxe pelo msvc-check); `gl_shader_cache.cpp` não foi tocado (not checked: glad).
+Só o Windows confirma: que o log do cache ([BufferTexture] e o resto do construtor) sai igual ao do build anterior na RTX.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (o construtor roda uma vez; compute_profile, por pipeline de compute criado, como antes).
+Lacunas locais decididas: constantes Vulkan como números no cabeçalho; DeviceCaps guardado no PipelineCache; o driver desconhecido no caso oculto.
+Parei por: fim da entrega.
+```
+
+**O que mudou.** `video_core/host_shader_caps.h` (puro, sem Vulkan): `DeviceCaps` (um campo por getter, com o nome do getter no
+comentário), `HostPolicies` (as duas políticas e o limite de compute, como parâmetro), `ProfileFromCaps`, `HostFromCaps` (com o
+`ApplyDescriptorLimitPolicy`) e `ComputeProfileFromCaps`, com as regras de driver do construtor copiadas como estavam (o
+inicializador designado na mesma ordem). Os valores Vulkan que as regras comparam (nove `VkDriverId`, seis estágios,
+`INDEPENDENCE_ALL`, `Arch_Pascal`, `VK_MAKE_VERSION(512, 672, 0)`) são números no cabeçalho, conferidos por `static_assert` em
+`vk_pipeline_cache.cpp`. O construtor preenche o membro `device_caps` e chama as funções; `CreateComputePipeline` chama
+`ComputeProfileFromCaps(device_caps, profile, env.HasNativeRegisterCopies())`. **Nenhuma decisão de thread ou dono nova:** todos
+os getters lidos são leituras simples do estado do `Device`, fixado na construção dele (verificado em `vulkan_device.h`, um a
+um); `device_caps` é escrito no construtor e só lido depois, como `profile`.
+
+**Getter → campo** (o preenchimento, um para um, para conferir contra o construtor antigo): `GetDriverID` → `driver_id`;
+`GetDriverVersion` → `driver_version`; `IsNvidia` → `is_nvidia`; `GetNvidiaArch` → `nvidia_arch`; `SupportedSpirvVersion` →
+`supported_spirv`; `IsDescriptorAliasingSupported` → `descriptor_aliasing`; `IsInt8Supported` → `int8`;
+`IsUniformAndStorageBuffer8BitAccessSupported` → `uniform_and_storage_buffer_8bit`; `IsStorageBuffer8BitAccessSupported` →
+`storage_buffer_8bit`; `IsShaderInt16Supported` → `int16`; `IsUniformAndStorageBuffer16BitAccessSupported` →
+`uniform_and_storage_buffer_16bit`; `IsStorageBuffer16BitAccessSupported` → `storage_buffer_16bit`; `IsShaderInt64Supported` →
+`int64`; `IsFloat64Supported` → `float64`; `IsFloat16Supported` → `float16`; `IsKhrShaderFloatControlsSupported` →
+`float_controls`; `FloatControlProperties()`: `.denormBehaviorIndependence` → `denorm_behavior_independence`,
+`.roundingModeIndependence` → `rounding_mode_independence`, os sete `VkBool32` (`shaderDenormPreserveFloat16/32`,
+`shaderDenormFlushToZeroFloat16/32`, `shaderSignedZeroInfNanPreserveFloat16/32/64`) → os campos de mesmo nome, `!= VK_FALSE`
+como antes; `IsKhrWorkgroupMemoryExplicitLayoutSupported` → `workgroup_memory_explicit_layout`; `IsWorkgroupMemoryExplicitLayout8BitAccessSupported`
+→ `…_8bit`; `IsWorkgroupMemoryExplicitLayout16BitAccessSupported` → `…_16bit`; `IsKhrShaderQuadControlSupported` →
+`shader_quad_control`; `IsSubgroupFeatureSupported(QUAD/VOTE/SHUFFLE_RELATIVE/ARITHMETIC)` → `subgroup_quad`, `subgroup_vote`,
+`subgroup_shuffle_relative`, `subgroup_arithmetic`; `GetSubgroupSupportedStages` → `subgroup_supported_stages`;
+`IsExtSubgroupSizeControlSupported` → `subgroup_size_control`; `IsGuestWarpSizeSupported(COMPUTE)` → `guest_warp_size_compute`;
+`GetMaxSubgroupSize` → `max_subgroup_size`; `IsWarpSizePotentiallyBiggerThanGuest` → `warp_size_potentially_bigger`;
+`IsExtShaderViewportIndexLayerSupported` → `shader_viewport_index_layer`; `IsNvViewportArray2Supported` → `nv_viewport_array2`;
+`IsFormatlessImageLoadSupported` → `formatless_image_load`; `IsExtShaderDemoteToHelperInvocationSupported` →
+`demote_to_helper_invocation`; `IsExtShaderAtomicInt64Supported` → `shader_atomic_int64`; `IsSharedInt64AtomicsSupported` →
+`shared_int64_atomics`; `IsNvGeometryShaderPassthroughSupported` → `nv_geometry_shader_passthrough`;
+`IsExtDepthClipControlSupported` → `depth_clip_control`; `MustEmulateScaledFormats` → `must_emulate_scaled_formats`;
+`SupportsMultiViewport` → `multi_viewport`; `AreTransformFeedbackGeometryStreamsSupported` →
+`transform_feedback_geometry_streams`; as quatro `Is…ArrayNonUniformIndexingSupported` → os quatro `…_nonuniform_indexing`;
+`SupportsConditionalBarriers` → `conditional_barriers`; `HasNullDescriptor` → `null_descriptor`; `GetStorageBufferAlignment` →
+`storage_buffer_alignment`; `GetMaxUserClipDistances` → `max_user_clip_distances`; os onze `GetMax…` de descritores → os onze
+`max_…` de mesmo nome. Diferenças de forma, não de valor: o `GetNvidiaArch()` e o `GetDriverVersion()` passam a ser lidos sempre
+(antes só depois de `IsNvidia()` e do teste de Qualcomm; são leituras de membro); o `static_assert` dos estágios de task e mesh
+contra o Vulkan subiu para o topo do arquivo e o dos números de estágio foi para o cabeçalho.
+
+**Caso oculto.** `ProfileFromFacts`, `HostFromFacts` e `ComputeProfile` ficaram como invólucros: `CapsFromFacts` preenche o
+mesmo `DeviceCaps` pela réplica do dispositivo e elas chamam as funções do produto. **Continua réplica, declarada no comentário
+`REPLICA`:** `ReplicaDevice` e `MeshLimitsFromFacts` (o código de `vulkan_device.cpp`). Decisões locais: o `VkDriverId` vira
+número só para os nove drivers que o cabeçalho nomeia, outro falha dizendo o nome (antes um driver desconhecido passava por
+comparação de texto; os dois arquivos de fatos são NVIDIA e AMD); a recusa antiga de Qualcomm (teste de versão não replicado)
+saiu, porque a versão vem do arquivo de fatos e o teste é o do produto; `nvidia_arch` é Ampere (5) ou Turing (4) conforme a
+réplica detecta, e Ampere fora da NVIDIA, que é o valor inicial do membro.
+
+**Não rodou:** Windows; o caso `[.host-facts]` na base (o dump campo a campo cobre a mesma pergunta); OpenGL não foi tocado.
+
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)
