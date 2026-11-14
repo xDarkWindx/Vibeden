@@ -103,6 +103,14 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   decidir nada.
 - **Outra sessão mexeu no `vibeden.ps1` em 2026-11-14 (`afc60507..e80b389d`):** perfil composto e variável digitada no
   `run`. Empurra direto no `dev`: sempre `git fetch origin dev` e conferir antes de cada push.
+- **Sombra que pisca, depois das três partidas sem recompilar (2026-11-14; `native-shader-gaps.md` S16.35):** `win0` e
+  `keep` não tiram o defeito (janelas e descarte eliminados); com `tpoff` volta o "tudo claro" (a fase 1 de M17 é o que
+  corrigiu a claridade, e a piscada só existe com ela). Pelas capturas é a luz direta do sol ligando e desligando na cena
+  inteira. **Hipótese mais forte: os cinco computes da fase 2**, que escrevem por atômicos em arrays de ponteiros que não
+  ligamos. **Ordem agora, um codador por vez:** etapa A (em curso na branch) → etapa B (128 bindings de compute, memo de
+  compute, contagem de dispatches por programa; a rodada da fase 1 que ela esperava está feita) → lote de chaves (P-2a,
+  C-2, view nula na tabela de sombras) → integração no `dev` → build do usuário. Não pedir mais teste ao usuário antes
+  desse build.
 - **Rodada do marco, primeira partida (2026-11-14; `native-shader-gaps.md` S16.34):** o `dev` `1b3b73bd` compila no
   MSVC e roda o Ocarina; M17 fase 1 e M16 agem no log; velocidade igual à da partida anterior (ruim: 28 FPS, cauda
   longe da meta). **Defeito novo relatado: sombra escura que pisca em alguns objetos com a câmera em movimento.** Três

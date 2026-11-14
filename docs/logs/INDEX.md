@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 12817 KiB em 19 pastas, 40 partidas.
+- Total guardado: 13034 KiB em 19 pastas, 40 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -75,6 +75,8 @@ está na linha da pasta no `README.md`.
 
 | Pasta | Anexo | Tipo | Analisada em | `sha256` | KiB |
 | --- | --- | --- | --- | --- | --- |
+| `2026-11-14-dev-e80b389d` | `anexo-sombra-pisca-escuro-e80b389d.webp` | webp | `native-shader-gaps.md` S16.35 | `44c9d216` | 108 |
+| `2026-11-14-dev-e80b389d` | `anexo-sombra-pisca-claro-e80b389d.webp` | webp | `native-shader-gaps.md` S16.35 | `c7548583` | 108 |
 | `2026-11-13-noite-e05e3f1` | `anexo-cabana-e05e3f1.jpg` | jpg | `native-shader-gaps.md` S15.72, S15.73 | `22f46067` | 172 |
 | `2026-11-13-noite-e05e3f1` | `anexo-cabana-cache-apagado-2fd0127.jpg` | jpg | `native-shader-gaps.md` S15.72, S15.73 | `0ffaffb9` | 204 |
 | `2026-11-13-janela-zero-6f846c6` | `anexo-cabana-janela-zero-6f846c6.jpg` | jpg | `native-shader-gaps.md` S15.71 | `d95b4458` | 169 |

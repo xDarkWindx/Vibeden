@@ -9262,3 +9262,33 @@ recriações com a câmera parada (linha D1, por janela).
 - **Preexistentes, iguais na partida anterior:** `Userspace PANIC` aos 98 s (uma vez, o jogo segue); 1.032
   `Unmapped Device ReadBlock` (281 na partida `165754`, mais curta).
 
+### S16.35 A sombra que pisca: as três partidas sem recompilar não tiram o defeito; sem as tabelas de M17 volta o "tudo claro" (planejador, 2026-11-14; relato do usuário e duas capturas, build `e80b389d`, sem log)
+
+**Relato:** "nenhuma variável resolveu. `tpoff` voltou a ficar tudo claro. É sutil nas prints mas durante o jogo é bem
+visível as piscadas." Capturas em `docs/logs/2026-11-14-dev-e80b389d/` (`anexo-sombra-pisca-escuro…` e `…-claro…`, o mesmo
+ponto de vista com segundos de diferença, 7 FPS com shaders compilando).
+
+**O que as capturas mostram (lido pelo planejador):** a diferença é da cena inteira, não de um objeto: no quadro escuro o
+deque, o personagem e o tronco à esquerda estão em sombra fechada e o fundo tem menos névoa; no claro o deque recebe luz
+salpicada e o fundo fica mais leitoso. Parece a **luz direta do sol (ou a sombra dela) ligando e desligando**, não um
+mapa de sombra de luz local.
+
+**O que os testes eliminam (relato, uma partida cada, sem log):**
+- `win0`: as janelas de 7.9.22 **não** são a causa (candidato 1 de S16.34, retirado).
+- `keep`: `contained_images=discard` **não** é a causa (metade do candidato 2).
+- `tpoff`: sem as tabelas de ponteiros a imagem volta ao estado antigo, "tudo claro". Isto é: **a fase 1 de M17 é o que
+  tirou a claridade estourada de fora** (S15.76 e o pedido do usuário de 2026-11-13; validação por relato), e a piscada
+  só existe com ela ligada.
+
+**Leitura (hipótese, a mais forte que resta):** a luz passou a depender de dados que a fase 1 liga, e os computes que
+ainda leem zero são os cinco da fase 2 (7.9.45), que na sessão do usuário aparecem como os únicos quatro programas com
+acesso não rastreado (S16.34). Eles **escrevem por atômicos** (soma e máximo) através dos arrays de ponteiros que não
+ligamos, e o resultado deles depende da câmera; o histórico da referência diz que sem essa ligação o passe "escondia
+árvores, folhas, névoa e luz do sol" (`8262db06fc`). Câmera parada, resultado estável; câmera em movimento, o resultado
+errado muda de quadro para quadro. **Não demonstrado:** continuam possíveis a tabela de sombras das luzes locais
+(candidato 3 de S16.34), P-2a e C-2, que não têm chave.
+
+**Decisão:** a rodada da fase 1 está feita (S16.34 e este relato), então a etapa B da fase 2 deixa de esperar. O próximo
+build leva a fase 2 inteira (o teste da hipótese) **e** as três chaves que faltam (P-2a, C-2, view nula na tabela de
+sombras), para que, se a piscada continuar, a bissecção saia sem recompilar.
+
