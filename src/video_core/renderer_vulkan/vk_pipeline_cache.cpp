@@ -41,6 +41,7 @@
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "core/policy_registry.h"
+#include "video_core/renderer_vulkan/pipeline_cache_owner.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/frame_stats_session.h"
 #include "video_core/back_thread_stats.h"
@@ -436,7 +437,14 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
       render_pass_cache{render_pass_cache_}, buffer_cache{buffer_cache_},
       texture_cache{texture_cache_}, shader_notify{shader_notify_},
       use_asynchronous_shaders{Settings::values.use_asynchronous_shaders.GetValue()},
-      use_vulkan_pipeline_cache{Settings::values.use_vulkan_driver_pipeline_cache.GetValue()},
+      // docs/speed-round.md V3.1 item 4 (policy vk_pipeline_cache; our port of Frizti/Fritchii 70b39fe1): "app" keeps
+      // what this line was before (the setting alone); "driver", and "auto" on the NVIDIA and AMD proprietary drivers,
+      // leave the cache of built pipelines to the driver: no VkPipelineCache is created, loaded or saved.
+      use_vulkan_pipeline_cache{
+          PipelineCacheOwner::Decide(PipelineCacheOwner::FromPolicy(Core::Policy::Session().vk_pipeline_cache),
+                                     static_cast<u32>(device_.GetDriverID()),
+                                     Settings::values.use_vulkan_driver_pipeline_cache.GetValue())
+              .app_cache},
       // Translation threads compile in parallel with the pipeline workers: not on drivers that
       // break with parallel compiles.
       use_async_translation{use_asynchronous_shaders &&
@@ -449,6 +457,13 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                            Common::ThreadPlacement::Background),
       translation_workers(num_translation_threads, "VkPipelineTranslator", {},
                           Common::ThreadPlacement::Background) {
+    // The pure header's driver ids are Vulkan's.
+    static_assert(PipelineCacheOwner::DriverIdAmdProprietary == VK_DRIVER_ID_AMD_PROPRIETARY);
+    static_assert(PipelineCacheOwner::DriverIdNvidiaProprietary == VK_DRIVER_ID_NVIDIA_PROPRIETARY);
+    LOG_INFO(Render_Vulkan, "{}",
+             PipelineCacheOwner::LogLine(PipelineCacheOwner::FromPolicy(Core::Policy::Session().vk_pipeline_cache),
+                                         static_cast<u32>(device.GetDriverID()), device.GetDriverName(),
+                                         Settings::values.use_vulkan_driver_pipeline_cache.GetValue()));
     if (use_async_translation) {
         LOG_INFO(Render_Vulkan,
                  "Native graphics pipelines are translated on {} worker threads, wait budget "
