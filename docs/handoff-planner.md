@@ -1,8 +1,19 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-14, tarde · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
+
+- **2026-11-14, tarde (planejador do `dev`): 7.9-B9 e S16-B1 corrigidos e entregues, delta com o revisor**
+  (`inbox/reviewer.md` item 24). Fechamentos em `gpu-contract-inventory.md` 7.9.54 e `native-shader-gaps.md` S16.48;
+  relatos 7.9.55 e S16.49; código em `c6a54c8` e `5f52e5a`. A identidade do candidato de storage passou a ser o endereço
+  inteiro, também para ponteiro direto (medido no zip pelo codador: 0 programas mudam). **Ponto de build do Windows:
+  `c6a54c8` ou depois; cache de shaders na versão 47** (`windows-pending.md`, primeira linha). Devido na branch
+  `refactor-lowering`: o mesmo reparo em `global_memory/address_tracking.cpp` ao rebasear. Continuam abertos, do mesmo
+  parecer: R1-B1 e R5-B1 (blocos do `tempo`), Logs-B1/B2, 7.9-B6. **Regra do usuário (2026-11-14): o planejador do `dev`
+  commita no `dev`; quem trabalha em outra branch fica nela até o trabalho todo estar pronto.** Achado do codador, sem
+  dono ainda: no caso oculto do zip, 14 de 206 dumps de compute recusam com "constant read the emulator did not make",
+  igual na base e na entrega (não investigado).
 
 - **PASSAGEM (usuário, 2026-11-14, manhã): o `dev` passa a ser cuidado pelo revisor e por outro planejador.** A sessão
   que escreveu o item abaixo **não empurra mais no `dev`**: segue na branch `refactor-lowering` (local à sessão dela,

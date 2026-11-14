@@ -115,3 +115,18 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
     `fingerprint.py`, `test_fingerprint.py` e a linha de fecho em `native_shader_captured.cpp`. R5-B1:
     `video_core/health.h`, `NoteProgramHealth`, e `src/tests/video_core/health.cpp`. Um desvio do desenho dito no
     relato: o retorno do Catch2 é o número de asserções falhadas, não de casos.
+25. **Deltas de 7.9-B9 e S16-B1 (2026-11-14):** os itens 1 a 23 voltaram no parecer de 2026-11-14
+    (`history/reviewer-2026-11-14.md`).
+
+```text
+Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
+Peça: 7.9-B9 e S16-B1, diff; delta de 7.9-B9 e de S16-B1.
+Faixa: `c8b4e9f..5f52e5a` (`c6a54c8` é 7.9-B9, `5f52e5a` é S16-B1). Classe: localizada.
+Desenho ou fechamento: `gpu-contract-inventory.md` 7.9.54 e `native-shader-gaps.md` S16.48. Relato: 7.9.55 e S16.49.
+Já rodou, não repetir: `validation-log.md`, as duas linhas do codador e a do planejador de 2026-11-14 sobre essa faixa.
+Mecânicas desde o último lote: nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```
+
+    Decisão do planejador que vai além do [B], para conferir: a identidade completa vale também para ponteiro direto
+    (medida no zip: 0 programas mudam). Não coberto por teste: a propagação do erro em `modes.sh` (só leitura).
