@@ -60,6 +60,16 @@ struct Composed {
     std::uint64_t memory_bytes{};
 };
 
+/// What reading a positive entry did (the buffer cache's ReadGpuWrittenList), for the counters and the log.
+struct EntryRead {
+    Composed composed;
+    /// Pages that became list pages with this entry.
+    std::uint32_t new_list_pages{};
+    /// New list pages with bytes past a storage window (15.13 step 6(i)); the first of them.
+    std::uint32_t past_window_pages{};
+    std::uint64_t first_past_window_page{};
+};
+
 /// Fills `out` with the entry's bytes. `submitted`: the copy from the submission, the same size as `out`, or empty when
 /// there is none. `for_each_gpu_written(device, size, func)` calls `func(start, end)` for every provenance range that
 /// cuts [device, device + size), clipped or not (this clips). `read(device, destination, size)` reads memory after the

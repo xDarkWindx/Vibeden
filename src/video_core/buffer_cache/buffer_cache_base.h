@@ -31,11 +31,13 @@
 #include "common/settings.h"
 #include "common/slot_vector.h"
 #include "shader_recompiler/shader_info.h"
+#include "core/policy_registry.h"
 #include "shader_recompiler/storage_write_extent.h"
 #include "video_core/buffer_cache/buffer_base.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/buffer_cache/compute_storage_mask.h"
+#include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/buffer_cache/table_entry.h"
@@ -304,6 +306,13 @@ public:
 
     void DownloadMemory(DAddr device_addr, u64 size);
 
+    /// docs/gpu-produced-data-plan.md 15.13 step 5 with 15.15: the words of a command list entry in a page the GPU wrote.
+    /// The entry's pages become list pages, the entry is downloaded (DownloadMemory) and composed (gpu_written_list.h):
+    /// the copy from the submission (`submitted`, empty when there is none) with the provenance's bytes from memory.
+    /// Called under the cache's lock by the front with the back drained (AGENTS.md 4), or by the only GPU thread.
+    VideoCommon::GpuWrittenList::EntryRead ReadGpuWrittenList(std::span<const VideoCommon::GpuWrittenList::Chunk> chunks,
+                                                              std::span<const u8> submitted, std::span<u8> out);
+
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr device_addr, u64 size);
 
     bool InlineMemory(DAddr dest_address, size_t copy_size, std::span<const u8> inlined_buffer);
@@ -518,7 +527,14 @@ private:
 
     void UpdateComputeTextureBuffers();
 
-    void MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u32 size, bool needs_sync = false);
+    /// `whole_size`: the binding's whole reach from `device_addr` when it marks less than it binds (a native storage
+    /// window, inventory 7.9.19); 0 is `size`. Only the consumer of GPU-written command lists reads it (15.13 step 2).
+    void MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u32 size, bool needs_sync = false, u64 whole_size = 0);
+
+    /// docs/gpu-produced-data-plan.md 15.13 steps 2 and 3, 15.15: a GPU write the cache recorded as GPU-modified
+    /// ([device_addr, + size)), with the binding's whole reach, to the registry of GPU writes. With the policy
+    /// gpu_written_lists=off, nothing.
+    void NoteGpuWrite(DAddr device_addr, u64 size, DAddr whole_addr, u64 whole_size);
 
     [[nodiscard]] BufferId FindBuffer(DAddr device_addr, u32 size, bool sparse_compatible);
 
@@ -653,6 +669,12 @@ private:
     /// CQ4 (docs/perf-ledger.md 9.2): the exact set with a bit per 4 KiB page in front of it, so that
     /// IsRegionGpuModified answers the (mostly negative) one-page queries without the tree.
     Common::PageFilteredRangeSet<DAddr, Tegra::MaxwellDeviceMemoryManager::AS_BITS> gpu_modified_ranges;
+
+    /// docs/gpu-produced-data-plan.md 15.13 step 7: the policy gpu_written_lists, read once (cut: true).
+    const bool gpu_written_lists{Core::Policy::Session().gpu_written_lists_cut};
+    /// 15.13 steps 2 to 4 and 6 with 15.15: bits, provenance, list pages, ranges past a window. The bits are the
+    /// session's (video_core/gpu_written_pages.h), cleared where the session begins (core.cpp).
+    VideoCommon::GpuWrittenRegistry gpu_written_registry{VideoCommon::SessionGpuWrittenPages()};
 
     /// Whether every GPU-written range is copied back to guest memory at the next fence. Switch 2
     /// titles (native tiling) copy back only what their CPU reads (cpu_read_ranges): copying

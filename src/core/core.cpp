@@ -64,6 +64,7 @@
 #include "hid_core/hid_core.h"
 #include "network/network.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/gpu_written_pages.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/health.h"
 #include "video_core/held_write_merge.h"
@@ -314,6 +315,9 @@ struct System::Impl {
         }
         // The back thread statistics open their first window with this game, not at the previous one (Smell-D19).
         VideoCommon::BackStats::BeginSession();
+        // docs/gpu-produced-data-plan.md 15.13 step 2: the pages the GPU wrote are sticky for a session; a new one starts
+        // with none. Here no GPU (and no back thread) exists yet.
+        VideoCommon::SessionGpuWrittenPages().Clear();
         host1x_core.emplace(system);
         VideoCore::CreateGPU(gpu_core, emu_window, system);
         if (!gpu_core)

@@ -63,6 +63,35 @@ GROUPS = [
             "gpu-bytes-not-counted": ("            result.gpu_bytes += to - from;\n", ""),
         },
     },
+    {
+        "name": "registry",
+        "header": "video_core/buffer_cache/gpu_written_registry.h",
+        "test": "src/tests/video_core/gpu_written_registry.cpp",
+        "tag": "[gpu-written-registry]",
+        "mutations": {
+            "bits-get-the-window-only": ("pages->Mark(whole_address, whole_size);", "pages->Mark(known_address, known_size);"),
+            # 15.15: the provenance is recorded from the first write, not only on list pages.
+            "provenance-only-on-list-pages": ("if (!words_memo.Seen(known_address, known_size)) {",
+                                              "if (list_pages.Intersects(known_address, known_size) && !words_memo.Seen(known_address, known_size)) {"),
+            # The pure stand-in of "a download erases gpu_written_words" (the real download is the contract harness's).
+            "provenance-erased-at-registration": ("                list_pages.Add(page, GpuWrittenList::PageSize);\n",
+                                                  "                list_pages.Add(page, GpuWrittenList::PageSize);\n                gpu_written_words.Subtract(page, GpuWrittenList::PageSize);\n"),
+            "memo-spares-list-effects": ("if (list_pages.Empty() || !list_pages.Intersects(whole_address, whole_size)) {",
+                                         "if (!written.words_added || list_pages.Empty() || !list_pages.Intersects(whole_address, whole_size)) {"),
+            "list-piece-not-downloadable": ("            apply(start, end - start);\n", ""),
+            "list-piece-not-provenance": ("            gpu_written_words.Add(start, end - start);\n", ""),
+            "past-window-not-recorded": ("        NotePastWindow(known_address, known_size, whole_address, whole_size);\n", ""),
+            "past-window-left-side-lost": ("        add(whole_address, (std::min)(known_address, whole_end));\n", ""),
+            "registered-page-counted-again": ("                if (list_pages.Intersects(page, GpuWrittenList::PageSize)) {\n                    continue;",
+                                              "                if (false) {\n                    continue;"),
+            "unmapped-chunk-registered": ("            if (!chunk.device || chunk.size == 0) {", "            if (chunk.size == 0) {"),
+            "cpu-reuse-outside-list-pages": ("        if (list_pages.Empty() || !list_pages.Intersects(address, size)) {\n            return false;",
+                                             "        if (gpu_written_words.Intersects(address, size)) {\n            return true;\n        }\n        if (list_pages.Empty() || !list_pages.Intersects(address, size)) {\n            return false;"),
+            "cpu-reuse-any-list-byte": ("if (!hit && gpu_written_words.Intersects(start, end - start)) {", "if (!hit) {"),
+            "clear-keeps-provenance": ("        gpu_written_words.Clear();\n", ""),
+            "clear-keeps-bits-memo": ("        bits_memo.Clear();\n", ""),
+        },
+    },
 ]
 
 if __name__ == "__main__":

@@ -291,6 +291,7 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
     const bool has_new_downloads = tmp_intervals.size() != 0;
     for (const auto& pair : tmp_intervals) {
         gpu_modified_ranges.Add(pair.first, pair.second);
+        NoteGpuWrite(pair.first, pair.second, pair.first, pair.second);
     }
     const auto& copy = copies[0];
     src_buffer.MarkUsage(copy.src_offset, copy.size);
@@ -1977,7 +1978,8 @@ void BufferCache<P>::UpdateComputeTextureBuffers() {
 }
 
 template <class P>
-void BufferCache<P>::MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u32 size, bool needs_sync) {
+void BufferCache<P>::MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u32 size, bool needs_sync,
+                                       u64 whole_size) {
     if constexpr (!IS_OPENGL) {
         if (needs_sync) {
             Buffer& buffer = slot_buffers[buffer_id];
@@ -1988,6 +1990,47 @@ void BufferCache<P>::MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u3
     memory_tracker.MarkRegionAsGpuModified(device_addr, size);
     gpu_modified_ranges.Add(device_addr, size);
     QueueDownload(device_addr, size);
+    NoteGpuWrite(device_addr, size, device_addr, whole_size != 0 ? whole_size : size);
+}
+
+template <class P>
+void BufferCache<P>::NoteGpuWrite(DAddr device_addr, u64 size, DAddr whole_addr, u64 whole_size) {
+    if (!gpu_written_lists) {
+        return;
+    }
+    // 15.13 step 3: a piece of the whole reach inside a list page is recorded as the cache records a GPU write it can
+    // download (the dirty set and the tracker), so the window of inventory 7.9.22 does not hide list bytes.
+    gpu_written_registry.NoteWrite(device_addr, size, whole_addr, whole_size, [this](DAddr address, u64 length) {
+        memory_tracker.MarkRegionAsGpuModified(address, length);
+        gpu_modified_ranges.Add(address, length);
+    });
+}
+
+template <class P>
+VideoCommon::GpuWrittenList::EntryRead BufferCache<P>::ReadGpuWrittenList(
+    std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, std::span<const u8> submitted, std::span<u8> out) {
+    VideoCommon::GpuWrittenList::EntryRead result;
+    // 15.13 step 3: the pages become list pages first. A page first read with bytes past a storage window keeps the
+    // submitted words there in this read (the fourth limit of 15.15); the caller logs it.
+    const auto pages = gpu_written_registry.RegisterListPages(chunks);
+    result.new_list_pages = pages.new_pages;
+    result.past_window_pages = pages.past_window_pages;
+    result.first_past_window_page = pages.first_past_window_page;
+    // 15.13 step 5(b): the download the cache already has (DownloadBufferMemory: copy, ReadDownload with its wait, the
+    // write to guest memory), only what is still dirty.
+    for (const VideoCommon::GpuWrittenList::Chunk& chunk : chunks) {
+        if (chunk.device) {
+            DownloadMemory(*chunk.device, chunk.size);
+        }
+    }
+    // 15.13 step 5(c) with 15.15 step 3.
+    result.composed = VideoCommon::GpuWrittenList::Compose(
+        out, submitted, chunks,
+        [this](u64 address, u64 size, auto&& func) {
+            gpu_written_registry.ForEachGpuWritten(address, size, std::forward<decltype(func)>(func));
+        },
+        [this](u64 address, u8* destination, u64 size) { device_memory.ReadBlockUnsafe(address, destination, size); });
+    return result;
 }
 
 template <class P>
@@ -2252,8 +2295,9 @@ VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding(B
     }
     buffer.MarkUsage(buffer.Offset(binding.device_addr), use.used);
     if (is_written) {
-        // A native binding marks its window, not all it binds (inventory 7.9.19); zero is the whole size.
-        MarkWrittenBuffer(binding.buffer_id, binding.device_addr, use.mark, needs_sync);
+        // A native binding marks its window, not all it binds (inventory 7.9.19); zero is the whole size. The consumer
+        // of GPU-written command lists gets the whole reach too (docs/gpu-produced-data-plan.md 15.13 step 2).
+        MarkWrittenBuffer(binding.buffer_id, binding.device_addr, use.mark, needs_sync, binding.size);
     }
     return use;
 }
