@@ -53,6 +53,23 @@ enum class DegradationSeverity : u8 {
       "register value with no write on some path, emitted as OpUndef (S16.16 H3, S16.18)")                             \
     X(UndefinedU1, "undefined_u1", Informational, true,                                                                \
       "predicate or flag with no write on some path, emitted as OpUndef (S16.16 H3, S16.18)")                          \
+    /* Maxwell frontend (the translation of each instruction, also of the lowered native programs). */                \
+    X(MaskedMoveSkipped, "masked_move_skipped", Image, false,                                                          \
+      "MOV with a lane mask other than 0xf and 0x1 skipped: the destination keeps its old value (S16.16 M-10)")       \
+    X(VoteVtgSkipped, "vote_vtg_skipped", Image, false,                                                                \
+      "VOTE of a vertex, tessellation or geometry program translated to nothing (S16.16 M-10)")                        \
+    X(LocalStoreOutOfBoundsDropped, "local_store_out_of_bounds_dropped", Image, false,                                 \
+      "local memory store at an immediate offset past the program's local memory size dropped")                        \
+    X(SpecialRegisterAffinityZero, "special_register_affinity_zero", Informational, false,                             \
+      "SR_AFFINITY read as zero, the value the hardware returns by default")                                           \
+    X(SpecialRegisterUnknownZero, "special_register_unknown_zero", Image, false,                                       \
+      "special register the translation does not know read as zero")                                                  \
+    X(SwizzledAddNdvIgnored, "swizzled_add_ndv_ignored", Image, false,                                                 \
+      "FSWZADD with the NDV mode bit translated as without it")                                                        \
+    X(ActiveMaskInstructionSkipped, "active_mask_instruction_skipped", Image, false,                                   \
+      "SAM or RAM (set or restore the active mask) translated to nothing")                                             \
+    X(DemoteCombinationSkipped, "demote_combination_skipped", Image, false,                                            \
+      "demotes of a program with more than one return not combined, although the host needs the demote reorder")       \
     /* IR passes. */                                                                                                   \
     X(StorageTrackedWithoutBias, "storage_tracked_without_bias", Informational, false,                                 \
       "global access bound to a storage buffer found only by tracking without the address bias")                      \

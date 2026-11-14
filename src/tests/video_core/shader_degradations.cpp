@@ -21,6 +21,10 @@
 #include "shader_recompiler/frontend/ir/basic_block.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/frontend/ir/program.h"
+#include "shader_recompiler/frontend/maxwell/control_flow.h"
+#include "shader_recompiler/frontend/maxwell/structured_control_flow.h"
+#include "shader_recompiler/frontend/maxwell/translate/impl/impl.h"
+#include "shader_recompiler/frontend/maxwell/translate_program.h"
 #include "shader_recompiler/host_translate_info.h"
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/object_pool.h"
@@ -222,6 +226,146 @@ TEST_CASE("The VertexB degradations join the merged program's", "[degradations]"
     a.Join(b);
     REQUIRE(a.Count(Degradation::LoopSafetyGuard) == 3);
     REQUIRE(a.Count(Degradation::DemoteAsKill) == 1);
+}
+
+// ---- Maxwell frontend ----
+
+namespace {
+/// One instruction through the Maxwell translator, as Translate runs it: the degradations it recorded.
+Shader::Degradations TranslateOne(const std::function<void(Shader::Maxwell::TranslatorVisitor&)>& run,
+                                  u32 local_size = 0) {
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    EmptyEnvironment env;
+    env.local_size = local_size;
+    Shader::Degradations degradations;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block, degradations};
+    run(visitor);
+    return degradations;
+}
+
+void RequireOnlyRecorded(const Shader::Degradations& degradations, Degradation expected, u32 count) {
+    for (const auto& entry : Shader::DEGRADATIONS) {
+        INFO(entry.name);
+        REQUIRE(degradations.Count(entry.id) == (entry.id == expected ? count : 0U));
+    }
+}
+} // Anonymous namespace
+
+TEST_CASE("A MOV with a lane mask other than 0xf and 0x1 is counted (M-10)", "[degradations]") {
+    // MOV R1, R2 with the mask in bits 39..42 (MOV_reg) or 12..15 (MOV32I).
+    for (const u64 mask : {0xfULL, 0x1ULL, 0x3ULL}) {
+        const u64 insn{0x5c98000000000001ULL | (u64{2} << 20) | (mask << 39)};
+        const auto degradations = TranslateOne([&](auto& v) { v.MOV_reg(insn); });
+        INFO("mask " << mask);
+        RequireOnlyRecorded(degradations, Degradation::MaskedMoveSkipped, mask == 0x3 ? 1U : 0U);
+    }
+    const auto immediate = TranslateOne([](auto& v) { v.MOV32I(0x0100000000000001ULL | (u64{0x5} << 12)); });
+    RequireOnlyRecorded(immediate, Degradation::MaskedMoveSkipped, 1);
+}
+
+TEST_CASE("A VOTE of a vertex, tessellation or geometry program is counted (M-10)", "[degradations]") {
+    RequireOnlyRecorded(TranslateOne([](auto& v) { v.VOTE_vtg(0x50e0000000000000ULL); }), Degradation::VoteVtgSkipped, 1);
+    // The fragment and compute form translates.
+    RequireOnlyRecorded(TranslateOne([](auto& v) { v.VOTE(0x50d8000000000000ULL | 0xffULL); }), Degradation::VoteVtgSkipped,
+                        0);
+}
+
+TEST_CASE("A local store past the local memory size is counted", "[degradations]") {
+    // STL.32 [RZ + offset], R1 with 0x100 bytes of local memory.
+    const auto stl = [](u32 offset) {
+        return 0xef50000000000001ULL | (u64{0xff} << 8) | (u64{offset} << 20) | (u64{4} << 48);
+    };
+    RequireOnlyRecorded(TranslateOne([&](auto& v) { v.STL(stl(0x10)); }, 0x100), Degradation::LocalStoreOutOfBoundsDropped,
+                        0);
+    RequireOnlyRecorded(TranslateOne([&](auto& v) { v.STL(stl(0x100)); }, 0x100),
+                        Degradation::LocalStoreOutOfBoundsDropped, 1);
+}
+
+TEST_CASE("Special registers read as zero are counted: affinity apart from the unknown ones", "[degradations]") {
+    const auto s2r = [](u64 special_register) { return 0xf0c8000000000001ULL | (special_register << 20); };
+    RequireOnlyRecorded(TranslateOne([&](auto& v) { v.S2R(s2r(33)); }), Degradation::SpecialRegisterUnknownZero, 0); // TID
+    RequireOnlyRecorded(TranslateOne([&](auto& v) { v.S2R(s2r(28)); }), Degradation::SpecialRegisterAffinityZero, 1);
+    RequireOnlyRecorded(TranslateOne([&](auto& v) { v.S2R(s2r(84)); }), Degradation::SpecialRegisterUnknownZero, 1);
+}
+
+TEST_CASE("FSWZADD with the NDV bit is counted", "[degradations]") {
+    for (const u64 ndv : {0ULL, 1ULL}) {
+        const u64 insn{0x50f8000000000001ULL | (u64{2} << 8) | (u64{3} << 20) | (ndv << 38)};
+        RequireOnlyRecorded(TranslateOne([&](auto& v) { v.FSWZADD(insn); }), Degradation::SwizzledAddNdvIgnored,
+                            static_cast<u32>(ndv));
+    }
+}
+
+TEST_CASE("SAM and RAM, translated to nothing, are counted", "[degradations]") {
+    RequireOnlyRecorded(TranslateOne([](auto& v) {
+                            v.SAM(0xe370000000000000ULL);
+                            v.RAM(0xe380000000000000ULL);
+                        }),
+                        Degradation::ActiveMaskInstructionSkipped, 2);
+}
+
+TEST_CASE("Demotes of a program with more than one return, not combined for a host that needs it, are counted",
+          "[degradations]") {
+    // Fragment: @P0 KIL; @P1 EXIT; EXIT (two returns), with and without the second return, and with and without the
+    // host's need of the demote reorder.
+    constexpr u64 Kil = 0xe33000000000000fULL;
+    constexpr u64 Exit = 0xe30000000000000fULL;
+    for (const bool two_exits : {false, true}) {
+        for (const bool reorder : {false, true}) {
+            std::vector<u64> code(0x50 / 8);
+            std::vector<u64> words{Kil | (u64{0} << 16)};
+            if (two_exits) words.push_back(Exit | (u64{1} << 16));
+            words.push_back(Exit | (u64{7} << 16));
+            for (const u64 word : words) {
+                if ((code.size() * 8) % 32 == 0) code.push_back(0);
+                code.push_back(word);
+            }
+            class ExitEnvironment final : public EmptyEnvironment {
+            public:
+                explicit ExitEnvironment(const std::vector<u64>& code_) : code{code_} { stage = Stage::Fragment; }
+                u64 ReadInstruction(u32 address) override { return code.at(address / 8); }
+                const std::vector<u64>& code;
+            } env{code};
+            Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+            Shader::ObjectPool<IR::Inst> inst_pool;
+            Shader::ObjectPool<IR::Block> block_pool;
+            Shader::Maxwell::Flow::CFG cfg{env, flow_pool, 0x50};
+            Shader::HostTranslateInfo host;
+            host.needs_demote_reorder = reorder;
+            Shader::Degradations degradations;
+            (void)Shader::Maxwell::BuildASL(inst_pool, block_pool, env, cfg, host, degradations);
+            INFO("two exits " << two_exits << " reorder " << reorder);
+            RequireOnlyRecorded(degradations, Degradation::DemoteCombinationSkipped, two_exits && reorder ? 1U : 0U);
+        }
+    }
+}
+
+TEST_CASE("A frontend degradation reaches the program's Info through TranslateProgram", "[degradations]") {
+    // The carrier: TranslateProgram passes program.info.degradations to BuildASL, which passes it to every Translate.
+    // A compute program: a MOV with mask 0x3 and the EXIT.
+    constexpr u64 MaskedMove = 0x5c98000000000001ULL | (u64{2} << 20) | (u64{0x3} << 39);
+    constexpr u64 Exit = 0xe30000000000000fULL | (u64{7} << 16);
+    std::vector<u64> code(0x50 / 8);
+    for (const u64 word : {MaskedMove, Exit}) {
+        if ((code.size() * 8) % 32 == 0) code.push_back(0);
+        code.push_back(word);
+    }
+    class CodeEnvironment final : public EmptyEnvironment {
+    public:
+        explicit CodeEnvironment(const std::vector<u64>& code_) : code{code_} { stage = Stage::Compute; }
+        bool HasNativeRegisterCopies() const override { return false; }
+        u64 ReadInstruction(u32 address) override { return code.at(address / 8); }
+        std::array<u32, 3> WorkgroupSize() const override { return {32, 1, 1}; }
+        const std::vector<u64>& code;
+    } env{code};
+    Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+    Shader::ObjectPool<IR::Inst> inst_pool;
+    Shader::ObjectPool<IR::Block> block_pool;
+    Shader::Maxwell::Flow::CFG cfg{env, flow_pool, 0x50};
+    Shader::HostTranslateInfo host;
+    const IR::Program program{Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host)};
+    REQUIRE(Count(program.info, Degradation::MaskedMoveSkipped) == 1);
 }
 
 // ---- IR passes ----

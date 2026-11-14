@@ -18,7 +18,8 @@ void MOV(TranslatorVisitor& v, u64 insn, const IR::U32& src, bool is_mov32i = fa
 
     u64 mask = is_mov32i ? mov.mov32i_mask : mov.mask;
     if (mask != 0xf && mask != 0x1) {
-        LOG_WARNING(Shader, "(STUBBED) Masked Mov");
+        // S16.16 M-10: the destination keeps its old value.
+        v.Degrade(Degradation::MaskedMoveSkipped);
         return;
     }
     v.X(mov.dest_reg, src);
