@@ -7,7 +7,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | # | Item | Estado | Onde |
 | --- | --- | --- | --- |
 | V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=idle|force`) | `entregue` (`dd05584e..05b43bd8`; espera revisão do diff e o build do usuário) | V1.1 a V1.3 |
-| V2 | **caminho de apagar imagem e vida da imagem apagada** (portes de `dbd9572a`, `3871de9d`; depois `75385e99`, `446c34aa`) | V2.1 `em implementação` (desenho curto do planejador); V2.2 `aberto` | V2.1 |
+| V2 | **caminho de apagar imagem e vida da imagem apagada** (portes de `dbd9572a`, `3871de9d`; depois `75385e99`, `446c34aa`) | V2.1 `entregue` (`1f7e5ce5..3a2cc6d9`; espera revisão do diff e o build do usuário); V2.2 `aberto` | V2.1, V2.1.1 |
 | V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | `aberto` | V2 |
 | V4 | medida de carga e engasgo de shader (P7): o que os relatórios de 10 s de `TranslationReport` já dão e o que falta (compute, etapas, cache em disco) | `aberto` | V4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
@@ -259,3 +259,95 @@ limiares do coletor, o que é apagado. **Windows:** a linha nova de custo por im
 andando; quedas por minuto contra o `dev`. **O que derrubaria:** o custo medido por imagem já ser pequeno aqui (aí o
 ganho é nenhum e o item fecha só com a medida).
 
+
+### V2.1.1 Relato: o caminho de apagar imagem, medida, `Invalidate` preguiçoso e índice reverso (codador, 2026-11-14; `1f7e5ce5..3a2cc6d9`)
+
+```text
+Item: V2.1. Commits: `1f7e5ce5..3a2cc6d9` (3 commits de código) e o commit deste relato, branch `speed`. Relato: `speed-round.md` V2.1.1.
+Harnesses: cq-harness (estendido): dt 2 casos / 452.627 asserções, vdi 2 casos / 1.648.304 asserções, mais pfr 7, fmc 1 e fil 8 casos como antes; -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12, saída 0. storage-cache-harness (lê `back_thread_stats.cpp`): 28 casos, 18 execuções verdes. test_perf_report.py: 28 testes OK.
+Mutações: dt 4 de 4 e vdi 5 de 5 derrubadas por asserção (controle 0 de 2 em cada); as 21 antigas do cq-harness continuam derrubadas (cq4 8, cq5 3, c2 10).
+msvc-check: msvc-check: 8 file(s): 8 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 1 non-C++ file(s) out of scope (base `4aa2d554`).
+Não compilou na nuvem: `back_thread_stats.cpp`; `texture_cache.h` e `texture_cache_base.h` (só pelos `vk_`/`gl_` caches); os casos novos compilam os cabeçalhos puros, não os dois sítios do cache.
+Só o Windows confirma: build MSVC; o item (13) da linha `View resolution (P8)` no Ocarina andando, antes (`1f7e5ce5`) e depois (`3a2cc6d9`); imagem sem textura velha depois do coletor; quedas por minuto contra o `dev`.
+Custo esperado: menos trabalho por imagem apagada e por invalidação de escala; a mais, um teste de bool por `Read` de tabela de imagem (caminho por textura de cada draw) e um registro por entrada nova do mapa de views. Medida: a linha (13) e o tempo de quadro do Ocarina andando.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+**O que mudou (verificado no diff):**
+
+- `1f7e5ce5`, a medida: `back_thread_stats.h` ganha `image_delete_ticks[3]` e `image_delete_timed`; `DeleteImage`, só com
+  as estatísticas ligadas, lê o relógio cinco vezes (depois do bloco de estatísticas que já existia) e soma (a) a volta
+  pelos canais (carimbo e `Invalidate` das duas tabelas), (b) `RemoveImageViewReferences`, (c) o resto. Só conta a
+  deleção que chega ao fim de `DeleteImage`; o `InvalidateScale`, que também carimba e varre, **não** é cronometrado. A
+  linha `View resolution (P8)` mantém o texto e ganha no fim, exatamente:
+  `. (13) image deletions timed {:.0f}/s, us per deleted image: the channel tables (validation stamp and invalidation) {:.2f}, the view references {:.2f}, the rest of the deletion {:.2f} (five clock reads per deletion, included)`.
+  Custo dos relógios: cinco leituras de TSC sem serialização por imagem apagada (dezenas de ns no total, dentro das
+  partes medidas); a 230 imagens/s, bem abaixo de 0,01 ms/s. Desligadas, cinco testes de um bool por deleção.
+- `75f07a8d`, porte de `dbd9572a`: `DescriptorTable::Invalidate` só marca; o próximo `Read` zera o bitmap; `Refresh`
+  (que zera tudo) desfaz a marca. `Read` vira molde no gerenciador de memória (como no Lichii), para o teste rodar a
+  classe real com uma memória substituta; o cache continua passando `Tegra::MemoryManager`. O carimbo `CORRUPT_ID` fica
+  sob `#ifndef NDEBUG` nos dois sítios (`InvalidateScale` e `DeleteImage`).
+- `3a2cc6d9`, porte de `3871de9d`: `view_descriptor_index.h` (puro): por view, as entradas (canal, descritor)
+  gravadas para ela; `Remove` apaga, das views removidas, as entradas dos canais ativos que ainda apontam para elas, e
+  esquece a view. `TextureCache::image_view_descriptors`; `VisitImageView` grava onde a entrada entra no mapa (menos a
+  view nula); `RemoveImageViewReferences` chama `Remove`.
+
+**Caso achado em que o resultado observável mudaria, e o que foi feito (para o planejador conferir).** O porte literal de
+`dbd9572a` mudaria dois leitores do bitmap fora do `Read`: as estatísticas de `VisitImageView` (`read_before`,
+`texture_cache.h`, antes do `Read`) e `CaptureBank` (`texture_cache.h`, banco de views e de samplers), que liam
+`read_descriptors` direto. Com a limpeza adiada, depois de um `Invalidate` eles veriam bits ainda não zerados: as
+estatísticas contariam "reescrita" no lugar de "primeira leitura", e `CaptureBank` aceitaria uma captura que hoje recusa
+(quando uma imagem é apagada entre os `Read` do draw e o `StoreViewBank`). Não parei: acrescentei
+`DescriptorTable::IsRead(index)`, que responde como o bitmap antigo (falso com a marca posta), e troquei os dois leitores
+por ele. O resultado de todo `Read`, de `IsRead` e das cópias das entradas é o de antes, e é o que o teste diferencial
+confere. O Lichii (`descriptor_table.h` e o `MemoizeTextures` de `texture_cache.h`) faz o mesmo: o leitor do banco
+consulta `invalidated`. Se o planejador preferir parar aqui e decidir, `75f07a8d` sai sozinho (o `3a2cc6d9` não depende
+dele).
+
+**Leitores conferidos (grep em `src/video_core`, `4aa2d554`):**
+
+| O que mudou | Quem lê | Conclusão |
+| --- | --- | --- |
+| `ENABLE_VALIDATION` | `vk_texture_cache.h` e `gl_texture_cache.h` (definem `true`), `texture_cache_base.h` (repassa), os dois laços de carimbo em `texture_cache.h` | só os dois carimbos usam; em release eles não rodam mais, em depuração rodam como antes |
+| `CORRUPT_ID` | os laços de carimbo; `UpdateRenderTargets` (`tmp_color_images`, `tmp_depth_image`: outro uso, ids de imagem) | o outro uso não lê `image_view_ids` dos canais e não muda |
+| `image_view_ids` do canal | escrito só em `VisitImageView` (`insert_or_assign` nos dois ramos do `is_new`), lido só no ramo `!is_new` | o ramo `!is_new` exige o bit do índice posto desde a última invalidação, e o `Read` que pôs o bit escreveu a entrada: o valor carimbado (ou o id velho, sem carimbo) nunca é lido. Os `image_view_ids` de `vk_rasterizer.h`, `gl_rasterizer.h` e `ImageBase` são outros membros |
+| `DescriptorTable::Invalidate` | só os dois laços (`InvalidateScale`, `DeleteImage`), nas tabelas de imagem; as de sampler nunca são invalidadas | efeito igual pelo `Read` e pelo `IsRead` |
+| bitmap `read_descriptors` e `descriptors` | `Read`, `Refresh`, `read_before` de `VisitImageView`, `CaptureBank`; `BankTableMatches`, `TryReuseViewBank` e `StoreViewBank` leem só endereço e limite | os dois leitores do bitmap passam por `IsRead`; `descriptors` não muda com a invalidação nas duas formas |
+| `image_views` do canal | escrito em `VisitImageView` (`try_emplace`) e apagado em `RemoveImageViewReferences`; nenhum outro escritor nem limpeza | todo valor que entra é gravado no índice (menos a view nula, que é o slot 0 feito no construtor, não está em nenhuma `ImageBase::image_view_ids` e nunca é removida); canal apagado deixa o mapa; canal recriado no slot ganha mapa novo (`ChannelSetupCaches::CreateChannel`); as views só são apagadas de `slot_image_views` em `InvalidateScale` e `DeleteImage`, ambas depois de `RemoveImageViewReferences`; as views de buffer (`CreateImageView`, tipo buffer) nunca são apagadas, e o registro delas fica como a entrada fica |
+
+**Thread, dono, lock:** `image_view_descriptors` mora ao lado de `image_views`, é lido e escrito só nos mesmos dois
+lugares, sob o lock do cache de texturas; nada novo de thread ou dono. A marca `invalidated` é da tabela, como o bitmap.
+
+**OpenGL:** compartilha `texture_cache.h`, `texture_cache_base.h` e `descriptor_table.h`; muda o mesmo e dá o mesmo
+resultado. Build de depuração (sem `NDEBUG`): o carimbo continua.
+
+**Lacunas locais decididas:** (1) `IsRead` acima; (2) `Read` como molde no gerenciador de memória, para o teste
+diferencial rodar o código real (forma do Lichii); (3) o índice reverso num cabeçalho puro com `Record`/`Remove` e o mapa
+do canal dado por função, no lugar dos laços no próprio `texture_cache.h` (pedido do prompt); (4) a view nula fica fora
+do índice no chamador, como na referência; (5) o harness: **estendi o `cq-harness`** (procurei em `code-index.md`,
+`tools/README.md` e `AGENTS.md` 6). O `clear-cover-harness` é o dos cabeçalhos puros do cache de texturas, mas compila
+sem o fmt 12; o `descriptor_table.h` puxa `memory_manager.h` → `common/logging.h`, que só compila com o fmt 12 que o
+`cq-harness` já traz (`fmt.sh`), e o `Read` é caminho quente por textura de draw, a área dele. Os dois testes também
+entram no `tests.exe` (`src/tests/CMakeLists.txt`). O mapa do teste do índice usa um hash local de `TICEntry`
+(`std::hash<TICEntry>` está em `texture.cpp`, que o harness não liga). (6) A medida cronometra só `DeleteImage`.
+
+**Mutações (cada uma derrubada pelos dois casos, salvo dito):** dt: `Read` sem a limpeza; `Invalidate` vazio; `IsRead`
+ignora a marca; `Read` limpa e não tira a marca. vdi: mexe em canal inativo; apaga entrada que aponta para outra view;
+não esquece a view (só o caso dirigido derruba: sem efeito no mapa, só em memória); não grava; segue só o primeiro
+registro (só o caso aleatório derruba). Mutação equivalente, fora da lista: `Refresh` sem desfazer a marca (o bitmap já
+está zerado, o próximo `Read` zera de novo). **O teste diferencial passaria também com o código de antes** (o oráculo é
+o código de antes): a prova de que ele pega uma forma preguiçosa errada são as mutações.
+
+**Não rodou e por quê:** nenhum harness compila os dois sítios do cache (`VisitImageView` grava, `RemoveImageViewReferences`
+remove; `IsRead` nos leitores): só o build do usuário; `clear-cover-harness` (não toca o código mudado); Windows, build
+MSVC, jogo, A/B.
+
+**O que ficou suposição da referência:** que o tempo por imagem apagada aqui seja relevante (a referência mediu noutro
+jogo, com 5 canais e ~5.000 entradas; o Ocarina tem poucos canais); a linha (13) decide. Que o carimbo não proteja nada
+em release: verificado aqui pelo caminho de leitura, não só aceito da referência.
+
+**Pedido ao Windows (o que a rodada precisa mostrar):** duas partidas do Ocarina andando, `EDEN_BACK_THREAD_STATS=1`, uma
+em `1f7e5ce5` (antes, só a medida) e uma em `3a2cc6d9`, no mesmo dia: o item (13) por imagem nas três partes (o esperado
+é a primeira e a segunda caírem perto de zero); imagens apagadas por segundo parecidas nas duas; nenhuma textura velha ou
+errada depois de o coletor agir; quedas por minuto e `1% low` contra o `dev`.
