@@ -242,6 +242,7 @@ add_library(shader_recompiler STATIC
     program_header.h
     runtime_info.h
     shader_info.h
+    translation_revision.h
     varying_state.h)
 
 if (ENABLE_OPENGL)
