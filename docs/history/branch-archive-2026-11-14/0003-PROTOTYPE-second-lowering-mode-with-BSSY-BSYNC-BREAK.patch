@@ -1,0 +1,719 @@
+From e135888014d7658fde916e959c25b539a5c5cdd5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 12 Nov 2026 12:16:07 +0000
+Subject: [PATCH] PROTOTYPE: second lowering mode with BSSY/BSYNC/BREAK as
+ no-ops (S15.16)
+
+Not for dev. Investigation prototype for docs/native-shader-gaps.md S15.15/S15.16:
+- LowerToMaxwell retries a program the token model refuses at a barrier
+  ("native barrier cancellation exit path" / "... mode") with BSSY, BSYNC
+  and BREAK emitting nothing; the native BSSY/BSYNC pairing is still
+  checked, and a full-mask WARPSYNC keeps the MEMBAR the token mode emits
+  at an outer join.
+- LDC indexed accepts width 2 (U16), forwarded as Maxwell's LDC.U16.
+- I2F.U16 from the high half (0x306, bits 60-61 == 1) passes Maxwell's
+  byte selector 2, not 1 (the Maxwell frontend throws on U16 selector 1).
+- tools/native-lowering-diff/s15b2b-proto: drivers that lower the dump,
+  translate to IR with the real frontend, and compare the per-thread CFG
+  of both modes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011CXf4YrJaXwF48DpJkdB6W
+---
+ .../frontend/ampere/lower_to_maxwell.h        |  65 ++++-
+ .../s15b2b-proto/cfg_cmp.cpp                  | 239 ++++++++++++++++++
+ .../s15b2b-proto/hash.cpp                     |  26 ++
+ .../s15b2b-proto/ir_drv.cpp                   | 169 +++++++++++++
+ .../native-lowering-diff/s15b2b-proto/run.sh  |  42 +++
+ .../s15b2b-proto/tables.h                     |  40 +++
+ 6 files changed, 570 insertions(+), 11 deletions(-)
+ create mode 100644 tools/native-lowering-diff/s15b2b-proto/cfg_cmp.cpp
+ create mode 100644 tools/native-lowering-diff/s15b2b-proto/hash.cpp
+ create mode 100644 tools/native-lowering-diff/s15b2b-proto/ir_drv.cpp
+ create mode 100644 tools/native-lowering-diff/s15b2b-proto/run.sh
+ create mode 100644 tools/native-lowering-diff/s15b2b-proto/tables.h
+
+diff --git a/src/shader_recompiler/frontend/ampere/lower_to_maxwell.h b/src/shader_recompiler/frontend/ampere/lower_to_maxwell.h
+index 194a8c58..777d3ea5 100644
+--- a/src/shader_recompiler/frontend/ampere/lower_to_maxwell.h
++++ b/src/shader_recompiler/frontend/ampere/lower_to_maxwell.h
+@@ -31,6 +31,10 @@ struct LoweredProgram {
+     std::string_view error;
+     /// FSWZADD 0xeb forms lowered as a negated table entry (native-shader-gaps.md S15.7, a declared mitigation).
+     u32 relaxed_swizzled_moves{};
++    /// PROTOTYPE (S15.16): the program was lowered in the second mode, BSSY/BSYNC/BREAK as no-ops, after the token
++    /// model refused one of its barriers; barrier_noops counts the dropped instructions.
++    bool barrier_noop_mode = false;
++    u32 barrier_noops{};
+ 
+     explicit operator bool() const { return error.empty(); }
+ };
+@@ -43,8 +47,9 @@ struct LoweredProgram {
+ // uniform_floor: the lowest register of the extended uniform bank the reserve must cover (216: none known).
+ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std::span<const u32> verified_traps,
+                                          bool allow_register_spills, bool geometry, u64 native_code_address,
+-                                         u32 uniform_floor) {
++                                         u32 uniform_floor, bool barrier_noop = false) {
+     LoweredProgram result;
++    result.barrier_noop_mode = barrier_noop;
+     struct Relocation { u32 output_index; s64 target; bool call = false; u32 output_target = ~0U; };
+     std::vector<Relocation> relocations;
+     std::vector<u32> barrier_tokens;
+@@ -52,9 +57,10 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
+     std::vector<u32> cancellation_parent_scopes;
+     std::vector<s64> barrier_targets;
+     std::vector<u32> validated_barrier_cancellations;
++    std::vector<u32> noop_scopes; // PROTOTYPE (S15.16): native BSSY tokens open in the second mode
+     s64 last_outer_sync_target = -1;
+     u32 last_outer_sync_token = ~0U;
+-    const bool has_barrier_break = std::any_of(code.begin(), code.end(), [](const auto& instruction) {
++    const bool has_barrier_break = !barrier_noop && std::any_of(code.begin(), code.end(), [](const auto& instruction) {
+         return instruction.Bits(0, 12) == 0x942;
+     });
+     const bool has_indirect_branch = std::any_of(code.begin(), code.end(), [](const auto& instruction) {
+@@ -1349,7 +1355,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
+             // shaders). The numbering is the SM70 encoding's (NAK sm70_encode.rs OpLdc: 78-79, 0 / .il 1 / .is 2 / .isl 3)
+             // and the Maxwell LDC field at bit 44; Eden's Maxwell LDC lowers only 0 and 2 (.IL/.ISL throw), so only those pass.
+             const u32 width = insn.Bits(73, 3), mode = insn.Bits(78, 2);
+-            if ((width != 0 && width != 4 && width != 5) || (mode != 0 && mode != 2) || insn.Bits(91, 1) ||
++            if ((width != 0 && width != 2 && width != 4 && width != 5) || (mode != 0 && mode != 2) || insn.Bits(91, 1) ||
+                 insn.Bits(54, 5) >= 18 ||
+                 (width == 5 && ((dest & 1) || dest >= 254))) return fail(index, "native indexed constant load mode");
+             emit(base(0xef90000000000000ULL) | (u64{insn.Bits(24, 8)} << 8) |
+@@ -3133,7 +3139,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
+                 return fail(index, "native byte-to-float conversion mode");
+             emit(base(0x5cb8000000000000ULL) | (u64{2} << 8) | (u64{size} << 10) |
+                  (u64{insn.Bits(74, 1)} << 13) | (u64{insn.Bits(78, 2)} << 39) |
+-                 (u64{selector} << 41) | (u64{insn.Bits(32, 8)} << 20));
++                 (u64{size == 1 ? selector * 2 : selector} << 41) | (u64{insn.Bits(32, 8)} << 20));
+             break;
+         }
+         case 0x245: case 0xa45: case 0xc45: { // I2FP.F32.U32
+@@ -3869,6 +3875,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
+         case 0x948: { // Full-mask warp sync at an existing outer reconvergence point.
+             const bool full_mask_sync = insn.words[0] == 0x7948 && insn.words[1] == 0xffffffff &&
+                 insn.words[2] == 0x03800000;
++            // PROTOTYPE (S15.16): with no reconvergence tokens there is no outer join to check against; a full-mask
++            // WARPSYNC keeps the memory ordering the token mode gives it at an outer join, and nothing else.
++            if (barrier_noop && full_mask_sync) {
++                ++result.barrier_noops;
++                emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
++                break;
++            }
+             if (!full_mask_sync || index == 0 ||
+                 code[index - 1].words[0] != ((last_outer_sync_token << 16) | 0x7941) || !barrier_tokens.empty() ||
+                 last_outer_sync_target != s64{index} * 16) {
+@@ -3907,6 +3920,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
+             break;
+         }
+         case 0x942: { // Cancel every inner scope before an exit that reaches the outer sync.
++            if (barrier_noop) {
++                // PROTOTYPE (S15.16): the scope it leaves must be open (a malformed program still refuses).
++                if (std::ranges::find(noop_scopes, insn.Bits(16, 4)) == noop_scopes.end())
++                    return fail(index, "native barrier cancellation scope");
++                ++result.barrier_noops;
++                break;
++            }
+             if (std::ranges::find(validated_barrier_cancellations, index) != validated_barrier_cancellations.end()) break;
+             if (barrier_tokens.size() < 2) return fail(index, "native barrier cancellation mode");
+             if (!barrier_sync_scopes.back() && barrier_sync_scopes[barrier_sync_scopes.size() - 2] &&
+@@ -4129,6 +4149,21 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
+             break;
+         }
+         case 0x947: case 0x945: case 0x941: { // BRA / BSSY B0 / BSYNC B0
++            if (barrier_noop && opcode != 0x947) {
++                // PROTOTYPE (S15.16): no Maxwell token, but the native pairing is still checked, as in the token mode.
++                const u32 token = insn.Bits(16, 4);
++                if (opcode == 0x945) {
++                    if (noop_scopes.size() >= 16U || std::ranges::find(noop_scopes, token) != noop_scopes.end() ||
++                        insn.Bits(12, 4) != 7) return fail(index, "native nested reconvergence token");
++                    noop_scopes.push_back(token);
++                } else {
++                    if (noop_scopes.empty() || noop_scopes.back() != token || insn.Bits(12, 4) != 7)
++                        return fail(index, "native reconvergence token");
++                    noop_scopes.pop_back();
++                }
++                ++result.barrier_noops;
++                break;
++            }
+             if (opcode == 0x947 && (insn.words[2] & ~0x3ffffU) == 0x0b800000U) {
+                 // BRA.DIV Ur: the warp-uniformity shortcut around a library shuffle (VOTEU, BRA.DIV, inline
+                 // SHFL or call). Lanes are emulated together, so the shortcut is always taken; the
+@@ -4243,13 +4278,21 @@ inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
+                                      std::span<const u32> verified_traps = {}, bool allow_register_spills = false,
+                                      bool geometry = false, u64 native_code_address = 0) {
+     // Each retry lowers the floor strictly (it stays above R168), so this ends after at most 48 passes.
+-    u32 floor = 216;
+-    for (;;) {
+-        LoweredProgram result = LowerToMaxwellPass(code, verified_traps, allow_register_spills, geometry,
+-                                                   native_code_address, floor);
+-        if (result.uniform_floor_needed >= floor) return result;
+-        floor = result.uniform_floor_needed;
+-    }
++    const auto lower = [&](bool barrier_noop) {
++        u32 floor = 216;
++        for (;;) {
++            LoweredProgram result = LowerToMaxwellPass(code, verified_traps, allow_register_spills, geometry,
++                                                       native_code_address, floor, barrier_noop);
++            if (result.uniform_floor_needed >= floor) return result;
++            floor = result.uniform_floor_needed;
++        }
++    };
++    LoweredProgram result = lower(false);
++    // PROTOTYPE (S15.16): only a program the token model refused at a barrier is lowered again in the second mode.
++    if (!result && (result.error == "native barrier cancellation exit path" ||
++                    result.error == "native barrier cancellation mode"))
++        return lower(true);
++    return result;
+ }
+ 
+ } // namespace Shader::Ampere
+diff --git a/tools/native-lowering-diff/s15b2b-proto/cfg_cmp.cpp b/tools/native-lowering-diff/s15b2b-proto/cfg_cmp.cpp
+new file mode 100644
+index 00000000..30c6126f
+--- /dev/null
++++ b/tools/native-lowering-diff/s15b2b-proto/cfg_cmp.cpp
+@@ -0,0 +1,239 @@
++// Prototype check for S15.16: for every native program both modes lower, compare the per-thread control flow the real
++// Maxwell CFG builds, at native-instruction granularity, with BSSY/BSYNC/BREAK transparent, and the words each other
++// native instruction emits (branch displacements masked). Prints one line per program: name same|diff <detail>.
++#include <cstdio>
++#include <cstdlib>
++#include <functional>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <map>
++#include <set>
++#include <sstream>
++#include <string>
++#include <vector>
++#include "shader_recompiler/environment.h"
++#include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
++#include "shader_recompiler/frontend/ampere/program_address_map.h"
++#include "shader_recompiler/frontend/maxwell/control_flow.h"
++#include "shader_recompiler/object_pool.h"
++#include "tables.h"
++using namespace Shader;
++using Native = Ampere::Instruction;
++
++class Env final : public Environment {
++public:
++    Env(const std::vector<u64>& c, std::vector<u32> t) : code{c}, table{std::move(t)} {
++        std::memset(&sph, 0, sizeof(sph)); stage = Stage::Compute; start_address = 0; is_proprietary_driver = true;
++    }
++    bool HasNativeRegisterCopies() const override { return true; }
++    u64 ReadInstruction(u32 a) override { return code.at(a / 8); }
++    u32 TranslateProgramAddress(u32 a) const override {
++        if (std::getenv("CFG_LOG")) std::printf("  translate %x\n", a);
++        auto t = Ampere::NativeProgramAddress(code, a);
++        if (!t) throw std::logic_error("bad target"); return *t;
++    }
++    u32 ReadCbufValue(u32 bank, u32 offset) override {
++        if (auto it = cbuf.find({bank, offset}); it != cbuf.end()) return it->second;
++        return 0; // synthetic handle or constant: compilation only
++    }
++    TextureType ReadTextureType(u32) override { return TextureType::Color2D; }
++    TexturePixelFormat ReadTexturePixelFormat(u32) override { return {}; }
++    bool IsTexturePixelFormatInteger(u32) override { return false; }
++    u32 ReadViewportTransformState() override { return 1; }
++    u32 TextureBoundBuffer() const override { return 2; }
++    u32 LocalMemorySize() const override { return 0x1000; }
++    u32 SharedMemorySize() const override { return 0x8000; }
++    std::array<u32, 3> WorkgroupSize() const override { return {64, 1, 1}; }
++    bool HasHLEMacroState() const override { return false; }
++    std::optional<ReplaceConstant> GetReplaceConstBuffer(u32, u32) override { return {}; }
++    void Dump(u64, u64) override {}
++    const std::vector<u64>& code; std::vector<u32> table; std::map<std::pair<u32, u32>, u32> cbuf;
++};
++
++static Ampere::LoweredProgram Lower(std::span<const Native> code, bool noop) {
++    u32 floor = 216;
++    for (;;) {
++        auto r = Ampere::LowerToMaxwellPass(code, {}, true, false, 0, floor, noop);
++        if (r.uniform_floor_needed >= floor) return r;
++        floor = r.uniform_floor_needed;
++    }
++}
++
++struct Graph {
++    std::set<std::pair<s64, s64>> edges; // native -> native, -1 = exit/return/kill sink
++    std::map<u32, std::vector<u64>> words; // non-transparent native -> emitted words (branch displacement masked)
++    std::string error;
++};
++
++static bool Transparent(const Native& n) {
++    const u32 op = n.Bits(0, 12);
++    return op == 0x945 || op == 0x941 || op == 0x942;
++}
++
++static Graph Build(std::span<const Native> native, const Ampere::LoweredProgram& lowered, const std::vector<BrxTable>& tables) {
++    Graph g;
++    std::vector<u64> code(0x50 / 8);
++    std::map<u32, u32> word_to_lowered; // word index -> lowered instruction index
++    std::map<u32, u32> lowered_to_word;
++    for (u32 k = 0; k < lowered.instructions.size(); ++k) {
++        if ((code.size() * 8) % 32 == 0) code.push_back(0);
++        word_to_lowered[static_cast<u32>(code.size())] = k;
++        lowered_to_word[k] = static_cast<u32>(code.size());
++        code.push_back(lowered.instructions[k]);
++    }
++    code.push_back(0);
++    Ampere::AppendNativeAddressMap(code, lowered.source_instruction_offsets);
++    const auto& off = lowered.source_instruction_offsets;
++    std::vector<s64> owner(lowered.instructions.size(), -1);
++    for (u32 i = 0; i < off.size(); ++i) {
++        const u32 end = i + 1 < off.size() ? off[i + 1] : static_cast<u32>(lowered.instructions.size());
++        for (u32 k = off[i]; k < end; ++k) owner[k] = i;
++    }
++    for (u32 i = 0; i < off.size(); ++i) {
++        if (Transparent(native[i])) continue;
++        const u32 end = i + 1 < off.size() ? off[i + 1] : static_cast<u32>(lowered.instructions.size());
++        auto& w = g.words[i];
++        for (u32 k = off[i]; k < end; ++k) {
++            u64 x = lowered.instructions[k];
++            const u32 top = static_cast<u32>(x >> 52);
++            if (top == 0xe24 || top == 0xe26 || top == 0xe25) x &= ~(u64{0xffffff} << 20);
++            w.push_back(x);
++        }
++    }
++    Env env{code, {}};
++    if (auto e = FillTables(env, env.cbuf, tables, lowered.instructions, lowered.source_instruction_offsets, lowered_to_word); !e.empty()) {
++        g.error = e; return g;
++    }
++    try {
++        ObjectPool<Maxwell::Flow::Block> pool;
++        Maxwell::Flow::CFG cfg{env, pool, 0x50};
++        // Instruction lists per block.
++        std::map<const Maxwell::Flow::Block*, std::vector<u32>> insts;
++        for (const auto& function : cfg.Functions()) {
++            for (const auto& block : function.blocks) {
++                std::vector<u32> list;
++                if (!block.begin.IsVirtual()) {
++                    Maxwell::Location pc = block.begin;
++                    const bool fallthrough = block.end_class == Maxwell::Flow::EndClass::Branch &&
++                        block.branch_true && block.branch_false == nullptr &&
++                        (block.branch_true->begin == block.end || block.branch_true->begin == block.end.Virtual());
++                    const auto add = [&](Maxwell::Location at) {
++                        const u32 w = at.Offset() / 8;
++                        if (auto it = word_to_lowered.find(w); it != word_to_lowered.end()) list.push_back(it->second);
++                    };
++                    while (pc < block.end) { add(pc); ++pc; }
++                    if (!fallthrough && block.end_class != Maxwell::Flow::EndClass::Exit &&
++                        block.end_class != Maxwell::Flow::EndClass::Kill && block.end != block.begin)
++                        add(block.end);
++                    else if (!fallthrough && block.end == block.begin && block.end_class == Maxwell::Flow::EndClass::Branch)
++                        add(block.end);
++                }
++                insts[&block] = list;
++            }
++        }
++        if (const char* d = std::getenv("CFG_DUMP")) {
++            const s64 lo = std::atoll(d), hi = std::atoll(std::strchr(d, ',') + 1);
++            const auto nat = [&](const Maxwell::Flow::Block* x) -> s64 {
++                if (!x) return -9;
++                auto it = word_to_lowered.lower_bound(x->begin.Offset() / 8);
++                return it == word_to_lowered.end() ? -8 : owner[it->second];
++            };
++            for (const auto& [blk, list] : insts) {
++                const s64 n0 = list.empty() ? nat(blk) : owner[list.front()];
++                if (n0 < lo || n0 > hi) continue;
++                std::printf("  block %x..%x natives", blk->begin.Offset(), blk->end.Offset());
++                for (u32 k : list) std::printf(" %lld:%llx", (long long)owner[k], (unsigned long long)(lowered.instructions[k] >> 48));
++                for (auto& ib : blk->indirect_branches) std::printf(" ind->%lld", (long long)nat(ib.block));
++                std::printf(" | class %d true %lld false %lld ind %zu stack-ssy %d\n", (int)blk->end_class, (long long)nat(blk->branch_true),
++                            (long long)nat(blk->branch_false), blk->indirect_branches.size(),
++                            blk->stack.Peek(Maxwell::Flow::Token::SSY) ? (int)blk->stack.Peek(Maxwell::Flow::Token::SSY)->Offset() : -1);
++            }
++        }
++        // First non-transparent native reached from a block's start (through transparent instructions and empty blocks).
++        std::function<void(const Maxwell::Flow::Block*, s64, std::set<const Maxwell::Flow::Block*>&)> reach;
++        const auto successors = [&](const Maxwell::Flow::Block* b, s64 from, std::set<const Maxwell::Flow::Block*>& seen) {
++            using EC = Maxwell::Flow::EndClass;
++            if (b->end_class == EC::Exit || b->end_class == EC::Return || b->end_class == EC::Kill) g.edges.insert({from, -1});
++            if (b->branch_true) reach(b->branch_true, from, seen);
++            if (b->branch_false) reach(b->branch_false, from, seen);
++            for (const auto& ib : b->indirect_branches) reach(ib.block, from, seen);
++            if (b->return_block) reach(b->return_block, from, seen);
++        };
++        reach = [&](const Maxwell::Flow::Block* b, s64 from, std::set<const Maxwell::Flow::Block*>& seen) {
++            const auto& list = insts[b];
++            for (u32 k : list) {
++                const s64 o = owner[k];
++                if (o >= 0 && !Transparent(native[o])) { g.edges.insert({from, o}); return; }
++            }
++            if (!seen.insert(b).second) return;
++            successors(b, from, seen);
++        };
++        for (const auto& [b, list] : insts) {
++            // Sequential edges inside the block, between different non-transparent natives.
++            s64 last = -2;
++            for (u32 k : list) {
++                const s64 o = owner[k];
++                if (o < 0 || Transparent(native[o])) continue;
++                if (last >= -1 && last != o) g.edges.insert({last, o});
++                last = o;
++            }
++            if (last >= 0) { std::set<const Maxwell::Flow::Block*> seen{b}; successors(b, last, seen); }
++        }
++    } catch (const std::exception& e) {
++        g.error = e.what();
++    }
++    return g;
++}
++
++int main(int argc, char** argv) {
++    std::setvbuf(stdout, nullptr, _IOLBF, 0);
++    for (const auto& entry : std::filesystem::directory_iterator(argv[1])) {
++        const auto path = entry.path();
++        const auto name = path.filename().string();
++        if (path.extension() != ".bin") continue;
++        const bool brx = name.find("_brx_stage") != std::string::npos;
++        if (!brx && name.find("_rejected_at_") == std::string::npos) continue;
++        std::ifstream f(path, std::ios::binary);
++        std::vector<char> bytes((std::istreambuf_iterator<char>(f)), {});
++        std::vector<Native> native(bytes.size() / 16);
++        std::memcpy(native.data(), bytes.data(), native.size() * 16);
++        const std::vector<BrxTable> table = brx ? ReadTables(path) : std::vector<BrxTable>{};
++        const auto a = Lower(native, false), b = Lower(native, true);
++        if (!a || !b) { std::printf("%s skip tokens=%s noop=%s\n", name.c_str(), a ? "OK" : "REJ", b ? "OK" : "REJ"); continue; }
++        if (b.barrier_noops == 0) { std::printf("%s nobarrier\n", name.c_str()); continue; }
++        const auto ga = Build(native, a, table), gb = Build(native, b, table);
++        if (!ga.error.empty() || !gb.error.empty()) {
++            std::printf("%s cfgerror tokens=[%s] noop=[%s]\n", name.c_str(), ga.error.c_str(), gb.error.c_str());
++            continue;
++        }
++        // A predicated instruction becomes a conditional block whose skip edge the CFG may attach to a different
++        // block in each mode; close both graphs over "through a predicated non-control instruction".
++        const auto close = [&](std::set<std::pair<s64, s64>> e) {
++            const auto predicated = [&](s64 j) {
++                if (j < 0) return false;
++                const u32 op = native[j].Bits(0, 12), pred = native[j].Bits(12, 4);
++                const bool control = op == 0x947 || op == 0x949 || op == 0x958 || op == 0x94d || op == 0x944 || op == 0x950;
++                return pred != 7 && !control;
++            };
++            for (bool changed = true; changed;) {
++                changed = false;
++                std::vector<std::pair<s64, s64>> add;
++                for (const auto& [i, j] : e)
++                    if (predicated(j)) for (auto it = e.lower_bound({j, -2}); it != e.end() && it->first == j; ++it) add.push_back({i, it->second});
++                for (const auto& x : add) changed |= e.insert(x).second;
++            }
++            return e;
++        };
++        const_cast<Graph&>(ga).edges = close(ga.edges);
++        const_cast<Graph&>(gb).edges = close(gb.edges);
++        const bool same_words = ga.words == gb.words;
++        const bool same_edges = ga.edges == gb.edges;
++        std::printf("%s %s words=%s edges=%s n=%zu/%zu\n", name.c_str(), same_words && same_edges ? "same" : "diff",
++                    same_words ? "same" : "diff", same_edges ? "same" : "diff", ga.edges.size(), gb.edges.size());
++        if (!same_edges && argc > 2) {
++            for (auto& e : ga.edges) if (!gb.edges.count(e)) std::printf("  only-tokens %lld -> %lld\n", (long long)e.first, (long long)e.second);
++            for (auto& e : gb.edges) if (!ga.edges.count(e)) std::printf("  only-noop %lld -> %lld\n", (long long)e.first, (long long)e.second);
++        }
++    }
++}
+diff --git a/tools/native-lowering-diff/s15b2b-proto/hash.cpp b/tools/native-lowering-diff/s15b2b-proto/hash.cpp
+new file mode 100644
+index 00000000..997d08c2
+--- /dev/null
++++ b/tools/native-lowering-diff/s15b2b-proto/hash.cpp
+@@ -0,0 +1,26 @@
++#include <cstdio>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <string>
++#include <vector>
++#include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
++int main(int, char** argv) {
++    for (const auto& entry : std::filesystem::directory_iterator(argv[1])) {
++        const auto name = entry.path().filename().string();
++        if (entry.path().extension() != ".bin") continue;
++        std::ifstream f(entry.path(), std::ios::binary);
++        std::vector<char> bytes((std::istreambuf_iterator<char>(f)), {});
++        std::vector<Shader::Ampere::Instruction> code(bytes.size() / 16);
++        std::memcpy(code.data(), bytes.data(), code.size() * 16);
++        for (bool geometry : {false, true}) {
++            auto r = Shader::Ampere::LowerToMaxwell(code, {}, true, geometry, 0x1000);
++            unsigned long long h = 1469598103934665603ULL;
++            auto mix = [&](unsigned long long v) { h = (h ^ v) * 1099511628211ULL; };
++            for (auto w : r.instructions) mix(w);
++            for (auto o : r.source_instruction_offsets) mix(o);
++            mix(r.source_size); mix(r.required_texture_buffer);
++            std::printf("%s g%d %s %016llx %.*s\n", name.c_str(), geometry, r ? "OK" : "REJ", h, (int)r.error.size(), r.error.data());
++        }
++    }
++}
+diff --git a/tools/native-lowering-diff/s15b2b-proto/ir_drv.cpp b/tools/native-lowering-diff/s15b2b-proto/ir_drv.cpp
+new file mode 100644
+index 00000000..1df6c161
+--- /dev/null
++++ b/tools/native-lowering-diff/s15b2b-proto/ir_drv.cpp
+@@ -0,0 +1,169 @@
++// Prototype driver for native-shader-gaps.md S15.16 (not committed to dev).
++// Lowers every native program of a dump directory (rejected_at_*.bin and brx_stage*.bin with their tables), in the
++// mode asked, and translates the lowered Maxwell code to IR with the real frontend. Prints one line per program:
++// name stage lower-status mode barrier-noops ir-status ir-hash.
++// mode: auto (LowerToMaxwell), tokens (first mode only), noop (second mode forced).
++#include <cstdio>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <sstream>
++#include <string>
++#include <vector>
++#include "common/cityhash.h"
++#include "shader_recompiler/environment.h"
++#include "shader_recompiler/exception.h"
++#include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
++#include "shader_recompiler/frontend/ampere/program_address_map.h"
++#include "shader_recompiler/frontend/ir/program.h"
++#include "shader_recompiler/frontend/maxwell/control_flow.h"
++#include "shader_recompiler/frontend/maxwell/translate_program.h"
++#include "shader_recompiler/host_translate_info.h"
++#include "shader_recompiler/object_pool.h"
++#include "tables.h"
++
++using namespace Shader;
++using Native = Ampere::Instruction;
++
++class Env final : public Environment {
++public:
++    Env(const std::vector<u64>& code_, Stage stage_, std::vector<u32> table_) : code{code_}, table{std::move(table_)} {
++        std::memset(&sph, 0, sizeof(sph));
++        stage = stage_;
++        start_address = 0;
++        is_proprietary_driver = true;
++    }
++    bool HasNativeRegisterCopies() const override { return true; }
++    u64 ReadInstruction(u32 address) override { return code.at(address / 8); }
++    u32 TranslateProgramAddress(u32 address) const override {
++        const auto translated = Ampere::NativeProgramAddress(code, address);
++        if (!translated) throw std::logic_error("invalid native branch target " + std::to_string(address));
++        return *translated;
++    }
++    u32 ReadCbufValue(u32 bank, u32 offset) override {
++        if (auto it = cbuf.find({bank, offset}); it != cbuf.end()) return it->second;
++        return 0; // synthetic handle or constant: compilation only
++    }
++    TextureType ReadTextureType(u32) override { return TextureType::Color2D; }
++    TexturePixelFormat ReadTexturePixelFormat(u32) override { return {}; }
++    bool IsTexturePixelFormatInteger(u32) override { return false; }
++    u32 ReadViewportTransformState() override { return 1; }
++    u32 TextureBoundBuffer() const override { return 2; }
++    u32 LocalMemorySize() const override { return 0x1000; }
++    u32 SharedMemorySize() const override { return 0x8000; }
++    std::array<u32, 3> WorkgroupSize() const override { return {64, 1, 1}; }
++    bool HasHLEMacroState() const override { return false; }
++    std::optional<ReplaceConstant> GetReplaceConstBuffer(u32, u32) override { return {}; }
++    void Dump(u64, u64) override {}
++    const std::vector<u64>& code;
++    std::vector<u32> table;
++    bool in_cfg = true;
++    std::map<std::pair<u32, u32>, u32> cbuf;
++};
++
++static Ampere::LoweredProgram Lower(std::span<const Native> code, const std::string& mode) {
++    if (mode == "auto") return Ampere::LowerToMaxwell(code, {}, true, false, 0);
++    const bool noop = mode == "noop";
++    u32 floor = 216;
++    for (;;) {
++        auto r = Ampere::LowerToMaxwellPass(code, {}, true, false, 0, floor, noop);
++        if (r.uniform_floor_needed >= floor) return r;
++        floor = r.uniform_floor_needed;
++    }
++}
++
++int main(int argc, char** argv) {
++    std::setvbuf(stdout, nullptr, _IOLBF, 0);
++    const std::string mode = argc > 2 ? argv[2] : "auto";
++    const char* dump_dir = argc > 3 ? argv[3] : nullptr;
++    for (const auto& entry : std::filesystem::directory_iterator(argv[1])) {
++        const auto path = entry.path();
++        const auto name = path.filename().string();
++        if (path.extension() != ".bin") continue;
++        const bool rejected = name.find("_rejected_at_") != std::string::npos;
++        const bool brx = name.find("_brx_stage") != std::string::npos;
++        if (!rejected && !brx) continue;
++        std::ifstream f(path, std::ios::binary);
++        std::vector<char> bytes((std::istreambuf_iterator<char>(f)), {});
++        std::vector<Native> native(bytes.size() / 16);
++        std::memcpy(native.data(), bytes.data(), native.size() * 16);
++        std::vector<u32> table;
++        Stage stage = Stage::Compute;
++        if (brx) {
++            std::ifstream t(path.parent_path() / (path.stem().string() + ".txt"));
++            std::string line;
++            u32 header = 0;
++            while (std::getline(t, line)) {
++                std::istringstream in(line);
++                std::string word;
++                in >> word;
++                if (word == "base") {
++                    std::string x;
++                    in >> x >> x >> x >> x >> x;
++                    header = static_cast<u32>(std::stoul(x, nullptr, 16));
++                } else if (word == "branch") {
++                    std::string x;
++                    in >> x >> x;
++                    while (in >> x && x != "targets") table.push_back(static_cast<u32>(std::stoul(x, nullptr, 16)));
++                }
++            }
++            const char s = name[name.find("_brx_stage") + 10];
++            stage = header == 0 ? Stage::Compute : s == '4' ? Stage::Fragment : s == '3' ? Stage::Geometry : Stage::VertexB;
++        } else {
++            bool ipa = false, attr = false;
++            for (const auto& i : native) {
++                ipa |= i.Bits(0, 12) == 0x326;
++                attr |= i.Bits(0, 12) == 0x321 || i.Bits(0, 12) == 0x322;
++            }
++            stage = ipa ? Stage::Fragment : attr ? Stage::VertexB : Stage::Compute;
++        }
++        const char* stage_name = stage == Stage::Compute ? "cs" : stage == Stage::Fragment ? "fs" : "vs";
++        const auto lowered = Lower(native, mode);
++        if (!lowered) {
++            std::printf("%s %s REJ %x %.*s\n", name.c_str(), stage_name, lowered.error_offset,
++                        static_cast<int>(lowered.error.size()), lowered.error.data());
++            continue;
++        }
++        std::vector<u64> code(0x50 / 8);
++        std::map<u32, u32> lowered_to_word;
++        for (const u64 word : lowered.instructions) {
++            if ((code.size() * 8) % 32 == 0) code.push_back(0);
++            lowered_to_word[static_cast<u32>(lowered_to_word.size())] = static_cast<u32>(code.size());
++            code.push_back(word);
++        }
++        code.push_back(0);
++        Ampere::AppendNativeAddressMap(code, lowered.source_instruction_offsets);
++        Env env{code, stage, {}};
++        if (brx) {
++            if (auto e = FillTables(env, env.cbuf, ReadTables(path), lowered.instructions, lowered.source_instruction_offsets, lowered_to_word); !e.empty()) {
++                std::printf("%s %s OK %s %u TABLE-FAIL:%s 0\n", name.c_str(), stage_name, lowered.barrier_noop_mode ? "noop" : "tokens", lowered.barrier_noops, e.c_str());
++                continue;
++            }
++        }
++        std::string ir_status = "IR-OK";
++        u64 hash = 0;
++        try {
++            ObjectPool<Maxwell::Flow::Block> flow_pool;
++            ObjectPool<IR::Inst> inst_pool;
++            ObjectPool<IR::Block> block_pool;
++            Maxwell::Flow::CFG cfg{env, flow_pool, 0x50};
++            env.in_cfg = false;
++            HostTranslateInfo host;
++            host.support_int64 = true;
++            host.support_float64 = true;
++            host.support_float16 = true;
++            host.support_buffer_texture_handles = true;
++            host.support_null_descriptor = true;
++            auto program = Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
++            const std::string text = IR::DumpProgram(program);
++            hash = Common::CityHash64(text.data(), text.size());
++            if (dump_dir) std::ofstream(std::filesystem::path{dump_dir} / (name + "." + mode + ".ir")) << text;
++        } catch (const std::exception& e) {
++            ir_status = std::string("IR-FAIL:") + e.what();
++            for (auto& c : ir_status) if (c == ' ') c = '_';
++        }
++        std::printf("%s %s OK %s %u %s %016llx\n", name.c_str(), stage_name,
++                    lowered.barrier_noop_mode ? "noop" : "tokens", lowered.barrier_noops, ir_status.c_str(),
++                    static_cast<unsigned long long>(hash));
++    }
++}
+diff --git a/tools/native-lowering-diff/s15b2b-proto/run.sh b/tools/native-lowering-diff/s15b2b-proto/run.sh
+new file mode 100644
+index 00000000..636e1830
+--- /dev/null
++++ b/tools/native-lowering-diff/s15b2b-proto/run.sh
+@@ -0,0 +1,42 @@
++#!/bin/sh
++# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++#
++# PROTOTYPE for native-shader-gaps.md S15.16 (branch tempo-s15b2b only; never on dev).
++# Usage: sh tools/native-lowering-diff/s15b2b-proto/run.sh <unzipped dump dir> [<dev checkout for the baseline hash>]
++#   ours-hash: lowered words per program with this tree's header (and, with a dev checkout, the baseline's);
++#   ir_drv:    lower (auto, tokens, noop) and translate to IR with the real frontend (brx tables from the .txt files);
++#   cfg_cmp:   per-thread native-level CFG and emitted words, first mode against the forced second mode.
++set -eu
++here=$(cd "$(dirname "$0")" && pwd)
++root="$here/../../.."
++dump=$1
++out=${S15B2B_OUT:-"${TMPDIR:-/tmp}/s15b2b"}
++mkdir -p "$out/extra"
++NATIVE_IR_OUT="$out/nir" NATIVE_IR_BUILD_ONLY=1 sh "$root/tools/native-shader-harness/ir_suite.sh"
++n="$out/nir"
++flags="-std=c++20 -O1 -g0 -w -DFMT_HEADER_ONLY -I $n/fmtinc -I $n/spvinc -I $root/src"
++# TranslateProgram reads Settings::values; the real settings objects are linked (their unused file helpers stay unresolved).
++for f in settings settings_common; do g++ $flags -c "$root/src/common/$f.cpp" -o "$out/extra/$f.o"; done
++for x in ir_drv cfg_cmp; do
++    g++ $flags -c "$here/$x.cpp" -o "$out/$x.o"
++    g++ -o "$out/$x" "$out/$x.o" "$n"/obj/*.o "$out"/extra/*.o -pthread -Wl,--unresolved-symbols=ignore-all 2>/dev/null
++done
++g++ -std=c++20 -O1 -w -I "$root/src" "$here/hash.cpp" -o "$out/hash"
++"$out/hash" "$dump" | sort > "$out/hash.txt"
++if [ $# -ge 2 ]; then
++    g++ -std=c++20 -O1 -w -I "$2/src" "$here/hash.cpp" -o "$out/hash_base"
++    "$out/hash_base" "$dump" | sort > "$out/hash_base.txt"
++    echo "== lowered words, base -> this tree (accepted before must be identical)"
++    awk '{print $1"/"$2, $3, $4}' "$out/hash_base.txt" > "$out/hash_base.key"
++    awk '{print $1"/"$2, $3, $4}' "$out/hash.txt" > "$out/hash.key"
++    join -j 1 "$out/hash_base.key" "$out/hash.key" |
++        awk '{ if ($2=="OK") print ($3==$5 && $4=="OK" ? "accepted-before same" : "accepted-before CHANGED"); else print "refused-before -> " $4 }' | sort | uniq -c
++fi
++mkdir -p "$out/ir"
++"$out/ir_drv" "$dump" auto "$out/ir" > "$out/ir_auto.txt"
++echo "== IR (auto mode), by stage, lowering, mode, result"
++awk '{s=$6; sub(/_\(.*/, "", s); print $2, $3, $4, substr(s, 1, 80)}' "$out/ir_auto.txt" | sort | uniq -c
++"$out/cfg_cmp" "$dump" > "$out/cfg.txt"
++echo "== first mode against the forced second mode"
++awk '{print $2, $3, $4}' "$out/cfg.txt" | sort | uniq -c
+diff --git a/tools/native-lowering-diff/s15b2b-proto/tables.h b/tools/native-lowering-diff/s15b2b-proto/tables.h
+new file mode 100644
+index 00000000..d1085b50
+--- /dev/null
++++ b/tools/native-lowering-diff/s15b2b-proto/tables.h
+@@ -0,0 +1,40 @@
++// Maps each captured BRX table onto the constant-buffer words the real tracker reads for that branch.
++#pragma once
++#include <map>
++#include <sstream>
++#include <fstream>
++#include <filesystem>
++#include "shader_recompiler/frontend/maxwell/indirect_branch_table_track.h"
++struct BrxTable { u32 branch; std::vector<u32> words; };
++inline std::vector<BrxTable> ReadTables(const std::filesystem::path& bin) {
++    std::vector<BrxTable> tables;
++    std::ifstream t(bin.parent_path() / (bin.stem().string() + ".txt"));
++    std::string line;
++    while (std::getline(t, line)) {
++        std::istringstream in(line); std::string w; in >> w;
++        if (w != "branch") continue;
++        BrxTable table{};
++        in >> table.branch >> w;
++        while (in >> w && w != "targets") table.words.push_back(static_cast<u32>(std::stoul(w, nullptr, 16)));
++        tables.push_back(std::move(table));
++    }
++    return tables;
++}
++// Returns an error text, empty on success.
++inline std::string FillTables(Shader::Environment& env, std::map<std::pair<u32, u32>, u32>& cbuf,
++                              const std::vector<BrxTable>& tables, const std::vector<u64>& lowered,
++                              const std::vector<u32>& offsets, const std::map<u32, u32>& word_of_lowered) {
++    for (const auto& table : tables) {
++        if (table.branch >= offsets.size()) return "table branch out of range";
++        const u32 end = table.branch + 1 < offsets.size() ? offsets[table.branch + 1] : static_cast<u32>(lowered.size());
++        u32 k = offsets[table.branch];
++        while (k < end && (lowered[k] >> 52) != 0xe25) ++k;
++        if (k == end) return "no lowered BRX";
++        const auto info = Shader::Maxwell::TrackIndirectBranchTable(env, Shader::Maxwell::Location{word_of_lowered.at(k) * 8},
++                                                                    Shader::Maxwell::Location{0x50});
++        if (!info) return "tracker failed";
++        if (info->num_entries < table.words.size()) return "table size mismatch";
++        for (u32 i = 0; i < table.words.size(); ++i) cbuf[{info->cbuf_index, info->cbuf_offset + i * 4}] = table.words[i];
++    }
++    return {};
++}
+-- 
+2.43.0
+
