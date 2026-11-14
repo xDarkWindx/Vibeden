@@ -1081,25 +1081,30 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
                 const bool task{program.stage == Shader::Stage::Task};
                 VideoCommon::MeshStats::NotePipeline(VideoCommon::MeshStats::Get(), task, refusal,
                                                      stats.constant_clamps);
-                // P1 and P4 per new program: the lines it writes against the ones it declares, and its memory.
+                // P1 and P4 per new program: the lines it writes against the ones it declares, and its memory. The
+                // line follows the group `mesh` of the statistics (level medium, docs/back-thread-split-plan.md 3.29):
+                // read here, once per pipeline built, never per draw.
                 const auto& limits{device.MeshLimits()};
                 const u64 output{task ? 0 : VideoCommon::MeshDraw::OutputMemoryBytes(limits, mesh_program[0])};
-                LOG_INFO(Render_Vulkan,
-                         "[Mesh] {} program {:016x}: lines written {}, declared {}, kept without output {}; "
-                         "workgroup memory {} of {} bytes, payload {} of {} bytes, payload and workgroup {} of {}; "
-                         "outputs {} of {} bytes ({} vertex and {} primitive locations), payload and outputs {} of {}; "
-                         "constant addresses clamped {}; {}",
-                         task ? "task" : "mesh", key.unique_hashes[index], stats.written_lines,
-                         stats.declared_lines, program.mesh.dropped_lines, stats.workgroup_bytes,
-                         task ? limits.max_task_shared_memory_size : limits.max_mesh_shared_memory_size,
-                         stats.payload_bytes, limits.max_task_payload_size,
-                         stats.payload_bytes + stats.workgroup_bytes,
-                         task ? limits.max_task_payload_and_shared_memory_size
-                              : limits.max_mesh_payload_and_shared_memory_size,
-                         output, limits.max_mesh_output_memory_size, stats.vertex_locations,
-                         stats.primitive_locations, stats.payload_bytes + output,
-                         limits.max_mesh_payload_and_output_memory_size, stats.constant_clamps,
-                         VideoCommon::MeshDraw::Name(refusal));
+                if (VideoCommon::BackStats::LinePrints(VideoCommon::BackStatsSelection::Group::Mesh,
+                                                       VideoCommon::BackStatsSelection::Level::Medium)) {
+                    LOG_INFO(Render_Vulkan,
+                             "[Mesh] {} program {:016x}: lines written {}, declared {}, kept without output {}; "
+                             "workgroup memory {} of {} bytes, payload {} of {} bytes, payload and workgroup {} of {}; "
+                             "outputs {} of {} bytes ({} vertex and {} primitive locations), payload and outputs {} of {}; "
+                             "constant addresses clamped {}; {}",
+                             task ? "task" : "mesh", key.unique_hashes[index], stats.written_lines,
+                             stats.declared_lines, program.mesh.dropped_lines, stats.workgroup_bytes,
+                             task ? limits.max_task_shared_memory_size : limits.max_mesh_shared_memory_size,
+                             stats.payload_bytes, limits.max_task_payload_size,
+                             stats.payload_bytes + stats.workgroup_bytes,
+                             task ? limits.max_task_payload_and_shared_memory_size
+                                  : limits.max_mesh_payload_and_shared_memory_size,
+                             output, limits.max_mesh_output_memory_size, stats.vertex_locations,
+                             stats.primitive_locations, stats.payload_bytes + output,
+                             limits.max_mesh_payload_and_output_memory_size, stats.constant_clamps,
+                             VideoCommon::MeshDraw::Name(refusal));
+                }
             }
             if (refusal != VideoCommon::MeshDraw::PipelineRefusal::None) {
                 NoteRefusal(key, VideoCommon::MeshDraw::Name(refusal));
