@@ -12,6 +12,11 @@ thread shows up even when the time per draw does not move.
 block of the session when the log has it (R5). Every run ends with the tail of the played stretch (frames above 40, 50 and 100 ms per minute and the 1% low, AGENTS.md 7 metric 0), over --from/--to or over
 an automatic stretch (see tail_report) that is printed with the figures; when it cannot be established nothing is printed.
 
+The report block of a run is read from its header line ("Statistics report #N: ...; level L; groups G", since the levels of
+docs/back-thread-split-plan.md 3.29) to the next one; a log without the header (every build before the levels) is read as
+before, 32 lines from "Back thread:". A figure whose line the level left out says "outside the level (L)": the level is
+read from the log, the script keeps no table of which line belongs to which level.
+
 Usage: perf_report.py LOG[.gz] [LOG ...] [--threshold 40000] [--from S --to S] [--summary]
 The CSV is LOG + '.frametimes1.csv' (strip '.gz' first). Exit code 1 when a self-check fails.
 """
@@ -24,6 +29,13 @@ import sys
 from typing import NamedTuple, Optional
 
 REPORT = re.compile(r'\[\s*([\d.]+)\].*Back thread: (\d+) draws/s; busy ([\d.]+)%.*other busy[^0-9]*([\d.]+)%')
+# The first line of every report since the levels (back_thread_stats.cpp, Report) and the line BeginSession writes at the
+# start of a game with the statistics on.
+REPORT_HEADER = re.compile(r'Statistics report #\d+: window [\d.]+ s; level (\w+); groups (\S+)')
+SELECTION_LINE = re.compile(r'Statistics on: EDEN_BACK_THREAD_STATS=(.*); level (\w+); groups (\S+); verify (\w+)')
+FULL_LEVEL = 'full'
+# Without a header, the block of a report is the 32 lines from "Back thread:" on (a build before the levels).
+OLD_BLOCK_LINES = 32
 # Counters summed over the window, as (label, pattern with one group of microseconds per second).
 PER_SECOND_US = [
     ('front waiting on the back (split drains)', r'Split front: \d+ drains/s waiting (\d+) us/s'),
@@ -43,6 +55,33 @@ def read_lines(path):
     opener = gzip.open if path.endswith('.gz') else open
     with opener(path, 'rt', encoding='utf-8', errors='replace') as handle:
         return handle.read().splitlines()
+
+
+def report_headers(lines):
+    """(line index, level, groups) of every report header in the log, in order; empty for a log before the levels."""
+    return [(index, m[1], m[2]) for index, line in enumerate(lines) if (m := REPORT_HEADER.search(line))]
+
+
+def report_block(lines, headers, index):
+    """The lines of the report whose "Back thread:" line is lines[index], and its level (None before the levels). With
+    headers: from the last header at or before the line to the next header (or the end of the log). Without: the 32
+    lines from the "Back thread:" line, as always."""
+    before = [h for h in headers if h[0] <= index]
+    if not before:
+        return lines[index:index + OLD_BLOCK_LINES], None
+    start, level, _ = before[-1]
+    after = [h[0] for h in headers if h[0] > start]
+    return lines[start:after[0] if after else len(lines)], level
+
+
+def level_text(levels):
+    """The level(s) of some reports as one name ('basic', or 'basic/full' when they differ)."""
+    return '/'.join(sorted(set(levels)))
+
+
+def below_full(levels):
+    """Whether a level of these reports leaves lines out (None is a report before the levels: every line)."""
+    return any(level is not None and level != FULL_LEVEL for level in levels)
 
 
 SETTING = re.compile(r'LogSettings: ([M-])([C-]) (\w+)\.(\w+): (.*)$')
@@ -92,6 +131,7 @@ def summary(path):
     out = [f'== {path}'] + settings_lines(lines)
     counts = [(label, sum(1 for line in lines if needle in line)) for label, needle in SIGNS]
     out.append('   signs: ' + (', '.join(f'{n} {label}' for label, n in counts if n) or 'none of the ones counted'))
+    out.append(statistics_level_line(lines))
     out += health_lines(lines)
     windows = [(float(m[1]), int(m[2]), float(m[3])) for line in lines if (m := FRAME_WINDOW.match(line))]
     if windows:
@@ -102,6 +142,23 @@ def summary(path):
     else:
         out.append('   no [FrameStats] window: the run had no frame statistics (profile without EDEN_BACK_THREAD_STATS?)')
     return '\n'.join(out)
+
+
+def statistics_level_line(lines):
+    """The level of the statistics of the run, from the report headers (or the line of BeginSession), for --summary."""
+    headers = report_headers(lines)
+    announced = [m for line in lines if (m := SELECTION_LINE.search(line))]
+    if headers:
+        levels = level_text(h[1] for h in headers)
+        groups = '/'.join(sorted({h[2] for h in headers}))
+        verify = f', verify {announced[-1][4]}' if announced else ''
+        return f'   statistics level: {levels} (groups {groups}{verify}; from the report headers)'
+    if announced:
+        m = announced[-1]
+        return f'   statistics level: {m[2]} (groups {m[3]}, verify {m[4]}; announced, no report in the log)'
+    if any(REPORT.match(line) for line in lines):
+        return '   statistics level: not in the log (a build before the levels: every report line)'
+    return '   statistics level: statistics off (no report in the log)'
 
 
 class Sign(NamedTuple):
@@ -240,6 +297,7 @@ def health_lines(lines):
     is not zero; a clean group says "none"; the per-second signs say "statistics off" when the log has no report
     line, and "not in this log" for a sign the build did not print (absent is not zero)."""
     stats_on = any(REPORT.match(line) for line in lines)
+    levels = [h[1] for h in report_headers(lines)]
     found = collect_health(lines)
     out = []
     for group in HEALTH_GROUPS:
@@ -262,7 +320,8 @@ def health_lines(lines):
         if stats_on:
             missing = [sign.label for sign, (count, _, _) in entries if sign.stats and count == 0]
             if missing:
-                notes.append('not in this log: ' + ', '.join(missing))
+                where = f', outside the level ({level_text(levels)})' if below_full(levels) else ''
+                notes.append(f'not in this log{where}: ' + ', '.join(missing))
         out.append(f'   health {group}: ' + ('; '.join(shown) or 'none') + (f' [{"; ".join(notes)}]' if notes else ''))
     effective = [m[1] for line in lines if (m := POLICY_LINE.search(line))]
     if not effective:
@@ -452,17 +511,24 @@ def analyse(path, args):
     if monotonic and abs(drift) > 0.05:
         out.append(f'   NOT STATIONARY: the time per draw moves {100 * drift:+.0f}% across the window, one way; read it as a trend')
     out.append(f'   other busy (methods outside draws, not attributed): {statistics.mean(r[3] for r in window):.1f}%')
-    blocks = [lines[r[4]:r[4] + 32] for r in window]
+    headers = report_headers(lines)
+    blocks, levels = zip(*(report_block(lines, headers, r[4]) for r in window))
+    # A figure whose line the level left out is said, not dropped (absent is not zero).
+    outside = f'outside the level ({level_text(levels)})' if below_full(levels) else None
     for label, pattern in PER_SECOND_US:
         values = [float(m[1]) for block in blocks for line in block if (m := re.search(pattern, line))]
         if values:
             mean = statistics.mean(values)
             per_frame = f', {mean / 1000.0 / fps:.1f} ms per frame' if fps else ''
             out.append(f'   {label}: {mean / 1e4:.1f}% of a second{per_frame}')
+        elif outside:
+            out.append(f'   {label}: {outside}')
     for label, pattern in PERCENT:
         values = [float(m[1]) for block in blocks for line in block if (m := re.search(pattern, line))]
         if values:
             out.append(f'   {label}: {statistics.mean(values):.1f}%')
+        elif outside:
+            out.append(f'   {label}: {outside}')
     return '\n'.join(out), ok
 
 

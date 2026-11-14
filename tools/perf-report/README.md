@@ -4,6 +4,13 @@
 the window of `AGENTS.md` 7, the figures `docs/perf-ledger.md` uses: FPS and frame time from the CSV, draws per frame,
 the back thread's time per frame and per draw, and what the other threads were waiting for, per frame.
 
+**Levels of the report** (`docs/back-thread-split-plan.md` 3.29). Since the levels, every report opens with
+`Statistics report #N: window S s; level L; groups G`, and the block of a report runs from its header to the next one.
+A log without that header (every build before the levels, all of `docs/logs` today) is read as before: 32 lines from the
+`Back thread:` line, with the same numbers. A figure whose line the level left out prints `outside the level (L)` instead
+of being dropped; at level `basic` that is `PrepareCounter`, whose line (`Sample segments`) is in `medium`. The script
+reads the level from the log and keeps no table of which line belongs to which level.
+
 ```sh
 python3 -I tools/perf-report/perf_report.py docs/logs/<round>/<run>.txt.gz [more runs]
 python3 -I tools/perf-report/perf_report.py <run>.txt.gz --from 124 --to 148   # a scene below 40 thousand draws/s
@@ -15,8 +22,9 @@ decoding, forced clock, asynchronous shaders, resolution), each marked `*` when 
 option changed from its default. Two runs are comparable only when these lines match.
 
 `--summary` first prints, for any log (any game, with or without the statistics): the options, counts of the lines that
-mean trouble (alarms of the contained-image discard, failed draws, refused programs, panics) and the FPS of each FrameStats
-window (its size, from the log's `ligado` line). `vibeden.ps1 run` calls it when the emulator closes, so the user sees at once whether the run is worth sending.
+mean trouble (alarms of the contained-image discard, failed draws, refused programs, panics), the level of the statistics
+(`statistics level:`, from the report headers or the `Statistics on:` line of the start of the game; "not in the log"
+for a build before the levels) and the FPS of each FrameStats window (its size, from the log's `ligado` line). `vibeden.ps1 run` calls it when the emulator closes, so the user sees at once whether the run is worth sending.
 
 ## Health signs (`--summary`)
 
@@ -32,7 +40,7 @@ per-second value over the reports; `range` is over the reports where it is not z
 
 Absent is not zero: a sign that lives in a per-second report (`stats`) says `not in this log: ...` when the log has
 reports but this build never printed that field (the 7.9.50 fields and `depth compare off by policy (S16.37)` in older
-logs), and a log with no `Back thread:` report says `statistics off` for those instead of printing zeros. The warnings
+logs), or `not in this log, outside the level (L): ...` when the report headers say a level below `full`, and a log with no `Back thread:` report says `statistics off` for those instead of printing zeros. The warnings
 (untracked global accesses, `Software HMMA requires`, `Lane operation in a ... program`, `Storage buffer limit`, the
 form-bit warnings, `... is past the pool`, `Buffer-backed texture entry`) are counted with or without the statistics.
 Policies: the last `[Policy] effective` line, every entry whose origin is not `default`.

@@ -301,6 +301,102 @@ class HealthSigns(unittest.TestCase):
         self.assertIn('null, unmapped: 2', text)
 
 
+def header(t, n, level, groups='none'):
+    return f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Statistics report #{n}: window 4.0 s; level {level}; groups {groups}'
+
+
+def basic_report(t, n, level='basic', filler=0):
+    """A report of the six basic lines (docs/back-thread-split-plan.md 3.29) behind its header; `filler` unrelated lines
+    of other threads between the header and the "Back thread:" line."""
+    lines = [header(t, n, level)]
+    lines += [f'[{t:12.6f}] Service.AM <Info> x: something else {k}' for k in range(filler)]
+    lines += [rep(t, 50000).replace('busy 50.0%', 'busy 50.0% (idle 40.0%), prepare draw ...') ,
+              f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Back thread draw spans (% of wall time): flush work 0.1%, '
+              'query prepare 2.0%, lock wait 1.0%',
+              f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Back thread waits: Finish 0.0/s 0 us/s; Wait(tick) on other '
+              'threads 1.0/s 3000 us/s (in draw lock 0 us/s)',
+              f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Vulkan worker: busy 20.0% (idle 80.0%)',
+              f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Split handoffs: front waiting for guest submissions 1 times/s, '
+              '2000 us/s, sleeping',
+              f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Cache locks: OnCPUWrite 5/s waiting 1000 us/s; x. Split '
+              'front: 10 drains/s waiting 4000 us/s, ring space 0 us/s']
+    return lines
+
+
+def analyse_lines(lines):
+    with tempfile.TemporaryDirectory() as folder:
+        log = os.path.join(folder, 'run.txt')
+        with open(log, 'w', encoding='utf-8') as handle:
+            handle.write('\n'.join(lines) + '\n')
+        return perf_report.analyse(log, types.SimpleNamespace(start=None, end=None, threshold=40000))
+
+
+class Levels(unittest.TestCase):
+    """The levels of the report (docs/back-thread-split-plan.md 3.29, point 5)."""
+
+    def test_the_block_runs_from_one_header_to_the_next(self):
+        # Basic reports with 40 lines of other threads inside each: the 32-line window would miss the last lines, the
+        # header-delimited block does not.
+        lines = [line for n in range(1, 8) for line in basic_report(4.0 * n, n, filler=40)]
+        text, ok = analyse_lines(lines)
+        self.assertTrue(ok, text)
+        self.assertIn('front waiting on the back (split drains): 0.4% of a second', text)
+        self.assertIn('guest threads waiting for the cache locks (OnCPUWrite, all threads): 0.1% of a second', text)
+        self.assertIn('Vulkan worker busy: 20.0%', text)
+        self.assertIn('query prepare span: 2.0%', text)
+        # The line of PrepareCounter (Sample segments) is not in the basic level: said, not dropped.
+        self.assertIn('PrepareCounter (occlusion segments): outside the level (basic)', text)
+
+    def test_a_block_does_not_borrow_from_the_next_report(self):
+        # The Cache locks line of each report is missing; at level full the figure is simply absent (as before the
+        # levels), and the next report's line is not taken for this one.
+        lines = []
+        for n in range(1, 8):
+            lines += [line for line in basic_report(4.0 * n, n, level='full') if 'Cache locks' not in line]
+        lines += [header(40.0, 8, 'full')] + [line for line in basic_report(40.0, 8, level='full') if 'Statistics' not in line]
+        text, ok = analyse_lines(lines)
+        self.assertTrue(ok, text)
+        self.assertNotIn('front waiting on the back (split drains)', text)
+        self.assertNotIn('outside the level', text)
+
+    def test_a_log_before_the_levels_keeps_the_32_line_window(self):
+        # No header: the 32 lines from "Back thread:" as always; a value 31 lines after it is read, one 32 after is not.
+        def old_report(t, gap):
+            lines = [rep(t, 50000)]
+            lines += [f'[{t:12.6f}] Service.AM <Info> x: something else {k}' for k in range(gap)]
+            lines.append(f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Vulkan worker: busy 20.0% (idle 80.0%)')
+            return lines
+        inside = analyse_lines([line for n in range(1, 8) for line in old_report(4.0 * n, 30)])[0]
+        self.assertIn('Vulkan worker busy: 20.0%', inside)
+        outside = analyse_lines([line for n in range(1, 8) for line in old_report(4.0 * n, 31)])[0]
+        self.assertNotIn('Vulkan worker busy', outside)
+        self.assertNotIn('outside the level', outside)
+
+    def test_health_absence_says_the_level(self):
+        text = health(basic_report(5.0, 1))
+        self.assertIn('not in this log, outside the level (basic): clipped so far', text)
+        full = health([header(5.0, 1, 'full'), rep(5.0), storage_line(6.0)])
+        self.assertIn('not in this log: dispatches with more than 32 storage buffers (7.9.50)', full)
+        self.assertNotIn('outside the level', full)
+
+    def test_summary_says_the_level(self):
+        def summary_of(lines):
+            with tempfile.TemporaryDirectory() as folder:
+                log = os.path.join(folder, 'run.txt')
+                with open(log, 'w', encoding='utf-8') as handle:
+                    handle.write('\n'.join(lines) + '\n')
+                return perf_report.summary(log)
+        announce = ('[   1.000000] Render.Vulkan <Info> x: BeginSession: Statistics on: EDEN_BACK_THREAD_STATS=1,storage; '
+                    'level basic; groups storage; verify off')
+        self.assertIn('statistics level: basic (groups none, verify off; from the report headers)',
+                      summary_of([announce] + basic_report(5.0, 1)))
+        self.assertIn('statistics level: basic (groups storage, verify off; announced, no report in the log)',
+                      summary_of([announce]))
+        self.assertIn('statistics level: not in the log (a build before the levels: every report line)',
+                      summary_of([rep(5.0)]))
+        self.assertIn('statistics level: statistics off', summary_of(['[   1.000000] Core <Info> x: nothing']))
+
+
 def play_pair():
     """A run with a loading stretch, a played stretch with known slow frames and a menu at the end. First present at
     1.0 s. Frames: 24 x 250 ms (loading, ends at 7.0 s), then 800 x 30 ms with ten 45 ms and two 150 ms frames
