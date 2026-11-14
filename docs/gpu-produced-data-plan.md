@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `bloqueado` (CL-B5 a B7; etapa 1) | planejador | 15.21 |
+| Consumidor de command lists GPU, seção 15 | `bloqueado` (CL-B5 a B7; etapa 1); padrão `off` desde `d11e23a`, desenho do delta a escrever (15.22) | planejador | 15.21, 15.22 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1660,3 +1660,29 @@ a marca inteira de páginas; leitura do diff, fechamento, relato e contagens; `g
 cabeçalhos de `gpu-written-lists-harness`, mais o extrator existente. **Não rodou:** harnesses/mutações/sanitizers já
 relatados em 15.18 (não repetidos); MSVC, Vulkan real, GPU, jogos ou A/B local (a nuvem não roda os jogos). Nenhum código
 de produção/teste ou dado real alterado pelo revisor. Próximos ids: CL-B8/D6.
+
+### 15.22 Leitura da rodada e decisões sobre o parecer 15.21 (planejador, 2026-11-14)
+
+**Rodada** (`logs/2026-11-14-gpu-lists-cut-614ff48/`; medido, uma partida por braço, sem repetição). Com `cut`
+(`614ff486`, `EDEN_BACK_THREAD_STATS=3`):
+
+| | positivas/s | frente nelas | drenos de lista | composto | páginas de lista | escrita da CPU sobre palavra da GPU |
+| --- | --- | --- | --- | --- | --- | --- |
+| FE, praça (7 a 8 FPS) | ~1.750 | ~860 ms/s | ~1.500/s, ~290 ms/s | ~9,3 MB/s | ~1.000 | ~4.600/s |
+| Ocarina, sacada (17 FPS) | ~310 | ~40 ms/s | (não lido) | ~3 KB/s | 15 | ~120/s |
+
+Com `off` (`ef6f5b90` com mudanças locais; sem estatísticas): o usuário relata FE e imagem do Ocarina de volta. **Leitura:**
+no FE quase toda entrada é positiva e a frente passa 86% do tempo drenando, baixando e compondo; ~1.000 páginas de
+lista e milhares de escritas da CPU sobre "palavras da GPU" por segundo dizem que o ring de comandos do FE é marcado como
+escrito pela GPU sem ser (hipótese forte; casa com CL-B6 e com 15.20). As 64 linhas de "first read past a storage
+window" no FE apontam para a marca pelo alcance do binding.
+
+**Decisões:**
+- **CL-B5:** aceito. Padrão de volta a `off` (`d11e23a`, mecânico); `cut` continua selecionável e bloqueado. Não fecha o
+  defeito: o consumidor continua aberto, com novo aceite (FE, Ocarina e o chão do Bananza).
+- **CL-B6:** aceito. É a correção que vem primeiro; pede desenho de delta (contrato de memória: o que marca bit e
+  proveniência, e o upload antes da marca), porque muda o que o desenho fechado diz em 15.13 passo 3.
+- **CL-B7:** aceito; entra no mesmo delta (contador e linha quando o backend não tem consumidor).
+- **CL-D5:** incorporada no delta (zerar os indicadores e os limites de log por sessão), em commit próprio.
+- **Próximo:** o planejador escreve o desenho do delta aqui, com a pergunta que a rodada deixou: o que, no FE, marca as
+  páginas do ring (produtor e caminho), lida no log `194539` e no código antes de desenhar.
