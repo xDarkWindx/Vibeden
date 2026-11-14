@@ -2,7 +2,9 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Self-check of fingerprint.py (docs/architecture-plan.md 12.6, R1 and R4): check-modules compares the module column
-only, and check still sees a report that changed (synthetic headers and program tables, no run); and the validity of a
+and the lowering only, and check still sees a report that changed (synthetic headers and program tables, no run); the
+two revisions (docs/speed-round.md V7.2 item 2): a lowering change needs RECORD_REVISION, a module or report change needs
+TRANSLATION_REVISION (or the Vulkan base), and neither bump covers the other's part; and the validity of a
 run (R1-B1, 12.6.13): the real script, run as fingerprint.sh runs it, over synthetic run directories (a few .ash files,
 modules, an info report with its closing lines, a Catch2 log and the status), refuses with exit 3 every run that is not
 valid and accepts the known assertion failure.
@@ -22,16 +24,114 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fingerprint  # noqa: E402
 
-HEADER = {'translation_revision': '7', 'vulkan_cache_version': '46', 'archive_manifest_sha256': 'aa',
-          'host_facts': 'facts bb', 'catch_totals': 'test cases: 3', 'programs': '3', 'digest': 'cc'}
+HEADER = {'record_revision': '7', 'translation_revision': '7', 'vulkan_cache_version': '46',
+          'archive_manifest_sha256': 'aa', 'host_facts': 'facts bb', 'catch_totals': 'test cases: 3', 'programs': '3',
+          'digest': 'cc', 'lowered': '2', 'lowered_digest': 'ee'}
 OLD = {'a_cs': '1111 2222', 'b_fs': '3333 4444', 'c_vs': '- -'}
+LOWERED = {'t_native_10_accepted_stage4.bin': '00000000000000aa', 't_native_20_brx_stage0.bin': '00000000000000bb'}
 
 
-def run(header, programs, old_header=HEADER, old_programs=OLD):
+def run(header, programs, old_header=HEADER, old_programs=OLD, lowered=LOWERED, old_lowered=LOWERED):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = fingerprint.check_modules(header, programs, old_header, old_programs)
+        code = fingerprint.check_modules(header, programs, old_header, old_programs, lowered, old_lowered)
     return code, out.getvalue()
+
+
+def full_check(header, programs=OLD, lowered=LOWERED, old_header=HEADER, old_programs=OLD, old_lowered=LOWERED):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = fingerprint.check(header, programs, lowered, old_header, old_programs, old_lowered)
+    return code, out.getvalue()
+
+
+MOVED_LOWERING = {'t_native_10_accepted_stage4.bin': '00000000000000aa', 't_native_20_brx_stage0.bin': '00000000000000cc'}
+MOVED_MODULE = {'a_cs': '1111 2222', 'b_fs': '5555 4444', 'c_vs': '- -'}
+RECORD_BUMP = dict(HEADER, record_revision='8', vulkan_cache_version='47', lowered_digest='ff')
+TRANSLATION_BUMP = dict(HEADER, translation_revision='8', digest='dd')
+BASE_BUMP = dict(HEADER, vulkan_cache_version='47', digest='dd')
+
+
+class Revisions(unittest.TestCase):
+    def test_the_same_output_is_ok(self):
+        code, text = full_check(HEADER)
+        self.assertEqual(code, 0, text)
+        self.assertIn('OK', text)
+
+    def test_a_lowering_change_without_the_record_revision_fails(self):
+        code, text = full_check(dict(HEADER, lowered_digest='ff'), lowered=MOVED_LOWERING)
+        self.assertEqual(code, 1, text)
+        self.assertIn('bump RECORD_REVISION', text)
+        self.assertIn('t_native_20_brx_stage0.bin: lowered (00000000000000bb -> 00000000000000cc)', text)
+        self.assertNotIn('t_native_10', text)
+
+    def test_a_module_change_without_the_translation_revision_fails(self):
+        code, text = full_check(dict(HEADER, digest='dd'), programs=MOVED_MODULE)
+        self.assertEqual(code, 1, text)
+        self.assertIn('bump TRANSLATION_REVISION', text)
+        self.assertIn('b_fs: module', text)
+        self.assertNotIn('RECORD_REVISION', text)
+
+    def test_the_record_revision_accepts_a_lowering_change(self):
+        code, text = full_check(RECORD_BUMP, lowered=MOVED_LOWERING)
+        self.assertEqual(code, 0, text)
+        self.assertIn('record_revision 7 -> 8', text)
+        self.assertIn('regenerate', text)
+
+    def test_the_translation_revision_accepts_a_module_change(self):
+        code, text = full_check(TRANSLATION_BUMP, programs=MOVED_MODULE)
+        self.assertEqual(code, 0, text)
+        self.assertIn('translation_revision 7 -> 8', text)
+
+    def test_the_vulkan_base_accepts_a_module_change(self):
+        code, text = full_check(BASE_BUMP, programs=MOVED_MODULE)
+        self.assertEqual(code, 0, text)
+        self.assertIn('only the Vulkan base moved', text)
+
+    def test_the_record_revision_does_not_accept_a_module_change(self):
+        code, text = full_check(dict(RECORD_BUMP, digest='dd'), programs=MOVED_MODULE, lowered=MOVED_LOWERING)
+        self.assertEqual(code, 1, text)
+        self.assertIn('bump TRANSLATION_REVISION', text)
+        self.assertNotIn('bump RECORD_REVISION', text)
+
+    def test_the_translation_revision_does_not_accept_a_lowering_change(self):
+        code, text = full_check(dict(TRANSLATION_BUMP, lowered_digest='ff'), lowered=MOVED_LOWERING)
+        self.assertEqual(code, 1, text)
+        self.assertIn('bump RECORD_REVISION', text)
+
+    def test_the_vulkan_base_does_not_accept_a_lowering_change(self):
+        code, text = full_check(dict(BASE_BUMP, lowered_digest='ff'), lowered=MOVED_LOWERING)
+        self.assertEqual(code, 1, text)
+        self.assertIn('bump RECORD_REVISION', text)
+
+    def test_a_native_program_added_is_a_lowering_change(self):
+        code, text = full_check(dict(HEADER, lowered_digest='ff'),
+                                lowered=dict(LOWERED, **{'t_native_30_accepted_stage0.bin': '00000000000000dd'}))
+        self.assertEqual(code, 1, text)
+        self.assertIn('t_native_30_accepted_stage0.bin: lowered, added', text)
+
+    def test_the_vulkan_cache_version_is_its_base_plus_the_record_revision(self):
+        values = {'RECORD_REVISION': 9, 'TRANSLATION_REVISION': 3, 'CACHE_VERSION_BASE': 39}
+        real = fingerprint.read_constant
+        fingerprint.read_constant = lambda path, name: values[name]
+        try:
+            header = fingerprint.header_of_tree()
+        finally:
+            fingerprint.read_constant = real
+        self.assertEqual(header, {'record_revision': '9', 'translation_revision': '3', 'vulkan_cache_version': '48'})
+
+    def test_a_file_of_format_1_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'old.fingerprint'
+            path.write_text(fingerprint.FORMAT.replace('fingerprint 2', 'fingerprint 1') + '\n', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'format 2'):
+                fingerprint.parse(path)
+
+    def test_render_and_parse_round_trip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'f.fingerprint'
+            path.write_text(fingerprint.render(HEADER, OLD, LOWERED), encoding='utf-8')
+            self.assertEqual(fingerprint.parse(path), (HEADER, OLD, LOWERED))
 
 
 class ModulesOnly(unittest.TestCase):
@@ -66,6 +166,11 @@ class ModulesOnly(unittest.TestCase):
         self.assertEqual(code, 1, text)
         self.assertIn('case totals', text)
 
+    def test_a_lowering_that_changed_fails(self):
+        code, text = run(HEADER, dict(OLD), lowered=MOVED_LOWERING)
+        self.assertEqual(code, 1, text)
+        self.assertIn('t_native_20_brx_stage0.bin: lowered', text)
+
     def test_another_archive_or_facts_is_stale(self):
         for key in ('archive_manifest_sha256', 'host_facts'):
             code, text = run(dict(HEADER, **{key: 'zz'}), dict(OLD))
@@ -78,6 +183,11 @@ FACTS = fingerprint.ROOT / 'docs/reference/host-rtx5060ti-610.88/host-facts.txt'
 # Two compute programs (one refused), a mesh one, a fragment one and a vertex one without a .env (skipped), and one
 # that no loop reads (uk).
 TRANSLATED = ('t_0001_cs', 't_0003_ms', 't_0004_fs')
+# Native programs as the game gave them, and the case's lowering report of them (WriteLoweredReport).
+NATIVES = ('t_native_100_accepted_stage4.bin', 't_native_200_brx_stage0.bin', 't_native_300_rejected_at_40.bin')
+LOWERED_REPORT = ('t_native_100_accepted_stage4.bin 0123456789abcdef\nt_native_200_brx_stage0.bin fedcba9876543210\n'
+                  't_native_300_rejected_at_40.bin 00000000000000ff\n'
+                  '#closing lowered read=3 accepted=2 refused=1 exceptions=0\n')
 CLOSING = {'cs': 'read=2 skipped=0 translated=1 emitted=1 refused=1',
            'ms,ts': 'read=1 skipped=0 translated=1 emitted=1 refused=0',
            'fs,gs,vs': 'read=2 skipped=1 translated=1 emitted=1 refused=0'}
@@ -86,7 +196,7 @@ KNOWN_FAILURE = (BANNER + 'case.cpp:971: FAILED:\n  CHECK( failures.empty() )\n\
                  'test cases: 3 | 2 passed | 1 failed\nassertions: 8 | 7 passed | 1 failed\n\n')
 
 
-def make_run(directory: Path, log: str = KNOWN_FAILURE, status='1', closing=None) -> Path:
+def make_run(directory: Path, log: str = KNOWN_FAILURE, status='1', closing=None, lowered=LOWERED_REPORT) -> Path:
     run = directory / 'run'
     (run / 'dump').mkdir(parents=True)
     (run / 'spv').mkdir()
@@ -99,6 +209,10 @@ def make_run(directory: Path, log: str = KNOWN_FAILURE, status='1', closing=None
     for family, counts in (CLOSING if closing is None else closing).items():
         report += f'#closing {family} {counts}\n'
     (run / 'report.txt').write_text(report, encoding='utf-8')
+    for name in NATIVES:
+        (run / 'dump' / name).write_bytes(name.encode())
+    if lowered is not None:
+        (run / 'lowered.txt').write_text(lowered, encoding='utf-8')
     (run / 'case.log').write_text(log, encoding='utf-8')
     if status is not None:
         (run / 'status.txt').write_text(status + '\n', encoding='utf-8')
@@ -135,6 +249,8 @@ class RunValidity(unittest.TestCase):
         written = self.file.read_text(encoding='utf-8')
         self.assertIn('catch_totals test cases: 3 | 2 passed | 1 failed; assertions: 8 | 7 passed | 1 failed', written)
         self.assertIn('programs 6 (modules 3, report lines 3)', written)
+        self.assertIn('lowered 3 (accepted 2, refused 1, exceptions 0)', written)
+        self.assertIn(fingerprint.LOWERED_TABLE + '\nt_native_100_accepted_stage4.bin 0123456789abcdef\n', written)
         # The closing lines are not in the per-program parts.
         self.assertNotIn('closing', written)
         line = 't_0001_cs.ash instructions=10 untracked_global=0'
@@ -218,6 +334,43 @@ class RunValidity(unittest.TestCase):
     def test_a_failed_case_without_refused_programs_is_refused(self):
         closing = dict(CLOSING, cs='read=2 skipped=0 translated=1 emitted=1 refused=0')
         self.refused('failed for another reason', closing=closing)
+
+    def test_no_lowering_report_is_refused(self):
+        self.refused('no lowered.txt', lowered=None)
+
+    def test_a_lowering_report_without_its_closing_line_is_refused(self):
+        self.refused('no closing line at its end', lowered=LOWERED_REPORT.rsplit('#closing', 1)[0])
+
+    def test_a_lowering_report_that_disagrees_with_the_archive_is_refused(self):
+        for lowered, reason in (
+                (LOWERED_REPORT.replace('t_native_300_rejected_at_40.bin 00000000000000ff\n', '').replace(
+                    'read=3 accepted=2 refused=1', 'read=2 accepted=2 refused=0'), '2 line(s) for 3 native'),
+                (LOWERED_REPORT.replace('read=3', 'read=4').replace('refused=1', 'refused=2'), 'read 4, the archive has 3'),
+                (LOWERED_REPORT.replace('refused=1', 'refused=2'), 'do not add up'),
+                (LOWERED_REPORT.replace('00000000000000ff', 'exception'), 'exceptions 0, the lines say otherwise')):
+            with self.subTest(reason=reason):
+                directory = Path(tempfile.mkdtemp(dir=self.directory))
+                code, text = measurer('write', make_run(directory, lowered=lowered), directory / 'out')
+                self.assertEqual(code, fingerprint.INVALID, text)
+                self.assertIn('the lowering report does not agree', text)
+                self.assertIn(reason, text)
+
+    def test_a_lowering_change_of_a_real_run_needs_the_record_revision(self):
+        run = make_run(self.directory)
+        code, text = measurer('write', run, self.file)
+        self.assertEqual(code, 0, text)
+        (run / 'lowered.txt').write_text(LOWERED_REPORT.replace('0123456789abcdef', '0123456789abcdee'),
+                                         encoding='utf-8')
+        code, text = measurer('check', run, self.file)
+        self.assertEqual(code, 1, text)
+        self.assertIn('bump RECORD_REVISION', text)
+        code, text = measurer('check-modules', run, self.file)
+        self.assertEqual(code, 1, text)
+        old = self.file.read_text(encoding='utf-8').replace('record_revision ', 'record_revision 1', 1)
+        self.file.write_text(old, encoding='utf-8')
+        code, text = measurer('check', run, self.file)
+        self.assertEqual(code, 0, text)
+        self.assertIn('record_revision 18 -> 8', text)
 
     def test_validity_comes_before_the_revision(self):
         # A fingerprint of another revision makes check say "regenerate" and exit 0 for a valid run; an invalid run is

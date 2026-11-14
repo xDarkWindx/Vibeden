@@ -8,13 +8,17 @@
 # (docs/reference/host-rtx5060ti-610.88/host-facts.txt) and the compute storage buffer limit the Vulkan cache passes
 # (the case's default, 128), emitting every program with the real SPIR-V backend; fingerprint.py digests per program
 # the module and the info report line and writes or checks docs/dumps/translation.fingerprint (the IR is not kept: its
-# dumps of the whole archive take more than 1 GB).
+# dumps of the whole archive take more than 1 GB). The same case lowers every native program of the archive
+# (<title>_native_<base>_*.bin) with this tree's lowering and writes a digest of each (EDEN_NATIVE_LOWERED_REPORT,
+# docs/speed-round.md V7.2 item 2): the fingerprint keeps them in a table of their own.
 #
 # Usage: NATIVE_MESH_SIRIT=/path/to/sirit-v1.0.5 sh tools/native-shader-harness/fingerprint.sh check|check-modules|write [file]
-#   check  fails (1) when the output changed while TRANSLATION_REVISION and the Vulkan cache version did not, naming the
-#          programs; says STALE (2) when the archive or the facts changed; see fingerprint.py for every outcome
-#   check-modules  the same, comparing the modules only (not the info report lines): for a change that adds report
-#          fields, before the file is regenerated with it
+#   check  fails (1) when the lowering of a native program changed while RECORD_REVISION did not, or when a module or
+#          a report line changed while TRANSLATION_REVISION and the Vulkan base did not, naming the programs (both
+#          revisions in src/shader_recompiler/translation_revision.h); says STALE (2) when the archive or the facts
+#          changed; see fingerprint.py for every outcome
+#   check-modules  the same, comparing the modules and the lowering only (not the info report lines): for a change that
+#          adds report fields, before the file is regenerated with it
 #   write  regenerates the file (default docs/dumps/translation.fingerprint); commit it with the change that moved it
 # Env: NATIVE_FP_OUT   work directory (default ${TMPDIR:-/tmp}/native-fp); the IR objects go to $NATIVE_FP_OUT/ir, the
 #                      backend objects to $NATIVE_FP_OUT/mesh, the run (archive, modules, report; ~300 MB) to $NATIVE_FP_OUT/run
@@ -59,6 +63,7 @@ env -i PATH="$PATH" HOME="${HOME:-/tmp}" TMPDIR="${TMPDIR:-/tmp}" \
     NATIVE_IR_OUT="$out/ir" NATIVE_IR_TEST=native_shader_captured.cpp NATIVE_IR_BACKEND_OBJ="$out/mesh/obj" \
     EDEN_NATIVE_SHADER_FIXTURES="$run/dump" EDEN_NATIVE_HOST_FACTS="$facts" EDEN_NATIVE_SPIRV_CHECK=1 \
     EDEN_NATIVE_SPIRV_OUT="$run/spv" EDEN_NATIVE_INFO_REPORT="$run/report.txt" \
+    EDEN_NATIVE_LOWERED_REPORT="$run/lowered.txt" \
     sh "$here/ir_suite.sh" '[.native-shader-captured]' > "$run/case.log" 2>&1 || status=$?
 echo "$status" > "$run/status.txt"
 echo "fingerprint: case ran in $(( $(date +%s) - start )) s (exit $status; its log: $run/case.log)"

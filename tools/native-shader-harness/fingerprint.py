@@ -8,21 +8,30 @@ run directory. Per program of the archive (every <stem>.ash; the case reads comp
 geometry ones) it digests the emitted SPIR-V module (<stem>.spv) and the line of the info report
 (EDEN_NATIVE_INFO_REPORT: the translation-time counts of Shader::Info); a part the run did not produce is "-" (a program
 that failed, or that the case does not read). The IR is not digested: the IR dumps of the whole archive take more than
-1 GB of disk, and the module is the output a stale cache would keep. The fingerprint file holds the translation revision (src/shader_recompiler/translation_revision.h), the
-Vulkan cache version (its base in vk_pipeline_cache.cpp plus the revision), the sha256 of the archive's manifest and of
-the host facts file, the case's totals, one overall digest and the sorted per-program lines.
+1 GB of disk, and the module is the output a stale cache would keep. The same case lowers every native program of the
+archive (<title>_native_<base>_*.bin, the programs as the game gave them) with this tree's lowering and writes one
+digest per program (EDEN_NATIVE_LOWERED_REPORT, lowered.txt; docs/speed-round.md V7.2 item 2): the .ash files are the
+code after the lowering of the build that dumped them, so only these programs see a change of the lowering, which is
+what a cached record holds. The fingerprint file (format 2) holds the two revisions (src/shader_recompiler/
+translation_revision.h: RECORD_REVISION, what a cached record means, and TRANSLATION_REVISION, what is computed from
+it), the Vulkan cache version (its base in vk_pipeline_cache.cpp plus RECORD_REVISION), the sha256 of the archive's
+manifest and of the host facts file, the case's totals, one overall digest of the modules and report lines (the same
+formula as format 1, so the digest of a translation that did not change stays the same), the lowering's counts and
+digest, the sorted per-program lines and the sorted per-native-program lowering lines.
 
   write <run dir> <fingerprint file>   write the fingerprint of a run
   check <run dir> <fingerprint file>   compare a run with a written fingerprint:
-      0  same output; or the revision or the Vulkan cache version moved (the output may differ: regenerate and commit,
+      0  same output; or each part that changed has its revision moved (the output may differ: regenerate and commit,
          said on stdout)
-      1  the output changed while the revision, the Vulkan cache version, the archive and the facts are the same: the
-         programs that changed are listed, with the parts (module, report) that differ. A malformed file also gives 1
+      1  with the archive and the facts the same: the lowering of a native program changed while RECORD_REVISION did
+         not (the records of the caches would keep the old lowering), or a module or a report line changed while
+         TRANSLATION_REVISION and the Vulkan base did not; the programs are listed, with the parts (module, report,
+         lowered) that differ. A malformed file, or one of format 1, also gives 1
       2  the archive or the facts file changed: nothing is compared program by program; regenerate the fingerprint
-  check-modules <run dir> <fingerprint file>   the same comparison of the modules only: the report column and the
-      overall digest are not compared (a change that adds fields to the info report line, and not to the modules,
-      shows its modules identical before the file is regenerated, docs/architecture-plan.md 12.6 R4). Exit codes as
-      check; the revision is not consulted (the modules must be the same whatever it says)
+  check-modules <run dir> <fingerprint file>   the same comparison of the modules and the lowering only: the report
+      column and the overall digest are not compared (a change that adds fields to the info report line, and not to
+      the modules, shows its modules identical before the file is regenerated, docs/architecture-plan.md 12.6 R4). Exit
+      codes as check; the revisions are not consulted (the modules and the lowering must be the same whatever they say)
   every mode: 3 (INVALID) for a run that is not valid, before anything is written or compared (below)
 
 A run is valid before anything is compared or written (R1-B1, docs/architecture-plan.md 12.6.13); otherwise every mode
@@ -39,7 +48,9 @@ refuses it with exit 3 and the reason (INVALID), whatever the revision says:
   - the report has one closing line per dump loop of the case (FAMILIES: written at the normal end of the loop), whose
     counts agree with the .ash files of its suffixes, its program lines, the modules on disk, and whose refusals account
     for the failed test cases (each failed test case is a loop that refused programs, as the 14 known compute
-    refusals of docs/gpu-contract-inventory.md 7.9.47 are: that failure is accepted, it is part of the fingerprint).
+    refusals of docs/gpu-contract-inventory.md 7.9.47 are: that failure is accepted, it is part of the fingerprint);
+  - lowered.txt has one line per native program of the archive, sorted, and its closing line (written at the normal end
+    of the lowering loop) whose counts agree with them.
 The closing lines are not part of the per-program digests nor of the overall digest, so fingerprints written before
 them stay comparable.
 
@@ -51,7 +62,9 @@ import re
 import sys
 from pathlib import Path
 
-FORMAT = '# vibeden translation fingerprint 1 (tools/native-shader-harness/fingerprint.sh; generated, do not edit)'
+FORMAT = '# vibeden translation fingerprint 2 (tools/native-shader-harness/fingerprint.sh; generated, do not edit)'
+PROGRAM_TABLE = '# program module report'
+LOWERED_TABLE = '# native program lowered'
 ROOT = Path(__file__).resolve().parents[2]
 SHORT = 16  # hex digits of a part digest: 64 bits, enough to tell 2 000 programs apart from their own past
 INVALID = 3  # exit status of a run that is not valid (R1-B1)
@@ -59,6 +72,9 @@ INVALID = 3  # exit status of a run that is not valid (R1-B1)
 # WriteClosingLine): compute; task and mesh; fragment, geometry and vertex. Other .ash files (uk) are read by none.
 FAMILIES = ('cs', 'ms,ts', 'fs,gs,vs')
 CLOSING = re.compile(r'#closing (\S+) read=(\d+) skipped=(\d+) translated=(\d+) emitted=(\d+) refused=(\d+)')
+# The lowering loop of the case (native_shader_captured.cpp, WriteLoweredReport): a line per native program, then this.
+LOWERED_CLOSING = re.compile(r'#closing lowered read=(\d+) accepted=(\d+) refused=(\d+) exceptions=(\d+)')
+LOWERED_LINE = re.compile(r'(\S+_native_\S+\.bin) ([0-9a-f]{16}|exception)')
 # Catch2's totals (catch_reporter_helpers.cpp, printTestRunTotals): a count, then " | <n> <column>" for each nonzero
 # column, or "- none -" for a zero count; or the all-passed line. The numbers of the two rows are right-aligned to the
 # wider of the two, so a count has as many spaces before it as the other row has more digits.
@@ -175,12 +191,49 @@ def read_constant(path: Path, name: str) -> int:
 
 
 def header_of_tree() -> dict:
-    revision = read_constant(ROOT / 'src/shader_recompiler/translation_revision.h', 'TRANSLATION_REVISION')
+    header = ROOT / 'src/shader_recompiler/translation_revision.h'
+    record = read_constant(header, 'RECORD_REVISION')
+    translation = read_constant(header, 'TRANSLATION_REVISION')
     base = read_constant(ROOT / 'src/video_core/renderer_vulkan/vk_pipeline_cache.cpp', 'CACHE_VERSION_BASE')
-    return {'translation_revision': str(revision), 'vulkan_cache_version': str(base + revision)}
+    return {'record_revision': str(record), 'translation_revision': str(translation),
+            'vulkan_cache_version': str(base + record)}
 
 
-def measure(run: Path, cases: int) -> tuple[dict, dict]:
+def lowered_lines(run: Path, dump: Path) -> tuple[dict, str]:
+    """The lowering digests of the native programs (lowered.txt) and their counts, once they agree with the archive."""
+    natives = sorted(path.name for path in dump.glob('*.bin') if '_native_' in path.name)
+    try:
+        lines = (run / 'lowered.txt').read_text(encoding='utf-8').splitlines()
+    except OSError:
+        raise Invalid('no lowered.txt: the lowering loop of the case did not run (EDEN_NATIVE_LOWERED_REPORT)') from None
+    if not lines or not lines[-1].startswith('#closing'):
+        raise Invalid('lowered.txt has no closing line at its end: the lowering loop did not reach its normal end')
+    closing = LOWERED_CLOSING.fullmatch(lines[-1])
+    if not closing:
+        raise Invalid(f'malformed closing line in lowered.txt: {lines[-1]!r}')
+    read, accepted, refused, exceptions = (int(value) for value in closing.groups())
+    lowered = {}
+    for line in lines[:-1]:
+        found = LOWERED_LINE.fullmatch(line)
+        if not found or found.group(1) in lowered:
+            raise Invalid(f'malformed or repeated line in lowered.txt: {line!r}')
+        lowered[found.group(1)] = found.group(2)
+    problems = []
+    if list(lowered) != natives:
+        problems.append(f'{len(lowered)} line(s) for {len(natives)} native program(s) of the archive, or not the same '
+                        'names in order')
+    if read != len(natives):
+        problems.append(f'read {read}, the archive has {len(natives)}')
+    if accepted + refused + exceptions != read:
+        problems.append('accepted, refused and exceptions do not add up to read')
+    if exceptions != sum(value == 'exception' for value in lowered.values()):
+        problems.append(f'exceptions {exceptions}, the lines say otherwise')
+    if problems:
+        raise Invalid(f'the lowering report does not agree with the run: {"; ".join(problems)}')
+    return lowered, f'{read} (accepted {accepted}, refused {refused}, exceptions {exceptions})'
+
+
+def measure(run: Path, cases: int) -> tuple[dict, dict, dict]:
     """The header fields and the per-program parts of one run directory (what fingerprint.sh left there). Raises
     Invalid, before anything is compared, for a run that is not valid (the module docstring)."""
     status = run_status(run)
@@ -230,6 +283,7 @@ def measure(run: Path, cases: int) -> tuple[dict, dict]:
         raise Invalid(f'modules without an .ash: {", ".join(sorted(modules - set(stems))[:5])}')
     failed_cases = 0 if totals.startswith('All tests passed') else column(totals.split(';')[0], 'failed')
     closing_counts(closing, stems, report, modules, failed_cases)
+    lowered, lowered_counts = lowered_lines(run, dump)
     manifest = ROOT / 'docs/dumps/shaders.manifest.tsv'
     facts = Path((run / 'facts.txt').read_text(encoding='utf-8').strip())
     header = header_of_tree()
@@ -239,39 +293,65 @@ def measure(run: Path, cases: int) -> tuple[dict, dict]:
     header['programs'] = f'{len(stems)} (modules {counts["modules"]}, report lines {counts["report"]})'
     body = ''.join(f'{stem} {parts}\n' for stem, parts in programs.items())
     header['digest'] = sha256((totals + '\n' + body).encode())
-    return header, programs
+    header['lowered'] = lowered_counts
+    header['lowered_digest'] = sha256(''.join(f'{name} {value}\n' for name, value in lowered.items()).encode())
+    return header, programs, lowered
 
 
-KEYS = ('translation_revision', 'vulkan_cache_version', 'archive_manifest_sha256', 'host_facts', 'catch_totals',
-        'programs', 'digest')
+KEYS = ('record_revision', 'translation_revision', 'vulkan_cache_version', 'archive_manifest_sha256', 'host_facts',
+        'catch_totals', 'programs', 'digest', 'lowered', 'lowered_digest')
 
 
-def render(header: dict, programs: dict) -> str:
-    lines = [FORMAT] + [f'{key} {header[key]}' for key in KEYS] + ['# program module report']
+def render(header: dict, programs: dict, lowered: dict) -> str:
+    lines = [FORMAT] + [f'{key} {header[key]}' for key in KEYS] + [PROGRAM_TABLE]
     lines += [f'{stem} {parts}' for stem, parts in programs.items()]
+    lines += [LOWERED_TABLE] + [f'{name} {value}' for name, value in lowered.items()]
     return '\n'.join(lines) + '\n'
 
 
-def parse(path: Path) -> tuple[dict, dict]:
+def parse(path: Path) -> tuple[dict, dict, dict]:
     lines = path.read_text(encoding='utf-8').splitlines()
     if not lines or lines[0] != FORMAT:
-        raise ValueError('not a fingerprint file of format 1')
+        raise ValueError('not a fingerprint file of format 2 (a file of format 1 has no lowering table: regenerate it '
+                         'with fingerprint.sh write)')
     header = {}
     for key, line in zip(KEYS, lines[1:1 + len(KEYS)]):
         if not line.startswith(key + ' '):
             raise ValueError(f'expected "{key}", found {line!r}')
         header[key] = line[len(key) + 1:]
-    if len(lines) < len(KEYS) + 2 or lines[len(KEYS) + 1] != '# program module report':
+    if len(header) != len(KEYS) or len(lines) < len(KEYS) + 2 or lines[len(KEYS) + 1] != PROGRAM_TABLE:
         raise ValueError('the program table header is missing')
+    rest = lines[len(KEYS) + 2:]
+    if LOWERED_TABLE not in rest:
+        raise ValueError('the lowering table header is missing')
+    split = rest.index(LOWERED_TABLE)
     programs = {}
-    for line in lines[len(KEYS) + 2:]:
+    for line in rest[:split]:
         fields = line.split(' ')
         if len(fields) != 3 or fields[0] in programs:
             raise ValueError(f'malformed or repeated program line {line!r}')
         programs[fields[0]] = ' '.join(fields[1:])
     if list(programs) != sorted(programs):
         raise ValueError('program lines are not sorted')
-    return header, programs
+    lowered = {}
+    for line in rest[split + 1:]:
+        found = LOWERED_LINE.fullmatch(line)
+        if not found or found.group(1) in lowered:
+            raise ValueError(f'malformed or repeated lowering line {line!r}')
+        lowered[found.group(1)] = found.group(2)
+    if list(lowered) != sorted(lowered):
+        raise ValueError('lowering lines are not sorted')
+    return header, programs, lowered
+
+
+def lowering_differences(old: dict, new: dict) -> list[str]:
+    out = []
+    for name in sorted(set(old) | set(new)):
+        if name not in old or name not in new:
+            out.append(f'{name}: lowered, {"added" if name in new else "removed"}')
+        elif old[name] != new[name]:
+            out.append(f'{name}: lowered ({old[name]} -> {new[name]})')
+    return out
 
 
 def differences(old: dict, new: dict, modules_only: bool = False) -> list[str]:
@@ -287,24 +367,87 @@ def differences(old: dict, new: dict, modules_only: bool = False) -> list[str]:
     return out
 
 
-def check_modules(header: dict, programs: dict, old_header: dict, old_programs: dict) -> int:
-    """check-modules: the module column only (see the docstring)."""
+def check_modules(header: dict, programs: dict, old_header: dict, old_programs: dict, lowered: dict | None = None,
+                  old_lowered: dict | None = None) -> int:
+    """check-modules: the module column and the lowering only (see the docstring)."""
     for key in ('archive_manifest_sha256', 'host_facts'):
         if old_header[key] != header[key]:
             print(f'fingerprint check-modules: STALE: {key} changed ({old_header[key]} -> {header[key]}); nothing '
                   'compared')
             return 2
     changed = differences(old_programs, programs, modules_only=True)
+    changed += lowering_differences(old_lowered or {}, lowered or {})
     if old_header['catch_totals'] != header['catch_totals']:
         changed.append(f'case totals: {old_header["catch_totals"]} -> {header["catch_totals"]}')
     modules = sum(1 for parts in programs.values() if parts.split()[0] != '-')
     if not changed:
-        print(f'fingerprint check-modules: OK, {modules} modules identical over {len(programs)} programs (report '
-              'lines not compared)')
+        print(f'fingerprint check-modules: OK, {modules} modules identical over {len(programs)} programs, lowering of '
+              f'{len(lowered or {})} native programs identical (report lines not compared)')
         return 0
     print(f'fingerprint check-modules: FAILED: {len(changed)} change(s):')
     for line in changed:
         print('  ' + line)
+    return 1
+
+
+def check(header: dict, programs: dict, lowered: dict, old_header: dict, old_programs: dict,
+          old_lowered: dict) -> int:
+    """check: the two revisions each guard their part (the module docstring)."""
+    print(f'fingerprint check: {header["programs"]}; lowered {header["lowered"]}; case totals: '
+          f'{header["catch_totals"]}')
+    for key in ('archive_manifest_sha256', 'host_facts'):
+        if old_header[key] != header[key]:
+            print(f'fingerprint check: STALE: {key} changed ({old_header[key]} -> {header[key]}): the archive or the '
+                  'facts are not the ones fingerprinted; nothing compared. Regenerate with fingerprint.sh write and '
+                  'commit the file')
+            return 2
+    translation = differences(old_programs, programs)
+    if old_header['catch_totals'] != header['catch_totals']:
+        translation.append(f'case totals: {old_header["catch_totals"]} -> {header["catch_totals"]}')
+    lowering = lowering_differences(old_lowered, lowered)
+    record_moved = old_header['record_revision'] != header['record_revision']
+    translation_moved = old_header['translation_revision'] != header['translation_revision']
+    # The Vulkan cache version is its base plus RECORD_REVISION: it moving without RECORD_REVISION is the base.
+    base_moved = old_header['vulkan_cache_version'] != header['vulkan_cache_version'] and not record_moved
+    moved = [key for key in ('record_revision', 'translation_revision', 'vulkan_cache_version')
+             if old_header[key] != header[key]]
+    failed = False
+    if lowering and not record_moved:
+        failed = True
+        print(f'fingerprint check: FAILED: the lowering of {len(lowering)} native program(s) changed with '
+              f'RECORD_REVISION {header["record_revision"]} unchanged: the cached records hold the lowered code, so '
+              'bump RECORD_REVISION (src/shader_recompiler/translation_revision.h; it drops the caches) and '
+              'regenerate:')
+        for line in lowering:
+            print('  ' + line)
+    if translation and not translation_moved and not base_moved:
+        failed = True
+        print(f'fingerprint check: FAILED: the translation output changed with TRANSLATION_REVISION '
+              f'{header["translation_revision"]} and the Vulkan base unchanged: bump TRANSLATION_REVISION '
+              '(src/shader_recompiler/translation_revision.h), or a backend base for a change only it sees, and '
+              f'regenerate. {len(translation)} change(s):')
+        for line in translation:
+            print('  ' + line)
+    if failed:
+        return 1
+    if moved:
+        what = ', '.join(f'{key} {old_header[key]} -> {header[key]}' for key in moved)
+        if base_moved and not translation_moved:
+            what += ' (only the Vulkan base moved: right only for a change the OpenGL translation does not see)'
+        changed = lowering + translation
+        print(f'fingerprint check: {what}; {len(changed)} change(s)'
+              + (': regenerate with fingerprint.sh write and commit the file' if changed else
+                 ' (a bump without an output change in the archive)'))
+        for line in changed:
+            print('  ' + line)
+        return 0
+    if (old_header['digest'] == header['digest'] and old_header['lowered_digest'] == header['lowered_digest']
+            and not translation and not lowering):
+        print(f'fingerprint check: OK, digest {header["digest"][:16]}, lowering {header["lowered_digest"][:16]} '
+              f'(record revision {header["record_revision"]}, translation revision {header["translation_revision"]}, '
+              f'Vulkan cache {header["vulkan_cache_version"]})')
+        return 0
+    print('fingerprint check: FAILED: a digest differs with no program named (a malformed file?): regenerate')
     return 1
 
 
@@ -317,54 +460,25 @@ def main() -> int:
                         help='the number of test cases the wrapper\'s filter selects (fingerprint.sh says it)')
     args = parser.parse_args()
     try:
-        header, programs = measure(args.run, args.cases)
+        header, programs, lowered = measure(args.run, args.cases)
     except Invalid as error:
         print(f'fingerprint {args.mode}: INVALID run ({args.run}): {error}; nothing written or compared')
         return INVALID
     if args.mode == 'write':
-        args.file.write_text(render(header, programs), encoding='utf-8')
-        print(f'fingerprint written: {args.file} (revision {header["translation_revision"]}, Vulkan cache '
-              f'{header["vulkan_cache_version"]}, {header["programs"]}, digest {header["digest"][:16]})')
+        args.file.write_text(render(header, programs, lowered), encoding='utf-8')
+        print(f'fingerprint written: {args.file} (record revision {header["record_revision"]}, translation revision '
+              f'{header["translation_revision"]}, Vulkan cache {header["vulkan_cache_version"]}, {header["programs"]}, '
+              f'digest {header["digest"][:16]}, lowered {header["lowered"]}, lowering digest '
+              f'{header["lowered_digest"][:16]})')
         return 0
     try:
-        old_header, old_programs = parse(args.file)
+        old_header, old_programs, old_lowered = parse(args.file)
     except (OSError, ValueError) as error:
-        print(f'fingerprint check: FAILED: {args.file}: {error}')
+        print(f'fingerprint {args.mode}: FAILED: {args.file}: {error}')
         return 1
     if args.mode == 'check-modules':
-        return check_modules(header, programs, old_header, old_programs)
-    print(f'fingerprint check: {header["programs"]}; case totals: {header["catch_totals"]}')
-    for key in ('archive_manifest_sha256', 'host_facts'):
-        if old_header[key] != header[key]:
-            print(f'fingerprint check: STALE: {key} changed ({old_header[key]} -> {header[key]}): the archive or the '
-                  'facts are not the ones fingerprinted; nothing compared. Regenerate with fingerprint.sh write and '
-                  'commit the file')
-            return 2
-    changed = differences(old_programs, programs)
-    if old_header['catch_totals'] != header['catch_totals']:
-        changed.append(f'case totals: {old_header["catch_totals"]} -> {header["catch_totals"]}')
-    moved = [key for key in ('translation_revision', 'vulkan_cache_version') if old_header[key] != header[key]]
-    if moved:
-        what = ', '.join(f'{key} {old_header[key]} -> {header[key]}' for key in moved)
-        if old_header['translation_revision'] == header['translation_revision']:
-            what += ' (only the Vulkan base moved: right only for a change the OpenGL translation does not see)'
-        print(f'fingerprint check: {what}; {len(changed)} program(s) with another output'
-              + (': regenerate with fingerprint.sh write and commit the file' if changed else
-                 ' (a bump without an output change in the archive)'))
-        for line in changed:
-            print('  ' + line)
-        return 0
-    if old_header['digest'] == header['digest'] and not changed:
-        print(f'fingerprint check: OK, digest {header["digest"][:16]} (revision {header["translation_revision"]}, '
-              f'Vulkan cache {header["vulkan_cache_version"]})')
-        return 0
-    print(f'fingerprint check: FAILED: the translation output changed with revision {header["translation_revision"]} '
-          f'and Vulkan cache version {header["vulkan_cache_version"]} unchanged: bump TRANSLATION_REVISION '
-          f'(src/shader_recompiler/translation_revision.h), or a backend base for a change only it sees, and '
-          f'regenerate. {len(changed)} change(s):')
-    for line in changed:
-        print('  ' + line)
-    return 1
+        return check_modules(header, programs, old_header, old_programs, lowered, old_lowered)
+    return check(header, programs, lowered, old_header, old_programs, old_lowered)
 
 
 if __name__ == '__main__':
