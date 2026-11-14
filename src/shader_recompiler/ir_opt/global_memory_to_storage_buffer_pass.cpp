@@ -73,8 +73,26 @@ struct TrackResult {
 /// Inventory 7.9.46: what a dynamic pointer leaf can be, as declared candidates. Array slots and table entries are bound
 /// in the bindings the program's direct pointers and phase 1 entries leave free (BindPhaseTwoCandidates).
 struct DynamicLeaf {
+    /// A pointer array read at index * stride + base with an immediate base: its first slot and its stride.
+    struct Array {
+        u32 index;
+        u32 base;
+        u32 stride;
+        auto operator<=>(const Array&) const noexcept = default;
+    };
+    /// Inventory 7.9.48 point 2: one leaf of a base that is a phi or select of immediates. It creates no array; it is
+    /// resolved after the collection against the arrays the program declares with an immediate base.
+    struct PhiBase {
+        u32 index;
+        u32 leaf;
+        u32 stride;
+        u32 indirect; ///< ~0U for a pointer read from the array; otherwise the entry read through that slot
+    };
     small_vector<StorageBufferAddr, 16> array_slots; ///< indirect ~0U
     small_vector<StorageBufferAddr, 16> table_entries; ///< indirect != ~0U; the holder goes with each
+    small_vector<Array, 2> arrays;                   ///< the immediate-base arrays this leaf's search recognized
+    small_vector<PhiBase, 2> phi_bases;              ///< pointer-slot leaves only (7.9.48: the others are ignored)
+    u32 uncovered_phi_bases{};                       ///< phi-base leaves on no declared array (after resolution)
 };
 
 /// Inventory 7.9.46: a native global access whose candidates include dynamic pointer leaves. Tracked once a candidate
@@ -456,11 +474,20 @@ struct ArrayForm {
     auto operator<=>(const ArrayForm&) const noexcept = default;
 };
 
-/// Inventory 7.9.46 point 2, ported from zortos293/lichii 87d84d5 (DynamicPointerSlots): the arrays an offset
-/// (index << shift) + base or index * stride + base reads, the stride a multiple of 8 and at least 8. Ours: the base may
-/// also be a phi or select of immediates (each leaf that can be a pointer word is an array); a base leaf that is not
-/// immediate refuses the form.
-small_vector<ArrayForm, 2> DynamicArrayForms(const IR::Value& offset) {
+/// What an offset (index << shift) + base or index * stride + base reads: an array when the base is immediate, or the
+/// leaves of a base that is a phi or select of immediates.
+struct OffsetForm {
+    std::optional<ArrayForm> array;
+    small_vector<u32, 4> phi_base_leaves;
+    u32 stride{};
+};
+
+/// Inventory 7.9.46 point 2, ported from zortos293/lichii 87d84d5 (DynamicPointerSlots): the array an offset
+/// (index << shift) + base or index * stride + base reads, the stride a multiple of 8 and at least 8, the base
+/// immediate. Inventory 7.9.48 point 2 (ours): a base that is a phi or select of immediates creates no array; its
+/// leaves are returned, to be resolved against the arrays the program declares with an immediate base. A base leaf
+/// that is not immediate refuses the form.
+OffsetForm DynamicArrayForm(const IR::Value& offset) {
     const auto stride_of = [](const IR::Value& value) -> std::optional<u32> {
         if (value.IsImmediate()) {
             return std::nullopt;
@@ -505,41 +532,50 @@ small_vector<ArrayForm, 2> DynamicArrayForms(const IR::Value& offset) {
         }
         return true;
     };
-    small_vector<ArrayForm, 2> forms;
-    small_vector<u32, 4> bases{0};
+    OffsetForm form;
+    std::optional<u32> base{0};
+    small_vector<u32, 4> phi_leaves;
     std::optional<u32> stride{stride_of(offset)};
     if (!stride && !offset.IsImmediate() && offset.InstRecursive()->GetOpcode() == IR::Opcode::IAdd32) {
         const IR::Inst* const add{offset.InstRecursive()};
         for (size_t arg = 0; arg < 2 && !stride; ++arg) {
-            const IR::Value base{add->Arg(arg ^ 1)};
+            const IR::Value base_value{add->Arg(arg ^ 1)};
             small_vector<u32, 4> leaves;
-            if (base.IsImmediate()) {
-                leaves.push_back(base.U32());
-            } else if (!immediate_leaves(base, leaves)) {
+            if (!base_value.IsImmediate() && !immediate_leaves(base_value, leaves)) {
                 continue;
             }
             if ((stride = stride_of(add->Arg(arg)))) {
-                bases = leaves;
+                if (base_value.IsImmediate()) {
+                    base = base_value.U32();
+                } else {
+                    base.reset();
+                    phi_leaves = leaves;
+                }
             }
         }
     }
     if (!stride || *stride < 8 || !Common::IsAligned(*stride, 8)) {
-        return forms;
+        return form;
     }
-    for (const u32 base : bases) {
-        if (IsPointerSlot(base)) {
-            forms.push_back(ArrayForm{base, *stride});
+    form.stride = *stride;
+    if (base) {
+        if (IsPointerSlot(*base)) {
+            form.array = ArrayForm{*base, *stride};
         }
+    } else {
+        form.phi_base_leaves = phi_leaves;
     }
-    return forms;
+    return form;
 }
 
 /// Inventory 7.9.46 point 2, ported from zortos293/lichii 87d84d5 (CollectPointerSlots): the slots a constant buffer
 /// read at a computed offset can take, following phis and selects of the offset. An immediate leaf is one slot when it
-/// can be a pointer word (ours: below MAX_CONST_BUFFER_SIZE too); an array declares its ARRAY_SLOTS slots that fit in a
-/// constant buffer. A leaf of another form adds nothing.
+/// can be a pointer word (ours: below MAX_CONST_BUFFER_SIZE too); an array of immediate base declares its ARRAY_SLOTS
+/// slots that fit in a constant buffer and is recorded in `declared`; a base that is a phi or select of immediates
+/// records its pointer-slot leaves in `declared` (7.9.48 point 2; `indirect` says how they are read). A leaf of another
+/// form adds nothing.
 void CollectPointerSlots(u32 index, const IR::Value& offset, small_vector<StorageBufferAddr, 16>& slots,
-                         std::unordered_set<const IR::Inst*>& visited) {
+                         std::unordered_set<const IR::Inst*>& visited, DynamicLeaf& declared, u32 indirect) {
     const auto add = [&](u64 slot) {
         const StorageBufferAddr pointer{.index = index, .offset = static_cast<u32>(slot)};
         if (IsPointerSlot(slot) && std::ranges::find(slots, pointer) == slots.end()) {
@@ -554,10 +590,27 @@ void CollectPointerSlots(u32 index, const IR::Value& offset, small_vector<Storag
     if (!visited.insert(inst).second) {
         return;
     }
-    if (const auto forms{DynamicArrayForms(offset)}; !forms.empty()) {
-        for (const ArrayForm& form : forms) {
+    if (const OffsetForm form{DynamicArrayForm(offset)}; form.array || !form.phi_base_leaves.empty()) {
+        if (form.array) {
             for (u32 slot = 0; slot < ARRAY_SLOTS; ++slot) {
-                add(u64{form.base} + u64{slot} * form.stride);
+                add(u64{form.array->base} + u64{slot} * form.array->stride);
+            }
+            const DynamicLeaf::Array array{index, form.array->base, form.array->stride};
+            if (std::ranges::find(declared.arrays, array) == declared.arrays.end()) {
+                declared.arrays.push_back(array);
+            }
+        }
+        for (const u32 leaf : form.phi_base_leaves) {
+            // 7.9.48 point 2: a leaf that cannot be a pointer word is ignored, and not counted.
+            if (!IsPointerSlot(leaf)) {
+                continue;
+            }
+            const DynamicLeaf::PhiBase phi_base{index, leaf, form.stride, indirect};
+            if (std::ranges::none_of(declared.phi_bases, [&](const DynamicLeaf::PhiBase& other) {
+                    return other.index == index && other.leaf == leaf && other.stride == form.stride &&
+                           other.indirect == indirect;
+                })) {
+                declared.phi_bases.push_back(phi_base);
             }
         }
         return;
@@ -565,12 +618,12 @@ void CollectPointerSlots(u32 index, const IR::Value& offset, small_vector<Storag
     switch (inst->GetOpcode()) {
     case IR::Opcode::Phi:
         for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
-            CollectPointerSlots(index, inst->Arg(arg), slots, visited);
+            CollectPointerSlots(index, inst->Arg(arg), slots, visited, declared, indirect);
         }
         break;
     case IR::Opcode::SelectU32:
-        CollectPointerSlots(index, inst->Arg(1), slots, visited);
-        CollectPointerSlots(index, inst->Arg(2), slots, visited);
+        CollectPointerSlots(index, inst->Arg(1), slots, visited, declared, indirect);
+        CollectPointerSlots(index, inst->Arg(2), slots, visited, declared, indirect);
         break;
     default:
         break;
@@ -582,14 +635,14 @@ void CollectPointerSlots(u32 index, const IR::Value& offset, small_vector<Storag
 /// buffer pointer behind phis, selects and ShuffleIndex (at most MAX_TABLE_HOLDERS words; the others are counted in
 /// `dropped`), or a slot of a pointer array read at a computed offset. The entry offset is immediate, >= 0, a multiple
 /// of 8. Ours: no mapping question for the holder nor the entry.
-small_vector<StorageBufferAddr, 16> DynamicTableEntries(const IR::Inst& load, u32& dropped) {
-    small_vector<StorageBufferAddr, 16> entries;
+void DynamicTableEntries(const IR::Inst& load, u32& dropped, DynamicLeaf& declared) {
+    small_vector<StorageBufferAddr, 16>& entries{declared.table_entries};
     const std::optional<LowAddrInfo> holder_addr{TrackLowAddress(const_cast<IR::Inst*>(&load))};
     if (!holder_addr || holder_addr->value.IsImmediate()) {
-        return entries;
+        return;
     }
     if (holder_addr->imm_offset < 0 || !Common::IsAligned(holder_addr->imm_offset, 8)) {
-        return entries;
+        return;
     }
     const u32 indirect{static_cast<u32>(holder_addr->imm_offset)};
     small_vector<const IR::Inst*, 16> pending{holder_addr->value.InstRecursive()};
@@ -651,12 +704,11 @@ small_vector<StorageBufferAddr, 16> DynamicTableEntries(const IR::Inst& load, u3
         }
         small_vector<StorageBufferAddr, 16> slots;
         std::unordered_set<const IR::Inst*> slot_visited;
-        CollectPointerSlots(index, holder->Arg(1), slots, slot_visited);
+        CollectPointerSlots(index, holder->Arg(1), slots, slot_visited, declared, indirect);
         for (const StorageBufferAddr& slot : slots) {
             add(slot);
         }
     }
-    return entries;
 }
 
 /// Tries to track the storage buffer address used by a global memory instruction
@@ -795,7 +847,8 @@ std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias,
                 add_leaf(inst, [inst](DynamicLeaf& declared) {
                     if (inst->Arg(0).IsImmediate()) {
                         std::unordered_set<const IR::Inst*> visited;
-                        CollectPointerSlots(inst->Arg(0).U32(), inst->Arg(1), declared.array_slots, visited);
+                        CollectPointerSlots(inst->Arg(0).U32(), inst->Arg(1), declared.array_slots, visited, declared,
+                                            ~0U);
                     }
                 });
             }
@@ -811,7 +864,7 @@ std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias,
             // Any other loaded pointer is a dynamic pointer leaf; phase 2 declares the entries of a holder behind a
             // phi, a select or an array slot (inventory 7.9.46 point 3).
             add_leaf(inst, [inst, info](DynamicLeaf& declared) {
-                declared.table_entries = DynamicTableEntries(*inst, info->holders_dropped);
+                DynamicTableEntries(*inst, info->holders_dropped, declared);
             });
             break;
         default:
@@ -878,7 +931,7 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
     // goes on as before, so no program without the forms changes.
     const bool declares_phase_two{std::ranges::any_of(first_track.dynamic_leaves, [&info](const IR::Inst* leaf) {
         const DynamicLeaf& declared{info.dynamic_leaves.at(leaf)};
-        return !declared.array_slots.empty() || !declared.table_entries.empty();
+        return !declared.array_slots.empty() || !declared.table_entries.empty() || !declared.phi_bases.empty();
     })};
     if (declares_phase_two) {
         const bool write{IsGlobalMemoryWrite(inst)};
@@ -1451,7 +1504,52 @@ size_t StorageBufferLimit(const HostTranslateInfo& host_info, Stage stage) {
 /// the same order. What does not fit is counted in `dropped`, never left out in silence. Then says, for every access
 /// with phase 2 candidates, whether one of its candidates is bound (tracked), and counts the dynamic pointer leaves no
 /// bound descriptor covers.
+/// Inventory 7.9.48 point 2: resolves the phi-base leaves once the collection is over, so the result does not depend
+/// on the order of blocks. A leaf on an array the program declares with an immediate base (same constant buffer, same
+/// stride, at one of its ARRAY_SLOTS slots) takes as candidates the slots it can reach (leaf + j * stride) that are
+/// already declared (as pointer slots, or as table entries with the same indirect offset); no descriptor is added. A
+/// leaf on no declared array has no candidate and is counted (DynamicLeaf::uncovered_phi_bases).
+void ResolvePhiBases(StorageInfo& info) {
+    flat_set<DynamicLeaf::Array> arrays;
+    StorageBufferSet declared_slots;
+    StorageBufferSet declared_entries;
+    for (const auto& [leaf, declared] : info.dynamic_leaves) {
+        arrays.insert(declared.arrays.begin(), declared.arrays.end());
+        declared_slots.insert(declared.array_slots.begin(), declared.array_slots.end());
+        declared_entries.insert(declared.table_entries.begin(), declared.table_entries.end());
+    }
+    const auto on_array = [&arrays](const DynamicLeaf::PhiBase& phi_base) {
+        return std::ranges::any_of(arrays, [&phi_base](const DynamicLeaf::Array& array) {
+            return array.index == phi_base.index && array.stride == phi_base.stride && phi_base.leaf >= array.base &&
+                   (phi_base.leaf - array.base) % array.stride == 0 &&
+                   (phi_base.leaf - array.base) / array.stride < ARRAY_SLOTS;
+        });
+    };
+    for (auto& [leaf, declared] : info.dynamic_leaves) {
+        for (const DynamicLeaf::PhiBase& phi_base : declared.phi_bases) {
+            if (!on_array(phi_base)) {
+                ++declared.uncovered_phi_bases;
+                continue;
+            }
+            for (u32 slot = 0; slot < ARRAY_SLOTS; ++slot) {
+                const u64 offset{u64{phi_base.leaf} + u64{slot} * phi_base.stride};
+                if (!IsPointerSlot(offset)) {
+                    break;
+                }
+                const StorageBufferAddr candidate{
+                    .index = phi_base.index, .offset = static_cast<u32>(offset), .indirect = phi_base.indirect};
+                auto& candidates{phi_base.indirect == ~0U ? declared.array_slots : declared.table_entries};
+                const auto& known{phi_base.indirect == ~0U ? declared_slots : declared_entries};
+                if (known.contains(candidate) && std::ranges::find(candidates, candidate) == candidates.end()) {
+                    candidates.push_back(candidate);
+                }
+            }
+        }
+    }
+}
+
 void BindPhaseTwoCandidates(StorageInfo& info, size_t limit, Info& program_info) {
+    ResolvePhiBases(info);
     StorageBufferSet slots;
     StorageBufferSet entries;
     for (const auto& [leaf, declared] : info.dynamic_leaves) {
@@ -1502,9 +1600,14 @@ void BindPhaseTwoCandidates(StorageInfo& info, size_t limit, Info& program_info)
             }
         }
     }
+    // A leaf with no bound candidate counts once; a phi-base leaf value on no declared array (7.9.48) counts once
+    // each, and stands for its read when that read has nothing bound.
     u32 undeclared{};
     for (const auto& [leaf, declared] : info.dynamic_leaves) {
-        undeclared += leaf_bound(leaf) ? 0U : 1U;
+        undeclared += declared.uncovered_phi_bases;
+        if (declared.uncovered_phi_bases == 0 && !leaf_bound(leaf)) {
+            ++undeclared;
+        }
     }
     program_info.storage_candidates_dropped = dropped;
     program_info.undeclared_dynamic_pointer_leaves = undeclared;

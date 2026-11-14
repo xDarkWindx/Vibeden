@@ -14708,14 +14708,65 @@ TEST_CASE("A computed offset is followed through phis and selects, and its immed
         REQUIRE(words == ArraySlots(128, 16));
         REQUIRE(program.info.untracked_global_accesses == 0);
     }
-    SECTION("a base that is a phi or select of immediates is one array per leaf that can be a pointer word") {
-        // The form the reference does not recognize, ((i - 4) << 4) + Phi(#3, #128): #3 is not an array.
+    SECTION("a base that is a phi or select of immediates declares no array of its own (7.9.48)") {
+        // The form the reference does not recognize, ((i - 4) << 4) + Phi(#3, #128), alone: #3 cannot hold a pointer
+        // and is ignored; #128 is on no array the program declares, so it is counted and nothing is bound.
         const PhaseTwoProgram p{[](IR::IREmitter& ir) {
             const IR::U32 base{ir.Select(ir.GetPred(IR::Pred::P1), ir.Imm32(3U), ir.Imm32(128U))};
             (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, ShiftedIndex(ir, base))));
         }};
+        REQUIRE(p.Descriptors().empty());
+        REQUIRE(p.program.info.untracked_global_accesses == 1);
+        REQUIRE(p.program.info.undeclared_dynamic_pointer_leaves == 1);
+        REQUIRE(p.program.info.storage_candidates_dropped == 0);
+        // Behind a select of the offset with an array of immediate base, the read is tracked by the array, and the
+        // uncovered phi base leaf (#2048) is still counted.
+        const PhaseTwoProgram q{[](IR::IREmitter& ir) {
+            const IR::U32 base{ir.Select(ir.GetPred(IR::Pred::P1), ir.Imm32(3U), ir.Imm32(2048U))};
+            const IR::U32 offset{ir.Select(ir.GetPred(IR::Pred::P0), ShiftedIndex(ir, ir.Imm32(128U)), ShiftedIndex(ir, base))};
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, offset)));
+        }};
+        REQUIRE(q.Words() == ArraySlots(128, 16));
+        REQUIRE(q.program.info.untracked_global_accesses == 0);
+        REQUIRE(q.program.info.undeclared_dynamic_pointer_leaves == 1);
+    }
+    SECTION("a phi base leaf on an array an immediate base declares elsewhere is covered by it (7.9.48)") {
+        // The read at ((i << 4) + Select(#3, #144)) reaches the slots 144, 160, ... of the array of base 128 that
+        // another read declares; no descriptor is added and both accesses are tracked. #3 is ignored, not counted.
+        const PhaseTwoProgram p{[](IR::IREmitter& ir) {
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, ShiftedIndex(ir, ir.Imm32(128U)))));
+            const IR::U32 base{ir.Select(ir.GetPred(IR::Pred::P1), ir.Imm32(3U), ir.Imm32(144U))};
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, ShiftedIndex(ir, base))));
+        }};
         REQUIRE(p.Words() == ArraySlots(128, 16));
         REQUIRE(p.program.info.untracked_global_accesses == 0);
+        REQUIRE(p.program.info.undeclared_dynamic_pointer_leaves == 0);
+        REQUIRE(CountGlobalAccesses(p.program) == 2);
+    }
+    SECTION("a phi base leaf past the array's sixteen slots, between two slots or with another stride is not covered (7.9.48)") {
+        for (const auto& [leaf, shift] : {std::pair{128U + 16U * 16U, 4U}, std::pair{136U, 4U}, std::pair{160U, 5U}}) {
+            const PhaseTwoProgram p{[leaf, shift](IR::IREmitter& ir) {
+                (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, ShiftedIndex(ir, ir.Imm32(128U)))));
+                const IR::U32 base{ir.Select(ir.GetPred(IR::Pred::P1), ir.Imm32(12U), ir.Imm32(leaf))};
+                const IR::U32 offset{ir.IAdd(IR::U32{ir.ShiftLeftLogical(ir.GetReg(IR::Reg::R2), ir.Imm32(shift))}, base)};
+                (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, offset)));
+            }};
+            INFO("leaf=" << leaf << " shift=" << shift);
+            REQUIRE(p.Words() == ArraySlots(128, 16));
+            REQUIRE(p.program.info.untracked_global_accesses == 1);
+            REQUIRE(p.program.info.undeclared_dynamic_pointer_leaves == 1);
+        }
+    }
+    SECTION("a phi base leaf that cannot hold a pointer is ignored and not counted (7.9.48)") {
+        const PhaseTwoProgram p{[](IR::IREmitter& ir) {
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, ShiftedIndex(ir, ir.Imm32(128U)))));
+            const IR::U32 base{ir.Select(ir.GetPred(IR::Pred::P1), ir.Imm32(12U), ir.Imm32(0x10000U))};
+            const IR::U32 inner{ir.Select(ir.GetPred(IR::Pred::P2), base, ir.Imm32(160U))};
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, ArrayPointer(ir, ShiftedIndex(ir, inner))));
+        }};
+        REQUIRE(p.Words() == ArraySlots(128, 16));
+        REQUIRE(p.program.info.untracked_global_accesses == 0);
+        REQUIRE(p.program.info.undeclared_dynamic_pointer_leaves == 0);
     }
     SECTION("a base leaf that is not immediate refuses the form") {
         const PhaseTwoProgram p{[](IR::IREmitter& ir) {
@@ -14725,6 +14776,37 @@ TEST_CASE("A computed offset is followed through phis and selects, and its immed
         REQUIRE(p.Descriptors().empty());
         REQUIRE(p.program.info.untracked_global_accesses == 1);
         REQUIRE(p.program.info.undeclared_dynamic_pointer_leaves == 1);
+    }
+}
+
+TEST_CASE("A phi base leaf is resolved against the arrays of the whole program, whatever the block order", "[native-shader][storage-array]") {
+    // Inventory 7.9.48 point 2: the read with the phi base is collected before the read that declares the array.
+    for (const bool phi_first : {true, false}) {
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block phi_block{pool}, array_block{pool};
+        IR::IREmitter phi_ir{phi_block}, array_ir{array_block};
+        const IR::U32 base{phi_ir.Select(phi_ir.GetPred(IR::Pred::P1), phi_ir.Imm32(3U), phi_ir.Imm32(144U))};
+        (void)phi_ir.LoadGlobal32(TableAccessAddress(phi_ir, ArrayPointer(phi_ir, ShiftedIndex(phi_ir, base))));
+        (void)array_ir.LoadGlobal32(
+            TableAccessAddress(array_ir, ArrayPointer(array_ir, ShiftedIndex(array_ir, array_ir.Imm32(128U)))));
+        IR::Program program;
+        program.stage = Shader::Stage::Compute;
+        program.blocks = {&array_block, &phi_block};
+        program.post_order_blocks = phi_first ? IR::BlockList{&phi_block, &array_block}
+                                              : IR::BlockList{&array_block, &phi_block};
+        TablePointerEnvironment env;
+        Shader::HostTranslateInfo host;
+        host.native_table_pointers = Shader::NativeTablePointers::Bind;
+        host.max_compute_storage_buffers = 128;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+        INFO("phi_first=" << phi_first);
+        std::vector<std::array<u32, 3>> words;
+        for (const auto& desc : program.info.storage_buffers_descriptors) {
+            words.push_back({desc.cbuf_index, desc.cbuf_offset, desc.indirect_offset});
+        }
+        REQUIRE(words == ArraySlots(128, 16));
+        REQUIRE(program.info.untracked_global_accesses == 0);
+        REQUIRE(program.info.undeclared_dynamic_pointer_leaves == 0);
     }
 }
 

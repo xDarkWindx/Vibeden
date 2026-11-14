@@ -94,7 +94,8 @@ using VideoCommon::GraphicsEnvironment;
 // M16): the translation of any program with such multiplies changes, and a storage binding can move to its pointer.
 // 44: pointer arrays and tables behind a phi, a select or an array slot in native compute programs
 // (gpu-contract-inventory.md 7.9.46, M17 phase 2): more descriptors, and those accesses stay global.
-constexpr u32 CACHE_VERSION = 44;
+// 45: a base that is a phi or select of immediates creates no pointer array of its own (7.9.48).
+constexpr u32 CACHE_VERSION = 45;
 constexpr size_t VULKAN_CACHE_FLUSH_PIPELINES = 128;
 constexpr size_t VULKAN_CACHE_FLUSH_MIN_SECONDS = 30;
 constexpr std::array<char, 8> VULKAN_CACHE_MAGIC_NUMBER{'y', 'u', 'z', 'u', 'v', 'k', 'c', 'h'};
