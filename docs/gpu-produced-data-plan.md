@@ -1469,6 +1469,6 @@ indirect`, `vk_rasterizer.cpp` `CollectIndirectTrace`), só diagnóstico. O rese
 (`TryNx2IndirectReset`) já existe aqui (`indirect_reset.h`). **Perguntas que separam:** os triângulos aparecem também
 em Accurate? E com `EDEN_GPU_SPLIT=0` + bit 1? O Lichii em Fast desenha o chão?
 **Captura (usuário, 2026-11-14, `547225b`, Fast; `docs/logs/2026-11-14-bananza-macro-547225b/anexo-bananza-bit1-triangulos.jpg`,
-presumida com o bit 1):** o chão sai com a **cor certa** (não preto, ao contrário de 2026-11-05), e os polígonos pretos
+com o bit 1, confirmado por uma segunda captura com `EDEN_GPU_HIGH_PARTS=1` e `EDEN_GPU_SPLIT=1` na tela do script):** o chão sai com a **cor certa** (não preto, ao contrário de 2026-11-05), e os polígonos pretos
 são lascas grandes e serrilhadas no alto à direita e na borda direita, não triângulos pequenos: forma de vértices com
 posição errada (contagem ou base de um draw), coerente com a hipótese acima, sem prová-la.
