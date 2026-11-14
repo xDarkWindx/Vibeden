@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <fstream>
@@ -55,6 +56,7 @@
 #include "video_core/shader_dump_env.h"
 #include "video_core/shader_environment.h"
 #include "video_core/shader_notify.h"
+#include "video_core/shader_build_stats.h"
 #include "video_core/surface.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -686,6 +688,8 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     if (title_id == 0) {
         return;
     }
+    // docs/speed-round.md V4.3 item 1: the [Shaders] load line, statistics on or off (one line per run).
+    const auto load_start = std::chrono::steady_clock::now();
     if (!pipeline_cache_filename.empty()) {
         serialization_thread.WaitForRequests();
         if (use_vulkan_pipeline_cache && !vulkan_pipeline_cache_filename.empty()) {
@@ -716,6 +720,14 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
         std::unique_ptr<PipelineStatistics> statistics;
         std::unordered_set<GraphicsPipelineCacheKey> graphics_keys;
         size_t duplicates{};
+        // V4.3 item 1. Read and skipped: on this thread (LoadPipelines calls back here). Built and failed: on the
+        // workers, under `mutex` like `built`.
+        size_t records{};
+        size_t stale{};
+        size_t device_skipped{};
+        size_t graphics_built{};
+        size_t compute_built{};
+        size_t failed{};
     } state;
 
     if (device.IsKhrPipelineExecutablePropertiesEnabled()) {
@@ -724,7 +736,9 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     const auto load_compute{[&](std::ifstream& file, FileEnvironment env) {
         ComputePipelineCacheKey key;
         file.read(reinterpret_cast<char*>(&key), sizeof(key));
+        ++state.records;
         if (env.IsStale()) {
+            ++state.stale;
             return;
         }
 
@@ -732,6 +746,7 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
             ShaderPools pools;
             auto pipeline{CreateComputePipeline(pools, key, env_, state.statistics.get(), false)};
             std::scoped_lock lock{state.mutex};
+            ++(pipeline ? state.compute_built : state.failed);
             if (pipeline) {
                 compute_cache.emplace(key, std::move(pipeline));
             }
@@ -745,8 +760,10 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     const auto load_graphics{[&](std::ifstream& file, std::vector<FileEnvironment> envs) {
         GraphicsPipelineCacheKey key;
         file.read(reinterpret_cast<char*>(&key), sizeof(key));
+        ++state.records;
 
         if (std::ranges::any_of(envs, &FileEnvironment::IsStale)) {
+            ++state.stale;
             return;
         }
         // Older caches stored the alpha reference even with the test off (see
@@ -773,17 +790,20 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
                 dynamic_features.has_color_write_enable ||
             (key.state.dynamic_vertex_input != 0) !=
                 dynamic_features.has_dynamic_vertex_input) {
+            ++state.device_skipped;
             return;
         }
 
         const bool key_requests_provoking_last = key.state.provoking_vertex_last != 0;
         if (key_requests_provoking_last && !dynamic_features.has_provoking_vertex_last_mode) {
+            ++state.device_skipped;
             return;
         }
 
         const bool key_uses_transform_feedback = key.state.xfb_enabled != 0;
         if (key_uses_transform_feedback && key_requests_provoking_last &&
             !dynamic_features.has_provoking_vertex_tf_preserve) {
+            ++state.device_skipped;
             return;
         }
 
@@ -797,6 +817,7 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
                                                  state.statistics.get(), false)};
 
             std::scoped_lock lock{state.mutex};
+            ++(pipeline ? state.graphics_built : state.failed);
             if (pipeline) {
                 graphics_cache.emplace(key, std::move(pipeline));
             }
@@ -820,6 +841,22 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     lock.unlock();
 
     workers.WaitForRequests(stop_loading);
+    // The workers are done (or the load was stopped and a few may still run: read under their mutex, log outside it).
+    lock.lock();
+    const VideoCommon::ShaderBuildStats::LoadTotals load_totals{
+        .records = state.records,
+        .graphics_built = state.graphics_built,
+        .compute_built = state.compute_built,
+        .failed = state.failed,
+        .stale = state.stale,
+        .device = state.device_skipped,
+        .duplicates = state.duplicates,
+        .seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - load_start).count(),
+        .threads = device.HasBrokenParallelShaderCompiling() ? size_t{1} : GetTotalPipelineWorkers(),
+        .stopped = stop_loading.stop_requested(),
+    };
+    lock.unlock();
+    LOG_INFO(Render_Vulkan, "{}", VideoCommon::ShaderBuildStats::FormatLoad(load_totals));
 
     if (use_vulkan_pipeline_cache) {
         SerializeVulkanPipelineCache(vulkan_pipeline_cache_filename, vulkan_pipeline_cache,
@@ -1677,7 +1714,7 @@ vk::PipelineCache PipelineCache::LoadVulkanPipelineCache(const std::filesystem::
         file.read(cache_data.data(), cache_size);
 
         LOG_INFO(Render_Vulkan,
-                 "Loaded Vulkan driver pipeline cache: ", Common::FS::PathToUTF8String(filename));
+                 "Loaded Vulkan driver pipeline cache: {}", Common::FS::PathToUTF8String(filename));
 
         return create_pipeline_cache(cache_size, cache_data.data());
 

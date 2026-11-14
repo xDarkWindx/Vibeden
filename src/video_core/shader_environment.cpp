@@ -1390,6 +1390,11 @@ void LoadPipelines(
             }
             if (cache_version != expected_cache_version) {
                 LOG_INFO(Common_Filesystem, "Deleting old pipeline cache");
+                // docs/speed-round.md V4.3 item 1: which versions, so a cold run is told apart in the log.
+                LOG_INFO(Common_Filesystem,
+                         "[Shaders] pipeline cache deleted: version {} read, {} expected; every pipeline is built "
+                         "again",
+                         cache_version, expected_cache_version);
             }
         } else {
             LOG_ERROR(Common_Filesystem,
