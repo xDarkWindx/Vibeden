@@ -10,6 +10,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
+#include "core/policy_registry.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/engines/kepler_compute.h"
@@ -53,6 +54,12 @@ void DmaPusher::NoteBoundEngine(const Engines::EngineInterface* engine, Engines:
 
 constexpr u32 MacroRegistersStart = 0xE00;
 constexpr u32 ComputeInline = 0x6D;
+
+/// docs/gpu-produced-data-plan.md 15.13 step 7: the policy gpu_written_lists (cut: true), read once.
+bool GpuWrittenListsCut() {
+    static const bool cut = Core::Policy::Session().gpu_written_lists_cut;
+    return cut;
+}
 
 DmaPusher::DmaPusher(Core::System& system_, MemoryManager& memory_manager_, Control::ChannelState& channel_state_)
     : system{system_}
@@ -153,6 +160,19 @@ bool DmaPusher::Step() {
         sync_cv.wait(lk, [this]() { return synced; });
         signal_sync = false;
         synced = false;
+    }
+
+    // docs/gpu-produced-data-plan.md 15.13 step 1: an entry with the sync bit is a host-level wait, and the work sent
+    // before it is the cut (noted once, not again when the entry resumes after an acquire). Before deciding an entry,
+    // the front waits for the back to reach the last cut, so every GPU write before it has set its page bits. Acquires
+    // (semaphore, native) drain already. With gpu_written_lists=off, as before.
+    if (auto& cut_split = VideoCommon::GpuSplit::Get(); GpuWrittenListsCut() && cut_split.Active()) {
+        if (header.sync && command_resume_offset == 0) {
+            cut_split.NoteListCut();
+        }
+        if (header.size > 0) {
+            cut_split.WaitListCut();
+        }
     }
 
     if (header.size > 0) {

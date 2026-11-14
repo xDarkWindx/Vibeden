@@ -94,6 +94,7 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     }
     system = &system_;
     ring = std::make_unique<u64[]>(RingWords);
+    cut_target = 0;
     back_thread = std::jthread([this](std::stop_token stop_token) { BackLoop(stop_token); });
     active = true;
     // Statistics: the back prepares draws from here on; this thread (the front) may have before.
@@ -146,6 +147,7 @@ void GpuSplit::Stop(bool session_end) {
     write_position = 0;
     published_local = 0;
     consumed_cache = 0;
+    cut_target = 0;
     publish_every = PublishEvery;
     front_engine = nullptr;
     back_engine = nullptr;
@@ -271,6 +273,28 @@ void GpuSplit::Drain(u32 site) {
         BackStats::Add(counters.ticks, ticks);
     }
     publish_every = 8;
+}
+
+void GpuSplit::WaitListCutSlow() {
+    consumed_cache = consumed.load(std::memory_order_acquire);
+    if (!active || consumed_cache >= cut_target) {
+        return;
+    }
+    // The back may be asleep with the cut's work unpublished.
+    Publish();
+    namespace BackStats = VideoCommon::BackStats;
+    const u64 wait_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+    const u64 sleeps_before = front_sleeps;
+    // `consumed` moves in steps (every 4096 words, and all of it when the back runs dry): waiting past the cut only
+    // costs time.
+    WaitForBack(16384, [&] { return consumed_cache >= cut_target; });
+    if (wait_start != 0) {
+        BackStats::Add(BackStats::shared.front_slept, front_sleeps - sleeps_before);
+        const u64 ticks = BackStats::Stamp() - wait_start;
+        auto& counters = BackStats::shared.drain_sites[BackStats::DrainListCut];
+        BackStats::Add(counters.count, 1);
+        BackStats::Add(counters.ticks, ticks);
+    }
 }
 
 void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {

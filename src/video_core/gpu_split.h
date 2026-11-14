@@ -120,6 +120,22 @@ public:
     /// (VideoCommon::BackStats::DrainSite).
     void Drain(u32 site = 0);
 
+    /// docs/gpu-produced-data-plan.md 15.13 step 1: a command list entry with the sync bit is a host-level wait. The
+    /// work sent before it is the cut: the version a later entry in a page the GPU wrote consumes. Front only.
+    void NoteListCut() {
+        if (active) {
+            cut_target = write_position;
+        }
+    }
+    /// Before the front decides an entry: waits until the back ran everything up to the last cut (site DrainListCut).
+    /// At most one wait per cut; nothing to wait for without the split or once the back passed it. The front holds no
+    /// cache lock here.
+    void WaitListCut() {
+        if (cut_target > consumed_cache) [[unlikely]] {
+            WaitListCutSlow();
+        }
+    }
+
 private:
     enum class Kind : u64 {
         Wrap,   ///< The rest of the ring is unused: continue at its start
@@ -162,6 +178,7 @@ private:
         }
     }
     void WaitForSpace(size_t words);
+    void WaitListCutSlow();
     /// Front: spins up to spin_limit pauses, then sleeps until the back moves `consumed`, until
     /// done() (which reads consumed_cache) holds.
     template <typename Done>
@@ -189,6 +206,9 @@ private:
     u64 write_position{};
     u64 published_local{};
     u64 consumed_cache{};
+    /// 15.13 step 1: write_position at the last entry with the sync bit (0: none). Positions start at 0 with each
+    /// back thread (Stop), and so does this.
+    u64 cut_target{};
     /// Words between publishes: small right after a drain, while the back has nothing to do.
     size_t publish_every{PublishEvery};
     Tegra::Engines::EngineInterface* front_engine{};

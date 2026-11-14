@@ -243,7 +243,7 @@ struct Shared {
     WaitCounters wait_worker;
     WaitCounters wait_tick;       ///< On the draw thread
     WaitCounters wait_tick_other; ///< On other threads (fence release, present, ...)
-    std::array<LockCounters, 9> drain_sites{}; ///< GpuSplit::Drain by caller (DrainSite)
+    std::array<LockCounters, 11> drain_sites{}; ///< GpuSplit::Drain by caller (DrainSite)
     // Native semaphore acquires after their drain: ready at once, ready after the front released
     // fences (it waited for the GPU with native_acquire_fences=force; it only released what the GPU
     // finished with idle, docs/speed-round.md V1.2), or not ready (the channel is suspended).
@@ -556,6 +556,8 @@ enum DrainSite : u32 {
     DrainFront3D,          ///< Maxwell3D takes its macros to the front
     DrainFrontCompute,     ///< KeplerCompute takes its macros to the front
     DrainSignalSync,       ///< DmaPusher: a command list asks for a sync
+    DrainListCut,          ///< GpuSplit::WaitListCut: the back reaches the last cut (gpu-produced-data-plan.md 15.13)
+    DrainGpuWrittenList,   ///< DmaPusher: an entry in a page the GPU wrote (15.13 step 5)
 };
 
 /// Who released a semaphore (statistics only).

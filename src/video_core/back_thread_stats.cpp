@@ -54,10 +54,11 @@ constexpr std::array<const char*, DrawCount> DRAW_NAMES{
     "draw func",      "flush storage", "tail",          "unlock",         "tick work",
 };
 
-constexpr std::array<const char*, 9> DRAIN_NAMES{
+constexpr std::array<const char*, 11> DRAIN_NAMES{
     "other",   "bind",     "native acquire", "semaphore acquire", "acquire",
-    "macro memory", "front 3D", "front compute", "signal sync",
+    "macro memory", "front 3D", "front compute", "signal sync", "list cut", "gpu-written list",
 };
+static_assert(DRAIN_NAMES.size() == std::tuple_size_v<decltype(VideoCommon::BackStats::Shared::drain_sites)>);
 
 } // Anonymous namespace
 
