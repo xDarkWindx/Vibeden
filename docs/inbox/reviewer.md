@@ -121,8 +121,8 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
 ```text
 Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
 Peça: 7.9-B9 e S16-B1, diff; delta de 7.9-B9 e de S16-B1.
-Faixa: `c8b4e9f..5f52e5a` (`c6a54c8` é 7.9-B9, `5f52e5a` é S16-B1). Classe: localizada.
-Desenho ou fechamento: `gpu-contract-inventory.md` 7.9.54 e `native-shader-gaps.md` S16.48. Relato: 7.9.55 e S16.49.
+Faixa: `1fff621..a95d044` (`4a07a34` é 7.9-B9, `f3b3b80` é S16-B1, `a95d044` é a impressão digital). Classe: localizada.
+Desenho ou fechamento: `gpu-contract-inventory.md` 7.9.54 e `native-shader-gaps.md` S16.48. Relato: 7.9.55 e S16.49; rebase sobre a refatoração e o que foi refeito: 7.9.56.
 Já rodou, não repetir: `validation-log.md`, as duas linhas do codador e a do planejador de 2026-11-14 sobre essa faixa.
 Mecânicas desde o último lote: nenhuma.
 Resposta: modelo 4.4; a resposta é o commit do parecer.

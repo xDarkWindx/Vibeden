@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | janelas/alcance mantêm os pareceres anteriores e a mitigação de 8 MiB; CQ2 `aprovado` no diff (7.9.53), falta Windows; **M17 fases 1/2 `bloqueado` por 7.9-B9** (identidade de candidato sem banco): correção `entregue` (7.9.54, relato 7.9.55; delta com o revisor); 7.9-B6 continua crítico separado, sem correção nesta revisão | 7.9.22, 7.9.29, 7.9.33–7.9.34, 7.9.40–7.9.55 |
+| 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | janelas/alcance mantêm os pareceres anteriores e a mitigação de 8 MiB; CQ2 `aprovado` no diff (7.9.53), falta Windows; **M17 fases 1/2 `bloqueado` por 7.9-B9** (identidade de candidato sem banco): correção `entregue` (7.9.54, relato 7.9.55; delta com o revisor); 7.9-B6 continua crítico separado, sem correção nesta revisão | 7.9.22, 7.9.29, 7.9.33–7.9.34, 7.9.40–7.9.56 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4 | 7.10.1 a 7.10.36 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
@@ -5513,6 +5513,28 @@ Um commit (`c6a54c8`), pelo fechamento 7.9.54. Classe localizada; nenhuma lacuna
   anônimo dos casos novos, em vez de ampliar `LoadTableEntry` (que tem muitos chamadores); o caso das tabelas escolhe pelo
   endereço baixo por `Select` e usa a palavra alta da primeira entrada, como o caso vizinho "an address from either of two entries".
 - **Parei por:** fim da entrega.
+
+#### 7.9.56 7.9-B9: leitura do planejador, rebase sobre `07c6dae` e integração no `dev` (planejador, 2026-11-14)
+
+- **Leitura (verificado):** o diff de 7.9.55 faz o que 7.9.54 fechou: `add_candidate` compara o `StorageBufferAddr`
+  inteiro; os outros pontos de identidade já usavam o banco (lista do relato, não refeita pelo planejador).
+- **Rebase.** Entre o fechamento e a integração o `dev` recebeu a refatoração R1 a R7 (`07c6dae`): `Track` mudou para
+  `ir_opt/global_memory/address_tracking.cpp` e os dois `CACHE_VERSION` passaram a ser base mais
+  `Shader::TRANSLATION_REVISION` (`shader_recompiler/translation_revision.h`). O planejador rebaseou a entrega e
+  resolveu o conflito de forma mecânica: a mesma linha no arquivo novo, e a revisão da tradução de 7 para 8 no lugar
+  dos dois números (dá os mesmos 47 e 25 que o relato cita). **Os SHAs de 7.9.55 são os de antes do rebase;**
+  correspondência: `c8b4e9f` → `1fff621`, `c6a54c8` → `4a07a34` (7.9-B9), `5f52e5a` → `f3b3b80` (S16-B1), `e767b8f` →
+  `bd9b10c`. Com isso o reparo que 7.9.54 deixava devido na branch da refatoração está feito aqui.
+- **Refeito na árvore rebaseada (relato de subagente, contagens conferidas contra 7.9.55):** `ir_suite.sh` com
+  `[storage-table],[storage-array]`, 14 casos / 267 asserções; os cinco tags de storage, 27 / 1139; os dois casos novos,
+  2 / 70; a mutação em `address_tracking.cpp` derruba os dois por asserção (`descriptors.size() == 4` e `== 2`);
+  `msvc-check` sobre `07c6dae`: 3 de 3 conferidos, 0 achados. **Impressão digital da tradução**
+  (`fingerprint.sh check`): revisão 7 → 8, cache do Vulkan 46 → 47, **0 programas com outra saída** em 1.766 módulos;
+  o arquivo `docs/dumps/translation.fingerprint` foi regenerado (`a95d044`, só as duas linhas de cabeçalho mudam).
+  Isso confirma, com o backend real, a medida de 7.9.55 feita com remendo local.
+- **Os 14 computes que o caso oculto recusa** ("constant read the emulator did not make") são os de 7.9.47, já
+  conhecidos e parte da impressão digital; não são achado novo.
+- **Não rodou:** MSVC, jogo, A/B. **Sem parecer do papel revisor:** delta pedido em `inbox/reviewer.md`, item 25.
 
 ### Pendências de localização
 
