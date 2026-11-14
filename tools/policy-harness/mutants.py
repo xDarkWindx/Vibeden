@@ -116,11 +116,11 @@ MUTATIONS = [
     ("compute-order-barrier-classified-compat", REGISTRY, r'\{"barrier", "experimental", "new default; A/B against legacy owed before main"\}', '{"barrier", "compat", "new default; A/B against legacy owed before main"}'),
     ("compute-order-note-missing", REGISTRY, r'"new default; A/B against legacy owed before main"', '""'),
     # native_acquire_fences (docs/speed-round.md V1.2), the registry entry.
-    ("acquire-fences-default-force", REGISTRY, r'kNativeAcquireFencesModes, 0,', 'kNativeAcquireFencesModes, 1,'),
+    ("acquire-fences-default-idle", REGISTRY, r'kNativeAcquireFencesModes, 1,', 'kNativeAcquireFencesModes, 0,'),
     ("acquire-fences-projection-reversed", REGISTRY, r'resolution\.selected\[13\]\.mode == 0;', 'resolution.selected[13].mode != 0;'),
     ("acquire-fences-projection-reads-compute-order", REGISTRY, r'resolution\.selected\[13\]\.mode == 0;', 'resolution.selected[12].mode == 0;'),
-    ("acquire-fences-idle-classified-compat", REGISTRY, r'\{"idle", "experimental", "new default; A/B against force owed before main"\}', '{"idle", "compat", "new default; A/B against force owed before main"}'),
-    ("acquire-fences-note-missing", REGISTRY, r'"new default; A/B against force owed before main"', '""'),
+    ("acquire-fences-idle-classified-compat", REGISTRY, r'\{"idle", "experimental",\n     "breaks the image', '{"idle", "compat",\n     "breaks the image'),
+    ("acquire-fences-note-missing", REGISTRY, r'"breaks the image: data the guest reads from GPU buffers arrives late \(Ocarina: the brightness varies\); kept "\n     "selectable"', '""'),
     # vk_pipeline_cache (docs/speed-round.md V3.1 item 4), the registry entry.
     ("pipeline-cache-default-app", REGISTRY, r'kVkPipelineCacheModes, 0,', 'kVkPipelineCacheModes, 2,'),
     ("pipeline-cache-projection-auto-is-app", REGISTRY, r'resolution\.selected\[14\]\.mode == 0   \?', 'resolution.selected[14].mode == 2   ?'),
