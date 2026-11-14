@@ -61,6 +61,7 @@ add_executable(tests
     video_core/nvn_storage_descriptor.cpp
     video_core/global_address_tracking.cpp
     video_core/global_memory_opcodes.cpp
+    video_core/shader_degradations.cpp
     video_core/image_overlap.cpp
     video_core/indirect_reset.cpp
     video_core/pending_download.cpp
