@@ -784,6 +784,20 @@ function Read-ProfileChoice($cfg) {
     return $answer
 }
 
+# The menu's custom prompt: the variables typed as they are, without the profile list (Resolve-ProfileSpec still
+# accepts profile names in it, so "base EDEN_POLICY=..." works here too). r<n> picks a recent one.
+function Read-CustomSpec($cfg) {
+    $recent = @(Get-RecentSpecs $cfg)
+    for ($i = 0; $i -lt $recent.Count; $i++) { Write-Host ("  r{0}) {1}" -f ($i + 1), $recent[$i]) }
+    $answer = "$(Read-Host 'Custom')".Trim()
+    if ($answer -match '^r(\d{1,2})$') {
+        $n = [int]$Matches[1]
+        if ($n -lt 1 -or $n -gt $recent.Count) { throw "No recent spec r$n." }
+        return $recent[$n - 1]
+    }
+    return $answer
+}
+
 function Show-Menu($cfg) {
     while ($true) {
         Write-Host ''
@@ -791,6 +805,7 @@ function Show-Menu($cfg) {
         Write-Host ''
         Write-Host ' 1) all (update + build + deploy)   2) build + deploy   3) build + deploy Pai'
         Write-Host ' 4) run a profile                   5) run a profile on Pai'
+        Write-Host ' c) custom run (NAME=value;...)     cp) custom run on Pai'
         Write-Host ' 6) list logs                       7) pack logs to send     p) push logs to origin (no zip)'
         Write-Host ' 8) build and run the tests (filter: Enter for the default)'
         Write-Host ' 9) Pai: fetch + choose a commit + build + deploy                        0) exit'
@@ -802,6 +817,8 @@ function Show-Menu($cfg) {
                 '3' { Invoke-Build $cfg 'Pai'; Invoke-Deploy $cfg 'Pai' }
                 '4' { Invoke-Run $cfg 'Main' (Read-ProfileChoice $cfg) }
                 '5' { Invoke-Run $cfg 'Pai' (Read-ProfileChoice $cfg) }
+                'c' { Invoke-Run $cfg 'Main' (Read-CustomSpec $cfg) }
+                'cp' { Invoke-Run $cfg 'Pai' (Read-CustomSpec $cfg) }
                 '6' { $script:Pack = $false; Invoke-Logs $cfg }
                 '7' { $script:Pack = $true; Invoke-Logs $cfg }
                 'p' { Invoke-PushLogs $cfg }

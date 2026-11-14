@@ -68,7 +68,8 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
   the run next to it. `-NoWait` starts it without waiting; that run's log is not saved (copy it by hand).
 - The diagnostic has one session per game session (validated 2026-11-07): loading another game in the same process
   starts clean. The variables are still read once per process, so a different profile needs a new run.
-- In the menu, the profile prompt takes anything `-Profile` takes (below), plus `r<n>` for a recent custom run.
+- In the menu, the profile prompt takes anything `-Profile` takes (below), plus `r<n>` for a recent custom run. `c`
+  (`cp` for Pai) asks only `Custom:`, for variables typed as `EDEN_BACK_THREAD_STATS=1;EDEN_POLICY=contained_images=keep`.
 
 ## Profiles
 
