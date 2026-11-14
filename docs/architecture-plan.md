@@ -778,7 +778,7 @@ A e B valem enquanto a referência renderizar certo o jogo em questão.
 
 | Item | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| R1 (refatoração) | `bloqueado`; R1-B1 fechado, R1-B2 (identidade da árvore dos objetos): correção `entregue` (12.8, relato 12.9; delta com o revisor) | revisor | 12.6.16, 12.8, 12.9 |
+| R1 (refatoração) | `bloqueado`; R1-B2 fechado nos construtores correntes; novo R1-B3, teste aceita falha do build | planejador/codador | 12.10 |
 | R2/R3/R4 | `aprovado`; integrado, falta build/validação | usuário | 12.6.11; 12.6.15–12.6.16 |
 | R5 | `aprovado`; R5-B1 fechado, falta Windows/custo | usuário | 12.6.16 |
 | R7 | `aprovado`; integrado com 7.9-B9 corrigido, falta build/validação | usuário | 12.6.16; `gpu-contract-inventory.md` 7.9.57 |
@@ -2006,6 +2006,43 @@ geometry, MSVC ou jogo. Não é uma prova executada de interleaving. Próximos i
   scripts `.sh` foram exercidos no sistema real, mas o `run.sh` só até `NATIVE_MESH_BUILD_ONLY=1` na fixture e, no fingerprint, até o fim.
 - **Lacunas locais decididas:** o candidato da identidade é escrito pelo construtor (`build-identity.candidate`) e a função junta a
   versão do compilador; nome do arquivo `build-identity.txt`; a raiz do `ir_suite.sh` passou a `pwd -P`.
+
+### 12.10 Parecer do delta de R1-B2 sobre `d1930fc` (revisor, 2026-11-14)
+
+**Veredito:** R1 `bloqueado`. **R1-B2 fechado** quanto aos construtores correntes; **novo R1-B3** no teste adicionado.
+Caixa 26, diff `8b00cd2..d584a97`, fechamento 12.8 e relato 12.9. Cache-B1 conserva o encaminhamento do planejador.
+
+- **R1-B2 atendido (verificado por leitura):** `build_identity_sync` compara raiz resolvida, comando/flags, versão e
+  fontes antes do make; identidade ausente ou diferente apaga objetos e dependências. Ambos os construtores a usam;
+  backend inclui Sirit e dependências no comando/lista. Identidade igual conserva incrementalidade. A invalidação é
+  anterior à construção, portanto falha posterior do make não devolve objetos da identidade anterior. O fingerprint
+  corrente herda o reparo sem formato novo. Os 13 casos/4 mutações e o `fingerprint check` OK de 12.9 foram conferidos
+  contra o diff; não repetidos em condição normal.
+- **[B] R1-B3: a suíte de identidade anuncia sucesso depois de falha do build.** (Verificado)
+  `build_identity_tests.sh` usa `set -u` e não confere o retorno de `ir_build`/`be_build`. No caso de flags (120–123),
+  `objstamp` devolve vazio se o objeto não existe; `f1 != f2` e a mensagem de invalidação bastam para contar sucesso.
+  Reaproveitada a injeção de compilador pelo PATH que a suíte já usa: wrapper de g++ só retorna 42 quando recebe
+  `-DBUILD_IDENTITY_EXTRA=1`; para todos os demais comandos e `--version` delega ao g++ real. O roteiro real terminou
+  **0, 13 casos, all cases passed**, inclusive `other flags on the same tree rebuild`; o compilador falhou três vezes
+  nesse build e o objeto não existe. Chamada isolada do mesmo `ir_suite.sh`/fixture retorna **2**: o construtor propaga
+  o erro; é o novo teste que o perde. Não é o defeito antigo de objetos de outra árvore.
+  **Fecha quando:** falha de construção/link/consulta necessária a uma asserção deixa a suíte com retorno não zero e
+  diagnóstico do caso; arquivo/carimbo ausente nunca vale como rebuild bem-sucedido. Caso dirigido com essa falha de
+  compilação deve ser recusado pelo roteiro e cair ao retirar a proteção, preservando os casos reais de troca de raiz,
+  flags/compilador e controles. Conferir todos os chamados dos dois construtores no roteiro; não exige mecanismo
+  específico de tratamento nem repetição do corpus de shaders.
+- **[D] R1-D1: P6 com base histórica não herda o helper novo.** (Verificado por leitura, limite dito no relato)
+  `native-mesh-harness/run.sh` extrai e executa o `ir_suite.sh` **da base** para `base-ir`; se a base antecede o reparo,
+  esse script não grava identidade. É diferente do fingerprint corrente (`BUILD_ONLY` retorna antes do P6) e não
+  reabre R1-B2 ali. A promessa de herança do P6 no fechamento 12.8 não se cumpre nesse caso. Alternativa: o chamador
+  corrente garantir a identidade/limpeza da pasta histórica antes de executar o script antigo, ou usar saídas por base;
+  o planejador decide o destino. Não usar este aceite como garantia de isolamento do P6 histórico.
+- **Fora do diff:** nenhum crítico novo de produto; Cache-B1 segue no backlog, decisão 12.8.
+
+**Rodou:** sonda nova de falha de compilação no roteiro real, sob PATH controlado; resultado inválido acima (13 verdes,
+saída 0), seguido do build isolado que retorna 2 e confirma objeto ausente. Fontes de produto inalteradas; arquivos em
+`/tmp/vibeden-review-build-test-failure/` (`run.log`, `direct-build.log`, wrapper e fixture). **Não rodou:** a suíte em
+condição normal, mutações e fingerprint já relatados; produto, MSVC, GPU ou jogo. Próximos ids: R1-B4/D2.
 
 ## 13. Critérios de robustez e protótipo
 

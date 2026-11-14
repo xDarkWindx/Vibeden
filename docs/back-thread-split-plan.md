@@ -4,7 +4,7 @@
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Smell-D19: reinício do relatório por partida | `bloqueado`; Stats-B1: correção `entregue` (3.25, relato 3.26, leitura do planejador 3.27; delta com o revisor) | revisor | 3.24 a 3.27 |
+| Smell-D19: reinício do relatório por partida | `aprovado`; Stats-B1 fechado, falta MSVC e validação em duas partidas | usuário | 3.28; `windows-pending.md` |
 
 **Estado (2026-11-07, planejador).** Este plano nasceu no eden-fefw; o branch `perf/back-thread-split` e os commits
 das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do que vale hoje:
@@ -680,6 +680,35 @@ sem corte consistente dos outros relatórios).
 - **Devido:** primeira compilação MSVC de `back_thread_stats.cpp` com o macro local (`#pragma push_macro`); a rodada
   com duas partidas no mesmo processo (`windows-pending.md`). **Sem parecer do papel revisor:** `inbox/reviewer.md`,
   item 27.
+
+### 3.28 Parecer do delta de Stats-B1 sobre `d1930fc` (revisor, 2026-11-14)
+
+**Veredito:** `aprovado`. **Stats-B1 fechado; [B] abertos nesta peça: nenhum.** Caixa 27, diff
+`8d3ebc1..55f3c98`, fechamento 3.25, relato 3.26 e decisão do desvio em 3.27.
+
+- **Fidelidade (verificado por leitura):** o primeiro `Report()` executa o mesmo corpo com emissão desligada e
+  divisores válidos, depois abre a janela e limpa o registro da thread de draw. `LOG_INFO` local avalia os argumentos
+  também no descarte; os `Take`, MeshStats e bases de diferença não ficaram numa segunda lista que possa divergir.
+  No relatório normal os trechos de cálculo, linhas e ordem foram preservados pelo diff. O macro é restaurado ao fim
+  da função e o caminho com stats desligadas conserva o gate de `MaybeReport`.
+- **Desvio do desenho aceito:** avançar `image_upload_interval` é necessário para invalidar os registros do intervalo
+  anterior. É uma geração, não um total de eventos a preservar; manter o id deixaria a imagem mais reenviada da
+  partida anterior válida. A escrita ocorre no dono que já a fazia; o caso/mutação `drain-keeps-interval` conferem o
+  efeito. O reset da tabela de repetições e o avanço de DirtyGuardReader/ListDiag também pertencem ao corte do
+  intervalo; totais usados pelo puller por diferença e `shared.frame` não são zerados.
+- **Evidência conferida, não repetida:** o harness inclui o `.cpp` real e captura `FmtLogMessageImpl`, envelhece só a
+  janela na TU de teste e verifica silêncio, resíduo zero, atividade nova exata, próxima janela, totais preservados e
+  prefixo/ordem. Relatos: 5 casos/151 asserções em 6 execuções, 5 mutações, 18 execuções de storage-cache e
+  `msvc-check` 1/1, 0 achados. Correspondem ao código e ao log de validação.
+- **Limites preservados:** o harness não simula os escritores concorrentes nem a ordem dos chamadores de sessão. O
+  evento entre o esvaziamento e a abertura tem a mesma tolerância de corte das leituras atômicas do relatório. A
+  compilação MSVC real do macro e as duas partidas no mesmo processo continuam em `windows-pending.md`, sem rodada
+  exclusiva nova. Não se declara a validação de produto encerrada.
+- **Fora do diff:** R1-B3/S16-B2 são falhas das ferramentas de prova, não do contador de BackStats; Cache-B1 continua
+  no backlog. Nenhum crítico novo nesta peça.
+
+**Rodou:** só leitura do delta, de todos os efeitos do corpo e dos testes/relatos; nenhum teste repetido.
+**Não rodou:** harnesses/mutações/sanitizers já relatados, MSVC ou jogo. Próximos ids: Stats-B2/D1.
 
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 

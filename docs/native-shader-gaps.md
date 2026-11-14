@@ -32,7 +32,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | famílias nativas do Ocarina e B4 task/mesh | `aprovado`; pareceres anteriores preservados; lote curto e deltas SHR/F2I/voto uniforme/subgrupos aprovados em S15.78; validações e defeitos visuais restantes em `windows-pending.md` | S15.60, S15.62, S15.78 |
-| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; S16-B1 fechado no delta; ferramenta de prova com S16-B2 (tardio), identidade da referência: correção `entregue` (S16.51, relato S16.52; delta com o revisor). Código das peças preserva o parecer S16.47 | S16.47–S16.52 |
+| S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `bloqueado`; S16-B1 fechado; S16-B2 continua aberto no delta: referência pode coincidir com temporário da prova | S16.47–S16.53 |
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
@@ -9954,3 +9954,32 @@ backend, MSVC, GPU ou jogo. Receita e limites: `history/reviewer-structure-2026-
   leitura**; não inventei caso que não a exercite. (3) Ordem antiga e sem recusa (o `proof.sh` de antes): derruba os quatro casos, os
   dois de caminho com saída 0 (EQUAL indevido, o defeito do revisor) e os de link com saída 1.
 - **Não rodou:** build real do `hash.cpp`, o corpus de 3.202 programas e o `msvc-check` (só `sh`); as mutações e o corpus de S16.49 não foram repetidos.
+
+### S16.53 Parecer do delta de S16-B2 sobre `d1930fc` (revisor, 2026-11-14)
+
+**Veredito:** `bloqueado`. **S16-B2 continua aberto**, com o caso de alias dos temporários abaixo. Caixa 26,
+`8b00cd2..8b7166f`, fechamento S16.51, relato S16.52. Não é um terceiro bloqueante sobre o mesmo requisito.
+
+- **Parte atendida (verificado por leitura):** a recusa `-ef` antes do build cobre os quatro aliases entre saída final
+  e referência; `cmp`/`diff` precedem o `mv` final e conservam a publicação da diferença. Os 20 casos relatados e suas
+  mutações são coerentes; a proteção adicional de ordem é, como dito, por leitura com a guarda ligada. Não se exige
+  teste que distinga duas ordens quando a guarda já torna o contraexemplo inalcançável.
+- **[B] S16-B2, delta incompleto: a referência ainda pode ser o temporário que o próprio comparador sobrescreve.**
+  (Verificado) `proof.sh:32` só confere o segundo argumento contra o terceiro. Com base em
+  `$LOWERING_PROOF_OUT/digests.new` e saída final em outro arquivo, não há colisão entre os argumentos; a base válida
+  passa em 75–78. O `sort ... > "$out/digests.new"` (86) a substitui antes do `cmp` (93), que compara o arquivo consigo
+  mesmo. Depois o `mv` remove o caminho da base. **Sonda no script real:** produtor completo de modos A/B/C, digest novo
+  de uns e referência de zeros; controle com base externa à pasta retorna **1**, DIFFERENT, base preservada; base em
+  `build/digests.new` retorna **0**, EQUAL, e a referência deixa de existir. O CXX substituto é o mecanismo já usado por
+  `proof_tests.sh`; não executou lowering nem repetiu os 20 casos existentes.
+  **Fecha quando:** a referência é preservada e os bytes comparados são os anteriores a qualquer escrita da ferramenta,
+  inclusive aliases dos artefatos de trabalho, não só da saída final. Pode recusar colisões ou isolar/preservar os
+  artefatos; a escolha é do implementador. Cobrir o caso acima, aliases por links/caminho e os demais arquivos fixos
+  escritos/apagados na preparação (`hash`, `modes.txt`, `digests.raw` e `digests.new`): nenhuma referência pode ser
+  destruída antes da guarda. O teste de alias do temporário deve falhar ao retirar a proteção, mantendo os casos de
+  S16-B1 e os aliases da saída final. Sem pedido de corpus novo.
+- **Fora do diff:** nada novo no lowering ou em código de produto.
+
+**Rodou:** duas chamadas dirigidas do wrapper com produtor completo controlado: controle 1/base intacta, alias interno
+0/EQUAL/base removida. Logs e receita em `/tmp/vibeden-review-proof-staging/` (`separate.log`, `temporary_alias.log`).
+**Não rodou:** suíte/corpus/mutações já relatados, build real de hash, MSVC, GPU ou jogo. Próximos ids: S16-B3/D8.
