@@ -77,6 +77,8 @@ void BeginSession() {
     engine_registry.Reset();
     ring_by_engine = {};
     method_costs.Reset();
+    // V10.3 item 1: nothing of the last game is compared (its pipelines are gone).
+    draw_coherence.Reset();
 }
 
 void ShaderBuildDone(const std::optional<std::string>& line) {
@@ -211,6 +213,8 @@ void Report() {
              avg(d.copied_bytes, d.draws) / 1024.0, avg(d.compared_bytes, d.draws) / 1024.0,
              avg(d.assigned_bytes, d.draws) / 1024.0, per_s(d.ring_exhausted),
              us_per_s(d.ring_frame_wait));
+    // V10.3 item 1 (docs/speed-round.md): how many draws repeat the last use of their pipeline.
+    LOG_INFO(Render_Vulkan, "{}", DrawPathStats::FormatCoherence(draw_coherence.Take(), seconds));
 
     const u64 gm_queries = Take(shared.gpu_modified_queries);
     LOG_INFO(Render_Vulkan,

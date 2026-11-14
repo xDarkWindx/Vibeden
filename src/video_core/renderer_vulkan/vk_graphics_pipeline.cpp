@@ -76,6 +76,65 @@ void NoteHandleTableBytes(GPUVAddr base, std::span<const u8> bytes) {
     slot = {base, hash};
 }
 
+/// docs/speed-round.md V10.3 item 1, statistics only: Common::CityHash64 of what a draw's handles resolved from
+/// (`handles`) and of what they resolved to (`banks`). Elements outside the compact blocks give their TIC index and
+/// blacklist flag, and their sampler through its resolved id (the draw keeps no TSC index of them); each block gives
+/// its table's distinct TICs, TSCs and pairs and the pair of every element. The banks are the resolved view ids of the
+/// elements outside the blocks, their sampler ids, and the blocks' resolved view and sampler ids. The blocks are in
+/// draw order, each covering table->element_tics.size() views and samplers from its first ones.
+std::pair<u64, u64> HashDrawTextures(std::span<const VideoCommon::ImageViewInOut> views,
+                                     std::span<const VideoCommon::SamplerId> samplers,
+                                     std::span<const VideoCommon::CompactTextureBlock> blocks,
+                                     std::span<const VideoCommon::ImageViewId> view_ids,
+                                     std::span<const VideoCommon::SamplerId> sampler_ids) {
+    static thread_local std::vector<u64> handles;
+    static thread_local std::vector<u64> banks;
+    handles.clear();
+    banks.clear();
+    const auto loose = [&](size_t view_end, size_t sampler_end, size_t& view, size_t& sampler) {
+        for (; view < (std::min)(view_end, views.size()); ++view) {
+            handles.push_back(u64{views[view].index} | u64{views[view].blacklist} << 32);
+            banks.push_back(views[view].id.index);
+        }
+        for (; sampler < (std::min)(sampler_end, samplers.size()); ++sampler) {
+            handles.push_back(u64{samplers[sampler].index} | u64{1} << 33);
+            banks.push_back(u64{samplers[sampler].index} | u64{1} << 33);
+        }
+    };
+    size_t view = 0;
+    size_t sampler = 0;
+    for (const auto& block : blocks) {
+        loose(block.first_view, block.first_sampler, view, sampler);
+        const auto& table = *block.table;
+        handles.push_back(u64{0xb10c} << 48 | table.element_tics.size());
+        for (const u32 tic : table.unique_tics) {
+            handles.push_back(tic);
+        }
+        for (const u32 tsc : table.unique_tscs) {
+            handles.push_back(u64{tsc} | u64{1} << 33);
+        }
+        for (const auto& pair : table.pairs) {
+            handles.push_back(u64{pair.tic_slot} | u64{pair.tsc_slot} << 32 | u64{pair.excluded} << 63);
+        }
+        for (const u32 pair : table.element_pairs) {
+            handles.push_back(pair);
+        }
+        for (size_t slot = 0; slot < table.unique_tics.size() && block.view_ids + slot < view_ids.size(); ++slot) {
+            banks.push_back(view_ids[block.view_ids + slot].index);
+        }
+        for (size_t slot = 0; slot < table.unique_tscs.size() && block.sampler_ids + slot < sampler_ids.size(); ++slot) {
+            banks.push_back(u64{sampler_ids[block.sampler_ids + slot].index} | u64{1} << 33);
+        }
+        view = block.first_view + table.element_tics.size();
+        sampler = block.first_sampler + table.element_tics.size();
+    }
+    loose(views.size(), samplers.size(), view, sampler);
+    const auto hash = [](const std::vector<u64>& words) {
+        return Common::CityHash64(reinterpret_cast<const char*>(words.data()), words.size() * sizeof(u64));
+    };
+    return {hash(handles), hash(banks)};
+}
+
 // The Vulkan stage of the program in a stage slot: task and mesh programs sit in the vertex and tessellation slots
 // (B4, docs/native-shader-gaps.md S15.37).
 VkShaderStageFlagBits StageFlag(const Shader::Info& info, size_t index) {
@@ -434,6 +493,13 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         if (!state.AllowsFullRate(writes))
             throw Shader::RuntimeError("Native VPRS full-rate fallback is unsafe: enabled={:#x}, coarse={:#x}, unsupported={:#x}, fragment_writes={}",
                                        state.enabled, state.coarse, state.unsupported, writes);
+    }
+
+    // docs/speed-round.md V10.3: the statistics' one read of the flag for the measures of this function (items 1 and
+    // 3); nothing below hashes or counts without it.
+    const bool measure = VideoCommon::BackStats::Enabled();
+    if (measure) {
+        VideoCommon::BackStats::draw_thread.uniform_bytes_hash = 0; // item 1, chained by BindHostStageBuffers
     }
 
     // Kept between draws (ConfigureImpl does not nest): buffer-backed arrays add hundreds of
@@ -1232,6 +1298,30 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         texture_cache.CheckFeedbackLoop(std::span<const VideoCommon::ImageViewInOut>{compact_fill.data(),
                                                                                      compact_fill.size()},
                                         compact_view_ids);
+    }
+    if (measure) {
+        // V10.3 item 1 (docs/speed-round.md), statistics only: this draw against this pipeline's last one. Its cost (the
+        // hashes) lands in the post configure span; the uniform bytes' hash in the stage buffers span.
+        namespace DrawPathStats = VideoCommon::DrawPathStats;
+        const auto [handles_hash, banks_hash] = HashDrawTextures(
+            std::span<const VideoCommon::ImageViewInOut>{views.data(), views.size()},
+            std::span<const VideoCommon::SamplerId>{samplers.data(), samplers.size()}, compact_blocks,
+            compact_view_ids, compact_sampler_ids);
+        const DrawPathStats::BindingHashes bindings = buffer_cache.HashDrawBindings();
+        DrawPathStats::Snapshot now;
+        now.pipeline = this;
+        now.fields[static_cast<size_t>(DrawPathStats::Field::Handles)] = handles_hash;
+        now.fields[static_cast<size_t>(DrawPathStats::Field::Banks)] = banks_hash;
+        now.fields[static_cast<size_t>(DrawPathStats::Field::Uniform)] = bindings.uniform;
+        now.fields[static_cast<size_t>(DrawPathStats::Field::Storage)] = bindings.storage;
+        now.fields[static_cast<size_t>(DrawPathStats::Field::Vertex)] = bindings.vertex;
+        now.fields[static_cast<size_t>(DrawPathStats::Field::Index)] = bindings.index;
+        now.fields[static_cast<size_t>(DrawPathStats::Field::UniformBytes)] =
+            VideoCommon::BackStats::draw_thread.uniform_bytes_hash;
+        now.epochs[static_cast<size_t>(DrawPathStats::Epoch::Mapping)] = gpu_memory->CommandMapGeneration();
+        now.epochs[static_cast<size_t>(DrawPathStats::Epoch::Buffers)] = bindings.epoch;
+        now.epochs[static_cast<size_t>(DrawPathStats::Epoch::Textures)] = texture_cache.BankGeneration();
+        VideoCommon::BackStats::draw_coherence.Note(coherence_last, now);
     }
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::PostConfigure);
     if (IsBuilt() && !pipeline) {
