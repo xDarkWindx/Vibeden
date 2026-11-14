@@ -1979,3 +1979,4279 @@ alcance escrito).
 **Não compilam:** `buffer_cache.h` (templates), `vk_*`, `core/memory.cpp`.
 **Pare se (todas as etapas):** aparecer leitura ou escrita do estado novo fora das funções listadas, acesso entre threads novo,
 ou um ponto que ligue bit de `CPU`/`Untracked` fora dos dois citados na E1-A.
+
+<!-- moved from docs/gpu-contract-inventory.md on 2026-11-14 by the bulk rule of tools/docs-check (reports, reviews, requests and readings that were not the last two of their item) -->
+
+#### 7.5.18 Parecer do diff 7.5 (revisor, 2026-11-09)
+
+**Implementação aprovada por leitura, sem [B].** Base `602d86f`, commits da peça
+`ed46406`, `bb62907`, `d925258`, `60768c5`, `8728875`, `03e78fa`, `f4f46c9`, `3599d2e`,
+relato até `da633c8`, encaminhamento `f554e9c`. Árvore desta revisão: `b4bdb68`, que contém o
+encaminhamento; nenhum código da peça mudou depois do relato. Aceite do diff contra 7.5.15 e
+vereditos individuais dos desvios abaixo; **Windows, hardware e A/B ainda pendentes**, sem marco vencido.
+Não reabri os mecanismos fechados nem revisei por associação as peças V1/C1 posteriores.
+Referências abaixo relativas a `src/video_core/`.
+
+**Fidelidade e contratos, verificado por leitura:**
+- `query_cache/sample_segments.h` é a contabilidade usada por `SamplesStreamer`, não modelo paralelo:
+  Begin/Pause/Seal/Reset, spans na ordem lógica com geração/offset, cursor e total por época.
+  Report sela antes da cauda; vazio ocupa pacote e conserva carry; reset descarta só a cauda, sem
+  alterar snapshots selados. `vk_scheduler.cpp:469-471` pausa em vez de resetar na submissão.
+- `renderer_vulkan/vk_query_cache.cpp:200-323,345-431`: Prepare trata pressão antes dos locks;
+  WriteCounter drena antes de criar outro report; WFI sela a cauda. Drain cria fence regular antes
+  de esperar published. Commit faz NotifyWFI, enfileira UnregisterPending e só depois a operação de
+  aposentadoria do lote (`query_cache.h:490-520`). FenceManager faz conclusão → Pop → operações
+  (`fence_manager.h:277-283`), logo published não antecipa a publicação nem o unregister. A espera
+  não depende de comando futuro do guest e não segura cache_mutex, completion_mutex ou guard.
+- Caps de 256 fatias e oito pacotes incluem reports vazios e épocas antigas. Dez bancos fixos;
+  geração e tick conferidos antes da reciclagem, refs dos spans transferidas ao pacote. Complete
+  termina leituras CPU antes do release da última ref; a observação de zero na reciclagem é acquire.
+  cpu_done/gpu_done/published limitam o reuso do slot; a confirmação de publicação fica por último.
+  O caso de pools consumidos por caudas abandonadas pode acrescentar Finish, conforme relato.
+- `queries_segment_sum.comp` soma u64 modular por duas palavras com carry baixo, inclusive segmento
+  de uma fatia e segmento vazio. O novo pass (`vk_compute_pass.cpp:436-480`) delimita descritores,
+  inclui dependências de leitura/escrita antes e depois da redução; a cópia dos spans tem barreira
+  para reuso do buffer cru (`vk_query_cache.cpp:350-365`). Snapshot é privado por pacote; carry é
+  serial na gravação e resetado por época. Os dois prefix scans saem deste streamer.
+- Nos três drivers especiais não se grava cópia/redução de queries: Finish precede GetQueryResults,
+  Complete(false) é serializado com Pop por completion_mutex, e SyncValues sobe o absoluto CPU.
+  As duas entradas de condicional recusam aceleração nesses drivers e o caminho comum chama WFI
+  antes do consumo (`query_cache.h:453-459`, `vk_query_cache.cpp:1320-1346`). Precisão High vigente
+  preservada. Isso confere o mecanismo; não é validação nesses hardwares.
+- As amostras IsAFence permanecem registradas até o fencing; a variante coalescida adiada enfileira
+  e marca o progresso, sem executar cedo. Payload final na criação conserva a concessão existente.
+  Publicação cedo marca/apaga a entrada sob cache_mutex; adiada decide e escreve sob o mesmo lock;
+  flags usam acquire/RMW acq_rel e unregister compara identidade. O caminho suprimido ainda avança
+  acumulação. Atende 7.5.9/7.5.11 B2/7.5.13, incluindo SemiFlush e o mapa após publicação cedo.
+
+**Vereditos próprios das decisões fora do desenho:**
+
+1. **`3599d2e`, WaitPendingFences(true): aprovado.** `force_delay` só é passado pela conclusão da
+   espera forçada (`fence_manager.h:167-193`), deixando a operação no lote após Commit/Pop. Antes,
+   no relaxado, a própria notificação podia executar na produtora, sem esperar a query; isso não
+   satisfazia RequestGuestHostSync. Os caminhos de ReleaseFences no puller também recebem a espera
+   real: o alcance é global, inclusive sem oclusão, e não deve ser descrito como só de amostras.
+   Conferidos o FlushRegion sem locks de caches retidos, o RequestGuestHostSync depois de IterateCache,
+   os acquires após DrainBack e a liberação do guard antes da espera local. Não identifiquei ciclo novo.
+   Fence sem trabalho de cache pode continuar stub; não se promete esperar todo trabalho GPU arbitrário.
+   SignalFence/SignalFenceCoalesced normais conservam a concessão relaxada. Regressão dirigida e
+   mutação forced-release-runs-early estão relatadas em 7.5.17; custo global entra no A/B abaixo.
+2. **`8728875`, encerramento: aprovado.** `fence_shutdown.h` pede stop sob o mesmo guard usado pelo
+   predicado de cv.wait (`fence_manager.h:267-270`), depois notifica e faz join fora do lock. Fecha
+   a janela de notificação perdida sem impedir o worker de sair do wait; não acrescenta espera GPU
+   nesse lock. Preserva dono, thread e ordem de destruição existente. Teste com resgate da variante
+   quebrada e mutação por CHECK conferidos por leitura; não tratei timeout como prova de kill.
+3. **`03e78fa`, absoluto final: aprovado.** Precisão ao texto de 7.5.13 item 1: o acumulador avança,
+   mas a publicação não precisa escrever de novo o armazenamento do report de amostras. Complete
+   grava o absoluto antes do RMW que anuncia IsFinalValueSynced (`vk_query_cache.cpp:420-426`).
+   O amend de SamplesStreamer permanece zero; FinishReport evita até +=0 nesse caso. Assim SemiFlush,
+   que lê o valor após acquire do flag, não disputa uma nova escrita do mesmo valor. Amend não zero
+   dos outros streamers mantém o cálculo anterior; decisão/escrita guest continuam sob cache_mutex.
+   A testemunha Value::operator+= e a mutação absolute-final-written-again conferem esse requisito.
+
+**Custo e gate de A/B ([D], sem medida nesta revisão).** PrepareCounter roda também quando o jogo
+não habilita oclusão: chamada ao streamer, Retire/checagens do ledger e teste do banco, antes dos
+locks, em PrepareDraw elegível, DrawTexture e Clear. Com ledger vazio/banco inexistente não sela,
+não despacha nem espera; ainda há trabalho CPU por draw e a alocação fixa inicial dos pools/buffers.
+O A/B deve cobrir FE e Bananza contra `a99d42c` (mesmo C++ de `e4195b1`, antes do lote), BackStats
+ligado nos dois e diagnóstico de valores desligado, cenas/janelas/alternância de AGENTS 7. Medir
+busy/draw, draws/s, FPS/p99/1% low; incluir cena com pouca/nenhuma oclusão para revelar o custo fixo
+por draw. Separar a observação de submits/esperas/checkpoints/reports vazios e de acquire_fence_ticks:
+a espera forçada pode custar em qualquer jogo mesmo sem amostras. Não atribuir todo delta de busy/draw
+a PrepareCounter: o A/B do lote mede o conjunto. Triagem de valores com diagnóstico ligado vem antes
+e não mede custo normal. Observar imagem e encerramento; repetir alternando se o resultado decidir
+aceite ou orçamento (até 5% por item/10% total). NVIDIA não valida Qualcomm/ARM/Turnip.
+
+**Verificação desta rodada:** leitura independente do fechamento composto, diff/consumidores/locks,
+relatos 7.5.16/7.5.17, casos, receitas e linhas do validation-log; `git diff --check` limpo. Conferi
+os oráculos por eventos, as fronteiras/épocas/cauda/reuso, as fases de retenção e as mutações de
+ordem/cursor/carry/reset/pressão/publicação. Shader real em lavapipe, objetos GCC dos quatro vk_*,
+msvc-check e contagens são execuções do codador registradas em 7.5.17, não reexecuções do revisor.
+O harness de progresso usa FenceManager real com caches stand-in; o de GPU usa valores sintéticos,
+sem CopyQueryPoolResults de draws reais nem adaptador completo. Esses limites estão declarados e
+não foram convertidos em prova integrada. Sem suspeita que exigisse nova execução, não rodei harness,
+mutantes/sanitizers, shader/Vulkan, build/MSVC, jogo ou A/B. Nenhuma sonda nem código de investigação.
+A solução permanece no contrato de queries/fencing e no dono de gravação, sem regra por jogo ou
+consulta na frente concorrente do split, coerente com architecture-plan.md 0/2.2.
+
+#### 7.5.19 Parecer do delta tardio sobre `c41d8ef`: espera forçada contra fence stub (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] abertos: 7.5-B2 (tardio).
+
+Achado na auditoria de `history/audit-2026-11-10.md`, fora de um diff em revisão. **Retira** de 7.5.18 a frase "Drain cria fence
+regular antes de esperar published" e o "Não identifiquei ciclo novo" do veredito 1: os dois valem só quando o pacote já está em
+`pending_flush` **antes** do `SignalFence`.
+
+- **[B] 7.5-B2 (tardio): uma espera pela thread de fencing pode nunca voltar (deadlock).** Requisito violado: `Complete` só lê
+  resultado de query depois de o trabalho da GPU ter sido submetido (comentário de `SamplesStreamer::Complete`: "Called after
+  fence completion"), e 7.5.18 item 1 (a espera forçada não cria ciclo). Evidência, verificada por leitura sobre `c41d8ef`:
+  1. `FenceManager::SignalFence` calcula `should_flush = ShouldFlush()` **antes** de `CommitAsyncFlushes()`. Para as amostras,
+     `ShouldFlush` só vê `pending_flush` (`SamplesStreamer::HasUnsyncedQueries`).
+  2. `QueryCacheBase::CommitAsyncFlushes` começa por `NotifyWFI`; com fatias abertas (`ledger.Slices() != 0`, isto é, qualquer draw
+     com o contador de oclusão ligado desde o último checkpoint) `PresyncWrites` grava o `EndQuery` e faz `Checkpoint()`: o pacote
+     da cauda entra em `pending_flush` **dentro** do commit e é levado por este mesmo fence (`PushUnsyncedQueries`).
+  3. Se nenhum cache tinha flush pendente no passo 1, o fence nasce stub (`CreateFence(!should_flush)`): `InnerFence::Queue` não
+     faz `Flush` e o `if (should_flush) rasterizer.FlushCommands()` não roda. Nada no caminho do commit submete (os dois
+     `scheduler.Finish()` de `vk_query_cache.cpp` são do banco abandonado e dos drivers só-CPU).
+  4. A thread de fencing não espera o fence stub e vai direto a `PopAsyncFlushes` → `PopUnsyncedQueries` → `Complete` →
+     `SamplesQueryBank::Sync`: `GetQueryResults` com `VK_QUERY_RESULT_WAIT_BIT` sobre queries cujo `EndQuery` ainda está no
+     command buffer **não submetido**. Ela fica parada ali até alguém submeter.
+  5. Quem espera por ela sem submeter fica parado para sempre: `WaitPendingFences(true)` (o `wait_cv` de `3599d2e`; chamado pelo
+     `ReleaseFences(true)` do acquire nativo que não está pronto, `puller.cpp`, e pelos `ReleaseFences()` dos outros acquires, do
+     `FenceOperation::Acquire` e do `RequestGuestHostSync`) e o `Drain` quando o último pacote já foi levado por um fence stub
+     anterior (`published.wait`). A frente não volta, então não há `OnGpuThreadIdle` nem fim de lista que submeta.
+  - **Sonda (rodou, 2026-11-10; não commitada):** `progress.cpp` com o `FenceManager` real e o substituto de query na ordem da
+    produção (cauda selada dentro de `CommitAsyncFlushes`; `PopAsyncFlushes` só volta depois de um flush): com uma fatia aberta e
+    nenhum report, `WaitPendingFences(true)` cria fence **stub**, o `Pop` bloqueia e a espera não volta em 300 ms (1 caso, as 2
+    asserções falham como previsto). O harness atual não pega porque o substituto sela **antes** do `SignalFence`
+    (`Query::Seal` → `pending`), ordem que a produção só tem nos reports.
+  - **Alcance:** todo jogo com oclusão ligada; fora do modo High a espera só passou a existir com `3599d2e`, em High o ciclo existe
+    desde o 7.5. Sem a espera forçada o efeito é atraso: as operações do fence stub (inclusive o `IncrementHost` de um
+    `SignalSyncPoint`) ficam atrás do `GetQueryResults` até o próximo flush por lote ou por ociosidade (hipótese de custo, não medido).
+  - **Ocarina (hipótese):** o travamento total de `ocarina-plan.md` O0.18.3 tem esta forma: trabalho nativo recusado deixa um
+    acquire sem ficar pronto, que cai no `ReleaseFences(true)`. O dump do processo confirma ou derruba: thread de fencing dentro
+    de `vkGetQueryPoolResults`, thread da GPU no `condition_variable::wait` de `WaitPendingFences`.
+  - **Fecha quando:** (a) nenhum fence que leve pacote de amostras selado no próprio commit pode nascer stub (ou `Complete` deixa
+    de depender de submissão que ninguém fez); (b) o harness de progresso reproduz a ordem da produção (selar dentro do commit) e
+    tem um caso de `WaitPendingFences(true)` e um de `Drain` com cauda aberta e sem report, que falham sem a correção, com mutação;
+    (c) o custo entra no A/B do 7.5 se a correção criar fences reais onde havia stubs.
+  - **Diff sugerido (uma das formas que cumprem; a escolha é do planejador):** `SamplesStreamer::HasUnsyncedQueries` devolver
+    `!pending_flush.empty() || ledger.Slices() != 0`. Verificado por leitura: depois do `NotifyWFI` as fatias são zero, então a
+    máscara do commit não muda; `ShouldFlush` passa a ver a cauda. Custo: cada fence com cauda aberta vira um `vkQueueSubmit`
+    (o motivo de existir o fence coalescido); precisa de medida.
+- **[D] 7.5-D1:** `Ledger::Seal` lança `std::logic_error` se um `SignalFence` chegar com oito pacotes em voo e fatias abertas
+  (`PresyncWrites` → `Checkpoint` sem `Drain` antes). Não achei sequência que chegue lá (todo `StartCounter` passa por
+  `PrepareCounter`), mas a garantia é só essa ordem de chamadas. Alternativa: `PresyncWrites` drenar como `WriteCounter` faz, ou um
+  caso do harness que fixe a ordem.
+
+**Rodou:** a sonda acima (`-O1 -g`, 1 caso / 2 asserções, falha prevista). **Não rodou:** os harnesses do 7.5 (relatados em 7.5.17,
+sem mudança de código desde então); Vulkan real, jogo e dump (dependem do Windows).
+
+#### 7.5.20 Leitura do revisor: custo dos segmentos por draw (2026-11-10; zip `vibeden-logs-20261109-224124`)
+
+Nota para o planejador, que faz a análise e a linha do registro. Uma partida do FE na praça, perfil `base`, stats ligado, árvore
+Pai em `03e78fa` (pai direto de `f4f46c9`, o commit que trouxe `PrepareCounter`, os segmentos e o `Drain`). O `a99d42c` que 7.5.18
+chama de "antes do lote" já contém `ed46406`, `bb62907` e `d925258` (verificado no git); `03e78fa` isola só os segmentos.
+`03e78fa` já tem o 7.9 sem a E1: o FPS cai de 13 para 8 com os stats (F8) e **não** é o sinal aqui. Comparado com as partidas
+de 7.9.14 a 7.9.16. **Medido, uma partida por braço; os braços não diferem só pelo 7.5** (ver abaixo).
+
+| | `c95aa82` (sem 7.9, sem 7.5) | `03e78fa` (7.9, sem segmentos) | `c41d8ef` base (7.9, segmentos, E1) | `c41d8ef` com os dois tetos |
+| --- | --- | --- | --- | --- |
+| `lock wait` da trás (% do tempo) | 3,4% | 0,6% | 11,1% | 16,9% |
+| `clear` (% do tempo) | 0,3% | 0,1–0,2% | 6,0% | 3,5% |
+| fences por quadro | 15,4 | 15–15,6 | 23,4 | 22,5 |
+| submits por quadro | 42 | 39–44 | 57 | 56 |
+
+- **O salto está entre `03e78fa` e `c41d8ef` (medido):** os dois braços sem os segmentos têm ~15 fences e ~42 submits por quadro,
+  `clear` em 0,1–0,3% e `lock wait` até 3,4%; os dois com os segmentos têm ~23 fences, ~57 submits, `clear` em 3,5–6% e `lock
+  wait` em 11–17%. Não depende do 7.9 (o salto aparece com e sem os tetos).
+- **Atribuição (hipótese forte, não A/B limpo):** entre `03e78fa` e `c41d8ef` o código que toca draw, clear e fences é `f4f46c9`
+  e `3599d2e`; os outros (V1, C1, E1) não tocam esse caminho (verificado na lista de commits). `3599d2e` só age na espera forçada,
+  que no FE não roda (`releasing fences 0 us/s`). Sobra `f4f46c9`: o tempo de `PrepareCounter` cai no span "lock wait"
+  (7.9.16) e o `Clear` ganhou a mesma chamada.
+- **Tamanho:** no braço com os dois tetos, em que a trás é o limite (92% ocupada), `lock wait` mais `clear` somam ~10 ms de um
+  quadro de ~52 ms, e a trás por draw fica 18% acima do pai (13,1 contra 11,1 µs). Em FPS a diferença medida é ~5% (uma partida).
+- **[D] 7.5-D2:** pela primeira métrica de `AGENTS.md` 7 (tempo de trás por draw) o custo passa do orçamento de 5% por item.
+  Vira [B] se o A/B limpo repetir: `03e78fa` contra `f4f46c9` na mesma árvore, mesmo perfil, olhando `lock wait`, `clear`, fences
+  e submits por quadro (o FPS desses dois fica enterrado na regressão do 7.9). Alternativa: o span próprio do `PrepareCounter` e o
+  contador de `Drain` pedidos em 7.9.16 dizem onde o tempo vai sem braço novo.
+- **Para o delta de 7.5-B2:** a correção sugerida em 7.5.19 (fence real quando há cauda) aumentaria o número de fences; o custo
+  acima já vem de fences e submits a mais. As duas coisas pedem o mesmo desenho: quando o streamer precisa de um fence de verdade.
+
+#### 7.5.21 Rascunho do delta de 7.5-B2: o commit do fence não sela a cauda sem report (planejador, 2026-11-10; sobre `97d644a`; delta ao revisor antes de codar)
+
+Responde a 7.5.19 e a 7.5.20. Muda uma frase do desenho fechado (7.5.3 item 1, "No WFI, consumir também a cauda sem report"),
+por isso volta ao revisor antes do codador (`AGENTS.md` 2, "Delta antes de codar"). Classe: contrato.
+
+- **7.5-B2 conferido (verificado por leitura sobre `97d644a`):** a cadeia de 7.5.19 fecha. `FenceManager::SignalFence` calcula
+  `should_flush` antes de `CommitAsyncFlushes`; `QueryCacheBase::CommitAsyncFlushes` começa por `NotifyWFI`;
+  `SamplesStreamer::HasPendingSync` é verdadeiro com `ledger.Slices() != 0`, e `PresyncWrites` então faz `Checkpoint()`; o
+  pacote entra em `pending_flush` dentro do commit e sai no `PushUnsyncedQueries` do mesmo commit. O fence já foi decidido stub.
+- **O que o parecer não tinha ligado (verificado por leitura; o tamanho do efeito no FE é hipótese):** isso acontece em **todo**
+  fence com o contador de oclusão aberto, com ou sem report, e é a origem provável do custo de 7.5.20:
+  1. cada commit com cauda aberta custa um `Checkpoint` (`RequestOutsideRenderPassOperationContext`, uma
+     `CopyQueryPoolResults` por span, o dispatch do redutor);
+  2. o pacote criado conta para os 8 em voo e só se aposenta depois de `Complete`, que num fence stub fica atrás de um
+     `GetQueryResults` com espera até alguém submeter;
+  3. com 8 em voo, o `Prepare` de cada draw (`PrepareCounter`, em `PrepareDraw`, `DrawTexture` e `Clear`) drena: um
+     `SignalFence` e uma espera bloqueante por `published` na thread de trás, dentro do trecho que o relatório conta como
+     "lock wait" (7.9.16).
+  A assinatura medida em 7.5.20 é essa: fences por quadro de ~15 para ~23, submits de ~42 para ~57, `lock wait` de 3,4% para
+  11–17%, `Wait(tick) on other threads` de 130 para 230 ms/s.
+- **Ninguém consome esse pacote (verificado por leitura):** uma cauda sem report não tem endereço do jogo. Quem precisa do
+  valor sela por conta própria: o report em `SamplesStreamer::WriteCounter` (`Checkpoint(index)`); o condicional em
+  `QueryCacheBase::AccelerateHostConditionalRendering` e a espera do jogo em `RasterizerVulkan::WaitForIdle`, pelos seus
+  `NotifyWFI`. O limite de 256 fatias e a reciclagem dos bancos são do `Prepare`, não do commit.
+
+**Mecanismo.**
+1. A sincronização feita **pelo commit de um fence** deixa de selar a cauda sem report. Ela continua fazendo o que o
+   `NotifyWFI` do commit existe para fazer: subir ao host os valores dos reports pendentes (`pending_sync`).
+2. A regra "que motivo de sincronização sela a cauda aberta" vira uma função pura de produção em
+   `query_cache/sample_segments.h`, usada pelo `SamplesStreamer` e pelo substituto do harness de progresso: espera do jogo
+   (WFI, consumidor condicional) sela, como hoje; commit de fence não sela. `QueryCacheBase::CommitAsyncFlushes` sincroniza
+   com o motivo "commit de fence"; `NotifyWFI()` continua sendo o motivo "espera do jogo" para os dois chamadores que já tem.
+   No motivo "commit de fence", `SamplesStreamer::HasPendingSync` responde só por `pending_sync`. Nome e forma do parâmetro
+   são lacuna local do codador.
+3. Consequência que fecha o [B]: nenhum pacote nasce dentro de um commit. Todo pacote entra em `pending_flush` antes do
+   `SignalFence` que o leva, `ShouldFlush()` o vê, e o fence que leva pacote de amostras nunca é stub. O
+   `HasUnsyncedQueries` de hoje (`!pending_flush.empty()`) volta a ser exato; não se cria fence real por causa de cauda.
+4. **Medida (commit próprio, sob `BackStats::Enabled()`):** contador de checkpoints de amostras por motivo (report,
+   pressão, espera do jogo) e de drenagens por pressão, na linha de queries do relatório; e um trecho próprio para o
+   `PrepareCounter` em `PrepareDraw` e em `Clear`, para o tempo dele sair de "lock wait" (pedido de 7.9.16).
+
+- **Dono, thread e lifetime:** não muda. Ledger, bancos e `pending_*` continuam da thread produtora; `Complete` continua da
+  thread de fencing (ou da produtora depois de `Finish` nos três drivers só-CPU).
+- **Não muda:** `fence_manager.h`; o valor de qualquer report (a cadeia de totais por época soma os mesmos slots, em
+  segmentos mais longos); `WriteCounter`, o condicional e o `WaitForIdle`; os limites 256 e 8; o ramo dos drivers só-CPU de
+  `PresyncWrites`; o cache de queries antigo do OpenGL (`video_core/query_cache.h`).
+- **Fecha 7.5-B2:** (a) pelo item 3; (b) o harness de progresso passa a reproduzir a ordem da produção: o substituto decide
+  selar **dentro** do `CommitAsyncFlushes` pela mesma função pura, e o `Pop` de um pacote só volta depois de pedida a
+  submissão que contém o fim da query dele (num fence stub ela não é pedida). Casos novos: `WaitPendingFences(true)` com
+  uma fatia aberta e nenhum report volta; `DrainPackets` com cauda aberta e nenhum report faz progresso; um fence sem nada
+  pendente continua stub. O caso que não volta é resgatado e falha por `CHECK`, nunca por tempo contado como derrubada;
+  (c) o custo entra no A/B do 7.5, com a expectativa abaixo.
+- **Testes e mutações:** (m1) a função pura sela no commit de fence, o comportamento de hoje: derruba os dois primeiros
+  casos novos; (m2) a função nunca sela, nem na espera do jogo: derruba um caso de valores em que o WFI sela a cauda
+  (existente ou ampliado em `query-segments-harness`); controle sem mutação 0. O caso de 7.5-D1 abaixo tem a mutação dele.
+- **Deixas:** **7.5-D1: descartada como mudança de mecanismo, incorporada como teste.** Verificado em `sample_segments.h`:
+  `Ledger::Begin` recusa com `MaxPackets` em voo e `Ledger::Seal` zera `slices`; logo `Slices() != 0` implica menos de
+  `MaxPackets` em voo e o selo de uma espera do jogo sempre cabe. Um caso puro fixa a invariante (sequências de `Begin`,
+  `Pause`, `Seal`, `Reset` e aposentadoria: com fatia aberta o selo nunca lança); mutação: `Begin` sem conferir os pacotes.
+  **7.5-D2: fica aberta**; este delta é a primeira causa candidata e a rodada abaixo diz se sobra custo.
+- **Medidas e validação:** `query-segments-harness` (`run.sh`, `mutants.py`), `query-publication-harness` (`run.sh`,
+  `fence.sh`), `cloud_compile.sh` para `vk_query_cache.cpp` e `vk_rasterizer.cpp`, `msvc-check`. Windows: FE, perfil `base`,
+  contra os números de 7.5.20: fences e submits por quadro, `lock wait`, `clear` e os contadores novos; **expectativa
+  (hipótese):** voltam para perto de ~15 e ~42, com checkpoints só por report e por pressão. Triagem de valores com
+  `EDEN_QUERY_SEGMENT_VALUES=1` (FE e Bananza), que já estava pendente. Ocarina depois do save (O0.18.3): se ainda travar,
+  o dump do processo.
+- **O que derrubaria:** um consumidor de valor de amostras que dependa do selo no commit (leitura sem report, sem
+  condicional e sem WFI); fences e submits por quadro iguais aos de hoje depois do delta (o custo não seria a pressão).
+- **Pare se:** o conserto pedir mudança em `fence_manager.h`, ou aparecer consumidor do pacote selado no commit.
+
+#### 7.5.22 Parecer do delta de 7.5-B2 sobre `1025807` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] abertos: 7.5-B2 (tardio), 7.5-B3.
+
+O mecanismo de 7.5.21 está aceito e é melhor que o diff que sugeri em 7.5.19, que fica **retirado**: aquele pagava um
+`Checkpoint` e um fence real (um ou dois `vkQueueSubmit`) em cada fence com cauda aberta, até ~15 por quadro no FE; este tira
+o trabalho. O que bloqueia é o plano de testes. Leitura sobre `1025807`; caminhos relativos a `src/video_core/`.
+
+**Conferido sem achado (verificado por leitura; as sondas estão em "Rodou"):**
+
+- **Ninguém consome o pacote selado no commit.** Um pacote de cauda tem `report` vazio: `SamplesStreamer::SyncWrites` o pula e
+  `Complete` só soma em `totals` e solta as referências. Quem lê valor lê um report, selado em `WriteCounter`:
+  `SemiFlushQueryDirty`, `IsQueryDirty` e `RequestGuestHostSync` (`query_cache/query_cache.h`) agem sobre queries registradas, e
+  os reports com `IsAFence` de 7.5.9 também; o condicional de um e de dois valores (`renderer_vulkan/vk_query_cache.cpp`) lê o
+  endereço do report no cache de buffers e, nos três drivers só-CPU, cai na leitura de CPU; o puller não lê valor de amostra,
+  só chega ao cache por `Query`, `WaitForIdle`, fences e `ReleaseFences`. A cadeia de totais não muda: as fatias que o commit
+  selava entram no pacote seguinte (mesma soma na CPU e no carry da GPU), e um reset as descarta, como já descartava a cauda.
+- **O item 3 vale.** `Checkpoint` só é chamado por `PrepareCounter`, `WriteCounter` e `PresyncWrites`, e os dois primeiros não
+  são alcançáveis entre o `ShouldFlush` e o `PushUnsyncedQueries` de `FenceManager::SignalFence` (os commits dos outros caches,
+  o `Flush` de `InnerFence::Queue` e o `func` no máximo pausam). Sem selo no `PresyncWrites` do commit, todo pacote está em
+  `pending_flush` antes do fence que o leva; um `Drain` com os oito já levados espera fences reais, cujo `Queue` já submeteu.
+- **Liveness.** `Slices() != 0` implica `InFlight() < MaxPackets` (`Ledger::Begin` recusa com oito, só `Seal` acrescenta pacote
+  e ele zera as fatias): o selo da espera do jogo sempre cabe, e o descarte de 7.5-D1 confere. Os limites continuam no
+  `Prepare` (256 fatias, oito pacotes) e no bloco dos bancos de `PrepareCounter`, que sela, drena e faz `Finish` antes da
+  reserva; a cauda segura no máximo dois bancos, e cada `StartCounter` vem depois de um `PrepareCounter`. Não achei caminho novo
+  para `logic_error` nem para "sample query bank budget exhausted before reservation".
+- **Só-CPU.** O ramo `cpu_only` de `PresyncWrites` deixa de fazer um `Finish` por fence com cauda aberta (hoje a cauda selada
+  entra em `pending_sync`). Muda a frequência, não a lógica.
+- **Arquitetura (`architecture-plan.md` 0 e 2.2).** A mudança fica no contrato de query, sem regra por jogo, estrutura paralela
+  nem consulta na frente do split, e tira uma espera em vez de acrescentar. Não contorna o contrato do fence, mas o deixa com
+  uma precondição que ninguém escreveu: o trabalho que o `Pop` vai esperar tem de aparecer em `HasUncommittedFlushes` antes do
+  commit (os caches de buffers e de texturas a cumprem; as amostras eram a exceção). É o 7.5-D4.
+
+**Achados:**
+
+- **[B] 7.5-B2 (tardio):** segue aberto até o diff. Evidência: 7.5.19. Fecha quando: o diff implementa o item 3 de 7.5.21 com
+  o selo fora também do `PresyncWrites` do commit (evidência 2 abaixo) e 7.5-B3 está fechado. O (c) de 7.5.19 perde o objeto:
+  este delta não cria fence real.
+- **[B] 7.5-B3: os casos e as mutações de 7.5.21 passam com partes do conserto ausentes** (`AGENTS.md` 5.3; o (b) de 7.5.19
+  pedia a ordem da produção). Evidência:
+  1. O conserto mora em três lugares: a regra pura; o motivo que `QueryCacheBase::CommitAsyncFlushes` passa; o uso do motivo
+     em `SamplesStreamer::HasPendingSync` **e** em `PresyncWrites`. `tools/query-segments-harness/progress.cpp` inclui só
+     `fence_manager.h` e `sample_segments.h`; `query_cache.h` e `vk_query_cache.cpp` não entram em harness nenhum (verificado).
+     Pelo (b) de 7.5.21 o substituto volta a redeclarar o commit e escreve ele mesmo o motivo. Um `CommitAsyncFlushes` que
+     continue chamando `NotifyWFI()`, a linha de hoje, passa em todos os casos novos; m1 só muda a regra.
+  2. Com o motivo honrado só em `HasPendingSync`, o único método que o item 2 nomeia, o defeito continua. `NotifyWFI` chama o
+     `PresyncWrites` de **todos** os streamers quando qualquer um tem sync pendente, e `GuestStreamer::WriteCounter` deixa
+     `pending_sync` não vazio a cada report de Payload (liberação de semáforo, `Puller::ProcessSemaphoreRelease`). As amostras
+     selam então dentro do commit de um fence stub. Sonda (rodou): nessa variante, com outro streamer pendente,
+     `WaitPendingFences(true)` não volta; sem outro streamer pendente a mesma variante passa. Os casos listados em 7.5.21 são
+     desse segundo tipo.
+  3. "`DrainPackets` com cauda aberta e nenhum report" passa com m1 quando há um pacote de pressão pendente: o fence nasce
+     real e leva junto a cauda selada no commit (sonda). A produção nunca drena com cauda aberta (invariante acima). A
+     sequência que m1 derruba é fatia aberta → `SignalFence` → `DrainPackets` (sonda: não volta com m1, volta com o delta).
+  4. m2 não cai por valor: o total de um report é o mesmo com e sem o selo da espera do jogo (em
+     `reset → A → R1 → B → WFI → C → R2`, R2 dá `A+B+C` nos dois). Só uma asserção de estrutura (fatias zeradas, um pacote a
+     mais) a derruba.
+  - **Fecha quando:** (a) cada um dos três lugares tem uma mutação **do código de produção**, não do substituto, que derruba
+    um caso novo por asserção: o harness executa a sequência de sync e de commit da produção em vez de copiá-la; (b) os casos
+    incluem a espera forçada com cauda aberta e sem report nas duas situações (nada mais pendente; outro streamer com sync
+    pendente) e fatia aberta → fence → `DrainPackets`; (c) o fechamento diz que asserção derruba m2, ou adota 7.5-D3 e m2 sai.
+  - **Uma forma que cumpre (a escolha é do planejador):** a sequência de `NotifyWFI` e de `CommitAsyncFlushes` num header
+    puro, gabarito sobre o tipo do streamer, como `query_publication.h` em 7.5.13, e o presync das amostras num helper de
+    `sample_segments.h`, como `Prepare` e `DrainPackets`. `query_stream.h` não serve direto ao harness: `common/assert.h` não
+    compila com o fmt do apt (verificado, `-fsyntax-only`). Se o fechamento seguir esta forma sem mudar ordem, dono nem
+    thread, ou adotar 7.5-D3, não precisa voltar antes de codar: confiro no diff.
+- **[D] 7.5-D3: o selo da espera do jogo também não tem consumidor.** `WaitForIdle` e o condicional precisam do `SyncWrites`
+  dos reports pendentes, não da cauda (mesma leitura do primeiro bullet; a evidência 4 acima é o sintoma). O motivo original
+  do selo no WFI (7.5.3 item 1) era retenção, que hoje é do `Prepare`. Alternativa: nenhuma sincronização sela a cauda; só
+  report e pressão selam. Sai o parâmetro de motivo (`query_stream.h`, `query_cache.h` e os outros streamers ficam como estão),
+  a mudança cabe em `HasPendingSync` e `PresyncWrites` das amostras, 7.5-D1 perde o objeto e o (a) de 7.5-B3 vira um helper e
+  uma mutação. Custo: a cauda vive até o próximo report, reset ou 256 fatias, o mesmo limite de hoje; o comportamento muda em
+  mais dois chamadores, que a triagem de valores cobre. A frase de 7.5.3 sai inteira, não pela metade.
+- **[D] 7.5-D4: "nenhum pacote nasce num commit" fica garantido só pela ordem das chamadas.** Se voltar, o sintoma é uma thread
+  parada, sem log (`AGENTS.md` 5.1); sem `hostQueryReset` pode ser um valor velho em vez de uma espera (hipótese, pela regra do
+  Vulkan para `WAIT` antes de o reset gravado executar; `SamplesQueryBank::Reset` tem os dois ramos). Alternativas:
+  (i) `QueryCacheBase::CommitAsyncFlushes` compara, por streamer, `HasUnsyncedQueries` antes e depois da sincronização e trata
+  trabalho novo como erro explícito (um laço a mais por fence); (ii) `SignalFence` decide o stub depois do commit: com o delta
+  não custa submissão, troca um deadlock futuro por custo e é testável no `fence_manager.h` real, mas mexe em caminho comum e
+  no "Pare se" de 7.5.21. Nos contadores do item 4, uma linha "commit" que tem de ler zero no log do Windows.
+- **[D] 7.5-D5: a hipótese de custo fecha só em parte com os números.** Itens 1 e 2: verificados por leitura. Item 3: uma
+  drenagem esvazia os oito (`InFlight() == 0` depois dela); é uma por oito pacotes, não por draw. Conta sobre a tabela de 7.5.20
+  (medido, uma partida por braço): +7 a +8 fences e +14 a +15 submits por quadro, dois submits por fence a mais. Um fence real
+  são dois submits quando `draw_counter` não é zero, um stub nenhum ("Fora do diff"). A leitura que fecha a conta (hipótese):
+  os fences a mais são reais, e um `Drain` só cria fence real com pacote em `pending_flush` (ou flush pendente nos outros
+  caches), onde um pacote selado no commit nunca está. Se são drenagens pelo limite de oito, pedem ≥ 56 pacotes por quadro; o
+  commit sela no máximo um por fence do jogo (~15). Pelo menos ~40 por quadro viriam de reports ou de pressão (reports de
+  oclusão em rajada, por exemplo) e continuam depois do delta. O delta tira até ~15 pacotes por quadro e a parada da thread de
+  fencing atrás de query não submetida; a expectativa de ~15 e ~42 pode não se cumprir. O "que derrubaria" precisa separar:
+  fences iguais depois do delta derrubam "o selo do commit é a causa", não "o custo é a pressão". Alternativa: contadores do
+  item 4 por origem do pacote (report, pressão, espera do jogo, commit) e por lugar da drenagem (`Prepare` por oito, `Prepare`
+  por 256, `WriteCounter`, bloco dos bancos), com fence stub ou real; o trecho próprio também em `DrawTexture`.
+- **[D] 7.5-D6: `PauseCounter` no `PresyncWrites` do commit pode ficar, e o fechamento deve dizer isso.** É redundante:
+  `Barriers(true)` encerra o render pass e `Scheduler::EndRenderPass` pausa; no ramo só-CPU o `Finish` pausa. Sem ele nada lê
+  query ativa, porque o commit deixa de copiar resultado. Efeito de manter: cada commit com sync pendente fecha uma fatia.
+- **Fora do diff:** [D], achado ao conferir os submits de 7.5-D5: todo fence real com draws pendentes faz dois `vkQueueSubmit`,
+  o segundo quase sempre com command buffer vazio. `InnerFence::Queue` faz `scheduler.Flush()` sem zerar `draw_counter`, e
+  `SignalFence` chama `RasterizerVulkan::FlushCommands` em seguida (verificado; vem do import do Eden, `1098cea`). Não é
+  crítico; pesa mais agora que o `Drain` cria fences reais. Fica como pedido ao planejador.
+
+**Rodou:** sonda nova, não commitada; suspeita: o substituto de (b) redeclara o commit, e os casos poderiam passar sem o
+conserto. `FenceManager` e `sample_segments.h` reais, substituto na ordem da produção (motivo de sincronização, outro streamer
+pendente, `Pop` que só volta depois de pedida a submissão), `-O1 -g` e TSan: 10 casos / 26 asserções; 3 casos falham como
+previsto (m1 na espera forçada; motivo só em `HasPendingSync` com outro streamer pendente; m1 em fatia → fence → `Drain`) e
+7 passam, entre eles o `Drain` literal com m1 e o `Drain` com oito reports já levados por fences reais. Sonda da invariante do
+ledger, ASan+UBSan: 8 milhões de eventos na ordem do streamer, nenhuma exceção, nenhum estado com fatia aberta e oito pacotes.
+`-fsyntax-only` de `query_stream.h`. **Não rodou:** os harnesses e mutações do 7.5 (relatados em 7.5.17, código sem mudança)
+e a sonda de 7.5.19 (relatada); o delta aplicado em `vk_query_cache.cpp` (é desenho; `cloud_compile.sh` pede Vulkan e FFmpeg);
+Vulkan real, jogo, dump e A/B (Windows).
+
+#### 7.5.24 Relato: nenhuma sincronização sela a cauda (planejador no papel de codador, 2026-11-10; `70fb303..12089f7`)
+
+Implementado pelo planejador por autorização do usuário (2026-11-10, sessão noturna: o codador em segundo plano foi derrubado
+pelo limite de uso da conta e o trabalho dele se perdeu). **A revisão do diff continua devida** antes do `main`.
+
+| Commit | Efeito |
+| --- | --- |
+| `740fa48` | o conserto: `Samples::SyncPending` e `Samples::Presync` em `sample_segments.h`, usados por `SamplesStreamer::HasPendingSync` e `PresyncWrites`; `progress.cpp` na ordem da produção, com os casos novos; duas mutações no `mutants.py` |
+| `27b5f85` | a guarda de 7.5.23 item 4 em `QueryCacheBase::CommitAsyncFlushes` (`LOG_ERROR` limitado a 32 e depois um a cada 1024) |
+| `a0e7d2d` | a medida, sob `BackStats::Enabled()`: pacotes por origem, drenagens por lugar, tempo em `PrepareCounter` nos três chamadores e o trecho `query prepare` em `PrepareDraw`; linha `Sample segments (7.5.23)` no relatório |
+| `12089f7` | `msvc-check` passa a buscar `vulkan_wayland.h` e `vulkan_xlib.h`; com eles e os cabeçalhos de X11 e FFmpeg do sistema, `vk_query_cache.cpp` e `vk_rasterizer.cpp` deixam de sair como `not checked` |
+
+- **Rodou (nuvem, GCC):** `query-segments-harness/run.sh`, O2, ASan+UBSan e TSan, ordem declarada e sementes 11 e 12: ledger
+  11 casos / 18.796 asserções e progresso 7 casos / 40 asserções por rodada, sem aviso dos sanitizers. `mutants.py` do
+  harness: as 15 do ledger e `forced-release-runs-early` continuam derrubadas; as duas novas caem por asserção
+  (`sync-seals-open-tail` derruba 2 de 7 casos, `open-tail-counts-as-pending-sync` 1 de 7); controles 0 de 11 e 0 de 7;
+  controles do executor 10 de 10. `msvc-check 70fb303`: `6 file(s): 6 checked, 0 partial, 0 not checked, 0 failed; 0
+  finding(s)`.
+- **Não rodou:** as três mutações do shader de redução e o `gpu.sh` (pedem lavapipe e glslang, que este ambiente não tem;
+  o shader não mudou, e o `mutants.py` termina com o erro "run gpu.sh before mutants.py" depois das partes acima);
+  `cloud_compile.sh` (mesmas dependências); `query-publication-harness` (`query_publication.h` e `fence_manager.h` sem
+  mudança); `tests.exe`, jogo e A/B (Windows).
+- **Não compilou na nuvem:** `vk_query_cache.cpp`, `vk_rasterizer.cpp`, `query_cache.h` e `back_thread_stats.cpp` só passaram
+  pela análise do `msvc-check` (clang, sem gerar objeto); o primeiro build de verdade é o do usuário.
+- **Só o Windows confirma:** o build; o FE com os números de 7.5.20 e a linha nova; a triagem de valores com
+  `EDEN_QUERY_SEGMENT_VALUES=1`; o Ocarina depois do save; zero linhas `Query work born inside a fence commit` no log.
+- **Lacunas locais decididas:** nomes `SyncPending` e `Presync`; `Presync` recebe o selo como argumento e não o chama,
+  para a regra ser executada e mutada pelo harness pela mesma chamada do streamer.
+- **Desvios do fechamento 7.5.23, para o revisor:** (1) a mutação do presync derruba os casos (2) e (3), e o caso (3) tem
+  outro streamer pendente antes do fence: sem isso a sincronização não roda e a mutação sozinha não o alcança; a outra
+  mutação derruba o caso (1), como previsto. (2) A guarda não tem contador no relatório: a linha de erro, que não depende
+  de `EDEN_BACK_THREAD_STATS`, é a evidência (zero linhas no log); o contador pediria ligar `query_cache.h` às
+  estatísticas só para repetir a linha. (3) Nenhum caso de valores precisou ser reescrito: nenhum afirmava o selo no WFI.
+
+#### 7.5.27 Rascunho: muitos reports por pacote, e o orçamento de pacotes em voo (planejador, 2026-11-10; sobre `e6058f1`; classe contrato; espera revisão)
+
+Responde a 7.5.26 (7.5-D2, item O7 do Ocarina). Lido em `vk_query_cache.cpp` (`SamplesStreamer`) e em
+`query_cache/sample_segments.h`. Nada rodou; o usuário não pode rodar o jogo agora, então o que dá para adiantar é o desenho.
+
+- **Problema (verificado por leitura; os números são os de 7.5.26):** cada report de `ZPassPixelCount64` custa, na thread de
+  trás, tudo isto (`WriteCounter` → `Checkpoint`):
+  1. sela um pacote (`Ledger::Seal`), que ocupa um dos **8** lugares do anel (`MaxPackets`; `buffers[MaxPackets]`);
+  2. sai do render pass (`RequestOutsideRenderPassOperationContext`), grava uma barreira e um `CopyQueryPoolResults` com
+     `WAIT` por span, e **um dispatch de compute** (`QueriesSegmentSumPass::Run`: conjunto de descritores, duas barreiras)
+     que soma os slices ao `carry` e grava o `snapshot` do pacote;
+  3. mais tarde, `SyncWrites` copia o `snapshot` para o endereço do jogo, um valor por report.
+
+  Um lugar do anel só volta quando o pacote está com `cpu_done`, `gpu_done` e `published`, isto é, depois de um fence
+  completo. Com 8 lugares e um report por draw, a cada 8 reports `Drain` força um fence (`SignalFence`) e **bloqueia** até
+  a publicação: 19.149 reports/s ÷ 8 = 2.394/s, e o log conta 2.378 drenos/s (1.250 com 8 em voo mais 1.128 antes de um
+  report), ~2.800 fences/s e até 4.840 submits/s. O `PrepareCounter` de 444 ms/s é essa espera.
+- **Hipótese forte, não medida:** o item 2 (um render pass e um dispatch por draw) é boa parte do `other busy` de 34%
+  do Ocarina (o `WriteCounter` roda dentro de um método que não é draw) e pesa na GPU. P3 de `perf-ledger.md` mediria.
+- **Como era antes do 7.5 (referência; grau: lembrança do desenho herdado, a conferir pelo revisor em `c95aa82`):** o
+  streamer acumulava as queries no banco e fazia a cópia e a soma de prefixos **uma vez por sincronização**, para todos os
+  reports pendentes. O 7.5 trocou isso por um pacote por report para ter o valor absoluto atravessando submissões. A
+  proposta abaixo devolve o agrupamento sem perder o absoluto.
+- **Mecanismo proposto, em dois passos independentes:**
+  - **Passo 1, o orçamento do anel (pequeno; tira a espera):** `MaxPackets` deixa de ser 8. Passa a um valor em que o
+    dreno por orçamento vire raro no Ocarina e o custo de memória seja desprezível (64 pacotes: 64 × 2 KiB de `samples`
+    mais os `snapshot`; os bancos são `MaxPackets + 2`). `Ledger::Seal` procura o lugar livre com dois laços aninhados em
+    `MaxPackets`; passa a uma lista de livres. Efeito esperado (hipótese): os drenos caem de ~2.400/s para ~300/s e o
+    `PrepareCounter` de ~44% para poucos por cento. O item 2 acima continua por report.
+  - **Passo 2, muitos reports por pacote (o conserto):** um report **não sela**. Ele encerra o slice ativo e registra
+    "report na posição k do pacote aberto". O pacote sela por pressão (256 slices), como hoje, e **numa sincronização
+    quando tem report pendente**. No selo: uma cópia de resultados por span, como hoje, e **um** dispatch que grava no
+    `snapshot` do pacote a **soma de prefixos** dos slices (um `u64` por slice, com o `carry` na entrada e na saída). O
+    report lê `snapshot[k]`: `Packet::ReportOffset()` deixa de ser zero. Um render pass interrompido e um dispatch por
+    pacote, não por report.
+- **O que o passo 2 muda no contrato de 7.5.23 (é o ponto para o revisor):** hoje "nenhuma sincronização sela a cauda;
+  só report e pressão selam", porque um pacote sem report selado dentro do commit de um fence já decidido como stub
+  ficava esperando resultado que ninguém submeteu (7.5.19). Com o report sem selar, a regra passa a ser: **uma
+  sincronização sela a cauda se, e só se, ela tem report**; `SyncPending` devolve verdadeiro com report na cauda, então
+  esse fence não é stub. Cauda sem report continua sem selo. A decisão "tem report na cauda" tem de ser tomada **antes**
+  de o fence decidir se é stub, no mesmo lugar em que `HasPendingSync` é lido hoje.
+- **Dono, thread e lifetime:** os mesmos de 7.5.23. O `Ledger` continua do produtor; `Totals` e `Complete` continuam do
+  fencing. Um pacote passa a ter uma lista de reports (índice da query e posição), imutável depois do selo.
+- **Não muda:** o valor publicado de cada report (absoluto no ponto do report); `Reset` e épocas; os drivers `cpu_only`
+  (somam na CPU; passam a completar vários reports por pacote com a mesma soma parcial); o limite de 256 slices; TFB e
+  primitivas; a espera forçada de 7.5.19.
+- **Mitigação, se o passo 2 ainda custar demais no Ocarina (`AGENTS.md` 4.1; não proposta agora):** responder os reports
+  de um mesmo quadro com o valor do quadro anterior. Só com evidência de que o jogo usa o report como "visível ou não" e
+  depois de medir o passo 2.
+- **Testes (`tools/query-segments-harness`, `tools/query-publication-harness`):**
+  - passo 1: os casos de orçamento reescritos para o valor novo, sem número mágico (dreno exatamente com o anel cheio;
+    lugar livre reutilizado na ordem certa; anel cheio de pacotes não publicados ainda bloqueia `Begin`);
+  - passo 2: N reports num pacote publicam N absolutos distintos, iguais aos de N pacotes de um report (o oráculo é o
+    caminho de hoje); report na posição 0 e na 255; report sem slice entre dois reports (valor repetido); `Reset` entre
+    reports do mesmo pacote; sincronização com cauda sem report não sela e o fence é stub; com report, sela e não é stub;
+    `cpu_only` e GPU dão o mesmo valor (o modo `EDEN_QUERY_SEGMENT_VALUES=1` continua conferindo um contra o outro);
+  - mutações: `ReportOffset` sempre zero; prefixo sem o `carry`; selo em toda sincronização; nenhum selo em
+    sincronização; report que não encerra o slice; lista de livres devolvendo lugar ocupado. Controle 0.
+- **Medidas e validação (Windows, quando o usuário puder):** Ocarina andando ~30 s, perfil `base`:
+  `tools/perf-report` com a janela dita; pacotes por segundo contra reports por segundo (novo contador), drenos, fences e
+  submits por quadro, `PrepareCounter`, `other busy`; FE na praça contra a âncora (o saldo de `perf-ledger.md` 2 não pode
+  piorar); triagem com `EDEN_QUERY_SEGMENT_VALUES=1` nos dois jogos (zero divergência CPU contra GPU). Passo 1 e passo 2
+  entram como commits separados, medidos em partidas separadas.
+- **O que derrubaria:** o jogo ler o resultado de cada report antes do draw seguinte (render condicional por draw): aí o
+  valor tem de existir a cada report e o agrupamento não se aplica; os contadores de `Split drains` e uma contagem de
+  "report lido antes do selo" dizem. O `PrepareCounter` não cair com o passo 1 (a espera seria outra).
+- **Perguntas ao revisor:** (1) a regra nova de selo em sincronização reabre o defeito de 7.5.19 por algum caminho
+  (`WaitForIdle`, o consumidor condicional, a espera forçada)? (2) o passo 1 sozinho tem algum limite que o 8 protegia
+  (bancos, anel de `downloads`, o harness de progresso)? (3) o agrupamento de antes do 7.5 era como descrito?
+- **Pare se (para o codador, depois do fechamento):** o report precisar de valor antes da sincronização seguinte; a
+  decisão de stub do fence não puder ver "report na cauda" sem lock novo; o passo 1 pedir mudar o tamanho dos bancos.
+
+
+#### 7.5.28 Parecer do desenho sobre `84d3f30` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] abertos: 7.5-B4, 7.5-B5 e 7.5-B6. Peça nova: rascunho 7.5.27, classe contrato.
+
+A direção atende à prioridade de fazer o Ocarina rodar rápido e cabe no contrato de sincronização e memória de
+`architecture-plan.md` 2.2: agrupa o trabalho do streamer existente, preservando os valores por report. O custo de
+7.5.26 justifica o trabalho; a queda esperada dos drenos e do tempo ainda é hipótese, não ganho demonstrado.
+
+- **[B] 7.5-B4: o predicado proposto não é o que decide a submissão do fence.** Verificado em `84d3f30`:
+  `fence_manager.h`, `SignalFence`, lê `ShouldFlush` antes do commit; `QueryCacheBase::HasUncommittedFlushes` consulta
+  `HasUnsyncedQueries`, que em `SamplesStreamer` retorna apenas `!pending_flush.empty()`. `SyncPending` só alimenta
+  `HasPendingSync`/`NotifyWFI`. Logo mudar apenas esse helper, como o mecanismo descreve, permite cauda com report,
+  `pending_flush` vazio, fence stub e selo dentro do commit: o ciclo de 7.5.19 reaparece. A frase final do rascunho exige
+  a ordem correta, mas atribui a consulta ao método errado e deixa essa ligação sem contrato.
+  **Fecha quando:** o fechamento especificar como reports abertos participam do predicado de flush antes de
+  `SignalFence`, além do predicado de sincronização; compatibilizar a guarda antes/depois de `CommitAsyncFlushes`.
+  Testar com o `FenceManager` real e decisões de produção: só report aberto, nenhum outro cache pendente,
+  `WaitPendingFences(true)` e `Drain`, além de WFI/condicional; mutação que omite o report aberto da decisão prévia
+  deve falhar por asserção, com resgate da espera. Cauda sem report continua sem criar pacote no commit.
+- **[B] 7.5-B5: Reset entre reports não tem representação de época definida.** Verificado: `sample_segments.h`,
+  `Packet`, guarda uma única `epoch`; `Ledger::Reset` descarta a cauda e incrementa a época; `Totals::Complete` zera
+  apenas ao trocar a época do pacote. `SamplesStreamer::ResetCounter` também libera as referências da cauda.
+  Com reports agora abertos, `draw(5), R1, Reset, draw(7), R2` precisa preservar R1=5 e R2=7. Manter Reset como hoje
+  perde as fatias de R1; somar um único prefixo com um único carry não representa esse corte. O teste solicitado
+  não substitui a decisão de contrato.
+  **Fecha quando:** definir a fronteira de época e a posse das referências/reports no Reset (por exemplo, selar o
+  trabalho reportado antes de mudar de época, ou representar explicitamente cortes), incluindo CPU, GPU e carry.
+  Cobrir a sequência acima, Reset sem draw, pacote anterior ainda em voo e mutações que apaguem R1 ou mantenham
+  seu carry em R2. A escolha da solução fica com o planejador.
+- **[B] 7.5-B6: o snapshot por slice não define o valor do report sem slice.** Verificado: hoje `Checkpoint` chama
+  o redutor mesmo com `count=0` e reserva snapshot de um `u64`. O desenho troca isso por um valor por slice, mas
+  exige report na posição zero e reports repetidos sem slice. Antes do primeiro draw ou logo depois de Reset,
+  não existe elemento do prefixo para ler; no limite de 256 slices também é preciso distinguir posição de fim
+  de índice de elemento. **Fecha quando:** fixar a convenção de posições/offsets e o armazenamento do valor de
+  entrada (carry ou zero da época), capacidade/alinhamento de snapshot e downloads, para zero a 256 slices.
+  Casos CPU/GPU: report inicial zero, report vazio após pacote com carry não zero, dois reports sem draw e
+  último report no limite; mutações de offset e de carry precisam derrubar esses casos.
+- **[D] 7.5-D7: limitar slices não limita reports.** (Verificado) reports repetidos não acrescentam slices, mas
+  a lista proposta cresce; a pressão de 256 deixa de limitar esse armazenamento. Alternativa: orçamento explícito
+  para reports e selo por essa pressão, preservando o mesmo valor para posições repetidas e drenando sem locks.
+- **[D] 7.5-D8: custo e tamanho do passo 1.** (Verificado) `buffers` e `downloads` usam `MaxPackets`, e
+  `MaxBanks=MaxPackets+2`; `SamplesQueryBank::BANK_SIZE` continua 256. Não encontrei um limite independente de oito
+  nesses arrays. Aumentar para 64 aumenta também 10 para 66 query pools, resultados CPU, alocações Vulkan e metadados:
+  128 KiB de samples não é o custo total. Alternativa: declarar esse total e medir os dois passos separadamente;
+  esclarecer que o “Pare se” impede mudar a capacidade de cada banco, não o número de bancos já proposto.
+  A lista livre só pode receber lugar após `cpu_done`, `gpu_done` e `published`; manter teste de geração e publicação.
+- **[D] 7.5-D9: proteger o consumidor real e o diagnóstico de prefixos.** (Verificado) `SyncWrites` filtra reports
+  reescritos/invalidados e `Complete` publica o valor final antes das operações; ambos hoje tratam um report.
+  Alternativa: ampliar testes para vários reports no mesmo endereço, invalidação de um só, timestamps e condicional;
+  comparar CPU/GPU em cada posição reportada, não apenas no último total do pacote. O desempenho do caminho por report
+  deve ser medido no Ocarina andando e nos demais jogos que o exercitem, conforme `perf-ledger.md` 0/2.
+- **Fora do diff:** nada novo; trata-se de desenho. Mecânicas em `history/mechanical-lot-2026-11-10.md` M5.2 e Perf.1.
+
+**Respostas ao rascunho (verificado por leitura):** a nova regra pode ser segura com B4 resolvido; `HasPendingSync`
+sozinho não fecha o ciclo. O limite de oito não está embutido nos arrays citados, mas a retenção até publicação continua
+obrigatória. Em `c95aa82`, `SamplesStreamer::PresyncWrites` copia spans de `pending_sync`, calcula offsets de vários
+reports e chama `queries_prefix_scan_pass->Run` quando há acumulação; confirma o agrupamento por sincronização, com
+essa condição, não um dispatch incondicional. Isso não prova a nova implementação nem resolve Reset automaticamente.
+
+**Rodou:** só leitura do desenho, contextos 7.5.19/23/26, código e harness de progresso; `git diff --check` documental.
+**Não rodou:** harnesses, mutações, compilação ou jogo: nenhum código deste desenho existe; não se repetiram as
+validações de M5. Windows e A/B permanecem devidos; nenhuma queda de custo foi medida nesta revisão.
+Próximos ids: 7.5-B7 e 7.5-D10.
+
+#### 7.5.30 Delta do passo 2: respostas a 7.5-B4, B5 e B6 (planejador, 2026-11-10; sobre `e824966`; volta ao revisor como delta)
+
+Os três bloqueantes de 7.5.28 são aceitos; nenhum é contestado. Este é o texto que muda no passo 2 de 7.5.27; o resto do
+rascunho vale. **Não vai ao codador antes do parecer do delta, nem antes de o passo 1 ser medido** (se o passo 1 bastar
+para o Ocarina ficar jogável, o passo 2 espera a rodada de otimização).
+
+- **7.5-B4, o predicado de flush (verificado em `fence_manager.h`, `SignalFence` e `ShouldFlush`, e em `query_cache.h`,
+  `CommitAsyncFlushes` e `HasUncommittedFlushes`):** o fence decide se é stub por `HasUnsyncedQueries` **antes** do commit.
+  Então `SamplesStreamer::HasUnsyncedQueries` passa a ser "há pacote em `pending_flush` **ou há report na cauda
+  aberta**", e `HasPendingSync` o mesmo com `pending_sync`. Com isso, na ordem de `SignalFence`: `ShouldFlush` vê o report
+  aberto e o fence não é stub; `CommitAsyncFlushes` → `NotifyWFI` → `PresyncWrites` sela a cauda **porque ela tem report**;
+  o pacote nasce dentro do commit de um fence que já vai submeter. A guarda "born inside a fence commit" de
+  `CommitAsyncFlushes` continua coerente: a máscara de antes já tem o streamer. Cauda sem report: os dois predicados dão
+  falso e nada sela, como hoje. Teste com o `FenceManager` real (`query-publication-harness`, `fence.sh`): só report
+  aberto e nenhum outro cache pendente; `WaitPendingFences(true)`; `Drain`; WFI e o consumidor condicional. Mutação: o
+  report aberto fora de `HasUnsyncedQueries` tem de cair por asserção (com o resgate da espera do harness), não por travar.
+- **7.5-B5, `Reset` entre reports:** `ResetCounter` com report na cauda **sela primeiro** (o mesmo `Checkpoint` de
+  hoje, com dreno antes se o anel estiver cheio, como `WriteCounter` faz) e só então descarta e troca a época. A cauda
+  sem report é descartada como hoje. Um pacote continua com uma época só, e `Totals` e o `carry` não mudam. Custo: um
+  pacote por `Reset` que vem depois de um report, no máximo o de hoje. Casos: `draw(5), R1, Reset, draw(7), R2` publica 5
+  e 7; `Reset` sem draw; `Reset` com o pacote anterior ainda em voo. Mutações: `Reset` que apaga R1; `carry` de R1 em R2.
+- **7.5-B6, convenção de posições:** o `snapshot` de um pacote tem **`MaxSlices + 1` valores**. O valor 0 é a **entrada**
+  do pacote (o `carry` de entrada, ou zero quando o pacote abre uma época); o valor `k` é a entrada mais os `k` primeiros
+  slices. Um report guarda `k` = slices encerrados no pacote antes dele, de 0 a 256, e lê `snapshot[k]`
+  (`ReportOffset = k × 8`). Report antes do primeiro draw lê o valor 0; dois reports sem draw entre eles têm o mesmo
+  `k`. O `carry` de saída é `snapshot[count]`. O buffer de `snapshot` e o de `downloads` do diagnóstico crescem para
+  `(MaxSlices + 1) × 8` bytes. Na CPU, `Totals::Complete` dá os mesmos valores parciais. Casos CPU e GPU: report inicial
+  zero; report vazio depois de pacote com `carry` não zero; dois reports sem draw; último report com 256 slices.
+- **7.5-D7 incorporada:** orçamento de reports por pacote igual a `MaxSlices + 1`; ao atingi-lo, o report sela por
+  pressão, pelo mesmo caminho de hoje. **7.5-D9 incorporada:** casos com vários reports no mesmo endereço, um deles
+  invalidado ou reescrito, e com timestamp; o diagnóstico `EDEN_QUERY_SEGMENT_VALUES=1` compara CPU e GPU em cada posição
+  reportada.
+
+
+#### 7.5.31 Parecer do delta de 7.5-B4, B5 e B6 sobre `e2992db` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos neste desenho: nenhum. 7.5-B4, 7.5-B5 e 7.5-B6 fechados no desenho;
+a implementação e suas mutações ainda serão revisadas no diff.
+
+Escopo: somente o delta 7.5.30 e seus efeitos sobre 7.5.27. O passo 1 permanece fechado em 7.5.29; o passo 2 espera
+sua medida e o fechamento do planejador. Leitura na árvore `d4cc6a0`: o commit posterior ao solicitado trata do S13,
+sem alterar os caminhos examinados. Nenhuma mecânica nova incluída.
+
+- **7.5-B4 atendido (verificado por leitura):** o novo `HasUnsyncedQueries` inclui reports abertos antes de
+  `FenceManager::SignalFence` consultar `ShouldFlush`; `HasPendingSync` faz o presync selar esses reports no commit.
+  Em `query_cache.h`, `HasUncommittedFlushes` e a máscara `before` consultam o mesmo predicado. Assim, o pacote pode
+  nascer no commit sem aparecer como trabalho inesperado e sem viajar num fence stub. Pacotes já selados continuam
+  contados por `pending_flush`. Cauda sem report não provoca selo, inclusive quando outro streamer dispara o presync.
+  WFI e o consumidor condicional chamam `NotifyWFI`, portanto também tornam os reports disponíveis pelo caminho
+  existente; não precisam antecipar a publicação CPU. O teste e a mutação que retiram o report aberto da decisão
+  prévia são os critérios corretos para a implementação.
+- **7.5-B5 atendido (verificado por leitura):** selar antes do Reset conserva os spans e reports da época antiga no
+  pacote imutável; só a cauda sem report é descartada. `Ledger::Reset` troca a época, `Totals::Complete` zera ao trocar
+  a época do pacote e o redutor recebe `reset_epoch` quando ela muda. Isso representa R1=5 e R2=7 na sequência pedida,
+  sem exigir duas épocas num pacote. Os valores parciais de cada report ainda precisam ser produzidos por Complete,
+  como explicitado no item B6 do delta; preservar Totals significa preservar o acumulador entre pacotes, não deixar
+  sua API atual de um único resultado como a implementação final.
+- **7.5-B6 atendido (verificado por leitura):** as 257 posições separam entrada e resultados após cada slice.
+  `snapshot[0]` vale carry ou zero da época, `snapshot[k]` cobre k slices e a saída é `snapshot[count]`; o report vazio
+  não acessa elemento inexistente e o report depois do slice 256 cabe. Snapshot e download com 2056 bytes cobrem o
+  último `u64`, em offset 2048. O redutor precisa gravar a entrada também com count zero. CPU/GPU, carry não zero,
+  report repetido e limite de capacidade estão nos casos exigidos.
+- **7.5-D7/D9 incorporadas (verificado):** orçamento de 257 reports limita a lista mesmo sem draws; comparação por
+  posição reportada protege prefixos intermediários, e os casos de reescrita/invalidação/timestamp foram mantidos.
+- **[D] 7.5-D10:** o ponteiro de harness em 7.5.30 aponta `query-publication-harness/fence.sh`, que compila
+  `fence_manager_deferred.cpp` e `fence_shutdown.cpp`, não a simulação de presync/commit dos segmentos.
+  Evidência: os scripts atuais e `query-segments-harness/progress.cpp`. Alternativa: colocar os novos casos no
+  harness de progresso, executado por `query-segments-harness/run.sh`, usando decisões de produção para ambos os
+  predicados e o selo; conservar `fence.sh` como regressão adicional. O nome do script não substitui essa cobertura.
+- **[D] 7.5-D11:** o novo Drain no Reset merece caso de reentrada. (Verificado) `Drain` chama `SignalFence`, cujo
+  commit volta a `PresyncWrites`; com reports abertos, esse presync agora pode selar a própria cauda que Reset queria
+  selar. Alternativa: explicitar no fechamento o invariante que reserva capacidade para a cauda e reavaliar seu estado
+  após Drain, evitando selo duplicado ou tentativa de selar o anel cheio. Testar Reset junto ao limite, com reports
+  pendentes e publicação atrasada; não esperar segurando lock necessário ao fencing. Os chamadores diretos atuais
+  `RasterizerVulkan::ResetCounter` e `QueryCacheBase::CounterReset` não adquirem lock nesse caminho.
+- **Fora do diff:** nada novo. Não reabri o passo 1 nem os demais itens.
+
+**Rodou:** só leitura do delta, parecer anterior, predicados, Reset, redutor, consumidores e scripts dos harnesses;
+`git diff --check` documental. **Não rodou:** testes, mutações, build ou jogo, pois este delta é desenho e não há
+implementação nova a executar. Nenhum ganho de desempenho foi medido. A medida do passo 1 continua sendo condição
+para decidir a execução do passo 2; a aprovação não autoriza dispensar esse requisito.
+Próximos ids: 7.5-B7 e 7.5-D12.
+
+#### 7.5.33 Relato: passo 1, anel de 64 pacotes (codador, 2026-11-10; `7a2499b..f976522`)
+
+Pedido: 7.5.29, classe contrato. Um commit de código (`f976522`). Nada do passo 2 (7.5.32) e nenhuma regra de selo mudou.
+
+- **`MaxPackets` 8 → 64** (`sample_segments.h`). O que o `vk_query_cache.cpp` dimensiona por ele acompanha sem tocar no arquivo:
+  `MaxBanks = MaxPackets + 2` (66 bancos de 256 queries), `buffers` e `downloads` (64 cada). A capacidade de um banco (256) não mudou.
+- **Máscara no `Ledger`** (`used`, 64 bits): `Seal` pega o lugar livre mais baixo (`std::countr_one`), marca o bit e,
+  se a máscara estiver cheia com orçamento livre, lança `logic_error` (invariante; o orçamento de pacotes é conferido antes).
+  O bit só é limpo em `Retire`, ao tirar o pacote da frente, isto é, com `Packet::Retirable` (CPU, GPU e publicação). `static_assert`
+  de que `MaxPackets <= 64`.
+- **Pare se (conferido):** nenhum caminho de produção depende de `MaxPackets` caber em menos de 64 (índices são `size_t`;
+  `buffers`, `downloads`, `bank_pool` são `std::array` dimensionados pela constante: `vk_query_cache.cpp:155, 474, 483, 487`;
+  `vk_compute_pass.cpp` só usa `MaxSlices`). A capacidade de um banco não mudou. O harness de progresso não travou.
+  **Um limite escondido pelo 8 achei no harness da GPU, não na produção:** `tools/query-segments-harness/gpu.cpp` modela
+  o snapshot do pacote `b` em `b * 256` de um buffer fixo de 2048 bytes (o streamer tem um buffer por lugar,
+  `vk_query_cache.cpp:201-203`). Com 64 lugares dava SIGSEGV. O buffer passa a ter `max(2048, MaxPackets * 256)` bytes. Lacuna local, sem contrato.
+- **Casos que dependiam de 8** (`query_segments.cpp`, `progress.cpp`): passam a usar a constante. O caso de pressão sem reports
+  rodava 9000 slices (35 pacotes) e deixaria de drenar; agora roda `2 * MaxPackets * MaxSlices + 1000`. O caso do "nono pacote"
+  virou "pacote além do anel".
+- **Casos novos:** (a) dreno exatamente com o anel cheio e não com 63 (estendi o caso do orçamento, `Prepare` com 63 não
+  drena); (b) `Sample ring slots go back only after the three conditions and are reused`: lugar de pacote com CPU e GPU prontos e
+  sem publicação não é entregue a um selo novo, mesmo com o anel meio vazio; 64 em voo têm 64 lugares distintos; o 65º é
+  recusado; sai em ordem; os dois lugares devolvidos são os mais baixos livres e reusados; (c) `Sample in-flight packets never share a ring
+  slot...`: 20 000 selos com conclusão fora de ordem de um subconjunto aleatório, cada um conferindo que nenhum lugar é
+  de dois pacotes. O `Seal` que deve passar é capturado e afirmado como resultado não vazio, não como exceção: o executor de
+  mutações não conta exceção escapada como derrubada por asserção.
+
+**Medido (eu, uma rodada cada).**
+- `tools/query-segments-harness/run.sh`: `-O2`, ASan+UBSan e TSan, ordem declarada e sementes 11 e 12 (9 execuções):
+  13 casos / 1 410 691 asserções por execução (a soma varia só com o gerador aleatório do caso novo); progresso: 7 casos / 40.
+  `gpu.sh` (lavapipe, llvmpipe LLVM 20.1.2): 2 casos / 21 203, igual à base.
+- `mutants.py`: **25 de 25 derrubadas por asserção** (eram 21), controle 0 de 13. Quatro novas:
+  `drain-with-ring-at-63`, `slot-mask-not-marked-at-seal`, `slot-mask-not-released`, `slot-freed-before-publication`. A
+  última só cai com o anel meio vazio (com o anel cheio o orçamento de pacotes lança antes da máscara): por isso o
+  primeiro bloco do caso (b). Os pedidos "dreno nunca" e "lugar devolvido antes de `published`" já eram cobertos por
+  `packet-budget-not-drained` e `free-before-publication`, mais a nova `slot-freed-before-publication` (a máscara, não a retirada).
+- `query-publication-harness`: `run.sh` (9 × 6 casos / 21) e `fence.sh` (as 6 rodadas, 11 casos / 846 a 911) passam. O
+  `mutants.py` de lá derruba 16 (1 + 4 + 11) e **`flags-or-not-atomic` sobrevive**; **conferido na base `7a2499b`: sobrevive igual**,
+  então não é desta entrega (esse harness nem inclui `sample_segments.h`). Fica registrado como item aberto do harness.
+- `msvc-check 7a2499b`: 2 verificados, 0 achados; `--all-lines -- vk_query_cache.cpp`: 1 verificado, 0 achados.
+
+**Não compilou na nuvem:** `vk_query_cache.cpp` (o `msvc-check` analisou a sintaxe; ele só mudou de tamanho de arrays, sem edição).
+**Só o Windows confirma (7.5.29):** Ocarina andando ~30 s, perfil `base`, `tools/perf-report` com a janela dita: drenos por segundo
+(hipótese: de ~2 400 para ~300), fences e submits por quadro, `PrepareCounter`, `other busy`, FPS; triagem com
+`EDEN_QUERY_SEGMENT_VALUES=1` (zero divergência); FE na praça contra a âncora (`perf-ledger.md` 2: o saldo não piora).
+**Custo declarado (não medido):** 66 pools de 256 queries (2 KiB de resultados cada na CPU) e 64 pares de buffers de dispositivo
+(2 KiB `samples` + 8 B `snapshot`) criados uma vez na construção do streamer; ordem de centenas de KiB.
+
+#### 7.5.34 Relato: passo 2, muitos reports por pacote (codador, 2026-11-10; `2261a3f..3af9926`)
+
+Pedido: 7.5.32, classe contrato, em commit separado do passo 1. Um commit de código (`3af9926`); as peças dependem umas das outras
+(contrato do `Ledger`, redutor, adaptador, harness), então não dividi. Não mexi em `MaxSlices`, no anel nem na regra "cauda sem
+report não sela".
+
+**O que mudou.**
+- **`sample_segments.h`.** `Report {query, slices, absolute}` e `MaxReports = MaxSlices + 1`. O `Ledger` tem uma lista de reports na cauda
+  (`AddReport`, `TailHasReport`, `TailReports`, `ReportsFull`); `Seal()` a passa ao pacote, que a guarda imutável (`Packet::reports`,
+  no lugar de `Packet::report`). `Seal(report)` continua aceitando um report e o põe no fim da cauda (a forma dos casos antigos).
+  `Ledger::Reset` com report não selado lança (nada falha em silêncio). `Totals::Complete` preenche o valor de cada report (o total
+  depois dos `slices` primeiros, a partir do `carry` da época) e devolve o total do fim do pacote.
+- **Predicados e selos (helpers de produção, os mesmos que o harness de progresso executa).** `SyncPending` e `FlushPending` dão
+  verdadeiro também com report na cauda; `FlushPending` é o que `HasUnsyncedQueries` responde ao `ShouldFlush`, antes do commit, e por
+  isso o fence é real. `Presync` sela se, e só se, a cauda tem report **e há lugar no anel**; `PrepareReport` (o `WriteCounter`)
+  sela só com a cauda em `MaxReports`; `SealReportsForReset` (o `ResetCounter`) sela antes do descarte, reavalia a cauda depois do dreno
+  e sela uma vez. `ReportsToSync` escolhe o que o `SyncWrites` grava.
+- **Redutor** (`queries_segment_sum.comp`): grava `count + 1` entradas no `snapshot`; a 0 é a entrada (o `carry`, ou zero na primeira do
+  epoch; gravada também com zero slices) e a `k` é a entrada mais os `k` primeiros slices; o `carry` de saída é a última. O
+  `snapshot` e o download do diagnóstico crescem para `MaxReports * 8` bytes (`vk_compute_pass.cpp`, `vk_query_cache.cpp`).
+- **Adaptador** (`vk_query_cache.cpp`): `WriteCounter` não chama `Checkpoint`; `Complete` marca cada query com o valor do seu report; o
+  diagnóstico `EDEN_QUERY_SEGMENT_VALUES=1` compara CPU e GPU em cada posição de report e no fim do pacote; o `SyncWrites` copia
+  `snapshot[k]` por report. Contadores novos sob `BackStats::Enabled()` na linha `Sample segments (7.5.32)`: reports/s, pacotes
+  por sincronização, por lista de reports cheia, por `Reset`, por limite de 256 slices e por bloqueio de banco, e os drenos.
+
+**Decisões locais (lacunas, não de contrato).**
+- `Presync` **não sela com o anel cheio** (`InFlight() < MaxPackets`). É a leitura literal de "nunca sela ... com o anel cheio" (item 5):
+  o dreno que enche o anel roda a sincronização do seu fence antes de esperar, e um `Seal` ali lançaria. A cauda espera o dreno e
+  quem drenou (`Prepare`, `PrepareReport`, `SealReportsForReset`) a reavalia.
+- No `Reset` com reports, a cauda **inteira** vai ao pacote, inclusive os slices depois do último report. É inofensivo (cada report
+  lê o seu prefixo, a época troca e o pacote libera as referências ao completar), e evita um descarte parcial.
+- A escolha do `SyncWrites` virou função pura (`ReportsToSync`) para ser testada no harness, que não compila o adaptador: reports
+  reescritos ou invalidados saem; entre dois no mesmo endereço, só o mais recente grava (**um** `vkCmdCopyBuffer` leva os valores
+  de um pacote e a especificação proíbe regiões de destino sobrepostas); todos os não pulados recebem `IsHostSynced`. Em regra o
+  `IsRewritten` já os separa; isto é a defesa.
+- O nome `sample_packets_report` saiu da linha de estatísticas (não há mais pacote "por report").
+
+**"Pare se" (conferido por leitura; nenhum valeu).**
+1. *Consumidor que lê um report antes da sincronização seguinte.* `QueryCacheBase::AccelerateHostConditionalRendering` chama
+   `NotifyWFI` nos três modos que leem valor (`Conditional`, `IfEqual`, `IfNotEqual`); `NotifyWFI` passa a selar a cauda com
+   report (`HasPendingSync`), então o snapshot existe quando ele lê. O valor em memória do guest sai de uma operação do fence que só
+   roda depois do `Pop`, como antes. Não achei leitor sem `NotifyWFI`.
+2. *Lock novo.* A reavaliação depois do dreno não toma lock: `Maxwell3D::ProcessCounterReset` → `RasterizerVulkan::ResetCounter` →
+   `QueryCacheBase::CounterReset` não seguram lock (como o `Query` → `CounterReport` → `WriteCounter`, que já drenava).
+3. *O redutor não gravar 257 valores num dispatch.* Grava: o caso do harness com pacotes de 256 slices confere as 257 entradas na GPU.
+
+**Medido (eu, uma rodada cada; `2261a3f` como base).**
+- `query-segments-harness/run.sh`: `-O2`, ASan+UBSan, TSan, ordem declarada e sementes 11 e 12 (9 execuções): **24 casos / 1.428.282
+  asserções** por execução (eram 13 / 1.410.691); progresso **12 casos / 77** (eram 7 / 40). `gpu.sh` (lavapipe, LLVM 20.1.2):
+  **3 casos / 22.540** (eram 2 / 21.203).
+- Casos novos (unidade): valores por posição (zero inicial, report vazio com `carry`, dois sem draw, fim do pacote); N reports
+  num pacote contra N pacotes de um (oráculo: o caminho antigo, 3 sementes, ~1.000 reports cada); 256 slices e as 257 posições; o 258º
+  report sela antes; o report encerra o slice; `draw(5), R1, Reset, draw(7), R2` publica 5 e 7; `Reset` sem report não sela nem
+  drena; `Reset` com pacote em voo; `Reset` com o anel cheio e a sincronização do dreno selando a cauda ou não (7.5-D11: uma vez só, nunca
+  em anel cheio); os predicados e o `Presync` (com a cauda sem report, com report, com o anel cheio); a escolha do `SyncWrites` (endereço
+  repetido, pulado, o mais recente). Progresso: os cinco cenários do desenho (report só na cauda e o fence real; `WaitPendingFences(true)`;
+  dreno com anel cheio; WFI sem fence; cauda sem report com outro streamer pendente). GPU: o redutor contra a CPU em cada posição de report,
+  e 300 reports num pacote além do orçamento.
+- `mutants.py`: **42 de 42 derrubadas por asserção** (eram 25), controle 0 de 24. 17 novas, mais uma reescrita (`old-report-endpoint` virou
+  `report-offset-always-zero`) e as duas do harness de progresso reescritas para o novo predicado (`sync-seals-open-tail`,
+  `open-tail-counts-as-pending-sync`). As novas:
+  - selo e predicados: `sync-seals-every-tail`, `sync-seals-into-full-ring`, `report-open-not-sync-pending`, `report-open-not-flush-pending`;
+  - `Reset`: `reset-erases-reports`, `reset-keeps-carry`, `reset-seals-twice-after-drain`, `reset-not-drained`;
+  - registro do report: `report-does-not-end-the-slice`, `report-budget-ignored`, `report-budget-not-drained`;
+  - escolha do `SyncWrites`: `report-write-overlap-kept`, `report-write-skip-ignored`;
+  - harness de progresso: `open-report-not-sync-pending`, `open-report-not-flush-pending` (o report aberto fora de cada predicado);
+  - redutor: `gpu-entry-not-written` (entrada não gravada com zero slices), `gpu-prefix-without-entry`.
+
+  Quatro só caem por asserção porque o teste captura a exceção que a mutação provoca (o executor não conta exceção escapada como
+  derrubada): `reset-erases-reports`, `report-does-not-end-the-slice`, `report-budget-ignored` e `sync-seals-into-full-ring`.
+- `query-publication-harness/fence.sh`: passa (9 × 6 casos / 21). Não rodei o `mutants.py` dele: não inclui `sample_segments.h` e
+  tem o `flags-or-not-atomic` preexistente (7.5.33).
+- `msvc-check 2261a3f`: 6 arquivos, **5 verificados, 1 não verificado, 0 achados**. O não verificado é `vk_compute_pass.cpp` (faltam os
+  cabeçalhos SPIR-V gerados, `astc_decoder_comp_spv.h`); `--all-lines` em `vk_query_cache.cpp` e `vk_compute_pass.cpp`: 1 e 1, 0 achados.
+
+**Não compilou na nuvem:** `vk_query_cache.cpp` (só a sintaxe pelo `msvc-check`), `vk_compute_pass.cpp` (nem isso: sem os cabeçalhos
+gerados; a mudança é uma linha, o tamanho do `AddBuffer`), `back_thread_stats.cpp`. O redutor compila e roda no `glslangValidator`
+e na lavapipe; o caminho `cpu_only` do adaptador só pela contabilidade da CPU do modelo.
+
+**Só o Windows confirma (7.5.32, "Medidas e validação").** Ocarina andando ~30 s, perfil `base`, **três braços**: antes dos dois
+passos, só o passo 1 (`f976522`, árvore Pai), os dois. `tools/perf-report` com a janela dita: reports e pacotes por segundo
+(o relatório agora separa pacotes por sincronização, lista cheia, `Reset`, 256 slices, banco), drenos, fences e submits por quadro,
+`PrepareCounter`, `other busy`, FPS. Triagem `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE (zero divergência; a linha traz
+`reports=N`). FE na praça contra a âncora. Imagem: nada que dependa de oclusão pode mudar (objeto sumindo ou piscando seria o sinal).
+Hipótese a derrubar: pacotes por segundo caem de ~19 mil para o número de fences; se o passo 2 não mostrar ganho sobre o passo 1, sai.
+
+#### 7.5.35 Conferência do planejador sobre os relatos 7.5.33 e 7.5.34, e pontos para a revisão do diff (2026-11-10; sobre `5ef1b20`)
+
+Leitura dos dois relatos, do `git diff --stat` de `7a2499b..3af9926` e de `Presync` em `sample_segments.h`; nenhum teste
+repetido (contagens dos relatos e das linhas do `validation-log.md` batem; sem suspeita que peça teste profundo).
+
+- **Passo 1 (`f976522`):** fiel a 7.5.29. O limite escondido pelo 8 apareceu só no harness da GPU, não na produção.
+- **Passo 2 (`3af9926`):** fiel a 7.5.32, num commit só (as peças dependem umas das outras; declarado). Os três "Pare
+  se" foram conferidos pelo codador por leitura.
+- **Para o revisor olhar primeiro (decisões locais que tocam o contrato):**
+  1. **`Presync` não sela com o anel cheio** (`TailHasReport() && InFlight() < MaxPackets`). É a leitura do item 5 de
+     7.5.32, mas abre um caso que o desenho não descreve: uma sincronização chamada por um **consumidor** (o render
+     condicional, por `NotifyWFI`) com o anel cheio não sela, e o valor do report ainda não existe no `snapshot`. O
+     relato diz que quem drenou reavalia; falta ver o que o consumidor lê nesse instante e se ele pode chegar ali
+     sem ter passado por um dreno.
+  2. **Fence real sem pacote:** com report na cauda e o anel cheio, `HasUnsyncedQueries` dá verdadeiro (fence não é
+     stub) e `Presync` não sela. Conferir que esse fence não deixa nada esperando e que a guarda "born inside a fence
+     commit" continua coerente.
+  3. **`ReportsToSync`:** entre dois reports do mesmo endereço num pacote, só o mais recente grava. Antes eram duas
+     cópias em sequência e a última vencia; o resultado é o mesmo, mas a regra é nova.
+  4. **`Reset` com report leva a cauda inteira ao pacote**, inclusive os slices depois do último report.
+  5. **Cobertura da nuvem:** `vk_compute_pass.cpp` não passou nem pela análise de sintaxe (faltam cabeçalhos gerados); a
+     mudança lá é o tamanho de um buffer. `vk_query_cache.cpp` e `back_thread_stats.cpp`, só sintaxe.
+- **Fora da entrega (item aberto):** a mutação `flags-or-not-atomic` do `query-publication-harness` sobrevive também na
+  base `7a2499b` (relato 7.5.33). Preexistente; `handoff-planner.md` 6.
+- **Ferramenta de medida:** a linha de estatísticas passou a se chamar `Sample segments (7.5.32)` e ganhou reports por
+  segundo e pacotes por origem; `tools/perf-report` continua lendo `PrepareCounter` e o span `query prepare`.
+
+#### 7.5.36 Parecer do diff sobre `d71ac38` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado para o passo 2 (`2261a3f..3af9926`). [B] abertos: **7.5-B7 e 7.5-B8**.
+**Passo 1 (`7a2499b..f976522`): aprovado**, sem [B], com Windows ainda devido.
+Revisados fechamentos 7.5.29/32, relatos 7.5.33/34 e pontos 7.5.35.
+
+- **[B] 7.5-B7:** WFI/consumidor e commit de fence podem deixar um report sem snapshot quando o anel está cheio.
+  Evidência: `Samples::Presync` só sela com `InFlight() < MaxPackets`; `PrepareReport` só drena se a lista de reports
+  estiver cheia. Sequência alcançável: 64 vezes report seguido de WFI, sem publicação concluída; o último WFI ocupa
+  o 64º lugar sem drenar. Um novo report **sem draw** entra na cauda; o próximo `NotifyWFI` chama `Presync` mas não
+  sela nem drena. `SyncWrites` só percorre `pending_sync`, que não contém esse report. Nenhum `PrepareCounter` é
+  necessário entre esses comandos. `AccelerateHostConditionalRendering` chama esse WFI e depois lê o buffer pelo
+  runtime: pode consumir o valor anterior. Se for um fence, `FlushPending` continua verdadeiro e o fence é real,
+  mas `PushUnsyncedQueries` pode levar um lote vazio; a operação de publicação de `CounterReport` roda sem o
+  `IsFinalValueSynced`, `FinishReport` retorna `NotFinal` e registra o erro em vez de publicar o valor. Um fence real
+  e a guarda “born inside” não garantem que o report foi incluído: a máscara antes/depois continua igual.
+  A sonda nova com os helpers reais confirmou report pendente fora de todo pacote após essa sincronização.
+  **Fecha quando:** todo consumidor recebe o snapshot mais recente e todo fence que cobre a operação de report
+  inclui seu trabalho antes da publicação, inclusive com o anel cheio; manter ausência de espera sob locks e
+  ausência de fencing recursivo. Testar no harness de progresso **sem dreno imposto pelo teste**, com 64 selos
+  por WFI, report sem draw e consumidor/fence em seguida, publicação atrasada e valor final verificável. As mutações
+  devem detectar report deixado na cauda e operação publicada antes de o valor ficar final.
+- **[B] 7.5-B8:** a deduplicação de `ReportsToSync` por endereço inicial não impede regiões de destino sobrepostas
+  no comando de cópia novo. Evidência: dois reports não pulados nos endereços `A` e `A+4` são ambos selecionados;
+  `SamplesStreamer::SyncWrites` usa tamanho 8 para ambos e `QueryCacheRuntime::SyncValues` agrupa a mesma página
+  num único `CopyBuffer`: `[A,A+8)` e `[A+4,A+12)` se sobrepõem. `ReportSemaphore::Address()` passa o endereço sem
+  impor alinhamento de 8/16, e o registro de reescrito em `CounterReport` compara só a chave inicial: não elimina
+  esse caso. Antes eram comandos separados, um por pacote/report. A sonda nova confirmou a seleção dos dois.
+  A regra [Vulkan, VUID-vkCmdCopyBuffer-pRegions-12482](https://docs.vulkan.org/spec/latest/chapters/copies.html#VUID-vkCmdCopyBuffer-pRegions-12482)
+  proíbe que uma posição de memória pertença a mais de uma região de destino no comando.
+  **Fecha quando:** a montagem dos comandos preserva a ordem e o resultado das escritas sobrepostas sem regiões
+  inválidas no mesmo comando (ou prova e aplica uma restrição válida dos endereços guest). Testar endereços iguais,
+  distintos disjuntos e parcialmente sobrepostos, incluindo pulado/reescrito, verificando regiões efetivamente
+  emitidas e os bytes finais; deduplicar só por chave não satisfaz a condição.
+- **[D] 7.5-D12:** o caminho comum de `SyncWrites` agora constrói mapa e vetores por pacote e percorre os reports;
+  a economia esperada de dispatches é uma hipótese até medir o jogo. Alternativa: manter a medida em três braços
+  de 7.5.32 e separar o custo por report/pacote do aumento de trabalho da cena; não há medida nova que demonstre
+  violação do orçamento. O passo 1 continua medível sozinho em `f976522`.
+- **Fora do diff:** `flags-or-not-atomic` continua uma lacuna preexistente do harness, conforme a contraprova na
+  base registrada em 7.5.33; sem atribuição a esta entrega. B7/B8 vêm do comportamento novo do passo 2.
+
+**Passo 1:** a máscara é marcada em `Seal`, liberada só em `Retire` após as três condições; o orçamento é
+conferido antes do deslocamento de bit, inclusive com os 64 lugares ocupados. Arrays e bancos acompanham a
+constante, e os testes cobrem lugar ainda não publicado e reutilização. Sem alteração da regra de selo nesse passo.
+
+**Demais pontos do passo 2:** prefixos CPU/GPU incluem a entrada e os 257 valores possíveis; os tamanhos de
+snapshot/download e descriptor range acompanham. `Reset` reavalia a cauda após o dreno sem lock novo, e levar
+slices posteriores ao último report não altera o prefixo publicado nem carrega o valor para a época nova.
+As decisões e mutações do harness de progresso são as de produção, mas o caso de anel cheio só verifica o dreno
+explícito e deixa a cauda para outro fence: não prova o consumidor do B7. O teste de `ReportsToSync` confere
+endereços iniciais distintos, sem conferir interseção de intervalos, deixando B8 descoberto.
+
+**Rodou:** leitura de ambos os diffs, consumidores, fencing, publicação, adaptador, redutor, testes/mutações e registro;
+sonda C++20 `-O2` contra `sample_segments.h` real, **2 cenários / 4 asserções**, confirmando as condições de B7/B8
+(não são testes aprovando correção); consulta da regra Vulkan em `copy_buffer_common.adoc` do KhronosGroup/Vulkan-Docs;
+`git diff --check` nas faixas e nos documentos. Contagens dos relatos conferidas, sem divergência.
+**Não rodou:** nenhum harness, sanitizer, mutação ou análise de sintaxe já registrado para `f976522`/`3af9926`;
+nenhum build Vulkan ou jogo. A sonda nova foi motivada pelos consumidores com anel cheio e pelas regiões parcialmente
+sobrepostas; não executou fencing ou GPU. Os bloqueios são deduzidos pela ligação com os consumidores reais,
+sem ocorrência atribuída aos jogos. Permanecem os limites de compilação e as medidas Windows de 7.5.33/34.
+
+#### 7.5.37 Pedido: delta de 7.5-B7 e 7.5-B8 no passo 2 (planejador, 2026-11-10; sobre `453cc57`; classe contrato)
+
+Os dois bloqueantes de 7.5.36 são aceitos sem contestação (7.5-B7 é o ponto 1 de 7.5.35; a sonda do revisor o
+confirmou). O passo 1 está aprovado e não muda. **O codador lê esta seção e 7.5.32.** Volta ao revisor como delta.
+
+- **7.5-B7, problema (verificado pelo revisor em `sample_segments.h`, `Presync` e `PrepareReport`; e em `query_cache.h`,
+  `AccelerateHostConditionalRendering`):** com o anel cheio, um report entra na cauda sem dreno; a sincronização seguinte
+  não sela (`InFlight() < MaxPackets` é falso) e o consumidor lê o valor anterior, ou um fence real publica a operação
+  do report sem o valor final. Sequência: 64 vezes (report, WFI) sem publicação, mais um report sem draw, mais um WFI.
+- **7.5-B7, decisão: reservar o lugar antes de aceitar o report.** Invariante novo do `Ledger`: **cauda com report implica
+  lugar livre no anel.** Para isso:
+  1. `PrepareReport` (o `WriteCounter`), antes de registrar um report: se o anel está cheio, **drena primeiro**, como o
+     `WriteCounter` de antes do passo 2 fazia (mesmo lugar, sem lock, fora de commit de fence). Só então registra.
+  2. Todo selo consome a cauda inteira (pressão de slices, lista de reports cheia, bloqueio de banco, `Reset`,
+     sincronização), então nenhum pacote ocupa o lugar reservado enquanto a cauda tem report. O codador confere cada
+     caminho de selo contra isso e diz no relato.
+  3. `Presync` volta a ser "sela se, e só se, a cauda tem report". A condição de anel cheio sai do `if` e vira
+     **invariante conferido**: cauda com report e anel cheio lança `logic_error` (nada em silêncio, `AGENTS.md` 5.1), em
+     vez de pular o selo.
+  4. A reavaliação depois do dreno em `Reset` e na lista cheia (7.5-D11) continua: o dreno pode ter selado a cauda.
+- **7.5-B7, testes (harness de progresso, sem dreno imposto pelo teste):** 64 vezes (report, WFI) com a publicação
+  atrasada; depois um report **sem draw** e (a) um consumidor por `NotifyWFI`, (b) um fence com a operação de publicação
+  do report. Nos dois, o valor do report existe e é o certo antes de ser consumido ou publicado, e a operação termina
+  com o valor final. Mutações, por asserção (com o resgate de espera do harness): `PrepareReport` sem o dreno com o anel
+  cheio; `Presync` que pula o selo em silêncio; operação publicada antes de o valor ficar final. Controle 0.
+- **7.5-B8, problema (verificado pelo revisor em `ReportsToSync`, `SamplesStreamer::SyncWrites` e
+  `QueryCacheRuntime::SyncValues`):** dois reports não pulados em `A` e `A + 4` viram duas regiões de 8 bytes que se
+  sobrepõem **no mesmo** `CopyBuffer`, o que a regra do Vulkan proíbe; deduplicar pelo endereço inicial não cobre isso.
+- **Substituído por 7.5.40 (os lotes dependiam de ordem entre comandos sem barreira, 7.5-B9); não codar esta parte.**
+- **7.5-B8, decisão: lotes de regiões disjuntas, na ordem dos reports.** `ReportsToSync` passa a devolver **lotes**: os
+  reports são percorridos na ordem; um report cuja região `[endereço, endereço + tamanho)` cruza alguma região já posta
+  no lote corrente **fecha o lote** e abre outro. `SyncWrites` emite um `SyncValues` por lote, em ordem. Isso preserva o
+  resultado das escritas sobrepostas (a de depois vence nos bytes em comum), nunca põe duas regiões que se cruzam no
+  mesmo comando e, no caso comum (endereços disjuntos), continua sendo um comando por pacote. A regra "entre dois no
+  mesmo endereço só o mais recente grava" **sai**: endereço igual é só o caso de sobreposição total, e vira dois lotes.
+  Reescrito e invalidado continuam pulados; todo report não pulado é marcado `IsHostSynced`.
+- **7.5-B8, testes:** função pura com endereços iguais, disjuntos, parcialmente sobrepostos (`A` e `A + 4`), três em
+  cadeia (`A`, `A + 4`, `A + 8`: o terceiro cruza o segundo, não o primeiro), e com um pulado no meio; a asserção
+  confere as regiões de cada lote (disjuntas duas a duas) **e os bytes finais** de uma memória simulada contra a
+  aplicação um a um na ordem. Mutações: lote que não fecha na sobreposição parcial; ordem dos lotes invertida;
+  interseção testada só pelo endereço inicial. Controle 0.
+- **7.5-D12:** descartada como mudança; a medida em três braços de 7.5.32 continua e separa o custo por report do custo
+  por pacote. O custo do passo 2 só se afirma com ela.
+- **Não muda:** o passo 1; os valores publicados; a regra "cauda sem report não sela"; `MaxSlices`; o redutor.
+- **Verificação:** `query-segments-harness` (`run.sh`, `gpu.sh`, `mutants.py` completo), `query-publication-harness`
+  (`fence.sh`), `msvc-check` com `--all-lines -- src/video_core/renderer_vulkan/vk_query_cache.cpp`. Um commit de código
+  por bloqueante. Relato como 7.5.38.
+- **Pare se:** algum caminho de selo não consumir a cauda inteira (o invariante do item 2 não valeria); o dreno em
+  `PrepareReport` puder rodar dentro de um commit de fence ou com lock de cache; ou `SyncValues` não puder ser chamado
+  mais de uma vez por pacote.
+
+#### 7.5.38 Relato: correções do passo 2, 7.5-B7 a 7.5-B10 (codador, 2026-11-10; `85b827e..d789fb1`)
+
+Pedido: 7.5.42, que manda ler 7.5.32, a parte de B7 de 7.5.37, 7.5.40 e ela. Classe contrato. Quatro commits de código, um por
+bloqueante, na ordem de 7.5.42: `637ddfc` (B7), `a1b7586` (B8), `6b93a55` (B9), `d789fb1` (B10). Não toquei o passo 1, os
+valores publicados, `MaxSlices` nem o redutor, e não codei os "lotes" de 7.5.37.
+
+**7.5-B7, `637ddfc` (reservar o lugar antes de aceitar o report).**
+- `PrepareReport` drena **primeiro** um anel cheio, como o `WriteCounter` de antes do passo 2 (mesmo lugar, sem lock, fora de commit
+  de fence), e só então registra. Uma lista cheia sela no último lugar livre e reserva o seguinte de novo antes de o report entrar.
+- `Presync` volta a ser "sela se, e só se, a cauda tem report". A condição de anel cheio virou o invariante conferido: cauda com report
+  e anel cheio lança `logic_error`.
+- **Os caminhos de selo contra o invariante (item 2 de 7.5.37; verificado em `vk_query_cache.cpp` e `sample_segments.h`).** Todo selo
+  é `Ledger::Seal()`, que consome a cauda inteira e a esvazia: a pressão de slices (`Prepare`: `checkpoint` com `pause`), a lista de
+  reports cheia (`PrepareReport`), o bloqueio de banco (`PrepareCounter`: `Checkpoint` quando `Slices() != 0`), o `Reset`
+  (`SealReportsForReset`) e a sincronização (`Presync`). Nenhum deixa report na cauda depois de encher o anel, então nenhum pacote ocupa
+  o lugar reservado enquanto a cauda tem report. O bloqueio de banco não sela uma cauda só de reports (sem slices): não cria pacote
+  e não conta. Depois de cada selo que pode encher o anel (pressão, lista cheia) há um dreno, ou o próximo report o faz.
+- A reavaliação de 7.5-D11 continua em `PrepareReport` e `SealReportsForReset`. Sob o invariante o dreno de lá só roda se ele
+  tiver sido violado; mantive o código como defesa e o caso que o exerce constrói o estado à mão, com a fencing liberando um
+  lugar entre o olhar do helper e o commit.
+- **Testes.** Progresso, sem dreno imposto pelo teste (o `Query` registra pelo helper de produção, com o dreno que o streamer
+  roda): 64 vezes (report, WFI) com a publicação atrasada, e um 65º report sem draw, com (a) o consumidor por `NotifyWFI` e (b) um
+  fence com a operação de publicação; nos dois o report vai a um pacote e a operação termina com o valor certo (64). Unidade: anel
+  cheio drena antes; lista cheia no último lugar reserva o seguinte; `Presync` com o anel cheio lança e não tenta selar.
+- **Mutações (por asserção, com o resgate de espera).** `report-no-drain-at-full-ring` (em unidade e em progresso),
+  `sync-skips-the-seal-in-silence`, `sync-seals-into-full-ring`, `report-list-seal-leaves-ring-full`. **A terceira que 7.5.37 lista,
+  "operação publicada antes de o valor ficar final", não virou mutação nova minha**: o valor final do report é conferido no progresso
+  (`last_value == 64` depois do fence), e o que a derruba é o que já existia, `free-before-cpu-consumer` (unidade) e
+  `forced-release-runs-early` (progresso, sobre o `fence_manager.h`). Digo isso para o revisor não contar três novas.
+- Um defeito do próprio harness, achado ao mutar: sem o dreno, o `Presync` lançava dentro de uma `jthread` do auxiliar
+  `ReturnsWithoutRescue` e o processo abortava (o executor lê isso como erro, não como derrubada por asserção). O auxiliar agora
+  captura a recusa e a conta como falha do caso.
+
+**7.5-B8, `a1b7586` (região de destino sem cruzamento parcial dentro do pacote).**
+- `Report` guarda o endereço e a largura (`[endereço, endereço + largura)`), fixados no registro. `Ledger::TailCrosses` compara a
+  região nova com as da cauda: idêntica não faz nada; cruzamento **parcial**, inclusive contida (`A` com 8 e `A + 2` com 2), sela a
+  cauda antes de o report entrar, pelo caminho da lista cheia (dreno, `Checkpoint`, lugar reservado de novo). A decisão é tomada
+  **depois** do dreno, porque o commit dele pode ter selado a cauda. `ReportsToSync` ficou com "o mais recente grava" por endereço
+  **e** largura; o parâmetro de endereço saiu (a região vem do report). Contador novo na linha `Sample segments`: pacotes por região
+  que cruza.
+- **Testes.** Os oito casos de 7.5.40 (iguais; disjuntos; `A` e `A + 4` com 8; `A` com 8 e `A + 4` com 4; `A` e `A + 4` com 4, que
+  **não** cruzam; cadeia `A`, `A + 4`, `A + 8` (o terceiro cruza só o segundo); um report pulado no meio; o curto dentro do longo),
+  pelo caminho de produção (`PrepareReport` + `Seal` + `ReportsToSync`), conferindo o número de pacotes, que as regiões escritas
+  de um pacote são disjuntas duas a duas, **e** os bytes finais de uma memória simulada contra a aplicação um a um na ordem, com
+  sentinela em volta. E o caso da decisão depois do dreno.
+- **Mutações:** `cross-tested-by-start-address-only`, `cross-width-fixed-at-8`, `cross-decision-before-the-drain` (a "selo sem
+  reavaliação"), `cross-not-sealed`, `cross-treats-identical-as-crossing`, `sync-dedupe-ignores-width`.
+
+**7.5-B9, `6b93a55` (barreira entre cópias de valores).**
+- O trecho que grava as cópias saiu de `QueryCacheRuntime::SyncValues` para `RecordQueryValueCopies` (`query_value_copy.h`, novo,
+  na lista do CMake): **antes de cada** `CopyBuffer`, uma barreira de memória de escrita de transferência para escrita de transferência
+  (estágio e acesso de transferência dos dois lados). Vale para todo chamador (amostras, TFB, primitivas). É um template sobre o gravador de
+  comandos: o `vk::CommandBuffer` em produção, um gravador falso no teste.
+- **7.5-D13 (incorporada).** O caso confere os estágios e as máscaras de acesso das duas pontas, a posição antes da cópia, que
+  **todo** `CopyBuffer` do grupo passa por ela (1 e 3 destinos) e que as regiões chegam intactas. Mutações: `copy-barrier-removed`,
+  `copy-barrier-reads-instead-of-writes` (acesso de destino), `copy-barrier-source-is-a-read`, `copy-barrier-wrong-stage`,
+  `copy-barrier-only-before-the-first` (a de D13), `copy-barrier-after-the-copy`, `copy-last-destination-dropped`: 7 de 7.
+- **Não conflita com `NotifyWFI`:** `QueryCacheRuntime::Barriers` grava uma barreira antes de tudo (escrita de memória para leitura e escrita de
+  transferência) e outra depois (escrita de transferência para leitura e escrita de qualquer um); a nova é só entre cópias. Escopos
+  complementares, nada a retirar.
+
+**7.5-B10, `d789fb1` (largura do report).**
+- `ReportWidth(has_timestamp)` (8 com timestamp, 4 sem) é calculada em `WriteCounter`, guardada no report e usada pelas duas rotas
+  (GPU e `cpu_only`) e pela comparação de regiões. O valor continua no snapshot de 8 em 8 bytes; a cópia leva os bytes baixos.
+- **Testes.** Report curto e longo, nas duas rotas, com sentinela `0xEE` em `A + 4` (e em volta); dois curtos adjacentes
+  (`A` e `A + 4`) ficam no mesmo pacote e nada além deles muda. Mutações: `report-width-always-8`, `-always-4`, `-inverted`.
+- **O que o teste não alcança:** a passagem do campo `width` para `HostSyncValues` e `CpuValue` (duas linhas em `SyncWrites`) está no
+  adaptador, que o harness não compila; o modelo do teste aplica a mesma conta que essas duas linhas.
+
+**"Pare se" (conferido por leitura; nenhum valeu).**
+- *7.5.37:* nenhum caminho de selo deixa de consumir a cauda inteira (acima); o dreno de `PrepareReport` é o do `WriteCounter`
+  (`CounterReport` → `RasterizerVulkan::Query` → `Maxwell3D::ProcessQueryGet`, sem lock de cache e fora de commit de fence); a
+  parte de `SyncValues` mais de uma vez por pacote saiu junto com os lotes.
+- *7.5.40:* a largura está em `WriteCounter` (`has_timestamp` chega lá); a barreira nova é complementar às de `NotifyWFI` (acima); o
+  endereço do report só é atribuído em `WriteCounter` (`query->guest_address = address`, o único ponto do `SamplesStreamer`) e o
+  report o copia no registro: não muda entre o registro e o selo.
+
+**Medido (eu, uma rodada cada; `23ae305` como base).**
+- `query-segments-harness/run.sh` (`-O2`, ASan+UBSan, TSan, ordem declarada e sementes 11 e 12; 9 execuções): **32 casos / 1.412.272
+  asserções** por execução (eram 24 / 1.428.282 no relato 7.5.34; o caso de 9.000 slices já tinha mudado); progresso **13 casos / 96**
+  (eram 12 / 77); `gpu.sh` (lavapipe): **3 casos / 22.540**, igual. `query-publication-harness/fence.sh` passa.
+- `mutants.py`: **61 de 61 derrubadas por asserção** (eram 42), controle 0 de 32. 19 novas: as 4 de B7, 6 de B8, 7 de B9 (neste
+  `copy-*`), 3 de B10, menos as que foram reescritas para o novo texto (`report-budget-not-drained` virou
+  `report-list-seal-leaves-ring-full`; `reset-*` ganharam o caso renomeado de 7.5-D11).
+- `msvc-check` sobre cada commit e `--all-lines`: 3 a 5 arquivos por faixa, **0 achados**, todos verificados
+  (`vk_query_cache.cpp` e `query_value_copy.h` incluídos). `vk_compute_pass.cpp` não foi tocado desta vez.
+
+**Não compilou na nuvem:** `vk_query_cache.cpp` (só a sintaxe pelo `msvc-check`: a instanciação de `RecordQueryValueCopies` com o
+`vk::CommandBuffer` de verdade e as duas linhas de `SyncWrites` só o build do usuário compila) e `back_thread_stats.cpp`.
+`query_value_copy.h` compila e roda no harness com o gravador falso. **Mudança de CMake:** `renderer_vulkan/query_value_copy.h` entrou na
+lista de `video_core/CMakeLists.txt` (só cabeçalho).
+**Só o Windows confirma:** build; os três braços de 7.5.32 (Ocarina andando; o relatório agora separa os pacotes por região que
+cruza), com `EDEN_QUERY_SEGMENT_VALUES=1`; que a barreira por cópia não aparece como custo (uma por comando de cópia, que é um por pacote);
+o contador de pacotes por região que cruza no Ocarina (se for alto, 7.5.40 manda rever a regra).
+**Lacunas locais decididas:** `AddReport(query, address = 0, width = 8)` tem padrões para os casos de teste que não se importam com
+a região (o adaptador passa os dois sempre); `ReportsToSync` perdeu o parâmetro de endereço.
+**Parei por:** fim da entrega. Depois dele o passo 2 inteiro volta ao revisor como delta de 7.5-B7 a B10 (7.5.42). **7.5-B11 não foi
+tocado.**
+
+#### 7.5.39 Parecer de exame de rotina sobre `08a0bde` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado o desenho de correção de B8 em 7.5.37 enquanto não contemplar 7.5-B9 e a largura de B10.
+[B] abertos deste exame: **7.5-B9, 7.5-B10 e 7.5-B11**; B7/B8 continuam conforme 7.5.36/37.
+B11 é crítico preexistente independente, para ordenação pelo planejador, sem retirar a aprovação do passo 1.
+
+Em exame de rotina das entregas e desenhos commitados no `dev` em 2026-11-10, foi constatado o seguinte ao
+seguir causas, consequências e código adjacente. Este parecer registra achados por leitura, não uma ocorrência
+medida em jogo. Os números 7.5.38 ficam reservados para o relato já pedido em 7.5.37.
+
+- **[B] 7.5-B9:** dividir cópias sobrepostas em comandos sucessivos não estabelece a dependência de memória
+  necessária para que a escrita posterior vença. Evidência: 7.5.37 manda emitir `SyncValues` por lote “em ordem”;
+  `QueryCacheRuntime::SyncValues` (`vk_query_cache.cpp:1634-1639`) grava `CopyBuffer` sem barreira entre chamadas.
+  `Scheduler::RequestOutsideRenderPassOperationContext` apenas encerra o render pass. `NotifyWFI` envolve o conjunto
+  de `SyncWrites` em barreiras antes/depois, sem dependência entre as escritas internas. Dois lotes destinados a
+  `[A,A+8)` e `[A+4,A+12)` deixam um conflito de escrita (WAW); ordem de submissão dos comandos não garante ordem
+  das escritas conflitantes no Vulkan. O teste de memória simulada proposto já as executa em sequência na CPU e
+  não verifica essa propriedade da GPU.
+  **Fecha quando:** o desenho e a implementação estabelecem dependência de memória entre as cópias conflitantes
+  (por exemplo, transferência/escrita → transferência/escrita), preservando os bytes finais na ordem dos reports.
+  Verificar também conflitos entre pacotes e streamers que partilham o destino, e não só dentro de um pacote;
+  o teste precisa alcançar a emissão da dependência e detectar sua remoção. A lacuna do adaptador é preexistente,
+  mas o novo desenho de B8 depende diretamente dela: bloquear a solução proposta não é repetir B8.
+- **[B] 7.5-B10 (tardio, preexistente):** a sincronização host de amostras escreve 8 bytes mesmo para um report
+  curto de 4 bytes. Evidência: `SamplesStreamer::WriteCounter` guarda `HasTimestamp`, mas `SyncWrites`
+  (`vk_query_cache.cpp:349-351`) passa sempre `sizeof(u64)` às duas rotas, GPU e CPU-only. O contrato do caminho
+  de publicação distingue os formatos: `Maxwell3D::ProcessQueryGet` deriva `HasTimeout` de `short_query`;
+  `QueryCacheBase::CounterReport` grava 8 bytes com timestamp e 4 sem ele (`query_cache.h:281-288`), assim como
+  `SemiFlushQueryDirty`. Exemplo: report curto de valor 5 em A, com uma variável/sentinela em A+4; a sincronização
+  host sobrescreve a sentinela com os 32 bits superiores do contador. A publicação posterior de apenas 4 bytes na
+  memória guest não restaura o conteúdo adjacente do buffer host. Um consumidor GPU pode ler o valor errado mesmo
+  com um único report, sem B8. Conferido na base `2261a3f`: o tamanho fixo de 8 já existia antes do passo 2.
+  **Fecha quando:** a largura da escrita host acompanha o formato de cada report, preservando o passo de 8 bytes
+  entre entradas do snapshot; testar sentinela em A+4 para report curto nas duas rotas e report longo de 8 bytes.
+  O loteamento de B8 deve usar essa largura efetiva, não tamanho 8 fixo. Achado fora do diff, exposto ao conferir
+  as regiões reais emitidas pelo adaptador; não é uma regressão atribuída a `3af9926`.
+- **[B] 7.5-B11 (tardio, preexistente independente):** `IfEqual`/`IfNotEqual` pode desenhar sem comparar,
+  inclusive em High, quando os operandos são queries pendentes. Evidência:
+  `HostConditionalRenderingCompareValues` (`vk_query_cache.cpp:1450-1452`) faz `is_in_qc=true` para uma query
+  encontrada e, por isso, `is_in_bc=false`. Com duas queries ainda não publicadas, `qc_dirty=true`; não ocorre
+  o fallback inicial nem o caso de um operando externo zero. Mesmo em High, chega ao ramo `1491-1493`, que
+  chama `EndHostConditionalRendering()` e retorna `true`. `Maxwell3D::ProcessQueryCondition`
+  (`maxwell_3d.cpp:603-606`) interpreta esse retorno como tratamento pelo host, coloca `execute_on=true` e
+  dispensa a comparação CPU. Exemplo: queries não nulas com valores 1 e 2 em `IfEqual` deveriam impedir o draw;
+  queries iguais em `IfNotEqual` também. Nesse caminho, ambos os draws são permitidos sem condicional host.
+  O ramo vem da base anterior às entregas de hoje (blame no ancestral `1098cea`); E10 do inventário descreve
+  concessões fora de High, mas não demonstra correção desse ramo em High.
+  **Fecha quando:** esse caminho compara os operandos sincronizados, ou retorna ao fallback CPU com os valores
+  prontos antes da decisão. Testar condições verdadeiras/falsas nos dois modos, com duas queries pendentes,
+  High e capacidade de renderização condicional, verificando a decisão efetiva de executar o draw. O planejador
+  deve abrir/ordenar a correção pelo efeito em jogo; não há ocorrência medida que permita atribuir sintomas atuais.
+- **Fora do diff:** B10/B11 são achados preexistentes encontrados ao seguir os consumidores/publicação.
+  B9 afeta o desenho novo de 7.5.37 e pede conferência dos usos antigos do mesmo adaptador. Não reabre os demais
+  itens já aprovados; o exame não equivale a uma auditoria integral de todos os backends.
+
+**Rodou:** só leitura ampliada do histórico do dia, desenhos/relatos, ligação de recursos, prova de alcance escrito,
+redutor, lifetime dos pacotes, publicação, sincronização e consumidor condicional; comparação com a base e blame;
+`git diff --check` nos documentos. Nenhum código de produção foi alterado.
+**Não rodou:** testes, mutações, compilação, validação Vulkan ou jogos. Não foram repetidas as rodadas já registradas.
+As duas sondas anteriores de B7/B8 estão em 7.5.36 e não constituem reprodução executada de B9/B10/B11.
+
+#### 7.5.40 Delta do desenho: 7.5-B8, B9 e B10 por uma regra só; 7.5-B11 vira item (planejador, 2026-11-10; sobre `93ce3a5`; volta ao revisor como delta)
+
+7.5-B9 e 7.5-B10 são aceitos. **Esta seção substitui a parte de 7.5-B8 de 7.5.37 (os "lotes" saem); a parte de 7.5-B7 de
+7.5.37 continua valendo e pode ser codada já**, em commit próprio. O que está aqui só vai ao codador depois do parecer.
+
+- **Por que os lotes caem (7.5-B9, verificado em `vk_query_cache.cpp`, fim de `QueryCacheRuntime::SyncValues`):** o
+  `CopyBuffer` é gravado sem barreira; dois comandos seguidos para regiões que se cruzam ficam com um conflito de
+  escrita sobre escrita, e a ordem de gravação não garante quem vence. Os lotes dependiam disso.
+- **Decisão, em três partes:**
+  1. **Um pacote nunca leva duas regiões de destino que se cruzem parcialmente.** `PrepareReport` (o `WriteCounter`),
+     antes de registrar um report, compara a região dele, `[endereço, endereço + largura)`, com as dos reports da
+     cauda. Região **idêntica**: nada a fazer; o report antigo já fica fora da escrita (o `IsRewritten` de
+     `CounterReport` e, como defesa, a regra "o mais recente grava" de `ReportsToSync`, agora por endereço **e**
+     largura). Cruzamento **parcial**: o report **sela a cauda antes de entrar**, pelo caminho da lista cheia (dreno se
+     o anel estiver cheio, `Checkpoint`, reavaliação depois do dreno), com contador próprio na linha `Sample segments`.
+     Resultado: um comando de cópia por pacote, com regiões disjuntas, e nenhuma dependência de ordem dentro dele.
+  2. **Dependência de memória entre comandos de cópia (7.5-B9):** `QueryCacheRuntime::SyncValues` grava, antes do seu
+     `CopyBuffer`, uma barreira de memória de escrita de transferência para escrita de transferência. Vale para todo
+     chamador (amostras, TFB, primitivas) e cobre pacotes sucessivos e streamers que escrevem no mesmo destino. É a
+     lacuna que já existia quando cada report era um comando.
+  3. **Largura do report (7.5-B10, preexistente; verificado pelo revisor em `SamplesStreamer::SyncWrites` e em
+     `query_cache.h`, `CounterReport`):** a escrita host passa a ter 8 bytes com timestamp e 4 sem, nas duas rotas (GPU
+     e `cpu_only`), como a publicação na memória do jogo já faz. O valor continua em `snapshot[k]`, de 8 em 8 bytes; a
+     cópia leva os 4 bytes baixos. A comparação de regiões da parte 1 usa essa largura.
+- **7.5-B11 (preexistente e independente, verificado pelo revisor em `vk_query_cache.cpp`,
+  `HostConditionalRenderingCompareValues`):** com dois operandos que são queries ainda não publicadas, `IfEqual` e
+  `IfNotEqual` encerram o render condicional do host e devolvem "tratado", e o draw sai sem comparação. **Vira item
+  aberto**, ordenado pelo efeito em jogo (`AGENTS.md` 1 e 2): crítico só deduzido, sem ocorrência medida. Sobe de
+  prioridade se o log do Ocarina mostrar esses dois modos em uso (falta um contador por modo; entra no pedido do item).
+- **Custo (hipótese, a medir nos três braços de 7.5.32):** uma barreira por comando de cópia de valores, que agora é
+  por pacote; um selo a mais só quando o jogo grava reports a 4 bytes um do outro. Se o Ocarina mostrar muitos selos
+  por cruzamento parcial, o contador diz e a regra é revista.
+- **Testes:**
+  - parte 1, no harness de segmentos: endereços iguais (um pacote, uma escrita), disjuntos (um pacote, duas), `A` e
+    `A + 4` com largura 8 (dois pacotes), `A` com 8 e `A + 4` com 4 (dois pacotes), `A` com 4 e `A + 4` com 4 (um
+    pacote: não se cruzam), com um report pulado no meio; os bytes finais de uma memória simulada iguais à aplicação um
+    a um; mutações: cruzamento testado só pelo endereço inicial; largura fixa de 8 na comparação; selo sem a
+    reavaliação depois do dreno;
+  - parte 2: a gravação do comando de cópia passa a ser alcançável por um harness (forma à escolha: o trecho que grava
+    a barreira e a cópia extraído para uma função testável com um gravador falso de comandos); a asserção confere a
+    barreira antes da cópia e a mutação que a remove tem de cair;
+  - parte 3: sentinela em `A + 4` preservada por um report curto, nas duas rotas, e report longo gravando 8 bytes;
+    mutação: largura fixa de 8.
+- **Não muda:** o passo 1; a correção de 7.5-B7 (7.5.37); os valores publicados; o redutor.
+- **Pare se:** a largura do report não estiver disponível em `WriteCounter` (o `has_timestamp` chega lá hoje); a
+  barreira em `SyncValues` conflitar com as que `NotifyWFI` já grava em volta; o endereço do report puder mudar entre o
+  registro e o selo.
+
+#### 7.5.41 Parecer do delta de 7.5-B8, B9 e B10 sobre `510d975` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos neste delta de desenho: nenhum.
+**7.5-B8/B9/B10 fechados no desenho**, pela regra de 7.5.40; a implementação ainda deve ser revista.
+Não aprova o diff do passo 2: B7 e a execução das correções continuam pendentes. B11 permanece preexistente
+independente, ordenado pelo planejador; sua correção não faz parte deste delta.
+
+A separação antes do registro resolve B8 sem depender da ordem das regiões dentro de um comando: regiões
+parcialmente sobrepostas ficam em pacotes diferentes; idênticas ficam sujeitas à supressão do report anterior,
+com a defesa por endereço e largura em `ReportsToSync`. O endereço chega a `WriteCounter` e não é alterado
+nesse caminho; `has_timestamp` também está disponível antes de criar a query. O selo consome a cauda inteira;
+a reavaliação após o dreno mantém a correção compatível com a reserva de lugar de B7 em 7.5.37.
+
+A barreira de memória transferência/escrita → transferência/escrita antes da cópia em `SyncValues` resolve a
+dependência que faltava em B9. O local é compartilhado pelos consumidores, cobrindo comandos de pacotes e streamers
+sucessivos, sem depender de render pass nem das barreiras externas de `NotifyWFI`. Estas não tornam a nova
+barreira conflitante por si: são escopos complementares. A revisão do diff deve conferir a gravação real.
+
+Para B10, 4 bytes sem timestamp e 8 com timestamp alinham o host à publicação de `CounterReport` e
+`SemiFlushQueryDirty`; o passo de 8 bytes do snapshot permanece correto. A comparação de intervalos usa a
+largura da escrita, permitindo dois reports curtos adjacentes sem selo desnecessário.
+
+- **[D] 7.5-D13:** no gravador falso proposto para B9, conferir também os estágios e máscaras de acesso de
+  origem/destino, além da posição da barreira. Uma barreira presente com escopo errado não prova a dependência.
+  Alternativa: mutar a remoção e também o escopo transferência/escrita; conferir que todos os comandos de cópia
+  emitidos pelo trecho real passam pela decisão testada, inclusive quando `SyncValues` agrupa vários destinos.
+- **Fora do diff:** nada novo. A ordenação de B11 como crítico preexistente deduzido está registrada em 7.5.40;
+  não se atribui a ele ocorrência em jogo. O alcance deste parecer é o delta B8/B9/B10, não uma nova auditoria.
+
+O mecanismo serve à correção de oclusão sem trocar o redutor nem criar outro dono para o resultado. Seu custo
+permanece hipótese: varredura dos intervalos da cauda, selos adicionais e barreira por cópia. O contador por
+cruzamento e a medida em três braços continuam necessários; aprovação do desenho não atesta orçamento.
+
+**Mecânica `3f4da35`:** já aprovada em S13.20, com S13b-D4 atendida. Não há mudança posterior nessa mecânica
+que exija repetir a revisão ou a análise de sintaxe registrada.
+
+**Rodou:** só leitura de 7.5.40, critérios de B8/B9/B10, entrada dos reports, selo/dreno, seleção e gravação das
+cópias no adaptador compartilhado; `git diff --check` nos documentos.
+**Não rodou:** nenhum teste, mutação, build, validação Vulkan ou jogo: delta de desenho sem implementação.
+As rodadas e sondas anteriores não foram repetidas. O codador verifica os casos e mutações pedidos em 7.5.40;
+o planejador decide D13 no fechamento, sem nova rodada de desenho por essa deixa.
+
+#### 7.5.43 Parecer do delta de 7.5-B7, B8, B9 e B10 sobre `f09c9f5` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum. **7.5-B7, B8, B9 e B10 fechados** no diff `85b827e..d789fb1`; o passo 2 de
+7.5-D2 fica `aprovado`, com as medidas do Windows de 7.5.32 e 7.5.38 devidas. 7.5-B11 segue item independente (7.5.40).
+Conferido contra 7.5.42 (7.5.32, parte de B7 de 7.5.37, 7.5.40) e o relato 7.5.38; os "lotes" de 7.5.37 não foram codados.
+
+**Fidelidade ao fechamento (verificado, lido em `d789fb1`):**
+- **B7:** `PrepareReport` drena o anel cheio antes de qualquer decisão e de novo depois do selo que o enche; `Presync` sela
+  se a cauda tem report e lança com o anel cheio. Todo selo é `Ledger::Seal`, que leva a cauda inteira (`Prepare`,
+  bloqueio de banco em `PrepareCounter`, `SealReportsForReset`, `PrepareReport`, `Presync`); report só entra por
+  `WriteCounter`, depois de `PrepareReport`. O dreno roda em `CounterReport` → `WriteCounter`, sem lock
+  (`RasterizerVulkan::Query` não toma nenhum; `cache_mutex` só depois) e antes de a operação do report ser registrada.
+- **B8:** a região fica no `Report` no registro; `TailCrosses` é avaliado depois do primeiro dreno; região idêntica não
+  sela; `ReportsToSync` deduplica por endereço e largura; contador `sample_packets_overlap` na linha `Sample segments`
+  (12 campos, 12 argumentos, na ordem dos rótulos).
+- **B9 e 7.5-D13:** `RecordQueryValueCopies` grava a barreira (estágio de transferência nos dois lados, escrita de
+  transferência nos dois acessos) antes de **cada** `CopyBuffer`; é o único gravador de `SyncValues`, logo vale para
+  amostras, TFB e primitivas. `SyncWrites` só é chamado por `NotifyWFI`, entre as duas barreiras de `Barriers`. A
+  sobrecarga `PipelineBarrier(…, const VkMemoryBarrier&)` é a que `Barriers` já usa.
+- **B10:** `ReportWidth` em `WriteCounter`, guardada no report e passada às duas rotas; `SyncValues` usa `size` na cópia e
+  no `memcpy` da rota de CPU (bytes baixos). `CounterReport` publica 4 bytes sem timestamp e 8 de valor com ele.
+  As duas linhas de `SyncWrites` que passam `report->address` e `report->width` não são alcançadas por harness (dito no
+  relato): aceitas por leitura; nenhuma rodada do Windows mostraria uma largura errada ali.
+
+- **[D] 7.5-D14:** o caso "A report with the ring full and a fence over it publishes the report with its final value"
+  (`progress.cpp`) não identifica **qual** report publicou. Medido (eu, sonda abaixo): com `PrepareReport` e `Presync`
+  como em `3af9926`, ele só cai em `report_drains == 1` e `real_fences >= 2`; `last_value == MaxPackets` passa, porque o
+  64º report também vale 64, e nada confere que o 65º saiu da cauda. O dublê registra a operação do report no selo
+  (`Query::Seal`); a produção a registra no report (`CounterReport`), então "operação publicada sem o valor final" não é
+  representável ali. Com o código entregue a mutação `report-no-drain-at-full-ring` cai também pela recusa do `Presync`
+  dentro do fence, por isso não é [B]: a parte "mutação que detecta operação publicada antes do valor final" do "fecha
+  quando" de 7.5.36 fica atendida pelo mecanismo, e fecho B7 pela leitura acima e pela sonda aleatória. Alternativa,
+  verificada (passa em `d789fb1` com 13 casos / 98 asserções; sem a correção cai com `63 == 64` e cauda com report):
+  ```diff
+  +    std::atomic<uint64_t> last_query{~uint64_t{0}}; // the query of the report whose operation ran last
+  -            operation([this, p] { last_value.store(p->reports.back().absolute, std::memory_order_release); });
+  +            operation([this, p] {
+  +                last_value.store(p->reports.back().absolute, std::memory_order_release);
+  +                last_query.store(p->reports.back().query, std::memory_order_release);
+  +            });
+       CHECK(rig.query.last_value.load(std::memory_order_acquire) == MaxPackets);
+  +    CHECK(rig.query.last_query.load(std::memory_order_acquire) == MaxPackets); // the 65th report itself
+  +    CHECK_FALSE(rig.query.ledger.TailHasReport());
+       CHECK(rig.query.ledger.InFlight() == 0);
+  ```
+- **[D] 7.5-D15:** `TailCrosses` percorre a cauda a cada report (até 257 entradas). Medido (eu, nuvem, microbenchmark
+  `-O2` de `PrepareReport` + `AddReport` com endereços disjuntos e a cauda enchendo, 5 rodadas): 154 a 181 ns por report,
+  contra 4,1 a 4,5 ns sem a varredura. A 19 mil reports por segundo (7.5.26) seriam ~3 ms/s, ~0,3% de uma thread
+  (hipótese para o jogo; pior caso, cauda sempre cheia): longe do teto de 5%, sem medida no Ocarina. A linha
+  `Sample segments` não cronometra `WriteCounter`. Alternativa: medir nos três braços de 7.5.32 e, se `other busy` subir
+  no braço dos dois passos, olhar aqui primeiro; um índice por balde de 8 bytes tira a varredura se ela aparecer.
+- **[D] 7.5-D16:** a recusa nova de `Presync` não chega ao log. Verificado: não há `catch` em `gpu_thread.cpp` nem
+  `set_terminate` em `src`; o `logic_error` derruba o processo sem linha que diga o invariante, como os outros do `Ledger`
+  (7.5-D1). Alternativa: `PresyncWrites` e `Checkpoint` gravarem `LOG_CRITICAL` com o `what()` antes de relançar, como o
+  construtor do `SamplesStreamer` já faz para a chave inválida.
+- **[D] 7.5-D17:** `run.sh` do `query-segments-harness` passou a precisar dos cabeçalhos do Vulkan (`query_segments.cpp`
+  inclui `query_value_copy.h`, que inclui `vulkan/vulkan_core.h`); o `README.md` do harness só os pede para o `gpu.sh` e a
+  linha de dependências de `AGENTS.md` 6 não os cita. Nesta sessão: `apt-get install -y catch2 libvulkan-dev`. Falha na
+  compilação, não com zero casos. Alternativa: uma linha nos dois textos.
+- **Fora do diff:** nada.
+
+**Rodou** (motivo: o invariante de B7 estava conferido só por leitura em cinco caminhos de selo, e os casos montam o estado
+à mão; e a asserção de valor do caso do fence parecia não distinguir o 65º report):
+- sonda aleatória C++20 sobre os helpers reais de `sample_segments.h` (`Prepare`, `PrepareReport`, `Presync`,
+  `SealReportsForReset`, `DrainPackets`, `ReportsToSync`), com publicação atrasada, commit de fence que sela e regiões de
+  4 e 8 bytes: quatro perfis (cruzamentos; lista cheia; report e WFI sem publicação; pressão de slices), `-O2`, 100 sementes
+  de 30 mil a 60 mil passos cada e 200 de 20 mil no primeiro, mais ASan+UBSan com 10 sementes por perfil: **0 falhas** em
+  ~6 milhões de reports. Conferiu: nenhuma recusa, nunca cauda com report e anel cheio, nenhuma região cruzada num pacote,
+  memória final igual à aplicação um a um. Sensibilidade: sem a correção de B7 falha em 20 de 20 sementes; com
+  `cross-not-sealed`, em 5 de 5;
+- `progress.cpp` `-O2`: 13 casos / 96 asserções em `d789fb1` (confere com o relato); o mesmo contra o cabeçalho sem a
+  correção de B7 (6 asserções caem em 2 casos, base de 7.5-D14); e com o diff sugerido;
+- o microbenchmark de 7.5-D15; `git diff --check` na faixa. Nada disso foi commitado.
+
+**Não rodou:** `run.sh` completo, `gpu.sh`, `mutants.py`, `fence.sh` e `msvc-check` (rodados e relatados em 7.5.38;
+contagens conferidas com o `validation-log.md`); build Vulkan, `tests.exe` e jogo (fora da nuvem). `vk_query_cache.cpp` e
+`back_thread_stats.cpp` continuam sem compilação real até o build do usuário; custo e ganho do passo 2 seguem hipótese
+até os três braços.
+
+#### 7.5.46 Parecer do desenho do passo 3 sobre `9983ab7` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] aberto nesta peça: **7.5-B12**. O desenho dos passos 1 e 2 e o aceite de B7 a B10
+continuam valendo; este parecer é a rodada única do rascunho novo de 7.5.45, apoiado em 7.5.32 e 7.5.42.
+
+**Prioridade e evidência (verificado por leitura do log e do código):** agrupar resets atende à seção 1 de `AGENTS.md`:
+o Ocarina já chega à cena a cerca de 15 FPS e a trás limita o quadro; não é uma limpeza deduzida. Na partida
+`20261110-211430`, build `42b3a6b`, perfil `base`, o relatório de 121,535 s contém **27.548 reports/s**,
+**27.465 pacotes/s por reset**, 83 por sincronização, zero por lista cheia/cruzamento/pressão/banco e 261 + 143
+drenos/s. `PrepareCounter` dá 315.408 µs/s e `query prepare` 31,6% do tempo de parede nesse relatório.
+`SamplesStreamer::ResetCounter` chama `SealReportsForReset`, cujo `Checkpoint` interrompe o render pass e despacha
+o redutor. Isso sustenta o mecanismo do gargalo. Não prova a sequência exata de comandos de cada draw nem mede
+quanto do `other busy` vem dele; a rodada é uma partida com câmera em movimento, sem janela estacionária.
+As médias de FPS e os limites dessa medida permanecem em 7.5.45; nenhum ganho do passo 3 foi medido.
+
+- **[B] 7.5-B12: uma única entrada `snapshot[k]` não representa os reports dos dois lados de um reset na mesma
+  posição, nem simultaneamente o report anterior e o carry zerado.** **Evidência (verificado no contrato e em sonda):**
+  7.5.45 itens 2, 3 e 5 mantêm um valor por posição, `ReportOffset = k × 8`, o carry de saída igual ao último prefixo
+  e um reset que não acrescenta slice. `sample_segments.h:46–64`, `Report`, só identifica o report pela contagem de
+  slices para essa leitura; `SamplesStreamer::SyncWrites` (`vk_query_cache.cpp:354–364`) copia de `ReportOffset`.
+  Considere **endereços disjuntos**, ambos de 4 bytes: `draw(5), R1@A, Reset, R2@B`, sem draw entre reset e R2.
+  O valor observável é **R1 = 5 e R2 = 0**, como o caminho atual produz. No pacote único proposto, os dois reports
+  têm `k = 1` e leem o mesmo offset **8**. Nenhuma escolha do bit da posição 1 permite guardar os dois valores ali.
+  Endereços diferentes impedem a supressão por reescrita; B8 também não sela essas regiões disjuntas.
+  Há o mesmo conflito mesmo sem R2 nesse pacote: `draw(5), R1@A, Reset, sincronização` exige **snapshot de R1 = 5**,
+  mas **carry de saída = 0**, para que um report vazio do pacote seguinte não herde 5. Logo não pode continuar
+  valendo `carry = snapshot[count]` nesse caso. Marcar antes da leitura destrói R1; marcar depois preserva R1,
+  mas exige distinguir o estado posterior. A recorrência escrita também precisa dizer se a marca fica antes
+  ou depois do slice e de cada report, sem o codador decidir esse contrato.
+  **Fecha quando:** o delta definir a identidade/posição dos reports de ambos os lados da zeragem, a ordem da
+  aplicação das marcas, o valor de saída e a leitura efetiva no bind, com preservação de **5/0** no primeiro
+  exemplo, **5/0** para report anterior/carry no segundo e **5/7** no caso de B5 (`draw(5), R1, Reset, draw(7), R2`).
+  Cobrir também posição 0 com carry de entrada não zero e posição 256, nas rotas CPU e GPU, na cópia de valores e
+  no diagnóstico por report. A comparação CPU/GPU deve ser conferida contra esses valores observáveis, não só
+  contra a outra implementação do mesmo erro. Mutações devem pegar a perda da distinção e o carry antigo.
+  Não exijo aumentar o snapshot nem escolher uma implementação: se o desenho precisar mudar essa restrição ou
+  a afirmação de que `SyncWrites` fica intacto, o planejador precisa fechar a mudança de contrato antes de codar.
+
+A direção cabe no contrato de oclusão de 7.5: mantém o ledger produtor, a conclusão serializada pelo fencing,
+os mesmos bancos e a publicação de cada report. Não requer outro dono ou uma estrutura paralela; o bloqueante
+é a representação de valores observáveis na fronteira do reset.
+
+**B7 a B10 e contrato de 7.5 (verificado por leitura):**
+
+- **B7, progresso e fence:** retirar o selo de `Reset` não enche o anel, não registra report novo e não muda a reserva
+  feita por `PrepareReport`. A cauda continua contendo os reports; todo selo por sincronização, lista, cruzamento,
+  slices ou banco deve consumir a cauda inteira. Assim continua possível o invariante "cauda com report implica
+  lugar livre" e os predicados `SyncPending`/`FlushPending` continuam vendo o trabalho antes do commit do fence.
+  Não há motivo para dreno novo em um reset que só marca. A implementação deve manter o dreno fora dos locks e a
+  reavaliação da cauda quando um dreno existente faz commit e a sela; não reintroduzir o salto de `Presync` com anel cheio.
+- **B8, regiões:** o reset não pode limpar a lista nem a proteção contra cruzamento dos reports anteriores. A regra
+  vale para **todo o pacote**, atravessando marcas: regiões parcialmente cruzadas ainda selam antes de entrar;
+  idênticas seguem "o mais recente grava"; disjuntas continuam juntas. O caso de B12 usa regiões disjuntas justamente
+  para não ser resolvido por esse selo. Conferir as três relações também dos dois lados de uma marca.
+- **B9/B10, cópia e largura:** as marcas não justificam retirar `RecordQueryValueCopies` nem sua barreira
+  transferência/escrita → transferência/escrita antes de cada cópia, e não mudam os 4/8 bytes de `ReportWidth`
+  nas rotas GPU e `cpu_only`. Pode ser necessário mudar a escolha da origem do valor por causa de B12; a ordem,
+  os destinos e a largura continuam requisitos. Nenhum destes quatro bloqueantes anteriores é reaberto aqui.
+- **Dono, geração e lifetime:** `ValidateGeneration` compara a geração **do banco**, não `Packet::epoch`.
+  Cada `Begin` guarda `(banco, geração, slot)` e retém uma referência. Manter os slices anteriores à marca até
+  `Complete` é compatível: não chamar o `CloseReference` do descarte nesses slices; `Complete` fecha cada referência
+  uma vez após ler os resultados. A cauda descartada sem report continua liberada pelo produtor. O banco só recicla
+  sem referências e com o tick livre (`SamplesQueryBank::IsDead`). `MaxSlices = 256`, `MaxReports = 257` e o anel de
+  64 mantêm o orçamento físico; marcas não exigem outro banco nem espera. A máscara tem de pertencer à cauda/pacote,
+  tornar-se imutável no selo e viajar por valor na gravação diferida, como os parâmetros atuais do redutor.
+
+- **[D] 7.5-D18: o custo do FE precisa entrar no fechamento e na rodada, mesmo sem reset por report.**
+  **Verificado por leitura:** `Totals::Complete` e `QueriesSegmentSumPass::Run` são comuns ao FE; um teste de marca
+  por slice, uma máscara zerada/copiada por pacote e parâmetros novos também são pagos no pacote sem marca.
+  Com a representação de D19 seriam 36 bytes de máscara por pacote e, numa redução que testa a máscara,
+  até um teste por slice em cada rota CPU/GPU; não há ganho de selos por reset por report para compensar isso no FE.
+  Não se deve acrescentar varredura de marcas em `StartCounter` por draw. O rascunho só pede Ocarina na seção de medidas. A referência FE `091218` em `8dc7044` mostra 74–85 pacotes/s
+  por reports e 0–5 por pressão nos relatórios de 48,7 a 60,7 s, sem drenos; é **outro build**, anterior ao passo 2,
+  e só dá ordem de grandeza, não o custo do passo 3. Não se transfere o ganho do Ocarina ao FE. As linhas
+  posteriores à base desta revisão (`validation-log.md`, partida FE `211858`, `42b3a6b`) relatam reset em zero,
+  mas deixam o A/B devido; o log dessa partida não está na pasta de evidência deste pedido e não foi reanalisado.
+  **Alternativa:** explicitar o trabalho que permanece sem marcas, comparar no harness pacotes com a máscara vazia
+  ao caminho atual (valores e carry, inclusive entre pacotes) e medir o FE na praça, perfil `base`, contra a âncora
+  `c95aa82` e contra o mesmo lote sem o passo 3. Conferir draws por quadro, tempo de quadro/FPS e repartição, não só
+  µs/draw; lançar o saldo em `perf-ledger.md` antes do `main`. Repetir alternando os braços se o resultado decidir
+  o orçamento. Custo ainda não medido é [D]; não há evidência de custo acima do teto para um [B].
+- **[D] 7.5-D19: os bits cabem em parâmetros pequenos; fechar a fiação e sua captura.**
+  **Verificado por dimensionamento:** 257 bits são **9 palavras de 32 bits (36 bytes)**; com os dois parâmetros
+  atuais seriam **44 bytes**, abaixo do mínimo Vulkan de 128 bytes para push constants. Hoje o redutor usa três
+  storage buffers e uma faixa de push constants de 8 bytes (`vk_compute_pass.cpp:436–471`). **Hipótese de alternativa:**
+  transportar a máscara em push constants evita um buffer/descritor e upload extras; não há necessidade demonstrada
+  de mudar o layout de descritores por esses 36 bytes. Fechar representação host/GLSL, tamanho da faixa e captura
+  por valor no `scheduler.Record`; não capturar a máscara mutável da cauda por referência. Testar bits 31/32,
+  63/64 e 255/256 com o GLSL real e mutar a serialização, além de ignorar a marca. O modo sem marcas deve manter
+  o prefixo antigo; a medida do FE continua devida qualquer que seja a representação escolhida.
+- **[D] 7.5-D20: separar as zeragens internas da inicialização e das épocas descartadas.**
+  **Verificado por leitura:** a primeira execução também depende de `gpu_epoch != packet->epoch` para não ler
+  o buffer `carry` ainda não inicializado; a CPU começa com total zero. `Reset` sem report descarta a cauda e
+  incrementa a época. Trocar só essas verificações por marcas que acabaram de ser descartadas perderia a zeragem
+  da entrada. **Alternativa:** dizer no fechamento como o primeiro pacote e o primeiro depois de um descarte
+  entram com zero, como um selo limpa a máscara para o próximo pacote e como a conclusão de um pacote antigo
+  em voo continua usando seus próprios dados. Cobrir primeiro report sem reset explícito, descarte sem report
+  com carry anterior não zero, reset após selo por cruzamento/lista cheia e conclusão com publicação atrasada;
+  manter os testes de geração/refcount e progresso. Não achei consumidor externo que precise do número da
+  época mudar em cada reset com report: os usos de `epoch` estão no ledger, totais, adaptador/redutor e diagnóstico.
+- **[D] 7.5-D21: "from a reset = 0" sozinho não demonstra o agrupamento nem o ganho.**
+  **Verificado por orçamento:** com 27.548 reports/s, só o limite de 257 reports já pede cerca de 108 pacotes/s,
+  antes de considerar sincronizações, slices e bancos; não se deve exigir um pacote por fence. **Alternativa:**
+  medir reports **por pacote**, todos os motivos de selo e drenos, `PrepareCounter`, `query prepare`, `other busy`
+  e o quadro na cabana andando/girando. O selo por lista cheia, por cruzamento ou por banco pode substituir o
+  motivo antigo e esconder ausência de ganho. A captura deve manter uma janela/caminho comparável e os draws
+  por quadro; sem estacionariedade, usar razões para localizar o custo e declarar o limite da comparação de FPS.
+  `EDEN_QUERY_SEGMENT_VALUES=1` é triagem separada, pois acrescenta download por pacote; não misturar seu custo
+  com o perfil `base` usado para decidir desempenho. Imagem sem objetos sumindo/piscando continua necessária.
+- **Fora do diff:** não há diff nesta peça. Foram lidos os consumidores de fence, selo, cópia e conclusão para
+  conferir o alcance; nenhum novo crítico independente encontrado. B11 continua o item de 7.5.40, sem ocorrência
+  nova atribuída a ele.
+
+**Rodou:** sonda nova C++20 `-O2 -Wall -Wextra`, GCC 14.2.0, **5 asserções**, saída 0, sem avisos. Motivo:
+verificar a colisão entre reports anteriores/posteriores à marca, ausente do mapeamento proposto.
+O caminho **atual** (`SealReportsForReset`, `Ledger`, `Totals`) produziu 5 e 0; um `Packet` representando os dois
+reports na mesma posição, como o rascunho pede, passou por `ReportsToSync`/`ReportOffset` reais: duas escritas
+mantidas para destinos disjuntos, ambas lendo offset 8. A contradição entre snapshot final e carry foi conferida
+por esses valores e pelo contrato do redutor; não foi implementado um novo redutor na sonda. Fonte temporária
+fora do repositório, nenhum código commitado. Leitura do log e `.info` do Ocarina indicados em 7.5.45, da referência
+FE acima e dos desenhos/consumidores; `git diff --check` nos documentos.
+
+**Não rodou:** nenhum harness, mutante, sanitizer, `gpu.sh`, `fence.sh`, `msvc-check`, build Vulkan/MSVC, jogo ou
+A/B novo: esta peça ainda é desenho. Nenhum teste já relatado em 7.5.38/43 foi repetido. A sonda nova usa valores
+sintéticos e não executa GPU; as medidas de Windows citadas são do usuário, não desta sessão.
+Retorno só do delta de **7.5-B12**; o planejador decide D18 a D21 no fechamento, sem outra rodada por essas deixas.
+
+#### 7.5.47 Passo 3, delta de 7.5-B12: a zeragem ocupa uma posição do pacote (planejador, 2026-11-11; sobre `77cb82a`; classe contrato; volta ao revisor só por B12)
+
+**Fechamento (planejador, 2026-11-11):** delta aprovado em 7.5.48 sem [B] nem deixa nova. Esta seção é o **desenho
+fechado do passo 3** e vai ao codador como está, com 7.5.32 e 7.5.42.
+
+**7.5-B12 aceito, sem contestação.** O rascunho de 7.5.45 guardava um valor por posição e punha a marca "na" posição: os
+reports dos dois lados da zeragem liam a mesma entrada. Este delta substitui os itens 1 a 5 do rascunho; o item 6 e a
+análise de 7.5.45 ficam. É o que o codador lê **depois** do parecer do delta, junto com 7.5.32 e 7.5.42.
+
+- **Mecanismo: o pacote é uma sequência de passos, e a zeragem é um passo.** Um passo é um **slice** (uma query de
+  oclusão, como hoje) ou uma **zeragem**. `snapshot[k]` é o valor depois dos primeiros `k` passos: um slice soma, uma
+  zeragem põe zero. `snapshot[0]` é a entrada do pacote, como hoje (o `carry`, ou zero quando o pacote abre uma época).
+  O `carry` de saída é a última entrada, sem exceção. Um report registrado depois de `k` passos lê `snapshot[k]`.
+- **Os valores que B12 pede (conferidos à mão contra a recorrência; o teste confere contra estes números, não contra a
+  outra rota):**
+
+  | Sequência | Passos | Leituras |
+  | --- | --- | --- |
+  | `draw(5), R1@A, Reset, R2@B` | slice, zeragem | R1 lê a entrada 1 = **5**; R2 lê a entrada 2 = **0** |
+  | `draw(5), R1@A, Reset, sincronização` | slice, zeragem | R1 = **5**; `carry` de saída = entrada 2 = **0** |
+  | `draw(5), R1, Reset, draw(7), R2` (7.5-B5) | slice, zeragem, slice | R1 = **5**; R2 lê a entrada 3 = **7** |
+  | `carry` de entrada 9, `R0, Reset, draw(4), R1` | zeragem, slice | R0 lê a entrada 0 = **9**; R1 lê a entrada 2 = **4** |
+  | 255 slices, `R, Reset, R'` | 255 slices, zeragem | R lê a entrada 255; R' lê a entrada 256 = **0** |
+
+- **Orçamento: `MaxSlices` passa a contar passos** (o nome pode ficar ou virar `MaxSteps`, decisão local): 256 passos,
+  257 entradas, `MaxReports` 257 e o tamanho do snapshot **não mudam**. A zeragem consome uma posição do buffer de
+  entrada do redutor, que ninguém escreve nem lê. Um `Span` não atravessa uma zeragem: a junção com o span anterior
+  passa a exigir também que o deslocamento seja contíguo (`offset + count ==` posição atual).
+- **`Ledger` e `ResetCounter`, por caso:**
+  1. cauda **sem** report: descarta a cauda e troca a época, como hoje (as referências dos slices descartados são
+     fechadas pelo produtor, como hoje). Uma cauda sem report nunca tem zeragem: a zeragem só entra depois de um report;
+  2. cauda com report e **o último passo já é uma zeragem**: nada a fazer. O valor corrente já é zero, e um report de
+     antes e outro de depois desse `Reset` leem a mesma entrada com o mesmo valor certo;
+  3. cauda com report, último passo é slice (ou não há passo) e há lugar: encerra o slice ativo e acrescenta a zeragem.
+     **Não sela, não interrompe o render pass, não despacha o redutor, não troca a época;**
+  4. como o caso 3, mas com **256 passos**: sela como hoje (`SealReportsForReset`; o pacote seguinte abre época nova).
+     É o caminho de hoje, com o seu dreno e os seus predicados; nenhum dreno novo.
+- **Redutor (`queries_segment_sum.comp`) e `Totals::Complete`, a mesma conta:** um bit por passo (256 bits, 8 palavras);
+  bit ligado: o passo põe zero e ignora a entrada; desligado: soma, como hoje. `reset_epoch` continua valendo só para a
+  entrada 0. Com todos os bits desligados o resultado é o de hoje, bit a bit.
+- **7.5-D19 incorporada:** a máscara vai em push constants (8 + 32 = 40 bytes, abaixo do mínimo de 128), sem descritor
+  nem buffer novo. Ela pertence à cauda, fica imutável no selo, mora no `Packet` e é **capturada por valor** no
+  `scheduler.Record`. Testes com o GLSL real nos bits 31/32, 63/64 e 255; mutações: máscara ignorada, bit deslocado de
+  um, serialização trocada.
+- **7.5-D20 incorporada:** a zeragem interna não toca a época nem o `reset_epoch`. O primeiro pacote e o primeiro depois
+  de um descarte entram com zero pelo caminho de hoje (`gpu_epoch != packet->epoch`). O selo esvazia a máscara da cauda
+  seguinte. Um pacote em voo usa a própria cópia. Casos: primeiro report sem `Reset`; descarte sem report com `carry`
+  anterior não zero; `Reset` depois de um selo por cruzamento e por lista cheia; conclusão com publicação atrasada.
+- **Referências e geração (7.5.46, verificado pelo revisor):** os slices de antes de uma zeragem ficam no pacote e são
+  fechados uma vez em `Complete`; nada do caminho de descarte roda sobre eles.
+- **O que não muda (requisito, não descrição):** `SyncWrites`, `ReportsToSync`, `ReportWidth` (4/8 bytes), a barreira e
+  a ordem de `RecordQueryValueCopies`; a regra de regiões de 7.5-B8 vale para **o pacote inteiro, atravessando
+  zeragens** (as três relações testadas dos dois lados de uma); o invariante de 7.5-B7; os motivos de selo do item 6.
+  Nenhuma varredura nova em `StartCounter`.
+- **7.5-D18 incorporada, custo no FE:** o que o pacote sem zeragem paga a mais é um teste de bit por passo nas duas
+  rotas e 32 bytes de push constants por pacote (~70 pacotes/s no FE). Hipótese: abaixo do ruído. Harness: pacotes com
+  a máscara vazia comparados ao caminho atual (valores e `carry`, inclusive entre pacotes). Windows: FE na praça, A/B
+  alternado contra o `dev` sem o passo 3, lançado em `perf-ledger.md`.
+- **7.5-D21 incorporada, o que a rodada do Ocarina mede:** reports por pacote, todos os motivos de selo e os drenos,
+  `PrepareCounter`, `query prepare`, `other busy`, quadro; imagem sem objeto sumindo ou piscando. A linha
+  `Sample segments` ganha: zeragens/s que viraram passo, e `Reset` que selou por 256 passos. **Esperado (hipótese):**
+  o Ocarina gasta dois passos por draw com report, 128 por pacote, ~215 pacotes/s no lugar de ~27 mil; o selo por 256
+  passos passa a ser o motivo dominante, e isso é o desenho funcionando, não um defeito.
+- **Testes (cada um falha sem o código):** as cinco linhas da tabela, na CPU e no redutor real (`gpu.sh`), na cópia de
+  valores e no diagnóstico por report; os casos de D19 e D20; `Reset` com 256 passos sela; span não atravessa zeragem;
+  dois `Reset` seguidos gastam um passo só. Mutações mínimas: zeragem que não consome posição (o erro de B12), `carry`
+  de saída tirado de antes da zeragem, máscara não limpa no selo, junção de span através da zeragem.
+- **Arquivos:** `query_cache/sample_segments.h`, `renderer_vulkan/vk_query_cache.cpp`, `vk_compute_pass.cpp/.h` (faixa
+  de push constants), `host_shaders/queries_segment_sum.comp`, `back_thread_stats.cpp` (linha), harnesses de 7.5.
+- **O que derrubaria:** um consumidor que dependa de a época mudar a cada `Reset` com report (o revisor não achou);
+  custo medido no FE acima de 1%; ganho no Ocarina que não apareça no quadro (aí o limite é outro e o passo sai).
+
+#### 7.5.48 Parecer do delta de 7.5-B12 sobre `6c38329` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos neste delta: nenhum. **7.5-B12 fechado no desenho** por 7.5.47;
+implementação e validação continuam devidas. Alcance: só B12 e a fidelidade da incorporação de D18 a D21.
+
+**Verificado por leitura e pela recorrência:** com entrada `v[0]`, cada passo `j` produz
+`v[j+1] = zeragem[j] ? 0 : v[j] + amostra[j]`. A entrada da zeragem não é lida. O report depois de `k` passos
+lê `snapshot[k] = v[k]`; o carry é `v[count]`. Assim a zeragem cria uma posição posterior sem alterar a anterior:
+
+| Caso de B12 | Valores conferidos |
+| --- | --- |
+| `draw(5), R1, Reset, R2` | entradas 1 e 2: **5/0** |
+| `draw(5), R1, Reset, sincronização` | R1 na entrada 1: **5**; carry na entrada 2: **0** |
+| `draw(5), R1, Reset, draw(7), R2` | entradas 1 e 3: **5/7** |
+| entrada 9, `R0, Reset, draw(4), R1` | entrada 0 preservada: **9**; entrada 1: **0**; R1 na entrada 2: **4** |
+| 255 slices, `R, Reset, R'` | R preserva a soma na entrada 255; bit 255 produz a entrada 256: **0** |
+
+**Os quatro casos de `ResetCounter` conferem:** sem report, descarte e troca de época preservam a entrada zero
+pelo mecanismo atual; último passo já zerado dispensa outro passo porque não houve soma desde ele, inclusive com
+256 passos; havendo espaço, pausa e passo de zeragem preservam os reports anteriores; cheio e precisando zerar,
+sela antes de trocar a época, e o próximo pacote entra com zero. A ordem dos casos evita gastar uma posição 257.
+
+**Orçamento e ligação:** no máximo 256 passos, bits 0 a 255 e 257 entradas (0 a 256), sem crescer o snapshot.
+Um slice usa o deslocamento lógico do passo; impedir a junção de spans através da zeragem preserva os buracos
+que o redutor ignora. Os reports agora guardam a contagem de **passos**, portanto `ReportOffset = k × 8` continua
+suficiente para `SyncWrites` e para o diagnóstico; CPU e GPU devem aplicar essa mesma posição. O selo no limite
+retoma o caminho existente, com a reserva, o dreno e a reavaliação de B7; não exige outro motivo de selo.
+
+**D18 a D21:** incorporação fiel, sem devolução nem deixa nova. Custo no FE e ganho no Ocarina continuam hipóteses
+a medir; o A/B anterior não mede este passo. **Fora do delta:** nada.
+
+**Rodou:** só leitura; conferência algébrica das cinco linhas, dos quatro casos e do orçamento; `git diff --check`.
+**Não rodou:** sonda, harness, mutação, sanitizer, GPU, `msvc-check`, build MSVC, jogo ou A/B: delta de desenho,
+sem implementação nova. Nenhuma execução anterior foi repetida. Próximo passo: fechamento pelo planejador.
+
+#### 7.9.3 Relato da entrega (codador, 2026-11-09; base `c95aa82`)
+
+**Feito, como no desenho fechado 7.9.2:**
+- `storage_buffer_size.h`: `StorageBufferSize` devolve `u64`; o ramo NVN (palavra seguinte, recuo de 8 MiB) não mudou; o nativo devolve o
+  mapeado inteiro. Helper puro `FitNativeStorageRange` (tudo em `u64`; devolve tamanho, tamanho final do descriptor e se houve recorte),
+  `EffectiveStorageRangeLimit` (= `min(maxStorageBufferRange, UINT32_MAX)`), contador `native_storage_range_clipped` e o portão do log
+  (`ShouldLogNativeStorageClip`: os 16 primeiros e um a cada 4096, memória fixa).
+- `buffer_cache.h`: `StorageBufferBinding` entrega o nativo a `NativeStorageBinding` (novo, `buffer_cache_base.h`), que pede
+  `DeviceContiguousSize` e ajusta ao limite do host contando prefixo e, na leitura, o fim arredondado à página. Recorte: contador e
+  `LOG_WARNING "native storage range clipped (total N): gpu_addr mapped contiguous bound limit read|written"`. Tamanho final zero vira
+  `NULL_BINDING`, como antes. Consumidores (`SynchronizeBuffer`, `MarkUsage`, `MarkWrittenBuffer`, `QueueDownload`) intactos.
+- Runtimes: `GetMaxStorageBufferRange` em `vk_buffer_cache.{h,cpp}` (`device.GetMaxStorageBufferRange()`) e em `gl_buffer_cache.h`
+  (`GL_MAX_SHADER_STORAGE_BLOCK_SIZE`, lido uma vez; 128 MiB, o mínimo da especificação, se a consulta falhar).
+- Contadores sob `BackStats::Enabled()`: `native_ssbo_bindings`, `native_ssbo_written_bytes`, `native_ssbo_read_bytes`, e uma linha
+  `Native storage bindings (7.9.2)` no relatório (por segundo, KiB por binding, recortes até agora).
+
+**Decisões locais (não são lacuna de contrato; registro para o fechamento):**
+1. O pedido a `DeviceContiguousSize` é `min(mapeado, limite efetivo)` e não "o mapeado inteiro" do texto: um alcance maior que o limite não
+   se liga de qualquer jeito, e o passeio de `WalkContiguousRun` (`memory_manager.cpp:710-733`) é proporcional ao pedido. Para não perder a
+   informação, o recorte é marcado quando o mapeado excede o pedido e o contíguo chegou até ele. O resultado final é o mesmo do texto.
+2. O limite do host é lido do runtime a cada chamada (um campo de `VkPhysicalDeviceLimits`), não guardado num membro; equivale a "lido uma vez".
+3. Os bytes "marcados como escritos" são contados na criação do binding (tamanho final); os baixados (`QueueDownload`) não ganharam contador
+   próprio, e não há contador por dispatch (só por binding e por segundo). O A/B por dispatch precisa vir do tempo da trás e do relatório existente.
+
+**Verificado na nuvem:** `ir_suite.sh 'Native global pointers do not infer*,Native storage ranges fit*'`: 2 casos, 80 asserções (caso atual
+atualizado: nativo `1<<32` passa a dar `1<<32`, 15,8 MiB, e o ramo NVN conferido igual); `'[storage-ranges]'`: 4 casos, 103 asserções. Caso novo:
+Ocarina alinhado (leitura e escrita), zero, contíguo > 4 GiB, ponteiro desalinhado no limite (final cabe e uma página a mais não caberia),
+prefixo além do limite, alcance cortado no pedido, fim de mapeamento (leitura arredondada, escrita exata), arredondamento de leitura que
+sozinho passaria do limite, limite pequeno, portão do log. **Mutações** (cada uma derruba o caso novo/atualizado por asserção): prefixo fora da
+comparação, teto de 8 MiB de volta, soma em `u32`, arredondamento de leitura removido; controle sem mutação passa.
+
+**Não compilou nem rodou na nuvem:** `buffer_cache.h` (templates, `NativeStorageBinding` nunca instanciado aqui), `vk_buffer_cache.{h,cpp}`
+(sem cabeçalhos Vulkan), `gl_buffer_cache.h`; `back_thread_stats.cpp` só `-fsyntax-only` (sem erro). Nenhum jogo, A/B ou build MSVC.
+
+**Riscos que o A/B e o log devem mostrar (não medidos):** buffers maiores no cache (memória); consumidores com `u32` (`buffer.MarkUsage(offset, size)`
+com `offset + size` perto de 4 GiB) não foram auditados, e só importam para bindings de ordem de GiB; a coalescência de pools e o item A de
+`t4-coherence-fix-plan.md` 2 continuam como declarado em 7.9.2.
+
+**Windows:** Ocarina (título inteiro, linhas `native storage range clipped`, deve ser nenhuma no `bd700`); A/B contra o `dev` anterior com
+`EDEN_BACK_THREAD_STATS=1` (FE, Bananza, Ocarina: tempo da trás por draw, a linha `Native storage bindings`, memória do cache de buffers).
+
+#### 7.9.6 Entrega do delta 7.9-C1/C2 (codador, 2026-11-09; base `4222af7`)
+
+**Implementação/testes:** `398ccca`.
+
+**Escopo:** somente os dois bloqueantes conforme 7.9.5, sem reabrir as decisões de 7.9.2, as deixas D1/fold de W,
+a coalescência dos pools ou o item A. Nenhuma alteração em `shader_recompiler/`, políticas por jogo ou branch `tempo`.
+
+**C1 — faixa representável até o cache:** o limite nativo agora é
+`min(maxStorageBufferRange, UINT32_MAX - 2*(CACHING_PAGESIZE-1))`. Reserva o pior prefixo e sufixo do alinhamento
+real do cache (64 KiB neste build), sem teto arbitrário por custo. O helper de fitting continua em u64 e o recorte
+continua contado/logado. No caso alinhado perto de 4 GiB, o limite é `0xfffe0001`, em vez de `0xffffffff`;
+a alocação arredondada cabe em u32, em vez de virar zero. A inferência de tamanho NVN e seu recuo de 8 MiB não mudaram;
+a validação compartilhada da criação/união também recusa faixas NVN não representáveis que antes seriam truncadas.
+
+`CreateBuffer` usa `AlignedCacheBufferRange` e valida a extensão **antes** de estreitar. A união real de
+`ResolveOverlaps`, inclusive a expansão de stream, também passa por `CheckedCacheBufferRange`. Uma união maior
+que u32 é recusada com log/`Shader::RuntimeError`, antes da alocação/cópia; os buffers antigos são desmarcados de
+Picked para continuarem utilizáveis. Não se tenta executar com a parte truncada da união. A alocação inicial não
+representável também produz exceção explícita. Isso mantém todos os buffers criados dentro de u32: os offsets de
+`BufferBase::Offset` de faixas contidas não estreitam um valor maior. `MarkUsage` recebe offset/size u64; upload em
+`SynchronizeBuffer` usa totais e offsets u64/size_t e os callbacks do memory tracker recebem u64/size_t (conferência
+estática, não um upload real de GiB). Os runtimes/descriptor e o algoritmo de união não foram redesenhados.
+
+**C2 — volumes distintos, mesmo relatório:** sob `BackStats::Enabled()`, `QueueDownload` soma somente os spans
+realmente adicionados depois de `cpu_read_ranges` (ou toda a faixa no ramo sem filtro). São **pedidos enfileirados,
+antes da coalescência**: pedidos repetidos contam de novo. `PopAsyncBuffers` soma `end-start` depois de cada
+`WriteBlockUnsafe`, dentro da interseção viva de `async_downloads`, não `copy.size`. São os bytes copiados ao guest
+nesse caminho assíncrono, não todo download síncrono nem apenas SSBO nativo. O relatório preserva os bytes de binding
+lido/escrito e acrescenta queued/copied MiB/s, com esses rótulos, e dispatches nativos recorded/s, todos tomados/resetados
+na mesma chamada/janela. O denominador conta comandos nativos registrados (direto/indireto no Vulkan e OpenGL), não
+rejeições anteriores ao registro nem conclusão na GPU. Desligado: somente a checagem do portão nos novos pontos;
+sem soma atômica ou consulta a IsNativeMode. Não há promessa de custo zero ligado nem medição de custo de jogo na nuvem.
+
+**Verificação reproduzível:** `sh tools/storage-cache-harness/run.sh` e
+`python3 tools/storage-cache-harness/mutants.py` (Catch2 3.7.1, GCC 14.2, Boost 1.83, fmt 10.2.1 locais).
+O harness extrai os corpos **reais** da árvore atual de NativeStorageBinding/CreateBuffer/ResolveOverlaps/JoinOverlap,
+QueueDownload/PopAsyncBuffers, o bloco de formatação/tomada do relatório e os trechos de registro nos rasterizadores;
+não copia a decisão num modelo. `BufferBase`, UsageTracker, RangeSet/OverlapRangeSet, constantes de página e helpers
+são reais. Sinks falsos substituem alocação, driver, logger e memória guest. Não instancia o BufferCache completo nem
+valida scheduler/fences reais. Métodos/trechos exatos e limites em `tools/storage-cache-harness/README.md`.
+
+**Nuvem:** harness novo **5 casos/131 asserções off, 5/130 on**, em O2 e ASan+UBSan, sementes 1/11/12
+(**12 execuções**; nenhuma falha). Regressão existente `ir_suite.sh '[storage-ranges]'`: **4/103**. Cobre leitura/escrita em quatro
+desalinhamentos perto de 4 GiB, chamada real ao fitting e criação, último byte marcado, união que cabe/união obrigatória
+ou por stream que não cabe, preservação dos buffers após recusa; downloads sem interseção/parciais/repetidos/sem filtro,
+cópia com interseção menor que a publicação, bytes reais de saída, vazio/nulo; stats off, dispatch nativo/legado/rejeitado,
+direto/indireto e formato/reset dos contadores. Mutações são cópias, classificadas pelo executor comum; crash/exceção,
+seleção vazia e compilação falha nunca contam como derrubada.
+
+**Mutações finais: 20/20 compiladas e derrubadas**, cada uma por exatamente um dos cinco casos isolados (100 execuções
+mutantes). Quatro grupos: controles sem mutação **0/5** em cada; protocolo Catch2 42/42, executor **10/10** em cada.
+A tentativa intermediária com uma mutação que deixava variável sem uso não compilou e não contou; a mutação foi
+corrigida e **os 20 foram reexecutados** na rodada final. IDs e alterações exatas estão no `mutants.py` versionado.
+
+| Área / mutações | Resultado | Caso que as derruba |
+| --- | --- | --- |
+| padding removido; narrowing restaurado; página omitida no chamador; narrowing da união; Picked após recusa | 5/5 | aligned native ranges (padding/chamador), overlap union (outras três) |
+| filtro ignorado; contador pós-filtro removido; contador sem filtro removido; portão off da fila removido | 4/4 | Download counters |
+| contar copy.size em vez da interseção; contador de cópia removido; portão off da cópia removido | 3/3 | Download counters |
+| contar rejeitado Vulkan; contar legado Vulkan; retirar contador GL direto; retirar GL indireto | 4/4 | Native dispatch denominator |
+| omitir queued/copied/dispatch no relatório; não resetar copied | 4/4 | Storage report |
+
+**Compilou:** harness otimizado e ASan+UBSan, helpers e métodos extraídos instanciados; header completo
+`buffer_cache.h` e `back_thread_stats.cpp` passaram em `-fsyntax-only`. **Não compilou por inteiro:**
+`vk_rasterizer.cpp` (falta `vulkan/vulkan_core.h`) e `gl_rasterizer.cpp` (falta `glad/glad.h` na configuração disponível).
+Não houve instanciação completa dos templates nos runtimes Vulkan/OpenGL, link do emulador, MSVC, GPU, jogo ou A/B.
+
+**Windows, gates de 7.9.2 preservados:** build MSVC completo, Ocarina título inteiro e contagem de recortes (nenhum
+esperado no bd700 de 15,8 MiB). A/B contra o dev anterior à implementação de 7.9 (`c95aa82`), com
+`EDEN_BACK_THREAD_STATS=1` nos dois braços: FE/Bananza/Ocarina, tempo da trás por draw e por dispatch, bytes declarados
+escritos, pedidos queued e cópias copied por dispatch nativo (estes dois contadores só existem no braço novo), memória
+do cache e imagem; guardar `.info`, CSV e `logs -Pack`. Descartar a janela inicial como no método vigente. A ausência de
+recorte não prova exatidão de acesso nem resolve a coalescência/item A. O delta C1/C2 segue para revisão independente;
+não declarado aprovado pelo codador.
+
+#### 7.9.7 Parecer do revisor: delta `398ccca` sobre `114be4a` (2026-11-09)
+
+**7.9-C1 e 7.9-C2 encerrados no diff; sem [B] novo.** Conferidos 7.9.5, relato 7.9.6,
+produção, corpos extraídos, fakes, casos e runner/mutações. Não é revalidação do resto de 7.9.
+
+- **C1:** limite nativo desconta o padding das páginas reais de cache; `CreateBuffer`
+  (`buffer_cache.h:1927-1938`) valida a faixa alinhada e a união antes de estreitar/alocar/copiar.
+  União inválida desmarca os buffers Picked e lança erro, preservando os anteriores. Buffers criados
+  continuam <=u32; Offset de uma faixa contida cabe, MarkUsage recebe u64 e os offsets/totais de
+  upload são largos. O ramo NVN de inferência permanece; a proteção compartilhada de criação/união
+  também o beneficia. Sonda O2 dos helpers reais: oito combinações leitura/escrita/desalinhamento
+  perto de 4 GiB cabem sem zerar; as duas formas antigas que arredondavam a 4 GiB são recusadas.
+  O teste entregue extrai criação/união reais e confere rollback, uso do último byte e os dois
+  tipos de união excedente; o revisor não repetiu esse harness completo.
+- **C2:** queued conta depois do filtro de cpu_read_ranges, ou toda a faixa no ramo sem filtro
+  (`buffer_cache_base.h:586-599`); copied conta a interseção efetivamente passada a WriteBlockUnsafe
+  em PopAsyncBuffers (`buffer_cache.h:737-743`). Repetições antes da coalescência e downloads
+  síncronos fora do segundo contador estão declarados nos rótulos/relato. Os contadores têm escopo
+  de todos os buffers, não só SSBO nativo. Dispatches nativos contam somente comandos registrados
+  em Vulkan/GL, direto/indireto, sob portão e com IsNativeMode; não são chunks de worker nem conclusão
+  de GPU. O mesmo bloco Report toma/reset os volumes e o denominador. Desligado, os pontos novos só
+  consultam o portão; não encontrei soma ou consulta de modo nativo fora dele.
+
+**[D] Limites preservados:** a recusa de união é uma falha explícita, não solução para executar essa faixa;
+o caminho de faixa inicial inválida lança std::overflow_error, enquanto o da união traduz para
+Shader::RuntimeError e registra log. Não confundir os dois tipos no relato nem tratar faixa recusada
+como execução exata. O harness compila receitas extraídas com sinks falsos: não instancia o template
+completo, não comprova fences/driver nem uma corrida com CPU. As 12 execuções O2/ASan+UBSan, 20 mutantes,
+controles e 4/103 de regressão são relatos conferidos, não reexecuções desta revisão. Sem suspeita
+concreta que justifique repetir essa bateria. Recorte falso de continuidade, pools/T4 e fold de W
+continuam as deixas anteriores, fora do delta.
+
+**Windows e custo:** O0.14 relata execução de `3151150`, já com C1/C2, contadores e zero recortes;
+o revisor não releu o zip. Zeros de queued/copied nessa rodada não exercitam as cópias e não medem
+o custo da marcação, nem estabelecem a causa da queda ao carregar o save. A/B de 7.9.6 contra
+`c95aa82`, imagem, memória e orçamento permanecem. Nenhum gate novo de jogo foi acrescentado.
+
+**Verificação própria:** leitura mais sonda C++20/GCC 14.2 O2 dos helpers/alinhamento, oito fits e duas
+recusas; sem multi-GiB de alocação, template completo, driver, MSVC/Vulkan/GL, jogo/A-B ou nova execução
+de harness/mutantes/sanitizers. Sem alteração de produção. S10.2/S10-B1 têm parecer separado, S10.4.
+
+#### 7.9.10 Parecer do desenho sobre `3b1f8ea` (revisor, 2026-11-09)
+
+**Veredito:** bloqueado. [B] abertos: 7.9-B3. Peça nova 7.9.9, faixa `b8cb303..3b1f8ea`, classe contrato;
+nenhuma mecânica pendente neste lote. O bloqueio é do critério de verificação da E1-B, não da equivalência proposta.
+E2 foi revista como direção sujeita a fechamento próprio; este parecer não libera usar sua análise para estreitar marcas.
+
+**Invariantes conferidos (verificado por leitura sobre `3b1f8ea`):**
+
+- **I1:** o construtor escreve CPU/Untracked (`word_manager.h:41-50`); depois dele, nos caminhos usados, só
+  `ChangeRegionState` (`:118-142`, CPU/CachedCPU com enable) e `FlushCachedWrites` (`:246-264`) ligam esses bits.
+  `ForEachModifiedRange` (`:154-201`) só apaga; consultas e helpers de notificação não escrevem nas palavras.
+  Busca dos consumidores em `src/` encontrou só `MemoryTrackerBase` usando `WordManager`; suas chamadas em
+  `memory_tracker_base.h:73-145` não usam Untracked como tipo nem escrevem heap/Span. A criação do pool (`GetNewManager`)
+  chama o construtor com estado inicial seguro. Recalcular o OU de todas as palavras depois dos callbacks preserva I1;
+  quando CPU e Untracked estão zerados, o caminho pulado não emite faixa nem delta ao rastreador. Ver a ressalva D3.
+- **I2:** `Track` atual (`usage_tracker.h:45-76`) marca máscaras nas bordas e todas as palavras estritamente internas.
+  Trocar só esse miolo por bits em full preserva a união. Para palavra única, o novo OR com IsFull cobre o caso em que
+  pages ficou zero; para várias, IsFull(first), AnyFull no intervalo aberto e IsFull(last), junto das máscaras e do laço
+  atual (`:79-102`), cobrem primeira, miolo e última. Tamanho zero e consulta além da extensão continuam retornando antes
+  desses testes. Toda palavra marcada por Track está em [dirty_begin, dirty_end); zerar também os grupos de full que
+  intersectam esse intervalo no Reset é seguro, pois nenhum bit fora dele pode ter sido marcado desde o último Reset.
+- **Arquitetura:** E1-A/B são contabilidade interna do contrato de Memória, nos donos e interfaces existentes;
+  E1-C é experimento explícito, com recorte declarado e remoção após A/B. Sem seleção por jogo ou estrutura paralela.
+  `OnCPUWrite` (`buffer_cache.h:172-187`), `NativeStorageBinding` (`:2475-2523`) e o ponto de análise do IR
+  (`global_memory_to_storage_buffer_pass.cpp`, CollectStorageBuffers/StorageOffset) conferidos por leitura.
+
+- **[B] 7.9-B3:** duas mutações da E1-B são equivalentes para o oráculo público especificado: retirar **só** IsFull(last)
+  ou **só** AnyFull não muda IsUsed em estados alcançáveis por Track/Reset. Exigir sua derrubada por asserção como
+  evidência de cobertura não é um gate executável. Evidência: toda palavra w marcada em full vem de um Track cujas
+  bordas a < w < b recebem máscaras não vazias em pages. Se a consulta de várias palavras alcança esse w, então:
+  (1) sua primeira palavra está depois de a e até w: IsFull(first) já responde true; (2) começa em a: as duas máscaras
+  de sufixo da primeira palavra se intersectam; (3) começa antes de a: a é uma palavra interna da consulta e o laço
+  existente acha pages[a] != 0. Isso vale também quando w é a última palavra consultada. Reset apaga todos esses
+  estados juntos; a memória recente apenas omite Tracks idempotentes. Não há remoção seletiva para quebrar o argumento.
+  A sonda finita descrita abaixo confirma, mas a justificativa não depende do número de palavras/blocks da sonda.
+  **Fecha quando:** o fechamento distingue esses dois mutantes equivalentes e deixa de exigir kills por divergência
+  pública deles, preservando a comparação com a referência e mutações não equivalentes. A retirada do IsFull do ramo
+  de palavra única é não equivalente e deve ter cobertura explícita; um exemplo é Track(0, 12288) e IsUsed(4096, 1):
+  a palavra 1 existe só em full. Não precisa mudar o mecanismo proposto nem inventar estado inalcançável para matar mutante.
+- **[D] 7.9-D3:** a afirmação de I1 vale para os tipos usados por MemoryTrackerBase, não para qualquer chamada pública
+  de WordManager. `ChangeRegionState(Untracked, true, ...)` também faria `state_words[index] |= mask` (`:128`), e
+  Span/heap são públicos. Não encontrei esse uso na produção; portanto não é um terceiro escritor atual nem bloqueante.
+  **Alternativa:** explicitar no fechamento/teste que “cada Type” são CPU/GPU/CachedCPU/Preflushable usados pelo consumidor;
+  manter o gatilho de parada para novo escritor. Não ampliar a API nesta entrega por precaução.
+- **[D] 7.9-D4:** “uma ou duas leituras de full por IsUsed” subestima o pior caso (verificado pelo algoritmo descrito):
+  AnyFull pode varrer vários u64 do resumo e, sem acerto, ainda vem o laço de pages. A otimização de Track continua válida.
+  **Alternativa:** declarar esse custo e incluir consultas largas sem acerto na medida do usage-tracker-bench; no diferencial,
+  acrescentar casos dirigidos para palavra única, primeira, última, miolo e grupos de full nas palavras 63/64, além das sementes.
+- **Fora do diff:** D3 veio da busca de todos os consumidores; nenhum defeito crítico independente encontrado.
+
+**Rodou:** leitura do desenho/diff e dos caminhos acima; `git diff --check`. Sonda nova, motivada pela suspeita de
+mutantes equivalentes: modelo reduzido da mesma união, quatro palavras de dois blocos, fecho de **448 estados alcançáveis**
+por todas as faixas Track (Reset leva ao estado inicial), **16.128 consultas por variante**. Sem IsFull(last): 0 divergências;
+sem AnyFull: 0; controle sem IsFull no ramo de palavra única: **320 divergências**. É sonda abstrata, não harness de produção.
+**Não rodou:** protótipos/microbenchmarks nem os 5,6 milhões de consultas/40 sementes já registrados na linha de 2026-11-10
+sobre `9344ef9`; o registro foi conferido, sem reproduzir nem transformar protótipo não entregue em teste do codador.
+Nenhum harness do repositório, sanitizer, MSVC, jogo ou A/B: entrega só de desenho, sem mudança de produção; validações da
+implementação e Windows permanecem as do rascunho. Nenhum arquivo de código foi alterado ou commitado pelo revisor.
+
+#### 7.9.12 Relato: etapa E1, custo do binding nativo proporcional à atividade (codador, 2026-11-10; `26b96e3..4963cde`)
+
+Quatro commits de código, cada um compilável e com um efeito; o commit deste relato só tem documentos.
+
+| Commit | Etapa | Muda |
+| --- | --- | --- |
+| `b908c99` | E1-A | `word_manager.h`: `cpu_hint`; caso novo em `memory_tracker.cpp`; seis mutações em `memory-tracker-harness/mutants.py` |
+| `23c3614` | E1-B | `usage_tracker.h`: `full`, `IsFull`, `SetFull`; `usage_tracker_flat.h` congelado; quatro casos em `upload_reorder.cpp`; cinco mutações em `upload-reorder-harness/mutants.sh` |
+| `3d253c7` | E1-C, parte pura | `storage_buffer_size.h`: `NativeStorageCaps`, `ParseNativeStorageCapMiB`, `ReadNativeStorageCaps`, `CapNativeStorageSize`; caso `[storage-ranges]`; `native-shader-harness/storage_caps_mutants.py` |
+| `4963cde` | E1-C, ligação | construtor do `BufferCache` e `NativeStorageBinding`; quatro contadores e a linha do relatório; `kObservedNames`; `env-switches.md`; o membro novo no fake e um caso no `storage-cache-harness` |
+
+**E1-A (verificado, `word_manager.h`).** O `cpu_hint` é lido em um ponto (primeira instrução de `ForEachModifiedRange`) e escrito em
+três: `ChangeRegionState` (sobe quando `enable` e o tipo é `CPU` ou `CachedCPU`, antes do laço, uma vez por chamada),
+`FlushCachedWrites` (sobe, primeira instrução) e o fim de `ForEachModifiedRange(CPU, clear)` (OU das `num_words` palavras de `CPU` e
+de `Untracked`). Nenhum outro arquivo de produção lê ou escreve o membro; `memory_tracker_base.h` não mudou. O teste escreve
+`cpu_hint = true` no gerenciador de referência, como o desenho pede.
+
+**E1-B (verificado, `usage_tracker.h`).** `Track` troca o `std::fill` do miolo por `SetFull(first + 1, last)`; `IsUsed` consulta
+`IsFull(first)` nos dois ramos e nada mais; `Reset` zera `full` de `dirty_begin >> 6` a `(dirty_end - 1) >> 6`. O argumento de
+7.9-B3 está no comentário junto do `IsUsed`.
+
+**E1-C (verificado).** As chaves são lidas no construtor do `BufferCache` (`buffer_cache.h`), antes de qualquer outro passo. Em
+`NativeStorageBinding`, `wanted` é `CapNativeStorageSize(uncapped, native_storage_caps, is_written)`, antes de `request`. O membro
+`native_storage_caps` só é escrito no construtor.
+
+**Harnesses (2026-11-10, sobre `4963cde`, salvo onde diz).**
+
+| Harness | Resultado |
+| --- | --- |
+| `memory-tracker-harness` | 32 casos / 90.298 asserções, `-O2` e ASan+UBSan (sobre `b908c99`; os arquivos não mudaram depois) |
+| `upload-reorder-harness` | 91 casos; 6.205, 6.305 e 6.262 asserções (ordem declarada, sementes 11 e 12), `-O2` e ASan+UBSan; nenhum `[!shouldfail]` (sobre `23c3614`) |
+| `list-diag-harness` (os casos T4.1 usam o `UsageTracker` real) | 135 casos, 132 passam e 3 falham como esperado; 816.390 asserções em `-O2` e TSan, 817.107 em ASan+UBSan; grão 4 B e 64 B; ordem aleatória 11 e 12; saída 0 (sobre `23c3614`) |
+| `storage-cache-harness` | 6 casos / 153 ou 154 asserções (stats desligado ou ligado), `-O2` e ASan+UBSan, sementes 1, 11 e 12 |
+| `native-shader-harness/ir_suite.sh '[storage-ranges]'` | 5 casos / 141 asserções |
+| `policy-harness/run.sh` | 38 casos / 304 asserções em seis execuções, mais os cenários isolados; saída 0 |
+| `frame-stats-harness` | 51 casos / 4.429 asserções, três builds |
+| `command-list-harness` | 19 casos / 237 asserções e 12 casos / 98 asserções, nove execuções cada; saída 0 |
+
+**Mutações (todas derrubadas por asserção, salvo onde diz).**
+
+| Onde | Resultado |
+| --- | --- |
+| `memory-tracker-harness/mutants.sh` | controle 0 de 32; 8 de 8, das quais as 6 novas (`hint-not-raised-cpu`, `hint-not-raised-cached`, `hint-not-raised-flush`, `hint-lowered-without-untracked`, `hint-lowered-on-queried-words`, `exit-ignores-type`) |
+| `upload-reorder-harness/mutants.sh` (só as 5 novas e `track-no-effect`) | controle 0 de 91; 6 de 6. O script conta caso que falha, não o tipo da falha: conferi à parte, rodando `[usage-summary]` em cada binário mutado das 5 novas, que a queda é por asserção (5 a 36 asserções falhas, nenhum sinal) |
+| `native-shader-harness/storage_caps_mutants.py` | controle 0 de 5; 10 de 10. Na primeira rodada `parse-accepts-long-text` **sobreviveu**: faltava um texto longo que dá a volta em 64 bits; acrescentei `18446744073709551624` ao caso e ela caiu |
+| `storage-cache-harness/mutants.py` | 30 de 30 (27 com stats, 3 sem), das quais 11 novas |
+
+**Medidas (medido; nuvem, Xeon 2,1 GHz, g++ -O2, 20 mil chamadas, duas rodadas; programa de rascunho fora do repositório, com os
+cabeçalhos reais e, para o antes, o `word_manager.h` de `26b96e3` e o `UsageTrackerFlat`).**
+
+| Caminho | Antes | Depois |
+| --- | --- | --- |
+| `ForEachUploadRange` sobre 270 MiB limpos | 8,6–9,6 µs | 0,13 µs |
+| `ForEachUploadRange` sobre 34 MiB limpos | 0,89–0,93 µs | 0,010 µs |
+| `Track` de 270 MiB sem acerto na memória recente | 11,6 µs | 0,06–0,07 µs |
+| `Track` de 34 MiB sem acerto | 1,46–1,49 µs | 0,014–0,015 µs |
+
+`tools/usage-tracker-bench`, uma execução antes e uma depois (ns por chamada): `vertex 1..16 MiB, 24 cycling (recent miss)` 271 →
+17,6; `vertex 8 MiB, offset changes each draw (miss)` 108 → 16,5; os outros seis cenários de `Track` e os quatro de `IsUsed` ficaram
+dentro da variação entre as duas execuções do braço congelado (até ~40% nos cenários de poucos ns), com as mesmas contagens de
+respostas `true`. Não foi demonstrada regressão no `IsUsed`; uma execução por braço não mede diferença de poucos ns.
+
+**Custo com tudo desligado (verificado por leitura).** E1-A: uma leitura do `bool` por gerenciador em `ForEachModifiedRange`, uma
+escrita por `ChangeRegionState` de `CPU`/`CachedCPU` e por `FlushCachedWrites`, e o OU de 32 palavras no fim de cada
+`ForEachModifiedRange(CPU, clear)` que não saiu cedo. E1-B: um `u64` a mais por 256 KiB de buffer, uma leitura de `full` por
+`IsUsed`, e `Reset` zera também a faixa suja de `full`. E1-C sem chave: por binding nativo, uma leitura do teto e duas comparações.
+
+**msvc-check:** `sh tools/msvc-check/run.sh 26b96e3`: `12 file(s): 12 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s)`.
+
+**Não compilou na nuvem:** `buffer_cache.h` e `buffer_cache_base.h` (templates; o `storage-cache-harness` compila o corpo real de
+`NativeStorageBinding`, não o construtor), `back_thread_stats.cpp` (o bloco do relatório compila no mesmo harness), `gpu.cpp` (inclui
+`policy_registry.h`).
+
+**Só o Windows confirma:** o build; `tests.exe` com os casos novos; a linha `[NativeStorage] experiment ceilings` e as duas chaves
+na `[Policy] observed` num log real; a linha `Native storage bindings` com a contagem por lado e os cortes; o que acontece com valor
+inválido; o A/B da tabela de decisão de 7.9.11.
+
+**Lacunas locais decididas.**
+
+- E1-A: os dois testes de `enable` ficam antes do laço de `ChangeRegionState`, em dois `if` (um por tipo, para cada mutação ter o
+  seu ponto). O caso novo confere também `BatchCalls` e usa o `WordManager` com os parâmetros do `MemoryTrackerBase` (4 MiB, 16
+  palavras), 8 sementes de 3.000 operações.
+- E1-B: a cópia congelada é `VideoCommon::Tests::UsageTrackerFlat`. Os casos têm nome `upload reorder: usage tracker, ...` porque
+  o `mutants.sh` só roda casos com esse prefixo.
+- E1-C: um membro só (`NativeStorageCaps native_storage_caps`). O texto aceito é só dígitos, até quatro (zeros à esquerda valem).
+  O contador total `native_ssbo_bindings` ficou; entraram `native_ssbo_written_bindings`, `native_ssbo_read_bindings`,
+  `native_ssbo_write_cap_cuts` e `native_ssbo_read_cap_cuts`. O corte conta quando `wanted != uncapped`, mesmo se o binding
+  terminar nulo. A parte pura e a ligação são dois commits.
+- E1-C, além do pedido: um caso novo no `storage-cache-harness` sobre o `NativeStorageBinding` real com teto, e o script
+  `storage_caps_mutants.py`. A adaptação do harness pediu só o membro no fake; o caso é cobertura a mais, por escolha.
+
+**Para o planejador e o revisor.**
+
+- `std::invalid_argument` não é `std::runtime_error`, e o `catch` de `CreateGPU` (`video_core.cpp`) só pega `runtime_error`
+  (verificado). Um valor inválido das chaves novas, como o de `EDEN_QUERY_SEGMENT_VALUES`, não vira "Failed to initialize GPU": a
+  exceção sobe. Segui o desenho (mesmo tipo do precedente); o que o usuário vê é hipótese até rodar no Windows.
+- Com teto, `request == wanted`, então o corte **não** sai como `native storage range clipped` (verificado em
+  `NativeStorageBinding`); aparece na linha do construtor e, com stats, nos contadores de corte. Está declarado em `env-switches.md`.
+- I1 depende de ninguém chamar `ChangeRegionState(Type::Untracked, true)`; hoje ninguém chama (7.9-D3, verificado em
+  `memory_tracker_base.h`).
+- O `command-list-harness` não compila com o fmt 9 do apt (`fmt::format_string` sem `get`); rodei com
+  `CXX="g++ -isystem <fmt 10>"`, usando os cabeçalhos que o `ir_suite.sh` baixa. Preexistente, fora desta entrega.
+
+#### 7.9.13 Parecer do diff sobre `4963cde` (E1-A, E1-B, E1-C) (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum.
+
+Fidelidade a 7.9.11 conferida por leitura de `26b96e3..4963cde`:
+
+- **E1-A (verificado, `word_manager.h`):** os únicos pontos que ligam bit de `CPU` ou `Untracked` são `ChangeRegionState` com
+  `enable` e tipo `CPU`/`CachedCPU` e `FlushCachedWrites`; os dois sobem o `cpu_hint`. Com as duas faixas em zero o corpo de
+  `ForEachModifiedRange(CPU, clear)` não muda palavra, não emite faixa e não chama o rastreador. O recálculo cobre as `num_words`
+  palavras. `memory_tracker_base.h` não passa `Untracked` (7.9-D3 mantida como "pare se").
+- **E1-B (verificado, `usage_tracker.h`):** o argumento de 7.9-B3 fecha nos três casos (consulta que começa depois, em cima ou
+  antes da borda `a`); `Reset` zera `pages` e `full` pela mesma faixa suja; `SetFull` não tem shift indefinido.
+- **E1-C (verificado):** sem chave `wanted == uncapped`; as chaves estão em `kObservedNames` e em `env-switches.md` com destino.
+- **[D] 7.9-D5:** valor inválido das chaves lança `std::invalid_argument` no construtor do `BufferCache` e ninguém a pega
+  (`CreateGPU` só pega `runtime_error`, como o relato diz): o processo cai sem linha no log, contra `AGENTS.md` 5.1. Igual ao
+  precedente `EDEN_QUERY_SEGMENT_VALUES`. Alternativa: `LOG_CRITICAL` antes de lançar, nos dois; as chaves da E1-C morrem no A/B.
+- **[D] 7.9-D6 (hipótese de custo que a E1 não toca; não pede rodada nova):** o binding lido de ~270 MiB tem dois custos
+  proporcionais à **atividade** do jogo na faixa, não ao tamanho, e por isso fora de E1-A e E1-B:
+  1. *Rearme do rastreio.* `SynchronizeBuffer` limpa os bits de CPU da faixa e volta a rastrear as páginas (`ForEachModifiedRange`
+     → `UpdatePagesCachedBatch`); a escrita seguinte do jogo em cada uma cai no caminho lento (`HandleRasterizerWrite` →
+     `OnCPUWrite` sob `buffer_cache.mutex` → `WriteMemory`, que desrastreia), e o draw seguinte sobe a página inteira e rearma. Com
+     ~22 mil draws/s, toda página do heap escrita entre dois draws paga isso (verificado por leitura; volume não medido).
+  2. *Upload sempre em ordem.* `MarkUsage` marca a faixa inteira como usada a cada draw, então `CanReorderUpload` é falso para
+     qualquer upload nesse buffer até o `Reset` do quadro: cada página suja vira cópia em ordem, com
+     `RequestOutsideRenderPassOperationContext` e duas barreiras (verificado em `upload_reorder_flow.h`, `CanReorderUpload`, e
+     `vk_buffer_cache.cpp`, `CopyBuffer`).
+  As linhas que já existem respondem na rodada da tabela de 7.9.11, sem braço novo: "Guest CPU writes" (`written` contra `held`),
+  a permissão de reordenar (`reorder can/cannot`) e os caminhos de cópia, pai contra `dev` e contra `ssbo-r8`. Se `dev` ficar
+  fora do aceite com `ssbo-r8` dentro, é aqui que eu olharia antes de um perfil novo.
+- **[D] 7.9-D7:** `UsageTracker::Reset` ainda zera `pages` pela faixa suja inteira (~550 KiB por quadro com 270 MiB) e o laço
+  do miolo do `IsUsed` continua proporcional à consulta. Declarado em 7.9.11 e desprezível hoje; só anoto para não reaparecer
+  como surpresa num perfil.
+- **Fora do diff:** F5 (`buffer downloads queued` perto de 2⁶⁴). Sondei `Common::RangeSet::ForEachInRange` (2 milhões de operações
+  aleatórias): com tamanho maior que zero nunca devolve faixa invertida; com **tamanho zero** o `boost::icl` assere em debug e, em
+  release, devolve faixas de tamanho zero. Não explica F5 (segue aberto), mas consulta de tamanho zero é comportamento
+  indefinido da biblioteca: [D] para quem pegar o item F5.
+
+**Rodou:** só leitura do diff, mais a sonda do `RangeSet` (fora do repositório, `-O1`, com e sem `NDEBUG`). **Não rodou:** os
+harnesses e mutações da E1 (relatados em 7.9.12 e na linha de `26b96e3..4963cde` do `validation-log.md`, contagens conferidas
+no relato; código sem mudança desde então); `buffer_cache.h` não compila na nuvem; Windows e A/B pendentes.
+
+#### 7.9.14 Leitura do revisor: primeira rodada com a E1 (2026-11-10; zip `vibeden-logs-20261109-221626`)
+
+Nota para o planejador, que faz a análise da rodada e a linha dela no `validation-log.md`. Duas partidas com
+`EDEN_BACK_THREAD_STATS=1`, perfil `base`, FE na praça, uma por braço: `20261109-221511_Main_base_c41d8ef` (com a E1; fechada por
+`ForceStop`, sem CSV) e `20261109-221623_Pai_base_c95aa82`. Relatórios de 62,9 s (`dev`) e 52,0 s (pai); FPS do FrameStats. Mais
+cinco capturas do perfil do Visual Studio do `dev` **sem** stats. Tudo **medido, uma partida por braço**.
+
+| Por quadro (mesma cena: 3.720 draws nos dois) | Pai | `dev` com E1 |
+| --- | --- | --- |
+| FPS | 19,4–20,1 | 11,6–11,9 |
+| draws/s; `busy` da trás | 74,4 mil; 82,8% | 44,3 mil; 68,8% (31% ociosa) |
+| `stage buffers` por draw | 0,91 µs | 0,72 µs |
+| `lock wait` da trás | 1,7 ms | 9,3 ms |
+| `list start (held guest writes)` | 1,05 ms | 5,5 ms |
+| `clear` | 0,15 ms | 5,0 ms |
+| peças seguradas | 48,9 mil | 491 mil |
+| faixas seguradas aplicadas (lotes × faixas depois de juntar) | 0,9 mil | 3,5 mil |
+| `OnCPUWrite`: espera pelo lock, somada nas threads | 52 ms | 88 ms |
+| frente esperando o jogo submeter | 8,8 ms | 26,5 ms |
+
+- **R está resolvido (medido):** `stage buffers` por draw ficou abaixo do pai e, no perfil sem stats, `ForEachModifiedRange` e
+  `Track` saíram das cinco primeiras da trás (eram ~42% em F9). A E1 fez o que o desenho dizia.
+- **O FPS não mudou (medido):** ~11,9 contra os ~11 de antes. A trás deixou de ser o limite (31% ociosa); o limite passou para
+  o jogo: a frente espera a submissão três vezes mais por quadro.
+- **O que sobrou tem a forma de W (medido o volume; a causa segue a de 7.9.11):** dez vezes mais peças seguradas por quadro, o
+  mesmo número de F8. Cada uma é um `Write32` pelo caminho lento: no perfil, a thread do jogo gasta 20,2% em
+  `HandleRasterizerWrite` (22,1% em F9) e `CollectOne` é a maior CPU própria. Na trás, o excesso por quadro vem de esperar o lock
+  dos caches (+7,6 ms), aplicar as seguradas (+4,5 ms) e do `clear` (+4,9 ms).
+- **7.9-D6, item 1 (rearme do rastreio): retirado.** O que o derrubaria era `written` igual ou menor: 1.152/s no `dev` contra
+  12.155/s no pai. Não há mais escritas pelo caminho não segurado; há menos.
+- **7.9-D6, item 2 (upload em ordem): reatribuído a W.** `reorder cannot` é 43,3 mil/s no `dev` (um por draw) contra 15,5 mil/s
+  no pai, mas o número bate com as faixas seguradas aplicadas (839 lotes × 49,9 = 41,9 mil/s; no pai 1.128 × 16,3 = 18,4 mil/s):
+  são as seguradas indo por `InlineMemoryImplementation`, não páginas sujas entre draws.
+- **`clear` de 0,3% para 6,0% da trás: sem atribuição.** Não tem span próprio. O pai é anterior ao lote inteiro (7.5, S10, S11),
+  então não é do 7.9 por construção; pelo que li, o `Clear` só ganhou o `PrepareCounter` do 7.5 e segura o `texture_cache.mutex`.
+  Pede um braço que separe (o `a99d42c`, pai do 7.5, serve) antes de qualquer hipótese.
+- **Coerente com 7.5-B2, sem provar:** `Native acquires: ready 477/s, ready after releasing fences 0/s, suspended 0/s`. No FE o
+  acquire está sempre pronto, a espera forçada nunca roda, e por isso o FE não trava.
+- **F5 repete:** `buffer downloads queued` em 4,37·10¹² MiB/s.
+- **Observação:** 2.710 `assert false` em `memory_manager.cpp` (`Read<T>` sem ponteiro) nos 0,2 s depois do `ForceStop` do `dev`;
+  o pai, fechado pelo menu, não tem nenhum. Efeito do fechamento forçado, não analisado.
+
+**Para a tabela de decisão de 7.9.11:** o `dev` está fora do aceite. Falta o braço `ssbo-w8`, que é o que confirma W e abre a E2;
+com os números acima, o `ssbo-r8` deixou de ser necessário para decidir (o lado lido já custa menos que no pai).
+
+#### 7.9.15 Leitura do revisor: braço de escrita a 8 MiB (2026-11-10; `eden_log.txt` e `frametimes_2026-11-09-22-24_..._s1.csv`, enviados soltos)
+
+Nota para o planejador, continuação de 7.9.14. Uma partida do `dev` `c41d8ef` com `EDEN_BACK_THREAD_STATS=1` e
+`EDEN_NATIVE_SSBO_WRITE_CAP_MIB=8` (confirmado no log: `[NativeStorage] experiment ceilings: read 0 MiB, written 8 MiB` e
+`[Policy] observed`), FE na praça. Relatório de 54,4 s; FPS do CSV em janelas de 5 s. **Medido, uma partida.**
+
+| Por quadro | Pai (7.9.14) | `dev` base (7.9.14) | `dev` escrita a 8 MiB |
+| --- | --- | --- | --- |
+| FPS | 19,4–20,1 | 11,6–11,9 | 17,1–18,0 |
+| draws/s; `busy` da trás | 74,4 mil; 82,8% | 44,3 mil; 68,8% | 67,2 mil; 91,2% |
+| peças seguradas | 48,9 mil | 491 mil | 49,3 mil |
+| `busy` da trás por draw | 11,1 µs | 15,5 µs | 13,6 µs |
+| `lock wait` da trás por draw | 0,46 µs | 2,5 µs | 2,4 µs |
+| `stage buffers` por draw | 0,91 µs | 0,72 µs | 0,91 µs |
+| `clear` | 0,15 ms | 5,0 ms | 1,8 ms |
+| `compute` por dispatch | 10,0 µs | 16,7 µs | 17,5 µs |
+| `written` (escritas não seguradas pelo caminho lento) | 608 | 97 | 1.055 |
+
+- **W confirmado (medido):** com a escrita cortada a 8 MiB as peças seguradas voltam ao nível do pai e o FPS sobe de ~11,9 para
+  ~17,8. Pela tabela de 7.9.11 isso abre a E2. O alcance escrito responde por ~6 dos ~8 FPS perdidos.
+- **Sobra ~11% (17,8 contra ~20), e a trás voltou a ser o limite** (91% ocupada, 13,6 µs por draw contra 11,1). O excesso por
+  draw é quase todo `lock wait` (+1,9 µs): a trás esperando o lock dos caches. Somam-se `clear` e `compute` por dispatch, que
+  não voltaram ao nível do pai.
+- **De quem é a sobra: não dá para dizer com estes braços.** O pai é anterior ao lote inteiro. Candidatos, todos hipótese: o lado
+  lido do 7.9 (`written` por quadro subiu 73% sobre o pai, o que reabre em parte o item 1 de 7.9-D6, que eu tinha retirado só
+  com o braço base); o 7.5 (`clear`); o S11 (`compute`).
+- **Braço que separa, sem build novo:** as **duas** chaves a 8 (`EDEN_NATIVE_SSBO_READ_CAP_MIB=8` e `..._WRITE_CAP_MIB=8`). O
+  `dev` passa a cortar o binding como o pai fazia: se igualar o pai, a sobra é do lado lido do 7.9; se continuar ~11% abaixo, é
+  do resto do lote e o 7.9 sai da lista.
+
+#### 7.9.16 Leitura do revisor: braço com os dois tetos a 8 MiB (2026-11-10; segundo `eden_log.txt` e `frametimes_2026-11-09-22-29_..._s1.csv`)
+
+Nota para o planejador, continuação de 7.9.15. `dev` `c41d8ef`, stats ligado, as duas chaves a 8 (confirmado no log:
+`experiment ceilings: read 8 MiB, written 8 MiB` e `[Policy] observed`). Relatório de 54,1 s; FPS do CSV, janelas de 5 s.
+**Medido, uma partida por braço; o ruído entre partidas não foi medido.**
+
+| | Pai | escrita e leitura a 8 | só escrita a 8 | `dev` base |
+| --- | --- | --- | --- | --- |
+| FPS | 19,4–20,1 | 18,4–19,1 | 17,1–18,0 | 11,6–11,9 |
+| `busy` da trás por draw | 11,1 µs | 13,1 µs | 13,6 µs | 15,5 µs |
+| `lock wait` da trás (% do tempo) | 3,4% | 16,9% | 16,2% | 11,1% |
+| `clear` | 0,3% | 3,5% | 3,2% | 6,0% |
+| `compute` por dispatch | 10,0 µs | 9,7 µs | 17,5 µs | 16,7 µs |
+| `written` por segundo | 12,2 mil | 11,3 mil | 18,7 mil | 1,2 mil |
+| fences/s; submits/s | 308; 849 | 428; 1.073 | — | 279; 678 |
+
+- **Divisão da perda (medido, uma partida cada):** alcance escrito ~6 FPS (11,9 → 17,8); alcance lido ~1 FPS (17,8 → 18,9); resto
+  do lote, fora do 7.9, ~1 FPS (18,9 contra ~20).
+- **Lado lido do 7.9:** com o teto de leitura, `compute` por dispatch e `written` voltam ao nível do pai. O custo lido que sobrou
+  depois da E1 está no dispatch de compute (+7,8 µs cada) e nas escritas não seguradas (+65%). **Retira** o S11 como candidato
+  ao `compute` (7.9.15). Cerca de 6% num item: no limite do orçamento de `AGENTS.md` 4; a decisão é do planejador.
+- **O resto não é do 7.9:** com os dois tetos o `dev` corta como o pai, e `lock wait` (16,9% contra 3,4%) e `clear` continuam
+  altos. **Verificado em `vk_rasterizer.cpp`, `PrepareDraw`:** `query_cache.PrepareCounter` fica entre `Mark(Pipeline)` e
+  `Mark(LockWait)`, então o tempo dele é contado como "lock wait"; o `Clear` ganhou a mesma chamada. **Hipótese:** o custo é do
+  7.5, pelo `Drain` de pressão (um fence e uma espera bloqueante pela thread de fencing): há 39% mais fences, 26% mais submits e
+  a thread de fencing espera 77% mais (`Wait(tick) on other threads` 230 contra 130 ms/s). O span não separa `PrepareCounter` do
+  lock, então isto não está provado.
+- **Para o A/B do 7.5 (já pendente em `handoff-planner.md` 3):** é ele que confirma. Vale pedir ao codador, junto do delta de
+  7.5-B2, um `Mark` próprio para o `PrepareCounter` e um contador de `Drain`, sob `BackStats::Enabled()`: sem isso o custo do 7.5
+  continua escondido no span do lock.
+
+#### 7.9.19 Rascunho: ligar largo, marcar e sincronizar pela janela (planejador, 2026-11-10; sobre `f937625`; classe contrato; espera revisão)
+
+Primeiro degrau da direção de 7.9.18, que não depende dos dois fatos que faltam. **Não muda nenhum padrão:** entra como dois
+valores de política, desligados, para um A/B numa rodada.
+
+- **Problema (verificado em `buffer_cache.h`, `BindHostGraphicsStorageBuffers` e `BindHostComputeStorageBuffers`):** o
+  tamanho de um binding nativo faz três papéis com um número só: (1) o que o shader pode endereçar
+  (`runtime.Bind*StorageBuffer(..., size, ...)`); (2) o que fica marcado como escrito pela GPU
+  (`MarkWrittenBuffer(..., size)`: bit de página, `gpu_modified_ranges`, fila de download); (3) o que é sincronizado a cada uso
+  (`SynchronizeBuffer(buffer, addr, size)`). O teto de 8 MiB de antes do 7.9 cortava os três e por isso o Vulkan descartava
+  as gravações do `bd700`; o 7.9.2 alargou os três e por isso o FE paga (2) em escritas seguradas e (3) em páginas subidas e
+  rearmadas por draw (7.9.14 a 7.9.16). O defeito do Ocarina era só do papel (1).
+- **Mecanismo:**
+  1. O binding nativo continua ligado até o alcance do 7.9.2 (papel 1 inalterado: nada volta a ser cortado, a linha
+     `native storage range clipped` continua valendo só para o limite do host).
+  2. Cada binding nativo ganha uma **janela**: os primeiros `W` bytes a partir do ponteiro, mais o prefixo de alinhamento,
+     nunca maior que o tamanho ligado. Hoje `W` = 8 MiB, o tamanho com que o pai (`c95aa82`) ligava e com que FE, Bananza e
+     Pokopia rodaram; é o lugar onde o alcance provado ou observado de 7.9.18 entra depois. A conta é uma função pura em
+     `buffer_cache/storage_buffer_size.h`, ao lado de `FitNativeStorageRange`.
+  3. Política `native_write_mark` (L4, `core/policy_registry.h`): `reach` (padrão; marca o tamanho ligado, como hoje) ou
+     `window` (`MarkWrittenBuffer` recebe só a janela).
+  4. Política `native_read_sync`: `reach` (padrão; sincroniza o tamanho ligado a cada uso, como hoje) ou `window`
+     (sincroniza a janela a cada uso; o resto do alcance ligado, no primeiro uso de cada quadro que o cobre, pelo
+     `frame_tick` do cache). Vale para o binding lido e para o escrito, que também é lido.
+  5. `Buffer::MarkUsage` continua com o tamanho ligado nos dois valores: a decisão de reordenar uploads
+     (`upload_reorder_flow.h`, `CanReorderUpload`) não muda.
+  6. Contadores sob `BackStats::Enabled()`, na linha `Native storage bindings`: bytes ligados contra bytes marcados, e
+     sincronizações do resto por quadro com os bytes que subiram. A linha `[Policy] effective` já diz o valor em uso.
+- **O que cada valor garante (é o que o A/B e o usuário julgam):**
+
+  | | `reach` | `window` |
+  | --- | --- | --- |
+  | `native_write_mark` | o de 7.9.2 | além da janela a gravação da GPU fica no buffer do host e os usos seguintes da GPU pelo mesmo buffer a veem; ela **não** chega à CPU do jogo, **não** segura escritas da CPU, uma página ali escrita pela CPU sobe inteira e apaga o que a GPU gravou nela, e um buffer despejado a perde. Antes do 7.9 essa gravação nem acontecia: nunca perde mais que o pai |
+  | `native_read_sync` | o de 7.9.2 | além da janela o shader lê o dado da CPU como estava no primeiro uso do quadro: até um quadro de atraso. Antes do 7.9 lia zero |
+
+  `native_write_mark=window` cabe na concessão de `AGENTS.md` 4 ("modo relaxado só para dado lido pela CPU do jogo"), com o
+  resíduo declarado da página compartilhada. **`native_read_sync=window` não cabe:** relaxa dado lido pelo shader. Só vira
+  padrão por decisão do usuário, depois do A/B; até lá é braço de medida.
+- **Dono, thread e lifetime:** não muda. A janela vai no `Binding`; o registro "resto já sincronizado neste quadro" fica no
+  `Buffer`, escrito e lido só pela thread dona do cache, sob o lock que os `BindHost*` já seguram.
+- **Não muda:** o ramo NVN; o tamanho ligado; `DeviceContiguousSize`; W1 e P0; o caminho de várias faixas
+  (`BindMultiRangeStorage`); as chaves de experimento da E1-C, que continuam até este A/B e saem depois dele.
+- **Testes:** casos `[storage-ranges]` para a função da janela (ponteiro desalinhado, alcance menor que a janela, leitura
+  com fim arredondado à página, 15,8 MiB alinhado: liga 15,8 e a janela dá 8); a decisão "quanto ligar, marcar, sincronizar
+  agora e sincronizar uma vez por quadro" como função pura usada pelos dois `BindHost*`, com casos para os quatro pares de
+  valores e para dois bindings no mesmo buffer com restos diferentes; registro das políticas em `policy-harness`. Mutações:
+  marcar o tamanho ligado com `window`; sincronizar o resto a cada uso; nunca sincronizar o resto; a janela passar do
+  ligado; `MarkUsage` encolher junto. Controle 0.
+- **Medidas e validação (Windows, um build):** FE na praça, `base`, uma partida por braço e depois duas alternadas no braço
+  que decidir: sem política; `EDEN_POLICY=native_write_mark=window`; as duas em `window`; contra `c95aa82`. Expectativa
+  (hipótese, dos braços com teto): ~17,8 e 18,4–19,1 FPS. Ocarina com as duas em `window`: vídeo de abertura e título
+  inteiros, zero `native storage range clipped`, cena 3D sem objeto faltando. Bananza e Pokopia abrindo com as duas.
+- **Depois do A/B:** `native_write_mark=window` vira padrão por commit mecânico se o FE voltar e o Ocarina ficar inteiro;
+  `native_read_sync=window` só com a decisão do usuário. Os valores `reach` ficam.
+- **O que derrubaria:** o vídeo do Ocarina cortado ou parado com `native_write_mark=window` (algum consumidor do `bd700`
+  dependeria da marca); FE com `window` longe dos braços com teto (ligar largo teria custo próprio além de marcar e
+  sincronizar).
+- **Pare se:** um binding nativo cair no caminho de várias faixas; a janela pedir estado fora do `Binding` e do `Buffer`;
+  ou aparecer leitura do registro do `Buffer` fora da thread dona do cache.
+
+#### 7.9.21 Parecer do desenho e do diff sobre `9f770a6` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] abertos: 7.9-B4. Faixa `861b580..9f770a6` (três commits; código em `8b57186` e `9f770a6`),
+desenho e relato em 7.9.18 a 7.9.20, lida em `a3837a1`. O mecanismo está certo e cabe na arquitetura: três papéis do
+tamanho separados no `Binding`, função pura da janela ao lado de `FitNativeStorageRange`, registro por `Buffer` na thread
+dona; nada por jogo; o caminho exato continua selecionável (chaves em `0`). O que bloqueia é a ligação entre a janela e as
+chamadas de marcar e sincronizar, que nenhum teste exerce. Lido com `AGENTS.md` 4.1 (`a3837a1`, posterior à faixa), que o
+pedido manda considerar. Respostas às cinco perguntas primeiro, todas em `src/video_core/buffer_cache/`; graus: verificado
+por leitura, salvo onde diz outra coisa.
+
+- **Pergunta 1, o que apaga uma gravação da GPU além da janela de marca.** Além da janela a gravação existe só no buffer do
+  host: não entra em `gpu_modified_ranges` nem no bit GPU do `memory_tracker`, nem na fila de download (`MarkWrittenBuffer`).
+  - `SynchronizeBuffer` (`buffer_cache.h`): **reenvia da memória do jogo.** Sobe o que o `memory_tracker` dá como
+    modificado pela CPU (`ForEachUploadRange`), descontando só `gpu_modified_ranges`, que não cobre a parte além da janela. Com
+    página de 4 KiB (`word_manager.h`, `BYTES_PER_PAGE = DEVICE_PAGESIZE`), basta um byte escrito numa página para a página
+    inteira subir sobre o que a GPU gravou nela. Quem marca essas páginas como da CPU: escrita do jogo (`OnCPUWrite` não
+    segura, porque a página não é GPU; vai a `WriteMemory`), `CachedWriteMemory` (inclusive o inline do I2M, que com a marca
+    do 7.9.2 ia direto ao buffer por `InlineMemoryImplementation`), invalidação do rasterizador e o `DeleteBuffer` do despejo.
+    Também `DMACopy`, que chama `SynchronizeBuffer` na origem antes de copiar.
+  - `CreateBuffer`: **copia.** O buffer novo é zerado e cada antigo entra por `JoinOverlap`; o que não estava em buffer
+    nenhum sobe da memória do jogo, como antes.
+  - `JoinOverlap`: **copia** (`runtime.CopyBuffer` do buffer inteiro; `DeleteBuffer(overlap, true)` não marca CPU). A
+    gravação sobrevive à junção.
+  - `ResolveOverlaps`: não toca conteúdo; só escolhe e alarga (`stream leap`). A área nova sobe da memória do jogo, que ali
+    não tinha gravação da GPU.
+  - Despejo, `RunGarbageCollector` → `DownloadBufferMemory` → `DeleteBuffer(id, false)`: **reenvia da memória do jogo.**
+    `DownloadBufferMemory` baixa só o que é GPU no `memory_tracker` e em `gpu_modified_ranges`, então a parte além da janela
+    não volta à memória do jogo; `DeleteBuffer` marca o buffer inteiro como CPU, e o buffer recriado sobe a memória antiga.
+    Só alcança buffer sem uso por 60 a 120 quadros.
+  - Fora da lista, `DMACopy`: copia no host (o destino recebe a gravação), mas o espelho de `gpu_modified_ranges` não leva
+    nada da parte além da janela; o destino fica sem marca e sujeito ao primeiro item.
+  - Consequência que a tabela de 7.9.19 diz pela metade: a gravação além da janela **nunca chega à memória do jogo**. Quem lê
+    a memória do jogo (a CPU, o upload de uma imagem do cache de texturas que alie esse endereço, o `tmp` final da
+    `DMACopy`) vê o valor antigo. Os consumidores do `bd700` que o O0.13.9 lista são dispatches de compute (os da cadeia
+    depois do `900`), que leem pelo buffer do host; para eles a janela é inócua por esta leitura (hipótese até a rodada, como
+    o "o que derrubaria" de 7.9.20 já diz).
+- **Pergunta 2, `SynchronizeStorageBinding` e `FarSyncRecord::Claim`: dentro de um `frame_tick`, nenhum byte é pulado; o
+  limite de "um quadro" é o da apresentação, não de tempo.**
+  - `Claim` só responde "não" para `[from, to)` contido no intervalo gravado com o mesmo `tick`. O intervalo gravado é sempre
+    união de faixas sincronizadas inteiras nesse `tick` (une só faixas que se tocam ou se cruzam; uma disjunta substitui).
+  - Dois bindings no mesmo buffer: restos que se cruzam viram a união; restos disjuntos alternados se substituem e cada uso
+    sincroniza de novo. Pula nada; custa (7.9-D12).
+  - Buffer recriado no meio do quadro: o `Buffer` novo nasce com `tick = ~0` e sincroniza no primeiro uso. O conteúdo veio
+    por `JoinOverlap`, então também não perde.
+  - O que o desenho chama "um quadro" é `frame_tick`, avançado só em `BufferCache::TickFrame`, chamado só no fim de
+    `RendererVulkan::Composite` (`rasterizer.TickFrame()`). Sem apresentação, o resto além da janela não volta a ser
+    sincronizado: o atraso não tem limite de tempo. Dentro do quadro, o que a CPU escreve depois do primeiro uso só chega no
+    quadro seguinte. Num anel escrito aos poucos, isso é ler a volta anterior, não só "atrasado" (7.9-D9).
+- **Pergunta 3, `mark_size` e `sync_size` coerentes: sim.** Os dois nascem em `NativeStorageBinding` junto com `size` e
+  `device_addr`. Nenhum dos outros escritores muda esses campos: `UpdateStorageBuffers` e `UpdateComputeStorageBuffers` mexem
+  só em `buffer_id`; `PrepareGroupedStorage` em `buffer_id` e nos `segment_*`; `ResolveMultiRangeStorage` só nos
+  `segment_*`; `DeleteBuffer` só em `buffer_id`. `Bind*StorageBuffer` substitui o `Binding` inteiro, e o binding não nativo
+  sai com os dois em zero ("o tamanho todo"). Os usos ainda fazem `min` com `size`. Nuance sem efeito prático: o prefixo
+  da janela segue o `is_written` da criação (`gpu_prefix` ou `device_prefix`). Um binding usado como escrito com a máscara
+  acumulada ou deixado velho (ver "Fora do diff") marca com o outro prefixo, diferença menor que o alinhamento de storage.
+- **Pergunta 4, quando um binding nativo cai em `BindMultiRangeStorage` por `PrepareGroupedStorage`: pela leitura, não
+  deveria cair.** O limite que 7.9.20 diz ter achado não se sustenta assim:
+  - Um binding nativo é contíguo no dispositivo desde o próprio início (`DeviceContiguousSize`). `VirtualRangeCache::Query`
+    corta segmentos exatamente nas descontinuidades de dispositivo (`GetSubmappedRangeImpl` divide quando o endereço de
+    dispositivo não continua). Sozinho, ele dá um segmento.
+  - `GroupStorageRanges` (`storage_range_groups.h`) só agrupa faixas que se cruzam: `address >= end` abre grupo novo, então
+    dois ponteiros vizinhos que só se tocam não formam grupo. Duas faixas nativas que se cruzam compartilham as páginas do
+    cruzamento, logo o mesmo deslocamento GPU→dispositivo, e a união é contígua: um segmento.
+  - No lote nativo (`BeginStorageBatch` com `native_turing` ou `IsNativeMode()`), os bindings vêm do mesmo sinalizador por
+    `StorageBufferBinding`, então todos são nativos.
+  - Sobram duas rotas, ambas hipótese: (a) os dois critérios de contiguidade divergirem (o cache `contiguous_runs`, por
+    geração, contra o `VirtualRangeCache`, com invalidação adiada); (b) um binding velho não nativo deixado pelo
+    `return` de `BindComputeStorageBuffer` quando o cbuf não está habilitado ("Fora do diff").
+  - O contador de `9f770a6` deve ficar em zero. Se não ficar, é uma dessas duas, não "vizinhos no endereço da GPU" (7.9-D11).
+    `ResolveMultiRangeStorage` (lote não nativo) também não pega um binding nativo: com um segmento sai em `found->size() < 2`.
+- **Pergunta 5, regras (decisão do usuário):** os dois relaxamentos (padrão mudado antes do A/B; dado lido pelo shader até
+  um quadro atrasado) estão hoje sob `AGENTS.md` 4.1, que cita este item como primeiro caso. Conferi as obrigações de 4.1:
+  - evidência da encruzilhada: 7.9.18, tabela de braços, FE contra Ocarina, um caminho bom para cada;
+  - mecanismo exato e quando: alcance provado, 7.9.20, Lichii `StoreExtentAnalysis`;
+  - o que fica relaxado e para quem: tabela de 7.9.19, incompleta (7.9-D8 e 7.9-D9);
+  - padrão e motivo: 7.9.20;
+  - volta ao exato, selecionável: chaves em `0`, conferido em `NativeStorageWindow` e no caso do harness;
+  - linha de log com o valor efetivo: `[NativeStorage] windows`, sempre emitida no construtor do cache;
+  - contador de quando age: parcial (7.9-D10);
+  - o que derrubaria: 7.9.20;
+  - `handoff-planner.md` 5: presente;
+  - subseção própria no doc do item: não há; as obrigações estão espalhadas em 7.9.18 a 7.9.20 (forma).
+
+  Nenhuma obrigação falta de todo; o que falta é precisão, por isso [D]. O choque com a regra não é [B] (`AGENTS.md` 2 e
+  4.1); a confirmação depois da rodada é do usuário (7.9-D13).
+- **[B] 7.9-B4: a ligação entre a janela e as chamadas de marcar e sincronizar não tem teste.** O rascunho 7.9.19 pedia "a
+  decisão quanto ligar, marcar, sincronizar agora e uma vez por quadro como função pura usada pelos dois `BindHost*`", com
+  casos dos pares de valores e de dois bindings no mesmo buffer, e as mutações "marcar o tamanho ligado", "sincronizar o
+  resto a cada uso", "nunca sincronizar o resto" e "`MarkUsage` encolher junto". O fechamento 7.9.20 tirou isso sem pôr na
+  tabela "O que mudou" (só em "Não rodou"). Evidência: nenhum teste nem harness compila `SynchronizeStorageBinding`, `BindHostGraphicsStorageBuffers` ou `BindHostComputeStorageBuffers`
+  (busca por esses nomes em `src/tests` e `tools`; as âncoras de `tools/storage-cache-harness/extract.py` são
+  `ResolveOverlaps`, `JoinOverlap`, `CreateBuffer`, `PopAsyncBuffers` e `NativeStorageBinding`). Por construção, sobrevivem
+  a todo teste da nuvem:
+  - `if (now == size) return;` → `return;` (o resto nunca mais é sincronizado: o atraso de um quadro vira permanente, sem
+    linha nem contador que mude);
+  - ignorar o `Claim` (volta o custo do 7.9.2 só no lado lido);
+  - `mark` → `size` num dos dois `BindHost*` (volta o custo do lado escrito num dos dois motores).
+
+  Os testes que entraram cobrem as peças puras (`NativeStorageWindow`, `FarSyncRecord`, `NativeStorageBinding`), não a
+  costura, e o relaxamento declarado depende dela (`AGENTS.md` 5.1 e "o rótulo segue a consequência"). Fecha quando:
+  - a decisão sai dos dois `BindHost*` para uma forma que um harness compile: uma função pura em `storage_buffer_size.h` que
+    devolva marca, faixa de agora e faixa do resto para um `Binding` e um `FarSyncRecord`, usada pelos dois; ou
+    `SynchronizeStorageBinding` e a conta da marca extraídas pelo `storage-cache-harness`, com `SynchronizeBuffer` e
+    `MarkWrittenBuffer` falsos que registram as faixas;
+  - casos: janela agora e resto no primeiro uso; resto não repetido no mesmo `frame_tick` e repetido no seguinte; dois
+    bindings no mesmo buffer com restos cruzados e disjuntos; `Buffer` novo (registro novo) sincroniza de novo;
+    `sync_size == 0` e `mark_size == 0` dão o tamanho todo; marca igual à janela e `MarkUsage` com o tamanho ligado;
+  - as quatro mutações acima, mais "`MarkUsage` com a marca", cada uma derrubada por asserção, controle 0.
+
+  Não impede a rodada do Windows (é o A/B, e o código está certo pela leitura); impede o `main`.
+- **[D] 7.9-D8 (o que a janela de marca relaxa, dito por inteiro):** trocar "não chega à CPU do jogo" por "não chega à
+  memória do jogo". Listar quem a apaga (escrita da CPU, inline do I2M e invalidação, por página de 4 KiB; despejo) e quem
+  não a vê (CPU, cache de texturas que alie o endereço, a cópia em memória do jogo da `DMACopy`). É a precisão que 4.1 pede
+  em "o que fica relaxado e para quem".
+- **[D] 7.9-D9 (o limite do atraso):** escrever "até a próxima apresentação (`TickFrame` no `Composite`); sem apresentação,
+  sem limite; dentro do quadro, o que a CPU escreve depois do primeiro uso só chega no quadro seguinte". O "objeto um quadro
+  atrasado" do "o que derrubaria" passa a incluir "dado de anel da volta anterior". Alternativa, se aparecer: limitar também
+  por número de usos ou por tempo, além do `frame_tick`.
+- **[D] 7.9-D10 (contador de quando o relaxamento age):** `native_ssbo_far_syncs` conta as sincronizações feitas, não as
+  puladas, e as puladas são o relaxamento do lado lido. Alternativa barata: contar `Claim == false`, com bytes, no mesmo
+  `if`. No lado escrito, os bytes ligados e não marcados saem de `native_ssbo_written_bytes - native_ssbo_marked_bytes`;
+  vale dizer isso na linha.
+- **[D] 7.9-D11 (o "limite achado" de 7.9.20):** o mecanismo descrito ("dois ponteiros em faixas vizinhas") não forma
+  grupo de vários segmentos (pergunta 4). Corrigir o texto e o comentário em `BindMultiRangeStorage`, e manter o contador
+  como guarda das duas rotas que sobram. O "Pare se" de 7.9.19 ("um binding nativo cair no caminho de várias faixas") não
+  disparou.
+- **[D] 7.9-D12 (restos disjuntos alternados no mesmo buffer):** o `FarSyncRecord` guarda uma faixa. Dois bindings com
+  restos disjuntos usados alternadamente sincronizam o resto a cada uso: correto, mas é o custo do 7.9.2 para aquele buffer.
+  O contador mostra (mais de uma sincronização por buffer e quadro). Alternativa, se o FE mostrar: duas a quatro faixas por
+  buffer.
+- **[D] 7.9-D13 (regras; decisão do usuário):** padrão mudado no `dev` antes do A/B e dado lido pelo shader relaxado. Cabem em
+  4.1 com as obrigações cumpridas, exceto a precisão de D8 a D10; falta a subseção própria que 4.1 pede (hoje espalhada em
+  7.9.18 a 7.9.20). `env-switches.md` cita "7.9.19 e 7.9.21" para as chaves; o certo era 7.9.20 (7.9.21 é este parecer).
+  Mecânico.
+- **Fora do diff:** [D] `BindComputeStorageBuffer` liga o bit em `enabled_compute_storage_buffers` (e em `written_*`) antes do
+  `return` "cbuf index is not enabled". O dispatch usa então o `Binding` deixado pelo dispatch anterior naquele índice, com
+  outro ponteiro, outra janela e, se vier de outro modo, sem ser nativo. Preexistente e independente do diff; achado ao
+  procurar os escritores do `Binding` (pergunta 3). Pedido ao planejador.
+
+**Rodou:** leitura do diff, dos caminhos das perguntas e de `virtual_range_cache.h`, `storage_range_groups.h`,
+`memory_manager.cpp` (`GetSubmappedRangeImpl`, `DeviceContiguousSize`), `renderer_vulkan.cpp` (`Composite`) e
+`vk_rasterizer.cpp` (`TickFrame`, `BeginStorageBatch`). `msvc-check 8b57186 --all-lines` sobre `9f770a6`, porque esse
+commit não tem linha no `validation-log.md` nem registro de verificação: `3 file(s): 3 checked, 0 partial, 0 not checked, 0
+failed; 0 finding(s)` (precisou de `libboost-dev`).
+**Não rodou:** os harnesses e as mutações de `861b580..8b57186` (relatados com contagem em 7.9.20 e na linha do registro, que
+batem); sondas das mutações de 7.9-B4 (sobrevivem por construção: nenhum alvo compila aquelas linhas); sanitizers (sem
+suspeita de memória); build MSVC real, jogo e A/B (Windows).
+
+#### 7.9.23 Rascunho: alcance escrito provado no IR (planejador, 2026-11-10; sobre `0d4d056`; classe contrato; espera revisão)
+
+**Substituído pelo desenho fechado 7.9.26.** Fica aqui porque o parecer 7.9.24 o cita; o codador não lê esta seção.
+
+Próximo degrau de 7.9.18 (fonte "provada") para o lado escrito de compute. Porte próprio, não em bloco, da ideia de
+`zortos293/Lichii`, branch `nx2`, `d2eaae4`, PR #816 (`docs/reference/lichii-nx2-d2eaae4/`: `storage_write_extent.h.txt`,
+`StoreExtentAnalysis` em `global_memory_to_storage_buffer_pass.cpp.txt`, `BindComputeStorageBuffer` em
+`buffer_cache.h.txt`). O nosso passe tem 704 linhas contra 2227 do deles e não tem as tabelas de ponteiro nem os
+conjuntos `unbounded_writes`/`untracked_writes`: o que entra é a prova, escrita para o nosso passe.
+
+- **Problema (verificado em `buffer_cache.h`, `NativeStorageBinding`):** a marca de um binding nativo escrito é a
+  janela `W` (8 MiB), um palpite nos dois sentidos. Marca demais quando o programa grava pouco (hipótese para o FE, do
+  motivo declarado no PR #816: ~130 dispatches de skinning por quadro, dezenas de KiB cada; aqui medimos ~34 MiB ligados
+  por dispatch escrito, 7.9.9 F1). Marca de menos quando grava além de `W` (o `bd700` grava 15,8 MiB), e aí vale o
+  relaxamento de 7.9.22. Falta ao cache saber até onde aquele programa grava naquele dispatch.
+- **Mecanismo:**
+  1. **Tipo e resolução, cabeçalho puro novo** `shader_recompiler/storage_write_extent.h`: `StorageWriteExtent`
+     (`bounded`, `const_end`, passos por componente de `gl_LocalInvocationID` e de `gl_WorkGroupID`), `Resolve` (com as
+     dimensões do bloco e, se o dispatch não for indireto, da grade; devolve os bytes alcançados a partir do ponteiro ou
+     "desconhecido") e `Merge` (máximo por componente; um desconhecido torna tudo desconhecido).
+  2. **Prova, no `GlobalMemoryToStorageBufferPass`, antes do `Replace`** (lê os endereços do jogo; não cria nem muda
+     instrução). Para cada store ou atômico rastreado a um ponteiro só, o endereço baixo (`TrackLowAddress`) tem de ser
+     `palavra do ponteiro + c + Σ passo·id`, com:
+     - folhas: imediato `U32`; a palavra de cbuf **daquele** descritor, uma vez; `CompositeExtractU32x3` de
+       `LocalInvocationId` ou de `WorkgroupId`;
+     - operações: `IAdd32`, `ISub32` de constante, `IMul32` por constante não negativa, `ShiftLeftLogical32` por
+       imediato. Todas são aritmética exata módulo 2^32, então o endereço é a forma afim módulo 2^32;
+     - limites: início (`c` mais o imediato do `IAdd64`) não negativo; fim (início mais o tamanho do store) e cada
+       passo cabem em 32 bits; profundidade limitada; ciclo (valor carregado por laço) é desconhecido.
+
+     Qualquer outra coisa (valor lido de memória, outra palavra de cbuf, `Phi`, seleção, máscara, 64 bits) deixa o
+     descritor **desconhecido**, com o motivo contado (item 5).
+  3. **Quando um descritor pode ser provado:** programa nativo (`env.HasNativeRegisterCopies()`), estágio de compute, e
+     **nenhuma escrita global do programa ficou sem `Replace`** (rastreio que falhou, ou vários candidatos). Motivo
+     (verificado em `spirv_emit_context.cpp`, ramo `native_global_bounds`): a escrita que continua global é roteada em
+     execução para o buffer cuja base é a mais próxima abaixo do endereço, que pode ser qualquer descritor. Um store sem
+     prova envenena o descritor inteiro (`Merge`), nunca é pulado.
+  4. **Descritor:** `StorageBufferDescriptor` (`shader_info.h`) ganha `write_extent`; `JoinStorageInfo` faz o `Merge`
+     quando os dois lados escrevem.
+  5. **Nada em silêncio, na tradução:** por programa de compute nativo com descritor escrito, contagem de descritores
+     provados e não provados, e o motivo do primeiro store sem prova (opcode ou regra), numa linha `LOG_INFO(Shader,
+     ...)` com limitador em função pura no molde de `ShouldLogNativeStorageClip` (`storage_buffer_size.h`); não uma
+     quinta cópia do "32, depois 1024" (`ocarina-plan.md` O0.19.4, O5-D7).
+  6. **Cache:** `vk_compute_pipeline.cpp` passa `desc.write_extent` a `BindComputeStorageBuffer`, que resolve com
+     `block_dim_*` e, se `GetIndirectComputeAddress()` for vazio, `grid_dim_*` do `launch_description` que já lê. O
+     resultado chega a `NativeStorageBinding`, onde uma função pura nova em `storage_buffer_size.h` decide a marca:
+     provado, `min(tamanho ligado, prefixo + alcance)`; senão, a janela, como hoje. `sync_size`, o tamanho ligado e
+     `MarkUsage` não mudam.
+  7. **Braço do A/B:** chave de experimento `EDEN_NATIVE_SSBO_MARK_EXTENT=0` (ignora a prova; a marca volta à janela),
+     lida junto das outras em `ReadNativeStorageCaps`, em `kObservedNames` e em `env-switches.md`. **Destino:** apagada
+     depois do A/B. Não é política da L4 porque não é escolha duradoura: a prova é um limite superior do que o programa
+     grava, e marcar por ela é o comportamento exato.
+  8. **Contadores sob `BackStats::Enabled()`**, na linha `Native storage windows`: bindings escritos de compute com
+     marca provada e sem, e os bytes marcados por prova.
+- **Efeito na exceção de 7.9.22:** para o binding com prova, o relaxamento da janela de marca **acaba** (a marca cobre
+  toda gravação do programa, inclusive além de `W`). Sem prova, a janela continua. O lado lido não muda.
+- **Dono, thread e lifetime:** a prova vive na tradução e vai por valor no `Info` do programa; a resolução roda na
+  thread dona do cache, em `BindComputeStorageBuffer`, com o QMD do dispatch em curso. Nenhum estado novo no cache
+  além de um valor a mais no caminho até o `Binding`.
+- **Não muda:** o IR e o SPIR-V emitidos; programas NVN (têm a palavra de tamanho) e estágios gráficos (sem ids de
+  invocação; ficam na janela, contados como sem prova); o tamanho ligado e a sincronização; o caminho de várias faixas;
+  W1 e P0; `CACHE_VERSION` (o `Info` é refeito a cada criação de pipeline: grau de `ocarina-plan.md` O0.19.2, a
+  conferir pelo codador para `storage_buffers_descriptors`).
+- **Fica para um segundo passo, só com evidência:** as operações inexatas da referência (`BitwiseAnd/Or/Xor`,
+  `UMin/UMax`, `SelectU32`, `Phi`, `BitFieldUExtract/Insert`, deslocamento à direita) e o guarda de 2^16 das
+  multiplicações em metades de 16 bits. Cada uma pede um argumento próprio de solidez, e o guarda depende da forma que
+  o **nosso** lowering dá ao `IMAD` (`lower_to_maxwell.h`), que não é a deles. Os motivos contados no item 5 dizem, na
+  primeira rodada, se os programas quentes do FE precisam delas. Que eles caibam no subconjunto exato é **hipótese**.
+- **Testes:**
+  - `[storage-write-extent]`, cabeçalho puro: `Resolve` (bloco com dimensão zero; indireto com e sem passo de grupo;
+    grade com zero; estouro) e `Merge` (desconhecido envenena; máximo por componente);
+  - `[store-extent]`, pelo passe real no `ir_suite.sh`: ponteiro mais imediato; mais `local.x × passo`; com
+    `WorkgroupId`; passo por deslocamento; dois stores no mesmo descritor (máximo); atômico de 64 bits (tamanho 8);
+    desconhecidos: início negativo, valor de `LoadGlobal`, outra palavra de cbuf, `Phi` de laço, programa NVN, estágio
+    gráfico, e **uma escrita global não substituída torna todos os descritores desconhecidos**;
+  - solidez por força bruta: para cada forma afim dos casos, o teste percorre todas as invocações de blocos e grades
+    pequenos, calcula o maior fim de store pela fórmula com que montou o IR e exige `Resolve` maior ou igual, e igual
+    nas formas exatas;
+  - `[storage-ranges]` e `storage-cache-harness`: a função da marca (alcance menor que `W`; maior que `W` e menor que
+    o ligado; maior que o ligado; sem prova; prefixo de ponteiro desalinhado) e o `mark_size` que o
+    `NativeStorageBinding` real produz com e sem prova;
+  - mutações, cada uma derrubada por asserção, controle 0: fim sem o tamanho do store; store sem prova pulado em vez
+    de envenenar; condição da escrita global ignorada; passo de grupo ignorado no `Resolve`; indireto resolvido como
+    grade 1; `Merge` com mínimo; início negativo aceito; ciclo tratado como zero; palavra de outro cbuf aceita como
+    ponteiro; marca sem o prefixo; marca sem o `min` com o ligado; chave em `0` ignorada.
+- **Medidas e validação:** harnesses acima, `policy-harness/run.sh` (`kObservedNames`), `msvc-check` com as unidades
+  do Vulkan. **Windows, um build:** FE na praça, `base`: a linha de tradução (provados, não provados, motivos) e os
+  contadores; FPS e `busy` por draw sem chave contra `EDEN_NATIVE_SSBO_MARK_EXTENT=0`, alternados se decidir. Ocarina:
+  vídeo e título inteiros; se o `bd700` tiver prova, os bytes marcados passam de 8 para ~15,8 MiB nele. Custo com tudo
+  igual (5.10): uma resolução (até seis multiplicações) por descritor escrito por dispatch nativo, e a prova uma vez
+  por tradução de programa de compute nativo.
+- **Depois da rodada:** se todo binding escrito quente do FE tiver prova, o usuário decide se o binding **sem** prova
+  volta a marcar o alcance inteiro (`EDEN_NATIVE_SSBO_MARK_WINDOW_MIB` com padrão `0`); com isso o lado escrito sai da
+  exceção de 7.9.22, que fica só com a janela de sincronização.
+- **O que derrubaria:** os programas quentes do FE sem prova no subconjunto exato (abre o segundo passo, pelo motivo
+  contado); FE com prova e marca maior que a janela (o custo de marcar seria real, não excesso); um store provado que
+  grave além do alcance resolvido (defeito da prova: o teste de força bruta existe para isso).
+- **Pare se:** o alinhamento usado em `StorageOffset` (`host_info.min_ssbo_alignment`) e o de `NativeStorageBinding`
+  puderem divergir (o prefixo da marca deixaria de ser o do shader); `storage_buffers_descriptors` for serializado em
+  disco; a prova pedir mudar o IR ou o `Track`; a resolução pedir estado guardado entre dispatches.
+
+#### 7.9.24 Parecer do desenho sobre `b951a00` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] aberto nesta peça: **7.9-B5**. 7.9-B4 continua aberto, independente, no parecer 7.9.21.
+Peça nova: rascunho 7.9.23, alcance escrito provado, classe contrato; sem diff de implementação. Leitura sobre `b951a00`,
+trazido pelo `dev` (os dois commits posteriores até `71183a9` só tocam o lote mecânico e o runner do S10).
+
+**Mecanismo aceito (verificado por leitura do desenho e dos consumidores atuais):**
+
+- **Arquitetura:** cabe no contrato de memória de `architecture-plan.md` 0 e 2.2: o tradutor produz metadado conservador,
+  e o cache o consome na thread dona com o estado do dispatch; não há regra por jogo, estado aprendido nem nova estrutura
+  de coerência. A prova pode substituir a janela só no lado escrito e nos bindings que conseguir provar; a exceção de
+  7.9.22 continua no restante. Não é preciso trazer as operações inexatas da referência para esse primeiro passo.
+- **Solidez da forma afim:** `global_memory_to_storage_buffer_pass.cpp`, `StorageOffset`, subtrai a palavra baixa do
+  ponteiro alinhado em aritmética U32. Com coeficiente do ponteiro exatamente um, constante final não negativa e passos
+  não negativos, o offset emitido é `(prefixo + c + Σ passo·id) mod 2^32`; o valor matemático não negativo é um limite
+  superior. Somar a largura do store e limitar ao tamanho ligado cobre as gravações que o binding representa, mesmo
+  quando a soma modular dá a volta. Não exige que toda a expressão do endereço de 64 bits seja provada: a análise precisa
+  corresponder ao offset que `Replace` de fato emite. `Merge` por máximo de cada componente é conservador, sem prometer
+  o menor limite possível para stores com máximos diferentes. A aritmética do analisador e do `Resolve` precisa ser
+  verificada antes das operações para que o próprio cálculo não estoure (D15).
+- **Escrita sem substituir:** `spirv_emit_context.cpp`, `EmitContext::DefineGlobalMemoryFunctions` (ramo
+  `native_global_bounds`), escolhe a base mais próxima abaixo do endereço entre todos os descritores. Invalidar todas as
+  provas se qualquer escrita global ficar fora de `to_replace` é a condição conservadora certa; só invalidar os
+  candidatos daquela instrução não basta. `GlobalMemoryToStorageBufferPass` deve contabilizar também a saída de
+  `CollectStorageBuffers` por falha em `TrackLowAddress`, além da falha de `Track` e dos vários candidatos.
+- **Cache e persistência:** `vk_pipeline_cache.cpp`, `PipelineCache::LoadDiskResources`/`CreateComputePipeline`, recarrega
+  o ambiente e chama `TranslateProgram`, passando `program.info` ao `ComputePipeline`; não recarrega um vetor serializado
+  de `StorageBufferDescriptor`. Manter `CACHE_VERSION` é compatível com esse caminho. `vk_pipeline_cache.cpp`, construção
+  de `host_info`, e `vk_buffer_cache.cpp`, `BufferCacheRuntime::GetStorageBufferAlignment`, usam o alinhamento do mesmo
+  `Device`: não encontrei a divergência que acionaria o primeiro "Pare se". A resolução tem lugar no binder que roda a
+  cada `ComputePipeline::Configure`, não num valor calculado só ao traduzir ou criar pipeline.
+
+**Achados:**
+
+- **[B] 7.9-B5: o plano de testes não protege a seleção do QMD e do modo indireto usada na resolução.** Evidência
+  (verificado por leitura): 7.9.23 testa `Resolve` com arrays já montados e `NativeStorageBinding` com alcance já resolvido,
+  mas introduz entre eles uma decisão nova em `buffer_cache.h`, `BufferCache<P>::BindComputeStorageBuffer`: montar o bloco,
+  escolher a grade e omiti-la com `kepler_compute->GetIndirectComputeAddress()`. `tools/storage-cache-harness/extract.py`,
+  `generate`, extrai hoje `NativeStorageBinding`, não esse binder; o plano não acrescenta caso dessa montagem. A mutação
+  "indireto resolvido como grade 1" dentro de `Resolve` não testa um chamador que lhe passe uma grade fictícia de 1.
+  Contraexemplo deduzido, não executado: um store U32 em `p + 4 * WorkgroupId.x` resolve 4 bytes com grade 1; um indireto
+  que execute dois grupos grava até o byte 8, e deveria resultar desconhecido na CPU. O helper pode estar correto e todos
+  os casos previstos passarem se o chamador usar `{1,1,1}` para indiretos. Com `local_stride.x = 4`, passar bloco 1 onde o
+  QMD tem bloco 2 dá a mesma subestimação mesmo em dispatch direto. É falha potencial de coerência, não só de cobertura
+  estatística; o caminho novo não pode depender apenas de arrays que o teste monta por conta própria (`AGENTS.md` 5.3).
+  **Fecha quando:** o fechamento põe no harness o adaptador de produção que lê as dimensões e o estado de indireto e leva
+  a resolução até o `Binding` (por exemplo, extraindo `BindComputeStorageBuffer` com engine/runtime falsos), sem redeclarar
+  a decisão no substituto. Casos: mesmo programa e ponteiro em dois dispatches com blocos/grades diferentes; indireto com
+  passo de grupo (desconhecido, cai na janela) e indireto sem esse passo (prova local válida); direto conhecido maior que
+  a janela. Mutações no adaptador real: ignorar o indireto/passar grade 1 e usar dimensões fixas no lugar das do dispatch,
+  cada uma derruba caso por asserção, controle 0. Pode compartilhar a extração com 7.9-B4; não precisa de outro harness.
+  Este [B] é do desenho novo, não reabre o mecanismo aceito nem a entrega das janelas.
+- **[D] 7.9-D14: a origem arquivada não está autenticada pelo SHA declarado.** `reference/README.md` registra que os
+  arquivos foram baixados pelo branch e não conferidos por hash. O texto é útil para estudar a ideia, mas não prova que
+  `StoreExtentAnalysis` seja o conteúdo de `d2eaae4`/PR #816. Alternativa: antes do porte, conferir os arquivos com a origem
+  fixada pelo SHA completo e registrar a conferência; enquanto isso, citar como snapshot não verificado. A prova própria
+  é revisada por seus requisitos, não pela autoridade do fork.
+- **[D] 7.9-D15: reforçar as bordas aritméticas e a composição no oráculo.** `StorageOffset` usa módulo 2^32, e o rascunho
+  só explicita força bruta em blocos/grades pequenos. Alternativa: além desses casos, variar a palavra baixa do ponteiro
+  perto de `UINT32_MAX`, o prefixo de alinhamento, somas/produtos perto dos limites, deslocamentos 0/31 e inválidos,
+  subtrações com intermediário negativo e fim final válido, e coeficiente do ponteiro diferente de um. Comparar com o
+  offset U32 efetivo mais a largura, não só com a fórmula matemática usada para montar o IR. Cobrir também `JoinStorageInfo`
+  com lido+escrito nos dois sentidos, escrito+escrito e desconhecido: o plano nomeia o `Merge` puro, mas o join precisa
+  preservar o envenenamento e não deixar um descritor só lido apagar a prova do escrito. São pontos de atenção da
+  implementação; não identifiquei contraexemplo à regra afim exata proposta.
+- **[D] 7.9-D16: explicitar a compatibilidade do chamador OpenGL.** `gl_compute_pipeline.cpp`,
+  `ComputePipeline::Configure`, chama a mesma API de quatro argumentos de `BufferCache<P>::BindComputeStorageBuffer`.
+  O rascunho só cita a passagem de `write_extent` pelo Vulkan. Alternativa: declarar que OpenGL continua sem prova por
+  argumento opcional desconhecido, ou propagar também ali; a primeira forma preserva o escopo e o comportamento atual.
+  Conferir o chamador ao mudar a assinatura compartilhada.
+- **[D] 7.9-D17: o diagnóstico precisa permitir localizar o programa quente que não teve prova.** O item 5 promete uma
+  linha limitada por programa; sem hash e identificação do descritor, um motivo como `Phi` não permite ligar o resultado
+  ao dump do FE nem decidir o segundo passo. Alternativa: incluir identidade estável do programa e `(cbuf_index,
+  cbuf_offset)`, distinguir falha estática de resolução desconhecida por indireto/estouro, e manter os totais de bindings
+  sob BackStats mesmo quando o limitador suprimir a linha. Hipótese: os primeiros programas traduzidos podem consumir o
+  limite antes dos dispatches quentes; a rodada deve continuar interpretável nesse caso.
+- **Fora do diff:** nada novo. O binding antigo com cbuf desabilitado de 7.9.21 permanece com o planejador; não foi
+  reclassificado nesta revisão. Nenhuma proposta de código de produção foi aplicada.
+
+**Rodou:** só leitura do rascunho, contexto, referência e consumidores reais; conferência dos caminhos de tradução,
+cache em disco, alinhamento, resolução e marca; `git diff --check` dos documentos. Contraexemplos acima são deduções,
+não medições nem execuções de mutantes.
+**Não rodou:** harnesses, mutações, sanitizers, `msvc-check`, build MSVC, jogo e A/B: é desenho sem implementação;
+nenhum teste anterior foi repetido. A implementação deverá executar a validação de 7.9.23 com o acréscimo de 7.9-B5.
+Próximos ids: 7.9-B6 e 7.9-D18.
+
+#### 7.9.25 Relato: a ligação da janela com marcar e sincronizar ganha teste, 7.9-B4 (codador, 2026-11-10; `ec5e32a..30e493f`)
+
+Sobre `d2bcf66` (o prompt) e rebaseado em `ec5e32a`. Classe localizada. O número é 7.9.25 porque 7.9.22 a 7.9.24 já estavam
+tomados no `dev` quando a entrega saiu (o prompt dizia 7.9.22).
+
+- **Feito:** a decisão que os dois `BindHost*StorageBuffers` repartiam virou a função pura `PlanNativeStorageUse` em
+  `storage_buffer_size.h`, ao lado de `FarSyncRecord`. Recebe `size`, `mark_size`, `sync_size`, o offset do binding no
+  buffer, o `frame_tick` e o `FarSyncRecord` do buffer; devolve `NativeStorageUse` (`mark`, `used`, `sync_now`,
+  `sync_rest_size`). `BufferCache::SynchronizeStorageBinding` chama a função, pede `SynchronizeBuffer(sync_now)` e, se
+  `sync_rest_size != 0`, `SynchronizeBuffer(device_addr + sync_now, sync_rest_size)` mais o contador `native_ssbo_far_syncs`;
+  devolve o plano, e os dois `BindHost*` usam `use.used` em `MarkUsage` e `use.mark` em `MarkWrittenBuffer`. Mesmos valores
+  de antes (`mark_size == 0` e `sync_size == 0` dão o tamanho todo, `min` com `size`); a única diferença de ordem é que o
+  `Claim` agora é feito antes do primeiro `SynchronizeBuffer`, que não toca o `FarSyncRecord`. Não mudou comportamento da
+  janela, padrões, chaves nem `BindMultiRangeStorage`.
+- **Testes novos (dois níveis):** (1) caso `Native storage use plans the window now and the rest once per frame, and marks
+  only the mark window` em `native_shader.cpp` (`[storage-ranges]`): janela agora e resto no primeiro uso; resto não repetido
+  no mesmo `frame_tick` e repetido no seguinte; dois bindings no mesmo buffer com restos cruzados (união), disjuntos
+  (substitui) e com o resto dentro da janela do outro (não coberto); registro novo sincroniza de novo; `sync_size == 0` e
+  `mark_size == 0` dão o tamanho todo sem `Claim`; marca igual à janela e `MarkUsage` com o tamanho ligado; binding vazio
+  e janela maior que o binding. (2) Caso `Storage binding synchronizes its window now and the rest once per frame per
+  buffer` em `tools/storage-cache-harness/cases.cpp`, que roda o `SynchronizeStorageBinding` **real** (extraído por
+  `extract.py`, com `SynchronizeBuffer` falso que registra as faixas e `frame_tick` no fake do cache) e confere as faixas e o
+  contador.
+- **Contagens:** `ir_suite.sh '[storage-ranges]'`: 8 casos / 224 asserções, passa (antes da entrega: 7 casos / 184).
+  `storage-cache-harness/run.sh`: 12 execuções, 8 casos / 182–183 asserções, passam. Mutações:
+  `storage_caps_mutants.py` **33 de 33** derrubadas por asserção (21 antigas e 12 novas `use-*`), controle 0 de 8;
+  `storage-cache-harness/mutants.py` **42 de 42** (35 antigas e 7 novas `sync-*`; 3 no modo sem estatísticas, 39 no com estatísticas), controle 0 de 8.
+- **As cinco mutações pedidas:** "marcar o tamanho ligado" = `use-mark-is-bound-size`; "sincronizar o resto a cada uso" =
+  `use-rest-every-use` e `sync-rest-every-use`; "nunca sincronizar o resto" = `use-rest-never` e `sync-rest-never-asked`;
+  "`MarkUsage` encolher junto" = `use-usage-shrinks-with-sync-window`; "`MarkUsage` com a marca" = `use-usage-with-mark`.
+  Nenhuma sobreviveu.
+- **Uma mutação minha sobreviveu na primeira rodada:** `use-rest-claims-from-start` (reivindicar `[offset, offset + size)` em
+  vez do resto) passava, porque nenhum caso tinha o resto de um segundo binding dentro da janela do primeiro. Reforcei o
+  **teste** (não a mutação) com esse caso e a mutação passou a cair. As quatro mutações seguintes do arquivo não tinham
+  rodado nessa primeira rodada (o executor para na primeira sobrevivente); rodaram todas na segunda.
+- **msvc-check:** `sh tools/msvc-check/run.sh d2bcf66 --all-lines -- vk_buffer_cache.cpp vk_rasterizer.cpp`: 2 verificados,
+  0 achados (precisou `libx11-dev` e `libav*-dev`). Para o harness, o fmt 10.2.1 do `ir_suite.sh`.
+- **Não coberto, dito:** a fiação dentro de `BindHostGraphicsStorageBuffers` e `BindHostComputeStorageBuffers` (que os dois
+  usem `use.used` e `use.mark`, e o `needs_sync` do compute) continua sem teste: nenhum harness compila esses métodos. O que
+  ficou coberto é a decisão (função pura) e a costura de sincronização (método real). Uma troca de `use.mark` por `size` num
+  dos dois `BindHost*` sobrevive; é a parte do [B] que o fechamento pedia como "forma que um harness compile" e que não cabe
+  sem extrair os `BindHost*` (lacuna para o planejador decidir, não decidi).
+- **Não compilou na nuvem:** `buffer_cache.h` (templates, só pela análise de sintaxe do `vk_buffer_cache.cpp` e
+  `vk_rasterizer.cpp`) e o resto do build; a primeira compilação real é a do usuário. Só o Windows confirma o efeito no jogo
+  (nada muda: mesma decisão).
+
+#### 7.9.27 Pedido de complemento de 7.9-B4: a marca e o uso entram no método testado (planejador, 2026-11-10; sobre `ada0dbd`)
+
+Conferência do relato 7.9.25 (leitura do diff `ec5e32a..30e493f`; contagens do relato, não repetidas): `PlanNativeStorageUse`
+e o `SynchronizeStorageBinding` extraído cumprem os casos pedidos em 7.9.21, sem mudar valor. **Falta uma das mutações que
+7.9-B4 lista como obrigatórias:** "`mark` → `size` num dos dois `BindHost*`" ainda sobrevive, como o próprio relato diz,
+porque `buffer.MarkUsage(offset, use.used)` e `MarkWrittenBuffer(..., use.mark[, true])` ficaram nos dois `BindHost*`, que
+nenhum harness compila. Correção incompleta, sem divergência: volta ao codador como delta, antes de ir ao revisor
+(`AGENTS.md` 2). Classe localizada.
+
+- **Pedido:** o método extraído passa a fazer também as duas chamadas, na ordem de hoje (sincroniza, `MarkUsage`,
+  `MarkWrittenBuffer`), recebendo `is_written` e `needs_sync`; cada `BindHost*` fica com uma chamada a ele e o
+  `runtime.Bind*StorageBuffer` com `size`. Nome à escolha (o atual deixa de descrever o que faz). No harness,
+  `MarkUsage` e `MarkWrittenBuffer` falsos que só registram.
+- **Casos:** escrito com marca menor que o ligado (marca registrada igual à janela, uso igual ao ligado); não escrito
+  (nenhuma marca); `needs_sync` repassado; `mark_size == 0` (marca o tamanho todo).
+- **Mutações, por asserção, controle 0:** marcar o tamanho ligado; `MarkUsage` com a marca; marcar sem `is_written`;
+  `needs_sync` fixo.
+- **Resíduo aceito, a declarar no relato:** que cada `BindHost*` chame o método, com o literal de `needs_sync` certo
+  (`true` só no compute), e ligue `size`. Fechar isso pede extrair os `BindHost*` inteiros; fica para o revisor julgar
+  no delta.
+- **Não muda:** nenhum valor, nenhuma ordem de efeito, `BindMultiRangeStorage`.
+- **Verificação:** `ir_suite.sh '[storage-ranges]'`, `storage-cache-harness` (`run.sh` e `mutants.py`),
+  `storage_caps_mutants.py`, `msvc-check` com `--all-lines -- vk_buffer_cache.cpp vk_rasterizer.cpp`. Relato como
+  7.9.28, linha no `validation-log.md`.
+- **Pare se:** o falso precisar redeclarar a decisão; ou a ordem das três chamadas tiver de mudar.
+
+#### 7.9.28 Relato: a marca e o uso entram no método testado, complemento de 7.9-B4 (codador, 2026-11-10; `314a7d3..99d241c`)
+
+- **O que mudou:** `BufferCache::SynchronizeStorageBinding` virou `SynchronizeAndMarkStorageBinding(buffer, binding, is_written,
+  needs_sync)`. Depois das sincronizações faz `buffer.MarkUsage(buffer.Offset(binding.device_addr), use.used)` e, se
+  `is_written`, `MarkWrittenBuffer(binding.buffer_id, binding.device_addr, use.mark, needs_sync)`: a ordem de hoje (sincroniza,
+  uso, marca). Cada `BindHost*StorageBuffers` chama o método (gráfico `needs_sync = false`, compute `true`) e liga `size` no
+  `runtime.Bind*StorageBuffer`. Nenhum valor nem ordem mudou; `BindMultiRangeStorage` intocado. Devolve o `NativeStorageUse`,
+  que os casos de 7.9.25 já usavam.
+- **Harness:** o `extract.py` extrai o método com o novo nome; `fakes.h` ganhou `MarkWrittenBuffer` falso e `Buffer::MarkUsage`
+  que só registram, mais `call_order` (`S`, `U`, `M`). Os casos de 7.9.25 passam a chamar com `false, false`. Caso novo
+  "Storage binding records its use and its write mark after the synchronization": escrito com marca menor que o ligado
+  (marca registrada igual à janela, uso igual ao ligado, ordem `S S U M`); não escrito (uso, nenhuma marca); `needs_sync`
+  repassado; `mark_size == 0` marca o tamanho todo. O falso não redeclara a decisão (a decisão segue sendo `PlanNativeStorageUse`).
+- **Mutações novas (`mutants.py`), cada uma derrubada por asserção:** `mark-is-bound-size`, `usage-is-mark`,
+  `mark-without-is-written`, `needs-sync-fixed`. Todas derrubam 1 de 9 casos.
+- **Medido (eu, uma rodada):** `storage-cache-harness/run.sh`: `opt` e `asan`, stats off e on, sementes 1, 11 e 12, 12
+  execuções, 9 casos, 196 asserções (stats off) e 197 (on), todas passaram. `mutants.py` completo: 3 de 3 (stats off) e 43
+  de 43 (stats on: 41 + 1 + 1) derrubadas por asserção; controle 0 de 9 (sem mutação). `ir_suite.sh '[storage-ranges]'`: 8 casos, 224 asserções.
+  `storage_caps_mutants.py`: 33 aplicadas e derrubadas, controle 0 de 8. `msvc-check 314a7d3 --all-lines` sobre
+  `buffer_cache.h`, `vk_buffer_cache.cpp` e `vk_rasterizer.cpp`: 3 verificados, 0 achados (com as bibliotecas ffmpeg e X11
+  instaladas; sem elas o `vk_rasterizer.cpp` fica `not checked`).
+- **Resíduo aceito (declarado em 7.9.27):** que cada `BindHost*` chame o método com o literal de `needs_sync` certo (`true` só
+  no compute) e ligue `size`. Fechar isso pede extrair os `BindHost*` inteiros; fica para o revisor julgar no delta.
+- **Não compilou na nuvem:** `buffer_cache.h` como template do emulador (o harness compila o método extraído, não o `BufferCache`
+  real); o build do usuário é a primeira compilação com o `Buffer` do Vulkan. **Só o Windows confirma:** o build.
+
+#### 7.9.29 Parecer do delta de 7.9-B4 e do diff de M6 sobre `5ac98fa` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos nesta peça: nenhum. **7.9-B4 fechado; M6 aprovado; M1-D1 atendida.** Classe localizada.
+Faixas do pedido: `d2bcf66..30e493f` (implementação efetiva `ec5e32a..30e493f`, rebase declarado em 7.9.25),
+`314a7d3..99d241c` (complemento de 7.9-B4) e `62ce93b..90d5cbc` (M6). Fechamentos: 7.9.21 e 7.9.27;
+pedido/relato de M6 em `history/mechanical-lot-2026-11-10.md`. Não reabre a revisão das janelas nem a exceção de 7.9.22.
+
+**7.9-B4 (verificado por leitura):**
+
+- `storage_buffer_size.h`, `PlanNativeStorageUse`, concentra a decisão real: `mark_size == 0` e `sync_size == 0`
+  significam tamanho todo; as demais janelas são limitadas por `size`; `used` permanece `size`. O resto chama
+  `FarSyncRecord::Claim` com `frame_tick` e offsets relativos ao buffer, começando depois de `sync_now`.
+  O registro continua por buffer; restos contidos não repetem, cruzados são unidos e disjuntos substituem o registro.
+- `buffer_cache.h`, `SynchronizeAndMarkStorageBinding`, executa o plano: sincroniza a janela e o resto solicitado,
+  registra `MarkUsage` com `use.used`, depois marca `use.mark` apenas se `is_written`, passando `needs_sync`.
+  `tools/storage-cache-harness/extract.py`, `generate`, extrai esse corpo de produção; `fakes.h` só fornece os dados
+  e registra as chamadas/argumentos. A decisão não foi copiada para o falso. A declaração compartilhada em
+  `buffer_cache_base.h` acompanha o nome e os parâmetros novos.
+- `tools/storage-cache-harness/cases.cpp`, casos `Storage binding synchronizes its window now and the rest once per
+  frame per buffer` e `Storage binding records its use and its write mark after the synchronization`, conferem faixas,
+  quadro seguinte, buffer novo, ausência de resto, marca menor que o ligado, marca zero, condição de escrita, passagem
+  de `needs_sync` e ordem `S S U M` (sem escrita, `S S U`). `native_shader.cpp`, caso
+  `Native storage use plans the window now and the rest once per frame, and marks only the mark window`, cobre também
+  restos cruzados/disjuntos e as janelas independentes pelo helper real.
+- `tools/storage-cache-harness/mutants.py`, `GROUPS`, altera os corpos extraídos: não pedir o resto, pedi-lo em todo uso,
+  sincronizar desde o endereço errado, usar o tamanho ligado na janela, compartilhar o registro entre buffers,
+  marcar `use.used`, usar a marca no `MarkUsage`, ignorar `is_written` e fixar `needs_sync`. As mutações de
+  `storage_caps_mutants.py` alteram o helper de produção. Assim, as partes que faltavam em 7.9.21 estão nos alvos
+  compilados, e não apenas em campos devolvidos que o cache poderia ignorar.
+- **Resíduo de 7.9.27/28 aceito por leitura:** os dois `BindHost*StorageBuffers` inteiros continuam fora do harness.
+  Conferi em `buffer_cache.h`: o gráfico chama `SynchronizeAndMarkStorageBinding(buffer, binding, is_written, false)`;
+  compute chama com `true`; ambos conservam `size = binding.size` nos dois ramos de `runtime.Bind*StorageBuffer`.
+  Não resta uma conta independente de marca ou de uso nesses chamadores. A sequência de efeitos permanece sincronizar
+  → uso → marca → binding; `BindMultiRangeStorage` preserva seu caminho anterior. A alteração interna de calcular
+  `Claim` no plano antes da primeira sincronização não acrescenta espera nem muda o produtor: `SynchronizeBuffer` faz
+  uploads, sem consumir/alterar `far_sync` nem avançar `frame_tick`. Não identifiquei mudança de dono ou lifetime.
+  Este aceite não declara cobertura automática dos literais dos chamadores; o diff deles continua sendo a evidência.
+
+**M6 (verificado por leitura):**
+
+- `buffer_cache.h`, `SynchronizeAndMarkStorageBinding`, conta pulada somente no ramo sem `sync_rest_size`, com resto
+  existente (`use.sync_now != binding.size`) e `BackStats::Enabled()`: uma ocorrência e `binding.size - use.sync_now`
+  bytes. Não conta a primeira sincronização do resto, janela que cobre tudo ou `sync_size == 0`. `PlanNativeStorageUse`
+  e as chamadas de sincronizar/usar/marcar não mudam em M6; nenhum campo novo de estado no `Buffer` ou no `Binding`.
+- `back_thread_stats.h`, `Shared`, ganha os dois atômicos; `back_thread_stats.cpp`, `Report`, usa `Take` nos dois,
+  apresenta ocorrências/s e MiB/s, explica o ligado e não marcado como a diferença para `written`, e descreve a guarda
+  de várias faixas com `expected 0`. O comentário de `BindMultiRangeStorage` e o do contador abandonam a hipótese
+  retirada de que ponteiros vizinhos formariam várias faixas. Fora das estatísticas, não há nova atualização de contador;
+  permanece a verificação de habilitação do ramo diagnóstico.
+- `extract.py`, `generate`, inclui a própria instrução `LOG_INFO` de janelas em `ReportWindows`, sem redefinir formato
+  nem argumentos. `cases.cpp` confere valores formatados, texto da guarda e zeragem dos dois contadores. O caso da
+  sincronização usa também 16 MiB com janela de 4 MiB: os 12 MiB pulados distinguem o resto da janela, resolvendo a
+  sobrevivente declarada em M6.1. As nove mutações novas atingem o método/relatório reais extraídos; o gate removido
+  roda com stats off, e as mutações de valores com stats on. Não há afirmação de runner completo verde após a correção:
+  o relato e o registro distinguem a execução interrompida e os nomes executados depois.
+
+**Mecânica de M1-D1 (verificado):** `5ac98fa` retira o `.pyc` versionado, acrescenta `__pycache__/` e `*.pyc` ao
+`.gitignore` e inclui em M1.1 a correção datada do relato. `git ls-files` não retorna bytecode. A linha histórica antiga
+foi preservada; o registro deste parecer documenta a conclusão da limpeza. Sem alteração de lógica dos harnesses.
+
+- **[D] M6-D1: a mutação de troca não é a descrita no pedido/relato.** `tools/storage-cache-harness/mutants.py`,
+  `GROUPS`, entrada `skipped-counters-swapped`, troca
+  `native_ssbo_skipped_syncs` por `native_ssbo_far_syncs`; não troca `native_ssbo_skipped_syncs` com
+  `native_ssbo_skipped_bytes`, os dois contadores novos de M6. O pedido dizia "uma mutação que os troque" e M6.1 diz
+  "os dois contadores trocados". É divergência de fidelidade da evidência (verificada no diff), não defeito dos
+  contadores: o caso real exige separadamente uma ocorrência e 8 MiB, depois mais 12 MiB; por dedução, trocar os dois
+  valores também violaria essas asserções. As mutações de omitir cada contador e errar os bytes já foram derrubadas.
+  A divergência não mascara a falha dos contadores no caso existente, por isso não é [B]. Alternativa: nomear a mutação atual como troca de
+  categoria, acrescentar a troca literal dos dois contadores novos, executá-la por asserção e corrigir o relato e o
+  registro por acréscimo. A troca literal não foi executada nesta revisão.
+- Próximos ids do 7.9 preservados: 7.9-B6 e 7.9-D18; próximo do M6: M6-D2.
+- **Fora do diff:** nada novo. O alcance escrito provado (7.9.26) e o binding com cbuf desabilitado seguem nos itens
+  próprios. O comentário antigo de "at most one frame late" no método não amplia a garantia: vale a precisão já
+  registrada em 7.9.22 (até a apresentação; sem apresentação, sem limite de tempo).
+
+**Rodou:** só leitura dos diffs, pedidos, relatos e caminhos vizinhos; conferência estática dos alvos de extração,
+dos chamadores e do inventário de mutações; `git diff --check` dos documentos. Nenhum harness ou mutante executado.
+**Contagens conferidas, não repetidas:** 7.9.25: oito casos / 224 asserções de `[storage-ranges]`, 33 mutações puras,
+controle 0 de 8; cache em 12 execuções, oito casos / 182–183 asserções, 42 mutações, controle 0 de 8.
+7.9.28: nove casos / 196–197 asserções em 12 execuções; mutações 3 stats off + 43 stats on, controle 0 de 9;
+`[storage-ranges]` e suas mutações continuam 8 / 224 e 33. M6: dez casos / 214–215 asserções em 12 execuções;
+nove novas mutações derrubadas por asserção e controle 0 de 10, com correção da sobrevivente e execução nominal da
+cauda declaradas. Inventário estático: 42 mutações em `30e493f`, 46 em `99d241c`, 55 em `90d5cbc` (4 off + 51 on).
+`msvc-check` relatado: 7.9.25 dois verificados / 0 achados; complemento três / 0; M6 três / 0, mais `--all-lines` nos
+dois arquivos indicado em M6.1, 0 achados. Contagens e limites batem com as três linhas de 2026-11-10 do registro.
+**Não rodou:** harnesses, mutações, sanitizers e `msvc-check` já relatados (sem inconsistência que justifique repetição);
+runner completo de M6 após o ajuste do caso (a cobertura da cauda foi relatada por nome); build MSVC do cache real e
+linha de janelas num log real (Windows). As janelas ainda exigem a rodada de jogo/A/B de `handoff-planner.md` 3;
+fechar 7.9-B4 não valida o padrão de 8 MiB nem autoriza sozinho avançar o `main`.
+
+#### 7.9.31 Relato: alcance escrito provado no IR e marca por ele no cache (codador, 2026-11-10; `4727400..559a45b`)
+
+Implementa o desenho fechado 7.9.26. Classe contrato. Escrito e medido sobre `5a1e50a`; antes do push, rebase para
+`4727400` (o `dev` tinha andado: docs, `vibeden.ps1` e a remoção de um `.pyc`, nenhum arquivo de código desta entrega; conflito
+só em `env-switches.md` e nos docs do relato). As medidas abaixo são de antes do rebase e não foram repetidas depois dele. Nenhuma condição do "Pare se" apareceu (conferência
+abaixo). Nada foi rodado em jogo: a nuvem não roda.
+
+- **O que mudou, por commit:**
+
+  | Commit | Efeito |
+  | --- | --- |
+  | `c636923` | `shader_recompiler/storage_write_extent.h` (novo, puro): `StorageWriteExtent`, `StorageWriteProof` (os oito motivos e `StorageWriteProofName`), `ResolveStorageWriteExtent`, `MergeStorageWriteExtent`. `StorageBufferDescriptor` ganha `write_extent`, `write_proof` e `write_proof_detail`, com padrão "não escrito, sem alcance". Nenhum comportamento muda |
+  | `5fa8102` | `GlobalMemoryToStorageBufferPass`: `StoreExtentProver` e `ProveWriteExtents`, antes do `Replace`, só leitura do IR; as três saídas de `CollectStorageBuffers` anotam `global_write_left`; `JoinStorageInfo` junta as provas; `AddNVNStorageBuffers` dá o motivo `GlobalWriteLeft` ao descritor que marca escrito. O IR e o SPIR-V emitidos não mudam. Traz o `log_stub.cpp` do `ir_suite.sh` e o `store_extent_mutants.py` |
+  | `31c1a79` | Cache: `BindComputeStorageBuffer` recebe o alcance (padrão "desconhecido"), o adaptador `ComputeStorageBufferBinding` resolve com o QMD e `PlanNativeStorageMark` decide a marca em `NativeStorageBinding`; chave `EDEN_NATIVE_SSBO_MARK_EXTENT`; contadores na linha `Native storage windows`; `vk_compute_pipeline.cpp` passa `desc.write_extent`; linha `[NativeStorage] no proven write extent` em `PipelineCache::CreateComputePipeline`. **Todos os testes da entrega estão aqui** (os dois commits anteriores compilam, sem teste próprio: separar o arquivo de testes pedia mexer na árvore com os executores de mutação rodando) |
+  | `559a45b` | Só testes e lista de mutações, ajustados ao executor (abaixo) |
+
+- **A prova (verificado no código desta entrega):** para cada store ou atômico de `to_replace`, `StoreExtentProver::Prove` avalia o
+  endereço baixo de `TrackLowAddress` como múltiplos da palavra do ponteiro e dos IDs mais uma constante. Folhas: imediato
+  `U32`; `GetCbufU32` do próprio descritor, ou o elemento 0 de um `GetCbufU32x2` dele (a forma em par que o `Track` nativo já
+  aceita); `CompositeExtractU32x3` de `LocalInvocationId` ou `WorkgroupId` com índice imediato menor que 3. Operações:
+  `IAdd32`; `ISub32` com subtraendo imediato; `IMul32` com um lado imediato de bit alto zero; `ShiftLeftLogical32` por imediato
+  menor que 32. A constante anda em `u32`, com volta, como o offset emitido; os coeficientes nunca passam de 32 bits (a
+  conferência vem antes da soma e do produto; passou, `OutOfRange`). No fim: coeficiente do ponteiro exatamente 1; início
+  (constante mais o imediato do `IAdd64`, em `u32`) com o bit alto zero, senão `NegativeStart`; `const_end = início + largura`.
+  **Por que o limite vale (argumento, conferido pelo oráculo):** o offset que `StorageOffset` emite é congruente, módulo 2^32,
+  a `prefixo + constante + Σ passo·id`; com constante e passos não negativos essa soma sem volta é sempre maior ou igual ao
+  offset `U32` real, e cresce com os IDs, então o valor nos maiores IDs limita todas as invocações.
+- **Motivo e detalhe:** `write_proof_detail` é o opcode do primeiro nó recusado quando o motivo é `NotAffine`, e zero nos
+  outros. `Phi` é o opcode 0 do IR: no `NotAffine` o zero quer dizer `Phi`; por isso a linha de log imprime o nome do opcode
+  só para `NotAffine` e `none` para os demais.
+- **Cache:** o adaptador só age em binding escrito de dispatch nativo. Sem prova: estado `Unproven`. Com prova: lê
+  `block_dim_*`, lê `grid_dim_*` só sem `GetIndirectComputeAddress()`, chama `ResolveStorageWriteExtent` e passa
+  `Resolved` com os bytes ou `Unresolved`. `PlanNativeStorageMark` dá `min(ligado, prefixo + alcance)` para `Resolved` com a
+  chave ligada; nos outros casos a janela de marca de 7.9.19. `sync_size`, o tamanho ligado, `MarkUsage` e
+  `BindMultiRangeStorage` não mudaram. Nada é guardado entre dispatches.
+- **Conferência do "Pare se":**
+  - *Alinhamento (verificado):* `StorageOffset` usa `host_info.min_ssbo_alignment`, que no Vulkan vem de
+    `device.GetStorageBufferAlignment()` (`vk_pipeline_cache.cpp`, as duas inicializações de `host_info`);
+    `NativeStorageBinding` usa `runtime.GetStorageBufferAlignment()`, o mesmo valor (`vk_buffer_cache.cpp`). A máscara do
+    passe e o `AlignDown` do cache coincidem para potência de dois, que é o que o Vulkan garante. O OpenGL tem outra fonte dos
+    dois lados e não recebe a prova.
+  - *IR e `Track`:* não mudaram; a prova não cria nem altera instrução (caso "the instructions are replaced as before").
+  - *Estado entre dispatches:* nenhum.
+  - *Adaptador no harness:* extraído inteiro, com `StorageBufferBinding` e `NativeStorageBinding`; os falsos só guardam dados.
+  - *`operator<=>` ou hash do descritor como chave (verificado, com limite):* removi o `operator<=>` de
+    `StorageBufferDescriptor` numa cópia de trabalho e o frontend, os passes e `native_shader.cpp` compilaram; no backend
+    SPIR-V e em `video_core`, que a nuvem não compila, só busca por texto (nenhuma comparação nem `std::hash` de `Info` ou do
+    descritor).
+- **Lacunas locais decididas:**
+  1. Nomes: `StorageWriteProof`, `write_proof`, `write_proof_detail`, `NativeWriteReach`, `NativeStorageMark`,
+     `PlanNativeStorageMark`, `ComputeStorageBufferBinding`, `NoteNativeStorageWriteProofs`.
+  2. `AddNVNStorageBuffers` (`translate_program.cpp`) é o outro lugar que constrói o descritor: quando marca escrito
+     (`stores_global_memory`) grava `GlobalWriteLeft` e alcance vazio. Sem isso o descritor sairia escrito com o motivo padrão
+     `NotWritten`. **Sem teste na nuvem** (a função é local ao arquivo e só roda por `TranslateProgram`).
+  3. Chave: aceita `0` e `1`; outro texto lança, com o nome da chave.
+  4. Com a chave em `0`, os contadores de "marca por prova" ficam em zero e os de "sem prova" e "sem resolução" continuam.
+  5. `MAX_DEPTH = 64`. `TooDeep` não é memorizado (depende de onde a caminhada começou); os demais resultados são.
+  6. O limitador e a contagem da linha de tradução ficaram numa função modelo pura, para terem teste; a linha em si fica em
+     `vk_pipeline_cache.cpp`.
+  7. `ir_suite.sh` passa a ligar `log_stub.cpp`, um logger que descarta a mensagem: a saída "sem ponteiro" do passe chama
+     `LOG_WARNING`, e sem o stub o caso morria com SIGSEGV. Só o logger; o resto continua não ligado.
+- **O que o desenho pede e não deu para fazer como escrito:**
+  - *Teste de "coeficiente do ponteiro 0" pelo passe real:* não é alcançável num programa nativo. O `Track` nativo só chega
+    ao ponteiro por `IAdd32`, `Phi`, `SelectU32` e pelo elemento 0 de um par (`Track`, ramo `native_env`); pelos dois
+    primeiros caminhos que a prova aceita o coeficiente é pelo menos 1, e `Phi` e `SelectU32` já dão `NotAffine`. A condição
+    `pointer != 1` existe e o caso do coeficiente 2 a cobre (mutação `pointer-twice-accepted`).
+  - *"Ciclo é desconhecido":* um ciclo no IR só passa por `Phi`, que é `NotAffine`; o limite de profundidade é a segunda
+    barreira. A mutação pedida "ciclo como zero" é `phi-as-zero`.
+  - *"Fim em 32 bits":* com início abaixo de 2^31 e largura até 16, a conferência `OutOfRange` do fim nunca dispara; está no
+    código e não tem mutação. `OutOfRange` alcançável é o de passo.
+- **Testes novos (`native_shader.cpp`):**
+  - `[storage-write-extent]`, 2 casos: `Resolve` (dimensão zero de bloco e de grade; indireto com e sem passo de grupo; soma e
+    produto na borda de 64 bits) e `Merge`.
+  - `[store-extent]`, 5 casos pelo passe real: formas provadas; desconhecidos com o motivo; as três saídas de escrita global;
+    `JoinStorageInfo` nos quatro pares e com escritor desconhecido; oráculo.
+  - **Oráculo:** 8 formas (6 sem volta, 2 com volta), alinhamentos 16 e 256, 7 palavras de ponteiro (até `0xffffffff`), 4
+    blocos, 3 grades, 3 tamanhos ligados. Para cada invocação avalia o operando de offset do `WriteStorage32` **emitido** (com
+    a máscara de alinhamento) e exige que o maior fim dentro do ligado seja menor ou igual à marca de
+    `PlanNativeStorageMark`; nas formas sem volta, que o maior fim seja exatamente `prefixo + alcance`.
+  - `[storage-ranges]`, 2 casos: `PlanNativeStorageMark` e a chave; limitador e contagem da linha de tradução.
+  - `storage-cache-harness`, 1 caso novo (fecha 7.9-B5) e o caso do relatório ampliado.
+- **Medido (eu, uma rodada cada):**
+  - `ir_suite.sh '[storage-write-extent],[store-extent],[storage-ranges]'`: **17 casos / 20636 asserções** (2 / 65; 5 / 19783; 10 /
+    788; antes da entrega `[storage-ranges]` tinha 8 / 224).
+  - `storage-cache-harness/run.sh`: `opt` e ASan+UBSan, stats off e on, sementes 1, 11 e 12: 12 execuções, **11 casos, 253
+    (off) e 252 (on) asserções**.
+  - `store_extent_mutants.py`: cabeçalho **13 de 13**, passe **37 de 37**, por asserção; controle 0 de 7. O passe rodou em
+    quatro execuções por nome (10 + 10 + 9 + 9, menos a sobrevivente abaixo), porque a primeira parou nela.
+    **Sobrevivente retirada da lista: `poisoned-buffer-proven-again`** (remove o salto de um buffer já desconhecido). É
+    equivalente: sem o salto, o `Merge` com alcance desconhecido dá o mesmo resultado e o motivo já gravado só muda se um
+    store seguinte falhar por outro motivo, o que nenhum requisito fixa.
+  - `storage-cache-harness/mutants.py` completo: **84 de 84** por asserção (5 com stats off, 79 com stats on; 29 novas), controle 0
+    de 11. Uma mutação nova não compilava com `-Werror` na primeira rodada (`mark-extent-without-min`); reescrita e refeita.
+  - `storage_caps_mutants.py`: **49 de 49** por asserção (33 antigas, 16 novas), controle 0 de 10, em três execuções por nome.
+  - Mutações pedidas pelo desenho e o nome que as cobre: adaptador `reach-ignores-indirect`, `reach-indirect-grid-of-one`,
+    `reach-fixed-block`, `reach-fixed-grid`; prova `end-without-width`, `unproven-store-skipped`, as três
+    `global-write-*-ignored`, `negative-start-accepted`, `phi-as-zero`, `other-cbuf-word-accepted`, `pointer-twice-accepted`;
+    cabeçalho `resolve-group-stride-ignored`, `merge-minimum`, `resolve-overflow-unchecked`; join `join-reader-erases-proof`;
+    marca `mark-extent-without-prefix`, `mark-extent-without-min`, `mark-extent-key-ignored`.
+  - **Ajustes ao executor (`559a45b`):** ele só conta asserção como derrubada. O oráculo usava `FAIL` e passou a exigir o maior
+    fim por dispatch; o teste da chave devolvia por exceção; uma asserção do caso novo lançava sob a mutação antiga
+    `window-zero-refused` e saiu. As rodadas contadas acima são as de depois desses ajustes, menos as do cabeçalho e do passe
+    (rodadas antes do último, que só tocou um caso `[storage-ranges]` e a lista de mutações) e as do `storage-cache-harness`
+    (o harness não mudou depois).
+  - `policy-harness/run.sh`: passou ("all selections and counts passed"; 38 casos / 304 asserções em 6 execuções, mais os 16
+    processos isolados).
+  - `msvc-check 5a1e50a`: **13 verificados, 0 parciais, 0 não verificados, 0 achados**. Com `--all-lines` nos quatro arquivos
+    do desenho: 3 verificados, 0 achados, **`gl_compute_pipeline.cpp` `not checked`** (falta `glad/glad.h`); ele não mudou e
+    chama a mesma API com o parâmetro novo no padrão.
+  - **Não rodei:** os outros casos de `native_shader.cpp` (só as três tags); `mutants.py` do `storage-cache-harness` depois
+    do último commit (não toca o harness); sanitizers nos casos do IR (o `ir_suite.sh` é `-O0` sem sanitizer).
+- **Não compilou na nuvem:** `buffer_cache.h` como template do emulador (o harness compila os três métodos extraídos),
+  `vk_compute_pipeline.cpp`, `vk_pipeline_cache.cpp`, `vk_buffer_cache.cpp`, `gl_compute_pipeline.cpp`,
+  `back_thread_stats.cpp`: só a sintaxe pelo `msvc-check`. O build do usuário é a primeira compilação.
+- **Resíduo declarado:** que `BindComputeStorageBuffer` chame o adaptador e que `ComputePipeline::Configure` passe
+  `desc.write_extent` (uma linha cada; nenhum harness compila as duas); a linha `LOG_INFO` de `CreateComputePipeline`;
+  o motivo gravado em `AddNVNStorageBuffers`.
+- **Custo com tudo igual (5.10, não medido):** por descritor escrito de dispatch nativo com prova, uma resolução (até seis
+  produtos conferidos) e uma comparação; sem prova, uma comparação. Na tradução, a prova uma vez por programa de compute
+  nativo, com memória por instrução visitada. Fora de compute nativo, dois campos a mais copiados no descritor.
+- **Só o Windows confirma:** o build; as linhas `[NativeStorage] no proven write extent` (quais programas quentes do FE ficam
+  sem prova e por quê: que caibam no subconjunto exato é hipótese do desenho); os contadores novos da linha
+  `Native storage windows`; FPS e `busy` por draw sem chave contra `EDEN_NATIVE_SSBO_MARK_EXTENT=0`; Ocarina, vídeo e título
+  (com prova no `bd700`, a marca passa de 8 para ~15,8 MiB).
+- **O que derrubaria:** uma invocação cujo store caia além de `prefixo + alcance` dentro do ligado (o oráculo com uma forma
+  nova); alinhamento do passe diferente do do cache num backend que receba a prova; um programa em que um store escreva num
+  descritor sem estar em `to_replace` e sem contar como escrita global.
+
+#### 7.9.32 Conferência do planejador sobre o relato 7.9.31 e pontos para a revisão do diff (2026-11-10; sobre `58bb405`)
+
+Leitura do relato e do `git diff --stat` de `4727400..559a45b`; nenhum teste repetido (contagens do relato e da linha do
+`validation-log.md` batem entre si; sem suspeita que peça teste profundo do planejador). A entrega segue o fechamento
+7.9.26. Cinco pontos saem do que o fechamento descreve e **o revisor não os viu no desenho**; vão destacados no pedido:
+
+1. **Folha a mais:** a prova aceita, além de `GetCbufU32`, o elemento 0 de um `GetCbufU32x2` do descritor (a forma em par
+   que o `Track` nativo já aceita). O fechamento só fala em "a palavra de cbuf daquele descritor".
+2. **Constante em `u32` com volta e teste do bit alto**, no lugar de "constante final não negativa". O relato argumenta que
+   é a mesma conta do offset emitido; a solidez é o que o oráculo confere.
+3. **Arquivo de produção fora da lista do desenho:** `translate_program.cpp`, `AddNVNStorageBuffers`, grava o motivo
+   `GlobalWriteLeft` no descritor que marca escrito. Sem teste na nuvem (declarado).
+4. **Mutação sobrevivente retirada como equivalente:** `poisoned-buffer-proven-again`. O argumento está no relato; cabe ao
+   revisor aceitar a equivalência ou pedir o caso.
+5. **Harness mudou de natureza num ponto:** o `ir_suite.sh` passa a ligar `log_stub.cpp`, um logger que descarta. A regra
+   "caso que alcança código não ligado dá SIGSEGV" continua para o resto; `AGENTS.md` 6 foi ajustado neste commit.
+
+Também declarados no relato e a julgar no diff: as medidas são de antes do rebase (a diferença é só docs e `vibeden.ps1`);
+os testes estão todos no terceiro commit; a fiação de uma linha em `BindComputeStorageBuffer` e em
+`ComputePipeline::Configure` e a linha de log de `CreateComputePipeline` não têm harness; três itens do plano de testes
+não são alcançáveis como escritos (coeficiente 0 do ponteiro, ciclo sem `Phi`, fim fora de 32 bits).
+
+#### 7.9.33 Parecer do diff sobre `559a45b` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos da entrega: nenhum; 7.9-B5 fechado. 7.9-B6, abaixo, é crítico, preexistente e
+independente do diff: cabe ao planejador abri-lo como item prioritário antes do próximo, conforme `AGENTS.md` 2.
+A aprovação do alcance escrito não encerra a validação Windows de 7.9.26.
+
+Peça nova, classe contrato: `4727400..559a45b`, lida na árvore `8dc7044`, contra o fechamento 7.9.26 e o relato 7.9.31.
+As mudanças posteriores à faixa são só documentos; conferida também a mecânica de `AGENTS.md` 6 em `8dc7044`.
+
+**Fidelidade ao fechamento (verificado por leitura):**
+
+- O metadado pertence ao tradutor e é consumido pelo cache na thread dona, por dispatch. Serve ao contrato de memória de
+  `architecture-plan.md` 0 e 2.2, sem seleção por jogo nem estrutura paralela de coerência. `StoreExtentProver` não altera
+  instruções; a substituição e o alinhamento de `StorageOffset` permanecem iguais.
+- `StoreExtentProver::Prove` exige coeficiente do ponteiro um, início não negativo, largura do store e passos válidos;
+  toda operação aceita preserva a congruência módulo 2^32. `ResolveStorageWriteExtent` soma termos não negativos com
+  conferência antes do produto/soma. `MergeStorageWriteExtent` toma máximos e um desconhecido envenena; `JoinStorageInfo`
+  preserva a prova do escritor ao juntar um leitor. As três saídas de escrita global impedem toda prova, inclusive nos
+  descritores que só eram lidos. Isso protege o alcance, mas não resolve o `is_written` preexistente de B6.
+- `ComputeStorageBufferBinding` lê os seis campos do QMD atual e omite a grade no indireto; a prova local ainda vale sem
+  passo de grupo. `NativeStorageBinding` entrega `min(ligado, prefixo + alcance)` pela função pura, sem mudar sincronização,
+  tamanho ligado nem uso. `BindComputeStorageBuffer` chama o adaptador e `ComputePipeline::Configure` passa o alcance do
+  descritor. As duas fontes do alinhamento Vulkan são `Device::GetStorageBufferAlignment` (`vk_pipeline_cache.cpp`,
+  construção de `host_info`; `vk_buffer_cache.cpp`, `BufferCacheRuntime::GetStorageBufferAlignment`). OpenGL conserva o
+  parâmetro padrão desconhecido. Não encontrei uso de comparação/hash do descritor como chave.
+- **7.9-B5 fechado:** `storage-cache-harness/extract.py`, `generate`, extrai os três métodos reais até `Binding::mark_size`;
+  motor e memória falsos fornecem dados. O caso novo muda as dimensões entre dispatches e cobre indireto, alcance maior
+  que a janela e chave em zero. As quatro mutações obrigatórias do adaptador estão no executor e na rodada relatada.
+- A chave tem parser estrito, valor efetivo no log, registro em `kObservedNames` e destino em `env-switches.md`.
+  `NoteNativeStorageWriteProofs` conta mesmo após esgotar o orçamento; a chamada real em `CreateComputePipeline` leva hash,
+  descritor, motivo e opcode. Contadores de uso continuam sob `BackStats::Enabled()`. A resolução também roda no braço
+  `EDEN_NATIVE_SSBO_MARK_EXTENT=0`, como permite o custo declarado; o A/B mede a diferença da marca, não a ausência do adaptador.
+
+**Cinco pontos de 7.9.32 e resíduos aceitos (verificado por leitura):**
+
+1. O elemento zero de `GetCbufU32x2` só é aceito se banco e offset forem os do descritor; representa a mesma palavra baixa
+   que `StorageOffset` relê com `GetCbufU32`. O elemento alto é recusado e há teste/mutação para ele.
+2. A constante com volta em `u32` é válida: se o início final tem bit alto zero e os passos são não negativos, o offset
+   emitido é congruente a `prefixo + início + Σ passo·id`; o resíduo modular é no máximo essa soma matemática. O máximo
+   nos maiores IDs, mais a largura, limita todas as invocações. O oráculo avalia o operando emitido, inclusive ponteiros
+   perto de `UINT32_MAX`, em vez de recalcular a expressão do analisador. O limite pode ser conservador.
+3. `translate_program.cpp`, `AddNVNStorageBuffers`, só esvazia a prova quando marca escrito por escrita global restante;
+   não reduz nenhuma marca nem muda o IR. A ausência de teste dessa fiação é aceita por leitura, com build Windows devido.
+4. Retirar `poisoned-buffer-proven-again` é aceitável para o alcance: sem o salto, um store posterior provado cai no
+   `Merge` com desconhecido, que continua desconhecido; nunca volta a `Proven`. Outro fracasso pode trocar o motivo,
+   sem tornar a marca menor. A mutação `unproven-store-skipped` continua cobrindo o envenenamento obrigatório.
+5. O logger ligado pelo `ir_suite.sh` descarta só mensagens; não substitui a decisão do passe nem as asserções.
+   `AGENTS.md` 6 agora declara esse limite corretamente. Não conta como validação da linha real no emulador.
+
+Os três casos inalcançáveis como escritos no desenho têm justificativa coerente com o `Track` nativo: coeficiente zero
+não chega pelo subconjunto aceito, ciclo de SSA passa por `Phi` recusado, e início abaixo de 2^31 mais largura até 16 não
+estoura `u32`. Coeficiente dois, `Phi`, profundidade e estouro de passos continuam testados. A diferença de
+`5a1e50a..4727400` não toca produção/testes da entrega (documentos, logs, script Windows e remoção de `.pyc`); aceitas as
+rodadas anteriores ao rebase e a concentração dos testes no terceiro commit, com os ajustes finais descritos no relato.
+
+**Achados:**
+
+- **[B] 7.9-B6 — fora do diff, preexistente: uma escrita global pode atingir um descritor só lido sem marcar a escrita.**
+  Evidência (verificado em `8dc7044`, por leitura): `global_memory_to_storage_buffer_pass.cpp:515–521`,
+  `CollectStorageBuffers`, marca escritos só os candidatos encontrados daquela instrução; o descritor criado em `:1059`
+  conserva esse conjunto. Já `spirv_emit_context.cpp:974–989`, `EmitContext::DefineGlobalMemoryFunctions`, escolhe a base
+  mais próxima abaixo do endereço entre **todos** os descritores, sem filtrar `is_written`. A máscara do cache copia
+  `is_written` em `buffer_cache.h:578`; `SynchronizeAndMarkStorageBinding`, `:2040–2043`, só chama `MarkWrittenBuffer` com
+  essa máscara. Dar motivo `GlobalWriteLeft` e alcance vazio ao descritor só lido não muda a máscara.
+  **Contraexemplo deduzido, não executado:** três ponteiros no cbuf 1, em slots distintos, A=`0x100000`, B=`0x400000`,
+  C=`0x200000`, cada um em alocação de 4 KiB separada. O programa lê C (usa o valor) e escreve em
+  `Select(pred, A, B) + 0x100100`. O `Track` vê A/B, mantém o store global e ativa `native_global_bounds`; C entra só como
+  leitor. Quando A é escolhido, o endereço é `0x200100`: o backend escreve em C+`0x100`, dentro do ligado de C. As marcas
+  de A/B não cobrem C, e C não recebe marca. A memória do jogo fica desatualizada. `CheckCBufNVN` ignora banco diferente
+  de zero, então `AddNVNStorageBuffers` não promove C. Isso vale também com janelas em zero.
+  **Origem e consequência:** encontrado seguindo o requisito de envenenar todos os descritores até o roteador SPIR-V e
+  a máscara do cache. O mesmo coletor, roteador e máscara já existem em `4727400`; esta entrega não os muda e, com uma
+  escrita global restante, não usa alcance provado. Portanto não bloqueia este diff nem reabre o fechamento; é item
+  crítico independente para o planejador antes do próximo.
+  **Fecha quando:** todo destino que uma escrita global possa escolher receba a classificação e a marca de escrita
+  correspondentes, ou o roteamento impeça comprovadamente a escolha indevida, com caso de regressão de terceiro
+  descritor só lido e mutação por asserção; controle sem mutação verde. A solução deve preservar o endereço da escrita.
+- **[D]:** nenhuma nova. Os resíduos de fiação e de compilação ficam declarados acima e em 7.9.31.
+- **Fora do diff:** 7.9-B6, crítico independente, conforme a regra de `AGENTS.md` 2; nenhum outro achado.
+
+**Rodou:** só leitura do desenho, diff, consumidores, executores e registro; `git diff --check` dos documentos do parecer.
+**Não rodou:** nenhum harness, mutação, sanitizer ou `msvc-check` repetido. Conferidas no relato e no registro as
+contagens de 17 casos / 20636 asserções, 12 execuções de 11 casos / 252–253 asserções, mutações 13 + 37, 84 e 49, controles
+zero e 13 verificações de sintaxe sem achados. B6 é demonstração por leitura, sem novo executável ou rodada de jogo.
+`buffer_cache.h` completo e backends não foram compilados; `gl_compute_pipeline.cpp` segue sem conferência de sintaxe
+por falta de `glad`. MSVC, `tests.exe`, logs reais e FE/Ocarina com A/B continuam no lote de `handoff-planner.md` 3.
+Próximos ids: 7.9-B7 e 7.9-D18.
+
+#### 7.9.38 Parecer do delta CQ2 sobre `e0099dee` (revisor, 2026-11-13)
+
+**Veredito:** aprovado. 7.9-B7 e 7.9-B8 fechados no desenho; [B] abertos no delta: nenhum.
+Peça: 7.9.37, contra 7.9.36. A geração de P1 é contrato; os três memos de P2 a P4 têm dono na thread do cache.
+
+P1 conserva a subida de entrada e acrescenta a de saída por escopo, antes de soltar o lock; o leitor guarda a geração
+lida antes do cálculo. Isso impede que o resultado intermediário continue acertando depois de a alteração terminar,
+como pediu B7, incluindo o cache `contiguous_runs`. Não transforma a consulta em snapshot atômico da tabela.
+
+B8 agora tem resposta explícita: P3/P4 portam os memos da referência descritos no parecer anterior; P2 guarda nosso
+cálculo nativo mais caro, e P5 só entra conforme medida posterior. Conferidos aqui `NativeStorageBinding`,
+`BindGraphicsUniformBuffer`, `UpdateUniformBuffers`, `UpdateStorageBuffers`, `UpdateComputeStorageBuffers`,
+`ChangeRegister`, `FindBuffer` e `DeviceContiguousSize`. A chave de P2 cobre os argumentos variáveis do cálculo;
+as janelas/limites excluídos são fixados no cache/dispositivo. Resultado nulo não é guardado. O registro único de efeitos
+nos dois caminhos atende D19; epoch após resolução, segmentos vazios no acerto e desligamento com fence exata são
+necessários: `FindBuffer` realmente sincroniza escritas nesse modo. D20 foi incorporada com commit/teste próprios de P1.
+
+- **[D] 7.9-D21: o teste puro de chaves não cobre os novos efeitos de P3/P4.** Alternativa: ampliar a extração/adaptador
+  do `storage-cache-harness` também para os caminhos de uniform/resolução: uniform não mapeado vira nulo e conta, nunca
+  acerta; um mapeamento posterior recupera o binding; desabilitar/religar e mudança de epoch invalidam; fence exata não
+  pula a sincronização; acerto de storage limpa segmentos antigos. A mutação deve retirar o efeito na fiação real,
+  além de alterar a igualdade da chave. A exigência geral de teste que falha sem a correção continua valendo no diff.
+- **[D] 7.9-D22: o contador de geração não elimina a corrida preexistente da tabela.** P1 declara corretamente o limite:
+  escritores e leitores ainda acessam entradas não atômicas sem exclusão comum. Logo, a prova pura é de invalidação do
+  memo após publicação, não de ausência de data race nem de resultado coerente durante a mudança. Alternativa: manter
+  esse limite no relato e não chamar P1 de conserto da sincronização da tabela; eventual correção pertence à camada de
+  memória, sem multiplicar locks por consumidor. É preexistente e independente, não um bloqueio novo deste desenho.
+- **[D] 7.9-D23: P5 tem um gatilho ainda qualitativo.** "Percursos continuarem altos" não fixa o critério. Alternativa:
+  registrar chamadas e percursos por draw, acertos/faltas e percentual no perfil; decidir o investimento pelo custo que
+  restar. Contagens por segundo entre partidas com draws diferentes não provam equivalência de efeitos; a comparação
+  de P2 usa a sequência idêntica do harness, e a rodada normaliza por draw/cena.
+- **Fora do diff:** nenhum bloqueante novo; 7.9-B6 continua no backlog como crítico deduzido independente.
+
+**Rodou:** só leitura do delta e dos consumidores acima. A descrição da referência coincide com a conferência
+registrada em 7.9.36; não foi reexecutado nem relido o fork nesta rodada. **Não rodou:** harness, TSan, mutações,
+MSVC ou jogo: desenho sem código; os testes/medidas pedidos serão conferidos na entrega. Próximos ids: 7.9-B9/D24.
+
+#### 7.9.39 Segunda leitura do delta CQ2 (re-revisão de 7.9.38, a pedido do usuário) sobre `661c7db` (revisor, 2026-11-13)
+
+**Veredito:** aprovado, mantido. [B] abertos: nenhum. Leitura independente de 7.9.37 e do parecer 7.9.38 (`d6fa290`),
+contra o código e contra o Fritchii `4f5c531` (o mesmo clone de 7.9.36). Não achei nada que 7.9.38 devesse ter
+bloqueado.
+
+- **P1 confere em todos os entrelaçamentos (verificado por raciocínio sobre o protocolo).** O contador só sobe. Um
+  leitor que lê a geração enquanto qualquer escritor está dentro do escopo guarda um valor que a subida de saída desse
+  escritor ultrapassa; um que lê antes de o escritor entrar é ultrapassado pela subida de entrada. Vale também sem o
+  `command_map_mutex` e com dois escritores ao mesmo tempo. A tabela só muda por `PageTableOp` e `BigPageTableOp`, e só
+  `Map`, `MapSparse` e `Unmap` as chamam (verificado em `memory_manager.cpp`).
+- **A descrição da referência em 7.9.37 confere** com o que li em 7.9.36: `map_serial` no fim das duas funções de
+  tabela, os dois memos e a ordem de leitura do serial e da época, o cache de `MaxContinuousRange` de 1.024 entradas e
+  o de tradução de 2.048 (`CacheSize`, verificado agora).
+- **P3 e P4 conferem com o nosso código.** `FindBuffer` no acerto só faz a espera do modo de fence exata, que o desenho
+  desliga; fora isso é leitura da tabela de páginas do cache. `ResolveMultiRangeStorage` depende de `virtual_ranges`
+  (mapeamento, coberto pela geração) e de `is_written` (na chave). `DeleteBuffer` já zera o `buffer_id` nas posições do
+  canal atual e o único `slot_buffers.erase` está nele (verificado), então a época cobre o resto.
+- **A "mudança de resultado" de P4 não deve aparecer em jogo (verificado no caminho, hipótese no efeito).** Hoje o
+  `optional` vazio é desreferenciado; `FindBuffer` devolve `NULL_BUFFER_ID` para endereço de dispositivo zero, que é o
+  que o binding nulo de P4 dá. O ganho é sair do comportamento indefinido e ter contador.
+- **[D] 7.9-D24: nenhuma forma de conferir os memos em jogo.** O desenho tira a chave de experimento da referência
+  (os memos são exatos, logo não são escolha de comportamento), e a prova de igualdade fica só no harness, com o falso.
+  Se um memo acertar errado num jogo, o sintoma é imagem errada sem pista. Alternativa: um modo de conferência atrás de
+  uma chave de diagnóstico que já existe (por exemplo uma parte do `EDEN_LIST_DIAG`, ou as estatísticas): no acerto,
+  recalcula e compara, conta as diferenças na linha `Native storage bindings` e escreve a primeira. Custa o cálculo
+  antigo, só com o modo ligado, e serve na primeira rodada do Windows. É o "verificador por amostragem" que
+  `AGENTS.md` 8 lista como ainda inexistente, no menor tamanho possível.
+- **[D] 7.9-D25: a premissa de P4 merece uma linha no relato.** No yuzu o binding de uniform é feito na escrita do
+  registrador e o `buffer_id` já persiste entre draws (`UpdateUniformBuffers` pula o que está resolvido). O memo só
+  rende quando o jogo religa o mesmo endereço a cada draw, que é o que o perfil mediu no Ocarina (27% das traduções).
+  Alternativa: o contador de acertos de P4 separado do de P2 e P3, e o FE como controle (se ele não religa, o acerto
+  dele fica perto de zero e o custo é a comparação da chave).
+
+**Rodou:** só leitura (`buffer_cache.h`: `BindGraphicsUniformBuffer`, `UpdateUniformBuffers`, `UpdateStorageBuffers`,
+`FindBuffer`, `ResolveMultiRangeStorage`, `DeleteBuffer`; `memory_manager.cpp`; `memory_manager.cpp` do Fritchii).
+**Não rodou:** nada; é desenho sem código. Próximos ids: 7.9-B9 e 7.9-D26.
+
+#### 7.9.53 Parecer dos diffs CQ2 e M17 sobre `84d19a3` (revisor, 2026-11-14)
+
+**Veredito:** CQ2 `aprovado`; M17 fases 1 e 2 `bloqueado`. [B] novo aberto: **7.9-B9**.
+Peças independentes: CQ2, fechamento 7.9.37/7.9.40, relato 7.9.41; M17, desenhos 7.9.42,
+7.9.46/7.9.48/7.9.50, relatos 7.9.43/7.9.47/7.9.49/7.9.51, SHAs finais em 7.9.52.
+
+- **[B] 7.9-B9: a identidade de candidato ignora o banco de constant buffer.** (Verificado)
+  `global_memory_to_storage_buffer_pass.cpp:789-796`, `Track::add_candidate`, compara somente `offset` e
+  `indirect`. `Select` entre entradas de tabelas em `cb0[0x120]+8` e `cb1[0x120]+8` perde uma das entradas;
+  os holders continuam presentes e `untracked_global_accesses` não acusa a perda. O shader não tem o buffer
+  correspondente para o ramo perdido, podendo ler zero ou atingir outro candidato. A comparação sem índice
+  é herdada para ponteiros diretos, mas **M17 a usa para entradas novas**; portanto bloqueia este diff, não é
+  uma exigência de reabrir o resto do rastreio. No R7 do `tempo`, o mesmo ponto está em
+  `global_memory/address_tracking.cpp`, `Track`.
+  **Fecha quando:** a deduplicação preserva toda a identidade `(index, offset, indirect)`, com caso de IR que
+  escolha entradas de bancos diferentes no mesmo offset, leitura e escrita, mantenha as duas e continue global;
+  a mutação que omite o banco derruba asserção. Não escolhe mecanismo além dessa invariante. A correção altera
+  saída de tradução: atualizar a revisão/cache vigente na árvore em que for aplicada.
+- **CQ2 aprovado por leitura:** P1 sobe geração antes/depois sob o lock já existente; P2 reaplica os mesmos
+  efeitos no acerto; P3 mantém época do cache e não evita fence exata; P4 só conserva binding ainda igual e
+  uniform não mapeado vira nulo contado. `EDEN_BACK_THREAD_STATS=2` recalcula o acerto e o cálculo vence.
+  Relato de 20 casos/131 mutações conferido, não repetido. A geração não conserta a corrida herdada da tabela.
+- **M17, restante conferido:** entradas estruturais incluem holder; acesso por entrada continua global;
+  holder/entrada nula têm motivo; limites antes do `static_vector`; ordem determinística de orçamento;
+  base phi resolvida depois da coleta; limite 128 só no compute Vulkan; duas metades da máscara percorridas
+  em ordem; uso das máscaras/posições nos quatro pipelines conferido. Não há [B] novo independente nesses pontos.
+- **[D] 7.9-D26:** custo de 66–106 bindings e roteamento linear por acesso ainda sem medida de jogo. A/B contra
+  `direct` e volume de dispatches largos, junto da rodada já prevista; nenhuma afirmação de ganho antes dela.
+- **[D] 7.9-D27:** a leitura da entrada no guest pela ligação e no holder do host pelo shader, o resto sincronizado
+  uma vez por quadro e a palavra depois do array continuam limitações declaradas, não exatidão provada. A política
+  permite recuar; zero no contador de entrada escrita pela GPU não prova equivalência de todos os valores.
+- **Fora do diff:** 7.9-B6 continua item crítico separado, não foi corrigido nem declarado resolvido por esta revisão.
+
+**Rodou:** sonda nova contra passe real, 1 caso / 2 asserções, uma falha; controle com só o banco acrescentado na
+comparação, 1 caso / 2 asserções passam. Motivo, receitas e saídas em `history/reviewer-2026-11-14.md` 2.1.
+**Não rodou:** harnesses/mutações/sanitizers/corpus já relatados, sem suspeita sobre as contagens; backend,
+`buffer_cache.h`, pipelines, MSVC, jogo e A/B. As sondas não medem execução de GPU. Próximos ids: 7.9-B10/D28.
+
+#### 7.9.62 Parecer do desenho e diff do slot não mapeado sobre `49b4dc1` (revisor, 2026-11-14)
+
+**Veredito:** aprovado. [B] abertos nesta peça: nenhum. Caixa 31, faixa `9fb5ec8..fe4daab`.
+
+- **Contrato e prioridade (verificado):** a leitura opcional trata no responsável pelo binding o slot estrutural que
+  não existe neste draw, sem assert e com motivo próprio. Reutiliza `ResolveSlotWord`, `NativeStorageEffects` e o
+  canal de saúde; não muda dono, thread, memo, alcance, comandos ou seleção por jogo. É correção da classificação e
+  do diagnóstico, não prova de que todos os candidatos M17 correspondam a dados válidos.
+- **Leitura e chamadores (verificado):** `MemoryManager::TryRead` conserva o corpo antigo, incluindo o shim só de u32;
+  `Read` conserva assert e zero na falha. A única busca de página continua em `GetPointer`. `StorageBufferBinding`
+  retorna nulo antes do memo na falta da palavra; zero mapeado conserva o motivo anterior. NVN conta a falta da palavra
+  de tamanho, continua o fallback de tamanho e usa aviso que não afirma binding nulo. Computação usa o mesmo caminho.
+  Não acrescenta checagem de tamanho do cbuf; a limitação de 7.9-D27 continua declarada.
+- **Sinais e testes (verificado):** motivo adicionado em enum, nome, saúde, relatório e leitor; a expressão do motivo
+  antigo continua lendo o primeiro `unmapped`. O harness instancia a ligação real sobre `FakeGpu::TryRead`, confere
+  falta/zero/valor, remapeamento e caminhos nativo/tabela/NVN/compute. O fake não testa `MemoryManager::TryRead` real;
+  isso está declarado em 7.9.60. Casos e mutações relatados correspondem ao diff.
+- **[D] 7.9-D28:** custo de `Read` depende de o MSVC expandir a chamada opcional; compilação bem-sucedida não prova
+  expansão. O modelo GCC/Clang de 7.9.60 também não prova o código do MSVC. A rodada FE contra a âncora registra saldo
+  +3,8% em tempo de quadro, uma partida por braço com draws/quadro diferentes em 0,5%; cobre triagem cumulativa,
+  não atribui custo a este item. Alternativa se aparecer regressão atribuível: preservar o corpo único com expansão
+  garantida, depois conferir o binário/medida. Não exige rodada exclusiva nem substitui 7.9-D26.
+- **Limite do contador (verificado):** `null so far: slot unmapped` inclui palavra NVN de tamanho ausente sem binding
+  nulo; desenho/relato e descrição do sinal declaram isso. Não interpretar o contador como total exato de bindings nulos.
+- **Fora do diff:** nenhum crítico novo. A conferência de imagem/contadores no Ocarina foi dispensada pelo usuário
+  para este marco (linha do marco em `windows-pending.md`); continua sem observação, não é resultado aprovado por jogo.
+
+**Rodou:** só leitura de desenho/diff, consumidores, teste e relatos; `git diff --check` limpo.
+**Não rodou:** storage 29 casos/18 execuções/180 mutações, health 11/489, back-stats 13/368, Python 34 e msvc-check 8/8
+já relatados; sem suspeita concreta para repeti-los. Sem compilação do produto, MSVC, GPU ou jogo nesta sessão; build
+MSVC e FE são relato do usuário sobre `547225b`. Este parecer não altera os gates antigos independentes de M17.
+
+#### 7.10.6 Rascunho do desenho: uma imagem nova não envia memória que ninguém vai ler, e o coletor tira primeiro o que foi substituído (planejador, 2026-11-11; classe contrato; espera revisão)
+
+**Problema verificado.** `JoinImages` chama `RefreshContents` em toda imagem nova (`texture_cache.h`, comentário
+`TODO: Only upload what we need`): um alvo de render criado com outro tamanho recebe a memória do jogo inteira antes de
+o jogo limpá-lo. A imagem de tamanho antigo não é resolvida como sobreposição (`ResolveOverlap` com tamanho estrito),
+fica como alias ou sobreposição ruim e só sai pelo coletor, que no modo normal **não** apaga imagem modificada pela GPU
+(`must_download`) e, acima do limite, a apaga com download e `Finish`. Efeito medido: 7.10.3 e 7.10.5.
+
+**Parte A, envio adiado (exata, sem relaxamento).** Uma imagem nova sem cópia de sobreposição a receber (nenhuma entrada
+em `join_copies_to_do` e nenhum alias) não passa por `RefreshContents` em `JoinImages`: continua `CpuModified`, e o
+envio acontece no primeiro `PrepareImage`, como já acontece com qualquer imagem marcada. Se esse primeiro uso for um
+clear completo de alvo de render (`UpdateRenderTargets`, `is_clear && IsFullClear`), `PrepareImage` com `invalidate` já
+limpa a marca sem enviar: o envio some exatamente quando o conteúdo ia ser coberto inteiro. Com cópias a receber, fica
+como hoje (o envio tem de vir antes das cópias). O conteúdo final é o mesmo de hoje em todos os casos.
+- A conferir na revisão: todo caminho que usa a imagem criada passa por `PrepareImage` antes de ler (views, blits de
+  `GetBlitImages`, DMA, `TryFindFramebufferImageView`), e o estado `Tracked`/não rastreada de uma imagem que fica
+  `CpuModified` depois de registrada é coerente com `WriteMemory` e `UntrackImage`.
+
+**Parte B, imagem substituída (mitigação declarada, `AGENTS.md` 4.1).** Uma imagem é **substituída** quando outra é
+criada no mesmo `gpu_addr`, com o mesmo formato, tipo, amostras, níveis e camadas e outra largura ou altura, e a antiga
+foi modificada pela GPU. A substituída: (1) é a primeira escolha do coletor, em qualquer modo, quando não é usada há N
+quadros (proposta: os 25 do modo de prioridade); (2) é apagada **sem download**.
+- **O que relaxa e para quem:** o conteúdo que só a GPU tinha, na forma antiga, não é escrito na memória do jogo. Só
+  importa a um jogo que redimensiona um alvo e depois lê pela CPU, ou amostra na forma antiga, o conteúdo de antes.
+- **Evidência:** 7.10.5 (300 MiB/s de imagens novas; memória de 4,4 para 13,5 GiB em 30 s; travadas com o teto baixo).
+- **Exato continua selecionável:** política L4 `superseded_images` com `collect` (padrão) e `keep` (hoje).
+- **Log e contadores:** valor efetivo na linha `[Policy]`; na linha `View resolution (P8)`, imagens marcadas como
+  substituídas, apagadas como substituídas e envios adiados que nunca aconteceram (clear completo primeiro).
+- **O que a derrubaria:** imagem errada num jogo de referência com `collect` e certa com `keep`; ou a memória
+  continuar subindo com ela ligada (o lixo é outro).
+
+**O que não muda:** a resolução de sobreposições e aliases; os limites e os modos do coletor para o que não é
+substituído; `WriteMemory`; o caminho acelerado e o assíncrono de envio; o padrão de `vram_usage_mode`.
+**Fora deste desenho, na fila:** teto proporcional à memória da placa; envio fora da thread de trás; os drenos
+`macro memory`; a repartição dos métodos fora de draw (P3).
+**Testes:** o cache de texturas não tem harness. A regra de substituição e a decisão "adia ou envia" saem para um
+cabeçalho puro (como `resolve_stats.h`), com casos e mutações; a fiação é conferida por leitura e pelo Windows.
+**Medidas (Windows):** Ocarina girando a câmera, `Conservative` e `Aggressive`: memória usada estável perto do patamar
+de parado, deleções "substituída", envios por segundo, `resolve`, quadros acima de 120 ms; imagem (sombras e o que usar
+alvos redimensionados). FE na praça contra a âncora. Bananza e Pokopia abrindo.
+**Perguntas ao revisor:** (1) a parte A é mesmo exata, ou há leitor da imagem recém-criada que não passa por
+`PrepareImage`; (2) o critério de "substituída" pega só alvos redimensionados, ou também um caso legítimo de duas
+formas vivas no mesmo endereço (atlas, níveis vistos como base); (3) apagar sem download pode deixar a memória do jogo
+pior do que hoje em algum caminho que a lê (DMA, `DownloadMemory` de vizinhos).
+
+#### 7.10.7 Parecer do desenho sobre `a491621` (revisor, 2026-11-11)
+
+**Veredito: bloqueado.** [B] abertos: **7.10-B1 a 7.10-B4**, juntos abaixo. Peça nova, classe contrato,
+rodada única; alcance: 7.10.6 sobre as medidas de 7.10.1 a 7.10.5, sem revisão do diff de diagnóstico P8.
+
+**Prioridade e contrato.** Atacar envios dispensáveis e retenção de formas antigas serve à prioridade de fazer o
+Ocarina rodar mais rápido e ao requisito de 8 GB; subir o teto sozinho não serve. Manter a decisão no cache de
+texturas da thread de trás e selecionar a concessão por política cabe no contrato de memória de
+`architecture-plan.md` 2.2 (verificado). A parte B pode ser mitigação de 4.1, sem exigir coerência perfeita de dados
+de imagem como condição de entrada. Isso não torna a parte A exata nem autoriza perder bytes de comandos.
+
+**Respostas às três perguntas (leitura em `a491621`).**
+
+1. **A não é exata como escrita.** Views de shader passam por `VisitImageView` → `PrepareImageView`; blits passam por
+   `PrepareImage` para origem e destino; a cópia DMA passa por `PrepareDmaImage` → `PrepareImage`. Uma imagem apenas
+   `CpuModified`, ainda sem escrita GPU, também não entra na aceleração por `DmaImageId` nem em `IsDownloadable`.
+   Porém `RescaleRenderTargets` pode chamar `ScaleUp` **antes** da preparação: é um leitor real (blit), não só uma
+   troca de metadados. E eliminar `RefreshContents` tira tanto os bytes quanto a inicialização Vulkan que ele fazia;
+   o braço `invalidate` não a repõe. Há ainda o clear parcial descrito em B1.
+   `TryFindFramebufferImageView` **não prepara**: `AccelerateDisplay`, tanto Vulkan quanto OpenGL, recebe o handle
+   diretamente. Os criadores atuais de views preparam antes de devolver o controle, sob o lock do cache; não achei
+   uma exposição adicional de uma view nova ainda pendente só por esse retorno. Isso não elimina B1/B2, nem permite
+   usar a apresentação como se fosse uma barreira de preparação (verificado por leitura, sem execução GPU).
+   O estado registrado/não rastreado é coerente: `WriteMemory` já retorna para `CpuModified`, as deleções só chamam
+   `UntrackImage` quando `Tracked`, e `StoreViewBank` recusa imagem `CpuModified`. Depois de um upload ou descarte
+   válido, `TrackImage` passa a protegê-la. Não identifiquei bloqueante nesse estado em si.
+2. **O predicado B não prova substituição.** Duas formas vivas no mesmo endereço podem satisfazê-lo. Nem a igualdade
+   dos campos listados nem 25 quadros sem uso provam que todos os bytes antigos foram cobertos. Por exemplo, duas
+   imagens lineares de mesma largura/pitch e alturas diferentes podem ser aliases no `JoinImages`; uma imagem
+   `Strong` exige tamanho exato no `FindImage`, permitindo criar a outra forma. `AddImageAlias` copia a interseção,
+   não a cauda da maior. Níveis vistos como base em endereços deslocados não satisfazem a igualdade de endereço;
+   isso não torna o predicado exclusivo de alvos redimensionados. É uma escolha de descarte, com perda admitida,
+   a delimitar e declarar como tal (D1), sujeita ao limite obrigatório B3.
+3. **Sim, apagar sem download pode piorar a memória do jogo.** O coletor atual preserva uma imagem descarregável sem
+   `BadOverlap` no modo normal e faz download antes de apagá-la sob pressão. `DownloadMemory` visita as imagens
+   registradas e as baixa em ordem de `modification_tick`. Depois da remoção não encontra a versão antiga; um vizinho
+   não restaura uma cauda que não cobre. DMA pode perder a origem acelerável e cair sobre bytes antigos da memória.
+   Para leituras de dados pela CPU/shader essa é a concessão possível de B; para comandos, é B3. O coletor já pode
+   descartar `BadOverlap` sem download: isso não é evidência de que todos os demais candidatos sejam descartáveis.
+
+**Bloqueantes (todos desta peça).**
+
+- **[B] 7.10-B1 — `is_clear && IsFullClear` não garante sobrescrita integral da imagem.** `IsFullClear`
+  (`texture_cache.h:3078`) confere níveis/camadas e scissor, mas não quais attachments, canais ou aspectos serão
+  escritos. `UpdateRenderTargets` (`:502`) aplica `invalidate` a todos os alvos ligados; `RasterizerVulkan::Clear`
+  (`vk_rasterizer.cpp:717`) limpa só `clear_surface.RT`, respeita R/G/B/A, Z/S e máscara de stencil, e limita a área
+  ao framebuffer. Contraexemplo: imagem RGBA nova, sem aliases/cópias, clear só de R com scissor desligado.
+  Hoje o envio preserva G/B/A; pelo rascunho esses canais nunca são inicializados. Um segundo alvo ligado mas não
+  limpo também perde o envio. O teste geométrico insuficiente é preexistente, mas A o expõe em toda criação elegível;
+  não é achado independente. **Fecha quando:** o desenho só dispensa bytes comprovadamente cobertos pelo clear
+  efetivo, preservando os demais, com casos de canais/aspectos parciais, outro attachment e área efetiva menor que a
+  imagem. Não exige escolher aqui a implementação dessa prova.
+- **[B] 7.10-B2 — faltam a inicialização do recurso e o leitor anterior a `PrepareImage`.** A imagem Vulkan nasce
+  `UNDEFINED` (`vk_texture_cache.cpp`, `MakeImage`); `Image::UploadMemory` inicializa e faz a transição, e o ramo MSAA
+  sem upload usa `TransitionImageLayout`. O braço `PrepareImage(invalidate)` (`texture_cache.h:2730`) só muda flags
+  e rastreio. Mesmo um clear integral válido passa a usar uma imagem sem essa transição, enquanto o render pass
+  declara `initialLayout = GENERAL` (`vk_render_pass_cache.cpp`, `AttachmentDescription`). Com escala ativa,
+  `RescaleRenderTargets` → `Image::ScaleUp` → `BlitScale` pode ainda ler a original antes da preparação, assumindo
+  `GENERAL` como layout de origem. Não basta que um envio posterior reconstrua os pixels. **Fecha quando:** o
+  contrato distingue envio de bytes de inicialização/layout e cobre o clear sem upload e o rescale anterior ao uso,
+  preservando os caminhos MSAA/acelerado/assíncrono anunciados. A verificação deve alcançar essas operações reais;
+  um teste só de "adia ou envia" não demonstra esse requisito.
+- **[B] 7.10-B3 — B pode apagar a única versão que um leitor de comandos precisa.** Nada no predicado distingue
+  destino de render de outra imagem modificada pela GPU, nem prova que a forma nova cobriu a antiga. No caso das
+  duas formas lineares acima (por exemplo RGBA 64×64 e 64×32, pitch de 256 B), a cauda GPU da maior pode conter
+  palavras que serão lidas após os N quadros; criar a menor não sobrescreve as linhas 32 a 63.
+  `Maxwell3D::ReadMacroMemory` e `RefreshParametersImpl` (`maxwell_3d.cpp:258,266`) chamam `MemoryManager::ReadBlock`
+  com os caches; este chama `RasterizerVulkan::FlushRegion` → `TextureCache::DownloadMemory`. Hoje esse caminho
+  pode obter a cauda da imagem maior; apagá-la sem preservar os bytes torna a mesma leitura silenciosamente antiga.
+  É contraexemplo deduzido do código, não ocorrência afirmada no Ocarina. A exceção de 4.1 permite dado CPU/shader
+  relaxado, **não parâmetros de macro, listas ou argumentos indiretos**. **Fecha quando:** o desenho garante uma
+  fonte exata para esses consumidores mesmo depois do descarte, ou restringe o descarte por uma condição que prove
+  que não elimina a versão necessária; com caso de perda da cauda seguido de leitura de comando. O simples `keep`
+  selecionável não protege quem está no padrão `collect`.
+- **[B] 7.10-B4 — falta o registro obrigatório da mitigação no handoff do planejador.** A parte B já traz evidência,
+  perda declarada, `collect` como padrão para reduzir pressão/custo, retorno `keep`, log efetivo, contadores e
+  falsificadores. Porém `handoff-planner.md` 5 não contém essa mitigação; 4.1 exige esse registro além do doc do item.
+  **Fecha quando:** o planejador registrar a decisão de 7.10, com fonte e falsificador, nessa seção, coerente com
+  o alcance final e com a preservação de comandos de B3. Não há regressão medida em outro jogo que exija decisão
+  do usuário nesta revisão.
+
+**Deixas para o fechamento; não voltam como nova rodada de desenho.**
+
+- **[D] 7.10-D1 — nome, alcance e validade da marca.** A heurística admite duas formas vivas e `GpuModified` não
+  significa exclusivamente alvo de render. Declarar todos os leitores/destinos afetados, inclusive DMA, aliases,
+  formas lineares/3D e apresentação, ou delimitar a elegibilidade. Fechar quando uma marca nasce, deixa de valer
+  após reuso/escrita/remapeamento e como identifica o mesmo backing/canal, em vez de só um número de endereço.
+  Alternativa: tratar a marca como candidata à coleta, sem afirmar que a versão morreu. Preservar os caminhos de
+  `DeleteImage` que invalidam views/bancos e retêm recursos de downloads já enfileirados; 25 quadros de LRU não
+  substituem a validade dos recursos em trânsito (verificado: esses mecanismos já existem).
+- **[D] 7.10-D2 — 8 GB é critério de aceitação, ainda não uma conclusão medida.** Em `062734` os 4.438 MiB são o
+  uso parado; os contadores agregados não identificam o conjunto vivo máximo ao girar, nem quantos bytes a regra B
+  alcança. Assim, a conclusão de 7.10.5 e da linha histórica do registro de que todo o resto é lixo excede a medida.
+  O crescimento e a pressão são medidos; o patamar vivo de ~4,4 GiB é hipótese. Fechar o roteiro com orçamento de
+  ~7 GiB para a placa de 8 GB, mantendo o teto baixo, girando e retornando às vistas por tempo suficiente para passar
+  vários ciclos de coleta; uso estabilizado com folga, sem expulsar/recriar continuamente as mesmas formas nem
+  corromper a imagem. `Aggressive` na placa de 16 GB é contraste, não a aprovação desse requisito. Separar bytes
+  candidatos/retirados de uso real do driver (inclui outros recursos e destruição adiada); se a hipótese falhar,
+  o conserto de 8 GB continua pendente, sem substituir a meta por aumento de teto.
+- **[D] 7.10-D3 — custo e prioridade da coleta.** N=25 é idade proposta, não medida do melhor compromisso.
+  `RunGarbageCollector` gasta seu orçamento também em candidatos recusados; conferir que imagens antigas preservadas
+  não impedem chegar às substituídas. Fazer a escolha uma vez na criação e usar a estrutura de coleta, sem varrer
+  todos os aliases por draw, cabe melhor no dono atual; a forma é decisão do codador/fechamento. Medir o caminho
+  frequente no FE da praça (7.10.3: ~3.762 draws/quadro) e Ocarina, contra as âncoras, com log de política em ambos;
+  A/B do padrão antes do `main`, sem prometer ganho a partir das partidas de caminhos diferentes de 7.10.3/5.
+- **[D] 7.10-D4 — testes que discriminem o comportamento.** Além do classificador puro, incluir os contraexemplos
+  B1/B2/B3 na fiação que realmente consome a imagem: clear integral dispensa bytes, clear parcial os preserva,
+  primeiro sample/blit/DMA observa o conteúdo devido, escala/layout têm a ordem correta e comando não perde sua
+  fonte. Cobrir reuso da forma antiga e download pendente durante coleta. Mutar a decisão e a chamada que a aplica;
+  a preferência por um cabeçalho puro não prova a inicialização ou o consumidor real. Não se pede repetir as
+  contagens/mutações do P8 já registradas.
+
+**Fora da peça:** nenhum bloqueante independente aberto; B1 é preexistente exposto pela proposta. Não foi feita
+auditoria geral dos backends ou do diagnóstico. **Rodou:** só leitura do código, dos docs e dos logs comprimidos
+`062001`/`062734` já arquivados em `docs/logs/2026-11-11-p8-d0ae8a1/`; `git diff --check`.
+**Não rodou:** harnesses, build, mutações, jogo, GPU ou A/B novos: a peça é desenho, os contraexemplos acima são de
+leitura e não há implementação nova para executar; não foram repetidas as execuções relatadas em 7.10.1 a 7.10.5.
+
+**Conferência complementar solicitada pelo usuário (2026-11-11):** relidos os caminhos de unmap/junção que
+chamam `UntrackImage`, a criação das duas formas lineares (`FindImage`/`AddImageAlias`), a sincronização de aliases
+e a inicialização Vulkan. Mantidos B1 a B4 e D1 a D4; nenhum achado adicional nesta conferência por leitura.
+B4 é obrigação documental de 4.1; B1 a B3 são os impedimentos técnicos. A eficácia no orçamento de 8 GB continua
+por demonstrar conforme D2, sem ser tratada como resultado do experimento de teto alto.
+
+#### 7.10.8 Delta de 7.10-B1 a B4: a decisão é tomada na criação por um clear que cobre a imagem; nada fica relaxado (planejador, 2026-11-11; sobre `8100a4c`; classe contrato; volta ao revisor só pelos [B])
+
+Os quatro bloqueantes de 7.10.7 são aceitos. O rascunho de 7.10.6 fica **substituído inteiro** por esta seção: as duas
+partes mudam de mecanismo, e a mitigação da parte B é **retirada**. Decisão do usuário (2026-11-11): a máquina dele
+fica em `vram_usage_mode: Conservative`, para o conserto ser medido no teto de 7 GiB.
+
+**Ideia única.** O caso medido é um alvo de render criado com outro tamanho e limpo em seguida. Num clear que escreve
+**todos** os bytes de uma imagem, duas coisas são verdade no hardware: os bytes que estavam na memória daquela imagem
+não importam mais, e qualquer imagem cuja memória esteja toda dentro dela foi sobrescrita. As duas decisões são tomadas
+**na criação da imagem pelo clear**, dentro de `JoinImages`, e em nenhum outro momento: não há estado adiado, marca
+persistente nem mudança no coletor.
+
+- **Predicado "o clear cobre a imagem" (fecha 7.10-B1).** Calculado por alvo, pelo rasterizador, com os mesmos
+  registradores que `RasterizerVulkan::Clear` usa para gravar o clear, e passado ao cache junto do pedido do alvo. Vale
+  para o alvo de cor de índice `clear_surface.RT` quando R, G, B e A estão ligados; vale para o alvo de profundidade
+  quando o clear escreve todos os aspectos que o formato tem (Z; e S com máscara de stencil inteira, se o formato tem
+  stencil). Em todos os casos: a imagem a criar tem um nível; o clear alcança todas as suas camadas; a área efetiva do
+  clear (scissor, se ligado, e área do framebuffer) contém a largura e a altura inteiras da imagem; uma amostra por
+  texel ou o caminho que o backend limpa por inteiro. **Qualquer dúvida é "não cobre".** Outro alvo ligado e não limpo,
+  canal ou aspecto parcial e área menor dão "não cobre", e a imagem é criada e enviada como hoje. O `IsFullClear` e o
+  `invalidate` das imagens que **já existiam** não mudam (o defeito preexistente que B1 aponta neles vira item à parte,
+  7.10-D5 abaixo).
+- **Criação por clear que cobre (fecha 7.10-B2).** Em `JoinImages`, quando o pedido traz o predicado verdadeiro e a
+  imagem nova não tem cópia de sobreposição nem alias a receber, no lugar de `RefreshContents` ela é **inicializada sem
+  bytes**: `runtime.TransitionImageLayout`, a mesma chamada do ramo MSAA sem envio; a marca `CpuModified` sai e a imagem
+  passa a `Tracked`, como depois de um envio. A imagem sai de `JoinImages` no mesmo estado de recurso que tem hoje,
+  então o `RescaleRenderTargets` que vem antes do `PrepareImageView` encontra uma imagem inicializada (o conteúdo que
+  ele copia é indefinido e vai ser limpo). Com cópia ou alias a receber, tudo como hoje.
+- **Imagens sobrescritas (substitui a parte B; fecha 7.10-B3).** Na mesma criação, toda imagem registrada cuja faixa
+  de memória do jogo (`cpu_addr` a `cpu_addr_end`) está **inteira dentro** da faixa da imagem nova é apagada, sem
+  download, pelo `DeleteImage` de sempre (que já invalida views e bancos e retém recursos de downloads enfileirados).
+  É exato: o clear escreve todos esses bytes, e a fonte deles passa a ser a imagem nova, que fica registrada e
+  modificada pela GPU; um leitor de comando (`ReadMacroMemory`, `RefreshParametersImpl`) que peça a faixa a recebe por
+  `DownloadMemory` da imagem nova. **Uma imagem maior que a nova, ou que passa da faixa dela, não é tocada:** a cauda
+  continua tendo a única versão dos seus bytes (o contraexemplo de B3), e ela segue as regras de hoje. Imagem esparsa,
+  remapeada ou em decodificação assíncrona também não é tocada.
+- **Condição de segurança da ordem:** a criação sem bytes e a deleção só valem se o clear for de fato gravado depois
+  de `UpdateRenderTargets`. O codador confere todas as saídas de `RasterizerVulkan::Clear` (e do `Clear` do OpenGL)
+  depois desse ponto; se existir saída sem gravar o clear, **para e relata**.
+- **7.10-B4:** não há mais mitigação: nada do desenho relaxa dado nem comando, e não existe política nova. Não entra
+  em `handoff-planner.md` 5; a retirada fica dita aqui.
+- **O que não muda:** o coletor, seus modos e limites; `IsFullClear` e `PrepareImage`; a resolução de sobreposições e
+  aliases; os caminhos de envio (acelerado, assíncrono, MSAA); `vram_usage_mode`.
+
+**Deixas de 7.10.7, decididas.**
+- **D1 (nome e validade da marca): sem objeto.** Não há marca; a decisão é do instante da criação.
+- **D2 (8 GB é critério, não conclusão): incorporada.** Retiro de 7.10.5 a frase "o conjunto vivo é ~4,4 GiB e cabe em
+  8 GB": o medido é o crescimento e a pressão; o patamar vivo é **hipótese**. Aceitação no Windows, com `Conservative`:
+  Ocarina girando e voltando às mesmas vistas por tempo de vários ciclos de coleta; memória usada estável abaixo do
+  limite esperado (4.710 MiB) ou, se acima, sem recriação contínua da mesma forma; imagem certa. Se a imagem maior que
+  sobra (a "escada" de tamanhos decrescentes) ainda encher a memória, o conserto de 8 GB continua pendente e isso é
+  dito, sem trocar a meta por subir o teto.
+- **D3 (custo e prioridade da coleta): sem objeto para o coletor,** que não muda. Custo novo: o predicado, uma vez por
+  clear; a varredura das imagens dentro da faixa, só quando uma imagem é criada por clear que cobre (usa o
+  `ForEachImageInRegion` que `JoinImages` já percorre). Medida: FE na praça contra a âncora; Ocarina.
+- **D4 (testes que discriminem): incorporada em parte.** Os dois predicados (cobertura do clear; faixa contida) saem
+  para um cabeçalho puro com casos e mutações: canal parcial, só Z num formato com stencil, máscara de stencil parcial,
+  outro índice de alvo, scissor menor, área do framebuffer menor, duas camadas, dois níveis; faixa igual, contida,
+  maior, deslocada. A fiação (a chamada de `TransitionImageLayout`, a ordem com o rescale, a deleção) é conferida por
+  leitura na revisão do diff e por contadores no Windows: **o cache de texturas não tem harness, e criar um não cabe
+  neste item.** Fica dito como limite, não como cobertura.
+- **7.10-D5 (novo, do planejador, a partir de B1):** o `invalidate` de `UpdateRenderTargets` para imagens existentes
+  usa só a geometria (`IsFullClear`) e descarta as marcas de um alvo que o clear não escreve inteiro. Preexistente,
+  deduzido, sem ocorrência medida: item aberto atrás deste (`handoff-planner.md` 5).
+
+**Contadores (linha `View resolution (P8)`):** alvos criados por clear que cobre (sem envio) e seus bytes; alvos
+criados por clear que não cobre, por motivo (canal ou aspecto, área, camadas ou níveis, cópia ou alias a receber);
+alvos criados fora de clear; imagens apagadas por estarem dentro da faixa, e seus bytes.
+**Medidas (Windows, `Conservative`):** as de D2; envios por segundo e `resolve` ao girar; quadros acima de 120 ms;
+FE contra a âncora; Bananza e Pokopia abrindo.
+**O que derrubaria:** os alvos novos do Ocarina não nascem de um clear que cobre (os contadores dizem qual motivo), ou
+nascem e a memória continua subindo: o lixo é outro, e o desenho seguinte parte desses números.
+**Pare se (codador):** saída do `Clear` sem gravar depois de `UpdateRenderTargets`; imagem criada pelo caminho de alvo
+de render que outro leitor alcance antes de o clear ser gravado; `TransitionImageLayout` indisponível no OpenGL de
+forma equivalente.
+
+#### 7.10.9 Parecer do delta de 7.10-B1 a B4 sobre `7ec21ed` (revisor, 2026-11-11)
+
+**Veredito: bloqueado.** [B] aberto: **7.10-B3**. **B1, B2 e B4 fechados no desenho.** Alcance: apenas
+7.10.8 (substituto integral de 7.10.6), os bloqueantes e os caminhos que a correção toca.
+
+- **B1 fechado (verificado por leitura):** o predicado por alvo agora exige canais/aspectos, máscara, camadas,
+  níveis, amostras e área efetiva, com recusa na dúvida. Dispensa o envio somente para a imagem nova coberta;
+  os casos parcial e de outro attachment preservam o envio. A condição de gravar o clear e a recusa se algum
+  leitor alcançar a imagem antes dele fazem parte do contrato, a conferir na implementação.
+- **B2 fechado (verificado por leitura):** `TransitionImageLayout` inicializa o recurso e transita de `UNDEFINED`
+  para `GENERAL` (`vk_texture_cache.cpp`, `TextureCacheRuntime::TransitionImageLayout`), sem enviar bytes.
+  Com flags/rastreio ajustados como descrito, o rescale anterior à preparação pode copiar conteúdo indefinido
+  legalmente, que o clear integral sobrescreverá. O equivalente OpenGL permanece condição explícita de entrega.
+- **B4 fechado:** a mitigação e sua política foram retiradas. O desenho pretende preservar dados e comandos;
+  corrigir a prova de B3 é requisito desse mecanismo exato, não autorização de descarte relaxado.
+
+**Bloqueante remanescente.**
+
+- **[B] 7.10-B3 — conter a faixa alocada não prova que o clear sobrescreve os bytes da antiga.**
+  `ImageBase::cpu_addr_end` inclui `CalculateGuestSizeInBytes`; para block-linear, esse tamanho inclui GOBs e
+  padding (`util.cpp`, `CalculateLevelSize`). O clear cobre texels, não todo o padding da alocação. Contraexemplo
+  deduzido do código: no mesmo endereço, antiga linear RGBA 16×1, pitch 64 B, modificada pela GPU; nova block-linear
+  RGBA 1×1, um nível/camada/amostra e blocos de altura/profundidade zero. A antiga ocupa 64 B, contidos nos 512 B
+  do GOB da nova; o clear completo da nova escreve apenas o texel de 4 B. Os bytes 4 a 63 continuam necessários.
+  O caso alcança a criação sem cópias/aliases: `JoinImages::region_check` recusa a junção entre linear e
+  block-linear. `FullDownloadCopies` da nova só baixa o texel; `SwizzleBlockLinearImage`/`SwizzleTexture`
+  (`util.cpp`, `textures/decoders.cpp`) preservam os demais bytes da memória do jogo, que podem estar antigos.
+  Apagar a antiga elimina a fonte GPU desses bytes: um `ReadMacroMemory` em endereço+4 não os recupera pela nova.
+  **Fecha quando:** a regra provar cobertura dos bytes válidos da imagem apagada pelo clear e capacidade da nova
+  fonte de publicá-los, considerando layout/padding, ou preservar a fonte dos bytes não cobertos. A contenção de
+  intervalos sozinha não basta; incluir esse contraexemplo no teste da decisão de descarte.
+
+**Duas formas lineares de B3 anterior:** a regra nova protege corretamente a maior RGBA 64×64 (16.384 B)
+quando a nova é 64×32 (8.192 B), ambas com pitch 256 B: não há contenção. No sentido inverso, a menor está contida
+em linhas efetivamente cobertas pelo clear da maior. Esse caso foi resolvido; não demonstra o caso geral acima.
+
+**D1 a D4:** nenhuma decisão ficou infiel ao alcance declarado: não há marca nem alteração do coletor; 8 GB continua
+critério a medir em `Conservative`, não conclusão dos 4,4 GiB parado; custo de criação e FE permanecem devidos;
+D4 foi explicitamente incorporada em parte, com a limitação da fiação dita. Não reabertas nem criadas novas deixas.
+
+**Rodou:** só leitura do delta e do código citado; `git diff --check`. **Não rodou:** build, harness, mutações,
+GPU, jogo ou A/B: desenho sem implementação; nenhum teste relatado repetido. Nenhum bloqueante independente novo.
+
+#### 7.10.10 7.10-B3 depois do delta: divergência levada ao usuário (planejador, 2026-11-11; sobre `13d4a3d`)
+
+B1, B2 e B4 fechados em 7.10.9. **7.10-B3 continua aberto depois da revisão do delta**; pela regra de `AGENTS.md` 2
+não há terceira rodada entre os papéis: os dois lados vão ao usuário.
+
+- **O que o revisor mostrou, e eu aceito como fato:** a faixa de memória de uma imagem inclui o enchimento do layout
+  (blocos de 64 B por 8 linhas no block-linear), e um clear escreve texels, não o enchimento. Uma imagem antiga cuja
+  faixa cabe na nova pode ter bytes válidos que, no layout da nova, caem no enchimento e não são escritos pelo clear.
+- **O que isso faz ao caso medido (conferido por conta, hipótese até haver teste):** com o mesmo formato e a mesma
+  altura de bloco, o byte de um texel depende da largura da imagem. Trocando a largura, blocos válidos da antiga caem na
+  última coluna de blocos da nova, que só é inteira quando a largura nova é múltipla de 16 texels (4 B por texel). Dos
+  14 lados medidos da imagem campeã (1179 a 1919, 7.10.1), **nenhum** é múltiplo de 16. Uma regra que só apaga com
+  cobertura provada byte a byte quase nunca apagaria no Ocarina: seria exata e inútil.
+- **O que sobra em disputa:** os bytes da imagem antiga que caem no enchimento da nova. No hardware eles guardam o
+  conteúdo antigo do alvo (valores de profundidade); apagando a antiga sem download, a memória do jogo fica com o que
+  já tinha ali. **Revisor:** um leitor de comando (`ReadMacroMemory`, `RefreshParametersImpl`) pode pedir esses bytes, e
+  `AGENTS.md` 4.1 não deixa relaxar comando; logo é [B]. **Planejador:** é dado produzido por render num alvo que o
+  jogo acabou de redimensionar e limpar, não um comando; um comando morar no enchimento de um alvo de profundidade é
+  dedução sem ocorrência, e a regra dos comandos pode ser guardada com um alarme em vez de proibir o descarte.
+- **As três saídas:**
+  1. **Apagar com alarme (recomendação do planejador).** A imagem contida é apagada na criação pelo clear que cobre; os
+     intervalos de bytes não cobertos ficam numa lista curta até a próxima escrita na faixa; uma leitura de comando que
+     os toque gera `LOG_ERROR` e contador (nada falha em silêncio) e passa a ser o gatilho para sair deste modo. Entra
+     como mitigação de 4.1 **de dado**, com o exato selecionável por política (`keep`) e registro em
+     `handoff-planner.md` 5. Custo: nenhum download.
+  2. **Só apagar com cobertura provada.** Exato, sem mitigação. No Ocarina não age (acima): a memória continua
+     enchendo e o coletor continua apagando com download e `Finish`.
+  3. **Baixar a antiga antes de apagar.** Exato. Custa a leitura da GPU e o desentrelaçamento de ~10 MiB por imagem, a
+     até 30 por segundo, na thread de trás: troca um custo por outro.
+- **O que não está em disputa e segue igual nas três:** o predicado do clear (B1) e a criação sem bytes com
+  `TransitionImageLayout` (B2), que já tiram o envio de ~10 MiB por alvo novo.
+
+#### 7.10.12 Relato: passo 1, alvo criado por clear que cobre nasce sem os bytes do jogo; contadores na linha P8 (codador, 2026-11-11; `49c0f96..61bbd0e`)
+
+Dois commits: `37fe178` (cabeçalho puro, casos, harness) e `61bbd0e` (fiação e contadores). Nenhuma imagem é apagada.
+Base do prompt: `6bb4c84`; a faixa foi rebaseada sobre `49c0f96` (só documentos), e o que rodou abaixo rodou antes do
+rebase, sobre os mesmos arquivos de `src` e `tools` (`git diff` vazio entre as duas pontas nesses caminhos).
+
+**O que mudou.**
+- **Predicado puro** (`video_core/texture_cache/clear_cover.h`, `ClearCover::Evaluate`): recebe o que o clear escreve
+  (`Clear`), a área que todos os alvos ligados têm (`Area`) e a forma da imagem a criar (`Target`); devolve `Covers` ou o
+  primeiro motivo, nesta ordem: canal ou aspecto (inclui alvo que o clear não escreve: outro índice de cor, profundidade num
+  clear só de cor), camadas ou níveis (mais de um nível, 3D, camada que o clear não alcança), área (retângulo ou área do
+  framebuffer menor que a imagem, mais de uma amostra, imagem sem texels). Máscara de stencil inteira é exatamente `0xFF`.
+  `RangeInside` é o segundo predicado de D4 (faixa contida), usado só para contar.
+- **Quem preenche.** `Clear`: cada rasterizador, antes de `UpdateRenderTargets`, com os registradores que o seu próprio
+  `Clear` lê (`MakeClearCover` em `vk_rasterizer.cpp` e em `gl_rasterizer.cpp`). `Area` e `Target`: o cache
+  (`TextureCache::ClearCoverArea`, `IsCreatedByCoveringClear`), que é quem monta o framebuffer e conhece a imagem criada.
+- **Caminho no cache.** `UpdateRenderTargets(is_clear, clear_cover)` guarda o ponteiro em `render_target_clear` só durante
+  `RescaleRenderTargets` (onde `FindColorBuffer` e `FindDepthBuffer` rodam); dali ele desce como argumento
+  (`RenderTargetRequest`) por `FindRenderTargetView`, `FindOrInsertImage`, `InsertImage` e `JoinImages`. Os outros
+  chamadores dessas funções passam nulo e não mudam.
+- **Criação sem bytes.** Em `JoinImages`, no lugar de `RefreshContents`: quando o predicado vale e `join_copies_to_do`,
+  `join_left_aliased_ids` e `join_right_aliased_ids` estão vazios, a marca `CpuModified` sai, `TrackImage`, e
+  `runtime.TransitionImageLayout`, na mesma ordem do ramo MSAA de `RefreshContents`. Sobreposição sem cópia nem alias
+  (`join_bad_overlap_ids`) não impede: ela não entrega conteúdo à imagem nova. Senão, `RefreshContents` como antes.
+- **Contadores** (`BackStats::shared`, só com as estatísticas ligadas), item **(9)** da linha `View resolution (P8)`:
+  alvos criados por clear que cobre e KiB não enviados; por clear que não cobre, por motivo (canal ou aspecto; camadas ou
+  níveis; área, amostras ou clear que pode não rodar; cópia ou alias a receber); alvos criados fora de clear; imagens
+  registradas com a faixa inteira dentro de um alvo criado por clear que cobre, e seus bytes de memória do jogo (fora as
+  esparsas, remapeadas e em decodificação assíncrona, como no passo 2). A imagem nova ainda não está registrada nesse
+  ponto e não se conta.
+
+**Saídas do `Clear` depois de `UpdateRenderTargets` (verificado por leitura em `61bbd0e`).**
+- **Vulkan** (`RasterizerVulkan::Clear`), três retornos antes do fim:
+  1. `clamp_rect_to_render_area` falso (retângulo vazio depois do recorte): **não ocorre com o predicado verdadeiro.** O
+     predicado exige origem em zero e extensão maior ou igual à da imagem, com `GetScissorState` sem escala (a mesma
+     função do `Clear`); a escala preserva a origem zero e a função de escala do scissor nunca fica abaixo de
+     `ResolutionScalingInfo::ScaleUp`. A área do framebuffer é `min(surface_clip, anexos)` (`Framebuffer::CreateFramebuffer`);
+     `ClearCoverArea` calcula o mesmo mínimo pelos registradores e devolve zero se a área reescalada arredondar para zero,
+     que é o único jeito de `render_area` zerar com alvo de tamanho não nulo.
+  2. `!use_depth && !use_stencil`, depois do clear de cor: o predicado do alvo de profundidade é falso (nenhum aspecto).
+  3. `aspect_flags == 0`: só sem aspecto pedido que o formato tenha; predicado falso.
+  Os caminhos parciais (`blit_image.ClearColor`, `blit_image.ClearDepthStencil`) só rodam com canal ou máscara parcial,
+  predicado falso. O clear adiado (`Scheduler::DeferColorClear`, `DeferDepthStencilClear`) só é desfeito por
+  `RealizeDeferredClear`, que `EndRenderPass`, `RequestRenderpass` e `FlushDeferredClear` chamam antes de qualquer outro
+  comando; `NotifySegment`, `CounterEnable` e `UpdateViewportsState`, entre o teste de `IsRenderPassActive` e o `Defer`, não
+  abrem render pass (`vk_query_cache.cpp` só pede contexto fora de render pass).
+- **OpenGL** (`RasterizerOpenGL::Clear`): nenhum retorno depois de `UpdateRenderTargets`.
+- **Achado fora da letra do desenho, tratado como dúvida: renderização condicional do host.** Com
+  `Maxwell3D::HostConditionalRendering()` verdadeiro, `DrawManager::Clear` não filtra o clear e o Vulkan o grava sob
+  `VK_EXT_conditional_rendering`: `vkCmdClearAttachments` só executa se a condição valer (o clear adiado, por `loadOp`,
+  não é afetado). É um clear gravado que pode não rodar. Não é uma saída do código do `Clear`, e a regra "qualquer dúvida é
+  não cobre" o resolve sem escopo novo: os dois `MakeClearCover` devolvem retângulo vazio nesse estado (motivo "área").
+  `HostConditionalRendering()` só é verdadeiro com condição real (`QueryCacheBase::AccelerateHostConditionalRendering`
+  devolve falso para sempre/nunca), então isso não desliga o caminho comum. **Peço ao revisor conferir este ponto.**
+- **Outras dúvidas resolvidas como "não cobre":** `clear_control.use_viewport_clip0` (nenhum backend aplica);
+  OpenGL com `rasterize_enable == 0` (`GL_RASTERIZER_DISCARD` faz o driver ignorar clears); OpenGL com
+  `rt_control.Map(RT) != RT` (o `glClearBufferfv(GL_COLOR, RT)` escreve o anexo mapeado, o Vulkan usa o slot `RT` direto);
+  OpenGL com mais de uma camada (o `Clear` ignora `layer_count`); algum alvo ligado pitch-linear (`FindImage` casa imagem
+  linear existente com tamanho arredondado, `IsPitchLinearSameSize`: o anexo pode ser menor que o registrador diz).
+- **Leitor antes do clear:** entre a criação e a gravação, na mesma thread e sob `texture_cache.mutex`, só `ScaleUp`/
+  `ScaleDown` (cópia de conteúdo indefinido de imagem inicializada, aceito em 7.10.9 B2) e `PrepareImageView`, que não lê
+  bytes (`RefreshContents` sai no teste de `CpuModified`; a imagem não tem alias). Nenhuma condição de "Pare se".
+- **`TransitionImageLayout` no OpenGL:** existe e é vazio (`gl_texture_cache.h`); o OpenGL não tem layout e a textura já
+  nasce com armazenamento. É o que o ramo MSAA de `RefreshContents` já usa nesse backend. Equivalente; não parei.
+
+**Verificado na nuvem.**
+- `sh tools/clear-cover-harness/run.sh`: 24 casos, 57 asserções, `-O2` e ASan+UBSan, ordem declarada e aleatória (sementes
+  11 e 12): tudo passa. Casos de D4 presentes: canal parcial, só Z com stencil, máscara parcial, outro índice, scissor
+  menor, área do framebuffer menor, duas camadas, dois níveis; faixa igual, contida, maior, deslocada.
+- `sh tools/clear-cover-harness/mutants.sh`: 41 mutações, todas derrubadas por asserção; controle sem mutação 0 de 24;
+  cada um dos 24 casos é derrubado por pelo menos uma mutação.
+- `sh tools/msvc-check/run.sh 6bb4c84`: `8 file(s): 6 checked, 0 partial, 2 not checked, 0 failed; 0 finding(s)`.
+- Sonda fora do repositório (não é harness, não conta como rodada): as quatro funções novas que a nuvem não compila no
+  lugar (`MakeClearCover` dos dois backends, `ClearCoverArea`, `IsCreatedByCoveringClear`), extraídas do texto real e
+  compiladas com `clang -fsyntax-only` e os avisos do `msvc-check` contra `maxwell_3d.h`, `image_base.h` e
+  `back_thread_stats.h` reais: nenhum erro ou aviso nas linhas delas.
+
+**Não verificado na nuvem (limite dito em 7.10.8, D4).** A fiação não tem harness: quem preenche as estruturas, a chamada
+de `TransitionImageLayout`, a ordem com o rescale e os contadores são leitura e Windows.
+
+**Não compilou na nuvem:** `vk_rasterizer.cpp` e `gl_rasterizer.cpp` (`not checked`); os corpos de template de
+`texture_cache.h` (analisados sem instanciar). `back_thread_stats.cpp` e os cabeçalhos passaram pelo `msvc-check`.
+
+**Só o Windows confirma:** o build; item (9) no Ocarina girando a câmera, em `Conservative` (cobre contra os outros
+motivos, KiB não enviados, bytes de imagens contidas por segundo); envios por segundo e `resolve` contra `d0ae8a1`; imagem
+certa no Ocarina; FE na praça contra o `d0ae8a1` do mesmo dia; Bananza e Pokopia abrindo. OpenGL: sem rodada prevista.
+
+**Custo.** Por clear (não por draw): montar `Clear` (leituras de registrador; no Vulkan, um `GetScissorState` a mais com
+scissor ligado) e dois armazenamentos de ponteiro. Por imagem criada: um teste de ponteiro; se for alvo de render dentro de
+clear, `ClearCoverArea` (até nove `ImageInfo`) e o predicado. Com as estatísticas ligadas, mais uma varredura
+`ForEachImageInRegion` por alvo criado por clear que cobre. Com tudo desligado continuam: o `MakeClearCover` por clear e o
+teste de ponteiro por criação. Não medido; a medida é a rodada acima.
+
+**Lacunas locais decididas.**
+- O predicado foi partido em três estruturas e a área do framebuffer é calculada pelo cache, não pelo rasterizador: o
+  cache é quem define o tamanho do framebuffer (`render_targets.size`) e quem conhece a imagem criada.
+- Uma amostra por texel é exigida sempre (a alternativa "ou o caminho que o backend limpa por inteiro" de 7.10.8 não foi
+  usada): com MSAA os tamanhos dos registradores e dos anexos deixam de ser comparáveis.
+- Com cópia ou alias a receber **e** predicado falso, o contador registra o motivo do predicado.
+- Os bytes das imagens contidas são os de memória do jogo (`guest_size_bytes`), não a conta do coletor.
+- Harness novo `tools/clear-cover-harness`, casos em `src/tests/video_core/clear_cover.cpp` (entram no `tests.exe`).
+
+#### 7.10.13 Parecer do delta do passo 2 sobre `6bb4c84` (revisor, 2026-11-11)
+
+**Veredito: bloqueado.** [B] abertos: **7.10-B5 e 7.10-B6**, ambos novos do mecanismo de alarme de 7.10.11.
+A decisão do usuário em 7.10.10/11 encerra a escolha de B3: **apagar com alarme**. Não se exige voltar à cobertura
+exata nem baixar a imagem antes de apagar.
+
+- **[B] 7.10-B5 — `DownloadMemory` não observa todo consumidor de comandos.** `ReadMacroMemory` e
+  `RefreshParametersImpl` passam por `MemoryManager::ReadBlock` → `FlushRegion` → `TextureCache::DownloadMemory`,
+  mas `DmaPusher::Step` também consome `submitted_words` e usa `GpuGuestMemory<UnsafeRead>`; o snapshot nativo vem de
+  `nvhost_gpu.cpp`, `SubmitGPFIFOImpl`, com `ReadBlockUnsafe`. Ambos escapam desse hook. Argumentos e contagem de draw
+  indireto passam por `BufferCache::BindHostDrawIndirectBuffers`/`GetDrawIndirectBuffer`; dispatch indireto usa
+  `RasterizerVulkan::DispatchCompute` → `ObtainBuffer(FullSynchronize)` → `SynchronizeBuffer`. Sincronizar o buffer
+  não chama `TextureCache::DownloadMemory`. Assim, bytes descartados podem virar comando sem o alarme escolhido.
+  O hook também não identifica a origem: `GPU::OnCPURead` pode provocar `FlushRegion`/`DownloadMemory`, inclusive
+  por imagem vizinha, contrariando a promessa de CPU sem alarme se todo toque ali for chamado de leitura GPU.
+  **Fecha quando:** o contrato enumera e cobre os consumidores de listas, macros e argumentos/contagens indiretos,
+  inclusive snapshots/leitura insegura e leitura pelo host GPU, com identidade da faixa e ordem em relação ao descarte;
+  distingue as leituras CPU quando necessário. Não autoriza consultar caches na frente do split: a observação tem de
+  respeitar o dono na trás e a ordem do consumidor, com casos que discriminem esses caminhos fora de `FlushRegion`.
+- **[B] 7.10-B6 — rotação do anel perde evidência ainda necessária ao alarme.** Depois de 257 descartes em faixas
+  distintas, a primeira entrada pode sair mesmo sem unmap, escrita que substitua seus bytes ou leitura. Um comando
+  posterior nessa faixa não alarma. Contar a rotação não detecta essa leitura nem prova que os bytes perderam
+  validade; não cumpre a decisão de apagar com alarme. **Fecha quando:** o desenho mantém detecção enquanto a perda
+  ainda puder atingir um consumidor, ou torna o esgotamento um estado explicitamente diagnosticado e tratado que
+  não passe essas leituras como inofensivas. Definir também unmap parcial e reinício/reuso de memória: só uma prova
+  de substituição ou fim de validade permite esquecer a parte afetada, sem apagar a evidência do restante.
+
+**Dono e obrigações (verificado por leitura).** Cache de texturas/mutex é o dono correto na thread de trás;
+faixa e formas devem sobreviver por valor ao `DeleteImage`, sem referências aos slots apagados. O mutex sozinho
+não transfere a propriedade para leitores da frente (B5); o limite de lifetime é B6. Evidência, perda de dados,
+`discard` padrão por decisão do usuário, `keep` selecionável, `[Policy]`, alarme/contador e falsificadores estão
+escritos. O registro obrigatório **existe** em `handoff-planner.md` 5, inclusive a decisão do usuário: B4 não retorna.
+O alarme e seu contador precisam funcionar com `BackStats` desligado; a eficácia/falsificador depende de B5/B6.
+O custo das novas consultas em leitores frequentes fica para a medida antes do `main`, junto da validação de 8 GB.
+
+**Rodou:** só leitura de 7.10.9 a 7.10.11 na base pedida e dos consumidores atuais, sem mudança posterior nesses
+caminhos entre `6bb4c84` e `50bbb39`; `git diff --check`. **Não rodou:** harness, build, jogo, GPU, mutações ou A/B:
+desenho sem implementação. Nenhuma execução relatada repetida; nenhum bloqueante independente novo.
+
+#### 7.10.14 Parecer do diff do passo 1 sobre `50bbb39` (revisor, 2026-11-11; `49c0f96..61bbd0e`)
+
+**Veredito: aprovado.** [B] abertos nesta peça: **nenhum**. Fiel ao passo 1 de 7.10.11 e aos itens de 7.10.8
+que ele incorpora; não implementa o descarte do passo 2. B5/B6 de 7.10.13 não bloqueiam este diff.
+
+**Conferência da fiação (verificado por leitura).** `MakeClearCover` em cada backend preenche canais, índice,
+aspectos/máscara, camadas e retângulo conforme seu próprio `Clear`. O cache preenche área e forma pelo que liga ao
+framebuffer; `Evaluate` recusa MSAA, 3D, níveis/camadas/área insuficientes. A área usa o mínimo do clip e dos anexos,
+e recusa alvo linear cujo tamanho reaproveitado pode divergir. As recusas adicionais de viewport clip, descarte de
+rasterização no GL, remapeamento de draw buffer no GL e camadas GL são conservadoras e fiéis a "na dúvida, não cobre".
+
+O ponteiro do clear só vigora durante `RescaleRenderTargets`, sob o lock, e desce pelo pedido específico de cada
+alvo até `JoinImages`; outros criadores mantêm argumento nulo. Sem cópia ou alias a receber, o caminho tira
+`CpuModified`, chama `TrackImage` e `TransitionImageLayout` **antes** do rescale; senão mantém `RefreshContents`.
+No GL a transição vazia é equivalente ao ramo já existente, com armazenamento alocado. O contador de faixas contidas
+só roda com estatísticas ligadas, antes do registro da nova imagem, sem apagar imagens. `IsFullClear`, coletor e
+envio nos demais casos permanecem como no desenho; a pendência preexistente 7.10-D5 segue à parte.
+
+**Condição de execução do clear (verificado por leitura).** O ponto levantado pelo codador foi resolvido de forma
+conservadora: `HostConditionalRendering()` dá retângulo vazio nos dois backends. `DrawManager::Clear` só filtra
+`ShouldExecute`; ele não garante que um clear sob condição do host execute, logo a recusa é necessária. Os modos
+sempre/nunca não ativam essa condição em `AccelerateHostConditionalRendering`. No Vulkan, os três retornos depois
+de `UpdateRenderTargets` são incompatíveis com cobertura verdadeira do alvo correspondente; no GL não há retorno.
+O clear adiado é realizado pelo scheduler antes da operação que o consome; os métodos entre a decisão de adiar e
+`Defer*Clear` não abrem render pass que faça a chamada recusar. Não encontrei leitor dos bytes omitidos antes do clear:
+o rescale encontra recurso inicializado e a preparação não tem upload pendente nem alias a sincronizar.
+
+**Validação conferida, sem repetir:** relato 7.10.12 e registro concordam: 24 casos / 57 asserções, otimizado e
+ASan+UBSan, ordens declarada e aleatórias 11/12; 41/41 mutações por asserção, controle 0/24 e cobertura dos 24 casos;
+`msvc-check`: 6 verificados, 2 não verificados, 0 achados. Código do predicado, casos, mutações e contadores lidos.
+A sonda extraída de sintaxe não é prova da fiação, como o relato declara. **Rodou nesta revisão:** só leitura e
+`git diff --check`. **Não rodou:** nenhum teste repetido, build, GPU, jogo ou A/B novo. Faltam build Windows,
+item (9)/imagem/custo no Ocarina em `Conservative` e FE contra `d0ae8a1`, conforme `handoff-planner.md` 3;
+OpenGL sem rodada prevista é limite explícito. Nenhum novo [D] ou bloqueante independente.
+
+#### 7.10.16 Delta de 7.10-B5 e B6: o alarme segue a faixa, não um anel, e tem dois pontos de observação (planejador, 2026-11-11; sobre `65117c2`; volta ao revisor só por B5 e B6)
+
+Passo 1 aprovado no diff (7.10.14). 7.10-B5 e B6 aceitos; substituem os itens "Mecanismo" e "O alarme" do passo 2 de
+7.10.11. O resto do passo 2 (o que relaxa, política `contained_images`, evidência, o que a derruba) fica.
+
+- **O que o descarte muda, por consumidor (verificado por leitura dos caminhos citados em 7.10.13).** Só quem lê
+  **pelo cache de texturas** recebia os bytes que só a GPU tinha: `MemoryManager::ReadBlock` → `FlushRegion` →
+  `TextureCache::DownloadMemory` (`ReadMacroMemory`, `RefreshParametersImpl`, `GPU::OnCPURead`). Os leitores inseguros
+  (`DmaPusher::Step`, o snapshot de `SubmitGPFIFOImpl`) e o cache de buffers (`BindHostDrawIndirectBuffers`,
+  `GetDrawIndirectBuffer`, `SynchronizeBuffer` do dispatch indireto) leem a memória do jogo e **já hoje** não recebem
+  esses bytes, a não ser depois de o coletor baixar a imagem sob pressão, em momento que o jogo não controla. Para eles
+  o descarte tira só esse download eventual. Mesmo assim ficam observados (abaixo), porque a decisão é alarme em todo
+  consumidor de comando.
+- **Registro (fecha 7.10-B6).** No lugar do anel: um **conjunto de intervalos** de memória do jogo, um por faixa de
+  imagem descartada, com intervalos que se tocam ou se cruzam fundidos; guarda por intervalo a forma da antiga e a da
+  nova do descarte mais recente e uma marca "formas diferentes já fundidas aqui". Nada sai por idade nem por rotação.
+  Sai só o trecho que `UnmapMemory` desmapeia (o intervalo é partido; o resto fica). Escrita da CPU não tira nada
+  (pode dar alarme a mais, nunca a menos). Dono: o cache de texturas, na thread de trás, sob o `mutex` dele; faixas e
+  formas por valor. **Esgotamento tratado:** acima de 1.024 intervalos o descarte para (as criações seguintes agem como
+  `keep`), com `LOG_ERROR` uma vez e contador; os intervalos já registrados continuam valendo. No caso medido os
+  descartes repetem os mesmos endereços e se fundem.
+- **Observação 1, pelo cache (precisa).** Em `TextureCache::DownloadMemory`: leitura que toca um intervalo pergunta à
+  função pura se há byte válido na antiga e não na nova; com formas fundidas ou layout não modelado, todo toque conta.
+  `LOG_ERROR` limitado e contador. **Vale para qualquer origem**, inclusive `OnCPURead`: retiro de 7.10.11 a frase
+  "para leitura pela CPU, sem alarme"; o que fica sem alarme é só a leitura direta da CPU em página que deixou de ser
+  protegida, que nenhum cache vê.
+- **Observação 2, fora do cache (conservadora; fecha 7.10-B5).** O cache publica, a cada mudança, uma cópia imutável e
+  ordenada dos intervalos (ponteiro atômico; leitura sem lock, sem consultar estado de cache nem o scheduler: é dado
+  de diagnóstico, e a regra da frente do split continua valendo). Consultam essa cópia, com a faixa que vão ler:
+  `DmaPusher::Step` (cada lista de comandos), o snapshot de `SubmitGPFIFOImpl`, e, na trás, o cache de buffers ao ligar
+  ou sincronizar o buffer de argumentos e de contagem de draw indireto e o de dispatch indireto. **Qualquer toque na
+  faixa é alarme** (`LOG_ERROR` limitado com o consumidor nomeado, e contador): comando lido de dentro da faixa de um
+  alvo de render descartado já é o caso que derruba a mitigação, sem precisar decidir byte a byte. Custo com o conjunto
+  vazio: uma carga atômica e um desvio por lista, por snapshot e por ligação de buffer indireto.
+- **Ordem em relação ao descarte.** A cópia é publicada pela trás no descarte. Uma leitura da frente anterior à
+  publicação lê memória de um momento em que, no emulador, a imagem antiga ainda existia sem ter sido baixada: é o
+  comportamento de hoje, não um efeito do descarte. Depois da publicação, toda leitura observada alarma.
+- **Alarme e contadores funcionam com `BackStats` desligado** (não são estatística).
+- **Testes:** a estrutura de intervalos num cabeçalho puro (fusão, partição por unmap parcial, formas diferentes,
+  esgotamento, consulta por faixa), com mutações; a função de cobertura como em 7.10.11. Os seis pontos de consulta são
+  fiação: leitura na revisão do diff e a linha de log no Windows, com o limite dito em 7.10.8 (D4).
+- **Custo a medir antes do `main`:** FE na praça (listas e draws indiretos por quadro) e Ocarina, junto da validação
+  de 8 GB.
+
+#### 7.10.17 Parecer do delta de 7.10-B5 e B6 sobre `9b05efe` (revisor, 2026-11-11)
+
+**Veredito: aprovado.** [B] abertos neste delta: **nenhum**; **B5 e B6 fechados no desenho**. Alcance: somente
+7.10.16 sobre o passo 2 de 7.10.11. A decisão do usuário sobre B3 permanece encerrada.
+
+**B6 fechado.** O conjunto conserva as faixas sem expiração por idade/rotação; unmap parcial só subtrai o trecho
+que deixou de valer. Fusão com perda de precisão resulta em alarme conservador. Parar novos descartes no esgotamento,
+com erro/contador e preservação de tudo que já foi registrado, elimina o contraexemplo dos 257 descartes. Escritas
+CPU não retiram evidência, como concessão conservadora explícita. Na fiação, o descarte que encontra o limite também
+precisa estar representado ou ser recusado; a partição deve conservar a origem dos layouts, sem reinterpretar o
+início do fragmento como origem de texels. São consequências da conservação descrita, a conferir no diff.
+
+**B5 fechado.** O observador em `DownloadMemory` cobre as leituras por flush, agora incluindo CPU sem promessa de
+filtrá-la. A cópia publicada cobre os caminhos que faltavam: cada lista no `DmaPusher::Step` (inclusive palavras já
+capturadas), a captura em `SubmitGPFIFOImpl` e os argumentos/contagens indiretos no cache de buffers, tanto draw
+quanto dispatch. O alarme conservador por toque dispensa reconstruir a cobertura do layout nesses consumidores.
+A consulta de uma cópia imutável independente não é consulta ao estado mutável do cache nem ao scheduler: respeita
+`AGENTS.md` 4 na frente do split. O conjunto continua pertencendo à trás, sob o mutex do cache.
+A semântica de publicação exige que cada consulta retenha sua cópia até terminar, mesmo se a trás publicar outra
+ou destruir o cache; trocar um ponteiro cru e liberar a cópia antiga imediatamente não a implementaria. Publicação,
+identidade das faixas de memória do jogo e ordem das consultas com o descarte serão conferidas na fiação, sem acesso
+novo da frente aos caches. A observação anterior à publicação não promete reparar uma leitura insegura já antiga.
+
+**Afirmação sobre os leitores inseguros (verificado por leitura).** Correta quanto à leitura direta:
+`ReadBlockUnsafe`/`GpuGuestMemory<UnsafeRead>` e `SynchronizeBuffer` não pedem ao cache de texturas os bytes que
+continuam só na imagem GPU. O indireto também pode usar bytes já existentes no buffer host, sem reler a memória.
+A ressalva de 7.10.16 é **estreita demais ao citar só o coletor**: `ReadMacroMemory`/`RefreshParametersImpl` por
+`ReadBlock`, um `OnCPURead` que provoque flush, ou outro download anterior podem publicar a imagem na memória do jogo;
+a leitura insegura posterior recebe então esses bytes. O descarte pode retirar essa publicação futura, não só a do
+coletor. Isso não invalida os dois observadores novos nem reabre a escolha de B3; não se deve usar a ressalva como
+prova de que o descarte nunca muda listas/indiretos.
+
+**Obrigações de 4.1:** evidência e resultado limitado do passo 1 (7.10.15), perda declarada, padrão/`keep`, log
+`[Policy]`, alarme e contadores independentes de `BackStats`, falsificadores e registro em `handoff-planner.md` 5
+continuam presentes. A validação de eficácia/8 GB e o custo nos consumidores frequentes seguem devidos antes do
+`main`. **Rodou:** só leitura dos docs e dos caminhos reais citados; `git diff --check`. **Não rodou:** harness,
+build, mutações, jogo, GPU ou A/B: desenho sem implementação; nenhuma execução relatada repetida. Leitura na árvore
+`5cee4fa`: o único delta posterior à base pedida corrige contexto documental de Kirby, sem mudar esta peça ou código.
+
+#### 7.10.20 Relato: passo 2, descarte das imagens contidas com a política `contained_images`, o registro dos descartes e as duas observações; adendo de 7.10.19 (codador, 2026-11-11; `3a7a07f..74fa5b0` e `ce36789`)
+
+Base do prompt: `302796b`. Cinco commits do passo 2, na ordem pedida, rebaseados sobre `3a7a07f` (só documentos; o que
+rodou abaixo rodou antes do rebase, sobre os mesmos arquivos de `src` e `tools`): `88e7fda` (estrutura pura e testes),
+`3230139` (descarte e política), `fecf89a` (observação 1), `42b19be` (observação 2), `74fa5b0` (reforço de dois casos).
+O adendo mecânico de 7.10.19 é `ce36789`, à parte e já no `dev` antes deles.
+
+**O que mudou, pelos itens de 7.10.18.**
+1. **Descarte** (`TextureCache::DiscardContainedImages`, chamado no fim de `JoinImages` quando a imagem nasceu de clear
+   que cobre). Seleção: a do passo 1 (`ClearCover::RangeInside`, fora esparsas, remapeadas e em decodificação
+   assíncrona). Cada imagem é registrada, depois `UntrackImage`, `UnregisterImage` e `DeleteImage`, sem download. Caminho de
+   deleção novo nas estatísticas: `ResolveStats::DeleteContained`.
+2. **Política L4** `contained_images` em `core/policy_registry.h`: `discard` (padrão, classificada `experimental`, com a nota
+   da mitigação na linha `[Policy] effective`) e `keep`; sem apelido. `Snapshot::discard_contained_images`. O registro
+   ganhou uma entrada; a máquina (`common/policy.h`) não mudou. `docs/env-switches.md` no mesmo commit.
+3. **Registro** (`texture_cache/discarded_ranges.h`, puro; `TextureCache::discarded_ranges`, sob o `mutex` do cache):
+   `Set` funde o que se toca ou se cruza, guarda as formas do descarte mais recente e a marca `mixed`; nada sai por idade.
+   `Remove` (só de `UnmapMemory`) parte o intervalo e cada pedaço fica com as formas do todo, logo com as **origens dos
+   layouts** (`Shape::origin`). `Add` devolve falso com 1.024 intervalos quando o descarte seria um intervalo novo: a imagem
+   **não é apagada**, `LOG_ERROR` na primeira vez e contador (`DiscardWatch::counters.refused_full`). Um descarte que cai
+   num intervalo existente continua aceito com o conjunto cheio; um unmap pode passar de 1.024 ao partir (nada é largado).
+4. **Observação 1** (`TextureCache::ObserveDiscardedRead`, primeira coisa de `DownloadMemory`, para qualquer chamador): por
+   intervalo tocado, `mixed` ou `DiscardedRanges::LosesOldBytes` decide alarme (linha `[ContainedImages] alarm N (read
+   through the texture cache)` com a faixa lida, o intervalo e as duas formas) ou toque inofensivo (contador).
+5. **Observação 2** (`texture_cache/discard_watch.h`): `published` é um `std::atomic<std::shared_ptr<const Ranges>>`;
+   o cache publica sob o lock depois de cada descarte registrado e de cada `Remove` que mudou algo, e o destrutor do
+   cache (novo) retira a cópia. Quem consulta carrega o `shared_ptr` e o segura até terminar. Leitores, cada um com nome
+   na linha e contador próprio: `DmaPusher::Step` (toda lista com palavras, lidas agora ou guardadas da submissão);
+   `nvhost_gpu::SubmitGPFIFOImpl` (na captura); `BufferCache::UpdateDrawIndirect` (argumentos e contagem);
+   `DispatchCompute` dos dois rasterizadores (argumentos do dispatch indireto). Todo toque é alarme.
+6. **Independência de `BackStats`:** os contadores de `DiscardWatch::counters` e as linhas `LOG_ERROR` não olham
+   `BackStats::Enabled()`. Linha limitada: as oito primeiras ocorrências e depois cada potência de dois, com o ordinal na
+   própria linha (é assim que o total aparece sem as estatísticas). Na linha `View resolution (P8)`, item **(11)**:
+   imagens descartadas e KiB; descartes recusados pelo limite; imagens mantidas por estarem ligadas como outro alvo;
+   toques inofensivos da observação 1; e os totais de alarme desde o início do processo (observação 1 e cada leitor).
+7. **Declaração de 7.10.17** respeitada: nenhum comentário ou linha de log afirma que o descarte não muda listas ou
+   indiretos; os comentários da observação 2 dizem o contrário.
+8. **Não mudou:** o passo 1 (o contador de imagens contidas dele continua, agora ao lado dos descartes), o coletor,
+   `IsFullClear`, os caminhos de envio, `vram_usage_mode`.
+
+**A função de cobertura (`LosesOldBytes`), e por que por GOB.** Decide por GOB (512 B: 64 B por 8 linhas), não por byte: um
+GOB com qualquer texel da antiga conta como da antiga, e só um GOB que a nova enche conta como escrito. Erra só para o lado
+do alarme. Fatos em que se apoia (verificado por leitura de `textures/decoders.cpp`, `SwizzleImpl` e `NativeGobOffset`): o
+endereço de um texel é `offset_y + offset_x + (swizzled_x | swizzled_y)`, com os nove bits baixos dentro do GOB e os GOBs
+alinhados a 512 B desde o primeiro byte da imagem; o tiling nativo troca os bits 5 e 6 do endereço, logo permuta bytes
+dentro do mesmo GOB. Modela só: block-linear 2D, um nível, uma camada, uma amostra, sem profundidade de bloco, sem
+compressão, 1, 2, 4, 8 ou 16 bytes por texel (o texel é copiado como uma sequência a partir do primeiro byte; outros
+tamanhos podem atravessar o GOB). Linear, 3D, vários níveis ou camadas, comprimido: **todo toque é alarme**. Os números de
+cada forma vêm de `VideoCommon::DiscardShape` (`texture_cache/util.cpp`), escrita ao lado de `SwizzleBlockLinearImage` com
+os mesmos helpers e expressões do nível 0 (`AdjustTileSize`, `AdjustMipBlockSize`, alinhamento de stride 1).
+**Limite:** `DiscardShape` não tem teste próprio (depende de `ImageInfo` e dos helpers de `util.cpp`); se ela divergir do
+swizzle real, a função pura responde sobre um layout que não é o do emulador. Fica dito como ponto para o revisor.
+
+**Condições de "Pare se", uma a uma.**
+- **Faixa de memória do jogo à mão na frente:** os dois leitores da frente têm endereço virtual de GPU e o
+  `MemoryManager` do canal, que já usam para a leitura insegura (`dma_pusher.cpp`, `memory_manager`; `nvhost_gpu.cpp`,
+  `channel_state->memory_manager`). `ObserveGpuRead` traduz por `GpuToCpuAddress`, de 4 KiB em 4 KiB, e só quando há
+  cópia publicada. É a tabela de páginas do espaço de endereços, não um cache nem o scheduler. Não parei.
+- **`DeleteImage` nesse ponto de `JoinImages`:** no ponto exato do passo 1 (onde a imagem é inicializada) **invalidaria**:
+  os laços seguintes leem `join_bad_overlap_ids`, e a imagem contida típica (mesmo endereço, outro tamanho) está lá. Por
+  isso o descarte ficou **no fim de `JoinImages`**, logo antes de `RegisterImage`, ao lado da deleção das sobreposições
+  fundidas que já existia: ali nenhuma lista da criação é lida de novo, os vínculos de sobreposição já estão montados e
+  `DeleteImage` os desfaz pelo caminho normal. As listas de alias e `join_copies_to_do` estão vazias por construção
+  (condição do passo 1). Mesma função, mesma thread, mesmo dono; entendi como lugar de helper e não como lacuna de
+  contrato. **Peço ao revisor conferir.**
+- **A política na L4 sem mudar o registro:** coube com uma entrada em `kEntries` e um campo no `Snapshot`; `common/policy.h`
+  intacto. Quatro expectativas exatas da linha `effective` em `src/tests/common/policy.cpp` ganharam o sufixo novo.
+
+**Decisão fora da letra do desenho, conservadora: imagem ligada como outro alvo não é descartada.** `DeleteImage` zera a
+ligação do alvo e marca os alvos como sujos; `RescaleRenderTargets` então resolve tudo de novo. Se a imagem contida for a
+de **outro** alvo do mesmo framebuffer, ela é recriada, e com dois alvos de mesma faixa cada criação apagaria a outra
+sem fim. `DiscardContainedImages` mantém a imagem que tem view ligada em `render_targets` num slot que não é o que está
+sendo criado (a view que o próprio slot substitui não protege: é o caso medido). Só reduz descartes; contador "kept
+because bound as another target" no item (11). **Peço ao revisor conferir**, por ser condição que 7.10.18 não lista.
+
+**Adendo de 7.10.19 (`ce36789`, mecânico).** Item **(10)** da linha P8, só com as estatísticas: (a) esperas de GPU do
+coletor por segundo (um `Finish` por imagem baixada), o tempo dentro delas e imagens baixadas pelo coletor; (b) dentro do
+motivo "área" do item (9), os alvos de profundidade que o clear cobriria se não fossem maiores que a área do framebuffer
+(o predicado é perguntado de novo com o tamanho do próprio alvo como área; a resposta usada não muda).
+
+**Verificado na nuvem.**
+- `sh tools/clear-cover-harness/run.sh`: 53 casos (24 do passo 1, 29 novos), 2.292 asserções, `-O2` e ASan+UBSan, ordem
+  declarada e sementes 11 e 12.
+- `sh tools/clear-cover-harness/mutants.sh`: `clear_cover.h` 41 de 41 e `discarded_ranges.h` 61 de 61, por asserção;
+  controles 0 de 24 e 0 de 29; os 53 casos caem com pelo menos uma mutação (dois não caíam com nenhuma na primeira
+  passada: corrigidos em `74fa5b0`). Mutação equivalente fora da lista, dita no arquivo: tirar o recorte da leitura ao fim
+  da imagem antiga (só limita a caminhada).
+- `sh tools/policy-harness/run.sh`: 41 casos puros (3 novos), 337 asserções, `-O2` e ASan+UBSan, três ordens, mais os
+  processos isolados; `mutants.sh`: 40 aplicadas e derrubadas, 5 delas novas de `contained_images`.
+- `storage-cache-harness` (11 casos) e `command-list-harness` (19 e 12 casos): passam; rodados porque compilam métodos
+  reais do `buffer_cache.h` e o `dma_pusher.cpp`. Os dois precisaram de um fmt mais novo que o do apt da sessão
+  (`FMT_INCLUDE` e `CMD_DIAG_INCLUDES` apontando para os cabeçalhos do `msvc-check`); sem isso param no `logging.h`, antes
+  e depois desta entrega.
+- `sh tools/msvc-check/run.sh 302796b`: `17 file(s): 14 checked, 0 partial, 3 not checked, 0 failed; 0 finding(s)`.
+  `dma_pusher.cpp` é verificado, e nele `ObserveGpuRead` é instanciada com o `MemoryManager` real.
+- Sonda fora do repositório (não é rodada): `~TextureCache`, `ObserveDiscardedRead`, `DiscardContainedImages` e o trecho
+  de `UnmapMemory`, extraídos do texto real e compilados com os avisos do `msvc-check` contra os cabeçalhos reais: sem erro
+  nem aviso.
+
+**Não verificado na nuvem (limite de 7.10.8, D4).** Toda a fiação: o descarte, a publicação, os seis pontos de consulta,
+`DiscardShape`, as linhas de log e os contadores. É leitura e Windows.
+
+**Não compilou na nuvem:** `nvhost_gpu.cpp`, `vk_rasterizer.cpp`, `gl_rasterizer.cpp` (`not checked`); os corpos de template
+de `texture_cache.h` e de `buffer_cache.h` (não instanciados).
+
+**Só o Windows confirma (lista de 7.10.18):** build e `tests.exe` (`[discarded-ranges]`, `[clear-cover]`,
+`[policy-pure]`); linha `[Policy] effective` com `contained_images=discard`; Ocarina em `Conservative`, girando e voltando:
+memória usada, deleções do coletor, recriação com a mesma forma, envios, `resolve`, quadros acima de 120 ms, item (11),
+**zero linha `[ContainedImages]`**, imagem (sombras); o braço `EDEN_POLICY=contained_images=keep` se algo sair errado; FE
+na praça contra `d0ae8a1`, zero alarme; Bananza e Pokopia abrindo; itens (10) para 3a e 3b.
+
+**Custo.** Com nada descartado (FE, se nenhum alvo dele nascer de clear que cobre com imagem contida): por
+`DownloadMemory`, um teste de vazio; por lista de comandos, por lista capturada e por draw ou dispatch indireto, uma carga
+atômica de `shared_ptr` (com incremento e decremento de referência quando não nula) e um desvio. Com descartes registrados
+(Ocarina): além disso, por lista, a tradução de endereço de 4 KiB em 4 KiB e uma busca binária por pedaço; por criação com
+descarte, uma varredura `ForEachImageInRegion`, um `DiscardShape` por imagem e a cópia do conjunto (até 1.024 pares) na
+publicação. Caminho por lista e por draw indireto: **medida devida** no FE (listas e indiretos por quadro) e no Ocarina,
+como 7.10.16 já pede. Não medido.
+
+**Lacunas locais decididas.**
+- Granularidade da função de cobertura: por GOB (acima). Formas com números que não se deixam percorrer contam como não
+  modeladas.
+- A cópia publicada é global do processo (`DiscardWatch::published`), como `CmdDiag::active`: os leitores da frente não
+  têm o cache à mão. Os endereços são de memória do dispositivo, únicos no processo.
+- A observação do dispatch indireto ficou na chamada do rasterizador e não dentro de `BufferCache::ObtainBuffer`, que é
+  compartilhado com outros chamadores e não saberia nomear o consumidor.
+- A observação do draw indireto ficou em `UpdateDrawIndirect` (uma vez por draw indireto, com endereço e tamanho à mão), e
+  não também em `BindHostDrawIndirectBuffers`, que sincroniza a mesma faixa no mesmo draw.
+- Um alarme por leitura no máximo na observação 2; na observação 1, um por intervalo tocado.
+- Bytes dos descartes no item (11): memória do jogo (`guest_size_bytes`), como no passo 1.
+
+#### 7.10.21 Parecer do diff do passo 2 sobre `4ef53cd` (revisor, 2026-11-11; `302796b..74fa5b0`, `ce36789`, `95801bc`)
+
+**Veredito: bloqueado.** [B] aberto: **7.10-B7**, abaixo. A mitigação e a decisão do usuário sobre B3 não são
+reabertas; B5/B6 continuam fechados no desenho. Alcance: os oito itens de 7.10.18, os pontos pedidos em 7.10.20 e
+os dois adendos de contadores.
+
+**Bloqueantes (todos desta peça).**
+
+- **[B] 7.10-B7 — o descarte não exclui toda imagem em processamento assíncrono.**
+  `texture_cache.h`, `DiscardContainedImages`, filtra `AsynchronousDecode`, mas não `IsDecoding`.
+  `QueueAsyncUnswizzle` põe apenas `IsDecoding` e guarda o `image_id` em `unswizzle_queue`; é alcançado por
+  `RefreshContents` para BCn 3D grande com `gpu_unswizzle_enabled`, sem precisar de `AsynchronousDecode`.
+  Uma imagem assim, com a faixa dentro de um novo alvo de formato incompatível (portanto sem cópia/alias a receber),
+  passa pela seleção nova e é apagada. `DeleteImage` cancela `async_decodes`, **não** `unswizzle_queue`.
+  No próximo `TickAsyncUnswizzle`, `slot_images[task.image_id]` acessa o slot apagado ou já reutilizado: pode abortar,
+  usar objeto destruído ou enviar dados para outra imagem. É deduzido do código, sem ocorrência afirmada em jogo.
+  O coletor já recusa `IsDecoding`; o caminho novo contorna essa proteção e viola o item 1 do desenho (fora imagens
+  em decodificação assíncrona) e o item 8 (preservar o envio). O filtro igual no contador do passo 1 era só diagnóstico;
+  agora ele governa uma deleção. **Fecha quando:** a seleção de descarte preserva imagens ainda referidas pelo
+  processamento assíncrono, incluindo unswizzle com `IsDecoding` sem `AsynchronousDecode`, com um caso que distinga
+  esse estado do idle e confira que a criação não apaga o slot ainda usado pela fila. Não exige corrigir neste
+  delta todas as outras rotas antigas de deleção.
+
+**Fidelidade restante (verificado por leitura).**
+- **Itens 1/8, lugar da deleção e alvo ligado:** mover o helper para o fim de `JoinImages`, antes de `RegisterImage`,
+  é coerente: as listas de sobreposição já foram consumidas, e `DeleteImage` desfaz os vínculos montados com a imagem
+  nova. Nenhuma referência a uma candidata apagada é usada depois desses laços. Sem cópias/aliases por condição do
+  passo 1, a mudança de ponto preserva a criação sem bytes. A guarda `bound_elsewhere` protege views de outros slots
+  de cor e profundidade; a view do próprio slot substituído não protege. Evita a recriação recíproca e só reduz a
+  atuação da mitigação, com contador explícito. Aceita como restrição conservadora; B7 é a exceção de fidelidade.
+- **Itens 2/3:** política `contained_images=discard|keep`, padrão e nota de mitigação na L4, documentação e testes
+  presentes. `Set::Add` vem antes de apagar e recusa faixa nova quando cheio; fusão mantém `mixed`, unmap parcial
+  conserva `Shape::origin`. Nenhuma rotação ou escrita CPU remove evidência. Descarte usa o caminho normal de
+  untrack/unregister/delete e preserva a retenção de downloads pendentes.
+- **Itens 4/5, leitores e lifetime:** `ObserveDiscardedRead` é anterior ao retorno por ausência de downloads.
+  Listas normais/capturadas, snapshot, argumentos/contagem de draw e dispatch nos dois backends têm observação.
+  `UpdateDrawIndirect` roda em cada atualização de draw indireto, antes da sincronização; não é preciso repetir a
+  consulta no bind. `published` usa `atomic<shared_ptr<const Ranges>>`, release/acquire; cada consulta retém a cópia
+  local até terminar. Troca, unmap e destruição do cache não invalidam a cópia de quem já consulta. Na frente,
+  `ObserveGpuRead` só lê essa cópia e `MemoryManager::GpuToCpuAddress`, por pedaços de 4 KiB: a mesma tradução de
+  páginas usada para obter memória do dispositivo, sem consulta a cache ou scheduler. A observação do draw usa
+  diretamente a faixa do dispositivo que o próprio cache de buffers sincroniza.
+- **`DiscardShape` contra o swizzle real:** para os casos modelados, usa os mesmos `num_tiles`,
+  `AdjustMipBlockSize` do nível zero e stride `AlignUpLog2(width, 1) * bytes_per_block` de `SwizzleBlockLinearImage`.
+  A reagrupação por `new_bpp` em `SwizzleTexture` conserva bytes por linha e stride. Em `SwizzleImpl`, com profundidade
+  de bloco zero, o passo de coluna é `512 << block_height`; a linha de blocos avança `gobs_in_x` vezes esse passo,
+  exatamente o inverso de `GobAt`. `NativeGobOffset` troca bits 5/6 dentro do GOB. Só GOB inteiro da nova é dado como
+  escrito, e qualquer texel da antiga torna seu GOB candidato: a aproximação é conservadora, inclusive origens
+  diferentes. Formato/layout não modelado ou intervalo `mixed` alarma. Não encontrei divergência com o swizzle;
+  continua sendo conferência por leitura, sem teste próprio desse adaptador.
+- **Itens 6/7 e adendos:** alarmes e totais atômicos independem de `BackStats`; limitação das linhas conserva o ordinal.
+  Contadores P8 distinguem descarte, recusa, outro alvo ligado e toques. A declaração da publicação de bytes foi
+  corrigida. `ce36789` só conta downloads/esperas e a recusa de profundidade maior que a área, sem mudar a decisão;
+  `95801bc` lê os budgets/estatísticas VMA uma vez por intervalo, com estatísticas ligadas, e não muda o coletor.
+
+**[D] 7.10-D6 — precisão do relato da publicação.** 7.10.20 diz "depois de cada descarte registrado";
+`DiscardContainedImages` publica uma vez no fim do lote, após as deleções aceitas. Registrar esse ponto de publicação
+como o corte da observação 2; não afirmar que toda imagem ainda existe até ele. Não muda a regra já aceita de que
+consultas anteriores à publicação não reparam leituras inseguras antigas. Não pede nova rodada de desenho.
+
+**Validação:** relato e registro conferidos: clear-cover 53 casos / 2.292 asserções; mutações 41/41 e 61/61,
+controles 0/24 e 0/29, os 53 casos discriminados; policy 41 casos / 337 asserções e 40/40 mutações; storage 11,
+command-list 19 e 12; msvc-check 14 verificados / 3 não / 0 achados. Adendos: msvc-check 3 e 6 verificados,
+0 achados. **Rodou nesta revisão:** só leitura do diff, chamadores, filas e swizzle; `git diff --check`.
+**Não rodou:** nenhum harness/mutação repetido, build, GPU, jogo ou A/B novo. B7 é uma falha da fiação não coberta
+pelos predicados puros, demonstrada por leitura. Windows, zero alarme/imagem, custo no FE e Ocarina e eficácia em
+8 GB continuam conforme 7.10.18/20 e `handoff-planner.md` 3. Nenhum bloqueante independente novo.
+
+#### 7.10.26 Relato: delta de 7.10-B7, a seleção do descarte deixa de fora toda imagem com `IsDecoding` (codador, 2026-11-11; base do prompt `13bc7b1`)
+
+Classe contrato, delta de revisão, alcance fechado em 7.10.23. Um commit de código.
+
+**O que mudou.**
+1. `clear_cover.h` ganha `ClearCover::Candidate` e `ClearCover::Discardable` (puro, quatro booleanos: esparsa, remapeada,
+   `AsynchronousDecode`, `IsDecoding`). A seleção deixa de ser uma máscara escrita duas vezes e vira esse predicado.
+2. `texture_cache.h`: `DiscardCandidate(flags)` monta o `Candidate`; os **dois** pontos que usavam a máscara
+   (`DiscardContainedImages` e o contador do passo 1 em `IsCreatedByCoveringClear`) chamam `Discardable`. Os dois ficam
+   iguais por construção. Nenhum outro ponto mudou; `DeleteImage` continua sem purgar `unswizzle_queue` (fora do alcance, 7.10.21).
+3. Testes em `src/tests/video_core/clear_cover.cpp`: um caso de imagem ociosa e de cada motivo sozinho, e o caso de B7
+   (`IsDecoding` sem `AsynchronousDecode`, que a máscara antiga deixava passar), com o ocioso ao lado para distinguir os dois estados.
+4. Mutações em `tools/clear-cover-harness/mutants.py`: `decoding-image-discarded` (tira o filtro de `IsDecoding`) e
+   `async-decode-image-discarded` (tira o de `AsynchronousDecode`).
+
+**Verificado.**
+- `sh tools/clear-cover-harness/run.sh`: 55 casos (53 + 2), 2.299 asserções (2.292 + 7), `-O2` e ASan+UBSan, ordem
+  declarada e aleatória (sementes 11 e 12); todas passam.
+- `sh tools/clear-cover-harness/mutants.sh`: saída 0; `clear_cover.h` 43 de 43 (41 + 2) e `discarded_ranges.h` 61 de 61,
+  por asserção; controles do executor como esperado. `decoding-image-discarded` é derrubada pelo caso de B7 (e só por ele);
+  `async-decode-image-discarded`, pelo caso dos motivos sozinhos. Isso confirma que o caso novo falha sem a correção (5.3).
+- `sh tools/msvc-check/run.sh 13bc7b1`: ver a linha do commit no `validation-log.md`.
+
+**Não coberto.** O harness só vê o predicado puro; que `texture_cache.h` o chame nos dois pontos e que a fila de unswizzle
+não fique com slot apagado é leitura (o diff tem as duas chamadas). Não há teste do cache de texturas. Sem rodada no Windows:
+o efeito é deixar de apagar uma imagem na fila de unswizzle assíncrono (BCn 3D grande com `gpu_unswizzle_enabled`), caso raro.
+Volta ao revisor só por B7.
+
+#### 7.11.1 Rascunho do desenho: decodificar na GPU e recomprimir na GPU (planejador, 2026-11-11; espera revisão)
+
+**Problema verificado.** Medidas em 7.10.23 a 7.10.25. O caminho de GPU do ASTC só é tomado com `astc_recompression` em
+`Uncompressed` (`vk_texture_cache.cpp`, `WillUseAcceleratedAstcDecode`): a textura fica RGBA8, quatro vezes o tamanho de
+BC3, e no teto de 7 GiB a cena do Ocarina passa do limite crítico (7.10.24). Com `Bc1` ou `Bc3` a decodificação e a
+recompressão são na CPU (`texture_cache/util.cpp`, `ConvertImage`: `ASTC::Decompress` e `stb_dxt`): 15,6% da CPU do
+processo e chamadas de até 873 ms na thread de trás. O jogador escolhe entre memória e travada.
+
+**Referência (`AGENTS.md` 4, forks primeiro).** `Frizti/Fritchii`, tag `fritchii-v5.8.4` (`4f5c5314`), lido por
+subagente no código (grau: relato, a conferir por quem portar): `host_shaders/bc_encoder.comp` (183 linhas, BC1 e BC3),
+`BcEncoderPass` (`vk_compute_pass.cpp`), `TextureCacheRuntime::TranscodeAstcToBcn` e `WillUseGpuBcnTranscode`
+(`vk_texture_cache.cpp`). Ligado lá por `accelerate_astc=Gpu` com recompressão, sem chave extra. **Porte próprio:** toca
+o caminho de envio do cache.
+
+**Passo 1, o que este desenho pede.** Com `accelerate_astc=Gpu` e `astc_recompression` em `Bc1` ou `Bc3`, numa placa
+sem ASTC nativo, uma imagem ASTC 2D de profundidade 1:
+1. é decodificada pelo `ASTCDecoderPass` que já existe, para uma **imagem temporária** RGBA8 (hoje ele decodifica
+   direto na imagem final), tirada de um pequeno conjunto reaproveitado por forma e devolvida quando a GPU passa dela;
+2. cada nível é codificado por um passe de compute novo (`BcEncoderPass`, shader `bc_encoder.comp`): um bloco 4x4 por
+   invocação, extremos pela caixa envolvente do bloco orientada pela covariância, BC1 com transparência de um bit ou
+   BC3 com rampa de alfa de oito valores; saída num buffer;
+3. o buffer é copiado para a imagem final BC, que continua com o formato e o tamanho que o cache já cria para a
+   recompressão (`MaxwellToVK::SurfaceFormat`, `CalculateConvertedSizeBytes`): nada muda na identidade da imagem.
+A imagem fica pronta no quadro em que é usada, como no caminho de GPU de hoje (`Assemble` já termina em `Flush`, sem
+esperar a GPU).
+
+**O que não muda.** `Uncompressed` com GPU (o caminho de hoje); `accelerate_astc` em `Cpu` ou `CpuAsynchronous`; imagem
+3D, de profundidade maior que 1 ou em placa com ASTC nativo: o caminho de CPU de hoje. O aviso de `7ae4902` passa a
+sair só nesses casos que continuam na CPU. Nenhuma opção nova no menu: as duas que existem passam a fazer o que dizem.
+O OpenGL não muda.
+
+**O que fica diferente para o jogador.** A imagem recomprimida sai de outro codificador: o do shader é um ajuste direto,
+sem busca, e difere do `stb_dxt` da CPU. É perda dentro de uma opção que já é com perda por escolha do jogador; não há
+medida de qualidade (o fork também não tem). Fica dito na descrição da opção e no log.
+
+**Fora deste passo, na ordem em que entrariam:** (2) varredura de opacidade para mandar a BC1 as texturas sem alfa
+(lá ~70%, metade da memória de BC3): mexe na identidade da imagem, pede desenho próprio; (3) no caminho assíncrono de
+CPU, imagem preenchida com zeros até a decodificação chegar e menos threads de transcodificação; (4) tratamento de
+arrays ASTC enormes e envio por camada; (5) o caso das placas AMD com níveis de mip de contagem de blocos irregular,
+que o fork mantém em RGBA8 por linhas escuras: **entra como recusa conservadora já no passo 1** (essas imagens ficam no
+caminho de CPU de hoje), para não portar um defeito conhecido.
+
+**Riscos.** Falha ao alocar a imagem temporária: a imagem volta ao caminho de CPU daquele envio, com linha de log
+limitada e contador (nada falha em silêncio). Lifetime da imagem temporária e do buffer: devolvidos só quando o tick
+em que foram usados está livre, como os outros recursos adiados do cache. Custo de memória transitório: uma imagem
+RGBA8 do tamanho da textura por decodificação em curso.
+
+**Testes.** O shader roda de verdade na nuvem, como o redutor de 7.5 (`tools/query-segments-harness/gpu.sh`, glslang e
+Vulkan por software): harness novo que codifica blocos conhecidos (cor única, gradiente, dois grupos de cor, alfa
+binário, alfa em rampa, bloco de borda com largura não múltipla de 4), decodifica com um decodificador BC de referência
+escrito no teste e confere erro máximo por canal e os casos exatos (cor única tem de voltar igual); mutações no shader
+(extremos trocados, índice errado, alfa ignorado). A fiação no cache não tem harness: leitura e Windows.
+**Medidas (Windows, `Conservative`, `accelerate_astc=Gpu`, `astc_recompression=Bc3`):** Ocarina girando a câmera:
+pior chamada e caminho de envio (métrica 13) contra 873 ms e 598 ms/s do braço `Bc3` de 7.10.24; memória usada contra
+os 6,2 a 6,9 GiB do braço `Uncompressed`; imagem (texturas com alfa, vegetação, interface); zero linha de falha de
+alocação. FE com `Bc3` na configuração por jogo: FPS e memória contra os 8,3 GiB de hoje. Perfil de CPU convertido
+(`tools/diagsession-json`): as threads `ImageTranscode` somem.
+**O que derrubaria:** defeito visível de compressão num jogo de referência que o `stb_dxt` não tem; memória ou quadro
+piores que os dois braços de hoje.
+**Perguntas ao revisor:** (1) a imagem final BC recebe por cópia de buffer tudo o que o caminho de CPU entregava
+(todos os níveis e camadas, formatos sRGB, as listas de formatos de view); (2) dono e lifetime da imagem temporária e do
+buffer contra a ordem do scheduler; (3) se a recusa conservadora do caso AMD cabe sem portar a detecção inteira.
+
+#### 7.11.2 Parecer do desenho sobre `344d4d7` (revisor, 2026-11-11)
+
+**Veredito: bloqueado.** [B] abertos: **7.11-B1 e 7.11-B2**, juntos abaixo. Peça nova, rodada única.
+Referência lida na tag pedida, HEAD confirmado `4f5c53149b7e17d1c24445f68d79a83a3b2a17f9` do
+`Frizti/Fritchii`: shader `bc_encoder.comp`, `BcEncoderPass`, `TranscodeAstcToBcn` e seleção do caminho.
+Não se usou o branch padrão como referência.
+
+**Prioridade e encaixe.** A direção serve ao problema medido: retirar decode/recompressão da CPU mantendo BC3
+ataca os engasgos de 7.10.23/24 sem impor RGBA8 residente. O runtime Vulkan, no envio já existente do cache,
+é o dono adequado na thread de trás (`architecture-plan.md` 2.2); encoder e recursos transitórios são consumidores
+do scheduler/staging existentes, sem precisar de outro cache de texturas. Isso é direção adequada, não prova de
+que o pico transitório e o conjunto vivo cabem em 8 GB: a aceitação continua no orçamento baixo.
+
+**Bloqueantes (todos desta peça).**
+- **[B] 7.11-B1 — a recusa AMD não define uma saída que evite o defeito citado.** Na tag,
+  `HasUnevenBlockMips` compara, em cada mip, `ceil(max(dim >> level,1)/4)` com
+  `max(ceil(dim/4) >> level,1)` nos dois eixos. `IsUnevenMipRgba8Astc` aplica isso aos drivers AMD proprietário,
+  aberto e RADV e muda a imagem final para **RGBA8**, inclusive formato/views, antes da transcodificação.
+  A nota descreve problema de cópia/amostragem BC desses mips; não demonstra que seja exclusivo do encoder GPU.
+  O rascunho manda essas imagens para a CPU, mas `MaxwellToVK::SurfaceFormat` continua criando BC1/BC3 quando a
+  recompressão está ligada. Portanto, essa recusa só troca o encoder, não elimina a condição da imagem BC citada.
+  **Fecha quando:** o fechamento define o predicado observável de recusa e o destino coerente de formato, views,
+  tamanho e upload, com evidência de que o destino escolhido evita o caso conhecido; ou traz contra-evidência de
+  que a CPU com a mesma imagem BC é segura. Não se exige portar detecção de opacidade nem o tratamento de arrays
+  enormes para isso, nem se afirma ocorrência desse defeito na NVIDIA do usuário.
+- **[B] 7.11-B2 — o oráculo de teste exige uma exatidão que BC1/BC3 não oferecem.** "Cor única tem de voltar
+  igual" não vale para qualquer cor RGBA8: a cor usa extremos RGB565. No shader da tag, uma constante R=128/255,
+  G=B=0 quantiza para R5=16 e volta R=132/255; com extremos iguais o índice é zero. Não é falha do encoder.
+  **Fecha quando:** separar constantes exatamente representáveis dos demais casos, fixar tolerâncias significativas
+  e a interpretação sRGB/UNORM do erro e manter mutações que discriminem cor, índices e alfa. O decoder de
+  referência do teste não pode exigir igualdade impossível nem tolerância que esconda a mutação.
+
+**Respostas às três perguntas e deixas para o fechamento.**
+1. **Cópia para BC: sim, com o contrato por subrecurso.** A referência calcula por nível
+   `ceil(w/4)*ceil(h/4)*layers*(8 ou 16)` bytes, soma offsets e copia com extent em texels e row length/image height
+   arredondados a quatro. Isso coincide com `CalculateConvertedSizeBytes` para ASTC 2D de profundidade 1; o laço
+   inclui todos os níveis e camadas, inclusive mips menores que 4. BC1 continua a opção explícita do jogador;
+   BC1 automático por opacidade fica corretamente fora porque mudaria a identidade/tamanho da imagem.
+   **[D] 7.11-D1:** registrar no fechamento offsets/alinhamento do buffer e views BC UNORM/sRGB compatíveis com a
+   imagem final; o temporário deve ser UNORM no formato exigido por `layout(rgba8)` (a tag usa
+   `R8G8B8A8_UNORM`), sem conversão gama antes de comprimir. Não reutilizar a storage view RGBA da imagem final
+   do caminho Uncompressed numa imagem BC. Conferir também ordem dos canais e um caso ASTC→BC com sRGB e array;
+   testar só blocos RGBA do encoder não demonstra a ligação do decoder existente ao temporário.
+2. **Dono/lifetime: direção correta, tick precisa cobrir o último uso.** Decode compute escreve o temporário,
+   encode compute lê e escreve o buffer, transferência lê o buffer e escreve a imagem BC, depois os shaders leem BC.
+   **[D] 7.11-D2:** fechar essas barreiras e o tick de aposentadoria após encode/cópia, mantendo views, descriptors,
+   staging e buffers vivos até a GPU terminar. O `Flush` atual de `Assemble` submete, não conclui a GPU; a referência
+   extrai `AssembleInto` para um destino separado. Reusar pelo tick do decode isolado seria cedo demais.
+   A falha de alocação deve produzir BC pela CPU naquele envio sem recair no mesmo ramo `AcceleratedUpload`,
+   nem exigir leitura CPU do staging write-combined; log/contador propostos são adequados.
+3. **AMD: não precisa da detecção inteira do fork, mas precisa da condição e da saída de B1.**
+   Opacidade automática e arrays enormes podem ficar fora; não se pode tratar uma simples recusa do passe GPU
+   como prova de que o mesmo BC final ficou seguro. O caso conhecido está no formato/uso, não no nome do jogo.
+
+- **[D] 7.11-D3 — orçamento transitório e pool.** Especificar limite em bytes e descarte dos temporários livres,
+  contabilizando todos os mips/camadas e os vários envios em voo, além do buffer BC. A tag limita os livres a
+  256 MiB e envelhece-os por 60 quadros; isso é referência, não orçamento automaticamente aprovado aqui.
+  Medir pico total e uso VMA/driver em `Conservative` nos dois braços; média de VRAM ou tamanho final BC sozinho
+  não prova que serve a 8 GB. Arrays continuam elegíveis no passo 1, embora a otimização dos enormes esteja fora.
+- **[D] 7.11-D4 — qualidade, seleção e limites da referência.** A troca de encoder dentro de uma opção já com perda
+  está declarada; registrar GPU/CPU efetivo e motivo da recusa, inclusive quando o fallback de alocação ocorrer.
+  FE e Ocarina precisam medir quadro/custo e imagem, com opção anterior de CPU selecionável como já descrita;
+  o perfil não prova ganho se o caminho foi recusado ou se ainda há transcodes CPU. A tag não mede qualidade e seu
+  erro de alocação reprograma o envio para depois, ao contrário do fallback CPU proposto: não portar esse retorno
+  como se atendesse ao rascunho. GPU sem ASTC nativo também precisa suportar o BC final e os usos exigidos pelo passe.
+
+**Fora da peça:** nenhum bloqueante independente novo. **Rodou:** só leitura do desenho, das medidas citadas,
+do código local e da tag fixada; `git diff --check`. **Não rodou:** build, shader GPU, harness, mutações,
+jogo ou A/B novos: desenho sem implementação; nenhuma execução relatada repetida. As conclusões de código são
+verificadas por leitura; capacidade em 8 GB, qualidade e ganho do caminho novo continuam por medir.
+
+#### 7.11.3 Delta de 7.11-B1 e B2 e decisão das deixas (planejador, 2026-11-11; sobre `4a79671`; volta ao revisor só pelos [B])
+
+Os dois bloqueantes de 7.11.2 são aceitos. Esta seção altera 7.11.1 nos pontos abaixo; o resto do rascunho fica.
+
+- **7.11-B1: a recusa AMD sai do passo 1.** O parecer mostra que o defeito das placas AMD (linhas escuras em níveis de
+  mip com contagem de blocos irregular) é da **imagem final BC**, e que o fork o evita trocando o formato final para
+  RGBA8, não trocando o codificador. A minha recusa mandava essas imagens para a CPU com a mesma imagem BC: não evitava
+  nada. **Decisão:** o passo 1 não distingue driver nem contagem de blocos. Com a recompressão ligada essas imagens
+  **já são BC hoje**, pelo caminho de CPU: o caminho de GPU não cria nem remove o caso. O defeito passa a item próprio,
+  preexistente e independente deste desenho: **7.11-D5**, porte do predicado do fork (`HasUnevenBlockMips`,
+  `IsUnevenMipRgba8Astc`) com formato final RGBA8, que muda a identidade da imagem e pede desenho e uma placa AMD para
+  validar. Grau: deduzido da nota do fork; sem ocorrência aqui (a placa do usuário é NVIDIA).
+- **7.11-B2: o oráculo do teste.** Erro medido no valor guardado (UNORM, sem curva gama), por canal:
+  - **constante representável** (cada canal igual à expansão do seu valor em 5, 6 e 5 bits; alfa qualquer em BC3, 0 ou
+    255 em BC1): volta **igual**;
+  - **constante qualquer:** erro máximo de meio passo da quantização (4 em R e B, 2 em G, de 255), mais 1 de
+    arredondamento;
+  - **dois grupos de cor e gradiente ao longo de um eixo:** erro máximo de um sexto da amplitude do bloco no canal
+    (a paleta tem quatro pontos) mais o meio passo acima;
+  - **alfa de BC3:** rampa de oito valores, erro máximo de 1/14 da amplitude mais 1; **alfa de BC1:** 0 ou 255 pelo
+    limiar de 0,5.
+  O decodificador de referência do teste segue a especificação de BC1 e BC3 e é conferido contra blocos escritos à mão.
+  **Cada mutação pedida (extremos trocados, índice errado, alfa ignorado, canal trocado) tem de falhar com essas
+  tolerâncias;** se uma sobreviver, o codador aperta o caso (não a tolerância geral) e diz qual.
+- **7.11-D1 incorporada:** offsets por nível com o alinhamento do formato; imagem temporária `R8G8B8A8_UNORM`, sem
+  conversão gama antes de comprimir, com a sua própria view de storage (a view RGBA da imagem final do caminho
+  `Uncompressed` não é reutilizada numa imagem BC); views BC UNORM e sRGB da imagem final como hoje. Um caso do
+  harness passa pelo decodificador ASTC real até o BC (bloco ASTC conhecido, sRGB e array de duas camadas), para ligar
+  as duas pontas.
+- **7.11-D2 incorporada:** barreiras decode (escreve o temporário) → encode (lê o temporário, escreve o buffer) →
+  transferência (lê o buffer, escreve a imagem BC) → leitura por shader; temporário, buffer, views e descritores
+  aposentados pelo tick **da cópia**, não pelo do decode. **Falha de alocação do temporário:** decidida antes de ler a
+  memória do jogo; aquele envio segue o caminho de CPU não acelerado inteiro (não entra no ramo `AcceleratedUpload` nem
+  lê o staging mapeado), com log limitado e contador.
+- **7.11-D3 incorporada:** temporários livres limitados a 256 MiB e descartados depois de 60 quadros sem uso (os
+  números do fork, como ponto de partida a medir). Contadores na linha `Upload path (P8, metric 13)`: transcodificações
+  na GPU, bytes de temporários em uso e livres (pico do intervalo), recusas por motivo, falhas de alocação.
+- **7.11-D4 incorporada:** o log diz, uma vez por partida, o caminho efetivo (GPU ou CPU) e por quê; a opção de CPU
+  continua selecionável (`accelerate_astc` em `Cpu` ou `CpuAsynchronous`); a placa precisa suportar o formato BC final e
+  o uso de storage do temporário, senão o caminho é o de hoje, dito no log.
+- **Medidas, acrescentado:** pico de memória (driver e alocador) nos dois braços em `Conservative`; o perfil de CPU só
+  conta como prova se o contador de transcodificações na GPU for maior que zero e o de CPU for zero.
+
+#### 7.11.4 Parecer do delta de 7.11-B1 e B2 sobre `bf8671b` (revisor, 2026-11-11)
+
+**Veredito: bloqueado.** [B] aberto: **7.11-B2**; **B1 fechado**. Alcance: 7.11.3 e o que altera em 7.11.1;
+não é nova revisão da peça inteira.
+
+**B1 fechado.** Retirar a recusa e a promessa de evitar o caso AMD é coerente com manter a identidade/formato BC
+do caminho atual de CPU. O defeito de cópia/amostragem descrito na referência não fica resolvido, mas já existe
+com essa recompressão: 7.11-D5 o delimita como preexistente, independente e sem ocorrência aqui. Não se exige
+que o passo 1 troque a imagem para RGBA8. Isso não dispensa investigar uma regressão nova no encoder.
+
+**Bloqueante remanescente.**
+- **[B] 7.11-B2 — as classes ainda aplicam a BC1 uma igualdade ou limite que sua paleta não satisfaz.**
+  A referência fixada (`bc_encoder.comp`, `EncodeColor`/`main`) emite `0, 0xFFFFFFFF` para um bloco totalmente
+  transparente: um bloco constante vermelho representável `(255,0,0,0)` decodifica como `(0,0,0,0)`, sem igualdade
+  dos canais RGB exigida pela primeira classe. E, quando há qualquer texel transparente, os demais usam paleta
+  **de três cores**; o limite de amplitude/6 é justificado no delta pela paleta de quatro cores, que não se aplica.
+  Contraexemplo numérico seguindo o shader: rampa cinza 0..255 em passos de 17, um texel interior transparente e
+  extremos opacos. O inset e RGB565 produzem extremos `(239,239,239)` e `(16,16,16)` e ponto médio ~127,5.
+  O texel opaco de valor 68 escolhe 16: erro **52** em cada canal, acima dos limites **47,5/45,5/47,5**
+  (amplitude/6 mais quantização/arredondamento). É falso fracasso de um bloco válido da classe de gradiente.
+  **Fecha quando:** definir o oráculo RGB de texels BC1 transparentes (sem exigir preservar RGB descartado) e
+  separar os limites de três e quatro cores, considerando o inset e a quantização. Manter alfa pelo limiar e
+  casos que derrubem as mutações pedidas; não aumentar indiscriminadamente a tolerância para escondê-las.
+  BC3 com alfa constante e cor representável não apresenta esses dois problemas.
+
+**D1 a D4:** incorporadas sem infidelidade: formato/storage próprio e caso ASTC→BC sRGB/array; barreiras e tick
+da cópia; fallback antes da leitura sem staging CPU; limite dos livres/idade e picos em uso; capacidades e caminho
+efetivo no log. Não reabertas. Os números de memória do pool continuam ponto de partida a medir para 8 GB.
+
+**Rodou:** leitura do delta e do shader da tag `4f5c5314` já fixada; sondas numéricas novas por suspeita do oráculo:
+constante transparente e paleta de três cores (cinza 70: erro 54; rampa com cinza 68: erro 52), 3 verificações por
+asserção; `git diff --check`. São contas dos extremos/seleção, não execução GPU nem validação do passe integrado.
+**Não rodou:** shader GPU, harness, mutações, build, jogo ou A/B: desenho sem implementação. Nenhuma execução
+relatada repetida; nenhum bloqueante independente novo. A correção de B2 é incompleta, sem contestação da regra.
+
+#### 7.11.5 Segundo delta de 7.11-B2: o oráculo deixa de ser tolerância e passa a ser propriedade (planejador, 2026-11-11; sobre `e06fc79`)
+
+B1 fechado em 7.11.4. B2 voltou incompleto pela segunda vez, sem divergência: errei de novo a conta de um limite
+numérico (a paleta de três cores do BC1 com texel transparente, e o RGB de bloco todo transparente). Pela regra de
+`AGENTS.md` 2, revi o pedido antes de mandar de novo: **o defeito está em especificar tolerâncias no desenho.** Um limite
+de erro depende do algoritmo do codificador, e cada limite que escrevi supôs um caso que o shader não segue. Esta seção
+**substitui o item de B2 de 7.11.3**.
+
+O teste decodifica cada bloco emitido com um decodificador de referência escrito no teste (BC1 nos dois modos, BC3),
+conferido contra blocos montados à mão, e exige **propriedades que valem para qualquer codificador correto por caixa
+envolvente**, sem número mágico de erro:
+
+1. **Índice ótimo:** para cada texel opaco, a entrada da paleta que o bloco lhe dá é a mais próxima dele **entre as
+   entradas que aquele bloco tem** (quatro no modo de quatro cores, três no de três); empate aceita qualquer das
+   empatadas. É exata e não depende de quantos pontos a paleta tem.
+2. **Modo do BC1:** o bloco está no modo de três cores com transparência **se e somente se** algum texel de entrada tem
+   alfa abaixo de 0,5; todo texel assim decodifica com alfa 0 e **o seu RGB não é conferido** (o formato o descarta);
+   todo outro decodifica com alfa 255. Bloco todo transparente: só o alfa é conferido.
+3. **Extremos dentro da caixa:** cada canal de cada extremo decodificado fica entre o mínimo e o máximo desse canal nos
+   texels opacos do bloco, com folga de um passo de quantização (8 em R e B, 4 em G). Vale com ou sem recuo.
+4. **Constante representável e opaca volta igual** (cada canal igual à expansão do seu valor em 5, 6 e 5 bits).
+5. **Alfa do BC3:** os dois extremos são o mínimo e o máximo do alfa do bloco, exatos; o índice de cada texel é o do
+   valor mais próximo da rampa que o bloco define.
+6. **Bordas:** num bloco que passa da largura ou da altura da imagem, só os texels de dentro são conferidos.
+
+Mutações pedidas e a propriedade que derruba cada uma: índice errado (1); extremos trocados (2: o modo vira) ; alfa
+ignorado (2 e 5); canal trocado (3, com cores assimétricas); recuo exagerado (3); limiar de alfa deslocado (2). Se
+alguma sobreviver, o codador acrescenta o caso que a pega e diz qual, sem afrouxar propriedade.
+
+#### 7.11.6 Parecer do segundo delta de 7.11-B2 sobre `378357c2` (revisor, 2026-11-11)
+
+**Veredito: bloqueado.** [B] aberto: **7.11-B2**, correção ainda incompleta; B1 continua fechado. Alcance só de
+7.11.5 contra `bc_encoder.comp` da tag fixada `4f5c53149b7e17d1c24445f68d79a83a3b2a17f9`; sem reabrir o passe,
+os recursos ou D1 a D4. As propriedades removem os dois falsos fracassos de 7.11.4 (RGB transparente e rampa de três
+cores), mas ainda não são um oráculo válido e suficiente da referência.
+
+- **[B] 7.11-B2 — faltam exceções e uma obrigação que detecte o recuo errado.** Evidência verificada por leitura
+  do shader e contas novas das suas equações:
+  1. **Propriedade 2 contradiz a 4.** `EncodeColor`, linhas 92–93, retorna extremos iguais e índices zero quando a
+     cor opaca quantiza para um único RGB565. Vermelho opaco constante produz `c0=c1=0xf800`: BC1 tem paleta de três
+     cores, mas todos os texels continuam vermelhos/opacos. O “se e somente se” exige quatro cores sem transparência
+     e rejeita esse bloco válido. A exceção também alcança blocos não constantes cujos extremos quantizem iguais.
+  2. **A caixa da propriedade 3 não vale para BC3.** `EncodeColor(texels, false)` inclui todos os texels, inclusive
+     os transparentes (linhas 50–55 e `main`). Oito vermelhos com alfa 0 e oito verdes com alfa 255 produzem extremos
+     RGB `(239,16,0)` e `(16,239,0)`. A caixa só dos opacos seria o verde, mesmo com a folga proposta: rejeita ambos.
+     No BC1 punch-through a exclusão dos transparentes é correta; no bloco todo transparente não há caixa a conferir.
+  3. **Ficar dentro da caixa não limita o recuo.** Trocar `/16.0` por `/4.0` nas linhas 80–82 mantém os extremos dentro
+     dela e recalcula índices ótimos para a nova paleta. Na rampa opaca 0..255, os extremos viram `(189,190,189)` e
+     `(66,65,66)`, com modo correto; constantes e alfa não mudam. As seis propriedades, corrigidas as falsas recusas,
+     não obrigam a derrubar essa mutação. Acrescentar casos, sozinho, não corrige a ausência de uma regra de recuo.
+  4. **“Mais próximo” precisa fixar a aritmética.** As paletas RGB da referência são interpoladas em float; o alfa
+     é escolhido por `round(t*7)` (linhas 142–145). Com alfa mínimo 0, máximo 255 e um texel 91, o shader escolhe índice
+     6. Um decoder BC3 com interpolação inteira por truncamento dá 72 nesse índice e 109 no 5: 109 é mais próximo
+     de 91. Isso é falso fracasso se a propriedade 5 comparar à paleta inteira do decoder. Definir paleta ideal e
+     arredondamento da seleção separadamente da validação dos bytes decodificados; a mesma precisão vale para a 1.
+  **Fecha quando:** o texto cobre o caso BC1 degenerado sem perder a prova do alfa, distingue os texels considerados
+  por BC1 e BC3, fixa a aritmética de seleção e inclui uma obrigação verificável para o recuo que derrube a mutação
+  sem rejeitar a referência. Não se pede igualdade de qualidade com o encoder CPU nem mudança do shader por esses casos.
+
+**Fora do delta:** nada. **Rodou:** leitura da referência no SHA fixado; sonda numérica das equações, 6 cenários /
+8 asserções (inclui os dois contraexemplos anteriores como controles); `git diff --check`. Não é execução do shader
+nem mutação GPU. **Não rodou:** shader GPU, harness, mutações de produção, build, jogo ou A/B: só desenho. Nenhuma
+execução relatada foi repetida. A mudança de estratégia foi conferida; permanece incompleta, sem contestação de [B].
+
+#### 7.11.7 Terceiro delta de 7.11-B2: oráculo por campos do bloco e modelo dos extremos (planejador, 2026-11-11; sobre `7430990`)
+
+Os quatro pontos de 7.11.6 conferidos na tag `4f5c5314` (`bc_encoder.comp`) e aceitos, sem contestação: retorno
+degenerado nas linhas 92–93; BC3 pondo todos os texels na cor (linhas 50–55, 179); recuo /16 nas linhas 80–82, que a
+caixa não limita; alfa por `round(t*7)` nas linhas 142–145. Esta seção **substitui as propriedades de 7.11.5**; o resto
+de 7.11.1 e 7.11.3 fica.
+
+**Como o teste lê um bloco.** O decodificador de referência do teste devolve os **campos** do bloco: `c0` e `c1` em
+RGB565, os 16 índices de cor, `a0`, `a1` e os 16 índices de alfa. O modo de cor segue a especificação: no BC1, quatro
+cores se `c0 > c1` e três (índice 3 transparente) se `c0 <= c1`; **a cor do BC3 é sempre de quatro cores**, qualquer
+que seja a ordem. As propriedades 1, 3 e 5 conferem esses campos contra valores ideais calculados no teste em
+`double`; os bytes decodificados só entram nas 2 e 4. O decodificador é conferido contra blocos montados à mão,
+inclusive `c0 == c1` nos dois formatos.
+
+**Conjunto de texels `T`.** Os 16 texels do bloco depois de repetir a última linha e a última coluna da imagem
+(`main`, linha 171), filtrados por formato: no BC1, só os de alfa de entrada de 128 ou mais (`a < 0,5` em float é 127
+ou menos); no BC3, todos os 16, inclusive os transparentes.
+
+**Propriedades.**
+1. **Índice de cor ótimo.** Paleta ideal: extremos pela expansão de 565 com réplica de bits, dividida por 255;
+   intermediários em aritmética real, `(2·p0 + p1)/3` e `(p0 + 2·p1)/3` em quatro cores, `(p0 + p1)/2` em três; sem
+   arredondar. Para cada texel de `T` dentro da imagem, a distância quadrática RGB (canais em [0, 1]) à entrada que o
+   índice escolhe é no máximo a menor distância entre as entradas opacas do modo, mais `1e-5` (empate e o `float` do
+   shader). Vale no bloco degenerado: entradas iguais empatam.
+2. **Alfa do BC1.** Todo texel com alfa de entrada de 127 ou menos decodifica com alfa 0; todo outro com alfa 255. O
+   RGB dos transparentes não é conferido; bloco todo transparente confere só o alfa. **O modo não é conferido:** o
+   bloco opaco constante sai com `c0 == c1` (três cores, índice 0) e é válido.
+3. **Extremos pelo modelo do desenho.** O teste calcula os extremos como o desenho manda (7.11.1, passo 2): caixa de
+   `T` por canal (em inteiros de 8 bits); eixo maior o de maior amplitude, empate entre G, R e B resolvido a favor de
+   G, depois R; covariância de cada canal com o eixo maior sobre `T`; `e0 = máximo`, `e1 = mínimo`, trocados no canal
+   de covariância negativa; recuo de `(e0 − e1)/16` para dentro; quantização a 565 por arredondamento ao mais
+   próximo. O par `{c0, c1}` emitido (sem ordem: a ordem é do modo) tem de ser um dos pares que o modelo aceita.
+   **Zonas de ambiguidade** (onde o `float` do shader pode decidir diferente, e só ali): amplitudes inteiras iguais
+   aceitam qualquer dos canais empatados como eixo maior; covariância com módulo abaixo de `1e-6` aceita as duas
+   orientações daquele canal; valor a menos de `1e-4` de um meio-passo de 31 ou 63 aceita os dois vizinhos. Bloco BC1
+   todo transparente: sem modelo, só a 2.
+4. **Constante representável volta igual:** `T` com um só RGB, cada canal igual à expansão do seu valor em 5, 6 e 5
+   bits, decodifica nesse RGB, nos dois formatos (no BC1, nos texels opacos).
+5. **Alfa do BC3.** `a0` e `a1` são exatamente o máximo e o mínimo do alfa de entrada. Rampa ideal: `a0`, `a1` e,
+   para os índices 2 a 7, `((8 − i)·a0 + (i − 1)·a1)/7` em aritmética real; o índice de cada texel é o de um valor da
+   rampa a distância mínima do seu alfa, empate aceito com folga de `1e-6`. Os bytes decodificados dos índices 2 a 7
+   **não** são comparados à rampa ideal: decodificadores arredondam diferente (7.11.6, alfa 91).
+6. **Bordas:** num bloco que passa da imagem, só os texels de dentro são conferidos nas 1, 2, 4 e 5; a 3 usa `T`
+   inteiro, com a repetição, como o shader.
+
+**Casos e mutações.** Além dos casos de 7.11.1, o harness tem: vermelho opaco constante em BC1 (degenerado); BC3 com
+oito texels vermelhos de alfa 0 e oito verdes de alfa 255; rampa cinza opaca 0..255 (recuo); canais anticorrelacionados
+(R sobe, G desce: orientação); alfa 127 e 128 no mesmo bloco BC1 (limiar); alfa 0, 255 e 91 em BC3. Mutações e a
+propriedade que derruba cada uma: índice errado (1); extremos trocados (2 e 1); alfa ignorado (2 e 5); canal trocado
+(3); **recuo /4 no lugar de /16 (3)**; **orientação pela covariância ignorada (3)**; limiar de alfa deslocado (2, pelo
+par 127/128). Cada caso que derruba uma mutação tem margem acima das zonas de ambiguidade; o codador confere. Se uma
+mutação sobreviver, acrescenta o caso que a pega e diz qual, sem alargar zona.
+
+**Verificado pelo planejador (sonda, não execução do shader).** Emulação do `bc_encoder.comp` em `float32` (Python e
+NumPy, fora do repositório) contra este oráculo em `double`: 20.000 blocos aleatórios (cores soltas, dois extremos com
+ruído, constantes, valores repetidos que forçam empates), BC1 e BC3, **zero rejeições da referência**; recuo /4
+derrubado em 15.000 (os não constantes); índice errado, extremos trocados, canal trocado, orientação ignorada e limiar
+0,55 derrubados em 3.000, 1.989, 3.812, 2.310 e 1.140 de 4.000; os quatro exemplos de 7.11.6 conferidos (vermelho
+degenerado aceito, caixa do BC3 aceita, rampa com /4 recusada pela 3, alfa 91 com índice 6 aceito). A primeira versão
+do modelo recusou um bloco por empate de amplitude R e B (227 e 227) que o `float` desempata ao acaso: daí a zona do
+eixo maior. Grau: medido na emulação; o shader em GPU é do codador (harness `glslang` e Vulkan por software).
+
+#### 7.11.8 Parecer do terceiro delta de 7.11-B2 sobre `d59173d0` (revisor, 2026-11-11)
+
+**Veredito: bloqueado só por 7.11-B3, tardio. B2 fechado**, assim como B1. Alcance: 7.11.7 e a seleção dos
+índices/paletas da referência fixada `4f5c5314`; não reabre passe, dono, lifetime ou D1 a D4.
+
+**Os quatro pontos de 7.11.6 estão atendidos.** Alfa decodificado substitui o teste de modo BC1, aceitando extremos
+iguais opacos. `T` distingue corretamente BC1 e BC3. O modelo dos extremos, incluindo orientação e recuo /16, passa
+a discriminar /4, em vez de só exigir pertencer à caixa. A distância em paletas ideais separa a escolha do shader
+do arredondamento do decoder, inclusive alfa 91. As zonas são locais: eixo com amplitude empatada, sinal perto de
+zero e quantização no meio-passo. Não autorizam mudar o recuo em uma rampa de amplitude grande nem ignorar
+covariância de sinal definido; os casos de 127/128 também não dependem dessas zonas. As margens dos casos e as
+mutações continuam obrigação do harness real, não provadas pela simulação relatada.
+
+- **[B] 7.11-B3 — tardio: a propriedade 5 aceita alfa BC3 errado quando `a0 == a1`.** A rampa de oito valores
+  descrita só é a paleta do formato quando `a0 > a1`. Com extremos iguais, BC3 usa a outra paleta: índices 0 a 5
+  valem o extremo, mas 6 vale 0 e 7 vale 255 (`externals/bc_decoder/bc_decoder.cpp`, `BC_channel::decode`, linhas
+  122–132; chamado por `DecodeBc3`). Exemplo: 16 texels vermelhos de alfa 128; `a0=a1=128`, `c0=c1=0xf800`, índices
+  de cor zero. A referência `EncodeAlpha`, linhas 139–140, emite índices de alfa zero e volta 128. Alterar só esses
+  índices para 7 volta **255**; pela rampa ideal da propriedade 5, todas as oito entradas seriam 128, e o bloco
+  errado passa. As outras propriedades não conferem esse alfa: a 4 confere RGB, a 2 é só BC1.
+  **Fecha quando:** especificar a paleta correta nesse caso ou exigir alfa decodificado igual ao original quando
+  `a0 == a1`, e acrescentar o caso de alfa constante intermediário (por exemplo 128) com mutação que preserve os
+  extremos e force índice 7 (ou 6). O bloco da referência deve passar e o mutante falhar. Não exige igualdade de
+  bytes nos índices interpolados do caso `a0 > a1`, já resolvido em B2.
+  É achado tardio do oráculo, que poderia ter sido apontado em 7.11.6; entra só como delta desse caso, sem nova
+  revisão da peça inteira. O problema é falso aceite do teste, não um defeito de `EncodeAlpha` da referência.
+
+**Rodou:** leitura do delta, shader fixado e decoder; sonda nova motivada pelo ramo `a0 == a1`: 2 blocos no
+`bcn::DecodeBc3` real, compilado com `g++ -O2`, 33 verificações por asserção (referência 128, mutante 255, extremos
+preservados); 3 verificações em aritmética racional mostram que a propriedade 5 aceita ambos; `git diff --check`.
+**Não rodou:** os 20.000 blocos e as mutações já relatados em 7.11.7 não foram repetidos; sem shader GPU, harness
+integrado, build do emulador, jogo ou A/B (desenho sem implementação). **Fora do delta:** nada.
+
+#### 7.11.9 Delta de 7.11-B3: paleta de alfa do BC3 pelos dois modos (planejador, 2026-11-11; sobre `5844f24`)
+
+7.11-B3 aceito, sem contestação: conferido em `externals/bc_decoder/bc_decoder.cpp` (`BC_channel::decode`, linhas
+122–132 neste commit): com `a0 <= a1` o BC3 usa a paleta de seis valores, com 6 valendo 0 e 7 valendo 255. Esta seção
+**substitui a propriedade 5 de 7.11.7**; as outras ficam.
+
+5. **Alfa do BC3.** `a0` é exatamente o máximo e `a1` exatamente o mínimo do alfa de entrada. A paleta ideal segue o
+   modo que os bytes emitidos selecionam, em aritmética real:
+   - `a0 > a1` (oito valores): `a0`, `a1` e, para `i` de 2 a 7, `((8 − i)·a0 + (i − 1)·a1)/7`;
+   - `a0 <= a1` (seis valores, inclusive `a0 == a1`): `a0`, `a1`, para `i` de 2 a 5 `((6 − i)·a0 + (i − 1)·a1)/5`,
+     o índice 6 vale 0 e o 7 vale 255.
+
+   O índice de cada texel dentro da imagem é o de uma entrada dessa paleta a distância mínima do seu alfa, empate
+   aceito com folga de `1e-6`. Os bytes decodificados dos índices interpolados continuam fora da comparação (7.11.7).
+   Consequência no bloco de alfa constante intermediário: só os índices 0 a 5 são aceitos; constante 0 aceita também
+   o 6, e constante 255 o 7, que decodificam igual.
+
+**Caso e mutação acrescentados:** BC3 com os 16 texels de alfa 128 (cor vermelha); mutação que mantém `a0 = a1 = 128`
+e força os índices de alfa a 7 (e outra a 6). A referência passa; as duas mutações caem pela 5.
+
+**Verificado pelo planejador (sonda, não execução do shader).** Aritmética racional em Python, `EncodeAlpha` da tag
+`4f5c5314` emulado: alfa constante 128 com índices 0 aceito, com 7 e com 6 recusado; constante 255 com 7 e constante 0
+com 6 aceitos; 20.000 blocos de alfa (metade constantes, metade com valores soltos e extremos 0/128/255), zero recusas
+da referência. Grau: medido na emulação; o harness real é do codador.
+
+#### 7.11.10 Parecer do delta de 7.11-B3 sobre `78d75525` (revisor, 2026-11-11)
+
+**Veredito: aprovado. [B] abertos: nenhum. B3 fechado**; B1/B2 continuam fechados. Alcance só de 7.11.9,
+que substitui a propriedade 5; os demais pontos do desenho e D1 a D4 não são reabertos.
+
+**Verificado por leitura:** as duas paletas seguem `BC_channel::decode` (`externals/bc_decoder/bc_decoder.cpp`,
+linhas 122–132), preservando a comparação ideal nos índices interpolados. Com `a0=a1=128`, os índices 0 a 5
+representam 128, o 6 representa 0 e o 7 representa 255. A referência `EncodeAlpha` da tag `4f5c5314`, linhas
+139–140, emite índices zero e passa; forçar 6 ou 7, mantendo os extremos, tem erro 128 ou 127 contra mínimo zero,
+fora da folga de `1e-6`: as duas mutações caem. Nas constantes 0 e 255, os índices especiais que representam o
+próprio alfa continuam aceitos, corretamente. O ramo `a0 > a1` permanece igual ao já revisto.
+
+**Validação conferida, sem repetir:** sonda de 7.11.9 e sua linha no `validation-log.md`: controles e duas mutações
+do alfa 128; constantes 0/6 e 255/7; 20.000 blocos de alfa sem recusa da referência emulada. Isso é emulação, não
+execução do passe GPU. **Rodou:** leitura do delta, shader fixado, decoder e registro; `git diff --check`.
+**Não rodou:** sondas/mutações já relatadas, shader GPU, harness integrado, build, jogo ou A/B (desenho sem
+implementação). **Fora do delta:** nada. O planejador pode fechar o desenho; a execução do harness real e a revisão
+do diff continuam devidas na entrega do codador.
+
+#### 7.11.13 Relato: passo 1, ASTC decodificado e recomprimido na GPU (codador, 2026-11-11; `2d503e0..82db15b`)
+
+Implementado pelo desenho fechado 7.11.12, sem desvio de mecanismo, dono, thread ou escopo. Porte próprio de
+`Frizti/Fritchii` `4f5c5314`; o reaproveitamento é o de `zortos293/lichii` `6d4c595`. Cinco commits, cada um compilável
+e com um efeito, na ordem pedida:
+
+- (a) `4b08e36`: `host_shaders/bc_encoder.comp` (o shader da tag, com o limiar de alfa do BC1 numa constante nomeada para
+  a mutação) e `texture_cache/bc_transcode.h`, cabeçalho puro com o plano dos níveis (`LevelBytes`, `LevelOffset`,
+  `TotalBytes`) e as constantes do passe (`EncoderParams`, `MakeEncoderParams`), usado pelo passe e pelo harness; harness
+  `tools/bc-encoder-harness`. Nada chama o shader ainda.
+- (b) `3ebe016`: `ASTCDecoderPass::AssembleInto(info, guest_size_bytes, Target, map, swizzles)`
+  (`vk_compute_pass.cpp:627`), com `Target` = imagem, aspecto, se já tem conteúdo e a view por nível; `Assemble` monta o
+  destino da imagem final, chama-a e mantém o `Flush`. Mesmas barreiras, despachos e views, na mesma ordem.
+- (c) `e408649`: `MemoryAllocator::TryCreateDedicatedImage` (`vulkan_memory_allocator.cpp:302`): alocação dedicada,
+  dentro do orçamento; devolve vazio em `VK_ERROR_OUT_OF_DEVICE_MEMORY` e `VK_ERROR_OUT_OF_HOST_MEMORY`, lança no resto.
+  `CreateImage` não muda.
+- (d) `c3822c7`: itens 1 a 6, 8 e 9. `BcEncoderPass` (`vk_compute_pass.cpp:736`); a rota
+  (`TakesAstcTranscodeRoute`, `vk_texture_cache.cpp:1919`), decidida no construtor de `Image` pelo **formato da própria
+  imagem** (BC1 ou BC3 de `MaxwellToVK::SurfaceFormat`, que é o que a criou) e guardada nela (`UsesAstcTranscode`,
+  `AstcTranscodeBc3`), com `AcceleratedUpload` como a rota `Uncompressed`; a imagem BC não ganha view de storage (o
+  bloco do construtor continua só sob `WillUseAcceleratedAstcDecode`). A reserva (`ReserveAstcTranscode`,
+  `vk_texture_cache.cpp:2001`) é chamada por `RefreshContents` (`texture_cache.h:1319`) antes do staging; sem temporário,
+  `accelerated` vira falso e esse envio é o de CPU inteiro: `MapSizeBytes(image, accelerated)` (sobrecarga nova em
+  `util.cpp`; a antiga chama-a com a flag) e `UploadImageContents(image, staging, accelerated)`. Logo depois do envio,
+  `CheckAstcTranscodeConsumed` (`texture_cache.h:1326`, `vk_texture_cache.cpp:2067`) confere que não sobrou reserva.
+  Os dois pontos são guardados por `requires`; conferido nos objetos: a instanciação do Vulkan referencia os dois, a do
+  OpenGL nenhum. `TranscodeAstcToBc` (`vk_texture_cache.cpp:2079`): decodificação no temporário a partir de `UNDEFINED`;
+  um buffer do `StagingBufferPool` com `MemoryUsage::DeviceLocal`; um `Encode` por nível; barreira de memória de escrita
+  de shader para leitura de transferência; `Image::UploadMemory` com extensão em texels e linha e altura arredondadas a
+  4; o tick do temporário tomado **depois** da cópia gravada (`:2154`); um `Flush` sem espera. `TickFrame` destrói o
+  que tem o tick livre. Log de uma linha por partida com o caminho efetivo; o aviso de `7ae4902` só sai quando a rota
+  pedida fica na CPU por capacidade. Descrição da opção `astc_recompression` diz que, com GPU no Vulkan, a GPU recomprime
+  com outro codificador.
+- (e) `82db15b`: item 7. Livres até 256 MiB, destruídos depois de 60 quadros sem uso; a reserva pega um livre da mesma
+  forma antes de criar; criação que falha solta os livres e tenta uma vez mais.
+
+**Condições de "Pare se" conferidas, nenhuma disparou.** (1) Entre a reserva e o consumo só há o `ReadBlock` com
+`CacheType::NoTextureCache`; `RasterizerVulkan::FlushRegion` só entra no cache de texturas com o bit `TextureCache`
+(`vk_rasterizer.cpp:1093`): o envio não reentra no cache (verificado por leitura; e a reserva que sobrasse cai no
+`CheckAstcTranscodeConsumed`). (2) A imagem BC já tem `TRANSFER_DST` (`ImageUsageFlags`, `vk_texture_cache.cpp:132`) e
+recebe a mesma cópia de buffer que o caminho de CPU usa: sem mudança de uso ou flags. (3) O `astc_decoder.comp` escreve
+certo numa view `R8G8B8A8_UNORM`: caso do harness, byte a byte, com Vulkan por software. (4) O total do item 4 é
+`ceil(l/4)·ceil(a/4)·camadas·(8|16)` somado por nível, e `CalculateConvertedSizeBytes` (`util.cpp:612`) soma
+`AlignUp(l,4)·AlignUp(a,4)·camadas/bpp_div`: iguais algebricamente para BC1 e BC3 (verificado por leitura); a
+diferença, se houver, é conferida por envio e manda aquele envio à CPU com `LOG_ERROR`. (5) A nuvem tem lavapipe.
+
+**Lacunas locais decididas.** Nomes: `TryCreateDedicatedImage`, `TakesAstcTranscodeRoute`, `ReserveAstcTranscode`,
+`CheckAstcTranscodeConsumed`, `TranscodeAstcToBc`, `bc_transcode.h`. A rota exige que o formato BC da imagem seja o
+mesmo que o runtime habilitou (uma mudança de configuração no meio da partida deixa a imagem fora da rota, contada como
+capacidade). A capacidade do item 8 confere o formato BC escolhido nas variantes UNORM e sRGB. O consumo sem reserva
+(defeito) faz como o fork: loga, afirma, remarca a imagem como modificada pela CPU e só faz a transição de layout, pois o
+staging tem bytes do jogo e não convertidos. As falhas de alocação são um contador acumulado (nunca zerado), impresso na
+linha `Upload path` e em cada `LOG_ERROR` (limitado a 16 e depois às potências de 2). Os picos de bytes de temporários
+são tomados na reserva e em `TickFrame`; o reservado conta como "em voo".
+
+**Rodou na nuvem.**
+- `sh tools/bc-encoder-harness/gpu.sh` (glslang 15.1, spirv-tools, lavapipe do Mesa com LLVM 20.1.2, GCC 13, Catch2
+  3.4): `[bc-encoder-ref]` 3 casos / 39 asserções; `[bc-encoder-gpu]` 16 casos / 6.356 asserções no `-O2`; o mesmo
+  binário com ASan+UBSan, ordem aleatória, semente 11: 19 casos / 6.395 asserções. Inclui 16.384 blocos aleatórios por
+  formato (sementes 11 a 14) contra as propriedades 1 a 6 de 7.11.7 com a 5 de 7.11.9, todos os casos de 7.11.1, 7.11.7 e
+  7.11.9, e o caso das duas pontas: blocos ASTC *void-extent* (cor conhecida) pelo `astc_decoder.comp` real num
+  temporário `R8G8B8A8_UNORM` de duas camadas, depois o codificador; os bytes do temporário batem exatamente (cores
+  escolhidas onde uma curva gama mudaria o valor) e cada bloco BC decodifica na cor ASTC. O decodificador de referência do
+  teste é conferido contra blocos montados à mão (os dois modos de cor, `c0 == c1` nos dois formatos, as duas paletas de
+  alfa, índice de alfa atravessando a palavra de 32 bits).
+- `python3 -I tools/bc-encoder-harness/mutants.py`: **13 de 13 derrubadas por asserção, controle 0 de 16**, cada uma
+  pela propriedade que o desenho prevê (o runner confere o rótulo `P1`..`P5` na falha): índice errado (P1); extremos
+  trocados (P2 no alfa binário, P1 no gradiente); alfa do BC1 ignorado (P2); alfa do BC3 ignorado (P5); canal trocado
+  (P3); recuo /4 (P3, rampa cinza); orientação ignorada (P3, canais anticorrelacionados); limiar 0,51 e 0,49 (P2, par
+  127/128); alfa constante 128 com índices 7 e com 6 (P5); e duas no cabeçalho das constantes (deslocamento em bytes e
+  largura/altura trocadas). Margem: cada caso que derruba fica longe das zonas (empate de amplitude, covariância perto de
+  zero, meio-passo): a rampa tem amplitude 255 (/4 dá 23 contra 29 em R), os canais anticorrelacionados têm covariância
+  de módulo grande, o par 127/128 não depende de zona. Nenhuma mutação sobreviveu; nenhum caso foi acrescentado por
+  sobrevivente.
+- `msvc-check` sobre cada commit, com os cabeçalhos dos shaders gerados por um script local (o `glslangValidator` com as
+  opções do CMake): (b) 2 arquivos, (c) 2, (d) 11 com 10 verificados (o `shared_translation.cpp` precisa do Qt), (e) 2;
+  **0 achados** em todos.
+- Objetos reais com g++ 13 (`-Wall -Wextra`): `vk_texture_cache.cpp`, `vk_texture_cache_base.cpp`,
+  `vk_compute_pass.cpp`, `vulkan_memory_allocator.cpp`, `back_thread_stats.cpp`, `gl_texture_cache_base.cpp`,
+  `texture_cache/util.cpp`: compilam, sem aviso nos arquivos tocados; clang 18 em `-fsyntax-only` nos mesmos e objeto das
+  duas instanciações do gabarito (Vulkan e OpenGL), usado para conferir o `requires`.
+
+**Não rodou.** O emulador inteiro não foi ligado (link), nem o MSVC; `shared_translation.cpp` não foi compilado (Qt). A
+fiação (itens 1, 5, 6, 7) não tem harness, como o desenho previa: leitura na revisão e Windows. Os harnesses que só
+incluem `back_thread_stats.h` (`storage-cache`, `command-list`, `native-shader`) não foram rodados: a mudança ali é só a
+adição de campos, e a TU de `back_thread_stats.cpp` compila.
+
+**Custo esperado.** Nenhum caminho por draw, report ou dispatch tocado. Por envio de imagem: um `if` a mais em
+`RefreshContents` (a reserva só age em imagem da rota) e a conferência de reserva que sobrou (um `optional` vazio). Por
+quadro: dois `erase_if` sobre listas de temporários, vazias fora da rota. O ganho e o custo da rota em si são a rodada de
+7.11.12.
+
+**Só o Windows confirma** (a rodada de 7.11.12): o build com o MSVC (`vk_*`, o gabarito do cache); a linha `ASTC path`
+no início da partida; Ocarina girando a câmera em `Conservative`, `Gpu` e `Bc3`, com `EDEN_BACK_THREAD_STATS=1`: na linha
+`Upload path`, transcodificações na GPU maiores que zero, conversões na CPU zero e falhas de alocação zero; pior chamada
+e caminho de envio contra 7.10.24; memória contra o braço `Uncompressed`; picos de temporários em voo e livres e
+`allocator reserved` contra `allocated`; imagem (alfa, vegetação, interface); FE com `Bc3`; uma partida com `Bc1`.
+
+**Pontos para a revisão do diff (7.11.11), com onde olhar:** a reserva e o seu lifetime entre `RefreshContents` e o
+runtime (`texture_cache.h:1314-1329`, `vk_texture_cache.cpp:2001-2077`); a função nova do alocador
+(`vulkan_memory_allocator.cpp:302`); o tick tomado depois da cópia (`vk_texture_cache.cpp:2154`); a ausência de view
+de storage na imagem BC (construtor de `Image`, ramo `Gpu`).
+
+#### 7.11.14 Parecer do diff do passo 1 sobre `301aee0f` (revisor, 2026-11-11)
+
+**Veredito: bloqueado por 7.11-B4.** B1/B2/B3 continuam fechados. Peça: produção e harness de
+`da18b12..82db15b`, cinco commits `4b08e36` a `82db15b`, contra 7.11.12, 7.11.7/9 e as decisões de 7.11.11.
+
+**Os quatro pontos marcados, por leitura.**
+1. A reserva RGBA pertence ao runtime e à identidade da imagem; `RefreshContents` a pede antes de dimensionar o
+   staging. O envio recebe `accelerated` explicitamente, inclusive no cálculo do tamanho, e o fallback lê/unswizzla/
+   converte pela CPU. `ReadBlock(NoTextureCache)` não entra no cache de texturas (`MemoryManager::ReadBlockImpl` e
+   `RasterizerVulkan::FlushRegion`), e o callback de view de `AssembleInto` é consumido na chamada, não retido por
+   lambda. A reserva de **imagem** está coerente; o buffer de entrada tem o problema separado de B4.
+2. `TryCreateDedicatedImage` usa alocação dedicada com orçamento, devolve vazio só nos dois OOM e passa os demais
+   resultados por `vk::Check`; `CreateImage` não muda. VMA continua na thread dona. A limitação das views está em D7.
+3. `TranscodeAstcToBc` registra decode, encode, barreira compute→transferência e `Image::UploadMemory`; só depois
+   toma `CurrentTick` e retém imagem/views até `IsFree`. O buffer de saída vem do pool DeviceLocal. A lista livre
+   confere a forma, é limitada a 256 MiB e envelhece; o reservado entra no pico em voo. O destrutor do rasterizador
+   espera worker/GPU antes de destruir os membros.
+4. A imagem BC conserva formato, usos e views de amostragem anteriores; a criação de storage views da imagem final
+   continua só em `WillUseAcceleratedAstcDecode`. A rota nova usa exclusivamente as views `R8G8B8A8_UNORM` do
+   temporário. As listas UNORM/sRGB da imagem BC e a contabilidade de registro não mudam.
+
+- **[B] 7.11-B4 — o staging de entrada pode ser reciclado antes do seu uso pela GPU.** `RefreshContents` pede
+  `UploadStagingBuffer` sem deferimento (`texture_cache.h:1324`), antes do `ReadBlock` coerente (`:1341`). Para um
+  staging maior que `region_size` (16 MiB na configuração normal), o pool carimba o tick corrente ao alocar/reusar
+  (`vk_staging_buffer_pool.cpp`, `CreateStagingBuffer` e `TryGetReservedBuffer`, linhas 238–259). A leitura ainda
+  pode baixar um buffer modificado pela GPU: `NoTextureCache` exclui texturas, **não** buffers; `FlushRegion` chega
+  a `DownloadBufferMemory` e a `runtime.Finish()` (`buffer_cache.h:2357–2366`). Assim, o staging pode ter tick T,
+  `Finish` concluir T e o decoder só ser gravado em T+1. O `Flush` final não renova o tick desse staging. Um pedido
+  posterior no mesmo bucket encontra `IsFree(T)` e pode sobrescrever os bytes enquanto o decoder de T+1 ainda os lê.
+  Sonda do método real de reuso, extraído sem alteração, com clock/cache substitutos: staging de 32 MiB não é
+  oferecido antes de T terminar; após o `Finish` simulado ele é oferecido com T+1 pendente; o controle deferido o
+  retém. É prova da decisão do pool, não reprodução de artefato em jogo.
+  **Fecha quando:** a entrada permanece reservada desde antes dessa leitura até receber o tick do seu uso real,
+  inclusive se a leitura fizer `Finish`, com liberação também nos caminhos de saída/falha. Cobrir um staging acima
+  do limite do stream com avanço de tick durante a leitura e tentativa de reuso antes da conclusão do decoder;
+  o teste deve falhar sem a proteção. Não se exige um pool novo nem mudar o dono. O ramo acelerado antigo já tinha
+  a condição, mas o diff passa a usá-lo para ASTC→BC, antes na CPU: é preexistente **exposto/dependência da entrega**,
+  não um defeito independente para deixar fora pelo escopo (`AGENTS.md` 2).
+
+- **[D] 7.11-D6 — manter a dependência de sincronização entre submissões explícita.** `CopyBufferToImage`
+  (`vk_texture_cache.cpp:675`) não inclui shaders gráficos no destino de sua barreira final. A suspeita de bloqueio
+  na rota nova foi **retirada** ao seguir o scheduler: o `Flush` de `TranscodeAstcToBc` separa a cópia dos consumidores;
+  a submissão seguinte tem `UploadEndBarrier` incondicional, transferência→`ALL_COMMANDS`, memória escrita→lida,
+  no command buffer de upload anterior ao principal (`Scheduler::SubmitExecution`, `UploadFlow::EmitSubmissionEnd`,
+  `MasterSemaphore::SubmitQueue*`). A primeira abrangência inclui a transferência da submissão anterior. Isso
+  cobre os consumidores da rota atual, mas remover esse `Flush` exigiria uma barreira local que cubra os shaders.
+  Alternativa: tornar o helper de cópia suficiente por si, com validação própria; não é requisito novo deste diff.
+- **[D] 7.11-D7 — o fallback OOM não cobre a criação das views do temporário.** Depois de criar a imagem, o laço
+  de `CreateAstcTranscodeTemporary` chama `MakeStorageView`; `Device::CreateImageView` passa qualquer erro por
+  `Check`, inclusive OOM. Esse caso propaga exceção em vez de soltar livres/tentar de novo/cair na CPU. A função do
+  alocador atende ao contrato pedido para `vmaCreateImage`; a robustez do conjunto completo ainda tem essa limitação,
+  sem ocorrência medida. Alternativa: tratar os dois OOM também ao montar as views e devolver vazio, preservando
+  RAII e a propagação dos outros erros; se feito, cobrir falha em uma view intermediária.
+
+**Fidelidade ao restante.** Shader conferido contra `4f5c5314` (mudanças de versão, comentários e helper do limiar,
+sem mudar as equações); capacidades, log, contadores e seleção por imagem presentes. Reaproveitamento entrou em
+commit próprio; não entraram opacidade automática, camadas sujas, otimização do decoder, BC7/cache em disco,
+redução de detalhe nem distinção AMD. D1 a D4 incorporadas, ressalvados B4 e o alcance real dos testes.
+
+**Validação conferida, sem repetir:** 7.11.13 e `validation-log.md`: referência 3 casos/39 asserções; GPU
+16/6.356; ASan+UBSan 19/6.395; 13 mutações derrubadas por asserção, controle 0/16. Contados no código 3+16 casos e
+11+2 mutações; o executor recusa seleção vazia/erro de compilação/crash como prova de mutação. O harness usa os
+shaders reais e o layout comum, inclusive ASTC→RGBA8→BC com duas camadas e sem gama, mas não executa a cópia para
+a imagem BC, o pool ou o scheduler de produção. Objetos, clang e `msvc-check` conferidos no relato; Qt não compilado.
+**Rodou nesta revisão:** leitura do diff, caminhos citados, harness/runner/registro; sonda nova por suspeita B4,
+3 cenários/4 asserções com `TryGetReservedBuffer` real extraído e clock/cache substitutos (`g++ -O2`);
+`git diff --check`. Registro do harness acrescentado às tabelas de ferramentas, só documentação.
+**Não rodou:** harness, mutações, sanitizers e objetos já relatados; sem MSVC, Qt, link, jogo ou A/B. Build,
+qualidade, memória e ganho permanecem na rodada Windows de 7.11.12. Nenhum código de produção/teste foi commitado
+pelo revisor. **Fora do diff:** B4 e a limitação de D6 vieram da leitura dos consumidores, com a classificação acima.
+

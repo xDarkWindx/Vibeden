@@ -739,3 +739,3740 @@ se existir, deve ser bem formada (`pix_fmt != NONE`). Sem skip genérico. Produ�
   com macro e dav1d realmente abrindo (decodificar o clipe) nem a ligação CMake (as três variáveis) num configure real; ficam para o build do Windows
   (`tests.exe "[native-av1]"` com o pacote AV1, e uma configuração com FFmpeg de sistema, que não deve falhar por dav1d/hw).
 
+
+<!-- moved from docs/native-shader-gaps.md on 2026-11-14 by the bulk rule of tools/docs-check (reports, reviews, requests and readings that were not the last two of their item) -->
+
+### S10.2 Pedido: todas as famílias restantes numa entrega só (planejador, 2026-11-09; decisão do usuário: testar uma vez)
+
+**Mudança de processo (usuário, 2026-11-09):** sem paradas a cada duas famílias. O codador segue família após família até o critério
+de saída abaixo e entrega tudo junto, para uma rodada Windows só. Continua valendo **um commit por família**, com teste de valor e
+mutação (AGENTS 5.3), para o `git bisect` apontar o culpado.
+
+**Ponto de partida (S10.1, corpus de 85):** aceitos 22; Eglantine 68. Primeiras recusas que sobram: handle uniforme (a maior),
+`0xb07`, sombra (inclui `0x827`), barreira, redução global, swizzled add, e o que aparecer depois de cada uma.
+
+**Referências:** Eglantine `78743f3` e **Lichii `nx2` atual** (`zortos293/Lichii`; no tradutor equivale ao Fritchii real, ver
+`future-optimizations-plan.md` 9.1). Rodar `tools/native-lowering-diff` contra as duas.
+
+**Critério de saída (o que vier primeiro):**
+1. todo programa do corpus que alguma referência aceita é aceito aqui; ou
+2. o que resta precisa de mecanismo fora do tradutor (backend novo, contrato de cache/memória, task/mesh): parar e listar com
+   `arquivo:linha`, sem implementar.
+Programa que nenhuma referência aceita (inclusive os 17 "sem EXIT" do Eglantine) só entra se for barato e provado; senão vai à lista.
+
+**Não fazer:** buffer cache (7.9 já entregue), lógica por jogo ou por "DLSS" das referências, mudar a reserva de registradores.
+
+**Entrega:** relato S10.3 com a tabela de aceitação por família (antes → depois, contra as duas referências), a lista do que ficou e
+por quê, `ir_suite.sh` caso a caso contra a base, `native-shader-harness`, e uma linha no `validation-log.md`.
+
+### S10.3 Relato da entrega S10.2 (codador A, 2026-11-09; base `3151150` = `dev` depois do parecer; 16 commits)
+
+**Classe:** localizada por família, um commit por família, mais o [B] S10-B1 (último commit, não primeiro: o arquivo de teste só
+cresce no fim e mover o commit gerou conflito em cadeia; o delta é independente das famílias). Corpus: o mesmo `dump ocarina.zip`
+(85 programas, SHA-256 `d55946d5…395b4`). Referências: Eglantine `78743f3` e Lichii `nx2` `a551b80`; as duas aceitam o **mesmo**
+conjunto, 68/85. Detalhe (palavras reais, mutações, contagens) em `history/coder-s10-2-validation.md`.
+
+**Resultado: 22 → 79 aceitos de 85** (referências 68). Dos 68 delas aceitamos 66; aceitamos também 13 dos 17 que elas recusam por
+falta de EXIT. `ir_suite.sh` caso a caso contra a base: 312 casos na base, 344 agora; **nenhum caso
+da base mudou de resultado**, os mesmos 6 que já não passam no harness parcial (5 SIGSEGV de símbolos ausentes + o ballot, 134)
+continuam iguais. Os 32 casos novos passam (338 verdes no total). `native-shader-harness/run.sh` 3/61.
+
+| Família (commit) | Aceitos depois | Primeira recusa que sai / valor protegido |
+| --- | --- | --- |
+| handle uniforme, ARRAY_2D (`0370b8c`) | 22 → 62 | 30 recusas; camada/x/y na ordem do Maxwell TEX.B, tipo 3 |
+| `0xb07` FRND com cbuf (`60a9170`) | 64 | modo de arredondamento, banco/offset, abs/neg |
+| shift uniforme (`8d2bceb`) | 66 | direção/wrap/palavra, valores 0..40 |
+| RED com offset (`608c4e0`) | 69 | offset de 24 bits com sinal, 20 bits no Maxwell; recusa fora disso |
+| TLD com offset de texel (`07a8930`) | 69 | TLDS 2D.LZ.AOFFI; 1D/3D/par ímpar/RZ recusados |
+| gather: offsets, referência, half (`1e3f6c2`) | 71 | TLD4 com Rb meta, pares F16 por F2F+ISCADD; modo 3 etc. recusados |
+| REDUX.MIN/MAX com sinal (`ec2e4fa`) | 71 | inversão do bit de sinal dentro e fora do laço |
+| HSETP2 imediato, compare livre (`3aa4ad1`) e predicado/combinação (`79c9db6`) | 71 / 75 | 12 compares; combine/H_AND/predicado de entrada |
+| STG de RZ 64/128 (`c0e0098`) | 72 | palavras zero, sem preenchimento de scratch |
+| shadowing 0x808/0x827/0x381 (`f3094f5`) e 0x213/0x919/0x807/0x224 (`15f1c07`) | 75 / 77 | tabela de pressão; sem spills continuam recusadas |
+| RED uniforme com qualquer operação (`7f0f6b6`) | 76 | MIN/MAX/ADD no ponteiro uniforme |
+| LOP3 genérico com saída de predicado (`6e62ad9`) | 78 | P = (resultado ≠ 0), tabela e três fontes |
+| TEX geral: 3D LL (`d4f5de3`) | 79 | layout x y z LOD \| offsets e x y \| z LOD; só com offsets ou 3D LL |
+| S10-B1 (`0c3b65f`) | 79 | passe de escala preserva o centroid; shuffle + centroid recusa |
+
+**Critério de saída (2):** os 6 programas que sobram precisam de mecanismo fora do tradutor, sem implementação:
+- **ISBERD (1 programa, `115bcb3c00`, aceito pelas duas referências):** `lower_to_maxwell.h:1946-1948` só trata vértice de geometria
+  (o Ra passa direto). A referência (`Eglantine lower_to_maxwell.h:3577`) lê o ISBERD de task/mesh por uma pseudo-instrução 0xefc0 que
+  o frontend precisa consumir: backend/estágio task e mesh que não existem aqui.
+- **Cancelamento de barreira (5 programas; 1 aceito pelas referências, `11c9bb5000`):** `lower_to_maxwell.h:3847-4057` (o `0x942` com a
+  prova de caminho de saída). A referência trata BSSY/BSYNC/BREAK como no-ops (`Eglantine lower_to_maxwell.h:3497`), sem a prova:
+  aceitar sem ela é mudar o contrato de reconvergência do fluxo estruturado, não uma forma nova. Os outros quatro programas as
+  referências recusam por falta de EXIT.
+
+**O que não foi feito, de propósito:** TEX geral sem offsets, LL de array/cubo, F16 no TEX, TLD LL, banco descritor secundário no
+caminho geral (a referência aceita; a captura não mostra, e dois deles mudariam recusas antigas, que o caso a caso protege).
+Nenhum código por jogo ou "DLSS". Nenhuma mudança no buffer cache/7.9 nem na reserva de registradores.
+
+**Mutações:** o usuário pediu uma mutação por família (a que desliga a forma nova), mais uma só quando o teste troca operandos; as
+famílias já medidas antes do pedido (handle uniforme, 0xb07, shift, RED offset, TLD, gather, REDUX, STG, e o compare do HSETP) mantêm a
+contagem maior do commit. Bateria final, uma só rodada: shadowing 7/7, HSETP 2/2, RED 1/1, LOP3 2/2, TEX 2/2, todas por asserção,
+controles 0. Um mutante equivalente identificado e deixado de fora (contagem de dados do LDG). S10-B1: duas cópias mutadas à mão de
+`rescaling_pass.cpp` (o runner só muta os headers do tradutor), as duas caem por asserção.
+
+**Mudanças em testes existentes (declaradas):** uma asserção do gather (`depth` não é mais "não suportado": passou a bit 80) e infra
+do executor de teste (XOR no warp, comparações de half na máquina escalar). Nenhum teste foi apagado ou enfraquecido.
+
+**Não compila/roda aqui:** MSVC, Vulkan/driver, GPU, jogo, A/B, sanitizers novos. **Aceitar não é traduzir certo** (AGENTS 8): são
+testes de valor/IR sobre palavras reais, nenhuma cena foi vista. **Windows (um lote):** build, `tests.exe "[native-shader]"`, Ocarina em
+Kokiri Forest com a contagem de recusas por motivo (esperado: só ISBERD e barreira entre as recusas do corpus), FE/Bananza/Pokopia
+abrindo; conferir os pipelines centroid no Vulkan (S10.1) e que a escala de resolução não derruba um shader com FragCoord centroid
+(nova exceção explícita só no caminho de shuffle).
+
+### S10.4 Parecer do revisor sobre `114be4a` (2026-11-09)
+
+**S10.2/S10.3: ajustar dois [B] novos; S10-B1 continua aberto no delta `0c3b65f`. Todos juntos abaixo.**
+Lidos os 16 commits de código de `0370b8c` a `0c3b65f`, relato `6363d85`, S10.2/S10.3 e
+`history/coder-s10-2-validation.md`. Nenhum código de produção alterado pelo revisor.
+
+**Referência independente para conferir as suposições de ISA:** Mesa NAK, commit
+[`06751eb48c6e9cd361721663f79886b4a5825a00`](https://gitlab.freedesktop.org/mesa/mesa/-/tree/06751eb48c6e9cd361721663f79886b4a5825a00/src/nouveau/compiler).
+Consultados `nak/sm70_encode.rs`, `nak/ir.rs` e `nak_nir_lower_tex.c`, com as versões de main comparadas
+às versões fixadas nesse SHA nos três arquivos. Trata-se de código de encoder/semântica independente,
+não execução do hardware nem uma captura de imagem. Referência de escopo Eglantine `78743f3`, somente leitura.
+
+- **[B] S10-B2 — o TEX geral não segue a disposição não escalar que atribui ao NAK.**
+  `lower_to_maxwell.h:2688-2722` junta coordenadas/LOD/offsets numa lista e escolhe Ra com quatro
+  valores quando o total passa de quatro, inclusive com bit 60 **clear**. No NAK,
+  `nak_nir_lower_tex.c:353-378` põe coordenadas (e array, quando existe) em src0/Ra e
+  LOD/offsets/referência em src1/Rb. `try_scalarize_tex`, `:147-185`, só rebalanceia os vetores quando
+  src1 está vazio e marca o resultado como escalar; não transforma o caso não escalar 3+2 em 4+1.
+  `sm70_encode.rs:2928` codifica a distinção no bit 60. Para a própria palavra capturada
+  `10047b60 40800814 019e11ff`, bit 60=0, Ra=R16, Rb=R20: LOD vem de **R20**, offsets de **R21**
+  nessa disposição. Sonda O2 no lowering real confirma que a entrega usa **R19** e **R20**.
+  São fontes diferentes, não mudança de nome de um temporário. O teste
+  `native_shader.cpp:11707-11748` fixa a mesma suposição 4+1; a mutação detecta afastamento dessa
+  suposição, não sua fidelidade à entrada nativa. As restrições de total/bit 60 não constituem prova
+  da forma aceita. **Para encerrar:** distinguir os layouts por evidência independente e preservar
+  cada operando, ou recusar os que não se conseguem representar/provar. Conferir o 3D LL com offsets
+  e os demais caminhos aceitos pelo mesmo fallback; usar valores distintos também em Ra+3, Rb e Rb+1,
+  com teste sensível a LOD/offsets trocados. O 3D LL escalar 2+2 sem offsets é um controle distinto;
+  não deve ser rejeitado só para acomodar o caso não escalar. Não exige uma implementação específica.
+- **[B] S10-B3 — H_AND combina o acumulador na ordem errada, e o teste repete essa ordem.**
+  O novo imediato `0x434` aceita H_AND e acumulador/combinação arbitrários
+  (`lower_to_maxwell.h:658-669`). Os campos batem com `sm70_encode.rs:1476-1484`, mas isso não prova
+  equivalência da operação inteira ao frontend Maxwell. O contrato de `OpHSetP2` no NAK
+  (`ir.rs:3431-3435`) faz o AND horizontal das duas comparações e sua negação **antes** de aplicar o
+  acumulador em cada saída. Aqui `half_floating_point_set_predicate.cpp:55-63` aplica primeiro o
+  acumulador em cada comparação, faz AND dos dois resultados e nega esse resultado já combinado
+  para a segunda saída. Exemplo: compare low=true, high=true, acumulador=false, AND, ambas saídas
+  vivas: NAK exige `(false,false)`; o frontend produz `(false,true)`. XOR também pode mudar a primeira
+  saída. Reprodução booleana: **10/24** combinações divergem com H_AND ligado. A palavra variante
+  `0f007434 30002e66 00b44880` é aceita pelo lowering real, que emite H_AND=1, AND e P1 como entrada.
+  O oráculo novo (`native_shader.cpp:11564-11567`) combina primeiro e nega por último, como a
+  implementação; não protege essa obrigação. **Para encerrar:** garantir a semântica nativa nas formas
+  aceitas, ou manter recusadas as combinações sem equivalência, e corrigir o oráculo a partir de fonte
+  independente. Incluir as duas saídas, AND/OR/XOR, polaridade, H_AND e alias de predicado. Se a solução
+  tocar o frontend comum, conferir também Maxwell legado e a forma nativa em registradores já existente;
+  copiar o bit ou alegar que o defeito comum era anterior não valida a nova forma imediata.
+- **[B] S10-B1 — o delta introduz recusa de Default quando a leitura serve a duas SHFL.** A cópia de
+  localização/vertex em `PatchFragCoord` está correta (`rescaling_pass.cpp:92-96`), mas a guarda nova
+  em `:63` interpreta qualquer flag não zero como localização sem suporte. Na primeira SHFL sobre
+  PositionX/Y Default, `VisitMark` grava `0xDEADBEEF` (`:67`); a segunda SHFL que usa a mesma leitura
+  encontra esse marcador e lança a exceção de centroid. É uma entrada sem sample_mode, inclusive
+  Maxwell legado, com `resolution_info.active`; antes do delta as duas marcações eram permitidas.
+  O caso novo exercita somente uma SHFL. **Para encerrar:** manter a distinção entre localização e
+  marcador durante visitas repetidas, preservar o caso Default compartilhado e continuar a preservar
+  ou recusar explicitamente o centroid sem downgrade. Cobrir duas SHFL sobre o mesmo GetAttribute e
+  duas leituras independentes, além dos controles centroid/Default já entregues. Evidência por leitura
+  e reprodução estrutural da condição; não foi executado o passe IR pelo revisor.
+
+**Outras formas e limites conferidos por leitura:** handle uniforme ARRAY_2D leva layer/x/y e o handle
+uniforme em posições distintas, com limites de fonte/destino; FRND cbuf usa o mecanismo de cbuf existente;
+USHF mantém direção, wrap e palavra, com clamp/wrap compatíveis com `OpShf::fold` do NAK
+(`ir.rs:4503-4547`); RED limita a redução do offset de 24 para 20 bits com sinal e preserva operação/tipo.
+REDUX signed faz a transformação de ordem via bit de sinal nas lanes ativas e no resultado. STG RZ evita
+incrementar RZ por palavra. Os sete opcodes de pressão acrescentados descrevem seus operandos, e o LDG
+mantém as guardas de quartet, alinhamento e par de endereço. LOP3 conserva LUT/fontes e a forma sem PAND
+com acumulador falso para saída de predicado. Não identifiquei outro [B] nessas famílias nesta rodada;
+isso não é prova de todos os programas aceitos nem execução de GPU.
+
+**Restrições relatadas de TEX/HSETP2 (verificado):** o fallback TEX recusa half, dimensão 6, banco secundário,
+operandos no scratch e layouts não escalares de até quatro valores; caminhos especializados anteriores
+também podem recusar antes de chegar nele. Aceita offsets ou 3D LL, não somente as duas palavras reais:
+S10-B2 cobre essa generalização. “LL de array/cubo ficou de fora” refere-se à ampliação desse fallback,
+não à remoção das formas especializadas antigas. HSETP2 imediato continua recusando FTZ, abs/neg de A,
+campos 64-68, swizzles que não sejam 0/2 e o campo GPR de destino; a retirada do aceite FTZ intermediário
+está presente. As doze comparações testadas concordam com a numeração do NAK; a máscara também admite
+F/T/NUM/NaN. Restrições de campos não resolvem S10-B3.
+
+- **[D] S10-D3 — offsets de gather ainda pedem prova de largura.** O novo ramo passa os words de offsets
+  ao TLD4 comum sem conversão (`lower_to_maxwell.h:2149-2154`). O NAK os empacota em slots de 8 bits
+  (`nak_nir_lower_tex.c:295-315`), enquanto `texture_gather.cpp:82-116` extrai 6 bits com sinal por slot.
+  Valores no intervalo de 6 bits coincidem, mas, por exemplo, um byte 0x20 seria +32 em s8 e -32 em s6.
+  Não foi demonstrado nesta rodada se os dois bits altos são semânticos na ISA usada pelo jogo ou se
+  o domínio efetivo os torna redundantes. Os testes novos conferem o registrador dos offsets, não essa
+  fronteira por valor. Não elevar a igualdade dos empacotamentos a fato sem essa conferência independente.
+- **[D] S10-D4 — runner final não reproduz as três mutações de compare antigas.** Conferência textual
+  de todos os anchors de `s10_families_mutants.py`: somente os três de `half-predicate-compare` têm zero
+  ocorrências no header final, após `79c9db6`. Não invalida a execução histórica declarada no commit
+  intermediário, nem é kill: o runner falha fechado. Atualizar os anchors se a receita deve reproduzir
+  o lote final inteiro; explicitar o SHA ao reproduzir as mutações antigas. Não rodei a bateria de novo.
+- **[D] S10-D5 — aceitação e Windows.** 79/85, 66/68, os 13 programas além das referências, 344 casos,
+  338 verdes e seis quedas são números do relato, não nova medição. Não há corpus/dumps nesta sessão
+  para recontar por programa. Os erros de oráculo acima impedem usar o verde como prova de ISA/imagem.
+  O0.14 é sobre **3151150, antes do S10.2**; a queda não demonstra regressão das famílias deste lote.
+  Não atribuir a ela uma causa sem pilha/primeira divergência. Gates MSVC/driver, centroid e imagem nos
+  jogos compartilhados permanecem; esta revisão não libera marco nem afirma correção da cena.
+
+**Critério 2 e o que ficou de fora:** parada de escopo aceita, sem autorizar as aproximações das referências.
+ISBERD task/mesh usa pseudo-op `0xefc0` na referência Eglantine (`:3577-3603`); nossa Stage não tem Task/Mesh
+e o lowering só permite o passe direto geométrico (`:1945-1952`). Nas barreiras, a referência faz
+BSSY/BSYNC/BREAK no-op (`:3497-3502`), enquanto aqui os tokens/prova de caminho fazem parte da reconvergência
+(`:3847-4057`). Não portar o no-op como forma local para alcançar 68/68 está correto. A lista individual
+de 1+5 programas é evidência recebida; não foi reexecutada. Não está provado que toda solução futura
+para os cinco de barreira exija backend novo: ampliar uma prova de caminho pode ficar no lowering,
+mas exige conferir o contrato, e não foi autorizado por esta revisão. F16 TEX/TLD LL/bancos e demais
+ampliações explicitamente deixadas de fora não ganham suporte só porque há um fallback geral.
+
+**Verificação independente:** leitura dos diffs/relatos/código comum e das fontes acima; sonda GCC 14.2/C++20
+O2 com lowering real confirma as fontes do TEX e o aceite/flags de H_AND; reprodução Python booleana e
+estrutural de H_AND e do marcador de escala. Suspeitas declaradas antes dessas sondagens. Não executa
+IR, SPIR-V ou GPU. Sem instalar dependências, repetir corpus, harness completo, mutantes/sanitizers,
+glslang/spirv-val, MSVC/Vulkan/GL, jogo/A-B. `git diff --check` limpo. Deltas 7.9: inventário **7.9.7**.
+Retorno apenas S10-B1/B2/B3 e o que os deltas tocarem, sem reabrir o lote inteiro por rotina.
+
+### S12.1 Entrega (codador, 2026-11-09; base `e6c8e05`; três famílias)
+
+**Commits:** LDC `.IS` **`7b5c176`**, CSMTEST **`d8af647`**, TEX.B 2D com referência **`2711c32`**. Um por família. Mutações em
+`tools/native-shader-harness/s12_mutants.py` (bateria única no fim, uma que desliga a forma e uma que troca/descarta um operando).
+
+**Dump:** `dump_jogos.zip` trouxe só os dois programas do Kirby Air Riders (`11cc243400`, `11cc5fc300`); a palavra do Ocarina
+(`225d7361 38000014 041e41ff`) vem do pedido, sem `.bin`. Eglantine `78743f3` e Lichii `nx2` (`0ab7736`, mais novo que o do S10.3) aceitam
+os dois programas; aqui **0/2 → 2/2** (`tools/native-lowering-diff`). Sem o corpus de 85 (não anexado nesta sessão): a regressão é só o
+caso a caso do `ir_suite.sh`.
+
+| Família | Palavra real | Evidência da semântica (grau) |
+| --- | --- | --- |
+| LDC `.IS` | `00067b82 00000200 00008a00` | campo 78-79 com a numeração do SM70 (NAK `sm70_encode.rs` OpLdc: 0, .il 1, .is 2, .isl 3) e do campo 44 do LDC Maxwell: **verificado**; semântica do IS = `load_constant.cpp` do Maxwell (buffer = índice + (Ra+off)>>16): lida, não rodada em hardware. `.IL/.ISL` continuam recusados (o frontend Maxwell também lança). |
+| CSMTEST | `0000780d 80000000 03f06000` (P0) e `… c4321111 03fe0000` (PT,PT) | PT nos dois destinos: NOP, exato. **Destino vivo = falso é CONCESSÃO DECLARADA, hipótese**: nem o NAK nem a tabela ISA documentam; as duas referências fazem o mesmo; é uma condição para retirar. Seletor 0 / 0x6000, predicado de entrada PT e sem campos de registrador; o resto recusa. |
+| TEX.B 2D DC | `225d7361 38000014 041e41ff` | ordem de Rb (handle, [offset], referência) = meta do TEX.B Maxwell e `src1` do NAK (`nak_nir_lower_tex.c`: handle, lod, offset, z_cmpr): **verificado por leitura de duas fontes**; sem LOD nem half. |
+
+**Cuidado com os erros do S10.4/S10.5:** nenhum oráculo foi escrito a partir do lowering. LDC: `bank + (Ra+off)>>16` e `& 0xffff`, com decoys onde o
+modo comum leria; TEX: registradores distintos para Ra, handle, offset e referência. Nenhuma generalização além das palavras (mode 1/3 do LDC,
+CSM com outro seletor, DC com LOD ou half continuam recusados, com teste).
+
+**Rodado (nuvem):** `ir_suite.sh` caso a caso, base `e6c8e05` × final: **349 → 354** casos, **nenhum caso da base mudou**, os 5 novos passam, os mesmos
+**6** não verdes (5 SIGSEGV + ballot 134). Mutações: **6/6** por asserção, controles 0/3, 0/2, 0/2. `tools/msvc-check/run.sh e6c8e05`: 2 arquivos, 0 achados.
+**Não rodei:** MSVC/Vulkan/GPU/jogo/A-B, sanitizers; só `lower_to_maxwell.h` e o arquivo de teste mudaram.
+**Windows (no próximo lote):** `tests.exe "[native-shader]"`; Kirby Air Riders e Ocarina (recusas por motivo), com atenção a CSMTEST: se o jogo sair cedo
+onde as referências assumem falso, a concessão está errada. Fora, como pedido: barreira `0x942` e ISBERD task/mesh.
+
+### S12.2 Parecer sobre `8afad4f` (revisor, 2026-11-09)
+
+**LDC.IS e TEX.B DC aprovados por leitura; CSMTEST ajustar: um [B], abaixo.**
+7b5c176 conserva mode=0, transporta mode=2 ao LDC Maxwell e recusa 1/3. Conferidos
+Slot(IS), soma antes de separar índice/offset, carry, largura e decoys do teste; numeração
+confrontada com OpLdc do NAK já disponível. 2711c32 transporta handle/[offset]/referência
+em Rb, conta o word adicional na guarda de faixa e põe DC; os testes distinguem fontes.
+
+- **[B] S12-B1 — duas saídas de CSMTEST podem mudar a própria guarda entre as escritas.**
+  O novo caso 0x80d aceita guarda de execução arbitrária e emite um PSETP por saída com
+  a mesma guarda. Entrada `0000080d 80000000 03906000`, P0=P1=true: o primeiro PSETP
+  executa sob P0 e escreve P0=false; o segundo, também sob P0, não executa, deixando
+  P1=true. Mesmo a concessão declarada exige false nas duas saídas da instrução que
+  passou sua guarda original. Sonda C++20/GCC/O0 no header real confirma aceite e os
+  dois PSETP sob P0; execução estreita das guardas/escritas confirma (false,true).
+  Não é execução IR/GPU. Os casos novos só usam guarda PT, portanto não pegam alias
+  com a guarda. Para encerrar: preservar a decisão original para as duas saídas ou
+  recusar explicitamente as formas sem suporte; cobrir guarda verdadeira/falsa,
+  polaridade e alias com ambas as saídas, sem converter guardas falsas em execução.
+
+**[D]** CSMTEST vivo=false continua hipótese/concessão autorizada no pedido, não ISA
+provada nem lógica exata; ambos PT não testam o caminho vivo. O relatório de corpus,
+caso a caso, mutações e msvc-check de S12.1 foi conferido, sem reexecução redundante.
+Sem MSVC, GPU/jogo/A-B, sanitizers ou corpus novos. O aprofundamento acima decorreu
+somente da suspeita de sobrescrever uma guarda ainda usada pela sequência.
+
+### S12.3 Pedido: delta do S12-B1 (planejador, 2026-11-09; classe localizada)
+
+**Conferido (verificado por leitura):** `lower_to_maxwell.h:1968-1971` emite um PSETP por saída, todos com o `predicate` da
+instrução; se a primeira saída é a própria guarda, o segundo PSETP não executa (S12.2).
+
+**O que fazer:** encerrar o S12-B1 como o parecer S12.2 pede: as duas saídas recebem falso quando a guarda original passou, e
+nada é escrito quando ela não passou. A forma é decisão local do codador: ordenar as escritas para que a da guarda venha por
+último, ou recusar com motivo próprio as formas em que uma saída é a guarda (os dois dumps do Kirby usam guarda `PT`; diga se
+a escolha muda o 2/2 do S12.1). Casos: guarda verdadeira e falsa, as duas polaridades, guarda igual à primeira, à segunda e às
+duas saídas; mutação que reverta a correção e derrube o caso de alias.
+
+**Não fazer:** mexer em LDC.IS e TEX.B (aprovados) nem na concessão (CSMTEST vivo = falso continua hipótese declarada).
+**Parar** com o relato S12.4 aqui e a linha no `validation-log.md`.
+
+### S13.1 Relato: passos 1 e 2, as três formas do handle e o que vem depois (codador, 2026-11-10; sobre `e6058f1`)
+
+Parei no fim do passo 2, como o pedido manda: nenhum fork resolve a forma sem mudar a interface com o cache de texturas.
+Nenhum commit de código do tradutor; entrou a sonda de investigação `tools/native-texture-handle-probe` (README, `run.sh`,
+27 s) para reproduzir tudo abaixo a partir do dump do repositório.
+
+- **Passo 1, reprodução na nuvem (medido, 1 rodada, determinística).** A sonda traduz os 868 `.ash` de vs e fs do dump pelo
+  tradutor real, na sequência de `TranslateProgram`, atrás de um cabeçalho de 0x50 bytes zerado e com todo cbuf lido como 0.
+  Resultado: **716 passam; 152 lançam** `Unresolved buffer-backed texture expression` (raiz `SelectU32` 98, `CompositeExtractU32x4`
+  53, `Phi` 1). Não bate com a lista do log (`SelectU32` 128, `Phi` 8, `CompositeExtractU32x2` 1): o dump junta as partidas de
+  dois dias e o log é de uma; a raiz que cada programa lança é a do primeiro uso. Para ver todas as formas, a sonda reabre
+  cada programa que falhou, para antes do `TexturePass` e lista **todo** uso de handle que o `FindForUse` não resolve.
+- **As formas (verificado pela sonda; programas = programas com pelo menos um uso da forma, as famílias se sobrepõem):**
+
+  | Família | Programas | Forma | Hipótese do pedido |
+  | --- | --- | --- | --- |
+  | A | 54 (+1 com `Phi`) | `CompositeExtractU32x4(LoadStorage128(binding, ptr + idx*96 + 96 - alinhado), 0)`: tabela de passo 96, campo no deslocamento **96** | (e), outra forma do endereço: `Track` exige `offset < stride` (`buffer_texture.h`, fim de `Track`), e 96 não é menor que 96 |
+  | B | 111 | `SelectU32(VoteAny(true), ShuffleIndex(CompositeExtractU32x2(LoadStorage64(...), 0), FindUMsb32(ballot & -ballot), 31, 0), reserva)`; o endereço é `ptr + (idx << 5) + 16 ou 24`, com `idx = Select(cbuf4[136] & 0xC0000000 != 0x80000000, 0, (cbuf4[136] & 0xFFFFF) + cbuf5[748])` | (a) parcialmente: o lado carregado é tabela e a reserva não é (`UndefU32`, handle de cbuf, constante ou cadeia de `Phi`); e (e): o produto é um `ShiftLeftLogical32`, que `Multiply` não reconhece |
+  | B2 | 86 | como B, com o `+16` dobrado dentro de uma seleção entre dois endereços: `relative = Select(c, 16, (idx << 5) + 16)` | (e) |
+
+  Leitura da B (verificado no IR): `VoteAny` de um `true` imediato vale sempre verdadeiro numa lane que executa, então a
+  seleção é o lado do `ShuffleIndex`; o `ShuffleIndex` a partir da primeira lane ativa (`FindUMsb32(ballot & -ballot)`) é o
+  "readfirstlane" do compilador (o mesmo que o fork chama de R2UR) e o índice só depende de cbuf e constantes, logo é uniforme
+  no warp: o `ShuffleIndex` é a identidade **provável** por construção. A reserva nunca roda. As hipóteses (b), (c) e (d) não
+  aparecem: com o experimento abaixo todos os loads resolvem pela `Track`, que já exige `LoadStorage*`, `count == 1` e
+  descritor sem `is_written`.
+- **Experimento de diagnóstico (cópia do cabeçalho no scratch, nada commitado).** Com quatro alterações juntas (`offset >=
+  stride` aceito; `Find` atravessa `ShuffleIndex` e `Select(VoteAny(true), x, _)`; `Multiply` aceita `<< k`; a seleção de
+  endereço de B2 resolvida por um dos braços, só para contar) **todos** os handles da amostra resolvem, e os 152 programas
+  mudam de causa: **129** passam a lançar `Buffer-backed texture operation or type is not implemented` e 23 `array bounds or
+  descriptor limits` (esta é artefato da sonda: o cbuf lido é 0 e o tamanho da tabela sai 0). Aplicadas em sequência: só a primeira
+  resolve A; B precisa das três seguintes.
+- **O que isso muda no escopo (verificado, `texture_pass.cpp`, `MakeInst`):** o caminho em buffer só aceita `SampleImplicitLod`
+  e `SampleExplicitLod` de `Color2D` ou `ColorCube`, sem profundidade, mais `QueryDimensions` de largura. Depois que o handle
+  resolve, os usos recusados são: `SampleDrefImplicitLod` **com profundidade** (500 usos, 54 programas), `SampleImplicitLod`
+  de **`ColorArray2D`** (378 usos, 63 programas) e `SampleExplicitLod` de `ColorArray2D` (150 usos, 25 programas). Ou seja,
+  **resolver o handle (S13) sozinho não faz esses draws existirem**: a falha só troca de mensagem. Os logs atuais não mostram
+  essa segunda parede porque cada programa lança na primeira. Acrescentar profundidade e array ao caminho em buffer mexe em
+  `BufferTextureSource` e no consumidor em `compact_texture_table.h` (a interface com o cache de texturas): fora do que
+  este pedido autoriza. Proponho como item à parte (S13b).
+- **Passo 2, forks (verificado por leitura nos `nx2` de hoje: `zortos293/lichii` `093e264`, `Eglantine-Community/Eglantine`
+  `78743f3`, `Frizti/Lichii` e `Frizti/Fritchii` `f66ea63`).** Nenhum tem `buffer_texture.h`, o `Tracker` nem a mensagem (a busca
+  só acerta `renderer_opengl/present/layer.*`). Resolvem o handle vindo de storage por **programas de handle**
+  (`texture_pass.cpp`, `BuildHandleProgram`/`BuildHandleNode`, `HandleOp::Storage`, `Info::handle_programs`, campo
+  `handle_program` do `ConstBufferAddr`): a expressão inteira do handle vira um bytecode avaliado por draw no lado do cache.
+  Ali `ShuffleIndex`, `VoteAny` e `VoteAll` são lidos como identidade ("a value made uniform (R2UR): the same in every lane"),
+  `Phi` escolhe a entrada definida ou a embaralhada e `SelectU32` vira `Op::Select`. Isto confirma a leitura de B, mas o
+  mecanismo muda a interface com o cache (o handle passa a ser calculado por draw) e é um desenho outro que o nosso
+  `BufferTextureSource`: não é porte direto.
+- **Proposta para o desenho (grau: hipótese, o experimento só mostra que resolve, não que a imagem sai certa):** três
+  mudanças no `Tracker`, que ficam em `buffer_texture.h` e não tocam o passe de storage nem a interface com o cache:
+  1. **A, exata:** quando `offset >= stride`, o índice vira `index + offset / stride` e o campo `offset % stride` (um `IAdd32`
+     emitido como no ramo do `SelectU32`). Limite a declarar: o índice `+1` pode passar da tabela, e a verificação de
+     `size / stride` do `MakeInst` não o vê.
+  2. **B, exata quando provada:** atravessar `Select(VoteAny(true), x, _)` para `x` (exato: a lane que executa está ativa) e
+     `ShuffleIndex(v, primeira lane ativa)` para `v`, **só se** o endereço de `v` depende apenas de `GetCbufU32`, constantes e
+     aritmética (uniforme no warp, prova por varredura da expressão). Sem a prova, recusa como hoje. Mais `ShiftLeftLogical32`
+     como produto em `Multiply`.
+  3. **B2, exata:** seleção entre dois endereços com o mesmo passo e o mesmo campo vira índice `Select(c, i_a, i_b)` (como o
+     ramo de `SelectU32` já faz com dois `Track`); um braço constante é o índice 0 com o campo dobrado.
+  Contagem e log por programa quando uma delas age (4.1 pede o relaxado declarado; aqui só 1 tem limite). Testes: um caso por
+  forma em `native_shader.cpp` com o IR montado à mão, mutação que derruba cada um, e a sonda como medida de efeito.
+- **Pedidos ao planejador:** (1) fechar o desenho das três mudanças, ou mandá-las como localizadas já com este relato; (2)
+  decidir se S13b (profundidade e array no caminho em buffer) entra, já que sem ele a imagem não muda para 129 dos 152
+  programas; (3) como o dump não traz cbufs, o limite de tabela (`size / stride`) só se valida no Windows.
+- **Só o Windows confirma:** nada foi mudado no tradutor; a sonda não prova imagem. Quando as formas entrarem: contagem de
+  `Unresolved buffer-backed texture expression` e de `Buffer-backed texture operation or type` por tipo, e a cena.
+
+### S13.3 Relato: as três formas do handle no `Tracker` (codador, 2026-11-10; `86f066f..cc91280`)
+
+Item 1 de S13.2, como localizado. Mudanças em `ir_opt/buffer_texture.h` (o `Tracker` e `Track`) e, em `texture_pass.cpp`, só a contagem (a mensagem
+de "Unresolved ..." e uma linha de log por programa). Não toquei o passe de storage, o `BufferTextureSource` nem `compact_texture_table.h`.
+
+- **A, campo no deslocamento maior ou igual ao passo (exata).** `Track` foi dividido em `ParseLoad` (o load e o endereço), `ResolveRelative` e `MakeAddress`. Com `offset >=
+  stride` o endereço guarda `index_bias = offset / stride` e `offset % stride`; `Tracker::Find` e `FindForUse` emitem uma vez `IAdd32(index, bias)` na frente do handle, de modo que o
+  consumidor continua lendo um índice só (`source->index`). Deslocamento sem alinhamento de palavra, mais de 0xffff registros à frente ou campo que não cabe: recusa como antes. O limite que
+  S13.2 mandou dizer no comentário está em `MakeAddress`: o índice `+ n` só aponta depois do último elemento se o próprio programa lê fora da tabela. A identidade de um registro passou a ser
+  (`base_index`, `index_bias`): `SameArray`, `SameRecord` (as exclusões) e o `FindForUse` comparam os dois.
+- **B, `Select(VoteAny(true), x, _)` e o `ShuffleIndex` da primeira lane (exata com prova).** O primeiro é exato (a lane que executa está ativa; a reserva nunca roda). O segundo só é atravessado
+  quando a lane é `FindUMsb32(b & -b)` com `b = SubgroupBallot(true)`, o grampo é 31 e a máscara 0, **e** o endereço do load depende só de constantes, palavras de cbuf e aritmética (varredura
+  `UniformExpression`, 1024 nós, sem Phi, load, registrador ou operação de lane). Sem a prova, o handle fica recusado como antes e `refused_non_uniform` conta. `Multiply` aceita `x << k` (2 a 16) como produto.
+- **B2, seleção entre dois endereços (exata).** `FindSelectedAddress`: o endereço relativo é `Select(c, p, q)`; cada braço é um produto ou uma constante (índice `constante / passo`, campo `constante % passo`);
+  mesmo passo, mesmo campo; o índice vira `Select(c, ip, iq)` (com o `IAdd` do viés de cada braço, se houver). Passos diferentes, campos diferentes, constante desalinhada ou além de 0xffff registros: recusa.
+- **Nada em silêncio.** Cada endereço leva `forms` (bits `FormNextRecord`, `FormShiftProduct`, `FormAddressSelect`, `FormUniformWrapper`); o `Tracker` conta por uso e `texture_pass.cpp` escreve
+  `[BufferTexture] program accepted|refused: handle uses resolved through next-record N, uniform-wrapper N, shift-product N, address-select N; uniform wrappers refused for lack of a proof N` quando alguma agiu,
+  e a mensagem `Unresolved buffer-backed texture expression` traz os mesmos números. Merge de `Select` e de `Phi` junta os bits dos dois lados.
+- **Medido (eu, uma rodada).** `ir_suite.sh '[buffer-texture-forms]'`: 10 casos / 421 asserções; com os demais casos de handle de tabela e de textura
+  (`Buffer-backed*`, `Buffer texture*`, `Texture Phi*`, `A repeated*`, `Texture handle tracking*`, mais os novos): 15 casos / 859, tudo passou. Oito casos novos (um por forma, por metade do invólucro, um pelo `TexturePass` e dois de mescla) e dois
+  existentes parametrizados com o viés (`Texture Phi specialization` e `Heterogeneous buffer texture records`, este com a marca de outro registro).
+  `buffer_texture_mutants.py` (novo; compila o `TexturePass` contra a cópia do cabeçalho): **36 de 36 derrubadas por asserção, controle 0 de 10**. Na construção, **quatro sobreviveram e a causa
+  foi o teste, não a regra**: `vote-any-of-anything` (o caso do `VoteAny` de predicado usava o predicado puro), `shuffle-wrapper-flag-dropped` e `vote-wrapper-flag-dropped` (o invólucro de fora sempre punha a
+  marca; entrou um caso com cada metade sozinha) e `select-constant-misaligned` (o outro braço já recusava por campo diferente; os dois braços passaram a ter o mesmo campo desalinhado). Nenhuma mutação foi afrouxada.
+  `msvc-check 86f066f`: 3 verificados, 0 achados.
+- **Efeito na amostra (sonda `native-texture-handle-probe`, 1 rodada).** 868 programas do dump, 716 passam como antes; os 152 que lançavam `Unresolved ...` **deixam de lançar** (0 handles sem resolver); 129 passam a parar em
+  `Buffer-backed texture operation or type` e 23 em `array bounds or descriptor limits` (esta é artefato do dump sem cbuf, como em S13.1). Formas que agiram: `next-record` 500 usos em 54 programas, `uniform-wrapper` 614 em 111,
+  `shift-product` 614 em 111, `address-select` 86 em 86, `uniform wrappers refused` 0. Tudo bate com S13.1: a prova de uniformidade passou em todos os usos da amostra.
+- **Casos que SIGSEGV na base e aqui:** `Native call and return preserve values through the actual shader frontend` (conferido na base `86f066f`, mesmo resultado: 7 asserções, 1 falha por SIGSEGV), e, com o mesmo fim em
+  `TranslateProgram` (`__cxa_guard_release@plt` sem resolver, o `Settings::values` que o `ir_suite` não liga), `Native reconvergence register names...` e `Native computed jumps...`; os dois últimos não repeti na base.
+  São o limite conhecido do `ir_suite` (`handoff-coder.md` 8), não da mudança.
+- **Não compilou na nuvem:** nenhum arquivo da lista (`texture_pass.cpp` e `buffer_texture.h` compilam no `ir_suite`). **Só o Windows confirma:** a linha `[BufferTexture] ...` num log real, a contagem das duas
+  mensagens no Ocarina (`Unresolved` esperado em zero), o limite da tabela (`size / stride`, o dump não tem cbufs) e, quando S13b entrar, a imagem. Âncora do Ocarina: não muda até S13b, pois os draws de 129 programas ainda não existem.
+- **Lacunas locais decididas:** os bits de forma ficam no `BufferTextureAddress` (campo `forms`) e as contas no `Tracker`; o log é `LOG_INFO(Shader, ...)` por programa, só quando alguma forma agiu; o teste de B usa o IR montado
+  à mão (a forma do dump está na sonda).
+
+### S13.4 Rascunho de desenho: S13b, profundidade e `ColorArray2D` no caminho de textura em buffer (codador, 2026-11-10; sobre `86f066f`)
+
+Rascunho do codador pedido em S13.2 (item 2), sem código. **Fase:** `em desenho` (rascunho escrito; falta a rodada de revisão e o fechamento do planejador). Graus: *verificado* = lido no código
+ou medido pela sonda; *hipótese* = o que o Windows ou um teste ainda não mostrou.
+
+**Problema (verificado).** Depois da S13 (S13.3), os 129 programas do dump que ainda não existem têm o handle resolvido e param em
+`MakeInst` (`texture_pass.cpp`): o caminho em buffer só aceita `ImageSampleImplicitLod`/`ImageSampleExplicitLod` de `Color2D` ou `ColorCube` sem
+profundidade, mais a largura de `ImageQueryDimensions`. Os usos recusados (sonda, 1 rodada; programas se sobrepõem):
+
+| Uso | Usos | Programas |
+| --- | --- | --- |
+| `BindlessImageSampleDrefImplicitLod`, `Color2D` com profundidade | 500 | 54 |
+| `BindlessImageSampleImplicitLod`, `ColorArray2D` | 378 | 63 |
+| `BindlessImageSampleExplicitLod`, `ColorArray2D` | 150 | 25 |
+
+Nenhum outro tipo ou operação aparece na amostra (gather, fetch, gradiente, `ColorArrayCube` ou 1D/3D em tabela: zero usos).
+
+**O que cada uso pede do cache de texturas (verificado por leitura).**
+1. **Tipo da view.** `make_sampled` (`pipeline_helper.h`) já pega `image_view.Handle(desc.type)` do descritor, não do uso, e o `ImageView` de uma TIC 2D cria
+   as duas views, `Color2D` (uma camada) e `ColorArray2D` (`vk_texture_cache.cpp`, construtor, `case` de `ImageViewType::e2D`). Logo uma tabela de TICs 2D serve a um
+   descritor `ColorArray2D` **sem mudar o cache**. Se a TIC for de outro tipo (cubo, 3D), `Handle` devolve nulo e o caminho já existente (`vk_image_view == VK_NULL_HANDLE`)
+   põe a view nula tipada, com no máximo 16 avisos.
+2. **Profundidade.** `Sampler::HandleFor(image_view, desc.is_depth)` recebe o `is_depth` mas `MakeKey` não o usa: a comparação vem do TSC do registro. A view de uma
+   TIC de profundidade é `Handle(Color2D)` do `ImageView` de formato depth. O que muda é o **vazio**: a view nula de recurso (`NullImageViewParams`) é
+   `A8B8G8R8` colorida, e amostrá-la com um sampler de comparação é inválido no Vulkan *(hipótese: não conferi a regra no spec nem com a validação)*. O mesmo risco já existe para
+   arrays de cbuf com profundidade; na tabela em buffer ele aparece em registros excluídos ou de outro tipo.
+3. **Camada.** É coordenada do `ImageSample*` (componente a mais), não do descritor: nada no cache.
+
+**O que muda no tradutor (hipótese de mecanismo, verificado o ponto de partida).**
+- `MakeInst`: aceitar `ImageSampleDref{Implicit,Explicit}Lod` com `is_depth` e os tipos `ColorArray2D` (e `Color2D` com profundidade), mantendo a recusa para o
+  resto; a consulta de dimensões continua só de largura. A regra é por **conjunto de pares (operação, tipo, profundidade)** declarado numa tabela, não um `if` por jogo.
+- `Add(TextureDescriptor)` já separa descritores por `type` e `is_depth` (compara os dois e o `buffer_source` sem as exclusões): uma mesma tabela passa a gerar
+  um descritor por (tipo, profundidade) usado. Efeito colateral a medir: cada descritor ocupa `count` entradas no limite de imagens amostradas (`Buffer-backed
+  texture aggregate descriptor limits`, no fim de `TexturePass`), e `buffer_handles(desc)` decodifica a tabela **por descritor** (`BufferTextureHandles` é chaveado por `&desc`), então o custo por draw
+  sobe em proporção ao número de (tipo, profundidade) distintos por tabela.
+- Exclusões: o mecanismo de tag de `Tracker::Exclusions` já separa registros por tipo quando o programa tem o desvio por tag; sem o desvio, o registro de outro tipo vira view nula tipada.
+
+**O que não muda.** O `BufferTextureSource` (`offset`, `stride`, `size`, `width_query`, `exclusions`), a tabela compacta (`compact_texture_table.h`) e a decodificação dos pares (TIC, TSC).
+Se o desenho se mantiver assim, **nenhum arquivo do cache muda**: só `texture_pass.cpp` (a tabela de pares aceitos) e, no caso da profundidade, o tratamento do vazio.
+
+**Quais jogos passam pelo caminho.** O FE usa a tabela compacta e tabelas em buffer (arrays de cbuf com 16 ou mais elementos e as de luz): ele é o jogo onde o custo se mede, e **não ganha descritor
+novo** enquanto não usar profundidade nem array em tabela em buffer *(hipótese: conferir nos programas do FE com a sonda e um dump)*. O Ocarina é onde o ganho está: 129 programas de 868.
+
+**Alternativa dos forks: programas de handle avaliados por draw (S13.1).** `Info::handle_programs` (`shader_info.h`), `EvaluateHandleProgram` e `video_core/shader_handle_program.h` calculam
+**um handle por uso e por draw**, lendo cbuf e storage na CPU, sem tabela, sem exclusões e sem a restrição de operação: resolvem qualquer expressão que o bytecode cubra, inclusive as
+três formas da S13, e a profundidade e o array vêm de graça (o handle é um par TIC/TSC comum). O que custa: (a) porte do gerador (`BuildHandleProgram` e `BuildHandleNode`, no `texture_pass.cpp` do fork) e do interpretador (`EvaluateHandleProgram`), com a interface com o cache
+mudada (`handle_program` em cada descritor e em `Info`), fora do que um pedido localizado autoriza; (b) **um interpretador e uma leitura de storage por uso por draw**, em vez de uma decodificação por tabela que fica
+em cache enquanto os bytes não mudam, o que pesa onde a cena tem milhares de draws por quadro (Ocarina andando: ~2,8 mil por quadro, `ocarina-plan.md` O0.21); (c) *(hipótese)* perde a verificação de que a tabela inteira
+está mapeada, que hoje o draw faz (`Buffer-backed texture array changed or is unmapped`). O que ganha a mais: expressões que a nossa varredura não reconhece (hoje, nenhuma na amostra). **Leitura:** a
+nossa via resolve todos os 129 programas da amostra com a mudança de `MakeInst` e sem custo novo por draw; a dos forks é mais geral e mais cara. Recomendo a nossa, e guardar a dos forks como destino
+se uma forma de handle aparecer que a varredura não cubra (hipótese: o dump de 868 programas é uma cena).
+
+**Testes e medidas propostos.** (1) Um caso por par aceito em `native_shader.cpp` (operação, tipo, profundidade) pelo `TexturePass`, mais os pares que continuam recusados
+(gather, fetch, gradiente, 3D, `ColorArrayCube`, `QueryDimensions` além da largura); mutação por asserção para cada um, controle 0. (2) A sonda
+`native-texture-handle-probe`: de 129 recusas por operação para o número que sobra, com a mensagem de quem sobra. (3) Windows: Ocarina andando (contagem das duas mensagens,
+`rejected (no pipeline ...)`, a imagem, `Buffer-backed texture entry ... sampling a null view` por quadro) e a **âncora do Ocarina medida de novo**, porque mais draws existem (`perf-ledger.md` 2);
+FE só para ver que abre e que o número de descritores amostrados não muda.
+
+**Perguntas para a revisão.**
+1. O vazio de profundidade (item 2): view nula colorida com sampler de comparação é aceitável para o primeiro corte, ou o desenho já pede uma view nula de profundidade?
+2. Um descritor por (tipo, profundidade): o limite agregado de imagens amostradas basta para as tabelas do Ocarina (contagens por tabela estão nos logs de Windows, não no dump)?
+3. Fica a via dos forks só como destino registrado, ou o planejador quer a estimativa de porte e de custo por draw feita agora?
+
+### S13.5 Conferência do planejador sobre S13.3 e S13.4, e o que vai ao revisor (2026-11-10; sobre `7ecb29d`)
+
+Leitura do relato, do rascunho e do `git diff --stat` de `86f066f..cc91280`; nenhum teste repetido (as contagens do relato
+e da linha do `validation-log.md` batem; sem suspeita que peça teste profundo).
+
+- **S13 (as três formas):** entrega fiel a S13.2. As quatro mutações que sobreviveram na construção foram resolvidas
+  reforçando o teste, não afrouxando a mutação. A sonda confirma o previsto: zero handles sem resolver, 129 programas
+  agora parando em operação ou tipo. **Vai à revisão do diff.**
+- **Forma dos commits (a não repetir):** os quatro commits de código entraram no `dev` com "work in progress" no título,
+  e os três últimos são acertos de teste do primeiro. O histórico compartilhado não se reescreve; fica registrado que
+  `AGENTS.md` 2 pede commits compiláveis de um efeito só, com título que diga o efeito.
+- **S13b (rascunho S13.4):** o achado que muda o custo é que **nenhum arquivo do cache de texturas precisa mudar**: a
+  view `ColorArray2D` já é criada para toda TIC 2D e a comparação de profundidade vem do sampler do registro. O trabalho
+  fica em `texture_pass.cpp` (a lista de pares operação, tipo e profundidade aceitos). Respostas do planejador às três
+  perguntas, para o revisor conferir:
+  1. **Vazio de profundidade:** não aceitar a view nula colorida com sampler de comparação. Amostrar com comparação uma
+     view cujo formato não tem o recurso de comparação de profundidade é uso inválido no Vulkan (grau: lembrança da
+     especificação, a conferir pelo revisor), e a queda do driver do O5 veio justamente de uma forma inválida que o
+     `spirv-val` aceitava. O primeiro corte já usa uma view nula de formato de profundidade para descritor com
+     `is_depth`. Isso toca o cache num ponto pequeno; se o revisor mostrar que não é inválido, sai do escopo.
+  2. **Limite agregado de imagens amostradas:** só o Windows diz. Entra na rodada como contagem obrigatória; se
+     estourar, a recusa já é contada (`Buffer-backed texture aggregate descriptor limits`).
+  3. **Via dos forks (programas de handle por draw):** fica como destino registrado, sem estimativa agora. A nossa via
+     resolve os 129 programas da amostra sem custo novo por draw; a deles custa um interpretador por uso por draw numa
+     cena que já está no limite da thread de trás.
+- **Classe do S13b:** localizada, com desenho (muda a geração de código de vários programas; `AGENTS.md` 2). Depois do
+  parecer, o planejador fecha e sai o prompt.
+
+
+### S13.6 Parecer do diff sobre `23c0c41` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] abertos: S13-B1. Faixa revisada: `86f066f..cc91280`, contra S13.2.
+
+- **[B] S13-B1:** a materialização do viés pode intercalar instruções comuns entre os `Phi` do bloco.
+  Evidência por leitura: `buffer_texture.h`, `Tracker::Find` chama `Materialize(inst, ...)`; para um handle
+  `Phi` com `index_bias != 0`, `Materialize` insere `IAdd32` imediatamente **antes desse Phi**. Exemplo:
+  dois loads com campo 48 e stride 32 chegam a um Phi de handles, ainda usado numa comparação além da textura.
+  Com índices diferentes, `FindRaw` acrescenta um Phi de índices no começo e o resultado fica
+  `Phi(indices), IAdd32(index, 1), Phi(handles), comparação`. Com o mesmo índice, fica
+  `IAdd32(index, 1), Phi(handles), comparação`. A comparação mantém o Phi de handles vivo após DCE.
+  `verification_pass.cpp`, `ValidatePhiNodes`, rejeita ambos; `emit_spirv.cpp`, `PatchPhiNodes`, só recolhe os
+  Phi iniciais e portanto também perde os Phi posteriores à soma. Não é só uma exigência de forma: pode produzir
+  SPIR-V inválido e acesso além do vetor de Phi no patch. O caso existente “A Phi of two handles keeps the forms
+  of every input” usa campo 16/stride 32, sem viés, e não cobre esta combinação.
+  **Fecha quando:** todo índice materializado domina os usos sem interromper a sequência inicial de Phi;
+  teste com viés não zero e Phi original ainda vivo verifica o IR depois do passe/DCE, com índices iguais e
+  diferentes e outro Phi vivo no bloco. A mutação da posição da soma deve derrubar a asserção.
+- **[D] S13-D1:** `ReportBufferTextureForms(..., "program accepted")` ocorre antes dos limites agregados e
+  das substituições finais em `TexturePass`; um programa pode imprimir aceito e depois lançar. Alternativa:
+  dizer “handles resolved” nesse ponto, ou emitir o sucesso ao terminar o passe. A recusa continua visível.
+- **Fora do diff:** nada além do caminho consumidor consultado para provar S13-B1; o defeito é introduzido
+  pela materialização nova, não uma reabertura das regras anteriores de rastreamento.
+
+A varredura uniforme é conservadora e limitada; as formas A/B/B2 e a separação de S13b seguem o fechamento.
+Contagens do relato e do registro conferidas: 10/421, vizinhos 15/859, 36 mutações com controle 0/10,
+sonda 152 → 0 recusas de handle. Esses resultados não exercitam a ordem de Phi com viés acima.
+
+**Rodou:** só leitura do diff, testes, mutações, consumidores e registro; `git diff --check` nos documentos.
+**Não rodou:** nenhum harness, mutação ou compilação; não repetidas as rodadas da faixa citada. S13-B1 é
+prova estática, sem reprodução executada nem ocorrência atribuída ao dump. Windows/jogo continuam pendentes.
+
+### S13.7 Parecer do desenho sobre `23c0c41` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] abertos: S13b-B1. Revisados S13.4 e respostas S13.5.
+
+**Resposta 1 conferida:** a regra lembrada está correta **para uma view real sem o recurso necessário**.
+[Vulkan, VUID-vkCmdDraw-None-06479](https://docs.vulkan.org/spec/latest/chapters/drawing.html#VUID-vkCmdDraw-None-06479)
+exige `VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_DEPTH_COMPARISON_BIT` ao amostrar com comparação; antes de
+Vulkan 1.3/`VK_KHR_format_feature_flags2`, a regra 06478 exige aspecto de profundidade.
+A especificação de formatos garante o recurso para formatos de profundidade amostráveis; não se deve
+transformar isso numa afirmação de que todo formato colorido é proibido em toda implementação moderna.
+O código atual não consulta esse recurso para o substituto `A8B8G8R8_UNORM`.
+
+Há duas rotas: `ImageView(NullImageViewParams)` retorna sem criar imagem quando `HasNullDescriptor()`;
+nesse caso o handle é `VK_NULL_HANDLE`, não uma view colorida. Sem o recurso, cria uma imagem colorida real.
+Manter a proposta de substituto de profundidade nessa segunda rota é uma solução portável coerente;
+não há motivo para impor a alocação desse substituto à primeira rota. `Sampler::MakeKey` não usa
+`is_depth`, e `compareEnable` vem do TSC (`vk_texture_cache.cpp`, construtor de `Sampler`), como o rascunho diz.
+
+- **[B] S13b-B1:** o desenho depende de um fallback “tipado” que não preserva a dimensão/array da operação
+  quando não há `nullDescriptor`; corrigir apenas o formato de profundidade deixa a amostragem array inválida.
+  Evidência: `pipeline_helper.h`, `make_sampled`, usa `NULL_IMAGE_VIEW_ID.Handle(desc.type)` para o vazio.
+  No construtor nulo em `vk_texture_cache.cpp:2694`, o laço preenche **todas** as posições de `image_views`
+  com `MakeView(format, COLOR_BIT)` sem passar o tipo; `MakeView` usa `ImageViewBase::type`, inicializado
+  como `e1D`, e não o índice do laço. Portanto `Handle(ColorArray2D)` não devolve uma view 2D array.
+  As regras de compatibilidade entre a variável de imagem SPIR-V e a view em
+  [Vulkan, operações de textura](https://docs.vulkan.org/spec/latest/chapters/textures.html#textures)
+  exigem dimensão e array compatíveis; o slot do vetor não torna a view tipada.
+  **Fecha quando:** o desenho inclui fallback compatível com dimensão/array **e** profundidade para os
+  pares novos, distingue `nullDescriptor` de imagem substituta e inclui validação do descritor/view real
+  nessa rota (inclusive `ColorArray2D` sem profundidade), com teste que detecte a seleção errada. Não basta
+  testar só a aceitação no `TexturePass` ou validar apenas o SPIR-V sem os recursos ligados.
+- **[D] S13b-D1:** retirar a conclusão “sem custo novo por draw” em S13.4/S13.5. O próprio rascunho mostra
+  um descritor e uma resolução por par (tipo, profundidade), além do crescimento dos draws aceitos.
+  Alternativa: manter a via atual como escolha localizada para destravar o Ocarina, com custo ainda não
+  medido, conferir a hipótese de descritores do FE e medir Ocarina andando com draws/quadro e nova âncora.
+  Não há medida que justifique bloquear por orçamento; tampouco há comparação medida com o interpretador.
+- **[D] S13b-D2:** ampliar a matriz de fallback para registros mistos e sampler. `make_sampled` só filtra
+  inteiros ou ausência de view; uma view colorida real da dimensão certa pode sobreviver para `is_depth`.
+  Além disso, `HandleFor` recebe a view original mesmo depois de trocá-la pelo substituto. Alternativa:
+  conferir o par efetivamente ligado (formato/recurso, aspecto, dimensão, comparação e filtragem),
+  incluindo registro excluído/vazio e TSC com comparação desligada. A especificação de texturas também
+  define resultado indefinido para Dref com `compareEnable == false`; trocar só o formato não demonstra
+  correção da amostragem. Testar a seleção real do fallback complementa os testes de tradutor propostos.
+- **Fora do diff:** S13b-B1 é preexistente no construtor da view nula, descoberto ao seguir o fallback do
+  desenho; bloqueia este desenho porque a nova aceitação de `ColorArray2D` depende dele e o expõe no caminho
+  em buffer. Não bloqueia por si só o diff S13. Outros consumidores do mesmo fallback devem ser registrados
+  pelo planejador; não foi feita auditoria geral deles.
+
+A extensão usa o tradutor e a ligação de recursos existentes, sem critério por jogo nem mecanismo paralelo,
+e serve à prioridade de recuperar imagem do Ocarina. Manter a alternativa dos forks como destino é razoável.
+A contagem dos limites agregados no Windows é necessária; o dump sem cbufs não prova que todos os 129 programas
+produzirão pipeline. O planejador fecha as deixas; só S13b-B1 exige delta de revisão.
+
+**Rodou:** só leitura do desenho, cache, ligação de descritores e fontes públicas Vulkan (`textures.adoc`,
+`formats.adoc`, `commonvalidity/draw_dispatch_common.adoc` do KhronosGroup/Vulkan-Docs, consultadas nesta data).
+**Não rodou:** nenhum teste, build, validação Vulkan ou jogo; desenho sem implementação e sem medida nova.
+
+### S13.8 Pedido: delta de S13-B1, a soma do viés não pode ficar entre os `Phi` (planejador, 2026-11-10; sobre `0809953`; classe localizada)
+
+S13-B1 aceito sem contestação (conferido por leitura do parecer; o defeito é da entrega S13.3).
+
+- **Problema (verificado pelo revisor em `buffer_texture.h`, `Tracker::Find` e `Materialize`; `verification_pass.cpp`,
+  `ValidatePhiNodes`; `emit_spirv.cpp`, `PatchPhiNodes`):** para um handle que é `Phi` com `index_bias != 0`, a soma
+  `IAdd32(index, bias)` é inserida logo antes desse `Phi`, no meio da sequência inicial de `Phi` do bloco. Isso dá IR
+  inválido e pode dar SPIR-V inválido e acesso além do vetor no patch dos `Phi`.
+- **Pedido:** todo índice materializado é inserido **depois do último `Phi` inicial do bloco** do handle (ou no ponto de
+  uso, se for mais simples e dominar os usos), nunca entre `Phi`. Vale para os três lugares que materializam (`Find`,
+  `FindForUse`, e o ramo de seleção de B2).
+- **S13-D1 incorporada:** a linha `[BufferTexture] program accepted` passa a dizer `handles resolved`, porque o
+  programa ainda pode lançar depois (limites agregados).
+- **Testes:** `Phi` de dois handles com viés não zero e o `Phi` original ainda vivo (usado numa comparação), com índices
+  iguais e com índices diferentes, e outro `Phi` vivo no mesmo bloco; a asserção confere o IR **depois** do passe e do
+  DCE: nenhuma instrução comum antes do último `Phi` do bloco. Mutação: a soma de volta antes do `Phi`; cai por asserção,
+  controle 0.
+- **Verificação:** `ir_suite.sh '[buffer-texture-forms]'` e os casos vizinhos do relato S13.3, `buffer_texture_mutants.py`
+  completo, a sonda (os mesmos 152 → 0), `msvc-check`. Um commit de código, com título que diga o efeito.
+- **Pare se:** a correção pedir mudar a posição do `Phi` de índices que o `FindRaw` já cria.
+
+### S13.9 Delta do desenho do S13b: resposta a S13b-B1 (planejador, 2026-11-10; sobre `0809953`; volta ao revisor como delta)
+
+S13b-B1 é aceito como defeito: sem `nullDescriptor`, o substituto da view nula não tem a dimensão nem o array do
+descritor (verificado pelo revisor no construtor nulo de `vk_texture_cache.cpp`). **A forma de fechar que proponho é
+outra que a do parecer**, por isso volta como delta: em vez de consertar o substituto para todo dispositivo, **as
+formas novas só são aceitas onde o `nullDescriptor` existe**.
+
+- **Motivo (`AGENTS.md` 1 e 4.1):** com `nullDescriptor` o vazio é `VK_NULL_HANDLE`, válido para qualquer tipo e formato,
+  e nenhum substituto é criado (rota 1 do parecer). É o caso da máquina do usuário (hipótese até o log confirmar; a
+  NVIDIA expõe `VK_EXT_robustness2`). Sem ele, o programa continua recusado **como hoje**, contado: nenhum dispositivo
+  piora. Consertar a view substituta (dimensão, array e profundidade) é trabalho no cache que hoje não destrava jogo
+  nenhum; fica como item aberto de baixa prioridade.
+- **Mecanismo:**
+  1. `HostTranslateInfo` ganha `support_null_descriptor`, preenchido de `Device::HasNullDescriptor()` onde o
+     `host_info` é montado (`vk_pipeline_cache.cpp`); o OpenGL fica em falso.
+  2. `MakeInst` (`texture_pass.cpp`) aceita, **só com essa capacidade**, os pares novos por uma tabela declarada de
+     (operação, tipo, profundidade): `SampleImplicitLod` e `SampleExplicitLod` de `ColorArray2D`; `SampleDrefImplicitLod`
+     e `SampleDrefExplicitLod` de `Color2D` com profundidade. Sem a capacidade, lança uma mensagem própria e contada
+     ("needs the null descriptor"). O resto continua recusado.
+  3. **Seleção da view no bind, como função pura** (cabeçalho novo em `video_core/texture_cache/`, usado por
+     `make_sampled` em `pipeline_helper.h`): dados o tipo e a profundidade do descritor e o que a view do registro é
+     (tem handle daquele tipo, formato inteiro, formato com aspecto de profundidade), devolve "usa a view" ou "nulo".
+     Regra nova: descritor com profundidade e view **sem** aspecto de profundidade → nulo (hoje uma view colorida da
+     dimensão certa sobreviveria; S13b-D2). O nulo continua contado pelo aviso que já existe.
+  4. Linha de log na criação do cache de pipelines com o valor da capacidade (`AGENTS.md` 5.6).
+- **Declarado, sem tratamento (S13b-D2, segunda metade):** `Dref` com um TSC de comparação desligada dá resultado
+  indefinido pela especificação, não uso inválido; o TSC é do jogo e a amostragem sai como sair. Grau: leitura do revisor.
+- **S13b-D1 incorporada:** retirada a frase "sem custo novo por draw" de S13.4 e S13.5. Há um descritor e uma
+  decodificação da tabela por par (tipo, profundidade), e mais draws existindo. O custo é medido no Ocarina andando, com
+  a âncora refeita (`perf-ledger.md` 2), e no FE confere-se que o número de descritores amostrados não muda.
+- **Testes:** `TexturePass` pelos pares aceitos e recusados, com a capacidade ligada e desligada; a função pura de
+  seleção com a matriz (tipo do descritor × o que a view é × profundidade), incluindo registro vazio, cubo num descritor
+  de array, e cor num descritor de profundidade; mutações por asserção: capacidade ignorada; cor aceita para
+  profundidade; handle de outro tipo aceito. A sonda: de 129 recusas por operação para o que sobrar.
+- **Não muda:** a view nula e seu substituto; `BufferTextureSource`; a tabela compacta; `Sampler::HandleFor`.
+- **Pare se:** a seleção não couber numa função pura sem redeclarar o que `make_sampled` decide; ou a capacidade não
+  estiver disponível onde o `host_info` é montado.
+
+
+### S13.10 Parecer do delta de S13b-B1 sobre `b1321b4` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum no desenho S13b. **S13b-B1 fechado no desenho.**
+Escopo: S13.9 e os caminhos que a restrição por capacidade e a seleção nova tocam; S13-B1 continua aberto,
+sem revisão do pedido S13.8 nesta rodada.
+
+A alternativa atende ao motivo do bloqueio: as formas novas não chegam ao substituto de dimensão errada.
+`Device::HasNullDescriptor()` lê `features.robustness2.nullDescriptor`; `vk_pipeline_cache.cpp` monta
+`HostTranslateInfo` com acesso ao mesmo `Device`. No construtor `ImageView(NullImageViewParams)`, essa
+capacidade faz retornar sem criar imagem, e `make_sampled` conserva `VK_NULL_HANDLE` quando o fallback
+não oferece uma view real. Sem a capacidade, a recusa proposta em `MakeInst` mantém o comportamento anterior
+para esses pares. Não é necessário consertar o substituto em todos os dispositivos para liberar este desenho.
+O critério anterior de testar uma view substituta real deixa de se aplicar aos pares novos: a rota foi excluída,
+não declarada correta. O defeito preexistente permanece para planejamento conforme S13.9.
+
+A tabela agora é mais estreita que o rascunho: amostragem comum de `ColorArray2D` e Dref de `Color2D`;
+Dref de array não está autorizado por este delta. A capacidade nova soma-se aos limites e às restrições já
+existentes do renderer/estágio, sem substituir `support_buffer_texture_handles`. A decisão segue a capacidade
+do dispositivo, não a marca da GPU nem o jogo. O log real ainda precisa confirmar a hipótese sobre a máquina
+do usuário; a presença do nome da extensão, sozinha, não comprova o recurso efetivamente habilitado.
+
+- **[D] S13b-D3:** na extração da seleção pura, distinguir o formato da imagem do aspecto da **view efetiva**.
+  Evidência: `vk_texture_cache.cpp`, `ImageViewAspectMask`, escolhe profundidade ou stencil por formato e
+  swizzle para `D24_UNORM_S8_UINT`, `D32_FLOAT_S8_UINT` e `S8_UINT_D24_UNORM`; o construtor passa essa máscara
+  ao `VkImageViewCreateInfo`. Logo, classificar só o formato como depth/stencil não implementa a regra escrita
+  “view sem aspecto de profundidade → nulo”. Alternativa: aproveitar a informação da criação da view e incluir
+  na matriz uma view só de stencil de formato combinado. Conferir também, na entrega, os argumentos reais de
+  `make_sampled` e o valor ligado no descritor, para a função pura não ficar correta e desconectada do bind.
+- **Fora do diff:** nenhum achado independente novo; o substituto preexistente de S13b-B1 permanece fora da rota
+  admitida pelo delta. Esta aprovação não valida os seus consumidores antigos.
+
+As decisões sobre S13b-D1/D2 estão registradas em S13.9: custo ainda por medir, filtro de cor para profundidade
+incorporado, TSC com comparação desligada mantido como resultado indefinido declarado. Não há nova medida nem
+promessa de recuperar todos os 129 pipelines. A função pura reaproveita a decisão de binding existente; o fechamento
+pode preservar o escopo localizado e a restrição aos pares novos. A deixa D3 é decisão do planejador, sem nova rodada
+de desenho; a revisão do diff conferirá a implementação e os testes com capacidade ligada/desligada.
+
+**Rodou:** só leitura do delta, `HostTranslateInfo`, montagem Vulkan, capacidade do dispositivo, `MakeInst`,
+construtores das views e `make_sampled`; `git diff --check` nos documentos.
+**Não rodou:** nenhum harness, mutação, build, validação Vulkan ou jogo: desenho sem implementação, sem motivo
+para repetir as rodadas anteriores. A aprovação é do desenho, não do código S13 nem de resultados no Windows.
+
+### S13.12 Relato: delta de S13-B1, a soma do viés depois dos `Phi` (codador, 2026-11-10; `3e6c734`, sobre `1d6198b`)
+
+Pedido S13.8, classe localizada. Um commit de código (`3e6c734`).
+
+- **Mudança.** `buffer_texture.h`: helper `IndexInsertPoint(block, at)`, que devolve a posição de `at` ou, se `at` é um `Phi`,
+  a primeira instrução que não é `Phi` no bloco (o mesmo `find_if_not(..., IR::IsPhi)` de `ssa_rewrite_pass.cpp:335`).
+  `Materialize` (usado por `Find` e por `FindForUse`) e o ramo B2 (`FindSelectedAddress`) passam a inserir ali. No B2 e no
+  `FindForUse` o `at` é o load, nunca um `Phi`, então para eles nada muda; o helper é o mesmo pelos três lugares que S13.8
+  lista. O `Phi` de índices que o `FindRaw` cria continua onde estava (`PrependNewInst(block->begin())`), sem mudança.
+  Domínio: a soma fica no bloco do `Phi` do handle, antes de qualquer uso que não seja `Phi`; os operandos (o índice
+  rastreado, que domina o bloco, ou o `Phi` de índices do mesmo bloco) vêm antes dela.
+- **S13-D1.** `texture_pass.cpp`: a linha por programa diz `[BufferTexture] handles resolved: ...` no lugar de
+  `program accepted`; a recusa continua `program refused`.
+- **Teste novo** (`The record bias of a Phi of handles never lands among the Phi of its block`, `[buffer-texture-forms]`):
+  campo 48 com passo 32 (viés 1), handle `Phi` usado pela amostra e por uma comparação (`ConditionRef`), outro `Phi` vivo
+  (`Reference`) na frente dele no mesmo bloco; índices iguais e diferentes (`GENERATE`). Roda `TexturePass` e
+  `DeadCodeEliminationPass`, confere que os dois `Phi` seguem vivos, que nenhum bloco tem `Phi` depois de instrução comum,
+  que `VerificationPass` não lança, e que a amostra lê `IAdd32(índice ou Phi de índices, 1)` com campo 16. Lacuna local:
+  o caso não confere a posição do `Phi` de índices em si (fora do pedido).
+- **Medido (eu, uma rodada).** `ir_suite.sh '[buffer-texture-forms]'`: 11 casos / 457 asserções (eram 10 / 421; o novo tem
+  36). Com os vizinhos do S13.3: 16 / 895. `buffer_texture_mutants.py`: **38 de 38 derrubadas por asserção** (as 36 de antes
+  e duas novas: `bias-among-phi`, a soma de volta na frente do `Phi`, e `index-insert-ignores-phi`, o helper sem o desvio
+  do `Phi`); as duas novas caem só no caso novo, nas duas seções, na asserção da ordem dos `Phi`; controle 0 de 11.
+  Sonda `native-texture-handle-probe`: 868 programas, 716 ok, 129 e 23 como antes, 0 `Unresolved`, formas iguais ao
+  S13.3. `msvc-check 1d6198b`: 3 verificados, 0 achados.
+- **Não compilou na nuvem:** nada da lista. **Só o Windows confirma:** a linha `[BufferTexture] handles resolved` num log real.
+
+### S13.14 Parecer do delta de S13-B1 sobre `70b8c0c` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum no S13. **S13-B1 fechado; S13-D1 atendida.**
+Faixa: `1d6198b..3e6c734`, contra S13.8 e relato S13.12. Leitura em `68b27ad`, cujo acréscimo após o
+commit solicitado é apenas o relato da parada S13b (S13.13), fora desta revisão.
+
+`Tracker::IndexInsertPoint` escolhe a primeira instrução não-Phi quando o handle é Phi. Assim, `Materialize`
+insere a soma depois da sequência inicial completa, incluindo o Phi de índices criado por `FindRaw`, e antes
+quanto necessário dos usos de textura. Para os loads de `FindForUse` e B2, preserva a inserção anterior ao load.
+O Phi de índices não mudou de lugar. O resultado respeita `ValidatePhiNodes` e a coleta dos Phi iniciais em
+`PatchPhiNodes`; a correção não altera o índice calculado nem os descritores.
+
+O teste novo chama `TexturePass` e DCE reais, mantém o Phi do handle e outro Phi vivos, exercita índices iguais
+e diferentes, confere a ordem em todos os blocos e chama `VerificationPass`. Também confere a soma de 1,
+os operandos do Phi de índices, uma única amostra e campo 16. As mutações `bias-among-phi` e
+`index-insert-ignores-phi` recolocam exatamente a ordem defeituosa e, conforme o registro, caem por asserção
+no caso novo. A ressalva do relato sobre não testar separadamente a posição do Phi de índices não deixa
+S13-B1 descoberto: a asserção geral de ordem e o verificador cobrem a invariante requerida.
+
+A linha `handles resolved` substitui `program accepted` no mesmo ponto do passe e resolve S13-D1 sem prometer
+sucesso nas etapas seguintes. Contagens do relato conferidas com o registro e o diff: 11/457, vizinhos 16/895,
+38/38 mutações, controle 0/11; sonda 868, 716 ok, zero `Unresolved`, demais recusas preservadas; MSVC-check 3/0.
+Não houve mudança de código após `3e6c734` na árvore lida.
+
+- **Mecânica `70b8c0c`:** aprovada por leitura. A armadilha de `AGENTS.md` 11 distingue histórico raso de perda
+  de commits por meio de fetch do histórico e teste de ancestralidade, preservando o branch local em vez de
+  recomendar reset destrutivo. O `--unshallow` aplica-se ao clone raso descrito no texto.
+- **Fora do diff:** nada novo. A parada de S13b em S13.13 segue com o planejador; não foi avaliada como delta
+  de desenho neste parecer.
+
+**Rodou:** só leitura do diff, chamadores, verificador/backend, teste, mutações, relato e registro; mecânica
+AGENTS 11; `git diff --check` nos documentos.
+**Não rodou:** harnesses, mutações, sonda e compilação já relatados em `3e6c734`, sem divergência que justifique
+repetição. Nenhum jogo ou validação Vulkan. A linha `handles resolved` num log real continua pendente do Windows.
+
+### S13.16 Relato: S13b, profundidade e `ColorArray2D` no caminho de textura em buffer (codador, 2026-11-10; `33d4fc5..abe8179`)
+
+Pedido: S13.11 com a emenda S13.15. Cinco commits de código, nesta ordem para que nenhum ponto do `git bisect` aceite as
+formas novas com a seleção de view antiga:
+
+- `3046a90`, **o `ImageView` guarda o aspecto:** membro `view_aspect_mask` e acessor `ViewAspectMask()`
+  (`vk_texture_cache.h`). O primeiro construtor o preenche com o `ImageViewAspectMask(info)` que já calculava; o que recebe
+  `slot_images` delega para ele; o de buffer e o da view nula ficam com zero. Nada do que os construtores criam muda. O
+  nome não é `aspect_mask` porque o parâmetro de `MakeView` tem esse nome (C4458). Tamanho: 4 bytes a mais por `ImageView`,
+  que mora num `SlotVector` e não é copiado por draw (só se move quando o vetor cresce). Não medi.
+- `135fd4f`, **seleção da view como função pura:** `video_core/texture_cache/buffer_texture_view.h`,
+  `SelectBufferTextureView`. Entradas: profundidade do descritor, registro vazio, "tem handle do tipo", "formato inteiro",
+  aspecto guardado (`ViewAspect`: nenhum, cor, profundidade, stencil, os dois) e "suporta comparação de profundidade".
+  Saída: usar a view, ou nulo com o motivo (registro vazio, inteiro, sem handle do tipo, aspecto que não é profundidade,
+  sem comparação). `make_sampled` (`pipeline_helper.h`) a chama com os valores reais: `desc.is_depth`, o id nulo, o
+  `Handle(desc.type)`, `IsPixelFormatInteger(image_view.format)`, `ViewAspectMask()` (convertido por `ToViewAspect`) e
+  `SupportsDepthComparison()`. O aviso de sempre ("sampling a null view") ganha a profundidade do descritor, o aspecto e o
+  motivo; o registro vazio continua sem aviso, como antes.
+- `dc6428c`, **tabela declarada no tradutor:** `BufferTexture::Support` em `buffer_texture.h`, usada por `MakeInst`.
+  Aceitos sempre: `SampleImplicitLod` e `SampleExplicitLod` de `Color2D` e `ColorCube` sem profundidade (o de antes). Só com
+  `support_null_descriptor`: os mesmos de `ColorArray2D` sem profundidade, e `SampleDrefImplicitLod` e
+  `SampleDrefExplicitLod` de `Color2D` com profundidade; sem a capacidade, a recusa diz "Buffer-backed texture <op> of type
+  <n>[ with depth] needs the null descriptor". O resto (Dref de array, Dref sem profundidade, amostra com profundidade sem
+  Dref, gather, fetch, gradiente, 3D, `ColorArrayCube`, cubo com Dref) continua com "operation or type". Campo novo
+  `HostTranslateInfo::support_null_descriptor`, falso por padrão.
+- `26f9478`, **capacidade no Vulkan:** `vk_pipeline_cache.cpp` preenche o campo com `device.HasNullDescriptor()` e loga
+  `[BufferTexture] handles supported|unsupported, null descriptor present|absent (array and depth-compare forms
+  accepted|refused)`. O OpenGL não monta o campo (fica falso).
+- `abe8179`, **sonda:** lista cada par (operação, tipo, profundidade) dos programas recusados com o veredito da própria
+  `Support`; capacidade ligada a menos que `NULL_DESCRIPTOR=0` (README atualizado).
+
+**Lacunas locais decididas.**
+- A função pura não recebe o tipo do descritor: "tem handle do tipo" já é a pergunta que o tipo faz, e nenhuma regra
+  de S13.11 ou S13.15 depende do tipo além disso.
+- Um descritor sem profundidade continua aceitando qualquer aspecto, como antes do S13b (inclusive profundidade e
+  stencil).
+- O motivo do nulo virou um enum, para o aviso dizer qual regra agiu.
+- A tabela do tradutor fica no `buffer_texture.h`, para o harness de mutação existente cobri-la.
+
+**Medido (eu, uma rodada cada).**
+- `ir_suite.sh '[buffer-texture-forms]'`: 14 casos / 601 (eram 11 / 457). Os três novos:
+  - os quatro pares novos, com e sem capacidade;
+  - um descritor por par (tipo, profundidade), mais o de antes sem capacidade;
+  - 13 formas fora da tabela, com e sem capacidade, inclusive a consulta de altura ("queries beyond width").
+- `'[buffer-texture-view]'` (novo): 1 caso / 493. São os casos nomeados de S13.11 e S13.15 e a matriz de 160 combinações
+  contra a regra escrita.
+- Com os vizinhos do S13.3: 20 / 1532.
+- O commit intermediário `135fd4f` passou sozinho: 12 / 950.
+- **Mutações:**
+  - `buffer_texture_mutants.py` derruba **43 de 43 por asserção**, com controle 0 de 14. São 5 novas: capacidade
+    ignorada, Dref de array aceito, array sem a capacidade, Dref sem conferir a profundidade, amostra com profundidade
+    aceita.
+  - `buffer_texture_view_mutants.py` (novo) derruba **9 de 9 por asserção**, com controle 0 de 1: registro vazio usado,
+    inteiro aceito, handle de outro tipo aceito, aspecto ignorado, cor, stencil e profundidade + stencil aceitos para
+    profundidade, suporte de comparação ignorado, regra de profundidade em descritor de cor.
+- **Sonda (868 programas do dump):**
+  - com a capacidade, 716 ok e 152 param no limite da tabela, artefato do dump sem cbuf (S13.1);
+  - **nenhuma recusa por operação** (eram 129);
+  - sem a capacidade, 54 + 25 + 50 = 129 recusas com "needs the null descriptor" e 23 no limite.
+- `msvc-check 33d4fc5`: 9 verificados, 0 achados. `--all-lines` em `vk_pipeline_cache.cpp` e `vk_graphics_pipeline.cpp`:
+  2 verificados, 0 achados.
+
+**Não compilou na nuvem.** O `msvc-check` analisou a sintaxe; nenhum deles foi compilado de verdade:
+- `vk_texture_cache.cpp`;
+- `vk_pipeline_cache.cpp`;
+- `pipeline_helper.h` e os seus includentes `vk_*`.
+
+**Só o Windows confirma (S13.11, "Medidas e validação").**
+- A linha `[BufferTexture] handles ..., null descriptor present` no log.
+- Ocarina andando:
+  - `Unresolved buffer-backed texture expression` em zero;
+  - `Buffer-backed texture operation or type`;
+  - `needs the null descriptor` em zero;
+  - `aggregate descriptor limits`;
+  - `sampling a null view`, agora com o motivo;
+  - `rejected (no pipeline ...)` por segundo;
+  - a imagem.
+- FE abrindo, com o mesmo número de descritores amostrados.
+- O custo (S13.11) fica para medir no Ocarina andando, com a âncora refeita.
+
+### S13.17 Conferência do planejador sobre o relato S13.16 (2026-11-10; sobre `fcbaa44`)
+
+Leitura do relato, do `git diff --stat` de `33d4fc5..abe8179` e do diff de `pipeline_helper.h` (o ponto que a nuvem não
+compila); nenhum teste repetido (contagens do relato e do `validation-log.md` batem).
+
+- **Fiel a S13.11 e S13.15.** Cinco commits de um efeito cada, na ordem que impede um ponto do `git bisect` de aceitar as
+  formas novas com a seleção antiga; títulos dizem o efeito.
+- **`make_sampled` (lido):** passa à função pura os valores reais do registro (`desc.is_depth`, id nulo,
+  `Handle(desc.type)`, formato inteiro, `ViewAspectMask()`, `SupportsDepthComparison()`). Para descritor sem
+  profundidade o resultado é o de antes: registro vazio sem aviso, inteiro ou sem handle do tipo → nulo com aviso. O
+  aviso agora diz o motivo.
+- **Sonda:** nenhuma recusa por operação com a capacidade (eram 129); sem ela, as 129 voltam com a mensagem própria. Os
+  152 programas param no limite da tabela, que é artefato do dump sem cbuf: **quantos viram pipeline de verdade só o
+  Windows diz.**
+- **Para o revisor olhar primeiro:** (1) a função pura não recebe o tipo do descritor (lacuna local declarada: "tem
+  handle do tipo" responde por ele); (2) descritor sem profundidade continua aceitando view de profundidade ou stencil,
+  como antes; (3) `vk_texture_cache.cpp`, `vk_pipeline_cache.cpp` e `pipeline_helper.h` só passaram pela análise de
+  sintaxe.
+
+
+### S13.18 Parecer do diff sobre `be2e2b5` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Faixa `33d4fc5..abe8179`, contra S13.11 com a emenda S13.15;
+conferidos relato S13.16 e pontos S13.17. Sem mecânicas neste lote.
+
+A tabela `BufferTexture::Support` aceita exatamente os quatro pares novos com `support_null_descriptor`,
+preserva os pares antigos e recusa os demais; `MakeInst` mantém as restrições de renderer/estágio e os limites.
+A montagem Vulkan usa `Device::HasNullDescriptor()`; o campo começa falso nos demais consumidores.
+A substituição por instrução indexada preserva os argumentos das amostras, inclusive Dref e coordenada de array,
+e usa o caminho de emissão SPIR-V já existente para essas operações.
+
+A emenda foi aplicada no ponto responsável: `view_aspect_mask` recebe o mesmo valor usado para criar as views.
+O construtor delegado herda esse valor; buffer e nulo deixam zero. Não há mudança na criação nem no lifetime.
+`ToViewAspect` preserva a distinção entre profundidade, stencil e ambos, e `make_sampled` passa os dados reais
+à seleção pura. Dref só conserva a view com aspecto exatamente de profundidade e suporte de comparação;
+na rota habilitada o fallback permanece `VK_NULL_HANDLE`, sem alcançar a imagem substituta defeituosa.
+
+Os três pontos do planejador foram conferidos:
+- O tipo não precisa ser argumento adicional da função pura: `has_handle` vem de `image_view.Handle(desc.type)`.
+  Não há decisão posterior que necessite novamente do enum de tipo.
+- Sem profundidade, as regras permanecem as anteriores (vazio, formato inteiro e handle ausente), inclusive a
+  aceitação de outros aspectos. Isso não acrescenta uma restrição aos pares antigos. O TSC e `HandleFor` permanecem
+  conforme a decisão explícita de S13.11.
+- A ligação Vulkan foi conferida por leitura, não executada. A análise de sintaxe relatada não substitui o build
+  real nem a validação da imagem. Essa limitação permanece expressa como pendência do Windows.
+
+`Descriptors::Add` distingue tipo e profundidade; `buffer_handles` guarda o resultado por endereço do descritor,
+com tabela compacta própria. A memoização em `PushImageDescriptors` é reiniciada por descritor. Não se encontrou
+reuso da decisão de uma amostra comum para Dref ou de 2D para array por causa desta extensão.
+
+Testes e mutações cobrem os pares aceitos/recusados, capacidade desligada, separação dos descritores e matriz de
+160 entradas da seleção, incluindo stencil e suporte de comparação ausente. Contagens conferidas no registro:
+14/601, seleção 1/493, vizinhos 20/1532; mutações 43/43 e 9/9 por asserção, controles 0/14 e 0/1; análise de sintaxe
+9/0 e 2/0. Não há código posterior à faixa que invalide esses resultados. A sonda mostra zero recusa por operação
+com a capacidade, não 152 pipelines funcionais: os cbufs ausentes ainda impedem validar os limites reais.
+
+- **[D] S13b-D4:** o log de `PipelineCache` escolhe “array and depth-compare forms accepted” só por
+  `support_null_descriptor`, embora `MakeInst` também exija `support_buffer_texture_handles`. Com a primeira
+  capacidade verdadeira e a segunda falsa, a mesma linha diz handles unsupported e formas accepted. Alternativa:
+  usar a conjunção das capacidades para essa conclusão, ou dizer apenas que o requisito de nullDescriptor foi
+  atendido. A recusa real continua correta e visível; é precisão do diagnóstico, não bloqueante.
+- **Fora do diff:** nenhum achado novo independente. O substituto nulo preexistente continua fora da rota dos
+  pares novos, conforme o desenho aprovado.
+
+O custo segue não medido (S13b-D1): a seleção passa pelo binding e cada par pode acrescentar descritores e draws.
+Manter a medida de Ocarina andando com a âncora refeita e a conferência de descritores no FE; esta aprovação não
+atesta orçamento nem libera o marco de Windows. D2/D3 e a emenda foram atendidas na implementação lida.
+
+**Rodou:** só leitura do diff, fechamento/emenda, testes/mutações, construtores, binding, caches e emissão SPIR-V;
+conferência do registro; `git diff --check` da faixa e dos documentos.
+**Não rodou:** nenhuma repetição de harness, mutação, sonda ou msvc-check já registrados. Nenhum build real dos
+`vk_*`/`pipeline_helper.h`, validação Vulkan, jogo ou A/B; pendências de Windows são as de S13.16 e do lote do planejador.
+
+### S13.20 Parecer da mecânica S13b-D4 sobre `3f4da35` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum. S13b-D4 atendida: a conclusão do log em `vk_pipeline_cache.cpp`
+usa a conjunção de suporte a handles e `nullDescriptor`, coerente com `MakeInst`.
+**Fora do diff:** nada. **Rodou:** só leitura e `git diff --check`. **Não rodou:** análise de sintaxe já registrada
+(1 verificado, 0 achados), sem repetição; build e linha real continuam no lote Windows.
+
+### S13.21 Parecer de exame de rotina do caminho quente sobre `4a442d6` (revisor, 2026-11-10)
+
+**Veredito:** S13 e S13b continuam `aprovado`. [B] abertos: nenhum. Nenhum erro crítico novo nas áreas lidas. Duas
+deixas, a primeira de **prioridade alta**: é a candidata mais forte, pela leitura, ao 1 FPS e à memória de
+`ocarina-plan.md` O0.22, e o primeiro log do Ocarina com S13b a confirma ou derruba sem partida extra.
+Pedido do usuário: auditoria de rotina do caminho quente, sem testes pesados. Alcance e método em
+`history/audit-2026-11-10.md` 5.
+
+- **[D] S13b-D5: o bind de uma tabela de texturas em buffer custa, por draw, na proporção do tamanho da tabela, e o
+  S13b leva a maioria dos draws do Ocarina para esse caminho.** Verificado por leitura em `4a442d6`:
+  1. **Por descritor, a cada draw** (`vk_graphics_pipeline.cpp`, `ConfigureImpl`, `read_handle` com índice 0 e
+     `buffer_handles`): dois `Read<u64>` da raiz, `IsFullyMappedRange`, `GetSubmappedRange`, um
+     `buffer_cache.DownloadMemory` por faixa, `ReadBlockUnsafe` da tabela inteira (`span`) e a comparação byte a byte com
+     a cópia guardada. A guarda `buffer_texture_desc != &desc` não reaproveita nada entre descritores da mesma tabela, e o
+     S13b cria um descritor por par (tipo, profundidade) e por estágio: tudo se repete para cada um.
+  2. **Por draw:** `views` e `samplers` são zerados até `num_image_elements` e `num_textures` (soma de todos os `count`),
+     mesmo com os blocos compactos sem expandir; `PushImageDescriptors` copia `count` entradas de 24 B por descritor
+     para a fila (`AddEntries`), no melhor caso.
+  3. **Na máquina do usuário esses layouts vão pelo caminho `set`** (medido nos logs de `8dc7044`: `buffer 0/s`; passam
+     do limite de push). `ConfigureDraw` compara e copia a carga inteira e, no worker, pega um conjunto novo e grava
+     **todas** as entradas (`UpdateDescriptorSet`) sempre que uma entrada qualquer muda (basta o deslocamento de um
+     buffer uniforme) ou o pipeline volta a ser ligado. Não há reaproveitamento entre draws nem entre pipelines, embora a
+     tabela seja a mesma.
+  4. **Memória que cresce com a tabela:** cada conjunto vivo leva todas as entradas, e o `DescriptorAllocator` de cada
+     pipeline cresce de 16 em 16 até cobrir os draws entre dois ticks concluídos e não encolhe; cada par (pipeline,
+     descritor) guarda a sua cópia da tabela (`BufferTextureHandles`: bytes, handles, tabela compacta e as entradas
+     escritas); a fila de entradas cresce até 8 fatias de 2 milhões de entradas (384 MiB).
+  5. **`count` só tem o limite do dispositivo** (`texture_pass.cpp`: `size / stride` contra os máximos de amostradores
+     do conjunto); o passo no Ocarina é 96 B e o tamanho da tabela não está em nenhum log.
+  - **Medido (usuário, `2026-11-10-pai-alcance-8dc7044`, um relatório por partida):** no FE o caminho pega 38 draws/s
+    de 10,9 mil, com ~57 KB de carga por draw (~2,4 mil entradas), e os downloads da tabela custam 21 a 65 µs cada (29 a
+    57/s). No Ocarina antes do S13b: `set` 164/s e nenhum download de tabela.
+  - **Hipótese:** com 129 de 152 programas passando a usar a tabela, isso vira o custo dominante por draw do Ocarina
+    (1 FPS a ~2,8 mil draws por quadro são ~350 µs por draw) e a origem de boa parte dos ~9 GB. Não é [B] porque o custo
+    não está atribuído: uma partida, sem log, num build com o passo 2 de 7.5-D2 ainda aberto e sem cache de pipelines.
+    Atribuído e acima do orçamento, passa a [B] contra o S13b como padrão (`AGENTS.md` 2 e 4).
+  - **O que decide, no primeiro log com `EDEN_BACK_THREAD_STATS=1`:** linha `Back thread descriptors` (`set` por
+    segundo; KB copiados, comparados e atribuídos por draw: dividir por 24 B dá as entradas); `Back thread tables and
+    ranges` (downloads da tabela por segundo e µs de cada; elementos por tabela); spans `handles`, `resolve`, `push
+    images`, `desc compare`, `desc record`; `Vulkan worker: busy`; `WaitWorker`; e as linhas `Descriptor payload grown`
+    e `Payload overflow`.
+  - **Alternativa, do mais barato ao que resolve:** (a) validar, baixar e ler a tabela uma vez por draw e por tabela, não
+    por descritor (localizada); (b) uma decodificação por conteúdo da tabela, partilhada entre descritores e pipelines
+    (tira o item 4 e a comparação repetida); (c) os arrays da tabela num conjunto próprio, escrito uma vez por versão da
+    tabela e dos bancos e só ligado nos draws seguintes: é o que tira o custo por draw, e é desenho de classe contrato
+    (muda o layout e o SPIR-V emitido). Antes de desenhar (c), ver como o Fritchii liga essa tabela (43 FPS na mesma sala,
+    `ocarina-plan.md` O0.22; `AGENTS.md` 4, forks primeiro).
+- **[D] S13b-D6 (deduzido, sem ocorrência):** `UpdateDescriptorQueue::Acquire` dobra a fatia uma vez por chamada e
+  recomeça do início; se um único draw pedir mais entradas do que a fatia já dobrada, o `ASSERT_MSG` só grava a linha e
+  as escritas passam do fim da fatia (na última das 8, do fim do vetor). Pede um draw com mais de ~1 milhão de entradas,
+  que o limite de `texture_pass.cpp` permite num dispositivo que anuncie esse máximo e nenhuma tabela conhecida tem.
+  Alternativa: recusar o programa cuja soma de entradas não cabe na fatia máxima, com a mensagem contada como as outras.
+- **Fora do diff:** nada crítico. Com as estatísticas ligadas, o laço da thread de trás lê o relógio uma vez por entrada
+  do anel (`BackLoopImpl`); no Ocarina são ~2,1 milhões de entradas por segundo, logo a medida pesa mais lá do que os
+  ~0,5 FPS medidos no FE (hipótese, não medido).
+
+**Rodou:** só leitura do código e dos logs de referência (`docs/logs/2026-11-10-pai-alcance-8dc7044`, partidas `091218`
+e `092024`); nenhum harness, mutação ou sonda. **Não rodou:** nada que meça o Ocarina com S13b (não há log desse build);
+o tempo do `UpdateDescriptorSet` e a memória dos conjuntos são do driver e só o Windows mostra.
+
+### S13.24 Conferência da S13.23 contra o log, e uma correção (planejador, 2026-11-10; mesma partida `20261110-182916`)
+
+O usuário pediu confirmação antes de o rascunho ir ao codador. Conferido no log e no código:
+
+- **Todos os programas desta partida são da forma B.** As 170 linhas `[BufferTexture] handles resolved` têm
+  `uniform-wrapper` e `shift-product` (937 usos no total); 133 têm também `address-select` (B2); **nenhuma** tem
+  `next-record` (a forma A não apareceu nesta cena) e **nenhuma** tem recusa por falta de prova. **Corrigido em S13.28:** fora
+  dessas 170 há uma linha `program refused` com `next-record 1` e dez `Unresolved ... Phi`; a forma A apareceu e é recusada. Ou seja: em todo
+  programa que desenhou aqui o índice é uniforme no draw, e a direção de S13.23 cobre todos.
+- **A tabela não muda entre os draws:** `bytes same as the last download 100%` em todos os relatórios da cena, sempre com
+  180.225 elementos. Ler o registro na CPU a cada draw é seguro nesta cena (o risco de S13.23, "registro escrito pela
+  GPU no mesmo quadro", não ocorreu aqui; o desenho ainda tem de tratá-lo).
+- **A conta das entradas fecha:** `reserve` vai de 540.694 a 540.708 nas 2.422 linhas de `Payload overflow`; três
+  descritores de 180.225 são 540.675, e sobram 19 a 33 entradas dos outros recursos do draw.
+- **A causa no código:** `texture_pass.cpp`, `MakeInst`, `addr.count = size / source->stride`, limitado só pelos máximos
+  do dispositivo.
+- **Correção ao que escrevi em S13.23 (retirado):** "17,3 MB de registros de 96 bytes". O passo de 96 é o da forma A, que
+  não aparece nesta partida; na forma B o produto é `índice << 5`, isto é, registros de **32 bytes**, e 180.225 deles
+  são ~5,5 MiB. O número de elementos, que é o que custa, está certo; o tamanho em bytes estava errado. O texto de
+  S13.23 foi acertado no mesmo commit.
+- **O que não foi conferido:** que o registro lido na CPU dá a mesma textura que o caminho de tabela escolhe (só a
+  implementação e a imagem dizem); o comportamento da forma A (54 programas do dump, nenhum nesta cena).
+
+### S13.26 Conferência do planejador sobre o rascunho S13.25 e respostas às quatro perguntas (2026-11-10; sobre `8584609`)
+
+Leitura do rascunho; nada rodou (não há código). O rascunho responde ao pedido de S13.22 e S13.23, com a leitura do
+Fritchii e o mecanismo. O que ele acha de mais útil: **o download da tabela inteira já custa 2 µs** (a memória não é da
+GPU), então os 7 ms por draw estão em decodificar e montar descritores, e é isso que o registro único tira; e **o backend
+SPIR-V e o cache de texturas não mudam**. Vai ao revisor com estas respostas do planejador, para ele conferir:
+
+1. **Programa só do índice (não o do handle inteiro, como o fork).** Sim. Mantém a validação que já temos (raiz, tamanho,
+   faixa mapeada, limites, exclusão) e a seleção de view do S13b, e o porte é menor. Depende de `UniformExpression`
+   valer, e o log diz que vale em todos os 170 programas da cena (S13.24). Se a sonda mostrar o contrário para uma parte
+   relevante, o bytecode do handle inteiro do fork é o plano reserva, já lido.
+2. **Teto da tabela inteira: 16.384 elementos como ponto de partida.** Fica acima das ~2,4 mil do FE com folga e muito
+   abaixo das 180 mil do Ocarina. Acima dele o programa é recusado e contado. A sonda do dump e uma partida do FE dizem
+   se alguma tabela real fica entre os dois; se ficar, o teto sobe com esse dado.
+3. **Ligação por `CompactTextureTable` de um elemento.** Sim, pelo reaproveitamento (sampler, view nula, `FillImageViews`)
+   e por não tocar a interface com o cache. Condição: a montagem de uma tabela de um elemento por draw tem de ser
+   medida; se aparecer no span `handles`, o caminho direto sem tabela é o passo seguinte.
+4. **Cbuf não ligado: ler zero, contado e logado, em vez de recusar o draw.** Aqui divirjo do rascunho. Recusar derruba
+   o draw, que é o pior resultado para o jogo (`AGENTS.md` 1); ler zero é o que o fork faz e o que dá o registro 0. Não é
+   silencioso: contador e linha limitada por programa, e o doc declara que nesse caso a textura pode não ser a certa.
+   O revisor diz se há motivo de correção para recusar.
+
+- **Riscos que o planejador quer ver respondidos na revisão:** a prova de uniformidade é sobre o **endereço do load**;
+  conferir que avaliar só o **índice** na CPU reproduz o mesmo endereço em todos os caminhos da forma B2 (a seleção entre
+  dois endereços); e que a identidade do descritor com `index_program` não multiplica descritores além do limite por
+  estágio num programa com muitos usos.
+- **Classe:** contrato (muda o que o `Info` leva do tradutor ao pipeline e como o handle é lido por draw).
+
+### S13.27 Parecer do desenho do S13c sobre `2b723dc` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum. O mecanismo (programa só do índice, um elemento por descritor, registro lido
+por draw) serve à prioridade e cabe na estrutura: consome a prova de `buffer_texture.h` e a tabela compacta, sem tocar o
+backend SPIR-V nem a interface com o cache de texturas. O fechamento decide as deixas abaixo. **Duas afirmações da
+medida (S13.23 e S13.24) não batem com o log** e uma premissa do rascunho só vale por medida, não por construção.
+
+**Medido (eu, sonda fora do repositório sobre o dump `docs/dumps/2026-11-10-ocarina-cena3d`, tradutor real até o
+`TexturePass`, `Tracker::FindForUse` e `UniformExpression` reais; 868 arquivos, 152 programas com uso de tabela, 1.114
+usos):**
+
+| | Usos | Programas |
+| --- | --- | --- |
+| índice passa em `UniformExpression` | 614 (todos os `uniform-wrapper`; os 86 de `address-select` incluídos) | 98 com todos os usos, 13 com parte |
+| índice não passa | 500, todos da forma A (`next-record`), todos `SampleDrefImplicitLod` de `Color2D` com profundidade | 54 (41 só com forma A, 13 mistos) |
+| descritores de um elemento por programa todo uniforme | 1, 2 ou 3 (20, 25 e 53 programas) | 98 |
+| maior expressão de índice | 7 nós | |
+
+A forma A lê o índice de uma lista dentro de um laço: `LoadStorage32(... Phi(#0, IAdd32(Phi, #1)) ...) + 1`, com o
+endereço da lista vindo de outro `Phi` de loads. É índice por iteração e por pixel, não por draw. Raiz `cb0+1312`, passo
+96, a mesma raiz de usos de passo 32.
+
+**Respostas ao planejador (S13.26):**
+- **Pergunta 1, programa só do índice: de acordo.** A sonda dá 614 de 614 nos usos da forma B. O plano reserva (o
+  bytecode do handle inteiro do fork) **não resolve a forma A**: o fork recusa laço, e o índice dela é um contador de laço.
+- **Risco do endereço contra o índice na forma B2 (verificado em `buffer_texture.h`, `FindSelectedAddress`):** o índice
+  que o `Tracker` devolve é `Select(c, registro_p, registro_q)` com a **mesma** condição `c` do endereço, os dois braços
+  no mesmo campo (`arms[0]->offset == arms[1]->offset`) e o viés já somado em cada braço; `base + campo + índice × passo`
+  é o endereço escolhido. A condição é subexpressão do endereço provado, logo uniforme. Vale enquanto o interpretador
+  somar em 32 bits com volta, como o IR.
+- **Risco de multiplicar descritores:** medido acima, 1 a 3 por programa; longe de qualquer limite.
+- **Pergunta 2, teto de 16.384: de acordo**, com a ressalva de S13c-D2.
+- **Pergunta 3, tabela compacta de um elemento: de acordo como primeiro passo**, com S13c-D3.
+- **Pergunta 4, cbuf não ligado lê zero, contado: de acordo, e há motivo de correção.** Um cbuf desligado é ligado no
+  host como o buffer nulo (verificado em `vk_buffer_cache.cpp`, `null_buffer`), então zero é o que o shader calcula hoje
+  no caminho de tabela (conteúdo zero: hipótese). Recusar o draw daria resultado diferente do de hoje.
+
+- **[D] S13c-D1 (evidência, para corrigir no doc):** verificado no log `20261110-182916`. (a) S13.23 diz "zero
+  `Unresolved`": há **10** linhas `Unresolved buffer-backed texture expression Phi after 0 references` (a primeira aos
+  101,97 s). (b) S13.24 diz que nenhuma linha tem `next-record`: há **uma**, `program refused ... next-record 1` aos
+  63,43 s, seguida de `Buffer-backed texture array bounds or descriptor limits`. Ou seja, uma forma A apareceu e **já é
+  recusada hoje** pela conferência de tamanho, antes de qualquer teto. (c) "o índice é uniforme por construção na forma
+  B" (S13.25, 3.1) não decorre do código: o ramo `Select(VoteAny(true), x, _)` do `Tracker` marca `FormUniformWrapper`
+  sem prova, e um `Phi` ou `Select` de handles dá índice não uniforme com a mesma marca. O que protege é a condição (a)
+  avaliada por uso, e a medida acima.
+- **[D] S13c-D2 (escopo): o S13c não cobre a forma A, e o fechamento precisa dizer isso com os números.** São 54
+  programas do dump, todos os usos de comparação de profundidade (as sombras). Hoje pelo menos um é recusado em jogo (D1
+  (b)); com o teto continuam recusados. Alternativa: abrir a forma A como item próprio, ordenado pelo efeito na imagem
+  depois do S13c, e a mensagem `array bounds or descriptor limits` passar a dizer tamanho, passo, contagem e limite (hoje
+  não diz qual das quatro condições falhou; `AGENTS.md` 5.6), no mesmo commit que mexe nessas linhas.
+- **[D] S13c-D3 (custo por draw, sem medida no Ocarina):** verificado por leitura. A decodificação de hoje monta um
+  `BufferTextureHandles` novo e o move sobre o guardado (`buffer_handles`): com um registro que muda a cada draw isso são
+  alocações por descritor e por draw e a perda das entradas escritas. E os bancos reaproveitados
+  (`TryReuseViewBank`, `StoreViewBank` e os de sampler) foram feitos para bancos grandes e estáveis; um banco de um
+  elemento que muda a cada draw erra sempre e paga a captura. Alternativa: decodificar no lugar, como `cbuf_handles`, e
+  não refazer a tabela quando o par (TIC, TSC, excluído) é o do draw anterior; blocos de um elemento fora dos bancos.
+  Medida pedida no Ocarina andando: spans `handles`, `resolve` e `push images` e o `prepare draw` por draw, contra os
+  26,6 µs de `8dc7044` (antes do S13b, partida `092024`, com o `query prepare` incluído).
+- **[D] S13c-D4 (contrato de erro da resolução por draw):** o rascunho diz "confere" para índice fora do tamanho atual,
+  registro não mapeado e handle fora dos limites, sem dizer o resultado; pelo código de hoje seria `RuntimeError` e o
+  draw cai. No registro único o handle é resolvido mesmo quando o shader não chega a amostrar (uso guardado por desvio),
+  o que a tabela nunca fez. Alternativa: o critério da pergunta 4 para os três casos (view nula do tipo, contador e linha
+  limitada), e o fechamento escrever o resultado de cada um, porque o codador não pode decidir (`AGENTS.md` 2).
+- **[D] S13c-D5 (semântica do interpretador e pontos cegos):** (a) deslocamento de 32 ou mais e campo de bits fora da
+  palavra não têm resultado definido no SPIR-V; o interpretador deve seguir o que o dobrador de constantes do tradutor
+  faz, e o teste "pelos três meios" cobrir esses casos. (b) Com 7 nós no maior índice, `Tee`/`Load` e o orçamento de
+  4.096 não têm uso medido: podem ficar de fora. (c) `JoinTextureInfo` (vértice A com B) junta descritores sem renumerar
+  `index_program`: recusar ou renumerar, com caso. (d) As palavras de cbuf do índice são lidas da memória do jogo sem
+  download, como os handles comuns de hoje; se um cbuf for escrito pela GPU o índice diverge do que a tabela calculava.
+  Declarar, com contador se for barato.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura de S13.22 a S13.26, de `buffer_texture.h` inteiro, do `MakeInst` e da identidade do descritor em
+`texture_pass.cpp`, do bind em `vk_graphics_pipeline.cpp` e `pipeline_helper.h`, de `compact_texture_table.h` e do log
+da medida; a sonda acima (motivo: a premissa "por construção" não batia com o `Tracker`), que reproduz as contagens já
+registradas em S13.3 e S13.11 (111 programas com `uniform-wrapper`; 500 usos com profundidade em 54 programas).
+**Não rodou:** nenhum harness nem mutação (desenho sem código); o Fritchii não foi relido (grau herdado do rascunho);
+a sonda lê cbuf como zero, logo não diz o tamanho das tabelas por raiz.
+
+### S13.29 Relato: S13c, handle de tabela em buffer resolvido por draw quando o índice é uniforme (codador, 2026-11-11; `1381605..9264b4a`)
+
+Pedido: S13.28 sobre S13.25 (seções 3 a 5); onde divergem, vale S13.28. Classe contrato. Cinco commits, nesta ordem para que nenhum
+ponto do `git bisect` ligue um descritor de um elemento a um bind que ainda não o entende: `9defa0e` (o programa de índice),
+`2e5549c` (o pipeline entende o descritor; nada o emite), `fc93879` (o tradutor o emite), `a66badf` (a sonda), `9264b4a` (a regra de
+refazer a tabela de um elemento, nomeada para ser testada). Não toquei a forma A (S13d), o backend SPIR-V, `compact_texture_table.h`,
+`BufferTextureSource`, compute nem o OpenGL.
+
+**O que mudou.**
+- **Programa de índice** (`shader_recompiler/index_program.h`, novo; porte próprio da ideia do `HandleOp` do Fritchii `f66ea63`:
+  só o índice, sem leitura de storage, sem `Phi`, sem `Tee`/`Load`, 64 nós no máximo). Pilha sem zerar. **Resultado indefinido
+  devolve nada** em vez de inventar valor: deslocamento de 32 ou mais, campo de bits fora da palavra (os casos que o dobrador de
+  constantes rejeita, `constant_propagation_pass.cpp`), pilha que estoura ou falta, operação desconhecida, valor sobrando.
+  Soma e produto em 32 bits com volta. `BuildIndexProgram` (`buffer_texture.h`) o monta do IR para as operações que
+  `UniformExpression` aceita, inclusive a segunda palavra de uma leitura de 64 bits e a palavra em offset calculado; recusa o resto, índice de
+  cbuf que não é constante e acima de 64 nós.
+- **Tradutor** (`texture_pass.cpp`, `MakeInst`): por uso, `UniformExpression(índice)` e programa que cabe ⇒ descritor de **um** elemento com
+  `index_program`, sem ler o tamanho da tabela e com `buffer_source.size = 0` (fora da identidade); programas iguais dividem descritor e
+  entrada de `Info::index_programs`; o `Add` inclui `index_program` na identidade. O resto é tabela, com o teto
+  `HostTranslateInfo::max_buffer_texture_elements` = 16.384. A recusa agora diz tamanho, passo, elementos e qual condição falhou (tamanho
+  zero, mais de 32 bits, não múltiplo do passo, teto, e os três limites do dispositivo). `JoinTextureInfo` renumera os programas e recusa
+  (lança) o descritor que nomeia um programa que não existe. A linha `[BufferTexture]` do programa diz quantos usos são registro único.
+- **Pipeline** (`vk_graphics_pipeline.cpp`, `ConfigureImpl`, o lambda `single_record`): índice pelo programa com as palavras de cbuf do draw;
+  raiz e tamanho **atuais** lidos a cada draw; só o trecho do registro (a palavra do handle e as palavras das exclusões) é validado, tornado
+  disponível (`IsFullyMappedRange`, `GetSubmappedRange`, `DownloadMemory`) e lido; decodificado no lugar numa `CompactTextureTable` de um
+  elemento (`SingleRecordHandle`), refeita só quando o par (TIC, TSC, excluído) muda (`SingleRecordKey`); os blocos de um elemento ficam fora
+  dos bancos de view e de sampler reaproveitados. A parte pura é `ResolveSingleRecord` (`texture_cache/buffer_texture_record.h`).
+  Contadores na linha nova `Single records (S13c)` e uma linha de log limitada (8) por caso. A linha de capacidade do `vk_pipeline_cache.cpp` diz o teto.
+
+**Contrato de erro (S13.28 item 5), como ficou.** Cbuf do índice não ligado lê zero (contado). Índice fora do tamanho **atual**, registro
+não mapeado e handle fora de `tex_header.limit` ou `tex_sampler.limit` ligam a view nula do tipo (o elemento excluído da tabela), com contador e
+linha de log; nenhum lança. Registro excluído pela tag: view nula, contado à parte, sem aviso.
+
+**Lacunas locais decididas (peço que o revisor confirme as três primeiras).**
+1. **Índice sem valor definido** (deslocamento de 32 ou mais, campo de bits fora da palavra, que o item 3 manda tratar como o dobrador):
+   o dobrador **lança** nesses casos (`LogicError`) e o shader de produção tem resultado indefinido; em tempo de draw não há como lançar. Tratei
+   como um quinto caso do item 5: view nula, contador `index_undefined`, linha de log. Nenhum lança. É o único ponto em que decidi o
+   resultado de um erro de dado; se o planejador quiser outro, é uma linha em `ResolveSingleRecord`.
+2. **Cbuf da raiz da tabela não ligado:** o item 5 só fala do cbuf do índice. Tratei a raiz desligada como "registro não mapeado" (view nula,
+   contador `unmapped`), não como zero e não como `ASSERT` (o caminho de tabela tem `ASSERT`).
+3. **Campo de exclusão fora do registro:** é defeito do programa, não do draw; **lança** `RuntimeError`, como a tabela, e não vira view nula.
+4. **O par (0, 0) do caso nulo:** a tabela de um elemento nulo é o par (TIC 0, TSC 0) excluído, que o `FillImageViews` ainda procura como a TIC 0
+   (o elemento excluído da tabela também procura a TIC dele). **Hipótese:** a TIC 0 do jogo é nula ou inofensiva; só o Windows confirma (linha de erro de
+   TIC inválida, se aparecer).
+5. **`BitFieldUExtract` com campo de 32 bits** (ou que começa no bit 32) é definido no interpretador (a máscara cheia / zero); o dobrador faz `1U << 32`,
+   indefinido em C++, e o teste não o usa como oráculo nesses operandos (está dito no código do teste).
+6. **O nome** `index_program.h` (S13.25 dizia `handle_program.h`) e o `index_program.h` não está em nenhuma lista de CMake (o `shader_recompiler` não
+   lista cabeçalhos); `buffer_texture_record.h` entrou na do `video_core`.
+7. **Preexistente, não mexi:** `JoinTextureInfo` ignora o índice que `Add` devolve, então os `descriptor_index` das instruções do vértice B não são
+   renumerados para o descritor que ficou (S13.28 item 4 pede só o `index_program`).
+
+**"Pare se" (conferido; nenhum valeu).** `UniformExpression` avalia o índice que o `Tracker` devolve (`source->index`, com o viés somado) sem mexer no `Tracker`; a renumeração do
+`JoinTextureInfo` coube em `texture_pass.cpp` e `shader_info.h`; a resolução por draw não pede estado novo no cache de texturas (o estado é do pipeline,
+`SingleRecordHandle`, um deque como o `BufferTextureHandles`); o registro único não mexeu em `compact_texture_table.h` (a tabela de um elemento é a mesma `CompactTextureTable`,
+e a exclusão de bancos é do pipeline, por um vetor paralelo aos blocos).
+
+**Medido (eu, uma rodada cada; base `985ff0a`).**
+- `ir_suite.sh`: `[buffer-texture-index]` 11 casos / 51.111 asserções (3 do programa e 8 da decisão do `TexturePass`); `[buffer-texture-record]` 9 casos / 87;
+  `[buffer-texture-forms]` 24 casos / 51.705; `[buffer-texture-view]` 1 / 493; com os vizinhos do S13.3 (`Buffer-backed*`, `Buffer texture*`, `Texture Phi*`,
+  `A repeated*`, `Texture handle tracking*`): **40 casos / 52.838**. O caso existente "Buffer-backed texture arrays retain record indices and root descriptor bounds"
+  mudou: com índice constante o uso agora é de um elemento (dito no teste).
+- **Os três meios** (programa, dobrador sobre os mesmos valores como imediatos, oráculo em C++) sobre 13 expressões e 8 × 8 × 5 valores cada, inclusive os
+  indefinidos: o dobrador concorda onde dá valor e rejeita onde o programa devolve nada.
+- Mutações, por asserção, com controle 0: `index_program_mutants.py` (novo) **17 de 17** (controle 0 de 3); `buffer_texture_mutants.py` **50 de 50** (43 de antes e as 7 do construtor,
+  controle 0 de 24); `texture_pass_mutants.py` (novo) **16 de 16**, uma por decisão de S13.28 (critério, contagem, identidade, programa compartilhado, teto e seus
+  limites, mensagem, renumeração) (controle 0 de 11); `buffer_texture_record_mutants.py` (novo) **25 de 25** (controle 0 de 9).
+- **Sonda** (`native-texture-handle-probe`, dump do Ocarina, 868 programas, 152 com uso de tabela, 1.114 usos): **614 usos viram registro único, 500 ficam tabela**; programas com
+  **todos** os usos de registro único **98**, **alguns 13**, **nenhum 41**; descritores por programa: 1 em 86, 2 em 56, 3 em 10 (o maior é 3). Todos os 614 têm programa de **12 nós** (nenhum
+  `Tee` é preciso). O que impede os 500 de serem registro único: **`ConvertF32S32` + `GetAttribute` + `GetCbufF32`**, todos de passo 96 (a forma A): o índice vem de um atributo de
+  fragmento convertido de float, isto é, é por pixel (a leitura de S13.27 dizia contador de laço; a conta de `GetAttribute` é o que o IR mostra). Bate com a medida do revisor
+  (614 de 614 da forma B; 98 programas inteiros e 13 em parte). O tamanho das tabelas que sobram não é julgado aqui (a palavra de tamanho é de cbuf e o dump não a tem).
+- `msvc-check` sobre cada faixa e `--all-lines` em `vk_graphics_pipeline.cpp` e `vk_pipeline_cache.cpp`: todos verificados, 0 achados.
+
+**Não compilou na nuvem:** `vk_graphics_pipeline.cpp` e `.h` (só a sintaxe pelo `msvc-check`: o lambda `single_record`, a mudança dos laços de banco e o `std::deque` novo),
+`vk_pipeline_cache.cpp` e `back_thread_stats.cpp` (idem). O que o harness não alcança do pipeline: a chamada real do `IsFullyMappedRange`/`GetSubmappedRange`/`DownloadMemory`,
+os blocos fora dos bancos (o pareamento de `compact_single` com `compact_blocks` está só na leitura) e a contagem de `BackStats`.
+
+**Só o Windows confirma (S13.28, "Medidas e validação").** Ocarina andando ~30 s, perfil `base`: FPS; tempo da trás por draw contra os 26,6 µs de `8dc7044` e os 7.145 µs de `fe5aea3`; spans
+`handles`, `resolve`, `push images`; `Payload overflow` em zero; "100% changed" some; memória do processo; a imagem igual à de `fe5aea3` **menos as sombras** da forma A; a linha `Single records
+(S13c)` (resolvidos, excluídos, e **todos os outros casos esperados em zero ou quase**: se `unmapped` ou `index past the table` aparecerem por draw, é o caso do uso guardado por desvio de S13.27 e
+vale olhar); as recusas por motivo com a mensagem nova (esperado: só as sombras, pelo teto). FE na praça contra a âncora e o número de descritores amostrados (não deve mudar). **Custo por draw (hipótese a medir):**
+por descritor, o programa, as leituras de cbuf, a raiz, `IsFullyMappedRange`, `DownloadMemory` do registro (2 µs medidos hoje para a tabela inteira, no Ocarina) e uma tabela de um elemento
+refeita só quando o par muda; os três braços de 7.5-D2 passam a ser medíveis depois disto.
+**Parei por:** fim da entrega.
+
+### S13.30 Conferência do planejador sobre o relato S13.29 (2026-11-11; sobre `5449d98`)
+
+Leitura do relato e da lista de commits; nenhum teste repetido (as contagens batem com a linha do `validation-log.md`; a
+sonda do codador reproduz, por outro caminho, a do revisor em S13.27: 614 usos de registro único, 98 programas inteiros,
+13 em parte, 41 nenhum).
+
+- **Fiel a S13.28.** Cinco commits de um efeito, na ordem que impede um ponto do `git bisect` de emitir o descritor de um
+  elemento antes de o pipeline entendê-lo. 108 mutações novas ou mantidas, todas por asserção, controles em zero.
+- **Lacunas locais 1 a 3, que o codador pediu para confirmar (decisão do planejador):**
+  1. **Índice sem valor definido** (deslocamento de 32 ou mais, campo de bits fora da palavra): view nula, contador
+     `index_undefined`, log. **Confirmado:** é o mesmo critério dos outros casos do item 5 de S13.28.
+  2. **Cbuf da raiz da tabela não ligado:** view nula, contado como não mapeado. **Confirmado**; melhor que o `ASSERT` do
+     caminho de tabela.
+  3. **Campo de exclusão fora do registro lança `RuntimeError`.** **Aceito por ora, com ressalva para o revisor:** é erro
+     do programa, não do draw, e por isso deveria aparecer na tradução, não a cada draw. Se o revisor mostrar que pode
+     acontecer com dado do jogo, passa a view nula como os outros.
+- **Para o revisor olhar primeiro:** o item 3 acima; a hipótese do par (TIC 0, TSC 0) do caso nulo (lacuna 4, só o
+  Windows confirma); o que a nuvem não alcança no pipeline (as chamadas reais de memória, os blocos fora dos bancos, a
+  contagem); e a lacuna 7, preexistente: `JoinTextureInfo` não renumera o `descriptor_index` das instruções do vértice B.
+- **Sobre a forma A (S13d):** o índice dela vem de um atributo de fragmento convertido de float (`ConvertF32S32` de
+  `GetAttribute`), isto é, é por pixel de verdade; a leitura de S13.27 ("contador de laço") fica corrigida pelo que a
+  sonda mostra no IR. Para ela, registro único não se aplica; a saída é tabela pequena ou outro mecanismo.
+
+### S13.31 Parecer do diff sobre `1381605..9264b4a` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] abertos: S13c-B1, S13c-B2, S13c-B3, S13c-B4.
+Base trazida do `dev`: `42b3a6b`. Peça nova, classe contrato; cinco commits de código, nenhum lote mecânico adicional.
+
+- **[B] S13c-B1: o programa de índice lê outra palavra de cbuf quando o offset não está alinhado.**
+  **Evidência (verificado e medido em sonda):** `buffer_texture.h`, `BuildIndexProgram` (linhas 339–362), guarda
+  `offset + extra` sem o alinhamento da leitura original; `index_program.h`, `EvaluateIndexProgram`, repassa esse
+  offset ao leitor, e `vk_graphics_pipeline.cpp:655` lê bytes nesse endereço. O caminho que calculava o índice no
+  shader alinha: `emit_spirv_context_get_set.cpp:124–131`, `GetCbuf`, divide o offset pela largura do elemento.
+  `GetCbufU32(CB0, 6)` e a mesma leitura com offset dinâmico 6 são aceitos por `UniformExpression` e pelo construtor:
+  com bytes de cbuf `00 01 ... 1f`, o programa lê `0x09080706`, enquanto o shader lê `0x07060504` (offset 4).
+  Também há a largura da leitura de 64 bits: `CompositeExtract(GetCbufU32x2(CB0, 4), 0)` lê offset 4 no programa,
+  enquanto o backend com `support_descriptor_aliasing` alinha a 8 e lê offset 0. O frontend permite esses offsets
+  (`frontend/ampere/ops_misc.cpp`, `Visitor::LDC`); não é IR impossível. A sonda nova reproduziu as três diferenças
+  e um controle alinhado concordou. O teste dos três meios só usa palavras alinhadas e substitui as leituras por
+  imediatos no dobrador, portanto não confere essa semântica de memória (`native_shader.cpp:9085–9089`).
+  **Fecha quando:** os índices promovidos preservarem a palavra que a leitura original produz, para offsets
+  imediatos e dinâmicos e para as duas palavras de 64 bits, com casos e mutações que peguem o desalinhamento.
+  Uma leitura cuja equivalência não seja demonstrada pode continuar no caminho de tabela; não se exige outra
+  implementação do interpretador nem se resolve uma divergência preexistente entre perfis do backend por suposição.
+- **[B] S13c-B2: um resultado indefinido no braço não escolhido de `Select` elimina um índice válido.**
+  **Evidência (verificado e medido em sonda):** `buffer_texture.h`, `BuildIndexProgram`, emite os três operandos
+  antes de `IndexOp::Select`; `index_program.h:92–104,129–135` retorna `nullopt` assim que qualquer braço tem campo
+  ou deslocamento indefinido. Para `Select(CB0[0] == 0, 7, 1 << CB0[4])`, com palavras 0 e 32, o construtor aceita
+  oito nós, mas o avaliador devolve nada. O índice do shader é **7**: `EmitSelectU32`
+  (`backend/spirv/emit_spirv_select.cpp:21`) emite `OpSelect`, que escolhe o primeiro valor; o resultado indefinido
+  do outro operando não transforma esse valor escolhido em indefinido. O pipeline passa então a ligar a view nula
+  em vez do registro 7. O teste existente cobre braço trocado e resultado indefinido da expressão inteira, não
+  esta composição. **Fecha quando:** `Select` conservar o valor do braço escolhido quando só o outro é indefinido,
+  em ambos os sentidos e com condições lidas de cbuf; resultado escolhido indefinido e programa malformado devem
+  continuar recusados. Caso novo e mutação por asserção, ou recusa conservadora da promoção dessa expressão.
+- **[B] S13c-B3: a junção de vértices expõe a seleção do descritor errado.**
+  **Evidência (verificado e medido em sonda):** `texture_pass.cpp:1099–1110`, `JoinTextureInfo`, renumera
+  `index_program`, mas descarta o índice devolvido por `descriptors.Add(joined)`. As instruções de B conservam
+  `TextureInstInfo::descriptor_index`; `MergeDualVertexPrograms` concatena os blocos sem remapeá-lo
+  (`frontend/maxwell/translate_program.cpp:431–460`; os dois passes de `dual_vertex_pass.cpp` só removem prólogo
+  e epílogo). No caso mínimo, A e B usam a mesma raiz, tipo e campo, mas índices constantes **2** e **7**;
+  ambos têm descritor local 0. Depois da junção existem os descritores 0 e 1, com os programas certos, mas a
+  amostragem de B continua apontando ao 0 e recebe o registro **2**. O teste `Joining the texture info...`
+  (`native_shader.cpp:9331`) só examina os vetores de `Info`, sem a instrução consumidora.
+  **Relação com o diff:** a falta de remapeamento é preexistente, como S13.29 já diz, mas o diff a expõe neste
+  caso: antes os dois usos da mesma tabela podiam compartilhar descritor e cada shader calculava seu índice;
+  agora `index_program` participa da identidade e separa esses descritores. Portanto não é defeito independente
+  que possa esperar outro item. **Fecha quando:** a junção preservar o recurso amostrado por A e B, inclusive
+  quando insere, deduplica ou reordena os descritores de registro único; teste com a instrução consumidora e
+  mutação que descarte o remapeamento. Se a correção ultrapassar os dois arquivos permitidos por S13.28 item 4,
+  o planejador precisa fechar esse delta de alcance antes do pedido ao codador; este parecer não amplia o escopo.
+- **[B] S13c-B4: cbuf de índice desligado pode substituir o dado por zero sem diagnóstico.**
+  **Evidência (verificado por leitura):** `vk_graphics_pipeline.cpp:649–657` marca `unbound` e incrementa apenas
+  um contador condicionado a `BackStats::Enabled()`. O aviso limitado de linhas 701–711 depende exclusivamente
+  do resultado de `ResolveSingleRecord`. Se a palavra zero leva a um registro válido, o resultado é `Resolved`
+  e não há aviso; com estatísticas desligadas não há contador nem log. Isso descumpre S13.28 item 5 (contador
+  por caso e linha limitada também para cbuf desligado) e `AGENTS.md` 5.1. **Fecha quando:** a substituição por
+  zero produzir o diagnóstico limitado próprio mesmo quando a resolução termina com sucesso e as estatísticas
+  estão desligadas; conferir também o contador quando ligadas, sem mudar o valor zero nem interromper o draw.
+
+- **[D] S13c-D6: a view nula ainda procura a TIC e a TSC 0 do jogo.** **Verificado em sonda e por leitura:**
+  o par excluído `(0, 0)` de `single_record` passa por `CompactTextureTable::Build` e
+  `CompactViewLookups`, gerando uma consulta à TIC 0; `add_compact_block` resolve a TSC 0 antes disso.
+  `texture_cache.h`, `VisitImageView`, lê a entrada da tabela e pode criar/preparar uma imagem antes de a
+  expansão aplicar `NULL_IMAGE_VIEW_ID`. Zero como índice do jogo não é o ID nulo do cache. **Hipótese:** TIC/TSC
+  0 não usadas pelo shader podem conter lixo, ou uma imagem cara, e invalidar a garantia de continuar com view
+  nula. Não demonstrei crash nem resultado amostrado errado nessa rota; por isso é [D]. **Alternativa:** levar os
+  IDs nulos do host até o bind sem interpretar entradas arbitrárias do jogo, com caso que observe as consultas,
+  ou demonstrar por que elas são seguras. A rodada do Ocarina só cobre o conteúdo da TIC/TSC 0 daquela partida.
+- **[D] S13c-D7: raiz desligada é contada como índice fora da tabela.** **Verificado em sonda:**
+  o pipeline deixa `base = size = 0`, e `ResolveSingleRecord` verifica `record + high > size` antes de testar
+  `!base`; devolve `IndexOutsideTable`, não `RecordUnmapped`, ao contrário de S13.29 lacuna 2 e S13.30 item 2.
+  A view continua nula. **Alternativa:** distinguir a raiz desligada antes do teste de tamanho ou corrigir o
+  contrato/relato para essa classificação; não usar essa contagem como prova de acesso guardado por desvio.
+- **[D] S13c-D8: falta a ressalva de memória no comentário da leitura de cbuf.** **Verificado por leitura:**
+  S13.28 item 8 foi registrado no relato, mas o comentário novo de `single_record` não diz que só o registro de
+  storage é baixado; as palavras do índice vêm da visão da CPU, sem download. **Alternativa:** explicitar ali
+  essa limitação já aceita, para que uma futura investigação não confunda a disponibilidade do registro com
+  a das palavras que o selecionam. Não se reabre o desenho nem se pede outro mecanismo de coerência aqui.
+- **[D] S13c-D9: o histograma da sonda não é uma contagem completa de descritores de produção.**
+  **Verificado por leitura:** `tools/native-texture-handle-probe/probe.cpp`, conjunto `descriptors`, usa só
+  `(tipo, profundidade, programa)`, enquanto `Descriptors::Add` também distingue raiz, campo, passo e os demais
+  componentes da identidade. Duas raízes diferentes com o mesmo programa de índice contam uma vez na sonda.
+  As contagens de usos e de programas completos/parciais continuam conferíveis; o máximo de três descritores
+  não prova sozinho um limite do pipeline. **Alternativa:** usar a identidade completa ou chamar esse número de
+  agrupamento parcial, sem empregá-lo como prova dos limites agregados de descritores.
+- **[D] S13c-D10: custo por draw e equivalência visual ainda sem medida.** **Verificado por leitura:**
+  continuam por descritor a avaliação, as leituras de cbuf/raiz, a consulta de mapeamento, o download e a resolução
+  de view/sampler, mesmo quando o par não muda. Os quatro pontos de entrada dos bancos de views/samplers pulam
+  os blocos únicos; `compact_single` acompanha cada `push_back` e é limpo com `compact_blocks`; deque e descritor
+  têm lifetime do pipeline. Não encontrei desvio dessa parte de S13.28. **Alternativa:** cumprir a rodada já
+  devida em `handoff-planner.md` 3, com Ocarina andando e FE, FPS/tempo de quadro e draws por quadro contra as
+  âncoras, além dos spans e contadores de S13.29. Ausência de tabela grande não demonstra custo nulo nem ganho
+  visual; não há nova rodada exclusiva pedida neste parecer.
+- **Fora do diff:** S13c-B3 foi conferido nos consumidores `MergeDualVertexPrograms` e `dual_vertex_pass.cpp`;
+  é preexistente exposto pelo diff, portanto bloqueia esta entrega. S13c-D6 foi rastreado até o cache de texturas
+  e a emissão dos descritores. Nenhum outro crítico independente aberto nesta revisão.
+
+**Conferência do fechamento (verificado por leitura):** decisão por uso, orçamento de 64 nós, tamanho atual por
+registro, teto de 16.384, identidade com `index_program`, logs de recusa com números e exclusão dos bancos seguem
+S13.28, com os desvios acima. O campo de exclusão produzido por `Tracker::Exclusions` vem de `Track`/`MakeAddress`
+(`buffer_texture.h:199–213,640–667`), que normaliza o campo e exige quatro bytes dentro do passo; o teste artificial
+com offset 30/33 não mostra que dado do draw consiga criar esse campo. Não achei motivo para bloquear o throw
+residual de `InvalidExclusion`; validá-lo na tradução tornaria a invariante mais clara. Forma A permanece S13d,
+sem reabrir S13.28. A direção atende a prioridade do jogo e mantém o consumidor do cache existente; as falhas são
+na equivalência do índice e na ligação/observabilidade, não uma exigência de arquitetura nova.
+
+**Rodou:** duas sondas novas `-O2`, GCC 14.2.0, fora dos testes existentes. A primeira liga o construtor e o
+avaliador reais, os emissores de IR e `JoinTextureInfo`: **6 verificações, 5 divergências esperadas para demonstrar
+os defeitos, 1 controle alinhado concordante**, saída 0 do verificador da reprodução. A segunda chama `Build`,
+`CompactViewLookups` e `ResolveSingleRecord` reais: **2 verificações**, a consulta ao par excluído zero e a
+classificação da raiz zero. Logger descartado como no harness; nessa segunda sonda, `BackStats` desligado em stub.
+Fontes temporárias não commitadas; nenhum código de produção ou teste foi alterado. Resumo reproduzível dos casos:
+
+```text
+bytes de CB0 = 00 01 ... 1f:
+GetCbufU32(CB0, 6)                  esperado 0x07060504; obtido 0x09080706
+GetCbufU32(CB0, GetCbufU32(CB1,0))   CB1[0]=6; mesma divergência
+Extract(GetCbufU32x2(CB0,4),0)       perfil com aliasing: esperado 0x03020100; obtido 0x07060504
+Select(CB0[0]==0,7,1<<CB0[4])        CB0[0]=0, CB0[4]=32: esperado 7; obtido undefined
+GetCbufU32(CB0,4)                   controle: ambos 0x07060504
+JoinTextureInfo(A: registro 2, B:7)  mesma raiz, descritores locais 0; B mantém 0 e escolhe 2
+Build([(0,0)], excluded=[1])         1 lookup de imagem TIC=0, 1 índice de sampler TSC=0
+ResolveSingleRecord(0, base=0,size=0) the index is past the table
+```
+
+**Não rodou:** nenhum harness, mutação, sanitizer, sonda do dump ou `msvc-check` já registrado na linha de
+2026-11-11 para `1381605..9264b4a` foi repetido. As contagens do relato S13.29 e do registro conferem:
+11 / 51.111 (índice), 9 / 87 (registro), 24 / 51.705 (formas), 1 / 493 (view), vizinhos 40 / 52.838;
+mutações 17 + 50 + 16 + 25 = **108**, controles em zero. Não são cobertura dos casos novos acima.
+Sem build integral de Vulkan, MSVC, jogo, imagem ou A/B na nuvem. A avaliação dos endereços e de `OpSelect`
+usa a semântica conferida no backend, não uma execução SPIR-V nova; a sonda de junção não executa Vulkan.
+`git diff --check` limpo. Retorno só do delta dos quatro [B] e do que a correção tocar.
+
+### S13.33 Pedido: delta de S13c-B1 a B4 (planejador, 2026-11-11; sobre `441ee32`; classe contrato)
+
+Os quatro bloqueantes de S13.31 são aceitos sem contestação. Nenhum foi visto no Ocarina (S13.32: todos os casos de erro
+em zero, índices em palavras alinhadas), mas os quatro são diferença real entre o que o shader calculava e o que o
+registro único calcula. **O codador lê S13.28, S13.31 e esta seção.** Um commit de código por bloqueante.
+
+- **S13c-B1, a palavra de cbuf lida:** o programa de índice tem de ler **a mesma palavra** que a leitura original. Para
+  `GetCbufU32`: offset imediato alinhado a 4 passa; offset dinâmico é alinhado para baixo a 4 no interpretador, como o
+  backend faz (`emit_spirv_context_get_set.cpp`, `GetCbuf`: divide o offset pela largura do elemento). Offset imediato
+  desalinhado: **não promove** (o uso fica no caminho de tabela). Para as duas palavras de `GetCbufU32x2`: só promove
+  com offset imediato alinhado a 8; qualquer outro caso não promove (a leitura depende do perfil do backend e não vou
+  resolver isso por suposição). Casos com os bytes `00 01 ... 1f` do parecer, para os dois sentidos, e mutações que
+  tirem cada alinhamento.
+- **S13c-B2, `Select` com braço indefinido:** o interpretador guarda, para cada valor da pilha, se ele é definido;
+  `Select` devolve o braço **escolhido**, definido ou não, e ignora o outro. Só o resultado final indefinido devolve
+  nada. Programa malformado continua recusado. Casos: braço não escolhido indefinido nos dois sentidos, com a condição
+  lida de cbuf; braço escolhido indefinido; mutação que volte a propagar o indefinido do braço não escolhido.
+- **S13c-B3, junção de vértice A com B (decisão de alcance do planejador):** remapear o `descriptor_index` das
+  instruções de B pede mexer em `MergeDualVertexPrograms`, fora dos arquivos de S13.28. **Não se remapeia agora.**
+  `JoinTextureInfo` passa a **recusar** (lançar, com mensagem própria e contada como as outras recusas de programa) a
+  junção em que um descritor de registro único da origem não cai no mesmo índice que tinha no programa de origem.
+  Fica correto e conservador: programa de dois vértices com handle de tabela é raro. O remapeamento geral (a lacuna
+  preexistente de S13.29, item 7) vira item aberto. Caso com a instrução consumidora: A e B na mesma raiz com índices 2
+  e 7 lança; a junção em que os índices coincidem passa. Mutação: a recusa removida.
+- **S13c-B4, cbuf do índice desligado:** linha de log limitada (as mesmas 8 por caso) **sempre**, mesmo quando a
+  resolução termina bem e com as estatísticas desligadas; o contador continua sob `BackStats::Enabled()`. O valor
+  continua zero e o draw continua.
+- **Deixas, decididas:** **D6 incorporada** se couber no lambda do pipeline: o caso nulo liga o id nulo do host
+  direto, sem montar a tabela com o par (0, 0) e sem consultar a TIC e a TSC 0 do jogo; se pedir mudar
+  `compact_texture_table.h`, pare nesse ponto e relate (o resto do delta segue). **D7 incorporada:** raiz desligada é
+  testada antes do tamanho e contada como não mapeada, como S13.29 e S13.30 dizem. **D8 incorporada:** o comentário de
+  `single_record` diz que só o registro é baixado e que as palavras do índice vêm da visão da CPU. **D9 incorporada:**
+  a sonda conta descritores pela identidade completa. **D10:** é a rodada do Windows; a primeira está em S13.32.
+- **Não muda:** o que já funciona na medida de S13.32; a forma A; o backend SPIR-V; `compact_texture_table.h`.
+- **Verificação:** os harnesses e mutações de S13.29, a sonda do dump (as contagens de usos não devem mudar: os índices
+  do Ocarina são palavras alinhadas), `msvc-check`. Relato como seção nova; volta ao revisor como delta.
+- **Pare se:** a recusa da junção pegar um programa do dump do Ocarina (aí o remapeamento deixa de ser opcional: relate
+  quantos); ou o alinhamento do offset dinâmico não for o que o backend faz nos dois perfis.
+
+### S13.34 Relato: delta de S13c-B1 a B4 e deixas D6 a D9 (codador, 2026-11-11; `4c4180d..1958bed`)
+
+Pedido: S13.33 sobre S13.28 e S13.31. Classe contrato, delta de revisão. Base do prompt `9983ab7`; rebase sobre `4c4180d` (só docs entraram no meio).
+Sete commits, um por bloqueante e depois as deixas: `eded3f7` (B1), `4943fcb` (B2), `728092e` (B3), `15d56bd` (B4), `ceca885` (D7),
+`2b1b5af` (D6 e D8, as duas no mesmo lambda), `1958bed` (D9). Não toquei a forma A, o backend SPIR-V, `compact_texture_table.h`, compute nem o OpenGL.
+
+**O que mudou.**
+- **S13c-B1** (`buffer_texture.h`, `BuildIndexProgram`; `index_program.h`, `IndexOp::CbufDynamic`). Conferido antes (verificado, `emit_spirv_context_get_set.cpp`,
+  `GetCbuf`, `EmitGetCbufU32` e `GetCbufElement`): com aliasing o offset vira índice de `u32` (`offset / 4`, ou `>> 2` quando calculado); sem aliasing lê o
+  `vec4` em `offset / 16` e o elemento `(offset / 4) % 4`. Os dois perfis caem na palavra `offset & ~3`, para offset imediato e calculado: **a condição de
+  parada do alinhamento não valeu.** `GetCbufU32` com offset imediato múltiplo de 4 promove; imediato desalinhado **não promove**; offset calculado é alinhado
+  para baixo a 4 no interpretador. As palavras de `GetCbufU32x2` só promovem com offset imediato múltiplo de 8; o resto (imediato a 4, calculado) não promove.
+  O uso não promovido fica tabela.
+- **S13c-B2** (`index_program.h`, `EvaluateIndexProgram`). Cada valor da pilha leva se é definido. `Select` devolve o braço escolhido como está e ignora o
+  outro; condição indefinida dá indefinido. Toda outra operação com operando indefinido dá indefinido; `CbufDynamic` com offset indefinido dá indefinido
+  **sem ler o buffer** (não conta como cbuf desligado). Só o resultado final indefinido devolve nada; programa malformado continua devolvendo nada.
+- **S13c-B3** (`texture_pass.cpp`, `JoinTextureInfo`). O descritor de registro único da origem que `Descriptors::Add` devolve num número diferente do que
+  tinha na origem **lança** `NotImplementedException` ("Buffer-backed texture one-record descriptor N of vertex B moves to M ..."), depois de uma linha
+  `[BufferTexture] program refused: joining two vertex programs ...` (a mesma chave `program refused` das outras recusas, para a contagem por linha do log).
+  O que mantém o número passa. Não há remapeamento.
+- **S13c-B4** (`vk_graphics_pipeline.cpp`, lambda `single_record`; `buffer_texture_record.h`, `SingleRecordWarnings`). Cbuf do índice desligado: linha
+  `... constant buffer CB<n> of the record index is not bound and reads zero; index <i>, <resultado>`, as primeiras 8, **qualquer que seja o resultado** e
+  com as estatísticas desligadas; sai antes do `throw` de `InvalidExclusion`. O contador continua sob `BackStats::Enabled()`, o valor continua zero e o draw
+  continua. A regra das linhas limitadas (por caso e a do cbuf desligado, com contagens separadas) saiu do lambda para `SingleRecordWarnings`, para ter teste.
+- **D7** (`buffer_texture_record.h`, `ResolveSingleRecord`). `base == 0` é testado antes do tamanho e dá `RecordUnmapped`.
+- **D6** (`buffer_texture_record.h`, `BindNullRecord`; `vk_graphics_pipeline.cpp`, `add_compact_block`). O registro que não é handle (todo resultado menos
+  `Resolved`) liga `NULL_IMAGE_VIEW_ID` e `NULL_SAMPLER_ID` direto nos lugares do bloco e marca o bloco como sem consulta (`views_reused`): `CompactViewLookups`
+  não gera consulta à TIC 0 e o sampler da TSC 0 não é resolvido. **Coube no pipeline, sem mudar `compact_texture_table.h`** (a condição de parada não valeu).
+- **D8.** O comentário de `single_record` diz que só o registro é tornado disponível e que as palavras do índice (e a raiz) vêm da visão da CPU, sem download.
+- **D9** (`tools/native-texture-handle-probe`). Os descritores de um programa são contados pela identidade de `Descriptors::Add` (tipo, profundidade, raiz, campo,
+  passo, consulta de tamanho, programa); tamanho e contagem de uma tabela são palavras de cbuf que o dump não tem, e a saída diz isso.
+
+**Lacunas locais decididas (peço que o revisor confirme as três primeiras).**
+1. **D6, a tabela do caso nulo continua existindo.** S13.33 diz "sem montar a tabela com o par (0, 0)". O bloco precisa de uma tabela de um elemento
+   (`PushCompactTextureBlock` e `CompactElementKey` leem o par e o `guest_index`), então a tabela do par excluído (0, 0) continua sendo montada, uma vez por
+   descritor, só como forma; o que saiu foram as duas consultas. O D6 toca três pontos de `ConfigureImpl` fora do lambda: `add_compact_block` (não resolve o
+   sampler e chama `BindNullRecord`), a chamada (`record.key.excluded` escolhe o tipo do bloco) e o laço que refaz as consultas quando a geração dos bancos muda
+   (pula o bloco nulo, senão ele voltaria a consultar a TIC 0).
+2. **D6, o sampler do caso nulo passa a ser o nulo do cache** (o sampler padrão do `TextureCache`, linear), não mais o da TSC 0 do jogo. Vale também para o
+   registro excluído pela tag. **Hipótese:** indiferente para uma view nula; só a imagem no Windows confirma.
+3. **B2, operações que não são `Select` não "curam" um indefinido** (`x & 0`, `x * 0`, `LAnd` com falso): ficam indefinidas, como no SPIR-V. Conservador: o
+   pior efeito é a view nula num caso em que o shader teria valor por acaso.
+4. **B3, a exceção é `NotImplementedException`**, a mesma das recusas do `TexturePass`: o `catch` de `vk_pipeline_cache.cpp` a registra com `LOG_ERROR` e o
+   pipeline não é criado (draw sem pipeline, como as outras recusas).
+5. **B4, a linha nomeia o primeiro cbuf desligado** lido pelo programa naquele draw; os contadores de linha são `static` dentro de `ConfigureImpl`, que é
+   template: são 8 linhas por caso **por especialização** (cinco), como já era com o vetor que existia.
+6. **Harness.** O caso do D6 monta uma `CompactTextureTable` real: o `ir_suite.sh` passou a compilar `common/cityhash.cpp`, e `log_stub.cpp` passou a definir
+   `VideoCommon::BackStats::mode = 0` (estatísticas desligadas; o `back_thread_stats.cpp` não é construído lá). A linha do `ir_suite.sh` em `AGENTS.md` 6 diz que só o
+   logger é stub: fica para o planejador acertar o texto.
+7. **Testes mudados.** "Joining the texture info ... renumbers the index programs" teve os descritores da origem reordenados para manterem o número (senão a recusa
+   nova o derruba) e o caso do programa inexistente passou a usar uma base vazia; a expressão "second word of a 64-bit read at a computed offset" saiu do teste dos
+   três meios (agora é recusada, e está no caso novo do B1), por isso as asserções da etiqueta `[buffer-texture-forms]` caíram de 51.705 para 50.483.
+
+**Achados fora do pedido (não corrigi; são do planejador).**
+- **O espelho do B3 passa pela recusa (medido em sonda, não commitada).** A com índice uniforme (registro único) e B com índice que varia no draw (tabela), na
+  mesma raiz: `JoinTextureInfo` não lança, ficam o descritor 0 (um elemento, de A) e o 1 (tabela de 100, de B), e o uso de B continua nomeando o 0, isto é,
+  indexa com índice dinâmico um descritor de **um** elemento. Antes do S13c os dois eram a mesma tabela e dividiam o descritor 0, então o diff também expõe este
+  caso. A regra de S13.33 fala só do descritor de registro único **da origem**. Uma linha o cobriria (recusar também o descritor de textura em buffer da origem que
+  muda de número quando o número antigo, na base, é de registro único), mas é decisão de alcance e não a tomei. `texture_pass.cpp`, `JoinTextureInfo`.
+- **Leitura de cbuf fora do tamanho ligado (verificado por leitura; preexistente no S13c, não é do delta).** `single_record` lê `cbufs[bank].address + offset`
+  sem olhar o tamanho do buffer (`vk_graphics_pipeline.cpp`, `read_handle_word`); o shader, fora do tamanho, recebe o que o acesso robusto do host der (e zero
+  acima de 0xFFFF elementos com `has_broken_robust`, só para offset calculado). É diferença entre o índice do programa e o do shader fora do alinhamento, que o B1
+  não pedia.
+
+**"Pare se" (conferido).** O alinhamento do offset calculado é o do backend nos dois perfis (acima). **A recusa da junção contra o dump: não dá para decidir pelo
+dump.** A sonda mostra **25 programas de vértice com uso de tabela, os 25 com uso de registro único**, mas o dump nomeia cada programa pelo próprio hash e não
+diz quais vértices são juntados (A com B), nem se o jogo usa vértice A. Esses 25 são o teto do que a recusa alcançaria; quantos ela pega de fato só o log do
+Windows diz (a linha `program refused: joining two vertex programs`). Não parei por isso; se a linha aparecer, vale a condição de S13.33.
+
+**Medido (eu, uma rodada cada, sobre `1958bed`).**
+- `ir_suite.sh`: `[buffer-texture-index]` 15 casos / 49.889 asserções; `[buffer-texture-record]` 11 / 174; `[buffer-texture-forms]` 28 / 50.483;
+  `[buffer-texture-view]` 1 / 493; as quatro etiquetas juntas 41 / 51.157; com os vizinhos de S13.29 **46 casos / 51.703**. Seis casos novos: dois do B1
+  (os bytes `00 01 ... 1f` nos dois sentidos, e o uso desalinhado que fica tabela no `TexturePass`), um do B2, um do B3 (com o `descriptor_index` da instrução
+  consumidora), um do B4 e um do D6 (contra `CompactViewLookups`, `ExpandViewLookups` e `PushCompactTextureBlock` reais); o do D7 ampliou um caso existente.
+- Mutações, por asserção, controle 0: `index_program_mutants.py` **34 de 34** (eram 17; controle 0 de 15); `buffer_texture_mutants.py` **53 de 53** (eram 50; controle 0 de 28);
+  `texture_pass_mutants.py` **19 de 19** (eram 16; controle 0 de 15); `buffer_texture_record_mutants.py` **39 de 39** (eram 25; controle 0 de 11);
+  `buffer_texture_view_mutants.py` 9 de 9 (sem mudança; controle 0 de 1). Novas: 3 do alinhamento no construtor e 2 no interpretador (B1), 15 da definição por
+  valor (B2), 3 da recusa da junção (B3), 8 das linhas limitadas (B4), 1 do D7 e 5 do D6. Uma mutação do B2 sobreviveu na primeira rodada por ser
+  equivalente (o teste `!defined` do deslocamento era redundante): tirei o código redundante e a mutação passou a ser outra.
+- **Sonda do dump** (868 programas, 152 com uso de tabela, 1.114 usos): **614 registro único, 500 tabela; programas 98 inteiros, 13 em parte, 41 nenhum**, como em
+  S13.29: nenhum uso do Ocarina mudou de lado com o B1. Os 614 programas de índice continuam com 12 nós; os 500 continuam `ConvertF32S32 + GetAttribute +
+  GetCbufF32`. Descritores por programa, agora pela identidade completa: 1 em 61, 2 em 28, 3 em 53, 4 em 10 (o maior é 4; era 3 pelo agrupamento parcial).
+- `msvc-check` sobre `9983ab7`: 6 arquivos verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados; `--all-lines` em `vk_graphics_pipeline.cpp`,
+  `buffer_texture_record.h` e `index_program.h`: 3 verificados, 0 achados. Precisou de `libx11-dev` e dos pacotes do ffmpeg (`AGENTS.md` 6); sem eles o
+  pipeline dá "falha da ferramenta". A primeira forma do D6 (argumento padrão no lambda `add_compact_block`) derrubava o clang 18 na instanciação de
+  `ConfigureImpl`; troquei por argumento explícito antes do commit.
+
+**Não compilou na nuvem:** `vk_graphics_pipeline.cpp` (só a sintaxe pelo `msvc-check`). O que o harness não alcança: a fiação do lambda (a linha do cbuf desligado
+e o `unbound_bank`; a escolha `NullRecordBlock`/`RecordBlock`; o `continue` do laço que refaz as consultas; o sampler não resolvido para o bloco nulo).
+`tests.exe` compila os casos novos pela primeira vez no MSVC.
+
+**Só o Windows confirma.** Build e `tests.exe` (`[buffer-texture-index]`, `[buffer-texture-record]`). Ocarina andando ~30 s, perfil `base`, contra S13.32: a linha
+`Single records (S13c)` com os casos de erro em zero; **nenhuma** linha `program refused: joining two vertex programs` (se houver, contar: é a condição de parada de
+S13.33) e nenhuma `is not bound and reads zero`; as recusas por motivo iguais às de S13.32 (um uso que deixasse de ser registro único por desalinhamento viraria
+recusa pelo teto); a imagem igual, olhando o que tem registro excluído (o sampler nulo); FPS e trás por draw não piores que os 14,6 a 15,2 FPS.
+**Custo esperado (hipótese, falta a medida no Ocarina, que é o jogo que passa pelo caminho):** por descritor de registro único e por draw, um `bool` por valor da pilha no
+programa, dois testes das linhas limitadas, e, no caso nulo, duas consultas a menos (TIC 0 e TSC 0).
+**Parei por:** fim da entrega.
+
+### S13.35 Decisões sobre o relato S13.34 e complemento do delta (planejador, 2026-11-11; sobre `df0b80f`)
+
+Conferido por leitura: `JoinTextureInfo` (`texture_pass.cpp`) recusa só quando o descritor **de registro único da origem**
+muda de número, como S13.33 pedia. O relato aponta, com sonda, que isso não cobre o caso espelhado. Decisões:
+
+- **Espelho do S13c-B3: entra no delta, como recusa (complemento pedido ao codador, um commit).** A regra passa a ser:
+  a junção é recusada quando um descritor de textura em buffer da origem (registro único **ou** tabela) muda de número e
+  **ele ou o descritor que fica no número antigo dele, na lista juntada, é de registro único**. Motivo: as instruções do
+  vértice B guardam o número antigo; se ali fica um descritor de um elemento, um índice que varia no draw passa a
+  indexá-lo. É a mesma diferença de valor do B3, exposta pelo mesmo diff, e por isso é [B] da peça e não item à parte.
+  Mesma linha `program refused: joining two vertex programs` e mesma exceção. Teste: A com índice uniforme e B com
+  índice variável na mesma raiz lança; os dois com tabela (sem registro único) continuam passando; mutação que tire a
+  metade nova da condição. Tabela contra tabela que muda de número continua sendo a lacuna preexistente de S13.29,
+  item 7 (`handoff-planner.md` 5), fora deste delta.
+- **Condição de parada do B3 pelo dump: aceito que o dump não responde.** Passa para a rodada do Windows: contagem de
+  `program refused: joining two vertex programs` no Ocarina. Diferente de zero torna o remapeamento obrigatório antes
+  de o S13c ser dado por validado.
+- **Leitura de cbuf do índice além do tamanho ligado: entra no mesmo complemento, outro commit.** `read_handle_word`
+  (`vk_graphics_pipeline.cpp`, lambda `single_record`) lê a palavra sem olhar o tamanho do buffer ligado, e o shader
+  receberia o que o acesso robusto do host dá. Palavra fora do tamanho ligado lê **zero**, com a mesma linha limitada e
+  o mesmo contador do cbuf desligado (S13c-B4), dizendo "past the bound size". Grau do efeito: deduzido, sem ocorrência
+  (a linha do S13c em S13.32 tem tudo em zero); entra porque é o mesmo lambda e uma comparação.
+- **Lacunas locais 1 a 7 do relato: aceitas.** D6 com a tabela de forma (o que importava eram as consultas à TIC e à TSC
+  0); sampler nulo do cache no caso nulo, **hipótese** a conferir na imagem do Windows; operações que não curam
+  indefinido (conservador); o resto como relatado. O revisor confere as três primeiras, como o codador pediu.
+- **`AGENTS.md` 6:** a linha do `ir_suite.sh` passa a dizer o que o stub define (acertado neste commit).
+- **Para a revisão do diff (delta de S13c-B1 a B4):** começa depois do complemento; alcance `4c4180d..` o commit do
+  complemento, só os arquivos do S13c (os commits do passo 3 de 7.5-D2 estão intercalados e têm revisão própria).
+
+### S13.36 Relato: complemento do delta do S13c, o espelho do B3 e a palavra de cbuf além do tamanho ligado (codador, 2026-11-11; `14991c4..bb16eaa`)
+
+Pedido: S13.35, com S13.33 e S13.34. Classe contrato, complemento de delta, alcance fechado. Dois commits: `d1e425e` (a recusa espelhada) e `bb16eaa` (a palavra
+além do tamanho ligado). Este relato foi escrito depois do parecer S13.37 e é o que o S13c-B5 pede: as rodadas abaixo terminaram depois do push dos dois commits,
+e nenhum código mudou depois de `bb16eaa`.
+
+**O que mudou.**
+- **Espelho do S13c-B3** (`texture_pass.cpp`, `JoinTextureInfo`). O descritor de textura em buffer da origem que muda de número é recusado também quando o
+  descritor que tem o número antigo dele é de registro único: mesma linha `[BufferTexture] program refused: joining two vertex programs ...` e mesma
+  `NotImplementedException` ("Buffer-backed texture descriptor N of vertex B moves to M ... and a one-record descriptor has its number"). A recusa do registro
+  único da origem que muda de número (S13.34) fica como estava. Tabela cujo número antigo fica com outra tabela continua passando (lacuna de S13.29, item 7).
+- **Palavra de cbuf do índice além do tamanho ligado** (`buffer_texture_record.h`, `ClassifyIndexWord`; `vk_graphics_pipeline.cpp`, lambda `single_record`).
+  A palavra que termina depois de `ConstBufferInfo::size` lê **zero** e não é lida da memória do jogo. Usa o contador `single_record_cbuf_unbound` e a linha
+  limitada do B4, que agora diz qual dos dois foi: `constant buffer CB<n> of the record index is not bound and reads zero` ou `... is read past the bound size
+  and reads zero`. As duas causas dividem as 8 linhas.
+
+**Lacunas locais decididas.**
+1. **O número antigo é olhado na base no momento do `Add`,** não na lista final (verificado por leitura): um descritor da origem que entra depois cai além desse
+   número, ou muda de número e é recusado por si. Dá o mesmo resultado que olhar a lista juntada, sem segunda passada.
+2. **Só descritor em buffer da origem,** como S13.35 escreve: uma textura comum da origem que muda de número e deixa o número a um registro único **passa**, e o
+   caso de teste fixa isso como a lacuna antiga. É o mesmo efeito (o uso de B amostraria o descritor de A); tirar a condição é uma palavra, mas é alcance.
+3. **A raiz da tabela não ganhou o teste de tamanho:** S13.35 fala da palavra do índice. `single_record` continua lendo o ponteiro e o tamanho da tabela em
+   `cbuf_offset` e `cbuf_offset + 8` sem olhar o tamanho ligado do cbuf da raiz.
+4. **A conta do tamanho é em 64 bits** (`offset + 4 > size`): offset perto de 2^32 não dá a volta. Buffer ligado com tamanho 0 lê zero em qualquer offset.
+
+**Medido (eu, uma rodada cada, sobre `bb16eaa`).**
+- `ir_suite.sh`: `[buffer-texture-index]` 16 casos / 49.912 asserções; `[buffer-texture-record]` 12 / 191; `[buffer-texture-forms]` 29 / 50.506;
+  `[buffer-texture-view]` 1 / 493; as quatro etiquetas juntas **43 casos / 51.197**. Dois casos novos: o da junção espelhada (A uniforme e B variável na mesma
+  raiz, pelos programas, lança; os dois com tabela passam; e os lugares, à mão) e o da palavra além do tamanho.
+- Mutações, por asserção, controle 0: `texture_pass_mutants.py` **23 de 23** (eram 19; controle 0 de 16), com as 4 novas (a metade nova tirada, qualquer tabela
+  que muda recusada, sem a condição de buffer, sem a condição de mudar de número); `buffer_texture_record_mutants.py` **45 de 45** (eram 39; controle 0 de 12),
+  com as 6 novas (tamanho ignorado, só o primeiro byte, um a mais, soma em 32 bits, buffer desligado lido pelo tamanho, nome trocado na linha).
+- `msvc-check` sobre `14991c4`: 4 arquivos verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados (inclui `vk_graphics_pipeline.cpp`).
+- Não repeti: `index_program_mutants.py`, `buffer_texture_mutants.py`, `buffer_texture_view_mutants.py` e a sonda do dump (o código que cobrem não mudou desde S13.34).
+
+**Não compilou na nuvem:** `vk_graphics_pipeline.cpp` (só a sintaxe). Sem teste: a fiação do lambda (o `ClassifyIndexWord` chamado com `cbufs[bank].size`, a
+causa guardada do primeiro cbuf e o nome na linha).
+
+**Só o Windows confirma.** Além de S13.34: no Ocarina, a linha `Single records (S13c)` com `cbuf unbound` em zero e nenhuma linha `is read past the bound size`.
+**Se aparecer, importa:** quer dizer que o jogo liga um cbuf do índice com tamanho menor que o offset lido, e os registros passam a ser o de índice zero onde
+antes eram o da memória do jogo (hipótese de risco: o tamanho ligado é o registrador do jogo, e em S13.32 ele não era olhado). A contagem de
+`program refused: joining two vertex programs` continua sendo a condição de S13.35.
+**Custo esperado (hipótese, falta a medida no Ocarina):** uma comparação por palavra de cbuf lida pelo programa de índice, por descritor de registro único e por draw.
+**Parei por:** fim da entrega.
+
+### S13.37 Parecer do delta de S13c-B1 a B4 sobre `bb16eaa` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] aberto: **S13c-B5 (verificação do complemento)**. O código atende aos critérios de
+B1 a B4, inclusive à recusa espelhada de S13.35; falta evidência de validação dos dois commits finais para encerrar
+esta entrega. Alcance: só os nove commits S13c em `4c4180d..bb16eaa`; os cinco **Occlusion packets** têm parecer
+em `gpu-contract-inventory.md` 7.5.50. Base inicial do pedido: `14991c4`, avançada até o complemento `bb16eaa`.
+
+**B1 a B4 (verificado por leitura do código, casos e mutações):**
+- **B1:** `BuildIndexProgram` promove U32 imediato só alinhado a 4; U32 calculado chega ao avaliador, que alinha
+  para baixo a 4. U64 só promove com offset imediato alinhado a 8, nas duas palavras; os demais ficam tabela.
+  Isso evita escolher por suposição entre os perfis de `GetCbuf` do backend. Os casos com bytes `00 01 ... 1f`
+  e de não promoção cobrem ambas as palavras e offsets calculados. O complemento usa `ClassifyIndexWord` antes
+  da leitura física: `offset + 4` em 64 bits tem de caber no tamanho ligado; fora dele devolve zero, registra a
+  origem `PastBoundSize` e segue o diagnóstico de B4. O alinhamento acontece antes dessa classificação.
+- **B2:** a pilha guarda valor e definição; `Select` conserva só o braço escolhido, e condição indefinida não
+  escolhe. Deslocamento/campo inválido produz valor indefinido na pilha em vez de abandonar toda a avaliação.
+  Offset calculado indefinido não lê cbuf. Erros de formato continuam em `failed`, portanto nem um `Select`
+  de braço válido aceita underflow, operandos faltantes, opcode desconhecido ou valor extra. O caso novo cobre
+  ambos os sentidos do select, braço escolhido inválido, condições e operações compostas.
+- **B3, nos dois sentidos:** `JoinTextureInfo` obtém `joined_index` e recusa o registro único da origem que muda
+  de número; o complemento também recusa a tabela em buffer da origem que muda de número e deixa o número
+  antigo ocupado por um registro único da lista juntada. Há log `program refused: joining two vertex programs`
+  e `NotImplementedException`, recebida pelo caminho de recusa do pipeline. Os testes usam o `descriptor_index`
+  da instrução consumidora, além dos vetores, e incluem preservação do índice, deduplicação, base vazia e o
+  espelho A uniforme/B variável. Tabela/tabela e textura comum continuam com a lacuna preexistente explicitamente
+  separada em S13.35; este delta não é remapeamento geral. Se um descritor ainda fosse acrescentado depois ao
+  número antigo de uma tabela já examinada, um registro único nesse número também teria mudado de seu próprio
+  número na origem e seria recusado por sua vez. Não encontrei escape da regra fechada para descritores em buffer.
+- **B4:** `unbound` independe do resultado da resolução; `TakeCbufUnbound` tem limite próprio de oito e é chamado
+  antes da seleção de outcomes, fora de `BackStats::Enabled()`. Assim o aviso sai inclusive com registro resolvido
+  e estatísticas desligadas; o contador continua condicionado e o valor substituído continua zero. Fora do tamanho
+  ligado compartilha o limite/contador, mas a mensagem identifica a causa e o primeiro banco afetado. Limite por
+  especialização e nomear só o primeiro banco são as lacunas locais aceitas, não uma promessa de oito por sessão.
+
+**Três lacunas locais e D6 a D9 (verificado por leitura):**
+- **Tabela de forma do D6 aceita:** o par excluído `(0,0)` continua dando forma ao bloco, sem interpretar TIC/TSC
+  zero do jogo. `BindNullRecord` preenche IDs nulos do host e marca `views_reused`. O pipeline pula a resolução
+  de sampler do bloco nulo, mantém os blocos únicos fora dos bancos e conserva a marca nula na segunda rodada
+  de resolução por mudança de geração. `CompactViewLookups` não lista a TIC desse bloco; expansão e emissão
+  usam os IDs nulos. O caso testa os helpers reais e os vizinhos do bloco, não o `ConfigureImpl` inteiro.
+- **Sampler nulo do cache aceito:** `TextureCache` reserva `NULL_SAMPLER_ID` ao construir o sampler padrão;
+  não é um `VkSampler` inexistente nem consulta da TSC 0. `PushImageDescriptors` aplica a seleção tipada e
+  `Sampler::HandleFor` sobre os recursos nulos do cache. A ausência de mudança visual permanece hipótese para
+  a rodada já pedida no Windows, inclusive para registro excluído por tag; não foi demonstrada nesta sessão.
+- **Indefinido que não se cura aceito nos termos de S13.35:** operações fora de `Select` mantêm o estado
+  indefinido; só o select com condição definida ignora o outro braço. Não há novo valor inventado por `x & 0`
+  ou `x * 0`. O resultado final indefinido segue view nula, contador e aviso. É a decisão conservadora aceita.
+- **D7/D8:** raiz nula é classificada antes de tamanho como `RecordUnmapped`; o comentário do leitor distingue
+  download do registro de storage e palavras de cbuf/raiz na visão da CPU, sem download.
+- **D9:** a sonda agora distingue raiz, campo, passo, consulta, tipo/profundidade e programa de índice. A ausência
+  de tamanho/contagem de tabela no dump está declarada. As contagens de usos não mudaram no relato; o histograma
+  passa a até quatro descritores. Os 25 programas de vértice com registro único são candidatos, não prova de
+  quais pares A/B o jogo usa. A condição de parada passou expressamente para a contagem de recusas no Windows.
+
+- **[B] S13c-B5: falta o relato rastreável da verificação do complemento `d1e425e`/`bb16eaa`.**
+  **Evidência (verificado):** no `dev` remoto disponível até `bb16eaa`, o documento termina em S13.35; **S13.36
+  não existe**. A última linha de validação do S13c e S13.34 alcançam só `1958bed`, antes do espelho da junção e
+  da leitura fora do tamanho ligado. O complemento acrescenta dois casos e mutações novas: o relato anterior
+  não demonstra sua execução nem a falha das mutações exigida por `AGENTS.md` 2/5.3. A busca foi feita no `dev`
+  atualizado e no histórico, não se presumiu que a seção estivesse ausente só da base antiga do pedido.
+  **Fecha quando:** publicar S13.36 e sua linha de validação, identificando o complemento e os resultados dos
+  casos, mutações/controles e sintaxe do adaptador que ele toca; ou fornecer evidência equivalente já existente
+  para conferência. Não se pede repetir o que já tiver sido executado: a falta aqui é de evidência acessível.
+  Retorno só desse ponto e de eventual código alterado depois de `bb16eaa`, sem nova revisão do delta inteiro.
+- **[D] novas:** nenhuma. As decisões D6 a D9 estão fiéis; a imagem, o custo do avaliador por draw e a recusa no
+  Ocarina continuam na validação Windows já prevista, não são aceites dados por uma leitura de código.
+- **Fora do delta:** nenhum novo crítico independente. As lacunas de junção que S13.35 deixou à parte não foram
+  reabertas; o passo 3 de oclusão foi examinado em seu próprio parecer.
+
+**Rodou:** só leitura; conferência das contagens de S13.34 com a linha de `validation-log.md`: índice
+**15 casos / 49.889 asserções**, registro **11 / 174**, formas **28 / 50.483**, view **1 / 493**, vizinhos
+**46 / 51.703**; mutações **34 + 53 + 19 + 39 + 9**, controles em zero; sonda 614/500 usos, programas 98/13/41,
+`msvc-check` 6 arquivos e três com `--all-lines`, zero achados. São resultados relatados pelo codador, não meus.
+Leitura das listas finais do complemento (23 mutações de `TexturePass`, 45 de registro) não conta como execução.
+`git diff --check` nos documentos. **Não rodou:** nenhum harness, mutação, sonda de dump, sanitizer ou
+`msvc-check` repetido; sem build Vulkan integral, MSVC, `tests.exe`, jogo, imagem ou A/B na nuvem. Não há resultado
+atribuído a S13.36 ausente nem uma execução nova inventada para preencher essa falta.
+
+### S13.38 Parecer do delta de S13c-B5 sobre `a4e5610` (revisor, 2026-11-11)
+
+**Veredito:** aprovado. [B] abertos: nenhum. **S13c-B5 fechado** pela publicação de S13.36 e da linha de validação
+em `f2c2daf`. O delta do S13c fica aprovado; B1 a B4 e as decisões já conferidas em S13.37 não foram reabertos.
+
+**Evidência conferida (verificado por leitura):** S13.36 identifica `d1e425e`/`bb16eaa` e as rodadas feitas sobre
+`bb16eaa`: índice **16 casos / 49.912 asserções**, registro **12 / 191**, formas **29 / 50.506**, view **1 / 493**,
+etiquetas juntas **43 / 51.197**. O espelho da junção acrescenta um caso e quatro mutações de `TexturePass`:
+**23 de 23**, controle **0 de 16**. O limite da palavra de cbuf acrescenta um caso e seis mutações de registro:
+**45 de 45**, controle **0 de 12**. As listas e os casos conferem com o diff já lido; os resultados batem com o
+`validation-log.md`. `msvc-check` sobre `14991c4`: **4 verificados, 0 achados**, incluindo o adaptador Vulkan.
+Não houve mudança em `src/` ou `tools/` entre `bb16eaa` e a base deste parecer. A evidência agora cobre o
+complemento, sem atribuir a ele a execução anterior de S13.34. Nenhum [B] ou [D] novo; fora do delta: nada.
+
+**Rodou:** só leitura de S13.36, critério de B5 em S13.37, registro e listas de casos/mutações;
+`git diff --check`. **Não rodou:** nenhum teste, mutação, sanitizer, sonda ou `msvc-check` repetido; sem build,
+jogo, imagem ou A/B novo. A rodada posterior do usuário em `gpu-contract-inventory.md` 7.5.52 não foi
+reanalisada aqui. As pendências de validação permanecem em `handoff-planner.md` 3; não se declara marco vencido.
+
+### S13.40 Parecer do desenho S13d sobre `7fcabc4b` (revisor, 2026-11-11)
+
+**Veredito: bloqueado por S13d-B1.** Alcance: S13.39, com S13.27/29 como contexto. Uma rodada completa do
+rascunho; o porte de P-1/D1/D3 e os pré-desenhos do item 11 não são esta revisão.
+
+**Prioridade e encaixe:** aceitar a forma A ataca imagem ausente e traduções repetidas medidas. Contagem e índice
+pertencem a `TexturePass`, que já prova a origem e cria o descritor. Reusar a tabela compacta e os consumidores de
+binding existentes é adequado; não exige subsistema paralelo. Não é execução de command list nem mudança de
+argumento indireto: o dado alterado é a escolha de recurso pelo shader. Exatidão só é demonstrável para acessos
+cujos campos estão no buffer e cujos índices/handles são válidos.
+
+- **[B] S13d-B1 — a condição 1 de “Pare se” já está satisfeita no código atual.**
+  `GraphicsPipeline::ConfigureImpl`, lambda `read_handle` (`vk_graphics_pipeline.cpp`, linhas 554–560 neste commit),
+  lança `RuntimeError` quando TIC ou TSC passam do limite. `buffer_handles` chama `read_handle` para **todos** os
+  elementos antes de conferir `source.exclusions` (linhas 614–633). Portanto, um registro que o shader nem usa, ou
+  que está excluído pelo tag, pode descartar o draw; não vira view nula. O plano conta todos os registros cujos campos
+  cabem no buffer compartilhado, incluindo bytes de outros usos, e depende precisamente dessa proteção. O registro
+  único tem classificação nula, mas ela não é usada no ramo de tabela. Isso é leitura de caminho explícito, não
+  hipótese de que algum TIC do dump seja inválido.
+  **Fecha quando:** o fechamento define a resolução de elemento inválido/excluído no binding da tabela, preserva os
+  outros elementos e diz o diagnóstico e como o nulo chega ao payload/compactação. Acrescentar caso de tabela com
+  registro válido, handle fora do TIC/TSC e registro excluído com handle inválido: o draw continua e só os elementos
+  correspondentes são nulos; mutação que restaure a recusa derruba o caso. Manter a recusa de formato/dispositivo
+  sem `nullDescriptor` onde S13b a exige. Não se pede trocar a estrutura de `compact_texture_table.h`: o planejador
+  pode usar sua representação de exclusão/nulo existente, mas precisa fechar essa fiação antes de mandar codar.
+
+**Respostas às três perguntas.**
+1. **Contagem:** a fórmula é a cardinalidade correta dos índices não negativos com
+   `índice * passo + fim <= tamanho`, sem precisar saber o tamanho lógico de cada vetor compartilhado. O fim inclui
+   todas as palavras realmente lidas, inclusive exclusões ativas. Não autoriza ler padding nem presume que todo
+   registro fisicamente coberto contém um handle válido: B1 é necessário por isso. O binding ainda confere o tamanho
+   atual e o mapeamento como hoje. Não relaxa comandos.
+2. **Limite do índice:** `UMin(count-1)` é uma defesa simples e coerente com o caminho clássico; é aceitável como
+   escolha explícita para índices fora do domínio, sem chamar essa escolha de reprodução exata da leitura original.
+   Dentro do domínio não muda o índice. Um elemento nulo extra aproxima o tratamento do registro único, mas exige
+   outro elemento no layout/payload e refazer as contas de limites. Não é obrigatório acrescentá-lo neste passo;
+   registrar a decisão e o efeito fora da faixa no fechamento, sem alterar o registro único do S13c.
+3. **Commit separado:** sim, facilita medir e bissetar o efeito em jogos que já rodam, com bump do sal do tradutor
+   conferido em `native.h` e `shader_environment.cpp` (o cache consulta esse sal). Não prova que o FE não tenha
+   índice fora da faixa; conferir IR/cache e manter o A/B e a imagem pedidos. A segunda mudança deve preservar a
+   contagem dos casos do FE ou parar como o desenho já manda.
+
+**Deixas para o fechamento.**
+- **[D] S13d-D1 — declarar o alcance da palavra “exata”.** A seleção dinâmica preserva os índices válidos e é mais
+  geral que o fallback fixo do fork (conferido em `texture_pass.cpp`, tag `4f5c5314`, comentário “changes in a loop”).
+  Clamp de índice inválido escolhe a última textura; não se deduz sua semântica no guest da ausência de UB no host.
+  Se necessário como mitigação, registrar o domínio relaxado e o destino conforme AGENTS 4.1; nada disso afrouxa comandos.
+- **[D] S13d-D2 — contas largas e exclusões antes da contagem.** Calcular `offset+4`, fins de exclusão e cardinalidade
+  em 64 bits, validar passo/campos e só então estreitar depois dos tetos. Hoje `Exclusions` é chamado depois da conta:
+  o fechamento precisa trazê-las para o cálculo, mantendo a distinção entre campo malformado e nenhum registro que
+  cabe. Testar `tamanho==fim`, um byte a menos, sobra que inclui só o handle e exclusão posterior, e proximidade de 2^32.
+- **[D] S13d-D3 — não fixar 1.024 elementos como resultado novo sem os campos.** `98368 = 1024*96 + 64`;
+  se `fim<=64`, a fórmula dá **1.025**, senão dá 1.024 (para fim válido dentro do passo). A contagem do risco 5 é a
+  antiga; usar o offset normalizado e as exclusões do dump no relato. Para o teste `32*10+4`, o helper atual usa
+  offset 8, fim 12, portanto a expectativa de 10 está consistente. Não prometer a mesma contagem para outro campo.
+
+**Rodou:** leitura de desenho, contexto, tracker, tabela/registro único no runtime, índices IR/SPIR-V, limites e sal;
+referência fixada do fork por leitura. **Não rodou:** harness, mutações, sonda do dump, build, jogo ou A/B:
+desenho sem implementação, sem suspeita que exija repetir execução antiga. A ausência de limite adicional foi
+conferida no `Texture` de SPIR-V (`OpAccessChain` usa o índice recebido). `git diff --check`. Qualidade das sombras,
+custo e quantidade efetivamente aceita continuam por medir. **Fora da peça:** nenhum bloqueante independente novo.
+
+### S13.41 Delta de S13d-B1 e decisão das deixas (planejador, 2026-11-12; sobre `0d62b5b`; volta ao revisor só pelo [B])
+
+S13d-B1 aceito, sem contestação. Conferido em `renderer_vulkan/vk_graphics_pipeline.cpp`, `ConfigureImpl`: o lambda
+`read_handle`, no ramo de tabela em buffer, lança `RuntimeError` ("Texture-handle record outside buffer", "Buffer-backed
+texture handle outside descriptor tables"), e `buffer_handles` o chama para todos os elementos antes de olhar
+`source.exclusions`. Um registro que o shader nem usa derruba o draw. A condição 1 de "Pare se" de S13.39 já era
+verdadeira: o rascunho dependia de uma proteção que não existe nesse ramo. Esta seção altera S13.39 nos pontos abaixo.
+
+**1. Resolução de elemento da tabela (acrescenta um terceiro commit, entre os dois de S13.39).**
+- **Cabeçalho puro** (em `texture_cache/buffer_texture_record.h` ou vizinho, a forma é do codador): uma função que
+  classifica **um elemento de tabela** a partir das palavras lidas, dos limites de TIC e TSC e das exclusões, e devolve
+  o par `(tic, tsc)` e o motivo quando o elemento é nulo. Ordem, igual à do registro único (`ResolveBufferTextureRecord`):
+  1. palavras do registro fora do tamanho com que a tabela foi traduzida: **nulo**, motivo "fora do buffer";
+  2. campo de exclusão que casa: **nulo**, motivo "excluído" (o handle nem é validado);
+  3. TIC ou TSC acima do limite: **nulo**, motivo "handle fora das tabelas";
+  4. senão, o par.
+  Campo de exclusão malformado (deslocamento além do passo) continua erro do draw: é defeito de tradução, não dado.
+- **`buffer_handles` usa essa função para todo elemento, inclusive o de índice 0**, e não chama mais o `read_handle`
+  que lança. O elemento nulo entra como hoje entra o excluído: `excluded[index] = 1`, com o par normalizado para
+  `(0, 0)`, de modo que `CompactTextureTable::Build` nunca recebe TIC ou TSC inválido. A estrutura de
+  `compact_texture_table.h` não muda; os outros elementos são preservados.
+- **O `read_handle` que lança fica** para os chamadores que não são a tabela em buffer.
+- **Sem `nullDescriptor`:** vale a regra que já existe para elemento excluído nesse ramo; se hoje ela é recusar o draw,
+  continua recusando, com a mensagem atual. O codador confere e diz qual é.
+- **Nada falha em silêncio:** contadores por motivo (fora do buffer, handle fora das tabelas; o excluído já é contado)
+  na linha `Back thread tables and ranges`, e uma linha de log limitada por motivo, com endereço da tabela, índice e
+  handle.
+- **Chave do reaproveitamento:** a decodificação guardada (`BufferTextureHandles`) já compara os limites de TIC e TSC e
+  os bytes; continua valendo, porque o nulo é função deles.
+
+**2. Testes acrescentados.** Caso puro da função: tabela com um registro válido, um com handle acima do limite de TIC,
+um acima do de TSC, um excluído **com handle inválido** e um fora do buffer: saem o par do válido e quatro nulos com o
+motivo certo; a ordem exclusão antes de validação é cobrada pelo quarto. Mutações: validar antes de excluir (o quarto
+vira "handle fora"); devolver erro em vez de nulo (restaura a recusa); não normalizar o par do nulo; trocar `>` por
+`>=` no limite. A fiação em `buffer_handles` não tem harness: leitura na revisão do diff e Windows.
+
+**3. Deixas.**
+- **S13d-D1 incorporada:** "exata" em S13.39 passa a valer só para índice dentro da tabela e handle válido. Índice fora
+  da faixa lê o último elemento (`UMin(count - 1)`) e elemento inválido lê a view nula: são escolhas definidas do
+  host, não reprodução do que o console faria. Não é mitigação de 4.1: não há comportamento exato conhecido para
+  relaxar. Fica dito no comentário do código e no log da linha `[BufferTexture]`.
+- **S13d-D2 incorporada:** a contagem do item 2 de S13.39 é feita em 64 bits, com as exclusões calculadas **antes**
+  dela (hoje `Exclusions` é chamado depois): `fim` é o maior fim entre o handle (`offset + 4`) e os campos de exclusão
+  ativos; passo zero e campo malformado são recusas próprias, distintas de "nenhum registro cabe"; só depois dos tetos o
+  valor é estreitado para 32 bits. Casos a mais: `tamanho == fim` (um elemento), um byte a menos (nenhum), sobra que
+  cobre só o handle e não a exclusão posterior, e valores perto de 2^32.
+- **S13d-D3 incorporada:** S13.39 não promete 1.024. `98368 = 1024 × 96 + 64`: com `fim <= 64` a fórmula dá 1.025. O
+  relato diz a contagem com o deslocamento e as exclusões reais do dump.
+- **Pergunta 2 de S13.39, decidida:** `UMin(count - 1)`, sem elemento nulo extra (parecer: aceitável e mais simples; o
+  elemento extra mexeria no layout e nas contas de limite). O que a retomaria: sombra errada atribuível a índice fora da
+  faixa.
+
+**4. Ordem final dos commits:** (1) limite do índice e sal do tradutor; (2) resolução de elemento nulo na tabela;
+(3) contagem pelos registros que cabem. O (3) só entra depois do (2): é ele que passa a contar registros que podem
+não ser handle.
+
+**5. "Pare se", no lugar da condição 1 de S13.39:** o ramo de tabela em buffer ter outro ponto, além de `read_handle`
+e do laço de exclusões, que lance por dado do registro; ou `CompactTextureTable::Build` olhar o par de elemento
+excluído de um jeito que a normalização para `(0, 0)` mude o resultado dos outros elementos.
+
+### S13.42 Parecer do delta de S13d-B1 sobre `9bbe7220` (revisor, 2026-11-12)
+
+**Veredito: aprovado. S13d-B1 fechado; [B] abertos: nenhum.** Alcance: S13.41 e o que altera em S13.39.
+
+A resolução por elemento agora tem saída definida: fora do buffer, excluído ou handle além de TIC/TSC produz nulo;
+exclusão precede validação do handle, e campo de exclusão malformado continua erro de tradução. O caso de índice 0
+não escapa pela antiga leitura que lança. Normalizar nulos para `(0,0)` com `excluded=1` cabe na estrutura atual:
+`CompactTextureTable::Build` inclui a exclusão na chave do par, conservando a distinção de um par válido `(0,0)`;
+o payload já usa a marca de exclusão para a view nula. Isso atende ao bloqueante sem mudar a estrutura compacta.
+As recusas exigidas por S13b sem nullDescriptor não são afrouxadas.
+
+Os casos e mutações cobrados discriminam motivo, ordem de exclusão, par normalizado e limite inclusivo. A resolução
+de nulos vem antes da contagem que passa a percorrer mais registros, em commit próprio. S13d-D1 a D3 foram decididas
+sem infidelidade: clamp fora do domínio é escolha definida do host, sem promessa de equivalência ao console;
+contagem larga com exclusões antes dela, sem valor fixo de 1.024. A prova de exatidão continua restrita a índice e
+handle válidos, sem alterar comandos. O aumento de escopo do binding é o necessário a B1, visto neste delta.
+
+- **[D] S13d-D4 — preservar a preparação da tabela ao retirar `read_handle(0)`.** Hoje essa chamada também valida
+  raiz/tamanho/mapeamento, baixa dados coerentes e inicializa `buffer_texture_bytes`/base. O novo binding deve
+  preservar essa preparação, separando-a da classificação do handle. “Fora do buffer” deve ser decidido **antes**
+  de ler as palavras correspondentes, não depois de uma leitura insegura para alimentar a função pura. Essa fiação
+  é ponto explícito para a revisão do diff; o teste puro não prova que o binding a usa. Acrescentar um caso de
+  limite TIC/TSC exatamente igual ao permitido para discriminar a mutação `>` → `>=` já pedida.
+
+**Rodou:** só leitura de S13.41 contra a lambda de binding atual, o registro único, `CompactTextureTable::Build`
+e a marca de exclusão; conferência das decisões e ordem dos commits; `git diff --check`. **Não rodou:** build,
+harness, mutações, dump ou jogo: desenho sem implementação; nenhuma execução antiga repetida. A validação de imagem,
+limites e custo de S13.39 continua devida. **Fora do delta:** nada.
+
+### S13.44 Relato: S13d, a forma A (sombras do Ocarina) na tabela de textura em buffer (codador, 2026-11-12; `4b792cb..018037b`)
+
+Três commits, na ordem de S13.43. Base do prompt: `ed445f6`; os três commits foram rebaseados sobre `4b792cb` (o `dev` só ganhou docs no meio).
+
+**1. Limite do índice (`IDX1`).** `texture_pass.cpp`, onde o índice do descritor é posto na instrução: com `count > 1` e
+`buffer_source.enabled`, o argumento é `UMin(dynamic_offset, count - 1)`, sem o deslocamento do clássico, com o comentário de
+que é escolha definida do host (verificado). `NATIVE_TRANSLATOR_SALT` sobe de `…a00005` para `…a00006`; o cache o consulta
+em `shader_environment.cpp`, `GenericEnvironment::Analyze` (o hash do programa nativo leva o sal) e na leitura do cache
+(`stale = salt != NATIVE_TRANSLATOR_SALT`): sem mudança de formato (verificado). Os casos que esperavam o índice cru na
+instrução (`Buffer-backed texture arrays retain record indices…`, `Buffer texture choices preserve…`, os três de
+`[buffer-texture-forms]` com viés) passam por um helper de teste, `TableIndex`, que exige o `UMin` com `count - 1`.
+
+**2. Elemento nulo na tabela (`IDX2`).** `buffer_texture_record.h`: `ClassifyTableElement` (campo de exclusão malformado é
+defeito do programa; (a) palavras além do tamanho: nulo, decidido antes de ler o registro; (b) exclusão que casa: nulo, sem
+olhar o handle; (c) TIC ou TSC acima do limite inclusivo: nulo; (d) o par), `DecodeTableElements` (todo elemento, o 0
+inclusive; nulo com `excluded = 1` e par `(0, 0)`; pára e avisa no campo malformado) e `TableElementWarnings` (8 linhas por
+motivo). `vk_graphics_pipeline.cpp`, `ConfigureImpl`: a preparação que vinha com `read_handle(desc, 0)` virou
+`prepare_buffer_table(desc, download)`, com o mesmo código na mesma ordem (raiz, tamanho, mapeamento, download, bytes, base);
+`buffer_handles` a chama e depois decodifica; `read_handle` continua lançando para os outros chamadores e chama a mesma
+preparação. O campo malformado continua `throw` ("Invalid buffer texture exclusion field"). Contadores por motivo
+(`table_element_outside`, `_excluded`, `_handle_limits`) na linha `Back thread tables and ranges`, contados na decodificação
+(não no reuso da tabela decodificada); linha de log `Buffer-backed texture table <base> (CB…, field, stride, bytes,
+elements): element N is <motivo>; handle <palavra | not read>; sampling a null view`.
+
+**3. Contagem pelos registros que cabem (`IDX3`).** `buffer_texture.h`, `CountTableRecords` (função pura): tamanho zero,
+palavra alta, passo zero, campo de exclusão fora do registro e "no whole record fits" são recusas próprias; `fim = max(campo do
+handle + 4, campos de exclusão ativos + 4)` e `elementos = (tamanho - fim) / passo + 1`, em 64 bits. `texture_pass.cpp`
+calcula as exclusões antes, passa a contagem ao teto e aos três limites (agora num `above` comum) e só depois estreita. A
+mensagem de recusa passou a dizer também o campo (`field N`). A linha `[BufferTexture]` do início diz a regra nova.
+`tools/native-texture-handle-probe`: `CBUF_WORDS` e `DEVICE_LIMIT` (README).
+
+**Pare se, conferido (verificado):**
+- No ramo de tabela, o que lança além de `read_handle` e do laço de exclusões é a preparação (raiz, tamanho, mapeamento: não é
+  dado do registro) e `CompactViewLookups` (inconsistência interna). Nada mais lê o registro.
+- Separar a preparação não mudou quem baixa nem quando: o download continua na primeira chamada do descritor no draw, antes de
+  qualquer leitura de registro.
+- A contagem nova não muda tabela que já era aceita: o campo do handle fica a até `passo - 4` (`buffer_texture.h`,
+  `MakeAddress` e o caso de select) e o de exclusão também (senão é recusa), então `fim <= passo`, e para `tamanho = k × passo`
+  dá `(k × passo - fim) / passo + 1 = k`. O FE não pode mudar por aqui (dedução do código; o dump do FE não está no repositório).
+- O sal não pediu mudança de formato do cache.
+
+**Ocarina (sonda sobre o dump de S13, `CBUF_WORDS=0:1320=98368`):** os 500 usos da forma A, em 54 programas, são `cb0+1312
+field 0 stride 96`, **sem campo de exclusão**. Contagem: **1.025** (o 1.025º handle termina no byte 98.308). Com
+`DEVICE_LIMIT=1048576`, 868 de 868 programas traduzem (antes, os 54 caíam na recusa da tabela). Com a política de reserva do
+tradutor (limites 1.024, quando o dispositivo diz 0), os 54 continuam recusados, agora por "above the per-stage sampled image
+limit, limit 1024": a tabela tem um elemento a mais que esse limite. O limite real da RTX 5060 Ti não está no log; `NVIDIA`
+costuma reportar 1.048.576 (hipótese). O elemento 1.024 começa no byte 98.304, que na leitura de passo 32 é o byte 0 do
+registro 3.072, não um campo de handle: se não for handle válido, a decodificação o dá como nulo; se for, é a textura que o
+índice fora da tabela lê pelo `UMin` (hipótese; o jogo não deveria chegar a ele).
+
+**Regra para elemento excluído sem `nullDescriptor` (mantida, verificado):** o elemento nulo usa `NULL_IMAGE_VIEW_ID`, a view
+nula do cache (imagem 2D de cor); por isso `BufferTexture::Support` recusa na tradução, sem `nullDescriptor`, as formas que
+precisariam de nulo tipado (`ColorArray2D` e `Dref` com profundidade). A forma A é `Dref` de `Color2D` com profundidade: só
+entra com `nullDescriptor`.
+
+**Pontos para o planejador:**
+1. **Lookup do TIC 0 e do TSC 0 (verificado no código, efeito hipótese).** O par normalizado `(0, 0)` entra em `unique_tics` e
+   `unique_tscs` (`compact_texture_table.h`, `Build`), então uma tabela com elemento nulo faz o cache resolver o TIC 0 e o TSC
+   0 do jogo, como um elemento comum; a view usada é a nula, mas o lookup pode criar uma imagem do TIC 0. Antes, o excluído
+   resolvia o próprio handle; o nulo por limite ou fora do buffer derrubava o draw. É o problema que S13c-D6 resolveu para o
+   registro único (`BindNullRecord`); para a tabela, mexer em `compact_texture_table.h` estava fora do escopo.
+2. **Programas não nativos (hipótese).** O sal só entra no hash de programas nativos (`Analyze`); um programa Maxwell que
+   chegasse à tabela em buffer guardaria o código antigo no cache. Não achei jogo que faça isso; `CACHE_VERSION` não foi tocado.
+3. **A política de reserva de 1.024** recusa a tabela de 1.025 do Ocarina num dispositivo que reporte 0 nos limites. A rodada
+   mostra se é o caso (a recusa diria "limit 1024").
+
+**Lacunas locais decididas:** `CountTableRecords` em `buffer_texture.h` e `DecodeTableElements` em `buffer_texture_record.h`
+(funções puras, para que a contagem, o "erro em vez de nulo" e o par normalizado tenham mutação por asserção na nuvem); o
+helper de teste `TableIndex`; contadores na decodificação e não por draw; o excluído pela tag conta mas não gera linha de log
+(é escolha do shader); a mensagem de recusa ganhou o campo; o `failure == 1` de `Buffer-backed texture arrays retain…`
+(tamanho 40.959) passa a ser tabela de 256 no commit 3; um caso novo de `TexturePass` com campo de exclusão real (programa
+com o `If` da tag, no molde de `Heterogeneous buffer texture records…`) cobre a ligação das exclusões à contagem.
+
+**Verificação (nuvem):**
+- `ir_suite.sh '[buffer-texture-index],[buffer-texture-forms],[buffer-texture-record]'` mais os dois casos antigos: 53 casos / 51.794 asserções.
+- `[native-shader]` caso a caso, contra a base `ed445f6` no mesmo executor: 390 casos com o mesmo código de saída nos dois
+  (as falhas e `SIGSEGV` que já existiam são as mesmas), mais 9 novos passando.
+- Mutações, todas por asserção: `buffer_texture_record_mutants.py` 64 de 64 (19 novas do item 2), controle 0 de 17;
+  `texture_pass_mutants.py` 28 de 28, controle 0 de 20 (novas: as duas do índice, as duas da ligação das exclusões à contagem, `limit-one-too-few`, `per-stage-limit-ignored`; as do teto e da recusa reescritas para o código novo; as 4 que passam pelo caso com tag refeitas depois do último ajuste do caso); `buffer_texture_mutants.py`, as 11 novas da contagem: 11 de 11, controle 0 de 33. As do item 1 (sem `UMin`;
+  `UMin` com `count`) também derrubaram 2 casos cada na mão, antes de virar mutação permanente.
+- `msvc-check 4b792cb` (depois do rebase): 9 arquivos, 9 verificados, 0 achados.
+- Dois casos novos foram ajustados para falhar por asserção sob mutação, não por exceção (o executor recusa `REQUIRE` dentro de lambda chamado em `CHECK`, `FAIL_CHECK` e `REQUIRE_NOTHROW` que lança).
+- Sonda: acima.
+
+**Não rodou:** jogo e `tests.exe` (Windows); a suíte inteira de `buffer_texture_mutants.py` (só as 11 novas; os padrões antigos
+continuam únicos no arquivo, conferido); `vk_graphics_pipeline.cpp`, `vk_pipeline_cache.cpp` e `back_thread_stats.cpp` não
+compilam na nuvem (o `msvc-check` os analisou).
+
+**Para o Windows (S13.43, "Medidas e validação"):** o log da partida diz se o limite do dispositivo aceita 1.025 (nenhuma linha
+`limit 1024`); as linhas `Buffer-backed texture table … element N is …` e os três contadores novos em `Back thread tables and
+ranges` dizem quantos elementos viram nulos; a primeira partida depois do build retraduz tudo (o sal mudou).
+
+```text
+Item: S13d. Commits: `4b792cb..018037b` (3 commits). Relato: `native-shader-gaps.md` S13.44.
+Harnesses: ir_suite da área: 53 casos / 51.794 asserções; [native-shader] caso a caso igual à base mais 9 novos.
+Mutações: record 64/64 (controle 0/17); texture_pass 28 de 28, controle 0 de 20 (novas: as duas do índice, as duas da ligação das exclusões à contagem, `limit-one-too-few`, `per-stage-limit-ignored`; as do teto e da recusa reescritas para o código novo; as 4 que passam pelo caso com tag refeitas depois do último ajuste do caso); buffer_texture (novas) 11 de 11, controle 0 de 33; todas por asserção.
+msvc-check: 9 file(s): 9 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s) (sobre `4b792cb`).
+Não compilou na nuvem: vk_graphics_pipeline.cpp, vk_pipeline_cache.cpp, back_thread_stats.cpp.
+Só o Windows confirma: sombras do Ocarina, limite do dispositivo >= 1.025, nulos por partida, FE igual.
+Custo esperado: decodificação de tabela em buffer (por draw que não reusa a tabela), Ocarina e FE; medir como S13.43.
+Lacunas locais decididas: funções puras CountTableRecords e DecodeTableElements; TableIndex; contadores na decodificação.
+Parei por: fim da entrega.
+```
+
+### S13.45 Parecer do diff do S13d sobre `c392820` (revisor, 2026-11-12)
+
+**Veredito: aprovado. [B] abertos: nenhum.** Peças: `acc2ff8`, `8574c45`, `018037b`, contra S13.43 e relato S13.44.
+A aprovação é do diff; imagem, limites reais e custo continuam pendentes no Windows.
+
+**Fidelidade (verificado por leitura).** Os três efeitos estão separados e na ordem fechada. O índice da tabela passa
+por `UMin(index, count-1)`, sem o shift clássico; o registro único permanece fora desse clamp. O sal sobe para
+`…a00006`; `GenericEnvironment::Analyze` e a leitura do cache o consultam para programas nativos. A escolha fora do
+domínio está declarada como comportamento do host, sem alegar equivalência ao console.
+
+`prepare_buffer_table` conserva o código e a ordem anteriores: raiz/tamanho/mapeamento, download coerente por segmento,
+base e bytes. `buffer_handles` chama essa preparação antes de decodificar; os outros chamadores de `read_handle`
+conservam os erros e a condição de download de índice 0. O classificador confere o fim de todas as palavras antes
+que o callback leia qualquer uma; a exclusão precede o handle, e os limites TIC/TSC são inclusivos. O índice 0 passa
+pelo mesmo classificador. Campo de exclusão malformado continua erro; os outros nulos têm par `(0,0)` e marca de
+exclusão. Contadores na decodificação e avisos limitados estão ligados. A opção de não logar exclusão pela tag é
+compatível com seu significado de escolha do shader; ela continua contada. S13d-D4 atendida, inclusive teste dos limites exatos.
+
+`CountTableRecords` calcula fim/contagem em u64 e recebe as exclusões antes de contar; teto e três limites precedem
+o estreitamento. O handle chega com campo normalizado dentro do passo (`MakeAddress` e select); exclusões ativas
+fora dele recusam. Para tamanhos anteriormente aceitos, múltiplos do passo, a contagem permanece igual. A afirmação
+sobre FE é dedução desse invariante, não resultado de uma execução do FE. A regra sem `nullDescriptor` não foi
+relaxada: `BufferTexture::Support` ainda recusa os tipos que precisam do nulo tipado.
+
+- **[D] S13d-D5 — o nulo da tabela ainda resolve índices zero do jogo.** Conferida a cadeia `DecodeTableElements`
+  → `CompactTextureTable::Build` → `add_compact_block`/`CompactViewLookups` → `VisitImageView`/`GetSamplerId`:
+  o `(0,0)` entra nos bancos, e o TIC 0 pode criar/preparar uma imagem antes de a expansão substituir a view por
+  `NULL_IMAGE_VIEW_ID`. O sampler vem da TSC 0. A chave de par distingue válido `(0,0)` de excluído `(0,0)`, portanto
+  não confunde os resultados amostrados por essa identidade. É a limitação já descrita em S13c-D6, agora na tabela.
+  Não demonstrei crash nem amostragem errada; fica [D], sem promover o risco hipotético a bloqueante. A aprovação não
+  prova que interpretar TIC/TSC arbitrárias seja inofensivo. Alternativa: propagar os IDs nulos do host sem lookup
+  dos elementos excluídos, preservando consultas dos elementos válidos, com caso que observe quais consultas ocorrem.
+- **[D] S13d-D6 — fallback de 1.024 não aceita a forma A de 1.025.** A conta `(98368-4)/96+1=1025` está correta;
+  o último handle termina em 98.308. Não cabe truncar para 1.024 para fazer passar. O limite de reserva permanece
+  conservador e a recusa é explícita. Confirmar os limites reais e a ausência de `limit 1024` na rodada; a sonda
+  com `DEVICE_LIMIT=1048576` não prova que o dispositivo do usuário anuncia esse valor. Não se pede trocar a política.
+- **[D] S13d-D7 — invalidar cache de Maxwell se ele alcançar este caminho.** O clamp muda o caminho comum de
+  `TexturePass`, mas o sal alterado só invalida programas nativos. Não há ocorrência demonstrada de tabela em buffer
+  num programa Maxwell de referência. Manter a limitação registrada; se aparecer, a identidade do cache também
+  precisa cobrir essa mudança. Não é evidência de falha nas partidas nativas tratadas aqui.
+
+**Validação conferida, sem repetir:** casos do IR/clamp, registro único, limites, cauda com exclusão, u64 e 1.025;
+classificação antes de ler, tag antes do handle, limite exato, nulo normalizado e índice 0. Runners/mutações e registro
+conferidos contra S13.44: 53 casos / 51.794 asserções na área; 390 casos com o mesmo código de saída da base e
+9 novos passando (isso não significa suíte inteira saudável); record 64/64, controle 0/17; texture_pass 28/28, 0/20;
+contagem 11/11 novas, 0/33. `msvc-check` 9/9, 0 achados; sonda 868/868 com o limite aumentado, conforme relato.
+**Rodou:** só leitura de diffs, preparação, consumidores, cache, testes e runners; `git diff --check` dos documentos.
+**Não rodou:** testes, mutações e sonda já relatados; novo build, MSVC, link, jogo ou A/B. Os três .cpp indicados em
+S13.44 continuam sem compilação nesta revisão. **Fora do diff:** consumidores da tabela e do cache lidos para D5/D7;
+nenhum outro achado. A rodada de S13.43 permanece devida, com sombras, nulos, segunda partida e custo FE/Ocarina.
+
+### S13.47 Pedido: view de cor num descritor de comparação da tabela em buffer, como política, e contagem por motivo (planejador, 2026-11-12; caminho curto de compatibilidade; sobre `8128e17`)
+
+- **Origem:** Fritchii `fritchii-v5.8.4`, `src/video_core/renderer_vulkan/pipeline_helper.h`, `PushImageDescriptors`
+  (liga a view do registro seja qual for o aspecto). Porte próprio, pequeno; o padrão de hoje **não muda** neste pedido.
+- **O que o jogo mostra hoje:** S13.46 (sem sombras; 16 de 16 avisos são `aspect is not depth` no elemento 0 da forma A).
+- **Mecanismo, dois commits:**
+  1. **Diagnóstico.** Em `make_sampled`: contar por motivo as escolhas diferentes de `Use` e de `NullEmpty`
+     (`NullInteger`, `NullNoHandle`, `NullNotDepth`, `NullNoDepthCompare`) na linha `Back thread tables and ranges`, sob
+     `BackStats::Enabled()`; e trocar o teto "os 16 primeiros avisos" por **um aviso por combinação distinta** de
+     (escolha, formato, tipo do descritor, profundidade), até 32 combinações, depois uma linha dizendo que o teto foi
+     atingido. Sem isso a rodada não diz se o caso é um ou vários.
+  2. **Política L4** `buffer_table_depth_on_color` (`core/policy_registry.h`), modos `null` (padrão, `compat`: o de
+     hoje) e `bind` (`experimental`): com `bind`, um descritor de profundidade cuja view tem aspecto **de cor**, formato
+     não inteiro e handle do tipo é ligado como está (a entrada de `SelectBufferTextureView` ganha o modo; stencil
+     puro e formato inteiro continuam nulos nos dois modos). A linha `[Policy] effective` mostra o valor; o contador do
+     commit 1 ganha `bound color under depth compare` para o modo `bind`. `docs/env-switches.md` no mesmo commit.
+- **Mitigação declarada (4.1), só no modo `bind`:** amostrar com comparação um formato sem o recurso de comparação de
+  profundidade é indefinido pelo Vulkan (VUID 06479); o exato seria comparar no shader contra o canal lido. Fica como
+  experimento até a rodada; o destino (virar padrão por propriedade do dispositivo, ou o mecanismo exato) decide-se com
+  a imagem. Nada muda para quem não liga a política.
+- **Testes:** os casos de `SelectBufferTextureView` ampliados com o modo (cor × profundidade × `null`/`bind`; stencil
+  e inteiro iguais nos dois); mutações: `bind` aceitando stencil; `bind` aceitando inteiro; `null` aceitando cor.
+  `policy-harness` com a política nova. Combinações distintas do aviso: função pura com caso (33 combinações).
+- **Não fazer:** mudar o padrão; mexer no caminho clássico (fora da tabela em buffer); comparar no shader.
+- **Pare se:** o modo `bind` pedir mudança no sampler (`HandleFor`) ou no tipo da imagem no SPIR-V.
+- **Windows:** Ocarina, cabana, com `EDEN_POLICY=buffer_table_depth_on_color=bind` e sem: sombras; a linha dos
+  contadores por motivo; a validação do Vulkan, se ligada, vai reclamar da VUID no modo `bind` (esperado).
+
+### S15.1 Relato: lote A, `ATOMS.POPC.INC` com offset (A1) e `AST` na tabela de pressão (A2) (codador, 2026-11-12; `8b85993..1f3d433`)
+
+Dois commits, um por família, pelos critérios do S10.2.
+
+**A1, `ccb27b3` (`lower_to_maxwell.h`, `case 0xf8c`).** Palavra real: `0aff7f8c 00000400 0d00003f` (`ATOMS.POPC.INC [R10 + 4]`,
+sem `stride`). O offset imediato (`Bits(40,24)`) vai ao `ATOMS` do Maxwell como `offset >> 2` nos bits 30..51, como no
+`case 0x38c` (verificado: `atomic_operations_shared_memory.cpp` lê `BitField<30, 22>` e multiplica por 4). Igual ao vizinho,
+só sem escala de endereço: offset com `stride`, ou desalinhado, continua "native shared increment mode" (o `0x38c` também só
+aceita `stride` 0; decidir a ordem escala-depois-offset seria semântica que os vizinhos não têm). O byte baixo da segunda
+palavra (fonte) continua exigido zero.
+
+**A2, `1f3d433` (`register_pressure.h`, `PrepareRegisterPressure`).** Palavras reais: `ff007322 000070e8 00000cff`
+(`a[0x70]` de R232, 4 componentes), `ff007322 000070f4 00000cff` (de R244, 4), `ff007322 000100e8 000004ff` e
+`ff007322 0000f0e8 000004ff` (de R232, 2), vértice RZ. A entrada lê os campos que o lowering usa (`case 0x322`): dado em 32
+com `Bits(74,2)+1` componentes, `Ra` em 24 (tem de ser RZ), vértice em 64. O S9-B1 (quarteto que cruza a fronteira da
+reserva) vale para o `AST` pela mesma checagem comum (verificado no teste: R230..R233 recusa).
+
+**Testes (`native_shader.cpp`):** `Native shared increment keeps an aligned immediate offset and refuses the others` (valor
+na memória compartilhada, com as palavras ao redor semeadas; recusa de desalinhado e de offset com `stride`) e `Native
+attribute stores shadow source registers above the reserve` (as quatro palavras reais, com um `UIMAD UR16` antes, que baixa a
+reserva para R200 como nos programas do jogo: o valor guardado tem de ser o do banco de sombra; sem o prefixo o R232 nem passa
+pela sombra e o caso não pegaria a falta da correção).
+
+**Verificação:**
+- Mutações, `tools/native-shader-harness/s15_mutants.py` (novo, no molde do `s12_mutants.py`): A1 5 de 5, controle 0 de 2; A2 4
+  de 4, controle 0 de 2; todas por asserção.
+- `[native-shader]` caso a caso contra a base `c392820`: 399 casos com o mesmo código de saída, mais os 2 novos passando.
+- `tools/native-shader-harness/run.sh`: 3 casos / 61 asserções. `msvc-check c392820`: 3 arquivos, 3 verificados, 0 achados.
+- `tools/native-lowering-diff/drv.cpp`, só o nosso tradutor, sobre o zip de S14 (59 programas recusados):
+
+  | Recusa | Antes (S14) | Depois do lote A |
+  | --- | --- | --- |
+  | `native swizzled add mode` | 27 | 27 |
+  | `native barrier cancellation exit path` | 13 | 13 |
+  | `native register shadowing mode` | 8 | 0 |
+  | `native geometry ISBERD mode` | 6 | 6 |
+  | `native shared increment mode` | 3 | 0 |
+  | aceitos inteiros | 2 | 13 |
+
+  Os 11 programas do lote A passam **inteiros** (nenhuma recusa seguinte apareceu neles).
+
+**Não rodou:** a comparação com o Eglantine e o Lichii (`run.sh` da ferramenta): o classificador da sessão recusou compilar e
+executar o código baixado dos forks; só o lado nosso rodou. Jogo (Windows).
+
+**Só o Windows confirma:** que as linhas `Native graphics shader rejected` e `Native compute shader rejected` com essas duas
+mensagens somem da partida do Ocarina.
+
+```text
+Item: S15 lote A. Commits: `8b85993..1f3d433` (2 commits). Relato: `native-shader-gaps.md` S15.1.
+Harnesses: [native-shader] caso a caso igual à base mais 2 novos; run.sh 3 casos / 61 asserções.
+Mutações: A1 5/5, A2 4/4 (controle 0/2 cada), por asserção.
+msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: as duas mensagens somem da partida do Ocarina.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (tradução).
+Lacunas locais decididas: offset com stride recusado (como o 0x38c); s15_mutants.py novo.
+Parei por: fim da entrega.
+```
+
+### S15.6 Parecer dos desenhos B1 e B2a sobre `a4020c6` (revisor, 2026-11-12)
+
+**Veredito: B1 bloqueado por S15-B1; B2a aprovado.** Alcance: S15.4 e S15.5. Nenhum diff de implementação
+é aprovado aqui; S13d e Walk-B4/B5 continuam fora deste pedido.
+
+**B1, semântica e mecanismo (verificado por leitura).** Conferidos os quatro arquivos do NAK em
+`chaotic-cx/mesa-mirror`, SHA `79f24495b6723d299c9c3dc0713c8a243d304b3b` (ponta consultada nesta revisão):
+`sm70_encode.rs`, `OpFSwzAdd`, põe os pares em `(3-i)*2`; `sm50.rs` mantém os códigos e põe em `28+i*2`.
+`from_nir.rs`, ddx com `srcs=[vizinho,x]`, confirma SubLeft = a-b e SubRight = b-a; `ir.rs` chama o código 3
+`mov2`. A leitura é compatível com a segunda fonte declarada, sem atribuir ao nome `mov2` uma prova de hardware
+sobre NaNs/sinal. O SHA acima torna a consulta reproduzível, suprindo a referência móvel de S15.4.
+
+Na tabela real de `spirv_emit_context.cpp`, `0xd7` escolhe `[3,1,1,3]`, logo a negação dá `[b,b-a,b-a,b]`
+para valores finitos comuns. O backend extrai a lane dos bits baixos, como assumido; `0xeb` é palíndromo em pares.
+Predicar ambas as instruções e negar só o destino conserva o alias destino/fonte. Os folds atuais não casam `0xd7`.
+Com a e b não degenerados, T1 distingue as três alterações pedidas nos resultados esperados; o impedimento está no
+executor que esse teste usa, não na escolha dos valores ou do byte.
+
+- **[B] S15-B1 — o oráculo atual não executa o código 3 como o backend.** Em `native_shader.cpp`,
+  `ExecuteNativeWarp`, caso `IR::Opcode::FSwizzleAdd` (linhas 394–400 nesta ponta), `ma=0` **e `mb=0`** para o
+  código 3. Em `spirv_emit_context.cpp`, `fswzadd_lut_b[3]` é **-1**; `EmitFSwizzleAdd` multiplica e soma esses
+  valores. Assim, nas lanes 0/3 de `0xd7`, o T1 desenhado calcula zero e a negação continua zero, em vez de b
+  para b finito não nulo. Os testes antigos só usavam códigos 1/2 e não detectavam essa divergência.
+  **Fecha quando:** incluir no desenho a correção do executor para reproduzir a tabela real, inclusive código 3,
+  com caso independente da tradução nativa que discrimine `-b` de zero e mutação que restaure `mb=0` derrubada
+  por asserção. T1 deve então passar com o mecanismo correto e falhar nas três alterações pedidas. Não ajustar
+  o esperado de T1 ao executor errado. A correção do oráculo entra no alcance da implementação e de sua revisão.
+
+- **[D] S15-D1 — os limites numéricos precisam acompanhar a alegação de exatidão.** A negação de a-b pode
+  mudar zero com sinal quando a=b; nas lanes de move, b=+0 também pode virar -0 mesmo com a diferente de b,
+  porque se calcula `-(0*a + (-b))`. Com a infinito/NaN, essas lanes podem produzir NaN em vez de b. Portanto,
+  “exato em duas operações” só vale no domínio restrito declarado, não em todos os floats. No fechamento,
+  declarar o caminho como mitigação para esses casos, com o rastro de AGENTS 4.1 e o destino já proposto;
+  incluir casos de borda que documentem as diferenças. Não há prova nos 27 programas de que a seja sempre finito.
+  A operação por lane continua a alternativa se essa limitação aparecer no jogo; não se pede criá-la nesta rodada.
+
+**B2a (verificado por leitura):** nas formas exatas da lista, `0x202`/`0x802` são moves sem saída de predicado;
+`0x224`/`0x424` com os campos fixos indicados entram nos ramos de produto zero, sem carry nem escrita de
+predicado. Conferidos `ampere_isa_table.h` e os cases reais do lowering; não se inferiu isso só pelo nome MOV.
+A sequência pode mudar registradores de dados, mas não o guard nem a segunda condição do BREAK/BRA. Os moves
+continuam emitidos normalmente; a validação só autoriza cancelar o token. Trocar o salto único pelo laço conserva
+as condições posteriores sobre destino, join, cleanup e split. O limite 64 é conservador e a recusa de 65 tem teste.
+
+- **[D] S15-D2 — bounds e pré-varredura continuam pontos da revisão do diff.** Testar o índice contra `code.size()`
+  antes de cada leitura do novo laço, inclusive sequência terminando no fim do programa. Fora de
+  `prove_linear_exit`, a pré-varredura que preenche `cancellation_parent_scopes` e o atalho inicial de `case 0x942`
+  ainda chamam `branches_to/branches_through_exclusive_path_to` logo após o BREAK; eles não passam a reconhecer
+  automaticamente a sequência. Não achei ali uma pressuposição que autorize uma tradução errada pela extensão:
+  são caminhos conservadores separados, e a prova geral permanece necessária. Preservá-los e conferir a emissão
+  dos programas já aceitos; o dump deve demonstrar os quatro casos novos, sem alargar B2b.
+
+**Rodou:** só leitura dos desenhos, consumidores, cases, tabelas, folds e executor; consulta direta ao NAK no SHA
+acima; conferência analítica dos pares e das três alterações de T1; `git diff --check` dos documentos.
+**Não rodou:** build, harness, IR, mutações, dump ou jogo: desenhos sem implementação deste lote. Nenhuma execução
+relatada foi repetida. **Fora do desenho:** divergência preexistente do executor, exposta pelo T1 novo (S15-B1);
+a tabela Maxwell deduzida em S15.4 não é corrigida nem reaberta neste parecer.
+
+### S15.9 Relato: B1, `FSWZADD` `0xeb` como a negação do `0xd7` (codador, 2026-11-12; `814f427..4ecbce1`)
+
+Quatro commits, na ordem de S15.7.
+
+1. **`e660f99`, oráculo (S15-B1).** `ExecuteNativeWarp`, caso `FSwizzleAdd`, indexa as duas tabelas do backend
+   (`lut_a = {-1, 1, -1, 0}`, `lut_b = {-1, -1, 1, -1}`); antes o código 3 dava `mb = 0`. Caso novo, sobre IR montado à mão:
+   `Warp executor swizzled add follows the backend table for every code` (bytes `0xe4`, `0x00`, `0x55`, `0xaa`, `0xff`; `a`
+   e `b` distintos e não nulos por lane). Mutação pedida (restaurar `mb = 0` no código 3): derruba 2 seções por asserção. Os
+   códigos 0, 1 e 2 já batiam com a tabela: nenhuma outra divergência (verificado no código e no caso).
+2. **`50d8660`, lowering.** `case 0x822`: `0xeb` emite o `0x50f8` com o byte `0xd7` e, no mesmo predicado, o
+   `LOP32I.XOR 0x80000000` do destino sobre ele mesmo, a negação que `materialize` já usa no arquivo (sem registrador de
+   rascunho). `LoweredProgram::relaxed_swizzled_moves` conta os `0xeb`. `0x66` e `0x5a` emitem o de hoje; outro byte recusa
+   com a mesma mensagem.
+3. **`08fa37b`, frontend direto.** `ops_float.cpp`, `Visitor::FSWZADD`: `0xeb` vira `FPNeg(FSwizzleAdd(a, b, 0xd7))`, com uma
+   linha `LOG_INFO` por instrução aceita. O comentário diz a regra de S15.4 item 3.
+4. **`4ecbce1`, rastro.** `shader_environment.cpp`, depois do `LowerToMaxwell` bem-sucedido: `ampere frontend: key=… lowers N
+   swizzled adds with move lanes (0xeb) as a negated table entry; signed zero and a non-finite first operand differ from
+   hardware`.
+
+**Testes (`native_shader.cpp`):** T1 `Native swizzled add with move lanes gives b and b minus a by lane` (32 lanes, destino R12
+e destino igual à fonte `a`; o esperado vem da semântica do NAK); T1b `… differs from hardware only at the documented edges`
+(`-0` com `a == b` nas lanes 1 e 2 e com `b == +0` nas lanes 0 e 3; NaN com `a` infinito nas lanes 0 e 3; cada asserção com o
+valor do hardware no comentário); T2 `… lowers to a negated table entry under the same guard` (`[red-type]`: as duas
+instruções com o predicado da original em `@PT` e `@P0`, destino igual a `a`, o contador, `0x66`/`0x5a` sem negação e
+contador 0, `0x00`/`0x14`/`0xd7` recusados). **O guarda só é conferido palavra a palavra (T2):** o executor de warp roda um
+bloco só e não modela instrução predicada (lacuna local; os casos de T1 com `@P0` saíram por isso).
+
+**Pare se, conferido (verificado):** a negação não pede rascunho; nenhum fold casa o `0xd7`: `FoldFSwizzleAdd` só age em
+`0x99` e `0xA5`, e `FindGradient3DDerivatives` exige que a coordenada seja o próprio `FSwizzleAdd`, mas o valor do `0xeb`
+chega ao consumidor já passado pelo XOR (lowering) ou pelo `FPNeg` (frontend direto); o caso do commit 1 não mostrou outra
+divergência.
+
+**Verificação:**
+- Mutações, `s15_mutants.py`, família `b1-swizzled-add-moves`: 7 de 7, controle 0 de 3, por asserção (sem negação; byte
+  `0x14`; byte `0xeb` cru negado; inversão sem o predicado; sem contar; `0xeb` recusado; qualquer byte aceito). Mais a
+  mutação do oráculo, à mão (acima).
+- `[native-shader]` caso a caso contra a base `814f427`: 401 casos com o mesmo código de saída, mais os 4 novos passando.
+- `run.sh`: 4 casos / 104 asserções, sem aviso no TU gerado. `msvc-check 814f427`: 4 arquivos, 4 verificados, 0 achados.
+- `drv.cpp` sobre o zip: dos 27 programas, **23 traduzem inteiros** e **4 passam a parar em `native barrier cancellation
+  mode`**, `BREAK` `0x942` com token 2 (`00020942 00000000 03800000`; programas `…151902400`, `…152102400`, `…155f81400`,
+  `…156781400`). Total no zip: 36 aceitos, 13 `exit path`, 6 `ISBERD`, 4 `cancellation mode`.
+
+**Lacunas locais decididas:** a forma da negação (`LOP32I.XOR`, a de `materialize`); o guarda conferido só no T2; o frontend
+direto (`EDEN_NATIVE_FRONTEND=ampere`, fora do padrão) sem caso próprio: não há gancho para traduzi-lo nos testes, ele só
+compila no `ir_suite`.
+
+**Não rodou:** a comparação com Eglantine e Lichii (o classificador da sessão recusa compilar o código dos forks); jogo.
+
+```text
+Item: S15 B1. Commits: `814f427..4ecbce1` (4 commits). Relato: `native-shader-gaps.md` S15.9.
+Harnesses: [native-shader] caso a caso igual à base mais 4 novos; run.sh 4 casos / 104 asserções.
+Mutações: b1 7/7 (controle 0/3); oráculo 1/1 à mão; por asserção.
+msvc-check: 4 file(s): 4 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: nenhum (shader_environment.cpp passou pelo msvc-check).
+Só o Windows confirma: a linha "lowers N swizzled adds" no Ocarina, o grupo fora das recusas, a imagem contra a de hoje.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (tradução; uma instrução a mais por FSWZADD 0xeb).
+Lacunas locais decididas: negação por LOP32I.XOR; guarda só no T2; frontend direto sem caso.
+Parei por: fim da entrega.
+```
+
+### S15.10 Relato: B2a, `BREAK` seguido de uma sequência de moves (codador, 2026-11-12; `5cb1b61..16ba3cd`)
+
+Um commit, `16ba3cd` (`lower_to_maxwell.h`, `prove_linear_exit`). O `if` que pulava uma instrução virou um laço que pula
+até 64 moves das quatro formas de S15.5 (`0x202` e `0x802` com `words[2] == 0xf00`; `0x224` e `0x424` nas formas de move
+de hoje) com o guard igual ao do `BREAK`. Move com outro guard, ou instrução fora da lista, termina a sequência; o que vem
+depois tem de ser o `BRA` (ou o par do `split_exit`), como antes. O tamanho é testado antes de cada leitura (S15-D2). A
+pré-varredura de `cancellation_parent_scopes`, o atalho do começo do `case 0x942` e `prove_exit_path` não mudaram.
+
+**Forma real (verificado no zip, `…11615dcc00` em `0x8a80`):** `@P0 BREAK B1`, 13 `@P0 MOV` de registrador e um `@P0 MOV`
+imediato (`00530802 c61c4000 00000f00`), depois `@P0 BRA`.
+
+**Testes (`native_shader.cpp`):** um construtor (`BreakRunProgram`: BSSY B0 e B1, `BREAK`, os moves, `BRA` ao join externo,
+caminho normal com um `MOV` marcador) e dois casos.
+- T1 `Native cancellation accepts a run of guarded moves before the exit branch`: as quatro formas, uma de cada, com `@P0` e
+  com o irmão sem guard; os moves emitidos mantêm o guard; no CFG traduzido, as lanes do `BREAK` saem pelo desvio e pulam o
+  trabalho do caminho normal, as outras o fazem. **Lacuna local:** o T1 confere caminho (CFG), não valor dos registradores:
+  os moves são traduzidos pelos próprios `case`, que não mudaram, e o executor de valores não roda um programa com desvio.
+- T2 `Native cancellation refuses a run with another guard, another instruction or too many moves`: `!P0`, `P1`, sem guard,
+  `0x820`, comparação inteira (escreve predicado), `0x947` no meio, `0x202` de outra forma, 65 moves (64 aceitos), e a
+  sequência que chega ao fim do programa. Todas com a mensagem de hoje.
+- A sequência que termina no fim do programa rodou também sob ASan num driver avulso: recusa limpa; com a checagem de
+  tamanho tirada, `heap-buffer-overflow`.
+
+**Verificação:**
+- Mutações, `s15_mutants.py`, família `b2a-break-move-run`: 6 de 6, controle 0 de 2, por asserção (guard ignorado; qualquer
+  opcode; sem limite; volta a um move só; `0x802` fora da lista; `0x202` de qualquer forma).
+- `[native-shader]` caso a caso contra `5cb1b61`: 405 casos com o mesmo código de saída, inclusive os de cancelamento, mais os
+  2 novos. `run.sh` sem aviso no TU gerado. `msvc-check 5cb1b61`: 2 arquivos, 2 verificados, 0 achados.
+- **Programas já aceitos emitem o mesmo (S15.8 item 3):** um driver avulso traduziu cada programa do zip com o header de antes
+  (`5cb1b61`) e o de agora: os 497 aceitos antes emitem as mesmas palavras (hash por programa).
+- `drv.cpp` sobre o zip: os 4 da forma 2 passam do lowering **inteiros**; os 9 da forma 1 continuam em `exit path`; os outros
+  grupos não mudam. Total: 40 aceitos, 9 `exit path`, 6 `ISBERD`, 4 `cancellation mode` (o `BREAK` de token 2 de S15.9).
+  **Até onde chegam:** o fim do lowering. A tradução para IR deles não rodou na nuvem: são `.bin` recusados, sem estágio no
+  nome, e a sonda de texturas só traduz `.ash` de vértice e fragmento.
+
+**Pare se, conferido:** os 4 passaram só com o laço; nenhum programa aceito mudou de saída.
+
+**Não rodou:** comparação com os forks; jogo.
+
+```text
+Item: S15 B2a. Commits: `5cb1b61..16ba3cd` (1 commit). Relato: `native-shader-gaps.md` S15.10.
+Harnesses: [native-shader] caso a caso igual à base mais 2 novos; run.sh sem aviso; ASan no caso truncado.
+Mutações: b2a 6/6 (controle 0/2), por asserção.
+msvc-check: 2 file(s): 2 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: a contagem de recusas por motivo no Ocarina e a imagem.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (tradução).
+Lacunas locais decididas: construtor BreakRunProgram; T1 por caminho do CFG, não por valor.
+Parei por: fim da entrega.
+```
+
+### S15.12 Parecer do diff do lote A sobre `d89f3c5` (revisor, 2026-11-12)
+
+**Veredito: aprovado. [B] abertos: nenhum.** Peças: `ccb27b3`, `1f3d433`, contra S15 item 1, S10.2 e relato S15.1.
+**Verificado por leitura:** o offset de ATOMS é byte offset de 24 bits, alinhado, convertido nos 22 bits do campo
+Maxwell por `offset >> 2`; o leitor Maxwell multiplica por quatro e interpreta o campo relativo com sinal quando
+há registrador de endereço. O byte baixo continua restrito; offset com stride e desalinhado recusam. A forma antiga
+sem offset mantém a escala do endereço. AST entra na tabela de pressão com dado em 32, número de componentes em
+74, Ra em 24 e vértice em 64, conforme o case real; o teste força reserva R200 e distingue banco de sombra de
+registradores baixos. A guarda comum S9-B1 permanece, incluindo recusa do quarteto cruzado. Nenhum mecanismo de
+reconvergência ou reserva foi trocado. Os dois helpers/testes são escolhas locais compatíveis.
+**[D] novos:** nenhum. Comparação com forks não executada, conforme limitação explícita do relato; a aceitação aqui
+é sustentada pela codificação e pelos testes de valor, não por suposta equivalência com execução nos forks.
+**Rodou:** só leitura do diff, consumidores, testes, runner e registro; `git diff --check`. **Conferido sem repetir:**
+399 casos com a mesma saída da base, 2 novos; run 3 casos / 61 asserções; mutações A1 5/5 e A2 4/4, controles 0/2;
+msvc-check 3/3, 0 achados; sonda relatada com 11 programas novos aceitos inteiros. **Não rodou:** execuções já
+relatadas, novo build, forks ou jogo. **Fora do diff:** nada. Imagem/recusas no Windows continuam devidas.
+
+### S15.13 Parecer do diff de B1 sobre `d89f3c5` (revisor, 2026-11-12)
+
+**Veredito: aprovado. S15-B1 fechado; [B] abertos: nenhum.** Peças: `e660f99`, `50d8660`, `08fa37b`, `4ecbce1`,
+contra S15.7 e relato S15.9.
+**Verificado por leitura:** o oráculo agora reproduz as duas tabelas do backend, e o teste independente de IR cobre
+os quatro códigos, inclusive `-b` no 3. O lowering aceita só os três bytes fechados; `0xeb` emite `0xd7` seguido de
+XOR do sinal no próprio destino, ambos com o predicado da original. Não há rascunho nem perda por alias com a fonte.
+T2 confere as palavras e mata a negação sem guard; T1/T1b conferem valores e as bordas declaradas. O frontend direto
+usa `FPNeg(FSwizzleAdd(...))`, como fechado. Contador e linhas de tradução anunciam a mitigação e seus limites;
+S15-D1 e o rastro de 4.1 incorporados, sem prometer exatidão geral dos floats. Os bytes antigos e os folds permanecem.
+- **[D] S15-D3 — cobertura do frontend direto e de execução predicada é parcial.** O caminho experimental direto
+  não tem caso próprio; o executor de warp não executa predicação, então a prova do guard de T2 é estrutural.
+  Isso não invalida a codificação conferida, mas os testes não provam a execução completa desse frontend. Manter
+  essa limitação ao interpretar a entrega; acrescentar cobertura se esse caminho virar padrão ou houver defeito nele.
+**Rodou:** só leitura de diff, oráculo, testes/mutações, consumidor e log; `git diff --check`. **Conferido sem repetir:**
+401 casos com a mesma saída da base mais 4 novos; run 4/104; mutações B1 7/7, controle 0/3, e mutação manual do
+oráculo por asserção; msvc-check 4/4, 0 achados. Sonda: 23/27 aceitos inteiros; os quatro BREAK seguintes são alcance
+não resolvido, não regressão demonstrada deste lote. **Não rodou:** testes relatados, novo build, forks ou jogo.
+**Fora do diff:** nada; S15.11 não foi revisado. Imagem e rastro num log real continuam devidos no Windows.
+
+### S15.14 Parecer do diff de B2a sobre `d89f3c5` (revisor, 2026-11-12)
+
+**Veredito: aprovado. [B] abertos: nenhum.** Peça: `16ba3cd`, contra S15.5/S15.8 e relato S15.10.
+**Verificado por leitura:** teste de tamanho antes de cada leitura; 64 moves aceitos, 65 recusados; só as quatro
+formas e o guard do BREAK passam. Os ramos depois da sequência continuam com as provas de antes, inclusive segunda
+condição, destino, cleanup e split. Pré-varredura e atalho inicial não mudaram. S15-D2 incorporada. A mudança só
+alarga a prova; os moves passam pelos próprios cases sem reescrita nova. T1 verifica o CFG e os predicados emitidos;
+T2 distingue as recusas necessárias e a entrada truncada.
+- **[D] S15-D4 — a prova de execução nova cobre caminho, não valores.** A lacuna é declarada e aceitável para esta
+  mudança da prova, com tradutores dos moves preservados; não apresentar T1 como execução dos valores dos quatro
+  programas reais. O relato de 497 programas com palavras iguais sustenta a preservação da emissão antiga, não
+  prova imagem dos quatro novos; essa confirmação continua na rodada do Ocarina.
+**Rodou:** só leitura do diff, cases, testes, runner e registro; `git diff --check`. **Conferido sem repetir:** 405 casos
+com a mesma saída da base mais 2 novos; mutações 6/6, controle 0/2; ASan no truncado, com/sem bounds; 497 programas
+com mesmas palavras, quatro novos passando inteiros no lowering; msvc-check 2/2, 0 achados. **Não rodou:** execuções
+relatadas, novo build, IR dos quatro programas, forks ou jogo. **Fora do diff:** nada; não abrange S15.11.
+
+
+### S15.18 B2b: conferência do rascunho S15.16 e posição do planejador nas perguntas em aberto (planejador, 2026-11-12; sobre `1c1183b`)
+
+O rascunho é do codador (S15.16, com protótipo em `tempo-s15b2b` `e135888`). O planejador leu o rascunho e conferiu por
+leitura `control_flow.cpp` (`CFG::AnalyzeInst`: `SSY`/`PBK` empilham, `SYNC`/`BRK` desviam pelo topo da pilha do bloco);
+**não rodou** o protótipo nem os comparadores. Vai ao revisor como está, com estas posições; o fechamento sai depois do
+parecer.
+
+- **Pergunta 1, política ou padrão:** política L4 `barrier_noop_fallback=on|off`, **padrão `on`**. É mitigação
+  declarada (4.1): o segundo modo depende de o SPIR-V reconvergir as lanes no merge estruturado em formas que o primeiro
+  modo não provou (pergunta 3 do rascunho: 3 agregações de atômico por warp que atravessam um escopo). `off` é o
+  comportamento de hoje (recusa) e fica selecionável para o A/B de imagem. O padrão é o que roda (4.1, "na dúvida, o
+  rápido"); a rodada do Ocarina decide se fica. O doc da chave diz que o cache de shaders em disco tem de sair do lugar
+  ao trocar o modo (pipeline aceito num modo fica no cache).
+- **Pergunta 2, quais recusas abrem o segundo modo:** as duas de S15.15. **"native unclosed reconvergence scope" fica
+  de fora por ora, mas tem amostra:** o Bananza teve 22 dessas recusas na partida de `d89f3c5` (S13.46). Não há dump
+  do Bananza no repositório; entra quando houver (pedido ao usuário), com os programas dele no comparador, porque o
+  Bananza é o jogo que mais usa o primeiro modo.
+- **Pergunta 3, `WARPSYNC` solto:** `MEMBAR` sempre, como no protótipo (ordem de memória a mais é o lado seguro).
+- **Pergunta 4, `I2F.U16` da metade alta e `LDC` de largura 2:** vão juntos, **cada um em commit próprio antes do
+  segundo modo**, com teste de valor; sem eles os 9 computes não passam. São correções exatas, fora da política.
+- **`cfg_cmp` e `hash.cpp`:** entram em `tools/native-lowering-diff/` como ferramentas de investigação (linha em
+  `tools/README.md` e em `AGENTS.md` 6), porque são o que sustenta "programa aceito não muda".
+- **Achado fora do escopo (alvos de `BRX` da captura em gráficos com cabeçalho, `program_capture.h`):** aberto em
+  `handoff-planner.md` 6, prioridade baixa (o caminho padrão não usa esses alvos para traduzir); **afeta os `.txt` do
+  dump**, que a sonda do B3 passa a ler (S15.17): o codador confere isso junto da ferramenta do B3.
+- **Ordem:** B3 (S15.17) continua à frente; o B2b fecha e vai ao codador logo depois.
+
+### S15.19 Parecer do desenho B3 sobre `fbc8be5` (revisor, 2026-11-12)
+
+**Veredito: bloqueado. [B] aberto: S15-B2.** Peça: S15.17, só desenho; nenhuma implementação aprovada aqui.
+
+**Verificado por leitura:** `FindForUse` tenta `Find` antes de coletar origens, despe casts, exige a mesma origem/base
+no mesmo dono e só aceita arestas inválidas se `ExcludesEdge` as excluir. Preservar esse caminho antes da mitigação
+é correto. Guardar o valor de cada braço inválido permite distinguir a hipótese nova sem relaxar braços inteiros,
+origens divergentes ou ciclos. Porém, o tipo não dá a garantia semântica usada para justificar essa distinção.
+
+- **[B] S15-B2 — F32 não exclui um handle válido, mesmo após despir casts.** A afirmação de S15.17 “um resultado de
+  aritmética de ponto flutuante não pode ser um handle válido” é falsa. Sonda nova de representação IEEE, `g++ -O2`:
+  `FPAdd32(1.0f,0.0f)` tem bits `0x3f800000`; no empacotamento normal de `TexturePair`, isso é TIC 0 e TSC 1016,
+  válido se os limites incluírem essas entradas. O produtor continua sendo uma soma F32 depois de retirar o bitcast.
+  Os bits podem designar outra textura real; o tipo não prova lixo, reuso morto de registrador nem exclusão da aresta.
+  **Fecha quando:** o contrato deixa de alegar impossibilidade por tipo e declara o efeito real da mitigação:
+  se a aresta executar, ela pode substituir **inclusive um handle válido** pela origem H, com amostra diferente.
+  Definir explicitamente como esse caso é tratado e o que o faz recuar; incluir no desenho um caso de braço F32
+  aritmético alcançável com bits de handle válido, além de T1/T2, que discrimine o comportamento escolhido.
+  Pode continuar uma heurística declarada, se o planejador assumir esse relaxamento e seu rastro em 4.1; não se
+  exige resolver a prova de alcance nesta rodada. Só trocar a frase por “o programa não faz isso” não é evidência.
+
+- **[D] S15-D5 — prefiro política selecionável ao rollback por revert.** O contador mostra uso da heurística,
+  mas não permite isolar uma regressão no FE/Bananza no mesmo executável. Uma política L4 que preserve a recusa
+  atual quando desligada permite o A/B e tem destino explícito; padrão ligado no dev é decisão possível de 4.1,
+  com imagem ainda devida antes do main. Se dispensar a chave, registrar no fechamento o motivo e o método de
+  isolar o efeito. A aceitação só por `Type::F32` também abrange produtores além de FPAdd/FPFma: delimitar se esse
+  é mesmo o alcance escolhido, em vez de chamar todo F32 de resultado aritmético conhecido.
+
+**Ferramenta/BRX:** a exigência de conferir o layout antes de T3 é necessária. `shader_environment.cpp` escreve
+`branch`, palavras e alvos separadamente; não estabelece que os cbufs sejam concatenados no banco 1 a partir de 0.
+O protótipo B2b usa o tracker Maxwell para obter banco/offset de cada BRX (`tables.h`, `FillTables`), referência útil
+para a ferramenta. Conferir também base/cabeçalho e alvos, porque o achado de S15.18 afeta o txt. Até isso acontecer,
+1.117/11 e a associação às sombras são relato condicionado/hipótese, não prova reproduzida nesta revisão.
+**Sal:** subir é conservador e aceitável; não muda o formato. Se a única mudança for aceitar programas antes
+recusados, o contador sozinho não exige invalidação, mas a subida barata evita ambiguidade de versão. Não justifica
+confundir política com identidade de cache: se houver seleção, conferir também a troca de modo.
+**Rodou:** leitura do desenho, coletor/prova, empacotamento e origem das tabelas; sonda nova de representação,
+1 cenário / 3 asserções; `git diff --check`. **Não rodou:** harnesses, mutações, sonda do corpus, IR, SPIR-V ou jogo:
+desenho, sem implementação; nenhuma execução relatada repetida. **Fora do desenho:** nada.
+
+### S15.20 Parecer do desenho B2b sobre `fbc8be5` (revisor, 2026-11-12)
+
+**Veredito: aprovado como mitigação declarada. [B] abertos: nenhum.** Peças: S15.16 e S15.18; protótipo `e135888`
+lido no branch `tempo-s15b2b`, sem incorporá-lo ao dev. Não é aprovação do diff do protótipo.
+
+**Verificado por leitura:** no nosso CFG Maxwell, SSY/PBK empilham e SYNC/BRK podem efetivamente desviar para o alvo
+do token; `AddLabel` reutiliza o primeiro bloco/pilha já criado. Portanto, “não muda fluxo por thread” não é uma
+propriedade desses opcodes Maxwell isolados. É a hipótese sobre a substituição das barreiras **nativas** e a prova
+que o primeiro modo fazia para ligar essa substituição ao fluxo do jogo. Retirar todos os tokens evita a pilha
+incompatível nesse CFG; não prova que o resultado conserve a semântica coletiva do programa nativo.
+
+A seleção pelo primeiro modo antes do fallback preserva o mecanismo dos programas que ele aceita; limitar o retry
+às duas recusas nomeadas e manter as outras recusas é apropriado. O enum, os metadados de motivo/offset e o log
+propostos tornam o relaxamento visível. A política L4 com `on` padrão no dev é aceitável sob a decisão de 4.1 e com
+`off` preservando a recusa anterior; não é promoção a exato. LDC.U16 e seletor alto de I2F em commits próprios são
+correções separadas: o leitor Maxwell usa seletor de byte 0/2 para U16, enquanto a forma nativa usa metade 0/1.
+Os testes de valor propostos têm de conferir ambas, sem abrir larguras 1/3 sem amostra.
+
+- **[D] S15-D6 — arestas iguais não provam grupos ativos iguais.** O comparador colapsa barreiras e fecha arestas
+  sobre instruções predicadas, sem conservar uma equivalência de condições/valores por lane. As 488 comparações
+  sustentam a observação limitada do corpus, não uma prova geral. Os 1.002 hashes de emissão sustentam preservação
+  de palavras nos programas/flags medidos; o fallback somente após recusa é a garantia estrutural complementar.
+  Não estender nenhuma dessas contagens a correção dos 13 novos ou equivalência de operações de warp.
+- **[D] S15-D7 — corrigir o comparador antes de promovê-lo a ferramenta.** Em `cfg_cmp.cpp`, `ga` e `gb` são
+  `const auto`, depois seus sets são alterados por `const_cast<Graph&>(...).edges = ...`. Modificar objeto realmente
+  const é UB (AGENTS 5.2). Remover isso ao integrar a ferramenta e validar seu controle/mutações; as contagens do
+  protótipo ficam como relato com essa limitação, não certificação. O desenho do mecanismo não depende desse UB.
+- **[D] S15-D8 — cache faz parte do protocolo do A/B.** `FileEnvironment` guarda código baixado e considera stale
+  pelo sal; `Analyze` não inclui hoje `barrier_noop_fallback`. O procedimento de S15.18 de retirar o cache ao trocar
+  o modo é necessário enquanto não houver identidade/invalidação por política. Conferir explicitamente on→off com
+  cache quente na revisão do diff: não anunciar recusa efetiva em off com pipeline noop antigo ainda utilizável.
+  Incluir esse procedimento no roteiro, além do doc da chave; o sal sem mudança de versão não isola dois modos.
+- **[D] S15-D9 — MEMBAR não é espera/reconvergência de lanes.** Emiti-lo no WARPSYNC pode conservar ordem de memória,
+  mas “mais ordem é seguro” não prova o SHFL posterior. O backend usa `OpGroupNonUniformShuffle`, cujo valor depende
+  do grupo ativo. As três agregações com VOTE antes do escopo e SHFL depois continuam o ponto principal a validar;
+  ausência de BREAK entre eles não prova que o estruturador reconvirja as mesmas lanes. Incluir na validação um
+  caso de líder que faz o atômico sozinho e cujo resultado é lido pelas outras lanes, além dos testes de CFG.
+  Na rodada real, observar saídas/luzes e não apenas ausência de recusa; a hipótese sobre TEX/derivadas implícitas
+  dos quatro fragmentos também permanece. O risco está declarado no fallback, não igualado ao primeiro modo.
+
+**Perguntas de S15.18:** política on/off e padrão on aceitos como acima; só as duas recusas; MEMBAR sempre aceito
+como parte da mitigação, sem alegação de reconvergência; LDC/I2F separados antes do fallback, com seus testes.
+O mecanismo de tokens não é descartado dos programas aceitos. A imagem e o A/B no Ocarina, e regressão de imagem
+no Bananza, continuam devidos antes de main. O cache deve seguir o protocolo da política.
+**Rodou:** leitura de rascunho/posição do planejador, diff do protótipo, CFG/stack/AddLabel, comparadores/tabelas,
+backend de shuffle e cache; `git diff --check`. **Não rodou:** protótipo, comparadores, corpus, harnesses, mutações,
+IR, SPIR-V ou jogo; contagens de S15.16 são relatos não repetidos. **Fora do desenho:** UB da ferramenta (D7),
+encontrado ao conferir a força das medidas. Alvos da captura BRX já encaminhados continuam com o planejador.
+
+### S15.23 Relato: B3 parado depois do commit 1, porque 8 dos 11 braços não excluídos vêm de fora da lista fechada (codador, 2026-11-12; `343e797..185ba38`)
+
+**Parei por:** "Pare se" de S15.21, segunda condição. Entrou só o commit 1 (ferramenta). Política e heurística (commits 2 e
+3) não foram escritas.
+
+**Commit 1, `185ba38`** (`tools/native-texture-handle-probe`, `brx_tables.h` e `probe.cpp`). A sonda lê também os
+`…_brx_stage<N>.bin` com o `.txt`:
+- baixa o código nativo com o `LowerToMaxwell` real e o dispõe como `shader_environment.cpp` (cabeçalho zerado, mapa de
+  endereços depois do código);
+- serve as palavras de cada tabela no banco e no deslocamento que o rastreador do Maxwell (`TrackIndirectBranchTable`) acha
+  para aquele `BRX`, que é a resposta do ambiente do jogo em execução. Não usa a concatenação a partir do zero que o
+  subagente inferiu.
+
+**Conferência (medido, uma execução sobre o dump de 2026-11-10, `docs/dumps/2026-11-10-ocarina-cena3d`):**
+- 1.122 programas: 868 `.ash` e 254 `brx` (249 de estágio 4 e 5 de compute). Os 5 computes e 2 cópias recusam no lowering
+  pela barreira (B2b).
+- 294 tabelas, todas achadas pelo rastreador.
+- **11 recusados com `Unresolved buffer-backed texture expression Phi`**, o mesmo número do levantamento. Todos são
+  `brx_stage4`, com 25 usos cada, todos `BindlessImageSampleDrefImplicitLod` sobre a tabela da forma A (`cb0+1312`,
+  passo 96): `…114c4aa000`, `…114c4da800`, `…114dcdd400`, `…114ed26900`, `…11501b8700`, `…1151fb3a00`, `…115607a700`,
+  `…115609a800`, `…11573f1000`, `…1159b29d00`, `…1159b80a00`.
+- Os outros 102 recusados param no tamanho da tabela, uma palavra de cbuf que o dump não tem (como nos `.ash`); 1.002
+  aceitos.
+
+**O produtor do braço não excluído (medido; cópia instrumentada de `buffer_texture.h` fora do repositório, que imprime,
+para cada aresta que `ExcludesEdge` não exclui, o opcode do braço já sem os `BitCast`):**
+
+| Programas | Produtor do braço | Na lista de S15.21? |
+| --- | --- | --- |
+| 8 (`…114c4aa000`, `…114c4da800`, `…114dcdd400`, `…114ed26900`, `…1151fb3a00`, `…115607a700`, `…1159b29d00`, `…1159b80a00`) | `BindlessImageSampleDrefImplicitLod`: o resultado de uma amostra de profundidade | não |
+| 3 (`…11501b8700`, `…115609a800`, `…11573f1000`) | `FPFma32` | sim |
+
+- Nos 8, o registrador que leva o handle a uma amostra é o mesmo que recebe o resultado de uma amostra num outro caminho.
+  *Hipótese:* o laço do filtro de sombra, em que o destino do `TEX` reaproveita o registrador do handle. O braço é um
+  `F32` (o resultado do `Dref` é um float), mas não é aritmética.
+- A heurística de S15.21 resolveria só os 3 programas de `FPFma32`. Os 8 continuariam recusados.
+
+**Achado na conferência dos alvos (medido; leitura dos 254 `.bin`):**
+- Nas 294 tabelas, os alvos do `.txt` são `(palavra − base)/16`, e em nenhuma são `palavra/16`. O CFG do Maxwell, em
+  execução, desvia para `palavra/16`, porque `NativeProgramAddress` usa o endereço como índice nativo.
+- Dos 949 alvos distintos, os `palavra/16` começam todos logo depois de uma instrução que não segue adiante (`BRA`,
+  `BRX`, `EXIT` ou `RET` incondicional), e 303 são a instrução logo depois do próprio `BRX`. Os `(palavra − base)/16` caem
+  no meio de um bloco em 934 de 949.
+- **O runtime está certo; quem erra por `cabeçalho / 16` é a captura** (`program_capture.h`,
+  `ResolveCaptureIndirectBranches`, que tira a base). Isso confirma a hipótese de S15.16, "Fora do escopo".
+- A sonda segue o runtime. O que a captura usa com esses alvos: a extensão do programa além do primeiro `EXIT`, as
+  tabelas do frontend nativo (`EDEN_NATIVE_FRONTEND`) e o `.txt` do dump. Não toquei; fica para o planejador abrir
+  como item.
+
+**O que o planejador precisa decidir** (não escolhi):
+- incluir as amostras na lista fechada, o que muda o argumento da mitigação: o braço passa a ser o valor de uma amostra;
+- entregar só os 3 programas de `FPFma32` com a lista como está;
+- ou voltar ao exato: entender por que a prova de alcance falha nesses CFG com `BRX`.
+
+**Verificação:** a sonda roda. Não há código de produção nesta entrega, então não há mutação nem `msvc-check`.
+
+```text
+Item: S15 B3. Commits: `343e797..185ba38` (1 commit: a ferramenta). Relato: `native-shader-gaps.md` S15.23.
+Harnesses: nenhum (ferramenta de investigação; sonda sobre o dump de 2026-11-10: 1.122 programas, 11 recusados por Phi).
+Mutações: nenhuma (sem código de produção).
+msvc-check: não rodou (só tools/).
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: nada desta entrega.
+Custo esperado: nenhum caminho tocado.
+Lacunas locais decididas: estágio pelo cabeçalho (0 = compute) e pelo dígito do nome.
+Parei por: "Pare se" de S15.21 — 8 dos 11 recusados têm o braço produzido por BindlessImageSampleDrefImplicitLod, fora da lista fechada.
+```
+
+### S15.24 Relato: B2b, segundo modo do lowering (barreira como no-op), com `LDC.U16` e o seletor do `I2F` (codador, 2026-11-12; `6f12e66..d8612a6`)
+
+Cinco commits, na ordem de S15.22. Partida: o protótipo `e135888` (`tempo-s15b2b`), reescrito.
+
+1. **`d852da7`, `LDC` indexado de largura 2** (`case 0xb82`). A largura 2 (`U16`) é repassada ao campo de tamanho do
+   Maxwell, que tem a mesma numeração; 1 e 3 continuam recusadas.
+   - Teste `Native indexed constant load reads an unsigned half and keeps refusing the signed widths`: valor (`0xf678`
+     de uma palavra `0x1234f678`) e recusa das larguras 1, 3, 6 e 7.
+   - A máquina escalar do teste ganhou `GetCbufU16`.
+2. **`b3166a9`, seletor do `I2F` de 16 bits** (`case 0x306`): a metade nativa 0/1 vira o byte 0/2 do Maxwell; o caso de
+   8 bits não muda.
+   - Teste `Native half float conversions select both halves, signed and unsigned`: as duas metades, com e sem sinal,
+     numa palavra em que cada metade tem o bit de sinal ligado.
+   - A máquina ganhou `ConvertF32S32`.
+3. **`dcc1ef5`, política L4 `barrier_noop_fallback`**: `on` (padrão, `experimental`, com a nota da mitigação) e `off`
+   (`compat`, a recusa de antes); sem apelido.
+   - `env-switches.md` no mesmo commit, com o protocolo do cache.
+   - Caso `policy barrier_noop_fallback: …` e a cadeia das linhas efetivas dos casos existentes, que agora terminam na
+     sexta política.
+   - Cinco mutações novas no `policy-harness/mutants.py`.
+4. **`92dff5e`, o segundo modo** (`lower_to_maxwell.h`, `shader_environment.cpp`).
+   - `enum class BarrierMode { Tokens, NoOp }` em `LowerToMaxwellPass`. No `NoOp`:
+     - `BSSY`/`BSYNC`/`BREAK` não emitem nada;
+     - o pareamento nativo é conferido com as mensagens do primeiro modo; um `BREAK` de token fechado recusa com
+       "native barrier cancellation scope";
+     - o `WARPSYNC` de máscara cheia vira o `MEMBAR` que o primeiro modo emite no join externo.
+   - `LowerToMaxwell` ganhou o argumento `barrier_noop_fallback` (falso por padrão): só com ele, e só depois de uma das
+     duas recusas, roda o `NoOp`. O resultado leva `barrier_mode`, `barrier_noops` e a recusa do primeiro modo
+     (`token_refusal`, `token_refusal_offset`).
+   - `shader_environment.cpp` passa `Core::Policy::Session().barrier_noop_fallback` e loga uma linha por programa:
+     `ampere frontend: key=… lowered in the barrier no-op mode: N barrier instructions dropped or made memory barriers
+     (barrier no-op mode, policy barrier_noop_fallback=on; the token model refused instruction 0x…: …); lane
+     reconvergence there is not proven`. Quando o segundo modo também recusa, a exceção leva o mesmo sufixo.
+   - **Lacuna local:** o padrão do argumento é falso, para que os outros chamadores (ferramentas e testes) continuem no
+     primeiro modo; a política entra só por `shader_environment.cpp`.
+5. **`d8612a6`, ferramentas** em `tools/native-lowering-diff/` (`modes.sh`, `hash.cpp`, `cfg_cmp.cpp`, `tables.h`), com
+   linha em `tools/README.md` e em `AGENTS.md` 6. O `cfg_cmp` não usa mais `const_cast` sobre objeto `const` (S15-D7):
+   os dois grafos são variáveis, fechadas e comparadas.
+
+**Testes do segundo modo** (`native_shader.cpp`):
+- **T1** `Native barrier no-op mode never takes a program the token mode accepts`: o programa de B2a, com e sem guarda,
+  com a política ligada, continua no modo de tokens, com as mesmas palavras e os tokens do Maxwell.
+- **T2** `… lowers a break with another inner scope open` (forma D de S15.11, três escopos):
+  - o primeiro modo recusa com "native barrier cancellation mode" no `BREAK`; sem a política, continua recusado;
+  - com ela, aceita sem `SSY`/`PBK`/`SYNC`/`BRK`, com 7 instruções descartadas e a recusa guardada;
+  - no CFG traduzido, as lanes de `P0` pulam o trabalho e as outras o fazem.
+- **T3/T4** `… is not opened by other refusals and still refuses a malformed program`:
+  - "native unclosed reconvergence scope", "native reconvergence token", "native nested reconvergence token" e opcode
+    não suportado ficam no primeiro modo, com a mesma mensagem;
+  - `BSYNC` fora de ordem, `BREAK` de token fechado e `BMOV` (leitura de registrador de barreira) recusam no segundo
+    modo.
+- **Os 9 casos de S15.16 que mudariam:** cada `REQUIRE_FALSE(LowerToMaxwell(x))` virou `RequireTokenRefusal(x)`, 20
+  pontos mais o laço de B2a. A função confere três coisas:
+  - a recusa do primeiro modo;
+  - com a política, que as duas recusas de barreira abrem o segundo modo com a recusa guardada;
+  - que as outras recusas continuam como estão.
+
+**S15-D9 (líder sozinho no atômico, `SHFL` depois do join): sem cobertura na nuvem.** `ExecuteNativeWarp` roda um bloco
+só, com uma máscara de lanes fixa. Não modela fluxo de controle entre blocos nem a reconvergência das lanes depois do
+join, que é justamente o comportamento do SPIR-V em dúvida. Um caso que encadeasse os blocos com máscaras escolhidas à
+mão assumiria a resposta. O que fica sem cobertura: a reconvergência no merge estruturado das 3 agregações por compute
+que atravessam um escopo (S15.16, pergunta 3). Só a rodada decide (luzes, sombras, deslocamentos de atômico). O "Pare
+se" de S15.22 fala de o caso **falhar**; ele não existe, e a decisão de deixar `on` como padrão assim fica com o
+planejador.
+
+**S15-D8, cache quente de `on` para `off` (verificado por leitura).** O único lugar que chama o `LowerToMaxwell` é o
+`GenericEnvironment::LowerNativeCode`. O `FileEnvironment` lê do disco o código já baixado e não baixa de novo. Logo, um
+programa baixado em `on` continua rodando sem tokens depois de trocar para `off`, enquanto o cache existir. Está no
+`env-switches.md` e precisa estar no roteiro do Windows: tirar o cache do lugar ao trocar o modo.
+
+**Verificação:**
+- `[native-shader]` caso a caso, mesmos objetos, base `a34ce4a` contra `d8612a6`:
+  - os 408 casos da base dão o mesmo código de saída (403 passam; os 5 que quebram por chegar a código não ligado no
+    harness quebram igual);
+  - os 5 novos passam: 31, 20, 16, 12 e 6 asserções.
+- Mutações, por caso derrubado:
+  - commit 1: tirar a largura 2; aceitar qualquer largura. 2 de 2.
+  - commit 2: seletor cru (cai pela exceção do frontend); sempre a metade alta (por asserção). 2 de 2.
+  - commit 4, 8 de 8 (controle 0 de 5): tentar de novo em qualquer recusa; segundo modo primeiro; `SYNC` emitido no
+    segundo modo; sem pareamento; `BREAK` de qualquer token; recusa não guardada; política ignorada; sem contagem.
+  - comparador, com o header final: `BSYNC` que pula uma instrução muda as arestas nos 488; `WARPSYNC` como `NOP` muda
+    as palavras nos 4 que o têm; controle 0.
+- `policy-harness`: `run.sh`, 47 casos / 435 asserções nos builds e os processos isolados; `mutants.sh`, 54 de 54
+  derrubadas (5 novas), base 0 de 49.
+- `modes.sh` sobre o zip, com a ferramenta corrigida:
+  - 1.002 lowerings aceitos na base iguais no `d8612a6`; 52 recusados passam a aceitos; 12 continuam recusados (os 6
+    `ISBERD`, com e sem `geometry`);
+  - 488 programas com o mesmo grafo e as mesmas palavras nos dois modos;
+  - as mesmas contagens do protótipo, agora da ferramenta corrigida (S15-D6: é observação do corpus, não prova).
+- `msvc-check` (base `a34ce4a`): 5 de 5 verificados, 0 achados.
+
+**Não rodou:** SPIR-V e jogo; o caso de S15-D9 (acima).
+
+**Windows** (`Release`, cache de shaders **fora do lugar** em cada troca de modo):
+- **Ocarina, cabana e campo, `on`:**
+  - luzes e sombras;
+  - as duas chaves de compute de S13.49 fora das recusas;
+  - as linhas `lowered in the barrier no-op mode`.
+- **Ocarina, uma partida com `EDEN_POLICY=barrier_noop_fallback=off`** (cache fora do lugar), para o A/B de imagem.
+- **Bananza até a caverna, `on`:** imagem igual e nenhuma linha do segundo modo além das esperadas.
+
+```text
+Item: S15 B2b. Commits: `6f12e66..d8612a6` (5 commits). Relato: `native-shader-gaps.md` S15.24.
+Harnesses: [native-shader] caso a caso 408 iguais à base + 5 novos; policy-harness 47 casos / 435 asserções; modes.sh 1.002 iguais, 488 mesmo grafo.
+Mutações: LDC 2/2, I2F 2/2, segundo modo 8/8 (controle 0), política 5/5 novas (54/54 no total), comparador 2/2 (controle 0).
+msvc-check: 5 file(s): 5 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: shader_environment.cpp (no msvc-check).
+Só o Windows confirma: luzes e sombras do Ocarina com on e off; recusas de compute; Bananza sem regressão.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (tradução; uma segunda tentativa de lowering só nos programas recusados por barreira).
+Lacunas locais decididas: LowerToMaxwell com barrier_noop_fallback falso por padrão; RequireTokenRefusal nos 9 casos; sem caso de S15-D9 (executor de um bloco).
+Parei por: fim da entrega.
+```
+
+### S15.28 Parecer do diff do B2b sobre `5d77834` (revisor, 2026-11-12)
+
+**Veredito: aprovado como mitigação declarada. [B] abertos: nenhum.** Peça: `d852da7`, `b3166a9`, `dcc1ef5`,
+`92dff5e`, `d8612a6`, contra S15.22 (S15.16/S15.18 e S15-D6 a D9), relato S15.24 e decisão S15.25.
+S15.26 e S15.27 estão reservadas aos relatos dos pedidos da caixa do codador; este parecer não revisa B3 nem os alvos
+capturados de BRX. Nenhuma mudança de código feita pelo revisor.
+
+**Fidelidade ao fechamento (verificado por leitura):**
+- `lower_to_maxwell.h`, `LowerToMaxwell`: a tentativa Tokens roda primeiro, inclusive as repetições por reserva de
+  uniformes. Sucesso retorna imediatamente, antes da tentativa NoOp; `off` também retorna o primeiro resultado.
+  Só as mensagens exatas `native barrier cancellation exit path` e `native barrier cancellation mode` permitem
+  retry. O NoOp guarda motivo/offset do primeiro modo inclusive quando também recusa. Cada modo começa sua própria
+  reserva em 216. Não há fallback genérico para opcode, token ou outra recusa.
+- `LowerToMaxwellPass`: o NoOp retira BSSY/BSYNC/BREAK da emissão, mantém abertura única/ordem dos tokens e exige
+  token aberto no BREAK; WARPSYNC cheio emite MEMBAR. Não mexe na via Tokens fora das correções LDC/I2F e do
+  parâmetro novo. EXIT dentro de escopo e os caminhos CALL/RET sem pilha Maxwell seguem a escolha explícita de
+  S15.16, não uma prova de reconvergência. Os offsets de origem continuam sendo marcados antes da instrução,
+  inclusive para as instruções sem emissão, e a relocação usa esse mapa.
+- LDC largura 2 chega a `Size::U16` de `load_constant.cpp`, que usa GetCbuf de 16 bits sem sinal; larguras 1/3
+  continuam recusadas. No I2F, apenas size 1 multiplica a metade por dois; os seletores de byte e de palavra não
+  mudam. `integer_floating_point_conversion.cpp` exige 0/2 para U16 e extrai a partir de selector × 8.
+  Os testes de valor distinguem largura, metade e sinal; a recusa das larguras sem amostra continua exercitada.
+- `policy_registry.h`: sexta entrada, fronteira de processo, on experimental por padrão e off compat, sem alias;
+  projeção tipada e nota da mitigação entram no Describe. `GenericEnvironment::LowerNativeCode` é o chamador de
+  produção e passa a política; as outras chamadas do lowering conservam o argumento padrão falso. A linha por
+  programa e as exceções trazem o modo e a recusa que o abriu; a contagem inclui barreiras retiradas e WARPSYNC
+  convertido, como o texto do log declara. É uma escolha na L4 consumida no lowering existente, sem seleção por jogo.
+- Os testes T1/T2/T3/T4 distinguem preservação dos tokens/palavras, entrada no NoOp, fluxo por predicado, motivos
+  de recusa preservados e erro posterior no NoOp. `RequireTokenRefusal` não transforma automaticamente toda recusa
+  antiga em aceitação: nas duas classes confere a entrada/metadados do retry, nas outras confere o primeiro modo;
+  a aceitação da forma D é exigida separadamente. O caso de fluxo visita os blocos para P0 verdadeiro/falso;
+  não é teste de reconvergência de um warp.
+
+**Deixas do desenho e limites:**
+- **S15-D6 mantida:** os 488 grafos fecham arestas através de instruções predicadas e tornam as barreiras transparentes;
+  `cfg_cmp` não conserva equivalência das máscaras ativas. As 1.002 emissões iguais são observação relatada do corpus;
+  a garantia estrutural de não retentar aceitos vem do seletor acima. Não provam correção dos programas novos.
+- **S15-D7 incorporada (verificado):** `ga`/`gb` são variáveis, sem o const_cast sobre objeto const. `hash.cpp`,
+  `cfg_cmp.cpp`, `tables.h` e `modes.sh` estão integrados e documentados como investigação, não harness. Os totais e
+  controles/mutações da ferramenta corrigida foram refeitos em S15.24; não reutilizei como prova a execução do protótipo.
+- **S15-D8 incorporada (verificado por leitura):** `FileEnvironment::Deserialize` restaura o código baixado;
+  `ReadInstruction` usa esse código. A identidade/salt não inclui a política. Assim, **on → off com cache quente não
+  restabelece a recusa** dos programas NoOp armazenados. `env-switches.md`, S15.24 e o roteiro exigem retirar o cache
+  a cada troca. A conferência desta revisão é estática, não uma partida com cache quente. Off continua selecionável
+  sob esse protocolo explícito, aceito no fechamento; não anunciar recusa efetiva só pela linha da política.
+- **S15-D9 permanece sem cobertura, sem [B] novo.** O desenho já aceita o relaxamento como mitigação e manda declarar
+  a lacuna se o executor não modelar a forma; S15.25 mantém on explicitamente com essa lacuna. Sem evidência de
+  resultado errado, não converto a hipótese em bloqueante nem exijo executor novo para este diff. MEMBAR continua
+  sem ser espera de lanes; o caso por bloco não resolve o risco das agregações. Antes do main, cumprir a rodada de
+  imagem do Ocarina on/off, cabana/campo e luzes/sombras, e Bananza até a caverna sem regressão; o caso específico
+  com líder/atômico/SHFL continua aberto com o planejador. Se aparecer deslocamento/valor errado atribuível ao NoOp,
+  a consequência é [B], e a validação de um caso mínimo dessa ocorrência pode ser feita sem construir um executor geral.
+- **[D] S15-D10 — custo de programas novos não é só a segunda tradução (verificado; tamanho do efeito é hipótese).**
+  Não há instrumentação nova por draw/report/dispatch, mas os programas que antes recusavam passam a executar e podem
+  acrescentar trabalho de GPU, efeitos de atômico e criação de pipelines. A estimativa de custo apenas de tradução
+  em S15.24 não limita isso. Alternativa: aproveitar o A/B on/off de imagem do Ocarina com cache retirado, comparando
+  trecho e draws por quadro e registrando tempo de quadro/cauda segundo `perf-ledger.md` 0; separar compilação a frio
+  da execução. Medida acima do orçamento é [B] pela regra geral; não há medida nesta revisão.
+- **Fora do diff:** nada crítico novo; os consumidores Maxwell e o cache foram lidos para conferir o diff.
+
+**Rodou:** só leitura do diff completo, desenho/decisão, chamadores, cache e testes; `git diff --check` com
+`core.whitespace=cr-at-eol`, limpo. **Não rodou:** nenhuma repetição dos resultados conferíveis de S15.24 e da linha
+`d852da7..d8612a6` no validation-log: 408 casos com o mesmo status da base (403 passam, 5 atingem código não ligado),
+5 novos passam (31/20/16/12/6 asserções relatadas); mutações LDC 2/2, I2F 2/2, NoOp 8/8, comparador 2/2,
+controles zero; política 47 casos / 435 asserções e 54/54 mutações, base 0/49; corpus 1.002 iguais e 488 grafos iguais;
+msvc-check 5/5, zero achados. O mutante I2F de seletor cru cai por exceção do frontend, como o relato distingue.
+Sem suspeita que justificasse repetir suítes; sem build/link SPIR-V, MSVC, GPU, jogo ou A/B novo.
+`shader_environment.cpp` só analisado pelo msvc-check do codador, sem compilação real na nuvem. O aprovado é o diff
+como mitigação no dev; imagem, custo e o protocolo de cache continuam devidos no Windows antes do main.
+### S15.26 Relato: B3, commits 2 e 3, política `texture_handle_float_arm` e a heurística com a lista estendida (codador, 2026-11-12; `5d77834..11b961f`)
+
+O commit 1 é `185ba38` (S15.23).
+
+**Commit 2, `c0ddffb`: política L4 `texture_handle_float_arm`.**
+- Modos `accept` (padrão, `experimental`, com a nota da mitigação) e `refuse` (`compat`, a recusa de antes). Sem apelido.
+- `env-switches.md` diz o efeito, o contador e que o cache de shaders em disco tem de sair do lugar ao trocar o modo.
+- Testes: caso `policy texture_handle_float_arm: …`; as cadeias das linhas efetivas passam a terminar na sétima política.
+
+**Commit 3, `11b961f`: a heurística.**
+- **Rastreador** (`buffer_texture.h`):
+  - `FindForUse` guarda, para cada aresta inválida, o valor do braço já sem os `BitCast` (`invalid_arms`).
+  - A prova roda primeiro, como antes. Uma aresta que ela não exclui só passa se o rastreador foi criado com
+    `accept_unproven_arms` **e** se `AcceptedUnprovenArm` reconhece o produtor.
+  - A lista fechada é `FPAdd32`, `FPMul32`, `FPFma32` e `BindlessImageSampleDrefImplicitLod`. O opcode é o que o
+    rastreador vê nesse ponto; o `TexturePass` só troca as amostras depois.
+  - O uso resolve para `H`, e `FormCounts::float_arms_accepted` conta uma vez por uso.
+- **Política:** chega por `HostTranslateInfo::accept_float_handle_arm`.
+  - Padrão falso: os testes, as ferramentas e o OpenGL continuam com a recusa.
+  - `vk_pipeline_cache.cpp` lê a L4 (`Core::Policy::Session().texture_handle_float_arm_accept`).
+  - `TexturePass` cria o rastreador com a política.
+- **Rastro:** `float arms accepted without an exclusion proof N (policy texture_handle_float_arm)` na linha
+  `[BufferTexture]` e no texto da recusa `Unresolved buffer-backed texture expression`.
+- `NATIVE_TRANSLATOR_SALT` sobe para `0x4f554e4345a00007`.
+- A sonda ganhou `FLOAT_ARM=accept`.
+
+**Testes** (`native_shader.cpp`). Um construtor, `UnprovenArmProgram`: o CFG do caso "Texture Phi specialization", com
+o segundo desvio dependendo de `R3`, de modo que a prova não exclui a aresta `clobber → merge`.
+- **T1, T1c e T1d** `Texture handle Phi with an unproven arithmetic or depth-sample arm resolves only under the policy`:
+  - braços `FPAdd`, `FPAdd(1.0, 0.0)` (bits `0x3f800000`, handle válido; o comentário diz que o console amostraria esse
+    handle), `FPMul`, `FPFma` e a amostra `Dref`;
+  - sem a política, todos recusados, com contador 0 (é o que mostra que a prova falha);
+  - com ela, todos resolvem para a tabela de `H` (`cb0+0x510`), com contador 1.
+- **T2** `… keeps refusing every other unproven arm under the policy`, todos recusados com a política:
+  - `LoadStorage32`, palavra de cbuf, constante, inteiro atrás de dois casts, `UndefU32`, a tabela `cb0+0x520`;
+  - a amostra **sem** comparação, pelo componente extraído: o produtor fica `CompositeExtractF32x4`;
+  - `FPNeg32` e `FPMax32`.
+- **Fiação:** `Texture pass takes the unproven-arm choice from the host` (`TexturePass` com
+  `accept_float_handle_arm` falso recusa; verdadeiro resolve).
+
+**T3 (medido, a sonda sobre o dump de 2026-11-10, com `CBUF_WORDS=0:1320=98368 DEVICE_LIMIT=1048576`):**
+- `refuse`: 1.104 aceitos e 11 recusados por `Phi`.
+- `accept`: 1.115 aceitos e nenhum `Phi`.
+- Os 7 recusados no lowering são iguais nos dois (a sonda baixa sem o segundo modo de B2b).
+- Sem a palavra de tamanho, os 11 passam a parar na contagem da tabela, como os outros 102.
+
+**Verificação:**
+- `[native-shader]` caso a caso, cada árvore com os próprios objetos do `ir_suite`, base `5d77834` contra `11b961f`:
+  os 413 casos da base dão o mesmo código de saída (408 passam; os 5 que quebram na base quebram igual); os 3 novos passam
+  (49 asserções). `[buffer-texture-forms]`: 36 casos / 51.013 asserções (base: 33 / 50.964).
+- Mutações do commit 3, 7 de 7 (controle 0 de 4):
+  - aceitar qualquer braço não excluído;
+  - aceitar qualquer produtor `F32`;
+  - decidir pelo tipo antes de tirar os casts (o braço guardado com os casts, aceito pelo tipo sob um cast);
+  - não contar;
+  - ignorar a política no `TexturePass`;
+  - tirar a amostra `Dref` da lista;
+  - aceitar qualquer amostra (a de cor, pelo componente).
+- `policy-harness`: `run.sh`, 48 casos / 468 asserções nos builds e os processos isolados; `mutants.sh`, 59 de 59 (5
+  novas), base 0 de 50.
+- `msvc-check` (base `5d77834`): 8 de 8 verificados, 0 achados.
+
+**Não rodou:** SPIR-V e jogo.
+
+**Windows:**
+- **Ocarina, cabana, cache de shaders fora do lugar:**
+  - **sombras**;
+  - nenhuma recusa da classe `Unresolved buffer-backed texture expression Phi`;
+  - o contador maior que zero na linha `[BufferTexture]`.
+- **Ocarina com `EDEN_POLICY=texture_handle_float_arm=refuse`** (cache fora do lugar), para o A/B de imagem.
+- **FE e Bananza abrindo,** com o contador em zero.
+
+```text
+Item: S15 B3. Commits: `5d77834..11b961f` (2 commits; o commit 1 é `185ba38`). Relato: `native-shader-gaps.md` S15.26.
+Harnesses: [native-shader] caso a caso 413 iguais à base + 3 novos; [buffer-texture-forms] 36 casos / 51.013 asserções; policy-harness 48 casos / 468 asserções; sonda T3 1.104 → 1.115.
+Mutações: heurística 7/7 (controle 0), política 5/5 novas (59/59).
+msvc-check: 8 file(s): 8 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: vk_pipeline_cache.cpp (no msvc-check).
+Só o Windows confirma: sombras do Ocarina com accept e refuse; contador em zero no FE e no Bananza.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (tradução; um vetor de braços por FindForUse que chega à prova).
+Lacunas locais decididas: política por HostTranslateInfo (falso por padrão fora do Vulkan); amostra sem comparação testada pelo componente extraído; contador uma vez por uso.
+Parei por: fim da entrega.
+```
+
+### S15.27 Relato: alvos de `BRX` da captura como o runtime os calcula (codador, 2026-11-12; `e9b815f..5be8dd5`)
+
+**Commit `5be8dd5`** (`program_capture.h`, `ResolveCaptureIndirectBranches`).
+- O índice do alvo passa a ser `valor / 16`, qualquer que seja o cabeçalho. O valor da tabela é o deslocamento em bytes a
+  partir da instrução 0, a base relativa do `BRX` (o `LowerToMaxwell` confere que ela é 0); é esse o endereço que o
+  programa traduzido usa (`NativeProgramAddress`).
+- A regra antiga tirava `header_size` quando todo valor passava dele. Saiu.
+- `CaptureIndirectResult::base` fica sempre 0. O `header_size` continua no parâmetro, para não mexer nos chamadores.
+
+**Teste** `Native capture takes BRX targets as the run-time does, whatever the header` (`native_shader.cpp`):
+- um `IMNMX`/`SHF`/`LDC`/`BRX` reconhecido pelo rastreador da captura, o primeiro `EXIT` na instrução 4 e o bloco de
+  cauda (9 e 10) que a tabela seleciona (valores `0x90` e `0xa0`, os dois acima de `0x80`);
+- com cabeçalho `0x80` e com 0: a captura estende até 11 instruções e os alvos são `{9, 10}`;
+- com a regra antiga (o `program_capture.h` de antes posto de volta), o caso cai por asserção: a captura fica em 5
+  instruções e os alvos seriam 1 e 2.
+
+**A captura não muda (medido; driver avulso que refaz `ProgramCaptureState` e `ResolveCaptureIndirectBranches` sobre cada
+`brx_stage*.bin` dos dois dumps do repositório, usando o próprio `.bin` como memória do jogo e o `.txt` como tabelas):**
+- O driver reproduz o dump: com o código de antes, os 728 arquivos saem com o tamanho do `.bin` gravado.
+- Com a correção, **nenhum programa muda de tamanho nem de hash do código capturado** (474 programas distintos). A
+  condição de parada do pedido, "a correção mudar o código capturado", não ocorreu.
+- **Os alvos mudam:** nas 560 tabelas, os alvos novos são `palavra/16`, e nenhum fica fora da captura. Mudaram as 551
+  tabelas dos 465 programas com cabeçalho `0x80`; as 9 dos computes (cabeçalho 0) ficaram iguais.
+
+**Quem consome esses alvos e o que muda em cada um:**
+
+| Consumidor | Onde | O que muda |
+| --- | --- | --- |
+| A extensão da captura além do primeiro `EXIT` | `ResolveCaptureIndirectBranches`, o `furthest` | o alvo mais distante agora é o certo. Nos dois dumps a extensão não mudou, mas um programa cujo bloco de cauda ficava até 8 instruções além do último alvo antigo passa a ser capturado inteiro, em vez de parar antes e lançar "Invalid native indirect branch address" na tradução |
+| O frontend direto | `shader_environment.cpp`, `native_indirect_tables` → `NativeIndirectTargetsAt` → `AnalyzeFlow` (`frontend/ampere/translate.cpp`, `flow.cpp`) e a chave `VerdictKey` em memória | os blocos de destino dos `BRX` passam a ser os certos. Só com `EDEN_NATIVE_FRONTEND=ampere/auto/compare`; o padrão (`lower`) não usa esses alvos |
+| O cache de shaders em disco | `shader_environment.cpp`, gravação e leitura de `native_indirect_tables` (`FileEnvironment`) | um cache gravado antes guarda os alvos antigos, que só o frontend direto lê. O `NATIVE_TRANSLATOR_SALT` **não** subiu: o código baixado e a identidade não mudam no caminho padrão. Fica para o planejador decidir se sobe por causa do frontend direto |
+| O dump | `shader_environment.cpp`, o `.txt` de `brx_stage` | mesmo formato; `base` passa a ser `0x0` e os alvos são `palavra/16` |
+| O log | `native BRX at instruction …` | `base 0x0` |
+
+**Verificação:**
+- `[native-shader]` caso a caso com a correção: 413 casos com o mesmo código de saída da rodada anterior (412 passam e
+  5 quebram como na base; contando os novos do B3) e os 4 novos passam.
+- `msvc-check` (base `312cb25`): 2 de 2, 0 achados.
+
+**Não rodou:** jogo; o frontend direto (fora do padrão).
+
+```text
+Item: alvos de BRX da captura. Commits: `e9b815f..5be8dd5` (1 commit). Relato: `native-shader-gaps.md` S15.27.
+Harnesses: [native-shader] caso a caso 413 iguais + novos; driver de captura sobre os dois dumps: 474 programas com o mesmo código capturado, 560 tabelas com alvos palavra/16.
+Mutações: a regra antiga derruba o caso novo por asserção.
+msvc-check: 2 file(s): 2 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: nada no caminho padrão (o código capturado dos dumps não muda); com EDEN_NATIVE_FRONTEND, os alvos novos.
+Custo esperado: nenhum.
+Lacunas locais decididas: header_size mantido no parâmetro; base sempre 0; sal não sobe (decisão ao planejador).
+Parei por: fim da entrega.
+```
+
+
+### S15.30 Parecer do diff do B3 sobre `8580e7` (revisor, 2026-11-12)
+
+**Veredito: aprovado como mitigação declarada. S15-B2 atendido no diff; [B] abertos nesta peça: nenhum.**
+Peça: `185ba38`, `c0ddffb`, `11b961f`; pedido S15.21/S15.25, relatos S15.23/S15.26. Inclui a extensão da lista a
+`BindlessImageSampleDrefImplicitLod`, que S15.19 não havia revisado. Não aprova imagem nem promoção ao main.
+
+**Verificado por leitura:** `buffer_texture.h`, `FindForUse` tenta Find/prova antes da heurística, guarda o braço
+correspondente a cada aresta inválida depois de remover casts, e só aceita uma aresta não excluída com a opção do
+host e um dos quatro produtores da lista. Origens incompatíveis, donos diferentes, ciclos, limites de coleta e
+produtores restantes continuam recusando pelos caminhos anteriores. `Find`/`FindRaw` não ganham a heurística.
+A contagem sobe uma vez por uso resolvido, só depois de Materialize ter sucesso; não mede número de arestas nem uso
+em execução do shader. A substituição continua resolvendo para a origem H, inclusive se o braço seria handle válido.
+
+A amostra Dref adicional não ganha uma justificativa por tipo: é a mesma aproximação declarada de S15.25, sustentada
+pelo relato do corpus (8 dos 11 programas), selecionável e contada. T1c fixa a escolha para FPAdd(1,0), bits
+0x3f800000, numa aresta que o teste deixa alcançável; T1d cobre a amostra Dref, e T2 mantém recusada a amostra de cor
+por seu componente extraído. O teste confere recusa sem política antes de exigir resolução com ela.
+`TexturePass` monta toda a lista antes de trocar os opcodes das amostras, portanto o produtor Dref ainda tem o nome
+que o predicado reconhece quando FindForUse o consulta. O teste de fiação chega ao TexturePass real.
+
+**Política/cache (verificado):** sétima entrada L4, accept experimental por padrão, refuse compat, sem alias;
+Vulkan passa a escolha por `HostTranslateInfo`, cujo padrão falso mantém ferramentas/testes/OpenGL na recusa.
+O sal nativo sobe de 6 para 7; a troca accept/refuse ainda pede retirar o cache, explicitado no doc da chave.
+A política atua na tradução comum, sem nome/ID de jogo. O risco residual de amostrar H se o outro braço executar
+está declarado; a evidência de S15.23/26 não prova exclusão nem correção visual. Não achei obrigação de 4.1 ausente.
+A sonda nova baixa os BRX, instala as palavras nos endereços que o rastreador Maxwell encontra e usa o mapa de
+endereços do lowering; não usa os alvos antigos do txt como destinos de execução. Não tratei o corpus como teste GPU.
+
+- **[D] S15-D10 também se aplica ao B3:** aceitar shaders antes recusados acrescenta trabalho executado;
+  “só tradução” não limita custo no jogo. Usar o A/B accept/refuse já previsto, com cache retirado e janela comparável,
+  para imagem e custo. Não é [B] sem medida acima do orçamento ou evidência de resultado incorreto.
+- **Fora do diff:** nenhum defeito crítico novo. A ferramenta de arquivo do corpus tem parecer separado
+  `dumps/README.md` Dump.1; o achado não demonstra alteração do corpus usado no relato do B3 e não bloqueia esta peça.
+
+**Rodou:** só leitura e diff check com CRLF permitido, limpo. **Não rodou:** sem repetir as execuções conferíveis de
+S15.23/26 e validation-log: 413 casos da base com o mesmo status + 3 novos (49 asserções), formas 36 casos / 51.013
+asserções; heurística 7/7 mutações, controle 0/4; política 48 casos / 468 asserções, 59/59 mutações, base 0/50;
+sonda 1.104 → 1.115 aceitos, 7 recusas de lowering iguais, msvc-check 8/8 sem achados. Sem link SPIR-V, build MSVC,
+GPU, jogo ou A/B; vk_pipeline_cache.cpp só no msvc-check relatado. Windows: sombras/recusas/contador do Ocarina e
+contador zero no FE/Bananza; no Bananza comparar com o piso preto já conhecido, sem declarar que foi consertado.
+
+### S15.31 Parecer do diff dos alvos de BRX sobre `8580e7` (revisor, 2026-11-12)
+
+**Veredito: aprovado. [B] abertos: nenhum.** Peça `5be8dd5`, pedido S15.25, relato S15.27, decisão S15.29.
+
+**Verificado por leitura:** `ResolveCaptureIndirectBranches` retira apenas a escolha da base por header; o índice
+válido passa a ser valor/16, mantendo alinhamento, limite, extensão, rollback e deduplicação anteriores. Isso bate
+com `NativeProgramAddress`, que indexa o mapa por address/16, e com o BRX de base relativa zero aceito pelo lowering.
+O teste novo usa header 0x80 e zero com alvos depois do primeiro EXIT e exige extensão/índices corretos; a regra antiga
+falha nesse caso conforme a mutação relatada. Os consumidores e o efeito na extensão estão listados em S15.27.
+A decisão de não subir sal é S15.29; é aceitável no caminho padrão com a evidência limitada aos programas medidos,
+não uma afirmação de que nenhuma captura futura muda. O código que decide a extensão agora pode alcançar cauda antes
+omitida, que é o efeito pretendido e protegido pelo caso novo.
+
+- **[D] S15-D11 — aritmética do relato não fecha (verificado).** S15.27 diz 413 casos, depois 412 passam + 5 quebram,
+  e “4 novos”. Contagem estática das declarações com tag native-shader: `5d77834` tem 413, `11b961f` tem 416,
+  `5be8dd5` tem 417. O diff de BRX adiciona um caso; os outros três são do B3. Isso é compatível com 412 verdes + 5
+  falhas conhecidas no total final, mas não comprova esses status. Alternativa: corrigir o relato/registro pelos logs
+  originais, separando 413 + 3 + 1 e preservando as cinco falhas conhecidas. Não repeti a suíte por erro de soma.
+- **[D] S15-D12 — protocolo de cache do frontend direto falta no doc da chave (verificado).** S15.29 manda retirar
+  cache antigo ao usar EDEN_NATIVE_FRONTEND; a linha em env-switches.md só enumera os modos. FileEnvironment restaura
+  native_indirect_tables antigas sem mudança de sal neste commit. Alternativa: pôr o aviso na linha da chave antes
+  de diagnosticar o frontend direto; o padrão lower não usa esses destinos e esta limitação não bloqueia a correção.
+- **Fora do diff:** nenhum crítico novo. A correção não modifica a regra preexistente que descarta entradas zero.
+
+**Rodou:** leitura, contagem estática por tag nos três commits e diff check, limpo. **Não rodou:** sem repetir driver
+(728 arquivos/474 programas, código capturado inalterado; 551 de 560 tabelas mudam), mutação da regra antiga nem
+msvc-check 2/2 já relatados. A soma defeituosa não foi tratada como execução independente de 417 casos.
+Sem GPU, jogo ou execução do frontend direto. A/B de jogo não necessário só para essa fórmula; não há validação nova
+na nuvem de uma sessão com cache antigo.
+
+### S15.35 Parecer do desenho B5 sobre `8208a0d` (revisor, 2026-11-12)
+
+**Veredito: aprovado como extensão da mitigação declarada. [B] abertos: nenhum.** Peça S15.33; o fechamento do
+planejador e a revisão do diff continuam devidos. Não é aceite do código de uma cópia local nem da imagem do Bananza.
+
+**Verificado por leitura:** LowerToMaxwellPass recusa EXIT incondicional com barrier_tokens abertos. No modo NoOp,
+BSSY/BSYNC usam a pilha de pareamento própria; a pilha Maxwell fica vazia e essa recusa não ocorre. O tratamento de
+relocações/alvos pendentes, CALL e BRX já decide se a tradução continua depois do EXIT. Acrescentar só a terceira
+mensagem ao seletor mantém o retorno imediato dos programas aceitos em Tokens e a recusa em off. O teste real
+proposto e a adaptação do T3 distinguem essa extensão das outras recusas que continuam fora. Preservar a continuação
+após o EXIT e o descarte real do fragmento faz parte de conferir o diff, não apenas obter bool de sucesso.
+
+A justificativa é a amostra nova relatada do Bananza e a mesma aproximação do B2b, com política, log, contador e
+protocolo de cache existentes; a nova mensagem tem de entrar também nos comentários/notas do registro L4, além do
+texto de env-switches. A suposta impossibilidade de reconvergência errada não é assumida. O caso de um EXIT antes de
+BSYNC continua sujeito ao relaxamento declarado; nenhuma observação do corpus prova semântica coletiva em geral.
+
+- **[D] S15-D13 — custo/controle do A/B não depende de a imagem mudar.** Um fragmento antes recusado passa a executar;
+  o efeito pode ser só custo ou escrita/oclusão sem diferença visível. Alternativa: levar on/off com cache retirado
+  para a mesma rodada do Bananza e registrar imagem e custo comparáveis, em vez de condicionar o braço off à imagem.
+  É o mesmo limite de S15-D10; não há custo medido nesta revisão que faça disso um bloqueante.
+- **Fora do desenho:** nada crítico novo. A classificação localizada cabe ao delta do seletor sob a mitigação
+  existente; não autoriza incluir outras recusas nem alterar o modo Tokens.
+
+**Rodou:** só leitura do desenho e do lowering/chamadores, diff check. **Não rodou:** não repetidos driver/cópia local
+nem a inspeção do zip já relatados (Bananza passa com a extensão; Ocarina 56 aceitos/7 ISBERD e Kirby 2 aceitos iguais).
+Sem novo harness, mutação, IR, SPIR-V, jogo ou A/B. O teste real e o corpus serão conferidos no relato do codador.
+
+### S15.36 Parecer do desenho B4 sobre `8208a0d` (revisor, 2026-11-12)
+
+**Veredito: bloqueado. [B] abertos: S15-B3, S15-B4.** Peça S15.34, rodada única. A direção do porte nativo atende à
+prioridade de imagem e usa os consumidores existentes de tradução/cache/draw; M0 pode ordenar a execução, como o
+pedido autoriza. Os dois bloqueantes são contratos que precisam estar fechados antes do codador, não exigência de
+reescrever o porte nem de implementar fallback compute.
+
+**Referência conferida por leitura:** arquivos da tag Fritchii `fritchii-v5.8.4` citada (`4f5c531`), em particular
+shader_environment, shader_cache, vk_pipeline_cache, vk_graphics_pipeline, vk_rasterizer, vulkan_device,
+emit_spirv_mesh, emit_spirv e structured_control_flow. Não compilei nem executei o fork. O que ele faz é referência,
+não prova de correção do nosso caminho.
+
+- **[B] S15-B3 — falta o contrato de convergência do epílogo coletivo.** Na referência,
+  `emit_spirv_mesh.cpp`, MeshEpilogue começa com OpControlBarrier de workgroup e publica os outputs; TaskEpilogue
+  também precisa da conclusão coletiva. O próprio comentário aponta para `structured_control_flow.cpp`.
+  Nesse arquivo, GotoPass recebe converge_exits para Task/Mesh; BuildTree faz **todos os EXIT saltarem para um único
+  Return/epílogo**. O nosso BuildASL/GotoPass não tem essa opção e emite Return nos exits como antes. S15.34 lista
+  lowering/frontend do acesso e backend, mas deixa fora esse mecanismo do estruturador e não fixa como as lanes
+  que saem cedo alcançarão a barreira. Portar apenas a emissão prevista pode deixar invocações fora do epílogo
+  coletivo; bool de lowering e módulo válido não provam essa propriedade de execução.
+  **Fecha quando:** incluir a convergência de saídas Task/Mesh ou mecanismo equivalente no escopo/ordem, com condição
+  restrita aos estágios novos e sem alterar os outros. Definir o epílogo coletivo também para task sem mesh emitido,
+  e caso com saídas por ramos distintos que comprove um único ponto coletivo alcançado, mais mutação que reponha
+  os returns separados. Não se exige executor geral novo: CFG/ASL e emissão do epílogo podem proteger o mecanismo;
+  spirv-val e a rodada real continuam complementares.
+- **[B] S15-B4 — estado no hash não fecha a atualização nem a identidade do snapshot.** `ShaderCache::RefreshStages`
+  no nosso código retorna sem recalcular quando Dirty::Shaders está limpo; o hash da referência é calculado só
+  depois dessa guarda. O cabeçalho novo é memória do jogo fora do código do shader. S15.34 exige incluir bytes no
+  hash e ler estado ao construir o ambiente, mas não diz o que invalida a chave se MeshControl/A/B/Init, o endereço
+  ou os bytes do cabeçalho mudarem com os mesmos programas, nem como hash e ambiente usam **a mesma versão**.
+  `QueueGraphicsTranslation` faz Detach e entrega ambientes aos workers; uma leitura posterior do 3D ou da memória
+  para remontar esse estado quebraria a posse declarada. Testar só hashes iguais nos caminhos sem mesh não cobre isso.
+  **Fecha quando:** definir gatilhos de atualização dos novos registradores e da memória do cabeçalho, ponto/dono
+  da cópia, identidade da chave e transporte desse mesmo estado em ambiente destacado/cache em disco. Se o custo
+  for recalcular em todo draw de mesh, declarar/medir esse custo; não imponho um mecanismo específico. Testes devem
+  trocar só registrador/cabeçalho mantendo código/endereço de shader e observar chave/estado novo, e manter o snapshot
+  antigo estável depois de a origem mudar. É uma lacuna de contrato de memória/identidade, não escolha local de helper.
+- **[D] S15-D14 — validação do backend não pode se resumir à ausência de emissão.** O desenho permite não alcançar
+  SPIR-V e só declarar isso no relato. Alternativa: preparar ligação mínima do backend para emitir e validar pelo
+  menos task e mesh e o epílogo de S15-B3, com os limites do ambiente sintético ditos. O comparador de lowering dos sete
+  programas não prova payload/atributos/contagem de primitiva nem módulo válido.
+- **[D] S15-D15 — capacidade envolve mais que os dois bits.** Conferir limites de grupos (task presente ou mesh
+  sozinho), workgroup, payload, saídas e recursos usados pelos programas; definir recusa explícita para forma que
+  exceda o dispositivo, preservando comandos exatos. Não truncar contagem para caber. A referência também desliga
+  mesh nativo por padrão em drivers AMD, com comentário de resets/hangs; a tabela de S15.34 não registra essa
+  ressalva. Alternativa: delimitar o suporte testado e decidir seleção/falha do caminho por capacidades/driver, com
+  rastro. A informação do fork é risco relatado, não medição nossa em AMD; não infiro que a RTX do usuário falhe.
+
+**Respostas às perguntas:** (a) pode aceitar o cabeçalho como hipótese da referência, com tamanho/formato/consumidores
+explicitados e evidência que a derrubaria; segunda fonte não é requisito automático. A coerência da cópia é S15-B4.
+(b) GLSL/GLASM precisam reconhecer o enum e recusar antes de cair num default/estágio antigo; não precisam emitir
+mesh. Testar essa recusa e compilar os switches tocados. (c) alvos, binding de recursos, render condicional e oclusão
+são trabalhos de um draw gráfico; devem continuar no caminho existente quando compatíveis. `PrepareDraw` hoje chama
+PrepareCounter, Configure, UpdateDynamicStates, NotifySegment, HandleTransformFeedback e CounterEnable antes do draw.
+Não transportar cegamente vértices/índices/instâncias/transform feedback: HandleTransformFeedback usa os slots de
+tesselação e ativa StreamingByteCount, e esses slots ganham outro sentido no mesh. Listar os passos comuns/pulados e
+recusar combinação sem suporte; essa é a decisão pedida no contrato 4, não um porte literal do PrepareDraw do fork.
+O grupo do draw na referência vem de MakeDrawParams(..., is_indexed).num_vertices, portanto pode vir do count de
+índices: não confundir “não ligar buffers de vértice/índice” com ignorar o count que seleciona os grupos.
+
+**Rodou:** leitura comparada dos caminhos reais e da referência, contratos de memória/sincronização de
+architecture-plan 2.2 e diff check. **Não rodou:** nenhum código B4 (só desenho), harness, mutação, SPIR-V, GPU,
+MSVC, jogo ou A/B; não repetidos os números do levantamento. Fora do escopo investiguei o estruturador para seguir
+a barreira do epílogo: a dependência faltante está em S15-B3, não é auditoria geral dos shaders.
+
+### S15.38 Relato: B4 passos 1 a 3 e as duas formas de shift escondidas atrás do `ISBERD` (planejador no papel de codador, a pedido do usuário, 2026-11-12; `0f89289..853810b`)
+
+Feito **antes do parecer do delta S15.37**, a pedido do usuário. Os passos 1 a 3 não dependem dos pontos do delta
+(S15-B3 e S15-B4 são os passos 4 a 6); o revisor vê tudo junto no diff (`AGENTS.md` 2).
+
+- **Passo 1, `0f89289`:** `MeshControl`, `MeshShaderA`/`B`, `MeshInitShader` e `IsMeshEnabled()` em `maxwell_3d.h`. Os
+  quatro marcam `Dirty::Shaders` (tabela 1, `dirty_flags.cpp`). **Conferido para S15.37 (b):** a posição de geometria, onde
+  mora o endereço do cabeçalho, já marca `Dirty::Shaders` pelo bloco `pipelines` da tabela 0. Sem teste próprio: são só
+  declarações, e nada as lê ainda. O primeiro leitor é o passo 6, que traz o teste.
+- **Passo 2, `88a65d5`:** `Stage::Task` e `Stage::Mesh` (fora de `MaxStageTypes`, como `VertexA`).
+  `backend/stage_support.h` (`RefuseTaskAndMesh`) é chamado na entrada do GLSL e do GLASM. O Vulkan mapeia os dois
+  estágios para os bits de task e mesh. Teste: os dois estágios recusam e os sete antigos passam. Mutação: tirar `Task` da
+  recusa derruba o teste.
+- **Passo 3, `3067a67`:** fora da geometria, `ISBERD`/`ISBEWR` viram o `0xefc0` (codificação do Fritchii `4f5c531`). O
+  frontend (`ISBE_nx2`) gera `IsbeRead`, `IsbeWriteAttribute`, `IsbeWriteMapU8` e `IsbeWriteMapU32` em task e mesh e recusa
+  em qualquer outro estágio. GLSL e GLASM têm esboços (nunca alcançados). O SPIR-V recusa até o passo 5
+  (`emit_spirv_mesh.cpp`, novo). **Suposição da referência:** o `.SKEW` (bit 78) vai no campo e não é lido. Testes com as
+  palavras reais (uma leitura, duas escritas), as seis recusas, cada uma por uma regra só, e o `ISBEWR` na geometria; e o
+  frontend nos três destinos de escrita e na recusa fora de task/mesh. Mutações: aceitar a região 1, tirar o `.O` do
+  campo, tirar a guarda de estágio: cada uma derruba por asserção.
+- **Formas escondidas, `853810b`:** com o `ISBERD` resolvido, três dos sete programas paravam em `SHF.R.U32` com shift
+  em registrador uniforme (`0xc19`) e depois em `SHF.R.U64` com imediato (a palavra baixa do funnel). O `0xc19` entrou no
+  caso `0x219`/`0xa19` que já existia, com o mapeamento uniforme daqui. Os casos `0x219` e `0xa19` ficaram idênticos (o
+  Fritchii reescreveu esse caso, e a reescrita **não** foi portada). O funnel é o ramo do Fritchii no começo do
+  `case 0x819`. Testes de valor com as palavras reais (shifts de 0 a 63 no primeiro, de 0 a 32 no segundo). Mutações:
+  registrador cru em vez do uniforme, sem o ramo, palavras trocadas: cada uma derruba por asserção.
+
+**Comparador** (`drv.cpp` com `barrier_noop_fallback`, todas as chegadas do zip): **66 de 66 programas baixam** (Ocarina 63,
+Bananza 1, Kirby 2). Antes desta série eram 58, mais o do Bananza com o B5. Baixar não prova imagem: os programas de
+task/mesh só rodam depois dos passos 4 a 8.
+
+**Harness:** `ir_suite.sh` por área: os casos de task/mesh e do buffer de estágio (6 casos, 72 asserções); os de shift
+(23 casos, 33.285 asserções); os de barreira (9 casos, 154 asserções, no B5). A suíte `[native-shader]` inteira não roda
+nesse harness: para nos dois casos que alcançam o `TranslateProgram` não ligado ("actual shader frontend" e
+"reconvergence register names", ambos preexistentes, linha 901 do registro). `msvc-check` sobre cada commit: 0 achados (os
+`.inc` só compilam dentro de quem os inclui).
+
+**Falta:** os passos 4 a 8 (estruturador, SPIR-V, estado de mesh, pipeline e draw, linha `[Mesh]`), depois do parecer do
+delta S15.37.
+
+
+### S15.40 Parecer do delta de desenho S15-B3/B4 sobre `a64d908` (revisor, 2026-11-12)
+
+**Veredito: aprovado. S15-B3 e S15-B4 fechados no desenho; [B] abertos no delta: nenhum.** Peça S15.37, contra
+S15.36. O código dos passos 4 a 8 ainda terá revisão própria. Não é aceite da implementação futura nem do jogo.
+
+**S15-B3 (verificado no desenho e por leitura da referência):** converge_exits é restrito a Task/Mesh, reúne Exit
+num só rótulo/Return da árvore e mantém Return de função capturada separado; epílogos coletivos têm barreira e
+publicação. Task sem contagem emite zero grupos, comportamento agora exigido e que a implementação deve inicializar
+explicitamente. Os casos com saídas em ramos diferentes e VertexB protegem o mecanismo, sem exigir executor geral.
+O harness de emissão com Sirit deixa de ser opcional quanto a emitir os módulos; limites do sintético e spirv-val
+quando disponível continuam explícitos. Isso fecha a dependência omitida do estruturador no rascunho.
+
+**S15-B4 (verificado no desenho contra RefreshStages/Detach):** MeshState por valor identifica control/A/B/init,
+presença e conteúdo do cabeçalho; hash e ambiente recebem a mesma cópia. A tabela de dirty cobre registradores e
+endereço, e a detecção por draw cobre a mudança dos bytes sem escrita de registrador. Workers/cache em disco
+transportam o valor; não remontam estado lendo o 3D. Os testes positivos de mudança de estado, NeedsRefresh e cópia
+estável completam os testes negativos sem mesh. É um contrato suficiente para implementar; a fiação real ainda deve
+ser conferida no diff, inclusive cache quente após mudança apenas do cabeçalho.
+
+- **[D] S15-D16 — esclarecer a leitura de detecção e o custo.** O texto diz “ninguém mais lê” depois de dar a cópia a
+  RefreshStages, mas também prevê releitura pelo rasterizador antes dele. Pelo mecanismo descrito são duas funções:
+  detecção e construção da cópia canônica de hash/ambiente. Alternativa: deixar explícita essa separação ou passar a
+  amostra já lida. Se houver duas leituras, o custo é 80 bytes por draw mais a leitura em atualização, não só 80 em
+  todas as circunstâncias. Nenhuma delas pode tornar hash e ambiente de versões diferentes; S15-B4 já exige isso.
+- **[D] S15-D17 — teste do terminador deve distinguir ASL e módulo final.** No ASL é adequado exigir um Return
+  comum. No SPIR-V final de task, EmitMeshTasksEXT é terminador: a referência `emit_spirv.cpp`, PatchMeshInstructions,
+  substitui os dois stores marcadores **e o OpReturn** por OpEmitMeshTasksEXT. Portanto a frase do teste (2) que exige
+  um OpReturn também no módulo de task deve ser alinhada ao mecanismo: barreira/epílogo único seguido de
+  EmitMeshTasksEXT, sem Return adicional nesse caminho; mesh mantém seu terminador de retorno apropriado. Isso é
+  ajuste do oráculo, não mudança da convergência aprovada nem pedido de mecanismo novo. Não aceitar teste que só
+  conte o Return antes do patch e anuncie cobertura do módulo serializado.
+
+**D14/D15 e Vulkan 1.3:** incorporadas no desenho: emissão mínima, limites/refusa sem truncar grupos e recusa
+explícita em AMD enquanto o porte não inclui fallback. Vulkan 1.3 + VK_EXT_mesh_shader e SPIR-V 1.4 ou mais são
+compatíveis para o caminho novo; testar com alvo Vulkan 1.3 no validator e não deixar o emissor escolher uma versão
+posterior sem conferir. Isso não muda automaticamente o requisito de versão do emulador inteiro. Os limites devem
+ser aplicados integralmente ao pipeline/draw (tamanho e produto de invocações, grupos por eixo/total e memória),
+quando a implementação os materializar. Não é autorização para clamping de comandos.
+
+**Rodou:** leitura do delta e dos pontos de atualização/snapshot atuais; releitura de TaskEpilogue e
+PatchMeshInstructions na tag Fritchii fritchii-v5.8.4 (`4f5c531`); diff check. **Não rodou:** desenho sem código
+destes mecanismos, sem harness novo, mutações, emissão/validação SPIR-V, driver, MSVC, jogo ou A/B. Não reabri o resto
+de S15.34; as deixas não voltam como rodada própria, o planejador decide e a revisão do diff confere.
+
+### S15.43 Relato: B4 passo 4, convergência das saídas (planejador no papel de codador, 2026-11-12; `10f0c48`)
+
+`GotoPass` ganhou `converge_exits`. Ligado, ele põe um rótulo e um `Return` únicos no fim da raiz e troca todo `Exit` por um
+`Goto` incondicional para esse rótulo. `BuildASL` liga a opção só para `Task` e `Mesh` (como o Fritchii `4f5c531`). Teste,
+com o oráculo de ASL de S15-D17: `@P0 EXIT` e `EXIT` dão 1 `Return` em mesh e em task e 2 em `VertexB` e em `Fragment`
+(`BuildASL` chamado direto, porque o `TranslateProgram` não roda no `ir_suite`). Mutações: nunca convergir derruba o caso
+de mesh, convergir em todo estágio derruba o de `VertexB`, ambas por asserção. `msvc-check`: 0 achados. O módulo SPIR-V
+final (barreira, saídas e terminador de cada estágio) é o teste do passo 5.
+
+**Próximo: passo 5** (S15.37): porte de `emit_spirv_mesh.cpp` e das partes de `spirv_emit_context.cpp`, `emit_spirv.cpp`
+e `emit_spirv_special.cpp` do Fritchii `4f5c531` que tratam task e mesh (execution model, payload, saídas por vértice e
+por primitiva, `SetMeshOutputsEXT`, o `PatchMeshInstructions` que troca o `OpReturn` da task por
+`OpEmitMeshTasksEXT`), com SPIR-V 1.4 ou mais para esses módulos. Também o harness de emissão com o Sirit
+(S15-D14), no molde de `tools/native-hmma-harness`, com o oráculo de S15-D17 sobre o módulo serializado.
+
+### S15.49 Relato: B4 passos 5 a 8, task e mesh do SPIR-V ao draw (codador, 2026-11-12; `a227302..b1c7b83`)
+
+Sobre `ce1e784`, pelo fechamento S15.48 (S15.44 com S15-B5 e S15-D19 a D22). Quatro commits, um por passo. Porte próprio
+do caminho nativo do Fritchii `fritchii-v5.8.4` (`4f5c531`), lido nesta sessão; nada do Fritchii foi executado.
+
+- **Passo 5, `a227302`.** `MeshInfo` em `IR::Program`, preenchido por `SetMeshInfo` (`translate_program.cpp`, declarado
+  no `.h` para o teste) a partir de `Environment::MeshRegisters()` e `MeshPrimitiveHeader()`; base NVN `0x110` (task) e
+  `0x310` (mesh). Emissão em `emit_spirv_mesh.cpp` e `DefineMesh` (`spirv_emit_context.cpp`): `TaskEXT`/`MeshEXT`, SPIR-V
+  1.4 ou mais (abaixo disso, recusa com a versão), payload em `TaskPayloadWorkgroupEXT`, regiões em memória de grupo,
+  epílogos no `Return` único do passo 4, `PatchMeshInstructions` (o Sirit v1.0.5 não tem `OpSetMeshOutputsEXT` nem
+  `OpEmitMeshTasksEXT`; o patch exige achar o marcador exatamente uma vez). P1 a P3 como S15.44; o fragmento depois do mesh
+  declara `PerPrimitiveEXT` só nas genéricas que o mesh escreve por primitiva.
+- **Passo 6, `829735a`.** `video_core/mesh_state.h` (`MeshState`, `Hash`, `ProgramHash`, `NeedsRefresh`). `RefreshStages`
+  monta a cópia (registradores e, com a posição de geometria ligada, os 80 bytes do endereço dela) e a passa por valor ao
+  ambiente, também em `GetGraphicsEnvironments`. O ambiente escolhe o estágio: posição do vértice é task com a posição de
+  tesselação ligada, senão mesh; a de tesselação é mesh. O cache em disco grava registradores e cabeçalho dos ambientes de
+  task/mesh e sobe para a versão 38.
+- **Passo 7, `62098a2`.** Dispositivo, `vkCmdDrawMeshTasksEXT`, pipeline e draw (lista abaixo). Regras puras em
+  `video_core/mesh_draw.h`.
+- **Passo 8, `b1c7b83`.** `video_core/mesh_stats.h` e a linha `[Mesh]` por relatório (exemplo exato no teste
+  `mesh_stats.cpp`), mais uma linha `[Mesh] task|mesh program` por programa novo com linhas escritas e declaradas (P1),
+  memória de grupo e payload contra os limites (P4) e endereços presos.
+
+**O draw de mesh (contrato 4, S15.48).** Faz, na ordem de hoje: `FlushWork`, `FlushCaching`, pipeline nulo e o caminho
+assíncrono/diferido, `PrepareCounter`, locks, `Configure` (uniform, storage, texture com produtores; alvos e render pass;
+descritores; push constants; barreiras), estados dinâmicos, `NotifySegment`, `HandleTransformFeedback` (no-op, porque
+transform feedback já recusou), `CounterEnable`, gravação, `FlushStorageWrites` e `TickWork`. **Pula:**
+`UpdateIndexBuffer`, `UpdateVertexBuffers` e `UpdateTransformFeedbackBuffers` dentro de `DoUpdateGraphicsBuffers` (o
+resto da função roda) e `BindHostGeometryBuffers` inteiro (índice, quad, vértice, transform feedback, indireto), e
+`TryNx2IndirectReset`. Os grupos (`MakeDrawParams(...).num_vertices`) vão por valor ao lambda gravado.
+
+**Lacunas locais decididas (para o revisor conferir):**
+1. **Recusas de S15-B5 na tradução** (`AddMeshLines`): bytes de system values A, cores, texturas de função fixa e o byte
+   reservado; distâncias de clip; system values C; `PrimitiveId`, camada e viewport **por vértice** (no EXT só existem por
+   primitiva); tamanho de ponto e posição **por primitiva**; uma genérica escrita por vértice e por primitiva (duas saídas
+   na mesma location); limites de vértices ou primitivas zero; acesso a memória compartilhada num programa task/mesh (o
+   tamanho dela não é conhecido sem QMD). Cada uma com mensagem própria. **Risco:** se um programa do Ocarina cair numa
+   delas, a recusa aparece com o nome no log; a referência descartava em silêncio. Os dumps recusados (`.bin`) não trazem o
+   SPH, então não deu para conferir na nuvem quais caem.
+2. **Desvio da referência:** o prólogo da task zera a contagem de grupos de mesh (palavra 1 do payload) antes da barreira,
+   para que uma task que não escreve contagem lance zero grupos (S15.37); na referência a memória fica indefinida.
+3. **Slot de geometria como cabeçalho sem código** (hash 0 com mesh ligado), como a referência. Cabeçalho em endereço não
+   mapeado: `RefreshStages` falha o draw com `LOG_ERROR`.
+4. **`ProgramHash` inclui o estágio:** o mesmo código é task com a tesselação ligada e mesh sem ela, com o mesmo estado.
+5. **Releitura do cabeçalho (S15-D16) dentro de `RefreshStages`**, no topo, antes do teste de `Dirty::Shaders`: é o mesmo
+   ponto do draw que o desenho pede (antes de `RefreshStages`), no dono da cópia. O teste do bit vem primeiro.
+6. **Sem a extensão e em driver AMD a recusa é do pipeline** (`NoteRefusal` com o motivo; nem se cria pipeline), e os
+   draws contam como "sem pipeline" no `Work outcomes`. O AMD deixa a extensão desligada já na criação do dispositivo.
+7. **Draws recusados** (indireto, transform feedback, grupos acima do limite) contam como `DrawConfigure` no `Work
+   outcomes` (não criei evento novo) e por motivo no `[Mesh]`, com aviso limitado a 8.
+8. **Draw instanciado de mesh** é lançado uma vez, como a referência, e contado no `[Mesh]` ("instanced (drawn once)"); não
+   é recusa. Desenhar uma vez pode faltar geometria, se ocorrer.
+9. **Pipeline:** estados dinâmicos de entrada de vértices, topologia, restart e pontos de controle saem da lista num
+   pipeline de mesh (regra do Vulkan); o push constant range e os `PushConstants` ganham os bits de task e mesh.
+10. **Linha de dispositivo:** `Task and mesh shaders: on|off (...)` com os limites, uma vez na criação.
+
+**Harnesses (nuvem, sobre `b1c7b83`; o backend não mudou depois de `62098a2`):**
+- `native-shader-harness/ir_suite.sh`: os dois casos novos de `SetMeshInfo` e os dois do B4 antigos: 4 casos, 50
+  asserções.
+- `native-mesh-harness/run.sh` (novo; Sirit v1.0.5, SPIRV-Headers do `main`): 7 casos, 2.088 asserções (1.925 antes do
+  reforço de S15-D20 em `a3a52aa`); `spirv-val
+  --target-env vulkan1.3`: 7 módulos válidos (mesh, task, poda, `PrimitiveId`, genérica por primitiva, fragmento com e sem
+  `PerPrimitiveEXT`); **P6:** vértice, geometria e fragmento sem mesh idênticos palavra a palavra a `ce1e784`.
+- `mesh-state-harness/run.sh` (novo): `-O2` e ASan+UBSan, ordem declarada e sementes 11 e 12: 7 casos, 68 asserções.
+- **Mutações, todas por asserção, controle passando:** emissão 7 de 7 (sem poda; `PrimitiveId` fora da regra; clamp no
+  imediato; imediato fora da região sem o clamp, pedido em `01865f6`; load para o índice do grupo; task terminando em `OpReturn`; fragmento sem `PerPrimitiveEXT`); tradução 3 de
+  3, à mão (`PrimitiveId` por vértice aceito; clip aceito; texturas de função fixa aceitas); `mesh-state` 10 de 10
+  (cabeçalho e `has_header` fora do hash; releitura só pela presença; estágio fora do `ProgramHash`; grupos sem recusa;
+  limite da task para todo draw; memória compartilhada sem conferência; AMD aceito; relatório sem zerar; pipeline recusado
+  contado como criado).
+- `msvc-check`: passo 5, 17 arquivos, 0 achados, e `--all-lines` em 6 (5 verificados, `gl_shader_cache.cpp` não
+  verificado: falta `glad`); passo 6, 7 arquivos e `--all-lines` em 4, 0 achados; passo 7, 16 arquivos (15 verificados,
+  `vulkan_wrapper.cpp` não verificado: falta `vk_enum_string_helper.h`) e `--all-lines` em 7, 0 achados; passo 8, 8
+  arquivos e `--all-lines` em 5, 0 achados.
+
+**Não rodou e por quê:** os programas reais do zip não passaram pela tradução e emissão completas: os recusados são `.bin`
+sem SPH e sem os registradores de mesh, e o `TranslateProgram` não roda no `ir_suite` (lê `Settings`). Os módulos do
+harness são montados no IR. Nada de GPU, driver ou jogo.
+
+**Não compila na nuvem** (primeira compilação real é o build do usuário): `vk_graphics_pipeline.cpp`,
+`vk_pipeline_cache.cpp`, `vk_rasterizer.cpp`, `pipeline_helper.h`, `vulkan_device.cpp`, `vulkan_wrapper.cpp`,
+`shader_cache.cpp`, `shader_environment.cpp`, `back_thread_stats.cpp`, os templates de `buffer_cache.h`,
+`gl_shader_cache.cpp` (só o argumento padrão novo), e os `tests.exe` novos (`native_mesh.cpp`, `mesh_state.cpp`,
+`mesh_draw.cpp`, `mesh_stats.cpp`).
+
+**Só o Windows confirma:** o build; o driver aceitar os módulos e o pipeline de mesh; a imagem na porta e na cabana (porta,
+jarro, folhagens, gorro); zero recusa "Unsupported native graphics shader stage 3"; as linhas `Task and mesh shaders: on`,
+`[Mesh] ... program` e `[Mesh] pipelines`; a recusa nova de S15-B5 em algum programa real (lacuna 1); o cache antigo
+descartado na versão 38; FPS contra `180606`; FE, Bananza e Pokopia com `[Mesh]` em zero.
+
+**Custo esperado:** em todo draw de todo jogo, um teste do bit `MeshControl` no topo de `RefreshStages` e um `bool`
+(`IsMeshPipeline`) no `PrepareDraw`; o FE é o controle. Num draw de mesh, a releitura de 80 bytes e a comparação, e
+desenhar mais (a geometria que faltava). Medida: a rodada de S15.48.
+
+### S15.53 Parecer do lote mecânico `0edacc7` e `94b8728` sobre `7c84528` (revisor, 2026-11-12)
+
+**Veredito:** aprovado. [B] abertos: nenhum.
+
+- **`0edacc7`** (os seis `switch` com `Task` e `Mesh`): o comportamento antigo se mantém (verificado no diff): os
+  quatro seguidos de `throw InvalidArgument` caem nele, e os construtores de contexto GLSL e GLASM lançam
+  `NotImplementedException` no lugar de seguir com nome de estágio vazio (a entrada desses backends já recusa antes).
+  Varredura de `src` em `7c84528`: 25 `switch` com `case` de `Stage`, 7 sem `default`, e os 7 têm `Task` e `Mesh`
+  (verificado; os mapeamentos de `StageName`, `AddNVNStorageBuffers` e `CollectShaderInfoPass` mudaram depois, no
+  passo 5 do B4, e entram no parecer S15.52).
+- **`94b8728`** (texto de erro): os 76 `throw NotImplementedException("SPIR-V Instruction")` viraram
+  `("SPIR-V Instruction {}", __func__)`, um a um, sem outro efeito (verificado: 76 linhas tiradas, 76 postas, nenhuma
+  sem `__func__`); o construtor formata com `fmt::runtime` e acrescenta " is not implemented"; nada no código compara
+  o texto antigo. O erro do pipeline de compute passa a levar `key.unique_hash` e `key.Hash()`, os nomes do dump.
+- **[D] S15-D31:** a regra que `0edacc7` descobriu (o `msvc-check` só olha linhas mudadas, então um enumerador novo
+  não acusa `switch` de outro arquivo) não está em `tools/msvc-check/README.md`. Alternativa: uma linha lá, com o
+  `--all-lines` nos consumidores do tipo mudado, como S15.48 já pediu ao codador.
+
+**Rodou:** leitura dos dois diffs; a varredura dos `switch` (script descartável, não commitado). Não repeti o
+`msvc-check` do relato (8 arquivos, 0 achados, `validation-log.md`). **Não rodou:** MSVC; o texto novo num log real.
+
+### S15.54 Parecer do diff dos computes recusados sobre `7c84528` (revisor, 2026-11-12)
+
+**Veredito:** bloqueado. [B] abertos: S15-B7. Peça: `ab07f18..c9cc7f3`, relato S15.50, decisões S15.51. O ponto pedido
+(S15-I1) levou ao bloqueante: a causa não está no lowering, está no teste novo.
+
+- **[B] S15-B7: o caso estendido de `7bf28ea` traduz os dumps de compute fora de fase, e tudo o que S15.50 concluiu
+  dele é artefato.** Evidência (verificado):
+  1. `shader_environment.cpp`: num título nativo, `ComputeEnvironment` põe `initial_offset` e `start_address` em
+     `sizeof(sph)` (`0x50`), e `DumpImpl` grava o código a partir de `initial_offset`. A primeira palavra do `.ash` é a
+     do endereço `0x50`.
+  2. `frontend/maxwell/location.h`: palavra de escalonamento é todo endereço múltiplo de `0x20`, em valor absoluto.
+  3. O caso carrega o arquivo no endereço 0 e começa o CFG em 0. Resultado: uma instrução real em cada quatro é
+     pulada como escalonamento, e as palavras de escalonamento (zeros nos índices 2, 6, 10 do arquivo) são decodificadas
+     como instruções.
+  4. No `af644fe46c59ff88`, as palavras dizem: `LD_C` de 64 bits em `0xd00` do arquivo (`cbuf0[0x30]` para o par
+     R220:R221), `MOV` R250 e R251 em `0xe78` e `0xe80`, `RED` de float em `0xe88` com endereço R250:R251 e valor R0.
+     O `LD_C` e o segundo `MOV` caem em índice múltiplo de 4 e somem na fase errada. R251 fica com o `MOV32I
+     0x3f800000` de `0xe38`: **é daí a "palavra alta 1,0f" de S15-I1.**
+  5. Sonda desta revisão (worktree descartável, nada commitado): dez palavras zero na frente e CFG em `0x50`. O IR do
+     `af644fe46c59ff88` passa de 257 blocos e 1.734 linhas para 31 blocos e 1.027 linhas, com `GetCbufU32x2 #0` e
+     **`StorageAtomicAddF32`**; não há `GlobalAtomicAddF32` nenhum.
+  6. Os 118 `*_cs.ash`, um por processo, com emissão:
+
+     | Braço | Passam | Falham no CFG | Abortam no Sirit | Estouram o tempo |
+     | --- | --- | --- | --- | --- |
+     | `7c84528`, fase do commit (repete S15.50) | 59 | 56 | 2 | 1 |
+     | `7c84528`, fase certa | 114 | 0 | 4 | 0 |
+     | `7bf28ea` (antes do porte), fase certa | 114 | 0 | 4 | 0 |
+
+  Consequências, para o planejador marcar em S15.51: (a) **S15-I1 cai** (`retirado`): não há operando trocado no lowering; (b) **S15-I4 cai** (`retirado`): o programa
+  `a1f431d42ab2707c` passa em menos de 2 s; (c) os 56 "sem tabelas de BRX" não existem; (d) o "teste que falha sem o
+  porte" falha por um programa que o jogo não tem: na fase certa o `af644fe46c59ff88` emite **antes e depois** de
+  `c9cc7f3` (`AGENTS.md` 5.3); (e) o programa que o Ocarina recusa com "SPIR-V Instruction is not implemented" **não
+  está identificado**: nenhum dos 118 chega a um emissor não implementado com os bancos zerados.
+  Fecha quando: o caso carrega o dump no endereço em que ele foi gravado e falha se a fase estiver errada (por
+  exemplo, exige zero em toda posição de escalonamento do arquivo lido); o relato S15.50 é refeito sobre a rodada
+  nova; e o porte `c9cc7f3` ganha evidência própria ou é dito como o que é: emissor de uma instrução que o frontend
+  pode gerar, sem ocorrência demonstrada.
+- **O porte `c9cc7f3` em si (verificado por leitura):** a variante `AddF32` de `DefineGlobalMemoryFunctions` repete o
+  laço de compare-exchange do incremento inteiro, soma em float sobre os bits e devolve o valor antigo, como os
+  atômicos inteiros. Não vi defeito nela. Fica presa só por S15-B7 (correção sem ocorrência verificada, `AGENTS.md` 1).
+- **S15-I3 continua, com outra lista (verificado na fase certa, nos dois commits):** abortam
+  `2d26fefebaf3b6d2`, `2fc477c1ee510edb`, `b55180d4c7cee40a` e `bbb043c34e2d2e47`, todos do Ocarina; os dois de S15.51
+  (`0e75618569a14bc4`, `e70c1edef804b617`) passam. A pilha de um deles: `OpAccessChain` com tipo de id 0 dentro de
+  `base_address` de `DefineGlobalMemoryFunctions`, ou seja `uniform_types.U32x2` (o `U32` da linha do tamanho é o
+  vizinho). Em Release a asserção some e o módulo sai com id 0. Se depende dos bancos zerados, é hipótese.
+- **[D] S15-D32: o pedido 1 de `inbox/coder.md` perdeu o objeto.** Ele manda conferir os registradores do `RED` contra
+  o NAK por causa do `0x3F800000`. Alternativa: trocar pelo conserto do caso (S15-B7) e pela lista nova de S15-I3.
+- **[D] S15-D33: o dump não basta para reproduzir o que depende do ambiente.** Faltam os valores de cbuf que a
+  tradução leu, o endereço inicial, o workgroup e a memória compartilhada (S15.50 já lista). O ambiente guarda os
+  valores lidos em `cbuf_values` para o cache em disco. Alternativa: `Dump` grava ao lado do `.ash` um arquivo pequeno
+  com `start_address`, `initial_offset`, workgroup, memória compartilhada e `cbuf_values`; o caso passa a ler isso em
+  vez de supor. Sem isso, o segundo compute ("Failed to track indirect branch") e o do emissor não implementado só se
+  identificam pelo log de uma partida em `94b8728` ou depois, que já nomeia a função e o `unique_hash`.
+- **Fora do diff:** o caso antigo de `native-graphics-shader-<N>.bin` não foi tocado pela fase (lê outro formato).
+
+**Rodou:** decodificação das palavras do `af644fe46c59ff88` (script descartável); `ir_suite.sh` num worktree com a
+sonda de fase, IR antes e depois; os 118 `*_cs.ash` com `EDEN_NATIVE_SPIRV_CHECK`, um por processo, nos três braços da
+tabela (backend do `native-mesh-harness`, Sirit v1.0.5); `spirv-val --target-env vulkan1.3 --scalar-block-layout` nos
+114 módulos da fase certa em `7c84528`: 114 válidos; `gdb` num dos quatro abortos. Parte mecânica por subagente (Sonnet,
+esforço médio); conferi os IRs, as três somas e o `spirv-val` nos arquivos. **Não rodou:** GPU, MSVC, jogo. A repetição do braço do commit foi de propósito: era a suspeita (o relato não batia com as
+palavras do programa). Próximos ids: S15-B8 e S15-D34.
+
+### S15.60 Parecer dos deltas S15-B6/S15-B7 e do lote S15.56 sobre `e40bd75a` (revisor, 2026-11-13)
+
+**Veredito:** B4 e computes **aprovados** no delta: S15-B6 e S15-B7 fechados; S15-I3 corrigido. Lote S15.56
+**bloqueado somente no parser dos metadados**, por S15-B8. Peças: `b6a8d57..14902c4` e `471d97c..2171939`;
+relatos S15.55/S15.56. Os demais efeitos independentes de S15.56 estão aprovados. A revisão não reabre S15.52 a S15.54.
+
+**Conferido no código:** `MeshDraw::CheckPipeline` soma payload e memória compartilhada nos dois estágios e confere
+os dois limites de saída; as locations contadas por `DefineMesh` são as declaradas após P1, e os limites/granularidades
+vêm do dispositivo e aparecem no diagnóstico. S15-D23 preserva o índice da linha mesmo sem saída. O draw lê as
+contagens cruas, e a saída de mesh repõe os estados dinâmicos na primeira pipeline comum. O clamp da task e os avisos
+seguem as decisões de S15.52. A conta conservadora dos built-ins continua uma suposição declarada, não prova de imagem.
+
+O caso capturado carrega em `0x50`, tira o padding e usa o mapa nativo de endereços; a guarda dos slots de scheduling
+pega a fase errada. `DefineGlobalMemoryFunctions` usa as visões de cbuf/storage existentes; o teste de S15-I3 alcança o
+emissor real nos dois perfis. As contagens 114 + 4 = 118 dos relatos e do registro batem. O porte de atômico float
+continua suporte do emissor sem ocorrência demonstrada no jogo; S15-I1/I4 continuam retirados.
+
+- **[B] S15-B8: o parser do `.env` aceita metadados conflitantes e ignora conteúdo desconhecido.** Evidência:
+  `ShaderDumpEnv::Parse` (`shader_dump_env.h`, laço de `cbuf` e retorno em `end`) aceita duas entradas para o mesmo
+  `(bank, offset)` com valores diferentes; `FixtureEnvironment::ReadCbufValue` escolhe a primeira silenciosamente.
+  Também aceita `unknown 1` depois de `end`. Isso contradiz a recusa de campo repetido/linha desconhecida de S15.56
+  e permite reproduzir com um valor escolhido por ordem do arquivo. **Sonda sobre o cabeçalho real:** controle válido
+  aceito; `cbuf 1 16 7` seguido de `cbuf 1 16 99` aceito com ambos os valores; conteúdo desconhecido após `end` aceito
+  (três entradas, três aceitas). **Fecha quando:** a leitura recusa chave de cbuf repetida e conteúdo após o terminador
+  (pode permitir só espaço em branco), com erro identificável; ampliar `[shader-dump-env]` com ambos os casos e mutações
+  que removam cada guarda. Volta só esse delta; não prende B4, S15-I3 nem os outros efeitos do lote.
+- **[D] S15-D34: `.env` de compute bem-sucedido ainda pode estar incompleto.** `CreateComputePipeline` chama `env.Dump`
+  depois do CFG, antes de `TranslateProgram`; leituras de cbuf feitas pela tradução não chegam ao arquivo se não houver
+  exceção depois. A leitura estrita falha visivelmente, por isso não fabrica um verde, mas limita a reprodução prometida
+  pelo comentário do formato. Alternativa: gravar/atualizar os metadados depois da tradução também; manter o dump no
+  catch para a falha de CFG. O teste com `.env` vazio e 63 recusas relatado em S15.56 mostra por que isso importa, sem
+  provar que os dumps do Windows já contêm todas as leituras.
+- **[D] S15-D35: dois tetos de exclusões ainda sem caso que os alcance.** O relato declara a lacuna de caminhada e
+  avaliação, e os casos só exigem zero nesses contadores. Alternativa: estender os mesmos casos quando essa área for
+  tocada; o contador `list_full` mede quatro posições preenchidas, não demonstra uma quinta exclusão perdida.
+- **Fora do diff:** nada novo bloqueante. A rodada S15.58 já identificou `StageName` e novas recusas; não é validação
+  de imagem destes deltas nem motivo para repetir o corpus antigo nesta revisão.
+
+**Rodou:** sonda C++20 `-O2` descartável contra `shader_dump_env.h`, três entradas acima. Procura prévia:
+`code-index.md`, tabela de ferramentas e `[shader-dump-env]` existentes; reutilizado o parser real, sem harness novo.
+**Não rodou:** suítes, mutações, sanitizers e `msvc-check` já relatados com contagens em S15.55/S15.56 e no
+`validation-log.md`; não havia divergência que pedisse repetição. Sem build MSVC, driver nem jogo na nuvem; pendências
+Windows continuam em `windows-pending.md`. Nenhum código de produção alterado. Próximos ids: S15-B9/D36.
+
+### S15.61 Relato: lote S15.59, itens 1 a 6, e o delta de S15-B8 (codador, 2026-11-13; `030b118..1026d31`, e o patch do item 3)
+
+Pedido de `docs/inbox/coder.md` (S15.59). **Ordem:** comecei pela ordem de S15.59 (1, 2, 3...). A ordem revista de S16.2.1
+(o `SHF` só depois da reestruturação P1a; "nada novo entra no `switch` gigante") chegou ao `dev` enquanto eu trabalhava, e eu
+só a li depois de empurrar o item 2 (`b3a2244`, `a95602c`). O porte está no `switch`; o planejador decide se ele fica (o P1a o
+move junto com a família de shift, por movimento puro) ou se eu o reverto. O item 7 ficou de fora (desempenho espera shader,
+caixa de `1f1ecda`). A ferramenta S16.1 não foi começada. O S15-B8 do parecer S15.60 está corrigido (abaixo).
+
+**Procure antes de construir:** ampliei o caso `[native-spirv-emit]` (`native_mesh.cpp`), o `.env` de S15-D33, os casos de
+shift do S15.38, o executor `s15_mutants.py`, os `mutants.py` de `native-mesh`, a rede `native-lowering-diff` (`hash.cpp`) e o
+padrão de contagem de Smell-D2. O `LogBudget` é novo porque nenhum limitador existente sabe da sessão.
+
+**1. `StageName` para task e mesh (`030b118`; verificado).**
+- **A correção:** os nomes `ts` e `ms`, os da referência. Na varredura do backend, só `StageName` lançava; os outros `switch`
+  de estágio têm `default` que não lança.
+- **Teste:** um programa de task e um de mesh com leitura de cbuf e de storage buffer emitem e validam. Sem a correção, cai em
+  "Invalid stage 7", o mesmo defeito do log. Mutação no executor do harness; P6 idêntico a `7564ed3`.
+- **S15-D24, em parte (`f23deb3`):** a chegada `2026-11-13-ocarina-c5ab548` trouxe os três programas de mesh com o prefixo `uk`
+  (o `StageToPrefix` não conhecia task e mesh). O `.env` deles não tinha estágio, nem o cabeçalho do programa (o `.ash` começa
+  depois dele), nem os registradores e o cabeçalho de primitiva que a tradução de mesh lê. Resultado: **nenhum dos três** dá
+  para traduzir na nuvem.
+  - Agora os dumps usam `ts`/`ms`, e o `.env` ganha esses campos, opcionais (arquivos antigos continuam válidos); três mutações.
+  - O carregador de `ms`/`ts` no caso dos dumps fica para quando chegar um dump com esses campos: sem dado, não há como testá-lo.
+- **Custo:** nenhum fora do mesh.
+
+**2. `SHF.R.U64`, palavra baixa do funil (`b3a2244`, `a95602c`; porte do Fritchii `4f5c531`).**
+- **Smell-D9, passos 1 e 2, só na família de shift:** `MaxwellShift::*` com os nomes do `maxwell.inc`, e `ScratchA` a `ScratchC`
+  para os registradores 250 a 252. As palavras baixadas dos 1.078 programas do zip (com e sem geometria) ficaram idênticas.
+- **O porte:** `right_shift_u64_low`, sete instruções Maxwell que calculam `(low >> s) | (high << (32 - s)) | (high >> (s - 32))`
+  (SHR e SHL dão 0 com deslocamento de 32 ou mais), mais os ramos `0x219` (shift em registrador) e `0x899` (`USHF` com imediato).
+  - O helper escreve os rascunhos antes da última leitura dos operandos, e o destino por último.
+  - Operando nativo na faixa dos rascunhos é recusado, com e sem spills (verificado: "native program uses lowering scratch
+    registers" e "native register shadowing mode").
+- **Testes de valor:**
+  - as palavras do log (`032b7219…`, `09147219…`, `06087899…`, `0a137899…`), com shifts de 0 a 63 e o destino em cada operando;
+  - um verificador só de teste (`ClobbersOperand`), que acusa leitura de operando já sobrescrito;
+  - seis mutações (família `funnel-low-word` de `s15_mutants.py`), todas derrubadas por asserção.
+- **Rede:** nenhum programa aceito antes mudou de palavras, e o de `0x219` passou a ser aceito. Os nove de `0x899` passam do
+  shift e param em outro ponto: **`0x499` (oito) e `0x2bf` (um, `UPOPC`)**, os dois tratados no Fritchii `4f5c531`. Ou seja, o
+  item 2 sozinho provavelmente não tira os 80 draws falhados; falta portar esses dois (hipótese até a rodada; decisão do
+  planejador).
+- **Custo:** sete instruções por `SHF` dessa forma, só nos programas que a usam.
+
+**3. Compute `5161ff6650a3e7dd` (investigação; desenho curto; código só como patch).**
+- **Reproduzido na nuvem** com o `.ash` e o `.env` da chegada nova: "cfg: Failed to track indirect branch", sem nenhuma leitura
+  de cbuf antes. É forma, não dado.
+- **Causa (verificado nas palavras do `.ash` e em `indirect_branch_table_track.cpp`):** o rastreador do CFG do Maxwell aceita só
+  a sequência `IMNMX` → `SHL` → `LDC` → `BRX`. Nesse compute, antes do `BRX`, aparecem:
+  1. `IMNMX R19, R41, 4`;
+  2. **três `XMAD` e um `ISCADD`** (o `multiply_low` do nosso lowering para `IMAD R19, R19, 4, RZ`);
+  3. `LDC R26, c[0x1][R19]` e `BRX R26`.
+  O rastreador não reconhece a multiplicação e lança.
+- **Referência:** o rastreador do Fritchii é idêntico ao nosso; a diferença está no lowering. O Fritchii `4f5c531` baixa `IMAD`
+  por potência de dois, com somando zero, como **um `SHL`** ("also the form Eden's jump-table tracking expects").
+- **Por que não está no `dev`:**
+  - muda as palavras baixadas de **13 programas do Ocarina** no zip (nenhum de outro jogo; mesmo valor, aceitação igual), o que
+    conta como mudar a geração de código de vários programas (`AGENTS.md` 2);
+  - S16.2.1 segura forma nova no `switch` antes do P1a;
+  - o `tempo` remoto guarda um braço de A/B de outra sessão, que não sobrescrevi.
+  O commit pronto, com o teste, está em `docs/history/s15-61-imad-shl.patch` (aplicar com `git am`).
+- **Desenho curto, para revisão:**
+  - **(A, recomendada)** como a referência: no `case 0x824`, `IMAD Rd, Ra, 2^k, RZ` vira `SHL Rd, Ra, k`
+    (`MaxwellShift::ShlImmediate`). Valor igual para todo operando, e uma instrução no lugar de quatro.
+  - **(B)** o rastreador aceitar também `XMAD`×3 + `ISCADD` como multiplicação por constante. Não muda palavra de programa
+    nenhum, mas muda a regra do rastreador, caminho comum de todos os jogos, e deixa uma forma só nossa, sem referência.
+- **Teste do patch:**
+  - o valor de `IMAD` por 2, 3, 4, 8, 16 e 2^31 (o 3 continua em `XMAD`);
+  - as palavras reais do `5161ff…` em volta do `BRX`, com a multiplicação baixada pelo lowering novo, rastreadas pelo
+    `TrackIndirectBranchTable` real (cinco entradas, cbuf 1). Falha sem a mudança.
+- **O que a rodada confirma:** a linha do `5161ff…` some e, pelo M0, a sombra volta (hipótese).
+- **Custo:** nenhum por draw; menos instruções nos 13 programas.
+
+**4. Tabela em buffer de 180.225 elementos com índice variável (investigação; rascunho; sem código de produção).**
+- **O que se sabe (verificado no log `212449`, 298 s):** uma combinação de programas do Ocarina foi recusada três vezes por uma
+  tabela de 5.767.200 bytes (passo 32, campo 16, 180.225 elementos), acima do teto de 16.384, porque o índice do registro não é
+  o mesmo no draw inteiro. É o mesmo buffer de materiais de S13.23, agora lido com índice que varia dentro do draw.
+- **Qual programa e qual expressão de índice: não dá para dizer.** A linha de erro não nomeava os programas, e o tratador de falha
+  dumpa todos os estágios misturados aos outros dumps. `9d0157f` acrescenta à linha o hash da chave e o `unique_hash` de cada
+  programa; a próxima rodada com dump diz qual é.
+- **Referência (lido em `texture_pass.cpp` da tag `fritchii-v5.8.4`, `MakeInst`):** quando o handle não dá para calcular por draw,
+  o Fritchii **não** liga a tabela. Ele cai na busca antiga por um handle em cbuf ("at least gives the shader a texture"), uma
+  aproximação sem prova de que a textura é a certa.
+- **Formas, pelo custo:**
+  - **(a) Tabela ligada uma vez por geração de escrita:** decodificar os 180.225 registros só quando o rastreador de memória
+    disser que a faixa mudou (a ideia do CQ3, `perf-ledger.md` 9.2), e reaproveitar a faixa do descriptor buffer entre draws.
+    Por draw, só o deslocamento; por mudança, a decodificação que custava ~7 ms (S13.23). Memória: uma cópia por tabela, não por
+    pipeline (a de S13.23 chegou a 15 GB).
+  - **(b) A aproximação da referência,** declarada (`AGENTS.md` 4.1) e com contador: barata, mas a textura pode sair errada.
+  - **(c) Prova de faixa do índice** (um `IMNMX` ou outra expressão limitada) para ligar só `[min, max]`. Depende da expressão,
+    que ainda não se sabe.
+- **Encaixe:** (a) consome o cache de tabelas decodificadas do S13c (`CompactTextureTable`) com a chave de geração do CQ3, sem
+  estrutura paralela.
+- **Medida que decide:** com o programa nomeado, a expressão do índice decide se (c) cabe. Depois, no Ocarina: quantas vezes por
+  segundo a tabela muda (o S13.24 viu 100% de bytes iguais) e o tempo por draw com (a).
+- **Recomendação provisória:** (a), se a tabela quase não mudar; (b) como mitigação só se (a) passar do orçamento.
+
+**5. `assert texture format=0` (`d8fda7a`).**
+- **Quem lê o formato:** três chamadores leem o formato de um descritor: a imagem (`ImageInfo`), a vista (`PixelFormatFromTIC`) e
+  a tradução de shader (`ConvertTexturePixelFormat`). O log não diz qual deles foi; pelo contexto (logo depois de linhas
+  `[BufferTexture]`), parece ser a tradução (hipótese).
+- **A mudança:** a função passa a receber a origem, e formato 0 é contado por origem e avisado nas 8 primeiras vezes de cada uma,
+  depois em potências de dois, com o total. O formato lido continua `A8B8G8R8_UNORM`, e os outros formatos desconhecidos mantêm
+  o assert. Teste e duas mutações.
+- **Se a imagem perde algo, a rodada diz pela origem:** na tradução, muda só a suposição de formato do shader; numa imagem, os
+  dados seriam lidos num formato inventado.
+
+**6. Smell-D4 (`0e34cce`).**
+- **O mecanismo:** `common/log_budget.h` tem uma geração de sessão, que sobe em `BackStats::BeginSession` antes de existir
+  produtor, e o `LogBudget`, que guarda geração e contagem num atômico e loga as primeiras N ocorrências e depois as potências de
+  dois.
+- **Primeiro uso:** o "Storage buffer failed to track" passa de uma linha por acesso (3.661 numa partida) a uma por programa, com
+  a contagem, sob orçamento por partida.
+- **Teste:** três casos, em `-O2` e TSan, e três mutações. Os outros limitadores migram quando o código deles for tocado.
+- **Custo:** uma leitura atômica e um compare-exchange, só quando o aviso acontece.
+
+**Delta de S15-B8 (`1026d31`):** o parser do `.env` recusa a mesma palavra de cbuf dada duas vezes e qualquer conteúdo depois do
+`end` (linhas em branco são aceitas), com erro que nomeia a linha. São dois casos novos em `[shader-dump-env]` e uma mutação por
+guarda, as duas derrubadas.
+
+**Medido sobre S15-D34 (para a decisão do planejador):** o caso dos dumps sobre o zip inteiro, agora com os `.env` reais da
+chegada nova, dá **126 computes, 89 com `.env`, 55 falhas**:
+- **54** por "constant read the emulator did not make": a tradução lê cbuf que o `.env` não tem, porque o dump de compute
+  bem-sucedido vem antes de `TranslateProgram`;
+- **1**, o `5161ff…`.
+A leitura estrita acusa o furo em vez de inventar zero, como o parecer disse.
+
+**Harnesses (sobre `1026d31`; o `native-mesh` sobre `030b118`, porque os outros itens não tocam o backend):**
+- `native-mesh-harness`: 11 casos, 4.224 asserções, 13 módulos válidos, P6 idêntico a `7564ed3`; mutações 10 de 10.
+- `ir_suite`:
+  - `[native-funnel]`: 2 casos, 2.193 asserções;
+  - `[shader-dump-env]`: 1 caso, 25 asserções;
+  - `[texture-format-origin]`: 1 caso, 27 asserções;
+  - `[storage-ranges]` e `[storage-write-extent]`: 12 casos, 866 asserções;
+  - `[native-jump-table]` (só no patch): 1 caso, 52 asserções.
+- `native-shader-harness/run.sh`: 4 casos, 104 asserções.
+- `log_budget.cpp`: 3 casos, 26 asserções, em `-O2` e TSan.
+- **Mutações por asserção:** `funnel-low-word` 6 de 6, campos opcionais do `.env` 3 de 3, S15-B8 2 de 2, formato 0 2 de 2,
+  `LogBudget` 3 de 3.
+- **Rede `hash.cpp`** sobre os 1.078 programas nativos do zip: com os nomes, palavras idênticas; o porte só acrescenta aceitos;
+  o patch muda 13 programas.
+- `msvc-check`: 0 achados em cada commit.
+
+**Não compila na nuvem:** `shader_environment.cpp`, `vk_pipeline_cache.cpp`, `back_thread_stats.cpp`, `format_lookup_table.cpp`,
+`image_info.cpp` e `util.cpp` (todos verificados pelo `msvc-check`), e o `tests.exe` com os casos novos.
+
+**Só o Windows confirma:**
+- `[Mesh] pipelines` acima de zero, sem `Invalid stage 8`, e a porta e as heras aparecendo;
+- os draws falhados de `SHF` (devem sobrar os de `0x499`/`0x2bf`);
+- as linhas novas: os programas da recusa de tabela, formato 0 por origem, e "Storage buffer failed to track" por programa;
+- com o dump ligado, os `ms`/`ts` com o `.env` novo;
+- com o patch do item 3 aplicado, a linha do `5161ff…` sumindo.
+
+### S15.62 Parecer do diff S15.61, do delta de S15-B8 e do desenho curto do item 3 sobre `f4829d3` (revisor, 2026-11-13)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Peças: `030b118..1026d31` (itens 1, 2, 5 e 6 de S15.59 e o delta de
+S15-B8), o desenho curto do item 3 (`history/s15-61-imad-shl.patch`) e o rascunho do item 4. S15-B8 fechado.
+
+- **Delta de S15-B8 (`1026d31`): fechado.** Sonda descartável sobre o `shader_dump_env.h` real, seis entradas: controle
+  aceito; a mesma palavra de cbuf duas vezes recusada com valor diferente e com valor igual ("constant buffer word read
+  twice", com a linha); conteúdo depois de `end` recusado; só linhas em branco depois de `end` aceito; `stage` duas
+  vezes recusado. Os campos opcionais novos (estágio, cabeçalho, estado de mesh) entram no máximo uma vez e com o
+  número exato de palavras (verificado por leitura e pela sonda).
+- **Item 1 (`030b118`, `f23deb3`):** `StageName` devolve `ts` e `ms`; `StageToPrefix` idem; `AddGraphicsDumpState` grava
+  estágio, cabeçalho e, em task e mesh, os três registradores e o cabeçalho de primitiva (verificado). O carregador de
+  `ms`/`ts` no caso dos dumps não existe ainda, como o relato diz: S15-D24 continua aberto nessa parte.
+- **Item 2 (`b3a2244`, `a95602c`):** conferi `right_shift_u64_low` instrução a instrução: `(low >> s) | (high << (32 -
+  s)) | (high >> (s - 32))`, com o zero do `SHR`/`SHL` do tradutor Maxwell para deslocamento de 32 ou mais (comparação
+  sem sinal, então o negativo também). Dá certo para `s` de 0 a 63, inclusive 0 e 32 (verificado por leitura; os casos
+  de valor são do codador). Os rascunhos A e B são escritos antes da última leitura de `low`, `high` e `shift`; a forma
+  uniforme passa o imediato em C. Os nomes das codificações não mudam palavra nenhuma (rede relatada, não repetida).
+- **Item 5 (`d8fda7a`):** o formato devolvido para o descritor de formato 0 é o mesmo de antes (o fim da função já
+  devolvia `A8B8G8R8_UNORM` depois do assert); muda só o rastro, por origem (verificado).
+- **Item 6 (`0e34cce`):** `LogBudget` guarda geração e contagem num atômico com compare-exchange; a geração sobe em
+  `BackStats::BeginSession`, que `core.cpp` chama sempre, com ou sem estatísticas (verificado).
+- **Item 3, desenho curto: forma A aprovada.** `IMAD Rd, Ra, 2^k, RZ` como `SHL Rd, Ra, k` dá o mesmo valor em 32 bits
+  para qualquer operando, é a forma da referência e não toca o rastreador de desvio indireto, que é caminho de todos os
+  jogos. A forma B deixaria no rastreador uma regra só nossa. O patch condiciona ao somando `RZ`, ao multiplicador
+  potência de dois maior que 1 e à mesma máscara do ramo de multiplicação que já existe (verificado no patch). Os 13
+  programas do Ocarina que mudam de palavras ficam declarados na entrega do commit.
+- **[D] S15-D36: o item 3 é imagem e passa à frente da regra "nada novo no `switch`" de S16.2.1.** São sete linhas num
+  `case` existente, e o item é o suspeito da sombra (`AGENTS.md` 1: imagem antes de estrutura). Alternativa: aplicar o
+  patch agora, e o P1a o move junto com a família, por movimento puro. O mesmo vale para o `SHF` do item 2, que já
+  entrou: reverter para reaplicar depois custa uma rodada e não muda o resultado.
+- **[D] S15-D37: o item 2 sozinho não tira os 80 draws falhados** (relato: os nove programas de `0x899` param depois em
+  `0x499` e `0x2bf`). Alternativa: portar os dois antes de pedir a rodada, ou a rodada sai sabendo que a contagem de
+  draws falhados não é critério dela.
+- **[D] S15-D38: deslocamento de 64 ou mais na forma de registrador dá 0.** O comentário do ramo de imediato diz que o
+  hardware prende o U64 em 63; com registrador, o nosso resultado seria 0 e o do console `high >> 31` (hipótese; a
+  referência faz igual). Alternativa: dizer no comentário que é suposição, e contar se um dia houver executor que veja.
+- **[D] S15-D39: o limitador do formato 0 nasceu no molde antigo.** `null_texture_formats` é global do processo com o
+  seu próprio "primeiros 8", um commit antes de o `LogBudget` existir; a segunda partida não ganha os avisos.
+  Alternativa: trocar pelo `LogBudget` (um por origem) quando o arquivo for tocado, mantendo o total por origem.
+- **[D] S15-D40: a linha "Storage buffer failed to track" não diz qual programa.** S15.59 pedia contador por programa;
+  a linha traz a contagem do programa, mas não o identifica (o passe não tem o hash). Alternativa: o chamador que tem
+  o `unique_hash` escreve a linha, ou o passe devolve a contagem em `Info` e o cache de pipelines a nomeia.
+- **S15-D34, com a medida do relato (54 de 89 `.env` de compute sem as leituras da tradução):** deixa de ser hipótese.
+  Enquanto o dump de compute bem-sucedido sair antes de `TranslateProgram`, mais da metade do corpus não reproduz na
+  nuvem. Recomendo ao planejador ordenar a correção antes do próximo dump pedido ao usuário.
+- **Rascunho do item 4 (tabela de 180.225 elementos com índice variável):** sem [B]; é rascunho sem a expressão do
+  índice. A forma (a) é a que encaixa no contrato do S13c e na chave de geração do CQ3. A forma (b), se entrar, é
+  mitigação de 4.1 e precisa das obrigações de lá (evidência, contador, como voltar). A medida "quantas vezes a tabela
+  muda por segundo" decide, como o rascunho diz.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura do diff inteiro e do patch; a sonda do parser acima (C++20, cabeçalho real, descartável). Procura
+prévia: `[shader-dump-env]` e o parser existentes; nada novo criado. **Não rodou:** harnesses, mutações, rede `hash.cpp`
+e `msvc-check` do relato (contagens conferidas com o `validation-log.md`; sem divergência que pedisse repetir); o
+patch do item 3 não foi aplicado nem testado por mim; sem MSVC, driver nem jogo. Próximos ids: S15-B9 e S15-D41.
+
+### S15.68 Relato: a causa das cunhas do mesh (codador, 2026-11-13; `f3023d0`, `6f846c6`)
+
+Pedido do usuário: achar o defeito de S15.64 e S15.67, que a outra sessão não tinha achado.
+
+**Causa (verificada no IR dos programas do dump e no código; a imagem só o Windows confirma):**
+- **Onde está:** os mesh `7acc35b0013df7e1` e `bcee6794ad3e574d` (chegada `2026-11-13-ocarina-2a4a2cf`) têm cada um 18
+  sequências do funil de 64 bits baixadas por `right_shift_u64_low` (`a95602c`). A primeira é a palavra `032b7219` do log de
+  `c5ab548`. Com essas sequências, os programas desempacotam os índices compactados dos triângulos de cada pedaço, com
+  largura de bits variável.
+- **O defeito:** o tradutor de `SHR` (`integer_shift_right.cpp`, herdado do yuzu) trata deslocamento de 32 ou mais como
+  `resultado < 0 ? −1 : 0`, mas esse `resultado` é um `OpShiftRightLogical` de 32 ou mais, que o SPIR-V não define. A GPU
+  NVIDIA usa `deslocamento & 31`. Assim, um deslocamento de `0xffffffe0` mantém o operando, e se ele é negativo sai −1.
+- **Onde o funil quebra:** em `s = 0`, o termo `high >> (s − 32)` dá −1 sempre que a palavra alta tem o bit de cima ligado.
+  O índice cujo campo começa numa fronteira de 32 bits sai `0xff` (a máscara) e aponta para um vértice que nenhuma lane
+  escreveu. O epílogo publica 64 vértices lidos da memória de workgroup, que o Vulkan não zera, e o vértice não escrito traz o
+  que o grupo anterior deixou. Isso explica a cunha até uma posição lixo, que muda a cada quadro, em todo objeto de mesh.
+- **Por que só a partir desta semana:** antes de `a95602c` esses programas eram recusados (`SHF.R.U64`), e antes de `030b118`
+  nenhum mesh desenhava. (Refinado em S15.71: o `a95602c` destrava exatamente esses dois meshes; outros meshes já desenhavam
+  sem cunhas desde `030b118`.) O helper do Fritchii pressupõe o `SHR` corrigido da referência, que nós não tínhamos.
+- **Retirado:** a hipótese de S15.64 sobre lanes que não escrevem os vértices. O fluxo do `7acc35b0` é linear até as escritas,
+  e cada lane escreve os vértices `min(N−1, lane)` e `min(N−1, lane+32)`, no mesmo layout que o epílogo lê. A emissão (epílogo,
+  acessos ao stage buffer) foi comparada com a do Fritchii `4f5c531` e equivale à nossa.
+
+**Correção (`f3023d0`; porte do Fritchii `4f5c531` `integer_shift_right.cpp`):** sem `.W`, deslocamento de 32 ou mais dá 0, ou
+`x >> 31` no `SHR.S32`. O valor não sai mais do deslocamento indefinido.
+- **Teste:** a máquina escalar de teste ganhou um modo que desloca como o hardware (`& 31`), e os casos do funil rodam nos dois
+  modos. Sem a correção, falham com `0xffffffff == 0`; com ela, passam.
+- **Suíte do tradutor inteira, caso a caso, com e sem a correção (450 casos):** só os dois casos do funil mudam, de falha para
+  sucesso. Os outros 448 dão o mesmo resultado, inclusive as três quebras antigas (dois `SIGSEGV`, um `abort`), iguais nos dois.
+- **O que muda nos outros jogos:** qualquer `SHR` sem `.W` com deslocamento de 32 ou mais, operando negativo e
+  `deslocamento & 31 == 0` dava −1 e agora dá 0. É a semântica do Maxwell e o que a referência faz. Se outro jogo dependia do −1,
+  era de comportamento indefinido.
+
+**Caso de dumps de task e mesh (`6f846c6`; S15-D24):** carrega `*_ms.ash`/`*_ts.ash` com o `.env` (estágio, cabeçalho, estado
+de mesh), traduz e emite. `EDEN_NATIVE_IR_DUMP` grava o IR, que foi o que levou à causa. Na chegada `2a4a2cf`, os 13 programas
+de task e mesh traduzem, emitem e passam no `spirv-val`.
+
+**Só o Windows confirma:** as cunhas sumirem; a porta, as heras, o cesto e o gorro aparecerem. A sombra é outro defeito (S15.67)
+e não muda com isto.
+
+### S16.5 Parecer do plano sobre `e40bd75a` (revisor, 2026-11-13)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Peça: S16.0 a S16.4, com a ordem revista em S16.2.1.
+O plano serve à compatibilidade pedida, preserva nossas correções conhecidas e concentra as novas formas em consumidores
+do contexto comum. A extração transversal vem antes do piloto; o porte por família mantém a revisão pequena. Esta
+aprovação é do plano: o contrato concreto do contexto e o diff do piloto ainda passam juntos pelo revisor, como previsto.
+
+- **[D] S16-D1: hash do zip é evidência parcial de movimento puro.** `tools/native-lowering-diff/hash.cpp` resume palavras,
+  offsets, tamanho e textura requerida, imprimindo aceitação/erro; não compara todos os campos de `LoweredProgram`
+  (`uniform_floor_needed`, offsets de erro, contadores e modo/recusa de barreiras). Também fixa spills ligados,
+  endereço `0x1000` e fallback de barreiras quando compilado com ele. Alternativa: ampliar a ferramenta existente para
+  comparar o resultado completo nos modos usados pelos consumidores, e manter os testes das formas que não estão no zip.
+  Registrar hashes iguais como resumo, sem chamá-los de comparação literal de todas as palavras e contratos.
+- **[D] S16-D2: instrução isolada não define a cobertura de uma forma contextual.** Uniformes, controle e relocação podem
+  aceitar ou recusar conforme o programa; a lista separada já prevista é necessária. Alternativa: a tabela S16.4 distingue
+  cobertura isolada, por programa e só por leitura da referência; não declarar paridade completa a partir do corpus.
+  O verificador de colisões, previsto só para teste, ganha caso que falha com rascunho sobre operando e não muda recusas
+  de produção num commit rotulado movimento puro.
+- **[D] S16-D3: saída idêntica não demonstra custo zero de tradução.** Extração/tabela pode mudar alocações, inlining e
+  tempo de compilação; a equivalência só protege o trabalho gerado. Alternativa: usar `translate_profile`/medida do mesmo
+  corpus para o custo da tradução e deixar a ausência de regressão em jogo para a rodada que já acontecerá. Não há
+  regressão medida que bloqueie o plano.
+- **Fora do diff:** nada.
+
+**Rodou:** só leitura do plano, `LoweredProgram`, ferramenta de comparação e estruturas existentes.
+**Não rodou:** corpus, harness, mutação, MSVC ou jogo: não há implementação nova nesta peça. Próximos ids: S16-B1/D4.
+
+### S16.22 Relato: passada de paridade de sombra contra a referência (M15, M18) (codador; 2026-11-13; `8a335a5d` e o commit deste relato)
+
+```text
+Item: S16.20.2, guarda 3 (passada de paridade de sombra), sobre M15 e M18. Commits: `8a335a5d` (ferramenta) e o deste relato. Relato: `native-shader-gaps.md` S16.22.
+Harnesses: nenhum (ferramenta de investigação, não harness). Passada sobre os 1.420 nativos do zip extraído, nos dois modos de barreira, na ponta (`a073016b`, lowering igual ao de `0332423`) e em `29cdf14f`; controle negativo em `29cdf14f`: 175 instruções `ISBEWR` em 10 programas no balde (a); na ponta, 0. `drv.cpp` e `hash.cpp` passam a ler pelo `corpus.h`: saída idêntica byte a byte antes e depois (drv nas duas árvores, com e sem `LOWERING_DIFF_ALL`; hash com `-DBARRIER_NOOP_FALLBACK`).
+Mutações: nenhuma (sem teste novo ou mudado); a sensibilidade da ferramenta é o controle em `29cdf14f` e 10 programas sintéticos (abaixo).
+msvc-check: não rodou: nada sob `src/` mudou.
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: nada (ferramenta).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (nenhum código do emulador).
+Lacunas locais decididas: leitor comum `corpus.h`; fronteira da reserva por sonda com o `LowerToMaxwellPass` real; tabela da referência lida chamando o `PrepareRegisterPressure` dela; regra de campos do laço da referência extraída do fonte (detalhes abaixo).
+Parei por: fim da entrega.
+```
+
+**O que a ferramenta faz.** `tools/native-lowering-diff/shadow_parity.sh <dump> <src da referência> [<árvore>]` compila duas unidades e
+roda o binário sobre a pasta extraída, com `barrier_noop_fallback` ligado (o modo do emulador, `s1g0b1`) e desligado (`s1g0b0`); spills
+ligados, sem geometria, sem armadilhas verificadas, endereço de código 0 (os três como o `drv.cpp`). Para cada programa e cada
+instrução nativa:
+- **o nosso comportamento, observado no resultado real** (`shadow_parity.cpp`): aceito ou recusado (deslocamento e motivo); **sombreado**
+  quando a faixa de saída da instrução (`source_instruction_offsets`) começa com a palavra de prefixo do `PrepareRegisterPressure`
+  (`NativeRegisterCopy` para o banco 2; nenhum outro produtor; conferido: 0 palavras dessas fora do início de uma faixa); **a fronteira
+  da reserva**, que o resultado não expõe: o programa é baixado de novo pelo `LowerToMaxwellPass` real, com o piso uniforme final e o
+  modo de barreira da primeira passada (o mesmo laço de `LowerToMaxwell`; conferido: a última passada sai igual ao resultado em todos os
+  programas), atrás de uma instrução de sonda (opcode `0xfff`, sem caso em lista nenhuma) cujos bits 16-23 nomeiam Rk; o passe a recusa
+  em 0 com "native register shadowing mode" se Rk está na reserva e com "unsupported native opcode" se não; busca binária em k. Sonda
+  que responde outra coisa é contada (0 nas duas árvores). Nada do código do emulador mudou para isso;
+- **o oráculo**, a tabela da referência (`fritchii-v5.8.4`, `4f5c531`): `pressure_probe.h` lê qualquer `PrepareRegisterPressure`
+  chamando-o (campo 16, 24, 32 ou 64 com R200 e os outros em RZ: declarado se for reescrito; extensão = o menor c com o campo em R200-c
+  ainda aceito, porque as duas implementações recusam o operando que começa abaixo da fronteira e entra nela); a regra de campos do laço
+  `requires_shadow` dela (bits 16, 24 e 64 sempre; 32 nas formas de registrador e na lista dela; nada no `0x81c`) é extraída do fonte
+  por `shadow_parity.py extract`, que falha se não achar o laço ou a lista. Lista lida: `0xb60 0xb66 0xb6c 0xf6c 0x986 0x987 0xf66 0x988
+  0x927 0x9a8 0x98e 0x59f`. Operando do oráculo = declarado na tabela dela e olhado pelo laço dela, com **a nossa** fronteira;
+- **baldes:** (a) aceito, sem sombra, operando do oráculo começando na reserva; (a2) sombreado, mas um operando do oráculo na reserva
+  falta na **nossa** tabela (deduzido da nossa tabela, não observado); (b-ref) e (b-ours) aceito, sem sombra, operando que começa abaixo
+  da fronteira e entra nela, pelas extensões da referência e, separadamente, pelas nossas onde a nossa tabela tem o opcode; (c) recusado
+  aqui com operandos na reserva que a tabela da referência sombrearia (todos declarados, nenhum cruzando); (d) aceito, nenhuma das duas
+  tabelas tem caso, e um campo candidato tem valor na reserva; (e) sombreado aqui e não lá (`e-none`: nenhum campo que o laço dela olha
+  está na reserva; `e-refuse`: a tabela dela recusaria); mais `shadowed`, a lista do que sombreamos, como contexto.
+
+**Procurado e reaproveitado:** `drv.cpp` (o mesmo `LowerToMaxwell` com os mesmos argumentos), `hash.cpp`, `run.sh` e `modes.sh` da mesma
+pasta (o build `-DEGLANTINE` com o `src` da referência no caminho de inclusão, aqui numa unidade separada) e o laço de piso uniforme de
+`LowerToMaxwell`. O leitor da pasta, que `drv.cpp` e `hash.cpp` repetiam, virou `corpus.h` (`ForEachNativeProgram`) e é usado pelos três;
+nenhum leitor paralelo.
+
+**Resultado na ponta (medido, uma passada por modo; 1.420 programas, todos aceitos com o fallback ligado, 1.368 sem ele; as 52 recusas
+sem o fallback são as do modelo de tokens, os mesmos 52 que vão ao modo NoOp; fronteiras observadas: R220 em 1.351 programas, R200 em 38,
+R184 em 16, R248 em 15; 6.952 instruções sombreadas em 18 programas nos dois modos):**
+
+| Balde | `s1g0b1` (emulador) | `s1g0b0` | Em `29cdf14f` (`s1g0b1` e `s1g0b0`) |
+| --- | --- | --- | --- |
+| (a) vazamento | **0** | **0** | **`0x927` (ISBEWR): 175 instruções, 10 programas**, campo 32 (ex.: `0400486024dec000_native_115bceaf00_rejected_at_4e70.bin` @`4f40` R229, `…115bcf8100_rejected_at_4e70.bin` @`4f40` R229) |
+| (a2) sombreado sem o operando na nossa tabela | 0 | 0 | 0 |
+| (b-ref) cruzamento, extensões da referência | 0 | 0 | 0 |
+| (b-ours) cruzamento, nossas extensões | 0 | 0 | 0 |
+| (c) recusado aqui, sombreado lá | 0 | 0 | 0 |
+| (d) desconhecido às duas tabelas, valor na reserva | 7.772 instruções em 1.377 programas, só no campo 32 (tabela abaixo) | 6.784 em 1.326 | iguais à ponta |
+| (e) sombreado aqui, não lá | 0 | 0 | 0 |
+| `shadowed` (contexto) | 6.952 em 18 programas | 6.952 em 18 | 6.777 em 18 (os 175 `ISBEWR` a menos) |
+
+Os 10 programas do controle são exatamente os de S16.20 e S16.21 (`115bceaf00_…_4e70`, `115bcf8100_…_4e70`, `115bd7da00_…_5680`,
+`115be92400_…_5680`, `115beeaf00_…_4e70`, `115bef8100_…_4e70`, `115bf7da00_…_5680`, `115c092400_…_5680`, `115c4f8100_…_2b0`,
+`115c692400_…_250`), e os 175 são os stores que o porte passou a sombrear (na ponta, `0x927` aparece em `shadowed` com 175 instruções
+nesses 10 programas). Para TXD, ATOMG, RED e STS a expectativa de zero se confirma na ponta; em `29cdf14f` eles também não vazam no zip
+(S16.20 já dizia que os registradores desses opcodes no zip não caem na reserva).
+
+**Balde (d) na ponta, `s1g0b1`, por opcode** (instruções / programas; dois exemplos): `0x947` 5.039 / 1.311 (`…1147ada600_rejected_at_420.bin`
+@`940` valor 240; `…11482d9200_rejected_at_3c0.bin` @`b90` 224); `0x945` 1.937 / 1.018 (`…114992d600_brx_stage0.bin` @`1660` 240;
+`…114992d600_rejected_at_ab0.bin` @`1660` 240); `0x949` 259 / 231 (`…114997d000_brx_stage0.bin` @`2310` 224); `0x811` 229 / 37
+(`…114992d600_brx_stage0.bin` @`6520` 224); `0x890` 148 / 34 (`…11482d9200_rejected_at_3c0.bin` @`470` 253; `…115ba4c600_rejected_at_410.bin`
+@`14f0` 192); `0x822` 118 / 59 (`…1151502400_brx_stage4.bin` @`1af0` 235); `0x88c` 21 / 19 (`…115ba4c600_rejected_at_410.bin` @`8a0` 240;
+`…115ba71200_rejected_at_410.bin` @`820` 240); `0x892` 21 / 19 (`…115ba4c600_rejected_at_410.bin` @`6b0` 240). Soma: 7.772. Os outros
+opcodes de forma imediata (`0x820`, `0x823`, `0x423`, `0x80b`, `0x80c`, `0x809`) não entram porque a tabela da referência tem caso para
+eles (sem o campo 32). Todos os nomes de arquivo
+começam com `0400486024dec000_native_`. **Este balde não distingue registrador de imediato.** Como o nosso laço olha os bits 16, 24 e 64
+de toda instrução e recusaria sem caso na pressão, uma instrução aceita só cai aqui pelo campo 32, e todos os opcodes acima têm forma não
+registrador nos bits 9-11: `0x8xx` (forma com imediato de 32 bits nos bits 32-63) e `0x94x` (desvios, deslocamento nos bits 32-63).
+Leitura (hipótese, não conferida opcode por opcode no decodificador): são imediatos e deslocamentos, não registradores.
+
+**Sensibilidade dos baldes (b), sintética (sessão, não commitada).** Dez programas de fronteira R220 copiados com um operando de vários
+registradores movido para R219: o TXD (`0xb6c`, gradientes R219..R222, `…115d026000_brx_stage4.bin` @`1320`) é **aceito sem sombra nem
+recusa** e cai em (b-ref) e (b-ours), o que confirma M18 para o TXD como mecanismo (o zip não tem a forma); `0x381`, `0x825` (campos 16 e
+64), `0x981`, `0x984`, `0x98e` (campo 24), `0x321` e o AST (`0x322`, num teste anterior) são **recusados** pelas guardas próprias de cada
+caso; `0x986` e `0x388` foram aceitos sem evento porque a instrução escolhida tinha um componente só (nenhum cruzamento). Não há programa
+do zip em que (b) ocorra.
+
+**Limites (ditos também no cabeçalho da ferramenta):** o oráculo é a tabela escrita à mão da referência, que pode estar errada ou
+incompleta também; as fronteiras de reserva dos dois lowerings diferem (a da referência é 246 ou a base do banco uniforme alto, e a
+pressão dela recusa fronteira acima de 246), por isso a nossa é usada dos dois lados e a tabela dela é lida com uma fronteira de sonda
+(R200), independente do valor; o zip não tem programa nativo do Fire Emblem nem do Pokopia (M11): 1.385 do Ocarina, 33 do Bananza e 2 de
+`040077201be50000`; das instruções de um programa recusado só a recusada é observável (o resultado é limpo); as armadilhas verificadas e o
+endereço de código do emulador não entram (como no `drv.cpp`); a extensão lida pela sonda supõe que a contagem de cada caso dependa só dos
+bits que não são campo de registrador (vale para as duas tabelas lidas: bits 61, 72-75 e 90).
+
+**Decisões locais.** (1) A unidade da referência é compilada com `-DAmpere=AmpereRef`: os dois `register_pressure.h` definem o mesmo
+`Shader::Ampere::PrepareRegisterPressure` inline e o ligador manteve um só para os dois chamadores na primeira passada (a primeira saída
+leu a nossa tabela dos dois lados, e o controle em `29cdf14f` deu zero; foi assim que o defeito apareceu). (2) A sonda da fronteira usa o
+`LowerToMaxwellPass` público em vez de reproduzir o cálculo de `register_limit`. (3) A regra de campos do laço da referência é extraída do
+fonte, não copiada: muda junto se a referência mudar, e a extração falha alto se o texto mudar de forma.
+
+**Como rodar:** `python3 -I tools/dumps/shader_zip.py extract <pasta>` e depois
+`sh tools/native-lowering-diff/shadow_parity.sh <pasta> <checkout da fritchii-v5.8.4>/src` (13 s aqui); para o controle,
+`git worktree add <wt> 29cdf14f` e o mesmo comando com `<wt>` no terceiro argumento. Listas por instrução em
+`$SHADOW_PARITY_OUT/events_b1.txt` e `events_b0.txt` (padrão `/tmp/native-shadow-parity`).
+
+**Fora do escopo, observado:** nada novo além do que a tabela traz. O balde (d) é grande e quase todo de imediatos; se o planejador quiser
+transformá-lo em lista útil, o próximo passo é a guarda 2 de S16.20.2 (o verificador que troca o campo e decodifica a saída), que separa
+registrador de imediato sem depender de tabela. A linha M18 de S16.9 não foi mexida (não é minha); a medida pedida lá é esta: zero
+ocorrências no zip, mecanismo confirmado por um caso sintético de TXD.
+
+### S16.47 Parecer dos diffs integrados e de compute_write_order sobre `84d19a3` (revisor, 2026-11-14)
+
+**Veredito:** código das peças S16.17/21/26/28/30/33/38/45 `aprovado`, exceto M17 (parecer 7.9.53).
+A ferramenta de prova da reestruturação fica **`bloqueado` por S16-B1**. Aprovação de código não encerra a
+reestruturação inteira enquanto sua prova ainda puder aceitar execução incompleta.
+
+- **[B] S16-B1: `proof.sh` dá sucesso depois de falha do analisador.** (Verificado)
+  `tools/native-lowering-diff/proof.sh:29` perde o retorno de `hash` no pipeline com `sort`; linhas 30–37
+  aceitam qualquer quantidade positiva e podem anunciar igualdade de dois arquivos parciais. Controle dirigido
+  pelo `CXX` do próprio script: executável imprime uma linha e sai 42; geração sai 0 e comparação sai 0,
+  `EQUAL to the baseline`, com apenas um dos 12 modos. **Fecha quando:** falha do produtor da prova é recusada
+  explicitamente, nenhuma prova parcial é publicada/aceita, há conferência de completude dos modos por programa
+  e testes do wrapper distinguem sucesso, falha depois de saída parcial e entrada vazia. Conferir a mesma perda
+  em `modes.sh` no delta. Não exige repetir corpus sem suspeita de integridade dos artefatos existentes.
+- **Lowering/guardas, leitura favorável:** `Program` por passe e `Context` por instrução; despacho com duplicata
+  recusada em compilação; modo de forma explícito; declaração de operandos alimenta decisão e reescrita; `Reg`
+  recusa campo ausente e span na reserva; guardas de SHFL/SUST/M18 não emprestam formas não provadas; epílogo
+  confere erro adiado inclusive em `Finished`. M15 protege dados do ISBEWR. A regra de cache foi aplicada pelo
+  planejador depois da corrida G. Os hashes por commit e corpus capturado são relato, não prova formal universal.
+- **H2a/H3/M-2 e M16:** contadores são por tradução; não afirmam leitura executada de OpUndef. Compute sem
+  subgrupo recusa; dobras IMul por 0/1 e metades só na aritmética correta e respeitando usuários de flags.
+- **Host/fatos e leitor de cache:** mapeamento da réplica com limites declarados (Vulkan ≥1.3 e ramo NVIDIA);
+  cache lido como dados, com tamanhos/versão conferidos e recusa explícita. Não equivale a emulação das APIs.
+- **Chaves de bissecção, aprovadas por leitura:** alias-copy upload, instance-loop e depth-compare guardam a
+  escolha ao construir o dono, sem nova leitura de política por draw; padrão preservado. O modo de upload
+  conserva o clear cobridor. Casos e mutações de S16.38 conferidos no relato.
+- **compute_write_order, desenho e diff aprovados por leitura:** máscaras compatíveis com os estágios usados;
+  comandos fora do render pass; lambdas levam receitas e bit por valor. Bit sobrevive à troca de command buffer,
+  consumido no começo do próximo render pass. Indireto ganha dependência para DRAW_INDIRECT; WFI mantém NotifyWFI
+  e SignalOrdering. `legacy` conserva as receitas antigas. Casos 57/736 e 109 mutações do relato, não repetidos.
+- **[D] S16-D4:** custo de barreiras por dispatch/render pass é de primeira classe: A/B Ocarina e FE contra
+  `legacy`, antes do `main`, já previsto em `windows-pending.md`. Nuvem não demonstra impacto nem resolve piscada.
+- **[D] S16-D5:** retirada a generalização do achado lateral do BlitImageHelper de S16.45/46. (Verificado) o BlitColor de
+  `ImageView` vai a `BlitImpl`, e `Convert`/`ConvertDepthStencil` usam `RecordShaderReadBarrier` e
+  `RequestRenderpass`; a barreira própria inclui COMPUTE_SHADER/SHADER_WRITE. O overload de imagem bruta
+  (`blit_image.cpp`, BlitColor de VkImage) abre pass local e sua transição não inclui SHADER_WRITE: é o caminho
+  a investigar se receber imagem de compute. Não afirmar que todo blit/conversão de profundidade tem o buraco.
+  Downloads comuns têm a barreira GRAPHICS_COMPUTE_TRANSFER→TRANSFER no runtime de buffers.
+- **[D] S16-D6:** `native_form_bits=warn` mantém semântica não provada para bits desconhecidos, como mitigação
+  declarada; preservar log/modo `refuse` e não chamar paridade do corpus de cobertura de formas ausentes.
+- **[D] S16-D7:** sem `EDEN_NATIVE_HOST_FACTS`, o caso oculto ainda escolhe host escrito à mão diferente da RTX.
+  Para evidência da máquina, manter a variável explícita; R3 no `tempo` elimina a duplicação, mas não está no `dev`.
+- **Fora do diff:** consulta aos blocos do `tempo` trouxe R1-B1/R5-B1 (`architecture-plan.md` 12.6.11).
+  Não são defeitos de `compute_write_order` nem justificam bloquear sua rodada Windows.
+
+**Rodou:** sonda nova do wrapper de prova (saída parcial + erro), sem repetir tradução; receitas e saídas em
+`history/reviewer-2026-11-14.md` 2.2. **Não rodou:** corpus, provas por commit, mutantes, sanitizers, SPIR-V,
+MSVC, driver ou jogo já relatados/fora da nuvem. Scheduler/rasterizador só lidos. Próximos ids: S16-B2/D8.
+
+
+### S16.50 Parecer do delta da prova e da identidade da referência (revisor, 2026-11-14; `9fb206d`)
+
+**Veredito:** **S16-B1 fechado**; o delta `f3b3b80` cumpre S16.48 quanto a retorno do produtor, completude e recusa da
+base parcial. A ferramenta continua `bloqueado` pelo **novo S16-B2 (tardio)** abaixo. Lowering não mudou neste delta.
+
+(Verificado por leitura) `hash.cpp::ForEachMode` é consumido pela enumeração e execução; `proof.sh` grava a saída do
+produtor separada do sort, confere seu status e os modos por programa, e confere a base antes de executar. `modes.sh`
+também retém o status. As 15 execuções, 3 mutações e o corpus 3.202 × 12 = 38.424 linhas de S16.49 são coerentes com o
+diff; foram conferidos, não repetidos. Isso encerra o erro de S16-B1, não os demais contratos da ferramenta.
+
+- **[B] S16-B2 (tardio): a publicação destrói a referência que será comparada.** (Verificado)
+  `proof.sh:78` move `digests.new` para o segundo argumento antes do `cmp` com o terceiro (85–87). Nenhuma guarda
+  exige que os argumentos designem arquivos diferentes. `proof.sh dump base.txt base.txt`, com base válida e
+  saída nova diferente, substitui a base e depois compara o arquivo consigo mesmo: **retorno 0, EQUAL**. O produtor
+  não falhou e todos os modos estão completos. Controle com nomes distintos: retorno 1, DIFFERENT, referência intacta.
+  É violação da prova diferencial por ordem entre ler a referência e publicar o resultado, não falta de cobertura
+  do lowering. A versão antiga já tinha a mesma ordem; a revisão anterior não a pegou, portanto achado tardio.
+- **Fecha quando:** o comparador usa os bytes da referência anterior à publicação, inclusive se saída e referência
+  forem o mesmo arquivo por caminho igual, normalizado ou link simbólico. Pode recusar a colisão ou comparar uma
+  referência preservada; não pode anunciar igualdade por substituir a base. Teste dirigido do wrapper com produtor
+  completo, digests diferentes e arquivo coincidente deve recusar ou devolver diferença, e falhar ao retirar a proteção.
+  Preservar sucesso/base igual, diferença com arquivos separados e os casos de S16-B1; não pede repetir corpus.
+
+**Rodou:** só a nova sonda de identidade, script real com CXX de controle como o harness existente: nomes diferentes
+retornam 1; mesmo nome retorna 0 indevido e a base muda. **Não rodou:** testes/mutações/corpus já relatados, lowering,
+backend, MSVC, GPU ou jogo. Receita e limites: `history/reviewer-structure-2026-11-14.md` 4.1. Próximos ids: S16-B3/D8.
+
+### S16.53 Parecer do delta de S16-B2 sobre `d1930fc` (revisor, 2026-11-14)
+
+**Veredito:** `bloqueado`. **S16-B2 continua aberto**, com o caso de alias dos temporários abaixo. Caixa 26,
+`8b00cd2..8b7166f`, fechamento S16.51, relato S16.52. Não é um terceiro bloqueante sobre o mesmo requisito.
+
+- **Parte atendida (verificado por leitura):** a recusa `-ef` antes do build cobre os quatro aliases entre saída final
+  e referência; `cmp`/`diff` precedem o `mv` final e conservam a publicação da diferença. Os 20 casos relatados e suas
+  mutações são coerentes; a proteção adicional de ordem é, como dito, por leitura com a guarda ligada. Não se exige
+  teste que distinga duas ordens quando a guarda já torna o contraexemplo inalcançável.
+- **[B] S16-B2, delta incompleto: a referência ainda pode ser o temporário que o próprio comparador sobrescreve.**
+  (Verificado) `proof.sh:32` só confere o segundo argumento contra o terceiro. Com base em
+  `$LOWERING_PROOF_OUT/digests.new` e saída final em outro arquivo, não há colisão entre os argumentos; a base válida
+  passa em 75–78. O `sort ... > "$out/digests.new"` (86) a substitui antes do `cmp` (93), que compara o arquivo consigo
+  mesmo. Depois o `mv` remove o caminho da base. **Sonda no script real:** produtor completo de modos A/B/C, digest novo
+  de uns e referência de zeros; controle com base externa à pasta retorna **1**, DIFFERENT, base preservada; base em
+  `build/digests.new` retorna **0**, EQUAL, e a referência deixa de existir. O CXX substituto é o mecanismo já usado por
+  `proof_tests.sh`; não executou lowering nem repetiu os 20 casos existentes.
+  **Fecha quando:** a referência é preservada e os bytes comparados são os anteriores a qualquer escrita da ferramenta,
+  inclusive aliases dos artefatos de trabalho, não só da saída final. Pode recusar colisões ou isolar/preservar os
+  artefatos; a escolha é do implementador. Cobrir o caso acima, aliases por links/caminho e os demais arquivos fixos
+  escritos/apagados na preparação (`hash`, `modes.txt`, `digests.raw` e `digests.new`): nenhuma referência pode ser
+  destruída antes da guarda. O teste de alias do temporário deve falhar ao retirar a proteção, mantendo os casos de
+  S16-B1 e os aliases da saída final. Sem pedido de corpus novo.
+- **Fora do diff:** nada novo no lowering ou em código de produto.
+
+**Rodou:** duas chamadas dirigidas do wrapper com produtor completo controlado: controle 1/base intacta, alias interno
+0/EQUAL/base removida. Logs e receita em `/tmp/vibeden-review-proof-staging/` (`separate.log`, `temporary_alias.log`).
+**Não rodou:** suíte/corpus/mutações já relatados, build real de hash, MSVC, GPU ou jogo. Próximos ids: S16-B3/D8.
+
+### S16.57 Parecer do delta de S16-B2 sobre `49b4dc1` (revisor, 2026-11-14)
+
+**Veredito:** bloqueado. [B] aberto: S16-B2, mesmo requisito de preservar a referência; caso adicional tardio.
+Faixa da caixa 28: `4c1a82d..a4a468e`, ponto `0057505`.
+
+- **Reparo conferido (verificado):** `proof.sh` põe os quatro artefatos numa pasta exclusiva criada por `mktemp -d`,
+  remove-a por `trap` e compara antes de publicar. Isso protege as referências nos nomes fixos antigos e nos aliases
+  cobertos pelos 29 casos de S16.55. As contagens e a mutação dos nove casos novos batem com o diff; não repetidas.
+- **[B] S16-B2, ainda incompleto (tardio neste caso):** `proof.sh:111`, `mv "$wd/digests.new" "$digests"`, aceita um
+  **diretório** como segundo argumento. A guarda `-ef` compara o diretório com a referência, mas `mv` publica dentro
+  dele como `digests.new`. Se a referência for `<saída>/digests.new`, ela é sobrescrita depois da comparação. O mesmo
+  ocorre quando a saída é link simbólico para esse diretório. Uma saída inválida não pode destruir a referência.
+  **Sonda nova, motivada por essa semântica de `mv`:** script real, compilador substituto reaproveitando a forma de
+  `proof_tests.sh`, produtor completo com um programa/modo e digest diferente. Controle com saída em arquivo:
+  saída 1/`DIFFERENT`, referência preservada. Saída em diretório: saída 1/`DIFFERENT`, referência **alterada**; link para
+  diretório: igual. `grep`/`sha256sum` ainda reclamam “Is a directory”, após a alteração. Nenhum dado real foi tocado.
+  **Fecha quando:** destino que é diretório (inclusive link para diretório) é recusado com erro explícito antes de
+  publicar/tocar a referência, ou a publicação garante a identidade exata do arquivo validado. Acrescentar os dois
+  casos com referência `digests.new` preservada byte a byte e mutação que derrube asserção; manter o controle de saída
+  em arquivo. Não pede rever o lowering nem enumerar os temporários de novo.
+- **Controle causal (verificado, só rascunho):** cópia temporária do script com guarda `-d` antes do trabalho devolve 2
+  para os dois diretórios, preserva ambas as referências e mantém o controle de arquivo em 1/`DIFFERENT`. É uma forma
+  suficiente, não uma exigência de implementação. Não foi commitada alteração de ferramenta.
+- **Fora do diff:** nenhum achado novo no tradutor. A análise de carga 7.9.57/58 distingue observação de hipótese;
+  cache quente chegando à cena não mede custo do driver frio nem custo em execução. O usuário dispensou a rodada do
+  Ocarina neste marco (`windows-pending.md`), sem demonstrar que a piscada foi corrigida.
+
+**Rodou:** três cenários novos do wrapper e os três controles causais acima (6 execuções; sem traduzir shaders).
+**Não rodou:** 29 casos e mutação já relatados, build real de `hash.cpp`, corpus, MSVC, GPU ou jogo. Os artefatos da sonda
+ficaram em `/workspace/work/review-proof-directory/`; resultados e receita estão descritos neste parecer.
+
