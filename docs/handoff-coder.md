@@ -1,9 +1,10 @@
 # Handoff: codador
 
-Atualizado: 2026-11-14 (V1, V2.1, V3 e V4 da rodada de velocidade entregues na branch `speed`; blocos de refatoração R1 a R5 e R7 de `architecture-plan.md` 12.6 entregues antes) · `dev` no commit deste handoff (último código: `b7ef48d6`; última ferramenta: `047d9535`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-14 (V1, V2.1, V3, V4 e o passo 1 de V7 da rodada de velocidade entregues na branch `speed`; blocos de refatoração R1 a R5 e R7 de `architecture-plan.md` 12.6 entregues antes) · `dev` no commit deste handoff (último código: `b7ef48d6`; última ferramenta: `047d9535`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
+- Em curso: nenhum. V7 de `speed-round.md`, passo 1 (V7.2: `RECORD_REVISION` e `TRANSLATION_REVISION`, impressão digital formato 2 com a tabela do lowering, compactação do `vulkan.bin` na carga, registro novo de chave cujo antigo falhou) entregue na branch `speed`: `4a82fe4d..e4b04c87` e o commit do relato V7.4; fica na branch até o revisor ver; espera revisão do diff e o build do usuário (Ocarina: cache não apagado, arquivo que não cresce entre duas partidas).
 - Em curso: nenhum. V4 de `speed-round.md` (V4.3: medida de carga e de construção de shaders, esperas do Vulkan worker, `[Shaders] slow:`, compute no D2, bloco `shaders` na ferramenta) entregue na branch `speed`: `b1456cd2..3ee5b043` e o commit do relato V4.4; espera revisão do diff e o build do usuário (partida fria e quente do Ocarina com as estatísticas).
 - Em curso: nenhum. V3 de `speed-round.md` (lote de V3.1: sem submit vazio, `TickWork` com atômico, staging de upload mantido, política `vk_pipeline_cache=auto|driver|app`) entregue na branch `speed`: `b31763e6..edd5bf71` e o commit do relato V3.2; espera revisão do diff e o build do usuário (contador `empty flushes skipped/s`; carga e quadros acima de 100 ms com `auto` e com `vk_pipeline_cache=app`).
 - Em curso: nenhum. V2.1 de `speed-round.md` (caminho de apagar imagem: medida, `Invalidate` preguiçoso, índice reverso) entregue na branch `speed`: `1f7e5ce5..3a2cc6d9` e o commit do relato V2.1.1; espera revisão do diff (inclui o `IsRead`, decisão local dita lá) e o build do usuário (Ocarina andando, antes `1f7e5ce5` e depois `3a2cc6d9`).
@@ -33,6 +34,7 @@ nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows e
 
 ## 4. Passagens em aberto
 
+- Para o revisor e o planejador: `4a82fe4d` (item 1), `6dc2f0fb` (item 2), `f7d159db`, `52242ec9`, `2dae9db8`, `69e55e29` (item 3), `c01d0f28` (item 4), `e4b04c87` (item 5) (V7 passo 1; relato `speed-round.md` V7.4, com a coluna do lowering como segunda tabela sobre os programas nativos do zip, a análise de threads da troca do arquivo e seis decisões locais) · espera: revisão do diff.
 - Para o revisor e o planejador: `b1456cd2` (item 6), `c0b00cd5` (item 1), `831a31a1` (itens 2 e 4), `ee43e674` (item 3), `7b5942c6` (item 5), `3ee5b043` (item 7) (V4; relato `speed-round.md` V4.4, com a ressalva do contador `bytes_written` do logger e seis decisões locais) · espera: revisão do diff.
 - Para o revisor e o planejador: `b31763e6`, `ea46a651` (item 1), `95a5b82e` (item 2), `50f5ffaa` (item 3), `0f3131f5`, `edd5bf71` (item 4) (V3; relato `speed-round.md` V3.2, com a correção da contagem de mutações da mensagem de `0f3131f5`) · espera: revisão do diff.
 - Para o revisor e o planejador: `1f7e5ce5`, `75f07a8d`, `3a2cc6d9` (V2.1; relato `speed-round.md` V2.1.1, com o caso do bitmap lido fora do `Read` resolvido por `IsRead`) · espera: revisão do diff.

@@ -12,7 +12,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V4 | medida de carga e engasgo de shader (P7): o engasgo medido é a partida fria (V4.1, V4.2); medida por etapa, espera do Vulkan worker, compute, carga e atribuição na ferramenta | `entregue` (`b1456cd2..3ee5b043`; espera revisão do diff e o build do usuário) | V4.1 a V4.4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
 | V6 | acquire conferido sem dreno (`CheckWithoutDrain` da referência; C-3 do mapa) | `aberto`; depois de V1 medido | V1.2, último parágrafo |
-| V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `desenho fechado` (V7.2), fica na branch até o revisor ver (muda a regra de R1) | V7.1 a V7.3 |
+| V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `entregue` (`4a82fe4d..e4b04c87`; espera revisão do diff e o build do usuário), fica na branch até o revisor ver (muda a regra de R1); passo 2 `aberto` | V7.1 a V7.4 |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
 
 ## V1. Acquire nativo sem a espera forçada de fence
@@ -942,6 +942,140 @@ Sobreviver também à mudança do **lowering**: guardar no registro o programa o
 extrair o lowering como função pura, e refazê-lo na carga com a regravação das chaves, como a referência. Decide-se
 depois de a medida do V4 dizer quanto da cauda fria sobra com o passo 1.
 
+### V7.4 Relato: duas revisões, a coluna do lowering na impressão digital e a compactação na carga (codador, 2026-11-14; `4a82fe4d..e4b04c87`)
+
+Oito commits sobre `03f34909`, mais este do relato. O item 3 saiu em quatro commits (plano puro, arquivo, linha,
+fiação), e o item 4 num próprio, para cada um ter um efeito só.
+
+**Por item:**
+
+- **(1) duas revisões** (`4a82fe4d`): `translation_revision.h` tem `RECORD_REVISION = 7` e `TRANSLATION_REVISION = 7`;
+  `CACHE_VERSION = CACHE_VERSION_BASE + RECORD_REVISION` nos dois backends. **As versões não mudam:** Vulkan `39 + 7 =
+  46`, OpenGL `17 + 7 = 24`, com os `static_assert` passados para `RECORD_REVISION != 7 || CACHE_VERSION == 46` (e
+  `24`); a impressão digital regenerada diz `vulkan_cache_version 46`. O comentário diz qual sobe quando, com "na
+  dúvida, `RECORD_REVISION`"; o histórico ficou como estava, com a nota de que até 7 havia uma revisão só e daí em
+  diante as duas contam separadas. **Usos de `TRANSLATION_REVISION`** (`grep -rn` em `src`, `tools`, `docs`): os dois
+  `CACHE_VERSION` e `fingerprint.py`; nenhum outro, então nenhuma parada.
+- **(2) impressão digital** (`6dc2f0fb`): o caso capturado **não tem** o hash do código depois do lowering de um jeito
+  que dependa do build: os `.ash` do zip são o código **já baixado** pelo build que os dumpou (o nome traz o
+  `unique_hash` desse build), e o caso só os traduz. O equivalente escolhido (decisão local, abaixo): o zip guarda os
+  programas nativos **antes** do lowering (`*_native_*.bin`: 1.448 `accepted`, 1.653 `brx`, 101 `rejected_at`), e o
+  primeiro caso oculto, com `EDEN_NATIVE_LOWERED_REPORT`, baixa cada um com o lowering desta árvore como
+  `shader_environment.cpp` o chama e escreve um digest de 64 bits por programa e uma linha de fechamento. Só código de
+  teste; nenhuma asserção nova (os totais do Catch2 entram no digest). Formato 2 do arquivo: `record_revision`,
+  `translation_revision`, `vulkan_cache_version` (base mais `RECORD_REVISION`), o mesmo `digest` do formato 1 (módulos
+  e linhas do relatório, mesma fórmula), `lowered`, `lowered_digest` e uma segunda tabela, uma linha por programa
+  nativo. `check`: lowering mudou sem `RECORD_REVISION` subir é falha; módulo ou linha do relatório mudou sem
+  `TRANSLATION_REVISION` (ou a base do Vulkan) subir continua falha; uma subida não cobre a parte da outra.
+  `check-modules` compara também o lowering. Relatório do lowering ausente, sem fechamento ou que não cobre os
+  programas nativos do zip torna a rodada inválida (saída 3). **Digest dos módulos: `1c938d8584c751f0`, o mesmo**;
+  lowering: 3.202 programas, 3.202 aceitos, digest `61fdf9ad296b262d`; duas escritas de duas rodadas iguais byte a byte.
+- **(3) compactação na carga:**
+  - `f7d159db`: cabeçalho puro novo `video_core/pipeline_cache_compaction.h` (`MakePlan`): sai registro que falhou,
+    velho pelo salt e, de uma chave com vários registros (um grupo), todo registro menos o último que não falhou nem é
+    velho; fica o pulado por recurso do dispositivo; nada é reescrito com a carga parada ou parcial, com registro sem
+    desfecho ou com faixas que não cobrem o arquivo, e o plano diz por quê.
+  - `52242ec9`: `VideoCommon::LoadPipelines` devolve `PipelineFileRead` (lido ou não, lido até o fim, tamanho do
+    cabeçalho e do arquivo, `[início, fim)` de cada registro na ordem das chamadas); a leitura é o mesmo código, movido
+    para um auxiliar. `VideoCommon::RewritePipelineFile`: recusa se o arquivo não tem mais o tamanho lido (alguém
+    escreveu), copia as faixas para `<arquivo>.compact`, fecha e confere, confere o tamanho e só então troca com
+    `std::filesystem::rename`; qualquer falha é `LOG_ERROR` (`[Shaders] pipeline cache file not rewritten: ...; the old
+    file is kept as it was`), apaga o temporário e deixa o original. O OpenGL ignora as faixas (dito na chamada).
+  - `2dae9db8`: a linha `[Shaders] load:` ganha no fim um destes textos:
+    `; no cache file` · `; file kept, no record to remove, X bytes` ·
+    `; file rewritten without N records (F failed, S by an older translation, D duplicate keys), X -> Y bytes` ·
+    `; file not rewritten (<motivo>), X bytes` · `; file not rewritten: the rewrite failed (the error above), the old
+    file is kept, X bytes`. Motivos: `the load was stopped`, `the load did not read the whole file`, `a record has no
+    outcome`, `the record ranges do not cover the file`. O texto de antes não muda (o `perf_report.py` lê a linha
+    inteira e os registros lidos pelo começo).
+  - `69e55e29`: `LoadDiskResources` guarda um desfecho por registro em ordem (velho, dispositivo e repetido pela
+    thread da leitura; construído ou falhou pelo worker, sob o `state.mutex` que já guardava as contagens) e o grupo da
+    chave (gráfica depois da normalização do `alpha_test_ref`; compute também). Depois de `workers.WaitForRequests`,
+    junta com as faixas, faz o plano e chama a troca.
+  - **Thread (a parada pedida; verificado, sem parada):** nada grava o `vulkan.bin` entre o fim de
+    `workers.WaitForRequests` e o fim da troca. `SerializePipeline` só roda na `serialization_thread`
+    (`vk_pipeline_cache.cpp`, `SerializeGraphicsPipeline` e `CreateComputePipeline`), alimentada só pelas construções da
+    thread de trás (`CreateGraphicsPipeline()`, `AdoptTranslatedGraphicsPipelines`, `CreateComputePipeline`); as
+    construções da carga não serializam; a `serialization_thread` é drenada no começo da carga; e todo frontend chama a
+    carga antes de o jogo rodar: `qt_common/render/emu_thread.cpp` antes de `gpu.Start` e `OnGpuReady`, e na recarga
+    com `system.Pause()` e `gpu.WaitForIdle()`; `yuzu_cmd/yuzu.cpp` e `android/.../native.cpp` antes de `System::Run`
+    (no `yuzu_cmd` a GPU já começou, mas o jogo não). A troca ainda recusa um arquivo cujo tamanho mudou desde a leitura.
+- **(4) chave gráfica repetida** (`c01d0f28`): a thread da leitura guarda, por chave gráfica, o registro que a detém;
+  num repetido, lê sob o mutex o desfecho que o worker deu a ele, e se for `Failed`
+  (`PipelineCacheCompaction::ReplacesEarlier`) o novo toma a chave e segue como um primeiro (checagens de dispositivo,
+  fila); senão é repetido, como antes. O mapa fica na thread da leitura; os workers só marcam desfechos.
+- **(5) regras e docs** (`e4b04c87`): `AGENTS.md` 6 ganhou a linha da impressão digital (não existia nesta branch) e 11
+  a armadilha reescrita com as duas revisões; `docs/dumps/README.md` descreve o formato 2; `tools/README.md` e
+  `code-index.md` nos commits de cada peça. `tools/dumps/pipeline_cache.py` intocado: o formato do registro não mudou.
+
+**Procurei antes de construir:** `code-index.md`, `tools/README.md`, os casos de `native_shader.cpp` e
+`native_shader_captured.cpp`, `tools/native-lowering-diff` (o leitor `corpus.h` e a chamada do lowering de `hash.cpp`,
+cujas convenções o relatório do lowering segue; não incluí o `corpus.h` porque mora em `tools/` e o laço tem seis
+linhas). Reaproveitei: o caso oculto e o `fingerprint.py` (ampliados, sem harness novo); o `frame-stats-harness` para os
+casos puros (já hospeda cabeçalhos puros de `video_core`) e o executor `tools/common/header_mutants.py`; o `ir_suite.sh`
+para a ida e volta. **O caso de ida e volta de compute de `native_shader.cpp` não rodava em nenhum harness**: no
+`ir_suite.sh` ele dava SIGSEGV (o `shader_environment.cpp` não é ligado; `native-shader-gaps.md`, a lista dos que morrem
+nos dois). Ampliei o `ir_suite.sh` com `NATIVE_IR_VIDEO_ENV=1`, que liga o `shader_environment.cpp`; com isso ele passa,
+e o caso novo `[pipeline-cache-file]` mora ao lado dele.
+
+**Verificado:**
+
+- `fingerprint.sh check` na ponta de partida: OK, `1c938d8584c751f0`. Na ponta da entrega: OK, digest
+  `1c938d8584c751f0`, lowering `61fdf9ad296b262d` (revisões 7 e 7, Vulkan 46).
+- Mutação temporária do lowering (`source_size + 16` nos programas aceitos): `check` falha com 3.148 programas nativos
+  nomeados e **0 módulos mudados** (o formato 1 teria passado); aceita com `RECORD_REVISION = 8` (`vulkan_cache_version
+  46 -> 47`); continua falhando com `TRANSLATION_REVISION = 8` no lugar. Desfeita.
+- `test_fingerprint.py`: 41 testes (eram 23): as duas falhas, as duas subidas aceitas, as três subidas que não cobrem a
+  parte da outra, a versão do Vulkan como base mais `RECORD_REVISION`, o formato 1 recusado, ida e volta do arquivo, as
+  quatro recusas do relatório do lowering, e um caso ponta a ponta pelo script. 11 mutações temporárias do
+  `fingerprint.py`, todas derrubadas; controle verde.
+- `frame-stats-harness/run.sh`: 94 casos / 5.977 asserções em -O2, TSan e ASan+UBSan (eram 86; novos: 7
+  `[pipeline-cache-compaction]` e 1 `[shader-build-stats]`).
+- `compaction-mutants.sh`: 19 de 19 derrubadas por asserção, controle 0 de 7. Mutações temporárias da linha de carga
+  (`shader_build_stats.h`, executor compartilhado): 8 de 8, controle 0 de 11.
+- `NATIVE_IR_VIDEO_ENV=1 NATIVE_IR_TEST=native_shader.cpp ir_suite.sh '[pipeline-cache-file],Native storage pointer
+  classifications*'`: 2 casos / 41 asserções. Quatro mutações temporárias de `shader_environment.cpp` (início do
+  registro depois da contagem, sem a guarda de tamanho, parada lida como completa, sem `seekg` antes de uma faixa):
+  cada uma derruba o caso.
+- `msvc-check 03f34909`: 11 arquivos, 11 conferidos, 0 parciais, 0 não conferidos, 0 achados.
+  `code_index --check`: 0 problemas.
+
+**Não rodou:** a fiação em `vk_pipeline_cache.cpp` (itens 3 e 4) não tem caso: o arquivo não compila na nuvem, e só a
+regra do item 4 (`ReplacesEarlier`) e o plano estão em cabeçalho puro; `policy-harness` (não pedido; nada de política
+mudou); `native-mesh-harness` além do que o `fingerprint.sh` compila; `test_perf_report.py` (a ferramenta não mudou, e
+o texto acrescentado vai no fim da linha que ela lê inteira); Windows, jogo, build MSVC.
+
+**Só compila no Windows:** `vk_pipeline_cache.cpp`, `gl_shader_cache.cpp` (o `shader_environment.cpp` compila no
+`ir_suite.sh` com a variável).
+
+**Custo com tudo desligado:** na carga, um empurrão num vetor sob o mutex por registro, um mapa por chave na thread da
+leitura, e, quando há lixo, a cópia do arquivo (uma vez por partida). Nada no caminho por draw ou por quadro.
+
+**Decisões locais:**
+- (a) a coluna do lowering é **uma segunda tabela** sobre os programas nativos do zip, não uma coluna das linhas dos
+  `.ash` (que não veem o lowering, acima). A chamada segue `LowerNativeCode`: toda TRAP como armadilha verificada,
+  spills ligados, geometria no `stage3`, os modos das políticas da sessão (os padrões); o endereço é a base do nome do
+  arquivo, como em `hash.cpp` (o emulador soma o cabeçalho: os valores de LEPC diferem disso, igual em toda rodada). O
+  digest cobre as palavras, os deslocamentos de origem, o tamanho de origem, o banco de textura e a aceitação com o
+  deslocamento, não o texto do erro. **Observação de passagem:** os 101 `rejected_at` do zip baixam hoje, com as
+  políticas padrão; não é evidência de que o emulador os aceite (o emulador recusa antes armadilha fora de compute).
+- (b) `check-modules` compara também o lowering (uma mudança só de campos do relatório não muda nenhum dos dois).
+- (c) compute também tem grupo pela chave; no disco fica o último que não falhou (na memória continua o primeiro que
+  construiu, como antes). De uma chave gráfica com o primeiro construído e o último pulado como repetido (sem tentativa),
+  fica o último, como o desenho manda ("o último que não falhou").
+- (d) o OpenGL só adapta (ignora as faixas, com comentário): a carga dele não guarda desfecho por registro, não pula o
+  velho e, com contexto estrito, constrói na própria thread; compactar pediria essa contabilidade primeiro.
+- (e) a troca recusa um arquivo que mudou de tamanho desde a leitura (guarda barata contra um escritor que a análise
+  não tenha visto). A troca é `std::filesystem::rename` sobre o arquivo existente: no libstdc++ é `rename(2)`; **no
+  MSVC, hipótese** de que substitui o destino (`MoveFileExW` com `MOVEFILE_REPLACE_EXISTING`); se não substituir, sai a
+  linha de erro e o arquivo antigo fica.
+- (f) arquivo ausente e arquivo apagado pela versão dão os dois `; no cache file` (o apagado já tem a linha `pipeline
+  cache deleted` antes).
+
+**Só o Windows confirma:** o build MSVC; uma partida do Ocarina depois do build **não** apaga o cache (`[Shaders]
+load:` com os registros construídos, sem `pipeline cache deleted`) e termina em `; file kept, no record to remove` ou
+`; file rewritten without ...`; duas partidas iguais seguidas: o tamanho do `vulkan.bin` não cresce entre elas, e a
+segunda diz `file kept`; nenhuma linha `pipeline cache file not rewritten`.
 
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
