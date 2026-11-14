@@ -89,6 +89,7 @@ add_executable(tests
     video_core/native_acquire_fences.cpp
     video_core/pipeline_cache_owner.cpp
     video_core/shader_build_stats.cpp
+    video_core/pipeline_cache_compaction.cpp
     video_core/descriptor_table.cpp
     video_core/view_descriptor_index.cpp
     input_common/calibration_configuration_job.cpp
