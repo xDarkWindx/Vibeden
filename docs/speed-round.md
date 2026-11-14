@@ -9,7 +9,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=idle|force`) | `entregue` (`dd05584e..05b43bd8`; espera revisão do diff e o build do usuário) | V1.1 a V1.3 |
 | V2 | **caminho de apagar imagem e vida da imagem apagada** (portes de `dbd9572a`, `3871de9d`; depois `75385e99`, `446c34aa`) | V2.1 `entregue` (`1f7e5ce5..3a2cc6d9`; espera revisão do diff e o build do usuário); V2.2 `aberto` | V2.1, V2.1.1 |
 | V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | V3.1 `entregue` (`b31763e6..edd5bf71`; espera revisão do diff e o build do usuário): item 1 sem submit vazio `entregue`; item 2 `TickWork` com atômico `entregue`; item 3 staging mantido `entregue`; item 4 política `vk_pipeline_cache=auto\|driver\|app` `entregue`; EXP56 fica para desenho próprio; leitura do planejador em V3.3, roteiro da rodada em W | V3.1 a V3.3, W |
-| V4 | medida de carga e engasgo de shader (P7): o que os relatórios de 10 s de `TranslationReport` já dão e o que falta (compute, etapas, cache em disco) | `aberto` | V4 |
+| V4 | medida de carga e engasgo de shader (P7): o engasgo medido é a partida fria (V4.1, V4.2); medida por etapa, espera do Vulkan worker, compute, carga e atribuição na ferramenta | `desenho fechado` (V4.3) | V4.1 a V4.3 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
 | V6 | acquire conferido sem dreno (`CheckWithoutDrain` da referência; C-3 do mapa) | `aberto`; depois de V1 medido | V1.2, último parágrafo |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
@@ -616,6 +616,81 @@ padrão calculado; `pipeline_cache_owner.h` sem incluir o registro.
   medida do orçamento existir.
 
 
+### V4.2 O que o código já mede e a segunda leitura do log (levantamento de subagente, 2026-11-14, conferido por amostra pelo planejador; contas do planejador)
+
+- **A partida `212152` é fria** (o log tem `Deleting old pipeline cache`: a versão do cache tinha subido). Na partida
+  quente guardada do Ocarina (`073647`, `docs/logs/2026-11-13-noite-e05e3f1/`, 1.458 entradas lidas do disco), no
+  trecho de cena (44 s, 575 quadros): **nenhum quadro acima de 100 ms**, pior quadro 51 ms, `1% low` 21,1 FPS. Na
+  fria (222 s de cena, 4.979 quadros): 17 quadros acima de 100 ms por minuto, pior 4,5 s, `1% low` 1,6 FPS. **Medido,
+  uma partida de cada, trechos e commits diferentes:** o engasgo é a partida fria. E toda subida de `CACHE_VERSION` ou
+  de `TRANSLATION_REVISION` apaga o arquivo inteiro (`VideoCommon::LoadPipelines`, `shader_environment.cpp`), então
+  **toda rodada do usuário depois de uma mudança de tradução é fria**, e a de um jogador depois de cada atualização
+  também.
+- **Onde a espera acontece e não é medida (verificado no código pelo levantamento; lugares abaixo):**
+  - **compute novo é sempre síncrono:** `PipelineCache::CreateComputePipeline` traduz e emite o SPIR-V na trás, e o
+    dispatch nunca é pulado: `ComputePipeline::ConfigureImpl` grava no scheduler a espera por `is_built`, que roda
+    **na thread do scheduler** (o Vulkan worker). Nada disso tem contador;
+  - **pipeline gráfico não construído, em draw que não pode ser pulado** (até 6 vértices, ou shaders assíncronos
+    desligados): `GraphicsPipeline::ConfigureImpl` grava `build_condvar.wait`, também no Vulkan worker, sem medida;
+  - **o lowering nativo** roda na trás no construtor do ambiente (`shader_environment.cpp`), sem relógio;
+  - a linha de 10 s do `TranslationReport` só cobre o ramo assíncrono gráfico, só soma, e só sai quando há evento;
+  - o D2 do FrameStats (`WorkKind`, `frame_stats.h`) conta pipeline gráfico construído, recusado e enfileirado e
+    envio de imagem; compute não;
+  - a carga (`PipelineCache::LoadDiskResources`) não diz quanto durou, quantos registros foram pulados por tradução
+    antiga ou por recurso do dispositivo, nem quantos falharam; a linha `Loaded Vulkan driver pipeline cache: ` não
+    tem o `{}` do caminho.
+- **A referência mede** (Lichii, `vk_pipeline_cache.cpp` e `nx2_stutter_trace.h`): duração e contagens da carga; por
+  janela de 10 s, pipelines construídos, ms na thread da GPU, ms de SPIR-V por thread e **ms de draw segurado por
+  pipeline não pronto**; uma linha por construção lenta com o programa nomeado.
+
+### V4.3 Desenho curto da medida (planejador, 2026-11-14; classe localizada: só estatística, log e ferramenta; nenhum comportamento muda)
+
+Objetivo: depois de **uma** partida fria do Ocarina com `EDEN_BACK_THREAD_STATS=1`, a ferramenta diz, para cada quadro
+acima de 100 ms do trecho jogado, o que a trás e o Vulkan worker estavam fazendo, e diz quanto durou a carga.
+
+1. **Carga** (`LoadDiskResources`; uma linha `[Shaders] load:` sempre, é uma por partida): registros lidos, pipelines
+   gráficos e de compute construídos, pulados por tradução antiga (`IsStale`), pulados por recurso do dispositivo,
+   com falha, segundos, threads. Em `VideoCommon::LoadPipelines`, a linha de cache apagado passa a dizer a versão
+   lida e a esperada (texto novo, a linha antiga continua). Corrigir o `{}` que falta em `Loaded Vulkan driver
+   pipeline cache`.
+2. **Em jogo, por construção** (com `BackStats::Enabled()`): relógio por etapa em `CreateGraphicsPipeline` e
+   `CreateComputePipeline` (ambiente e lowering nativo, tradução, SPIR-V, módulo) e nos lambdas do driver
+   (`vkCreateGraphicsPipelines`, `vkCreateComputePipelines`); somas e máximo em atômicos de `BackStats::shared`
+   (os workers escrevem só atômicos). **Espera no Vulkan worker:** ao redor do `build_condvar.wait` gráfico e da
+   espera por `is_built` de compute, só quando a espera acontece: contagem, soma e máximo.
+3. **Linha por construção lenta** (com as estatísticas ligadas): toda construção ou espera acima de 50 ms sai numa
+   linha `[Shaders] slow:` com o tipo (gráfico síncrono, gráfico em worker, compute, espera do worker), os hashes dos
+   programas, o total e as etapas, e a thread; no máximo 200 por partida, e a contagem das que passaram do limite na
+   linha periódica. É a linha que a ferramenta cruza com o CSV.
+4. **Linha periódica** no `Report` de `back_thread_stats.cpp` (acrescentada, sem mudar texto existente): `Shader
+   builds:` com contagens e ms por etapa de gráfico síncrono, gráfico em worker e compute, tempo de driver, esperas do
+   Vulkan worker (contagem, ms, máximo), construções lentas.
+5. **D2 do FrameStats:** `WorkKind` ganha "pipeline de compute construído" (tempo na trás), com os casos do
+   `frame-stats-harness` e as mutações de `work-mutants.sh`.
+6. **Orçamento de memória de vídeo:** `Device` devolve, na mesma consulta de `GetDeviceMemoryUsage`, a soma de
+   `heapBudget`; o item (7) da linha `View resolution (P8)` ganha, no fim, o orçamento do último quadro (texto
+   acrescentado). Só com as estatísticas.
+7. **Ferramenta** (`tools/perf-report/perf_report.py`, com casos em `test_perf_report.py`): no `--summary`, um bloco
+   `shaders`: partida fria ou quente (cache apagado; registros lidos), a linha de carga, somas do trecho, e **a
+   atribuição**: dos quadros acima de 100 ms do trecho, quantos contêm uma linha `[Shaders] slow:` (pelo tempo do log
+   contra o CSV, com o deslocamento que a linha `[FrameStats] ligado` dá), separados por tipo, e quantos ficam sem
+   explicação. Log sem as linhas novas: "not in this log", nunca zero.
+
+**O que não muda:** quando e onde cada pipeline é construído, o que é pulado, o formato e a versão do cache. Sem
+`getenv`, sem política (não há escolha de comportamento). **Custo com tudo desligado:** as leituras de
+`BackStats::Enabled()` nos caminhos de construção (não são caminho por draw) e a linha de carga.
+
+**Testes:** o que for puro vai para cabeçalho próprio com casos (formatação das linhas, o acumulador de etapas e
+máximos; o `WorkKind` novo no harness do FrameStats); a ferramenta com casos que caem sem o código (linhas sintéticas:
+fria, quente, quadro explicado, quadro sem explicação, log antigo). `msvc-check` com todo arquivo conferido.
+**Windows:** uma partida fria (pasta do cache de shaders renomeada) e uma quente do Ocarina; o que precisa aparecer
+está em W.
+
+**Fila que esta medida decide (não entra agora):** (a) **o cache em disco sobreviver a uma mudança de tradução**
+(guardar o programa antes do lowering, ou refazer o lowering na carga em vez de apagar o arquivo; a referência faz:
+"programs of another build lowered again"); (b) compute fora da trás ou pré-construído na carga; (c) o teto do coletor
+como sugestão por comportamento.
+
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
 O braço novo é a ponta da `speed` na segunda árvore (`vibeden.ps1 pai -Commit <ponta>`); o braço antigo é o `dev` que
@@ -630,6 +705,7 @@ já estiver compilado na árvore principal. **É a primeira compilação MSVC de
 | 4 | a mesma | `speed`, `EDEN_POLICY=native_acquire_fences=force` | quanto do ganho é do V1 |
 | 5 | a mesma, duas vezes | `speed`, `EDEN_POLICY=vk_pipeline_cache=app` | a segunda contra a 3: carga e quadros acima de 100 ms |
 | 6 | Bananza, ~40 s na caverna | `dev` e `speed` | não piora; `releasing fences` (lá o acquire forçado nunca serviu, V1.1) |
+| 8 | Ocarina **fria** (pasta do cache de shaders renomeada), a mesma cena, e em seguida a quente | `speed`, quando o V4 estiver na ponta | a linha `[Shaders] load:`; as linhas `[Shaders] slow:` e `Shader builds:`; `perf_report.py --summary` com o bloco `shaders` e a atribuição dos quadros acima de 100 ms |
 | 7 | FE na praça | `speed` | aviso cedo: imagem certa, FPS contra a última medida do `dev` |
 
 Imagem errada, travamento ou perda de dispositivo em qualquer partida da `speed`: dizer em qual, que a bissecção é
