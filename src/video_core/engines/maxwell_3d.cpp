@@ -64,7 +64,9 @@ struct Maxwell3D::FrontState {
     /// docs/speed-round.md V10.3 item 5, statistics only: whether they are on (read once per front state, so that a
     /// write costs a branch on this flag and nothing else with them off), and the macro write runs, published at the
     /// end of each macro into BackStats::shared.macro_writes.
-    bool stats{VideoCommon::BackStats::Enabled()};
+    /// V10.7: only for the full line of the front macro writes (group engine).
+    bool stats{VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine,
+                                              VideoCommon::BackStatsSelection::Level::Full)};
     VideoCommon::DrawPathStats::MacroRuns runs;
 };
 

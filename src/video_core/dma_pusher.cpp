@@ -31,7 +31,9 @@ namespace Tegra {
 
 void DmaPusher::NoteBoundEngine(const Engines::EngineInterface* engine, Engines::EngineTypes engine_type) {
     namespace BackStats = VideoCommon::BackStats;
-    if (!BackStats::Enabled()) {
+    // V10.7: only for the full line of the ring by engine (docs/speed-round.md V10.3 items 5 and 6).
+    if (!BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine,
+                           VideoCommon::BackStatsSelection::Level::Full)) {
         return;
     }
     using VideoCommon::DrawPathStats::EngineClass;
