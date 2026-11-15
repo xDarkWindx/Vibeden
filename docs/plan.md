@@ -11,7 +11,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Chão do Bananza em Fast:** etapa 1 do consumidor de command lists escritas pela GPU | FE resolvido; Ocarina: o `cut` faz aparecer folhagem que o `off` nem desenha, mas branca; Bananza: chão com ~28% de custo. Meta do usuário: as duas certas e sem custo (15.48). Próximo: medida das entradas positivas dentro de dados de método (codador), depois filtro ou etapa 2; a folhagem pela referência. Padrão `off` | codador (medida); usuário (referência da folhagem) | `gpu-produced-data-plan.md` 15.48 |
+| 1 | **Chão do Bananza em Fast:** etapa 1 do consumidor de command lists escritas pela GPU | FE resolvido; Ocarina: com `cut` o tradutor recusa programas da folhagem (gráficos e de compute) que o `off` nunca roda; Bananza: chão com ~28%, o dreno por entrada é o custo. Lote no codador: porte das recusas e medida para "página sem escrita nova não drena" (15.52). Meta: folhagem certa e sem custo (15.48). Padrão `off` | codador | `gpu-produced-data-plan.md` 15.50 a 15.52 |
 | 2 | **Rodada de velocidade do Ocarina** (itens V): já no `dev` por cherry-pick, sem revisão do diff e sem build do usuário | escrever o pedido ao revisor quando a caixa dele esvaziar (V2.1, V3, V4, V7 passo 1, V8.3, V9, V10.3); rodada W.2 na sacada com `EDEN_BACK_THREAD_STATS=3` | planejador de desempenho, depois revisor e usuário | `speed-round.md` (quadro, I, W.2) |
 | 3 | **Caminho do draw** (DP0 a DP6): draw guardado, escritas de macro em bloco e custos fixos; 30 dos 42 ms da trás na sacada | plano em rascunho, revisto pelo usuário (camadas e fronteiras, 3.1 a 3.3), ainda sem revisor; DP0 encerrado (7.3): draw inteiro não paga; DP2 adiado (o recorte por tabela só passa no Ocarina); próximo, por leitura de código: handlers `0x6c3` e `0x556`, tradução do endereço dos uniformes, tamanho da tabela do FE | planejador de desempenho | `draw-path-plan.md` |
 | 4 | **Fila de desempenho** fora da rodada | na ordem de `perf-ledger.md` M.2; a rodada de velocidade executa parte dela (V8.2) | planejador | `perf-ledger.md` M.2 |
@@ -28,8 +28,8 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | medida das entradas positivas dentro de dados de método (15.48) | `inbox/coder.md` |
-| Revisor | diff da aplicação antes do download (48); depois 38, 43 e os diffs da rodada de velocidade | `inbox/reviewer.md` |
+| Codador | lote: recusas nativas da folhagem do Ocarina (porte) e medida do custo do Bananza (15.52) | `inbox/coder.md` |
+| Revisor | diff da aplicação antes do download (48); depois S18 D1, 38, 43 e os diffs da rodada de velocidade | `inbox/reviewer.md` |
 | Usuário (Windows) | o lote, por item, com o que cada partida precisa mostrar | `windows-pending.md`; `speed-round.md` W.2 |
 | Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |
 

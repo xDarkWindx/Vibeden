@@ -1905,3 +1905,22 @@ dreno separado do da leitura; (c) escritas da GPU por segundo que cruzam página
 ```
 
 **Para o planejador de S18:** D1 à frente na fila do revisor; D2 e D3 atrás do Ocarina e do Bananza (15.50 C).
+
+### 15.52 O que o planejador do item aproveita de 15.50 e 15.51 (planejador, 2026-11-15; sobre `0bf7363c`)
+
+**Conferido nos logs guardados (`ec3c7e3`, `e2787ab`):** com `off`, zero recusa nativa; com `cut`, além das quatro
+recusas gráficas de 15.50 (UP2UR máscara 0x40; `return linkage` em dois programas; `register shadowing`), aparecem
+**recusas de compute** que 15.50 não lista: `byte permutation`, `high effective address`, `indexed constant load` e
+`return linkage` (33 linhas na partida `065936`). Como o `cut` faz rodar trabalho que antes não rodava, esses computes
+podem ser os que geram os dados da folhagem; entram na mesma análise.
+
+**Decisões:**
+- **Folhagem: primeiro as recusas, antes de qualquer captura** (15.50 A). Vai ao codador como porte (caminho curto), o
+  `UP2UR` geral do Fritchii e a análise das demais recusas, gráficas e de compute, contra a referência.
+- **Custo: aceita a divisão de 15.50 B.** A "etapa 2" de 15.48 vira duas: (B1) página sem escrita nova da GPU desde a
+  última sincronização não drena (lê a memória), como a referência; (B2) a cópia na hora do produtor, só se o que
+  sobrar passar de 3%. Antes do desenho de B1, os contadores (a), (b) e (c) de 15.51 se juntam à medida de 15.48 item 1.
+- **Os dois vão num lote** (`docs/inbox/coder.md`): commits independentes, um build; o porte pede revisão do diff, a
+  medida é só estatística.
+- **S18 D1 à frente na fila do revisor**, logo depois do pedido 48 (risco de imagem errada no FE, defeito no caminho
+  comum); D2 e D3 atrás do Ocarina e do Bananza. O dono de S18 é o planejador de shaders; aqui só a fila.
