@@ -524,10 +524,17 @@ inline constexpr RegisterOperand UniformHandleLevelOfDetailRegisters[]{
     Dst(16, &LevelOfDetailResultCount), Src(24, &UniformHandleLevelOfDetailCoordinates)};
 inline constexpr RegisterOperand BindlessLevelOfDetailRegisters[]{
     Dst(16, &LevelOfDetailResultCount), Src(24, &UniformHandleLevelOfDetailCoordinates), Src(32)};
-inline constexpr RegisterOperand SurfaceLoadRegisters[]{Dst(16, &SurfaceLoadCount), Src(24)};
-inline constexpr RegisterOperand SurfaceStoreRegisters[]{Src(32, &SurfaceStoreCount), Src(24)};
-// SURED: the operand at 32 and the coordinate at 24 (2D reads a pair; the form keeps its own range guard).
-inline constexpr RegisterOperand SurfaceReductionRegisters[]{Src(32), Src(24)};
+/// The coordinate registers a surface access reads from Ra, by the SM70 image dimension at 61-63 (1D 0, buffer 1,
+/// 1D array 2, 2D 3, 2D array 4, 3D 5): one, two, or three (S17-B1: a pair or triple counted as one register let its
+/// last component reach the lowering's reserve unshadowed).
+inline u32 SurfaceCoordinateCount(const Instruction& insn) {
+    const u32 dimension = insn.Bits(61, 3);
+    return dimension <= 1 ? 1U : dimension <= 3 ? 2U : 3U;
+}
+inline constexpr RegisterOperand SurfaceLoadRegisters[]{Dst(16, &SurfaceLoadCount), Src(24, &SurfaceCoordinateCount)};
+inline constexpr RegisterOperand SurfaceStoreRegisters[]{Src(32, &SurfaceStoreCount), Src(24, &SurfaceCoordinateCount)};
+// SURED: the operand at 32 and the coordinates at 24 (2D reads a pair).
+inline constexpr RegisterOperand SurfaceReductionRegisters[]{Src(32), Src(24, &SurfaceCoordinateCount)};
 
 inline constexpr std::array TextureFetchHandlers{
     // Bit 79 (half results, the Maxwell TLD4 .F16) is decoded by LowerTextureGather and unknown to the Tld4 row: the

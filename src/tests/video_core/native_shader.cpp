@@ -4282,6 +4282,24 @@ TEST_CASE("Native formatted surface stores retain coordinates channels and descr
 }
 
 
+TEST_CASE("Native surface accesses keep every coordinate register below the lowering's reserve", "[native-shader]") {
+    // S17-B1: with no uniforms the reserve starts at R248; a form that reads n coordinates from Ra is accepted only
+    // while Ra + n - 1 stays below it (SURED 2D, SUST 1D array, 2D and 3D, SULD 2D; the reviewer's words).
+    struct Form { std::array<u32, 3> words; u32 coordinates; };
+    const auto form = GENERATE(Form{{0x0000159f, 0x60008400, 0x0310e000}, 2},  // SURED 2D
+                               Form{{0x00007b9b, 0x40000800, 0x00100f00}, 2},  // SUST 1D array
+                               Form{{0x00007b9b, 0x60000a04, 0x00100f00}, 2},  // SUST 2D
+                               Form{{0x00007b9b, 0xa0000a04, 0x00100f00}, 3},  // SUST 3D
+                               Form{{0x00047b97, 0x60000a00, 0x001e0100}, 2}); // SULD 2D, R
+    for (const u32 ra : {244U, 245U, 246U, 247U}) {
+        const std::array<Native, 2> input{{{{form.words[0] | (ra << 24), form.words[1], form.words[2], 0}},
+                                           VertexTransform.back()}};
+        const auto lowered = Shader::Ampere::LowerToMaxwell(input, {}, true);
+        INFO("word " << std::hex << form.words[0] << " Ra=" << std::dec << ra << " error=" << lowered.error);
+        REQUIRE(static_cast<bool>(lowered) == (ra + form.coordinates <= 248));
+    }
+}
+
 TEST_CASE("Native formatted surface stores to a 1D array read x and the layer from the coordinate pair", "[native-shader]") {
     // Real word 04007b9b 40000800 00100f00 (PRAGMATA compute 1ae3649100@90): SUST.P.1D-array (dimension 2), RGBA from
     // R0..R3, coordinate pair R4 (x) and R5 (layer), descriptor at word 8 of bank 0.
