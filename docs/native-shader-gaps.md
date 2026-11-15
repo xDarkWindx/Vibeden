@@ -6398,3 +6398,24 @@ caso; `fingerprint.sh check` OK, lowering dos 3.202 programas idêntico (sem bum
 registro em cache); `msvc-check` 0 achados. **Não rodou:** Windows; SPIR-V dos programas novos (não há `.env` deles no zip
 do repositório); o dump novo **não** entrou no `shaders.zip` (já em 33,9 MB, acima do teto de ~30 MiB; decisão com o usuário).
 
+### S17.2 Comparação com o Lichii (sessão do usuário, 2026-11-15; `zortos293/lichii` `nx2` `e30c43d`, a ponta do dia)
+
+**Método.** `tools/native-lowering-diff/run.sh` sobre os 445 recusados do dump novo, e cada palavra real de S17.1 baixada
+sozinha (seguida de EXIT) pelos dois tradutores, com as palavras Maxwell comparadas uma a uma (driver de rascunho, não
+commitado). Aceitação: nós 441, o Lichii 442.
+
+| Forma | Resultado | Quem está certo |
+| --- | --- | --- |
+| ATOMG `0x9a8`/`0x3a8` com deslocamento e RZ; STL 64/128 (também RZ); LDL com a dica; cube LL do `0xf60`; RET por `IMAD.MOV` | palavras idênticas | os dois, iguais |
+| TEX.UR 3D, `0x361` RGB/RGBA, TEX.UR DC e LL, TLD4.UR bit 90, TMML.UR | mesma instrução de textura (tipo, máscara, LOD, DC, bit 49); o Lichii copia handle e coordenadas para R246/R250+, nós lemos direto | equivalentes (verificado por leitura: o TEX.B/TLD4.B/TMML.B lê o handle e os meta do registrador dado, e os resultados vão a rascunho antes das cópias) |
+| LDL.64 com o endereço num destino | nós carregamos por último a palavra sobre o endereço; o Lichii copia o endereço antes | equivalentes; o teste de valor cobre o nosso |
+| MATCH com destino P6 | o Lichii usa P5 de rascunho (salva e restaura P5); nós usamos P6 sem salvar | equivalentes; o teste de valor de warp cobre o nosso com P6 |
+| SUST 1D array (PRAGMATA) | o Lichii recusa | nós aceitamos; a dimensão 2 = 1D array segue a numeração de imagem que o código já usava (2D 3, 2D array 4, 3D 5); **hipótese** sem fonte de codificação, a imagem do PRAGMATA decide |
+| TMML.UR `0xf69` | o Lichii lê igual (cube tipo 6, máscara, handle do UR, coordenadas em Ra..Ra+2) | a hipótese de S17.1 ganha uma leitura independente; continua sem fonte de codificação |
+
+**O que só o Lichii aceita** (lista de trabalho, nada portado): `0x367` (TLD.B no nível zero com handle em registrador,
+`lower_to_maxwell.h` `case 0x367`; 2 programas) e as duas recusas da reserva (`0x805` R232, `0x820` R220).
+**O que só o Lichii recusa, fora das formas novas:** 2 programas do Kirby (`11cc8d9a00`, `11cc8dba00`) com "no
+unconditional EXIT" e o erro um passo depois do fim do arquivo, embora a última instrução seja um EXIT incondicional;
+**hipótese:** artefato do dump cortado logo após o EXIT, no lado do Lichii. Não investigado.
+
