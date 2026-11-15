@@ -72,6 +72,9 @@
         # (move the shader disk cache away for tpoff: the cache does not tell the modes apart).
         keep     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'contained_images=keep' }
         tpoff    = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'native_table_pointers=off' }
+        # The consumer of GPU-written command lists on (docs/gpu-produced-data-plan.md 15.25; the default is off until its
+        # acceptance): "base full lists" is one run with full statistics and the consumer on.
+        lists    = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'gpu_written_lists=cut' }
         # AV1 through ffmpeg instead of the default gav1 (video-plan.md O1g; Cpu or Gpu follows the emulator setting).
         av1ff    = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NX2_AV1_DECODER = 'ffmpeg' }
         # The decoder's image release completes at once after the end of a video (video-plan.md 3 and 4): the "with"
