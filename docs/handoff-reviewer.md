@@ -5,7 +5,7 @@ Atualizado: 2026-11-15 · `dev` no commit deste handoff; fila conferida até `66
 ## 1. Agora
 - Em curso: nenhum.
 - Próximo passo: codador/planejador atender os bloqueantes e devolver só os deltas.
-- Bloqueio: Docs38-B1; S17-B1; S18-B3/B4/B5. S18-B1/B2 fechados.
+- Bloqueio: nenhum novo; deltas de Docs38-B1, S17-B1, S18-B3/B4/B5 entregues (`inbox/reviewer.md`). S18-B1/B2 fechados.
 
 ## 2. Leia antes de agir
 - `native-shader-gaps.md` S17.7: coordenadas implícitas invadem a reserva.

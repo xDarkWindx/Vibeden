@@ -22,5 +22,8 @@ python3 -I tools/docs-check/test_docs_check.py
 - `budgets.tsv`: one row per path (max KiB, max bytes of a line, first line the line budget applies to); `docs/*.md` is
   the default for a project doc with no row. `inherited.txt`: the docs kept from Eden, which have no budget and no row.
 
+Headings inside a fenced code block are not sections; a fence closes only on the same character (backtick or tilde)
+with a run at least as long as the opener's and nothing after it (CommonMark; Docs38-B1).
+
 What it does not see: whether a moved section was still the current truth of its item; prose that repeats another doc;
 a section label cited only in prose with no doc path next to it.

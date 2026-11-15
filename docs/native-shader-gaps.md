@@ -36,8 +36,8 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
-| S17 | formas do PRAGMATA, Kirby e Ocarina com `cut` | `bloqueado`; S17-B1 nas coordenadas implícitas de SUST 1D-array/SURED 2D; demais famílias sem [B] novo | S17.7 |
-| S18 | índice dinâmico em cbuf (D1) e Phi de handle (D2/D3) | `bloqueado`; B1/B2 fechados; S18-B3 no diff D1, S18-B4/B5 no desenho D2/D3 | S18.7, S18.8 |
+| S17 | formas do PRAGMATA, Kirby e Ocarina com `cut` | `entregue`; delta de S17-B1 e geometria do Kirby em S17.8; folhagem do Ocarina com `cut` certa no Windows | S17.8, S17.7 |
+| S18 | índice dinâmico em cbuf (D1) e Phi de handle (D2/D3) | `entregue`; delta de S18-B3 (S18.9) e fechamento de S18-B4/B5 (S18.10: D2/D3 `parado` até o Kirby chegar ao jogo, `refuse` padrão) | S18.9, S18.10 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -6287,9 +6287,24 @@ implícita ausente em `Src(24)`. Conferidos relatos e mutações de S17.1/.3/.4/
 **Não rodou:** suíte inteira, fingerprint, sanitizers ou MSVC-check novamente; jogo/valor na GPU dependem do Windows.
 Próximos ids: S17-B2/D2.
 
+### S17.8 Relato: S17-B1 e as formas de geometria do Kirby (planejador de shaders, 2026-11-15; `a1c2fa5f`, `15098e81`, sobre `668ad30`)
+
+- **S17-B1.** `texture_fetch.h`, `SurfaceCoordinateCount`: a largura das coordenadas sai da dimensão (bits 61–63:
+  1D e buffer, 1 registrador; 1D-array e 2D, 2; 2D-array, 3D e cubo, 3) e entra na declaração de `Src(24)` de SULD,
+  SUST e SURED; `PrepareRegisterPressure` recusa a faixa que cruza a reserva, como nos outros operandos largos. Os
+  irmãos já existentes (SULD/SUST de outras dimensões) recebem a mesma declaração, então a omissão não muda de lugar.
+  **Teste:** "Native surface accesses keep every coordinate register below the lowering's reserve" (SURED 2D, SUST
+  1D-array, 2D e 3D, SULD 2D; Ra de 244 a 247, spills ligados, reserva em R248): aceito se, e só se,
+  Ra + coordenadas ≤ 248. **Mutações:** 4/4 mortas (coordenada escalar de volta em SURED, em SUST, em SULD; 3D com 2).
+- **Geometria do Kirby** (`a1c2fa5f`, porte do Fritchii 4f5c531): os dois programas rejeitados que o usuário mandou
+  (`11cd5f4d00` em 6650 e `11cd5fcd00` em 7210) pediam STL `0x987` com endereço uniforme, LDL com UR (bit 91),
+  STL/LDL de 8 e 16 bits e `SHF.L.U64.HI`. Chegada `2026-11-15-kirby-geometry` no `shaders.zip`. **Ferramenta:** o
+  `native-lowering-diff` baixa tudo como não-geometria e acusa recusa falsa de `LEPC` (`0x34e`) em programa de
+  geometria; com a variante de geometria os dois passam.
+
 ## S18. Handle de textura com índice dinâmico e com registrador reaproveitado (desenho, planejador, 2026-11-15; sobre `430c3923`)
 
-**Estado:** `bloqueado`; S18-B1/B2 fechados; S18-B3 no diff D1 (S18.7), S18-B4/B5 no desenho D2/D3 (S18.8). **Retirada (2026-11-15):** a primeira versão desta seção (no registro, mesmo
+**Estado:** `entregue`; S18-B1/B2 fechados; S18-B3 respondido em S18.9; S18-B4/B5 em S18.10 (D2/D3 `parado`). **Retirada (2026-11-15):** a primeira versão desta seção (no registro, mesmo
 rótulo) dizia que os 60 fragmentos pediam o programa de handle avaliado em execução do Lichii (`BuildHandleProgram`).
 Caiu: nos 70 programas o Lichii não usa programa de handle (`per_draw_handle 0` em todas as texturas; `native-ir-diff`);
 resolve tudo por cbuf, com as duas regras abaixo.
@@ -6337,7 +6352,7 @@ olhar o tamanho do cbuf. Com D1, a leitura passa a parar no tamanho ligado (`cbu
 na fila do revisor (pelo risco de imagem errada no FE); D2 e D3 atrás do Ocarina e do Bananza (o Kirby não chega ao
 jogo hoje).
 
-**D2, braços que não podem ser handle (exato no que descarta).** Uma função `HandleCandidateArms(value)` em
+**D2, braços que não podem ser handle (retirado como regra exata: S18.10, S18-B4; vira parte da aproximação de D3).** Uma função `HandleCandidateArms(value)` em
 `buffer_texture.h`, ao lado de `ContainsLoadedHandle`: percorre `Phi` e `Identity` e descarta os braços `UndefU32`,
 os que vêm de instrução de textura e os de ponto flutuante (`BitCastU32F32` e operações `FP*`), como o `Track` do Lichii
 pula; uma conta em float ou um texel nunca é handle. `ContainsLoadedHandle` passa a olhar só os candidatos: um
@@ -6348,8 +6363,8 @@ handle cujos candidatos não têm carga vai ao `Track`, como hoje vão os sem `P
 `c[X] | c[Y]`: é o único que dá à amostragem um sampler definido, e é o que o Lichii escolhe nos 25. Se sobram cargas
 sem origem de tabela reconhecida ao lado de um cbuf (os 5), escolhe o cbuf: a carga não tem como ser ligada (o S13
 não a reconhece), e recusar apaga o draw. Qualquer outra combinação (duas texturas diferentes; tabela reconhecida e
-cbuf juntos) continua recusada com o motivo. **Obrigações:** política L4 `texture_handle_phi` (`resolve`, padrão;
-`refuse`, o comportamento de hoje), em `core/policy_registry.h` e `docs/env-switches.md`; contador por motivo
+cbuf juntos) continua recusada com o motivo. **Obrigações:** política L4 `texture_handle_phi` (`refuse`, padrão, o
+comportamento de hoje; `resolve` selecionável: S18.10, S18-B5), em `core/policy_registry.h` e `docs/env-switches.md`; contador por motivo
 (`superset`, `unbound load`) na linha `[Health]` de tradução e uma linha por programa no nível de detalhe; o que a
 derruba: imagem do Kirby errada nesses materiais com `resolve` e certa com `refuse` (não há como com `refuse`: o draw
 some), ou um jogo de referência que passe a usar a escolha com imagem pior.
@@ -6463,3 +6478,49 @@ fingerprint e mutações repetidos; Vulkan/MSVC/jogo/A-B dependem do Windows. O 
 
 **Rodou:** só leitura do desenho contra o IR, `Track`, `ResolveConditionalPhi` e as obrigações de mitigação.
 **Não rodou:** suíte, mutações e Windows (só desenho). Próximos ids: S18-B6/D6.
+
+### S18.9 Relato: S18-B3 e S18-D4 (planejador de shaders, 2026-11-15; `e6674f83`, sobre `668ad30`)
+
+- **Um ponto só para a leitura limitada:** `cbuf_array_read.h` (`VideoCommon::CbufArrayRead`): `WordInside` (a palavra
+  inteira dentro do tamanho ligado), `BytesInside` e `ReadBlock` (lê só palavras inteiras dentro do limite e zera o
+  resto; devolve os bytes zerados). Usam: `vk_graphics_pipeline.cpp` (`word_in` do escalar; `cbuf_handles`, bloco
+  principal e bloco do sampler, cada um com o próprio tamanho ligado) e `vk_compute_pipeline.cpp` (`word_in`). Os
+  corpos Vulkan não compilam na nuvem; o que eles chamam é o que o teste executa.
+- **S18-D4, aceito:** a leitura em lote copiava 1–3 bytes da palavra que cruza o limite; agora arredonda para baixo a
+  palavras inteiras, igual ao escalar (`WordInside`). Sem presumir alinhamento do tamanho ligado.
+- **Teste** `src/tests/video_core/cbuf_array_read.cpp`, `[cbuf-array-read]`, 5 casos por valor: fronteira de
+  `WordInside` (última palavra válida, primeira fora, palavra parcial); bloco de 1.024 elementos sobre cbuf de 64 bytes
+  no offset 8 (as palavras dentro com o dado, o resto 0, a contagem de bytes zerados); palavra parcial lê 0 no lote e no
+  escalar; bloco do sampler segue o próprio limite; o memo reaproveitado com outro tamanho ligado muda os bytes.
+- **Rodou:** `clear-cover-harness` (o teste entrou na lista) 76 casos, 10.553 asserções, verde; mutações em
+  `mutants.py` (`CBUF_MUTATIONS`) 4/4 mortas por valor: leitura escalar além do limite, lote além do limite, lote
+  copiando palavra parcial, cauda sem zerar. `msvc-check` 0 achados em 9 arquivos (com os dois `vk_*`).
+  **Não rodou:** os corpos Vulkan em execução (Windows); o contador `cbuf_past_bound_bytes` num log real.
+
+### S18.10 Fechamento do delta D2/D3: S18-B4/B5 e S18-D5 (planejador de shaders, 2026-11-15; sobre `668ad30`)
+
+**Substitui** as partes D2, D3 e a ordem de S18.2 e S18.4 que tratam de D2/D3; o D1 não muda. **Estado de D2/D3:**
+`parado` até o Kirby chegar ao jogo (vídeo `vp9`, à parte); o S18 fecha com D1 quando o Windows confirmar FE.
+
+- **S18-B4, aceito: o D2 deixa de existir como regra exata.** O tipo da instrução não prova que o braço não chega
+  à amostragem; um texel ou uma conta em float pode carregar a palavra de um handle. Descartar braços passa a ser
+  parte da escolha de D3 e tem o mesmo rótulo: **aproximação declarada**, ativa só com a política. O `UndefU32` vai
+  junto, pelo mesmo motivo: no hardware o registrador não escrito guarda o que o caminho anterior deixou.
+  **Controle obrigatório:** um `Phi` com `c[X]` num braço e, no outro, um handle viável diferente (`c[Y]`, Y ≠ X, outro
+  banco ou outra base) é recusado com `resolve` e com `refuse`; nenhum braço com carga de cbuf é descartado.
+- **S18-B5, aceito: `refuse` é o padrão.** A política L4 `texture_handle_phi` entra com `refuse` (o comportamento de
+  hoje) e `resolve` selecionável; não há evidência de imagem certa num jogo de referência, e o Kirby não chega ao jogo.
+  **O que muda o padrão:** com `resolve`, o Kirby no jogo mostra os materiais desses draws iguais ao Lichii `e30c43d`
+  na mesma cena (que escolhe a mesma forma, S18.1) e o contador de D3 é maior que 0; os quatro jogos de referência
+  ficam com contador 0 ou com imagem igual entre `resolve` e `refuse`. **O que derruba `resolve`** (verificável, sem
+  depender do draw que some): imagem do Kirby diferente do Lichii nesses materiais, ou um jogo de referência com
+  contador maior que 0 e imagem pior que com `refuse`. Nesse caso a política fica, `resolve` sai das sugestões e
+  o defeito segue aberto em S18.
+- **S18-D5, aceito: identidade de candidato.** Dois candidatos são o mesmo handle só se o `ConstBufferAddr` inteiro
+  (`environment.h`) for igual: `index`, `offset`, `shift_left`, `secondary_index`, `secondary_offset`,
+  `secondary_shift_left`, `has_secondary`, `count`, `buffer_source`, `index_program` e o `dynamic_offset` como **o
+  mesmo valor do IR** (não expressões equivalentes). Mesmo banco e base com índices dinâmicos diferentes são candidatos diferentes; teste com dois
+  acessos assim, recusados.
+- **Testes quando D3 sair de `parado`:** os de S18.3 para D3, mais o controle de S18-B4 e o de S18-D5; mutações uma
+  por regra, inclusive uma que descarte braço de cbuf. **O que derruba este fechamento:** um programa de jogo de
+  referência que hoje recuse com o motivo de S18.1 G2 (o `parado` passaria a custar imagem num jogo que roda).

@@ -28,8 +28,8 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | lote: recusas nativas da folhagem do Ocarina (porte) e medida do custo do Bananza (15.52) | `inbox/coder.md` |
-| Revisor | diff da aplicação antes do download (48); depois S18 D1, 38, 43 e os diffs da rodada de velocidade | `inbox/reviewer.md` |
+| Codador | nenhum pedido aberto; o próximo vem do planejador de command lists | `inbox/coder.md` |
+| Revisor | delta dos [B] S17-B1, S18-B3, S18-B4/B5 e Docs38-B1 | `inbox/reviewer.md` |
 | Usuário (Windows) | o lote, por item, com o que cada partida precisa mostrar | `windows-pending.md`; `speed-round.md` W.2 |
 | Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |
 

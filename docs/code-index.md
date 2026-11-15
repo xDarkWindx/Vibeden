@@ -155,6 +155,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | Arquivo | O que é |
 | --- | --- |
 | `src/tests/video_core/alias_cover.cpp` | D1 (docs/ocarina-walk-design.md 9.2) and the upload decision of P-2a (same doc, 39 and 41.2) against the real video_core/texture_cache/alias_cover.h. |
+| `src/tests/video_core/cbuf_array_read.cpp` | S18.9: `cbuf_array_read.h` by value (`[cbuf-array-read]`, clear-cover-harness). |
 | `src/tests/video_core/clear_cover.cpp` | "The clear covers the image" and "the range lies inside": the two pure decisions of |
 | `src/tests/video_core/contiguous_run_cache.cpp` | V8.3 (docs/speed-round.md): o memo do tamanho contíguo contra o `contiguous_run_cache.h` real, com uma tabela de páginas própria e um caso com threads contra um oráculo (`[contiguous-run]`, `frame-stats-harness`; mutações em `contiguous-run-mutants.sh`) |
 | `src/tests/video_core/compute_write_order.cpp` | S16.44: as receitas e o bit pendente de `renderer_vulkan/compute_write_order.h` (`[policy-pure]`, `policy-harness`) |
@@ -297,6 +298,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
+| `src/video_core/texture_cache/cbuf_array_read.h` | Bounded reads of a cbuf texture array: whole words inside the bound size, 0 past it (S18.9). |
 | `src/video_core/texture_cache/alias_cover.h` | D1 (docs/ocarina-walk-design.md 9.2): whether one alias copy of a joined image writes the whole new image; P-2a (same doc, 39 and 41.2) decides the join's upload with it (`DecideUpload`). |
 | `src/video_core/texture_cache/bc_transcode.h` | Pure layout of the GPU ASTC -> BC1/BC3 transcode (inventory 7.11.12, item 4): where each level's |
 | `src/video_core/texture_cache/buffer_texture_record.h` | What the draw does with the one record of a buffer-backed texture table that a one-element descriptor names |
