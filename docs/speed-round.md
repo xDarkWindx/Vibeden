@@ -1672,38 +1672,6 @@ os spans dessa partida não valem como medida de velocidade nem como comparaçã
 `BindGraphicsUniformBuffer`, o storage-cache-harness): compilam só no Windows. O `command-list-harness`, que extrai
 `dma_pusher.h` e `gpu_split.h`, não compila desde `84c9e69c` (preexistente, V1.3) e não foi rodado. Nenhuma partida.
 
-### V10.5 Como motores e emuladores velozes tratam o mesmo problema (planejador, 2026-11-14, a pedido do usuário; pesquisa na web, seis buscas; grau: leitura de documentação e de relatos de quem fez, nada medido aqui)
-
-- **Comando de draw guardado, invalidado por dependência (Unreal, desde a 4.22).** O comando de draw de malha estática
-  é montado quando o objeto entra na cena e reaproveitado todo quadro; "todo dado lido ao montar é dependência do
-  comando guardado; quando muda, o comando é invalidado". O que muda por quadro vai por buffers uniformes da cena,
-  atualizados antes do draw, e não por comando refeito. O quadro vira uma travessia de comandos visíveis.
-  (https://dev.epicgames.com/documentation/unreal-engine/mesh-drawing-pipeline-in-unreal-engine)
-- **Renderizador sem estado, pacotes de draw e chave de ordenação (Molecular Matters, Stingray/Bitsquid, bgfx).** O
-  draw é um pacote com tudo o que precisa (estado, recursos, geometria) mais uma chave; nada depende de estado
-  global deixado pelo draw anterior. Dá reprodutibilidade e deixa trocar o backend ou a ordem sem tocar em quem emite.
-  (https://bitsquid.blogspot.com/2017/02/stingray-renderer-walkthrough-3-render.html)
-- **Dado por draw sem descritor novo (Granite, Wicked Engine, proposta do `VK_EXT_descriptor_buffer`).** Para o que
-  muda a cada draw, a recomendação é push constants ou endereço de buffer em push constant; texturas por índice num
-  conjunto bindless ligado uma vez. Push descriptors saem tão rápidos quanto descriptor buffer na NVIDIA, com código
-  mais simples. (https://docs.vulkan.org/features/latest/features/proposals/VK_EXT_descriptor_buffer.html;
-  https://themaister.net/blog/2019/04/20/a-tour-of-granites-vulkan-backend-part-3/;
-  https://wickedengine.net/2021/04/bindless-descriptors)
-- **Emuladores: rastreio de escrita por região com alça por consumidor (Ryujinx) e espelho de memória por proteção de
-  página (shadPS4).** No Ryujinx cada buffer ou textura segura uma alça de região com a sua própria marca de sujo e um
-  número de sequência que evita reconferir no mesmo draw; uma mudança posterior fez a conferência de sujo da textura
-  **não consumir** a marca. No shadPS4: a consulta de sujo tem de ser barata porque acontece várias vezes por draw, e
-  há caminho especial para uniform pequeno em página que a GPU não escreveu. São o "sinal que falta" de V10.2, feito
-  de duas formas. (https://git.dawidpotocki.com/mirror/ryujinx/plain/Ryujinx.Memory/Tracking/RegionHandle.cs?h=1.1.352;
-  https://shadps4.net/?p=180)
-
-**O que isso sugere para o nosso desenho (hipótese de direção, não decisão):** (1) o draw persistente com lista de
-dependências explícita é o padrão dos motores, e casa com "idempotente" e com "maleável": uma regra nova é uma
-dependência nova; (2) o sinal de escrita deve ser **por consumidor e não consumível** (uma alça ou carimbo que cada
-memo compara, em vez de um bit global que o primeiro leitor apaga); (3) uniform pequeno por push constant ou por
-endereço de buffer evitaria a cópia por draw, mas muda o shader gerado: é a parte mais cara de adotar; (4) nada disso
-dispensa a medida de V10.3: num emulador quem decide o draw é o jogo, e a taxa de repetição é do jogo, não nossa.
-
 ### V10.6 Pistas do Bananza para o desenho do draw: o que evitar (planejador, 2026-11-14, a pedido do usuário; lido em `gpu-produced-data-plan.md` 14 a 15.13 do `dev` `c5039a36`)
 
 O defeito de lá: o chão do Bananza usa contagens de draw que um compute escreve; a frente lê a entrada da cópia da
