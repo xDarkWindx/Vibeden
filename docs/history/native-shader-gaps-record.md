@@ -4504,3 +4504,67 @@ contra Eglantine e Lichii sobre o corpus do zip e `ir_suite.sh` caso a caso.
 **Não rodei:** referências (Eglantine, Lichii) sobre o corpus, `ir_suite.sh`, jogo. **Retirada:** nenhuma. **Cai se:** a rodada no Windows mostrar que
 o `FSWZADD` `0xeb` não é o que trava as cenas (o contador por programa é só a primeira recusa).
 
+
+<!-- moved from docs/native-shader-gaps.md -->
+
+### S13.48 Relato: view de cor num descritor de comparação, como política, e contagem por motivo (codador, 2026-11-12; `d89cf36..b9867e4`)
+
+Dois commits, na ordem de S13.47. Porte próprio do comportamento do Fritchii `fritchii-v5.8.4`
+(`renderer_vulkan/pipeline_helper.h`, `PushImageDescriptors`, que liga a view seja qual for o aspecto); o padrão não muda.
+
+1. **`88ccf5f`, diagnóstico.** `make_sampled` (`pipeline_helper.h`) conta cada view nula de registro por motivo
+   (`NullInteger`, `NullNoHandle`, `NullNotDepth`, `NullNoDepthCompare`; `NullEmpty` e `Use` não contam) na linha
+   `Back thread tables and ranges` (`null views of buffer-backed records (S13.47): …`), sob `BackStats::Enabled()`. O teto de
+   16 avisos virou `BufferTextureViewWarnings` (`buffer_texture_view.h`, função pura): um aviso por combinação distinta de
+   (escolha, formato, tipo do descritor, profundidade), até 32, depois uma linha dizendo que o teto foi atingido, e nada
+   mais. A contagem é por `make_sampled`: por par distinto numa tabela compacta, por elemento no resto (dito no comentário
+   do contador).
+2. **`b9867e4`, política L4** `buffer_table_depth_on_color` (`core/policy_registry.h`): `null` (padrão, `compat`) e `bind`
+   (`experimental`, com a nota de mitigação). `SelectBufferTextureView` ganha o campo `bind_color_under_depth` e a escolha
+   `UseColorUnderDepth`: descritor de profundidade, view de aspecto **de cor**, formato não inteiro, handle do tipo e a
+   política em `bind`. Stencil puro, combinado, sem aspecto e inteiro continuam nulos nos dois modos. `make_sampled` liga a
+   view e conta `bound colour under depth compare` na mesma linha. `docs/env-switches.md` com a linha da política.
+
+**Pare se, conferido (verificado):** `Sampler::HandleFor` (`vk_texture_cache.cpp`) monta a chave do sampler sem olhar
+`is_depth` (a comparação vem do TSC do jogo), e o tipo da imagem no SPIR-V é o do descritor, que não muda: o modo `bind` não
+pediu nada no sampler nem no SPIR-V.
+
+**Mitigação declarada (4.1), só no modo `bind`:** evidência em S13.46 (16 de 16 avisos `aspect is not depth`, view
+`R16_FLOAT`); relaxa a exatidão do dado amostrado (comparação contra um formato de cor, indefinida pelo Vulkan, VUID 06479);
+o exato seria comparar no shader; volta ao exato com o padrão `null`; log: `[Policy] effective` e o contador; derrubaria:
+sombra errada ou queda do driver com `bind`. A entrada em `handoff-planner.md` 5 é do planejador.
+
+**Testes (`native_shader.cpp`, `[buffer-texture-view]`):** a matriz de `SelectBufferTextureView` ganhou o modo (320 casos,
+antes 160) e os casos nomeados de S13.47; `The null views of buffer-backed records warn once per combination, up to a
+limit` (cada campo faz combinação própria; 33 combinações: 32 avisos, a linha do teto, silêncio, repetições). `policy.cpp`:
+dois casos da política nova; a linha `effective` termina com ela (as expectativas antigas ganharam o sufixo).
+
+**Verificação:**
+- `ir_suite.sh '[buffer-texture-view]'`: 2 casos / 1.340 asserções.
+- `buffer_texture_view_mutants.py`: 13 de 13 depois do commit 1 (4 novas do aviso) e as 4 do commit 2 (`bind` aceitando
+  stencil; `bind` aceitando inteiro; `null` aceitando cor; `bind` virando `Use` comum), controle 0 de 2, por asserção.
+  **Lacuna local:** a primeira versão do caso do aviso enchia a lista num laço "até ficar cheia"; o mutante que ignora o
+  formato o deixava em laço infinito (o processo morreu por memória). O laço passou a ter contagem fixa.
+- `policy-harness/run.sh`: 46 casos / 403 asserções em cada execução, mais os processos isolados; `mutants.sh`: 49 de 49
+  (5 novas: padrão `bind`, projeção invertida, projeção lendo a política vizinha, `bind` classificado `compat`, sem nota).
+- `msvc-check d89cf36`: 7 arquivos, 7 verificados, 0 achados.
+
+**Não rodou:** jogo. `pipeline_helper.h` e `back_thread_stats.cpp` só compilam no Windows (o `msvc-check` os analisou).
+
+**Para o Windows (S13.47):** Ocarina, cabana, com `EDEN_POLICY=buffer_table_depth_on_color=bind` e sem: sombras; a linha
+dos contadores por motivo e `bound colour under depth compare`; os avisos por combinação; a validação do Vulkan, se ligada,
+reclama da VUID 06479 com `bind` (esperado).
+
+```text
+Item: S13.47. Commits: `d89cf36..b9867e4` (2 commits). Relato: `native-shader-gaps.md` S13.48.
+Harnesses: ir_suite [buffer-texture-view] 2 casos / 1.340 asserções; policy-harness 46 casos / 403 asserções.
+Mutações: buffer_texture_view 17 (13 + 4) por asserção, controle 0/2; policy 49/49.
+msvc-check: 7 file(s): 7 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: pipeline_helper.h, back_thread_stats.cpp (analisados pelo msvc-check).
+Só o Windows confirma: sombras com bind; contadores por motivo; avisos por combinação.
+Custo esperado: um contador e uma busca numa lista de até 32 por view nula, com as estatísticas ligadas; com elas
+desligadas, a busca na lista continua por view nula (a do teto de 16 era um inteiro).
+Lacunas locais decididas: BufferTextureViewWarnings puro; escolha nova UseColorUnderDepth; laço de contagem fixa no teste.
+Parei por: fim da entrega.
+```
+

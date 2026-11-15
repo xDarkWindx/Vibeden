@@ -28,7 +28,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
 | S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `aprovado`; S13c-B5 fechado em S13.38 pela evidência de S13.36; B1 a B4 atendidos em S13.37; pendências de validação em `handoff-planner.md` 3 | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34, S13.35, S13.36, S13.37, S13.38 |
 | S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; Windows feito (S13.46): a forma A traduz (54 recusas viram 15, todas do `Phi`), sem `limit 1024`; **a sombra não aparece**, e não é pela view nula (S13.49); os suspeitos são B2b, B3 e B4 | S13.46, S13.49, S13.50, S13.49, S13.45, S13.44, S13.43 |
-| S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
+| S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.47, S13.46; S13.48 no registro |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `encerrado` (2026-11-15): todas baixam no lowering atual (`fingerprint.sh check`: 3.202 de 3.202 aceitos), tratadas no S15; a seção foi para o registro | `history/native-shader-gaps-record.md` S14 |
 | S15 | famílias nativas do Ocarina e B4 task/mesh | `aprovado`; pareceres anteriores preservados; lote curto e deltas SHR/F2I/voto uniforme/subgrupos aprovados em S15.78; validações e defeitos visuais restantes em `windows-pending.md` | S15.60, S15.62, S15.78 |
@@ -36,7 +36,8 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
-| S17 | formas recusadas no PRAGMATA e no Kirby Air Riders (log e dump de 2026-11-15): SUST 1D array, TEX.UR 3D, ATOMG com deslocamento, STL/LDL de 64 e 128 bits, RET com cópia do link por `IMAD.MOV`, MATCH em P6, TEX bindless RGBA e array 2D, TEX.UR com profundidade e LOD, TLD4.UR com bit 90, TMML.UR (`0xf69`), TLD.B (`0x367`, do Lichii) | `entregue`; falta o parecer do revisor e a rodada do Windows (`windows-pending.md`); fora: 2 recusas da reserva (`0x805`, `0x820`) | S17.1 a S17.3 |
+| S17 | formas recusadas no PRAGMATA e no Kirby Air Riders (log e dumps de 2026-11-15): SUST 1D array, TEX.UR 3D, ATOMG com deslocamento, STL/LDL de 64 e 128 bits, RET por `IMAD.MOV`, MATCH em P6, TEX bindless RGBA e array 2D, TEX.UR com profundidade e LOD, TLD4.UR bit 90, TMML.UR e TMML.B, TLD.B, LEA com −Rb, 14 formas com empréstimo de registrador e a contagem do endereço do LDG/STG | `entregue`; falta o parecer do revisor e a rodada do Windows (`windows-pending.md`); nada recusado nos dois dumps | S17.1 a S17.4 |
+| S18 | handle de textura carregado da memória (raiz `GetCbufU32` com "Texture handles loaded from storage or global memory", 51) e escolhido por `Phi` sem forma conhecida (9): 60 fragmentos do Kirby que o Lichii traduz | `aberto`; pede desenho (texture pass e binding: o Lichii usa um programa de handle avaliado em execução, `texture_pass.cpp` `BuildHandleProgram`) | S18 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1221,67 +1222,6 @@ falhados, 48 linhas de recusa de `ISBERD`. A partida com dump (17,4 FPS, 2.684 d
 janela de 4 s contra os relatórios de 5 s da thread de trás; vai ao codador junto do delta do FrameStats.
 
 **Decisão: experimento por política, porte do comportamento do fork, e o diagnóstico que faltou** (pedido em S13.47).
-
-### S13.48 Relato: view de cor num descritor de comparação, como política, e contagem por motivo (codador, 2026-11-12; `d89cf36..b9867e4`)
-
-Dois commits, na ordem de S13.47. Porte próprio do comportamento do Fritchii `fritchii-v5.8.4`
-(`renderer_vulkan/pipeline_helper.h`, `PushImageDescriptors`, que liga a view seja qual for o aspecto); o padrão não muda.
-
-1. **`88ccf5f`, diagnóstico.** `make_sampled` (`pipeline_helper.h`) conta cada view nula de registro por motivo
-   (`NullInteger`, `NullNoHandle`, `NullNotDepth`, `NullNoDepthCompare`; `NullEmpty` e `Use` não contam) na linha
-   `Back thread tables and ranges` (`null views of buffer-backed records (S13.47): …`), sob `BackStats::Enabled()`. O teto de
-   16 avisos virou `BufferTextureViewWarnings` (`buffer_texture_view.h`, função pura): um aviso por combinação distinta de
-   (escolha, formato, tipo do descritor, profundidade), até 32, depois uma linha dizendo que o teto foi atingido, e nada
-   mais. A contagem é por `make_sampled`: por par distinto numa tabela compacta, por elemento no resto (dito no comentário
-   do contador).
-2. **`b9867e4`, política L4** `buffer_table_depth_on_color` (`core/policy_registry.h`): `null` (padrão, `compat`) e `bind`
-   (`experimental`, com a nota de mitigação). `SelectBufferTextureView` ganha o campo `bind_color_under_depth` e a escolha
-   `UseColorUnderDepth`: descritor de profundidade, view de aspecto **de cor**, formato não inteiro, handle do tipo e a
-   política em `bind`. Stencil puro, combinado, sem aspecto e inteiro continuam nulos nos dois modos. `make_sampled` liga a
-   view e conta `bound colour under depth compare` na mesma linha. `docs/env-switches.md` com a linha da política.
-
-**Pare se, conferido (verificado):** `Sampler::HandleFor` (`vk_texture_cache.cpp`) monta a chave do sampler sem olhar
-`is_depth` (a comparação vem do TSC do jogo), e o tipo da imagem no SPIR-V é o do descritor, que não muda: o modo `bind` não
-pediu nada no sampler nem no SPIR-V.
-
-**Mitigação declarada (4.1), só no modo `bind`:** evidência em S13.46 (16 de 16 avisos `aspect is not depth`, view
-`R16_FLOAT`); relaxa a exatidão do dado amostrado (comparação contra um formato de cor, indefinida pelo Vulkan, VUID 06479);
-o exato seria comparar no shader; volta ao exato com o padrão `null`; log: `[Policy] effective` e o contador; derrubaria:
-sombra errada ou queda do driver com `bind`. A entrada em `handoff-planner.md` 5 é do planejador.
-
-**Testes (`native_shader.cpp`, `[buffer-texture-view]`):** a matriz de `SelectBufferTextureView` ganhou o modo (320 casos,
-antes 160) e os casos nomeados de S13.47; `The null views of buffer-backed records warn once per combination, up to a
-limit` (cada campo faz combinação própria; 33 combinações: 32 avisos, a linha do teto, silêncio, repetições). `policy.cpp`:
-dois casos da política nova; a linha `effective` termina com ela (as expectativas antigas ganharam o sufixo).
-
-**Verificação:**
-- `ir_suite.sh '[buffer-texture-view]'`: 2 casos / 1.340 asserções.
-- `buffer_texture_view_mutants.py`: 13 de 13 depois do commit 1 (4 novas do aviso) e as 4 do commit 2 (`bind` aceitando
-  stencil; `bind` aceitando inteiro; `null` aceitando cor; `bind` virando `Use` comum), controle 0 de 2, por asserção.
-  **Lacuna local:** a primeira versão do caso do aviso enchia a lista num laço "até ficar cheia"; o mutante que ignora o
-  formato o deixava em laço infinito (o processo morreu por memória). O laço passou a ter contagem fixa.
-- `policy-harness/run.sh`: 46 casos / 403 asserções em cada execução, mais os processos isolados; `mutants.sh`: 49 de 49
-  (5 novas: padrão `bind`, projeção invertida, projeção lendo a política vizinha, `bind` classificado `compat`, sem nota).
-- `msvc-check d89cf36`: 7 arquivos, 7 verificados, 0 achados.
-
-**Não rodou:** jogo. `pipeline_helper.h` e `back_thread_stats.cpp` só compilam no Windows (o `msvc-check` os analisou).
-
-**Para o Windows (S13.47):** Ocarina, cabana, com `EDEN_POLICY=buffer_table_depth_on_color=bind` e sem: sombras; a linha
-dos contadores por motivo e `bound colour under depth compare`; os avisos por combinação; a validação do Vulkan, se ligada,
-reclama da VUID 06479 com `bind` (esperado).
-
-```text
-Item: S13.47. Commits: `d89cf36..b9867e4` (2 commits). Relato: `native-shader-gaps.md` S13.48.
-Harnesses: ir_suite [buffer-texture-view] 2 casos / 1.340 asserções; policy-harness 46 casos / 403 asserções.
-Mutações: buffer_texture_view 17 (13 + 4) por asserção, controle 0/2; policy 49/49.
-msvc-check: 7 file(s): 7 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
-Não compilou na nuvem: pipeline_helper.h, back_thread_stats.cpp (analisados pelo msvc-check).
-Só o Windows confirma: sombras com bind; contadores por motivo; avisos por combinação.
-Custo esperado: um contador e uma busca numa lista de até 32 por view nula, com as estatísticas ligadas; com elas
-desligadas, a busca na lista continua por view nula (a do teto de 16 era um inteiro).
-Lacunas locais decididas: BufferTextureViewWarnings puro; escolha nova UseColorUnderDepth; laço de contagem fixa no teste.
-Parei por: fim da entrega.
-```
 
 ### S13.49 Rodada do experimento `bind`: não muda a imagem, e o caso é raro (planejador, 2026-11-12; build `23e3908`)
 
@@ -6433,4 +6373,34 @@ unconditional EXIT" e o erro um passo depois do fim do arquivo, embora a última
   são os antigos do Ocarina sem `.env` atual, como antes. No lowering, 5.631 de 5.633.
 - **Rodou:** caso novo "Native bindless array 2D fetch and sample…" (3 formas, 21 asserções); mutações 6/6;
   `fingerprint.sh check` OK antes da troca do zip e `write` depois; `msvc-check` 0 achados. **Não rodou:** Windows.
+
+### S17.4 Relato: a segunda leva do dia (sessão do usuário, 2026-11-15; `c3c3fbb5`, `8d52635f`)
+
+- **Lowering, os 5 que sobravam** (o Lichii `e30c43d` aceitava todos): `0x36a` TMML.B (handle em Rb, porte do caminho
+  comum com o `0xf69` no Lichii); `0x211` LEA com −Rb (bit 63 → `neg_b` do ISCADD, porte); e as recusas da reserva. Estas
+  vinham de formas sem `Shadow::Borrow`; liberadas 14 (`0x805`, `0x820`, `0xa10`, `0x212`, `0x823`, `0x307`, `0x80b`,
+  `0x817`, `0x305`, `0x20b`, `0x208`, `0x423`, `0x804`, `0x386`), cada uma com a lista de operandos igual à do irmão que
+  já emprestava e à da tabela do Lichii (`register_pressure.h`). E o LDG/STG com base em UR (`0x981`, `0x986`) declarava Ra
+  como par pelo bit 72, embora o lowering leia Ra+1 só com o bit 90: a declaração passou ao bit 90, como lê o lowering
+  e como conta o Lichii. Resultado: os dois dumps do dia sem nenhuma recusa no lowering; o zip inteiro 5.153 de 5.153.
+- **Cache:** a impressão digital antes da troca do zip mudou só nos 2 programas antes recusados (nenhum aceito mudou),
+  então não houve bump de `RECORD_REVISION`: programa recusado não tem registro em cache.
+- **Rodou:** 4 casos novos (LEA por valor; TMML.B; empréstimo nas 15 palavras reais com a reserva em R200; FMUL, CS2R e
+  LDG por valor através do empréstimo, com os registradores baixos devolvidos intactos); mutações 17/17;
+  `[native-shader]` 470 casos verdes (sem os 2 que pedem o que não liga na nuvem); `msvc-check` 0; impressão digital
+  regravada com o zip podado. **Não rodou:** Windows.
+- **Tradução a IR:** 60 fragmentos do Kirby falham no texture pass (S18); o Lichii traduz os 70 do grupo
+  (`tools/native-ir-diff`). Os 726 `.ash` do jogo de Switch 1 não são lidos pelo caso capturado (formato Maxwell).
+
+## S18. Handle de textura carregado da memória no Kirby Air Riders (aberto, 2026-11-15)
+
+**Evidência:** chegada `2026-11-15-jogos-e2787ab-b`, `fingerprint.sh write`: 51 fragmentos com "Texture handle expression
+GetCbufU32 after 0 buffer references: Texture handles loaded from storage or global memory" (`texture_pass.cpp`,
+`TryGetConstBuffer`) e 9 com "Unresolved buffer-backed texture expression Phi after 0 references". O `native-ir-diff`
+contra o Lichii `e30c43d` nesses 70 fragmentos (os 60 e mais 10 que só param por leitura de cbuf ausente no dump): nós
+10, o Lichii 70. **Como o Lichii faz (leitura, não portado):** `BuildHandleProgram` monta um programa curto (cbuf fixo,
+cbuf dinâmico, storage, extração de palavra, `Phi` com o lado uniforme) que o emulador avalia em execução para achar o
+handle. **Por que não entrou junto:** muda o texture pass e o binding de descritores, caminho comum de todos os jogos;
+pede desenho (AGENTS 2) e conferência contra S13 (tabela em buffer), que já resolve parte dessas formas de outro jeito.
+**Efeito em jogo:** hipótese; os pipelines desses fragmentos falham e os draws somem.
 

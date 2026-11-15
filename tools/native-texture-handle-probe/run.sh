@@ -12,10 +12,12 @@ out=${TEXTURE_PROBE_OUT:-${TMPDIR:-/tmp}/native-texture-probe}
 mkdir -p "$out"
 dump=${1:-}
 if [ -z "$dump" ]; then
-    # The one archive of dumps; the arrival of 2026-11-10 is the corpus the counts of S13 and S15 were made on. The
+    # The one archive of dumps; the newest Ocarina arrival by default. The counts of S13 and S15 were made on the
+    # arrival of 2026-11-10, whose Ocarina programs left the archive on 2026-11-15 (50 MiB ceiling): extract it from an
+    # earlier commit's docs/dumps/shaders.zip (git show <commit>:docs/dumps/shaders.zip) to reproduce them. The
     # folder is named after the arrival and the archive's hash, so another arrival or a changed archive is never read
     # from an older extraction (docs/dumps/README.md, Dump-D1).
-    origin=${DUMP_ORIGIN:-2026-11-10-ocarina-cena3d}
+    origin=${DUMP_ORIGIN:-2026-11-14-ocarina-6423987}
     stamp=$(sha256sum "$root/docs/dumps/shaders.zip" | cut -c1-12)
     dump="$out/dump-$origin-$stamp"
     if [ ! -d "$dump" ]; then
