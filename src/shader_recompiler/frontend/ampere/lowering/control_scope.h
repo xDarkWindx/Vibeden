@@ -458,19 +458,29 @@ inline Outcome LowerReturn(Context& ctx) {
             }
         }
     }
+    // The link copy into the return register is MOV Rret, Rlink or its IMAD.MOV.U32 Rret, RZ, RZ, Rlink spelling (Kirby
+    // Air Riders), and the zero upper half is MOV32I or IMAD.MOV.U32 with a zero immediate; the two spellings compute
+    // the same value.
+    const auto copies_link = [&](const Instruction& body) {
+        const u32 link = *ctx.active_link;
+        return (body.words[0] == (0x00007202U | (return_reg << 16)) && body.words[1] == link && body.words[2] == 0xf00) ||
+               (body.words[0] == (0xff007224U | (return_reg << 16)) && body.words[1] == 0xff &&
+                body.words[2] == (0x078e0000U | link));
+    };
+    const auto zeroes_upper = [&](const Instruction& body) {
+        return body.words[1] == 0 &&
+               ((body.words[0] == (0x7802U | ((return_reg + 1) << 16)) && body.words[2] == 0xf00) ||
+                (body.words[0] == (0xff007424U | ((return_reg + 1) << 16)) && body.words[2] == 0x078e00ff));
+    };
     u32 upper_link_setup = ctx.index - 1;
-    bool upper_link_ready = ctx.index > 0 &&
-        ctx.program.code[ctx.index - 1].words[0] == (0x00007802U | ((return_reg + 1) << 16)) &&
-        ctx.program.code[ctx.index - 1].words[1] == 0 && ctx.program.code[ctx.index - 1].words[2] == 0xf00;
+    bool upper_link_ready = ctx.index > 0 && zeroes_upper(ctx.program.code[ctx.index - 1]);
     if (inplace_link) {
         upper_link_ready = false;
         for (u32 cursor = ctx.index; cursor > ctx.active_entry; --cursor) {
             const auto& body = ctx.program.code[cursor - 1];
             if (!Lowering::WritesLink(body, return_reg + 1)) continue;
             upper_link_setup = cursor - 1;
-            upper_link_ready = body.words[1] == 0 &&
-                ((body.words[0] == (0x7802U | ((return_reg + 1) << 16)) && body.words[2] == 0xf00) ||
-                 (body.words[0] == (0xff007424U | ((return_reg + 1) << 16)) && body.words[2] == 0x078e00ff));
+            upper_link_ready = zeroes_upper(body);
             break;
         }
     }
@@ -478,18 +488,13 @@ inline Outcome LowerReturn(Context& ctx) {
     // the RET, as long as nothing writes it again and nothing can enter after the copy.
     bool moved_link = false;
     if (ctx.program.main_exited && ctx.index >= 2 && ctx.active_link && !inplace_link && return_reg < 249 &&
-        !(ctx.program.code[ctx.index - 2].words[0] == (0x00007202U | (return_reg << 16)) &&
-          ctx.program.code[ctx.index - 2].words[1] == *ctx.active_link && ctx.program.code[ctx.index - 2].words[2] == 0xf00 && upper_link_ready)) {
+        !(copies_link(ctx.program.code[ctx.index - 2]) && upper_link_ready)) {
         u32 copy = ~0U, upper = ~0U;
         for (u32 cursor = ctx.index; cursor > ctx.active_entry; --cursor) {
             if (copy == ~0U && Lowering::WritesLink(ctx.program.code[cursor - 1], return_reg)) copy = cursor - 1;
             if (upper == ~0U && Lowering::WritesLink(ctx.program.code[cursor - 1], return_reg + 1)) upper = cursor - 1;
         }
-        if (copy != ~0U && upper != ~0U && ctx.program.code[copy].words[0] == (0x00007202U | (return_reg << 16)) &&
-            ctx.program.code[copy].words[1] == *ctx.active_link && ctx.program.code[copy].words[2] == 0xf00 && ctx.program.code[upper].words[1] == 0 &&
-            ((ctx.program.code[upper].words[0] == (0x7802U | ((return_reg + 1) << 16)) && ctx.program.code[upper].words[2] == 0xf00) ||
-             (ctx.program.code[upper].words[0] == (0xff007424U | ((return_reg + 1) << 16)) &&
-              ctx.program.code[upper].words[2] == 0x078e00ff)) &&
+        if (copy != ~0U && upper != ~0U && copies_link(ctx.program.code[copy]) && zeroes_upper(ctx.program.code[upper]) &&
             !Lowering::EnteredFromOutside(ctx.program.code, std::min(copy, upper), ctx.index)) {
             moved_link = true;
             upper_link_ready = true;
@@ -498,8 +503,7 @@ inline Outcome LowerReturn(Context& ctx) {
     if (!ctx.program.main_exited || ctx.index < 2 || !ctx.active_link ||
         (ctx.insn.words[0] & 0x00ffffffU) != 0x00007950 || return_reg >= 249 ||
         (ctx.insn.words[2] & ~0x3ffffU) != 0x03c00000 ||
-        (!inplace_link && !moved_link && (ctx.program.code[ctx.index - 2].words[0] != (0x00007202U | (return_reg << 16)) ||
-         ctx.program.code[ctx.index - 2].words[1] != *ctx.active_link || ctx.program.code[ctx.index - 2].words[2] != 0xf00)) ||
+        (!inplace_link && !moved_link && !copies_link(ctx.program.code[ctx.index - 2])) ||
         !upper_link_ready || !ctx.program.barrier_tokens.empty())
         return ctx.Fail("native return linkage mode");
     const u64 raw = ctx.insn.words[1] | (u64{ctx.insn.words[2] & 0x3ffff} << 32);

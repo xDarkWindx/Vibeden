@@ -4342,6 +4342,35 @@ TEST_CASE("Native wide local spills move every word and keep an aliased address 
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(odd));
 }
 
+TEST_CASE("Native returns accept the link copied by IMAD.MOV", "[native-shader]") {
+    // 12a32f6400@bdc0: R4 = IMAD.MOV.U32 RZ, RZ, R11; R5 = IMAD.MOV.U32 RZ, RZ, 0; RET R4. Here the link is R12; the
+    // MOV and MOV32I spellings are the forms accepted before, the control.
+    const bool imad_copy = GENERATE(false, true);
+    const bool imad_upper = GENERATE(false, true);
+    const std::array<Native, 6> input{{
+        {{0x000c7802, 0x20, 0xf00, 0}},           // R12 = 0x20, the return address
+        {{0x00007944, 0x10, 0x03c00000, 0}},      // CAL to 3
+        VertexTransform.back(),                   // EXIT
+        imad_copy ? Native{{0xff047224, 0xff, 0x078e000c, 0}} : Native{{0x00047202, 0x0c, 0xf00, 0}},
+        imad_upper ? Native{{0xff057424, 0, 0x078e00ff, 0}} : Native{{0x00057802, 0, 0xf00, 0}},
+        {{0x04007950, 0xffffffa0, 0x03c3ffff, 0}}, // RET.REL R4 to 0
+    }};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+    INFO("error=" << lowered.error);
+    REQUIRE(lowered);
+    u32 calls{}, returns{};
+    for (auto word : lowered.instructions) {
+        calls += Shader::Maxwell::Decode(word) == Shader::Maxwell::Opcode::CAL;
+        returns += Shader::Maxwell::Decode(word) == Shader::Maxwell::Opcode::RET;
+    }
+    REQUIRE(calls == 1);
+    REQUIRE(returns == 1);
+    // A copy from another register is not the link.
+    auto other = input;
+    other[3].words[imad_copy ? 2 : 1] ^= 1U;
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(other));
+}
+
 TEST_CASE("Native predicated predicate copies retain their guard and source", "[native-shader]") {
     const std::array<Native, 2> input{{{{0x0000281c, 0, 0x01f0f070, 0}}, VertexTransform.back()}};
     const auto lowered = Shader::Ampere::LowerToMaxwell(input);
@@ -4438,7 +4467,7 @@ TEST_CASE("Native dependency waits retain the full six-bit pending-operation cou
 
 TEST_CASE("Native histogram warp match compares both address words and preserves predicates", "[native-shader]") {
     const bool wide = GENERATE(false, true);
-    const u32 target = GENERATE(0U, 1U, 5U);
+    const u32 target = GENERATE(0U, 1U, 5U, 6U); // P6 is the expansion's scratch predicate (Kirby Air Riders targets it)
     const u32 source = wide ? 0U : 3U;
     const std::array<Native, 2> input{{{{0x00ff73a1U | (source << 24), 0,
         (target << 17) | (wide ? 0x200U : 0U), 0}}, VertexTransform.back()}};

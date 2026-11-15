@@ -107,10 +107,14 @@ inline Outcome LowerShuffleRegisterLane(Context& ctx) {
 inline Outcome LowerMatchAll(Context& ctx) {
     const u32 source = ctx.Reg(24), target = ctx.insn.Bits(81, 3);
     const bool wide = ctx.insn.Bits(73, 1);
-    if (ctx.dest != 255 || source >= 254 || (wide && (source & 1)) || target >= 6 ||
+    if (ctx.dest != 255 || source >= 254 || (wide && (source & 1)) || target >= 7 ||
         ctx.native_predicate != 7 || ctx.insn.words[1] || (ctx.insn.words[2] & ~0xe0200U))
         return ctx.Fail("native warp match mode");
-    ctx.SavePredicate();
+    // P6 is the scratch predicate of the expansion, saved and restored around it. A P6 target (Kirby Air Riders) is
+    // overwritten by the result anyway and nothing reads its old value, so it is not saved: the restore would undo
+    // the result.
+    const bool keep_p6 = target != 6;
+    if (keep_p6) ctx.SavePredicate();
     ctx.Emit(MaxwellOp::VotePt | ScratchA | (u64{7} << 39) | (u64{7} << 45) | (u64{1} << 48));
     ctx.Emit(MaxwellOp::IAddRegisterPt | ScratchB | (u64{ScratchA} << 8) | (u64{255} << 20) | (u64{1} << 49));
     ctx.Emit(MaxwellOp::LopRegisterPt | ScratchA | (u64{ScratchA} << 8) | (u64{ScratchB} << 20) | (u64{7} << 48));
@@ -123,7 +127,7 @@ inline Outcome LowerMatchAll(Context& ctx) {
     if (wide) ctx.Emit(MaxwellOp::ISetpRegisterPt | 7 | (u64{6} << 3) | (u64{source + 1} << 8) |
         (u64{ScratchC} << 20) | (u64{6} << 39) | (u64{2} << 49));
     ctx.Emit(MaxwellOp::VotePt | 255 | (u64{6} << 39) | (u64{target} << 45));
-    ctx.RestorePredicate();
+    if (keep_p6) ctx.RestorePredicate();
     return Outcome::Lowered;
 }
 
