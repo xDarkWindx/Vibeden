@@ -2,13 +2,13 @@
 record_revision 8
 translation_revision 9
 vulkan_cache_version 47
-archive_manifest_sha256 d474d99b93f4908981f015a23edb9393a563588d82acd871f1dc49d4519790af
+archive_manifest_sha256 d57203c3ef94ddc21fb84aab6a24bf9ba47d7a4d03b9406f3e068b7e2cc1f33e
 host_facts docs/reference/host-rtx5060ti-610.88/host-facts.txt 11ef3d12a3b120f4ab9fec1d4374d465d1f79232d37de33da71ce8d6bb442a66
 catch_totals test cases: 3 | 1 passed | 2 failed; assertions: 8 | 6 passed | 2 failed
 programs 3246 (modules 2432, report lines 2432)
 digest 2959f13e0ce3302f45cd9678a936e455f06bff73404bc3d91e8b48076cdba47a
-lowered 5172 (accepted 5172, refused 0, exceptions 0)
-lowered_digest 7f717184c60639a3dcee354f6b4d332ea10364f0c3f785fbaca5535925ef395a
+lowered 5174 (accepted 5172, refused 2, exceptions 0)
+lowered_digest 3d4dce87251e6c13eaa895ebca137fa8d42cd855e8c5f03787166be87a799940
 # program module report
 010015100b514000_0072d7fc094e89db_fs - -
 010015100b514000_0094f378081881dd_vs - -
@@ -6888,6 +6888,8 @@ lowered_digest 7f717184c60639a3dcee354f6b4d332ea10364f0c3f785fbaca5535925ef395a
 040077201be50000_native_11cd393e00_accepted_stage4.bin f9050baaf53b70f2
 040077201be50000_native_11cd3cd200_accepted_stage0.bin c4c986296e3a1b74
 040077201be50000_native_11cd3d0200_rejected_at_aa0.bin 883b5612c33bfe12
+040077201be50000_native_11cd5f4d00_rejected_at_6650.bin efd57c6c13acefdf
+040077201be50000_native_11cd5fcd00_rejected_at_7210.bin efd57c6c13acefdf
 040077201be50000_native_11cdf1e800_rejected_at_1050.bin fc674fe22d6f08fb
 040077201be50000_native_11cdf29800_rejected_at_c460.bin 661143ed69676b9b
 040077201be50000_native_11cdf9ae00_rejected_at_c460.bin 0a29a7403c562017
