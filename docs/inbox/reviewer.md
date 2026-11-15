@@ -12,3 +12,5 @@ Peça: delta dos [B] de `b327e6d7`; só o que cada um pede, como delta.
 Já rodou, não repetir: as contagens de S17.8, S18.9 e a linha de 2026-11-15 em `history/validation-log.md`.
 Resposta: modelo 4.4 de `docs/handoff-template.md`, como S17.7/S18.8; a resposta é o commit do parecer.
 ```
+
+A seguir: o diff do `hwopus` 100 (`c8629891`, `964dabf7`; relato `game-notes.md` G4; classe localizada, uma revisão; porte em bloco do Lichii `e30c43d`, com os desvios declarados em G4) e o `3926f48c` (`tools/msvc-check`).

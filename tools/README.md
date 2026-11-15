@@ -18,7 +18,7 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   of the draw path measure (`video_core/draw_path_stats.h`, `docs/speed-round.md` V10.3). `native-shader-harness/ir_suite.sh` with `NATIVE_IR_VIDEO_ENV=1` also links
   `video_core/shader_environment.cpp`, for the cases that write and read that file (`[pipeline-cache-file]`).
 - Per-item harnesses: `query-segments-harness`, `query-publication-harness`, `storage-cache-harness`,
-  `command-list-harness`, `memory-tracker-harness`, `address-arbiter-harness`, `nx2-audio-harness`, `audio-sink-harness`,
+  `command-list-harness`, `memory-tracker-harness`, `address-arbiter-harness`, `nx2-audio-harness`, `audio-sink-harness`, `hwacod-harness`,
   `native-av1-harness`, `native-video-name-harness`, `native-interpolation-harness`, `qmd-harness`,
   `clear-cover-harness`, `bc-encoder-harness` (`gpu.sh` and `mutants.py`; real ASTC/BC shaders on Vulkan),
   `upload-staging-harness` (`run.sh` and `mutants.py`; the upload staging guard against the real Vulkan pool reuse logic),
@@ -116,6 +116,7 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
 | `address-arbiter-harness` | K1: helpers e wrappers de SVC da arbitragem | `ocarina-plan.md` O1 |
 | `nx2-audio-harness` (`run.sh`, `lifecycle.sh`) | áudio do Switch 2: anel do `audsmx:u` e ciclo de vida | `ocarina-plan.md` O1c |
 | `audio-sink-harness` | `CircularBufferSinkInfo::CleanUp` | `game-notes.md` G1.1 |
+| `hwacod-harness` (`run.sh`, `mutants.py`) | `hwopus` 100: verificação do pedido, estado do lote e decodificador Opus em lote (precisa de `libopus-dev` e do fmt do `ir_suite.sh`) | `game-notes.md` G4 |
 | `native-av1-harness`, `native-video-name-harness` | adaptador AV1; nome do codec no `Configure` | `video-plan.md` O1g e V1 |
 | `native-interpolation-harness` | emissão SPIR-V do `GetAttribute` (IPA) | `native-shader-gaps.md` S10 |
 | `qmd-harness` (`run.sh`, `mutants.sh`) | casos do escalonador de QMD nativo (G3 do T1) | `test-suite-health.md` T1.5 |

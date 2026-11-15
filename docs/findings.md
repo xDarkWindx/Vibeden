@@ -256,6 +256,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 
 | Pergunta | Resposta | Grau | Onde |
 | --- | --- | --- | --- |
+| Por que StarFox e PRAGMATA não abrem (e o Mario Tennis trava no início)? | StarFox e PRAGMATA: `hwopus` 100 auto-stubado sem objeto → pânico 2010-0212; portado do Lichii (G4). Mario Tennis: acessos quase nulos depois do `ro` em partidas alternadas, sem commit de CPU/kernel na faixa: dependente de tempo, causa aberta. | verificado nos logs; Mario hipótese | `game-notes.md` G4, G1 |
 | docs-check entende cercas de código aninhadas de tamanhos diferentes? | Sim desde `cd4be42a`: a cerca fecha só com o mesmo caractere e corrida tão longa quanto a de abertura (CommonMark); antes, quatro crases contendo três expunham títulos e plan --apply movia o exemplo (Docs38-B1). Nenhum doc real muda de seção. | verificado | `tools/docs-check/README.md` |
 | A métrica "tempo da trás por draw" decide FPS? | Não: é cega fora da trás; com as janelas do 7.9 em 0 o FE perde 35% do FPS e ela não se mexe (11,43 contra 11,38 µs). Decide-se pelo tempo de quadro do CSV. | medido | `perf-ledger.md` 3 (item 1) |
 | Qual o ruído das medidas? | Entre partidas ±0,5% no FPS e no tempo da trás por draw; dentro de uma partida um relatório varia 3 a 4%; o nível do dia varia ~3,5% (A/B no mesmo dia). | medido | `perf-ledger.md` 3; 0 |

@@ -10,10 +10,11 @@ parava o Mario Tennis e o Kirby) está em `video-plan.md` 5, com os mesmos rótu
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
-| G1 | Mario Tennis Fever | passou da queda do áudio com o G1.1 (rodada 4); para aos ~41 s no `Configure` do decodificador de vídeo: depende do V1 | G1 |
+| G1 | Mario Tennis Fever | `aberto`; trava logo depois do `ro` com acessos quase nulos em partidas alternadas (`e2787ab` e `668ad30` sim; `6423987` rodou 43 s a 60 FPS): dependente de tempo, sem causa | G1 (rodada 5) |
 | G1.1 | `CircularBufferSinkInfo::CleanUp` sem ler `DeviceState` | `aprovado`; falta `tests.exe "[audio-sink]"` e o áudio do FE e do Bananza | G1.1 (pedido), G1.2 (relato), G1.3 (parecer) |
 | G2 | Kirby Air Riders | mesmo pânico do V1 aos 41 s; dois programas nativos recusados (`native-shader-gaps.md` S12); `nvmap UnpinHandle: Pin count imbalance` da rodada 1 sem análise de log; palpite de leitura em G2.1 | G2, G2.1 |
-| G3 | StarFox | laço em `LDSMAX` não decodificado: depende do C1 | G3 |
+| G3 | StarFox | passou do `LDSMAX` (C1); pânico no `hwopus` 100: G4 | G3, G4 |
+| G4 | `hwopus` 100, o codec de áudio do Switch 2 (StarFox e PRAGMATA) | `entregue`; porte do Lichii `e30c43d`; falta o revisor e o Windows | G4 |
 | C1 | `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN` no Dynarmic A64 | `aprovado`; falta MSVC, arm64 e o StarFox | C1.2 (desenho fechado), C1.3 (relato), C1.4 (parecer); C1 e C1.1 são o rascunho e a revisão dele |
 
 ## G1. Mario Tennis Fever (`0400D4201C6EA000`)
@@ -65,6 +66,13 @@ usa `upsampler_info`, mas o estado desse sink é um `CircularBufferState` (as pr
 `0xb4000005c40` é lixo e a leitura cai. Só o sink de dispositivo tem upsampler (`device_sink_info.cpp:15-25`). O Eglantine `78743f3`
 corrigiu o mesmo ponto (o `CleanUp` do buffer circular só zera parâmetros e tipo). Código herdado do yuzu; vale para qualquer jogo que
 troque ou remova um sink de buffer circular.
+
+**Rodada 5 (usuário, 2026-11-15; `668ad30`, log `20261115-103151`; comparada com `20261114-235538` em `e2787ab`).** Verificado:
+os mesmos acessos quase nulos da rodada 1 logo depois de `ldr:ro RegisterProcessHandle` (leituras e escritas de 0x0 a 0x24,
+`Write64` em `0x6d6f7208`, o aviso do `sparse_large_vector`), e nada mais até o usuário parar; idem no `e2787ab`. Em `6423987`
+(`logs/INDEX.md`) o jogo rodou 43 s a 60 FPS. Nenhum commit entre `e2787ab` e `668ad30` toca CPU, kernel, loader ou serviços:
+não é regressão desta faixa. **Hipótese:** corrida no início do processo (a rodada 2 já sugeria dependência de tempo). **Próximo:**
+uma partida que trave e outra que passe, as duas com `Kernel.SVC:Debug`, para achar a primeira chamada que diverge.
 
 ### G1.2 Relato: `CircularBufferSinkInfo::CleanUp` (codador, 2026-11-09; `bc26ca3`, base `39f16bb`)
 
@@ -260,3 +268,25 @@ rodadas do codador sem suspeita; o resultado com sinal foi excluído pela própr
 `git diff --check` limpo. Windows: compilar, executar a seleção LSE do alvo Dynarmic quando disponível,
 StarFox ultrapassar as instruções observadas e FE/Bananza como controles. A mudança permanece
 localizada no consumidor A64 do helper existente, conforme o desenho aprovado e architecture-plan 0.
+
+## G4. `hwopus` 100: o codec de áudio do Switch 2 (StarFox e PRAGMATA; planejador de shaders, 2026-11-15)
+
+**Problema (verificado nos logs `20261115-103151`, `668ad30`, e `20261114-235538`, `e2787ab`).** StarFox (`0400E88025B1A000`) e
+PRAGMATA (`0400C76024710000`) chamam `hwopus` comando 100 logo depois de iniciar a GPU; o auto-stub responde sem objeto,
+a primeira chamada à sessão filha acusa "object_id 6 is too big", o jogo grava `SetTerminateResult 2010-0212` e entra em pânico
+(`svcBreak`). O PRAGMATA leva ~18 s em silêncio depois do `SocketImpl domain=28` antes de chegar lá: na partida de `668ad30` ele foi
+parado aos 12 s, antes do pânico. O StarFox também chama `IVi2Session` 103 (respondido `2001-0033`, sem efeito visível depois).
+
+**Porte (Lichii `e30c43d`, em bloco: serviço novo, isolado).** `hwopus` 100 (`GetClientSession`) devolve um `IClientSession`
+(`GetInstanceSize`, `GetManagerSize`, `OpenManager`) e a sessão de gerenciador (`InitializeInstance`, `FinalizeInstance`,
+`Execute`), que decodifica em lote com libopus num anel em memória compartilhada com o jogo (`hardware_audio_codec.cpp`,
+`audio_core/opus/batch_decoder.cpp`); `Memory::Read32Acquire` lê os índices do anel. **Desvios declarados:** a parte sem kernel
+(verificação do pedido, parâmetros, layout, estado do lote) foi para `hardware_audio_codec_protocol.cpp`, para rodar na nuvem;
+os testes do Lichii foram para `src/tests/core/` em dois arquivos (os que precisam de `Core::System` ficam no `tests.exe`); não
+entrou a mudança do Lichii no tamanho do buffer dos objetos de decodificação (tamanho fixo do libopus sem DRED), que é outro
+efeito; o `IVi2Session` 103 do Lichii também não (não derruba o jogo).
+
+**Rodou:** `tools/hwacod-harness` 18 casos (6 + 3 nossos de protocolo, 8 + 1 nosso do lote), 970 asserções, -O2 e ASan+UBSan;
+mutações 10/10 (uma equivalente trocada: a taxa do `ParseParameters` é refeita no `RequiredBytes`); `msvc-check` 0 achados em 16
+arquivos, inclusive o serviço, o teste com `Core::System` e o `memory.cpp`. **Não rodou:** os 3 casos de `Core::System` e o
+jogo (Windows). **Classe:** localizada (serviço novo; `Read32Acquire` é leitura nova, não muda as existentes); diff ao revisor.
