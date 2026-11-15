@@ -3,7 +3,7 @@
 Gerado por `python3 -I tools/dumps/shader_zip.py`; **não edite à mão**. A lista arquivo a arquivo, com `sha256`
 e a chegada que trouxe cada um, é `shaders.manifest.tsv`.
 
-- Arquivo: 48936 KiB, `sha256` `cf2a8bf4daa5`, 12801 programas e tabelas.
+- Arquivo: 49192 KiB, `sha256` `5a29d20e8f10`, 12845 programas e tabelas.
 
 | Jogo | `.ash` (programa por estágio) | `brx` `.bin` | `brx` `.txt` | recusados (`rejected_at`) | aceitos (`accepted_stage`) | outros | Total |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -13,7 +13,7 @@ e a chegada que trouxe cada um, é `shaders.manifest.tsv`.
 | FE | 662 | 112 | 112 | 0 | 0 | 662 | 1548 |
 | Kirby Air Riders | 912 | 6 | 6 | 450 | 1086 | 908 | 3368 |
 | Mario Tennis Fever | 26 | 0 | 0 | 0 | 28 | 23 | 77 |
-| Ocarina | 89 | 222 | 226 | 98 | 1448 | 855 | 2938 |
+| Ocarina | 109 | 222 | 226 | 113 | 1448 | 864 | 2982 |
 | Pokopia | 208 | 17 | 17 | 0 | 233 | 208 | 683 |
 
 | Chegada (origem) | Arquivos que ela trouxe e ainda estão |
@@ -28,3 +28,4 @@ e a chegada que trouxe cada um, é `shaders.manifest.tsv`.
 | `2026-11-14-ocarina-6423987` | 2587 |
 | `2026-11-15-jogos-e2787ab` | 4615 |
 | `2026-11-15-jogos-e2787ab-b` | 3620 |
+| `2026-11-15-ocarina-cut-430c392` | 44 |
