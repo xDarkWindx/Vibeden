@@ -31,6 +31,11 @@ MUTATIONS = {
                                "    NoteCpuWriteApplied(device_addr, size);\n"),
     "no-retire-on-cpu-write": (CPU_WRITE_CALL, "    WriteMemory(device_addr, size);\n    return false;\n"),
     "no-retire-on-cached-write": (CACHED_CALL, "    // EDEN_LIST_DIAG (part blkcmp)"),
+    # 15.40: the branch with no buffer is not held either.
+    "no-retire-on-unregistered-write": ("            BackStats::Add(BackStats::shared.cpu_write_unregistered, 1);\n        }\n"
+                                        "        // 15.40: not held either, it goes straight to guest memory; a list page may keep "
+                                        "provenance after its buffer went.\n        NoteCpuWriteApplied(device_addr, size);\n",
+                                        "            BackStats::Add(BackStats::shared.cpu_write_unregistered, 1);\n        }\n"),
     # 15.37: never at the held notice of OnCPUWrite.
     "retire-on-held-notice": ("            BackStats::Add(BackStats::shared.cpu_write_held, 1);\n        }\n        return true;",
                               "            BackStats::Add(BackStats::shared.cpu_write_held, 1);\n        }\n"

@@ -217,6 +217,8 @@ bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
         if (BackStats::Enabled()) {
             BackStats::Add(BackStats::shared.cpu_write_unregistered, 1);
         }
+        // 15.40: not held either, it goes straight to guest memory; a list page may keep provenance after its buffer went.
+        NoteCpuWriteApplied(device_addr, size);
         return false;
     }
     if (memory_tracker.IsRegionGpuModified(device_addr, size)) {

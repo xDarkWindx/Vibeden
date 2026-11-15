@@ -157,8 +157,9 @@ struct HookCache {
     bool IsRegionGpuModified(u64 address, u64 size) const {
         return AnyGpu(address, size);
     }
+    bool registered = true; ///< false: the buffer is gone (15.40)
     bool IsRegionRegistered(u64 address, u64 size) const {
-        return address < Base + Size && address + size > Base;
+        return registered && address < Base + Size && address + size > Base;
     }
     void ClearDownload(u64, u64) {}
     void InlineMemoryImplementation(u64 address, std::size_t size, std::span<const u8> bytes) {
@@ -413,4 +414,21 @@ TEST_CASE("cache hooks: the statistics count and time only the applied CPU write
     BackStats::enabled = true;
     CHECK(lists.retire_searches.load() == 2);
     CHECK(c.Provenance(page, Page) == Ranges{{page + 8, page + 0x40}});
+}
+
+TEST_CASE("cache hooks: a CPU write over a region with no buffer retires too (15.40)", "[gpu-written-hooks]") {
+    // The list page kept its provenance after its buffer went; the entry was submitted with the GPU's word; the CPU then
+    // writes over a region the cache no longer registers. Not held: the entry takes the word from the submission.
+    HookCache c;
+    Core::GPUDirtyMemoryManager manager{Core::DirtyGrain::B4, false};
+    const u64 page = HookCache::Base;
+    const u64 command = page + 0x30;
+    c.RegisterListPage(page);
+    c.GpuWrite(command, {0x61}, page, Page);
+    c.Download(page, Page);
+    const auto submitted = c.Snapshot(command, 8);
+    c.registered = false;
+    REQUIRE_FALSE(c.CpuWrite(manager, command, {0xA1, 0xA1, 0xA1, 0xA1}));
+    CHECK(c.Provenance(page, Page) == Ranges{{page, command}, {command + 4, page + Page}});
+    CHECK(c.Read(command, 8, submitted)[0] == 0x61);
 }
