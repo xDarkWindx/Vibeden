@@ -281,7 +281,7 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 43> LINES{{
+const std::array<ExpectedLine, 44> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Work outcomes:", Level::Medium, Group::Work},
@@ -324,6 +324,7 @@ const std::array<ExpectedLine, 43> LINES{{
     {"Held pieces by size and alignment", Level::Full, Group::Held},
     {"Cache locks:", Level::Basic, Group::Perf},
     {"Lock waits by guest core (11.1;", Level::Full, Group::Held},
+    {"Held write answers (11.3;", Level::Full, Group::Held},
     {"Shader builds:", Level::Medium, Group::Shaders},
 }};
 
@@ -458,7 +459,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 7}, {"2", Level::Medium, 18}, {"3", Level::Full, 43}}}) {
+             {{"1", Level::Basic, 7}, {"2", Level::Medium, 18}, {"3", Level::Full, 44}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
@@ -849,4 +850,51 @@ TEST_CASE("BackStats levels: the lock waits by guest core line prints per second
     CHECK_FALSE(Has(basic, "Lock waits by guest core"));
     CHECK(shared.core_locks[1][0].count.load() == 0);
     NewGame("3");
+}
+
+TEST_CASE("BackStats levels: the held write answers line prints the mirror hits and the verify counts, only with its "
+          "group or level (draw-path-plan 11.3)",
+          "[back-stats][held-answers]") {
+    NewGame("3");
+    shared.held_mirror_hits.store(250'000);
+    shared.held_verify_checks.store(1'000);
+    shared.held_verify_disagree.store(3);
+    shared.held_verify_disagree_total.store(7);
+    std::vector<std::string> lines = Window();
+    std::string line = Find(lines, "Held write answers (11.3;");
+    REQUIRE_FALSE(line.empty());
+    // Right after the lines of 11.1, 10-second window: rates are per second, the disagreements are counts.
+    size_t position = 0;
+    while (position < lines.size() && lines[position].rfind("Lock waits by guest core (11.1;", 0) != 0) {
+        ++position;
+    }
+    REQUIRE(position + 1 < lines.size());
+    CHECK(lines[position + 1] == line);
+    // The window is about ten seconds (the clock of the case ages it): the rates are the counts over it, within 1%.
+    std::smatch rates;
+    REQUIRE(std::regex_search(line, rates, std::regex{"held by the mirror without the lock ([0-9]+)/s; verify: ([0-9]+) checks/s"}));
+    CHECK(std::abs(std::stoi(rates[1]) - 25000) <= 250);
+    CHECK(std::abs(std::stoi(rates[2]) - 100) <= 1);
+    CHECK(Contains(line, "under the lock, 3 disagreements in this window, 7 in the process"));
+    // The window took the window counters; the process total stays.
+    CHECK(shared.held_mirror_hits.load() == 0);
+    CHECK(shared.held_verify_checks.load() == 0);
+    CHECK(shared.held_verify_disagree.load() == 0);
+    CHECK(shared.held_verify_disagree_total.load() == 7);
+    lines = Window();
+    line = Find(lines, "Held write answers (11.3;");
+    CHECK(Contains(line, "mirror without the lock 0/s"));
+    CHECK(Contains(line, "0 checks/s under the lock, 0 disagreements in this window, 7 in the process"));
+    // Outside the selection the line is not printed (levels 1 and 2), and the counters are taken all the same.
+    for (const char* value : {"1", "2"}) {
+        INFO(value);
+        NewGame(value);
+        shared.held_mirror_hits.store(10);
+        CHECK_FALSE(Has(Window(), "Held write answers"));
+        CHECK(shared.held_mirror_hits.load() == 0);
+    }
+    NewGame("1,held");
+    CHECK(Has(Window(), "Held write answers (11.3;"));
+    NewGame("3");
+    shared.held_verify_disagree_total.store(0);
 }

@@ -29,6 +29,7 @@
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "shader_recompiler/exception.h"
+#include "common/log_budget.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -1417,11 +1418,40 @@ void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> wri
 VideoCommon::HeldMirrorAnswer RasterizerVulkan::QueryHeldWriteMirror(DAddr addr, u64 size) {
     // docs/draw-path-plan.md 11 (E2a): no lock, relaxed loads of the buffer cache's mirror. With the policy at `lock`
     // the guest thread never calls this; if the object is missing the renderer says so and the caller asks the lock.
+    namespace BackStats = VideoCommon::BackStats;
     if (!buffer_cache.HasHeldWriteMirror()) {
         return VideoCommon::HeldMirrorAnswer::NoMirror;
     }
-    return buffer_cache.HeldWriteMirrorCovers(addr, size) ? VideoCommon::HeldMirrorAnswer::Covered
-                                                          : VideoCommon::HeldMirrorAnswer::NotCovered;
+    if (!buffer_cache.HeldWriteMirrorCovers(addr, size)) {
+        return VideoCommon::HeldMirrorAnswer::NotCovered;
+    }
+    if (BackStats::Enabled()) {
+        // The answer OnCPUWrite would have counted as held, and (11.3) the hits of the mirror themselves.
+        BackStats::Add(BackStats::shared.cpu_write_held, 1);
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
+            BackStats::Add(BackStats::shared.held_mirror_hits, 1);
+        }
+        if (BackStats::VerifyHeldMirror()) {
+            // The same question under the lock, without OnCPUWrite's effects. The only explanation of a difference is
+            // the race of draw-path-plan.md 11 item 4 (the back clears a bit between the two reads); expected near zero.
+            const BackStats::LockTimer lock_timer{BackStats::shared.other_locks};
+            std::scoped_lock lock{buffer_cache.mutex};
+            lock_timer.Acquired();
+            BackStats::Add(BackStats::shared.held_verify_checks, 1);
+            if (!buffer_cache.HeldWriteAnswerLocked(addr, size)) {
+                BackStats::Add(BackStats::shared.held_verify_disagree, 1);
+                BackStats::Add(BackStats::shared.held_verify_disagree_total, 1);
+                static Common::LogBudget budget{16};
+                if (const auto note = budget.Next(); note.log) {
+                    LOG_WARNING(HW_GPU,
+                                "[HeldWriteAnswer] the mirror said held at {:#x} ({} bytes) and the locked question says "
+                                "not (registered and GPU-modified); {} in this session",
+                                addr, size, note.total);
+                }
+            }
+        }
+    }
+    return VideoCommon::HeldMirrorAnswer::Covered;
 }
 
 bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {

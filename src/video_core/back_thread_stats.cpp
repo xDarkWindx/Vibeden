@@ -787,6 +787,10 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                                                                        : std::string{"other threads"},
                                   per_s(write_count), us_per_s(write_ticks), per_s(other_count), us_per_s(other_ticks));
     }
+    // docs/draw-path-plan.md 11.3: taken every window, printed only with the line.
+    const u64 mirror_hits = Take(shared.held_mirror_hits);
+    const u64 verify_checks = Take(shared.held_verify_checks);
+    const u64 verify_disagree = Take(shared.held_verify_disagree);
     std::string drain_sites;
     for (size_t site = 0; site < DRAIN_NAMES.size(); ++site) {
         const u64 count = Take(shared.drain_sites[site].count);
@@ -1074,6 +1078,12 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     // docs/draw-path-plan.md 11.1: per guest core, acquisitions per second and microseconds waiting per second of the
     // OnCPUWrite bucket | the `other` bucket of the line above; the draw thread is in neither.
     STATS_LINE(Held, Full, false, "Lock waits by guest core (11.1; OnCPUWrite | other): {}", core_locks);
+    // docs/draw-path-plan.md 11.3 (E2a): what the held-write mirror answered without the lock, and what `verify` found.
+    STATS_LINE(Held, Full, false,
+               "Held write answers (11.3; held_write_answer=mirror): held by the mirror without the lock {:.0f}/s; verify: "
+               "{:.0f} checks/s under the lock, {} disagreements in this window, {} in the process",
+               per_s(mirror_hits), per_s(verify_checks), verify_disagree,
+               shared.held_verify_disagree_total.load(std::memory_order_relaxed));
     // V4.3 item 4 (docs/speed-round.md): shader builds of the window, after every older line of the report.
     STATS_LINE(Shaders, Medium, false, "{}",
                ShaderBuildStats::FormatPeriodic(ShaderBuildStats::Take(shared.shader_builds)));

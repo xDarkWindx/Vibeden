@@ -73,7 +73,21 @@ LOCKS = ('BackStats levels: the cache lock waits by guest core count by bucket a
          '(draw-path-plan 11.1)')
 LOCK_LINE = ('BackStats levels: the lock waits by guest core line prints per second figures in the order of the cores '
              '(draw-path-plan 11.1)')
+ANSWERS = ('BackStats levels: the held write answers line prints the mirror hits and the verify counts, only with its '
+           'group or level (draw-path-plan 11.3)')
 MUTATIONS = [
+    # draw-path-plan 11.3: the line is in the wrong group and level (it would print at the basic level).
+    ('answers-line-basic', 'STATS_LINE(Held, Full, false,\n               "Held write answers',
+     'STATS_LINE(Perf, Basic, false,\n               "Held write answers', [PER_LEVEL, ANSWERS]),
+    # 11.3: hits printed as a count, not per second.
+    ('answers-hits-not-per-second', 'per_s(mirror_hits), per_s(verify_checks)',
+     'static_cast<double>(mirror_hits), per_s(verify_checks)', [ANSWERS]),
+    # 11.3: the counters of a window are read and not taken (the next window, out of the level too, repeats them).
+    ('answers-hits-not-taken', 'Take(shared.held_mirror_hits)', 'shared.held_mirror_hits.load()', [ANSWERS]),
+    ('answers-disagree-not-taken', 'Take(shared.held_verify_disagree)', 'shared.held_verify_disagree.load()', [ANSWERS]),
+    # 11.3: the process total is the window's count.
+    ('answers-total-is-window', 'verify_disagree,\n               shared.held_verify_disagree_total.load(std::memory_order_relaxed));',
+     'verify_disagree,\n               verify_disagree);', [ANSWERS]),
     # draw-path-plan 11.1: the line is in the wrong group and level (it would print at the basic level).
     ('locks-line-basic', 'STATS_LINE(Held, Full, false, "Lock waits by guest core',
      'STATS_LINE(Perf, Basic, false, "Lock waits by guest core', [PER_LEVEL]),

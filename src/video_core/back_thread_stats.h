@@ -70,6 +70,13 @@ extern std::uint64_t probe_lines;
     return mode == 2;
 }
 
+/// docs/draw-path-plan.md 11.3 (E2a): with mode 2 (the part `verify`), a guest write the held-write mirror answers "held"
+/// is also asked under the buffer cache lock through the same question without effects (registered and GPU-modified);
+/// a difference is counted and logged. Costs the lock the mirror saves, so only for checking.
+[[nodiscard]] inline bool VerifyHeldMirror() {
+    return mode == 2;
+}
+
 /// A time stamp in ticks (the TSC on x86-64, steady_clock elsewhere); the report calibrates them.
 /// Unserialized rdtsc may move by tens of cycles: meaningful for buckets summed over thousands of
 /// draws, not for a single short span.
@@ -365,6 +372,12 @@ struct Shared {
     std::atomic<u64> cpu_write_held{};         ///< GPU-modified: held until the next submission
     std::atomic<u64> cpu_write_written{};      ///< Marked CPU-modified (the texture cache is told)
     std::atomic<u64> cpu_write_would_hit{};    ///< Held, on one of the core's last 16 held pages
+    // docs/draw-path-plan.md 11.3 (E2a), held_write_answer=mirror. The hits are also counted in cpu_write_held (the mirror
+    // answered what OnCPUWrite would have answered) and only while the line that prints them does (Probes).
+    std::atomic<u64> held_mirror_hits{};        ///< Held without the lock: every page of the write had its bit
+    std::atomic<u64> held_verify_checks{};      ///< Mirror hits re-asked under the lock (verify)
+    std::atomic<u64> held_verify_disagree{};    ///< ... where the locked question did not say held
+    std::atomic<u64> held_verify_disagree_total{}; ///< The same, never taken by a window: process total
     // BufferCache::IsRegionGpuModified (under the buffer cache lock, any thread).
     // Calls the front queues around command lists (any thread runs them without the split).
     std::atomic<u64> list_start{};   ///< GPU::InvalidateGPUCache: applying held guest writes
