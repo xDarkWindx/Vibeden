@@ -44,4 +44,10 @@ for f in spirv.hpp11 spirv.h GLSL.std.450.h; do
     fetch "KhronosGroup/SPIRV-Headers/vulkan-sdk-1.4.341.0/include/spirv/unified1/$f" "spirv/unified1/$f"
 done
 
+# libopus, at the commit cpmfile.json pins (xiph/opus a3f0ec02b3); the source files include <opus.h> through the
+# include/ folder the Opus target exports, so the headers go to the include root.
+for f in opus.h opus_defines.h opus_types.h opus_multistream.h; do
+    fetch "xiph/opus/a3f0ec02b3/include/$f" "$f"
+done
+
 exec python3 "$here/check.py" --root "$root" --include "$inc" "$@"
