@@ -11,6 +11,7 @@
 #include <optional>
 #include "common/assert.h"
 #include "common/bit_util.h"
+#include "common/log_budget.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/core.h"
@@ -1089,13 +1090,45 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     // FIFO DMA reads (indirect draw arguments a culling dispatch wrote, ...) read memory as of
     // their place in the stream: the back executes everything before them first, and the caches
     // that may hold newer words are its state (idle from here until the front sends more).
+    // docs/draw-path-plan.md 14.3 (MD): with the policy at verify or snapshot a read may be answered without the drain;
+    // at drain `md` is null and AnswerRead is exactly the drain and the read of before.
     auto* const sim = split.MacroSim(); // MD-0: classifies each read, which still drains
+    auto* const md = split.MacroMd();
+    // The engine side of the mechanism's read. A local class: it reaches ReadMacroMemory, which is private.
+    struct ReadEnv : VideoCommon::MacroReadMd::MemoryTranslate {
+        Maxwell3D& engine;
+        VideoCommon::GpuSplit& split;
+        ReadEnv(Maxwell3D& engine_, VideoCommon::GpuSplit& split_)
+            : MemoryTranslate{engine_.memory_manager}, engine{engine_}, split{split_} {}
+        // What ReadMacroMemory checks before it reads.
+        bool Readable(u64 address, u64 words) {
+            return (address & 3) == 0 && engine.memory_manager.IsFullyMappedRange(address, words * sizeof(u32));
+        }
+        // The guest memory as it is: no flush, no drain (a hit).
+        void ReadUnsafe(u64 address, std::span<u32> words) {
+            engine.memory_manager.ReadBlockUnsafe(address, words.data(), words.size_bytes());
+        }
+        void Drain() { split.Drain(VideoCommon::BackStats::DrainMacroMemory); }
+        // The back is drained here: the front may use the caches (the one place the mechanism does).
+        void FlushPages(u64 address, u64 bytes) { engine.memory_manager.FlushRegion(address, bytes); }
+        bool ReadSafe(u64 address, std::span<u32> words) { return engine.ReadMacroMemory(address, words); }
+        u64 Position() { return split.CommandCapturePosition(); }
+        void OnDifference(u64 address, std::size_t index, u32 candidate, u32 drained) {
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_WARNING(HW_GPU,
+                            "[MacroMemoryReads] verify difference: the macro read at GPU address {:#x} word {}: snapshot "
+                            "would have returned {:#010x}, the drained read returned {:#010x}; {} in this session",
+                            address, index, candidate, drained, note.total);
+            }
+        }
+    };
     const TuringMacroInterpreter::MemoryRead memory_read = [&](u64 address, std::span<u32> words) {
         if (sim != nullptr) [[unlikely]] {
             sim->OnRead(address, words.size(), split.CommandCapturePosition());
         }
-        split.Drain(VideoCommon::BackStats::DrainMacroMemory);
-        return ReadMacroMemory(address, words);
+        ReadEnv env{*this, split};
+        return VideoCommon::MacroReadMd::AnswerRead(md, env, address, words);
     };
     auto& dram = native_interpreter.dram;
     const auto result = [&] {
