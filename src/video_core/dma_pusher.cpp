@@ -170,7 +170,7 @@ bool DmaPusher::Step() {
     // before it is the cut (noted once, not again when the entry resumes after an acquire). Before deciding an entry,
     // the front waits for the back to reach the last cut, so every GPU write before it has set its page bits. Acquires
     // (semaphore, native) drain already. With gpu_written_lists=off, as before.
-    if (auto& cut_split = VideoCommon::GpuSplit::Get(); GpuWrittenListsCut() && cut_split.Active()) {
+    if (auto& cut_split = VideoCommon::GpuSplit::Get(); lists_cut && cut_split.Active()) {
         if (header.sync && command_resume_offset == 0) {
             cut_split.NoteListCut();
             if (VideoCommon::BackStats::Enabled()) {
@@ -214,7 +214,7 @@ bool DmaPusher::Step() {
         // submission with the bytes the GPU wrote before the last cut (the wait above made its bits current). Not on
         // the safe read, which flushes and reads memory as before. With gpu_written_lists=off, never.
         VideoCommon::GpuWrittenList::EntryPages entry_pages{};
-        if (GpuWrittenListsCut() && !use_safe && rasterizer != nullptr) {
+        if (lists_cut && !use_safe) {
             entry_pages = ClassifyGpuWrittenEntry(dma_state.dma_get, u64{header.size} * sizeof(u32));
             if (!entry_pages.written && entry_pages.reach_page) {
                 NoteReachedEntry(dma_state.dma_get, *entry_pages.reach_page);
@@ -417,6 +417,18 @@ bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const Co
     }
     const std::optional<List::EntryRead> read = rasterizer->ReadGpuWrittenList(chunks, submitted_bytes, out);
     if (!read) {
+        // 15.25 item 7 (CL-B7): the renderer said it has the consumer; not composing is an error, counted and logged,
+        // and the entry is read as before.
+        if (BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.gpu_lists.unavailable, 1);
+        }
+        static Common::LogBudget budget{4};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(HW_GPU,
+                      "[GpuWrittenLists] the renderer has the consumer but did not compose the entry at {:#x}: read "
+                      "as before (the copy from the submission or memory without a flush); {} in this session",
+                      dma_state.dma_get, note.total);
+        }
         return false;
     }
     if (read_start != 0) {
@@ -620,6 +632,16 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
 
 void DmaPusher::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
     rasterizer = rasterizer_;
+    const bool has_consumer = rasterizer != nullptr && rasterizer->SupportsGpuWrittenLists();
+    lists_cut = VideoCommon::GpuWrittenList::ConsumerOn(GpuWrittenListsCut(), has_consumer);
+    if (GpuWrittenListsCut() && !has_consumer) {
+        // 15.25 item 7 (CL-B7): the [Policy] line says cut; this says what runs. Once per session.
+        static Common::LogBudget budget{1};
+        if (const auto note = budget.Next(); note.total == 1) {
+            LOG_WARNING(HW_GPU, "[GpuWrittenLists] gpu_written_lists=cut requested, the renderer has no consumer: off "
+                                "(no cut wait, no registry; docs/gpu-produced-data-plan.md 15.25)");
+        }
+    }
 }
 
 } // namespace Tegra

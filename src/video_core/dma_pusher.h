@@ -211,6 +211,8 @@ public:
     std::condition_variable sync_cv;
 
     VideoCore::RasterizerInterface* rasterizer = nullptr;
+    /// gpu_written_lists=cut with a renderer that has the consumer (15.25 item 7, CL-B7); set by BindRasterizer.
+    bool lists_cut = false;
 
     const bool ib_enable : 1 = true; ///< IB mode enabled
     bool dma_increment_once : 1 = false;

@@ -671,7 +671,9 @@ private:
     Common::PageFilteredRangeSet<DAddr, Tegra::MaxwellDeviceMemoryManager::AS_BITS> gpu_modified_ranges;
 
     /// docs/gpu-produced-data-plan.md 15.13 step 7: the policy gpu_written_lists, read once (cut: true).
-    const bool gpu_written_lists{Core::Policy::Session().gpu_written_lists_cut};
+    /// 15.25 item 7 (CL-B7): only the Vulkan rasterizer has the consumer (SupportsGpuWrittenLists); without it, no registry.
+    const bool gpu_written_lists{
+        VideoCommon::GpuWrittenList::ConsumerOn(Core::Policy::Session().gpu_written_lists_cut, !IS_OPENGL)};
     /// 15.13 steps 2 to 4 and 6 with 15.15: bits, provenance, list pages, ranges past a window. The bits are the
     /// session's (video_core/gpu_written_pages.h), cleared where the session begins (core.cpp).
     VideoCommon::GpuWrittenRegistry gpu_written_registry{VideoCommon::SessionGpuWrittenPages(),

@@ -350,3 +350,11 @@ TEST_CASE("gpu written list: random entries against the oracle", "[gpu-written-l
         REQUIRE(words == world.Expected(address, size, submitted));
     }
 }
+
+TEST_CASE("gpu written list: the consumer needs the policy and a renderer that has it (CL-B7)", "[gpu-written-list]") {
+    // docs/gpu-produced-data-plan.md 15.25 item 7: cut with a renderer without the consumer is an effective off.
+    STATIC_REQUIRE(L::ConsumerOn(true, true));
+    CHECK_FALSE(L::ConsumerOn(true, false));
+    CHECK_FALSE(L::ConsumerOn(false, true));
+    CHECK_FALSE(L::ConsumerOn(false, false));
+}

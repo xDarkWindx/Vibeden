@@ -223,6 +223,12 @@ public:
     virtual void LoadDiskResources(u64 title_id, std::stop_token stop_loading,
                                    const DiskResourceLoadCallback& callback) {}
 
+    /// docs/gpu-produced-data-plan.md 15.25 item 7 (CL-B7): whether ReadGpuWrittenList is implemented. Without it,
+    /// gpu_written_lists=cut is an effective off (DmaPusher::BindRasterizer says so).
+    [[nodiscard]] virtual bool SupportsGpuWrittenLists() const {
+        return false;
+    }
+
     /// docs/gpu-produced-data-plan.md 15.13 step 5 with 15.15: the words of a command list entry in a page the GPU
     /// wrote, from the buffer cache (the entry's pages become list pages, the entry is downloaded, the copy from the
     /// submission is composed with the bytes the GPU wrote). Called by the front with the back drained, or by the only

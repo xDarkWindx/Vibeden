@@ -87,6 +87,13 @@ EntryPages ClassifyEntry(std::uint64_t address, std::uint64_t size, Translate&& 
     return result;
 }
 
+/// docs/gpu-produced-data-plan.md 15.25 item 7 (CL-B7): the consumer runs only when the policy asks for it and the
+/// renderer has it. A renderer without it makes cut an effective off, said in a warning line, with no cut wait and no
+/// registry.
+[[nodiscard]] constexpr bool ConsumerOn(bool policy_cut, bool renderer_has_consumer) {
+    return policy_cut && renderer_has_consumer;
+}
+
 struct Composed {
     /// Bytes taken from memory because the provenance says the GPU wrote them (with a copy from the submission).
     std::uint64_t gpu_bytes{};

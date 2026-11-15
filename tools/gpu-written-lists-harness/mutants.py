@@ -61,6 +61,7 @@ GROUPS = [
             "no-clip-at-start": ("(std::max)(start, begin)", "start"),
             "no-clip-at-end": ("(std::min)(stop, end)", "stop"),
             "chunk-offset-ignored": ("out.data() + chunk.offset + (from - begin)", "out.data() + (from - begin)"),
+            "consumer-ignores-the-renderer": ("    return policy_cut && renderer_has_consumer;", "    return policy_cut;"),
             "gpu-bytes-not-counted": ("            result.gpu_bytes += to - from;\n", ""),
         },
     },

@@ -147,6 +147,9 @@ public:
     void LoadDiskResources(u64 title_id, std::stop_token stop_loading,
                            const VideoCore::DiskResourceLoadCallback& callback) override;
 
+    bool SupportsGpuWrittenLists() const override {
+        return true;
+    }
     std::optional<VideoCommon::GpuWrittenList::EntryRead> ReadGpuWrittenList(
         std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, std::span<const u8> submitted,
         std::span<u8> out) override;

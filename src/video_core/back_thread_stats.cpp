@@ -809,14 +809,16 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         // docs/gpu-produced-data-plan.md 15.13 step 8 (with 15.9 and 15.17): basic, the first numbers of the acceptance.
         auto& lists = shared.gpu_lists;
         STATS_LINE(Split, Basic, false,
-                   "GPU-written command lists (15.13): positive entries {:.0f}/s (without a copy, resumed {:.0f}/s; "
+                   "GPU-written command lists (15.13): positive entries {:.0f}/s (not composed, an error {:.0f}/s; without a "
+                   "copy, resumed {:.0f}/s; "
                    "remapped since the submission {:.0f}/s, counted with EDEN_LIST_DIAG=cmd), front time on them "
                    "{:.0f} us/s, GPU bytes composed {:.0f}/s; cut points {:.0f}/s, cut waits {:.0f}/s {:.0f} us/s; "
                    "list pages known {}; entries with no GPU-written page and a page a written binding reaches past its "
                    "mark {:.0f}/s (not consumed, 15.25; entries with a GPU-written page are not counted); CPU writes "
                    "over GPU words on known "
                    "list pages {:.0f}/s (writes before a page became a list page are not counted)",
-                   per_s(Take(lists.positive)), per_s(Take(lists.resumed)), per_s(Take(lists.remapped)),
+                   per_s(Take(lists.positive)), per_s(Take(lists.unavailable)), per_s(Take(lists.resumed)),
+                   per_s(Take(lists.remapped)),
                    us_per_s(Take(lists.read_ticks)), per_s(Take(lists.gpu_bytes)), per_s(Take(lists.cut_points)),
                    per_s(Take(lists.cut_waits)), us_per_s(Take(lists.cut_ticks)),
                    lists.known_pages.load(std::memory_order_relaxed), per_s(Take(lists.reach_entries)),
