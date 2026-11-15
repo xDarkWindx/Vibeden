@@ -223,6 +223,7 @@ void Load(VkDevice device, DeviceDispatch& dld) noexcept {
     X(vkGetImageMemoryRequirements);
     X(vkGetPipelineCacheData);
     X(vkGetMemoryFdKHR);
+    X(vkGetMemoryHostPointerPropertiesEXT);
 #ifdef _WIN32
     X(vkGetMemoryWin32HandleKHR);
 #endif
@@ -876,6 +877,15 @@ VkMemoryRequirements Device::GetBufferMemoryRequirements(VkBuffer buffer,
     };
     dld->vkGetBufferMemoryRequirements2(handle, &info, &requirements);
     return requirements.memoryRequirements;
+}
+
+VkResult Device::GetMemoryHostPointerPropertiesEXT(
+    VkExternalMemoryHandleTypeFlagBits handle_type, const void* host_pointer,
+    VkMemoryHostPointerPropertiesEXT& properties) const noexcept {
+    if (!dld->vkGetMemoryHostPointerPropertiesEXT) {
+        return VK_ERROR_EXTENSION_NOT_PRESENT;
+    }
+    return dld->vkGetMemoryHostPointerPropertiesEXT(handle, handle_type, host_pointer, &properties);
 }
 
 VkMemoryRequirements Device::GetImageMemoryRequirements(VkImage image) const noexcept {
