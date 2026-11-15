@@ -42,9 +42,9 @@ std::uint64_t hook_warnings = 0;
 namespace VideoCommon::BackStats {
 struct StubListCounters {
     std::atomic<u64> cpu_reuse{};
-    std::atomic<u64> cpu_retire_calls{};
-    std::atomic<u64> cpu_retire_removed{};
-    std::atomic<u64> cpu_retire_ticks{};
+    std::atomic<u64> retire_searches{};
+    std::atomic<u64> retire_removed{};
+    std::atomic<u64> retire_ticks{};
 };
 struct StubShared {
     StubListCounters gpu_lists;
@@ -54,7 +54,6 @@ struct StubShared {
 };
 inline StubShared shared;
 inline bool enabled = true;
-inline bool full = true;
 inline u64 clock = 0;
 [[nodiscard]] inline bool Enabled() {
     return enabled;
@@ -92,7 +91,6 @@ struct HookCache {
     std::unique_ptr<VideoCommon::GpuWrittenPages> reach = std::make_unique<VideoCommon::GpuWrittenPages>();
     bool gpu_written_lists = true;
     VideoCommon::GpuWrittenRegistry gpu_written_registry{*pages, *reach};
-    u64 retire_calls_seen{};
 
     static u64 At(u64 address) {
         REQUIRE(address >= Base);
@@ -377,4 +375,42 @@ TEST_CASE("cache hooks: with the policy off nothing is retired", "[gpu-written-h
     c.gpu_written_lists = false;
     REQUIRE_FALSE(c.CpuWrite(manager, page, {0xA1, 0xA1, 0xA1, 0xA1}));
     CHECK(c.Provenance(page, Page) == Ranges{{page, page + Page}});
+}
+
+TEST_CASE("cache hooks: the statistics count and time only the applied CPU writes that meet a list page (CL-D14)",
+          "[gpu-written-hooks]") {
+    namespace BackStats = VideoCommon::BackStats;
+    auto& lists = BackStats::shared.gpu_lists;
+    const auto reset = [&] {
+        lists.retire_searches = 0;
+        lists.retire_removed = 0;
+        lists.retire_ticks = 0;
+    };
+    reset();
+    HookCache c;
+    Core::GPUDirtyMemoryManager manager{Core::DirtyGrain::B4, false};
+    const u64 page = HookCache::Base;
+    c.GpuWrite(page, {0x61}, page, 0x40);
+    c.GpuWrite(page + 2 * Page, {0x62}, page + 2 * Page, 0x40);
+    c.Download(page, 4 * Page);
+    c.RegisterListPage(page);
+    // Outside the list page: neither counted nor timed.
+    REQUIRE_FALSE(c.CpuWrite(manager, page + 2 * Page, {0xA1, 0xA1, 0xA1, 0xA1}));
+    CHECK(lists.retire_searches.load() == 0);
+    CHECK(lists.retire_ticks.load() == 0);
+    // On the list page, bytes the GPU did not write: searched, nothing retired.
+    REQUIRE_FALSE(c.CpuWrite(manager, page + 0x100, {0xB1, 0xB1, 0xB1, 0xB1}));
+    CHECK(lists.retire_searches.load() == 1);
+    CHECK(lists.retire_removed.load() == 0);
+    CHECK(lists.retire_ticks.load() != 0);
+    // Over GPU words: searched and retired.
+    REQUIRE_FALSE(c.CpuWrite(manager, page, {0xC1, 0xC1, 0xC1, 0xC1}));
+    CHECK(lists.retire_searches.load() == 2);
+    CHECK(lists.retire_removed.load() == 1);
+    // With the statistics off the retirement still happens, uncounted.
+    BackStats::enabled = false;
+    REQUIRE_FALSE(c.CpuWrite(manager, page + 4, {0xD1, 0xD1, 0xD1, 0xD1}));
+    BackStats::enabled = true;
+    CHECK(lists.retire_searches.load() == 2);
+    CHECK(c.Provenance(page, Page) == Ranges{{page + 8, page + 0x40}});
 }

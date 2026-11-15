@@ -253,6 +253,10 @@ struct GpuWrittenListCounters {
     std::atomic<u64> reach_marks{};       ///< Ranges marked in the reach bits
     std::atomic<u64> reach_marks_saved{}; ///< ... spared by the memo
     std::atomic<u64> reach_words{};       ///< Words of the bitmap read by the marking
+    // 15.36 (CL-D14): the retirement of GPU words by CPU writes the cache applies, only where it searches.
+    std::atomic<u64> retire_searches{}; ///< Applied CPU writes that met a list page
+    std::atomic<u64> retire_removed{};  ///< ... of them that took bytes out of the provenance (memo emptied)
+    std::atomic<u64> retire_ticks{};    ///< Time in those searches
 };
 
 /// Written by other threads (worker, guest CPU threads, the split's front).

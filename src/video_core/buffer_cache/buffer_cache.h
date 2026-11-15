@@ -2054,7 +2054,18 @@ void BufferCache<P>::NoteCpuWriteApplied(DAddr device_addr, u64 size) {
     if (!gpu_written_lists) {
         return;
     }
-    gpu_written_registry.RetireCpuWrite(device_addr, size);
+    namespace BackStats = VideoCommon::BackStats;
+    // 15.36 (CL-D14): only the writes that meet a list page are counted and timed; the others leave at once.
+    if (!BackStats::Enabled() || !gpu_written_registry.MeetsListPages(device_addr, size)) {
+        gpu_written_registry.RetireCpuWrite(device_addr, size);
+        return;
+    }
+    const u64 start = BackStats::Stamp();
+    const auto retired = gpu_written_registry.RetireCpuWrite(device_addr, size);
+    auto& lists = BackStats::shared.gpu_lists;
+    BackStats::Add(lists.retire_ticks, BackStats::Stamp() - start);
+    BackStats::Add(lists.retire_searches, retired.searched ? 1 : 0);
+    BackStats::Add(lists.retire_removed, retired.removed ? 1 : 0);
 }
 
 template <class P>
