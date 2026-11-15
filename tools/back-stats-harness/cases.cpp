@@ -953,6 +953,71 @@ TEST_CASE("BackStats levels: the macro memory read simulation line follows the f
     shared.macro_reads.pages.store(0);
 }
 
+TEST_CASE("BackStats levels: the macro memory reads line of the MD mechanism prints only while a mechanism runs, only with "
+          "its group or level (draw-path-plan 14.3)",
+          "[back-stats][macro-md]") {
+    NewGame("3");
+    namespace D = MacroReadMd;
+    // Policy at drain: no mechanism, the counters are at zero and nothing is printed.
+    CHECK_FALSE(Has(Window(), "Macro memory reads (MD,"));
+    shared.macro_md.reads.store(1'000);
+    shared.macro_md.words.store(2'500);
+    shared.macro_md.hits.store(600);
+    shared.macro_md.forwards.store(100);
+    shared.macro_md.misses[static_cast<size_t>(D::Reason::NoSnapshot)].store(10);
+    shared.macro_md.misses[static_cast<size_t>(D::Reason::Written)].store(120);
+    shared.macro_md.uploads.store(5'000);
+    shared.macro_md.pages.store(12);
+    shared.macro_md.checks.store(700);
+    shared.macro_md.differences.store(4);
+    shared.macro_md.differences_total.store(9);
+    shared.macro_md.mode.store(static_cast<std::uint8_t>(D::Mode::Verify));
+    std::vector<std::string> lines = Window();
+    std::string line = Find(lines, "Macro memory reads (MD,");
+    REQUIRE_FALSE(line.empty());
+    size_t position = 0;
+    while (position < lines.size() && lines[position].rfind("Macro memory read simulation (MD-0,", 0) != 0) {
+        ++position;
+    }
+    REQUIRE(position + 1 < lines.size());
+    CHECK(lines[position + 1] == line); // right after the simulation's line
+    CHECK(line.find('\n') == std::string::npos);
+    CHECK(Contains(line, "macro_memory_reads=verify"));
+    std::smatch rates;
+    REQUIRE(std::regex_search(line, rates, std::regex{"reads ([0-9]+)/s, ([0-9.]+) words each; answered without the drain: hits ([0-9]+)/s"}));
+    CHECK(std::abs(std::stoi(rates[1]) - 100) <= 1);
+    CHECK(rates[2] == "2.5");
+    CHECK(std::abs(std::stoi(rates[3]) - 60) <= 1);
+    CHECK(Contains(line, "snapshot pages 12 "));
+    CHECK(Contains(line, "reads with different words 4 in the window and 9 in the process"));
+    // The window took the window counters; the gauges stay.
+    CHECK(shared.macro_md.reads.load() == 0);
+    CHECK(shared.macro_md.differences.load() == 0);
+    CHECK(shared.macro_md.pages.load() == 12);
+    CHECK(shared.macro_md.differences_total.load() == 9);
+    line = Find(Window(), "Macro memory reads (MD,");
+    CHECK(Contains(line, "reads 0/s, 0.0 words each"));
+    CHECK(Contains(line, "9 in the process"));
+    // Outside the selection the line is not printed (levels 1 and 2), and the counters are taken all the same.
+    for (const char* value : {"1", "2"}) {
+        INFO(value);
+        NewGame(value);
+        shared.macro_md.reads.store(10);
+        shared.macro_md.mode.store(static_cast<std::uint8_t>(D::Mode::Snapshot));
+        CHECK_FALSE(Has(Window(), "Macro memory reads (MD,"));
+        CHECK(shared.macro_md.reads.load() == 0);
+    }
+    NewGame("1,engine");
+    shared.macro_md.mode.store(static_cast<std::uint8_t>(D::Mode::Snapshot));
+    CHECK(Has(Window(), "Macro memory reads (MD,"));
+    // The mechanism is gone (the split stopped): the line goes with it.
+    shared.macro_md.mode.store(0);
+    CHECK_FALSE(Has(Window(), "Macro memory reads (MD,"));
+    NewGame("3");
+    shared.macro_md.pages.store(0);
+    shared.macro_md.differences_total.store(0);
+}
+
 TEST_CASE("BackStats levels: the GPU waits by origin line follows the back thread waits, only with its group or level "
           "(draw-path-plan 13)",
           "[back-stats][gpu-waits]") {

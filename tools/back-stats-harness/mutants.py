@@ -83,7 +83,19 @@ GW_SYNC = ('BackStats waits: a wait for a sync operation counts by the guest cor
            'while its line prints (draw-path-plan 13)')
 READS = ('BackStats levels: the macro memory read simulation line follows the front macro writes, only with its group or '
          'level (draw-path-plan 14.1)')
+MD_LINE = ('BackStats levels: the macro memory reads line of the MD mechanism prints only while a mechanism runs, only with '
+           'its group or level (draw-path-plan 14.3)')
 MUTATIONS = [
+    # draw-path-plan 14.3: the line of the MD mechanism is in the wrong level or group, printed with no mechanism, or its
+    # window is not taken or not per second.
+    ('md-line-basic', 'STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMd(md, seconds));',
+     'STATS_LINE(Perf, Basic, false, "{}", MacroReadMd::FormatMacroMd(md, seconds));', [MD_LINE]),
+    ('md-line-held-group', 'STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMd(md, seconds));',
+     'STATS_LINE(Held, Full, false, "{}", MacroReadMd::FormatMacroMd(md, seconds));', [MD_LINE]),
+    ('md-line-at-drain', 'md.mode != MacroReadMd::Mode::Drain', 'true', [MD_LINE]),
+    ('md-not-taken', 'MacroReadMd::TakeCounters(shared.macro_md)',
+     '[&] { auto t = MacroReadMd::TakeCounters(shared.macro_md); shared.macro_md.reads.store(t.reads); return t; }()', [MD_LINE]),
+    ('md-not-per-window', 'FormatMacroMd(md, seconds)', 'FormatMacroMd(md, 1.0)', [MD_LINE]),
     # draw-path-plan 13: the line is in the wrong level or the wrong group.
     ('gw-line-basic', 'STATS_LINE(Held, Full, false, "{}",\n               GpuWaitOrigins::FormatGpuWaits',
      'STATS_LINE(Perf, Basic, false, "{}",\n               GpuWaitOrigins::FormatGpuWaits', [PER_LEVEL, GW_LINE]),

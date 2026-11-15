@@ -185,6 +185,7 @@ void GpuSplit::Stop(bool session_end) {
     front_macros = false;
     macro_sim.reset(); // positions begin again with the next ring
     macro_md.reset();
+    BackStats::shared.macro_md.mode.store(0, std::memory_order_relaxed); // the line stops printing with the mechanism
     front_notes = false;
     other_engine_noted = false;
     published.store(0, std::memory_order_relaxed);

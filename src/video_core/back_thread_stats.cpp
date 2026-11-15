@@ -587,6 +587,12 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         // without the front's macros. Every read still drains.
         STATS_LINE(Engine, Full, false, "{}",
                    MacroReadSim::FormatMacroReads(MacroReadSim::TakeCounters(shared.macro_reads), seconds));
+        // docs/draw-path-plan.md 14.3 (MD): the mechanism that answers macro memory reads without the drain. Printed only
+        // while one runs (policy macro_memory_reads=verify|snapshot); at drain nothing is printed. The window is taken
+        // either way, so a line out of the level leaves no residue.
+        if (const auto md = MacroReadMd::TakeCounters(shared.macro_md); md.mode != MacroReadMd::Mode::Drain) {
+            STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMd(md, seconds));
+        }
     }
 
     {

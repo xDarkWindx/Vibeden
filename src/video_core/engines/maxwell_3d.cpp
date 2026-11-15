@@ -1149,6 +1149,9 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     if (sim != nullptr) [[unlikely]] {
         VideoCommon::MacroReadSim::Publish(*sim, VideoCommon::BackStats::shared.macro_reads);
     }
+    if (md != nullptr && md->Publishes()) [[unlikely]] {
+        VideoCommon::MacroReadMd::Publish(*md, VideoCommon::BackStats::shared.macro_md); // 14.3
+    }
     if (fs.stats) {
         // V10.3 item 5: the macro's runs end here; its counts go to the report (relaxed atomics, once per macro).
         fs.runs.EndMacro();

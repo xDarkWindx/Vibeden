@@ -30,6 +30,7 @@
 #include "video_core/fence_wait_stats.h"
 #include "video_core/gpu_wait_origins.h"
 #include "video_core/held_shape.h"
+#include "video_core/macro_read_md.h"
 #include "video_core/macro_read_sim.h"
 #include "video_core/register_write_stats.h"
 #include "video_core/shader_build_stats.h"
@@ -512,6 +513,10 @@ struct Shared {
     /// docs/draw-path-plan.md 14.1 (MD-0): the front's simulation of the macro memory reads, published by the front at
     /// the end of each macro (Maxwell3D::FrontRunMacro) only while the line that prints it does.
     MacroReadSim::Counters macro_reads;
+    /// docs/draw-path-plan.md 14.3 (MD): the front's mechanism for the macro memory reads (policy macro_memory_reads at
+    /// verify or snapshot), published like macro_reads while the line that prints it does. Its mode is zero (drain) while
+    /// no mechanism runs, and then the line is not printed.
+    MacroReadMd::Counters macro_md;
     /// docs/draw-path-plan.md 13 (GW): the waits for the host GPU off the draw thread by origin (the scheduler's
     /// Wait(tick)) and the guest threads blocked in GPU::Impl::WaitForSyncOperation by guest core and caller. Filled only
     /// while the line that prints them does.
