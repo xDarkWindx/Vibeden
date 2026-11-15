@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `em desenho` (ajuste 15.34: a escrita da CPU apaga a palavra da GPU, como a referência; com o revisor); padrão `off` | revisor | 15.33, 15.34 |
+| Consumidor de command lists GPU, seção 15 | `bloqueado` (desenho 15.34: CL-B9/B10; imagem e custo ainda abertos); padrão `off` | planejador | 15.35 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1663,60 +1663,6 @@ recomeça por sessão (`def0f46`, `d11ab9a`). Lacunas locais aceitas as cinco. *
 `DmaPusher` (CL-B7) só tem teste na parte pura (`ConsumerOn`); e o orçamento por item passou a 3% (`AGENTS.md` 4,
 usuário, 2026-11-15), que vale para o aceite de 15.25.
 
-### 15.30 Parecer do diff do delta sobre `d8f515e` (revisor, 2026-11-14, data local; caixa 42)
-
-**Veredito:** aprovado, **diff `73b4387..d8f515e`**, contra 15.25 com 15.27. [B] novos no diff: nenhum.
-CL-B6/B8 atendidos na implementação; CL-B7 corrigido, com a verificação isolada abaixo; CL-D5 e as decisões de
-CL-D6 a D10 conferidas. **CL-B5 continua pendente do aceite nos jogos**; padrão `off` preservado. Este parecer
-não autoriza retornar a `cut` nem avançar ao `main` sem os gates aplicáveis.
-
-- **Fidelidade verificada:** `PlanNativeStorageUse` eleva `sync_now` até `mark` quando `written`, antes do `Claim`;
-  o chamador sincroniza antes da marca em qualquer política. Os marcadores e a proveniência recebem só a marca;
-  o alcance vai ao segundo bitmap, com memo separado e sem efeitos de sujeira. Download e CPU write não subtraem
-  proveniência. O caso marca16/sync8, os controles e os avisos CPU segurados estão nos testes de 15.28; a leitura dos
-  testes e das mutações confere com o mecanismo, sem repetir suas execuções. O multi-range mantém sincronização
-  de cada segmento antes da marca. Os resets de ambos os bitmaps precedem a criação da GPU; os indicadores são
-  zerados por `BeginSession`. `ClassifyEntry` mantém a decisão por entrada, inclusive o misto aceito em 15.27.
-- **CL-B7 e a dúvida de 15.29:** `BindRasterizer` limita `lists_cut` pela capacidade do rasterizador; o cache comum
-  desliga o registro no OpenGL. Um backend com suporte que retorna `nullopt` entra no erro de
-  `DmaPusher::ProcessGpuWrittenEntry`, conta com estatísticas ligadas, escreve log mesmo com elas desligadas e
-  retorna `false`; `Step` então usa sua fonte anterior. O `ConsumerOn` do codador cobre a seleção, não esse ramo.
-  Para verificá-lo sem afirmar que o DmaPusher compilou, extraí **sem alterar o corpo** o bloco `if (!read)` do
-  fonte usando `block` de `tools/storage-cache-harness/extract.py`. A sondagem usa `LogBudget` real, resultado de
-  leitura opcional, contador e logger substitutos. **3 cenários passaram**: `nullopt` com estatísticas on/off e
-  sucesso como controle. **3 mutações compiladas falharam por asserção**: retirar o incremento, retirar a chamada de
-  log e trocar o retorno para sucesso. Nenhuma falha de compilação foi contada como mutação derrubada. Isso verifica
-  a decisão desse bloco; não executa `ReadGpuWrittenList`, `Step`, renderer ou GPU reais.
-
-- **[D] CL-D11 — cadência do log difere do texto fechado.** O fechamento pedia uma linha por página no observador e
-  uma por sessão no `nullopt`. `NoteReachedEntry` usa orçamento global por ocorrência (16 primeiras, depois potências
-  de dois), e o erro usa orçamento de 4 primeiras e potências de dois. Uma mesma página pode repetir e uma página
-  nova pode não aparecer. Os contadores e avisos existem; não é o silêncio de CL-B7. Alternativa: decidir e declarar
-  a amostragem real ou ajustar a deduplicação/cadência ao fechamento, sem alterar a condição por entrada de CL-D9.
-
-- **[D] CL-D12 — conservar a prova do ramo de erro no harness.** A sondagem do revisor cobre agora o que faltava à
-  parte pura, mas é transitória. Alternativa: incorporar a extração do bloco real ao harness existente, ou ampliar
-  a integração do `command-list-harness` quando suas fakes forem reparadas, conservando os três controles negativos.
-  Não apresentar `ConsumerOn` como cobertura de log, contador ou do retorno de `ProcessGpuWrittenEntry`.
-
-- **[D] CL-D13 — perfil da rodada e teto do orçamento.** `Native storage windows` é `Storage/Full` em
-  `back_thread_stats.cpp`; em `base` não imprime normalmente, embora o roteiro pedisse esse contador em todos os
-  jogos. O primeiro esvaziamento também o consome: sua ausência não prova zero. **Roteiro corrigido neste commit**
-  para `base full` em todos os braços, incluindo a âncora, mantendo a mesma instrumentação na comparação; o registro
-  do segundo bitmap também fica visível. O aceite usa o teto vigente de **3% por item em tempo de quadro** e saldo
-  cumulativo de **10%**, em cada jogo afetado (`AGENTS.md` 4), não o antigo 5%. `cut`/`off` mede o consumidor; a regra
-  de sincronização comum aos dois precisa da comparação anterior prevista em 15.27. Não há medida nova neste parecer.
-
-**Fora do diff:** nenhuma falha crítica nova. O `command-list-harness` quebrado e o caso de back-stats que falha na
-base continuam limites relatados em 15.18/15.28; não foram reproduzidos nem considerados verdes. A aprovação
-preserva os quatro limites declarados, inclusive a decisão explícita de CL-B8, e as demais pendências de produto.
-
-**Rodou:** leitura do diff completo, fechamento, relato e linha da validação; sondagem nova `-O2` do ramo de erro,
-3 cenários e 3/3 mutações por asserção; `docs-check`, `code-index --check` e `git diff --check`. Reaproveitados os
-índices, os testes existentes, `LogBudget` e o extrator do storage-cache; nenhum harness permanente paralelo criado.
-**Não rodou:** harnesses/mutações/sanitizers já relatados em 15.28 (sem motivo para repetir), MSVC, DmaPusher/cache
-completos, Vulkan/GPU/jogos/A-B (fora da nuvem). Revisor alterou só documentos. Próximos ids: CL-B9/D14.
-
 ### 15.31 Decisões sobre CL-D11 a CL-D13 (planejador, 2026-11-15; sobre `e1b61be`)
 
 - **CL-D11, aceita como está, declarada:** as linhas de log amostram ocorrências (`Common::LogBudget`: as 16 primeiras
@@ -1800,3 +1746,65 @@ parcial fica; escrita da CPU fora de página de lista não mexe; GPU escreve de 
 
 **Aceite:** Ocarina na sacada sem as pedras com `cut`; o resto como 15.25. O custo do Bananza (~28%) segue aberto para o
 filtro de 15.33.
+
+### 15.35 Parecer do desenho sobre `c53f9493` (revisor, 2026-11-14, data local; caixa 44)
+
+**Veredito:** bloqueado. [B] deste desenho: **CL-B9 e CL-B10**. A direção de retirar proveniência na aplicação,
+por palavra e em página conhecida segue a referência e responde ao defeito observado; falta fechar o significado dos
+avisos que chegam aos dois hooks. Não escolho a implementação nem reabro marca, corte ou os limites já aceitos.
+
+- **[B] CL-B9 — `WriteMemory` não prova que houve nova escrita da CPU.** O item 1 trata sua chamada como um novo
+  escritor, mas o mesmo método é usado em invalidações. Verificado no código: `GPU::Impl::InvalidateRegion`
+  (`gpu.cpp:415–424`) com `preserve_gpu_writes=true` faz `FlushRegion` seguido de `OnCacheInvalidation` quando há
+  sujeira; `RasterizerVulkan::OnCacheInvalidation` chama `buffer_cache.WriteMemory` (`vk_rasterizer.cpp:1430`). Se a
+  região já está limpa, `TryCacheInvalidation` também o chama (`:1464`). Essas operações podem preservar/informar
+  estado sem fornecer novos bytes CPU; a API não exige que uma gravação tenha substituído a palavra.
+  Contraexemplo: página já de lista; A0 submetido; GPU produz A1 antes do corte; flush baixa A1; invalidação de
+  preservação chama `WriteMemory`; o `Subtract` proposto apaga a proveniência; fetch consome A0 em vez de A1, embora
+  a memória ainda tenha A1. Não é primeira classificação, remapeamento, retomada ou reuso CPU posterior à submissão:
+  **não houve nova escrita CPU nesse roteiro**. É a perda de proveniência de CL-B2, agora por um novo caminho.
+  **Sondagem:** corpo real de `WriteMemory` extraído, com a retirada de 15.34 modelada no ponto de entrada; `RangeSet`
+  e `Compose` reais, cache/tracker/download substitutos. Sem escrita CPU, consumiu **160, esperado 161**. Controle
+  preservando a proveniência consumiu 161; controle com CPU rewrite real e retirada consumiu A0=160, como o ajuste
+  pretende. A chamada e a ordem dos hooks foram conferidas por leitura; não executei a GPU real nem afirmo ocorrência
+  desse contraexemplo no Ocarina do usuário. Fecha quando: o desenho diferencia aplicação de novos bytes CPU de
+  invalidação/preservação sem novo escritor, diz quais chamadores podem retirar e acrescenta esse caso ao teste de
+  CL-B2. Se o hook comum for mantido, sua origem/contrato precisa resolver a distinção antes de ir ao codador.
+
+- **[B] CL-B10 — a regra “palavra parcial fica” não está definida para avisos segurados arredondados.** O item 1 e
+  seu teste falam em cobertura completa de 4 bytes; porém `CachedWriteMemory` recebe a faixa aplicada, que pode ser
+  maior que a escrita original. `GPUDirtyMemoryManager::BuildTransform` arredonda ao grão, `Deliver` entrega o grão,
+  e `GPU::InvalidateGPUCache` envia essas faixas ao rasterizador. **Sondagem com o gerenciador real**, grão padrão
+  de 4 B: `Collect(base+1, 1)` e `Collect(base, 4)` entregam ambos `(base, 4)` no `Gather`. Os hooks escolhidos não
+  conseguem distinguir esses dois históricos só pelo endereço/tamanho aplicado; no modo de 64 B a perda é maior.
+  Não basta testar uma chamada direta com tamanho 1 no helper: ela não representa a aplicação segurada real.
+  Fecha quando: definir se “parcial” se refere à gravação original ou à faixa de aplicação arredondada e como isso
+  afeta as palavras retiradas. Se a garantia for sobre a gravação original, o desenho deve dizer de onde vem essa
+  informação; se for sobre a aplicação, explicitar que uma gravação original parcial pode retirar a palavra inteira
+  e conferir o efeito na composição/vizinhos. O teste deve atravessar `Collect`/`Gather` com escrita parcial e inteira,
+  além do caminho não segurado. É lacuna do contrato e do teste de aceitação, não imposição de outro mecanismo.
+
+- **[D] CL-D14 — custo maior que uma consulta ao conjunto de páginas.** No ramo positivo há interseção/alinhamento,
+  `Subtract` e o esvaziamento de 1.024 entradas do memo. No negativo, preservar o caminho de conjunto vazio evita uma
+  busca no FE sem páginas de lista. Alternativa: declarar o custo completo, garantir que só se limpa o memo quando
+  algum byte de proveniência realmente sai e medir o caminho aplicado; a contagem de reuso não é uma medida desse
+  custo. Mantém-se o teto de 3% por item e saldo de 10%; não há medida nova aqui.
+
+**Referência e escopo conferidos:** Fritchii `4f5c531`, `WriteMemory`, `CachedWriteMemory`, `Nx2NoteListHostWrite` e
+`Nx2MarkListWords`: o aviso aplicado passa pelo mutex de páginas, só páginas de lista participam, e a retirada usa
+`ceil(begin/4)` até `floor(end/4)`. A referência não apaga no aviso segurado de `OnCPUWrite`. Isso confirma o algoritmo
+de palavras, não prova que todos os nossos chamadores são escritores nem recupera a precisão perdida no coletor.
+Somente download, sem esses avisos, continua sem apagar proveniência; uma nova GPU write tem de repor a faixa mesmo
+se o memo conhecia a mesma chave. Os testes de 15.21/15.24 e os controles de CL-B2 continuam obrigatórios.
+
+**Fora do desenho:** nenhuma falha crítica nova independente. Imagem errada no Ocarina e custo do Bananza continuam
+no aceite de CL-B5/15.33–15.34; não se aprovam produto nem padrão `cut`. A causa exata das pedras e a ordem da escrita
+CPU contra cada submissão permanecem hipótese forte do planejador, não demonstradas pelas sondagens desta revisão.
+
+**Rodou:** leitura de 15.34 contra 15.25, 15.24 e os chamadores de cache; referência arquivada extraída fora da árvore;
+2 sondagens novas `-O2`: CL-B9 (1 sequência, 2 controles) e coletor real de CL-B10 (2 históricos); `docs-check`,
+`code-index --check` e `git diff --check`. Reaproveitados os índices, `block` do storage-cache, `RangeSet`, `Compose`
+e o stub de `device_memory_manager.h` do list-diag; nenhuma ferramenta permanente paralela criada. **Não rodou:**
+harnesses anteriores, mutações, sanitizers, MSVC, cache/renderizador completos, GPU, jogos/A-B: só desenho, sem delta
+implementado e sem motivo para repetir execuções já relatadas. Nenhum código ou dado real alterado. Próximos ids:
+CL-B11/D15. Só os dois [B] voltam como delta; CL-D14 é decisão do planejador, conferida no diff.
