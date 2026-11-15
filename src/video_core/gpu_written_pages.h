@@ -95,6 +95,77 @@ public:
         return false;
     }
 
+    /// True only when EVERY page [address, address + size) touches is marked. An empty range, a range that leaves the
+    /// address space and a range that wraps answer false: the caller cannot assert anything there. The counterpart of
+    /// Any for a reader that needs all pages (docs/draw-path-plan.md 11, the held-write mirror).
+    [[nodiscard]] bool All(std::uint64_t address, std::uint64_t size) const {
+        if (size == 0) {
+            return false;
+        }
+        const std::uint64_t first = address >> PageBits;
+        const std::uint64_t end = address + size - 1;
+        if (end < address) {
+            return false;
+        }
+        const std::uint64_t last = end >> PageBits;
+        if (last >= Pages) {
+            return false;
+        }
+        std::uint64_t page = first;
+        while (page <= last) {
+            const std::uint64_t first_bit = page % 64;
+            const std::uint64_t bits = (std::min)(64 - first_bit, last - page + 1);
+            const std::uint64_t mask = RunMask(first_bit, bits);
+            if ((words[static_cast<std::size_t>(page / 64)].load(std::memory_order_relaxed) & mask) != mask) {
+                return false;
+            }
+            page += bits;
+        }
+        return true;
+    }
+
+    /// Clears every page [address, address + size) touches (the inverse of Mark, same rounding and same limits). The
+    /// session sets above never use it; the held-write mirror (docs/draw-path-plan.md 11) does. Same single writer as
+    /// Mark. Returns the words of the bitmap visited.
+    std::uint64_t Unmark(std::uint64_t address, std::uint64_t size) {
+        if (size == 0) {
+            return 0;
+        }
+        const std::uint64_t first = address >> PageBits;
+        if (first >= Pages) {
+            return 0;
+        }
+        std::uint64_t read = 0;
+        const std::uint64_t end = address + size - 1;
+        const std::uint64_t last = (std::min)(end < address ? ~std::uint64_t{0} : end >> PageBits, Pages - 1);
+        std::uint64_t page = first;
+        while (page <= last) {
+            const std::uint64_t first_bit = page % 64;
+            const std::uint64_t bits = (std::min)(64 - first_bit, last - page + 1);
+            const std::uint64_t mask = RunMask(first_bit, bits);
+            auto& word = words[static_cast<std::size_t>(page / 64)];
+            if ((word.load(std::memory_order_relaxed) & mask) != 0) {
+                word.fetch_and(~mask, std::memory_order_relaxed);
+            }
+            read += 1;
+            page += bits;
+        }
+        return read;
+    }
+
+    /// Word-level forms for a writer that already knows the word and the pages (the tracker's words are 64 pages and
+    /// aligned like these). `index` past the bitmap is ignored.
+    void MarkWord(std::size_t index, std::uint64_t mask) {
+        if (index < Words && mask != 0) {
+            words[index].fetch_or(mask, std::memory_order_relaxed);
+        }
+    }
+    void UnmarkWord(std::size_t index, std::uint64_t mask) {
+        if (index < Words && mask != 0) {
+            words[index].fetch_and(~mask, std::memory_order_relaxed);
+        }
+    }
+
     /// A new emulation session: no page written yet. Only with no writer running.
     void Clear() {
         for (auto& word : words) {
@@ -108,6 +179,11 @@ public:
     }
 
 private:
+    /// `bits` pages from `first_bit` inside one word.
+    static constexpr std::uint64_t RunMask(std::uint64_t first_bit, std::uint64_t bits) {
+        return (~std::uint64_t{0} >> (64 - bits)) << first_bit; // bits is 1..64
+    }
+
     std::array<std::atomic<std::uint64_t>, Words> words{};
 };
 

@@ -158,6 +158,79 @@ TEST_CASE("gpu written pages: the end of the address space", "[gpu-written-pages
     CHECK_FALSE(pages->Any(page, page));
 }
 
+TEST_CASE("gpu written pages: All needs every page a range touches; Unmark is the inverse of Mark",
+          "[gpu-written-pages]") {
+    auto pages = Fresh();
+    constexpr u64 base = 0x10000000;
+    // A write that crosses two pages needs both bits.
+    pages->Mark(base + 5 * page, 1);
+    CHECK(pages->All(base + 5 * page, page));
+    CHECK(pages->All(base + 5 * page + 10, 20));
+    CHECK_FALSE(pages->All(base + 5 * page + page - 4, 8)); // crosses into page 6
+    CHECK_FALSE(pages->All(base + 4 * page + page - 4, 8)); // crosses from page 4
+    pages->Mark(base + 6 * page, 1);
+    CHECK(pages->All(base + 5 * page + page - 4, 8));
+    CHECK(pages->All(base + 5 * page, 2 * page));
+    CHECK_FALSE(pages->All(base + 5 * page, 2 * page + 1));
+    // Nothing asserted for an empty range, past the space or wrapping.
+    CHECK_FALSE(pages->All(base + 5 * page, 0));
+    const u64 space_end = GpuWrittenPages::Pages * page;
+    pages->Mark(space_end - page, page);
+    CHECK(pages->All(space_end - page, page));
+    CHECK_FALSE(pages->All(space_end - 4, 8));
+    CHECK_FALSE(pages->All(~u64{0} - 3, 8));
+    // Unmark clears the touched pages only, and only them.
+    CHECK(pages->Unmark(base + 5 * page + 100, 8) == 1);
+    CHECK_FALSE(pages->Test(base + 5 * page));
+    CHECK(pages->Test(base + 6 * page));
+    CHECK_FALSE(pages->All(base + 5 * page, 2 * page));
+    CHECK(pages->Unmark(base, 0) == 0);
+    CHECK(pages->Unmark(space_end, page) == 0);
+    pages->Unmark(space_end - 4, ~u64{0});
+    CHECK_FALSE(pages->Test(space_end - 1));
+    // The word forms.
+    pages->UnmarkWord(GpuWrittenPages::Words, ~u64{0}); // past the bitmap: ignored
+    pages->MarkWord(0, 0b1010);
+    CHECK(pages->Word(0) == 0b1010);
+    pages->UnmarkWord(0, 0b0010);
+    CHECK(pages->Word(0) == 0b1000);
+}
+
+TEST_CASE("gpu written pages: random Mark, Unmark, All and Any agree with a set of pages", "[gpu-written-pages]") {
+    auto pages = Fresh();
+    std::mt19937_64 rng{23};
+    std::set<u64> oracle;
+    constexpr u64 window = 300; // pages around a word border
+    constexpr u64 base_page = 64 * 1000 - 100;
+    for (int step = 0; step < 4000; ++step) {
+        const u64 address = (base_page + rng() % window) * page + rng() % page;
+        const u64 size = 1 + rng() % (5 * page);
+        const u64 first = address / page;
+        const u64 last = (address + size - 1) / page;
+        if (rng() % 2 == 0) {
+            pages->Mark(address, size);
+            for (u64 p = first; p <= last; ++p) {
+                oracle.insert(p);
+            }
+        } else {
+            pages->Unmark(address, size);
+            for (u64 p = first; p <= last; ++p) {
+                oracle.erase(p);
+            }
+        }
+        const u64 q_address = (base_page + rng() % window) * page + rng() % page;
+        const u64 q_size = 1 + rng() % (4 * page);
+        bool all = true;
+        bool any = false;
+        for (u64 p = q_address / page; p <= (q_address + q_size - 1) / page; ++p) {
+            all = all && oracle.count(p) != 0;
+            any = any || oracle.count(p) != 0;
+        }
+        REQUIRE(pages->All(q_address, q_size) == all);
+        REQUIRE(pages->Any(q_address, q_size) == any);
+    }
+}
+
 TEST_CASE("gpu written pages: Clear forgets everything", "[gpu-written-pages]") {
     auto pages = Fresh();
     std::mt19937_64 rng{11};
