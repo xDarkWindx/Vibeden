@@ -4,8 +4,7 @@ Atualizado: 2026-11-15 · branch `dp0-sim`, não publicado
 
 ## 1. Agora
 
-- Em curso: nenhum. Protótipo de E2a (`held_write_answer=lock|mirror`, padrão `lock`) entregue em `draw-path-plan.md`
-  11.3, faixa `724d0e8b..21212136` no branch `dp0-sim`, ainda sem revisão do diff nem push.
+- Em curso: nenhum. Entregues no branch `dp0-sim`, sem revisão do diff nem push: protótipo de E2a (11.3, `724d0e8b..21212136`), MD-0 (14.2, `4d61af56..4073a3a1`) e GW (13.1, `4073a3a1..35cdf38a`).
 - Próximo passo: a parte A do lote (recusas do tradutor no Ocarina com `cut`), quando o usuário pedir.
 
 ## 2. Leia antes de agir
@@ -19,7 +18,7 @@ Atualizado: 2026-11-15 · branch `dp0-sim`, não publicado
 
 ## 4. Passagens em aberto
 
-Entregas já feitas e ainda sem revisão do diff: `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); aplicação das seguradas nas command lists GPU (`gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`); contadores do custo das command lists GPU (15.53, no `dev`); linha da espera da trava por núcleo (`draw-path-plan.md` 11.2, `1e6c58a7`); protótipo de E2a (11.3).
+Entregas já feitas e ainda sem revisão do diff: `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); aplicação das seguradas nas command lists GPU (`gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`); contadores do custo das command lists GPU (15.53, no `dev`); linha da espera da trava por núcleo (`draw-path-plan.md` 11.2, `1e6c58a7`); protótipo de E2a (11.3); MD-0 (14.2); GW (13.1).
 
 ## 5. Armadilhas desta tarefa
 

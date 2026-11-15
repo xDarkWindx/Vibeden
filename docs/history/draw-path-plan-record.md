@@ -595,3 +595,35 @@ para dizer se memória está em dia, nem presume que uma nova alocação Vulkan 
 - **LRU** tocada uma vez por quadro (E7), se preservar a política de retenção do cache; não é regra do núcleo do draw.
   Fatos fixos por pipeline calculados na criação (E6, CQ6), junto de DP2.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 14.1 MD-0: simulação na frente, antes do mecanismo (classe localizada, só estatística)
+
+Como o DP0: mede quantas leituras dispensariam o dreno sob cada regra, sem mudar nenhuma leitura (todas continuam
+drenando). Uma linha nova, nível completo, com a sonda só quando a linha é impressa (`BackStats::Probes`).
+
+- **Estado, só da frente:** por página de 4 KiB lida, a posição da foto simulada; uma tabela de mapeamento direto,
+  de tamanho fixo, da última escrita anotada por palavra de 4 bytes (posição e tipo: upload de uniforme ou report);
+  as posições do último dispatch de compute, do último escritor sem faixa, do último draw e da última chamada adiada
+  ainda não classificada. Endereços no espaço da GPU do canal (a simulação declara que não resolve apelidos).
+- **A cada leitura de macro** (N palavras num endereço), a primeira razão que valer, nesta ordem: sem foto da página;
+  escritor sem faixa desde a foto; dispatch desde a foto; colisão na tabela; escrita anotada sobre as palavras lidas
+  que não seja upload cobrindo todas (inclui report); todas as palavras cobertas por upload desde a foto
+  (**encaminhável**); nada (**acerto**). O acerto e o encaminhável saem separados em "com draw mandado desde a foto" e
+  "sem", e em "com chamada adiada não classificada desde a foto" e "sem". Toda razão que não é acerto nem
+  encaminhável refaz a foto das páginas lidas na posição atual.
+- **Onde anotar:** `FrontWrite` e `FrontCallMultiMethod` (`cb_data`, report, draw pendente), a troca de motor em
+  `GpuSplit::SwitchEngine` (o que foi mandado a outro motor: compute como dispatch, os demais como sem faixa) e
+  `Defer`/`DeferFunction`. O relato lista cada lugar que chama `Defer` e `DeferFunction`, com o que a função adiada faz
+  à memória do jogo (escreve, descarrega cache, nada), lido no código: é a tabela que o mecanismo vai precisar.
+- **Linha:** leituras por segundo e palavras por leitura; páginas com foto; por segundo, cada razão; acertos e
+  encaminháveis nas quatro combinações; uploads e reports anotados por segundo.
+- **Custo declarado:** com a linha desligada, uma leitura de booleano por entrada anotável da frente; ligada, uma
+  inserção na tabela por palavra de upload (400 a 530 mil/s).
+- **Pare se:** anotar exigir estado da trás ou de cache; ou a posição do anel não estiver disponível no ponto.
+
+**O que a simulação decide:** se "acerto sem draw" for pequeno e "acerto com draw" grande, o item depende da regra 4
+dos draws, e ela vai ao usuário e ao revisor com os dois números; se o encaminhável for grande, ele sozinho é uma
+primeira etapa só da frente, exata sem hipótese.
+
