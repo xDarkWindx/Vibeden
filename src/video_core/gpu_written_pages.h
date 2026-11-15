@@ -126,7 +126,7 @@ public:
         if (size == 0) {
             return true;
         }
-        Slot& slot = slots[Index(address, size)];
+        Slot& slot = table[Index(address, size)];
         if (slot.address == address && slot.size == size) {
             return true;
         }
@@ -136,7 +136,7 @@ public:
     }
 
     void Clear() {
-        slots.fill(Slot{});
+        table.fill(Slot{});
     }
 
 private:
@@ -153,7 +153,7 @@ private:
         return static_cast<std::size_t>(key & (Slots - 1));
     }
 
-    std::array<Slot, Slots> slots{};
+    std::array<Slot, Slots> table{};
 };
 
 /// The bits of this emulation session. Written by the back (BufferCache), read by the front (DmaPusher).
