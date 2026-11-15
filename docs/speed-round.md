@@ -1736,8 +1736,8 @@ Parei por: fim da entrega.
 
 Veredito: segue para o revisor (uma revisão do diff, classe localizada); a correspondência sonda → linha do relato confere
 com V10.7. **Medido, uma partida por braço, mesmo dia, FE na praça, `base`:** `73a8ed95` 17,8 FPS; `e2787ab` 20,8 FPS
-(+17%; janela curta, 424 quadros). Sem estatísticas, ~22 FPS (`73a8ed95`, título da janela, relato do usuário). Falta a
-partida `play` do mesmo `e2787ab` para fechar a medida de V10.7 (diferença de ~1 FPS). **Consequência:** as partidas
+(+17%; janela curta, 424 quadros). Sem estatísticas, ~22 FPS (`73a8ed95`, título da janela, relato do usuário). A partida
+`play` do mesmo build foi dispensada pelo usuário: o ~22 sem estatísticas e o 20,8 em `base` bastam para V10.7. **Consequência:** as partidas
 em `base` entre `f159ffb` e `d589c29` (15.32, 15.33, DP0) pagam ~3 FPS de sonda nos dois braços; as comparações
 entre braços valem, os números absolutos não.
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
