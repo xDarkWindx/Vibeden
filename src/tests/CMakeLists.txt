@@ -23,8 +23,12 @@ add_executable(tests
     common/undefined_fix.cpp
     common/unique_function.cpp
     core/core_timing.cpp
+    core/system_test_context.h
+    core/hardware_audio_codec.cpp
+    core/hardware_audio_codec_protocol.cpp
     core/audio_revision.cpp
     core/audio_sink_cleanup.cpp
+    core/batch_decoder.cpp
     core/native_video_codec_name.cpp
     core/nx2_sysmix_ring.cpp
     core/vfs_file_limit.cpp
