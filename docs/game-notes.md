@@ -13,7 +13,7 @@ parava o Mario Tennis e o Kirby) está em `video-plan.md` 5, com os mesmos rótu
 | G1 | Mario Tennis Fever | correção do `SparseLargeVector` `aprovado` (`cdce9b5d`); trava no início em partidas alternadas ainda depende do Windows; causa hipótese | G1 (rodadas 5 e 6), G1.4 |
 | G1.1 | `CircularBufferSinkInfo::CleanUp` sem ler `DeviceState` | `aprovado`; falta `tests.exe "[audio-sink]"` e o áudio do FE e do Bananza | G1.1 (pedido), G1.2 (relato), G1.3 (parecer) |
 | G2 | Kirby Air Riders | mesmo pânico do V1 aos 41 s; dois programas nativos recusados (`native-shader-gaps.md` S12); `nvmap UnpinHandle: Pin count imbalance` da rodada 1 sem análise de log; palpite de leitura em G2.1 | G2, G2.1 |
-| G3 | StarFox | passou do `LDSMAX` (C1); pânico no `hwopus` 100: G4 | G3, G4 |
+| G3 | StarFox | `aberto`; passou do `hwopus` 100 (G4); cutscene em vídeo com blocos velhos embaixo (rodada 2) | G3, G4 |
 | G4 | `hwopus` 100, o codec de áudio do Switch 2 (StarFox e PRAGMATA) | `aprovado`; porte do Lichii `e30c43d`; faltam integração e jogos no Windows | G4, G4.1 |
 | C1 | `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN` no Dynarmic A64 | `aprovado`; falta MSVC, arm64 e o StarFox | C1.2 (desenho fechado), C1.3 (relato), C1.4 (parecer); C1 e C1.1 são o rascunho e a revisão dele |
 
@@ -168,6 +168,12 @@ rodada 6. **Não rodou:** harness repetido; ramo `_WIN32` e jogo indisponíveis 
 e `LDSMAX X9, X9, [X10]` (atômico LSE de máximo com sinal, 64 bits). O decodificador do Dynarmic tem `LDADD`, `LDCLR`, `LDEOR`, `LDSET` e
 `SWP` (`frontend/A64/decoder/a64.inc:40-54`), mas **não** `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN`, embora estejam declarados em
 `translate/impl/impl.h:302-322`. O jogo repete a instrução para sempre. Pedido C1.
+
+**Rodada 2 (usuário, 2026-11-15; `dbbc07c`, captura).** A cutscene em vídeo roda a 30 FPS; na faixa de baixo do quadro do vídeo
+aparecem blocos de quadros anteriores. Lido: a conversão YUV → RGBA em faixas (`native_video_decoder.cpp`, `convert_and_swizzle`)
+cobre todas as linhas, então não é o resto da divisão entre threads (verificado por leitura). **Hipóteses:** a última fileira de blocos
+do block-linear quando a altura não é múltipla de 128 (altura de bloco fixa em 16 GOBs), ou referência errada no decodificador.
+**Próximo:** o log da partida (linhas `Native AV1 opened` e `Native video WxH`), para saber resolução, pool e altura.
 
 ## C1. Pedido: `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN` no Dynarmic (planejador, 2026-11-09; classe localizada com desenho curto; precisado em 2026-11-09 contra o código)
 

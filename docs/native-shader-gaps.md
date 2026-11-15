@@ -38,7 +38,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
 | S17 | formas do PRAGMATA, Kirby e Ocarina com `cut` | `aprovado`; S17-B1 fechado; geometria do Kirby incluída; falta Windows conforme a lista | S17.8, S17.9 |
 | S18 | índice dinâmico em cbuf (D1) e Phi de handle (D2/D3) | D1 `aprovado`, falta Windows; S18-B1 a B5 fechados; D2/D3 `parado` até o Kirby chegar ao jogo, `refuse` padrão | S18.9, S18.10, S18.11 |
-| S19 | recusas do StarFox e do PRAGMATA depois do `hwopus` 100 (62; baixam 60) | `bloqueado`; S19-B1: saída F16 invade a reserva; hipóteses do BMSK e do SURED 2D-array no Windows | S19, S19.1 |
+| S19 | recusas do StarFox e do PRAGMATA depois do `hwopus` 100 (62; baixam 60) | `entregue`; S19-B1 e REDUX com guarda em S19.2; `c[URn]` como desenho; hipóteses do BMSK e do SURED 2D-array no Windows | S19.2, S19.1, S19 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -6471,3 +6471,25 @@ nos comentários do código; o que não tem referência está marcado como hipó
 **Rodou:** seis cenários direcionados (três na base, três no controle isolado), GCC C++20/O0, fmt local,
 `/workspace/work/review-next/half.cpp`; nenhum código do produto alterado. Conferidos os relatos de 11 casos S19,
 496 nativos, 21 mutações, fingerprint e MSVC. **Não rodou:** suítes/mutações repetidas; GPU e Windows indisponíveis.
+
+### S19.2 Relato: S19-B1, REDUX com guarda e o `c[URn]` que fica (planejador de shaders, 2026-11-15; `f5559c0f`, `7861a8d2`, sobre `9059109d`)
+
+- **S19-B1:** com resultado F16, mais de dois canais e segundo destino RZ, (c2, c3) vão para Rd + 1: a guarda de
+  `LowerBindlessSampleGeneral` passa a contar esse registrador, e o `0x361`/`0xf60` declaram as larguras de saída
+  (`BindlessSampleRegisters`: F16 conta dois em Rd quando o segundo é RZ). Teste de fronteira do revisor (RGB e RGBA, segundo
+  RZ e R100, Rd 216..219, banco uniforme e spills, reserva em R220): aceito só se nenhum escrito chega a R220. **Mutação:**
+  retirar as duas proteções derruba o teste; cada uma sozinha é dominada pela outra (a declaração recusa antes do
+  handler; a guarda recusa sem a declaração), então nenhuma das duas sozinha tem mutação que morra.
+- **REDUX com guarda vetorial** (`@!P0 REDUX.MIN`, 2 programas do PRAGMATA; nenhuma referência baixa): o VOTE usa a guarda
+  como predicado de origem (a máscara são as lanes ativas em que ela vale), a redução roda sem guarda num rascunho e o
+  ICMP.NE põe o resultado no UR de toda lane quando a máscara não é zero (nenhuma lane, nenhuma escrita). Teste no
+  executor de warp com 6 máscaras e 4 operações. Mutações 2/3: a terceira (o MOV inicial com a guarda) sobrevive porque o
+  `TranslateScalarNative` ignora a guarda das instruções, limite do harness. `RECORD_REVISION` 8 → 9 (um programa do zip
+  passou de recusado a aceito; a impressão digital exige).
+- **Fica, como item de desenho:** `c[URn][offset]` (bit 91 nos forms de cbuf) num programa do PRAGMATA
+  em **110 instruções** de seis opcodes (IADD3, FMUL, FFMA, MOV, FSETP, FSEL). O LDC.IS do Maxwell resolve a leitura
+  (`(URn << 16) + offset`), mas a regra precisa valer para todo operando de cbuf: os forms que leem `Context::Cbuf()` sem
+  `ValidCbuf()` leriam o banco errado se o bit 91 passasse, e o operando carregado num rascunho esbarra no acessor checado
+  e na sombra da reserva. Um handler só para o IADD3 foi feito e retirado (não destrava o programa).
+- **Rodou:** `[native-shader]` 498 verdes; impressão digital igual antes da revisão (S19-B1 não muda os 5.232) e regravada
+  com a revisão 9 e a chegada `2026-11-15-pragmata-dbbc07c` (5.234 aceitos de 5.238); `msvc-check` 0. **Não rodou:** Windows.
