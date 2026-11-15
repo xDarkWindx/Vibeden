@@ -234,6 +234,7 @@ struct GpuWrittenListCounters {
     std::atomic<u64> resumed{};    ///< ... of them without a copy from the submission (15.13 step 6(ii))
     std::atomic<u64> remapped{};   ///< ... of them whose map generation moved since the submission (6(iii); cmd diag on)
     std::atomic<u64> read_ticks{}; ///< Front time on them: the drain, the download and the composition
+    std::atomic<u64> apply_ticks{}; ///< ... of it, applying the held CPU writes before the download (15.42; one per entry)
     std::atomic<u64> gpu_bytes{};  ///< Bytes taken from memory because the GPU wrote them
     std::atomic<u64> cut_points{}; ///< Entries with the sync bit (cuts noted)
     std::atomic<u64> cut_waits{};  ///< Waits for the back to reach a cut, and their time

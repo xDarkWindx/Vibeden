@@ -65,15 +65,16 @@ EXTRA = {
 # vk_rasterizer.cpp.
 APPLY = "    gpu.InvalidateGPUCache();\n"
 RASTERIZER_MUTATIONS = {
-    "no-apply-before-download": (APPLY + "    const VideoCommon::BackStats::LockTimer", "    const VideoCommon::BackStats::LockTimer"),
+    "no-apply-before-download": (APPLY + "    if (apply_start", "    if (apply_start"),
     "apply-before-register": ("    u32 new_pages{};\n    {\n", "    gpu.InvalidateGPUCache();\n    u32 new_pages{};\n    {\n"),
     "apply-under-the-lock": ("    lock_timer.Acquired();\n    VideoCommon::GpuWrittenList::EntryRead read",
                              "    lock_timer.Acquired();\n    gpu.InvalidateGPUCache();\n    VideoCommon::GpuWrittenList::EntryRead read"),
+    "apply-not-timed": ("VideoCommon::BackStats::Stamp() - apply_start);", "0 * apply_start);"),
     "new-pages-not-reported": ("read.new_list_pages = new_pages;", "read.new_list_pages = 0 * new_pages;"),
 }
 # apply-before-register and apply-under-the-lock move the call: the original one goes.
-RASTERIZER_EXTRA = {"apply-before-register": (APPLY + "    const VideoCommon::BackStats::LockTimer", "    const VideoCommon::BackStats::LockTimer"),
-                    "apply-under-the-lock": (APPLY + "    const VideoCommon::BackStats::LockTimer", "    const VideoCommon::BackStats::LockTimer")}
+RASTERIZER_EXTRA = {"apply-before-register": (APPLY + "    if (apply_start", "    if (apply_start"),
+                    "apply-under-the-lock": (APPLY + "    if (apply_start", "    if (apply_start")}
 RASTERIZER = ROOT / "src" / "video_core" / "renderer_vulkan" / "vk_rasterizer.cpp"
 
 OUT = Path(os.environ.get("GPU_WRITTEN_LISTS_MUTANTS_OUT",

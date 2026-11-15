@@ -571,6 +571,7 @@ TEST_CASE("cache hooks: a positive read with nothing held applies an empty lot a
     const auto words = rasterizer.Read(command, 4, submitted);
     CHECK(rasterizer.gpu.applications == 1);
     CHECK(rasterizer.gpu.applied.empty());
+    CHECK(VideoCommon::BackStats::shared.gpu_lists.apply_ticks.load() != 0); // timed with the statistics on
     CHECK(words[0] == 0xA1);
     CHECK(c.Provenance(page, Page) == Ranges{{page, page + Page}});
 }

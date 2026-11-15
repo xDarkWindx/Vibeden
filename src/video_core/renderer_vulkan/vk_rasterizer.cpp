@@ -1244,8 +1244,14 @@ std::optional<VideoCommon::GpuWrittenList::EntryRead> RasterizerVulkan::ReadGpuW
     // memory, as GPU::Impl::OnCPURead does before its flush; their application (CachedWriteMemory) retires the words
     // they cover on the pages just registered (15.44, CL-D18). Outside the cache's lock: OnCachedWrites takes it. The
     // back is drained and sends nothing before this returns (AGENTS.md 4; P0 kept). Writes still in flight are the
-    // limit of gpu-contract-inventory.md 7.1 (CL-D20).
+    // limit of gpu-contract-inventory.md 7.1 (CL-D20). Timed for the basic line of the item (also in list_start, which
+    // InvalidateGPUCache times itself).
+    const u64 apply_start = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;
     gpu.InvalidateGPUCache();
+    if (apply_start != 0) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.gpu_lists.apply_ticks,
+                                    VideoCommon::BackStats::Stamp() - apply_start);
+    }
     const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
     std::scoped_lock lock{buffer_cache.mutex};
     lock_timer.Acquired();
