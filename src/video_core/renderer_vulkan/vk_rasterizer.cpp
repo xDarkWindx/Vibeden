@@ -1314,7 +1314,9 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
     VideoCommon::BackStats::CountInvalidations(VideoCommon::BackStats::shared.flush_caching, sequences);
     // V10.3 item 4 (docs/speed-round.md), statistics only: whether the batch marked an image (the bank generation
     // moves only then under this lock) and whether a range lies on a registered buffer.
-    const bool stats = VideoCommon::BackStats::Enabled();
+    // V10.7: only for the full line of the flush caching batches (group held).
+    const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                                      VideoCommon::BackStatsSelection::Level::Full);
     bool texture_changed = false;
     bool buffer_touched = false;
     {

@@ -551,10 +551,18 @@ void MemoryManager::WriteBlockUnsafe(GPUVAddr gpu_dest_addr, const void* src_buf
     WriteBlockImpl(gpu_dest_addr, src_buffer, size, VideoCommon::CacheType::None, true);
 }
 
+namespace {
+/// docs/speed-round.md V10.7: the probes of V10.3 item 4 feed the full line of the flush caching batches (group held).
+bool FlushBatchProbes() {
+    return VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                          VideoCommon::BackStatsSelection::Level::Full);
+}
+} // Anonymous namespace
+
 void MemoryManager::WriteBlockCached(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size) {
     WriteBlockImpl(gpu_dest_addr, src_buffer, size, VideoCommon::CacheType::None, true);
     accumulator.Add(gpu_dest_addr, size);
-    if (VideoCommon::BackStats::Enabled()) {
+    if (FlushBatchProbes()) {
         // V10.3 item 4 (docs/speed-round.md): a constant buffer upload (Maxwell3D::ProcessCBMultiData) of one word or
         // of several.
         const u8 origin = VideoCommon::DrawPathStats::CbufOrigin(size);
@@ -565,7 +573,7 @@ void MemoryManager::WriteBlockCached(GPUVAddr gpu_dest_addr, const void* src_buf
 
 void MemoryManager::AccumulateInvalidation(GPUVAddr gpu_addr, std::size_t size) {
     accumulator.Add(gpu_addr, size);
-    if (VideoCommon::BackStats::Enabled()) {
+    if (FlushBatchProbes()) {
         // V10.3 item 4: a deferred inline upload (EDEN_INLINE_DEFER, RasterizerVulkan::AccelerateInlineToMemory).
         flush_origins |= VideoCommon::DrawPathStats::OriginInline;
         VideoCommon::DrawPathStats::NoteAddition(VideoCommon::BackStats::shared.flush_batches,
@@ -908,7 +916,7 @@ void MemoryManager::FlushCaching() {
     if (accumulator.InvalidateAll([this, &page_stash_local](GPUVAddr addr, size_t size) {
         GetSubmappedRangeImpl<false>(addr, size, page_stash_local);
     })) {
-        if (VideoCommon::BackStats::Enabled()) {
+        if (FlushBatchProbes()) {
             // V10.3 item 4: the batch's origins, for InnerInvalidation on this same thread to count with its effect.
             VideoCommon::BackStats::flush_batch_origins = std::exchange(flush_origins, u8{0});
         }
