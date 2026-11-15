@@ -129,6 +129,7 @@ inline constexpr u64 TxdBindless = 0xde40000000000000ULL; ///< TXD (b)
 inline constexpr u64 Txq = 0xdf48000000000000ULL; ///< TXQ
 inline constexpr u64 TxqBindless = 0xdf50000000000000ULL; ///< TXQ (b)
 inline constexpr u64 Tmml = 0xdf58000000000000ULL; ///< TMML
+inline constexpr u64 TmmlBindless = 0xdf60000000000000ULL; ///< TMML (b)
 
 // Control flow, barriers and the rest.
 inline constexpr u64 Bra = 0xe240000000000000ULL | FlowTestT; ///< BRA; test T

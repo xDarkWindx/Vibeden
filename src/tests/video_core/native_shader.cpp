@@ -4279,6 +4279,16 @@ TEST_CASE("Native formatted surface stores to a 1D array read x and the layer fr
 
 
 // Kirby Air Riders forms (dump of 2026-11-15): the words are real; the comments say which program and offset.
+static const IR::Inst* RegisterRead(IR::Value value);
+static std::vector<std::pair<u32, u32>> RegisterCopies(IR::Block& block) {
+    std::vector<std::pair<u32, u32>> copies;
+    for (const auto& inst : block.Instructions())
+        if (inst.GetOpcode() == IR::Opcode::SetRegister && !inst.Arg(1).IsImmediate() &&
+            inst.Arg(1).Inst()->GetOpcode() == IR::Opcode::GetRegister)
+            copies.emplace_back(static_cast<u32>(inst.Arg(0).Reg()), static_cast<u32>(inst.Arg(1).Inst()->Arg(0).Reg()));
+    return copies;
+}
+
 TEST_CASE("Native global atomic adds apply their signed immediate byte offset", "[native-shader]") {
     struct Form { std::array<u32, 3> words; u32 dest, data; s32 offset; bool uniform; };
     const auto form = GENERATE(
@@ -4342,6 +4352,82 @@ TEST_CASE("Native wide local spills move every word and keep an aliased address 
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(odd));
 }
 
+TEST_CASE("Native scalar bindless 2D sampling with three or four channels splits them over both destinations", "[native-shader]") {
+    struct Form { std::array<u32, 3> words; std::vector<std::pair<u32, u32>> results; };
+    const auto form = GENERATE(
+        // RGB: R40, R41 and R125 from (R32, R33), handle R39.
+        Form{{0x20281361, 0x38000027, 0x041e077d}, {{40, 250}, {41, 251}, {125, 252}}},
+        // P3 RGBA: R22, R23 and R4, R5 (the handle register itself, written after the sample) from (R18, R19).
+        Form{{0x12163361, 0x38000004, 0x041e0f04}, {{22, 250}, {23, 251}, {4, 252}, {5, 253}}});
+    const std::array<Native, 2> input{{{{form.words[0], form.words[1], form.words[2], 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const u32 a = form.words[0] >> 24, handle = form.words[1] & 0xff;
+    u32 samples{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() != IR::Opcode::BindlessImageSampleImplicitLod) continue;
+        ++samples;
+        REQUIRE(inst.Flags<IR::TextureInstInfo>().type.Value() == Shader::TextureType::Color2D);
+        REQUIRE(inst.Arg(0).Inst()->Arg(0).Reg() == IR::Reg{handle});
+        const auto* coords = inst.Arg(1).Inst();
+        for (u32 i = 0; i < 2; ++i) REQUIRE(RegisterRead(coords->Arg(i))->Arg(0).Reg() == IR::Reg{a + i});
+    }
+    REQUIRE(samples == 1);
+    REQUIRE(RegisterCopies(block) == form.results);
+}
+
+TEST_CASE("Native uniform-handle 2D sampling with a depth reference or an explicit LOD passes it after the handle", "[native-shader]") {
+    struct Form { std::array<u32, 3> words; IR::Opcode opcode; std::vector<std::pair<u32, u32>> copies; };
+    const auto form = GENERATE(
+        // R42 = TEX.DC (R14, R15), reference R38, handle UR6.
+        Form{{0x0e2a7f60, 0x30000626, 0x0c1e41ff}, IR::Opcode::BindlessImageSampleDrefImplicitLod,
+             {{250, 14}, {251, 15}, {252, 216 + 6}, {253, 38}, {42, 250}}},
+        // R3 = TEX.LL (R2, R3), LOD R4, handle UR4.
+        Form{{0x02037f60, 0x30000404, 0x0d9e01ff}, IR::Opcode::BindlessImageSampleExplicitLod,
+             {{250, 2}, {251, 3}, {252, 216 + 4}, {253, 4}, {3, 250}}},
+        // Cube LL: R34, R35 and R32 = TEX (R32, R33, R34), LOD R35, handle UR4.
+        Form{{0x20227f60, 0x70000422, 0x0d9e0720}, IR::Opcode::BindlessImageSampleExplicitLod,
+             {{250, 32}, {251, 33}, {252, 34}, {246, 216 + 4}, {247, 35}, {34, 250}, {35, 251}, {32, 252}}});
+    const std::array<Native, 2> input{{{{form.words[0], form.words[1], form.words[2], 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const bool cube = (form.words[1] >> 29) == 3;
+    u32 samples{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() != form.opcode) continue;
+        ++samples;
+        REQUIRE(inst.Flags<IR::TextureInstInfo>().type.Value() ==
+                (cube ? Shader::TextureType::ColorCube : Shader::TextureType::Color2D));
+        REQUIRE(inst.Arg(0).Inst()->Arg(0).Reg() == IR::Reg{cube ? 246U : 252U});
+        if (form.opcode == IR::Opcode::BindlessImageSampleDrefImplicitLod)
+            REQUIRE(RegisterRead(inst.Arg(2))->Arg(0).Reg() == IR::Reg{253});
+        else
+            REQUIRE(RegisterRead(inst.Arg(2))->Arg(0).Reg() == IR::Reg{cube ? 247U : 253U});
+    }
+    REQUIRE(samples == 1);
+    REQUIRE(RegisterCopies(block) == form.copies);
+    // The 2D pair must be aligned (TEXS 2D_DC and 2D_LL read Ra, Ra + 1).
+    auto odd = input;
+    odd[0].words[0] = (odd[0].words[0] & 0x00ffffffU) | ((form.words[0] >> 24 | 1U) << 24);
+    if (!cube) REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(odd));
+}
+
+TEST_CASE("Native uniform-handle gathers pass bit 90 through and still refuse bit 89", "[native-shader]") {
+    // 0c107f63 3000040d 0c9e0f12: RGBA gather of component G into R16, R17 and R18, R19, bit 90 set.
+    const std::array<Native, 2> input{{{{0x0c107f63, 0x3000040d, 0x0c9e0f12, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    u32 gathers{};
+    for (const auto& inst : block.Instructions()) gathers += inst.GetOpcode() == IR::Opcode::BindlessImageGather;
+    REQUIRE(gathers == 1);
+    auto other = input;
+    other[0].words[2] |= 0x02000000U;
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(other));
+}
+
 TEST_CASE("Native returns accept the link copied by IMAD.MOV", "[native-shader]") {
     // 12a32f6400@bdc0: R4 = IMAD.MOV.U32 RZ, RZ, R11; R5 = IMAD.MOV.U32 RZ, RZ, 0; RET R4. Here the link is R12; the
     // MOV and MOV32I spellings are the forms accepted before, the control.
@@ -4370,6 +4456,38 @@ TEST_CASE("Native returns accept the link copied by IMAD.MOV", "[native-shader]"
     other[3].words[imad_copy ? 2 : 1] ^= 1U;
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(other));
 }
+
+TEST_CASE("Native uniform-handle mipmap level query reads the cube coordinates and the uniform handle", "[native-shader]") {
+    // 20277f69 600004ff 080002ff (25 Kirby Air Riders programs): R39 = TMML.UR cube (R32, R33, R34), handle UR4, G.
+    const u32 mask = GENERATE(1U, 2U, 3U);
+    const u32 dest = mask == 3 ? 38U : 39U;
+    const std::array<Native, 2> input{{{{0x20007f69U | (dest << 16), 0x600004ff, 0x080000ffU | (mask << 8), 0}},
+                                       VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    u32 queries{};
+    std::vector<u32> writes;
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::BindlessImageQueryLod) {
+            ++queries;
+            REQUIRE(inst.Flags<IR::TextureInstInfo>().type.Value() == Shader::TextureType::ColorCube);
+            REQUIRE(inst.Arg(0).Inst()->Arg(0).Reg() == IR::Reg{216 + 4});
+            const auto* coords = inst.Arg(1).Inst();
+            for (u32 i = 0; i < 3; ++i) REQUIRE(RegisterRead(coords->Arg(i))->Arg(0).Reg() == IR::Reg{32 + i});
+        }
+        if (inst.GetOpcode() == IR::Opcode::SetRegister) writes.push_back(static_cast<u32>(inst.Arg(0).Reg()));
+    }
+    REQUIRE(queries == 1);
+    REQUIRE(writes == (mask == 3 ? std::vector<u32>{38, 39} : std::vector<u32>{39}));
+    // The BA results (Maxwell TMML has none) and a second destination stay refused.
+    for (const u32 bad : {0x080004ffU, 0x08000210U}) {
+        auto other = input;
+        other[0].words[2] = bad;
+        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(other));
+    }
+}
+
 
 TEST_CASE("Native predicated predicate copies retain their guard and source", "[native-shader]") {
     const std::array<Native, 2> input{{{{0x0000281c, 0, 0x01f0f070, 0}}, VertexTransform.back()}};

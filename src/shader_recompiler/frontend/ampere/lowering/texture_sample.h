@@ -332,6 +332,26 @@ inline Outcome LowerBindlessCubeSample(Context& ctx) {
         // order as Maxwell's TEX.B meta registers (handle, LOD, offsets, reference) and as the source list Mesa NAK builds
         // (nak_nir_lower_tex.c: src1 = handle, lod, offset, z_cmpr), so Rb is passed through as is.
         const bool offset = ctx.insn.Bits(76, 1), depth = ctx.insn.Bits(78, 1);
+        const u32 mask = ctx.insn.Bits(72, 4), count = std::popcount(mask), second = ctx.Reg(64);
+        const u32 limit = ctx.program.reserved_register;
+        if ((ctx.insn.words[2] & ~(0x04000000U | 0x1000U | 0x4000U)) != 0x001e01ff && count > 1) {
+            // Two to four components (Kirby Air Riders: RGB and RGBA): Maxwell TEX.B packs the enabled components in
+            // consecutive registers, which go to Rd, Rd + 1 and the second destination at 64, as for the cube form.
+            if ((ctx.insn.words[2] & ~(0x04000000U | 0x1000U | 0x4000U | 0xfffU)) != 0x001e0000 ||
+                (a & 1) || a + 1 >= limit || b + (offset ? 1U : 0U) + (depth ? 1U : 0U) >= limit ||
+                (ctx.dest & 1) || ctx.dest + 1 >= limit ||
+                (count <= 2 ? second != 255 : second >= limit) ||
+                (count == 4 && ((second & 1) || second + 1 >= limit)))
+                return ctx.Fail("native bindless 2D sample mode");
+            ctx.Emit(MaxwellOp::TexBindless | ctx.predicate | ScratchA | (u64{a} << 8) |
+                 (u64{b} << 20) | (u64{2} << 28) | (u64{mask} << 31) |
+                 (u64{offset} << 36) | (u64{depth} << 50) | (u64{7} << 51) | (u64{ctx.insn.Bits(90, 1)} << 49));
+            for (u32 component = 0; component < count; ++component)
+                ctx.Emit(MaxwellOp::MovRegister | ctx.predicate |
+                     (component < 2 ? static_cast<u32>(ctx.dest) + component : second + component - 2) |
+                     (u64{15} << 39) | (u64{ScratchA + component} << 20));
+            return Outcome::Lowered;
+        }
         if ((ctx.insn.words[2] & ~(0x04000000U | 0x1000U | 0x4000U)) != 0x001e01ff ||
             (a & 1) || a > 248 || b > 253U - (offset ? 1U : 0U) - (depth ? 1U : 0U) || ctx.dest > 247)
             return ctx.Fail("native bindless 2D sample mode");
@@ -369,6 +389,32 @@ inline Outcome LowerBindlessCubeSample(Context& ctx) {
     return Outcome::Lowered;
 }
 
+/// 0xf60, 2D with a depth reference or an explicit LOD in Rb: the coordinates from the aligned pair Ra, then TEX.B
+/// with the handle and the Rb value as its meta registers.
+inline Outcome LowerUniformHandleSample2DMeta(Context& ctx, u32 a, u32 b, u32 handle, bool depth, u32 sample_lod) {
+    const u32 mask = ctx.insn.Bits(72, 4), count = std::popcount(mask), second = ctx.Reg(64);
+    const u32 limit = ctx.program.reserved_register;
+    if ((ctx.insn.words[1] & ~0x3fffU) != 0x30000000U || (depth && sample_lod == 3) || sample_lod == 2 ||
+        sample_lod > 3 || (depth && mask != 1) ||
+        (ctx.insn.words[2] & ~(0x04000000U | 0x00800000U | 0x01000000U | 0x4000U | 0xfffU)) != 0x081e0000 || !mask ||
+        handle == ~0U || (a & 1) || a + 1 >= limit || b >= limit || ctx.dest >= limit ||
+        (count > 1 && ((ctx.dest & 1) || ctx.dest + 1 >= limit)) ||
+        (count <= 2 ? second != 255 : second >= limit) ||
+        (count == 4 && ((second & 1) || second + 1 >= limit)))
+        return ctx.Fail("native uniform-handle texture sample mode");
+    const auto copy = [&](u32 target, u32 source) {
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+    };
+    copy(ScratchA, a); copy(ScratchB, a + 1);
+    copy(ScratchC, handle); copy(ScratchD, b);
+    ctx.Emit(MaxwellOp::TexBindless | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
+         (u64{ScratchC} << 20) | (u64{2} << 28) | (u64{mask} << 31) | (u64{sample_lod} << 37) |
+         (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{depth} << 50) | (u64{7} << 51));
+    for (u32 component = 0; component < count; ++component)
+        copy(component < 2 ? static_cast<u32>(ctx.dest) + component : second + component - 2, ScratchA + component);
+    return Outcome::Lowered;
+}
+
 /// 0xf60: Scalar 2D, 3D, array-2D or cube sample with a uniform bindless descriptor handle.
 inline Outcome LowerUniformHandleSample(Context& ctx) {
     const u32 a = ctx.Reg(24), b = ctx.Reg(32);
@@ -381,10 +427,26 @@ inline Outcome LowerUniformHandleSample(Context& ctx) {
     const u32 dimension = ctx.insn.Bits(61, 3);
     const bool cube = dimension == 3, volume = dimension == 2, array = dimension == 5;
     const bool paired = cube || volume;
+    // 2D with a depth reference (bit 78) or an explicit LOD (LL, 3) packs (x, y | reference or LOD), as Maxwell TEXS
+    // 2D_DC and 2D_LL (and the 0xb60 TEXS path) do; TEX.B takes them after the handle, in its order (handle, LOD,
+    // reference). Kirby Air Riders has both, never together.
+    const bool depth = ctx.insn.Bits(78, 1) != 0;
+    if (dimension == 1 && (depth || sample_lod == 3))
+        return LowerUniformHandleSample2DMeta(ctx, a, b, handle, depth, sample_lod);
     const u32 form_bits = cube ? 0x70000000U : volume ? 0x50000000U : array ? 0xb0000000U : 0x30000000U;
-    if ((ctx.insn.words[1] & ~0x3fffU) != form_bits || (dimension != 1 && !paired && !array) || sample_lod > 1 ||
+    // Cube with an explicit LOD (LL, Kirby Air Riders) packs (x, y | z, LOD), as the 0xb60 cube path reads it; TEX.B
+    // takes the LOD after the handle, so both go to R246 and R247 (the meta registers of the 0xb60 3D LL path: R253
+    // and R254 would run the translation's meta register past RZ), with the native operands kept below them.
+    const bool cube_lod = cube && sample_lod == 3;
+    const u32 lod_limit = std::min(246U, ctx.program.reserved_register);
+    if (cube_lod && ((b & 1) || a + 1 >= lod_limit || b + 1 >= lod_limit || ctx.dest + 1 >= lod_limit ||
+                     (second != 255 && second + 1 >= lod_limit)))
+        return ctx.Fail("native uniform-handle texture sample mode");
+    if ((ctx.insn.words[1] & ~0x3fffU) != form_bits || (dimension != 1 && !paired && !array) ||
+        (sample_lod > 1 && !cube_lod) ||
         ((paired || array) && ((paired && (a & 1)) || a + 1 >= ctx.program.reserved_register)) ||
-        (ctx.insn.words[2] & ~(0x04000000U | 0x00800000U | 0xfffU)) != 0x081e0000 || !mask ||
+        (ctx.insn.words[2] & ~(0x04000000U | 0x00800000U | (cube_lod ? 0x01000000U : 0U) | 0xfffU)) != 0x081e0000 ||
+        !mask ||
         handle == ~0U || a >= ctx.program.reserved_register || b >= ctx.program.reserved_register || ctx.dest >= ctx.program.reserved_register ||
         (count > 1 && ((ctx.dest & 1) || ctx.dest + 1 >= ctx.program.reserved_register)) ||
         (count <= 2 ? second != 255 : second >= ctx.program.reserved_register) ||
@@ -395,9 +457,13 @@ inline Outcome LowerUniformHandleSample(Context& ctx) {
     };
     copy(ScratchA, a); copy(ScratchB, paired || array ? a + 1 : b);
     if (paired || array) copy(ScratchC, b);
+    if (cube_lod) {
+        copy(ExtendedScratch6, handle);
+        copy(ExtendedScratch7, b + 1);
+    }
     const u32 texture_type = cube ? 6U : volume ? 4U : array ? 3U : 2U;
     ctx.Emit(MaxwellOp::TexBindless | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
-         (u64{handle} << 20) | (u64{texture_type} << 28) | (u64{mask} << 31) | (u64{sample_lod} << 37) |
+         (u64{cube_lod ? ExtendedScratch6 : handle} << 20) | (u64{texture_type} << 28) | (u64{mask} << 31) | (u64{sample_lod} << 37) |
          (u64{7} << 51) | (u64{ctx.insn.Bits(90, 1)} << 49));
     for (u32 component = 0; component < count; ++component)
         copy(component < 2 ? static_cast<u32>(ctx.dest) + component : second + component - 2,

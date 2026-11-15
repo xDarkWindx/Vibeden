@@ -136,7 +136,8 @@ inline Outcome LowerTextureGather(Context& ctx) {
     return Outcome::Lowered;
 }
 
-/// 0xf63: [merge-uniform-tex] TLD4.SCR with a packed texture handle in a uniform register.
+/// 0xf63: [merge-uniform-tex] TLD4.SCR with a packed texture handle in a uniform register. Bit 90 is the same flag
+/// the other texture forms pass to Maxwell's bit 49 (Kirby Air Riders sets it); the emission below always did.
 inline Outcome LowerUniformHandleGather(Context& ctx) {
     const u32 source_a = ctx.Reg(24), source_b = ctx.Reg(32);
     const u32 uniform_handle = ctx.insn.Bits(40, 6), second_dest = ctx.Reg(64);
@@ -144,7 +145,7 @@ inline Outcome LowerUniformHandleGather(Context& ctx) {
     const bool split = second_dest != 255;
     if (!ctx.insn.Bits(91, 1) || ctx.insn.Bits(46, 14) != 0 || !ctx.insn.Bits(60, 1) ||
         ctx.insn.Bits(61, 3) != 1 || mask == 0 || ctx.insn.Bits(76, 5) != 0 || ctx.insn.Bits(81, 3) != 7 ||
-        ctx.insn.Bits(84, 3) != 1 || ctx.insn.Bits(89, 2) != 0 || ctx.insn.Bits(87, 2) > 3 ||
+        ctx.insn.Bits(84, 3) != 1 || ctx.insn.Bits(89, 1) != 0 || ctx.insn.Bits(87, 2) > 3 ||
         (split ? count < 3 : count > 2) || ctx.dest + 1 >= ctx.program.reserved_register ||
         (count > 1 && (ctx.dest & 1)) ||
         (split && ((count == 4 && (second_dest & 1)) || second_dest + 1 >= ctx.program.reserved_register)) ||
@@ -349,6 +350,30 @@ inline Outcome LowerTextureLevelOfDetail(Context& ctx) {
     return Outcome::Lowered;
 }
 
+/// 0xf69: TMML with a uniform descriptor handle (no ISA row; the uniform-handle sibling of 0xb69, as 0xf60, 0xf63 and
+/// 0xf66 are of 0xb60, 0xb63 and 0xb66). Kirby Air Riders: cube (dimension 3, the TEX numbering) with x, y and z in
+/// Ra..Ra+2 (bit 60 clear: not the scalar packing), the handle in a uniform register at 40, one fixed-point result.
+/// Maxwell TMML (b) reads the same coordinates and the handle as its meta register (texture_mipmap_level.cpp).
+inline u32 UniformHandleLevelOfDetailCoordinates(const Instruction& insn) {
+    return insn.Bits(61, 3) == 3 ? 3U : 2U;
+}
+inline Outcome LowerUniformHandleLevelOfDetail(Context& ctx) {
+    const u32 coordinates = ctx.Reg(24), dimension = ctx.insn.Bits(61, 3), mask = ctx.insn.Bits(72, 4);
+    const u32 uniform_handle = ctx.insn.Bits(40, 6), limit = ctx.program.reserved_register;
+    const u32 count = UniformHandleLevelOfDetailCoordinates(ctx.insn);
+    // Maxwell TMML has the two LOD results only (its BA bits are refused by the translation).
+    if (ctx.insn.Bits(32, 8) != 255 || ctx.insn.Bits(46, 15) || (dimension != 1 && dimension != 3) ||
+        (ctx.insn.words[2] & ~0xfffU) != 0x08000000U || ctx.insn.Bits(64, 8) != 255 ||
+        (mask != 1 && mask != 2 && mask != 3) || (uniform_handle & 1) || uniform_handle >= 15 ||
+        coordinates + count > limit || ctx.dest >= limit || (mask == 3 && ctx.dest + 1 >= limit))
+        return ctx.Fail("native uniform-handle mipmap level query mode");
+    const u32 handle = ctx.UniformRegister(uniform_handle);
+    if (handle == ~0U) return ctx.Fail("native uniform-handle mipmap level query mode");
+    ctx.Emit(ctx.Base(MaxwellOp::TmmlBindless) | (u64{coordinates} << 8) | (u64{handle} << 20) |
+         (u64{dimension == 3 ? 6U : 2U} << 28) | (u64{mask} << 31));
+    return Outcome::Lowered;
+}
+
 /// 0xb97: SULD.P.2D.IGN, direct descriptor and R, RG, or RGBA channels.
 inline Outcome LowerSurfaceLoad(Context& ctx) {
     const u32 binding = ctx.insn.Bits(54, 5), offset = ctx.insn.Bits(40, 14);
@@ -426,6 +451,12 @@ inline constexpr RegisterOperand TextureFetchRegisters[]{Dst(16), Src(24), Src(3
 inline constexpr RegisterOperand BindlessTextureQueryRegisters[]{Dst(16, 2), Src(24, 2)};
 inline constexpr RegisterOperand TextureQueryRegisters[]{Dst(16), Src(24), Dst(64)};
 inline constexpr RegisterOperand TextureLevelOfDetailRegisters[]{Dst(16), Src(24, 2)};
+/// TMML.UR's results: two with the RG mask, else one.
+inline u32 LevelOfDetailResultCount(const Instruction& insn) {
+    return insn.Bits(72, 4) == 3 ? 2U : 1U;
+}
+inline constexpr RegisterOperand UniformHandleLevelOfDetailRegisters[]{
+    Dst(16, &LevelOfDetailResultCount), Src(24, &UniformHandleLevelOfDetailCoordinates)};
 inline constexpr RegisterOperand SurfaceLoadRegisters[]{Dst(16, &SurfaceLoadCount), Src(24)};
 inline constexpr RegisterOperand SurfaceStoreRegisters[]{Src(32, &SurfaceStoreCount), Src(24)};
 
@@ -440,6 +471,9 @@ inline constexpr std::array TextureFetchHandlers{
     HandlerEntry{.opcode = 0x370, .handler = &LowerBindlessTextureQuery, .registers = Declare(BindlessTextureQueryRegisters)},
     HandlerEntry{.opcode = 0xb6f, .handler = &LowerTextureQuery, .registers = Declare(TextureQueryRegisters)},
     HandlerEntry{.opcode = 0xb69, .handler = &LowerTextureLevelOfDetail, .registers = Declare(TextureLevelOfDetailRegisters)},
+    HandlerEntry{.opcode = 0xf69, .handler = &LowerUniformHandleLevelOfDetail,
+                 .own = {{0xffffffffU, 0xffffffffU, 0x0fffffffU, 0xfffffe00U}, "TMML.UR (no ISA row)"},
+                 .registers = Declare(UniformHandleLevelOfDetailRegisters)},
     HandlerEntry{.opcode = 0xb97, .handler = &LowerSurfaceLoad, .registers = Declare(SurfaceLoadRegisters)},
     HandlerEntry{.opcode = 0xb9b, .handler = &LowerSurfaceStore, .registers = Declare(SurfaceStoreRegisters)},
 };
