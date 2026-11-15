@@ -1,29 +1,29 @@
 # Handoff: revisor
 
-Atualizado: 2026-11-14 (data local) · `dev` no commit deste parecer, sobre `c53f9493` · `main` em `85beb24`.
+Atualizado: 2026-11-14 (data local) · `dev` no commit deste parecer, sobre `54ae5aab` · `main` em `85beb24`.
 
 ## 1. Agora
 - Em curso: nenhum.
-- Próximo passo: fechar CL-B9/B10 de 15.35 · quem: planejador · pronto quando: delta distingue escritores e granularidade.
+- Próximo passo: decidir CL-D15/D16 e emitir o pedido ao codador por 15.36 · quem: planejador.
 - Depois: caixa 38, caixa 43 (V10.7), diffs da rodada de velocidade, na ordem do pedido vigente.
-- Bloqueio: desenho 15.34; imagem do Ocarina e custo do Bananza ainda sem aceite.
+- Bloqueio: nenhum no desenho; imagem do Ocarina e custo do Bananza ainda sem aceite.
 
 ## 2. Leia antes de agir
-- `gpu-produced-data-plan.md` 15.35: parecer da caixa 44 e sondagens.
-- `gpu-produced-data-plan.md` 15.34: ajuste proposto; 15.33: custo e validação em jogo.
-- `history/gpu-produced-data-plan-record.md` 15.24 e 15.30: referência e última revisão de código.
+- `gpu-produced-data-plan.md` 15.37: parecer da caixa 45 e alcance da aprovação.
+- `gpu-produced-data-plan.md` 15.36: fechamento do ajuste; 15.33: custo e validação em jogo.
+- `history/gpu-produced-data-plan-record.md` 15.35: contraexemplos e sondagens de CL-B9/B10.
 
 ## 3. Aguardando validação
 Fonte única: `windows-pending.md`; CL-B5 segue no Ocarina/Bananza.
 
 ## 4. Passagens em aberto
-- Planejador: CL-B9 (invalidação não é novo escritor), CL-B10 (grão do aviso), CL-D14 (custo aplicado), em 15.35.
+- Planejador: CL-D15 (host/cópia), CL-D16 (wrappers CPU), em 15.37; não voltam como desenho.
 
 ## 5. Decisões vigentes
-- Padrão `off`; o ajuste e o filtro do Bananza ainda não têm aceite.
-- Apagar no hook WriteMemory indiscriminadamente pode perder proveniência depois de flush preservador.
-- Um aviso aplicado de 4 B pode ter vindo de escrita de 1 B; o contrato deve dizer qual cobertura importa.
-- Revisor commita só documentos; as sondagens não são execução de jogo nem implementação do delta.
+- Padrão `off`; código do ajuste e filtro do Bananza ainda não têm aceite.
+- Invalidação comum não retira proveniência; escrita CPU retira nos pontos de origem de 15.36.
+- A regra de palavra inteira usa a faixa aplicada, que pode ser arredondada nos avisos segurados.
+- Revisor commita só documentos; desenho aprovado não é execução ou validação do delta.
 
 ## 6. Aberto
 `backlog.md`; defeitos independentes e Windows nas fontes próprias.
@@ -32,5 +32,5 @@ Fonte única: `windows-pending.md`; CL-B5 segue no Ocarina/Bananza.
 nenhum.
 
 ## 8. Armadilhas desta tarefa
-- Um teste direto do helper não cobre o arredondamento Collect/Gather.
-- Não inferir CPU depois da submissão apenas do contador de reuso.
+- Após a submissão, o host pode conter A1 e a cópia A0; não afirmar igualdade entre eles.
+- Conferir os caminhos CPU singular e em lote sem propagar retirada à invalidação comum.
