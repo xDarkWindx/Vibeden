@@ -35,6 +35,18 @@ public:
     MemoryTrackerBase(DeviceTracker& device_tracker_) : device_tracker{&device_tracker_} {}
     ~MemoryTrackerBase() = default;
 
+    /// docs/draw-path-plan.md 11: from now on every change of the GPU-modified answer is also written to `mirror`
+    /// (null: none). Called once by the buffer cache before any region is used; regions that exist are updated. The
+    /// mirror starts empty: a clear bit asserts nothing.
+    void SetHeldMirror(HeldWriteMirror* mirror) {
+        held_mirror = mirror;
+        for (Manager* manager : top_tier) {
+            if (manager) {
+                manager->mirror = mirror;
+            }
+        }
+    }
+
     /// Returns the inclusive CPU modified range in a begin end pair
     [[nodiscard]] std::pair<u64, u64> ModifiedCpuRegion(VAddr query_cpu_addr, u64 query_size) noexcept {
         return IteratePairs<true>(query_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
@@ -250,6 +262,7 @@ private:
         }
         Manager* new_manager = free_managers.front();
         new_manager->cpu_addr = base_cpu_address;
+        new_manager->mirror = held_mirror;
         free_managers.pop_front();
         return new_manager;
     }
@@ -259,6 +272,7 @@ private:
     std::deque<Manager*> free_managers;
     ::Common::unordered_set<u32> cached_pages;
     DeviceTracker* device_tracker = nullptr;
+    HeldWriteMirror* held_mirror = nullptr;
 };
 
 } // namespace VideoCommon

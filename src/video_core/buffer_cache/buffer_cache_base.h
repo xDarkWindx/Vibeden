@@ -38,6 +38,7 @@
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/buffer_cache/compute_storage_mask.h"
 #include "video_core/buffer_cache/gpu_written_registry.h"
+#include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/buffer_cache/table_entry.h"
@@ -303,6 +304,18 @@ public:
     void CachedWriteMemory(DAddr device_addr, u64 size);
 
     bool OnCPUWrite(DAddr device_addr, u64 size);
+
+    /// docs/draw-path-plan.md 11 (E2a), the reader. Any thread, NO lock, relaxed loads: true only if the mirror
+    /// (held_write_answer=mirror) has the bit of every page the range touches, which makes the answer of OnCPUWrite
+    /// "held" (registered, GPU-modified, not a list page). False with the policy at `lock`, and for anything the mirror
+    /// does not assert: the caller then takes the lock and asks OnCPUWrite as before.
+    [[nodiscard]] bool HeldWriteMirrorCovers(DAddr device_addr, u64 size) const {
+        return held_write_mirror && held_write_mirror->AllHeld(device_addr, size);
+    }
+
+    /// The same question without the mirror and without OnCPUWrite's effects (no application, no counters, no
+    /// retirement): registered and GPU-modified. Under the cache's lock; what `verify` compares a mirror hit with.
+    [[nodiscard]] bool HeldWriteAnswerLocked(DAddr device_addr, u64 size);
 
     /// Returns the bytes copied back from the GPU (0: nothing there was GPU-modified and still to download).
     u64 DownloadMemory(DAddr device_addr, u64 size);
@@ -678,6 +691,11 @@ private:
     boost::container::small_vector<BufferCopy, 4> upload_copies;
 
     MemoryTracker memory_tracker;
+    /// docs/draw-path-plan.md 11 (E2a): the lock-free copy of the "held" answer of OnCPUWrite, with the policy
+    /// held_write_answer=mirror on a backend that has the reader (Vulkan); null with `lock`, and then nothing is kept.
+    /// Written under `mutex` (the tracker's words, ChangeRegister, RegisterGpuWrittenListPages), read by guest threads
+    /// through HeldWriteMirrorCovers without it. Created in the constructor, before any other thread can call.
+    std::unique_ptr<VideoCommon::HeldWriteMirror> held_write_mirror;
     Common::RangeSet<DAddr> uncommitted_gpu_modified_ranges;
     /// CQ4 (docs/perf-ledger.md 9.2): the exact set with a bit per 4 KiB page in front of it, so that
     /// IsRegionGpuModified answers the (mostly negative) one-page queries without the tree.

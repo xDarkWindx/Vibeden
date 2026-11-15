@@ -57,6 +57,18 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
              "synchronizes at least what it marks on every use, and GPU bytes past the mark never reach a command "
              "list (counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0, docs/gpu-produced-data-plan.md 15.25)",
              native_storage_caps.mark_window_bytes >> 20, native_storage_caps.sync_window_bytes >> 20);
+    if constexpr (!IS_OPENGL) {
+        // docs/draw-path-plan.md 11 (E2a): with the policy at `lock` (the default) no mirror object exists, the
+        // tracker has no pointer to one and ChangeRegister tests a null pointer: nothing else changes.
+        if (Core::Policy::Session().held_write_answer_mirror) {
+            held_write_mirror = std::make_unique<VideoCommon::HeldWriteMirror>();
+            memory_tracker.SetHeldMirror(held_write_mirror.get());
+            LOG_INFO(HW_GPU,
+                     "[HeldWriteAnswer] held_write_answer=mirror: a guest write whose 4 KiB pages all carry a bit of the "
+                     "lock-free mirror (GPU-modified, registered, not a list page) is answered held without the buffer "
+                     "cache lock; anything else takes the lock (docs/draw-path-plan.md 11)");
+        }
+    }
     // Ensure the first slot is used for the null buffer
     void(slot_buffers.insert(runtime, NullBufferParams{}));
     gpu_modified_ranges.Clear();
@@ -235,6 +247,13 @@ bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
     NoteCpuWriteApplied(device_addr, size);
     WriteMemory(device_addr, size);
     return false;
+}
+
+template <class P>
+bool BufferCache<P>::HeldWriteAnswerLocked(DAddr device_addr, u64 size) {
+    // OnCPUWrite's two questions in its order, without its effects. A list page is not asked: the mirror never holds one
+    // (OnCPUWrite's list counter does not change the answer either).
+    return IsRegionRegistered(device_addr, size) && memory_tracker.IsRegionGpuModified(device_addr, size);
 }
 
 template <class P>
@@ -2092,6 +2111,15 @@ void BufferCache<P>::NoteGpuReach(DAddr device_addr, u64 size) {
 
 template <class P>
 u32 BufferCache<P>::RegisterGpuWrittenListPages(std::span<const VideoCommon::GpuWrittenList::Chunk> chunks) {
+    // docs/draw-path-plan.md 11: a list page is never held without the lock (OnCPUWrite's counter of 15.13 step 6(iv)
+    // stays exact): the mirror drops the bits of these pages now and never sets them again.
+    if (held_write_mirror) {
+        for (const VideoCommon::GpuWrittenList::Chunk& chunk : chunks) {
+            if (chunk.device && chunk.size != 0) {
+                held_write_mirror->ListPages(*chunk.device, chunk.size);
+            }
+        }
+    }
     // The pages become list pages (the CPU reuse counter, the retirement of 15.36 and the indicators).
     const auto pages = gpu_written_registry.RegisterListPages(chunks);
     if (pages.new_pages != 0 && VideoCommon::BackStats::Enabled()) {
@@ -2343,6 +2371,15 @@ void BufferCache<P>::ChangeRegister(BufferId buffer_id) {
         if (buffer.getLRUID() != SIZE_MAX) {
             lru_cache.Free(buffer.getLRUID());
             buffer.setLRUID(SIZE_MAX);
+        }
+    }
+    // docs/draw-path-plan.md 11: the pages of the buffer become eligible for the held-write mirror, or stop being (and
+    // lose their bit). Under the lock, with the page table.
+    if (held_write_mirror) {
+        if constexpr (insert) {
+            held_write_mirror->Registered(device_addr_begin, size);
+        } else {
+            held_write_mirror->Unregistered(device_addr_begin, size);
         }
     }
     for (u64 page = page_begin; page != page_end; ++page) {

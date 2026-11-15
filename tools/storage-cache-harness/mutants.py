@@ -182,6 +182,12 @@ GROUPS=[
    'memo-verify-skipped': ('if (hit && !BackStats::VerifyBindingMemos()) {\n        if (BackStats::Enabled()) {', 'if (hit) {\n        if (BackStats::Enabled()) {'),
    'memo-mismatch-not-counted': ('&&\n        VideoCommon::NoteBindingMemoMismatch(VideoCommon::BindingMemoKind::NativeStorage)) {', '&&\n        false) {'),
    # Inventory 7.9.37 (P3): the storage resolution memo.
+   # docs/draw-path-plan.md 11: the held-write mirror in the real ChangeRegister.
+   'mirror-register-not-kept': ('            held_write_mirror->Registered(device_addr_begin, size);', '            (void)device_addr_begin;'),
+   'mirror-unregister-not-kept': ('            held_write_mirror->Unregistered(device_addr_begin, size);', '            (void)device_addr_begin;'),
+   'mirror-unregister-registers': ('            held_write_mirror->Unregistered(device_addr_begin, size);', '            held_write_mirror->Registered(device_addr_begin, size);'),
+   'mirror-register-whole-neighbour': ('            held_write_mirror->Registered(device_addr_begin, size);', '            held_write_mirror->Registered(device_addr_begin, size + CACHING_PAGESIZE);'),
+   'mirror-unregister-too-short': ('            held_write_mirror->Unregistered(device_addr_begin, size);', '            held_write_mirror->Unregistered(device_addr_begin, size - CACHING_PAGESIZE);'),
    'epoch-not-bumped': ('    ++binding_epoch;\n', '    (void)0;\n'),
    'resolve-epoch-before-the-lookup-stored': ('        key.epoch = binding_epoch;\n', '        (void)0;\n'),
    'resolve-generation-ignored': ('.generation = gpu_memory->CommandMapGeneration(),\n        .epoch', '.generation = 0,\n        .epoch'),

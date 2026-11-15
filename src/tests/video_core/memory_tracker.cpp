@@ -4,16 +4,20 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <atomic>
+#include <bit>
 #include <random>
 #include <stdexcept>
 #include "common/container/unordered_map.h"
 #include <tuple>
 #include <vector>
 #include <optional>
+#include <thread>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/common_types.h"
+#include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/memory_tracker_base.h"
 #include "core/device_memory.h"
 #include "core/memory.h"
@@ -714,6 +718,339 @@ TEST_CASE("MemoryTracker: the CPU hint of a manager changes no answer", "[video_
     // Without these the sequences would prove nothing: the exit was taken, and ranges were really emitted.
     REQUIRE(early_exits > 100);
     REQUIRE(emitted_ranges > 1000);
+}
+
+namespace {
+/// docs/draw-path-plan.md 11 (E2a): the held-write mirror against the tracker's own answer. The model of the buffer cache
+/// is the part this file cannot run (ChangeRegister, RegisterGpuWrittenListPages: tools/storage-cache-harness runs the
+/// real ChangeRegister): 64 KiB chunks registered and unregistered, pages becoming list pages.
+struct MirrorWorld {
+    static constexpr u64 WindowPages = 2 * HIGH_PAGE_SIZE / PAGE; // two managers
+    static constexpr u64 ChunkPages = 16;                         // 64 KiB, CACHING_PAGESIZE
+    static constexpr u64 Chunks = WindowPages / ChunkPages;
+
+    RasterizerInterface rasterizer;
+    MemoryTracker tracker{rasterizer};
+    std::unique_ptr<VideoCommon::HeldWriteMirror> mirror = std::make_unique<VideoCommon::HeldWriteMirror>();
+    std::vector<bool> registered = std::vector<bool>(WindowPages);
+    std::vector<bool> listed = std::vector<bool>(WindowPages);
+
+    MirrorWorld() {
+        tracker.SetHeldMirror(mirror.get());
+    }
+    void Register(u64 chunk) {
+        mirror->Registered(c + chunk * ChunkPages * PAGE, ChunkPages * PAGE);
+        std::fill_n(registered.begin() + chunk * ChunkPages, ChunkPages, true);
+    }
+    void Unregister(u64 chunk) {
+        mirror->Unregistered(c + chunk * ChunkPages * PAGE, ChunkPages * PAGE);
+        std::fill_n(registered.begin() + chunk * ChunkPages, ChunkPages, false);
+    }
+    void ListPages(DAddr addr, u64 size) {
+        mirror->ListPages(addr, size);
+        for (u64 page = (addr - c) / PAGE; page <= (addr + size - 1 - c) / PAGE; ++page) {
+            listed[page] = true;
+        }
+    }
+    /// BufferCache::OnCPUWrite's two questions, as the lock gives them (IsRegionRegistered: any buffer overlapping).
+    bool LockedAnswerHeld(DAddr addr, u64 size) {
+        bool any_registered = false;
+        for (u64 page = (addr - c) / PAGE; page <= (addr + size - 1 - c) / PAGE; ++page) {
+            any_registered = any_registered || registered[page];
+        }
+        return any_registered && tracker.IsRegionGpuModified(addr, size);
+    }
+    /// The invariant, for every page of the window; returns the pages with the bit.
+    u64 CheckEveryPage() {
+        u64 held_pages = 0;
+        for (u64 page = 0; page < WindowPages; ++page) {
+            const DAddr addr = c + page * PAGE;
+            REQUIRE(mirror->IsAllowed(addr) == registered[page]);
+            REQUIRE(mirror->IsListed(addr) == listed[page]);
+            if (mirror->IsHeld(addr)) {
+                ++held_pages;
+                INFO("page " << page);
+                REQUIRE(tracker.IsRegionGpuModified(addr, PAGE));
+                REQUIRE(registered[page]);
+                REQUIRE_FALSE(listed[page]);
+                REQUIRE(LockedAnswerHeld(addr, PAGE));
+            }
+        }
+        return held_pages;
+    }
+};
+} // namespace
+
+TEST_CASE("MemoryTracker mirror: the bit is set by a GPU mark inside a registered buffer, and a write across two pages "
+          "needs both bits", "[video_core][held-mirror]") {
+    MirrorWorld world;
+    auto& t = world.tracker;
+    const DAddr first = c + 5 * PAGE;
+    // The pages start untracked (CPU-owned): the GPU bit is not an answer until the buffer cache tracks them.
+    t.UnmarkRegionAsCpuModified(c, MirrorWorld::WindowPages * PAGE);
+    t.MarkRegionAsGpuModified(first, PAGE);
+    REQUIRE(t.IsRegionGpuModified(first, PAGE));
+    // Not registered yet: no bit, though the tracker says GPU-modified (a clear bit asserts nothing).
+    REQUIRE_FALSE(world.mirror->AllHeld(first, PAGE));
+    world.Register(0);
+    // Registering sets no bit by itself.
+    REQUIRE_FALSE(world.mirror->AllHeld(first, PAGE));
+    t.MarkRegionAsGpuModified(first, 1);
+    REQUIRE(world.mirror->AllHeld(first, PAGE));
+    REQUIRE(world.mirror->AllHeld(first + 100, 20));
+    // A write across the border of page 5 and 6 needs both.
+    REQUIRE_FALSE(world.mirror->AllHeld(first + PAGE - 4, 8));
+    t.MarkRegionAsGpuModified(first + PAGE, 1);
+    REQUIRE(world.mirror->AllHeld(first + PAGE - 4, 8));
+    REQUIRE(world.mirror->AllHeld(first, 2 * PAGE));
+    REQUIRE_FALSE(world.mirror->AllHeld(first, 2 * PAGE + 1));
+    // Download with clear takes the bits with it; without clear it does not.
+    t.ForEachDownloadRange(first, 2 * PAGE, false, [](u64, u64) {});
+    REQUIRE(world.mirror->AllHeld(first, 2 * PAGE));
+    t.ForEachDownloadRange(first, PAGE, true, [](u64, u64) {});
+    REQUIRE_FALSE(world.mirror->AllHeld(first, PAGE));
+    REQUIRE(world.mirror->AllHeld(first + PAGE, PAGE));
+    t.ForEachDownloadRangeAndClear(first, 2 * PAGE, [](u64, u64) {});
+    REQUIRE_FALSE(world.mirror->AllHeld(first + PAGE, PAGE));
+    // UnmarkRegionAsGpuModified.
+    t.MarkRegionAsGpuModified(first, 2 * PAGE);
+    REQUIRE(world.mirror->AllHeld(first, 2 * PAGE));
+    t.UnmarkRegionAsGpuModified(first + PAGE, PAGE);
+    REQUIRE(world.mirror->AllHeld(first, PAGE));
+    REQUIRE_FALSE(world.mirror->AllHeld(first + PAGE, PAGE));
+    // The buffer goes away: the bits go with it.
+    world.Unregister(0);
+    REQUIRE_FALSE(world.mirror->AllHeld(first, PAGE));
+    // A list page is never set, and a page that becomes one loses its bit.
+    world.Register(0);
+    t.MarkRegionAsGpuModified(first, 3 * PAGE);
+    REQUIRE(world.mirror->AllHeld(first, 3 * PAGE));
+    world.ListPages(first + PAGE, 1);
+    REQUIRE(world.mirror->AllHeld(first, PAGE));
+    REQUIRE_FALSE(world.mirror->AllHeld(first + PAGE, PAGE));
+    REQUIRE(world.mirror->AllHeld(first + 2 * PAGE, PAGE));
+    t.MarkRegionAsGpuModified(first + PAGE, PAGE);
+    REQUIRE_FALSE(world.mirror->AllHeld(first + PAGE, PAGE));
+    REQUIRE(t.IsRegionGpuModified(first + PAGE, PAGE)); // the tracker still says GPU-modified: the mirror is only a subset
+    // Out of every registered buffer: never.
+    t.MarkRegionAsGpuModified(c + 100 * PAGE, PAGE);
+    REQUIRE_FALSE(world.mirror->AllHeld(c + 100 * PAGE, PAGE));
+    REQUIRE(world.CheckEveryPage() == 2);
+}
+
+TEST_CASE("MemoryTracker mirror: a CPU write that makes pages Untracked takes them out", "[video_core][held-mirror]") {
+    MirrorWorld world;
+    auto& t = world.tracker;
+    const DAddr addr = c + HIGH_PAGE_SIZE - PAGE; // the last page of the first manager, then the first of the second
+    t.UnmarkRegionAsCpuModified(c, MirrorWorld::WindowPages * PAGE);
+    world.Register(MirrorWorld::Chunks / 2 - 1);
+    world.Register(MirrorWorld::Chunks / 2);
+    t.MarkRegionAsGpuModified(addr, 2 * PAGE);
+    REQUIRE(world.mirror->AllHeld(addr, 2 * PAGE));
+    // WriteMemory: MarkRegionAsCpuModified sets the Untracked bits, and the tracker's answer is no longer GPU-modified.
+    t.MarkRegionAsCpuModified(addr + PAGE, 1);
+    REQUIRE_FALSE(t.IsRegionGpuModified(addr + PAGE, PAGE));
+    REQUIRE(world.mirror->AllHeld(addr, PAGE));
+    REQUIRE_FALSE(world.mirror->AllHeld(addr + PAGE, PAGE));
+    // Cached CPU write: it sets the Untracked bit at once (ChangeRegionState).
+    t.CachedCpuWrite(addr, 1);
+    REQUIRE_FALSE(t.IsRegionGpuModified(addr, PAGE));
+    REQUIRE_FALSE(world.mirror->AllHeld(addr, PAGE));
+    // The Untracked bit goes, the cached bit stays pending, the GPU writes again: GPU-modified and held; flushing the
+    // cached writes sets Untracked once more, and the page stops being GPU-modified.
+    t.UnmarkRegionAsCpuModified(addr, PAGE);
+    t.MarkRegionAsGpuModified(addr, PAGE);
+    REQUIRE(t.IsRegionGpuModified(addr, PAGE));
+    REQUIRE(world.mirror->AllHeld(addr, PAGE));
+    t.FlushCachedWrites();
+    REQUIRE_FALSE(t.IsRegionGpuModified(addr, PAGE));
+    REQUIRE_FALSE(world.mirror->AllHeld(addr, PAGE));
+    // The Untracked bits clear again and the GPU bit shows through: the mirror stays clear (it asserts nothing).
+    t.UnmarkRegionAsCpuModified(addr, 2 * PAGE);
+    REQUIRE(t.IsRegionGpuModified(addr, 2 * PAGE));
+    REQUIRE_FALSE(world.mirror->AllHeld(addr, PAGE));
+    world.CheckEveryPage();
+}
+
+TEST_CASE("MemoryTracker mirror: random marks, downloads, uploads, CPU writes, registrations and list pages never leave a "
+          "bit the locked answer would not hold", "[video_core][held-mirror]") {
+    u64 steps_with_bits = 0;
+    u64 all_held_hits = 0;
+    u64 two_page_hits = 0;
+    u64 two_page_misses_with_one_bit = 0;
+    for (const u32 seed : {1u, 2u, 3u, 5u}) {
+        MirrorWorld world;
+        auto& t = world.tracker;
+        std::mt19937 rng{seed};
+        const auto pick = [&rng](u64 bound) { return static_cast<u64>(rng() % bound); };
+        t.UnmarkRegionAsCpuModified(c, MirrorWorld::WindowPages * PAGE);
+        for (u64 chunk = 0; chunk < MirrorWorld::Chunks; chunk += 3) {
+            world.Register(chunk);
+        }
+        const auto range = [&]() -> std::pair<DAddr, u64> {
+            switch (pick(6)) {
+            case 0:
+                return {c + pick(MirrorWorld::WindowPages - 100) * PAGE + pick(PAGE), 1 + pick(3 * PAGE)};
+            case 1:
+                return {c + pick(MirrorWorld::WindowPages - 100) * PAGE, (1 + pick(40)) * PAGE};
+            case 2: {
+                const u64 chunk = pick(MirrorWorld::Chunks - 2);
+                return {c + chunk * MirrorWorld::ChunkPages * PAGE, (1 + pick(2)) * MirrorWorld::ChunkPages * PAGE};
+            }
+            case 3: // crossing the border of the two managers
+                return {c + HIGH_PAGE_SIZE - pick(4 * PAGE), 1 + pick(8 * PAGE)};
+            case 4: // crossing a word border (64 pages)
+                return {c + (1 + pick(30)) * WORD - pick(2 * PAGE), 1 + pick(4 * PAGE)};
+            default:
+                return {c + pick(MirrorWorld::WindowPages - 4) * PAGE, PAGE};
+            }
+        };
+        for (int step = 0; step < 6000; ++step) {
+            const auto [addr, size] = range();
+            const u64 op = pick(20);
+            INFO("seed " << seed << " step " << step << " op " << op << " addr " << (addr - c) << " size " << size);
+            switch (op) {
+            case 0:
+            case 1:
+            case 2:
+            case 3:
+                t.MarkRegionAsGpuModified(addr, size);
+                break;
+            case 4:
+                t.UnmarkRegionAsGpuModified(addr, size);
+                break;
+            case 5:
+                t.ForEachDownloadRange(addr, size, true, [](u64, u64) {});
+                break;
+            case 6:
+                t.ForEachDownloadRange(addr, size, false, [](u64, u64) {});
+                break;
+            case 7:
+                t.ForEachDownloadRangeAndClear(addr, size, [](u64, u64) {});
+                break;
+            case 8:
+                t.MarkRegionAsCpuModified(addr, size);
+                break;
+            case 9:
+            case 10:
+                t.UnmarkRegionAsCpuModified(addr, size);
+                break;
+            case 11:
+                t.CachedCpuWrite(addr, size);
+                break;
+            case 12:
+                t.FlushCachedWrites();
+                break;
+            case 13:
+                t.FlushCachedWrites(addr, size);
+                break;
+            case 14:
+                t.ForEachUploadRange(addr, size, [](u64, u64) {});
+                break;
+            case 15:
+                t.MarkRegionAsPreflushable(addr, size);
+                break;
+            case 16:
+                world.Register(pick(MirrorWorld::Chunks));
+                break;
+            case 17:
+                world.Unregister(pick(MirrorWorld::Chunks));
+                break;
+            case 18:
+                if (pick(8) == 0) {
+                    world.ListPages(addr, size);
+                }
+                break;
+            default:
+                t.UnmarkRegionAsPreflushable(addr, size);
+                break;
+            }
+            if (world.CheckEveryPage() != 0) {
+                ++steps_with_bits;
+            }
+            // The oracle of the reader: any range whose pages all have the bit is held by the locked answer too.
+            const auto [q_addr, q_size] = range();
+            if (world.mirror->AllHeld(q_addr, q_size)) {
+                ++all_held_hits;
+                REQUIRE(world.LockedAnswerHeld(q_addr, q_size));
+                if ((q_addr - c) / PAGE != (q_addr + q_size - 1 - c) / PAGE) {
+                    ++two_page_hits;
+                }
+            } else if ((q_addr - c) / PAGE != (q_addr + q_size - 1 - c) / PAGE &&
+                       world.mirror->IsHeld(q_addr) != world.mirror->IsHeld(q_addr + q_size - 1)) {
+                ++two_page_misses_with_one_bit;
+            }
+        }
+    }
+    // Without these the sequences would prove nothing: bits really were set, queries really hit, across pages, and a
+    // write whose pages do not all have the bit really was refused.
+    REQUIRE(steps_with_bits > 3000);
+    REQUIRE(all_held_hits > 300);
+    REQUIRE(two_page_hits > 50);
+    REQUIRE(two_page_misses_with_one_bit > 50);
+}
+
+TEST_CASE("MemoryTracker mirror: a reader thread and a writer thread (run under TSan)",
+          "[video_core][held-mirror][held-mirror-tsan]") {
+    MirrorWorld world;
+    auto& t = world.tracker;
+    t.UnmarkRegionAsCpuModified(c, MirrorWorld::WindowPages * PAGE);
+    for (u64 chunk = 0; chunk < MirrorWorld::Chunks; chunk += 2) {
+        world.Register(chunk);
+    }
+    std::atomic<bool> stop{false};
+    std::atomic<u64> reads{0};
+    std::atomic<u64> hits{0};
+    std::thread reader{[&] {
+        std::mt19937 rng{99};
+        while (!stop.load(std::memory_order_relaxed)) {
+            const DAddr addr = c + (rng() % (MirrorWorld::WindowPages - 4)) * PAGE + rng() % PAGE;
+            if (world.mirror->AllHeld(addr, 1 + rng() % (2 * PAGE))) {
+                hits.fetch_add(1, std::memory_order_relaxed);
+            }
+            reads.fetch_add(1, std::memory_order_relaxed);
+        }
+    }};
+    // The writer: the thread that holds buffer_cache.mutex in the emulator (here only this one touches the tracker).
+    std::mt19937 rng{7};
+    for (int step = 0; step < 20000; ++step) {
+        const DAddr addr = c + (rng() % (MirrorWorld::WindowPages - 40)) * PAGE;
+        const u64 size = (1 + rng() % 24) * PAGE;
+        switch (rng() % 8) {
+        case 0:
+        case 1:
+        case 2:
+            t.MarkRegionAsGpuModified(addr, size);
+            break;
+        case 3:
+            t.ForEachDownloadRangeAndClear(addr, size, [](u64, u64) {});
+            break;
+        case 4:
+            t.MarkRegionAsCpuModified(addr, size);
+            break;
+        case 5:
+            t.UnmarkRegionAsCpuModified(addr, size);
+            break;
+        case 6:
+            world.Unregister(rng() % MirrorWorld::Chunks);
+            break;
+        default:
+            world.Register(rng() % MirrorWorld::Chunks);
+            break;
+        }
+    }
+    // Let the reader run against a settled mirror too, then stop it.
+    t.UnmarkRegionAsCpuModified(c, 8 * PAGE);
+    world.Register(0);
+    t.MarkRegionAsGpuModified(c, 8 * PAGE);
+    while (reads.load(std::memory_order_relaxed) < 1000) {
+        std::this_thread::yield();
+    }
+    stop.store(true, std::memory_order_relaxed);
+    reader.join();
+    // Once the writer is quiet the reader's answer is the invariant's.
+    REQUIRE(world.mirror->AllHeld(c, 8 * PAGE));
+    world.CheckEveryPage();
 }
 
 TEST_CASE("DeviceMemoryManager: UpdatePagesCachedBatch basic") {

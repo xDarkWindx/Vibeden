@@ -54,6 +54,11 @@ MUTATIONS = {
     "retire-removed-not-counted": ("    BackStats::Add(lists.retire_removed, retired.removed ? 1 : 0);\n", ""),
     "retire-skipped-with-statistics": ("    const auto retired = gpu_written_registry.RetireCpuWrite(device_addr, size);",
                                        "    const VideoCommon::GpuWrittenRegistry::Retired retired{true, true};"),
+    # docs/draw-path-plan.md 11: the list pages leave the held-write mirror.
+    "mirror-list-pages-not-told": ("                held_write_mirror->ListPages(*chunk.device, chunk.size);\n", "                (void)chunk;\n"),
+    "mirror-list-pages-first-byte-only": ("held_write_mirror->ListPages(*chunk.device, chunk.size);", "held_write_mirror->ListPages(*chunk.device, 0);"),
+    "mirror-list-pages-block-disabled": ("    if (held_write_mirror) {\n        for (const VideoCommon::GpuWrittenList::Chunk& chunk : chunks) {",
+                                                 "    if (held_write_mirror && false) {\n        for (const VideoCommon::GpuWrittenList::Chunk& chunk : chunks) {"),
 }
 # retire-only-when-not-delegated also moves the call after the delegation (a second replacement).
 EXTRA = {

@@ -36,12 +36,44 @@ MUTATIONS = {
         "for (size_t index = (std::min)(GetWordPage(offset).first, num_words); "
         "index < (std::min)(GetWordPage(offset + size_t(size) + BYTES_PER_WORD - 1).first, num_words); ++index) {"),
     "exit-ignores-type": ("if (clear && type == Type::CPU && !cpu_hint) {", "if (clear && !cpu_hint) {"),
+    # docs/draw-path-plan.md 11 (E2a): the places where the held-write mirror follows the tracker's GPU-modified answer.
+    "mirror-not-cleared-on-download": ("if (mirror && type == Type::GPU) {", "if (false && mirror && type == Type::GPU) {"),
+    "mirror-not-set-on-gpu-mark": ("                        MirrorGpuModified(index, mask & ~untracked_words[index]);", ""),
+    "mirror-set-ignores-untracked": ("MirrorGpuModified(index, mask & ~untracked_words[index]);", "MirrorGpuModified(index, mask);"),
+    "mirror-not-cleared-on-gpu-unmark": ("                    } else {\n                        MirrorNotGpuModified(index, mask);\n                    }",
+                                         "                    }"),
+    "mirror-not-cleared-on-cpu-enable": ("} else if (enable && (type == Type::CPU || type == Type::CachedCPU)) {", "} else if (false) {"),
+    "mirror-not-cleared-on-cached-flush": ("                MirrorNotGpuModified(word_index, cached_bits);", ""),
+    "mirror-word-shifted": ("return size_t(cpu_addr / BYTES_PER_WORD) + index;", "return size_t(cpu_addr / BYTES_PER_WORD) + index + 1;"),
+    "mirror-set-on-any-type": ("                if (type == Type::GPU) {\n                    // The GPU word is read", "                if (type != Type::Preflushable) {\n                    // The GPU word is read"),
+}
+MIRROR_REL = "video_core/buffer_cache/held_write_mirror.h"
+MIRROR_MUTATIONS = {
+    "unregister-keeps-bits": ("        allowed.Unmark(address, size);\n        held.Unmark(address, size);", "        allowed.Unmark(address, size);"),
+    "unregister-keeps-allowed": ("        allowed.Unmark(address, size);\n        held.Unmark(address, size);", "        held.Unmark(address, size);"),
+    "list-pages-keep-bits": ("        listed.Mark(address, size);\n        held.Unmark(address, size);", "        listed.Mark(address, size);"),
+    "list-pages-never-listed": ("        listed.Mark(address, size);\n", ""),
+    "set-on-list-page": ("mask & allowed.Word(word) & ~listed.Word(word)", "mask & allowed.Word(word)"),
+    "set-outside-registered": ("mask & allowed.Word(word) & ~listed.Word(word)", "mask & ~listed.Word(word)"),
+    "reader-needs-first-page-only": ("return held.All(address, size);", "return held.Test(address);"),
+    "reader-needs-any-page": ("return held.All(address, size);", "return held.Any(address, size);"),
+    "registered-sets-the-bit": ("            allowed.Mark(first, end - first);", "            allowed.Mark(first, end - first);\n            held.Mark(first, end - first);"),
+    "note-not-gpu-modified-noop": ("        held.UnmarkWord(word, mask);", ""),
 }
 
 if __name__ == "__main__":
     GEN.mkdir(parents=True, exist_ok=True)
     test = GEN / "tracker_cases.cpp"
     extract.build(test)
-    sys.exit(header_mutants.main(ROOT, ROOT / "src" / HEADER_REL, HEADER_REL, test, "*", MUTATIONS, OUT,
-                                 "memory-tracker mutants", sys.argv[1:], warnings=["-Wall"],
-                                 extra_includes=[HERE / "stub"]))
+    requested = sys.argv[1:]
+    status = 0
+    for header_rel, mutations, label in ((HEADER_REL, MUTATIONS, "memory-tracker mutants"),
+                                         (MIRROR_REL, MIRROR_MUTATIONS, "memory-tracker mutants (held-write mirror)")):
+        mine = [name for name in requested if name in mutations]
+        if requested and not mine and requested != ["--controls"]:
+            continue
+        status = max(status, header_mutants.main(ROOT, ROOT / "src" / header_rel, header_rel, test, "*", mutations,
+                                                 OUT / Path(header_rel).stem, label,
+                                                 requested if requested == ["--controls"] else mine,
+                                                 warnings=["-Wall"], extra_includes=[HERE / "stub"]))
+    sys.exit(status)

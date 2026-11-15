@@ -13,12 +13,16 @@ here=$(cd "$(dirname "$0")" && pwd)
 out=${MEMORY_TRACKER_OUT:-"${TMPDIR:-/tmp}/memory-tracker-harness"}
 CXX=${CXX:-g++}
 mkdir -p "$out"
-rm -f "$out/mt" "$out/mt-asan"
+rm -f "$out/mt" "$out/mt-asan" "$out/mt-tsan"
 python3 "$here/extract.py" "$out/tracker_cases.cpp"
 common="-std=c++20 -Wall -Wextra -I $here/stub -I $here/../../src"
-$CXX $common -O2 "$out/tracker_cases.cpp" -lCatch2Main -lCatch2 -o "$out/mt"
-$CXX $common -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all "$out/tracker_cases.cpp" -lCatch2Main -lCatch2 -o "$out/mt-asan"
+$CXX $common -O2 "$out/tracker_cases.cpp" -pthread -lCatch2Main -lCatch2 -o "$out/mt"
+$CXX $common -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -pthread "$out/tracker_cases.cpp" -lCatch2Main -lCatch2 -o "$out/mt-asan"
+# docs/draw-path-plan.md 11: the reader thread and the writer thread of the held-write mirror, only that case.
+$CXX $common -O1 -g -fsanitize=thread "$out/tracker_cases.cpp" -pthread -lCatch2Main -lCatch2 -o "$out/mt-tsan"
 echo "== run: -O2"
 "$out/mt"
 echo "== run: ASan+UBSan"
 "$out/mt-asan"
+echo "== run: TSan, the mirror's reader and writer threads"
+"$out/mt-tsan" '[held-mirror-tsan]'

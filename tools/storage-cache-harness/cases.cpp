@@ -29,6 +29,7 @@
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/buffer_cache/cache_buffer_size.h"
 #include "video_core/buffer_cache/compute_storage_mask.h"
+#include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/table_entry.h"
 #include "video_core/buffer_cache/buffer_base.h"
@@ -1021,6 +1022,60 @@ TEST_CASE("Storage report carries the binding memo counters per draw", "[storage
                         "(change in progress) 0/s;")!=std::string::npos);
     ReportStorage(4,0); // no draws: no division
     REQUIRE(report.find("native storage calls 0.00")!=std::string::npos);
+}
+
+TEST_CASE("The held-write mirror follows Register and Unregister of a buffer", "[storage-cache][held-mirror]") {
+    // docs/draw-path-plan.md 11: the real ChangeRegister. Registering makes the pages of the buffer eligible (and sets no
+    // bit); unregistering takes eligibility and the bits of exactly its range; with the policy at `lock` there is no object.
+    const DAddr base=0x100000000ULL;
+    const u64 size=2*CACHING_PAGESIZE;
+    for (const bool mirror_on : {false, true}) {
+        INFO("mirror " << mirror_on);
+        BufferCache<int> cache;
+        if (mirror_on) {
+            cache.held_write_mirror=std::make_unique<VideoCommon::HeldWriteMirror>();
+        }
+        const BufferId id=cache.slot_buffers.insert(cache.runtime,base,size,false);
+        const BufferId other=cache.slot_buffers.insert(cache.runtime,base+4*CACHING_PAGESIZE,size,false);
+        cache.Register(id);
+        cache.Register(other);
+        if (!mirror_on) {
+            REQUIRE_FALSE(cache.held_write_mirror); // nothing was created, nothing is kept
+            cache.Unregister(id);
+            continue;
+        }
+        auto& mirror=*cache.held_write_mirror;
+        REQUIRE(mirror.IsAllowed(base));
+        REQUIRE(mirror.IsAllowed(base+size-1));
+        REQUIRE_FALSE(mirror.IsAllowed(base+size));
+        REQUIRE_FALSE(mirror.IsAllowed(base-1));
+        REQUIRE(mirror.IsAllowed(base+4*CACHING_PAGESIZE));
+        REQUIRE_FALSE(mirror.AllHeld(base,4096)); // registering sets no bit
+        // The tracker would set these (NoteGpuModified is what word_manager.h calls); outside a buffer a bit is refused.
+        const auto set_pages=[&](DAddr first,u64 pages) {
+            for (u64 page=0; page<pages; ++page) {
+                const u64 index=(first>>12)+page;
+                mirror.NoteGpuModified(index/64,u64{1}<<(index%64));
+            }
+        };
+        set_pages(base,2*(CACHING_PAGESIZE>>12));
+        set_pages(base+4*CACHING_PAGESIZE,1);
+        set_pages(base+2*CACHING_PAGESIZE,4); // between the two buffers: not registered
+        REQUIRE(mirror.AllHeld(base,size));
+        REQUIRE(mirror.AllHeld(base+4*CACHING_PAGESIZE,4096));
+        REQUIRE_FALSE(mirror.AllHeld(base+2*CACHING_PAGESIZE,4096));
+        REQUIRE_FALSE(mirror.AllHeld(base+size-4096,2*4096)); // the second page is past the buffer
+        cache.Unregister(id);
+        REQUIRE_FALSE(mirror.IsAllowed(base));
+        REQUIRE_FALSE(mirror.IsHeld(base));
+        REQUIRE_FALSE(mirror.IsHeld(base+size-1));
+        REQUIRE(mirror.AllHeld(base+4*CACHING_PAGESIZE,4096)); // the other buffer is untouched
+        REQUIRE(mirror.IsAllowed(base+4*CACHING_PAGESIZE));
+        // Registered again: eligible, with no bit until the tracker sets one.
+        cache.Register(id);
+        REQUIRE(mirror.IsAllowed(base));
+        REQUIRE_FALSE(mirror.IsHeld(base));
+    }
 }
 
 TEST_CASE("The storage resolution memo keeps the buffer of a single range while nothing it depends on changes", "[storage-cache]") {

@@ -17,6 +17,7 @@
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "common/div_ceil.h"
+#include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 
 namespace VideoCommon {
@@ -110,6 +111,23 @@ struct WordManager {
         }
     }
 
+    /// docs/draw-path-plan.md 11: every change of what IsRegionModified(Type::GPU) answers goes through these two, which
+    /// keep the held-write mirror (null: policy held_write_answer=lock, nothing is kept). The answer is the GPU word with
+    /// the Untracked word masked out, so it turns off when the GPU word is cleared AND when a CPU enable sets Untracked
+    /// bits; it may turn on again when Untracked is cleared, which the mirror does not follow (a clear bit asserts nothing).
+    /// `mirror_word` is the word of the mirror (64 pages) that this manager's word `index` stands for: cpu_addr is
+    /// aligned to the manager size, a multiple of BYTES_PER_WORD.
+    void MirrorGpuModified(size_t index, u64 mask) const {
+        static_assert(BYTES_PER_PAGE == HeldWriteMirror::PageSize && PAGES_PER_WORD == HeldWriteMirror::PagesPerWord);
+        mirror->NoteGpuModified(MirrorWord(index), mask);
+    }
+    void MirrorNotGpuModified(size_t index, u64 mask) const {
+        mirror->NoteNotGpuModified(MirrorWord(index), mask);
+    }
+    [[nodiscard]] size_t MirrorWord(size_t index) const {
+        return size_t(cpu_addr / BYTES_PER_WORD) + index;
+    }
+
     /// @brief Change the state of a range of pages
     /// @param type          Type of the page
     /// @param enable        If enabling or disabling
@@ -130,6 +148,19 @@ struct WordManager {
         IterateWords(dirty_addr - cpu_addr, size, [&](size_t index, u64 mask) {
             if (type == Type::CPU || type == Type::CachedCPU) {
                 CollectChangedRanges(!enable, index, untracked_words[index], mask, ranges);
+            }
+            if (mirror) {
+                if (type == Type::GPU) {
+                    // The GPU word is read through the Untracked word: only pages not untracked become GPU-modified.
+                    if (enable) {
+                        MirrorGpuModified(index, mask & ~untracked_words[index]);
+                    } else {
+                        MirrorNotGpuModified(index, mask);
+                    }
+                } else if (enable && (type == Type::CPU || type == Type::CachedCPU)) {
+                    // Untracked bits are set below: those pages stop being GPU-modified.
+                    MirrorNotGpuModified(index, mask);
+                }
             }
             if (enable) {
                 state_words[index] |= mask;
@@ -182,6 +213,9 @@ struct WordManager {
                 mask &= ~untracked_words[index];
             const u64 word = state_words[index] & mask;
             if (clear) {
+                if (mirror && type == Type::GPU) {
+                    MirrorNotGpuModified(index, mask);
+                }
                 if (type == Type::CPU || type == Type::CachedCPU) {
                     CollectChangedRanges(true, index, untracked_words[index], mask, ranges);
                 }
@@ -273,6 +307,10 @@ struct WordManager {
         std::vector<std::pair<VAddr, u64>> ranges;
         for (u64 word_index = 0; word_index < num_words; ++word_index) {
             const u64 cached_bits = cached_words[word_index];
+            if (mirror) {
+                // The cached bits join Untracked below: those pages stop being GPU-modified.
+                MirrorNotGpuModified(word_index, cached_bits);
+            }
             CollectChangedRanges(false, word_index, untracked_words[word_index], cached_bits, ranges);
             untracked_words[word_index] |= cached_bits;
             cpu_words[word_index] |= cached_bits;
@@ -350,6 +388,9 @@ struct WordManager {
     /// FlushCachedWrites), lowered only at the end of ForEachModifiedRange(CPU, clear), which is also its only reader.
     /// Same synchronisation as the words. docs/gpu-contract-inventory.md, 7.9.11 (E1-A).
     bool cpu_hint = true;
+    /// The held-write mirror (docs/draw-path-plan.md 11), or null. Set by MemoryTrackerBase::SetHeldMirror; written
+    /// under the same synchronisation as the words.
+    HeldWriteMirror* mirror = nullptr;
 };
 
 } // namespace VideoCommon

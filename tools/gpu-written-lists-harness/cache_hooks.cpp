@@ -28,6 +28,7 @@
 #include "common/log_budget.h"
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/buffer_cache/gpu_written_registry.h"
+#include "video_core/buffer_cache/held_write_mirror.h"
 
 namespace {
 using u8 = std::uint8_t;
@@ -110,6 +111,8 @@ struct HookCache {
     std::unique_ptr<VideoCommon::GpuWrittenPages> pages = std::make_unique<VideoCommon::GpuWrittenPages>();
     std::unique_ptr<VideoCommon::GpuWrittenPages> reach = std::make_unique<VideoCommon::GpuWrittenPages>();
     bool gpu_written_lists = true;
+    /// docs/draw-path-plan.md 11: null stands for held_write_answer=lock; a case sets it for mirror.
+    std::unique_ptr<VideoCommon::HeldWriteMirror> held_write_mirror;
     VideoCommon::GpuWrittenRegistry gpu_written_registry{*pages, *reach};
 
     static u64 At(u64 address) {
@@ -197,8 +200,8 @@ struct HookCache {
                                                               std::span<const u8> submitted, std::span<u8> out);
     std::mutex mutex;
     /// BufferCache::DownloadMemory: what is still GPU-modified goes to guest memory.
-    void DownloadMemory(u64 address, u64 size) {
-        Download(address, size);
+    u64 DownloadMemory(u64 address, u64 size) {
+        return Download(address, size);
     }
 
     // The test's side.
@@ -213,13 +216,16 @@ struct HookCache {
         gpu_written_registry.NoteWrite(mark_address, mark_size);
     }
     /// A download (a flush, a CPU read, the positive read): GPU-modified bytes go to guest memory.
-    void Download(u64 address, u64 size) {
+    u64 Download(u64 address, u64 size) {
+        u64 bytes = 0;
         for (u64 i = 0; i < size; ++i) {
             if (gpu_mod[At(address + i)]) {
                 guest[At(address + i)] = host[At(address + i)];
                 gpu_mod[At(address + i)] = false;
+                ++bytes;
             }
         }
+        return bytes;
     }
     /// The guest's CPU writes the bytes; the memory layer asks OnCPUWrite (the real one) and, when it holds the notice,
     /// collects the write in the dirty manager. Returns whether it held.
@@ -574,4 +580,39 @@ TEST_CASE("cache hooks: a positive read with nothing held applies an empty lot a
     CHECK(VideoCommon::BackStats::shared.gpu_lists.apply_ticks.load() != 0); // timed with the statistics on
     CHECK(words[0] == 0xA1);
     CHECK(c.Provenance(page, Page) == Ranges{{page, page + Page}});
+}
+
+TEST_CASE("cache hooks: the pages of a positive read leave the held-write mirror before they become list pages "
+          "(draw path plan 11)",
+          "[gpu-written-hooks]") {
+    // Only with the policy at mirror there is an object; a bit already set on the page goes, a later GPU mark never
+    // sets it again (a list page is answered under the lock: the counter of 15.13 step 6(iv) stays exact).
+    for (const bool mirror_on : {false, true}) {
+        INFO("mirror " << mirror_on);
+        HookCache c;
+        if (mirror_on) {
+            c.held_write_mirror = std::make_unique<VideoCommon::HeldWriteMirror>();
+        }
+        const u64 page = HookCache::Base;
+        const u64 other = page + 2 * Page;
+        const auto page_index = [](u64 address) { return address / Page; };
+        if (mirror_on) {
+            c.held_write_mirror->Registered(page, 4 * Page);
+            for (const u64 address : {page, other}) {
+                c.held_write_mirror->NoteGpuModified(page_index(address) / 64, u64{1} << (page_index(address) % 64));
+            }
+            REQUIRE(c.held_write_mirror->AllHeld(page, Page));
+            REQUIRE(c.held_write_mirror->AllHeld(other, Page));
+        }
+        const std::vector<VideoCommon::GpuWrittenList::Chunk> chunks{
+            {.offset = 0, .device = page + 0x30, .size = 0x48}};
+        CHECK(c.RegisterGpuWrittenListPages(chunks) == 1);
+        if (mirror_on) {
+            CHECK_FALSE(c.held_write_mirror->AllHeld(page, Page));
+            CHECK(c.held_write_mirror->AllHeld(other, Page)); // another page keeps its bit
+            c.held_write_mirror->NoteGpuModified(page_index(page) / 64, u64{1} << (page_index(page) % 64));
+            CHECK_FALSE(c.held_write_mirror->AllHeld(page, Page));
+        }
+        CHECK(c.gpu_written_registry.IsListPage(page));
+    }
 }
