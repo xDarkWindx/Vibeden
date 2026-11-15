@@ -4568,3 +4568,135 @@ Lacunas locais decididas: BufferTextureViewWarnings puro; escolha nova UseColorU
 Parei por: fim da entrega.
 ```
 
+
+<!-- moved from docs/native-shader-gaps.md -->
+
+### S16.26 Relato: rebase da branch refactor-lowering sobre o dev (codador; 2026-11-13; `a062f145..034049ba` e o commit deste relato)
+
+```text
+Item: S16.7 (integração da branch `refactor-lowering` ao `dev`). Commits: `a062f145..034049ba` (os 51 da branch, reescritos sobre o `dev`, mesma ordem, assuntos, rótulos e mensagens) e o deste relato (52 sobre `ea4fd6d4`). Relato: `native-shader-gaps.md` S16.26.
+Harnesses: prova do lowering contra o `dev` (abaixo): 1.600 programas × 12 modos = 19.200 linhas, idênticas nos dois modos de `native_form_bits`, e idênticas também em cada um dos 51 commits; ir_suite `native_shader.cpp` caso a caso, ponta contra `daa290cd`: 462 casos dos dois lados, 459 passam nos dois, os mesmos 3 morrem nos dois (2 SIGSEGV, 1 SIGABRT, código não ligado), contagens de asserções iguais salvo nos 6 casos que M14 ampliou; caso de M15 "Native store data registers above the reserve are shadowed" 1 caso / 70 asserções nos dois; native-shader-harness run.sh: 4 casos / 104 asserções; native_lowering/form_bits.cpp 19 casos / 502 asserções; native_lowering/scratch_collision.cpp 3 casos / 27 asserções; policy-harness run.sh: 50 casos / 538 asserções em cada ordem, cenários isolados verdes.
+Mutações: policy-harness mutants.sh 69 de 69 derrubadas por asserção (as 64 da branch, com as 5 de `native_form_bits` agora no índice 8, e as 5 de `native_table_pointers`), linha de base 0/52; M15 na ponta: sem `0x927` no laço de `requires_shadow`, o caso de M15 cai (1 asserção de 63); native-shader-harness mutants.sh não roda como está (abaixo), com o cabeçalho apontado para `lowering/memory.h` numa cópia da sessão: 6 de 6 derrubadas, controle 0/4.
+msvc-check: 30 file(s): 30 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s) (base `daa290cd`).
+Não compilou na nuvem: `video_core/shader_environment.cpp` (só a sintaxe, pelo msvc-check); do lado do `dev`, nada novo deste rebase (M15 e M17 já compilaram no build de `daa290cd`).
+Só o Windows confirma: que a árvore compila no MSVC com a reestruturação, M15 e M17 juntos, e mostra a mesma imagem do build de `daa290cd`.
+Custo esperado: nenhum além do que o `dev` já tem; o lowering produz palavra a palavra o mesmo que o `dev` no zip.
+Lacunas locais decididas: um só leitor de pasta (`corpus.h`) também para `hash.cpp`, `scratch_check.cpp` e `probe_corpus.h`; `native_form_bits` no índice 8 do registro, depois de `native_table_pointers`.
+Parei por: fim da entrega.
+```
+
+**O que foi feito.** `git rebase daa290cd` da branch (`1c0ce822`, 51 commits sobre `23d0131d`), commit a commit, sem esmagar, tirar nem reordenar,
+com os conflitos abaixo. Durante a verificação o `dev` andou três commits só de docs (`8e70b2f7`, `48add838`, `ea4fd6d4`: `handoff-planner.md`,
+`windows-pending.md`, `docs/logs/`), sem nenhum arquivo em comum com a branch e com `src` e `tools` idênticos aos de `daa290cd`; para o avanço
+continuar direto, a branch foi rebaseada de novo sobre `ea4fd6d4`, sem conflito, e conferi que cada um dos 52 commits tem as árvores `src` e
+`tools` iguais às da primeira passada (as medidas abaixo valem para os dois). A
+`origin/refactor-lowering` continua em `1c0ce822`; nada foi enviado. A branch local agora tem o `dev` como ancestral (`git merge-base
+--is-ancestor ea4fd6d4 refactor-lowering`), então o `dev` avança até ela com `--ff-only`. Mapa dos commits que mudaram por conflito: `a3fb8a73` →
+`a062f145`, `72293ddb` → `1eb2575a`, `821d261b` → `c5bfbf05`, `b365ba59` → `6ade2c82`; os outros 47 aplicaram sem conflito.
+
+**Conflitos e como ficaram:**
+
+| Commit (novo) | Arquivo | `dev` tinha | A branch tinha | Ficou |
+| --- | --- | --- | --- | --- |
+| `a062f145` | `tools/native-lowering-diff/hash.cpp` | o `hash.cpp` antigo lendo a pasta pelo `corpus.h` (`ForEachNativeProgram`, S16.22) | o resumo do `LoweredProgram` inteiro em 12 modos (S16-D1), com o próprio `Read` e o próprio laço de diretório | o `hash.cpp` da branch, com o `Read` e o laço trocados pelo `ForEachNativeProgram`; o modo `LEGACY_WORDS` (o do `modes.sh`) passa a ler só os `*_native_*.bin`, como o `hash.cpp` do `dev` já lia. Saída: a da branch (prova abaixo) |
+| `a062f145`, `1eb2575a`, `c5bfbf05` | `docs/code-index.md`, `tools/README.md` | as linhas de `corpus.h` e `shadow_parity.*` (S16.22) | `proof.sh`, `scratch_check.cpp`, `bitprobe.*`, `isa_bits.*`, `probe_corpus.h` | as duas: a lista de arquivos de `native-lowering-diff` é a união; a frase de `shadow_parity.sh` antes das da branch; a linha de `corpus.h` passa a citar `scratch_check.cpp` e `probe_corpus.h` |
+| `1eb2575a` (sem conflito textual) | `tools/native-lowering-diff/scratch_check.cpp` | — | um terceiro leitor de pasta (`Read` + `directory_iterator`) | lê pelo `ForEachNativeProgram`; a ordem de visita não importa (as colisões ficam num mapa por nome) |
+| `c5bfbf05` (sem conflito textual) | `tools/native-lowering-diff/probe_corpus.h` | — | `LoadCorpus` com leitor próprio, deduplicando por conteúdo e endereço | `LoadCorpus` junta os arquivos pelo `ForEachNativeProgram`, ordena pelo nome e deduplica como antes (chave = bytes + endereço; todos os 1.600 arquivos do zip têm tamanho múltiplo de 16, então os bytes são os mesmos). **Verificado:** `isa_bits` com o `probe_corpus.h` antigo e com o novo, sobre o mesmo `src` e o zip novo: saída idêntica byte a byte (1.145.130 bytes) |
+| `6ade2c82` | `src/core/policy_registry.h` | `native_table_pointers` (M17) como entrada 7 (`kEntries` de 8) | `native_form_bits` como entrada 7 | as duas: `kEntries` de 9, `native_table_pointers` no índice 7 e `native_form_bits` no 8; `Snapshot` com `native_table_pointers_bind` e depois `native_form_bits_warn`; projeção `selected[8]` para `form_bits_warn`. A linha `[Policy] effective` termina com `native_table_pointers`, depois `native_form_bits` |
+| `6ade2c82` | `src/tests/common/policy.cpp` | o caso de `native_table_pointers` e o rabo `table_pointers_default` das linhas efetivas | o caso de `native_form_bits` e o rabo `form_bits_default` | os dois casos; o rabo é `table_pointers_default` seguido de `form_bits_default`; cada caso confere os outros **oito** padrões (antes "sete"); `kEntries[8]` para `native_form_bits` |
+| `6ade2c82` | `tools/policy-harness/mutants.py` | 5 mutações de `native_table_pointers` (`selected[7]`) | 5 de `native_form_bits` (`selected[7]`) | as 10; as de `native_form_bits` com o padrão `selected[8]` |
+| `6ade2c82` | `docs/env-switches.md` | `native_table_pointers=bind/off` e a linha dele | `native_form_bits=warn/refuse` e a linha dele | as duas linhas e os dois modos na lista |
+| `6ade2c82` | `tools/native-lowering-diff/hash.cpp` | (o leitor de `a062f145`) | a leitura dos argumentos `refuse`/`warn` e `report` antes do laço | os argumentos antes do `ForEachNativeProgram` |
+
+**M15 (sem conflito textual, conferido).** O laço de `requires_shadow` da branch continuou em `lower_to_maxwell.h` e o git aplicou a mudança de
+`03324236` sobre ele: na ponta, `lower_to_maxwell.h` tem a lista do `dev` (`0xb60`, `0xb66`, `0xb6c`, `0x986`, `0x988`, `0x927`, `0x9a8`, `0x98e`) e
+o comentário dele; `register_pressure.h` é o do `dev` (`git diff daa290cd` vazio). O caso de M15 passa e cai sem `0x927` (acima). O lowering do
+`ISBEWR` na branch (`lowering/attribute.h`) lê `ctx.insn`, a instrução já reescrita, como o `case 0x927` do `dev`.
+
+**Prova (medido, uma passada por braço).** Zip extraído de novo (`python3 -I tools/dumps/shader_zip.py extract`, rodado em `/home/user/Vibeden`):
+6.629 arquivos, **1.600 nativos** (Ocarina 1.453, FE 112, Bananza 33, `040077201be50000` 2). **Base do `dev`:** o `hash.cpp` de `a062f145` (o
+resumo dos 12 membros de `LoweredProgram` em 12 modos, lendo pelo `corpus.h`, a mesma assinatura de `LowerToMaxwell` do `dev`) compilado contra o
+`src` de `daa290cd` (tirado por `git archive`), saída ordenada: 19.200 linhas, 18.668 aceitas, sha256 `32f99bcf…efe16e`. **Ponta:**
+`proof.sh` (o `hash.cpp` da ponta, que resume os mesmos 12 membros da mesma forma e lê pelo mesmo `corpus.h`), com `LOWERING_FORM_BITS=refuse` e
+com `warn`: os dois **iguais à base** (mesmo sha256). Com `LOWERING_REPORT=1` em `warn`: `form_bit_anomalies` e `form_bit_notes` zero nas 19.200
+linhas. **Por commit:** o `hash.cpp` de cada um dos 51 commits, compilado contra o `src` daquele commit, dá a mesma saída da base em todos (o
+padrão das ferramentas é `refuse`; os commits da corrida E, de antes da política, também). **Sensibilidade:** o mesmo `hash.cpp` contra o `src` de
+`23d0131d` (sem M15) difere em 30 linhas, os 10 programas de M15 nos modos `s1g0b0`, `s1g0b1` e `s1g0bN`: a prova vê M15. Nenhuma linha
+diferente; nada foi ajustado.
+
+**Item 3, o que o zip novo diz das guardas da branch (medido):**
+
+| Jogo | Nativos | `native_form_bits=refuse`: recusados por bit fora da forma ou da tabela ISA | Verificador de colisão de rascunho | `shadow_parity.sh` (`s1g0b1`) |
+| --- | --- | --- | --- | --- |
+| Ocarina `0400486024dec000` | 1.453 | 0 | 0 | vazamento (a) 0; sombreadas 6.952 instruções em 18 programas (175 `ISBEWR` em 10); (d) 8.057 instruções em 1.427 programas |
+| FE `04007ef01f8ae000` | 112 | **0** (M11: nenhum aviso em `warn`, nenhuma recusa em `refuse`) | **770 em 12 programas, só com spills desligados** (abaixo) | (a) 0; nenhuma sombreada; (d) 737 em 77 (`0x947` 420, `0x945` 260, `0x944` 27, `0x949` 24, `0x950` 5, `0x882` 1) |
+| Bananza `040074a01bf12000` | 33 | 0 | 0 | (a) 0; (d) 44 em 17 |
+| `040077201be50000` | 2 | 0 | 0 | (a) 0 |
+
+- **`native_form_bits`:** a prova acima já responde: em `refuse` a saída é a do `dev` em todo modo, e nenhuma recusa tem os motivos da
+  conferência ("not known for", "not modelled", "not canonical"). `isa_bits.sh` sobre o zip (`s1g1b1,s1g1bN`): nenhum opcode com bit fora da
+  tabela; sem linha na tabela só o `0x80d` (CSMTEST) em 2 programas de `040077201be50000`, já conhecido. Para M11 isso cobre os 112 nativos `brx`
+  do FE no zip, não os aceitos sem desvio indireto, que o dump do usuário ainda não traz (S16.24).
+- **`shadow_parity.sh`** com a referência `fritchii-v5.8.4` (`docs/reference/…/tree.tar.xz`), na ponta: os dois modos, 1.600 programas (1.600
+  aceitos com o fallback, 1.548 sem), fronteiras R220 em 1.507, R248 em 39, R200 em 38, R184 em 16; baldes (a), (a2), (b-ref), (b-ours), (c),
+  (e-none), (e-refuse) **zero**; (d) 8.838 instruções em 1.521 programas com o fallback, 7.850 em 1.470 sem, todas no campo 32 de opcodes de forma
+  imediata ou de desvio (`0x947`, `0x945`, `0x949`, `0x811`, `0x890`, `0x822`, `0x944`, `0x88c`, `0x892`, `0x950`, `0x882`; os três últimos
+  novos, do FE). Como no `dev`.
+- **Verificador de colisão (`scratch_check.cpp`):** 1.600 programas, 6.290 lowerings aceitos conferidos; **770 colisões**, todas do mesmo tipo:
+  `unreserved-scratch-written` no `TEX` (`0xb60`), por `MOV_cbuf` em R248 (386) e `MOV_reg` em R249 (384), nos modos `s0g0` e `s0g1` (spills
+  desligados, o modo dos testes, não o do emulador), em 12 nativos do FE (`1904c55b00`, `1904f5fb00`, `1904f64500`, `1905ab3000`, `1905ab8e00`,
+  `1905ac2100`, `1905ac8d00`, `1905acec00`, `1905ad4e00`, `1905b06f00`, `1905b0ec00`, `194223df00`, todos `_brx_stage4`), e em **todas** o
+  registrador nativo não é lido depois (`unused-after`). É o defeito deduzido 1 de S16.8 (formas de textura escrevem em `ExtendedScratch6`..`9`
+  conferindo só os próprios operandos; sem spills a reserva começa acima de R249), que passa a ter ocorrência no zip, só no modo sem spills e sem
+  valor vivo destruído nessas instruções. Nos modos com spills (os do emulador) o verificador não acusa nada. A saída do lowering é a do `dev`,
+  então o mesmo vale para o `dev`. Não mexi (não é desta entrega; vai para S16.9, com o planejador). Com a lista de M15 copiada também para o
+  `NativeOperands` do verificador (numa cópia da sessão), a saída é idêntica.
+
+**Verificação (contagens acima, no bloco).** Os 462 casos de `native_shader.cpp` rodaram um a um nos dois binários (`ir_suite.sh` da ponta e de
+`daa290cd`, a árvore do `dev` tirada por `git archive`), três por vez: mesmo resultado caso a caso; diferem só as contagens de asserções de 6 casos
+(`Native 64-bit float conversion…`, `Native cancellation refuses…`, `Native mipmap queries reject…`, `Native partial gathers respect…`,
+`Native texture gathers preserve…`, `Native uniform bit reverse…`), todas maiores na ponta, que são os casos ampliados em M14 (S16.15). Os que
+morrem nos dois: `Depth-stencil descriptors ignore the unused blue and alpha component types` (SIGSEGV), `Native storage pointer classifications
+survive shader cache serialization` (SIGSEGV), `Compute ballot reduction retains dynamic predicates and requires a 32-lane subgroup` (SIGABRT).
+`python3 -I tools/code-index/code_index.py --check`: 258 arquivos, 294 caminhos, 0 problemas.
+
+**`native-shader-harness/mutants.sh` não roda como está (achado, preexistente, não corrigido).** Sai com "EXECUTOR ERROR: ignore-type: pattern
+found 0 times": as mutações miram `lower_to_maxwell.h`, e o RED saiu dele em `4dca86f8` (`[PURE MOVE]` … `lowering/memory.h`); além disso a
+mutação `uniform-path-unmasked` procura `(red_flags & ~0xffU) == 0x0c10e100`, que **já não existe no `dev`** (lá é `~(0xffU | 0x03800000U)`), então
+no `dev` o script também para. Numa cópia da sessão, com o cabeçalho em `lowering/memory.h` e os dois padrões de máscara ajustados
+(`ctx.insn.words[2]`), as 6 mutações caem, cada uma por 1 dos 4 casos `[red-type]`. Consertar o `mutants.py` é decisão do planejador (uma linha de
+cabeçalho e dois padrões).
+
+**Não compila na nuvem:** `video_core/shader_environment.cpp` (msvc-check: checked), o único arquivo de `video_core` que a branch muda. Do
+`dev`, M15, M17 fase 1 e os contadores de S16.17 já compilaram no MSVC no build do usuário de `daa290cd` (`handoff-planner.md`, rodada de
+2026-11-13, sem log); o que nunca compilou junto é a reestruturação (compilada só em `1c0ce822`, S16.25) com eles.
+
+**O que o próximo build do usuário precisa mostrar** (depois de o `dev` avançar até esta ponta): que compila no MSVC; a linha `[Policy] effective`
+terminando em `native_table_pointers=bind` e depois `native_form_bits=warn`; no Ocarina, a mesma imagem do build de `daa290cd` (porta da cabana
+certa, a folhagem que M17 fase 1 trouxe), zero recusa de shader e nenhum aviso `native_form_bits`; se houver partida do FE, também nenhum aviso
+`native_form_bits` (a primeira do jogo com a política). O cache de shaders em disco não muda de versão (41 no Vulkan, 19 no OpenGL): a saída do
+lowering é a mesma do `dev`, então o cache feito no build de `daa290cd` serve. Não é medida de custo da reestruturação (o A/B do lowering novo
+contra o antigo continua devido antes do `main`, S16.25).
+
+**Fora do escopo, observado:**
+- o verificador de colisão (`scratch_collision.h`, `NativeOperands`) ainda tem a lista de campos de antes de M15 (`0xb60`, `0xb66`, `0x986`); no zip
+  isso não muda nada (medido acima), mas ele deixou de espelhar o laço do lowering, que é o que o cabeçalho dele diz fazer (S16.20.2 já apontava
+  que ele herda a lista);
+- as 770 colisões do FE no modo sem spills (acima);
+- o `mutants.sh` do native-shader-harness parado no `dev` e na branch (acima).
+
+
+<!-- moved from docs/native-shader-gaps.md -->
+
+## S18. Handle de textura carregado da memória no Kirby Air Riders (aberto, 2026-11-15)
+
+**Evidência:** chegada `2026-11-15-jogos-e2787ab-b`, `fingerprint.sh write`: 51 fragmentos com "Texture handle expression
+GetCbufU32 after 0 buffer references: Texture handles loaded from storage or global memory" (`texture_pass.cpp`,
+`TryGetConstBuffer`) e 9 com "Unresolved buffer-backed texture expression Phi after 0 references". O `native-ir-diff`
+contra o Lichii `e30c43d` nesses 70 fragmentos (os 60 e mais 10 que só param por leitura de cbuf ausente no dump): nós
+10, o Lichii 70. **Como o Lichii faz (leitura, não portado):** `BuildHandleProgram` monta um programa curto (cbuf fixo,
+cbuf dinâmico, storage, extração de palavra, `Phi` com o lado uniforme) que o emulador avalia em execução para achar o
+handle. **Por que não entrou junto:** muda o texture pass e o binding de descritores, caminho comum de todos os jogos;
+pede desenho (AGENTS 2) e conferência contra S13 (tabela em buffer), que já resolve parte dessas formas de outro jeito.
+**Efeito em jogo:** hipótese; os pipelines desses fragmentos falham e os draws somem.
+
