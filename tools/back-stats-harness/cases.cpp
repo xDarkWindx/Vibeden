@@ -226,6 +226,22 @@ TEST_CASE("BackStats session: a process total read by difference crosses the ses
     CHECK(DiscardWatch::counters.cover_alarms.load() == 3);
 }
 
+TEST_CASE("BackStats session: the GPU-written list indicators of the first game do not reach the second (CL-D5)",
+          "[back-stats]") {
+    // docs/gpu-produced-data-plan.md 15.25 item 7: known list pages and provenance intervals are levels the report reads,
+    // not counts it takes; the second game's buffer cache starts with none.
+    UseSelection("3");
+    FirstGame(7);
+    shared.gpu_lists.known_pages.store(1000, std::memory_order_relaxed);
+    shared.gpu_lists.word_intervals.store(50, std::memory_order_relaxed);
+    BeginSession();
+    CHECK(RunReport().empty());
+    Age();
+    const std::vector<std::string> lines = RunReport();
+    CHECK(Contains(Find(lines, "GPU-written command lists (15.13):"), "list pages known 0;"));
+    CHECK(Contains(Find(lines, "GPU-written command lists, registry"), ", 0 intervals"));
+}
+
 TEST_CASE("BackStats session: a normal report keeps its lines, their order and the function that logs them",
           "[back-stats]") {
     UseSelection("3"); // the cases of Stats-B1 run at level full

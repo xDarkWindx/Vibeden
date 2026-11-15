@@ -195,12 +195,13 @@ bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
     // the GPU wrote on a known list page. A declared limit: an entry submitted before it and consumed after it reads
     // the CPU's bytes there.
     if (gpu_written_lists && gpu_written_registry.CpuWriteOverListWords(device_addr, size)) {
-        static std::atomic<u32> logged{};
-        if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
+        // CL-D5: the first lines of each session, then every power of two.
+        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
             LOG_WARNING(HW_GPU,
                         "[GpuWrittenLists] CPU write at {:#x} ({} bytes) over GPU words on a known list page; writes "
-                        "before a page became a list page are not counted (lines after 16 are not printed)",
-                        device_addr, size);
+                        "before a page became a list page are not counted; {} in this session",
+                        device_addr, size, note.total);
         }
         if (BackStats::Enabled()) {
             BackStats::Add(BackStats::shared.gpu_lists.cpu_reuse, 1);

@@ -76,6 +76,10 @@ void BeginSession() {
     report_number = 0;
     // Smell-D4: every LogBudget starts again with this game.
     Common::BeginLogSession();
+    // docs/gpu-produced-data-plan.md 15.25 item 7 (CL-D5): the indicators of the GPU-written command lists are levels,
+    // not counts the report takes: the new game starts with none (its buffer cache is new).
+    shared.gpu_lists.known_pages.store(0, std::memory_order_relaxed);
+    shared.gpu_lists.word_intervals.store(0, std::memory_order_relaxed);
     // R5 (docs/architecture-plan.md 12.6.6): the health signs of the [Health] block start again with it too.
     VideoCommon::BeginHealthSession();
     // docs/back-thread-split-plan.md 3.29: what the report of this game prints, at its start (the variable is read before
