@@ -396,17 +396,25 @@ inline Outcome LowerBindlessTexelFetch(Context& ctx) {
 inline u32 UniformHandleLevelOfDetailCoordinates(const Instruction& insn) {
     return insn.Bits(61, 3) == 3 ? 3U : 2U;
 }
+/// 0x36a: TMML.B, the same query with the handle in Rb (bit 59 set, Kirby Air Riders 0c12736a 68000010 000002ff: R18 =
+/// TMML.B cube (R12, R13, R14), handle R16, G). Ported from zortos293/lichii nx2 e30c43dc (case 0x36a, which shares
+/// 0xf69's path there too): every coordinate in Ra, the handle in Rb.
 inline Outcome LowerUniformHandleLevelOfDetail(Context& ctx) {
+    const bool register_handle = ctx.opcode == 0x36a;
     const u32 coordinates = ctx.Reg(24), dimension = ctx.insn.Bits(61, 3), mask = ctx.insn.Bits(72, 4);
     const u32 uniform_handle = ctx.insn.Bits(40, 6), limit = ctx.program.reserved_register;
     const u32 count = UniformHandleLevelOfDetailCoordinates(ctx.insn);
     // Maxwell TMML has the two LOD results only (its BA bits are refused by the translation).
-    if (ctx.insn.Bits(32, 8) != 255 || ctx.insn.Bits(46, 15) || (dimension != 1 && dimension != 3) ||
-        (ctx.insn.words[2] & ~0xfffU) != 0x08000000U || ctx.insn.Bits(64, 8) != 255 ||
-        (mask != 1 && mask != 2 && mask != 3) || (uniform_handle & 1) || uniform_handle >= 15 ||
+    if ((register_handle ? ctx.Reg(32) >= limit || ctx.insn.Bits(40, 19) || ctx.insn.Bits(59, 2) != 1 ||
+                               (ctx.insn.words[2] & ~0xfffU) != 0
+                         : ctx.insn.Bits(32, 8) != 255 || ctx.insn.Bits(46, 15) ||
+                               (ctx.insn.words[2] & ~0xfffU) != 0x08000000U || (uniform_handle & 1) ||
+                               uniform_handle >= 15) ||
+        (dimension != 1 && dimension != 3) || ctx.insn.Bits(64, 8) != 255 ||
+        (mask != 1 && mask != 2 && mask != 3) ||
         coordinates + count > limit || ctx.dest >= limit || (mask == 3 && ctx.dest + 1 >= limit))
         return ctx.Fail("native uniform-handle mipmap level query mode");
-    const u32 handle = ctx.UniformRegister(uniform_handle);
+    const u32 handle = register_handle ? ctx.Reg(32) : ctx.UniformRegister(uniform_handle);
     if (handle == ~0U) return ctx.Fail("native uniform-handle mipmap level query mode");
     ctx.Emit(ctx.Base(MaxwellOp::TmmlBindless) | (u64{coordinates} << 8) | (u64{handle} << 20) |
          (u64{dimension == 3 ? 6U : 2U} << 28) | (u64{mask} << 31));
@@ -496,6 +504,8 @@ inline u32 LevelOfDetailResultCount(const Instruction& insn) {
 }
 inline constexpr RegisterOperand UniformHandleLevelOfDetailRegisters[]{
     Dst(16, &LevelOfDetailResultCount), Src(24, &UniformHandleLevelOfDetailCoordinates)};
+inline constexpr RegisterOperand BindlessLevelOfDetailRegisters[]{
+    Dst(16, &LevelOfDetailResultCount), Src(24, &UniformHandleLevelOfDetailCoordinates), Src(32)};
 inline constexpr RegisterOperand SurfaceLoadRegisters[]{Dst(16, &SurfaceLoadCount), Src(24)};
 inline constexpr RegisterOperand SurfaceStoreRegisters[]{Src(32, &SurfaceStoreCount), Src(24)};
 
@@ -511,6 +521,7 @@ inline constexpr std::array TextureFetchHandlers{
     HandlerEntry{.opcode = 0xb6f, .handler = &LowerTextureQuery, .registers = Declare(TextureQueryRegisters)},
     HandlerEntry{.opcode = 0xb69, .handler = &LowerTextureLevelOfDetail, .registers = Declare(TextureLevelOfDetailRegisters)},
     HandlerEntry{.opcode = 0x367, .handler = &LowerBindlessTexelFetch, .registers = Declare(TextureFetchRegisters)},
+    HandlerEntry{.opcode = 0x36a, .handler = &LowerUniformHandleLevelOfDetail, .registers = Declare(BindlessLevelOfDetailRegisters)},
     HandlerEntry{.opcode = 0xf69, .handler = &LowerUniformHandleLevelOfDetail,
                  .own = {{0xffffffffU, 0xffffffffU, 0x0fffffffU, 0xfffffe00U}, "TMML.UR (no ISA row)"},
                  .registers = Declare(UniformHandleLevelOfDetailRegisters)},

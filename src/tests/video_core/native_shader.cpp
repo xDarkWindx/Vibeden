@@ -4490,6 +4490,28 @@ TEST_CASE("Native bindless array 2D fetch and sample split (layer, x | y, handle
     }
 }
 
+TEST_CASE("Native bindless mipmap level query reads the coordinates from Ra and the handle from Rb", "[native-shader]") {
+    // Kirby Air Riders 1384761d00@4050: 0c12736a 68000010 000002ff, R18 = TMML.B cube (R12, R13, R14), handle R16, G.
+    const std::array<Native, 2> input{{{{0x0c12736a, 0x68000010, 0x000002ff, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    u32 queries{};
+    std::vector<u32> writes;
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::BindlessImageQueryLod) {
+            ++queries;
+            REQUIRE(inst.Flags<IR::TextureInstInfo>().type.Value() == Shader::TextureType::ColorCube);
+            REQUIRE(inst.Arg(0).Inst()->Arg(0).Reg() == IR::Reg{16});
+            const auto* coords = inst.Arg(1).Inst();
+            for (u32 i = 0; i < 3; ++i) REQUIRE(RegisterRead(coords->Arg(i))->Arg(0).Reg() == IR::Reg{12 + i});
+        }
+        if (inst.GetOpcode() == IR::Opcode::SetRegister) writes.push_back(static_cast<u32>(inst.Arg(0).Reg()));
+    }
+    REQUIRE(queries == 1);
+    REQUIRE(writes == std::vector<u32>{18});
+}
+
 TEST_CASE("Native uniform-handle mipmap level query reads the cube coordinates and the uniform handle", "[native-shader]") {
     // 20277f69 600004ff 080002ff (25 Kirby Air Riders programs): R39 = TMML.UR cube (R32, R33, R34), handle UR4, G.
     const u32 mask = GENERATE(1U, 2U, 3U);
