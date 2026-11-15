@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Mutation check for docs/draw-path-plan.md 14.1 (MD-0, video_core/macro_read_sim.h).
+
+Mutates a COPY of the header (the copy precedes src/ on the include path; the source is never touched), builds
+src/tests/video_core/macro_read_sim.cpp against it and runs every [macro-read-sim] case alone through the shared Catch2
+executor via tools/common/header_mutants.py. Only a normal CHECK/REQUIRE failure kills a mutant; anything else is exit 2."""
+import os
+from pathlib import Path
+import sys
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "common"))
+import header_mutants  # noqa: E402
+
+OUT = Path(os.environ.get("MACRO_READ_MUTANTS_OUT",
+                          Path(os.environ.get("TMPDIR", "/tmp")) / "macro-read-mutants"))
+HEADER = ROOT / "src/video_core/macro_read_sim.h"
+TEST = ROOT / "src/tests/video_core/macro_read_sim.cpp"
+
+UNRANGED_DISPATCH = ("        if (last_unranged > oldest) {\n            return Reason::Unranged;\n        }\n"
+                     "        if (last_dispatch > oldest) {\n            return Reason::Dispatch;\n        }\n")
+SWAPPED = ("        if (last_dispatch > oldest) {\n            return Reason::Dispatch;\n        }\n"
+           "        if (last_unranged > oldest) {\n            return Reason::Unranged;\n        }\n")
+
+# Each pattern must occur exactly once in the header.
+MUTATIONS = {
+    # Reason order.
+    "order-dispatch-before-unranged": (UNRANGED_DISPATCH, SWAPPED),
+    "order-written-before-collision": ("        if (collided) {\n            return Reason::Collision;", "        if (collided && !reported) {\n            return Reason::Collision;"),
+    "order-unaligned-before-unranged": ("        if (last_unranged > oldest) {\n            return Reason::Unranged;\n        }\n",
+                                        "        if ((address & 3) != 0) {\n            return Reason::Collision;\n        }\n        if (last_unranged > oldest) {\n            return Reason::Unranged;\n        }\n"),
+    "unaligned-not-unknown": ("        if ((address & 3) != 0) {", "        if (false) {"),
+    # Re-snapshot.
+    "no-resnapshot-on-a-miss": ("        } else if (word_count != 0) {\n            Snapshot(address, word_count, position);\n        }",
+                                "        }"),
+    "resnapshot-on-a-hit": ("        if (reason == Reason::Hit) {\n            ++totals.hit_by[since];",
+                            "        if (reason == Reason::Hit) {\n            Snapshot(address, word_count, position);\n            ++totals.hit_by[since];"),
+    "resnapshot-on-forwardable": ("        } else if (reason == Reason::Forwardable) {\n            ++totals.forwardable_by[since];",
+                                  "        } else if (reason == Reason::Forwardable) {\n            Snapshot(address, word_count, position);\n            ++totals.forwardable_by[since];"),
+    "snapshot-kept-when-the-page-has-one": ("            cell = {page, position, true};",
+                                            "            if (!cell.taken || cell.page != page) {\n                cell = {page, position, true};\n            }"),
+    "snapshot-replacement-uncounted": ("            } else if (cell.page != page) {\n                ++totals.snapshots_replaced;",
+                                       "            } else if (cell.page != page) {"),
+    "snapshot-replacement-grows-pages": ("            } else if (cell.page != page) {\n                ++totals.snapshots_replaced;",
+                                         "            } else if (cell.page != page) {\n                ++used;\n                ++totals.snapshots_replaced;"),
+    "page-found-by-cell-only": ("return cell.taken && cell.page == page ? &cell : nullptr;", "return cell.taken ? &cell : nullptr;"),
+    # Forwardable and written.
+    "forwardable-with-one-word-uncovered": ("        if (reported || (uploaded != 0 && uploaded != word_count)) {\n            return Reason::Written;\n        }\n"
+                                            "        return uploaded == word_count ? Reason::Forwardable : Reason::Hit;",
+                                            "        if (reported) {\n            return Reason::Written;\n        }\n"
+                                            "        return uploaded != 0 ? Reason::Forwardable : Reason::Hit;"),
+    "report-is-forwardable": ("                reported = true;\n", "                ++uploaded;\n"),
+    "report-covers-one-word": ("key <= (address + 15) >> 2", "key <= address >> 2"),
+    # Collision.
+    "collision-ignored": ("                collided = true;", "                (void)collided;"),
+    "collision-for-older-cells": ("            if (cell.kind == WriteKind::None || cell.position <= snapshot) {",
+                                  "            if (cell.kind == WriteKind::None || (cell.position <= snapshot && false)) {"),
+    # Draw and deferred.
+    "draw-deferred-swapped": ("(last_draw > oldest ? 2 : 0) + (last_deferred > oldest ? 1 : 0)",
+                              "(last_draw > oldest ? 1 : 0) + (last_deferred > oldest ? 2 : 0)"),
+    "forwardable-counted-with-the-hits": ("            ++totals.forwardable_by[since];", "            ++totals.hit_by[since];"),
+    # Positions: strictly greater.
+    "position-unranged-ge": ("if (last_unranged > oldest) {", "if (last_unranged >= oldest) {"),
+    "position-dispatch-ge": ("if (last_dispatch > oldest) {", "if (last_dispatch >= oldest) {"),
+    "position-cell-lt": ("cell.position <= snapshot", "cell.position < snapshot"),
+    "position-draw-ge": ("(last_draw > oldest ? 2 : 0)", "(last_draw >= oldest ? 2 : 0)"),
+    "position-deferred-ge": ("(last_deferred > oldest ? 1 : 0)", "(last_deferred >= oldest ? 1 : 0)"),
+    "oldest-is-the-last-page": ("snapshot_oldest = (std::min)(snapshot_oldest, cell->position);", "snapshot_oldest = cell->position;"),
+    "word-uses-the-oldest-snapshot": ("const std::uint64_t snapshot = Find((key << 2) >> 12)->position;", "const std::uint64_t snapshot = oldest;"),
+    # Window, reset and the line.
+    "take-keeps-the-counts": ("        return std::exchange(totals, Totals{});", "        return totals;"),
+    "pages-gauge-missing": ("        totals.pages = used;\n", ""),
+    "reset-keeps-pages": ("        std::fill(pages.begin(), pages.end(), PageCell{});\n", ""),
+    "reset-keeps-the-last-events": ("        last_draw = last_dispatch = last_unranged = last_deferred = 0;\n", "        last_draw = last_dispatch = last_deferred = 0;\n"),
+    "line-not-per-second": ("Fixed(Detail::PerSecond(value, seconds), 0)", "Fixed(Detail::PerSecond(value, seconds * 0.0 + 1.0), 0)"),
+    "line-words-each-inverted": ("Detail::Ratio(t.words, t.reads)", "Detail::Ratio(t.reads, t.words)"),
+    "publish-forgets-reports": ("    Add(counters.reports, t.reports);\n", ""),
+}
+
+
+if __name__ == "__main__":
+    sys.exit(header_mutants.main(ROOT, HEADER, "video_core/macro_read_sim.h", TEST, "[macro-read-sim]", MUTATIONS,
+                                 OUT, "macro-read mutants", sys.argv[1:]))

@@ -15,7 +15,8 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   `compaction-mutants.sh`: the compaction plan of the disk pipeline cache file (`video_core/pipeline_cache_compaction.h`,
   `docs/speed-round.md` V7.2), and `contiguous-run-mutants.sh`: the `DeviceContiguousSize` run memo
   (`video_core/contiguous_run_cache.h`, `docs/speed-round.md` V8.3), and `draw-path-mutants.sh`: the accumulators and lines
-  of the draw path measure (`video_core/draw_path_stats.h`, `docs/speed-round.md` V10.3). `native-shader-harness/ir_suite.sh` with `NATIVE_IR_VIDEO_ENV=1` also links
+  of the draw path measure (`video_core/draw_path_stats.h`, `docs/speed-round.md` V10.3), and `macro-read-mutants.sh`: the simulation of the macro memory reads and its line
+  (`video_core/macro_read_sim.h`, `docs/draw-path-plan.md` 14.1). `native-shader-harness/ir_suite.sh` with `NATIVE_IR_VIDEO_ENV=1` also links
   `video_core/shader_environment.cpp`, for the cases that write and read that file (`[pipeline-cache-file]`).
 - Per-item harnesses: `query-segments-harness`, `query-publication-harness`, `storage-cache-harness`,
   `command-list-harness`, `memory-tracker-harness`, `address-arbiter-harness`, `nx2-audio-harness`, `audio-sink-harness`, `hwacod-harness`, `sparse-vector-harness`,
