@@ -19,6 +19,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | `em desenho` (rascunho para o revisor); medida por núcleo `entregue` (11.2); protótipo como experimento declarado, padrão `lock`, `com o codador` | 11 |
 | DT | arrays de tabela de textura em descriptor set próprio, guardado por array | `em desenho` (rascunho para o revisor) | 12 |
 | GW | medida: esperas de GPU fora da trás por origem e leituras do jogo que esperam a GPU | `aberto`; ao codador depois do protótipo de E2a | 13 |
+| MD | leituras de memória de macro sem o dreno (porte do Fritchii, forma própria) | `aberto`; levantamento da referência a seguir | 14 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -347,7 +348,7 @@ principal espera em laço e por que a leitura cai no caminho lento; (3) cópias 
 | 1 | E2a: resposta "segurada" sem trava | FE até ~7 ms; Ocarina ~0 | contrato | 11; protótipo com o codador |
 | 2 | DT: arrays de tabela em descriptor set próprio, guardado junto dos descritores reaproveitados | FE ~2,3 ms na trás e ~15 pontos do worker | localizada com desenho curto (muda a tradução: revisão de cache) | `aberto`; desenho depois de E2a |
 | 3 | UC: uniformes por comando sem o lote de invalidação por draw | Ocarina e FE: parte dos ~8 ms do complexo | contrato (coerência do cache de buffers) | `aberto`; primeiro medir quanto do complexo é cada parte |
-| 4 | C-3 ampliado: dreno de `macro memory` só quando a faixa lida pode ter escrita pendente | Ocarina até ~6,6 ms (a trás ociosa) | contrato (comandos exatos) | `aberto`; `perf-ledger.md` M.2 C2 |
+| 4 | **MD: leituras de memória de macro sem o dreno** (porte do Fritchii: leitura encaminhada de upload de uniforme ainda na fila, e foto das páginas lidas com a posição do anel) | Ocarina: frente e trás deixam de se alternar; até a trás ociosa (~13 ms com estatísticas, ~6,6 sem) mais a espera de GPU de cada leitura | contrato (comandos exatos; split) | `aberto`; levantamento da referência primeiro (14) |
 | 5 | memo da tabela compacta por bytes de handle | Ocarina ~1 ms | localizada | `aberto` |
 | 6 | DP2, DP3, DP5 | ver 7.3 | contrato | adiados |
 
@@ -604,5 +605,28 @@ A origem chega ao cronômetro por nota da própria thread, como em 11.2, sem mud
 Pare se a origem exigir estado lido de outra thread.
 
 **O que decide:** se a espera é quase toda da apresentação, a pista cai; se é fence ou leitura do jogo, o item seguinte
-é cortar idas e voltas (juntar leituras, ou consumir o dado na GPU sem trazê-lo: argumentos de draw indireto, que hoje
-são os ~1.250 drenos de `macro memory` por quadro do Ocarina, lidos por FIFO DMA de macro).
+é cortar idas e voltas (14).
+
+## 14. MD: leituras de memória de macro sem o dreno (planejador, 2026-11-15; achado, antes do levantamento)
+
+**O que é (verificado no código daqui):** no canal nativo a macro lê memória por FIFO DMA (`Maxwell3D`, `memory_read`
+da macro nativa) e a frente faz `split.Drain` antes de **cada** leitura: 22,9 mil/s no Ocarina com `cut`, ~1.250 por
+quadro, mais de um a cada três draws. A frente nunca fica mais que uns poucos draws à frente da trás.
+
+**O que a referência faz (lido em `docs/reference/fritchii-v5.8.4-4f5c531`, `engines/maxwell_3d.cpp`,
+`FrontDmaRead`; o Lichii `87d84d5` tem a forma anterior, com `FrontNoteWrites` e `WaitForWrites`).** O comentário dela
+descreve o nosso estado: o Ocarina lê um report de oclusão por objeto (macro `0xe2c`), as páginas são escritas pela
+GPU, "the front and the back took turns". As correções, nesta ordem no código: (1) palavra que um upload de uniforme
+ainda na fila vai escrever é lida do próprio upload (`ForwardRead`; "9,600 waits a second in Ocarina's forest");
+(2) depois de uma leitura drenada, a frente guarda as páginas e a posição do anel, e as leituras seguintes dessas
+páginas não drenam enquanto nada mandado desde então puder escrevê-las: faixas anotadas pela frente para upload de
+uniforme e report, escritores sem faixa, escritas que a trás registrou para cada dispatch, e nenhum report pendente
+no cache de queries; (3) um modo que drena de novo, relê e conta diferenças.
+
+**Por que importa:** é a diferença estrutural mais clara contra a referência do Ocarina achada até aqui (grau: a
+referência afirma o problema e a correção no código; o ganho aqui é hipótese). **O que não pode ser copiado como
+está:** a frente de lá consulta o cache de queries e o de buffers com a trás rodando; aqui a frente não consulta
+caches sem `DrainBack` completo (`AGENTS.md` 4), então o desenho próprio precisa de uma forma em que o que a frente
+lê é dela ou é publicado sem trava pela trás. **Próximo passo:** levantamento de leitura da referência (os commits,
+cada estrutura do split que ela usa, os números que ela relata, o que o nosso `GpuSplit` já tem) e, com ele, o
+desenho. Antes do código, a linha de 13 diz quanto da frente está parado nessas leituras.
