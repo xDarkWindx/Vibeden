@@ -18,6 +18,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | DP6 | custos fixos por draw (filtro do `FlushCaching`, chave do pipeline, LRU) | `aberto`; espera DP0 | 6, 7 |
 | E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | `em desenho` (rascunho para o revisor); medida por núcleo `entregue` (11.2); protótipo como experimento declarado, padrão `lock`, `com o codador` | 11 |
 | DT | arrays de tabela de textura em descriptor set próprio, guardado por array | `em desenho` (rascunho para o revisor) | 12 |
+| GW | medida: esperas de GPU fora da trás por origem e leituras do jogo que esperam a GPU | `aberto`; ao codador depois do protótipo de E2a | 13 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -584,3 +585,24 @@ caso de tradução com limite 0, 1 e N conferindo set e binding de cada descrito
 **Medida e aceite (Windows):** FE na praça, `split` contra `single`: `sets kept`/`rewritten`, KB copiados e guardados
 por draw, ocupação do worker, FPS e cauda; imagem igual nos quatro jogos (as tabelas são de materiais e de luzes).
 **O que derrubaria:** driver que custe mais para ligar vários sets do que para reescrever um; imagem diferente.
+
+## 13. Esperas de GPU por origem: medida (planejador, 2026-11-15; classe localizada, só estatística)
+
+**Por quê.** `Wait(tick) on other threads` soma 181 ms/s no FE (127/s, 1,4 ms cada) e 204 ms/s no Ocarina (312/s):
+8,5 e 11 ms por quadro de threads fora da trás paradas à espera da GPU do host. Espera de ida e volta de GPU não
+depende da CPU (casa com o relato da máquina mais forte, hipótese), mas o contador mistura origens de natureza
+diferente: a apresentação (thread própria, fora da cadeia), a espera de fence da frente, o download do cache de
+buffers. E a thread do jogo que lê dado da GPU e espera a operação síncrona (`GPU::Impl::OnCPURead`,
+`WaitForSyncOperation`) não é contada em lugar nenhum.
+
+**Linha nova, nível completo, depois de `Back thread waits`:** (a) `Wait(tick)` fora da trás por origem: fence
+(`InnerFence::Wait`), apresentação (`vk_swapchain.cpp`), runtime do cache de buffers (`BufferCacheRuntime::Wait`),
+outras; contagem e microssegundos por segundo de cada; (b) threads do jogo em `WaitForSyncOperation`, por núcleo
+(e "outras threads"), contagem e microssegundos por segundo, separando a leitura (`OnCPURead`) das outras chamadas.
+As linhas existentes e os seus números não mudam. A sonda só roda quando a linha é impressa (`BackStats::Probes`).
+A origem chega ao cronômetro por nota da própria thread, como em 11.2, sem mudar assinatura fora das estatísticas.
+Pare se a origem exigir estado lido de outra thread.
+
+**O que decide:** se a espera é quase toda da apresentação, a pista cai; se é fence ou leitura do jogo, o item seguinte
+é cortar idas e voltas (juntar leituras, ou consumir o dado na GPU sem trazê-lo: argumentos de draw indireto, que hoje
+são os ~419 drenos de `macro memory` por quadro do Ocarina, lidos por FIFO DMA de macro).
