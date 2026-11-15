@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `entregue` (ajuste 15.36 com 15.38, relato 15.39); padrão `off` | planejador | 15.37, 15.38 |
+| Consumidor de command lists GPU, seção 15 | `em implementação` (ajuste entregue e integrado, 15.39 e 15.40; delta do ramo não registrado com o codador); padrão `off` | codador | 15.38, 15.40 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1775,3 +1775,16 @@ Parei por: fim da entrega.
   ficaria nesse ramo; não vi ocorrência, e decidir isso é escopo.
 - **Grão 64:** o coletor junta as duas escritas da página (0x30 e 0x51) numa faixa só, `(page, 0x80)`; o caso confere isso.
 - **União por página do `gpu.cpp`:** não coberta; junta faixas já alinhadas ao grão, então as palavras inteiras não mudam.
+
+### 15.40 Leitura da entrega pelo planejador (2026-11-15; sobre `40d3653`, integrado no `dev`)
+
+Veredito: correto no que faz; falta um ramo. **Integração:** os três commits de código entraram no `dev` reescritos só na
+mensagem, com o prefixo `[EMULATOR CODE]` que faltava (`d3ea121`, `314be98`, `9285c64`; árvore idêntica à do branch),
+e o relato em `6b9685e`. O mutante `memo-clear-keeps` foi acertado para `table.fill` (mecânico; 1 de 9 casos o derruba,
+controle 0). Conferido: `gpu-written-lists-harness/run.sh` verde (40 casos puros e 6 dos ganchos, nos dois builds e três
+ordens).
+
+**Decisão sobre a lacuna do relato (o ramo não registrado de `OnCPUWrite`): retira também.** 15.36(a) fala do ramo não
+segurado, e uma escrita sobre região sem buffer é não segurada: vai direto à memória do jogo. Se a página de lista
+guardou proveniência (o buffer foi apagado depois da marca), a composição leria da memória o byte novo da CPU, o mesmo
+defeito do Ocarina. Delta ao codador: a retirada antes do `return false` desse ramo, com o caso nos ganchos e a mutação.
