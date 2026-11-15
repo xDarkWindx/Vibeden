@@ -1776,7 +1776,7 @@ build MSVC, GPU, jogo e A/B indisponíveis na nuvem. Nenhum código alterado. Pr
 
 ### 15.42 Ocarina ainda erra com a retirada: o download do consumidor passa por cima das escritas seguradas (planejador, 2026-11-15; rascunho para o revisor; sobre `e5a353d8`)
 
-**Rodada (medido, uma partida por braço, `ec3c7e3`, `full`):** Ocarina na sacada, `off` com imagem certa (relato do
+**O defeito é um só desde 15.20 (usuário, 2026-11-15):** o que se chamou de "pedras brilhantes" (15.20 a 15.34) são estas **manchas brancas** pela cena, as mesmas em todas as versões do consumidor com `cut`; nenhum ajuste anterior as mudou, o que casa com a causa abaixo, presente desde a etapa 1. **Rodada (medido, uma partida por braço, `ec3c7e3`, `full`):** Ocarina na sacada, `off` com imagem certa (relato do
 usuário); `cut` com manchas brancas pela cena. A retirada age (~188/s, ~0,25 ms/s), ~510 positivas/s, 21 páginas de
 lista. O jogo faz ~9.200 escritas seguradas por segundo (`Guest CPU writes`: `held`). O build traz também as formas de
 textura do Kirby (S17); como o `off` do mesmo build está certo, elas não explicam a diferença.
