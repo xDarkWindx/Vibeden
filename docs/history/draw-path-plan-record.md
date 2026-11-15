@@ -199,3 +199,51 @@ Texto exato da linha nova (grupo `Descriptors`, nível `Full`, depois de `Draw c
 - A idade é do último uso do hash: um hash usado no quadro atual e no anterior aparece como "mesmo quadro". A recorrência pura entre quadros não sai disto.
 - Nenhuma condição de "Pare se" de 7.1 ocorreu: o estado só é lido pela trás; os hashes já existiam no ponto de `Draw coherence`.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 7.1 DP0, simulação: especificação (planejador, 2026-11-14; classe localizada, só estatística; sobre `2eee4220`)
+
+- **Problema (verificado):** a linha `Draw coherence` (`draw_path_stats.h`, `vk_graphics_pipeline.cpp`) compara o draw só
+  com o último uso do mesmo pipeline; não diz se guardar 2, 4 ou 8 resultados por pipeline acertaria mais, nem se o
+  acerto se repete de um quadro para o outro.
+- **Mecanismo:** (1) por pipeline e por campo (`handle words`, `view and sampler ids`, `uniform bindings`, `storage
+  bindings`, `fast uniform bytes`, e os cinco juntos), os últimos 8 hashes distintos em ordem de uso, com o quadro do
+  último uso de cada um; (2) a cada draw comparado, conta a posição em que o hash atual estava (1, até 2, até 4, até 8,
+  fora) e, nos achados, a idade (mesmo quadro, quadro anterior, mais velho); move o hash para a frente; (3) uma linha
+  nova no relatório, depois de `Draw coherence`, no mesmo grupo e nível dela, com as taxas por campo.
+- **Fronteira:** o acumulador em `draw_path_stats.h` recebe hashes e índice de quadro como valores; o chamador Vulkan
+  calcula/captura e o relatório externo imprime. Não recebe pipeline concreto, cache, logger ou política. Os cinco
+  campos de 7.1 são aproximação estatística, não testemunhas completas de DP2.
+- **Dono, thread e lifetime:** estado no pipeline, ao lado de `coherence_last`, escrito só pela trás e só com as
+  estatísticas ligadas; alocado no primeiro draw medido do pipeline; morre com ele.
+- **Não muda:** nenhum comportamento; o texto das linhas existentes; o custo com as estatísticas desligadas.
+- **Testes:** casos do acumulador puro (posição e idade, despejo do nono hash, campos independentes) no harness que já
+  hospeda `draw_path_stats.h`, com mutações; a contagem de linhas por nível do `back-stats-harness`.
+- **Medidas e validação:** `msvc-check`; Windows: a linha nova nas partidas de 7 ("Rodada de DP0").
+- **Pare se:** o estado por pipeline precisar ser lido por outra thread, ou o hash de um campo não estiver disponível no
+  ponto em que `Draw coherence` é contada.
+
+**Acréscimo de 2026-11-14 (depois de 7.3; mesma classe, só estatística):** a simulação ganha o recorte dos draws
+**com tabela compacta** (o mesmo critério da linha `Texture spans by compact table`): para palavras de handle e ids de
+view e sampler, os acertos 1/2/4/8 e a idade contados só nesses draws, com o número deles por segundo, como frase a
+mais no fim da linha `Draw storage simulation (DP0)`. Os campos e os números que a linha já tem não mudam. Pare se o
+critério de "tem tabela" não estiver disponível no ponto em que a simulação é anotada sem ler estado de outra thread.
+
+### 7.2 Relato: recorte dos draws com tabela compacta na simulação (codador, 2026-11-14; sobre `d793af52`)
+
+```text
+Item: DP0 (simulação), acréscimo de 7.1. Commits: `d793af52..4ebd4a55` (1 de código; docs no seguinte). Relato: `draw-path-plan.md` 7.2.
+Harnesses: frame-stats-harness 122 casos / 6.359 asserções, -O2, TSan e ASan (1 caso novo; o da linha ampliado); back-stats-harness 13 casos, 377 de 378 asserções, a falha que já existe na base ("PrepareCounter (occlusion segments): outside the level (basic)"), idêntico sem a mudança (377 de 378 em `origin/dev`); 40 linhas no completo.
+Mutações: 10 novas de 10 derrubadas por asserção (`draw-path-mutants.sh`: 55 aplicadas no total, todas derrubadas; controle 0 de 23).
+msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `vk_graphics_pipeline.cpp` (o `msvc-check` o leu sem achados).
+Só o Windows confirma: a primeira compilação MSVC do `vk_graphics_pipeline.cpp`; a frase nova nas partidas com `EDEN_BACK_THREAD_STATS=3`.
+Custo esperado: nenhum com as estatísticas desligadas (dentro de `measure`); ligadas, 2 contas a mais por draw com tabela.
+Lacunas locais decididas: o critério é `!compact_blocks.empty()` (o mesmo de `table_split.Note`), passado a `Simulation::Note` como parâmetro `has_table` sem valor padrão; o histórico por pipeline continua um só, alimentado por todos os draws; "primeiro uso" do recorte é o primeiro draw do pipeline que também tem tabela; as taxas são sobre os draws comparados com tabela.
+Parei por: fim da entrega. Nenhuma condição de "Pare se" ocorreu (o critério está em escopo, só a trás).
+```
+
+Frase nova, no fim da linha `Draw storage simulation (DP0)` (a linha e a contagem por nível não mudam):
+`... . Draws with a compact table: <n>/s, of which a pipeline's first use <n>/s. Of those compared, the hit rate of keeping 1/2/4/8 results per pipeline: handle words <n.n>%/<n.n>%/<n.n>%/<n.n>%, view and sampler ids <...>; age of the hits within 8, same frame/previous frame/older: handle words <n.n>%/<n.n>%/<n.n>%, view and sampler ids <...>`
+
