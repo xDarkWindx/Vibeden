@@ -4457,6 +4457,39 @@ TEST_CASE("Native returns accept the link copied by IMAD.MOV", "[native-shader]"
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(other));
 }
 
+TEST_CASE("Native bindless array 2D fetch and sample split (layer, x | y, handle) as TEX.B", "[native-shader]") {
+    // Kirby Air Riders: 02027367 b8000022 009e08ff, R2 = TLD.B.LZ ARRAY_2D (R2, R3 | R34), handle R35, A; and
+    // 26247361 b8000028 009e03ff, R36, R37 = TEX.B.LZ ARRAY_2D (R38, R39 | R40), handle R41. Both ported from the Lichii.
+    struct Form { std::array<u32, 3> words; IR::Opcode opcode; std::vector<std::pair<u32, u32>> copies; };
+    const auto form = GENERATE(
+        Form{{0x02027367, 0xb8000022, 0x009e08ff}, IR::Opcode::BindlessImageFetch,
+             {{250, 2}, {251, 3}, {252, 34}, {246, 35}, {2, 250}}},
+        Form{{0x26247361, 0xb8000028, 0x009e03ff}, IR::Opcode::BindlessImageSampleExplicitLod,
+             {{250, 38}, {251, 39}, {252, 40}, {246, 41}, {36, 250}, {37, 251}}},
+        // 28227361 b8000022 009e03ff: Rb (R34) is not Ra + 2.
+        Form{{0x28227361, 0xb8000022, 0x009e03ff}, IR::Opcode::BindlessImageSampleExplicitLod,
+             {{250, 40}, {251, 41}, {252, 34}, {246, 35}, {34, 250}, {35, 251}}});
+    const std::array<Native, 2> input{{{{form.words[0], form.words[1], form.words[2], 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    u32 operations{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() != form.opcode) continue;
+        ++operations;
+        REQUIRE(inst.Flags<IR::TextureInstInfo>().type.Value() == Shader::TextureType::ColorArray2D);
+        REQUIRE(inst.Arg(0).Inst()->Arg(0).Reg() == IR::Reg{246});
+    }
+    REQUIRE(operations == 1);
+    REQUIRE(RegisterCopies(block) == form.copies);
+    // An explicit LOD (LL) or texel offsets are not this form.
+    for (const u32 bits : {0x01000000U, 0x00001000U}) {
+        auto other = input;
+        other[0].words[2] |= bits;
+        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(other));
+    }
+}
+
 TEST_CASE("Native uniform-handle mipmap level query reads the cube coordinates and the uniform handle", "[native-shader]") {
     // 20277f69 600004ff 080002ff (25 Kirby Air Riders programs): R39 = TMML.UR cube (R32, R33, R34), handle UR4, G.
     const u32 mask = GENERATE(1U, 2U, 3U);

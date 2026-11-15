@@ -360,6 +360,34 @@ inline Outcome LowerBindlessCubeSample(Context& ctx) {
              (u64{offset} << 36) | (u64{depth} << 50) | (u64{7} << 51) | (u64{ctx.insn.Bits(90, 1)} << 49));
         return Outcome::Lowered;
     }
+    if ((ctx.insn.words[1] & ~0xffU) == 0xb8000000U) {
+        // ARRAY_2D, implicit LOD or LZ: the values are (layer, x | y, handle), the first half in Ra (Kirby Air Riders:
+        // 26247361 b8000028 009e03ff). Ported from zortos293/lichii nx2 e30c43dc (lower_to_maxwell.h, the general TEX
+        // path for 0x361): the coordinates go to R250..R252, the handle to R246, TEX.B type ARRAY_2D samples into the
+        // scratch registers and the packed components are copied out. Offsets, depth reference, explicit LOD and half
+        // results stay refused here.
+        const u32 mask = ctx.insn.Bits(72, 4), lod = ctx.insn.Bits(87, 3), second = ctx.Reg(64);
+        const u32 count = std::popcount(mask), limit = std::min(246U, ctx.program.reserved_register);
+        const bool split = second != 255;
+        if ((ctx.insn.words[2] & ~(0x04000000U | 0x03800000U | 0xfffU)) != 0x001e0000 || lod > 1 || !mask ||
+            a == 255 || a + 2 > limit || b == 255 || b + 2 > limit ||
+            (ctx.dest != 255 && ctx.dest + (split ? std::min(count, 2U) : count) > limit) ||
+            (split && count > 2 && second + (count - 2) > limit))
+            return ctx.Fail("native bindless array sample mode");
+        const auto copy = [&](u32 target, u32 source) {
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+        };
+        copy(ScratchA, a); copy(ScratchB, a + 1); copy(ScratchC, b);
+        copy(ExtendedScratch6, b + 1);
+        ctx.Emit(MaxwellOp::TexBindless | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{ExtendedScratch6} << 20) |
+             (u64{3} << 28) | (u64{mask} << 31) | (u64{lod} << 37) | (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{7} << 51));
+        for (u32 component = 0; component < count; ++component) {
+            const u32 target = !split || component < 2 ? (ctx.dest == 255 ? 255U : static_cast<u32>(ctx.dest) + component)
+                                                       : second + component - 2;
+            if (target != 255) copy(target, ScratchA + component);
+        }
+        return Outcome::Lowered;
+    }
     const bool scalar = ctx.insn.Bits(60, 1);
     const u32 mask = ctx.insn.Bits(72, 4), lod = ctx.insn.Bits(87, 3);
     const u32 second = ctx.Reg(64), count = std::popcount(mask);

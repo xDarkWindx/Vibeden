@@ -350,6 +350,45 @@ inline Outcome LowerTextureLevelOfDetail(Context& ctx) {
     return Outcome::Lowered;
 }
 
+/// 0x367: TLD.B at level zero (.LZ) with the handle in a register. Ported from zortos293/lichii nx2 e30c43dc
+/// (lower_to_maxwell.h, case 0x367). The values are the coordinates and then the handle, split over Ra and Rb as for
+/// TEX.B (ARRAY_2D: layer, x | y, handle; the first half, rounded up, in Ra); Maxwell TLD.B takes the coordinates
+/// from consecutive registers and the handle first in its meta register, so both are copied: the coordinates to the
+/// scratch registers, the handle to R246 (with the native operands kept below it, as the 0xb60 3D LL path does).
+/// Kirby Air Riders: 02027367 b8000022 009e08ff, R2 = TLD.B.LZ ARRAY_2D (R2, R3 | R34), handle R35, A.
+inline Outcome LowerBindlessTexelFetch(Context& ctx) {
+    constexpr std::array<u32, 8> coordinate_count{1, 2, 3, 0, 0, 3, 0, 0};
+    constexpr std::array<u32, 8> maxwell_type{0, 2, 4, 0, 0, 3, 0, 0};
+    const u32 mask = ctx.insn.Bits(72, 4), second_dest = ctx.Reg(64);
+    const u32 source_a = ctx.Reg(24), source_b = ctx.Reg(32);
+    const u32 dimension = ctx.insn.Bits(61, 3), coordinates = coordinate_count[dimension];
+    const u32 count = coordinates + 1, in_a = (count + 1) / 2;
+    const u32 limit = std::min(246U, ctx.program.reserved_register);
+    const u32 components = static_cast<u32>(std::popcount(mask));
+    const bool split = second_dest != 255;
+    if (coordinates == 0 || !ctx.insn.Bits(59, 1) || !ctx.insn.Bits(60, 1) || ctx.insn.Bits(40, 19) ||
+        ctx.insn.Bits(76, 5) || ctx.insn.Bits(81, 3) != 7 || ctx.insn.Bits(87, 3) != 1 || ctx.insn.Bits(91, 1) ||
+        mask == 0 || source_a == 255 || source_a + in_a > limit || source_b == 255 ||
+        source_b + (count - in_a) > limit ||
+        (ctx.dest != 255 && ctx.dest + (split ? std::min(components, 2U) : components) > limit) ||
+        (split && components > 2 && second_dest + (components - 2) > limit))
+        return ctx.Fail("native bindless texel fetch mode");
+    const auto value = [&](u32 i) { return i < in_a ? source_a + i : source_b + (i - in_a); };
+    const auto copy = [&](u32 target, u32 source) {
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+    };
+    for (u32 i = 0; i < coordinates; ++i) copy(ScratchA + i, value(i));
+    copy(ExtendedScratch6, value(coordinates));
+    ctx.Emit(MaxwellOp::TldBindless | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{ExtendedScratch6} << 20) |
+         (u64{maxwell_type[dimension]} << 28) | (u64{mask} << 31) | (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{7} << 51));
+    for (u32 i = 0; i < components; ++i) {
+        const u32 target = !split || i < 2 ? (ctx.dest == 255 ? 255U : static_cast<u32>(ctx.dest) + i)
+                                           : second_dest + (i - 2);
+        if (target != 255) copy(target, ScratchA + i);
+    }
+    return Outcome::Lowered;
+}
+
 /// 0xf69: TMML with a uniform descriptor handle (no ISA row; the uniform-handle sibling of 0xb69, as 0xf60, 0xf63 and
 /// 0xf66 are of 0xb60, 0xb63 and 0xb66). Kirby Air Riders: cube (dimension 3, the TEX numbering) with x, y and z in
 /// Ra..Ra+2 (bit 60 clear: not the scalar packing), the handle in a uniform register at 40, one fixed-point result.
@@ -471,6 +510,7 @@ inline constexpr std::array TextureFetchHandlers{
     HandlerEntry{.opcode = 0x370, .handler = &LowerBindlessTextureQuery, .registers = Declare(BindlessTextureQueryRegisters)},
     HandlerEntry{.opcode = 0xb6f, .handler = &LowerTextureQuery, .registers = Declare(TextureQueryRegisters)},
     HandlerEntry{.opcode = 0xb69, .handler = &LowerTextureLevelOfDetail, .registers = Declare(TextureLevelOfDetailRegisters)},
+    HandlerEntry{.opcode = 0x367, .handler = &LowerBindlessTexelFetch, .registers = Declare(TextureFetchRegisters)},
     HandlerEntry{.opcode = 0xf69, .handler = &LowerUniformHandleLevelOfDetail,
                  .own = {{0xffffffffU, 0xffffffffU, 0x0fffffffU, 0xfffffe00U}, "TMML.UR (no ISA row)"},
                  .registers = Declare(UniformHandleLevelOfDetailRegisters)},
