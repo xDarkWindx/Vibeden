@@ -65,9 +65,6 @@ struct EntryRead {
     Composed composed;
     /// Pages that became list pages with this entry.
     std::uint32_t new_list_pages{};
-    /// New list pages with bytes past a storage window (15.13 step 6(i)); the first of them.
-    std::uint32_t past_window_pages{};
-    std::uint64_t first_past_window_page{};
 };
 
 /// Fills `out` with the entry's bytes. `submitted`: the copy from the submission, the same size as `out`, or empty when

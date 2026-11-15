@@ -527,14 +527,11 @@ private:
 
     void UpdateComputeTextureBuffers();
 
-    /// `whole_size`: the binding's whole reach from `device_addr` when it marks less than it binds (a native storage
-    /// window, inventory 7.9.19); 0 is `size`. Only the consumer of GPU-written command lists reads it (15.13 step 2).
-    void MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u32 size, bool needs_sync = false, u64 whole_size = 0);
+    void MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u32 size, bool needs_sync = false);
 
-    /// docs/gpu-produced-data-plan.md 15.13 steps 2 and 3, 15.15: a GPU write the cache recorded as GPU-modified
-    /// ([device_addr, + size)), with the binding's whole reach, to the registry of GPU writes. With the policy
-    /// gpu_written_lists=off, nothing.
-    void NoteGpuWrite(DAddr device_addr, u64 size, DAddr whole_addr, u64 whole_size);
+    /// docs/gpu-produced-data-plan.md 15.25 item 1: a GPU write the cache recorded as GPU-modified ([device_addr,
+    /// + size), the mark) to the registry of GPU writes. With the policy gpu_written_lists=off, nothing.
+    void NoteGpuWrite(DAddr device_addr, u64 size);
 
     [[nodiscard]] BufferId FindBuffer(DAddr device_addr, u32 size, bool sparse_compatible);
 

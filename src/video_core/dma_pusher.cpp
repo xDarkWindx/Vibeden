@@ -410,7 +410,6 @@ bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const Co
         BackStats::Add(lists.positive, 1);
         BackStats::Add(lists.read_ticks, BackStats::Stamp() - read_start);
         BackStats::Add(lists.gpu_bytes, read->composed.gpu_bytes);
-        BackStats::Add(lists.past_window_pages, read->past_window_pages);
         if (!has_copy) {
             BackStats::Add(lists.resumed, 1);
         }
@@ -420,17 +419,6 @@ bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const Co
             if (submitted_generation != 0 && submitted_generation != memory_manager.CommandMapGeneration()) {
                 BackStats::Add(lists.remapped, 1);
             }
-        }
-    }
-    if (read->past_window_pages != 0) {
-        // 15.13 step 6(i), the fourth limit of 15.15: once per page (the registry registers a page once).
-        static std::atomic<u32> logged{};
-        if (logged.fetch_add(1, std::memory_order_relaxed) < 64) {
-            LOG_WARNING(HW_GPU,
-                        "[GpuWrittenLists] list page {:#x} read before it was known: bytes outside the known writes "
-                        "possible (past a storage window, inventory 7.9.22); this first read keeps the submitted words "
-                        "there; {} such page(s) in this entry (lines after 64 are not printed)",
-                        read->first_past_window_page, read->past_window_pages);
         }
     }
     const std::span<const CommandHeader> commands{command_headers.data(), header.size};

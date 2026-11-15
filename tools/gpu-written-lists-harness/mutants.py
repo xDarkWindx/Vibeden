@@ -70,29 +70,34 @@ GROUPS = [
         "test": "src/tests/video_core/gpu_written_registry.cpp",
         "tag": "[gpu-written-registry]",
         "mutations": {
-            "bits-get-the-window-only": ("pages->Mark(whole_address, whole_size);", "pages->Mark(known_address, known_size);"),
-            # 15.15: the provenance is recorded from the first write, not only on list pages.
-            "provenance-only-on-list-pages": ("if (!words_memo.Seen(known_address, known_size)) {",
-                                              "if (list_pages.Intersects(known_address, known_size) && !words_memo.Seen(known_address, known_size)) {"),
+            "bits-not-marked": ("            written.bit_words = pages->Mark(address, size);\n", ""),
+            "provenance-not-added": ("            gpu_written_words.Add(address, size);\n", ""),
             # The pure stand-in of "a download erases gpu_written_words" (the real download is the contract harness's).
             "provenance-erased-at-registration": ("                list_pages.Add(page, GpuWrittenList::PageSize);\n",
                                                   "                list_pages.Add(page, GpuWrittenList::PageSize);\n                gpu_written_words.Subtract(page, GpuWrittenList::PageSize);\n"),
-            "memo-spares-list-effects": ("if (list_pages.Empty() || !list_pages.Intersects(whole_address, whole_size)) {",
-                                         "if (!written.words_added || list_pages.Empty() || !list_pages.Intersects(whole_address, whole_size)) {"),
-            "list-piece-not-downloadable": ("            apply(start, end - start);\n", ""),
-            "list-piece-not-provenance": ("            gpu_written_words.Add(start, end - start);\n", ""),
-            "past-window-not-recorded": ("        NotePastWindow(known_address, known_size, whole_address, whole_size);\n", ""),
-            "past-window-left-side-lost": ("        add(whole_address, (std::min)(known_address, whole_end));\n", ""),
+            # 15.25 item 1: a list page gets the reach again (what 15.13 step 3 did).
+            "list-page-gets-the-next-page": ("        if (!words_memo.Seen(address, size)) {\n            gpu_written_words.Add(address, size);",
+                                             "        if (!words_memo.Seen(address, size)) {\n            gpu_written_words.Add(address, size + 2 * GpuWrittenList::PageSize);"),
+            "bits-memo-keyed-wrong": ("if (!bits_memo.Seen(address, size)) {", "if (!bits_memo.Seen(address, 1)) {"),
             "registered-page-counted-again": ("                if (list_pages.Intersects(page, GpuWrittenList::PageSize)) {\n                    continue;",
                                               "                if (false) {\n                    continue;"),
             "unmapped-chunk-registered": ("            if (!chunk.device || chunk.size == 0) {", "            if (chunk.size == 0) {"),
             "cpu-reuse-outside-list-pages": ("        if (list_pages.Empty() || !list_pages.Intersects(address, size)) {\n            return false;",
                                              "        if (gpu_written_words.Intersects(address, size)) {\n            return true;\n        }\n        if (list_pages.Empty() || !list_pages.Intersects(address, size)) {\n            return false;"),
             "cpu-reuse-any-list-byte": ("if (!hit && gpu_written_words.Intersects(start, end - start)) {", "if (!hit) {"),
-            "bit-words-not-reported": ("written.bit_words = pages->Mark(whole_address, whole_size);", "pages->Mark(whole_address, whole_size);"),
             "intervals-from-list-pages": ("return gpu_written_words.IntervalCount();", "return list_pages.IntervalCount();"),
             "clear-keeps-provenance": ("        gpu_written_words.Clear();\n", ""),
             "clear-keeps-bits-memo": ("        bits_memo.Clear();\n", ""),
+        },
+    },
+    {
+        # 15.25 item 2 (CL-B6) through the sequences of 15.24 in gpu_written_registry.cpp.
+        "name": "sync-covers-mark",
+        "header": "video_core/buffer_cache/storage_buffer_size.h",
+        "test": "src/tests/video_core/gpu_written_registry.cpp",
+        "tag": "[gpu-written-registry]",
+        "mutations": {
+            "written-sync-ignores-the-mark": ("use.sync_now = (std::max)(use.sync_now, use.mark);", "use.sync_now = use.sync_now;"),
         },
     },
 ]

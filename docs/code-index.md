@@ -172,7 +172,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/frame_stats.cpp` | Tests of video_core/frame_stats.h (docs/frame-stats-design.md 8.9). T1..T27 follow that |
 | `src/tests/video_core/frame_stats_setting.cpp` | The FrameStats window option from the configuration file to the session's window (docs/ocarina-walk-design.md 21 and |
 | `src/tests/video_core/gpu_written_list.cpp` | composição de 15.13 passo 5(c) contra oráculo por byte (`gpu-written-lists-harness`) |
-| `src/tests/video_core/gpu_written_registry.cpp` | registro de 15.13/15.15 com o `RangeSet` real (`gpu-written-lists-harness`) |
+| `src/tests/video_core/gpu_written_registry.cpp` | registro de 15.25 com o `RangeSet` real e as sequências de 15.21, 15.24 e CL-D6 num modelo do cache com o `PlanNativeStorageUse` real (`gpu-written-lists-harness`) |
 | `src/tests/video_core/gpu_written_pages.cpp` | bits de página e memo (`gpu-written-lists-harness`) |
 | `src/tests/video_core/gpu_timestamp.cpp` | docs/ocarina-walk-design.md 9.1 (P-1): the GPU timestamp of reports, against the real |
 | `src/tests/video_core/health.cpp` | R5 (docs/architecture-plan.md 12.6.6): the [Health] block text (`FormatHealth`), the session reset, the program ledger (a hash once per session), the two forms of `StorageBufferSize` (fallback note only in the fallback branch), the native null reasons and the texture entry reasons (`[health]`; `NATIVE_IR_TEST=health.cpp ir_suite.sh`) |
@@ -217,7 +217,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/buffer_cache/binding_memo.h` | CQ2 (docs/gpu-contract-inventory.md 7.9.37): the memo of one binding position (key compared whole, value kept), the keys of the native storage, storage resolution and uniform memos, the effects record of a native storage binding and the mismatch totals of the verification (`EDEN_BACK_THREAD_STATS=...,verify`; `2` until `back-thread-split-plan.md` 3.29) |
 | `src/video_core/buffer_cache/compute_storage_mask.h` | M17 fase 2, etapa B (docs/gpu-contract-inventory.md 7.9.50): `ComputeStorageMask`, as máscaras de 128 bits (dois `u64`) dos storage buffers de compute (ligar, testar, limpar, contar, percorrer em ordem crescente; as `u32` de gráficos não mudam) e `NoteWideComputeStorage`, a conta de um dispatch com mais de 32 storage buffers para a linha `Native storage bindings`; harness: `storage-cache-harness` |
 | `src/video_core/buffer_cache/cache_buffer_size.h` | faixa de alocação de buffer do cache conferida contra estouro (`CheckedCacheBufferRange`), para a alocação e a união de sobreposições |
-| `src/video_core/buffer_cache/gpu_written_registry.h` | `GpuWrittenRegistry` (gpu-produced-data-plan.md 15.13, 15.15): bits, proveniência pegajosa, páginas de lista, faixas além da janela; puro |
+| `src/video_core/buffer_cache/gpu_written_registry.h` | `GpuWrittenRegistry` (gpu-produced-data-plan.md 15.25): bits e proveniência pegajosa pela marca, páginas de lista; puro |
 | `src/video_core/buffer_cache/table_entry.h` | M17 fase 1 (docs/gpu-contract-inventory.md 7.9.42): a resolução pura de uma entrada de tabela de ponteiros na ligação de storage (`ResolveTableEntry`: holder, entrada mapeada, ponteiro; cada nulo com o seu motivo de `NativeStorageNull`) e `NO_TABLE_ENTRY` |
 | `src/video_core/buffer_cache/upload_reorder_flow.h` | The upload reordering flow (docs/t4-coherence-fix-plan.md, 10.5.7 and 10.5.13), taken out of the Vulkan and BufferCache code so |
 
