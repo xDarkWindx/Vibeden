@@ -1,16 +1,15 @@
 # Pedido em aberto ao revisor
 
-Um pedido por vez (`inbox/README.md`). Os 39 a 42 e 44 a 47 (command lists) foram atendidos; este volta a ser o pedido
-em aberto.
+Um pedido por vez (`inbox/README.md`). Este passa à frente do 38 (`tools/docs-check`, texto em `c2e5728`): item 1 de
+`plan.md`.
 
 ```text
 Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
-Peça: `tools/docs-check`, diff; nova. Classe: localizada (script de validação).
-Faixa: `51812fce` e o commit deste pedido. Regras que ele confere: `AGENTS.md` 3 e 10; `tools/docs-check/README.md`.
-Já rodou, não repetir: `validation-log.md`, linhas de 2026-11-14 (18 testes, 18 mutações derrubadas).
-Olhar: o que `--check` deixa passar; a regra em lote `plan` (o que ela moveu está em `f8a66196`).
-Resposta: modelo 4.4, em `docs/history/` (a ferramenta não tem doc de área); a resposta é o commit do parecer.
+Peça 48: diff, consumidor de command lists: as escritas seguradas aplicadas antes do download. Classe: contrato.
+Faixa: `cf46821`, `cdb59d9` e o relato `30d749f`. Fidelidade a: `gpu-produced-data-plan.md` 15.42 com 15.44 (inclusive a ordem de CL-D18).
+Relato: 15.45. Já rodou, não repetir: as contagens de 15.45 e a linha de 2026-11-15 em `history/validation-log.md`.
+Resposta: modelo 4.4 de `docs/handoff-template.md`, como 15.46; a resposta é o commit do parecer.
 ```
 
-A seguir, nesta ordem: o 43, diff de V10.7 (`600b798..be7643c`; relato `speed-round.md` V10.8, leitura V10.9; classe
+A seguir, nesta ordem: o 38 (`tools/docs-check`, como escrito em `c2e5728`); o 43, diff de V10.7 (`600b798..be7643c`; relato `speed-round.md` V10.8, leitura V10.9; classe
 localizada, uma revisão; resposta como V10.10); a revisão dos diffs da rodada de velocidade (`plan.md` 1, item 2).

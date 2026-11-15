@@ -11,7 +11,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Chão do Bananza em Fast:** etapa 1 do consumidor de command lists escritas pela GPU | FE resolvido; Ocarina com `cut` ainda com manchas: o download do consumidor passa por cima das escritas seguradas da CPU (15.42 com 15.44, aprovado; com o codador); Bananza desenha o chão mas custa ~28% (filtro do Fritchii depois). Padrão `off` | revisor, depois codador | `gpu-produced-data-plan.md` 15.41 e 15.42 |
+| 1 | **Chão do Bananza em Fast:** etapa 1 do consumidor de command lists escritas pela GPU | FE resolvido; Ocarina com `cut` ainda com manchas: o download do consumidor passa por cima das escritas seguradas da CPU (15.42 com 15.44: entregue e integrado até `cdb59d9`; diff com o revisor, pedido 48; Ocarina com `cut` em paralelo); Bananza desenha o chão mas custa ~28% (filtro do Fritchii depois). Padrão `off` | revisor, depois codador | `gpu-produced-data-plan.md` 15.41 e 15.42 |
 | 2 | **Rodada de velocidade do Ocarina** (itens V): já no `dev` por cherry-pick, sem revisão do diff e sem build do usuário | escrever o pedido ao revisor quando a caixa dele esvaziar (V2.1, V3, V4, V7 passo 1, V8.3, V9, V10.3); rodada W.2 na sacada com `EDEN_BACK_THREAD_STATS=3` | planejador de desempenho, depois revisor e usuário | `speed-round.md` (quadro, I, W.2) |
 | 3 | **Caminho do draw** (DP0 a DP6): draw guardado, escritas de macro em bloco e custos fixos; 30 dos 42 ms da trás na sacada | plano em rascunho, revisto pelo usuário (camadas e fronteiras, 3.1 a 3.3), ainda sem revisor; DP0 encerrado (7.3): draw inteiro não paga; DP2 adiado (o recorte por tabela só passa no Ocarina); próximo, por leitura de código: handlers `0x6c3` e `0x556`, tradução do endereço dos uniformes, tamanho da tabela do FE | planejador de desempenho | `draw-path-plan.md` |
 | 4 | **Fila de desempenho** fora da rodada | na ordem de `perf-ledger.md` M.2; a rodada de velocidade executa parte dela (V8.2) | planejador | `perf-ledger.md` M.2 |
@@ -28,8 +28,8 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | aplicar as escritas seguradas antes do download (15.42 com 15.44) | `inbox/coder.md` |
-| Revisor | `tools/docs-check` (38); depois 43 e os diffs da rodada de velocidade | `inbox/reviewer.md` |
+| Codador | nada em aberto | `inbox/coder.md` |
+| Revisor | diff da aplicação antes do download (48); depois 38, 43 e os diffs da rodada de velocidade | `inbox/reviewer.md` |
 | Usuário (Windows) | o lote, por item, com o que cada partida precisa mostrar | `windows-pending.md`; `speed-round.md` W.2 |
 | Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |
 
