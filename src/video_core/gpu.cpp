@@ -286,6 +286,7 @@ struct GPU::Impl {
     }
 
     void WaitForSyncOperation(const u64 fence) {
+        const VideoCommon::BackStats::SyncWaitTimer sync_timer; // GW: by guest core and caller, only with its line
         std::unique_lock lck{sync_request_mutex};
         sync_request_cv.wait(lck, [this, fence] { return CurrentSyncRequestFence() >= fence; });
     }
@@ -407,7 +408,10 @@ struct GPU::Impl {
             renderer->ReadRasterizer()->FlushRegion(raster_area.start_address, raster_area.end_address - raster_area.start_address);
         });
         gpu_thread.TickGPU(is_async);
-        WaitForSyncOperation(fence);
+        {
+            const VideoCommon::BackStats::SyncReadScope read_scope; // GW: the read path, apart from the other callers
+            WaitForSyncOperation(fence);
+        }
         return raster_area;
     }
 

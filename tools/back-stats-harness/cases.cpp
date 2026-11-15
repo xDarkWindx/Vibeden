@@ -1084,3 +1084,60 @@ TEST_CASE("BackStats waits: the origin timer counts by the scope, off the draw t
     W::Take(shared.gpu_waits);
     NewGame("3");
 }
+
+TEST_CASE("BackStats waits: a wait for a sync operation counts by the guest core the thread noted and by the caller, only "
+          "while its line prints (draw-path-plan 13)",
+          "[back-stats][gpu-waits]") {
+    namespace W = GpuWaitOrigins;
+    constexpr size_t other_threads = Core::Hardware::NUM_CPU_CORES;
+    const auto cell = [](size_t core, W::SyncCaller caller) -> W::Cell& {
+        return shared.gpu_waits.sync[core][static_cast<size_t>(caller)];
+    };
+    const u32 saved_core = guest_core;
+    NewGame("1");
+    W::Take(shared.gpu_waits);
+    guest_core = 1;
+    {
+        // The basic level does not print the line: the scope and the timer do nothing.
+        const SyncReadScope scope;
+        CHECK_FALSE(sync_wait_is_read);
+        const SyncWaitTimer timer;
+    }
+    CHECK(cell(1, W::SyncCaller::Read).count.load() == 0);
+    CHECK(cell(1, W::SyncCaller::Other).count.load() == 0);
+    NewGame("3");
+    W::Take(shared.gpu_waits);
+    {
+        const SyncWaitTimer timer; // a caller that is not the read path
+    }
+    CHECK(cell(1, W::SyncCaller::Other).count.load() == 1);
+    CHECK(cell(1, W::SyncCaller::Read).count.load() == 0);
+    {
+        const SyncReadScope scope;
+        CHECK(sync_wait_is_read);
+        const SyncWaitTimer timer;
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    }
+    CHECK_FALSE(sync_wait_is_read); // the scope gave it back
+    CHECK(cell(1, W::SyncCaller::Read).count.load() == 1);
+    CHECK(cell(1, W::SyncCaller::Read).ticks.load() > 0);
+    CHECK(cell(1, W::SyncCaller::Other).count.load() == 1);
+    // A thread that never noted a guest core is the last row.
+    guest_core = other_threads;
+    {
+        const SyncReadScope scope;
+        const SyncWaitTimer timer;
+    }
+    CHECK(cell(other_threads, W::SyncCaller::Read).count.load() == 1);
+    CHECK(cell(1, W::SyncCaller::Read).count.load() == 1);
+    // A group asks for the line too.
+    NewGame("1,held");
+    W::Take(shared.gpu_waits);
+    {
+        const SyncWaitTimer timer;
+    }
+    CHECK(cell(other_threads, W::SyncCaller::Other).count.load() == 1);
+    W::Take(shared.gpu_waits);
+    guest_core = saved_core;
+    NewGame("3");
+}

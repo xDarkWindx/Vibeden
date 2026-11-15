@@ -985,6 +985,49 @@ private:
     GpuWaitOrigins::Origin origin;
 };
 
+/// Whether this thread is inside GPU::Impl::OnCPURead's wait (the read path) and not another caller of
+/// WaitForSyncOperation; own to the thread.
+inline thread_local bool sync_wait_is_read{};
+
+class SyncReadScope {
+public:
+    SyncReadScope() : active{WaitOriginProbes()} {
+        if (active) {
+            sync_wait_is_read = true;
+        }
+    }
+    ~SyncReadScope() {
+        if (active) {
+            sync_wait_is_read = false;
+        }
+    }
+    SyncReadScope(const SyncReadScope&) = delete;
+    SyncReadScope& operator=(const SyncReadScope&) = delete;
+
+private:
+    bool active;
+};
+
+/// Times the wait of a guest (or any) thread in GPU::Impl::WaitForSyncOperation, by the guest core it last noted
+/// (guest_core, as 11.1) and by the caller. Interference: two stamps per wait, only while the line prints.
+class SyncWaitTimer {
+public:
+    SyncWaitTimer() : start{WaitOriginProbes() ? Stamp() : 0}, core{guest_core}, read{sync_wait_is_read} {}
+    ~SyncWaitTimer() {
+        if (start != 0) {
+            shared.gpu_waits.AddSync(core, read ? GpuWaitOrigins::SyncCaller::Read : GpuWaitOrigins::SyncCaller::Other,
+                                     Stamp() - start);
+        }
+    }
+    SyncWaitTimer(const SyncWaitTimer&) = delete;
+    SyncWaitTimer& operator=(const SyncWaitTimer&) = delete;
+
+private:
+    u64 start;
+    u32 core;
+    bool read;
+};
+
 /// Constructed right after a draw takes the cache locks, destroyed right before it releases them.
 class DrawLockHold {
 public:

@@ -79,6 +79,8 @@ GW_LINE = ('BackStats levels: the GPU waits by origin line follows the back thre
            '(draw-path-plan 13)')
 GW_TIMER = ('BackStats waits: the origin timer counts by the scope, off the draw thread, only while its line prints '
             '(draw-path-plan 13)')
+GW_SYNC = ('BackStats waits: a wait for a sync operation counts by the guest core the thread noted and by the caller, only '
+           'while its line prints (draw-path-plan 13)')
 READS = ('BackStats levels: the macro memory read simulation line follows the front macro writes, only with its group or '
          'level (draw-path-plan 14.1)')
 MUTATIONS = [
@@ -190,6 +192,13 @@ HEADER_MUTATIONS = [
      'explicit WaitOriginScope(GpuWaitOrigins::Origin origin) : active{true}', [GW_TIMER]),
     ('gw-scope-not-restored', '            wait_origin = previous;\n', '            (void)previous;\n', [GW_TIMER]),
     ('gw-scope-origin-unused', '            wait_origin = origin;\n', '            (void)origin;\n', [GW_TIMER]),
+    # 13: the sync operation wait.
+    ('gw-sync-timer-not-gated', 'SyncWaitTimer() : start{WaitOriginProbes() ? Stamp() : 0}', 'SyncWaitTimer() : start{Stamp()}', [GW_SYNC]),
+    ('gw-sync-callers-swapped', 'read ? GpuWaitOrigins::SyncCaller::Read : GpuWaitOrigins::SyncCaller::Other',
+     'read ? GpuWaitOrigins::SyncCaller::Other : GpuWaitOrigins::SyncCaller::Read', [GW_SYNC]),
+    ('gw-sync-core-fixed', 'core{guest_core}', 'core{0}', [GW_SYNC]),
+    ('gw-sync-scope-not-restored', '            sync_wait_is_read = false;\n', '            (void)0;\n', [GW_SYNC]),
+    ('gw-sync-scope-not-gated', 'SyncReadScope() : active{WaitOriginProbes()}', 'SyncReadScope() : active{true}', [GW_SYNC]),
     # 11.1: the two buckets change places in the table.
     ('locks-buckets-swapped',
      'by_core = &shared.core_locks[guest_core][0];\n            } else if (&counters_ == &shared.other_locks) {\n'
