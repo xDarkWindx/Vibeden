@@ -24,7 +24,7 @@ mkdir -p "$out"
 
 CXX=${CXX:-g++}
 common="-std=c++20 -Wall -Wextra -Werror -pthread -I $here/../../src"
-src="$here/../../src/tests/video_core/frame_stats.cpp $here/../../src/tests/video_core/download_staging.cpp $here/../../src/tests/video_core/staging_invalidate.cpp $here/../../src/tests/video_core/composite_owner.cpp $here/../../src/tests/video_core/work_outcomes.cpp $here/../../src/tests/video_core/draw_end_outcomes.cpp $here/../../src/tests/video_core/fence_wait_stats.cpp $here/../../src/tests/video_core/shader_build_stats.cpp $here/../../src/tests/video_core/pipeline_cache_compaction.cpp $here/../../src/tests/video_core/contiguous_run_cache.cpp $here/../../src/tests/video_core/draw_path_stats.cpp $here/../../src/tests/video_core/macro_read_sim.cpp"
+src="$here/../../src/tests/video_core/frame_stats.cpp $here/../../src/tests/video_core/download_staging.cpp $here/../../src/tests/video_core/staging_invalidate.cpp $here/../../src/tests/video_core/composite_owner.cpp $here/../../src/tests/video_core/work_outcomes.cpp $here/../../src/tests/video_core/draw_end_outcomes.cpp $here/../../src/tests/video_core/fence_wait_stats.cpp $here/../../src/tests/video_core/shader_build_stats.cpp $here/../../src/tests/video_core/pipeline_cache_compaction.cpp $here/../../src/tests/video_core/contiguous_run_cache.cpp $here/../../src/tests/video_core/draw_path_stats.cpp $here/../../src/tests/video_core/macro_read_sim.cpp $here/../../src/tests/video_core/gpu_wait_origins.cpp"
 libs="-lCatch2Main -lCatch2"
 
 build_run() {
