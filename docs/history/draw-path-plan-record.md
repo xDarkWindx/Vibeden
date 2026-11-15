@@ -627,3 +627,90 @@ drenando). Uma linha nova, nível completo, com a sonda só quando a linha é im
 dos draws, e ela vai ao usuário e ao revisor com os dois números; se o encaminhável for grande, ele sozinho é uma
 primeira etapa só da frente, exata sem hipótese.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 7.4 Perfis de CPU sem estatísticas: o alvo muda (planejador, 2026-11-15; `dev` `dbbc07c`; `logs/2026-11-15-perfis-dbbc07c/`)
+
+Grau: medido, um perfil de ~20,7 s por jogo, sem estatísticas (`131625` FE na praça, `off`; `132327` Ocarina na
+sacada, `cut`, que é o que desenha a folhagem), mais uma partida de cada com o nível completo (`132927`, `132809`).
+O perfil só vê CPU amostrada: espera bloqueada não aparece nele, aparece nas linhas de estatística. Do usuário: o nível
+completo custa 6 a 7 FPS no Ocarina e 2 no FE; numa máquina mais forte (5800X3D, 9070 XT) o ponto lento da praça fica
+no mesmo FPS (relato, sem partida guardada).
+
+| Thread, % de um núcleo | FE, praça | Ocarina, sacada |
+| --- | --- | --- |
+| trás (`GPUBack`) | 72 (4% disso é o laço vazio) | 77 (17% disso é o laço vazio) |
+| jogo, `CPUCore_0` | 57 (75% JIT; ~4,5% disputando trava) | **93** (64% JIT; ~14,5% lendo o relógio; ~10% lendo memória em cache da GPU) |
+| frente (`GPU`) | 29 (24% disso girando no dreno) | 56 (55% disso girando no dreno) |
+| worker do Vulkan | 26 (driver) | 23 |
+| draws, parcela da trás | 60% | 41% (compute 15%) |
+
+- **Nenhuma thread está saturada no FE**, e a trás tem folga nos dois. O quadro não é limitado só pelo trabalho da
+  trás: cortar µs por draw rende menos que 7.3 supunha enquanto a cadeia esperar por outra coisa.
+- **FE: as threads do jogo esperam a trava dos caches.** Linha `Cache locks` (`132927`): `OnCPUWrite` 146 mil
+  aquisições/s, **751 ms/s esperando** (5,1 µs cada, a ordem de um draw); a trás segura a trava dos draws 40% do
+  tempo; 100 mil escritas seguradas/s, 97% em página que o núcleo já segurava. No perfil: `CPUCore_0` em
+  `RtlpAcquireSRWLockExclusiveContended`/`RtlBackoff`, e a trás acordando quem espera a cada `unlock`
+  (`NtAlertThreadByThreadIdEx`, 2,7% da trás). É o item E2 de `perf-ledger.md` 8.4 (~44 ms por quadro, igual a hoje),
+  nunca atacado; o Lichii o resolve (`perf-ledger.md` 6, item 8: `a34e72fe`, `e423d1bd`, `c737012e`). Espera por troca
+  de thread do sistema pouco depende da CPU: casa com o relato da máquina mais forte (hipótese).
+- **Ocarina: a thread principal do jogo é a mais ocupada (93%)** e gasta ~25% disso em chamadas do emulador: lê o
+  relógio (`GetCNTPCT`, milhões de vezes por segundo: laço de espera do jogo, hipótese) e lê palavras em página de
+  cache da GPU pelo caminho lento (`Read32` → `HandleRasterizerDownload`). `Cache locks` (`132809`): `OnCPUWrite`
+  101 ms/s e "other" 145 ms/s de espera.
+- **O que os perfis tiram de 7.3:** os tempos por draw com estatísticas estavam inflados; sem elas o draw do Ocarina é
+  ~32% do tempo de parede da trás e o do FE ~43%. As cópias da tabela de ~1.010 elementos do FE aparecem como
+  `memcpy` em `PushImageDescriptors` (5,1% da trás) e em `ConfigureDraw` (2,4%).
+
+**Ordem revista:** (1) FE e Ocarina: escritas e leituras do jogo sem a trava dos caches quando a página não precisa
+dela (E2; porte do Lichii conferido contra o caminho de escritas seguradas daqui); (2) Ocarina: o que a thread
+principal espera em laço e por que a leitura cai no caminho lento; (3) cópias da tabela do FE; (4) o resto de 7.3
+(handlers `0x6c3`/`0x556`, tradução do endereço dos uniformes); DP2 continua adiado.
+
+## 13. Esperas de GPU por origem: medida (planejador, 2026-11-15; classe localizada, só estatística)
+
+**Por quê.** `Wait(tick) on other threads` soma 181 ms/s no FE (127/s, 1,4 ms cada) e 204 ms/s no Ocarina (312/s):
+8,5 e 11 ms por quadro de threads fora da trás paradas à espera da GPU do host. Espera de ida e volta de GPU não
+depende da CPU (casa com o relato da máquina mais forte, hipótese), mas o contador mistura origens de natureza
+diferente: a apresentação (thread própria, fora da cadeia), a espera de fence da frente, o download do cache de
+buffers. E a thread do jogo que lê dado da GPU e espera a operação síncrona (`GPU::Impl::OnCPURead`,
+`WaitForSyncOperation`) não é contada em lugar nenhum.
+
+**Linha nova, nível completo, depois de `Back thread waits`:** (a) `Wait(tick)` fora da trás por origem: fence
+(`InnerFence::Wait`), apresentação (`vk_swapchain.cpp`), runtime do cache de buffers (`BufferCacheRuntime::Wait`),
+outras; contagem e microssegundos por segundo de cada; (b) threads do jogo em `WaitForSyncOperation`, por núcleo
+(e "outras threads"), contagem e microssegundos por segundo, separando a leitura (`OnCPURead`) das outras chamadas.
+As linhas existentes e os seus números não mudam. A sonda só roda quando a linha é impressa (`BackStats::Probes`).
+A origem chega ao cronômetro por nota da própria thread, como em 11.2, sem mudar assinatura fora das estatísticas.
+Pare se a origem exigir estado lido de outra thread.
+
+**O que decide:** se a espera é quase toda da apresentação, a pista cai; se é fence ou leitura do jogo, o item seguinte
+é cortar idas e voltas (14).
+
+### 13.1 Relato: GW (codador, 2026-11-15; `4073a3a1..35cdf38a`)
+
+```text
+Item: GW (13). Commits: `4073a3a1..35cdf38a` (3 commits, o puro, a origem do `Wait(tick)`, as esperas de sync). Relato: `draw-path-plan.md` 13.1.
+Harnesses: frame-stats-harness: 136 casos / 6.523 asserções (base 122 / 6.359), -O2, TSan e ASan+UBSan, 4 casos novos (`[gpu-wait-origins]`);
+  back-stats-harness: 23 casos / 759 asserções (-O2 e ASan, 3 ordens; 1 falha, a da base `PrepareCounter ... outside the level (basic)`; base 19 / 667),
+  3 casos novos. command-list-harness: não compila na base; `gpu_split.cpp` está nele, `gpu.cpp` e os `vk_*` não.
+Mutações: 29 de 29 derrubadas por asserção (15 em `gpu_wait_origins.h`, 10 nos timers de `back_thread_stats.h`, 4 na linha); controles sem mutação:
+  0 de 4 (frame-stats), 0 de 23 (back-stats, sem o caso `perf-report` da base).
+msvc-check (`origin/dev`): 16 file(s): 15 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s); 1 non-C++ file(s) out of scope; 0 informational C4244 line(s)
+  (lote inteiro, com MD-0; not checked: `vk_swapchain.cpp`, falta `vulkan/vk_enum_string_helper.h`).
+Não compilou na nuvem: `gpu.cpp` (o `msvc-check` o analisou), `vk_swapchain.cpp` (não analisado).
+Só o Windows confirma: a linha no nível completo; as quatro origens somam `Wait(tick) on other threads` (dentro do ruído de uma janela); a apresentação
+  aparece como `presentation`, não como `other`.
+Custo esperado (linha desligada): em `Scheduler::Wait` (tick > 0) um teste de bit e a leitura de `is_draw_thread`, mais um teste de bit na entrada e outro na
+  saída de cada escopo de origem; em `WaitForSyncOperation` um teste de bit e duas leituras de variável da thread. Nada por draw, report ou dispatch.
+  Ligada: dois carimbos por espera. Nada medido no jogo.
+Lacunas locais decididas: grupo `held` (o `NoteGuestCore` já liga por ele; `perf` faria o nível básico pagar); escopos em `InnerFence::Wait`,
+  `BufferCacheRuntime::Wait` e `Swapchain::AcquireNextImage`; a leitura é o `SyncReadScope` em volta do `WaitForSyncOperation` de `OnCPURead`; as outras
+  chamadas de `Scheduler::Wait` (descritores, `multi_range_buffer`, `Finish`) caem em `other`.
+Parei por: fim da entrega.
+```
+
+- **Texto exato** (nível completo, grupo `held`, logo depois de `Back thread waits`): `GPU waits off the back thread by origin (GW, draw-path-plan 13): Wait(tick) on other threads: fence (InnerFence::Wait) {:.1f}/s {:.0f} us/s, presentation (vk_swapchain.cpp) {..}, buffer cache runtime (BufferCacheRuntime::Wait) {..}, other {..}; guest threads in WaitForSyncOperation (OnCPURead | other callers), by guest core: core 0 {:.1f}/s {:.0f} us/s | {:.1f}/s {:.0f} us/s; core 1 ...; core 3 ...; other threads ...`
+- **Limite declarado:** o núcleo das esperas de sync é o último anotado por `NoteGuestCore`; uma thread que nunca anotou (`WaitForIdle`, `WaitForComposite`, threads do host) cai em `other threads`. Nada contradisse 13; a origem não exigiu estado de outra thread.
+
