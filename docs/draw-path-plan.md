@@ -411,6 +411,13 @@ caso de tradução com limite 0, 1 e N conferindo set e binding de cada descrito
 por draw, ocupação do worker, FPS e cauda; imagem igual nos quatro jogos (as tabelas são de materiais e de luzes).
 **O que derrubaria:** driver que custe mais para ligar vários sets do que para reescrever um; imagem diferente.
 
+## 13. Esperas de GPU por origem (GW)
+
+Medida só de estatística, `entregue`: a linha `GPU waits off the back thread by origin` (nível completo, grupo `held`,
+depois de `Back thread waits`) separa as esperas de `Wait(tick)` fora da trás por origem (fence, apresentação, runtime
+do cache de buffers, outras) e as threads do jogo em `WaitForSyncOperation` por núcleo. A especificação e o relato do
+codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatísticas, no rótulo 7.4.
+
 ## 14. MD: leituras de memória de macro sem o dreno (planejador, 2026-11-15; desenho próprio, em rascunho; a versão anterior está no registro)
 
 Direção do usuário (2026-11-15): desenho próprio, sem seguir os forks; eles e os logs servem de leitura. A referência
@@ -447,6 +454,19 @@ dela e com dois números que a trás já publica sem trava (`consumed` do anel e
    muda). `verify`: decide como `snapshot`, mas no acerto também drena, descarrega e relê, usa as palavras drenadas
    (o jogo se comporta como em `drain`) e conta quantos acertos teriam dado palavras diferentes, com linha de log
    limitada. `snapshot`: o mecanismo. Linha de estatística com leituras, acertos, encaminhadas e faltas por razão.
+
+**Classes de entrada, fechadas com a tabela de 14.2 (planejador, 2026-11-15):**
+- **Escrita anotada com faixa:** palavra de upload de uniforme (com o valor; encaminhável); report do 3D (16 bytes);
+  semáforo do puller que escreve (`ProcessSemaphoreTriggerMethod` com `WriteLong` e `ProcessSemaphoreRelease`: 4 ou
+  16 bytes no endereço do semáforo, que a frente tem nos registradores do puller).
+- **Escritor sem faixa (derruba todas as fotos):** entrada para motor que não é o 3D nem o compute; `launch_dma` e
+  `inline_data` do 3D; o `upload_state.FlushPartial` adiado do compute; mudança da geração do mapeamento; espera de
+  nível de host (`wait_for_idle` do 3D e do puller, `NoteListCut`).
+- **Dispatch (derruba todas as fotos, nesta etapa):** entrada para o motor de compute.
+- **Não derruba:** draws (item 5) e as chamadas adiadas que só fazem cache descarregar (`FlushRegion`, fim de lista,
+  fences: acquire, increment, `RefCnt`). Argumento: a foto descarregou as páginas inteiras; dado de GPU novo nelas só
+  nasce de dispatch (derruba), de report (anotado byte a byte) ou de draw (item 5), e descarregar não cria dado novo.
+- Só o motor 3D lê memória em macro (`KeplerCompute` não tem leitura); as fotos são do estado da frente do 3D.
 
 **Donos, threads, lifetime, erro.** Todo o estado é da frente (posições, tabela de escritas, fotos), nasce e morre com
 o estado da frente do motor 3D e é limpo quando o split para. A frente não consulta cache nem scheduler fora da
