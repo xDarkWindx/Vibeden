@@ -1314,3 +1314,48 @@ recomeça por sessão (`def0f46`, `d11ab9a`). Lacunas locais aceitas as cinco. *
 `DmaPusher` (CL-B7) só tem teste na parte pura (`ConsumerOn`); e o orçamento por item passou a 3% (`AGENTS.md` 4,
 usuário, 2026-11-15), que vale para o aceite de 15.25.
 
+
+<!-- moved from docs/gpu-produced-data-plan.md -->
+
+### 15.37 Parecer do delta de CL-B9 e CL-B10 sobre `54ae5aab` (revisor, 2026-11-14, data local; caixa 45)
+
+**Veredito:** aprovado, **desenho 15.36**, no recorte dos dois bloqueantes. [B] abertos neste desenho: nenhum.
+CL-B9 e CL-B10 fechados; implementação, revisão do diff e aceite nos jogos continuam devidos. Padrão `off` preservado.
+
+- **CL-B9:** a retirada deixa de estar em `WriteMemory` e passa aos caminhos identificados de escrita CPU:
+  `OnCPUWrite` não segurado e aplicação em `CachedWriteMemory`. `OnCacheInvalidation`, `TryCacheInvalidation` e
+  `InvalidateRegion` continuam podendo informar/preservar estado sem retirar proveniência. Portanto o roteiro
+  A0 submetido → GPU A1 → download → invalidação preservadora mantém a faixa e compõe A1; não reabre CL-B2.
+  A aplicação de um aviso segurado continua ordenada no caminho existente antes do consumo. Não se deve antecipar
+  a retirada para o simples aviso `OnCPUWrite` que devolve `true`. A origem deve permanecer distinguível mesmo
+  quando `CachedWriteMemory` delegar ao `WriteMemory` comum: a invalidação não passa a herdar esse efeito.
+- **CL-B10:** agora a regra define expressamente a cobertura: exata no ramo não segurado, aplicada no ramo segurado,
+  já arredondada pelo coletor e unida por página. Assim os dois históricos que a sondagem mostrou indistinguíveis
+  podem ter o mesmo efeito sem prometer distinção que o hook não possui. Uma gravação original parcial pode retirar
+  uma palavra inteira, ou as palavras cobertas pelo grão de 64 B; uma faixa aplicada parcial só retira palavras
+  completas. Os testes atravessam `Collect`/`Gather` nos dois grãos, além do caminho exato, e conferem composição e
+  vizinhos. Isso atende a condição de fechamento de 15.35; não exige precisão original que o desenho não promete.
+  A consulta continua restrita às páginas de lista e o memo só é esvaziado depois de remoção real; nova GPU write
+  na mesma chave deve repor a proveniência. Os controles de download sem escrita e de 15.21/15.24 permanecem.
+
+- **[D] CL-D15 — corrigir a igualdade alegada entre host e cópia.** Em CL-B10(b), “o mesmo dado que a aplicação
+  deixou no host” não vale em geral. Se a entrada guardou A0 e a CPU aplicou A1 depois da submissão, o host contém
+  A1, enquanto a regra proposta escolhe A0 da cópia — precisamente o efeito buscado para o reuso observado. A
+  semântica está definida, portanto isto não reabre CL-B10. Alternativa: dizer que o arredondamento é o mesmo da
+  aplicação, mas a **origem escolhida para os comandos** passa a ser a cópia submetida; os valores podem diferir.
+
+- **[D] CL-D16 — não há um único chamador sintático de `CachedWriteMemory`.** O Vulkan o chama em
+  `OnCachedWrites` e também no wrapper singular `OnCachedWrite` (`vk_rasterizer.cpp`). Os dois são caminhos de aviso
+  de escrita em cache, distintos das invalidações comuns; isso não derruba a classificação do desenho.
+  Alternativa: trocar “único chamador” por “família de aplicação de avisos CPU, singular ou em lote” e conferir os
+  dois wrappers no diff, mantendo a retirada no cache sob sua trava, sem duplicá-la na delegação ao método comum.
+
+**Fora do delta:** nada crítico novo. CL-D14 foi decidido em 15.36 e será conferido no diff, sem nova rodada de desenho.
+O aceite da imagem do Ocarina e o custo do Bananza continuam abertos em 15.33/15.34; a aprovação não os fecha e não
+aprova o filtro futuro. Não reabri marca, sincronização, corte, composição ou limites já decididos.
+
+**Rodou:** só leitura do delta 15.36 contra 15.35, dos dois wrappers de avisos CPU e das invalidações comuns;
+`docs-check`, `code-index --check` e `git diff --check`. Reaproveitados os índices e as sondagens registradas em
+15.35, sem executá-las de novo. **Não rodou:** sondas, harnesses, mutações, sanitizers, MSVC/GPU/jogo/A-B: só desenho,
+sem implementação nova nem suspeita que justificasse repetição. Nenhum código ou dado real alterado pelo revisor.
+Próximos ids: CL-B11/D17. Deixas são decididas pelo planejador; não voltam como desenho.
