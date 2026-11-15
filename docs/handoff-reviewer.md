@@ -4,20 +4,20 @@ Atualizado: 2026-11-15 · `dev` no commit deste handoff
 
 ## 1. Agora
 - Em curso: nenhum.
-- Próximo passo: planejador fechar 15.42 com CL-D18/D19/D20 e emitir pedido ao codador.
-- Bloqueio: nenhum no desenho 47; CL-B5 permanece no consumidor (imagem/custo em jogo).
+- Próximo passo: planejador fechar o delta de D1 (S18-B1/B2); revisão só do delta depois.
+- Bloqueio: S18-B1/B2 no desenho D1; D2/D3 ainda não revistos.
 
 ## 2. Leia antes de agir
-- `gpu-produced-data-plan.md` 15.43: alcance e deixas da aprovação do desenho 47.
-- `inbox/reviewer.md`: fila 38, 43 e diffs de velocidade.
+- `native-shader-gaps.md` S18.5: bloqueantes e deixas do recorte D1.
+- `inbox/reviewer.md`: pedido 48 e demais itens continuam pendentes.
 
 ## 3. Aguardando validação
 `windows-pending.md`.
 
 ## 4. Passagens em aberto
-- Para planejador: decidir CL-D18/D19/D20 · `gpu-produced-data-plan.md` 15.43.
+- Para planejador: S18-B1/B2 e S18-D1/D2/D3 · `native-shader-gaps.md` S18.5.
 
 ## 5. Armadilhas desta tarefa
-- Aplicar antes de tomar trava de cache, com a trás drenada até a leitura.
-- Primeira inscrição de página não equivale a página já conhecida para a retirada.
-- Um Gather não impede escrita concorrente dos núcleos CPU.
+- OR não suporta array dinâmico com sampler fixo só por aceitar base zero.
+- O binding atual soma o índice ao endereço secundário também.
+- Os ambientes antigos do FE não têm necessariamente a palavra da nova base.

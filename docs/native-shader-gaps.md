@@ -37,7 +37,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
 | S17 | formas recusadas no PRAGMATA e no Kirby Air Riders (log e dumps de 2026-11-15): SUST 1D array, TEX.UR 3D, ATOMG com deslocamento, STL/LDL de 64 e 128 bits, RET por `IMAD.MOV`, MATCH em P6, TEX bindless RGBA e array 2D, TEX.UR com profundidade e LOD, TLD4.UR bit 90, TMML.UR e TMML.B, TLD.B, LEA com −Rb, 14 formas com empréstimo de registrador e a contagem do endereço do LDG/STG | `entregue`; falta o parecer do revisor e a rodada do Windows (`windows-pending.md`); nada recusado nos dois dumps | S17.1 a S17.4 |
-| S18 | handle de textura que o Kirby monta com índice dinâmico em cbuf (G1, 51 fragmentos) e com registrador reaproveitado num `Phi` (G2, 25 depois de G1); o G1 também muda 5 fragmentos do FE, que hoje usam como handle a palavra que calcula o índice | `em desenho`; rascunho em S18, com o revisor; a primeira versão (programa de handle em execução) foi retirada | S18 |
+| S18 | handle de textura que o Kirby monta com índice dinâmico em cbuf (G1, 51 fragmentos) e com registrador reaproveitado num `Phi` (G2, 25 depois de G1); o G1 também muda 5 fragmentos do FE, que hoje usam como handle a palavra que calcula o índice | `bloqueado`; D1 com S18-B1/B2 em S18.5; D2/D3 ainda sem revisão | S18.5 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -6280,7 +6280,7 @@ unconditional EXIT" e o erro um passo depois do fim do arquivo, embora a última
 
 ## S18. Handle de textura com índice dinâmico e com registrador reaproveitado (desenho, planejador, 2026-11-15; sobre `430c3923`)
 
-**Estado:** `em desenho`, com o revisor. **Retirada (2026-11-15):** a primeira versão desta seção (no registro, mesmo
+**Estado:** `bloqueado`; D1 por S18-B1/B2 (S18.5); D2/D3 ainda sem revisão. **Retirada (2026-11-15):** a primeira versão desta seção (no registro, mesmo
 rótulo) dizia que os 60 fragmentos pediam o programa de handle avaliado em execução do Lichii (`BuildHandleProgram`).
 Caiu: nos 70 programas o Lichii não usa programa de handle (`per_draw_handle 0` em todas as texturas; `native-ir-diff`);
 resolve tudo por cbuf, com as duas regras abaixo.
@@ -6366,3 +6366,51 @@ D1 e D2 são localizados, mas mudam o caminho comum do texture pass e o padrão 
 com o revisor, depois prompt ao codador com o commit do fechamento. D3 é mitigação declarada (4.1) e entra só com a
 política. Um commit por regra, nesta ordem: D1, D2, D3.
 
+
+
+### S18.5 Parecer do desenho D1 sobre `0e30176` (revisor, 2026-11-15)
+
+**Veredito:** bloqueado. [B] abertos: S18-B1, S18-B2. Recorte pedido pelo usuário: somente D1 de S18.2 e seus
+requisitos em S18.3; D2/D3 não foram aprovados nem revisados. O uso do caminho existente de arrays cabe na arquitetura,
+mas o desenho não fecha os dois casos abaixo. São achados de leitura, não resultados de execução do passe.
+
+- **[B] S18-B1:** o par de textura dinâmica com sampler fixo não é resolvido pelo `BitwiseOr32` existente, ao contrário
+  da premissa de D1 (verificado). Evidência: `texture_pass.cpp`, `TryGetConstBuffer`, 419–443: recusa qualquer operando
+  com `count > 1`; se aceitasse, ainda zeraria `dynamic_offset` e fixaria `count = 1`. Com
+  `GetCbufU32(b, x << 3) | GetCbufU32(b2, o)`, a busca externa pode então escolher só um operando e perder a textura
+  ou o sampler (`breadth_first_search.h`, `BreadthFirstSearch`, percorre os argumentos da direita primeiro).
+  Também não basta remover o veto: `vk_graphics_pipeline.cpp`, `read_handle` (678–691) e `cbuf_handles`
+  (1004–1010), somam o índice ao endereço secundário. No elemento 1 leriam o sampler em `o + 8`, embora o IR peça
+  sempre `o`. **Fecha quando:** o desenho definir a composição e a representação do sampler fixo com o índice
+  dinâmico, incluindo as leituras e a memoização afetadas; teste com dois índices, duas texturas e o mesmo sampler
+  deve verificar o par completo, com mutação que perca ou indexe indevidamente o sampler. Se o par sair do escopo,
+  declarar a recusa explícita e ajustar a promessa/teste de D1, sem resolver silenciosamente só um dos operandos.
+- **[B] S18-B2:** o reconhecimento genérico de `ShiftLeftLogical32(dinâmico, s)` não é exato para todos os `s` que o
+  desenho admite (verificado). Evidência: `texture_pass.cpp`, `DynamicDescriptorSizeShift` (96–104), troca shift
+  não imediato ou fora de [3,30] por 3; o consumo (1062–1075) usa `offset >> size_shift`, e o binding lê o elemento
+  com passo `1 << size_shift`. Contraexemplo deduzido dessas expressões: `x=1, s=2` pede `c[b][4]`, mas escolhe o
+  elemento 0 e lê `c[b][0]`. Não é clamp por excesso de elementos: acontece no começo da tabela.
+  **Fecha quando:** o contrato delimitar quais shifts são representáveis e preservar o endereço em bytes nesses
+  casos; as demais formas precisam de tratamento correto ou recusa explícita, sem buscar o handle dentro do cálculo
+  do índice. Incluir testes para shift 3, outro passo representável, shift 2 e shift variável, com mutação da guarda.
+
+- **[D] S18-D1:** os ambientes antigos do FE não bastam para todas as novas leituras do tradutor (verificado).
+  No zip atual, os `.env` de `4373b08f90ef7b58` e `81ff429f98d4682d` têm `c16[8]` e `c16[64]`, mas não `c16[0]`.
+  D1 passa a consultar a base 0 em `GetTextureHandleCached` para classificar o descritor;
+  `native_shader_captured.cpp`, `ReadCbufValue` do ambiente de captura, recusa palavra não capturada. O tipo da textura
+  no fixture também é sintético. Alternativa: preparar fixture explícito para o novo contrato ou capturar novamente
+  no Windows; distinguir falta de dado de falha da tradução e não preencher a ausência silenciosamente com zero.
+- **[D] S18-D2:** “exato” precisa indicar os limites herdados (verificado): `DynamicSampledTextureCap` e o clamp
+  `UMin` podem selecionar o último elemento em vez do índice do guest; com contagem 1 o índice é eliminado.
+  Alternativa: preservar os sinais de degradação existentes e explicitar no fechamento a faixa em que D1 é exato;
+  não inferir exatidão de igualdade com a referência ou de um módulo SPIR-V aceito.
+- **[D] S18-D3:** o custo por draw no FE continua sem medida para D1 (hipótese de risco, já previsto em S18.3).
+  Alternativa: manter a condição de imagem e A/B da praça contra a âncora, mesmo dia, cache refeito e teto de 3%;
+  registrar separadamente o conjunto que muda só com D1, sem exigir os 60 módulos do Kirby antes de D2/D3.
+- **Fora do recorte:** leitores e memo Vulkan conferidos por causa de S18-B1; nenhuma revisão de D2/D3 ou do pedido 48.
+
+**Rodou:** só leitura do desenho, rastreamento, formação e consumo dos descritores, caches e fixtures; consulta de
+2 `.env` no zip atual; comparação do reconhecimento de shift com a referência arquivada `4f5c531`;
+`docs-check`, `code-index --check` e `git diff --check`. Reaproveitados os índices e harnesses existentes.
+**Não rodou:** IR, fingerprint, mutações, sanitizers e MSVC-check (desenho sem código novo; nenhuma contagem anterior
+foi reexecutada); jogo/A-B dependem do Windows. Sem afirmação de resultado visual. Próximos ids: S18-B3/D4.
