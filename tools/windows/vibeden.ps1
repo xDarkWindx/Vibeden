@@ -300,6 +300,21 @@ function Get-DeployedCommit($cfg, $tree) {
     return ($line -replace '^Commit:\s*', '')
 }
 
+# A failed build leaves the previous executable deployed, and the menu redraws the status right after the error: say
+# plainly when the deployed executable is not the tree's commit, so a run of an old build is not taken for the new one.
+# Returns the warning text, or $null when they match (or there is nothing to compare).
+function Get-StaleDeployWarning($cfg, $tree) {
+    $deployed = Get-DeployedCommit $cfg $tree
+    if (-not $deployed) { return $null }
+    $deployedHash = ($deployed -split '\s+')[0]
+    $dir = Get-TreeDir $cfg $tree
+    if (-not (Test-Path $dir)) { return $null }
+    $git = Get-GitInfo $dir
+    if (-not $git.Commit -or $git.Commit -eq $deployedHash) { return $null }
+    $short = $deployedHash.Substring(0, [Math]::Min(10, $deployedHash.Length))
+    return "$tree`: the deployed executable is $short, the tree is $($git.Short): the last build did not finish or was not deployed (build + deploy again)"
+}
+
 # ---------------------------------------------------------------------------------------------- build
 
 function Enter-Msvc($dir) {
@@ -520,6 +535,8 @@ function Invoke-Run($cfg, $tree, $spec) {
     $name = Get-DeployedName $cfg $tree
     $exe = Join-Path $install "$name.exe"
     if (-not (Test-Path $exe)) { throw "$exe not found; deploy first." }
+    $stale = Get-StaleDeployWarning $cfg $tree
+    if ($stale) { Write-Host "WARNING: $stale. This run is of the OLD executable." -ForegroundColor Red }
 
     $logDir = Join-Path $install 'user\log'
     $log = Join-Path $logDir 'eden_log.txt'
@@ -799,6 +816,8 @@ function Show-Status($cfg) {
         if (Test-Path $exe) { $deployed = (Get-Item $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm') }
         Write-Host ("{0,-4}: {1} {2}{3}  [{4}]  deployed {5}" -f $tree, $git.Short, $git.Branch,
             $(if ($git.Dirty) { ' *' } else { '' }), $git.Subject, $deployed)
+        $stale = Get-StaleDeployWarning $cfg $tree
+        if ($stale) { Write-Host "WARNING: $stale" -ForegroundColor Red }
     }
     Write-Host "Install: $($cfg.Install)"
     Write-Host 'Profiles:'
@@ -901,6 +920,8 @@ function Show-Menu($cfg) {
             }
         } catch {
             Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+            # The status redraw would scroll the error away; a failed build keeps the old executable deployed.
+            [void](Read-Host 'Press Enter to continue')
         }
     }
 }

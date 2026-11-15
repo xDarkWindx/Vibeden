@@ -23,7 +23,7 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
 | Command | What it does |
 | --- | --- |
 | `vibeden.ps1` | Interactive menu |
-| `vibeden.ps1 status` | Commit of each tree, deployed executables, numbered profiles. Also says when the script you are running differs from the one in the source tree (a copy in `vibeden-tools` does not update itself) and which profiles of the example your `vibeden.local.psd1` lacks |
+| `vibeden.ps1 status` | Commit of each tree, deployed executables, numbered profiles. A red WARNING when the deployed executable is not the tree's commit (a build that failed keeps the old one deployed; `run` repeats the warning). Also says when the script you are running differs from the one in the source tree (a copy in `vibeden-tools` does not update itself) and which profiles of the example your `vibeden.local.psd1` lacks |
 | `vibeden.ps1 all` | `git` fast-forward of the source tree to `origin/dev`, configure, build, deploy |
 | `vibeden.ps1 build` / `deploy` | Only that step (`build` always reconfigures CMake, so the version in the log is right) |
 | `vibeden.ps1 build -Fresh` | Removes the CMake cache first |
