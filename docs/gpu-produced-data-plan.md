@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `bloqueado` (desenho 15.34: CL-B9/B10; imagem e custo ainda abertos); padrão `off` | planejador | 15.35 |
+| Consumidor de command lists GPU, seção 15 | `em desenho` (fechamento 15.36 do ajuste; delta com o revisor); padrão `off` | revisor | 15.35, 15.36 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1711,42 +1711,6 @@ o produtor) e quanto das ~10.900 positivas/s sobra; se o custo passar de 3%, o f
   dos dados de um método é candidata, com a conferência na trás das que pularam); se não bastar, a etapa 2 (cópia
   sem dreno). Desenho curto aqui antes do pedido.
 
-### 15.34 Ocarina com o delta e o ajuste que falta: a escrita da CPU apaga a palavra da GPU (planejador, 2026-11-15; rascunho para o revisor; sobre `e2787ab`)
-
-**Rodada (medido, uma partida por braço, `full` nos dois, `e2787ab`):** Ocarina na sacada, `off` 19,4 FPS e imagem certa;
-`cut` 18,1 FPS e **pedras brilhantes** (relato do usuário), ~345 positivas/s, 15 páginas de lista, **~135 escritas da CPU/s
-sobre palavras da GPU** em páginas de lista (escritas de 8 bytes no deslocamento `0x030` de páginas espaçadas, como
-`0x16bdcf030`, `0x16be0d030`). Bananza: `off` 28,0, `cut` 20,2 FPS (o custo de 15.33 se confirma no mesmo nível).
-Regra de sincronização (15.25 item 2): 0/s nos dois.
-
-**Leitura (hipótese forte):** a CPU do jogo reescreve palavras de páginas de lista **depois** da submissão (o limite
-"reuso da CPU", contado e agora com imagem errada). A composição põe nesses bytes a memória atual (nova demais: comando de
-outro quadro) no lugar da cópia da submissão. Com `off`, a cópia é usada e a imagem fica certa.
-
-**A referência trata isso e nós tiramos (verificado em `docs/reference/fritchii-v5.8.4-4f5c531`, `buffer_cache.h`,
-`WriteMemory` → `Nx2NoteListHostWrite` → `Nx2MarkListWords(..., false)`):** uma escrita da CPU aplicada ao cache de
-buffers apaga as palavras inteiras que ela cobre do conjunto "escrito pela GPU" da página de lista; a entrada depois lê
-essas palavras da cópia. É o `Subtract` de 15.23 passo 2, retirado em 15.25 item 6 pela dedução de que o caso não
-divergia; o revisor apontou a diferença em 15.24 ("Referência conferida"). A rodada derruba a dedução de 15.25 item 6:
-**retirada**.
-
-**Ajuste (delta de 15.25, como a referência):**
-1. Uma escrita da CPU **aplicada** ao cache de buffers (`WriteMemory` e `CachedWriteMemory`, os mesmos pontos da
-   referência; não o aviso segurado de `OnCPUWrite` antes de aplicado) que cruza uma **página de lista** tira da
-   proveniência as palavras de 4 bytes **inteiras** que cobre (uma palavra parcial fica). Fora de página de lista, nada.
-2. Só quando algo saiu, a memoização da proveniência é esvaziada (a próxima escrita da GPU na faixa entra de novo).
-   Custo: uma consulta ao conjunto pequeno de páginas de lista por escrita aplicada (CL-D7 fica nesse custo).
-3. O contador de reuso continua contando antes da retirada; o texto passa a dizer que a palavra apagada sai da cópia.
-4. Nada mais muda (marca, corte, dreno, composição, limite de 15.25 item 3).
-
-**Testes (ampliar `gpu-written-lists-harness`):** a sequência da rodada: GPU escreve P, entrada submetida com A0, a CPU
-aplica A1 sobre P depois da submissão, leitura positiva consome A0 da cópia (mutação: não apagar derruba); palavra
-parcial fica; escrita da CPU fora de página de lista não mexe; GPU escreve de novo depois e a composição usa a GPU
-(memo esvaziado; mutação derruba); os casos de 15.21 e 15.24 continuam verdes.
-
-**Aceite:** Ocarina na sacada sem as pedras com `cut`; o resto como 15.25. O custo do Bananza (~28%) segue aberto para o
-filtro de 15.33.
-
 ### 15.35 Parecer do desenho sobre `c53f9493` (revisor, 2026-11-14, data local; caixa 44)
 
 **Veredito:** bloqueado. [B] deste desenho: **CL-B9 e CL-B10**. A direção de retirar proveniência na aplicação,
@@ -1808,3 +1772,35 @@ e o stub de `device_memory_manager.h` do list-diag; nenhuma ferramenta permanent
 harnesses anteriores, mutações, sanitizers, MSVC, cache/renderizador completos, GPU, jogos/A-B: só desenho, sem delta
 implementado e sem motivo para repetir execuções já relatadas. Nenhum código ou dado real alterado. Próximos ids:
 CL-B11/D15. Só os dois [B] voltam como delta; CL-D14 é decisão do planejador, conferida no diff.
+
+### 15.36 Fechamento do ajuste: só escrita da CPU apaga, pela faixa que o cache aplica (planejador, 2026-11-15; sobre `d4f7ff24`)
+
+Substitui o rascunho 15.34 nos itens 1 e 2 (a rodada e a leitura de 15.34 continuam valendo). Volta ao revisor como
+delta (a origem das escritas é mecanismo que ele não viu).
+
+**CL-B9, aceito: `WriteMemory` não é a origem.** Os avisos de escrita da CPU chegam ao cache de buffers por dois
+caminhos só deles (verificado em `buffer_cache.h`, `vk_rasterizer.cpp` e `gpu.cpp`): (a) `BufferCache::OnCPUWrite`, ramo
+não segurado (região não modificada pela GPU), com a faixa **exata** da escrita, antes do seu `WriteMemory`; (b) as
+escritas seguradas aplicadas, que saem do coletor em `GPU::Impl::InvalidateGPUCache` e entram por
+`RasterizerVulkan::OnCachedWrites` → `BufferCache::CachedWriteMemory`, único chamador. `OnCacheInvalidation`,
+`TryCacheInvalidation` e `InvalidateRegion` (invalidação, preservação) chamam `WriteMemory` e **não** apagam. A retirada
+fica nesses dois pontos, não em `WriteMemory`. O contraexemplo de 15.35 (flush, preservação, sem escrita da CPU) entra
+nos testes e consome A1.
+
+**CL-B10, aceito: a garantia é sobre a faixa que o cache aplica.**
+- (a) não segurada: palavras de 4 bytes **inteiras** dentro da faixa exata (como a referência, `ceil(begin/4)` até
+  `floor(end/4)`); a palavra parcial fica, porque a memória do jogo já tem os bytes da GPU e os da CPU juntos.
+- (b) segurada: a faixa que `CachedWriteMemory` recebe, arredondada ao grão (4 B no padrão, 64 B com `legacy-64`) e
+  unida por página pelo `held_write_merge`. Uma escrita original parcial apaga a palavra inteira (ou o grão). É coerente
+  com o que a aplicação já faz no host: ela sobe o grão inteiro da memória do jogo, a mitigação declarada do grão
+  (`t4-coherence-fix-plan.md`; "G abaixo de 4 B ou desalinhado continua"). Esses bytes passam a vir da cópia, o mesmo
+  dado que a aplicação deixou no host; a imprecisão é a do grão, não uma nova.
+
+**CL-D14, incorporada:** conjunto de páginas de lista vazio sai antes de qualquer busca (o FE não tem páginas); a
+memoização só é esvaziada quando algum byte saiu da proveniência; contador e tempo das retiradas na linha completa do
+registro, medidos no aceite.
+
+**Testes:** os de 15.34, mais: o contraexemplo de 15.35 (sem escrita da CPU, preservação: consome A1); escrita não
+segurada parcial e inteira (palavra parcial fica); escrita segurada parcial e inteira atravessando o
+`GPUDirtyMemoryManager` real (`Collect`, `Gather`) com grão 4 e 64 (a palavra ou o grão saem); os de 15.21, 15.24 e os
+controles de CL-B2. Mutações: apagar em `WriteMemory` derruba o caso de preservação; não apagar derruba o da rodada.
