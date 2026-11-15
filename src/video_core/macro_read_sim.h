@@ -34,11 +34,198 @@ enum class Reason : std::size_t {
     Written,     ///< a noted write on the words read that is not an upload covering all of them (a report, or part)
     Forwardable, ///< every word was written by an upload since the snapshot: the value is the upload's own
     Hit,         ///< nothing sent since the snapshot can change the bytes read
+    /// A page's snapshot was taken under another map generation (the mechanism only; the simulation has none). Decided
+    /// with the no-snapshot test, before the others; listed last so the order of the line's columns does not move.
+    Generation,
     Count,
 };
 inline constexpr std::size_t ReasonCount = static_cast<std::size_t>(Reason::Count);
 
 enum class WriteKind : std::uint8_t { None, Upload, Report };
+
+/// `words` 4-byte words at `address` (in the address space of the caller: GPU addresses for the simulation, device
+/// addresses for the MD mechanism of macro_read_md.h).
+struct Segment {
+    std::uint64_t address{};
+    std::uint64_t words{};
+};
+
+/// The noted writes (with the value of an upload), the page snapshots and the classification, shared by the MD-0
+/// statistics simulation and the MD mechanism (docs/draw-path-plan.md 14.3): one body, so the two cannot disagree on a
+/// reason. Plain integers and vectors; one thread (the front).
+class Tracker {
+public:
+    explicit Tracker(std::size_t write_cells, std::size_t page_cells)
+        : writes(write_cells), pages(page_cells), write_mask{write_cells - 1}, page_mask{page_cells - 1} {}
+
+    /// One 4-byte word of upload at `address` (a multiple of 4), with its value.
+    void NoteUpload(std::uint64_t address, std::uint32_t value, std::uint64_t position) {
+        Note(address >> 2, WriteKind::Upload, position, value);
+    }
+    /// A write of `bytes` bytes at `address` whose value the front does not know (a report, a semaphore): every word it
+    /// touches is written, none can be forwarded.
+    void NoteWrite(std::uint64_t address, std::uint64_t bytes, std::uint64_t position) {
+        for (std::uint64_t key = address >> 2; key <= (address + bytes - 1) >> 2; ++key) {
+            Note(key, WriteKind::Report, position, 0);
+        }
+    }
+    void NoteDispatch(std::uint64_t position) {
+        last_dispatch = position;
+    }
+    void NoteUnranged(std::uint64_t position) {
+        last_unranged = position;
+    }
+    /// A host-level wait (the 3D wait_for_idle, the puller's WaitForIdle, a command list entry with the sync bit): a
+    /// point in the order of events, not an entry, so it has no ring position that could tell it from a snapshot taken
+    /// at the same position just before it. Every snapshot taken before it is dropped (the writes of the GPU the wait
+    /// makes visible are not followed).
+    void NoteHostWait() {
+        ++host_epoch;
+    }
+
+    /// The first reason that holds for reading `segments` with the map generation `generation`. `oldest` comes in as the
+    /// position now and leaves as the oldest snapshot among the pages read. On Forwardable, `forward` (when not null,
+    /// room for every word of the segments) has the value of the newest upload of each word.
+    [[nodiscard]] Reason Classify(const std::vector<Segment>& segments, std::uint64_t generation, std::uint64_t& oldest,
+                                  std::uint32_t* forward) const {
+        std::uint64_t total = 0;
+        std::uint64_t snapshot_oldest = ~std::uint64_t{0};
+        for (const Segment& segment : segments) {
+            if (segment.words == 0) {
+                continue;
+            }
+            total += segment.words;
+            const std::uint64_t last_page = (segment.address + segment.words * 4 - 1) >> 12;
+            for (std::uint64_t page = segment.address >> 12; page <= last_page; ++page) {
+                const PageCell* cell = Find(page);
+                if (cell == nullptr) {
+                    return Reason::NoSnapshot;
+                }
+                if (cell->generation != generation) {
+                    return Reason::Generation;
+                }
+                if (cell->host_epoch != host_epoch) {
+                    return Reason::Unranged;
+                }
+                snapshot_oldest = (std::min)(snapshot_oldest, cell->position);
+            }
+        }
+        if (total == 0) {
+            return Reason::Hit; // nothing is read: no rule could ask for a drain
+        }
+        oldest = snapshot_oldest;
+        if (last_unranged > oldest) {
+            return Reason::Unranged;
+        }
+        if (last_dispatch > oldest) {
+            return Reason::Dispatch;
+        }
+        std::uint64_t uploaded = 0;
+        bool reported = false;
+        bool collided = false;
+        std::uint64_t word = 0;
+        for (const Segment& segment : segments) {
+            if ((segment.address & 3) != 0) {
+                return Reason::Collision; // words are keyed by address / 4: an unaligned read is unknown
+            }
+            for (std::uint64_t index = 0; index < segment.words; ++index, ++word) {
+                const std::uint64_t key = (segment.address >> 2) + index;
+                const WriteCell& cell = writes[key & write_mask];
+                const std::uint64_t snapshot = Find((key << 2) >> 12)->position;
+                if (cell.kind == WriteKind::None || cell.position <= snapshot) {
+                    continue;
+                }
+                if (cell.key != key) {
+                    collided = true;
+                } else if (cell.kind == WriteKind::Upload) {
+                    ++uploaded;
+                    if (forward != nullptr) {
+                        forward[word] = cell.value;
+                    }
+                } else {
+                    reported = true;
+                }
+            }
+        }
+        if (collided) {
+            return Reason::Collision;
+        }
+        if (reported || (uploaded != 0 && uploaded != total)) {
+            return Reason::Written;
+        }
+        return uploaded == total ? Reason::Forwardable : Reason::Hit;
+    }
+
+    /// Stores (replaces) the snapshot of every page `segments` touch.
+    void Snapshot(const std::vector<Segment>& segments, std::uint64_t position, std::uint64_t generation) {
+        for (const Segment& segment : segments) {
+            if (segment.words == 0) {
+                continue;
+            }
+            const std::uint64_t last_page = (segment.address + segment.words * 4 - 1) >> 12;
+            for (std::uint64_t page = segment.address >> 12; page <= last_page; ++page) {
+                PageCell& cell = pages[page & page_mask];
+                if (!cell.taken) {
+                    ++used;
+                } else if (cell.page != page) {
+                    ++replaced;
+                }
+                cell = {page, position, generation, host_epoch, true};
+            }
+        }
+    }
+
+    /// A new ring (the split restarted): positions begin again, so nothing noted before means anything.
+    void Reset() {
+        std::fill(writes.begin(), writes.end(), WriteCell{});
+        std::fill(pages.begin(), pages.end(), PageCell{});
+        used = 0;
+        replaced = 0;
+        last_dispatch = last_unranged = 0;
+        host_epoch = 0;
+    }
+    /// Pages with a snapshot now (gauge).
+    [[nodiscard]] std::uint64_t Used() const {
+        return used;
+    }
+    /// Snapshots taken by another page since the last call.
+    [[nodiscard]] std::uint64_t TakeReplaced() {
+        return std::exchange(replaced, 0);
+    }
+
+private:
+    struct WriteCell {
+        std::uint64_t key{};
+        std::uint64_t position{};
+        std::uint32_t value{};
+        WriteKind kind{WriteKind::None};
+    };
+    struct PageCell {
+        std::uint64_t page{};
+        std::uint64_t position{};
+        std::uint64_t generation{};
+        std::uint64_t host_epoch{};
+        bool taken{};
+    };
+
+    void Note(std::uint64_t key, WriteKind kind, std::uint64_t position, std::uint32_t value) {
+        writes[key & write_mask] = {key, position, value, kind};
+    }
+
+    [[nodiscard]] const PageCell* Find(std::uint64_t page) const {
+        const PageCell& cell = pages[page & page_mask];
+        return cell.taken && cell.page == page ? &cell : nullptr;
+    }
+
+    std::vector<WriteCell> writes;
+    std::vector<PageCell> pages;
+    std::size_t write_mask;
+    std::size_t page_mask;
+    std::uint64_t used{};
+    std::uint64_t replaced{};
+    std::uint64_t last_dispatch{}, last_unranged{};
+    std::uint64_t host_epoch{}; ///< host waits so far; a snapshot keeps the count it was taken under
+};
 
 /// What one window counted (plain integers on the front; the published form is MacroReadCounters).
 struct Totals {
@@ -59,28 +246,26 @@ class Simulation {
 public:
     /// Both sizes are powers of two. The defaults: 1 MiB-ish of noted words and 64K pages.
     explicit Simulation(std::size_t write_cells = std::size_t{1} << 16, std::size_t page_cells = std::size_t{1} << 14)
-        : writes(write_cells), pages(page_cells), write_mask{write_cells - 1}, page_mask{page_cells - 1} {}
+        : tracker(write_cells, page_cells) {}
 
     /// One 4-byte word of upload at `address` (a const_buffer.buffer write, address before the offset moved).
     void NoteUpload(std::uint64_t address, std::uint64_t position) {
-        Note(address >> 2, WriteKind::Upload, position);
+        tracker.NoteUpload(address, 0, position);
         ++totals.uploads;
     }
     /// A report: the 16 bytes at `address`.
     void NoteReport(std::uint64_t address, std::uint64_t position) {
-        for (std::uint64_t key = address >> 2; key <= (address + 15) >> 2; ++key) {
-            Note(key, WriteKind::Report, position);
-        }
+        tracker.NoteWrite(address, 16, position);
         ++totals.reports;
     }
     void NoteDraw(std::uint64_t position) {
         last_draw = position;
     }
     void NoteDispatch(std::uint64_t position) {
-        last_dispatch = position;
+        tracker.NoteDispatch(position);
     }
     void NoteUnranged(std::uint64_t position) {
-        last_unranged = position;
+        tracker.NoteUnranged(position);
     }
     void NoteDeferred(std::uint64_t position) {
         last_deferred = position;
@@ -91,14 +276,15 @@ public:
         ++totals.reads;
         totals.words += word_count;
         std::uint64_t oldest = position;
-        Reason reason = Classify(address, word_count, oldest);
+        segment.assign(1, Segment{address, word_count});
+        Reason reason = tracker.Classify(segment, 0, oldest, nullptr);
         const std::size_t since = (last_draw > oldest ? 2 : 0) + (last_deferred > oldest ? 1 : 0);
         if (reason == Reason::Hit) {
             ++totals.hit_by[since];
         } else if (reason == Reason::Forwardable) {
             ++totals.forwardable_by[since];
         } else if (word_count != 0) {
-            Snapshot(address, word_count, position);
+            tracker.Snapshot(segment, position, 0);
         }
         ++totals.reasons[static_cast<std::size_t>(reason)];
         return reason;
@@ -106,111 +292,21 @@ public:
 
     /// The window's counts, and starts again (snapshots and noted writes stay).
     [[nodiscard]] Totals Take() {
-        totals.pages = used;
+        totals.pages = tracker.Used();
+        totals.snapshots_replaced += tracker.TakeReplaced();
         return std::exchange(totals, Totals{});
     }
     /// A new ring (the split restarted): positions begin again, so nothing noted before means anything.
     void Reset() {
-        std::fill(writes.begin(), writes.end(), WriteCell{});
-        std::fill(pages.begin(), pages.end(), PageCell{});
-        used = 0;
-        last_draw = last_dispatch = last_unranged = last_deferred = 0;
+        tracker.Reset();
+        last_draw = last_deferred = 0;
         totals = Totals{};
     }
 
 private:
-    struct WriteCell {
-        std::uint64_t key{};
-        std::uint64_t position{};
-        WriteKind kind{WriteKind::None};
-    };
-    struct PageCell {
-        std::uint64_t page{};
-        std::uint64_t position{};
-        bool taken{};
-    };
-
-    void Note(std::uint64_t key, WriteKind kind, std::uint64_t position) {
-        writes[key & write_mask] = {key, position, kind};
-    }
-
-    [[nodiscard]] const PageCell* Find(std::uint64_t page) const {
-        const PageCell& cell = pages[page & page_mask];
-        return cell.taken && cell.page == page ? &cell : nullptr;
-    }
-
-    /// `oldest` comes in as the position now and leaves as the oldest snapshot among the pages read.
-    Reason Classify(std::uint64_t address, std::uint64_t word_count, std::uint64_t& oldest) const {
-        if (word_count == 0) {
-            return Reason::Hit; // nothing is read: no rule could ask for a drain
-        }
-        const std::uint64_t first_page = address >> 12;
-        const std::uint64_t last_page = (address + word_count * 4 - 1) >> 12;
-        std::uint64_t snapshot_oldest = ~std::uint64_t{0};
-        for (std::uint64_t page = first_page; page <= last_page; ++page) {
-            const PageCell* cell = Find(page);
-            if (cell == nullptr) {
-                return Reason::NoSnapshot;
-            }
-            snapshot_oldest = (std::min)(snapshot_oldest, cell->position);
-        }
-        oldest = snapshot_oldest;
-        if (last_unranged > oldest) {
-            return Reason::Unranged;
-        }
-        if (last_dispatch > oldest) {
-            return Reason::Dispatch;
-        }
-        if ((address & 3) != 0) {
-            return Reason::Collision; // words are keyed by address / 4: an unaligned read is unknown
-        }
-        std::uint64_t uploaded = 0;
-        bool reported = false;
-        bool collided = false;
-        for (std::uint64_t index = 0; index < word_count; ++index) {
-            const std::uint64_t key = (address >> 2) + index;
-            const WriteCell& cell = writes[key & write_mask];
-            const std::uint64_t snapshot = Find((key << 2) >> 12)->position;
-            if (cell.kind == WriteKind::None || cell.position <= snapshot) {
-                continue;
-            }
-            if (cell.key != key) {
-                collided = true;
-            } else if (cell.kind == WriteKind::Upload) {
-                ++uploaded;
-            } else {
-                reported = true;
-            }
-        }
-        if (collided) {
-            return Reason::Collision;
-        }
-        if (reported || (uploaded != 0 && uploaded != word_count)) {
-            return Reason::Written;
-        }
-        return uploaded == word_count ? Reason::Forwardable : Reason::Hit;
-    }
-
-    void Snapshot(std::uint64_t address, std::uint64_t word_count, std::uint64_t position) {
-        const std::uint64_t first_page = address >> 12;
-        const std::uint64_t last_page = (address + word_count * 4 - 1) >> 12;
-        for (std::uint64_t page = first_page; page <= last_page; ++page) {
-            PageCell& cell = pages[page & page_mask];
-            if (!cell.taken) {
-                ++used;
-            } else if (cell.page != page) {
-                ++totals.snapshots_replaced;
-            }
-            cell = {page, position, true};
-        }
-    }
-
-    std::vector<WriteCell> writes;
-    std::vector<PageCell> pages;
-    std::size_t write_mask;
-    std::size_t page_mask;
-    std::uint64_t used{};
-    std::uint64_t last_draw{}, last_dispatch{}, last_unranged{}, last_deferred{};
+    Tracker tracker;
+    std::vector<Segment> segment; ///< the one segment of a read, kept to avoid an allocation per read
+    std::uint64_t last_draw{}, last_deferred{};
     Totals totals{};
 };
 
