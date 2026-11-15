@@ -824,13 +824,21 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "list pages known {}; entries with no GPU-written page and a page a written binding reaches past its "
                    "mark {:.0f}/s (not consumed, 15.25; entries with a GPU-written page are not counted); CPU writes "
                    "over GPU words on known "
-                   "list pages {:.0f}/s (writes before a page became a list page are not counted)",
+                   "list pages {:.0f}/s (writes before a page became a list page are not counted); "
+                   "cost path (15.48, 15.51): positive entries starting inside a method's data {:.0f}/s (3D macro "
+                   "{:.0f}/s, compute inline {:.0f}/s; resumed entries not classified); of all positive entries, "
+                   "those whose download found GPU-modified bytes {:.0f}/s ({:.0f} B/s), those whose drain found the "
+                   "back with work {:.0f}/s, drain time {:.0f} us/s (part of the front time above); GPU writes over "
+                   "known list pages {:.0f}/s (buffer cache producers only)",
                    per_s(Take(lists.positive)), per_s(Take(lists.unavailable)), per_s(Take(lists.resumed)),
                    per_s(Take(lists.remapped)),
                    us_per_s(Take(lists.read_ticks)), us_per_s(Take(lists.apply_ticks)), per_s(Take(lists.gpu_bytes)), per_s(Take(lists.cut_points)),
                    per_s(Take(lists.cut_waits)), us_per_s(Take(lists.cut_ticks)),
                    lists.known_pages.load(std::memory_order_relaxed), per_s(Take(lists.reach_entries)),
-                   per_s(Take(lists.cpu_reuse)));
+                   per_s(Take(lists.cpu_reuse)), per_s(Take(lists.in_method)), per_s(Take(lists.in_macro)),
+                   per_s(Take(lists.in_inline)), per_s(Take(lists.downloaded)), per_s(Take(lists.downloaded_bytes)),
+                   per_s(Take(lists.drain_pending)), us_per_s(Take(lists.drain_ticks)),
+                   per_s(Take(lists.list_page_writes)));
         STATS_LINE(Split, Full, false,
                    "GPU-written command lists, registry (15.9, 15.15): ranges marked in the bits {:.0f}/s (spared by "
                    "the memo {:.0f}/s), bitmap words read {:.0f}/s; provenance adds {:.0f}/s (spared {:.0f}/s), {} "

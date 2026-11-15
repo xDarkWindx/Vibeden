@@ -247,13 +247,13 @@ void GpuSplit::Publish() {
     }
 }
 
-void GpuSplit::Drain(u32 site) {
+bool GpuSplit::Drain(u32 site) {
     if (!active) {
-        return;
+        return false;
     }
     consumed_cache = consumed.load(std::memory_order_acquire);
     if (consumed_cache == write_position) {
-        return;
+        return false;
     }
     Publish();
     namespace BackStats = VideoCommon::BackStats;
@@ -273,6 +273,7 @@ void GpuSplit::Drain(u32 site) {
         BackStats::Add(counters.ticks, ticks);
     }
     publish_every = 8;
+    return true;
 }
 
 void GpuSplit::WaitListCutSlow() {

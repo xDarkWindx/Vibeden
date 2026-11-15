@@ -258,10 +258,12 @@ std::optional<VideoCore::RasterizerDownloadArea> BufferCache<P>::GetFlushArea(DA
 }
 
 template <class P>
-void BufferCache<P>::DownloadMemory(DAddr device_addr, u64 size) {
+u64 BufferCache<P>::DownloadMemory(DAddr device_addr, u64 size) {
+    u64 downloaded = 0;
     ForEachBufferInRange(device_addr, size, [&](BufferId, Buffer& buffer) {
-        DownloadBufferMemory(buffer, device_addr, size);
+        downloaded += DownloadBufferMemory(buffer, device_addr, size);
     });
+    return downloaded;
 }
 
 template <class P>
@@ -2048,6 +2050,10 @@ void BufferCache<P>::NoteGpuWrite(DAddr device_addr, u64 size) {
         if (written.words_added) {
             lists.word_intervals.store(gpu_written_registry.ProvenanceIntervals(), std::memory_order_relaxed);
         }
+        // 15.51 (c): the GPU writes that land on pages already read as list pages (a later entry there drains for them).
+        if (gpu_written_registry.MeetsListPages(device_addr, size)) {
+            BackStats::Add(lists.list_page_writes, 1);
+        }
     }
 }
 
@@ -2103,7 +2109,7 @@ VideoCommon::GpuWrittenList::EntryRead BufferCache<P>::ReadGpuWrittenList(
     // write to guest memory), only what is still dirty.
     for (const VideoCommon::GpuWrittenList::Chunk& chunk : chunks) {
         if (chunk.device) {
-            DownloadMemory(*chunk.device, chunk.size);
+            result.downloaded_bytes += DownloadMemory(*chunk.device, chunk.size);
         }
     }
     // 15.13 step 5(c) with 15.15 step 3.
@@ -2676,10 +2682,11 @@ void BufferCache<P>::DownloadBufferMemory(Buffer& buffer) {
 }
 
 template <class P>
-void BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64 size) {
+u64 BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64 size) {
     boost::container::small_vector<BufferCopy, 1> copies;
     u64 total_size_bytes = 0;
     u64 largest_copy = 0;
+    u64 copied_bytes = 0; // for the caller's statistics (docs/gpu-produced-data-plan.md 15.51 (a))
     memory_tracker.ForEachDownloadRangeAndClear(
         device_addr, size, [&](u64 device_addr_out, u64 range_size) {
             const DAddr buffer_addr = buffer.CpuAddr();
@@ -2696,6 +2703,7 @@ void BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64
                 constexpr u64 mask = ~(align - 1ULL);
                 total_size_bytes += (new_size + align - 1) & mask;
                 largest_copy = (std::max)(largest_copy, new_size);
+                copied_bytes += new_size;
             };
 
             gpu_modified_ranges.ForEachInRange(device_addr_out, range_size, add_download);
@@ -2703,7 +2711,7 @@ void BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64
             gpu_modified_ranges.Subtract(device_addr_out, range_size);
         });
     if (total_size_bytes == 0) {
-        return;
+        return 0;
     }
 
     if constexpr (USE_MEMORY_MAPS) {
@@ -2732,6 +2740,7 @@ void BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64
             device_memory.WriteBlockUnsafe(copy_device_addr, immediate_buffer.data(), copy.size);
         }
     }
+    return copied_bytes;
 }
 
 template <class P>

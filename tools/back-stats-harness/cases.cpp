@@ -656,3 +656,40 @@ TEST_CASE("BackStats levels: a basic report written as a log gives tools/perf-re
     }
     CHECK(Contains(output, "PrepareCounter (occlusion segments): outside the level (basic)"));
 }
+
+TEST_CASE("BackStats levels: the basic GPU-written list line says the cost path counters and takes them (15.48, 15.51)",
+          "[back-stats]") {
+    // docs/gpu-produced-data-plan.md 15.48 item 1 and 15.51 (a) to (c): each counter in its place, at the basic level,
+    // the drain time in us/s as the apply time beside it, and nothing left for the next window.
+    NewGame("1");
+    auto& lists = shared.gpu_lists;
+    Add(lists.in_method, 40);
+    Add(lists.in_macro, 30);
+    Add(lists.in_inline, 10);
+    Add(lists.downloaded, 20);
+    Add(lists.downloaded_bytes, 640);
+    Add(lists.drain_pending, 50);
+    Add(lists.list_page_writes, 70);
+    Add(lists.apply_ticks, 9'000'000);
+    Add(lists.drain_ticks, 9'000'000);
+    const std::string line = Find(Window(), "GPU-written command lists (15.13):");
+    REQUIRE_FALSE(line.empty());
+    CHECK(Contains(line, "positive entries starting inside a method's data 4/s (3D macro 3/s, compute inline 1/s;"));
+    CHECK(Contains(line, "those whose download found GPU-modified bytes 2/s (64 B/s)"));
+    CHECK(Contains(line, "those whose drain found the back with work 5/s"));
+    CHECK(Contains(line, "GPU writes over known list pages 7/s"));
+    // The same ticks give the same microseconds per second in both places.
+    const std::regex apply_re{"15\\.42: ([0-9]+) us/s"};
+    const std::regex drain_re{"drain time ([0-9]+) us/s"};
+    std::smatch apply;
+    std::smatch drain;
+    REQUIRE(std::regex_search(line, apply, apply_re));
+    REQUIRE(std::regex_search(line, drain, drain_re));
+    CHECK(apply[1] != "0");
+    CHECK(drain[1] == apply[1]);
+    const std::string next = Find(Window(), "GPU-written command lists (15.13):");
+    CHECK(Contains(next, "positive entries starting inside a method's data 0/s (3D macro 0/s, compute inline 0/s;"));
+    CHECK(Contains(next, "those whose download found GPU-modified bytes 0/s (0 B/s)"));
+    CHECK(Contains(next, "those whose drain found the back with work 0/s, drain time 0 us/s"));
+    CHECK(Contains(next, "GPU writes over known list pages 0/s"));
+}

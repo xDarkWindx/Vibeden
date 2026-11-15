@@ -165,6 +165,11 @@ private:
     [[nodiscard]] VideoCommon::GpuWrittenList::EntryPages ClassifyGpuWrittenEntry(GPUVAddr address, u64 bytes) const;
     /// 15.25 item 3: an entry with no GPU-written page and a page a written binding reaches past its mark.
     void NoteReachedEntry(GPUVAddr address, u64 device_page) const;
+    /// Where the next words fall: not inside a method's data (Command), inside the data of a 3D macro or of a compute
+    /// inline (non-incrementing) on a bound subchannel (the payloads whose dirty state the engine keeps, and the
+    /// candidates of the Fritchii filter, docs/gpu-produced-data-plan.md 15.13 step 9), or inside other method data.
+    enum class EntryStart : u8 { Command, MacroData, InlineData, OtherData };
+    [[nodiscard]] EntryStart ClassifyEntryStart() const;
     /// 15.13 step 5: drains the back, reads the entry from the buffer cache (rasterizer) and processes it. False: the
     /// backend does not do it; nothing was processed.
     bool ProcessGpuWrittenEntry(const CommandList& command_list, const CommandListHeader& header);

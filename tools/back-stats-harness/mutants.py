@@ -66,6 +66,7 @@ RESIDUE = 'BackStats levels: a line out of the level still takes its counters, s
 HEADER = 'BackStats levels: every windowed report opens with its header and the drain writes nothing'
 ANNOUNCE = 'BackStats levels: BeginSession announces the selection and logs an error for a part not recognised'
 E2E = 'BackStats levels: a basic report written as a log gives tools/perf-report its figures'
+COST = 'BackStats levels: the basic GPU-written list line says the cost path counters and takes them (15.48, 15.51)'
 MUTATIONS = [
     # The item itself: the first report of a session no longer empties the counters of the game before.
     ('no-drain', '        Report(true, now_time, now_stamp);\n', '', [QUIET, EXACT, TOTALS]),
@@ -98,6 +99,13 @@ MUTATIONS = [
     ('no-error-line', '        if (!selection.unknown.empty()) {', '        if (false) {', [ANNOUNCE]),
     # Levels: the line outside the report prints whatever the selection.
     ('mesh-line-always', '    return BackStatsSelection::Prints(selection, group, level, false);', '    return true;', [MESH]),
+    # docs/gpu-produced-data-plan.md 15.48 item 1 and 15.51: the 3D macro and compute inline counters change places.
+    ('cost-macro-inline-swapped', 'per_s(Take(lists.in_macro)),\n                   per_s(Take(lists.in_inline)),',
+     'per_s(Take(lists.in_inline)),\n                   per_s(Take(lists.in_macro)),', [COST]),
+    # 15.51 (b): the drain time printed as a count, not in us/s.
+    ('cost-drain-as-count', 'us_per_s(Take(lists.drain_ticks))', 'per_s(Take(lists.drain_ticks))', [COST]),
+    # The entries inside a method's data are read, not taken: the next window repeats them.
+    ('cost-not-taken', 'per_s(Take(lists.in_method))', 'per_s(lists.in_method.load())', [COST]),
 ]
 SELECTION_MUTATIONS = [
     # The parser accepts a part it does not know, silently.

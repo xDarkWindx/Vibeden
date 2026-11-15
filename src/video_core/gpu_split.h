@@ -117,8 +117,9 @@ public:
     u64 CommandCapturePosition() const { return write_position; }
     void Publish();
     /// Waits until the back executed everything sent so far. `site`: the caller, for statistics
-    /// (VideoCommon::BackStats::DrainSite).
-    void Drain(u32 site = 0);
+    /// (VideoCommon::BackStats::DrainSite). Returns whether it found the back with work (it waited); false when the split
+    /// is off or the back had run everything already (docs/gpu-produced-data-plan.md 15.51 (b), only for statistics).
+    bool Drain(u32 site = 0);
 
     /// docs/gpu-produced-data-plan.md 15.13 step 1: a command list entry with the sync bit is a host-level wait. The
     /// work sent before it is the cut: the version a later entry in a page the GPU wrote consumes. Front only.

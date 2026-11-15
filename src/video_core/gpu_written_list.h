@@ -106,6 +106,9 @@ struct EntryRead {
     Composed composed;
     /// Pages that became list pages with this entry.
     std::uint32_t new_list_pages{};
+    /// Bytes the download before the composition copied back from the GPU (0: no GPU-modified range was still to
+    /// download in the entry; 15.51 (a)).
+    std::uint64_t downloaded_bytes{};
 };
 
 /// Fills `out` with the entry's bytes. `submitted`: the copy from the submission, the same size as `out`, or empty when

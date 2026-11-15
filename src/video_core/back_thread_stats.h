@@ -243,6 +243,15 @@ struct GpuWrittenListCounters {
     std::atomic<u64> reach_entries{}; ///< Entries with no GPU-written page and a page a binding reaches past its mark
     std::atomic<u64> cpu_reuse{};  ///< CPU writes over GPU words on known list pages (6(iv), scope of 15.17)
     std::atomic<u64> known_pages{}; ///< Gauge: list pages registered in the session
+    // docs/gpu-produced-data-plan.md 15.48 item 1 and 15.51 (a) to (c): what decides the cost path of the consumer.
+    std::atomic<u64> in_method{};   ///< Positive entries, not resumed, that start inside a method's data (method_count != 0)
+    std::atomic<u64> in_macro{};    ///< ... of them in the data of a 3D macro (the Fritchii filter's candidates, 15.13 step 9)
+    std::atomic<u64> in_inline{};   ///< ... of them in the data of a compute inline, non-incrementing (the other candidates)
+    std::atomic<u64> downloaded{};  ///< Positive entries whose download found GPU-modified bytes still to copy back (a)
+    std::atomic<u64> downloaded_bytes{}; ///< ... the bytes it copied back
+    std::atomic<u64> drain_pending{}; ///< Positive entries whose drain found the back with work and waited (b)
+    std::atomic<u64> drain_ticks{};   ///< Front time in the drain of positive entries, waited or not (part of read_ticks)
+    std::atomic<u64> list_page_writes{}; ///< GPU writes the buffer cache notes that meet a known list page (c)
     // Full level: the registry's cost (15.9 item 1, 15.15 step 2).
     std::atomic<u64> bit_marks{};       ///< Ranges marked in the bits
     std::atomic<u64> bit_marks_saved{}; ///< ... spared by the memo

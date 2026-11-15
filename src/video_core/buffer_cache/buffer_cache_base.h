@@ -304,7 +304,8 @@ public:
 
     bool OnCPUWrite(DAddr device_addr, u64 size);
 
-    void DownloadMemory(DAddr device_addr, u64 size);
+    /// Returns the bytes copied back from the GPU (0: nothing there was GPU-modified and still to download).
+    u64 DownloadMemory(DAddr device_addr, u64 size);
 
     /// docs/gpu-produced-data-plan.md 15.44 (CL-D18): the pages of a positive entry become list pages, before the held CPU
     /// writes are applied, so that their application retires on a first read as on a known page. Returns the new pages.
@@ -584,7 +585,8 @@ private:
 
     void DownloadBufferMemory(Buffer& buffer_id);
 
-    void DownloadBufferMemory(Buffer& buffer_id, DAddr device_addr, u64 size);
+    /// Returns the bytes copied back from the GPU (without the staging alignment).
+    u64 DownloadBufferMemory(Buffer& buffer_id, DAddr device_addr, u64 size);
 
     void DeleteBuffer(BufferId buffer_id, bool do_not_mark = false);
 

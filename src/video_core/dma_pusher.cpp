@@ -190,11 +190,9 @@ bool DmaPusher::Step() {
         VideoCommon::DiscardWatch::ObserveGpuRead(memory_manager, dma_state.dma_get,
                                                   u64{header.size} * sizeof(u32),
                                                   VideoCommon::DiscardWatch::Reader::CommandList);
-        if (subchannels[dma_state.subchannel] && dma_state.method_count) {
-            const auto engine = subchannel_type[dma_state.subchannel];
-            const bool kepler_payload = engine == Engines::EngineTypes::KeplerCompute && dma_state.method == ComputeInline && dma_state.non_incrementing;
-            const bool macro_payload = engine == Engines::EngineTypes::Maxwell3D && dma_state.method >= MacroRegistersStart;
-            if (kepler_payload || macro_payload) {
+        {
+            const EntryStart entry_start = ClassifyEntryStart();
+            if (entry_start == EntryStart::MacroData || entry_start == EntryStart::InlineData) {
                 const size_t words = std::min<size_t>(dma_state.method_count, header.size);
                 auto* const engine_state = subchannels[dma_state.subchannel];
                 if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
@@ -390,6 +388,23 @@ void DmaPusher::NoteReachedEntry(GPUVAddr address, u64 device_page) const {
     }
 }
 
+DmaPusher::EntryStart DmaPusher::ClassifyEntryStart() const {
+    if (!dma_state.method_count) {
+        return EntryStart::Command;
+    }
+    if (!subchannels[dma_state.subchannel]) {
+        return EntryStart::OtherData;
+    }
+    const auto engine = subchannel_type[dma_state.subchannel];
+    if (engine == Engines::EngineTypes::Maxwell3D && dma_state.method >= MacroRegistersStart) {
+        return EntryStart::MacroData;
+    }
+    if (engine == Engines::EngineTypes::KeplerCompute && dma_state.method == ComputeInline && dma_state.non_incrementing) {
+        return EntryStart::InlineData;
+    }
+    return EntryStart::OtherData;
+}
+
 bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const CommandListHeader& header) {
     namespace List = VideoCommon::GpuWrittenList;
     // 15.13 step 5: the back runs everything sent before this entry (every producer before the cut and the bits it
@@ -397,7 +412,8 @@ bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const Co
     namespace BackStats = VideoCommon::BackStats;
     const u64 read_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
     auto& split = VideoCommon::GpuSplit::Get();
-    split.Drain(BackStats::DrainGpuWrittenList);
+    const bool drain_waited = split.Drain(BackStats::DrainGpuWrittenList);
+    const u64 drain_end = read_start != 0 ? BackStats::Stamp() : 0;
     if (split.Active()) {
         VideoCommon::ListDiag::MarkThread(VideoCommon::ListDiag::ThreadRole::Front);
     }
@@ -441,6 +457,22 @@ bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const Co
         if (!has_copy) {
             BackStats::Add(lists.resumed, 1);
         }
+        // 15.48 item 1 and 15.51 (a), (b): what decides the cost path. Only an entry read from its start is classified
+        // (a resumed one starts where the acquire left it, not where the filter would look).
+        if (command_resume_offset == 0) {
+            const EntryStart entry_start = ClassifyEntryStart();
+            if (entry_start != EntryStart::Command) {
+                BackStats::Add(lists.in_method, 1);
+                BackStats::Add(lists.in_macro, entry_start == EntryStart::MacroData ? 1 : 0);
+                BackStats::Add(lists.in_inline, entry_start == EntryStart::InlineData ? 1 : 0);
+            }
+        }
+        if (read->downloaded_bytes != 0) {
+            BackStats::Add(lists.downloaded, 1);
+            BackStats::Add(lists.downloaded_bytes, read->downloaded_bytes);
+        }
+        BackStats::Add(lists.drain_pending, drain_waited ? 1 : 0);
+        BackStats::Add(lists.drain_ticks, drain_end - read_start);
         // 15.13 step 6(iii): the generation of the command map is kept per entry only with EDEN_LIST_DIAG=cmd.
         if (has_copy && dma_pushbuffer_subindex < command_list.submitted_generations.size()) {
             const u64 submitted_generation = command_list.submitted_generations[dma_pushbuffer_subindex];
