@@ -16,7 +16,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | DP4 | uniformes: cópia de bytes iguais pulada; tradução do endereço | `aberto`; espera DP0 | 6, 7 |
 | DP5 | escritas de macro em bloco | `em desenho` (pré-desenho em `ocarina-walk-design.md` 5); espera DP0 | 5, 7 |
 | DP6 | custos fixos por draw (filtro do `FlushCaching`, chave do pipeline, LRU) | `aberto`; espera DP0 | 6, 7 |
-| E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | `em desenho` (rascunho para o revisor); medida por núcleo `entregue` (11.2; falta MSVC e a partida) | 11 |
+| E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | `em desenho` (rascunho para o revisor); medida por núcleo `entregue` (11.2); protótipo como experimento declarado, padrão `lock`, `com o codador` | 11 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -466,7 +466,9 @@ principal espera em laço e por que a leitura cai no caminho lento; (3) cópias 
 
 ## 11. E2a: a resposta "segurada" sem a trava dos caches (planejador, 2026-11-15; rascunho para o revisor; sobre `b1c6ec60`)
 
-**Classe:** contrato (sincronização entre as threads do jogo e a trás). **Estado:** `em desenho`; nada foi ao codador.
+**Classe:** contrato (sincronização entre as threads do jogo e a trás). **Estado:** `em desenho`. O protótipo entra
+no `dev` como experimento declarado com padrão `lock` (nada muda sem a chave), para um build só do usuário trazer a
+medida por núcleo e o A/B; o revisor recebe desenho e diff juntos, e o padrão só muda depois disso.
 
 **Problema (medido em 7.4; caminho verificado no código, levantamento de subagente conferido nos pontos citados).**
 Toda escrita do jogo em página de cache da GPU, fora da última página segurada do núcleo, entra em
@@ -501,11 +503,21 @@ não aplicada, e liga por tipo de título. Não é seguido: aqui a resposta cont
    GPU dentro de buffer registrado está inteira dentro dele: `IsRegionRegistered` e `IsRegionGpuModified` valem para
    qualquer faixa da página. A corrida que sobra (a trás limpa o bit entre a leitura e o `Collect`) já existe hoje
    entre soltar a trava e o `Collect`; `CachedWriteMemory` já trata a escrita segurada cuja região deixou de ser da GPU.
-5. **Política L4** `held_write_answer = mirror | lock`; padrão `mirror` no `dev` (não relaxa nada; A/B contra `lock`
-   devido antes do `main`). Com `lock` o espelho é mantido e não é lido.
+5. **Política L4** `held_write_answer = lock | mirror`, **experimento declarado** (`AGENTS.md` 4): padrão `lock`, em que
+   nada muda (o espelho nem é mantido); `mirror` é o braço novo do A/B. Destino: virar o padrão depois da revisão do
+   desenho e do diff e do A/B no FE, ou sair do código. Em `mirror` a memória de uma página por núcleo
+   (`last_address`, que nunca é invalidada) não é usada: o espelho é a resposta, e o que ele não afirma vai à trava.
 6. **Contadores (não falha em silêncio):** "segurada" continua contada; soma-se quantas saíram do espelho. Com
-   `verify` nas estatísticas, o acerto do espelho também pega a trava e compara: divergência contada e logada (só a
-   corrida do item 4 a explica; esperado perto de zero).
+   `verify` nas estatísticas, o acerto do espelho também pega a trava e faz a mesma pergunta por uma consulta sem
+   efeito (não por `OnCPUWrite`, que aplicaria a escrita): divergência contada e logada (só a corrida do item 4 a
+   explica; esperado perto de zero).
+
+**Conferido no código (planejador, `a6f9262e`):** `WordManager` tem 1 bit GPU por página de 4 KiB (`BYTES_PER_PAGE`);
+`IsRegionGpuModified` responde "algum bit na faixa"; buffers nascem alinhados a `CACHING_PAGESIZE` (64 KiB, ou 4 KiB
+com `YUZU_LEGACY`) em `CreateBuffer`; o bit GPU só é ligado por `MarkWrittenBuffer` e `DMACopy` e limpo pelas três
+funções do tracker citadas; o registro sai em `ChangeRegister<false>`; página de lista entra por
+`RegisterGpuWrittenListPages` e se consulta por `IsListPage`; na resposta "segurada" a trava só serve às duas
+leituras e ao contador de lista (`CpuWriteOverListWords`), que fica exato porque página de lista não entra no espelho.
 
 **Donos, threads, lifetime, erro.** Dono: o buffer cache (vive e morre com ele; as threads do jogo já chamam o GPU no
 mesmo ponto hoje). Escritor: quem tem `buffer_cache.mutex`. Leitor: threads do jogo, relaxado. Endereço fora do mapa:
