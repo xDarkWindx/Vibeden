@@ -1805,3 +1805,41 @@ continuam verdes.
 
 **Custo:** uma reunião dos avisos por entrada positiva (no Ocarina ~510/s; no Bananza ~10.500/s, onde já está o dreno);
 contado no tempo da frente nelas. **Pare se:** a aplicação na frente pedir trava ou dono além dos de `OnCPURead`.
+
+### 15.43 Parecer do desenho sobre `5f27ed6` (revisor, 2026-11-15; caixa 47)
+
+**Veredito:** aprovado, desenho 15.42. [B] abertos neste desenho: nenhum. CL-B5 continua aberto no consumidor;
+a aprovação não prova a causa das manchas em jogo, não valida o custo e não muda o padrão `off`.
+
+A chamada é segura **depois do dreno completo e antes de qualquer trava de cache**, sem publicar trabalho novo entre
+ela e a leitura (verificado: `dma_pusher.cpp`, `ProcessGpuWrittenEntry`; `gpu_split.cpp`, `Drain` e `BackLoopImpl`).
+`GPU::Impl::InvalidateGPUCache` reúne e aplica o lote antes de retornar; o próximo Gather da trás fica depois dele.
+W1 não muda: a frente reúne, não coleta. A thread de fences faz `PopAsyncFlushes` sob as travas dos caches, mas não
+reúne os gerenciadores; `SignalFence` é que chama `InvalidateGPUCache` na thread de gravação. P0 e a ordem dos lotes
+ficam preservados nesse intervalo. Não chamar de dentro de `BufferCache::ReadGpuWrittenList`: seu wrapper já segura
+`buffer_cache.mutex`, e `OnCachedWrites` precisa tomá-la novamente (verificado: `vk_rasterizer.cpp`, 1232–1238,
+1359–1382). A referência `4f5c531`, `FlushGpuWrittenCommandListPages`, também aplica antes de tomar essa trava.
+CL-B9/B10 não reabrem: a aplicação segue por `CachedWriteMemory`, com a faixa do coletor; `WriteMemory` permanece
+sem retirar proveniência.
+
+- **[D] CL-D18:** a primeira leitura positiva não promete a mesma retirada de palavras de uma página já conhecida.
+  Evidência (verificado): `buffer_cache.h`, `ReadGpuWrittenList`, registra a página só dentro do wrapper; uma aplicação
+  anterior ao wrapper encontra `list_pages` vazio e não retira (`GpuWrittenRegistry::RetireCpuWrite`). A memória pode
+  preservar A1, mas a composição pode consumir A1 em vez da cópia A0. Alternativa: explicitar esse alcance no fechamento
+  e testar separadamente página conhecida e primeira inscrição; qualquer mudança da ordem de inscrição é delta do
+  contrato, não decisão local do codador. Não é bloqueante novo: 15.36 já restringiu a retirada às páginas conhecidas.
+- **[D] CL-D19:** o modelo `cache_hooks.cpp` pode provar a sequência sem proteger a chamada nova em produção.
+  Evidência (verificado): `extract_hooks.py` extrai quatro métodos do cache, nenhum dos chamadores depois do dreno.
+  Alternativa: reaproveitar a extração para cobrir a orquestração escolhida e derrubar a remoção ou inversão da chamada
+  real, além do teste de A1 na memória; preservar os controles de invalidação de CL-B9 e dos grãos de CL-B10.
+- **Fora do desenho — [D] CL-D20:** aplicar um lote não impede escrita CPU posterior ou ainda em curso durante o
+  download. Evidência (verificado): `memory.cpp`, `Write` (649–654), publica o aviso antes do `memcpy`; o dreno para a
+  trás, não os núcleos CPU. É limite preexistente, independente deste ajuste (`gpu-contract-inventory.md` 7.1).
+  Alternativa: limitar a garantia aos bytes cujo aviso e escrita já terminaram e foram aplicados; manter a causa em
+  jogo como hipótese até o A/B, sem prometer resolver todas as perdas concorrentes.
+
+**Rodou:** só leitura dos caminhos de Gather, aplicação, dreno, fences e travas; referência arquivada extraída em
+`/workspace/work/review47-reference`; conferência das políticas e contadores nos dois logs de 15.42; `docs-check`,
+`code-index --check` e `git diff --check`. Reaproveitados o harness e os índices existentes; nenhuma ferramenta nova.
+**Não rodou:** harnesses/mutações/sanitizers já relatados (só desenho); build MSVC, jogo e A/B (Windows).
+CL-D17 permanece para o custo global do novo Gather por positiva, especialmente no Bananza. Próximos ids: CL-B11/D21.
