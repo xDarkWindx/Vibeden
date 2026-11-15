@@ -124,6 +124,12 @@ public:
         return hit;
     }
 
+    /// Whether [address, + size) meets a list page: what RetireCpuWrite searches. Cheap with no list page (an empty set),
+    /// so the cache times only the writes that pass it (15.36, CL-D14).
+    [[nodiscard]] bool MeetsListPages(std::uint64_t address, std::uint64_t size) const {
+        return !list_pages.Empty() && size != 0 && list_pages.Intersects(address, size);
+    }
+
     /// What one RetireCpuWrite did, for the statistics (15.36, CL-D14).
     struct Retired {
         bool searched{}; ///< the range met a list page: the provenance was searched
@@ -139,7 +145,7 @@ public:
     /// applied. The bits stay (they only filter the front).
     Retired RetireCpuWrite(std::uint64_t address, std::uint64_t size) {
         Retired retired;
-        if (list_pages.Empty() || size == 0 || !list_pages.Intersects(address, size)) {
+        if (!MeetsListPages(address, size)) {
             return retired;
         }
         retired.searched = true;

@@ -40,6 +40,14 @@ MUTATIONS = {
     "retire-ignores-the-policy": ("void BufferCache<P>::NoteCpuWriteApplied(DAddr device_addr, u64 size) {\n"
                                   "    if (!gpu_written_lists) {\n        return;\n    }\n",
                                   "void BufferCache<P>::NoteCpuWriteApplied(DAddr device_addr, u64 size) {\n"),
+    # 15.36 (CL-D14): the statistics of the retirement.
+    "retire-not-timed": ("BackStats::Add(lists.retire_ticks, BackStats::Stamp() - start);",
+                         "BackStats::Add(lists.retire_ticks, 0 * start);"),
+    "retire-every-write-searched": ("    if (!BackStats::Enabled() || !gpu_written_registry.MeetsListPages(device_addr, size)) {",
+                                    "    if (!BackStats::Enabled()) {"),
+    "retire-removed-not-counted": ("    BackStats::Add(lists.retire_removed, retired.removed ? 1 : 0);\n", ""),
+    "retire-skipped-with-statistics": ("    const auto retired = gpu_written_registry.RetireCpuWrite(device_addr, size);",
+                                       "    const VideoCommon::GpuWrittenRegistry::Retired retired{true, true};"),
 }
 # retire-only-when-not-delegated also moves the call after the delegation (a second replacement).
 EXTRA = {

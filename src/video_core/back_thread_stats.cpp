@@ -835,11 +835,14 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "GPU-written command lists, registry (15.9, 15.15): ranges marked in the bits {:.0f}/s (spared by "
                    "the memo {:.0f}/s), bitmap words read {:.0f}/s; provenance adds {:.0f}/s (spared {:.0f}/s), {} "
                    "intervals; reach, only observed (15.25 item 3): ranges marked {:.0f}/s (spared by the memo "
-                   "{:.0f}/s), bitmap words read {:.0f}/s",
+                   "{:.0f}/s), bitmap words read {:.0f}/s; applied CPU writes over list pages (15.36) {:.0f}/s, "
+                   "with GPU words retired {:.0f}/s, {:.0f} us/s",
                    per_s(Take(lists.bit_marks)), per_s(Take(lists.bit_marks_saved)), per_s(Take(lists.bit_words)),
                    per_s(Take(lists.word_adds)), per_s(Take(lists.word_adds_saved)),
                    lists.word_intervals.load(std::memory_order_relaxed), per_s(Take(lists.reach_marks)),
-                   per_s(Take(lists.reach_marks_saved)), per_s(Take(lists.reach_words)));
+                   per_s(Take(lists.reach_marks_saved)), per_s(Take(lists.reach_words)),
+                   per_s(Take(lists.retire_searches)), per_s(Take(lists.retire_removed)),
+                   us_per_s(Take(lists.retire_ticks)));
     }
     {
         FenceWaitStats::Totals fence_waits{};
