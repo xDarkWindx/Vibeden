@@ -45,6 +45,7 @@ MUTATIONS = {
                                        "                } else if (cell.page != page) {"),
     "snapshot-replacement-grows-pages": ("                } else if (cell.page != page) {\n                    ++replaced;",
                                          "                } else if (cell.page != page) {\n                    ++used;\n                    ++replaced;"),
+    "snapshot-only-first-page": ("            for (std::uint64_t page = segment.address >> 12; page <= last_page; ++page) {\n                PageCell& cell", "            for (std::uint64_t page = segment.address >> 12; page <= (segment.address >> 12) + (last_page & 0); ++page) {\n                PageCell& cell"),
     "page-found-by-cell-only": ("return cell.taken && cell.page == page ? &cell : nullptr;", "return cell.taken ? &cell : nullptr;"),
     # Forwardable and written.
     "forwardable-with-one-word-uncovered": ("        if (reported || (uploaded != 0 && uploaded != total)) {\n            return Reason::Written;\n        }\n"

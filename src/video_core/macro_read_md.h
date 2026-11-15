@@ -1,0 +1,424 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "video_core/draw_path_stats.h"
+#include "video_core/macro_read_sim.h"
+
+// docs/draw-path-plan.md 14 and 14.3 (MD): answering a native macro's memory read on the split's front without the
+// drain, when nothing sent since the last drained read of those pages can have changed the words. A declared experiment
+// (policy macro_memory_reads = drain | verify | snapshot, default drain: no Mechanism object exists then and AnswerRead
+// is the drained read of before). Pure: no engine, no ring, no memory manager, no log; the caller's Env does the effects.
+//
+// Threads and owner: the Mechanism is the split front's own (the thread that runs Maxwell3D::FrontRunMacro and sends the
+// entries it notes); nothing else touches it. Keys are DEVICE addresses (two GPU mappings of the same memory are one word);
+// GPU pages are translated through a small memo validated by the map generation (the reader protocol of
+// video_core/map_generation.h: the generation is read before the table). The classification is Tracker's, the same
+// body the MD-0 statistics simulation runs (macro_read_sim.h).
+namespace VideoCommon::MacroReadMd {
+
+using MacroReadSim::Reason;
+using MacroReadSim::Segment;
+
+enum class Mode : std::uint8_t { Drain, Verify, Snapshot };
+
+/// Whether the policy creates a Mechanism at all: drain creates none, and the read is the drained read of before.
+[[nodiscard]] constexpr bool Runs(Mode mode) {
+    return mode != Mode::Drain;
+}
+
+[[nodiscard]] constexpr const char* ModeName(Mode mode) {
+    return mode == Mode::Drain ? "drain" : mode == Mode::Verify ? "verify" : "snapshot";
+}
+
+/// How a read was answered by the decision (before the mode acts on it).
+enum class Action : std::uint8_t { Miss, Hit, Forward };
+
+struct Decision {
+    Action action{Action::Miss};
+    Reason reason{Reason::NoSnapshot}; ///< why it is a miss; Hit or Forwardable otherwise
+};
+
+/// What one window counted (plain integers on the front; the published form is Counters).
+struct Totals {
+    std::uint64_t reads{};
+    std::uint64_t words{};
+    std::uint64_t hits{};
+    std::uint64_t forwards{};
+    std::uint64_t untranslated{}; ///< taken the drained path before any decision: unaligned, not mapped, empty
+    std::array<std::uint64_t, MacroReadSim::ReasonCount> misses{}; ///< by the reason of the decision
+    std::uint64_t uploads{};   ///< words of upload noted
+    std::uint64_t writes{};    ///< ranged writes noted other than uploads (reports, semaphores)
+    std::uint64_t unranged{};  ///< writers noted without a range by the notes that translate (the rest are counted by their callers)
+    std::uint64_t checks{};      ///< verify: hits and forwards compared against the drained words
+    std::uint64_t differences{}; ///< verify: of those, the reads whose candidate words differed
+    std::uint64_t differences_total{}; ///< gauge: the same, for the whole process
+    std::uint64_t pages{};     ///< gauge: pages with a snapshot
+    std::uint64_t replaced{};  ///< snapshots taken by another page
+    Mode mode{Mode::Drain};
+};
+
+/// What AnswerRead needs from the engine. A test fills it with a model; the 3D engine with its memory manager.
+///   std::uint64_t Generation()                      MemoryManager::CommandMapGeneration()
+///   std::optional<std::uint64_t> DevicePage(gpu)    device address of the GPU page at `gpu` (4 KiB aligned), if mapped
+///   bool Readable(address, words)                   aligned and fully mapped (the checks of ReadMacroMemory)
+///   void ReadUnsafe(address, span)                  the guest memory as it is now, no flush, no drain
+///   void Drain()                                    split.Drain(DrainMacroMemory)
+///   void FlushPages(address, bytes)                 flush the page-aligned range for all caches (the back is drained)
+///   bool ReadSafe(address, span)                    ReadMacroMemory
+///   std::uint64_t Position()                        split.CommandCapturePosition()
+///   void OnDifference(address, index, cand, drained)  the rate-limited log line of verify
+class Mechanism {
+public:
+    explicit Mechanism(Mode mode_, bool publish_ = false, std::size_t write_cells = std::size_t{1} << 16,
+                       std::size_t page_cells = std::size_t{1} << 14)
+        : mode{mode_}, publish{publish_}, tracker(write_cells, page_cells) {
+        totals.mode = mode_;
+    }
+
+    [[nodiscard]] Mode GetMode() const {
+        return mode;
+    }
+    /// Whether the front publishes the statistics at the end of each macro.
+    [[nodiscard]] bool Publishes() const {
+        return publish;
+    }
+
+    // ---- Notes, in the order the entries were sent; `position` is the ring position AFTER the entry was committed ----
+
+    /// One 4-byte word of upload at the GPU address `address`, with its value. Unaligned or not translatable: unranged.
+    template <class Env>
+    void NoteUpload(Env& env, std::uint64_t address, std::uint32_t value, std::uint64_t position) {
+        const auto device = Device(env, address);
+        if ((address & 3) != 0 || !device) {
+            NoteUnranged(position);
+            return;
+        }
+        tracker.NoteUpload(*device, value, position);
+        ++totals.uploads;
+    }
+    /// A write of `bytes` bytes at the GPU address `address` whose value the front does not know (a report, a
+    /// semaphore). A page that does not translate: unranged.
+    template <class Env>
+    void NoteWrite(Env& env, std::uint64_t address, std::uint64_t bytes, std::uint64_t position) {
+        const std::uint64_t last = address + bytes - 1;
+        for (std::uint64_t page = address >> kPageBits; page <= last >> kPageBits; ++page) {
+            const auto device = Device(env, page << kPageBits);
+            if (!device) {
+                NoteUnranged(position);
+                return;
+            }
+            const std::uint64_t from = (std::max)(address, page << kPageBits);
+            const std::uint64_t to = (std::min)(last, ((page + 1) << kPageBits) - 1);
+            tracker.NoteWrite(*device + (from & kPageMask), to - from + 1, position);
+        }
+        ++totals.writes;
+    }
+    /// A writer whose range the front does not know, or a host-level wait: every snapshot is dropped.
+    void NoteUnranged(std::uint64_t position) {
+        tracker.NoteUnranged(position);
+        ++totals.unranged;
+    }
+    /// A host-level wait: every snapshot taken before it is dropped.
+    void NoteHostWait() {
+        tracker.NoteHostWait();
+        ++totals.unranged;
+    }
+    /// An entry to the compute engine: every snapshot is dropped in this stage.
+    void NoteDispatch(std::uint64_t position) {
+        tracker.NoteDispatch(position);
+    }
+
+    // ---- Reads ----
+
+    /// Translates `words` words at the GPU address `address` into segments (one per GPU page) and reads the generation
+    /// first. False: not aligned or a page that does not translate.
+    template <class Env>
+    [[nodiscard]] bool Translate(Env& env, std::uint64_t address, std::uint64_t words, std::vector<Segment>& segments,
+                                 std::uint64_t& generation) {
+        segments.clear();
+        generation = env.Generation();
+        if ((address & 3) != 0) {
+            return false;
+        }
+        const std::uint64_t last = address + words * 4 - 1;
+        for (std::uint64_t page = address >> kPageBits; page <= last >> kPageBits; ++page) {
+            const auto device = DeviceAt(env, page << kPageBits, generation);
+            if (!device) {
+                return false;
+            }
+            const std::uint64_t from = (std::max)(address, page << kPageBits);
+            const std::uint64_t to = (std::min)(last, ((page + 1) << kPageBits) - 1);
+            segments.push_back({*device + (from & kPageMask), (to - from + 1) / 4});
+        }
+        return true;
+    }
+
+    /// The decision for a read, with the words of the uploads when it is a forward (`forward`: room for every word).
+    [[nodiscard]] Decision Decide(const std::vector<Segment>& segments, std::uint64_t generation,
+                                  std::uint32_t* forward) const {
+        std::uint64_t oldest = 0;
+        const Reason reason = tracker.Classify(segments, generation, oldest, forward);
+        if (reason == Reason::Hit) {
+            return {Action::Hit, reason};
+        }
+        return {reason == Reason::Forwardable ? Action::Forward : Action::Miss, reason};
+    }
+
+    /// The snapshot after a drained read: the pages of `segments` as they are now.
+    void Store(const std::vector<Segment>& segments, std::uint64_t position, std::uint64_t generation) {
+        tracker.Snapshot(segments, position, generation);
+    }
+
+    /// A new ring (the split restarted): positions begin again.
+    void Reset() {
+        tracker.Reset();
+        for (MemoCell& cell : memo) {
+            cell = MemoCell{};
+        }
+        const std::uint64_t kept = totals.differences_total;
+        totals = Totals{};
+        totals.differences_total = kept;
+        totals.mode = mode;
+    }
+
+    /// The window's counts, and starts again (snapshots and noted writes stay).
+    [[nodiscard]] Totals Take() {
+        totals.pages = tracker.Used();
+        totals.replaced += tracker.TakeReplaced();
+        Totals window = totals;
+        const std::uint64_t kept = totals.differences_total;
+        totals = Totals{};
+        totals.differences_total = kept;
+        totals.mode = mode;
+        return window;
+    }
+
+    Totals totals;                  ///< the window so far
+    std::vector<Segment> read_segments;  ///< scratch of the read in progress
+    std::vector<std::uint32_t> read_forward, read_candidate;
+
+private:
+    static constexpr unsigned kPageBits = 12;
+    static constexpr std::uint64_t kPageMask = (std::uint64_t{1} << kPageBits) - 1;
+    struct MemoCell {
+        std::uint64_t gpu_page{};
+        std::uint64_t device_page{};
+        std::uint64_t generation{};
+        bool valid{};
+    };
+
+    template <class Env>
+    std::optional<std::uint64_t> Device(Env& env, std::uint64_t address) {
+        return DeviceAt(env, address, env.Generation());
+    }
+    /// The device address of `address`. `generation` was read BEFORE this walk of the table.
+    template <class Env>
+    std::optional<std::uint64_t> DeviceAt(Env& env, std::uint64_t address, std::uint64_t generation) {
+        const std::uint64_t page = address >> kPageBits;
+        MemoCell& cell = memo[page & (memo.size() - 1)];
+        if (cell.valid && cell.gpu_page == page && cell.generation == generation) {
+            return cell.device_page + (address & kPageMask);
+        }
+        const std::optional<std::uint64_t> device = env.DevicePage(page << kPageBits);
+        if (!device || (*device & kPageMask) != 0) {
+            return std::nullopt;
+        }
+        cell = {page, *device, generation, true};
+        return *device + (address & kPageMask);
+    }
+
+    Mode mode;
+    bool publish;
+    MacroReadSim::Tracker tracker;
+    std::array<MemoCell, 256> memo{};
+};
+
+/// What an entry to another engine does to the snapshots (14.3): the 3D engine's own entries are noted by method
+/// (front_sim_note.h); the compute engine's are dispatches (its writes are known to the back only); any other engine
+/// (or one the front does not know) writes a range the front does not follow.
+inline void NoteEngineEntry(Mechanism& mechanism, DrawPathStats::EngineClass engine, std::uint64_t position) {
+    if (engine == DrawPathStats::EngineClass::Maxwell3D) {
+        return;
+    }
+    if (engine == DrawPathStats::EngineClass::Compute) {
+        mechanism.NoteDispatch(position);
+    } else {
+        mechanism.NoteUnranged(position);
+    }
+}
+
+/// A semaphore the puller writes through the rasterizer's Query (Puller::ProcessSemaphoreTriggerMethod with WriteLong,
+/// ProcessSemaphoreRelease): `bytes` bytes (4, or 16 with the timestamp) at the GPU address of the semaphore, whose
+/// value the front does not know. `position`: after the entry that carries the Query was committed.
+template <class Env>
+inline void NoteSemaphoreWrite(Mechanism& mechanism, Env& env, std::uint64_t address, std::uint64_t bytes,
+                               std::uint64_t position) {
+    mechanism.NoteWrite(env, address, bytes, position);
+}
+
+/// The read of docs/draw-path-plan.md 14, for the macro's memory_read callback. `mechanism` is null with the policy at
+/// drain: then this is the drained read of before and nothing else is touched. False: the read failed (the macro fails).
+template <class Env>
+bool AnswerRead(Mechanism* mechanism, Env& env, std::uint64_t address, std::span<std::uint32_t> words) {
+    const auto drained_read = [&] {
+        env.Drain();
+        return env.ReadSafe(address, words);
+    };
+    if (mechanism == nullptr) {
+        return drained_read();
+    }
+    Mechanism& m = *mechanism;
+    ++m.totals.reads;
+    m.totals.words += words.size();
+    std::uint64_t generation = 0;
+    if (words.empty() || !env.Readable(address, words.size()) ||
+        !m.Translate(env, address, words.size(), m.read_segments, generation)) {
+        ++m.totals.untranslated;
+        return drained_read();
+    }
+    m.read_forward.resize(words.size());
+    const Decision decision = m.Decide(m.read_segments, generation, m.read_forward.data());
+    if (decision.action == Action::Miss) {
+        ++m.totals.misses[static_cast<std::size_t>(decision.reason)];
+        // The snapshot is of the whole pages, as the caches hold them once the back is drained.
+        env.Drain();
+        env.FlushPages(address & ~std::uint64_t{0xfff}, ((address + words.size() * 4 + 0xfff) & ~std::uint64_t{0xfff}) -
+                                                             (address & ~std::uint64_t{0xfff}));
+        if (!env.ReadSafe(address, words)) {
+            return false;
+        }
+        m.Store(m.read_segments, env.Position(), generation);
+        return true;
+    }
+    if (decision.action == Action::Hit) {
+        ++m.totals.hits;
+    } else {
+        ++m.totals.forwards;
+    }
+    if (m.GetMode() == Mode::Snapshot) {
+        if (decision.action == Action::Hit) {
+            env.ReadUnsafe(address, words);
+        } else {
+            std::copy(m.read_forward.begin(), m.read_forward.end(), words.begin());
+        }
+        return true;
+    }
+    // verify: the candidate is taken before the drain; the macro gets the drained words, and the snapshot stays.
+    m.read_candidate.resize(words.size());
+    if (decision.action == Action::Hit) {
+        env.ReadUnsafe(address, std::span<std::uint32_t>{m.read_candidate});
+    } else {
+        m.read_candidate = m.read_forward;
+    }
+    if (!drained_read()) {
+        return false;
+    }
+    ++m.totals.checks;
+    for (std::size_t index = 0; index < words.size(); ++index) {
+        if (m.read_candidate[index] != words[index]) {
+            ++m.totals.differences;
+            ++m.totals.differences_total;
+            env.OnDifference(address, index, m.read_candidate[index], words[index]);
+            break;
+        }
+    }
+    return true;
+}
+
+/// The published form of Totals: relaxed atomics, written by the front at the end of each macro and taken by the report.
+struct Counters {
+    std::atomic<std::uint64_t> reads{}, words{}, hits{}, forwards{}, untranslated{};
+    std::array<std::atomic<std::uint64_t>, MacroReadSim::ReasonCount> misses{};
+    std::atomic<std::uint64_t> uploads{}, writes{}, unranged{}, checks{}, differences{}, replaced{};
+    std::atomic<std::uint64_t> differences_total{}, pages{}; ///< gauges
+    std::atomic<std::uint8_t> mode{};                        ///< gauge: Mode of the running mechanism (Drain: none)
+};
+
+inline void Publish(Mechanism& mechanism, Counters& counters) {
+    const Totals t = mechanism.Take();
+    using DrawPathStats::Detail::Add;
+    Add(counters.reads, t.reads);
+    Add(counters.words, t.words);
+    Add(counters.hits, t.hits);
+    Add(counters.forwards, t.forwards);
+    Add(counters.untranslated, t.untranslated);
+    for (std::size_t reason = 0; reason < MacroReadSim::ReasonCount; ++reason) {
+        Add(counters.misses[reason], t.misses[reason]);
+    }
+    Add(counters.uploads, t.uploads);
+    Add(counters.writes, t.writes);
+    Add(counters.unranged, t.unranged);
+    Add(counters.checks, t.checks);
+    Add(counters.differences, t.differences);
+    Add(counters.replaced, t.replaced);
+    counters.differences_total.store(t.differences_total, std::memory_order_relaxed);
+    counters.pages.store(t.pages, std::memory_order_relaxed);
+    counters.mode.store(static_cast<std::uint8_t>(t.mode), std::memory_order_relaxed);
+}
+
+[[nodiscard]] inline Totals TakeCounters(Counters& counters) {
+    using DrawPathStats::Detail::Take;
+    Totals t;
+    t.reads = Take(counters.reads);
+    t.words = Take(counters.words);
+    t.hits = Take(counters.hits);
+    t.forwards = Take(counters.forwards);
+    t.untranslated = Take(counters.untranslated);
+    for (std::size_t reason = 0; reason < MacroReadSim::ReasonCount; ++reason) {
+        t.misses[reason] = Take(counters.misses[reason]);
+    }
+    t.uploads = Take(counters.uploads);
+    t.writes = Take(counters.writes);
+    t.unranged = Take(counters.unranged);
+    t.checks = Take(counters.checks);
+    t.differences = Take(counters.differences);
+    t.replaced = Take(counters.replaced);
+    t.differences_total = counters.differences_total.load(std::memory_order_relaxed);
+    t.pages = counters.pages.load(std::memory_order_relaxed);
+    t.mode = static_cast<Mode>(counters.mode.load(std::memory_order_relaxed));
+    return t;
+}
+
+/// The line of 14.3 (full level, group engine), printed only while a mechanism runs. `seconds`: the window's length.
+[[nodiscard]] inline std::string FormatMacroMd(const Totals& t, double seconds) {
+    using DrawPathStats::Fixed;
+    namespace Detail = DrawPathStats::Detail;
+    const auto rate = [&](std::uint64_t value) { return Fixed(Detail::PerSecond(value, seconds), 0) + "/s"; };
+    const auto miss = [&](Reason r) { return rate(t.misses[static_cast<std::size_t>(r)]); };
+    std::uint64_t misses = 0;
+    for (const std::uint64_t value : t.misses) {
+        misses += value;
+    }
+    std::string line = "Macro memory reads (MD, draw-path-plan 14.3; macro_memory_reads=";
+    line += ModeName(t.mode);
+    line += "): reads " + rate(t.reads) + ", " + Fixed(Detail::Ratio(t.words, t.reads), 1) + " words each; answered without ";
+    line += "the drain: hits " + rate(t.hits) + ", forwards " + rate(t.forwards);
+    line += "; drained: misses " + rate(misses) + " (no snapshot " + miss(Reason::NoSnapshot);
+    line += ", map generation " + miss(Reason::Generation);
+    line += ", unranged writer or host wait since " + miss(Reason::Unranged);
+    line += ", compute dispatch since " + miss(Reason::Dispatch);
+    line += ", table collision " + miss(Reason::Collision);
+    line += ", noted write that is not an upload over all the words " + miss(Reason::Written);
+    line += "), not translatable, unaligned or empty " + rate(t.untranslated);
+    line += "; noted per s: upload words " + rate(t.uploads) + ", other ranged writes " + rate(t.writes);
+    line += ", unranged " + rate(t.unranged);
+    line += "; snapshot pages " + std::to_string(t.pages) + " (" + std::to_string(t.replaced) + " replaced by another page)";
+    if (t.mode == Mode::Verify) {
+        line += "; verify: checks " + rate(t.checks) + ", reads with different words " + std::to_string(t.differences) +
+                " in the window and " + std::to_string(t.differences_total) + " in the process";
+    }
+    return line;
+}
+
+} // namespace VideoCommon::MacroReadMd

@@ -1,0 +1,958 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// docs/draw-path-plan.md 14 and 14.3 (MD): video_core/macro_read_md.h, the mechanism that answers a native macro's memory
+// read without the drain, THE class and THE line the emulator logs, against a model of the guest memory, the GPU address
+// space and the queue of entries the back has not run yet. Run by tools/frame-stats-harness (-O2, ThreadSanitizer,
+// ASan+UBSan) and its macro-read-md-mutants.py.
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <random>
+#include <set>
+#include <span>
+#include <string>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "video_core/macro_read_md.h"
+
+namespace {
+namespace Md = VideoCommon::MacroReadMd;
+namespace M = VideoCommon::MacroReadSim;
+using Md::Mode;
+using M::Reason;
+using Word = std::uint32_t;
+
+constexpr std::uint64_t GpuBase = 0x1'0000'0000; // above 4 GiB
+constexpr std::uint64_t DeviceBase = 0x8000'0000;
+constexpr std::uint64_t PageCount = 8;
+constexpr std::uint64_t PageBytes = 4096;
+
+bool Contains(const std::string& text, const std::string& part) {
+    return text.find(part) != std::string::npos;
+}
+
+/// The guest memory (by DEVICE page), the GPU address space of one channel (page -> device page, bumping a generation when
+/// it changes), and the entries the back has not run yet: they land when the front drains, through the mapping of that
+/// moment, as the back does. Everything the Env interface of AnswerRead asks is answered here and counted.
+class Model {
+public:
+    Model() {
+        for (std::uint64_t page = 0; page < PageCount; ++page) {
+            device_of[page] = (page * 5 + 3) % PageCount; // a permutation: a GPU address is never its device address
+        }
+        memory.resize(PageCount * PageBytes / 4);
+        for (std::uint64_t index = 0; index < PageCount * PageBytes / 4; ++index) {
+            memory[index] = 0x1000 + static_cast<Word>(index);
+        }
+    }
+
+    // ---- The Env of AnswerRead ----
+    std::uint64_t Generation() {
+        ++calls.generation;
+        return generation;
+    }
+    std::optional<std::uint64_t> DevicePage(std::uint64_t gpu) {
+        ++calls.translations;
+        const auto page = (gpu - GpuBase) / PageBytes;
+        const auto found = device_of.find(page);
+        if (found == device_of.end()) {
+            return std::nullopt;
+        }
+        return DeviceBase + found->second * PageBytes + skew;
+    }
+    bool Readable(std::uint64_t address, std::uint64_t words) {
+        ++calls.readable;
+        if ((address & 3) != 0) {
+            return false;
+        }
+        for (std::uint64_t byte = 0; byte < words * 4; byte += 4) {
+            if (!Mapped(address + byte) || unreadable.contains((address + byte - GpuBase) / PageBytes)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    void ReadUnsafe(std::uint64_t address, std::span<Word> words) {
+        ++calls.read_unsafe;
+        Read(address, words);
+    }
+    void Drain() {
+        ++calls.drains;
+        for (const Entry& entry : pending) {
+            Apply(entry);
+        }
+        pending.clear();
+    }
+    void FlushPages(std::uint64_t address, std::uint64_t bytes) {
+        ++calls.flushes;
+        flushed.push_back({address, bytes});
+    }
+    bool ReadSafe(std::uint64_t address, std::span<Word> words) {
+        ++calls.read_safe;
+        if (fail_reads || !Readable(address, words.size())) {
+            return false;
+        }
+        Read(address, words);
+        return true;
+    }
+    std::uint64_t Position() {
+        ++calls.positions;
+        return position;
+    }
+    void OnDifference(std::uint64_t address, std::size_t index, Word candidate, Word drained) {
+        differences.push_back({address, index, candidate, drained});
+    }
+
+    // ---- The entries ----
+    struct Entry {
+        enum Kind { Store, Scatter } kind;
+        std::uint64_t gpu; // Store: the address; Scatter: the page it writes into
+        Word value;
+        std::uint64_t seed;
+    };
+    /// The words a read would return if the back ran everything first.
+    std::vector<Word> Expected(std::uint64_t address, std::size_t count) const {
+        Model copy = *this;
+        copy.Drain();
+        std::vector<Word> words(count);
+        copy.Read(address, words);
+        return words;
+    }
+    void Apply(const Entry& entry) {
+        if (entry.kind == Entry::Store) {
+            if (Mapped(entry.gpu)) {
+                memory[(DeviceAddress(entry.gpu) - DeviceBase) / 4] = entry.value;
+            }
+            return;
+        }
+        // A scatter: a draw's shader, a dispatch, a DMA: some words of the page change.
+        std::mt19937_64 rng{entry.seed};
+        const auto page = entry.gpu;
+        for (int i = 0; i < 6; ++i) {
+            const auto word = rng() % (PageBytes / 4);
+            if (const auto gpu = GpuBase + page * PageBytes + word * 4; Mapped(gpu)) {
+                memory[(DeviceAddress(gpu) - DeviceBase) / 4] = static_cast<Word>(rng());
+            }
+        }
+    }
+    void Send(const Entry& entry) {
+        ++position;
+        pending.push_back(entry);
+    }
+    void SendNothing() {
+        ++position;
+    }
+    void Remap(std::uint64_t a, std::uint64_t b) {
+        if (device_of.contains(a) && device_of.contains(b)) {
+            std::swap(device_of[a], device_of[b]);
+        }
+        ++generation;
+    }
+    void Unmap(std::uint64_t page) {
+        device_of.erase(page);
+        ++generation;
+    }
+    void Map(std::uint64_t page, std::uint64_t device) {
+        device_of[page] = device;
+        ++generation;
+    }
+
+    bool Mapped(std::uint64_t gpu) const {
+        return device_of.contains((gpu - GpuBase) / PageBytes);
+    }
+    std::uint64_t DeviceAddress(std::uint64_t gpu) const {
+        return DeviceBase + device_of.at((gpu - GpuBase) / PageBytes) * PageBytes + (gpu & (PageBytes - 1));
+    }
+    void Read(std::uint64_t address, std::span<Word> words) const {
+        for (std::size_t i = 0; i < words.size(); ++i) {
+            words[i] = memory.at((DeviceAddress(address + i * 4) - DeviceBase) / 4);
+        }
+    }
+
+    struct Calls {
+        int generation{}, translations{}, readable{}, read_unsafe{}, drains{}, flushes{}, read_safe{}, positions{};
+    } calls;
+    struct Difference {
+        std::uint64_t address;
+        std::size_t index;
+        Word candidate, drained;
+    };
+    std::vector<Difference> differences;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> flushed;
+    std::map<std::uint64_t, std::uint64_t> device_of;
+    std::vector<Word> memory;
+    std::set<std::uint64_t> unreadable; ///< pages that translate but that ReadMacroMemory refuses (reserved, sparse)
+    std::vector<Entry> pending;
+    std::uint64_t generation{1};
+    std::uint64_t position{100};
+    bool fail_reads{false};
+    std::uint64_t skew{0}; ///< a page that translates to an address that is not page aligned
+};
+
+/// The notes the front makes for each entry it sends, through the real Mechanism.
+struct Front {
+    Model model;
+    Md::Mechanism mech;
+    explicit Front(Mode mode, std::size_t write_cells = 1 << 10, std::size_t page_cells = 1 << 6)
+        : mech(mode, false, write_cells, page_cells) {}
+
+    void Upload(std::uint64_t gpu, Word value) {
+        model.Send({Model::Entry::Store, gpu, value, 0});
+        mech.NoteUpload(model, gpu, value, model.position);
+    }
+    void Report(std::uint64_t gpu, std::uint64_t bytes) {
+        for (std::uint64_t i = 0; i < bytes; i += 4) { // the report's own bytes, whatever they are
+            model.pending.push_back({Model::Entry::Store, gpu + i, 0xaaaa0000u + static_cast<Word>(i), 0});
+        }
+        ++model.position;
+        mech.NoteWrite(model, gpu, bytes, model.position);
+    }
+    /// A semaphore of the puller: the same bytes land when the back runs the entry.
+    void Semaphore(std::uint64_t gpu, std::uint64_t bytes) {
+        for (std::uint64_t i = 0; i < bytes; i += 4) {
+            model.pending.push_back({Model::Entry::Store, gpu + i, 0xbbbb0000u + static_cast<Word>(i), 0});
+        }
+        ++model.position;
+        Md::NoteSemaphoreWrite(mech, model, gpu, bytes, model.position);
+    }
+    void Dispatch(std::uint64_t page, std::uint64_t seed) {
+        model.Send({Model::Entry::Scatter, page, 0, seed});
+        mech.NoteDispatch(model.position);
+    }
+    void Unranged(std::uint64_t page, std::uint64_t seed) {
+        model.Send({Model::Entry::Scatter, page, 0, seed});
+        mech.NoteUnranged(model.position);
+    }
+    void Draw() {
+        model.SendNothing();
+    }
+    /// A shader wrote (a draw, no note) and a host-level wait made it visible.
+    void ShaderWriteThenWait(std::uint64_t page, std::uint64_t seed) {
+        model.Send({Model::Entry::Scatter, page, 0, seed});
+        mech.NoteHostWait();
+    }
+    bool Read(std::uint64_t address, std::span<Word> words) {
+        return Md::AnswerRead(&mech, model, address, words);
+    }
+    std::vector<Word> ReadWords(std::uint64_t address, std::size_t count) {
+        std::vector<Word> words(count);
+        CHECK(Read(address, words));
+        return words;
+    }
+};
+
+std::uint64_t Gpu(std::uint64_t page, std::uint64_t offset = 0) {
+    return GpuBase + page * PageBytes + offset;
+}
+} // namespace
+
+TEST_CASE("Macro read md: drain creates no mechanism and the read is the drained read", "[macro-read-md]") {
+    CHECK_FALSE(Md::Runs(Mode::Drain));
+    CHECK(Md::Runs(Mode::Verify));
+    CHECK(Md::Runs(Mode::Snapshot));
+    Model model;
+    model.Send({Model::Entry::Store, Gpu(1, 8), 77, 0});
+    std::vector<Word> words(2);
+    CHECK(Md::AnswerRead(nullptr, model, Gpu(1, 8), words));
+    CHECK(words[0] == 77);
+    // Exactly what the code did before the mechanism: drain, then ReadMacroMemory. Nothing else was asked of the engine.
+    CHECK(model.calls.drains == 1);
+    CHECK(model.calls.read_safe == 1);
+    CHECK(model.calls.generation == 0);
+    CHECK(model.calls.translations == 0);
+    CHECK(model.calls.readable == 1); // the one inside ReadSafe of the model
+    CHECK(model.calls.positions == 0);
+    CHECK(model.calls.flushes == 0);
+    CHECK(model.calls.read_unsafe == 0);
+    model.fail_reads = true;
+    CHECK_FALSE(Md::AnswerRead(nullptr, model, Gpu(1, 8), words));
+}
+
+TEST_CASE("Macro read md: the first read drains, flushes the whole pages and takes the snapshot; the next is a hit",
+          "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.model.Send({Model::Entry::Store, Gpu(2, 0x40), 5, 0}); // pending, not noted: before the snapshot
+    CHECK(f.ReadWords(Gpu(2, 0x40), 2)[0] == 5);
+    CHECK(f.model.calls.drains == 1);
+    REQUIRE(f.model.flushed.size() == 1);
+    CHECK(f.model.flushed[0] == std::pair<std::uint64_t, std::uint64_t>{Gpu(2), PageBytes});
+    CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::NoSnapshot)] == 1);
+    // The second read: no drain, no flush; the guest memory as it is.
+    CHECK(f.ReadWords(Gpu(2, 0x80), 4).size() == 4);
+    CHECK(f.model.calls.drains == 1);
+    CHECK(f.model.calls.flushes == 1);
+    CHECK(f.model.calls.read_unsafe == 1);
+    CHECK(f.mech.totals.hits == 1);
+    // A read across two pages flushes both, whole.
+    f.model.flushed.clear();
+    f.ReadWords(Gpu(3, PageBytes - 8), 4);
+    REQUIRE(f.model.flushed.size() == 1);
+    CHECK(f.model.flushed[0] == std::pair<std::uint64_t, std::uint64_t>{Gpu(3), 2 * PageBytes});
+}
+
+TEST_CASE("Macro read md: the reasons, in order", "[macro-read-md]") {
+    const auto snapped = [](Front& f) {
+        CHECK(f.ReadWords(Gpu(1), 8).size() == 8);
+        f.model.calls = {};
+        (void)f.mech.Take();
+    };
+    const auto miss = [](Front& f, Reason reason) {
+        std::vector<Word> words(8);
+        CHECK(f.Read(Gpu(1), words));
+        CHECK(f.model.calls.drains == 1);
+        CHECK(f.mech.totals.misses[static_cast<std::size_t>(reason)] == 1);
+        CHECK(f.mech.totals.hits + f.mech.totals.forwards == 0);
+    };
+    {   // Everything at once: the first reason that holds is the one counted.
+        Front f(Mode::Snapshot);
+        snapped(f);
+        f.model.Remap(6, 7); // pages nobody reads: only the generation moves
+        f.ShaderWriteThenWait(1, 9);
+        f.Unranged(1, 9);
+        f.Dispatch(1, 9);
+        f.Report(Gpu(1), 16);
+        miss(f, Reason::Generation);
+    }
+    {   // A host wait, then an unranged writer, a dispatch and a report.
+        Front f(Mode::Snapshot);
+        snapped(f);
+        f.ShaderWriteThenWait(1, 9);
+        f.Unranged(1, 9);
+        f.Dispatch(1, 9);
+        f.Report(Gpu(1), 16);
+        miss(f, Reason::Unranged);
+    }
+    {   // The unranged writer comes before the dispatch in the order of the reasons, whichever was sent first.
+        Front f(Mode::Snapshot);
+        snapped(f);
+        f.Dispatch(1, 9);
+        f.Unranged(1, 9);
+        f.Report(Gpu(1), 16);
+        miss(f, Reason::Unranged);
+    }
+    {
+        Front f(Mode::Snapshot);
+        snapped(f);
+        f.Dispatch(1, 9);
+        f.Upload(Gpu(1), 5);
+        f.Report(Gpu(1, 16), 16);
+        miss(f, Reason::Dispatch);
+    }
+    {   // A report on the words read is not an upload covering them.
+        Front f(Mode::Snapshot);
+        snapped(f);
+        f.Upload(Gpu(1), 5);
+        f.Report(Gpu(1, 16), 16);
+        std::vector<Word> words(8);
+        CHECK(f.Read(Gpu(1), words));
+        CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Written)] == 1);
+    }
+    {   // An upload over some of the words only.
+        Front f(Mode::Snapshot);
+        snapped(f);
+        f.Upload(Gpu(1), 5);
+        f.Upload(Gpu(1, 4), 6);
+        miss(f, Reason::Written);
+    }
+    {   // No snapshot: another page.
+        Front f(Mode::Snapshot);
+        snapped(f);
+        std::vector<Word> words(2);
+        CHECK(f.Read(Gpu(4), words));
+        CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::NoSnapshot)] == 1);
+    }
+}
+
+TEST_CASE("Macro read md: a forward is the newest upload of each word, and only when every word is covered",
+          "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.ReadWords(Gpu(1), 8);
+    f.model.calls = {};
+    f.Upload(Gpu(1, 0), 11);
+    f.Upload(Gpu(1, 4), 12);
+    f.Upload(Gpu(1, 0), 13); // the same word again: the newest wins
+    f.Upload(Gpu(1, 8), 14);
+    f.Upload(Gpu(1, 12), 15);
+    const auto words = f.ReadWords(Gpu(1), 4);
+    CHECK(words == std::vector<Word>{13, 12, 14, 15});
+    CHECK(f.model.calls.drains == 0);
+    CHECK(f.mech.totals.forwards == 1);
+    // One word of five not covered: not a forward.
+    f.Upload(Gpu(1, 0x20), 1);
+    f.Upload(Gpu(1, 0x24), 2);
+    f.Upload(Gpu(1, 0x28), 3);
+    f.Upload(Gpu(1, 0x2c), 4);
+    CHECK(f.ReadWords(Gpu(1, 0x20), 4) == std::vector<Word>{1, 2, 3, 4});
+    CHECK(f.mech.totals.forwards == 2);
+    CHECK(f.ReadWords(Gpu(1, 0x20), 5).size() == 5);
+    CHECK(f.mech.totals.forwards == 2);
+    CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Written)] == 1);
+    // A forward over two pages.
+    Front g(Mode::Snapshot);
+    g.ReadWords(Gpu(2, PageBytes - 8), 4);
+    g.Upload(Gpu(2, PageBytes - 8), 21);
+    g.Upload(Gpu(2, PageBytes - 4), 22);
+    g.Upload(Gpu(3, 0), 23);
+    g.Upload(Gpu(3, 4), 24);
+    CHECK(g.ReadWords(Gpu(2, PageBytes - 8), 4) == std::vector<Word>{21, 22, 23, 24});
+    CHECK(g.mech.totals.forwards == 1);
+}
+
+TEST_CASE("Macro read md: positions are strict, and a snapshot is replaced by a drained read", "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.ReadWords(Gpu(1), 4); // snapshot at 100
+    // An entry committed at the snapshot's position was drained by it: not newer.
+    f.mech.NoteDispatch(100);
+    f.mech.NoteUnranged(100);
+    f.model.calls = {};
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 0);
+    f.model.position = 101;
+    f.mech.NoteDispatch(101);
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 1); // a miss, then the snapshot is taken again at the position now
+    f.model.calls = {};
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 0);
+    // The same for an unranged writer and a noted write.
+    f.model.position = 120;
+    f.mech.NoteUnranged(120);
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 1);
+    f.model.calls = {};
+    f.mech.NoteWrite(f.model, Gpu(1), 16, 120);
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 0);
+    f.model.position = 121;
+    f.mech.NoteWrite(f.model, Gpu(1), 16, 121);
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 1);
+}
+
+TEST_CASE("Macro read md: a read over pages with snapshots of different positions uses the oldest", "[macro-read-md]") {
+    for (const bool older_first : {true, false}) {
+        INFO(older_first);
+        Front f(Mode::Snapshot);
+        f.model.position = 100;
+        f.ReadWords(Gpu(older_first ? 1 : 2), 2); // the page of the first words, snapshot at 100
+        f.model.position = 150;
+        f.mech.NoteDispatch(150);
+        f.model.position = 200;
+        f.ReadWords(Gpu(older_first ? 2 : 1), 2); // the other page, snapshot at 200: after the dispatch
+        f.model.calls = {};
+        std::vector<Word> across(4);
+        CHECK(f.Read(Gpu(1, PageBytes - 8), across));
+        CHECK(f.model.calls.drains == 1);
+        CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Dispatch)] == 1);
+    }
+}
+
+TEST_CASE("Macro read md: a host wait drops the snapshots taken before it, including at the same position",
+          "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.ReadWords(Gpu(1), 4);
+    f.model.calls = {};
+    f.mech.NoteHostWait(); // no entry was sent: the position did not move
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 1);
+    CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Unranged)] == 1);
+    f.model.calls = {};
+    f.ReadWords(Gpu(1), 4); // taken after the wait: valid
+    CHECK(f.model.calls.drains == 0);
+}
+
+TEST_CASE("Macro read md: a changed map generation, an unmapped page and an unaligned read take the drained path",
+          "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.ReadWords(Gpu(1), 4);
+    f.model.Remap(6, 7);
+    f.model.calls = {};
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 1);
+    CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Generation)] == 1);
+    // Unmapped: ReadSafe fails as the macro read does today; no snapshot.
+    f.model.Unmap(5);
+    std::vector<Word> words(2);
+    f.model.calls = {};
+    CHECK_FALSE(f.Read(Gpu(5), words));
+    CHECK(f.model.calls.drains == 1);
+    CHECK(f.mech.totals.untranslated == 1);
+    // Unaligned.
+    CHECK_FALSE(f.Read(Gpu(1, 2), words));
+    CHECK(f.mech.totals.untranslated == 2);
+    // A page that translates and that the checks of ReadMacroMemory refuse: not a decision, and the memory is not read.
+    f.model.unreadable.insert(2);
+    f.model.calls = {};
+    CHECK_FALSE(f.Read(Gpu(2), words));
+    CHECK(f.mech.totals.untranslated == 3);
+    CHECK(f.model.calls.read_unsafe == 0);
+    f.model.unreadable.clear();
+    // Nothing to read.
+    std::vector<Word> none;
+    CHECK(f.Read(Gpu(1), none));
+    CHECK(f.mech.totals.untranslated == 4);
+    // A failed drained read stores no snapshot.
+    Front g(Mode::Snapshot);
+    g.model.fail_reads = true;
+    CHECK_FALSE(g.Read(Gpu(1), words));
+    g.model.fail_reads = false;
+    g.model.calls = {};
+    g.ReadWords(Gpu(1), 2);
+    CHECK(g.model.calls.drains == 1);
+}
+
+TEST_CASE("Macro read md: a read that takes the drained path without a decision stores no snapshot", "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.ReadWords(Gpu(1), 4);
+    f.model.position = 101;
+    f.mech.NoteWrite(f.model, Gpu(1, 0x80), 16, 101); // a report on words the reads below do not touch
+    // An empty read after a real one: the segments of the real one are still in the scratch.
+    std::vector<Word> none;
+    CHECK(f.Read(Gpu(1), none));
+    // An unmapped read after it, and an unaligned one.
+    std::vector<Word> words(2);
+    CHECK_FALSE(f.Read(Gpu(1, 2), words));
+    f.model.calls = {};
+    f.ReadWords(Gpu(1, 0x80), 4);
+    CHECK(f.model.calls.drains == 1); // the report is still newer than the snapshot
+    CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Written)] == 1);
+}
+
+TEST_CASE("Macro read md: writers that do not translate or are not aligned are unranged", "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.ReadWords(Gpu(1), 4);
+    f.model.calls = {};
+    f.model.position = 101;
+    f.mech.NoteUpload(f.model, Gpu(1, 2), 1, 101); // unaligned
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 1);
+    f.model.calls = {};
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 0);
+    f.model.Unmap(6);
+    f.model.position = 103;
+    f.mech.NoteUpload(f.model, Gpu(6, 0), 1, 103); // not mapped
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 1);
+    f.model.calls = {};
+    f.ReadWords(Gpu(1), 4);
+    f.model.position = 104;
+    f.mech.NoteWrite(f.model, Gpu(6, 0), 16, 104); // a report on a page not mapped
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 1);
+    CHECK(f.mech.totals.unranged == 3);
+}
+
+TEST_CASE("Macro read md: sequential words cost one translation per page, and a new generation translates again",
+          "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.model.calls = {};
+    for (std::uint64_t word = 0; word < 64; ++word) {
+        f.mech.NoteUpload(f.model, Gpu(1, word * 4), static_cast<Word>(word), 101);
+    }
+    CHECK(f.model.calls.translations == 1);
+    CHECK(f.model.calls.generation == 64);
+    f.mech.NoteUpload(f.model, Gpu(2, 0), 1, 101);
+    CHECK(f.model.calls.translations == 2);
+    f.model.Remap(1, 2);
+    f.mech.NoteUpload(f.model, Gpu(1, 0), 1, 102);
+    CHECK(f.model.calls.translations == 3);
+    // The word lands on the device page the map had when it was noted, and the new map is used from then on.
+    f.mech.NoteUpload(f.model, Gpu(1, 4), 1, 103);
+    CHECK(f.model.calls.translations == 3);
+    // Two GPU pages that share a cell of the memo are two translations.
+    f.model.Map(1 + 256, 6);
+    f.model.calls = {};
+    f.mech.NoteUpload(f.model, Gpu(1, 0), 1, 104);
+    f.mech.NoteUpload(f.model, Gpu(1 + 256, 0), 1, 105);
+    f.mech.NoteUpload(f.model, Gpu(1, 0), 1, 106);
+    CHECK(f.model.calls.translations == 3);
+}
+
+TEST_CASE("Macro read md: a read is translated into one segment per GPU page, the generation read first", "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    std::vector<M::Segment> segments;
+    std::uint64_t generation = 0;
+    CHECK(f.mech.Translate(f.model, Gpu(1, PageBytes - 8), 4, segments, generation));
+    CHECK(generation == f.model.generation);
+    REQUIRE(segments.size() == 2);
+    CHECK(segments[0].address == f.model.DeviceAddress(Gpu(1, PageBytes - 8)));
+    CHECK(segments[0].words == 2);
+    CHECK(segments[1].address == f.model.DeviceAddress(Gpu(2)));
+    CHECK(segments[1].words == 2);
+    CHECK_FALSE(f.mech.Translate(f.model, Gpu(1, 2), 2, segments, generation)); // not aligned
+    CHECK(segments.empty());
+    f.model.Unmap(2);
+    CHECK_FALSE(f.mech.Translate(f.model, Gpu(1, PageBytes - 8), 4, segments, generation)); // the second page is not mapped
+}
+
+TEST_CASE("Macro read md: a page that translates to an address that is not page aligned is not followed", "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.model.skew = 0x800;
+    f.mech.NoteUpload(f.model, Gpu(1), 1, 101);
+    CHECK(f.mech.totals.unranged == 1);
+    CHECK(f.mech.totals.uploads == 0);
+    CHECK(f.ReadWords(Gpu(1), 2).size() == 2);
+    CHECK(f.mech.totals.untranslated == 1);
+}
+
+TEST_CASE("Macro read md: a ranged write over a page boundary is noted on both device pages", "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.ReadWords(Gpu(1, PageBytes - 16), 8);
+    f.model.calls = {};
+    f.mech.NoteWrite(f.model, Gpu(1, PageBytes - 8), 16, 101); // 8 bytes at the end of one page, 8 at the next
+    std::vector<Word> words(8);
+    CHECK(f.Read(Gpu(1, PageBytes - 16), words));
+    CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Written)] == 1);    // The words of each page alone are written too, and the words just outside the range are not.
+    std::vector<Word> second(2);
+    CHECK(f.Read(Gpu(2), second));
+    CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Written)] == 2);
+    f.model.position = 101;
+    std::vector<Word> outside(2);
+    f.model.calls = {};
+    CHECK(f.Read(Gpu(2, 8), outside));
+    CHECK(f.model.calls.drains == 0);
+}
+
+TEST_CASE("Macro read md: a collision in the table of noted writes is a miss", "[macro-read-md]") {
+    Front f(Mode::Snapshot, 4, 64);
+    f.ReadWords(Gpu(1), 4);
+    f.Report(Gpu(1), 16);
+    f.mech.NoteUpload(f.model, Gpu(1, 16), 1, 105); // the cell of the first word of the report
+    f.model.calls = {};
+    std::vector<Word> words(4);
+    CHECK(f.Read(Gpu(1), words));
+    CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Collision)] == 1);
+}
+
+TEST_CASE("Macro read md: verify returns the drained words, counts the differences and keeps the snapshot",
+          "[macro-read-md]") {
+    Front f(Mode::Verify);
+    f.ReadWords(Gpu(1), 4);
+    const auto taken = f.mech.totals;
+    CHECK(taken.misses[static_cast<std::size_t>(Reason::NoSnapshot)] == 1);
+    f.model.calls = {};
+    // A hit that is right: the candidate (the memory before the drain) is the drained read.
+    CHECK(f.ReadWords(Gpu(1), 4) == f.model.Expected(Gpu(1), 4));
+    CHECK(f.model.calls.drains == 1); // verify drains on a hit
+    CHECK(f.model.calls.read_unsafe == 1);
+    CHECK(f.mech.totals.hits == 1);
+    CHECK(f.mech.totals.checks == 1);
+    CHECK(f.mech.totals.differences == 0);
+    CHECK(f.model.differences.empty());
+    // A forward that is right.
+    f.Upload(Gpu(1, 0), 41);
+    f.Upload(Gpu(1, 4), 42);
+    CHECK(f.ReadWords(Gpu(1), 2) == std::vector<Word>{41, 42});
+    CHECK(f.mech.totals.forwards == 1);
+    CHECK(f.mech.totals.differences == 0);
+    // A hit whose candidate is stale: a draw wrote the word and nothing noted it (the hypothesis of 14 item 5 broken on
+    // purpose). The macro gets the DRAINED word, and the difference is counted and reported with both values.
+    f.model.Send({Model::Entry::Store, Gpu(1, 0x30), 99, 0});
+    const auto before = f.model.memory.at((f.model.DeviceAddress(Gpu(1, 0x30)) - DeviceBase) / 4);
+    CHECK(before != 99);
+    const auto words = f.ReadWords(Gpu(1, 0x2c), 3);
+    CHECK(words[1] == 99);
+    CHECK(f.mech.totals.differences == 1);
+    CHECK(f.mech.totals.differences_total == 1);
+    REQUIRE(f.model.differences.size() == 1);
+    CHECK(f.model.differences[0].address == Gpu(1, 0x2c));
+    CHECK(f.model.differences[0].index == 1);
+    CHECK(f.model.differences[0].candidate == before);
+    CHECK(f.model.differences[0].drained == 99);
+    // The window is taken, the process total stays.
+    CHECK(f.mech.Take().differences == 1);
+    CHECK(f.mech.totals.differences == 0);
+    CHECK(f.mech.totals.differences_total == 1);
+}
+
+TEST_CASE("Macro read md: a verify hit or forward does not refresh the snapshot", "[macro-read-md]") {
+    // The drained read of a hit flushes only the words read, so it says nothing about the other words of the page.
+    for (const bool forward : {false, true}) {
+        INFO(forward);
+        Front f(Mode::Verify);
+        f.ReadWords(Gpu(1), 4);          // snapshot at 100
+        f.Report(Gpu(1, 0x100), 16);     // a report on words not read below, noted at 101
+        if (forward) {
+            f.Upload(Gpu(1, 0), 1);
+            f.Upload(Gpu(1, 4), 2);
+        }
+        f.ReadWords(Gpu(1), forward ? 2 : 4);        // a hit or a forward; the position now is 101 or 103
+        f.model.calls = {};
+        f.ReadWords(Gpu(1, 0x100), 4);   // the report is newer than the original snapshot
+        CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Written)] == 1);
+        CHECK(f.mech.totals.differences == 0);
+    }
+}
+
+TEST_CASE("Macro read md: a snapshot cell taken by another page is a replacement, counted", "[macro-read-md]") {
+    Front f(Mode::Snapshot, 64, 2); // two page cells: the device pages 5 and 7 share one when the numbers fit
+    f.ReadWords(Gpu(0), 2);
+    f.ReadWords(Gpu(1), 2);
+    f.ReadWords(Gpu(2), 2);
+    f.ReadWords(Gpu(3), 2);
+    const auto totals = f.mech.Take();
+    CHECK(totals.pages == 2);
+    CHECK(totals.replaced >= 2);
+}
+
+TEST_CASE("Macro read md: the mechanism answers like the drained read over random sequences", "[macro-read-md]") {
+    // The oracle: whenever the mechanism answers without the drain (a hit or a forward), the words are those the drained
+    // read returns in the model (every pending entry applied, in order, through the map of that moment).
+    std::uint64_t answered = 0, forwarded = 0, drained = 0;
+    for (std::uint64_t seed = 1; seed <= 300; ++seed) {
+        std::mt19937_64 rng{seed};
+        const Mode mode = seed % 3 == 0 ? Mode::Verify : Mode::Snapshot;
+        const bool tiny = seed % 4 == 0; // small tables: collisions and replacements
+        Front f(mode, tiny ? 16 : 1 << 10, tiny ? 4 : 1 << 6);
+        std::uint64_t forwards_before = 0;
+        for (int step = 0; step < 400; ++step) {
+            const auto page = rng() % PageCount;
+            const auto word = rng() % 6;       // a few words of the page: the same words come back
+            const auto address = Gpu(page, word * 4);
+            switch (rng() % 32) {
+            case 0: case 1: case 2: case 3: case 4: case 5: { // uploads, one to five words
+                const auto count = 1 + rng() % 5;
+                const auto value = static_cast<Word>(rng());
+                f.model.Send({Model::Entry::Store, address, value, 0});
+                f.mech.NoteUpload(f.model, address, value, f.model.position);
+                for (std::uint64_t i = 1; i < count; ++i) {
+                    const auto more = static_cast<Word>(rng());
+                    f.model.pending.push_back({Model::Entry::Store, address + i * 4, more, 0});
+                    f.mech.NoteUpload(f.model, address + i * 4, more, f.model.position);
+                }
+                break;
+            }
+            case 6: case 7:
+                f.Report(Gpu(page, (word / 4) * 16), 16);
+                break;
+            case 8:
+                f.Semaphore(address, rng() % 2 == 0 ? 4 : 16);
+                break;
+            case 9:
+                f.Dispatch(page, rng());
+                break;
+            case 10:
+                f.Unranged(page, rng());
+                break;
+            case 11:
+                f.ShaderWriteThenWait(page, rng());
+                break;
+            case 12: case 13:
+                f.Draw();
+                break;
+            case 14:
+                if (rng() % 2 == 0) {
+                    f.model.Remap(rng() % PageCount, rng() % PageCount);
+                }
+                break;
+            case 15:
+                if (rng() % 4 == 0) {
+                    f.model.Unmap(page);
+                } else if (!f.model.Mapped(Gpu(page))) {
+                    f.model.Map(page, rng() % PageCount);
+                }
+                break;
+            default: { // reads: aligned or not, across pages or not, mapped or not
+                const auto count = 1 + rng() % 8;
+                const auto at = rng() % 32 == 0 ? address + 2 : address + (rng() % 4 == 0 ? PageBytes - 8 - word * 4 : 0);
+                std::vector<Word> got(count);
+                std::vector<Word> expected;
+                const bool readable = f.model.Readable(at, count);
+                if (readable) {
+                    expected = f.model.Expected(at, count);
+                }
+                const auto drains_before = f.model.calls.drains;
+                const bool ok = f.Read(at, got);
+                CHECK(ok == readable);
+                if (ok) {
+                    REQUIRE(got == expected);
+                    if (f.model.calls.drains == drains_before) {
+                        ++answered;
+                    } else {
+                        ++drained;
+                    }
+                }
+                break;
+            }
+            }
+            if (f.mech.totals.forwards > forwards_before) {
+                forwarded += f.mech.totals.forwards - forwards_before;
+                forwards_before = f.mech.totals.forwards;
+            }
+        }
+        if (mode == Mode::Verify) {
+            // The decisions are those of snapshot, and the candidate was never different from the drained words.
+            CHECK(f.mech.totals.differences == 0);
+        }
+    }
+    // The sequences do reach the paths that are checked.
+    CHECK(answered > 2000);
+    CHECK(forwarded > 50);
+    CHECK(drained > 2000);
+}
+
+TEST_CASE("Macro read md: verify and snapshot decide the same on the same sequence", "[macro-read-md]") {
+    for (std::uint64_t seed = 1; seed <= 100; ++seed) {
+        Md::Totals totals[2];
+        for (int run = 0; run < 2; ++run) {
+            std::mt19937_64 rng{seed};
+            Front f(run == 0 ? Mode::Snapshot : Mode::Verify, 1 << 8, 1 << 4);
+            for (int step = 0; step < 300; ++step) {
+                const auto page = rng() % PageCount;
+                const auto address = Gpu(page, (rng() % 6) * 4);
+                switch (rng() % 8) {
+                case 0: case 1:
+                    f.Upload(address, static_cast<Word>(rng()));
+                    break;
+                case 2:
+                    f.Report(address & ~15ull, 16);
+                    break;
+                case 3:
+                    f.Dispatch(page, rng());
+                    break;
+                case 4:
+                    f.Draw();
+                    break;
+                default:
+                    f.ReadWords(address, 1 + rng() % 4);
+                    break;
+                }
+            }
+            totals[run] = f.mech.Take();
+        }
+        CHECK(totals[0].hits == totals[1].hits);
+        CHECK(totals[0].forwards == totals[1].forwards);
+        CHECK(totals[0].misses == totals[1].misses);
+        CHECK(totals[1].checks == totals[1].hits + totals[1].forwards);
+        CHECK(totals[1].differences == 0);
+    }
+}
+
+TEST_CASE("Macro read md: an entry to another engine is a dispatch, an unranged writer or nothing", "[macro-read-md]") {
+    using Engine = VideoCommon::DrawPathStats::EngineClass;
+    const auto after = [](Engine engine) {
+        Front f(Mode::Snapshot);
+        f.ReadWords(Gpu(1), 4);
+        Md::NoteEngineEntry(f.mech, engine, 101);
+        f.model.calls = {};
+        f.ReadWords(Gpu(1), 4);
+        return f.model.calls.drains == 1 ? f.mech.totals.misses : decltype(f.mech.totals.misses){};
+    };
+    CHECK(after(Engine::Maxwell3D)[static_cast<std::size_t>(Reason::Dispatch)] == 0);
+    CHECK(after(Engine::Maxwell3D)[static_cast<std::size_t>(Reason::Unranged)] == 0);
+    CHECK(after(Engine::Compute)[static_cast<std::size_t>(Reason::Dispatch)] == 1);
+    for (const Engine engine : {Engine::Dma, Engine::TwoD, Engine::Other, Engine::Unknown}) {
+        INFO(static_cast<int>(engine));
+        CHECK(after(engine)[static_cast<std::size_t>(Reason::Unranged)] == 1);
+    }
+}
+
+TEST_CASE("Macro read md: a semaphore of the puller is a ranged write of 4 or 16 bytes", "[macro-read-md]") {
+    for (const std::uint64_t bytes : {4u, 16u}) {
+        INFO(bytes);
+        for (std::uint64_t word = 0; word < 4; ++word) {
+            Front f(Mode::Snapshot);
+            f.ReadWords(Gpu(1), 8);
+            f.model.position = 101;
+            Md::NoteSemaphoreWrite(f.mech, f.model, Gpu(1, 4), bytes, 101);
+            f.model.calls = {};
+            std::vector<Word> got(1);
+            f.Read(Gpu(1, 4 + word * 4), got);
+            CHECK((f.model.calls.drains == 1) == (word * 4 < bytes));
+        }
+    }
+}
+
+TEST_CASE("Macro read md: publish, take and the line", "[macro-read-md]") {
+    Front f(Mode::Verify);
+    f.ReadWords(Gpu(1), 4);                       // miss: no snapshot
+    f.Upload(Gpu(1, 0), 1);
+    f.Report(Gpu(1, 0x100), 16);
+    f.ReadWords(Gpu(1), 1);                       // forward
+    f.ReadWords(Gpu(1, 0x40), 2);                 // hit
+    f.model.Send({Model::Entry::Store, Gpu(1, 0x50), 7, 0});
+    f.ReadWords(Gpu(1, 0x4c), 3);                 // a hit whose candidate differs
+    std::vector<Word> odd(1);
+    f.Read(Gpu(1, 2), odd);                        // untranslated
+    Md::Counters counters;
+    Md::Publish(f.mech, counters);
+    const Md::Totals t = Md::TakeCounters(counters);
+    CHECK(t.reads == 5);
+    CHECK(t.hits == 2);
+    CHECK(t.forwards == 1);
+    CHECK(t.untranslated == 1);
+    CHECK(t.misses[static_cast<std::size_t>(Reason::NoSnapshot)] == 1);
+    CHECK(t.checks == 3);
+    CHECK(t.differences == 1);
+    CHECK(t.differences_total == 1);
+    CHECK(t.uploads == 1);
+    CHECK(t.writes == 1);
+    CHECK(t.pages == 1);
+    CHECK(t.mode == Mode::Verify);
+    const Md::Totals again = Md::TakeCounters(counters);
+    CHECK(again.reads == 0);
+    CHECK(again.pages == 1);
+    CHECK(again.differences_total == 1);
+
+    Md::Totals w;
+    w.mode = Mode::Snapshot;
+    w.reads = 1000;
+    w.words = 2500;
+    w.hits = 600;
+    w.forwards = 100;
+    w.untranslated = 30;
+    w.misses[static_cast<std::size_t>(Reason::NoSnapshot)] = 10;
+    w.misses[static_cast<std::size_t>(Reason::Generation)] = 20;
+    w.misses[static_cast<std::size_t>(Reason::Unranged)] = 30;
+    w.misses[static_cast<std::size_t>(Reason::Dispatch)] = 40;
+    w.misses[static_cast<std::size_t>(Reason::Collision)] = 50;
+    w.misses[static_cast<std::size_t>(Reason::Written)] = 120;
+    w.uploads = 5000;
+    w.writes = 70;
+    w.unranged = 80;
+    w.pages = 12;
+    w.replaced = 3;
+    w.checks = 700;
+    w.differences = 4;
+    w.differences_total = 9;
+    const std::string line = Md::FormatMacroMd(w, 10.0);
+    CHECK(line.rfind("Macro memory reads (MD, draw-path-plan 14.3; macro_memory_reads=snapshot): reads 100/s, 2.5 words each; "
+                     "answered without the drain: hits 60/s, forwards 10/s; drained: misses 27/s (no snapshot 1/s, map "
+                     "generation 2/s, unranged writer or host wait since 3/s, compute dispatch since 4/s, table collision "
+                     "5/s, noted write that is not an upload over all the words 12/s), not translatable, unaligned or empty "
+                     "3/s; noted per s: upload words 500/s, other ranged writes 7/s, unranged 8/s; snapshot pages 12 (3 "
+                     "replaced by another page)",
+                     0) == 0);
+    CHECK_FALSE(Contains(line, "verify:"));
+    w.mode = Mode::Verify;
+    const std::string verify = Md::FormatMacroMd(w, 10.0);
+    CHECK(Contains(verify, "macro_memory_reads=verify"));
+    CHECK(Contains(verify, "; verify: checks 70/s, reads with different words 4 in the window and 9 in the process"));
+    CHECK(Contains(Md::FormatMacroMd(Md::Totals{}, 10.0), "reads 0/s, 0.0 words each"));
+}
+
+TEST_CASE("Macro read md: reset starts the positions again and keeps the process total", "[macro-read-md]") {
+    Front f(Mode::Verify);
+    f.ReadWords(Gpu(1), 4);
+    f.model.Send({Model::Entry::Store, Gpu(1, 0x30), 99, 0});
+    f.ReadWords(Gpu(1, 0x2c), 3);
+    CHECK(f.mech.totals.differences_total == 1);
+    f.mech.NoteUpload(f.model, Gpu(3), 1, 120);
+    f.model.calls = {};
+    f.mech.NoteUpload(f.model, Gpu(3), 1, 120);
+    CHECK(f.model.calls.translations == 0); // the memo has the page
+    f.mech.Reset();
+    f.mech.NoteUpload(f.model, Gpu(3), 1, 120);
+    CHECK(f.model.calls.translations == 1); // a new session translates again
+    CHECK(f.mech.totals.reads == 0);
+    CHECK(f.mech.totals.differences_total == 1);
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::NoSnapshot)] == 1); // no snapshot any more
+    CHECK(f.mech.totals.hits == 0);
+}
