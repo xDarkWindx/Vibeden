@@ -36,7 +36,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
-| S17 | formas recusadas no PRAGMATA e no Kirby Air Riders (log e dump de 2026-11-15): SUST 1D array, TEX.UR 3D, ATOMG com deslocamento, STL/LDL de 64 e 128 bits, RET com cópia do link por `IMAD.MOV`, MATCH em P6, TEX bindless RGBA, TEX.UR com profundidade e LOD, TLD4.UR com bit 90, TMML.UR (`0xf69`) | `entregue`; falta o parecer do revisor e a rodada do Windows (`windows-pending.md`); fora: `0x367`, 2 recusas da reserva, `0x34e` | S17 |
+| S17 | formas recusadas no PRAGMATA e no Kirby Air Riders (log e dump de 2026-11-15): SUST 1D array, TEX.UR 3D, ATOMG com deslocamento, STL/LDL de 64 e 128 bits, RET com cópia do link por `IMAD.MOV`, MATCH em P6, TEX bindless RGBA e array 2D, TEX.UR com profundidade e LOD, TLD4.UR com bit 90, TMML.UR (`0xf69`), TLD.B (`0x367`, do Lichii) | `entregue`; falta o parecer do revisor e a rodada do Windows (`windows-pending.md`); fora: 2 recusas da reserva (`0x805`, `0x820`) | S17.1 a S17.3 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -6418,4 +6418,19 @@ commitado). Aceitação: nós 441, o Lichii 442.
 **O que só o Lichii recusa, fora das formas novas:** 2 programas do Kirby (`11cc8d9a00`, `11cc8dba00`) com "no
 unconditional EXIT" e o erro um passo depois do fim do arquivo, embora a última instrução seja um EXIT incondicional;
 **hipótese:** artefato do dump cortado logo após o EXIT, no lado do Lichii. Não investigado.
+
+### S17.3 Relato: porte do `0x367` e do TEX.B array 2D, e o dump no zip (sessão do usuário, 2026-11-15; `218620f`)
+
+- **Porte direto** do `zortos293/lichii` `nx2` `e30c43d` (`lower_to_maxwell.h`, `case 0x367` e o caminho geral do TEX
+  para o `0x361`): `texture_fetch.h` `LowerBindlessTexelFetch` e o ramo ARRAY_2D de `texture_sample.h`
+  `LowerBindlessCubeSample`. Valores (camada, x | y, handle), coordenadas em R250.., handle em R246. **Palavras Maxwell
+  idênticas às do Lichii** nas quatro palavras reais. Diferença nossa: os destinos também ficam abaixo de R246, como os
+  operandos. Só a forma pedida (implícito ou LZ; sem offsets, profundidade, LOD explícito nem meio-float).
+- **Dump novo:** 443 de 445 recusados passam a baixar; sobram as 2 da reserva (o Lichii as aceita: próximo item).
+- **Zip:** a chegada `2026-11-15-jogos-e2787ab` entrou inteira (teto de 50 MiB pelo usuário; 48,8 MiB). Com os `.env`
+  novos, a impressão digital (`fingerprint.sh write`) cobre 2.941 programas, 2.837 com módulo SPIR-V: **todos os
+  programas das chegadas novas traduzem e emitem** (Kirby, Bananza, Pokopia, PRAGMATA, Mario Tennis); os 104 sem módulo
+  são os antigos do Ocarina sem `.env` atual, como antes. No lowering, 5.631 de 5.633.
+- **Rodou:** caso novo "Native bindless array 2D fetch and sample…" (3 formas, 21 asserções); mutações 6/6;
+  `fingerprint.sh check` OK antes da troca do zip e `write` depois; `msvc-check` 0 achados. **Não rodou:** Windows.
 
