@@ -62,6 +62,11 @@ public:
     // Enhanced platform-specific initialization
     void InitializePlatformSpecific();
 
+    /// docs/unified-memory-plan.md 4 (UM-0), guest_memory_import=probe: tries to import the emulated physical memory
+    /// (the backing of Common::HostMemory) as a buffer and logs the result; nothing renders from it. Called once by
+    /// VideoCore::CreateGPU, after the constructor and before the renderer is bound to the GPU.
+    void ProbeGuestMemoryImport(const u8* backing, size_t backing_size) noexcept;
+
 private:
     void InterpolateFrames(Frame* prev_frame, Frame* curr_frame);
     Frame* previous_frame = nullptr;  // Store the previous frame for interpolation

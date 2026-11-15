@@ -9,6 +9,8 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
+#include "core/device_memory.h"
+#include "core/policy_registry.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/graphics_context.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
@@ -32,8 +34,16 @@ std::unique_ptr<VideoCore::RendererBase> CreateRenderer(Core::System& system, Co
     case Settings::RendererBackend::OpenGL_SPIRV:
         return std::make_unique<OpenGL::RendererOpenGL>(emu_window, device_memory, gpu, std::move(context));
 #endif
-    case Settings::RendererBackend::Vulkan:
-        return std::make_unique<Vulkan::RendererVulkan>(emu_window, device_memory, gpu, std::move(context));
+    case Settings::RendererBackend::Vulkan: {
+        auto renderer = std::make_unique<Vulkan::RendererVulkan>(emu_window, device_memory, gpu, std::move(context));
+        if (Core::Policy::Session().guest_memory_import_probe) {
+            // docs/unified-memory-plan.md 4 (UM-0): once, with the device, allocator and scheduler built and before the
+            // renderer is bound to the GPU, so before any guest frame.
+            auto& backing = system.DeviceMemory().buffer;
+            renderer->ProbeGuestMemoryImport(backing.BackingBasePointer(), backing.BackingSize());
+        }
+        return renderer;
+    }
     case Settings::RendererBackend::Null:
         return std::make_unique<Null::RendererNull>(emu_window, gpu, std::move(context));
     default:
