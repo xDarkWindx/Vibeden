@@ -1729,6 +1729,23 @@ lascas pretas do lado de onde a cena sai. O que isso ensina a um draw guardado:
 7. **O nome diz o que é.** Lá a política não se chama `exact` enquanto houver limite declarado, e cada limite tem
    contador. O mesmo aqui: o modo que pula releitura diz que pula, e conta quando age.
 
+### V10.7 As sondas da medida rodam no nível 1 e custam ~4 FPS no FE (planejador, 2026-11-15; classe localizada: só estatística)
+
+**Medido pelo usuário (relato e captura, 2026-11-15, uma partida por braço):** FE na praça em `73a8ed95`, sem
+estatísticas, 22 FPS; com `EDEN_BACK_THREAD_STATS=1`, ~18 (a mesma queda em `ef6f5b9` e `49fb2da`). Antes da V10.3 o
+nível 1 custava ~1 FPS (o `547225b` deu 20,1 em `base`).
+**Causa (verificado no código):** as sondas da V10.3 e do DP0 rodam com `BackStats::Enabled()`, que só sabe ligado ou
+desligado; o nível e os grupos decidem só quais linhas imprimem (`back_thread_stats.h`, comentário de `mode`). Assim o
+nível 1 paga, em todo draw, os hashes de handles e de bancos de textura e dos bytes de uniforme e a simulação de guardar
+1 a 8 draws por pipeline (`vk_graphics_pipeline.cpp`, `measure = Enabled()`; `buffer_cache.h`, 1be0831 e 3d37ebe com
+003ab3e), e, por método do 3D ou por lote, os tempos e contagens de 4830ed5, e32891d e e1cd918. Antes, o nível 1 eram
+carimbos de tempo e contadores; agora há hash de KiB por draw.
+**Correção:** uma sonda só roda quando a linha que ela alimenta imprime. `BackStats` ganha uma consulta lida uma vez por
+processo (como `mode`), por grupo e nível, a partir da mesma seleção de `LinePrints`, e as sondas da V10.3, do DP0 e da
+correção do hash usam a da sua linha (`STATS_LINE` de cada uma diz grupo e nível) no lugar de `Enabled()`. O nível 1
+volta a ter só o que as 6 linhas de desempenho usam. Teste no `back-stats-harness`: com a seleção `1`, as consultas
+dessas linhas são falsas; com `3` ou com o grupo, verdadeiras (mutação: usar `Enabled()` derruba). **Medida:** FE na
+praça, mesmo build, `play` contra `base`: a diferença volta a ~1 FPS.
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
 O braço novo é a ponta da `speed` na segunda árvore (`vibeden.ps1 pai -Commit <ponta>`); o braço antigo é o `dev` que
