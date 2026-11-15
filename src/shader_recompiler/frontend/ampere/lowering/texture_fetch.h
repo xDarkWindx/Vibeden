@@ -368,7 +368,9 @@ inline Outcome LowerSurfaceLoad(Context& ctx) {
     return Outcome::Lowered;
 }
 
-/// 0xb9b: SUST.P.2D/array/3D.IGN, all four channels or R alone.
+/// 0xb9b: SUST.P.1D-array/2D/array/3D.IGN, all four channels or R alone. The dimension field is the SM70 image one
+/// (1D 0, buffer 1, 1D array 2, 2D 3, 2D array 4, 3D 5), the same values as Maxwell's SUST at bits 33-35; the 1D
+/// array reads x and the layer from the coordinate pair, as Maxwell's ARRAY_1D does.
 inline Outcome LowerSurfaceStore(Context& ctx) {
     const u32 binding = ctx.insn.Bits(54, 5), offset = ctx.insn.Bits(40, 14);
     const u32 data = ctx.Reg(32), coordinate = ctx.Reg(24);
@@ -376,8 +378,9 @@ inline Outcome LowerSurfaceStore(Context& ctx) {
     const bool strong = (ctx.insn.words[2] & ~0xf00U) == 0x0010a000;
     const u32 store_mask = (ctx.insn.words[2] >> 8) & 15;
     if ((!strong && (ctx.insn.words[2] & ~0xf00U) != 0x00100000) || (store_mask != 15 && store_mask != 1) ||
-        (dimension != 3 && dimension != 4 && dimension != 5) ||
-        binding >= 18 || offset > 0x1fff || ctx.insn.Bits(59, 2) || data > 252 || coordinate > (dimension == 3 ? 253U : 252U))
+        (dimension != 2 && dimension != 3 && dimension != 4 && dimension != 5) ||
+        binding >= 18 || offset > 0x1fff || ctx.insn.Bits(59, 2) || data > 252 ||
+        coordinate > (dimension == 2 || dimension == 3 ? 253U : 252U))
         return ctx.Fail("native formatted surface store mode");
     const bool bindless = ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding;
     if (bindless) {

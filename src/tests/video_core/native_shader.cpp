@@ -4242,6 +4242,42 @@ TEST_CASE("Native formatted surface stores retain coordinates channels and descr
 }
 
 
+TEST_CASE("Native formatted surface stores to a 1D array read x and the layer from the coordinate pair", "[native-shader]") {
+    // Real word 04007b9b 40000800 00100f00 (PRAGMATA compute 1ae3649100@90): SUST.P.1D-array (dimension 2), RGBA from
+    // R0..R3, coordinate pair R4 (x) and R5 (layer), descriptor at word 8 of bank 0.
+    const std::array<Native, 2> input{{{{0x04007b9b, 0x40000800, 0x00100f00, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    u32 writes{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() != IR::Opcode::BoundImageWrite) continue;
+        REQUIRE(inst.Arg(0).U32() == 32);
+        REQUIRE(inst.Flags<IR::TextureInstInfo>().type.Value() == Shader::TextureType::ColorArray1D);
+        const auto* coordinates = inst.Arg(1).Inst();
+        REQUIRE(coordinates->Arg(0).Inst()->Arg(0).Reg() == IR::Reg::R4);
+        const auto* layer = coordinates->Arg(1).Inst();
+        REQUIRE(layer->GetOpcode() == IR::Opcode::BitFieldUExtract);
+        REQUIRE(layer->Arg(0).Inst()->Arg(0).Reg() == IR::Reg::R5);
+        const auto* color = inst.Arg(2).Inst();
+        for (u32 component = 0; component < 4; ++component)
+            REQUIRE(static_cast<u32>(color->Arg(component).Inst()->Arg(0).Reg()) == component);
+        ++writes;
+    }
+    REQUIRE(writes == 1);
+    // A pair at the top of the file stays refused (the register reserve refuses it before the form's own pair guard,
+    // which is the 2D one), and the 1D and buffer dimensions stay refused.
+    auto high = input;
+    high[0].words[0] = (high[0].words[0] & 0x00ffffffU) | (254U << 24);
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(high));
+    for (u32 dimension : {0U, 1U}) {
+        auto other = input;
+        other[0].words[1] = (other[0].words[1] & ~(7U << 29)) | (dimension << 29);
+        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(other));
+    }
+}
+
+
 TEST_CASE("Native predicated predicate copies retain their guard and source", "[native-shader]") {
     const std::array<Native, 2> input{{{{0x0000281c, 0, 0x01f0f070, 0}}, VertexTransform.back()}};
     const auto lowered = Shader::Ampere::LowerToMaxwell(input);

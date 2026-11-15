@@ -369,19 +369,21 @@ inline Outcome LowerBindlessCubeSample(Context& ctx) {
     return Outcome::Lowered;
 }
 
-/// 0xf60: Scalar 2D, array-2D or cube sample with a uniform bindless descriptor handle.
+/// 0xf60: Scalar 2D, 3D, array-2D or cube sample with a uniform bindless descriptor handle.
 inline Outcome LowerUniformHandleSample(Context& ctx) {
     const u32 a = ctx.Reg(24), b = ctx.Reg(32);
     const u32 handle = ctx.UniformRegister(ctx.insn.Bits(40, 6));
     const u32 mask = ctx.insn.Bits(72, 4), count = std::popcount(mask), second = ctx.Reg(64);
     const u32 sample_lod = ctx.insn.Bits(87, 3);
-    // Dimension 1 packs (x | y), 3 packs (x, y | z), 5 packs (layer, x | y); the Maxwell TEX.B texture
-    // type for each is 2, 6 and 3. The operand pair is (Ra, Ra + 1) for the two wider forms.
+    // Dimension 1 packs (x | y), 2 (3D) and 3 (cube) pack (x, y | z), 5 packs (layer, x | y); the Maxwell TEX.B texture
+    // type for each is 2, 4, 6 and 3 (the dimension values are the ones LowerTextureSample decodes for 0xb60). The
+    // operand pair is (Ra, Ra + 1) for the wider forms, an aligned pair for the two (x, y | z) ones.
     const u32 dimension = ctx.insn.Bits(61, 3);
-    const bool cube = dimension == 3, array = dimension == 5;
-    const u32 form_bits = cube ? 0x70000000U : array ? 0xb0000000U : 0x30000000U;
-    if ((ctx.insn.words[1] & ~0x3fffU) != form_bits || (dimension != 1 && !cube && !array) || sample_lod > 1 ||
-        ((cube || array) && ((cube && (a & 1)) || a + 1 >= ctx.program.reserved_register)) ||
+    const bool cube = dimension == 3, volume = dimension == 2, array = dimension == 5;
+    const bool paired = cube || volume;
+    const u32 form_bits = cube ? 0x70000000U : volume ? 0x50000000U : array ? 0xb0000000U : 0x30000000U;
+    if ((ctx.insn.words[1] & ~0x3fffU) != form_bits || (dimension != 1 && !paired && !array) || sample_lod > 1 ||
+        ((paired || array) && ((paired && (a & 1)) || a + 1 >= ctx.program.reserved_register)) ||
         (ctx.insn.words[2] & ~(0x04000000U | 0x00800000U | 0xfffU)) != 0x081e0000 || !mask ||
         handle == ~0U || a >= ctx.program.reserved_register || b >= ctx.program.reserved_register || ctx.dest >= ctx.program.reserved_register ||
         (count > 1 && ((ctx.dest & 1) || ctx.dest + 1 >= ctx.program.reserved_register)) ||
@@ -391,9 +393,9 @@ inline Outcome LowerUniformHandleSample(Context& ctx) {
     const auto copy = [&](u32 target, u32 source) {
         ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
     };
-    copy(ScratchA, a); copy(ScratchB, cube || array ? a + 1 : b);
-    if (cube || array) copy(ScratchC, b);
-    const u32 texture_type = cube ? 6U : array ? 3U : 2U;
+    copy(ScratchA, a); copy(ScratchB, paired || array ? a + 1 : b);
+    if (paired || array) copy(ScratchC, b);
+    const u32 texture_type = cube ? 6U : volume ? 4U : array ? 3U : 2U;
     ctx.Emit(MaxwellOp::TexBindless | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
          (u64{handle} << 20) | (u64{texture_type} << 28) | (u64{mask} << 31) | (u64{sample_lod} << 37) |
          (u64{7} << 51) | (u64{ctx.insn.Bits(90, 1)} << 49));
