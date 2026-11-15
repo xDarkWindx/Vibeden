@@ -281,7 +281,7 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 44> LINES{{
+const std::array<ExpectedLine, 45> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Work outcomes:", Level::Medium, Group::Work},
@@ -302,6 +302,7 @@ const std::array<ExpectedLine, 44> LINES{{
     {"New images from a join", Level::Full, Group::Upload},
     {"Register writes applied", Level::Full, Group::Engine},
     {"Front macro writes, 3D engine (V10.3", Level::Full, Group::Engine},
+    {"Macro memory read simulation (MD-0,", Level::Full, Group::Engine},
     {"Native storage bindings (7.9.2):", Level::Medium, Group::Storage},
     {"Fast uniform copies (V10.3 item 2)", Level::Full, Group::Storage},
     {"Compute write order (S16.44):", Level::Medium, Group::Storage},
@@ -459,7 +460,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 7}, {"2", Level::Medium, 18}, {"3", Level::Full, 44}}}) {
+             {{"1", Level::Basic, 7}, {"2", Level::Medium, 18}, {"3", Level::Full, 45}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
@@ -897,4 +898,56 @@ TEST_CASE("BackStats levels: the held write answers line prints the mirror hits 
     CHECK(Has(Window(), "Held write answers (11.3;"));
     NewGame("3");
     shared.held_verify_disagree_total.store(0);
+}
+
+TEST_CASE("BackStats levels: the macro memory read simulation line follows the front macro writes, only with its group or "
+          "level (draw-path-plan 14.1)",
+          "[back-stats][macro-reads]") {
+    NewGame("3");
+    namespace R = MacroReadSim;
+    shared.macro_reads.reads.store(1'000);
+    shared.macro_reads.words.store(2'500);
+    shared.macro_reads.reasons[static_cast<size_t>(R::Reason::NoSnapshot)].store(10);
+    shared.macro_reads.reasons[static_cast<size_t>(R::Reason::Hit)].store(800);
+    shared.macro_reads.hit_by[2].store(300);
+    shared.macro_reads.uploads.store(5'000);
+    shared.macro_reads.pages.store(12);
+    std::vector<std::string> lines = Window();
+    std::string line = Find(lines, "Macro memory read simulation (MD-0,");
+    REQUIRE_FALSE(line.empty());
+    size_t position = 0;
+    while (position < lines.size() && lines[position].rfind("Front macro writes, 3D engine (V10.3", 0) != 0) {
+        ++position;
+    }
+    REQUIRE(position + 1 < lines.size());
+    CHECK(lines[position + 1] == line);
+    CHECK(line.find('\n') == std::string::npos);
+    // The window is about ten seconds (the clock of the case ages it): rates are the counts over it, within 1%.
+    std::smatch rates;
+    REQUIRE(std::regex_search(line, rates, std::regex{"reads ([0-9]+)/s, ([0-9.]+) words each; pages with a snapshot ([0-9]+) "}));
+    CHECK(std::abs(std::stoi(rates[1]) - 100) <= 1);
+    CHECK(rates[2] == "2.5");
+    CHECK(rates[3] == "12");
+    CHECK(Contains(line, "no snapshot 1/s"));
+    CHECK(Contains(line, "hit 80/s"));
+    CHECK(Contains(line, "draw only 30/s"));
+    CHECK(Contains(line, "upload words 500/s"));
+    // The window took the window counters; the gauge stays.
+    CHECK(shared.macro_reads.reads.load() == 0);
+    CHECK(shared.macro_reads.hit_by[2].load() == 0);
+    CHECK(shared.macro_reads.pages.load() == 12);
+    line = Find(Window(), "Macro memory read simulation (MD-0,");
+    CHECK(Contains(line, "reads 0/s, 0.0 words each; pages with a snapshot 12 "));
+    // Outside the selection the line is not printed (levels 1 and 2), and the counters are taken all the same.
+    for (const char* value : {"1", "2"}) {
+        INFO(value);
+        NewGame(value);
+        shared.macro_reads.reads.store(10);
+        CHECK_FALSE(Has(Window(), "Macro memory read simulation"));
+        CHECK(shared.macro_reads.reads.load() == 0);
+    }
+    NewGame("1,engine");
+    CHECK(Has(Window(), "Macro memory read simulation (MD-0,"));
+    NewGame("3");
+    shared.macro_reads.pages.store(0);
 }

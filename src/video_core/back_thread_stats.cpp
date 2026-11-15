@@ -583,6 +583,10 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         // not-executable writes a block would carry. Zeros without the split's front macros.
         STATS_LINE(Engine, Full, false, "{}",
                  DrawPathStats::FormatMacroWrites(DrawPathStats::TakeMacro(shared.macro_writes), seconds));
+        // docs/draw-path-plan.md 14.1 (MD-0): how many macro memory reads could skip the drain under each rule. Zeros
+        // without the front's macros. Every read still drains.
+        STATS_LINE(Engine, Full, false, "{}",
+                   MacroReadSim::FormatMacroReads(MacroReadSim::TakeCounters(shared.macro_reads), seconds));
     }
 
     {

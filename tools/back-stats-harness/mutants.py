@@ -75,7 +75,20 @@ LOCK_LINE = ('BackStats levels: the lock waits by guest core line prints per sec
              '(draw-path-plan 11.1)')
 ANSWERS = ('BackStats levels: the held write answers line prints the mirror hits and the verify counts, only with its '
            'group or level (draw-path-plan 11.3)')
+READS = ('BackStats levels: the macro memory read simulation line follows the front macro writes, only with its group or '
+         'level (draw-path-plan 14.1)')
 MUTATIONS = [
+    # draw-path-plan 14.1: the line is in the wrong level (it would print at the basic level) or the wrong group.
+    ('reads-line-basic', 'STATS_LINE(Engine, Full, false, "{}",\n                   MacroReadSim::FormatMacroReads',
+     'STATS_LINE(Perf, Basic, false, "{}",\n                   MacroReadSim::FormatMacroReads', [PER_LEVEL, READS]),
+    ('reads-line-held-group', 'STATS_LINE(Engine, Full, false, "{}",\n                   MacroReadSim::FormatMacroReads',
+     'STATS_LINE(Held, Full, false, "{}",\n                   MacroReadSim::FormatMacroReads', [PER_LEVEL, READS]),
+    # 14.1: the window's counters are read and put back (the next window repeats them).
+    ('reads-not-taken', 'MacroReadSim::TakeCounters(shared.macro_reads)',
+     '[&] { auto t = MacroReadSim::TakeCounters(shared.macro_reads); shared.macro_reads.reads.store(t.reads); return t; }()',
+     [READS]),
+    # 14.1: rates over one second, not over the window.
+    ('reads-not-per-window', 'TakeCounters(shared.macro_reads), seconds));', 'TakeCounters(shared.macro_reads), 1.0));', [READS]),
     # draw-path-plan 11.3: the line is in the wrong group and level (it would print at the basic level).
     ('answers-line-basic', 'STATS_LINE(Held, Full, false,\n               "Held write answers',
      'STATS_LINE(Perf, Basic, false,\n               "Held write answers', [PER_LEVEL, ANSWERS]),

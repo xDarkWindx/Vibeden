@@ -29,6 +29,7 @@
 #include "video_core/draw_path_stats.h"
 #include "video_core/fence_wait_stats.h"
 #include "video_core/held_shape.h"
+#include "video_core/macro_read_sim.h"
 #include "video_core/register_write_stats.h"
 #include "video_core/shader_build_stats.h"
 #include "video_core/work_outcomes.h"
@@ -507,6 +508,9 @@ struct Shared {
     /// docs/speed-round.md V10.3 item 5: the 3D engine's macro writes as the split's front sent them, published by the
     /// front at the end of each macro (Maxwell3D::FrontRunMacro).
     DrawPathStats::MacroCounters macro_writes;
+    /// docs/draw-path-plan.md 14.1 (MD-0): the front's simulation of the macro memory reads, published by the front at
+    /// the end of each macro (Maxwell3D::FrontRunMacro) only while the line that prints it does.
+    MacroReadSim::Counters macro_reads;
     /// Inventory 7.11.12, item 9: ASTC uploads transcoded to BC on the GPU (and their guest bytes), ASTC uploads
     /// converted on the CPU (synchronous and queued for the asynchronous decode), the peak bytes of the transcode's
     /// temporaries in flight and free in the interval, ASTC images created off the transcode route that asked for it,

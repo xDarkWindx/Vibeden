@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "video_core/macro_read_sim.h"
 
 namespace Core {
 class System;
@@ -80,6 +81,7 @@ public:
             entry[1] = *segment;
         }
         Commit(words);
+        NoteOtherEngineEntry();
     }
     void MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, const u32* words,
                      u32 amount, u32 methods_pending, const GPUVAddr* segment,
@@ -91,18 +93,23 @@ public:
         entry[0] = static_cast<u64>(Kind::Method) | IsLast | Direct | (u64{method & 0xffff} << 8) |
                    (u64{argument} << 32);
         Commit(1);
+        NoteOtherEngineEntry();
     }
 
-    /// Runs `func` on the back after everything sent before it. Must be trivially copyable.
+    /// Runs `func` on the back after everything sent before it. Must be trivially copyable. For the statistics of
+    /// docs/draw-path-plan.md 14.1 (MD-0) it is a deferred call whose effect on guest memory is not classified.
     template <typename Func>
     void Defer(const Func& func) {
-        static_assert(std::is_trivially_copyable_v<Func> && alignof(Func) <= alignof(u64));
-        constexpr size_t payload = (sizeof(Func) + sizeof(u64) - 1) / sizeof(u64);
-        u64* const entry = Reserve(2 + payload);
-        entry[0] = static_cast<u64>(Kind::Call) | (u64{payload} << 8);
-        entry[1] = reinterpret_cast<u64>(&CallThunk<Func>);
-        std::memcpy(entry + 2, &func, sizeof(Func));
-        Commit(2 + payload);
+        DeferEntry(func);
+        if (macro_sim != nullptr) [[unlikely]] {
+            macro_sim->NoteDeferred(write_position);
+        }
+    }
+    /// Defer for a function that writes no guest memory, or whose writes the caller noted itself (MD-0 counts it as
+    /// nothing; the macro end of the 3D engine: its draw was noted when sent).
+    template <typename Func>
+    void DeferClassified(const Func& func) {
+        DeferEntry(func);
     }
     void DeferFunction(std::function<void()>&& func);
     bool TryCommandCapture(void (*execute)(void*), void* context);
@@ -115,6 +122,9 @@ public:
 
     /// Makes what was sent visible to the back.
     u64 CommandCapturePosition() const { return write_position; }
+    /// docs/draw-path-plan.md 14.1 (MD-0), statistics only: the front's simulation of the macro memory reads, null while
+    /// the line that prints it does not (or the front does not run macros). Front thread only.
+    [[nodiscard]] MacroReadSim::Simulation* MacroSim() const { return macro_sim.get(); }
     void Publish();
     /// Waits until the back executed everything sent so far. `site`: the caller, for statistics
     /// (VideoCommon::BackStats::DrainSite). Returns whether it found the back with work (it waited); false when the split
@@ -156,6 +166,30 @@ private:
     /// do not handle. Larger runs (over 1 MiB of data) go in pieces so they fit the ring.
     static constexpr u32 MaxMultiWords = static_cast<u32>(RingWords / 4);
     static constexpr size_t PublishEvery = 256;
+
+    template <typename Func>
+    void DeferEntry(const Func& func) {
+        static_assert(std::is_trivially_copyable_v<Func> && alignof(Func) <= alignof(u64));
+        constexpr size_t payload = (sizeof(Func) + sizeof(u64) - 1) / sizeof(u64);
+        u64* const entry = Reserve(2 + payload);
+        entry[0] = static_cast<u64>(Kind::Call) | (u64{payload} << 8);
+        entry[1] = reinterpret_cast<u64>(&CallThunk<Func>);
+        std::memcpy(entry + 2, &func, sizeof(Func));
+        Commit(2 + payload);
+    }
+
+    /// MD-0: an entry to an engine that is not the 3D one (compute: a dispatch; the others: a writer whose range the
+    /// front does not know), noted after it was committed. One pointer read per entry with the line off.
+    void NoteOtherEngineEntry() {
+        if (other_engine_sim != nullptr) [[unlikely]] {
+            if (other_engine_is_compute) {
+                other_engine_sim->NoteDispatch(write_position);
+            } else {
+                other_engine_sim->NoteUnranged(write_position);
+            }
+        }
+    }
+    void NoteEngineSwitch(Tegra::Engines::EngineInterface* engine);
 
     template <typename Func>
     static void CallThunk(const u64* payload) {
@@ -213,6 +247,11 @@ private:
     /// Words between publishes: small right after a drain, while the back has nothing to do.
     size_t publish_every{PublishEvery};
     Tegra::Engines::EngineInterface* front_engine{};
+    /// MD-0 (statistics only, front only): the simulation while the line prints and the front runs macros; the same
+    /// pointer in other_engine_sim while the engine entries go to is not the 3D one.
+    std::unique_ptr<MacroReadSim::Simulation> macro_sim;
+    MacroReadSim::Simulation* other_engine_sim{};
+    bool other_engine_is_compute{};
 
     // Back side.
     Tegra::Engines::EngineInterface* back_engine{};

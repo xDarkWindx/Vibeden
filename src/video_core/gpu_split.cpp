@@ -106,6 +106,14 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     front_macros = mode == '2' && Tegra::TuringMacroJitEnabled() && !VideoCommon::NativeMacroRefresh() &&
                    !VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::MacroParameters);
 #endif
+    // MD-0 (docs/draw-path-plan.md 14.1): reads of macro memory exist only where the front runs macros, and the
+    // simulation runs only while the line that prints it does.
+    if (front_macros && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine,
+                                          VideoCommon::BackStatsSelection::Level::Full)) {
+        macro_sim = std::make_unique<MacroReadSim::Simulation>();
+        LOG_INFO(HW_GPU, "[MacroReadSim] the front simulates its macro memory reads (docs/draw-path-plan.md 14.1); every "
+                         "read still drains");
+    }
     LOG_INFO(HW_GPU, "GPU thread split: engine methods run on a second thread{}",
              front_macros ? ", macros on the first" : "");
 }
@@ -152,6 +160,8 @@ void GpuSplit::Stop(bool session_end) {
     front_engine = nullptr;
     back_engine = nullptr;
     front_macros = false;
+    macro_sim.reset(); // positions begin again with the next ring
+    other_engine_sim = nullptr;
     published.store(0, std::memory_order_relaxed);
     consumed.store(0, std::memory_order_relaxed);
     back_waiting.store(false, std::memory_order_relaxed);
@@ -300,8 +310,20 @@ void GpuSplit::WaitListCutSlow() {
     }
 }
 
+void GpuSplit::NoteEngineSwitch(Tegra::Engines::EngineInterface* engine) {
+    // The engine class is what the front's subchannel binds registered (BackStats::engine_registry); one not known is
+    // counted as a writer without a range, the conservative reading.
+    const auto engine_class = BackStats::engine_registry.Find(engine);
+    using VideoCommon::DrawPathStats::EngineClass;
+    other_engine_sim = engine_class == EngineClass::Maxwell3D ? nullptr : macro_sim.get();
+    other_engine_is_compute = engine_class == EngineClass::Compute;
+}
+
 void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
     front_engine = engine;
+    if (macro_sim != nullptr) [[unlikely]] {
+        NoteEngineSwitch(engine);
+    }
     u64* const entry = Reserve(2);
     entry[0] = static_cast<u64>(Kind::Engine);
     entry[1] = reinterpret_cast<u64>(engine);
@@ -334,6 +356,7 @@ void GpuSplit::MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, 
         amount -= piece;
         methods_pending -= piece;
     }
+    NoteOtherEngineEntry();
 }
 
 bool GpuSplit::TryCommandCapture(void (*execute)(void*), void* context) {

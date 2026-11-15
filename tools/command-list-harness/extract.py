@@ -57,6 +57,10 @@ with Path(sys.argv[1]).open('a') as output:
     output.write('''
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/kepler_compute.h"
+namespace Tegra::Engines::FrontSimNote {
+// MD-0: the fixture's Maxwell3D has no register layout; the real front_sim_note.h is tested by tools/cq-harness.
+inline void NoteSentMethod(VideoCommon::MacroReadSim::Simulation&, const u32*, u32, u32, u64) {}
+} // namespace Tegra::Engines::FrontSimNote
 namespace Tegra::Engines {
 constexpr u32 MacroRegistersStart=0xe00;
 '''+ '\n'.join(front)+'\n}\n')

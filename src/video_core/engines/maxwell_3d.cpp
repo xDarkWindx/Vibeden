@@ -19,6 +19,7 @@
 #include "video_core/dirty_flags.h"
 #include "video_core/engines/front_instance_loop.h"
 #include "video_core/engines/front_method_class.h"
+#include "video_core/engines/front_sim_note.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/gpu.h"
 #include "video_core/back_thread_stats.h"
@@ -927,6 +928,9 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
     } else {
         split.Method(this, method, argument, is_last_call, nullptr);
     }
+    if (auto* const sim = split.MacroSim(); sim != nullptr && sent == Outcome::ExecutableSent) [[unlikely]] {
+        FrontSimNote::NoteSentMethod(*sim, fs.regs.data(), method, 1, split.CommandCapturePosition());
+    }
     return sent;
 }
 
@@ -1043,6 +1047,9 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         }
     }
     split.MultiMethod(this, method, base_start, amount, methods_pending, nullptr);
+    if (auto* const sim = split.MacroSim(); sim != nullptr && execution_mask[method]) [[unlikely]] {
+        FrontSimNote::NoteSentMethod(*sim, fs.regs.data(), method, amount, split.CommandCapturePosition());
+    }
 }
 
 void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split,
@@ -1068,7 +1075,11 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     // FIFO DMA reads (indirect draw arguments a culling dispatch wrote, ...) read memory as of
     // their place in the stream: the back executes everything before them first, and the caches
     // that may hold newer words are its state (idle from here until the front sends more).
+    auto* const sim = split.MacroSim(); // MD-0: classifies each read, which still drains
     const TuringMacroInterpreter::MemoryRead memory_read = [&](u64 address, std::span<u32> words) {
+        if (sim != nullptr) [[unlikely]] {
+            sim->OnRead(address, words.size(), split.CommandCapturePosition());
+        }
         split.Drain(VideoCommon::BackStats::DrainMacroMemory);
         return ReadMacroMemory(address, words);
     };
@@ -1088,6 +1099,9 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     }();
     const size_t consumed = fs.parameters.size();
     fs.parameters.clear();
+    if (sim != nullptr) [[unlikely]] {
+        VideoCommon::MacroReadSim::Publish(*sim, VideoCommon::BackStats::shared.macro_reads);
+    }
     if (fs.stats) {
         // V10.3 item 5: the macro's runs end here; its counts go to the report (relaxed atomics, once per macro).
         fs.runs.EndMacro();
@@ -1104,7 +1118,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         fs.instance_pending = false;
         fs.macro_wrote = false;
         fs.loop.NoteSinkConsumed();
-        split.Defer([this, system_ptr = &system] {
+        split.DeferClassified([this, system_ptr = &system] { // MD-0: the draw it issues was noted when sent
             ConsumeSink(*system_ptr);
             GetNativeMacroEngine().native_execution_failed = true;
             draw_manager.DrawDeferred(*this);
@@ -1115,13 +1129,13 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         fs.instance_pending = false; // FinishFrontMacro issues the deferred draw
         fs.macro_wrote = false;
         fs.loop.NoteSinkConsumed();
-        split.Defer([this, system_ptr = &system] {
+        split.DeferClassified([this, system_ptr = &system] { // MD-0: the draw it issues was noted when sent
             FinishFrontMacro(*system_ptr);
             VideoCommon::GpuSplit::ClearNativeFailures(this);
         });
     } else if (fs.macro_wrote) {
         fs.macro_wrote = false;
-        split.Defer([this] { VideoCommon::GpuSplit::ClearNativeFailures(this); });
+        split.DeferClassified([this] { VideoCommon::GpuSplit::ClearNativeFailures(this); }); // MD-0: no memory
     }
 }
 
