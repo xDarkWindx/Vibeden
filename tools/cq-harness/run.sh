@@ -11,6 +11,8 @@
 #  - src/tests/video_core/front_instance_loop.cpp (C-2, docs/ocarina-walk-design.md 38 and 41.1) against the REAL
 #    video_core/engines/front_instance_loop.h: random method streams with and without the instance loop writes the
 #    front leaves out, on a replica of the back's draw mode state machine;
+#  - src/tests/video_core/front_sim_note.cpp (MD-0, docs/draw-path-plan.md 14.1) against the REAL
+#    video_core/engines/front_sim_note.h: what the front notes about the guest memory of each executable 3D method;
 #  - src/tests/video_core/descriptor_table.cpp (V2.1, docs/speed-round.md) against the REAL
 #    video_core/texture_cache/descriptor_table.h: the deferred clear of Invalidate against a frozen copy of the
 #    class that cleared at once, with a stand-in for the guest memory;
@@ -37,15 +39,18 @@ libs="-lCatch2Main -lCatch2"
 pfr="$root/src/tests/common/page_filtered_range_set.cpp"
 fmc="$root/src/tests/video_core/front_method_class.cpp"
 fil="$root/src/tests/video_core/front_instance_loop.cpp"
+fsn="$root/src/tests/video_core/front_sim_note.cpp"
 dt="$root/src/tests/video_core/descriptor_table.cpp"
 vdi="$root/src/tests/video_core/view_descriptor_index.cpp"
-rm -f -- "$out"/pfr "$out"/pfr-asan "$out"/fmc "$out"/fmc-asan "$out"/fil "$out"/fil-asan "$out"/dt "$out"/dt-asan "$out"/vdi "$out"/vdi-asan
+rm -f -- "$out"/pfr "$out"/pfr-asan "$out"/fmc "$out"/fmc-asan "$out"/fil "$out"/fil-asan "$out"/fsn "$out"/fsn-asan "$out"/dt "$out"/dt-asan "$out"/vdi "$out"/vdi-asan
 echo "== build: -O2"
 $CXX -std=c++20 -Wall -Wextra -Werror -I "$root/src" -O2 "$pfr" $libs -o "$out/pfr"
 $CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" -O2 \
     "$fmc" $libs -o "$out/fmc"
 $CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" -O2 \
     "$fil" $libs -o "$out/fil"
+$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" -O2 \
+    "$fsn" $libs -o "$out/fsn"
 $CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" -O2 \
     "$dt" $libs -o "$out/dt"
 $CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" -O2 \
@@ -58,11 +63,13 @@ $CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER
 $CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" $san \
     "$fil" $libs -o "$out/fil-asan"
 $CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" $san \
+    "$fsn" $libs -o "$out/fsn-asan"
+$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" $san \
     "$dt" $libs -o "$out/dt-asan"
 $CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" $san \
     "$vdi" $libs -o "$out/vdi-asan"
 total=0
-for bin in pfr pfr-asan fmc fmc-asan fil fil-asan dt dt-asan vdi vdi-asan; do
+for bin in pfr pfr-asan fmc fmc-asan fil fil-asan fsn fsn-asan dt dt-asan vdi vdi-asan; do
     echo "== run: $bin, declared order"
     "$out/$bin"
     for seed in 11 12; do
@@ -70,7 +77,7 @@ for bin in pfr pfr-asan fmc fmc-asan fil fil-asan dt dt-asan vdi vdi-asan; do
         "$out/$bin" --order rand --rng-seed "$seed"
     done
 done
-for bin in pfr fmc fil dt vdi; do
+for bin in pfr fmc fil fsn dt vdi; do
     n=$("$out/$bin" --list-tests --verbosity quiet | grep -c . || true)
     echo "== cases in $bin: $n listed"
     [ "$n" -gt 0 ] || { echo "FAIL: no case listed in $bin" >&2; exit 1; }

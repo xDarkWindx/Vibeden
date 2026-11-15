@@ -119,8 +119,29 @@ VDI = {
 }
 
 
+FSN_REL = "video_core/engines/front_sim_note.h"
+FSN = {
+    # MD-0 (docs/draw-path-plan.md 14.1): what the front notes about the guest memory of an executable 3D method.
+    "fsn-offset-after-the-increment": (" - std::uint64_t{words} * sizeof(std::uint32_t);\n", ";\n"),
+    "fsn-offset-back-one-word": ("regs[MAXWELL3D_REG_INDEX(const_buffer.offset)] - std::uint64_t{words} * sizeof(std::uint32_t)",
+                                 "regs[MAXWELL3D_REG_INDEX(const_buffer.offset)] - sizeof(std::uint32_t)"),
+    "fsn-upload-first-word-only": ("for (std::uint32_t word = 0; word < words; ++word) {", "for (std::uint32_t word = 0; word < 1; ++word) {"),
+    "fsn-buffer-address-low-only": ("std::uint64_t address = (std::uint64_t{regs[MAXWELL3D_REG_INDEX(const_buffer.address_high)]} << 32) |",
+                                    "std::uint64_t address = (std::uint64_t{0} << 32) |"),
+    "fsn-report-address-low-only": ("sim.NoteReport((std::uint64_t{regs[MAXWELL3D_REG_INDEX(report_semaphore.address_high)]} << 32) |",
+                                    "sim.NoteReport((std::uint64_t{0} << 32) |"),
+    "fsn-buffer-15-is-not-an-upload": ("method < cb_data + 16", "method < cb_data + 15"),
+    "fsn-draw-class-inverted": ("(FrontMethodClass::Of(method) & FrontMethodClass::OutsideDrawManager) == 0",
+                                "(FrontMethodClass::Of(method) & FrontMethodClass::OutsideDrawManager) != 0"),
+    "fsn-report-is-an-upload": ("sim.NoteReport(", "sim.NoteUpload("),
+    "fsn-launch-dma-not-noted": ("method == MAXWELL3D_REG_INDEX(launch_dma) || ", ""),
+    "fsn-inline-data-not-noted": (" || method == MAXWELL3D_REG_INDEX(inline_data)", ""),
+    "fsn-unranged-is-a-draw": ("        sim.NoteUnranged(position);", "        sim.NoteDraw(position);"),
+}
+
+
 def run(argv):
-    known = set(CQ4) | set(CQ5) | set(C2) | set(DT) | set(VDI)
+    known = set(CQ4) | set(CQ5) | set(C2) | set(DT) | set(VDI) | set(FSN)
     unknown = set(argv) - known
     if unknown:
         print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
@@ -130,6 +151,7 @@ def run(argv):
     picked2 = [a for a in argv if a in C2]
     pickeddt = [a for a in argv if a in DT]
     pickedvdi = [a for a in argv if a in VDI]
+    pickedfsn = [a for a in argv if a in FSN]
     if not argv or picked4:
         code = header_mutants.main(ROOT, ROOT / "src" / CQ4_REL, CQ4_REL,
                                    ROOT / "src/tests/common/page_filtered_range_set.cpp", "[page-filtered-range-set]",
@@ -137,7 +159,7 @@ def run(argv):
         if code != 0:
             return code
     fmt_inc = None
-    if not argv or picked5 or picked2 or pickeddt or pickedvdi:
+    if not argv or picked5 or picked2 or pickeddt or pickedvdi or pickedfsn:
         fmt_inc = subprocess.run(["sh", str(HERE / "fmt.sh")], check=True, capture_output=True,
                                  text=True).stdout.strip()
     if not argv or picked5:
@@ -168,6 +190,14 @@ def run(argv):
         code = header_mutants.main(ROOT, ROOT / "src" / VDI_REL, VDI_REL,
                                    ROOT / "src/tests/video_core/view_descriptor_index.cpp", "[view-descriptor-index]",
                                    VDI, OUT / "vdi", "vdi mutants", pickedvdi,
+                                   warnings=["-Wall", "-Wextra", "-Wno-attributes", "-Wno-unused-parameter"],
+                                   extra_includes=[fmt_inc], compile_args=["-O1", "-DFMT_HEADER_ONLY"])
+        if code != 0:
+            return code
+    if not argv or pickedfsn:
+        code = header_mutants.main(ROOT, ROOT / "src" / FSN_REL, FSN_REL,
+                                   ROOT / "src/tests/video_core/front_sim_note.cpp", "[front-sim-note]",
+                                   FSN, OUT / "fsn", "fsn mutants", pickedfsn,
                                    warnings=["-Wall", "-Wextra", "-Wno-attributes", "-Wno-unused-parameter"],
                                    extra_includes=[fmt_inc], compile_args=["-O1", "-DFMT_HEADER_ONLY"])
         if code != 0:
