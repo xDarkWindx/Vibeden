@@ -7,9 +7,9 @@ que a sessão seguinte do planejador precisa para continuar.
 
 ## 1. Agora
 
-- Em curso: diff do delta das command lists com o revisor (pedido 42) e a rodada do aceite de 15.25 no Windows
-  (`windows-pending.md`, primeira linha). Com os dois: analisar e decidir o padrão (`cut` só com o aceite inteiro).
-- Revisor, depois do 42: pedido 38 (`tools/docs-check`), os diffs da rodada de velocidade (`plan.md` 1, item 2).
+- Em curso: a rodada do aceite das command lists no Windows (`windows-pending.md`, primeira linha; diff aprovado em
+  15.30). Com ela: analisar, lançar no ledger e decidir o padrão (`cut` só com o aceite inteiro, teto de 3%).
+- Revisor: pedido 38 (`tools/docs-check`), os diffs da rodada de velocidade (`plan.md` 1, item 2).
 - Caminho do draw: revisão das fronteiras e dos portões em `draw-path-plan.md` 3 e 7 antes do fechamento; continua rascunho.
 
 ## 2. Leia antes de agir

@@ -1716,3 +1716,15 @@ preserva os quatro limites declarados, inclusive a decisão explícita de CL-B8,
 índices, os testes existentes, `LogBudget` e o extrator do storage-cache; nenhum harness permanente paralelo criado.
 **Não rodou:** harnesses/mutações/sanitizers já relatados em 15.28 (sem motivo para repetir), MSVC, DmaPusher/cache
 completos, Vulkan/GPU/jogos/A-B (fora da nuvem). Revisor alterou só documentos. Próximos ids: CL-B9/D14.
+
+### 15.31 Decisões sobre CL-D11 a CL-D13 (planejador, 2026-11-15; sobre `e1b61be`)
+
+- **CL-D11, aceita como está, declarada:** as linhas de log amostram ocorrências (`Common::LogBudget`: as 16 primeiras
+  do observador e as 4 primeiras do erro de `nullopt`, depois potências de dois, por sessão), não páginas. A medida é o
+  contador; a linha só prova que o caso existe e dá um endereço. Muda para uma linha por página só se a rodada precisar
+  saber quais páginas (por exemplo, contador com imagem errada).
+- **CL-D12, para depois:** conservar no `gpu-written-lists-harness` a extração do bloco `if (!read)` com os três
+  controles do parecer entra em `backlog.md` (mecânica, codador); não segura o aceite, porque a sondagem de 15.30 o
+  verificou sobre o código entregue.
+- **CL-D13, aceita:** roteiro em `base full` (o revisor já o corrigiu em `windows-pending.md`) e o aceite pelo teto de
+  3% por item e 10% de saldo; a regra de sincronização se mede contra a âncora, como 15.27 pede.
