@@ -494,3 +494,51 @@ desenho. Antes do código, a linha de 13 diz quanto da frente está parado nessa
 - **Derruba o plano:** simulação abaixo dos portões; divergência sem explicação por testemunha faltante; ganho da
   sacada abaixo do ruído após DP2; regressão de imagem ou custo acima do orçamento nos jogos que passam pelo caminho.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 11.2 Relato: a espera da trava por núcleo (codador, 2026-11-15; `717878bf..1e6c58a7`)
+
+```text
+Item: 11.1. Commits: `717878bf..1e6c58a7` (1 código; este relato em commit próprio). Relato: `draw-path-plan.md` 11.2.
+Harnesses: back-stats-harness 18 casos / 643 asserções, -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12; 1 asserção
+  falha, a da base (`PrepareCounter ... outside the level (basic)`, `perf-report`); base 16 casos / 638 asserções, a mesma
+  falha. Os 2 casos novos rodam também num processo filho com a variável ligada: 4 asserções no pai, 56 no filho.
+  storage-cache-harness: 32 casos, 9 execuções do build otimizado (stats off/on/verify × 3 ordens) verdes; os builds
+  ASan não fecharam (disco da sessão cheio, `ld`). command-list-harness: não compila na base (`dma_pusher.cpp`, fmt 9).
+Mutações: 15 de 15 derrubadas por asserção (9 em `back_thread_stats.h`, 6 em `.cpp`); controle 0 de 17 casos falhando
+  (o `perf-report`, falha da base, fora do controle); as 16 mutações antigas continuam derrubadas (31 no total).
+msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s). Com -Dslots= -Dsignals=public -Demit= (clang à mão, o msvc-check não aceita defines): `back_thread_stats.h` limpo; `memory.cpp` só com os 7 erros da base (`slots` em `device_memory_manager.h` e `contiguous_run_cache.h`); `back_thread_stats.cpp` usa `emit` como nome local (da base).
+Não compilou na nuvem: `core/memory.cpp` no build do projeto (o msvc-check o analisou), `vk_rasterizer.cpp` (não mudou).
+Só o Windows confirma: o nível completo imprime a linha com números nas partidas do FE e do Ocarina; a soma das
+  células `OnCPUWrite` das linhas bate com `Cache locks: OnCPUWrite` (menos a trava do draw); o nível 1 não paga a sonda.
+Custo esperado: caminho por escrita do convidado (`HandleRasterizerWrite`, `HandleRasterizerDownload`,
+  `InvalidateGPUMemory`) e por trava de cache fora do draw. Sem o nível completo: uma leitura de `probe_lines` e um
+  salto por chamada; nada medido no jogo.
+Lacunas locais decididas: grupo `held` e nível completo para a linha; nota do núcleo em `thread_local u32 guest_core`
+  em `back_thread_stats.h` (padrão `NUM_CPU_CORES` = "outras threads"), escrita por `NoteGuestCore` nas três funções
+  de `memory.cpp` que levam a um bloqueio; balde decidido pelo endereço do contador no `LockTimer`; o teste roda num filho.
+Parei por: fim da entrega.
+```
+
+Texto exato da linha (`NUM_CPU_CORES` = 6; células `núcleo contagem/s µs/s | contagem/s µs/s`, OnCPUWrite antes da barra):
+
+```text
+Lock waits by guest core (11.1; OnCPUWrite | other): core 0 0/s 0 us/s | 0/s 0 us/s; core 1 0/s 0 us/s | 0/s 0 us/s; core 2 3/s 1000 us/s | 7/s 2000 us/s; core 3 0/s 0 us/s | 0/s 0 us/s; core 4 0/s 0 us/s | 0/s 0 us/s; core 5 0/s 0 us/s | 0/s 0 us/s; other threads 11/s 500 us/s | 13/s 3000 us/s
+```
+
+- **Núcleo sem estado de outra thread:** a trava é tomada na própria thread do núcleo, dentro de `HandleRasterizerWrite`,
+  `HandleRasterizerDownload` ou `InvalidateGPUMemory`; a nota é da thread e só ela a lê. Thread que nunca passou por elas
+  (GPU, trás, serviços) fica em "other threads". Verificado no código (`OnCPUWrite` de `vk_rasterizer.cpp` roda no
+  chamador); não verificado em execução.
+- **Fora das células:** a trava da thread do draw (balde `draw thread outside draws`) e `cached writes`; as células
+  somam só os baldes `OnCPUWrite` e `other` da linha `Cache locks`, menos o que a thread do draw tomou.
+- **Modo de uma só thread (`is_multicore` falso):** a thread única traz o núcleo atual por `GetCurrentHostThreadID`;
+  a nota é refeita a cada chamada, então segue a troca de núcleo. Não medido.
+- **`back-thread-split-plan.md` 3.29 ponto 3:** a tabela de linhas é datada e já não lista as linhas da V10.3; não foi
+  tocada (índice de linhas, se o planejador quiser, fica para o fechamento).
+- **Surpresa:** `mutants.py` não roda na base (o controle cobra o caso `perf-report`, que falha na base); a rodada de
+  mutações pulou esse caso só no ambiente. A variável `mode` é `const` lida na partida, então os casos que precisam do
+  cronômetro ligado reexecutam o próprio binário por tag (`[lock-by-core]`).
+
+
