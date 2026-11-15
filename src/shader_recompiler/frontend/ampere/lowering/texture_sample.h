@@ -365,7 +365,9 @@ inline Outcome LowerBindlessSampleGeneral(Context& ctx, u32 handle) {
     const u32 limit = ctx.program.reserved_register;
     const u32 components = std::popcount(mask);
     const bool split = second != 255;
-    const u32 dest_count = half ? 1U : split ? std::min(components, 2U) : components;
+    // Half results pack two channels per register: (c0, c1) into Rd, (c2, c3) into the second destination, or into
+    // Rd + 1 when that is RZ (S19-B1: the second register was not counted and Rd = 219 wrote R220 of the reserve).
+    const u32 dest_count = half ? (components > 2 && !split ? 2U : 1U) : split ? std::min(components, 2U) : components;
     const u32 second_count = half ? 1U : components - 2;
     if ((uniform_handle ? coordinates > 4 || meta_count > 4 || ctx.program.register_limit > ExtendedScratch6
                         : coordinates + meta_count > 4) ||
@@ -693,11 +695,26 @@ inline constexpr RegisterOperand TextureGradientRegisters[]{Dst(16, 2), Src(24, 
 // (the forms are not proven on borrowed registers). 0xf60 is not a register-form opcode: its Rb at 32 is inspected by
 // the shadow decision through this declaration, where its own guard used to refuse it.
 inline constexpr RegisterOperand TextureSampleRegisters[]{Dst(16), Src(24), Src(32), Dst(64)};
+/// The registers a bindless sample (0x361, 0xf60) writes: the enabled channels from Rd, two at most when the second
+/// destination is used, the rest from it; half results (bit 79) pack two channels per register, (c2, c3) going to Rd + 1
+/// when the second destination is RZ (S19-B1: the span the guards of the forms count, declared).
+inline u32 BindlessSampleFirstCount(const Instruction& insn) {
+    const u32 channels = std::popcount(insn.Bits(72, 4));
+    const bool split = insn.Bits(64, 8) != 255;
+    if (insn.Bits(79, 1)) return channels > 2 && !split ? 2U : 1U;
+    return split ? std::min(channels, 2U) : std::max(channels, 1U);
+}
+inline u32 BindlessSampleSecondCount(const Instruction& insn) {
+    const u32 channels = std::popcount(insn.Bits(72, 4));
+    return insn.Bits(79, 1) || channels <= 2 ? 1U : channels - 2;
+}
+inline constexpr RegisterOperand BindlessSampleRegisters[]{Dst(16, &BindlessSampleFirstCount), Src(24), Src(32),
+                                                           Dst(64, &BindlessSampleSecondCount)};
 
 inline constexpr std::array TextureSampleHandlers{
     HandlerEntry{.opcode = 0xb60, .handler = &LowerTextureSample, .forms = TextureSampleForms, .registers = Declare(TextureSampleRegisters)},
-    HandlerEntry{.opcode = 0x361, .handler = &LowerBindlessCubeSample, .registers = Declare(TextureSampleRegisters)},
-    HandlerEntry{.opcode = 0xf60, .handler = &LowerUniformHandleSample, .registers = Declare(TextureSampleRegisters)},
+    HandlerEntry{.opcode = 0x361, .handler = &LowerBindlessCubeSample, .registers = Declare(BindlessSampleRegisters)},
+    HandlerEntry{.opcode = 0xf60, .handler = &LowerUniformHandleSample, .registers = Declare(BindlessSampleRegisters)},
     HandlerEntry{.opcode = 0xb6c, .handler = &LowerTextureGradientSample, .registers = Declare(TextureGradientRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xf6c, .handler = &LowerUniformHandleGradientSample,
                  .own = {{0xffffffffU, 0xe0003fffU, 0x0c1e0fffU, 0xfffffe00U}, "TXD.UR (no ISA row)"},
