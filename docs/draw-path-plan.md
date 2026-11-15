@@ -307,8 +307,8 @@ Frase nova, no fim da linha `Draw storage simulation (DP0)` (a linha e a contage
 
 ### 7.3 Leitura da rodada de DP0 (planejador, 2026-11-14; `dev` `73a8ed95`; partidas `191657`, `191839`, `192120`, `192431` em `logs/2026-11-14-dp0-73a8ed9/`)
 
-Grau: medido, uma partida por jogo, um relatório de 4 s de cada (o penúltimo), nível completo das estatísticas (o
-Ocarina cai de ~20 para ~17,5 FPS com ele; os tempos por draw incluem os hashes da própria medida). Não é medida de
+Grau: medido, uma partida por jogo, um relatório de 4 s de cada (o penúltimo), nível completo das estatísticas (os tempos por draw incluem os hashes da própria medida; o custo dela contra
+"sem estatísticas" está em 7.4 e em `speed-round.md` V10.7). Não é medida de
 velocidade. A sacada tinha ~3.170 draws por quadro contra 2.521 na partida `105948`: não comparo as duas.
 
 | | Ocarina, sacada | FE, praça | Bananza, caverna |
@@ -375,6 +375,44 @@ Ocarina).** As duas rodaram com `gpu_written_lists=cut` no padrão (o FE a 7 a 8
   por que o draw liga 1.010 elementos (quantos o shader usa), a conferir no código antes de qualquer desenho.
 - **Decisão:** DP2 não vai a desenho fechado agora. Custa DP1 mais a separação dos efeitos (4.1) para ~4 ms num jogo.
   Antes dele: os handlers `0x6c3` e `0x556`, a tradução do endereço dos uniformes e o tamanho da tabela do FE.
+
+### 7.4 Perfis de CPU sem estatísticas: o alvo muda (planejador, 2026-11-15; `dev` `dbbc07c`; `logs/2026-11-15-perfis-dbbc07c/`)
+
+Grau: medido, um perfil de ~20,7 s por jogo, sem estatísticas (`131625` FE na praça, `off`; `132327` Ocarina na
+sacada, `cut`, que é o que desenha a folhagem), mais uma partida de cada com o nível completo (`132927`, `132809`).
+O perfil só vê CPU amostrada: espera bloqueada não aparece nele, aparece nas linhas de estatística. Do usuário: o nível
+completo custa 6 a 7 FPS no Ocarina e 2 no FE; numa máquina mais forte (5800X3D, 9070 XT) o ponto lento da praça fica
+no mesmo FPS (relato, sem partida guardada).
+
+| Thread, % de um núcleo | FE, praça | Ocarina, sacada |
+| --- | --- | --- |
+| trás (`GPUBack`) | 72 (4% disso é o laço vazio) | 77 (17% disso é o laço vazio) |
+| jogo, `CPUCore_0` | 57 (75% JIT; ~4,5% disputando trava) | **93** (64% JIT; ~14,5% lendo o relógio; ~10% lendo memória em cache da GPU) |
+| frente (`GPU`) | 29 (24% disso girando no dreno) | 56 (55% disso girando no dreno) |
+| worker do Vulkan | 26 (driver) | 23 |
+| draws, parcela da trás | 60% | 41% (compute 15%) |
+
+- **Nenhuma thread está saturada no FE**, e a trás tem folga nos dois. O quadro não é limitado só pelo trabalho da
+  trás: cortar µs por draw rende menos que 7.3 supunha enquanto a cadeia esperar por outra coisa.
+- **FE: as threads do jogo esperam a trava dos caches.** Linha `Cache locks` (`132927`): `OnCPUWrite` 146 mil
+  aquisições/s, **751 ms/s esperando** (5,1 µs cada, a ordem de um draw); a trás segura a trava dos draws 40% do
+  tempo; 100 mil escritas seguradas/s, 97% em página que o núcleo já segurava. No perfil: `CPUCore_0` em
+  `RtlpAcquireSRWLockExclusiveContended`/`RtlBackoff`, e a trás acordando quem espera a cada `unlock`
+  (`NtAlertThreadByThreadIdEx`, 2,7% da trás). É o item E2 de `perf-ledger.md` 8.4 (~44 ms por quadro, igual a hoje),
+  nunca atacado; o Lichii o resolve (`perf-ledger.md` 6, item 8: `a34e72fe`, `e423d1bd`, `c737012e`). Espera por troca
+  de thread do sistema pouco depende da CPU: casa com o relato da máquina mais forte (hipótese).
+- **Ocarina: a thread principal do jogo é a mais ocupada (93%)** e gasta ~25% disso em chamadas do emulador: lê o
+  relógio (`GetCNTPCT`, milhões de vezes por segundo: laço de espera do jogo, hipótese) e lê palavras em página de
+  cache da GPU pelo caminho lento (`Read32` → `HandleRasterizerDownload`). `Cache locks` (`132809`): `OnCPUWrite`
+  101 ms/s e "other" 145 ms/s de espera.
+- **O que os perfis tiram de 7.3:** os tempos por draw com estatísticas estavam inflados; sem elas o draw do Ocarina é
+  ~32% do tempo de parede da trás e o do FE ~43%. As cópias da tabela de ~1.010 elementos do FE aparecem como
+  `memcpy` em `PushImageDescriptors` (5,1% da trás) e em `ConfigureDraw` (2,4%).
+
+**Ordem revista:** (1) FE e Ocarina: escritas e leituras do jogo sem a trava dos caches quando a página não precisa
+dela (E2; porte do Lichii conferido contra o caminho de escritas seguradas daqui); (2) Ocarina: o que a thread
+principal espera em laço e por que a leitura cai no caminho lento; (3) cópias da tabela do FE; (4) o resto de 7.3
+(handlers `0x6c3`/`0x556`, tradução do endereço dos uniformes); DP2 continua adiado.
 
 ## 8. Aproveitar a obra (`AGENTS.md` 4): o que já estava documentado para esta área
 
