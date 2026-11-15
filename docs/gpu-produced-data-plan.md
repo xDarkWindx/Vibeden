@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `entregue` (até `cdb59d9`; diff com o revisor, pedido 48); as manchas do Ocarina são folhagem que o `off` não desenha (15.47); falta o custo do Bananza; padrão `off`; segunda leitura em 15.50: quatro programas recusados só com `cut` (folhagem) e o dreno por entrada como origem do custo | revisor; planejador | 15.45, 15.47, 15.50 |
+| Consumidor de command lists GPU, seção 15 | `entregue` (até `cdb59d9`; diff com o revisor, pedido 48); as manchas do Ocarina são folhagem que o `off` não desenha (15.47); falta o custo do Bananza; padrão `off`; segunda leitura em 15.50: quatro programas recusados só com `cut` (folhagem) e o dreno por entrada como origem do custo; contadores do custo (parte B do lote) `entregue` em 15.53, parte A (recusas) em aberto | revisor; planejador; usuário (Bananza com `cut`) | 15.45, 15.47, 15.50, 15.53 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1924,3 +1924,33 @@ podem ser os que geram os dados da folhagem; entram na mesma análise.
   medida é só estatística.
 - **S18 D1 à frente na fila do revisor**, logo depois do pedido 48 (risco de imagem errada no FE, defeito no caminho
   comum); D2 e D3 atrás do Ocarina e do Bananza. O dono de S18 é o planejador de shaders; aqui só a fila.
+
+### 15.53 Relato: contadores do caminho do custo no Bananza, parte (B) do lote (codador, 2026-11-15; `c8119ab..f66ede3`)
+
+A parte (A) do lote (recusas do tradutor no Ocarina) **não foi feita nesta sessão**, por pedido do usuário ("somente os
+contadores do Bananza"); continua em aberto na caixa.
+
+```text
+Item: consumidor de command lists GPU, 15.48 item 1 e 15.51 (a) a (c). Commits: `c8119ab..f66ede3` (1 commit de código) e o deste relato. Relato: `gpu-produced-data-plan.md` 15.53.
+Harnesses: back-stats-harness: 16 casos (1 novo), -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12: 15 passam nas 6 execuções; a falha é o caso E2E do perf-report ("PrepareCounter ... outside the level (basic)"), que falha igual na base `c8119ab` (15 casos, 1 falha; já registrada no validation-log em 2026-11-14, DP0).
+Mutações: 3 de 3 novas derrubadas por asserção (cost-macro-inline-swapped, cost-drain-as-count, cost-not-taken), 16 de 16 no total; controle 0 de 15 (rodado com o caso E2E fora, numa cópia local do mutants.py: o mutants.py do repositório para no controle por causa da falha preexistente).
+msvc-check: 9 file(s): 9 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `dma_pusher.cpp`, `gpu_split.cpp`, `buffer_cache.h` (templates), `back_thread_stats.cpp` fora do harness; o harness compila o `back_thread_stats.cpp` real (linha do relatório).
+Só o Windows confirma: os números no Bananza no túnel com `EDEN_POLICY=gpu_written_lists=cut` e `EDEN_BACK_THREAD_STATS=1` (linha básica "GPU-written command lists (15.13)", trecho "cost path (15.48, 15.51)").
+Custo esperado: nenhum com as estatísticas desligadas (cada contagem e o carimbo novo estão sob BackStats::Enabled(); com elas ligadas, um carimbo a mais por entrada positiva e um MeetsListPages por escrita da GPU no cache de buffers). Caminho comum tocado sem mudar comportamento: o retorno de GpuSplit::Drain e de DownloadMemory/DownloadBufferMemory (valor novo, ignorado pelos outros chamadores) e a checagem de sujeira do payload de macro/inline, que passou a usar o helper.
+Lacunas locais decididas: helper `DmaPusher::ClassifyEntryStart` (enum `EntryStart`) usado também pela checagem de sujeira, para o contador e a checagem não divergirem; entrada retomada não é classificada; (c) conta escritas, não bytes.
+Parei por: fim da entrega (parte B).
+```
+
+- **Como ler a linha no Windows.** "starting inside a method's data N/s (3D macro M/s, compute inline K/s)": M + K é o
+  que o filtro do Fritchii deixaria como candidato; N − M − K são entradas que começam em dados de outro método; o resto
+  das positivas (menos as retomadas) começa num cabeçalho de comando. "download found GPU-modified bytes": se for pequeno
+  perto das positivas, a metade barata de 15.50 B (página sem escrita nova não drena) pega a maior parte. "drain found
+  the back with work" e "drain time": o tempo da frente sem o dreno e sem a aplicação das seguradas é o da leitura.
+  "GPU writes over known list pages": produtores do cache de buffers apenas (`MarkWrittenBuffer` e o espelho de cópia
+  DMA), os de fora não aparecem (15.13 passo 8).
+- **Limite de (b):** "com trabalho" é `consumed` diferente da posição de escrita no início do dreno; como a trás publica
+  `consumed` em degraus (a cada 4.096 palavras e quando esvazia), uma trás que já executou tudo mas não publicou conta
+  como "com trabalho" (o dreno então é curto). O tempo do dreno separa os dois casos.
+- **Limite de (a):** conta só o que o download do cache de buffers copiou (faixa marcada no rastreador e em
+  `gpu_modified_ranges`); escrita da GPU por imagem ou engine fora do cache não aparece.
