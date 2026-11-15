@@ -536,6 +536,12 @@ private:
     /// 15.25 item 3: the whole reach of a written storage binding, to the observer set only. With the policy off, nothing.
     void NoteGpuReach(DAddr device_addr, u64 size);
 
+    /// 15.36 with 15.38: a CPU write the cache applies ([device_addr, + size) as applied) retires the whole GPU words it
+    /// covers on list pages. Called from the two origins only: OnCPUWrite when it does not hold the notice, and
+    /// CachedWriteMemory (the application of held notices, OnCachedWrites or OnCachedWrite). Never from WriteMemory, which
+    /// invalidations and preservations also call (CL-B9). With the policy off, nothing.
+    void NoteCpuWriteApplied(DAddr device_addr, u64 size);
+
     [[nodiscard]] BufferId FindBuffer(DAddr device_addr, u32 size, bool sparse_compatible);
 
     void SynchronizeBufferWrites(Buffer& buffer);

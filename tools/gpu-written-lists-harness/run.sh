@@ -7,7 +7,11 @@
 # (video_core/gpu_written_pages.h), src/tests/video_core/gpu_written_list.cpp (video_core/gpu_written_list.h) and
 # src/tests/video_core/gpu_written_registry.cpp (video_core/buffer_cache/gpu_written_registry.h, with the real
 # Common::RangeSet). -O2 and ASan+UBSan with _GLIBCXX_ASSERTIONS, in the declared order and in random
-# order with the seeds 11 and 12. It does not cover the wiring in the buffer cache, the split or the DmaPusher.
+# order with the seeds 11 and 12. Then cache_hooks.cpp: the real CPU write hooks of buffer_cache.h (WriteMemory,
+# CachedWriteMemory, OnCPUWrite, NoteCpuWriteApplied; copied unchanged by extract_hooks.py) on a stand-in cache, with the
+# real registry, Compose and Core::GPUDirtyMemoryManager at the grains 4 and 64 (15.36 with 15.38; the stub of
+# core/device_memory_manager.h is the list-diag harness's). It does not cover the split, the DmaPusher, the rasterizer's
+# wrappers nor the rest of the buffer cache.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out=${GPU_WRITTEN_LISTS_OUT:-"${TMPDIR:-/tmp}/gpu-written-lists-harness"}
@@ -33,4 +37,25 @@ done
 total=$("$out/gwl" "$tags" --list-tests --verbosity quiet | grep -c . || true)
 echo "== cases: $total listed"
 [ "$total" -gt 0 ] || { echo "FAIL: no case listed" >&2; exit 1; }
+
+hooks_src=${GPU_WRITTEN_LISTS_CACHE:-"$here/../../src/video_core/buffer_cache/buffer_cache.h"}
+rm -f -- "${out:?}/cache_hooks_extracted.inc" "${out:?}/hooks" "${out:?}/hooks-asan"
+python3 -I "$here/extract_hooks.py" "$hooks_src" "$out/cache_hooks_extracted.inc"
+hooks_common="-I $here/../list-diag-harness/stub -I $out -pthread $common"
+echo "== build: cache hooks, -O2"
+$CXX $hooks_common -O2 "$here/cache_hooks.cpp" -lCatch2Main -lCatch2 -o "$out/hooks"
+echo "== build: cache hooks, -fsanitize=address,undefined, -D_GLIBCXX_ASSERTIONS"
+$CXX $hooks_common -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -D_GLIBCXX_ASSERTIONS \
+    "$here/cache_hooks.cpp" -lCatch2Main -lCatch2 -o "$out/hooks-asan"
+for bin in hooks hooks-asan; do
+    echo "== run: $bin, declared order"
+    "$out/$bin" '[gpu-written-hooks]'
+    for seed in 11 12; do
+        echo "== run: $bin, random order, rng-seed $seed"
+        "$out/$bin" '[gpu-written-hooks]' --order rand --rng-seed "$seed"
+    done
+done
+hooks_total=$("$out/hooks" '[gpu-written-hooks]' --list-tests --verbosity quiet | grep -c . || true)
+echo "== cache hook cases: $hooks_total listed"
+[ "$hooks_total" -gt 0 ] || { echo "FAIL: no cache hook case listed" >&2; exit 1; }
 echo "gpu-written-lists-harness: all runs passed"
