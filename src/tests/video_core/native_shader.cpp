@@ -4594,7 +4594,9 @@ TEST_CASE("Native forms borrow low registers for operands in the reserve", "[nat
         std::array<u32, 3>{0xb9dc7820, 0x42700000, 0x00410000}, // FMUL R220 = R185 * 60
         std::array<u32, 3>{0x00e87805, 0x00000000, 0x0001ff00}, // CS2R R232:R233 = 0
         std::array<u32, 3>{0xebeb7981, 0x00000004, 0x081ea900}, // LDG R235 = [UR4 + R235], Ra one register
-        std::array<u32, 3>{0x00e97a02, 0x01008900, 0x00000f00}); // MOV R233 = c[4][0x224] (Ocarina with cut)
+        std::array<u32, 3>{0x00e97a02, 0x01008900, 0x00000f00}, // MOV R233 = c[4][0x224] (Ocarina with cut)
+        std::array<u32, 3>{0xffdf7243, 0x00000016, 0x0000c4ff}, // F2IP.U8 R223 = RZ, R22 (Ocarina with cut)
+        std::array<u32, 3>{0xd4fb7623, 0x01406100, 0x000101fb}); // FFMA R251 = R212, c[5][0x184], R251 (Ocarina with cut)
     INFO("word " << std::hex << word[0]);
     const std::array<Native, 3> input{{ReserveAtR200, {{word[0], word[1], word[2], 0}}, VertexTransform.back()}};
     const auto lowered = Shader::Ampere::LowerToMaxwell(input, {}, true);
@@ -4702,6 +4704,50 @@ TEST_CASE("Native guarded UPLOP3 changes the uniform predicate only where its un
         INFO("ups=" << ups);
         REQUIRE(a.regs[239] == (up0 ? ups : b.regs[239]));
         REQUIRE(a.predicates == vector);
+    }
+}
+
+TEST_CASE("Native UPLOP3 with any truth table matches the table over the uniform predicates", "[native-shader]") {
+    // 0000789c 00000000 0270fd02 (an Ocarina compute with cut): UP0 = LUT 0xea (A = UP4, B = UPT, C = UP0); and the same
+    // word with tables that need negated operands and with B = UP2.
+    const u32 table = GENERATE(0xeaU, 0x01U, 0x96U);
+    const u32 b_field = GENERATE(7U, 2U);
+    u32 word2 = (0x0270fd02U & ~(7U | (0x1fU << 8) | (0xfU << 13))) | (table & 7) | ((table >> 3) << 8) | (b_field << 13);
+    const std::array<Native, 2> input{{{{0x0000789c, 0, word2, 0}}, VertexTransform.back()}};
+    const Shader::Ampere::Instruction insn{{input[0].words[0], input[0].words[1], input[0].words[2], 0}};
+    const u32 lut = insn.Bits(64, 3) | (insn.Bits(72, 5) << 3), target = insn.Bits(81, 3);
+    REQUIRE(lut == table);
+    REQUIRE(insn.Bits(77, 4) == b_field);
+    const auto up = [](u32 ups, u32 field) -> u32 {
+        const u32 value = (field & 7) == 7 ? 1U : (ups >> (6 - (field & 7))) & 1;
+        return value ^ (field >> 3);
+    };
+    for (u32 ups = 0; ups < 128; ++ups) {
+        ScalarNativeMachine machine;
+        machine.regs[239] = ups;
+        for (u32 p = 0; p < 7; ++p) machine.predicates[p] = (p + ups) & 1;
+        const auto vector = machine.predicates;
+        ExecutePredicatedScalarNative(input, machine);
+        const u32 row = up(ups, insn.Bits(87, 4)) << 2 | up(ups, insn.Bits(77, 4)) << 1 | up(ups, insn.Bits(68, 4));
+        const u32 expected = (ups & ~(1U << (6 - target))) | (((lut >> row) & 1) << (6 - target));
+        INFO("ups=" << ups);
+        REQUIRE(machine.regs[239] == expected);
+        REQUIRE(machine.predicates == vector);
+    }
+}
+
+TEST_CASE("Native F2IP with RZ as the high source converts the low source alone", "[native-shader]") {
+    // ff097243 00000009 0000c4ff (an Ocarina program with cut): R9 = F2IP.U8 RZ, R9, truncating.
+    const std::array<Native, 2> input{{{{0xff097243, 0x00000009, 0x0000c4ff, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (const auto [value, expected] : std::array<std::pair<float, u32>, 5>{{{12.9f, 12U}, {300.0f, 255U}, {-3.0f, 0U},
+                                                                              {0.5f, 0U}, {std::numeric_limits<float>::quiet_NaN(), 0U}}}) {
+        ScalarNativeMachine machine;
+        machine.regs[9] = std::bit_cast<u32>(value);
+        machine.Execute(block);
+        REQUIRE(machine.regs[9] == expected);
     }
 }
 

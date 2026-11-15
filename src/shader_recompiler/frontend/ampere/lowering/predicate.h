@@ -111,6 +111,38 @@ inline Outcome LowerSetPredicate(Context& ctx) {
     return Outcome::Lowered;
 }
 
+/// The PSETP form (x1 op1 x2) op2 x3 whose truth table over A, B and C is `lut` (row = A << 2 | B << 1 | C), as a
+/// candidate number: slot k's choice is (candidate >> 3k) & 7 for k < 3 (0..5 = A, !A, B, !B, C, !C; 6 = constant
+/// false; 7 = constant true) and the operations are candidate / 512 (op1 = % 3, op2 = / 3; 0 AND, 1 OR, 2 XOR). Of the
+/// forms, the first with the lowest cost, an operand's cost counted once when a slot reads it; ~0U when none.
+inline u32 FindPsetpForm(u32 lut, std::array<u32, 3> operand_cost) {
+    const auto slot_value = [](u32 choice, u32 row) -> u32 {
+        if (choice >= 6) return choice == 7 ? 1U : 0U;
+        return ((row >> (2 - choice / 2)) & 1) ^ (choice & 1);
+    };
+    const auto combine_bits = [](u32 op, u32 x, u32 y) -> u32 {
+        return op == 0 ? (x & y) : op == 1 ? (x | y) : (x ^ y);
+    };
+    u32 best = ~0U, best_cost = ~0U;
+    for (u32 candidate = 0; candidate < 8 * 8 * 8 * 9; ++candidate) {
+        const u32 s1 = candidate % 8, s2 = (candidate / 8) % 8, s3 = (candidate / 64) % 8, ops = candidate / 512;
+        const u32 op1 = ops % 3, op2 = ops / 3;
+        bool match = true;
+        for (u32 row = 0; row < 8 && match; ++row) {
+            const u32 value = combine_bits(op2, combine_bits(op1, slot_value(s1, row), slot_value(s2, row)),
+                                           slot_value(s3, row));
+            match = value == ((lut >> row) & 1);
+        }
+        if (!match) continue;
+        u32 used = 0;
+        for (u32 choice : {s1, s2, s3}) if (choice < 6) used |= 1U << (choice / 2);
+        u32 cost = 0;
+        for (u32 k = 0; k < 3; ++k) if ((used >> k) & 1) cost += operand_cost[k];
+        if (cost < best_cost) { best = candidate; best_cost = cost; }
+    }
+    return best;
+}
+
 /// 0x81c: Observed predicate LUT constants and UP0-to-predicate copy.
 inline Outcome LowerPredicateLogic(Context& ctx) {
     const u32 target = ctx.insn.Bits(81, 3);
@@ -161,32 +193,7 @@ inline Outcome LowerPredicateLogic(Context& ctx) {
             neg[k] = fields[k] >> 3;
             reg[k] = is_uniform[k] ? 6 - (fields[k] & 7) : (fields[k] & 7);
         }
-        // Search PSETP's (x1 op1 x2) op2 x3 for a form with exactly the requested truth table.
-        // Slot choices: 0..5 = A, !A, B, !B, C, !C; 6 = constant false; 7 = constant true.
-        const auto slot_value = [](u32 choice, u32 row) -> u32 {
-            if (choice >= 6) return choice == 7 ? 1U : 0U;
-            return ((row >> (2 - choice / 2)) & 1) ^ (choice & 1);
-        };
-        const auto combine_bits = [](u32 op, u32 x, u32 y) -> u32 {
-            return op == 0 ? (x & y) : op == 1 ? (x | y) : (x ^ y);
-        };
-        u32 best = ~0U, best_cost = ~0U;
-        for (u32 candidate = 0; candidate < 8 * 8 * 8 * 9; ++candidate) {
-            const u32 s1 = candidate % 8, s2 = (candidate / 8) % 8, s3 = (candidate / 64) % 8, ops = candidate / 512;
-            const u32 op1 = ops % 3, op2 = ops / 3;
-            bool match = true;
-            for (u32 row = 0; row < 8 && match; ++row) {
-                const u32 value = combine_bits(op2, combine_bits(op1, slot_value(s1, row), slot_value(s2, row)),
-                                               slot_value(s3, row));
-                match = value == ((lut >> row) & 1);
-            }
-            if (!match) continue;
-            u32 used = 0;
-            for (u32 choice : {s1, s2, s3}) if (choice < 6) used |= 1U << (choice / 2);
-            u32 cost = 0;
-            for (u32 k = 0; k < 3; ++k) if ((used >> k) & 1) cost += is_uniform[k] ? 4 : 1;
-            if (cost < best_cost) { best = candidate; best_cost = cost; }
-        }
+        const u32 best = FindPsetpForm(lut, {is_uniform[0] ? 4U : 1U, is_uniform[1] ? 4U : 1U, is_uniform[2] ? 4U : 1U});
         if (best == ~0U) return ctx.Fail("native predicate LUT truth table");
         const u32 chosen[3] = {best % 8, (best / 8) % 8, (best / 64) % 8};
         const u32 chosen_ops = best / 512;
@@ -235,8 +242,11 @@ inline Outcome LowerPredicateLogic(Context& ctx) {
 inline Outcome LowerUniformPredicateAnd(Context& ctx) {
     const u32 target = ctx.insn.Bits(81, 3);
     const u32 lut = ctx.insn.Bits(64, 3) | (ctx.insn.Bits(72, 5) << 3);
+    // Any other truth table (an Ocarina compute with cut: 0xea) takes the PSETP form the PLOP3 search finds, every
+    // operand a uniform predicate loaded in P0-P6 (Frizti/Fritchii fritchii-v5.8.4 4f5c531 takes any table too).
+    const u32 form = lut == 0x80 || lut == 0x40 ? ~0U : FindPsetpForm(lut, {1, 1, 1});
     if (target == 7 || ctx.insn.Bits(84, 3) != 7 ||
-        ctx.insn.Bits(16, 8) || ctx.insn.words[1] || (lut != 0x80 && lut != 0x40))
+        ctx.insn.Bits(16, 8) || ctx.insn.words[1] || (lut != 0x80 && lut != 0x40 && form == ~0U))
         return ctx.Fail("native uniform predicate LUT mode");
     const auto mapped = [](u32 source) { return ((source & 7) == 7 ? 7 : 6 - (source & 7)) | (source & 8); };
     // A UPn guard (Ocarina computes with cut: @!UP0, @!UP1) is a uniform predicate too: once the uniform predicates are
@@ -245,6 +255,15 @@ inline Outcome LowerUniformPredicateAnd(Context& ctx) {
     const u64 guard = u64{mapped(ctx.native_predicate)} << 16;
     ctx.Emit(MaxwellOp::P2RImmediatePt | ScratchD | (u64{255} << 8) | (u64{0x7f} << 20));
     ctx.Emit(MaxwellOp::R2PImmediatePt | (u64{UniformPredicates} << 8) | (u64{0x7f} << 20));
+    if (form != ~0U) {
+        const u32 fields[3] = {ctx.insn.Bits(87, 4), ctx.insn.Bits(77, 4), ctx.insn.Bits(68, 4)};
+        const auto slot = [&](u32 choice) -> u64 {
+            return choice >= 6 ? (choice == 7 ? 7U : 15U) : mapped(fields[choice / 2]) ^ ((choice & 1) << 3);
+        };
+        ctx.Emit((MaxwellOp::PSetpPt & ~MaxwellOp::GuardPt) | guard | (u64{6 - target} << 3) | 7 |
+             (slot(form % 8) << 12) | (u64{(form / 512) % 3} << 24) | (slot((form / 8) % 8) << 29) |
+             (slot((form / 64) % 8) << 39) | (u64{(form / 512) / 3} << 45));
+    } else
     ctx.Emit((MaxwellOp::PSetpPt & ~MaxwellOp::GuardPt) | guard | (u64{6 - target} << 3) | 7 |
          (u64{mapped(ctx.insn.Bits(87, 4))} << 12) | (u64{mapped(ctx.insn.Bits(77, 4))} << 29) |
          (u64{mapped(ctx.insn.Bits(68, 4)) ^ (lut == 0x40 ? 8U : 0U)} << 39));

@@ -247,9 +247,10 @@ inline Outcome LowerFloatToInteger64(Context& ctx) {
 /// Frizti/Fritchii fritchii-v5.8.4 4f5c531 (case 0x243, the branch that packs bytes; Ocarina computes with cut).
 inline Outcome LowerPackedFloatToByte(Context& ctx) {
     const u32 a = ctx.Reg(24), b = ctx.Reg(32);
-    if ((ctx.insn.words[1] & ~0xffU) || (ctx.insn.words[2] != 0x0000c4ffU && ctx.insn.words[2] != 0x000004ffU) ||
-        (a == 255 && ctx.insn.words[2] == 0x0000c4ffU))
+    if ((ctx.insn.words[1] & ~0xffU) || (ctx.insn.words[2] != 0x0000c4ffU && ctx.insn.words[2] != 0x000004ffU))
         return ctx.Fail("native packed float-to-byte mode");
+    // With Ra = RZ and the 0xc4ff form (rounding 3, an Ocarina program with cut, 2026-11-15) the result is Rb's byte
+    // alone, as below: the Fritchii rewrites it to its F2I.U8 form, which converts, saturates and rounds the same way.
     const auto to_byte = [&](u32 source, u32 target) {
         ctx.Emit(MaxwellOp::FSetRegister | ctx.predicate | target | (u64{source} << 8) | (u64{source} << 20) |
              (u64{7} << 39) | (u64{7} << 48));
@@ -406,7 +407,7 @@ inline constexpr std::array FloatHandlers{
     HandlerEntry{.opcode = 0xc20, .handler = &LowerFloatMultiply, .forms = FloatMultiplyUniformForms, .registers = Declare(FloatOneRegisters)},
     HandlerEntry{.opcode = 0x223, .handler = &LowerFloatFusedMultiplyAdd, .registers = Declare(FloatFusedRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x423, .handler = &LowerFloatFusedMultiplyAdd, .registers = Declare(FloatFusedOtherRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0x623, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaConstantCForms, .registers = Declare(FloatFusedOtherRegisters)},
+    HandlerEntry{.opcode = 0x623, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaConstantCForms, .registers = Declare(FloatFusedOtherRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x823, .handler = &LowerFloatFusedMultiplyAdd, .registers = Declare(FloatFusedOtherRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaConstantForms, .registers = Declare(FloatFusedImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xc23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaUniformForms, .registers = Declare(FloatFusedOtherRegisters)},
@@ -435,7 +436,7 @@ inline constexpr std::array FloatHandlers{
     // No ISA row: LowerPackedFloatToByte compares words 1 and 2 whole.
     HandlerEntry{.opcode = 0x243, .handler = &LowerPackedFloatToByte,
                  .own = {{0xffffffffU, 0xffffffffU, 0xffffffffU, 0xfffffe00U}, "F2IP (no ISA row)"},
-                 .registers = Declare(FloatTwoRegisters)},
+                 .registers = Declare(FloatTwoRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x312, .handler = &LowerInteger64ToFloat, .registers = Declare(Integer64ToFloatRegisters)},
     HandlerEntry{.opcode = 0x245, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatRegisterForms, .registers = Declare(FloatSourceBRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa45, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatConstantForms, .registers = Declare(FloatDestinationOnlyRegisters)},
