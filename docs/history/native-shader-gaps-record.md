@@ -4476,3 +4476,31 @@ Faixa da caixa 28: `4c1a82d..a4a468e`, ponto `0057505`.
 **Não rodou:** 29 casos e mutação já relatados, build real de `hash.cpp`, corpus, MSVC, GPU ou jogo. Os artefatos da sonda
 ficaram em `/workspace/work/review-proof-directory/`; resultados e receita estão descritos neste parecer.
 
+
+<!-- moved from docs/native-shader-gaps.md -->
+
+## S14. Recusas do dump do Ocarina de 2026-11-12 (planejador, 2026-11-12; leitura sobre `4aeb944f`, nada implementado)
+
+**Evidência:** `dump_jogos_11-11.zip` (sha256 `d337618f…`), guardado **só como zip** em `tools/native-lowering-diff/corpus/dump_jogos_11-11.zip`
+(12 MB; nada descompactado no git). Para rodar a ferramenta, descompacte numa pasta fora do repositório e passe a pasta ao `run.sh`. O zip tem 2050 arquivos: 2009 do Ocarina, 18 do Kirby
+Air Riders, 23 do `0400d4201c6ea000`. **Medido** (uma execução de `tools/native-lowering-diff/drv.cpp`, só o nosso tradutor, sem referência):
+dos 59 programas recusados, **2 passam** (os dois do Kirby, famílias do S12) e **57 do Ocarina continuam recusados**. O `dump_guest_shaders`
+guarda só a **primeira** recusa de cada programa: consertar uma família pode mostrar a seguinte no mesmo programa (como no S10.2).
+Os 465 `brx_stage4` e os 9 `stage0` são programas **aceitos** com desvio indireto; não são lacuna.
+
+| Recusa (nossa mensagem) | Programas | Palavra na recusa | O que é | Estado / leitura |
+| --- | --- | --- | --- | --- |
+| `native swizzled add mode` | **27** | `FSWZADD` `0x822`, `words[1]=0xeb` nos 27 | só `0x5a` e `0x66` são aceitos (`lower_to_maxwell.h` `case 0x822`; `ops_float.cpp` `Visitor::FSWZADD`) | **verificado** que 0xeb é a única forma nova. Lanes (2 bits, lane 0 primeiro) = 3,2,2,3. Com a numeração do NAK (Add 0, SubLeft 1, SubRight 2, MoveLeft 3): MoveLeft, SubRight, SubRight, MoveLeft. **Hipótese:** o truque atual (`~subop` vira o byte do Maxwell) não vale para 0 e 3: o LUT do SPIR-V (`spirv_emit_context.cpp`, `fswzadd_lut_a/b`) só expressa `-a-b`, `a-b`, `-a+b`, `-b`, e o `MoveLeft` (`a`) não está nele. Precisa derivar a semântica por lane de duas fontes (NAK e o Eglantine/Lichii) antes de generalizar, com teste de valor que distinga a e b; nada de oráculo copiado do lowering |
+| `native barrier cancellation exit path` | 13 | `BREAK` `0x942`, `00010942 00000000 03800000`, predicado 0, token 1, sem condição | `prove_exit_path` não prova o caminho de saída; as outras formas de cancelamento passam | já no S12 como "pede desenho próprio" (critério 2 do S10.2). Mesma forma em 13 programas |
+| `native register shadowing mode` | 8 | `AST` `0x322`, fonte R232 (4 e 2 componentes) e R244 (4) | `PrepareRegisterPressure` (`register_pressure.h`) **não tem o `0x322` na tabela** (cai no `default`, `valid = false`): ALD está (S9 família 3), AST não | **verificado** por leitura. Fonte acima da reserva (R232+) em `AST`. Mudança localizada: entrar com o `0x322` na tabela (fonte em `Bits(32,8)`, `componentes = Bits(74,2)+1`), respeitando S9-B1 (quarteto cruzando a fronteira recusa) |
+| `native geometry ISBERD mode` | 6 | `ISBERD` `0x923`, `ff0?7923 00000000 00007800` (destino R1, R4, R16) | `Bits(75,5)` = 0xf: forma de task/mesh; só a de geometria é lowered | S12 "fora, pede desenho próprio" |
+| `native shared increment mode` | 3 | `ATOMS.POPC.INC` `0xf8c`, `0aff7f8c 00000400 0d00003f` (R10 ou R11) | o caso exige `words[1] == 0`; aqui o offset imediato (`Bits(40,24)`) é **4** | **verificado**: só o offset difere do que já é aceito. **Hipótese:** o `0x38c` já leva `offset >> 2` ao `ATOMS` do Maxwell; a mesma coisa aqui cobre os 3, com offset alinhado e fora disso recusa. Teste de valor com offset diferente de 0 |
+
+**O que falta, em ordem de custo (sugestão, não decisão):** (1) `ATOMS.POPC` com offset (mecânica pequena, 3 programas); (2) `AST` na tabela de
+pressão (localizada, 8); (3) `FSWZADD` `0xeb` (27, o maior ganho, mas pede a semântica por lane derivada antes); (4) `0x942` e ISBERD task/mesh
+(desenho próprio, 13 e 6). Nenhum entra sem os critérios do S10.2: um commit por família, teste com a palavra real, mutação, `native-lowering-diff`
+contra Eglantine e Lichii sobre o corpus do zip e `ir_suite.sh` caso a caso.
+
+**Não rodei:** referências (Eglantine, Lichii) sobre o corpus, `ir_suite.sh`, jogo. **Retirada:** nenhuma. **Cai se:** a rodada no Windows mostrar que
+o `FSWZADD` `0xeb` não é o que trava as cenas (o contador por programa é só a primeira recusa).
+

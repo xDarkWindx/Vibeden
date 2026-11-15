@@ -30,12 +30,13 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; Windows feito (S13.46): a forma A traduz (54 recusas viram 15, todas do `Phi`), sem `limit 1024`; **a sombra não aparece**, e não é pela view nula (S13.49); os suspeitos são B2b, B3 e B4 | S13.46, S13.49, S13.50, S13.49, S13.45, S13.44, S13.43 |
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
-| S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
+| S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `encerrado` (2026-11-15): todas baixam no lowering atual (`fingerprint.sh check`: 3.202 de 3.202 aceitos), tratadas no S15; a seção foi para o registro | `history/native-shader-gaps-record.md` S14 |
 | S15 | famílias nativas do Ocarina e B4 task/mesh | `aprovado`; pareceres anteriores preservados; lote curto e deltas SHR/F2I/voto uniforme/subgrupos aprovados em S15.78; validações e defeitos visuais restantes em `windows-pending.md` | S15.60, S15.62, S15.78 |
 | S16 | paridade e reestruturação do lowering, operandos declarados e guardas | `aprovado`; S16-B1/B2 fechados; gates de produto anteriores preservados | S16.60; `windows-pending.md` |
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
+| S17 | formas recusadas no PRAGMATA e no Kirby Air Riders (log e dump de 2026-11-15): SUST 1D array, TEX.UR 3D, ATOMG com deslocamento, STL/LDL de 64 e 128 bits, RET com cópia do link por `IMAD.MOV`, MATCH em P6, TEX bindless RGBA, TEX.UR com profundidade e LOD, TLD4.UR com bit 90, TMML.UR (`0xf69`) | `entregue`; falta o parecer do revisor e a rodada do Windows (`windows-pending.md`); fora: `0x367`, 2 recusas da reserva, `0x34e` | S17 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1337,31 +1338,6 @@ estão declarados em S13.47/48; o resultado negativo da rodada está preservado 
 **Não rodou:** harnesses/mutações relatados, novo build, MSVC ou jogo; helper e BackStats sem compilação nesta revisão.
 **Fora do diff:** nenhum bloqueante. Custo da busca limitada persiste mesmo sem estatísticas, conforme o relato;
 não foi demonstrado custo zero. O padrão fica `null`, com `bind` como experimento.
-
-## S14. Recusas do dump do Ocarina de 2026-11-12 (planejador, 2026-11-12; leitura sobre `4aeb944f`, nada implementado)
-
-**Evidência:** `dump_jogos_11-11.zip` (sha256 `d337618f…`), guardado **só como zip** em `tools/native-lowering-diff/corpus/dump_jogos_11-11.zip`
-(12 MB; nada descompactado no git). Para rodar a ferramenta, descompacte numa pasta fora do repositório e passe a pasta ao `run.sh`. O zip tem 2050 arquivos: 2009 do Ocarina, 18 do Kirby
-Air Riders, 23 do `0400d4201c6ea000`. **Medido** (uma execução de `tools/native-lowering-diff/drv.cpp`, só o nosso tradutor, sem referência):
-dos 59 programas recusados, **2 passam** (os dois do Kirby, famílias do S12) e **57 do Ocarina continuam recusados**. O `dump_guest_shaders`
-guarda só a **primeira** recusa de cada programa: consertar uma família pode mostrar a seguinte no mesmo programa (como no S10.2).
-Os 465 `brx_stage4` e os 9 `stage0` são programas **aceitos** com desvio indireto; não são lacuna.
-
-| Recusa (nossa mensagem) | Programas | Palavra na recusa | O que é | Estado / leitura |
-| --- | --- | --- | --- | --- |
-| `native swizzled add mode` | **27** | `FSWZADD` `0x822`, `words[1]=0xeb` nos 27 | só `0x5a` e `0x66` são aceitos (`lower_to_maxwell.h` `case 0x822`; `ops_float.cpp` `Visitor::FSWZADD`) | **verificado** que 0xeb é a única forma nova. Lanes (2 bits, lane 0 primeiro) = 3,2,2,3. Com a numeração do NAK (Add 0, SubLeft 1, SubRight 2, MoveLeft 3): MoveLeft, SubRight, SubRight, MoveLeft. **Hipótese:** o truque atual (`~subop` vira o byte do Maxwell) não vale para 0 e 3: o LUT do SPIR-V (`spirv_emit_context.cpp`, `fswzadd_lut_a/b`) só expressa `-a-b`, `a-b`, `-a+b`, `-b`, e o `MoveLeft` (`a`) não está nele. Precisa derivar a semântica por lane de duas fontes (NAK e o Eglantine/Lichii) antes de generalizar, com teste de valor que distinga a e b; nada de oráculo copiado do lowering |
-| `native barrier cancellation exit path` | 13 | `BREAK` `0x942`, `00010942 00000000 03800000`, predicado 0, token 1, sem condição | `prove_exit_path` não prova o caminho de saída; as outras formas de cancelamento passam | já no S12 como "pede desenho próprio" (critério 2 do S10.2). Mesma forma em 13 programas |
-| `native register shadowing mode` | 8 | `AST` `0x322`, fonte R232 (4 e 2 componentes) e R244 (4) | `PrepareRegisterPressure` (`register_pressure.h`) **não tem o `0x322` na tabela** (cai no `default`, `valid = false`): ALD está (S9 família 3), AST não | **verificado** por leitura. Fonte acima da reserva (R232+) em `AST`. Mudança localizada: entrar com o `0x322` na tabela (fonte em `Bits(32,8)`, `componentes = Bits(74,2)+1`), respeitando S9-B1 (quarteto cruzando a fronteira recusa) |
-| `native geometry ISBERD mode` | 6 | `ISBERD` `0x923`, `ff0?7923 00000000 00007800` (destino R1, R4, R16) | `Bits(75,5)` = 0xf: forma de task/mesh; só a de geometria é lowered | S12 "fora, pede desenho próprio" |
-| `native shared increment mode` | 3 | `ATOMS.POPC.INC` `0xf8c`, `0aff7f8c 00000400 0d00003f` (R10 ou R11) | o caso exige `words[1] == 0`; aqui o offset imediato (`Bits(40,24)`) é **4** | **verificado**: só o offset difere do que já é aceito. **Hipótese:** o `0x38c` já leva `offset >> 2` ao `ATOMS` do Maxwell; a mesma coisa aqui cobre os 3, com offset alinhado e fora disso recusa. Teste de valor com offset diferente de 0 |
-
-**O que falta, em ordem de custo (sugestão, não decisão):** (1) `ATOMS.POPC` com offset (mecânica pequena, 3 programas); (2) `AST` na tabela de
-pressão (localizada, 8); (3) `FSWZADD` `0xeb` (27, o maior ganho, mas pede a semântica por lane derivada antes); (4) `0x942` e ISBERD task/mesh
-(desenho próprio, 13 e 6). Nenhum entra sem os critérios do S10.2: um commit por família, teste com a palavra real, mutação, `native-lowering-diff`
-contra Eglantine e Lichii sobre o corpus do zip e `ir_suite.sh` caso a caso.
-
-**Não rodei:** referências (Eglantine, Lichii) sobre o corpus, `ir_suite.sh`, jogo. **Retirada:** nenhuma. **Cai se:** a rodada no Windows mostrar que
-o `FSWZADD` `0xeb` não é o que trava as cenas (o contador por programa é só a primeira recusa).
 
 ## S15. Plano de implementação das famílias que faltam no Ocarina (planejador, 2026-11-12; sobre `8d1e538`)
 
@@ -6385,3 +6361,40 @@ atualizado; nada além disso mudou (lowering, temporários e casos antigos intac
 
 **Rodou:** só leitura do delta e dos relatos, `git diff --check` limpo. **Não rodou:** 31 casos e mutação já executados
 pelo codador e pelo planejador; sem suspeita nova, não repetidos. Sem build real do hash, corpus, MSVC, GPU ou jogo.
+
+
+## S17. Recusas do PRAGMATA e do Kirby Air Riders (2026-11-15; pedido do usuário: "implemente sem me perguntar")
+
+### S17.1 Relato (sessão do usuário, sem papel separado; `24783c9..63b7a42`, sobre `6210d7b`)
+
+**Origem.** Log `20261114-235538_Main_play_e2787ab` (Kirby, Mario Tennis, StarFox e PRAGMATA com dump ligado) e o zip
+`dump.zip` do usuário (2.457 programas nativos: Bananza, Kirby, Pokopia, PRAGMATA, Mario Tennis; 445 `rejected_at`). Antes,
+o zip do repositório inteiro passava no lowering atual (3.202 de 3.202) e na tradução para IR (1.719 de 1.855 `.ash`; as
+136 falhas são `.env` ausente ou antigo, nenhuma do tradutor).
+
+**O que entrou** (uma família por linha; palavras reais nos testes de `native_shader.cpp`):
+- `0xb9b` SUST, dimensão 2 (1D array, numeração de imagem do SM70); PRAGMATA `1ae3649100@90`. `texture_fetch.h`, `LowerSurfaceStore`.
+- `0xf60` TEX.UR, dimensão 2 (3D, numeração de textura que o `0xb60` já decodifica); PRAGMATA `1ae1c05100@7c0`.
+- `0x9a8` e `0x3a8` ATOMG com deslocamento imediato (+4, −8) no campo de 20 bits do ATOM do Maxwell, e o `0x3a8` com dado
+  RZ; Kirby, 361 programas. `memory.h`, `GlobalAtomicOffset`.
+- `0x387`/`0x983` STL e LDL de 64 e 128 bits, emitidos palavra a palavra (memória local é da lane); LDL cujo endereço é
+  um dos destinos escreve essa palavra por último. `memory.h`, `LowerLocalMemory`.
+- `0x950` RET: cópia do link por `IMAD.MOV.U32 Rret, RZ, RZ, Rlink` e metade alta zerada por `IMAD.MOV`, além de `MOV`
+  e `MOV32I`; 48 programas. `control_scope.h`, `LowerReturn`.
+- `0x3a1` MATCH com destino P6 (o P6 de rascunho não é salvo/restaurado quando ele é o destino); 13 programas.
+- `0x361` TEX bindless 2D com 3 ou 4 canais e segundo destino; `0xf60` 2D com referência de profundidade ou LOD
+  explícito (layout TEXS 2D_DC/2D_LL, meta do TEX.B na ordem handle, LOD, referência) e cube com LOD explícito (meta em
+  R246/R247, como o 3D LL do `0xb60`); `0xf63` com o bit 90; `0xf69` TMML com handle uniforme (sem linha na tabela de
+  ISA; irmão uniforme do `0xb69`, mapeado ao `TMML (b)`). **Hipótese declarada:** a leitura de `0xf69` como TMML.UR vem
+  do padrão dos opcodes irmãos e dos campos, não de fonte da codificação.
+
+**Resultado.** Dump novo: recusados 3 → 441 de 445 aceitos no lowering; todos os nativos 2.451 de 2.457. Sobram `0x367`
+(TLD bindless, 2, sem handler), 2 recusas da reserva (`0x805` com destino R232, `0x820` com R220) e 2 capturas `brx` do
+Bananza com `0x34e`. Aceitar não prova a tradução (AGENTS 8): a imagem é do Windows.
+
+**Rodou:** `ir_suite` com os 13 casos novos ou ampliados; `[native-shader]` 387 casos, 386 verdes, e "Compute ballot
+reduction…" falha igual na base `f2250d1` (precisa do backend ligado; já no registro); 12 + 4 mutações, todas derrubam
+caso; `fingerprint.sh check` OK, lowering dos 3.202 programas idêntico (sem bump de revisão: o que era recusado não tinha
+registro em cache); `msvc-check` 0 achados. **Não rodou:** Windows; SPIR-V dos programas novos (não há `.env` deles no zip
+do repositório); o dump novo **não** entrou no `shaders.zip` (já em 33,9 MB, acima do teto de ~30 MiB; decisão com o usuário).
+
