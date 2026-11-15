@@ -117,6 +117,7 @@ Exemplos: `EDEN_POLICY=held_write_grain=legacy-64` equivale ao alias `EDEN_DIRTY
 `gpu_written_lists` (`docs/gpu-produced-data-plan.md` 15.13 passo 7) também, sem apelido: `EDEN_POLICY=gpu_written_lists=cut` (o padrão é `off` desde 15.22).
 `held_write_answer` (`docs/draw-path-plan.md` 11) também, sem apelido: `EDEN_POLICY=held_write_answer=mirror` (o padrão é `lock`).
 `macro_memory_reads` (`docs/draw-path-plan.md` 14) também, sem apelido: `EDEN_POLICY=macro_memory_reads=verify` ou `=snapshot` (o padrão é `drain`).
+`guest_memory_import` (`docs/unified-memory-plan.md` 4, UM-0) também, sem apelido: `EDEN_POLICY=guest_memory_import=probe` (o padrão é `off`); só diagnóstico: habilita `VK_EXT_external_memory_host` se a placa oferece, tenta importar a memória física emulada como buffer uma vez na partida e loga com a etiqueta `[GuestMemoryImport]`; nada é usado para desenhar.
 Não há preset selecionável; split, High, Settings e as demais chaves continuam fora do registro.
 
 **D1:** o alias de merge agora aceita exatamente `0` e `1`. Textos que começam com `0` mas não

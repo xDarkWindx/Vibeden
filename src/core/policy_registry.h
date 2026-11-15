@@ -220,7 +220,17 @@ inline constexpr std::array<Machine::Mode, 3> kMacroMemoryReadsModes{{
      "experiment: a macro memory read is answered without the drain when nothing sent since the last drained read can have "
      "changed it; A/B against drain owed before main"},
 }};
-inline constexpr std::array<Machine::Entry, 18> kEntries{{
+// docs/unified-memory-plan.md 4 (UM-0), a declared experiment, diagnostic only: "probe" enables VK_EXT_external_memory_host
+// when the driver offers it and, once at start-up, tries to import the emulated physical memory as a VkBuffer and to read
+// it with the GPU, logging each step ([GuestMemoryImport]); nothing is used to render. "off" creates and logs nothing.
+// Read once at device creation. No alias.
+inline constexpr std::array<Machine::Mode, 2> kGuestMemoryImportModes{{
+    {"off", "compat", ""},
+    {"probe", "experimental",
+     "experiment: diagnostic only; imports the emulated physical memory as a buffer once at start-up to see whether the "
+     "driver accepts it, then destroys it; nothing renders from it"},
+}};
+inline constexpr std::array<Machine::Entry, 19> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -253,6 +263,7 @@ inline constexpr std::array<Machine::Entry, 18> kEntries{{
     {"gpu_written_lists", kGpuWrittenListsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"held_write_answer", kHeldWriteAnswerModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"macro_memory_reads", kMacroMemoryReadsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"guest_memory_import", kGuestMemoryImportModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -291,6 +302,8 @@ struct Snapshot {
     bool held_write_answer_mirror;
     /// macro_memory_reads (docs/draw-path-plan.md 14): the mode index, 0 drain, 1 verify, 2 snapshot.
     MacroMemoryReads macro_memory_reads;
+    /// guest_memory_import (docs/unified-memory-plan.md 4, UM-0): true for "probe", false for "off".
+    bool guest_memory_import_probe;
 };
 
 template <class Reader>
@@ -342,10 +355,11 @@ Snapshot Resolve(Reader&& reader) {
     const MacroMemoryReads macro_memory_reads = resolution.selected[17].mode == 0   ? MacroMemoryReads::Drain
                                                 : resolution.selected[17].mode == 1 ? MacroMemoryReads::Verify
                                                                                     : MacroMemoryReads::Snapshot;
+    const bool guest_memory_import_probe = resolution.selected[18].mode == 1;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
-            macro_memory_reads};
+            macro_memory_reads, guest_memory_import_probe};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

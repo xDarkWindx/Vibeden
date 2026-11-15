@@ -163,6 +163,12 @@ MUTATIONS = [
     ("macro-reads-projection-reads-held", REGISTRY, r'resolution\.selected\[17\]\.mode == 0   \?', 'resolution.selected[16].mode == 0   ?'),
     ("macro-reads-snapshot-classified-compat", REGISTRY, r'\{"snapshot", "experimental",', '{"snapshot", "compat",'),
     ("macro-reads-verify-note-missing", REGISTRY, r'"experiment: the front decides each macro memory read as snapshot would, but still drains and returns the drained "\n     "words; differences are counted"', '""'),
+    # guest_memory_import (docs/unified-memory-plan.md 4), the registry entry.
+    ("gmi-default-probe", REGISTRY, r'kGuestMemoryImportModes, 0,', 'kGuestMemoryImportModes, 1,'),
+    ("gmi-projection-inverted", REGISTRY, r'resolution\.selected\[18\]\.mode == 1;', 'resolution.selected[18].mode == 0;'),
+    ("gmi-projection-reads-macro", REGISTRY, r'resolution\.selected\[18\]\.mode == 1;', 'resolution.selected[17].mode == 1;'),
+    ("gmi-probe-classified-compat", REGISTRY, r'\{"probe", "experimental",', '{"probe", "compat",'),
+    ("gmi-probe-note-missing", REGISTRY, r'"experiment: diagnostic only; imports the emulated physical memory as a buffer once at start-up to see whether the "\n     "driver accepts it, then destroys it; nothing renders from it"', '""'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),
