@@ -23,6 +23,7 @@
 #endif
 
 #include "common/common_types.h"
+#include "core/hardware_properties.h"
 #include "video_core/back_stats_selection.h"
 #include "video_core/draw_end_outcomes.h"
 #include "video_core/draw_path_stats.h"
@@ -341,6 +342,10 @@ struct Shared {
     LockCounters cached_writes;
     LockCounters other_locks;
     LockCounters draw_thread_locks;
+    /// docs/draw-path-plan.md 11.1: the OnCPUWrite and the `other` buckets above by the guest core of the thread that
+    /// waited ([core][bucket 0 OnCPUWrite, 1 other]; the last row is every thread that is not a guest core). Only
+    /// filled while the line that prints it does.
+    std::array<std::array<LockCounters, 2>, Core::Hardware::NUM_CPU_CORES + 1> core_locks;
     // The split's front.
     std::atomic<u64> drains{};
     std::atomic<u64> front_slept{};      ///< Drains in which the front went to sleep after spinning
@@ -649,6 +654,17 @@ inline void NoteRelease(u64 gpu_address, ReleaseSource source) {
 inline thread_local bool is_draw_thread{};
 /// Whether this thread holds the cache locks for a draw.
 inline thread_local bool in_draw_lock{};
+/// docs/draw-path-plan.md 11.1: the guest core this thread runs, as core/memory.cpp last saw it before a guest access
+/// that may take a cache lock; NUM_CPU_CORES (the default) is a thread that is not a guest core. Own to the thread,
+/// written and read only by it; set only while the line that uses it prints (NoteGuestCore).
+inline thread_local u32 guest_core{Core::Hardware::NUM_CPU_CORES};
+/// Notes the guest core of this thread for LockTimer; `host_thread_id` is System::GetCurrentHostThreadID(), which is
+/// at or above NUM_CPU_CORES for a thread that is not a guest core. A load and a branch when the line does not print.
+inline void NoteGuestCore(size_t host_thread_id) {
+    if (Probes(BackStatsSelection::Group::Held, BackStatsSelection::Level::Full)) {
+        guest_core = static_cast<u32>((std::min)(host_thread_id, size_t{Core::Hardware::NUM_CPU_CORES}));
+    }
+}
 /// V10.3 item 4: the origins of the batch MemoryManager::FlushCaching hands to InnerInvalidation on this thread.
 inline thread_local u8 flush_batch_origins{};
 /// D3: the thread applying 3D register writes is applying a macro's (statistics only; set by MacroWriteScope).
@@ -868,16 +884,33 @@ class LockTimer {
 public:
     explicit LockTimer(LockCounters& counters_)
         : counters{is_draw_thread ? shared.draw_thread_locks : counters_},
-          start{Enabled() ? Stamp() : 0} {}
+          start{Enabled() ? Stamp() : 0} {
+        // docs/draw-path-plan.md 11.1: also by guest core, only for the two buckets of that line, not for the draw
+        // thread (it has its own bucket), and only when the line prints.
+        if (start != 0 && !is_draw_thread &&
+            Probes(BackStatsSelection::Group::Held, BackStatsSelection::Level::Full)) {
+            if (&counters_ == &shared.cpu_write) {
+                by_core = &shared.core_locks[guest_core][0];
+            } else if (&counters_ == &shared.other_locks) {
+                by_core = &shared.core_locks[guest_core][1];
+            }
+        }
+    }
     void Acquired() const {
         if (start != 0) {
+            const u64 ticks = Stamp() - start;
             Add(counters.count, 1);
-            Add(counters.ticks, Stamp() - start);
+            Add(counters.ticks, ticks);
+            if (by_core != nullptr) {
+                Add(by_core->count, 1);
+                Add(by_core->ticks, ticks);
+            }
         }
     }
 
 private:
     LockCounters& counters;
+    LockCounters* by_core{};
     u64 start;
 };
 

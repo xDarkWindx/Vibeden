@@ -14,10 +14,12 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <regex>
+#include <thread>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -279,7 +281,7 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 42> LINES{{
+const std::array<ExpectedLine, 43> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Work outcomes:", Level::Medium, Group::Work},
@@ -321,6 +323,7 @@ const std::array<ExpectedLine, 42> LINES{{
     {"held_write_grain", Level::Full, Group::Held},
     {"Held pieces by size and alignment", Level::Full, Group::Held},
     {"Cache locks:", Level::Basic, Group::Perf},
+    {"Lock waits by guest core (11.1;", Level::Full, Group::Held},
     {"Shader builds:", Level::Medium, Group::Shaders},
 }};
 
@@ -455,7 +458,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 7}, {"2", Level::Medium, 18}, {"3", Level::Full, 42}}}) {
+             {{"1", Level::Basic, 7}, {"2", Level::Medium, 18}, {"3", Level::Full, 43}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
@@ -692,4 +695,158 @@ TEST_CASE("BackStats levels: the basic GPU-written list line says the cost path 
     CHECK(Contains(next, "those whose download found GPU-modified bytes 0/s (0 B/s)"));
     CHECK(Contains(next, "those whose drain found the back with work 0/s, drain time 0 us/s"));
     CHECK(Contains(next, "GPU writes over known list pages 0/s"));
+}
+
+namespace {
+/// BackStats::mode is a const read from the environment when the process starts, and the lock timers only stamp while it
+/// is not 0. A case that needs them on runs itself again, by its tag, in a child whose variable says so, and the parent
+/// checks that the child passed (its output is shown when it did not). Returns true in the parent (nothing more to do).
+bool RunWithStatsOn() {
+    if (mode != 0) {
+        return false;
+    }
+    const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe");
+    const std::filesystem::path log = std::filesystem::temp_directory_path() / fmt::format("bsh-child-{}.log", getpid());
+    const int status = std::system(
+        fmt::format("EDEN_BACK_THREAD_STATS=3 '{}' '[lock-by-core]' > '{}' 2>&1", exe.string(), log.string()).c_str());
+    std::ifstream in{log};
+    const std::string output{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+    std::filesystem::remove(log);
+    INFO(output);
+    CHECK(status == 0);
+    CHECK(Contains(output, "All tests passed"));
+    return true;
+}
+} // namespace
+
+TEST_CASE("BackStats levels: the cache lock waits by guest core count by bucket and core, and only with their line "
+          "(draw-path-plan 11.1)",
+          "[back-stats][lock-by-core]") {
+    if (RunWithStatsOn()) {
+        return;
+    }
+    const auto row = [](size_t core, size_t bucket) -> LockCounters& { return shared.core_locks[core][bucket]; };
+    const auto timed = [](LockCounters& bucket) {
+        const LockTimer timer{bucket};
+        timer.Acquired();
+    };
+    const auto total = [&]() {
+        u64 sum = 0;
+        for (const auto& per_core : shared.core_locks) {
+            for (const LockCounters& bucket : per_core) {
+                sum += bucket.count.load();
+            }
+        }
+        return sum;
+    };
+    NewGame("3");
+    // Each lock of the two buckets lands on the row of the core the thread noted, and the bucket it already counted.
+    NoteGuestCore(2);
+    timed(shared.cpu_write);
+    CHECK(row(2, 0).count.load() == 1);
+    CHECK(row(2, 0).ticks.load() == shared.cpu_write.ticks.load()); // the same ticks as the bucket of the line above
+    timed(shared.other_locks);
+    timed(shared.other_locks);
+    CHECK(row(2, 1).count.load() == 2);
+    CHECK(row(2, 1).ticks.load() == shared.other_locks.ticks.load());
+    CHECK(row(2, 0).count.load() == 1);
+    // Another core, and a thread id that is not a guest core (the last row).
+    NoteGuestCore(0);
+    timed(shared.cpu_write);
+    CHECK(row(0, 0).count.load() == 1);
+    NoteGuestCore(Core::Hardware::NUM_CPU_CORES + 9);
+    timed(shared.other_locks);
+    CHECK(row(Core::Hardware::NUM_CPU_CORES, 1).count.load() == 1);
+    // The other buckets and the draw thread have no row; the totals of the existing line still count them.
+    const u64 before = total();
+    timed(shared.cached_writes);
+    is_draw_thread = true;
+    timed(shared.cpu_write);
+    is_draw_thread = false;
+    CHECK(total() == before);
+    CHECK(shared.cached_writes.count.load() == 1);
+    CHECK(shared.draw_thread_locks.count.load() == 1);
+    // A thread that never noted a core is not a guest core.
+    std::thread{[&]() { timed(shared.cpu_write); }}.join();
+    CHECK(row(Core::Hardware::NUM_CPU_CORES, 0).count.load() == 1);
+    // Without the line (levels 1 and 2, or off) the note and the accounting do not run, and the bucket still counts.
+    for (const char* value : {"1", "2", "1,descriptors", "0"}) {
+        INFO(value);
+        UseSelection(value);
+        guest_core = Core::Hardware::NUM_CPU_CORES;
+        NoteGuestCore(1);
+        CHECK(guest_core == Core::Hardware::NUM_CPU_CORES);
+        guest_core = 1;
+        const u64 sum = total();
+        const u64 bucket = shared.cpu_write.count.load();
+        timed(shared.cpu_write);
+        CHECK(total() == sum);
+        CHECK(shared.cpu_write.count.load() == bucket + 1); // mode is the one of the process
+    }
+    // With the group alone at level 1 the line prints, so the accounting runs.
+    UseSelection("1,held");
+    guest_core = 4;
+    timed(shared.other_locks);
+    CHECK(row(4, 1).count.load() == 1);
+    NewGame("3"); // drains
+    guest_core = Core::Hardware::NUM_CPU_CORES;
+}
+
+TEST_CASE("BackStats levels: the lock waits by guest core line prints per second figures in the order of the cores "
+          "(draw-path-plan 11.1)",
+          "[back-stats][lock-by-core]") {
+    if (RunWithStatsOn()) {
+        return;
+    }
+    NewGame("3");
+    // One window of ten seconds: counts /10, ticks over ticks_per_us (3000 after Age) and the seconds.
+    shared.core_locks[2][0].count.store(30);
+    shared.core_locks[2][0].ticks.store(30'000'000);
+    shared.core_locks[2][1].count.store(70);
+    shared.core_locks[2][1].ticks.store(60'000'000);
+    shared.core_locks[Core::Hardware::NUM_CPU_CORES][0].count.store(110);
+    shared.core_locks[Core::Hardware::NUM_CPU_CORES][0].ticks.store(15'000'000);
+    shared.core_locks[Core::Hardware::NUM_CPU_CORES][1].count.store(130);
+    shared.core_locks[Core::Hardware::NUM_CPU_CORES][1].ticks.store(90'000'000);
+    const std::vector<std::string> lines = Window();
+    const std::string line = Find(lines, "Lock waits by guest core (11.1;");
+    REQUIRE_FALSE(line.empty());
+    // One line, right after "Cache locks:", with a cell for every core and then the threads that are not cores.
+    size_t position = 0;
+    while (position < lines.size() && lines[position].rfind("Cache locks:", 0) != 0) {
+        ++position;
+    }
+    REQUIRE(position + 1 < lines.size());
+    CHECK(lines[position + 1] == line);
+    CHECK(line.find('\n') == std::string::npos);
+    const std::regex cell_re{"(core [0-9]+|other threads) ([0-9]+)/s ([0-9]+) us/s \\| ([0-9]+)/s ([0-9]+) us/s"};
+    std::vector<std::array<std::string, 5>> cells;
+    for (std::sregex_iterator it{line.begin(), line.end(), cell_re}, end; it != end; ++it) {
+        cells.push_back({(*it)[1], (*it)[2], (*it)[3], (*it)[4], (*it)[5]});
+    }
+    REQUIRE(cells.size() == Core::Hardware::NUM_CPU_CORES + 1);
+    for (size_t core = 0; core < Core::Hardware::NUM_CPU_CORES; ++core) {
+        CHECK(cells[core][0] == fmt::format("core {}", core));
+        if (core != 2) {
+            CHECK(cells[core] == std::array<std::string, 5>{cells[core][0], "0", "0", "0", "0"});
+        }
+    }
+    const auto close_to = [](const std::string& text, int expected) { return std::abs(std::stoi(text) - expected) <= 20; };
+    CHECK(cells[2][1] == "3");
+    CHECK(close_to(cells[2][2], 1000));
+    CHECK(cells[2][3] == "7");
+    CHECK(close_to(cells[2][4], 2000));
+    const auto& rest = cells[Core::Hardware::NUM_CPU_CORES];
+    CHECK(rest[0] == "other threads");
+    CHECK(rest[1] == "11");
+    CHECK(close_to(rest[2], 500));
+    CHECK(rest[3] == "13");
+    CHECK(close_to(rest[4], 3000));
+    // The window took them: the next one is empty. Out of the level the line is not printed but the counters are taken.
+    NewGame("1");
+    shared.core_locks[1][0].count.store(5);
+    const std::vector<std::string> basic = Window();
+    CHECK_FALSE(Has(basic, "Lock waits by guest core"));
+    CHECK(shared.core_locks[1][0].count.load() == 0);
+    NewGame("3");
 }

@@ -709,6 +709,7 @@ struct Memory::Impl {
             gpu_device_memory = &system.Host1x().MemoryManager();
         }
         const size_t core = system.GetCurrentHostThreadID();
+        VideoCommon::BackStats::NoteGuestCore(core);
         auto& current_area = rasterizer_read_areas[core];
         gpu_device_memory->ApplyOpOnPointer(p, scratch_buffers[core], [&](DAddr address) {
             const DAddr end_address = address + size;
@@ -726,7 +727,9 @@ struct Memory::Impl {
         const auto* p = GetPointerImpl(
             v_address, []() {}, []() {});
         constexpr size_t sys_core = Core::Hardware::NUM_CPU_CORES - 1;
-        const size_t core = (std::min)(system.GetCurrentHostThreadID(),
+        const size_t host_thread_id = system.GetCurrentHostThreadID();
+        VideoCommon::BackStats::NoteGuestCore(host_thread_id);
+        const size_t core = (std::min)(host_thread_id,
                                      sys_core); // any other calls threads go to syscore.
         if (!gpu_device_memory) [[unlikely]] {
             gpu_device_memory = &system.Host1x().MemoryManager();
@@ -832,7 +835,9 @@ struct Memory::Impl {
 
     void InvalidateGPUMemory(u8* p, size_t size) {
         constexpr size_t sys_core = Core::Hardware::NUM_CPU_CORES - 1;
-        const size_t core = (std::min)(system.GetCurrentHostThreadID(),
+        const size_t host_thread_id = system.GetCurrentHostThreadID();
+        VideoCommon::BackStats::NoteGuestCore(host_thread_id);
+        const size_t core = (std::min)(host_thread_id,
                                      sys_core); // any other calls threads go to syscore.
         if (!gpu_device_memory) [[unlikely]] {
             gpu_device_memory = &system.Host1x().MemoryManager();

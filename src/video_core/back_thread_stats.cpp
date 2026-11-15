@@ -774,6 +774,19 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const std::string cached_writes = lock_text("cached writes", shared.cached_writes);
     const std::string other_locks = lock_text("other", shared.other_locks);
     const std::string draw_thread_locks = lock_text("draw thread outside draws", shared.draw_thread_locks);
+    // docs/draw-path-plan.md 11.1: the same two buckets by guest core, in the order of the cores and then the threads that
+    // are not one. Taken every window, printed only with the line.
+    std::string core_locks;
+    for (size_t core = 0; core < shared.core_locks.size(); ++core) {
+        const u64 write_count = Take(shared.core_locks[core][0].count);
+        const u64 write_ticks = Take(shared.core_locks[core][0].ticks);
+        const u64 other_count = Take(shared.core_locks[core][1].count);
+        const u64 other_ticks = Take(shared.core_locks[core][1].ticks);
+        core_locks += fmt::format("{}{} {:.0f}/s {:.0f} us/s | {:.0f}/s {:.0f} us/s", core_locks.empty() ? "" : "; ",
+                                  core < Core::Hardware::NUM_CPU_CORES ? fmt::format("core {}", core)
+                                                                       : std::string{"other threads"},
+                                  per_s(write_count), us_per_s(write_ticks), per_s(other_count), us_per_s(other_ticks));
+    }
     std::string drain_sites;
     for (size_t site = 0; site < DRAIN_NAMES.size(); ++site) {
         const u64 count = Take(shared.drain_sites[site].count);
@@ -1058,6 +1071,9 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              "space {:.0f} us/s",
              cpu_write, cached_writes, other_locks, draw_thread_locks, per_s(drains),
              us_per_s(drain_ticks), us_per_s(space_ticks));
+    // docs/draw-path-plan.md 11.1: per guest core, acquisitions per second and microseconds waiting per second of the
+    // OnCPUWrite bucket | the `other` bucket of the line above; the draw thread is in neither.
+    STATS_LINE(Held, Full, false, "Lock waits by guest core (11.1; OnCPUWrite | other): {}", core_locks);
     // V4.3 item 4 (docs/speed-round.md): shader builds of the window, after every older line of the report.
     STATS_LINE(Shaders, Medium, false, "{}",
                ShaderBuildStats::FormatPeriodic(ShaderBuildStats::Take(shared.shader_builds)));

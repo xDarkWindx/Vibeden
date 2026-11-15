@@ -46,6 +46,8 @@ def build(name, text, relative='video_core/back_thread_stats.cpp'):
 
 original = SOURCE.read_text()
 selection_original = SELECTION.read_text()
+HEADER_FILE = ROOT / 'src/video_core/back_thread_stats.h'
+header_original = HEADER_FILE.read_text()
 control = build('control', original)
 cases = list_cases(control, '[back-stats]', ENV)
 for i, case in enumerate(cases):
@@ -67,7 +69,29 @@ HEADER = 'BackStats levels: every windowed report opens with its header and the 
 ANNOUNCE = 'BackStats levels: BeginSession announces the selection and logs an error for a part not recognised'
 E2E = 'BackStats levels: a basic report written as a log gives tools/perf-report its figures'
 COST = 'BackStats levels: the basic GPU-written list line says the cost path counters and takes them (15.48, 15.51)'
+LOCKS = ('BackStats levels: the cache lock waits by guest core count by bucket and core, and only with their line '
+         '(draw-path-plan 11.1)')
+LOCK_LINE = ('BackStats levels: the lock waits by guest core line prints per second figures in the order of the cores '
+             '(draw-path-plan 11.1)')
 MUTATIONS = [
+    # draw-path-plan 11.1: the line is in the wrong group and level (it would print at the basic level).
+    ('locks-line-basic', 'STATS_LINE(Held, Full, false, "Lock waits by guest core',
+     'STATS_LINE(Perf, Basic, false, "Lock waits by guest core', [PER_LEVEL]),
+    # 11.1: counts printed as they are, not per second.
+    ('locks-count-not-per-second', 'per_s(write_count), us_per_s(write_ticks), per_s(other_count)',
+     'static_cast<double>(write_count), us_per_s(write_ticks), per_s(other_count)', [LOCK_LINE]),
+    # 11.1: microseconds not divided by the ticks of a microsecond and the seconds.
+    ('locks-ticks-not-us-per-second', 'us_per_s(write_ticks), per_s(other_count), us_per_s(other_ticks)',
+     'static_cast<double>(write_ticks), per_s(other_count), us_per_s(other_ticks)', [LOCK_LINE]),
+    # 11.1: the OnCPUWrite and the other cell change places.
+    ('locks-cells-swapped', 'per_s(write_count), us_per_s(write_ticks), per_s(other_count), us_per_s(other_ticks)',
+     'per_s(other_count), us_per_s(other_ticks), per_s(write_count), us_per_s(write_ticks)', [LOCK_LINE]),
+    # 11.1: the last row is named as a core.
+    ('locks-last-row-is-a-core', 'core < Core::Hardware::NUM_CPU_CORES ? fmt::format("core {}", core)',
+     'core <= Core::Hardware::NUM_CPU_CORES ? fmt::format("core {}", core)', [LOCK_LINE]),
+    # 11.1: the counters of a window are read and not taken, so the next window repeats them (out of the level too).
+    ('locks-not-taken', 'Take(shared.core_locks[core][0].count)', 'shared.core_locks[core][0].count.load()',
+     [LOCK_LINE]),
     # The item itself: the first report of a session no longer empties the counters of the game before.
     ('no-drain', '        Report(true, now_time, now_stamp);\n', '', [QUIET, EXACT, TOTALS]),
     # The drain runs but its log lines do not evaluate their arguments, so no Take runs.
@@ -116,6 +140,46 @@ SELECTION_MUTATIONS = [
      '        } else if (part == "2" || part == "medium") {\n            take_level(Level::Medium);\n'
      '            selection.verify = selection.verify || part == "2";', [PARSER]),
 ]
+HEADER_MUTATIONS = [
+    # 11.1: the two buckets change places in the table.
+    ('locks-buckets-swapped',
+     'by_core = &shared.core_locks[guest_core][0];\n            } else if (&counters_ == &shared.other_locks) {\n'
+     '                by_core = &shared.core_locks[guest_core][1];',
+     'by_core = &shared.core_locks[guest_core][1];\n            } else if (&counters_ == &shared.other_locks) {\n'
+     '                by_core = &shared.core_locks[guest_core][0];', [LOCKS]),
+    # 11.1: every wait is attributed to core 0.
+    ('locks-always-core-0', 'by_core = &shared.core_locks[guest_core][0];', 'by_core = &shared.core_locks[0][0];',
+     [LOCKS]),
+    # 11.1: the timer also counts the bucket of the cached writes.
+    ('locks-all-buckets', '} else if (&counters_ == &shared.other_locks) {',
+     '} else if (&counters_ == &shared.other_locks || &counters_ == &shared.cached_writes) {', [LOCKS]),
+    # 11.1: the accounting is not gated by the line (it runs at level 1).
+    ('locks-timer-not-gated',
+     'if (start != 0 && !is_draw_thread &&\n            Probes(BackStatsSelection::Group::Held, BackStatsSelection::Level::Full)) {',
+     'if (start != 0 && !is_draw_thread) {', [LOCKS]),
+    # 11.1: the note of the core is not gated by the line either.
+    ('locks-note-not-gated',
+     '    if (Probes(BackStatsSelection::Group::Held, BackStatsSelection::Level::Full)) {\n        guest_core =',
+     '    if (true) {\n        guest_core =', [LOCKS]),
+    # 11.1: the draw thread is counted in the rows too.
+    ('locks-draw-thread-counted', 'if (start != 0 && !is_draw_thread &&', 'if (start != 0 &&', [LOCKS]),
+    # 11.1: a thread that is not a guest core lands on the last guest core.
+    ('locks-other-thread-is-last-core', 'size_t{Core::Hardware::NUM_CPU_CORES}));\n    }\n}',
+     'size_t{Core::Hardware::NUM_CPU_CORES - 1}));\n    }\n}', [LOCKS]),
+    # 11.1: the ticks of the row are not the ones of the bucket.
+    ('locks-row-ticks-halved', 'Add(by_core->ticks, ticks);', 'Add(by_core->ticks, ticks / 2);', [LOCKS]),
+    # 11.1: the default of a thread that never noted a core is core 0.
+    ('locks-default-core-0', 'inline thread_local u32 guest_core{Core::Hardware::NUM_CPU_CORES};',
+     'inline thread_local u32 guest_core{0};', [LOCKS]),
+]
+for name, old, new, targets in HEADER_MUTATIONS:
+    if header_original.count(old) != 1:
+        raise RuntimeError(f'{name}: mutation target absent or not unique')
+    binary = build(name, header_original.replace(old, new, 1), 'video_core/back_thread_stats.h')
+    for case in targets:
+        if run_case(binary, case_spec(case), ENV, OUT / f'{name}.xml', PROTOCOL) != 'kill':
+            raise RuntimeError(f'{name} survived in {case}')
+        print(f'{name}: assertion kill: {case}', flush=True)
 for name, old, new, targets in SELECTION_MUTATIONS:
     if selection_original.count(old) != 1:
         raise RuntimeError(f'{name}: mutation target absent or not unique')
@@ -136,4 +200,4 @@ for name, old, new, targets in MUTATIONS:
         if run_case(binary, case_spec(case), ENV, OUT / f'{name}.xml', PROTOCOL) != 'kill':
             raise RuntimeError(f'{name} survived in {case}')
         print(f'{name}: assertion kill: {case}', flush=True)
-print(f'{len(MUTATIONS) + len(SELECTION_MUTATIONS)} mutations killed by normal assertions', flush=True)
+print(f'{len(MUTATIONS) + len(SELECTION_MUTATIONS) + len(HEADER_MUTATIONS)} mutations killed by normal assertions', flush=True)
