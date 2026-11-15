@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `em implementação` (delta de 15.25 e 15.27); padrão `off` desde `ba89719` | codador | 15.26, 15.27 |
+| Consumidor de command lists GPU, seção 15 | `entregue` (delta de 15.25 e 15.27, relato 15.28); padrão `off` desde `ba89719` | revisor | 15.26, 15.27 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1193,7 +1193,7 @@ otimizações (`TakeListGrid`, `DrawPlaceholder`) ficam para depois da medida.
 
 ## 15. Desenho: command lists escritas pela GPU, exatas e rápidas (planejador, 2026-11-14; rascunho para o revisor)
 
-Rascunho, pareceres e a divergência que este fechamento substituiu (15.2 a 15.4, 15.6, 15.7, 15.10, 15.11, 15.14; a leitura 15.19, o relato 15.20 e o rascunho 15.23) estão em
+Rascunho, pareceres e a divergência que este fechamento substituiu (15.2 a 15.4, 15.6, 15.7, 15.10, 15.11, 15.14; a leitura 15.19, o relato 15.20, o rascunho 15.23 e o relato 15.18, substituído por 15.28) estão em
 `history/gpu-produced-data-plan-record.md`. O que vale: 15.1, 15.5, 15.8 com 15.9, 15.12, 15.13, 15.15, 15.16 e 15.17.
 
 **Classe:** contrato (frente e trás do split, estrutura lida pela frente e escrita pela trás, espera entre threads,
@@ -1509,46 +1509,6 @@ o contador de reuso; 15.9 (os números e o que medir). 15.1 a 15.8 e 15.10 a 15.
 implementa 15.2 a 15.4 nem 15.8. Estruturas a reaproveitar (15.16): `Common::RangeSet` para `gpu_written_words` e para o
 conjunto de páginas de lista; o laço de `GpuSplit::Drain` para a espera do corte; `DrainBack` e o download existente.
 
-### 15.18 Relato: etapa 1 do consumidor de command lists escritas pela GPU (codador, 2026-11-14; `73a8ed9..1ca0dfb`)
-
-```text
-Item: consumidor de command lists GPU, etapa 1 (15.12, 15.13 com 15.15, 15.17). Commits: `73a8ed9..1ca0dfb` (8 commits). Relato: `gpu-produced-data-plan.md` 15.18.
-Harnesses: gpu-written-lists-harness (novo): 30 casos / 10.079.004 asserções, -O2 e ASan+UBSan com _GLIBCXX_ASSERTIONS, ordem declarada e sementes 11 e 12; policy-harness: 69 casos / 986 asserções nos 6 binários, mais os processos de scenarios.py, verde; gpu-contract-harness: 33 casos × 4 regras × 2 modos de host, -O2 (2000 aleatórias / 200 forçadas), TSan e ASan+UBSan (200 / 20), "ALL EXPECTATIONS MET" nos três; back-stats-harness: 12 de 13 casos, o que falha é preexistente (o mesmo caso falha na base `2c04ac5`; contagens por nível acertadas para 7, 18 e 42 depois do rebase sobre `73a8ed9`); command_list_diag.cpp compilado à parte: 20 casos / 243 asserções.
-Mutações: gpu-written-lists-harness 38 de 38 derrubadas por asserção (páginas 13, composição 9, registro 16), controle 0 de 9, 0 de 12 e 0 de 9; policy-harness 153 de 153 (5 novas da entrada gpu_written_lists), controle verde; regra cut no gpu-contract-harness: 2 de 2 à mão (ignorar o bit sync como corte; nunca esperar), cada uma derrubada por 5 casos; caso C4 do cmd: falha sem a mudança do cmd.h (1 asserção).
-msvc-check: sobre `73a8ed9`: 24 arquivos, 23 verificados, 1 não verificado (`range_sets.inc`, só dentro do includer, verificado pelo `buffer_cache.h`), 0 achados.
-Não compilou na nuvem: dma_pusher.cpp, gpu_split.cpp, buffer_cache.h (templates), vk_rasterizer.cpp, core.cpp; back_thread_stats.cpp só dentro do back-stats-harness. O command-list-harness não compila desde `84c9e69c` (preexistente: fakes do FrontState), por isso o teste puro do cmd rodou à parte.
-Só o Windows confirma: o aceite de 15.8, 15.9 e 15.13 (Bananza no túnel, Fast, cut contra off, com e sem EDEN_LIST_DIAG=cmd; FE na praça contra a âncora; Ocarina andando) e o primeiro número, entradas positivas por segundo no Bananza (linha "GPU-written command lists (15.13)").
-Custo esperado: por entrada de command list em todo jogo com split (uma tradução e uma leitura atômica por página, e a comparação do corte); por binding gravado em todo jogo (memo e Add no RangeSet; Bananza ~40 mil/s); espera por entrada com bit sync; dreno por entrada positiva. Medida: a do aceite, com a linha básica nova e a completa do registro.
-Lacunas locais decididas: as 10 da lista abaixo.
-Parei por: fim da entrega.
-```
-
-- **Inscrição das páginas de lista pela frente, não num `Defer` (desvio de forma de 15.13 passo 3).** Uma entrada pode
-  ter milhares de páginas e o `Defer` só leva carga fixa e trivialmente copiável. A inscrição acontece em
-  `BufferCache::ReadGpuWrittenList`, sob a trava do cache, depois do `DrainBack` completo do caminho positivo (a exceção
-  de `AGENTS.md` 4): a trás está parada, então é o mesmo ponto do anel em que o `Defer` rodaria, e a inscrição vem antes
-  da composição (o "Pare se" de 15.13 não se aplica). O planejador decide se aceita. (verificado no código)
-- **O corte vale para a própria entrada que tem o bit `sync`:** a espera vem antes de decidir essa entrada, como no
-  Lichii (`NoteSync` antes da decisão). Uma entrada retomada não marca o corte de novo. (verificado)
-- **15.13 passo 4, "faixas de `gpu_modified_ranges` entram na proveniência na primeira leitura":** sem passo próprio,
-  porque 15.15 passo 1 já põe na proveniência toda faixa que entra em `gpu_modified_ranges` (os dois `Add`). (verificado)
-- **Efeitos nas páginas de lista:** `MarkRegionAsGpuModified` e `gpu_modified_ranges.Add` (os dois de 15.13 passo 3), sem
-  `QueueDownload` (o download assíncrono das fences não está no desenho; o flush da entrada positiva usa os dois).
-- **Faixas além da janela** num `Common::RangeSet` (`past_window`), não num bitmap; a página sai dele quando vira página de
-  lista. O log do quarto limite sai uma vez por página, até 64 linhas; o do reuso da CPU, até 16 (contador sempre).
-- **Fonte C4 no diagnóstico `cmd`** (`cmd.h`: os vetores de fonte passam de 3 para 4) para a conferência (2) do aceite
-  separar as entradas positivas; teste novo no `command_list_diag.cpp`.
-- **Só no caminho sem leitura segura** (`use_safe` falso): a leitura segura (sem split) já baixa e lê a memória.
-- **Linhas do relatório:** a básica no grupo `split` (15.8 passo 8 pede nível básico), a do custo do registro no completo.
-  `GpuWrittenPages::Mark` devolve as palavras lidas e `Common::RangeSet` ganhou `IntervalCount` (`iterative_size`) para o
-  contador de intervalos de 15.15 passo 2.
-- **Regra `cut` no `gpu-contract-harness`:** a expectativa padrão é a de `exact-drain`; os 11 casos em que só um WFI (ou
-  nada) separa o produtor da busca ficam informativos (15.12: o produtor pode ou não aparecer) e falham sob `cut`; quatro
-  variantes com o bit `sync` passam. Tabela em `tools/gpu-contract-harness/README.md`. Resultado de cada caso antigo contra
-  `exact-drain`: passam nas duas `small_args_new_page`, `other_channel`, `resume_inside_entry`, `syncpoint_before_gpu`, os de download pendente e os de escrita segurada; falham só sob `cut` (`WordMismatch`, informativos) `first_write`, `no_dependency`, `cpu_reuse`, `two_producers`, `producer_after_wait_new_page`, `partial_page_write`, `remap`, `never_arrives`, `never_arrives_continue`, `stale_empty_transfer`, `stale_two_pages`; `cpu_reuse_no_hold` e a escrita parcial com upload por página falham nas duas, como esperado.
-- **Surpresa:** a mutação que tirava o recorte das faixas de página de lista sobreviveu porque
-  `Common::RangeSet::ForEachInRange` já recorta (`range_sets.inc`); o recorte redundante saiu do registro.
-
 ### 15.22 Leitura da rodada e decisões sobre o parecer 15.21 (planejador, 2026-11-14)
 
 **Rodada** (`logs/2026-11-14-gpu-lists-cut-614ff48/`; medido, uma partida por braço, sem repetição). Com `cut`
@@ -1714,3 +1674,40 @@ Próximos ids: CL-B9/D11. Deixas são decididas pelo planejador; não pedem nova
 contador e os contadores de custo; 15.13 com 15.15 e 15.17 continuam valendo no que 15.25 não muda (corte, dreno,
 composição, política, contador de reuso); 15.21 e 15.24 são os pareceres, com as sequências que os testes (b) e (c)
 reproduzem.
+
+### 15.28 Relato: delta da etapa 1, CL-B5 a B8 (codador, 2026-11-15; `73b4387..d8f515e`)
+
+```text
+Item: consumidor de command lists GPU, delta de 15.25 com 15.27. Commits: `73b4387..d8f515e` (6 commits). Relato: `gpu-produced-data-plan.md` 15.28.
+Harnesses: gpu-written-lists-harness 36 casos / 12.782.616 asserções, -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12; storage-cache-harness 32 casos nos 18 binários (-O2 e ASan, estatísticas off/on/verify, 3 sementes); `[storage-ranges]` pelo ir_suite 11 casos / 815 asserções; policy-harness 69 casos / 986 asserções e scenarios.py verdes; back-stats-harness 13 de 14, o que falha é o preexistente da base (perf_report, 15.18).
+Mutações: gpu-written-lists-harness 43 de 43 (páginas 13, composição 10, registro 15, classificação 4, sincronização da marca 1), controles 0; storage_caps_mutants 2 de 2 novas; à mão: storage-cache sem o `max` derruba o caso novo (31 de 32), back-stats sem zerar `known_pages` derruba o caso novo de duas sessões.
+msvc-check: sobre `baba9da`: 18 arquivos, 18 verificados, 0 achados.
+Não compilou na nuvem: dma_pusher.cpp, buffer_cache.h (templates, fora das partes extraídas), vk_rasterizer.h/.cpp, core.cpp; back_thread_stats.cpp só dentro do back-stats-harness e do storage-cache-harness.
+Só o Windows confirma: o aceite de 15.25 (FE, Ocarina e Bananza com cut e off no mesmo build; a partida do Ocarina contra a ponta anterior pelo item 2) e o contador do item 2 no FE e no Bananza (15.27, CL-D10).
+Custo esperado: item 2 em todo jogo e com qualquer política (varredura do tracker na marca além da janela; contador na linha Native storage windows); com cut, o segundo bitmap por binding escrito (memo) e uma segunda leitura atômica por página de entrada negativa.
+Lacunas locais decididas: as 5 da lista abaixo.
+Parei por: fim da entrega.
+```
+
+- **Casos antigos do `gpu-written-lists-harness` que mudaram de expectativa** (todos no `gpu_written_registry.cpp`):
+  "bits take the whole reach, provenance the known range" virou "bits and provenance take the mark, and only it"
+  (15.25 item 1: sai o alcance inteiro); "a write over a list page is applied whole, every time" virou "a write over a
+  list page adds only its mark" (sai a aplicação nas páginas de lista); "the fourth limit, a list page first read with
+  bytes past a window" saiu (sai o `past_window`; o limite agora é o contador do item 3, caso de (a)); "what a write
+  reports" e "Clear forgets" perderam a faixa inteira e ganharam o conjunto de alcance. As mutações do mecanismo
+  removido saíram com ele (`past-window-*`, `list-piece-*`, `memo-spares-list-effects`, `bits-get-the-window-only`).
+- **Testes (b), (c), (d) e (e) de 15.25** rodam num modelo pequeno do cache (memória do jogo, buffer do host, bytes sujos
+  pela CPU e pela GPU, avisos segurados) em volta do `PlanNativeStorageUse` real, do registro e da composição reais, no
+  `gpu_written_registry.cpp`; a mutação sem o `max` derruba (b). O caso (f) está no `storage-cache-harness` e no
+  `[storage-ranges]`; (g) só na parte pura (`ConsumerOn`): o ramo `nullopt` do `DmaPusher` não tem teste na nuvem
+  (o `DmaPusher` não compila aqui e o `command-list-harness` segue quebrado, preexistente); (h) no `back-stats-harness`.
+- **`NativeStorageUse::sync_for_mark`** (bytes que a regra do item 2 acrescentou) para o contador, testado no puro.
+- **Onde o alcance entra:** `SynchronizeAndMarkStorageBinding` chama `NoteGpuReach` com o alcance inteiro depois da
+  marca (os dois `BindHost*StorageBuffers`); os outros marcadores marcam o que ligam, então alcance = marca neles.
+- **CL-B7:** o cache de buffers decide pelo `IS_OPENGL` (o único backend com cache de buffers e sem consumidor), o
+  `DmaPusher` pelo `SupportsGpuWrittenLists` do rasterizador; a linha de aviso sai no `BindRasterizer`, uma por sessão.
+- **Texto do exato** (15.25 item 4): a nota do modo `cut`, a linha `[NativeStorage] windows`, `env-switches.md` e as
+  linhas de log do item 3 dizem `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0`.
+- **Surpresa:** a etapa 1 (`5a2c363`) mudou a assinatura do `MarkWrittenBuffer` sem acompanhar as `fakes` do
+  `storage-cache-harness`, que não compilava no `dev` (achado na linha de base deste delta; o relato 15.18 não rodou
+  esse harness). O commit 1 acertou as `fakes` e o 2 voltou a assinatura.

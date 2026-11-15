@@ -1000,3 +1000,46 @@ extrator de `storage-cache-harness` e os helpers da sondagem de 15.21. **Não ro
 MSVC/GPU/jogos/A-B: só desenho, sem implementação nova e sem motivo para repetir 15.18. Nenhum código ou dado real
 alterado. Próximos ids: CL-B9/D9. Só os bloqueantes voltam como delta; deixas são decididas pelo planejador.
 
+
+<!-- moved from docs/gpu-produced-data-plan.md -->
+
+### 15.18 Relato: etapa 1 do consumidor de command lists escritas pela GPU (codador, 2026-11-14; `73a8ed9..1ca0dfb`)
+
+```text
+Item: consumidor de command lists GPU, etapa 1 (15.12, 15.13 com 15.15, 15.17). Commits: `73a8ed9..1ca0dfb` (8 commits). Relato: `gpu-produced-data-plan.md` 15.18.
+Harnesses: gpu-written-lists-harness (novo): 30 casos / 10.079.004 asserções, -O2 e ASan+UBSan com _GLIBCXX_ASSERTIONS, ordem declarada e sementes 11 e 12; policy-harness: 69 casos / 986 asserções nos 6 binários, mais os processos de scenarios.py, verde; gpu-contract-harness: 33 casos × 4 regras × 2 modos de host, -O2 (2000 aleatórias / 200 forçadas), TSan e ASan+UBSan (200 / 20), "ALL EXPECTATIONS MET" nos três; back-stats-harness: 12 de 13 casos, o que falha é preexistente (o mesmo caso falha na base `2c04ac5`; contagens por nível acertadas para 7, 18 e 42 depois do rebase sobre `73a8ed9`); command_list_diag.cpp compilado à parte: 20 casos / 243 asserções.
+Mutações: gpu-written-lists-harness 38 de 38 derrubadas por asserção (páginas 13, composição 9, registro 16), controle 0 de 9, 0 de 12 e 0 de 9; policy-harness 153 de 153 (5 novas da entrada gpu_written_lists), controle verde; regra cut no gpu-contract-harness: 2 de 2 à mão (ignorar o bit sync como corte; nunca esperar), cada uma derrubada por 5 casos; caso C4 do cmd: falha sem a mudança do cmd.h (1 asserção).
+msvc-check: sobre `73a8ed9`: 24 arquivos, 23 verificados, 1 não verificado (`range_sets.inc`, só dentro do includer, verificado pelo `buffer_cache.h`), 0 achados.
+Não compilou na nuvem: dma_pusher.cpp, gpu_split.cpp, buffer_cache.h (templates), vk_rasterizer.cpp, core.cpp; back_thread_stats.cpp só dentro do back-stats-harness. O command-list-harness não compila desde `84c9e69c` (preexistente: fakes do FrontState), por isso o teste puro do cmd rodou à parte.
+Só o Windows confirma: o aceite de 15.8, 15.9 e 15.13 (Bananza no túnel, Fast, cut contra off, com e sem EDEN_LIST_DIAG=cmd; FE na praça contra a âncora; Ocarina andando) e o primeiro número, entradas positivas por segundo no Bananza (linha "GPU-written command lists (15.13)").
+Custo esperado: por entrada de command list em todo jogo com split (uma tradução e uma leitura atômica por página, e a comparação do corte); por binding gravado em todo jogo (memo e Add no RangeSet; Bananza ~40 mil/s); espera por entrada com bit sync; dreno por entrada positiva. Medida: a do aceite, com a linha básica nova e a completa do registro.
+Lacunas locais decididas: as 10 da lista abaixo.
+Parei por: fim da entrega.
+```
+
+- **Inscrição das páginas de lista pela frente, não num `Defer` (desvio de forma de 15.13 passo 3).** Uma entrada pode
+  ter milhares de páginas e o `Defer` só leva carga fixa e trivialmente copiável. A inscrição acontece em
+  `BufferCache::ReadGpuWrittenList`, sob a trava do cache, depois do `DrainBack` completo do caminho positivo (a exceção
+  de `AGENTS.md` 4): a trás está parada, então é o mesmo ponto do anel em que o `Defer` rodaria, e a inscrição vem antes
+  da composição (o "Pare se" de 15.13 não se aplica). O planejador decide se aceita. (verificado no código)
+- **O corte vale para a própria entrada que tem o bit `sync`:** a espera vem antes de decidir essa entrada, como no
+  Lichii (`NoteSync` antes da decisão). Uma entrada retomada não marca o corte de novo. (verificado)
+- **15.13 passo 4, "faixas de `gpu_modified_ranges` entram na proveniência na primeira leitura":** sem passo próprio,
+  porque 15.15 passo 1 já põe na proveniência toda faixa que entra em `gpu_modified_ranges` (os dois `Add`). (verificado)
+- **Efeitos nas páginas de lista:** `MarkRegionAsGpuModified` e `gpu_modified_ranges.Add` (os dois de 15.13 passo 3), sem
+  `QueueDownload` (o download assíncrono das fences não está no desenho; o flush da entrada positiva usa os dois).
+- **Faixas além da janela** num `Common::RangeSet` (`past_window`), não num bitmap; a página sai dele quando vira página de
+  lista. O log do quarto limite sai uma vez por página, até 64 linhas; o do reuso da CPU, até 16 (contador sempre).
+- **Fonte C4 no diagnóstico `cmd`** (`cmd.h`: os vetores de fonte passam de 3 para 4) para a conferência (2) do aceite
+  separar as entradas positivas; teste novo no `command_list_diag.cpp`.
+- **Só no caminho sem leitura segura** (`use_safe` falso): a leitura segura (sem split) já baixa e lê a memória.
+- **Linhas do relatório:** a básica no grupo `split` (15.8 passo 8 pede nível básico), a do custo do registro no completo.
+  `GpuWrittenPages::Mark` devolve as palavras lidas e `Common::RangeSet` ganhou `IntervalCount` (`iterative_size`) para o
+  contador de intervalos de 15.15 passo 2.
+- **Regra `cut` no `gpu-contract-harness`:** a expectativa padrão é a de `exact-drain`; os 11 casos em que só um WFI (ou
+  nada) separa o produtor da busca ficam informativos (15.12: o produtor pode ou não aparecer) e falham sob `cut`; quatro
+  variantes com o bit `sync` passam. Tabela em `tools/gpu-contract-harness/README.md`. Resultado de cada caso antigo contra
+  `exact-drain`: passam nas duas `small_args_new_page`, `other_channel`, `resume_inside_entry`, `syncpoint_before_gpu`, os de download pendente e os de escrita segurada; falham só sob `cut` (`WordMismatch`, informativos) `first_write`, `no_dependency`, `cpu_reuse`, `two_producers`, `producer_after_wait_new_page`, `partial_page_write`, `remap`, `never_arrives`, `never_arrives_continue`, `stale_empty_transfer`, `stale_two_pages`; `cpu_reuse_no_hold` e a escrita parcial com upload por página falham nas duas, como esperado.
+- **Surpresa:** a mutação que tirava o recorte das faixas de página de lista sobreviveu porque
+  `Common::RangeSet::ForEachInRange` já recorta (`range_sets.inc`); o recorte redundante saiu do registro.
+
