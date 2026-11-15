@@ -321,3 +321,124 @@ Ocarina).** As duas rodaram com `gpu_written_lists=cut` no padrão (o FE a 7 a 8
 - **Decisão:** DP2 não vai a desenho fechado agora. Custa DP1 mais a separação dos efeitos (4.1) para ~4 ms num jogo.
   Antes dele: os handlers `0x6c3` e `0x556`, a tradução do endereço dos uniformes e o tamanho da tabela do FE.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 4.1 Três operações
+
+1. **Resolver:** usa o construtor atual para obter a descrição lógica e capturar as entradas que a determinaram.
+   Pode criar recursos pelo cache; não é puro. A extração separa os efeitos por uso hoje chamados na resolução.
+2. **Validar:** compara as testemunhas com fatos observados válidos. Não grava comandos, não cria recurso, não toca
+   LRU nem sincroniza dados; devolve acerto ou falta com motivo.
+3. **Aplicar:** executa os efeitos deste uso com funções existentes: preparação de imagem, aliases, sincronização
+   de buffer, marcação de escrita, feedback, barreiras, observadores e emissão no ponto original.
+
+Acerto: observar, validar e aplicar. Falta ou `off`: resolver e aplicar. `verify` escolhe um resultado antes de aplicar
+(4.5). Consultas de coerência que precisem de efeitos para obter bytes corretos pertencem ao contrato de leitura e
+continuam na posição exigida; não são escondidas em validar.
+
+Idempotência vale para operações "garanta que está em dia" dentro do mesmo contexto de uso; **não** autoriza repetir
+emissão de draw, query, marcação ou evento. O desenho fechado inventaria a ordem por seção e confere se preparar um
+alias ou buffer invalida uma referência: nesse caso ela é resolvida de novo antes de emitir, ou a seção não é guardada.
+O inventário inclui `CheckFeedbackLoop`, barreiras e `DiscardWatch::ObserveGpuRead`; comparar payload não o substitui.
+
+### 4.2 Testemunhas: o que um resultado guarda para poder ser validado
+
+| Tipo | Guarda no núcleo | Fatos fornecidos pelo adaptador | Cobre |
+| --- | --- | --- | --- |
+| Estado | valores realmente lidos (bindings de cbuf, tabelas, limites, modos) | estado deste uso | mudança de registrador/binding |
+| Memória | identidade do espaço, faixa, bytes copiados e identidade do mapeamento | bytes cuja leitura é válida e condição de coerência da faixa | escrita da CPU e produtor GPU registrado |
+| Recurso | domínio, tipo, índice e geração, mais versão de conteúdo quando necessária | existência e carimbos do cache dono | destruição/reuso; mudança de conteúdo não é geração de slot |
+| Versão | proveniência e versão exigida quando houver produtor GPU | versão disponível, conclusão e publicação pertinentes ao consumidor | produtor processado não equivale a bytes concluídos/publicados |
+| Global | contexto raro pertinente (reescala, canal, limites) | contexto atual | mudança de modo |
+
+- **O que não tem testemunha não é guardado**, contado por motivo. Hash serve à busca, nunca é prova de igualdade;
+  aceitar um acerto exige comparação completa das entradas e identidades que a seção usou.
+- `IsRegionGpuModified` continua filtro da autoridade atual; resultado negativo não substitui bytes nem testemunhas.
+  Ponteiro de host, se memoizado, fica privado do adaptador; mapeamento e lifetime são conferidos **antes** de dereferir.
+  A extração não promete corrigir a corrida herdada de `MapGeneration` (2); o fechamento deve mostrar leitura segura
+  para o ponteiro retido, ou usar leitura/cópia pelo caminho existente sem reter esse ponteiro.
+- **Versão consumida:** preserva-se a seleção de bytes do caminho atual. O contrato de leitura é o ponto de integração
+  da regra de versão dos pontos de espera (`gpu-produced-data-plan.md` 15.17); não cria outra autoridade de coerência.
+  Igualdade de bytes agora não prova que são a versão exigida pelo guest. Falta de proveniência necessária impede
+  guardar; DP2 não se declara conserto do defeito do Bananza nem exatidão além do caminho atual.
+- **DP1:** cache possui geração sob a trava existente; trás consulta com os locks de hoje, na ordem de hoje. Definir
+  incremento no descarte/reuso, reset de cache/canal e wrap no desenho fechado. Antes de repetir uma identidade,
+  invalidar seus consumidores; geração não é fence e não mantém recurso vivo na GPU. Os 4 bytes por slot são proposta
+  a confirmar; aposentadoria da GPU continua no mecanismo existente.
+
+### 4.3 Onde mora e como é achado
+
+A composição associa ao pipeline um bloco contíguo de pacotes lógicos, sem exigir que o núcleo inclua a classe do
+pipeline. O pipeline possui o armazenamento; os caches possuem os recursos. Referência guardada não impede despejo.
+Os artefatos Vulkan ficam no adaptador, com lifetime próprio; destruir o pacote não antecipa liberação na GPU.
+
+Primeira tentativa: último uso do mesmo pipeline. DP0 decide se N posições por hash de seletores pagam o custo;
+colisão sempre confere entradas. Antes de implementar, fechar capacidade por seção, teto por pipeline **e sessão**,
+limite de bytes capturados, crescimento e despejo. Ao exceder, caminho atual com motivo contado, sem alocação
+inesperada por draw. O bloco pode nascer no primeiro uso e ser reutilizado; não usa frame allocator para dados que
+precisam sobreviver ao quadro. Layout AoS/SoA é escolha por acesso medido, não exigência de ECS.
+
+### 4.4 Seções independentes
+
+Texturas (handles, views e samplers: 3,19 µs hoje), storage (0,80), buffers (parte de 0,89) e uniformes (1,12).
+Cada seção tem testemunhas próprias; uniformes mudarem não derruba texturas. Não se mistura metade velha com metade
+nova dentro de uma seção. Dependência cruzada real (buffer que contém handles, alias, mapeamento) é registrada e
+invalida todos os resultados afetados; seção independente não significa coerência independente.
+
+### 4.5 Conferência e contadores
+
+- `draw_packets=verify`: no acerto, recalcula pelo construtor de referência sobre entradas equivalentes e compara
+  referências, bindings e conteúdo lógico; artefatos Vulkan têm comparação no adaptador. Efeitos por uso e emissão
+  executam **uma vez**, com o resultado escolhido. Se a referência não puder ser separada dos efeitos, essa seção
+  não entra até existir um procedimento diferencial que preserve a ordem sem duplicá-los.
+- Divergência: usa o resultado novo, conta e registra (pipeline, seção, testemunha), desliga a retenção daquele pipeline
+  até o fim da sessão. Falta por primeiro uso, testemunha, limite, despejo e não guardável tem motivo distinto.
+- Testes no núcleo real: comparação de bytes, colisão de hash, gerações, reuso/reset/wrap, limites e invalidação
+  cruzada. Oráculo diferencial em sequências com escritas; adaptadores falsos conferem ordem e quantidade de efeitos,
+  incluindo acerto, falta e `verify`. Casos dos adaptadores reais e imagem no Windows cobrem a fiação que o núcleo não vê.
+- Reaproveitar harnesses da seção 2; casos novos derrubados por mutação. TSan cobre acessos concorrentes reais de
+  publicação/adaptadores quando existirem; rodar só o validador puro não prova ausência de corrida na integração.
+
+### 4.6 Política
+
+`draw_packets = off | on | verify` (L4), entregue à composição como valor. Padrão inicial `off`. Passa a `on` no `dev`
+quando, nos quatro jogos de referência, `verify` der zero divergência, imagem/workload equivalentes e a sacada mostrar
+ganho acima do ruído; A/B devido antes do `main`. A comparação é exata quanto às entradas observadas, com as limitações
+do caminho atual descritas em 4.2. Confiar só em época em vez de comparar bytes, se a medida pedir, exige mitigação de
+`AGENTS.md` 4.1, com nome que diga o que pula; comandos continuam exatos em todos os modos.
+
+### 11.1 Medida antes do código: a espera da trava por núcleo (planejador, 2026-11-15; classe localizada, só estatística)
+
+Linha nova, nível completo, depois de `Cache locks`: por núcleo emulado do jogo (e "outras threads" para quem não é
+núcleo), aquisições por segundo e microssegundos de espera por segundo de `OnCPUWrite`, e o mesmo do balde `other`
+(leituras, `GetFlushArea`). A linha `Cache locks` e os seus números não mudam. A sonda só roda quando a linha é
+impressa (`BackStats::Probes`, `speed-round.md` V10.7). O núcleo chega a quem cronometra a trava sem mudar assinatura
+de função do emulador fora das estatísticas. Pare se saber o núcleo exigir estado lido de outra thread.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+## 14. MD: leituras de memória de macro sem o dreno (planejador, 2026-11-15; achado, antes do levantamento)
+
+**O que é (verificado no código daqui):** no canal nativo a macro lê memória por FIFO DMA (`Maxwell3D`, `memory_read`
+da macro nativa) e a frente faz `split.Drain` antes de **cada** leitura: 22,9 mil/s no Ocarina com `cut`, ~1.250 por
+quadro, mais de um a cada três draws. A frente nunca fica mais que uns poucos draws à frente da trás.
+
+**O que a referência faz (lido em `docs/reference/fritchii-v5.8.4-4f5c531`, `engines/maxwell_3d.cpp`,
+`FrontDmaRead`; o Lichii `87d84d5` tem a forma anterior, com `FrontNoteWrites` e `WaitForWrites`).** O comentário dela
+descreve o nosso estado: o Ocarina lê um report de oclusão por objeto (macro `0xe2c`), as páginas são escritas pela
+GPU, "the front and the back took turns". As correções, nesta ordem no código: (1) palavra que um upload de uniforme
+ainda na fila vai escrever é lida do próprio upload (`ForwardRead`; "9,600 waits a second in Ocarina's forest");
+(2) depois de uma leitura drenada, a frente guarda as páginas e a posição do anel, e as leituras seguintes dessas
+páginas não drenam enquanto nada mandado desde então puder escrevê-las: faixas anotadas pela frente para upload de
+uniforme e report, escritores sem faixa, escritas que a trás registrou para cada dispatch, e nenhum report pendente
+no cache de queries; (3) um modo que drena de novo, relê e conta diferenças.
+
+**Por que importa:** é a diferença estrutural mais clara contra a referência do Ocarina achada até aqui (grau: a
+referência afirma o problema e a correção no código; o ganho aqui é hipótese). **O que não pode ser copiado como
+está:** a frente de lá consulta o cache de queries e o de buffers com a trás rodando; aqui a frente não consulta
+caches sem `DrainBack` completo (`AGENTS.md` 4), então o desenho próprio precisa de uma forma em que o que a frente
+lê é dela ou é publicado sem trava pela trás. **Próximo passo:** levantamento de leitura da referência (os commits,
+cada estrutura do split que ela usa, os números que ela relata, o que o nosso `GpuSplit` já tem) e, com ele, o
+desenho. Antes do código, a linha de 13 diz quanto da frente está parado nessas leituras.
