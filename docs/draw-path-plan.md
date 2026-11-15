@@ -182,7 +182,7 @@ de texturas está nos draws com tabela compacta (80% no Ocarina, 83% no FE; o Ba
 | --- | --- | --- | --- | --- |
 | 1 | E2a: resposta "segurada" sem trava | FE até ~7 ms; Ocarina ~0 | contrato | 11; protótipo com o codador |
 | 2 | DT: arrays de tabela em descriptor set próprio, guardado junto dos descritores reaproveitados | FE ~2,3 ms na trás e ~15 pontos do worker | localizada com desenho curto (muda a tradução: revisão de cache) | `aberto`; desenho depois de E2a |
-| 3 | UC: uniformes por comando sem o lote de invalidação por draw | Ocarina e FE: parte dos ~8 ms do complexo | contrato (coerência do cache de buffers) | `aberto`; primeiro medir quanto do complexo é cada parte |
+| 3 | UM: memória unificada, que tira a cópia e o rastreio de página dos buffers; o "uniforme por comando" (UC) fica para depois dela | Ocarina e FE: os ~20% de buffers da trás e a trava do jogo | contrato, estrutural | `unified-memory-plan.md`; sonda UM-0 primeiro |
 | 4 | **MD: leituras de memória de macro sem o dreno** (porte do Fritchii: leitura encaminhada de upload de uniforme ainda na fila, e foto das páginas lidas com a posição do anel) | Ocarina: frente e trás deixam de se alternar; até a trás ociosa (~13 ms com estatísticas, ~6,6 sem) mais a espera de GPU de cada leitura | contrato (comandos exatos; split) | `aberto`; levantamento da referência primeiro (14) |
 | 5 | memo da tabela compacta por bytes de handle | Ocarina ~1 ms | localizada | `aberto` |
 | 6 | DP2, DP3, DP5 | ver 7.3 | contrato | adiados |

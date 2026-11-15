@@ -57,7 +57,8 @@ assunto novo, com a linha aqui (`AGENTS.md` 10; `tools/docs-check` confere).
 | Arquitetura | `architecture-plan.md` | contratos (2.2), camadas L0 a L6 (3), proteção antecipada e blocos de refatoração R1 a R7 (12) |
 | Desempenho | `perf-ledger.md` | onde o tempo vai (M.1), a fila (M.2), âncoras e saldo por jogo (2), auditoria das métricas (3), candidatos de porte (6, 7), caminho quente CQ1 a CQ6 (9) |
 | Desempenho | `speed-round.md` | os itens V da rodada de velocidade do Ocarina, até fecharem; item novo de desempenho entra no `perf-ledger.md`, não aqui |
-| Desempenho | `draw-path-plan.md` | o caminho do draw: camadas concêntricas e Regra da Dependência; draw guardado, macros em bloco e custos fixos (DP0 a DP6) |
+| Desempenho | `draw-path-plan.md` | o plano de desempenho na cadeia frente/trás e no draw: revisão geral (7.5), E2a (11), tabela em set próprio (12), esperas de GPU (13), leituras de macro sem dreno (14); o draw guardado, adiado, está no registro |
+| Desempenho | `unified-memory-plan.md` | memória unificada (UM): ligar a memória do jogo direto como buffer, sem cópia nem rastreio de página; hipóteses, sonda e etapas |
 | Desempenho | `ocarina-walk-design.md` | Ocarina abaixo da meta: P-1 a P-5, diagnósticos D1 a D3, C-1 a C-3 |
 | Desempenho | `back-thread-split-plan.md` | split frente/trás e o relatório de estatísticas por níveis (3.29 a 3.37); `parado` |
 | Desempenho | `future-optimizations-plan.md` | opções B, C0 e C e fontes externas (9); `parado` |
