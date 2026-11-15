@@ -13,6 +13,7 @@
 
 namespace VideoCommon::BackStats {
 const int mode = 0;
+std::uint64_t probe_lines = 0;
 } // namespace VideoCommon::BackStats
 
 namespace Common::Log {

@@ -43,6 +43,11 @@ extern const int mode = [] {
     const char* const value = std::getenv("EDEN_BACK_THREAD_STATS");
     return BackStatsSelection::Mode(BackStatsSelection::FromVariable(value, Core::StatsEnvEnabled(value)));
 }();
+// docs/speed-round.md V10.7: the probes' lines, from the same selection.
+std::uint64_t probe_lines = [] {
+    const char* const value = std::getenv("EDEN_BACK_THREAD_STATS");
+    return BackStatsSelection::ProbeBits(BackStatsSelection::FromVariable(value, Core::StatsEnvEnabled(value)));
+}();
 Shared shared;
 DrawThread draw_thread;
 }

@@ -20,7 +20,7 @@ namespace Core { Tegra::GPU& System::GPU() { static Tegra::GPU gpu; return gpu; 
 namespace Common::Log { void FmtLogMessageImpl(Class,Level,const char*,unsigned,const char*,fmt::string_view,const fmt::format_args&) {} }
 void AssertFailSoftImpl() { throw std::runtime_error("unexpected production assertion"); }
 [[noreturn]] void AssertFatalImpl() { throw std::runtime_error("unexpected production fatal"); }
-namespace VideoCommon::BackStats { const int mode=0; Shared shared; DrawThread draw_thread; }
+namespace VideoCommon::BackStats { const int mode=0; std::uint64_t probe_lines=0; Shared shared; DrawThread draw_thread; }
 namespace Tegra::Engines {
 // Hardware branches not exercised by this fixture must fail loudly, never fake success.
 void Puller::ProcessBindMethod(DmaPusher&,const MethodCall&) { throw std::runtime_error("hardware bind"); }

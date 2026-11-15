@@ -425,8 +425,9 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
     const bool hit = found != nullptr && current.device_addr == *found && current.size == size;
     if (use_memo && BackStats::Enabled()) {
         BackStats::Add(hit ? BackStats::shared.uniform_memo_hits : BackStats::shared.uniform_memo_misses, 1);
-        if (!hit) {
-            // V10.3 item 2 (docs/speed-round.md): why it missed.
+        if (!hit && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                      VideoCommon::BackStatsSelection::Level::Full)) {
+            // V10.3 item 2 (docs/speed-round.md): why it missed (V10.7: only for the line that prints it).
             namespace DrawPathStats = VideoCommon::DrawPathStats;
             DrawPathStats::NoteUniformMiss(BackStats::shared.uniform_misses,
                                            DrawPathStats::ClassifyUniformMiss(memo.StoredKey(), key));
@@ -1162,11 +1163,17 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             const auto mapped = runtime.BindMappedUniformBuffer(stage, binding_index, static_cast<u32>(data.size()));
             std::memcpy(mapped.data(), data.data(), data.size());
         }
-        if (VideoCommon::BackStats::Enabled()) {
-            // V10.3 item 1 (docs/speed-round.md), statistics only: a root table's bytes are copied too; item 2, how many.
-            auto& draw_stats = VideoCommon::BackStats::draw_thread;
+        // V10.3 item 1 (docs/speed-round.md), statistics only: a root table's bytes are copied too; item 2, how many.
+        // V10.7: each only when its line prints (item 1, the draw coherence line; item 2, the fast uniform line).
+        namespace BackStats = VideoCommon::BackStats;
+        using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
+        using BackStatsLevel = VideoCommon::BackStatsSelection::Level;
+        auto& draw_stats = BackStats::draw_thread;
+        if (BackStats::Probes(BackStatsGroup::Storage, BackStatsLevel::Full)) {
             ++draw_stats.uniform_root_calls;
             draw_stats.uniform_root_bytes += data.size();
+        }
+        if (BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full)) {
             draw_stats.uniform_bytes_hash = Common::CityHash64WithSeeds(
                 reinterpret_cast<const char*>(data.data()), data.size(), draw_stats.uniform_bytes_hash,
                 stage << 8 | index);
@@ -1219,20 +1226,26 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
         // Stream buffer path to avoid stalling on non-Nvidia drivers or Vulkan
         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
-        if (!VideoCommon::BackStats::Enabled()) {
+        // V10.3 item 2 (docs/speed-round.md), statistics only: how many copies; V10.7, only for the fast uniform line.
+        namespace BackStats = VideoCommon::BackStats;
+        using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
+        using BackStatsLevel = VideoCommon::BackStatsSelection::Level;
+        auto& draw_stats = BackStats::draw_thread;
+        if (BackStats::Probes(BackStatsGroup::Storage, BackStatsLevel::Full)) {
+            ++draw_stats.uniform_fast_calls;
+            draw_stats.uniform_fast_bytes += size;
+        }
+        if (!BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full)) {
             device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
             return;
         }
-        // V10.3 item 1 (docs/speed-round.md), statistics only: the bytes this draw copied, chained by slot; item 2, how
-        // many. The span is mapped GPU memory (write-combined on the host): reading it back to hash cost hundreds of
+        // V10.3 item 1, statistics only (V10.7: only for the draw coherence line): the bytes this draw copied, chained
+        // by slot. The span is mapped GPU memory (write-combined on the host): reading it back to hash cost hundreds of
         // microseconds per draw, so the bytes are read once into ordinary memory, hashed there and copied to the span.
         static thread_local std::vector<u8> stats_copy;
         stats_copy.resize(size);
         device_memory.ReadBlockUnsafe(device_addr, stats_copy.data(), size);
         std::memcpy(span.data(), stats_copy.data(), size);
-        auto& draw_stats = VideoCommon::BackStats::draw_thread;
-        ++draw_stats.uniform_fast_calls;
-        draw_stats.uniform_fast_bytes += size;
         draw_stats.uniform_bytes_hash = Common::CityHash64WithSeeds(
             reinterpret_cast<const char*>(stats_copy.data()), size, draw_stats.uniform_bytes_hash, stage << 8 | index);
         return;
