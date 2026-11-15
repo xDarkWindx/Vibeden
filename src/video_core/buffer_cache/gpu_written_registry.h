@@ -12,8 +12,12 @@
 //   or the window of gpu-contract-inventory.md 7.9.22) and the mirror of a copy, as in the reference (Fritchii 4f5c531,
 //   MarkWrittenBuffer -> Nx2MarkGpuWritten(device_addr, mark)). Every marked byte was synchronized just before (15.25
 //   item 2, PlanNativeStorageUse), so a download never puts bytes older than the CPU's in guest memory.
-// - The provenance is sticky for the session: no download and no CPU write erase it (15.15 step 1, 15.25 item 6). A
-//   false provenance reads memory, which then holds the CPU's byte. Both sets are memoized (idempotent).
+// - The provenance is sticky for the session against downloads, invalidations and preservations: none of them erases it
+//   (15.15 step 1, CL-B2, CL-B9). Only a CPU write the cache applies does, and only on list pages (15.36 with 15.38,
+//   which withdraw 15.25 item 6; the reference is Fritchii 4f5c531, Nx2NoteListHostWrite -> Nx2MarkListWords(..., false)):
+//   RetireCpuWrite takes out the whole 4-byte words of the applied range, and the entry then reads them from the copy of
+//   the submission. Both sets are memoized (idempotent); the provenance's memo is emptied only when a retirement took
+//   bytes out, so that a later GPU write of a remembered range adds it again.
 // - The reach (15.25 item 3): the whole reach of a written binding, in a second set of bits that only observes the
 //   limit the user accepted (GPU bytes past a binding's mark never reach a command list); memoized.
 // - The list pages: the pages a positive entry was read from, for the CPU reuse counter (15.13 step 6(iv) with the
@@ -118,6 +122,48 @@ public:
             }
         });
         return hit;
+    }
+
+    /// What one RetireCpuWrite did, for the statistics (15.36, CL-D14).
+    struct Retired {
+        bool searched{}; ///< the range met a list page: the provenance was searched
+        bool removed{};  ///< bytes left the provenance (and the provenance's memo was emptied)
+    };
+
+    /// 15.36 with 15.38: a CPU write the buffer cache applies over [address, + size), as the cache applies it (the exact
+    /// range of a write OnCPUWrite does not hold; the range CachedWriteMemory receives for a held one, already rounded to
+    /// the grain by the collector and joined per page). Inside list pages only, the whole 4-byte words the range covers
+    /// leave the provenance (ceil(begin / 4) to floor(end / 4), as the reference): the entry reads them from the copy of
+    /// the submission, which may differ from guest memory. A partial word stays: memory holds the GPU's bytes and the
+    /// CPU's together. Never for downloads, invalidations or preservations (CL-B9), nor for a held notice before it is
+    /// applied. The bits stay (they only filter the front).
+    Retired RetireCpuWrite(std::uint64_t address, std::uint64_t size) {
+        Retired retired;
+        if (list_pages.Empty() || size == 0 || !list_pages.Intersects(address, size)) {
+            return retired;
+        }
+        retired.searched = true;
+        constexpr std::uint64_t Word = 4;
+        const std::uint64_t end_byte = address + size;
+        if (end_byte < address) {
+            return retired; // wraps: no device address is that high
+        }
+        const std::uint64_t begin = (address + Word - 1) & ~(Word - 1);
+        const std::uint64_t end = end_byte & ~(Word - 1);
+        if (begin >= end) {
+            return retired;
+        }
+        // Clipped to [begin, end) by ForEachInRange; list pages are page-aligned, so the pieces stay word-aligned.
+        list_pages.ForEachInRange(begin, end - begin, [&](std::uint64_t start, std::uint64_t stop) {
+            if (gpu_written_words.Intersects(start, stop - start)) {
+                gpu_written_words.Subtract(start, stop - start);
+                retired.removed = true;
+            }
+        });
+        if (retired.removed) {
+            words_memo.Clear();
+        }
+        return retired;
     }
 
     /// The provenance cutting [address, + size): func(start, end), clipped by ForEachInRange.

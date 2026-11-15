@@ -84,7 +84,7 @@ struct Cache {
         return false;
     }
     /// A CPU write. Over GPU-modified bytes the notice is held (OnCPUWrite answers true) until ApplyHeld; otherwise it
-    /// is applied at once (WriteMemory: the bytes become CPU-dirty).
+    /// is applied at once (WriteMemory: the bytes become CPU-dirty) and its exact range retires the provenance (15.36).
     void CpuWrite(u64 address, std::initializer_list<u8> bytes) {
         const bool hold = GpuDirty(address, bytes.size());
         u64 i = 0;
@@ -97,11 +97,16 @@ struct Cache {
         }
         if (hold) {
             held.emplace_back(address, bytes.size());
+        } else {
+            f.registry.RetireCpuWrite(address, bytes.size());
         }
     }
     /// InvalidateGPUCache: the held notices are applied (CachedWriteMemory over GPU-modified bytes uploads them now).
+    /// The applied range retires the provenance (15.36; here the exact range: the collector's rounding is tested on the
+    /// real cache hooks, tools/gpu-written-lists-harness/cache_hooks.cpp).
     void ApplyHeld() {
         for (const auto& [address, size] : held) {
+            f.registry.RetireCpuWrite(address, size);
             for (u64 i = 0; i < size; ++i) {
                 host[At(address + i)] = guest[At(address + i)];
                 gpu_dirty[At(address + i)] = false;
@@ -443,4 +448,103 @@ TEST_CASE("gpu written registry: CL-B2 kept, a download does not erase the prove
     c.Download(command, 4);
     REQUIRE_FALSE(c.GpuDirty(command, 4));
     CHECK(c.Read(command, 4, submitted)[0] == 0xA1);
+}
+
+TEST_CASE("gpu written registry: a CPU write retires whole GPU words, only on list pages (15.36)",
+          "[gpu-written-registry]") {
+    Fixture f;
+    const u64 page = 0x1200000;
+    f.Write(page + 0x30, 0x10); // GPU words 0x30 to 0x40
+    // Before the page is a list page nothing is searched nor removed.
+    const auto before = f.registry.RetireCpuWrite(page + 0x30, 8);
+    CHECK_FALSE(before.searched);
+    CHECK_FALSE(before.removed);
+    CHECK(f.Provenance(page, Page) == Ranges{{page + 0x30, page + 0x40}});
+    f.Register(page, 8);
+    // [0x31, 0x39): only the word 0x34 is whole; 0x30 and 0x38 are partial and stay.
+    const auto partial = f.registry.RetireCpuWrite(page + 0x31, 8);
+    CHECK(partial.searched);
+    CHECK(partial.removed);
+    CHECK(f.Provenance(page, Page) == Ranges{{page + 0x30, page + 0x34}, {page + 0x38, page + 0x40}});
+    // Inside one word: nothing whole, nothing removed.
+    const auto inside = f.registry.RetireCpuWrite(page + 0x39, 2);
+    CHECK(inside.searched);
+    CHECK_FALSE(inside.removed);
+    CHECK(f.Provenance(page, Page) == Ranges{{page + 0x30, page + 0x34}, {page + 0x38, page + 0x40}});
+    // A whole word.
+    CHECK(f.registry.RetireCpuWrite(page + 0x38, 4).removed);
+    CHECK(f.Provenance(page, Page) == Ranges{{page + 0x30, page + 0x34}, {page + 0x3C, page + 0x40}});
+    // Bytes of the list page the GPU did not write: searched, nothing removed.
+    const auto clean = f.registry.RetireCpuWrite(page + 0x200, 16);
+    CHECK(clean.searched);
+    CHECK_FALSE(clean.removed);
+    // GPU words outside any list page stay.
+    f.Write(0x1400000, 16);
+    const auto outside = f.registry.RetireCpuWrite(0x1400000, 16);
+    CHECK_FALSE(outside.searched);
+    CHECK(f.Provenance(0x1400000, 16) == Ranges{{0x1400000, 0x1400010}});
+    // Size zero: nothing.
+    CHECK_FALSE(f.registry.RetireCpuWrite(page + 0x30, 0).searched);
+}
+
+TEST_CASE("gpu written registry: a CPU write across a list page and another page retires only the list page (15.36)",
+          "[gpu-written-registry]") {
+    Fixture f;
+    const u64 page = 0x1600000;
+    f.Write(page + Page - 8, 16);
+    f.Register(page, 8); // the next page is not a list page
+    CHECK(f.registry.RetireCpuWrite(page + Page - 8, 16).removed);
+    CHECK(f.Provenance(page, 2 * Page) == Ranges{{page + Page, page + Page + 8}});
+}
+
+TEST_CASE("gpu written registry: the provenance's memo is emptied only when a retirement removed bytes (CL-D14)",
+          "[gpu-written-registry]") {
+    Fixture f;
+    const u64 page = 0x1800000;
+    f.Register(page, 8);
+    f.Write(page, 64);
+    // A retirement that removes nothing keeps the memo: the same GPU range is spared again.
+    CHECK_FALSE(f.registry.RetireCpuWrite(page + 0x100, 8).removed);
+    f.Write(page, 64);
+    CHECK(f.word_adds == 1);
+    CHECK(f.word_adds_saved == 1);
+    // One that removes bytes empties it: the same GPU range is added again and the provenance is whole.
+    CHECK(f.registry.RetireCpuWrite(page + 8, 8).removed);
+    CHECK(f.Provenance(page, Page) == Ranges{{page, page + 8}, {page + 16, page + 64}});
+    f.Write(page, 64);
+    CHECK(f.word_adds == 2);
+    CHECK(f.Provenance(page, Page) == Ranges{{page, page + 64}});
+    // The bits never leave.
+    CHECK(f.pages->Test(page));
+}
+
+TEST_CASE("gpu written registry: 15.34, a CPU write after the submission makes the entry read the submission's words",
+          "[gpu-written-registry]") {
+    // The round of 15.34 (Ocarina, `cut`): the GPU writes the words at +0x30 of a list page; they are downloaded; the
+    // entry is submitted with them (A0); the CPU writes A1 over them after the submission, applied at once (the bytes are
+    // no longer GPU-modified). The positive read takes A0 from the copy of the submission, not A1 from memory. A partial
+    // word stays GPU-written and comes from memory. A later GPU write of the same range (the same mark: the memo knew it)
+    // puts its word back in the provenance.
+    Cache c;
+    const u64 page = Cache::Base;
+    const u64 command = page + 0x30;
+    c.f.Register(page, 8);
+    c.Use(16 * Page, Page, 8 * Page, {{0x30, 0x61}, {0x34, 0x62}, {0x40, 0x71}});
+    c.Download(page, Page);
+    const auto submitted = c.Snapshot(command, 0x14);
+    REQUIRE(submitted[0] == 0x61);
+    c.CpuWrite(command, {0xA1, 0xA1, 0xA1, 0xA1, 0xA2, 0xA2, 0xA2, 0xA2});
+    REQUIRE(c.held.empty());
+    c.CpuWrite(page + 0x41, {0xB1, 0xB2}); // inside the word 0x40
+    auto words = c.Read(command, 0x14, submitted);
+    CHECK(words[0] == 0x61);
+    CHECK(words[4] == 0x62);
+    CHECK(words[0x10] == 0x71);
+    CHECK(words[0x11] == 0xB1); // the partial word comes from memory: the GPU's byte and the CPU's together
+    CHECK(words[0x12] == 0xB2);
+    // The GPU writes the word again under the same mark.
+    c.Use(16 * Page, Page, 8 * Page, {{0x30, 0x63}});
+    words = c.Read(command, 0x14, submitted);
+    CHECK(words[0] == 0x63);
+    CHECK(words[4] == 0xA2); // memory: the CPU's word, now GPU-written again by the same mark and downloaded
 }
