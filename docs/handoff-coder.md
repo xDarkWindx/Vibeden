@@ -4,8 +4,8 @@ Atualizado: 2026-11-15 · branch `coder-cl-cpu-retire` no commit deste handoff
 
 ## 1. Agora
 
-- Em curso: nenhum. Delta 15.40 das command lists (ramo sem buffer do `OnCPUWrite` retira) entregue no acréscimo a
-  `gpu-produced-data-plan.md` 15.39, branch `coder-cl-unregistered`.
+- Em curso: nenhum. Aplicação das escritas seguradas antes do download (command lists) entregue em
+  `gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`.
 - Próximo passo: nenhum.
 
 ## 2. Leia antes de agir
@@ -19,8 +19,8 @@ Atualizado: 2026-11-15 · branch `coder-cl-cpu-retire` no commit deste handoff
 
 ## 4. Passagens em aberto
 
-Entregas já feitas e ainda sem revisão do diff: `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); ajuste das command lists GPU (`gpu-produced-data-plan.md` 15.39, `f2250d1..3f9f82b` e o delta `ed352d6`).
+Entregas já feitas e ainda sem revisão do diff: `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); aplicação das seguradas nas command lists GPU (`gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`).
 
 ## 5. Armadilhas desta tarefa
 
-O `mutants.py` do gpu-written-lists-harness sem argumentos para no grupo pages (`memo-clear-keeps`, erro já na base): passe os nomes dos outros grupos. As entregas anteriores, com branch e faixa de commits: `history/handoff-coder-record.md`.
+Nenhuma registrada. As entregas anteriores, com branch e faixa de commits: `history/handoff-coder-record.md`.

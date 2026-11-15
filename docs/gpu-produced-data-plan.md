@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `em implementação` (15.42 com 15.44: aplicar as escritas seguradas antes do download); padrão `off` | codador | 15.43, 15.44 |
+| Consumidor de command lists GPU, seção 15 | `entregue` (15.42 com 15.44: aplicar as escritas seguradas antes do download; relato 15.45); padrão `off` | planejador | 15.43, 15.44 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1193,7 +1193,7 @@ otimizações (`TakeListGrid`, `DrawPlaceholder`) ficam para depois da medida.
 
 ## 15. Desenho: command lists escritas pela GPU, exatas e rápidas (planejador, 2026-11-14; rascunho para o revisor)
 
-Rascunho, pareceres e a divergência que este fechamento substituiu (15.2 a 15.4, 15.6, 15.7, 15.10, 15.11, 15.14; a leitura 15.19, o relato 15.20, o rascunho 15.23, o relato 15.18 e o relato 15.28 com a leitura 15.29, substituídos por 15.39) estão em
+Rascunho, pareceres e a divergência que este fechamento substituiu (15.2 a 15.4, 15.6, 15.7, 15.10, 15.11, 15.14; a leitura 15.19, o relato 15.20, o rascunho 15.23, o relato 15.18 e o relato 15.28 com a leitura 15.29 e o relato 15.39 com a leitura 15.40, substituídos por 15.45) estão em
 `history/gpu-produced-data-plan-record.md`. O que vale: 15.1, 15.5, 15.8 com 15.9, 15.12, 15.13, 15.15, 15.16 e 15.17.
 
 **Classe:** contrato (frente e trás do split, estrutura lida pela frente e escrita pela trás, espera entre threads,
@@ -1710,47 +1710,6 @@ controles de CL-B2. Mutações: apagar em `WriteMemory` derruba o caso de preser
 15.34 (no registro, `history/gpu-produced-data-plan-record.md`); 15.35 e 15.37 são os pareceres, com as sequências que
 os testes reproduzem. O resto do consumidor fica como 15.25 e 15.27.
 
-### 15.39 Relato: a escrita da CPU aplicada retira palavras da GPU nas páginas de lista (codador, 2026-11-15; `f2250d1..3f9f82b`)
-
-```text
-Item: consumidor de command lists GPU, ajuste 15.36 com 15.38. Commits: `f2250d1..3f9f82b` (3 commits). Relato: `gpu-produced-data-plan.md` 15.39.
-Harnesses: gpu-written-lists-harness: puros 40 casos / 13.004.027 asserções (eram 36), ganchos do cache (`cache_hooks.cpp`, novo) 6 casos / 275.168 asserções; os dois em -O2 e ASan+UBSan com _GLIBCXX_ASSERTIONS, ordem declarada e sementes 11 e 12. back-stats-harness: 14 de 15; o caso "figures" (`cases.cpp:657`, linha do PrepareCounter no perf_report) falha igual na base `f2250d1`.
-Mutações: registro 8 de 8 novas derrubadas por asserção (grupos list, registry, classify e sync-covers-mark inteiros, controle 0 de 13 e 0 de 18); ganchos do `buffer_cache.h` real (`hooks_mutants.py`, novo) 10 de 10, controle 0. O grupo pages para em erro do executor na base: `memo-clear-keeps` procura `slots.fill`, o cabeçalho tem `table.fill` desde o rename do `slots`; não corrigi (fora do pedido).
-msvc-check: 6 file(s): 6 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s). Com -Dslots= -Dsignals=public -Demit=: `gpu_written_registry.h` e `back_thread_stats.h` limpos; `buffer_cache.h` e `buffer_cache_base.h` dão os mesmos 16 erros da base (`slots` em `device_memory_manager.h` e `contiguous_run_cache.h`, `logging.h`, `macro_turing.h`), nenhum nas linhas mudadas.
-Não compilou na nuvem: o resto do template de `buffer_cache.h` (os quatro ganchos compilaram extraídos); `back_thread_stats.cpp` só pelo back-stats-harness (GCC, -w).
-Só o Windows confirma: o build MSVC; Ocarina na sacada sem as pedras brilhantes com `cut`; FE e Bananza sem mudança de imagem.
-Custo esperado: nenhum caminho por draw, report ou dispatch; um teste por escrita da CPU não segurada e por faixa aplicada (com `off`, um bool; com `cut` sem páginas de lista, o conjunto vazio). Medida que falta: a linha completa do registro (buscas, retiradas, µs/s) no Ocarina e no Bananza com `cut`.
-Lacunas locais decididas: helper `NoteCpuWriteApplied` no cache; `MeetsListPages` no registro para medir só o que busca; contadores sob `Enabled()`, como os outros da linha completa; teste da fiação por extração dos corpos reais (como o upload-staging-harness), com o stub de `device_memory_manager.h` do list-diag-harness.
-Parei por: fim da entrega.
-```
-
-- **Para o planejador, ramo não registrado do `OnCPUWrite`:** segui o texto ("ramo não segurado ... antes do seu
-  `WriteMemory`"): a escrita sobre região sem buffer (`!is_dirty`, devolve `false` sem `WriteMemory`) não retira. O
-  `CachedWriteMemory` retira logo na entrada, antes do seu `return` de região não registrada, porque o desenho fala da
-  faixa que ele recebe. Uma proveniência de página de lista sobre região sem buffer (buffer apagado depois da marca)
-  ficaria nesse ramo; não vi ocorrência, e decidir isso é escopo.
-- **Grão 64:** o coletor junta as duas escritas da página (0x30 e 0x51) numa faixa só, `(page, 0x80)`; o caso confere isso.
-- **União por página do `gpu.cpp`:** não coberta; junta faixas já alinhadas ao grão, então as palavras inteiras não mudam.
-
-- **Delta de 15.40 (codador, 2026-11-15; `3f5fcd4..ed352d6`):** o ramo `!is_dirty` do `OnCPUWrite` chama
-  `NoteCpuWriteApplied` antes do `return false`. Ganchos 7 casos / 316.169 asserções (caso novo: região sem buffer,
-  escrita depois da submissão, consome a cópia), puros 40 / 13.004.027, nos dois builds e três ordens; `hooks_mutants.py`
-  11 de 11 (nova: `no-retire-on-unregistered-write`), controle 0; msvc-check 1 arquivo, 0 achados.
-
-### 15.40 Leitura da entrega pelo planejador (2026-11-15; sobre `40d3653`, integrado no `dev`)
-
-Veredito: correto no que faz; falta um ramo. **Integração:** os três commits de código entraram no `dev` reescritos só na
-mensagem, com o prefixo `[EMULATOR CODE]` que faltava (`d3ea121`, `314be98`, `9285c64`; árvore idêntica à do branch),
-e o relato em `6b9685e`. O mutante `memo-clear-keeps` foi acertado para `table.fill` (mecânico; 1 de 9 casos o derruba,
-controle 0). Conferido: `gpu-written-lists-harness/run.sh` verde (40 casos puros e 6 dos ganchos, nos dois builds e três
-ordens).
-
-**Decisão sobre a lacuna do relato (o ramo não registrado de `OnCPUWrite`): retira também.** 15.36(a) fala do ramo não
-segurado, e uma escrita sobre região sem buffer é não segurada: vai direto à memória do jogo. Se a página de lista
-guardou proveniência (o buffer foi apagado depois da marca), a composição leria da memória o byte novo da CPU, o mesmo
-defeito do Ocarina. Delta ao codador: a retirada antes do `return false` desse ramo, com o caso nos ganchos e a mutação.
-
-
 ### 15.41 Parecer do diff sobre `ed352d6` (revisor, 2026-11-15; caixa 46)
 
 **Veredito:** aprovado, somente o ajuste de 15.36 com 15.38 e o delta de 15.40
@@ -1860,3 +1819,24 @@ CL-D17 permanece para o custo global do novo Gather por positiva, especialmente 
   `gpu-contract-inventory.md` 7.1. A causa das manchas continua hipótese forte até a partida do Ocarina com o ajuste.
 
 **Desenho fechado, para o codador:** 15.42 com esta seção; 15.36 a 15.40 continuam como estão.
+
+### 15.45 Relato: a leitura positiva aplica as escritas seguradas antes do download (codador, 2026-11-15; `5f90a66..cdb59d9`)
+
+```text
+Item: consumidor de command lists GPU, ajuste 15.42 com 15.44. Commits: `5f90a66..cdb59d9` (2 commits, branch `coder-cl-held-apply`). Relato: `gpu-produced-data-plan.md` 15.45.
+Harnesses: gpu-written-lists-harness: puros 40 casos / 13.004.027 asserções; ganchos 10 / 351.477 (3 novos: página conhecida nos grãos 4 e 64, primeira inscrição, nada segurado); -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12. back-stats-harness 14 de 15 (o caso "figures" falha igual na base, como em 15.39).
+Mutações: hooks_mutants.py 16 de 16 derrubadas por asserção, controle 0; 5 novas no `vk_rasterizer.cpp` real (sem a aplicação, aplicação antes da inscrição, aplicação sob a trava, tempo, páginas novas).
+msvc-check: 5 file(s): 5 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s). Com -Dslots= -Dsignals=public -Demit=: `back_thread_stats.h` limpo; `buffer_cache.h` e `buffer_cache_base.h` só com os erros da base (15.39).
+Não compilou na nuvem: `vk_rasterizer.cpp` (só a sintaxe pelo msvc-check e a função extraída); o resto do template de `buffer_cache.h`; o `InvalidateGPUCache` real (`gpu.cpp`).
+Só o Windows confirma: build MSVC; Ocarina na sacada com `cut` sem as manchas brancas (hipótese forte, CL-D20); o custo no Bananza (CL-D17).
+Custo esperado: uma reunião dos gerenciadores e a aplicação do lote por entrada positiva (Ocarina ~510/s, Bananza ~10.500/s), na frente; medido na linha básica do item ("applying held CPU writes first").
+Lacunas locais decididas: a ordem mora em `RasterizerVulkan::ReadGpuWrittenList`; o cache ganha `RegisterGpuWrittenListPages`, e `ReadGpuWrittenList` do cache só baixa e compõe; no harness, o `InvalidateGPUCache` é um substituto que reúne o gerenciador real e aplica como `OnCachedWrites`, e falha uma verificação se chamado com a trava do cache.
+Parei por: fim da entrega.
+```
+
+- **Sem trava nem dono novos:** a frente chama `GPU::InvalidateGPUCache` fora da trava do cache, depois do dreno, como
+  15.43 verificou; as travas tomadas são as de `OnCachedWrites` (texturas e buffers), as mesmas de `OnCPURead`.
+- **Contagem:** uma aplicação por entrada positiva, então a contagem é a das positivas; a linha básica ganha só o tempo.
+  O mesmo tempo continua somado em `list_start`, que o `InvalidateGPUCache` mede sozinho.
+- **Grão 64:** no caso da página conhecida a escrita de 4 bytes vira 64; o caso confere a palavra e o vizinho da GPU a
+  0x40, fora do grão.

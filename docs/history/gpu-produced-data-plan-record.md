@@ -1359,3 +1359,45 @@ aprova o filtro futuro. Não reabri marca, sincronização, corte, composição 
 15.35, sem executá-las de novo. **Não rodou:** sondas, harnesses, mutações, sanitizers, MSVC/GPU/jogo/A-B: só desenho,
 sem implementação nova nem suspeita que justificasse repetição. Nenhum código ou dado real alterado pelo revisor.
 Próximos ids: CL-B11/D17. Deixas são decididas pelo planejador; não voltam como desenho.
+
+<!-- moved from docs/gpu-produced-data-plan.md -->
+
+### 15.39 Relato: a escrita da CPU aplicada retira palavras da GPU nas páginas de lista (codador, 2026-11-15; `f2250d1..3f9f82b`)
+
+```text
+Item: consumidor de command lists GPU, ajuste 15.36 com 15.38. Commits: `f2250d1..3f9f82b` (3 commits). Relato: `gpu-produced-data-plan.md` 15.39.
+Harnesses: gpu-written-lists-harness: puros 40 casos / 13.004.027 asserções (eram 36), ganchos do cache (`cache_hooks.cpp`, novo) 6 casos / 275.168 asserções; os dois em -O2 e ASan+UBSan com _GLIBCXX_ASSERTIONS, ordem declarada e sementes 11 e 12. back-stats-harness: 14 de 15; o caso "figures" (`cases.cpp:657`, linha do PrepareCounter no perf_report) falha igual na base `f2250d1`.
+Mutações: registro 8 de 8 novas derrubadas por asserção (grupos list, registry, classify e sync-covers-mark inteiros, controle 0 de 13 e 0 de 18); ganchos do `buffer_cache.h` real (`hooks_mutants.py`, novo) 10 de 10, controle 0. O grupo pages para em erro do executor na base: `memo-clear-keeps` procura `slots.fill`, o cabeçalho tem `table.fill` desde o rename do `slots`; não corrigi (fora do pedido).
+msvc-check: 6 file(s): 6 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s). Com -Dslots= -Dsignals=public -Demit=: `gpu_written_registry.h` e `back_thread_stats.h` limpos; `buffer_cache.h` e `buffer_cache_base.h` dão os mesmos 16 erros da base (`slots` em `device_memory_manager.h` e `contiguous_run_cache.h`, `logging.h`, `macro_turing.h`), nenhum nas linhas mudadas.
+Não compilou na nuvem: o resto do template de `buffer_cache.h` (os quatro ganchos compilaram extraídos); `back_thread_stats.cpp` só pelo back-stats-harness (GCC, -w).
+Só o Windows confirma: o build MSVC; Ocarina na sacada sem as pedras brilhantes com `cut`; FE e Bananza sem mudança de imagem.
+Custo esperado: nenhum caminho por draw, report ou dispatch; um teste por escrita da CPU não segurada e por faixa aplicada (com `off`, um bool; com `cut` sem páginas de lista, o conjunto vazio). Medida que falta: a linha completa do registro (buscas, retiradas, µs/s) no Ocarina e no Bananza com `cut`.
+Lacunas locais decididas: helper `NoteCpuWriteApplied` no cache; `MeetsListPages` no registro para medir só o que busca; contadores sob `Enabled()`, como os outros da linha completa; teste da fiação por extração dos corpos reais (como o upload-staging-harness), com o stub de `device_memory_manager.h` do list-diag-harness.
+Parei por: fim da entrega.
+```
+
+- **Para o planejador, ramo não registrado do `OnCPUWrite`:** segui o texto ("ramo não segurado ... antes do seu
+  `WriteMemory`"): a escrita sobre região sem buffer (`!is_dirty`, devolve `false` sem `WriteMemory`) não retira. O
+  `CachedWriteMemory` retira logo na entrada, antes do seu `return` de região não registrada, porque o desenho fala da
+  faixa que ele recebe. Uma proveniência de página de lista sobre região sem buffer (buffer apagado depois da marca)
+  ficaria nesse ramo; não vi ocorrência, e decidir isso é escopo.
+- **Grão 64:** o coletor junta as duas escritas da página (0x30 e 0x51) numa faixa só, `(page, 0x80)`; o caso confere isso.
+- **União por página do `gpu.cpp`:** não coberta; junta faixas já alinhadas ao grão, então as palavras inteiras não mudam.
+
+- **Delta de 15.40 (codador, 2026-11-15; `3f5fcd4..ed352d6`):** o ramo `!is_dirty` do `OnCPUWrite` chama
+  `NoteCpuWriteApplied` antes do `return false`. Ganchos 7 casos / 316.169 asserções (caso novo: região sem buffer,
+  escrita depois da submissão, consome a cópia), puros 40 / 13.004.027, nos dois builds e três ordens; `hooks_mutants.py`
+  11 de 11 (nova: `no-retire-on-unregistered-write`), controle 0; msvc-check 1 arquivo, 0 achados.
+
+### 15.40 Leitura da entrega pelo planejador (2026-11-15; sobre `40d3653`, integrado no `dev`)
+
+Veredito: correto no que faz; falta um ramo. **Integração:** os três commits de código entraram no `dev` reescritos só na
+mensagem, com o prefixo `[EMULATOR CODE]` que faltava (`d3ea121`, `314be98`, `9285c64`; árvore idêntica à do branch),
+e o relato em `6b9685e`. O mutante `memo-clear-keeps` foi acertado para `table.fill` (mecânico; 1 de 9 casos o derruba,
+controle 0). Conferido: `gpu-written-lists-harness/run.sh` verde (40 casos puros e 6 dos ganchos, nos dois builds e três
+ordens).
+
+**Decisão sobre a lacuna do relato (o ramo não registrado de `OnCPUWrite`): retira também.** 15.36(a) fala do ramo não
+segurado, e uma escrita sobre região sem buffer é não segurada: vai direto à memória do jogo. Se a página de lista
+guardou proveniência (o buffer foi apagado depois da marca), a composição leria da memória o byte novo da CPU, o mesmo
+defeito do Ocarina. Delta ao codador: a retirada antes do `return false` desse ramo, com o caso nos ganchos e a mutação.
