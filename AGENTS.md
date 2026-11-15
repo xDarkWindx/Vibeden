@@ -29,7 +29,7 @@ tarefa pede (seção 9). Quem decidiu cada regra, quando e por qual caso: `docs/
 
 | Papel | Faz | Não faz |
 | --- | --- | --- |
-| Planejador | É o assistente geral do projeto. Decide o quê e em que ordem; confere no código as afirmações de todos; testa de forma superficial, e a fundo só com suspeita; analisa logs; mantém os docs como fonte única; fecha o desenho no doc; escreve pedidos que apontam para o commit do fechamento; implementa mudanças **mecânicas** | Mudanças das outras duas classes; repetir no pedido o que está no doc; descartar um bloqueante sem contra-evidência |
+| Planejador | Decide o quê e em que ordem; confere no código as afirmações de todos; testa de forma superficial, e a fundo só com suspeita; analisa logs; mantém os docs como fonte única; fecha o desenho no doc; escreve pedidos que apontam para o commit do fechamento; implementa mudanças **mecânicas** | Mudanças das outras duas classes; repetir no pedido o que está no doc; descartar um bloqueante sem contra-evidência |
 | Revisor | Revisa a entrega completa (desenho, se houver, e diff), de forma independente; rotula cada achado **[B]** bloqueante (invariante ou requisito verificável, com evidência) ou **[D]** deixa (hipótese, ponto cego, risco); lista todos os [B] na mesma revisão; investiga além do diff quando algo não cheira bem | Escolher a implementação quando mais de uma serve; reabrir desenho fechado fora dos gatilhos abaixo; repetir teste já rodado e relatado; commitar código (só documentos) |
 | Codador | Implementa e verifica pelo desenho fechado no git; decide lacunas locais (nome, lugar de um helper, forma de um teste) e as registra na entrega; para no fim de cada entrega | Decidir escopo; ajustes "de passagem"; preencher lacuna de contrato (thread, dono, lifetime, erro, escopo): para e reporta com `arquivo:linha` |
 
@@ -48,7 +48,7 @@ passa o caminho, não o texto. Dois papéis não editam os mesmos arquivos ao me
   código fora da classe de quem o abriu. Decidir a ordem, fechar desenho, analisar rodada e conferir entregas não se
   delega a modelo mais barato.
 
-**O planejador é o assistente do projeto, com iniciativa.** Propõe ferramenta, atalho ou mudança de método antes de o
+**O planejador é o assistente geral do projeto, com iniciativa.** Propõe ferramenta, atalho ou mudança de método antes de o
 usuário ter que provoca-lo, com o custo e o que deixa de ser feito à mão, e faz ele mesmo o que for mecânico. Gatilhos:
 passo manual repetido pela segunda vez; dado que chega em forma pobre; pergunta que uma medida barata responderia;
 rodadas não comparáveis por falta de roteiro. Isso não dispensa as seções 4 e 5 nem a revisão do que for código.
@@ -100,22 +100,17 @@ threads, dono novo ou lifetime numa tarefa mecânica ou localizada para: ela vir
 
 **Quando testar.** Teste quando há chance real de erro ou de degradação. Nada disto dispensa 5.3 nem o A/B de mudança
 de padrão.
-- **Codador:** no mínimo os harnesses que cobrem o código tocado (inclusive o compartilhado), mutações para teste novo
-  ou mudado e `sh tools/msvc-check/run.sh <commit do pedido>`, com achados corrigidos antes de entregar.
+- **Codador:** o mínimo da seção 6, mais mutações para teste novo ou mudado, com achados corrigidos antes de entregar.
 - **Planejador:** só superficial (relato, diff, contagens, um `-O2` rápido). Código mecânico dele passa pelo `msvc-check`
   antes do push. Teste profundo só com suspeita, que ele diz qual foi.
 - **Revisor:** não repete o que já rodou e foi relatado com commit e contagem; repete só quando o relato não bate com o
   diff, o teste rodou antes de uma mudança ou o resultado é ambíguo. Teste profundo e investigação fora do escopo são
   livres quando algo não cheira bem; no próprio ambiente muda o que quiser, e nada disso é commitado. Correção que achar
   vai no parecer como diff sugerido.
-- **Teste novo** cobre o que nenhum caso existente cobre; prefira ampliar um caso ou harness a criar outro.
-- **Procure antes de construir e antes de pesquisar.** Antes de criar ferramenta, harness, sonda, helper ou estrutura, e
-  antes de pesquisar em fork, código ou log, procure o que já existe, nesta ordem: `docs/findings.md` (o que já foi
-  pesquisado e medido), `docs/code-index.md` (todo arquivo nosso e as estruturas herdadas em que nos apoiamos),
-  `tools/README.md` (harnesses), os casos de teste da área (inclusive as tags ocultas `[.…]`), `docs/env-switches.md` e
-  os forks pela ponta mais nova (seção 4). Diga na entrega o que achou e reaproveitou. Achou algo parecido: amplie-o, em
-  commit próprio, em vez de criar um paralelo.
-- **Índices em dia, no mesmo commit** que cria, apaga, renomeia ou conclui: a tabela da seção 10 diz qual e como.
+- **Procure antes de construir e de pesquisar**, nesta ordem: `docs/findings.md`, `docs/code-index.md`,
+  `tools/README.md`, os casos de teste da área (inclusive as tags ocultas `[.…]`), `docs/env-switches.md` e os forks
+  pela ponta mais nova (seção 4). Diga na entrega o que reaproveitou; achou algo parecido (caso, harness, helper), amplie-o
+  em commit próprio em vez de criar um paralelo. Índices em dia no mesmo commit (seção 10).
 - **Windows:** junte num build tudo o que está pronto e diga, por item, o que a rodada precisa mostrar
   (`docs/windows-pending.md`). Jogo só quando a mudança pode alterar o que ele faz ou mostra, e só o que passa pelo
   caminho. A/B só com chance real de custo; custo desprezível fora do caminho quente vai na próxima medição.
@@ -123,9 +118,8 @@ de padrão.
   `docs/history/validation-log.md` (só se acrescenta; até 500 bytes): commit, item, o que rodou com contagem, **o que não
   rodou e por quê**, onde está o detalhe. Linha antiga não se edita, nem para trocar SHA depois de rebase: a linha é
   escrita depois do último rebase, ou cita "(este commit)". Commits pequenos, compiláveis, um efeito cada, para o
-  `git bisect`. O planejador guarda em `docs/logs/`, no commit da análise, toda partida usada como medida ou evidência,
-  com perfis de CPU e anexos, e roda `python3 -I tools/logs-index/logs_index.py --check` (regras em
-  `docs/logs/README.md`); dumps de shader num zip só (`docs/dumps/README.md`).
+  `git bisect`. Partidas, perfis e anexos usados como evidência: `docs/logs/README.md`; dumps de shader:
+  `docs/dumps/README.md`.
 
 ## 3. Repositório
 
@@ -285,15 +279,12 @@ objeto ausente começa por draw, argumentos, shader e oclusão. Ferramentas: `do
 ## 9. Leitura por tarefa
 
 Sempre: este arquivo, `docs/plan.md` e o handoff do seu papel. Depois, só a linha da tarefa em `docs/README.md` (uma
-linha por doc, por área), e confira no código o que for usar. Atalhos:
+linha por doc, por área), e confira no código o que for usar. Os índices estão na seção 10; além deles:
 
 | Preciso de | Leia |
 | --- | --- |
-| O que já foi pesquisado ou medido sobre um assunto | `docs/findings.md` |
-| Um arquivo, estrutura, teste ou ferramenta que já exista | `docs/code-index.md` |
 | O que rodou num commit | `docs/history/validation-log.md` |
 | Um rótulo de seção que não está no doc citado | `docs/history/<doc>-record.md` (mesmo rótulo) |
-| O log de uma rodada do Windows | `docs/logs/INDEX.md` |
 
 ## 10. Docs: poucos, curtos e achados
 
