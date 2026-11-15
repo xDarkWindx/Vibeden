@@ -28,7 +28,7 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | ajuste das command lists (15.36 com 15.38) | `inbox/coder.md` |
+| Codador | delta do ajuste das command lists: ramo não registrado (15.40) | `inbox/coder.md` |
 | Revisor | `tools/docs-check` (38); depois 43 e os diffs da rodada de velocidade | `inbox/reviewer.md` |
 | Usuário (Windows) | o lote, por item, com o que cada partida precisa mostrar | `windows-pending.md`; `speed-round.md` W.2 |
 | Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |
