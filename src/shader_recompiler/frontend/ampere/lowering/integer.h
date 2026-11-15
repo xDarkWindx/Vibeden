@@ -219,14 +219,16 @@ inline Outcome LowerLea(Context& ctx) {
         return Outcome::Lowered;
     }
     if (ctx.insn.Bits(80, 1)) {
+        // 0x211's bit 63 negates Rb (LEA.HI Rd, Ra, -Rb: an Ocarina compute with cut), Maxwell IADD's neg_b at 48, as
+        // Frizti/Fritchii fritchii-v5.8.4 4f5c531 does; bit 62 and the other opcodes' 62-63 stay refused.
         if (ctx.insn.Bits(72, 1) || ctx.insn.Bits(74, 1) || ctx.insn.Bits(81, 3) != 7 ||
-            ctx.Reg(64) != 255 || (ctx.opcode != 0x811 && ctx.insn.Bits(62, 2)))
+            ctx.Reg(64) != 255 || (ctx.opcode != 0x811 && ctx.insn.Bits(62, ctx.opcode == 0x211 ? 1 : 2)))
             return ctx.Fail("native high effective address mode");
         const u32 b = ctx.opcode == 0xc11 || ctx.opcode == 0x811 ? ctx.Operand(1, false) : ctx.Reg(32);
         ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ScratchA | (u64{ctx.Reg(24)} << 8) |
             (u64{32 - ctx.insn.Bits(75, 5)} << 20) | (u64{ctx.insn.Bits(73, 1)} << 48));
         ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) |
-            (u64{b} << 20));
+            (u64{b} << 20) | (u64{ctx.opcode == 0x211 ? ctx.insn.Bits(63, 1) : 0U} << 48));
         return Outcome::Lowered;
     }
     if (ctx.opcode == 0x211 && (ctx.insn.words[2] & ~0x000ef800U) == 0x078000ffU &&

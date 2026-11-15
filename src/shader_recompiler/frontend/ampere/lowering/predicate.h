@@ -235,13 +235,17 @@ inline Outcome LowerPredicateLogic(Context& ctx) {
 inline Outcome LowerUniformPredicateAnd(Context& ctx) {
     const u32 target = ctx.insn.Bits(81, 3);
     const u32 lut = ctx.insn.Bits(64, 3) | (ctx.insn.Bits(72, 5) << 3);
-    if (ctx.native_predicate != 7 || target == 7 || ctx.insn.Bits(84, 3) != 7 ||
+    if (target == 7 || ctx.insn.Bits(84, 3) != 7 ||
         ctx.insn.Bits(16, 8) || ctx.insn.words[1] || (lut != 0x80 && lut != 0x40))
         return ctx.Fail("native uniform predicate LUT mode");
     const auto mapped = [](u32 source) { return ((source & 7) == 7 ? 7 : 6 - (source & 7)) | (source & 8); };
+    // A UPn guard (Ocarina computes with cut: @!UP0, @!UP1) is a uniform predicate too: once the uniform predicates are
+    // in P0-P6 it is P(6 - n), and it guards the PSETP; the merge back then rewrites the old value where it is false.
+    // As Frizti/Fritchii fritchii-v5.8.4 4f5c531 loads the guard (case 0x89c).
+    const u64 guard = u64{mapped(ctx.native_predicate)} << 16;
     ctx.Emit(MaxwellOp::P2RImmediatePt | ScratchD | (u64{255} << 8) | (u64{0x7f} << 20));
     ctx.Emit(MaxwellOp::R2PImmediatePt | (u64{UniformPredicates} << 8) | (u64{0x7f} << 20));
-    ctx.Emit(MaxwellOp::PSetpPt | (u64{6 - target} << 3) | 7 |
+    ctx.Emit((MaxwellOp::PSetpPt & ~MaxwellOp::GuardPt) | guard | (u64{6 - target} << 3) | 7 |
          (u64{mapped(ctx.insn.Bits(87, 4))} << 12) | (u64{mapped(ctx.insn.Bits(77, 4))} << 29) |
          (u64{mapped(ctx.insn.Bits(68, 4)) ^ (lut == 0x40 ? 8U : 0U)} << 39));
     ctx.Emit(MaxwellOp::P2RImmediatePt | UniformPredicates | (u64{UniformPredicates} << 8) | (u64{1} << (26 - target)));
@@ -267,11 +271,27 @@ inline Outcome LowerRegisterToPredicates(Context& ctx) {
     return Outcome::Lowered;
 }
 
-/// 0x883: UP2UR with UP0 selected and a zero merge source.
+/// 0x883: UP2UR with a zero merge source: bit k of the result is UPk, for the k of the mask (32-38). UP0 alone keeps
+/// its two-instruction form; any other mask (Ocarina's task program 6bf44a32799776dc: 0x40, UP6) extracts each UPk
+/// (bit 6 - k of R239) with BFE and inserts it at bit k with BFI, ported from Frizti/Fritchii fritchii-v5.8.4 4f5c531
+/// (lower_to_maxwell.h, case 0x883).
 inline Outcome LowerUniformPredicateToRegister(Context& ctx) {
+    const u32 mask = ctx.insn.words[1];
     if (ctx.dest >= 63 || ctx.insn.Bits(24, 8) != 63 ||
-        ctx.native_predicate != 7 || ctx.insn.words[1] != 1 || ctx.insn.words[2] != 0x08000000)
+        ctx.native_predicate != 7 || mask == 0 || mask > 0x7f || ctx.insn.words[2] != 0x08000000)
         return ctx.Fail("native uniform predicate-to-register mode");
+    if (mask != 1) {
+        const u32 target = ctx.UniformRegister(static_cast<u32>(ctx.dest));
+        ctx.MovImm(target, 0);
+        for (u32 k = 0; k < 7; ++k) {
+            if (!((mask >> k) & 1)) continue;
+            ctx.Emit(MaxwellOp::BfeImmediate | MaxwellOp::GuardPt | ScratchA | (u64{UniformPredicates} << 8) |
+                 (u64{(6 - k) | (1U << 8)} << 20));
+            ctx.Emit(MaxwellOp::BfiImmediate | MaxwellOp::GuardPt | target | (u64{ScratchA} << 8) | (u64{k | (1U << 8)} << 20) |
+                 (u64{target} << 39));
+        }
+        return Outcome::Lowered;
+    }
     ctx.Emit(MaxwellOp::ShrImmediatePt | ctx.UniformRegister(static_cast<u32>(ctx.dest)) | (u64{UniformPredicates} << 8) | (u64{6} << 20));
     ctx.Emit(MaxwellOp::Lop32ImmediatePt | ctx.UniformRegister(static_cast<u32>(ctx.dest)) | (ctx.UniformRegister(static_cast<u32>(ctx.dest)) << 8) | (u64{1} << 20));
     return Outcome::Lowered;
@@ -327,9 +347,10 @@ inline constexpr std::array PredicateHandlers{
     HandlerEntry{.opcode = 0x89c, .handler = &LowerUniformPredicateAnd, .registers = NoRegisters},
     HandlerEntry{.opcode = 0x803, .handler = &LowerPredicatesToRegister, .registers = Declare(PredicatesToRegisterRegisters)},
     HandlerEntry{.opcode = 0x804, .handler = &LowerRegisterToPredicates, .registers = Declare(RegisterToPredicatesRegisters, Shadow::Borrow)},
-    // No ISA row (S16.13): the fields LowerUniformPredicateToRegister compares (Rd, Ra = 63, 32-63 = 1, 64-95 = bit 91).
+    // No ISA row (S16.13): the fields LowerUniformPredicateToRegister compares (Rd, Ra = 63, the mask at 32-38, 64-95 =
+    // bit 91).
     HandlerEntry{.opcode = 0x883, .handler = &LowerUniformPredicateToRegister,
-                 .own = {{0xffffffffU, 0x00000001U, 0x08000000U, 0xfffffe00U}, "UP2UR (no ISA row)"}, .registers = NoRegisters},
+                 .own = {{0xffffffffU, 0x0000007fU, 0x08000000U, 0xfffffe00U}, "UP2UR (no ISA row)"}, .registers = NoRegisters},
 };
 
 } // namespace Shader::Ampere::Lowering

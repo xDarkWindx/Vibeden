@@ -469,6 +469,24 @@ inline Outcome LowerSurfaceStore(Context& ctx) {
     return Outcome::Lowered;
 }
 
+/// 0x59f: SURED.D.STRONG.GPU.IGN U32 with a direct descriptor, buffer or 2D (an Ocarina compute with cut, 2026-11-15).
+/// Ported from Frizti/Fritchii fritchii-v5.8.4 4f5c531 (case 0x59f): Maxwell SURED takes the operand at 0, the
+/// coordinates at 8, the operation (87-89, the same numbering) at 24, the type (1 buffer, 3 2D) at 33 and the bound
+/// descriptor offset at 36.
+inline Outcome LowerSurfaceReduction(Context& ctx) {
+    const u32 binding = ctx.insn.Bits(54, 5), offset = ctx.insn.Bits(40, 14);
+    const u32 data = ctx.Reg(32), coordinate = ctx.Reg(24), dimension = ctx.insn.Bits(61, 3);
+    if ((ctx.insn.words[2] & ~0x03800000U) != 0x0010e000 || (dimension != 1 && dimension != 3) || binding >= 18 ||
+        offset > 0x1fff || ctx.insn.Bits(59, 2) || coordinate > 253)
+        return ctx.Fail("native surface reduction mode");
+    if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
+        return ctx.Fail("native surface descriptor buffer conflict");
+    ctx.program.result.required_texture_buffer = binding;
+    ctx.Emit(MaxwellOp::Sured | ctx.predicate | data | (u64{coordinate} << 8) | (u64{ctx.insn.Bits(87, 3)} << 24) |
+         (u64{dimension} << 33) | (u64{offset} << 36) | (u64{1} << 51));
+    return Outcome::Lowered;
+}
+
 // Declared forms (native-shader-gaps.md S16.12, S16.13): TLD4 and TLD do not read 84-86, the cache eviction priority,
 // which cannot change a fetched value; the zip sets 84 in both, so the field is a don't-care one (run D's probe:
 // ignored in every sample). TLD4's decoded bits include its bit 79 (half results), declared beside the entry.
@@ -508,6 +526,8 @@ inline constexpr RegisterOperand BindlessLevelOfDetailRegisters[]{
     Dst(16, &LevelOfDetailResultCount), Src(24, &UniformHandleLevelOfDetailCoordinates), Src(32)};
 inline constexpr RegisterOperand SurfaceLoadRegisters[]{Dst(16, &SurfaceLoadCount), Src(24)};
 inline constexpr RegisterOperand SurfaceStoreRegisters[]{Src(32, &SurfaceStoreCount), Src(24)};
+// SURED: the operand at 32 and the coordinate at 24 (2D reads a pair; the form keeps its own range guard).
+inline constexpr RegisterOperand SurfaceReductionRegisters[]{Src(32), Src(24)};
 
 inline constexpr std::array TextureFetchHandlers{
     // Bit 79 (half results, the Maxwell TLD4 .F16) is decoded by LowerTextureGather and unknown to the Tld4 row: the
@@ -527,6 +547,10 @@ inline constexpr std::array TextureFetchHandlers{
                  .registers = Declare(UniformHandleLevelOfDetailRegisters)},
     HandlerEntry{.opcode = 0xb97, .handler = &LowerSurfaceLoad, .registers = Declare(SurfaceLoadRegisters)},
     HandlerEntry{.opcode = 0xb9b, .handler = &LowerSurfaceStore, .registers = Declare(SurfaceStoreRegisters)},
+    // No ISA row: LowerSurfaceReduction compares every field of words 0-2 (the operation at 87-89 included).
+    HandlerEntry{.opcode = 0x59f, .handler = &LowerSurfaceReduction,
+                 .own = {{0xffffffffU, 0xffffffffU, 0xffffffffU, 0xfffffe00U}, "SURED (no ISA row)"},
+                 .registers = Declare(SurfaceReductionRegisters)},
 };
 
 } // namespace Shader::Ampere::Lowering

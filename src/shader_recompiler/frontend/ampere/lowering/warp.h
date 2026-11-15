@@ -34,7 +34,9 @@ inline Outcome LowerVote(Context& ctx) {
 inline Outcome LowerUniformVote(Context& ctx) {
     const u32 output = ctx.insn.Bits(81, 3), target = ctx.insn.Bits(16, 8);
     if (target > 63 || ctx.insn.words[1] ||
-        (output > 1 && output != 7) || ctx.insn.Bits(72, 2) > 2 || ctx.native_predicate != 7)
+        // Any UPn output: the temporary vector predicate is P(6 - n), saved and restored around it (UP4 in an Ocarina
+        // compute with cut, 2026-11-15).
+        ctx.insn.Bits(72, 2) > 2 || ctx.native_predicate != 7)
         return ctx.Fail("native uniform vote mode");
     const u32 temporary = output == 7 ? 7 : 6 - output;
     const u32 mask = 1U << temporary;

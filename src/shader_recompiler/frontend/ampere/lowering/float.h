@@ -242,19 +242,56 @@ inline Outcome LowerFloatToInteger64(Context& ctx) {
 }
 
 /// 0x306: I2F.F32 from the low 8/16/32 bits of a register, sign at bit 74 [merge-i2f306]
+/// 0x243: F2IP.U8.F32 Rd, Ra, Rb, RZ: Rb's byte in bits 0-7, Ra's in bits 8-15 (RZ: none). Each float is made 0 when
+/// NaN (FSET ordered, then AND), clamped to [0, 255] and converted with the instruction's rounding (78-79). Ported from
+/// Frizti/Fritchii fritchii-v5.8.4 4f5c531 (case 0x243, the branch that packs bytes; Ocarina computes with cut).
+inline Outcome LowerPackedFloatToByte(Context& ctx) {
+    const u32 a = ctx.Reg(24), b = ctx.Reg(32);
+    if ((ctx.insn.words[1] & ~0xffU) || (ctx.insn.words[2] != 0x0000c4ffU && ctx.insn.words[2] != 0x000004ffU) ||
+        (a == 255 && ctx.insn.words[2] == 0x0000c4ffU))
+        return ctx.Fail("native packed float-to-byte mode");
+    const auto to_byte = [&](u32 source, u32 target) {
+        ctx.Emit(MaxwellOp::FSetRegister | ctx.predicate | target | (u64{source} << 8) | (u64{source} << 20) |
+             (u64{7} << 39) | (u64{7} << 48));
+        ctx.Emit(MaxwellOp::LopRegister | ctx.predicate | target | (u64{source} << 8) | (u64{target} << 20) |
+             (u64{7} << 48));
+        ctx.MovImm(ScratchC, 0);
+        ctx.Emit(MaxwellOp::FMnmxRegister | ctx.predicate | target | (u64{target} << 8) | (u64{ScratchC} << 20) |
+             (u64{15} << 39));
+        ctx.MovImm(ScratchC, 0x437f0000U); // 255.0f
+        ctx.Emit(MaxwellOp::FMnmxRegister | ctx.predicate | target | (u64{target} << 8) | (u64{ScratchC} << 20) |
+             (u64{7} << 39));
+        ctx.Emit(MaxwellOp::F2IRegister | ctx.predicate | target | (u64{2} << 8) | (u64{2} << 10) |
+             (u64{target} << 20) | (u64{ctx.insn.Bits(78, 2)} << 39));
+    };
+    to_byte(b, ScratchA);
+    if (a == 255) {
+        ctx.Emit(ctx.Base(MaxwellOp::MovRegister) | (u64{15} << 39) | (u64{ScratchA} << 20));
+        return Outcome::Lowered;
+    }
+    to_byte(a, ScratchB);
+    ctx.Emit(ctx.Base(MaxwellOp::IScaddRegister) | (u64{ScratchB} << 8) | (u64{ScratchA} << 20) | (u64{8} << 39));
+    return Outcome::Lowered;
+}
+
 inline Outcome LowerIntegerToFloat(Context& ctx) {
     // Source size (bits 84-85), signedness (74) and rounding (78-79) use the same value
     // order as the Maxwell I2F fields; only the F32 destination (75-76 == 2) is accepted.
     // Bits 60-61 select the source byte, or for 16 bits the half (0 or 1); Maxwell's I2F field (41-42) is a byte
     // index for both, so the high half is its byte 2 (as Eglantine origin/nx2 6be10b5c1 does; Maxwell's I2F throws
     // on a 16-bit selector of 1, native-shader-gaps.md S15.16 and S15.22).
+    // 0xd06 is the same conversion from a uniform register (bit 91): Ocarina computes with cut (2026-11-15), as
+    // Frizti/Fritchii fritchii-v5.8.4 4f5c531 lowers it (case 0x306/0xd06).
+    const bool uniform = ctx.opcode == 0xd06;
     const u32 size = ctx.insn.Bits(84, 2), selector = ctx.insn.Bits(60, 2);
-    if ((ctx.insn.words[2] & ~0x0030c400U) != 0x1000 || (ctx.insn.words[1] & ~0x300000ffU) ||
-        size == 3 || (size == 1 && selector > 1) || (size == 2 && selector != 0))
+    const u32 source = uniform ? ctx.UniformRegister(ctx.insn.Bits(32, 8)) : ctx.Reg(32);
+    if ((ctx.insn.words[2] & ~0x0030c400U) != (uniform ? 0x08001000U : 0x1000U) || (ctx.insn.words[1] & ~0x300000ffU) ||
+        size == 3 || (size == 1 && selector > 1) || (size == 2 && selector != 0) || source == ~0U ||
+        (uniform && ctx.insn.Bits(24, 8)))
         return ctx.Fail("native byte-to-float conversion mode");
     ctx.Emit(ctx.Base(MaxwellOp::I2FRegister) | (u64{2} << 8) | (u64{size} << 10) |
          (u64{ctx.insn.Bits(74, 1)} << 13) | (u64{ctx.insn.Bits(78, 2)} << 39) |
-         (u64{size == 1 ? selector * 2 : selector} << 41) | (u64{ctx.Reg(32)} << 20));
+         (u64{size == 1 ? selector * 2 : selector} << 41) | (u64{source} << 20));
     return Outcome::Lowered;
 }
 
@@ -394,6 +431,11 @@ inline constexpr std::array FloatHandlers{
     HandlerEntry{.opcode = 0xd05, .handler = &LowerFloatToInteger, .registers = Declare(FloatDestinationOnlyRegisters)},
     HandlerEntry{.opcode = 0x311, .handler = &LowerFloatToInteger64, .registers = Declare(FloatToInteger64Registers)},
     HandlerEntry{.opcode = 0x306, .handler = &LowerIntegerToFloat, .registers = Declare(FloatConvertRegisters)},
+    HandlerEntry{.opcode = 0xd06, .handler = &LowerIntegerToFloat, .registers = Declare(FloatDestinationOnlyRegisters)},
+    // No ISA row: LowerPackedFloatToByte compares words 1 and 2 whole.
+    HandlerEntry{.opcode = 0x243, .handler = &LowerPackedFloatToByte,
+                 .own = {{0xffffffffU, 0xffffffffU, 0xffffffffU, 0xfffffe00U}, "F2IP (no ISA row)"},
+                 .registers = Declare(FloatTwoRegisters)},
     HandlerEntry{.opcode = 0x312, .handler = &LowerInteger64ToFloat, .registers = Declare(Integer64ToFloatRegisters)},
     HandlerEntry{.opcode = 0x245, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatRegisterForms, .registers = Declare(FloatSourceBRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa45, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatConstantForms, .registers = Declare(FloatDestinationOnlyRegisters)},

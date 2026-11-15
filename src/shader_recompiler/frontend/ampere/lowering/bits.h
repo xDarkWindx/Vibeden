@@ -108,13 +108,19 @@ inline Outcome LowerPermute(Context& ctx) {
     }
     if (ctx.insn.words[1] != 0x5410 && ctx.insn.words[1] != 0x5432 &&
         ctx.insn.words[1] != 0x7610 && ctx.insn.words[1] != 0x7632) {
-        if ((ctx.insn.words[1] & ~0x7777U) || (ctx.insn.words[2] & ~0xffU))
+        // A selector with bit 3 repeats the sign bit of its byte (Ocarina computes with cut: 0x8880, a sign extension
+        // of byte 0); BFE.S32 of that one bit gives 0 or ~0, as Frizti/Fritchii fritchii-v5.8.4 4f5c531 does (case 0x816).
+        if ((ctx.insn.words[1] & ~0xffffU) || (ctx.insn.words[2] & ~0xffU))
             return ctx.Fail("native byte permutation mode");
         const u32 a = ctx.Reg(24), b = ctx.Reg(64);
         for (u32 byte = 0; byte < 4; ++byte) {
-            const u32 selector = (ctx.insn.words[1] >> (byte * 4)) & 7;
-            ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ScratchA |
-                 (u64{selector < 4 ? a : b} << 8) | (u64{(selector & 3) * 8} << 20));
+            const u32 selector = (ctx.insn.words[1] >> (byte * 4)) & 0xf;
+            if (selector & 8)
+                ctx.Emit(MaxwellOp::BfeImmediate | ctx.predicate | ScratchA | (u64{selector & 4 ? b : a} << 8) |
+                     (u64{((selector & 3) * 8 + 7) | (1U << 8)} << 20) | (u64{1} << 48));
+            else
+                ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ScratchA |
+                     (u64{selector & 4 ? b : a} << 8) | (u64{(selector & 3) * 8} << 20));
             ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{0xff} << 20));
             if (byte == 0)
                 ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | ScratchB | (u64{ScratchA} << 20) | (u64{15} << 39));
@@ -145,8 +151,31 @@ inline Outcome LowerPermute(Context& ctx) {
 inline Outcome LowerUniformPermute(Context& ctx) {
     const u32 source = ctx.UniformRegister(ctx.insn.Bits(24, 8));
     if (ctx.dest >= 63 || source == ~0U || ctx.native_predicate != 7 ||
-        ctx.insn.words[1] != 0x9910 || ctx.insn.words[2] != 0x0800003f)
+        (ctx.insn.words[1] & ~0xffffU) || ctx.insn.words[2] != 0x0800003f)
         return ctx.Fail("native uniform permutation mode");
+    if (ctx.insn.words[1] != 0x9910) {
+        // Any selector with URZ as the second source (Ocarina computes with cut: 0x8880, a sign extension of byte 0),
+        // byte by byte as the vector PRMT: a byte of the source, a zero byte of URZ, or a byte's repeated sign bit.
+        const u32 target = ctx.UniformRegister(static_cast<u32>(ctx.dest));
+        for (u32 byte = 0; byte < 4; ++byte) {
+            const u32 selector = (ctx.insn.words[1] >> (byte * 4)) & 0xf;
+            const u32 from = selector & 4 ? 255U : source;
+            if (selector & 8)
+                ctx.Emit(MaxwellOp::BfeImmediate | ctx.predicate | ScratchA | (u64{from} << 8) |
+                     (u64{((selector & 3) * 8 + 7) | (1U << 8)} << 20) | (u64{1} << 48));
+            else
+                ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ScratchA | (u64{from} << 8) |
+                     (u64{(selector & 3) * 8} << 20));
+            ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{0xff} << 20));
+            if (byte == 0)
+                ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | ScratchB | (u64{ScratchA} << 20) | (u64{15} << 39));
+            else
+                ctx.Emit(MaxwellOp::IScaddRegister | ctx.predicate | ScratchB | (u64{ScratchA} << 8) |
+                     (u64{ScratchB} << 20) | (u64{byte * 8} << 39));
+        }
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{ScratchB} << 20) | (u64{15} << 39));
+        return Outcome::Lowered;
+    }
     ctx.Emit(MaxwellOp::ShlImmediate | ctx.predicate | ScratchA | (u64{source} << 8) |
          (u64{16} << 20));
     ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ctx.UniformRegister(static_cast<u32>(ctx.dest)) | (u64{ScratchA} << 8) |
@@ -232,7 +261,7 @@ inline constexpr std::array BitHandlers{
     HandlerEntry{.opcode = 0xc02, .handler = &LowerMove, .registers = Declare(DestinationRegisters)},
     HandlerEntry{.opcode = 0x202, .handler = &LowerMove, .registers = Declare(MoveRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x802, .handler = &LowerMove, .registers = Declare(MoveImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0xa02, .handler = &LowerMove, .forms = MoveConstantForms, .registers = Declare(DestinationRegisters)},
+    HandlerEntry{.opcode = 0xa02, .handler = &LowerMove, .forms = MoveConstantForms, .registers = Declare(DestinationRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x882, .handler = &LowerUniformMoveImmediate, .registers = NoRegisters},
     HandlerEntry{.opcode = 0xc82, .handler = &LowerUniformMove, .registers = NoRegisters},
 };

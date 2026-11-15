@@ -30,9 +30,10 @@ inline Outcome LowerLoadConstantIndexed(Context& ctx) {
     // and the Maxwell LDC field at bit 44; Eden's Maxwell LDC lowers only 0 and 2 (.IL/.ISL throw), so only those pass.
     // The width (73-75) has the Maxwell LDC size numbering (U8, S8, U16, S16, B32, B64), as Eglantine origin/nx2
     // 6be10b5c1 forwards it. U16 is the width the Ocarina's computes use (native-shader-gaps.md S15.22); the signed
-    // widths 1 and 3 stay refused until a program shows them.
+    // width 1 (S8) is what an Ocarina compute with cut loads (2026-11-15; the Maxwell LDC translation sign-extends it);
+    // S16 (3) stays refused until a program shows it.
     const u32 width = ctx.insn.Bits(73, 3), mode = ctx.insn.Bits(78, 2);
-    if ((width != 0 && width != 2 && width != 4 && width != 5) || (mode != 0 && mode != 2) || ctx.insn.Bits(91, 1) ||
+    if ((width != 0 && width != 1 && width != 2 && width != 4 && width != 5) || (mode != 0 && mode != 2) || ctx.insn.Bits(91, 1) ||
         ctx.insn.Bits(54, 5) >= 18 ||
         (width == 5 && ((ctx.dest & 1) || ctx.dest >= 254))) return ctx.Fail("native indexed constant load mode");
     ctx.Emit(ctx.Base(MaxwellOp::Ldc) | (u64{ctx.Reg(24)} << 8) |
@@ -44,9 +45,14 @@ inline Outcome LowerLoadConstantIndexed(Context& ctx) {
 inline Outcome LowerUniformLoadConstant(Context& ctx) {
     const u32 uniform_dest = ctx.insn.Bits(16, 8), index_reg = ctx.insn.Bits(24, 8);
     const u32 width = ctx.insn.Bits(73, 3);
-    if (uniform_dest >= 63 || (width != 4 && width != 5) ||
+    // U8 and U16 (widths 0 and 2, the Maxwell LDC sizes too) and an offset an index register aligns: Ocarina programs
+    // that only run with cut (2026-11-15); ported from Frizti/Fritchii fritchii-v5.8.4 4f5c531 (case 0xab9/0xabb).
+    // A direct load keeps the offset aligned to its width, and a direct subword load stays below 0x8000.
+    const bool subword = width == 0 || width == 2;
+    const u32 offset = ctx.insn.Bits(38, 16), alignment = width == 0 ? 1U : width == 2 ? 2U : 4U;
+    if (uniform_dest >= 63 || (!subword && width != 4 && width != 5) ||
         (width == 5 && ((uniform_dest & 1) || uniform_dest >= 62)) ||
-        ctx.insn.Bits(38, 16) % 4 || ctx.insn.Bits(62, 2) ||
+        (ctx.opcode == 0xab9 && (offset % alignment || (subword && offset >= 0x8000))) || ctx.insn.Bits(62, 2) ||
         (ctx.insn.words[2] & ~0xe00U) != (ctx.opcode == 0xab9 ? 0U : 0x08000000U) ||
         (ctx.opcode == 0xabb && index_reg >= 63))
         return ctx.Fail("native uniform constant load mode");

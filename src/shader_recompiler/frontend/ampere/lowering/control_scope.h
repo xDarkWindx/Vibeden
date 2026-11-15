@@ -451,7 +451,10 @@ inline Outcome LowerReturn(Context& ctx) {
                  op != 0x224 && op != 0x424 && op != 0x824 && op != 0x225 && op != 0x227 &&
                  op != 0x210 && op != 0x810 && op != 0x311 && op != 0x312 &&
                  op != 0x20c && op != 0x207 && op != 0x807 &&
-                 op != 0xe24 && op != 0x348 && op != 0x589) ||
+                 op != 0xe24 && op != 0x348 && op != 0x589 &&
+                 // S2R, FLO and LOP3 with a uniform B write one vector register at 16, which WritesLink reads; S2UR
+                 // writes a uniform register, never the link (Ocarina callees with cut, 2026-11-15).
+                 op != 0x919 && op != 0x300 && op != 0xc12 && op != 0x886) ||
                 Lowering::WritesLink(body, return_reg)) {
                 inplace_link = false;
                 break;

@@ -4553,7 +4553,8 @@ TEST_CASE("Native forms borrow low registers for operands in the reserve", "[nat
         std::array<u32, 3>{0xf8f87a10, 0x00001000, 0x07f9e0ff}, // IADD3 R248 + c[0][0x40]
         std::array<u32, 3>{0xb9dc7820, 0x42700000, 0x00410000}, // FMUL R220 = R185 * 60
         std::array<u32, 3>{0x00e87805, 0x00000000, 0x0001ff00}, // CS2R R232:R233 = 0
-        std::array<u32, 3>{0xebeb7981, 0x00000004, 0x081ea900}); // LDG R235 = [UR4 + R235], Ra one register
+        std::array<u32, 3>{0xebeb7981, 0x00000004, 0x081ea900}, // LDG R235 = [UR4 + R235], Ra one register
+        std::array<u32, 3>{0x00e97a02, 0x01008900, 0x00000f00}); // MOV R233 = c[4][0x224] (Ocarina with cut)
     INFO("word " << std::hex << word[0]);
     const std::array<Native, 3> input{{ReserveAtR200, {{word[0], word[1], word[2], 0}}, VertexTransform.back()}};
     const auto lowered = Shader::Ampere::LowerToMaxwell(input, {}, true);
@@ -4562,6 +4563,143 @@ TEST_CASE("Native forms borrow low registers for operands in the reserve", "[nat
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
     TranslateScalarNative(input, block, true);
+}
+
+// Ocarina forms that only run with gpu_written_lists=cut (dump 2026-11-15-ocarina-cut-430c392; words are real).
+TEST_CASE("Native UP2UR with any mask places each selected uniform predicate at its bit", "[native-shader]") {
+    // 3f057883 00000040 08000000 (task program 6bf44a32799776dc): UR5 = UP6 << 6. R239 holds UPk at bit 6 - k.
+    const u32 mask = GENERATE(0x40U, 0x41U, 0x7fU);
+    const std::array<Native, 2> input{{{{0x3f057883, mask, 0x08000000, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (u32 ups = 0; ups < 128; ups += 9) {
+        ScalarNativeMachine machine;
+        u32 packed = 0, expected = 0;
+        for (u32 k = 0; k < 7; ++k) {
+            if ((ups >> k) & 1) packed |= 1U << (6 - k);
+            if (((ups >> k) & 1) && ((mask >> k) & 1)) expected |= 1U << k;
+        }
+        machine.regs[239] = packed;
+        machine.regs[216 + 5] = 0xdeadbeef;
+        machine.Execute(block);
+        REQUIRE(machine.regs[216 + 5] == expected);
+    }
+}
+
+TEST_CASE("Native byte permutations repeat a byte's sign bit for selector bit 3", "[native-shader]") {
+    // 02007816 00008880 000000ff: R0 = PRMT R0, 0x8880, RZ (sign-extends byte 0); and the uniform form 07047896
+    // 00008880 0800003f: UR4 = UPRMT UR7, 0x8880, URZ.
+    const bool uniform = GENERATE(false, true);
+    const std::array<Native, 2> input{{uniform ? Native{{0x07047896, 0x00008880, 0x0800003f, 0}}
+                                               : Native{{0x02007816, 0x00008880, 0x000000ff, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const u32 source = uniform ? 216 + 7 : 2, target = uniform ? 216 + 4 : 0;
+    for (const u32 value : {0x12345680U, 0xabcdef7fU, 0x000000ffU, 0U}) {
+        ScalarNativeMachine machine;
+        machine.regs[source] = value;
+        machine.Execute(block);
+        REQUIRE(machine.regs[target] == static_cast<u32>(static_cast<s32>(static_cast<s8>(value & 0xff))));
+    }
+}
+
+TEST_CASE("Native LEA.HI with a negated Rb subtracts it", "[native-shader]") {
+    // 01017211 80000000 078ff0ff: R1 = LEA.HI R1, -R0, RZ, 30 = (R1 >> 2) - R0.
+    const std::array<Native, 2> input{{{{0x01017211, 0x80000000, 0x078ff0ff, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (const auto [a, b] : std::array<std::pair<u32, u32>, 3>{{{0x100U, 3U}, {0xfffffff0U, 1U}, {7U, 0U}}}) {
+        ScalarNativeMachine machine;
+        machine.regs[1] = a;
+        machine.regs[0] = b;
+        machine.Execute(block);
+        REQUIRE(machine.regs[1] == (a >> 2) - b);
+    }
+}
+
+TEST_CASE("Native constant loads of signed bytes, uniform subword loads and uniform byte-to-float convert", "[native-shader]") {
+    struct Form { std::array<u32, 3> words; IR::Opcode opcode; };
+    const auto form = GENERATE(
+        Form{{0x02057b82, 0x01000000, 0x00000200}, IR::Opcode::GetCbufS8},   // LDC.S8 R5 = c[4][R2]
+        Form{{0x11047abb, 0x01400000, 0x08000400}, IR::Opcode::GetCbufU16},  // ULDC.U16 UR4 = c[5][UR17 + 0x5000]
+        Form{{0x0d047abb, 0x014000c0, 0x08000000}, IR::Opcode::GetCbufU8},   // ULDC.U8 UR4 = c[5][UR13 + 0x5003]
+        Form{{0x000d7d06, 0x00000005, 0x08001000}, IR::Opcode::ConvertF32U32}); // I2F.U8 R13 = UR5.B0
+    const std::array<Native, 2> input{{{{form.words[0], form.words[1], form.words[2], 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    u32 found{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() != form.opcode) continue;
+        ++found;
+        if (form.opcode == IR::Opcode::ConvertF32U32) // the byte of UR5, R221 in the bank
+            REQUIRE(RegisterRead(inst.Arg(0))->Arg(0).Reg() == IR::Reg{216 + 5});
+    }
+    REQUIRE(found == 1);
+    // The signed 16-bit width stays refused.
+    if (form.opcode == IR::Opcode::GetCbufS8) {
+        auto other = input;
+        other[0].words[2] = 0x00000600;
+        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(other));
+    }
+}
+
+TEST_CASE("Native guarded UPLOP3 changes the uniform predicate only where its uniform guard holds", "[native-shader]") {
+    // 0000889c 00000000 03f0e870: @!UP0 UPLOP3.LUT UP0 = ...; the same word unguarded gives the expected value.
+    const std::array<Native, 2> guarded{{{{0x0000889c, 0, 0x03f0e870, 0}}, VertexTransform.back()}};
+    const std::array<Native, 2> unguarded{{{{0x0000789c, 0, 0x03f0e870, 0}}, VertexTransform.back()}};
+    for (u32 ups = 0; ups < 128; ++ups) {
+        ScalarNativeMachine a, b;
+        a.regs[239] = b.regs[239] = ups;
+        for (u32 p = 0; p < 7; ++p) a.predicates[p] = b.predicates[p] = (p * 3 + ups) & 1;
+        const auto vector = a.predicates;
+        ExecutePredicatedScalarNative(guarded, a);
+        ExecutePredicatedScalarNative(unguarded, b);
+        const bool up0 = (ups >> 6) & 1; // UP0 is bit 6 of R239
+        INFO("ups=" << ups);
+        REQUIRE(a.regs[239] == (up0 ? ups : b.regs[239]));
+        REQUIRE(a.predicates == vector);
+    }
+}
+
+TEST_CASE("Native uniform vote to UP4, surface reduction and packed float-to-byte lower and translate", "[native-shader]") {
+    const std::array<u32, 3> word = GENERATE(
+        std::array<u32, 3>{0x003f7886, 0x00000000, 0x03080100},  // UVOTE.ANY UP4
+        std::array<u32, 3>{0x0400159f, 0x60008400, 0x0310e000},  // SURED.D U32 2D
+        std::array<u32, 3>{0x28297243, 0x00000027, 0x000004ff}); // F2IP.U8 R41 = R40, R39
+    const std::array<Native, 2> input{{{{word[0], word[1], word[2], 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    if (word[0] != 0x28297243) return;
+    for (const auto [a, b] : std::array<std::pair<float, float>, 4>{{{1.0f, 0.0f}, {300.0f, -5.0f}, {127.4f, 12.6f},
+                                                                      {std::numeric_limits<float>::quiet_NaN(), 2.0f}}}) {
+        ScalarNativeMachine machine;
+        machine.regs[40] = std::bit_cast<u32>(a);
+        machine.regs[39] = std::bit_cast<u32>(b);
+        machine.Execute(block);
+        const auto byte = [](float v) { return std::isnan(v) ? 0U : static_cast<u32>(std::nearbyint(std::clamp(v, 0.0f, 255.0f))); };
+        REQUIRE(machine.regs[41] == (byte(a) << 8 | byte(b)));
+    }
+}
+
+TEST_CASE("Native in-place returns accept S2R, FLO, LOP3 with a uniform B and S2UR in the callee", "[native-shader]") {
+    // An in-place link (RET R12 with the CAL's link in R12) whose callee reads a special register, as the Ocarina's
+    // callees with cut do (they also have FLO, LOP3 with a uniform B and S2UR); before, any of them refused the RET.
+    const std::array<Native, 6> input{{
+        {{0x000c7802, 0x20, 0xf00, 0}},            // R12 = 0x20
+        {{0x00007944, 0x10, 0x03c00000, 0}},       // CAL to 3
+        VertexTransform.back(),                    // EXIT
+        {{0x00047919, 0, 0x00001d00, 0}},          // S2R R4
+        {{0x000d7802, 0, 0xf00, 0}},               // R13 = 0
+        {{0x0c007950, 0xffffffa0, 0x03c3ffff, 0}}, // RET.REL R12 to 0
+    }};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+    INFO("error=" << lowered.error);
+    REQUIRE(lowered);
 }
 
 TEST_CASE("Native shadowed FMUL, CS2R and LDG keep their values through the borrowed registers", "[native-shader]") {
@@ -5313,7 +5451,7 @@ TEST_CASE("Native indexed constant load adds a signed byte displacement", "[nati
 }
 
 
-TEST_CASE("Native indexed constant load reads an unsigned half and keeps refusing the signed widths", "[native-shader]") {
+TEST_CASE("Native indexed constant load reads an unsigned half and keeps refusing the signed half and invalid widths", "[native-shader]") {
     // The Ocarina computes' form (S15.22): width 2 (U16) in bits 73-75. The word has both halves set so a 32-bit read,
     // a sign extension or the high half would each give another value.
     std::array<Native, 2> input{{{{0x30077b82, 0x00fe0500, 0x00000400, 0}}, VertexTransform.back()}};
@@ -5325,7 +5463,8 @@ TEST_CASE("Native indexed constant load reads an unsigned half and keeps refusin
     machine.constants[(u64{3} << 32) | 0x14] = 0x1234f678;
     machine.Execute(block);
     REQUIRE(machine.regs[7] == 0xf678);
-    for (const u32 width : {1U, 3U, 6U, 7U}) {
+    // S8 (1) is accepted since an Ocarina compute with cut loads it (its own case); S16 (3) and 6, 7 stay refused.
+    for (const u32 width : {3U, 6U, 7U}) {
         input[0].words[2] = width << 9 | 0x000U;
         INFO("width=" << width);
         REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
@@ -7628,8 +7767,9 @@ TEST_CASE("Native byte permutation retains selectors repeated bytes and input al
             REQUIRE(machine.regs[destination] == expected);
             REQUIRE(machine.predicates == predicates);
         }
+    // Selector bit 3 is the sign-repeat form (its own case); a bit above the selectors stays refused.
     auto unsupported = input;
-    unsupported[0].words[1] |= 0x8000;
+    unsupported[0].words[1] |= 0x10000;
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(unsupported));
 }
 
