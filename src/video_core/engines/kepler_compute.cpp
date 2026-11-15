@@ -495,7 +495,8 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
     auto& macro = FrontMacroEngine(fs);
     // An inline upload the pushbuffer left unfinished is flushed before the macro's writes and
     // after them, as ProcessNativeMethod's emits do.
-    split.Defer([this] { upload_state.FlushPartial(); });
+    // MD (draw-path-plan 14.3): FlushPartial writes the end of an inline upload to a range the front does not follow.
+    split.DeferUnranged([this] { upload_state.FlushPartial(); });
     const auto read = [&fs](u32 address) {
         return address < fs.registers.size() ? fs.registers[address] : 0U;
     };
@@ -520,7 +521,7 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
         return native_interpreter.ExecuteDecoded(macro.native_decoded_code, start, fs.parameters,
                                                  read, emit);
     }();
-    split.Defer([this] {
+    split.DeferUnranged([this] {
         upload_state.FlushPartial();
         // A failure the macro's writes caused lasts until it ends, as on one thread.
         VideoCommon::GpuSplit::ClearNativeFailures(this);

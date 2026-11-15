@@ -605,6 +605,9 @@ void DmaPusher::CallMethod(u32 argument) {
             }
             split.Method(subchannel, dma_state.method, argument, dma_state.is_last_call,
                          WantsSegment() ? &segment : nullptr);
+            if (subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
+                split.NoteUnnoted3DEntry(); // MD: a 3D engine whose macros do not run on the front is not followed
+            }
             return;
         }
         if (!subchannel->execution_mask[dma_state.method]) {
@@ -654,6 +657,9 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
             } else {
                 split.MultiMethod(subchannel, dma_state.method, base_start, num_methods,
                     dma_state.method_count, WantsSegment() ? &segment : nullptr);
+            }
+            if (subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
+                split.NoteUnnoted3DEntry(); // MD: see CallMethod
             }
             return;
         }

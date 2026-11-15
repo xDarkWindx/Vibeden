@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "video_core/macro_read_md.h"
 #include "video_core/macro_read_sim.h"
 
 namespace Core {
@@ -107,6 +108,15 @@ public:
     }
     /// Defer for a function that writes no guest memory, or whose writes the caller noted itself (MD-0 counts it as
     /// nothing; the macro end of the 3D engine: its draw was noted when sent).
+    /// Defer for a function that writes guest memory in a range the front does not follow (MD, 14.3: the compute
+    /// engine's upload_state.FlushPartial): every snapshot of the macro memory reads is dropped.
+    template <typename Func>
+    void DeferUnranged(const Func& func) {
+        Defer(func);
+        if (macro_md != nullptr) [[unlikely]] {
+            macro_md->NoteUnranged(write_position);
+        }
+    }
     template <typename Func>
     void DeferClassified(const Func& func) {
         DeferEntry(func);
@@ -125,6 +135,25 @@ public:
     /// docs/draw-path-plan.md 14.1 (MD-0), statistics only: the front's simulation of the macro memory reads, null while
     /// the line that prints it does not (or the front does not run macros). Front thread only.
     [[nodiscard]] MacroReadSim::Simulation* MacroSim() const { return macro_sim.get(); }
+    /// docs/draw-path-plan.md 14.3 (MD), policy macro_memory_reads=verify|snapshot: the front's mechanism, null with the
+    /// policy at drain (the default) or without front macros. Front thread only.
+    [[nodiscard]] MacroReadMd::Mechanism* MacroMd() const { return macro_md.get(); }
+    /// Whether the 3D engine's entry sites note what they send (the simulation or the mechanism exists): one test per
+    /// entry with both off.
+    [[nodiscard]] bool FrontNotes() const { return front_notes; }
+    /// MD: an entry to a 3D engine that did not go through the front's notes (its macros do not run on the front): a
+    /// writer without a range. Called after the entry was sent. Front only.
+    void NoteUnnoted3DEntry() {
+        if (macro_md != nullptr) [[unlikely]] {
+            macro_md->NoteUnranged(write_position);
+        }
+    }
+    /// MD: a host-level wait on the front (the puller's WaitForIdle): the snapshots taken before it are dropped.
+    void NoteHostWait() {
+        if (macro_md != nullptr) [[unlikely]] {
+            macro_md->NoteHostWait();
+        }
+    }
     void Publish();
     /// Waits until the back executed everything sent so far. `site`: the caller, for statistics
     /// (VideoCommon::BackStats::DrainSite). Returns whether it found the back with work (it waited); false when the split
@@ -136,6 +165,7 @@ public:
     void NoteListCut() {
         if (active) {
             cut_target = write_position;
+            NoteHostWait(); // MD: a host-level wait makes the GPU's writes visible
         }
     }
     /// Before the front decides an entry: waits until the back ran everything up to the last cut (site DrainListCut).
@@ -181,11 +211,16 @@ private:
     /// MD-0: an entry to an engine that is not the 3D one (compute: a dispatch; the others: a writer whose range the
     /// front does not know), noted after it was committed. One pointer read per entry with the line off.
     void NoteOtherEngineEntry() {
-        if (other_engine_sim != nullptr) [[unlikely]] {
-            if (other_engine_is_compute) {
-                other_engine_sim->NoteDispatch(write_position);
-            } else {
-                other_engine_sim->NoteUnranged(write_position);
+        if (other_engine_noted) [[unlikely]] {
+            if (macro_sim != nullptr) {
+                if (other_engine_is_compute) {
+                    macro_sim->NoteDispatch(write_position);
+                } else {
+                    macro_sim->NoteUnranged(write_position);
+                }
+            }
+            if (macro_md != nullptr) {
+                MacroReadMd::NoteEngineEntry(*macro_md, other_engine_class, write_position);
             }
         }
     }
@@ -250,8 +285,12 @@ private:
     /// MD-0 (statistics only, front only): the simulation while the line prints and the front runs macros; the same
     /// pointer in other_engine_sim while the engine entries go to is not the 3D one.
     std::unique_ptr<MacroReadSim::Simulation> macro_sim;
-    MacroReadSim::Simulation* other_engine_sim{};
+    /// MD (14.3, front only): the mechanism of the policy macro_memory_reads=verify|snapshot. Null at drain.
+    std::unique_ptr<MacroReadMd::Mechanism> macro_md;
+    bool front_notes{};         ///< macro_sim or macro_md exists
+    bool other_engine_noted{};  ///< the engine entries go to is not the 3D one and something is noted
     bool other_engine_is_compute{};
+    DrawPathStats::EngineClass other_engine_class{DrawPathStats::EngineClass::Unknown};
 
     // Back side.
     Tegra::Engines::EngineInterface* back_engine{};

@@ -25,6 +25,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/draw_path_stats.h"
 #include "video_core/gpu_split.h"
+#include "video_core/macro_read_md_memory.h"
 #ifdef ARCHITECTURE_x86_64
 #include "video_core/macro_turing_jit.h"
 #endif
@@ -928,10 +929,23 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
     } else {
         split.Method(this, method, argument, is_last_call, nullptr);
     }
-    if (auto* const sim = split.MacroSim(); sim != nullptr && sent == Outcome::ExecutableSent) [[unlikely]] {
-        FrontSimNote::NoteSentMethod(*sim, fs.regs.data(), method, 1, split.CommandCapturePosition());
+    if (split.FrontNotes() && sent == Outcome::ExecutableSent) [[unlikely]] {
+        // The value an upload writes is the register after the entry (shadow RAM replay applied), as on the back.
+        NoteFrontEntry(split, fs.regs.data(), method, &fs.regs[method], 1);
     }
     return sent;
+}
+
+void Maxwell3D::NoteFrontEntry(VideoCommon::GpuSplit& split, const u32* registers, u32 method, const u32* values,
+                               u32 words) {
+    const u64 position = split.CommandCapturePosition(); // after the entry was committed (draw-path-plan 14.2, deviation 1)
+    if (auto* const sim = split.MacroSim(); sim != nullptr) {
+        FrontSimNote::NoteSentMethod(*sim, registers, method, words, position);
+    }
+    if (auto* const md = split.MacroMd(); md != nullptr) {
+        VideoCommon::MacroReadMd::MemoryTranslate env{memory_manager};
+        FrontSimNote::NoteSentMethod(*md, env, registers, method, values, words, position);
+    }
 }
 
 void Maxwell3D::FrontCallMethod(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
@@ -1047,8 +1061,8 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         }
     }
     split.MultiMethod(this, method, base_start, amount, methods_pending, nullptr);
-    if (auto* const sim = split.MacroSim(); sim != nullptr && execution_mask[method]) [[unlikely]] {
-        FrontSimNote::NoteSentMethod(*sim, fs.regs.data(), method, amount, split.CommandCapturePosition());
+    if (split.FrontNotes() && execution_mask[method]) [[unlikely]] {
+        NoteFrontEntry(split, fs.regs.data(), method, base_start, amount);
     }
 }
 

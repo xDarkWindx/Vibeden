@@ -13,6 +13,7 @@
 #include "common/settings.h"
 #include "common/thread.h"
 #include "core/core.h"
+#include "core/policy_registry.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/accuracy_parts.h"
 #include "video_core/engines/engine_interface.h"
@@ -114,6 +115,28 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         LOG_INFO(HW_GPU, "[MacroReadSim] the front simulates its macro memory reads (docs/draw-path-plan.md 14.1); every "
                          "read still drains");
     }
+    // MD (docs/draw-path-plan.md 14.3): the mechanism exists only with the policy at verify or snapshot, and only where
+    // the front runs macros (that is where the reads are). At drain nothing is created and nothing is said.
+    if (front_macros) {
+        const auto policy = Core::Policy::Session().macro_memory_reads;
+        const auto md_mode = policy == Core::Policy::MacroMemoryReads::Verify     ? MacroReadMd::Mode::Verify
+                          : policy == Core::Policy::MacroMemoryReads::Snapshot ? MacroReadMd::Mode::Snapshot
+                                                                               : MacroReadMd::Mode::Drain;
+        if (MacroReadMd::Runs(md_mode)) {
+            const bool publish = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine,
+                                                   VideoCommon::BackStatsSelection::Level::Full);
+            macro_md = std::make_unique<MacroReadMd::Mechanism>(md_mode, publish);
+            LOG_INFO(HW_GPU,
+                     "[MacroMemoryReads] macro_memory_reads={}: the front answers its macro memory reads {} "
+                     "(docs/draw-path-plan.md 14.3); statistics line {}",
+                     MacroReadMd::ModeName(md_mode),
+                     md_mode == MacroReadMd::Mode::Verify
+                         ? "as snapshot would but still drains and returns the drained words, counting the differences"
+                         : "without the drain when nothing sent since the last drained read can have changed the words",
+                     publish ? "on" : "off");
+        }
+    }
+    front_notes = macro_sim != nullptr || macro_md != nullptr;
     LOG_INFO(HW_GPU, "GPU thread split: engine methods run on a second thread{}",
              front_macros ? ", macros on the first" : "");
 }
@@ -161,7 +184,9 @@ void GpuSplit::Stop(bool session_end) {
     back_engine = nullptr;
     front_macros = false;
     macro_sim.reset(); // positions begin again with the next ring
-    other_engine_sim = nullptr;
+    macro_md.reset();
+    front_notes = false;
+    other_engine_noted = false;
     published.store(0, std::memory_order_relaxed);
     consumed.store(0, std::memory_order_relaxed);
     back_waiting.store(false, std::memory_order_relaxed);
@@ -315,13 +340,14 @@ void GpuSplit::NoteEngineSwitch(Tegra::Engines::EngineInterface* engine) {
     // counted as a writer without a range, the conservative reading.
     const auto engine_class = BackStats::engine_registry.Find(engine);
     using VideoCommon::DrawPathStats::EngineClass;
-    other_engine_sim = engine_class == EngineClass::Maxwell3D ? nullptr : macro_sim.get();
+    other_engine_noted = engine_class != EngineClass::Maxwell3D;
+    other_engine_class = engine_class;
     other_engine_is_compute = engine_class == EngineClass::Compute;
 }
 
 void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
     front_engine = engine;
-    if (macro_sim != nullptr) [[unlikely]] {
+    if (front_notes) [[unlikely]] {
         NoteEngineSwitch(engine);
     }
     u64* const entry = Reserve(2);

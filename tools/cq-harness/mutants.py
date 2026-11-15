@@ -128,15 +128,26 @@ FSN = {
     "fsn-upload-first-word-only": ("for (std::uint32_t word = 0; word < words; ++word) {", "for (std::uint32_t word = 0; word < 1; ++word) {"),
     "fsn-buffer-address-low-only": ("std::uint64_t address = (std::uint64_t{regs[MAXWELL3D_REG_INDEX(const_buffer.address_high)]} << 32) |",
                                     "std::uint64_t address = (std::uint64_t{0} << 32) |"),
-    "fsn-report-address-low-only": ("sim.NoteReport((std::uint64_t{regs[MAXWELL3D_REG_INDEX(report_semaphore.address_high)]} << 32) |",
-                                    "sim.NoteReport((std::uint64_t{0} << 32) |"),
+    "fsn-report-address-low-only": ("sink.Report((std::uint64_t{regs[MAXWELL3D_REG_INDEX(report_semaphore.address_high)]} << 32) |",
+                                    "sink.Report((std::uint64_t{0} << 32) |"),
     "fsn-buffer-15-is-not-an-upload": ("method < cb_data + 16", "method < cb_data + 15"),
     "fsn-draw-class-inverted": ("(FrontMethodClass::Of(method) & FrontMethodClass::OutsideDrawManager) == 0",
                                 "(FrontMethodClass::Of(method) & FrontMethodClass::OutsideDrawManager) != 0"),
-    "fsn-report-is-an-upload": ("sim.NoteReport(", "sim.NoteUpload("),
+    "fsn-report-is-a-draw": ("        sink.Report((std::uint64_t{regs[MAXWELL3D_REG_INDEX(report_semaphore.address_high)]} << 32) |\n"
+                             "                        regs[MAXWELL3D_REG_INDEX(report_semaphore.address_low)],\n                    position);",
+                             "        sink.Draw(position);"),
     "fsn-launch-dma-not-noted": ("method == MAXWELL3D_REG_INDEX(launch_dma) || ", ""),
     "fsn-inline-data-not-noted": (" || method == MAXWELL3D_REG_INDEX(inline_data)", ""),
-    "fsn-unranged-is-a-draw": ("        sim.NoteUnranged(position);", "        sim.NoteDraw(position);"),
+    "fsn-unranged-is-a-draw": ("        sink.Unranged(position);\n    } else if (method == MAXWELL3D_REG_INDEX(wait_for_idle))", "        sink.Draw(position);\n    } else if (method == MAXWELL3D_REG_INDEX(wait_for_idle))"),
+    # MD (docs/draw-path-plan.md 14.3): the same classification for the mechanism, with the values.
+    "fsn-md-value-of-the-wrong-word": ("values != nullptr ? values[word] : 0", "values != nullptr ? values[words - 1 - word] : 0"),
+    "fsn-md-value-lost": ("mechanism.NoteUpload(env, address, value, position);", "mechanism.NoteUpload(env, address, 0, position);"),
+    "fsn-md-wait-for-idle-not-noted": ("    } else if (method == MAXWELL3D_REG_INDEX(wait_for_idle)) {\n        sink.HostWait(position);\n    }", "    }"),
+    "fsn-md-host-wait-ignored": ("void HostWait(std::uint64_t) { mechanism.NoteHostWait(); }", "void HostWait(std::uint64_t) {}"),
+    "fsn-md-draw-drops-the-snapshots": ("void Draw(std::uint64_t) {} // draws do not drop", "void Draw(std::uint64_t position) { mechanism.NoteUnranged(position); } // draws do not drop"),
+    "fsn-md-report-of-four-bytes": ("mechanism.NoteWrite(env, address, 16, position);", "mechanism.NoteWrite(env, address, 4, position);"),
+    "fsn-md-unranged-ignored": ("void Unranged(std::uint64_t position) { mechanism.NoteUnranged(position); }", "void Unranged(std::uint64_t) {}"),
+    "fsn-sim-sink-wait-noted": ("    void HostWait(std::uint64_t) {}\n};", "    void HostWait(std::uint64_t position) { sim.NoteUnranged(position); }\n};"),
 }
 
 

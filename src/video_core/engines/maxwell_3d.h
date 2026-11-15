@@ -3356,6 +3356,9 @@ private:
     VideoCommon::DrawPathStats::WriteOutcome FrontWrite(VideoCommon::GpuSplit& split, FrontState& state, u32 method,
                                                         u32 argument, bool is_last_call, bool from_macro);
     void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state);
+    /// What an executable entry just sent writes in guest memory, for the MD-0 simulation and the MD mechanism
+    /// (front_sim_note.h). `values`: the words of const_buffer.buffer writes. Called after the entry was committed.
+    void NoteFrontEntry(VideoCommon::GpuSplit& split, const u32* registers, u32 method, const u32* values, u32 words);
     /// The split stopped mid-session: macros run here again (on the single GPU thread).
     void LeaveFront();
     /// C-2: the front no longer knows the back's draw mode (front_instance_loop.h, Tracker::Reset).

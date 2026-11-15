@@ -23,6 +23,7 @@
 #include "video_core/gpu.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/gpu_split.h"
+#include "video_core/macro_read_md_memory.h"
 #include "video_core/list_diag/thread_mark.h"
 #include "video_core/memory_manager.h"
 #include "video_core/rasterizer_interface.h"
@@ -60,6 +61,17 @@ void OnBack(const Func& func) {
         split.Defer(func);
     } else {
         func();
+    }
+}
+
+// MD (docs/draw-path-plan.md 14.3): the semaphore the puller writes through the rasterizer's Query is a ranged write of
+// `bytes` bytes at the semaphore address, noted after the Defer that carries it was committed. Nothing without the split
+// or without the mechanism.
+void NoteSemaphoreWrite(DmaPusher& dma_pusher, GPUVAddr address, size_t bytes) {
+    auto& split = VideoCommon::GpuSplit::Get();
+    if (auto* const md = split.MacroMd(); md != nullptr && split.Active()) [[unlikely]] {
+        VideoCommon::MacroReadMd::MemoryTranslate env{dma_pusher.memory_manager};
+        VideoCommon::MacroReadMd::NoteSemaphoreWrite(*md, env, address, bytes, split.CommandCapturePosition());
     }
 }
 
@@ -278,6 +290,10 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         VideoCommon::BackStats::NoteRelease(sequence_address, VideoCommon::BackStats::ReleasePuller);
             rasterizer->Query(sequence_address, VideoCommon::QueryType::Payload, properties, payload, 0);
         });
+        // IsAFence alone writes the payload (4 bytes); with the timestamp (HasTimeout) it writes 16 (query_cache.h,
+        // CounterReport).
+        NoteSemaphoreWrite(dma_pusher, sequence_address,
+                           properties == VideoCommon::QueryPropertiesFlags::IsAFence ? sizeof(u32) : 4 * sizeof(u32));
     } else {
         // Acquires read what the back may still have to write: let it finish first. From here
         // on the back is idle, and the front may use the rasterizer until it sends more.
@@ -410,6 +426,7 @@ void Puller::ProcessSemaphoreRelease(DmaPusher& dma_pusher) {
         rasterizer->Query(sequence_address, VideoCommon::QueryType::Payload,
                           VideoCommon::QueryPropertiesFlags::IsAFence, payload, 0);
     });
+    NoteSemaphoreWrite(dma_pusher, sequence_address, sizeof(u32)); // IsAFence alone: the payload
 }
 
 void Puller::ProcessSemaphoreAcquire(DmaPusher& dma_pusher) {
@@ -452,6 +469,7 @@ void Puller::CallPullerMethod(DmaPusher& dma_pusher, const MethodCall& method_ca
         break;
     case BufferMethods::WaitForIdle:
         OnBack([rasterizer = dma_pusher.rasterizer] { rasterizer->WaitForIdle(); });
+        VideoCommon::GpuSplit::Get().NoteHostWait(); // MD: a host-level wait (14.3)
         break;
     case BufferMethods::SemaphoreOperation: {
         ProcessSemaphoreTriggerMethod(dma_pusher);
