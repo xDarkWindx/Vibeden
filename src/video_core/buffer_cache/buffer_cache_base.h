@@ -533,6 +533,9 @@ private:
     /// + size), the mark) to the registry of GPU writes. With the policy gpu_written_lists=off, nothing.
     void NoteGpuWrite(DAddr device_addr, u64 size);
 
+    /// 15.25 item 3: the whole reach of a written storage binding, to the observer set only. With the policy off, nothing.
+    void NoteGpuReach(DAddr device_addr, u64 size);
+
     [[nodiscard]] BufferId FindBuffer(DAddr device_addr, u32 size, bool sparse_compatible);
 
     void SynchronizeBufferWrites(Buffer& buffer);
@@ -671,7 +674,8 @@ private:
     const bool gpu_written_lists{Core::Policy::Session().gpu_written_lists_cut};
     /// 15.13 steps 2 to 4 and 6 with 15.15: bits, provenance, list pages, ranges past a window. The bits are the
     /// session's (video_core/gpu_written_pages.h), cleared where the session begins (core.cpp).
-    VideoCommon::GpuWrittenRegistry gpu_written_registry{VideoCommon::SessionGpuWrittenPages()};
+    VideoCommon::GpuWrittenRegistry gpu_written_registry{VideoCommon::SessionGpuWrittenPages(),
+                                                         VideoCommon::SessionGpuReachPages()};
 
     /// Whether every GPU-written range is copied back to guest memory at the next fence. Switch 2
     /// titles (native tiling) copy back only what their CPU reads (cpu_read_ranges): copying

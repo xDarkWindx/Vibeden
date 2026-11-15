@@ -162,4 +162,13 @@ private:
     return pages;
 }
 
+/// docs/gpu-produced-data-plan.md 15.25 item 3: the pages the whole reach of a written binding covers, past its mark
+/// too. Only to observe the limit the user accepted (GPU bytes past a binding's mark never reach a command list): an
+/// entry with no page in the set above and a page here is counted and logged, never consumed. Same owner, publication
+/// and session reset as the set above.
+[[nodiscard]] inline GpuWrittenPages& SessionGpuReachPages() {
+    static GpuWrittenPages pages;
+    return pages;
+}
+
 } // namespace VideoCommon

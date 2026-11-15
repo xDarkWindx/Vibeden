@@ -22,6 +22,7 @@
 #include "video_core/gpu_written_pages.h"
 #include "video_core/guest_memory.h"
 #include "video_core/list_diag/thread_mark.h"
+#include "common/log_budget.h"
 #include "video_core/memory_manager.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/texture_cache/discard_watch.h"
@@ -212,8 +213,14 @@ bool DmaPusher::Step() {
         // docs/gpu-produced-data-plan.md 15.13 steps 3 and 5: an entry in a page the GPU wrote takes the copy from its
         // submission with the bytes the GPU wrote before the last cut (the wait above made its bits current). Not on
         // the safe read, which flushes and reads memory as before. With gpu_written_lists=off, never.
-        const bool gpu_written = GpuWrittenListsCut() && !use_safe && rasterizer != nullptr &&
-                                 InGpuWrittenPage(dma_state.dma_get, u64{header.size} * sizeof(u32));
+        VideoCommon::GpuWrittenList::EntryPages entry_pages{};
+        if (GpuWrittenListsCut() && !use_safe && rasterizer != nullptr) {
+            entry_pages = ClassifyGpuWrittenEntry(dma_state.dma_get, u64{header.size} * sizeof(u32));
+            if (!entry_pages.written && entry_pages.reach_page) {
+                NoteReachedEntry(dma_state.dma_get, *entry_pages.reach_page);
+            }
+        }
+        const bool gpu_written = entry_pages.written;
         // The words as submitted, unless this entry resumes after an acquire (the words after it
         // may be new) or the GPU has newer words that the safe read would flush.
         const bool submitted = command_resume_offset == 0 &&
@@ -358,20 +365,27 @@ bool DmaPusher::Step() {
     return true;
 }
 
-bool DmaPusher::InGpuWrittenPage(GPUVAddr address, u64 bytes) const {
-    // 15.9 item 4: a translation and an atomic load per page of the entry.
-    const auto& pages = VideoCommon::SessionGpuWrittenPages();
-    const GPUVAddr end = address + bytes;
-    for (GPUVAddr at = address; at < end;) {
-        const GPUVAddr page_end = (at & ~GPUVAddr{VideoCommon::GpuWrittenList::PageSize - 1}) +
-                                  VideoCommon::GpuWrittenList::PageSize;
-        const u64 piece = (std::min)(end, page_end) - at;
-        if (const auto device = memory_manager.GpuToCpuAddress(at); device && pages.Any(*device, piece)) {
-            return true;
-        }
-        at += piece;
+VideoCommon::GpuWrittenList::EntryPages DmaPusher::ClassifyGpuWrittenEntry(GPUVAddr address, u64 bytes) const {
+    // 15.9 item 4: a translation and an atomic load per page of the entry (two for a page with no written bit).
+    return VideoCommon::GpuWrittenList::ClassifyEntry(
+        address, bytes, [this](GPUVAddr at) -> std::optional<u64> { return memory_manager.GpuToCpuAddress(at); },
+        VideoCommon::SessionGpuWrittenPages(), VideoCommon::SessionGpuReachPages());
+}
+
+void DmaPusher::NoteReachedEntry(GPUVAddr address, u64 device_page) const {
+    // 15.25 item 3, the limit the user accepted (CL-B8): nothing in silence. Per entry: an entry with a GPU-written page
+    // is not counted even when another of its pages is only in a reach (15.27, CL-D9).
+    if (VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.gpu_lists.reach_entries, 1);
     }
-    return false;
+    static Common::LogBudget budget{16};
+    if (const auto note = budget.Next(); note.log) {
+        LOG_WARNING(HW_GPU,
+                    "[GpuWrittenLists] entry at {:#x}: no GPU-written page, a written binding reaches device page {:#x} "
+                    "past its mark: not consumed (accepted limit, docs/gpu-produced-data-plan.md 15.25; entries with a "
+                    "GPU-written page are not counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); {} in this session",
+                    address, device_page, note.total);
+    }
 }
 
 bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const CommandListHeader& header) {

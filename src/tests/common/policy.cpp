@@ -59,8 +59,8 @@ const std::string pipeline_cache_text =
 // The sixteenth (docs/gpu-produced-data-plan.md 15.13, gpu_written_lists) at its default (off since 15.22) ends every
 // effective line.
 const std::string gpu_lists_text =
-    "experimental: blocked: the Fire Emblem front drains on every entry (7 FPS) and Ocarina terrain breaks "
-    "(docs/gpu-produced-data-plan.md 15.21 and 15.22); kept selectable; boundary: process)";
+    "experimental: blocked until the acceptance of docs/gpu-produced-data-plan.md 15.25; GPU bytes past a binding's mark "
+    "are not consumed (counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); kept selectable; boundary: process)";
 const std::string gpu_lists_default = ", gpu_written_lists=off (origin: default; compat; boundary: process)";
 const std::string pipeline_cache_default =
     ", vk_pipeline_cache=auto (origin: default; " + pipeline_cache_text + gpu_lists_default;

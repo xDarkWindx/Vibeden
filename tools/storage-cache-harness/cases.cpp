@@ -408,7 +408,7 @@ TEST_CASE("Storage binding records its use and its write mark after the synchron
     const auto binding=[&](DAddr addr,u32 size,u32 mark) {
         Binding b; b.device_addr=addr; b.size=size; b.buffer_id=id; b.mark_size=mark; b.sync_size=8*MiB; return b;
     };
-    const auto reset=[&] { buffer.usages.clear(); cache.written.clear(); cache.synchronized.clear(); call_order.clear(); ++cache.frame_tick; };
+    const auto reset=[&] { buffer.usages.clear(); cache.written.clear(); cache.reached.clear(); cache.synchronized.clear(); call_order.clear(); ++cache.frame_tick; };
     // A new frame per sub-case, so that each one asks for its far synchronization again.
     // Written, mark smaller than the bound size: the mark is the window, the use is all the binding binds.
     reset();
@@ -419,12 +419,15 @@ TEST_CASE("Storage binding records its use and its write mark after the synchron
     REQUIRE(cache.written[0].addr==base+4*MiB);
     REQUIRE(cache.written[0].size==2*MiB);
     REQUIRE_FALSE(cache.written[0].needs_sync);
-    REQUIRE(call_order==std::vector<char>{'S','S','U','M'});
+    // docs/gpu-produced-data-plan.md 15.25 item 3: the whole reach goes to the observer set, after the mark.
+    REQUIRE(cache.reached==std::vector<std::pair<DAddr,u64>>{{base+4*MiB,16*MiB}});
+    REQUIRE(call_order==std::vector<char>{'S','S','U','M','R'});
     // Not written: the use is recorded and nothing is marked.
     reset();
     cache.SynchronizeAndMarkStorageBinding(buffer,binding(base,16*MiB,2*MiB),false,true);
     REQUIRE(buffer.usages==std::vector<std::pair<u64,u64>>{{0,16*MiB}});
     REQUIRE(cache.written.empty());
+    REQUIRE(cache.reached.empty());
     REQUIRE(call_order==std::vector<char>{'S','S','U'});
     // needs_sync is handed over as given (compute passes true).
     reset();
@@ -458,12 +461,12 @@ TEST_CASE("A written storage binding synchronizes its mark before marking it", "
     REQUIRE(cache.synchronized==std::vector<Range>{{base,16*MiB}});
     REQUIRE(cache.written.size()==1);
     REQUIRE(cache.written[0].size==16*MiB);
-    REQUIRE(call_order==std::vector<char>{'S','U','M'});
+    REQUIRE(call_order==std::vector<char>{'S','U','M','R'});
     // Same frame (15.24: FarSyncRecord already covered it): still the whole mark, before the mark.
     reset();
     cache.SynchronizeAndMarkStorageBinding(buffer,binding(16*MiB,0,8*MiB),true,false);
     REQUIRE(cache.synchronized==std::vector<Range>{{base,16*MiB}});
-    REQUIRE(call_order==std::vector<char>{'S','U','M'});
+    REQUIRE(call_order==std::vector<char>{'S','U','M','R'});
     // A mark of 12 MiB: 12 now, the 4 past the mark only as the far rest.
     cache.frame_tick=8;
     reset();

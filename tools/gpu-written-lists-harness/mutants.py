@@ -88,6 +88,22 @@ GROUPS = [
             "intervals-from-list-pages": ("return gpu_written_words.IntervalCount();", "return list_pages.IntervalCount();"),
             "clear-keeps-provenance": ("        gpu_written_words.Clear();\n", ""),
             "clear-keeps-bits-memo": ("        bits_memo.Clear();\n", ""),
+            "reach-marks-the-written-bits": ("reached.words = reach->Mark(address, size);", "reached.words = pages->Mark(address, size);"),
+            "reach-memo-spares-new-sizes": ("if (!reach_memo.Seen(address, size)) {", "if (!reach_memo.Seen(address, 1)) {"),
+            "clear-keeps-reach": ("        reach->Clear();\n", ""),
+        },
+    },
+    {
+        # 15.25 item 3 with 15.27 (CL-D9): ClassifyEntry, tested on the real bits in gpu_written_registry.cpp.
+        "name": "classify",
+        "header": "video_core/gpu_written_list.h",
+        "test": "src/tests/video_core/gpu_written_registry.cpp",
+        "tag": "[gpu-written-registry]",
+        "mutations": {
+            "classify-counts-mixed-entries": ("                return {true, std::nullopt};", "                result.written = true;"),
+            "classify-ignores-reach": ("                result.reach_page = *device & ~(PageSize - 1);", "                result.reach_page = std::nullopt;"),
+            "classify-reach-page-unaligned": ("                result.reach_page = *device & ~(PageSize - 1);", "                result.reach_page = *device;"),
+            "classify-skips-next-pages": ("        at += piece;\n    }\n    return result;", "        break;\n    }\n    return result;"),
         },
     },
     {

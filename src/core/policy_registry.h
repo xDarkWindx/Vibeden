@@ -179,18 +179,18 @@ inline constexpr std::array<Machine::Mode, 3> kVkPipelineCacheModes{{
     {"driver", "experimental", "no VkPipelineCache of the emulator on any driver"},
     {"app", "compat", ""},
 }};
-// docs/gpu-produced-data-plan.md 15.12, 15.13 and 15.15: command list entries in pages the GPU wrote (stage 1). "cut"
-// (the default) waits, at an entry with the sync bit, for the back to run what the front sent before it (the cut), and
-// executes an entry in a page the GPU wrote with the copy from its submission plus the bytes the GPU wrote before the
-// cut, after a drain and a flush of the buffer cache (video_core/gpu_written_list.h). The name does not say exact: four
-// limits are declared (a CPU rewrite of a GPU word after the submission, a remap between the submission and the
-// execution, a resumed entry, the first read of a page with bytes past a storage window), each with a counter. "off"
+// docs/gpu-produced-data-plan.md 15.12, 15.13, 15.15 and 15.25: command list entries in pages the GPU wrote (stage 1).
+// "cut" (not the default since 15.22) waits, at an entry with the sync bit, for the back to run what the front sent
+// before it (the cut), and executes an entry in a page the GPU wrote with the copy from its submission plus the bytes
+// the GPU wrote before the cut, after a drain and a flush of the buffer cache (video_core/gpu_written_list.h). The name
+// does not say exact: four limits are declared (a CPU rewrite of a GPU word after the submission, a remap between the
+// submission and the execution, a resumed entry, and GPU bytes past a binding's mark, 15.25), each with a counter. "off"
 // is the behaviour before: the copy from the submission or memory without a flush. Read once by the DmaPusher and the
 // buffer cache. No alias.
 inline constexpr std::array<Machine::Mode, 2> kGpuWrittenListsModes{{
     {"cut", "experimental",
-     "blocked: the Fire Emblem front drains on every entry (7 FPS) and Ocarina terrain breaks "
-     "(docs/gpu-produced-data-plan.md 15.21 and 15.22); kept selectable"},
+     "blocked until the acceptance of docs/gpu-produced-data-plan.md 15.25; GPU bytes past a binding's mark are not "
+     "consumed (counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); kept selectable"},
     {"off", "compat", ""},
 }};
 inline constexpr std::array<Machine::Entry, 16> kEntries{{

@@ -812,12 +812,15 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "GPU-written command lists (15.13): positive entries {:.0f}/s (without a copy, resumed {:.0f}/s; "
                    "remapped since the submission {:.0f}/s, counted with EDEN_LIST_DIAG=cmd), front time on them "
                    "{:.0f} us/s, GPU bytes composed {:.0f}/s; cut points {:.0f}/s, cut waits {:.0f}/s {:.0f} us/s; "
-                   "list pages known {}; CPU writes over GPU words on known "
+                   "list pages known {}; entries with no GPU-written page and a page a written binding reaches past its "
+                   "mark {:.0f}/s (not consumed, 15.25; entries with a GPU-written page are not counted); CPU writes "
+                   "over GPU words on known "
                    "list pages {:.0f}/s (writes before a page became a list page are not counted)",
                    per_s(Take(lists.positive)), per_s(Take(lists.resumed)), per_s(Take(lists.remapped)),
                    us_per_s(Take(lists.read_ticks)), per_s(Take(lists.gpu_bytes)), per_s(Take(lists.cut_points)),
                    per_s(Take(lists.cut_waits)), us_per_s(Take(lists.cut_ticks)),
-                   lists.known_pages.load(std::memory_order_relaxed), per_s(Take(lists.cpu_reuse)));
+                   lists.known_pages.load(std::memory_order_relaxed), per_s(Take(lists.reach_entries)),
+                   per_s(Take(lists.cpu_reuse)));
         STATS_LINE(Split, Full, false,
                    "GPU-written command lists, registry (15.9, 15.15): ranges marked in the bits {:.0f}/s (spared by "
                    "the memo {:.0f}/s), bitmap words read {:.0f}/s; provenance adds {:.0f}/s (spared {:.0f}/s), {} "

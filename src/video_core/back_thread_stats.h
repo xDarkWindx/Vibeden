@@ -227,6 +227,7 @@ struct GpuWrittenListCounters {
     std::atomic<u64> cut_points{}; ///< Entries with the sync bit (cuts noted)
     std::atomic<u64> cut_waits{};  ///< Waits for the back to reach a cut, and their time
     std::atomic<u64> cut_ticks{};
+    std::atomic<u64> reach_entries{}; ///< Entries with no GPU-written page and a page a binding reaches past its mark
     std::atomic<u64> cpu_reuse{};  ///< CPU writes over GPU words on known list pages (6(iv), scope of 15.17)
     std::atomic<u64> known_pages{}; ///< Gauge: list pages registered in the session
     // Full level: the registry's cost (15.9 item 1, 15.15 step 2).

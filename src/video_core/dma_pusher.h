@@ -18,6 +18,7 @@
 #include "common/scratch_buffer.h"
 #include "video_core/engines/engine_interface.h"
 #include "video_core/engines/puller.h"
+#include "video_core/gpu_written_list.h"
 #include "video_core/list_diag/cmd.h"
 
 namespace Core {
@@ -160,8 +161,10 @@ private:
     static constexpr u32 max_subchannels = 8;
     bool HasFailedNativeWork() const;
     bool Step();
-    /// docs/gpu-produced-data-plan.md 15.13 step 3: whether a page of [address, + bytes) has its GPU-written bit.
-    [[nodiscard]] bool InGpuWrittenPage(GPUVAddr address, u64 bytes) const;
+    /// docs/gpu-produced-data-plan.md 15.13 step 3 with 15.25 item 3: the GPU-written and reach bits of the entry.
+    [[nodiscard]] VideoCommon::GpuWrittenList::EntryPages ClassifyGpuWrittenEntry(GPUVAddr address, u64 bytes) const;
+    /// 15.25 item 3: an entry with no GPU-written page and a page a written binding reaches past its mark.
+    void NoteReachedEntry(GPUVAddr address, u64 device_page) const;
     /// 15.13 step 5: drains the back, reads the entry from the buffer cache (rasterizer) and processes it. False: the
     /// backend does not do it; nothing was processed.
     bool ProcessGpuWrittenEntry(const CommandList& command_list, const CommandListHeader& header);

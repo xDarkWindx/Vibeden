@@ -29,7 +29,8 @@ constexpr u64 Page = 0x1000;
 
 struct Fixture {
     std::unique_ptr<GpuWrittenPages> pages = std::make_unique<GpuWrittenPages>();
-    GpuWrittenRegistry registry{*pages};
+    std::unique_ptr<GpuWrittenPages> reach = std::make_unique<GpuWrittenPages>();
+    GpuWrittenRegistry registry{*pages, *reach};
     // What NoteWrite reported, summed.
     u64 bit_marks{};
     u64 bit_marks_saved{};
@@ -38,6 +39,7 @@ struct Fixture {
 
     Fixture() {
         pages->Clear();
+        reach->Clear();
     }
     void Write(u64 address, u64 size) {
         const auto written = registry.NoteWrite(address, size);
@@ -145,6 +147,7 @@ struct Cache {
             gpu_dirty[At(Base + i)] = true;
         }
         f.Write(Base, use.mark);
+        f.registry.NoteReach(Base, size);
     }
     std::vector<u8> Snapshot(u64 address, u64 size) const {
         return {guest.begin() + static_cast<std::ptrdiff_t>(address - Base),
@@ -294,6 +297,67 @@ TEST_CASE("gpu written registry: Clear forgets the session", "[gpu-written-regis
     CHECK(f.bit_marks == 1);
     CHECK(f.word_adds == 1);
     CHECK(f.pages->Test(0xC00000));
+    // And the reach.
+    f.registry.NoteReach(0xC00000, 4 * Page);
+    f.registry.Clear();
+    CHECK_FALSE(f.reach->Any(0xC00000, 4 * Page));
+    CHECK(f.registry.NoteReach(0xC00000, 4 * Page).marked);
+}
+
+TEST_CASE("gpu written registry: the reach observes, memoized, never bits nor provenance (15.25 item 3)",
+          "[gpu-written-registry]") {
+    Fixture f;
+    const auto first = f.registry.NoteReach(0xE00000, 128 * Page);
+    CHECK(first.marked);
+    CHECK(first.words == 2);
+    CHECK(f.reach->Test(0xE00000 + 127 * Page));
+    CHECK_FALSE(f.pages->Any(0xE00000, 128 * Page));
+    CHECK(f.Provenance(0xE00000, 128 * Page).empty());
+    const auto again = f.registry.NoteReach(0xE00000, 128 * Page);
+    CHECK_FALSE(again.marked);
+    CHECK(again.words == 0);
+    CHECK(f.registry.NoteReach(0xE00000, 129 * Page).marked);
+}
+
+TEST_CASE("gpu written registry: a reach larger than the mark, entries only in the reach are counted (test (a))",
+          "[gpu-written-registry]") {
+    // 15.25 test (a) with 15.27 (CL-D9), on the real bits: a binding of 16 pages that marks 8. An entry in page 9 is not
+    // positive and is counted; an entry with a page in the mark is positive; a mixed entry (a written page and a page
+    // only in the reach) is positive and not counted, as the counter's text says.
+    Cache c;
+    c.Use(16 * Page, 8 * Page, 8 * Page);
+    const auto translate = [](u64 at) -> std::optional<u64> { return at; }; // identity: GPU address = device address
+    const auto classify = [&](u64 address, u64 size) {
+        return L::ClassifyEntry(address, size, translate, *c.f.pages, *c.f.reach);
+    };
+    const auto only_reach = classify(Cache::Base + 9 * Page + 0x10, 0x20);
+    CHECK_FALSE(only_reach.written);
+    REQUIRE(only_reach.reach_page.has_value());
+    CHECK(*only_reach.reach_page == Cache::Base + 9 * Page);
+    const auto in_mark = classify(Cache::Base + 2 * Page, 0x20);
+    CHECK(in_mark.written);
+    CHECK_FALSE(in_mark.reach_page.has_value());
+    const auto mixed = classify(Cache::Base + 8 * Page - 0x10, 0x20); // page 7 written, page 8 only in the reach
+    CHECK(mixed.written);
+    CHECK_FALSE(mixed.reach_page.has_value());
+    const auto outside = classify(Cache::Base + 20 * Page, 0x20);
+    CHECK_FALSE(outside.written);
+    CHECK_FALSE(outside.reach_page.has_value());
+    // Two pages, the first outside everything, the second only in the reach (not contiguous in the device space).
+    const auto split = L::ClassifyEntry(
+        0x7000000 + Page - 0x10, 0x20,
+        [](u64 at) -> std::optional<u64> {
+            return at < 0x7000000 + Page ? Cache::Base + 30 * Page + (at - 0x7000000) : Cache::Base + 9 * Page + (at - 0x7001000);
+        },
+        *c.f.pages, *c.f.reach);
+    CHECK_FALSE(split.written);
+    REQUIRE(split.reach_page.has_value());
+    CHECK(*split.reach_page == Cache::Base + 9 * Page);
+    // Not mapped: neither.
+    const auto unmapped = L::ClassifyEntry(Cache::Base + 9 * Page, 0x20, [](u64) -> std::optional<u64> { return {}; },
+                                           *c.f.pages, *c.f.reach);
+    CHECK_FALSE(unmapped.written);
+    CHECK_FALSE(unmapped.reach_page.has_value());
 }
 
 TEST_CASE("gpu written registry: 15.24, a mark past the sync window after a CPU write (test (b))",

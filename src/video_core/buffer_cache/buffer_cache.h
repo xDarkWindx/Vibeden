@@ -53,7 +53,9 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
     LOG_INFO(HW_GPU,
              "[NativeStorage] windows behind a native pointer: marked as written by the GPU {} MiB, synchronized on "
              "every use {} MiB (0 = the whole bound size, as 7.9.2); the binding itself keeps its whole reach; a "
-             "written compute binding with a proven write extent marks that extent (7.9.26)",
+             "written compute binding with a proven write extent marks that extent (7.9.26); a written binding "
+             "synchronizes at least what it marks on every use, and GPU bytes past the mark never reach a command "
+             "list (counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0, docs/gpu-produced-data-plan.md 15.25)",
              native_storage_caps.mark_window_bytes >> 20, native_storage_caps.sync_window_bytes >> 20);
     // Ensure the first slot is used for the null buffer
     void(slot_buffers.insert(runtime, NullBufferParams{}));
@@ -2026,6 +2028,14 @@ void BufferCache<P>::NoteGpuWrite(DAddr device_addr, u64 size) {
 }
 
 template <class P>
+void BufferCache<P>::NoteGpuReach(DAddr device_addr, u64 size) {
+    if (!gpu_written_lists) {
+        return;
+    }
+    gpu_written_registry.NoteReach(device_addr, size);
+}
+
+template <class P>
 VideoCommon::GpuWrittenList::EntryRead BufferCache<P>::ReadGpuWrittenList(
     std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, std::span<const u8> submitted, std::span<u8> out) {
     VideoCommon::GpuWrittenList::EntryRead result;
@@ -2318,6 +2328,8 @@ VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding(B
         // A native binding marks its window, not all it binds (inventory 7.9.19); zero is the whole size. The bits and
         // the provenance of the GPU-written command lists get the mark too (docs/gpu-produced-data-plan.md 15.25 item 1).
         MarkWrittenBuffer(binding.buffer_id, binding.device_addr, use.mark, needs_sync);
+        // 15.25 item 3: what it binds past the mark, only to observe the accepted limit.
+        NoteGpuReach(binding.device_addr, binding.size);
     }
     return use;
 }

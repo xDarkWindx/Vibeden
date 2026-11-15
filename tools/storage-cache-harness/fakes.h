@@ -246,6 +246,9 @@ public:
         call_order.push_back('M');
         written.push_back({id,addr,size,needs_sync});
     }
+    // docs/gpu-produced-data-plan.md 15.25 item 3: the reach handed to the observer set.
+    std::vector<std::pair<DAddr,u64>> reached;
+    void NoteGpuReach(DAddr addr,u64 size) { call_order.push_back('R'); reached.emplace_back(addr,size); }
     VideoCommon::NativeStorageUse SynchronizeAndMarkStorageBinding(Buffer&,const Binding&,bool is_written,bool needs_sync);
     void TouchBuffer(Buffer&,BufferId) {}
     void DeleteBuffer(BufferId id,bool) { slot_buffers.values[id.index].reset(); }

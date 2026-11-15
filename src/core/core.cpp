@@ -318,6 +318,7 @@ struct System::Impl {
         // docs/gpu-produced-data-plan.md 15.13 step 2: the pages the GPU wrote are sticky for a session; a new one starts
         // with none. Here no GPU (and no back thread) exists yet.
         VideoCommon::SessionGpuWrittenPages().Clear();
+        VideoCommon::SessionGpuReachPages().Clear();
         host1x_core.emplace(system);
         VideoCore::CreateGPU(gpu_core, emu_window, system);
         if (!gpu_core)

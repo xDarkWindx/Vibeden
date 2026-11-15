@@ -22,6 +22,8 @@
 
 #include <boost/container/small_vector.hpp>
 
+#include "video_core/gpu_written_pages.h"
+
 namespace VideoCommon::GpuWrittenList {
 
 /// One piece of an entry inside one page: where it starts in the entry, its device address (nullopt: not mapped), its
@@ -51,6 +53,38 @@ Chunks SplitByPage(std::uint64_t address, std::uint64_t size, Translate&& transl
         offset += piece;
     }
     return chunks;
+}
+
+/// docs/gpu-produced-data-plan.md 15.13 step 3 with 15.25 item 3 and 15.27 (CL-D9): what the bits say of an entry.
+struct EntryPages {
+    /// A page of the entry has its GPU-written bit: the entry is positive.
+    bool written{};
+    /// Only when no page is written: the first device page a written binding reaches past its mark. Such an entry is
+    /// counted and logged, not consumed. An entry with a written page is not looked at for this (CL-D9).
+    std::optional<std::uint64_t> reach_page;
+};
+
+/// Classifies [address, + size) page by page; `translate(address)` answers the device address of `address` (nullopt:
+/// not mapped). Stops at the first written page.
+template <typename Translate>
+EntryPages ClassifyEntry(std::uint64_t address, std::uint64_t size, Translate&& translate, const GpuWrittenPages& written,
+                         const GpuWrittenPages& reach) {
+    EntryPages result;
+    const std::uint64_t end = address + size;
+    for (std::uint64_t at = address; at < end;) {
+        const std::uint64_t page_end = (at & ~(PageSize - 1)) + PageSize;
+        const std::uint64_t piece = (std::min)(end, page_end) - at;
+        if (const std::optional<std::uint64_t> device = translate(at)) {
+            if (written.Any(*device, piece)) {
+                return {true, std::nullopt};
+            }
+            if (!result.reach_page && reach.Any(*device, piece)) {
+                result.reach_page = *device & ~(PageSize - 1);
+            }
+        }
+        at += piece;
+    }
+    return result;
 }
 
 struct Composed {

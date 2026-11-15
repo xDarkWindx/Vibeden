@@ -14,6 +14,8 @@
 //   item 2, PlanNativeStorageUse), so a download never puts bytes older than the CPU's in guest memory.
 // - The provenance is sticky for the session: no download and no CPU write erase it (15.15 step 1, 15.25 item 6). A
 //   false provenance reads memory, which then holds the CPU's byte. Both sets are memoized (idempotent).
+// - The reach (15.25 item 3): the whole reach of a written binding, in a second set of bits that only observes the
+//   limit the user accepted (GPU bytes past a binding's mark never reach a command list); memoized.
 // - The list pages: the pages a positive entry was read from, for the CPU reuse counter (15.13 step 6(iv) with the
 //   scope of 15.17: counted only on pages already list pages) and the indicators.
 //
@@ -40,7 +42,8 @@ public:
         std::uint32_t new_pages{};
     };
 
-    explicit GpuWrittenRegistry(GpuWrittenPages& pages_) : pages{&pages_} {}
+    /// `reach_`: the observer set of 15.25 item 3 (SessionGpuReachPages).
+    GpuWrittenRegistry(GpuWrittenPages& pages_, GpuWrittenPages& reach_) : pages{&pages_}, reach{&reach_} {}
 
     /// What one NoteWrite did, for the statistics.
     struct Written {
@@ -61,6 +64,22 @@ public:
             written.words_added = true;
         }
         return written;
+    }
+
+    /// What one NoteReach did, for the statistics (15.27, CL-D10).
+    struct Reached {
+        bool marked{};         ///< false: the memo spared the marking
+        std::uint64_t words{}; ///< words of the bitmap read by the marking
+    };
+
+    /// 15.25 item 3: the whole reach of a written binding, only to observe it (never bits nor provenance).
+    Reached NoteReach(std::uint64_t address, std::uint64_t size) {
+        Reached reached;
+        if (!reach_memo.Seen(address, size)) {
+            reached.words = reach->Mark(address, size);
+            reached.marked = true;
+        }
+        return reached;
     }
 
     /// The front, with the back drained: the pages of a positive entry become list pages. Pieces with no device
@@ -123,19 +142,23 @@ public:
 
     void Clear() {
         pages->Clear();
+        reach->Clear();
         gpu_written_words.Clear();
         list_pages.Clear();
         bits_memo.Clear();
         words_memo.Clear();
+        reach_memo.Clear();
         known_list_pages = 0;
     }
 
 private:
     GpuWrittenPages* pages;
+    GpuWrittenPages* reach;
     Common::RangeSet<std::uint64_t> gpu_written_words;
     Common::RangeSet<std::uint64_t> list_pages;
     RangeMemo<MemoSlots> bits_memo;
     RangeMemo<MemoSlots> words_memo;
+    RangeMemo<MemoSlots> reach_memo;
     std::uint64_t known_list_pages{};
 };
 
