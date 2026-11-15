@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `entregue` (15.45, integrado até `cdb59d9`); padrão `off` | revisor; usuário (Ocarina) | 15.44, 15.45 |
+| Consumidor de command lists GPU, seção 15 | `entregue` (até `cdb59d9`; diff com o revisor, pedido 48); as manchas do Ocarina são folhagem que o `off` não desenha (15.47); falta o custo do Bananza; padrão `off` | revisor; planejador | 15.45, 15.47 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1840,3 +1840,19 @@ Parei por: fim da entrega.
   O mesmo tempo continua somado em `list_start`, que o `InvalidateGPUCache` mede sozinho.
 - **Grão 64:** no caso da página conhecida a escrita de 4 bytes vira 64; o caso confere a palavra e o vizinho da GPU a
   0x40, fora do grão.
+
+### 15.47 As manchas do Ocarina são folhagem que o `off` não desenha (planejador, 2026-11-15; relato do usuário)
+
+**Relato do usuário (2026-11-15):** as manchas brancas da sacada são plantas distantes que somem ao chegar perto, e com
+`off` elas **nem aparecem**. Logo o `cut` não estraga a imagem do Ocarina: ele faz aparecer draws que dependem de dados
+escritos pela GPU (como o chão do Bananza, 15.32), e esses draws saem brancos. **Retirada:** a leitura de 15.20 a 15.42
+("o `cut` corrompe comandos no Ocarina"). Os ajustes daquela linha continuam valendo por si (cada um fecha um defeito
+verificado no código e aprovado pelo revisor), mas nenhum deles era a causa das manchas.
+
+**O que fica aberto:**
+- **Folhagem branca:** defeito de desenho desses draws (shader, textura ou dado que eles leem), a investigar pelo
+  roteiro de `docs/measurement.md` 4, começando pela referência (o Fritchii é a de imagem do Ocarina: desenha essa
+  folhagem com cor?). Vai para `native-shader-gaps.md` quando houver a primeira divergência.
+- **Custo no Bananza** (~28%, 15.33): o filtro do Fritchii (15.13 passo 9), desenho curto.
+- **Padrão:** continua `off` até o custo caber; com o custo resolvido, a folhagem branca decide se o `cut` vira padrão
+  (folhagem branca contra folhagem ausente é escolha de imagem: pergunta ao usuário, `docs/roles/planner.md` 5).
