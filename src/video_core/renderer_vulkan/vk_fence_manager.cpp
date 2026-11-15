@@ -37,6 +37,7 @@ void InnerFence::Wait() {
     if (is_stubbed) {
         return;
     }
+    const VideoCommon::BackStats::WaitOriginScope origin{VideoCommon::GpuWaitOrigins::Origin::Fence}; // GW
     scheduler.Wait(wait_tick);
 }
 

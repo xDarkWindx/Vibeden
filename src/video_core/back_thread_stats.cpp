@@ -746,6 +746,10 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const std::string wait_tick_other = wait_text("Wait(tick) on other threads", shared.wait_tick_other);
     STATS_LINE(Perf, Basic, false, "Back thread waits: {}; {}; {}; {}", finish, wait_worker, wait_tick,
              wait_tick_other);
+    // docs/draw-path-plan.md 13 (GW): the waits for the host GPU off the draw thread by origin, and the guest threads in
+    // WaitForSyncOperation by core. Taken every window, printed only with the line.
+    STATS_LINE(Held, Full, false, "{}",
+               GpuWaitOrigins::FormatGpuWaits(GpuWaitOrigins::Take(shared.gpu_waits), seconds, ticks_per_us));
 
     const u64 worker_busy = Take(shared.worker_busy);
     const u64 worker_idle = Take(shared.worker_idle);

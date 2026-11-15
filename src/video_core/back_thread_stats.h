@@ -28,6 +28,7 @@
 #include "video_core/draw_end_outcomes.h"
 #include "video_core/draw_path_stats.h"
 #include "video_core/fence_wait_stats.h"
+#include "video_core/gpu_wait_origins.h"
 #include "video_core/held_shape.h"
 #include "video_core/macro_read_sim.h"
 #include "video_core/register_write_stats.h"
@@ -511,6 +512,10 @@ struct Shared {
     /// docs/draw-path-plan.md 14.1 (MD-0): the front's simulation of the macro memory reads, published by the front at
     /// the end of each macro (Maxwell3D::FrontRunMacro) only while the line that prints it does.
     MacroReadSim::Counters macro_reads;
+    /// docs/draw-path-plan.md 13 (GW): the waits for the host GPU off the draw thread by origin (the scheduler's
+    /// Wait(tick)) and the guest threads blocked in GPU::Impl::WaitForSyncOperation by guest core and caller. Filled only
+    /// while the line that prints them does.
+    GpuWaitOrigins::Counters<Core::Hardware::NUM_CPU_CORES> gpu_waits;
     /// Inventory 7.11.12, item 9: ASTC uploads transcoded to BC on the GPU (and their guest bytes), ASTC uploads
     /// converted on the CPU (synchronous and queued for the asynchronous decode), the peak bytes of the transcode's
     /// temporaries in flight and free in the interval, ASTC images created off the transcode route that asked for it,
@@ -929,6 +934,55 @@ private:
     LockCounters& counters;
     LockCounters* by_core{};
     u64 start;
+};
+
+/// docs/draw-path-plan.md 13 (GW): the line of the waits for the host GPU by origin prints (group held, full level).
+[[nodiscard]] inline bool WaitOriginProbes() {
+    return Probes(BackStatsSelection::Group::Held, BackStatsSelection::Level::Full);
+}
+
+/// The origin of the Scheduler::Wait calls made while a WaitOriginScope lives on this thread; Other when none does. Own
+/// to the thread, written and read only by it; set only while the line that uses it prints.
+inline thread_local GpuWaitOrigins::Origin wait_origin{GpuWaitOrigins::Origin::Other};
+
+/// Notes the origin of the Scheduler::Wait calls inside its scope (the call sites that name an origin construct one).
+/// A load and a branch when the line does not print.
+class WaitOriginScope {
+public:
+    explicit WaitOriginScope(GpuWaitOrigins::Origin origin) : active{WaitOriginProbes()}, previous{wait_origin} {
+        if (active) {
+            wait_origin = origin;
+        }
+    }
+    ~WaitOriginScope() {
+        if (active) {
+            wait_origin = previous;
+        }
+    }
+    WaitOriginScope(const WaitOriginScope&) = delete;
+    WaitOriginScope& operator=(const WaitOriginScope&) = delete;
+
+private:
+    bool active;
+    GpuWaitOrigins::Origin previous;
+};
+
+/// Times a Scheduler::Wait on a thread that is not the draw thread by the origin noted by the scope above, next to the
+/// WaitTimer that keeps the older numbers. Interference: two stamps per wait, only while the line prints.
+class OriginWaitTimer {
+public:
+    OriginWaitTimer() : start{!is_draw_thread && WaitOriginProbes() ? Stamp() : 0}, origin{wait_origin} {}
+    ~OriginWaitTimer() {
+        if (start != 0) {
+            shared.gpu_waits.AddScheduler(origin, Stamp() - start);
+        }
+    }
+    OriginWaitTimer(const OriginWaitTimer&) = delete;
+    OriginWaitTimer& operator=(const OriginWaitTimer&) = delete;
+
+private:
+    u64 start;
+    GpuWaitOrigins::Origin origin;
 };
 
 /// Constructed right after a draw takes the cache locks, destroyed right before it releases them.

@@ -281,7 +281,7 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 45> LINES{{
+const std::array<ExpectedLine, 46> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Work outcomes:", Level::Medium, Group::Work},
@@ -309,6 +309,7 @@ const std::array<ExpectedLine, 45> LINES{{
     {"Native storage windows (7.9.19):", Level::Full, Group::Storage},
     {"Sample segments (7.5.32):", Level::Medium, Group::Queries},
     {"Back thread waits:", Level::Basic, Group::Perf},
+    {"GPU waits off the back thread by origin (GW,", Level::Full, Group::Held},
     {"Vulkan worker:", Level::Basic, Group::Perf},
     {"Split drains by caller", Level::Medium, Group::Split},
     {"GPU-written command lists (15.13):", Level::Basic, Group::Split},
@@ -460,7 +461,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 7}, {"2", Level::Medium, 18}, {"3", Level::Full, 45}}}) {
+             {{"1", Level::Basic, 7}, {"2", Level::Medium, 18}, {"3", Level::Full, 46}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
@@ -950,4 +951,136 @@ TEST_CASE("BackStats levels: the macro memory read simulation line follows the f
     CHECK(Has(Window(), "Macro memory read simulation (MD-0,"));
     NewGame("3");
     shared.macro_reads.pages.store(0);
+}
+
+TEST_CASE("BackStats levels: the GPU waits by origin line follows the back thread waits, only with its group or level "
+          "(draw-path-plan 13)",
+          "[back-stats][gpu-waits]") {
+    namespace W = GpuWaitOrigins;
+    NewGame("3");
+    W::Take(shared.gpu_waits);
+    // One window of ten seconds on a clock of 3000 ticks per microsecond (after Age).
+    const auto origin = [](W::Origin o) -> W::Cell& { return shared.gpu_waits.scheduler[static_cast<size_t>(o)]; };
+    origin(W::Origin::Fence).count.store(1270);
+    origin(W::Origin::Fence).ticks.store(60'000'000);
+    origin(W::Origin::Present).count.store(50);
+    origin(W::Origin::Present).ticks.store(180'000'000);
+    origin(W::Origin::BufferCache).count.store(10);
+    origin(W::Origin::Other).count.store(90);
+    shared.gpu_waits.sync[2][0].count.store(30);
+    shared.gpu_waits.sync[2][0].ticks.store(45'000'000);
+    shared.gpu_waits.sync[Core::Hardware::NUM_CPU_CORES][1].count.store(70);
+    shared.gpu_waits.sync[Core::Hardware::NUM_CPU_CORES][1].ticks.store(90'000'000);
+    std::vector<std::string> lines = Window();
+    std::string line = Find(lines, "GPU waits off the back thread by origin (GW,");
+    REQUIRE_FALSE(line.empty());
+    size_t position = 0;
+    while (position < lines.size() && lines[position].rfind("Back thread waits:", 0) != 0) {
+        ++position;
+    }
+    REQUIRE(position + 1 < lines.size());
+    CHECK(lines[position + 1] == line);
+    CHECK(line.find('\n') == std::string::npos);
+    const auto close_to = [](const std::string& text, int expected) { return std::abs(std::stoi(text) - expected) <= 5; };
+    std::smatch cells;
+    REQUIRE(std::regex_search(line, cells, std::regex{"fence \\(InnerFence::Wait\\) ([0-9.]+)/s ([0-9]+) us/s, presentation "
+                                                      "\\(vk_swapchain.cpp\\) ([0-9.]+)/s ([0-9]+) us/s, buffer cache runtime "
+                                                      "\\(BufferCacheRuntime::Wait\\) ([0-9.]+)/s ([0-9]+) us/s, other ([0-9.]+)/s "}));
+    CHECK(std::abs(std::stod(cells[1]) - 127.0) <= 1.5);
+    CHECK(close_to(cells[2], 2000));
+    CHECK(std::abs(std::stod(cells[3]) - 5.0) <= 0.1);
+    CHECK(close_to(cells[4], 6000));
+    CHECK(std::abs(std::stod(cells[5]) - 1.0) <= 0.1);
+    CHECK(std::abs(std::stod(cells[7]) - 9.0) <= 0.2);
+    std::smatch rows;
+    REQUIRE(std::regex_search(line, rows, std::regex{"core 2 ([0-9.]+)/s ([0-9]+) us/s \\| ([0-9.]+)/s ([0-9]+) us/s"}));
+    CHECK(std::abs(std::stod(rows[1]) - 3.0) <= 0.1);
+    CHECK(close_to(rows[2], 1500));
+    CHECK(std::abs(std::stod(rows[3])) <= 0.1);
+    REQUIRE(std::regex_search(line, rows, std::regex{"other threads ([0-9.]+)/s ([0-9]+) us/s \\| ([0-9.]+)/s ([0-9]+) us/s"}));
+    CHECK(std::abs(std::stod(rows[3]) - 7.0) <= 0.2);
+    CHECK(close_to(rows[4], 3000));
+    // The window took them: the next one is empty. Out of the level the line is not printed but the counters are taken.
+    CHECK(origin(W::Origin::Fence).count.load() == 0);
+    CHECK(shared.gpu_waits.sync[2][0].ticks.load() == 0);
+    for (const char* value : {"1", "2"}) {
+        INFO(value);
+        NewGame(value);
+        origin(W::Origin::Present).count.store(5);
+        CHECK_FALSE(Has(Window(), "GPU waits off the back thread by origin"));
+        CHECK(origin(W::Origin::Present).count.load() == 0);
+    }
+    NewGame("1,held");
+    CHECK(Has(Window(), "GPU waits off the back thread by origin (GW,"));
+    NewGame("3");
+}
+
+TEST_CASE("BackStats waits: the origin timer counts by the scope, off the draw thread, only while its line prints "
+          "(draw-path-plan 13)",
+          "[back-stats][gpu-waits]") {
+    namespace W = GpuWaitOrigins;
+    const auto origin = [](W::Origin o) -> W::Cell& { return shared.gpu_waits.scheduler[static_cast<size_t>(o)]; };
+    const auto total = [&] {
+        u64 sum = 0;
+        for (size_t o = 0; o < W::OriginCount; ++o) {
+            sum += origin(static_cast<W::Origin>(o)).count.load();
+        }
+        return sum;
+    };
+    is_draw_thread = false;
+    NewGame("1");
+    W::Take(shared.gpu_waits);
+    {
+        // The basic level does not print the line: the scope and the timer do nothing.
+        const WaitOriginScope scope{W::Origin::Fence};
+        CHECK(wait_origin == W::Origin::Other);
+        const OriginWaitTimer timer;
+    }
+    CHECK(total() == 0);
+    NewGame("3");
+    W::Take(shared.gpu_waits);
+    {
+        const OriginWaitTimer plain; // no scope: the rest
+    }
+    CHECK(origin(W::Origin::Other).count.load() == 1);
+    {
+        const WaitOriginScope outer{W::Origin::Fence};
+        CHECK(wait_origin == W::Origin::Fence);
+        {
+            const WaitOriginScope inner{W::Origin::Present};
+            const OriginWaitTimer timer;
+        }
+        CHECK(wait_origin == W::Origin::Fence); // the inner scope gave it back
+        const OriginWaitTimer timer;
+    }
+    CHECK(wait_origin == W::Origin::Other);
+    CHECK(origin(W::Origin::Present).count.load() == 1);
+    CHECK(origin(W::Origin::Fence).count.load() == 1);
+    CHECK(origin(W::Origin::Other).count.load() == 1);
+    // The draw thread has its own counters (Wait(tick, also inside Finish)): not these.
+    is_draw_thread = true;
+    {
+        const WaitOriginScope scope{W::Origin::BufferCache};
+        const OriginWaitTimer timer;
+    }
+    is_draw_thread = false;
+    CHECK(origin(W::Origin::BufferCache).count.load() == 0);
+    // The time of the wait is counted.
+    {
+        const WaitOriginScope scope{W::Origin::BufferCache};
+        const OriginWaitTimer timer;
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    }
+    CHECK(origin(W::Origin::BufferCache).count.load() == 1);
+    CHECK(origin(W::Origin::BufferCache).ticks.load() > 0);
+    // A group asks for the line too.
+    NewGame("1,held");
+    W::Take(shared.gpu_waits);
+    {
+        const WaitOriginScope scope{W::Origin::Fence};
+        const OriginWaitTimer timer;
+    }
+    CHECK(origin(W::Origin::Fence).count.load() == 1);
+    W::Take(shared.gpu_waits);
+    NewGame("3");
 }

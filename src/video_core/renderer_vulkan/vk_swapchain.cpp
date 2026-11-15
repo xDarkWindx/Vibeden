@@ -188,6 +188,8 @@ bool Swapchain::AcquireNextImage() {
         wait_tick = (std::min)(wait_tick, scheduler.CurrentTick() - 1);
     }
 
+    // GW: the scheduler waits below, on whichever thread presents, are the presentation's.
+    const VideoCommon::BackStats::WaitOriginScope origin{VideoCommon::GpuWaitOrigins::Origin::Present};
     const auto wait_with_frame_pacing = [this, wait_tick] {
     switch (Settings::values.frame_pacing_mode.GetValue()) {
     case Settings::FramePacingMode::Target_Auto:

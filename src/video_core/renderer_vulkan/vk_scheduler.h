@@ -177,6 +177,7 @@ public:
                 VideoCommon::BackStats::is_draw_thread ? VideoCommon::BackStats::shared.wait_tick
                                                        : VideoCommon::BackStats::shared.wait_tick_other,
                 StatsQueued(), retained};
+            const VideoCommon::BackStats::OriginWaitTimer origin_timer; // GW: by origin, off the draw thread
             master_semaphore->Wait(tick);
         }
         if (Settings::values.use_speed_limit.GetValue() && target_fps > 0.0) {

@@ -75,9 +75,24 @@ LOCK_LINE = ('BackStats levels: the lock waits by guest core line prints per sec
              '(draw-path-plan 11.1)')
 ANSWERS = ('BackStats levels: the held write answers line prints the mirror hits and the verify counts, only with its '
            'group or level (draw-path-plan 11.3)')
+GW_LINE = ('BackStats levels: the GPU waits by origin line follows the back thread waits, only with its group or level '
+           '(draw-path-plan 13)')
+GW_TIMER = ('BackStats waits: the origin timer counts by the scope, off the draw thread, only while its line prints '
+            '(draw-path-plan 13)')
 READS = ('BackStats levels: the macro memory read simulation line follows the front macro writes, only with its group or '
          'level (draw-path-plan 14.1)')
 MUTATIONS = [
+    # draw-path-plan 13: the line is in the wrong level or the wrong group.
+    ('gw-line-basic', 'STATS_LINE(Held, Full, false, "{}",\n               GpuWaitOrigins::FormatGpuWaits',
+     'STATS_LINE(Perf, Basic, false, "{}",\n               GpuWaitOrigins::FormatGpuWaits', [PER_LEVEL, GW_LINE]),
+    ('gw-line-engine-group', 'STATS_LINE(Held, Full, false, "{}",\n               GpuWaitOrigins::FormatGpuWaits',
+     'STATS_LINE(Engine, Full, false, "{}",\n               GpuWaitOrigins::FormatGpuWaits', [PER_LEVEL, GW_LINE]),
+    # 13: the window's counters are read and put back (the next window repeats them).
+    ('gw-not-taken', 'GpuWaitOrigins::Take(shared.gpu_waits)',
+     '[&] { auto t = GpuWaitOrigins::Take(shared.gpu_waits); shared.gpu_waits.scheduler[1].count.store(t.scheduler[1].count); return t; }()',
+     [GW_LINE]),
+    # 13: rates over the clock of one second, not over the window.
+    ('gw-not-per-window', 'Take(shared.gpu_waits), seconds, ticks_per_us));', 'Take(shared.gpu_waits), 1.0, ticks_per_us));', [GW_LINE]),
     # draw-path-plan 14.1: the line is in the wrong level (it would print at the basic level) or the wrong group.
     ('reads-line-basic', 'STATS_LINE(Engine, Full, false, "{}",\n                   MacroReadSim::FormatMacroReads',
      'STATS_LINE(Perf, Basic, false, "{}",\n                   MacroReadSim::FormatMacroReads', [PER_LEVEL, READS]),
@@ -168,6 +183,13 @@ SELECTION_MUTATIONS = [
      '            selection.verify = selection.verify || part == "2";', [PARSER]),
 ]
 HEADER_MUTATIONS = [
+    # draw-path-plan 13: the origin timer runs without its line, counts the draw thread, or the scope sets without it.
+    ('gw-timer-not-gated', 'start{!is_draw_thread && WaitOriginProbes() ? Stamp() : 0}', 'start{!is_draw_thread ? Stamp() : 0}', [GW_TIMER]),
+    ('gw-timer-counts-draw-thread', 'start{!is_draw_thread && WaitOriginProbes() ? Stamp() : 0}', 'start{WaitOriginProbes() ? Stamp() : 0}', [GW_TIMER]),
+    ('gw-scope-not-gated', 'explicit WaitOriginScope(GpuWaitOrigins::Origin origin) : active{WaitOriginProbes()}',
+     'explicit WaitOriginScope(GpuWaitOrigins::Origin origin) : active{true}', [GW_TIMER]),
+    ('gw-scope-not-restored', '            wait_origin = previous;\n', '            (void)previous;\n', [GW_TIMER]),
+    ('gw-scope-origin-unused', '            wait_origin = origin;\n', '            (void)origin;\n', [GW_TIMER]),
     # 11.1: the two buckets change places in the table.
     ('locks-buckets-swapped',
      'by_core = &shared.core_locks[guest_core][0];\n            } else if (&counters_ == &shared.other_locks) {\n'
