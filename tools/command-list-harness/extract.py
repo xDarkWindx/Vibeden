@@ -34,6 +34,8 @@ Path(sys.argv[1]).write_text('''#include <atomic>
 #include "video_core/back_thread_stats.h"
 #include "video_core/list_diag/thread_mark.h"
 #include "core/policy_registry.h"
+#include "common/log_budget.h"
+#include "video_core/macro_read_md_memory.h"
 namespace Tegra::Engines {
 namespace {
 '''+function('u32 ReadNativeSemaphoreWord(')+'\n'+function('template <typename Func>\nvoid OnBack(')+'\n'+function('void DrainBack(')+'\n'+function('NativeAcquireFences::Mode AcquireFencesMode(')+'\n'+function('u32 ForceFencesForAcquire(')+'''

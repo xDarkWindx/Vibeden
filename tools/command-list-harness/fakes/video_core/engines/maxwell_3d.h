@@ -23,6 +23,7 @@ public:
         std::vector<u32> parameters;
         bool draw_pending{true}, instance_pending{true}, macro_wrote{};
     } state;
+    MemoryManager memory_manager;
     HarnessMacroEngine macro;
     HarnessDraw draw_manager;
     TuringMacroInterpreter native_interpreter;
@@ -43,6 +44,8 @@ public:
     }
     static bool FrontHandledOutsideDrawManager(u32) { return false; }
     bool ReadMacroMemory(u64,std::span<u32>) { throw std::runtime_error("unexpected macro DMA"); }
+    // MD: the notes of the front (the real ones are tested by tools/cq-harness and frame-stats-harness).
+    void NoteFrontEntry(VideoCommon::GpuSplit&,const u32*,u32,const u32*,u32) {}
     void FinishFrontMacro(Core::System&) {}
     void CallMethod(Core::System&,u32,u32,bool) override {}
     void CallMultiMethod(Core::System&,u32,const u32*,u32,u32) override {}

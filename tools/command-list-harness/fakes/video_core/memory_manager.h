@@ -17,6 +17,10 @@ class MemoryManager { public:
     u64 CommandMapGeneration() const { return generation; }
     std::shared_mutex* CommandMapMutex() { return &mutex; }
     bool IsMemoryDirty(u64,u64) const { return false; }
+    // MD (draw-path-plan 14.3): what the front's macro memory read asks of the manager.
+    bool IsFullyMappedRange(u64,u64) const { return true; }
+    void ReadBlockUnsafe(u64,void*,u64) const {}
+    void FlushRegion(u64,u64) const {}
     template<class T> T Read(u64 a) const { T value{}; std::memcpy(&value,data.data()+a,sizeof(T)); return value; }
 };
 }
