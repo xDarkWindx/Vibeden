@@ -19,7 +19,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | protótipo `entregue` como experimento com padrão `lock` (11.3; falta MSVC e o A/B no FE); desenho ainda sem revisor; medida por núcleo `entregue` (11.2) | 11 |
 | DT | arrays de tabela de textura em descriptor set próprio, guardado por array | `em desenho` (rascunho para o revisor) | 12 |
 | GW | medida: esperas de GPU fora da trás por origem e leituras do jogo que esperam a GPU | `aberto`; ao codador depois do protótipo de E2a | 13 |
-| MD | leituras de memória de macro sem o dreno (desenho próprio) | `em desenho`; antes, a simulação MD-0 (14.1), ao codador junto com GW | 14 |
+| MD | leituras de memória de macro sem o dreno (desenho próprio) | `em desenho` (rascunho para o revisor em 14); simulação MD-0 `com o codador` (14.1); depois o protótipo com padrão `drain` | 14 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -32,25 +32,8 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 - **Varia com a cena e com o jogo:** as tabelas de handle repetem os bytes em 100% dos downloads na sacada e em 0% na
   cabana (`findings.md`); o FE liga bancos de ~2.950 entradas. Nenhuma decisão daqui se apoia num jogo só.
 
-## 2. O que existe e o que falta
-
-Base conferida em `2c04ac55` (leitura estática, sem execução):
-
-- `TextureCache::VisitImageView`, em `texture_cache.h`, lê a TIC, consulta/cria a view e chama `PrepareImageView`.
-  A preparação delega a `PrepareImage`; a separação existe como funções, mas a resolução ainda dispara o efeito.
-- `GraphicsPipeline::ConfigureImpl`, em `vk_graphics_pipeline.cpp`, coordena caches, barreira pós-cópia, atualização
-  dos alvos e `CheckFeedbackLoop`. A chamada de `draw_coherence.Note` recebe hashes calculados nesse adaptador.
-- `draw_path_stats.h` já recebe valores e hashes sem conhecer Vulkan nem a função de hash. DP0 amplia esse núcleo;
-  `src/tests/video_core/draw_path_stats.cpp` e `tools/frame-stats-harness` já o exercitam.
-- `Common::SlotId`, em `common/slot_vector.h`, guarda índice, sem geração. DP1 precisa ampliar o armazenamento existente
-  de identidade, mantendo os caches como donos; não abre um gerenciador de recursos paralelo.
-- `MapGeneration`, em `map_generation.h`, carimba resultados derivados do mapeamento, mas documenta que **não elimina
-  a corrida herdada** entre escrita e leitura da tabela. Igualdade de geração não prova segurança de um ponteiro.
-
-O levantamento anterior de memos está em `speed-round.md` V10.2: derivar custa mesmo quando comparar acerta. É hipótese
-que a geração global de texturas invalide demais; DP0 mede. Os dez fatos distintos (bytes, descritor, mapeamento, vida
-na GPU, dependência, processamento, conclusão, publicação, invalidação e aposentadoria) de
-`future-optimizations-plan.md` 1 continuam distintos neste desenho.
+O levantamento "o que existe e o que falta" (rótulo 2) e os rascunhos de DP5 e de DP4/DP6 (rótulos 5 e 6) estão no
+registro; os itens seguem no quadro acima.
 
 ## 3. Princípios, e o mecanismo que cada um vira
 
@@ -126,36 +109,6 @@ A política efetiva chega como valor ao caso de uso; os círculos internos não 
 Adiado em 7.5 (o custo está nos draws com tabela e na cadeia, não na falta de memória do draw). O rascunho do
 mecanismo (três operações, testemunhas, onde mora, seções, conferência e política) está no registro, rótulos 4.1 a
 4.6; volta para cá se DP2 for retomado.
-
-## 5. Escritas de registrador em bloco (DP5)
-
-O pré-desenho e as cinco provas pedidas estão em `ocarina-walk-design.md` 5 ("Escritas de macro em bloco"): a frente
-junta as escritas de macro seguidas a registradores sem efeito de escrita numa entrada; a trás aplica sombra e flags
-de sujeira de cada uma, em ordem, sem chamada virtual nem o `switch`. Gatilhos continuam um a um. Comandos continuam
-exatos. O tamanho sai de DP0: escritas por macro, parcela fora da máscara de execução, tamanho das corridas e
-nanossegundos por entrada sem o que ela dispara (linhas `Front macro writes` e `Back thread ring by engine`).
-
-Aplicação das fronteiras propostas: classificar métodos reaproveita `front_method_class.h`; a frente monta dados de
-escritas, sem consultar caches/scheduler; o anel transporta o bloco; a trás aplica sombra, dirty e efeitos na ordem
-original. O desenho fechado define quem possui o bloco até o consumo e como ele é reutilizado. O núcleo que decide
-se uma corrida pode ser agrupada recebe métodos/valores; não inclui `GpuSplit`, motor concreto ou Vulkan. A extração
-não muda os donos das threads nem transforma gatilho em escrita simples.
-
-## 6. Custos fixos por draw (DP4 e DP6)
-
-Cada item fica no dono existente; o caso de uso só recebe o resultado. Nenhum filtro ou memo cria outra autoridade
-para dizer se memória está em dia, nem presume que uma nova alocação Vulkan preserva endereço antigo.
-
-- **`FlushCaching`:** 58 mil lotes por segundo, cada um com duas travas. Se a linha `Flush caching batches by origin`
-  mostrar que a maioria não toca imagem nem buffer registrado, um filtro negativo por página (o padrão de CQ4) antes
-  das travas.
-- **Uniformes:** cópia pulada quando os bytes são os da última cópia da mesma posição (linha `Fast uniform copies`,
-  campo `fast uniform bytes`); se o memo de binding falha por endereço novo, cache de tradução do endereço
-  (`gpu-contract-inventory.md` 7.9.37, P5).
-- **Chave do pipeline** recalculada só quando um registrador dela muda (`perf-ledger.md` 8.4, E4): risco de imagem, entra
-  com a comparação das duas chaves no modo `verify`.
-- **LRU** tocada uma vez por quadro (E7), se preservar a política de retenção do cache; não é regra do núcleo do draw.
-  Fatos fixos por pipeline calculados na criação (E6, CQ6), junto de DP2.
 
 ## 7. Etapas, portões e o que cada rodada decide
 
@@ -527,26 +480,46 @@ lá a frente consulta caches com a trás rodando, o que aqui não se faz (`AGENT
 valor exato de uma leitura é o da memória do jogo depois de (a) tudo o que foi mandado antes ter rodado na trás e
 (b) os caches terem descarregado o que guardam da faixa.
 
-**Ideia do mecanismo (a fechar depois da medida abaixo).** Só a frente decide, com dados dela:
-1. **Posições do anel:** cada entrada mandada tem posição (`GpuSplit::write_position`); a trás publica até onde rodou
-   (`consumed`). Já existem, e a espera até uma posição também (`WaitListCut`).
-2. **Escritas anotadas pela frente:** o que uma entrada escreve na memória do jogo quando a frente sabe a faixa: palavra
-   de upload de uniforme (`cb_data`: endereço do buffer mais o offset, com o valor) e report
-   (`report_semaphore.query`: 16 bytes no endereço do report). Entrada que escreve sem a frente saber onde (outros
-   motores, upload inline não linear, chamadas adiadas que escrevem) é escritor sem faixa. Dispatch de compute é
-   escritor de caches, com faixas que só a trás conhece.
-3. **Foto por página:** numa leitura drenada como hoje, a frente descarrega as páginas inteiras lidas (buffers e
-   reports pendentes) e guarda a posição. Uma leitura seguinte da mesma página não drena se nada mandado desde a foto
-   pode mudar os bytes lidos; se o que pode mudar é só upload de uniforme que cobre todas as palavras lidas, o valor
-   vem do próprio upload (encaminhamento).
-4. **Draws.** A pergunta que decide o ganho: um draw mandado depois da foto conta como escritor? No hardware a macro
-   lê a memória quando o processador de comandos passa por ela, sem esperar o pipeline dos draws anteriores; shader que
-   escreve storage só é visto por uma macro depois de uma espera de nível de host. Tratar o draw como não escritor é
-   fiel a esse modelo (hipótese: não foi provado em hardware). A alternativa estrita prova por programa que o draw não
-   escreve memória (fato publicado pela trás, chaveado pelos endereços de programa que a frente conhece), e trata
-   alvo de render pela faixa dos registradores.
-5. **Conferência:** um modo que, no acerto, também drena, relê e conta diferença, e a política
-   `macro_memory_reads = drain | snapshot` com `drain` selecionável.
+**Mecanismo (rascunho de desenho para o revisor; classe contrato: split e comandos).** Só a frente decide, com dados
+dela e com dois números que a trás já publica sem trava (`consumed` do anel e a geração do mapeamento).
+1. **Posição:** cada entrada mandada tem posição (`GpuSplit::CommandCapturePosition`).
+2. **Escritas anotadas, com faixa em endereço de dispositivo:** palavra de upload de uniforme (com o valor) e report
+   (16 bytes no endereço do report). **Escritor sem faixa:** qualquer outra entrada que a tabela de 14.2 classifique
+   como escrevendo memória do jogo ou fazendo um cache descarregar nela (outros motores, upload inline, chamadas
+   adiadas), mais dispatch de compute. Mudança de mapeamento (`MemoryManager::CommandMapGeneration` diferente da que
+   a foto guardou) e espera de nível de host (`wait_for_idle`, entrada de lista com bit de sync) derrubam todas as
+   fotos.
+3. **Foto por página de dispositivo:** numa leitura que drena, a frente (com a trás parada, como hoje) descarrega as
+   páginas inteiras lidas, buffers e reports pendentes, lê, e guarda a página com a posição e a geração do
+   mapeamento. Tabela pequena de tamanho fixo; sem lugar, não guarda.
+4. **Leitura seguinte, na ordem:** página sem foto, geração diferente, escritor sem faixa ou dispatch desde a foto,
+   ou escrita anotada sobre as palavras lidas que não seja upload cobrindo todas: caminho de hoje (dreno, descarga,
+   foto nova). Todas as palavras cobertas por uploads anotados desde a foto: o valor vem dos uploads. Nada disso: lê a
+   memória do jogo direto (`ReadBlockUnsafe`), sem dreno.
+5. **Draws não derrubam a foto.** Argumento: no hardware a macro lê quando o processador de comandos passa por ela,
+   sem esperar o pipeline dos draws anteriores; o que um shader escreve só é garantido à macro depois de uma espera
+   de nível de host, e essa derruba as fotos (item 2). O dreno de hoje entrega à macro dado mais novo do que o
+   hardware garante. **É hipótese sobre o hardware**: fica dita aqui para o revisor e o usuário decidirem; a
+   conferência do item 6 mede o caso em jogo.
+6. **Política L4** `macro_memory_reads = drain | verify | snapshot`, experimento declarado com padrão `drain` (nada
+   muda). `verify`: decide como `snapshot`, mas no acerto também drena, descarrega e relê, usa as palavras drenadas
+   (o jogo se comporta como em `drain`) e conta quantos acertos teriam dado palavras diferentes, com linha de log
+   limitada. `snapshot`: o mecanismo. Linha de estatística com leituras, acertos, encaminhadas e faltas por razão.
+
+**Donos, threads, lifetime, erro.** Todo o estado é da frente (posições, tabela de escritas, fotos), nasce e morre com
+o estado da frente do motor 3D e é limpo quando o split para. A frente não consulta cache nem scheduler fora da
+leitura que drena. Leitura fora de faixa mapeada: como hoje (falha da macro). W1 e P0 não são tocados.
+
+**O que não muda:** o que uma leitura drenada devolve; as outras razões de dreno (acquire, fence, lista); os caches.
+
+**Testes:** o núcleo de decisão é o cabeçalho puro de 14.1, estendido (mutações: ordem das razões, foto não refeita,
+encaminhar com palavra descoberta, geração ignorada, espera de host ignorada); caso de sequência com oráculo "o que a
+leitura sem dreno devolve é o que a drenada devolveria" num modelo de memória com uploads, reports e dispatch.
+
+**Medida e aceite (Windows):** Ocarina na sacada com `verify`: zero palavras diferentes e a taxa de acerto; depois
+`snapshot` contra `drain`: FPS, cauda, drenos de `macro memory` por segundo, imagem (oclusão por objeto: objetos que
+somem ou piscam seriam o sintoma). Os outros três jogos com `verify`. **O que derrubaria:** diferença no `verify`;
+objeto piscando com `snapshot`; taxa de acerto baixa.
 
 **O que os logs guardados da referência mostram (medido por ela; `logs/2026-11-12-noite-23e3908/anexo-fritchii-v5.8.4-gpu-profile.txt.gz`,
 Ocarina na vista da cabana, 41 a 42 FPS, ~1.780 draws por quadro):** 1,03 milhão de leituras de macro sem dreno contra

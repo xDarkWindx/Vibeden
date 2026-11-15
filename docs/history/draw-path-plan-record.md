@@ -542,3 +542,56 @@ Lock waits by guest core (11.1; OnCPUWrite | other): core 0 0/s 0 us/s | 0/s 0 u
   cronômetro ligado reexecutam o próprio binário por tag (`[lock-by-core]`).
 
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+## 2. O que existe e o que falta
+
+Base conferida em `2c04ac55` (leitura estática, sem execução):
+
+- `TextureCache::VisitImageView`, em `texture_cache.h`, lê a TIC, consulta/cria a view e chama `PrepareImageView`.
+  A preparação delega a `PrepareImage`; a separação existe como funções, mas a resolução ainda dispara o efeito.
+- `GraphicsPipeline::ConfigureImpl`, em `vk_graphics_pipeline.cpp`, coordena caches, barreira pós-cópia, atualização
+  dos alvos e `CheckFeedbackLoop`. A chamada de `draw_coherence.Note` recebe hashes calculados nesse adaptador.
+- `draw_path_stats.h` já recebe valores e hashes sem conhecer Vulkan nem a função de hash. DP0 amplia esse núcleo;
+  `src/tests/video_core/draw_path_stats.cpp` e `tools/frame-stats-harness` já o exercitam.
+- `Common::SlotId`, em `common/slot_vector.h`, guarda índice, sem geração. DP1 precisa ampliar o armazenamento existente
+  de identidade, mantendo os caches como donos; não abre um gerenciador de recursos paralelo.
+- `MapGeneration`, em `map_generation.h`, carimba resultados derivados do mapeamento, mas documenta que **não elimina
+  a corrida herdada** entre escrita e leitura da tabela. Igualdade de geração não prova segurança de um ponteiro.
+
+O levantamento anterior de memos está em `speed-round.md` V10.2: derivar custa mesmo quando comparar acerta. É hipótese
+que a geração global de texturas invalide demais; DP0 mede. Os dez fatos distintos (bytes, descritor, mapeamento, vida
+na GPU, dependência, processamento, conclusão, publicação, invalidação e aposentadoria) de
+`future-optimizations-plan.md` 1 continuam distintos neste desenho.
+
+## 5. Escritas de registrador em bloco (DP5)
+
+O pré-desenho e as cinco provas pedidas estão em `ocarina-walk-design.md` 5 ("Escritas de macro em bloco"): a frente
+junta as escritas de macro seguidas a registradores sem efeito de escrita numa entrada; a trás aplica sombra e flags
+de sujeira de cada uma, em ordem, sem chamada virtual nem o `switch`. Gatilhos continuam um a um. Comandos continuam
+exatos. O tamanho sai de DP0: escritas por macro, parcela fora da máscara de execução, tamanho das corridas e
+nanossegundos por entrada sem o que ela dispara (linhas `Front macro writes` e `Back thread ring by engine`).
+
+Aplicação das fronteiras propostas: classificar métodos reaproveita `front_method_class.h`; a frente monta dados de
+escritas, sem consultar caches/scheduler; o anel transporta o bloco; a trás aplica sombra, dirty e efeitos na ordem
+original. O desenho fechado define quem possui o bloco até o consumo e como ele é reutilizado. O núcleo que decide
+se uma corrida pode ser agrupada recebe métodos/valores; não inclui `GpuSplit`, motor concreto ou Vulkan. A extração
+não muda os donos das threads nem transforma gatilho em escrita simples.
+
+## 6. Custos fixos por draw (DP4 e DP6)
+
+Cada item fica no dono existente; o caso de uso só recebe o resultado. Nenhum filtro ou memo cria outra autoridade
+para dizer se memória está em dia, nem presume que uma nova alocação Vulkan preserva endereço antigo.
+
+- **`FlushCaching`:** 58 mil lotes por segundo, cada um com duas travas. Se a linha `Flush caching batches by origin`
+  mostrar que a maioria não toca imagem nem buffer registrado, um filtro negativo por página (o padrão de CQ4) antes
+  das travas.
+- **Uniformes:** cópia pulada quando os bytes são os da última cópia da mesma posição (linha `Fast uniform copies`,
+  campo `fast uniform bytes`); se o memo de binding falha por endereço novo, cache de tradução do endereço
+  (`gpu-contract-inventory.md` 7.9.37, P5).
+- **Chave do pipeline** recalculada só quando um registrador dela muda (`perf-ledger.md` 8.4, E4): risco de imagem, entra
+  com a comparação das duas chaves no modo `verify`.
+- **LRU** tocada uma vez por quadro (E7), se preservar a política de retenção do cache; não é regra do núcleo do draw.
+  Fatos fixos por pipeline calculados na criação (E6, CQ6), junto de DP2.
+
