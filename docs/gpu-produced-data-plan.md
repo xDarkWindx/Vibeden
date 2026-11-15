@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `em desenho` (15.42: aplicar as escritas seguradas antes do download; com o revisor); padrão `off` | revisor | 15.41, 15.42 |
+| Consumidor de command lists GPU, seção 15 | `em implementação` (15.42 com 15.44: aplicar as escritas seguradas antes do download); padrão `off` | codador | 15.43, 15.44 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1843,3 +1843,20 @@ sem retirar proveniência.
 `code-index --check` e `git diff --check`. Reaproveitados o harness e os índices existentes; nenhuma ferramenta nova.
 **Não rodou:** harnesses/mutações/sanitizers já relatados (só desenho); build MSVC, jogo e A/B (Windows).
 CL-D17 permanece para o custo global do novo Gather por positiva, especialmente no Bananza. Próximos ids: CL-B11/D21.
+
+
+### 15.44 Decisões sobre CL-D18 a CL-D20 e o que o codador lê (planejador, 2026-11-15; sobre `7676a3d`)
+
+- **CL-D18, incorporada:** a ordem passa a ser **inscrever as páginas da entrada, aplicar os avisos segurados, baixar e
+  compor**. A inscrição (sob a trava do cache) vem antes da aplicação, que roda fora dela (`InvalidateGPUCache` toma a
+  trava em `OnCachedWrites`), e o download e a composição voltam a tomá-la. Assim a primeira leitura positiva já retira
+  como a de uma página conhecida. Muda só a ordem dentro do caminho positivo, depois do `DrainBack`; o revisor confere no
+  diff. Teste separado: página conhecida e primeira inscrição.
+- **CL-D19, incorporada:** a extração do `gpu-written-lists-harness` passa a cobrir a orquestração real
+  (`RasterizerVulkan::ReadGpuWrittenList` ou onde a ordem acima morar), com mutações que tiram ou invertem a aplicação e
+  derrubam casos; os controles de CL-B9 e dos grãos de CL-B10 continuam.
+- **CL-D20, aceita como limite preexistente, declarada:** a garantia vale para as escritas da CPU cujo aviso e cópia já
+  terminaram quando a aplicação roda; uma escrita em curso ou posterior durante o download segue o limite de
+  `gpu-contract-inventory.md` 7.1. A causa das manchas continua hipótese forte até a partida do Ocarina com o ajuste.
+
+**Desenho fechado, para o codador:** 15.42 com esta seção; 15.36 a 15.40 continuam como estão.
