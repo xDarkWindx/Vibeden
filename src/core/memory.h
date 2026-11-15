@@ -198,6 +198,11 @@ public:
      */
     u32 Read32(Common::ProcessAddress addr);
 
+    /// Reads an aligned 32-bit value atomically (a compare-and-swap that never swaps), for a ring index the guest
+    /// writes from another core. False when the address is unaligned or unmapped. Ported from zortos293/lichii e30c43d
+    /// for the hardware audio codec (hwopus command 100).
+    bool Read32Acquire(Common::ProcessAddress addr, u32& value);
+
     /**
      * Reads a 64-bit unsigned value from the current process' address space
      * at the given virtual address.
