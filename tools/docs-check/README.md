@@ -17,7 +17,7 @@ python3 -I tools/docs-check/test_docs_check.py
   that writes the section replacing them.
 - `plan docs/<doc>.md [--apply]` is the bulk rule used on 2026-11-14: dated reports, reviews, requests and readings
   that are not the last two of their item and that the plan, a handoff or the inbox does not point at.
-- `--commits` checks the limits of `AGENTS.md` 3 (subject up to 100 characters, body up to 6 lines, trailers apart).
+- `--commits` checks the limits of `AGENTS.md` 3 (subject up to 150 characters, body up to 6 lines, trailers apart).
 - `--tighten` lowers each size budget above the default to the doc's size: a budget only goes down.
 - `budgets.tsv`: one row per path (max KiB, max bytes of a line, first line the line budget applies to); `docs/*.md` is
   the default for a project doc with no row. `inherited.txt`: the docs kept from Eden, which have no budget and no row.

@@ -398,7 +398,7 @@ def tighten():
     return 0
 
 
-SUBJECT_MAX = 100
+SUBJECT_MAX = 150
 BODY_MAX_LINES = 6
 TRAILER = re.compile(r'^(Co-Authored-By|Claude-Session|Signed-off-by|Origin|Ported-from):', re.IGNORECASE)
 

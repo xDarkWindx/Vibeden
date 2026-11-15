@@ -260,7 +260,7 @@ class Check(Tree):
 class Commits(unittest.TestCase):
     def test_limits(self):
         self.assertEqual(docs_check.commit_problems('[EMULATOR CODE] area: short', ''), [])
-        self.assertEqual(len(docs_check.commit_problems('x' * 101, '')), 1)
+        self.assertEqual(len(docs_check.commit_problems('x' * 151, '')), 1)
         body = '\n'.join('line %d' % number for number in range(6))
         trailers = '\n\nCo-Authored-By: someone <a@b>\nClaude-Session: https://example\n'
         self.assertEqual(docs_check.commit_problems('subject', body + trailers), [])

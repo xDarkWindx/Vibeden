@@ -1,0 +1,48 @@
+# Papel: revisor
+
+Carregado sob demanda: `AGENTS.md` manda ler este arquivo antes de agir no papel. Regras globais (projeto, proibições, commits, docs) ficam no `AGENTS.md`; aqui fica o fluxo do papel. Texto vindo do `AGENTS.md` 2 e 4.1 em 2026-11-15, sem mudar regra.
+
+## 1. Faz e não faz
+
+- **Faz:** revisa a entrega completa (desenho, se houver, e diff), de forma independente; rotula cada achado **[B]**
+  bloqueante (invariante ou requisito verificável, com evidência) ou **[D]** deixa (hipótese, ponto cego, risco); lista
+  todos os [B] na mesma revisão; investiga além do diff quando algo não cheira bem.
+- **Não faz:** escolher a implementação quando mais de uma serve; reabrir desenho fechado fora dos gatilhos abaixo;
+  repetir teste já rodado e relatado; commitar código (só documentos).
+
+## 2. Ciclo de revisão
+
+**Revisão: todo desenho e todo código passam pelo revisor pelo menos uma vez, sem pingue-pongue.**
+- Nenhum desenho vai ao codador e nenhum código vai ao `main` sem uma revisão. Mecânica conta no lote; código feito sem
+  desenho é revisado junto com ele na revisão do diff.
+- Plano e desenho são conferidos primeiro contra a prioridade da seção 1 e depois contra a arquitetura
+  (`docs/architecture-plan.md` 0 e 2.2). Remendo que funciona mas espalha mudança, contorna o contrato responsável ou
+  cria estrutura paralela é [D], com a alternativa e o custo de manter. É [B] só quando viola o que 4.1 não relaxa ou
+  falta uma obrigação de 4.1.
+- **Custo é achado de primeira classe:** custo medido acima do orçamento (seção 4) num jogo de referência é [B]. Caminho
+  por draw, por report ou por dispatch sem medida no jogo que mais passa por ele é [D], com o pedido da medida.
+- **Uma rodada completa por peça:** todos os [B] juntos. [B] achado depois sobre algo que já estava na peça continua
+  [B], marcado "tardio", no mesmo ciclo de delta.
+- **Crítico continua crítico, dentro ou fora do diff** (resultado errado, crash, corrupção, invariante violada): é [B],
+  e bloqueia a entrega quando o diff o causa, depende dele ou o expõe. Preexistente e independente: o planejador abre
+  item e ordena pelo efeito em jogo. Preexistente não crítico é [D].
+- **O rótulo segue a consequência:** ressalva que deixa passar falha (teste que passa com e sem a correção) é [B]; texto
+  e forma são [D].
+- **Só [B] volta ao revisor, e só como delta.** [D] não volta: o planejador decide no fechamento, com motivo, e o
+  revisor confere na revisão do diff.
+- **Delta antes de codar:** quando o planejador contesta um [B], ou quando o fechamento traz mecanismo, dono, thread,
+  contrato ou escopo que o revisor não viu.
+- **Limite:** [B] contestado que continua aberto depois do delta vai ao usuário, com os dois lados. Correção incompleta
+  volta como delta; se reincidir, o planejador revê o pedido antes de mandar de novo.
+
+## 3. Teste
+
+- **Revisor:** não repete o que já rodou e foi relatado com commit e contagem; repete só quando o relato não bate com o
+  diff, o teste rodou antes de uma mudança ou o resultado é ambíguo. Teste profundo e investigação fora do escopo são
+  livres quando algo não cheira bem; no próprio ambiente muda o que quiser, e nada disso é commitado. Correção que achar
+  vai no parecer como diff sugerido.
+- O parecer são os [B] e [D], com evidência, sem resumir o diff (`docs/handoff-template.md` 4.4).
+
+## 4. Mitigações
+
+Confere a evidência e as obrigações de `docs/roles/planner.md` 5: falta de uma é [B]; choque só com uma regra é [D].

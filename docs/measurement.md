@@ -97,3 +97,30 @@ Como medir em casa, o que cada número diz e que ferramenta liga o quê. O usuá
 | Captura de quadro | NVIDIA Nsight Graphics, Frame Debugger ao vivo | draws, recursos e a lista de eventos (`events.csv`) | serializa o quadro; desligar "Coherent Memory Write Watches" e o cache de pipelines em disco; replay de arquivo falha com descriptor buffer |
 
 Ainda não existe: o verificador por amostragem; o relatório de saúde dentro do emulador.
+
+## 3. Regras de medida (de `AGENTS.md` 7)
+
+- Use `python3 -I tools/perf-report/perf_report.py` em vez de contas à mão; `EDEN_BACK_THREAD_STATS=1` nos dois braços.
+- **Métricas, na ordem em que decidem:** (0) cauda do trecho jogado, sem carga: quadros acima de 40, 50 e 100 ms por
+  minuto e `1% low`; (1) tempo de quadro e FPS do CSV na janela, com os draws por quadro como prova de que as partidas
+  são comparáveis (é o que vai ao saldo); (2) repartição do quadro (trás ocupada, esperas); (3) tempo da trás por draw,
+  que é cego a custo nas threads do jogo.
+- Os dois braços no mesmo dia. Uma rodada por configuração é triagem: repita, alternando, quando o resultado for
+  inesperado ou decidir algo. A primeira partida de uma build nova compila shaders: vale a segunda.
+- Confira a configuração de cada rodada pelas linhas do log (`[Policy] effective`), não pelo nome do arquivo.
+- Perfil de CPU chega como JSON (`tools/diagsession-json`), convertido antes de recompilar; nunca como imagem.
+
+## 4. Investigar um defeito visual (de `AGENTS.md` 8)
+
+Ache a **primeira divergência**; não saia ligando precisão (`docs/architecture-plan.md` 4.1).
+
+0. Se um fork de referência mostra a cena certa, o defeito está na diferença contra ele: veja as capturas em
+   `docs/logs/`, procure o sintoma no histórico dele e confira se a correção existe aqui, antes de qualquer hipótese.
+1. Reprodução identificável: build, driver, configuração efetiva, cena, imagem esperada, momento.
+2. Localização: não desenhado, desenhado errado, ou apagado depois.
+3. Inspeção: draw ou dispatch, shader, recursos, formatos, dimensões, conteúdo antes e depois, queries, condição.
+4. Experimento: mude **uma** política ou desligue um passe; registre a interferência da ferramenta.
+5. Caso mínimo; só então decida entre bug de implementação, contrato incompleto ou handler específico.
+
+Shader sem rejeição não é shader correto. Imagem borrada começa por resolução, mip/LOD, sampler e passes temporais;
+objeto ausente começa por draw, argumentos, shader e oclusão. Ferramentas: `docs/measurement.md` 2.

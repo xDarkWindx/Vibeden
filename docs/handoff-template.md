@@ -189,7 +189,7 @@ Uma linha na tabela da área, até 400 bytes: `| <pergunta, como alguém a procu
 ### 4.8 Mensagem de commit
 
 ```text
-[EMULATOR CODE] <área>: <o que mudou>            (uma linha, até 100 caracteres; a marca só em commit que toca src/)
+[EMULATOR CODE] <área>: <o que mudou>            (uma linha, até 150 caracteres; a marca só em commit que toca src/)
 
 <por que, se o assunto não diz>                   (opcional; até 6 linhas no total)
 Symptom: <o que se veria no jogo ou no log se este commit fosse o culpado>

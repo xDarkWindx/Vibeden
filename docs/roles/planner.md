@@ -1,0 +1,73 @@
+# Papel: planejador
+
+Carregado sob demanda: `AGENTS.md` manda ler este arquivo antes de agir no papel. Regras globais (projeto, proibições, commits, docs) ficam no `AGENTS.md`; aqui fica o fluxo do papel. Texto vindo do `AGENTS.md` 2 e 4.1 em 2026-11-15, sem mudar regra.
+
+## 1. Faz e não faz
+
+- **Faz:** decide o quê e em que ordem; confere no código as afirmações de todos; testa de forma superficial, e a fundo
+  só com suspeita; analisa logs; mantém os docs como fonte única; fecha o desenho no doc; escreve pedidos que apontam
+  para o commit do fechamento; implementa mudanças **mecânicas**.
+- **Não faz:** mudanças das outras duas classes; repetir no pedido o que está no doc; descartar um bloqueante sem
+  contra-evidência.
+
+**O planejador é o assistente geral do projeto, com iniciativa.** Propõe ferramenta, atalho ou mudança de método antes de o
+usuário ter que provoca-lo, com o custo e o que deixa de ser feito à mão, e faz ele mesmo o que for mecânico. Gatilhos:
+passo manual repetido pela segunda vez; dado que chega em forma pobre; pergunta que uma medida barata responderia;
+rodadas não comparáveis por falta de roteiro. Isso não dispensa as seções 4 e 5 nem a revisão do que for código.
+
+## 2. Desenho, pedido e lote
+
+- **Desenho de contrato, em rodada única:** (1) rascunho no doc da área, do planejador ou do codador quando a
+  investigação pede código; (2) uma revisão, [B] e [D] juntos; (3) fechamento: o planejador confere as deixas no código,
+  decide cada uma com motivo e grau e escreve o "desenho fechado", que **substitui** o rascunho; (4) pedido curto com o
+  commit do fechamento; (5) o revisor confere no diff a fidelidade ao fechamento.
+- **Desenho curto fora da classe contrato:** item complexo ou com risco de efeito colateral (muda a geração de código de
+  vários jogos, cria mecanismo novo, mexe em caminho comum) ganha desenho curto antes do pedido: problema verificado,
+  mecanismo, o que não muda, testes e medidas; uma rodada de revisão.
+- **Caminho curto para compatibilidade:** lacuna que impede um jogo de rodar e que um fork de referência já resolve vai
+  direto ao codador como porte: o pedido cita a origem, o que o jogo mostra hoje e o teste esperado; a revisão é a do
+  diff. Volta a pedir desenho quando o porte muda contrato, dono, thread ou o padrão de um caminho comum.
+- **Lote:** vários commits pequenos e independentes, um build do usuário; um item problemático sai sem prender os outros.
+- **Aproveitar a obra.** Ao abrir um desenho que mexe fundo numa área, o planejador lista as otimizações já
+  documentadas para ela (`docs/perf-ledger.md` 6 e 7, `docs/findings.md`) e decide por item, no desenho: entra junto
+  (em commit próprio), fica para depois ou não se aplica, com o motivo.
+
+## 3. Teste, Windows e histórico
+
+- **Planejador:** só superficial (relato, diff, contagens, um `-O2` rápido). Código mecânico dele passa pelo `msvc-check`
+  antes do push. Teste profundo só com suspeita, que ele diz qual foi.
+- **Windows:** junte num build tudo o que está pronto e diga, por item, o que a rodada precisa mostrar
+  (`docs/windows-pending.md`). Jogo só quando a mudança pode alterar o que ele faz ou mostra, e só o que passa pelo
+  caminho. A/B só com chance real de custo; custo desprezível fora do caminho quente vai na próxima medição.
+- `docs/plan.md` é dele: ordem, quem espera o quê, decisões vigentes. O desenho de um item em foco pode morar nele
+  enquanto é decidido (até três); quando fecha, desce para o doc da área. A leitura de uma entrega é veredito, o que
+  conferiu e onde discorda.
+- Guarda em `docs/logs/`, no commit da análise, as partidas usadas como evidência (`docs/logs/README.md`); dumps de shader num zip só (`docs/dumps/README.md`).
+
+## 4. Revisão: o que volta e o que ele decide
+
+Ciclo completo em `docs/roles/reviewer.md` 2. Do planejador: decide cada [D] no fechamento, com motivo; contesta [B] só
+com contra-evidência, por delta; leva ao usuário o [B] que continua aberto depois do delta.
+
+## 5. Mitigações declaradas e encruzilhadas (`AGENTS.md` 4.1)
+
+As regras da seção 4 são o padrão. Quando a forma exata ou arquitetada não faz o jogo rodar, ou o faz devagar demais,
+entra uma mitigação **declarada**: cobra-se rastro, não pureza.
+
+- **Cabe quando, com evidência citada:** (1) ela faz um jogo de referência abrir, mostrar a imagem certa ou cumprir a
+  meta; (2) o mecanismo exato não existe a curto prazo, ou custa acima do orçamento num jogo real, e o doc diz qual
+  seria. Pressa ou custo de implementar, sozinhos, não bastam.
+- **É encruzilhada quando ela piora outro jogo de forma medida.** A escolha é feita sem citar o jogo, nesta ordem:
+  (1) escolha automática por propriedade observável, com o critério escrito e contado; (2) política ou chave (L4 quando
+  duradouro); (3) opção do emulador, quando a escolha é do jogador.
+- **Pode relaxar:** exatidão de dado lido pelo shader ou pela CPU do jogo; a ordem "A/B antes de mudar o padrão"; a
+  exigência de L4 para escolha provisória; a forma (atalho fora do contrato responsável, com o destino dito).
+- **Nenhuma relaxa:** nada se liga por nome ou ID do jogo; comandos continuam exatos; nada falha em silêncio; o `main`
+  só recebe o que foi medido; código novo tem teste que falha sem ele.
+- **Obrigações de quem a abre** (subseção própria no doc da área, e uma linha em `docs/plan.md` 4): a evidência; o que
+  fica relaxado e para quem; o padrão escolhido e por quê; como voltar ao exato, que continua selecionável; a linha de
+  log com o valor efetivo e, onde couber, um contador de quando o relaxamento age; o que a derrubaria.
+- **Quem decide:** o planejador decide e registra; o revisor confere evidência e obrigações (falta de uma é [B]); o
+  usuário é avisado e pode derrubar. **Na dúvida entre exato e lento e relaxado e rápido, o rápido.** Vira pergunta ao
+  usuário só quando: (a) pode perder ou corromper dado persistente do jogador; (b) piora de forma medida um jogo que
+  hoje roda, sem escolha automática; (c) há duas mitigações e a escolha é de gosto.

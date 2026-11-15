@@ -6,6 +6,36 @@ Mapa dos docs do projeto: **um assunto, um doc, uma linha aqui**. O estado de ca
 da área. Um rótulo de seção que não está no doc está em `history/<doc>-record.md`, com o mesmo rótulo. Doc novo só para
 assunto novo, com a linha aqui (`AGENTS.md` 10; `tools/docs-check` confere).
 
+### Regras de uso dos docs e dos índices (de `AGENTS.md` 10)
+
+- **Índices: consulte antes, atualize no mesmo commit.** Ninguém cria, procura ou pesquisa sem passar pelo índice, e
+  ninguém deixa o índice para depois.
+
+  | Índice | Consulte antes de | Entra | Sai ou muda |
+  | --- | --- | --- | --- |
+  | `docs/README.md` (docs, por área) | abrir, procurar ou criar um doc | doc novo: linha na área, motivo no commit | doc apagado, renomeado ou fundido: a linha sai ou muda; doc que o código cita não se apaga |
+  | `docs/findings.md` (o que já se sabe) | pesquisar em fork, código, log ou web; abrir um desenho | pesquisa ou medida concluída: uma linha na área (`handoff-template.md` 4.7) | resposta que mudou: a linha é reescrita; resposta que caiu: ganha "**retirada:**" e o motivo, não se apaga |
+  | `docs/code-index.md` (código nosso) | criar arquivo, estrutura, teste, harness ou ferramenta | arquivo nosso criado em `src/` ou `tools/` (`code_index.py --skeleton` dá a linha) | arquivo apagado ou renomeado |
+  | `docs/logs/INDEX.md` (partidas guardadas) | reler ou pedir uma rodada | gerado por `logs_index.py --check` ao guardar a partida | idem, ao tirar |
+
+  Conferem: `python3 -I tools/docs-check/docs_check.py --check` (docs e índice de docs) e
+  `python3 -I tools/code-index/code_index.py --check`, os dois sem `PROBLEM` antes do push.
+- **Concluiu, tira, no mesmo commit que conclui.** O histórico é o git e o registro; texto vivo só tem o que está aberto.
+  - Handoff: entrega feita, pedido atendido, parecer dado e rodada analisada saem. Handoff não lista o que já foi feito.
+  - `docs/plan.md`: item concluído sai da ordem; decisão que deixou de valer sai (vai a "Retirado" só se ainda engana).
+  - `docs/inbox/<papel>.md`: um pedido por vez; o planejador o tira ao ler a entrega ou o parecer.
+  - `docs/windows-pending.md`: o item validado sai no commit da análise. `docs/backlog.md`: o item que ganha pedido sai.
+  - Quadro do doc da área: a linha do item muda de estado; item `encerrado` fica com uma linha e o resto vai ao registro.
+- **Sobrescrever, não acrescentar.** Seção nova que substitui outra (desenho fechado sobre rascunho, relato novo sobre o
+  anterior, parecer sobre parecer) manda a substituída para o registro **no mesmo commit**:
+  `python3 -I tools/docs-check/docs_check.py archive docs/<doc>.md <rótulo>...` move para
+  `docs/history/<doc>-record.md` sem mudar texto nem rótulo. No doc ficam, por item: o problema, o desenho fechado, o
+  último relato e o último parecer. Rótulo não se renumera: o código e os outros docs o citam, e um rótulo que não está
+  no doc está no registro dele.
+- **Tetos conferidos** (`tools/docs-check/budgets.tsv`; `docs_check.py --check` antes do push de qualquer commit de
+  doc): tamanho por doc e por linha. Doc acima do teto não recebe texto antes de ceder outro ao registro. Um teto só
+  desce (`--tighten`, do planejador, ao consolidar).
+
 ### Comece aqui
 
 | Doc | Para quê |
@@ -50,6 +80,7 @@ assunto novo, com a linha aqui (`AGENTS.md` 10; `tools/docs-check` confere).
 
 | Pasta | O que é |
 | --- | --- |
+| `roles/` | o fluxo de cada papel (`planner.md`, `reviewer.md`, `coder.md`), lido antes de agir no papel |
 | `history/` | registros `<doc>-record.md` (seções movidas, mesmos rótulos), pareceres e relatos antigos, `agents-record.md` (as regras com data e autor) |
 | `logs/` | partidas guardadas das rodadas do Windows (`INDEX.md`, `README.md`) |
 | `dumps/` | dumps de shader do usuário, um zip só (`README.md`) |
