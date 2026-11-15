@@ -89,9 +89,9 @@ desenho fechado, não decide escopo, e para em lacuna de contrato. O fluxo de ca
   falha num jogo real ou estoura o orçamento.
 - **Forks primeiro, pela ponta mais nova (última tag ou branch de release)**, depois de `docs/findings.md` e
   `docs/perf-ledger.md` 6. Porte próprio quando toca contrato, dono, thread ou padrão existente; em bloco quando é
-  praticamente independente; o commit e o arquivo citam a origem. Só leitura: `zortos293/lichii`,
-  `Djihads80/eglantine`, `Eglantine-Community/Eglantine`, e as cópias `xDarkWindx/xFritchx` (`main`) e
-  `xDarkWindx/xLichx` (`nx2`), que pedem `add_repo` (`docs/reference/README.md`). Lichii: generalista, compara
+  praticamente independente; **sempre melhorado** em desempenho e desenho (`docs/roles/coder.md` 2). Só leitura:
+  `zortos293/lichii`, `Djihads80/eglantine`, `Eglantine-Community/Eglantine`, as cópias `xDarkWindx/xFritchx` (`main`)
+  e `xDarkWindx/xLichx` (`nx2`), que pedem `add_repo` (`docs/reference/README.md`). Lichii: generalista, compara
   primeiro e vence em conflito. Fritchii: referência de imagem do Ocarina; o que só existe nele é conferido antes
   (pode ser ajuste por título). **Referência não é teto:** remendo por título, fora da arquitetura, acima do orçamento
   ou inexistente, desenha-se aqui e o doc diz o que a referência faz e por que não foi seguida.

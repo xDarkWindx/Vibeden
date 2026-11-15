@@ -26,7 +26,9 @@ rodadas não comparáveis por falta de roteiro. Isso não dispensa as seções 4
   mecanismo, o que não muda, testes e medidas; uma rodada de revisão.
 - **Caminho curto para compatibilidade:** lacuna que impede um jogo de rodar e que um fork de referência já resolve vai
   direto ao codador como porte: o pedido cita a origem, o que o jogo mostra hoje e o teste esperado; a revisão é a do
-  diff. Volta a pedir desenho quando o porte muda contrato, dono, thread ou o padrão de um caminho comum.
+  diff. Volta a pedir desenho quando o porte muda contrato, dono, thread ou o padrão de um caminho comum. O pedido já
+  lista as melhorias de desempenho (e, se houver adaptação, de desenho) que o planejador viu no código da referência
+  (`docs/roles/coder.md` 2); o codador pode acrescentar outras dentro do código portado.
 - **Lote:** vários commits pequenos e independentes, um build do usuário; um item problemático sai sem prender os outros.
 - **Aproveitar a obra.** Ao abrir um desenho que mexe fundo numa área, o planejador lista as otimizações já
   documentadas para ela (`docs/perf-ledger.md` 6 e 7, `docs/findings.md`) e decide por item, no desenho: entra junto

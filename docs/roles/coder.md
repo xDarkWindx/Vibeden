@@ -18,4 +18,11 @@ Carregado sob demanda: `AGENTS.md` manda ler este arquivo antes de agir no papel
   do desenho e o motivo, lacuna decidida, o que foi tentado e não serviu, surpresa, número medido. **Não descreva o
   código em prosa.** A leitura do planejador é veredito, o que conferiu e onde discorda. O parecer do revisor são os (`docs/handoff-template.md` 4.2.)
 - Uma linha no `docs/history/validation-log.md` por entrega (até 600 bytes), escrita depois do último rebase.
-- Porte: o commit e o arquivo citam a origem (repositório e SHA); o relato diz o que ficou como suposição.
+- Porte: o commit (corpo) e o arquivo citam a origem (repositório e SHA); o relato diz o que ficou como suposição.
+- **Porte já entra melhorado** (AGENTS.md 4; usuário, 2026-11-15), mesmo sem pedido: alocação ou cópia por
+  chamada, lock ou busca evitáveis, trabalho repetido por draw ou por quadro, o que `docs/perf-ledger.md` 6 e 7 listam
+  para a área; com adaptação, também o desenho (política ou consumidor de estrutura existente, no contrato
+  responsável). Dentro do código portado isso é parte do porte, não ajuste de passagem; fora dele, a regra de sempre.
+  Porte fiel num commit e cada melhoria no seu, quando separáveis (bissecção; o teste mostra que a melhoria não muda o
+  resultado). Melhoria que muda contrato, dono, thread ou padrão de caminho comum: pare e reporte (pede desenho). O
+  relato diz o que difere da referência e por quê.
