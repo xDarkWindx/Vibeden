@@ -16215,6 +16215,40 @@ TEST_CASE("Native uniform-handle array sampling keeps layer x y operands and the
     REQUIRE(copies.back() == std::pair<u32, u32>{23U, mask == 3 ? 251U : 250U});
 }
 
+TEST_CASE("Native uniform-handle 3D sampling keeps x y z operands and the uniform handle", "[native-shader]") {
+    // Real word 12067f60 50000417 0c9e0703 (PRAGMATA compute 1ae1c05100@7c0): dimension 2 (3D), x/y R18/R19, z R23,
+    // handle UR4, LZ, RGB into R6, R7 and R3.
+    const std::array<Native, 2> input{{{{0x12067f60, 0x50000417, 0x0c9e0703, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    std::vector<std::pair<u32, u32>> copies;
+    u32 samples{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::BindlessImageSampleExplicitLod) {
+            ++samples;
+            REQUIRE(inst.Flags<IR::TextureInstInfo>().type.Value() == Shader::TextureType::Color3D);
+            REQUIRE(inst.Arg(0).Inst()->Arg(0).Reg() == IR::Reg{216 + 4});
+            const auto* coords = inst.Arg(1).Inst();
+            REQUIRE(coords->GetOpcode() == IR::Opcode::CompositeConstructF32x3);
+            for (u32 i = 0; i < 3; ++i)
+                REQUIRE(coords->Arg(i).Inst()->Arg(0).Inst()->Arg(0).Reg() == IR::Reg{250 + i});
+            REQUIRE(inst.Arg(2).F32() == 0.0f);
+        }
+        REQUIRE(inst.GetOpcode() != IR::Opcode::BindlessImageSampleImplicitLod);
+        if (inst.GetOpcode() == IR::Opcode::SetRegister && inst.Arg(1).Inst()->GetOpcode() == IR::Opcode::GetRegister)
+            copies.emplace_back(static_cast<u32>(inst.Arg(0).Reg()), static_cast<u32>(inst.Arg(1).Inst()->Arg(0).Reg()));
+    }
+    REQUIRE(samples == 1);
+    // x and y from the aligned pair, z from Rb, then the three results to Rd, Rd + 1 and the second destination.
+    const std::vector<std::pair<u32, u32>> expected{{250, 18}, {251, 19}, {252, 23}, {6, 250}, {7, 251}, {3, 252}};
+    REQUIRE(copies == expected);
+    // The (x, y) pair must be aligned, as for the cube form.
+    auto odd = input;
+    odd[0].words[0] = (odd[0].words[0] & 0x00ffffffU) | (19U << 24);
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(odd));
+}
+
 TEST_CASE("Native uniform-handle sampling refuses array operands beyond the reserve", "[native-shader]") {
     const u32 layer = GENERATE(223U, 255U);
     const std::array<Native, 2> input{{{{0x18172f60U | (layer << 24), 0xb0000821U, 0x089e01ff, 0}}, VertexTransform.back()}};
