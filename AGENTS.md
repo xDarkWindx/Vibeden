@@ -8,7 +8,7 @@ tarefa pede (seção 9). Quem decidiu cada regra, quando e por qual caso: `docs/
 
 - Emulador experimental derivado do Eden (e do yuzu), mantido por um usuário só, com agentes.
 - Jogos de referência: **Fire Emblem: Fortune's Weave** (FE, `04007EF01F8AE000`); **Donkey Kong Bananza**
-  (`040074A01BF12000`, até a caverna); **Pokopia** (`0400A3A01EE4C000`, leve, limitado a 60 FPS); **The Legend of Zelda:
+  (`040074A01BF12000`, na caverna); **Pokopia** (`0400A3A01EE4C000`, leve, limitado a 60 FPS); **The Legend of Zelda:
   Ocarina of Time (64-bit)** (Ocarina, `0400486024DEC000`, nativo do Switch 2, cena 3D depois do save).
 - Máquina do usuário: Windows, Ryzen 7 5700X, RTX 5060 Ti 16 GB, MSVC. **A nuvem não roda o jogo.**
 - **Prioridade: velocidade e compatibilidade vencem arquitetura rígida.** O projeto se mede por jogo que abre, mostra a
@@ -29,7 +29,7 @@ tarefa pede (seção 9). Quem decidiu cada regra, quando e por qual caso: `docs/
 
 | Papel | Faz | Não faz |
 | --- | --- | --- |
-| Planejador | Decide o quê e em que ordem; confere no código as afirmações de todos; testa de forma superficial, e a fundo só com suspeita; analisa logs; mantém os docs como fonte única; fecha o desenho no doc; escreve pedidos que apontam para o commit do fechamento; implementa mudanças **mecânicas** | Mudanças das outras duas classes; repetir no pedido o que está no doc; descartar um bloqueante sem contra-evidência |
+| Planejador | É o assistente geral do projeto. Decide o quê e em que ordem; confere no código as afirmações de todos; testa de forma superficial, e a fundo só com suspeita; analisa logs; mantém os docs como fonte única; fecha o desenho no doc; escreve pedidos que apontam para o commit do fechamento; implementa mudanças **mecânicas** | Mudanças das outras duas classes; repetir no pedido o que está no doc; descartar um bloqueante sem contra-evidência |
 | Revisor | Revisa a entrega completa (desenho, se houver, e diff), de forma independente; rotula cada achado **[B]** bloqueante (invariante ou requisito verificável, com evidência) ou **[D]** deixa (hipótese, ponto cego, risco); lista todos os [B] na mesma revisão; investiga além do diff quando algo não cheira bem | Escolher a implementação quando mais de uma serve; reabrir desenho fechado fora dos gatilhos abaixo; repetir teste já rodado e relatado; commitar código (só documentos) |
 | Codador | Implementa e verifica pelo desenho fechado no git; decide lacunas locais (nome, lugar de um helper, forma de um teste) e as registra na entrega; para no fim de cada entrega | Decidir escopo; ajustes "de passagem"; preencher lacuna de contrato (thread, dono, lifetime, erro, escopo): para e reporta com `arquivo:linha` |
 
@@ -49,7 +49,7 @@ passa o caminho, não o texto. Dois papéis não editam os mesmos arquivos ao me
   delega a modelo mais barato.
 
 **O planejador é o assistente do projeto, com iniciativa.** Propõe ferramenta, atalho ou mudança de método antes de o
-usuário sentir a falta, com o custo e o que deixa de ser feito à mão, e faz ele mesmo o que for mecânico. Gatilhos:
+usuário ter que provoca-lo, com o custo e o que deixa de ser feito à mão, e faz ele mesmo o que for mecânico. Gatilhos:
 passo manual repetido pela segunda vez; dado que chega em forma pobre; pergunta que uma medida barata responderia;
 rodadas não comparáveis por falta de roteiro. Isso não dispensa as seções 4 e 5 nem a revisão do que for código.
 
@@ -138,7 +138,7 @@ de padrão.
 - `logs`: caixa de correio das rodadas do Windows (`vibeden.ps1 logs -Push`); só o script do usuário escreve nele.
 - Não abrir pull request sem o usuário pedir.
 - **Mensagem de commit** (em inglês; `docs_check.py --commits <base>..<head>` confere):
-  - assunto de uma linha, até 100 caracteres: `área: o que mudou`. Commit que toca `src/` começa com
+  - assunto de uma linha, até 150 caracteres: `área: o que mudou`. Commit que toca `src/` começa com
     `[EMULATOR CODE] `, para o `git bisect` manual do usuário;
   - corpo opcional, até 6 linhas, só com o **porquê** que o assunto não diz e o **sintoma** que apontaria para este
     commit. Em porte, a origem (repositório e SHA);
@@ -150,7 +150,7 @@ de padrão.
 - O histórico veio do eden-fefw (arquivado): os SHAs citados nos docs existem aqui.
 
 ## 4. Regras do projeto
-
+- *Todo plano, desenho e código deve seguir os princípios do projeto:* Uma engine gráfica rápida, segura, estável e maleável nasce da separação estrita entre armazenamento de dados, lógica e orquestração: a velocidade vem de dados contíguos em cache (DOD/ECS), alocadores de memória customizados e paralelismo por tarefas (Job Systems); a segurança é garantida substituindo ponteiros crus por Generational Handles e isolando simulação e renderização via snapshots imutáveis; a estabilidade depende de um Render Graph declarativo, simulação em fixed timestep e recursos de fallback contra falhas de ativos; e a maleabilidade se concretiza com configurações orientadas a dados (data-driven), uma RHI enxuta para abstrair APIs gráficas e sistemas sem estado que viabilizam hot-reloading seguro em tempo real.
 - **Nunca ligar uma correção pelo nome ou pelo ID do jogo.** Uma descoberta vira regra geral do hardware, no contrato
   responsável, com teste.
 - **Sugestão e perfil por jogo são permitidos; caminho de código por jogo não.** Nesta ordem: (1) sugestão por
@@ -159,7 +159,7 @@ de padrão.
   ativo e de onde veio; nenhum `if` por jogo; jogo que só funciona com um perfil continua com o defeito aberto.
 - **Um padrão muda com A/B medido.** No `dev` pode mudar antes, quando é o que faz um jogo rodar ou cumprir a meta; o A/B
   fica devido antes do `main`.
-- **Orçamento de desempenho** (`docs/perf-ledger.md`): um item pode custar até 5% e o saldo até 10%, em tempo de quadro,
+- **Orçamento de desempenho** (`docs/perf-ledger.md`): um item pode custar até 3% e o saldo até 10%, em tempo de quadro,
   **em cada jogo de referência que passa pelo caminho**. É cumulativo contra uma **âncora fixa** por jogo: todo item com
   custo medido lança a sua linha no ledger, no commit da análise. Com o saldo acima de 10% num jogo, nada que custe nele
   vai ao `main`. A âncora só sobe (ganho não vira folga); só o usuário a rebaixa. Mecanismo exato que passa do orçamento
