@@ -193,7 +193,20 @@ inline constexpr std::array<Machine::Mode, 2> kGpuWrittenListsModes{{
      "consumed (counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); kept selectable"},
     {"off", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 16> kEntries{{
+// docs/draw-path-plan.md 11 (E2a), a declared experiment: who answers "held" to a guest write on a page the GPU modified.
+// "lock" (the default) is the behaviour before: RasterizerVulkan::OnCPUWrite takes the buffer cache lock and asks
+// BufferCache::OnCPUWrite; the mirror below is not kept at all. "mirror" keeps in the buffer cache a lock-free bitmap, one
+// bit per 4 KiB device page, that is set only for a page the tracker reports GPU-modified, inside a registered buffer
+// and not a list page of gpu_written_lists; a guest write whose pages all have the bit is held without the lock (the
+// same Collect follows); anything else takes the lock as before. The per-core last page (last_address) is not used in
+// "mirror". Read once by the buffer cache and by Memory. No alias.
+inline constexpr std::array<Machine::Mode, 2> kHeldWriteAnswerModes{{
+    {"lock", "compat", ""},
+    {"mirror", "experimental",
+     "experiment: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock "
+     "owed before main"},
+}};
+inline constexpr std::array<Machine::Entry, 17> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -224,6 +237,7 @@ inline constexpr std::array<Machine::Entry, 16> kEntries{{
     {"native_acquire_fences", kNativeAcquireFencesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"vk_pipeline_cache", kVkPipelineCacheModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"gpu_written_lists", kGpuWrittenListsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"held_write_answer", kHeldWriteAnswerModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -255,6 +269,8 @@ struct Snapshot {
     VkPipelineCacheOwner vk_pipeline_cache;
     /// gpu_written_lists: true for "cut" (docs/gpu-produced-data-plan.md 15.13), false for "off".
     bool gpu_written_lists_cut;
+    /// held_write_answer: true for "mirror" (docs/draw-path-plan.md 11), false for "lock".
+    bool held_write_answer_mirror;
 };
 
 template <class Reader>
@@ -302,9 +318,10 @@ Snapshot Resolve(Reader&& reader) {
                                                 : resolution.selected[14].mode == 1 ? VkPipelineCacheOwner::Driver
                                                                                     : VkPipelineCacheOwner::App;
     const bool gpu_written_lists_cut = resolution.selected[15].mode == 0;
+    const bool held_write_answer_mirror = resolution.selected[16].mode == 1;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
-            depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut};
+            depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
