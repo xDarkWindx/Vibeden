@@ -4278,6 +4278,70 @@ TEST_CASE("Native formatted surface stores to a 1D array read x and the layer fr
 }
 
 
+// Kirby Air Riders forms (dump of 2026-11-15): the words are real; the comments say which program and offset.
+TEST_CASE("Native global atomic adds apply their signed immediate byte offset", "[native-shader]") {
+    struct Form { std::array<u32, 3> words; u32 dest, data; s32 offset; bool uniform; };
+    const auto form = GENERATE(
+        Form{{0xff2f79a8, 0xfffff82f, 0x081ee144}, 47, 47, -8, true},  // 12a32f6400: R47 = ATOM.ADD [UR4 - 8], R47
+        Form{{0xff0379a8, 0x000004ff, 0x081ee14a}, 3, 255, 4, true},   // R3 = ATOM.ADD [UR10 + 4], RZ (an atomic read)
+        Form{{0x1c1f03a8, 0x000004ff, 0x001ee100}, 31, 255, 4, false}); // P0 R31 = ATOM.ADD [R28:R29 + 4], RZ
+    const std::array<Native, 2> input{{{{form.words[0], form.words[1], form.words[2], 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const u64 base = 0x1'2345'6780ULL;
+    const u32 pair = form.uniform ? (form.words[2] & 0x3fU) == 4 ? 216U + 4 : 216U + 10 : 28U;
+    ScalarNativeMachine machine;
+    machine.predicates[0] = true;
+    machine.regs[pair] = static_cast<u32>(base);
+    machine.regs[pair + 1] = static_cast<u32>(base >> 32);
+    if (form.data != 255) machine.regs[form.data] = 5;
+    const u64 target = base + static_cast<u64>(static_cast<s64>(form.offset));
+    machine.global[base] = 0x1111;
+    machine.global[target] = 100;
+    machine.Execute(block);
+    REQUIRE(machine.regs[form.dest] == 100);
+    REQUIRE(machine.global[target] == (form.data == 255 ? 100U : 105U));
+    REQUIRE(machine.global[base] == 0x1111);
+    // Maxwell ATOM keeps 20 signed bits of the offset: one beyond them stays refused.
+    auto far = input;
+    far[0].words[1] = (far[0].words[1] & 0xffU) | (0x080000U << 8);
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(far));
+}
+
+TEST_CASE("Native wide local spills move every word and keep an aliased address until the last load", "[native-shader]") {
+    // 64-bit STL (P0, 12a32f6400: [RZ + 0x90] from R28:R29), 128-bit STL ([RZ + 0x10] from R8..R11), and the LDL.64 of
+    // 12b74ac900@2c00 whose address register is its own first destination (R94:R95 = [R94 + 0x90]); LDL's 0x00300a00
+    // carries the eviction hint of its 32-bit form.
+    const u32 load_hint = GENERATE(0U, 0x00200000U);
+    const std::array<Native, 4> input{{
+        {{0xff000387, 0x0000901c, 0x00100a00, 0}},
+        {{0xff007387, 0x00001008, 0x00100c00, 0}},
+        {{0x5e5e7983, 0x00009000, 0x00100a00U | load_hint, 0}},
+        VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block, false, 0x400);
+    ScalarNativeMachine machine;
+    machine.predicates[0] = true;
+    for (u32 reg = 0; reg < 16; ++reg) machine.regs[reg] = 0x100 + reg;
+    machine.regs[28] = 0xaaa;
+    machine.regs[29] = 0xbbb;
+    machine.regs[94] = 0x10; // the load reads bytes 0xa0 and 0xa4
+    machine.local[0xa0 / 4] = 0x4444;
+    machine.local[0xa4 / 4] = 0x5555;
+    machine.Execute(block);
+    REQUIRE(machine.local[0x90 / 4] == 0xaaa);
+    REQUIRE(machine.local[0x94 / 4] == 0xbbb);
+    for (u32 word = 0; word < 4; ++word) REQUIRE(machine.local[0x10 / 4 + word] == 0x108 + word);
+    REQUIRE(machine.regs[94] == 0x4444);
+    REQUIRE(machine.regs[95] == 0x5555);
+    // An unaligned pair stays refused.
+    auto odd = input;
+    odd[0].words[1] = 0x0000901d;
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(odd));
+}
+
 TEST_CASE("Native predicated predicate copies retain their guard and source", "[native-shader]") {
     const std::array<Native, 2> input{{{{0x0000281c, 0, 0x01f0f070, 0}}, VertexTransform.back()}};
     const auto lowered = Shader::Ampere::LowerToMaxwell(input);

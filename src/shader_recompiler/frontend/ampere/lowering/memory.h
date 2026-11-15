@@ -204,17 +204,42 @@ inline Outcome LowerGlobalStore(Context& ctx) {
     return Outcome::Lowered;
 }
 
-/// 0x387, 0x983: Scalar local spills with register-relative byte offsets.
+/// STL's and LDL's data registers: bits 73-75 are the memory size (4 B32, 5 B64, 6 B128, as LDG/STG); a pair or a
+/// quad for the wide accesses, one register otherwise.
+inline u32 LocalMemoryCount(const Instruction& insn) {
+    return insn.Bits(73, 3) == 5 ? 2 : insn.Bits(73, 3) == 6 ? 4 : 1;
+}
+
+/// 0x387, 0x983: Scalar local spills with register-relative byte offsets, of 32, 64 or 128 bits.
 inline Outcome LowerLocalMemory(Context& ctx) {
     const bool store = ctx.opcode == 0x387;
     const u32 data = store ? ctx.Reg(32) : static_cast<u32>(ctx.dest);
+    // The 64- and 128-bit forms (Kirby Air Riders: word 2 0x00100a00 and 0x00100c00, and LDL's 0x00300a00 with the
+    // eviction hint its 32-bit form already has) go out as one 32-bit access per register: local memory is the lane's
+    // own, so the split is not observable, and the 32-bit access is the proven one.
+    const u32 size_bits = ctx.insn.words[2] & ~(store ? 0U : 0x00200000U);
+    const u32 words = size_bits == 0x00100a00U ? 2U : size_bits == 0x00100c00U ? 4U : 1U;
+    const s32 displacement = static_cast<s32>(ctx.insn.Bits(40, 24) << 8) >> 8;
     if ((store && ctx.insn.Bits(16, 8)) || (!store && ctx.insn.Bits(32, 8)) ||
-        (data >= ctx.program.reserved_register && data != 255) ||
-        (ctx.insn.Bits(40, 24) & 3) ||
-        (ctx.insn.words[2] != 0x00100800U && (store || ctx.insn.words[2] != 0x00300800U)))
+        (data != 255 && (data + words - 1 >= ctx.program.reserved_register || (data & (words - 1)))) ||
+        (ctx.insn.Bits(40, 24) & 3) || (words > 1 && displacement > 0x7fffff - static_cast<s32>((words - 1) * 4)) ||
+        (words == 1 && ctx.insn.words[2] != 0x00100800U && (store || ctx.insn.words[2] != 0x00300800U)))
         return ctx.Fail("native local scalar spill mode");
-    ctx.Emit((store ? MaxwellOp::Stl : MaxwellOp::Ldl) | ctx.predicate |
-         data | (u64{ctx.Reg(24)} << 8) | (u64{ctx.insn.Bits(40, 24)} << 20) | (u64{4} << 48));
+    if (words == 1) {
+        ctx.Emit((store ? MaxwellOp::Stl : MaxwellOp::Ldl) | ctx.predicate |
+             data | (u64{ctx.Reg(24)} << 8) | (u64{ctx.insn.Bits(40, 24)} << 20) | (u64{4} << 48));
+        return Outcome::Lowered;
+    }
+    // A load whose address register is one of its own destinations (Kirby Air Riders: R94 = LDL.64 [R94 + 0x90])
+    // writes that word last, so every word reads the original address.
+    const u32 address = ctx.Reg(24);
+    const u32 last = !store && data != 255 && address >= data && address < data + words ? address - data : words - 1;
+    for (u32 index = 0; index < words; ++index) {
+        const u32 word = index == words - 1 ? last : index >= last ? index + 1 : index;
+        ctx.Emit((store ? MaxwellOp::Stl : MaxwellOp::Ldl) | ctx.predicate | (data == 255 ? 255U : data + word) |
+             (u64{address} << 8) |
+             (u64{static_cast<u32>(displacement + static_cast<s32>(word * 4)) & 0xffffffU} << 20) | (u64{4} << 48));
+    }
     return Outcome::Lowered;
 }
 
@@ -341,28 +366,35 @@ inline Outcome LowerSharedAtomic(Context& ctx) {
     return Outcome::Lowered;
 }
 
+/// ATOMG's immediate byte offset (bits 40..63, signed) as Maxwell ATOM's 20 signed bits at 28..47, which the
+/// translation adds to the address (atomic_operations_global_memory.cpp, addr_offset); ~0U when it does not fit.
+inline u32 GlobalAtomicOffset(const Instruction& insn) {
+    const s32 offset = static_cast<s32>(insn.Bits(40, 24) << 8) >> 8;
+    return offset < -0x80000 || offset > 0x7ffff ? ~0U : static_cast<u32>(offset) & 0xfffffU;
+}
+
 /// 0x3a8: [merge-atomg-reg] ATOMG.E.ADD.STRONG.GPU U32 through a register address pair, returning the old value.
 inline Outcome LowerGlobalAtomicAddRegister(Context& ctx) {
     // SM70 encoding: address 24..31 with the .E bit at 72, data 32..39, immediate offset 40..63,
     // type 73..75, ordering 76..79, no predicate output (81..83 = PT), operation 87..90 and no
-    // uniform-register addressing (bit 91). Only a zero offset and the captured ADD U32 form pass.
-    const u32 address = ctx.Reg(24), data = ctx.Reg(32);
-    if (address >= 254 || (address & 1) || data == 255 || ctx.insn.Bits(40, 24) ||
-        ctx.insn.words[2] != 0x001ee100)
+    // uniform-register addressing (bit 91). Only the captured ADD U32 form passes; RZ data (an atomic read, Kirby Air
+    // Riders) reads as zero in Maxwell ATOM too.
+    const u32 address = ctx.Reg(24), data = ctx.Reg(32), offset = GlobalAtomicOffset(ctx.insn);
+    if (address >= 254 || (address & 1) || offset == ~0U || ctx.insn.words[2] != 0x001ee100)
         return ctx.Fail("native global register atomic mode");
     ctx.Emit(MaxwellOp::Atom | ctx.predicate | ctx.dest | (u64{address} << 8) |
-        (u64{data} << 20) | (u64{1} << 48));
+        (u64{data} << 20) | (u64{offset} << 28) | (u64{1} << 48));
     return Outcome::Lowered;
 }
 
-/// 0x9a8: ATOMG.E.ADD.STRONG.GPU U32 through a uniform pointer.
+/// 0x9a8: ATOMG.E.ADD.STRONG.GPU U32 through a uniform pointer, with its immediate byte offset.
 inline Outcome LowerGlobalAtomicAddUniform(Context& ctx) {
-    const u32 address = ctx.UniformRegister(ctx.insn.Bits(64, 6));
-    if (ctx.insn.Bits(24, 8) != 255 || ctx.insn.Bits(40, 24) ||
+    const u32 address = ctx.UniformRegister(ctx.insn.Bits(64, 6)), offset = GlobalAtomicOffset(ctx.insn);
+    if (ctx.insn.Bits(24, 8) != 255 || offset == ~0U ||
         (ctx.insn.words[2] & ~0x3fU) != 0x081ee140 || address == ~0U || (address & 1))
         return ctx.Fail("native global atomic mode");
     ctx.Emit(MaxwellOp::Atom | ctx.predicate | ctx.dest | (u64{address} << 8) |
-        (u64{ctx.Reg(32)} << 20) | (u64{1} << 48));
+        (u64{ctx.Reg(32)} << 20) | (u64{offset} << 28) | (u64{1} << 48));
     return Outcome::Lowered;
 }
 
@@ -407,9 +439,9 @@ inline constexpr RegisterOperand GlobalLoadPairRegisters[]{Dst(16, &MemoryWidthC
 // STS: data at 32 (0x988 through a uniform address: Ra is RZ there), LDS: Rd; the address in Ra.
 inline constexpr RegisterOperand SharedStoreRegisters[]{Src(32, &MemoryWidthCount), Src(24)};
 inline constexpr RegisterOperand SharedLoadRegisters[]{Dst(16, &MemoryWidthCount), Src(24)};
-// STL and LDL: data at 32 or Rd, the address in Ra.
-inline constexpr RegisterOperand LocalStoreRegisters[]{Src(32), Src(24)};
-inline constexpr RegisterOperand LocalLoadRegisters[]{Dst(16), Src(24)};
+// STL and LDL: data at 32 (a pair or a quad for the wide STL) or Rd, the address in Ra.
+inline constexpr RegisterOperand LocalStoreRegisters[]{Src(32, &LocalMemoryCount), Src(24)};
+inline constexpr RegisterOperand LocalLoadRegisters[]{Dst(16, &LocalMemoryCount), Src(24)};
 inline constexpr RegisterOperand GlobalLoadRegisters[]{Dst(16, &MemoryWidthCount), Src(24, &AddressPairCount)};
 inline constexpr RegisterOperand GlobalStoreRegisters[]{Src(32, &MemoryWidthCount), Src(24, &AddressPairCount)};
 // ATOMG: result in Rd, data at 32; the address is a uniform pair.
