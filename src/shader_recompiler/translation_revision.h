@@ -58,7 +58,9 @@
 //   Translation 9 (records unchanged): a texture handle read as c[b][x << s] is an array with stride 1 << s, and the
 //     handle search does not look into a constant buffer read's address (docs/native-shader-gaps.md S18 D1, S18-B2):
 //     5 FE fragments that took their index's word as the handle now bind the array.
+//   Record 9 (Vulkan 48, OpenGL 26): REDUX under a vector predicate guard lowers (docs/native-shader-gaps.md S19.1): a
+//     PRAGMATA program of the dump archive that was refused lowers now.
 namespace Shader {
-inline constexpr u32 RECORD_REVISION = 8;
+inline constexpr u32 RECORD_REVISION = 9;
 inline constexpr u32 TRANSLATION_REVISION = 9;
 } // namespace Shader

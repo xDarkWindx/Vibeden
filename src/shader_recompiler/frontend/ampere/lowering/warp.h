@@ -133,18 +133,23 @@ inline Outcome LowerMatchAll(Context& ctx) {
     return Outcome::Lowered;
 }
 
-/// 0x3c4: REDUX.SUM/OR/MIN/MAX over the actual active lanes; bit 73 orders MIN/MAX as signed.
+/// 0x3c4: REDUX.SUM/OR/MIN/MAX over the actual active lanes; bit 73 orders MIN/MAX as signed. A vector predicate guard
+/// (PRAGMATA's @!P0 REDUX.MIN, S19.1; no reference lowers it) narrows the lanes to those it holds for: the ballot of the
+/// guard is the lane mask, the reduction runs unguarded into a scratch register, and the uniform result replaces the
+/// destination in every lane only when some lane took part (no lane, no write, as the guarded instruction).
 inline Outcome LowerWarpReduce(Context& ctx) {
     const u32 source = ctx.Reg(24);
     const u32 mode = ctx.insn.words[2] & ~0x200U;
     const bool minimum = mode == 0x10000, maximum = mode == 0x14000;
     const bool signed_order = ctx.insn.Bits(73, 1) != 0;
+    const bool guarded = ctx.native_predicate != 7;
     if (ctx.dest >= 63 || ctx.insn.words[1] || (mode != 0xc000 && mode != 0x4000 && !minimum && !maximum) ||
-        (signed_order && !minimum && !maximum) || ctx.native_predicate != 7)
+        (signed_order && !minimum && !maximum) || ctx.native_predicate == 15)
         return ctx.Fail("native warp sum mode");
     const u32 target = ctx.UniformRegister(static_cast<u32>(ctx.dest));
-    ctx.Emit(MaxwellOp::VotePt | ScratchA | (u64{7} << 39) | (u64{7} << 45) | (u64{1} << 48));
-    ctx.MovImm(target, minimum ? 0xffffffffU : 0U);
+    const u32 accumulator = guarded ? ScratchE : target;
+    ctx.Emit(MaxwellOp::VotePt | ScratchA | (u64{ctx.native_predicate} << 39) | (u64{7} << 45) | (u64{1} << 48));
+    ctx.Emit(MaxwellOp::Mov32ImmediatePtFullMask | accumulator | (u64{minimum ? 0xffffffffU : 0U} << 20));
     // A signed order is the unsigned one over values with the sign bit flipped: flip each lane's value on the way
     // in (so the inactive lanes' neutral element below stays 0 / ~0) and the result on the way out.
     const auto flip = [&](u32 reg) {
@@ -160,16 +165,20 @@ inline Outcome LowerWarpReduce(Context& ctx) {
         ctx.Emit(MaxwellOp::LopRegisterPt | ScratchB | (u64{ScratchB} << 8) | (u64{ScratchC} << 20) |
              (minimum ? (u64{1} << 40) | (u64{1} << 41) : 0) | (u64{7} << 48));
         if (mode == 0x4000) {
-            ctx.Emit(MaxwellOp::LopRegisterPt | target | (u64{target} << 8) |
+            ctx.Emit(MaxwellOp::LopRegisterPt | accumulator | (u64{accumulator} << 8) |
                  (u64{ScratchB} << 20) | (u64{1} << 41) | (u64{7} << 48));
         } else if (minimum || maximum) {
-            ctx.Emit(MaxwellOp::IMnmxRegisterPt | target | (u64{target} << 8) |
+            ctx.Emit(MaxwellOp::IMnmxRegisterPt | accumulator | (u64{accumulator} << 8) |
                  (u64{ScratchB} << 20) | (u64{7} << 39) | (u64{maximum} << 42));
         } else {
-            ctx.Emit(MaxwellOp::IAddRegisterPt | target | (u64{target} << 8) | (u64{ScratchB} << 20));
+            ctx.Emit(MaxwellOp::IAddRegisterPt | accumulator | (u64{accumulator} << 8) | (u64{ScratchB} << 20));
         }
     }
-    if (signed_order) flip(target);
+    if (signed_order) flip(accumulator);
+    // ICMP.NE: the destination takes the result when the ballot is not zero, else keeps its value.
+    if (guarded)
+        ctx.Emit(MaxwellOp::IcmpRegisterPt | target | (u64{accumulator} << 8) | (u64{target} << 20) |
+                 (u64{ScratchA} << 39) | (u64{5} << 49));
     return Outcome::Lowered;
 }
 

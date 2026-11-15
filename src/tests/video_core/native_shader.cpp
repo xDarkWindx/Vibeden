@@ -388,6 +388,7 @@ void ExecuteNativeWarp(IR::Block& block, u32 active,
                 case IR::Opcode::ULessThan: result[lane] = a < b; break;
                 case IR::Opcode::SLessThan: result[lane] = static_cast<s32>(a) < static_cast<s32>(b); break;
                 case IR::Opcode::IEqual: result[lane] = a == b; break;
+                case IR::Opcode::INotEqual: result[lane] = a != b; break;
                 case IR::Opcode::GetZeroFromOp: result[lane] = a == 0; break;
                 case IR::Opcode::LogicalAnd: result[lane] = a && b; break;
                 case IR::Opcode::LogicalNot: result[lane] = !a; break;
@@ -19107,4 +19108,56 @@ TEST_CASE("Native S19 general bindless sample refuses more values than R250..R25
     const auto refused = Shader::Ampere::LowerToMaxwell(ll, {}, false);
     REQUIRE_FALSE(refused);
     REQUIRE(refused.error == "native bindless sample mode");
+}
+
+TEST_CASE("Native S19 half-result samples keep every packed destination below the reserve", "[native-shader][native-s19]") {
+    // S19-B1: 29db7f60 3000062a 089e87ff (the reviewer's probe) is TEX.F16 RGB with the second destination RZ: (R, G) to
+    // Rd and (B, 0) to Rd + 1. With UR6 as the handle and spills on, the reserve starts at R220; a program is accepted
+    // only when every register it writes is below it (RGB and RGBA, the second destination RZ or R100).
+    for (const u32 mask : {7U, 15U})
+        for (const u32 second : {255U, 100U})
+            for (u32 rd = 216; rd < 220; ++rd) {
+                const std::array<Native, 2> input{{{{0x29007f60U | (rd << 16), 0x3000062a, 0x089e8000U | (mask << 8) | second, 0}},
+                                                   VertexTransform.back()}};
+                const auto lowered = Shader::Ampere::LowerToMaxwell(input, {}, true);
+                const u32 last_written = second == 255 ? rd + 1 : rd;
+                INFO("mask=" << mask << " second=" << second << " rd=" << rd << " error=" << lowered.error);
+                REQUIRE(static_cast<bool>(lowered) == (last_written < 220));
+            }
+}
+
+TEST_CASE("Native S19 guarded warp reduction counts only the lanes its guard holds for", "[native-shader][native-s19]") {
+    // S19.1: 080483c4 00000000 00010000 (PRAGMATA) is @!P0 REDUX.MIN UR4, R8; here the same guard on the sum, OR, MIN
+    // and MAX of 030573c4 (UR5 = R3, R221). P0 is set in the odd lanes, so the guard holds in the even ones: the
+    // reduction runs over the active even lanes, and the uniform result reaches every active lane, or no lane when
+    // no active lane takes part.
+    const u32 operation = GENERATE(0U, 1U, 2U, 3U);
+    std::array<Native, 2> input{{{{0x030583c4, 0, 0x0000c000, 0}}, VertexTransform.back()}};
+    if (operation == 1) input[0].words[2] = 0x4000;
+    if (operation == 2) input[0].words[2] = 0x10000;
+    if (operation == 3) input[0].words[2] = 0x14000;
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (u32 active : {1U, 0x80000000U, 0x80000001U, 0x55555555U, 0xaaaaaaaaU, 0xffffffffU}) {
+        std::array<std::array<u32, IR::NUM_REGS>, 32> registers{};
+        std::array<std::array<bool, 7>, 32> predicates{};
+        u32 sum = operation == 2 ? 0xffffffffU : 0U;
+        u32 taking_part = 0;
+        for (u32 lane = 0; lane < 32; ++lane) {
+            registers[lane][3] = 0xfffffff0U + lane * 17;
+            registers[lane][221] = 0xcafebeef;
+            for (u32 p = 0; p < 7; ++p) predicates[lane][p] = ((lane + p) & 1) != 0;
+            if (!(active & (1U << lane)) || predicates[lane][0]) continue;
+            taking_part |= 1U << lane;
+            sum = operation == 3 ? std::max(sum, registers[lane][3]) : operation == 2 ? std::min(sum, registers[lane][3])
+                : operation == 1 ? sum | registers[lane][3] : sum + registers[lane][3];
+        }
+        const auto original = predicates;
+        ExecuteNativeWarp(block, active, registers, predicates);
+        INFO("operation=" << operation << " active=" << std::hex << active);
+        REQUIRE(predicates == original);
+        for (u32 lane = 0; lane < 32; ++lane)
+            REQUIRE(registers[lane][221] == ((active & (1U << lane)) && taking_part ? sum : 0xcafebeef));
+    }
 }

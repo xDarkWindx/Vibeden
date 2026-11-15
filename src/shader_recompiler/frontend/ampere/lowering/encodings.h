@@ -70,6 +70,7 @@ inline constexpr u64 PSetpPt = PSetp | GuardPt;
 inline constexpr u64 P2RImmediate = 0x38e8000000000000ULL; ///< P2R (imm)
 inline constexpr u64 P2RImmediatePt = P2RImmediate | GuardPt;
 inline constexpr u64 R2PImmediate = 0x38f0000000000000ULL; ///< R2P (imm)
+inline constexpr u64 IcmpRegisterPt = 0x5b40000000000000ULL | GuardPt; ///< ICMP (reg): Rd = (Rc op 0) ? Ra : Rb, op at 49
 inline constexpr u64 SelImmediate = 0x38a0000000000000ULL; ///< SEL (imm); Rd = P ? Ra : imm, P at 39-42
 inline constexpr u64 R2PImmediatePt = R2PImmediate | GuardPt;
 inline constexpr u64 I2IRegister = 0x5ce0000000000000ULL; ///< I2I (reg)
