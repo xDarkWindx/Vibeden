@@ -495,17 +495,22 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                                        state.enabled, state.coarse, state.unsupported, writes);
     }
 
-    // docs/speed-round.md V10.3: the statistics' one read of the flag for the measures of this function (items 1 and
-    // 3); nothing below hashes or counts without it.
-    const bool measure = VideoCommon::BackStats::Enabled();
+    // docs/speed-round.md V10.3, statistics only; V10.7: each measure runs only when the line it feeds prints. Item 1
+    // and DP0 feed the two descriptors lines of the full level; item 3 the textures line of the full level.
+    using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
+    using BackStatsLevel = VideoCommon::BackStatsSelection::Level;
+    const bool measure_coherence = VideoCommon::BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full);
+    const bool measure_table_split = VideoCommon::BackStats::Probes(BackStatsGroup::Textures, BackStatsLevel::Full);
     // Item 3: the handles, resolve and push images spans before this draw adds to them.
     std::array<u64, VideoCommon::DrawPathStats::TexSpanCount> tex_spans_before{};
-    if (measure) {
-        auto& draw_stats = VideoCommon::BackStats::draw_thread;
-        draw_stats.uniform_bytes_hash = 0; // item 1, chained by BindHostStageBuffers
-        tex_spans_before = {draw_stats.draw[VideoCommon::BackStats::Handles],
-                            draw_stats.draw[VideoCommon::BackStats::Resolve],
-                            draw_stats.draw[VideoCommon::BackStats::PushImages]};
+    auto& probe_stats = VideoCommon::BackStats::draw_thread;
+    if (measure_coherence) {
+        probe_stats.uniform_bytes_hash = 0; // item 1, chained by BindHostStageBuffers
+    }
+    if (measure_table_split) {
+        tex_spans_before = {probe_stats.draw[VideoCommon::BackStats::Handles],
+                            probe_stats.draw[VideoCommon::BackStats::Resolve],
+                            probe_stats.draw[VideoCommon::BackStats::PushImages]};
     }
 
     // Kept between draws (ConfigureImpl does not nest): buffer-backed arrays add hundreds of
@@ -1305,7 +1310,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                                                                                      compact_fill.size()},
                                         compact_view_ids);
     }
-    if (measure) {
+    if (measure_coherence) {
         // V10.3 item 1 (docs/speed-round.md), statistics only: this draw against this pipeline's last one. Its cost (the
         // hashes) lands in the post configure span; the uniform bytes' hash in the stage buffers span.
         namespace DrawPathStats = VideoCommon::DrawPathStats;
@@ -1337,12 +1342,13 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             {handles_hash, banks_hash, bindings.uniform, bindings.storage,
              VideoCommon::BackStats::draw_thread.uniform_bytes_hash},
             VideoCommon::BackStats::shared.frame.load(std::memory_order_relaxed), !compact_blocks.empty());
+    }
+    if (measure_table_split) {
         // V10.3 item 3 (gate G1): what this draw added to the three spans, by whether it had a compact table.
-        auto& draw_stats = VideoCommon::BackStats::draw_thread;
-        draw_stats.table_split.Note(!compact_blocks.empty(), tex_spans_before,
-                                    {draw_stats.draw[VideoCommon::BackStats::Handles],
-                                     draw_stats.draw[VideoCommon::BackStats::Resolve],
-                                     draw_stats.draw[VideoCommon::BackStats::PushImages]});
+        probe_stats.table_split.Note(!compact_blocks.empty(), tex_spans_before,
+                                     {probe_stats.draw[VideoCommon::BackStats::Handles],
+                                      probe_stats.draw[VideoCommon::BackStats::Resolve],
+                                      probe_stats.draw[VideoCommon::BackStats::PushImages]});
     }
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::PostConfigure);
     if (IsBuilt() && !pipeline) {
