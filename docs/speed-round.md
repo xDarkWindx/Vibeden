@@ -7,15 +7,15 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | # | Item | Estado | Onde |
 | --- | --- | --- | --- |
 | V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=force|idle`) | `retirado` como ganho: `idle` quebra a imagem do Ocarina (o brilho varia); o padrão voltou a `force` (V1.5) | V1.1 a V1.5 |
-| V2 | **caminho de apagar imagem e vida da imagem apagada** (portes de `dbd9572a`, `3871de9d`; depois `75385e99`, `446c34aa`) | V2.1 `entregue` (`1f7e5ce5..3a2cc6d9`; espera revisão do diff e o build do usuário); V2.2 `aberto` | V2.1, V2.1.1 |
-| V3 | **pequenos e locais**: sem submit vazio (`c338269b`), `TickWork` com atômico (`bc83af56`), sem envio do alvo de profundidade limpo maior que a cor (`f93124a6`, EXP56), staging de upload mantido (`7d75f913`), sem `VkPipelineCache` próprio em NVIDIA e AMD (`70b39fe1`) | V3.1 `entregue` (`b31763e6..edd5bf71`; espera revisão do diff e o build do usuário): item 1 sem submit vazio `entregue`; item 2 `TickWork` com atômico `entregue`; item 3 staging mantido `entregue`; item 4 política `vk_pipeline_cache=auto\|driver\|app` `entregue`; EXP56 fica para desenho próprio; leitura do planejador em V3.3, roteiro da rodada em W | V3.1 a V3.3, W |
-| V4 | medida de carga e engasgo de shader (P7): o engasgo medido é a partida fria (V4.1, V4.2); medida por etapa, espera do Vulkan worker, compute, carga e atribuição na ferramenta | `entregue` (`b1456cd2..3ee5b043`; espera revisão do diff e o build do usuário) | V4.1 a V4.4 |
+| V2 | caminho de apagar imagem | V2.1 `aprovado`; validação de produto em W; V2.2 `aberto` | R.1; V2.1 |
+| V3 | submit vazio, TickWork, staging e cache Vulkan | `aprovado`; gates de produto em W; EXP56 fora | R.1; V3.1 |
+| V4 | medida de shaders e engasgo | `aprovado`; não é ganho de desempenho por si só | R.1; V4.4 |
 | V5 | fixar a frente e a trás cada uma num núcleo físico inteiro (`bcb57076`, `e9a04cc5`; só Windows) | `aberto`; ler o diff antes | V2 |
 | V6 | acquire conferido sem dreno (C-3 do mapa; pré-desenho em `ocarina-walk-design.md` 40) | `aberto` (V8.2, terceiro da ordem) | V8.2 |
-| V8 | **onde o tempo está na sacada**: perfil de CPU do `dev`, conferido contra o mapa do `perf-ledger.md`; o memo do tamanho contíguo sobrevive a um mapeamento que não o toca | V8.3 `entregue` (`4b07f817..87193816`; lido pelo planejador, V8.5; falta MSVC e a sacada) | V8.1 a V8.5 |
-| V9 | **espera forçada do acquire só quando há o que entregar** (modo `quiet` de `native_acquire_fences`; C-1 do mapa, a parte segura) | `entregue` (`5b15eb23..81b31c49`; lido pelo planejador, V9.3; padrão `force`; falta MSVC e a sacada) | V9.1 a V9.3 |
-| V10 | **o caminho do draw e as escritas de registrador**: 30 dos 42 ms da trás na sacada; draw persistente validado por épocas e macro aplicada em bloco | estudo feito (V10.2); medida `entregue` (V10.4: `d21af9cd..f0a53f8d`, seis dos sete itens; o item 7 parou numa lacuna de contrato; espera revisão do diff e a sacada com as estatísticas), antes do desenho do mecanismo; V10.7 `entregue` (V10.8) | V10.1 a V10.8 |
-| V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `entregue` (`4a82fe4d..e4b04c87`; espera revisão do diff e o build do usuário), fica na branch até o revisor ver (muda a regra de R1); passo 2 `aberto` | V7.1 a V7.4 |
+| V8 | memo do tamanho contíguo, V8.3 | `aprovado`; aceite de produto em W.2 | R.1; V8.4 |
+| V9 | acquire com quiet | `aprovado`; padrão force, aceite de quiet em W.2 | R.1; V9.2 |
+| V10 | medidas do draw e gates das sondas | V10.3 (6 itens) e V10.7 `aprovado`; item 7 e draw persistente ainda sem código/desenho aprovado | R.1; V10.10 |
+| V7 | duas revisões e compactação do cache | passo 1 `aprovado`; gates de produto em W.2; passo 2 `aberto` | R.1; V7.4 |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
 
 ## V1. Acquire nativo sem a espera forçada de fence
@@ -1542,136 +1542,6 @@ Na mesma partida, `EDEN_TEXTURE_TABLE_STATS=1` (contadores de banco que já exis
 draw com as estatísticas ligadas; declarado, e por isso os números de tempo dessa partida não valem como medida de
 velocidade. **Testes:** o que for puro (acumuladores, formatação) em cabeçalho com casos e mutações; `msvc-check`.
 
-### V10.4 Relato: a medida antes do desenho, seis dos sete itens (codador, 2026-11-14; `d21af9cd..f0a53f8d`)
-
-```text
-Item: V10.3. Commits: `d21af9cd` (cabeçalho puro e testes), `84c56d50` (item 5), `a493d769` (item 6), `923a8113` (item 1), `92fb43f3` (item 3), `bad9c134` (item 2), `f0a53f8d` (item 4) e o commit deste relato, branch `speed`, base `8a3b3bb2`. Relato: `speed-round.md` V10.4.
-Harnesses: frame-stats-harness run.sh: 114 casos / 6.306 asserções em -O2, TSan e ASan+UBSan (15 casos novos `[draw-path-stats]`, 215 asserções; eram 99 casos); storage-cache-harness run.sh: 30 casos, 18 execuções verdes (1.444 / 1.490 / 1.497 asserções por modo, as mesmas de V8.4); test_perf_report.py 34 verdes.
-Mutações: draw-path-mutants.sh 35 de 35 derrubadas por asserção, controle 0 de 15.
-msvc-check: msvc-check: 17 file(s): 17 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 1 non-C++ file(s) out of scope (base `8a3b3bb2`).
-Não compilou na nuvem: `vk_graphics_pipeline.cpp`, `vk_rasterizer.cpp`, os templates de `buffer_cache.h`, `memory_manager.cpp`, `maxwell_3d.cpp`, `gpu_split.cpp`, `dma_pusher.cpp`, `back_thread_stats.cpp` (todos com a sintaxe conferida pelo msvc-check; `BindGraphicsUniformBuffer` compila extraído no storage-cache-harness).
-Só o Windows confirma: build MSVC; as seis linhas novas numa partida da sacada do Ocarina com EDEN_BACK_THREAD_STATS=1 e EDEN_TEXTURE_TABLE_STATS=1.
-Custo esperado: com as estatísticas desligadas, uma leitura de Enabled() a mais por draw (ConfigureImpl), por cópia rápida de uniform, por upload de cbuf, por lote do FlushCaching e por InnerInvalidation; na frente, um desvio num bool do estado da frente por escrita de macro e por escrita direta do 3D. Com elas ligadas, hashes por draw (abaixo): os tempos dessa partida não valem como medida de velocidade.
-Lacunas locais decididas: abaixo.
-Parei por: item 7, lacuna de contrato (abaixo); o resto, fim da entrega.
-```
-
-**O que mudou (verificado no diff), por item.** Tudo atrás de `VideoCommon::BackStats::Enabled()`; nenhuma linha de log
-existente mudou de texto; cada linha nova sai no `Report` de `back_thread_stats.cpp` logo depois da linha do mesmo assunto.
-O cabeçalho puro é `video_core/draw_path_stats.h` (acumuladores e formatação de todas as linhas; testes em
-`src/tests/video_core/draw_path_stats.cpp`, hospedados no `frame-stats-harness`, com `draw-path-mutants.sh`). O hash é o
-`Common::CityHash64` (e `CityHash64WithSeeds` para encadear), que já estava na árvore e no próprio
-`vk_graphics_pipeline.cpp` (`NoteHandleTableBytes`); não há XXH3 na árvore.
-
-- **Item 5** (`84c56d50`), frente: `Maxwell3D::FrontWrite` passa a devolver o que fez com a escrita
-  (`DrawPathStats::WriteOutcome`: fora da máscara enviada, fora da máscara descartada por repetição, executável enviada,
-  executável deixada de fora pelo C-2, além dos registradores); o `emit` de `FrontRunMacro` conta as escritas de macro
-  e as corridas (`MacroRuns`), `FrontCallMethod` conta as escritas diretas descartadas por repetição; tudo é publicado
-  em atômicos relaxados (`shared.macro_writes`) no fim de cada macro e em `LeaveFront`. Trás: `GpuSplit::BackLoop` conta
-  as entradas de método, escrita de macro e multi-palavra por motor (`ring_by_engine`), com a classe do motor achada num
-  registro que a frente preenche em `DmaPusher::BindSubchannel` (`engine_registry`, 64 posições, atômicos relaxados).
-- **Item 6** (`a493d769`): no mesmo laço, cada entrada de uma palavra do 3D (método e escrita de macro) recebe o seu
-  tempo de parede menos o que disparou nesse tempo (`BackStats::TriggeredWork`: draws preparados, clears, compute, DMA,
-  uploads inline e o sink de métodos consumido), por método (`method_costs`, 0x1000 métodos). **Sem amostragem (N = 1)
-  e sem `Stamp()` a mais:** o laço já carimba toda entrada; o item lê dois contadores da trás e quatro atômicos depois
-  de cada entrada. Viés: o que a entrada dispara e não tem contador próprio (por exemplo um `Finish`, um upload de
-  imagem fora de draw) fica no tempo dela; uma entrada em que o `Report` zerou os contadores conta como não medida.
-- **Item 1** (`923a8113`): no fim de `GraphicsPipeline::ConfigureImpl`, antes do `Mark(PostConfigure)`, o draw é
-  comparado com o último draw **do mesmo pipeline** (`coherence_last`, membro do pipeline, 88 bytes, escrito só com as
-  estatísticas ligadas). Campos: hash das palavras de handle (`HashDrawTextures`: fora dos blocos compactos, o índice
-  TIC e o `blacklist` de cada view e o id resolvido de cada sampler; em cada bloco, os TICs, TSCs e pares distintos da
-  tabela e o par de cada elemento), hash dos ids resolvidos (views fora dos blocos, samplers fora dos blocos, ids de view
-  e de sampler dos blocos), hashes dos bindings de uniform, storage, vértice e índice (`BufferCache::HashDrawBindings`,
-  novo, público: endereço de dispositivo e tamanho por estágio e posição dos uniform e storage habilitados, todos os 32
-  de vértice, o de índice) e hash dos bytes que o uniform rápido copiou (encadeado em `BindHostGraphicsUniformBuffer`,
-  tabelas raiz nativas incluídas; zerado no começo de `ConfigureImpl`). Épocas: `CommandMapGeneration`, `binding_epoch`,
-  `BankGeneration`. "Pipeline igual ao do draw anterior" compara com o draw imediatamente anterior (ponteiro do
-  pipeline), o resto com o uso anterior do mesmo pipeline.
-- **Item 3** (`92fb43f3`): `ConfigureImpl` lê os spans `handles`, `resolve` e `push images` no começo (junto com o item
-  1, a mesma leitura de `Enabled()`) e no fim, e soma a diferença em draws com tabela compacta ou sem (`table_split`).
-- **Item 2** (`bad9c134`): `BindHostGraphicsUniformBuffer` conta as cópias da memória do jogo para o stream e as de
-  tabela raiz nativa, com bytes; `BindGraphicsUniformBuffer`, em cada falta do memo, classifica pela primeira parte da
-  chave que difere da guardada (`BindingMemo::StoredKey`, novo, só leitura) ou pelo binding mudado sob a mesma chave.
-- **Item 4** (`f0a53f8d`): `MemoryManager::WriteBlockCached` (upload de cbuf) e `AccumulateInvalidation` (upload inline
-  adiado; agora definida no `.cpp`) anotam a origem num `u8` do gerenciador; `FlushCaching` passa a origem do lote a
-  `InnerInvalidation` por um `thread_local` (mesma thread, chamada síncrona); `InnerInvalidation` conta o lote por
-  origem, por ter marcado uma imagem (`BankGeneration` subiu sob a trava da textura, que só `WriteMemory` mexe ali) e por
-  ter faixa num buffer registrado (`IsRegionRegistered`, só leitura, sob a trava do buffer que já toma). O DMA não passa
-  pelo acumulador; o cache de shaders não é perguntado.
-
-**Item 7: parado (lacuna de contrato).** `OnCPUWrite` roda na thread do jogo sob `buffer_cache.mutex`
-(`vk_rasterizer.cpp:1384-1393`, `buffer_cache.h:190`). O que diria "a escrita cai num uniform ligado" são os bindings
-`channel_state->uniform_buffers`, e eles são escritos pela trás **sem** essa trava: `Maxwell3D::ProcessCBBind`
-(`maxwell_3d.cpp:720`) chama `RasterizerVulkan::BindGraphicsUniformBuffer` (`vk_rasterizer.cpp:1200-1203`, sem trava),
-que escreve `current` em `buffer_cache.h:393`, `:449` e `:453`. Ler isso de `OnCPUWrite` seria corrida de dados; o
-`channel_state` também troca em `BindChannel`. Não há nada sob a trava que `OnCPUWrite` já tem que diga se a faixa é um
-uniform ligado. Saída possível, que é decisão do planejador (dono e thread novos): o draw, que já segura as duas travas
-o `PrepareDraw` inteiro, publicaria com as estatísticas ligadas uma cópia das faixas de uniform ligadas num membro do
-cache de buffers guardado por `buffer_cache.mutex`, e `OnCPUWrite` a consultaria sob a mesma trava.
-
-**Texto exato das linhas novas** (`<n>` é número; a ordem dos campos é a do código; os casos de
-`draw_path_stats.cpp` conferem cada linha inteira):
-
-1. Depois de `Back thread descriptors:` (item 1):
-   `Draw coherence with the last use of the same pipeline (V10.3 item 1): draws <n>/s, of which a pipeline's first use <n>/s; the pipeline of the draw just before <n.n>% of the draws. Of the compared draws, equal: handle words <n.n>%, view and sampler ids <n.n>%, uniform bindings <n.n>%, storage bindings <n.n>%, vertex bindings <n.n>%, index binding <n.n>%, fast uniform bytes <n.n>%; every field <n.n>% (and the pipeline of the draw just before <n.n>%). Moved since that use: mapping generation <n.n>%, buffer cache epoch <n.n>%, texture bank generation <n.n>%; every field equal and no epoch moved <n.n>%`
-   (as porcentagens depois de "Of the compared draws" são sobre os draws comparados, isto é, menos os primeiros usos).
-2. Depois de `Native storage bindings (7.9.2):` (item 2), fora do bloco que o storage-cache-harness extrai:
-   `Fast uniform copies (V10.3 item 2), per draw: from guest memory <n.nn> copies of <n> B; native root tables <n.nn> copies of <n> B. Uniform bind memo misses per draw by the first difference: nothing kept <n.nnn>, channel or address space <n.nnn>, mapping generation <n.nnn>, buffer cache epoch <n.nnn>, GPU address <n.nnn>, size <n.nnn>, binding changed since <n.nnn>`
-   (a soma dos motivos é o `misses` de "uniform binds" da linha de storage; "B" é por cópia, a média).
-3. Depois de `Back thread draw spans` (item 3):
-   `Texture spans by compact table (V10.3 item 3, gate G1): draws with a compact table <n>/s, us per draw handles <n.nn>, resolve <n.nn>, push images <n.nn>; draws without <n>/s, us per draw handles <n.nn>, resolve <n.nn>, push images <n.nn>; share of the three spans in draws with a table <n.n>%; draws not measured <n>`
-4. Depois de `Invalidation batches:` (item 4):
-   `Flush caching batches by origin (V10.3 item 4): <n>/s; only constant buffer uploads of one word <n>/s, only of several words <n>/s, of both <n>/s, only deferred inline uploads <n>/s, constant buffer and inline <n>/s, no origin noted <n>/s; additions: constant buffer uploads of one word <n>/s, of several words <n>/s, deferred inline uploads <n>/s; batches that marked an image <n>/s, with a range on a registered buffer <n>/s, neither <n>/s (the shader cache is not asked)`
-   ("uma palavra" é um `WriteBlockCached` de até 4 bytes, não o método; os lotes contam também os vazios, que a linha
-   `Invalidation batches` deixa de fora).
-5. Depois da linha D3 `Register writes applied to the 3D engine` (item 5, frente):
-   `Front macro writes, 3D engine (V10.3 item 5): macros <n>/s, <n.n> writes each; not executable sent <n>/s, not executable left out as repeats <n>/s, executable sent <n>/s, executable left out by the instance loop <n>/s, past the registers <n>/s; runs of not-executable writes sent <n>/s, <n.nn> writes each, longest <n>; by length 1: <n>/s (<n.n>% of the writes), 2-3: …, 4-7: …, 8-15: …, 16-31: …, 32+: <n>/s (<n.n>% of the writes); command stream writes left out as repeats <n>/s`
-6. Depois de `Back thread ring (% of wall time, entries/s)` (itens 5 e 6, trás):
-   `Back thread ring by engine (V10.3 items 5 and 6), method / macro write / multi-word entries and % of wall time: 3D <n>/s / <n>/s / <n>/s <n.n>%; compute …; DMA …; 2D …; other engines …; engine not known …. 3D single-word entries without what they trigger (draws, clears, compute, DMA, inline uploads, the method sink): <n>/s, <n> ns each, <n.n>% triggered work, not measured <n>; most time, method: entries, ns each, % triggering: 0x<hex>: <n>/s, <n>, <n.n>%, …` (até oito métodos; `none` sem nenhum; ` (and <n> past the table)` quando houver; ` (engine registry full: later engines are not known)` no fim se o registro encher).
-
-Nenhuma delas casa com os padrões do `perf_report.py` (conferido: as seis linhas dos testes contra os 66 padrões da
-ferramenta, `HEALTH` e os de relatório, sem casamento).
-
-**`EDEN_TEXTURE_TABLE_STATS=1` (não mexido; para o roteiro da rodada).** `CompactTextureStats::Report`
-(`texture_cache/compact_texture_table.h`), a cada 4 s, três linhas: `Texture tables:` (draws/s, draws com tabela/s,
-arrays de buffer e de cbuf reaproveitados em % e por segundo, elementos, pares e views únicas por draw com tabela);
-`Texture banks:` (views reaproveitadas em % e as faltas por motivo: nova, tabela, geração, entradas, não guardada,
-retentativas; samplers e descritores reaproveitados, patches; samplers únicos, prepares de alias e bytes de snapshot por
-reuso); `Draw path:` (faixas virtuais reaproveitadas, draws sob renderização condicional do host, pulados por condição
-avaliada na CPU, escritas seguradas do jogo em regiões e lotes por segundo).
-
-**Lacunas locais decididas.**
-
-1. Um cabeçalho puro só para os seis itens (`draw_path_stats.h`), num commit próprio antes da fiação; a formatação usa
-   o `ShaderBuildStats::Fixed` (reaproveitado). O `RegisterWrites::Table` (D3) foi achado e não serviu para o custo por
-   método: conta uma grandeza só e é do D3; a ordenação dos mais caros de `MethodCosts` repete a dele.
-2. Item 1: o TSC dos elementos soltos entra pelo id do sampler resolvido (o draw não guarda o índice TSC deles); o
-   sampler é então também parte do hash de bancos. Ponteiro de pipeline reaproveitado depois de destruído seria lido
-   como o mesmo pipeline (raro; declarado).
-3. Item 5: uma corrida é a sequência de escritas fora da máscara **enviadas** por uma macro; uma escrita executável
-   enviada e o fim da macro a fecham; as não enviadas (repetição, C-2, além dos registradores) não a fecham nem a
-   aumentam (não entram no anel). Só as macros do 3D na frente; as de compute aparecem só por motor na linha do anel.
-   As repetições de escritas diretas são publicadas com a macro seguinte (ou no `LeaveFront`).
-4. Item 5, motores: sem RTTI no build (`/GR-`, `-fno-rtti`), a classe do motor vem de um registro preenchido em
-   `BindSubchannel` (atômicos relaxados, só com as estatísticas); um motor que a trás vê antes do registro, ou depois de
-   o registro encher, conta como "engine not known". `BeginSession` limpa o registro, o anel por motor, os custos e a
-   coerência.
-5. Item 4: "upload de cbuf por método" virou uma palavra contra várias (pelo tamanho do `WriteBlockCached`), não o
-   método do 3D, que o gerenciador de memória não vê.
-6. Item 2: a linha nova fica fora do bloco da linha de storage porque o `storage-cache-harness` extrai aquele bloco como
-   está (a primeira versão, dentro dele, quebrou o harness; movida).
-
-**Custo da medida com as estatísticas ligadas (declarado, não medido).** Por draw: o `CityHash64` das palavras de handle
-(cresce com os elementos das tabelas compactas: quatro vetores por bloco), dos ids resolvidos e dos quatro grupos de
-bindings, e o dos bytes de cada cópia rápida de uniform; uma comparação de 7 campos e 3 épocas. Por entrada do anel:
-seis leituras e uma linha da tabela de métodos. Por escrita de macro na frente: um contador; por macro, ~30 adições
-atômicas. O custo dos hashes cai no span `post configure` (e o dos bytes de uniform em `stage buffers`): os tempos e
-os spans dessa partida não valem como medida de velocidade nem como comparação com `105948`.
-
-**O que não rodou e por quê.** A fiação nos oito arquivos acima não tem caso (só o msvc-check e, para
-`BindGraphicsUniformBuffer`, o storage-cache-harness): compilam só no Windows. O `command-list-harness`, que extrai
-`dma_pusher.h` e `gpu_split.h`, não compila desde `84c9e69c` (preexistente, V1.3) e não foi rodado. Nenhuma partida.
-
 ### V10.6 Pistas do Bananza para o desenho do draw: o que evitar (planejador, 2026-11-14, a pedido do usuário; lido em `gpu-produced-data-plan.md` 14 a 15.13 do `dev` `c5039a36`)
 
 O defeito de lá: o chão do Bananza usa contagens de draw que um compute escreve; a frente lê a entrada da cópia da
@@ -1740,6 +1610,46 @@ com V10.7. **Medido, uma partida por braço, mesmo dia, FE na praça, `base`:** 
 `play` do mesmo build foi dispensada pelo usuário: o ~22 sem estatísticas e o 20,8 em `base` bastam para V10.7. **Consequência:** as partidas
 em `base` entre `f159ffb` e `d589c29` (15.32, 15.33, DP0) pagam ~3 FPS de sonda nos dois braços; as comparações
 entre braços valem, os números absolutos não.
+### V10.10 Parecer do diff V10.7 sobre `be7643c` (revisor, 2026-11-15; caixa 43)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Faixa `600b798..be7643c`, conferida na ponta `668ad30`.
+
+- **[D] V10-D1:** o caso puro protege `Probes`, não todas as posições de sondas nos consumidores (verificado).
+  Alternativa: manter o gate correspondente à linha ao acrescentar uma sonda e conferir a partida de nível completo;
+  não usar os números absolutos do intervalo anterior à correção como medida do emulador sem instrumentação.
+- **Fora do diff:** nenhum defeito crítico novo. Seleção congelada, gates e contagens por grupo conferem; nada altera
+  o estado emulado (verificado na leitura dos consumidores).
+
+**Rodou:** só leitura do diff, seleção e consumidores; contagens de V10.8 conferidas (back-stats 14/15, falha da base;
+32 casos storage-cache em 18 execuções; mutação Probes=Enabled derrubada; MSVC-check 0). **Não rodou:** testes
+repetidos nem nova partida; medida e dispensa de play do usuário preservadas em V10.9.
+
+## R. Parecer da rodada integrada
+
+### R.1 Parecer dos diffs sobre `41b21e2` (revisor, 2026-11-15; ponta `668ad30`)
+
+**Veredito:** aprovado no recorte V2.1, V3, V4, V7 passo 1, V8.3, V9 e V10.3 que a caixa pede.
+[B] abertos neste lote: nenhum. V1 `idle` permanece retirado como ganho, padrão `force`; não aprova V2.2,
+V5/V6, V7 passo 2 nem o desenho de draw persistente. SHAs integrados: tabela I.1; V10.7 em V10.10.
+
+- **[D] Speed-D1:** ganho de V2/V3 não foi demonstrado no quadro da sacada, e `quiet`/V8.3 ainda devem o aceite de
+  produto de W.2 (medidas e limites em W.1/W.2). Alternativa: conservar padrão e gates; aprovação de código não é
+  promoção ao `main` nem justificativa para empilhar outro custo por draw.
+- **[D] Speed-D2:** V7 só preserva registros que continuam contendo as leituras necessárias. Tradução nova que pede
+  outra palavra de cbuf falha no FileEnvironment e precisa do rebuild vivo (verificado: `ReadCbufValue`, S18-D1).
+  Alternativa: manter a distinção RECORD/TRANSLATION e os contadores de falha/compactação; não prometer carga sempre
+  quente após toda correção. Não há mudança de formato ou lowering escondida autorizada por esta aprovação.
+- **Fora do diff:** nenhum defeito crítico novo. A suspeita de lifetime em cancelamento de carga foi conferida:
+  `ThreadWorker::WaitForRequests(stop_token)` espera os workers pararem/terminarem, não abandona imediatamente
+  as referências a `state` (verificado); não foi aberto bloqueante.
+
+**Rodou:** leitura dos contratos e pontos de integração: invalidação preguiçosa/índice reverso, serial de gravação e
+submissão, fila de sync, staging, decisão do cache Vulkan, revisão/compactação e troca de arquivo, memo contíguo e
+fronteiras de mapeamento, fences/quiet, scopes de shaders e gates das sondas. Conferidos I.3 e relatos por item:
+frame-stats 114/6.306 nos 3 builds, mutações 19/14/35/43, policy 68/945, storage 31, upload 6/31, fence 9/42;
+perf-report 42, fingerprint 41 e check OK. Os controles parcialmente não rodados e a falha E2E continuam como I.3,
+sem serem promovidos a verdes. **Não rodou:** repetições desses testes, MSVC e A/B na máquina do usuário.
+
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
 O braço novo é a ponta da `speed` na segunda árvore (`vibeden.ps1 pai -Commit <ponta>`); o braço antigo é o `dev` que

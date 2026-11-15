@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `entregue` (até `cdb59d9`; diff com o revisor, pedido 48); as manchas do Ocarina são folhagem que o `off` não desenha (15.47); falta o custo do Bananza; padrão `off`; segunda leitura em 15.50: quatro programas recusados só com `cut` (folhagem) e o dreno por entrada como origem do custo; contadores do custo (parte B do lote) `entregue` em 15.53, parte A (recusas) em aberto | revisor; planejador; usuário (Bananza com `cut`) | 15.45, 15.47, 15.50, 15.53 |
+| Consumidor de command lists GPU, seção 15 | `bloqueado`; CL-B5 (produto); diffs 48 e contadores aprovados, padrão `off`; recusas de shaders com S17-B1 | planejador; codador (S17); usuário (Windows) | 15.46, 15.55; `native-shader-gaps.md` S17.7 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1620,29 +1620,6 @@ controles de CL-B2. Mutações: apagar em `WriteMemory` derruba o caso de preser
 15.34 (no registro, `history/gpu-produced-data-plan-record.md`); 15.35 e 15.37 são os pareceres, com as sequências que
 os testes reproduzem. O resto do consumidor fica como 15.25 e 15.27.
 
-### 15.41 Parecer do diff sobre `ed352d6` (revisor, 2026-11-15; caixa 46)
-
-**Veredito:** aprovado, somente o ajuste de 15.36 com 15.38 e o delta de 15.40
-(`d3ea121`, `314be98`, `9285c64`, `ed352d6`), conferido na ponta `ec3c7e3`.
-[B] abertos neste diff: nenhum. CL-B5 continua aberto no consumidor: a imagem do Ocarina e o custo do Bananza
-não foram validados pelo ajuste; padrão `off`, sem aceite para `main`. Parecer do desenho: 15.37 no registro.
-
-- **[D] CL-D17:** custo das retiradas ainda sem medida em jogo (hipótese de risco, não regressão demonstrada).
-  Evidência (verificado): `buffer_cache.h`, `NoteCpuWriteApplied` (2055–2070), roda por escrita CPU aplicada;
-  `gpu_written_registry.h`, `RetireCpuWrite` (163–170), pode subtrair intervalos e limpar o memo de 1.024 entradas.
-  O cronômetro começa depois da primeira consulta a `MeetsListPages`, portanto o tempo da linha não mede o custo
-  inteiro do hook. Alternativa: usar as retiradas/µs/s como localização e decidir pelo CSV do A/B já pendente em
-  `windows-pending.md`, incluindo Ocarina e Bananza com `cut`; não deduzir ausência de custo do contador zero no FE.
-- **Fora do diff:** nada crítico novo nos wrappers CPU, nas invalidações e na composição consultados.
-
-**Rodou:** só leitura do diff, dos corpos extraídos e mutantes, dos wrappers singular/em lote sob a trava do cache,
-das faixas de `RangeSet` e da composição; `docs-check`, `code-index --check`, `git diff --check`.
-Contagens conferidas no relato 15.39 e no registro: 40 casos puros / 13.004.027 asserções e 7 ganchos / 316.169,
--O2 e ASan+UBSan, três ordens; 8 mutações novas do registro e 11 dos ganchos, controles 0; delta MSVC-check sem achados.
-**Não rodou:** harnesses, mutações e sanitizers já relatados (sem divergência ou suspeita para repetir);
-build MSVC, GPU, jogo e A/B indisponíveis na nuvem. Nenhum código alterado. Próximos ids: CL-B11/D18.
-
-
 ### 15.42 Ocarina ainda erra com a retirada: o download do consumidor passa por cima das escritas seguradas (planejador, 2026-11-15; rascunho para o revisor; sobre `e5a353d8`)
 
 **O defeito é um só desde 15.20 (usuário, 2026-11-15):** o que se chamou de "pedras brilhantes" (15.20 a 15.34) são estas **manchas brancas** pela cena, as mesmas em todas as versões do consumidor com `cut`; nenhum ajuste anterior as mudou, o que casa com a causa abaixo, presente desde a etapa 1. **Rodada (medido, uma partida por braço, `ec3c7e3`, `full`):** Ocarina na sacada, `off` com imagem certa (relato do
@@ -1750,6 +1727,23 @@ Parei por: fim da entrega.
   O mesmo tempo continua somado em `list_start`, que o `InvalidateGPUCache` mede sozinho.
 - **Grão 64:** no caso da página conhecida a escrita de 4 bytes vira 64; o caso confere a palavra e o vizinho da GPU a
   0x40, fora do grão.
+
+### 15.46 Parecer do diff sobre `cdb59d9` (revisor, 2026-11-15; caixa 48)
+
+**Veredito:** aprovado. [B] abertos neste ajuste: nenhum. Faixa: `cf46821`, `cdb59d9`, relato `30d749f`;
+conferida na ponta `668ad30`. A ordem de 15.44 e os limites CL-D20 estão preservados (verificado em
+`RasterizerVulkan::ReadGpuWrittenList` e nos dois métodos do cache). A inscrição e a leitura têm travas separadas;
+a aplicação fica entre elas, com a trás drenada. A extração agora cobre essa orquestração real, inclusive a primeira
+inscrição, e os mutantes atingem sua ordem. CL-B9/B10 não reabrem.
+
+- **[D] CL-D21:** a causa visual atribuída à perda de escrita foi retirada pelo planejador em 15.47; aprovação do
+  mecanismo não confirma essa causa. Alternativa: usar a evidência atual de folhagem e recusas do tradutor; CL-B5 e o
+  custo do Bananza continuam nos gates de produto, com `off` por padrão.
+- **Fora do diff:** nada crítico novo. O contador não protege contra escrita CPU ainda em curso, limite de CL-D20.
+
+**Rodou:** só leitura; conferidos 40 casos puros / 13.004.027 asserções e 10 ganchos / 351.477, dois builds e três
+ordens, 16/16 mutações, MSVC-check 0 achados no relato 15.45. **Não rodou:** testes já relatados; MSVC/jogo/A-B
+(Windows). Checks documentais no registro desta entrega. Parecer anterior do diff: 15.41 no registro.
 
 ### 15.47 As manchas do Ocarina são folhagem que o `off` não desenha (planejador, 2026-11-15; relato do usuário)
 
@@ -1958,3 +1952,18 @@ Parei por: fim da entrega (parte B).
 
 As recusas do Ocarina com `cut` (UP2UR e as demais, gráficas e de compute) estão resolvidas no lowering:
 `native-shader-gaps.md` S17.5. A caixa do codador ficou só com o item (B), a medida do custo no Bananza.
+
+### 15.55 Parecer do diff dos contadores de custo sobre `f66ede3` (revisor, 2026-11-15)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Relato 15.53; não aprova o filtro nem a ausência de dreno.
+
+- **[D] CL-D22:** download zero não prova ausência de produtor pendente na trás ou fora do cache de buffers
+  (verificado: a consulta acontece depois do dreno e só conta suas cópias). Alternativa: usar a linha para escolher a
+  investigação; qualquer regra de pular dreno precisa provar ordenação/publicação e ter desenho próprio.
+- **Fora do diff:** nenhum defeito crítico novo. O retorno novo de `DownloadMemory` e a soma de bytes continuam
+  sendo calculados sem estatísticas; seu custo não é zero por definição, e a linha do dreno inclui a publicação de
+  `consumed`, como o relato declara (verificado nos corpos reais).
+
+**Rodou:** só leitura da classificação compartilhada, do dreno, das cópias e da linha. Conferido no relato: 16 casos,
+15 verdes, falha E2E preexistente; dois builds, três ordens; 3 novas mutações, 16 totais, controle sem E2E verde;
+MSVC-check 0. **Não rodou:** testes repetidos, MSVC/jogo/A-B; falta a medida do Bananza. Próximos ids: CL-B11/D23.

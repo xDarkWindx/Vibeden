@@ -36,8 +36,8 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
-| S17 | formas recusadas no PRAGMATA, no Kirby Air Riders e no Ocarina com `cut` (dumps de 2026-11-15): ver S17.1 a S17.5 | `entregue`; falta o parecer do revisor e a rodada do Windows (`windows-pending.md`); nenhuma recusa nos dumps do dia | S17.1 a S17.5 |
-| S18 | handle de textura com índice dinâmico em cbuf (G1) e com registrador reaproveitado num `Phi` (G2); o G1 muda 5 fragmentos do FE, que usavam como handle a palavra que calcula o índice | D1 `entregue` (S18.6, `b578dd19`: S18-B1 e S18-B2 respondidos, falta o delta do revisor e o FE no Windows); D2 e D3 `em desenho`, atrás do Ocarina e do Bananza | S18.5, S18.6 |
+| S17 | formas do PRAGMATA, Kirby e Ocarina com `cut` | `bloqueado`; S17-B1 nas coordenadas implícitas de SUST 1D-array/SURED 2D; demais famílias sem [B] novo | S17.7 |
+| S18 | índice dinâmico em cbuf (D1) e Phi de handle (D2/D3) | `bloqueado`; B1/B2 fechados; S18-B3 no diff D1, S18-B4/B5 no desenho D2/D3 | S18.7, S18.8 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -6246,9 +6246,50 @@ FMNMX já leva NaN a 0); `[native-shader]` 477 casos verdes; `msvc-check` 0 acha
 macros do Qt do `msvc-check` (nenhum arquivo de Qt tocado); Windows: o critério de 15.51 (zero recusa gráfica com `cut`,
 árvore e arbusto) é do Ocarina com `cut`.
 
+### S17.6 Relato: mais quatro formas do Ocarina com `cut` (planejador de shaders, 2026-11-15; `a42f6271`)
+
+O build `920d46e` (com S17.5) mostra a folhagem, ainda brilhante (capturas do usuário), e recusa 4 programas novos
+(chegada `2026-11-15-ocarina-920d46e`); o Fritchii e o Lichii aceitam os 4. `UPLOP3` com tabela qualquer usa a
+forma PSETP da busca do PLOP3, agora uma função (`FindPsetpForm`, `predicate.h`) que os dois chamam, sem mudar
+nenhuma escolha do PLOP3 (impressão digital igual); `F2IP.U8` com Ra = RZ converte Rb sozinho (o Fritchii o reescreve
+para o F2I.U8, mesmo arredondamento e saturação); `F2IP` e `FFMA` com C de cbuf (`0x623`) passam a emprestar
+registradores, como os irmãos. **Rodou:** 2 casos novos por valor (UPLOP3 sobre 3 tabelas e 2 campos B, nos 128
+estados; F2IP com RZ) e 2 palavras no caso de empréstimo; mutações 6/6; `[native-shader]` 480 verdes; impressão
+digital igual antes de acrescentar a chegada e regravada depois; `msvc-check` 0. **Não rodou:** Windows.
+
+### S17.7 Parecer dos diffs sobre `668ad30` (revisor, 2026-11-15)
+
+**Veredito:** bloqueado. [B] aberto: S17-B1. Escopo: S17.1 a S17.6 (`24783c9..63b7a42`, `218620f`,
+`c3c3fbb`, `8d52635`, `6f7bd04`, `a42f627`); o SHA `2de63a6` do relato S17.5 foi integrado como `6f7bd04`.
+As outras famílias não recebem [B] novo; a aprovação de leitura delas não substitui o Windows nem fecha S18.
+
+- **[B] S17-B1:** coordenadas implícitas de superfície entram na reserva do lowering sem serem recusadas ou
+  shadowed (verificado por sonda no cabeçalho real). `texture_fetch.h`, `SurfaceReductionRegisters` e
+  `SurfaceStoreRegisters`, declaram `Src(24)` de uma palavra, mas SURED 2D e a nova SUST 1D-array leem `Ra+1`.
+  `LowerSurfaceReduction`/`LowerSurfaceStore` usam teto 253 para coordenadas, sem limitar o par à reserva efetiva.
+  Com spills ligados e sem uniformes, a reserva começa em R248 (`ScanRegisterReserve`): `Ra=247` passa no driver
+  e faz o Maxwell ler R248, que pertence ao lowering, não ao valor nativo shadowed.
+  **Sonda:** SURED `{f700159f,60008400,0310e000,0}` + EXIT e SUST `{f7007b9b,40000800,00100f00,0}` + EXIT
+  são aceitas; `Ra=246` passa e `Ra=248` é recusado como controle. Em cópia isolada, declarar duas coordenadas faz
+  `Ra=247` ser recusado e mantém `Ra=246` aceito. **Fecha quando:** cada forma declarar/verificar toda a faixa que
+  efetivamente lê, inclusive por dimensão, e o teste cobrir a fronteira da reserva com mutação que volte a omitir a
+  coordenada. Conferir os irmãos SULD/SUST já existentes: a omissão não deve ser apenas deslocada para outra dimensão.
+- **[D] S17-D1:** SUST dimensão 2 e TMML.UR ainda têm evidência de codificação limitada (hipótese já declarada em
+  S17.1/S17.2). Alternativa: manter o aceite de imagem do PRAGMATA e do Kirby; igualdade com outro lowering e
+  SPIR-V emitido não demonstram valor amostrado correto em jogo.
+- **Fora do diff:** a declaração escalar de coordenadas também preexiste em SULD e em outras dimensões de SUST
+  (verificado por leitura); a ocorrência reproduzida nas duas formas novas acima bloqueia estas entregas.
+
+**Rodou:** 2 sondas C++ contra `LowerToMaxwell`, 3 cenários cada (Ra 246/247/248), mais os mesmos 6 controles com
+mudança isolada de declaração; GCC C++20/O0 e fmt 10.2.1 local. Reutilizada a API/receita do `native-lowering-diff`;
+fontes e binários em `/workspace/work/review-pending/`, nenhum código de produto alterado. A suspeita foi a largura
+implícita ausente em `Src(24)`. Conferidos relatos e mutações de S17.1/.3/.4/.5/.6, sem repeti-los.
+**Não rodou:** suíte inteira, fingerprint, sanitizers ou MSVC-check novamente; jogo/valor na GPU dependem do Windows.
+Próximos ids: S17-B2/D2.
+
 ## S18. Handle de textura com índice dinâmico e com registrador reaproveitado (desenho, planejador, 2026-11-15; sobre `430c3923`)
 
-**Estado:** `bloqueado`; D1 por S18-B1/B2 (S18.5); D2/D3 ainda sem revisão. **Retirada (2026-11-15):** a primeira versão desta seção (no registro, mesmo
+**Estado:** `bloqueado`; S18-B1/B2 fechados; S18-B3 no diff D1 (S18.7), S18-B4/B5 no desenho D2/D3 (S18.8). **Retirada (2026-11-15):** a primeira versão desta seção (no registro, mesmo
 rótulo) dizia que os 60 fragmentos pediam o programa de handle avaliado em execução do Lichii (`BuildHandleProgram`).
 Caiu: nos 70 programas o Lichii não usa programa de handle (`per_draw_handle 0` em todas as texturas; `native-ir-diff`);
 resolve tudo por cbuf, com as duas regras abaixo.
@@ -6342,53 +6383,6 @@ política. Um commit por regra, nesta ordem: D1, D2, D3.
 
 
 
-### S18.5 Parecer do desenho D1 sobre `0e30176` (revisor, 2026-11-15)
-
-**Veredito:** bloqueado. [B] abertos: S18-B1, S18-B2. Recorte pedido pelo usuário: somente D1 de S18.2 e seus
-requisitos em S18.3; D2/D3 não foram aprovados nem revisados. O uso do caminho existente de arrays cabe na arquitetura,
-mas o desenho não fecha os dois casos abaixo. São achados de leitura, não resultados de execução do passe.
-
-- **[B] S18-B1:** o par de textura dinâmica com sampler fixo não é resolvido pelo `BitwiseOr32` existente, ao contrário
-  da premissa de D1 (verificado). Evidência: `texture_pass.cpp`, `TryGetConstBuffer`, 419–443: recusa qualquer operando
-  com `count > 1`; se aceitasse, ainda zeraria `dynamic_offset` e fixaria `count = 1`. Com
-  `GetCbufU32(b, x << 3) | GetCbufU32(b2, o)`, a busca externa pode então escolher só um operando e perder a textura
-  ou o sampler (`breadth_first_search.h`, `BreadthFirstSearch`, percorre os argumentos da direita primeiro).
-  Também não basta remover o veto: `vk_graphics_pipeline.cpp`, `read_handle` (678–691) e `cbuf_handles`
-  (1004–1010), somam o índice ao endereço secundário. No elemento 1 leriam o sampler em `o + 8`, embora o IR peça
-  sempre `o`. **Fecha quando:** o desenho definir a composição e a representação do sampler fixo com o índice
-  dinâmico, incluindo as leituras e a memoização afetadas; teste com dois índices, duas texturas e o mesmo sampler
-  deve verificar o par completo, com mutação que perca ou indexe indevidamente o sampler. Se o par sair do escopo,
-  declarar a recusa explícita e ajustar a promessa/teste de D1, sem resolver silenciosamente só um dos operandos.
-- **[B] S18-B2:** o reconhecimento genérico de `ShiftLeftLogical32(dinâmico, s)` não é exato para todos os `s` que o
-  desenho admite (verificado). Evidência: `texture_pass.cpp`, `DynamicDescriptorSizeShift` (96–104), troca shift
-  não imediato ou fora de [3,30] por 3; o consumo (1062–1075) usa `offset >> size_shift`, e o binding lê o elemento
-  com passo `1 << size_shift`. Contraexemplo deduzido dessas expressões: `x=1, s=2` pede `c[b][4]`, mas escolhe o
-  elemento 0 e lê `c[b][0]`. Não é clamp por excesso de elementos: acontece no começo da tabela.
-  **Fecha quando:** o contrato delimitar quais shifts são representáveis e preservar o endereço em bytes nesses
-  casos; as demais formas precisam de tratamento correto ou recusa explícita, sem buscar o handle dentro do cálculo
-  do índice. Incluir testes para shift 3, outro passo representável, shift 2 e shift variável, com mutação da guarda.
-
-- **[D] S18-D1:** os ambientes antigos do FE não bastam para todas as novas leituras do tradutor (verificado).
-  No zip atual, os `.env` de `4373b08f90ef7b58` e `81ff429f98d4682d` têm `c16[8]` e `c16[64]`, mas não `c16[0]`.
-  D1 passa a consultar a base 0 em `GetTextureHandleCached` para classificar o descritor;
-  `native_shader_captured.cpp`, `ReadCbufValue` do ambiente de captura, recusa palavra não capturada. O tipo da textura
-  no fixture também é sintético. Alternativa: preparar fixture explícito para o novo contrato ou capturar novamente
-  no Windows; distinguir falta de dado de falha da tradução e não preencher a ausência silenciosamente com zero.
-- **[D] S18-D2:** “exato” precisa indicar os limites herdados (verificado): `DynamicSampledTextureCap` e o clamp
-  `UMin` podem selecionar o último elemento em vez do índice do guest; com contagem 1 o índice é eliminado.
-  Alternativa: preservar os sinais de degradação existentes e explicitar no fechamento a faixa em que D1 é exato;
-  não inferir exatidão de igualdade com a referência ou de um módulo SPIR-V aceito.
-- **[D] S18-D3:** o custo por draw no FE continua sem medida para D1 (hipótese de risco, já previsto em S18.3).
-  Alternativa: manter a condição de imagem e A/B da praça contra a âncora, mesmo dia, cache refeito e teto de 3%;
-  registrar separadamente o conjunto que muda só com D1, sem exigir os 60 módulos do Kirby antes de D2/D3.
-- **Fora do recorte:** leitores e memo Vulkan conferidos por causa de S18-B1; nenhuma revisão de D2/D3 ou do pedido 48.
-
-**Rodou:** só leitura do desenho, rastreamento, formação e consumo dos descritores, caches e fixtures; consulta de
-2 `.env` no zip atual; comparação do reconhecimento de shift com a referência arquivada `4f5c531`;
-`docs-check`, `code-index --check` e `git diff --check`. Reaproveitados os índices e harnesses existentes.
-**Não rodou:** IR, fingerprint, mutações, sanitizers e MSVC-check (desenho sem código novo; nenhuma contagem anterior
-foi reexecutada); jogo/A-B dependem do Windows. Sem afirmação de resultado visual. Próximos ids: S18-B3/D4.
-
 ### S18.6 Fechamento do D1 e implementação (planejador de shaders, 2026-11-15; `b578dd19`, sobre `920d46eb`)
 
 **Pedido do usuário:** "siga no que faltar". O D1 foi fechado e implementado na mesma sessão; o delta volta ao revisor
@@ -6421,14 +6415,51 @@ foi reexecutada); jogo/A-B dependem do Windows. Sem afirmação de resultado vis
   `[native-shader]` 478 casos verdes; `msvc-check` 0 achados em 7 arquivos (inclusive os `vk_*`, que não compilam na
   nuvem). **Não rodou:** Windows (imagem dos 5 do FE e custo).
 
-### S17.6 Relato: mais quatro formas do Ocarina com `cut` (planejador de shaders, 2026-11-15; `a42f6271`)
 
-O build `920d46e` (com S17.5) mostra a folhagem, ainda brilhante (capturas do usuário), e recusa 4 programas novos
-(chegada `2026-11-15-ocarina-920d46e`); o Fritchii e o Lichii aceitam os 4. `UPLOP3` com tabela qualquer usa a
-forma PSETP da busca do PLOP3, agora uma função (`FindPsetpForm`, `predicate.h`) que os dois chamam, sem mudar
-nenhuma escolha do PLOP3 (impressão digital igual); `F2IP.U8` com Ra = RZ converte Rb sozinho (o Fritchii o reescreve
-para o F2I.U8, mesmo arredondamento e saturação); `F2IP` e `FFMA` com C de cbuf (`0x623`) passam a emprestar
-registradores, como os irmãos. **Rodou:** 2 casos novos por valor (UPLOP3 sobre 3 tabelas e 2 campos B, nos 128
-estados; F2IP com RZ) e 2 palavras no caso de empréstimo; mutações 6/6; `[native-shader]` 480 verdes; impressão
-digital igual antes de acrescentar a chegada e regravada depois; `msvc-check` 0. **Não rodou:** Windows.
+### S18.7 Parecer do delta D1 e do diff sobre `b578dd1` (revisor, 2026-11-15)
 
+**Veredito:** bloqueado. S18-B1/B2 fechados no recorte de S18.6; [B] aberto neste diff: S18-B3.
+O par dinâmico com sampler fixo agora recusa explicitamente, e a busca para no endereço de cbuf; a guarda do shift
+é [3,30], como o fechamento exige (verificado). S18.5 foi para o registro, sem reabrir suas deixas.
+
+- **[B] S18-B3:** a nova semântica de leitura limitada pelo cbuf não tem teste que falhe sem ela, requisito de
+  `AGENTS.md` 5.3. Evidência (verificado): `b578dd1` muda `word_in` nos bindings gráfico/compute e `cbuf_handles`
+  (leitura em lote, preenchimento com zero e memo), mas o único caso novo de `native_shader.cpp` testa o TexturePass;
+  as 5 mutações relatadas testam reconhecimento/recusa/descida, não esses corpos Vulkan. Fingerprint não executa o
+  binding. **Fecha quando:** testar os caminhos reais alterados, reaproveitando extração/harness existente, com a
+  última palavra válida, a primeira fora, sampler secundário e reutilização do memo após mudar o tamanho ligado;
+  mutação que restaure leitura além do limite precisa derrubar o teste por valor. Incluir gráfico em lote e escalar,
+  e compute; não basta inspecionar a contagem de descritores.
+- **[D] S18-D4:** a leitura em lote pode copiar 1–3 bytes finais enquanto a escalar devolve zero para a palavra
+  parcialmente fora (`inside` contra `word_in`, verificado). Alternativa: estabelecer/testar o alinhamento garantido
+  do tamanho ligado ou igualar o resultado dos dois caminhos; não presumir essa garantia a partir do dump.
+- **Fora do delta:** nada crítico novo além da cobertura do binding adicionada ao próprio D1.
+
+**Rodou:** só leitura; conferidos 478 casos e 5/5 mutações de S18.6, revisão 9 e fingerprint. **Não rodou:** IR,
+fingerprint e mutações repetidos; Vulkan/MSVC/jogo/A-B dependem do Windows. O FE continua com condição de imagem/custo.
+
+### S18.8 Parecer do desenho D2/D3 sobre `668ad30` (revisor, 2026-11-15)
+
+**Veredito:** bloqueado. [B] abertos: S18-B4, S18-B5. Este parecer não altera o fechamento de D1 (S18.6).
+
+- **[B] S18-B4:** D2 chama de exato o descarte de texel/float sem provar que o braço não chega à amostragem.
+  Evidência (verificado no contrato de S18.2 e nos operandos IR): um handle é uma palavra de bits; `BitCastU32F32`
+  ou o resultado de uma textura pode produzir essa palavra. Um Phi com `c[X]` num braço e uma palavra vinda de texel
+  no outro pode selecionar o segundo na amostragem. Removê-lo escolhe o primeiro e muda a textura/sampler. O tipo da
+  instrução não prova inviabilidade do caminho. **Fecha quando:** definir prova de que o braço não alcança esse uso
+  (ou de equivalência de valor), ou tratar a seleção como aproximação declarada; incluir controle com braço viável
+  carregando handle diferente que não possa ser descartado. Pular braços como a referência não é essa prova.
+- **[B] S18-B5:** D3 não fornece a evidência exigida para ligar `resolve` por padrão como mitigação (4.1 e
+  `roles/planner.md` 5). S18.1 declara efeito em jogo como hipótese e o Kirby ainda não chega ao jogo; o desenho não
+  mostra imagem certa num jogo de referência nem medida que demonstre o benefício da escolha ambígua. Traduzir mais
+  programas não prova selecionar o sampler certo. O primeiro critério de retirada admite ser impossível comparar
+  imagem com `refuse`, pois o draw some. **Fecha quando:** apresentar a evidência exigida e um critério de retirada
+  verificável, ou retirar a ativação como mitigação padrão desse fechamento até ter tal evidência. Não se exige
+  voltar ao usuário para decidir mecanismo: cabe ao planejador fechar esses requisitos.
+- **[D] S18-D5:** igualdade de endereço não basta para declarar candidatos equivalentes. Alternativa: dizer no
+  fechamento quais campos/expressões definem a identidade completa (índice dinâmico, sampler, shifts e origem),
+  e testar dois acessos ao mesmo banco/base com índices diferentes.
+- **Fora do desenho:** nenhum código de D2/D3 foi implementado ou alterado pelo revisor.
+
+**Rodou:** só leitura do desenho contra o IR, `Track`, `ResolveConditionalPhi` e as obrigações de mitigação.
+**Não rodou:** suíte, mutações e Windows (só desenho). Próximos ids: S18-B6/D6.

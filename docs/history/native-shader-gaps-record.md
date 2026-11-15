@@ -4757,3 +4757,52 @@ Nos três o ponteiro **entra ao lado** da palavra do deslocamento no ambiente da
 
 **Fora do escopo, observado:** (1) o `.env` dos dumps não grava a classificação de ponteiro de storage do emulador, então o caso oculto aceita qualquer palavra como ponteiro e mostra "ponteiro e deslocamento" onde o emulador mostraria só o ponteiro; gravar `storage_pointer_types` no `.env` deixaria a medida fiel (a pedir ao planejador); (2) com a cache de pipelines em disco, um programa guardado antes desta mudança e retraduzido consultaria classificações que a cache não tem (`FileEnvironment::IsCbufStorageBufferPointer` lança "Uncached storage pointer classification"): a subida da versão evita isso; (3) o módulo inválido `04007ef01f8ae000_2cc7874b7b861059_fs` (`PrimitiveId` em fragmento sem `Geometry` no perfil do usuário) é anterior e não foi tocado.
 
+
+<!-- moved from docs/native-shader-gaps.md -->
+
+### S18.5 Parecer do desenho D1 sobre `0e30176` (revisor, 2026-11-15)
+
+**Veredito:** bloqueado. [B] abertos: S18-B1, S18-B2. Recorte pedido pelo usuário: somente D1 de S18.2 e seus
+requisitos em S18.3; D2/D3 não foram aprovados nem revisados. O uso do caminho existente de arrays cabe na arquitetura,
+mas o desenho não fecha os dois casos abaixo. São achados de leitura, não resultados de execução do passe.
+
+- **[B] S18-B1:** o par de textura dinâmica com sampler fixo não é resolvido pelo `BitwiseOr32` existente, ao contrário
+  da premissa de D1 (verificado). Evidência: `texture_pass.cpp`, `TryGetConstBuffer`, 419–443: recusa qualquer operando
+  com `count > 1`; se aceitasse, ainda zeraria `dynamic_offset` e fixaria `count = 1`. Com
+  `GetCbufU32(b, x << 3) | GetCbufU32(b2, o)`, a busca externa pode então escolher só um operando e perder a textura
+  ou o sampler (`breadth_first_search.h`, `BreadthFirstSearch`, percorre os argumentos da direita primeiro).
+  Também não basta remover o veto: `vk_graphics_pipeline.cpp`, `read_handle` (678–691) e `cbuf_handles`
+  (1004–1010), somam o índice ao endereço secundário. No elemento 1 leriam o sampler em `o + 8`, embora o IR peça
+  sempre `o`. **Fecha quando:** o desenho definir a composição e a representação do sampler fixo com o índice
+  dinâmico, incluindo as leituras e a memoização afetadas; teste com dois índices, duas texturas e o mesmo sampler
+  deve verificar o par completo, com mutação que perca ou indexe indevidamente o sampler. Se o par sair do escopo,
+  declarar a recusa explícita e ajustar a promessa/teste de D1, sem resolver silenciosamente só um dos operandos.
+- **[B] S18-B2:** o reconhecimento genérico de `ShiftLeftLogical32(dinâmico, s)` não é exato para todos os `s` que o
+  desenho admite (verificado). Evidência: `texture_pass.cpp`, `DynamicDescriptorSizeShift` (96–104), troca shift
+  não imediato ou fora de [3,30] por 3; o consumo (1062–1075) usa `offset >> size_shift`, e o binding lê o elemento
+  com passo `1 << size_shift`. Contraexemplo deduzido dessas expressões: `x=1, s=2` pede `c[b][4]`, mas escolhe o
+  elemento 0 e lê `c[b][0]`. Não é clamp por excesso de elementos: acontece no começo da tabela.
+  **Fecha quando:** o contrato delimitar quais shifts são representáveis e preservar o endereço em bytes nesses
+  casos; as demais formas precisam de tratamento correto ou recusa explícita, sem buscar o handle dentro do cálculo
+  do índice. Incluir testes para shift 3, outro passo representável, shift 2 e shift variável, com mutação da guarda.
+
+- **[D] S18-D1:** os ambientes antigos do FE não bastam para todas as novas leituras do tradutor (verificado).
+  No zip atual, os `.env` de `4373b08f90ef7b58` e `81ff429f98d4682d` têm `c16[8]` e `c16[64]`, mas não `c16[0]`.
+  D1 passa a consultar a base 0 em `GetTextureHandleCached` para classificar o descritor;
+  `native_shader_captured.cpp`, `ReadCbufValue` do ambiente de captura, recusa palavra não capturada. O tipo da textura
+  no fixture também é sintético. Alternativa: preparar fixture explícito para o novo contrato ou capturar novamente
+  no Windows; distinguir falta de dado de falha da tradução e não preencher a ausência silenciosamente com zero.
+- **[D] S18-D2:** “exato” precisa indicar os limites herdados (verificado): `DynamicSampledTextureCap` e o clamp
+  `UMin` podem selecionar o último elemento em vez do índice do guest; com contagem 1 o índice é eliminado.
+  Alternativa: preservar os sinais de degradação existentes e explicitar no fechamento a faixa em que D1 é exato;
+  não inferir exatidão de igualdade com a referência ou de um módulo SPIR-V aceito.
+- **[D] S18-D3:** o custo por draw no FE continua sem medida para D1 (hipótese de risco, já previsto em S18.3).
+  Alternativa: manter a condição de imagem e A/B da praça contra a âncora, mesmo dia, cache refeito e teto de 3%;
+  registrar separadamente o conjunto que muda só com D1, sem exigir os 60 módulos do Kirby antes de D2/D3.
+- **Fora do recorte:** leitores e memo Vulkan conferidos por causa de S18-B1; nenhuma revisão de D2/D3 ou do pedido 48.
+
+**Rodou:** só leitura do desenho, rastreamento, formação e consumo dos descritores, caches e fixtures; consulta de
+2 `.env` no zip atual; comparação do reconhecimento de shift com a referência arquivada `4f5c531`;
+`docs-check`, `code-index --check` e `git diff --check`. Reaproveitados os índices e harnesses existentes.
+**Não rodou:** IR, fingerprint, mutações, sanitizers e MSVC-check (desenho sem código novo; nenhuma contagem anterior
+foi reexecutada); jogo/A-B dependem do Windows. Sem afirmação de resultado visual. Próximos ids: S18-B3/D4.

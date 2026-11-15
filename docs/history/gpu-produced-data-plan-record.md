@@ -1494,3 +1494,27 @@ sessão não puder zerar os bits com a trás parada; ou a composição precisar 
 15.1 a causa das lascas é **hipótese**; o aceite é a imagem mais a conferência com `EDEN_LIST_DIAG=cmd`, e uma cena
 certa não prova o consumidor em geral.
 
+
+<!-- moved from docs/gpu-produced-data-plan.md -->
+
+### 15.41 Parecer do diff sobre `ed352d6` (revisor, 2026-11-15; caixa 46)
+
+**Veredito:** aprovado, somente o ajuste de 15.36 com 15.38 e o delta de 15.40
+(`d3ea121`, `314be98`, `9285c64`, `ed352d6`), conferido na ponta `ec3c7e3`.
+[B] abertos neste diff: nenhum. CL-B5 continua aberto no consumidor: a imagem do Ocarina e o custo do Bananza
+não foram validados pelo ajuste; padrão `off`, sem aceite para `main`. Parecer do desenho: 15.37 no registro.
+
+- **[D] CL-D17:** custo das retiradas ainda sem medida em jogo (hipótese de risco, não regressão demonstrada).
+  Evidência (verificado): `buffer_cache.h`, `NoteCpuWriteApplied` (2055–2070), roda por escrita CPU aplicada;
+  `gpu_written_registry.h`, `RetireCpuWrite` (163–170), pode subtrair intervalos e limpar o memo de 1.024 entradas.
+  O cronômetro começa depois da primeira consulta a `MeetsListPages`, portanto o tempo da linha não mede o custo
+  inteiro do hook. Alternativa: usar as retiradas/µs/s como localização e decidir pelo CSV do A/B já pendente em
+  `windows-pending.md`, incluindo Ocarina e Bananza com `cut`; não deduzir ausência de custo do contador zero no FE.
+- **Fora do diff:** nada crítico novo nos wrappers CPU, nas invalidações e na composição consultados.
+
+**Rodou:** só leitura do diff, dos corpos extraídos e mutantes, dos wrappers singular/em lote sob a trava do cache,
+das faixas de `RangeSet` e da composição; `docs-check`, `code-index --check`, `git diff --check`.
+Contagens conferidas no relato 15.39 e no registro: 40 casos puros / 13.004.027 asserções e 7 ganchos / 316.169,
+-O2 e ASan+UBSan, três ordens; 8 mutações novas do registro e 11 dos ganchos, controles 0; delta MSVC-check sem achados.
+**Não rodou:** harnesses, mutações e sanitizers já relatados (sem divergência ou suspeita para repetir);
+build MSVC, GPU, jogo e A/B indisponíveis na nuvem. Nenhum código alterado. Próximos ids: CL-B11/D18.

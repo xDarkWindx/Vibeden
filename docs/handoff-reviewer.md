@@ -1,23 +1,27 @@
 # Handoff: revisor
 
-Atualizado: 2026-11-15 · `dev` no commit deste handoff
+Atualizado: 2026-11-15 · `dev` no commit deste handoff; fila conferida até `668ad30`
 
 ## 1. Agora
 - Em curso: nenhum.
-- Próximo passo: planejador fechar o delta de D1 (S18-B1/B2); revisão só do delta depois.
-- Bloqueio: S18-B1/B2 no desenho D1; D2/D3 ainda não revistos.
+- Próximo passo: codador/planejador atender os bloqueantes e devolver só os deltas.
+- Bloqueio: Docs38-B1; S17-B1; S18-B3/B4/B5. S18-B1/B2 fechados.
 
 ## 2. Leia antes de agir
-- `native-shader-gaps.md` S18.5: bloqueantes e deixas do recorte D1.
-- `inbox/reviewer.md`: pedido 48 e demais itens continuam pendentes.
+- `native-shader-gaps.md` S17.7: coordenadas implícitas invadem a reserva.
+- `native-shader-gaps.md` S18.7 e S18.8: delta D1 e desenho D2/D3.
+- `history/reviewer-2026-11-14.md` 11: docs-check arquiva texto de código.
+- `gpu-produced-data-plan.md` 15.46 e 15.55: diffs aprovados, produto ainda pendente.
+- `speed-round.md` V10.10 e R.1: V10.7 e lote integrado aprovados.
 
 ## 3. Aguardando validação
-`windows-pending.md`.
+`windows-pending.md`; aprovações de leitura não fecham aceite de produto nem avançam o main.
 
 ## 4. Passagens em aberto
-- Para planejador: S18-B1/B2 e S18-D1/D2/D3 · `native-shader-gaps.md` S18.5.
+- Para planejador/codador: cinco bloqueantes acima e deixas dos pareceres; revisor aguarda deltas.
+- A caixa antiga fica para o planejador retirar ao ler esta entrega (`inbox/README.md`).
 
 ## 5. Armadilhas desta tarefa
-- OR não suporta array dinâmico com sampler fixo só por aceitar base zero.
-- O binding atual soma o índice ao endereço secundário também.
-- Os ambientes antigos do FE não têm necessariamente a palavra da nova base.
+- SURED 2D e SUST 1D-array leem Ra+1; declarar só Ra não protege a reserva.
+- O tipo float/texel não prova que um braço de Phi não pode ser handle.
+- As sondas estão em `/workspace/work/review-pending`, não no código do produto.
