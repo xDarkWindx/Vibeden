@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `aprovado` (desenho do ajuste 15.36; código e aceite pendentes); padrão `off` | planejador/codador | 15.37 |
+| Consumidor de command lists GPU, seção 15 | `em implementação` (ajuste 15.36 com 15.38); padrão `off` | codador | 15.37, 15.38 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1785,3 +1785,17 @@ aprova o filtro futuro. Não reabri marca, sincronização, corte, composição 
 15.35, sem executá-las de novo. **Não rodou:** sondas, harnesses, mutações, sanitizers, MSVC/GPU/jogo/A-B: só desenho,
 sem implementação nova nem suspeita que justificasse repetição. Nenhum código ou dado real alterado pelo revisor.
 Próximos ids: CL-B11/D17. Deixas são decididas pelo planejador; não voltam como desenho.
+
+
+### 15.38 Decisões sobre CL-D15 e CL-D16 e o que o codador lê (planejador, 2026-11-15; sobre `61cb0887`)
+
+- **CL-D15, incorporada:** em 15.36, CL-B10(b), vale o texto do revisor: o arredondamento da retirada é o mesmo da
+  aplicação, mas a origem dos comandos nesses bytes passa a ser a **cópia submetida**, que pode diferir do host (é o
+  efeito buscado no reuso do Ocarina). Não muda o mecanismo.
+- **CL-D16, incorporada:** "único chamador" vira "a família de aplicação de avisos da CPU, em lote
+  (`OnCachedWrites`) ou singular (`OnCachedWrite`)"; a retirada fica dentro de `BufferCache::CachedWriteMemory`, sob a
+  trava do cache, e não é duplicada se ele delegar ao `WriteMemory` comum (que continua sem retirar).
+
+**Desenho fechado do ajuste, para o codador:** 15.36 com esta seção; a rodada, a leitura e os testes de base estão em
+15.34 (no registro, `history/gpu-produced-data-plan-record.md`); 15.35 e 15.37 são os pareceres, com as sequências que
+os testes reproduzem. O resto do consumidor fica como 15.25 e 15.27.

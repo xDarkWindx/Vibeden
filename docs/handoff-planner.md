@@ -7,9 +7,9 @@ que a sessão seguinte do planejador precisa para continuar.
 
 ## 1. Agora
 
-- Em curso: a rodada do aceite das command lists no Windows (`windows-pending.md`, primeira linha; diff aprovado em
-  15.30). Com ela: analisar, lançar no ledger e decidir o padrão (`cut` só com o aceite inteiro, teto de 3%).
-- Revisor: pedido 38 (`tools/docs-check`), os diffs da rodada de velocidade (`plan.md` 1, item 2).
+- Em curso: ajuste das command lists com o codador (`inbox/coder.md`; 15.36 com 15.38). Depois: ler a entrega, diff
+  ao revisor, Ocarina na sacada com `cut` (sem as pedras?). Em seguida o custo do Bananza (~28%): filtro do Fritchii.
+- Revisor: pedido 38 (`tools/docs-check`), depois 43 (diff de V10.7) e os diffs da rodada de velocidade.
 - Caminho do draw: revisão das fronteiras e dos portões em `draw-path-plan.md` 3 e 7 antes do fechamento; continua rascunho.
 
 ## 2. Leia antes de agir
