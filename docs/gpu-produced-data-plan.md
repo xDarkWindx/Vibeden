@@ -1740,3 +1740,27 @@ consumidor resolve o chão (o mecanismo está certo); o custo dessa forma é ~25
 **O que falta saber, com o build do delta (`d8f515e` ou depois):** se o chão continua com os bits só pela marca (se
 sumir e o contador de entradas só no alcance subir no túnel, é o limite de CL-B8 agindo: o alcance provado tem de cobrir
 o produtor) e quanto das ~10.900 positivas/s sobra; se o custo passar de 3%, o filtro do Fritchii (15.13 passo 9) entra.
+
+### 15.33 Rodada do delta (planejador, 2026-11-15; `49fb2da`, partidas `223315` a `223902`)
+
+**Medido, uma partida por braço, mesmo build sem mudanças locais.**
+
+| | `off` | `cut` |
+| --- | --- | --- |
+| FE, praça (`base`) | 18,0 FPS | 18,05 FPS; 0 positivas/s; ~4.600 entradas/s só no alcance; 129 esperas de corte/s, ~400 ms/s da frente |
+| Bananza, túnel | 28,5 FPS, 7.376 draws/quadro (`base`) | 19,9 FPS, 7.775 draws/quadro (`base full`); ~10.500 positivas/s, ~530 ms/s da frente nelas, drenos de lista ~390 ms/s; 99 páginas de lista; 0 entradas só no alcance |
+
+**Leitura:**
+- **FE: CL-B5 resolvido no FE.** Nenhuma entrada positiva (era ~1.750/s) e FPS igual ao `off` na janela (sem regressão
+  demonstrada; uma partida). O contador do item 3 de 15.25 age como previsto (o ring está no alcance) e a espera de corte
+  ocupa a frente sem custar quadro, porque no FE o limite é a trás. O `off` do build novo (18,0) não caiu contra o build
+  velho (17,45): a queda suspeitada não aparece.
+- **Bananza: o limite de CL-B8 não age** (0 entradas só no alcance); os ~400 draws/quadro a mais com `cut` são o
+  terreno (hipótese forte; falta o relato do usuário de que o chão apareceu). **O custo não cabe:** ~30% de FPS (os
+  braços diferem no nível de estatística, `full` contra `1`, que explica uma parte pequena). A regra da sincronização
+  (item 2) não age no Bananza (0/s).
+- **Falta:** Ocarina na sacada (`cut` e `off`, `base full`), o relato do chão e da imagem no Bananza, a partida com
+  `EDEN_LIST_DIAG=cmd`, e o item 2 no FE (precisa de `full`).
+- **Próximo:** baixar o custo do Bananza. Primeiro o filtro do Fritchii (15.13 passo 9: só a entrada que começa dentro
+  dos dados de um método é candidata, com a conferência na trás das que pularam); se não bastar, a etapa 2 (cópia
+  sem dreno). Desenho curto aqui antes do pedido.
