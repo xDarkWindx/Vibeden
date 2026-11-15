@@ -35,7 +35,25 @@ inline const u64 HostPageMask = ~(HostPageSize - 1);
 
 void* AllocateMemoryPages(std::size_t size) noexcept;
 void FreeMemoryPages(void* base, std::size_t size) noexcept;
-void DecommitVectorPage(uintptr_t base) noexcept;
+
+/// The host pages a reserved vector covers, [first, second) in host page numbers, and the two questions the Windows
+/// fault handler asks of them. Pure so they are tested on every host (src/tests/common/sparse_large_vector.cpp).
+namespace SparseVectorRegion {
+using Pages = std::pair<u64, u64>;
+[[nodiscard]] constexpr Pages Of(u64 base, u64 size, u64 page_bits) noexcept {
+    return {base >> page_bits, (base + size) >> page_bits};
+}
+/// The end is exclusive: the page right after a vector belongs to whatever the host placed there, and committing it
+/// as a zero page would hide that memory behind zeros.
+[[nodiscard]] constexpr bool Contains(const Pages& region, u64 page) noexcept {
+    return region.first <= page && page < region.second;
+}
+/// A freed vector is found by its base in the same unit the list keeps (host pages); comparing pages with bytes never
+/// matched, so freed ranges stayed in the list and the handler kept committing zero pages in memory reused elsewhere.
+[[nodiscard]] constexpr bool StartsAt(const Pages& region, u64 base, u64 page_bits) noexcept {
+    return region.first == base >> page_bits;
+}
+} // namespace SparseVectorRegion
 
 /// A large page-aligned buffer that has optimized memory usage for zero-writes.
 template <typename T>
@@ -124,16 +142,12 @@ public:
         base = end_page;
 
         for (u64 page = base; page < end; page += HostPageSize) {
-            auto index = (page - reinterpret_cast<u64>(base_ptr)) / sizeof(T);
-            if (!IsCommittedPage(index)) {
+            if (!IsCommittedPage((page - reinterpret_cast<u64>(base_ptr)) / sizeof(T))) {
                 continue;
             }
-
-            if (end - page >= HostPageSize) {
-                DecommitPage(index);
-            } else {
-                std::memset(reinterpret_cast<void*>(page), 0, end - page);
-            }
+            // Zeroed, never decommitted: the JIT of another core may read this page at the same time, and a
+            // decommitted page turns that read into a fault (zortos293/lichii e30c43d does the same).
+            std::memset(reinterpret_cast<void*>(page), 0, (std::min)(HostPageSize, end - page));
         }
     }
 
@@ -192,14 +206,6 @@ private:
 
         committed_pages[page_index >> 6].fetch_or(1ULL << (page_index & 63), std::memory_order_release);
         return true;
-    }
-
-    constexpr void DecommitPage(std::size_t index) noexcept {
-        auto page_index = (index * sizeof(T)) >> HostPageBits;
-        auto page = reinterpret_cast<uintptr_t>(base_ptr + index) & HostPageMask;
-
-        committed_pages[page_index >> 6].fetch_and(~(1ULL << (page_index & 63)), std::memory_order_release);
-        DecommitVectorPage(page);
     }
 
     std::size_t alloc_size{};

@@ -10,6 +10,7 @@ add_executable(tests
     common/cityhash.cpp
     common/container_hash.cpp
     common/fibers.cpp
+    common/sparse_large_vector.cpp
     common/host_memory.cpp
     common/page_filtered_range_set.cpp
     common/param_package.cpp
