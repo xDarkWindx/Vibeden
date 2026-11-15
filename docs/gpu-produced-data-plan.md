@@ -1856,3 +1856,22 @@ verificado no código e aprovado pelo revisor), mas nenhum deles era a causa das
 - **Custo no Bananza** (~28%, 15.33): o filtro do Fritchii (15.13 passo 9), desenho curto.
 - **Padrão:** continua `off` até o custo caber; com o custo resolvido, a folhagem branca decide se o `cut` vira padrão
   (folhagem branca contra folhagem ausente é escolha de imagem: pergunta ao usuário, `docs/roles/planner.md` 5).
+
+### 15.48 Decisão do usuário e o caminho do custo (planejador, 2026-11-15)
+
+**Decisão do usuário (2026-11-15):** "não existe escolha. a folha tem que ser desenhada certo e sem custo". O `cut` só
+vira padrão com a folhagem do Ocarina certa **e** o custo dentro do orçamento (3% por item) nos quatro jogos; não há
+pergunta de gosto entre folhagem branca e ausente (substitui o último item de 15.47).
+
+**Custo (Bananza, ~10.500 entradas positivas/s, ~28%):** dois caminhos, nesta ordem.
+1. **Medida antes do desenho (classe localizada, só estatística):** quantas entradas positivas começam dentro dos dados
+   de um método em curso (`dma_state.method_count` diferente de zero no início da entrada) e, delas, quantas são carga de
+   macro do 3D ou inline do compute. É o que decide o filtro do Fritchii (15.13 passo 9: só essas são candidatas, e a
+   trás confere as outras depois). Se o filtro tirar a maior parte, ele entra; se não, vai direto ao item 2.
+2. **Etapa 2, a cópia na hora do produtor** (15.8: o caminho normal da referência, `Nx2ReadListCopy` no Fritchii
+   `4f5c531`): a trás copia as páginas de lista logo depois do trabalho que as escreve, e a frente lê a cópia sem
+   drenar. Pede os protocolos de CL-B3 e CL-B4 (posição do escritor, canal pendente, staging não coerente); desenho
+   próprio, com a referência como base.
+
+**Folhagem branca (Ocarina):** pela regra de defeito visual, primeiro a referência: o Fritchii desenha essa folhagem com
+cor? Depois, a primeira divergência num desses draws (captura do Nsight com `cut` na sacada).

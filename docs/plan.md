@@ -11,7 +11,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Chão do Bananza em Fast:** etapa 1 do consumidor de command lists escritas pela GPU | FE resolvido; no Ocarina o `cut` faz aparecer folhagem que o `off` nem desenha, mas branca (15.47: defeito de desenho, a investigar pela referência); Bananza desenha o chão mas custa ~28%: próximo é o desenho curto do filtro do Fritchii. Diff da última peça com o revisor (48). Padrão `off` | planejador (filtro); revisor (48) | `gpu-produced-data-plan.md` 15.33 e 15.47 |
+| 1 | **Chão do Bananza em Fast:** etapa 1 do consumidor de command lists escritas pela GPU | FE resolvido; Ocarina: o `cut` faz aparecer folhagem que o `off` nem desenha, mas branca; Bananza: chão com ~28% de custo. Meta do usuário: as duas certas e sem custo (15.48). Próximo: medida das entradas positivas dentro de dados de método (codador), depois filtro ou etapa 2; a folhagem pela referência. Padrão `off` | codador (medida); usuário (referência da folhagem) | `gpu-produced-data-plan.md` 15.48 |
 | 2 | **Rodada de velocidade do Ocarina** (itens V): já no `dev` por cherry-pick, sem revisão do diff e sem build do usuário | escrever o pedido ao revisor quando a caixa dele esvaziar (V2.1, V3, V4, V7 passo 1, V8.3, V9, V10.3); rodada W.2 na sacada com `EDEN_BACK_THREAD_STATS=3` | planejador de desempenho, depois revisor e usuário | `speed-round.md` (quadro, I, W.2) |
 | 3 | **Caminho do draw** (DP0 a DP6): draw guardado, escritas de macro em bloco e custos fixos; 30 dos 42 ms da trás na sacada | plano em rascunho, revisto pelo usuário (camadas e fronteiras, 3.1 a 3.3), ainda sem revisor; DP0 encerrado (7.3): draw inteiro não paga; DP2 adiado (o recorte por tabela só passa no Ocarina); próximo, por leitura de código: handlers `0x6c3` e `0x556`, tradução do endereço dos uniformes, tamanho da tabela do FE | planejador de desempenho | `draw-path-plan.md` |
 | 4 | **Fila de desempenho** fora da rodada | na ordem de `perf-ledger.md` M.2; a rodada de velocidade executa parte dela (V8.2) | planejador | `perf-ledger.md` M.2 |
@@ -28,7 +28,7 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | nada em aberto | `inbox/coder.md` |
+| Codador | medida das entradas positivas dentro de dados de método (15.48) | `inbox/coder.md` |
 | Revisor | diff da aplicação antes do download (48); depois 38, 43 e os diffs da rodada de velocidade | `inbox/reviewer.md` |
 | Usuário (Windows) | o lote, por item, com o que cada partida precisa mostrar | `windows-pending.md`; `speed-round.md` W.2 |
 | Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |
@@ -53,6 +53,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | D1, T4.0 e T4.1 sempre ligados | `t4-coherence-fix-plan.md` 9 |
 | Binding de ponteiro nativo até o limite do host; marca e sincronização por janela de 8 MiB (mitigação, confirmada pelo usuário) | `gpu-contract-inventory.md` 7.9.22 |
 | Command lists escritas pela GPU: escrita da GPU além da marca do binding nunca chega à command list (limite aceito pelo usuário em 2026-11-14, com contador e log; exato: `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0`; retirada: contador com imagem errada em qualquer jogo ⇒ alcance provado cobre o produtor) | `gpu-produced-data-plan.md` 15.25 |
+| Command lists escritas pela GPU: o `cut` só vira padrão com a folhagem do Ocarina certa e o custo dentro de 3% nos quatro jogos; não há troca entre imagem e custo (usuário, 2026-11-15) | `gpu-produced-data-plan.md` 15.48 |
 | `contained_images=discard` (mitigação): imagem contida num alvo criado por clear que a cobre é apagada sem download, com alarme | `gpu-contract-inventory.md` 7.10.27 |
 | Relógio de GPU em nanossegundos para canal nativo (`native_gpu_time=nanoseconds`) | `ocarina-walk-design.md` 9.1 |
 | `native_form_bits=warn` (mitigação): bit que a forma não modela é baixado como antes, com aviso | `native-shader-gaps.md` S16 |
