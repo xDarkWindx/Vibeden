@@ -28,7 +28,7 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | sondas do V10.3 e do DP0 só quando a linha delas imprime (V10.7) | `inbox/coder.md` |
+| Codador | nada em aberto | `inbox/coder.md` |
 | Revisor | `tools/docs-check` (38); a seguir, os diffs da rodada de velocidade (item 2) | `inbox/reviewer.md` |
 | Usuário (Windows) | o lote, por item, com o que cada partida precisa mostrar | `windows-pending.md`; `speed-round.md` W.2 |
 | Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |

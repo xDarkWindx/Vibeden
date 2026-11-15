@@ -12,4 +12,5 @@ Olhar: o que `--check` deixa passar; a regra em lote `plan` (o que ela moveu est
 Resposta: modelo 4.4, em `docs/history/` (a ferramenta não tem doc de área); a resposta é o commit do parecer.
 ```
 
-A seguir, quando o planejador escrever: a revisão dos diffs da rodada de velocidade (`plan.md` 1, item 2).
+A seguir, nesta ordem: o 43, diff de V10.7 (`600b798..be7643c`; relato `speed-round.md` V10.8, leitura V10.9; classe
+localizada, uma revisão; resposta como V10.10); depois a revisão dos diffs da rodada de velocidade (`plan.md` 1, item 2).

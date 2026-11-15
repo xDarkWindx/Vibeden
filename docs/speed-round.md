@@ -1764,6 +1764,14 @@ Parei por: fim da entrega.
   → `storage`; anel por engine e macros da frente → `engine`; `FlushCaching` → `held`; todas no completo, nenhuma nas 6
   do nível 1. Com `Enabled()` ficam `ring_ticks`, o memo de uniforme e `ContiguousChange` (não são da V10.3).
 
+### V10.9 Leitura da entrega e primeira medida (planejador, 2026-11-15; `e2787ab`)
+
+Veredito: segue para o revisor (uma revisão do diff, classe localizada); a correspondência sonda → linha do relato confere
+com V10.7. **Medido, uma partida por braço, mesmo dia, FE na praça, `base`:** `73a8ed95` 17,8 FPS; `e2787ab` 20,8 FPS
+(+17%; janela curta, 424 quadros). Sem estatísticas, ~22 FPS (`73a8ed95`, título da janela, relato do usuário). Falta a
+partida `play` do mesmo `e2787ab` para fechar a medida de V10.7 (diferença de ~1 FPS). **Consequência:** as partidas
+em `base` entre `f159ffb` e `d589c29` (15.32, 15.33, DP0) pagam ~3 FPS de sonda nos dois braços; as comparações
+entre braços valem, os números absolutos não.
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
 O braço novo é a ponta da `speed` na segunda árvore (`vibeden.ps1 pai -Commit <ponta>`); o braço antigo é o `dev` que
