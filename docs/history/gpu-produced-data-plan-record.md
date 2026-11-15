@@ -1265,3 +1265,52 @@ harnesses anteriores, mutações, sanitizers, MSVC, cache/renderizador completos
 implementado e sem motivo para repetir execuções já relatadas. Nenhum código ou dado real alterado. Próximos ids:
 CL-B11/D15. Só os dois [B] voltam como delta; CL-D14 é decisão do planejador, conferida no diff.
 
+
+<!-- moved from docs/gpu-produced-data-plan.md -->
+
+### 15.28 Relato: delta da etapa 1, CL-B5 a B8 (codador, 2026-11-15; `73b4387..d8f515e`)
+
+```text
+Item: consumidor de command lists GPU, delta de 15.25 com 15.27. Commits: `73b4387..d8f515e` (6 commits). Relato: `gpu-produced-data-plan.md` 15.28.
+Harnesses: gpu-written-lists-harness 36 casos / 12.782.616 asserções, -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12; storage-cache-harness 32 casos nos 18 binários (-O2 e ASan, estatísticas off/on/verify, 3 sementes); `[storage-ranges]` pelo ir_suite 11 casos / 815 asserções; policy-harness 69 casos / 986 asserções e scenarios.py verdes; back-stats-harness 13 de 14, o que falha é o preexistente da base (perf_report, 15.18).
+Mutações: gpu-written-lists-harness 43 de 43 (páginas 13, composição 10, registro 15, classificação 4, sincronização da marca 1), controles 0; storage_caps_mutants 2 de 2 novas; à mão: storage-cache sem o `max` derruba o caso novo (31 de 32), back-stats sem zerar `known_pages` derruba o caso novo de duas sessões.
+msvc-check: sobre `baba9da`: 18 arquivos, 18 verificados, 0 achados.
+Não compilou na nuvem: dma_pusher.cpp, buffer_cache.h (templates, fora das partes extraídas), vk_rasterizer.h/.cpp, core.cpp; back_thread_stats.cpp só dentro do back-stats-harness e do storage-cache-harness.
+Só o Windows confirma: o aceite de 15.25 (FE, Ocarina e Bananza com cut e off no mesmo build; a partida do Ocarina contra a ponta anterior pelo item 2) e o contador do item 2 no FE e no Bananza (15.27, CL-D10).
+Custo esperado: item 2 em todo jogo e com qualquer política (varredura do tracker na marca além da janela; contador na linha Native storage windows); com cut, o segundo bitmap por binding escrito (memo) e uma segunda leitura atômica por página de entrada negativa.
+Lacunas locais decididas: as 5 da lista abaixo.
+Parei por: fim da entrega.
+```
+
+- **Casos antigos do `gpu-written-lists-harness` que mudaram de expectativa** (todos no `gpu_written_registry.cpp`):
+  "bits take the whole reach, provenance the known range" virou "bits and provenance take the mark, and only it"
+  (15.25 item 1: sai o alcance inteiro); "a write over a list page is applied whole, every time" virou "a write over a
+  list page adds only its mark" (sai a aplicação nas páginas de lista); "the fourth limit, a list page first read with
+  bytes past a window" saiu (sai o `past_window`; o limite agora é o contador do item 3, caso de (a)); "what a write
+  reports" e "Clear forgets" perderam a faixa inteira e ganharam o conjunto de alcance. As mutações do mecanismo
+  removido saíram com ele (`past-window-*`, `list-piece-*`, `memo-spares-list-effects`, `bits-get-the-window-only`).
+- **Testes (b), (c), (d) e (e) de 15.25** rodam num modelo pequeno do cache (memória do jogo, buffer do host, bytes sujos
+  pela CPU e pela GPU, avisos segurados) em volta do `PlanNativeStorageUse` real, do registro e da composição reais, no
+  `gpu_written_registry.cpp`; a mutação sem o `max` derruba (b). O caso (f) está no `storage-cache-harness` e no
+  `[storage-ranges]`; (g) só na parte pura (`ConsumerOn`): o ramo `nullopt` do `DmaPusher` não tem teste na nuvem
+  (o `DmaPusher` não compila aqui e o `command-list-harness` segue quebrado, preexistente); (h) no `back-stats-harness`.
+- **`NativeStorageUse::sync_for_mark`** (bytes que a regra do item 2 acrescentou) para o contador, testado no puro.
+- **Onde o alcance entra:** `SynchronizeAndMarkStorageBinding` chama `NoteGpuReach` com o alcance inteiro depois da
+  marca (os dois `BindHost*StorageBuffers`); os outros marcadores marcam o que ligam, então alcance = marca neles.
+- **CL-B7:** o cache de buffers decide pelo `IS_OPENGL` (o único backend com cache de buffers e sem consumidor), o
+  `DmaPusher` pelo `SupportsGpuWrittenLists` do rasterizador; a linha de aviso sai no `BindRasterizer`, uma por sessão.
+- **Texto do exato** (15.25 item 4): a nota do modo `cut`, a linha `[NativeStorage] windows`, `env-switches.md` e as
+  linhas de log do item 3 dizem `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0`.
+- **Surpresa:** a etapa 1 (`5a2c363`) mudou a assinatura do `MarkWrittenBuffer` sem acompanhar as `fakes` do
+  `storage-cache-harness`, que não compilava no `dev` (achado na linha de base deste delta; o relato 15.18 não rodou
+  esse harness). O commit 1 acertou as `fakes` e o 2 voltou a assinatura.
+
+### 15.29 Leitura da entrega pelo planejador (2026-11-15; sobre `1ee53b5`)
+
+Veredito: segue para o revisor. Conferi no diff, sem rodar nada: `PlanNativeStorageUse` com `written` faz
+`sync_now = max(sync_now, mark)` antes do `Claim` do resto, e `SynchronizeAndMarkStorageBinding` sincroniza antes de
+marcar (`789e714`); o contador do item 3 é por entrada, com o texto de 15.27, e as linhas usam `Common::LogBudget`, que
+recomeça por sessão (`def0f46`, `d11ab9a`). Lacunas locais aceitas as cinco. **Para o revisor:** o ramo `nullopt` do
+`DmaPusher` (CL-B7) só tem teste na parte pura (`ConsumerOn`); e o orçamento por item passou a 3% (`AGENTS.md` 4,
+usuário, 2026-11-15), que vale para o aceite de 15.25.
+
