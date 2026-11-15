@@ -19,6 +19,7 @@
 #include "video_core/fence_wait_stats.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_written_list.h"
+#include "video_core/held_write_answer.h"
 #include "video_core/query_cache/types.h"
 #include "video_core/rasterizer_download_area.h"
 
@@ -173,6 +174,15 @@ public:
     }
 
     virtual bool OnCPUWrite(PAddr addr, u64 size) = 0;
+
+    /// docs/draw-path-plan.md 11 (E2a), policy held_write_answer=mirror. Called by the guest thread BEFORE OnCPUWrite, with
+    /// no lock, and it changes nothing (only the statistics selection `verify` takes the lock, to compare): whether a lock-free mirror of the buffer cache already
+    /// knows that OnCPUWrite(addr, size) would answer "held" (every page of the range registered, GPU-modified and not
+    /// a list page). The default is a renderer with no mirror: NoMirror, and the caller asks OnCPUWrite as always.
+    [[nodiscard]] virtual VideoCommon::HeldMirrorAnswer QueryHeldWriteMirror([[maybe_unused]] DAddr addr,
+                                                                          [[maybe_unused]] u64 size) {
+        return VideoCommon::HeldMirrorAnswer::NoMirror;
+    }
 
     /// Sync memory between guest and host.
     virtual void InvalidateGPUCache() = 0;

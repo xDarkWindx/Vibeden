@@ -31,6 +31,7 @@
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/memory.h"
+#include "core/policy_registry.h"
 #include "core/virtual_address_range.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/list_diag.h"
@@ -750,7 +751,16 @@ struct Memory::Impl {
             // It may not be a good idea to assume accesses are within the same subaddress (i.e same page)
             // It is often the case the games like to access wildly different addresses. Hence why I propose
             // we should let the compiler just do it's thing...
-            if (current_area.last_address != subaddress) {
+            // docs/draw-path-plan.md 11 (E2a). held_write_answer=lock: ask the rasterizer (the buffer cache lock) unless
+            // this is the page the core last had held, as always, and the query below is never made. =mirror: the
+            // buffer cache's lock-free mirror answers first; a covered write is held with no lock (the same Collect
+            // follows), anything else asks the lock, and last_address is neither read nor written.
+            const VideoCommon::HeldWritePlan plan = VideoCommon::PlanHeldWrite(
+                held_mirror_policy, current_area.last_address == subaddress, [&] {
+                    return (address != 0 && size != 0) ? system.GPU().QueryHeldWriteMirror(address, size)
+                                                       : VideoCommon::HeldMirrorAnswer::NotCovered;
+                });
+            if (plan.ask_locked) {
                 namespace BackStats = VideoCommon::BackStats;
                 // Statistics only: would one of this core's last 16 held pages have been held again
                 // without asking (the rejected EDEN_CPU_WRITE_PAGES experiment, removed;
@@ -768,7 +778,9 @@ struct Memory::Impl {
                 if (!do_collection) {
                     return;
                 }
-                current_area.last_address = subaddress;
+                if (plan.remember_page) {
+                    current_area.last_address = subaddress;
+                }
                 if (BackStats::Enabled()) {
                     if (remembered) {
                         BackStats::Add(BackStats::shared.cpu_write_would_hit, 1);
@@ -857,6 +869,8 @@ struct Memory::Impl {
     }
 
     Core::System& system;
+    /// docs/draw-path-plan.md 11: the policy held_write_answer is `mirror` (read once; the policy is frozen per process).
+    const bool held_mirror_policy{Core::Policy::Session().held_write_answer_mirror};
     Tegra::MaxwellDeviceMemoryManager* gpu_device_memory{};
     Common::PageTable* current_page_table = nullptr;
 

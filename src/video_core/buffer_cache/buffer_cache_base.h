@@ -309,6 +309,9 @@ public:
     /// (held_write_answer=mirror) has the bit of every page the range touches, which makes the answer of OnCPUWrite
     /// "held" (registered, GPU-modified, not a list page). False with the policy at `lock`, and for anything the mirror
     /// does not assert: the caller then takes the lock and asks OnCPUWrite as before.
+    [[nodiscard]] bool HasHeldWriteMirror() const {
+        return held_write_mirror != nullptr;
+    }
     [[nodiscard]] bool HeldWriteMirrorCovers(DAddr device_addr, u64 size) const {
         return held_write_mirror && held_write_mirror->AllHeld(device_addr, size);
     }

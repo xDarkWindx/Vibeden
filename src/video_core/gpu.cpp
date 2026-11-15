@@ -432,6 +432,10 @@ struct GPU::Impl {
         return renderer->ReadRasterizer()->OnCPUWrite(addr, size);
     }
 
+    VideoCommon::HeldMirrorAnswer QueryHeldWriteMirror(DAddr addr, u64 size) {
+        return renderer->ReadRasterizer()->QueryHeldWriteMirror(addr, size);
+    }
+
     /// Notify rasterizer that any caches of the specified region should be flushed and invalidated
     void FlushAndInvalidateRegion(DAddr addr, u64 size) {
         gpu_thread.FlushAndInvalidateRegion(addr, size, is_async);
@@ -773,6 +777,10 @@ void GPU::InvalidateRegion(DAddr addr, u64 size, bool preserve_gpu_writes) {
 
 bool GPU::OnCPUWrite(DAddr addr, u64 size) {
     return impl->OnCPUWrite(addr, size);
+}
+
+VideoCommon::HeldMirrorAnswer GPU::QueryHeldWriteMirror(DAddr addr, u64 size) {
+    return impl->QueryHeldWriteMirror(addr, size);
 }
 
 void GPU::FlushAndInvalidateRegion(DAddr addr, u64 size) {

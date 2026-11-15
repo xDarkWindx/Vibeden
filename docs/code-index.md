@@ -176,6 +176,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/gpu_written_list.cpp` | composição de 15.13 passo 5(c) contra oráculo por byte (`gpu-written-lists-harness`) |
 | `src/tests/video_core/gpu_written_registry.cpp` | registro de 15.25 com o `RangeSet` real e as sequências de 15.21, 15.24, CL-D6 e 15.34 (retirada pela escrita da CPU, 15.36) num modelo do cache com o `PlanNativeStorageUse` real (`gpu-written-lists-harness`) |
 | `src/tests/video_core/gpu_written_pages.cpp` | bits de página e memo (`gpu-written-lists-harness`) |
+| `src/tests/video_core/held_write_answer.cpp` | `PlanHeldWrite`: o que a thread do jogo pergunta e lembra com `held_write_answer=lock\|mirror` (`policy-harness`) |
 | `src/tests/video_core/gpu_timestamp.cpp` | docs/ocarina-walk-design.md 9.1 (P-1): the GPU timestamp of reports, against the real |
 | `src/tests/video_core/health.cpp` | R5 (docs/architecture-plan.md 12.6.6): the [Health] block text (`FormatHealth`), the session reset, the program ledger (a hash once per session), the two forms of `StorageBufferSize` (fallback note only in the fallback branch), the native null reasons and the texture entry reasons (`[health]`; `NATIVE_IR_TEST=health.cpp ir_suite.sh`) |
 | `src/tests/video_core/hmma_spirv_interpreter.h` | Test-only interpreter of the ACTUAL software HMMA function emitted by Sirit. No HMMA algorithm is implemented here: |
@@ -241,6 +242,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/frame_stats_session.h` | Glue of the completion-cadence statistics (docs/frame-stats-design.md): the real clock, the |
 | `src/video_core/gpu_written_list.h` | `SplitByPage` e `Compose` (15.13 passo 5(c)); puro |
 | `src/video_core/gpu_written_pages.h` | `GpuWrittenPages` (bit pegajoso por página escrita pela GPU), `RangeMemo` (15.13 passo 2); puro |
+| `src/video_core/held_write_answer.h` | `PlanHeldWrite` e `HeldMirrorAnswer` (draw-path-plan.md 11): a decisão pura da thread do jogo em `HandleRasterizerWrite` com `held_write_answer=lock\|mirror` |
 | `src/video_core/gpu_timestamp.h` | The GPU timestamp of query reports (docs/ocarina-walk-design.md 9.1, P-1). Own port of |
 | `src/video_core/health.h` | R5 (docs/architecture-plan.md 12.6.6): the health signs of a session (`VIDEO_HEALTH_SIGNS`: storage, textures, rejections; `NoteHealth`, only inside failing branches), the translation degradations summed per session (`NoteProgramHealth`, a ledger that counts a program hash once), `BeginHealthSession`, `TakeHealthSnapshot` and `FormatHealth`, the text of the `[Health]` block; pure |
 | `src/video_core/health.cpp` | R5: `ReportHealth`, the `[Health]` block logged once per session (called by `System::ShutdownMainProcess`) |

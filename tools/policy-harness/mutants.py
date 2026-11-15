@@ -24,6 +24,7 @@ LEAF = "core/held_write_policy.h"
 CWO = "video_core/renderer_vulkan/compute_write_order.h"
 NAF = "video_core/engines/native_acquire_fences.h"
 PCO = "video_core/renderer_vulkan/pipeline_cache_owner.h"
+HWA = "video_core/held_write_answer.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -148,6 +149,14 @@ MUTATIONS = [
     ("held-answer-projection-reads-lists", REGISTRY, r'resolution\.selected\[16\]\.mode == 1;', 'resolution.selected[15].mode == 1;'),
     ("held-answer-mirror-classified-compat", REGISTRY, r'\{"mirror", "experimental",', '{"mirror", "compat",'),
     ("held-answer-mirror-note-missing", REGISTRY, r'"experiment: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock "\n     "owed before main"', '""'),
+    # held_write_answer (docs/draw-path-plan.md 11), the pure plan of the guest thread.
+    ("hwa-mirror-read-in-lock-mode", HWA, re.escape("    if (policy_mirror) {\n        switch"), "    if (policy_mirror || true) {\n        switch"),
+    ("hwa-covered-still-asks-the-lock", HWA, re.escape("case HeldMirrorAnswer::Covered:\n            return {.ask_locked = false, .remember_page = false};"), "case HeldMirrorAnswer::Covered:\n            return {.ask_locked = true, .remember_page = false};"),
+    ("hwa-mirror-remembers-the-page", HWA, re.escape("case HeldMirrorAnswer::NotCovered:\n            return {.ask_locked = true, .remember_page = false};"), "case HeldMirrorAnswer::NotCovered:\n            return {.ask_locked = true, .remember_page = true};"),
+    ("hwa-mirror-uses-the-last-page", HWA, re.escape("case HeldMirrorAnswer::NotCovered:\n            return {.ask_locked = true, .remember_page = false};"), "case HeldMirrorAnswer::NotCovered:\n            return {.ask_locked = !same_page_as_last_held, .remember_page = false};"),
+    ("hwa-lock-ignores-the-last-page", HWA, re.escape("return {.ask_locked = !same_page_as_last_held, .remember_page = true};"), "return {.ask_locked = !same_page_as_last_held || true, .remember_page = true};"),
+    ("hwa-lock-forgets-the-page", HWA, re.escape("return {.ask_locked = !same_page_as_last_held, .remember_page = true};"), "return {.ask_locked = !same_page_as_last_held, .remember_page = false};"),
+    ("hwa-no-mirror-treated-as-not-covered", HWA, re.escape("case HeldMirrorAnswer::NoMirror:\n            break;"), "case HeldMirrorAnswer::NoMirror:\n            return {.ask_locked = true, .remember_page = false};"),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),
@@ -223,6 +232,7 @@ def compile_binary(directory):
                str(ROOT / "src/tests/video_core/compute_write_order.cpp"),
                str(ROOT / "src/tests/video_core/native_acquire_fences.cpp"),
                str(ROOT / "src/tests/video_core/pipeline_cache_owner.cpp"),
+               str(ROOT / "src/tests/video_core/held_write_answer.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)

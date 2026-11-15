@@ -13,6 +13,7 @@
 #include "core/hle/service/nvdrv/nvdata.h"
 #include "video_core/cdma_pusher.h"
 #include "video_core/framebuffer_config.h"
+#include "video_core/held_write_answer.h"
 #include "video_core/rasterizer_download_area.h"
 
 namespace Core {
@@ -265,6 +266,10 @@ public:
     /// Notify rasterizer that CPU is trying to write this area. It returns true if the area is
     /// sensible, false otherwise, addr and size must be a valid combination
     bool OnCPUWrite(DAddr addr, u64 size);
+
+    /// docs/draw-path-plan.md 11 (E2a): the lock-free question that comes before OnCPUWrite with
+    /// held_write_answer=mirror (RasterizerInterface::QueryHeldWriteMirror). Any guest thread.
+    [[nodiscard]] VideoCommon::HeldMirrorAnswer QueryHeldWriteMirror(DAddr addr, u64 size);
 
     /// Notify rasterizer that any caches of the specified region should be flushed and invalidated
     void FlushAndInvalidateRegion(DAddr addr, u64 size);
