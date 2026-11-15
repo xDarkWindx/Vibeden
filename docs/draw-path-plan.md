@@ -532,3 +532,11 @@ Ocarina e Bananza sem piora. **Antes do código**, uma medida só de estatístic
 (7.4 soma todos); se o núcleo 0 esperar perto do que lhe falta de CPU no quadro (~19 ms), o ganho esperado é grande; se
 esperar pouco, este item cai de prioridade. **O que derrubaria:** irregularidade vista de novo; divergência do
 `verify` fora da corrida; a trava de "escrita" dominar a espera do núcleo 0.
+
+### 11.1 Medida antes do código: a espera da trava por núcleo (planejador, 2026-11-15; classe localizada, só estatística)
+
+Linha nova, nível completo, depois de `Cache locks`: por núcleo emulado do jogo (e "outras threads" para quem não é
+núcleo), aquisições por segundo e microssegundos de espera por segundo de `OnCPUWrite`, e o mesmo do balde `other`
+(leituras, `GetFlushArea`). A linha `Cache locks` e os seus números não mudam. A sonda só roda quando a linha é
+impressa (`BackStats::Probes`, `speed-round.md` V10.7). O núcleo chega a quem cronometra a trava sem mudar assinatura
+de função do emulador fora das estatísticas. Pare se saber o núcleo exigir estado lido de outra thread.
