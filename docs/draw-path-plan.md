@@ -17,6 +17,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | DP5 | escritas de macro em bloco | `em desenho` (pré-desenho em `ocarina-walk-design.md` 5); espera DP0 | 5, 7 |
 | DP6 | custos fixos por draw (filtro do `FlushCaching`, chave do pipeline, LRU) | `aberto`; espera DP0 | 6, 7 |
 | E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | `em desenho` (rascunho para o revisor); medida por núcleo `entregue` (11.2); protótipo como experimento declarado, padrão `lock`, `com o codador` | 11 |
+| DT | arrays de tabela de textura em descriptor set próprio, guardado por array | `em desenho` (rascunho para o revisor) | 12 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -261,76 +262,11 @@ para dizer se memória está em dia, nem presume que uma nova alocação Vulkan 
   desenho até a revisão; DP0 já especificado abaixo continua somente estatística, sem implantar a arquitetura inteira.
 - **Conta de teto, não previsão:** DP2 e DP3 a 80% de acerto, DP5 e DP6 no meio da faixa: ~12 a 15 ms dos 51 da sacada.
 
-### 7.3 Leitura da rodada de DP0 (planejador, 2026-11-14; `dev` `73a8ed95`; partidas `191657`, `191839`, `192120`, `192431` em `logs/2026-11-14-dp0-73a8ed9/`)
-
-Grau: medido, uma partida por jogo, um relatório de 4 s de cada (o penúltimo), nível completo das estatísticas (os tempos por draw incluem os hashes da própria medida; o custo dela contra
-"sem estatísticas" está em 7.4 e em `speed-round.md` V10.7). Não é medida de
-velocidade. A sacada tinha ~3.170 draws por quadro contra 2.521 na partida `105948`: não comparo as duas.
-
-| | Ocarina, sacada | FE, praça | Bananza, caverna |
-| --- | --- | --- | --- |
-| FPS; draws por quadro; µs por draw | 17,5; ~3.170; 8,57 | 18,4; ~3.660; 9,17 | 27,6; ~7.450; 3,48 |
-| trás: preparar draw / outras escritas (% do tempo) | 47,6 / 23,8 | 61,8 / 15,4 | 71,5 / 11,8 |
-| acerto guardando 1 / 8 por pipeline: palavras de handle | 75 / 85% | 78 / 86% | 97,5 / 98% |
-| idem: ids de view e sampler | 78 / 94% | 78 / 86% | 98,5 / 99,9% |
-| idem: bindings de storage | 87 / 97% | 81 / 83% | 91 / 91,5% |
-| idem: bindings de uniforme | 6 / 22% | 23 / 31% | 35 / 38% |
-| idem: bytes de uniforme copiados | 8 / 15% | 44 / 46% | 28 / 30% |
-| idem: os cinco juntos | 5 / 10% | 16 / 17% | 26,5 / 28% |
-| draws com tabela compacta: parcela; µs de handles + views + descritores | 27%; 8,5 | 9%; 26,9 | 0%; — |
-| os mesmos três spans nos draws sem tabela (µs) | 0,81 | 0,51 | 0,49 |
-| escritas de uma palavra no 3D, sem o que disparam: por s; ns cada | 2,55 M; 68 | 2,99 M; 37 | 3,36 M; 36 |
-| corridas de escritas não executáveis: tamanho médio; parcela em corridas de 4 ou mais | 2,21; 16% | 2,20; 27% | 1,62; 17% |
-| cópias de uniforme por draw; falhas do memo por endereço novo, por draw | 5,4 × 3,0 KB; 3,2 | 3,4 × 1,7 KB; 4,9 | 4,3 × 1,6 KB; 1,6 |
-| lotes do `FlushCaching` com faixa em buffer registrado | 100% | 100% | 100% |
-
-O que a rodada decide:
-
-- **O draw inteiro guardado não paga** (os cinco juntos: 5 a 28%): os uniformes mudam quase sempre. Seções
-  independentes (4.4) confirmadas como a forma. Guardar 8 em vez de 1 rende pouco fora das views do Ocarina; os
-  acertos são do mesmo quadro em 80 a 97% (o último draw do mesmo pipeline basta como primeira tentativa).
-- **DP2 encolhe para os draws com tabela compacta.** Neles está 80% (Ocarina) e 83% (FE) do tempo de texturas; os sem
-  tabela já custam 0,5 a 0,8 µs e o Bananza não tem nenhum. Teto, se todo draw com tabela acertasse: ~7 ms por quadro
-  no Ocarina (15,1 mil/s × 8,5 µs) e ~8,7 ms no FE (6,0 mil/s × 26,9 µs); nada no Bananza. **Falta um número:** a
-  simulação não separa os draws com tabela; se as faltas (15 a 25%) se concentrarem neles, o acerto ali pode ser
-  baixo. O portão de 7 (≥ ~50% em dois jogos) vale para esse recorte, ainda não medido.
-- **DP5 vale menos que o estimado.** Corridas de ~2,2 escritas; teto de ordem de 2 a 3 ms por quadro no Ocarina
-  (~1 M de escritas não executáveis por s, se cada uma poupasse ~45 ns), menos nos outros. Dois registradores pesam
-  sozinhos no Ocarina: `0x6c3` (50 mil/s, 654 ns cada, sempre dispara trabalho: ~1,9 ms por quadro) e `0x556`
-  (47 mil/s, 315 ns); pela numeração herdada seriam o report de query e o modo do render condicional (hipótese). Olhar esses dois handlers é mais barato que o bloco e vem antes dele.
-- **DP4, cópia pulada por bytes iguais:** portão de 30% cumprido só no FE (44%) e no limite no Bananza (28%); no
-  Ocarina 8%. A falha do memo é por endereço novo em todos (1,6 a 4,9 por draw): o caminho é o cache de tradução do
-  endereço (6), não a comparação de bytes. Hipótese a conferir no código: se o tamanho copiado (1,6 a 3 KB por
-  binding) é o que o shader usa ou o que o jogo liga.
-- **DP6, filtro do `FlushCaching`:** a condição ("a maioria não toca buffer registrado") é falsa nos três: 100% dos
-  lotes têm faixa em buffer registrado. O filtro negativo por página **não se aplica**; sai da lista.
-- **Bananza** não ganha com DP2: o draw dele (3,48 µs, 7.450 por quadro) está em buffers (0,72 µs), uniformes
-  (0,62 µs) e `post configure` (0,64 µs, que inclui os hashes da medida). Ganho ali vem de DP3 (buffers de vértice
-  iguais em 60%) e de DP4.
-
-Ordem que sai disto: (1) a simulação separada por draws com tabela, mais a leitura dos handlers `0x6c3` e `0x556`
-(baratos, decidem DP2 e adiam DP5); (2) DP2 restrito à tabela compacta, se o recorte passar o portão; (3) tradução do
-endereço dos uniformes (DP4); (4) DP3; DP5 só depois, se os dois handlers não explicarem as escritas.
-
-**Recorte por tabela compacta (planejador, 2026-11-14; partidas `194357` Ocarina e `194539` FE em
-`logs/2026-11-14-gpu-lists-cut-614ff48/`, `dev` `614ff486`; medido, uma partida, três relatórios iguais em ±1 ponto no
-Ocarina).** As duas rodaram com `gpu_written_lists=cut` no padrão (o FE a 7 a 8 FPS por isso, `gpu-produced-data-plan.md`
-15.22); a taxa é por draw e não deveria depender disso, mas no FE é hipótese até uma partida em `off`.
-
-| Draws com tabela, acerto guardando 1 / 2 / 4 / 8 | Ocarina, sacada | FE, praça |
-| --- | --- | --- |
-| palavras de handle | 54 / 64 / 70 / 70% | 23–30 / 28–35 / 31–40 / 32–45% |
-| ids de view e sampler | 58 / 72 / 81 / 84% | igual às palavras de handle |
-| idade dos acertos | 94% do mesmo quadro (handles) | 100% do mesmo quadro |
-
-- O portão de DP2 (≥ ~50% em dois jogos) **só passa no Ocarina**. Ganho estimado: ~4 a 5 ms por quadro no Ocarina
-  (teto de ~7 ms × 54 a 70%), ~2 a 3,5 ms no FE (teto de ~8,7 ms × 25 a 40%), nada no Bananza.
-- Guardar 4 por pipeline rende +16 pontos no Ocarina e +8 a 10 no FE sobre guardar 1: aqui N > 1 paga.
-- No FE quase nada se repete entre quadros nesses draws, e a tabela tem ~1.010 elementos a ~35 ns cada: ali o custo é
-  o tamanho da tabela, não a falta de memória do draw. Guardar o draw não é a resposta para o FE; a pergunta certa é
-  por que o draw liga 1.010 elementos (quantos o shader usa), a conferir no código antes de qualquer desenho.
-- **Decisão:** DP2 não vai a desenho fechado agora. Custa DP1 mais a separação dos efeitos (4.1) para ~4 ms num jogo.
-  Antes dele: os handlers `0x6c3` e `0x556`, a tradução do endereço dos uniformes e o tamanho da tabela do FE.
+**DP0, resumo (leitura completa no registro, rótulo 7.3):** texturas e storage repetem em 75 a 98% dos draws contra o
+último draw do mesmo pipeline, uniformes em 6 a 44% e o draw inteiro em 5 a 28%: seções sim, draw inteiro não. O tempo
+de texturas está nos draws com tabela compacta (80% no Ocarina, 83% no FE; o Bananza não tem); só neles, o acerto é
+54 a 70% no Ocarina e 23 a 45% no FE. Corridas de escrita de macro de ~2,2. O filtro do `FlushCaching` não se aplica
+(100% dos lotes tocam buffer registrado).
 
 ### 7.4 Perfis de CPU sem estatísticas: o alvo muda (planejador, 2026-11-15; `dev` `dbbc07c`; `logs/2026-11-15-perfis-dbbc07c/`)
 
@@ -606,3 +542,45 @@ Lock waits by guest core (11.1; OnCPUWrite | other): core 0 0/s 0 us/s | 0/s 0 u
   mutações pulou esse caso só no ambiente. A variável `mode` é `const` lida na partida, então os casos que precisam do
   cronômetro ligado reexecutam o próprio binário por tag (`[lock-by-core]`).
 
+## 12. DT: arrays de tabela em descriptor set próprio (planejador, 2026-11-15; rascunho de desenho curto para o revisor; sobre `9cf4ed0e`)
+
+**Classe:** localizada com desenho curto (cria mecanismo e muda a saída da tradução; `docs/roles/planner.md` 2).
+**Estado:** `em desenho`; não foi ao codador.
+
+**Problema (medido, 7.5):** no FE, 6,9 mil draws/s ligam ~2.950 descritores de tabela em ~2,9 arrays. Os descritores
+de cada array já são reaproveitados em 83% das vezes (`CompactTextureTable::descriptor_cache`, validado por carimbos de
+views, de samplers e pela geração de views), mas são copiados para a fila do draw, comparados, guardados de novo e
+reescritos pelo driver, porque o array mora no set 0 com os uniformes, que mudam a cada draw (`sets kept 0/s`).
+
+**Mecanismo.**
+1. **Tradução:** o descritor de textura com `buffer_source.enabled` (o array que o backend trata como tabela) recebe
+   `DescriptorSet = 1 + n` e `Binding = 0`, com `n` contado entre os estágios do pipeline, até um limite que vem do
+   perfil (`Profile`); acima do limite, e em compute, fica no set 0 como hoje. Limite 0 reproduz a saída de hoje.
+2. **Layout:** `DescriptorLayoutBuilder` produz o layout do set 0 sem esses arrays e um layout por array; o set 0
+   volta a caber no caminho de push quando tem até `maxPushDescriptors`. O limite é 0 quando o pipeline usaria
+   descriptor buffer (os layouts de um pipeline não misturam os dois modos) ou quando `maxBoundDescriptorSets` não
+   comporta.
+3. **Set guardado por array:** junto de `descriptor_cache` fica o `VkDescriptorSet` escrito com aquelas palavras. Com
+   o array reaproveitado como está (a condição `same_banks` de `PushImageDescriptors`, a mesma de hoje), o draw só
+   liga o set. Com remendo ou falta, as palavras são refeitas como hoje, um set novo é alocado e escrito, e o antigo é
+   aposentado pelo mecanismo de destruição adiada que já existe (um draw gravado pode ainda citá-lo). Os sets vêm de
+   um pool próprio do pipeline, não do alocador por quadro.
+4. **Ligação:** os sets de tabela são ligados numa chamada, a partir do set 1, quando mudam ou quando o pipeline é
+   ligado. O estado de reescala por textura (`RescalingPushConstant`) continua vindo de `descriptor_cache.rescaled`.
+
+**Donos, threads, lifetime, erro.** Tudo na trás, sob as travas de hoje; o set é do pipeline (morre com ele) e a
+validade é a das palavras: carimbos e geração de views iguais. View ou sampler destruído muda a geração, e o set
+antigo não é mais ligado. Falha de alocação do pool: não há caminho alternativo, porque o array
+não está no set 0; o draw é recusado com erro contado e logado (como `Failed to reserve descriptor memory`).
+
+**O que não muda:** o que cada elemento amostra; a resolução de handles, views e samplers; os pipelines sem tabela;
+compute; OpenGL; o caminho de descriptor buffer.
+
+**Revisões e testes:** `TRANSLATION_REVISION` e o `CACHE_VERSION_BASE` do Vulkan sobem, `fingerprint.sh write` no
+mesmo commit. A decisão "reaproveita o set" sai como função pura testada com mutações (carimbo, geração, tamanho);
+caso de tradução com limite 0, 1 e N conferindo set e binding de cada descritor; `native-shader-harness` e
+`fingerprint.sh check`. Política L4 `table_descriptor_sets = split | single` enquanto o A/B não é feito.
+
+**Medida e aceite (Windows):** FE na praça, `split` contra `single`: `sets kept`/`rewritten`, KB copiados e guardados
+por draw, ocupação do worker, FPS e cauda; imagem igual nos quatro jogos (as tabelas são de materiais e de luzes).
+**O que derrubaria:** driver que custe mais para ligar vários sets do que para reescrever um; imagem diferente.
