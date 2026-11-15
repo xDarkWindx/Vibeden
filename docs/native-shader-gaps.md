@@ -37,7 +37,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
 | S17 | formas recusadas no PRAGMATA, no Kirby Air Riders e no Ocarina com `cut` (dumps de 2026-11-15): ver S17.1 a S17.5 | `entregue`; falta o parecer do revisor e a rodada do Windows (`windows-pending.md`); nenhuma recusa nos dumps do dia | S17.1 a S17.5 |
-| S18 | handle de textura que o Kirby monta com índice dinâmico em cbuf (G1, 51 fragmentos) e com registrador reaproveitado num `Phi` (G2, 25 depois de G1); o G1 também muda 5 fragmentos do FE, que hoje usam como handle a palavra que calcula o índice | `bloqueado`; D1 com S18-B1/B2 em S18.5; D2/D3 ainda sem revisão | S18.5 |
+| S18 | handle de textura com índice dinâmico em cbuf (G1) e com registrador reaproveitado num `Phi` (G2); o G1 muda 5 fragmentos do FE, que usavam como handle a palavra que calcula o índice | D1 `entregue` (S18.6, `b578dd19`: S18-B1 e S18-B2 respondidos, falta o delta do revisor e o FE no Windows); D2 e D3 `em desenho`, atrás do Ocarina e do Bananza | S18.5, S18.6 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -5162,60 +5162,6 @@ bater nela); o verificador testa um campo por vez e não vê instruções de pro
 `msvc-check` deu 0 achados em 24 arquivos (relato). O próximo build do usuário é a primeira compilação.
 
 
-### S16.30 Relato: porte de M16, as dobras de IMul32 por 0 e 1 e a recomposição das metades (codador; 2026-11-13; `ce0fdb49` e o commit deste relato)
-
-```text
-Item: M16 (S16.9, S16.20.1). Commits: `9236b2df..ce0fdb49` (1 commit) e o deste relato. Relato: `native-shader-gaps.md` S16.30.
-Harnesses: ir_suite native_shader.cpp caso a caso contra `9236b2df`: 466 casos na ponta, 462 na base; os 462 comuns com saída idêntica caso a caso (459 verdes, os mesmos 3 caem nos dois lados: 2 SIGSEGV, 1 SIGABRT), os 4 novos [fold-multiply] verdes, 4 casos / 19 asserções; zip com [.native-shader-captured], EDEN_NATIVE_INFO_REPORT e EDEN_NATIVE_SPIRV_CHECK com o backend ligado (objetos do native-mesh-harness; seus 12 casos / 4.486 asserções verdes): 1.686 programas traduzidos e emitidos nos dois lados, as mesmas 14 falhas de compute; spirv-val (vulkan1.3, scalar block layout) nos 1.686 módulos: o mesmo 1 inválido nos dois lados; native-ir-diff contra o Fritchii `4f5c531` nos 507 programas que mudam.
-Mutações: 5 de 5 derrubadas por asserção (detalhe abaixo); controle sem mutação: os 4 casos verdes.
-msvc-check: 4 file(s): 3 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s) (base `9236b2df`).
-Não compilou na nuvem: `gl_shader_cache.cpp` (sem glad; `not checked`); `vk_pipeline_cache.cpp` só pela análise de sintaxe do msvc-check.
-Só o Windows confirma: que compila no MSVC; o efeito em imagem no Ocarina (ambiente do céu, materiais e névoa fora da cabana); que a cache de pipelines antiga é descartada pela versão (Vulkan 43, OpenGL 22).
-Custo esperado: nenhum caminho por draw, report ou dispatch tocado; a propagação de constantes roda uma vez por programa e ganha duas conferências por IMul32 e uma por IAdd32 de 32 bits; os programas que mudam ficam menores (abaixo).
-Lacunas locais decididas: guarda de pseudo-operação no IMul32 (não está na referência); a recomposição compara os dois valores depois de `Resolve`; os testes moram no fim de `native_shader.cpp`, com a tag [fold-multiply].
-Parei por: fim da entrega.
-```
-
-**O que mudou (`ce0fdb49`, verificado no código).** Em `ir_opt/constant_propagation_pass.cpp`: `FoldIMul32` (o `case IR::Opcode::IMul32` deixa de ser só `FoldWhenAllImmediates`) dobra o produto por um imediato 0 em 0 e por 1 no outro operando, nas duas ordens; `FoldHalvesRecombine`, chamada no começo do ramo de 32 bits de `FoldAdd`, troca `(BitFieldUExtract(a, 16, 16) << 16) + BitFieldUExtract(a, 0, 16)`, nas duas ordens dos operandos, por `a`. Os dois são identidades exatas da aritmética de 32 bits sem sinal. **Porte próprio** de `Frizti/Fritchii` `691c3a066f`; o Lichii (cópia `xDarkWindx/xLichx`, `nx2` em `87d84d5`) tem o mesmo código, sem diferença entre as duas. Comparado com a referência: (1) o `IMul32` com usuário de flag (`GetZeroFromOp` e afins) fica como está; hoje nenhum tradutor pendura pseudo-operação num `IMul32` (o `XMAD.CC` lança exceção antes), então é guarda, não mudança de resultado; a soma já era protegida por `FoldAdd` (`HasAssociatedPseudoOperation`); (2) a mesma forma de comparação dos operandos (`Resolve`); a ordem dos dois operandos da soma é coberta pelos dois lados, como na referência. **As nossas dobras de XMAD** (`FoldXmadMultiply`, `FoldXmadMultiplyAdd`) não cobrem o caso: as duas procuram a sequência de dois ou três `IMul32` com fator não imediato e reconstroem `a * b`; nenhuma reduz um produto por 0 ou 1, e o padrão das metades só aparece depois que os produtos por 0 e 1 somem. `CACHE_VERSION` sobe para 43 (Vulkan) e 22 (OpenGL) no mesmo commit.
-
-**Testes novos (`native_shader.cpp`, tag `[fold-multiply]`, 4 casos / 19 asserções), contra o `ConstantPropagationPass` e o `GlobalMemoryToStorageBufferPass` reais:** (1) produto por 0 e por 1 nas duas ordens; por 2 nas duas ordens fica; dois imediatos continuam dobrando; (2) as metades nas duas ordens viram o valor; ficam: metades de dois valores diferentes, deslocamento 8, a metade alta duas vezes, metade baixa de 15 bits, metade alta com sinal; (3) a sequência inteira do `XMAD` por 1 (`lo16*1 + ((hi16*1 + lo16*0) << 16)`) volta ao valor; (4) a forma da referência: `XMAD` por 1 de um ponteiro de `c0`, mais um deslocamento de `c1[0]` que o ambiente não aceita como ponteiro, num `GlobalAtomicIAdd32`: a ponta rastreia o ponteiro, sem acesso não rastreado, um descritor, e o atômico vira `StorageAtomicIAdd32`. **Mutações (temporárias, desfeitas, arquivo conferido igual depois):** sem a dobra por 0 e 1: 3 casos caem (1, 3, 4); sem a recomposição: 3 caem (2, 3, 4); a recomposição só numa ordem: 3 caem; sem a conferência de que as duas metades são do mesmo valor: 1 cai (2); só a dobra por 0: 3 caem. O caso 4 cai, em toda mutação que o alcança, na primeira asserção (`untracked_global_accesses == 0`): sem as dobras o acesso não é rastreado.
-
-**O zip, antes e depois (método).** Extração nova (`shader_zip.py extract`, 6.629 arquivos); `ir_suite.sh` com `NATIVE_IR_TEST=native_shader_captured.cpp`, os três casos de `[.native-shader-captured]`, `EDEN_NATIVE_INFO_REPORT`, `EDEN_NATIVE_SPIRV_CHECK` e `EDEN_NATIVE_SPIRV_OUT`, sobre a árvore `9236b2df` e sobre a ponta, com os mesmos objetos do backend. **Instrumentação temporária, só nos dois builds de medida e nunca commitada:** a linha do `ReportInfo` ganhou a lista dos descritores de storage (banco, deslocamento, `indirect_offset`, escrito) e o IR de cada programa (`IR::DumpProgram`), comparado depois de tirar endereços e renumerar os valores. O ambiente de fixture aceita **toda** palavra alinhada de constant buffer como ponteiro (`IsCbufStorageBufferPointer` padrão), diferente do emulador, que só aceita palavra cujo valor de 64 bits está mapeado (`GenericEnvironment::IsCbufStorageBufferPointer`); por isso as duas compute que mudam de descritor foram rodadas de novo com uma classificação parecida com a do emulador (par de palavras gravado no `.env` abaixo de 1 MiB não é ponteiro; palavra não gravada é aceita).
-
-**O zip, resultado (medido).** IR e módulo mudam juntos em todos os programas (nenhum muda um sem o outro):
-
-| Jogo | Estágio | Traduzidos | Mudam |
-| --- | --- | --- | --- |
-| Ocarina (`0400486024dec000`) | compute | 129 | 79 |
-| | fragmento | 463 | 285 |
-| | vértice | 398 | 30 |
-| | mesh | 22 | 22 |
-| | task | 2 | 1 |
-| Fire Emblem (`04007ef01f8ae000`) | compute | 50 | 13 |
-| | fragmento | 326 | 65 |
-| | vértice | 286 | 3 |
-| `040077201be50000` | compute | 6 | 5 |
-| `0400d4201c6ea000` | compute | 4 | 4 |
-| **Total** | | **1.686** | **507** |
-
-Nos 507, a soma das instruções que somem: 17.705 `IMul32`, 17.744 `IAdd32`, 21.938 `BitFieldUExtract`, 4.262 `ShiftLeftLogical32` (contadas no IR depois dos passes). Falhas de tradução e de emissão: as mesmas 14 compute do Ocarina dos dois lados (13 por "constant read the emulator did not make", 1 por desvio indireto não rastreado; lista igual linha a linha). `spirv-val`: o mesmo módulo inválido dos dois lados (`04007ef01f8ae000_2cc7874b7b861059_fs`, `PrimitiveId` sem a capacidade `Geometry`; anterior a esta entrega). Contagens de acessos não rastreados e de valores indefinidos: nenhuma muda no ambiente da fixture.
-
-**Os que mudam de descritores de storage (3 programas, todos compute do Ocarina):**
-
-| Programa | Antes | Depois | O que é |
-| --- | --- | --- | --- |
-| `b8f58972561fa477` (grupo 32×32, `c1[0] = 0x30`) | `1:0` (escrito) | `0:32` e `1:0` (os dois escritos; 12 atômicos globais com limites em tempo de execução) | **é o programa da referência** (`b76d7b3e9e93093d` lá: grupo 32×32, ponteiro em `c0+0x20`, deslocamento `0x30` em `c1[0]`, 12 somas atômicas de float). Antes, a palavra do deslocamento era o único candidato e virava o buffer. Com a classificação parecida com a do emulador: **antes, os 12 `GlobalAtomicAddF32` ficam não rastreados e sem descritor; depois, 12 `StorageAtomicAddF32` sobre `c0+0x20`**, um descritor só |
-| `5bb08b77bba6d1d1` (`c1[0] = 0x16c`) | `0:336` (escrito), `1:0` | `0:192`, `0:336` (escrito), `1:0` | um ponteiro (`c0+0xc0`) aparece ao lado da palavra do deslocamento. Com a classificação parecida com a do emulador: antes 3 `LoadGlobal32` não rastreados; depois 3 `LoadStorage32` sobre `c0+0xc0` |
-| `44925dc027e17733` (sem `.env`) | `0:336` (escrito), `1:0` | `0:192`, `0:336` (escrito), `1:0` | a mesma forma do anterior; sem o ambiente os bancos leem zero, então não serve de evidência do valor |
-
-Nos três o ponteiro **entra ao lado** da palavra do deslocamento no ambiente da fixture (que aceita as duas) e **a substitui** na classificação parecida com a do emulador. **O programa da referência está no zip**, com outro hash (`b8f58972561fa477`): o hash da referência e o nosso diferem para esse programa (hipótese: a nossa chave de programa nativo depende do lowering, `NATIVE_TRANSLATOR_SALT`). Que no emulador o deslocamento `0x30` é recusado como ponteiro e o acesso fica sem buffer antes da correção é **hipótese** tirada do código de `GenericEnvironment::IsCbufStorageBufferPointer` (endereço `0x30` não mapeado), não medida; o efeito em imagem só o Windows mostra.
-
-**Contra a referência (`tools/native-ir-diff/run.sh`, Fritchii `4f5c531`, que contém `691c3a066f`), sobre os 507 programas que mudam:** 480 traduzem dos nossos dois lados e 418 na referência (61 recusas dela por banco de constantes 24, 27 sem `.env`, 1 por 76 storages). **Antes: 0 idênticos, 418 diferentes; depois: 74 idênticos, 344 diferentes.** Grupos de diferença de 3.053 para 2.938; nas linhas que os representam, `IMul32` de 166 para 7, `BitFieldUExtract` de 205 para 10, `ShiftLeftLogical32` de 57 para 0. Descritores diferentes da referência: de 150 para 148 programas; os dois que passam a bater são `b8f58972561fa477` e `5bb08b77bba6d1d1`; nenhum programa deixa de bater. O que continua diferente nos 344 é de outros itens (índice de textura `UMin32`/contagem 1025, conversão de U32 para F32 de 24 bits, flags de atributo, storage com limites em tempo de execução).
-
-**Procurado e reaproveitado:** `StoreExtentProgram`/`StoreExtentEnvironment` e `EmptyEnvironment` (casos de rastreio), o padrão de `FoldIndexExpression` (um bloco em volta do passe real), `native_shader_captured.cpp` com `ReportInfo`, os objetos do backend do `native-mesh-harness`, `native-ir-diff`. Nada novo no repositório além dos 4 casos.
-
-**Fora do escopo, observado:** (1) o `.env` dos dumps não grava a classificação de ponteiro de storage do emulador, então o caso oculto aceita qualquer palavra como ponteiro e mostra "ponteiro e deslocamento" onde o emulador mostraria só o ponteiro; gravar `storage_pointer_types` no `.env` deixaria a medida fiel (a pedir ao planejador); (2) com a cache de pipelines em disco, um programa guardado antes desta mudança e retraduzido consultaria classificações que a cache não tem (`FileEnvironment::IsCbufStorageBufferPointer` lança "Uncached storage pointer classification"): a subida da versão evita isso; (3) o módulo inválido `04007ef01f8ae000_2cc7874b7b861059_fs` (`PrimitiveId` em fragmento sem `Geometry` no perfil do usuário) é anterior e não foi tocado.
-
 ### S16.31 Leitura do planejador sobre M16 e integração (planejador, 2026-11-13)
 
 **Integrado:** o `dev` avançou por `--ff-only` até os dois commits de S16.30 (`ce0fdb49`, as dobras e o cache 43/22, e o
@@ -6442,3 +6388,47 @@ mas o desenho não fecha os dois casos abaixo. São achados de leitura, não res
 `docs-check`, `code-index --check` e `git diff --check`. Reaproveitados os índices e harnesses existentes.
 **Não rodou:** IR, fingerprint, mutações, sanitizers e MSVC-check (desenho sem código novo; nenhuma contagem anterior
 foi reexecutada); jogo/A-B dependem do Windows. Sem afirmação de resultado visual. Próximos ids: S18-B3/D4.
+
+### S18.6 Fechamento do D1 e implementação (planejador de shaders, 2026-11-15; `b578dd19`, sobre `920d46eb`)
+
+**Pedido do usuário:** "siga no que faltar". O D1 foi fechado e implementado na mesma sessão; o delta volta ao revisor
+(S18-B1, S18-B2) com o diff. Medido no protótipo antes do commit (`fingerprint.sh check`): só os 5 do FE mudam.
+
+- **S18-B2, atendido.** Duas regras, no lugar do reconhecimento genérico: (1) `c[b][x << s]` é array de base 0 só com `s`
+  imediato em [3, 30], o passo que a ligação dá (`TryGetConstBuffer`); `s` = 2, `s` fora disso ou variável não é array;
+  (2) a busca do handle (`Track`) **não entra nos operandos de um `GetCbufU32`** (parâmetro novo `descend` de
+  `IR::BreadthFirstSearch`): o offset de uma leitura de cbuf é endereço, nunca handle. É a regra (2) que tira os 5 do FE
+  de `c16[64]`; sem forma representável, o handle não é resolvido e a recusa é explícita ("Failed to track bindless
+  texture constant buffer"), sem buscar dentro do índice.
+- **S18-B1, atendido por recusa explícita (fora do escopo do D1).** `GetCbufU32(b, x << s) | GetCbufU32(b2, o)` lança
+  "Dynamic texture array with a separate sampler word" no caso `BitwiseOr32`, em vez de resolver só um operando. O par
+  fica para quando houver jogo de referência que o use: só o Kirby o usa, e a ligação teria de deixar o sampler fixo
+  (`read_handle`, `cbuf_handles` somam o índice aos dois endereços).
+- **Palavra além do cbuf ligado lê 0** (`vk_graphics_pipeline.cpp`, `read_handle` e `cbuf_handles`;
+  `vk_compute_pipeline.cpp`, `read_handle`): como a leitura de cbuf fora do limite no hardware e no backend SPIR-V; os
+  arrays até 1.024 do FE sobre um cbuf menor deixam de ler memória alheia. Contador `bytes/s past the bound buffer read as 0`
+  na linha `Texture tables` (`EDEN_TEXTURE_TABLE_STATS`). **Retirada a versão "ligar a view nula"** desta seção (S18.2):
+  0 é o que o hardware lê, e o par repetido é deduplicado pela tabela compacta.
+- **S18-D1, aceita:** os `.env` antigos do FE não têm `c16[0]`; o caso capturado acusa "constant read the emulator did
+  not make: bank 16 offset 0" nos 5, o que é falta de dado do dump, não falha do tradutor. A recaptura é do Windows (um
+  dump do FE com este build).
+- **S18-D2, aceita:** o D1 é exato para `s` em [3, 30] e índice dentro da contagem; acima do teto do host
+  (`DynamicSampledTextureCap`) o índice é limitado (`UMin`), comportamento herdado e anterior a S18.
+- **S18-D3, mantida:** FE na praça, árvore pai na âncora no mesmo dia, cache refeito, teto de 3%.
+- **`TRANSLATION_REVISION` 8 → 9** (os registros não mudam; a tradução dos 5 muda); impressão digital regravada.
+- **Rodou:** caso novo "Texture handle tracking reads c[b][x << s] as an array…" (5 formas: shift 3, 4, 2, variável, par
+  com sampler); mutações 5/5 (guarda do shift, shift variável, descida no cbuf, par silencioso, busca sem `descend`);
+  `[native-shader]` 478 casos verdes; `msvc-check` 0 achados em 7 arquivos (inclusive os `vk_*`, que não compilam na
+  nuvem). **Não rodou:** Windows (imagem dos 5 do FE e custo).
+
+### S17.6 Relato: mais quatro formas do Ocarina com `cut` (planejador de shaders, 2026-11-15; `a42f6271`)
+
+O build `920d46e` (com S17.5) mostra a folhagem, ainda brilhante (capturas do usuário), e recusa 4 programas novos
+(chegada `2026-11-15-ocarina-920d46e`); o Fritchii e o Lichii aceitam os 4. `UPLOP3` com tabela qualquer usa a
+forma PSETP da busca do PLOP3, agora uma função (`FindPsetpForm`, `predicate.h`) que os dois chamam, sem mudar
+nenhuma escolha do PLOP3 (impressão digital igual); `F2IP.U8` com Ra = RZ converte Rb sozinho (o Fritchii o reescreve
+para o F2I.U8, mesmo arredondamento e saturação); `F2IP` e `FFMA` com C de cbuf (`0x623`) passam a emprestar
+registradores, como os irmãos. **Rodou:** 2 casos novos por valor (UPLOP3 sobre 3 tabelas e 2 campos B, nos 128
+estados; F2IP com RZ) e 2 palavras no caso de empréstimo; mutações 6/6; `[native-shader]` 480 verdes; impressão
+digital igual antes de acrescentar a chegada e regravada depois; `msvc-check` 0. **Não rodou:** Windows.
+
