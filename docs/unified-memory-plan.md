@@ -39,6 +39,10 @@ GPU escreveu. O que isso custa hoje:
 - **Continua como hoje:** texturas (formato e layout diferentes); uniforme escrito por comando, que precisa do
   instantâneo por draw (3, H3); tudo o que a placa ou o alinhamento não aceitarem, pelo caminho de cópia atual.
 - Importa-se o backing **físico**: mapear e desmapear memória do jogo não mexe nele.
+- **Forma (princípios de `draw-path-plan.md` 3.4):** os blocos importados ficam numa tabela contígua de tamanho fixo e são
+  referidos por índice e geração, nunca por ponteiro guardado; o núcleo decide elegibilidade com faixas e índices, sem
+  tipo do Vulkan, e é testado sem backend; o import, os buffers e a aposentadoria ficam no adaptador; toda queda para
+  o caminho de cópia é contada por motivo.
 
 ## 3. O que precisa ser verdade (hipóteses, cada uma com o teste que a decide)
 
