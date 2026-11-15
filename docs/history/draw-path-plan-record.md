@@ -714,3 +714,57 @@ Parei por: fim da entrega.
 - **Texto exato** (nível completo, grupo `held`, logo depois de `Back thread waits`): `GPU waits off the back thread by origin (GW, draw-path-plan 13): Wait(tick) on other threads: fence (InnerFence::Wait) {:.1f}/s {:.0f} us/s, presentation (vk_swapchain.cpp) {..}, buffer cache runtime (BufferCacheRuntime::Wait) {..}, other {..}; guest threads in WaitForSyncOperation (OnCPURead | other callers), by guest core: core 0 {:.1f}/s {:.0f} us/s | {:.1f}/s {:.0f} us/s; core 1 ...; core 3 ...; other threads ...`
 - **Limite declarado:** o núcleo das esperas de sync é o último anotado por `NoteGuestCore`; uma thread que nunca anotou (`WaitForIdle`, `WaitForComposite`, threads do host) cai em `other threads`. Nada contradisse 13; a origem não exigiu estado de outra thread.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 14.2 Relato: MD-0 (codador, 2026-11-15; `4d61af56..4073a3a1`)
+
+```text
+Item: MD-0 (14.1). Commits: `4d61af56..4073a3a1` (3 commits: simulação pura, mapa método 3D -> escrita, fiação e linha). Relato: `draw-path-plan.md` 14.2.
+Harnesses: frame-stats-harness: 136 casos / 6.523 asserções (base 122 / 6.359), -O2, TSan e ASan+UBSan, 10 casos novos (`[macro-read-sim]`);
+  cq-harness: `fsn` 4 casos / 138 asserções (novo), -O2 e ASan, 3 ordens; os outros binários verdes e inalterados; back-stats-harness: 23 casos / 759
+  asserções (1 falha, a da base; base 19 / 667), 1 caso novo da linha. command-list-harness: não compila na base; `FrontCallMultiMethod`,
+  `FrontRunMacro` e `gpu_split.cpp` estão nele, então o `extract.py` ganhou um stub de `NoteSentMethod`; os erros restantes são os da base.
+Mutações: 47 de 47 derrubadas por asserção (32 em `macro_read_sim.h`, 11 em `front_sim_note.h`, 4 na linha); controles sem mutação: 0 de 10, 0 de 4, 0 de 23
+  (back-stats, sem o caso `perf-report` da base). Incluem ordem das razões, foto não refeita, encaminhável com palavra descoberta, colisão ignorada, draw e
+  adiada trocados e `>=` no lugar de `>`.
+msvc-check (`origin/dev`): 16 file(s): 15 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s); 1 non-C++ file(s) out of scope; 0 informational C4244 line(s)
+  (lote inteiro, com GW; not checked: `vk_swapchain.cpp`).
+Não compilou na nuvem: `gpu_split.cpp`, `maxwell_3d.cpp` (os dois analisados pelo `msvc-check`).
+Só o Windows confirma: a linha no nível completo e `[MacroReadSim]` no log; `no snapshot` não domina por causa das 16.384 células de página; no Ocarina,
+  acerto sem e com draw (14.1).
+Custo esperado (linha desligada): um teste de ponteiro por `Defer`, por entrada de `Method`/`MacroWrite`/`MultiMethod`, por entrada 3D enviada, por macro e
+  por leitura de memória; nenhum objeto criado. Ligada: uma inserção por palavra de upload (400 a 530 mil/s) e ~2 MB. Nada medido no jogo.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Texto exato** (nível completo, grupo `engine`, logo depois de `Front macro writes`): `Macro memory read simulation (MD-0, draw-path-plan 14.1; every read still drains): reads {}/s, {:.1f} words each; pages with a snapshot {} ({} replaced by another page); first reason that holds, per s: no snapshot {}/s, unranged writer since {}/s, compute dispatch since {}/s, table collision {}/s, noted write that is not an upload over all the words {}/s, forwardable {}/s, hit {}/s; hits by what was sent since the snapshot: draw+deferred {}/s, draw only {}/s, deferred only {}/s, neither {}/s; forwardable: draw+deferred {}/s, draw only {}/s, deferred only {}/s, neither {}/s; noted per s: upload words {}/s, reports {}/s`. No início da divisão, `[MacroReadSim] the front simulates its macro memory reads (docs/draw-path-plan.md 14.1); every read still drains`.
+- **Desvios do texto de 14.1:** (1) a posição é lida **depois** do `Commit` da entrada: lida antes, um evento logo depois da foto teria a posição da foto e `>` o perderia. (2) `SwitchEngine` não basta para os outros motores: uma leitura de macro sem escrita não troca de motor de volta, e um dispatch depois dela passaria sem nota; a anotação é por entrada (`NoteOtherEngineEntry`) e `SwitchEngine` só diz a classe (`engine_registry`; motor não registrado = sem faixa). (3) as três `Defer` do fim de macro do 3D usam `DeferClassified` (o draw foi anotado ao ser enviado; `ClearNativeFailures` não toca memória); sem isso toda macro contaria uma adiada.
+- **Lacunas locais:** 65.536 células de escrita mapeadas direto (chave endereço/4) e 16.384 de foto por página (a troca de página perde a foto e conta em `replaced`); leitura não alinhada = colisão (depois de escritor sem faixa e dispatch); zero palavras = acerto; cada palavra usa a foto da sua página e as razões globais, a mais antiga das páginas lidas; sem apelidos nem canais separados; a simulação existe só com macros na frente e a linha impressa (`MaybeStart`) e zera no `Stop`. Um motor 3D sem `FrontRunsMacros()` manda por `split.Method` direto e não é anotado (lacuna só com dois canais 3D, um nativo e outro não).
+- **Métodos 3D classificados** (executáveis de `IsMethodExecutable`; `front_sim_note.h`, testados um a um em `[front-sim-note]`): upload de palavra: `const_buffer.buffer[0..15]` (endereço do buffer + offset antes do incremento); report: `report_semaphore.query` (16 bytes; `ProcessQueryGet` escreve 4 ou 16 por `rasterizer->Query`); escritor sem faixa: `launch_dma`, `inline_data` (`upload_state`); draw (render target, storage, streamout): tudo o que o gerenciador de draws trata (`draw.begin/end`, buffers de vértice e índice, `draw_inline_index`, `inline_index_*`, `vertex_array_instance_*`, `draw_texture.src_y0`, `topology_override`, `clear_surface`); nada em memória do jogo: `wait_for_idle`, `fragment_barrier`, `tiled_cache_barrier`, `invalidate_texture_data_cache`, `sync_info`, `render_enable.mode`, `clear_report_value`, `bind_groups`, `shadow_ram_control`, `load_mme.*`, `falcon[4]`, raiz nativa. Outros motores: compute = dispatch; o resto, e motor desconhecido, = sem faixa.
+- **Tabela de `Defer` e `DeferFunction`** (`DeferFunction` só embrulha `Defer` e não tem chamador em `src/` fora de `gpu_split.cpp`; `puller.cpp` `OnBack` chama `Defer` e cada chamador de `OnBack` está abaixo). "escreve" = escreve na memória do jogo; "descarrega" = cache baixa para ela; lido no código, grau verificado salvo o marcado:
+
+| Onde | O que a função adiada faz | Memória do jogo |
+| --- | --- | --- |
+| `gpu_thread.cpp` `ThreadManager::StartThread` (ocioso) | `OnGpuThreadIdle`: `FlushCoalesced` (um `SignalFence` vazio), `FlushCommands` | nada direto (hipótese: o `SignalFence` não descarrega) |
+| `gpu_thread.cpp` (lista enviada) | `InvalidateGPUCache`: aplica nos caches as escritas seguradas da CPU | nada |
+| `gpu_thread.cpp` (tick) | `GPU::TickWork`: vazio | nada |
+| `gpu_thread.cpp` (flush de região) | `RasterizerVulkan::FlushRegion` | descarrega (texturas e buffers) |
+| `gpu_thread.cpp` (invalidação) | `RasterizerVulkan::OnCacheInvalidation` | nada |
+| `gpu_thread.cpp` (fim de comando) | `SignalCommand`: sinaliza o fence do comando | nada |
+| `dma_pusher.cpp` `DmaPusher::DispatchCalls` (fim da lista) | `FlushCommandsBatched`, `OnCommandListEnd` (`ReleaseFences(false)`) | descarrega (fence solto roda `PopAsyncFlushes`) |
+| `dma_pusher.cpp` `DmaPusher::Step` (dados de macro ou inline) | `IsMemoryDirty` na faixa | nada |
+| `control/scheduler.cpp` `Scheduler::BindChannel` | `GPU::BindChannel` | nada |
+| `engines/maxwell_3d.cpp` `FrontRunMacro` (falha, draw pendente) | `ConsumeSink`, `DrawDeferred`, limpa falhas | draw já anotado (`DeferClassified`) |
+| `engines/maxwell_3d.cpp` `FrontRunMacro` (só escritas) | `ClearNativeFailures` | nada (`DeferClassified`) |
+| `engines/kepler_compute.cpp` `FrontRunMacro` (antes e depois) | `upload_state.FlushPartial` (e `ClearNativeFailures`) | escreve (fim de um upload inline de compute) |
+| `engines/puller.cpp` `Puller::ProcessFenceActionMethod` (acquire) via `OnBack` | `ReleaseFences()` | descarrega (fences) |
+| `engines/puller.cpp` `ProcessFenceActionMethod` (increment) | `SignalSyncPoint(id)`: fence com o syncpoint | descarrega ao soltar o fence |
+| `engines/puller.cpp` `ProcessSemaphoreTriggerMethod` (`WriteLong`), `ProcessSemaphoreRelease` | `rasterizer->Query` | escreve (semáforo de 4 ou 16 bytes) |
+| `engines/puller.cpp` `CallPullerMethod` `RefCnt` | `SignalReference` | descarrega (fence) |
+| `engines/puller.cpp` `CallPullerMethod` `WaitForIdle`, `MemOpB` | `WaitForIdle` (barreira de host); `InvalidateGPUCache` | nada |
+
+- `GpuSplit::TryCommandCapture` (`dma_pusher.cpp`, diagnóstico `CmdDiag`) não passa por `Defer`: só lê.
+- **Para o mecanismo:** escrevem sem faixa anotada os semáforos do puller, o `FlushPartial` do compute e todo fence solto; a divisão por chamada adiada da linha mede o peso.
+
