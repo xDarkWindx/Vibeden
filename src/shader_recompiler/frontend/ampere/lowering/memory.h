@@ -218,27 +218,52 @@ inline u32 LocalMemoryCount(const Instruction& insn) {
 
 /// 0x387, 0x983: Scalar local spills with register-relative byte offsets, of 32, 64 or 128 bits.
 inline Outcome LowerLocalMemory(Context& ctx) {
-    const bool store = ctx.opcode == 0x387;
+    const bool store = ctx.opcode == 0x387 || ctx.opcode == 0x987;
     const u32 data = store ? ctx.Reg(32) : static_cast<u32>(ctx.dest);
+    // 0x987: STL with a uniform register (64-69, bit 91) added to Ra (Kirby Air Riders geometry: STL.128 [UR8 + 0x40]);
+    // the rest is 0x387's. Ported from Frizti/Fritchii fritchii-v5.8.4 4f5c531 (case 0x387/0x983/0x987).
+    // LDL takes its uniform register at 32-39 with bit 91 (the same Kirby program: R47 = LDL [UR8 + 0x6c]).
+    u32 uniform_address = 255;
+    if (ctx.opcode == 0x987 || (!store && ctx.insn.Bits(91, 1))) {
+        uniform_address = ctx.UniformRegister(store ? ctx.insn.Bits(64, 6) : ctx.insn.Bits(32, 8));
+        if (uniform_address == ~0U || (!store && ctx.insn.Bits(32, 8) >= 63))
+            return ctx.Fail("native local spill uniform address");
+        ctx.insn.words[2] &= ~(store ? 0x0800003fU : 0x08000000U);
+        if (!store) ctx.insn.words[1] &= ~0xffU;
+    }
     // The 64- and 128-bit forms (Kirby Air Riders: word 2 0x00100a00 and 0x00100c00, and LDL's 0x00300a00 with the
     // eviction hint its 32-bit form already has) go out as one 32-bit access per register: local memory is the lane's
     // own, so the split is not observable, and the 32-bit access is the proven one.
     const u32 size_bits = ctx.insn.words[2] & ~(store ? 0U : 0x00200000U);
     const u32 words = size_bits == 0x00100a00U ? 2U : size_bits == 0x00100c00U ? 4U : 1U;
+    // U8, S8, U16 and S16 (sizes 0-3, the Maxwell LDL/STL size field too) move one register, naturally aligned (Kirby
+    // Air Riders geometry: STL.U16 [UR8 + 0x94]; Frizti/Fritchii fritchii-v5.8.4 4f5c531 accepts them).
+    const u32 size = ctx.insn.Bits(73, 3);
+    const bool subword = size < 4 && (size_bits & ~0xe00U) == 0x00100000U;
+    const u32 alignment = subword ? (size < 2 ? 1U : 2U) : 4U;
     const s32 displacement = static_cast<s32>(ctx.insn.Bits(40, 24) << 8) >> 8;
     if ((store && ctx.insn.Bits(16, 8)) || (!store && ctx.insn.Bits(32, 8)) ||
         (data != 255 && (data + words - 1 >= ctx.program.reserved_register || (data & (words - 1)))) ||
-        (ctx.insn.Bits(40, 24) & 3) || (words > 1 && displacement > 0x7fffff - static_cast<s32>((words - 1) * 4)) ||
-        (words == 1 && ctx.insn.words[2] != 0x00100800U && (store || ctx.insn.words[2] != 0x00300800U)))
+        (ctx.insn.Bits(40, 24) & (alignment - 1)) ||
+        (words > 1 && displacement > 0x7fffff - static_cast<s32>((words - 1) * 4)) ||
+        (words == 1 && !subword && ctx.insn.words[2] != 0x00100800U && (store || ctx.insn.words[2] != 0x00300800U)))
         return ctx.Fail("native local scalar spill mode");
+    u32 address = ctx.Reg(24);
+    if (uniform_address != 255) {
+        if (address == 255) {
+            address = uniform_address;
+        } else {
+            ctx.Emit(MaxwellOp::IAddRegister | ctx.predicate | ScratchC | (u64{uniform_address} << 8) | (u64{address} << 20));
+            address = ScratchC;
+        }
+    }
     if (words == 1) {
         ctx.Emit((store ? MaxwellOp::Stl : MaxwellOp::Ldl) | ctx.predicate |
-             data | (u64{ctx.Reg(24)} << 8) | (u64{ctx.insn.Bits(40, 24)} << 20) | (u64{4} << 48));
+             data | (u64{address} << 8) | (u64{ctx.insn.Bits(40, 24)} << 20) | (u64{subword ? size : 4U} << 48));
         return Outcome::Lowered;
     }
     // A load whose address register is one of its own destinations (Kirby Air Riders: R94 = LDL.64 [R94 + 0x90])
     // writes that word last, so every word reads the original address.
-    const u32 address = ctx.Reg(24);
     const u32 last = !store && data != 255 && address >= data && address < data + words ? address - data : words - 1;
     for (u32 index = 0; index < words; ++index) {
         const u32 word = index == words - 1 ? last : index >= last ? index + 1 : index;
@@ -487,6 +512,7 @@ inline constexpr std::array MemoryHandlers{
     HandlerEntry{.opcode = 0x386, .handler = &LowerGlobalStore, .registers = Declare(GlobalStoreRegisterAddressRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x986, .handler = &LowerGlobalStore, .registers = Declare(GlobalStoreRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x387, .handler = &LowerLocalMemory, .registers = Declare(LocalStoreRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x987, .handler = &LowerLocalMemory, .registers = Declare(LocalStoreRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x983, .handler = &LowerLocalMemory, .forms = LocalLoadForms, .registers = Declare(LocalLoadRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xfae, .handler = &LowerGlobalToSharedCopy, .registers = Declare(GlobalToSharedCopyRegisters)},
     HandlerEntry{.opcode = 0x9af, .handler = &LowerCopyCommit, .registers = NoRegisters},

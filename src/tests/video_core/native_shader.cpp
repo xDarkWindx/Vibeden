@@ -4608,6 +4608,43 @@ TEST_CASE("Native forms borrow low registers for operands in the reserve", "[nat
 }
 
 // Ocarina forms that only run with gpu_written_lists=cut (dump 2026-11-15-ocarina-cut-430c392; words are real).
+// Kirby Air Riders geometry programs (11cd5f4d00, 11cd5fcd00; words real).
+TEST_CASE("Native local memory through a uniform address, of 128, 32 and 16 bits", "[native-shader]") {
+    // STL.128 [UR8 + 0x40], R4..R7 (ff007987 00004004 08100c08); R47 = LDL [UR8 + 0x6c] (ff2f7983 00006c08 08100800);
+    // STL.U16 [UR8 + 0x94], R135 (ff007987 00009487 08100408).
+    const std::array<Native, 4> input{{{{0xff007987, 0x00004004, 0x08100c08, 0}},
+                                       {{0xff2f7983, 0x00006c08, 0x08100800, 0}},
+                                       {{0xff007987, 0x00009487, 0x08100408, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block, false, 0x400);
+    ScalarNativeMachine machine;
+    machine.regs[216 + 8] = 0x100; // UR8
+    for (u32 i = 0; i < 4; ++i) machine.regs[4 + i] = 0xa0 + i;
+    machine.regs[135] = 0x12345678;
+    machine.local[(0x100 + 0x6c) / 4] = 0x777;
+    machine.local[(0x100 + 0x94) / 4] = 0xaaaaaaaa;
+    machine.Execute(block);
+    for (u32 i = 0; i < 4; ++i) REQUIRE(machine.local[(0x100 + 0x40) / 4 + i] == 0xa0 + i);
+    REQUIRE(machine.regs[47] == 0x777);
+    REQUIRE(machine.local[(0x100 + 0x94) / 4] == 0xaaaa5678U); // the high half is not written
+}
+
+TEST_CASE("Native SHF.L.U64.HI through 32 gives the 32-bit funnel's high word", "[native-shader]") {
+    // 05107819 00000010 00010210: R16 = high word of (R16:R5) << 16.
+    const std::array<Native, 2> input{{{{0x05107819, 0x00000010, 0x00010210, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (const auto [low, high] : std::array<std::pair<u32, u32>, 3>{{{0x12345678U, 0x9abcdef0U}, {0xffffffffU, 0U}, {0U, 1U}}}) {
+        ScalarNativeMachine machine;
+        machine.regs[5] = low;
+        machine.regs[16] = high;
+        machine.Execute(block);
+        REQUIRE(machine.regs[16] == static_cast<u32>(((u64{high} << 32 | low) << 16) >> 32));
+    }
+}
+
 TEST_CASE("Native UP2UR with any mask places each selected uniform predicate at its bit", "[native-shader]") {
     // 3f057883 00000040 08000000 (task program 6bf44a32799776dc): UR5 = UP6 << 6. R239 holds UPk at bit 6 - k.
     const u32 mask = GENERATE(0x40U, 0x41U, 0x7fU);

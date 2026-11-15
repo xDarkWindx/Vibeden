@@ -82,7 +82,10 @@ inline Outcome LowerShiftImmediate(Context& ctx) {
         }
         return Outcome::Lowered;
     }
-    if ((ctx.insn.Bits(73, 2) != 3 && !is_signed) || ctx.insn.Bits(75, 1) || !ctx.insn.Bits(80, 1) || ctx.insn.words[1] > 32) return ctx.Fail("native funnel-shift mode");
+    // U64 left shifts through 32 have the same high word as a 32-bit funnel shift (Kirby Air Riders geometry:
+    // SHF.L.U64.HI R16 = R16:R5 << 16); as Frizti/Fritchii fritchii-v5.8.4 4f5c531 accepts (case 0x819).
+    const bool u64_left = ctx.insn.Bits(73, 2) == 1 && !ctx.insn.Bits(76, 1);
+    if ((ctx.insn.Bits(73, 2) != 3 && !is_signed && !u64_left) || ctx.insn.Bits(75, 1) || !ctx.insn.Bits(80, 1) || ctx.insn.words[1] > 32) return ctx.Fail("native funnel-shift mode");
     const u32 low = ctx.Reg(24), high = ctx.Reg(64), shift = ctx.insn.words[1];
     if (ctx.insn.Bits(76, 1)) {
         if (low != 255) return ctx.Fail("native nonzero low right-shift word");
