@@ -54,6 +54,7 @@ constexpr u64 TOP_ADDRESS = 0xabc000;
 /// The selection the real report runs with, as the variable would give it (on, through the real parser).
 void UseSelection(const char* value) {
     selection = BackStatsSelection::FromVariable(value, Core::StatsEnvEnabled(value));
+    probe_lines = BackStatsSelection::ProbeBits(selection);
 }
 
 /// The interval counters the report reads, set to a known multiple `scale` of a base activity. Kinds that the report
@@ -366,6 +367,42 @@ bool Has(const std::vector<std::string>& lines, const char* head) {
     return !Find(lines, head).empty();
 }
 } // namespace
+
+TEST_CASE("BackStats levels: a probe runs only when the line it feeds prints (V10.7)", "[back-stats]") {
+    // docs/speed-round.md V10.7: the measures of V10.3 and DP0 feed full lines; at level 1 they must not run.
+    UseSelection("1");
+    CHECK(Probes(Group::Perf, Level::Basic));
+    CHECK_FALSE(Probes(Group::Descriptors, Level::Full));
+    CHECK_FALSE(Probes(Group::Engine, Level::Full));
+    CHECK_FALSE(Probes(Group::Storage, Level::Medium));
+    CHECK_FALSE(Probes(Group::Ungrouped, Level::Basic));
+    UseSelection("2");
+    CHECK(Probes(Group::Storage, Level::Medium));
+    CHECK_FALSE(Probes(Group::Held, Level::Full));
+    UseSelection("3");
+    CHECK(Probes(Group::Descriptors, Level::Full));
+    CHECK(Probes(Group::Held, Level::Full));
+    // A group adds its lines of every level, and only its own.
+    UseSelection("1,descriptors");
+    CHECK(Probes(Group::Descriptors, Level::Full));
+    CHECK_FALSE(Probes(Group::Engine, Level::Full));
+    CHECK(Probes(Group::Perf, Level::Basic));
+    // Off: nothing, at any level.
+    UseSelection("0");
+    CHECK_FALSE(Probes(Group::Perf, Level::Basic));
+    CHECK_FALSE(Probes(Group::Descriptors, Level::Full));
+    // Every pair agrees with LinePrints, the report's own choice.
+    for (const char* value : {"1", "2", "3", "1,engine,held", "2,textures", "basic,verify"}) {
+        UseSelection(value);
+        for (std::size_t group = 0; group < BackStatsSelection::GroupCount; ++group) {
+            for (const Level level : {Level::Basic, Level::Medium, Level::Full}) {
+                INFO(value << " group " << group << " level " << static_cast<int>(level));
+                CHECK(Probes(static_cast<Group>(group), level) == LinePrints(static_cast<Group>(group), level));
+            }
+        }
+    }
+    UseSelection("3");
+}
 
 TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any order", "[back-stats]") {
     using BackStatsSelection::FromVariable;

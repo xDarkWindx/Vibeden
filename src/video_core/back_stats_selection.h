@@ -162,6 +162,25 @@ struct Selection {
     return selection.on && (alarm || level <= selection.level || (selection.groups & Bit(group)) != 0);
 }
 
+/// docs/speed-round.md V10.7: one bit per group and level whose lines print with `selection` (Prints, without the
+/// alarm), for the probes that only feed such a line. A probe asks with ProbeBit and runs only when its line prints.
+[[nodiscard]] inline std::uint64_t ProbeBits(const Selection& selection) {
+    std::uint64_t bits = 0;
+    for (std::size_t group = 0; group < GroupCount; ++group) {
+        for (const Level level : {Level::Basic, Level::Medium, Level::Full}) {
+            if (Prints(selection, static_cast<Group>(group), level, false)) {
+                bits |= std::uint64_t{1} << (group * 3 + static_cast<std::size_t>(level) - 1);
+            }
+        }
+    }
+    return bits;
+}
+
+[[nodiscard]] constexpr bool ProbeBit(std::uint64_t bits, Group group, Level level) {
+    return group != Group::Ungrouped &&
+           ((bits >> (static_cast<std::size_t>(group) * 3 + static_cast<std::size_t>(level) - 1)) & 1) != 0;
+}
+
 /// The groups asked, as the header and the announcement print them: "perf,storage", or "none".
 [[nodiscard]] inline std::string GroupList(const Selection& selection) {
     std::string text;

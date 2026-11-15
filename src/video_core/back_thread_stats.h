@@ -51,6 +51,17 @@ extern const int mode;
     return mode != 0;
 }
 
+/// docs/speed-round.md V10.7: BackStatsSelection::ProbeBits of the process's selection, read once with it like `mode`.
+/// Not const only because the back-stats harness sets the selection; nothing else writes it.
+extern std::uint64_t probe_lines;
+
+/// Whether a probe that only feeds a report line of `group` and `level` runs: the line prints with the selection (its
+/// level asked, or its group). Enabled() is for what the basic performance lines use; a measure that hashes or walks
+/// per draw asks this instead, so the basic level pays only for what it prints.
+[[nodiscard]] inline bool Probes(BackStatsSelection::Group group, BackStatsSelection::Level level) {
+    return BackStatsSelection::ProbeBit(probe_lines, group, level);
+}
+
 /// Inventory 7.9.37 (7.9-D24): with mode 2 (the part `verify`), every hit of a binding memo is computed again and compared; a difference is
 /// counted in the "Native storage bindings" line and the first of each memo is logged. Costs the computation the memo
 /// saves, so only for checking.

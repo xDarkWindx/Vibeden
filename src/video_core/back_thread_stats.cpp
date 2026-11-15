@@ -63,6 +63,7 @@ static_assert(DRAIN_NAMES.size() == std::tuple_size_v<decltype(VideoCommon::Back
 } // Anonymous namespace
 
 extern const int mode = BackStatsSelection::Mode(selection);
+std::uint64_t probe_lines = BackStatsSelection::ProbeBits(selection);
 DrawThread draw_thread;
 std::array<ReleaseNote, 1024> release_notes{};
 Shared shared;
