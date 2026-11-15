@@ -1728,3 +1728,15 @@ completos, Vulkan/GPU/jogos/A-B (fora da nuvem). Revisor alterou só documentos.
   verificou sobre o código entregue.
 - **CL-D13, aceita:** roteiro em `base full` (o revisor já o corrigiu em `windows-pending.md`) e o aceite pelo teto de
   3% por item e 10% de saldo; a regra de sincronização se mede contra a âncora, como 15.27 pede.
+
+### 15.32 Bananza: a etapa 1 original desenha o chão (planejador, 2026-11-15; partidas `221109` e `221854`)
+
+**Build:** `ef6f5b90` com mudanças locais, compilado às 19:53 de 2026-11-14: é a etapa 1 **antes** do delta (bits pelo
+alcance inteiro). Não mede o delta. **Medido, uma partida por braço, Bananza no túnel, `base`:** com `cut` o chão de
+terra aparece e **sem** os polígonos pretos da releitura de macro (relato do usuário); com `off`, sem chão, como sempre.
+`cut`: 20,6 FPS (1% low 3,3), ~10.900 entradas positivas/s depois de entrar no túnel, 99 páginas de lista, escritas da
+CPU sobre "palavras da GPU" na hora em que as páginas viram de lista; `off`: 27,4 FPS (1% low 14,3). **Leitura:** o
+consumidor resolve o chão (o mecanismo está certo); o custo dessa forma é ~25% no Bananza, além do FE a 7 FPS.
+**O que falta saber, com o build do delta (`d8f515e` ou depois):** se o chão continua com os bits só pela marca (se
+sumir e o contador de entradas só no alcance subir no túnel, é o limite de CL-B8 agindo: o alcance provado tem de cobrir
+o produtor) e quanto das ~10.900 positivas/s sobra; se o custo passar de 3%, o filtro do Fritchii (15.13 passo 9) entra.
