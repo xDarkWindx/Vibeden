@@ -14,7 +14,7 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V6 | acquire conferido sem dreno (C-3 do mapa; pré-desenho em `ocarina-walk-design.md` 40) | `aberto` (V8.2, terceiro da ordem) | V8.2 |
 | V8 | **onde o tempo está na sacada**: perfil de CPU do `dev`, conferido contra o mapa do `perf-ledger.md`; o memo do tamanho contíguo sobrevive a um mapeamento que não o toca | V8.3 `entregue` (`4b07f817..87193816`; lido pelo planejador, V8.5; falta MSVC e a sacada) | V8.1 a V8.5 |
 | V9 | **espera forçada do acquire só quando há o que entregar** (modo `quiet` de `native_acquire_fences`; C-1 do mapa, a parte segura) | `entregue` (`5b15eb23..81b31c49`; lido pelo planejador, V9.3; padrão `force`; falta MSVC e a sacada) | V9.1 a V9.3 |
-| V10 | **o caminho do draw e as escritas de registrador**: 30 dos 42 ms da trás na sacada; draw persistente validado por épocas e macro aplicada em bloco | estudo feito (V10.2); medida `entregue` (V10.4: `d21af9cd..f0a53f8d`, seis dos sete itens; o item 7 parou numa lacuna de contrato; espera revisão do diff e a sacada com as estatísticas), antes do desenho do mecanismo | V10.1 a V10.4 |
+| V10 | **o caminho do draw e as escritas de registrador**: 30 dos 42 ms da trás na sacada; draw persistente validado por épocas e macro aplicada em bloco | estudo feito (V10.2); medida `entregue` (V10.4: `d21af9cd..f0a53f8d`, seis dos sete itens; o item 7 parou numa lacuna de contrato; espera revisão do diff e a sacada com as estatísticas), antes do desenho do mecanismo; V10.7 `entregue` (V10.8) | V10.1 a V10.8 |
 | V7 | **o cache de shaders em disco sobrevive a uma mudança de tradução**: duas revisões (só a do registro apaga o cache) e compactação na carga; passo 2 (refazer o lowering na carga) na fila | passo 1 `entregue` (`4a82fe4d..e4b04c87`; espera revisão do diff e o build do usuário), fica na branch até o revisor ver (muda a regra de R1); passo 2 `aberto` | V7.1 a V7.4 |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
 
@@ -1746,6 +1746,24 @@ correção do hash usam a da sua linha (`STATS_LINE` de cada uma diz grupo e ní
 volta a ter só o que as 6 linhas de desempenho usam. Teste no `back-stats-harness`: com a seleção `1`, as consultas
 dessas linhas são falsas; com `3` ou com o grupo, verdadeiras (mutação: usar `Enabled()` derruba). **Medida:** FE na
 praça, mesmo build, `play` contra `base`: a diferença volta a ~1 FPS.
+### V10.8 Relato: sondas só com as suas linhas (codador, 2026-11-15; `600b798..be7643c`)
+
+```text
+Item: V10.7. Commits: `600b798..be7643c` (5). Relato: V10.8.
+Harnesses: back-stats 14 de 15 (falha preexistente), caso de Probes verde; storage-cache 32 casos, 18 binários.
+Mutações: Probes = Enabled() derruba o caso novo.
+msvc-check: 0 achados. Com as macros do Qt: cabeçalhos de estatística limpos; buffer_cache.h só com os 9 erros da base.
+Não compilou na nuvem: vk_*, maxwell_3d, gpu_split, dma_pusher, memory_manager, buffer_cache.h.
+Só o Windows confirma: FE na praça, play contra base (~1 FPS); com nível 3, as linhas da V10.3 e do DP0 com números.
+Custo esperado: nada muda sem as estatísticas.
+Lacunas locais decididas: a de baixo; `probe_lines` não é const (o harness a troca).
+Parei por: fim da entrega.
+```
+
+- **Sonda → linha:** coerência, DP0, hash de uniforme → `descriptors`; tabela → `textures`; cópias e falhas de uniforme
+  → `storage`; anel por engine e macros da frente → `engine`; `FlushCaching` → `held`; todas no completo, nenhuma nas 6
+  do nível 1. Com `Enabled()` ficam `ring_ticks`, o memo de uniforme e `ContiguousChange` (não são da V10.3).
+
 ## W. Roteiro da rodada no Windows (V1, V2.1 e V3 juntos; planejador, 2026-11-14)
 
 O braço novo é a ponta da `speed` na segunda árvore (`vibeden.ps1 pai -Commit <ponta>`); o braço antigo é o `dev` que

@@ -1,11 +1,11 @@
 # Handoff: codador
 
-Atualizado: 2026-11-14 · `dev` no commit deste handoff
+Atualizado: 2026-11-15 · `dev` no commit deste handoff
 
 ## 1. Agora
 
 - Em curso: nenhum. DP0 (simulação) entregue em `draw-path-plan.md` 7.2, branch `dp0-sim`, sem push.
-- Próximo passo: nenhum; delta da etapa 1 do consumidor de command lists GPU entregue (`gpu-produced-data-plan.md` 15.28).
+- Próximo passo: nenhum; V10.7 (sondas só com as suas linhas) entregue (`speed-round.md` V10.8).
 
 ## 2. Leia antes de agir
 
