@@ -66,6 +66,43 @@ kept by the pointer
 '''
 
 
+# Docs38-B1: a four-backtick example holding tildes and a three-backtick block; a four-tilde block holding backticks, three
+# tildes and a tilde run with an info string; a backtick line with a backtick in its info string, which is inline code. The headings
+# inside them are code; only Y1.1/Y1.2/Y1.3 are sections.
+NESTED = '''# Nested
+
+## Y1. Item
+
+### Y1.1 Relato: example of a review (codador, 2026-11-02)
+
+````markdown
+~~~~
+```python
+### 9.1 Parecer do exemplo (revisor, 2026-11-15)
+inside the example one
+```
+### 9.2 Parecer do exemplo (revisor, 2026-11-15)
+inside the example two
+````
+
+~~~~text
+```
+~~~~ an info string does not close
+### 9.3 Parecer do exemplo (revisor, 2026-11-15)
+~~~
+inside the example three
+~~~~
+
+### Y1.2 Relato: second (codador, 2026-11-03)
+
+second text
+``` inline `code` is not a fence ```
+
+### Y1.3 Relato: third (codador, 2026-11-04)
+
+third text
+'''
+
 class Tree(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -181,6 +218,55 @@ class Archive(Tree):
         self.assertIn('X7.7', out)
         self.assertEqual(self.get('docs/area.md'), DOC)
         self.assertFalse(os.path.exists(os.path.join(docs_check.DOCS, 'history', 'area-record.md')))
+
+
+class Fences(Tree):
+    def setUp(self):
+        super().setUp()
+        self.put('docs/nested.md', NESTED)
+        self.put('docs/README.md', 'index: `area.md` `plan.md` `nested.md`\n')
+
+    def nested(self):
+        return os.path.join(docs_check.DOCS, 'nested.md')
+
+    def test_parse_keeps_example_headings_in_the_code(self):
+        lines, heads = docs_check.parse(NESTED)
+        self.assertEqual([head['label'] for head in heads if head['label']], ['Y1', 'Y1.1', 'Y1.2', 'Y1.3'])
+        first = [head for head in heads if head['label'] == 'Y1.1'][0]
+        body = ''.join(lines[first['start']:first['end']])
+        for phrase in ('inside the example one', 'inside the example two', 'inside the example three'):
+            self.assertIn(phrase, body)
+
+    def test_plan_apply_leaves_the_example_whole(self):
+        code, out = self.run_quiet(docs_check.cmd_plan, self.nested(), True, (), (), 'fences')
+        self.assertEqual(code, 0)
+        record = self.get('docs/history/nested-record.md')
+        self.assertIn('### Y1.1 Relato: example of a review', record)
+        # The example moves with its section, whole: every line of it, in order, and none in the live doc.
+        start = NESTED.index('````markdown')
+        example = NESTED[start:NESTED.index('~~~~\n\n### Y1.2') + 5]
+        self.assertIn(example, record)
+        self.assertNotIn('inside the example', self.get('docs/nested.md'))
+        self.assertIn('third text', self.get('docs/nested.md'))
+
+    def test_archive_refuses_a_heading_inside_the_example(self):
+        code, out = self.run_quiet(docs_check.cmd_archive, self.nested(), ['9.1'], 'note')
+        self.assertEqual(code, 1)
+        self.assertEqual(self.get('docs/nested.md'), NESTED)
+
+    def test_archive_moves_the_example_with_its_section(self):
+        code, out = self.run_quiet(docs_check.cmd_archive, self.nested(), ['Y1.1'], 'note')
+        self.assertEqual(code, 0)
+        self.assertIn('inside the example two', self.get('docs/history/nested-record.md'))
+        self.assertNotIn('````', self.get('docs/nested.md'))
+
+    def test_check_does_not_resolve_a_citation_to_the_example(self):
+        self.put('src/a.cpp', '// docs/nested.md 9.2\n// docs/nested.md Y1.2\n')
+        code, out = self.run_quiet(docs_check.check)
+        found = [line for line in out.splitlines() if line.startswith('PROBLEM')]
+        self.assertEqual(code, 1)
+        self.assertEqual(len(found), 1)
+        self.assertIn('src/a.cpp:1: cites docs/nested.md 9.2', found[0])
 
 
 class Check(Tree):

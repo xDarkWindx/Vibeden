@@ -35,7 +35,9 @@ BUDGETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'budgets.tsv'
 INHERITED = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'inherited.txt')
 
 HEADING = re.compile(r'^(#{1,6})\s+(.*\S)\s*$')
-FENCE = re.compile(r'^\s*(```|~~~)')
+# CommonMark fence: a run of three or more backticks or tildes. A block closes only on the same character with a run at
+# least as long and nothing after it, so a four-backtick example may hold a three-backtick fence and its headings.
+FENCE = re.compile(r'^[ \t]*(`{3,}|~{3,})(.*)$')
 DATED = re.compile(r'20\d\d-\d\d-\d\d')
 # A label is the first token of a heading when it carries a digit ("S15.44", "7.9.57", "V10.3", "25.", "M.2.1",
 # "O1.4", "Logs.7") or is a short capital token closed by a dot ("W.", "I.").
@@ -78,12 +80,19 @@ def parse(text):
     """
     lines = text.splitlines(keepends=True)
     heads = []
-    fenced = False
+    fence = None
     for index, line in enumerate(lines):
-        if FENCE.match(line):
-            fenced = not fenced
-            continue
-        if fenced:
+        match = FENCE.match(line.rstrip('\r\n'))
+        if fence is None:
+            # A backtick opener's info string holds no backtick (CommonMark); such a line is inline code, not a fence.
+            if match and not (match.group(1)[0] == '`' and '`' in match.group(2)):
+                fence = match.group(1)
+            if fence is not None:
+                continue
+        else:
+            if (match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence)
+                    and not match.group(2).strip()):
+                fence = None
             continue
         match = HEADING.match(line.rstrip('\r\n'))
         if match:
