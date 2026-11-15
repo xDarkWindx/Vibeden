@@ -314,7 +314,7 @@ principal espera em laço e por que a leitura cai no caminho lento; (3) cópias 
 | Por quadro | FE, praça (47,2 ms) | Ocarina, sacada com `cut` (54,6 ms) |
 | --- | --- | --- |
 | frente: trabalho próprio | 11,8 ms | 22,2 ms |
-| frente esperando a trás (drenos) | 27,9 ms (40 drenos de `semaphore acquire`) | 32,4 ms (~470 drenos; 419 de `macro memory`) |
+| frente esperando a trás (drenos) | 27,9 ms (40 drenos de `semaphore acquire`) | 32,4 ms (~1.450 drenos; ~1.250 de `macro memory`) |
 | frente esperando o jogo | **7,4 ms** | 0 |
 | trás ocupada / ociosa | 39,8 / 7,4 ms | 41,4 / 13,2 ms |
 
@@ -605,4 +605,4 @@ Pare se a origem exigir estado lido de outra thread.
 
 **O que decide:** se a espera é quase toda da apresentação, a pista cai; se é fence ou leitura do jogo, o item seguinte
 é cortar idas e voltas (juntar leituras, ou consumir o dado na GPU sem trazê-lo: argumentos de draw indireto, que hoje
-são os ~419 drenos de `macro memory` por quadro do Ocarina, lidos por FIFO DMA de macro).
+são os ~1.250 drenos de `macro memory` por quadro do Ocarina, lidos por FIFO DMA de macro).
