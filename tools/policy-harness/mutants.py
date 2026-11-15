@@ -157,6 +157,12 @@ MUTATIONS = [
     ("hwa-lock-ignores-the-last-page", HWA, re.escape("return {.ask_locked = !same_page_as_last_held, .remember_page = true};"), "return {.ask_locked = !same_page_as_last_held || true, .remember_page = true};"),
     ("hwa-lock-forgets-the-page", HWA, re.escape("return {.ask_locked = !same_page_as_last_held, .remember_page = true};"), "return {.ask_locked = !same_page_as_last_held, .remember_page = false};"),
     ("hwa-no-mirror-treated-as-not-covered", HWA, re.escape("case HeldMirrorAnswer::NoMirror:\n            break;"), "case HeldMirrorAnswer::NoMirror:\n            return {.ask_locked = true, .remember_page = false};"),
+    # macro_memory_reads (docs/draw-path-plan.md 14), the registry entry.
+    ("macro-reads-default-snapshot", REGISTRY, r'kMacroMemoryReadsModes, 0,', 'kMacroMemoryReadsModes, 2,'),
+    ("macro-reads-projection-verify-as-snapshot", REGISTRY, r'resolution\.selected\[17\]\.mode == 1 \? MacroMemoryReads::Verify', 'resolution.selected[17].mode == 1 ? MacroMemoryReads::Snapshot'),
+    ("macro-reads-projection-reads-held", REGISTRY, r'resolution\.selected\[17\]\.mode == 0   \?', 'resolution.selected[16].mode == 0   ?'),
+    ("macro-reads-snapshot-classified-compat", REGISTRY, r'\{"snapshot", "experimental",', '{"snapshot", "compat",'),
+    ("macro-reads-verify-note-missing", REGISTRY, r'"experiment: the front decides each macro memory read as snapshot would, but still drains and returns the drained "\n     "words; differences are counted"', '""'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),

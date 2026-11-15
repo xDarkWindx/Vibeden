@@ -66,8 +66,16 @@ const std::string held_answer_text =
     "experimental: experiment: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=lock (origin: default; compat; boundary: process)";
+// The eighteenth (docs/draw-path-plan.md 14, macro_memory_reads) at its default (drain) is the last on every line.
+const std::string macro_reads_default = ", macro_memory_reads=drain (origin: default; compat; boundary: process)";
+const std::string macro_reads_verify_text =
+    "experimental: experiment: the front decides each macro memory read as snapshot would, but still drains and returns the "
+    "drained words; differences are counted; boundary: process)";
+const std::string macro_reads_snapshot_text =
+    "experimental: experiment: a macro memory read is answered without the drain when nothing sent since the last drained "
+    "read can have changed it; A/B against drain owed before main; boundary: process)";
 const std::string gpu_lists_default =
-    ", gpu_written_lists=off (origin: default; compat; boundary: process)" + held_answer_default;
+    ", gpu_written_lists=off (origin: default; compat; boundary: process)" + held_answer_default + macro_reads_default;
 const std::string pipeline_cache_default =
     ", vk_pipeline_cache=auto (origin: default; " + pipeline_cache_text + gpu_lists_default;
 // The fourteenth (docs/speed-round.md V1.2, native_acquire_fences) at its default (force, V1.5) comes before it.
@@ -1183,7 +1191,7 @@ TEST_CASE("policy gpu_written_lists: off by default, cut selectable, said in the
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", vk_pipeline_cache=auto (origin: default; " + pipeline_cache_text +
                                       ", gpu_written_lists=off (origin: EDEN_POLICY; compat; boundary: process)" +
-                                      held_answer_default));
+                                      held_answer_default + macro_reads_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_written_lists=cut"}});
@@ -1191,7 +1199,7 @@ TEST_CASE("policy gpu_written_lists: off by default, cut selectable, said in the
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", gpu_written_lists=cut (origin: EDEN_POLICY; " + gpu_lists_text +
-                                      held_answer_default));
+                                      held_answer_default + macro_reads_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "vk_pipeline_cache=app,gpu_written_lists=off"}});
@@ -1234,7 +1242,8 @@ TEST_CASE("policy held_write_answer: lock by default, mirror selectable, said in
         CHECK(s.native_acquire_fences == P::NativeAcquireFences::Force);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", held_write_answer=mirror (origin: EDEN_POLICY; " + held_answer_text));
+        CHECK(lines[0].text.ends_with(", held_write_answer=mirror (origin: EDEN_POLICY; " + held_answer_text +
+                                      macro_reads_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "held_write_answer=lock"}});
@@ -1242,7 +1251,8 @@ TEST_CASE("policy held_write_answer: lock by default, mirror selectable, said in
         CHECK(s.resolution.selected[16].origin == M::Origin::Policy);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", held_write_answer=lock (origin: EDEN_POLICY; compat; boundary: process)"));
+        CHECK(lines[0].text.ends_with(", held_write_answer=lock (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      macro_reads_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_written_lists=cut,held_write_answer=mirror"}});
@@ -1265,7 +1275,57 @@ TEST_CASE("policy held_write_answer: lock by default, mirror selectable, said in
     CHECK(P::kEntries[16].default_mode == 0);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 17);
+    CHECK(P::kEntries.size() == 18);
+}
+
+TEST_CASE("policy macro_memory_reads: drain by default, verify and snapshot selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/draw-path-plan.md 14 (MD): a declared experiment whose default changes nothing.
+    CHECK(Resolve().macro_memory_reads == P::MacroMemoryReads::Drain);
+    CHECK(Resolve().resolution.selected[17].origin == M::Origin::Default);
+    CHECK(Resolve().resolution.selected[17].mode == 0);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "macro_memory_reads=verify"}});
+        CHECK(s.macro_memory_reads == P::MacroMemoryReads::Verify);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[17].origin == M::Origin::Policy);
+        CHECK_FALSE(s.held_write_answer_mirror);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", macro_memory_reads=verify (origin: EDEN_POLICY; " + macro_reads_verify_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "macro_memory_reads=snapshot,held_write_answer=mirror"}});
+        CHECK(s.macro_memory_reads == P::MacroMemoryReads::Snapshot);
+        CHECK(s.held_write_answer_mirror);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", macro_memory_reads=snapshot (origin: EDEN_POLICY; " + macro_reads_snapshot_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "macro_memory_reads=drain"}});
+        CHECK(s.macro_memory_reads == P::MacroMemoryReads::Drain);
+        CHECK(s.resolution.selected[17].origin == M::Origin::Policy);
+        const auto lines = P::Describe(s, {}, settings);
+        CHECK(lines[0].text.ends_with(", macro_memory_reads=drain (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    for (const char* raw : {"macro_memory_reads=Snapshot", "macro_memory_reads=", "macro_memory_reads=on",
+                            "macro_memory_reads=verify,macro_memory_reads=snapshot"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        // An invalid value keeps the default (drain), with an error.
+        CHECK(s.macro_memory_reads == P::MacroMemoryReads::Drain);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[17].name == "macro_memory_reads");
+    CHECK(P::kEntries[17].modes.size() == 3);
+    CHECK(P::kEntries[17].modes[0].name == "drain");
+    CHECK(P::kEntries[17].modes[1].name == "verify");
+    CHECK(P::kEntries[17].modes[2].name == "snapshot");
+    CHECK(P::kEntries[17].default_mode == 0);
+    CHECK(P::kEntries[17].alias.empty());
+    CHECK(P::kEntries[17].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {

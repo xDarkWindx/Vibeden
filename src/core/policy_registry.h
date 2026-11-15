@@ -206,7 +206,21 @@ inline constexpr std::array<Machine::Mode, 2> kHeldWriteAnswerModes{{
      "experiment: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock "
      "owed before main"},
 }};
-inline constexpr std::array<Machine::Entry, 17> kEntries{{
+// docs/draw-path-plan.md 14 (MD), a declared experiment: how a native macro's memory read is answered on the split's
+// front. "drain" (the default) is the behaviour before: every read drains the back, flushes the caches and reads. "snapshot"
+// answers from the guest memory (or from the uniform uploads sent since) without the drain when nothing sent since the
+// last drained read of those pages can have changed the words. "verify" decides as "snapshot", then still drains and
+// returns the drained words, and counts the reads whose candidate words differed. Read once when the split starts. No alias.
+inline constexpr std::array<Machine::Mode, 3> kMacroMemoryReadsModes{{
+    {"drain", "compat", ""},
+    {"verify", "experimental",
+     "experiment: the front decides each macro memory read as snapshot would, but still drains and returns the drained "
+     "words; differences are counted"},
+    {"snapshot", "experimental",
+     "experiment: a macro memory read is answered without the drain when nothing sent since the last drained read can have "
+     "changed it; A/B against drain owed before main"},
+}};
+inline constexpr std::array<Machine::Entry, 18> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -238,6 +252,7 @@ inline constexpr std::array<Machine::Entry, 17> kEntries{{
     {"vk_pipeline_cache", kVkPipelineCacheModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"gpu_written_lists", kGpuWrittenListsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"held_write_answer", kHeldWriteAnswerModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"macro_memory_reads", kMacroMemoryReadsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -246,6 +261,9 @@ enum class NativeTablePointers : std::uint8_t { Off = 0, Direct = 1, Bind = 2 };
 /// Projection of vk_pipeline_cache, in the order of its modes. Auto is resolved against the driver by the Vulkan
 /// pipeline cache (video_core/renderer_vulkan/pipeline_cache_owner.h), not here: the registry does not know the device.
 enum class VkPipelineCacheOwner : std::uint8_t { Auto = 0, Driver = 1, App = 2 };
+
+/// Projection of macro_memory_reads, in the order of its modes (docs/draw-path-plan.md 14).
+enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2 };
 
 /// Projection of native_acquire_fences, in the order of its modes (docs/speed-round.md V1.2 and V9.1).
 enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2 };
@@ -271,6 +289,8 @@ struct Snapshot {
     bool gpu_written_lists_cut;
     /// held_write_answer: true for "mirror" (docs/draw-path-plan.md 11), false for "lock".
     bool held_write_answer_mirror;
+    /// macro_memory_reads (docs/draw-path-plan.md 14): the mode index, 0 drain, 1 verify, 2 snapshot.
+    MacroMemoryReads macro_memory_reads;
 };
 
 template <class Reader>
@@ -319,9 +339,13 @@ Snapshot Resolve(Reader&& reader) {
                                                                                     : VkPipelineCacheOwner::App;
     const bool gpu_written_lists_cut = resolution.selected[15].mode == 0;
     const bool held_write_answer_mirror = resolution.selected[16].mode == 1;
+    const MacroMemoryReads macro_memory_reads = resolution.selected[17].mode == 0   ? MacroMemoryReads::Drain
+                                                : resolution.selected[17].mode == 1 ? MacroMemoryReads::Verify
+                                                                                    : MacroMemoryReads::Snapshot;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
-            depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror};
+            depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
+            macro_memory_reads};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
