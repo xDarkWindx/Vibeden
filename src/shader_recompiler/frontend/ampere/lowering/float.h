@@ -178,11 +178,15 @@ inline Outcome LowerFloatToInteger(Context& ctx) {
     // F2I.S8 (Donkey Kong Bananza) and F2I.U16/S16.TRUNC, from Eglantine.
     const bool signed_byte = ctx.opcode == 0x305 && mode == 0x0021e100;
     const bool short_trunc = ctx.opcode == 0x305 && (mode & ~0x100U) == 0x0021e800;
+    // Any 16-bit result (bits 75-77 = 0b101) with any rounding (78-79, Maxwell F2I's numbering at 39), FTZ (80) and
+    // sign (72), from a register or a constant buffer (S19: PRAGMATA's F2I.U16.CEIL R1, R1 and F2I.FTZ.U16.TRUNC from
+    // c[0x3][0x170]); `small` and `short_trunc` are two of its cases and keep their encoding.
+    const bool sixteen = (ctx.opcode == 0x305 || ctx.opcode == 0xb05) && (mode & ~0x1c100U) == 0x00202800;
     // Bit 62: |Rs| on the register form (F2I.FTZ.U16.NTZ R26, |R42|).
     const bool absolute = ctx.opcode == 0x305 && !half && ctx.insn.Bits(62, 1);
     // Bit 63: -Rs (S9 family 2, Fritchii c9ebb5c3 shape: Ocarina F2I.S32 R3 = -R19, word 00037305 80000013).
     const bool negate = ctx.opcode == 0x305 && !half && ctx.insn.Bits(63, 1);
-    if ((!half && !small && !floor && !nearest && !round_up && !signed_byte && !short_trunc &&
+    if ((!half && !small && !floor && !nearest && !round_up && !signed_byte && !short_trunc && !sixteen &&
          (mode & ~0x10100U) != 0x0020f000) ||
         (ctx.opcode != 0xb05 && (ctx.insn.words[1] & (half ? 0xefffff00U : 0xffffff00U & ~((absolute ? 0x40000000U : 0U) | (negate ? 0x80000000U : 0U))))) ||
         (ctx.opcode == 0xd05 && ctx.UniformRegister(ctx.insn.Bits(32, 8)) == ~0U)) {
@@ -205,7 +209,7 @@ inline Outcome LowerFloatToInteger(Context& ctx) {
              (u64{source} << 20) | (u64{7} << 39) | (u64{7} << 48));
         ctx.Emit(MaxwellOp::LopRegister | ctx.predicate | ScratchA | (u64{source} << 8) |
              (u64{ScratchA} << 20) | (u64{7} << 48));
-        if (!small && !short_trunc) {
+        if (!small && !short_trunc && !sixteen) {
         ctx.MovImm(ScratchC, 0x4f800000);
         ctx.Emit(MaxwellOp::FSetRegister | ctx.predicate | ScratchB | (u64{ScratchA} << 8) |
              (u64{ScratchC} << 20) | (u64{7} << 39) | (u64{6} << 48));
@@ -215,16 +219,16 @@ inline Outcome LowerFloatToInteger(Context& ctx) {
         }
         source = ScratchA;
     }
-    ctx.Emit(ctx.Base(MaxwellOp::F2IRegister) | (u64{small || signed_byte || short_trunc ? 1U : 2U} << 8) | (u64{2} << 10) |
+    ctx.Emit(ctx.Base(MaxwellOp::F2IRegister) | (u64{small || signed_byte || short_trunc || sixteen ? 1U : 2U} << 8) | (u64{2} << 10) |
          (u64{is_signed} << 12) | (u64{source} << 20) |
-         (u64{small || nearest ? 0U : floor ? 1U : round_up ? 2U : 3U} << 39) |
+         (u64{sixteen ? ctx.insn.Bits(78, 2) : small || nearest ? 0U : floor ? 1U : round_up ? 2U : 3U} << 39) |
          (u64{ctx.insn.Bits(80, 1)} << 44));
     if (signed_byte) {
         // Convert to signed 16 bits, then saturate to the signed 8-bit range.
         ctx.Emit(ctx.Base(MaxwellOp::I2IRegister) | (u64{1} << 10) | (u64{1} << 12) |
              (u64{1} << 13) | (ctx.dest << 20) | (u64{1} << 50));
     }
-    if (!is_signed && !small && !short_trunc) {
+    if (!is_signed && !small && !short_trunc && !sixteen) {
         ctx.Emit(ctx.Base(MaxwellOp::LopRegister) | (ctx.dest << 8) | (u64{ScratchB} << 20) |
              (u64{1} << 41) | (u64{7} << 48));
     }
@@ -277,7 +281,7 @@ inline Outcome LowerPackedFloatToByte(Context& ctx) {
 
 inline Outcome LowerIntegerToFloat(Context& ctx) {
     // Source size (bits 84-85), signedness (74) and rounding (78-79) use the same value
-    // order as the Maxwell I2F fields; only the F32 destination (75-76 == 2) is accepted.
+    // order as the Maxwell I2F fields; the F32 and F16 destinations (75-76 == 2 or 1) are accepted.
     // Bits 60-61 select the source byte, or for 16 bits the half (0 or 1); Maxwell's I2F field (41-42) is a byte
     // index for both, so the high half is its byte 2 (as Eglantine origin/nx2 6be10b5c1 does; Maxwell's I2F throws
     // on a 16-bit selector of 1, native-shader-gaps.md S15.16 and S15.22).
@@ -286,11 +290,15 @@ inline Outcome LowerIntegerToFloat(Context& ctx) {
     const bool uniform = ctx.opcode == 0xd06;
     const u32 size = ctx.insn.Bits(84, 2), selector = ctx.insn.Bits(60, 2);
     const u32 source = uniform ? ctx.UniformRegister(ctx.insn.Bits(32, 8)) : ctx.Reg(32);
-    if ((ctx.insn.words[2] & ~0x0030c400U) != (uniform ? 0x08001000U : 0x1000U) || (ctx.insn.words[1] & ~0x300000ffU) ||
+    // The destination (75-76) is F32 (2) or F16 (1, S19: PRAGMATA's I2F.F16.U16), Maxwell I2F's numbering at 8; the F16
+    // result goes to the low half with the high half zero (integer_floating_point_conversion.cpp), as natively.
+    const u32 destination = ctx.insn.Bits(75, 2);
+    const u32 fixed = (uniform ? 0x08000000U : 0U) | (destination == 1 ? 0x800U : 0x1000U);
+    if ((ctx.insn.words[2] & ~0x0030c400U) != fixed || (ctx.insn.words[1] & ~0x300000ffU) ||
         size == 3 || (size == 1 && selector > 1) || (size == 2 && selector != 0) || source == ~0U ||
         (uniform && ctx.insn.Bits(24, 8)))
         return ctx.Fail("native byte-to-float conversion mode");
-    ctx.Emit(ctx.Base(MaxwellOp::I2FRegister) | (u64{2} << 8) | (u64{size} << 10) |
+    ctx.Emit(ctx.Base(MaxwellOp::I2FRegister) | (u64{destination} << 8) | (u64{size} << 10) |
          (u64{ctx.insn.Bits(74, 1)} << 13) | (u64{ctx.insn.Bits(78, 2)} << 39) |
          (u64{size == 1 ? selector * 2 : selector} << 41) | (u64{source} << 20));
     return Outcome::Lowered;

@@ -83,6 +83,10 @@ struct Registers {
     std::span<const RegisterOperand> operands{};
     Shadow shadow = Shadow::Refuse;
     bool declared = false;
+    /// false: fields 16, 24, 32 and 64 are not presumed to be registers (S19: PLOP3, whose 16-23 is the second
+    /// destination's table and 64-71 part of the first table and the third predicate; a high table such as 0xfe read
+    /// as a reserved register refused the program).
+    bool presumed = true;
 
     /// The operand at `bit`, or null.
     constexpr const RegisterOperand* Find(u32 bit) const {
@@ -97,6 +101,8 @@ constexpr Registers Declare(std::span<const RegisterOperand> operands, Shadow sh
 }
 /// A form that names no register (or only uniform registers it maps itself through Context::UniformRegister).
 inline constexpr Registers NoRegisters{{}, Shadow::Refuse, true};
+/// A form whose encoding has no general register at all, not even in the presumed fields (PLOP3, 0x81c).
+inline constexpr Registers NoRegisterFields{{}, Shadow::Refuse, true, false};
 
 /// The fields the shadow decision presumes to be registers whatever the declaration says: 16, 24 and 64 of every
 /// instruction, and 32 in the register form (bits 9-11 == 1). A reserved register there needs the shadow, or is
@@ -115,7 +121,7 @@ constexpr bool InReserve(u32 reg, u32 reserved) {
 /// quartet boundary, the shadowing then refuses it, as it refuses every operand that straddles a quartet).
 inline bool RequiresShadow(const Instruction& insn, const Registers& registers, u32 reserved) {
     for (const u32 bit : {16U, 24U, 32U, 64U})
-        if (PresumedRegisterField(insn, bit) && InReserve(insn.Bits(bit, 8), reserved)) return true;
+        if (registers.presumed && PresumedRegisterField(insn, bit) && InReserve(insn.Bits(bit, 8), reserved)) return true;
     for (const RegisterOperand& operand : registers.operands) {
         if (operand.bank != RegisterBank::Vector) continue;
         const u32 reg = insn.Bits(operand.bit, 8), count = operand.Count(insn);

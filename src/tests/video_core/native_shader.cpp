@@ -507,6 +507,7 @@ struct ScalarNativeMachine {
                 DecodeTestHalf(static_cast<u16>(arg(1))), DecodeTestHalf(static_cast<u16>(arg(2))))); break;
             case IR::Opcode::FPRecip32: result = std::bit_cast<u32>(1.0f / std::bit_cast<float>(static_cast<u32>(arg(0)))); break;
             case IR::Opcode::FPFloor32: result = std::bit_cast<u32>(std::floor(std::bit_cast<float>(static_cast<u32>(arg(0))))); break;
+            case IR::Opcode::FPCeil32: result = std::bit_cast<u32>(std::ceil(std::bit_cast<float>(static_cast<u32>(arg(0))))); break;
             case IR::Opcode::ConvertF32F16: result = std::bit_cast<u32>(static_cast<float>(DecodeTestHalf(static_cast<u16>(arg(0))))); break;
             case IR::Opcode::FPUnordGreaterThanEqual16: {
                 const float a = DecodeTestHalf(static_cast<u16>(arg(0)));
@@ -559,6 +560,7 @@ struct ScalarNativeMachine {
             case IR::Opcode::IAbs32: result = static_cast<s32>(arg(0)) < 0 ? 0U - static_cast<u32>(arg(0)) : static_cast<u32>(arg(0)); break;
             case IR::Opcode::FPAbs32: result = arg(0) & 0x7fffffffU; break;
             case IR::Opcode::ConvertF16F32: result = EncodeTestHalf(std::bit_cast<float>(static_cast<u32>(arg(0)))); break;
+            case IR::Opcode::ConvertF16U32: result = EncodeTestHalf(static_cast<float>(static_cast<u32>(arg(0)))); break;
             case IR::Opcode::FPRoundEven32: result = std::bit_cast<u32>(std::nearbyint(std::bit_cast<float>(static_cast<u32>(arg(0))))); break;
             case IR::Opcode::FPIsNan32: result = std::isnan(std::bit_cast<float>(static_cast<u32>(arg(0)))); break;
             case IR::Opcode::FPClamp32: result = std::bit_cast<u32>(std::clamp(std::bit_cast<float>(static_cast<u32>(arg(0))), std::bit_cast<float>(static_cast<u32>(arg(1))), std::bit_cast<float>(static_cast<u32>(arg(2))))); break;
@@ -18808,4 +18810,301 @@ TEST_CASE("A pointer times 1 plus an offset word binds the pointer's buffer", "[
         return inst.GetOpcode() == IR::Opcode::StorageAtomicIAdd32;
     });
     REQUIRE(rebased);
+}
+
+namespace {
+/// S19: the native register a translated value comes from, through the lowering's scratch copies and bit casts: each
+/// GetRegister reads what its register last received in the block (a register never set before reads itself).
+struct RegisterTrace {
+    std::unordered_map<const IR::Inst*, IR::Value> previous;
+    std::vector<u32> writes;
+    explicit RegisterTrace(IR::Block& block) {
+        std::unordered_map<u32, IR::Value> last;
+        for (auto& inst : block.Instructions()) {
+            if (inst.GetOpcode() == IR::Opcode::SetRegister) {
+                const u32 reg = static_cast<u32>(inst.Arg(0).Reg());
+                last[reg] = inst.Arg(1);
+                if (reg < 240) writes.push_back(reg);
+            } else if (inst.GetOpcode() == IR::Opcode::GetRegister) {
+                const auto it = last.find(static_cast<u32>(inst.Arg(0).Reg()));
+                if (it != last.end()) previous.emplace(&inst, it->second);
+            }
+        }
+    }
+    u32 Source(const IR::Value& value) const {
+        if (value.IsImmediate()) return ~0U;
+        const IR::Inst* inst = value.InstRecursive();
+        switch (inst->GetOpcode()) {
+        case IR::Opcode::GetRegister: {
+            const auto it = previous.find(inst);
+            return it != previous.end() ? Source(it->second) : static_cast<u32>(inst->Arg(0).Reg());
+        }
+        default:
+            // Bit casts, conversions and the 16-bit extraction of an array layer: the value of the first argument.
+            return inst->NumArgs() > 0 ? Source(inst->Arg(0)) : ~0U;
+        }
+    }
+    /// The sources of a coordinate vector, in order.
+    std::vector<u32> Sources(const IR::Value& vector) const {
+        std::vector<u32> result;
+        const IR::Inst* inst = vector.InstRecursive();
+        for (size_t i = 0; i < inst->NumArgs(); ++i) result.push_back(Source(inst->Arg(i)));
+        return result;
+    }
+};
+
+const IR::Inst* OnlyImageOp(IR::Block& block, IR::Opcode opcode) {
+    const IR::Inst* found = nullptr;
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() != opcode) continue;
+        REQUIRE(found == nullptr);
+        found = &inst;
+    }
+    REQUIRE(found != nullptr);
+    return found;
+}
+} // namespace
+
+TEST_CASE("Native S19 uniform-handle gradients read the handle, coordinates and gradients", "[native-shader][native-s19]") {
+    // 040a7f6c 20000408 081e0f08 (StarFox): TXD 2D, handle UR4 (R220), x and y in R4, R5, gradients R8..R11, RGBA to
+    // R10, R11 and R8, R9; 14127f6c a0000410 081e0f10: the same in ARRAY_2D, the layer in R22.
+    struct Case { std::array<u32, 3> words; std::vector<u32> coordinates; u32 derivatives; std::vector<u32> writes; Shader::TextureType type; };
+    const auto form = GENERATE(Case{{0x040a7f6c, 0x20000408, 0x081e0f08}, {4, 5}, 8, {10, 11, 8, 9}, Shader::TextureType::Color2D},
+                               Case{{0x14127f6c, 0xa0000410, 0x081e0f10}, {20, 21, 22}, 16, {18, 19, 16, 17}, Shader::TextureType::ColorArray2D});
+    const std::array<Native, 2> input{{{{form.words[0], form.words[1], form.words[2], 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const RegisterTrace trace{block};
+    const auto* sample = OnlyImageOp(block, IR::Opcode::BindlessImageGradient);
+    REQUIRE(trace.Source(sample->Arg(0)) == 220);
+    REQUIRE(sample->Flags<IR::TextureInstInfo>().type.Value() == form.type);
+    REQUIRE(trace.Sources(sample->Arg(1)) == form.coordinates);
+    const auto derivatives = trace.Sources(sample->Arg(2));
+    REQUIRE(derivatives == std::vector<u32>{form.derivatives, form.derivatives + 1, form.derivatives + 2, form.derivatives + 3});
+    REQUIRE(trace.writes == form.writes);
+}
+
+TEST_CASE("Native S19 general bindless samples gather the native operand list in TEX.B order", "[native-shader][native-s19]") {
+    struct Case {
+        std::array<u32, 3> words; u32 handle; std::vector<u32> coordinates; u32 lod; std::vector<u32> writes;
+        Shader::TextureType type;
+    };
+    const auto form = GENERATE(
+        // 0x361 3D LZ: (x, y | z, handle) in R36, R37 | R6, R7; RGBA to R2, R3 and R0, R1.
+        Case{{0x24021361, 0x58000006, 0x049e0f00}, 7, {36, 37, 6}, ~0U, {2, 3, 0, 1}, Shader::TextureType::Color3D},
+        // 0x361 2D LZ: (x, y | handle) in R8, R9 | R25; R to R7.
+        Case{{0x08070361, 0x38000019, 0x009e01ff}, 25, {8, 9}, ~0U, {7}, Shader::TextureType::Color2D},
+        // 0x361 ARRAY_1D LZ: (layer, x | handle) in R22, R23 | R46; R to R47.
+        Case{{0x162f1361, 0x9800002e, 0x009e01ff}, 46, {23, 22}, ~0U, {47}, Shader::TextureType::ColorArray1D},
+        // 0xf60 ARRAY_2D LL: (layer, x | y, LOD) in R60, R61 | R62, R63, handle UR4; RGBA to R60, R61 and R62, R63.
+        Case{{0x3c3c7f60, 0xb000043e, 0x0d9e0f3e}, 220, {61, 62, 60}, 63, {60, 61, 62, 63}, Shader::TextureType::ColorArray2D},
+        // 0xf60 ARRAY_1D LZ: (layer | x) in R32 | R31, handle UR6; R to R24.
+        Case{{0x20180f60, 0x9000061f, 0x089e01ff}, 222, {31, 32}, ~0U, {24}, Shader::TextureType::ColorArray1D});
+    const std::array<Native, 2> input{{{{form.words[0], form.words[1], form.words[2], 0}}, VertexTransform.back()}};
+    INFO("word " << std::hex << form.words[0]);
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const RegisterTrace trace{block};
+    const auto* sample = OnlyImageOp(block, IR::Opcode::BindlessImageSampleExplicitLod);
+    REQUIRE(trace.Source(sample->Arg(0)) == form.handle);
+    REQUIRE(sample->Flags<IR::TextureInstInfo>().type.Value() == form.type);
+    REQUIRE(trace.Sources(sample->Arg(1)) == form.coordinates);
+    if (form.lod == ~0U) {
+        REQUIRE(sample->Arg(2).IsImmediate()); // LZ
+    } else {
+        REQUIRE(trace.Source(sample->Arg(2)) == form.lod);
+    }
+    REQUIRE(trace.writes == form.writes);
+}
+
+TEST_CASE("Native S19 uniform-handle half results pack two channels per register", "[native-shader][native-s19]") {
+    // 29217f60 3000062a 089e8720 (PRAGMATA): TEX.F16 2D LZ, (x | y) in R41 | R42, handle UR6, RGB: (R, G) to R33 and
+    // (B, 0) to R32.
+    const std::array<Native, 2> input{{{{0x29217f60, 0x3000062a, 0x089e8720, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const RegisterTrace trace{block};
+    const auto* sample = OnlyImageOp(block, IR::Opcode::BindlessImageSampleExplicitLod);
+    REQUIRE(trace.Source(sample->Arg(0)) == 222);
+    REQUIRE(trace.Sources(sample->Arg(1)) == std::vector<u32>{41, 42});
+    REQUIRE(trace.writes == std::vector<u32>{33, 32});
+}
+
+TEST_CASE("Native S19 texel fetch, sample, gather, surface load, reduction and atomic forms translate", "[native-shader][native-s19]") {
+    struct Case { std::array<u32, 3> words; IR::Opcode op; std::vector<u32> coordinates; u32 extra; std::vector<u32> writes; Shader::TextureType type; };
+    const auto form = GENERATE(
+        // TLD ARRAY_2D LL: (layer, x | y, level) in R44, R45 | R36, R37; R to R44.
+        Case{{0x2c2c7b66, 0xb0000a24, 0x059e01ff}, IR::Opcode::BoundImageFetch, {45, 36, 44}, 37, {44}, Shader::TextureType::ColorArray2D},
+        // TEX ARRAY_2D LL, binding 0: (layer, x | y, LOD) in R30, R31 | R34, R35; R to R17.
+        Case{{0x1e117b60, 0xb0000c22, 0x059e01ff}, IR::Opcode::BoundImageSampleExplicitLod, {31, 34, 30}, 35, {17}, Shader::TextureType::ColorArray2D},
+        // TLD4 with an offset: x, y in R24, R25, the offset in R6, handle UR4; RGBA to R20, R21 and R6, R7.
+        Case{{0x18147f63, 0x30000406, 0x0c1e1f06}, IR::Opcode::BindlessImageGather, {24, 25}, 6, {20, 21, 6, 7}, Shader::TextureType::Color2D},
+        // SULD ARRAY_2D: x, y, layer from R0..R2; R to R0.
+        Case{{0x00007b97, 0x80000800, 0x001e0100}, IR::Opcode::BoundImageRead, {0, 1, 2}, ~0U, {0}, Shader::TextureType::ColorArray2D},
+        // SURED 3D: x, y, z from R0..R2, the operand R3.
+        Case{{0x0000759f, 0xa0002203, 0x0010e000}, IR::Opcode::BoundImageAtomicIAdd32, {0, 1, 2}, 3, {}, Shader::TextureType::Color3D},
+        // SURED.MIN (87-89 == 1) ARRAY_2D (the encoding assumption of S19): x, y, layer from R12..R14, the operand R10.
+        Case{{0x0c00759f, 0x80002a0a, 0x0090e000}, IR::Opcode::BoundImageAtomicUMin32, {12, 13, 14}, 10, {}, Shader::TextureType::ColorArray2D},
+        // SUATOM.ADD 3D: x, y, z from R0..R2, the operand R7, the old value to R8.
+        Case{{0x00087593, 0xa0002407, 0x001ee000}, IR::Opcode::BoundImageAtomicIAdd32, {0, 1, 2}, 7, {8}, Shader::TextureType::Color3D});
+    const std::array<Native, 2> input{{{{form.words[0], form.words[1], form.words[2], 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    INFO("word " << std::hex << form.words[0]);
+    const RegisterTrace trace{block};
+    const auto* op = OnlyImageOp(block, form.op);
+    REQUIRE(op->Flags<IR::TextureInstInfo>().type.Value() == form.type);
+    REQUIRE(trace.Sources(op->Arg(1)) == form.coordinates);
+    if (form.op == IR::Opcode::BoundImageFetch) REQUIRE(trace.Source(op->Arg(3)) == form.extra);
+    if (form.op == IR::Opcode::BoundImageSampleExplicitLod) REQUIRE(trace.Source(op->Arg(2)) == form.extra);
+    if (form.op == IR::Opcode::BindlessImageGather) {
+        REQUIRE(trace.Source(op->Arg(0)) == 220);
+        REQUIRE_FALSE(op->Arg(2).IsEmpty());
+        const IR::Inst* offset = op->Arg(2).InstRecursive();
+        REQUIRE(trace.Source(offset->Arg(0).InstRecursive()->Arg(0)) == form.extra);
+    }
+    if (form.op == IR::Opcode::BoundImageAtomicIAdd32 || form.op == IR::Opcode::BoundImageAtomicUMin32)
+        REQUIRE(trace.Source(op->Arg(2)) == form.extra);
+    REQUIRE(trace.writes == form.writes);
+}
+
+TEST_CASE("Native S19 BMSK clamps or wraps the position and width by value", "[native-shader][native-s19]") {
+    // 1717721b 00000040 00000000 (PRAGMATA): R23 = BMSK R23 (position), R64 (width); bit 75 set wraps instead.
+    for (const bool wrap : {false, true}) {
+        const std::array<Native, 2> input{{{{0x1717721b, 0x00000040, wrap ? 0x800U : 0U, 0}}, VertexTransform.back()}};
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block);
+        for (const u32 position : {0U, 1U, 5U, 31U, 32U, 33U, 255U})
+            for (const u32 width : {0U, 1U, 5U, 31U, 32U, 33U, 1000U}) {
+                u32 p = wrap ? position & 31 : std::min(position, 32U), w = wrap ? width & 31 : std::min(width, 32U);
+                const u32 mask = w >= 32 ? ~0U : (1U << w) - 1;
+                const u32 expected = p >= 32 ? 0U : mask << p;
+                ScalarNativeMachine machine;
+                machine.regs[23] = position;
+                machine.regs[64] = width;
+                machine.Execute(block);
+                INFO("wrap=" << wrap << " position=" << position << " width=" << width);
+                REQUIRE(machine.regs[23] == expected);
+            }
+    }
+}
+
+TEST_CASE("Native S19 SHF.R.S32.HI of RZ:Rc shifts arithmetically by a register", "[native-shader][native-s19]") {
+    // ff247219 00000025 00011444 (StarFox): R36 = SHF.R.S32.HI RZ, R37, R68; bit 75 set wraps the amount.
+    for (const bool wrap : {false, true}) {
+        const std::array<Native, 2> input{{{{0xff247219, 0x00000025, 0x00011444U | (wrap ? 0x800U : 0U), 0}},
+                                           VertexTransform.back()}};
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block);
+        for (const u32 value : {0x80000001U, 0x7fffffffU, 0U, 0xffffffffU, 0x12345678U})
+            for (const u32 shift : {0U, 1U, 15U, 31U, 32U, 33U, 64U, 0xffffffffU}) {
+                const u32 amount = wrap ? shift & 31 : std::min(shift, 31U);
+                const u32 expected = static_cast<u32>(static_cast<s32>(value) >> amount);
+                ScalarNativeMachine machine;
+                machine.regs[68] = value;
+                machine.regs[37] = shift;
+                machine.Execute(block);
+                INFO("wrap=" << wrap << " value=" << std::hex << value << " shift=" << std::dec << shift);
+                REQUIRE(machine.regs[36] == expected);
+            }
+    }
+}
+
+TEST_CASE("Native S19 PLOP3 with two destinations reads every input before writing", "[native-shader][native-s19]") {
+    // 00c8781c 00000000 0010f010 (StarFox): P0 = LUT 0x80 (P0, PT, P1), P1 = LUT 0xc8 (P0, PT, P1). Also synthetic forms
+    // over other predicates, negations and tables, built from the same fields.
+    const auto build = [](u32 first, u32 second, u32 a, u32 b, u32 c, u32 lut, u32 lut2) {
+        return std::array<u32, 3>{0x781cU | (lut2 << 16), 0U,
+                                  (lut & 7) | (c << 4) | ((lut >> 3) << 8) | (b << 13) | (first << 17) | (second << 20) | (a << 23)};
+    };
+    struct Case { u32 first, second, a, b, c, lut, lut2; };
+    const auto form = GENERATE(Case{0, 1, 0, 7, 1, 0x80, 0xc8}, Case{2, 5, 3, 0xc, 4, 0x96, 0x17}, Case{7, 3, 1, 2, 0xb, 0xe8, 0x6a},
+                               Case{4, 0, 0, 0, 0, 0x01, 0xfe});
+    const auto words = build(form.first, form.second, form.a, form.b, form.c, form.lut, form.lut2);
+    if (form.first == 0) REQUIRE(words == std::array<u32, 3>{0x00c8781c, 0, 0x0010f010});
+    const std::array<Native, 2> input{{{{words[0], words[1], words[2], 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (u32 state = 0; state < 128; ++state) {
+        ScalarNativeMachine machine;
+        for (u32 p = 0; p < 7; ++p) machine.predicates[p] = (state >> p) & 1;
+        const auto read = [&](u32 field) { return ((field & 7) == 7 ? true : static_cast<bool>((state >> (field & 7)) & 1)) != ((field & 8) != 0); };
+        const u32 index = (read(form.a) ? 4U : 0U) | (read(form.b) ? 2U : 0U) | (read(form.c) ? 1U : 0U);
+        auto expected = machine.predicates;
+        if (form.first != 7) expected[form.first] = (form.lut >> index) & 1;
+        expected[form.second] = (form.lut2 >> index) & 1;
+        machine.Execute(block);
+        INFO("state=" << state);
+        REQUIRE(machine.predicates == expected);
+    }
+}
+
+TEST_CASE("Native S19 F2I to 16 bits takes any rounding and the constant-buffer source", "[native-shader][native-s19]") {
+    // 00077305 00000007 0020a800 (PRAGMATA): R7 = F2I.U16.CEIL R7.
+    const std::array<Native, 2> input{{{{0x00077305, 0x00000007, 0x0020a800, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (const auto [value, expected] : std::array<std::pair<float, u32>, 6>{{{1.2f, 2U}, {-0.5f, 0U}, {70000.0f, 65535U},
+                                                                              {65534.2f, 65535U}, {-3.7f, 0U}, {7.0f, 7U}}}) {
+        ScalarNativeMachine machine;
+        machine.regs[7] = std::bit_cast<u32>(value);
+        machine.Execute(block);
+        INFO("value=" << value);
+        REQUIRE(machine.regs[7] == expected);
+    }
+    // 00077b05 00c05c00 0021e800: F2I.FTZ.U16.TRUNC R7, c[0x3][0x170].
+    const std::array<Native, 2> constant{{{{0x00077b05, 0x00c05c00, 0x0021e800, 0}}, VertexTransform.back()}};
+    REQUIRE(Shader::Ampere::LowerToMaxwell(constant, {}, false));
+}
+
+TEST_CASE("Native S19 I2F to F16 writes the half to the low 16 bits", "[native-shader][native-s19]") {
+    // 00017306 00000004 00100800 (PRAGMATA): R1 = I2F.F16.U16 R4.
+    const std::array<Native, 2> input{{{{0x00017306, 0x00000004, 0x00100800, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (const auto [value, expected] : std::array<std::pair<u32, u32>, 3>{{{3U, 0x4200U}, {0x12340010U, 0x4c00U}, {0U, 0U}}}) {
+        ScalarNativeMachine machine;
+        machine.regs[4] = value;
+        machine.regs[1] = 0xdeadbeef;
+        machine.Execute(block);
+        INFO("value=" << std::hex << value);
+        REQUIRE(machine.regs[1] == expected);
+    }
+}
+
+TEST_CASE("Native S19 uniform-handle TXD and TMML reserve the uniform bank for their handle", "[native-shader][native-s19]") {
+    // A program whose only uniform register is the handle of 0xf6c or 0xf69 still reserves the bank (UR4 is R220, so the
+    // reserve starts there): a native operand at R228 is in the reserve and, without spills, refused. Before, neither
+    // opcode was in the scan and R228 passed beside a bank the program does use.
+    const std::array<u32, 3> word = GENERATE(std::array<u32, 3>{0xe40a7f6c, 0x20000408, 0x081e0f08},  // TXD.UR, x at R228
+                                             std::array<u32, 3>{0xe4277f69, 0x600004ff, 0x080002ff}); // TMML.UR, x at R228
+    const std::array<Native, 2> input{{{{word[0], word[1], word[2], 0}}, VertexTransform.back()}};
+    const auto refused = Shader::Ampere::LowerToMaxwell(input, {}, false);
+    INFO("word " << std::hex << word[0] << " error=" << refused.error);
+    REQUIRE_FALSE(refused);
+    REQUIRE(refused.error == "native program uses lowering scratch registers");
+    std::array<Native, 2> low = input;
+    low[0].words[0] = (word[0] & 0x00ffffffU) | (4U << 24);
+    REQUIRE(Shader::Ampere::LowerToMaxwell(low, {}, false));
+}
+
+TEST_CASE("Native S19 general bindless sample refuses more values than R250..R253 hold", "[native-shader][native-s19]") {
+    // 0x361 3D with an explicit LOD: x, y, z, the handle and the LOD are five values; TEX.B's meta register would run
+    // into R255 in the Maxwell translator, so the form is refused instead. The same word with LZ (four values) lowers.
+    const std::array<Native, 2> lz{{{{0x24021361, 0x58000006, 0x049e0f00, 0}}, VertexTransform.back()}};
+    REQUIRE(Shader::Ampere::LowerToMaxwell(lz, {}, false));
+    std::array<Native, 2> ll = lz;
+    ll[0].words[2] |= 0x01000000U; // 87-89 == 3
+    const auto refused = Shader::Ampere::LowerToMaxwell(ll, {}, false);
+    REQUIRE_FALSE(refused);
+    REQUIRE(refused.error == "native bindless sample mode");
 }

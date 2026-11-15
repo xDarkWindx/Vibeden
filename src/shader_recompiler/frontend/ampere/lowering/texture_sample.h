@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The texture sample family of the native lowering (native-shader-gaps.md S16.2, S16.10, run C): TEX (0xb60, the
 // scalar 2D implicit-LOD sample and its array, cube, bias, gather-like and half forms), the bindless cube sample
-// (0x361), the sample with a uniform bindless handle (0xf60) and TXD (0xb6c). One function per form of the switch of
+// (0x361), the sample with a uniform bindless handle (0xf60) and TXD (0xb6c, and 0xf6c with a uniform handle). One function per form of the switch of
 // LowerToMaxwellPass, the body moved as it was (case-local lambdas stay local); reached through lowering/dispatch.h.
 // Fetches, gathers, queries and surfaces are in lowering/texture_fetch.h.
 #pragma once
@@ -170,14 +170,16 @@ inline Outcome LowerTextureSample(Context& ctx) {
         if (half || !ctx.insn.Bits(60, 1) || depth_compare || !mask ||
             (count <= 2 ? split : !split) ||
             ctx.insn.Bits(76, 2) || ctx.insn.Bits(81, 3) != 7 || ctx.insn.Bits(59, 1) ||
-            ctx.insn.Bits(40, 14) > 0x1fff || ctx.insn.Bits(54, 5) != 2 ||
+            ctx.insn.Bits(40, 14) > 0x1fff || ctx.insn.Bits(54, 5) >= 18 ||
             (source_a & 1) || (source_b & 1) || source_a >= 249 || source_b >= 249 ||
             ctx.dest >= 254 || (count > 1 && (ctx.dest & 1)) ||
             (split && (second_dest >= 254 || (count == 4 && (second_dest & 1)))))
             return ctx.Fail("native Array2D bias/LOD texture mode");
-        if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != 2)
+        // Any descriptor binding (StarFox uses 0, S19; the path was written for 2), one per program as elsewhere.
+        const u32 binding = ctx.insn.Bits(54, 5);
+        if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
             return ctx.Fail("native texture descriptor buffer conflict");
-        ctx.program.result.required_texture_buffer = 2;
+        ctx.program.result.required_texture_buffer = binding;
         const auto copy = [&](u32 target, u32 source) {
             ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target |
                  (u64{15} << 39) | (u64{source} << 20));
@@ -324,9 +326,104 @@ inline Outcome LowerTextureSample(Context& ctx) {
     return Outcome::Lowered;
 }
 
+/// The general bindless sample of 0x361 (TEX.B, the handle in the operand list) and 0xf60 (the handle in a uniform
+/// register), ported from zortos293/lichii e30c43d (lower_to_maxwell.h, general_tex of case 0xb60/0xf60/0x361). The
+/// native operand list is the coordinates (array index first), the handle (0x361 only), the LOD or bias, the offsets
+/// and the depth reference; up to four values are packed as halves of Ra and Rb (1+1, 2+1, 2+2), five or more keep
+/// the coordinates in Ra; an unpacked 0x361 (bit 60 clear) keeps the coordinates in Ra and the rest in Rb. Maxwell
+/// TEX.B takes the coordinates in Ra and the handle, LOD, offsets and reference in Rb, in that order. The coordinates
+/// go to R250..; the meta list to R246.. for 0xf60, as in the reference (a program with a uniform handle reserves the
+/// uniform bank, so its reserve starts below R238 and R246..R249 are the lowering's), and right after the coordinates
+/// for 0x361, whose program may hold live values in R246..R249 (registers.h). The Maxwell translator advances the
+/// meta register after every read and refuses to reach R255, so R250..R253 hold four values at most there. TEX.B samples into R250.. and the packed channels are copied out; half results (bit 79) are packed two per
+/// register as Maxwell TEXS.F16 does, in place. Used only for the forms the specific paths below do not take (S19).
+inline Outcome LowerBindlessSampleGeneral(Context& ctx, u32 handle) {
+    const bool uniform_handle = ctx.opcode == 0xf60;
+    const u32 dimension = ctx.insn.Bits(61, 3), lod = ctx.insn.Bits(87, 3), mask = ctx.insn.Bits(72, 4);
+    const u32 source_a = ctx.Reg(24), source_b = ctx.Reg(32), second = ctx.Reg(64);
+    const bool offsets = ctx.insn.Bits(76, 1) != 0, depth = ctx.insn.Bits(78, 1) != 0, half = ctx.insn.Bits(79, 1) != 0;
+    constexpr std::array<u32, 8> coordinate_count{1, 2, 3, 3, 2, 3, 0, 4};
+    constexpr std::array<u32, 8> maxwell_type{0, 2, 4, 6, 1, 3, 0, 7};
+    const bool has_lod = lod == 2 || lod == 3 || lod == 6 || lod == 7;
+    const char* const refusal = uniform_handle ? "native uniform-handle texture sample mode" : "native bindless sample mode";
+    if (dimension == 6 || ctx.insn.Bits(77, 1) || ctx.insn.Bits(81, 3) != 7 ||
+        ctx.insn.Bits(59, 1) != (uniform_handle ? 0U : 1U) ||
+        (uniform_handle ? handle == ~0U || handle >= ExtendedScratch6 || ctx.insn.Bits(46, 13)
+                        : ctx.insn.Bits(40, 19) || lod > 3) ||
+        (lod > 3 && lod != 6 && lod != 7) || (depth && mask != 1) || !mask)
+        return ctx.Fail(refusal);
+    const u32 coordinates = coordinate_count[dimension];
+    const u32 handle_slot = uniform_handle ? 0U : 1U;
+    const u32 meta_count = 1U + (has_lod ? 1U : 0U) + (offsets ? 1U : 0U) + (depth ? 1U : 0U);
+    const u32 count = coordinates + handle_slot + meta_count - 1U;
+    const u32 in_a = !uniform_handle && !ctx.insn.Bits(60, 1) ? coordinates
+                   : count <= 4 ? (count + 1) / 2 : !uniform_handle ? coordinates : 4U;
+    const auto value = [&](u32 i) -> u32 {
+        if (i < in_a) return source_a == 255 ? 255U : source_a + i;
+        return source_b == 255 ? 255U : source_b + (i - in_a);
+    };
+    const u32 limit = ctx.program.reserved_register;
+    const u32 components = std::popcount(mask);
+    const bool split = second != 255;
+    const u32 dest_count = half ? 1U : split ? std::min(components, 2U) : components;
+    const u32 second_count = half ? 1U : components - 2;
+    if ((uniform_handle ? coordinates > 4 || meta_count > 4 || ctx.program.register_limit > ExtendedScratch6
+                        : coordinates + meta_count > 4) ||
+        (source_a != 255 && source_a + in_a > limit) ||
+        (count > in_a && source_b != 255 && source_b + (count - in_a) > limit) ||
+        (ctx.dest != 255 && ctx.dest + dest_count > limit) ||
+        (split && components > 2 && second + second_count > limit))
+        return ctx.Fail(refusal);
+    const u32 texture_handle = uniform_handle ? handle : value(coordinates);
+    // A uniform handle lives in the uniform bank, above the native limit by design.
+    if (!uniform_handle && texture_handle >= limit) return ctx.Fail(refusal);
+    const auto copy = [&](u32 target, u32 source) {
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+    };
+    for (u32 i = 0; i < coordinates; ++i) copy(ScratchA + i, value(i));
+    const u32 meta_base = uniform_handle ? ExtendedScratch6 : ScratchA + coordinates;
+    u32 meta = meta_base, next = coordinates + handle_slot;
+    copy(meta++, texture_handle);
+    if (has_lod) copy(meta++, value(next++));
+    if (offsets) copy(meta++, value(next++));
+    if (depth) copy(meta++, value(next++));
+    ctx.Emit(MaxwellOp::TexBindless | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{meta_base} << 20) |
+         (u64{maxwell_type[dimension]} << 28) | (u64{mask} << 31) | (u64{offsets} << 36) | (u64{lod} << 37) |
+         (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{depth} << 50) | (u64{7} << 51));
+    if (half) {
+        // (c0, c1) into the first destination, (c2, c3) into the second, the first of each pair in the low half: F2F
+        // writes each half in the low 16 bits (in place: the floats are not read again), ISCADD Rd = (hi << 16) + lo.
+        const auto pack = [&](u32 target, u32 low, u32 high) {
+            if (target == 255) return;
+            ctx.Emit(MaxwellOp::F2FRegister | ctx.predicate | low | (u64{1} << 8) | (u64{2} << 10) | (u64{low} << 20));
+            if (high == 255) {
+                copy(target, low);
+                return;
+            }
+            ctx.Emit(MaxwellOp::F2FRegister | ctx.predicate | high | (u64{1} << 8) | (u64{2} << 10) | (u64{high} << 20));
+            ctx.Emit(MaxwellOp::IScaddRegister | ctx.predicate | target | (u64{high} << 8) | (u64{low} << 20) |
+                 (u64{16} << 39));
+        };
+        pack(static_cast<u32>(ctx.dest), ScratchA, components > 1 ? ScratchB : 255U);
+        if (components > 2)
+            pack(split ? second : (ctx.dest == 255 ? 255U : static_cast<u32>(ctx.dest) + 1), ScratchC,
+                 components > 3 ? ScratchD : 255U);
+        return Outcome::Lowered;
+    }
+    for (u32 i = 0; i < components; ++i) {
+        const u32 target = !split || i < 2 ? (ctx.dest == 255 ? 255U : static_cast<u32>(ctx.dest) + i) : second + (i - 2);
+        if (target != 255) copy(target, ScratchA + i);
+    }
+    return Outcome::Lowered;
+}
+
 /// 0x361: Scalar bindless cube sample: XY, then Z and descriptor handle.
 inline Outcome LowerBindlessCubeSample(Context& ctx) {
     const u32 a = ctx.Reg(24), b = ctx.Reg(32);
+    // S19 (StarFox, PRAGMATA): packed 3D and ARRAY_1D, and packed 2D with LZ, which the specific paths below refuse.
+    if (ctx.insn.Bits(60, 1) && (ctx.insn.Bits(61, 3) == 2 || ctx.insn.Bits(61, 3) == 4 ||
+                                 (ctx.insn.Bits(61, 3) == 1 && ctx.insn.Bits(87, 3) == 1)))
+        return LowerBindlessSampleGeneral(ctx, 255);
     if ((ctx.insn.words[1] & ~0xffU) == 0x38000000) {
         // Rb holds the descriptor handle, then the texel offset (bit 76) and then the depth reference (bit 78), the same
         // order as Maxwell's TEX.B meta registers (handle, LOD, offsets, reference) and as the source list Mesa NAK builds
@@ -447,6 +544,9 @@ inline Outcome LowerUniformHandleSample2DMeta(Context& ctx, u32 a, u32 b, u32 ha
 inline Outcome LowerUniformHandleSample(Context& ctx) {
     const u32 a = ctx.Reg(24), b = ctx.Reg(32);
     const u32 handle = ctx.UniformRegister(ctx.insn.Bits(40, 6));
+    // S19 (PRAGMATA): ARRAY_1D, ARRAY_2D with an explicit LOD, and half results, which the paths below refuse.
+    if (ctx.insn.Bits(61, 3) == 4 || (ctx.insn.Bits(61, 3) == 5 && ctx.insn.Bits(87, 3) == 3) || ctx.insn.Bits(79, 1))
+        return LowerBindlessSampleGeneral(ctx, handle);
     const u32 mask = ctx.insn.Bits(72, 4), count = std::popcount(mask), second = ctx.Reg(64);
     const u32 sample_lod = ctx.insn.Bits(87, 3);
     // Dimension 1 packs (x | y), 2 (3D) and 3 (cube) pack (x, y | z), 5 packs (layer, x | y); the Maxwell TEX.B texture
@@ -536,6 +636,43 @@ inline Outcome LowerTextureGradientSample(Context& ctx) {
     return Outcome::Lowered;
 }
 
+/// 0xf6c: TXD with a uniform bindless descriptor handle (no ISA row; the uniform-handle sibling of 0xb6c, as 0xf60 is
+/// of 0xb60). StarFox and PRAGMATA: 2D (dimension 1) and array-2D (5), the handle in UR at bits 40-45, the coordinates
+/// in Ra (Ra + 2 is the layer of array-2D), the four gradients in Rb, the channels in Rd, Rd + 1 and the second
+/// destination at 64. Lowered as the bindless 0xb6c path: the handle and the coordinates to the scratch registers
+/// (Maxwell TXD.B reads the handle first), TXD.B into the scratch registers, each channel moved into place. Ported from
+/// zortos293/lichii e30c43d (lower_to_maxwell.h, case 0xf6c).
+inline Outcome LowerUniformHandleGradientSample(Context& ctx) {
+    const u32 handle = ctx.UniformRegister(ctx.insn.Bits(40, 6));
+    const u32 coordinates = ctx.Reg(24), derivatives = ctx.Reg(32);
+    const u32 dimension = ctx.insn.Bits(61, 3), mask = ctx.insn.Bits(72, 4);
+    const u32 channels = std::popcount(mask), second_dest = ctx.Reg(64);
+    const u32 coordinate_count = dimension == 5 ? 3U : 2U, limit = ctx.program.reserved_register;
+    if ((dimension != 1 && dimension != 5) || ctx.insn.Bits(46, 15) ||
+        (ctx.insn.words[2] & ~0x04000fffU) != 0x081e0000U || !mask || handle == ~0U || handle == 255 ||
+        coordinates + coordinate_count > limit || derivatives + 4 > limit ||
+        ctx.dest + std::min(channels, 2U) > limit || (channels > 1 && (ctx.dest & 1)) ||
+        (channels > 2 ? second_dest != 255 && (second_dest + channels - 2 > limit ||
+                                               (channels == 4 && (second_dest & 1)) ||
+                                               (second_dest < ctx.dest + 2 && ctx.dest < second_dest + channels - 2))
+                      : second_dest != 255))
+        return ctx.Fail("native uniform gradient texture mode");
+    const auto copy = [&](u32 target, u32 source) {
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+    };
+    copy(ScratchA, handle);
+    for (u32 component = 0; component < coordinate_count; ++component)
+        copy(ScratchB + component, coordinates + component);
+    ctx.Emit(MaxwellOp::TxdBindless | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{derivatives} << 20) |
+         (u64{coordinate_count} << 28) | (u64{mask} << 31) | (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{7} << 51));
+    for (u32 component = 0; component < channels; ++component) {
+        // A second destination of RZ drops the third and fourth channels, as for 0xb6c.
+        if (component >= 2 && second_dest == 255) break;
+        copy(component < 2 ? static_cast<u32>(ctx.dest) + component : second_dest + component - 2, ScratchA + component);
+    }
+    return Outcome::Lowered;
+}
+
 // Declared form (native-shader-gaps.md S16.12, S16.13): TEX does not read 84-86, the cache eviction priority, which
 // cannot change a sampled value; the zip sets 84 in TEX, so the field is a don't-care one (run D's probe: ignored in
 // every sample, as in TLD and TLD4). Everything else the row names is read (Rd2 in 64-71 too, ignored only where no
@@ -562,6 +699,9 @@ inline constexpr std::array TextureSampleHandlers{
     HandlerEntry{.opcode = 0x361, .handler = &LowerBindlessCubeSample, .registers = Declare(TextureSampleRegisters)},
     HandlerEntry{.opcode = 0xf60, .handler = &LowerUniformHandleSample, .registers = Declare(TextureSampleRegisters)},
     HandlerEntry{.opcode = 0xb6c, .handler = &LowerTextureGradientSample, .registers = Declare(TextureGradientRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0xf6c, .handler = &LowerUniformHandleGradientSample,
+                 .own = {{0xffffffffU, 0xe0003fffU, 0x0c1e0fffU, 0xfffffe00U}, "TXD.UR (no ISA row)"},
+                 .registers = Declare(TextureGradientRegisters, Shadow::Borrow)},
 };
 
 } // namespace Shader::Ampere::Lowering

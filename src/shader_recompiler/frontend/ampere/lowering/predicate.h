@@ -143,10 +143,37 @@ inline u32 FindPsetpForm(u32 lut, std::array<u32, 3> operand_cost) {
     return best;
 }
 
-/// 0x81c: Observed predicate LUT constants and UP0-to-predicate copy.
+/// 0x81c: Observed predicate LUT constants, UP0-to-predicate copy, and two destinations.
 inline Outcome LowerPredicateLogic(Context& ctx) {
     const u32 target = ctx.insn.Bits(81, 3);
     const u32 lut = ctx.insn.Bits(64, 3) | (ctx.insn.Bits(72, 5) << 3);
+    // Two destinations (StarFox, S19): Pu = lut(A, B, C) and Pv = lut2(A, B, C), the second table at bits 16-23. Both
+    // read the inputs before either is written: each input becomes 0 or ~0 (SEL), LOP3 computes the two tables, each
+    // is masked to its predicate's bit and R2P writes both at once. Ported from zortos293/lichii e30c43d
+    // (predicate_lut with a second target); the scratch here is R250..R252 and R254, not R248/R249, which are in the
+    // reserve only for some programs. A uniform third source (bit 67) stays refused.
+    if (const u32 second_target = ctx.insn.Bits(84, 3); second_target != 7) {
+        if (target == second_target || ctx.insn.Bits(24, 8) || ctx.insn.words[1] || ctx.insn.Bits(91, 5) ||
+            ctx.insn.Bits(67, 1))
+            return ctx.Fail("native dual predicate LUT mode");
+        const u32 inputs[3]{ctx.insn.Bits(87, 4), ctx.insn.Bits(77, 4), ctx.insn.Bits(68, 4)};
+        for (u32 i = 0; i < 3; ++i)
+            ctx.Emit(MaxwellOp::SelImmediate | ctx.predicate | (ScratchA + i) | (u64{255} << 8) | (u64{0x7ffff} << 20) |
+                     (u64{1} << 56) | (u64{inputs[i] ^ 8U} << 39));
+        const auto table = [&](u32 to, u32 bits) {
+            ctx.Emit(MaxwellOp::Lop3Register | ctx.predicate | to | (u64{ScratchA} << 8) | (u64{ScratchB} << 20) |
+                     (u64{bits} << 28) | (u64{ScratchC} << 39) | (u64{7} << 48));
+        };
+        const u32 first_mask = target == 7 ? 0U : 1U << target, second_mask = 1U << second_target;
+        table(ScratchE, ctx.insn.Bits(16, 8));
+        table(ScratchA, lut);
+        ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{first_mask} << 20));
+        ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchE | (u64{ScratchE} << 8) | (u64{second_mask} << 20));
+        ctx.Emit(MaxwellOp::LopRegister | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{ScratchE} << 20) |
+                 (u64{1} << 41) | (u64{7} << 48));
+        ctx.Emit(MaxwellOp::R2PImmediate | ctx.predicate | (u64{ScratchA} << 8) | (u64{first_mask | second_mask} << 20));
+        return Outcome::Lowered;
+    }
     if ((ctx.native_predicate != 7 && ctx.insn.Bits(67, 1)) || target == 7 || ctx.insn.Bits(84, 3) != 7 ||
         ctx.insn.Bits(16, 8) || ctx.insn.words[1])
         return ctx.Fail("native predicate LUT mode");
@@ -362,7 +389,7 @@ inline constexpr std::array PredicateHandlers{
     HandlerEntry{.opcode = 0x80c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateImmediateForms, .registers = Declare(SetPredicateOneRegisters)},
     HandlerEntry{.opcode = 0xa0c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateConstantForms, .registers = Declare(SetPredicateOneRegisters)},
     HandlerEntry{.opcode = 0xc0c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateUniformForms, .registers = Declare(SetPredicateOneRegisters)},
-    HandlerEntry{.opcode = 0x81c, .handler = &LowerPredicateLogic, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x81c, .handler = &LowerPredicateLogic, .registers = NoRegisterFields},
     HandlerEntry{.opcode = 0x89c, .handler = &LowerUniformPredicateAnd, .registers = NoRegisters},
     HandlerEntry{.opcode = 0x803, .handler = &LowerPredicatesToRegister, .registers = Declare(PredicatesToRegisterRegisters)},
     HandlerEntry{.opcode = 0x804, .handler = &LowerRegisterToPredicates, .registers = Declare(RegisterToPredicatesRegisters, Shadow::Borrow)},

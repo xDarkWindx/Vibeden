@@ -31,6 +31,18 @@ inline Outcome LowerShiftRegister(Context& ctx) {
         ctx.RightShiftU64Low(static_cast<u32>(ctx.dest), low, high, shift);
         return Outcome::Lowered;
     }
+    // SHF.R.S32.HI Rd, RZ, Rb, Rc: Rc shifted right arithmetically by Rb (StarFox, S19). Without the wrap bit (75) the
+    // amount clamps, so it is limited to 31 first (a shift of 32 or more fills with the sign); with it, SHR.W takes the
+    // amount modulo 32. Ported from zortos293/lichii e30c43d (case 0x219).
+    if (ctx.opcode == 0x219 && low == 255 && ctx.insn.words[1] <= 255 && (ctx.insn.words[2] & ~0x8ffU) == 0x00011400U) {
+        const bool wrap = ctx.insn.Bits(75, 1) != 0;
+        if (!wrap)
+            ctx.Emit(MaxwellOp::IMnmxImmediate | ctx.predicate | ScratchA | (u64{shift} << 8) | (u64{31} << 20) |
+                     (u64{7} << 39));
+        ctx.Emit(ctx.Base(MaxwellOp::ShrRegister) | (u64{high} << 8) | (u64{wrap ? shift : ScratchA} << 20) |
+                 (u64{1} << 39) | (u64{1} << 48));
+        return Outcome::Lowered;
+    }
     const u32 known_bits = 0x000118ffU | (ctx.opcode == 0xc19 ? 0x08000000U : 0U);
     if ((ctx.opcode != 0xa19 && ctx.insn.words[1] > 255) || shift == ~0U ||
         (ctx.opcode == 0xa19 && ctx.insn.Bits(62, 2)) || ctx.insn.Bits(73, 2) != 3 ||
@@ -40,6 +52,23 @@ inline Outcome LowerShiftRegister(Context& ctx) {
     ctx.Emit(ctx.Base(right ? MaxwellOp::ShfRightRegister : MaxwellOp::ShfLeftRegister) |
         (u64{right ? (high_result ? high : low) : 255U} << 8) | (u64{shift} << 20) |
         (u64{right ? 255U : low} << 39) | (u64{ctx.insn.Bits(75, 1)} << 50));
+    return Outcome::Lowered;
+}
+
+/// 0x21b: BMSK Rd, Ra, Rb, the mask of Rb bits starting at bit Ra: ((1 << width) - 1) << position. Without .W
+/// (bit 75) both clamp at 32 (a width of 32 or more is all ones, a position of 32 or more gives 0); with it both wrap
+/// modulo 32. No reference lowers it (S19: PRAGMATA); the semantics are PTX bmsk's and the operand order (position
+/// in Ra, width in B) Mesa NAK's OpBMsk, a hypothesis declared in S19. Maxwell has no BMSK: SHL gives 0 for a shift
+/// of 32 or more and takes it modulo 32 with .W (integer_shift_left.cpp), so ~(~0 << width) << position is exact.
+inline Outcome LowerBitMask(Context& ctx) {
+    if (ctx.insn.words[1] > 255 || ctx.insn.Bits(72, 2) || ctx.insn.words[2] & ~0x800U)
+        return ctx.Fail("native bit mask mode");
+    const u64 wrap = u64{ctx.insn.Bits(75, 1)} << 39;
+    ctx.MovImm(ScratchA, 0xffffffffU);
+    ctx.Emit(MaxwellOp::ShlRegister | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{ctx.Reg(32)} << 20) | wrap);
+    ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{0xffffffffU} << 20) |
+             (u64{2} << 53));
+    ctx.Emit(ctx.Base(MaxwellOp::ShlRegister) | (u64{ScratchA} << 8) | (u64{ctx.Reg(24)} << 20) | wrap);
     return Outcome::Lowered;
 }
 
@@ -174,11 +203,13 @@ inline constexpr RegisterOperand ShiftImmediateRegisters[]{Dst(16), Src(24), Src
 // from a constant buffer, 0xc19 from a uniform register); 0x419 reads Rc at 64 and requires Ra = RZ (a form check,
 // not a read). The uniform USHF forms name only uniform registers, which they map themselves.
 inline constexpr RegisterOperand ShiftRegisterRegisters[]{Dst(16), Src(24), Src(32), Src(64)};
+inline constexpr RegisterOperand BitMaskRegisters[]{Dst(16), Src(24), Src(32)};
 inline constexpr RegisterOperand ShiftConstantRegisters[]{Dst(16), Src(24), Src(64)};
 inline constexpr RegisterOperand ShiftImmediateWordRegisters[]{Dst(16), Src(64)};
 
 inline constexpr std::array ShiftHandlers{
     HandlerEntry{.opcode = 0x219, .handler = &LowerShiftRegister, .registers = Declare(ShiftRegisterRegisters)},
+    HandlerEntry{.opcode = 0x21b, .handler = &LowerBitMask, .registers = Declare(BitMaskRegisters)},
     HandlerEntry{.opcode = 0xa19, .handler = &LowerShiftRegister, .registers = Declare(ShiftConstantRegisters)},
     HandlerEntry{.opcode = 0xc19, .handler = &LowerShiftRegister, .registers = Declare(ShiftConstantRegisters)},
     HandlerEntry{.opcode = 0x419, .handler = &LowerShiftLeftImmediateWord, .registers = Declare(ShiftImmediateWordRegisters)},
