@@ -371,9 +371,14 @@ static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Env
 std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block);
 
 std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
+    // S18-B2: a constant buffer read the search cannot take as the handle is not searched further: its operands are
+    // its address, and a word read to compute that address is never the handle (5 fragments of the FE took c16[64],
+    // the word their array index is computed from, as the handle; docs/native-shader-gaps.md S18).
     return IR::BreadthFirstSearch(value, [&env, &host_info, block](const IR::Inst* inst) {
         return TryGetConstBuffer(inst, env, host_info, block);
-    }, [&](IR::Value operand) { return ResolveConditionalPhi(operand, block); });
+    }, [&](IR::Value operand) { return ResolveConditionalPhi(operand, block); }, [](const IR::Inst* inst) {
+        return inst->GetOpcode() != IR::Opcode::GetCbufU32 && inst->GetOpcode() != IR::Opcode::GetCbufU32x2;
+    });
 }
 
 std::optional<u32> TryGetConstant(IR::Value& value, Environment& env) {
@@ -426,7 +431,9 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
             return std::nullopt;
         }
         if (lhs->count > 1 || rhs->count > 1) {
-            return std::nullopt;
+            // S18-B1: a dynamic texture with a separate fixed sampler. The binding would index the sampler's
+            // address too (read_handle, cbuf_handles); refusing here keeps the search from taking one operand alone.
+            throw NotImplementedException("Dynamic texture array with a separate sampler word");
         }
         if (lhs->shift_left > 0 || lhs->index > rhs->index || lhs->offset > rhs->offset) {
             std::swap(lhs, rhs);
@@ -508,12 +515,18 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
         };
     }
     IR::Inst* const offset_inst{offset.InstRecursive()};
-    if (offset_inst->GetOpcode() != IR::Opcode::IAdd32) {
-        return std::nullopt;
-    }
     u32 base_offset{};
-    IR::U32 dynamic_offset;
-    if (offset_inst->Arg(0).IsImmediate()) {
+    IR::U32 dynamic_offset{offset};
+    // S18 D1: c[b][x << s] is element x of an array at offset 0 with a stride of 1 << s; exact only for an immediate s
+    // the binding can step by (DynamicDescriptorSizeShift's range), else no array (S18-B2).
+    if (offset_inst->GetOpcode() == IR::Opcode::ShiftLeftLogical32) {
+        const IR::Value shift{offset_inst->Arg(1)};
+        if (!shift.IsImmediate() || shift.U32() < DESCRIPTOR_SIZE_SHIFT || shift.U32() >= 31) {
+            return std::nullopt;
+        }
+    } else if (offset_inst->GetOpcode() != IR::Opcode::IAdd32) {
+        return std::nullopt;
+    } else if (offset_inst->Arg(0).IsImmediate()) {
         base_offset = offset_inst->Arg(0).U32();
         dynamic_offset = IR::U32{offset_inst->Arg(1)};
     } else if (offset_inst->Arg(1).IsImmediate()) {

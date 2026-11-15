@@ -3500,6 +3500,46 @@ TEST_CASE("Native shared atomic extrema retain unsigned values and optional old 
 }
 
 
+TEST_CASE("Texture handle tracking reads c[b][x << s] as an array and never takes the index's word as the handle", "[native-shader]") {
+    // S18 D1 and S18-B1/B2: the FE's form is c16[f(c16[64]) << 3]; before, the search fell into the index and took
+    // c16[64] as the handle. Shifts 3 and 4 are arrays with that stride; 2 and a variable shift are not representable
+    // and are refused; a dynamic texture ORed with a fixed sampler word is refused, not resolved to one of the two.
+    const u32 mode = GENERATE(3U, 4U, 2U, 100U /* variable shift */, 200U /* with a sampler word */);
+    class HandleEnvironment final : public EmptyEnvironment {
+    public:
+        u32 ReadCbufValue(u32, u32) override { return 5; }
+        Shader::TextureType ReadTextureType(u32) override { return Shader::TextureType::Color2D; }
+    } env;
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    const IR::U32 index{ir.BitwiseAnd(ir.GetCbuf(ir.Imm32(16U), ir.Imm32(64U)), ir.Imm32(0xffU))};
+    const IR::U32 shift{mode == 100 ? IR::U32{ir.GetReg(IR::Reg::R3)} : ir.Imm32(mode == 200 ? 3U : mode)};
+    IR::U32 handle{ir.GetCbuf(ir.Imm32(16U), ir.ShiftLeftLogical(index, shift))};
+    if (mode == 200) handle = ir.BitwiseOr(handle, ir.GetCbuf(ir.Imm32(2U), ir.Imm32(0x580U)));
+    IR::TextureInstInfo info{};
+    info.type.Assign(Shader::TextureType::Color2D);
+    (void)ir.ImageSampleImplicitLod(handle, ir.CompositeConstruct(ir.Imm32(0.0f), ir.Imm32(0.0f)), {}, {}, {}, info);
+    IR::Program program;
+    program.blocks.push_back(&block);
+    program.post_order_blocks.push_back(&block);
+    Shader::HostTranslateInfo host;
+    host.max_per_stage_descriptor_sampled_images = host.max_descriptor_set_sampled_images = 1024;
+    host.max_descriptor_set_samplers = 1024;
+    host.max_per_stage_resources = 4096;
+    if (mode == 3 || mode == 4) {
+        REQUIRE_NOTHROW(Shader::Optimization::TexturePass(env, program, host));
+        REQUIRE(program.info.texture_descriptors.size() == 1);
+        const auto& desc = program.info.texture_descriptors[0];
+        REQUIRE(desc.cbuf_index == 16);
+        REQUIRE(desc.cbuf_offset == 0);
+        REQUIRE(desc.count > 1);
+        REQUIRE(desc.size_shift == mode);
+    } else {
+        REQUIRE_THROWS_AS(Shader::Optimization::TexturePass(env, program, host), Shader::NotImplementedException);
+    }
+}
+
 TEST_CASE("Texture handle tracking cannot substitute a buffer address for loaded data", "[native-shader]") {
     const u32 mode = GENERATE(0U, 1U, 2U, 3U, 4U);
     class HandleEnvironment final : public EmptyEnvironment {

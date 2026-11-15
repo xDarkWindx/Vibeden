@@ -20,8 +20,15 @@
 
 namespace Shader::IR {
 
-template <typename Pred, typename Resolve = std::identity>
-auto BreadthFirstSearch(Value value, Pred&& pred, Resolve&& resolve = {})
+/// Always descends into an instruction's operands (the default of BreadthFirstSearch).
+struct DescendAll {
+    constexpr bool operator()(const Inst*) const noexcept { return true; }
+};
+
+/// `descend` says whether the search looks into the operands of an instruction that did not match (S18-B2: a handle
+/// search does not look into a constant buffer read's address).
+template <typename Pred, typename Resolve = std::identity, typename Descend = DescendAll>
+auto BreadthFirstSearch(Value value, Pred&& pred, Resolve&& resolve = {}, Descend&& descend = {})
     -> std::invoke_result_t<Pred, const Inst*> {
     value = resolve(value);
     if (value.IsImmediate()) {
@@ -58,6 +65,9 @@ auto BreadthFirstSearch(Value value, Pred&& pred, Resolve&& resolve = {})
         if (const std::optional result = pred(inst)) {
             // This is the instruction we were looking for
             return result;
+        }
+        if (!descend(inst)) {
+            continue;
         }
         // Visit the right most arguments first
         for (size_t arg = inst->NumArgs(); arg--;) {

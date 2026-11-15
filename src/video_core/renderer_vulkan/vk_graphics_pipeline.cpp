@@ -678,6 +678,11 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             const u32 index_offset{index << desc.size_shift};
             const u32 offset{desc.cbuf_offset + index_offset};
             const GPUVAddr addr{cbufs[desc.cbuf_index].address + offset};
+            // S18 D1: a word past the bound constant buffer reads as 0, as the hardware's out-of-range constant
+            // read (and the SPIR-V backend's bounded dynamic read) gives; an array index never reads past it.
+            const auto word_in = [&](u32 bank, u32 word_offset, GPUVAddr word_addr) -> u32 {
+                return u64{word_offset} + sizeof(u32) <= cbufs[bank].size ? read_handle_word(word_addr) : 0U;
+            };
             if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&> ||
                           std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
                 if (desc.has_secondary) {
@@ -685,14 +690,14 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                     const u32 second_offset{desc.secondary_cbuf_offset + index_offset};
                     const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
                                                  second_offset};
-                    const u32 lhs_raw{read_handle_word(addr) << desc.shift_left};
-                    const u32 rhs_raw{read_handle_word(separate_addr)
+                    const u32 lhs_raw{word_in(desc.cbuf_index, offset, addr) << desc.shift_left};
+                    const u32 rhs_raw{word_in(desc.secondary_cbuf_index, second_offset, separate_addr)
                                       << desc.secondary_shift_left};
                     const u32 raw{lhs_raw | rhs_raw};
                     return TexturePair(raw, via_header_index);
                 }
             }
-            return TexturePair(read_handle_word(addr), via_header_index);
+            return TexturePair(word_in(desc.cbuf_index, offset, addr), via_header_index);
         }};
         // Buffer-backed texture array: validates, downloads and reads the records (prepare_buffer_table, as read_handle at
         // index 0 did), then reuses the handles and exclusions decoded at the last draw when the records and every other
@@ -965,10 +970,23 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 (desc.has_secondary && gpu_memory->OverlapsSyncpointShim(secondary, span))) {
                 return nullptr;
             }
-            cbuf_words.resize(desc.has_secondary ? span * 2 : span);
-            gpu_memory->ReadBlockUnsafe(primary, cbuf_words.data(), span);
-            if (desc.has_secondary) {
-                gpu_memory->ReadBlockUnsafe(secondary, cbuf_words.data() + span, span);
+            // S18 D1: only the bytes inside the bound constant buffer are read; the rest of the array reads as 0, as the
+            // hardware's out-of-range constant read gives (an array of 1024 elements over a smaller buffer, the FE).
+            const auto inside = [&](u32 bank, u32 offset) -> u64 {
+                const u64 size = cbufs[bank].size;
+                return offset >= size ? 0 : std::min<u64>(span, size - offset);
+            };
+            const u64 primary_bytes = inside(desc.cbuf_index, desc.cbuf_offset);
+            const u64 secondary_bytes = desc.has_secondary ? inside(desc.secondary_cbuf_index, desc.secondary_cbuf_offset) : 0;
+            cbuf_words.assign(desc.has_secondary ? span * 2 : span, 0);
+            if (primary_bytes != 0) {
+                gpu_memory->ReadBlockUnsafe(primary, cbuf_words.data(), primary_bytes);
+            }
+            if (desc.has_secondary && secondary_bytes != 0) {
+                gpu_memory->ReadBlockUnsafe(secondary, cbuf_words.data() + span, secondary_bytes);
+            }
+            if (stats) {
+                compact_stats.cbuf_past_bound_bytes += (span - primary_bytes) + (desc.has_secondary ? span - secondary_bytes : 0);
             }
             auto cached = std::ranges::find(buffer_texture_handles, &desc, &BufferTextureHandles::desc);
             if (cached != buffer_texture_handles.end() && cached->cacheable &&
