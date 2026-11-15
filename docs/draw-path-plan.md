@@ -548,6 +548,15 @@ valor exato de uma leitura é o da memória do jogo depois de (a) tudo o que foi
 5. **Conferência:** um modo que, no acerto, também drena, relê e conta diferença, e a política
    `macro_memory_reads = drain | snapshot` com `drain` selecionável.
 
+**O que os logs guardados da referência mostram (medido por ela; `logs/2026-11-12-noite-23e3908/anexo-fritchii-v5.8.4-gpu-profile.txt.gz`,
+Ocarina na vista da cabana, 41 a 42 FPS, ~1.780 draws por quadro):** 1,03 milhão de leituras de macro sem dreno contra
+105 mil drenadas (91% sem dreno; faltas: 74 mil por compute ou cópia, 17 mil por escrita anotada, 13 mil sem faixa);
+a frente dela espera a trás em leitura de macro 3,2 mil vezes/s (136 ms/s), contra 22,9 mil/s e 322 ms/s aqui. A
+trás dela fica ~85 a 90% ocupada (846 ms/s de trabalho), isto é, o quadro de 24 ms é quase só a trás: frente e trás
+trabalham juntas. Por draw, tudo somado, a trás dela gasta ~11,5 µs; a nossa, sem estatísticas, ~10 µs na sacada. **A
+diferença contra a referência não é mais o custo por draw: é a sobreposição.** Se MD levar o quadro do Ocarina a
+perto do trabalho da trás (~32 ms na sacada com `cut`), são ~30 FPS no lugar de 20 (teto, hipótese).
+
 ### 14.1 MD-0: simulação na frente, antes do mecanismo (classe localizada, só estatística)
 
 Como o DP0: mede quantas leituras dispensariam o dreno sob cada regra, sem mudar nenhuma leitura (todas continuam
