@@ -7,9 +7,9 @@ que a sessão seguinte do planejador precisa para continuar.
 
 ## 1. Agora
 
-- Em curso: delta das command lists com o codador (`inbox/coder.md`; 15.25 com 15.27). Depois: ler a entrega, diff
-  ao revisor, linha do Windows (aceite de 15.25); padrão `off` (`ba89719`) até o aceite.
-- Revisor: pedido 38 (`tools/docs-check`), os diffs da rodada de velocidade (`plan.md` 1, item 2).
+- Em curso: diff do delta das command lists com o revisor (pedido 42) e a rodada do aceite de 15.25 no Windows
+  (`windows-pending.md`, primeira linha). Com os dois: analisar e decidir o padrão (`cut` só com o aceite inteiro).
+- Revisor, depois do 42: pedido 38 (`tools/docs-check`), os diffs da rodada de velocidade (`plan.md` 1, item 2).
 - Caminho do draw: revisão das fronteiras e dos portões em `draw-path-plan.md` 3 e 7 antes do fechamento; continua rascunho.
 
 ## 2. Leia antes de agir

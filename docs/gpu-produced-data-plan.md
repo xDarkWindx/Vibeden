@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `entregue` (delta de 15.25 e 15.27, relato 15.28); padrão `off` desde `ba89719` | revisor | 15.26, 15.27 |
+| Consumidor de command lists GPU, seção 15 | `entregue` (delta, relato 15.28, leitura 15.29); padrão `off` desde `ba89719` | revisor | 15.26, 15.27 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1711,3 +1711,12 @@ Parei por: fim da entrega.
 - **Surpresa:** a etapa 1 (`5a2c363`) mudou a assinatura do `MarkWrittenBuffer` sem acompanhar as `fakes` do
   `storage-cache-harness`, que não compilava no `dev` (achado na linha de base deste delta; o relato 15.18 não rodou
   esse harness). O commit 1 acertou as `fakes` e o 2 voltou a assinatura.
+
+### 15.29 Leitura da entrega pelo planejador (2026-11-15; sobre `1ee53b5`)
+
+Veredito: segue para o revisor. Conferi no diff, sem rodar nada: `PlanNativeStorageUse` com `written` faz
+`sync_now = max(sync_now, mark)` antes do `Claim` do resto, e `SynchronizeAndMarkStorageBinding` sincroniza antes de
+marcar (`789e714`); o contador do item 3 é por entrada, com o texto de 15.27, e as linhas usam `Common::LogBudget`, que
+recomeça por sessão (`def0f46`, `d11ab9a`). Lacunas locais aceitas as cinco. **Para o revisor:** o ramo `nullopt` do
+`DmaPusher` (CL-B7) só tem teste na parte pura (`ConsumerOn`); e o orçamento por item passou a 3% (`AGENTS.md` 4,
+usuário, 2026-11-15), que vale para o aceite de 15.25.
