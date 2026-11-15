@@ -169,6 +169,10 @@ void BufferCache<P>::CachedWriteMemory(DAddr device_addr, u64 size) {
     VideoCommon::ListDiag::NoteApplyHook(
         device_addr, size, gpu_modified_ranges.Exact(), cpu_read_ranges, !AsyncBufferDownloads(),
         [this](u64 address, u8* out, size_t length) { device_memory.ReadBlockUnsafe(address, out, length); });
+    // docs/gpu-produced-data-plan.md 15.36 with 15.38: the application of held CPU notices (in a batch or alone) retires
+    // the GPU words of list pages over the range as applied (rounded to the grain, joined per page). Here and not in
+    // WriteMemory, which the branch below delegates to and invalidations also call.
+    NoteCpuWriteApplied(device_addr, size);
     // EDEN_LIST_DIAG (part blkcmp): a drawn range that returns below before the upload is counted as "no upload".
     const VideoCommon::ListDiag::BlkcmpScope blkcmp_scope;
     const bool is_dirty = IsRegionRegistered(device_addr, size);
@@ -192,8 +196,9 @@ template <class P>
 bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
     namespace BackStats = VideoCommon::BackStats;
     // docs/gpu-produced-data-plan.md 15.13 step 6(iv) with the scope of 15.17: a CPU write (applied or held) over bytes
-    // the GPU wrote on a known list page. A declared limit: an entry submitted before it and consumed after it reads
-    // the CPU's bytes there.
+    // the GPU wrote on a known list page, counted before any retirement. Since 15.36 the whole words it covers leave the
+    // provenance when the write is applied (below, or in CachedWriteMemory for a held one): an entry submitted before it
+    // reads them from the copy of the submission; a partial word still comes from memory.
     if (gpu_written_lists && gpu_written_registry.CpuWriteOverListWords(device_addr, size)) {
         // CL-D5: the first lines of each session, then every power of two.
         static Common::LogBudget budget{16};
@@ -223,6 +228,9 @@ bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
     if (BackStats::Enabled()) {
         BackStats::Add(BackStats::shared.cpu_write_written, 1);
     }
+    // 15.36 with 15.38: not held, applied now with its exact range. A held notice (above) retires nothing until
+    // CachedWriteMemory applies it.
+    NoteCpuWriteApplied(device_addr, size);
     WriteMemory(device_addr, size);
     return false;
 }
@@ -2039,6 +2047,14 @@ void BufferCache<P>::NoteGpuWrite(DAddr device_addr, u64 size) {
             lists.word_intervals.store(gpu_written_registry.ProvenanceIntervals(), std::memory_order_relaxed);
         }
     }
+}
+
+template <class P>
+void BufferCache<P>::NoteCpuWriteApplied(DAddr device_addr, u64 size) {
+    if (!gpu_written_lists) {
+        return;
+    }
+    gpu_written_registry.RetireCpuWrite(device_addr, size);
 }
 
 template <class P>

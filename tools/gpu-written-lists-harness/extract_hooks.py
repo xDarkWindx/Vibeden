@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Copies, unchanged, the CPU write hooks of the buffer cache out of buffer_cache.h (docs/gpu-produced-data-plan.md 15.36
+with 15.38): WriteMemory, CachedWriteMemory, OnCPUWrite and NoteCpuWriteApplied. Only the qualification changes
+(`template <class P>` and `BufferCache<P>::` become `HookCache::`), so that cache_hooks.cpp compiles the real bodies as
+members of a stand-in cache. The brace matching skips string and character literals and comments.
+
+Usage: extract_hooks.py <buffer_cache.h> <out.inc>"""
+import re
+import sys
+from pathlib import Path
+
+NAMES = ['WriteMemory', 'CachedWriteMemory', 'OnCPUWrite', 'NoteCpuWriteApplied']
+
+
+def body_end(text, i):
+    """Index of the brace closing the one at `i`."""
+    depth = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith('//', i):
+            i = text.index('\n', i)
+            continue
+        if text.startswith('/*', i):
+            i = text.index('*/', i) + 2
+            continue
+        if c in '"\'':
+            quote = c
+            i += 1
+            while text[i] != quote:
+                i += 2 if text[i] == '\\' else 1
+            i += 1
+            continue
+        if c == '{':
+            depth += 1
+        elif c == '}':
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    raise SystemExit('extract_hooks: unbalanced braces')
+
+
+def main():
+    source = Path(sys.argv[1]).read_text()
+    out = Path(sys.argv[2])
+    chunks = []
+    for name in NAMES:
+        pattern = r'template <class P>\n([^\n]*?)BufferCache<P>::' + name + r'\('
+        found = list(re.finditer(pattern, source))
+        if len(found) != 1:
+            raise SystemExit(f'extract_hooks: BufferCache<P>::{name} found {len(found)} times, expected 1')
+        match = found[0]
+        end = body_end(source, source.index('{', match.end()))
+        text = source[match.start():end + 1]
+        text = text.replace('template <class P>\n', '', 1).replace('BufferCache<P>::', 'HookCache::', 1)
+        chunks.append(f'// ---- extracted unchanged from buffer_cache.h: BufferCache<P>::{name}\n{text}\n\n')
+    out.write_text(''.join(chunks))
+    print(f'extract_hooks: {len(chunks)} functions')
+
+
+main()

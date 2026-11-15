@@ -1,0 +1,124 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Mutation check of the CPU write hooks of buffer_cache.h (docs/gpu-produced-data-plan.md 15.36 with 15.38), on the
+bodies extract_hooks.py copies into cache_hooks.cpp. Each mutation is one exact replacement in a copy of the real
+buffer_cache.h (found exactly once, or the executor stops with exit 2); the copy is extracted, built at -O2 and run.
+A mutant is killed only by Catch2 assertion failures (exit code > 0 with "FAILED:" in the output and no signal); a
+build failure, a crash or a run with no failed assertion that still exits non-zero is an executor error (exit 2).
+The control (no mutation) must fail no case. The tools/common/header_mutants.py executor needs a header the test
+includes; these bodies are extracted, so this script is its small counterpart.
+
+Usage: python3 -I hooks_mutants.py [mutation-name...]"""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+CACHE = ROOT / "src" / "video_core" / "buffer_cache" / "buffer_cache.h"
+TAG = "[gpu-written-hooks]"
+
+CPU_WRITE_CALL = "    NoteCpuWriteApplied(device_addr, size);\n    WriteMemory(device_addr, size);\n    return false;\n"
+CACHED_CALL = "    NoteCpuWriteApplied(device_addr, size);\n    // EDEN_LIST_DIAG (part blkcmp)"
+MUTATIONS = {
+    # CL-B9: the retirement in the common WriteMemory, which preservations also call.
+    "retire-in-write-memory": ("void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {\n",
+                               "void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {\n"
+                               "    NoteCpuWriteApplied(device_addr, size);\n"),
+    "no-retire-on-cpu-write": (CPU_WRITE_CALL, "    WriteMemory(device_addr, size);\n    return false;\n"),
+    "no-retire-on-cached-write": (CACHED_CALL, "    // EDEN_LIST_DIAG (part blkcmp)"),
+    # 15.37: never at the held notice of OnCPUWrite.
+    "retire-on-held-notice": ("            BackStats::Add(BackStats::shared.cpu_write_held, 1);\n        }\n        return true;",
+                              "            BackStats::Add(BackStats::shared.cpu_write_held, 1);\n        }\n"
+                              "        NoteCpuWriteApplied(device_addr, size);\n        return true;"),
+    # CL-D16: the retirement must not depend on the branch that delegates to WriteMemory.
+    "retire-only-when-not-delegated": (CACHED_CALL, "    // EDEN_LIST_DIAG (part blkcmp)"),
+    "retire-ignores-the-policy": ("void BufferCache<P>::NoteCpuWriteApplied(DAddr device_addr, u64 size) {\n"
+                                  "    if (!gpu_written_lists) {\n        return;\n    }\n",
+                                  "void BufferCache<P>::NoteCpuWriteApplied(DAddr device_addr, u64 size) {\n"),
+}
+# retire-only-when-not-delegated also moves the call after the delegation (a second replacement).
+EXTRA = {
+    "retire-only-when-not-delegated": ("    tmp_buffer.resize_destructive(size);\n",
+                                       "    NoteCpuWriteApplied(device_addr, size);\n    tmp_buffer.resize_destructive(size);\n"),
+}
+
+OUT = Path(os.environ.get("GPU_WRITTEN_LISTS_MUTANTS_OUT",
+                          Path(os.environ.get("TMPDIR", "/tmp")) / "gpu-written-lists-mutants")) / "hooks"
+
+
+def replace_once(text, old, new, name):
+    count = text.count(old)
+    if count != 1:
+        print(f"EXECUTOR ERROR: {name}: pattern found {count} times", file=sys.stderr)
+        sys.exit(2)
+    return text.replace(old, new)
+
+
+def build_and_run(source_text, label):
+    work = OUT / label
+    work.mkdir(parents=True, exist_ok=True)
+    cache = work / "buffer_cache.h"
+    cache.write_text(source_text)
+    inc = work / "cache_hooks_extracted.inc"
+    subprocess.run([sys.executable, "-I", str(HERE / "extract_hooks.py"), str(cache), str(inc)], check=True,
+                   stdout=subprocess.DEVNULL)
+    binary = work / "hooks"
+    build = subprocess.run([os.environ.get("CXX", "g++"), "-I", str(ROOT / "tools" / "list-diag-harness" / "stub"),
+                            "-I", str(work), "-pthread", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(ROOT / "src"), "-O2", str(HERE / "cache_hooks.cpp"), "-lCatch2Main",
+                            "-lCatch2", "-o", str(binary)], capture_output=True, text=True)
+    if build.returncode != 0:
+        print(f"EXECUTOR ERROR: {label}: build failed\n{build.stderr[-2000:]}", file=sys.stderr)
+        sys.exit(2)
+    run = subprocess.run([str(binary), TAG, "--reporter", "compact"], capture_output=True, text=True,
+                         errors="replace")
+    if run.returncode < 0:
+        print(f"EXECUTOR ERROR: {label}: signal {-run.returncode}", file=sys.stderr)
+        sys.exit(2)
+    failed = sorted(set(re.findall(r"^.*?: failed: .*$", run.stdout, re.M)))
+    if run.returncode != 0 and "failed:" not in run.stdout:
+        print(f"EXECUTOR ERROR: {label}: exit {run.returncode} without a failed assertion\n{run.stdout[-2000:]}",
+              file=sys.stderr)
+        sys.exit(2)
+    return run.returncode, failed
+
+
+def main():
+    argv = sys.argv[1:]
+    unknown = set(argv) - set(MUTATIONS)
+    if unknown:
+        print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
+        sys.exit(2)
+    original = CACHE.read_text()
+    code, failed = build_and_run(original, "control")
+    print(f"== control (no mutation): exit {code}, {len(failed)} failed assertions")
+    if code != 0:
+        print("EXECUTOR ERROR: the control fails", file=sys.stderr)
+        sys.exit(2)
+    survived = []
+    for name in argv or list(MUTATIONS):
+        old, new = MUTATIONS[name]
+        text = replace_once(original, old, new, name)
+        if name in EXTRA:
+            text = replace_once(text, *EXTRA[name], name)
+        code, failed = build_and_run(text, name)
+        if code == 0:
+            print(f"== {name}: SURVIVED")
+            survived.append(name)
+        else:
+            print(f"== {name}: killed (Catch2 exit {code}; first failed assertions below)")
+            for line in failed[:4]:
+                print(f"   {line.split(': failed: ')[0]}")
+    if survived:
+        print(f"hooks mutants: {len(survived)} survived: {survived}", file=sys.stderr)
+        sys.exit(1)
+    print("hooks mutants: all killed")
+
+
+if __name__ == "__main__":
+    main()

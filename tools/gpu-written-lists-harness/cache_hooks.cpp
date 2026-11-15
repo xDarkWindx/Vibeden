@@ -1,0 +1,380 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// docs/gpu-produced-data-plan.md 15.36 with 15.38: the REAL CPU write hooks of the buffer cache (WriteMemory,
+// CachedWriteMemory, OnCPUWrite and NoteCpuWriteApplied, copied unchanged by extract_hooks.py) on a stand-in cache of one
+// buffer, with the real GpuWrittenRegistry, the real Compose and the real Core::GPUDirtyMemoryManager (Collect, Gather)
+// at the grains 4 and 64. What is a stand-in: the memory tracker and gpu_modified_ranges (one GPU-modified flag per
+// byte), the download (GPU-modified bytes go to guest memory), the inline upload (the bytes go to the host buffer), the
+// diagnostic hooks and the statistics. Not covered: the rasterizer's wrappers (OnCachedWrites, OnCachedWrite,
+// OnCacheInvalidation, TryCacheInvalidation: read in vk_rasterizer.cpp, they call these hooks), the per-page join of
+// gpu.cpp (InvalidateGPUCache; it joins ranges already aligned to the grain, so the whole words do not change), the
+// locks and the threads.
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "common/alignment.h"
+#include "common/log_budget.h"
+#include "core/gpu_dirty_memory_manager.h"
+#include "video_core/buffer_cache/gpu_written_registry.h"
+
+namespace {
+using u8 = std::uint8_t;
+using u64 = std::uint64_t;
+using DAddr = std::uint64_t;
+namespace L = VideoCommon::GpuWrittenList;
+constexpr u64 Page = 0x1000;
+std::uint64_t hook_warnings = 0;
+} // namespace
+
+#undef LOG_WARNING
+#define LOG_WARNING(log_class, ...) (++hook_warnings)
+
+namespace VideoCommon::BackStats {
+struct StubListCounters {
+    std::atomic<u64> cpu_reuse{};
+    std::atomic<u64> cpu_retire_calls{};
+    std::atomic<u64> cpu_retire_removed{};
+    std::atomic<u64> cpu_retire_ticks{};
+};
+struct StubShared {
+    StubListCounters gpu_lists;
+    std::atomic<u64> cpu_write_unregistered{};
+    std::atomic<u64> cpu_write_held{};
+    std::atomic<u64> cpu_write_written{};
+};
+inline StubShared shared;
+inline bool enabled = true;
+inline bool full = true;
+inline u64 clock = 0;
+[[nodiscard]] inline bool Enabled() {
+    return enabled;
+}
+[[nodiscard]] inline u64 Stamp() {
+    return clock += 10;
+}
+inline void Add(std::atomic<u64>& counter, u64 value) {
+    counter.fetch_add(value, std::memory_order_relaxed);
+}
+} // namespace VideoCommon::BackStats
+
+namespace VideoCommon::ListDiag {
+template <typename... Args>
+void NoteApplyHook(Args&&...) {}
+struct BlkcmpScope {
+    BlkcmpScope() {}
+    ~BlkcmpScope() {}
+};
+} // namespace VideoCommon::ListDiag
+
+namespace {
+
+/// One buffer at Base, byte by byte.
+struct HookCache {
+    static constexpr u64 DEVICE_PAGESIZE = Page;
+    static constexpr u64 Base = 0x10000000;
+    static constexpr u64 Size = 4 * Page;
+
+    std::vector<u8> guest = std::vector<u8>(Size);
+    std::vector<u8> host = std::vector<u8>(Size);
+    std::vector<bool> gpu_mod = std::vector<bool>(Size); ///< tracker and gpu_modified_ranges
+    std::vector<bool> cpu_mod = std::vector<bool>(Size);
+    std::unique_ptr<VideoCommon::GpuWrittenPages> pages = std::make_unique<VideoCommon::GpuWrittenPages>();
+    std::unique_ptr<VideoCommon::GpuWrittenPages> reach = std::make_unique<VideoCommon::GpuWrittenPages>();
+    bool gpu_written_lists = true;
+    VideoCommon::GpuWrittenRegistry gpu_written_registry{*pages, *reach};
+    u64 retire_calls_seen{};
+
+    static u64 At(u64 address) {
+        REQUIRE(address >= Base);
+        REQUIRE(address < Base + Size);
+        return address - Base;
+    }
+    bool AnyGpu(u64 address, u64 size) const {
+        for (u64 i = 0; i < size; ++i) {
+            if (address + i >= Base && address + i < Base + Size && gpu_mod[address + i - Base]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The members the extracted bodies use.
+    struct Ranges {
+        HookCache* cache;
+        void Subtract(u64 address, u64 size) {
+            for (u64 i = 0; i < size; ++i) {
+                cache->gpu_mod[At(address + i)] = false;
+            }
+        }
+        int Exact() const {
+            return 0;
+        }
+    } gpu_modified_ranges{this};
+    struct Tracker {
+        HookCache* cache;
+        void MarkRegionAsCpuModified(u64 address, u64 size) {
+            for (u64 i = 0; i < size; ++i) {
+                cache->cpu_mod[At(address + i)] = true;
+            }
+        }
+        bool IsRegionGpuModified(u64 address, u64 size) const {
+            return cache->AnyGpu(address, size);
+        }
+    } memory_tracker{this};
+    struct DeviceMemory {
+        HookCache* cache;
+        void ReadBlockUnsafe(u64 address, u8* out, std::size_t size) const {
+            for (std::size_t i = 0; i < size; ++i) {
+                out[i] = cache->guest[At(address + i)];
+            }
+        }
+    } device_memory{this};
+    struct Scratch {
+        std::vector<u8> bytes;
+        void resize_destructive(std::size_t size) {
+            bytes.resize(size);
+        }
+        u8* data() {
+            return bytes.data();
+        }
+        operator std::span<const u8>() const {
+            return bytes;
+        }
+    } tmp_buffer;
+    int cpu_read_ranges{};
+
+    bool AsyncBufferDownloads() const {
+        return true;
+    }
+    bool IsRegionGpuModified(u64 address, u64 size) const {
+        return AnyGpu(address, size);
+    }
+    bool IsRegionRegistered(u64 address, u64 size) const {
+        return address < Base + Size && address + size > Base;
+    }
+    void ClearDownload(u64, u64) {}
+    void InlineMemoryImplementation(u64 address, std::size_t size, std::span<const u8> bytes) {
+        for (std::size_t i = 0; i < size; ++i) {
+            host[At(address + i)] = bytes[i];
+        }
+    }
+
+    void WriteMemory(DAddr device_addr, u64 size);
+    void CachedWriteMemory(DAddr device_addr, u64 size);
+    bool OnCPUWrite(DAddr device_addr, u64 size);
+    void NoteCpuWriteApplied(DAddr device_addr, u64 size);
+
+    // The test's side.
+    /// A GPU write under a mark: the host bytes, GPU-modified, recorded (as MarkWrittenBuffer -> NoteGpuWrite).
+    void GpuWrite(u64 address, std::vector<u8> bytes, u64 mark_address, u64 mark_size) {
+        for (u64 i = 0; i < bytes.size(); ++i) {
+            host[At(address + i)] = bytes[i];
+        }
+        for (u64 i = 0; i < mark_size; ++i) {
+            gpu_mod[At(mark_address + i)] = true;
+        }
+        gpu_written_registry.NoteWrite(mark_address, mark_size);
+    }
+    /// A download (a flush, a CPU read, the positive read): GPU-modified bytes go to guest memory.
+    void Download(u64 address, u64 size) {
+        for (u64 i = 0; i < size; ++i) {
+            if (gpu_mod[At(address + i)]) {
+                guest[At(address + i)] = host[At(address + i)];
+                gpu_mod[At(address + i)] = false;
+            }
+        }
+    }
+    /// The guest's CPU writes the bytes; the memory layer asks OnCPUWrite (the real one) and, when it holds the notice,
+    /// collects the write in the dirty manager. Returns whether it held.
+    bool CpuWrite(Core::GPUDirtyMemoryManager& manager, u64 address, std::vector<u8> bytes) {
+        for (u64 i = 0; i < bytes.size(); ++i) {
+            guest[At(address + i)] = bytes[i];
+        }
+        const bool held = OnCPUWrite(address, bytes.size());
+        if (held) {
+            manager.Collect(address, bytes.size());
+        }
+        return held;
+    }
+    /// InvalidateGPUCache: Gather, then CachedWriteMemory for each range (OnCachedWrites).
+    std::vector<std::pair<u64, u64>> ApplyHeld(Core::GPUDirtyMemoryManager& manager) {
+        std::vector<std::pair<u64, u64>> ranges;
+        std::function<void(PAddr, std::size_t)> callback = [&](PAddr address, std::size_t size) {
+            ranges.emplace_back(address, size);
+        };
+        manager.Gather(callback);
+        for (const auto& [address, size] : ranges) {
+            CachedWriteMemory(address, size);
+        }
+        return ranges;
+    }
+    std::vector<std::pair<u64, u64>> Provenance(u64 address, u64 size) const {
+        std::vector<std::pair<u64, u64>> out;
+        gpu_written_registry.ForEachGpuWritten(address, size, [&](u64 start, u64 end) { out.emplace_back(start, end); });
+        return out;
+    }
+    std::vector<u8> Snapshot(u64 address, u64 size) const {
+        return {guest.begin() + static_cast<std::ptrdiff_t>(At(address)),
+                guest.begin() + static_cast<std::ptrdiff_t>(At(address) + size)};
+    }
+    /// BufferCache::ReadGpuWrittenList: list pages, the download, the composition.
+    std::vector<u8> Read(u64 address, u64 size, const std::vector<u8>& submitted) {
+        const L::Chunk chunk{0, address, size};
+        gpu_written_registry.RegisterListPages(std::span<const L::Chunk>{&chunk, 1});
+        Download(address, size);
+        std::vector<u8> out(size);
+        L::Compose(
+            out, submitted, std::span<const L::Chunk>{&chunk, 1},
+            [this](u64 a, u64 s, auto&& func) { gpu_written_registry.ForEachGpuWritten(a, s, func); },
+            [this](u64 a, u8* d, u64 s) { device_memory.ReadBlockUnsafe(a, d, s); });
+        return out;
+    }
+    void RegisterListPage(u64 page) {
+        const L::Chunk chunk{0, page, 8};
+        gpu_written_registry.RegisterListPages(std::span<const L::Chunk>{&chunk, 1});
+    }
+};
+
+using Ranges = std::vector<std::pair<u64, u64>>;
+
+#include "cache_hooks_extracted.inc"
+
+} // namespace
+
+TEST_CASE("cache hooks: a preservation without a CPU write keeps the provenance (CL-B9, the counterexample of 15.35)",
+          "[gpu-written-hooks]") {
+    // Page already a list page; A0 submitted; the GPU produces A1 under a mark; a flush downloads A1; the preserving
+    // invalidation (OnCacheInvalidation, or TryCacheInvalidation on a clean region) calls WriteMemory. No CPU write: the
+    // entry takes A1.
+    HookCache c;
+    const u64 page = HookCache::Base;
+    const u64 command = page + 0x30;
+    c.guest[HookCache::At(command)] = c.host[HookCache::At(command)] = 0xA0;
+    c.RegisterListPage(page);
+    const auto submitted = c.Snapshot(command, 4);
+    c.GpuWrite(command, {0xA1}, page, Page);
+    c.Download(page, Page);
+    c.WriteMemory(command, 4);
+    CHECK(c.Provenance(page, Page) == Ranges{{page, page + Page}});
+    CHECK(c.Read(command, 4, submitted)[0] == 0xA1);
+}
+
+TEST_CASE("cache hooks: a CPU write OnCPUWrite does not hold retires the whole words of its exact range (15.36 (a))",
+          "[gpu-written-hooks]") {
+    for (const auto grain : {Core::DirtyGrain::B4, Core::DirtyGrain::B64}) {
+        INFO("grain " << (grain == Core::DirtyGrain::B4 ? 4 : 64));
+        HookCache c;
+        Core::GPUDirtyMemoryManager manager{grain, false};
+        const u64 page = HookCache::Base;
+        const u64 command = page + 0x30;
+        c.RegisterListPage(page);
+        c.GpuWrite(command, {0x61, 0, 0, 0, 0x62}, page, Page);
+        c.GpuWrite(page + 0x40, {0x71}, page, Page);
+        c.Download(page, Page); // the bytes are no longer GPU-modified: the notices are not held
+        const auto submitted = c.Snapshot(command, 0x14);
+        REQUIRE_FALSE(c.CpuWrite(manager, command, {0xA1, 0xA1, 0xA1, 0xA1, 0xA2, 0xA2, 0xA2, 0xA2}));
+        REQUIRE_FALSE(c.CpuWrite(manager, page + 0x41, {0xB1, 0xB2})); // inside the word 0x40
+        CHECK(c.Provenance(page, Page) == Ranges{{page, command}, {command + 8, page + Page}});
+        CHECK(c.ApplyHeld(manager).empty());
+        const auto words = c.Read(command, 0x14, submitted);
+        CHECK(words[0] == 0x61);
+        CHECK(words[4] == 0x62);
+        CHECK(words[0x10] == 0x71);
+        CHECK(words[0x11] == 0xB1);
+        CHECK(words[0x12] == 0xB2);
+        CHECK(VideoCommon::BackStats::shared.gpu_lists.cpu_reuse.load() != 0);
+    }
+}
+
+TEST_CASE("cache hooks: held CPU writes retire the words of the applied range, through Collect and Gather (15.36 (b))",
+          "[gpu-written-hooks]") {
+    // The page is GPU-modified (not downloaded): the notices are held, nothing leaves at the notice, and the application
+    // retires the range as the collector rounded it: the word (grain 4) or the 64 bytes (grain 64), for a whole write
+    // and for a partial one. The neighbours stay.
+    struct Expect {
+        Core::DirtyGrain grain;
+        Ranges applied;
+        Ranges provenance;
+    };
+    const u64 page = HookCache::Base;
+    const Expect cases[] = {
+        {Core::DirtyGrain::B4,
+         {{page + 0x30, 4}, {page + 0x50, 4}},
+         {{page, page + 0x30}, {page + 0x34, page + 0x50}, {page + 0x54, page + Page}}},
+        {Core::DirtyGrain::B64, {{page, 0x80}}, {{page + 0x80, page + Page}}}, // the collector joins the two grains
+    };
+    for (const Expect& expect : cases) {
+        INFO("grain " << (expect.grain == Core::DirtyGrain::B4 ? 4 : 64));
+        HookCache c;
+        Core::GPUDirtyMemoryManager manager{expect.grain, false};
+        for (u64 i = 0; i < Page; ++i) {
+            c.guest[i] = static_cast<u8>(0x10 + (i & 0x3F));
+        }
+        c.RegisterListPage(page);
+        std::vector<u8> gpu_bytes(0x80);
+        for (u64 i = 0; i < gpu_bytes.size(); ++i) {
+            gpu_bytes[i] = static_cast<u8>(0x80 + i);
+        }
+        c.GpuWrite(page, gpu_bytes, page, Page);
+        const auto submitted = c.Snapshot(page, 0x80);
+        REQUIRE(c.CpuWrite(manager, page + 0x30, {0xC0, 0xC1, 0xC2, 0xC3})); // a whole word
+        REQUIRE(c.CpuWrite(manager, page + 0x51, {0xD1}));                   // a partial one
+        // Held: nothing leaves at the notice.
+        CHECK(c.Provenance(page, Page) == Ranges{{page, page + Page}});
+        const auto applied = c.ApplyHeld(manager);
+        CHECK(applied == expect.applied);
+        CHECK(c.Provenance(page, Page) == expect.provenance);
+        // The composition: retired bytes from the submission, the others from memory after the download.
+        const auto words = c.Read(page, 0x80, submitted);
+        std::vector<u8> expected(0x80);
+        for (u64 i = 0; i < 0x80; ++i) {
+            bool gpu = false;
+            for (const auto& [start, end] : expect.provenance) {
+                gpu = gpu || (page + i >= start && page + i < end);
+            }
+            expected[i] = gpu ? c.guest[i] : submitted[i];
+        }
+        CHECK(words == expected);
+        CHECK(words[0x30] == submitted[0x30]);
+        CHECK(words[0x51] == submitted[0x51]);
+    }
+}
+
+TEST_CASE("cache hooks: a held notice applied after a download retires once, through the delegation (CL-D16)",
+          "[gpu-written-hooks]") {
+    // Between the notice and its application a download leaves the page without GPU-modified bytes: CachedWriteMemory
+    // delegates to WriteMemory, and the retirement happens anyway (before the delegation), once.
+    HookCache c;
+    Core::GPUDirtyMemoryManager manager{Core::DirtyGrain::B4, false};
+    const u64 page = HookCache::Base;
+    c.RegisterListPage(page);
+    c.GpuWrite(page + 0x30, {0x61}, page, Page);
+    REQUIRE(c.CpuWrite(manager, page + 0x30, {0xC0, 0xC1, 0xC2, 0xC3}));
+    c.Download(page, Page);
+    REQUIRE_FALSE(c.IsRegionGpuModified(page, Page));
+    CHECK(c.ApplyHeld(manager) == Ranges{{page + 0x30, 4}});
+    CHECK(c.Provenance(page, Page) == Ranges{{page, page + 0x30}, {page + 0x34, page + Page}});
+    CHECK(c.cpu_mod[0x30]); // the delegation marked it CPU-modified
+}
+
+TEST_CASE("cache hooks: with the policy off nothing is retired", "[gpu-written-hooks]") {
+    HookCache c;
+    Core::GPUDirtyMemoryManager manager{Core::DirtyGrain::B4, false};
+    const u64 page = HookCache::Base;
+    c.RegisterListPage(page);
+    c.GpuWrite(page, {0x61}, page, Page);
+    c.Download(page, Page);
+    c.gpu_written_lists = false;
+    REQUIRE_FALSE(c.CpuWrite(manager, page, {0xA1, 0xA1, 0xA1, 0xA1}));
+    CHECK(c.Provenance(page, Page) == Ranges{{page, page + Page}});
+}
