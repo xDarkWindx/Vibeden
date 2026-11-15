@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `bloqueado`; CL-B5 (imagem/custo em jogo); diff do ajuste aprovado em 15.41; padrão `off` | planejador; usuário (Windows) | 15.33, 15.41 |
+| Consumidor de command lists GPU, seção 15 | `em desenho` (15.42: aplicar as escritas seguradas antes do download; com o revisor); padrão `off` | revisor | 15.41, 15.42 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1772,3 +1772,36 @@ Contagens conferidas no relato 15.39 e no registro: 40 casos puros / 13.004.027 
 -O2 e ASan+UBSan, três ordens; 8 mutações novas do registro e 11 dos ganchos, controles 0; delta MSVC-check sem achados.
 **Não rodou:** harnesses, mutações e sanitizers já relatados (sem divergência ou suspeita para repetir);
 build MSVC, GPU, jogo e A/B indisponíveis na nuvem. Nenhum código alterado. Próximos ids: CL-B11/D18.
+
+
+### 15.42 Ocarina ainda erra com a retirada: o download do consumidor passa por cima das escritas seguradas (planejador, 2026-11-15; rascunho para o revisor; sobre `e5a353d8`)
+
+**Rodada (medido, uma partida por braço, `ec3c7e3`, `full`):** Ocarina na sacada, `off` com imagem certa (relato do
+usuário); `cut` com manchas brancas pela cena. A retirada age (~188/s, ~0,25 ms/s), ~510 positivas/s, 21 páginas de
+lista. O jogo faz ~9.200 escritas seguradas por segundo (`Guest CPU writes`: `held`). O build traz também as formas de
+textura do Kirby (S17); como o `off` do mesmo build está certo, elas não explicam a diferença.
+
+**Causa (verificado no código; o efeito em jogo é hipótese forte):** uma escrita da CPU sobre página modificada pela GPU
+vai à memória do jogo na hora (`core/memory.cpp`, `Write` faz o `memcpy` depois de `HandleRasterizerWrite`) e o aviso
+fica segurado até alguém aplicar (`InvalidateGPUCache`, que o split adia para a trás no começo de cada lista submetida,
+`gpu_thread.cpp`). A leitura da CPU aplica os avisos **antes** do flush (`GPU::Impl::OnCPURead`: `InvalidateGPUCache` e
+depois `FlushRegion`), e a referência faz o mesmo (Fritchii `4f5c531`, `RasterizerVulkan::FlushRegion` e
+`FlushGpuWrittenCommandListPages`, com o comentário "Apply them first, or the download writes the stale GPU copy over
+them"). O consumidor não: `RasterizerVulkan::ReadGpuWrittenList` chama `BufferCache::DownloadMemory` sem aplicar antes.
+Uma escrita da CPU feita depois da submissão da lista corrente e ainda segurada é **sobrescrita na memória do jogo** pelos
+bytes velhos do host: o jogo perde o dado que acabou de escrever (o próximo quadro desenha com ele), e a palavra não é
+retirada a tempo. A retirada de 15.36 não alcança esse caso porque a aplicação vem depois.
+
+**Ajuste:** no caminho positivo, depois do `DrainBack` e antes do download e da composição, aplicar os avisos segurados,
+como `OnCPURead` faz (`GPU::InvalidateGPUCache`, que pela exceção de `AGENTS.md` 4 a frente pode chamar com a trás
+drenada; P0 preservado: a trás está parada e não reúne). Com isso o host recebe os bytes da CPU antes do download (nada é
+sobrescrito), e a aplicação passa por `CachedWriteMemory`, que retira as palavras (a entrada lê a cópia nelas, o certo
+para uma escrita posterior à submissão). Nada mais muda.
+
+**Testes:** no modelo do cache do `gpu-written-lists-harness` (`cache_hooks.cpp`): página de lista modificada pela GPU,
+entrada submetida, a CPU escreve A1 depois (segurada, memória já com A1), leitura positiva: a memória do jogo termina com
+A1 e a entrada consome a cópia nessa palavra; mutação sem a aplicação: A1 some da memória (derruba). Os casos anteriores
+continuam verdes.
+
+**Custo:** uma reunião dos avisos por entrada positiva (no Ocarina ~510/s; no Bananza ~10.500/s, onde já está o dreno);
+contado no tempo da frente nelas. **Pare se:** a aplicação na frente pedir trava ou dono além dos de `OnCPURead`.

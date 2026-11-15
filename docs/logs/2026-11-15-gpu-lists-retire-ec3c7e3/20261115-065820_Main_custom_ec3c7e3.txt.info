@@ -1,0 +1,57 @@
+﻿# Vibeden run: tree=Main exe=vibeden.exe profile=custom
+# profile typed: EDEN_BACK_THREAD_STATS=full
+# profile read as: EDEN_BACK_THREAD_STATS=full
+# Tree:      Main (E:\GitRepos\Vibeden)
+# Commit:    ec3c7e3ac69dfaa771dcae548d520bff8bb45318
+# Branch:    dev
+# Subject:   docs: S17.2 comparison of the Kirby and PRAGMATA forms with the Lichii nx2 tip
+# Built:     2026-11-15 06:36:22
+# Deployed:  2026-11-15 06:36:25 as vibeden.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# EDEN_BACK_THREAD_STATS=full
+# [   4.006526] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:475:PipelineCache: [Policy] vk_pipeline_cache: effective driver (policy auto; driver Nvidia, id 4, which keeps its own disk cache of built pipelines): no VkPipelineCache of the emulator; the driver keeps the built pipelines
+# [   4.087491] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; compat; boundary: process), contained_images=discard (origin: default; experimental: mitigation: bytes of a discarded image that the new target does not cover are not written back; a read of them through the GPU caches or as a command logs an error; boundary: process), native_gpu_time=nanoseconds (origin: default; experimental: new default; A/B against legacy-ticks owed before main; boundary: process), buffer_table_depth_on_color=null (origin: default; compat; boundary: process), barrier_noop_fallback=on (origin: default; experimental: mitigation: programs the token model refuses at a barrier run with BSSY/BSYNC/BREAK as no-ops; lane reconvergence there is not proven; move the shader disk cache away when changing the mode; boundary: process), texture_handle_float_arm=accept (origin: default; experimental: mitigation: if the unproven arm runs, the use samples the other arms' handle instead of what the arm's bits would name; move the shader disk cache away when changing the mode; boundary: process), native_table_pointers=bind (origin: default; experimental: new default; A/B against off owed before main; move the shader disk cache away when changing the mode; boundary: process), native_form_bits=warn (origin: default; experimental: mitigation: a native instruction with a bit or field its form does not model is lowered as the form it matches and a warning names it; move the shader disk cache away when changing the mode; boundary: process), alias_copy_upload=skip (origin: default; experimental: new default; A/B against upload owed before main; boundary: process), front_instance_loop=on (origin: default; experimental: new default; A/B against off owed before main; boundary: process), buffer_table_depth_compare=bind (origin: default; compat; boundary: process), compute_write_order=barrier (origin: default; experimental: new default; A/B against legacy owed before main; boundary: process), native_acquire_fences=force (origin: default; compat; boundary: process), vk_pipeline_cache=auto (origin: default; experimental: new default: driver on the NVIDIA and AMD proprietary drivers, app on the others; A/B against app owed before main; boundary: process), gpu_written_lists=off (origin: default; compat; boundary: process)
+# [   4.087522] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+# [   4.087532] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+# frametimes CSV: frametimes_2026-11-15-06-58_The Legend of Zelda Ocarina of Time_0400486024DEC000_s1.csv -> 20261115-065820_Main_custom_ec3c7e3.txt.frametimes1.csv
+#
+# run report (tools/perf-report --summary):
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261115-065820_Main_custom_ec3c7e3.txt
+#    settings watched (* = not the default): vram_usage_mode=Aggressive*, astc_recompression=Bc3*, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, System.fast_gpu_time=Normal (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate
+#    signs: 1 userspace panics, 157 unmapped device reads
+#    statistics level: full (groups none, verify off; from the report headers)
+#    health shaders: programs with untracked global accesses: 4 distinct in 4 lines (e28a0a96482ffe9c, c98a0371caf8c2c2, 46ead977825609d9, a4a5ce9a34962bfd); programs counted by the emulator ("in this game", budgeted lines): 4 (last value of the counter); dynamic pointer leaves without a descriptor: 18 (summed over 4 logged lines; budgeted lines make it a lower bound)
+#    health storage: null, unmapped: 8824 (last value of the counter); null, table holder null: 1828 (last value of the counter); null, table entry null: 1820 (last value of the counter); null, slot unmapped (7.9.59): 461 (last value of the counter); table entries (7.9.42): 423 to 9600/s in 8 of 13 reports; table entries in GPU-written memory: 18 to 242/s in 8 of 13 reports; dispatches with more than 32 storage buffers (7.9.50): 1 to 20/s in 8 of 13 reports; their storage bindings (7.9.50): 117 to 1596/s in 8 of 13 reports; of them null (7.9.50): 66 to 909/s in 8 of 13 reports
+#    health textures: null view, aspect is not depth: up to 900/s; Buffer-backed texture entry warnings: 1 lines; Buffer-backed texture entry, reasons: 1 distinct in 1 lines (aspect is not depth)
+#    health policies not at their default origin: none
+#    health session: no [Health] block in the log (a build before R5, or the run did not close from the menu)
+#    FPS by window (4 s; time in the log): 16s:48 20s:52 24s:52 28s:56 32s:60 36s:60 40s:28 44s:3 48s:6 52s:14 56s:20 60s:20 64s:20 68s:20 71s:20
+#    shaders: cold: no record read (no pipeline cache file, or an empty one)
+#    shaders load: 0 records read; 0 graphics and 0 compute pipelines built, 0 failed; skipped 0 by an older translation, 0 by a device feature, 0 duplicate keys; 0.00 s on 15 threads; no cache file
+#    shaders builds over the played stretch, automatic, 46.0..70.0 s of the log: the longest run of 6 consecutive reports with draws/s >= 14524 (25% of the run's 75th percentile, 58095) (6 "Shader builds" lines): graphics-sync 188 in 1027.6 ms (max 46.3 ms), graphics-worker 14 in 87.0 ms (max 10.8 ms), compute 2 in 8.4 ms (max 7.0 ms), new-program 106 in 24.5 ms (max 0.5 ms), graphics-driver 188 in 78.0 ms (max 8.4 ms), compute-driver 2 in 1.7 ms (max 1.0 ms), graphics-wait 20 in 11.2 ms (max 2.0 ms), compute-wait 1 in 0.5 ms (max 0.5 ms); [Shaders] slow lines in the session 6, past the limit 0
+#    shaders attribution: of 9 frames above 100 ms in the stretch, 0 overlap a [Shaders] slow event (by kind, a frame may count under several: none); 9 without explanation (only events above 50 ms have a line; 6 slow lines in the log)
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261115-065820_Main_custom_ec3c7e3.txt
+#    window 50..70 s of the log, 5 reports
+#    CSV t=0 (first present) at 11.639 s of the log; 14 FrameStats windows match the CSV
+#    settings watched (* = not the default): vram_usage_mode=Aggressive*, astc_recompression=Bc3*, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, System.fast_gpu_time=Normal (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate
+#    frames 379: 18.98 FPS, mean 52.7 ms, median 50.5 ms, p95 61.5 ms
+#    draws per frame 2958 (compare runs only when this matches)
+#    back thread: busy 81.2%, 56158 draws/s, 14.63 us per draw (per report: 18.51 13.55 13.77 13.77 13.56; sd 14.8%)
+#    back thread per frame: busy 42.8 ms, not busy 9.9 ms
+#    other busy (methods outside draws, not attributed): 23.0%
+#    front waiting on the back (split drains): 64.9% of a second, 34.2 ms per frame
+#    front waiting for guest submissions: 0.2% of a second, 0.1 ms per frame
+#    guest threads waiting for the cache locks (OnCPUWrite, all threads): 5.1% of a second, 2.7 ms per frame
+#    other threads in Wait(tick): 16.3% of a second, 8.6 ms per frame
+#    PrepareCounter (occlusion segments): 0.2% of a second, 0.1 ms per frame
+#    query prepare span: 0.4%
+#    lock wait span: 0.6%
+#    Vulkan worker busy: 19.6%
+#    tail of the played stretch (AGENTS.md 7, metric 0): automatic, 46.0..70.0 s of the log: the longest run of 6 consecutive reports with draws/s >= 14524 (25% of the run's 75th percentile, 58095)
+#      excluded as outside the stretch: 1446 frames before, 10 after (loading, menus and anything the rule did not take); 429 frames taken, 24.1 s
+#      above 40 ms 1066/min (429), above 50 ms 661/min (266), above 100 ms 22/min (9); 1% low 3.1 FPS (mean of the worst 5 frames); mean 17.8 FPS
+#      WARNING: 429 frames, under 1000: the 1% low rests on 5 frames
+#
