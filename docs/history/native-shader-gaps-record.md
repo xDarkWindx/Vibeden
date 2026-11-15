@@ -4956,3 +4956,31 @@ fingerprint e mutações repetidos; Vulkan/MSVC/jogo/A-B dependem do Windows. O 
 **Rodou:** só leitura do desenho contra o IR, `Track`, `ResolveConditionalPhi` e as obrigações de mitigação.
 **Não rodou:** suíte, mutações e Windows (só desenho). Próximos ids: S18-B6/D6.
 
+
+<!-- moved from docs/native-shader-gaps.md -->
+
+### S19.1 Parecer do diff sobre `dbbc07c6` (revisor, 2026-11-15; `0086aa99`)
+
+**Veredito:** bloqueado. [B] aberto: S19-B1.
+
+- **[B] S19-B1:** saída F16 RGB/RGBA pode escrever na reserva de handles uniformes.
+  Evidência verificada: `lowering/texture_sample.h`, `LowerBindlessSampleGeneral`, linhas 368–409:
+  `dest_count` vale 1 para half, mas, com mais de dois componentes e segundo destino RZ, o segundo `pack`
+  escreve em `dest+1`. A declaração escalar do destino não cobre esse irmão implícito.
+  Sonda no lowering real, banco uniforme e spills: `29db7f60 3000062a 089e87ff 00000000` (F16 RGB,
+  Rd=219, segundo=RZ) é aceita e emite `5c9807800fc700dc`, destino R220, início da reserva nesta configuração.
+  Rd=218 é aceito e Rd=220 já é recusado. Controle isolado contando os dois destinos passa a recusar Rd=219,
+  mantendo os outros resultados. Viola a separação entre registradores do programa e reserva do lowering.
+  **Fecha quando:** toda saída empacotada aceita proteger o span completo na guarda e na declaração de operandos,
+  ou a forma não suportada for recusada explicitamente; testes RGB/RGBA na fronteira, com segundo destino RZ
+  e explícito, precisam falhar ao retirar a proteção. Não é necessário executar GPU para demonstrar a colisão.
+- **[D] S19-D1:** ordem dos operandos de BMSK e SURED 2D-array continuam hipóteses declaradas, sem execução
+  comparativa no hardware. Alternativa: confirmar imagem no Windows nos programas que as usam, como já pedido;
+  os testes atuais conferem a semântica escolhida, não provam a ISA.
+- **Fora do diff:** nenhum bloqueante novo encontrado nas outras famílias ou na dispensa de campos presumidos
+  do PLOP3. As duas recusas restantes continuam explícitas.
+
+**Rodou:** seis cenários direcionados (três na base, três no controle isolado), GCC C++20/O0, fmt local,
+`/workspace/work/review-next/half.cpp`; nenhum código do produto alterado. Conferidos os relatos de 11 casos S19,
+496 nativos, 21 mutações, fingerprint e MSVC. **Não rodou:** suítes/mutações repetidas; GPU e Windows indisponíveis.
+

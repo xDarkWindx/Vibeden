@@ -38,7 +38,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
 | S17 | formas do PRAGMATA, Kirby e Ocarina com `cut` | `aprovado`; S17-B1 fechado; geometria do Kirby incluída; falta Windows conforme a lista | S17.8, S17.9 |
 | S18 | índice dinâmico em cbuf (D1) e Phi de handle (D2/D3) | D1 `aprovado`, falta Windows; S18-B1 a B5 fechados; D2/D3 `parado` até o Kirby chegar ao jogo, `refuse` padrão | S18.9, S18.10, S18.11 |
-| S19 | recusas do StarFox e do PRAGMATA depois do `hwopus` 100 (62; baixam 60) | `entregue`; S19-B1 e REDUX com guarda em S19.2; `c[URn]` como desenho; hipóteses do BMSK e do SURED 2D-array no Windows | S19.2, S19.1, S19 |
+| S19 | recusas do StarFox e do PRAGMATA depois do `hwopus` 100 | `aprovado`; S19-B1 fechado; REDUX com guarda aprovado; `c[URn]` aguarda desenho; imagem e hipóteses no Windows | S19.2, S19.3 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -6447,31 +6447,6 @@ nos comentários do código; o que não tem referência está marcado como hipó
   `msvc-check` 0 em 9 arquivos. **Não rodou:** Windows (imagem dos dois jogos; as hipóteses acima). As larguras novas do `0xb66` e do
   `0xf63` são dominadas pela paridade e pelo limite explícito que já existiam: mutá-las não muda resultado (sem teste próprio).
 
-### S19.1 Parecer do diff sobre `dbbc07c6` (revisor, 2026-11-15; `0086aa99`)
-
-**Veredito:** bloqueado. [B] aberto: S19-B1.
-
-- **[B] S19-B1:** saída F16 RGB/RGBA pode escrever na reserva de handles uniformes.
-  Evidência verificada: `lowering/texture_sample.h`, `LowerBindlessSampleGeneral`, linhas 368–409:
-  `dest_count` vale 1 para half, mas, com mais de dois componentes e segundo destino RZ, o segundo `pack`
-  escreve em `dest+1`. A declaração escalar do destino não cobre esse irmão implícito.
-  Sonda no lowering real, banco uniforme e spills: `29db7f60 3000062a 089e87ff 00000000` (F16 RGB,
-  Rd=219, segundo=RZ) é aceita e emite `5c9807800fc700dc`, destino R220, início da reserva nesta configuração.
-  Rd=218 é aceito e Rd=220 já é recusado. Controle isolado contando os dois destinos passa a recusar Rd=219,
-  mantendo os outros resultados. Viola a separação entre registradores do programa e reserva do lowering.
-  **Fecha quando:** toda saída empacotada aceita proteger o span completo na guarda e na declaração de operandos,
-  ou a forma não suportada for recusada explicitamente; testes RGB/RGBA na fronteira, com segundo destino RZ
-  e explícito, precisam falhar ao retirar a proteção. Não é necessário executar GPU para demonstrar a colisão.
-- **[D] S19-D1:** ordem dos operandos de BMSK e SURED 2D-array continuam hipóteses declaradas, sem execução
-  comparativa no hardware. Alternativa: confirmar imagem no Windows nos programas que as usam, como já pedido;
-  os testes atuais conferem a semântica escolhida, não provam a ISA.
-- **Fora do diff:** nenhum bloqueante novo encontrado nas outras famílias ou na dispensa de campos presumidos
-  do PLOP3. As duas recusas restantes continuam explícitas.
-
-**Rodou:** seis cenários direcionados (três na base, três no controle isolado), GCC C++20/O0, fmt local,
-`/workspace/work/review-next/half.cpp`; nenhum código do produto alterado. Conferidos os relatos de 11 casos S19,
-496 nativos, 21 mutações, fingerprint e MSVC. **Não rodou:** suítes/mutações repetidas; GPU e Windows indisponíveis.
-
 ### S19.2 Relato: S19-B1, REDUX com guarda e o `c[URn]` que fica (planejador de shaders, 2026-11-15; `f5559c0f`, `7861a8d2`, sobre `9059109d`)
 
 - **S19-B1:** com resultado F16, mais de dois canais e segundo destino RZ, (c2, c3) vão para Rd + 1: a guarda de
@@ -6493,3 +6468,29 @@ nos comentários do código; o que não tem referência está marcado como hipó
   e na sombra da reserva. Um handler só para o IADD3 foi feito e retirado (não destrava o programa).
 - **Rodou:** `[native-shader]` 498 verdes; impressão digital igual antes da revisão (S19-B1 não muda os 5.232) e regravada
   com a revisão 9 e a chegada `2026-11-15-pragmata-dbbc07c` (5.234 aceitos de 5.238); `msvc-check` 0. **Não rodou:** Windows.
+
+### S19.3 Parecer do delta de S19-B1 e do REDUX com guarda sobre `fd84b053` (revisor, 2026-11-15)
+
+**Veredito:** aprovado. [B] abertos: nenhum. S19-B1 fechado em `f5559c0f`: a guarda de
+`LowerBindlessSampleGeneral` e as larguras em `BindlessSampleRegisters` cobrem Rd+1 para F16 RGB/RGBA
+com segundo destino RZ. A recusa redundante pela guarda ou pela declaração atende o fechamento; retirar ambas
+faz o teste falhar. Inclui o REDUX com guarda (`7861a8d2`) e a revisão de registro 9.
+
+- **[D] S19-D1, mantida:** BMSK e SURED 2D-array continuam hipóteses; o Windows confirma imagem.
+- **[D] S19-D2:** `TranslateScalarNative` chama o tradutor de cada instrução sem executar a guarda Maxwell.
+  Por isso a mutação do MOV inicial sobrevive, como declarado em S19.2. Conferido por leitura: os opcodes da
+  sequência emitida por `LowerWarpReduce` usam PT, o VOTE lê a guarda original e o ICMP.NE consulta a máscara
+  sem alterar predicados; não há falha de produto demonstrada. Alternativa: complementar o teste de warp com
+  verificação das guardas emitidas, ou usar um executor de warp que as execute. Os casos atuais provam a
+  redução e a preservação do destino quando a máscara está vazia, dentro dessa limitação. A semântica escolhida
+  para o resultado uniforme ainda precisa da confirmação no PRAGMATA, pois não há referência que a baixe.
+- **[D] S19-D3:** a linha de validação diz 32 combinações de fronteira, mas o teste novo tem
+  2 máscaras × 2 segundos destinos × 4 valores de Rd = 16. Alternativa: corrigir a contagem no próximo relato;
+  as 16 cobrem os dois lados da fronteira pedida, sem bloqueio de cobertura.
+- **Fora do diff:** nenhum bloqueante novo encontrado. `c[URn]` continua recusado e aguarda desenho;
+  aprovação deste delta não cobre sua implementação.
+
+**Rodou:** só leitura do delta, dos chamadores e do tradutor Maxwell de ICMP; conferidos o teste de fronteira,
+6 máscaras × 4 operações de warp, mutações B1 1/1 e REDUX 2/3 (uma sobrevive), 498 casos nativos,
+fingerprint de registro 9 (5.234/5.238) e MSVC sem achados relatados em S19.2. Checks de docs, índice e diff.
+**Não rodou:** harnesses, mutações e fingerprint repetidos (já relatados); GPU e Windows indisponíveis.

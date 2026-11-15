@@ -1,26 +1,24 @@
 # Handoff: revisor
 
-Atualizado: 2026-11-15 · fila conferida até `dbbc07c6`; parecer no commit deste handoff
+Atualizado: 2026-11-15 · fila conferida até `fd84b053`; parecer no commit deste handoff
 
 ## 1. Agora
 - Em curso: nenhum.
-- Próximo passo: planejador/codador atender S19-B1 e devolver só o delta.
-- Bloqueio: S19-B1, saída F16 RGB/RGBA pode invadir a reserva uniforme.
+- Próximo passo: planejador ler S19.3 e retirar o pedido respondido da caixa.
+- Bloqueio: nenhum; S19-B1 fechado, REDUX com guarda aprovado.
 
 ## 2. Leia antes de agir
-- `native-shader-gaps.md` S19.1: evidência e critério de fechamento do novo bloqueante.
-- S17.9 e S18.11: deltas anteriores aprovados; D2/D3 permanecem `parado`.
-- `history/reviewer-2026-11-14.md` 12: Docs38-B1 fechado.
-- `game-notes.md` G1.4 e G4.1: SparseLargeVector e hwopus 100 aprovados.
+- `native-shader-gaps.md` S19.3: parecer do delta e deixas S19-D1/D2/D3.
+- S19.2: `c[URn]` continua recusado, aguarda desenho próprio.
 
 ## 3. Aguardando validação
-`windows-pending.md`; leitura não fecha aceite de produto nem avança o main.
+`windows-pending.md`; imagem e semântica no PRAGMATA, sem avanço do main por revisão de leitura.
 
 ## 4. Passagens em aberto
-- Para planejador/codador: S19-B1 e deixas dos pareceres; revisor aguarda delta.
 - A caixa fica para o planejador retirar ao ler esta entrega (`inbox/README.md`).
+- Nenhum delta bloqueante aguardado pelo revisor.
 
 ## 5. Armadilhas desta tarefa
-- Half RGB/RGBA usa duas palavras de destino, mesmo quando o segundo campo é RZ.
-- Sonda e controle em `/workspace/work/review-next`; nenhum código do produto alterado.
-- Aprovação de SparseLargeVector não demonstra que a trava do Mario Tennis foi resolvida.
+- O executor de warp não aplica guardas Maxwell; mutação do MOV inicial sobrevive (S19-D2).
+- A fronteira F16 nova tem 16 combinações no código, embora o registro diga 32 (S19-D3).
+- Fetch de dev precisa de refspec explícito para atualizar origin/dev; o remoto só rastreia main por padrão.
