@@ -10,7 +10,7 @@ parava o Mario Tennis e o Kirby) está em `video-plan.md` 5, com os mesmos rótu
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
-| G1 | Mario Tennis Fever | `aberto`; trava logo depois do `ro` com acessos quase nulos em partidas alternadas (`e2787ab` e `668ad30` sim; `6423987` rodou 43 s a 60 FPS): dependente de tempo, sem causa | G1 (rodada 5) |
+| G1 | Mario Tennis Fever | `entregue`; trava no início com acessos quase nulos em partidas alternadas; correção candidata dos defeitos do `SparseLargeVector` (`cdce9b5d`), causa ainda hipótese | G1 (rodadas 5 e 6) |
 | G1.1 | `CircularBufferSinkInfo::CleanUp` sem ler `DeviceState` | `aprovado`; falta `tests.exe "[audio-sink]"` e o áudio do FE e do Bananza | G1.1 (pedido), G1.2 (relato), G1.3 (parecer) |
 | G2 | Kirby Air Riders | mesmo pânico do V1 aos 41 s; dois programas nativos recusados (`native-shader-gaps.md` S12); `nvmap UnpinHandle: Pin count imbalance` da rodada 1 sem análise de log; palpite de leitura em G2.1 | G2, G2.1 |
 | G3 | StarFox | passou do `LDSMAX` (C1); pânico no `hwopus` 100: G4 | G3, G4 |
@@ -73,6 +73,20 @@ os mesmos acessos quase nulos da rodada 1 logo depois de `ldr:ro RegisterProcess
 (`logs/INDEX.md`) o jogo rodou 43 s a 60 FPS. Nenhum commit entre `e2787ab` e `668ad30` toca CPU, kernel, loader ou serviços:
 não é regressão desta faixa. **Hipótese:** corrida no início do processo (a rodada 2 já sugeria dependência de tempo). **Próximo:**
 uma partida que trave e outra que passe, as duas com `Kernel.SVC:Debug`, para achar a primeira chamada que diverge.
+
+**Rodada 6 (usuário, 2026-11-15; `2912197`, `eden_log.txt` com `Kernel.SVC:Debug`) e correção candidata (`cdce9b5d`).** Verificado no
+traço: o jogo mapeia `0x1145007000`, cria 6 threads de trabalho (núcleos 0 a 5, argumentos em `0x1145007010…`), registra o `ro`
+e, 2 ms depois do último `MapPhysicalMemory`, a thread do núcleo 0 trava um mutex num ponteiro nulo (`WriteExclusive32 @ 0xc =
+0x881f2`, o handle dela); nenhuma SVC falha. O `MapPhysicalMemory` sobreposto (`0x1145024000` depois de `0x1145025000`) é
+tratado certo (`KPageTableBase::MapPhysicalMemory`, lido). O aviso `FakePageFaultHandler … SparseLargeVector` aparece nas **três**
+partidas que travam (`e2787ab`, `668ad30`, `2912197`) e em nenhum outro jogo, mas **6 ms depois** do primeiro acesso nulo nas três:
+correlação, não prova. Defeitos verificados por leitura em `common/sparse_large_vector.{h,cpp}` (herdados do Eden `a3debcf`;
+o Lichii `e30c43d` corrige os três): a região de um vetor liberado nunca sai da lista (compara página com byte); o limite inclui a
+página depois do vetor; `ZeroRegion` descomita páginas da tabela de páginas que o JIT de outro núcleo pode estar lendo. Os três
+levam o tratador a commitar uma página zerada onde não devia. **Rodou:** `tools/sparse-vector-harness` 3 casos (ASan+UBSan),
+mutações 4/4, `msvc-check` 0. **Não rodou:** o ramo `_WIN32` (o tratador) não compila na nuvem, conferido só por leitura; a troca do
+descomitar por zerar não é observável fora do Windows. **O que derruba:** o Mario Tennis travar do mesmo jeito com este build; aí a
+próxima pista é a ordem de execução das threads de trabalho contra a principal.
 
 ### G1.2 Relato: `CircularBufferSinkInfo::CleanUp` (codador, 2026-11-09; `bc26ca3`, base `39f16bb`)
 
