@@ -44,7 +44,7 @@ GROUPS = [
             "memo-matches-address-only": ("if (slot.address == address && slot.size == size) {",
                                           "if (slot.address == address) {"),
             "memo-never-stores": ("        slot.address = address;\n        slot.size = size;\n", ""),
-            "memo-clear-keeps": ("        slots.fill(Slot{});\n", ""),
+            "memo-clear-keeps": ("        table.fill(Slot{});\n", ""),
         },
     },
     {
