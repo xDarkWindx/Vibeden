@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `em implementação` (ajuste entregue e integrado, 15.39 e 15.40; delta do ramo não registrado com o codador); padrão `off` | codador | 15.38, 15.40 |
+| Consumidor de command lists GPU, seção 15 | `entregue` (ajuste 15.39 com o delta de 15.40, integrado até `ed352d6`); padrão `off` | revisor; usuário (Ocarina) | 15.39, 15.40 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
