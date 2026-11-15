@@ -11,7 +11,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
-| Consumidor de command lists GPU, seção 15 | `aprovado` (diff do delta, 15.30; aceite Windows de CL-B5 pendente); padrão `off` desde `ba89719` | planejador/usuário | 15.30 |
+| Consumidor de command lists GPU, seção 15 | `em desenho` (ajuste 15.34: a escrita da CPU apaga a palavra da GPU, como a referência; com o revisor); padrão `off` | revisor | 15.33, 15.34 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1764,3 +1764,39 @@ o produtor) e quanto das ~10.900 positivas/s sobra; se o custo passar de 3%, o f
 - **Próximo:** baixar o custo do Bananza. Primeiro o filtro do Fritchii (15.13 passo 9: só a entrada que começa dentro
   dos dados de um método é candidata, com a conferência na trás das que pularam); se não bastar, a etapa 2 (cópia
   sem dreno). Desenho curto aqui antes do pedido.
+
+### 15.34 Ocarina com o delta e o ajuste que falta: a escrita da CPU apaga a palavra da GPU (planejador, 2026-11-15; rascunho para o revisor; sobre `e2787ab`)
+
+**Rodada (medido, uma partida por braço, `full` nos dois, `e2787ab`):** Ocarina na sacada, `off` 19,4 FPS e imagem certa;
+`cut` 18,1 FPS e **pedras brilhantes** (relato do usuário), ~345 positivas/s, 15 páginas de lista, **~135 escritas da CPU/s
+sobre palavras da GPU** em páginas de lista (escritas de 8 bytes no deslocamento `0x030` de páginas espaçadas, como
+`0x16bdcf030`, `0x16be0d030`). Bananza: `off` 28,0, `cut` 20,2 FPS (o custo de 15.33 se confirma no mesmo nível).
+Regra de sincronização (15.25 item 2): 0/s nos dois.
+
+**Leitura (hipótese forte):** a CPU do jogo reescreve palavras de páginas de lista **depois** da submissão (o limite
+"reuso da CPU", contado e agora com imagem errada). A composição põe nesses bytes a memória atual (nova demais: comando de
+outro quadro) no lugar da cópia da submissão. Com `off`, a cópia é usada e a imagem fica certa.
+
+**A referência trata isso e nós tiramos (verificado em `docs/reference/fritchii-v5.8.4-4f5c531`, `buffer_cache.h`,
+`WriteMemory` → `Nx2NoteListHostWrite` → `Nx2MarkListWords(..., false)`):** uma escrita da CPU aplicada ao cache de
+buffers apaga as palavras inteiras que ela cobre do conjunto "escrito pela GPU" da página de lista; a entrada depois lê
+essas palavras da cópia. É o `Subtract` de 15.23 passo 2, retirado em 15.25 item 6 pela dedução de que o caso não
+divergia; o revisor apontou a diferença em 15.24 ("Referência conferida"). A rodada derruba a dedução de 15.25 item 6:
+**retirada**.
+
+**Ajuste (delta de 15.25, como a referência):**
+1. Uma escrita da CPU **aplicada** ao cache de buffers (`WriteMemory` e `CachedWriteMemory`, os mesmos pontos da
+   referência; não o aviso segurado de `OnCPUWrite` antes de aplicado) que cruza uma **página de lista** tira da
+   proveniência as palavras de 4 bytes **inteiras** que cobre (uma palavra parcial fica). Fora de página de lista, nada.
+2. Só quando algo saiu, a memoização da proveniência é esvaziada (a próxima escrita da GPU na faixa entra de novo).
+   Custo: uma consulta ao conjunto pequeno de páginas de lista por escrita aplicada (CL-D7 fica nesse custo).
+3. O contador de reuso continua contando antes da retirada; o texto passa a dizer que a palavra apagada sai da cópia.
+4. Nada mais muda (marca, corte, dreno, composição, limite de 15.25 item 3).
+
+**Testes (ampliar `gpu-written-lists-harness`):** a sequência da rodada: GPU escreve P, entrada submetida com A0, a CPU
+aplica A1 sobre P depois da submissão, leitura positiva consome A0 da cópia (mutação: não apagar derruba); palavra
+parcial fica; escrita da CPU fora de página de lista não mexe; GPU escreve de novo depois e a composição usa a GPU
+(memo esvaziado; mutação derruba); os casos de 15.21 e 15.24 continuam verdes.
+
+**Aceite:** Ocarina na sacada sem as pedras com `cut`; o resto como 15.25. O custo do Bananza (~28%) segue aberto para o
+filtro de 15.33.
