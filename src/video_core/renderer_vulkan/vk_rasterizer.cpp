@@ -1231,11 +1231,27 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
 
 std::optional<VideoCommon::GpuWrittenList::EntryRead> RasterizerVulkan::ReadGpuWrittenList(
     std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, std::span<const u8> submitted, std::span<u8> out) {
-    // docs/gpu-produced-data-plan.md 15.13 step 5: only the buffer cache, as FlushRegion's BufferCache part.
+    // docs/gpu-produced-data-plan.md 15.13 step 5 with 15.42 and 15.44: only the buffer cache, as FlushRegion's
+    // BufferCache part, in this order: register the entry's pages, apply the held CPU writes, download and compose.
+    u32 new_pages{};
+    {
+        const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
+        std::scoped_lock lock{buffer_cache.mutex};
+        lock_timer.Acquired();
+        new_pages = buffer_cache.RegisterGpuWrittenListPages(chunks);
+    }
+    // 15.42: the held CPU writes go to the host first, or the download puts the GPU's older copy over them in guest
+    // memory, as GPU::Impl::OnCPURead does before its flush; their application (CachedWriteMemory) retires the words
+    // they cover on the pages just registered (15.44, CL-D18). Outside the cache's lock: OnCachedWrites takes it. The
+    // back is drained and sends nothing before this returns (AGENTS.md 4; P0 kept). Writes still in flight are the
+    // limit of gpu-contract-inventory.md 7.1 (CL-D20).
+    gpu.InvalidateGPUCache();
     const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
     std::scoped_lock lock{buffer_cache.mutex};
     lock_timer.Acquired();
-    return buffer_cache.ReadGpuWrittenList(chunks, submitted, out);
+    VideoCommon::GpuWrittenList::EntryRead read = buffer_cache.ReadGpuWrittenList(chunks, submitted, out);
+    read.new_list_pages = new_pages;
+    return read;
 }
 
 bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {

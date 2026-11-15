@@ -2085,16 +2085,20 @@ void BufferCache<P>::NoteGpuReach(DAddr device_addr, u64 size) {
 }
 
 template <class P>
-VideoCommon::GpuWrittenList::EntryRead BufferCache<P>::ReadGpuWrittenList(
-    std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, std::span<const u8> submitted, std::span<u8> out) {
-    VideoCommon::GpuWrittenList::EntryRead result;
-    // The pages become list pages first (the CPU reuse counter and the indicators).
+u32 BufferCache<P>::RegisterGpuWrittenListPages(std::span<const VideoCommon::GpuWrittenList::Chunk> chunks) {
+    // The pages become list pages (the CPU reuse counter, the retirement of 15.36 and the indicators).
     const auto pages = gpu_written_registry.RegisterListPages(chunks);
     if (pages.new_pages != 0 && VideoCommon::BackStats::Enabled()) {
         VideoCommon::BackStats::shared.gpu_lists.known_pages.store(gpu_written_registry.KnownListPages(),
                                                                   std::memory_order_relaxed);
     }
-    result.new_list_pages = pages.new_pages;
+    return pages.new_pages;
+}
+
+template <class P>
+VideoCommon::GpuWrittenList::EntryRead BufferCache<P>::ReadGpuWrittenList(
+    std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, std::span<const u8> submitted, std::span<u8> out) {
+    VideoCommon::GpuWrittenList::EntryRead result;
     // 15.13 step 5(b): the download the cache already has (DownloadBufferMemory: copy, ReadDownload with its wait, the
     // write to guest memory), only what is still dirty.
     for (const VideoCommon::GpuWrittenList::Chunk& chunk : chunks) {

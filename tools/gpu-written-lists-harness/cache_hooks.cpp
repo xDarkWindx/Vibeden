@@ -16,6 +16,8 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -29,6 +31,7 @@
 
 namespace {
 using u8 = std::uint8_t;
+using u32 = std::uint32_t;
 using u64 = std::uint64_t;
 using DAddr = std::uint64_t;
 namespace L = VideoCommon::GpuWrittenList;
@@ -45,9 +48,16 @@ struct StubListCounters {
     std::atomic<u64> retire_searches{};
     std::atomic<u64> retire_removed{};
     std::atomic<u64> retire_ticks{};
+    std::atomic<u64> known_pages{};
+    std::atomic<u64> apply_ticks{};
+};
+struct StubLockCounters {
+    std::atomic<u64> count{};
+    std::atomic<u64> ticks{};
 };
 struct StubShared {
     StubListCounters gpu_lists;
+    StubLockCounters other_locks;
     std::atomic<u64> cpu_write_unregistered{};
     std::atomic<u64> cpu_write_held{};
     std::atomic<u64> cpu_write_written{};
@@ -64,6 +74,16 @@ inline u64 clock = 0;
 inline void Add(std::atomic<u64>& counter, u64 value) {
     counter.fetch_add(value, std::memory_order_relaxed);
 }
+class LockTimer {
+public:
+    explicit LockTimer(StubLockCounters& counters_) : counters{counters_} {}
+    void Acquired() const {
+        Add(counters.count, 1);
+    }
+
+private:
+    StubLockCounters& counters;
+};
 } // namespace VideoCommon::BackStats
 
 namespace VideoCommon::ListDiag {
@@ -172,6 +192,14 @@ struct HookCache {
     void CachedWriteMemory(DAddr device_addr, u64 size);
     bool OnCPUWrite(DAddr device_addr, u64 size);
     void NoteCpuWriteApplied(DAddr device_addr, u64 size);
+    u32 RegisterGpuWrittenListPages(std::span<const VideoCommon::GpuWrittenList::Chunk> chunks);
+    VideoCommon::GpuWrittenList::EntryRead ReadGpuWrittenList(std::span<const VideoCommon::GpuWrittenList::Chunk> chunks,
+                                                              std::span<const u8> submitted, std::span<u8> out);
+    std::mutex mutex;
+    /// BufferCache::DownloadMemory: what is still GPU-modified goes to guest memory.
+    void DownloadMemory(u64 address, u64 size) {
+        Download(address, size);
+    }
 
     // The test's side.
     /// A GPU write under a mark: the host bytes, GPU-modified, recorded (as MarkWrittenBuffer -> NoteGpuWrite).
@@ -245,6 +273,51 @@ struct HookCache {
 };
 
 using Ranges = std::vector<std::pair<u64, u64>>;
+
+/// The rasterizer around the positive read (15.44): the real RasterizerVulkan::ReadGpuWrittenList, with a stand-in for
+/// Tegra::GPU whose InvalidateGPUCache gathers the dirty manager and applies each range as OnCachedWrites does (the
+/// cache's lock, CachedWriteMemory). It fails a check, instead of deadlocking, when called with the lock held.
+struct HookRasterizer {
+    struct Gpu {
+        HookCache& cache;
+        Core::GPUDirtyMemoryManager& manager;
+        u64 applications{};
+        Ranges applied;
+        void InvalidateGPUCache() {
+            ++applications;
+            const bool lock_free = cache.mutex.try_lock();
+            CHECK(lock_free); // OnCachedWrites takes the cache's lock: the caller must not hold it
+            if (!lock_free) {
+                return;
+            }
+            std::function<void(PAddr, std::size_t)> callback = [&](PAddr address, std::size_t size) {
+                applied.emplace_back(address, size);
+                cache.CachedWriteMemory(address, size);
+            };
+            manager.Gather(callback);
+            cache.mutex.unlock();
+        }
+    };
+    HookCache& buffer_cache;
+    Gpu gpu;
+
+    HookRasterizer(HookCache& cache, Core::GPUDirtyMemoryManager& manager) : buffer_cache{cache}, gpu{cache, manager, 0, {}} {}
+
+    std::optional<VideoCommon::GpuWrittenList::EntryRead> ReadGpuWrittenList(
+        std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, std::span<const u8> submitted, std::span<u8> out);
+
+    /// The positive read of one entry at [address, + size).
+    std::vector<u8> Read(u64 address, u64 size, const std::vector<u8>& submitted, u32* new_pages = nullptr) {
+        const L::Chunk chunk{0, address, size};
+        std::vector<u8> out(size);
+        const auto read = ReadGpuWrittenList(std::span<const L::Chunk>{&chunk, 1}, submitted, out);
+        REQUIRE(read.has_value());
+        if (new_pages) {
+            *new_pages = read->new_list_pages;
+        }
+        return out;
+    }
+};
 
 #include "cache_hooks_extracted.inc"
 
@@ -431,4 +504,73 @@ TEST_CASE("cache hooks: a CPU write over a region with no buffer retires too (15
     REQUIRE_FALSE(c.CpuWrite(manager, command, {0xA1, 0xA1, 0xA1, 0xA1}));
     CHECK(c.Provenance(page, Page) == Ranges{{page, command}, {command + 4, page + Page}});
     CHECK(c.Read(command, 8, submitted)[0] == 0x61);
+}
+
+TEST_CASE("cache hooks: the positive read applies held CPU writes before the download, on a known page (15.42)",
+          "[gpu-written-hooks]") {
+    // A list page modified by the GPU (not downloaded); the entry submitted with A0; the CPU writes A1 after the
+    // submission, held (guest memory already has A1). The positive read applies it first: guest memory ends with A1
+    // (the download does not put the GPU's older copy over it) and the entry takes A0 from the copy in that word.
+    for (const auto grain : {Core::DirtyGrain::B4, Core::DirtyGrain::B64}) {
+        INFO("grain " << (grain == Core::DirtyGrain::B4 ? 4 : 64));
+        HookCache c;
+        Core::GPUDirtyMemoryManager manager{grain, false};
+        HookRasterizer rasterizer{c, manager};
+        const u64 page = HookCache::Base;
+        const u64 command = page + 0x30;
+        c.RegisterListPage(page); // known from an earlier entry
+        c.guest[HookCache::At(command)] = 0xA0;
+        c.GpuWrite(command + 0x40, {0x61}, page, Page); // the GPU's word elsewhere on the page; host[command] stale
+        c.host[HookCache::At(command)] = 0x55;
+        const auto submitted = c.Snapshot(command, 0x48);
+        REQUIRE(c.CpuWrite(manager, command, {0xA1, 0xA1, 0xA1, 0xA1}));
+        u32 new_pages = 9;
+        const auto words = rasterizer.Read(command, 0x48, submitted, &new_pages);
+        CHECK(rasterizer.gpu.applications == 1);
+        CHECK(c.guest[HookCache::At(command)] == 0xA1); // A1 kept in guest memory
+        CHECK(words[0] == 0xA0);                         // the copy in the retired word
+        CHECK(words[0x40] == 0x61);                      // the GPU's word from memory
+        CHECK(new_pages == 0);
+    }
+}
+
+TEST_CASE("cache hooks: the first positive read of a page registers it before applying, and retires as a known page "
+          "(15.44, CL-D18)",
+          "[gpu-written-hooks]") {
+    HookCache c;
+    Core::GPUDirtyMemoryManager manager{Core::DirtyGrain::B4, false};
+    HookRasterizer rasterizer{c, manager};
+    const u64 page = HookCache::Base;
+    const u64 command = page + 0x30;
+    c.guest[HookCache::At(command)] = 0xA0;
+    c.GpuWrite(command + 0x40, {0x61}, page, Page);
+    c.host[HookCache::At(command)] = 0x55;
+    const auto submitted = c.Snapshot(command, 0x48);
+    REQUIRE(c.CpuWrite(manager, command, {0xA1, 0xA1, 0xA1, 0xA1}));
+    REQUIRE_FALSE(c.gpu_written_registry.IsListPage(page)); // not a list page yet
+    u32 new_pages = 0;
+    const auto words = rasterizer.Read(command, 0x48, submitted, &new_pages);
+    CHECK(new_pages == 1);
+    CHECK(rasterizer.gpu.applied == Ranges{{command, 4}});
+    CHECK(c.guest[HookCache::At(command)] == 0xA1);
+    CHECK(words[0] == 0xA0);
+    CHECK(words[0x40] == 0x61);
+}
+
+TEST_CASE("cache hooks: a positive read with nothing held applies an empty lot and composes as before",
+          "[gpu-written-hooks]") {
+    // The controls of CL-B9: no CPU write, the GPU's word comes from memory after the download.
+    HookCache c;
+    Core::GPUDirtyMemoryManager manager{Core::DirtyGrain::B4, false};
+    HookRasterizer rasterizer{c, manager};
+    const u64 page = HookCache::Base;
+    const u64 command = page + 0x30;
+    c.guest[HookCache::At(command)] = 0xA0;
+    const auto submitted = c.Snapshot(command, 4);
+    c.GpuWrite(command, {0xA1}, page, Page);
+    const auto words = rasterizer.Read(command, 4, submitted);
+    CHECK(rasterizer.gpu.applications == 1);
+    CHECK(rasterizer.gpu.applied.empty());
+    CHECK(words[0] == 0xA1);
+    CHECK(c.Provenance(page, Page) == Ranges{{page, page + Page}});
 }

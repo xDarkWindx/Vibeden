@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Mutation check of the CPU write hooks of buffer_cache.h (docs/gpu-produced-data-plan.md 15.36 with 15.38), on the
+"""Mutation check of the CPU write hooks of buffer_cache.h (docs/gpu-produced-data-plan.md 15.36 with 15.38) and of the
+order of the positive read in vk_rasterizer.cpp (15.42 with 15.44), on the
 bodies extract_hooks.py copies into cache_hooks.cpp. Each mutation is one exact replacement in a copy of the real
 buffer_cache.h (found exactly once, or the executor stops with exit 2); the copy is extracted, built at -O2 and run.
 A mutant is killed only by Catch2 assertion failures (exit code > 0 with "FAILED:" in the output and no signal); a
@@ -60,6 +61,21 @@ EXTRA = {
                                        "    NoteCpuWriteApplied(device_addr, size);\n    tmp_buffer.resize_destructive(size);\n"),
 }
 
+# 15.42 with 15.44 (CL-D19): the order of RasterizerVulkan::ReadGpuWrittenList, mutated in a copy of the real
+# vk_rasterizer.cpp.
+APPLY = "    gpu.InvalidateGPUCache();\n"
+RASTERIZER_MUTATIONS = {
+    "no-apply-before-download": (APPLY + "    const VideoCommon::BackStats::LockTimer", "    const VideoCommon::BackStats::LockTimer"),
+    "apply-before-register": ("    u32 new_pages{};\n    {\n", "    gpu.InvalidateGPUCache();\n    u32 new_pages{};\n    {\n"),
+    "apply-under-the-lock": ("    lock_timer.Acquired();\n    VideoCommon::GpuWrittenList::EntryRead read",
+                             "    lock_timer.Acquired();\n    gpu.InvalidateGPUCache();\n    VideoCommon::GpuWrittenList::EntryRead read"),
+    "new-pages-not-reported": ("read.new_list_pages = new_pages;", "read.new_list_pages = 0 * new_pages;"),
+}
+# apply-before-register and apply-under-the-lock move the call: the original one goes.
+RASTERIZER_EXTRA = {"apply-before-register": (APPLY + "    const VideoCommon::BackStats::LockTimer", "    const VideoCommon::BackStats::LockTimer"),
+                    "apply-under-the-lock": (APPLY + "    const VideoCommon::BackStats::LockTimer", "    const VideoCommon::BackStats::LockTimer")}
+RASTERIZER = ROOT / "src" / "video_core" / "renderer_vulkan" / "vk_rasterizer.cpp"
+
 OUT = Path(os.environ.get("GPU_WRITTEN_LISTS_MUTANTS_OUT",
                           Path(os.environ.get("TMPDIR", "/tmp")) / "gpu-written-lists-mutants")) / "hooks"
 
@@ -72,14 +88,16 @@ def replace_once(text, old, new, name):
     return text.replace(old, new)
 
 
-def build_and_run(source_text, label):
+def build_and_run(source_text, rasterizer_text, label):
     work = OUT / label
     work.mkdir(parents=True, exist_ok=True)
     cache = work / "buffer_cache.h"
     cache.write_text(source_text)
+    rasterizer = work / "vk_rasterizer.cpp"
+    rasterizer.write_text(rasterizer_text)
     inc = work / "cache_hooks_extracted.inc"
-    subprocess.run([sys.executable, "-I", str(HERE / "extract_hooks.py"), str(cache), str(inc)], check=True,
-                   stdout=subprocess.DEVNULL)
+    subprocess.run([sys.executable, "-I", str(HERE / "extract_hooks.py"), str(cache), str(rasterizer), str(inc)],
+                   check=True, stdout=subprocess.DEVNULL)
     binary = work / "hooks"
     build = subprocess.run([os.environ.get("CXX", "g++"), "-I", str(ROOT / "tools" / "list-diag-harness" / "stub"),
                             "-I", str(work), "-pthread", "-std=c++20", "-Wall", "-Wextra", "-Werror",
@@ -103,23 +121,29 @@ def build_and_run(source_text, label):
 
 def main():
     argv = sys.argv[1:]
-    unknown = set(argv) - set(MUTATIONS)
+    unknown = set(argv) - set(MUTATIONS) - set(RASTERIZER_MUTATIONS)
     if unknown:
         print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
         sys.exit(2)
     original = CACHE.read_text()
-    code, failed = build_and_run(original, "control")
+    original_rasterizer = RASTERIZER.read_text()
+    code, failed = build_and_run(original, original_rasterizer, "control")
     print(f"== control (no mutation): exit {code}, {len(failed)} failed assertions")
     if code != 0:
         print("EXECUTOR ERROR: the control fails", file=sys.stderr)
         sys.exit(2)
     survived = []
-    for name in argv or list(MUTATIONS):
-        old, new = MUTATIONS[name]
-        text = replace_once(original, old, new, name)
-        if name in EXTRA:
-            text = replace_once(text, *EXTRA[name], name)
-        code, failed = build_and_run(text, name)
+    for name in argv or list(MUTATIONS) + list(RASTERIZER_MUTATIONS):
+        text, rasterizer_text = original, original_rasterizer
+        if name in MUTATIONS:
+            text = replace_once(text, *MUTATIONS[name], name)
+            if name in EXTRA:
+                text = replace_once(text, *EXTRA[name], name)
+        else:
+            rasterizer_text = replace_once(rasterizer_text, *RASTERIZER_MUTATIONS[name], name)
+            if name in RASTERIZER_EXTRA:
+                rasterizer_text = replace_once(rasterizer_text, *RASTERIZER_EXTRA[name], name)
+        code, failed = build_and_run(text, rasterizer_text, name)
         if code == 0:
             print(f"== {name}: SURVIVED")
             survived.append(name)

@@ -306,10 +306,15 @@ public:
 
     void DownloadMemory(DAddr device_addr, u64 size);
 
-    /// docs/gpu-produced-data-plan.md 15.13 step 5 with 15.15: the words of a command list entry in a page the GPU wrote.
-    /// The entry's pages become list pages, the entry is downloaded (DownloadMemory) and composed (gpu_written_list.h):
-    /// the copy from the submission (`submitted`, empty when there is none) with the provenance's bytes from memory.
-    /// Called under the cache's lock by the front with the back drained (AGENTS.md 4), or by the only GPU thread.
+    /// docs/gpu-produced-data-plan.md 15.44 (CL-D18): the pages of a positive entry become list pages, before the held CPU
+    /// writes are applied, so that their application retires on a first read as on a known page. Returns the new pages.
+    /// Under the cache's lock, by the front with the back drained (AGENTS.md 4) or by the only GPU thread.
+    u32 RegisterGpuWrittenListPages(std::span<const VideoCommon::GpuWrittenList::Chunk> chunks);
+
+    /// docs/gpu-produced-data-plan.md 15.13 step 5 with 15.15: the words of a command list entry in a page the GPU wrote,
+    /// after RegisterGpuWrittenListPages and the application of the held CPU writes (15.42): the entry is downloaded
+    /// (DownloadMemory) and composed (gpu_written_list.h): the copy from the submission (`submitted`, empty when there is
+    /// none) with the provenance's bytes from memory. Same lock and threads as RegisterGpuWrittenListPages.
     VideoCommon::GpuWrittenList::EntryRead ReadGpuWrittenList(std::span<const VideoCommon::GpuWrittenList::Chunk> chunks,
                                                               std::span<const u8> submitted, std::span<u8> out);
 

@@ -8,7 +8,8 @@
 # src/tests/video_core/gpu_written_registry.cpp (video_core/buffer_cache/gpu_written_registry.h, with the real
 # Common::RangeSet). -O2 and ASan+UBSan with _GLIBCXX_ASSERTIONS, in the declared order and in random
 # order with the seeds 11 and 12. Then cache_hooks.cpp: the real CPU write hooks of buffer_cache.h (WriteMemory,
-# CachedWriteMemory, OnCPUWrite, NoteCpuWriteApplied; copied unchanged by extract_hooks.py) on a stand-in cache, with the
+# CachedWriteMemory, OnCPUWrite, NoteCpuWriteApplied, and the positive read of 15.44 with RasterizerVulkan's order;
+# copied unchanged by extract_hooks.py) on a stand-in cache, with the
 # real registry, Compose and Core::GPUDirtyMemoryManager at the grains 4 and 64 (15.36 with 15.38; the stub of
 # core/device_memory_manager.h is the list-diag harness's). It does not cover the split, the DmaPusher, the rasterizer's
 # wrappers nor the rest of the buffer cache.
@@ -40,7 +41,8 @@ echo "== cases: $total listed"
 
 hooks_src=${GPU_WRITTEN_LISTS_CACHE:-"$here/../../src/video_core/buffer_cache/buffer_cache.h"}
 rm -f -- "${out:?}/cache_hooks_extracted.inc" "${out:?}/hooks" "${out:?}/hooks-asan"
-python3 -I "$here/extract_hooks.py" "$hooks_src" "$out/cache_hooks_extracted.inc"
+hooks_rasterizer=${GPU_WRITTEN_LISTS_RASTERIZER:-"$here/../../src/video_core/renderer_vulkan/vk_rasterizer.cpp"}
+python3 -I "$here/extract_hooks.py" "$hooks_src" "$hooks_rasterizer" "$out/cache_hooks_extracted.inc"
 hooks_common="-I $here/../list-diag-harness/stub -I $out -pthread $common"
 echo "== build: cache hooks, -O2"
 $CXX $hooks_common -O2 "$here/cache_hooks.cpp" -lCatch2Main -lCatch2 -o "$out/hooks"
