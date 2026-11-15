@@ -1776,6 +1776,11 @@ Parei por: fim da entrega.
 - **Grão 64:** o coletor junta as duas escritas da página (0x30 e 0x51) numa faixa só, `(page, 0x80)`; o caso confere isso.
 - **União por página do `gpu.cpp`:** não coberta; junta faixas já alinhadas ao grão, então as palavras inteiras não mudam.
 
+- **Delta de 15.40 (codador, 2026-11-15; `3f5fcd4..ed352d6`):** o ramo `!is_dirty` do `OnCPUWrite` chama
+  `NoteCpuWriteApplied` antes do `return false`. Ganchos 7 casos / 316.169 asserções (caso novo: região sem buffer,
+  escrita depois da submissão, consome a cópia), puros 40 / 13.004.027, nos dois builds e três ordens; `hooks_mutants.py`
+  11 de 11 (nova: `no-retire-on-unregistered-write`), controle 0; msvc-check 1 arquivo, 0 achados.
+
 ### 15.40 Leitura da entrega pelo planejador (2026-11-15; sobre `40d3653`, integrado no `dev`)
 
 Veredito: correto no que faz; falta um ramo. **Integração:** os três commits de código entraram no `dev` reescritos só na

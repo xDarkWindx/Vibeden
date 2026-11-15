@@ -4,8 +4,8 @@ Atualizado: 2026-11-15 · branch `coder-cl-cpu-retire` no commit deste handoff
 
 ## 1. Agora
 
-- Em curso: nenhum. Ajuste das command lists (escrita da CPU aplicada retira palavras da GPU) entregue em
-  `gpu-produced-data-plan.md` 15.39, branch `coder-cl-cpu-retire`.
+- Em curso: nenhum. Delta 15.40 das command lists (ramo sem buffer do `OnCPUWrite` retira) entregue no acréscimo a
+  `gpu-produced-data-plan.md` 15.39, branch `coder-cl-unregistered`.
 - Próximo passo: nenhum.
 
 ## 2. Leia antes de agir
@@ -19,7 +19,7 @@ Atualizado: 2026-11-15 · branch `coder-cl-cpu-retire` no commit deste handoff
 
 ## 4. Passagens em aberto
 
-Entregas já feitas e ainda sem revisão do diff: `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); ajuste das command lists GPU (`gpu-produced-data-plan.md` 15.39, `f2250d1..3f9f82b`).
+Entregas já feitas e ainda sem revisão do diff: `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); ajuste das command lists GPU (`gpu-produced-data-plan.md` 15.39, `f2250d1..3f9f82b` e o delta `ed352d6`).
 
 ## 5. Armadilhas desta tarefa
 
