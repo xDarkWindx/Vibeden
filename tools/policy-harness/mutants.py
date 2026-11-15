@@ -25,6 +25,7 @@ CWO = "video_core/renderer_vulkan/compute_write_order.h"
 NAF = "video_core/engines/native_acquire_fences.h"
 PCO = "video_core/renderer_vulkan/pipeline_cache_owner.h"
 HWA = "video_core/held_write_answer.h"
+GMI = "video_core/renderer_vulkan/guest_memory_import.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -169,6 +170,17 @@ MUTATIONS = [
     ("gmi-projection-reads-macro", REGISTRY, r'resolution\.selected\[18\]\.mode == 1;', 'resolution.selected[17].mode == 1;'),
     ("gmi-probe-classified-compat", REGISTRY, r'\{"probe", "experimental",', '{"probe", "compat",'),
     ("gmi-probe-note-missing", REGISTRY, r'"experiment: diagnostic only; imports the emulated physical memory as a buffer once at start-up to see whether the "\n     "driver accepts it, then destroys it; nothing renders from it"', '""'),
+    # guest_memory_import (docs/unified-memory-plan.md 4), the pure decisions of the probe.
+    ("gmi-type-ignores-host-visible", GMI, r'if \(\(property_flags\[i\] & kHostVisibleBit\) != 0\) \{', 'if (false) {'),
+    ("gmi-type-union-not-intersection", GMI, r'buffer_type_bits & pointer_type_bits', 'buffer_type_bits | pointer_type_bits'),
+    ("gmi-type-highest-index", GMI, r'if \(!first\) \{', 'if (true) {'),
+    ("gmi-type-host-visible-bit", GMI, r'kHostVisibleBit = 0x2;', 'kHostVisibleBit = 0x4;'),
+    ("gmi-import-ignores-pointer", GMI, r'\(static_cast<std::uint64_t>\(pointer\) & \(alignment - 1\)\) == 0 &&', '(static_cast<void>(pointer), true) &&'),
+    ("gmi-import-ignores-size", GMI, r'&& \(size & \(alignment - 1\)\) == 0;', '&& true;'),
+    ("gmi-import-accepts-empty", GMI, r'alignment & \(alignment - 1\)\) != 0 \|\| size == 0', 'alignment & (alignment - 1)) != 0'),
+    ("gmi-import-accepts-non-power-of-two", GMI, r'\|\| \(alignment & \(alignment - 1\)\) != 0', ''),
+    ("gmi-diff-off-by-one", GMI, r'while \(i < size && a\[i\] == b\[i\]\)', 'while (i + 1 < size && a[i] == b[i])'),
+    ("gmi-block-sizes-64-is-32", GMI, r'std::uint64_t\{64\} << 20', 'std::uint64_t{32} << 20'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),
@@ -245,6 +257,7 @@ def compile_binary(directory):
                str(ROOT / "src/tests/video_core/native_acquire_fences.cpp"),
                str(ROOT / "src/tests/video_core/pipeline_cache_owner.cpp"),
                str(ROOT / "src/tests/video_core/held_write_answer.cpp"),
+               str(ROOT / "src/tests/video_core/guest_memory_import.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)
