@@ -442,8 +442,15 @@ inline constexpr RegisterOperand SharedLoadRegisters[]{Dst(16, &MemoryWidthCount
 // STL and LDL: data at 32 (a pair or a quad for the wide STL) or Rd, the address in Ra.
 inline constexpr RegisterOperand LocalStoreRegisters[]{Src(32, &LocalMemoryCount), Src(24)};
 inline constexpr RegisterOperand LocalLoadRegisters[]{Dst(16, &LocalMemoryCount), Src(24)};
-inline constexpr RegisterOperand GlobalLoadRegisters[]{Dst(16, &MemoryWidthCount), Src(24, &AddressPairCount)};
-inline constexpr RegisterOperand GlobalStoreRegisters[]{Src(32, &MemoryWidthCount), Src(24, &AddressPairCount)};
+/// LDG and STG with a uniform base (0x981, 0x986): Ra is a pair only with bit 90 (the descriptor form sets it too), as
+/// LowerGlobalLoad and LowerGlobalStore read it; bit 72 (.E) does not make it one. Counting it by bit 72 refused
+/// Kirby Air Riders' LDG [UR + R235] as a pair crossing a quartet (the Lichii, nx2 e30c43dc register_pressure.h, counts
+/// it by bit 90 too).
+inline u32 UniformBaseAddressCount(const Instruction& insn) {
+    return insn.Bits(90, 1) ? 2 : 1;
+}
+inline constexpr RegisterOperand GlobalLoadRegisters[]{Dst(16, &MemoryWidthCount), Src(24, &UniformBaseAddressCount)};
+inline constexpr RegisterOperand GlobalStoreRegisters[]{Src(32, &MemoryWidthCount), Src(24, &UniformBaseAddressCount)};
 // ATOMG: result in Rd, data at 32; the address is a uniform pair.
 inline constexpr RegisterOperand GlobalAtomicRegisters[]{Dst(16), Src(32)};
 // RED: address pair in Ra (Ra is RZ with a uniform address), data at 32 (a pair for the 64-bit types, which the
@@ -471,7 +478,7 @@ inline constexpr std::array MemoryHandlers{
     HandlerEntry{.opcode = 0x988, .handler = &LowerSharedMemory, .registers = Declare(SharedStoreRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x381, .handler = &LowerGlobalLoad, .registers = Declare(GlobalLoadPairRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x981, .handler = &LowerGlobalLoad, .registers = Declare(GlobalLoadRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0x386, .handler = &LowerGlobalStore, .registers = Declare(GlobalStoreRegisterAddressRegisters)},
+    HandlerEntry{.opcode = 0x386, .handler = &LowerGlobalStore, .registers = Declare(GlobalStoreRegisterAddressRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x986, .handler = &LowerGlobalStore, .registers = Declare(GlobalStoreRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x387, .handler = &LowerLocalMemory, .registers = Declare(LocalStoreRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x983, .handler = &LowerLocalMemory, .forms = LocalLoadForms, .registers = Declare(LocalLoadRegisters, Shadow::Borrow)},

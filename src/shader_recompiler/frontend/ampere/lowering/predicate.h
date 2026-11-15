@@ -315,8 +315,8 @@ inline constexpr RegisterOperand PredicatesToRegisterRegisters[]{Dst(16), Src(24
 inline constexpr RegisterOperand RegisterToPredicatesRegisters[]{Src(24)};
 
 inline constexpr std::array PredicateHandlers{
-    HandlerEntry{.opcode = 0x20b, .handler = &LowerSetPredicate, .registers = Declare(SetPredicateRegisters)},
-    HandlerEntry{.opcode = 0x80b, .handler = &LowerSetPredicate, .registers = Declare(SetPredicateOneRegisters)},
+    HandlerEntry{.opcode = 0x20b, .handler = &LowerSetPredicate, .registers = Declare(SetPredicateRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x80b, .handler = &LowerSetPredicate, .registers = Declare(SetPredicateOneRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa0b, .handler = &LowerSetPredicate, .registers = Declare(SetPredicateOneRegisters)},
     HandlerEntry{.opcode = 0xc0b, .handler = &LowerSetPredicate, .forms = FloatSetPredicateUniformForms, .registers = Declare(SetPredicateOneRegisters)},
     HandlerEntry{.opcode = 0x20c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateRegisterForms, .registers = Declare(CompareRegisterRegisters, Shadow::Borrow)},
@@ -326,7 +326,7 @@ inline constexpr std::array PredicateHandlers{
     HandlerEntry{.opcode = 0x81c, .handler = &LowerPredicateLogic, .registers = NoRegisters},
     HandlerEntry{.opcode = 0x89c, .handler = &LowerUniformPredicateAnd, .registers = NoRegisters},
     HandlerEntry{.opcode = 0x803, .handler = &LowerPredicatesToRegister, .registers = Declare(PredicatesToRegisterRegisters)},
-    HandlerEntry{.opcode = 0x804, .handler = &LowerRegisterToPredicates, .registers = Declare(RegisterToPredicatesRegisters)},
+    HandlerEntry{.opcode = 0x804, .handler = &LowerRegisterToPredicates, .registers = Declare(RegisterToPredicatesRegisters, Shadow::Borrow)},
     // No ISA row (S16.13): the fields LowerUniformPredicateToRegister compares (Rd, Ra = 63, 32-63 = 1, 64-95 = bit 91).
     HandlerEntry{.opcode = 0x883, .handler = &LowerUniformPredicateToRegister,
                  .own = {{0xffffffffU, 0x00000001U, 0x08000000U, 0xfffffe00U}, "UP2UR (no ISA row)"}, .registers = NoRegisters},

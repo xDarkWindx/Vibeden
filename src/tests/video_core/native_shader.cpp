@@ -4490,6 +4490,23 @@ TEST_CASE("Native bindless array 2D fetch and sample split (layer, x | y, handle
     }
 }
 
+TEST_CASE("Native LEA with a negated Rb computes Ra << s - Rb", "[native-shader]") {
+    // Kirby Air Riders 1175569500@50: 6a027211 8000006a 078e18ff, R2 = LEA R106, -R106, 3 (R106 * 7).
+    const std::array<Native, 2> input{{{{0x6a027211, 0x8000006a, 0x078e18ff, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (const u32 value : {10U, 0U, 0x80000001U}) {
+        ScalarNativeMachine machine;
+        machine.regs[106] = value;
+        machine.Execute(block);
+        REQUIRE(machine.regs[2] == static_cast<u32>((value << 3) - value));
+    }
+    auto absolute = input;
+    absolute[0].words[1] |= 0x40000000U; // |Rb| stays refused
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(absolute));
+}
+
 TEST_CASE("Native bindless mipmap level query reads the coordinates from Ra and the handle from Rb", "[native-shader]") {
     // Kirby Air Riders 1384761d00@4050: 0c12736a 68000010 000002ff, R18 = TMML.B cube (R12, R13, R14), handle R16, G.
     const std::array<Native, 2> input{{{{0x0c12736a, 0x68000010, 0x000002ff, 0}}, VertexTransform.back()}};
@@ -4510,6 +4527,69 @@ TEST_CASE("Native bindless mipmap level query reads the coordinates from Ra and 
     }
     REQUIRE(queries == 1);
     REQUIRE(writes == std::vector<u32>{18});
+}
+
+// Forms whose registers may sit in the reserve (Shadow::Borrow), with Kirby Air Riders words that name such registers;
+// UR16 = UR4 * 5 first drops the reserve to R200, as the attribute load case does. The machine keeps a high guest
+// register at 256 + its number (the copies of the shadowing go through the second bank).
+static constexpr Native ReserveAtR200{{(4U << 24) | (16U << 16) | 0x78a4U, 5, 0x0f8e023f, 0}};
+static u32& HighRegister(ScalarNativeMachine& machine, u32 reg) {
+    return machine.regs[reg >= 200 ? 256 + reg : reg];
+}
+
+TEST_CASE("Native forms borrow low registers for operands in the reserve", "[native-shader]") {
+    const std::array<u32, 3> word = GENERATE(
+        std::array<u32, 3>{0x13e57208, 0x000000f0, 0x06800000}, // FSEL R229
+        std::array<u32, 3>{0xe900720b, 0x000000dd, 0x03f16000}, // FSETP R233, R221
+        std::array<u32, 3>{0x04de7212, 0x00000009, 0x078e3cff}, // LOP3 R222
+        std::array<u32, 3>{0x00107305, 0x000000e7, 0x0021f000}, // F2I from R231
+        std::array<u32, 3>{0x00b77307, 0x000000e4, 0x00205000}, // FRND from R228
+        std::array<u32, 3>{0x9a007386, 0x000000c9, 0x0010a900}, // STG from R201
+        std::array<u32, 3>{0xefef7423, 0x3f000000, 0x000100f0}, // FFMA R239, R239, imm, R240
+        std::array<u32, 3>{0xe2007804, 0x00000018, 0x00001000}, // R2P from R226
+        std::array<u32, 3>{0xdc00780b, 0x3c23d70a, 0x03f14000}, // FSETP R220, imm
+        std::array<u32, 3>{0xec117817, 0x00000001, 0x07800200}, // SHF/IMNMX family: R236
+        std::array<u32, 3>{0xe3bd7823, 0x3c8efa35, 0x000100b1}, // FFMA R227, imm, R177
+        std::array<u32, 3>{0xf8f87a10, 0x00001000, 0x07f9e0ff}, // IADD3 R248 + c[0][0x40]
+        std::array<u32, 3>{0xb9dc7820, 0x42700000, 0x00410000}, // FMUL R220 = R185 * 60
+        std::array<u32, 3>{0x00e87805, 0x00000000, 0x0001ff00}, // CS2R R232:R233 = 0
+        std::array<u32, 3>{0xebeb7981, 0x00000004, 0x081ea900}); // LDG R235 = [UR4 + R235], Ra one register
+    INFO("word " << std::hex << word[0]);
+    const std::array<Native, 3> input{{ReserveAtR200, {{word[0], word[1], word[2], 0}}, VertexTransform.back()}};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input, {}, true);
+    INFO("error=" << lowered.error);
+    REQUIRE(lowered);
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block, true);
+}
+
+TEST_CASE("Native shadowed FMUL, CS2R and LDG keep their values through the borrowed registers", "[native-shader]") {
+    const u32 form = GENERATE(0U, 1U, 2U);
+    const std::array<u32, 3> words[]{{0xb9dc7820, 0x42700000, 0x00410000},
+                                     {0x00e87805, 0x00000000, 0x0001ff00},
+                                     {0xebeb7981, 0x00000004, 0x081ea900}};
+    const std::array<Native, 3> input{{ReserveAtR200, {{words[form][0], words[form][1], words[form][2], 0}},
+                                       VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block, true);
+    ScalarNativeMachine machine;
+    machine.regs[216 + 4] = 0x1000; // UR4:UR5, the LDG base
+    machine.regs[216 + 5] = 0x2;
+    for (u32 reg = 0; reg < 200; ++reg) machine.regs[reg] = 0x5000 + reg;
+    HighRegister(machine, 185) = std::bit_cast<u32>(2.0f);
+    HighRegister(machine, 220) = HighRegister(machine, 232) = HighRegister(machine, 233) = 0xdead;
+    HighRegister(machine, 235) = 0x10;
+    HighRegister(machine, 236) = 0xbeef; // the LDG must not read it
+    machine.global[0x2'0000'1010ULL] = 0x77;
+    const auto before = machine.regs;
+    machine.Execute(block);
+    if (form == 0) REQUIRE(HighRegister(machine, 220) == std::bit_cast<u32>(120.0f));
+    if (form == 1) REQUIRE((HighRegister(machine, 232) == 0 && HighRegister(machine, 233) == 0));
+    if (form == 2) REQUIRE(HighRegister(machine, 235) == 0x77);
+    // The borrowed low registers come back as they were.
+    for (u32 reg = 0; reg < 200; ++reg) REQUIRE(machine.regs[reg] == before[reg]);
 }
 
 TEST_CASE("Native uniform-handle mipmap level query reads the cube coordinates and the uniform handle", "[native-shader]") {

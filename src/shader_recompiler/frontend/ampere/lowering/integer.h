@@ -239,15 +239,19 @@ inline Outcome LowerLea(Context& ctx) {
              (u64{target} << 8) | (u64{ScratchC} << 20) | (u64{7} << 39) | (u64{1} << 49));
         return Outcome::Lowered;
     }
+    // 0x211's bit 63 negates Rb (LEA Rd, Ra, -Rb, s: Kirby Air Riders 6a027211 8000006a 078e18ff, R2 = R106 * 8 -
+    // R106), Maxwell ISCADD's neg_b at bit 48; ported from zortos293/lichii nx2 e30c43dc (case 0x211). Bit 62 (|Rb|)
+    // stays refused.
     if (ctx.insn.Bits(72, 1) || ctx.insn.Bits(74, 1) || ctx.insn.Bits(80, 1) || ctx.insn.Bits(81, 3) != 7 ||
-        (ctx.opcode == 0x211 && ctx.insn.Bits(62, 2))) return ctx.Fail("native LEA carry/high mode");
+        (ctx.opcode == 0x211 && ctx.insn.Bits(62, 1))) return ctx.Fail("native LEA carry/high mode");
     // Only the register form names a register at 32 (0x811 has its immediate there).
     u32 b = ScratchB;
     if (ctx.opcode == 0xc11) b = ctx.Operand(1, false);
     else if (ctx.opcode == 0x811) ctx.MovImm(ScratchB, ctx.insn.words[1]);
     else b = ctx.Reg(32);
     ctx.Emit(ctx.Base(MaxwellOp::IScaddRegister) | (u64{ctx.Reg(24)} << 8) |
-         (u64{b} << 20) | (u64{ctx.insn.Bits(75, 5)} << 39));
+         (u64{b} << 20) | (u64{ctx.insn.Bits(75, 5)} << 39) |
+         (u64{ctx.opcode == 0x211 ? ctx.insn.Bits(63, 1) : 0U} << 48));
     return Outcome::Lowered;
 }
 
@@ -450,18 +454,18 @@ inline constexpr RegisterOperand IntegerDestinationRegisters[]{Dst(16)};
 inline constexpr std::array IntegerHandlers{
     HandlerEntry{.opcode = 0x210, .handler = &LowerIntegerAdd3, .registers = Declare(IntegerRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x810, .handler = &LowerIntegerAdd3, .registers = Declare(IntegerImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0xa10, .handler = &LowerIntegerAdd3, .registers = Declare(IntegerTwoAndThirdRegisters)},
+    HandlerEntry{.opcode = 0xa10, .handler = &LowerIntegerAdd3, .registers = Declare(IntegerTwoAndThirdRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xc10, .handler = &LowerIntegerAdd3, .registers = Declare(IntegerTwoAndThirdRegisters)},
     HandlerEntry{.opcode = 0xa11, .handler = &LowerLeaConstantBase, .registers = Declare(LeaConstantBaseRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x211, .handler = &LowerLea, .forms = LeaRegisterForms, .registers = Declare(IntegerRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x811, .handler = &LowerLea, .forms = LeaImmediateForms, .registers = Declare(IntegerTwoAndThirdRegisters)},
     HandlerEntry{.opcode = 0xc11, .handler = &LowerLea, .registers = Declare(IntegerTwoAndThirdRegisters)},
-    HandlerEntry{.opcode = 0x212, .handler = &LowerLogic3, .registers = Declare(IntegerThreeRegisters)},
+    HandlerEntry{.opcode = 0x212, .handler = &LowerLogic3, .registers = Declare(IntegerThreeRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x812, .handler = &LowerLogic3, .registers = Declare(IntegerImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa12, .handler = &LowerLogic3, .forms = Logic3ConstantForms, .registers = Declare(IntegerTwoAndThirdRegisters)},
     HandlerEntry{.opcode = 0xc12, .handler = &LowerLogic3, .forms = Logic3UniformForms, .registers = Declare(IntegerTwoAndThirdRegisters)},
     HandlerEntry{.opcode = 0x217, .handler = &LowerIntegerMinMax, .registers = Declare(IntegerTwoRegisters)},
-    HandlerEntry{.opcode = 0x817, .handler = &LowerIntegerMinMax, .registers = Declare(IntegerOneRegisters)},
+    HandlerEntry{.opcode = 0x817, .handler = &LowerIntegerMinMax, .registers = Declare(IntegerOneRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa17, .handler = &LowerIntegerMinMax, .forms = IntegerMinMaxConstantForms, .registers = Declare(IntegerOneRegisters)},
     HandlerEntry{.opcode = 0xc17, .handler = &LowerIntegerMinMax, .forms = IntegerMinMaxUniformForms, .registers = Declare(IntegerOneRegisters)},
     HandlerEntry{.opcode = 0x213, .handler = &LowerIntegerAbsolute, .registers = Declare(AbsoluteRegisterRegisters, Shadow::Borrow)},
@@ -471,7 +475,7 @@ inline constexpr std::array IntegerHandlers{
     HandlerEntry{.opcode = 0x807, .handler = &LowerSelect, .forms = SelectImmediateForms, .registers = Declare(SelectImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa07, .handler = &LowerSelect, .forms = SelectConstantForms, .registers = Declare(IntegerOneRegisters)},
     HandlerEntry{.opcode = 0xc07, .handler = &LowerSelect, .forms = SelectUniformForms, .registers = Declare(IntegerOneRegisters)},
-    HandlerEntry{.opcode = 0x208, .handler = &LowerSelect, .registers = Declare(IntegerTwoRegisters)},
+    HandlerEntry{.opcode = 0x208, .handler = &LowerSelect, .registers = Declare(IntegerTwoRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x808, .handler = &LowerSelect, .registers = Declare(SelectImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa08, .handler = &LowerSelect, .forms = FloatSelectConstantForms, .registers = Declare(IntegerOneRegisters)},
 };

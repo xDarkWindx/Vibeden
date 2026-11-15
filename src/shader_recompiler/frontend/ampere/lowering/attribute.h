@@ -272,7 +272,7 @@ inline constexpr std::array AttributeHandlers{
                  .own = {{0x0000ffffU, 0xffffffffU, 0x07fe6000U, 0xfffffe00U}, "CSMTEST (no ISA row)"}, .registers = NoRegisters},
     HandlerEntry{.opcode = 0x919, .handler = &LowerSpecialRegister, .registers = Declare(SpecialRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x9c3, .handler = &LowerSpecialRegister, .registers = NoRegisters},
-    HandlerEntry{.opcode = 0x805, .handler = &LowerSpecialRegisterPair, .registers = Declare(RegisterPairDestinationRegisters)},
+    HandlerEntry{.opcode = 0x805, .handler = &LowerSpecialRegisterPair, .registers = Declare(RegisterPairDestinationRegisters, Shadow::Borrow)},
 };
 
 } // namespace Shader::Ampere::Lowering
