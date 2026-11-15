@@ -46,7 +46,7 @@ desenho fechado, não decide escopo, e para em lacuna de contrato. O fluxo de ca
 - **Procure antes de construir e de pesquisar**, nesta ordem: `docs/findings.md`, `docs/code-index.md`,
   `tools/README.md`, os casos de teste da área (inclusive tags ocultas `[.…]`), `docs/env-switches.md`, os forks pela
   ponta mais nova (4). Achou parecido: amplie em commit próprio, não crie paralelo. Diga na entrega o que reaproveitou.
-- **Uma linha por entrega e por rodada** em `docs/history/validation-log.md` (só se acrescenta, até 500 bytes, escrita
+- **Uma linha por entrega e por rodada** em `docs/history/validation-log.md` (só se acrescenta, até 600 bytes, escrita
   depois do último rebase): commit, item, o que rodou com contagem, **o que não rodou e por quê**, onde está o detalhe.
   Commits pequenos, compiláveis, um efeito cada, para o `git bisect`.
 
