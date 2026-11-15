@@ -23,6 +23,7 @@
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
 #include "video_core/back_thread_stats.h"
 #include "shader_recompiler/index_program.h"
+#include "video_core/texture_cache/cbuf_array_read.h"
 #include "video_core/texture_cache/buffer_texture_record.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
@@ -681,7 +682,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             // S18 D1: a word past the bound constant buffer reads as 0, as the hardware's out-of-range constant
             // read (and the SPIR-V backend's bounded dynamic read) gives; an array index never reads past it.
             const auto word_in = [&](u32 bank, u32 word_offset, GPUVAddr word_addr) -> u32 {
-                return u64{word_offset} + sizeof(u32) <= cbufs[bank].size ? read_handle_word(word_addr) : 0U;
+                return VideoCommon::CbufArrayRead::WordInside(word_offset, cbufs[bank].size) ? read_handle_word(word_addr)
+                                                                                           : 0U;
             };
             if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&> ||
                           std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
@@ -972,21 +974,19 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             }
             // S18 D1: only the bytes inside the bound constant buffer are read; the rest of the array reads as 0, as the
             // hardware's out-of-range constant read gives (an array of 1024 elements over a smaller buffer, the FE).
-            const auto inside = [&](u32 bank, u32 offset) -> u64 {
-                const u64 size = cbufs[bank].size;
-                return offset >= size ? 0 : std::min<u64>(span, size - offset);
+            cbuf_words.resize(desc.has_secondary ? span * 2 : span);
+            const auto read_from = [&](GPUVAddr base) {
+                return [&, base](u64, u8* dst, u64 bytes) { gpu_memory->ReadBlockUnsafe(base, dst, bytes); };
             };
-            const u64 primary_bytes = inside(desc.cbuf_index, desc.cbuf_offset);
-            const u64 secondary_bytes = desc.has_secondary ? inside(desc.secondary_cbuf_index, desc.secondary_cbuf_offset) : 0;
-            cbuf_words.assign(desc.has_secondary ? span * 2 : span, 0);
-            if (primary_bytes != 0) {
-                gpu_memory->ReadBlockUnsafe(primary, cbuf_words.data(), primary_bytes);
-            }
-            if (desc.has_secondary && secondary_bytes != 0) {
-                gpu_memory->ReadBlockUnsafe(secondary, cbuf_words.data() + span, secondary_bytes);
+            u64 past_bound = VideoCommon::CbufArrayRead::ReadBlock(std::span(cbuf_words.data(), span), desc.cbuf_offset,
+                                                                   cbufs[desc.cbuf_index].size, read_from(primary));
+            if (desc.has_secondary) {
+                past_bound += VideoCommon::CbufArrayRead::ReadBlock(std::span(cbuf_words.data() + span, span),
+                                                                    desc.secondary_cbuf_offset,
+                                                                    cbufs[desc.secondary_cbuf_index].size, read_from(secondary));
             }
             if (stats) {
-                compact_stats.cbuf_past_bound_bytes += (span - primary_bytes) + (desc.has_secondary ? span - secondary_bytes : 0);
+                compact_stats.cbuf_past_bound_bytes += past_bound;
             }
             auto cached = std::ranges::find(buffer_texture_handles, &desc, &BufferTextureHandles::desc);
             if (cached != buffer_texture_handles.end() && cached->cacheable &&

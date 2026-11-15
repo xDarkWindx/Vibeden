@@ -21,7 +21,7 @@ out=${CLEAR_COVER_OUT:-"${TMPDIR:-/tmp}/clear-cover-harness"}
 mkdir -p "$out"
 
 CXX=${CXX:-g++}
-src="$here/../../src/tests/video_core/clear_cover.cpp $here/../../src/tests/video_core/discarded_ranges.cpp $here/../../src/tests/video_core/alias_cover.cpp"
+src="$here/../../src/tests/video_core/cbuf_array_read.cpp $here/../../src/tests/video_core/clear_cover.cpp $here/../../src/tests/video_core/discarded_ranges.cpp $here/../../src/tests/video_core/alias_cover.cpp"
 common="-std=c++20 -Wall -Wextra -Werror -I $here/../../src"
 libs="-lCatch2Main -lCatch2"
 

@@ -162,6 +162,16 @@ RANGES_MUTATIONS = {
     "published-never-touches": ("    return it != ranges.end() && it->first < end;", "    return it != ranges.end() && it->first < end && false;"),
 }
 
+CBUF_REL = "video_core/texture_cache/cbuf_array_read.h"
+
+# S18-B3: the bounded reads of constant buffer texture arrays.
+CBUF_MUTATIONS = {
+    "word-past-bound-read": ("    return offset + sizeof(std::uint32_t) <= bound_size;", "    return true;"),
+    "block-reads-past-bound": ("    return std::min<std::uint64_t>(span, (bound_size - offset) & ~std::uint64_t{3});", "    return span;"),
+    "block-copies-partial-word": ("(bound_size - offset) & ~std::uint64_t{3});", "(bound_size - offset));"),
+    "tail-not-zeroed": ("    std::memset(out.data() + inside, 0, out.size() - inside);\n", ""),
+}
+
 ALIAS_REL = "video_core/texture_cache/alias_cover.h"
 # D1 (docs/ocarina-walk-design.md 9.2): every condition of the cover predicate and of the size table.
 ALIAS_MUTATIONS = {
@@ -220,7 +230,7 @@ ALIAS_MUTATIONS = {
 
 if __name__ == "__main__":
     argv = sys.argv[1:]
-    unknown = set(argv) - set(MUTATIONS) - set(RANGES_MUTATIONS) - set(ALIAS_MUTATIONS)
+    unknown = set(argv) - set(MUTATIONS) - set(RANGES_MUTATIONS) - set(ALIAS_MUTATIONS) - set(CBUF_MUTATIONS)
     if unknown:
         print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
         sys.exit(2)
@@ -229,6 +239,7 @@ if __name__ == "__main__":
         (HEADER_REL, "clear_cover.cpp", "[clear-cover]", MUTATIONS, "clear", "clear cover mutants"),
         (RANGES_REL, "discarded_ranges.cpp", "[discarded-ranges]", RANGES_MUTATIONS, "ranges", "discarded ranges mutants"),
         (ALIAS_REL, "alias_cover.cpp", "[alias-cover]", ALIAS_MUTATIONS, "alias", "alias cover mutants"),
+        (CBUF_REL, "cbuf_array_read.cpp", "[cbuf-array-read]", CBUF_MUTATIONS, "cbuf", "cbuf array read mutants"),
     )
     for rel, test, tag, mutations, directory, label in groups:
         selected = [name for name in argv if name in mutations]

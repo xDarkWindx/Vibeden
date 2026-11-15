@@ -12,6 +12,7 @@
 #include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
 
+#include "video_core/texture_cache/cbuf_array_read.h"
 #include "video_core/renderer_vulkan/pipeline_helper.h"
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
@@ -199,7 +200,7 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
         const GPUVAddr addr{cbufs[desc.cbuf_index].Address() + offset};
         // S18 D1: a word past the bound constant buffer reads as 0, as the hardware's out-of-range constant read gives.
         const auto word_in = [&](u32 bank, u32 word_offset, GPUVAddr word_addr) -> u32 {
-            return u64{word_offset} + sizeof(u32) <= cbufs[bank].size ? gpu_memory.Read<u32>(word_addr) : 0U;
+            return VideoCommon::CbufArrayRead::WordInside(word_offset, cbufs[bank].size) ? gpu_memory.Read<u32>(word_addr) : 0U;
         };
         if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&> ||
                       std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {

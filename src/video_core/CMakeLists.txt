@@ -294,6 +294,7 @@ add_library(video_core STATIC
     texture_cache/alias_cover.h
     texture_cache/depth_color_conversion.h
     texture_cache/bc_transcode.h
+    texture_cache/cbuf_array_read.h
     texture_cache/clear_cover.h
     texture_cache/discard_watch.h
     texture_cache/discarded_ranges.h
