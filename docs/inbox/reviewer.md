@@ -13,4 +13,4 @@ Já rodou, não repetir: as contagens de S17.8, S18.9 e a linha de 2026-11-15 em
 Resposta: modelo 4.4 de `docs/handoff-template.md`, como S17.7/S18.8; a resposta é o commit do parecer.
 ```
 
-A seguir: o diff do `hwopus` 100 (`c8629891`, `964dabf7`; relato `game-notes.md` G4; classe localizada, uma revisão; porte em bloco do Lichii `e30c43d`, com os desvios declarados em G4) e o `3926f48c` (`tools/msvc-check`); o `cdce9b5d` (`SparseLargeVector`, relato `game-notes.md` G1 rodada 6; classe localizada; porte do Lichii `e30c43d`).
+A seguir: o diff do `hwopus` 100 (`c8629891`, `964dabf7`; relato `game-notes.md` G4; classe localizada, uma revisão; porte em bloco do Lichii `e30c43d`, com os desvios declarados em G4) e o `3926f48c` (`tools/msvc-check`); o `cdce9b5d` (`SparseLargeVector`, relato `game-notes.md` G1 rodada 6; classe localizada; porte do Lichii `e30c43d`). Depois: o diff do S19 (relato `native-shader-gaps.md` S19; classe localizada por família, mais o `Registers::presumed`, que toca a decisão de sombra; porte do Lichii `e30c43d` com desvios e duas hipóteses declarados).

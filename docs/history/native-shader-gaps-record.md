@@ -4806,3 +4806,72 @@ mas o desenho não fecha os dois casos abaixo. São achados de leitura, não res
 `docs-check`, `code-index --check` e `git diff --check`. Reaproveitados os índices e harnesses existentes.
 **Não rodou:** IR, fingerprint, mutações, sanitizers e MSVC-check (desenho sem código novo; nenhuma contagem anterior
 foi reexecutada); jogo/A-B dependem do Windows. Sem afirmação de resultado visual. Próximos ids: S18-B3/D4.
+
+<!-- moved from docs/native-shader-gaps.md -->
+
+### S17.1 Relato (sessão do usuário, sem papel separado; `24783c9..63b7a42`, sobre `6210d7b`)
+
+**Origem.** Log `20261114-235538_Main_play_e2787ab` (Kirby, Mario Tennis, StarFox e PRAGMATA com dump ligado) e o zip
+`dump.zip` do usuário (2.457 programas nativos: Bananza, Kirby, Pokopia, PRAGMATA, Mario Tennis; 445 `rejected_at`). Antes,
+o zip do repositório inteiro passava no lowering atual (3.202 de 3.202) e na tradução para IR (1.719 de 1.855 `.ash`; as
+136 falhas são `.env` ausente ou antigo, nenhuma do tradutor).
+
+**O que entrou** (uma família por linha; palavras reais nos testes de `native_shader.cpp`):
+- `0xb9b` SUST, dimensão 2 (1D array, numeração de imagem do SM70); PRAGMATA `1ae3649100@90`. `texture_fetch.h`, `LowerSurfaceStore`.
+- `0xf60` TEX.UR, dimensão 2 (3D, numeração de textura que o `0xb60` já decodifica); PRAGMATA `1ae1c05100@7c0`.
+- `0x9a8` e `0x3a8` ATOMG com deslocamento imediato (+4, −8) no campo de 20 bits do ATOM do Maxwell, e o `0x3a8` com dado
+  RZ; Kirby, 361 programas. `memory.h`, `GlobalAtomicOffset`.
+- `0x387`/`0x983` STL e LDL de 64 e 128 bits, emitidos palavra a palavra (memória local é da lane); LDL cujo endereço é
+  um dos destinos escreve essa palavra por último. `memory.h`, `LowerLocalMemory`.
+- `0x950` RET: cópia do link por `IMAD.MOV.U32 Rret, RZ, RZ, Rlink` e metade alta zerada por `IMAD.MOV`, além de `MOV`
+  e `MOV32I`; 48 programas. `control_scope.h`, `LowerReturn`.
+- `0x3a1` MATCH com destino P6 (o P6 de rascunho não é salvo/restaurado quando ele é o destino); 13 programas.
+- `0x361` TEX bindless 2D com 3 ou 4 canais e segundo destino; `0xf60` 2D com referência de profundidade ou LOD
+  explícito (layout TEXS 2D_DC/2D_LL, meta do TEX.B na ordem handle, LOD, referência) e cube com LOD explícito (meta em
+  R246/R247, como o 3D LL do `0xb60`); `0xf63` com o bit 90; `0xf69` TMML com handle uniforme (sem linha na tabela de
+  ISA; irmão uniforme do `0xb69`, mapeado ao `TMML (b)`). **Hipótese declarada:** a leitura de `0xf69` como TMML.UR vem
+  do padrão dos opcodes irmãos e dos campos, não de fonte da codificação.
+
+**Resultado.** Dump novo: recusados 3 → 441 de 445 aceitos no lowering; todos os nativos 2.451 de 2.457. Sobram `0x367`
+(TLD bindless, 2, sem handler), 2 recusas da reserva (`0x805` com destino R232, `0x820` com R220) e 2 capturas `brx` do
+Bananza com `0x34e`. Aceitar não prova a tradução (AGENTS 8): a imagem é do Windows.
+
+**Rodou:** `ir_suite` com os 13 casos novos ou ampliados; `[native-shader]` 387 casos, 386 verdes, e "Compute ballot
+reduction…" falha igual na base `f2250d1` (precisa do backend ligado; já no registro); 12 + 4 mutações, todas derrubam
+caso; `fingerprint.sh check` OK, lowering dos 3.202 programas idêntico (sem bump de revisão: o que era recusado não tinha
+registro em cache); `msvc-check` 0 achados. **Não rodou:** Windows; SPIR-V dos programas novos (não há `.env` deles no zip
+do repositório); o dump novo **não** entrou no `shaders.zip` (já em 33,9 MB, acima do teto de ~30 MiB; decisão com o usuário).
+
+### S17.3 Relato: porte do `0x367` e do TEX.B array 2D, e o dump no zip (sessão do usuário, 2026-11-15; `218620f`)
+
+- **Porte direto** do `zortos293/lichii` `nx2` `e30c43d` (`lower_to_maxwell.h`, `case 0x367` e o caminho geral do TEX
+  para o `0x361`): `texture_fetch.h` `LowerBindlessTexelFetch` e o ramo ARRAY_2D de `texture_sample.h`
+  `LowerBindlessCubeSample`. Valores (camada, x | y, handle), coordenadas em R250.., handle em R246. **Palavras Maxwell
+  idênticas às do Lichii** nas quatro palavras reais. Diferença nossa: os destinos também ficam abaixo de R246, como os
+  operandos. Só a forma pedida (implícito ou LZ; sem offsets, profundidade, LOD explícito nem meio-float).
+- **Dump novo:** 443 de 445 recusados passam a baixar; sobram as 2 da reserva (o Lichii as aceita: próximo item).
+- **Zip:** a chegada `2026-11-15-jogos-e2787ab` entrou inteira (teto de 50 MiB pelo usuário; 48,8 MiB). Com os `.env`
+  novos, a impressão digital (`fingerprint.sh write`) cobre 2.941 programas, 2.837 com módulo SPIR-V: **todos os
+  programas das chegadas novas traduzem e emitem** (Kirby, Bananza, Pokopia, PRAGMATA, Mario Tennis); os 104 sem módulo
+  são os antigos do Ocarina sem `.env` atual, como antes. No lowering, 5.631 de 5.633.
+- **Rodou:** caso novo "Native bindless array 2D fetch and sample…" (3 formas, 21 asserções); mutações 6/6;
+  `fingerprint.sh check` OK antes da troca do zip e `write` depois; `msvc-check` 0 achados. **Não rodou:** Windows.
+
+### S17.4 Relato: a segunda leva do dia (sessão do usuário, 2026-11-15; `c3c3fbb5`, `8d52635f`)
+
+- **Lowering, os 5 que sobravam** (o Lichii `e30c43d` aceitava todos): `0x36a` TMML.B (handle em Rb, porte do caminho
+  comum com o `0xf69` no Lichii); `0x211` LEA com −Rb (bit 63 → `neg_b` do ISCADD, porte); e as recusas da reserva. Estas
+  vinham de formas sem `Shadow::Borrow`; liberadas 14 (`0x805`, `0x820`, `0xa10`, `0x212`, `0x823`, `0x307`, `0x80b`,
+  `0x817`, `0x305`, `0x20b`, `0x208`, `0x423`, `0x804`, `0x386`), cada uma com a lista de operandos igual à do irmão que
+  já emprestava e à da tabela do Lichii (`register_pressure.h`). E o LDG/STG com base em UR (`0x981`, `0x986`) declarava Ra
+  como par pelo bit 72, embora o lowering leia Ra+1 só com o bit 90: a declaração passou ao bit 90, como lê o lowering
+  e como conta o Lichii. Resultado: os dois dumps do dia sem nenhuma recusa no lowering; o zip inteiro 5.153 de 5.153.
+- **Cache:** a impressão digital antes da troca do zip mudou só nos 2 programas antes recusados (nenhum aceito mudou),
+  então não houve bump de `RECORD_REVISION`: programa recusado não tem registro em cache.
+- **Rodou:** 4 casos novos (LEA por valor; TMML.B; empréstimo nas 15 palavras reais com a reserva em R200; FMUL, CS2R e
+  LDG por valor através do empréstimo, com os registradores baixos devolvidos intactos); mutações 17/17;
+  `[native-shader]` 470 casos verdes (sem os 2 que pedem o que não liga na nuvem); `msvc-check` 0; impressão digital
+  regravada com o zip podado. **Não rodou:** Windows.
+- **Tradução a IR:** 60 fragmentos do Kirby falham no texture pass (S18); o Lichii traduz os 70 do grupo
+  (`tools/native-ir-diff`). Os 726 `.ash` do jogo de Switch 1 não são lidos pelo caso capturado (formato Maxwell).
+

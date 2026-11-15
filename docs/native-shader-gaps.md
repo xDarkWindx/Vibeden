@@ -36,8 +36,9 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
-| S17 | formas do PRAGMATA, Kirby e Ocarina com `cut` | `entregue`; delta de S17-B1 e geometria do Kirby em S17.8; folhagem do Ocarina com `cut` certa no Windows | S17.8, S17.7 |
+| S17 | formas do PRAGMATA, Kirby e Ocarina com `cut` | `entregue`; delta de S17-B1 e geometria do Kirby em S17.8; folhagem do Ocarina com `cut` certa no Windows; S17.1, S17.3 e S17.4 no registro | S17.8, S17.7 |
 | S18 | índice dinâmico em cbuf (D1) e Phi de handle (D2/D3) | `entregue`; delta de S18-B3 (S18.9) e fechamento de S18-B4/B5 (S18.10: D2/D3 `parado` até o Kirby chegar ao jogo, `refuse` padrão) | S18.9, S18.10 |
+| S19 | recusas do StarFox e do PRAGMATA depois do `hwopus` 100 (62; baixam 60) | `entregue`; diff ao revisor; hipóteses do BMSK e do SURED 2D-array no Windows | S19 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -6137,39 +6138,6 @@ pelo codador e pelo planejador; sem suspeita nova, não repetidos. Sem build rea
 
 ## S17. Recusas do PRAGMATA e do Kirby Air Riders (2026-11-15; pedido do usuário: "implemente sem me perguntar")
 
-### S17.1 Relato (sessão do usuário, sem papel separado; `24783c9..63b7a42`, sobre `6210d7b`)
-
-**Origem.** Log `20261114-235538_Main_play_e2787ab` (Kirby, Mario Tennis, StarFox e PRAGMATA com dump ligado) e o zip
-`dump.zip` do usuário (2.457 programas nativos: Bananza, Kirby, Pokopia, PRAGMATA, Mario Tennis; 445 `rejected_at`). Antes,
-o zip do repositório inteiro passava no lowering atual (3.202 de 3.202) e na tradução para IR (1.719 de 1.855 `.ash`; as
-136 falhas são `.env` ausente ou antigo, nenhuma do tradutor).
-
-**O que entrou** (uma família por linha; palavras reais nos testes de `native_shader.cpp`):
-- `0xb9b` SUST, dimensão 2 (1D array, numeração de imagem do SM70); PRAGMATA `1ae3649100@90`. `texture_fetch.h`, `LowerSurfaceStore`.
-- `0xf60` TEX.UR, dimensão 2 (3D, numeração de textura que o `0xb60` já decodifica); PRAGMATA `1ae1c05100@7c0`.
-- `0x9a8` e `0x3a8` ATOMG com deslocamento imediato (+4, −8) no campo de 20 bits do ATOM do Maxwell, e o `0x3a8` com dado
-  RZ; Kirby, 361 programas. `memory.h`, `GlobalAtomicOffset`.
-- `0x387`/`0x983` STL e LDL de 64 e 128 bits, emitidos palavra a palavra (memória local é da lane); LDL cujo endereço é
-  um dos destinos escreve essa palavra por último. `memory.h`, `LowerLocalMemory`.
-- `0x950` RET: cópia do link por `IMAD.MOV.U32 Rret, RZ, RZ, Rlink` e metade alta zerada por `IMAD.MOV`, além de `MOV`
-  e `MOV32I`; 48 programas. `control_scope.h`, `LowerReturn`.
-- `0x3a1` MATCH com destino P6 (o P6 de rascunho não é salvo/restaurado quando ele é o destino); 13 programas.
-- `0x361` TEX bindless 2D com 3 ou 4 canais e segundo destino; `0xf60` 2D com referência de profundidade ou LOD
-  explícito (layout TEXS 2D_DC/2D_LL, meta do TEX.B na ordem handle, LOD, referência) e cube com LOD explícito (meta em
-  R246/R247, como o 3D LL do `0xb60`); `0xf63` com o bit 90; `0xf69` TMML com handle uniforme (sem linha na tabela de
-  ISA; irmão uniforme do `0xb69`, mapeado ao `TMML (b)`). **Hipótese declarada:** a leitura de `0xf69` como TMML.UR vem
-  do padrão dos opcodes irmãos e dos campos, não de fonte da codificação.
-
-**Resultado.** Dump novo: recusados 3 → 441 de 445 aceitos no lowering; todos os nativos 2.451 de 2.457. Sobram `0x367`
-(TLD bindless, 2, sem handler), 2 recusas da reserva (`0x805` com destino R232, `0x820` com R220) e 2 capturas `brx` do
-Bananza com `0x34e`. Aceitar não prova a tradução (AGENTS 8): a imagem é do Windows.
-
-**Rodou:** `ir_suite` com os 13 casos novos ou ampliados; `[native-shader]` 387 casos, 386 verdes, e "Compute ballot
-reduction…" falha igual na base `f2250d1` (precisa do backend ligado; já no registro); 12 + 4 mutações, todas derrubam
-caso; `fingerprint.sh check` OK, lowering dos 3.202 programas idêntico (sem bump de revisão: o que era recusado não tinha
-registro em cache); `msvc-check` 0 achados. **Não rodou:** Windows; SPIR-V dos programas novos (não há `.env` deles no zip
-do repositório); o dump novo **não** entrou no `shaders.zip` (já em 33,9 MB, acima do teto de ~30 MiB; decisão com o usuário).
-
 ### S17.2 Comparação com o Lichii (sessão do usuário, 2026-11-15; `zortos293/lichii` `nx2` `e30c43d`, a ponta do dia)
 
 **Método.** `tools/native-lowering-diff/run.sh` sobre os 445 recusados do dump novo, e cada palavra real de S17.1 baixada
@@ -6190,39 +6158,6 @@ commitado). Aceitação: nós 441, o Lichii 442.
 **O que só o Lichii recusa, fora das formas novas:** 2 programas do Kirby (`11cc8d9a00`, `11cc8dba00`) com "no
 unconditional EXIT" e o erro um passo depois do fim do arquivo, embora a última instrução seja um EXIT incondicional;
 **hipótese:** artefato do dump cortado logo após o EXIT, no lado do Lichii. Não investigado.
-
-### S17.3 Relato: porte do `0x367` e do TEX.B array 2D, e o dump no zip (sessão do usuário, 2026-11-15; `218620f`)
-
-- **Porte direto** do `zortos293/lichii` `nx2` `e30c43d` (`lower_to_maxwell.h`, `case 0x367` e o caminho geral do TEX
-  para o `0x361`): `texture_fetch.h` `LowerBindlessTexelFetch` e o ramo ARRAY_2D de `texture_sample.h`
-  `LowerBindlessCubeSample`. Valores (camada, x | y, handle), coordenadas em R250.., handle em R246. **Palavras Maxwell
-  idênticas às do Lichii** nas quatro palavras reais. Diferença nossa: os destinos também ficam abaixo de R246, como os
-  operandos. Só a forma pedida (implícito ou LZ; sem offsets, profundidade, LOD explícito nem meio-float).
-- **Dump novo:** 443 de 445 recusados passam a baixar; sobram as 2 da reserva (o Lichii as aceita: próximo item).
-- **Zip:** a chegada `2026-11-15-jogos-e2787ab` entrou inteira (teto de 50 MiB pelo usuário; 48,8 MiB). Com os `.env`
-  novos, a impressão digital (`fingerprint.sh write`) cobre 2.941 programas, 2.837 com módulo SPIR-V: **todos os
-  programas das chegadas novas traduzem e emitem** (Kirby, Bananza, Pokopia, PRAGMATA, Mario Tennis); os 104 sem módulo
-  são os antigos do Ocarina sem `.env` atual, como antes. No lowering, 5.631 de 5.633.
-- **Rodou:** caso novo "Native bindless array 2D fetch and sample…" (3 formas, 21 asserções); mutações 6/6;
-  `fingerprint.sh check` OK antes da troca do zip e `write` depois; `msvc-check` 0 achados. **Não rodou:** Windows.
-
-### S17.4 Relato: a segunda leva do dia (sessão do usuário, 2026-11-15; `c3c3fbb5`, `8d52635f`)
-
-- **Lowering, os 5 que sobravam** (o Lichii `e30c43d` aceitava todos): `0x36a` TMML.B (handle em Rb, porte do caminho
-  comum com o `0xf69` no Lichii); `0x211` LEA com −Rb (bit 63 → `neg_b` do ISCADD, porte); e as recusas da reserva. Estas
-  vinham de formas sem `Shadow::Borrow`; liberadas 14 (`0x805`, `0x820`, `0xa10`, `0x212`, `0x823`, `0x307`, `0x80b`,
-  `0x817`, `0x305`, `0x20b`, `0x208`, `0x423`, `0x804`, `0x386`), cada uma com a lista de operandos igual à do irmão que
-  já emprestava e à da tabela do Lichii (`register_pressure.h`). E o LDG/STG com base em UR (`0x981`, `0x986`) declarava Ra
-  como par pelo bit 72, embora o lowering leia Ra+1 só com o bit 90: a declaração passou ao bit 90, como lê o lowering
-  e como conta o Lichii. Resultado: os dois dumps do dia sem nenhuma recusa no lowering; o zip inteiro 5.153 de 5.153.
-- **Cache:** a impressão digital antes da troca do zip mudou só nos 2 programas antes recusados (nenhum aceito mudou),
-  então não houve bump de `RECORD_REVISION`: programa recusado não tem registro em cache.
-- **Rodou:** 4 casos novos (LEA por valor; TMML.B; empréstimo nas 15 palavras reais com a reserva em R200; FMUL, CS2R e
-  LDG por valor através do empréstimo, com os registradores baixos devolvidos intactos); mutações 17/17;
-  `[native-shader]` 470 casos verdes (sem os 2 que pedem o que não liga na nuvem); `msvc-check` 0; impressão digital
-  regravada com o zip podado. **Não rodou:** Windows.
-- **Tradução a IR:** 60 fragmentos do Kirby falham no texture pass (S18); o Lichii traduz os 70 do grupo
-  (`tools/native-ir-diff`). Os 726 `.ash` do jogo de Switch 1 não são lidos pelo caso capturado (formato Maxwell).
 
 ### S17.5 Relato: as recusas do Ocarina com `cut` (planejador de shaders, 2026-11-15; `2de63a61`, sobre `0e301762`)
 
@@ -6524,3 +6459,43 @@ fingerprint e mutações repetidos; Vulkan/MSVC/jogo/A-B dependem do Windows. O 
 - **Testes quando D3 sair de `parado`:** os de S18.3 para D3, mais o controle de S18-B4 e o de S18-D5; mutações uma
   por regra, inclusive uma que descarte braço de cbuf. **O que derruba este fechamento:** um programa de jogo de
   referência que hoje recuse com o motivo de S18.1 G2 (o `parado` passaria a custar imagem num jogo que roda).
+
+## S19. Recusas do StarFox e do PRAGMATA depois do `hwopus` 100 (planejador de shaders, 2026-11-15; pedido do usuário: o `user.zip`, "implemente sem me perguntar mais nada")
+
+**Estado:** `entregue` (`0086aa99`); diff ao revisor. **Problema (medido, `native-lowering-diff` sobre a chegada `2026-11-15-starfox-pragmata`):**
+62 nativos recusados, 15 famílias; o Lichii `e30c43d` aceita 32 e o Fritchii `4f5c531` 31. Agora baixam 60. Origem de cada forma
+nos comentários do código; o que não tem referência está marcado como hipótese abaixo.
+
+- **Portado (Lichii):** `0xf6c` TXD com handle uniforme (24; `own` sem linha ISA); o caminho geral do TEX.B do `0x361` (3D, ARRAY_1D e
+  2D com LZ) e do `0xf60` (ARRAY_1D, ARRAY_2D com LL, resultados em meia precisão), uma função só (`LowerBindlessSampleGeneral`),
+  chamada **só** para as formas novas; `0x219` SHF.R.S32.HI de RZ:Rc; PLOP3 com dois destinos (`0x81c`); SULD 2D-array e 3D; SURED
+  3D; SUATOM (`0x593`, handler novo); TLD 2D-array com LL; TEX 2D-array com LOD em qualquer binding (era só o 2); TLD4 com offset de
+  texel e handle uniforme (`0xf63`).
+- **Desvios declarados da referência:** (1) os registradores de rascunho do caminho geral, do TLD LL e do TLD4 com offset são
+  R250..R253, não R246..R249: estes só são reserva em programas com o banco uniforme ou com as sequências longas (`registers.h`), e
+  14 dos 62 programas não têm; o `0xf60` (que sempre reserva o banco) põe os meta em R246.., como a referência; o 0x361 recusa mais de
+  quatro valores, porque o tradutor Maxwell avança o meta registrador depois de cada leitura e não aceita chegar a R255; (2) o PLOP3
+  duplo usa R250..R252 e R254 (não R248/R249), e o C uniforme (bit 67) segue recusado; (3) o PLOP3 deixou de presumir registrador nos
+  bits 16, 24, 32 e 64 (`Registers::presumed`, `NoRegisterFields`): a segunda tabela em 16-23 e a primeira em 64-71 eram lidas como
+  registrador e uma tabela alta (0xfa..0xfe) recusava o programa.
+- **Sem referência (hipóteses, conferir no Windows):** **BMSK** (`0x21b`, 4 do PRAGMATA): semântica do PTX `bmsk` e ordem dos
+  operandos (posição em Ra, largura em B) do `OpBMsk` do Mesa NAK, de memória; em Maxwell, `~(~0 << largura) << posição` com SHL que dá
+  0 para 32 ou mais (`.W` com módulo 32). **SURED 2D-array** (o Lichii recusa): o campo de tipo no bit 33 numera como o SUST, que já
+  aceitamos em 2D-array, e o SUATOM do Lichii trata a dimensão 4 como três coordenadas. **F2I de 16 bits** com qualquer arredondamento
+  e do cbuf (o nosso aceitava duas combinações fixas): mesma numeração no F2I do Maxwell. **I2F.F16**: o tradutor grava (valor, 0),
+  como o nativo deixa a metade alta.
+- **Achados na nossa base:** `0xf69` (S17) e `0xf6c` não estavam nas listas do `scan.h` que reservam o banco uniforme: um programa
+  cujo único uniforme fosse o handle deles deixaria a reserva em R250 (corrigido, com teste). O `0xb66` e o `0xf63` não declaravam
+  os pares que leem (camada/x, y/nível, x/y com offset): declarados (`TexelFetchRegisters`, `UniformGatherRegisters`).
+- **Fica recusado (2):** `0xa10` com cbuf indexado por registrador uniforme (`c[UR6][0x10]`, bit 91), que o Maxwell não indexa; REDUX
+  com guarda (`@!P0`, `0x3c4`), que os forks também recusam. Os dois aparecem em um programa cada.
+- **Porte melhorado (`AGENTS.md` 4, regra de 2026-11-15):** o lowering roda uma vez por programa, não por draw; as sequências
+  emitidas têm o tamanho das do Lichii (sem cópia extra). O desenho é o adaptado acima: rascunho só onde é reserva, a recusa no limite
+  do tradutor e a declaração de registradores, em vez dos R246..R249 sem guarda da referência.
+- **Rodou:** `[native-s19]` 11 casos, 832 asserções: estrutura do IR traduzido (handle, coordenadas, LOD, offset e destinos seguidos
+  até o registrador nativo) nas formas de textura e superfície; valor no BMSK (clamp e wrap), no SHF.R.S32.HI, no PLOP3 duplo (128
+  estados, 4 formas, uma com tabela 0xfe), no F2I.U16.CEIL e no I2F.F16; recusa acima de quatro valores; reserva do banco pelo `0xf6c`
+  e pelo `0xf69`. Mutações 21/21 (uma por regra). `[native-shader]` 496 verdes. Impressão digital igual sobre o zip anterior (os 5.172
+  aceitos não mudam) e regravada com a chegada (5.232 aceitos; os 4 recusados são os 2 de geometria do Kirby e os 2 acima).
+  `msvc-check` 0 em 9 arquivos. **Não rodou:** Windows (imagem dos dois jogos; as hipóteses acima). As larguras novas do `0xb66` e do
+  `0xf63` são dominadas pela paridade e pelo limite explícito que já existiam: mutá-las não muda resultado (sem teste próprio).
