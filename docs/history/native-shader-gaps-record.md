@@ -4875,3 +4875,84 @@ do repositório); o dump novo **não** entrou no `shaders.zip` (já em 33,9 MB, 
 - **Tradução a IR:** 60 fragmentos do Kirby falham no texture pass (S18); o Lichii traduz os 70 do grupo
   (`tools/native-ir-diff`). Os 726 `.ash` do jogo de Switch 1 não são lidos pelo caso capturado (formato Maxwell).
 
+
+<!-- moved from docs/native-shader-gaps.md -->
+
+### S17.7 Parecer dos diffs sobre `668ad30` (revisor, 2026-11-15)
+
+**Veredito:** bloqueado. [B] aberto: S17-B1. Escopo: S17.1 a S17.6 (`24783c9..63b7a42`, `218620f`,
+`c3c3fbb`, `8d52635`, `6f7bd04`, `a42f627`); o SHA `2de63a6` do relato S17.5 foi integrado como `6f7bd04`.
+As outras famílias não recebem [B] novo; a aprovação de leitura delas não substitui o Windows nem fecha S18.
+
+- **[B] S17-B1:** coordenadas implícitas de superfície entram na reserva do lowering sem serem recusadas ou
+  shadowed (verificado por sonda no cabeçalho real). `texture_fetch.h`, `SurfaceReductionRegisters` e
+  `SurfaceStoreRegisters`, declaram `Src(24)` de uma palavra, mas SURED 2D e a nova SUST 1D-array leem `Ra+1`.
+  `LowerSurfaceReduction`/`LowerSurfaceStore` usam teto 253 para coordenadas, sem limitar o par à reserva efetiva.
+  Com spills ligados e sem uniformes, a reserva começa em R248 (`ScanRegisterReserve`): `Ra=247` passa no driver
+  e faz o Maxwell ler R248, que pertence ao lowering, não ao valor nativo shadowed.
+  **Sonda:** SURED `{f700159f,60008400,0310e000,0}` + EXIT e SUST `{f7007b9b,40000800,00100f00,0}` + EXIT
+  são aceitas; `Ra=246` passa e `Ra=248` é recusado como controle. Em cópia isolada, declarar duas coordenadas faz
+  `Ra=247` ser recusado e mantém `Ra=246` aceito. **Fecha quando:** cada forma declarar/verificar toda a faixa que
+  efetivamente lê, inclusive por dimensão, e o teste cobrir a fronteira da reserva com mutação que volte a omitir a
+  coordenada. Conferir os irmãos SULD/SUST já existentes: a omissão não deve ser apenas deslocada para outra dimensão.
+- **[D] S17-D1:** SUST dimensão 2 e TMML.UR ainda têm evidência de codificação limitada (hipótese já declarada em
+  S17.1/S17.2). Alternativa: manter o aceite de imagem do PRAGMATA e do Kirby; igualdade com outro lowering e
+  SPIR-V emitido não demonstram valor amostrado correto em jogo.
+- **Fora do diff:** a declaração escalar de coordenadas também preexiste em SULD e em outras dimensões de SUST
+  (verificado por leitura); a ocorrência reproduzida nas duas formas novas acima bloqueia estas entregas.
+
+**Rodou:** 2 sondas C++ contra `LowerToMaxwell`, 3 cenários cada (Ra 246/247/248), mais os mesmos 6 controles com
+mudança isolada de declaração; GCC C++20/O0 e fmt 10.2.1 local. Reutilizada a API/receita do `native-lowering-diff`;
+fontes e binários em `/workspace/work/review-pending/`, nenhum código de produto alterado. A suspeita foi a largura
+implícita ausente em `Src(24)`. Conferidos relatos e mutações de S17.1/.3/.4/.5/.6, sem repeti-los.
+**Não rodou:** suíte inteira, fingerprint, sanitizers ou MSVC-check novamente; jogo/valor na GPU dependem do Windows.
+Próximos ids: S17-B2/D2.
+
+### S18.7 Parecer do delta D1 e do diff sobre `b578dd1` (revisor, 2026-11-15)
+
+**Veredito:** bloqueado. S18-B1/B2 fechados no recorte de S18.6; [B] aberto neste diff: S18-B3.
+O par dinâmico com sampler fixo agora recusa explicitamente, e a busca para no endereço de cbuf; a guarda do shift
+é [3,30], como o fechamento exige (verificado). S18.5 foi para o registro, sem reabrir suas deixas.
+
+- **[B] S18-B3:** a nova semântica de leitura limitada pelo cbuf não tem teste que falhe sem ela, requisito de
+  `AGENTS.md` 5.3. Evidência (verificado): `b578dd1` muda `word_in` nos bindings gráfico/compute e `cbuf_handles`
+  (leitura em lote, preenchimento com zero e memo), mas o único caso novo de `native_shader.cpp` testa o TexturePass;
+  as 5 mutações relatadas testam reconhecimento/recusa/descida, não esses corpos Vulkan. Fingerprint não executa o
+  binding. **Fecha quando:** testar os caminhos reais alterados, reaproveitando extração/harness existente, com a
+  última palavra válida, a primeira fora, sampler secundário e reutilização do memo após mudar o tamanho ligado;
+  mutação que restaure leitura além do limite precisa derrubar o teste por valor. Incluir gráfico em lote e escalar,
+  e compute; não basta inspecionar a contagem de descritores.
+- **[D] S18-D4:** a leitura em lote pode copiar 1–3 bytes finais enquanto a escalar devolve zero para a palavra
+  parcialmente fora (`inside` contra `word_in`, verificado). Alternativa: estabelecer/testar o alinhamento garantido
+  do tamanho ligado ou igualar o resultado dos dois caminhos; não presumir essa garantia a partir do dump.
+- **Fora do delta:** nada crítico novo além da cobertura do binding adicionada ao próprio D1.
+
+**Rodou:** só leitura; conferidos 478 casos e 5/5 mutações de S18.6, revisão 9 e fingerprint. **Não rodou:** IR,
+fingerprint e mutações repetidos; Vulkan/MSVC/jogo/A-B dependem do Windows. O FE continua com condição de imagem/custo.
+
+### S18.8 Parecer do desenho D2/D3 sobre `668ad30` (revisor, 2026-11-15)
+
+**Veredito:** bloqueado. [B] abertos: S18-B4, S18-B5. Este parecer não altera o fechamento de D1 (S18.6).
+
+- **[B] S18-B4:** D2 chama de exato o descarte de texel/float sem provar que o braço não chega à amostragem.
+  Evidência (verificado no contrato de S18.2 e nos operandos IR): um handle é uma palavra de bits; `BitCastU32F32`
+  ou o resultado de uma textura pode produzir essa palavra. Um Phi com `c[X]` num braço e uma palavra vinda de texel
+  no outro pode selecionar o segundo na amostragem. Removê-lo escolhe o primeiro e muda a textura/sampler. O tipo da
+  instrução não prova inviabilidade do caminho. **Fecha quando:** definir prova de que o braço não alcança esse uso
+  (ou de equivalência de valor), ou tratar a seleção como aproximação declarada; incluir controle com braço viável
+  carregando handle diferente que não possa ser descartado. Pular braços como a referência não é essa prova.
+- **[B] S18-B5:** D3 não fornece a evidência exigida para ligar `resolve` por padrão como mitigação (4.1 e
+  `roles/planner.md` 5). S18.1 declara efeito em jogo como hipótese e o Kirby ainda não chega ao jogo; o desenho não
+  mostra imagem certa num jogo de referência nem medida que demonstre o benefício da escolha ambígua. Traduzir mais
+  programas não prova selecionar o sampler certo. O primeiro critério de retirada admite ser impossível comparar
+  imagem com `refuse`, pois o draw some. **Fecha quando:** apresentar a evidência exigida e um critério de retirada
+  verificável, ou retirar a ativação como mitigação padrão desse fechamento até ter tal evidência. Não se exige
+  voltar ao usuário para decidir mecanismo: cabe ao planejador fechar esses requisitos.
+- **[D] S18-D5:** igualdade de endereço não basta para declarar candidatos equivalentes. Alternativa: dizer no
+  fechamento quais campos/expressões definem a identidade completa (índice dinâmico, sampler, shifts e origem),
+  e testar dois acessos ao mesmo banco/base com índices diferentes.
+- **Fora do desenho:** nenhum código de D2/D3 foi implementado ou alterado pelo revisor.
+
+**Rodou:** só leitura do desenho contra o IR, `Track`, `ResolveConditionalPhi` e as obrigações de mitigação.
+**Não rodou:** suíte, mutações e Windows (só desenho). Próximos ids: S18-B6/D6.
+

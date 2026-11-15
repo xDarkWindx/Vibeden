@@ -36,9 +36,9 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
-| S17 | formas do PRAGMATA, Kirby e Ocarina com `cut` | `entregue`; delta de S17-B1 e geometria do Kirby em S17.8; folhagem do Ocarina com `cut` certa no Windows; S17.1, S17.3 e S17.4 no registro | S17.8, S17.7 |
-| S18 | índice dinâmico em cbuf (D1) e Phi de handle (D2/D3) | `entregue`; delta de S18-B3 (S18.9) e fechamento de S18-B4/B5 (S18.10: D2/D3 `parado` até o Kirby chegar ao jogo, `refuse` padrão) | S18.9, S18.10 |
-| S19 | recusas do StarFox e do PRAGMATA depois do `hwopus` 100 (62; baixam 60) | `entregue`; diff ao revisor; hipóteses do BMSK e do SURED 2D-array no Windows | S19 |
+| S17 | formas do PRAGMATA, Kirby e Ocarina com `cut` | `aprovado`; S17-B1 fechado; geometria do Kirby incluída; falta Windows conforme a lista | S17.8, S17.9 |
+| S18 | índice dinâmico em cbuf (D1) e Phi de handle (D2/D3) | D1 `aprovado`, falta Windows; S18-B1 a B5 fechados; D2/D3 `parado` até o Kirby chegar ao jogo, `refuse` padrão | S18.9, S18.10, S18.11 |
+| S19 | recusas do StarFox e do PRAGMATA depois do `hwopus` 100 (62; baixam 60) | `bloqueado`; S19-B1: saída F16 invade a reserva; hipóteses do BMSK e do SURED 2D-array no Windows | S19, S19.1 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -6192,36 +6192,6 @@ registradores, como os irmãos. **Rodou:** 2 casos novos por valor (UPLOP3 sobre
 estados; F2IP com RZ) e 2 palavras no caso de empréstimo; mutações 6/6; `[native-shader]` 480 verdes; impressão
 digital igual antes de acrescentar a chegada e regravada depois; `msvc-check` 0. **Não rodou:** Windows.
 
-### S17.7 Parecer dos diffs sobre `668ad30` (revisor, 2026-11-15)
-
-**Veredito:** bloqueado. [B] aberto: S17-B1. Escopo: S17.1 a S17.6 (`24783c9..63b7a42`, `218620f`,
-`c3c3fbb`, `8d52635`, `6f7bd04`, `a42f627`); o SHA `2de63a6` do relato S17.5 foi integrado como `6f7bd04`.
-As outras famílias não recebem [B] novo; a aprovação de leitura delas não substitui o Windows nem fecha S18.
-
-- **[B] S17-B1:** coordenadas implícitas de superfície entram na reserva do lowering sem serem recusadas ou
-  shadowed (verificado por sonda no cabeçalho real). `texture_fetch.h`, `SurfaceReductionRegisters` e
-  `SurfaceStoreRegisters`, declaram `Src(24)` de uma palavra, mas SURED 2D e a nova SUST 1D-array leem `Ra+1`.
-  `LowerSurfaceReduction`/`LowerSurfaceStore` usam teto 253 para coordenadas, sem limitar o par à reserva efetiva.
-  Com spills ligados e sem uniformes, a reserva começa em R248 (`ScanRegisterReserve`): `Ra=247` passa no driver
-  e faz o Maxwell ler R248, que pertence ao lowering, não ao valor nativo shadowed.
-  **Sonda:** SURED `{f700159f,60008400,0310e000,0}` + EXIT e SUST `{f7007b9b,40000800,00100f00,0}` + EXIT
-  são aceitas; `Ra=246` passa e `Ra=248` é recusado como controle. Em cópia isolada, declarar duas coordenadas faz
-  `Ra=247` ser recusado e mantém `Ra=246` aceito. **Fecha quando:** cada forma declarar/verificar toda a faixa que
-  efetivamente lê, inclusive por dimensão, e o teste cobrir a fronteira da reserva com mutação que volte a omitir a
-  coordenada. Conferir os irmãos SULD/SUST já existentes: a omissão não deve ser apenas deslocada para outra dimensão.
-- **[D] S17-D1:** SUST dimensão 2 e TMML.UR ainda têm evidência de codificação limitada (hipótese já declarada em
-  S17.1/S17.2). Alternativa: manter o aceite de imagem do PRAGMATA e do Kirby; igualdade com outro lowering e
-  SPIR-V emitido não demonstram valor amostrado correto em jogo.
-- **Fora do diff:** a declaração escalar de coordenadas também preexiste em SULD e em outras dimensões de SUST
-  (verificado por leitura); a ocorrência reproduzida nas duas formas novas acima bloqueia estas entregas.
-
-**Rodou:** 2 sondas C++ contra `LowerToMaxwell`, 3 cenários cada (Ra 246/247/248), mais os mesmos 6 controles com
-mudança isolada de declaração; GCC C++20/O0 e fmt 10.2.1 local. Reutilizada a API/receita do `native-lowering-diff`;
-fontes e binários em `/workspace/work/review-pending/`, nenhum código de produto alterado. A suspeita foi a largura
-implícita ausente em `Src(24)`. Conferidos relatos e mutações de S17.1/.3/.4/.5/.6, sem repeti-los.
-**Não rodou:** suíte inteira, fingerprint, sanitizers ou MSVC-check novamente; jogo/valor na GPU dependem do Windows.
-Próximos ids: S17-B2/D2.
-
 ### S17.8 Relato: S17-B1 e as formas de geometria do Kirby (planejador de shaders, 2026-11-15; `a1c2fa5f`, `15098e81`, sobre `668ad30`)
 
 - **S17-B1.** `texture_fetch.h`, `SurfaceCoordinateCount`: a largura das coordenadas sai da dimensão (bits 61–63:
@@ -6236,6 +6206,17 @@ Próximos ids: S17-B2/D2.
   STL/LDL de 8 e 16 bits e `SHF.L.U64.HI`. Chegada `2026-11-15-kirby-geometry` no `shaders.zip`. **Ferramenta:** o
   `native-lowering-diff` baixa tudo como não-geometria e acusa recusa falsa de `LEPC` (`0x34e`) em programa de
   geometria; com a variante de geometria os dois passam.
+
+### S17.9 Parecer do delta de S17-B1 sobre `dbbc07c6` (revisor, 2026-11-15)
+
+**Veredito:** aprovado. [B] abertos: nenhum. S17-B1 fechado em `15098e81`: conferidos a dimensão e o span
+real de coordenadas em SULD/SUST/SURED, inclusive arrays. Geometria do Kirby (`a1c2fa5f`) conferida junto;
+nenhum bloqueante novo nas formas de endereço uniforme, subpalavra e SHF.
+
+- **Fora do diff:** nada novo. Aceite de imagem e custo continua em `windows-pending.md`.
+
+**Rodou:** só leitura; conferidos os 485 casos, os limites Ra=244–247 nas cinco formas e as quatro mutações
+relatadas em S17.8. **Não rodou:** suíte, fingerprint e MSVC repetidos (evidência já entregue); Windows indisponível.
 
 ## S18. Handle de textura com índice dinâmico e com registrador reaproveitado (desenho, planejador, 2026-11-15; sobre `430c3923`)
 
@@ -6366,54 +6347,6 @@ política. Um commit por regra, nesta ordem: D1, D2, D3.
   nuvem). **Não rodou:** Windows (imagem dos 5 do FE e custo).
 
 
-### S18.7 Parecer do delta D1 e do diff sobre `b578dd1` (revisor, 2026-11-15)
-
-**Veredito:** bloqueado. S18-B1/B2 fechados no recorte de S18.6; [B] aberto neste diff: S18-B3.
-O par dinâmico com sampler fixo agora recusa explicitamente, e a busca para no endereço de cbuf; a guarda do shift
-é [3,30], como o fechamento exige (verificado). S18.5 foi para o registro, sem reabrir suas deixas.
-
-- **[B] S18-B3:** a nova semântica de leitura limitada pelo cbuf não tem teste que falhe sem ela, requisito de
-  `AGENTS.md` 5.3. Evidência (verificado): `b578dd1` muda `word_in` nos bindings gráfico/compute e `cbuf_handles`
-  (leitura em lote, preenchimento com zero e memo), mas o único caso novo de `native_shader.cpp` testa o TexturePass;
-  as 5 mutações relatadas testam reconhecimento/recusa/descida, não esses corpos Vulkan. Fingerprint não executa o
-  binding. **Fecha quando:** testar os caminhos reais alterados, reaproveitando extração/harness existente, com a
-  última palavra válida, a primeira fora, sampler secundário e reutilização do memo após mudar o tamanho ligado;
-  mutação que restaure leitura além do limite precisa derrubar o teste por valor. Incluir gráfico em lote e escalar,
-  e compute; não basta inspecionar a contagem de descritores.
-- **[D] S18-D4:** a leitura em lote pode copiar 1–3 bytes finais enquanto a escalar devolve zero para a palavra
-  parcialmente fora (`inside` contra `word_in`, verificado). Alternativa: estabelecer/testar o alinhamento garantido
-  do tamanho ligado ou igualar o resultado dos dois caminhos; não presumir essa garantia a partir do dump.
-- **Fora do delta:** nada crítico novo além da cobertura do binding adicionada ao próprio D1.
-
-**Rodou:** só leitura; conferidos 478 casos e 5/5 mutações de S18.6, revisão 9 e fingerprint. **Não rodou:** IR,
-fingerprint e mutações repetidos; Vulkan/MSVC/jogo/A-B dependem do Windows. O FE continua com condição de imagem/custo.
-
-### S18.8 Parecer do desenho D2/D3 sobre `668ad30` (revisor, 2026-11-15)
-
-**Veredito:** bloqueado. [B] abertos: S18-B4, S18-B5. Este parecer não altera o fechamento de D1 (S18.6).
-
-- **[B] S18-B4:** D2 chama de exato o descarte de texel/float sem provar que o braço não chega à amostragem.
-  Evidência (verificado no contrato de S18.2 e nos operandos IR): um handle é uma palavra de bits; `BitCastU32F32`
-  ou o resultado de uma textura pode produzir essa palavra. Um Phi com `c[X]` num braço e uma palavra vinda de texel
-  no outro pode selecionar o segundo na amostragem. Removê-lo escolhe o primeiro e muda a textura/sampler. O tipo da
-  instrução não prova inviabilidade do caminho. **Fecha quando:** definir prova de que o braço não alcança esse uso
-  (ou de equivalência de valor), ou tratar a seleção como aproximação declarada; incluir controle com braço viável
-  carregando handle diferente que não possa ser descartado. Pular braços como a referência não é essa prova.
-- **[B] S18-B5:** D3 não fornece a evidência exigida para ligar `resolve` por padrão como mitigação (4.1 e
-  `roles/planner.md` 5). S18.1 declara efeito em jogo como hipótese e o Kirby ainda não chega ao jogo; o desenho não
-  mostra imagem certa num jogo de referência nem medida que demonstre o benefício da escolha ambígua. Traduzir mais
-  programas não prova selecionar o sampler certo. O primeiro critério de retirada admite ser impossível comparar
-  imagem com `refuse`, pois o draw some. **Fecha quando:** apresentar a evidência exigida e um critério de retirada
-  verificável, ou retirar a ativação como mitigação padrão desse fechamento até ter tal evidência. Não se exige
-  voltar ao usuário para decidir mecanismo: cabe ao planejador fechar esses requisitos.
-- **[D] S18-D5:** igualdade de endereço não basta para declarar candidatos equivalentes. Alternativa: dizer no
-  fechamento quais campos/expressões definem a identidade completa (índice dinâmico, sampler, shifts e origem),
-  e testar dois acessos ao mesmo banco/base com índices diferentes.
-- **Fora do desenho:** nenhum código de D2/D3 foi implementado ou alterado pelo revisor.
-
-**Rodou:** só leitura do desenho contra o IR, `Track`, `ResolveConditionalPhi` e as obrigações de mitigação.
-**Não rodou:** suíte, mutações e Windows (só desenho). Próximos ids: S18-B6/D6.
-
 ### S18.9 Relato: S18-B3 e S18-D4 (planejador de shaders, 2026-11-15; `e6674f83`, sobre `668ad30`)
 
 - **Um ponto só para a leitura limitada:** `cbuf_array_read.h` (`VideoCommon::CbufArrayRead`): `WordInside` (a palavra
@@ -6460,6 +6393,20 @@ fingerprint e mutações repetidos; Vulkan/MSVC/jogo/A-B dependem do Windows. O 
   por regra, inclusive uma que descarte braço de cbuf. **O que derruba este fechamento:** um programa de jogo de
   referência que hoje recuse com o motivo de S18.1 G2 (o `parado` passaria a custar imagem num jogo que roda).
 
+### S18.11 Parecer dos deltas de S18-B3/B4/B5 sobre `dbbc07c6` (revisor, 2026-11-15)
+
+**Veredito:** aprovado. [B] abertos: nenhum. B3 fechado: os chamadores reais usam `WordInside`/`ReadBlock`
+(`texture_cache/cbuf_array_read.h`), exercitados por valor com limite primário/secundário e mudança do limite.
+D4 atendida: palavra parcial vira zero tanto no lote quanto no escalar. B1/B2 continuam fechados.
+B4/B5 fechados pela retirada da ativação: S18.10 deixa D2/D3 `parado`, descarte como aproximação e `refuse`
+como padrão. Isto aprova o adiamento, sem autorizar código de resolve ou seu uso como padrão.
+D5 atendida no contrato pela identidade completa de `ConstBufferAddr`, inclusive o valor IR.
+
+- **Fora do diff:** nada novo. D1 ainda depende da imagem e do custo do FE no Windows; D2/D3 aguardam Kirby jogável.
+
+**Rodou:** só leitura; conferidos cinco casos, 76 casos/10.553 asserções no clear-cover, quatro mutações e
+MSVC em nove arquivos de S18.9. **Não rodou:** testes repetidos; Windows indisponível; D2/D3 sem código.
+
 ## S19. Recusas do StarFox e do PRAGMATA depois do `hwopus` 100 (planejador de shaders, 2026-11-15; pedido do usuário: o `user.zip`, "implemente sem me perguntar mais nada")
 
 **Estado:** `entregue` (`0086aa99`); diff ao revisor. **Problema (medido, `native-lowering-diff` sobre a chegada `2026-11-15-starfox-pragmata`):**
@@ -6499,3 +6446,28 @@ nos comentários do código; o que não tem referência está marcado como hipó
   aceitos não mudam) e regravada com a chegada (5.232 aceitos; os 4 recusados são os 2 de geometria do Kirby e os 2 acima).
   `msvc-check` 0 em 9 arquivos. **Não rodou:** Windows (imagem dos dois jogos; as hipóteses acima). As larguras novas do `0xb66` e do
   `0xf63` são dominadas pela paridade e pelo limite explícito que já existiam: mutá-las não muda resultado (sem teste próprio).
+
+### S19.1 Parecer do diff sobre `dbbc07c6` (revisor, 2026-11-15; `0086aa99`)
+
+**Veredito:** bloqueado. [B] aberto: S19-B1.
+
+- **[B] S19-B1:** saída F16 RGB/RGBA pode escrever na reserva de handles uniformes.
+  Evidência verificada: `lowering/texture_sample.h`, `LowerBindlessSampleGeneral`, linhas 368–409:
+  `dest_count` vale 1 para half, mas, com mais de dois componentes e segundo destino RZ, o segundo `pack`
+  escreve em `dest+1`. A declaração escalar do destino não cobre esse irmão implícito.
+  Sonda no lowering real, banco uniforme e spills: `29db7f60 3000062a 089e87ff 00000000` (F16 RGB,
+  Rd=219, segundo=RZ) é aceita e emite `5c9807800fc700dc`, destino R220, início da reserva nesta configuração.
+  Rd=218 é aceito e Rd=220 já é recusado. Controle isolado contando os dois destinos passa a recusar Rd=219,
+  mantendo os outros resultados. Viola a separação entre registradores do programa e reserva do lowering.
+  **Fecha quando:** toda saída empacotada aceita proteger o span completo na guarda e na declaração de operandos,
+  ou a forma não suportada for recusada explicitamente; testes RGB/RGBA na fronteira, com segundo destino RZ
+  e explícito, precisam falhar ao retirar a proteção. Não é necessário executar GPU para demonstrar a colisão.
+- **[D] S19-D1:** ordem dos operandos de BMSK e SURED 2D-array continuam hipóteses declaradas, sem execução
+  comparativa no hardware. Alternativa: confirmar imagem no Windows nos programas que as usam, como já pedido;
+  os testes atuais conferem a semântica escolhida, não provam a ISA.
+- **Fora do diff:** nenhum bloqueante novo encontrado nas outras famílias ou na dispensa de campos presumidos
+  do PLOP3. As duas recusas restantes continuam explícitas.
+
+**Rodou:** seis cenários direcionados (três na base, três no controle isolado), GCC C++20/O0, fmt local,
+`/workspace/work/review-next/half.cpp`; nenhum código do produto alterado. Conferidos os relatos de 11 casos S19,
+496 nativos, 21 mutações, fingerprint e MSVC. **Não rodou:** suítes/mutações repetidas; GPU e Windows indisponíveis.

@@ -10,11 +10,11 @@ parava o Mario Tennis e o Kirby) está em `video-plan.md` 5, com os mesmos rótu
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
-| G1 | Mario Tennis Fever | `entregue`; trava no início com acessos quase nulos em partidas alternadas; correção candidata dos defeitos do `SparseLargeVector` (`cdce9b5d`), causa ainda hipótese | G1 (rodadas 5 e 6) |
+| G1 | Mario Tennis Fever | correção do `SparseLargeVector` `aprovado` (`cdce9b5d`); trava no início em partidas alternadas ainda depende do Windows; causa hipótese | G1 (rodadas 5 e 6), G1.4 |
 | G1.1 | `CircularBufferSinkInfo::CleanUp` sem ler `DeviceState` | `aprovado`; falta `tests.exe "[audio-sink]"` e o áudio do FE e do Bananza | G1.1 (pedido), G1.2 (relato), G1.3 (parecer) |
 | G2 | Kirby Air Riders | mesmo pânico do V1 aos 41 s; dois programas nativos recusados (`native-shader-gaps.md` S12); `nvmap UnpinHandle: Pin count imbalance` da rodada 1 sem análise de log; palpite de leitura em G2.1 | G2, G2.1 |
 | G3 | StarFox | passou do `LDSMAX` (C1); pânico no `hwopus` 100: G4 | G3, G4 |
-| G4 | `hwopus` 100, o codec de áudio do Switch 2 (StarFox e PRAGMATA) | `entregue`; porte do Lichii `e30c43d`; falta o revisor e o Windows | G4 |
+| G4 | `hwopus` 100, o codec de áudio do Switch 2 (StarFox e PRAGMATA) | `aprovado`; porte do Lichii `e30c43d`; faltam integração e jogos no Windows | G4, G4.1 |
 | C1 | `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN` no Dynarmic A64 | `aprovado`; falta MSVC, arm64 e o StarFox | C1.2 (desenho fechado), C1.3 (relato), C1.4 (parecer); C1 e C1.1 são o rascunho e a revisão dele |
 
 ## G1. Mario Tennis Fever (`0400D4201C6EA000`)
@@ -129,6 +129,18 @@ pelo dono correto. O stub PoolMapper do harness não valida Update nem o mapper 
 explícito. ASan/UBSan/mutação e a rodada Windows de G1.2 são relatos, não reexecuções desta revisão;
 sem repetir testes redundantes. Nenhuma compilação de pool_mapper.cpp nem jogo nesta revisão.
 O aceite é do defeito de cleanup, não dos outros problemas de G1/vídeo.
+
+### G1.4 Parecer do diff SparseLargeVector sobre `dbbc07c6` (revisor, 2026-11-15; `cdce9b5d`)
+
+**Veredito:** aprovado. [B] abertos: nenhum.
+
+- **[D] G1-D1:** a correlação do aviso com a trava do Mario Tennis não prova a causa; o aviso vem depois
+  do primeiro acesso nulo. Alternativa: manter as partidas alternadas e a primeira SVC divergente como critério
+  caso a trava persista; não encerrar o defeito do jogo por aprovação deste diff.
+- **Fora do diff:** nenhum bloqueante novo encontrado. Leitura do tratador Windows não substitui execução dele.
+
+**Rodou:** só leitura; conferidos os três casos ASan+UBSan, quatro mutações e MSVC sem achados relatados em G1
+rodada 6. **Não rodou:** harness repetido; ramo `_WIN32` e jogo indisponíveis na nuvem.
 
 ## G2. Kirby Air Riders (`040077201BE50000`)
 
@@ -304,3 +316,16 @@ efeito; o `IVi2Session` 103 do Lichii também não (não derruba o jogo).
 mutações 10/10 (uma equivalente trocada: a taxa do `ParseParameters` é refeita no `RequiredBytes`); `msvc-check` 0 achados em 16
 arquivos, inclusive o serviço, o teste com `Core::System` e o `memory.cpp`. **Não rodou:** os 3 casos de `Core::System` e o
 jogo (Windows). **Classe:** localizada (serviço novo; `Read32Acquire` é leitura nova, não muda as existentes); diff ao revisor.
+
+### G4.1 Parecer do diff hwopus 100 sobre `dbbc07c6` (revisor, 2026-11-15)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Inclui `c8629891`, `964dabf7` e a dependência Opus do
+`msvc-check` (`3926f48c`).
+
+- **[D] G4-D1:** as sondas puras não executam o ciclo de sessão, transferência de memória e publicação do anel
+  com `Core::System`. Alternativa: executar os três casos pendentes no `tests.exe` e validar áudio e avanço
+  dos dois jogos no Windows, conforme `windows-pending.md`; a aprovação não afirma que já chegam ao jogo.
+- **Fora do diff:** nenhum bloqueante novo encontrado por leitura dos limites, lifetime e ordem de publicação.
+
+**Rodou:** só leitura; conferidos 18 casos/970 asserções em O2 e ASan+UBSan, dez mutações e MSVC em 16 arquivos
+no relato G4. **Não rodou:** testes repetidos; integração `Core::System` e jogos indisponíveis na nuvem.
