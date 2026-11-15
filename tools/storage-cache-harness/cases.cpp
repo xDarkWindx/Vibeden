@@ -380,7 +380,11 @@ TEST_CASE("Storage windows report carries the skipped synchronizations and the g
     BS::shared.native_ssbo_extent_marked_bytes=6*1024*1024;
     BS::shared.native_ssbo_extent_unproven=36;
     BS::shared.native_ssbo_extent_unresolved=44;
+    BS::shared.native_ssbo_mark_syncs=52;
+    BS::shared.native_ssbo_mark_sync_bytes=40*1024*1024;
     ReportWindows(4);
+    REQUIRE(report.find("past the window (docs/gpu-produced-data-plan.md 15.25 item 2) 13/s, 10.00 MiB/s")!=std::string::npos);
+    REQUIRE(BS::shared.native_ssbo_mark_syncs==0);
     REQUIRE(report.find("proven write extent 7/s, 1.50 MiB/s")!=std::string::npos);
     REQUIRE(report.find("no proven extent 9/s")!=std::string::npos);
     REQUIRE(report.find("does not resolve 11/s")!=std::string::npos);
@@ -455,9 +459,15 @@ TEST_CASE("A written storage binding synchronizes its mark before marking it", "
     using Range=std::pair<DAddr,u32>;
     const auto reset=[&] { cache.written.clear(); cache.synchronized.clear(); call_order.clear(); };
     // Mark 16 MiB (the key at 0, or a proven extent), synchronization 8 MiB: the first use syncs the 16 MiB now.
+    namespace BS=VideoCommon::BackStats;
+    const u64 on=BS::Enabled()?1:0;
+    BS::shared.native_ssbo_mark_syncs=0;
+    BS::shared.native_ssbo_mark_sync_bytes=0;
     cache.frame_tick=7;
     reset();
     cache.SynchronizeAndMarkStorageBinding(buffer,binding(16*MiB,0,8*MiB),true,false);
+    REQUIRE(BS::shared.native_ssbo_mark_syncs==on);
+    REQUIRE(BS::shared.native_ssbo_mark_sync_bytes==on*8*MiB);
     REQUIRE(cache.synchronized==std::vector<Range>{{base,16*MiB}});
     REQUIRE(cache.written.size()==1);
     REQUIRE(cache.written[0].size==16*MiB);
@@ -484,6 +494,9 @@ TEST_CASE("A written storage binding synchronizes its mark before marking it", "
     cache.SynchronizeAndMarkStorageBinding(buffer,binding(16*MiB,0,8*MiB),false,false);
     REQUIRE(cache.synchronized==std::vector<Range>{{base,8*MiB}});
     REQUIRE(cache.written.empty());
+    // Read uses add nothing to the counter; the two written uses of 16 and the two of 12 MiB do (8 + 8 + 4 + 4 MiB).
+    REQUIRE(BS::shared.native_ssbo_mark_syncs==on*4);
+    REQUIRE(BS::shared.native_ssbo_mark_sync_bytes==on*24*MiB);
 }
 
 TEST_CASE("A compute storage binding marks what its dispatch resolves from the proven write extent", "[storage-cache]") {

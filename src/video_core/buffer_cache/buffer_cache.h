@@ -2033,7 +2033,13 @@ void BufferCache<P>::NoteGpuReach(DAddr device_addr, u64 size) {
     if (!gpu_written_lists) {
         return;
     }
-    gpu_written_registry.NoteReach(device_addr, size);
+    const auto reached = gpu_written_registry.NoteReach(device_addr, size);
+    namespace BackStats = VideoCommon::BackStats;
+    if (BackStats::Enabled()) {
+        auto& lists = BackStats::shared.gpu_lists;
+        BackStats::Add(reached.marked ? lists.reach_marks : lists.reach_marks_saved, 1);
+        BackStats::Add(lists.reach_words, reached.words);
+    }
 }
 
 template <class P>
@@ -2323,6 +2329,11 @@ VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding(B
         // The part past the window exists and was not synchronized on this use: the relaxation of inventory 7.9.19 acting.
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_syncs, 1);
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_bytes, binding.size - use.sync_now);
+    }
+    if (use.sync_for_mark != 0 && VideoCommon::BackStats::Enabled()) {
+        // docs/gpu-produced-data-plan.md 15.25 item 2: the walk this rule adds.
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_mark_syncs, 1);
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_mark_sync_bytes, use.sync_for_mark);
     }
     buffer.MarkUsage(buffer.Offset(binding.device_addr), use.used);
     if (is_written) {

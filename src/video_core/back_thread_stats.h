@@ -238,6 +238,10 @@ struct GpuWrittenListCounters {
     std::atomic<u64> word_adds{};       ///< Adds to the provenance
     std::atomic<u64> word_adds_saved{}; ///< ... spared by the memo
     std::atomic<u64> word_intervals{};  ///< Gauge: disjoint ranges of the provenance
+    // 15.27 (CL-D10): the observer set of 15.25 item 3.
+    std::atomic<u64> reach_marks{};       ///< Ranges marked in the reach bits
+    std::atomic<u64> reach_marks_saved{}; ///< ... spared by the memo
+    std::atomic<u64> reach_words{};       ///< Words of the bitmap read by the marking
 };
 
 /// Written by other threads (worker, guest CPU threads, the split's front).
@@ -375,6 +379,8 @@ struct Shared {
     /// Inventory 7.9.22 (M6): uses where a native binding had a part past its window and did not synchronize it on this use
     /// (the once-per-frame claim was already taken): how many, and how many bytes (`size - sync_now`). The read-side relaxation acting.
     std::atomic<u64> native_ssbo_skipped_syncs{}, native_ssbo_skipped_bytes{};
+    /// docs/gpu-produced-data-plan.md 15.25 item 2: uses whose synchronization covers a mark past the window, and the bytes.
+    std::atomic<u64> native_ssbo_mark_syncs{}, native_ssbo_mark_sync_bytes{};
     /// Inventory 7.9.26: written bindings of native compute dispatches by what decided their mark. Marked by the
     /// resolved write extent (and those bytes); no proven extent in the program; proven, and not resolved for the
     /// dispatch (indirect grid, zero dimension, overflow). The last two mark the window.

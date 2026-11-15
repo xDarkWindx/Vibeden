@@ -181,6 +181,7 @@ struct NativeStorageUse {
     u32 used{};           ///< Bytes MarkUsage records: the whole binding, whatever the windows
     u32 sync_now{};       ///< Bytes synchronized on this use
     u32 sync_rest_size{}; ///< Bytes from `sync_now` also synchronized, as their first use in the frame; 0 = none
+    u32 sync_for_mark{};  ///< Bytes `sync_now` holds past the synchronization window because the binding marks them
 };
 
 [[nodiscard]] constexpr NativeStorageUse PlanNativeStorageUse(u32 size, u32 mark_size, u32 sync_size, u64 offset,
@@ -189,8 +190,9 @@ struct NativeStorageUse {
     use.mark = mark_size != 0 ? (std::min)(mark_size, size) : size;
     use.used = size;
     use.sync_now = sync_size != 0 ? (std::min)(sync_size, size) : size;
-    if (written) {
-        use.sync_now = (std::max)(use.sync_now, use.mark);
+    if (written && use.mark > use.sync_now) {
+        use.sync_for_mark = use.mark - use.sync_now;
+        use.sync_now = use.mark;
     }
     if (use.sync_now != size && far_sync.Claim(frame_tick, offset + use.sync_now, offset + size)) {
         use.sync_rest_size = size - use.sync_now;

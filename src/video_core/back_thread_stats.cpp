@@ -695,13 +695,16 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                  "(guard, expected 0; other than 0 means diverging contiguity criteria or an old non-native binding) "
                  "{:.0f}/s; written compute bindings (7.9.26) marked by their proven write extent {:.0f}/s, {:.2f} "
                  "MiB/s, marked by the window for no proven extent {:.0f}/s, for an extent the dispatch does not "
-                 "resolve {:.0f}/s",
+                 "resolve {:.0f}/s; written bindings whose use synchronizes the mark past the window "
+                 "(docs/gpu-produced-data-plan.md 15.25 item 2) {:.0f}/s, {:.2f} MiB/s",
                  per_s(Take(shared.native_ssbo_marked_bytes)) / (1024.0 * 1024.0),
                  per_s(Take(shared.native_ssbo_far_syncs)), per_s(Take(shared.native_ssbo_skipped_syncs)),
                  per_s(Take(shared.native_ssbo_skipped_bytes)) / (1024.0 * 1024.0),
                  per_s(multi_range), per_s(Take(shared.native_ssbo_extent_marks)),
                  per_s(Take(shared.native_ssbo_extent_marked_bytes)) / (1024.0 * 1024.0),
-                 per_s(Take(shared.native_ssbo_extent_unproven)), per_s(Take(shared.native_ssbo_extent_unresolved)));
+                 per_s(Take(shared.native_ssbo_extent_unproven)), per_s(Take(shared.native_ssbo_extent_unresolved)),
+                 per_s(Take(shared.native_ssbo_mark_syncs)),
+                 per_s(Take(shared.native_ssbo_mark_sync_bytes)) / (1024.0 * 1024.0));
     }
     STATS_LINE(Queries, Medium, false,
              "Sample segments (7.5.32): reports {:.0f}/s; packets from a synchronization {:.0f}/s, from a full "
@@ -830,10 +833,12 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         STATS_LINE(Split, Full, false,
                    "GPU-written command lists, registry (15.9, 15.15): ranges marked in the bits {:.0f}/s (spared by "
                    "the memo {:.0f}/s), bitmap words read {:.0f}/s; provenance adds {:.0f}/s (spared {:.0f}/s), {} "
-                   "intervals",
+                   "intervals; reach, only observed (15.25 item 3): ranges marked {:.0f}/s (spared by the memo "
+                   "{:.0f}/s), bitmap words read {:.0f}/s",
                    per_s(Take(lists.bit_marks)), per_s(Take(lists.bit_marks_saved)), per_s(Take(lists.bit_words)),
                    per_s(Take(lists.word_adds)), per_s(Take(lists.word_adds_saved)),
-                   lists.word_intervals.load(std::memory_order_relaxed));
+                   lists.word_intervals.load(std::memory_order_relaxed), per_s(Take(lists.reach_marks)),
+                   per_s(Take(lists.reach_marks_saved)), per_s(Take(lists.reach_words)));
     }
     {
         FenceWaitStats::Totals fence_waits{};

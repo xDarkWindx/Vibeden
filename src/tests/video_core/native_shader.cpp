@@ -14210,6 +14210,7 @@ TEST_CASE("Native storage use of a written binding synchronizes at least what it
     NativeStorageUse use = PlanNativeStorageUse(16 * MiB, 12 * MiB, 8 * MiB, 0, 1, record, true);
     REQUIRE(use.mark == 12 * MiB);
     REQUIRE(use.sync_now == 12 * MiB);
+    REQUIRE(use.sync_for_mark == 4 * MiB); // what the rule added, for the statistics
     REQUIRE(use.sync_rest_size == 4 * MiB); // the rest past the mark, once per frame
     // Same frame, rest already claimed: the mark is still synchronized on this use.
     use = PlanNativeStorageUse(16 * MiB, 12 * MiB, 8 * MiB, 0, 1, record, true);
@@ -14219,10 +14220,12 @@ TEST_CASE("Native storage use of a written binding synchronizes at least what it
     FarSyncRecord read_record;
     use = PlanNativeStorageUse(16 * MiB, 12 * MiB, 8 * MiB, 0, 1, read_record, false);
     REQUIRE(use.sync_now == 8 * MiB);
+    REQUIRE(use.sync_for_mark == 0);
     // A mark inside the synchronization window changes nothing.
     FarSyncRecord small_record;
     use = PlanNativeStorageUse(16 * MiB, 2 * MiB, 8 * MiB, 0, 1, small_record, true);
     REQUIRE(use.sync_now == 8 * MiB);
+    REQUIRE(use.sync_for_mark == 0);
     REQUIRE(use.sync_rest_size == 8 * MiB);
     // 15.25 item 4: the mark key at 0 (the exact path) makes the mark the whole binding, and the synchronization too.
     FarSyncRecord exact_record;

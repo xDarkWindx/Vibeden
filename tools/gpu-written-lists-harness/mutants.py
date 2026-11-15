@@ -114,7 +114,7 @@ GROUPS = [
         "test": "src/tests/video_core/gpu_written_registry.cpp",
         "tag": "[gpu-written-registry]",
         "mutations": {
-            "written-sync-ignores-the-mark": ("use.sync_now = (std::max)(use.sync_now, use.mark);", "use.sync_now = use.sync_now;"),
+            "written-sync-ignores-the-mark": ("        use.sync_now = use.mark;\n", ""),
         },
     },
 ]
