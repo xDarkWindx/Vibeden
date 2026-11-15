@@ -442,3 +442,55 @@ caches sem `DrainBack` completo (`AGENTS.md` 4), então o desenho próprio preci
 lê é dela ou é publicado sem trava pela trás. **Próximo passo:** levantamento de leitura da referência (os commits,
 cada estrutura do split que ela usa, os números que ela relata, o que o nosso `GpuSplit` já tem) e, com ele, o
 desenho. Antes do código, a linha de 13 diz quanto da frente está parado nessas leituras.
+
+<!-- moved from docs/draw-path-plan.md -->
+
+## 8. Aproveitar a obra (`AGENTS.md` 4): o que já estava documentado para esta área
+
+| Otimização documentada | Decisão | Motivo |
+| --- | --- | --- |
+| C0, descriptor set por banco (`future-optimizations-plan.md` 3) | fica para depois de DP2 | o payload guardado por draw cobre o mesmo custo no caminho push; o portão G1 sai de DP0 |
+| C, heap bindless (`future-optimizations-plan.md` 4) | não entra | muda o shader gerado e pede os portões C-1 e C-2; reavaliar com o que sobrar depois de DP2 |
+| E1, tamanho contíguo (`perf-ledger.md` 8.4) | feito (`speed-round.md` V8.4) | falta a rodada |
+| E2, `FlushCaching` por draw | entra em DP6 | o contador que 8.4 pedia existe (V10.4, item 4) |
+| E4, chave do pipeline; E6 e CQ6, fatos por pipeline; E7, LRU | entram em DP6 e DP2 | mesma área, commits próprios |
+| E5, storage e texture buffers resolvidos em todo draw | é DP3 | — |
+| CQ3, tabela de 1 elemento decodificada direto (`perf-ledger.md` 9.1) | absorvido por DP2 | o draw guardado pula a decodificação inteira no acerto |
+| ids de view em vetor (Eglantine `863730d82`) | absorvido por DP2 | o acerto não consulta o mapa de ids |
+| uniformes pequenos iguais (Eglantine `202c6b035`) | é DP4 | — |
+| P-4, escritas de macro em bloco (`ocarina-walk-design.md` 5) | é DP5 | — |
+| cache de tradução por thread (`gpu-contract-inventory.md` 7.9.37, P5) | decide-se em DP4 | só se a falta do memo for endereço novo |
+
+## 9. O que não entra, e por quê
+
+- **Rastrear escrita do jogo por proteção de página para as páginas de uniform e de handle:** custa nas threads do
+  jogo, que já esperam as travas dos caches (`perf-ledger.md` 3), e a validação por conteúdo dispensa.
+- **Memória do jogo ligada direto como buffer (sem cópia de uniform):** em Fast o jogo reaproveita a memória antes de a
+  GPU ler (`gpu-produced-data-plan.md` 15.12); pede sinalização exata de conclusão primeiro.
+- **Segurar as travas dos caches por vários draws; terceira thread; juntar a gravação do Vulkan:**
+  `perf-ledger.md` 8.5 já decidiu, e nada aqui muda as premissas.
+- **Trocar o backend:** o Vulkan worker está em 20% de um núcleo (`speed-round.md` V10.1). A fronteira neutra preserva
+  a possibilidade de mudar API; não exige portar nem redesenhar todos os backends agora.
+- **ECS, work-stealing, triple buffering e timestep fixo:** o texto de engines inspira localidade e fronteiras, mas
+  esses mecanismos não têm gargalo/requisito demonstrado aqui. Donos de thread e a ordem do guest continuam os mesmos;
+  snapshot é do uso observado, não licença para consumir o quadro anterior.
+- **Frame graph e fallback visual genérico:** sem reordenar comandos do guest ou mascarar shader recusado com textura
+  padrão. Falhas têm resultado/diagnóstico explícito; falha de memo usa o construtor atual. Hot reload não é objetivo.
+- **Asserts como única defesa:** builds de produção também recusam referência inválida e contam o motivo; assertions
+  e validation layers complementam os contratos, não são a garantia de correção.
+
+## 10. Riscos e o que derrubaria
+
+- **Efeito esquecido ou repetido** (risco maior): `verify` de payload não prova ordem. Exige inventário, casos de
+  efeitos por acerto/falta/verify e integração real, reaproveitando `PrepareImageView` e `SynchronizeBuffer`.
+- **Ponteiro obsoleto, reuso ou versão errada:** geração de slot, mapeamento e versão de bytes são fatos distintos.
+  Identidade não retém recurso; versão não conclui GPU. Fechamento sem lifetime seguro ou proveniência é incompleto.
+- **Acoplamento por tipos ou duplicação:** pacote com `Vk*`, núcleo lendo cache concreto, regra de validade no backend
+  ou novo gerenciador paralelo viola 3.1; corrigir a fronteira antes de entregar a etapa.
+- **Taxa de acerto baixa:** simulação responde recorrência antes de codar; acerto real inclui todas as testemunhas.
+  Abaixo do portão não se constrói a seção; simulação não mede ganho nem certifica correção.
+- **Custo residual:** política `off` mantém uma leitura por draw proposta; não aloca/captura/testemunha nesse caminho.
+  `on` observa entradas e aplica efeitos em todo uso; custo de indireções, cópias e memória retida entra no A/B.
+- **Derruba o plano:** simulação abaixo dos portões; divergência sem explicação por testemunha faltante; ganho da
+  sacada abaixo do ruído após DP2; regressão de imagem ou custo acima do orçamento nos jogos que passam pelo caminho.
+

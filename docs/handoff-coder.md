@@ -1,11 +1,11 @@
 # Handoff: codador
 
-Atualizado: 2026-11-15 · `dev` no commit deste handoff
+Atualizado: 2026-11-15 · branch `dp0-sim`, não publicado
 
 ## 1. Agora
 
-- Em curso: nenhum. Contadores do custo do consumidor de command lists (parte B do lote da caixa) entregues em
-  `gpu-produced-data-plan.md` 15.53, no `dev`.
+- Em curso: nenhum. Protótipo de E2a (`held_write_answer=lock|mirror`, padrão `lock`) entregue em `draw-path-plan.md`
+  11.3, faixa `724d0e8b..21212136` no branch `dp0-sim`, ainda sem revisão do diff nem push.
 - Próximo passo: a parte A do lote (recusas do tradutor no Ocarina com `cut`), quando o usuário pedir.
 
 ## 2. Leia antes de agir
@@ -19,7 +19,7 @@ Atualizado: 2026-11-15 · `dev` no commit deste handoff
 
 ## 4. Passagens em aberto
 
-Entregas já feitas e ainda sem revisão do diff: `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); aplicação das seguradas nas command lists GPU (`gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`); contadores do custo das command lists GPU (15.53, no `dev`); linha da espera da trava por núcleo (`draw-path-plan.md` 11.2, `1e6c58a7`).
+Entregas já feitas e ainda sem revisão do diff: `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); aplicação das seguradas nas command lists GPU (`gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`); contadores do custo das command lists GPU (15.53, no `dev`); linha da espera da trava por núcleo (`draw-path-plan.md` 11.2, `1e6c58a7`); protótipo de E2a (11.3).
 
 ## 5. Armadilhas desta tarefa
 

@@ -176,7 +176,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/gpu_written_list.cpp` | composição de 15.13 passo 5(c) contra oráculo por byte (`gpu-written-lists-harness`) |
 | `src/tests/video_core/gpu_written_registry.cpp` | registro de 15.25 com o `RangeSet` real e as sequências de 15.21, 15.24, CL-D6 e 15.34 (retirada pela escrita da CPU, 15.36) num modelo do cache com o `PlanNativeStorageUse` real (`gpu-written-lists-harness`) |
 | `src/tests/video_core/gpu_written_pages.cpp` | bits de página e memo (`gpu-written-lists-harness`) |
-| `src/tests/video_core/held_write_answer.cpp` | `PlanHeldWrite`: o que a thread do jogo pergunta e lembra com `held_write_answer=lock\|mirror` (`policy-harness`) |
+| `src/tests/video_core/held_write_answer.cpp` | `PlanHeldWrite` (`policy-harness`) |
 | `src/tests/video_core/gpu_timestamp.cpp` | docs/ocarina-walk-design.md 9.1 (P-1): the GPU timestamp of reports, against the real |
 | `src/tests/video_core/health.cpp` | R5 (docs/architecture-plan.md 12.6.6): the [Health] block text (`FormatHealth`), the session reset, the program ledger (a hash once per session), the two forms of `StorageBufferSize` (fallback note only in the fallback branch), the native null reasons and the texture entry reasons (`[health]`; `NATIVE_IR_TEST=health.cpp ir_suite.sh`) |
 | `src/tests/video_core/hmma_spirv_interpreter.h` | Test-only interpreter of the ACTUAL software HMMA function emitted by Sirit. No HMMA algorithm is implemented here: |
@@ -217,12 +217,12 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
-| `src/video_core/buffer_cache/binding_memo.h` | CQ2 (docs/gpu-contract-inventory.md 7.9.37): the memo of one binding position (key compared whole, value kept), the keys of the native storage, storage resolution and uniform memos, the effects record of a native storage binding and the mismatch totals of the verification (`EDEN_BACK_THREAD_STATS=...,verify`; `2` until `back-thread-split-plan.md` 3.29) |
-| `src/video_core/buffer_cache/compute_storage_mask.h` | M17 fase 2, etapa B (docs/gpu-contract-inventory.md 7.9.50): `ComputeStorageMask`, as máscaras de 128 bits (dois `u64`) dos storage buffers de compute (ligar, testar, limpar, contar, percorrer em ordem crescente; as `u32` de gráficos não mudam) e `NoteWideComputeStorage`, a conta de um dispatch com mais de 32 storage buffers para a linha `Native storage bindings`; harness: `storage-cache-harness` |
+| `src/video_core/buffer_cache/binding_memo.h` | CQ2 (docs/gpu-contract-inventory.md 7.9.37): the memo of one binding position (key compared whole, value kept), the keys of the native storage, storage resolution and uniform memos, the effects record of a native storage binding and the mismatch totals of the verification |
+| `src/video_core/buffer_cache/compute_storage_mask.h` | M17 fase 2, etapa B (docs/gpu-contract-inventory.md 7.9.50): `ComputeStorageMask`, as máscaras de 128 bits (dois `u64`) dos storage buffers de compute e `NoteWideComputeStorage`, a conta de um dispatch com mais de 32 storage buffers para a linha `Native storage bindings`; harness: `storage-cache-harness` |
 | `src/video_core/buffer_cache/cache_buffer_size.h` | faixa de alocação de buffer do cache conferida contra estouro (`CheckedCacheBufferRange`), para a alocação e a união de sobreposições |
-| `src/video_core/buffer_cache/gpu_written_registry.h` | `GpuWrittenRegistry` (gpu-produced-data-plan.md 15.25): bits e proveniência pela marca, páginas de lista; `RetireCpuWrite` (15.36): a escrita da CPU aplicada tira as palavras inteiras das páginas de lista; puro |
-| `src/video_core/buffer_cache/held_write_mirror.h` | `HeldWriteMirror` (draw-path-plan.md 11, E2a): mapa de bits sem trava (um bit por página de 4 KiB) da resposta "segurada" de `OnCPUWrite`; mantido pelo tracker (`word_manager.h`), `ChangeRegister` e `RegisterGpuWrittenListPages` só com `held_write_answer=mirror`; usa `GpuWrittenPages` |
-| `src/video_core/buffer_cache/table_entry.h` | M17 fase 1 (docs/gpu-contract-inventory.md 7.9.42): a resolução pura de uma entrada de tabela de ponteiros na ligação de storage (`ResolveTableEntry`: holder, entrada mapeada, ponteiro; cada nulo com o seu motivo de `NativeStorageNull`) e `NO_TABLE_ENTRY` |
+| `src/video_core/buffer_cache/gpu_written_registry.h` | `GpuWrittenRegistry` (gpu-produced-data-plan.md 15.25): bits e proveniência pela marca, páginas de lista; `RetireCpuWrite` (15.36); puro |
+| `src/video_core/buffer_cache/held_write_mirror.h` | `HeldWriteMirror` (draw-path-plan.md 11): bits sem trava da resposta "segurada" |
+| `src/video_core/buffer_cache/table_entry.h` | M17 fase 1 (docs/gpu-contract-inventory.md 7.9.42): a resolução pura de uma entrada de tabela de ponteiros na ligação de storage (`ResolveTableEntry`) e `NO_TABLE_ENTRY` |
 | `src/video_core/buffer_cache/upload_reorder_flow.h` | The upload reordering flow (docs/t4-coherence-fix-plan.md, 10.5.7 and 10.5.13), taken out of the Vulkan and BufferCache code so |
 
 ### `src/video_core/`
@@ -242,7 +242,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/frame_stats_session.h` | Glue of the completion-cadence statistics (docs/frame-stats-design.md): the real clock, the |
 | `src/video_core/gpu_written_list.h` | `SplitByPage` e `Compose` (15.13 passo 5(c)); puro |
 | `src/video_core/gpu_written_pages.h` | `GpuWrittenPages` (bit pegajoso por página escrita pela GPU), `RangeMemo` (15.13 passo 2); puro |
-| `src/video_core/held_write_answer.h` | `PlanHeldWrite` e `HeldMirrorAnswer` (draw-path-plan.md 11): a decisão pura da thread do jogo em `HandleRasterizerWrite` com `held_write_answer=lock\|mirror` |
+| `src/video_core/held_write_answer.h` | `PlanHeldWrite`, `HeldMirrorAnswer` (draw-path-plan.md 11); puro |
 | `src/video_core/gpu_timestamp.h` | The GPU timestamp of query reports (docs/ocarina-walk-design.md 9.1, P-1). Own port of |
 | `src/video_core/health.h` | R5 (docs/architecture-plan.md 12.6.6): the health signs of a session (`VIDEO_HEALTH_SIGNS`: storage, textures, rejections; `NoteHealth`, only inside failing branches), the translation degradations summed per session (`NoteProgramHealth`, a ledger that counts a program hash once), `BeginHealthSession`, `TakeHealthSnapshot` and `FormatHealth`, the text of the `[Health]` block; pure |
 | `src/video_core/health.cpp` | R5: `ReportHealth`, the `[Health]` block logged once per session (called by `System::ShutdownMainProcess`) |

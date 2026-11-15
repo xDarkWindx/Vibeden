@@ -16,7 +16,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | DP4 | uniformes: cópia de bytes iguais pulada; tradução do endereço | `aberto`; espera DP0 | 6, 7 |
 | DP5 | escritas de macro em bloco | `em desenho` (pré-desenho em `ocarina-walk-design.md` 5); espera DP0 | 5, 7 |
 | DP6 | custos fixos por draw (filtro do `FlushCaching`, chave do pipeline, LRU) | `aberto`; espera DP0 | 6, 7 |
-| E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | `em desenho` (rascunho para o revisor); medida por núcleo `entregue` (11.2); protótipo como experimento declarado, padrão `lock`, `com o codador` | 11 |
+| E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | protótipo `entregue` como experimento com padrão `lock` (11.3; falta MSVC e o A/B no FE); desenho ainda sem revisor; medida por núcleo `entregue` (11.2) | 11 |
 | DT | arrays de tabela de textura em descriptor set próprio, guardado por array | `em desenho` (rascunho para o revisor) | 12 |
 | GW | medida: esperas de GPU fora da trás por origem e leituras do jogo que esperam a GPU | `aberto`; ao codador depois do protótipo de E2a | 13 |
 | MD | leituras de memória de macro sem o dreno (desenho próprio) | `em desenho`; antes, a simulação MD-0 (14.1), ao codador junto com GW | 14 |
@@ -282,54 +282,7 @@ principal espera em laço e por que a leitura cai no caminho lento; (3) cópias 
 - **Perfil da referência:** um perfil de CPU do Fritchii na mesma cena, com PDB, mostraria função a função onde os
   nossos ~40% a mais por quadro estão. É a medida que mais encurtaria a busca; depende de o usuário compilar a cópia.
 
-## 8. Aproveitar a obra (`AGENTS.md` 4): o que já estava documentado para esta área
-
-| Otimização documentada | Decisão | Motivo |
-| --- | --- | --- |
-| C0, descriptor set por banco (`future-optimizations-plan.md` 3) | fica para depois de DP2 | o payload guardado por draw cobre o mesmo custo no caminho push; o portão G1 sai de DP0 |
-| C, heap bindless (`future-optimizations-plan.md` 4) | não entra | muda o shader gerado e pede os portões C-1 e C-2; reavaliar com o que sobrar depois de DP2 |
-| E1, tamanho contíguo (`perf-ledger.md` 8.4) | feito (`speed-round.md` V8.4) | falta a rodada |
-| E2, `FlushCaching` por draw | entra em DP6 | o contador que 8.4 pedia existe (V10.4, item 4) |
-| E4, chave do pipeline; E6 e CQ6, fatos por pipeline; E7, LRU | entram em DP6 e DP2 | mesma área, commits próprios |
-| E5, storage e texture buffers resolvidos em todo draw | é DP3 | — |
-| CQ3, tabela de 1 elemento decodificada direto (`perf-ledger.md` 9.1) | absorvido por DP2 | o draw guardado pula a decodificação inteira no acerto |
-| ids de view em vetor (Eglantine `863730d82`) | absorvido por DP2 | o acerto não consulta o mapa de ids |
-| uniformes pequenos iguais (Eglantine `202c6b035`) | é DP4 | — |
-| P-4, escritas de macro em bloco (`ocarina-walk-design.md` 5) | é DP5 | — |
-| cache de tradução por thread (`gpu-contract-inventory.md` 7.9.37, P5) | decide-se em DP4 | só se a falta do memo for endereço novo |
-
-## 9. O que não entra, e por quê
-
-- **Rastrear escrita do jogo por proteção de página para as páginas de uniform e de handle:** custa nas threads do
-  jogo, que já esperam as travas dos caches (`perf-ledger.md` 3), e a validação por conteúdo dispensa.
-- **Memória do jogo ligada direto como buffer (sem cópia de uniform):** em Fast o jogo reaproveita a memória antes de a
-  GPU ler (`gpu-produced-data-plan.md` 15.12); pede sinalização exata de conclusão primeiro.
-- **Segurar as travas dos caches por vários draws; terceira thread; juntar a gravação do Vulkan:**
-  `perf-ledger.md` 8.5 já decidiu, e nada aqui muda as premissas.
-- **Trocar o backend:** o Vulkan worker está em 20% de um núcleo (`speed-round.md` V10.1). A fronteira neutra preserva
-  a possibilidade de mudar API; não exige portar nem redesenhar todos os backends agora.
-- **ECS, work-stealing, triple buffering e timestep fixo:** o texto de engines inspira localidade e fronteiras, mas
-  esses mecanismos não têm gargalo/requisito demonstrado aqui. Donos de thread e a ordem do guest continuam os mesmos;
-  snapshot é do uso observado, não licença para consumir o quadro anterior.
-- **Frame graph e fallback visual genérico:** sem reordenar comandos do guest ou mascarar shader recusado com textura
-  padrão. Falhas têm resultado/diagnóstico explícito; falha de memo usa o construtor atual. Hot reload não é objetivo.
-- **Asserts como única defesa:** builds de produção também recusam referência inválida e contam o motivo; assertions
-  e validation layers complementam os contratos, não são a garantia de correção.
-
-## 10. Riscos e o que derrubaria
-
-- **Efeito esquecido ou repetido** (risco maior): `verify` de payload não prova ordem. Exige inventário, casos de
-  efeitos por acerto/falta/verify e integração real, reaproveitando `PrepareImageView` e `SynchronizeBuffer`.
-- **Ponteiro obsoleto, reuso ou versão errada:** geração de slot, mapeamento e versão de bytes são fatos distintos.
-  Identidade não retém recurso; versão não conclui GPU. Fechamento sem lifetime seguro ou proveniência é incompleto.
-- **Acoplamento por tipos ou duplicação:** pacote com `Vk*`, núcleo lendo cache concreto, regra de validade no backend
-  ou novo gerenciador paralelo viola 3.1; corrigir a fronteira antes de entregar a etapa.
-- **Taxa de acerto baixa:** simulação responde recorrência antes de codar; acerto real inclui todas as testemunhas.
-  Abaixo do portão não se constrói a seção; simulação não mede ganho nem certifica correção.
-- **Custo residual:** política `off` mantém uma leitura por draw proposta; não aloca/captura/testemunha nesse caminho.
-  `on` observa entradas e aplica efeitos em todo uso; custo de indireções, cópias e memória retida entra no A/B.
-- **Derruba o plano:** simulação abaixo dos portões; divergência sem explicação por testemunha faltante; ganho da
-  sacada abaixo do ruído após DP2; regressão de imagem ou custo acima do orçamento nos jogos que passam pelo caminho.
+As listas "aproveitar a obra", "o que não entra" e "riscos" do plano do draw guardado estão no registro, rótulos 8, 9 e 10.
 
 ## 11. E2a: a resposta "segurada" sem a trava dos caches (planejador, 2026-11-15; rascunho para o revisor; sobre `b1c6ec60`)
 
@@ -380,7 +333,8 @@ não aplicada, e liga por tipo de título. Não é seguido: aqui a resposta cont
    explica; esperado perto de zero).
 
 **Conferido no código (planejador, `a6f9262e`):** `WordManager` tem 1 bit GPU por página de 4 KiB (`BYTES_PER_PAGE`);
-`IsRegionGpuModified` responde "algum bit na faixa"; buffers nascem alinhados a `CACHING_PAGESIZE` (64 KiB, ou 4 KiB
+`IsRegionGpuModified` responde "algum bit GPU na faixa, fora das páginas com o bit Untracked" (correção do
+codador em 11.3: o espelho segue essa resposta efetiva e também é limpo quando uma marca de CPU esconde o bit GPU); buffers nascem alinhados a `CACHING_PAGESIZE` (64 KiB, ou 4 KiB
 com `YUZU_LEGACY`) em `CreateBuffer`; o bit GPU só é ligado por `MarkWrittenBuffer` e `DMACopy` e limpo pelas três
 funções do tracker citadas; o registro sai em `ChangeRegister<false>`; página de lista entra por
 `RegisterGpuWrittenListPages` e se consulta por `IsListPage`; na resposta "segurada" a trava só serve às duas
@@ -455,6 +409,91 @@ Lock waits by guest core (11.1; OnCPUWrite | other): core 0 0/s 0 us/s | 0/s 0 u
 - **Surpresa:** `mutants.py` não roda na base (o controle cobra o caso `perf-report`, que falha na base); a rodada de
   mutações pulou esse caso só no ambiente. A variável `mode` é `const` lida na partida, então os casos que precisam do
   cronômetro ligado reexecutam o próprio binário por tag (`[lock-by-core]`).
+
+
+### 11.3 Relato: protótipo de E2a (codador, 2026-11-15; `724d0e8b..21212136`)
+
+```text
+Item: E2a (11). Commits: `724d0e8b..21212136` (5 código; este relato em commit próprio). Relato: `draw-path-plan.md` 11.3.
+Harnesses (todos os builds e ordens do `run.sh`; base entre parênteses):
+  gpu-written-lists-harness: 42 casos / 13.012.047 asserções (base 40 / 13.004.027), -O2 e ASan, 3 ordens; os 11 casos de
+    `cache_hooks.cpp` verdes (a base não compilava: ver abaixo).
+  memory-tracker-harness: 36 casos / 115.067.785 asserções (base 32 / 90.298), -O2, ASan+UBSan; TSan só no caso
+    `[held-mirror-tsan]`: 1 caso / 5.253 asserções, sem aviso do TSan.
+  policy-harness: 72 casos puros / 1.044 asserções (base 69), -O2 e ASan, 3 ordens, mais os processos isolados.
+  storage-cache-harness: 33 casos (base 32), opt e ASan, stats off/on/verify × 3 ordens: 18 execuções verdes.
+  back-stats-harness: 19 casos / 667 asserções (base 18 / 643), -O2 e ASan, 3 ordens; 1 asserção falha, a da base
+    (`PrepareCounter ... outside the level (basic)`). command-list-harness: não compila na base; não rodado.
+Mutações: 50 novas, 50 derrubadas por asserção; controles sem mutação: 0 de 11 (gpu-written), 0 de 36 (memory-tracker, dois
+  grupos), 0 de 33 (storage-cache), 0 de 74 isolados (policy), 0 de 19 (back-stats, sem o caso `perf-report` da base).
+  Por harness: gpu_written_pages.h 7; policy 5 + 7 (`held_write_answer.h`); word_manager.h 8 + held_write_mirror.h 10;
+  ChangeRegister real 5; RegisterGpuWrittenListPages real 3; linha do back-stats 5. As 10 mutações antigas de
+  `gpu_written_lists` e `vk_pipeline_cache` continuam derrubadas (os textos dos testes mudaram); as outras ~150 do
+  policy-harness não foram repetidas. A mutação "leitura do espelho em modo `lock`" é `hwa-mirror-read-in-lock-mode`.
+msvc-check (`origin/dev`): 20 file(s): 20 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 1 non-C++ file(s) out of scope; 0 informational C4244 line(s)
+  `--all-lines -- vk_buffer_cache.cpp vk_rasterizer.cpp`: 2 file(s): 2 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)
+  (o `origin/dev` já andou por commits só de docs; a base do trabalho é `724d0e8b...
+Não compilou na nuvem: `core/memory.cpp` (o msvc-check o analisou), `video_core/gpu.cpp`, `renderer_vulkan/vk_rasterizer.cpp`
+  (a consulta e o `verify`), o bloco do construtor de `buffer_cache.h` e `HeldWriteAnswerLocked`; `ChangeRegister` e
+  `RegisterGpuWrittenListPages` rodam nos harnesses, extraídos.
+Só o Windows confirma: `[Policy] effective` termina com `held_write_answer=lock` (padrão) e, com a chave, `=mirror`; a linha
+  `[HeldWriteAnswer]` do construtor; `Held write answers` no nível completo; com `verify`, divergências perto de zero;
+  `Cache locks: OnCPUWrite` cai pela parcela segurada; o movimento do FE não fica irregular.
+Custo esperado (padrão `lock`): por escrita do convidado, uma leitura de `held_mirror_policy` (membro const) e a mesma
+  comparação de `last_address` de antes, a consulta não é chamada; por palavra mutada do tracker, um teste de ponteiro nulo
+  (`ChangeRegionState`, `ForEachModifiedRange`, `FlushCachedWrites`); em `ChangeRegister` e `RegisterGpuWrittenListPages`,
+  um teste de `unique_ptr` nulo. Nenhum objeto é criado. Nada medido no jogo.
+Lacunas locais decididas: ver as linhas abaixo.
+Parei por: fim da entrega.
+```
+
+Linhas novas (texto exato):
+
+- `[Policy] effective ...` termina com `, held_write_answer=lock (origin: default; compat; boundary: process)` e, com `EDEN_POLICY=held_write_answer=mirror`,
+  `, held_write_answer=mirror (origin: EDEN_POLICY; experimental: experiment: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock owed before main; boundary: process)`.
+- Construtor do cache de buffers, só com `mirror` e Vulkan: `[HeldWriteAnswer] held_write_answer=mirror: a guest write whose 4 KiB pages all carry a bit of the lock-free mirror (GPU-modified, registered, not a list page) is answered held without the buffer cache lock; anything else takes the lock (docs/draw-path-plan.md 11)`.
+- Nível completo, grupo `held`, depois de `Lock waits by guest core`: `Held write answers (11.3; held_write_answer=mirror): held by the mirror without the lock {:.0f}/s; verify: {:.0f} checks/s under the lock, {} disagreements in this window, {} in the process`.
+- Com `verify` (até 16 por sessão): `[HeldWriteAnswer] the mirror said held at {:#x} ({} bytes) and the locked question says not (registered and GPU-modified); {} in this session`.
+
+**Onde o espelho liga e desliga** (`word_manager.h` é o ponto único: toda mutação das palavras GPU e Untracked passa por três funções dele):
+
+| Efeito | Onde | Quem chega lá |
+| --- | --- | --- |
+| liga (página não Untracked, registrada, fora de lista) | `WordManager::ChangeRegionState` (GPU, enable) | `MarkRegionAsGpuModified`: `MarkWrittenBuffer`, `DMACopy` |
+| desliga | `ChangeRegionState` (GPU, disable) | `UnmarkRegionAsGpuModified` (sem chamador em `buffer_cache.h`; testado) |
+| desliga | `ChangeRegionState` (CPU ou CachedCPU, enable: marca Untracked) | `MarkRegionAsCpuModified` (`WriteMemory`, o fim de um buffer), `CachedCpuWrite` |
+| desliga | `WordManager::ForEachModifiedRange` (GPU, clear) | `ForEachDownloadRange` com `clear`, `ForEachDownloadRangeAndClear` |
+| desliga | `WordManager::FlushCachedWrites` (os bits em cache viram Untracked) | `MemoryTracker::FlushCachedWrites` |
+| desliga e tira a elegibilidade | `HeldWriteMirror::Unregistered` | `BufferCache::ChangeRegister<false>` |
+| torna elegível, sem ligar bit | `HeldWriteMirror::Registered` | `ChangeRegister<true>` |
+| desliga e nunca mais liga | `HeldWriteMirror::ListPages` | `BufferCache::RegisterGpuWrittenListPages` |
+
+- **Como nenhum caminho passa ao largo:** os testes mexem em todas as funções públicas do tracker numa sequência aleatória
+  (`MemoryTracker mirror: random marks ...`, 4 sementes × 6.000 passos) e conferem a cada passo, em cada página, "bit ⇒ o
+  tracker diz GPU-modificada, registrada, fora de lista", e que `AllHeld` implica a resposta travada; as 8 mutações de
+  `word_manager.h` (uma por ponto da tabela) e as 10 de `held_write_mirror.h` são derrubadas. Não ligar o espelho ao limpar
+  no download, ao tirar o registro e numa página de lista, exigir só a primeira página e ler o espelho em modo `lock`: derrubadas.
+- **Desvio de 11 (item 2):** a resposta do tracker é o bit GPU **com o bit Untracked tirado** (`IsRegionModified(GPU)` faz
+  `mask &= ~untracked`); o bit GPU não é só ligado por `MarkRegionAsGpuModified` e limpo pelas três funções: um
+  `MarkRegionAsCpuModified` (por exemplo `WriteMemory` depois de `IsRegionGpuModified`) ou um `CachedCpuWrite` esconde o bit GPU
+  sem limpá-lo, e a resposta passa a "não". O espelho segue a resposta, não o bit: desliga nesses pontos (linhas 3 e 5 da
+  tabela). Quando o Untracked é limpo e o bit GPU reaparece, o espelho fica desligado (não afirma nada).
+- **Lacunas decididas:** três mapas de bits (`allowed`, `listed`, `held`; 1,5 MiB, criados só com `mirror` e fora do OpenGL):
+  o filtro "registrada e fora de lista" é aplicado ao ligar, em palavras, no próprio espelho; uma página com bit GPU velho
+  que fica registrada depois não liga (conservador). A consulta devolve três valores (`NoMirror`, `NotCovered`, `Covered`):
+  num renderizador sem espelho a escrita é planejada como em `lock` (`last_address` continua). A decisão da thread do jogo é
+  `PlanHeldWrite` (puro, `video_core/held_write_answer.h`), para o teste de "sem leitura em `lock`". O acerto do espelho soma
+  também em `cpu_write_held` (com `Enabled()`), e a linha nova é separada de `Guest CPU writes to cached pages` (nível
+  completo, não básica, mas deixada intacta). `verify` é `mode == 2` (`VerifyHeldMirror`); a trava do `verify` conta no balde
+  `other_locks`. Em `memory.cpp`, `address == 0` ou `size == 0` com `mirror` vão à trava, como antes ao `OnCPUWrite`.
+- **Surpresa:** `tools/gpu-written-lists-harness/cache_hooks.cpp` não compilava na base (`DownloadMemory` do substituto
+  devolvia `void`, o real devolve `u64`); o conserto (o substituto devolve os bytes) está no commit do espelho no cache de
+  buffers, porque `RegisterGpuWrittenListPages` é extraído por esse harness.
+- **Não provado:** o TSan não tem mutação que o derrube (`GpuWrittenPages` é atômico; uma versão não atômica não foi
+  construída); `CACHING_PAGESIZE` de 4 KiB (`YUZU_LEGACY`) não foi exercitado; a corrida do item 4 (a trás limpa o bit entre
+  a leitura e o `Collect`) só o `verify` no Windows vê. `docs/code-index.md` estava a 43 bytes do teto: as linhas novas
+  couberam encurtando a prosa de quatro entradas vizinhas (`binding_memo.h`, `compute_storage_mask.h`, `table_entry.h`,
+  `gpu_written_registry.h`), sem tirar caminho.
 
 ## 12. DT: arrays de tabela em descriptor set próprio (planejador, 2026-11-15; rascunho de desenho curto para o revisor; sobre `9cf4ed0e`)
 
