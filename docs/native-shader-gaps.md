@@ -36,7 +36,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `encerrado`; revisão de leitura em S16.47 | S16.33 |
 | S16.43 | a sombra que pisca: busca no histórico da referência (10 candidatos que não temos); o primeiro, ordem das escritas de compute no Vulkan, conferido no código | candidato 1 em S16.44; os outros `aberto` (entram se a piscada continuar) | S16.43 |
 | S16.44 | ordem das escritas de compute antes dos draws, dispatch indireto e WaitForIdle, política `compute_write_order` | `aprovado`; parecer S16.47; falta Windows (validação, piscada e A/B) | S16.44–S16.47 |
-| S17 | formas recusadas no PRAGMATA e no Kirby Air Riders (log e dumps de 2026-11-15): SUST 1D array, TEX.UR 3D, ATOMG com deslocamento, STL/LDL de 64 e 128 bits, RET por `IMAD.MOV`, MATCH em P6, TEX bindless RGBA e array 2D, TEX.UR com profundidade e LOD, TLD4.UR bit 90, TMML.UR e TMML.B, TLD.B, LEA com −Rb, 14 formas com empréstimo de registrador e a contagem do endereço do LDG/STG | `entregue`; falta o parecer do revisor e a rodada do Windows (`windows-pending.md`); nada recusado nos dois dumps | S17.1 a S17.4 |
+| S17 | formas recusadas no PRAGMATA, no Kirby Air Riders e no Ocarina com `cut` (dumps de 2026-11-15): ver S17.1 a S17.5 | `entregue`; falta o parecer do revisor e a rodada do Windows (`windows-pending.md`); nenhuma recusa nos dumps do dia | S17.1 a S17.5 |
 | S18 | handle de textura que o Kirby monta com índice dinâmico em cbuf (G1, 51 fragmentos) e com registrador reaproveitado num `Phi` (G2, 25 depois de G1); o G1 também muda 5 fragmentos do FE, que hoje usam como handle a palavra que calcula o índice | `bloqueado`; D1 com S18-B1/B2 em S18.5; D2/D3 ainda sem revisão | S18.5 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
@@ -6278,6 +6278,28 @@ unconditional EXIT" e o erro um passo depois do fim do arquivo, embora a última
 - **Tradução a IR:** 60 fragmentos do Kirby falham no texture pass (S18); o Lichii traduz os 70 do grupo
   (`tools/native-ir-diff`). Os 726 `.ash` do jogo de Switch 1 não são lidos pelo caso capturado (formato Maxwell).
 
+### S17.5 Relato: as recusas do Ocarina com `cut` (planejador de shaders, 2026-11-15; `2de63a61`, sobre `0e301762`)
+
+Feito aqui o item (A) do lote do codador (`gpu-produced-data-plan.md` 15.51 e 15.52), que saiu da caixa dele.
+**Recusas:** os 15 programas da chegada `2026-11-15-ocarina-cut-430c392` (gráficos e computes); o Fritchii `4f5c531` e o
+Lichii `e30c43d` aceitam os 15. Cada programa tinha mais de uma forma recusada; todas, por porte do Fritchii:
+`UP2UR` com qualquer máscara (BFE/BFI por UP; a máscara 1 fica como era); `RET` em-lugar com `S2R`, `FLO`, `LOP3` de B
+uniforme e `S2UR` no corpo da função (a lista de `LowerReturn`, `control_scope.h`); empréstimo no `MOV` de cbuf
+(`0xa02`); `ULDC` U8/U16 e com offset desalinhado por índice; `LDC` S8; `PRMT` e `UPRMT` com seletor de sinal
+(`0x8880`); `LEA.HI` com −Rb; `I2F` de fonte uniforme (`0xd06`); `UPLOP3` com guarda UP (a guarda vira P(6−n) depois
+da carga dos UPs); `UVOTE` para qualquer UP; `SURED` (`0x59f`, opcode novo) e `F2IP.U8` (`0x243`, opcode novo).
+**Contra o Fritchii, palavra a palavra:** 8 formas idênticas; `PRMT`/`UPRMT` e `UPLOP3` com outra sequência e o mesmo
+resultado (lido e, no `UPLOP3`, por valor contra a forma sem guarda); `ULDC` difere só no registrador que mapeia UR17.
+**Resultado:** 15 de 15; a chegada inteira, 0 recusas no lowering, e os 20 `.ash` de mesh/task traduzem e emitem. A
+impressão digital regravada não muda nenhum dos 8.379 programas que já estavam (só entram os 35 da chegada): sem bump de
+`RECORD_REVISION` (o lote pedia; não é preciso, porque programa recusado não tem registro em cache).
+**Rodou:** 8 casos novos ou ampliados (UP2UR, PRMT e UPRMT, LEA.HI, LDC/ULDC/I2F, UPLOP3 com guarda por valor,
+UVOTE/SURED/F2IP com F2IP por valor, RET em-lugar, empréstimo do `0xa02`); 2 casos antigos atualizados (afirmavam as
+recusas de S8 e do bit 3 do seletor); mutações 13 de 14 (a que sobra, tirar o "NaN vira 0" do F2IP, é equivalente: o
+FMNMX já leva NaN a 0); `[native-shader]` 477 casos verdes; `msvc-check` 0 achados em 11 arquivos. **Não rodou:** as
+macros do Qt do `msvc-check` (nenhum arquivo de Qt tocado); Windows: o critério de 15.51 (zero recusa gráfica com `cut`,
+árvore e arbusto) é do Ocarina com `cut`.
+
 ## S18. Handle de textura com índice dinâmico e com registrador reaproveitado (desenho, planejador, 2026-11-15; sobre `430c3923`)
 
 **Estado:** `bloqueado`; D1 por S18-B1/B2 (S18.5); D2/D3 ainda sem revisão. **Retirada (2026-11-15):** a primeira versão desta seção (no registro, mesmo
@@ -6320,6 +6342,13 @@ forma com sampler (`secondary 1 2:1408`), pela ordem da busca, não por prova.
 o par com sampler já sai do caso `BitwiseOr32`. **Muda o padrão do FE** (os 5 programas): entra com o A/B e a imagem
 do FE como condição (4 e 4.1), e `TRANSLATION_REVISION` sobe (o lowering não muda; a tradução a partir do registro
 muda).
+**Parte do D1, não plano B (2026-11-15, segunda opinião de outro planejador, aceita):** ler handle além do cbuf ligado
+não tem sentido, e é o que segura o custo. O array indexado por cbuf já tem caminho na ligação
+(`vk_graphics_pipeline.cpp`, `cbuf_handles`, o mesmo que o FE usa nos arrays com base); ele lê `count` elementos sem
+olhar o tamanho do cbuf. Com D1, a leitura passa a parar no tamanho ligado (`cbufs[desc.cbuf_index].size`,
+`(size - offset) >> size_shift` elementos) e os elementos além dele ligam a view nula, com contador. **Ordem:** D1 à frente
+na fila do revisor (pelo risco de imagem errada no FE); D2 e D3 atrás do Ocarina e do Bananza (o Kirby não chega ao
+jogo hoje).
 
 **D2, braços que não podem ser handle (exato no que descarta).** Uma função `HandleCandidateArms(value)` em
 `buffer_texture.h`, ao lado de `ContainsLoadedHandle`: percorre `Phi` e `Identity` e descarta os braços `UndefU32`,
@@ -6353,9 +6382,8 @@ tudo; os handles que já resolviam por cbuf.
   programa que mude é achado. `native-ir-diff` contra o Lichii nos 70: os mesmos endereços de textura (o par
   `c2[X] | c2[0x580]` nos 25).
 - **Custo (4; o FE é jogo de referência):** D1 liga arrays de até 1.024 descritores por draw nos 5 programas do FE.
-  Medir na praça, árvore pai na âncora no mesmo dia: tempo de quadro, cauda e `trás por draw`; teto de 3%. Se estourar, a
-  forma mais barata é limitar a contagem pelo tamanho do cbuf ligado (o Lichii chega a 508 no Kirby) e o exato continua
-  selecionável; a opção C do `future-optimizations-plan.md` (heap bindless) fica como destino, `parado`, e não entra
+  Medir na praça, árvore pai na âncora no mesmo dia: tempo de quadro, cauda e `trás por draw`; teto de 3%, já com o limite
+  pelo tamanho do cbuf (S18.2). Se ainda estourar, a opção C do `future-optimizations-plan.md` (heap bindless) fica como destino, `parado`, e não entra
   junto (aproveitar a obra: nada mais da área está documentado no `perf-ledger.md` 6 e 7).
 - **Windows:** FE na praça, `base`, cache de shaders refeito: a imagem dos materiais dos 5 programas contra antes (é o
   que diz se hoje está errado) e o custo acima; Kirby, se chegar ao jogo: os draws de S18 aparecem e o contador de D3.

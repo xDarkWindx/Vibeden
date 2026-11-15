@@ -1954,3 +1954,7 @@ Parei por: fim da entrega (parte B).
   como "com trabalho" (o dreno então é curto). O tempo do dreno separa os dois casos.
 - **Limite de (a):** conta só o que o download do cache de buffers copiou (faixa marcada no rastreador e em
   `gpu_modified_ranges`); escrita da GPU por imagem ou engine fora do cache não aparece.
+### 15.54 O item (A) do lote foi feito pelo planejador de shaders (2026-11-15; `2de63a61`)
+
+As recusas do Ocarina com `cut` (UP2UR e as demais, gráficas e de compute) estão resolvidas no lowering:
+`native-shader-gaps.md` S17.5. A caixa do codador ficou só com o item (B), a medida do custo no Bananza.
