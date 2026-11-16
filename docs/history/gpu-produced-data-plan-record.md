@@ -1518,3 +1518,112 @@ Contagens conferidas no relato 15.39 e no registro: 40 casos puros / 13.004.027 
 -O2 e ASan+UBSan, três ordens; 8 mutações novas do registro e 11 dos ganchos, controles 0; delta MSVC-check sem achados.
 **Não rodou:** harnesses, mutações e sanitizers já relatados (sem divergência ou suspeita para repetir);
 build MSVC, GPU, jogo e A/B indisponíveis na nuvem. Nenhum código alterado. Próximos ids: CL-B11/D18.
+
+<!-- moved from docs/gpu-produced-data-plan.md -->
+
+### 15.22 Leitura da rodada e decisões sobre o parecer 15.21 (planejador, 2026-11-14)
+
+**Rodada** (`logs/2026-11-14-gpu-lists-cut-614ff48/`; medido, uma partida por braço, sem repetição). Com `cut`
+(`614ff486`, `EDEN_BACK_THREAD_STATS=3`):
+
+| | positivas/s | frente nelas | drenos de lista | composto | páginas de lista | escrita da CPU sobre palavra da GPU |
+| --- | --- | --- | --- | --- | --- | --- |
+| FE, praça (7 a 8 FPS) | ~1.750 | ~860 ms/s | ~1.500/s, ~290 ms/s | ~9,3 MB/s | ~1.000 | ~4.600/s |
+| Ocarina, sacada (17 FPS) | ~310 | ~40 ms/s | (não lido) | ~3 KB/s | 15 | ~120/s |
+
+Com `off` (`ef6f5b90` com mudanças locais; sem estatísticas): o usuário relata FE e imagem do Ocarina de volta. **Leitura:**
+no FE quase toda entrada é positiva e a frente passa 86% do tempo drenando, baixando e compondo; ~1.000 páginas de
+lista e milhares de escritas da CPU sobre "palavras da GPU" por segundo dizem que o ring de comandos do FE é marcado como
+escrito pela GPU sem ser (hipótese forte; casa com CL-B6 e com 15.20). As 64 linhas de "first read past a storage
+window" no FE apontam para a marca pelo alcance do binding.
+
+**Decisões:**
+- **CL-B5:** aceito. Padrão de volta a `off` (`ba89719`, mecânico); `cut` continua selecionável e bloqueado. Não fecha o
+  defeito: o consumidor continua aberto, com novo aceite (FE, Ocarina e o chão do Bananza).
+- **CL-B6:** aceito. É a correção que vem primeiro; pede desenho de delta (contrato de memória: o que marca bit e
+  proveniência, e o upload antes da marca), porque muda o que o desenho fechado diz em 15.13 passo 3.
+- **CL-B7:** aceito; entra no mesmo delta (contador e linha quando o backend não tem consumidor).
+- **CL-D5:** incorporada no delta (zerar os indicadores e os limites de log por sessão), em commit próprio.
+- **Próximo:** o planejador escreve o desenho do delta aqui, com a pergunta que a rodada deixou: o que, no FE, marca as
+  páginas do ring (produtor e caminho), lida no log `194539` e no código antes de desenhar.
+
+### 15.33 Rodada do delta (planejador, 2026-11-15; `49fb2da`, partidas `223315` a `223902`)
+
+**Medido, uma partida por braço, mesmo build sem mudanças locais.**
+
+| | `off` | `cut` |
+| --- | --- | --- |
+| FE, praça (`base`) | 18,0 FPS | 18,05 FPS; 0 positivas/s; ~4.600 entradas/s só no alcance; 129 esperas de corte/s, ~400 ms/s da frente |
+| Bananza, túnel | 28,5 FPS, 7.376 draws/quadro (`base`) | 19,9 FPS, 7.775 draws/quadro (`base full`); ~10.500 positivas/s, ~530 ms/s da frente nelas, drenos de lista ~390 ms/s; 99 páginas de lista; 0 entradas só no alcance |
+
+**Leitura:**
+- **FE: CL-B5 resolvido no FE.** Nenhuma entrada positiva (era ~1.750/s) e FPS igual ao `off` na janela (sem regressão
+  demonstrada; uma partida). O contador do item 3 de 15.25 age como previsto (o ring está no alcance) e a espera de corte
+  ocupa a frente sem custar quadro, porque no FE o limite é a trás. O `off` do build novo (18,0) não caiu contra o build
+  velho (17,45): a queda suspeitada não aparece.
+- **Bananza: o limite de CL-B8 não age** (0 entradas só no alcance); os ~400 draws/quadro a mais com `cut` são o
+  terreno (hipótese forte; falta o relato do usuário de que o chão apareceu). **O custo não cabe:** ~30% de FPS (os
+  braços diferem no nível de estatística, `full` contra `1`, que explica uma parte pequena). A regra da sincronização
+  (item 2) não age no Bananza (0/s).
+- **Falta:** Ocarina na sacada (`cut` e `off`, `base full`), o relato do chão e da imagem no Bananza, a partida com
+  `EDEN_LIST_DIAG=cmd`, e o item 2 no FE (precisa de `full`).
+- **Próximo:** baixar o custo do Bananza. Primeiro o filtro do Fritchii (15.13 passo 9: só a entrada que começa dentro
+  dos dados de um método é candidata, com a conferência na trás das que pularam); se não bastar, a etapa 2 (cópia
+  sem dreno). Desenho curto aqui antes do pedido.
+
+### 15.43 Parecer do desenho sobre `5f27ed6` (revisor, 2026-11-15; caixa 47)
+
+**Veredito:** aprovado, desenho 15.42. [B] abertos neste desenho: nenhum. CL-B5 continua aberto no consumidor;
+a aprovação não prova a causa das manchas em jogo, não valida o custo e não muda o padrão `off`.
+
+A chamada é segura **depois do dreno completo e antes de qualquer trava de cache**, sem publicar trabalho novo entre
+ela e a leitura (verificado: `dma_pusher.cpp`, `ProcessGpuWrittenEntry`; `gpu_split.cpp`, `Drain` e `BackLoopImpl`).
+`GPU::Impl::InvalidateGPUCache` reúne e aplica o lote antes de retornar; o próximo Gather da trás fica depois dele.
+W1 não muda: a frente reúne, não coleta. A thread de fences faz `PopAsyncFlushes` sob as travas dos caches, mas não
+reúne os gerenciadores; `SignalFence` é que chama `InvalidateGPUCache` na thread de gravação. P0 e a ordem dos lotes
+ficam preservados nesse intervalo. Não chamar de dentro de `BufferCache::ReadGpuWrittenList`: seu wrapper já segura
+`buffer_cache.mutex`, e `OnCachedWrites` precisa tomá-la novamente (verificado: `vk_rasterizer.cpp`, 1232–1238,
+1359–1382). A referência `4f5c531`, `FlushGpuWrittenCommandListPages`, também aplica antes de tomar essa trava.
+CL-B9/B10 não reabrem: a aplicação segue por `CachedWriteMemory`, com a faixa do coletor; `WriteMemory` permanece
+sem retirar proveniência.
+
+- **[D] CL-D18:** a primeira leitura positiva não promete a mesma retirada de palavras de uma página já conhecida.
+  Evidência (verificado): `buffer_cache.h`, `ReadGpuWrittenList`, registra a página só dentro do wrapper; uma aplicação
+  anterior ao wrapper encontra `list_pages` vazio e não retira (`GpuWrittenRegistry::RetireCpuWrite`). A memória pode
+  preservar A1, mas a composição pode consumir A1 em vez da cópia A0. Alternativa: explicitar esse alcance no fechamento
+  e testar separadamente página conhecida e primeira inscrição; qualquer mudança da ordem de inscrição é delta do
+  contrato, não decisão local do codador. Não é bloqueante novo: 15.36 já restringiu a retirada às páginas conhecidas.
+- **[D] CL-D19:** o modelo `cache_hooks.cpp` pode provar a sequência sem proteger a chamada nova em produção.
+  Evidência (verificado): `extract_hooks.py` extrai quatro métodos do cache, nenhum dos chamadores depois do dreno.
+  Alternativa: reaproveitar a extração para cobrir a orquestração escolhida e derrubar a remoção ou inversão da chamada
+  real, além do teste de A1 na memória; preservar os controles de invalidação de CL-B9 e dos grãos de CL-B10.
+- **Fora do desenho — [D] CL-D20:** aplicar um lote não impede escrita CPU posterior ou ainda em curso durante o
+  download. Evidência (verificado): `memory.cpp`, `Write` (649–654), publica o aviso antes do `memcpy`; o dreno para a
+  trás, não os núcleos CPU. É limite preexistente, independente deste ajuste (`gpu-contract-inventory.md` 7.1).
+  Alternativa: limitar a garantia aos bytes cujo aviso e escrita já terminaram e foram aplicados; manter a causa em
+  jogo como hipótese até o A/B, sem prometer resolver todas as perdas concorrentes.
+
+**Rodou:** só leitura dos caminhos de Gather, aplicação, dreno, fences e travas; referência arquivada extraída em
+`/workspace/work/review47-reference`; conferência das políticas e contadores nos dois logs de 15.42; `docs-check`,
+`code-index --check` e `git diff --check`. Reaproveitados o harness e os índices existentes; nenhuma ferramenta nova.
+**Não rodou:** harnesses/mutações/sanitizers já relatados (só desenho); build MSVC, jogo e A/B (Windows).
+CL-D17 permanece para o custo global do novo Gather por positiva, especialmente no Bananza. Próximos ids: CL-B11/D21.
+
+
+### 15.46 Parecer do diff sobre `cdb59d9` (revisor, 2026-11-15; caixa 48)
+
+**Veredito:** aprovado. [B] abertos neste ajuste: nenhum. Faixa: `cf46821`, `cdb59d9`, relato `30d749f`;
+conferida na ponta `668ad30`. A ordem de 15.44 e os limites CL-D20 estão preservados (verificado em
+`RasterizerVulkan::ReadGpuWrittenList` e nos dois métodos do cache). A inscrição e a leitura têm travas separadas;
+a aplicação fica entre elas, com a trás drenada. A extração agora cobre essa orquestração real, inclusive a primeira
+inscrição, e os mutantes atingem sua ordem. CL-B9/B10 não reabrem.
+
+- **[D] CL-D21:** a causa visual atribuída à perda de escrita foi retirada pelo planejador em 15.47; aprovação do
+  mecanismo não confirma essa causa. Alternativa: usar a evidência atual de folhagem e recusas do tradutor; CL-B5 e o
+  custo do Bananza continuam nos gates de produto, com `off` por padrão.
+- **Fora do diff:** nada crítico novo. O contador não protege contra escrita CPU ainda em curso, limite de CL-D20.
+
+**Rodou:** só leitura; conferidos 40 casos puros / 13.004.027 asserções e 10 ganchos / 351.477, dois builds e três
+ordens, 16/16 mutações, MSVC-check 0 achados no relato 15.45. **Não rodou:** testes já relatados; MSVC/jogo/A-B
+(Windows). Checks documentais no registro desta entrega. Parecer anterior do diff: 15.41 no registro.
+

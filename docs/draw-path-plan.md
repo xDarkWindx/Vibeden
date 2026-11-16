@@ -5,7 +5,7 @@ custos fixos por draw. A ordem entre este e os outros itens está em `plan.md`; 
 `speed-round.md` V10.1 a V10.6. Estado: **rascunho para o usuário e para o revisor**; nada daqui foi ao codador além
 da medida (DP0). Revisão arquitetural de 2026-11-14: separação de responsabilidades, Regra da Dependência e camadas
 concêntricas (3.1 a 3.3). São requisitos propostos para o desenho fechado; não há ganho nem integração demonstrados.
-As versões anteriores das seções 2 a 7, 9 e 10, e a seção 12 (DT), estão em `history/draw-path-plan-record.md`.
+As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenho) e 12 (DT), estão em `history/draw-path-plan-record.md`.
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e a seção 12 (DT), estão e
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: desenho fechado (26), a implementar | 24, 24.3, 25, 26, `performance-roadmap.md` |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2) | 24, 24.3, 25, 26, 26.2 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
 
@@ -170,98 +170,6 @@ mecanismo (três operações, testemunhas, onde mora, seções, conferência e p
 de texturas está nos draws com tabela compacta (80% no Ocarina, 83% no FE; o Bananza não tem); só neles, o acerto é
 54 a 70% no Ocarina e 23 a 45% no FE. Corridas de escrita de macro de ~2,2. O filtro do `FlushCaching` não se aplica
 (100% dos lotes tocam buffer registrado).
-
-## 11. E2a: a resposta "segurada" sem a trava dos caches (planejador, 2026-11-15; rascunho para o revisor; sobre `b1c6ec60`)
-
-**Classe:** contrato (sincronização entre as threads do jogo e a trás). **Estado:** `em desenho`. O protótipo entra
-no `dev` como experimento declarado com padrão `lock` (nada muda sem a chave), para um build só do usuário trazer a
-medida por núcleo e o A/B; o revisor recebe desenho e diff juntos, e o padrão só muda depois disso.
-
-**Problema (medido em 7.4; caminho verificado no código, levantamento de subagente conferido nos pontos citados).**
-Toda escrita do jogo em página de cache da GPU, fora da última página segurada do núcleo, entra em
-`RasterizerVulkan::OnCPUWrite`, pega `buffer_cache.mutex` e pergunta a `BufferCache::OnCPUWrite`. No FE: 100 mil/s
-respondem "segurada" (uma trava) e 23 mil/s "escrita" (duas travas, a de buffers e a de texturas): 146 mil travas/s
-contra uma trás que segura as duas 40% do tempo. A resposta "segurada" só lê `IsRegionRegistered` e
-`memory_tracker.IsRegionGpuModified`, e depois da trava solta o núcleo faz `Collect`, que não usa trava.
-
-**O que já foi tentado, e por que isto é outra coisa.** `EDEN_CPU_WRITE_PAGES=16` (`back-thread-split-plan.md` 3.13)
-lembrava 16 páginas por núcleo e segurava sem perguntar: 140 → 31 mil travas/s, +2,5% de draws/s, e o usuário viu o
-jogo "parecer 10 FPS". Ele **adivinhava** a resposta e segurava escritas em páginas que tinham deixado de ser da GPU.
-Na época a trás era o limite (43 ms por quadro); hoje ela tem folga (7.4). O Fritchii (`a34e72fe`, `e423d1bd`,
-`c737012e`; `docs/reference/fritchii-v5.8.4-4f5c531`) segura **toda** escrita sem perguntar (EXP35=2), só em título de
-Switch 2: muda quando a escrita chega aos caches, precisou depois de uma barreira para download que pousa sobre escrita
-não aplicada, e liga por tipo de título. Não é seguido: aqui a resposta continua a mesma, só deixa de custar a trava.
-
-**Mecanismo.**
-1. **Espelho por página:** um mapa de bits atômico, 1 bit por página de 4 KiB do espaço de dispositivo (a granularidade
-   do `WordManager`: `BYTES_PER_PAGE`), do buffer cache, na forma de `gpu_written_pages.h` com `Clear` (ampliar o que
-   existe, não criar paralelo). **Invariante:** bit ligado ⇒ a página tem o bit GPU do tracker, está dentro de um
-   buffer registrado e não é página de lista conhecida do `gpu_written_registry`. É conservador: bit desligado não
-   afirma nada e cai na trava de hoje.
-2. **Quem escreve:** só quem já tem `buffer_cache.mutex`, no mesmo trecho crítico da mudança que espelha. Liga: onde o
-   tracker liga o bit GPU (`MarkRegionAsGpuModified`: `MarkWrittenBuffer` e `DMACopy`), para as páginas dentro de buffer
-   registrado e fora de lista. Desliga: onde o tracker limpa o bit GPU (`ForEachDownloadRange` com `clear`,
-   `ForEachDownloadRangeAndClear`, `UnmarkRegionAsGpuModified`), ao tirar o registro de um buffer (a faixa dele) e ao
-   registrar página de lista. O espelho fica junto do tracker para toda mutação do bit GPU passar por um lugar só.
-3. **Quem lê:** a thread do jogo, em `HandleRasterizerWrite`, antes de `OnCPUWrite`: se **todas** as páginas da escrita
-   têm o bit, o resultado é "segurada" (o mesmo `last_address`, o mesmo `Collect`); senão, o caminho de hoje. Leitura
-   relaxada, sem trava. A consulta chega pelo GPU ao rasterizador como chamada que só lê o mapa.
-4. **Por que é a mesma resposta.** Buffers são alinhados a 64 KiB (`CACHING_PAGEBITS`), então página de 4 KiB com bit
-   GPU dentro de buffer registrado está inteira dentro dele: `IsRegionRegistered` e `IsRegionGpuModified` valem para
-   qualquer faixa da página. A corrida que sobra (a trás limpa o bit entre a leitura e o `Collect`) já existe hoje
-   entre soltar a trava e o `Collect`; `CachedWriteMemory` já trata a escrita segurada cuja região deixou de ser da GPU.
-5. **Política L4** `held_write_answer = lock | mirror`, **experimento declarado** (`AGENTS.md` 4): padrão `lock`, em que
-   nada muda (o espelho nem é mantido); `mirror` é o braço novo do A/B. Destino: virar o padrão depois da revisão do
-   desenho e do diff e do A/B no FE, ou sair do código. Em `mirror` a memória de uma página por núcleo
-   (`last_address`, que nunca é invalidada) não é usada: o espelho é a resposta, e o que ele não afirma vai à trava.
-6. **Contadores (não falha em silêncio):** "segurada" continua contada; soma-se quantas saíram do espelho. Com
-   `verify` nas estatísticas, o acerto do espelho também pega a trava e faz a mesma pergunta por uma consulta sem
-   efeito (não por `OnCPUWrite`, que aplicaria a escrita): divergência contada e logada (só a corrida do item 4 a
-   explica; esperado perto de zero).
-
-**Conferido no código (planejador, `a6f9262e`):** `WordManager` tem 1 bit GPU por página de 4 KiB (`BYTES_PER_PAGE`);
-`IsRegionGpuModified` responde "algum bit GPU na faixa, fora das páginas com o bit Untracked" (correção do
-codador em 11.3: o espelho segue essa resposta efetiva e também é limpo quando uma marca de CPU esconde o bit GPU); buffers nascem alinhados a `CACHING_PAGESIZE` (64 KiB, ou 4 KiB
-com `YUZU_LEGACY`) em `CreateBuffer`; o bit GPU só é ligado por `MarkWrittenBuffer` e `DMACopy` e limpo pelas três
-funções do tracker citadas; o registro sai em `ChangeRegister<false>`; página de lista entra por
-`RegisterGpuWrittenListPages` e se consulta por `IsListPage`; na resposta "segurada" a trava só serve às duas
-leituras e ao contador de lista (`CpuWriteOverListWords`), que fica exato porque página de lista não entra no espelho.
-
-**Donos, threads, lifetime, erro.** Dono: o buffer cache (vive e morre com ele; as threads do jogo já chamam o GPU no
-mesmo ponto hoje). Escritor: quem tem `buffer_cache.mutex`. Leitor: threads do jogo, relaxado. Endereço fora do mapa:
-responde "não", cai na trava. W1 e P0 intactos (o `Collect` é o mesmo, por núcleo). A frente do split não ganha
-consulta a cache. Comandos: nada muda; página de lista fica sempre na trava, com o contador de 15.13 como está.
-
-**O que não muda:** as respostas "não registrada" e "escrita" (continuam na trava; são 46 mil travas/s no FE, item
-seguinte se a medida pedir); a leitura do jogo (`GetFlushArea`); o grão de 4 B; quando as escritas seguradas são
-aplicadas.
-
-**Testes** (ampliar `memory-tracker-harness` e `storage-cache-harness`): sequência aleatória de marcar, baixar com
-limpeza, registrar, tirar registro, registrar página de lista, com o oráculo "bit ⇒ resposta travada é segurada" em
-toda página a cada passo; caso que prova que o bit liga (o caminho não é vazio); mutações: não limpar no download, não
-limpar ao tirar o registro, ligar em página de lista, exigir uma página só numa escrita que cruza duas; TSan com
-leitor e escritor.
-
-**Aproveitar a obra:** leitura sem trava para página sem imagem e sem bit GPU (`a34e72fe`, `GetFlushArea`): fica para
-depois, porque `NoteCpuRead` alimenta o copy-back em título de Switch 2 e as áreas de leitura por núcleo não têm
-invalidação (a conferir; pode ser defeito vivo). A resposta "escrita" sem trava: depois, com a medida por núcleo.
-
-**Medida e aceite (Windows, FE na praça, mesmo dia, `mirror` contra `lock`):** `Cache locks: OnCPUWrite` cai pela
-parcela segurada (~100 mil/s); FPS e cauda; o usuário confere que o movimento não ficou irregular (o sintoma de 3.13);
-Ocarina e Bananza sem piora. **Antes do código**, uma medida só de estatística: a espera de `OnCPUWrite` por núcleo
-(7.4 soma todos); se o núcleo 0 esperar perto do que lhe falta de CPU no quadro (~19 ms), o ganho esperado é grande; se
-esperar pouco, este item cai de prioridade. **O que derrubaria:** irregularidade vista de novo; divergência do
-`verify` fora da corrida; a trava de "escrita" dominar a espera do núcleo 0.
-
-O relato da medida por núcleo (a linha `Lock waits by guest core`, nível completo, grupo `held`) está no registro,
-rótulo 11.2.
-
-O relato do protótipo de E2a (os pontos que ligam e limpam o espelho, o texto das linhas, o que não compila na nuvem)
-está no registro, rótulo 11.3.
-
-Padrão `mirror` desde `35d99b41` (decisão de 15; `lock` selecionável com `EDEN_POLICY=held_write_answer=lock`).
-Devido antes do `main`: A/B formal contra `lock` no FE, mais Ocarina e Bananza com `mirror`.
-Voltaria a `lock`: movimento irregular no FE, defeito de imagem em outro jogo, divergência do `verify` fora da corrida.
 
 ## 13. Esperas de GPU por origem (GW)
 
@@ -668,3 +576,19 @@ arquivos (relato) e 4 depois da correção, 0 achados. **Não rodou:** compilaç
 igual e sem travar, `Draw sides parallel` com os draws em paralelo perto dos draws/s, pedidos à trás em ~6% ou menos,
 espera na junta bem abaixo do lado dos buffers, e o quadro contra `split` na mesma sessão; uma partida com ASTC (FE ou
 Bananza) com `parallel`, para exercitar os pedidos de memória, de passada de compute e de alocador.
+
+### 26.2 Rodada de `f49ab9a8`: PD-1b medido (planejador, 2026-11-16; `logs/2026-11-16-paralelo-f49ab9a/`; uma partida de cada)
+
+- **Build:** o MSVC compilou o lote de PD-1b (primeira compilação dos `vk_*`); nenhuma linha `[DrawSides]` de erro.
+- **Ocarina, nível 1, com `cut`:** `split` (`194041`) 45,6 ms (21,9 FPS), trás ocupada 31,8 ms por quadro; `parallel`
+  (`194434`) 44,6 ms (22,4 FPS), trás 30,9 ms. **Ganho de ~1 ms (2%)**, com os draws por quadro 1,8% diferentes
+  (2.906 e 2.855): triagem, não medida fina. Na linha `Draw sides parallel`: todos os draws em paralelo, 5,3% com
+  pedido à trás (o desenho previa ~6%), quase todos do scheduler; **a trás espera a auxiliar na junta 1,30 µs por
+  draw** (~3,7 ms por quadro), o que come o ganho; a auxiliar acorda do sono ~700 vezes/s.
+- **FE (`194750`) e Bananza (`195421`), com `parallel`:** rodam, sem erro; espera na junta 0,66 e 0,27 µs por draw;
+  pedidos à trás 1,4% e 0,9%. Sem braço `split` no mesmo dia: não medem o ganho.
+- **Decisão (portão escrito antes, `performance-roadmap.md` 5 passo 1):** menos de 2 ms, então `parallel` fica
+  opcional e o roteiro segue. **Retirada:** a hipótese de 24 e 26 de −4 a −6 ms por quadro. **Hipótese do porquê, não
+  medida:** o lado das texturas fica mais lento na auxiliar (dados do cache de texturas e os rascunhos aquecidos no
+  núcleo da trás); uma contagem do tempo do lado na auxiliar diria. Não se retoma sem uma razão nova: o que sobra do
+  quadro está nas esperas (passo 4), não no preparo do draw.
