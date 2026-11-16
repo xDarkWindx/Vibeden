@@ -326,6 +326,34 @@ TEST_CASE("draw split overlay: a side that ends by an exception applies what it 
     CHECK(overlay.Empty());
 }
 
+TEST_CASE("draw split overlay: CurrentOverlay leaves the flags alone, an exception included, and restores the previous overlay", "[draw-split]") {
+    // docs/draw-path-plan.md 26: under draw_sides=parallel a side never applies its flags itself; the join does.
+    Flags flags;
+    flags[4] = true;
+    D::DirtyOverlay outer;
+    D::DirtyOverlay overlay;
+    {
+        D::OverlayScope a{outer, flags};
+        try {
+            D::CurrentOverlay scope{overlay};
+            CHECK(D::current_overlay == &overlay);
+            D::WriteFlag(flags, 4, false, S::Site::DirtyRenderTargets);
+            D::WriteFlag(flags, 6, true, S::Site::DirtyImageDeleted);
+            CHECK_FALSE(D::ReadFlag(flags, 4));
+            throw std::runtime_error("a side failed");
+        } catch (const std::runtime_error&) {
+        }
+        CHECK(D::current_overlay == &outer);
+    }
+    CHECK(D::current_overlay == nullptr);
+    CHECK(flags[4]); // untouched: the pending changes stay in the overlay
+    CHECK_FALSE(flags[6]);
+    CHECK_FALSE(overlay.Empty());
+    overlay.ApplyTo(flags);
+    CHECK_FALSE(flags[4]);
+    CHECK(flags[6]);
+}
+
 TEST_CASE("draw split overlay: scopes nest and restore the previous overlay", "[draw-split]") {
     Flags flags;
     D::DirtyOverlay outer;

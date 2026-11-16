@@ -72,6 +72,8 @@ MUTATIONS = {
     "scope-exception-not-applied": ("        if (std::uncaught_exceptions() > exceptions) {", "        if (false) {"),
     "scope-always-applies": ("        if (std::uncaught_exceptions() > exceptions) {", "        if (true) {"),
     "scope-exception-keeps-overlay": ("            overlay.ApplyTo(flags);\n            overlay.Reset();", "            overlay.ApplyTo(flags);"),
+    "current-overlay-not-set": ("        current_overlay = &overlay;\n    }\n    ~CurrentOverlay() {", "        (void)overlay;\n    }\n    ~CurrentOverlay() {"),
+    "current-overlay-not-restored": ("        current_overlay = previous; // an exception included", "        current_overlay = nullptr;"),
     "overlay-not-thread-local": ("inline thread_local DirtyOverlay* current_overlay{nullptr};", "inline DirtyOverlay* current_overlay{nullptr};"),
 }
 

@@ -255,4 +255,23 @@ private:
     DirtyOverlay* previous;
 };
 
+/// docs/draw-path-plan.md 26 (PD-1b, draw_sides=parallel): makes `overlay` the current one for the thread for a scope and
+/// restores the previous one at its end, an exception included, and never applies it: the flags themselves may be read by
+/// the other side's thread meanwhile, so a side run on the helper (and the buffer side running next to it) leaves every
+/// pending change to the join, which applies them on the back after both sides ended.
+class CurrentOverlay {
+public:
+    explicit CurrentOverlay(DirtyOverlay& overlay) : previous{current_overlay} {
+        current_overlay = &overlay;
+    }
+    ~CurrentOverlay() {
+        current_overlay = previous; // an exception included
+    }
+    CurrentOverlay(const CurrentOverlay&) = delete;
+    CurrentOverlay& operator=(const CurrentOverlay&) = delete;
+
+private:
+    DirtyOverlay* previous;
+};
+
 } // namespace VideoCommon::DrawSplit
