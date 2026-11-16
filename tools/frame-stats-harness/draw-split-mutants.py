@@ -58,6 +58,11 @@ MUTATIONS = {
                                 "(a.Written()[word] & b.Written()[word]) | (a.ReadReal()[word] & b.Written()[word]);"),
     "conflict-first-word-only": ("    for (std::size_t word = 0; word < DirtyOverlay::kWords; ++word) {\n        const std::uint64_t bad",
                                  "    for (std::size_t word = 0; word < 1; ++word) {\n        const std::uint64_t bad"),
+    "notesets-ignored": ("                set_[index / 64] |= std::uint64_t{1} << (index % 64);\n                clear_[index / 64] &= ~(std::uint64_t{1} << (index % 64));",
+                         "                (void)index;"),
+    "notesets-counts-as-written": ("                set_[index / 64] |= std::uint64_t{1} << (index % 64);\n                clear_[index / 64] &=",
+                                   "                set_[index / 64] |= std::uint64_t{1} << (index % 64);\n                written_[index / 64] |= std::uint64_t{1} << (index % 64);\n                clear_[index / 64] &="),
+    "notesets-first-word-only": ("        for (std::size_t index = 0; index < kFlags; ++index) {\n            if (mask[index]) {", "        for (std::size_t index = 0; index < 64; ++index) {\n            if (mask[index]) {"),
     # The helpers the caches call.
     "write-with-overlay-also-direct": ("        overlay->Write(index, value);\n        return;\n    }", "        overlay->Write(index, value);\n    }"),
     "direct-write-not-probed": ("    DrawSides::SharedWrite(site);\n    flags[index] = value;", "    (void)site;\n    flags[index] = value;"),

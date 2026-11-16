@@ -11,6 +11,7 @@
 
 #include "common/common_types.h"
 #include "video_core/dirty_flags.h"
+#include "video_core/draw_split.h"
 #include "video_core/engines/maxwell_3d.h"
 
 namespace Tegra {
@@ -89,6 +90,11 @@ public:
 
     void InvalidateCommandBufferState() {
         (*flags) |= invalidation_flags;
+        // A submission inside a side of a draw_sides=split draw (docs/draw-path-plan.md 24.3): the set is made in the flags at
+        // once, and the side keeps it as its last write to those flags so that its pending clears do not undo it at the join.
+        if (VideoCommon::DrawSplit::DirtyOverlay* const overlay = VideoCommon::DrawSplit::current_overlay) [[unlikely]] {
+            overlay->NoteSets(invalidation_flags);
+        }
         current_topology = INVALID_TOPOLOGY;
         stencil_reset = true;
     }

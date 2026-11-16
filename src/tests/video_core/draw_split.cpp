@@ -386,3 +386,50 @@ TEST_CASE("draw split overlay: another thread never sees the overlay of the thre
     CHECK(other_flags[9]);
     CHECK(overlay.Empty());
 }
+
+TEST_CASE("draw split overlay: a set made in the flags at once during a side outlives the side's earlier pending clear", "[draw-split]") {
+    // The scheduler's command buffer invalidation sets the vertex buffer flags (in the flags themselves) when a submission
+    // happens inside the buffer side. Legacy order: the side cleared the flag, then the submission set it: the flag ends set.
+    constexpr std::size_t vertex_buffers = 15;
+    constexpr std::size_t vertex_buffer0 = 16;
+    constexpr std::size_t index_buffer = 48;
+    Flags real;
+    D::DirtyOverlay buffer;
+    buffer.Write(vertex_buffer0, false);
+    buffer.Write(index_buffer, false);
+    buffer.Write(100, false); // a flag of the invalidation set in another word of the mask
+    Flags invalidation;
+    invalidation[vertex_buffers] = true;
+    invalidation[vertex_buffer0] = true;
+    invalidation[100] = true;
+    real |= invalidation; // what the submission does to the flags at once
+    buffer.NoteSets(invalidation);
+    CHECK(buffer.Read(vertex_buffer0, true));     // the side sees the set
+    CHECK_FALSE(buffer.Read(index_buffer, true)); // its other pending clear stands
+    buffer.ApplyTo(real);
+    CHECK(real[vertex_buffers]);
+    CHECK(real[vertex_buffer0]); // not cleared by the join
+    CHECK(real[100]);
+    CHECK_FALSE(real[index_buffer]);
+
+    // A set that no side saw as a write is not a crossing: both sides may note the same flags, and a read of one by the
+    // other is not a conflict.
+    D::DirtyOverlay texture;
+    texture.NoteSets(invalidation);
+    D::DirtyOverlay other;
+    other.NoteSets(invalidation);
+    (void)other.Read(vertex_buffer0, true); // its own pending set: not a read of the flags
+    CHECK(D::Conflicts(texture, other) == 0);
+    D::DirtyOverlay reader;
+    (void)reader.Read(vertex_buffer0, true); // a read of the flags themselves
+    CHECK(D::Conflicts(texture, reader) == 0);
+    CHECK(texture.Empty()); // nothing was written by the side
+
+    // Without the NoteSets the join would clear a flag the submission set after the side's clear.
+    D::DirtyOverlay without;
+    without.Write(vertex_buffer0, false);
+    Flags flags;
+    flags[vertex_buffer0] = true; // set by the submission
+    without.ApplyTo(flags);
+    CHECK_FALSE(flags[vertex_buffer0]);
+}

@@ -142,6 +142,21 @@ public:
         return real;
     }
 
+    /// Flags that something else set in the flags themselves, at once, while this side was running (the scheduler's command
+    /// buffer invalidation sets the vertex buffer flags when a submission happens inside a side). Every reader sees them
+    /// already; what the overlay must do is keep this side's own earlier pending clear of them from undoing the set at the
+    /// join, as the legacy order (flag cleared, then set by the submission) ends. They are not counted as written by the
+    /// side, because nothing depends on the order of a set that every reader saw.
+    template <class Flags>
+    void NoteSets(const Flags& mask) {
+        for (std::size_t index = 0; index < kFlags; ++index) {
+            if (mask[index]) {
+                set_[index / 64] |= std::uint64_t{1} << (index % 64);
+                clear_[index / 64] &= ~(std::uint64_t{1} << (index % 64));
+            }
+        }
+    }
+
     /// The pending changes applied to the flags (bitset-like: operator[] gives a reference to a bool).
     template <class Flags>
     void ApplyTo(Flags& flags) const {
