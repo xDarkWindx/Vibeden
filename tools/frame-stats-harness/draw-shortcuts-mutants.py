@@ -76,6 +76,15 @@ MUTATIONS = {
                                "Detail::Percent(by_first[static_cast<std::size_t>(FirstChange::Image)], batches)"),
     "quiet-batches-skip-none": ("for (const std::uint64_t value : by_first[static_cast<std::size_t>(kind)]) {\n            sum += value;",
                                 "for (const std::uint64_t value : by_first[static_cast<std::size_t>(kind)]) {\n            sum += value == by_first[static_cast<std::size_t>(kind)][0] ? 0 : value;"),
+    "judge-ignores-bits-quiet": ("    if (!bits_quiet) {", "    if (!bits_quiet && first == FirstChange::Count) {"),
+    "judge-disagree-is-raced": ("return bits_still_quiet ? BitsVerdict::Disagree : BitsVerdict::Raced;", "return bits_still_quiet ? BitsVerdict::Raced : BitsVerdict::Disagree;"),
+    "judge-none-is-disagree": ("    if (first == FirstChange::None) {\n        return BitsVerdict::Agree;", "    if (first == FirstChange::Count) {\n        return BitsVerdict::Agree;"),
+    "verdict-notasked-counted": ("    if (verdict == BitsVerdict::NotAsked) {\n        return;\n    }\n", ""),
+    "verdict-raced-counted-as-disagreed": ("    } else if (verdict == BitsVerdict::Raced) {\n        Detail::Add(counters.raced, 1);", "    } else if (verdict == BitsVerdict::Raced) {\n        Detail::Add(counters.disagreed, 1);"),
+    "verdict-kind-ignored": ("Detail::Add(counters.bits_quiet[static_cast<std::size_t>(kind)], 1);", "Detail::Add(counters.bits_quiet[0], 1);"),
+    "take-keeps-raced": ("    totals.raced = Detail::Take(counters.raced);", "    totals.raced = counters.raced.load();"),
+    "line-bits-off-ignored": ("    if (!t.bits_on) {\n        return line + \"; quiet bits (draw-path-plan 20.1): off\";\n    }\n", ""),
+    "line-set-and-cleared-swapped": ("\"; bits set \" + rate(t.bits_set) +\n            \", cleared by arming \" + rate(t.bits_cleared)", "\"; bits set \" + rate(t.bits_cleared) +\n            \", cleared by arming \" + rate(t.bits_set)"),
 }
 
 if __name__ == "__main__":

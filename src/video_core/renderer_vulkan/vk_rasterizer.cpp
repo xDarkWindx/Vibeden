@@ -91,6 +91,19 @@ std::pair<DAddr, std::size_t> PageRange(DAddr addr, std::size_t size) {
     return {begin, static_cast<std::size_t>(((addr + size + page - 1) & ~(page - 1)) - begin)};
 }
 
+/// docs/draw-path-plan.md 20.1, the self-check: the quiet bits called a batch quiet and the locked classification found
+/// something, with the bits still set afterwards. Counted by the caller; logged here, with a budget.
+void LogQuietDisagreement(const char* kind, DAddr addr, std::size_t size, VideoCommon::DrawShortcuts::FirstChange first) {
+    static Common::LogBudget budget{16};
+    if (const auto note = budget.Next(); note.log) {
+        LOG_ERROR(Render_Vulkan,
+                  "[QuietInvalidations] self-check disagreement ({}): the quiet bits called the batch quiet (first range "
+                  "{:#x}, {} bytes) and the locked classification found {}; the bits of the batch are cleared (disagreements "
+                  "in this session: {}; docs/draw-path-plan.md 20.1)",
+                  kind, addr, size, VideoCommon::DrawShortcuts::FirstChangeName(first), note.total);
+    }
+}
+
 struct DrawParams {
     u32 base_instance;
     u32 num_instances;
@@ -1404,14 +1417,18 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
     // ("an invalidation of this page changes nothing in any cache") and no entry waits for its removal: no lock, no cache. The
     // map is null with the policy off. Guest memory was written before this call, and AllQuiet fences before it looks.
     VideoCommon::QuietPages* const quiet_pages = VideoCommon::SessionQuietPages();
-    if (quiet_pages != nullptr && quiet_pages->AllQuiet(sequences) && !pipeline_cache.HasPendingRemovals()) {
+    const auto bits_quiet = [&] { return quiet_pages->AllQuiet(sequences) && !pipeline_cache.HasPendingRemovals(); };
+    const bool bits_say_quiet = quiet_pages != nullptr && bits_quiet();
+    // With the full statistics level of the group held the bits do not skip anything: the classification below runs for the
+    // batch too and the two are compared (the self-check).
+    const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                                      VideoCommon::BackStatsSelection::Level::Full);
+    if (bits_say_quiet && !stats) {
         return;
     }
     // V10.3 item 4 (docs/speed-round.md), statistics only: whether the batch marked an image (the bank generation
     // moves only then under this lock) and whether a range lies on a registered buffer.
     // V10.7: only for the full line of the flush caching batches (group held).
-    const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
-                                                      VideoCommon::BackStatsSelection::Level::Full);
     bool texture_changed = false;
     bool buffer_touched = false;
     // docs/draw-path-plan.md 18.2 item 5 (ID-0) and 20.1: what each cache would find in the batch's pages, asked before the
@@ -1484,8 +1501,20 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
         if (stats) {
             VideoCommon::DrawShortcuts::NoteQuiet(VideoCommon::BackStats::shared.quiet_invalidations,
                                                   VideoCommon::DrawShortcuts::QuietKind::FlushBatch, first);
+            // Asked again only when the first answer was quiet and the classification disagrees.
+            const auto verdict = VideoCommon::DrawShortcuts::JudgeQuietBits(
+                bits_say_quiet, first, bits_say_quiet && first != VideoCommon::DrawShortcuts::FirstChange::None && bits_quiet());
+            VideoCommon::DrawShortcuts::NoteBitsVerdict(VideoCommon::BackStats::shared.quiet_invalidations,
+                                                        VideoCommon::DrawShortcuts::QuietKind::FlushBatch, verdict);
+            if (verdict == VideoCommon::DrawShortcuts::BitsVerdict::Disagree) {
+                const auto& [addr, size] = sequences.front();
+                LogQuietDisagreement("flush caching", addr, size, first);
+                for (const auto& [range_addr, range_size] : sequences) {
+                    quiet_pages->Arm(range_addr, range_size);
+                }
+            }
         }
-        if (quiet_pages != nullptr && first == VideoCommon::DrawShortcuts::FirstChange::None) {
+        if (quiet_pages != nullptr && !bits_say_quiet && first == VideoCommon::DrawShortcuts::FirstChange::None) {
             quiet_pages->SetBatch(quiet_epoch, sequences);
         }
     }
@@ -1865,14 +1894,19 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     // no shader entry waits for its removal: the caches are not told. Only the path that tells every cache here
     // (EDEN_INLINE_DEFER unset). The guest words were written above; AllQuiet fences before it looks.
     VideoCommon::QuietPages* const quiet_pages = defer == 0 ? VideoCommon::SessionQuietPages() : nullptr;
-    if (quiet_pages != nullptr && quiet_pages->AllQuiet(*cpu_addr, copy_size) && !pipeline_cache.HasPendingRemovals()) {
+    const auto bits_quiet = [&] {
+        return quiet_pages->AllQuiet(*cpu_addr, copy_size) && !pipeline_cache.HasPendingRemovals();
+    };
+    const bool bits_say_quiet = quiet_pages != nullptr && bits_quiet();
+    // With the full statistics level of the group held the bits skip nothing: the classification runs and is compared.
+    const bool quiet_stats = defer == 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                                                       VideoCommon::BackStatsSelection::Level::Full);
+    if (bits_say_quiet && !quiet_stats) {
         return;
     }
     // docs/draw-path-plan.md 18.2 item 5 (ID-0) and 20.1: what each cache finds in the range's pages, asked before it is told,
     // under the locks the upload takes anyway; with the policy on, the setter (the epoch is read before the first cache is
     // asked). Declared interference of the statistics: these queries.
-    const bool quiet_stats = defer == 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
-                                                                       VideoCommon::BackStatsSelection::Level::Full);
     const auto [page_addr, page_size] = PageRange(*cpu_addr, copy_size);
     const bool classify = (quiet_stats || quiet_pages != nullptr) && page_size != 0;
     const u64 quiet_epoch = quiet_pages != nullptr ? quiet_pages->Epoch() : 0;
@@ -1915,8 +1949,16 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
         if (quiet_stats) {
             VideoCommon::DrawShortcuts::NoteQuiet(VideoCommon::BackStats::shared.quiet_invalidations,
                                                   VideoCommon::DrawShortcuts::QuietKind::InlineUpload, first);
+            const auto verdict = VideoCommon::DrawShortcuts::JudgeQuietBits(
+                bits_say_quiet, first, bits_say_quiet && first != VideoCommon::DrawShortcuts::FirstChange::None && bits_quiet());
+            VideoCommon::DrawShortcuts::NoteBitsVerdict(VideoCommon::BackStats::shared.quiet_invalidations,
+                                                        VideoCommon::DrawShortcuts::QuietKind::InlineUpload, verdict);
+            if (verdict == VideoCommon::DrawShortcuts::BitsVerdict::Disagree) {
+                LogQuietDisagreement("inline upload", range.first, range.second, first);
+                quiet_pages->Arm(range.first, range.second);
+            }
         }
-        if (quiet_pages != nullptr && first == VideoCommon::DrawShortcuts::FirstChange::None) {
+        if (quiet_pages != nullptr && !bits_say_quiet && first == VideoCommon::DrawShortcuts::FirstChange::None) {
             quiet_pages->SetBatch(quiet_epoch, std::span{&range, 1});
         }
     }

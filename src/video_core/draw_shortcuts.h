@@ -184,12 +184,67 @@ enum class QuietKind : std::size_t {
 };
 inline constexpr std::size_t QuietKindCount = static_cast<std::size_t>(QuietKind::Count);
 
+/// docs/draw-path-plan.md 20.1, the self-check: a batch the quiet bits called quiet, judged against the locked classification
+/// (full statistics level only; the full path of today runs for every batch then).
+enum class BitsVerdict : std::size_t {
+    NotAsked, ///< the bits did not call the batch quiet: nothing to judge
+    Agree,    ///< the bits said quiet and so did the classification
+    Disagree, ///< the classification found something and the bits still say quiet afterwards: a defect
+    Raced,    ///< the classification found something and the bits (or the pending removals) changed meanwhile: an arming site
+              ///< ran between the two, which is what the protocol allows
+};
+
+/// `bits_quiet`: the verdict of the bits before the locks; `first`: the classification; `bits_still_quiet`: the bits asked
+/// again AFTER the classification (every arming site clears them in the critical section of its change, so a change the
+/// classification saw has cleared them by then).
+[[nodiscard]] constexpr BitsVerdict JudgeQuietBits(bool bits_quiet, FirstChange first, bool bits_still_quiet) noexcept {
+    if (!bits_quiet) {
+        return BitsVerdict::NotAsked;
+    }
+    if (first == FirstChange::None) {
+        return BitsVerdict::Agree;
+    }
+    return bits_still_quiet ? BitsVerdict::Disagree : BitsVerdict::Raced;
+}
+
+[[nodiscard]] constexpr const char* FirstChangeName(FirstChange first) noexcept {
+    switch (first) {
+    case FirstChange::None:
+        return "nothing";
+    case FirstChange::Image:
+        return "an image";
+    case FirstChange::BufferArmed:
+        return "an armed buffer page";
+    case FirstChange::BufferGpuModified:
+        return "a GPU-modified buffer range";
+    case FirstChange::Shader:
+        return "a shader entry or a pending removal";
+    case FirstChange::Query:
+        return "a query";
+    case FirstChange::Count:
+        break;
+    }
+    return "?";
+}
+
 struct QuietCounters {
     std::array<std::array<std::atomic<std::uint64_t>, FirstChangeCount>, QuietKindCount> by_first{};
+    /// Batches the bits called quiet (self-check pass only), per kind.
+    std::array<std::atomic<std::uint64_t>, QuietKindCount> bits_quiet{};
+    std::atomic<std::uint64_t> disagreed{}; ///< BitsVerdict::Disagree
+    std::atomic<std::uint64_t> raced{};     ///< BitsVerdict::Raced
 };
 
 struct QuietTotals {
     std::array<std::array<std::uint64_t, FirstChangeCount>, QuietKindCount> by_first{};
+    std::array<std::uint64_t, QuietKindCount> bits_quiet{};
+    std::uint64_t disagreed{};
+    std::uint64_t raced{};
+    /// The map itself (QuietPages::Take); `bits_on` false with the policy off.
+    bool bits_on{};
+    std::uint64_t bits_set{};
+    std::uint64_t bits_cleared{};
+    std::uint64_t epoch_conflicts{};
 
     [[nodiscard]] std::uint64_t Batches(QuietKind kind) const {
         std::uint64_t sum = 0;
@@ -204,13 +259,29 @@ inline void NoteQuiet(QuietCounters& counters, QuietKind kind, FirstChange first
     Detail::Add(counters.by_first[static_cast<std::size_t>(kind)][static_cast<std::size_t>(first)], 1);
 }
 
+/// A batch the bits called quiet, and the judgement of the self-check (NotAsked counts nothing).
+inline void NoteBitsVerdict(QuietCounters& counters, QuietKind kind, BitsVerdict verdict) {
+    if (verdict == BitsVerdict::NotAsked) {
+        return;
+    }
+    Detail::Add(counters.bits_quiet[static_cast<std::size_t>(kind)], 1);
+    if (verdict == BitsVerdict::Disagree) {
+        Detail::Add(counters.disagreed, 1);
+    } else if (verdict == BitsVerdict::Raced) {
+        Detail::Add(counters.raced, 1);
+    }
+}
+
 [[nodiscard]] inline QuietTotals TakeQuiet(QuietCounters& counters) {
     QuietTotals totals;
     for (std::size_t kind = 0; kind < QuietKindCount; ++kind) {
         for (std::size_t first = 0; first < FirstChangeCount; ++first) {
             totals.by_first[kind][first] = Detail::Take(counters.by_first[kind][first]);
         }
+        totals.bits_quiet[kind] = Detail::Take(counters.bits_quiet[kind]);
     }
+    totals.disagreed = Detail::Take(counters.disagreed);
+    totals.raced = Detail::Take(counters.raced);
     return totals;
 }
 
@@ -231,6 +302,17 @@ inline void NoteQuiet(QuietCounters& counters, QuietKind kind, FirstChange first
     std::string line = "Quiet invalidations (ID-0): ";
     line += group(QuietKind::FlushBatch, "flush caching batches") + "; " +
             group(QuietKind::InlineUpload, "inline upload invalidations");
+    // docs/draw-path-plan.md 20.1: the quiet bits. With the full level the bits do not skip the locks: the batches they
+    // call quiet also run the locked classification, which is what the last two numbers are about.
+    if (!t.bits_on) {
+        return line + "; quiet bits (draw-path-plan 20.1): off";
+    }
+    line += "; quiet bits (draw-path-plan 20.1): called quiet by the bits, flush caching " +
+            rate(t.bits_quiet[static_cast<std::size_t>(QuietKind::FlushBatch)]) + ", inline " +
+            rate(t.bits_quiet[static_cast<std::size_t>(QuietKind::InlineUpload)]) + "; bits set " + rate(t.bits_set) +
+            ", cleared by arming " + rate(t.bits_cleared) + ", epoch conflicts " + rate(t.epoch_conflicts) +
+            "; self-check disagreements " + std::to_string(t.disagreed) + " (must be 0), raced with an arming " +
+            std::to_string(t.raced);
     return line;
 }
 

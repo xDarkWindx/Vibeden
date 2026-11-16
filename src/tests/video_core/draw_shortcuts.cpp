@@ -141,6 +141,52 @@ TEST_CASE("draw shortcuts: the Quiet invalidations line", "[draw-shortcuts]") {
     CHECK(DS::FormatQuiet(totals, 1.0) ==
           "Quiet invalidations (ID-0): flush caching batches 10/s, quiet 60.0%; first cache with something: image 1/s, "
           "buffer armed 1/s, buffer GPU-modified 1/s, shader 1/s, query 0/s; inline upload invalidations 2/s, quiet "
-          "50.0%; first cache with something: image 0/s, buffer armed 0/s, buffer GPU-modified 0/s, shader 0/s, query 1/s");
+          "50.0%; first cache with something: image 0/s, buffer armed 0/s, buffer GPU-modified 0/s, shader 0/s, query 1/s; "
+          "quiet bits (draw-path-plan 20.1): off");
     CHECK(DS::FormatQuiet(DS::QuietTotals{}, 1.0).find("quiet 0.0%") != std::string::npos);
+}
+
+TEST_CASE("draw shortcuts: the quiet bits part of the Quiet invalidations line and the self-check", "[draw-shortcuts]") {
+    using F = DS::FirstChange;
+    using K = DS::QuietKind;
+    using V = DS::BitsVerdict;
+    // The verdict: only a batch the bits called quiet is judged; a classification that found something is a disagreement
+    // while the bits still say quiet, and a race with an arming site once they do not.
+    CHECK(DS::JudgeQuietBits(false, F::None, false) == V::NotAsked);
+    CHECK(DS::JudgeQuietBits(false, F::Image, true) == V::NotAsked);
+    CHECK(DS::JudgeQuietBits(true, F::None, true) == V::Agree);
+    CHECK(DS::JudgeQuietBits(true, F::None, false) == V::Agree);
+    CHECK(DS::JudgeQuietBits(true, F::Query, true) == V::Disagree);
+    CHECK(DS::JudgeQuietBits(true, F::Shader, false) == V::Raced);
+    for (const F first : {F::Image, F::BufferArmed, F::BufferGpuModified, F::Shader, F::Query}) {
+        CHECK(DS::JudgeQuietBits(true, first, true) == V::Disagree);
+        CHECK(DS::JudgeQuietBits(true, first, false) == V::Raced);
+    }
+    CHECK(std::string{DS::FirstChangeName(F::Image)} == "an image");
+    CHECK(std::string{DS::FirstChangeName(F::Shader)} == "a shader entry or a pending removal");
+    DS::QuietCounters counters;
+    DS::NoteBitsVerdict(counters, K::FlushBatch, V::NotAsked);
+    for (int i = 0; i < 5; ++i) {
+        DS::NoteBitsVerdict(counters, K::FlushBatch, V::Agree);
+    }
+    DS::NoteBitsVerdict(counters, K::FlushBatch, V::Raced);
+    DS::NoteBitsVerdict(counters, K::InlineUpload, V::Agree);
+    DS::NoteBitsVerdict(counters, K::InlineUpload, V::Disagree);
+    DS::NoteBitsVerdict(counters, K::InlineUpload, V::Disagree);
+    auto totals = DS::TakeQuiet(counters);
+    CHECK(totals.bits_quiet[0] == 6);
+    CHECK(totals.bits_quiet[1] == 3);
+    CHECK(totals.disagreed == 2);
+    CHECK(totals.raced == 1);
+    CHECK(DS::TakeQuiet(counters).bits_quiet[0] == 0);
+    totals.bits_on = true;
+    totals.bits_set = 40;
+    totals.bits_cleared = 12;
+    totals.epoch_conflicts = 2;
+    const std::string line = DS::FormatQuiet(totals, 2.0);
+    CHECK(line.ends_with("; quiet bits (draw-path-plan 20.1): called quiet by the bits, flush caching 3/s, inline 2/s; bits set "
+                         "20/s, cleared by arming 6/s, epoch conflicts 1/s; self-check disagreements 2 (must be 0), raced with "
+                         "an arming 1"));
+    // The first parts of the line are not touched by the bits part.
+    CHECK(line.starts_with("Quiet invalidations (ID-0): flush caching batches 0/s, quiet 0.0%;"));
 }

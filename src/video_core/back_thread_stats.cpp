@@ -17,6 +17,7 @@
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/health.h"
 #include "video_core/mesh_stats.h"
+#include "video_core/quiet_pages.h"
 #include "video_core/texture_cache/alias_cover.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/list_diag.h"
@@ -155,6 +156,20 @@ void DiscardLogLine(Args&&...) {}
 // Named Report so that the log lines keep the function name they always had. `drain`: the first report of the session,
 // for which no window exists yet: nothing is emitted, the window and draw_thread are not touched, the divisors have a
 // fixed value and every result is discarded.
+/// docs/draw-path-plan.md 20.1: the counters of the Quiet invalidations line and the map's own (it takes its counters even
+/// when the line does not write, like every line above).
+static DrawShortcuts::QuietTotals TakeQuietTotals() {
+    DrawShortcuts::QuietTotals totals = DrawShortcuts::TakeQuiet(shared.quiet_invalidations);
+    if (QuietPages* const pages = SessionQuietPages()) {
+        const QuietPages::Stats taken = pages->Take();
+        totals.bits_on = true;
+        totals.bits_set = taken.bits_set;
+        totals.bits_cleared = taken.bits_cleared;
+        totals.epoch_conflicts = taken.conflicts;
+    }
+    return totals;
+}
+
 static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u64 now_stamp) {
     const bool emit = !drain;
     const double seconds = drain ? 1.0 : std::chrono::duration<double>(now_time - window_time).count();
@@ -973,7 +988,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     // docs/draw-path-plan.md 18.2: the cuts of the draw path (policy draw_shortcuts) and the differences their self-check found.
     STATS_LINE(Descriptors, Full, false, "{}", DrawShortcuts::Format(DrawShortcuts::Take(shared.draw_shortcuts), seconds));
     // docs/draw-path-plan.md 18.2 item 5 (ID-0): the batches above that would have changed nothing in any cache.
-    STATS_LINE(Held, Full, false, "{}", DrawShortcuts::FormatQuiet(DrawShortcuts::TakeQuiet(shared.quiet_invalidations), seconds));
+    STATS_LINE(Held, Full, false, "{}", DrawShortcuts::FormatQuiet(TakeQuietTotals(), seconds));
     const u64 drains = Take(shared.drains);
     const u64 drain_ticks = Take(shared.drain_ticks);
     const u64 space_ticks = Take(shared.space_ticks);
