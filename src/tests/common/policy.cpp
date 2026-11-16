@@ -67,9 +67,15 @@ const std::string held_answer_text =
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
-// The twenty-fourth (docs/draw-path-plan.md 23, ring_shortcuts) at its default (on) is the last on every line.
+// The twenty-fifth (docs/draw-path-plan.md 24.3, draw_sides) at its default (legacy) is the last on every line.
+const std::string draw_sides_split_text =
+    "experimental: experiment: pre-step, texture side, buffer side, join on one thread; the image is compared against "
+    "legacy on Windows before any default changes; boundary: process)";
+const std::string draw_sides_default = ", draw_sides=legacy (origin: default; compat; boundary: process)";
+// The twenty-fourth (docs/draw-path-plan.md 23, ring_shortcuts) at its default (on) comes before it.
 const std::string ring_shortcuts_text = "experimental: new default; A/B against off owed before main; boundary: process)";
-const std::string ring_shortcuts_default = ", ring_shortcuts=on (origin: default; " + ring_shortcuts_text;
+const std::string ring_shortcuts_default =
+    ", ring_shortcuts=on (origin: default; " + ring_shortcuts_text + draw_sides_default;
 // The twenty-third (docs/draw-path-plan.md 20.1, quiet_invalidations) at its default (on) comes before it.
 const std::string quiet_invalidations_text = "experimental: new default; A/B against off owed before main; boundary: process)";
 const std::string quiet_invalidations_default =
@@ -1302,7 +1308,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 24);
+    CHECK(P::kEntries.size() == 25);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -1593,14 +1599,15 @@ TEST_CASE("policy ring_shortcuts: on by default, off selectable, said in the eff
         CHECK(s.resolution.selected[23].origin == M::Origin::Policy);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", ring_shortcuts=off (origin: EDEN_POLICY; compat; boundary: process)"));
+        CHECK(lines[0].text.ends_with(", ring_shortcuts=off (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      draw_sides_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "ring_shortcuts=on"}});
         CHECK(s.ring_shortcuts_on);
         CHECK(s.resolution.selected[23].origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", ring_shortcuts=on (origin: EDEN_POLICY; " +
-                                                             ring_shortcuts_text));
+                                                             ring_shortcuts_text + draw_sides_default));
     }
     for (const char* raw : {"ring_shortcuts=On", "ring_shortcuts=", "ring_shortcuts=1", "ring_shortcuts=auto",
                             "ring_shortcuts=off,ring_shortcuts=on"}) {
@@ -1618,6 +1625,46 @@ TEST_CASE("policy ring_shortcuts: on by default, off selectable, said in the eff
     CHECK(P::kEntries[23].default_mode == 0);
     CHECK(P::kEntries[23].alias.empty());
     CHECK(P::kEntries[23].parse_alias == nullptr);
+}
+
+TEST_CASE("policy draw_sides: legacy by default, split selectable, said in the effective line; no alias", "[policy-pure]") {
+    // docs/draw-path-plan.md 24.3 (PD-1a): "split" prepares a draw as pre-step, texture side, buffer side, join.
+    CHECK_FALSE(Resolve().draw_sides_split);
+    CHECK(Resolve().resolution.selected[24].origin == M::Origin::Default);
+    CHECK(Resolve().resolution.selected[24].mode == 0);
+    CHECK(Resolve().ring_shortcuts_on);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "draw_sides=split"}});
+        CHECK(s.draw_sides_split);
+        CHECK(s.ring_shortcuts_on);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[24].origin == M::Origin::Policy);
+        CHECK(s.resolution.selected[24].mode == 1);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", draw_sides=split (origin: EDEN_POLICY; " + draw_sides_split_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "draw_sides=legacy"}});
+        CHECK_FALSE(s.draw_sides_split);
+        CHECK(s.resolution.selected[24].origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", draw_sides=legacy (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    for (const char* raw : {"draw_sides=Split", "draw_sides=", "draw_sides=1", "draw_sides=on", "draw_sides=split,draw_sides=legacy"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        // An invalid value keeps the default (legacy), with an error.
+        CHECK_FALSE(s.draw_sides_split);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[24].name == "draw_sides");
+    CHECK(P::kEntries[24].modes.size() == 2);
+    CHECK(P::kEntries[24].modes[0].name == "legacy");
+    CHECK(P::kEntries[24].modes[1].name == "split");
+    CHECK(P::kEntries[24].default_mode == 0);
+    CHECK(P::kEntries[24].alias.empty());
+    CHECK(P::kEntries[24].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {

@@ -290,7 +290,19 @@ inline constexpr std::array<Machine::Mode, 2> kDrawShortcutsModes{{
     {"on", "experimental", "new default; A/B against off owed before main"},
     {"off", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 24> kEntries{{
+// docs/draw-path-plan.md 24.3 (PD-1a, draw_sides): how the Vulkan graphics pipeline prepares one draw. "legacy" (the default)
+// is the order of today: texture and buffer work alternating per stage. "split" runs one thread in the order pre-step,
+// texture side (all stages), buffer side (all stages), join: the descriptor queue entries of each side go to their own
+// ranges, the dirty flags a side writes are applied at the join, and the buffer-backed table downloads happen in the
+// pre-step. A pipeline with texture or image buffer descriptors takes the legacy body under "split" (counted). Read once
+// when a graphics pipeline is built; the OpenGL and null backends do not read it. No alias.
+inline constexpr std::array<Machine::Mode, 2> kDrawSidesModes{{
+    {"legacy", "compat", ""},
+    {"split", "experimental",
+     "experiment: pre-step, texture side, buffer side, join on one thread; the image is compared against legacy on Windows "
+     "before any default changes"},
+}};
+inline constexpr std::array<Machine::Entry, 25> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -329,6 +341,7 @@ inline constexpr std::array<Machine::Entry, 24> kEntries{{
     {"guest_counter_read", kGuestCounterReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"quiet_invalidations", kQuietInvalidationsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"ring_shortcuts", kRingShortcutsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"draw_sides", kDrawSidesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -382,6 +395,8 @@ struct Snapshot {
     bool quiet_invalidations_on;
     /// ring_shortcuts (docs/draw-path-plan.md 23): true for "on", false for "off".
     bool ring_shortcuts_on;
+    /// draw_sides (docs/draw-path-plan.md 24.3): true for "split", false for "legacy".
+    bool draw_sides_split;
 };
 
 template <class Reader>
@@ -439,11 +454,12 @@ Snapshot Resolve(Reader&& reader) {
     const bool guest_counter_plain = resolution.selected[21].mode == 0;
     const bool quiet_invalidations_on = resolution.selected[22].mode == 0;
     const bool ring_shortcuts_on = resolution.selected[23].mode == 0;
+    const bool draw_sides_split = resolution.selected[24].mode == 1;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
-            ring_shortcuts_on};
+            ring_shortcuts_on, draw_sides_split};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
