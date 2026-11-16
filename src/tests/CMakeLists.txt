@@ -108,6 +108,7 @@ add_executable(tests
     video_core/shader_build_stats.cpp
     video_core/draw_path_stats.cpp
     video_core/draw_sides.cpp
+    video_core/draw_split.cpp
     video_core/macro_read_sim.cpp
     video_core/macro_read_md.cpp
     video_core/front_sim_note.cpp
