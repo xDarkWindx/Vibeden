@@ -23,6 +23,7 @@
 #include "video_core/control/channel_state.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/draw_sides.h"
+#include "video_core/draw_split.h"
 #include "video_core/download_staging.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/guest_memory.h"
@@ -465,15 +466,13 @@ bool TextureCache<P>::RescaleRenderTargets() {
     std::array<ImageId, NUM_RT> tmp_color_images{};
     ImageId tmp_depth_image{};
     do {
-        DrawSides::SharedWrite(DrawSides::Site::DirtyRenderTargets);
-        flags[Dirty::RenderTargets] = false;
+        DrawSplit::WriteFlag(flags, Dirty::RenderTargets, false, DrawSides::Site::DirtyRenderTargets);
 
         has_deleted_images = false;
         // Render target control is used on all render targets, so force look ups when this one is
         // up
-        const bool force = flags[Dirty::RenderTargetControl];
-        DrawSides::SharedWrite(DrawSides::Site::DirtyRenderTargets);
-        flags[Dirty::RenderTargetControl] = false;
+        const bool force = DrawSplit::ReadFlag(flags, Dirty::RenderTargetControl);
+        DrawSplit::WriteFlag(flags, Dirty::RenderTargetControl, false, DrawSides::Site::DirtyRenderTargets);
 
         scale_rating = 0;
         bool any_rescaled = false;
@@ -496,16 +495,14 @@ bool TextureCache<P>::RescaleRenderTargets() {
         };
         for (size_t index = 0; index < NUM_RT; ++index) {
             ImageViewId& color_buffer_id = render_targets.color_buffer_ids[index];
-            if (flags[Dirty::ColorBuffer0 + index] || force) {
-                DrawSides::SharedWrite(DrawSides::Site::DirtyRenderTargets);
-                flags[Dirty::ColorBuffer0 + index] = false;
+            if (DrawSplit::ReadFlag(flags, Dirty::ColorBuffer0 + index) || force) {
+                DrawSplit::WriteFlag(flags, Dirty::ColorBuffer0 + index, false, DrawSides::Site::DirtyRenderTargets);
                 BindRenderTarget(&color_buffer_id, FindColorBuffer(index));
             }
             check_rescale(color_buffer_id, tmp_color_images[index]);
         }
-        if (flags[Dirty::ZetaBuffer] || force) {
-            DrawSides::SharedWrite(DrawSides::Site::DirtyRenderTargets);
-            flags[Dirty::ZetaBuffer] = false;
+        if (DrawSplit::ReadFlag(flags, Dirty::ZetaBuffer) || force) {
+            DrawSplit::WriteFlag(flags, Dirty::ZetaBuffer, false, DrawSides::Site::DirtyRenderTargets);
             BindRenderTarget(&render_targets.depth_buffer_id, FindDepthBuffer());
         }
         check_rescale(render_targets.depth_buffer_id, tmp_depth_image);
@@ -562,7 +559,7 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear, const ClearCover::Clear
     DrawSides::TextureCacheEntry(DrawSides::Site::TcUpdateRenderTargets);
     using namespace VideoCommon::Dirty;
     auto& flags = maxwell3d->dirty.flags;
-    if (!flags[Dirty::RenderTargets]) {
+    if (!DrawSplit::ReadFlag(flags, Dirty::RenderTargets)) {
         for (size_t index = 0; index < NUM_RT; ++index) {
             ImageViewId& color_buffer_id = render_targets.color_buffer_ids[index];
             PrepareImageView(color_buffer_id, true, is_clear && IsFullClear(color_buffer_id));
@@ -578,9 +575,8 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear, const ClearCover::Clear
     const bool rescaled = RescaleRenderTargets();
     render_target_clear = nullptr;
     if (is_rescaling != rescaled) {
-        DrawSides::SharedWrite(DrawSides::Site::DirtyRescale);
-        flags[Dirty::RescaleViewports] = true;
-        flags[Dirty::RescaleScissors] = true;
+        DrawSplit::WriteFlag(flags, Dirty::RescaleViewports, true, DrawSides::Site::DirtyRescale);
+        DrawSplit::WriteFlag(flags, Dirty::RescaleScissors, true, DrawSides::Site::DirtyRescale);
         is_rescaling = rescaled;
     }
 
@@ -626,8 +622,7 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear, const ClearCover::Clear
         ++render_targets_serial;
     }
 
-    DrawSides::SharedWrite(DrawSides::Site::DirtyDepthBias);
-    flags[Dirty::DepthBiasGlobal] = true;
+    DrawSplit::WriteFlag(flags, Dirty::DepthBiasGlobal, true, DrawSides::Site::DirtyDepthBias);
 }
 
 template <class P>
@@ -1728,11 +1723,10 @@ void TextureCache<P>::InvalidateScale(Image& image) {
     }
     const std::span<const ImageViewId> image_view_ids = image.image_view_ids;
     auto& dirty = maxwell3d->dirty.flags;
-    DrawSides::SharedWrite(DrawSides::Site::DirtyRescale);
-    dirty[Dirty::RenderTargets] = true;
-    dirty[Dirty::ZetaBuffer] = true;
+    DrawSplit::WriteFlag(dirty, Dirty::RenderTargets, true, DrawSides::Site::DirtyRescale);
+    DrawSplit::WriteFlag(dirty, Dirty::ZetaBuffer, true, DrawSides::Site::DirtyRescale);
     for (size_t rt = 0; rt < NUM_RT; ++rt) {
-        dirty[Dirty::ColorBuffer0 + rt] = true;
+        DrawSplit::WriteFlag(dirty, Dirty::ColorBuffer0 + rt, true, DrawSides::Site::DirtyRescale);
     }
     for (const ImageViewId image_view_id : image_view_ids) {
         std::ranges::replace(render_targets.color_buffer_ids, image_view_id, ImageViewId{});
@@ -2998,11 +2992,10 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
 
     // Mark render targets as dirty
     auto& dirty = maxwell3d->dirty.flags;
-    DrawSides::SharedWrite(DrawSides::Site::DirtyImageDeleted);
-    dirty[Dirty::RenderTargets] = true;
-    dirty[Dirty::ZetaBuffer] = true;
+    DrawSplit::WriteFlag(dirty, Dirty::RenderTargets, true, DrawSides::Site::DirtyImageDeleted);
+    DrawSplit::WriteFlag(dirty, Dirty::ZetaBuffer, true, DrawSides::Site::DirtyImageDeleted);
     for (size_t rt = 0; rt < NUM_RT; ++rt) {
-        dirty[Dirty::ColorBuffer0 + rt] = true;
+        DrawSplit::WriteFlag(dirty, Dirty::ColorBuffer0 + rt, true, DrawSides::Site::DirtyImageDeleted);
     }
     const std::span<const ImageViewId> image_view_ids = image.image_view_ids;
     for (const ImageViewId image_view_id : image_view_ids) {

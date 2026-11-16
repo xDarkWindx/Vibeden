@@ -25,6 +25,7 @@
 #include "video_core/buffer_cache/cache_buffer_size.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/draw_sides.h"
+#include "video_core/draw_split.h"
 #include "video_core/texture_cache/discard_watch.h"
 #include "video_core/download_staging.h"
 #include "video_core/list_diag.h"
@@ -1145,12 +1146,11 @@ void BufferCache<P>::BindHostVertexBuffers() {
             // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: every enabled vertex buffer, each draw.
             NoteUnifiedMemoryBinding(VideoCommon::UnifiedMemory::Kind::Vertex, binding.buffer_id != NULL_BUFFER_ID,
                                      binding.device_addr, binding.size);
-            if (!flags[Dirty::VertexBuffer0 + index]) {
+            if (!DrawSplit::ReadFlag(flags, Dirty::VertexBuffer0 + index)) {
                 flush_bindings();
                 continue;
             }
-            DrawSides::SharedWrite(DrawSides::Site::DirtyVertexBuffers);
-            flags[Dirty::VertexBuffer0 + index] = false;
+            DrawSplit::WriteFlag(flags, Dirty::VertexBuffer0 + index, false, DrawSides::Site::DirtyVertexBuffers);
             const u32 stride = maxwell3d->regs.vertex_streams[index].stride;
             const u32 offset = buffer.Offset(binding.device_addr);
             buffer.MarkUsage(offset, binding.size);
@@ -1176,11 +1176,10 @@ void BufferCache<P>::BindHostVertexBuffers() {
             Buffer& buffer = slot_buffers[binding.buffer_id];
             TouchBuffer(buffer, binding.buffer_id);
             SynchronizeBuffer(buffer, binding.device_addr, binding.size);
-            if (!flags[Dirty::VertexBuffer0 + index]) {
+            if (!DrawSplit::ReadFlag(flags, Dirty::VertexBuffer0 + index)) {
                 continue;
             }
-            DrawSides::SharedWrite(DrawSides::Site::DirtyVertexBuffers);
-            flags[Dirty::VertexBuffer0 + index] = false;
+            DrawSplit::WriteFlag(flags, Dirty::VertexBuffer0 + index, false, DrawSides::Site::DirtyVertexBuffers);
 
             host_bindings.min_index = (std::min)(host_bindings.min_index, index);
             host_bindings.max_index = (std::max)(host_bindings.max_index, index);
@@ -1190,8 +1189,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
         if (any_valid) {
             host_bindings.max_index++;
             for (u32 index = host_bindings.min_index; index < host_bindings.max_index; index++) {
-                DrawSides::SharedWrite(DrawSides::Site::DirtyVertexBuffers);
-                flags[Dirty::VertexBuffer0 + index] = false;
+                DrawSplit::WriteFlag(flags, Dirty::VertexBuffer0 + index, false, DrawSides::Site::DirtyVertexBuffers);
 
                 const Binding& binding = channel_state->vertex_buffers[index];
                 Buffer& buffer = slot_buffers[binding.buffer_id];
@@ -1924,11 +1922,10 @@ void BufferCache<P>::UpdateIndexBuffer() {
     const auto& draw_state = maxwell3d->draw_manager.draw_state;
     const auto& index_buffer_ref = draw_state.index_buffer;
     auto& flags = maxwell3d->dirty.flags;
-    if (!flags[Dirty::IndexBuffer]) {
+    if (!DrawSplit::ReadFlag(flags, Dirty::IndexBuffer)) {
         return;
     }
-    DrawSides::SharedWrite(DrawSides::Site::DirtyIndexBuffer);
-    flags[Dirty::IndexBuffer] = false;
+    DrawSplit::WriteFlag(flags, Dirty::IndexBuffer, false, DrawSides::Site::DirtyIndexBuffer);
     if (!draw_state.inline_index_draw_indexes.empty()) [[unlikely]] {
         auto inline_index_size = static_cast<u32>(draw_state.inline_index_draw_indexes.size());
         u32 buffer_size = Common::AlignUp(inline_index_size, CACHING_PAGESIZE);
@@ -1971,11 +1968,10 @@ void BufferCache<P>::UpdateIndexBuffer() {
 template <class P>
 void BufferCache<P>::UpdateVertexBuffers() {
     auto& flags = maxwell3d->dirty.flags;
-    if (!maxwell3d->dirty.flags[Dirty::VertexBuffers]) {
+    if (!DrawSplit::ReadFlag(flags, Dirty::VertexBuffers)) {
         return;
     }
-    DrawSides::SharedWrite(DrawSides::Site::DirtyVertexBuffers);
-    flags[Dirty::VertexBuffers] = false;
+    DrawSplit::WriteFlag(flags, Dirty::VertexBuffers, false, DrawSides::Site::DirtyVertexBuffers);
 
     for (u32 index = 0; index < NUM_VERTEX_BUFFERS; ++index) {
         UpdateVertexBuffer(index);
@@ -1984,7 +1980,7 @@ void BufferCache<P>::UpdateVertexBuffers() {
 
 template <class P>
 void BufferCache<P>::UpdateVertexBuffer(u32 index) {
-    if (!maxwell3d->dirty.flags[Dirty::VertexBuffer0 + index]) {
+    if (!DrawSplit::ReadFlag(maxwell3d->dirty.flags, Dirty::VertexBuffer0 + index)) {
         return;
     }
     const auto& array = maxwell3d->regs.vertex_streams[index];
@@ -2969,15 +2965,13 @@ void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
 
     auto& flags = maxwell3d->dirty.flags;
     if (dirty_index) {
-        DrawSides::SharedWrite(DrawSides::Site::DirtyBufferDeleted);
-        flags[Dirty::IndexBuffer] = true;
+        DrawSplit::WriteFlag(flags, Dirty::IndexBuffer, true, DrawSides::Site::DirtyBufferDeleted);
     }
 
     if (dirty_vertex_buffers.size() > 0) {
-        DrawSides::SharedWrite(DrawSides::Site::DirtyBufferDeleted);
-        flags[Dirty::VertexBuffers] = true;
+        DrawSplit::WriteFlag(flags, Dirty::VertexBuffers, true, DrawSides::Site::DirtyBufferDeleted);
         for (auto index : dirty_vertex_buffers) {
-            flags[Dirty::VertexBuffer0 + index] = true;
+            DrawSplit::WriteFlag(flags, Dirty::VertexBuffer0 + index, true, DrawSides::Site::DirtyBufferDeleted);
         }
     }
     channel_state->has_deleted_buffers = true;
