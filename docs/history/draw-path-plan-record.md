@@ -1241,3 +1241,51 @@ CPU, ~10 ms por quadro na própria trás; e o jogo passa a mandar um terço a me
 o desenho das esperas da placa e o caminho de diferença do draw. Para 60 FPS as três parcelas precisam cair juntas
 para 16,6 ms: é uma reescrita das três, não um corte.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 20.4 Relato: ID e `diag_skip` sem a apresentação de CPU (codador, 2026-11-16; `95a4012f..HEAD`)
+
+```text
+Item: ID (20.1) e diag_skip (21). Commits: `95a4012f..HEAD` (11 de código e teste, 1 de docs). Relato: `draw-path-plan.md` 20.4.
+Harnesses: frame-stats 206 casos/140.428 asserções (O2, ASan, TSan); policy 84 casos; memory-tracker 39; back-stats 26, 1 falha de base (PrepareCounter).
+Mutações: quiet-pages 18, tracker 7, policy 10, draw-shortcuts 9, derrubadas; controle 0.
+msvc-check: 21 file(s): 21 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: vk_rasterizer.cpp, present/layer.cpp, back_thread_stats.cpp, shader_cache.cpp, templates de buffer_cache.h, texture_cache.h e query_cache.h.
+Só o Windows confirma: `self-check disagreements 0` com EDEN_BACK_THREAD_STATS=3; imagem igual com `quiet_invalidations=off`; FPS e `Cache locks` contra `off`; `diag_skip=draws` sem `composite`.
+Custo esperado: FlushCaching e upload inline em todos os jogos: duas travas viram bits e uma cerca; cada ponto que arma, um incremento atômico e uma limpeza, sob travas já tomadas; medida falta.
+Lacunas locais decididas: PageRange no rasterizador; `Arming` em lote no tracker; ganchos de teste em SetBatch/Arm.
+Parei por: fim da entrega.
+```
+
+**Pontos que armam** (epoch++, depois limpa; na seção crítica da mudança, antes de o cache ler a memória):
+- `word_manager.h` `ChangeRegionState` (CPU desligado, CachedCPU) e `ForEachModifiedRange` (clear de CPU/CachedCPU), sob `buffer_cache.mutex`; em produção só `ForEachUploadRange` (`SynchronizeBuffer`, trás).
+- `buffer_cache.h` `MarkWrittenBuffer` e `DMACopy` (faixas GPU-modificadas): trás, mesma trava.
+- `texture_cache.h` `RefreshContents`, `JoinImages`, `PrepareImage(invalidate)` (antes de limpar `CpuModified`) e `RegisterImage`: trás e apresentação, sob `texture_cache.mutex`.
+- `shader_cache.cpp` `Register`: quem monta o shader, sob `invalidation_mutex`. `query_cache.h` `CounterReport`: sob `cache_mutex`.
+
+**Desvios:** a classificação roda **antes** da passagem de hoje, sobre páginas inteiras. `ClassifyWrite` não pede mais registro (`WriteMemory` marca o tracker e subtrai faixas GPU também sem buffer). Fora das quatro consultas: `InvalidateRegions` dos shaders roda `RemovePendingShaders` para entradas só marcadas por `OnCacheInvalidation` (`SyncGuestHost` não tem chamador), então o leitor também exige `!HasPendingRemovals()`; `DropRejections` não entra (`ThrowIfRejected` confere o hash). `AllQuiet` faz `atomic_thread_fence(seq_cst)`: a escrita no guest não é atômica e no x86 se reordena com a leitura do bit. O shader arma em `Register`, a janela de hoje (a leitura do código vem antes). Mudança entre classificação e nova pergunta aos bits é `raced`, não divergência.
+
+**Linha** (fim de `Quiet invalidations (ID-0)`): `; quiet bits (draw-path-plan 20.1): called quiet by the bits, flush caching {n}/s, inline {n}/s; bits set {n}/s, cleared by arming {n}/s, epoch conflicts {n}/s; self-check disagreements {d} (must be 0), raced with an arming {r}` (`: off` com a política desligada). Bits postos em `InnerInvalidation` e `AccelerateInlineToMemory`.
+
+**Dúvida:** o risco é estado fora das quatro consultas (como as pendências de shader). `diag_skip`: sem `UpdateRawImage` a imagem crua nunca recebe layout (só diagnóstico).
+
+### 23.1 Relato: RR1, três cortes nas escritas de registrador (codador, 2026-11-16; `cf394818..abf2feb6`)
+
+```text
+Item: RR1. Commits: `cf394818..abf2feb6` (6 de código e teste, 1 de docs). Relato: `draw-path-plan.md` 23.1.
+Harnesses: frame-stats 211 casos/140.498 asserções (O2, TSan, ASan); policy 87 casos (O2, ASan); cq-harness 6 binários, `front_method_class` 2 casos; back-stats 26, 1 falha de base (PrepareCounter).
+Mutações: ring-shortcuts 29 de 29 derrubadas (2 equivalentes fora da lista); policy 4 de 4; controles 0. Mutação do teste congelado de máscara: derrubada.
+msvc-check: 18 file(s): 18 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: gpu_split.cpp, maxwell_3d.cpp, memory_manager.cpp, vk_rasterizer.cpp, back_thread_stats.cpp, query_cache.h (instanciado e conferido pelo msvc-check em vk_query_cache.cpp).
+Só o Windows confirma: `self-check disagreements 0` com EDEN_BACK_THREAD_STATS=3; imagem e uniformes iguais a `off`; FPS e `Ring shortcuts` contra `off`.
+Custo esperado: menos trabalho por escrita de macro e de uniforme; extra por palavra de uniforme: leitura de geração, um virtual e `AllQuiet`; medida falta.
+Lacunas locais decididas: memo guarda o endereço de dispositivo, não o ponteiro; virtual `QuietCommandWrite` no rasterizador.
+Parei por: fim da entrega.
+```
+
+- **Item 1, equivalência:** `Maxwell3D::CallMethod` abaixo de `0xE00` (`NUM_REGS`) = `ProcessShadowRam` + `ProcessDirtyRegisters` + `ProcessMethodCall`; `ConsumeSinkImpl` faz os dois primeiros por modo (Track e TrackWithFilter gravam a sombra, Replay lê, o resto passa o valor) e `shadow_ram_control` é executável, logo não muda no meio. Os rótulos de `ProcessMethodCall` e de `DrawManager::ProcessMethodCall` estão todos em `IsMethodExecutable` (`front_method_class.cpp`, cópia congelada); `topology_override` é executável sem rótulo. Contadores D3 e `MacroWriteScope` ficam (mesma função e mesmo escopo). Nenhum rótulo toca `native_execution_failed`: a escrita não falha, e `ClearNativeFailures` já não rodava em escrita de macro. Só o 3D (a frente marca; a trás confere a máscara e `method < NUM_REGS`). Aplicada na hora, não no `method_sink`: o sink é consumido antes (ordem) e o D3 mantém a origem de macro. Única diferença: o `ASSERT(executing_macro)` de CallMethod (depuração; a trás tem 0 com macros na frente).
+- **Item 2:** `WriteBlockCached` por chamada: `WriteBlockImpl` sem invalidar (ponteiro de `GetPointer` e `memcpy`; página grande não contínua usa `WriteBlockUnsafe`; página sem mapa é pulada), `accumulator.Add`, e com `Probes(held, full)` as marcas `flush_origins` e `NoteAddition`. Mantidos: o `NoteUnifiedMemoryWrite` (fica em `ProcessCBMultiData`) e as marcas ao acumular; ao pular, nada é marcado (marca sem lote sujaria o próximo). Threads: costura em `CallMultiMethod`, `CallMethod` e o HLE `ClearConstBuffer`, sempre na thread que aplica comandos (trás com o split, GPU sem); a frente roda só `FrontWrite`. Escrita que cruza página, página sem host ou sem mapa: o caminho de antes. Hipótese: pular na escrita e não no flush é equivalente (ordem de 20.1).
+- **Item 3, achado (leitura, sem medida):** por report: `std::function` de captura ~80 bytes (aloca em qualquer biblioteca), `GpuToCpuAddress`, dois `GetPointer`, `cache_mutex` com `Arm` (época e limpa) e `insert_or_assign` num mapa de mapas (alocação do nó), fila de `std::deque<std::function>` do gerenciador de cercas e depois a execução sob `cache_mutex`. Feito: captura de 56 bytes (`static_assert`), que a MSVC guarda sem alocar (hipótese: a biblioteca não está na nuvem); com libstdc++ ainda aloca. Não feito (muda dono ou ordem): o mapa de consultas registradas e o tipo da fila.
+- **Linha:** `Ring shortcuts (draw-path-plan 23): macro writes to methods that execute nothing, short path {n}/s, full path {n}/s; constant buffer words, short write {n}/s (translation memo hit {p}%, left out of the accumulator {p}%), path of before {n}/s; self-check of the left out: {k} classified, disagreements {d} (must be 0), raced with an arming {r}; reports with the compact capture {n}/s` (`: off` com a política desligada).
+
