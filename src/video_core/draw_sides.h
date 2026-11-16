@@ -202,6 +202,18 @@ inline constexpr std::array<std::string_view, ReasonCount> kReasonNames{
     "staging pool used by both sides",            "descriptor additions interleaved",
 };
 
+/// Why a draw of a pipeline took the legacy body although the policy is draw_sides=split (docs/draw-path-plan.md 24.3).
+enum class LegacyReason : std::uint8_t {
+    TextureBuffers, ///< a stage has texture buffer or image buffer descriptors: the view and the binding need both caches
+    RangesDisagree, ///< the pipeline's descriptor ranges do not tile the entries its layout has (a defect, logged)
+    Count,
+};
+inline constexpr std::size_t LegacyReasonCount = static_cast<std::size_t>(LegacyReason::Count);
+inline constexpr std::array<std::string_view, LegacyReasonCount> kLegacyReasonNames{
+    "texture or image buffer descriptors",
+    "descriptor ranges disagree with the layout",
+};
+
 /// The side the thread is in; Side::None on every thread but the draw thread's, and outside a SideScope.
 inline thread_local Side current_side{Side::None};
 
@@ -223,6 +235,14 @@ struct PathTotals {
     std::array<std::uint64_t, SideCount> guest_reads{};    ///< reads of guest memory by side
     std::array<std::uint64_t, SiteCount> crossing_sites{}; ///< crossings by site
     std::array<std::uint64_t, SiteCount> noted_sites{};    ///< events that are not crossings, by site
+    // draw_sides=split (docs/draw-path-plan.md 24.3), graphics only.
+    std::uint64_t split_draws{};                                         ///< draws prepared by the split body
+    std::array<std::uint64_t, LegacyReasonCount> legacy_under_split{};   ///< draws that took the legacy body under split
+    std::uint64_t payload_ranges{};                                      ///< (stage, side) ranges whose entry count was checked
+    std::uint64_t payload_short{};                                       ///< ranges a side wrote fewer entries into than they hold
+    std::uint64_t payload_long{};                                        ///< ranges a side wrote more entries into than they hold
+    std::uint64_t payload_unwritten{};                                   ///< entries of a draw no side wrote
+    std::uint64_t flag_conflicts{};                                      ///< dirty flags whose order between the sides would show
 };
 
 struct Totals {
@@ -285,6 +305,26 @@ public:
 
     [[nodiscard]] bool InDraw() const {
         return scratch.active;
+    }
+
+    // The counters of the draw_sides=split body. Not tied to the draw in progress; the draw thread's own, like the rest.
+
+    void NoteSplitDraw() {
+        ++GraphicsTotals().split_draws;
+    }
+    void NoteLegacyUnderSplit(LegacyReason reason) {
+        ++GraphicsTotals().legacy_under_split[static_cast<std::size_t>(reason)];
+    }
+    /// The payload self-check of one draw: ranges checked, how many were short and long, entries nobody wrote.
+    void NotePayload(std::uint64_t ranges, std::uint64_t short_ranges, std::uint64_t long_ranges, std::uint64_t unwritten) {
+        PathTotals& totals = GraphicsTotals();
+        totals.payload_ranges += ranges;
+        totals.payload_short += short_ranges;
+        totals.payload_long += long_ranges;
+        totals.payload_unwritten += unwritten;
+    }
+    void NoteFlagConflicts(std::uint64_t count) {
+        GraphicsTotals().flag_conflicts += count;
     }
 
     // The probes. Each is called only with a side current (the inline functions below).
@@ -398,6 +438,10 @@ private:
         std::uint8_t pool_sides{}; ///< bit per Side that took memory from the staging pool
         bool pool_crossed{};
     };
+
+    PathTotals& GraphicsTotals() {
+        return window.path[static_cast<std::size_t>(Path::Graphics)];
+    }
 
     PathTotals& Totals_() {
         return window.path[static_cast<std::size_t>(scratch.path)];
@@ -516,6 +560,25 @@ using ShaderBuildStats::Fixed;
     return text;
 }
 
+/// "{reason} {n}/s, ...": the draws that took the legacy body under draw_sides=split, by reason.
+[[nodiscard]] inline std::string FormatLegacyUnderSplit(const PathTotals& p, double seconds) {
+    std::string text;
+    for (std::size_t reason = 0; reason < LegacyReasonCount; ++reason) {
+        text += (reason != 0 ? ", " : "");
+        text += std::string{kLegacyReasonNames[reason]} + " " + Fixed(Detail::PerSecond(p.legacy_under_split[reason], seconds), 0) + "/s";
+    }
+    return text;
+}
+
+/// The draw_sides=split part of the line: how many draws went through the split body, how many took the legacy body under
+/// the policy and why, and the self-check counters, which are zero when the ranges and the overlay are right.
+[[nodiscard]] inline std::string FormatSplit(const PathTotals& p, double seconds) {
+    return "split body " + Fixed(Detail::PerSecond(p.split_draws, seconds), 0) + "/s; legacy body under split by reason: " +
+           FormatLegacyUnderSplit(p, seconds) + "; payload check: ranges " + std::to_string(p.payload_ranges) + ", short " +
+           std::to_string(p.payload_short) + ", long " + std::to_string(p.payload_long) + ", unwritten entries " +
+           std::to_string(p.payload_unwritten) + "; flag conflicts " + std::to_string(p.flag_conflicts);
+}
+
 /// The crossing sites with the most events, most first (at most `limit`, none with a zero count).
 [[nodiscard]] inline std::string FormatTopSites(const PathTotals& p, double seconds, std::size_t limit) {
     std::array<std::pair<std::uint64_t, std::size_t>, SiteCount> order{};
@@ -543,7 +606,7 @@ using ShaderBuildStats::Fixed;
                        FormatTimes(g, ticks_per_us) + "; scheduler records " + FormatPerDraw(g, g.sched_records) +
                        "; other scheduler calls " + FormatPerDraw(g, g.sched_other) + "; descriptor entries " +
                        FormatPerDraw(g, g.entries) + "; guest memory reads " + FormatPerDraw(g, g.guest_reads) +
-                       "; top crossing sites: " + FormatTopSites(g, seconds, 5);
+                       "; top crossing sites: " + FormatTopSites(g, seconds, 5) + "; " + FormatSplit(g, seconds);
     line += "; compute: ";
     if (c.draws == 0) {
         line += "no dispatches";

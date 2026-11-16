@@ -373,3 +373,43 @@ TEST_CASE("The line names the reasons, the times, the counts and the top sites",
     CHECK(Contains(empty, "draws 0/s, splittable 0.0%"));
     CHECK(Contains(empty, "texture side 0.00 us"));
 }
+
+TEST_CASE("The split body counts its draws, the draws that took the legacy body by reason, and the payload check", "[draw-sides]") {
+    // docs/draw-path-plan.md 24.3 (PD-1a): the counters are the tracker's, taken with the window and printed on the line.
+    (void)S::tracker.Take();
+    for (int i = 0; i < 6; ++i) {
+        S::tracker.NoteSplitDraw();
+    }
+    S::tracker.NoteLegacyUnderSplit(S::LegacyReason::TextureBuffers);
+    S::tracker.NoteLegacyUnderSplit(S::LegacyReason::TextureBuffers);
+    S::tracker.NoteLegacyUnderSplit(S::LegacyReason::RangesDisagree);
+    S::tracker.NoteLegacyUnderSplit(S::LegacyReason::RangesDisagree);
+    S::tracker.NotePayload(10, 1, 2, 3);
+    S::tracker.NotePayload(5, 0, 0, 4);
+    S::tracker.NoteFlagConflicts(7);
+    auto totals = S::tracker.Take();
+    const auto& g = G(totals);
+    CHECK(g.split_draws == 6);
+    CHECK(g.legacy_under_split[static_cast<std::size_t>(S::LegacyReason::TextureBuffers)] == 2);
+    CHECK(g.legacy_under_split[static_cast<std::size_t>(S::LegacyReason::RangesDisagree)] == 2);
+    CHECK(g.payload_ranges == 15);
+    CHECK(g.payload_short == 1);
+    CHECK(g.payload_long == 2);
+    CHECK(g.payload_unwritten == 7);
+    CHECK(g.flag_conflicts == 7);
+    // Compute is not touched, and the window is emptied.
+    CHECK(totals.path[static_cast<std::size_t>(S::Path::Compute)].split_draws == 0);
+    CHECK(G(S::tracker.Take()).split_draws == 0);
+
+    const std::string line = S::FormatLine(totals, 1000.0, 2.0);
+    CHECK(Contains(line, "; split body 3/s; legacy body under split by reason: texture or image buffer descriptors 1/s, "
+                         "descriptor ranges disagree with the layout 1/s; payload check: ranges 15, short 1, long 2, unwritten "
+                         "entries 7; flag conflicts 7; compute: no dispatches"));
+    CHECK(Contains(line, "split body 3/s"));
+    CHECK(Contains(line, "texture or image buffer descriptors 1/s"));
+    // Nothing in the window: zeros, no division by zero.
+    CHECK(Contains(S::FormatLine(S::Totals{}, 0.0, 0.0), "split body 0/s; legacy body under split by reason: texture or image "
+                                                         "buffer descriptors 0/s, descriptor ranges disagree with the layout 0/s; "
+                                                         "payload check: ranges 0, short 0, long 0, unwritten entries 0; flag "
+                                                         "conflicts 0"));
+}
