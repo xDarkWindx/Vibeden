@@ -171,8 +171,15 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
 bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
                                 Tegra::MemoryManager& gpu_memory, Scheduler& scheduler,
                                 BufferCache& buffer_cache, TextureCache& texture_cache) {
-    guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
+    // docs/draw-path-plan.md 24 (PD-0), statistics only: the sides of the dispatch, as in GraphicsPipeline::ConfigureImpl.
+    const bool sides_on = VideoCommon::BackStats::SidesProbes();
+    VideoCommon::BackStats::SidesDraw sides_draw{sides_on, VideoCommon::DrawSides::Path::Compute};
+    {
+        const VideoCommon::BackStats::SideScope acquire_side{sides_on, VideoCommon::DrawSides::Side::Mixed, VideoCommon::DrawSides::Site::MixedQueueAcquire};
+        guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
+    }
 
+    VideoCommon::BackStats::SideScope storage_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
     buffer_cache.SetComputeUniformBufferState(info.constant_buffer_mask, &uniform_buffer_sizes);
     buffer_cache.UnbindComputeStorageBuffers();
     size_t ssbo_index{};
@@ -184,7 +191,9 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
                                               desc.is_written, desc.write_extent, desc.indirect_offset);
         ++ssbo_index;
     }
+    storage_side.End();
 
+    VideoCommon::BackStats::SideScope handles_side{sides_on, VideoCommon::DrawSides::Side::Texture};
     texture_cache.SynchronizeDescriptors(true);
 
     boost::container::small_vector<VideoCommon::ImageViewInOut, 64> views;
@@ -246,10 +255,16 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
         add_image(desc, desc.is_written);
     }
     texture_cache.FillImageViews(std::span(views.data(), views.size()), true);
+    handles_side.End();
 
-    buffer_cache.UnbindComputeTextureBuffers();
+    {
+        const VideoCommon::BackStats::SideScope unbind_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
+        buffer_cache.UnbindComputeTextureBuffers();
+    }
     size_t index{};
     const auto add_buffer{[&](const auto& desc) {
+        // The view comes from the texture cache and the binding goes to the buffer cache: Mixed.
+        const VideoCommon::BackStats::SideScope mixed_side{sides_on, VideoCommon::DrawSides::Side::Mixed, VideoCommon::DrawSides::Site::MixedTextureBufferBinds};
         constexpr bool is_image = std::is_same_v<decltype(desc), const ImageBufferDescriptor&>;
         for (u32 i = 0; i < desc.count; ++i) {
             bool is_written{false};
@@ -272,9 +287,13 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     std::ranges::for_each(info.texture_buffer_descriptors, add_buffer);
     std::ranges::for_each(info.image_buffer_descriptors, add_buffer);
 
-    buffer_cache.UpdateComputeBuffers();
-    buffer_cache.BindHostComputeBuffers();
+    {
+        const VideoCommon::BackStats::SideScope buffers_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
+        buffer_cache.UpdateComputeBuffers();
+        buffer_cache.BindHostComputeBuffers();
+    }
     if (buffer_cache.any_buffer_uploaded) {
+        const VideoCommon::BackStats::SideScope barrier_side{sides_on, VideoCommon::DrawSides::Side::Mixed, VideoCommon::DrawSides::Site::MixedPostCopyBarrier};
         buffer_cache.runtime.PostCopyBarrier();
         buffer_cache.any_buffer_uploaded = false;
     }
@@ -282,8 +301,12 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     RescalingPushConstant rescaling;
     const VideoCommon::SamplerId* samplers_it{samplers.data()};
     const VideoCommon::ImageViewInOut* views_it{views.data()};
-    PushImageDescriptors(texture_cache, guest_descriptor_queue, info, rescaling, samplers_it,
-                         views_it, null_depth_compare_tables);
+    {
+        const VideoCommon::BackStats::SideScope push_side{sides_on, VideoCommon::DrawSides::Side::Texture};
+        PushImageDescriptors(texture_cache, guest_descriptor_queue, info, rescaling, samplers_it,
+                             views_it, null_depth_compare_tables);
+    }
+    sides_draw.End(); // the record of the dispatch is not part of the sides
 
     if (!is_built.load(std::memory_order::relaxed)) {
         // Wait for the pipeline to be built

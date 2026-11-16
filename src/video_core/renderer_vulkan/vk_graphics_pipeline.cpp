@@ -498,6 +498,11 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                                        state.enabled, state.coarse, state.unsupported, writes);
     }
 
+    // docs/draw-path-plan.md 24 (PD-0), statistics only: which side (texture, buffer, neither) each statement below belongs
+    // to, for the "Draw sides" line. The table of statements is in draw-path-plan 24.2. Off, a branch on this bool per scope.
+    const bool sides_on = VideoCommon::BackStats::SidesProbes();
+    VideoCommon::BackStats::SidesDraw sides_draw{sides_on, VideoCommon::DrawSides::Path::Graphics};
+
     // docs/speed-round.md V10.3, statistics only; V10.7: each measure runs only when the line it feeds prints. Item 1
     // and DP0 feed the two descriptors lines of the full level; item 3 the textures line of the full level.
     using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
@@ -558,7 +563,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     samplers.resize(num_textures);
     size_t sampler_count{};
 
-    texture_cache.SynchronizeDescriptors(false);
+    {
+        const VideoCommon::BackStats::SideScope texture_side{sides_on, VideoCommon::DrawSides::Side::Texture};
+        texture_cache.SynchronizeDescriptors(false);
+    }
 
     const bool stats = VideoCommon::CompactTextureStats::Enabled();
     // Resolved banks reused between draws (texture_bank_reuse.h).
@@ -566,7 +574,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     static thread_local VideoCommon::LookupMemo<VideoCommon::SamplerId, 256> sampler_memo;
     sampler_memo.Reset();
 
-    buffer_cache.SetUniformBuffersState(enabled_uniform_buffer_masks, &uniform_buffer_sizes);
+    {
+        const VideoCommon::BackStats::SideScope buffer_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
+        buffer_cache.SetUniformBuffersState(enabled_uniform_buffer_masks, &uniform_buffer_sizes);
+    }
 
     const auto& regs{maxwell3d->regs};
     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
@@ -600,12 +611,14 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             return gpu_memory->Read<u32>(addr);
         }
         u32 word;
+        VideoCommon::DrawSides::GuestRead(); // the read through the page pointer (Read<u32> counts itself)
         std::memcpy(&word, handle_page_pointer + (addr & page_mask), sizeof(word));
         return word;
     }};
     const auto config_stage{[&](size_t stage) LAMBDA_FORCEINLINE {
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::Handles);
         const Shader::Info& info{stage_infos[stage]};
+        VideoCommon::BackStats::SideScope buffer_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
         buffer_cache.UnbindGraphicsStorageBuffers(stage);
         if constexpr (Spec::has_storage_buffers) {
             size_t ssbo_index{};
@@ -617,7 +630,11 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 ++ssbo_index;
             }
         }
+        buffer_side.End();
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::StorageBind);
+        // The rest of the stage reads handles and resolves samplers: the texture side (the table downloads below enter the
+        // buffer cache from here: a crossing by construction).
+        const VideoCommon::BackStats::SideScope texture_side{sides_on, VideoCommon::DrawSides::Side::Texture};
         const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
         // Buffer-backed texture array: validates the root, the size and the mapping, downloads the bytes the GPU wrote (when
         // `download`, the first element of the descriptor) and reads the records into buffer_texture_bytes, with the base in
@@ -767,6 +784,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             }
             decoded.bytes = buffer_texture_bytes;
             decoded.compact.Build(decoded.handles, decoded.excluded);
+            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
             if (cached != buffer_texture_handles.end()) {
                 *cached = std::move(decoded);
                 return *cached;
@@ -886,6 +904,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             }
             const std::pair<u32, u32> pair{tic, tsc};
             const u8 excluded_flag = excluded ? 1 : 0;
+            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
             cached->table.Build(std::span(&pair, 1), std::span(&excluded_flag, 1));
             cached->key.Set(tic, tsc, excluded);
             count_case(BackStats::shared.single_record_table_built);
@@ -1010,6 +1029,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             // Decoded in place (nothing below throws), reusing the entry's storage: these arrays may
             // change on every draw, and the table keeps its written descriptors for patching (the
             // banks usually stay the same when the array changes).
+            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
             BufferTextureHandles& decoded = cached != buffer_texture_handles.end()
                                                 ? *cached
                                                 : buffer_texture_handles.emplace_back();
@@ -1108,6 +1128,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         config_stage(4);
     }
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::Handles);
+    VideoCommon::BackStats::SideScope resolve_side{sides_on, VideoCommon::DrawSides::Side::Texture};
     if (view_count != views.size()) {
         views.resize(view_count);
     }
@@ -1185,6 +1206,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             }
         }
     }
+    resolve_side.End();
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::Resolve);
     if (stats) {
         const auto [range_hits, range_misses] = buffer_cache.TakeVirtualRangeCounts();
@@ -1206,6 +1228,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     const auto bind_stage_info{[&](size_t stage) LAMBDA_FORCEINLINE {
         size_t index{};
         const auto add_buffer{[&](const auto& desc) {
+            // Needs the texture cache (the view) and the buffer cache (the binding) for the same record: Mixed.
+            const VideoCommon::BackStats::SideScope mixed_side{sides_on, VideoCommon::DrawSides::Side::Mixed, VideoCommon::DrawSides::Site::MixedTextureBufferBinds};
             constexpr bool is_image = std::is_same_v<decltype(desc), const ImageBufferDescriptor&>;
             for (u32 i = 0; i < desc.count; ++i) {
                 bool is_written{false};
@@ -1226,7 +1250,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 ++texture_buffer_it;
             }
         }};
-        buffer_cache.UnbindGraphicsTextureBuffers(stage);
+        {
+            const VideoCommon::BackStats::SideScope buffer_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
+            buffer_cache.UnbindGraphicsTextureBuffers(stage);
+        }
 
         const Shader::Info& info{stage_infos[stage]};
         if constexpr (Spec::has_texture_buffers) {
@@ -1261,6 +1288,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     }
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::BindStage);
 
+    VideoCommon::BackStats::SideScope geometry_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
     if (regs.transform_feedback_enabled != 0) {
         scheduler.RequestOutsideRenderPassOperationContext();
     }
@@ -1272,8 +1300,13 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     if (geometry) {
         buffer_cache.BindHostGeometryBuffers(is_indexed);
     }
+    geometry_side.End();
 
-    guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
+    {
+        // The queue is shared by both sides' additions and must be acquired before either: Mixed.
+        const VideoCommon::BackStats::SideScope acquire_side{sides_on, VideoCommon::DrawSides::Side::Mixed, VideoCommon::DrawSides::Site::MixedQueueAcquire};
+        guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
+    }
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::Buffers);
 
     RescalingPushConstant rescaling;
@@ -1287,11 +1320,15 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         .sampler_ids = compact_sampler_ids,
     };
     const auto prepare_stage{[&](size_t stage) LAMBDA_FORCEINLINE {
+        VideoCommon::BackStats::SideScope buffer_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
         buffer_cache.BindHostStageBuffers(stage);
+        buffer_side.End();
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::StageBuffers);
+        VideoCommon::BackStats::SideScope texture_side{sides_on, VideoCommon::DrawSides::Side::Texture};
         PushImageDescriptors(texture_cache, guest_descriptor_queue, stage_infos[stage], rescaling,
                              samplers_it, views_it, null_depth_compare_tables,
                              compact_blocks.empty() ? nullptr : &compact_binding);
+        texture_side.End();
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::PushImages);
         const auto& info{stage_infos[stage]};
         if (info.uses_render_area) {
@@ -1316,9 +1353,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         prepare_stage(4);
     }
     if (buffer_cache.any_buffer_uploaded) {
+        // The barrier covers the buffer uploads and is recorded in the one list: Mixed.
+        const VideoCommon::BackStats::SideScope barrier_side{sides_on, VideoCommon::DrawSides::Side::Mixed, VideoCommon::DrawSides::Site::MixedPostCopyBarrier};
         buffer_cache.runtime.PostCopyBarrier();
         buffer_cache.any_buffer_uploaded = false;
     }
+    VideoCommon::BackStats::SideScope targets_side{sides_on, VideoCommon::DrawSides::Side::Texture};
     texture_cache.UpdateRenderTargets(false);
     if (blocks_expanded) {
         texture_cache.CheckFeedbackLoop(std::span<const VideoCommon::ImageViewInOut>{views.data(),
@@ -1330,6 +1370,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                                                                                      compact_fill.size()},
                                         compact_view_ids);
     }
+    targets_side.End();
     if (measure_coherence) {
         // V10.3 item 1 (docs/speed-round.md), statistics only: this draw against this pipeline's last one. Its cost (the
         // hashes) lands in the post configure span; the uniform bytes' hash in the stage buffers span.
@@ -1370,6 +1411,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                                       probe_stats.draw[VideoCommon::BackStats::Resolve],
                                       probe_stats.draw[VideoCommon::BackStats::PushImages]});
     }
+    sides_draw.End(); // the record (ConfigureDraw) is not part of the sides
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::PostConfigure);
     if (IsBuilt() && !pipeline) {
         return false;
