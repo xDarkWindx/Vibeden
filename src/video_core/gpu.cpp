@@ -401,6 +401,7 @@ struct GPU::Impl {
             return raster_area;
         }
         raster_area.preemtive = true;
+        VideoCommon::BackStats::NoteGuestGpuModifiedRead(); // draw-path-plan 19.1: this read found bytes to flush
         const u64 fence = RequestSyncOperation([this, raster_area]() {
             // Guest writes still held for the caches go in first: the download would otherwise
             // put the GPU's older copy over them (from PokeDinner).

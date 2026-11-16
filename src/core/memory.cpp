@@ -704,6 +704,7 @@ struct Memory::Impl {
     }
 
     void HandleRasterizerDownload(VAddr v_address, size_t size) {
+        VideoCommon::BackStats::NoteGuestCachedRead(); // draw-path-plan 19.1
         const auto* p = GetPointerImpl(
             v_address, []() {}, []() {});
         if (!gpu_device_memory) [[unlikely]] {
