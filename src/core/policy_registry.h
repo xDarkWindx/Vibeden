@@ -248,7 +248,17 @@ inline constexpr std::array<Machine::Mode, 4> kDiagSkipModes{{
     {"draws-dispatches", "experimental",
      "experiment: diagnostic only; Draw, DrawIndirect and DispatchCompute return at entry; the image is wrong on purpose"},
 }};
-inline constexpr std::array<Machine::Entry, 20> kEntries{{
+// docs/draw-path-plan.md 18.2 (draw_shortcuts): the local cuts of the draw path. "on" (the default) lets a draw reuse the
+// pipeline of the previous one when no register the key reads was written (video_core/draw_shortcuts.h), skip the index
+// buffer bind and the rescaling push constants that repeat what the command buffer holds; "off" does all of it every draw,
+// as before. With the full statistics level of the group descriptors each shortcut also computes the old result and counts a
+// difference (the old result is used). Read once by the pipeline cache and the Vulkan scheduler when they are built; the
+// OpenGL and null backends do not read it. No alias.
+inline constexpr std::array<Machine::Mode, 2> kDrawShortcutsModes{{
+    {"on", "experimental", "new default; A/B against off owed before main"},
+    {"off", "compat", ""},
+}};
+inline constexpr std::array<Machine::Entry, 21> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -283,6 +293,7 @@ inline constexpr std::array<Machine::Entry, 20> kEntries{{
     {"macro_memory_reads", kMacroMemoryReadsModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
     {"guest_memory_import", kGuestMemoryImportModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"diag_skip", kDiagSkipModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"draw_shortcuts", kDrawShortcutsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -328,6 +339,8 @@ struct Snapshot {
     bool guest_memory_import_probe;
     /// diag_skip (docs/draw-path-plan.md 16.1): the mode index, 0 off, 1 draw-calls, 2 draws, 3 draws-dispatches.
     DiagSkip diag_skip;
+    /// draw_shortcuts (docs/draw-path-plan.md 18.2): true for "on", false for "off".
+    bool draw_shortcuts_on;
 };
 
 template <class Reader>
@@ -381,10 +394,11 @@ Snapshot Resolve(Reader&& reader) {
                                                                                     : MacroMemoryReads::Snapshot;
     const bool guest_memory_import_probe = resolution.selected[18].mode == 1;
     const DiagSkip diag_skip = static_cast<DiagSkip>(resolution.selected[19].mode);
+    const bool draw_shortcuts_on = resolution.selected[20].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
-            macro_memory_reads, guest_memory_import_probe, diag_skip};
+            macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

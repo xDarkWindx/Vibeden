@@ -200,6 +200,12 @@ MUTATIONS = [
     ("dsk-enum-order-swapped", DSK, r'DrawCalls = 1, Draws = 2,', 'DrawCalls = 2, Draws = 1,'),
     ("dsk-name-draws-wrong", DSK, r'return "draws";', 'return "draw";'),
     ("dsk-what-draws-wrong", DSK, r'return "Draw and DrawIndirect return at entry";', 'return "Draw returns at entry";'),
+    # draw_shortcuts (docs/draw-path-plan.md 18.2), the registry entry and the projection.
+    ("dsc-default-off", REGISTRY, r'kDrawShortcutsModes, 0,', 'kDrawShortcutsModes, 1,'),
+    ("dsc-on-classified-compat", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\},\n    \{"off", "compat", ""\},\n\}\};\ninline constexpr std::array<Machine::Entry, 21>', '{"on", "compat", ""},\n    {"off", "compat", ""},\n}};\ninline constexpr std::array<Machine::Entry, 21>'),
+    ("dsc-projection-inverted", REGISTRY, r'resolution\.selected\[20\]\.mode == 0', 'resolution.selected[20].mode == 1'),
+    ("dsc-projection-reads-diag-skip", REGISTRY, r'resolution\.selected\[20\]\.mode == 0', 'resolution.selected[19].mode == 0'),
+    ("dsc-mode-order-swapped", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\},\n    \{"off", "compat", ""\},\n\}\};\ninline constexpr std::array<Machine::Entry, 21>', '{"off", "compat", ""},\n    {"on", "experimental", "new default; A/B against off owed before main"},\n}};\ninline constexpr std::array<Machine::Entry, 21>'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),

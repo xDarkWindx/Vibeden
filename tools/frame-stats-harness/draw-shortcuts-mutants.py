@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Mutation check for docs/draw-path-plan.md 18.2 (video_core/draw_shortcuts.h).
+
+Mutates a COPY of the header (the source is never touched), builds src/tests/video_core/draw_shortcuts.cpp against it and
+runs every [draw-shortcuts] case alone through tools/common/header_mutants.py."""
+import os
+from pathlib import Path
+import sys
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "common"))
+import header_mutants  # noqa: E402
+
+OUT = Path(os.environ.get("DRAW_SHORTCUTS_MUTANTS_OUT",
+                          Path(os.environ.get("TMPDIR", "/tmp")) / "draw-shortcuts-mutants"))
+HEADER = ROOT / "src/video_core/draw_shortcuts.h"
+TEST = ROOT / "src/tests/video_core/draw_shortcuts.cpp"
+
+# Each pattern must occur exactly once in the header.
+MUTATIONS = {
+    "key-ignores-policy": ("return in.policy_on && in.pipeline_valid", "return in.pipeline_valid"),
+    "key-ignores-valid": ("in.policy_on && in.pipeline_valid && in.same_channel", "in.policy_on && in.same_channel"),
+    "key-ignores-channel": ("in.pipeline_valid && in.same_channel && in.registers_clean",
+                            "in.pipeline_valid && in.registers_clean"),
+    "key-ignores-registers": ("in.same_channel && in.registers_clean && in.shaders_clean",
+                              "in.same_channel && in.shaders_clean"),
+    "key-ignores-shaders": ("in.registers_clean && in.shaders_clean &&\n           in.topology_same",
+                            "in.registers_clean &&\n           in.topology_same"),
+    "key-ignores-topology": ("in.topology_same && in.settings_same", "in.settings_same"),
+    "key-ignores-settings": ("in.topology_same && in.settings_same;", "in.topology_same;"),
+    "index-ignores-policy": ("return policy_on && last.known && wanted.known && last.buffer",
+                             "return (policy_on || !policy_on) && last.known && wanted.known && last.buffer"),
+    "index-ignores-known": ("policy_on && last.known && wanted.known && last.buffer == wanted.buffer",
+                            "policy_on && last.buffer == wanted.buffer"),
+    "index-ignores-buffer": ("last.buffer == wanted.buffer && last.offset", "last.offset"),
+    "index-ignores-offset": ("last.offset == wanted.offset &&\n           last.type", "last.type"),
+    "index-ignores-type": ("last.offset == wanted.offset &&\n           last.type == wanted.type;",
+                           "last.offset == wanted.offset;"),
+    "rescale-ignores-policy": ("return policy_on && last.known && wanted.known && last.layout",
+                               "return (policy_on || !policy_on) && last.known && wanted.known && last.layout"),
+    "rescale-ignores-known": ("policy_on && last.known && wanted.known && last.layout == wanted.layout",
+                              "policy_on && last.layout == wanted.layout"),
+    "rescale-ignores-layout": ("last.layout == wanted.layout && last.words == wanted.words",
+                               "last.words == wanted.words"),
+    "rescale-ignores-words": ("last.layout == wanted.layout && last.words == wanted.words;",
+                              "last.layout == wanted.layout;"),
+    "rescale-last-word-unchecked": ("last.words == wanted.words;",
+                                    "last.words[0] == wanted.words[0] && last.words[1] == wanted.words[1] &&\n"
+                                    "           last.words[2] == wanted.words[2] && last.words[3] == wanted.words[3] &&\n"
+                                    "           last.words[4] == wanted.words[4];"),
+    "classify-buffer-before-image": ("    if (probe.image) {\n        return FirstChange::Image;\n    }",
+                                     "    if (probe.buffer_armed) {\n        return FirstChange::BufferArmed;\n    }\n"
+                                     "    if (probe.image) {\n        return FirstChange::Image;\n    }"),
+    "classify-armed-before-gpu": ("    if (probe.buffer_gpu_modified) {\n        return FirstChange::BufferGpuModified;\n    }\n"
+                                  "    if (probe.buffer_armed) {\n        return FirstChange::BufferArmed;\n    }",
+                                  "    if (probe.buffer_armed) {\n        return FirstChange::BufferArmed;\n    }\n"
+                                  "    if (probe.buffer_gpu_modified) {\n        return FirstChange::BufferGpuModified;\n    }"),
+    "classify-query-before-shader": ("    if (probe.shader) {\n        return FirstChange::Shader;\n    }\n"
+                                     "    if (probe.query) {\n        return FirstChange::Query;\n    }",
+                                     "    if (probe.query) {\n        return FirstChange::Query;\n    }\n"
+                                     "    if (probe.shader) {\n        return FirstChange::Shader;\n    }"),
+    "classify-query-ignored": ("    if (probe.query) {\n        return FirstChange::Query;\n    }\n", ""),
+    "note-differed-counted-as-taken": ("Detail::Add(differed ? counters.differed[index] : counters.taken[index], 1);",
+                                       "Detail::Add(counters.taken[index], differed ? 1 : 1);"),
+    "note-differed-not-counted": ("Detail::Add(differed ? counters.differed[index] : counters.taken[index], 1);",
+                                  "Detail::Add(differed ? counters.taken[index] : counters.taken[index], 1);"),
+    "take-keeps-differed": ("totals.differed[item] = Detail::Take(counters.differed[item]);",
+                            "totals.differed[item] = counters.differed[item].load();"),
+    "format-rate-of-window": ("Fixed(Detail::PerSecond(t.taken[index], seconds), 0) + \"/s taken, \"",
+                              "Fixed(Detail::PerSecond(t.taken[index], seconds * 2.0), 0) + \"/s taken, \""),
+    "quiet-kind-swapped": ("counters.by_first[static_cast<std::size_t>(kind)][static_cast<std::size_t>(first)], 1);",
+                           "counters.by_first[static_cast<std::size_t>(kind) * 0][static_cast<std::size_t>(first)], 1);"),
+    "quiet-percent-of-first": ("Detail::Percent(by_first[static_cast<std::size_t>(FirstChange::None)], batches)",
+                               "Detail::Percent(by_first[static_cast<std::size_t>(FirstChange::Image)], batches)"),
+    "quiet-batches-skip-none": ("for (const std::uint64_t value : by_first[static_cast<std::size_t>(kind)]) {\n            sum += value;",
+                                "for (const std::uint64_t value : by_first[static_cast<std::size_t>(kind)]) {\n            sum += value == by_first[static_cast<std::size_t>(kind)][0] ? 0 : value;"),
+}
+
+if __name__ == "__main__":
+    sys.exit(header_mutants.main(ROOT, HEADER, "video_core/draw_shortcuts.h", TEST, "[draw-shortcuts]", MUTATIONS,
+                                 OUT, "draw-shortcuts mutants", sys.argv[1:]))
