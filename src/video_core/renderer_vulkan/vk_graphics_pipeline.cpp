@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <cstdlib>
 #include <iostream>
@@ -18,6 +19,7 @@
 #include "video_core/renderer_vulkan/pipeline_helper.h"
 
 #include "common/bit_field.h"
+#include "common/log_budget.h"
 #include "shader_recompiler/exception.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
@@ -1505,11 +1507,21 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         }
         BackStats::Mark(BackStats::DescCompare);
     }
+    // docs/draw-path-plan.md 18.2 item 4: the six words are pushed only when they or the layout differ from the last push
+    // of this command buffer (decided here, on the recording thread, in the order the worker runs the commands).
+    static_assert(NUM_TEXTURE_AND_IMAGE_SCALING_WORDS == VideoCommon::DrawShortcuts::RescaleWords);
+    VideoCommon::DrawShortcuts::RescalePush rescale_wanted;
+    rescale_wanted.layout = std::bit_cast<u64>(*pipeline_layout);
+    std::copy(rescaling.Data().begin(), rescaling.Data().end(), rescale_wanted.words.begin());
+    rescale_wanted.known = true;
+    const bool push_rescaling = scheduler.UpdateRescalePush(rescale_wanted);
+    const bool check_rescaling = scheduler.DrawShortcutsCheck();
     scheduler.Record([this, descriptor_data, bind_pipeline, update_descriptors,
                       descriptor_buffer_offset, descriptor_buffer_chunk, bind_descriptor_buffer,
                       rescaling_data = rescaling.Data(), is_rescaling, update_rescaling,
                       uses_render_area = render_area.uses_render_area,
-                      render_area_data = render_area.words](vk::CommandBuffer cmdbuf) {
+                      render_area_data = render_area.words, push_rescaling, check_rescaling,
+                      rescale_wanted](vk::CommandBuffer cmdbuf) {
         if (bind_descriptor_buffer) {
             const VkDescriptorBufferBindingInfoEXT binding_info{
                 descriptor_buffer_ring.BindingInfo(descriptor_buffer_chunk)};
@@ -1521,9 +1533,34 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             }
             cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline);
         }
-        cmdbuf.PushConstants(*pipeline_layout, push_constant_stages,
-                             RESCALING_LAYOUT_WORDS_OFFSET, sizeof(rescaling_data),
-                             rescaling_data.data());
+        bool push_words = push_rescaling;
+        if (!push_words && check_rescaling) {
+            // Self-check: the worker's own record of the command buffer must hold these words for this layout; if it does
+            // not, they are pushed (the old result), counted, and the first ones logged.
+            namespace DrawShortcuts = VideoCommon::DrawShortcuts;
+            const bool matches = scheduler.WorkerRescalePushMatches(rescale_wanted);
+            DrawShortcuts::NoteDraw(VideoCommon::BackStats::shared.draw_shortcuts, DrawShortcuts::Item::RescalePush,
+                                    !matches);
+            if (!matches) {
+                static Common::LogBudget budget{8};
+                if (const auto note = budget.Next(); note.log) {
+                    LOG_ERROR(Render_Vulkan,
+                              "[DrawShortcuts] rescaling push: skipped, but the command buffer does not hold these "
+                              "words for layout {:#x}; pushed anyway; {} so far; back with "
+                              "EDEN_POLICY=draw_shortcuts=off",
+                              rescale_wanted.layout, note.total);
+                }
+                push_words = true;
+            }
+        }
+        if (push_words) {
+            cmdbuf.PushConstants(*pipeline_layout, push_constant_stages,
+                                 RESCALING_LAYOUT_WORDS_OFFSET, sizeof(rescaling_data),
+                                 rescaling_data.data());
+            if (check_rescaling) {
+                scheduler.WorkerNoteRescalePush(rescale_wanted);
+            }
+        }
         if (update_rescaling) {
             const f32 config_down_factor{Settings::values.resolution_info.down_factor};
             const f32 scale_down_factor{is_rescaling ? config_down_factor : 1.0f};

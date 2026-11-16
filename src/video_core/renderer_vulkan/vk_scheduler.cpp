@@ -315,6 +315,14 @@ bool Scheduler::UpdateIndexBuffer(const VideoCommon::DrawShortcuts::IndexBind& w
     return true;
 }
 
+bool Scheduler::UpdateRescalePush(const VideoCommon::DrawShortcuts::RescalePush& wanted) {
+    if (VideoCommon::DrawShortcuts::MaySkipRescalePush(draw_shortcuts_on, state.rescale_push, wanted)) {
+        return false;
+    }
+    state.rescale_push = wanted;
+    return true;
+}
+
 bool Scheduler::UpdateDescriptorBufferChunk(u32 descriptor_chunk) {
     if (state.descriptor_buffer_bound && descriptor_chunk == state.descriptor_buffer_chunk) {
         return false;
@@ -502,6 +510,7 @@ void Scheduler::InvalidateState() {
     state.rescaling_defined = false;
     state.descriptor_buffer_bound = false;
     state.index_bind = {};
+    state.rescale_push = {};
     state_tracker.InvalidateCommandBufferState();
 }
 

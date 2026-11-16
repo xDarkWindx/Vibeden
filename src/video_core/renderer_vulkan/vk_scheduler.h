@@ -106,7 +106,7 @@ public:
     /// Invalidates current command buffer state except for render passes
     void InvalidateState();
 
-    // docs/draw-path-plan.md 18.2 item 2 (policy draw_shortcuts). The decisions are taken by the recording thread
+    // docs/draw-path-plan.md 18.2 items 2 and 4 (policy draw_shortcuts). The decisions are taken by the recording thread
     // (the caller of Record) on `state`, which InvalidateState resets with every command buffer; the worker runs the
     // commands in that order, so its command buffer holds what `state` says. The self-check (full statistics level of the
     // group descriptors) keeps the same facts on the worker side, in a shadow that only the worker touches and
@@ -136,6 +136,17 @@ public:
     }
     [[nodiscard]] bool WorkerIndexBindMatches(const VideoCommon::DrawShortcuts::IndexBind& wanted) const noexcept {
         return worker_shadow.index_bind == wanted;
+    }
+
+    /// Item 4, recording thread: true when the rescaling push constants have to be pushed (layout or words differ from
+    /// the last push of this command buffer, or the shortcut is off); remembers them.
+    [[nodiscard]] bool UpdateRescalePush(const VideoCommon::DrawShortcuts::RescalePush& wanted);
+    /// Item 4, worker only (inside a recorded command), self-check only.
+    void WorkerNoteRescalePush(const VideoCommon::DrawShortcuts::RescalePush& pushed) noexcept {
+        worker_shadow.rescale_push = pushed;
+    }
+    [[nodiscard]] bool WorkerRescalePushMatches(const VideoCommon::DrawShortcuts::RescalePush& wanted) const noexcept {
+        return worker_shadow.rescale_push == wanted;
     }
 
     /// Assigns the query cache.
@@ -349,8 +360,9 @@ private:
         bool needs_state_enable_refresh = false;
         u32 descriptor_buffer_chunk = 0;
         bool descriptor_buffer_bound = false;
-        /// Item 2: the last index buffer bind of this command buffer (unknown at its start).
+        /// Items 2 and 4: the last index buffer bind and rescaling push of this command buffer (unknown at its start).
         VideoCommon::DrawShortcuts::IndexBind index_bind;
+        VideoCommon::DrawShortcuts::RescalePush rescale_push;
     };
 
     /// What the worker last recorded into the current command buffer, kept only by the self-check of the draw shortcuts.
@@ -358,6 +370,7 @@ private:
     /// AllocateWorkerCommandBuffer, which it also runs; the first call is in the constructor, before the worker exists.
     struct WorkerShadow {
         VideoCommon::DrawShortcuts::IndexBind index_bind;
+        VideoCommon::DrawShortcuts::RescalePush rescale_push;
     };
 
     struct DeferredClear {
