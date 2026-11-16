@@ -257,6 +257,17 @@ inline constexpr std::array<Machine::Mode, 2> kGuestCounterReadModes{{
     {"plain", "experimental", "new default; A/B against fenced owed before main"},
     {"fenced", "compat", ""},
 }};
+// docs/draw-path-plan.md 20.1 (quiet_invalidations): invalidations that change nothing in any cache. "on" (the default) keeps
+// one bit per 4 KiB device page, "an invalidation of this page does nothing" (video_core/quiet_pages.h); the batches of
+// FlushCaching and the inline uploads whose pages all carry it return without taking the texture and buffer cache locks, and
+// every point that can make an invalidation do something clears the bits first. "off" allocates no map, the hooks do nothing
+// and every invalidation takes the locks as before. With the full statistics level of the group held the shortcut also runs
+// the locked classification and counts a disagreement. Read once when the Vulkan rasterizer is built; the OpenGL and null
+// backends do not read it. No alias.
+inline constexpr std::array<Machine::Mode, 2> kQuietInvalidationsModes{{
+    {"on", "experimental", "new default; A/B against off owed before main"},
+    {"off", "compat", ""},
+}};
 // docs/draw-path-plan.md 18.2 (draw_shortcuts): the local cuts of the draw path. "on" (the default) lets a draw reuse the
 // pipeline of the previous one when no register the key reads was written (video_core/draw_shortcuts.h), skip the index
 // buffer bind and the rescaling push constants that repeat what the command buffer holds; "off" does all of it every draw,
@@ -267,7 +278,7 @@ inline constexpr std::array<Machine::Mode, 2> kDrawShortcutsModes{{
     {"on", "experimental", "new default; A/B against off owed before main"},
     {"off", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 22> kEntries{{
+inline constexpr std::array<Machine::Entry, 23> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -304,6 +315,7 @@ inline constexpr std::array<Machine::Entry, 22> kEntries{{
     {"diag_skip", kDiagSkipModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"draw_shortcuts", kDrawShortcutsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"guest_counter_read", kGuestCounterReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"quiet_invalidations", kQuietInvalidationsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -353,6 +365,8 @@ struct Snapshot {
     bool draw_shortcuts_on;
     /// guest_counter_read (docs/draw-path-plan.md 19.1): true for "plain", false for "fenced".
     bool guest_counter_plain;
+    /// quiet_invalidations (docs/draw-path-plan.md 20.1): true for "on", false for "off".
+    bool quiet_invalidations_on;
 };
 
 template <class Reader>
@@ -408,10 +422,11 @@ Snapshot Resolve(Reader&& reader) {
     const DiagSkip diag_skip = static_cast<DiagSkip>(resolution.selected[19].mode);
     const bool draw_shortcuts_on = resolution.selected[20].mode == 0;
     const bool guest_counter_plain = resolution.selected[21].mode == 0;
+    const bool quiet_invalidations_on = resolution.selected[22].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
-            macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain};
+            macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
