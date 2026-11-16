@@ -54,6 +54,19 @@ MUTATIONS = {
     "mirror-word-shifted": ("return size_t(cpu_addr / BYTES_PER_WORD) + index;", "return size_t(cpu_addr / BYTES_PER_WORD) + index + 1;"),
     "mirror-set-on-any-type": ("                if (type == Type::GPU) {\n                    // The GPU word is read", "                if (type != Type::Preflushable) {\n                    // The GPU word is read"),
 }
+# docs/draw-path-plan.md 20.1: the places where the tracker clears the quiet bits. Run on the two [quiet-pages-tracker] cases only.
+# "Arms on a GPU clear" is not here: the GPU walk masks out Untracked pages, which every quiet page is, so it is an equivalent mutant.
+QUIET_MUTATIONS = {
+    "arm-not-in-change-region": ("            ArmQuiet(arming, index, mask);\n            if (type == Type::CPU || type == Type::CachedCPU) {\n                CollectChangedRanges(!enable",
+                                 "            if (type == Type::CPU || type == Type::CachedCPU) {\n                CollectChangedRanges(!enable"),
+    "arm-not-in-for-each": ("            ArmQuiet(arming, index, mask);\n            const u64 word = state_words[index] & mask;", "            const u64 word = state_words[index] & mask;"),
+    "arm-word-unshifted": ("arming.Word(MirrorWord(index), mask & cpu_words[index]", "arming.Word(index, mask & cpu_words[index]"),
+    "arm-on-cpu-enable": ("QuietPages::Arming arming{(type == Type::CPU && !enable) || type == Type::CachedCPU ?", "QuietPages::Arming arming{type == Type::CPU || type == Type::CachedCPU ?"),
+    "arm-not-on-cached-write": ("QuietPages::Arming arming{(type == Type::CPU && !enable) || type == Type::CachedCPU ?", "QuietPages::Arming arming{(type == Type::CPU && !enable) ?"),
+    "arm-after-callbacks": ("            ArmQuiet(arming, index, mask);\n            const u64 word = state_words[index] & mask;",
+                            "            const u64 word = state_words[index] & mask;\n            if (index == 1000) ArmQuiet(arming, index, mask);"),
+    "arm-ignores-cpu-state": ("mask & cpu_words[index] & untracked_words[index] & ~cached_words[index]);", "mask & 0);"),
+}
 MIRROR_REL = "video_core/buffer_cache/held_write_mirror.h"
 MIRROR_MUTATIONS = {
     "unregister-keeps-bits": ("        allowed.Unmark(address, size);\n        held.Unmark(address, size);", "        allowed.Unmark(address, size);"),
@@ -74,13 +87,15 @@ if __name__ == "__main__":
     extract.build(test)
     requested = sys.argv[1:]
     status = 0
-    for header_rel, mutations, label in ((HEADER_REL, MUTATIONS, "memory-tracker mutants"),
-                                         (MIRROR_REL, MIRROR_MUTATIONS, "memory-tracker mutants (held-write mirror)")):
+    for header_rel, mutations, label, tag in ((HEADER_REL, MUTATIONS, "memory-tracker mutants", "*"),
+                                              (MIRROR_REL, MIRROR_MUTATIONS, "memory-tracker mutants (held-write mirror)", "*"),
+                                              (HEADER_REL, QUIET_MUTATIONS, "memory-tracker mutants (quiet pages)",
+                                               "[quiet-pages-tracker]")):
         mine = [name for name in requested if name in mutations]
         if requested and not mine and requested != ["--controls"]:
             continue
-        status = max(status, header_mutants.main(ROOT, ROOT / "src" / header_rel, header_rel, test, "*", mutations,
-                                                 OUT / Path(header_rel).stem, label,
+        status = max(status, header_mutants.main(ROOT, ROOT / "src" / header_rel, header_rel, test, tag, mutations,
+                                                 OUT / (Path(header_rel).stem + ("-quiet" if tag != "*" else "")), label,
                                                  requested if requested == ["--controls"] else mine,
                                                  warnings=["-Wall"], extra_includes=[HERE / "stub"]))
     sys.exit(status)

@@ -19,6 +19,7 @@
 #include "common/common_types.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/memory_tracker_base.h"
+#include "video_core/quiet_pages.h"
 #include "core/device_memory.h"
 #include "core/memory.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
@@ -1080,6 +1081,96 @@ TEST_CASE("MemoryTracker mirror: a reader thread and a writer thread (run under 
     // Once the writer is quiet the reader's answer is the invariant's.
     REQUIRE(world.mirror->AllHeld(c, 8 * PAGE));
     world.CheckEveryPage();
+}
+
+namespace {
+/// The session map of docs/draw-path-plan.md 20.1 for the length of one case, and none after it.
+struct QuietSession {
+    QuietSession() {
+        VideoCommon::session_quiet_pages.store(&pages);
+    }
+    ~QuietSession() {
+        VideoCommon::session_quiet_pages.store(nullptr);
+    }
+    VideoCommon::QuietPages pages;
+    // The bits of the pages the setter would find quiet, set as SetBatch does.
+    void SetQuiet(u64 address, u64 size) {
+        const std::array<VideoCommon::QuietPages::Range, 1> ranges{VideoCommon::QuietPages::Range{address, size}};
+        REQUIRE(pages.SetBatch(pages.Epoch(), ranges));
+    }
+};
+} // namespace
+
+TEST_CASE("MemoryTracker quiet pages: every transition out of the quiet state clears the bits first", "[video_core][quiet-pages-tracker]") {
+    // docs/draw-path-plan.md 20.1: a page is quiet for the tracker when CPU and Untracked are set and CachedCPU is clear
+    // (a fresh manager). The sites that leave that state clear the bits, epoch++ first, before they read guest memory.
+    auto session = std::make_unique<QuietSession>();
+    auto& pages = session->pages;
+    RasterizerInterface rasterizer;
+    std::optional<MemoryTracker> memory_track(rasterizer);
+    memory_track->MarkRegionAsCpuModified(c, 3 * WORD); // creates the managers: all quiet
+    session->SetQuiet(c, 3 * WORD);
+    REQUIRE(pages.AllQuiet(c, 3 * WORD));
+    u64 epoch = pages.Epoch();
+    // Becoming quieter changes nothing: enabling CPU, flushing cached writes, GPU marks and GPU downloads.
+    memory_track->MarkRegionAsCpuModified(c + PAGE, 5 * PAGE);
+    memory_track->MarkRegionAsGpuModified(c + 10 * PAGE, 4 * PAGE);
+    memory_track->ForEachDownloadRange(c, 3 * WORD, true, [](u64, u64) {});
+    memory_track->UnmarkRegionAsGpuModified(c, 3 * WORD);
+    memory_track->FlushCachedWrites();
+    CHECK(pages.AllQuiet(c, 3 * WORD));
+    CHECK(pages.Epoch() == epoch);
+    // UnmarkRegionAsCpuModified takes pages out: only those, in a word that is not the first of its manager.
+    memory_track->UnmarkRegionAsCpuModified(c + WORD + 3 * PAGE, 2 * PAGE);
+    CHECK(pages.Epoch() == epoch + 1);
+    CHECK_FALSE(pages.AnySet(c + WORD + 3 * PAGE, 2 * PAGE));
+    CHECK(pages.AllQuiet(c, WORD + 3 * PAGE));
+    CHECK(pages.AllQuiet(c + WORD + 5 * PAGE, 2 * WORD - 5 * PAGE));
+    // A CPU write held until the flush (CachedCPU) takes its page out.
+    memory_track->MarkRegionAsCpuModified(c, 3 * WORD);
+    session->SetQuiet(c, 3 * WORD);
+    epoch = pages.Epoch();
+    memory_track->CachedCpuWrite(c + 2 * WORD + 7 * PAGE, PAGE);
+    CHECK(pages.Epoch() == epoch + 1);
+    CHECK_FALSE(pages.AnySet(c + 2 * WORD + 7 * PAGE, PAGE));
+    CHECK(pages.AllQuiet(c, 2 * WORD + 7 * PAGE));
+    CHECK(pages.AllQuiet(c + 2 * WORD + 8 * PAGE, WORD - 8 * PAGE));
+    memory_track->FlushCachedWrites(); // back to quiet in the tracker; the bit does not come back by itself
+    CHECK_FALSE(pages.AnySet(c + 2 * WORD + 7 * PAGE, PAGE));
+    // The upload walk: the bits of a word are gone before the callback reads that word's range, and the epoch moved once
+    // for the whole walk.
+    memory_track->MarkRegionAsCpuModified(c, 3 * WORD);
+    session->SetQuiet(c, 3 * WORD);
+    epoch = pages.Epoch();
+    unsigned calls = 0;
+    memory_track->ForEachUploadRange(c + 5 * PAGE, 2 * WORD, [&](u64 address, u64 size) {
+        ++calls;
+        CHECK_FALSE(pages.AnySet(address, size));
+    });
+    CHECK(calls >= 1);
+    CHECK(pages.Epoch() == epoch + 1);
+    CHECK_FALSE(pages.AnySet(c + 5 * PAGE, 2 * WORD));
+    CHECK(pages.AllQuiet(c, 5 * PAGE));
+    CHECK(pages.AllQuiet(c + 5 * PAGE + 2 * WORD, WORD - 5 * PAGE));
+    // A walk over pages with no CPU bit left changes nothing and moves no epoch.
+    epoch = pages.Epoch();
+    memory_track->ForEachUploadRange(c + 5 * PAGE, 2 * WORD, [](u64, u64) {});
+    CHECK(pages.Epoch() == epoch);
+}
+
+TEST_CASE("MemoryTracker quiet pages: the policy off leaves the bits and the epoch alone", "[video_core][quiet-pages-tracker]") {
+    VideoCommon::QuietPages pages; // not the session map: the accessor answers null
+    REQUIRE(VideoCommon::SessionQuietPages() == nullptr);
+    const std::array<VideoCommon::QuietPages::Range, 1> ranges{VideoCommon::QuietPages::Range{c, WORD}};
+    REQUIRE(pages.SetBatch(pages.Epoch(), ranges));
+    RasterizerInterface rasterizer;
+    std::optional<MemoryTracker> memory_track(rasterizer);
+    memory_track->MarkRegionAsCpuModified(c, WORD);
+    memory_track->UnmarkRegionAsCpuModified(c, WORD);
+    memory_track->CachedCpuWrite(c, PAGE);
+    memory_track->ForEachUploadRange(c, WORD, [](u64, u64) {});
+    CHECK(pages.AllQuiet(c, WORD));
+    CHECK(pages.Epoch() == 0);
 }
 
 TEST_CASE("DeviceMemoryManager: UpdatePagesCachedBatch basic") {

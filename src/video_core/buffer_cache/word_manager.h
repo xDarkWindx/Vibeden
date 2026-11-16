@@ -18,6 +18,7 @@
 #include "common/common_types.h"
 #include "common/div_ceil.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
+#include "video_core/quiet_pages.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 
 namespace VideoCommon {
@@ -128,6 +129,22 @@ struct WordManager {
         return size_t(cpu_addr / BYTES_PER_WORD) + index;
     }
 
+    /// docs/draw-path-plan.md 20.1 (quiet_invalidations): the pages of `mask` of word `index` are about to leave the state
+    /// "ChangeRegionState(CPU, true) would change nothing" (CPU and Untracked set, CachedCPU clear). Called BEFORE the words
+    /// change, with the bits it concerns under the lock of the buffer cache: the quiet bits of those pages go (epoch++ first,
+    /// once per call of the site) and so, before any upload of the site reads guest memory, a later invalidation of them
+    /// takes the cache lock. `arming` is null with the policy off: one test.
+    void ArmQuiet(QuietPages::Arming& arming, size_t index, u64 mask) const {
+        static_assert(BYTES_PER_PAGE == QuietPages::PageSize && PAGES_PER_WORD == 64);
+        if (!arming.Active()) {
+            return;
+        }
+        const std::span<const u64> cpu_words = Span(Type::CPU);
+        const std::span<const u64> untracked_words = Span(Type::Untracked);
+        const std::span<const u64> cached_words = Span(Type::CachedCPU);
+        arming.Word(MirrorWord(index), mask & cpu_words[index] & untracked_words[index] & ~cached_words[index]);
+    }
+
     /// @brief Change the state of a range of pages
     /// @param type          Type of the page
     /// @param enable        If enabling or disabling
@@ -145,7 +162,11 @@ struct WordManager {
             cpu_hint = true;
         }
         std::vector<std::pair<VAddr, u64>> ranges;
+        // Quiet pages leave their state when CPU is disabled or a cached write is enabled or disabled (CachedCPU enable sets
+        // the cached bit, its disable clears Untracked). Enabling CPU only makes pages quieter.
+        QuietPages::Arming arming{(type == Type::CPU && !enable) || type == Type::CachedCPU ? SessionQuietPages() : nullptr};
         IterateWords(dirty_addr - cpu_addr, size, [&](size_t index, u64 mask) {
+            ArmQuiet(arming, index, mask);
             if (type == Type::CPU || type == Type::CachedCPU) {
                 CollectChangedRanges(!enable, index, untracked_words[index], mask, ranges);
             }
@@ -208,9 +229,13 @@ struct WordManager {
                  (pending_pointer - pending_offset) * BYTES_PER_PAGE);
         };
         std::vector<std::pair<VAddr, u64>> ranges;
+        // docs/draw-path-plan.md 20.1: clearing CPU or CachedCPU takes pages out of the quiet state, and `func` below reads
+        // guest memory for them: the arming of a word comes before any call of `func` for its pages.
+        QuietPages::Arming arming{clear && (type == Type::CPU || type == Type::CachedCPU) ? SessionQuietPages() : nullptr};
         IterateWords(offset, size, [&](size_t index, u64 mask) {
             if (type == Type::GPU)
                 mask &= ~untracked_words[index];
+            ArmQuiet(arming, index, mask);
             const u64 word = state_words[index] & mask;
             if (clear) {
                 if (mirror && type == Type::GPU) {

@@ -27,6 +27,7 @@
 #include "video_core/texture_cache/discard_watch.h"
 #include "video_core/download_staging.h"
 #include "video_core/list_diag.h"
+#include "video_core/quiet_pages.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "video_core/guest_memory.h"
@@ -341,6 +342,13 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
     // This subtraction in this order is important for overlapping copies.
     gpu_modified_ranges.Subtract(*cpu_dest_address, amount);
     const bool has_new_downloads = tmp_intervals.size() != 0;
+    if (!tmp_intervals.empty()) {
+        // docs/draw-path-plan.md 20.1: pages that become GPU-modified stop being quiet (WriteMemory over them does work);
+        // before the Add, under the cache lock, the whole destination for simplicity.
+        if (QuietPages* const quiet = SessionQuietPages()) {
+            quiet->Arm(*cpu_dest_address, amount);
+        }
+    }
     for (const auto& pair : tmp_intervals) {
         gpu_modified_ranges.Add(pair.first, pair.second);
         NoteGpuWrite(pair.first, pair.second);
@@ -996,9 +1004,8 @@ bool BufferCache<P>::IsRegionRegistered(DAddr addr, size_t size) {
 
 template <class P>
 typename BufferCache<P>::WriteImpact BufferCache<P>::ClassifyWrite(DAddr addr, size_t size) {
-    if (!IsRegionRegistered(addr, size)) {
-        return WriteImpact::Quiet;
-    }
+    // No test of registration (docs/draw-path-plan.md 20.1): WriteMemory marks the tracker and subtracts GPU ranges on pages
+    // no buffer covers too, so "nothing registered" is quiet only when those two say it.
     bool by_map = false;
     if (gpu_modified_ranges.Intersects(addr, size, by_map)) {
         return WriteImpact::GpuModified;
@@ -2127,6 +2134,11 @@ void BufferCache<P>::MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u3
     }
     VideoCommon::CmdDiag::Producer(device_addr, size, "storage-binding", false);
     memory_tracker.MarkRegionAsGpuModified(device_addr, size);
+    // docs/draw-path-plan.md 20.1: the range becomes GPU-modified, so a write over it is no longer quiet; before the Add, under
+    // the cache lock.
+    if (QuietPages* const quiet = SessionQuietPages()) {
+        quiet->Arm(device_addr, size);
+    }
     gpu_modified_ranges.Add(device_addr, size);
     QueueDownload(device_addr, size);
     NoteGpuWrite(device_addr, size);
