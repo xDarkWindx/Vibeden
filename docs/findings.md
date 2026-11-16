@@ -177,6 +177,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | O cache de shaders em disco sobrevive a uma correção do lowering? | Não: guarda o programa depois do lowering; é preciso subir TRANSLATION_REVISION (ou CACHE_VERSION_BASE) e regenerar a impressão digital; V7 faz duas revisões e compactação (só a do registro apaga o cache). | verificado | `speed-round.md` V7.1; V7.2; `AGENTS.md` 11 |
 | Quais as recusas que sobraram no dump do Ocarina de 2026-11-12? | 27 FSWZADD 0xeb, 13 BREAK, 8 AST, 6 ISBERD e 3 ATOMS.POPC com offset (leitura, nenhum pedido ainda). | medido | `native-shader-gaps.md` S14 |
 | A queda do driver ao criar pipeline gráfico (O5) era o centroid? | O conserto virou carga contada para leitura centroid de builtin sem InterpolateAt*; o Vulkan não tem FragCoord centroid e o driver cai com a forma; duas partidas passaram sem queda. | verificado | `ocarina-plan.md` O0.19.2; O0.20; `plan.md` 5 |
+| Por que o driver da AMD cai na primeira carga do Ocarina? | O worker do Vulkan, que submete os comandos, espera um pipeline em compilação: `graphics-wait` 2.276,9 ms com várias compilações de driver de ~2,4 s em paralelo, e a perda de dispositivo vem 0,5 s depois. Na NVIDIA a mesma espera só demora. | medido (1 log do usuário, `dbbc07c`, RX 9070 XT); causa do limite: hipótese (tempo limite do driver) | `backlog.md` |
 
 ## GPU: caches, storage, texturas, queries
 
