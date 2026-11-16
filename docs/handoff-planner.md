@@ -10,7 +10,7 @@ que a sessão seguinte do planejador precisa para continuar.
 - Em curso: ajuste das command lists com o codador (`inbox/coder.md`; 15.36 com 15.38). Depois: ler a entrega, diff
   ao revisor, Ocarina na sacada com `cut` (sem as pedras?). Em seguida o custo do Bananza (~28%): filtro do Fritchii.
 - Revisor: pedido 38 (`tools/docs-check`), depois 43 (diff de V10.7) e os diffs da rodada de velocidade.
-- Desempenho (planejador de desempenho): estado e ordem em `draw-path-plan.md` 7.5; E2a (11, protótipo atrás de `held_write_answer`, padrão `lock`), DT (12), GW (13, medida) e MD (14, porte do Fritchii) esperam build do usuário e a caixa do revisor.
+- Desempenho (planejador de desempenho): meta Ocarina a 60 FPS (`draw-path-plan.md` 16; ordem em 7.5 e 16). No `dev`, ligados por padrão: `held_write_answer=mirror` e `macro_memory_reads=snapshot` (14.4); `diag_skip` (16.1) mede os tetos; UM-1 (`unified-memory-plan.md` 4.2) conta a elegibilidade com os uniformes. Esperam build do usuário; revisão em lote no fim (11, 12, 14, 14.4, UM).
 
 ## 2. Leia antes de agir
 
