@@ -442,31 +442,6 @@ A especificação da simulação MD-0 está no registro, rótulo 14.1.
 O relato da simulação MD-0, com a tabela de chamadas adiadas e a lista de métodos 3D classificados (primeira versão
 de ED), está no registro, rótulo 14.2; a especificação dela, no rótulo 14.1.
 
-### 14.3 Relato: protótipo de MD (codador, 2026-11-15; `d2be8b21..d3568e4e`)
-
-```text
-Item: MD, protótipo (14). Commits: `d2be8b21..6219f20a` (7 commits: política, Tracker, núcleo puro, notas da frente, caminho de leitura, linha, stubs do command-list-harness). Relato: `draw-path-plan.md` 14.3.
-Harnesses: frame-stats-harness: 160 casos / 137.686 asserções (base 136 / 6.523), -O2, TSan e ASan+UBSan, 24 casos novos (`[macro-read-md]`); cq-harness: `fsn` 8 casos / 459 asserções (base 4 / 138), -O2 e ASan, 3 ordens;
-  policy-harness: 73 casos / 1.082 asserções (base 72), -O2 e ASan, 3 ordens, mais os cenários isolados; back-stats-harness: 24 casos / 788 asserções (1 falha, a da base; base 23 / 759), -O2 e ASan, 3 ordens.
-Mutações: 139 de 139 derrubadas por asserção (política 5, `macro_read_sim.h` 33 das quais 1 nova, `macro_read_md.h` 54 e Tracker pelo teste novo 23, `front_sim_note.h` 19 das quais 8 novas, linha 5); controles sem mutação: 0 de 24 (md), 0 de 10 (sim), 0 de 8 (fsn), 0 de 73 (policy), 0 de 24 (back-stats, sem o caso `perf-report` da base).
-  Cobrem: ordem das razões, encaminhar com palavra descoberta, encaminhar o upload mais velho, geração ignorada, espera de host ignorada, escritor sem faixa e dispatch sem derrubar, semáforo sem nota, foto refeita no acerto do `verify`, `>=`, candidato tomado depois do dreno, `drain` tocando o mecanismo.
-msvc-check (`origin/dev`): 17 file(s): 17 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 1 non-C++ file(s) out of scope; 0 informational C4244 line(s)
-Não compilou na nuvem: `gpu_split.cpp`, `maxwell_3d.cpp`, `kepler_compute.cpp`, `puller.cpp`, `dma_pusher.cpp` (os cinco só pelo `msvc-check`); `back_thread_stats.cpp` compila no back-stats-harness.
-Só o Windows confirma: o anúncio e a linha; `verify` com zero diferenças e a taxa de acerto no Ocarina; que `FlushRegion` das páginas inteiras depois do dreno é seguro na frente; que os pontos de nota abaixo cobrem tudo o que escreve (o teste é um modelo, não o jogo).
-Custo esperado (padrão `drain`): nenhum objeto; um teste de bool por entrada 3D (`FrontNotes`, no lugar do teste do ponteiro da simulação) e por entrada de outro motor; um teste de ponteiro em `NoteListCut`, no `WaitForIdle` do puller, nos dois semáforos do puller (`GpuSplit::Get()` e `MacroMd()`), nos dois `FlushPartial` do compute e em cada entrada 3D que o `DmaPusher` manda direto; por leitura de macro, uma estrutura de três ponteiros na pilha e um teste de nulo. Nada medido no jogo.
-Lacunas locais decididas: ver abaixo.
-Parei por: fim da entrega.
-```
-
-- **Textos exatos.** Início da divisão (só com `verify` ou `snapshot`): `[MacroMemoryReads] macro_memory_reads={snapshot|verify}: the front answers its macro memory reads {without the drain when nothing sent since the last drained read can have changed the words|as snapshot would but still drains and returns the drained words, counting the differences} (docs/draw-path-plan.md 14.3); statistics line {on|off}`. Diferença do `verify` (aviso, `LogBudget{8}`: 8 primeiras, depois potências de 2): `[MacroMemoryReads] verify difference: the macro read at GPU address {:#x} word {}: snapshot would have returned {:#010x}, the drained read returned {:#010x}; {} in this session`. Linha (nível completo, grupo `engine`, logo depois da de MD-0, só com mecanismo): `Macro memory reads (MD, draw-path-plan 14.3; macro_memory_reads={mode}): reads {}/s, {:.1f} words each; answered without the drain: hits {}/s, forwards {}/s; drained: misses {}/s (no snapshot {}/s, map generation {}/s, unranged writer or host wait since {}/s, compute dispatch since {}/s, table collision {}/s, noted write that is not an upload over all the words {}/s), not translatable, unaligned or empty {}/s; noted per s: upload words {}/s, other ranged writes {}/s, unranged {}/s; snapshot pages {} ({} replaced by another page)` e, só no `verify`, `; verify: checks {}/s, reads with different words {} in the window and {} in the process`. `[Policy] effective` ganha `macro_memory_reads=drain (origin: default; compat; boundary: process)` por último; `verify` e `snapshot` saem `experimental`. Com `drain` nenhuma linha muda nem aparece.
-- **Pontos que anotam** (`position` lida depois do `Commit`; todos pelo `Mechanism`): upload de palavra (valor, endereço antes do incremento) e report 16 bytes, `Maxwell3D::FrontWrite` e `Maxwell3D::FrontCallMultiMethod` via `Maxwell3D::NoteFrontEntry` e `FrontSimNote::NoteSent`; semáforo 4 bytes (`IsAFence`) ou 16 (`HasTimeout`), `Puller::ProcessSemaphoreTriggerMethod` (WriteLong) e 4 bytes `Puller::ProcessSemaphoreRelease` (`puller.cpp`, `NoteSemaphoreWrite`).
-- **Pontos que derrubam todas as fotos:** `launch_dma` e `inline_data` (`NoteSent`); `GpuSplit::NoteOtherEngineEntry`, chamado por `Method`, `MacroWrite` e `MultiMethod` (compute: dispatch; outro motor ou desconhecido: sem faixa); `KeplerCompute::FrontRunMacro` (os dois `FlushPartial`, por `GpuSplit::DeferUnranged`); `DmaPusher::CallMethod` e `CallMultiMethod` (entrada direta a um 3D que não roda macros na frente, `GpuSplit::NoteUnnoted3DEntry`); escrita ou página que não traduz e upload não alinhado (`Mechanism::NoteUpload`, `NoteWrite`); mapeamento (`Reason::Generation`, na leitura). Esperas de host, que derrubam as fotos tiradas antes delas (`Tracker::NoteHostWait`): `wait_for_idle` do 3D (`NoteSent`), `BufferMethods::WaitForIdle` (`Puller::CallPullerMethod`) e `GpuSplit::NoteListCut`.
-- **Desvios e lacunas decididas:** (1) a espera de host não tem posição que a distinga de uma foto tirada na mesma posição, então conta por época (`host_epoch`, cada foto guarda a sua); posição `>` fica para entradas. (2) A chave de geração leva o id do gerenciador de memória nos bits altos (`MemoryTranslate::Generation`): uma foto de um canal não vale para a leitura de outro. (3) Entrada direta a um 3D que não roda macros na frente (lacuna de MD-0, 14.2) passou a ser sem faixa no `DmaPusher`. (4) Tabela de fotos de 16.384 células mapeadas direto: a troca de página substitui (a antiga fica sem foto) e conta em `replaced`; escritas 65.536 células. (5) A foto da falta usa a posição de `CommandCapturePosition()` depois do dreno e a geração lida antes de traduzir. (6) O `Readable` do ambiente repete `ReadMacroMemory` (alinhado e `IsFullyMappedRange`), então leitura vazia, não alinhada ou não mapeada vai ao caminho de hoje sem decisão (`untranslated`). (7) A simulação MD-0 continua como estava e, com `snapshot`, seu texto "every read still drains" deixa de ser verdade; os números dela seguem sendo a classificação da sequência. (8) `Reason::Generation` ficou no fim do enum para a linha de MD-0 não mudar de coluna. (9) O `command-list-harness` não compila na base: os stubs novos (memory manager e `NoteFrontEntry`) não foram exercitados.
-- **Surpresas:** o `verify` conta uma diferença por leitura (a primeira palavra); numa leitura que cruza páginas a foto vale por página, com a razão global da mais antiga. O oráculo aleatório passou a ser sensível a remapeamento só depois de o modelo aplicar as escritas pendentes pelo mapa do momento do dreno, como a trás.
-- **Correção de 2026-11-16:** `GpuSplit::NoteEngineSwitch` classifica pelo `BackStats::engine_registry`, que `DmaPusher::NoteBoundEngine` só enchia com a linha completa de `engine`: sem estatística todo motor era `Unknown`, toda entrada um escritor sem faixa e toda foto caía (Ocarina a 5 FPS com `snapshot`).
-  Agora o bind enche o registro também com a política diferente de `drain` (`DrawPathStats::NoteBoundEngine`, teste puro em `draw_path_stats.cpp`, derrubado por mutação). Com `drain` e sem estatística nada roda a mais.
-  Conferido: o `verify`/`snapshot` e a E2a (`held_write_answer=mirror`) não leem mais nada que só exista sob `BackStats::Enabled()`/`Probes` (`MacroWriteScope` e os contadores são só estatística).
-
 ### 14.4 Fotos sem a geração global, e `snapshot` como padrão (planejador, 2026-11-16; desenho fechado)
 
 **Problema (medido, 15):** das ~2 mil leituras/s que ainda drenam no Ocarina, ~1,4 mil são "map generation". A geração
@@ -570,3 +545,33 @@ Política `diag_skip = off | draw-calls | draws | draws-dispatches`, lida uma ve
 **Interferência declarada:** imagem errada de propósito; queries de amostras dão zero (o jogo pode esconder ou
 mostrar mais objetos e mudar a carga); nada que um draw ou dispatch escreve chega à memória. Só serve para ler FPS e
 a repartição do quadro. Uma linha de aviso no início dizendo o modo; `off` não muda nem acrescenta linha.
+
+## 17. O perfil do Ocarina relido para os 60 (planejador, 2026-11-16; perfil `132327` de `logs/2026-11-15-perfis-dbbc07c/`, sem estatísticas, 20,7 s, uma partida; levantamento por subagente, conferido por amostragem)
+
+Por quadro de 50 ms (medido; 1 amostra = 1 ms de CPU):
+
+| Thread | ms/quadro | O que é |
+| --- | --- | --- |
+| jogo, núcleo 0 | 46,7 | código do jogo 30,0; leitura de relógio (`GetCNTPCT`, callback do JIT a cada leitura) 6,7; leitura de memória pelo caminho lento (`Read32` → `HandleRasterizerDownload`) 5,8; SVCs 2,1 (só `SignalToAddress` e `WaitForAddress`) |
+| jogo, núcleos 4 e 5 | 39,5 e 38,6 | 88% código do jogo, quase sem callbacks |
+| trás | 38,6 | ociosa em laço 6,6; `PrepareDraw` 16,1 (5,3 µs por draw; `ConfigureImpl` 12,4); compute 5,6 (uploads inline 2,7; dispatch 2,3); escritas de registrador e despacho do anel ~3,2; clear 1,1; reports 1,1 |
+| frente | 28,2 | girando em `Drain` 15,4 (58% leitura de macro, 32% semáforo do puller); trabalho próprio 12,7 |
+| worker do Vulkan | 11,7 | ≥ 61% dentro do driver; barreiras > 20% |
+| `TurboMode` | 8,2 | `force_max_clock` ligado: 94% dentro do driver |
+| 3 threads `bsdsocket` | 13,5 (soma) | só tráfego de acordar e dormir do kernel emulado, sem rede |
+
+**O que isso diz:**
+- **P4 (o jogo) segue em aberto, com um indício de espera em laço:** 27% do núcleo 0 são duas operações de laço de
+  espera (ler o contador, ler uma palavra de página que a GPU escreve). O perfil não separa; `diag_skip=draws` decide.
+- **A trás não tem um ponto quente:** metade do tempo próprio está em nós abaixo de 0,5%. Cortes locais somam, no
+  máximo, ~10 ms dos 32: descritores por taxa de mudança, uniforme sem cópia (UM), `FlushCaching`, memo de handles,
+  alocações de heap, uploads inline, pista rápida de registrador. Isso leva a ~45 FPS (hipótese), não a 60.
+- **Para os 60 a trás precisa virar duas etapas** (estado e pacote de draw numa thread; resolução de recursos e
+  gravação noutra), ou o draw precisa de um caminho de diferença (mesmo pipeline do draw anterior em 72,9% dos draws;
+  texturas iguais em 75 a 85%, storage em 85 a 98%; só o uniforme muda sempre).
+- **A máquina está no limite de núcleos:** 6,1 núcleos ocupados em 8 físicos, com três threads de jogo acima de 77%.
+
+**Rota:** MD (feito; ~30 FPS esperados) → cortes locais na trás e UM (~45) → caminho de diferença do draw e a trás em
+duas etapas (60). Candidatos baratos fora da GPU, se `diag_skip` mostrar o jogo como limite: `CNTPCT` emitido em
+linha pelo JIT (hoje é callback mesmo com `wall_clock_cntpct`, `arm_dynarmic_64.cpp`), `TurboMode`, as threads
+`bsdsocket`.
