@@ -156,6 +156,10 @@ public:
 private:
     [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipelineSlowPath();
 
+    /// The refresh of the key and the lookup of its pipeline (after RefreshStages), as every draw did before the shortcut;
+    /// with the shortcut on it also records what the next draw compares.
+    [[nodiscard]] GraphicsPipeline* LookupCurrentKey();
+
     [[nodiscard]] GraphicsPipeline* BuiltPipeline(GraphicsPipeline* pipeline) const noexcept;
 
     /// Whether the current draw may be skipped while its pipeline is being built.
@@ -243,6 +247,16 @@ private:
 
     GraphicsPipelineCacheKey graphics_key{};
     GraphicsPipeline* current_pipeline{};
+
+    /// docs/draw-path-plan.md 18.2 item 1 (policy draw_shortcuts). The draw thread's own state, nothing shared.
+    /// `key_reusable`: current_pipeline is the pipeline returned for graphics_key as it stands now; the rest is what that
+    /// draw saw of the inputs that are not registers (the registers are the Dirty::PipelineKey flag of the engine).
+    bool draw_shortcuts_on{};
+    bool key_reusable{};
+    const Tegra::Engines::Maxwell3D* key_engine{};
+    u32 key_topology{};
+    u32 key_engine_state{};
+    bool key_squashed_blend{};
 
     ::Common::unordered_map<ComputePipelineCacheKey, std::unique_ptr<ComputePipeline>> compute_cache;
     ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> graphics_cache;

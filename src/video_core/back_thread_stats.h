@@ -27,6 +27,7 @@
 #include "video_core/back_stats_selection.h"
 #include "video_core/draw_end_outcomes.h"
 #include "video_core/draw_path_stats.h"
+#include "video_core/draw_shortcuts.h"
 #include "video_core/fence_wait_stats.h"
 #include "video_core/unified_memory_eligibility.h"
 #include "video_core/gpu_wait_origins.h"
@@ -460,6 +461,9 @@ struct Shared {
     /// docs/speed-round.md V10.3 item 4: FlushCaching's accumulator additions by origin, and its batches by origin and
     /// effect (MemoryManager::WriteBlockCached and AccumulateInvalidation; RasterizerVulkan::InnerInvalidation).
     DrawPathStats::FlushCounters flush_batches;
+    /// docs/draw-path-plan.md 18.2: per cut of the draw path (policy draw_shortcuts), the draws that took it and those
+    /// whose old result differed (counted only with the full level of the group descriptors).
+    DrawShortcuts::Counters draw_shortcuts;
     // Texture cache work behind the view resolution (docs/perf-ledger.md 4, P8), from whichever thread holds its lock.
     // Uploads of guest bytes whose hash was taken: the first of an image, and those of an image uploaded before
     // (resent), of which the ones whose bytes hash as the last upload's did.

@@ -3221,7 +3221,9 @@ public:
     struct DirtyState {
         using Flags = std::bitset<(std::numeric_limits<u8>::max)() + 1>;
         using Table = std::array<u8, Regs::NUM_REGS>;
-        using Tables = std::array<std::array<u8, Regs::NUM_REGS>, 2>;
+        // The third table is the Vulkan pipeline key's own flag (docs/draw-path-plan.md 18.2 item 1); the backends that do not use it
+        // leave it at NullEntry.
+        using Tables = std::array<std::array<u8, Regs::NUM_REGS>, 3>;
 
         Flags flags;
         Tables tables{};

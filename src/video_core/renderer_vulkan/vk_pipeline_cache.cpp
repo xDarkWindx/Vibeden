@@ -46,7 +46,10 @@
 #include "video_core/renderer_vulkan/pipeline_cache_owner.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/frame_stats_session.h"
+#include "common/log_budget.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/draw_shortcuts.h"
+#include "video_core/renderer_vulkan/vk_state_tracker.h"
 #include "video_core/mesh_stats.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -464,6 +467,8 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                            Common::ThreadPlacement::Background),
       translation_workers(num_translation_threads, "VkPipelineTranslator", {},
                           Common::ThreadPlacement::Background) {
+    // docs/draw-path-plan.md 18.2 (policy draw_shortcuts), read once; the effective line of [Policy] says it.
+    draw_shortcuts_on = Core::Policy::Session().draw_shortcuts_on;
     // The pure header's driver ids are Vulkan's.
     // Cast: the enum is signed for MSVC, and the build turns C4388/C4389 (signed/unsigned mismatch) into errors.
     static_assert(PipelineCacheOwner::DriverIdAmdProprietary == static_cast<u32>(VK_DRIVER_ID_AMD_PROPRIETARY));
@@ -651,9 +656,68 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline() {
     if (num_translated.load(std::memory_order_acquire) != 0) {
         AdoptTranslatedGraphicsPipelines();
     }
+    if (!draw_shortcuts_on) {
+        if (!RefreshStages(graphics_key.unique_hashes)) {
+            current_pipeline = nullptr;
+            return nullptr;
+        }
+        return LookupCurrentKey();
+    }
+    // docs/draw-path-plan.md 18.2 item 1: the key is refreshed and looked up only when something it reads may have
+    // changed. RefreshStages still runs (it is cheap while Dirty::Shaders is clean) and tells whether the programs moved.
+    namespace DrawShortcuts = VideoCommon::DrawShortcuts;
+    const std::array<u64, 6> previous_hashes{graphics_key.unique_hashes};
     if (!RefreshStages(graphics_key.unique_hashes)) {
         current_pipeline = nullptr;
+        key_reusable = false;
         return nullptr;
+    }
+    const DrawShortcuts::PipelineKeyReuse reuse{
+        .policy_on = true,
+        .pipeline_valid = key_reusable && current_pipeline != nullptr,
+        .same_channel = key_engine == maxwell3d,
+        .registers_clean = !maxwell3d->dirty.flags[Dirty::PipelineKey],
+        .shaders_clean = previous_hashes == graphics_key.unique_hashes,
+        .topology_same = static_cast<u32>(maxwell3d->draw_manager.draw_state.topology) == key_topology &&
+                         static_cast<u32>(maxwell3d->engine_state) == key_engine_state,
+        .settings_same = Settings::values.use_squashed_iterated_blend == key_squashed_blend,
+    };
+    if (!DrawShortcuts::MaySkipPipelineKey(reuse)) {
+        return LookupCurrentKey();
+    }
+    GraphicsPipeline* const held{current_pipeline};
+    if (!VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Descriptors,
+                                        VideoCommon::BackStatsSelection::Level::Full)) {
+        return BuiltPipeline(held);
+    }
+    // Self-check: the old path runs as well and its result is the one used. The key it builds is the key the shortcut
+    // kept, so a register missing from the table shows as a different pipeline.
+    GraphicsPipeline* const old_result{LookupCurrentKey()};
+    const bool differed = old_result != BuiltPipeline(held);
+    DrawShortcuts::NoteDraw(VideoCommon::BackStats::shared.draw_shortcuts, DrawShortcuts::Item::PipelineKey, differed);
+    if (differed) {
+        static Common::LogBudget budget{8};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(Render_Vulkan,
+                      "[DrawShortcuts] pipeline key: the shortcut kept pipeline {} and the full refresh gave {} (a "
+                      "register the key reads is missing from pipeline_key_registers.h, or an input is not compared); "
+                      "the full result was used; {} so far; back with EDEN_POLICY=draw_shortcuts=off",
+                      static_cast<const void*>(held), static_cast<const void*>(old_result), note.total);
+        }
+    }
+    return old_result;
+}
+
+GraphicsPipeline* PipelineCache::LookupCurrentKey() {
+    if (draw_shortcuts_on) {
+        // What the shortcut compares from now on: cleared before Refresh reads the registers, so a write after it
+        // (none on this thread between here and the next draw) would set it again.
+        key_reusable = false;
+        maxwell3d->dirty.flags[Dirty::PipelineKey] = false;
+        key_engine = maxwell3d;
+        key_topology = static_cast<u32>(maxwell3d->draw_manager.draw_state.topology);
+        key_engine_state = static_cast<u32>(maxwell3d->engine_state);
+        key_squashed_blend = Settings::values.use_squashed_iterated_blend;
     }
     graphics_key.state.Refresh(*maxwell3d, dynamic_features);
 
@@ -661,6 +725,7 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline() {
         GraphicsPipeline* const next{current_pipeline->Next(graphics_key)};
         if (next) {
             current_pipeline = next;
+            key_reusable = draw_shortcuts_on;
             return BuiltPipeline(current_pipeline);
         }
     }
@@ -1066,6 +1131,7 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath() {
         current_pipeline->AddTransition(pipeline.get());
     }
     current_pipeline = pipeline.get();
+    key_reusable = draw_shortcuts_on;
     return BuiltPipeline(current_pipeline);
 }
 

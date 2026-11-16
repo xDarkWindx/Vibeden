@@ -970,6 +970,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     STATS_LINE(Held, Full, false, "Invalidation batches: {}; {}", held_text, flush_text);
     // V10.3 item 4 (docs/speed-round.md): the flush caching batches above by origin and by what they changed.
     STATS_LINE(Held, Full, false, "{}", DrawPathStats::FormatFlush(DrawPathStats::TakeFlush(shared.flush_batches), seconds));
+    // docs/draw-path-plan.md 18.2: the cuts of the draw path (policy draw_shortcuts) and the differences their self-check found.
+    STATS_LINE(Descriptors, Full, false, "{}", DrawShortcuts::Format(DrawShortcuts::Take(shared.draw_shortcuts), seconds));
     const u64 drains = Take(shared.drains);
     const u64 drain_ticks = Take(shared.drain_ticks);
     const u64 space_ticks = Take(shared.space_ticks);

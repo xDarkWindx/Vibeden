@@ -71,6 +71,10 @@ enum : u8 {
     ColorMask,
     ViewportSwizzles,
 
+    /// docs/draw-path-plan.md 18.2 item 1: set by every register FixedPipelineState::Refresh reads (third dirty table,
+    /// pipeline_key_registers.h); cleared by PipelineCache::CurrentGraphicsPipeline when it refreshes the key.
+    PipelineKey,
+
     Last,
 };
 static_assert(Last <= (std::numeric_limits<u8>::max)());
