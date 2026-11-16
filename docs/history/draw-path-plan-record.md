@@ -1289,3 +1289,74 @@ Parei por: fim da entrega.
 - **Item 3, achado (leitura, sem medida):** por report: `std::function` de captura ~80 bytes (aloca em qualquer biblioteca), `GpuToCpuAddress`, dois `GetPointer`, `cache_mutex` com `Arm` (época e limpa) e `insert_or_assign` num mapa de mapas (alocação do nó), fila de `std::deque<std::function>` do gerenciador de cercas e depois a execução sob `cache_mutex`. Feito: captura de 56 bytes (`static_assert`), que a MSVC guarda sem alocar (hipótese: a biblioteca não está na nuvem); com libstdc++ ainda aloca. Não feito (muda dono ou ordem): o mapa de consultas registradas e o tipo da fila.
 - **Linha:** `Ring shortcuts (draw-path-plan 23): macro writes to methods that execute nothing, short path {n}/s, full path {n}/s; constant buffer words, short write {n}/s (translation memo hit {p}%, left out of the accumulator {p}%), path of before {n}/s; self-check of the left out: {k} classified, disagreements {d} (must be 0), raced with an arming {r}; reports with the compact capture {n}/s` (`: off` com a política desligada).
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+## 22. Invalidação quieta medida e os tetos sem o artefato (planejador, 2026-11-16; `dev` `6d70cdc4`; `logs/2026-11-16-quietas-6d70cdc/`; uma partida de cada)
+
+| Ocarina, sacada, nível 1, por quadro | normal `091353` | `diag_skip=draws` `091719` | `=draws-dispatches` `091532` |
+| --- | --- | --- | --- |
+| quadro (CSV) | 45,1 ms (22,2 FPS) | 29,1 ms (34,3) | 19,5 ms (51,2) |
+| trás ocupada | 31,2 ms | 15,4 ms | 11,4 ms |
+| outras threads esperando a placa | 13,4 ms | 10,1 ms | 2,8 ms |
+| frente esperando o jogo | 0 | 0 | 0,5 ms |
+| `composite` | 0,2 ms | 0,1 ms | 0,04 ms |
+
+- **ID (20.1, 20.4):** `091203`, nível completo: os bits respondem 100% dos 58,5 mil lotes/s de `FlushCaching` e 169
+  de 173 mil invalidações/s de upload inline; **0 divergências, 0 corridas**; `Draw shortcuts` 0 diferenças. Entre
+  os builds `8294e9bd` e `6d70cdc4`, no nível 1: trás ocupada 33,9 → 31,2 ms, quadro 47,3 → 45,1 ms, upload inline
+  6,2% → 2,2% da parede (uma partida de cada; o A/B no mesmo build não é conclusivo: só há duas capturas sem
+  estatísticas, 22 e 23 FPS, e uma delas é a primeira partida do build).
+- **O `diag_skip` corrigido funciona:** `composite` voltou a ~0. Os tetos de 21 estavam 8 a 10 ms piores do que o real.
+- **A conta fecha:** trás ocupada mais esperas da placa dá 44,6 de 45,1 ms.
+- **Ruído entre sessões:** no mesmo ponto, sem estatísticas, as capturas de hoje foram de 22 a 27 FPS. Comparação
+  entre partidas só vale pelo CSV, com o mesmo nível de estatísticas, alternando.
+
+**O quadro normal, por parcela (nível 1):**
+
+| Parcela | ms | Como se vê |
+| --- | --- | --- |
+| preparo de draw na trás | 17,3 | span `prepare draw` 38,4% |
+| entradas do anel fora de draw, clear, compute e upload (escritas de registrador e o que elas disparam) | 10,0 | `other busy` 22,2%; sem draws nem dispatches ainda são 10,3 ms |
+| compute, upload inline, clear | 3,4 | 4,3% + 2,2% + 1,1% |
+| esperas da placa ligadas aos dispatches | ~7,3 | 10,1 → 2,8 ms ao tirar os dispatches |
+| esperas da placa ligadas aos draws | ~3,3 | 13,4 → 10,1 ms ao tirar os draws |
+| outras esperas da placa | 2,8 | o que sobra sem draws nem dispatches |
+
+**O que isso muda na ordem:** as esperas da placa (13,4 ms) e as escritas de registrador (10 ms) passam à frente
+dos cortes no draw: são maiores do que eu supunha e nenhuma das duas tem desenho. Primeiro o levantamento das
+esperas (o que cada uma entrega e quem a pede), depois o desenho.
+
+### 24.2 Relato: PD-0 (codador, 2026-11-16; `07a17e13..HEAD`)
+
+```text
+Item: PD-0 (24), só estatística. Commits: `68f9b254`, `0837acd7`, `dd00d250`, `1d728d8b` + este (docs).
+Harnesses: frame-stats 222 casos (O2, TSan, ASan; 11 novos `[draw-sides]`); back-stats 26 casos, 1 falha de base (PrepareCounter).
+Mutações: 27 derrubadas, controle 0. msvc-check: 14 arquivos, 0 achados, 1 `not checked` (device_memory_manager.inc).
+Não compilou na nuvem: vk_graphics_pipeline.cpp, vk_compute_pipeline.cpp, vk_scheduler.*, vk_update_descriptor.*, vk_staging_buffer_pool.cpp, buffer_cache.h e texture_cache.h, back_thread_stats.cpp, memory_manager.cpp.
+Só o Windows confirma: a linha com `EDEN_BACK_THREAD_STATS=3` (ou `perf`) nos quatro jogos. Interferência: um carimbo por troca de lado (~12 por draw) e uma carga por sonda.
+Parei por: fim da entrega.
+```
+
+- **Lados de `ConfigureImpl`** (T texturas, B buffers, M misto, N nenhum; spans de `Mark` não servem: `Setup` e `PostConfigure` misturam, o tempo é um carimbo por troca): T = `SynchronizeDescriptors`, handles e tabelas, samplers e bancos, `FillImageViews`, `PushImageDescriptors`, `UpdateRenderTargets`, `CheckFeedbackLoop`. B = `SetUniformBuffersState`, binds de storage, `UnbindGraphicsTextureBuffers`, xfb + `UpdateGraphicsBuffers` + `BindHostGeometryBuffers`, `BindHostStageBuffers`. M = `add_buffer` (view do cache de texturas + `BindGraphicsTextureBuffer`), `Acquire` da fila, `PostCopyBarrier`. N = VPRS, hashes de estatística, `render_area`; fora de `ConfigureImpl`: chave, `ConfigureDraw`, estados, queries, draw. Compute igual (`Configure`).
+- **Cruzamentos por construção:** os três M; `BufferCache::DownloadMemory` na tabela de handles (T entra em B); flags sujas num `std::bitset<256>` só (todos os índices < 64: RMW da mesma palavra); pool de staging dos dois caches.
+- **Sondas:** entradas dos dois caches, `Scheduler` (Record, RequestRenderpass, RequestOutside..., Flush, Finish, InvalidateState), `Add*` e `Acquire` da fila, leituras do `MemoryManager` e do `DeviceMemoryManager`, `StagingBufferPool`; escritas: flags (`Dirty*`, 15 pontos), cache de handles do pipeline (3, só anotadas: só a textura lê).
+- **Linha:** `Draw sides (PD-0, draw-path-plan 24): draws {n}/s, splittable {p}%; not splittable by the first reason: {6 motivos} {n}/s; splittable if the descriptor interleave is set aside {p}%; per draw: texture side {t} us, buffer side {b} us, mixed {m} us, neither {x} us; scheduler records texture {a} buffer {b}; other scheduler calls ...; descriptor entries ...; guest memory reads ...; top crossing sites: {sítio} {n}/s, ...; compute: no dispatches | dispatches {n}/s, splittable {p}%; ...` (grupo `perf`, completo).
+- **Não sondado:** getters inline (`BankGeneration`, `ViewGeneration`, `TakeVirtualRangeCounts`, `any_buffer_uploaded`); leitura por `GetPointer` (só `read_handle_word` conta); `runtime.*` dos caches fora do scheduler e do pool.
+
+### 24.4 Relato: PD-1a (codador, 2026-11-16; `cd8f953b..87c7a3db`)
+
+```text
+Item: PD-1a (24.3), `draw_sides=legacy|split`. Commits: `cd8f953b`, `6416e893`, `afe0e4e5`, `29537f86`, `8193cdd3`, `755a4de6`, `87c7a3db` + este (docs).
+Harnesses: frame-stats 237 casos (O2, TSan, ASan), policy 86 + 2 processos, back-stats 26 casos, 1 falha de base (PrepareCounter).
+Mutações: draw-split 35, draw-sides 38, policy 6; controle 0. msvc-check: 13 arquivos, 0 achados (clang, só sintaxe).
+Não linkou nem rodou: vk_graphics_pipeline, vk_update_descriptor, vk_state_tracker, texture_cache.h, buffer_cache.h. Quebrados desde PD-0 (iguais em `eeed7444`): gpu-written-lists, storage-cache.
+Só o Windows confirma: imagem `legacy` contra `split` (os dois corpos não rodam no mesmo draw); nenhum `[DrawSides]` no log.
+Parei por: fim da entrega. Para PD-1b: `SeekInDraw` move o cursor único da fila; duas threads pedem um cursor por lado.
+```
+
+- **Ordem de `ConfigureSplitImpl`** (depois do VPRS): (1) pré-passo: `SynchronizeDescriptors`, por estágio `single_record` e `table_base` + `download_table`, `Acquire`; (2) texturas: handles, `FillImageViews`, `PushImageDescriptors`, `UpdateRenderTargets`, `CheckFeedbackLoop`; (3) buffers: `SetUniformBuffersState`, storage, xfb, `UpdateGraphicsBuffers`, `BindHostGeometryBuffers`, `BindHostStageBuffers`; (4) junta: `Conflicts`, flags (texturas, buffers), `EndDrawRanges`, `PostCopyBarrier`, conferência, `ConfigureDraw`.
+- **Ordem:** `SynchronizeDescriptors` fica antes dos downloads (gravam a memória das tabelas); a base da tabela é validada antes do download e levada ao lado das texturas. Handles simples de estágios anteriores passam a ser lidos depois de todos os downloads: só difere se o download de uma tabela cobre a constante de outro estágio (aceito). Imagens, alvos e realimentação antecedem os envios de buffer na lista.
+- **Flags:** texturas escrevem `RenderTargets`, `RenderTargetControl`, `ColorBuffer0..7`, `ZetaBuffer`, `RescaleViewports`, `RescaleScissors`, `DepthBiasGlobal`; buffers, `VertexBuffers`, `VertexBuffer0..31`, `IndexBuffer`: nenhum lido pelo outro (por leitura; `Conflicts` confere). Achado: `Scheduler::SubmitExecution` põe os de vértice direto nas flags (`StateTracker::InvalidateCommandBufferState`); `DirtyOverlay::NoteSets` evita que um clear pendente o desfaça.
+- **Legacy sob `split`** (contado): buffer de textura ou de imagem; faixas que não ladrilham o layout.
+- **Linha:** prefixo igual; antes de `compute:`: `...; split body {n}/s; legacy body under split by reason: texture or image buffer descriptors {n}/s, descriptor ranges disagree with the layout {n}/s; payload check: ranges {n}, short {n}, long {n}, unwritten entries {n}; flag conflicts {n}; compute: ...`

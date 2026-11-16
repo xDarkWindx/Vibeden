@@ -1,0 +1,172 @@
+# Roteiro de desempenho: passagem para o próximo planejador
+
+Escrito em 2026-11-16 pelo planejador de desempenho, a pedido do usuário, para quem continuar o trabalho sem o
+contexto da conversa. **Leia inteiro antes de agir.** Tudo aqui tem fonte num doc ou num log guardado; o que for
+hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (seções 23 e 24, e o registro
+`history/draw-path-plan-record.md` para rótulos antigos); as medidas, em `findings.md`; as partidas, em `logs/`.
+
+| Item | Estado | Onde |
+| --- | --- | --- |
+| alvo | `aberto`: falta medir o Fritchii no mesmo dia | 1 |
+| PD-1b, a thread auxiliar do draw | `aberto`: é o próximo passo de código | 5, passo 1 |
+| perfil de CPU sem estatísticas | `aberto`: pedir ao usuário | 6 |
+| escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
+| esperas da placa (LW, AW) | `aberto`: sem desenho; depende do outro planejador | 5, passo 4 |
+| revisão em lote | `aberto`: nada disto passou pelo revisor | 7 |
+
+## 1. O objetivo, em uma frase
+
+**Ocarina na sacada 20% acima do Fritchii na mesma máquina e no mesmo dia, sem nenhum caminho por jogo**
+(`plan.md` 4; decisão do usuário de 2026-11-16). O Fritchii fazia ~41 FPS num perfil antigo: o alvo provisório é
+~49. Hoje fazemos 23 a 24 sem estatísticas. O FE já está em 28 de 30. Não é 60 FPS: sem draw e sem compute o quadro
+ainda tem 19,5 ms (`draw-path-plan.md` registro 22).
+
+O usuário joga no Fritchii se não formos generalistas **e** rápidos. Generalista quer dizer: FE, Bananza, Pokopia e
+Ocarina com o mesmo código (`AGENTS.md` 4).
+
+## 2. Onde o tempo está (Ocarina, sacada, nível 1 de estatísticas, por quadro de ~46 ms)
+
+| Parcela | ms | Fonte |
+| --- | --- | --- |
+| preparo de draw na trás (~2.900 draws) | ~17 | registro 22; `logs/2026-11-16-quietas-6d70cdc/` |
+| entradas do anel fora de draw (escritas de registrador e o que disparam) | ~10 | idem |
+| compute, upload inline, clear | ~3,4 | idem |
+| a frente parada esperando a placa, com a trás ociosa | ~7 a 8,5 | `draw-path-plan.md` 23 |
+| a frente trabalhando sozinha, com a trás ociosa | ~5 a 7 | 23 |
+
+- A trás fica ocupada ~32 ms e ociosa ~14 ms. A frente nunca espera o jogo.
+- **A thread principal do jogo não é a parede:** ela gira em espera (8 milhões de leituras de relógio por segundo).
+- Por draw, com o draw já reordenado (`draw_sides=split`): lado das texturas 2,55 µs, lado dos buffers 3,67 µs,
+  resto 1,40 µs (partida `173140` de `logs/2026-11-16-lados-12bc77a/`, nível completo, que infla os valores).
+
+## 3. O que está no `dev` e o que cada coisa rendeu
+
+Todas são políticas L4 (`env-switches.md`), desligáveis com `EDEN_POLICY=nome=valor`.
+
+| Política (padrão) | O que faz | Rendeu | Conferência |
+| --- | --- | --- | --- |
+| `held_write_answer=mirror` | resposta de escrita segurada sem a trava dos caches | FE 25 → 28 FPS junto com a de baixo | `verify` com 9 divergências em 30 s, da corrida prevista |
+| `macro_memory_reads=snapshot` | leitura de memória de macro sem drenar a trás | ~1 FPS no Ocarina | `verify` com 0 palavras diferentes |
+| `draw_shortcuts=on` | chave do pipeline, bind de índice e reescala só quando mudam | nada mensurável | 0 diferenças |
+| `guest_counter_read=plain` | relógio do jogo sem as barreiras do `rdtsc` | não isolado | sem A/B |
+| `quiet_invalidations=on` | invalidação que não muda nada não pega as travas | trás −2,7 ms entre builds | 0 divergências |
+| `ring_shortcuts=on` | caminho curto para escrita de macro sem efeito, uniforme sem tradução, report menor | **nada**: 45,9 ms com e sem (`173530`, `173707`) | 0 divergências |
+| `draw_sides=legacy` | `split` é o draw reordenado em dois lados, numa thread | nada por si (é pré-requisito) | 100% divisível, 0 erro de faixa, 0 conflito de flag |
+| `diag_skip=off` | diagnóstico de teto: pula chamadas de draw, draws ou draws e dispatches | não é para jogar | ver armadilha 4.2 |
+| `gpu_written_lists=off` | `cut` é o que desenha grama e folhas no Ocarina | o FE com `cut` fez 28 FPS em `12bc77a` | ver 5, passo 0 |
+
+**Lição dos cinco lotes de corte pequeno:** somados deram uns 3 ms de 46. Corte de menos de 3 ms por quadro não
+aparece acima do ruído e não deve mais ser iniciado.
+
+## 4. Armadilhas em que já caímos (cada uma custou pelo menos um dia)
+
+1. **Captura de tela não é medida.** No mesmo ponto, sem mudar nada, as capturas foram de 22 a 27 FPS entre sessões.
+   Compare só pelo CSV (`perf_report.py`), com o **mesmo nível de estatísticas** nos dois braços, na mesma sessão,
+   alternando. A primeira partida de um build novo não vale (compila shaders).
+2. **Diagnóstico tem efeito colateral.** O `diag_skip` de draws fazia a apresentação cair num caminho de CPU de
+   10 ms e o jogo mandar um terço a menos de draws; li o empate como "o draw não é crítico" e estava errado. Antes de
+   concluir de um diagnóstico, leia a linha `Back thread:` da própria partida e os draws por quadro.
+3. **O nível de estatísticas muda o quadro:** ~42 ms sem, ~46 no nível 1, ~59 no completo. Custo por entrada ou por
+   draw medido no nível completo está inflado. Nunca compare níveis diferentes.
+4. **"Trás ocupada + esperas = quadro" fecha por coincidência.** Dos 13,4 ms de "outras threads esperando a placa",
+   ~10,6 são a thread de fences, que não segura ninguém. Só duas esperas param a frente (23).
+5. **Palpite não é resultado.** Previ ganho ao desligar `use_reactive_flushing`: caiu de 27 para 20 FPS e estourou a
+   imagem. Escreva o número esperado antes de medir e marque como hipótese.
+6. **As opções do menu já estão no melhor valor testado** (`settings-audit.md` 2). `gpu_accuracy=High` desliga a
+   divisão da GPU: não é teste válido. Não gaste rodada do usuário com opção de menu.
+7. **Memória unificada por leitura direta provavelmente não rende:** os dois recomps do mesmo jogo voltaram a
+   espelhos na placa (`draw-path-plan.md` 24.1). Não retome UM-2 sem uma medida nossa.
+8. **A nuvem não compila nem roda o que importa.** `vk_*`, `buffer_cache.h`, `texture_cache.h`, `gpu_split.cpp`,
+   `maxwell_3d.cpp` só passam pelo `msvc-check` (sintaxe). O build do usuário é a primeira compilação. Não empilhe
+   mais de dois lotes sem um build dele no meio.
+9. **Toda mudança de comportamento precisa de uma conferência embutida** (modo `verify`, ou autoconferência com
+   estatísticas completas) e de uma política que a desligue. Foi o que evitou regressão silenciosa até aqui.
+10. **Docs no teto de tamanho:** `draw-path-plan.md`, `code-index.md`, `windows-pending.md` e `backlog.md` estão a
+    poucos KB do limite. Antes de acrescentar, mova o que foi substituído
+    (`docs_check.py archive docs/<doc>.md <rótulo>`). Rode `docs_check.py --check` **e leia a saída** antes do push:
+    já subi commit com `PROBLEM` por encadear o push no mesmo comando.
+11. **Subagente:** um por vez; quem roda no Sonnet não abre subagentes (`AGENTS.md` 2). Um subagente que reenvia o
+    mesmo relato em laço deve ser parado. O relato dele é relato: confira no código o que for usar.
+12. **Não é só nosso:** as listas de comando escritas pela GPU (`cut`) são do outro planejador
+    (`gpu-produced-data-plan.md`). Qualquer coisa em LW passa por ele.
+13. **Dois harnesses não compilam desde antes** (`command-list`, `gpu-contract`): não conte com eles.
+
+## 5. O caminho, em ordem, com portão em cada passo
+
+Regra geral: **um passo por vez, número esperado escrito antes, medida por CSV, e uma decisão escrita no doc.** Se o
+passo não entregar o mínimo, pare e siga para o próximo; não tente salvar com ajustes.
+
+**Passo 0. Fechar o que a rodada de `12bc77a` deixou pronto (sem código novo ou com código mecânico).**
+- Pedir ao usuário a confirmação de que a imagem de `oot-split` é igual à de `oot-play` (as duas capturas guardadas
+  parecem iguais; ele não disse o contrário). Com o "sim", `draw_sides=split` pode virar padrão.
+- `gpu_written_lists=cut` no FE: 28 FPS na captura, contra 7 FPS de antes (`gpu-produced-data-plan.md` 15.21). O log
+  `172739` tem erros `Unmapped Device ReadBlock`; ver se também aparecem sem `cut`. Se a imagem do FE estiver certa,
+  propor ao outro planejador `cut` como padrão: o Ocarina deixa de depender de `EDEN_POLICY`.
+- Medir o Fritchii na sacada no mesmo dia e fixar o alvo em `plan.md`.
+
+**Passo 1. PD-1b: o lado das texturas numa thread auxiliar** (`draw-path-plan.md` 24, contrato de PD-1).
+- Pronto: o corpo `split` (24.3) e as sondas que provam a independência (linha `Draw sides`).
+- Falta, e é o desenho a fechar antes do pedido: cursor de descritores por lado (`SeekInDraw` usa um cursor só);
+  lista de gravação do scheduler por lado, juntada em ordem (o lado das texturas grava 0,15 vez por draw); faixa do
+  pool de staging por lado; a trás hoje pega as duas travas juntas e cada lado tem de pegar só a sua; contadores de
+  estatística que são por thread; a máscara de flags já é por lado.
+- Repasse por um par de atômicos com espera girando; a auxiliar nasce e morre com a trás.
+- Política `draw_sides=parallel`, padrão `split` ou `legacy`. Conferência: a linha `Draw sides` com 0 conflito e a
+  checagem de faixas com 0 erro, mais a imagem.
+- **Esperado (hipótese):** −4 a −6 ms por quadro no nível 1. **Portão:** se der menos de 2 ms, ou travar, desligar,
+  registrar e ir ao passo 2. A máquina tem 6,1 de 8 núcleos ocupados; a auxiliar ocupa mais um.
+
+**Passo 2. O perfil de CPU que falta** (ver 6). Sem ele não se sabe onde estão os ~10 ms das escritas de
+registrador nem quanto do preparo de draw é de fato nosso sem estatísticas.
+
+**Passo 3. Escritas de registrador (ST-1).** O corte por escrita (`ring_shortcuts`) não rendeu, então a hipótese
+"o custo é o caminho por entrada" caiu. Só volte aqui com o perfil na mão. Candidatos, por ordem de tamanho medido
+no nível completo (23): report por draw, palavras de uniforme, `render_enable.mode`, `draw.begin` repetido.
+
+**Passo 4. Esperas da placa.** São ~7 a 8,5 ms com a trás parada (23):
+- leitura de lista escrita pela GPU (8 por quadro, 2,8 ms): os recomps deixam o argumento na GPU e usam draw indireto
+  com contagem (24.1). É o maior ganho único conhecido e depende do outro planejador;
+- acquire forçado (4 a 5 ms): sem desenho. Primeiro saber o que são os 13 MB/s de downloads que ele entrega.
+
+**Passo 5. PD-2: segmentos de draws gravados em paralelo** a partir de fotos de estado (24.1). Só depois de PD-1b
+medido. É o que os recomps fazem e é a única via conhecida para passar muito de 35 FPS.
+
+**Expectativa honesta (hipótese):** passos 1 e 4 juntos levam o quadro de ~46 para ~33 a 36 ms no nível 1. O alvo de
+~49 FPS pede também o passo 5.
+
+## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
+
+1. **Imagem:** `oot-split` igual a `oot-play`? Sim ou não.
+2. **Fritchii na sacada**, FPS da tela, mesmas opções, no mesmo dia.
+3. **Dois perfis de CPU do Visual Studio, sem estatísticas** (`tools/diagsession-json` converte; ele já fez isso em
+   2026-11-15): um do `oot-play` normal e um com `diag_skip=draws-dispatches`. 20 segundos cada, parado na sacada.
+4. **FE:** `fe-cut` com a imagem certa? E uma partida `fe-play` com log, para comparar os erros do log.
+5. Quando PD-1b existir: `oot-s1` e `oot-s1` com `draw_sides=parallel`, na mesma sessão, com CSV.
+
+Perfis (`vibeden.local.psd1`, um por partida; o Ocarina sempre com `gpu_written_lists=cut`):
+`oot-play` = só `cut`; `oot-split` = `cut,draw_sides=split`; `oot-s1` = `EDEN_BACK_THREAD_STATS=1` com `cut`;
+`oot-full` = `EDEN_BACK_THREAD_STATS=full` com `cut`; `fe-play` = nada; `fe-cut` = `cut`. Para isolar um padrão novo:
+`ring_shortcuts=off`, `quiet_invalidations=off`, `macro_memory_reads=drain`, `held_write_answer=lock`,
+`draw_shortcuts=off`, `guest_counter_read=fenced`.
+
+## 7. Dívidas que não podem ser esquecidas
+
+- **Revisão:** nada do que está em 3 passou pelo revisor (decisão do usuário: em lote, no fim). Os desenhos estão em
+  `draw-path-plan.md` 11, 14, 20.1, 23, 24 e nos relatos do registro (11.3, 14.3, 14.5, 18.4, 19.1, 20.4, 23.1, 24.2,
+  24.4) e em `unified-memory-plan.md`.
+- **A/B antes do `main`:** todo padrão novo de 3 deve um A/B por CSV; `verify` nos outros três jogos para
+  `macro_memory_reads`; Bananza e Pokopia nunca rodaram com os padrões novos.
+- **AMD:** o driver cai na primeira carga do Ocarina porque o worker do Vulkan espera um pipeline por 2,3 s
+  (`backlog.md`; `logs/2026-11-15-amd-perda-dbbc07c/`). Prioridade alta quando o usuário quiser jogar na AMD.
+- **Backlog:** perfil de políticas por jogo e níveis de precisão; `perf_report.py` vigiando a configuração de
+  referência (`settings-audit.md` 5, que o usuário ainda não aceitou).
+
+## 8. Como não andar em círculo
+
+- Antes de pesquisar ou propor, procure em `findings.md`: quase tudo o que parece ideia nova já foi medido.
+- Uma hipótese, uma medida, uma decisão escrita. Conclusão que cai vira linha de **retirada** no doc, com o motivo.
+- Não comece item com teto abaixo de 3 ms por quadro. Dois itens seguidos abaixo de 1 ms: pare e peça o perfil.
+- Não reabra: opções do menu, leitura direta de memória importada, `use_reactive_flushing`, cortes por escrita de
+  registrador, cortes no preparo do draw que não sejam paralelismo.
+- O que decide é o quadro do CSV no jogo. Tempo da trás por draw e contadores explicam, não decidem.
+- Diga ao usuário o que é hipótese e o que foi medido, e admita o erro na mesma mensagem em que o encontrar.

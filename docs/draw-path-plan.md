@@ -25,9 +25,9 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer (PD-0 medida, PD-1), estado como dado (ST-1), pacote de draw (PD-2) | `em desenho` (24); PD-0 `entregue` (24.2): espera uma rodada do Windows; PD-1a `entregue` (24.4): espera a comparação de imagem `legacy` contra `split` no Windows | 24, 24.2, 24.4 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-0 e PD-1a medidos (25): `split` 100% divisível, 0 erro; falta o usuário confirmar a imagem; próximo: PD-1b, a thread auxiliar | 24, 24.3, 25, `performance-roadmap.md` |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
-| RR1 | escritas de registrador 1 (`ring_shortcuts`): macro sem efeito pelo caminho curto; palavra de uniforme com tradução guardada e sem acumular página quieta; report sem alocação (captura de 56 bytes) | `entregue` (23.1); A/B contra `off` e `self-check disagreements 0` devidos no Windows | 23, 23.1 |
+| RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -450,41 +450,6 @@ lista sai das quatro consultas de ID-0, e a conferência é o que a prova em jog
 **Ganho esperado:** ~3,5 ms por quadro de CPU da trás e 240 mil aquisições de trava por segundo a menos, que as
 threads do jogo também disputam. A trás ocupada é caminho crítico (21), então conta em quadro (hipótese até medir).
 
-## 22. Invalidação quieta medida e os tetos sem o artefato (planejador, 2026-11-16; `dev` `6d70cdc4`; `logs/2026-11-16-quietas-6d70cdc/`; uma partida de cada)
-
-| Ocarina, sacada, nível 1, por quadro | normal `091353` | `diag_skip=draws` `091719` | `=draws-dispatches` `091532` |
-| --- | --- | --- | --- |
-| quadro (CSV) | 45,1 ms (22,2 FPS) | 29,1 ms (34,3) | 19,5 ms (51,2) |
-| trás ocupada | 31,2 ms | 15,4 ms | 11,4 ms |
-| outras threads esperando a placa | 13,4 ms | 10,1 ms | 2,8 ms |
-| frente esperando o jogo | 0 | 0 | 0,5 ms |
-| `composite` | 0,2 ms | 0,1 ms | 0,04 ms |
-
-- **ID (20.1, 20.4):** `091203`, nível completo: os bits respondem 100% dos 58,5 mil lotes/s de `FlushCaching` e 169
-  de 173 mil invalidações/s de upload inline; **0 divergências, 0 corridas**; `Draw shortcuts` 0 diferenças. Entre
-  os builds `8294e9bd` e `6d70cdc4`, no nível 1: trás ocupada 33,9 → 31,2 ms, quadro 47,3 → 45,1 ms, upload inline
-  6,2% → 2,2% da parede (uma partida de cada; o A/B no mesmo build não é conclusivo: só há duas capturas sem
-  estatísticas, 22 e 23 FPS, e uma delas é a primeira partida do build).
-- **O `diag_skip` corrigido funciona:** `composite` voltou a ~0. Os tetos de 21 estavam 8 a 10 ms piores do que o real.
-- **A conta fecha:** trás ocupada mais esperas da placa dá 44,6 de 45,1 ms.
-- **Ruído entre sessões:** no mesmo ponto, sem estatísticas, as capturas de hoje foram de 22 a 27 FPS. Comparação
-  entre partidas só vale pelo CSV, com o mesmo nível de estatísticas, alternando.
-
-**O quadro normal, por parcela (nível 1):**
-
-| Parcela | ms | Como se vê |
-| --- | --- | --- |
-| preparo de draw na trás | 17,3 | span `prepare draw` 38,4% |
-| entradas do anel fora de draw, clear, compute e upload (escritas de registrador e o que elas disparam) | 10,0 | `other busy` 22,2%; sem draws nem dispatches ainda são 10,3 ms |
-| compute, upload inline, clear | 3,4 | 4,3% + 2,2% + 1,1% |
-| esperas da placa ligadas aos dispatches | ~7,3 | 10,1 → 2,8 ms ao tirar os dispatches |
-| esperas da placa ligadas aos draws | ~3,3 | 13,4 → 10,1 ms ao tirar os draws |
-| outras esperas da placa | 2,8 | o que sobra sem draws nem dispatches |
-
-**O que isso muda na ordem:** as esperas da placa (13,4 ms) e as escritas de registrador (10 ms) passam à frente
-dos cortes no draw: são maiores do que eu supunha e nenhuma das duas tem desenho. Primeiro o levantamento das
-esperas (o que cada uma entrega e quem a pede), depois o desenho.
-
 ## 23. As esperas da placa e as escritas de registrador, por dentro (planejador, 2026-11-16; levantamento por subagente sobre `6ce84b5e` e os logs de 22; conferido por amostragem; tabelas completas no relato, não guardadas)
 
 **Esperas (corrige 22):** das 13,4 ms por quadro de "outras threads esperando a placa", ~10,6 são a
@@ -576,23 +541,6 @@ interpretar, então o custo de registrador que temos (23) não existe neles. O q
 **O que derruba uma hipótese nossa:** leitura direta da memória importada foi lenta nos dois (voltaram a espelhos):
 UM-2 como "ligar direto" perde prioridade; H2 de `unified-memory-plan.md` fica como provavelmente falsa.
 
-### 24.2 Relato: PD-0 (codador, 2026-11-16; `07a17e13..HEAD`)
-
-```text
-Item: PD-0 (24), só estatística. Commits: `68f9b254`, `0837acd7`, `dd00d250`, `1d728d8b` + este (docs).
-Harnesses: frame-stats 222 casos (O2, TSan, ASan; 11 novos `[draw-sides]`); back-stats 26 casos, 1 falha de base (PrepareCounter).
-Mutações: 27 derrubadas, controle 0. msvc-check: 14 arquivos, 0 achados, 1 `not checked` (device_memory_manager.inc).
-Não compilou na nuvem: vk_graphics_pipeline.cpp, vk_compute_pipeline.cpp, vk_scheduler.*, vk_update_descriptor.*, vk_staging_buffer_pool.cpp, buffer_cache.h e texture_cache.h, back_thread_stats.cpp, memory_manager.cpp.
-Só o Windows confirma: a linha com `EDEN_BACK_THREAD_STATS=3` (ou `perf`) nos quatro jogos. Interferência: um carimbo por troca de lado (~12 por draw) e uma carga por sonda.
-Parei por: fim da entrega.
-```
-
-- **Lados de `ConfigureImpl`** (T texturas, B buffers, M misto, N nenhum; spans de `Mark` não servem: `Setup` e `PostConfigure` misturam, o tempo é um carimbo por troca): T = `SynchronizeDescriptors`, handles e tabelas, samplers e bancos, `FillImageViews`, `PushImageDescriptors`, `UpdateRenderTargets`, `CheckFeedbackLoop`. B = `SetUniformBuffersState`, binds de storage, `UnbindGraphicsTextureBuffers`, xfb + `UpdateGraphicsBuffers` + `BindHostGeometryBuffers`, `BindHostStageBuffers`. M = `add_buffer` (view do cache de texturas + `BindGraphicsTextureBuffer`), `Acquire` da fila, `PostCopyBarrier`. N = VPRS, hashes de estatística, `render_area`; fora de `ConfigureImpl`: chave, `ConfigureDraw`, estados, queries, draw. Compute igual (`Configure`).
-- **Cruzamentos por construção:** os três M; `BufferCache::DownloadMemory` na tabela de handles (T entra em B); flags sujas num `std::bitset<256>` só (todos os índices < 64: RMW da mesma palavra); pool de staging dos dois caches.
-- **Sondas:** entradas dos dois caches, `Scheduler` (Record, RequestRenderpass, RequestOutside..., Flush, Finish, InvalidateState), `Add*` e `Acquire` da fila, leituras do `MemoryManager` e do `DeviceMemoryManager`, `StagingBufferPool`; escritas: flags (`Dirty*`, 15 pontos), cache de handles do pipeline (3, só anotadas: só a textura lê).
-- **Linha:** `Draw sides (PD-0, draw-path-plan 24): draws {n}/s, splittable {p}%; not splittable by the first reason: {6 motivos} {n}/s; splittable if the descriptor interleave is set aside {p}%; per draw: texture side {t} us, buffer side {b} us, mixed {m} us, neither {x} us; scheduler records texture {a} buffer {b}; other scheduler calls ...; descriptor entries ...; guest memory reads ...; top crossing sites: {sítio} {n}/s, ...; compute: no dispatches | dispatches {n}/s, splittable {p}%; ...` (grupo `perf`, completo).
-- **Não sondado:** getters inline (`BankGeneration`, `ViewGeneration`, `TakeVirtualRangeCounts`, `any_buffer_uploaded`); leitura por `GetPointer` (só `read_handle_word` conta); `runtime.*` dos caches fora do scheduler e do pool.
-
 ### 24.3 PD-1a: o draw reordenado em dois lados, ainda numa thread (planejador, 2026-11-16; desenho fechado; classe contrato)
 
 O relato de PD-0 (24.2) achou, só lendo o código, os cruzamentos que impedem o paralelo hoje. PD-1a tira cada um
@@ -611,19 +559,21 @@ imagem tem de ficar igual, e a linha `Draw sides` tem de passar a dar ~100% divi
 Política `draw_sides = legacy | split` (padrão `legacy` até a imagem ser conferida no Windows; `split` é a ordem
 nova numa thread). **Derrubaria:** imagem diferente com `split`; `Draw sides` abaixo de ~95% divisível com `split`.
 
-### 24.4 Relato: PD-1a (codador, 2026-11-16; `cd8f953b..87c7a3db`)
+## 25. Rodada de `12bc77a3`: o draw em dois lados e o lote de registradores (planejador, 2026-11-16; `logs/2026-11-16-lados-12bc77a/`; uma partida de cada)
 
-```text
-Item: PD-1a (24.3), `draw_sides=legacy|split`. Commits: `cd8f953b`, `6416e893`, `afe0e4e5`, `29537f86`, `8193cdd3`, `755a4de6`, `87c7a3db` + este (docs).
-Harnesses: frame-stats 237 casos (O2, TSan, ASan), policy 86 + 2 processos, back-stats 26 casos, 1 falha de base (PrepareCounter).
-Mutações: draw-split 35, draw-sides 38, policy 6; controle 0. msvc-check: 13 arquivos, 0 achados (clang, só sintaxe).
-Não linkou nem rodou: vk_graphics_pipeline, vk_update_descriptor, vk_state_tracker, texture_cache.h, buffer_cache.h. Quebrados desde PD-0 (iguais em `eeed7444`): gpu-written-lists, storage-cache.
-Só o Windows confirma: imagem `legacy` contra `split` (os dois corpos não rodam no mesmo draw); nenhum `[DrawSides]` no log.
-Parei por: fim da entrega. Para PD-1b: `SeekInDraw` move o cursor único da fila; duas threads pedem um cursor por lado.
-```
+- **PD-0 e PD-1a (24, 24.3):** com `draw_sides=legacy` o draw é 0% divisível (escrita de flag compartilhada 34 mil/s,
+  cache de buffers entrado do lado das texturas 13 mil/s); com `split`, **100% divisível**, 813.992 faixas de
+  descritor conferidas sem nenhuma curta, longa ou não escrita, 0 conflito de flag, nenhum pipeline caindo no corpo
+  antigo. Por draw, nível completo: texturas 2,55 µs, buffers 3,67 µs, resto 1,40 µs. Quadro igual nos dois (59,3 e
+  58,6 ms). As duas capturas sem estatísticas mostram a mesma imagem, 24 e 23 FPS; **falta o usuário confirmar**.
+- **RR1 (`ring_shortcuts`, 23):** 0 divergências em 1,55 milhão de classificações; o caminho curto pega 862 mil de
+  2,0 milhões de escritas de macro por segundo e 100% das palavras de uniforme ficam fora do acumulador (os lotes de
+  `FlushCaching` foram a zero). **Ganho em quadro: nenhum** (45,9 ms com e sem, nível 1; trás 31,8 contra 32,2 ms).
+  **Retirada:** a hipótese de 23 de que o custo das escritas de registrador está no caminho por entrada.
+- **FE com `gpu_written_lists=cut`:** 28 FPS na captura (era 7 FPS em `gpu-produced-data-plan.md` 15.21); o log
+  `172739` tem erros `Unmapped Device ReadBlock` a comparar com uma partida sem `cut`.
+- **Compute:** os dispatches são 0% divisíveis pelo mesmo motivo do draw antigo (o `Acquire` da fila no meio) e o
+  lado dos buffers domina (10,9 µs de 12,2 por dispatch): paralelizar o compute não rende.
 
-- **Ordem de `ConfigureSplitImpl`** (depois do VPRS): (1) pré-passo: `SynchronizeDescriptors`, por estágio `single_record` e `table_base` + `download_table`, `Acquire`; (2) texturas: handles, `FillImageViews`, `PushImageDescriptors`, `UpdateRenderTargets`, `CheckFeedbackLoop`; (3) buffers: `SetUniformBuffersState`, storage, xfb, `UpdateGraphicsBuffers`, `BindHostGeometryBuffers`, `BindHostStageBuffers`; (4) junta: `Conflicts`, flags (texturas, buffers), `EndDrawRanges`, `PostCopyBarrier`, conferência, `ConfigureDraw`.
-- **Ordem:** `SynchronizeDescriptors` fica antes dos downloads (gravam a memória das tabelas); a base da tabela é validada antes do download e levada ao lado das texturas. Handles simples de estágios anteriores passam a ser lidos depois de todos os downloads: só difere se o download de uma tabela cobre a constante de outro estágio (aceito). Imagens, alvos e realimentação antecedem os envios de buffer na lista.
-- **Flags:** texturas escrevem `RenderTargets`, `RenderTargetControl`, `ColorBuffer0..7`, `ZetaBuffer`, `RescaleViewports`, `RescaleScissors`, `DepthBiasGlobal`; buffers, `VertexBuffers`, `VertexBuffer0..31`, `IndexBuffer`: nenhum lido pelo outro (por leitura; `Conflicts` confere). Achado: `Scheduler::SubmitExecution` põe os de vértice direto nas flags (`StateTracker::InvalidateCommandBufferState`); `DirtyOverlay::NoteSets` evita que um clear pendente o desfaça.
-- **Legacy sob `split`** (contado): buffer de textura ou de imagem; faixas que não ladrilham o layout.
-- **Linha:** prefixo igual; antes de `compute:`: `...; split body {n}/s; legacy body under split by reason: texture or image buffer descriptors {n}/s, descriptor ranges disagree with the layout {n}/s; payload check: ranges {n}, short {n}, long {n}, unwritten entries {n}; flag conflicts {n}; compute: ...`
+**Teto de PD-1b:** o lado menor, ~2,5 µs por draw × ~2.900 draws ≈ 7 ms por quadro no nível completo; menos sem
+estatísticas e menos o repasse. O que vem a seguir, em ordem e com portões, está em `performance-roadmap.md`.
