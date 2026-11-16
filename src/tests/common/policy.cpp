@@ -56,11 +56,11 @@ const std::string instance_loop_text = "experimental: new default; A/B against o
 const std::string pipeline_cache_text =
     "experimental: new default: driver on the NVIDIA and AMD proprietary drivers, app on the others; A/B against app owed "
     "before main; boundary: process)";
-// The sixteenth (docs/gpu-produced-data-plan.md 15.13, gpu_written_lists) at its default (off since 15.22) ends every
+// The sixteenth (docs/gpu-produced-data-plan.md 15.13, gpu_written_lists) at its default (cut since 15.58) ends every
 // effective line.
 const std::string gpu_lists_text =
-    "experimental: blocked until the acceptance of docs/gpu-produced-data-plan.md 15.25; GPU bytes past a binding's mark "
-    "are not consumed (counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); kept selectable; boundary: process)";
+    "experimental: new default; A/B against off owed before main; GPU bytes past a binding's mark are not consumed "
+    "(counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); boundary: process)";
 // The seventeenth (docs/draw-path-plan.md 11 and 15, held_write_answer) at its default (mirror) is the last on every line.
 const std::string held_answer_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
@@ -106,7 +106,7 @@ const std::string macro_reads_snapshot_text =
     "read can have changed it; A/B against drain and verify on the other three games owed before main; boundary: process)";
 const std::string macro_reads_default = ", macro_memory_reads=snapshot (origin: default; " + macro_reads_snapshot_text;
 const std::string gpu_lists_default =
-    ", gpu_written_lists=off (origin: default; compat; boundary: process)" + held_answer_default + macro_reads_default + guest_import_default;
+    ", gpu_written_lists=cut (origin: default; " + gpu_lists_text + held_answer_default + macro_reads_default + guest_import_default;
 const std::string pipeline_cache_default =
     ", vk_pipeline_cache=auto (origin: default; " + pipeline_cache_text + gpu_lists_default;
 // The fourteenth (docs/speed-round.md V1.2, native_acquire_fences) at its default (force, V1.5) comes before it.
@@ -1201,11 +1201,12 @@ TEST_CASE("policy vk_pipeline_cache: auto by default, driver and app selectable,
     CHECK(P::kEntries[14].parse_alias == nullptr);
 }
 
-TEST_CASE("policy gpu_written_lists: off by default, cut selectable, said in the effective line; no alias",
+TEST_CASE("policy gpu_written_lists: cut by default, off selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    // docs/gpu-produced-data-plan.md 15.13 step 7: the consumer of command lists the GPU writes, stage 1; off by
-    // default since 15.22 (blocked in game, 15.21).
-    CHECK_FALSE(Resolve().gpu_written_lists_cut);
+    // docs/gpu-produced-data-plan.md 15.13 step 7: the consumer of command lists the GPU writes, stage 1; cut by
+    // default since 15.58 (user, 2026-11-16); off stays selectable.
+    CHECK(Resolve().gpu_written_lists_cut);
+    CHECK(Resolve().resolution.selected[15].mode == 0);
     CHECK(Resolve().resolution.selected[15].origin == M::Origin::Default);
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_written_lists=off"}});
@@ -1227,6 +1228,7 @@ TEST_CASE("policy gpu_written_lists: off by default, cut selectable, said in the
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_written_lists=cut"}});
         CHECK(s.gpu_written_lists_cut);
+        CHECK(s.resolution.selected[15].origin == M::Origin::Policy);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", gpu_written_lists=cut (origin: EDEN_POLICY; " + gpu_lists_text +
@@ -1242,8 +1244,8 @@ TEST_CASE("policy gpu_written_lists: off by default, cut selectable, said in the
                             "gpu_written_lists=copy", "gpu_written_lists=off,gpu_written_lists=cut"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (off since 15.22), with an error.
-        CHECK_FALSE(s.gpu_written_lists_cut);
+        // An invalid value keeps the default (cut since 15.58), with an error.
+        CHECK(s.gpu_written_lists_cut);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -1251,7 +1253,7 @@ TEST_CASE("policy gpu_written_lists: off by default, cut selectable, said in the
     CHECK(P::kEntries[15].modes.size() == 2);
     CHECK(P::kEntries[15].modes[0].name == "cut");
     CHECK(P::kEntries[15].modes[1].name == "off");
-    CHECK(P::kEntries[15].default_mode == 1);
+    CHECK(P::kEntries[15].default_mode == 0);
     CHECK(P::kEntries[15].alias.empty());
     CHECK(P::kEntries[15].parse_alias == nullptr);
 }
@@ -1269,7 +1271,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
         CHECK(s.resolution.selected[16].mode == 1);
         CHECK(s.resolution.selected[16].origin == M::Origin::Policy);
         // The others keep their defaults.
-        CHECK_FALSE(s.gpu_written_lists_cut);
+        CHECK(s.gpu_written_lists_cut);
         CHECK(s.native_acquire_fences == P::NativeAcquireFences::Force);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);

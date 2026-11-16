@@ -140,7 +140,7 @@ MUTATIONS = [
     ("pipeline-cache-auto-classified-compat", REGISTRY, r'\{"auto", "experimental",', '{"auto", "compat",'),
     ("pipeline-cache-driver-note-missing", REGISTRY, r'"no VkPipelineCache of the emulator on any driver"', '""'),
     # gpu_written_lists (docs/gpu-produced-data-plan.md 15.13 step 7), the registry entry.
-    ("gpu-lists-default-cut", REGISTRY, r'kGpuWrittenListsModes, 1,', 'kGpuWrittenListsModes, 0,'),
+    ("gpu-lists-default-off", REGISTRY, r'kGpuWrittenListsModes, 0,', 'kGpuWrittenListsModes, 1,'),
     ("gpu-lists-projection-inverted", REGISTRY, r'resolution\.selected\[15\]\.mode == 0;', 'resolution.selected[15].mode != 0;'),
     ("gpu-lists-projection-reads-pipeline-cache", REGISTRY, r'resolution\.selected\[15\]\.mode == 0;', 'resolution.selected[14].mode == 0;'),
     ("gpu-lists-cut-classified-compat", REGISTRY, r'\{"cut", "experimental",', '{"cut", "compat",'),

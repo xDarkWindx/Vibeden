@@ -180,7 +180,8 @@ inline constexpr std::array<Machine::Mode, 3> kVkPipelineCacheModes{{
     {"app", "compat", ""},
 }};
 // docs/gpu-produced-data-plan.md 15.12, 15.13, 15.15 and 15.25: command list entries in pages the GPU wrote (stage 1).
-// "cut" (not the default since 15.22) waits, at an entry with the sync bit, for the back to run what the front sent
+// "cut" (the default since docs/gpu-produced-data-plan.md 15.58, user, 2026-11-16: without it whole surfaces of a scene are
+// missing) waits, at an entry with the sync bit, for the back to run what the front sent
 // before it (the cut), and executes an entry in a page the GPU wrote with the copy from its submission plus the bytes
 // the GPU wrote before the cut, after a drain and a flush of the buffer cache (video_core/gpu_written_list.h). The name
 // does not say exact: four limits are declared (a CPU rewrite of a GPU word after the submission, a remap between the
@@ -189,8 +190,8 @@ inline constexpr std::array<Machine::Mode, 3> kVkPipelineCacheModes{{
 // buffer cache. No alias.
 inline constexpr std::array<Machine::Mode, 2> kGpuWrittenListsModes{{
     {"cut", "experimental",
-     "blocked until the acceptance of docs/gpu-produced-data-plan.md 15.25; GPU bytes past a binding's mark are not "
-     "consumed (counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); kept selectable"},
+     "new default; A/B against off owed before main; GPU bytes past a binding's mark are not consumed (counted; exact: "
+     "EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0)"},
     {"off", "compat", ""},
 }};
 // docs/draw-path-plan.md 11 (E2a) and 15: who answers "held" to a guest write on a page the GPU modified. "mirror" is the
@@ -335,7 +336,7 @@ inline constexpr std::array<Machine::Entry, 25> kEntries{{
     {"compute_write_order", kComputeWriteOrderModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_acquire_fences", kNativeAcquireFencesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"vk_pipeline_cache", kVkPipelineCacheModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"gpu_written_lists", kGpuWrittenListsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"gpu_written_lists", kGpuWrittenListsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"held_write_answer", kHeldWriteAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"macro_memory_reads", kMacroMemoryReadsModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
     {"guest_memory_import", kGuestMemoryImportModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
