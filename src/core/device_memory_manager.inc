@@ -24,6 +24,7 @@
 #include "core/hle/kernel/board/nintendo/nx/k_system_control.h"
 #include "core/device_memory_manager.h"
 #include "core/memory.h"
+#include "video_core/draw_sides.h"
 
 namespace Core {
 
@@ -384,6 +385,7 @@ void DeviceMemoryManager<Traits>::Write(DAddr address, T value) {
 template <typename Traits>
 template <typename T>
 T DeviceMemoryManager<Traits>::Read(DAddr address) const {
+    VideoCommon::DrawSides::GuestRead(); // docs/draw-path-plan.md 24 (PD-0)
     const T* ptr = GetPointer<T>(address);
     T result{};
     if (!ptr) [[unlikely]] {
@@ -424,6 +426,7 @@ void DeviceMemoryManager<Traits>::WalkBlock(DAddr addr, std::size_t size, auto o
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, size_t size) {
+    VideoCommon::DrawSides::GuestRead();
     device_inter->FlushRegion(address, size);
     const std::size_t page_offset = address & Memory::YUZU_PAGEMASK;
     if (size <= Memory::YUZU_PAGESIZE - page_offset) {
@@ -484,6 +487,7 @@ void DeviceMemoryManager<Traits>::WriteBlock(DAddr address, const void* src_poin
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_pointer, size_t size) {
+    VideoCommon::DrawSides::GuestRead();
     const std::size_t page_offset = address & Memory::YUZU_PAGEMASK;
     if (size <= Memory::YUZU_PAGESIZE - page_offset) {
         const DAddr guest_page = address & ~static_cast<DAddr>(Memory::YUZU_PAGEMASK);

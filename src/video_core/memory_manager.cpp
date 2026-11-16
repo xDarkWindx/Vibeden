@@ -15,6 +15,7 @@
 #include "core/hle/kernel/k_process.h"
 #include "memory_manager.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/draw_sides.h"
 #include "video_core/guest_memory.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/invalidation_accumulator.h"
@@ -327,6 +328,7 @@ std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr addr, std::size_t s
 // caller of Read changes behaviour. TryRead is defined first in this file so Read can inline it.
 template <typename T>
 std::optional<T> MemoryManager::TryRead(GPUVAddr addr) const {
+    VideoCommon::DrawSides::GuestRead(); // docs/draw-path-plan.md 24 (PD-0); Read goes through here
     if constexpr (sizeof(T) == sizeof(u32)) {
         const auto shim = native_syncpoint_shim.load(std::memory_order_acquire);
         if (shim && addr >= shim && addr - shim < 192 * sizeof(u32) &&
@@ -470,6 +472,7 @@ inline void MemoryManager::MemoryOperation(GPUVAddr gpu_src_addr, std::size_t si
 }
 
 void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std::size_t size, [[maybe_unused]] VideoCommon::CacheType which, bool unsafe) const {
+    VideoCommon::DrawSides::GuestRead(); // ReadBlock and ReadBlockUnsafe
     auto set_to_zero = [&]([[maybe_unused]] std::size_t page_index, [[maybe_unused]] std::size_t offset, std::size_t copy_amount) {
         std::memset(dest_buffer, 0, copy_amount);
         dest_buffer = static_cast<u8*>(dest_buffer) + copy_amount;

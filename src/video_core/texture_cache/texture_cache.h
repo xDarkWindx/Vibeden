@@ -22,6 +22,7 @@
 #include "common/slot_vector.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/dirty_flags.h"
+#include "video_core/draw_sides.h"
 #include "video_core/download_staging.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/guest_memory.h"
@@ -247,16 +248,19 @@ void TextureCache<P>::TickFrame() {
 
 template <class P>
 const typename P::ImageView& TextureCache<P>::GetImageView(ImageViewId id) const noexcept {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcGetImageView);
     return slot_image_views[id];
 }
 
 template <class P>
 typename P::ImageView& TextureCache<P>::GetImageView(ImageViewId id) noexcept {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcGetImageView);
     return slot_image_views[id];
 }
 
 template <class P>
 typename P::ImageView& TextureCache<P>::GetImageView(u32 index) noexcept {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcGetImageView);
     // Not compute!
     const auto image_view_id = VisitImageView(index, false);
     return slot_image_views[image_view_id];
@@ -264,11 +268,13 @@ typename P::ImageView& TextureCache<P>::GetImageView(u32 index) noexcept {
 
 template <class P>
 void TextureCache<P>::MarkModification(ImageId id) noexcept {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcMarkModification);
     MarkModification(slot_images[id]);
 }
 
 template <class P>
 void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compute, bool blacklist) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcFillImageViews);
     static thread_local LookupMemo<ImageViewId, 1024> memo;
     bool has_blacklisted = false;
     // Statistics (perf-ledger.md 4, P8): the work of this call by path. Graphics only, which is the `resolve` span of a
@@ -308,12 +314,14 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
 
 template <class P>
 void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcCheckFeedbackLoop);
     CheckFeedbackLoop(views, {});
 }
 
 template <class P>
 void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views,
                                         std::span<const ImageViewId> more_ids) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcCheckFeedbackLoop);
     if (!Settings::values.barrier_feedback_loops.GetValue()) {
         return;
     }
@@ -380,11 +388,13 @@ void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views,
 
 template <class P>
 typename P::Sampler* TextureCache<P>::GetSampler(u32 index, bool compute) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcGetSampler);
     return &slot_samplers[GetSamplerId(index, compute)];
 }
 
 template <class P>
 SamplerId TextureCache<P>::GetSamplerId(u32 index, bool compute) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcGetSamplerId);
     auto& table = compute ? channel_state->compute_sampler_table : channel_state->graphics_sampler_table;
     if (index > table.current_limit) {
         VideoCommon::NoteHealth(VideoCommon::HealthSign::SamplerIndexPastPool);
@@ -407,16 +417,19 @@ SamplerId TextureCache<P>::GetSamplerId(u32 index, bool compute) {
 
 template <class P>
 const typename P::Sampler& TextureCache<P>::GetSampler(SamplerId id) const noexcept {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcGetSampler);
     return slot_samplers[id];
 }
 
 template <class P>
 typename P::Sampler& TextureCache<P>::GetSampler(SamplerId id) noexcept {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcGetSampler);
     return slot_samplers[id];
 }
 
 template <class P>
 void TextureCache<P>::SynchronizeDescriptors(bool compute) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcSynchronizeDescriptors);
     if (compute) {
         const bool linked_tsc = kepler_compute->launch_description.linked_tsc;
         const u32 tic_limit = kepler_compute->regs.tic.limit;
@@ -452,12 +465,14 @@ bool TextureCache<P>::RescaleRenderTargets() {
     std::array<ImageId, NUM_RT> tmp_color_images{};
     ImageId tmp_depth_image{};
     do {
+        DrawSides::SharedWrite(DrawSides::Site::DirtyRenderTargets);
         flags[Dirty::RenderTargets] = false;
 
         has_deleted_images = false;
         // Render target control is used on all render targets, so force look ups when this one is
         // up
         const bool force = flags[Dirty::RenderTargetControl];
+        DrawSides::SharedWrite(DrawSides::Site::DirtyRenderTargets);
         flags[Dirty::RenderTargetControl] = false;
 
         scale_rating = 0;
@@ -482,12 +497,14 @@ bool TextureCache<P>::RescaleRenderTargets() {
         for (size_t index = 0; index < NUM_RT; ++index) {
             ImageViewId& color_buffer_id = render_targets.color_buffer_ids[index];
             if (flags[Dirty::ColorBuffer0 + index] || force) {
+                DrawSides::SharedWrite(DrawSides::Site::DirtyRenderTargets);
                 flags[Dirty::ColorBuffer0 + index] = false;
                 BindRenderTarget(&color_buffer_id, FindColorBuffer(index));
             }
             check_rescale(color_buffer_id, tmp_color_images[index]);
         }
         if (flags[Dirty::ZetaBuffer] || force) {
+            DrawSides::SharedWrite(DrawSides::Site::DirtyRenderTargets);
             flags[Dirty::ZetaBuffer] = false;
             BindRenderTarget(&render_targets.depth_buffer_id, FindDepthBuffer());
         }
@@ -542,6 +559,7 @@ bool TextureCache<P>::RescaleRenderTargets() {
 
 template <class P>
 void TextureCache<P>::UpdateRenderTargets(bool is_clear, const ClearCover::Clear* clear_cover) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcUpdateRenderTargets);
     using namespace VideoCommon::Dirty;
     auto& flags = maxwell3d->dirty.flags;
     if (!flags[Dirty::RenderTargets]) {
@@ -560,6 +578,7 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear, const ClearCover::Clear
     const bool rescaled = RescaleRenderTargets();
     render_target_clear = nullptr;
     if (is_rescaling != rescaled) {
+        DrawSides::SharedWrite(DrawSides::Site::DirtyRescale);
         flags[Dirty::RescaleViewports] = true;
         flags[Dirty::RescaleScissors] = true;
         is_rescaling = rescaled;
@@ -607,11 +626,13 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear, const ClearCover::Clear
         ++render_targets_serial;
     }
 
+    DrawSides::SharedWrite(DrawSides::Site::DirtyDepthBias);
     flags[Dirty::DepthBiasGlobal] = true;
 }
 
 template <class P>
 typename P::Framebuffer* TextureCache<P>::GetFramebuffer() {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcGetFramebuffer);
     if (last_framebuffer_id && last_framebuffer_serial == render_targets_serial) {
         return &slot_framebuffers[last_framebuffer_id];
     }
@@ -705,6 +726,7 @@ FramebufferId TextureCache<P>::GetFramebufferId(const RenderTargets& key) {
 
 template <class P>
 void TextureCache<P>::WriteMemory(DAddr cpu_addr, size_t size) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcWriteMemory);
     ForEachImageInRegion(cpu_addr, size, [this, cpu_addr, size](ImageId image_id, Image& image) {
         if (True(image.flags & ImageFlagBits::CpuModified)) {
             return;
@@ -778,6 +800,7 @@ bool TextureCache<P>::IsDownloadable(const ImageBase& image) const noexcept {
 
 template <class P>
 void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcDownloadMemory);
     if (!discarded_ranges.Empty()) {
         // Before anything else, and whether or not an image is downloaded below: the reader is about to use these
         // bytes of the guest memory, and an image discarded here would have been written back to them.
@@ -1246,11 +1269,13 @@ ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand, boo
 
 template <class P>
 bool TextureCache<P>::IsRescaling() const noexcept {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcIsRescaling);
     return is_rescaling;
 }
 
 template <class P>
 bool TextureCache<P>::IsRescaling(const ImageViewBase& image_view) const noexcept {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcIsRescaling);
     if (image_view.type == ImageViewType::Buffer) {
         return false;
     }
@@ -1260,6 +1285,7 @@ bool TextureCache<P>::IsRescaling(const ImageViewBase& image_view) const noexcep
 
 template <class P>
 bool TextureCache<P>::IsRegionGpuModified(DAddr addr, size_t size) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcIsRegionGpuModified);
     bool is_modified = false;
     ForEachImageInRegion(addr, size, [&is_modified](ImageId, ImageBase& image) {
         if (False(image.flags & ImageFlagBits::GpuModified)) {
@@ -1702,6 +1728,7 @@ void TextureCache<P>::InvalidateScale(Image& image) {
     }
     const std::span<const ImageViewId> image_view_ids = image.image_view_ids;
     auto& dirty = maxwell3d->dirty.flags;
+    DrawSides::SharedWrite(DrawSides::Site::DirtyRescale);
     dirty[Dirty::RenderTargets] = true;
     dirty[Dirty::ZetaBuffer] = true;
     for (size_t rt = 0; rt < NUM_RT; ++rt) {
@@ -2971,6 +2998,7 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
 
     // Mark render targets as dirty
     auto& dirty = maxwell3d->dirty.flags;
+    DrawSides::SharedWrite(DrawSides::Site::DirtyImageDeleted);
     dirty[Dirty::RenderTargets] = true;
     dirty[Dirty::ZetaBuffer] = true;
     for (size_t rt = 0; rt < NUM_RT; ++rt) {
@@ -3084,6 +3112,7 @@ void TextureCache<P>::RemoveFramebuffers(std::span<const ImageViewId> removed_vi
 
 template <class P>
 void TextureCache<P>::MarkModification(ImageBase& image) noexcept {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcMarkModification);
     image.flags |= ImageFlagBits::GpuModified;
     image.modification_tick = ++modification_tick;
 }
@@ -3145,6 +3174,7 @@ void TextureCache<P>::SynchronizeAliases(ImageId image_id) {
 
 template <class P>
 void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool invalidate) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcPrepareImage);
     Image& image = slot_images[image_id];
     if (invalidate) {
         if (True(image.flags & ImageFlagBits::CpuModified)) {
@@ -3220,6 +3250,7 @@ bool TextureCache<P>::CaptureBank(TextureBankKey& entry, u64 hash, std::span<con
 template <class P>
 u64 TextureCache<P>::TryReuseViewBank(u64 hash, std::span<const u32> tics,
                                       std::span<ImageViewId> ids) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcViewBank);
     auto& stats = CompactTextureStats::Get();
     ViewBankEntry* const entry = view_banks.Find(hash, tics);
     if (!entry || entry->ids.size() != ids.size()) {
@@ -3270,6 +3301,7 @@ u64 TextureCache<P>::TryReuseViewBank(u64 hash, std::span<const u32> tics,
 template <class P>
 u64 TextureCache<P>::StoreViewBank(u64 hash, std::span<const u32> tics,
                                    std::span<const ImageViewId> ids) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcViewBank);
     if (tics.empty() || tics.size() != ids.size()) {
         return 0;
     }
@@ -3325,6 +3357,7 @@ u64 TextureCache<P>::StoreViewBank(u64 hash, std::span<const u32> tics,
 template <class P>
 u64 TextureCache<P>::TryReuseSamplerBank(u64 hash, std::span<const u32> tscs,
                                          std::span<SamplerId> ids) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcSamplerBank);
     auto& stats = CompactTextureStats::Get();
     SamplerBankEntry* const entry = sampler_banks.Find(hash, tscs);
     // Samplers are never deleted: the ids only depend on the table and its entries.
@@ -3342,6 +3375,7 @@ u64 TextureCache<P>::TryReuseSamplerBank(u64 hash, std::span<const u32> tscs,
 template <class P>
 u64 TextureCache<P>::StoreSamplerBank(u64 hash, std::span<const u32> tscs,
                                       std::span<const SamplerId> ids) {
+    DrawSides::TextureCacheEntry(DrawSides::Site::TcSamplerBank);
     if (tscs.empty() || tscs.size() != ids.size()) {
         return 0;
     }

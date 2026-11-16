@@ -39,6 +39,8 @@ void UpdateDescriptorQueue::TickFrame() {
 
 void UpdateDescriptorQueue::Acquire(Scheduler& scheduler, size_t required_entries,
                                     bool use_descriptor_buffer_) {
+    // docs/draw-path-plan.md 24 (PD-0): the queue is shared state; an acquire inside a side is a crossing.
+    VideoCommon::DrawSides::SharedWrite(VideoCommon::DrawSides::Site::QueueAcquire);
     use_descriptor_buffer = supports_descriptor_buffer && use_descriptor_buffer_;
     static constexpr size_t DEFAULT_REQUIRED_ENTRIES = 0x400;
     const size_t reserve = required_entries > 0 ? required_entries : DEFAULT_REQUIRED_ENTRIES;

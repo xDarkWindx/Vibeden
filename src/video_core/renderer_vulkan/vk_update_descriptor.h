@@ -9,6 +9,7 @@
 #include <cstring>
 #include <variant>
 #include <vector>
+#include "video_core/draw_sides.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace Vulkan {
@@ -69,11 +70,13 @@ public:
 
     /// Appends count entries copied from raw entry bytes (entries written before, see Cursor).
     void AddEntries(const void* entries, size_t count) {
+        VideoCommon::DrawSides::QueueAdd(count);
         std::memcpy(payload_cursor, entries, count * sizeof(DescriptorUpdateEntry));
         payload_cursor += count;
     }
 
     void AddSampledImage(VkImageView image_view, VkSampler sampler) {
+        VideoCommon::DrawSides::QueueAdd();
         *(payload_cursor++) = VkDescriptorImageInfo{
             .sampler = sampler,
             .imageView = image_view,
@@ -82,6 +85,7 @@ public:
     }
 
     void AddImage(VkImageView image_view) {
+        VideoCommon::DrawSides::QueueAdd();
         *(payload_cursor++) = VkDescriptorImageInfo{
             .sampler = VK_NULL_HANDLE,
             .imageView = image_view,
@@ -90,6 +94,7 @@ public:
     }
 
     void AddBuffer(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size) {
+        VideoCommon::DrawSides::QueueAdd();
         *(payload_cursor++) = VkDescriptorBufferInfo{
             .buffer = buffer,
             .offset = offset,
@@ -103,6 +108,7 @@ public:
             AddBuffer(buffer, offset, size);
             return;
         }
+        VideoCommon::DrawSides::QueueAdd();
         *(payload_cursor++) = DescriptorAddress{
             .address = base_address == 0 ? 0 : base_address + offset,
             .range = base_address == 0 ? VK_WHOLE_SIZE : size,
@@ -111,6 +117,7 @@ public:
     }
 
     void AddTexelBuffer(VkBufferView texel_buffer) {
+        VideoCommon::DrawSides::QueueAdd();
         *(payload_cursor++) = texel_buffer;
     }
 
@@ -120,6 +127,7 @@ public:
             AddTexelBuffer(texel_buffer);
             return;
         }
+        VideoCommon::DrawSides::QueueAdd();
         *(payload_cursor++) = DescriptorAddress{
             .address = base_address == 0 ? 0 : base_address + offset,
             .range = base_address == 0 ? VK_WHOLE_SIZE : size,

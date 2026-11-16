@@ -24,6 +24,7 @@
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/cache_buffer_size.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/draw_sides.h"
 #include "video_core/texture_cache/discard_watch.h"
 #include "video_core/download_staging.h"
 #include "video_core/list_diag.h"
@@ -169,6 +170,7 @@ void BufferCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t size
 
 template <class P>
 void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcWriteMemory);
     if (IsRegionGpuModified(device_addr, size)) {
         ClearDownload(device_addr, size);
         gpu_modified_ranges.Subtract(device_addr, size);
@@ -280,6 +282,7 @@ std::optional<VideoCore::RasterizerDownloadArea> BufferCache<P>::GetFlushArea(DA
 
 template <class P>
 u64 BufferCache<P>::DownloadMemory(DAddr device_addr, u64 size) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcDownloadMemory);
     u64 downloaded = 0;
     ForEachBufferInRange(device_addr, size, [&](BufferId, Buffer& buffer) {
         downloaded += DownloadBufferMemory(buffer, device_addr, size);
@@ -402,6 +405,7 @@ template <class P>
 std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainBuffer(GPUVAddr gpu_addr, u32 size,
                                                                  ObtainBufferSynchronize sync_info,
                                                                  ObtainBufferOperation post_op) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcObtainBuffer);
     const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
     if (!device_addr) {
         return {&slot_buffers[NULL_BUFFER_ID], 0};
@@ -535,6 +539,7 @@ void BufferCache<P>::DisableGraphicsUniformBuffer(size_t stage, u32 index) {
 
 template <class P>
 void BufferCache<P>::UpdateGraphicsBuffers(bool is_indexed, bool geometry) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcUpdateGraphicsBuffers);
     do {
         channel_state->has_deleted_buffers = false;
         DoUpdateGraphicsBuffers(is_indexed, geometry);
@@ -543,6 +548,7 @@ void BufferCache<P>::UpdateGraphicsBuffers(bool is_indexed, bool geometry) {
 
 template <class P>
 void BufferCache<P>::UpdateComputeBuffers() {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcUpdateComputeBuffers);
     do {
         channel_state->has_deleted_buffers = false;
         DoUpdateComputeBuffers();
@@ -551,6 +557,7 @@ void BufferCache<P>::UpdateComputeBuffers() {
 
 template <class P>
 void BufferCache<P>::BindHostGeometryBuffers(bool is_indexed) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcBindHostGeometryBuffers);
     if (is_indexed) {
         BindHostIndexBuffer();
     } else if constexpr (!HAS_FULL_INDEX_AND_PRIMITIVE_SUPPORT) {
@@ -570,6 +577,7 @@ void BufferCache<P>::BindHostGeometryBuffers(bool is_indexed) {
 
 template <class P>
 void BufferCache<P>::BindHostStageBuffers(size_t stage) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcBindHostStageBuffers);
     BindHostGraphicsUniformBuffers(stage);
     BindHostGraphicsStorageBuffers(stage);
     BindHostGraphicsTextureBuffers(stage);
@@ -577,6 +585,7 @@ void BufferCache<P>::BindHostStageBuffers(size_t stage) {
 
 template <class P>
 void BufferCache<P>::BindHostComputeBuffers() {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcBindHostComputeBuffers);
     BindHostComputeUniformBuffers();
     BindHostComputeStorageBuffers();
     BindHostComputeTextureBuffers();
@@ -589,6 +598,7 @@ void BufferCache<P>::BindHostComputeBuffers() {
 template <class P>
 void BufferCache<P>::SetUniformBuffersState(const std::array<u32, NUM_STAGES>& mask,
                                             const UniformBufferSizes* sizes) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcSetUniformBuffersState);
     if (channel_state->enabled_uniform_buffer_masks != mask) {
         channel_state->fast_bound_uniform_buffers.fill(0);
         if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
@@ -603,12 +613,14 @@ void BufferCache<P>::SetUniformBuffersState(const std::array<u32, NUM_STAGES>& m
 template <class P>
 void BufferCache<P>::SetComputeUniformBufferState(u32 mask,
                                                   const ComputeUniformBufferSizes* sizes) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcSetComputeUniformBufferState);
     channel_state->enabled_compute_uniform_buffer_mask = mask;
     channel_state->compute_uniform_buffer_sizes = sizes;
 }
 
 template <class P>
 void BufferCache<P>::UnbindGraphicsStorageBuffers(size_t stage) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcUnbindGraphicsStorageBuffers);
     if constexpr (requires { runtime.ShouldLimitDynamicStorageBuffers(); }) {
         if (runtime.ShouldLimitDynamicStorageBuffers()) {
             channel_state->total_graphics_storage_buffers -=
@@ -622,6 +634,7 @@ void BufferCache<P>::UnbindGraphicsStorageBuffers(size_t stage) {
 template <class P>
 bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, u32 cbuf_index,
                                                u32 cbuf_offset, bool is_written, u32 indirect_offset) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcBindGraphicsStorageBuffer);
     const bool already_enabled =
         ((channel_state->enabled_storage_buffers[stage] >> ssbo_index) & 1U) != 0;
     if constexpr (requires { runtime.ShouldLimitDynamicStorageBuffers(); }) {
@@ -653,6 +666,7 @@ bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, 
 
 template <class P>
 void BufferCache<P>::UnbindGraphicsTextureBuffers(size_t stage) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcUnbindGraphicsTextureBuffers);
     channel_state->enabled_texture_buffers[stage] = 0;
     channel_state->written_texture_buffers[stage] = 0;
     channel_state->image_texture_buffers[stage] = 0;
@@ -662,6 +676,7 @@ template <class P>
 void BufferCache<P>::BindGraphicsTextureBuffer(size_t stage, size_t tbo_index, GPUVAddr gpu_addr,
                                                u32 size, PixelFormat format, bool is_written,
                                                bool is_image) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcBindGraphicsTextureBuffer);
     channel_state->enabled_texture_buffers[stage] |= 1U << tbo_index;
     channel_state->written_texture_buffers[stage] |= (is_written ? 1U : 0U) << tbo_index;
     if constexpr (SEPARATE_IMAGE_BUFFERS_BINDINGS) {
@@ -673,6 +688,7 @@ void BufferCache<P>::BindGraphicsTextureBuffer(size_t stage, size_t tbo_index, G
 
 template <class P>
 void BufferCache<P>::UnbindComputeStorageBuffers() {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcUnbindComputeStorageBuffers);
     if constexpr (requires { runtime.ShouldLimitDynamicStorageBuffers(); }) {
         if (runtime.ShouldLimitDynamicStorageBuffers()) {
             channel_state->total_compute_storage_buffers -=
@@ -687,6 +703,7 @@ void BufferCache<P>::UnbindComputeStorageBuffers() {
 template <class P>
 void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset, bool is_written,
                                               const Shader::StorageWriteExtent& write_extent, u32 indirect_offset) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcBindComputeStorageBuffer);
     if (ssbo_index >= channel_state->compute_storage_buffers.size()) [[unlikely]] {
         LOG_ERROR(HW_GPU, "Storage buffer index {} exceeds maximum storage buffer count",
                   ssbo_index);
@@ -728,6 +745,7 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
 
 template <class P>
 void BufferCache<P>::UnbindComputeTextureBuffers() {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcUnbindComputeTextureBuffers);
     channel_state->enabled_compute_texture_buffers = 0;
     channel_state->written_compute_texture_buffers = 0;
     channel_state->image_compute_texture_buffers = 0;
@@ -736,6 +754,7 @@ void BufferCache<P>::UnbindComputeTextureBuffers() {
 template <class P>
 void BufferCache<P>::BindComputeTextureBuffer(size_t tbo_index, GPUVAddr gpu_addr, u32 size,
                                               PixelFormat format, bool is_written, bool is_image) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcBindComputeTextureBuffer);
     if (tbo_index >= channel_state->compute_texture_buffers.size()) [[unlikely]] {
         LOG_ERROR(HW_GPU, "Texture buffer index {} exceeds maximum texture buffer count",
                   tbo_index);
@@ -923,6 +942,7 @@ void BufferCache<P>::NoteCpuRead(DAddr addr, size_t size) {
 
 template <class P>
 bool BufferCache<P>::IsRegionGpuModified(DAddr addr, size_t size) {
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcIsRegionGpuModified);
     // One lookup instead of visiting every range inside (~4% of the GPU thread for title 1's
     // inline uploads once GPU-written ranges are no longer cleared by downloads).
     // CQ4: the page map answers the negative queries; only a marked page goes to the tree.
@@ -1129,6 +1149,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
                 flush_bindings();
                 continue;
             }
+            DrawSides::SharedWrite(DrawSides::Site::DirtyVertexBuffers);
             flags[Dirty::VertexBuffer0 + index] = false;
             const u32 stride = maxwell3d->regs.vertex_streams[index].stride;
             const u32 offset = buffer.Offset(binding.device_addr);
@@ -1158,6 +1179,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
             if (!flags[Dirty::VertexBuffer0 + index]) {
                 continue;
             }
+            DrawSides::SharedWrite(DrawSides::Site::DirtyVertexBuffers);
             flags[Dirty::VertexBuffer0 + index] = false;
 
             host_bindings.min_index = (std::min)(host_bindings.min_index, index);
@@ -1168,6 +1190,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
         if (any_valid) {
             host_bindings.max_index++;
             for (u32 index = host_bindings.min_index; index < host_bindings.max_index; index++) {
+                DrawSides::SharedWrite(DrawSides::Site::DirtyVertexBuffers);
                 flags[Dirty::VertexBuffer0 + index] = false;
 
                 const Binding& binding = channel_state->vertex_buffers[index];
@@ -1904,6 +1927,7 @@ void BufferCache<P>::UpdateIndexBuffer() {
     if (!flags[Dirty::IndexBuffer]) {
         return;
     }
+    DrawSides::SharedWrite(DrawSides::Site::DirtyIndexBuffer);
     flags[Dirty::IndexBuffer] = false;
     if (!draw_state.inline_index_draw_indexes.empty()) [[unlikely]] {
         auto inline_index_size = static_cast<u32>(draw_state.inline_index_draw_indexes.size());
@@ -1950,6 +1974,7 @@ void BufferCache<P>::UpdateVertexBuffers() {
     if (!maxwell3d->dirty.flags[Dirty::VertexBuffers]) {
         return;
     }
+    DrawSides::SharedWrite(DrawSides::Site::DirtyVertexBuffers);
     flags[Dirty::VertexBuffers] = false;
 
     for (u32 index = 0; index < NUM_VERTEX_BUFFERS; ++index) {
@@ -2944,10 +2969,12 @@ void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
 
     auto& flags = maxwell3d->dirty.flags;
     if (dirty_index) {
+        DrawSides::SharedWrite(DrawSides::Site::DirtyBufferDeleted);
         flags[Dirty::IndexBuffer] = true;
     }
 
     if (dirty_vertex_buffers.size() > 0) {
+        DrawSides::SharedWrite(DrawSides::Site::DirtyBufferDeleted);
         flags[Dirty::VertexBuffers] = true;
         for (auto index : dirty_vertex_buffers) {
             flags[Dirty::VertexBuffer0 + index] = true;

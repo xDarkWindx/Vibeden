@@ -63,6 +63,7 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
 Scheduler::~Scheduler() = default;
 
 u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
+    VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedFlush);
     // When flushing, we only send data to the worker thread; no waiting is necessary.
     const u64 signal_value = SubmitExecution(signal_semaphore, wait_semaphore);
     AllocateNewContext();
@@ -72,6 +73,7 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
 }
 
 void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
+    VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedFinish);
     const VideoCommon::BackStats::WaitTimer wait_timer{VideoCommon::BackStats::shared.finish,
                                                        StatsQueued(), StatsRetained()};
     // When finishing, we need to wait for the submission to have executed on the device.
@@ -251,6 +253,7 @@ void Scheduler::FlushDeferredClear() {
 }
 
 void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+    VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedRequestRenderpass);
     if (deferred_clear.framebuffer == framebuffer) {
         RealizeDeferredClear();
         return;
@@ -269,6 +272,7 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
 }
 
 void Scheduler::RequestOutsideRenderPassOperationContext() {
+    VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedRequestOutsideRenderPass);
     EndRenderPass();
 }
 
@@ -506,6 +510,7 @@ void Scheduler::AllocateNewContext() {
 }
 
 void Scheduler::InvalidateState() {
+    VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedInvalidateState);
     state.graphics_pipeline = nullptr;
     state.rescaling_defined = false;
     state.descriptor_buffer_bound = false;

@@ -22,6 +22,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "video_core/draw_shortcuts.h"
+#include "video_core/draw_sides.h"
 #include "video_core/renderer_vulkan/compute_write_order.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -167,6 +168,8 @@ public:
         // is what lets RecordedSinceSubmit see all recorded work, render pass begin and end and
         // the submission itself included.
         ++record_serial;
+        // docs/draw-path-plan.md 24 (PD-0): the record count per side of the draw.
+        VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedRecord);
         if (chunk->Record(command)) {
             return;
         }
