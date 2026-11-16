@@ -995,6 +995,18 @@ bool BufferCache<P>::IsRegionRegistered(DAddr addr, size_t size) {
 }
 
 template <class P>
+typename BufferCache<P>::WriteImpact BufferCache<P>::ClassifyWrite(DAddr addr, size_t size) {
+    if (!IsRegionRegistered(addr, size)) {
+        return WriteImpact::Quiet;
+    }
+    bool by_map = false;
+    if (gpu_modified_ranges.Intersects(addr, size, by_map)) {
+        return WriteImpact::GpuModified;
+    }
+    return memory_tracker.IsCpuWriteQuiet(addr, size) ? WriteImpact::Quiet : WriteImpact::Armed;
+}
+
+template <class P>
 bool BufferCache<P>::IsRegionCpuModified(DAddr addr, size_t size) {
     return memory_tracker.IsRegionCpuModified(addr, size);
 }

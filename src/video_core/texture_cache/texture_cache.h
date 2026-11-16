@@ -729,6 +729,16 @@ void TextureCache<P>::WriteMemory(DAddr cpu_addr, size_t size) {
 }
 
 template <class P>
+bool TextureCache<P>::WriteMemoryWouldMark(DAddr cpu_addr, size_t size) {
+    bool would_mark = false;
+    ForEachImageInRegion(cpu_addr, size, [&would_mark](ImageId, Image& image) {
+        would_mark = !True(image.flags & ImageFlagBits::CpuModified);
+        return would_mark;
+    });
+    return would_mark;
+}
+
+template <class P>
 bool TextureCache<P>::IsDownloadable(const ImageBase& image) const noexcept {
     if (!image.IsSafeGpuCopy()) {
         return false;

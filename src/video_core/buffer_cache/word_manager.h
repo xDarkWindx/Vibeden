@@ -275,6 +275,23 @@ struct WordManager {
         return result;
     }
 
+    /// @brief True when ChangeRegionState(CPU, true, ...) over the region would change nothing: every page already has
+    /// its CPU and Untracked bits set and no CachedCPU bit (docs/draw-path-plan.md 18.2 item 5, statistics only).
+    [[nodiscard]] bool IsCpuWriteQuiet(u64 offset, u64 size) const noexcept {
+        const std::span<const u64> cpu_words = Span(Type::CPU);
+        const std::span<const u64> untracked_words = Span(Type::Untracked);
+        const std::span<const u64> cached_words = Span(Type::CachedCPU);
+        bool quiet = true;
+        IterateWords(offset, size, [&](size_t index, u64 mask) {
+            if ((cpu_words[index] & mask) != mask || (untracked_words[index] & mask) != mask ||
+                (cached_words[index] & mask) != 0) {
+                quiet = false;
+            }
+            return !quiet;
+        });
+        return quiet;
+    }
+
     /// @brief Returns a begin end pair with the inclusive modified region
     /// @param offset Offset in bytes from the start of the buffer
     /// @param size   Size in bytes of the region to query for modifications

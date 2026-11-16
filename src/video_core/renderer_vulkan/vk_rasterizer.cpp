@@ -42,6 +42,7 @@
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/diag_skip.h"
+#include "video_core/draw_shortcuts.h"
 #include "video_core/health.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/renderer_vulkan/blit_image.h"
@@ -1384,10 +1385,21 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
                                                       VideoCommon::BackStatsSelection::Level::Full);
     bool texture_changed = false;
     bool buffer_touched = false;
+    // docs/draw-path-plan.md 18.2 item 5 (ID-0), statistics only: what each cache would find in the batch, asked before
+    // the cache is told. Declared interference: these queries run under the locks the batch takes anyway.
+    VideoCommon::DrawShortcuts::QuietProbe quiet{};
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
         lock_timer.Acquired();
+        if (stats) {
+            for (const auto& [addr, size] : sequences) {
+                if (texture_cache.WriteMemoryWouldMark(addr, size)) {
+                    quiet.image = true;
+                    break;
+                }
+            }
+        }
         const u64 generation = stats ? texture_cache.BankGeneration() : 0;
         for (const auto& [addr, size] : sequences) {
             texture_cache.WriteMemory(addr, size);
@@ -1406,6 +1418,13 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
                 }
             }
         }
+        if (stats) {
+            for (const auto& [addr, size] : sequences) {
+                const auto impact = buffer_cache.ClassifyWrite(addr, size);
+                quiet.buffer_gpu_modified |= impact == BufferCache::WriteImpact::GpuModified;
+                quiet.buffer_armed |= impact == BufferCache::WriteImpact::Armed;
+            }
+        }
         for (const auto& [addr, size] : sequences) {
             buffer_cache.WriteMemory(addr, size);
         }
@@ -1414,6 +1433,15 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
         VideoCommon::DrawPathStats::NoteBatch(VideoCommon::BackStats::shared.flush_batches,
                                               std::exchange(VideoCommon::BackStats::flush_batch_origins, u8{0}),
                                               texture_changed, buffer_touched);
+    }
+    if (stats) {
+        for (const auto& [addr, size] : sequences) {
+            quiet.query |= query_cache.AnyQueryIn(addr, size);
+        }
+        quiet.shader = pipeline_cache.AnyEntryOnPages(sequences);
+        VideoCommon::DrawShortcuts::NoteQuiet(VideoCommon::BackStats::shared.quiet_invalidations,
+                                              VideoCommon::DrawShortcuts::QuietKind::FlushBatch,
+                                              VideoCommon::DrawShortcuts::ClassifyQuiet(quiet));
     }
     for (const auto& [addr, size] : sequences) {
         query_cache.InvalidateRegion(addr, size);
@@ -1787,13 +1815,27 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
         const char* const value = std::getenv("EDEN_INLINE_DEFER");
         return value != nullptr && (value[0] == '1' || value[0] == '2') ? value[0] - '0' : 0;
     }();
+    // docs/draw-path-plan.md 18.2 item 5 (ID-0), statistics only: what each cache finds in this range, asked before it is
+    // told; only the path that tells every cache here (EDEN_INLINE_DEFER unset). Declared interference: the queries run
+    // under the locks the upload takes anyway.
+    const bool quiet_stats = defer == 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                                                       VideoCommon::BackStatsSelection::Level::Full);
+    VideoCommon::DrawShortcuts::QuietProbe quiet{};
     bool uploaded;
     {
         std::unique_lock<std::recursive_mutex> lock{buffer_cache.mutex};
+        if (quiet_stats) {
+            const auto impact = buffer_cache.ClassifyWrite(*cpu_addr, copy_size);
+            quiet.buffer_gpu_modified = impact == BufferCache::WriteImpact::GpuModified;
+            quiet.buffer_armed = impact == BufferCache::WriteImpact::Armed;
+        }
         uploaded = buffer_cache.InlineMemory(*cpu_addr, copy_size, memory);
         if (!uploaded && defer == 0) {
             buffer_cache.WriteMemory(*cpu_addr, copy_size);
         }
+    }
+    if (quiet_stats) {
+        quiet.query = query_cache.AnyQueryIn(*cpu_addr, copy_size);
     }
     // Pending query results must not land over the new words later: drop them now.
     query_cache.InvalidateRegion(*cpu_addr, copy_size);
@@ -1807,7 +1849,15 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     }
     {
         std::scoped_lock lock_texture{texture_cache.mutex};
+        quiet.image = quiet_stats && texture_cache.WriteMemoryWouldMark(*cpu_addr, copy_size);
         texture_cache.WriteMemory(*cpu_addr, copy_size);
+    }
+    if (quiet_stats) {
+        const std::pair<DAddr, std::size_t> range{*cpu_addr, copy_size};
+        quiet.shader = pipeline_cache.AnyEntryOnPages(std::span{&range, 1});
+        VideoCommon::DrawShortcuts::NoteQuiet(VideoCommon::BackStats::shared.quiet_invalidations,
+                                              VideoCommon::DrawShortcuts::QuietKind::InlineUpload,
+                                              VideoCommon::DrawShortcuts::ClassifyQuiet(quiet));
     }
     if (uploaded || defer == 0) {
         pipeline_cache.InvalidateRegion(*cpu_addr, copy_size);

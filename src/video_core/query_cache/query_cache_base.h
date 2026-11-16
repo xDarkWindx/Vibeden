@@ -62,6 +62,14 @@ public:
                            [this](QueryLocation location) { InvalidateQuery(location); });
     }
 
+    /// docs/draw-path-plan.md 18.2 item 5, statistics only: whether a cached query lies in the range (InvalidateRegion
+    /// would drop it). Takes the cache lock; changes nothing.
+    [[nodiscard]] bool AnyQueryIn(VAddr addr, std::size_t size) {
+        bool found = false;
+        IterateCache<false>(addr, size, [&found](QueryLocation) { found = true; });
+        return found;
+    }
+
     void FlushRegion(VAddr addr, std::size_t size) {
         bool result = false;
         IterateCache<false>(addr, size, [this, &result](QueryLocation location) {

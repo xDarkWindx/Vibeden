@@ -464,6 +464,9 @@ struct Shared {
     /// docs/draw-path-plan.md 18.2: per cut of the draw path (policy draw_shortcuts), the draws that took it and those
     /// whose old result differed (counted only with the full level of the group descriptors).
     DrawShortcuts::Counters draw_shortcuts;
+    /// docs/draw-path-plan.md 18.2 item 5 (ID-0): invalidation batches and inline-upload invalidations that change nothing
+    /// in any cache, and the first cache with something in the rest.
+    DrawShortcuts::QuietCounters quiet_invalidations;
     // Texture cache work behind the view resolution (docs/perf-ledger.md 4, P8), from whichever thread holds its lock.
     // Uploads of guest bytes whose hash was taken: the first of an image, and those of an image uploaded before
     // (resent), of which the ones whose bytes hash as the last upload's did.

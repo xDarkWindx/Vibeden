@@ -234,6 +234,10 @@ public:
     /// Mark images in a range as modified from the CPU
     void WriteMemory(DAddr cpu_addr, size_t size);
 
+    /// docs/draw-path-plan.md 18.2 item 5, statistics only (under the cache lock): whether WriteMemory over the range
+    /// would mark an image, that is, an image lies there that is not CPU-modified yet. Changes nothing.
+    [[nodiscard]] bool WriteMemoryWouldMark(DAddr cpu_addr, size_t size);
+
     /// Download contents of host images to guest memory in a region
     void DownloadMemory(DAddr cpu_addr, size_t size);
 

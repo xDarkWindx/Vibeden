@@ -425,6 +425,12 @@ public:
     /// AsyncBufferDownloads, GPU writes there are still copied back at fences from now on.
     void NoteCpuRead(DAddr addr, size_t size);
 
+    /// docs/draw-path-plan.md 18.2 item 5, statistics only (under the cache lock): what WriteMemory over the region would
+    /// find: nothing (no buffer there, or its pages are already CPU-modified and untracked and the GPU did not write
+    /// them), a registered page it would change, or a range the GPU wrote. Asks without counting and changes nothing.
+    enum class WriteImpact : u8 { Quiet, Armed, GpuModified };
+    [[nodiscard]] WriteImpact ClassifyWrite(DAddr addr, size_t size);
+
     /// Return true when a region is registered on the cache
     [[nodiscard]] bool IsRegionRegistered(DAddr addr, size_t size);
 

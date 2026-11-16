@@ -116,6 +116,19 @@ void ShaderCache::InvalidateRegions(std::span<const std::pair<DAddr, std::size_t
     RemovePendingShaders();
 }
 
+bool ShaderCache::AnyEntryOnPages(std::span<const std::pair<DAddr, std::size_t>> sequences) {
+    std::scoped_lock lock{invalidation_mutex};
+    for (const auto& [addr, size] : sequences) {
+        const u64 page_end = (addr + size + YUZU_PAGESIZE - 1) >> YUZU_PAGEBITS;
+        for (u64 page = addr >> YUZU_PAGEBITS; page < page_end; ++page) {
+            if (invalidation_cache.contains(page)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void ShaderCache::OnCacheInvalidation(VAddr addr, size_t size) {
     std::scoped_lock lock{invalidation_mutex};
     DropRejections(addr, size);

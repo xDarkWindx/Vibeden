@@ -68,6 +68,14 @@ public:
         });
     }
 
+    /// Returns true when MarkRegionAsCpuModified over the region would change nothing. Creates no region: a page without
+    /// a manager is not asked (docs/draw-path-plan.md 18.2 item 5, statistics only).
+    [[nodiscard]] bool IsCpuWriteQuiet(VAddr query_cpu_addr, u64 query_size) noexcept {
+        return !IteratePages<false>(query_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
+            return !manager->IsCpuWriteQuiet(offset, size);
+        });
+    }
+
     /// Returns true if a region has been modified from the GPU
     [[nodiscard]] bool IsRegionGpuModified(VAddr query_cpu_addr, u64 query_size) noexcept {
         return IteratePages<false>(query_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {

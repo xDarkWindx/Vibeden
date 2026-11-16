@@ -86,6 +86,10 @@ public:
     /// InvalidateRegion for each range, under one lock and one removal pass.
     void InvalidateRegions(std::span<const std::pair<DAddr, std::size_t>> sequences);
 
+    /// docs/draw-path-plan.md 18.2 item 5, statistics only: whether a shader is cached on a page that the ranges touch
+    /// (InvalidateRegions would look at its entries). Takes the invalidation lock; changes nothing.
+    [[nodiscard]] bool AnyEntryOnPages(std::span<const std::pair<DAddr, std::size_t>> sequences);
+
     /// @brief Unmarks a memory region as cached and marks it for removal
     /// @param addr Start address of the CPU write operation
     /// @param size Number of bytes of the CPU write operation

@@ -972,6 +972,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     STATS_LINE(Held, Full, false, "{}", DrawPathStats::FormatFlush(DrawPathStats::TakeFlush(shared.flush_batches), seconds));
     // docs/draw-path-plan.md 18.2: the cuts of the draw path (policy draw_shortcuts) and the differences their self-check found.
     STATS_LINE(Descriptors, Full, false, "{}", DrawShortcuts::Format(DrawShortcuts::Take(shared.draw_shortcuts), seconds));
+    // docs/draw-path-plan.md 18.2 item 5 (ID-0): the batches above that would have changed nothing in any cache.
+    STATS_LINE(Held, Full, false, "{}", DrawShortcuts::FormatQuiet(DrawShortcuts::TakeQuiet(shared.quiet_invalidations), seconds));
     const u64 drains = Take(shared.drains);
     const u64 drain_ticks = Take(shared.drain_ticks);
     const u64 space_ticks = Take(shared.space_ticks);
