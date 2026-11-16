@@ -882,6 +882,10 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     {
         // docs/gpu-produced-data-plan.md 15.13 step 8 (with 15.9 and 15.17): basic, the first numbers of the acceptance.
         auto& lists = shared.gpu_lists;
+        const u64 snapshots_first = Take(lists.snapshots_first);
+        const u64 snapshots_epoch = Take(lists.snapshots_epoch);
+        const u64 snapshots_outside = Take(lists.snapshots_outside);
+        const u64 snapshots_cpu = Take(lists.snapshots_cpu);
         STATS_LINE(Split, Basic, false,
                    "GPU-written command lists (15.13): positive entries {:.0f}/s (not composed, an error {:.0f}/s; without a "
                    "copy, resumed {:.0f}/s; "
@@ -895,7 +899,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "{:.0f}/s, compute inline {:.0f}/s; resumed entries not classified); of all positive entries, "
                    "those whose download found GPU-modified bytes {:.0f}/s ({:.0f} B/s), those whose drain found the "
                    "back with work {:.0f}/s, drain time {:.0f} us/s (part of the front time above); GPU writes over "
-                   "known list pages {:.0f}/s (buffer cache producers only)",
+                   "known list pages {:.0f}/s (buffer cache producers only); one read per cut (15.59, gpu_list_reads): "
+                   "entries composed from the snapshot {:.0f}/s, snapshots taken {:.0f}/s (first {:.0f}/s, new cut "
+                   "{:.0f}/s, page outside {:.0f}/s, CPU writes over GPU words {:.0f}/s), bytes copied into snapshots "
+                   "{:.0f} B/s, snapshot reads outside its ranges (an error) {:.0f}/s; verify: entries compared "
+                   "{:.0f}/s, with different bytes {:.0f}/s",
                    per_s(Take(lists.positive)), per_s(Take(lists.unavailable)), per_s(Take(lists.resumed)),
                    per_s(Take(lists.remapped)),
                    us_per_s(Take(lists.read_ticks)), us_per_s(Take(lists.apply_ticks)), per_s(Take(lists.gpu_bytes)), per_s(Take(lists.cut_points)),
@@ -904,7 +912,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    per_s(Take(lists.cpu_reuse)), per_s(Take(lists.in_method)), per_s(Take(lists.in_macro)),
                    per_s(Take(lists.in_inline)), per_s(Take(lists.downloaded)), per_s(Take(lists.downloaded_bytes)),
                    per_s(Take(lists.drain_pending)), us_per_s(Take(lists.drain_ticks)),
-                   per_s(Take(lists.list_page_writes)));
+                   per_s(Take(lists.list_page_writes)), per_s(Take(lists.snapshot_entries)),
+                   per_s(snapshots_first + snapshots_epoch + snapshots_outside + snapshots_cpu),
+                   per_s(snapshots_first), per_s(snapshots_epoch), per_s(snapshots_outside), per_s(snapshots_cpu),
+                   per_s(Take(lists.snapshot_bytes)), per_s(Take(lists.snapshot_missed)),
+                   per_s(Take(lists.verify_compared)), per_s(Take(lists.verify_different)));
         STATS_LINE(Split, Full, false,
                    "GPU-written command lists, registry (15.9, 15.15): ranges marked in the bits {:.0f}/s (spared by "
                    "the memo {:.0f}/s), bitmap words read {:.0f}/s; provenance adds {:.0f}/s (spared {:.0f}/s), {} "

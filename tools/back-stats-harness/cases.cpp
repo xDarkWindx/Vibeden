@@ -707,6 +707,34 @@ TEST_CASE("BackStats levels: the basic GPU-written list line says the cost path 
     CHECK(Contains(next, "GPU writes over known list pages 0/s"));
 }
 
+TEST_CASE("BackStats levels: the basic GPU-written list line says the one-read-per-cut counters and takes them (15.59)",
+          "[back-stats]") {
+    // docs/gpu-produced-data-plan.md 15.59 (LW-1): each counter in its place, the snapshots taken as the sum of the four
+    // reasons, and nothing left for the next window.
+    NewGame("1");
+    auto& lists = shared.gpu_lists;
+    Add(lists.snapshot_entries, 900);
+    Add(lists.snapshots_first, 10);
+    Add(lists.snapshots_epoch, 20);
+    Add(lists.snapshots_outside, 30);
+    Add(lists.snapshots_cpu, 40);
+    Add(lists.snapshot_bytes, 5000);
+    Add(lists.snapshot_missed, 60);
+    Add(lists.verify_compared, 70);
+    Add(lists.verify_different, 80);
+    const std::string line = Find(Window(), "GPU-written command lists (15.13):");
+    REQUIRE_FALSE(line.empty());
+    CHECK(Contains(line, "entries composed from the snapshot 90/s, snapshots taken 10/s (first 1/s, new cut 2/s, page "
+                         "outside 3/s, CPU writes over GPU words 4/s), bytes copied into snapshots 500 B/s, snapshot "
+                         "reads outside its ranges (an error) 6/s; verify: entries compared 7/s, with different bytes "
+                         "8/s"));
+    const std::string next = Find(Window(), "GPU-written command lists (15.13):");
+    CHECK(Contains(next, "entries composed from the snapshot 0/s, snapshots taken 0/s (first 0/s, new cut 0/s, page "
+                         "outside 0/s, CPU writes over GPU words 0/s), bytes copied into snapshots 0 B/s, snapshot "
+                         "reads outside its ranges (an error) 0/s; verify: entries compared 0/s, with different bytes "
+                         "0/s"));
+}
+
 namespace {
 /// BackStats::mode is a const read from the environment when the process starts, and the lock timers only stamp while it
 /// is not 0. A case that needs them on runs itself again, by its tag, in a child whose variable says so, and the parent

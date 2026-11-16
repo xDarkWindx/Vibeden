@@ -270,6 +270,16 @@ struct GpuWrittenListCounters {
     std::atomic<u64> drain_pending{}; ///< Positive entries whose drain found the back with work and waited (b)
     std::atomic<u64> drain_ticks{};   ///< Front time in the drain of positive entries, waited or not (part of read_ticks)
     std::atomic<u64> list_page_writes{}; ///< GPU writes the buffer cache notes that meet a known list page (c)
+    // 15.59 (LW-1, gpu_list_reads): one read per cut.
+    std::atomic<u64> snapshot_entries{};    ///< Positive entries composed from the front's snapshot (no drain, no cache)
+    std::atomic<u64> snapshots_first{};     ///< Snapshots taken: none yet
+    std::atomic<u64> snapshots_epoch{};     ///< ... a cut (or a start or stop of the split) since the last one
+    std::atomic<u64> snapshots_outside{};   ///< ... a page of the entry outside the last one
+    std::atomic<u64> snapshots_cpu{};       ///< ... the CPU-overwrite generation moved since the last one
+    std::atomic<u64> snapshot_bytes{};      ///< Bytes copied into snapshots
+    std::atomic<u64> snapshot_missed{};     ///< Snapshot compositions that read outside its ranges (an error; drained)
+    std::atomic<u64> verify_compared{};     ///< gpu_list_reads=verify: entries composed both ways and compared
+    std::atomic<u64> verify_different{};    ///< ... of them with different bytes (the drained bytes are used)
     // Full level: the registry's cost (15.9 item 1, 15.15 step 2).
     std::atomic<u64> bit_marks{};       ///< Ranges marked in the bits
     std::atomic<u64> bit_marks_saved{}; ///< ... spared by the memo
