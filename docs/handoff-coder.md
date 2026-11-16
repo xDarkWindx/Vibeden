@@ -4,7 +4,7 @@ Atualizado: 2026-11-15 · branch `dp0-sim`, não publicado
 
 ## 1. Agora
 
-- Em curso: nenhum. Entregues no branch `dp0-sim`, sem revisão do diff nem push: cortes locais 1 (`draw-path-plan.md` 18.4, `49b36f7a..ad366d99`; item 3 não feito), protótipo de E2a (11.3, `724d0e8b..21212136`), MD-0 (14.2, `4d61af56..4073a3a1`), GW (13.1, `4073a3a1..35cdf38a`) protótipo de MD (14.3, `d2be8b21..6219f20a`) e UM-0, a sonda `guest_memory_import=probe` (`unified-memory-plan.md` 4.1, `deb417a6..3c988026`).
+- Em curso: nenhum. Entregues no branch `dp0-sim`, sem revisão do diff nem push: cortes locais 1 (`draw-path-plan.md` 18.4, `49b36f7a..ad366d99`; item 3 não feito), protótipo de E2a (11.3, `724d0e8b..21212136`), MD-0 (14.2, `4d61af56..4073a3a1`), GW (13.1, `4073a3a1..35cdf38a`) protótipo de MD (14.3, `d2be8b21..6219f20a`) e UM-0, a sonda `guest_memory_import=probe` (`unified-memory-plan.md` 4.1, `deb417a6..3c988026`); ID e `diag_skip` sem a apresentação de CPU (`draw-path-plan.md` 20.4, `95a4012f..HEAD`, sem push).
 - Próximo passo: a parte A do lote (recusas do tradutor no Ocarina com `cut`), quando o usuário pedir.
 
 ## 2. Leia antes de agir

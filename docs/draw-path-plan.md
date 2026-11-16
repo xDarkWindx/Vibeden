@@ -24,7 +24,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | FA | arena por quadro para os temporários por draw da trás | `aberto`; localizada, depois dos protótipos | 3.4 |
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
-| ID | invalidação que não muda nada sem as duas travas | desenho fechado (20.1); com o codador | 19, 20.1 |
+| ID | invalidação que não muda nada sem as duas travas | `entregue` (20.4), sem revisão; Windows: zero divergências e A/B contra `off` | 19, 20.1, 20.4 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
@@ -565,6 +565,32 @@ opção desligada o Ocarina cai de 27 para 20 FPS e a imagem estoura (o brilho l
 núcleo 0 são um laço de espera: 8,0 milhões por segundo, uma leitura de relógio para cada, nenhuma em página que a
 GPU modificou. Torná-las baratas só faria o laço girar mais. **Retirada:** a hipótese de 19 e de `settings-audit.md`
 de que desligar a opção renderia. Não há item aqui.
+
+### 20.4 Relato: ID e `diag_skip` sem a apresentação de CPU (codador, 2026-11-16; `95a4012f..HEAD`)
+
+```text
+Item: ID (20.1) e diag_skip (21). Commits: `95a4012f..HEAD` (11 de código e teste, 1 de docs). Relato: `draw-path-plan.md` 20.4.
+Harnesses: frame-stats 206 casos/140.428 asserções (O2, ASan, TSan); policy 84 casos; memory-tracker 39; back-stats 26, 1 falha de base (PrepareCounter).
+Mutações: quiet-pages 18, tracker 7, policy 10, draw-shortcuts 9, derrubadas; controle 0.
+msvc-check: 21 file(s): 21 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: vk_rasterizer.cpp, present/layer.cpp, back_thread_stats.cpp, shader_cache.cpp, templates de buffer_cache.h, texture_cache.h e query_cache.h.
+Só o Windows confirma: `self-check disagreements 0` com EDEN_BACK_THREAD_STATS=3; imagem igual com `quiet_invalidations=off`; FPS e `Cache locks` contra `off`; `diag_skip=draws` sem `composite`.
+Custo esperado: FlushCaching e upload inline em todos os jogos: duas travas viram bits e uma cerca; cada ponto que arma, um incremento atômico e uma limpeza, sob travas já tomadas; medida falta.
+Lacunas locais decididas: PageRange no rasterizador; `Arming` em lote no tracker; ganchos de teste em SetBatch/Arm.
+Parei por: fim da entrega.
+```
+
+**Pontos que armam** (epoch++, depois limpa; na seção crítica da mudança, antes de o cache ler a memória):
+- `word_manager.h` `ChangeRegionState` (CPU desligado, CachedCPU) e `ForEachModifiedRange` (clear de CPU/CachedCPU), sob `buffer_cache.mutex`; em produção só `ForEachUploadRange` (`SynchronizeBuffer`, trás).
+- `buffer_cache.h` `MarkWrittenBuffer` e `DMACopy` (faixas GPU-modificadas): trás, mesma trava.
+- `texture_cache.h` `RefreshContents`, `JoinImages`, `PrepareImage(invalidate)` (antes de limpar `CpuModified`) e `RegisterImage`: trás e apresentação, sob `texture_cache.mutex`.
+- `shader_cache.cpp` `Register`: quem monta o shader, sob `invalidation_mutex`. `query_cache.h` `CounterReport`: sob `cache_mutex`.
+
+**Desvios:** a classificação roda **antes** da passagem de hoje, sobre páginas inteiras. `ClassifyWrite` não pede mais registro (`WriteMemory` marca o tracker e subtrai faixas GPU também sem buffer). Fora das quatro consultas: `InvalidateRegions` dos shaders roda `RemovePendingShaders` para entradas só marcadas por `OnCacheInvalidation` (`SyncGuestHost` não tem chamador), então o leitor também exige `!HasPendingRemovals()`; `DropRejections` não entra (`ThrowIfRejected` confere o hash). `AllQuiet` faz `atomic_thread_fence(seq_cst)`: a escrita no guest não é atômica e no x86 se reordena com a leitura do bit. O shader arma em `Register`, a janela de hoje (a leitura do código vem antes). Mudança entre classificação e nova pergunta aos bits é `raced`, não divergência.
+
+**Linha** (fim de `Quiet invalidations (ID-0)`): `; quiet bits (draw-path-plan 20.1): called quiet by the bits, flush caching {n}/s, inline {n}/s; bits set {n}/s, cleared by arming {n}/s, epoch conflicts {n}/s; self-check disagreements {d} (must be 0), raced with an arming {r}` (`: off` com a política desligada). Bits postos em `InnerInvalidation` e `AccelerateInlineToMemory`.
+
+**Dúvida:** o risco é estado fora das quatro consultas (como as pendências de shader). `diag_skip`: sem `UpdateRawImage` a imagem crua nunca recebe layout (só diagnóstico).
 
 ## 21. O que compõe o quadro (planejador, 2026-11-16; `dev` `8294e9bd`; `logs/2026-11-16-piso-8294e9b/`; uma partida de cada, nível 1)
 

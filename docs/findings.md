@@ -175,6 +175,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 
 | Pergunta | Resposta | Grau | Onde |
 | --- | --- | --- | --- |
+| O que a invalidação faz além do que as quatro consultas de ID-0 olham? | `WriteMemory` do buffer também marca o tracker e subtrai faixas GPU em página sem buffer; `InvalidateRegions` dos shaders roda `RemovePendingShaders` (`SyncGuestHost` não tem chamador); `DropRejections` se corrige pelo hash do prefixo. | verificado (código) | `draw-path-plan.md` 20.4 |
 | Uma escrita da CPU segurada pode ser perdida por um download assíncrono pendente? | A sequência é possível por três seções críticas separadas (ausência de proteção verificada no código); probabilidade não medida; reproduzida no harness; item 7.1 aberto. | verificado | `gpu-contract-inventory.md` 7.1; 7.0 |
 | Avisos segurados em blocos de 64 B corrompem bytes vizinhos? | Reproduzido no harness; mitigado com grão de 4 B como padrão (resíduo abaixo de 4 B ou desalinhado declarado). | verificado | `gpu-contract-inventory.md` 7.2; 7.0 |
 | O que causou a metade de cima preta do vídeo no Ocarina? | O binding de storage por ponteiro nativo era recortado a 8 MiB; o programa bd700 grava 15,8 MiB e o Vulkan descartava em silêncio o excedente (546 de 1080 linhas gravadas). | verificado | `ocarina-plan.md` O0.13.9; O0.13.10; `gpu-contract-inventory.md` 7.9 |
