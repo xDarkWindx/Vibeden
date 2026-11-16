@@ -16,10 +16,10 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | DP4 | uniformes: cópia de bytes iguais pulada; tradução do endereço | `aberto`; espera DP0 | 6, 7 |
 | DP5 | escritas de macro em bloco | `em desenho` (pré-desenho em `ocarina-walk-design.md` 5); espera DP0 | 5, 7 |
 | DP6 | custos fixos por draw (filtro do `FlushCaching`, chave do pipeline, LRU) | `aberto`; espera DP0 | 6, 7 |
-| E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | protótipo `entregue` como experimento com padrão `lock` (11.3; falta MSVC e o A/B no FE); desenho ainda sem revisor; medida por núcleo `entregue` (11.2) | 11 |
+| E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | medido no FE (15): ~10% sem estatísticas; padrão `mirror` no `dev` a seguir; A/B e revisão em lote devidos | 11, 15 |
 | DT | arrays de tabela de textura em descriptor set próprio, guardado por array | `em desenho` (rascunho para o revisor) | 12 |
-| GW | medida: esperas de GPU fora da trás por origem e leituras do jogo que esperam a GPU | `entregue` (13.1; falta MSVC e a partida) | 13 |
-| MD | leituras de memória de macro sem o dreno (desenho próprio) | protótipo `entregue` como experimento com padrão `drain` (14.3; falta MSVC, `verify` e o A/B no Ocarina); desenho sem revisor (lote no fim) | 14 |
+| GW | medida: esperas de GPU fora da trás por origem | `encerrado`: são fences da frente (15) | 13, 15 |
+| MD | leituras de memória de macro sem o dreno (desenho próprio) | `verify` com 0 diferenças e 91% de acerto (15); falta o FPS sem estatísticas com `snapshot`; revisão em lote devida | 14, 15 |
 | ED | declaração do que cada entrada do anel escreve, como tabela única para MD, UM e barreiras | `aberto`; primeira versão: a tabela do relato de MD-0 (registro, 14.2) e as classes de 14 | 3.4 |
 | FA | arena por quadro para os temporários por draw da trás | `aberto`; localizada, depois dos protótipos | 3.4 |
 
@@ -306,89 +306,8 @@ esperar pouco, este item cai de prioridade. **O que derrubaria:** irregularidade
 O relato da medida por núcleo (a linha `Lock waits by guest core`, nível completo, grupo `held`) está no registro,
 rótulo 11.2.
 
-### 11.3 Relato: protótipo de E2a (codador, 2026-11-15; `724d0e8b..21212136`)
-
-```text
-Item: E2a (11). Commits: `724d0e8b..21212136` (5 código; este relato em commit próprio). Relato: `draw-path-plan.md` 11.3.
-Harnesses (todos os builds e ordens do `run.sh`; base entre parênteses):
-  gpu-written-lists-harness: 42 casos / 13.012.047 asserções (base 40 / 13.004.027), -O2 e ASan, 3 ordens; os 11 casos de
-    `cache_hooks.cpp` verdes (a base não compilava: ver abaixo).
-  memory-tracker-harness: 36 casos / 115.067.785 asserções (base 32 / 90.298), -O2, ASan+UBSan; TSan só no caso
-    `[held-mirror-tsan]`: 1 caso / 5.253 asserções, sem aviso do TSan.
-  policy-harness: 72 casos puros / 1.044 asserções (base 69), -O2 e ASan, 3 ordens, mais os processos isolados.
-  storage-cache-harness: 33 casos (base 32), opt e ASan, stats off/on/verify × 3 ordens: 18 execuções verdes.
-  back-stats-harness: 19 casos / 667 asserções (base 18 / 643), -O2 e ASan, 3 ordens; 1 asserção falha, a da base
-    (`PrepareCounter ... outside the level (basic)`). command-list-harness: não compila na base; não rodado.
-Mutações: 50 novas, 50 derrubadas por asserção; controles sem mutação: 0 de 11 (gpu-written), 0 de 36 (memory-tracker, dois
-  grupos), 0 de 33 (storage-cache), 0 de 74 isolados (policy), 0 de 19 (back-stats, sem o caso `perf-report` da base).
-  Por harness: gpu_written_pages.h 7; policy 5 + 7 (`held_write_answer.h`); word_manager.h 8 + held_write_mirror.h 10;
-  ChangeRegister real 5; RegisterGpuWrittenListPages real 3; linha do back-stats 5. As 10 mutações antigas de
-  `gpu_written_lists` e `vk_pipeline_cache` continuam derrubadas (os textos dos testes mudaram); as outras ~150 do
-  policy-harness não foram repetidas. A mutação "leitura do espelho em modo `lock`" é `hwa-mirror-read-in-lock-mode`.
-msvc-check (`origin/dev`): 20 file(s): 20 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 1 non-C++ file(s) out of scope; 0 informational C4244 line(s)
-  `--all-lines -- vk_buffer_cache.cpp vk_rasterizer.cpp`: 2 file(s): 2 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)
-  (o `origin/dev` já andou por commits só de docs; a base do trabalho é `724d0e8b...
-Não compilou na nuvem: `core/memory.cpp` (o msvc-check o analisou), `video_core/gpu.cpp`, `renderer_vulkan/vk_rasterizer.cpp`
-  (a consulta e o `verify`), o bloco do construtor de `buffer_cache.h` e `HeldWriteAnswerLocked`; `ChangeRegister` e
-  `RegisterGpuWrittenListPages` rodam nos harnesses, extraídos.
-Só o Windows confirma: `[Policy] effective` termina com `held_write_answer=lock` (padrão) e, com a chave, `=mirror`; a linha
-  `[HeldWriteAnswer]` do construtor; `Held write answers` no nível completo; com `verify`, divergências perto de zero;
-  `Cache locks: OnCPUWrite` cai pela parcela segurada; o movimento do FE não fica irregular.
-Custo esperado (padrão `lock`): por escrita do convidado, uma leitura de `held_mirror_policy` (membro const) e a mesma
-  comparação de `last_address` de antes, a consulta não é chamada; por palavra mutada do tracker, um teste de ponteiro nulo
-  (`ChangeRegionState`, `ForEachModifiedRange`, `FlushCachedWrites`); em `ChangeRegister` e `RegisterGpuWrittenListPages`,
-  um teste de `unique_ptr` nulo. Nenhum objeto é criado. Nada medido no jogo.
-Lacunas locais decididas: ver as linhas abaixo.
-Parei por: fim da entrega.
-```
-
-Linhas novas (texto exato):
-
-- `[Policy] effective ...` termina com `, held_write_answer=lock (origin: default; compat; boundary: process)` e, com `EDEN_POLICY=held_write_answer=mirror`,
-  `, held_write_answer=mirror (origin: EDEN_POLICY; experimental: experiment: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock owed before main; boundary: process)`.
-- Construtor do cache de buffers, só com `mirror` e Vulkan: `[HeldWriteAnswer] held_write_answer=mirror: a guest write whose 4 KiB pages all carry a bit of the lock-free mirror (GPU-modified, registered, not a list page) is answered held without the buffer cache lock; anything else takes the lock (docs/draw-path-plan.md 11)`.
-- Nível completo, grupo `held`, depois de `Lock waits by guest core`: `Held write answers (11.3; held_write_answer=mirror): held by the mirror without the lock {:.0f}/s; verify: {:.0f} checks/s under the lock, {} disagreements in this window, {} in the process`.
-- Com `verify` (até 16 por sessão): `[HeldWriteAnswer] the mirror said held at {:#x} ({} bytes) and the locked question says not (registered and GPU-modified); {} in this session`.
-
-**Onde o espelho liga e desliga** (`word_manager.h` é o ponto único: toda mutação das palavras GPU e Untracked passa por três funções dele):
-
-| Efeito | Onde | Quem chega lá |
-| --- | --- | --- |
-| liga (página não Untracked, registrada, fora de lista) | `WordManager::ChangeRegionState` (GPU, enable) | `MarkRegionAsGpuModified`: `MarkWrittenBuffer`, `DMACopy` |
-| desliga | `ChangeRegionState` (GPU, disable) | `UnmarkRegionAsGpuModified` (sem chamador em `buffer_cache.h`; testado) |
-| desliga | `ChangeRegionState` (CPU ou CachedCPU, enable: marca Untracked) | `MarkRegionAsCpuModified` (`WriteMemory`, o fim de um buffer), `CachedCpuWrite` |
-| desliga | `WordManager::ForEachModifiedRange` (GPU, clear) | `ForEachDownloadRange` com `clear`, `ForEachDownloadRangeAndClear` |
-| desliga | `WordManager::FlushCachedWrites` (os bits em cache viram Untracked) | `MemoryTracker::FlushCachedWrites` |
-| desliga e tira a elegibilidade | `HeldWriteMirror::Unregistered` | `BufferCache::ChangeRegister<false>` |
-| torna elegível, sem ligar bit | `HeldWriteMirror::Registered` | `ChangeRegister<true>` |
-| desliga e nunca mais liga | `HeldWriteMirror::ListPages` | `BufferCache::RegisterGpuWrittenListPages` |
-
-- **Como nenhum caminho passa ao largo:** os testes mexem em todas as funções públicas do tracker numa sequência aleatória
-  (`MemoryTracker mirror: random marks ...`, 4 sementes × 6.000 passos) e conferem a cada passo, em cada página, "bit ⇒ o
-  tracker diz GPU-modificada, registrada, fora de lista", e que `AllHeld` implica a resposta travada; as 8 mutações de
-  `word_manager.h` (uma por ponto da tabela) e as 10 de `held_write_mirror.h` são derrubadas. Não ligar o espelho ao limpar
-  no download, ao tirar o registro e numa página de lista, exigir só a primeira página e ler o espelho em modo `lock`: derrubadas.
-- **Desvio de 11 (item 2):** a resposta do tracker é o bit GPU **com o bit Untracked tirado** (`IsRegionModified(GPU)` faz
-  `mask &= ~untracked`); o bit GPU não é só ligado por `MarkRegionAsGpuModified` e limpo pelas três funções: um
-  `MarkRegionAsCpuModified` (por exemplo `WriteMemory` depois de `IsRegionGpuModified`) ou um `CachedCpuWrite` esconde o bit GPU
-  sem limpá-lo, e a resposta passa a "não". O espelho segue a resposta, não o bit: desliga nesses pontos (linhas 3 e 5 da
-  tabela). Quando o Untracked é limpo e o bit GPU reaparece, o espelho fica desligado (não afirma nada).
-- **Lacunas decididas:** três mapas de bits (`allowed`, `listed`, `held`; 1,5 MiB, criados só com `mirror` e fora do OpenGL):
-  o filtro "registrada e fora de lista" é aplicado ao ligar, em palavras, no próprio espelho; uma página com bit GPU velho
-  que fica registrada depois não liga (conservador). A consulta devolve três valores (`NoMirror`, `NotCovered`, `Covered`):
-  num renderizador sem espelho a escrita é planejada como em `lock` (`last_address` continua). A decisão da thread do jogo é
-  `PlanHeldWrite` (puro, `video_core/held_write_answer.h`), para o teste de "sem leitura em `lock`". O acerto do espelho soma
-  também em `cpu_write_held` (com `Enabled()`), e a linha nova é separada de `Guest CPU writes to cached pages` (nível
-  completo, não básica, mas deixada intacta). `verify` é `mode == 2` (`VerifyHeldMirror`); a trava do `verify` conta no balde
-  `other_locks`. Em `memory.cpp`, `address == 0` ou `size == 0` com `mirror` vão à trava, como antes ao `OnCPUWrite`.
-- **Surpresa:** `tools/gpu-written-lists-harness/cache_hooks.cpp` não compilava na base (`DownloadMemory` do substituto
-  devolvia `void`, o real devolve `u64`); o conserto (o substituto devolve os bytes) está no commit do espelho no cache de
-  buffers, porque `RegisterGpuWrittenListPages` é extraído por esse harness.
-- **Não provado:** o TSan não tem mutação que o derrube (`GpuWrittenPages` é atômico; uma versão não atômica não foi
-  construída); `CACHING_PAGESIZE` de 4 KiB (`YUZU_LEGACY`) não foi exercitado; a corrida do item 4 (a trás limpa o bit entre
-  a leitura e o `Collect`) só o `verify` no Windows vê. `docs/code-index.md` estava a 43 bytes do teto: as linhas novas
-  couberam encurtando a prosa de quatro entradas vizinhas (`binding_memo.h`, `compute_storage_mask.h`, `table_entry.h`,
-  `gpu_written_registry.h`), sem tirar caminho.
+O relato do protótipo de E2a (os pontos que ligam e limpam o espelho, o texto das linhas, o que não compila na nuvem)
+está no registro, rótulo 11.3.
 
 ## 12. DT: arrays de tabela em descriptor set próprio (planejador, 2026-11-15; rascunho de desenho curto para o revisor; sobre `9cf4ed0e`)
 
@@ -543,3 +462,35 @@ Parei por: fim da entrega.
 - **Correção de 2026-11-16:** `GpuSplit::NoteEngineSwitch` classifica pelo `BackStats::engine_registry`, que `DmaPusher::NoteBoundEngine` só enchia com a linha completa de `engine`: sem estatística todo motor era `Unknown`, toda entrada um escritor sem faixa e toda foto caía (Ocarina a 5 FPS com `snapshot`).
   Agora o bind enche o registro também com a política diferente de `drain` (`DrawPathStats::NoteBoundEngine`, teste puro em `draw_path_stats.cpp`, derrubado por mutação). Com `drain` e sem estatística nada roda a mais.
   Conferido: o `verify`/`snapshot` e a E2a (`held_write_answer=mirror`) não leem mais nada que só exista sob `BackStats::Enabled()`/`Probes` (`MacroWriteScope` e os contadores são só estatística).
+
+## 15. Rodada de 2026-11-15 no Windows (planejador; `dev` `17798409`; `logs/2026-11-15-desempenho-1779840/`)
+
+Grau: medido, uma partida por braço. As com estatísticas no nível completo valem pelos contadores, não pelo FPS; o FPS
+sem estatísticas vem de capturas de tela do usuário no mesmo ponto (três guardadas; a de `fe-play` não foi guardada).
+
+**E2a (FE, praça).** Sem estatísticas, mesmo build e mesmo ponto: `base` (nível 1) 24 FPS (41,8 ms), `fe-play` 26
+(39,1 ms), `fe-play-mirror` 29 (35,1 ms; mínimo de 33,3 ms, o teto de 30 do jogo): **~4 ms por quadro, ~10%**. Com o
+nível completo: travas de `OnCPUWrite` 146 mil → 57,6 mil/s; espera do núcleo 0 217 → 132 ms/s (a base confirma a
+hipótese de 11: ~10 ms por quadro do núcleo principal na trava); frente esperando o jogo 170 → 101 ms/s; trás ocupada
+82,9 → 89,4%. `verify`: 9 divergências no processo contra ~800 mil conferências/s, escritas de 4 ou 8 bytes em
+endereços distintos ao longo de 30 s (a corrida do item 4 de 11; hipótese sustentada, não prova). Sobra a resposta
+"escrita" (25 mil/s, duas travas cada). **Decisão:** `held_write_answer=mirror` vira o padrão no `dev` (faz o FE
+encostar na meta; `AGENTS.md` 4), com `lock` selecionável e o A/B formal, mais Ocarina e Bananza com `mirror`,
+devidos antes do `main`. **O que derrubaria:** movimento irregular no FE (o usuário ainda não confirmou andando),
+defeito de imagem em outro jogo, divergência do `verify` que não seja a corrida.
+
+**MD (Ocarina, sacada, `cut`).** `verify`: 21,1 mil leituras/s, **91% respondidas sem dreno, 0 palavras diferentes**.
+`snapshot` com estatísticas: drenos de `macro memory` 21,1 mil → 2,0 mil/s, FPS igual (~19): a frente passa a ser o
+limite com o nível completo (58% ocupada). Faltas que sobram: geração do mapeamento 1,4 mil/s, escritor sem faixa ou
+espera de host 0,3 mil/s. **Defeito achado:** sem estatísticas o `snapshot` rodava a 5 FPS, porque a classe do motor
+vinha de uma tabela só preenchida com as estatísticas; corrigido em `27f37e06` (falhou para o lado lento, não para o
+errado). O FPS sem estatísticas com `snapshot` ainda não foi medido.
+
+**GW.** A espera de `Wait(tick)` fora da trás é de fence, não de apresentação (1 µs/s): FE 106/s, 180 ms/s (8,3 ms por
+quadro); Ocarina fence 155/s, 157 ms/s, mais "outras" 158/s, 57 ms/s. Nenhuma thread do jogo espera operação síncrona
+de leitura. **Retirada:** a conta de 13 de que "a maior parte parece ser a apresentação" caiu com esta medida.
+
+**UM-0.** Resultado em `unified-memory-plan.md` 4.
+
+**Próximos:** (1) padrão `mirror`; (2) Ocarina sem estatísticas com `snapshot`; (3) por que a geração do mapeamento
+muda 1,4 mil vezes/s no Ocarina; (4) o que são os fences que a frente espera no FE; (5) UM-1.

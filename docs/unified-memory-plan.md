@@ -8,8 +8,8 @@ desempenho**; só a sonda (UM-0) foi implementada.
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
-| UM-0 | sonda: a placa aceita importar a memória física do jogo como buffer? | `entregue` (4.1; falta MSVC e uma partida com `EDEN_POLICY=guest_memory_import=probe`) | 4, 4.1 |
-| UM-1 | contagem: que parcela dos bindings é elegível, por jogo | `aberto`; espera UM-0 | 4 |
+| UM-0 | sonda: a placa aceita importar a memória física do jogo como buffer? | `encerrado`: a RTX 5060 Ti aceita 2 MiB, 64 MiB e 1 GiB do backing (`HOST_ALLOCATION`, tipo de memória 2, visível ao host) e a leitura pela placa confere (partida `212244`, `logs/2026-11-15-desempenho-1779840/`); falta a RX 9070 XT | 4, 4.1 |
+| UM-1 | contagem: que parcela dos bindings é elegível, por jogo | `aberto`; é o próximo | 4 |
 | UM-2 | primeira fatia atrás de política: leitura de vértice, índice e storage direto da memória do jogo | `aberto`; espera UM-1 | 4 |
 | UM-3 | escrita da GPU direto na memória do jogo, leitura da CPU sem download, fence exato | `aberto`; espera UM-2 | 4 |
 | UM-4 | retirar o rastreio de página e o cache do que saiu dele | `aberto`; espera UM-3 | 4 |
