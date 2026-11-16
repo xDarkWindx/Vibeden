@@ -22,6 +22,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | MD | leituras de memória de macro sem o dreno (desenho próprio) | `verify` com 0 diferenças e 91% de acerto (15); fotos pela id do espaço e `snapshot` como padrão no `dev` (`0d049108`, `04e443db`; 14.4, 14.5); falta o FPS sem estatísticas no Windows; revisão em lote devida | 14, 14.4, 14.5, 15 |
 | ED | declaração do que cada entrada do anel escreve, como tabela única para MD, UM e barreiras | `aberto`; primeira versão: a tabela do relato de MD-0 (registro, 14.2) e as classes de 14 | 3.4 |
 | FA | arena por quadro para os temporários por draw da trás | `aberto`; localizada, depois dos protótipos | 3.4 |
+| CL1 | cortes locais 1: chave do pipeline, bind de índice, push de reescala, contador ID-0 (`draw_shortcuts`) | `entregue`; item 3 (views sem zerar) não feito; A/B e linha `Draw shortcuts` no Windows devidos | 18.2, 18.4 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -624,3 +625,25 @@ linha `Draw shortcuts`; imagem diferente com `on` e igual com `off`.
 | DS | descritores por taxa de mudança: uniformes num set com offset dinâmico, texturas e storage em sets guardados por chave (generaliza DT, 12) | trás ~1,5 ms; worker ~2,5 ms |
 | RT | `UpdateRenderTargets` sem repreparar alvos iguais quando nada mais foi modificado | ~0,7 ms |
 | P2 | metade de texturas e metade de buffers do draw em paralelo (uma thread auxiliar por draw); pede desenho de contrato: o scheduler não aceita registro de duas threads | ~6 ms |
+
+### 18.4 Relato: cortes locais 1 (codador, 2026-11-16; `2d2c5df8..HEAD`)
+
+```text
+Item: 18.2 itens 1, 2, 4 e 5; item 3 não feito. Commits: `49b36f7a`, `284ec803`, `79ec1ed1`, `b61d8ece`, `a36f72b9`, `ad366d99` + este (docs).
+Harnesses: frame-stats 194 casos/140.321 asserções (O2, TSan, ASan); policy-harness 78 casos, todas as seleções; pipeline-key 2 casos/3.753 (O2, ASan); memory-tracker 37 casos (+1); back-stats 24 casos, 1 falha de base (PrepareCounter).
+Mutações: 28 (draw-shortcuts) + 5 (policy) + 11 (pipeline-key) + 2 (memory-tracker) derrubadas, controles 0.
+msvc-check: 28 arquivos, 0 achados.
+Não compilou na nuvem: vk_pipeline_cache.cpp, vk_rasterizer.cpp, vk_graphics_pipeline.cpp, vk_buffer_cache.cpp, vk_scheduler.cpp, buffer_cache.h e texture_cache.h (templates), back_thread_stats.cpp, shader_cache.cpp (só o msvc-check).
+Só o Windows confirma: zero em `differed` na linha `Draw shortcuts` com `EDEN_BACK_THREAD_STATS=3` (ou `descriptors`), imagem igual com `draw_shortcuts=off`, o custo (A/B devido).
+Custo esperado: caminho por draw tocado em todos os jogos: `CurrentGraphicsPipeline` (menos), `BindIndexBuffer` e `ConfigureDraw` (menos); a terceira tabela suja custa uma carga e uma escrita por escrita de registrador; medida falta.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega; item 3 por falta de prova.
+```
+
+- Linhas (grupo `descriptors` e `held`, nível completo): `Draw shortcuts (draw-path-plan 18.2): pipeline key {n}/s taken, {d} differed; index bind {n}/s taken, {d} differed; rescaling push {n}/s taken, {d} differed (a difference is a defect: the old result was used)` e `Quiet invalidations (ID-0): flush caching batches {n}/s, quiet {p}%; first cache with something: image {n}/s, buffer armed {n}/s, buffer GPU-modified {n}/s, shader {n}/s, query {n}/s; inline upload invalidations {n}/s, quiet {p}%; first cache with something: (as before)`. Erros: `[DrawShortcuts] pipeline key|index bind|rescaling push: ...` (8 primeiros, depois potências de dois).
+- Item 1: lista de registradores em `pipeline_key_registers.h` (derivada de `FixedPipelineState::Refresh` linha a linha, com as estruturas inteiras e os três subblocos; os flags `VertexInput`, `ViewportSwizzles`, `Blending` não são usados pelo atalho). Terceira tabela suja (`Maxwell3D::DirtyState::Tables` 2 para 3), flag `Vulkan::Dirty::PipelineKey`; `InvalidateState` (troca de canal) marca tudo. Comparados por valor: topologia do draw, `engine_state`, `Settings::values.use_squashed_iterated_blend`, o motor 3D (endereço), os 6 hashes de `RefreshStages`, e `key_reusable` (cai quando o draw volta sem pipeline). `DynamicFeatures` só muda no construtor.
+- Itens 2 e 4: a decisão é da thread que grava, em `Scheduler::State` (zerado em `InvalidateState`, que cada submissão e cada `blit_image` chamam); o worker só lê um bool capturado. Desvio do texto "no worker": não há estado compartilhado. Binds de índice fora do caminho (quad, nulo) esquecem o estado. A auto-checagem mantém uma sombra só do worker (`WorkerShadow`, zerada em `AllocateWorkerCommandBuffer`); não vê pushes de `blit_image` (cobertos por `InvalidateState`).
+- Item 5: imagem "algo" = imagem na faixa ainda sem `CpuModified`; buffer = registrado e (GPU escreveu | página não CPU-modificada e não untracked | bit CachedCPU); shader = entrada nas páginas (rejeições não consultadas); query = query no cache. Upload inline só com `EDEN_INLINE_DEFER` fora. Consultas novas: `WordManager::IsCpuWriteQuiet`, `BufferCache::ClassifyWrite`, `TextureCache::WriteMemoryWouldMark`, `ShaderCache::AnyEntryOnPages`, `QueryCacheBase::AnyQueryIn`.
+- Item 3 (não feito): `vk_graphics_pipeline.cpp` `views.clear(); views.resize(num_image_elements)` (~524) zera, e `add_compact_block` soma `view_count += count` sem escrever os elementos (~946; `compact_texture_table.h` "left as they were"): os intervalos de blocos compactos sem expansão só são definidos pelo zero; sem prova de que nenhum leitor os vê, e sem alocador de inicialização por omissão o `resize` zera de qualquer forma.
+- Novo `tools/pipeline-key-harness` (o teste inclui `maxwell_3d.h`, que pede fmt 10; o policy-harness usa o fmt do sistema). Trechos de `code-index.md` encurtados para caber no teto: linhas de `dispatch.h`, `translation_revision.h`, `degradation.h`, `operands.h`, `native_shader_captured.cpp`, `host_shader_caps.h`, `scratch_collision.h`, `pipeline_cache_owner.h` e duas de ferramentas do `native-lowering-diff`.
+- `windows-pending.md` não recebeu a linha desta rodada: o doc está no teto (32 KiB); o que a rodada precisa mostrar está no bloco acima.
