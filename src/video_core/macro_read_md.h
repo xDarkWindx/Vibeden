@@ -17,7 +17,7 @@
 
 // docs/draw-path-plan.md 14 and 14.3 (MD): answering a native macro's memory read on the split's front without the
 // drain, when nothing sent since the last drained read of those pages can have changed the words. A declared experiment
-// (policy macro_memory_reads = drain | verify | snapshot, default drain: no Mechanism object exists then and AnswerRead
+// (policy macro_memory_reads = drain | verify | snapshot, default snapshot since 14.4: at drain no Mechanism object exists and AnswerRead
 // is the drained read of before). Pure: no engine, no ring, no memory manager, no log; the caller's Env does the effects.
 //
 // Threads and owner: the Mechanism is the split front's own (the thread that runs Maxwell3D::FrontRunMacro and sends the

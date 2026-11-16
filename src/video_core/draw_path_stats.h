@@ -882,7 +882,7 @@ private:
 
 /// Binds feed the registry for two readers: the statistics' ring by engine (full engine line) and the front's MD
 /// mechanism (macro_memory_reads=verify|snapshot, GpuSplit::NoteEngineSwitch). The second must not depend on statistics:
-/// without the registry every engine is Unknown and every snapshot is dropped. At drain with statistics off nothing runs.
+/// without the registry every engine is Unknown and every snapshot is dropped. At drain with statistics off nothing runs; with the default (snapshot) a bind fills the registry even where the split does not start (a bounded write per bind, no log).
 template <std::size_t Slots>
 inline bool NoteBoundEngine(EngineRegistry<Slots>& registry, const void* engine, EngineClass engine_class,
                             bool engine_full_statistics, bool macro_md_runs) {

@@ -159,9 +159,11 @@ MUTATIONS = [
     ("hwa-lock-forgets-the-page", HWA, re.escape("return {.ask_locked = !same_page_as_last_held, .remember_page = true};"), "return {.ask_locked = !same_page_as_last_held, .remember_page = false};"),
     ("hwa-no-mirror-treated-as-not-covered", HWA, re.escape("case HeldMirrorAnswer::NoMirror:\n            break;"), "case HeldMirrorAnswer::NoMirror:\n            return {.ask_locked = true, .remember_page = false};"),
     # macro_memory_reads (docs/draw-path-plan.md 14), the registry entry.
-    ("macro-reads-default-snapshot", REGISTRY, r'kMacroMemoryReadsModes, 0,', 'kMacroMemoryReadsModes, 2,'),
+    ("macro-reads-default-drain", REGISTRY, r'kMacroMemoryReadsModes, 2,', 'kMacroMemoryReadsModes, 0,'),
+    ("macro-reads-default-verify", REGISTRY, r'kMacroMemoryReadsModes, 2,', 'kMacroMemoryReadsModes, 1,'),
     ("macro-reads-projection-verify-as-snapshot", REGISTRY, r'resolution\.selected\[17\]\.mode == 1 \? MacroMemoryReads::Verify', 'resolution.selected[17].mode == 1 ? MacroMemoryReads::Snapshot'),
     ("macro-reads-projection-reads-held", REGISTRY, r'resolution\.selected\[17\]\.mode == 0   \?', 'resolution.selected[16].mode == 0   ?'),
+    ("macro-reads-snapshot-note-missing", REGISTRY, r'"new default: a macro memory read is answered without the drain when nothing sent since the last drained read can have "\n     "changed it; A/B against drain and verify on the other three games owed before main"', '""'),
     ("macro-reads-snapshot-classified-compat", REGISTRY, r'\{"snapshot", "experimental",', '{"snapshot", "compat",'),
     ("macro-reads-verify-note-missing", REGISTRY, r'"experiment: the front decides each macro memory read as snapshot would, but still drains and returns the drained "\n     "words; differences are counted"', '""'),
     # guest_memory_import (docs/unified-memory-plan.md 4), the registry entry.

@@ -66,8 +66,7 @@ const std::string held_answer_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
-// The eighteenth (docs/draw-path-plan.md 14, macro_memory_reads) at its default (drain) is the last on every line.
-const std::string macro_reads_default = ", macro_memory_reads=drain (origin: default; compat; boundary: process)";
+// The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The nineteenth (docs/unified-memory-plan.md 4, guest_memory_import) at its default (off) is the last on every line.
 const std::string guest_import_default = ", guest_memory_import=off (origin: default; compat; boundary: process)";
 const std::string guest_import_probe_text =
@@ -77,8 +76,9 @@ const std::string macro_reads_verify_text =
     "experimental: experiment: the front decides each macro memory read as snapshot would, but still drains and returns the "
     "drained words; differences are counted; boundary: process)";
 const std::string macro_reads_snapshot_text =
-    "experimental: experiment: a macro memory read is answered without the drain when nothing sent since the last drained "
-    "read can have changed it; A/B against drain owed before main; boundary: process)";
+    "experimental: new default: a macro memory read is answered without the drain when nothing sent since the last drained "
+    "read can have changed it; A/B against drain and verify on the other three games owed before main; boundary: process)";
+const std::string macro_reads_default = ", macro_memory_reads=snapshot (origin: default; " + macro_reads_snapshot_text;
 const std::string gpu_lists_default =
     ", gpu_written_lists=off (origin: default; compat; boundary: process)" + held_answer_default + macro_reads_default + guest_import_default;
 const std::string pipeline_cache_default =
@@ -1283,12 +1283,12 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries.size() == 19);
 }
 
-TEST_CASE("policy macro_memory_reads: drain by default, verify and snapshot selectable, said in the effective line; no alias",
+TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    // docs/draw-path-plan.md 14 (MD): a declared experiment whose default changes nothing.
-    CHECK(Resolve().macro_memory_reads == P::MacroMemoryReads::Drain);
+    // docs/draw-path-plan.md 14.4: snapshot is the default; drain is the behaviour before.
+    CHECK(Resolve().macro_memory_reads == P::MacroMemoryReads::Snapshot);
     CHECK(Resolve().resolution.selected[17].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[17].mode == 0);
+    CHECK(Resolve().resolution.selected[17].mode == 2);
     {
         const auto s = Resolve({{"EDEN_POLICY", "macro_memory_reads=verify"}});
         CHECK(s.macro_memory_reads == P::MacroMemoryReads::Verify);
@@ -1318,8 +1318,8 @@ TEST_CASE("policy macro_memory_reads: drain by default, verify and snapshot sele
                             "macro_memory_reads=verify,macro_memory_reads=snapshot"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (drain), with an error.
-        CHECK(s.macro_memory_reads == P::MacroMemoryReads::Drain);
+        // An invalid value keeps the default (snapshot), with an error.
+        CHECK(s.macro_memory_reads == P::MacroMemoryReads::Snapshot);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -1328,7 +1328,7 @@ TEST_CASE("policy macro_memory_reads: drain by default, verify and snapshot sele
     CHECK(P::kEntries[17].modes[0].name == "drain");
     CHECK(P::kEntries[17].modes[1].name == "verify");
     CHECK(P::kEntries[17].modes[2].name == "snapshot");
-    CHECK(P::kEntries[17].default_mode == 0);
+    CHECK(P::kEntries[17].default_mode == 2);
     CHECK(P::kEntries[17].alias.empty());
     CHECK(P::kEntries[17].parse_alias == nullptr);
 }
@@ -1344,7 +1344,7 @@ TEST_CASE("policy guest_memory_import: off by default, probe selectable, said in
         CHECK(s.guest_memory_import_probe);
         CHECK(s.resolution.problems.empty());
         CHECK(s.resolution.selected[18].origin == M::Origin::Policy);
-        CHECK(s.macro_memory_reads == P::MacroMemoryReads::Drain);
+        CHECK(s.macro_memory_reads == P::MacroMemoryReads::Snapshot);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(macro_reads_default + ", guest_memory_import=probe (origin: EDEN_POLICY; " +

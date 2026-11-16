@@ -207,8 +207,10 @@ inline constexpr std::array<Machine::Mode, 2> kHeldWriteAnswerModes{{
      "new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock "
      "owed before main"},
 }};
-// docs/draw-path-plan.md 14 (MD), a declared experiment: how a native macro's memory read is answered on the split's
-// front. "drain" (the default) is the behaviour before: every read drains the back, flushes the caches and reads. "snapshot"
+// docs/draw-path-plan.md 14 and 14.4 (MD): how a native macro's memory read is answered on the split's front. "snapshot"
+// is the default since 2026-11-16 (verify: 0 different words in 21 thousand reads/s in Ocarina; the A/B and verify on the
+// other three games are owed before main). "drain" is the behaviour before: every read drains the back, flushes the caches
+// and reads. Where the split's front does not run macros the policy creates nothing (gpu_split.cpp, dma_pusher.cpp). "snapshot"
 // answers from the guest memory (or from the uniform uploads sent since) without the drain when nothing sent since the
 // last drained read of those pages can have changed the words. "verify" decides as "snapshot", then still drains and
 // returns the drained words, and counts the reads whose candidate words differed. Read once when the split starts. No alias.
@@ -218,8 +220,8 @@ inline constexpr std::array<Machine::Mode, 3> kMacroMemoryReadsModes{{
      "experiment: the front decides each macro memory read as snapshot would, but still drains and returns the drained "
      "words; differences are counted"},
     {"snapshot", "experimental",
-     "experiment: a macro memory read is answered without the drain when nothing sent since the last drained read can have "
-     "changed it; A/B against drain owed before main"},
+     "new default: a macro memory read is answered without the drain when nothing sent since the last drained read can have "
+     "changed it; A/B against drain and verify on the other three games owed before main"},
 }};
 // docs/unified-memory-plan.md 4 (UM-0), a declared experiment, diagnostic only: "probe" enables VK_EXT_external_memory_host
 // when the driver offers it and, once at start-up, tries to import the emulated physical memory as a VkBuffer and to read
@@ -263,7 +265,7 @@ inline constexpr std::array<Machine::Entry, 19> kEntries{{
     {"vk_pipeline_cache", kVkPipelineCacheModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"gpu_written_lists", kGpuWrittenListsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"held_write_answer", kHeldWriteAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"macro_memory_reads", kMacroMemoryReadsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"macro_memory_reads", kMacroMemoryReadsModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
     {"guest_memory_import", kGuestMemoryImportModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 

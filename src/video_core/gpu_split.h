@@ -136,7 +136,7 @@ public:
     /// the line that prints it does not (or the front does not run macros). Front thread only.
     [[nodiscard]] MacroReadSim::Simulation* MacroSim() const { return macro_sim.get(); }
     /// docs/draw-path-plan.md 14.3 (MD), policy macro_memory_reads=verify|snapshot: the front's mechanism, null with the
-    /// policy at drain (the default) or without front macros. Front thread only.
+    /// policy at drain or without front macros (EDEN_GPU_SPLIT other than 2, OpenGL, null backend: the split does not start). Front thread only.
     [[nodiscard]] MacroReadMd::Mechanism* MacroMd() const { return macro_md.get(); }
     /// Whether the 3D engine's entry sites note what they send (the simulation or the mechanism exists): one test per
     /// entry with both off.
@@ -285,7 +285,7 @@ private:
     /// MD-0 (statistics only, front only): the simulation while the line prints and the front runs macros; the same
     /// pointer in other_engine_sim while the engine entries go to is not the 3D one.
     std::unique_ptr<MacroReadSim::Simulation> macro_sim;
-    /// MD (14.3, front only): the mechanism of the policy macro_memory_reads=verify|snapshot. Null at drain.
+    /// MD (14.3, front only): the mechanism of the policy macro_memory_reads=verify|snapshot (snapshot is the default). Null at drain.
     std::unique_ptr<MacroReadMd::Mechanism> macro_md;
     bool front_notes{};         ///< macro_sim or macro_md exists
     bool other_engine_noted{};  ///< the engine entries go to is not the 3D one and something is noted

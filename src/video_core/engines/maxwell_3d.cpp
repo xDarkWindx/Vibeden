@@ -1090,7 +1090,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     // FIFO DMA reads (indirect draw arguments a culling dispatch wrote, ...) read memory as of
     // their place in the stream: the back executes everything before them first, and the caches
     // that may hold newer words are its state (idle from here until the front sends more).
-    // docs/draw-path-plan.md 14.3 (MD): with the policy at verify or snapshot a read may be answered without the drain;
+    // docs/draw-path-plan.md 14.3 and 14.4 (MD): with the policy at verify or snapshot (the default) a read may be answered without the drain;
     // at drain `md` is null and AnswerRead is exactly the drain and the read of before.
     auto* const sim = split.MacroSim(); // MD-0: classifies each read, which still drains
     auto* const md = split.MacroMd();
