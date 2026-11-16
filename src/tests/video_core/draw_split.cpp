@@ -461,3 +461,65 @@ TEST_CASE("draw split overlay: a set made in the flags at once during a side out
     without.ApplyTo(flags);
     CHECK_FALSE(flags[vertex_buffer0]);
 }
+
+TEST_CASE("draw split late sets: outside a parallel draw a tracker set goes to the flags at once and to the current side",
+          "[draw-split]") {
+    Flags real;
+    Flags mask;
+    mask[15] = true;
+    mask[100] = true;
+    REQUIRE(D::current_late_sets == nullptr);
+    D::TrackerSets(real, mask);
+    CHECK(real[15]);
+    CHECK(real[100]);
+    Flags one;
+    D::TrackerSet(one, 7);
+    CHECK(one[7]);
+    // Inside a split side the set is made at once and noted by the side, which then reads it even after its own clear.
+    D::DirtyOverlay side;
+    Flags flags;
+    {
+        const D::CurrentOverlay current{side};
+        side.Write(16, false);
+        D::TrackerSet(flags, 16);
+        CHECK(D::ReadFlag(flags, 16));
+    }
+    CHECK(flags[16]);
+}
+
+TEST_CASE("draw split late sets: a submission the helper asked for, served after the buffer side, wins at the join",
+          "[draw-split]") {
+    // docs/draw-path-plan.md 26: the buffer side binds the vertex buffers and clears their flag; then the texture side asks
+    // for a submission, which the back serves after the buffer side. The new command buffer has no vertex buffers bound,
+    // so the flag must end set. Under split (texture side first) the submission came before the clear and the clear was
+    // right; under parallel it comes after, in time, of every pending change of both sides.
+    constexpr std::size_t vertex_buffer0 = 16;
+    constexpr std::size_t render_targets = 1;
+    Flags real; // the vertex buffers were bound by an earlier draw: their flag is clear
+    real[render_targets] = true;
+    D::DirtyOverlay texture;
+    D::DirtyOverlay buffer;
+    D::LateSets late;
+    Flags invalidation;
+    invalidation[vertex_buffer0] = true;
+    {
+        const D::LateSetsScope scope{late};
+        {
+            const D::CurrentOverlay current{buffer}; // the buffer side, on the back
+            D::WriteFlag(real, vertex_buffer0, false, S::Site::DirtyRenderTargets);
+        }
+        {
+            const D::CurrentOverlay current{texture}; // a request of the texture side, served on the back
+            D::WriteFlag(real, render_targets, false, S::Site::DirtyRenderTargets);
+            D::TrackerSets(real, invalidation);
+            CHECK(D::ReadFlag(real, vertex_buffer0)); // the texture side reads the set
+        }
+        // The flag words were not written while the helper could read them.
+        CHECK_FALSE(real[vertex_buffer0]);
+        CHECK(real[render_targets]);
+    }
+    CHECK(D::current_late_sets == nullptr);
+    D::ApplyParallelJoin(real, texture, buffer, late);
+    CHECK(real[vertex_buffer0]);       // the late set wins over the buffer side's earlier clear
+    CHECK_FALSE(real[render_targets]); // the texture side's own clear stands
+}

@@ -157,6 +157,11 @@ public:
         }
     }
 
+    /// NoteSets for one flag.
+    void NoteSet(std::size_t index) {
+        set_[index / 64] |= std::uint64_t{1} << (index % 64);
+        clear_[index / 64] &= ~(std::uint64_t{1} << (index % 64));
+    }
     /// The pending changes applied to the flags (bitset-like: operator[] gives a reference to a bool).
     template <class Flags>
     void ApplyTo(Flags& flags) const {
@@ -273,5 +278,98 @@ public:
 private:
     DirtyOverlay* previous;
 };
+
+/// docs/draw-path-plan.md 26 (PD-1b, draw_sides=parallel): sets the state tracker makes in the flags themselves (a
+/// submission, a render pass or a viewport invalidation) while a parallel draw is open. Under split they are made at once and
+/// noted in the current side (NoteSets). Under parallel two things change: the helper reads the flag words while the back
+/// runs, so the back must not write them until the join; and a submission the helper asked for is served after the buffer
+/// side, so its sets come later in time than every pending change of both overlays and must be applied after both. They are
+/// only ever written on the back thread (the helper reaches the scheduler through the back-only gate).
+class LateSets {
+public:
+    using Mask = DirtyOverlay::Mask;
+    void Set(std::size_t index) {
+        mask_[index / 64] |= std::uint64_t{1} << (index % 64);
+    }
+    template <class Flags>
+    void SetAll(const Flags& mask) {
+        for (std::size_t index = 0; index < DirtyOverlay::kFlags; ++index) {
+            if (mask[index]) {
+                Set(index);
+            }
+        }
+    }
+    template <class Flags>
+    void ApplyTo(Flags& flags) const {
+        for (std::size_t word = 0; word < DirtyOverlay::kWords; ++word) {
+            for (std::uint64_t bits = mask_[word]; bits != 0; bits &= bits - 1) {
+                const std::size_t index = word * 64 + static_cast<std::size_t>(std::countr_zero(bits));
+                flags[index] = true;
+            }
+        }
+    }
+    [[nodiscard]] const Mask& Bits() const {
+        return mask_;
+    }
+
+private:
+    Mask mask_{};
+};
+
+/// The late sets of the parallel draw the thread has open, or null (no parallel draw: sets go to the flags at once).
+inline thread_local LateSets* current_late_sets{nullptr};
+
+/// Makes `late` the thread's late sets for a scope (the buffer side and the join of a parallel draw, on the back).
+class LateSetsScope {
+public:
+    explicit LateSetsScope(LateSets& late) : previous{current_late_sets} {
+        current_late_sets = &late;
+    }
+    ~LateSetsScope() {
+        current_late_sets = previous;
+    }
+    LateSetsScope(const LateSetsScope&) = delete;
+    LateSetsScope& operator=(const LateSetsScope&) = delete;
+
+private:
+    LateSets* previous;
+};
+
+/// A set of every flag in `mask` by the state tracker. Inside a side the current overlay notes it, so that the side reads it
+/// and its own earlier pending clears do not undo it; with late sets current the flags are left alone until the join.
+template <class Flags>
+inline void TrackerSets(Flags& flags, const Flags& mask) {
+    if (LateSets* const late = current_late_sets) [[unlikely]] {
+        late->SetAll(mask);
+    } else {
+        flags |= mask;
+    }
+    if (DirtyOverlay* const overlay = current_overlay) [[unlikely]] {
+        overlay->NoteSets(mask);
+    }
+}
+
+/// TrackerSets for one flag.
+template <class Flags>
+inline void TrackerSet(Flags& flags, std::size_t index) {
+    if (LateSets* const late = current_late_sets) [[unlikely]] {
+        late->Set(index);
+    } else {
+        flags[index] = true;
+    }
+    if (DirtyOverlay* const overlay = current_overlay) [[unlikely]] {
+        overlay->NoteSet(index);
+    }
+}
+
+/// The join of a parallel draw: the texture side's pending changes, the buffer side's, then the late sets, which happened
+/// after both (a request the helper made is served after the buffer side) or are conservative (a set after a clear of the
+/// same flag only costs a rebind).
+template <class Flags>
+inline void ApplyParallelJoin(Flags& flags, const DirtyOverlay& texture, const DirtyOverlay& buffer, const LateSets& late) {
+    texture.ApplyTo(flags);
+    buffer.ApplyTo(flags);
+    late.ApplyTo(flags);
+}
 
 } // namespace VideoCommon::DrawSplit

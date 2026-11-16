@@ -2358,12 +2358,16 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         SideWorker::parallel_stats.NoteSerial(sides_on ? SideWorker::SerialReason::SidesProbes
                                                        : SideWorker::SerialReason::TextureSpansProbe);
     }
+    Split::LateSets late_sets;
     if (parallel) {
         auto texture_job{[&] {
             const Split::CurrentOverlay current{texture_overlay};
             texture_side();
         }};
         side_worker.StartCallable(texture_job);
+        // docs/draw-path-plan.md 26: from here to the join the state tracker leaves the flag words alone (the helper reads
+        // them); its sets, the ones of the requests the helper makes included, are applied after both sides.
+        const Split::LateSetsScope late_scope{late_sets};
         std::exception_ptr buffer_failed;
         try {
             const Split::CurrentOverlay current{buffer_overlay};
@@ -2388,8 +2392,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             // As under split, a side that ends by an exception has made its pending flag changes; both sides ran here
             // (each up to its exception, if any), so both overlays are applied. The texture side's exception is the one
             // rethrown when both failed, as split (texture side first) would have thrown it.
-            texture_overlay.ApplyTo(dirty_flags);
-            buffer_overlay.ApplyTo(dirty_flags);
+            Split::ApplyParallelJoin(dirty_flags, texture_overlay, buffer_overlay, late_sets);
             std::rethrow_exception(texture_failed ? texture_failed : buffer_failed);
         }
     } else {
@@ -2421,11 +2424,15 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                       conflicts, note.total);
         }
     }
-    if (!texture_overlay.Empty()) {
-        texture_overlay.ApplyTo(dirty_flags);
-    }
-    if (!buffer_overlay.Empty()) {
-        buffer_overlay.ApplyTo(dirty_flags);
+    if (parallel) {
+        Split::ApplyParallelJoin(dirty_flags, texture_overlay, buffer_overlay, late_sets);
+    } else {
+        if (!texture_overlay.Empty()) {
+            texture_overlay.ApplyTo(dirty_flags);
+        }
+        if (!buffer_overlay.Empty()) {
+            buffer_overlay.ApplyTo(dirty_flags);
+        }
     }
     guest_descriptor_queue.EndDrawRanges(descriptor_ranges.total);
     if (buffer_cache.any_buffer_uploaded) {

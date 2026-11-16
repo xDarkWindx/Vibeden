@@ -89,26 +89,24 @@ public:
     explicit StateTracker();
 
     void InvalidateCommandBufferState() {
-        (*flags) |= invalidation_flags;
-        // A submission inside a side of a draw_sides=split draw (docs/draw-path-plan.md 24.3): the set is made in the flags at
-        // once, and the side keeps it as its last write to those flags so that its pending clears do not undo it at the join.
-        if (VideoCommon::DrawSplit::DirtyOverlay* const overlay = VideoCommon::DrawSplit::current_overlay) [[unlikely]] {
-            overlay->NoteSets(invalidation_flags);
-        }
+        // A submission inside a side of a split draw (docs/draw-path-plan.md 24.3) is noted in the side's overlay so that
+        // its earlier pending clears do not undo it at the join; inside a parallel draw (26) the flags themselves are left
+        // alone until the join, which applies these sets after both sides (draw_split.h TrackerSets, LateSets).
+        VideoCommon::DrawSplit::TrackerSets(*flags, invalidation_flags);
         current_topology = INVALID_TOPOLOGY;
         stencil_reset = true;
     }
 
     void InvalidateViewports() {
-        (*flags)[Dirty::Viewports] = true;
+        VideoCommon::DrawSplit::TrackerSet(*flags, Dirty::Viewports);
     }
 
     void InvalidateScissors() {
-        (*flags)[Dirty::Scissors] = true;
+        VideoCommon::DrawSplit::TrackerSet(*flags, Dirty::Scissors);
     }
 
     void InvalidateStateEnableFlag() {
-        (*flags)[Dirty::StateEnable] = true;
+        VideoCommon::DrawSplit::TrackerSet(*flags, Dirty::StateEnable);
     }
 
     bool TouchViewports() {

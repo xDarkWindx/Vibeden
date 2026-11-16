@@ -21,6 +21,17 @@ TEST = ROOT / "src/tests/video_core/draw_split.cpp"
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
+    # The late sets of a parallel draw (draw-path-plan 26).
+    "late-sets-before-overlays": ("    texture.ApplyTo(flags);\n    buffer.ApplyTo(flags);\n    late.ApplyTo(flags);",
+                                  "    late.ApplyTo(flags);\n    texture.ApplyTo(flags);\n    buffer.ApplyTo(flags);"),
+    "late-sets-dropped-at-join": ("    buffer.ApplyTo(flags);\n    late.ApplyTo(flags);", "    buffer.ApplyTo(flags);\n    (void)late;"),
+    "tracker-sets-write-flags-in-parallel": ("        late->SetAll(mask);\n    } else {\n        flags |= mask;\n    }",
+                                             "        late->SetAll(mask);\n    }\n    flags |= mask;"),
+    "tracker-sets-not-noted-by-side": ("    if (DirtyOverlay* const overlay = current_overlay) [[unlikely]] {\n        overlay->NoteSets(mask);\n    }\n}",
+                                       "}"),
+    "tracker-set-not-noted-by-side": ("    if (DirtyOverlay* const overlay = current_overlay) [[unlikely]] {\n        overlay->NoteSet(index);\n    }\n}",
+                                      "}"),
+    "late-scope-not-restored": ("    ~LateSetsScope() {\n        current_late_sets = previous;", "    ~LateSetsScope() {\n        (void)previous;"),
     # The ranges.
     "texture-range-has-no-width": ("        offset += counts[stage].texture;\n    }\n    ranges.total = offset;",
                                    "        offset += 0;\n    }\n    ranges.total = offset;"),
