@@ -85,7 +85,21 @@ READS = ('BackStats levels: the macro memory read simulation line follows the fr
          'level (draw-path-plan 14.1)')
 MD_LINE = ('BackStats levels: the macro memory reads line of the MD mechanism prints only while a mechanism runs, only with '
            'its group or level (draw-path-plan 14.3)')
+GCB_LINE = ('BackStats levels: the guest callbacks line prints per second figures by core, at the basic level, and takes its '
+            'counters (draw-path-plan 19.1)')
+GCB_SCOPE = ('BackStats levels: the guest callback notes count by core, mark the thread inside a slow read, and do nothing with '
+             'statistics off (draw-path-plan 19.1)')
 MUTATIONS = [
+    # draw-path-plan 19.1: the guest callbacks line is in the wrong level or group, not taken, not per second.
+    ('gcb-line-medium', 'STATS_LINE(Perf, Basic, false, "{}", GuestCallbacks::Format',
+     'STATS_LINE(Perf, Medium, false, "{}", GuestCallbacks::Format', [PER_LEVEL, GCB_LINE]),
+    ('gcb-line-held-full', 'STATS_LINE(Perf, Basic, false, "{}", GuestCallbacks::Format',
+     'STATS_LINE(Held, Full, false, "{}", GuestCallbacks::Format', [PER_LEVEL, GCB_LINE]),
+    ('gcb-not-taken', 'GuestCallbacks::Take(shared.guest_callbacks), seconds)',
+     '[&] { auto t = GuestCallbacks::Take(shared.guest_callbacks); shared.guest_callbacks.rows[4].cell[1].store(t.rows[4][1]); '
+     'return t; }(), seconds)', [GCB_LINE]),
+    ('gcb-not-per-window', 'GuestCallbacks::Take(shared.guest_callbacks), seconds)',
+     'GuestCallbacks::Take(shared.guest_callbacks), 1.0)', [GCB_LINE]),
     # draw-path-plan 14.3: the line of the MD mechanism is in the wrong level or group, printed with no mechanism, or its
     # window is not taken or not per second.
     ('md-line-basic', 'STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMd(md, seconds));',
@@ -197,6 +211,23 @@ SELECTION_MUTATIONS = [
      '            selection.verify = selection.verify || part == "2";', [PARSER]),
 ]
 HEADER_MUTATIONS = [
+    # draw-path-plan 19.1: the notes run with statistics off, the scope is not restored or marks outside, the cached and the
+    # modified reads count where they should not or in each other's cell, a thread that is not a core lands on a core.
+    ('gcb-note-not-gated', 'if (Enabled()) {\n        shared.guest_callbacks.Add(core, kind, n);',
+     'if (true) {\n        shared.guest_callbacks.Add(core, kind, n);', [GCB_SCOPE]),
+    ('gcb-scope-not-gated', 'GuestReadScope(size_t core, u64 reads) : active{Enabled()}',
+     'GuestReadScope(size_t core, u64 reads) : active{true}', [GCB_SCOPE]),
+    ('gcb-scope-not-restored', 'guest_read_core = previous;', 'guest_read_core = no_guest_read;', [GCB_SCOPE]),
+    ('gcb-scope-core-unclamped-to-last', 'guest_read_core = static_cast<u32>((std::min)(core, size_t{Core::Hardware::NUM_CPU_CORES}));',
+     'guest_read_core = static_cast<u32>((std::min)(core, size_t{Core::Hardware::NUM_CPU_CORES - 1}));', [GCB_SCOPE]),
+    ('gcb-cached-outside-scope',
+     'if (guest_read_core != no_guest_read) {\n        shared.guest_callbacks.Add(guest_read_core, GuestCallbacks::Kind::CachedRead);',
+     'if (true) {\n        shared.guest_callbacks.Add(guest_read_core, GuestCallbacks::Kind::CachedRead);', [GCB_SCOPE]),
+    ('gcb-modified-counted-as-cached',
+     'shared.guest_callbacks.Add(guest_read_core, GuestCallbacks::Kind::GpuModified);',
+     'shared.guest_callbacks.Add(guest_read_core, GuestCallbacks::Kind::CachedRead);', [GCB_SCOPE]),
+    ('gcb-scope-reads-not-counted', 'shared.guest_callbacks.Add(core, GuestCallbacks::Kind::SlowRead, reads);',
+     'shared.guest_callbacks.Add(core, GuestCallbacks::Kind::SlowRead, 1);', [GCB_SCOPE]),
     # draw-path-plan 13: the origin timer runs without its line, counts the draw thread, or the scope sets without it.
     ('gw-timer-not-gated', 'start{!is_draw_thread && WaitOriginProbes() ? Stamp() : 0}', 'start{!is_draw_thread ? Stamp() : 0}', [GW_TIMER]),
     ('gw-timer-counts-draw-thread', 'start{!is_draw_thread && WaitOriginProbes() ? Stamp() : 0}', 'start{WaitOriginProbes() ? Stamp() : 0}', [GW_TIMER]),
@@ -250,6 +281,25 @@ for name, old, new, targets in HEADER_MUTATIONS:
         if run_case(binary, case_spec(case), ENV, OUT / f'{name}.xml', PROTOCOL) != 'kill':
             raise RuntimeError(f'{name} survived in {case}')
         print(f'{name}: assertion kill: {case}', flush=True)
+GCB_FILE = ROOT / 'src/video_core/guest_callback_stats.h'
+gcb_original = GCB_FILE.read_text()
+GCB_MUTATIONS = [
+    ('gcb-last-row-is-a-core', '(core < Cores ? "core " + std::to_string(core) : "other threads")',
+     '(core <= Cores ? "core " + std::to_string(core) : "other threads")', [GCB_LINE]),
+    ('gcb-write-cell-is-read', 'rate(Kind::SlowWrite) + "/s, SVCs "', 'rate(Kind::SlowRead) + "/s, SVCs "', [GCB_LINE]),
+    ('gcb-cached-cell-is-slow', 'rate(Kind::CachedRead) + "/s, of them', 'rate(Kind::SlowRead) + "/s, of them', [GCB_LINE]),
+    ('gcb-row-not-clamped', 'rows[(std::min)(core, Cores)]', 'rows[(std::min)(core, Cores - 1)]', [GCB_LINE]),
+    ('gcb-take-not-zeroing', 'DrawPathStats::Detail::Take(counters.rows[core].cell[kind])',
+     'counters.rows[core].cell[kind].load()', [GCB_LINE]),
+]
+for name, old, new, targets in GCB_MUTATIONS:
+    if gcb_original.count(old) != 1:
+        raise RuntimeError(f'{name}: mutation target absent or not unique')
+    binary = build(name, gcb_original.replace(old, new, 1), 'video_core/guest_callback_stats.h')
+    for case in targets:
+        if run_case(binary, case_spec(case), ENV, OUT / f'{name}.xml', PROTOCOL) != 'kill':
+            raise RuntimeError(f'{name} survived in {case}')
+        print(f'{name}: assertion kill: {case}', flush=True)
 for name, old, new, targets in SELECTION_MUTATIONS:
     if selection_original.count(old) != 1:
         raise RuntimeError(f'{name}: mutation target absent or not unique')
@@ -270,4 +320,4 @@ for name, old, new, targets in MUTATIONS:
         if run_case(binary, case_spec(case), ENV, OUT / f'{name}.xml', PROTOCOL) != 'kill':
             raise RuntimeError(f'{name} survived in {case}')
         print(f'{name}: assertion kill: {case}', flush=True)
-print(f'{len(MUTATIONS) + len(SELECTION_MUTATIONS) + len(HEADER_MUTATIONS)} mutations killed by normal assertions', flush=True)
+print(f'{len(MUTATIONS) + len(SELECTION_MUTATIONS) + len(HEADER_MUTATIONS) + len(GCB_MUTATIONS)} mutations killed by normal assertions', flush=True)

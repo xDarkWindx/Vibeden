@@ -31,6 +31,7 @@
 #include "video_core/fence_wait_stats.h"
 #include "video_core/unified_memory_eligibility.h"
 #include "video_core/gpu_wait_origins.h"
+#include "video_core/guest_callback_stats.h"
 #include "video_core/held_shape.h"
 #include "video_core/macro_read_md.h"
 #include "video_core/macro_read_sim.h"
@@ -529,6 +530,9 @@ struct Shared {
     /// Wait(tick)) and the guest threads blocked in GPU::Impl::WaitForSyncOperation by guest core and caller. Filled only
     /// while the line that prints them does.
     GpuWaitOrigins::Counters<Core::Hardware::NUM_CPU_CORES> gpu_waits;
+    /// docs/draw-path-plan.md 19.1: what the guest threads ask through the JIT's callbacks, by guest core (the last row is
+    /// every thread that is not one). Filled whenever statistics are on (the basic level prints it).
+    GuestCallbacks::Counters<Core::Hardware::NUM_CPU_CORES> guest_callbacks;
     /// Inventory 7.11.12, item 9: ASTC uploads transcoded to BC on the GPU (and their guest bytes), ASTC uploads
     /// converted on the CPU (synchronous and queued for the asynchronous decode), the peak bytes of the transcode's
     /// temporaries in flight and free in the interval, ASTC images created off the transcode route that asked for it,
@@ -698,6 +702,52 @@ inline thread_local u32 guest_core{Core::Hardware::NUM_CPU_CORES};
 inline void NoteGuestCore(size_t host_thread_id) {
     if (Probes(BackStatsSelection::Group::Held, BackStatsSelection::Level::Full)) {
         guest_core = static_cast<u32>((std::min)(host_thread_id, size_t{Core::Hardware::NUM_CPU_CORES}));
+    }
+}
+/// docs/draw-path-plan.md 19.1: counts one JIT callback of the guest core `core` (ArmDynarmic64::m_core_index). One load and
+/// a branch when statistics are off.
+inline void NoteGuestCallback(size_t core, GuestCallbacks::Kind kind, u64 n = 1) {
+    if (Enabled()) {
+        shared.guest_callbacks.Add(core, kind, n);
+    }
+}
+/// The guest core whose JIT callback is reading memory on this thread, or `no_guest_read` outside one. Own to the thread.
+inline constexpr u32 no_guest_read = ~u32{0};
+inline thread_local u32 guest_read_core{no_guest_read};
+/// Counts a slow-callback read (`reads` = 2 for a 128-bit one) and marks this thread as inside it until the end of the
+/// scope, so Memory::HandleRasterizerDownload and GPU::Impl::OnCPURead can count what that read caused and the same
+/// calls made by the HLE services (ReadBlock) are not counted as the guest's.
+class GuestReadScope {
+public:
+    GuestReadScope(size_t core, u64 reads) : active{Enabled()} {
+        if (active) {
+            previous = guest_read_core;
+            shared.guest_callbacks.Add(core, GuestCallbacks::Kind::SlowRead, reads);
+            guest_read_core = static_cast<u32>((std::min)(core, size_t{Core::Hardware::NUM_CPU_CORES}));
+        }
+    }
+    ~GuestReadScope() {
+        if (active) {
+            guest_read_core = previous;
+        }
+    }
+    GuestReadScope(const GuestReadScope&) = delete;
+    GuestReadScope& operator=(const GuestReadScope&) = delete;
+
+private:
+    bool active;
+    u32 previous{no_guest_read};
+};
+/// Memory::HandleRasterizerDownload ran for a read of a GuestReadScope on this thread (a load and a branch otherwise).
+inline void NoteGuestCachedRead() {
+    if (guest_read_core != no_guest_read) {
+        shared.guest_callbacks.Add(guest_read_core, GuestCallbacks::Kind::CachedRead);
+    }
+}
+/// GPU::Impl::OnCPURead found GPU-modified bytes for a read of a GuestReadScope on this thread and flushed them.
+inline void NoteGuestGpuModifiedRead() {
+    if (guest_read_core != no_guest_read) {
+        shared.guest_callbacks.Add(guest_read_core, GuestCallbacks::Kind::GpuModified);
     }
 }
 /// V10.3 item 4: the origins of the batch MemoryManager::FlushCaching hands to InnerInvalidation on this thread.

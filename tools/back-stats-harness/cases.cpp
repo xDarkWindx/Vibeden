@@ -281,7 +281,7 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 49> LINES{{
+const std::array<ExpectedLine, 50> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Work outcomes:", Level::Medium, Group::Work},
@@ -330,6 +330,7 @@ const std::array<ExpectedLine, 49> LINES{{
     {"Cache locks:", Level::Basic, Group::Perf},
     {"Lock waits by guest core (11.1;", Level::Full, Group::Held},
     {"Held write answers (11.3;", Level::Full, Group::Held},
+    {"Guest callbacks by core (draw-path-plan 19):", Level::Basic, Group::Perf},
     {"Shader builds:", Level::Medium, Group::Shaders},
 }};
 
@@ -464,7 +465,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 7}, {"2", Level::Medium, 18}, {"3", Level::Full, 49}}}) {
+             {{"1", Level::Basic, 8}, {"2", Level::Medium, 19}, {"3", Level::Full, 50}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
@@ -477,7 +478,7 @@ TEST_CASE("BackStats levels: each level prints the lines of the table, in the or
     NewGame("1,storage");
     const auto expected = ExpectedHeads(
         [](const ExpectedLine& line) { return line.level == Level::Basic || line.group == Group::Storage; });
-    CHECK(expected.size() == 12);
+    CHECK(expected.size() == 13);
     CHECK(Heads(Window()) == expected);
     NewGame("basic,upload,held");
     CHECK(Heads(Window()) == ExpectedHeads([](const ExpectedLine& line) {
@@ -707,14 +708,14 @@ namespace {
 /// BackStats::mode is a const read from the environment when the process starts, and the lock timers only stamp while it
 /// is not 0. A case that needs them on runs itself again, by its tag, in a child whose variable says so, and the parent
 /// checks that the child passed (its output is shown when it did not). Returns true in the parent (nothing more to do).
-bool RunWithStatsOn() {
+bool RunWithStatsOn(const char* tag = "[lock-by-core]") {
     if (mode != 0) {
         return false;
     }
     const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe");
     const std::filesystem::path log = std::filesystem::temp_directory_path() / fmt::format("bsh-child-{}.log", getpid());
     const int status = std::system(
-        fmt::format("EDEN_BACK_THREAD_STATS=3 '{}' '[lock-by-core]' > '{}' 2>&1", exe.string(), log.string()).c_str());
+        fmt::format("EDEN_BACK_THREAD_STATS=3 '{}' '{}' > '{}' 2>&1", exe.string(), tag, log.string()).c_str());
     std::ifstream in{log};
     const std::string output{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
     std::filesystem::remove(log);
@@ -855,6 +856,170 @@ TEST_CASE("BackStats levels: the lock waits by guest core line prints per second
     CHECK_FALSE(Has(basic, "Lock waits by guest core"));
     CHECK(shared.core_locks[1][0].count.load() == 0);
     NewGame("3");
+}
+
+TEST_CASE("BackStats levels: the guest callbacks line prints per second figures by core, at the basic level, and takes its "
+          "counters (draw-path-plan 19.1)",
+          "[back-stats][guest-callbacks]") {
+    namespace G = GuestCallbacks;
+    constexpr size_t Cores = Core::Hardware::NUM_CPU_CORES;
+    constexpr auto at = [](G::Kind kind) { return static_cast<size_t>(kind); };
+    // The counters: a row per core and one for the threads that are not a core (anything at or above Cores lands on it).
+    G::Counters<Cores> counters;
+    counters.Add(0, G::Kind::CounterRead);
+    counters.Add(0, G::Kind::CounterRead, 4);
+    counters.Add(3, G::Kind::SlowRead, 7);
+    counters.Add(3, G::Kind::CachedRead, 2);
+    counters.Add(3, G::Kind::GpuModified);
+    counters.Add(5, G::Kind::SlowWrite, 9);
+    counters.Add(5, G::Kind::Svc, 11);
+    counters.Add(Cores, G::Kind::Svc, 13);
+    counters.Add(Cores + 40, G::Kind::SlowWrite, 17);
+    const auto taken = G::Take(counters);
+    CHECK(taken.rows[0][at(G::Kind::CounterRead)] == 5);
+    CHECK(taken.rows[3][at(G::Kind::SlowRead)] == 7);
+    CHECK(taken.rows[3][at(G::Kind::CachedRead)] == 2);
+    CHECK(taken.rows[3][at(G::Kind::GpuModified)] == 1);
+    CHECK(taken.rows[5][at(G::Kind::SlowWrite)] == 9);
+    CHECK(taken.rows[5][at(G::Kind::Svc)] == 11);
+    CHECK(taken.rows[Cores][at(G::Kind::Svc)] == 13);
+    CHECK(taken.rows[Cores][at(G::Kind::SlowWrite)] == 17);
+    CHECK(taken.rows[0][at(G::Kind::SlowRead)] == 0);
+    for (const auto& row : G::Take(counters).rows) { // the take emptied them
+        for (const u64 value : row) {
+            CHECK(value == 0);
+        }
+    }
+    // The text, exactly: seconds divide, zero cells say 0, the order is core 0..5 and then the threads that are not a core.
+    G::Totals<Cores> totals;
+    totals.rows[0] = {2'000'000, 300'000, 200'000, 5'000, 40'000, 100};
+    totals.rows[Cores] = {0, 0, 0, 0, 0, 20};
+    CHECK(G::Format(totals, 10.0) ==
+          "Guest callbacks by core (draw-path-plan 19): core 0: counter reads 200000/s, slow reads 30000/s (cached pages "
+          "20000/s, of them GPU-modified 500/s), slow writes 4000/s, SVCs 10/s; core 1: counter reads 0/s, slow reads 0/s "
+          "(cached pages 0/s, of them GPU-modified 0/s), slow writes 0/s, SVCs 0/s; core 2: counter reads 0/s, slow reads "
+          "0/s (cached pages 0/s, of them GPU-modified 0/s), slow writes 0/s, SVCs 0/s; core 3: counter reads 0/s, slow "
+          "reads 0/s (cached pages 0/s, of them GPU-modified 0/s), slow writes 0/s, SVCs 0/s; core 4: counter reads 0/s, "
+          "slow reads 0/s (cached pages 0/s, of them GPU-modified 0/s), slow writes 0/s, SVCs 0/s; core 5: counter reads "
+          "0/s, slow reads 0/s (cached pages 0/s, of them GPU-modified 0/s), slow writes 0/s, SVCs 0/s; other threads: "
+          "counter reads 0/s, slow reads 0/s (cached pages 0/s, of them GPU-modified 0/s), slow writes 0/s, SVCs 2/s");
+    CHECK(G::Format(totals, 0.0).find("counter reads 0/s") != std::string::npos); // no division by an empty window
+    // In the report: one line at the basic level, after the lines of 11.3, with the cells of the window taken.
+    NewGame("3");
+    G::Take(shared.guest_callbacks);
+    shared.guest_callbacks.rows[1].cell[at(G::Kind::CounterRead)].store(5'000'000);
+    shared.guest_callbacks.rows[1].cell[at(G::Kind::SlowRead)].store(800'000);
+    shared.guest_callbacks.rows[1].cell[at(G::Kind::CachedRead)].store(600'000);
+    shared.guest_callbacks.rows[1].cell[at(G::Kind::GpuModified)].store(1'000);
+    shared.guest_callbacks.rows[1].cell[at(G::Kind::SlowWrite)].store(30'000);
+    shared.guest_callbacks.rows[1].cell[at(G::Kind::Svc)].store(70'000);
+    shared.guest_callbacks.rows[Cores].cell[at(G::Kind::Svc)].store(500);
+    std::vector<std::string> lines = Window();
+    const std::string line = Find(lines, "Guest callbacks by core (draw-path-plan 19):");
+    REQUIRE_FALSE(line.empty());
+    CHECK(line.find('\n') == std::string::npos);
+    size_t position = 0;
+    while (position < lines.size() && lines[position].rfind("Held write answers (11.3;", 0) != 0) {
+        ++position;
+    }
+    REQUIRE(position + 1 < lines.size());
+    CHECK(lines[position + 1] == line);
+    const std::regex core1{"core 1: counter reads ([0-9]+)/s, slow reads ([0-9]+)/s \\(cached pages ([0-9]+)/s, of them "
+                           "GPU-modified ([0-9]+)/s\\), slow writes ([0-9]+)/s, SVCs ([0-9]+)/s; core 2:"};
+    std::smatch cells;
+    REQUIRE(std::regex_search(line, cells, core1));
+    // Ten seconds (the case ages the clock) and a few milliseconds of the run: within 1%.
+    const auto near = [](const std::string& text, double expected) { return std::abs(std::stod(text) - expected) <= expected * 0.01 + 1; };
+    CHECK(near(cells[1], 500'000));
+    CHECK(near(cells[2], 80'000));
+    CHECK(near(cells[3], 60'000));
+    CHECK(near(cells[4], 100));
+    CHECK(near(cells[5], 3'000));
+    CHECK(near(cells[6], 7'000));
+    CHECK(line.find("core 0: counter reads 0/s, slow reads 0/s (cached pages 0/s, of them GPU-modified 0/s), slow writes "
+                    "0/s, SVCs 0/s; core 1:") != std::string::npos);
+    CHECK(line.rfind("other threads: counter reads 0/s, slow reads 0/s (cached pages 0/s, of them GPU-modified 0/s), slow "
+                     "writes 0/s, SVCs 50/s") != std::string::npos);
+    // The window took them; the line prints at the basic level too (and the counters are taken whichever the level).
+    NewGame("1");
+    shared.guest_callbacks.rows[4].cell[at(G::Kind::SlowRead)].store(100'000);
+    lines = Window();
+    CHECK(Has(lines, "Guest callbacks by core (draw-path-plan 19):"));
+    CHECK(shared.guest_callbacks.rows[4].cell[at(G::Kind::SlowRead)].load() == 0);
+    NewGame("3");
+}
+
+TEST_CASE("BackStats levels: the guest callback notes count by core, mark the thread inside a slow read, and do nothing with "
+          "statistics off (draw-path-plan 19.1)",
+          "[back-stats][guest-callbacks-scope]") {
+    namespace G = GuestCallbacks;
+    constexpr size_t Cores = Core::Hardware::NUM_CPU_CORES;
+    constexpr auto at = [](G::Kind kind) { return static_cast<size_t>(kind); };
+    const auto cell = [&](size_t core, G::Kind kind) { return shared.guest_callbacks.rows[core].cell[at(kind)].load(); };
+    G::Take(shared.guest_callbacks);
+    guest_read_core = no_guest_read;
+    if (mode == 0) {
+        // Statistics off: nothing is counted, no thread is marked, and the notes made out of a scope count nothing.
+        {
+            const GuestReadScope scope{2, 1};
+            CHECK(guest_read_core == no_guest_read);
+            NoteGuestCachedRead();
+            NoteGuestGpuModifiedRead();
+        }
+        NoteGuestCallback(2, G::Kind::CounterRead);
+        for (size_t core = 0; core <= Cores; ++core) {
+            for (const G::Kind kind : {G::Kind::CounterRead, G::Kind::SlowRead, G::Kind::CachedRead, G::Kind::GpuModified,
+                                       G::Kind::SlowWrite, G::Kind::Svc}) {
+                CHECK(cell(core, kind) == 0);
+            }
+        }
+        RunWithStatsOn("[guest-callbacks-scope]");
+        return;
+    }
+    // A slow read counts its reads on the core and marks the thread until the scope ends; what it causes counts there.
+    {
+        const GuestReadScope scope{3, 1};
+        CHECK(guest_read_core == 3);
+        NoteGuestCachedRead();
+        NoteGuestCachedRead();
+        NoteGuestGpuModifiedRead();
+        {
+            const GuestReadScope two{3, 2}; // a 128-bit read is two 64-bit ones
+            NoteGuestCachedRead();
+        }
+        CHECK(guest_read_core == 3); // the inner scope gives the mark back to the outer one
+    }
+    CHECK(guest_read_core == no_guest_read);
+    CHECK(cell(3, G::Kind::SlowRead) == 3);
+    CHECK(cell(3, G::Kind::CachedRead) == 3);
+    CHECK(cell(3, G::Kind::GpuModified) == 1);
+    // Outside a scope (the HLE services reading guest memory) the same calls count nothing.
+    NoteGuestCachedRead();
+    NoteGuestGpuModifiedRead();
+    CHECK(cell(3, G::Kind::CachedRead) == 3);
+    CHECK(cell(3, G::Kind::GpuModified) == 1);
+    // A core id that is not a guest core goes to the last row; the marks of two threads are their own.
+    {
+        const GuestReadScope scope{Cores + 5, 1};
+        CHECK(guest_read_core == Cores);
+        NoteGuestCachedRead();
+    }
+    CHECK(cell(Cores, G::Kind::SlowRead) == 1);
+    CHECK(cell(Cores, G::Kind::CachedRead) == 1);
+    std::thread{[&]() {
+        CHECK(guest_read_core == no_guest_read);
+        const GuestReadScope scope{1, 1};
+        NoteGuestGpuModifiedRead();
+    }}.join();
+    CHECK(cell(1, G::Kind::GpuModified) == 1);
+    CHECK(guest_read_core == no_guest_read);
+    NoteGuestCallback(0, G::Kind::CounterRead);
+    NoteGuestCallback(0, G::Kind::SlowWrite, 2);
+    NoteGuestCallback(5, G::Kind::Svc);
+    CHECK(cell(0, G::Kind::CounterRead) == 1);
+    CHECK(cell(0, G::Kind::SlowWrite) == 2);
+    CHECK(cell(5, G::Kind::Svc) == 1);
+    G::Take(shared.guest_callbacks);
 }
 
 TEST_CASE("BackStats levels: the held write answers line prints the mirror hits and the verify counts, only with its "

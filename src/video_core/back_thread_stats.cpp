@@ -1113,6 +1113,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                "{:.0f} checks/s under the lock, {} disagreements in this window, {} in the process",
                per_s(mirror_hits), per_s(verify_checks), verify_disagree,
                shared.held_verify_disagree_total.load(std::memory_order_relaxed));
+    // docs/draw-path-plan.md 19.1: what the guest threads ask through the JIT's callbacks, by guest core. Taken every window.
+    STATS_LINE(Perf, Basic, false, "{}", GuestCallbacks::Format(GuestCallbacks::Take(shared.guest_callbacks), seconds));
     // V4.3 item 4 (docs/speed-round.md): shader builds of the window, after every older line of the report.
     STATS_LINE(Shaders, Medium, false, "{}",
                ShaderBuildStats::FormatPeriodic(ShaderBuildStats::Take(shared.shader_builds)));
