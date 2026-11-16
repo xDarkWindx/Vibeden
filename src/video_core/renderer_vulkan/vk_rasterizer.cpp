@@ -32,6 +32,7 @@
 #include "common/log_budget.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
+#include "core/policy_registry.h"
 #include "common/settings.h"
 #include "video_core/textures/decoders.h"
 #include "video_core/buffer_cache/buffer_cache.h"
@@ -40,6 +41,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/diag_skip.h"
 #include "video_core/health.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/renderer_vulkan/blit_image.h"
@@ -300,6 +302,31 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     // outlive both caches.
     pipeline_cache.SetFrameStats(&gpu.FrameStats());
     texture_cache.SetFrameStats(&gpu.FrameStats());
+    // docs/draw-path-plan.md 16.1: a diagnostic that removes the GPU's work to read the ceiling of the frame rate. Read
+    // once; with `off` nothing is said and nothing below this line runs differently.
+    diag_skip = static_cast<VideoCommon::DiagSkip::Mode>(Core::Policy::Session().diag_skip);
+    if (diag_skip != VideoCommon::DiagSkip::Mode::Off) {
+        LOG_WARNING(Render_Vulkan,
+                    "[DiagSkip] diag_skip={}: {}; the image is wrong on purpose and sample queries return zero "
+                    "(docs/draw-path-plan.md 16.1)",
+                    VideoCommon::DiagSkip::Name(diag_skip), VideoCommon::DiagSkip::What(diag_skip));
+    }
+}
+
+void RasterizerVulkan::NoteDiagSkipped(bool is_draw) {
+    namespace BackStats = VideoCommon::BackStats;
+    if (is_draw) {
+        // PrepareDraw counts the draw and calls MaybeReport: without them the statistics report would never print and
+        // the draws per frame, which tell whether two runs are comparable, would read zero.
+        BackStats::MaybeReport();
+        if (BackStats::Enabled()) {
+            BackStats::is_draw_thread = true;
+            ++BackStats::draw_thread.draws;
+            ++BackStats::draw_thread.draw_serial;
+        }
+    }
+    // The work a draw, clear or dispatch would have ticked (requests queued by other threads for this one).
+    gpu.TickWork();
 }
 
 void RasterizerVulkan::CollectCommandCapture() {
@@ -662,9 +689,12 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
     query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, maxwell3d->regs.zpass_pixel_count_enable);
     BackStats::Mark(BackStats::Queries);
     if (mesh) {
-        scheduler.Record([groups = mesh_launch.groups](vk::CommandBuffer cmdbuf) {
-            cmdbuf.DrawMeshTasksEXT(groups, 1, 1);
-        });
+        // diag_skip=draw-calls leaves out the mesh launch as well: it is the draw call of this pipeline.
+        if (!VideoCommon::DiagSkip::SkipsDrawCall(diag_skip)) {
+            scheduler.Record([groups = mesh_launch.groups](vk::CommandBuffer cmdbuf) {
+                cmdbuf.DrawMeshTasksEXT(groups, 1, 1);
+            });
+        }
         // S15-D26: the approximations of a mesh draw leave a line the first time, statistics on or off.
         static std::atomic<bool> warned_first{};
         static std::atomic<bool> warned_instanced{};
@@ -687,7 +717,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
         if (BackStats::Enabled()) {
             VideoCommon::MeshStats::NoteDraw(VideoCommon::MeshStats::Get(), mesh_launch, instances > 1);
         }
-    } else {
+    } else if (!VideoCommon::DiagSkip::SkipsDrawCall(diag_skip)) {
         draw_func();
     }
     note_outcome(WorkEvent::DrawRecorded);
@@ -698,6 +728,10 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
 }
 
 void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
+    if (VideoCommon::DiagSkip::SkipsDraw(diag_skip)) [[unlikely]] {
+        NoteDiagSkipped(true);
+        return;
+    }
     PrepareDraw(is_indexed, false, instance_count, [this, is_indexed, instance_count] {
         const auto& draw_state = maxwell3d->draw_manager.draw_state;
         const u32 num_instances{instance_count};
@@ -731,6 +765,10 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
 }
 
 void RasterizerVulkan::DrawIndirect() {
+    if (VideoCommon::DiagSkip::SkipsDraw(diag_skip)) [[unlikely]] {
+        NoteDiagSkipped(true);
+        return;
+    }
     const auto& params = maxwell3d->draw_manager.indirect_state;
     buffer_cache.SetDrawIndirect(&params);
     PrepareDraw(params.is_indexed, true, 1, [this, &params] {
@@ -1071,6 +1109,10 @@ void RecordDispatchBarrier(Scheduler& scheduler, ComputeWriteOrder::DispatchForm
 } // Anonymous namespace
 
 void RasterizerVulkan::DispatchCompute() {
+    if (VideoCommon::DiagSkip::SkipsDispatch(diag_skip)) [[unlikely]] {
+        NoteDiagSkipped(false);
+        return;
+    }
     namespace BackStats = VideoCommon::BackStats;
     using WorkEvent = VideoCommon::WorkOutcomes::Event;
     bool outcome_noted = false;

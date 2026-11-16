@@ -13,6 +13,7 @@
 
 #include "common/common_types.h"
 #include "video_core/control/channel_state_cache.h"
+#include "video_core/diag_skip.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/rasterizer_interface.h"
@@ -184,6 +185,10 @@ private:
     /// groups once (counted in [Mesh]). Arguments, not members, so no caller inherits the previous draw's (Smell-D6).
     void PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&&);
 
+    /// docs/draw-path-plan.md 16.1 (policy diag_skip): the bookkeeping a skipped Draw, DrawIndirect or DispatchCompute
+    /// still does, so that the statistics report and the work ticks go on without the draw.
+    void NoteDiagSkipped(bool is_draw);
+
     void FlushWork();
 
     void UpdateDynamicStates(const GraphicsPipeline* pipeline);
@@ -261,6 +266,8 @@ private:
     boost::container::static_vector<VkSampler, MAX_TEXTURES> sampler_handles;
 
     u32 draw_counter = 0;
+    /// Policy diag_skip, read once by the constructor (docs/draw-path-plan.md 16.1). Off: nothing below changes.
+    VideoCommon::DiagSkip::Mode diag_skip{VideoCommon::DiagSkip::Mode::Off};
     std::chrono::steady_clock::time_point last_list_flush{};
     u32 last_written_color_targets = 0xff;
 };
