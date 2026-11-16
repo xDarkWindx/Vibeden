@@ -1967,3 +1967,9 @@ As recusas do Ocarina com `cut` (UP2UR e as demais, gráficas e de compute) est�
 **Rodou:** só leitura da classificação compartilhada, do dreno, das cópias e da linha. Conferido no relato: 16 casos,
 15 verdes, falha E2E preexistente; dois builds, três ordens; 3 novas mutações, 16 totais, controle sem E2E verde;
 MSVC-check 0. **Não rodou:** testes repetidos, MSVC/jogo/A-B; falta a medida do Bananza. Próximos ids: CL-B11/D23.
+
+### 15.56 FE com `cut`: imagem certa (planejador de desempenho, 2026-11-16)
+
+Usuário, sobre a rodada de `12bc77a3` (`draw-path-plan.md` 25 e 25.1): FE com `cut`, imagem certa e 28 FPS na
+captura. Para 15.48 ainda faltam a folhagem do Ocarina e o custo nos quatro jogos. Aberto: os `Unmapped Device
+ReadBlock` do log `172739` (a partida `fe-play` que compara está pedida em `performance-roadmap.md` 6).

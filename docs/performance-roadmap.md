@@ -7,9 +7,10 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 
 | Item | Estado | Onde |
 | --- | --- | --- |
-| alvo | `aberto`: falta medir o Fritchii no mesmo dia | 1 |
-| PD-1b, a thread auxiliar do draw | `aberto`: é o próximo passo de código | 5, passo 1 |
-| perfil de CPU sem estatísticas | `aberto`: pedir ao usuário | 6 |
+| alvo | `decidido` (provisório): ~44 FPS, ~22,5 ms, sobre o Fritchii a 37 FPS na captura de 2026-11-16 | 1 |
+| `draw_sides=split` | padrão no `dev` desde 2026-11-16 (imagem confirmada) | 5, passo 0 |
+| PD-1b, a thread auxiliar do draw | `aberto`: levantamento do estado compartilhado, depois o desenho | 5, passo 1 |
+| perfil de CPU sem estatísticas, nosso e do Fritchii | `aberto`: pedido ao usuário | 6 |
 | escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
 | esperas da placa (LW, AW) | `aberto`: sem desenho; depende do outro planejador | 5, passo 4 |
 | revisão em lote | `aberto`: nada disto passou pelo revisor | 7 |
@@ -17,8 +18,9 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 ## 1. O objetivo, em uma frase
 
 **Ocarina na sacada 20% acima do Fritchii na mesma máquina e no mesmo dia, sem nenhum caminho por jogo**
-(`plan.md` 4; decisão do usuário de 2026-11-16). O Fritchii fazia ~41 FPS num perfil antigo: o alvo provisório é
-~49. Hoje fazemos 23 a 24 sem estatísticas. O FE já está em 28 de 30. Não é 60 FPS: sem draw e sem compute o quadro
+(`plan.md` 4; decisão do usuário de 2026-11-16). O Fritchii `v5.8.4` fez 37 FPS (27,5 ms) na captura de 2026-11-16,
+com shaders ainda compilando: o alvo provisório é **~44 FPS, ~22,5 ms** (`draw-path-plan.md` 25.1). Hoje fazemos 23
+a 24 sem estatísticas (~42 ms): faltam ~19 ms, e o piso sem draw nem compute é 19,5 ms. O FE já está em 28 de 30. Não é 60 FPS: sem draw e sem compute o quadro
 ainda tem 19,5 ms (`draw-path-plan.md` registro 22).
 
 O usuário joga no Fritchii se não formos generalistas **e** rápidos. Generalista quer dizer: FE, Bananza, Pokopia e
@@ -96,13 +98,15 @@ aparece acima do ruído e não deve mais ser iniciado.
 Regra geral: **um passo por vez, número esperado escrito antes, medida por CSV, e uma decisão escrita no doc.** Se o
 passo não entregar o mínimo, pare e siga para o próximo; não tente salvar com ajustes.
 
-**Passo 0. Fechar o que a rodada de `12bc77a` deixou pronto (sem código novo ou com código mecânico).**
-- Pedir ao usuário a confirmação de que a imagem de `oot-split` é igual à de `oot-play` (as duas capturas guardadas
-  parecem iguais; ele não disse o contrário). Com o "sim", `draw_sides=split` pode virar padrão.
-- `gpu_written_lists=cut` no FE: 28 FPS na captura, contra 7 FPS de antes (`gpu-produced-data-plan.md` 15.21). O log
-  `172739` tem erros `Unmapped Device ReadBlock`; ver se também aparecem sem `cut`. Se a imagem do FE estiver certa,
-  propor ao outro planejador `cut` como padrão: o Ocarina deixa de depender de `EDEN_POLICY`.
-- Medir o Fritchii na sacada no mesmo dia e fixar o alvo em `plan.md`.
+**Passo 0. Fechar o que a rodada de `12bc77a` deixou pronto. Feito em 2026-11-16 (`draw-path-plan.md` 25.1),
+menos o log do FE.**
+- Imagem de `oot-split` igual à de `oot-play`: sim; `draw_sides=split` é o padrão.
+- FE com `cut`: imagem certa; vai ao dono do item. Falta a partida `fe-play` com log (os `Unmapped Device ReadBlock`
+  de `172739` aparecem sem `cut`?).
+- Fritchii: 37 FPS na captura; alvo ~44 em `plan.md` 4.
+- **O que a comparação ensinou (hipótese de 25.1):** a distância para o Fritchii parece estar nos ~14 ms em que a
+  trás fica ociosa (as esperas que param a frente), mais do que no preparo do draw. PD-1b continua o primeiro passo
+  de código (ordem do usuário), mas o passo 4 sobe de peso, e o perfil do Fritchii decide quanto.
 
 **Passo 1. PD-1b: o lado das texturas numa thread auxiliar** (`draw-path-plan.md` 24, contrato de PD-1).
 - Pronto: o corpo `split` (24.3) e as sondas que provam a independência (linha `Draw sides`).
@@ -136,16 +140,19 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-1. **Imagem:** `oot-split` igual a `oot-play`? Sim ou não.
-2. **Fritchii na sacada**, FPS da tela, mesmas opções, no mesmo dia.
-3. **Dois perfis de CPU do Visual Studio, sem estatísticas** (`tools/diagsession-json` converte; ele já fez isso em
-   2026-11-15): um do `oot-play` normal e um com `diag_skip=draws-dispatches`. 20 segundos cada, parado na sacada.
-4. **FE:** `fe-cut` com a imagem certa? E uma partida `fe-play` com log, para comparar os erros do log.
-5. Quando PD-1b existir: `oot-s1` e `oot-s1` com `draw_sides=parallel`, na mesma sessão, com CSV.
+Respondidos em 2026-11-16 (`draw-path-plan.md` 25.1): imagem do `oot-split` (sim), FE com `cut` (imagem certa),
+Fritchii na sacada (37 FPS na captura). Em aberto, para a próxima rodada, num build a partir da virada do `split`:
+
+1. **Três perfis de CPU do Visual Studio, sem estatísticas**, 20 segundos cada, parado na sacada (`tools/diagsession-json`
+   converte; ele já fez isso em 2026-11-15): `oot-play`; `oot-play` com `diag_skip=draws-dispatches`; e **o Fritchii no
+   mesmo ponto**. O do Fritchii fica sem nomes de função (não temos o PDB dele), mas o tempo de CPU por thread basta:
+   ele diz se a trás dele fica ocupada perto dos 27 ms ou se o ganho dele está nas esperas (25.1).
+2. **FE:** uma partida `fe-play` com log (sem `cut`), para comparar os `Unmapped Device ReadBlock` de `172739`.
+3. Quando PD-1b existir: `oot-s1` e `oot-s1` com `draw_sides=parallel`, na mesma sessão, com CSV.
 
 Perfis (`vibeden.local.psd1`, um por partida; o Ocarina sempre com `gpu_written_lists=cut`):
-`oot-play` = só `cut`; `oot-split` = `cut,draw_sides=split`; `oot-s1` = `EDEN_BACK_THREAD_STATS=1` com `cut`;
-`oot-full` = `EDEN_BACK_THREAD_STATS=full` com `cut`; `fe-play` = nada; `fe-cut` = `cut`. Para isolar um padrão novo:
+`oot-play` = só `cut` (com o `split`, padrão desde 25.1); `oot-split` = igual ao `oot-play` agora;
+`oot-s1` = `EDEN_BACK_THREAD_STATS=1` com `cut`; `oot-full` = `EDEN_BACK_THREAD_STATS=full` com `cut`; `fe-play` = nada; `fe-cut` = `cut`. Para isolar um padrão novo:
 `ring_shortcuts=off`, `quiet_invalidations=off`, `macro_memory_reads=drain`, `held_write_answer=lock`,
 `draw_shortcuts=off`, `guest_counter_read=fenced`.
 
