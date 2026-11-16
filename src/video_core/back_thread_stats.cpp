@@ -12,6 +12,7 @@
 #include "common/log_budget.h"
 #include "common/logging.h"
 #include "core/gpu_dirty_memory_manager.h"
+#include "core/policy_registry.h"
 #include "video_core/back_stats_selection.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/binding_memo.h"
@@ -989,6 +990,10 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     STATS_LINE(Descriptors, Full, false, "{}", DrawShortcuts::Format(DrawShortcuts::Take(shared.draw_shortcuts), seconds));
     // docs/draw-path-plan.md 18.2 item 5 (ID-0): the batches above that would have changed nothing in any cache.
     STATS_LINE(Held, Full, false, "{}", DrawShortcuts::FormatQuiet(TakeQuietTotals(), seconds));
+    // docs/draw-path-plan.md 23 (RR1): the cuts in the register writes of the back thread (policy ring_shortcuts).
+    STATS_LINE(Held, Full, false, "{}",
+               RingShortcuts::Format(RingShortcuts::Take(shared.ring_shortcuts, Core::Policy::Session().ring_shortcuts_on),
+                                     seconds));
     const u64 drains = Take(shared.drains);
     const u64 drain_ticks = Take(shared.drain_ticks);
     const u64 space_ticks = Take(shared.space_ticks);
