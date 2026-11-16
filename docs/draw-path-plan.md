@@ -636,3 +636,35 @@ Política no `policy-harness`. `msvc-check` nos `vk_*`. O resto só compila no W
 travamento ou imagem diferente: fica opcional e o roteiro segue. **Derrubaria o desenho:** pedidos à trás em muito mais
 que ~6% dos draws na sacada (então o lado das texturas não é independente na prática), ou a espera na junta perto do
 tempo do lado dos buffers.
+
+### 26.1 Entrega de PD-1b e conferência do planejador (2026-11-16; branch `pd1b`, `44563c22..15ff0863`; implementação por subagente, conferida por mim)
+
+**Entregue (relato do subagente):** `video_core/draw_side_worker.h` (vaga única, portão `DRAW_SIDE_BACK_ONLY`,
+`RunOnBack`, `Join` atendendo pedidos em ordem, `Stop` que atende o trabalho em curso); o portão no scheduler, no pool
+de staging, no `BlitImageHelper`, nas passadas de compute, nas entradas de memória do rasterizador e **no alocador**
+(o VMA é criado `EXTERNALLY_SYNCHRONIZED` em `vulkan_device.cpp`: conferido; o levantamento dizia o contrário e
+errou); rascunhos num `DrawScratch` da trás; escritor de faixa de descritores por lado; política `draw_sides=parallel`;
+linha `Draw sides parallel` no nível 1 e o marco `side join`. Não ficaram no portão, por não terem caminho a partir do
+lado das texturas: `OnCachedWrite(s)`, `TryCacheInvalidation`, `OnCPUWrite`, `QueryHeldWriteMirror`.
+
+**Conferido por mim no diff:** a passagem da vaga (release no `fetch_add`, acquire na auxiliar), o sono sem aviso
+perdido (`sleeping` e `sequence` em seq_cst, com nova leitura antes do `wait`), o retorno dos pedidos e a junta sempre
+chamada, mesmo com exceção no lado dos buffers.
+
+**Defeito achado na conferência e corrigido em `15ff0863` (classe contrato, dentro de 26):** o state tracker da trás
+escrevia as palavras das flags (invalidação de command buffer, viewport, scissor, `StateEnable`) enquanto a auxiliar as
+lia. Era uma corrida, e havia pior: uma submissão pedida pelo lado das texturas é atendida **depois** do lado dos
+buffers, e a junta (texturas, depois buffers) deixava a limpeza anterior das flags de vertex buffer apagar o "sujo" da
+submissão. O draw seguinte, no command buffer novo, sairia sem vertex buffers. Agora, dentro de um draw paralelo, essas
+escritas vão para `LateSets` (só a trás escreve), continuam anotadas no lado atual e são aplicadas depois dos dois
+overlays (`ApplyParallelJoin`). Muda o item 5 de 26. O `split` só passa a anotar também as invalidações de uma flag no
+lado atual.
+
+**Rodou:** frame-stats 251 casos, 156.636 asserções (O2, TSan, ASan+UBSan); mutações do `draw_split` 43 de 43 (6 novas,
+das late sets), controle 0 de 17; do `draw_side_worker` 11 de 11 (relato); policy 86 casos (relato); `msvc-check` 25
+arquivos (relato) e 4 depois da correção, 0 achados. **Não rodou:** compilação real dos `vk_*`, jogo.
+
+**O Windows tem de mostrar:** build; com o padrão `split`, imagem e quadro iguais; com `parallel` no Ocarina, imagem
+igual e sem travar, `Draw sides parallel` com os draws em paralelo perto dos draws/s, pedidos à trás em ~6% ou menos,
+espera na junta bem abaixo do lado dos buffers, e o quadro contra `split` na mesma sessão; uma partida com ASTC (FE ou
+Bananza) com `parallel`, para exercitar os pedidos de memória, de passada de compute e de alocador.
