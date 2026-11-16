@@ -602,3 +602,24 @@ estatísticas e menos o repasse. O que vem a seguir, em ordem e com portões, es
   do Fritchii mostrar a trás dele ocupada perto dos 27 ms, ou o nosso mostrar a trás como o caminho crítico.
 - Parte do quadro do Fritchii pode vir de remendo por título (EXP24 e EXP25, que não portamos: `findings.md`); a
   comparação mede o que temos de cobrir com regra geral, não o que ele faz de forma limpa.
+
+### 25.2 Um planejador só, e o que isso muda na ordem (planejador, 2026-11-16)
+
+**Decisão do usuário (2026-11-16):** "não tem outro planejador no momento; avoque as competências de qualquer outro
+planejador" (`plan.md` 4). As command lists escritas pela GPU (`gpu-produced-data-plan.md` 15) e os shaders passam a
+este roteiro.
+
+**Convergência (verificado nos docs, não no código):** a leitura de lista escrita pela GPU é ao mesmo tempo (a) o que
+segura o `cut` fora do padrão (Bananza ~28% de custo, 15.48), (b) 2,8 ms das esperas da placa no Ocarina (23, passo 4
+do roteiro) e (c) o que o Fritchii faz de outro jogo (cópia na hora do produtor, 15.48 item 2). Os contadores que
+decidem entre a metade barata (15.52 B1: página sem escrita nova da GPU não drena) e a cópia (B2) já estão no `dev`
+(15.53) e nunca rodaram no Windows.
+
+**O que falta para o `cut` virar padrão (15.48):** FE, imagem certa (15.56); Ocarina, a folhagem aparece desde S17.6,
+falta o usuário dizer se está igual à do Fritchii; Bananza, a medida de 15.53 e o custo; Pokopia, nenhuma partida com
+`cut`. Os três dados entram na próxima rodada (`performance-roadmap.md` 6).
+
+**Ordem:** PD-1b continua o próximo código (o levantamento do estado compartilhado está em curso). Se a linha de 15.53
+no Bananza mostrar que B1 pega a maior parte, B1 passa à frente de PD-1b: destrava a imagem do Bananza e o Ocarina sem
+`EDEN_POLICY` (`AGENTS.md` 1, imagem antes de velocidade) e tira espera do Ocarina. **Derrubaria:** a linha mostrar
+download com escrita nova em quase toda entrada positiva (então é B2, com desenho próprio, e PD-1b segue primeiro).

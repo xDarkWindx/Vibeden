@@ -12,7 +12,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 | PD-1b, a thread auxiliar do draw | `aberto`: levantamento do estado compartilhado, depois o desenho | 5, passo 1 |
 | perfil de CPU sem estatísticas, nosso e do Fritchii | `aberto`: pedido ao usuário | 6 |
 | escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
-| esperas da placa (LW, AW) | `aberto`: sem desenho; depende do outro planejador | 5, passo 4 |
+| esperas da placa (LW, AW) | `aberto`: sem desenho; agora do mesmo planejador (25.2) | 5, passo 4 |
 | revisão em lote | `aberto`: nada disto passou pelo revisor | 7 |
 
 ## 1. O objetivo, em uma frase
@@ -89,8 +89,8 @@ aparece acima do ruído e não deve mais ser iniciado.
     já subi commit com `PROBLEM` por encadear o push no mesmo comando.
 11. **Subagente:** um por vez; quem roda no Sonnet não abre subagentes (`AGENTS.md` 2). Um subagente que reenvia o
     mesmo relato em laço deve ser parado. O relato dele é relato: confira no código o que for usar.
-12. **Não é só nosso:** as listas de comando escritas pela GPU (`cut`) são do outro planejador
-    (`gpu-produced-data-plan.md`). Qualquer coisa em LW passa por ele.
+12. **Um planejador só desde 2026-11-16** (`draw-path-plan.md` 25.2): as listas escritas pela GPU (`cut`,
+    `gpu-produced-data-plan.md`) e os shaders também são deste roteiro; não há com quem combinar.
 13. **Dois harnesses não compilam desde antes** (`command-list`, `gpu-contract`): não conte com eles.
 
 ## 5. O caminho, em ordem, com portão em cada passo
@@ -129,7 +129,7 @@ no nível completo (23): report por draw, palavras de uniforme, `render_enable.m
 
 **Passo 4. Esperas da placa.** São ~7 a 8,5 ms com a trás parada (23):
 - leitura de lista escrita pela GPU (8 por quadro, 2,8 ms): os recomps deixam o argumento na GPU e usam draw indireto
-  com contagem (24.1). É o maior ganho único conhecido e depende do outro planejador;
+  com contagem (24.1). É o maior ganho único conhecido; o mesmo trabalho tira o custo do `cut` no Bananza (25.2);
 - acquire forçado (4 a 5 ms): sem desenho. Primeiro saber o que são os 13 MB/s de downloads que ele entrega.
 
 **Passo 5. PD-2: segmentos de draws gravados em paralelo** a partir de fotos de estado (24.1). Só depois de PD-1b
@@ -148,7 +148,10 @@ Fritchii na sacada (37 FPS na captura). Em aberto, para a próxima rodada, num b
    mesmo ponto**. O do Fritchii fica sem nomes de função (não temos o PDB dele), mas o tempo de CPU por thread basta:
    ele diz se a trás dele fica ocupada perto dos 27 ms ou se o ganho dele está nas esperas (25.1).
 2. **FE:** uma partida `fe-play` com log (sem `cut`), para comparar os `Unmapped Device ReadBlock` de `172739`.
-3. Quando PD-1b existir: `oot-s1` e `oot-s1` com `draw_sides=parallel`, na mesma sessão, com CSV.
+3. **`cut` como padrão (25.2):** a folhagem do Ocarina com `cut` igual à do Fritchii? Sim ou não. Bananza no túnel
+   com `gpu_written_lists=cut` e `EDEN_BACK_THREAD_STATS=1` (a linha `GPU-written command lists (15.13)`, trecho
+   `cost path`, decide B1 ou B2) e uma partida sem `cut` para o custo. Pokopia com `cut`: abre e fica a 60 FPS?
+4. Quando PD-1b existir: `oot-s1` e `oot-s1` com `draw_sides=parallel`, na mesma sessão, com CSV.
 
 Perfis (`vibeden.local.psd1`, um por partida; o Ocarina sempre com `gpu_written_lists=cut`):
 `oot-play` = só `cut` (com o `split`, padrão desde 25.1); `oot-split` = igual ao `oot-play` agora;

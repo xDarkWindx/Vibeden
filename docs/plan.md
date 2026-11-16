@@ -28,7 +28,7 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | nenhum pedido aberto; o próximo vem do planejador de command lists | `inbox/coder.md` |
+| Codador | nenhum pedido aberto | `inbox/coder.md` |
 | Revisor | delta dos [B] S17-B1, S18-B3, S18-B4/B5 e Docs38-B1; depois o diff do `hwopus` 100 (`game-notes.md` G4) | `inbox/reviewer.md` |
 | Usuário (Windows) | o lote, por item, com o que cada partida precisa mostrar | `windows-pending.md`; `speed-round.md` W.2 |
 | Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |
@@ -42,7 +42,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | Decisão | Fonte |
 | --- | --- |
 | Velocidade e compatibilidade vencem arquitetura rígida; na dúvida, o rápido | `AGENTS.md` 1 e 4.1 |
-| O trabalho de desempenho e a sua ordem são do planejador de desempenho, com liberdade para ser agressivo; o outro planejador cuida das adaptações para o Zelda rodar e da refatoração rumo ao `main` (usuário, 2026-11-14) | `draw-path-plan.md` 3 |
+| **Um planejador só** (usuário, 2026-11-16: "não tem outro planejador no momento; avoque as competências de qualquer outro planejador"): desempenho, command lists escritas pela GPU, tradução de shaders, adaptações do Zelda e a refatoração rumo ao `main` são do mesmo planejador, que ordena tudo por `AGENTS.md` 1. Substitui a divisão de 2026-11-14 | `draw-path-plan.md` 25.2 |
 | Os itens de desempenho vão ao revisor **em lote, no fim**; até lá entram no `dev` como experimento declarado com padrão inerte ou como estatística. O plano pode reescrever e desacoplar da arquitetura herdada do yuzu (usuário, 2026-11-15) | `draw-path-plan.md` 7.5; `unified-memory-plan.md` |
 | **Meta de desempenho: Ocarina a 60 FPS.** As regras de processo cedem a ela: itens entram ligados por padrão no `dev` quando a conferência der zero diferença, sem esperar revisão nem A/B formal; o que quebrar volta por política (usuário, 2026-11-16) | `draw-path-plan.md` 16 |
 | Desempenho: **a reescrita do draw em paralelo passa à frente dos cortes pequenos**; o caminho em ordem, com portões, está em `performance-roadmap.md` 5 (PD-1b, perfil de CPU, esperas da placa, PD-2). Corte com teto abaixo de 3 ms por quadro não se inicia. | usuário, 2026-11-16 |

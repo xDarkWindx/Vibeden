@@ -1,16 +1,18 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-14 · `dev` no commit deste handoff · `main` em `85beb24`
+Atualizado: 2026-11-16 · `dev` no commit deste handoff · `main` em `85beb24`
 
 A ordem, o que se espera de cada papel, as decisões vigentes e o que foi retirado estão em `plan.md`. Aqui fica só o
 que a sessão seguinte do planejador precisa para continuar.
 
 ## 1. Agora
 
-- Em curso: ajuste das command lists com o codador (`inbox/coder.md`; 15.36 com 15.38). Depois: ler a entrega, diff
-  ao revisor, Ocarina na sacada com `cut` (sem as pedras?). Em seguida o custo do Bananza (~28%): filtro do Fritchii.
-- Revisor: pedido 38 (`tools/docs-check`), depois 43 (diff de V10.7) e os diffs da rodada de velocidade.
-- Desempenho: **leia `performance-roadmap.md` antes de qualquer coisa** (objetivo, estado, armadilhas, o caminho em ordem e o que pedir ao usuário). Alvo: Ocarina 20% acima do Fritchii, sem caminho por jogo. Próximo passo de código: PD-1b (`draw-path-plan.md` 24, 25). Nada do desempenho passou pelo revisor (lote no fim).
+- **Um planejador só** (usuário, 2026-11-16): desempenho, command lists, shaders e o caminho ao `main` são deste papel
+  (`plan.md` 4; `draw-path-plan.md` 25.2).
+- **Leia `performance-roadmap.md` antes de qualquer coisa.** Alvo: Ocarina ~44 FPS (Fritchii a 37 na captura, +20%),
+  sem caminho por jogo. `draw_sides=split` é padrão desde `c8dfb952`. Em curso: levantamento do estado compartilhado
+  para o desenho de PD-1b. A próxima rodada (roteiro 6) decide se a leitura de lista sem dreno (B1) passa à frente.
+- Revisor: os pedidos da caixa dele; nada do desempenho passou por ele (lote no fim).
 
 ## 2. Leia antes de agir
 
