@@ -95,7 +95,7 @@ def by_f(lst): return {e['f']: e for e in lst}
 
 class FakeSymbolizer:
     status = 'fake'
-    def load(self, images): return {id(l): 'ok: fake' for l in images if l['base'] == EXE}
+    def load(self, images, progress=None): return {id(l): 'ok: fake' for l in images if l['base'] == EXE}
     def name(self, image, rva):
         return {0x1000: 'Leaf', 0x2000: 'A', 0x3000: 'B', 0x4000: 'Rec'}.get(rva & ~0xfff) if image['base'] == EXE else None
 
@@ -297,7 +297,9 @@ class Symbols(unittest.TestCase):
         """guids: one PDB identity per candidate file, in search order: a GUID (Age AGE_EXE, what the trace records) or a
         (GUID, Age) pair; None means dbghelp cannot open it."""
         class Fake(dj.DbgHelpSymbolizer):
-            def __init__(s): s.dirs = []; s.caches = []; s.server = None; s.downloaded = 0; s.unreachable = None; s.loaded = set(); s.closed = []; s.status = ''
+            def __init__(s):
+                s.dirs = []; s.caches = []; s.server = None; s.downloaded = 0; s.unreachable = None; s.loaded = set(); s.closed = []; s.status = ''
+                s.scan_dirs = []; s.devmap = {}; s.listing = {}
             def candidates(s, name, guid=None, age=0): return ['pdb%d' % i for i in range(len(guids))] if name.endswith('vibeden.pdb') else []
             def _open(s, pdb, base, size):
                 g = guids[int(pdb[3:])]
@@ -397,9 +399,10 @@ class Symbols(unittest.TestCase):
                 sym.candidates = lambda name, guid=None, age=0: dj.DbgHelpSymbolizer.candidates(sym, name, guid, age)
                 sym._open = lambda pdb_, base, size: (GUID_EXE, AGE_EXE)
                 ims, at_ = self._images()
-                rep = sym.load(ims)
+                said = io.StringIO(); rep = sym.load(ims, dj.Progress(said))
                 dst = os.path.join(d, 'vibeden.pdb', key, 'vibeden.pdb')
                 self.assertEqual(rep[id(at_[EXE])], 'ok: ' + dst)
+                self.assertIn('downloading vibeden.pdb from the symbol server\ndownloaded vibeden.pdb (0 KiB)\n', said.getvalue())
                 with open(dst, 'rb') as f: self.assertEqual(f.read(), pdb)
                 self.assertIn('1 downloaded', sym.status)
                 self.assertEqual(sym.load(ims)[id(at_[EXE])], 'ok: ' + dst); self.assertEqual(len(seen), 1)   # second time from the cache
@@ -458,7 +461,7 @@ class Symbols(unittest.TestCase):
     def test_only_images_with_frames_are_loaded(self):
         asked = []
         class Rec(FakeSymbolizer):
-            def load(self, images): asked.extend(l['path'].rsplit('\\', 1)[-1] for l in images); return {}
+            def load(self, images, progress=None): asked.extend(l['path'].rsplit('\\', 1)[-1] for l in images); return {}
         ev = base_events() + [ev_image(PID, 0x7FFC00000000, 0x1000, '\\x\\never_sampled.dll'),
                               ev_sample(at(0), T_GPU, EXE+0x1000), ev_stack(at(0), PID, T_GPU, [EXE+0x1000, DLL+0x10]),
                               ev_sample(at(1), T_OTHER, KRN+0x40)]
@@ -468,7 +471,7 @@ class Symbols(unittest.TestCase):
     def test_download_is_the_default(self):
         got = []
         old = dj.make_symbolizer
-        dj.make_symbolizer = lambda mode, dirs, caches=(), server=None: (got.append(server), (None, 'x'))[1]
+        dj.make_symbolizer = lambda mode, dirs, caches=(), server=None, scan_dirs=(): (got.append(server), (None, 'x'))[1]
         try:
             with tempfile.TemporaryDirectory() as d:
                 f = os.path.join(d, 't.etl')
@@ -485,6 +488,121 @@ class Symbols(unittest.TestCase):
             sym, note = dj.make_symbolizer('auto', [])
             self.assertIsNone(sym); self.assertIn('not on Windows', note)
             with self.assertRaises(SystemExit): dj.make_symbolizer('on', [])
+
+class AnyProgram(unittest.TestCase):
+    """Any capture converts: the program is found without naming it, and its PDB is found where a release puts it."""
+    def test_process_with_the_most_samples_is_the_default(self):
+        out, _ = run(scenario(), target=None)
+        self.assertEqual((out['meta']['process'], out['meta']['pid']), ('vibeden.exe', PID))
+        self.assertIn('most samples', out['meta']['process_chosen_as'])
+        # another program dominates: it is the one converted, with no name given
+        ev = scenario() + [ev_sample(at(0, 50+i), T_OTHER, EXE+0x1000) for i in range(10)]
+        out, _ = run(ev, target=None)
+        self.assertEqual((out['meta']['process'], out['meta']['samples_process']), ('other.exe', 13))
+        # the idle loop and the System process never stand in for the program
+        ev = scenario() + [ev_process(4, 'System'), ev_thread(4, 31, 'k')] + [ev_sample(at(0, 70+i), 31, KRN+0x40) for i in range(20)]
+        self.assertEqual(run(ev, target=None)[0]['meta']['process'], 'vibeden.exe')
+        out, _ = run(scenario(), target='vibeden')
+        self.assertEqual(out['meta']['process_chosen_as'], "--process 'vibeden'")
+
+    def test_main_converts_a_capture_of_another_program(self):
+        ev = scenario() + [ev_sample(at(0, 50+i), T_OTHER, EXE+0x1000) for i in range(10)]
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, 't.etl'); o = os.path.join(d, 't.json')
+            with open(f, 'wb') as h: h.write(etl(ev))
+            err = sys.stderr; sys.stderr = io.StringIO()
+            try: dj.main([f, '-o', o, '--no-symbols'])
+            finally: msg = sys.stderr.getvalue(); sys.stderr = err
+            with open(o, encoding='utf-8') as h: self.assertEqual(json.load(h)['meta']['process'], 'other.exe')
+        self.assertIn('process: other.exe', msg)
+
+    def test_paths_of_the_trace_on_this_machine(self):
+        dev = {'\\Device\\HarddiskVolume4': 'E:', '\\Device\\HarddiskVolume1': 'C:'}
+        self.assertEqual(dj.dos_path('\\Device\\HarddiskVolume4\\Emu\\a.exe', dev), 'E:\\Emu\\a.exe')
+        self.assertEqual(dj.dos_path('\\Device\\HarddiskVolume40\\Emu\\a.exe', dev), None)     # not volume 4
+        self.assertEqual(dj.dos_path('\\SystemRoot\\system32\\x.sys', dev, 'C:\\Windows'), 'C:\\Windows\\system32\\x.sys')
+        self.assertEqual(dj.dos_path('\\??\\D:\\y.dll', dev), 'D:\\y.dll')
+        self.assertEqual(dj.dos_path('D:\\y.dll', {}), 'D:\\y.dll')
+        self.assertEqual(dj.exe_of('"E:\\Emu\\Fritchii\\Fritchii.exe" -g x'), 'E:\\Emu\\Fritchii\\Fritchii.exe')
+        self.assertEqual(dj.exe_of('E:\\a.exe -f'), 'E:\\a.exe')
+        self.assertEqual((dj.exe_of('a.exe'), dj.exe_of('')), (None, None))
+        m = {}
+        self.assertEqual(dj.learn_devices(m, '"E:\\Emu\\a.exe" ', ['\\Device\\HarddiskVolume1\\b.dll', '\\Device\\HarddiskVolume7\\Emu\\A.exe']),
+                         '\\Device\\HarddiskVolume7')
+        self.assertEqual(m, {'\\Device\\HarddiskVolume7': 'E:'})
+        m = {'\\Device\\HarddiskVolume7': 'F:'}           # what Windows says wins
+        self.assertIsNone(dj.learn_devices(m, '"E:\\Emu\\a.exe"', ['\\Device\\HarddiskVolume7\\Emu\\a.exe']))
+        self.assertEqual(m, {'\\Device\\HarddiskVolume7': 'F:'})
+        self.assertIsNone(dj.learn_devices({}, 'a.exe', ['\\Device\\HarddiskVolume7\\a.exe']))
+
+    def test_build_learns_the_drive_of_the_executable(self):
+        sym = Symbols()._dbghelp([GUID_EXE])
+        run(scenario(), symbolizer=sym)
+        self.assertEqual(sym.devmap, {'\\Device\\HarddiskVolume4': 'E:'})       # cmd is "E:\x\vibeden.exe"
+
+    def _real_lookup(self, ok_path, scan=()):
+        sym = Symbols()._dbghelp([])
+        sym.candidates = lambda name, guid=None, age=0: dj.DbgHelpSymbolizer.candidates(sym, name, guid, age)
+        sym.scan_dirs = list(scan); tried = []
+        def op(pdb, base, size):
+            tried.append(pdb); return (GUID_EXE, AGE_EXE) if pdb == ok_path else ('99999999-2222-3333-4444-555555555555', AGE_EXE)
+        sym._open = op
+        return sym, tried
+
+    def test_pdb_beside_the_executable(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, 'x')); pdb = os.path.join(d, 'x', 'vibeden.pdb'); open(pdb, 'w').close()
+            ims, at_ = Symbols()._images()
+            sym, tried = self._real_lookup(pdb); sym.devmap = {'\\Device\\HarddiskVolume4': d}
+            self.assertEqual(sym.load(ims)[id(at_[EXE])], 'ok: ' + pdb)
+            self.assertEqual(sym.name(at_[EXE], 0x10), 'Fn')
+            # with the device unknown, the folder of the executable is not reached
+            sym, _ = self._real_lookup(pdb)
+            self.assertEqual(sym.load(ims)[id(at_[EXE])], 'pdb not found: E:\\x\\vibeden.pdb')
+
+    def test_any_pdb_under_the_symbol_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, 'a', 'b'))
+            stale = os.path.join(d, 'a', 'eden.pdb'); good = os.path.join(d, 'a', 'b', 'Fritchii.pdb')
+            for f in (stale, good, os.path.join(d, 'notes.txt')): open(f, 'w').close()
+            ims, at_ = Symbols()._images()
+            sym, tried = self._real_lookup(good, [d])
+            self.assertEqual(sym.load(ims)[id(at_[EXE])], 'ok: ' + good)
+            self.assertEqual(tried, [stale, good])                  # the other name is still held to the GUID
+            # a folder with only a PDB of another build: refused, and said
+            sym, _ = self._real_lookup(good + '-none', [d])
+            out = sym.load(ims)[id(at_[EXE])]
+            self.assertIn('no pdb matches the trace', out); self.assertIn(good + ': guid 9999', out)
+            # the name lookup comes first: a match by name does not open the rest of the folder
+            byname = os.path.join(d, 'vibeden.pdb'); open(byname, 'w').close()
+            sym, tried = self._real_lookup(byname, [d]); sym.dirs = [d]
+            self.assertEqual((sym.load(ims)[id(at_[EXE])], tried), ('ok: ' + byname, [byname]))
+
+class ProgressOutput(unittest.TestCase):
+    class Tty(io.StringIO):
+        def isatty(self): return True
+
+    def test_pipe_gets_steps_only(self):
+        f = io.StringIO(); p = dj.Progress(f)
+        p.step('reading'); p.update('reading: 50%'); p.done('done 1 MiB'); p.done()
+        self.assertEqual(f.getvalue(), 'reading\ndone 1 MiB\n')
+
+    def test_console_rewrites_one_line(self):
+        f = self.Tty(); p = dj.Progress(f)
+        p.step('reading a long name'); p.last = 0; p.update('50%'); p.done()
+        self.assertEqual(f.getvalue(), '\rreading a long name\r50%' + ' '*16 + '\r' + ' '*3 + '\n')
+
+    def test_quiet(self):
+        f = self.Tty(); p = dj.Progress(f, enabled=False)
+        p.step('a'); p.update('b'); p.done('c')
+        self.assertEqual(f.getvalue(), '')
+
+    def test_parse_and_build_report_progress(self):
+        f = self.Tty(); p = dj.Progress(f)
+        tr = dj.Trace(); tr.parse(etl(scenario()), p)
+        dj.build(tr, None, 40, 0.0, 48, 1, True, 15.0, FakeSymbolizer(), progress=p)
+        out = f.getvalue()
+        for s in ('reading the trace: 0%', 'process: vibeden.exe, pid %d, 8 samples' % PID, 'resolving frames'): self.assertIn(s, out)
 
 class Timeline:
     """plug_a.dll is mapped at PLUG for the first second, then unloaded; plug_b.dll takes the same range at 2 s and

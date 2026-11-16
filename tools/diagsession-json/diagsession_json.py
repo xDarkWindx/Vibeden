@@ -13,11 +13,45 @@ on Windows the script resolves them through dbghelp.dll, and only when the PDB c
 GUID the trace recorded. Anywhere else, or with --no-symbols, frames stay module+0xRVA.
 See README.md for what is dropped and what the numbers mean.
 """
-import argparse, bisect, collections, json, os, struct, sys, uuid, zipfile
+import argparse, bisect, collections, json, os, struct, sys, time, uuid, zipfile
 
 DBGID_GUID = uuid.UUID('b3e675d7-2554-4f18-830b-2762732560de')
 KERNEL_MIN = 0xFFFF800000000000
 INF = float('inf')
+
+class Progress:
+    """Status on stderr while a long step runs (parse, PDB loads, downloads), so the run does not look frozen.
+    On a console one line is rewritten in place, at most ten times a second; anywhere else (a pipe, a file, a
+    test) only the start of each step and each finished download are printed. Off with --quiet."""
+    def __init__(s, stream=None, enabled=True):
+        s.f = stream if stream is not None else sys.stderr
+        s.on = enabled
+        s.tty = enabled and bool(getattr(s.f, 'isatty', lambda: False)())
+        s.last = 0.0; s.width = 0
+    def _put(s, text, final):
+        if s.tty:
+            pad = max(0, s.width - len(text)); s.width = 0 if final else len(text)
+            s.f.write('\r' + text + ' '*pad + ('\n' if final else '')); s.f.flush()
+        elif final:
+            s.f.write(text + '\n'); s.f.flush()
+    def step(s, text):
+        """A step starts: always shown."""
+        if s.on: s._put(text, not s.tty); s.last = time.monotonic()
+    def update(s, text):
+        """Inside a step: only on a console, throttled."""
+        if not s.tty: return
+        now = time.monotonic()
+        if now - s.last >= 0.1: s.last = now; s._put(text, False)
+    def done(s, text=None):
+        """Ends the rewritten line on a console; text is printed everywhere."""
+        if not s.on: return
+        if text is not None: s._put(text, True)
+        elif s.tty and s.width: s._put('', True)
+    @staticmethod
+    def size(n):
+        return '%.1f MiB' % (n/1048576.0) if n >= 1048576 else '%d KiB' % (n//1024)
+
+NO_PROGRESS = Progress(enabled=False)
 
 def wstr(d, off, end):
     e = off
@@ -46,11 +80,13 @@ class Trace:
         s.counts = collections.Counter(); s.unknown = collections.Counter()
         s.t0 = None; s.t1 = None
 
-    def parse(s, d):
+    def parse(s, d, progress=NO_PROGRESS):
         BS = struct.unpack_from('<I', d, 0)[0]
         if BS < 0x1000 or BS & (BS-1): raise SystemExit('not an ETL file (buffer size %#x)' % BS)
         if len(d) % BS: s.counts['trailing_bytes'] += len(d) % BS
-        for b in range(len(d)//BS):
+        nb = len(d)//BS
+        for b in range(nb):
+            if not b & 255: progress.update('reading the trace: %d%% (%s of %s)' % (100*b//max(nb, 1), Progress.size(b*BS), Progress.size(nb*BS)))
             base = b*BS
             end = struct.unpack_from('<I', d, base+0x30)[0]
             if end > BS: s.counts['bad_buffer'] += 1; continue
@@ -319,26 +355,39 @@ def load_summary(names, timeline, ttl, nsec, ms, tol):
         i = j + 1
     return out
 
-def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolizer=None, window=(None, None)):
+# Never the profiled program: the idle loop and the kernel's own process.
+SYSTEM_PIDS = (0, 4)
+
+def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolizer=None, window=(None, None),
+          progress=NO_PROGRESS):
+    """target: substring of the process name, or None for the process with the most samples (any program)."""
     if tr.lives is None: tr.index()
     procs = [p for v in tr.plives.values() for p in v[1]]
-    match = [p for p in procs if target.lower() in p['name'].lower()]
+    if target is None: match = [p for p in procs if p['pid'] not in SYSTEM_PIDS]
+    else: match = [p for p in procs if target.lower() in p['name'].lower()]
     if not match: raise SystemExit('process %r not found; have: %s' % (target, sorted({p['name'] for p in procs})))
     by_proc = collections.Counter(); owner = []       # per sample: (thread, process) alive at that time
-    for ts, tid, ip, cpu in tr.samples:
+    ns = len(tr.samples)
+    for i, (ts, tid, ip, cpu) in enumerate(tr.samples):
+        if not i & 0xffff: progress.update('assigning samples to threads: %d%%' % (100*i//ns))
         th = tr.thread_at(tid, ts)
         pr = tr.proc_at(th['pid'], ts) if th else None
         owner.append((th, pr)); by_proc[id(pr)] += 1
     if tr.t0 is None: raise SystemExit('no CPU samples in the trace (was the CPU Usage tool enabled?)')
-    proc = max(match, key=lambda p: by_proc[id(p)])
+    # Ties by pid, so the same capture always picks the same process.
+    proc = max(match, key=lambda p: (by_proc[id(p)], -p['pid']))
     pid = proc['pid']
+    chosen = ('the process with the most samples (no --process given)' if target is None
+              else '--process %r' % target + (' (%d processes matched; the one with the most samples)' % len(match) if len(match) > 1 else ''))
+    progress.step('process: %s, pid %d, %d samples; chosen as %s' % (proc['name'], pid, by_proc[id(proc)], chosen))
     rs = Resolver(tr, pid, symbolizer.name if symbolizer else None)
     sym_report = {}
     if symbolizer:
         # Only the images some frame of this process lands in: a process maps hundreds, and a missing PDB may be
         # fetched from the network.
         used = set(); seen = set()
-        for (ts, tid, ip, cpu), (th, pr) in zip(tr.samples, owner):
+        for i, ((ts, tid, ip, cpu), (th, pr)) in enumerate(zip(tr.samples, owner)):
+            if not i & 0xffff: progress.update('finding the modules the samples land in: %d%%' % (100*i//ns))
             if pr is not proc: continue
             for a in tr.stack(ts, tid) or (ip,):
                 if not rs.shared:
@@ -346,7 +395,9 @@ def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolize
                     seen.add(a)
                 l = rs.mod(a, ts)
                 if l is not None: used.add(id(l))
-        sym_report = symbolizer.load([l for l in rs.images() if id(l) in used])
+        if hasattr(symbolizer, 'devmap'):
+            learn_devices(symbolizer.devmap, proc['cmd'], [l['path'] for l in tr.images.get(pid, [])])
+        sym_report = symbolizer.load([l for l in rs.images() if id(l) in used], progress)
     dur = max((tr.t1 - tr.t0)/tr.perf_freq, 1e-9)
     ms = (tr.interval_100ns or 10000)/10000.0
     w0 = window[0] or 0.0; w1 = dur if window[1] is None else min(window[1], dur)
@@ -361,7 +412,9 @@ def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolize
     tstat = collections.defaultdict(lambda: {'n': 0, 'nostack': 0, 'self': collections.Counter()})
     info = {}                      # id(thread) -> thread; a reused tid is two threads
     timeline = collections.Counter(); nostack = 0; total = 0; ttl = collections.defaultdict(collections.Counter)
-    for (ts, tid, ip, cpu), (th, pr) in zip(tr.samples, owner):
+    progress.step('resolving frames' + (' (names through dbghelp)' if symbolizer else ''))
+    for i, ((ts, tid, ip, cpu), (th, pr)) in enumerate(zip(tr.samples, owner)):
+        if not i & 0x3fff: progress.update('resolving frames: %d%%' % (100*i//ns))
         if pr is not proc: continue
         k = id(th); info[k] = th
         t = (ts - tr.t0)/tr.perf_freq
@@ -443,7 +496,7 @@ def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolize
     if total and nostack*5 > total: warnings.append('%d of %d samples have no stack: call trees and inclusive numbers are incomplete' % (nostack, total))
     if not total: warnings.append('the process has no samples inside the window')
     return {
-        'meta': {'tool': 'diagsession-json', 'process': proc['name'], 'pid': pid, 'cmd': proc['cmd'],
+        'meta': {'tool': 'diagsession-json', 'process': proc['name'], 'pid': pid, 'cmd': proc['cmd'], 'process_chosen_as': chosen,
                  'duration_s': round(dur, 3), 'window_s': [round(w0, 3), round(w1, 3)], 'cpus': tr.ncpu, 'sample_interval_ms': ms,
                  'samples_all_processes': len(tr.samples), 'samples_process': total, 'samples_without_stack': nostack,
                  'process_cpu_ms': round(total*ms, 1), 'avg_cores_busy': round(total*ms/1000/wdur, 2),
@@ -473,11 +526,12 @@ class DbgHelpSymbolizer:
     """Function names through dbghelp.dll (Windows). A PDB is used only when its GUID and Age are the
     ones the trace recorded for that image (the RSDS record has both), so a rebuild after the capture, or an
     incremental link that kept the GUID, cannot mislabel frames."""
-    def __init__(s, extra_dirs=(), caches=(), server=None):
+    def __init__(s, extra_dirs=(), caches=(), server=None, scan_dirs=()):
         import ctypes
         from ctypes import wintypes as w
         s.ct = ctypes; s.dirs = list(extra_dirs); s.loaded = set(); s.status = 'dbghelp'
         s.caches = list(caches); s.server = server; s.downloaded = 0; s.unreachable = None
+        s.scan_dirs = list(scan_dirs); s.devmap = dos_devices(ctypes); s.listing = {}
         s.h = w.HANDLE(0x5D1A6)                      # any unique value: no live process is attached
         dh = s.dh = ctypes.WinDLL('dbghelp.dll', use_last_error=True)
         class SYMBOL_INFOW(ctypes.Structure):
@@ -547,7 +601,32 @@ class DbgHelpSymbolizer:
             if k not in seen and os.path.isfile(c): seen.add(k); out.append(c)
         return out
 
-    def fetch(s, name, guid, age):
+    def pdbs_in(s, d):
+        """Every .pdb under a folder the user named (--symbol-path), whatever its name; read once per run."""
+        if d not in s.listing:
+            found = []
+            for root, subs, files in os.walk(d):
+                subs.sort()
+                found += [os.path.join(root, f) for f in sorted(files) if f.lower().endswith('.pdb')]
+            s.listing[d] = found
+        return s.listing[d]
+
+    def others(s, image, name):
+        """PDBs the name lookup does not reach, for a program built elsewhere (a release of another emulator):
+        beside the executable, under the name it recorded or its own stem, then any .pdb in the --symbol-path
+        folders, renamed or in a subfolder of an unpacked archive. The GUID check still decides; this only widens
+        what is offered to it."""
+        base = name.replace('/', '\\').rsplit('\\', 1)[-1]
+        out = []
+        local = dos_path(image['path'], s.devmap)
+        if local:
+            local = local.replace('\\', os.sep)        # a no-op on Windows; lets the test run elsewhere
+            d, exe = os.path.split(local)
+            out += [os.path.join(d, base), os.path.join(d, os.path.splitext(exe)[0] + '.pdb')]
+        for d in s.scan_dirs: out += s.pdbs_in(d)
+        return out
+
+    def fetch(s, name, guid, age, progress=NO_PROGRESS):
         """Downloads one PDB from the symbol server into the first cache. Returns (path, None), or (None, why);
         why is None when downloading is off."""
         import urllib.request, urllib.error
@@ -560,43 +639,66 @@ class DbgHelpSymbolizer:
         dst = os.path.join(s.caches[0], base, key, base)
         if os.path.exists(dst): return None, 'symbol server: not asked, %s is already there' % dst
         url = '%s/%s/%s/%s' % (s.server.rstrip('/'), urllib.request.quote(base), key, urllib.request.quote(base))
+        progress.step('downloading %s from the symbol server' % base)
         try:
             req = urllib.request.Request(url, headers={'User-Agent': 'Microsoft-Symbol-Server/10.0.0.0'})
-            with urllib.request.urlopen(req, timeout=30) as r: data = r.read()
+            with urllib.request.urlopen(req, timeout=30) as r:
+                total = int(r.headers.get('Content-Length') or 0); parts = []; got = 0
+                while True:
+                    chunk = r.read(1 << 16)
+                    if not chunk: break
+                    parts.append(chunk); got += len(chunk)
+                    progress.update('downloading %s: %s%s' % (base, Progress.size(got), ' of %s (%d%%)' % (
+                        Progress.size(total), 100*got//total) if total else ''))
+                data = b''.join(parts)
         except urllib.error.HTTPError as e:
-            return None, 'symbol server: does not have it (%s)' % e.code
+            progress.done(); return None, 'symbol server: does not have it (%s)' % e.code
         except (urllib.error.URLError, OSError) as e:
             # No answer at all: do not wait once per module.
             s.unreachable = 'symbol server: unreachable (%s), not asked again in this run' % getattr(e, 'reason', e)
             s.server = None
-            return None, s.unreachable
-        if data[:27] != b'Microsoft C/C++ MSF 7.00\r\n\x1a': return None, 'symbol server: answered with something that is not a PDB'
+            progress.done(); return None, s.unreachable
+        if data[:27] != b'Microsoft C/C++ MSF 7.00\r\n\x1a':
+            progress.done(); return None, 'symbol server: answered with something that is not a PDB'
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         tmp = dst + '.part'
         with open(tmp, 'wb') as f: f.write(data)
         os.replace(tmp, dst); s.downloaded += 1
+        progress.done('downloaded %s (%s)' % (base, Progress.size(len(data))))
         return dst, None
 
-    def load(s, images):
+    def load(s, images, progress=NO_PROGRESS):
         """Loads the PDB of every image that has one on disk; returns id(image) -> outcome text."""
         rep = {}; taken = []
-        for l in images:                   # in the order given: on a shared address range the first one wins
+        progress.step('symbols: looking for the PDBs of %d module(s)' % len(images))
+        for n, l in enumerate(images):     # in the order given: on a shared address range the first one wins
             dbg = l['pdb']; base, size = l['base'], l['size']
             if not dbg: rep[id(l)] = 'no debug record in the trace'; continue
+            mod = l['path'].rsplit('\\', 1)[-1]
+            progress.update('symbols [%d/%d]: %s' % (n+1, len(images), mod))
             cands = s.candidates(dbg[2], dbg[0], dbg[1])
+            offered = {os.path.normcase(os.path.abspath(c)) for c in cands}
             # dbghelp holds one module per address range, and two images can use the same range at different times.
             clash = next((o for o in taken if base < o['base'] + o['size'] and o['base'] < base + size), None)
             if clash:
                 rep[id(l)] = 'not loaded: its address range was also used by %s, whose PDB is loaded' % clash['path']; continue
-            why = []; fetched = False
+            why = []; fetched = False; widened = False
             while True:
+                if not cands and not widened:       # nothing by the recorded name fits: other names, other folders
+                    widened = True
+                    for c in s.others(l, dbg[2]):
+                        k = os.path.normcase(os.path.abspath(c))
+                        if k not in offered and os.path.isfile(c): offered.add(k); cands.append(c)
                 if not cands and not fetched:       # nothing local fits: ask the symbol server once
                     fetched = True
-                    got, note = s.fetch(dbg[2], dbg[0], dbg[1])
+                    got, note = s.fetch(dbg[2], dbg[0], dbg[1], progress)
                     if got: cands = [got]
                     elif note: why.append(note)
                 if not cands: break
                 pdb = cands.pop(0)
+                try: sz = os.path.getsize(pdb)
+                except OSError: sz = 0
+                progress.update('symbols [%d/%d]: %s, loading %s (%s)' % (n+1, len(images), mod, os.path.basename(pdb), Progress.size(sz)))
                 try: got = s._open(pdb, base, size)
                 except OSError as e: why.append('%s: dbghelp could not load it (%s)' % (pdb, e)); continue
                 if got is not None and tuple(got) == (dbg[0], dbg[1]):
@@ -611,6 +713,7 @@ class DbgHelpSymbolizer:
                               else 'pdb not found: ' + '; '.join([dbg[2]] + why))
         s.status = 'dbghelp: %d module(s) with a matching PDB%s%s; see modules.info[].symbols' % (
             len(s.loaded), ', %d downloaded' % s.downloaded if s.downloaded else '', '; ' + s.unreachable if s.unreachable else '')
+        progress.done('symbols: %d of %d module(s) with a matching PDB' % (len(s.loaded), len(images)))
         return rep
 
     def name(s, image, rva):
@@ -625,6 +728,53 @@ DEFAULT_INSTALL = 'E:\\EmuRoms\\Emuladores\\Vibeden'
 DEFAULT_BUILD_DIRS = ['E:\\GitRepos\\Vibeden\\build\\bin', 'E:\\GitRepos\\Vibeden-pai\\build\\bin']
 
 MS_SYMBOL_SERVER = 'https://msdl.microsoft.com/download/symbols'
+
+def dos_devices(ctypes=None):
+    """{'\\Device\\HarddiskVolume4': 'C:', ...} on Windows, so the image paths of a kernel trace map to files here.
+    Empty elsewhere."""
+    if os.name != 'nt' or ctypes is None: return {}
+    out = {}; buf = ctypes.create_unicode_buffer(1024)
+    q = ctypes.WinDLL('kernel32', use_last_error=True).QueryDosDeviceW
+    for c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ':
+        if q(c + ':', buf, len(buf)): out[buf.value] = c + ':'
+    return out
+
+def exe_of(cmd):
+    """Executable of a command line, when it is an absolute path with a drive letter; else None."""
+    cmd = (cmd or '').strip()
+    if cmd.startswith('"'):
+        e = cmd.find('"', 1); exe = cmd[1:e] if e > 0 else ''
+    else: exe = cmd.split(' ', 1)[0]
+    return exe if len(exe) > 3 and exe[1] == ':' and exe[2] == '\\' else None
+
+def learn_devices(devmap, cmd, paths):
+    """The trace names images by kernel device (\\Device\\HarddiskVolume4\\...) and the process command line by
+    drive letter (E:\\...). When one image is the executable of the command line, the pair says which device is that
+    drive, also where QueryDosDevice is not available or the volumes were renumbered since the capture. A device
+    already known keeps its letter. Returns the device learned, or None."""
+    exe = exe_of(cmd)
+    if not exe: return None
+    tail = exe[2:].lower()
+    for p in paths:
+        if p.lower().endswith(tail) and p.startswith('\\Device\\'):
+            dev = p[:len(p) - len(tail)]
+            if dev and dev not in devmap: devmap[dev] = exe[:2]; return dev
+            return None
+    return None
+
+def dos_path(path, devmap, sysroot=None):
+    """Path of a kernel trace (\\Device\\HarddiskVolumeN\\..., \\SystemRoot\\..., \\??\\C:\\...) as a path on this
+    machine, or None when it cannot be mapped."""
+    if len(path) > 2 and path[1] == ':' and path[2] == '\\': return path
+    if path.startswith('\\??\\'): return dos_path(path[4:], devmap, sysroot)
+    low = path.lower()
+    if low.startswith('\\systemroot\\'):
+        root = sysroot if sysroot is not None else os.environ.get('SystemRoot')
+        return root + path[len('\\SystemRoot'):] if root else None
+    best = None
+    for dev, letter in devmap.items():
+        if low.startswith(dev.lower() + '\\') and (best is None or len(dev) > len(best[0])): best = (dev, letter)
+    return best[1] + path[len(best[0]):] if best else None
 
 def symbol_key(guid, age):
     """Folder name a symbol server uses for one PDB build: the GUID as 32 hex digits, then the age in hex."""
@@ -643,14 +793,14 @@ def symbol_dirs(extra, install, build_dirs=()):
         if os.path.isdir(sym): dirs += sorted(os.path.join(sym, d) for d in os.listdir(sym) if os.path.isdir(os.path.join(sym, d)))
     return dirs + list(build_dirs)
 
-def make_symbolizer(mode, dirs, caches=(), server=None):
+def make_symbolizer(mode, dirs, caches=(), server=None, scan_dirs=()):
     """mode: 'auto' (dbghelp when on Windows), 'on' (required), 'off'. Returns (symbolizer, note)."""
     if mode == 'off': return None, 'off (--no-symbols): frames are module+0xRVA'
     if os.name != 'nt':
         if mode == 'on': raise SystemExit('--symbols needs Windows (dbghelp.dll)')
         return None, 'off (not on Windows, no dbghelp.dll): frames are module+0xRVA'
     try:
-        return DbgHelpSymbolizer(dirs, caches, server), None
+        return DbgHelpSymbolizer(dirs, caches, server, scan_dirs), None
     except OSError as e:
         if mode == 'on': raise SystemExit('dbghelp.dll unavailable: %s' % e)
         return None, 'off (dbghelp.dll unavailable: %s): frames are module+0xRVA' % e
@@ -659,14 +809,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('input', help='.diagsession or .etl')
     ap.add_argument('-o', '--output', help='default: <input>.json next to the input')
-    ap.add_argument('--process', default='vibeden', help='substring of the process name (default: vibeden)')
+    ap.add_argument('--process', help='substring of the process name; default: the process with the most samples')
     ap.add_argument('--top', type=int, default=40, help='length of the top lists')
     ap.add_argument('--from-s', type=float, help='profile only samples from this second of the capture')
     ap.add_argument('--to-s', type=float, help='profile only samples up to this second of the capture')
     g = ap.add_mutually_exclusive_group()
     g.add_argument('--symbols', dest='symbols', action='store_const', const='on', default='auto', help='fail if dbghelp is unavailable')
     g.add_argument('--no-symbols', dest='symbols', action='store_const', const='off')
-    ap.add_argument('--symbol-path', action='append', default=[], help='extra folder with PDBs (repeatable)')
+    ap.add_argument('--symbol-path', action='append', default=[],
+                    help='extra folder with PDBs (repeatable); any .pdb in it or its subfolders is tried, whatever its name')
     ap.add_argument('--symbol-cache', action='append', default=[],
                     help='symbol server cache folder (<pdb>\\<GUID+age>\\...), repeatable and tried before the default, '
                          "which is Visual Studio's %%TEMP%%\\SymbolCache")
@@ -680,7 +831,9 @@ def main(argv=None):
     ap.add_argument('--grain', type=int, default=1, help='round RVAs down to this power of two (unsymbolized grouping)')
     ap.add_argument('--deviation-pct', type=float, default=15.0, help='report only seconds this far from the median load')
     ap.add_argument('--no-thread-trees', action='store_true')
+    ap.add_argument('--quiet', action='store_true', help='no progress on stderr (the final summary and warnings stay)')
     a = ap.parse_args(argv)
+    pg = Progress(enabled=not a.quiet)
     if a.grain < 1 or a.grain & (a.grain-1): ap.error('--grain must be a power of two')
     if a.deviation_pct <= 0 or a.min_pct < 0 or a.top < 1: ap.error('--deviation-pct must be > 0, --min-pct >= 0, --top >= 1')
     tr = Trace()
@@ -688,13 +841,19 @@ def main(argv=None):
         z = zipfile.ZipFile(a.input)
         etls = [n for n in z.namelist() if n.lower().endswith('.etl')]
         if not etls: raise SystemExit('no .etl inside package')
-        for n in etls: tr.parse(z.read(n))
+        for n in etls:
+            pg.step('reading %s (%s)' % (n, Progress.size(z.getinfo(n).file_size)))
+            tr.parse(z.read(n), pg)
     else:
-        tr.parse(open(a.input, 'rb').read())
+        pg.step('reading %s (%s)' % (a.input, Progress.size(os.path.getsize(a.input))))
+        tr.parse(open(a.input, 'rb').read(), pg)
+    pg.done()
     sym, note = make_symbolizer(a.symbols, symbol_dirs(a.symbol_path, a.install_dir, DEFAULT_BUILD_DIRS),
-                                a.symbol_cache + default_caches(), MS_SYMBOL_SERVER if a.download_symbols else None)
+                                a.symbol_cache + default_caches(), MS_SYMBOL_SERVER if a.download_symbols else None,
+                                a.symbol_path)
     out = build(tr, a.process, a.top, a.min_pct, a.max_depth, a.grain, not a.no_thread_trees, a.deviation_pct,
-                sym, (a.from_s, a.to_s))
+                sym, (a.from_s, a.to_s), pg)
+    pg.done()
     if note: out['meta']['symbols'] = note
     out['meta']['parse'] = {'events': dict(tr.counts), 'events_lost': tr.events_lost, 'buffers_lost': tr.buffers_lost,
                             'clock': tr.clock, 'ignored_kernel_hooks': {hex(k): v for k, v in tr.unknown.most_common(12)}}

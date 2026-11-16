@@ -12,25 +12,34 @@ On the Windows machine, so that function names are resolved:
 python tools\diagsession-json\diagsession_json.py Report.diagsession
 ```
 
+Any capture converts, whatever program was profiled (Vibeden, another emulator, anything): with no `--process`, the
+process with the most samples is the one converted (never the idle loop or `System`), and `meta.process_chosen_as` says
+how it was picked. Names come from the PDB when one matches; without it every frame is `module+0xRVA` and the rest of
+the file (threads, modules, load, trees) is the same.
+
 It writes `Report.json` next to the input and prints one line with the process, the sample count and the state of the
 symbols, followed by one `warning:` line for anything that makes the numbers less reliable (also in `meta.warnings`).
+While it runs it shows what it is doing on stderr: reading the trace, the process chosen, each PDB being looked up or
+loaded and each download from the symbol server with its size. On a console the line is rewritten in place with
+percentages; in a pipe or a file only the start of each step. `--quiet` turns it off.
 Send the JSON. The script is one file with no imports beyond the standard library, so a copy outside the tree works. The raw `.diagsession` also works in the cloud, but there every frame is `module+0xRVA`.
 
 | Option | Effect |
 | --- | --- |
 | `-o FILE` | output path (`-` for stdout) |
-| `--process NAME` | substring of the process name; default `vibeden`. With several matches, the one with most samples |
+| `--process NAME` | substring of the process name; default: the process with the most samples. With several matches, the one with most samples |
 | `--from-s A --to-s B` | profile only the samples in `[A, B)` seconds of the capture, to keep one regime (see `load_over_time`) |
 | `--no-thread-trees` | drop the per-thread call trees, the largest part of the file |
 | `--min-pct P` | prune call tree nodes below `P`% (default 0.5) |
 | `--top N` | length of the top lists (default 40) |
 | `--deviation-pct P` | a second enters `load_over_time.deviations` when it is `P`% away from the median (default 15) |
 | `--symbols` / `--no-symbols` | require dbghelp (fail without it) / never resolve names. Default: resolve when on Windows |
-| `--symbol-path DIR` | extra folder with PDBs, repeatable |
+| `--symbol-path DIR` | extra folder with PDBs, repeatable. Looked up by the recorded name first; if that finds none that matches, **any** `.pdb` in the folder and its subfolders is tried (a release's renamed PDB, an unpacked symbols archive) |
 | `--symbol-cache DIR` | symbol server cache (`<pdb>\<GUID+age>\...`), repeatable, tried before the default: Visual Studio's `%TEMP%\SymbolCache` |
 | `--no-download-symbols` | never use the network. By default, a PDB with no matching local copy is fetched from the Microsoft symbol server into the first cache folder |
 | `--install-dir DIR` | emulator install folder, searched for PDBs together with its `symbols\<tree>` subfolders; default `E:\EmuRoms\Emuladores\Vibeden` |
 | `--grain N` | round unresolved RVAs down to a power of two, to group addresses of one function by hand |
+| `--quiet` | no progress on stderr; the final summary and warnings stay |
 
 ## What is in the JSON
 
@@ -62,9 +71,14 @@ owner with no start event), the switch is placed at the first event that shows t
 
 ## What it does not show
 
-- **Function names without the matching PDB.** Candidates are the path the executable recorded (the build folder), the
-  `--symbol-path` folders, the install folder with `symbols\<tree>` and, last, the build outputs
-  `E:\GitRepos\Vibeden\build\bin` and `E:\GitRepos\Vibeden-pai\build\bin`. Each is opened and used only when its GUID equals
+- **Function names without the matching PDB.** Candidates, by the name the executable recorded: the path it recorded (the
+  build folder), the `--symbol-path` folders, the install folder with `symbols\<tree>`, the build outputs
+  `E:\GitRepos\Vibeden\build\bin` and `E:\GitRepos\Vibeden-pai\build\bin`, and the symbol server caches. When none of
+  them matches, for a program built elsewhere: the folder of the executable itself (the recorded PDB name and
+  `<executable>.pdb`), then any `.pdb` under the `--symbol-path` folders, then the symbol server. The trace names
+  images by kernel device (`\Device\HarddiskVolume4\...`); the device is mapped to a drive letter by Windows
+  (`QueryDosDevice`) and, failing that, by the process command line (`meta.cmd`, which has the letter) matched against
+  the executable's own image path. Each is opened and used only when its GUID equals
   the one the trace recorded for the image, so a stale copy is skipped and the next one tried. When none matches (the
   tree was rebuilt and redeployed after the capture), the module stays `module+0xRVA` and `modules.info[].symbols` lists
   what was tried. Windows modules (`ntdll.dll`, `kernel32.dll`, the kernel) get their names from a symbol server cache: the PDBs
