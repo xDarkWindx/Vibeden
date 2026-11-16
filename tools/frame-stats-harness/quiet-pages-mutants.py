@@ -69,7 +69,7 @@ MUTATIONS = {
     "empty-batch-true": ("        if (ranges.empty()) {\n            return false;\n        }\n        FullFence();", "        FullFence();"),
     "empty-range-true": ("    [[nodiscard]] bool AllQuietNoFence(std::uint64_t address, std::uint64_t size) const {\n        if (size == 0) {\n            return false;",
                          "    [[nodiscard]] bool AllQuietNoFence(std::uint64_t address, std::uint64_t size) const {\n        if (size == 0) {\n            return true;"),
-    "cleared-count-all-mask": ("return static_cast<std::uint64_t>(std::popcount(before & mask));", "return static_cast<std::uint64_t>(std::popcount(mask));"),
+    "cleared-count-all-mask": ("return static_cast<std::uint64_t>(std::popcount(before & mask));", "return static_cast<std::uint64_t>(std::popcount(before | mask));"),
     "set-count-conflict-counted": ("        Add(bits_set, set);\n        return true;", "        Add(bits_set, set);\n        Add(conflicts, 1);\n        return true;"),
 }
 

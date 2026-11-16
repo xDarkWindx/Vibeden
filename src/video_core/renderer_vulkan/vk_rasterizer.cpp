@@ -43,6 +43,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/diag_skip.h"
 #include "video_core/draw_shortcuts.h"
+#include "video_core/quiet_pages.h"
 #include "video_core/health.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/renderer_vulkan/blit_image.h"
@@ -79,6 +80,17 @@ using VideoCommon::ImageViewType;
 
 
 namespace {
+/// docs/draw-path-plan.md 20.1: the pages a range touches, as a range. The quiet bit speaks for a whole page, so the
+/// classification that sets it asks each cache about the whole page; an empty range stays empty (nothing to invalidate).
+std::pair<DAddr, std::size_t> PageRange(DAddr addr, std::size_t size) {
+    if (size == 0) {
+        return {addr, 0};
+    }
+    constexpr u64 page = VideoCommon::QuietPages::PageSize;
+    const DAddr begin = addr & ~(page - 1);
+    return {begin, static_cast<std::size_t>(((addr + size + page - 1) & ~(page - 1)) - begin)};
+}
+
 struct DrawParams {
     u32 base_instance;
     u32 num_instances;
@@ -303,6 +315,16 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     // outlive both caches.
     pipeline_cache.SetFrameStats(&gpu.FrameStats());
     texture_cache.SetFrameStats(&gpu.FrameStats());
+    // docs/draw-path-plan.md 20.1: the quiet-bit map of the invalidation readers and the arming sites of the caches. Created
+    // before any cache is used; with `off` nothing is allocated and every hook is one test of a null pointer.
+    VideoCommon::BeginSessionQuietPages(Core::Policy::Session().quiet_invalidations_on);
+    if (Core::Policy::Session().quiet_invalidations_on) {
+        LOG_INFO(Render_Vulkan,
+                 "[QuietInvalidations] quiet_invalidations=on: a FlushCaching batch or an inline upload whose 4 KiB pages all "
+                 "carry the quiet bit is not given to the caches and takes none of their locks; the bits are set after a "
+                 "locked pass found nothing to do and cleared by every site that can make an invalidation do something "
+                 "(docs/draw-path-plan.md 20.1)");
+    }
     // docs/draw-path-plan.md 16.1: a diagnostic that removes the GPU's work to read the ceiling of the frame rate. Read
     // once; with `off` nothing is said and nothing below this line runs differently.
     diag_skip = static_cast<VideoCommon::DiagSkip::Mode>(Core::Policy::Session().diag_skip);
@@ -1378,6 +1400,13 @@ void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::Cache
 
 void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::size_t>> sequences) {
     VideoCommon::BackStats::CountInvalidations(VideoCommon::BackStats::shared.flush_caching, sequences);
+    // docs/draw-path-plan.md 20.1 (policy quiet_invalidations), the reader: every page of every range carries the quiet bit
+    // ("an invalidation of this page changes nothing in any cache") and no entry waits for its removal: no lock, no cache. The
+    // map is null with the policy off. Guest memory was written before this call, and AllQuiet fences before it looks.
+    VideoCommon::QuietPages* const quiet_pages = VideoCommon::SessionQuietPages();
+    if (quiet_pages != nullptr && quiet_pages->AllQuiet(sequences) && !pipeline_cache.HasPendingRemovals()) {
+        return;
+    }
     // V10.3 item 4 (docs/speed-round.md), statistics only: whether the batch marked an image (the bank generation
     // moves only then under this lock) and whether a range lies on a registered buffer.
     // V10.7: only for the full line of the flush caching batches (group held).
@@ -1385,16 +1414,21 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
                                                       VideoCommon::BackStatsSelection::Level::Full);
     bool texture_changed = false;
     bool buffer_touched = false;
-    // docs/draw-path-plan.md 18.2 item 5 (ID-0), statistics only: what each cache would find in the batch, asked before
-    // the cache is told. Declared interference: these queries run under the locks the batch takes anyway.
+    // docs/draw-path-plan.md 18.2 item 5 (ID-0) and 20.1: what each cache would find in the batch's pages, asked before the
+    // cache is told, under the locks the batch takes anyway. With the statistics it is the ID-0 line; with the policy on it
+    // is the setter: the epoch is read BEFORE the first cache is asked, and a batch no cache has anything in sets its bits
+    // after the last one (QuietPages::SetBatch). Declared interference of the statistics: these queries.
+    const bool classify = stats || quiet_pages != nullptr;
+    const u64 quiet_epoch = quiet_pages != nullptr ? quiet_pages->Epoch() : 0;
     VideoCommon::DrawShortcuts::QuietProbe quiet{};
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
         lock_timer.Acquired();
-        if (stats) {
+        if (classify) {
             for (const auto& [addr, size] : sequences) {
-                if (texture_cache.WriteMemoryWouldMark(addr, size)) {
+                const auto [page_addr, page_size] = PageRange(addr, size);
+                if (page_size != 0 && texture_cache.WriteMemoryWouldMark(page_addr, page_size)) {
                     quiet.image = true;
                     break;
                 }
@@ -1418,9 +1452,13 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
                 }
             }
         }
-        if (stats) {
+        if (classify) {
             for (const auto& [addr, size] : sequences) {
-                const auto impact = buffer_cache.ClassifyWrite(addr, size);
+                const auto [page_addr, page_size] = PageRange(addr, size);
+                if (page_size == 0) {
+                    continue;
+                }
+                const auto impact = buffer_cache.ClassifyWrite(page_addr, page_size);
                 quiet.buffer_gpu_modified |= impact == BufferCache::WriteImpact::GpuModified;
                 quiet.buffer_armed |= impact == BufferCache::WriteImpact::Armed;
             }
@@ -1434,14 +1472,22 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
                                               std::exchange(VideoCommon::BackStats::flush_batch_origins, u8{0}),
                                               texture_changed, buffer_touched);
     }
-    if (stats) {
+    if (classify) {
         for (const auto& [addr, size] : sequences) {
-            quiet.query |= query_cache.AnyQueryIn(addr, size);
+            const auto [page_addr, page_size] = PageRange(addr, size);
+            if (page_size != 0) {
+                quiet.query |= query_cache.AnyQueryIn(page_addr, page_size);
+            }
         }
         quiet.shader = pipeline_cache.AnyEntryOnPages(sequences);
-        VideoCommon::DrawShortcuts::NoteQuiet(VideoCommon::BackStats::shared.quiet_invalidations,
-                                              VideoCommon::DrawShortcuts::QuietKind::FlushBatch,
-                                              VideoCommon::DrawShortcuts::ClassifyQuiet(quiet));
+        const auto first = VideoCommon::DrawShortcuts::ClassifyQuiet(quiet);
+        if (stats) {
+            VideoCommon::DrawShortcuts::NoteQuiet(VideoCommon::BackStats::shared.quiet_invalidations,
+                                                  VideoCommon::DrawShortcuts::QuietKind::FlushBatch, first);
+        }
+        if (quiet_pages != nullptr && first == VideoCommon::DrawShortcuts::FirstChange::None) {
+            quiet_pages->SetBatch(quiet_epoch, sequences);
+        }
     }
     for (const auto& [addr, size] : sequences) {
         query_cache.InvalidateRegion(addr, size);
@@ -1815,17 +1861,27 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
         const char* const value = std::getenv("EDEN_INLINE_DEFER");
         return value != nullptr && (value[0] == '1' || value[0] == '2') ? value[0] - '0' : 0;
     }();
-    // docs/draw-path-plan.md 18.2 item 5 (ID-0), statistics only: what each cache finds in this range, asked before it is
-    // told; only the path that tells every cache here (EDEN_INLINE_DEFER unset). Declared interference: the queries run
-    // under the locks the upload takes anyway.
+    // docs/draw-path-plan.md 20.1 (policy quiet_invalidations), the reader: every page of the range carries the quiet bit and
+    // no shader entry waits for its removal: the caches are not told. Only the path that tells every cache here
+    // (EDEN_INLINE_DEFER unset). The guest words were written above; AllQuiet fences before it looks.
+    VideoCommon::QuietPages* const quiet_pages = defer == 0 ? VideoCommon::SessionQuietPages() : nullptr;
+    if (quiet_pages != nullptr && quiet_pages->AllQuiet(*cpu_addr, copy_size) && !pipeline_cache.HasPendingRemovals()) {
+        return;
+    }
+    // docs/draw-path-plan.md 18.2 item 5 (ID-0) and 20.1: what each cache finds in the range's pages, asked before it is told,
+    // under the locks the upload takes anyway; with the policy on, the setter (the epoch is read before the first cache is
+    // asked). Declared interference of the statistics: these queries.
     const bool quiet_stats = defer == 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
                                                                        VideoCommon::BackStatsSelection::Level::Full);
+    const auto [page_addr, page_size] = PageRange(*cpu_addr, copy_size);
+    const bool classify = (quiet_stats || quiet_pages != nullptr) && page_size != 0;
+    const u64 quiet_epoch = quiet_pages != nullptr ? quiet_pages->Epoch() : 0;
     VideoCommon::DrawShortcuts::QuietProbe quiet{};
     bool uploaded;
     {
         std::unique_lock<std::recursive_mutex> lock{buffer_cache.mutex};
-        if (quiet_stats) {
-            const auto impact = buffer_cache.ClassifyWrite(*cpu_addr, copy_size);
+        if (classify) {
+            const auto impact = buffer_cache.ClassifyWrite(page_addr, page_size);
             quiet.buffer_gpu_modified = impact == BufferCache::WriteImpact::GpuModified;
             quiet.buffer_armed = impact == BufferCache::WriteImpact::Armed;
         }
@@ -1834,8 +1890,8 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
             buffer_cache.WriteMemory(*cpu_addr, copy_size);
         }
     }
-    if (quiet_stats) {
-        quiet.query = query_cache.AnyQueryIn(*cpu_addr, copy_size);
+    if (classify) {
+        quiet.query = query_cache.AnyQueryIn(page_addr, page_size);
     }
     // Pending query results must not land over the new words later: drop them now.
     query_cache.InvalidateRegion(*cpu_addr, copy_size);
@@ -1849,15 +1905,20 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     }
     {
         std::scoped_lock lock_texture{texture_cache.mutex};
-        quiet.image = quiet_stats && texture_cache.WriteMemoryWouldMark(*cpu_addr, copy_size);
+        quiet.image = classify && texture_cache.WriteMemoryWouldMark(page_addr, page_size);
         texture_cache.WriteMemory(*cpu_addr, copy_size);
     }
-    if (quiet_stats) {
+    if (classify) {
         const std::pair<DAddr, std::size_t> range{*cpu_addr, copy_size};
         quiet.shader = pipeline_cache.AnyEntryOnPages(std::span{&range, 1});
-        VideoCommon::DrawShortcuts::NoteQuiet(VideoCommon::BackStats::shared.quiet_invalidations,
-                                              VideoCommon::DrawShortcuts::QuietKind::InlineUpload,
-                                              VideoCommon::DrawShortcuts::ClassifyQuiet(quiet));
+        const auto first = VideoCommon::DrawShortcuts::ClassifyQuiet(quiet);
+        if (quiet_stats) {
+            VideoCommon::DrawShortcuts::NoteQuiet(VideoCommon::BackStats::shared.quiet_invalidations,
+                                                  VideoCommon::DrawShortcuts::QuietKind::InlineUpload, first);
+        }
+        if (quiet_pages != nullptr && first == VideoCommon::DrawShortcuts::FirstChange::None) {
+            quiet_pages->SetBatch(quiet_epoch, std::span{&range, 1});
+        }
     }
     if (uploaded || defer == 0) {
         pipeline_cache.InvalidateRegion(*cpu_addr, copy_size);
