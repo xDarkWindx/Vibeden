@@ -208,10 +208,10 @@ MUTATIONS = [
     ("dsk-what-draws-wrong", DSK, r'return "Draw and DrawIndirect return at entry";', 'return "Draw returns at entry";'),
     # draw_shortcuts (docs/draw-path-plan.md 18.2), the registry entry and the projection.
     ("dsc-default-off", REGISTRY, r'kDrawShortcutsModes, 0,', 'kDrawShortcutsModes, 1,'),
-    ("dsc-on-classified-compat", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\},\n    \{"off", "compat", ""\},\n\}\};\ninline constexpr std::array<Machine::Entry, 23>', '{"on", "compat", ""},\n    {"off", "compat", ""},\n}};\ninline constexpr std::array<Machine::Entry, 23>'),
+    ("dsc-on-classified-compat", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\},\n    \{"off", "compat", ""\},\n\}\};\ninline constexpr std::array<Machine::Entry, 24>', '{"on", "compat", ""},\n    {"off", "compat", ""},\n}};\ninline constexpr std::array<Machine::Entry, 24>'),
     ("dsc-projection-inverted", REGISTRY, r'resolution\.selected\[20\]\.mode == 0', 'resolution.selected[20].mode == 1'),
     ("dsc-projection-reads-diag-skip", REGISTRY, r'resolution\.selected\[20\]\.mode == 0', 'resolution.selected[19].mode == 0'),
-    ("dsc-mode-order-swapped", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\},\n    \{"off", "compat", ""\},\n\}\};\ninline constexpr std::array<Machine::Entry, 23>', '{"off", "compat", ""},\n    {"on", "experimental", "new default; A/B against off owed before main"},\n}};\ninline constexpr std::array<Machine::Entry, 23>'),
+    ("dsc-mode-order-swapped", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\},\n    \{"off", "compat", ""\},\n\}\};\ninline constexpr std::array<Machine::Entry, 24>', '{"off", "compat", ""},\n    {"on", "experimental", "new default; A/B against off owed before main"},\n}};\ninline constexpr std::array<Machine::Entry, 24>'),
     # guest_counter_read (docs/draw-path-plan.md 19.1), the registry entry and the projection.
     ("gcr-default-fenced", REGISTRY, r'kGuestCounterReadModes, 0,', 'kGuestCounterReadModes, 1,'),
     ("gcr-plain-classified-compat", REGISTRY, r'\{"plain", "experimental", "new default; A/B against fenced owed before main"\},', '{"plain", "compat", ""},'),
@@ -223,6 +223,11 @@ MUTATIONS = [
     ("qin-on-classified-compat", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\},\n    \{"off", "compat", ""\},\n\}\};\n// docs/draw-path-plan.md 18.2', '{"on", "compat", ""},\n    {"off", "compat", ""},\n}};\n// docs/draw-path-plan.md 18.2'),
     ("qin-projection-inverted", REGISTRY, r'resolution\.selected\[22\]\.mode == 0', 'resolution.selected[22].mode == 1'),
     ("qin-projection-reads-guest-counter", REGISTRY, r'resolution\.selected\[22\]\.mode == 0', 'resolution.selected[21].mode == 0'),
+    # ring_shortcuts (docs/draw-path-plan.md 23), the registry entry and the projection.
+    ("rsh-default-off", REGISTRY, r'kRingShortcutsModes, 0,', 'kRingShortcutsModes, 1,'),
+    ("rsh-on-classified-compat", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\},\n    \{"off", "compat", ""\},\n\}\};\n// docs/draw-path-plan.md 20.1', '{"on", "compat", ""},\n    {"off", "compat", ""},\n}};\n// docs/draw-path-plan.md 20.1'),
+    ("rsh-projection-inverted", REGISTRY, r'resolution\.selected\[23\]\.mode == 0', 'resolution.selected[23].mode == 1'),
+    ("rsh-projection-reads-quiet", REGISTRY, r'resolution\.selected\[23\]\.mode == 0', 'resolution.selected[22].mode == 0'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),

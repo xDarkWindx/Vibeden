@@ -67,9 +67,13 @@ const std::string held_answer_text =
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
-// The twenty-third (docs/draw-path-plan.md 20.1, quiet_invalidations) at its default (on) is the last on every line.
+// The twenty-fourth (docs/draw-path-plan.md 23, ring_shortcuts) at its default (on) is the last on every line.
+const std::string ring_shortcuts_text = "experimental: new default; A/B against off owed before main; boundary: process)";
+const std::string ring_shortcuts_default = ", ring_shortcuts=on (origin: default; " + ring_shortcuts_text;
+// The twenty-third (docs/draw-path-plan.md 20.1, quiet_invalidations) at its default (on) comes before it.
 const std::string quiet_invalidations_text = "experimental: new default; A/B against off owed before main; boundary: process)";
-const std::string quiet_invalidations_default = ", quiet_invalidations=on (origin: default; " + quiet_invalidations_text;
+const std::string quiet_invalidations_default =
+    ", quiet_invalidations=on (origin: default; " + quiet_invalidations_text + ring_shortcuts_default;
 // The twenty-second (docs/draw-path-plan.md 19.1, guest_counter_read) at its default (plain) comes before it.
 const std::string guest_counter_text = "experimental: new default; A/B against fenced owed before main; boundary: process)";
 const std::string guest_counter_default =
@@ -1298,7 +1302,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 23);
+    CHECK(P::kEntries.size() == 24);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -1547,14 +1551,15 @@ TEST_CASE("policy quiet_invalidations: on by default, off selectable, said in th
         CHECK(s.resolution.selected[22].origin == M::Origin::Policy);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", quiet_invalidations=off (origin: EDEN_POLICY; compat; boundary: process)"));
+        CHECK(lines[0].text.ends_with(", quiet_invalidations=off (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      ring_shortcuts_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "quiet_invalidations=on"}});
         CHECK(s.quiet_invalidations_on);
         CHECK(s.resolution.selected[22].origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", quiet_invalidations=on (origin: EDEN_POLICY; " +
-                                                             quiet_invalidations_text));
+                                                             quiet_invalidations_text + ring_shortcuts_default));
     }
     for (const char* raw : {"quiet_invalidations=On", "quiet_invalidations=", "quiet_invalidations=1",
                             "quiet_invalidations=auto", "quiet_invalidations=off,quiet_invalidations=on"}) {
@@ -1572,6 +1577,47 @@ TEST_CASE("policy quiet_invalidations: on by default, off selectable, said in th
     CHECK(P::kEntries[22].default_mode == 0);
     CHECK(P::kEntries[22].alias.empty());
     CHECK(P::kEntries[22].parse_alias == nullptr);
+}
+
+TEST_CASE("policy ring_shortcuts: on by default, off selectable, said in the effective line; no alias", "[policy-pure]") {
+    // docs/draw-path-plan.md 23 (RR1): "off" does the three register-write cuts of the back thread as before.
+    CHECK(Resolve().ring_shortcuts_on);
+    CHECK(Resolve().resolution.selected[23].origin == M::Origin::Default);
+    CHECK(Resolve().resolution.selected[23].mode == 0);
+    CHECK(Resolve().quiet_invalidations_on);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "ring_shortcuts=off"}});
+        CHECK_FALSE(s.ring_shortcuts_on);
+        CHECK(s.quiet_invalidations_on);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[23].origin == M::Origin::Policy);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", ring_shortcuts=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "ring_shortcuts=on"}});
+        CHECK(s.ring_shortcuts_on);
+        CHECK(s.resolution.selected[23].origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", ring_shortcuts=on (origin: EDEN_POLICY; " +
+                                                             ring_shortcuts_text));
+    }
+    for (const char* raw : {"ring_shortcuts=On", "ring_shortcuts=", "ring_shortcuts=1", "ring_shortcuts=auto",
+                            "ring_shortcuts=off,ring_shortcuts=on"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        // An invalid value keeps the default (on), with an error.
+        CHECK(s.ring_shortcuts_on);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[23].name == "ring_shortcuts");
+    CHECK(P::kEntries[23].modes.size() == 2);
+    CHECK(P::kEntries[23].modes[0].name == "on");
+    CHECK(P::kEntries[23].modes[1].name == "off");
+    CHECK(P::kEntries[23].default_mode == 0);
+    CHECK(P::kEntries[23].alias.empty());
+    CHECK(P::kEntries[23].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {

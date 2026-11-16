@@ -257,6 +257,18 @@ inline constexpr std::array<Machine::Mode, 2> kGuestCounterReadModes{{
     {"plain", "experimental", "new default; A/B against fenced owed before main"},
     {"fenced", "compat", ""},
 }};
+// docs/draw-path-plan.md 23 (RR1, ring_shortcuts): three cuts in what the back thread does for register writes. "on" (the
+// default): a macro write to a method that executes nothing is applied by the short path the writes outside macros already
+// have (shadow RAM and dirty flags, no virtual call and no switch); the single-word constant buffer writes keep the
+// translation of the current page and do not add a range to the invalidation accumulator when the quiet bit of its device
+// page is set (video_core/quiet_pages.h); the per-draw report is built with a capture small enough for the library's
+// inline callable storage. "off" does all of it as before. With the full statistics level of the group held the quiet skip
+// of the constant buffer also runs the locked classification and counts a disagreement. Read once when the engine and the
+// memory manager are built; the OpenGL and null backends do not read it. No alias.
+inline constexpr std::array<Machine::Mode, 2> kRingShortcutsModes{{
+    {"on", "experimental", "new default; A/B against off owed before main"},
+    {"off", "compat", ""},
+}};
 // docs/draw-path-plan.md 20.1 (quiet_invalidations): invalidations that change nothing in any cache. "on" (the default) keeps
 // one bit per 4 KiB device page, "an invalidation of this page does nothing" (video_core/quiet_pages.h); the batches of
 // FlushCaching and the inline uploads whose pages all carry it return without taking the texture and buffer cache locks, and
@@ -278,7 +290,7 @@ inline constexpr std::array<Machine::Mode, 2> kDrawShortcutsModes{{
     {"on", "experimental", "new default; A/B against off owed before main"},
     {"off", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 23> kEntries{{
+inline constexpr std::array<Machine::Entry, 24> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -316,6 +328,7 @@ inline constexpr std::array<Machine::Entry, 23> kEntries{{
     {"draw_shortcuts", kDrawShortcutsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"guest_counter_read", kGuestCounterReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"quiet_invalidations", kQuietInvalidationsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"ring_shortcuts", kRingShortcutsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -367,6 +380,8 @@ struct Snapshot {
     bool guest_counter_plain;
     /// quiet_invalidations (docs/draw-path-plan.md 20.1): true for "on", false for "off".
     bool quiet_invalidations_on;
+    /// ring_shortcuts (docs/draw-path-plan.md 23): true for "on", false for "off".
+    bool ring_shortcuts_on;
 };
 
 template <class Reader>
@@ -423,10 +438,12 @@ Snapshot Resolve(Reader&& reader) {
     const bool draw_shortcuts_on = resolution.selected[20].mode == 0;
     const bool guest_counter_plain = resolution.selected[21].mode == 0;
     const bool quiet_invalidations_on = resolution.selected[22].mode == 0;
+    const bool ring_shortcuts_on = resolution.selected[23].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
-            macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on};
+            macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
+            ring_shortcuts_on};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
