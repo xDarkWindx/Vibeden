@@ -592,3 +592,18 @@ Bananza) com `parallel`, para exercitar os pedidos de memória, de passada de co
   medida:** o lado das texturas fica mais lento na auxiliar (dados do cache de texturas e os rascunhos aquecidos no
   núcleo da trás); uma contagem do tempo do lado na auxiliar diria. Não se retoma sem uma razão nova: o que sobra do
   quadro está nas esperas (passo 4), não no preparo do draw.
+
+### 26.3 O perfil de CPU do Fritchii na sacada (planejador, 2026-11-16; `logs/2026-11-16-fritchii-perfil/`; um perfil)
+
+- **Trás do Fritchii:** ocupada 87% de um núcleo (872 ms/s); a ~37 FPS, ~23,6 ms por quadro, e ociosa ~3,5. Por função
+  (inclusivo, ms por quadro a 37 FPS, hipótese do FPS): `RasterizerVulkan::Draw` ~12,5 (`ConfigureImpl` ~7,2);
+  `Maxwell3D::CallMethod` ~15,6 (com os draws); o resto do laço da trás ~7,5.
+- **Frente do Fritchii:** 94,5% de um núcleo; `Drain` 22% (~6 ms por quadro esperando a trás), macro JIT 14%.
+- **Nós na sacada (`194041`, nível 1):** trás ocupada 31,8 ms e **ociosa 13,9 ms** por quadro; frente esperando a trás
+  22 ms por quadro.
+- **Leitura (medido de um lado, hipótese no outro):** a maior diferença é a trás parada (~10 ms por quadro a mais que a
+  dele), não o custo do draw (ele ~12,5 ms por quadro de draw, nós ~15 a 17). Confirma 25.1: o caminho é o passo 4
+  (o que faz a frente parar a trás: listas, acquire forçado, drenos). Para comparar função por função falta um perfil
+  nosso **na sacada, no build atual**: o de 12/11 é na saída da cabana e de um build antigo.
+- **Interferência declarada:** o Fritchii ainda pré-compilava shaders (4 threads `VkPrecompile`, ~1,4 núcleo); a
+  máquina tinha 8,2 de 16 núcleos lógicos ocupados.

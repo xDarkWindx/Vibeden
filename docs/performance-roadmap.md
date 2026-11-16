@@ -173,6 +173,9 @@ Perfis (`vibeden.local.psd1`, um por partida; o Ocarina sempre com `gpu_written_
   `macro_memory_reads`; Bananza e Pokopia nunca rodaram com os padrões novos.
 - **AMD:** o driver cai na primeira carga do Ocarina porque o worker do Vulkan espera um pipeline por 2,3 s
   (`backlog.md`; `logs/2026-11-15-amd-perda-dbbc07c/`). Prioridade alta quando o usuário quiser jogar na AMD.
+- **Pré-compilação de shaders em segundo plano, como o Fritchii** (threads `VkPrecompile`, compila sem travar; usuário,
+  2026-11-16: "vamos copiar depois"): porte depois do passo 4; o que já se sabe está em `findings.md` ("A referência
+  pré-compila e liga pipelines por bibliotecas?").
 - **Backlog:** perfil de políticas por jogo e níveis de precisão; `perf_report.py` vigiando a configuração de
   referência (`settings-audit.md` 5, que o usuário ainda não aceitou).
 
