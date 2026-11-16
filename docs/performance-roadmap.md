@@ -12,7 +12,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 | PD-1b, a thread auxiliar do draw | `parado`: ~1 ms no Ocarina, abaixo do portão; `parallel` fica opcional (`draw-path-plan.md` 26.2) | 5, passo 1 |
 | perfil de CPU sem estatísticas | `encerrado`: o guardado de 12/11 responde (6) | 6 |
 | escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
-| esperas da placa (LW, AW) e custo do `cut` | `aberto`: **próximo passo**; o mesmo mecanismo custa ~12 ms por quadro no Bananza (`gpu-produced-data-plan.md` 15.57) | 5, passo 4 |
+| esperas da placa e custo do `cut` | `aberto`, **o próximo**: LW-1 (uma leitura por corte) com desenho fechado em `gpu-produced-data-plan.md` 15.59; depois LW-2 (cópia no produtor) | 5, passo 4 |
 | revisão em lote | `aberto`: nada disto passou pelo revisor | 7 |
 
 ## 1. O objetivo, em uma frase
@@ -123,7 +123,12 @@ registrador nem quanto do preparo de draw é de fato nosso sem estatísticas.
 "o custo é o caminho por entrada" caiu. Só volte aqui com o perfil na mão. Candidatos, por ordem de tamanho medido
 no nível completo (23): report por draw, palavras de uniforme, `render_enable.mode`, `draw.begin` repetido.
 
-**Passo 4. Esperas da placa.** São ~7 a 8,5 ms com a trás parada (23):
+**Passo 4. Esperas da placa e o custo do `cut` (o passo em curso desde 2026-11-16; `cut` é padrão, 15.58).**
+- **LW-1, uma leitura por corte** (15.59): a frente drena e baixa uma vez por corte e compõe as outras entradas de uma
+  foto. Bananza: de ~15 mil drenos/s para ≤ ~150. Ocarina: ~1 ms. `verify` embutido.
+- **LW-2, a cópia no produtor** (15.48 item 2, como o Fritchii): tira a espera da GPU no download, o que sobra no
+  Ocarina (~3 ms por quadro).
+Medida de antes (23): ~7 a 8,5 ms com a trás parada:
 - leitura de lista escrita pela GPU (8 por quadro, 2,8 ms): os recomps deixam o argumento na GPU e usam draw indireto
   com contagem (24.1). É o maior ganho único conhecido; o mesmo trabalho tira o custo do `cut` no Bananza (25.2);
 - acquire forçado (4 a 5 ms): sem desenho. Primeiro saber o que são os 13 MB/s de downloads que ele entrega.

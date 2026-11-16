@@ -57,7 +57,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | D1, T4.0 e T4.1 sempre ligados | `t4-coherence-fix-plan.md` 9 |
 | Binding de ponteiro nativo até o limite do host; marca e sincronização por janela de 8 MiB (mitigação, confirmada pelo usuário) | `gpu-contract-inventory.md` 7.9.22 |
 | Command lists escritas pela GPU: escrita da GPU além da marca do binding nunca chega à command list (limite aceito pelo usuário em 2026-11-14, com contador e log; exato: `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0`; retirada: contador com imagem errada em qualquer jogo ⇒ alcance provado cobre o produtor) | `gpu-produced-data-plan.md` 15.25 |
-| Command lists escritas pela GPU: o `cut` só vira padrão com a folhagem do Ocarina certa e o custo dentro de 3% nos quatro jogos; não há troca entre imagem e custo (usuário, 2026-11-15) | `gpu-produced-data-plan.md` 15.48 |
+| Command lists escritas pela GPU: **`cut` é o padrão** (sem ele o Bananza e o Ocarina perdem imagem); o custo do mecanismo é o item de desempenho mais alto (usuário, 2026-11-16; substitui 15.48) | `gpu-produced-data-plan.md` 15.58 |
 | `contained_images=discard` (mitigação): imagem contida num alvo criado por clear que a cobre é apagada sem download, com alarme | `gpu-contract-inventory.md` 7.10.27 |
 | Relógio de GPU em nanossegundos para canal nativo (`native_gpu_time=nanoseconds`) | `ocarina-walk-design.md` 9.1 |
 | `native_form_bits=warn` (mitigação): bit que a forma não modela é baixado como antes, com aviso | `native-shader-gaps.md` S16 |

@@ -1886,3 +1886,52 @@ de `172739` não são do `cut`: 3,2 por segundo com `cut` e em `211542` sem (mes
   lista 14.507 vezes/s, quase uma por entrada: uma regra de B1 apoiada nessas marcas pularia pouco. B1 pede desenho
   que diga com qual marca prova "nada novo" (CL-D22) antes de prometer ganho. Confundidor: a partida com `cut` usou
   `draw_sides=parallel` (efeito de ~1 ms, `draw-path-plan.md` 26.2).
+
+### 15.58 Decisão do usuário: o `cut` é o padrão, e o mecanismo se otimiza (2026-11-16)
+
+"Não tem como jogar Bananza nem Ocarina sem; o mecanismo vai ter que ter; o que tem que fazer é otimizar até o talo"
+(capturas do usuário: sem `cut` o Bananza perde as paredes da caverna). Substitui o critério de padrão de 15.48: o
+`cut` vira padrão já (`off` continua selecionável), e o custo do mecanismo (15.57) passa a ser o item de desempenho
+mais alto do roteiro (`performance-roadmap.md` 5, passo 4). Derrubaria: imagem errada com `cut` num jogo que com `off`
+estava certo.
+
+### 15.59 LW-1: uma leitura por corte (planejador, 2026-11-16; desenho fechado; classe contrato; revisão em lote)
+
+**Problema (medido, 15.57; Ocarina na mesma rodada):** cada entrada positiva faz `Drain` completo e lê pelo cache de
+buffers (`DmaPusher::ProcessGpuWrittenEntry`, `BufferCache::ReadGpuWrittenList`). Bananza: 14.966 entradas/s, 136 cortes/s,
+322 ms/s de dreno; só 7% das leituras baixam bytes novos. Ocarina: 1.192 entradas/s, 608 cortes/s, 96 ms/s na frente
+(22 de dreno, o resto é a espera da GPU no download, que é LW-2).
+
+**Por que pode (verificado no código e na semântica de 15.13 passo 1):** uma entrada com o bit de sync é a espera de
+nível de host e marca o corte (`NoteListCut`); uma entrada sem ele não espera nada no hardware e só pode contar com o
+que a GPU escreveu antes do último corte. O dreno por entrada dá mais do que isso (vê produtores depois do corte).
+
+**Mecanismo:**
+1. **Foto da frente** (`ListSnapshot`, cabeçalho puro em `gpu_written_list.h`): a época do corte em que foi tirada, as
+   páginas de lista que cobre e, para elas, as faixas que o registro diz escritas pela GPU, com os bytes copiados.
+2. **Entrada positiva com cópia da submissão** (as retomadas seguem como hoje): se a foto é da época atual, cobre todas
+   as páginas da entrada e nenhuma escrita da CPU sobre palavra da GPU mudou o registro desde ela (geração atômica,
+   aumentada onde hoje se conta `CPU writes over GPU words on known list pages`), a entrada é composta da foto pelo
+   mesmo `Compose`, **sem dreno e sem cache**. Senão: dreno como hoje, o cache de buffers registra as páginas da
+   entrada, baixa o que está sujo em **todas** as páginas de lista conhecidas, tira a foto nova e a entrada é composta
+   dela.
+3. **Política `gpu_list_reads = entry | cut | verify`**, padrão `cut` (decisão vigente de `plan.md` 4: conferência com
+   zero diferença liga no `dev`). `entry` é o de hoje. `verify` decide como `cut`, compõe da foto, depois drena e lê
+   como `entry`, usa o resultado de `entry` e conta as entradas com bytes diferentes (linha de erro limitada
+   `[GpuListReads] verify difference`).
+4. **Contadores** na linha de 15.13: entradas compostas da foto, fotos tiradas e por motivo (época nova, página fora,
+   geração da CPU, sem cópia), bytes copiados para a foto.
+
+**O que não muda:** a classificação por bits de página, a espera do corte (`WaitListCut`), o caminho das retomadas, o
+caminho `off`. A frente continua sem consultar cache fora do dreno (`AGENTS.md` 4).
+
+**Testes:** casos puros da foto (cobertura, composição igual à de `Compose` com o registro, página fora, época velha,
+geração) com mutações; política no `policy-harness`; `msvc-check`.
+
+**Esperado (hipótese):** Bananza, drenos de ~15 mil/s para ≤ ~150/s e a frente nas listas de ~24 para ~2 ms por quadro;
+Ocarina, ~1 ms por quadro. **Portão:** `verify` com 0 diferenças nos três jogos que usam listas; ganho no Bananza
+abaixo de 5 ms por quadro faz rever a hipótese antes de LW-2. **Derrubaria:** diferença no `verify` (um jogo que
+depende de escrita da GPU sem sync); a foto custando mais que o dreno (páginas de lista demais).
+
+**Depois (LW-2):** a espera da GPU no download (o resto do Ocarina): a cópia feita logo depois do produtor, como o
+Fritchii (15.48 item 2), para a frente esperar só o tick dela.
