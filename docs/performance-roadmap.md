@@ -12,7 +12,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 | PD-1b, a thread auxiliar do draw | `parado`: ~1 ms no Ocarina, abaixo do portão; `parallel` fica opcional (`draw-path-plan.md` 26.2) | 5, passo 1 |
 | perfil de CPU sem estatísticas | `encerrado`: o guardado de 12/11 responde (6) | 6 |
 | escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
-| esperas da placa e custo do `cut` | `aberto`, **o próximo**: LW-1 (uma leitura por corte) com desenho fechado em `gpu-produced-data-plan.md` 15.59; depois LW-2 (cópia no produtor) | 5, passo 4 |
+| esperas da placa e custo do `cut` | LW-1 `entregue` no `dev` (`gpu-produced-data-plan.md` 15.60), falta o Windows; depois LW-2 | 5, passo 4 |
 | revisão em lote | `aberto`: nada disto passou pelo revisor | 7 |
 
 ## 1. O objetivo, em uma frase
@@ -143,8 +143,10 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 Rodada de `f49ab9a8` lida (`draw-path-plan.md` 26.2, `gpu-produced-data-plan.md` 15.57): PD-1b ~1 ms; a folhagem do
 Ocarina com `cut` está certa (usuário); o custo do `cut` no Bananza é do mecanismo (~12 ms por quadro), não do que
-passa a ser desenhado. **Nada em aberto para o usuário** até haver código novo do passo 4. Falta só, sem pressa:
-Pokopia aberto com `cut` (ver se não buga).
+passa a ser desenhado. **Próxima rodada (LW-1 no `dev`, `gpu-produced-data-plan.md` 15.60):** Bananza na caverna e Ocarina na sacada no nível
+1 (o padrão já tem `cut` e `gpu_list_reads=cut`); uma partida com `EDEN_POLICY=gpu_list_reads=verify` no Bananza, no
+Ocarina e no FE; **um perfil de CPU nosso, sem estatísticas, na sacada** (para comparar função por função com o do
+Fritchii, `draw-path-plan.md` 26.3: o de 12/11 é de outra cena e build); Pokopia aberto.
 
 **Respondido por logs guardados, sem rodada (usuário, 2026-11-16: "cuidado pra não ficar pedindo log só por costume"):**
 - os `Unmapped Device ReadBlock` do FE não são do `cut` (`gpu-produced-data-plan.md` 15.56);

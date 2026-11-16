@@ -9,9 +9,10 @@ que a sessão seguinte do planejador precisa para continuar.
 
 - **Um planejador só** (usuário, 2026-11-16): desempenho, command lists, shaders e o caminho ao `main` são deste papel
   (`plan.md` 4; `draw-path-plan.md` 25.2).
-- **Leia `performance-roadmap.md` antes de qualquer coisa.** Alvo: Ocarina ~44 FPS (Fritchii a 37 na captura, +20%),
-  sem caminho por jogo. `draw_sides=split` é padrão desde `c8dfb952`; PD-1b no `dev` como `draw_sides=parallel`
-  (`draw-path-plan.md` 26.1), sem build. A próxima rodada (roteiro 6) mede PD-1b e decide se B1 passa à frente.
+- **Leia `performance-roadmap.md` antes de qualquer coisa.** Alvo: Ocarina ~44 FPS (Fritchii a ~35-37, +20%), sem
+  caminho por jogo. `cut` e `split` são padrão; PD-1b ficou opcional (~1 ms). O que separa do Fritchii é a trás parada
+  ~10 ms por quadro (`draw-path-plan.md` 26.3). LW-1 (`gpu-produced-data-plan.md` 15.60) no `dev`, falta o Windows;
+  depois LW-2 (cópia no produtor) e o acquire forçado.
 - Seis commits de PD-1b (`509b3cb2..29fa2f23`) passam do limite de corpo de `docs_check.py --commits`: já no
   remoto, ficam; ao trazer trabalho de subagente, encurte a mensagem no cherry-pick.
 - Revisor: os pedidos da caixa dele; nada do desempenho passou por ele (lote no fim).
