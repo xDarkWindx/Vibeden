@@ -64,6 +64,7 @@ assunto novo, com a linha aqui (`AGENTS.md` 10; `tools/docs-check` confere).
 | Desempenho | `future-optimizations-plan.md` | opções B, C0 e C e fontes externas (9); `parado` |
 | Medição e diagnóstico | `measurement.md` | roteiro de medida em casa, métricas, ferramentas e a interferência de cada uma |
 | Medição e diagnóstico | `env-switches.md` | todas as variáveis `EDEN_*`, a linha `[Policy]`, regras da L4 |
+| Medição e diagnóstico | `settings-audit.md` | auditoria das opções do menu: o que cada uma muda aqui, as mortas e as anuladas, os testes sem build e a configuração de referência das rodadas |
 | Medição e diagnóstico | `frame-stats-design.md`, `list-diag-design.md` | desenhos fechados do CSV de quadros e do `EDEN_LIST_DIAG` |
 | Shaders | `native-shader-gaps.md` | tradutor de shaders nativos: famílias tratadas e os itens S |
 | Shaders | `hmma-design.md` | HMMA compacto (S11) |

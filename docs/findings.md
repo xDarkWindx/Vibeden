@@ -289,6 +289,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Como se captura um quadro para achar a primeira divergência visual? | NVIDIA Nsight Graphics Frame Debugger ao vivo (lista de eventos exportada); achou a causa do teto de 8 MiB; o replay de arquivo falha com endereços do descriptor buffer. | verificado | `ocarina-plan.md` Vídeo: metade de cima preta (O0.13.8, O0.13.9); `AGENTS.md` 8 |
 | Onde está a ordem do trabalho de desempenho? | No Mapa de desempenho (M.2): A medidas, B baratos (CQ4, CQ2, CQ1, CQ3, CQ5), C a cadeia do Ocarina (C-1 a C-4), D andando, E FE, H estacionado; ler a linha do item antes de desenhar (dois erros de 2026-11-14 eram evitáveis assim). | verificado | `perf-ledger.md` M.2; `speed-round.md` V8.2 |
 | Quanto vale o ganho estimado de cada item de M.2.1 na cabana? | Não somável: C-1 até 5,6 ms, C-2 3,5-4,4, C-3 ~2,5, CQ2 ~1, CQ4 ~0,7, CQ1 ~0,2, CQ3 e CQ5 pequenos; E1 a E7 juntos ~4-8% da trás. | hipótese | `perf-ledger.md` M.2.1; 8.4 |
+| Que opções do menu estão mortas, se anulam ou custam velocidade aqui? | `gpu_accuracy` só tem `Low` e `High`, e `High` desliga a divisão da GPU; `skip_cpu_inner_invalidation` e `frame_gen*` mortas; os `cpuopt_*` só valem em `Debugging` ou `Unsafe`; `use_reactive_flushing` tira a leitura direta de toda página em cache; `force_max_clock` roda uma thread de 16% de núcleo. | verificado (código, `4198f8c0`); custos: medido no perfil | `settings-audit.md` |
 
 ## Referências disponíveis
 
