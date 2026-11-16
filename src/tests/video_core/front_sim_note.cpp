@@ -97,6 +97,7 @@ const std::array<u32, 19>& Quiet() {
 /// The mechanism over an identity address space: GPU address = device address.
 struct IdentityEnv {
     std::uint64_t Generation() { return 1; }
+    std::uint64_t AddressSpace() { return 1; }
     std::optional<std::uint64_t> DevicePage(std::uint64_t gpu) { return gpu; }
 };
 
@@ -114,14 +115,14 @@ Verdict MdAfter(const Regs& regs, u32 method, const std::vector<u32>& values, u6
     Md::Mechanism& mech = use != nullptr ? *use : local;
     IdentityEnv env;
     std::vector<M::Segment> segments;
-    std::uint64_t generation = 0;
-    CHECK(mech.Translate(env, Page, 1, segments, generation));
-    mech.Store(segments, 100, generation);
+    std::uint64_t space = 0;
+    CHECK(mech.Translate(env, Page, 1, segments, space));
+    mech.Store(segments, 100, space);
     FrontSimNote::NoteSentMethod(mech, env, regs.data(), method, values.data(), static_cast<u32>(values.size()), 200);
-    CHECK(mech.Translate(env, address, read_words, segments, generation));
+    CHECK(mech.Translate(env, address, read_words, segments, space));
     Verdict verdict;
     verdict.forward.assign(read_words, 0);
-    verdict.decision = mech.Decide(segments, generation, verdict.forward.data());
+    verdict.decision = mech.Decide(segments, space, verdict.forward.data());
     return verdict;
 }
 } // namespace
@@ -266,12 +267,12 @@ TEST_CASE("Front sim note, MD: the registers decide the address, and an address 
     Md::Mechanism mech(Md::Mode::Snapshot, false, 64, 16);
     IdentityEnv ok;
     std::vector<M::Segment> segments;
-    std::uint64_t generation = 0;
-    CHECK(mech.Translate(ok, Page, 1, segments, generation));
-    mech.Store(segments, 100, generation);
+    std::uint64_t space = 0;
+    CHECK(mech.Translate(ok, Page, 1, segments, space));
+    mech.Store(segments, 100, space);
     HoleEnv hole;
     FrontSimNote::NoteSentMethod(mech, hole, regs.data(), Cb, std::vector<u32>{1}.data(), 1, 200);
-    CHECK(mech.Translate(ok, Page, 1, segments, generation));
-    CHECK(mech.Decide(segments, generation, nullptr).reason == M::Reason::Unranged);
+    CHECK(mech.Translate(ok, Page, 1, segments, space));
+    CHECK(mech.Decide(segments, space, nullptr).reason == M::Reason::Unranged);
 }
 } // namespace Tegra::Engines

@@ -52,9 +52,15 @@ public:
     }
 
     // ---- The Env of AnswerRead ----
+    /// The key of the memo, as the real Env: the address space in the high bits, the map generation in the low ones.
     std::uint64_t Generation() {
         ++calls.generation;
-        return generation;
+        return (space << 40) | generation;
+    }
+    /// The key of the snapshots: the address space alone (14.4).
+    std::uint64_t AddressSpace() {
+        ++calls.address_space;
+        return space;
     }
     std::optional<std::uint64_t> DevicePage(std::uint64_t gpu) {
         ++calls.translations;
@@ -175,7 +181,7 @@ public:
     }
 
     struct Calls {
-        int generation{}, translations{}, readable{}, read_unsafe{}, drains{}, flushes{}, read_safe{}, positions{};
+        int generation{}, address_space{}, translations{}, readable{}, read_unsafe{}, drains{}, flushes{}, read_safe{}, positions{};
     } calls;
     struct Difference {
         std::uint64_t address;
@@ -189,6 +195,7 @@ public:
     std::set<std::uint64_t> unreadable; ///< pages that translate but that ReadMacroMemory refuses (reserved, sparse)
     std::vector<Entry> pending;
     std::uint64_t generation{1};
+    std::uint64_t space{1}; ///< the address space (memory manager id) this model's reads go through
     std::uint64_t position{100};
     bool fail_reads{false};
     std::uint64_t skew{0}; ///< a page that translates to an address that is not page aligned
@@ -311,7 +318,7 @@ TEST_CASE("Macro read md: the reasons, in order", "[macro-read-md]") {
     {   // Everything at once: the first reason that holds is the one counted.
         Front f(Mode::Snapshot);
         snapped(f);
-        f.model.Remap(6, 7); // pages nobody reads: only the generation moves
+        f.model.space = 2; // another channel's address space: the one thing that drops a snapshot at once
         f.ShaderWriteThenWait(1, 9);
         f.Unranged(1, 9);
         f.Dispatch(1, 9);
@@ -466,15 +473,16 @@ TEST_CASE("Macro read md: a host wait drops the snapshots taken before it, inclu
     CHECK(f.model.calls.drains == 0);
 }
 
-TEST_CASE("Macro read md: a changed map generation, an unmapped page and an unaligned read take the drained path",
+TEST_CASE("Macro read md: a snapshot of another address space, an unmapped page and an unaligned read take the drained path",
           "[macro-read-md]") {
     Front f(Mode::Snapshot);
     f.ReadWords(Gpu(1), 4);
-    f.model.Remap(6, 7);
+    f.model.space = 2;
     f.model.calls = {};
     f.ReadWords(Gpu(1), 4);
     CHECK(f.model.calls.drains == 1);
     CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Generation)] == 1);
+    f.model.space = 1;
     // Unmapped: ReadSafe fails as the macro read does today; no snapshot.
     f.model.Unmap(5);
     std::vector<Word> words(2);
@@ -577,18 +585,89 @@ TEST_CASE("Macro read md: sequential words cost one translation per page, and a 
 TEST_CASE("Macro read md: a read is translated into one segment per GPU page, the generation read first", "[macro-read-md]") {
     Front f(Mode::Snapshot);
     std::vector<M::Segment> segments;
-    std::uint64_t generation = 0;
-    CHECK(f.mech.Translate(f.model, Gpu(1, PageBytes - 8), 4, segments, generation));
-    CHECK(generation == f.model.generation);
+    std::uint64_t space = 0;
+    f.model.calls = {};
+    CHECK(f.mech.Translate(f.model, Gpu(1, PageBytes - 8), 4, segments, space));
+    CHECK(space == f.model.space);
+    CHECK(f.model.calls.generation == 1); // the memo's key, read once before the walk
     REQUIRE(segments.size() == 2);
     CHECK(segments[0].address == f.model.DeviceAddress(Gpu(1, PageBytes - 8)));
     CHECK(segments[0].words == 2);
     CHECK(segments[1].address == f.model.DeviceAddress(Gpu(2)));
     CHECK(segments[1].words == 2);
-    CHECK_FALSE(f.mech.Translate(f.model, Gpu(1, 2), 2, segments, generation)); // not aligned
+    CHECK_FALSE(f.mech.Translate(f.model, Gpu(1, 2), 2, segments, space)); // not aligned
     CHECK(segments.empty());
     f.model.Unmap(2);
-    CHECK_FALSE(f.mech.Translate(f.model, Gpu(1, PageBytes - 8), 4, segments, generation)); // the second page is not mapped
+    CHECK_FALSE(f.mech.Translate(f.model, Gpu(1, PageBytes - 8), 4, segments, space)); // the second page is not mapped
+}
+
+TEST_CASE("Macro read md: a snapshot survives a map generation that leaves the translation equal (14.4)", "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.ReadWords(Gpu(1), 4);
+    const auto gen_before = f.model.generation;
+    f.model.Remap(6, 7); // pages nobody reads: only the generation moves
+    f.model.Map(0 + 100, 2);
+    CHECK(f.model.generation != gen_before);
+    f.model.calls = {};
+    CHECK(f.ReadWords(Gpu(1), 4).size() == 4);
+    CHECK(f.model.calls.drains == 0); // it was a Generation miss (a drain) before 14.4
+    CHECK(f.model.calls.translations == 1); // the memo missed: a walk of the table, not a drain
+    CHECK(f.mech.totals.hits == 1);
+    CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Generation)] == 0);
+}
+
+TEST_CASE("Macro read md: after a remap the read uses the snapshot state of the new device page (14.4)", "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.ReadWords(Gpu(1), 4); // snapshot of the device page of GPU page 1
+    f.model.Remap(1, 2);    // GPU page 1 now names the device page GPU page 2 had: nobody snapshotted it
+    f.model.calls = {};
+    const auto words = f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 1);
+    CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::NoSnapshot)] == 2); // the first read and this one
+    CHECK(words == f.model.Expected(Gpu(1), 4));
+    // The new device page has its snapshot now, and the old one keeps its own: remapping back is a hit again.
+    f.model.calls = {};
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 0);
+    f.model.Remap(1, 2);
+    f.model.calls = {};
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 0);
+    // A write noted on the new device page (through the new map) is seen by the read through the new map.
+    f.model.Remap(1, 2);
+    f.Report(Gpu(1), 16);
+    f.model.calls = {};
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 1);
+    CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Written)] == 1);
+}
+
+TEST_CASE("Macro read md: a snapshot of one address space is not used by another (14.4)", "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.ReadWords(Gpu(1), 4);
+    f.model.space = 2; // another channel reads the same GPU and device addresses through its own manager
+    f.model.calls = {};
+    f.ReadWords(Gpu(1), 4);
+    CHECK(f.model.calls.drains == 1);
+    CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Generation)] == 1);
+    // The memo does not hand the first space's translation to the second either: its key carries the space.
+    CHECK(f.model.calls.translations == 1);
+}
+
+TEST_CASE("Macro read md: a write in flight across a remap lands on the new page, unseen: the relaxation of 14.4",
+          "[macro-read-md]") {
+    // Declared hypothesis (draw-path-plan 14.4): the notes use the map of when the entry was sent, the back writes through
+    // the map of when it runs. The global generation used to cover this by accident; the verify mode is what would catch
+    // it in a game. If this case starts to pass the other way, the relaxation was closed and 14.4 must be rewritten.
+    Front f(Mode::Snapshot, 1 << 16, 1 << 6); // tables big enough that the two device pages do not collide
+    f.ReadWords(Gpu(1), 4); // snapshots of the device pages GPU pages 1 and 2 name now
+    f.ReadWords(Gpu(2), 4);
+    f.Upload(Gpu(1, 0), 0xdead);  // noted on the device page GPU page 1 names now
+    f.model.Remap(1, 2);          // the back will run the store through the new map: it lands on the other page
+    f.model.calls = {};
+    const auto got = f.ReadWords(Gpu(1), 4); // the page the store really lands on: its snapshot is still "clean"
+    CHECK(f.model.calls.drains == 0);
+    CHECK(got != f.model.Expected(Gpu(1), 4));
 }
 
 TEST_CASE("Macro read md: a page that translates to an address that is not page aligned is not followed", "[macro-read-md]") {
@@ -746,12 +825,18 @@ TEST_CASE("Macro read md: the mechanism answers like the drained read over rando
             case 12: case 13:
                 f.Draw();
                 break;
+            // The map changes only with nothing in flight: a write sent before a remap and run by the back after it lands
+            // through the new map, which the snapshots no longer notice (the relaxation declared in 14.4, pinned by its
+            // own case below). Everything else about the map still changes under the snapshots.
             case 14:
-                if (rng() % 2 == 0) {
+                if (rng() % 2 == 0 && f.model.pending.empty()) {
                     f.model.Remap(rng() % PageCount, rng() % PageCount);
                 }
                 break;
             case 15:
+                if (!f.model.pending.empty()) {
+                    break;
+                }
                 if (rng() % 4 == 0) {
                     f.model.Unmap(page);
                 } else if (!f.model.Mapped(Gpu(page))) {
@@ -923,8 +1008,8 @@ TEST_CASE("Macro read md: publish, take and the line", "[macro-read-md]") {
     w.differences_total = 9;
     const std::string line = Md::FormatMacroMd(w, 10.0);
     CHECK(line.rfind("Macro memory reads (MD, draw-path-plan 14.3; macro_memory_reads=snapshot): reads 100/s, 2.5 words each; "
-                     "answered without the drain: hits 60/s, forwards 10/s; drained: misses 27/s (no snapshot 1/s, map "
-                     "generation 2/s, unranged writer or host wait since 3/s, compute dispatch since 4/s, table collision "
+                     "answered without the drain: hits 60/s, forwards 10/s; drained: misses 27/s (no snapshot 1/s, other "
+                     "address space 2/s, unranged writer or host wait since 3/s, compute dispatch since 4/s, table collision "
                      "5/s, noted write that is not an upload over all the words 12/s), not translatable, unaligned or empty "
                      "3/s; noted per s: upload words 500/s, other ranged writes 7/s, unranged 8/s; snapshot pages 12 (3 "
                      "replaced by another page)",

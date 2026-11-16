@@ -72,7 +72,7 @@ inline void NoteSentMethod(VideoCommon::MacroReadSim::Simulation& sim, const std
     NoteSent(sink, regs, method, nullptr, words, position);
 }
 
-/// The MD mechanism (14.3). `Env`: Generation() and DevicePage() of the 3D engine's memory manager.
+/// The MD mechanism (14.3). `Env`: Generation(), AddressSpace() and DevicePage() of the 3D engine's memory manager.
 template <class Env>
 struct MdSink {
     VideoCommon::MacroReadMd::Mechanism& mechanism;

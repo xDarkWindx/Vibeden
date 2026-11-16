@@ -23,7 +23,9 @@
 // Threads and owner: the Mechanism is the split front's own (the thread that runs Maxwell3D::FrontRunMacro and sends the
 // entries it notes); nothing else touches it. Keys are DEVICE addresses (two GPU mappings of the same memory are one word);
 // GPU pages are translated through a small memo validated by the map generation (the reader protocol of
-// video_core/map_generation.h: the generation is read before the table). The classification is Tracker's, the same
+// video_core/map_generation.h: the generation is read before the table). The snapshots do NOT carry the generation
+// (14.4): they are keyed by the address space only, because a remap changes which device page a GPU page names and
+// never what a device page holds; a new generation costs a walk of the table, not a drain. The classification is Tracker's, the same
 // body the MD-0 statistics simulation runs (macro_read_sim.h).
 namespace VideoCommon::MacroReadMd {
 
@@ -69,7 +71,8 @@ struct Totals {
 };
 
 /// What AnswerRead needs from the engine. A test fills it with a model; the 3D engine with its memory manager.
-///   std::uint64_t Generation()                      MemoryManager::CommandMapGeneration()
+///   std::uint64_t Generation()                      key of the translation memo: address space and map generation
+///   std::uint64_t AddressSpace()                    key of the snapshots: which memory manager (channel) translates
 ///   std::optional<std::uint64_t> DevicePage(gpu)    device address of the GPU page at `gpu` (4 KiB aligned), if mapped
 ///   bool Readable(address, words)                   aligned and fully mapped (the checks of ReadMacroMemory)
 ///   void ReadUnsafe(address, span)                  the guest memory as it is now, no flush, no drain
@@ -142,12 +145,14 @@ public:
     // ---- Reads ----
 
     /// Translates `words` words at the GPU address `address` into segments (one per GPU page) and reads the generation
-    /// first. False: not aligned or a page that does not translate.
+    /// first (for the memo only). `space` leaves as the address space the snapshots are keyed by. False: not aligned or
+    /// a page that does not translate.
     template <class Env>
     [[nodiscard]] bool Translate(Env& env, std::uint64_t address, std::uint64_t words, std::vector<Segment>& segments,
-                                 std::uint64_t& generation) {
+                                 std::uint64_t& space) {
         segments.clear();
-        generation = env.Generation();
+        const std::uint64_t generation = env.Generation();
+        space = env.AddressSpace();
         if ((address & 3) != 0) {
             return false;
         }
@@ -165,10 +170,10 @@ public:
     }
 
     /// The decision for a read, with the words of the uploads when it is a forward (`forward`: room for every word).
-    [[nodiscard]] Decision Decide(const std::vector<Segment>& segments, std::uint64_t generation,
+    [[nodiscard]] Decision Decide(const std::vector<Segment>& segments, std::uint64_t space,
                                   std::uint32_t* forward) const {
         std::uint64_t oldest = 0;
-        const Reason reason = tracker.Classify(segments, generation, oldest, forward);
+        const Reason reason = tracker.Classify(segments, space, oldest, forward);
         if (reason == Reason::Hit) {
             return {Action::Hit, reason};
         }
@@ -176,8 +181,8 @@ public:
     }
 
     /// The snapshot after a drained read: the pages of `segments` as they are now.
-    void Store(const std::vector<Segment>& segments, std::uint64_t position, std::uint64_t generation) {
-        tracker.Snapshot(segments, position, generation);
+    void Store(const std::vector<Segment>& segments, std::uint64_t position, std::uint64_t space) {
+        tracker.Snapshot(segments, position, space);
     }
 
     /// A new ring (the split restarted): positions begin again.
@@ -281,14 +286,14 @@ bool AnswerRead(Mechanism* mechanism, Env& env, std::uint64_t address, std::span
     Mechanism& m = *mechanism;
     ++m.totals.reads;
     m.totals.words += words.size();
-    std::uint64_t generation = 0;
+    std::uint64_t space = 0;
     if (words.empty() || !env.Readable(address, words.size()) ||
-        !m.Translate(env, address, words.size(), m.read_segments, generation)) {
+        !m.Translate(env, address, words.size(), m.read_segments, space)) {
         ++m.totals.untranslated;
         return drained_read();
     }
     m.read_forward.resize(words.size());
-    const Decision decision = m.Decide(m.read_segments, generation, m.read_forward.data());
+    const Decision decision = m.Decide(m.read_segments, space, m.read_forward.data());
     if (decision.action == Action::Miss) {
         ++m.totals.misses[static_cast<std::size_t>(decision.reason)];
         // The snapshot is of the whole pages, as the caches hold them once the back is drained.
@@ -298,7 +303,7 @@ bool AnswerRead(Mechanism* mechanism, Env& env, std::uint64_t address, std::span
         if (!env.ReadSafe(address, words)) {
             return false;
         }
-        m.Store(m.read_segments, env.Position(), generation);
+        m.Store(m.read_segments, env.Position(), space);
         return true;
     }
     if (decision.action == Action::Hit) {
@@ -405,7 +410,7 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     line += "): reads " + rate(t.reads) + ", " + Fixed(Detail::Ratio(t.words, t.reads), 1) + " words each; answered without ";
     line += "the drain: hits " + rate(t.hits) + ", forwards " + rate(t.forwards);
     line += "; drained: misses " + rate(misses) + " (no snapshot " + miss(Reason::NoSnapshot);
-    line += ", map generation " + miss(Reason::Generation);
+    line += ", other address space " + miss(Reason::Generation);
     line += ", unranged writer or host wait since " + miss(Reason::Unranged);
     line += ", compute dispatch since " + miss(Reason::Dispatch);
     line += ", table collision " + miss(Reason::Collision);

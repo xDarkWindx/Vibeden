@@ -34,8 +34,10 @@ enum class Reason : std::size_t {
     Written,     ///< a noted write on the words read that is not an upload covering all of them (a report, or part)
     Forwardable, ///< every word was written by an upload since the snapshot: the value is the upload's own
     Hit,         ///< nothing sent since the snapshot can change the bytes read
-    /// A page's snapshot was taken under another map generation (the mechanism only; the simulation has none). Decided
-    /// with the no-snapshot test, before the others; listed last so the order of the line's columns does not move.
+    /// A page's snapshot was taken through another address space, i.e. another channel's memory manager (the mechanism
+    /// only; the simulation has one space). Not the map generation any more (14.4): a remap changes which device page a
+    /// GPU page names, never what a device page holds. Decided with the no-snapshot test, before the others; listed last
+    /// (and still called Generation) so the order of the line's columns does not move.
     Generation,
     Count,
 };
@@ -83,10 +85,10 @@ public:
         ++host_epoch;
     }
 
-    /// The first reason that holds for reading `segments` with the map generation `generation`. `oldest` comes in as the
+    /// The first reason that holds for reading `segments` through the address space `space`. `oldest` comes in as the
     /// position now and leaves as the oldest snapshot among the pages read. On Forwardable, `forward` (when not null,
     /// room for every word of the segments) has the value of the newest upload of each word.
-    [[nodiscard]] Reason Classify(const std::vector<Segment>& segments, std::uint64_t generation, std::uint64_t& oldest,
+    [[nodiscard]] Reason Classify(const std::vector<Segment>& segments, std::uint64_t space, std::uint64_t& oldest,
                                   std::uint32_t* forward) const {
         std::uint64_t total = 0;
         std::uint64_t snapshot_oldest = ~std::uint64_t{0};
@@ -101,7 +103,7 @@ public:
                 if (cell == nullptr) {
                     return Reason::NoSnapshot;
                 }
-                if (cell->generation != generation) {
+                if (cell->space != space) {
                     return Reason::Generation;
                 }
                 if (cell->host_epoch != host_epoch) {
@@ -157,7 +159,7 @@ public:
     }
 
     /// Stores (replaces) the snapshot of every page `segments` touch.
-    void Snapshot(const std::vector<Segment>& segments, std::uint64_t position, std::uint64_t generation) {
+    void Snapshot(const std::vector<Segment>& segments, std::uint64_t position, std::uint64_t space) {
         for (const Segment& segment : segments) {
             if (segment.words == 0) {
                 continue;
@@ -170,7 +172,7 @@ public:
                 } else if (cell.page != page) {
                     ++replaced;
                 }
-                cell = {page, position, generation, host_epoch, true};
+                cell = {page, position, space, host_epoch, true};
             }
         }
     }
@@ -203,7 +205,7 @@ private:
     struct PageCell {
         std::uint64_t page{};
         std::uint64_t position{};
-        std::uint64_t generation{};
+        std::uint64_t space{}; ///< the address space (memory manager id) the snapshot was taken through
         std::uint64_t host_epoch{};
         bool taken{};
     };
