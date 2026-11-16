@@ -9,7 +9,7 @@ desempenho**; só a sonda (UM-0) foi implementada.
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
 | UM-0 | sonda: a placa aceita importar a memória física do jogo como buffer? | `encerrado`: a RTX 5060 Ti aceita 2 MiB, 64 MiB e 1 GiB do backing (`HOST_ALLOCATION`, tipo de memória 2, visível ao host) e a leitura pela placa confere (partida `212244`, `logs/2026-11-15-desempenho-1779840/`); falta a RX 9070 XT | 4, 4.1 |
-| UM-1 | contagem: que parcela dos bindings é elegível, por jogo, **com os uniformes** | `aberto`; desenho fechado em 4.2, vai ao codador no próximo lote | 4, 4.2 |
+| UM-1 | contagem: que parcela dos bindings é elegível, por jogo, **com os uniformes** | `entregue`: a contagem está implementada (linha `Unified memory eligibility (UM-1)`, `storage` completo) e espera uma rodada no Windows | 4, 4.2, 4.3 |
 | UM-2 | primeira fatia atrás de política: leitura de uniforme, vértice, índice e storage direto da memória do jogo | `aberto`; espera UM-1 | 4 |
 | UM-3 | escrita da GPU direto na memória do jogo, leitura da CPU sem download, fence exato | `aberto`; espera UM-2 | 4 |
 | UM-4 | retirar o rastreio de página e o cache do que saiu dele | `aberto`; espera UM-3 | 4 |
@@ -169,3 +169,24 @@ Parei por: fim da entrega.
 | `read check: GPU read differs at byte <n> of the window at block offset <0x..> (CPU <0x..>, GPU <0x..>)` | o import foi aceito mas a GPU não vê o mesmo conteúdo: o import não serve |
 | `summary: extension=yes alignment=<A> largest_host_allocation=<N MiB\|GiB\|none> largest_mapped_foreign=<...\|none> gpu_read=<not_run\|inconclusive\|matches\|matches_all_zero\|differs_at_<n>>` | resumo; `not_run` é (c) sem rodar porque o 2 MiB não foi importado |
 | (erro) `the probe stopped by a Vulkan error: <what>` / `by an exception: <what>` / `by an unknown exception` | a sonda abortou no meio, sem o resumo; a partida segue |
+
+### 4.3 Relato: UM-1, a contagem (codador, 2026-11-16; `c1f1ff57`, `837758d9`)
+
+```text
+Item: UM-1. Commits: `c1f1ff57`, `837758d9` (3 commits). Relato: `unified-memory-plan.md` 4.3.
+Harnesses: frame-stats 188 casos/140.273 asserções (+23 `[um-eligibility]`), O2/TSan/ASan; back-stats 24 casos, 1 falha de base (PrepareCounter, igual em `ea20c416`).
+Mutações: 65 de 65 derrubadas; controle 0 de 23.
+msvc-check: 8 file(s): 8 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `buffer_cache.h`, `back_thread_stats.cpp`, `maxwell_3d.cpp`, `vk_rasterizer.cpp` (só o msvc-check).
+Só o Windows confirma: a linha nos quatro jogos; que o endereço de `GetPhysicalRawAddressFromDAddr` seja o deslocamento no backing (hipótese).
+Custo esperado: desligada, um `Probes` por binding; ligada, tracker + gerenciador + tabela por binding (dito na linha).
+Lacunas locais decididas: tabela de 8192 células; teto de 256 páginas por binding ou escrita (contado na linha).
+Parei por: fim da entrega.
+```
+
+- **Linha** (`Storage`/`Full`): `Unified memory eligibility (UM-1), ... : <tipo> <n> bindings of <B> B: eligible <p>% (<p>% of bytes), no buffer <p>%, not contiguous or across a 1 GiB block <p>%, GPU-modified <p>%[, misaligned <p>% (... 16 B <p>%, 64 B <p>%, 256 B <p>%)], H3 risk <p>%` por tipo; `Writes by command ... <w>/s, of which on a page bound as uniform in the same frame <w>/s, on a page an eligible binding used in the same frame (H3) <w>/s (... by cell collision <w>/s); distinct pages bound as uniform per frame <n> over <q> frames; device minimum offset alignment: uniform <ua> B, storage <sa> B`.
+- **Pontos** (`buffer_cache.h`): uniformes rápido e pelo cache, `BindHostGraphicsUniformBuffer`; vertex, `BindHostVertexBuffers`; index, `BindHostIndexBuffer` (em linha só contado); storage e nativo (`sync_size != 0`), `BindHostGraphicsStorageBuffers`. Escritas: `Maxwell3D::ProcessCBMultiData`, `RasterizerVulkan::AccelerateInlineToMemory`, `BufferCache::DMACopy` e `DMAClear`.
+- **Fora:** compute, raiz nativa, feedback, indiretos, ramo vertex do Android, `cb_data` do compute, DMA e inline que não chegam ao cache de buffers (outro dono). Escrita multipágina tomada como contígua.
+- **Thread de `ProcessCBMultiData` (verificado):** a trás com o split (`GpuSplit::BackLoop` chama `CallMultiMethod`; a frente só soma `const_buffer.offset`); sem split, a única, a de `PrepareDraw`.
+- **Quadro:** `BackStats::shared.frame` (`RasterizerVulkan::TickFrame`), relaxado.
+- **Reaproveitado:** `Probes`/`STATS_LINE`, `DrawPathStats::Detail`, `Take`/`Reset` de `draw_coherence`, `memory_tracker.IsRegionGpuModified`, `DeviceMemoryManager::GetSpan` (não `DeviceContiguousSize`, que anda a tabela da GPU), `segment_count`/`sync_size`, `header_mutants.py`. `code-index.md`: encurtei a prosa de `context.h` (lowering), `native_shader_captured.cpp` e `scratch_collision.h`.
