@@ -58,8 +58,9 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
              "list (counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0, docs/gpu-produced-data-plan.md 15.25)",
              native_storage_caps.mark_window_bytes >> 20, native_storage_caps.sync_window_bytes >> 20);
     if constexpr (!IS_OPENGL) {
-        // docs/draw-path-plan.md 11 (E2a): with the policy at `lock` (the default) no mirror object exists, the
-        // tracker has no pointer to one and ChangeRegister tests a null pointer: nothing else changes.
+        // docs/draw-path-plan.md 11 (E2a): the mirror (the default since docs/draw-path-plan.md 15) exists only on this
+        // non-OpenGL path; with the policy at `lock` no object exists, the tracker has no pointer to one and
+        // ChangeRegister tests a null pointer: nothing else changes.
         if (Core::Policy::Session().held_write_answer_mirror) {
             held_write_mirror = std::make_unique<VideoCommon::HeldWriteMirror>();
             memory_tracker.SetHeldMirror(held_write_mirror.get());

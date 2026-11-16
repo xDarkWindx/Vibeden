@@ -193,8 +193,9 @@ inline constexpr std::array<Machine::Mode, 2> kGpuWrittenListsModes{{
      "consumed (counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); kept selectable"},
     {"off", "compat", ""},
 }};
-// docs/draw-path-plan.md 11 (E2a), a declared experiment: who answers "held" to a guest write on a page the GPU modified.
-// "lock" (the default) is the behaviour before: RasterizerVulkan::OnCPUWrite takes the buffer cache lock and asks
+// docs/draw-path-plan.md 11 (E2a) and 15: who answers "held" to a guest write on a page the GPU modified. "mirror" is the
+// default since the 2026-11-15 round (about 10% of the frame in FE; the A/B against "lock" is owed before main). "lock"
+// is the behaviour before: RasterizerVulkan::OnCPUWrite takes the buffer cache lock and asks
 // BufferCache::OnCPUWrite; the mirror below is not kept at all. "mirror" keeps in the buffer cache a lock-free bitmap, one
 // bit per 4 KiB device page, that is set only for a page the tracker reports GPU-modified, inside a registered buffer
 // and not a list page of gpu_written_lists; a guest write whose pages all have the bit is held without the lock (the
@@ -203,7 +204,7 @@ inline constexpr std::array<Machine::Mode, 2> kGpuWrittenListsModes{{
 inline constexpr std::array<Machine::Mode, 2> kHeldWriteAnswerModes{{
     {"lock", "compat", ""},
     {"mirror", "experimental",
-     "experiment: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock "
+     "new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock "
      "owed before main"},
 }};
 // docs/draw-path-plan.md 14 (MD), a declared experiment: how a native macro's memory read is answered on the split's
@@ -261,7 +262,7 @@ inline constexpr std::array<Machine::Entry, 19> kEntries{{
     {"native_acquire_fences", kNativeAcquireFencesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"vk_pipeline_cache", kVkPipelineCacheModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"gpu_written_lists", kGpuWrittenListsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"held_write_answer", kHeldWriteAnswerModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"held_write_answer", kHeldWriteAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"macro_memory_reads", kMacroMemoryReadsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"guest_memory_import", kGuestMemoryImportModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};

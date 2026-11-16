@@ -145,11 +145,11 @@ MUTATIONS = [
     ("gpu-lists-cut-classified-compat", REGISTRY, r'\{"cut", "experimental",', '{"cut", "compat",'),
     ("gpu-lists-cut-named-exact", REGISTRY, r'\{"cut", "experimental",', '{"exact", "experimental",'),
     # held_write_answer (docs/draw-path-plan.md 11), the registry entry.
-    ("held-answer-default-mirror", REGISTRY, r'kHeldWriteAnswerModes, 0,', 'kHeldWriteAnswerModes, 1,'),
+    ("held-answer-default-lock", REGISTRY, r'kHeldWriteAnswerModes, 1,', 'kHeldWriteAnswerModes, 0,'),
     ("held-answer-projection-inverted", REGISTRY, r'resolution\.selected\[16\]\.mode == 1;', 'resolution.selected[16].mode == 0;'),
     ("held-answer-projection-reads-lists", REGISTRY, r'resolution\.selected\[16\]\.mode == 1;', 'resolution.selected[15].mode == 1;'),
     ("held-answer-mirror-classified-compat", REGISTRY, r'\{"mirror", "experimental",', '{"mirror", "compat",'),
-    ("held-answer-mirror-note-missing", REGISTRY, r'"experiment: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock "\n     "owed before main"', '""'),
+    ("held-answer-mirror-note-missing", REGISTRY, r'"new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock "\n     "owed before main"', '""'),
     # held_write_answer (docs/draw-path-plan.md 11), the pure plan of the guest thread.
     ("hwa-mirror-read-in-lock-mode", HWA, re.escape("    if (policy_mirror) {\n        switch"), "    if (policy_mirror || true) {\n        switch"),
     ("hwa-covered-still-asks-the-lock", HWA, re.escape("case HeldMirrorAnswer::Covered:\n            return {.ask_locked = false, .remember_page = false};"), "case HeldMirrorAnswer::Covered:\n            return {.ask_locked = true, .remember_page = false};"),

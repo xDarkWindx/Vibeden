@@ -61,11 +61,11 @@ const std::string pipeline_cache_text =
 const std::string gpu_lists_text =
     "experimental: blocked until the acceptance of docs/gpu-produced-data-plan.md 15.25; GPU bytes past a binding's mark "
     "are not consumed (counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); kept selectable; boundary: process)";
-// The seventeenth (docs/draw-path-plan.md 11, held_write_answer) at its default (lock) is the last on every line.
+// The seventeenth (docs/draw-path-plan.md 11 and 15, held_write_answer) at its default (mirror) is the last on every line.
 const std::string held_answer_text =
-    "experimental: experiment: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
+    "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
     "against lock owed before main; boundary: process)";
-const std::string held_answer_default = ", held_write_answer=lock (origin: default; compat; boundary: process)";
+const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
 // The eighteenth (docs/draw-path-plan.md 14, macro_memory_reads) at its default (drain) is the last on every line.
 const std::string macro_reads_default = ", macro_memory_reads=drain (origin: default; compat; boundary: process)";
 // The nineteenth (docs/unified-memory-plan.md 4, guest_memory_import) at its default (off) is the last on every line.
@@ -1230,12 +1230,12 @@ TEST_CASE("policy gpu_written_lists: off by default, cut selectable, said in the
     CHECK(P::kEntries[15].parse_alias == nullptr);
 }
 
-TEST_CASE("policy held_write_answer: lock by default, mirror selectable, said in the effective line; no alias",
+TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    // docs/draw-path-plan.md 11 (E2a): a declared experiment whose default changes nothing.
-    CHECK_FALSE(Resolve().held_write_answer_mirror);
+    // docs/draw-path-plan.md 11 (E2a) and 15: mirror is the default; lock is the behaviour before.
+    CHECK(Resolve().held_write_answer_mirror);
     CHECK(Resolve().resolution.selected[16].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[16].mode == 0);
+    CHECK(Resolve().resolution.selected[16].mode == 1);
     {
         const auto s = Resolve({{"EDEN_POLICY", "held_write_answer=mirror"}});
         CHECK(s.held_write_answer_mirror);
@@ -1268,8 +1268,8 @@ TEST_CASE("policy held_write_answer: lock by default, mirror selectable, said in
                             "held_write_answer=mirror,held_write_answer=lock"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (lock), with an error.
-        CHECK_FALSE(s.held_write_answer_mirror);
+        // An invalid value keeps the default (mirror), with an error.
+        CHECK(s.held_write_answer_mirror);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -1277,7 +1277,7 @@ TEST_CASE("policy held_write_answer: lock by default, mirror selectable, said in
     CHECK(P::kEntries[16].modes.size() == 2);
     CHECK(P::kEntries[16].modes[0].name == "lock");
     CHECK(P::kEntries[16].modes[1].name == "mirror");
-    CHECK(P::kEntries[16].default_mode == 0);
+    CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
     CHECK(P::kEntries.size() == 19);
@@ -1294,7 +1294,7 @@ TEST_CASE("policy macro_memory_reads: drain by default, verify and snapshot sele
         CHECK(s.macro_memory_reads == P::MacroMemoryReads::Verify);
         CHECK(s.resolution.problems.empty());
         CHECK(s.resolution.selected[17].origin == M::Origin::Policy);
-        CHECK_FALSE(s.held_write_answer_mirror);
+        CHECK(s.held_write_answer_mirror);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", macro_memory_reads=verify (origin: EDEN_POLICY; " + macro_reads_verify_text + guest_import_default));

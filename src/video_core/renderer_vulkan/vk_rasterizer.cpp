@@ -1416,7 +1416,7 @@ void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> wri
 }
 
 VideoCommon::HeldMirrorAnswer RasterizerVulkan::QueryHeldWriteMirror(DAddr addr, u64 size) {
-    // docs/draw-path-plan.md 11 (E2a): no lock, relaxed loads of the buffer cache's mirror. With the policy at `lock`
+    // docs/draw-path-plan.md 11 (E2a): no lock, relaxed loads of the buffer cache's mirror. With the policy at `lock` (no longer the default)
     // the guest thread never calls this; if the object is missing the renderer says so and the caller asks the lock.
     namespace BackStats = VideoCommon::BackStats;
     if (!buffer_cache.HasHeldWriteMirror()) {
