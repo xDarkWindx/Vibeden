@@ -22,6 +22,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "video_core/draw_shortcuts.h"
+#include "video_core/draw_side_worker.h"
 #include "video_core/draw_sides.h"
 #include "video_core/renderer_vulkan/compute_write_order.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
@@ -44,6 +45,10 @@ struct QueryCacheParams;
 
 /// The scheduler abstracts command buffer and fence management with an interface that's able to do
 /// OpenGL-like operations on Vulkan command buffers.
+/// docs/draw-path-plan.md 26 (PD-1b, draw_sides=parallel): only the back thread uses the scheduler. Every public entry that
+/// reads or changes the recording state starts with DRAW_SIDE_BACK_ONLY: on the texture side's helper thread the call is
+/// run by the back thread (video_core/draw_side_worker.h). The worker-thread entries (Worker*, ClaimUploadBegin) run inside
+/// recorded commands and are not gated.
 class Scheduler {
 public:
     explicit Scheduler(const Device& device, StateTracker& state_tracker);
@@ -87,11 +92,13 @@ public:
     /// S16.44: a dispatch was recorded, so the next render pass begins after a compute-to-graphics barrier (barrier
     /// mode). Recording-thread state, like `state`: call it only from the thread that calls Record.
     void NoteComputeDispatch() {
+        DRAW_SIDE_BACK_ONLY(Scheduler, NoteComputeDispatch());
         compute_write_order.NoteDispatch();
     }
 
     /// Returns true when a render pass is currently active in the scheduler state.
     bool IsRenderPassActive() const {
+        DRAW_SIDE_BACK_ONLY(Scheduler, IsRenderPassActive());
         return state.renderpass != VK_NULL_HANDLE;
     }
 
@@ -129,6 +136,7 @@ public:
     /// calls ForgetIndexBuffer.
     [[nodiscard]] bool UpdateIndexBuffer(const VideoCommon::DrawShortcuts::IndexBind& wanted);
     void ForgetIndexBuffer() noexcept {
+        DRAW_SIDE_BACK_ONLY(Scheduler, ForgetIndexBuffer());
         state.index_bind = {};
     }
     /// Item 2, worker only (inside a recorded command), self-check only.
@@ -164,6 +172,8 @@ public:
     template <typename T>
         requires std::is_invocable_v<T, vk::CommandBuffer, vk::CommandBuffer>
     void RecordWithUploadBuffer(T&& command) {
+        // docs/draw-path-plan.md 26 (PD-1b): on the texture side's helper thread the record is made by the back thread.
+        DRAW_SIDE_BACK_ONLY(Scheduler, RecordWithUploadBuffer(std::forward<T>(command)));
         // Every command reaches the chunk here (Record forwards to this function): counting here
         // is what lets RecordedSinceSubmit see all recorded work, render pass begin and end and
         // the submission itself included.
@@ -191,6 +201,7 @@ public:
     /// it is work the next submission realizes, so a flush with one pending is not empty.
     /// Recording-thread state, like `state`: call it only from the thread that calls Record.
     [[nodiscard]] bool RecordedSinceSubmit() const noexcept {
+        DRAW_SIDE_BACK_ONLY(Scheduler, RecordedSinceSubmit());
         return record_serial != submitted_serial || deferred_clear.framebuffer != nullptr;
     }
 
@@ -203,18 +214,26 @@ public:
 
     /// Returns the current command buffer tick.
     [[nodiscard]] u64 CurrentTick() const noexcept {
+        // docs/draw-path-plan.md 26: on the helper the tick is read by the back, after its buffer side, so that it is the
+        // tick of the command buffer the helper's records land in (the buffer side may have flushed meanwhile).
+        DRAW_SIDE_BACK_ONLY(Scheduler, CurrentTick());
         return master_semaphore->CurrentTick();
     }
 
     /// Returns true when a tick has been triggered by the GPU.
     [[nodiscard]] bool IsFree(u64 tick) const noexcept {
+        DRAW_SIDE_BACK_ONLY(Scheduler, IsFree(tick));
         return master_semaphore->IsFree(tick);
     }
 
-    void RefreshCommandCapture() { master_semaphore->Refresh(); }
+    void RefreshCommandCapture() {
+        DRAW_SIDE_BACK_ONLY(Scheduler, RefreshCommandCapture());
+        master_semaphore->Refresh();
+    }
 
     /// Waits for the given GPU tick, optionally pacing frames.
     void Wait(u64 tick, double target_fps = 0.0) {
+        DRAW_SIDE_BACK_ONLY(Scheduler, Wait(tick, target_fps));
         if (tick > 0) {
             const bool retained = StatsRetained();
             if (tick >= master_semaphore->CurrentTick()) {

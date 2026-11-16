@@ -43,6 +43,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/diag_skip.h"
 #include "video_core/draw_shortcuts.h"
+#include "video_core/draw_side_worker.h"
 #include "video_core/ring_shortcuts.h"
 #include "video_core/quiet_pages.h"
 #include "video_core/health.h"
@@ -1290,6 +1291,7 @@ void Vulkan::RasterizerVulkan::DisableGraphicsUniformBuffer(size_t stage, u32 in
 void RasterizerVulkan::FlushAll() {}
 
 void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
+    DRAW_SIDE_BACK_ONLY(Memory, FlushRegion(addr, size, which));
     if (addr == 0 || size == 0) {
         return;
     }
@@ -1342,6 +1344,7 @@ std::optional<VideoCommon::GpuWrittenList::EntryRead> RasterizerVulkan::ReadGpuW
 }
 
 bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
+    DRAW_SIDE_BACK_ONLY(Memory, MustFlushRegion(addr, size, which));
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
@@ -1363,6 +1366,7 @@ bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheT
 }
 
 VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64 size) {
+    DRAW_SIDE_BACK_ONLY(Memory, GetFlushArea(addr, size));
     {
         // Guest CPU reads of buffer memory decide which GPU-written buffer data is copied back.
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
@@ -1390,6 +1394,7 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
 }
 
 void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
+    DRAW_SIDE_BACK_ONLY(Memory, InvalidateRegion(addr, size, which));
     if (addr == 0 || size == 0) {
         return;
     }
@@ -1414,6 +1419,7 @@ void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::Cache
 }
 
 void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::size_t>> sequences) {
+    DRAW_SIDE_BACK_ONLY(Memory, InnerInvalidation(sequences));
     VideoCommon::BackStats::CountInvalidations(VideoCommon::BackStats::shared.flush_caching, sequences);
     // docs/draw-path-plan.md 20.1 (policy quiet_invalidations), the reader: every page of every range carries the quiet bit
     // ("an invalidation of this page changes nothing in any cache") and no entry waits for its removal: no lock, no cache. The
@@ -1527,6 +1533,7 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
 }
 
 bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {
+    DRAW_SIDE_BACK_ONLY(Memory, QuietCommandWrite(addr, size));
     // docs/draw-path-plan.md 23 (RR1 item 2): the reader of InnerInvalidation, asked at the write instead of at the flush: the
     // quiet bit of every page of the range and no shader entry waiting for its removal. The guest words were written before
     // this call, and AllQuiet fences before it looks (the order of 20.1). The map is null with quiet_invalidations=off.
@@ -1677,6 +1684,7 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
 }
 
 void RasterizerVulkan::OnCacheInvalidation(DAddr addr, u64 size) {
+    DRAW_SIDE_BACK_ONLY(Memory, OnCacheInvalidation(addr, size));
     if (addr == 0 || size == 0) {
         return;
     }
@@ -1736,6 +1744,7 @@ void RasterizerVulkan::InvalidateGPUCache() {
 }
 
 void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
+    DRAW_SIDE_BACK_ONLY(Memory, UnmapMemory(addr, size));
     {
         std::scoped_lock lock{texture_cache.mutex};
         texture_cache.UnmapMemory(addr, size);
@@ -1748,6 +1757,7 @@ void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
 }
 
 void RasterizerVulkan::ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) {
+    DRAW_SIDE_BACK_ONLY(Memory, ModifyGPUMemory(as_id, addr, size));
     {
         std::scoped_lock lock{texture_cache.mutex};
         texture_cache.UnmapGPUMemory(as_id, addr, size);
@@ -1789,6 +1799,7 @@ std::optional<VideoCommon::FenceWaitStats::FenceWork> RasterizerVulkan::PendingF
 
 void RasterizerVulkan::FlushAndInvalidateRegion(DAddr addr, u64 size,
                                                 VideoCommon::CacheType which) {
+    DRAW_SIDE_BACK_ONLY(Memory, FlushAndInvalidateRegion(addr, size, which));
     if (VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::FlushOnInvalidate)) {
         FlushRegion(addr, size, which);
     }
