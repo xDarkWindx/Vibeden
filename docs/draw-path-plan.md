@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer (PD-0 medida, PD-1), estado como dado (ST-1), pacote de draw (PD-2) | `em desenho` (24); PD-0 `entregue` (24.2): espera uma rodada do Windows | 24, 24.2 |
+| PD | o draw em paralelo: lados de textura e de buffer (PD-0 medida, PD-1), estado como dado (ST-1), pacote de draw (PD-2) | `em desenho` (24); PD-0 `entregue` (24.2): espera uma rodada do Windows; PD-1a `entregue` (24.4): espera a comparação de imagem `legacy` contra `split` no Windows | 24, 24.2, 24.4 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`): macro sem efeito pelo caminho curto; palavra de uniforme com tradução guardada e sem acumular página quieta; report sem alocação (captura de 56 bytes) | `entregue` (23.1); A/B contra `off` e `self-check disagreements 0` devidos no Windows | 23, 23.1 |
 
@@ -610,3 +610,20 @@ imagem tem de ficar igual, e a linha `Draw sides` tem de passar a dar ~100% divi
 
 Política `draw_sides = legacy | split` (padrão `legacy` até a imagem ser conferida no Windows; `split` é a ordem
 nova numa thread). **Derrubaria:** imagem diferente com `split`; `Draw sides` abaixo de ~95% divisível com `split`.
+
+### 24.4 Relato: PD-1a (codador, 2026-11-16; `cd8f953b..87c7a3db`)
+
+```text
+Item: PD-1a (24.3), `draw_sides=legacy|split`. Commits: `cd8f953b`, `6416e893`, `afe0e4e5`, `29537f86`, `8193cdd3`, `755a4de6`, `87c7a3db` + este (docs).
+Harnesses: frame-stats 237 casos (O2, TSan, ASan), policy 86 + 2 processos, back-stats 26 casos, 1 falha de base (PrepareCounter).
+Mutações: draw-split 35, draw-sides 38, policy 6; controle 0. msvc-check: 13 arquivos, 0 achados (clang, só sintaxe).
+Não linkou nem rodou: vk_graphics_pipeline, vk_update_descriptor, vk_state_tracker, texture_cache.h, buffer_cache.h. Quebrados desde PD-0 (iguais em `eeed7444`): gpu-written-lists, storage-cache.
+Só o Windows confirma: imagem `legacy` contra `split` (os dois corpos não rodam no mesmo draw); nenhum `[DrawSides]` no log.
+Parei por: fim da entrega. Para PD-1b: `SeekInDraw` move o cursor único da fila; duas threads pedem um cursor por lado.
+```
+
+- **Ordem de `ConfigureSplitImpl`** (depois do VPRS): (1) pré-passo: `SynchronizeDescriptors`, por estágio `single_record` e `table_base` + `download_table`, `Acquire`; (2) texturas: handles, `FillImageViews`, `PushImageDescriptors`, `UpdateRenderTargets`, `CheckFeedbackLoop`; (3) buffers: `SetUniformBuffersState`, storage, xfb, `UpdateGraphicsBuffers`, `BindHostGeometryBuffers`, `BindHostStageBuffers`; (4) junta: `Conflicts`, flags (texturas, buffers), `EndDrawRanges`, `PostCopyBarrier`, conferência, `ConfigureDraw`.
+- **Ordem:** `SynchronizeDescriptors` fica antes dos downloads (gravam a memória das tabelas); a base da tabela é validada antes do download e levada ao lado das texturas. Handles simples de estágios anteriores passam a ser lidos depois de todos os downloads: só difere se o download de uma tabela cobre a constante de outro estágio (aceito). Imagens, alvos e realimentação antecedem os envios de buffer na lista.
+- **Flags:** texturas escrevem `RenderTargets`, `RenderTargetControl`, `ColorBuffer0..7`, `ZetaBuffer`, `RescaleViewports`, `RescaleScissors`, `DepthBiasGlobal`; buffers, `VertexBuffers`, `VertexBuffer0..31`, `IndexBuffer`: nenhum lido pelo outro (por leitura; `Conflicts` confere). Achado: `Scheduler::SubmitExecution` põe os de vértice direto nas flags (`StateTracker::InvalidateCommandBufferState`); `DirtyOverlay::NoteSets` evita que um clear pendente o desfaça.
+- **Legacy sob `split`** (contado): buffer de textura ou de imagem; faixas que não ladrilham o layout.
+- **Linha:** prefixo igual; antes de `compute:`: `...; split body {n}/s; legacy body under split by reason: texture or image buffer descriptors {n}/s, descriptor ranges disagree with the layout {n}/s; payload check: ranges {n}, short {n}, long {n}, unwritten entries {n}; flag conflicts {n}; compute: ...`
