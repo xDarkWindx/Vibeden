@@ -233,6 +233,10 @@ MUTATIONS = [
     ("dsi-split-classified-compat", REGISTRY, r'\{"split", "experimental",', '{"split", "compat",'),
     ("dsi-projection-inverted", REGISTRY, r'resolution\.selected\[24\]\.mode == 1', 'resolution.selected[24].mode == 0'),
     ("dsi-projection-reads-ring", REGISTRY, r'resolution\.selected\[24\]\.mode == 1', 'resolution.selected[23].mode == 1'),
+    ("dsi-parallel-not-split", REGISTRY, r'resolution\.selected\[24\]\.mode == 1 \|\| resolution\.selected\[24\]\.mode == 2;', 'resolution.selected[24].mode == 1;'),
+    ("dsi-parallel-projection-reads-split", REGISTRY, r'draw_sides_parallel = resolution\.selected\[24\]\.mode == 2;', 'draw_sides_parallel = resolution.selected[24].mode == 1;'),
+    ("dsi-parallel-projection-always-off", REGISTRY, r'draw_sides_parallel = resolution\.selected\[24\]\.mode == 2;', 'draw_sides_parallel = false;'),
+    ("dsi-parallel-classified-compat", REGISTRY, r'\{"parallel", "experimental",', '{"parallel", "compat",'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),

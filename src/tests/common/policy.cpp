@@ -1625,7 +1625,7 @@ TEST_CASE("policy ring_shortcuts: on by default, off selectable, said in the eff
     CHECK(P::kEntries[23].parse_alias == nullptr);
 }
 
-TEST_CASE("policy draw_sides: split by default, legacy selectable, said in the effective line; no alias", "[policy-pure]") {
+TEST_CASE("policy draw_sides: split by default, legacy and parallel selectable, said in the effective line; no alias", "[policy-pure]") {
     // docs/draw-path-plan.md 24.3 (PD-1a): "split" prepares a draw as pre-step, texture side, buffer side, join; the
     // default since 25.1.
     CHECK(Resolve().draw_sides_split);
@@ -1648,19 +1648,37 @@ TEST_CASE("policy draw_sides: split by default, legacy selectable, said in the e
         CHECK_FALSE(s.draw_sides_split);
         CHECK(s.resolution.selected[24].origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", draw_sides=legacy (origin: EDEN_POLICY; compat; boundary: process)"));
+        CHECK_FALSE(s.draw_sides_parallel);
     }
-    for (const char* raw : {"draw_sides=Split", "draw_sides=", "draw_sides=1", "draw_sides=on", "draw_sides=split,draw_sides=legacy"}) {
+    // docs/draw-path-plan.md 26 (PD-1b): "parallel" is "split" with the texture side on the helper thread; opt-in.
+    CHECK_FALSE(Resolve().draw_sides_parallel);
+    CHECK_FALSE(Resolve({{"EDEN_POLICY", "draw_sides=split"}}).draw_sides_parallel);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "draw_sides=parallel"}});
+        CHECK(s.draw_sides_split);
+        CHECK(s.draw_sides_parallel);
+        CHECK(s.ring_shortcuts_on);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[24].origin == M::Origin::Policy);
+        CHECK(s.resolution.selected[24].mode == 2);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", draw_sides=parallel (origin: EDEN_POLICY; experimental: opt-in experiment, A/B against split; boundary: process)"));
+    }
+    for (const char* raw : {"draw_sides=Split", "draw_sides=", "draw_sides=1", "draw_sides=on", "draw_sides=split,draw_sides=legacy",
+                            "draw_sides=Parallel", "draw_sides=parallel,draw_sides=split"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
         // An invalid value keeps the default (split), with an error.
         CHECK(s.draw_sides_split);
+        CHECK_FALSE(s.draw_sides_parallel);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[24].name == "draw_sides");
-    CHECK(P::kEntries[24].modes.size() == 2);
+    CHECK(P::kEntries[24].modes.size() == 3);
     CHECK(P::kEntries[24].modes[0].name == "legacy");
     CHECK(P::kEntries[24].modes[1].name == "split");
+    CHECK(P::kEntries[24].modes[2].name == "parallel");
     CHECK(P::kEntries[24].default_mode == 1);
     CHECK(P::kEntries[24].alias.empty());
     CHECK(P::kEntries[24].parse_alias == nullptr);

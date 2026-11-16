@@ -234,6 +234,12 @@ private:
     GuestDescriptorQueue& guest_descriptor_queue;
     DescriptorBufferRing& descriptor_buffer_ring;
     RenderPassCache& render_pass_cache;
+    /// docs/draw-path-plan.md 26 (PD-1b, draw_sides=parallel): the helper thread of the back thread that runs the texture side
+    /// of a split draw. Its thread is created by the first parallel draw and stopped when the cache (the rasterizer) goes.
+    /// Between draws it spins 50 us, then sleeps.
+    VideoCommon::DrawSideWorker::Worker draw_side_worker{
+        std::chrono::microseconds{50},
+        VideoCommon::BackStats::Enabled() ? +[]() -> u64 { return VideoCommon::BackStats::Stamp(); } : nullptr};
     BufferCache& buffer_cache;
     TextureCache& texture_cache;
     VideoCore::ShaderNotify& shader_notify;
