@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer (PD-0 medida, PD-1), estado como dado (ST-1), pacote de draw (PD-2) | `em desenho` (24); PD-0 é o primeiro passo | 24 |
+| PD | o draw em paralelo: lados de textura e de buffer (PD-0 medida, PD-1), estado como dado (ST-1), pacote de draw (PD-2) | `em desenho` (24); PD-0 `entregue` (24.2): espera uma rodada do Windows | 24, 24.2 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`): macro sem efeito pelo caminho curto; palavra de uniforme com tradução guardada e sem acumular página quieta; report sem alocação (captura de 56 bytes) | `entregue` (23.1); A/B contra `off` e `self-check disagreements 0` devidos no Windows | 23, 23.1 |
 
@@ -620,3 +620,20 @@ interpretar, então o custo de registrador que temos (23) não existe neles. O q
 
 **O que derruba uma hipótese nossa:** leitura direta da memória importada foi lenta nos dois (voltaram a espelhos):
 UM-2 como "ligar direto" perde prioridade; H2 de `unified-memory-plan.md` fica como provavelmente falsa.
+
+### 24.2 Relato: PD-0 (codador, 2026-11-16; `07a17e13..HEAD`)
+
+```text
+Item: PD-0 (24), só estatística. Commits: `68f9b254`, `0837acd7`, `dd00d250`, `1d728d8b` + este (docs).
+Harnesses: frame-stats 222 casos (O2, TSan, ASan; 11 novos `[draw-sides]`); back-stats 26 casos, 1 falha de base (PrepareCounter).
+Mutações: 27 derrubadas, controle 0. msvc-check: 14 arquivos, 0 achados, 1 `not checked` (device_memory_manager.inc).
+Não compilou na nuvem: vk_graphics_pipeline.cpp, vk_compute_pipeline.cpp, vk_scheduler.*, vk_update_descriptor.*, vk_staging_buffer_pool.cpp, buffer_cache.h e texture_cache.h, back_thread_stats.cpp, memory_manager.cpp.
+Só o Windows confirma: a linha com `EDEN_BACK_THREAD_STATS=3` (ou `perf`) nos quatro jogos. Interferência: um carimbo por troca de lado (~12 por draw) e uma carga por sonda.
+Parei por: fim da entrega.
+```
+
+- **Lados de `ConfigureImpl`** (T texturas, B buffers, M misto, N nenhum; spans de `Mark` não servem: `Setup` e `PostConfigure` misturam, o tempo é um carimbo por troca): T = `SynchronizeDescriptors`, handles e tabelas, samplers e bancos, `FillImageViews`, `PushImageDescriptors`, `UpdateRenderTargets`, `CheckFeedbackLoop`. B = `SetUniformBuffersState`, binds de storage, `UnbindGraphicsTextureBuffers`, xfb + `UpdateGraphicsBuffers` + `BindHostGeometryBuffers`, `BindHostStageBuffers`. M = `add_buffer` (view do cache de texturas + `BindGraphicsTextureBuffer`), `Acquire` da fila, `PostCopyBarrier`. N = VPRS, hashes de estatística, `render_area`; fora de `ConfigureImpl`: chave, `ConfigureDraw`, estados, queries, draw. Compute igual (`Configure`).
+- **Cruzamentos por construção:** os três M; `BufferCache::DownloadMemory` na tabela de handles (T entra em B); flags sujas num `std::bitset<256>` só (todos os índices < 64: RMW da mesma palavra); pool de staging dos dois caches.
+- **Sondas:** entradas dos dois caches, `Scheduler` (Record, RequestRenderpass, RequestOutside..., Flush, Finish, InvalidateState), `Add*` e `Acquire` da fila, leituras do `MemoryManager` e do `DeviceMemoryManager`, `StagingBufferPool`; escritas: flags (`Dirty*`, 15 pontos), cache de handles do pipeline (3, só anotadas: só a textura lê).
+- **Linha:** `Draw sides (PD-0, draw-path-plan 24): draws {n}/s, splittable {p}%; not splittable by the first reason: {6 motivos} {n}/s; splittable if the descriptor interleave is set aside {p}%; per draw: texture side {t} us, buffer side {b} us, mixed {m} us, neither {x} us; scheduler records texture {a} buffer {b}; other scheduler calls ...; descriptor entries ...; guest memory reads ...; top crossing sites: {sítio} {n}/s, ...; compute: no dispatches | dispatches {n}/s, splittable {p}%; ...` (grupo `perf`, completo).
+- **Não sondado:** getters inline (`BankGeneration`, `ViewGeneration`, `TakeVirtualRangeCounts`, `any_buffer_uploaded`); leitura por `GetPointer` (só `read_handle_word` conta); `runtime.*` dos caches fora do scheduler e do pool.
