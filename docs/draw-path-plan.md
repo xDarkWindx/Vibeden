@@ -475,48 +475,6 @@ piscando ou sumindo, diferença no `verify` em qualquer jogo.
 página nova, nunca a da antiga; memo sem a geração (mutação) entrega tradução velha e o teste cai; o oráculo aleatório
 de `macro_read_md.cpp` com remapeamentos continua sem diferença.
 
-### 14.5 Relato: 14.4 e 16.1 (codador, 2026-11-16; `0d049108..37343c62`)
-
-- **Desvio:** o modo é `draws-dispatches`, não `draws+dispatches`: o validador do registro (`Token`, `common/policy.h`) só aceita `[a-z0-9_-]` em nome de modo; abrir o `+` mudaria a máquina L4.
-- **Texto que mudou:** a coluna de `Reason::Generation` na linha de MD ficou `other address space` (era `map generation`); ordem das colunas igual. Aviso novo, só com modo != `off`: `[DiagSkip] diag_skip={mode}: {what}; the image is wrong on purpose and sample queries return zero (docs/draw-path-plan.md 16.1)`, `what` = `the draw calls are not recorded (everything else of each draw is prepared)` | `Draw and DrawIndirect return at entry` | `Draw, DrawIndirect and DispatchCompute return at entry`.
-- **Surpresa (14.4):** o oráculo aleatório com remapeamentos passa só se o remapeamento ocorre sem entrada em voo (`pending` vazio). Com entrada em voo a hipótese declarada aparece: caso novo fixa a diferença (a escrita nota o mapa de quando foi mandada, a trás escreve pelo mapa de quando roda); o `verify` é o que a pegaria no jogo.
-- **Memo:** `Generation()` da chave do memo mantém o id do gerenciador nos bits altos (o memo é compartilhado entre canais); `AddressSpace()` (só o id) é a chave das fotos.
-- **16.1, lacunas decididas:** `draw-calls` também não grava o lançamento de malha (`DrawMeshTasksEXT`); `submitted` e `note_outcome(DrawRecorded)` seguem como estão (a saída conta o draw como gravado). `Draw`/`DrawIndirect`/`DispatchCompute` saltados chamam `NoteDiagSkipped`: `MaybeReport` e a contagem de draws (sem eles o relatório de estatísticas nunca sairia) e `gpu.TickWork()`. `Clear` e `DrawTexture` não são saltados.
-- **Padrão `snapshot`:** com a divisão desligada (`EDEN_GPU_SPLIT` != 2, OpenGL, backend nulo) `MaybeStart` não inicia (`gpu_split.cpp` `MaybeStart`) e nenhum mecanismo é criado; a única coisa nova é `NoteBoundEngine` (`dma_pusher.cpp`) encher o registro de motores (64 posições, uma escrita por bind, sem log).
-- **Não compilou na nuvem:** `vk_rasterizer.cpp`, `vk_rasterizer.h` (o `msvc-check` o marcou `checked`, sem achado).
-
-## 15. Rodada de 2026-11-15 no Windows (planejador; `dev` `17798409`; `logs/2026-11-15-desempenho-1779840/`)
-
-Grau: medido, uma partida por braço. As com estatísticas no nível completo valem pelos contadores, não pelo FPS; o FPS
-sem estatísticas vem de capturas de tela do usuário no mesmo ponto (três guardadas; a de `fe-play` não foi guardada).
-
-**E2a (FE, praça).** Sem estatísticas, mesmo build e mesmo ponto: `base` (nível 1) 24 FPS (41,8 ms), `fe-play` 26
-(39,1 ms), `fe-play-mirror` 29 (35,1 ms; mínimo de 33,3 ms, o teto de 30 do jogo): **~4 ms por quadro, ~10%**. Com o
-nível completo: travas de `OnCPUWrite` 146 mil → 57,6 mil/s; espera do núcleo 0 217 → 132 ms/s (a base confirma a
-hipótese de 11: ~10 ms por quadro do núcleo principal na trava); frente esperando o jogo 170 → 101 ms/s; trás ocupada
-82,9 → 89,4%. `verify`: 9 divergências no processo contra ~800 mil conferências/s, escritas de 4 ou 8 bytes em
-endereços distintos ao longo de 30 s (a corrida do item 4 de 11; hipótese sustentada, não prova). Sobra a resposta
-"escrita" (25 mil/s, duas travas cada). **Decisão:** `held_write_answer=mirror` vira o padrão no `dev` (faz o FE
-encostar na meta; `AGENTS.md` 4), com `lock` selecionável e o A/B formal, mais Ocarina e Bananza com `mirror`,
-devidos antes do `main`. **O que derrubaria:** movimento irregular no FE (o usuário ainda não confirmou andando),
-defeito de imagem em outro jogo, divergência do `verify` que não seja a corrida.
-
-**MD (Ocarina, sacada, `cut`).** `verify`: 21,1 mil leituras/s, **91% respondidas sem dreno, 0 palavras diferentes**.
-`snapshot` com estatísticas: drenos de `macro memory` 21,1 mil → 2,0 mil/s, FPS igual (~19): a frente passa a ser o
-limite com o nível completo (58% ocupada). Faltas que sobram: geração do mapeamento 1,4 mil/s, escritor sem faixa ou
-espera de host 0,3 mil/s. **Defeito achado:** sem estatísticas o `snapshot` rodava a 5 FPS, porque a classe do motor
-vinha de uma tabela só preenchida com as estatísticas; corrigido em `27f37e06` (falhou para o lado lento, não para o
-errado). O FPS sem estatísticas com `snapshot` ainda não foi medido.
-
-**GW.** A espera de `Wait(tick)` fora da trás é de fence, não de apresentação (1 µs/s): FE 106/s, 180 ms/s (8,3 ms por
-quadro); Ocarina fence 155/s, 157 ms/s, mais "outras" 158/s, 57 ms/s. Nenhuma thread do jogo espera operação síncrona
-de leitura. **Retirada:** a conta de 13 de que "a maior parte parece ser a apresentação" caiu com esta medida.
-
-**UM-0.** Resultado em `unified-memory-plan.md` 4.
-
-**Próximos:** (1) padrão `mirror`; (2) Ocarina sem estatísticas com `snapshot`; (3) por que a geração do mapeamento
-muda 1,4 mil vezes/s no Ocarina; (4) o que são os fences que a frente espera no FE; (5) UM-1.
-
 ## 16. Meta: Ocarina a 60 FPS (planejador, 2026-11-16; direção do usuário: "é pra quebrar as regras", "sem medo")
 
 Um quadro de 60 FPS tem 16,6 ms. Na sacada com `cut` o quadro tem 50 ms e ~3.170 draws. O que cada thread gasta hoje
