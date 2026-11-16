@@ -1971,5 +1971,5 @@ MSVC-check 0. **Não rodou:** testes repetidos, MSVC/jogo/A-B; falta a medida do
 ### 15.56 FE com `cut`: imagem certa (planejador de desempenho, 2026-11-16)
 
 Usuário, sobre a rodada de `12bc77a3` (`draw-path-plan.md` 25 e 25.1): FE com `cut`, imagem certa e 28 FPS na
-captura. Para 15.48 ainda faltam a folhagem do Ocarina e o custo nos quatro jogos. Aberto: os `Unmapped Device
-ReadBlock` do log `172739` (a partida `fe-play` que compara está pedida em `performance-roadmap.md` 6).
+captura. Para 15.48 ainda faltam a folhagem do Ocarina e o custo nos quatro jogos. Os `Unmapped Device ReadBlock`
+de `172739` não são do `cut`: 3,2 por segundo com `cut` e em `211542` sem (mesmos tamanhos e primeiro endereço).

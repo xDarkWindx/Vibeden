@@ -98,11 +98,10 @@ aparece acima do ruído e não deve mais ser iniciado.
 Regra geral: **um passo por vez, número esperado escrito antes, medida por CSV, e uma decisão escrita no doc.** Se o
 passo não entregar o mínimo, pare e siga para o próximo; não tente salvar com ajustes.
 
-**Passo 0. Fechar o que a rodada de `12bc77a` deixou pronto. Feito em 2026-11-16 (`draw-path-plan.md` 25.1),
-menos o log do FE.**
+**Passo 0. Fechar o que a rodada de `12bc77a` deixou pronto. Feito em 2026-11-16 (`draw-path-plan.md` 25.1).**
 - Imagem de `oot-split` igual à de `oot-play`: sim; `draw_sides=split` é o padrão.
-- FE com `cut`: imagem certa; vai ao dono do item. Falta a partida `fe-play` com log (os `Unmapped Device ReadBlock`
-  de `172739` aparecem sem `cut`?).
+- FE com `cut`: imagem certa. Os `Unmapped Device ReadBlock` de `172739` não são do `cut`: 3,2 por segundo com e sem
+  (`gpu-produced-data-plan.md` 15.56).
 - Fritchii: 37 FPS na captura; alvo ~44 em `plan.md` 4.
 - **O que a comparação ensinou (hipótese de 25.1):** a distância para o Fritchii parece estar nos ~14 ms em que a
   trás fica ociosa (as esperas que param a frente), mais do que no preparo do draw. PD-1b continua o primeiro passo
@@ -144,11 +143,10 @@ Fritchii na sacada (37 FPS na captura). Em aberto, para a próxima rodada, num b
    converte; ele já fez isso em 2026-11-15): `oot-play`; `oot-play` com `diag_skip=draws-dispatches`; e **o Fritchii no
    mesmo ponto**. O do Fritchii fica sem nomes de função (não temos o PDB dele), mas o tempo de CPU por thread basta:
    ele diz se a trás dele fica ocupada perto dos 27 ms ou se o ganho dele está nas esperas (25.1).
-2. **FE:** uma partida `fe-play` com log (sem `cut`), para comparar os `Unmapped Device ReadBlock` de `172739`.
-3. **`cut` como padrão (25.2):** a folhagem do Ocarina com `cut` igual à do Fritchii? Sim ou não. Bananza no túnel
+2. **`cut` como padrão (25.2):** a folhagem do Ocarina com `cut` igual à do Fritchii? Sim ou não. Bananza no túnel
    com `gpu_written_lists=cut` e `EDEN_BACK_THREAD_STATS=1` (a linha `GPU-written command lists (15.13)`, trecho
    `cost path`, decide B1 ou B2) e uma partida sem `cut` para o custo. Pokopia com `cut`: abre e fica a 60 FPS?
-4. **PD-1b (`draw-path-plan.md` 26.1):** `oot-s1` e `oot-s1` com `draw_sides=parallel`, na mesma sessão, alternando,
+3. **PD-1b (`draw-path-plan.md` 26.1):** `oot-s1` e `oot-s1` com `draw_sides=parallel`, na mesma sessão, alternando,
    com CSV; a imagem igual e sem travar; uma partida do FE (ASTC) com `parallel`. O padrão `split` tem de dar a mesma
    imagem e o mesmo quadro de antes.
 
