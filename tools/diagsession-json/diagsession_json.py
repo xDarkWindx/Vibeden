@@ -21,32 +21,41 @@ INF = float('inf')
 
 class Progress:
     """Status on stderr while a long step runs (parse, PDB loads, downloads), so the run does not look frozen.
-    On a console one line is rewritten in place, at most ten times a second; anywhere else (a pipe, a file, a
-    test) only the start of each step and each finished download are printed. Off with --quiet."""
-    def __init__(s, stream=None, enabled=True):
+    Two kinds of line: a step (which process, which phase, each finished download) stays on screen everywhere; on a
+    console a transient line below it shows the percentage or the module being handled, rewritten in place at most
+    ten times a second, cut to the console width so it never wraps (a wrapped line cannot be rewritten), and erased
+    without leaving a blank line. In a pipe or a file only the steps are written. Off with --quiet."""
+    def __init__(s, stream=None, enabled=True, cols=None):
         s.f = stream if stream is not None else sys.stderr
         s.on = enabled
         s.tty = enabled and bool(getattr(s.f, 'isatty', lambda: False)())
         s.last = 0.0; s.width = 0
-    def _put(s, text, final):
-        if s.tty:
-            pad = max(0, s.width - len(text)); s.width = 0 if final else len(text)
-            s.f.write('\r' + text + ' '*pad + ('\n' if final else '')); s.f.flush()
-        elif final:
-            s.f.write(text + '\n'); s.f.flush()
+        if cols is None and s.tty:
+            try: cols = os.get_terminal_size(s.f.fileno()).columns
+            except (OSError, ValueError, AttributeError): cols = 80
+        s.cols = cols or 80
+    def _clear(s):
+        if s.width: s.f.write('\r' + ' '*s.width + '\r'); s.width = 0
+    def _line(s, text):
+        if s.tty: s._clear()
+        s.f.write(text + '\n'); s.f.flush()
     def step(s, text):
-        """A step starts: always shown."""
-        if s.on: s._put(text, not s.tty); s.last = time.monotonic()
+        """A line that stays: always shown."""
+        if s.on: s._line(text); s.last = time.monotonic()
     def update(s, text):
-        """Inside a step: only on a console, throttled."""
+        """The transient line: only on a console, throttled."""
         if not s.tty: return
         now = time.monotonic()
-        if now - s.last >= 0.1: s.last = now; s._put(text, False)
+        if now - s.last < 0.1: return
+        s.last = now
+        lim = max(s.cols - 1, 8)                   # the last column would wrap on some consoles
+        if len(text) > lim: text = text[:lim-3] + '...'
+        s.f.write('\r' + text + ' '*max(0, s.width - len(text))); s.f.flush(); s.width = len(text)
     def done(s, text=None):
-        """Ends the rewritten line on a console; text is printed everywhere."""
+        """Erases the transient line; text, if any, stays as a step."""
         if not s.on: return
-        if text is not None: s._put(text, True)
-        elif s.tty and s.width: s._put('', True)
+        if text is not None: s._line(text)
+        elif s.tty: s._clear(); s.f.flush()
     @staticmethod
     def size(n):
         return '%.1f MiB' % (n/1048576.0) if n >= 1048576 else '%d KiB' % (n//1024)
@@ -639,7 +648,7 @@ class DbgHelpSymbolizer:
         dst = os.path.join(s.caches[0], base, key, base)
         if os.path.exists(dst): return None, 'symbol server: not asked, %s is already there' % dst
         url = '%s/%s/%s/%s' % (s.server.rstrip('/'), urllib.request.quote(base), key, urllib.request.quote(base))
-        progress.step('downloading %s from the symbol server' % base)
+        progress.last = 0; progress.update('downloading %s from the symbol server' % base)
         try:
             req = urllib.request.Request(url, headers={'User-Agent': 'Microsoft-Symbol-Server/10.0.0.0'})
             with urllib.request.urlopen(req, timeout=30) as r:
