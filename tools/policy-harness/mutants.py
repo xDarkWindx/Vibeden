@@ -143,8 +143,8 @@ MUTATIONS = [
     ("gpu-lists-default-off", REGISTRY, r'kGpuWrittenListsModes, 0,', 'kGpuWrittenListsModes, 1,'),
     ("gpu-lists-projection-inverted", REGISTRY, r'resolution\.selected\[15\]\.mode == 0;', 'resolution.selected[15].mode != 0;'),
     ("gpu-lists-projection-reads-pipeline-cache", REGISTRY, r'resolution\.selected\[15\]\.mode == 0;', 'resolution.selected[14].mode == 0;'),
-    ("gpu-lists-cut-classified-compat", REGISTRY, r'\{"cut", "experimental",', '{"cut", "compat",'),
-    ("gpu-lists-cut-named-exact", REGISTRY, r'\{"cut", "experimental",', '{"exact", "experimental",'),
+    ("gpu-lists-cut-classified-compat", REGISTRY, r'\{"cut", "experimental",\n', '{"cut", "compat",\n'),
+    ("gpu-lists-cut-named-exact", REGISTRY, r'\{"cut", "experimental",\n', '{"exact", "experimental",\n'),
     # held_write_answer (docs/draw-path-plan.md 11), the registry entry.
     ("held-answer-default-lock", REGISTRY, r'kHeldWriteAnswerModes, 1,', 'kHeldWriteAnswerModes, 0,'),
     ("held-answer-projection-inverted", REGISTRY, r'resolution\.selected\[16\]\.mode == 1;', 'resolution.selected[16].mode == 0;'),
@@ -237,6 +237,13 @@ MUTATIONS = [
     ("dsi-parallel-projection-reads-split", REGISTRY, r'draw_sides_parallel = resolution\.selected\[24\]\.mode == 2;', 'draw_sides_parallel = resolution.selected[24].mode == 1;'),
     ("dsi-parallel-projection-always-off", REGISTRY, r'draw_sides_parallel = resolution\.selected\[24\]\.mode == 2;', 'draw_sides_parallel = false;'),
     ("dsi-parallel-classified-compat", REGISTRY, r'\{"parallel", "experimental",', '{"parallel", "compat",'),
+    # gpu_list_reads (docs/gpu-produced-data-plan.md 15.59), the registry entry and the projection.
+    ("glr-default-entry", REGISTRY, r'kGpuListReadsModes, 1,', 'kGpuListReadsModes, 0,'),
+    ("glr-cut-classified-compat", REGISTRY, r'\{"cut", "experimental", "new default; verify owed', '{"cut", "compat", "new default; verify owed'),
+    ("glr-verify-classified-compat", REGISTRY, r'\{"verify", "experimental", "experiment: decides as cut', '{"verify", "compat", "experiment: decides as cut'),
+    ("glr-projection-inverted", REGISTRY, r'resolution\.selected\[25\]\.mode == 0 ', 'resolution.selected[25].mode == 1 '),
+    ("glr-projection-reads-draw-sides", REGISTRY, r'resolution\.selected\[25\]\.mode == 0 ', 'resolution.selected[24].mode == 0 '),
+    ("glr-verify-projected-as-cut", REGISTRY, r': GpuListReads::Verify;', ': GpuListReads::Cut;'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),
