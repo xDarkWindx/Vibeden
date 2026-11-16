@@ -10,8 +10,10 @@ que a sessão seguinte do planejador precisa para continuar.
 - **Um planejador só** (usuário, 2026-11-16): desempenho, command lists, shaders e o caminho ao `main` são deste papel
   (`plan.md` 4; `draw-path-plan.md` 25.2).
 - **Leia `performance-roadmap.md` antes de qualquer coisa.** Alvo: Ocarina ~44 FPS (Fritchii a 37 na captura, +20%),
-  sem caminho por jogo. `draw_sides=split` é padrão desde `c8dfb952`. Em curso: levantamento do estado compartilhado
-  para o desenho de PD-1b. A próxima rodada (roteiro 6) decide se a leitura de lista sem dreno (B1) passa à frente.
+  sem caminho por jogo. `draw_sides=split` é padrão desde `c8dfb952`; PD-1b no `dev` como `draw_sides=parallel`
+  (`draw-path-plan.md` 26.1), sem build. A próxima rodada (roteiro 6) mede PD-1b e decide se B1 passa à frente.
+- Seis commits de PD-1b (`509b3cb2..29fa2f23`) passam do limite de corpo de `docs_check.py --commits`: já no
+  remoto, ficam; ao trazer trabalho de subagente, encurte a mensagem no cherry-pick.
 - Revisor: os pedidos da caixa dele; nada do desempenho passou por ele (lote no fim).
 
 ## 2. Leia antes de agir
