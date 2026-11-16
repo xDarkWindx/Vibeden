@@ -605,3 +605,39 @@ Parei por: fim da entrega; item 3 por falta de prova.
 - Item 3 (não feito): `vk_graphics_pipeline.cpp` `views.clear(); views.resize(num_image_elements)` (~524) zera, e `add_compact_block` soma `view_count += count` sem escrever os elementos (~946; `compact_texture_table.h` "left as they were"): os intervalos de blocos compactos sem expansão só são definidos pelo zero; sem prova de que nenhum leitor os vê, e sem alocador de inicialização por omissão o `resize` zera de qualquer forma.
 - Novo `tools/pipeline-key-harness` (o teste inclui `maxwell_3d.h`, que pede fmt 10; o policy-harness usa o fmt do sistema). Trechos de `code-index.md` encurtados para caber no teto: linhas de `dispatch.h`, `translation_revision.h`, `degradation.h`, `operands.h`, `native_shader_captured.cpp`, `host_shader_caps.h`, `scratch_collision.h`, `pipeline_cache_owner.h` e duas de ferramentas do `native-lowering-diff`.
 - `windows-pending.md` não recebeu a linha desta rodada: o doc está no teto (32 KiB); o que a rodada precisa mostrar está no bloco acima.
+
+## 19. Rodada dos tetos (planejador, 2026-11-16; `dev` `8ed8b124`; `logs/2026-11-16-tetos-8ed8b12/`; uma partida de cada, capturas do usuário, ruído de ±1 FPS)
+
+| Ocarina, sacada, sem estatísticas | FPS | Quadro |
+| --- | --- | --- |
+| padrões antigos (`drain`, `lock`, atalhos desligados) | 23 | 43,1 ms |
+| padrões novos | 24 | 42,4 ms |
+| `diag_skip=draw-calls` e `=draws` (o mesmo nos dois, relato do usuário) | 30 | 33,3 ms |
+| `diag_skip=draws-dispatches` | 35 | 27,8 ms |
+
+FE na praça: 25 FPS (39,7 ms) nos padrões antigos, 28 (35,7 ms) nos novos; o jogo limita em 30.
+
+Partida `055831` (nível completo, 16,8 FPS): MD responde 20,2 de 21,8 mil leituras/s sem dreno (faltas 1,6 mil/s,
+1,4 mil por escritor sem faixa ou espera de host); `Draw shortcuts` 0 diferenças (chave 32,8 mil/s, índice 25,6
+mil/s, reescala 37,2 mil/s de 51 mil draws/s); ID-0: 100,0% dos 60 mil lotes/s de `FlushCaching` e 98,7% das 177
+mil invalidações/s de upload inline não mudam nada; esperas de GPU fora da trás 234 ms/s (fence 177, `Finish` 57);
+frente esperando a trás 468 ms/s em 5,1 mil drenos/s; trás ociosa 25,8%; frente esperando o jogo 0.
+
+**Leitura:**
+- **O preparo do draw na trás não está no caminho crítico.** Tirar só a chamada de draw dá o mesmo que tirar o draw
+  inteiro. **Retirada:** a parede P2 de 16 ("trabalho da trás de 32 para 14 ms") e a rota de 17 e 18.3 por cortes
+  no draw (DS, RT, metades em paralelo, uniforme direto) não compram quadro nesta cena; ficam como economia de CPU.
+- **A placa executando os draws custa ~9 ms do quadro** (43 → 33): o quadro espera a placa de forma síncrona,
+  ~11 vezes (P3 de 16, maior do que eu tinha estimado). A causa provável é o jogo desenhar por listas que a GPU
+  escreve: a frente precisa ler de volta o que o compute produziu para saber o que desenhar (hipótese).
+- **Os dispatches custam ~5,5 ms** (33 → 28).
+- **O piso é 27,8 ms (36 FPS) com todo o trabalho de GPU fora.** É frente, trás sem draw e jogo; a rodada não diz
+  qual. Com o piso acima de 16,6 ms, **60 FPS nesta cena não saem só do caminho de GPU**.
+- **MD funciona e rendeu ~1 FPS:** a espera total da frente não caiu, porque os pontos de sincronização que
+  sobraram (acquire de semáforo, 1,9 mil/s) esperam o mesmo trabalho da trás.
+- **UM-1:** uniforme rápido elegível em 82,3% dos bindings; o risco de H3 de 15,5% é quase todo colisão da tabela
+  (4.451 páginas por quadro), então H3 segue sem resposta. Vértice 83,7%, índice 97,0%, storage nativo 1,1%.
+
+**O que vale agora:** (1) ID, certo pelo ID-0, que também tira trava das threads do jogo; (2) saber o que compõe o
+piso: partidas `diag_skip` com estatísticas no nível 1 e contadores na thread do jogo (leituras de relógio e de
+memória pelo caminho lento); (3) as esperas síncronas da placa (P3).
