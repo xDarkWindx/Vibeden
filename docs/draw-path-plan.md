@@ -22,10 +22,10 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | MD | leituras de memória de macro sem o dreno (desenho próprio) | padrão `snapshot` no `dev`; medido (19): 93% sem dreno, ~1 FPS no Ocarina, FE 25 → 28 junto com `mirror`; `verify` nos outros jogos, A/B e revisão em lote devidos | 14, 14.4, 19 |
 | ED | declaração do que cada entrada do anel escreve, como tabela única para MD, UM e barreiras | `aberto`; primeira versão: a tabela do relato de MD-0 (registro, 14.2) e as classes de 14 | 3.4 |
 | FA | arena por quadro para os temporários por draw da trás | `aberto`; localizada, depois dos protótipos | 3.4 |
-| CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; não compra quadro no Ocarina (o preparo do draw não é crítico); fica como economia de CPU | registro 18.2, 18.4; 19 |
-| GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | `entregue`; espera o Windows | 19.1 |
-| ID | invalidação que não muda nada sem as duas travas | `em desenho` (20.1); ID-0 medido: 100% e 98,7% quietas | 19, 20.1 |
-| RF | leitura do jogo em página de cache sem o caminho lento | `aberto`; espera o teste com `use_reactive_flushing` desligado | 19.1, 20.2 |
+| CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
+| GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
+| ID | invalidação que não muda nada sem as duas travas | desenho fechado (20.1); com o codador | 19, 20.1 |
+| RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -495,7 +495,7 @@ mil/s, reescala 37,2 mil/s de 51 mil draws/s); ID-0: 100,0% dos 60 mil lotes/s d
 mil invalidações/s de upload inline não mudam nada; esperas de GPU fora da trás 234 ms/s (fence 177, `Finish` 57);
 frente esperando a trás 468 ms/s em 5,1 mil drenos/s; trás ociosa 25,8%; frente esperando o jogo 0.
 
-**Leitura:**
+**Leitura (os dois primeiros pontos e o piso caíram: ver a retirada em 21):**
 - **O preparo do draw na trás não está no caminho crítico.** Tirar só a chamada de draw dá o mesmo que tirar o draw
   inteiro. **Retirada:** a parede P2 de 16 ("trabalho da trás de 32 para 14 ms") e a rota de 17 e 18.3 por cortes
   no draw (DS, RT, metades em paralelo, uniforme direto) não compram quadro nesta cena; ficam como economia de CPU.
@@ -536,7 +536,7 @@ Parei por: fim da entrega.
 O que 19 mudou: a ordem passa a ser guiada pelo piso de 27,8 ms e pelas esperas síncronas da placa, não pelo custo
 do draw na trás. Os rótulos 16, 17 e 18 foram para o registro.
 
-### 20.1 ID: invalidação quieta sem as travas (rascunho de contrato; não foi ao codador)
+### 20.1 ID: invalidação quieta sem as travas (desenho fechado em 2026-11-16; classe contrato; revisão em lote)
 
 **Problema (medido, 19):** 60 mil lotes/s de `FlushCaching` e 177 mil invalidações/s de upload inline pegam
 `texture_cache.mutex` e `buffer_cache.mutex` e não mudam nada.
@@ -555,21 +555,58 @@ a classificação sob as travas e conta divergência. **Risco:** ponto de armar 
 lista sai das quatro consultas de ID-0, e a conferência é o que a prova em jogo.
 
 **Ganho esperado:** ~3,5 ms por quadro de CPU da trás e 240 mil aquisições de trava por segundo a menos, que as
-threads do jogo também disputam. Em quadro: hipótese, porque a trás não é o caminho crítico desta cena (19).
+threads do jogo também disputam. A trás ocupada é caminho crítico (21), então conta em quadro (hipótese até medir).
 
-### 20.2 RF: leitura do jogo em página de cache (verificado no código pelo codador, 19.1)
+### 20.2 RF: leitura do jogo em página de cache (`encerrado`, 2026-11-16)
 
-Com `use_reactive_flushing` (padrão ligado), toda página com cópia em qualquer cache da GPU perde leitura e escrita
-no fastmem, não só as que a GPU modificou. A primeira leitura falha, o JIT recompila a instrução para o caminho de
-callback para sempre, e toda leitura dela passa por `Read32` e `HandleRasterizerDownload`: 12,5% da thread principal
-no perfil. O contador `Guest callbacks by core` dirá quantas dessas leituras acham algo da GPU. **Teste sem código:**
-desligar a opção e olhar FPS e imagem. Se render, o desenho é tirar a leitura só das páginas com dado da GPU
-pendente (transições que o espelho de E2a já observa).
+Com `use_reactive_flushing` (padrão ligado), toda página com cópia em cache da GPU perde leitura e escrita no
+fastmem (`memory.cpp`, verificado), e a instrução que falha vai para o callback para sempre. **Medido (21):** com a
+opção desligada o Ocarina cai de 27 para 20 FPS e a imagem estoura (o brilho lê dado velho). E as leituras lentas do
+núcleo 0 são um laço de espera: 8,0 milhões por segundo, uma leitura de relógio para cada, nenhuma em página que a
+GPU modificou. Torná-las baratas só faria o laço girar mais. **Retirada:** a hipótese de 19 e de `settings-audit.md`
+de que desligar a opção renderia. Não há item aqui.
 
-### 20.3 Ordem
+## 21. O que compõe o quadro (planejador, 2026-11-16; `dev` `8294e9bd`; `logs/2026-11-16-piso-8294e9b/`; uma partida de cada, nível 1)
 
-1. Medidas do piso: três partidas com nível 1 (normal, `diag_skip=draws`, `=draws-dispatches`), o teste de RF, uso
-   da placa e FPS com resolução menor.
-2. Pelo que o piso mostrar: jogo (RF, relógio já entregue, SVCs), frente, ou trás sem draw (ID).
-3. P3, as ~11 esperas síncronas da placa por quadro: precisa saber o que cada uma entrega (linha
-   `Acquire fence waits`: 11,6 MB/s de downloads de buffer) antes de desenhar.
+| Ocarina, sacada, por quadro | normal `080237` | `diag_skip=draws` `080640` | `=draws-dispatches` `080454` |
+| --- | --- | --- | --- |
+| quadro (CSV) | 47,3 ms (21,2 FPS) | 37,7 ms | 29,3 ms |
+| trás ocupada | 33,9 ms | 25,7 ms | 22,4 ms |
+| da qual `composite` | 0,2 ms | **10,0 ms** | **9,9 ms** |
+| outras threads esperando a placa (`Wait(tick)`) | 13,4 ms | 9,4 ms | 2,4 ms |
+| frente esperando a trás | 24,3 ms | 8,5 ms | 5,2 ms |
+| frente esperando o jogo | 0 | 5,2 ms | 5,0 ms |
+| draws por quadro | 2.863 | 1.815 | 1.750 |
+
+**Retirada (erro meu em 19):** "o preparo do draw não está no caminho crítico" e "o piso é 27,8 ms" estavam
+errados. `diag_skip=draws` e `=draws-dispatches` têm uma interferência que eu não declarei: sem draw o alvo de
+tela nunca é criado, `RasterizerVulkan::AccelerateDisplay` não acha a imagem e a apresentação cai no caminho de
+CPU, ~10 ms por quadro na própria trás; e o jogo passa a mandar um terço a menos de draws. O empate entre
+`draw-calls` e `draws` em 30 FPS foi coincidência desses dois efeitos.
+
+**O que os logs mostram:**
+- **Quadro = trás ocupada + esperas da placa:** 33,9 + 13,4 = 47,3 ms na partida normal. A frente nunca fica parada
+  (ou trabalha, ou espera a trás, ou espera a placa) e não espera o jogo.
+- **A trás, por quadro:** preparo de draw 18,3 ms (38,7%); outras entradas do anel 9,8 (escritas de registrador);
+  upload inline 2,9; compute 2,0; clear 0,4. Sem o `composite` do diagnóstico, o que não é draw soma ~12,5 a 15 ms.
+- **A thread principal do jogo espera girando:** núcleo 0 lê o relógio 8,0 milhões de vezes por segundo e lê uma
+  palavra de página em cache outras 8,0 milhões (nenhuma modificada pela GPU). Com menos trabalho de GPU o laço
+  encolhe (1,4 milhão sem draws, 0,5 sem draws e dispatches). **P4 não é parede** na partida normal; só aparece
+  (5 ms por quadro) quando a GPU sai da frente.
+- **Opções do menu (capturas, uma troca por vez, referência 27 FPS neste build):** `use_reactive_flushing`
+  desligado 20 FPS e imagem estourada; `force_max_clock` desligado 24; `cpu_accuracy=Unsafe` 21; resolução 0,5x 23.
+  Todas pioram. `force_max_clock` ligado ajuda porque as esperas da placa são caminho crítico (hipótese).
+- A referência subiu de 24 para 27 FPS entre `8ed8b124` e `8294e9bd` (uma partida de cada; a diferença de código é
+  `guest_counter_read=plain` e os contadores; não sei atribuir).
+
+**As três parcelas e o que ataca cada uma (por quadro, nível 1):**
+
+| Parcela | Hoje | Itens |
+| --- | --- | --- |
+| preparo de draw na trás | 18,3 ms | a fila do registro 18.3: descritores por taxa de mudança, uniforme sem cópia (UM-2), alvos iguais sem repreparar, metades de textura e de buffer em paralelo |
+| trás fora do draw | ~15 ms | ID (20.1, vai ao codador); pista rápida para escrita de registrador sem efeito; uploads inline |
+| esperas síncronas da placa | 13,4 ms | ~20 por quadro; falta saber o que cada uma entrega antes de desenhar |
+
+**Ordem:** ID agora (certo pelo ID-0); `diag_skip` corrigido para não cair no caminho de CPU da apresentação; depois
+o desenho das esperas da placa e o caminho de diferença do draw. Para 60 FPS as três parcelas precisam cair juntas
+para 16,6 ms: é uma reescrita das três, não um corte.

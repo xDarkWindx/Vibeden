@@ -18,7 +18,7 @@ hipótese.
 | --- | --- |
 | tabela opção por opção | `entregue` (6) |
 | opções mortas e anuladas | `entregue` (3, 4) |
-| testes sem build | `aberto`: esperam o usuário (2) |
+| testes sem build | `encerrado`: as quatro trocas testadas pioram o Ocarina (2) |
 | configuração de referência das rodadas | `em desenho`: proposta em 5, falta o usuário aceitar |
 | `perf_report.py` vigiando as opções de 5 | `aberto` (5) |
 
@@ -27,7 +27,7 @@ hipótese.
 | Opção | Valor | O que faz aqui | Recomendação | Grau |
 | --- | --- | --- | --- | --- |
 | `gpu_accuracy` | `Low` | Só existem `Low` e `High`. `High` **desliga a divisão da GPU**, lê command lists com flush e atrasa fences. `Low` é o único nível em que tudo o que medimos vale. | manter | verificado |
-| `force_max_clock` | ligado | Uma thread (`TurboMode`) com um segundo dispositivo Vulkan despacha compute em laço enquanto houve submit nos últimos 100 ms, para a placa não baixar o clock. | **testar desligado**: custa 16% de um núcleo (medido no perfil, `draw-path-plan.md` 17 no registro) numa máquina com 6,1 de 8 núcleos ocupados; se ajuda as esperas da placa é hipótese | verificado; efeito: hipótese |
+| `force_max_clock` | ligado | Uma thread (`TurboMode`) com um segundo dispositivo Vulkan despacha compute em laço enquanto houve submit nos últimos 100 ms, para a placa não baixar o clock. | manter: desligado o Ocarina cai de 27 para 24 FPS (2), apesar dos 16% de um núcleo que a thread custa | verificado; medido (2) |
 | `use_asynchronous_shaders` | ligado | O draw cujo pipeline ainda compila é pulado; liga as threads de compilação. | manter para jogar; medir sempre com o cache de shaders quente | verificado |
 | `async_presentation` | ligado | A apresentação roda em thread própria. | manter (um valor fixo nas medidas) | verificado; efeito: hipótese |
 | `use_vsync` | `Immediate` | Só o modo de apresentação do swapchain; o limite de FPS vem de `use_speed_limit`. | manter: o FPS medido não fica preso à tela | verificado |
@@ -41,17 +41,17 @@ hipótese.
 `sync_memory_operations` estava ligado no arquivo de 2026-11-11 e não aparece mais fora do padrão: está desligado.
 Ligado, cada lista de comandos com o bit de sincronização drena a trás e espera um fence.
 
-## 2. Testes sem build, na ordem do efeito esperado no Ocarina
+## 2. Testes sem build no Ocarina (medido em 2026-11-16, `8294e9bd`; uma captura de cada, ±1 FPS; referência 27 FPS)
 
-| # | Trocar | O que olhar | O que pode quebrar | Grau do efeito |
-| --- | --- | --- | --- | --- |
-| 1 | `use_reactive_flushing` desligado | FPS na sacada; brilho, grama e folhas | dado da GPU lido velho pela CPU do jogo | hipótese forte: a opção tira a leitura direta de **toda** página em cache, 12,5% da thread principal (medido no perfil; `draw-path-plan.md` 20.2) |
-| 2 | `force_max_clock` desligado | FPS; se as esperas da placa mudam | nada conhecido | hipótese |
-| 3 | `cpu_accuracy` em `Unsafe` | FPS | conta de ponto flutuante menos exata (física, animação) | hipótese: 64% da thread principal é código do jogo traduzido |
-| 4 | modo portátil (`use_docked_mode`) | FPS e nitidez | o jogo pode pedir resolução menor | hipótese; no FE o subagente viu o pedido de resolução mudar, no Ocarina não foi traçado |
-| 5 | `use_speed_limit` desligado | só para medir teto | o jogo corre mais rápido | hipótese |
+| Troca | Resultado | Conclusão |
+| --- | --- | --- |
+| `use_reactive_flushing` desligado | 20 FPS e imagem estourada | manter ligado. A hipótese de ganho estava errada: o brilho passa a ler dado velho, e as leituras lentas do jogo são um laço de espera (`draw-path-plan.md` 21) |
+| `force_max_clock` desligado | 24 FPS | manter ligado: as esperas da placa são caminho crítico |
+| `cpu_accuracy` em `Unsafe` | 21 FPS | manter `Auto`; o motivo da queda não foi investigado |
+| resolução interna 0,5x | 23 FPS (placa em 70% nos dois) | manter 1x: a cena não é limitada por pixel |
 
-Não vale testar: `gpu_accuracy=High` (desliga a divisão; não é "o mesmo, mais exato").
+Não testado: modo portátil; `use_speed_limit` desligado. Não vale testar: `gpu_accuracy=High` (desliga a divisão).
+As capturas estão em `logs/2026-11-16-piso-8294e9b/`.
 
 ## 3. Opções mortas no nosso caminho
 

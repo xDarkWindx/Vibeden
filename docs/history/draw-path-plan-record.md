@@ -1062,3 +1062,13 @@ Parei por: fim da entrega; item 3 por falta de prova.
 - Novo `tools/pipeline-key-harness` (o teste inclui `maxwell_3d.h`, que pede fmt 10; o policy-harness usa o fmt do sistema). Trechos de `code-index.md` encurtados para caber no teto: linhas de `dispatch.h`, `translation_revision.h`, `degradation.h`, `operands.h`, `native_shader_captured.cpp`, `host_shader_caps.h`, `scratch_collision.h`, `pipeline_cache_owner.h` e duas de ferramentas do `native-lowering-diff`.
 - `windows-pending.md` não recebeu a linha desta rodada: o doc está no teto (32 KiB); o que a rodada precisa mostrar está no bloco acima.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 20.3 Ordem
+
+1. Medidas do piso: três partidas com nível 1 (normal, `diag_skip=draws`, `=draws-dispatches`), o teste de RF, uso
+   da placa e FPS com resolução menor.
+2. Pelo que o piso mostrar: jogo (RF, relógio já entregue, SVCs), frente, ou trás sem draw (ID).
+3. P3, as ~11 esperas síncronas da placa por quadro: precisa saber o que cada uma entrega (linha
+   `Acquire fence waits`: 11,6 MB/s de downloads de buffer) antes de desenhar.
