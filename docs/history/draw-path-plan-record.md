@@ -928,3 +928,137 @@ de leitura. **Retirada:** a conta de 13 de que "a maior parte parece ser a apres
 **Próximos:** (1) padrão `mirror`; (2) Ocarina sem estatísticas com `snapshot`; (3) por que a geração do mapeamento
 muda 1,4 mil vezes/s no Ocarina; (4) o que são os fences que a frente espera no FE; (5) UM-1.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+## 16. Meta: Ocarina a 60 FPS (planejador, 2026-11-16; direção do usuário: "é pra quebrar as regras", "sem medo")
+
+Um quadro de 60 FPS tem 16,6 ms. Na sacada com `cut` o quadro tem 50 ms e ~3.170 draws. O que cada thread gasta hoje
+por quadro, sem estatísticas (perfil `132327`, 7.5; medido, um perfil), e o que precisa gastar:
+
+| Parede | Hoje, por quadro | Para 16,6 ms | O que derruba |
+| --- | --- | --- | --- |
+| P1: frente e trás se alternam | a frente trabalha ~12,6 ms quase toda fora de sobreposição | as duas em paralelo | MD (14): 91% das leituras já sem dreno em `verify`; falta a geração do mapeamento por página |
+| P2: trabalho da trás | ~32 ms, ~10 µs por draw tudo somado | ≤ ~14 ms: ~4,4 µs por draw, ou o mesmo trabalho em vários gravadores | (a) UM tira cópia, rastreio e invalidação dos buffers (~23% da trás); (b) draw como pacote imutável com estado resolvido por chave e sets guardados: a trás deixa de reexecutar ~45 escritas de registrador e de re-resolver bindings por draw; (c) gravação dos comandos do Vulkan em paralelo por trechos, que só é possível depois de (b) |
+| P3: a frente espera fences | ~8 ms | perto de zero | com UM o dado da GPU já está na memória do jogo: some o download; sobra esperar a placa, uma vez por quadro |
+| P4: a thread principal do jogo | 46 ms de CPU, dos quais ≥ 11 ms lendo o relógio e memória pelo caminho lento; quanto do resto é espera em laço não se sabe | ≤ 16 ms | medir o teto com a trás de graça (16.1); leitura lenta some com UM |
+
+Ordem de ataque: P1 (pronto para ligar) → medir os tetos (16.1) → UM (P2a, P3, parte de P4) → pacote de draw (P2b) →
+gravação em paralelo (P2c). Cada passo entra no `dev` ligado por padrão assim que a conferência dele der zero
+diferença num jogo; revisão em lote no fim; o que quebrar volta por política.
+
+### 16.1 Medir os tetos antes de cavar (classe localizada, só diagnóstico, desligado por padrão)
+
+Política `diag_skip = off | draw-calls | draws | draws-dispatches`, lida uma vez pelo rasterizador do Vulkan:
+- `draw-calls`: `RasterizerVulkan::PrepareDraw` faz tudo (pipeline, bindings, descriptors) e só não grava a chamada
+  de draw. Tira o custo do driver e da placa por draw; o que sobra na trás é preparo nosso.
+- `draws`: `RasterizerVulkan::Draw` e `DrawIndirect` voltam na entrada. A trás ainda processa registradores,
+  uniformes, macros, clears e apresentações. O FPS é o teto de qualquer corte no draw; o resto do quadro é frente,
+  jogo e esperas.
+- `draws-dispatches`: também `DispatchCompute`.
+
+**Interferência declarada:** imagem errada de propósito; queries de amostras dão zero (o jogo pode esconder ou
+mostrar mais objetos e mudar a carga); nada que um draw ou dispatch escreve chega à memória. Só serve para ler FPS e
+a repartição do quadro. Uma linha de aviso no início dizendo o modo; `off` não muda nem acrescenta linha.
+
+## 17. O perfil do Ocarina relido para os 60 (planejador, 2026-11-16; perfil `132327` de `logs/2026-11-15-perfis-dbbc07c/`, sem estatísticas, 20,7 s, uma partida; levantamento por subagente, conferido por amostragem)
+
+Por quadro de 50 ms (medido; 1 amostra = 1 ms de CPU):
+
+| Thread | ms/quadro | O que é |
+| --- | --- | --- |
+| jogo, núcleo 0 | 46,7 | código do jogo 30,0; leitura de relógio (`GetCNTPCT`, callback do JIT a cada leitura) 6,7; leitura de memória pelo caminho lento (`Read32` → `HandleRasterizerDownload`) 5,8; SVCs 2,1 (só `SignalToAddress` e `WaitForAddress`) |
+| jogo, núcleos 4 e 5 | 39,5 e 38,6 | 88% código do jogo, quase sem callbacks |
+| trás | 38,6 | ociosa em laço 6,6; `PrepareDraw` 16,1 (5,3 µs por draw; `ConfigureImpl` 12,4); compute 5,6 (uploads inline 2,7; dispatch 2,3); escritas de registrador e despacho do anel ~3,2; clear 1,1; reports 1,1 |
+| frente | 28,2 | girando em `Drain` 15,4 (58% leitura de macro, 32% semáforo do puller); trabalho próprio 12,7 |
+| worker do Vulkan | 11,7 | ≥ 61% dentro do driver; barreiras > 20% |
+| `TurboMode` | 8,2 | `force_max_clock` ligado: 94% dentro do driver |
+| 3 threads `bsdsocket` | 13,5 (soma) | só tráfego de acordar e dormir do kernel emulado, sem rede |
+
+**O que isso diz:**
+- **P4 (o jogo) segue em aberto, com um indício de espera em laço:** 27% do núcleo 0 são duas operações de laço de
+  espera (ler o contador, ler uma palavra de página que a GPU escreve). O perfil não separa; `diag_skip=draws` decide.
+- **A trás não tem um ponto quente:** metade do tempo próprio está em nós abaixo de 0,5%. Cortes locais somam, no
+  máximo, ~10 ms dos 32: descritores por taxa de mudança, uniforme sem cópia (UM), `FlushCaching`, memo de handles,
+  alocações de heap, uploads inline, pista rápida de registrador. Isso leva a ~45 FPS (hipótese), não a 60.
+- **Para os 60 a trás precisa virar duas etapas** (estado e pacote de draw numa thread; resolução de recursos e
+  gravação noutra), ou o draw precisa de um caminho de diferença (mesmo pipeline do draw anterior em 72,9% dos draws;
+  texturas iguais em 75 a 85%, storage em 85 a 98%; só o uniforme muda sempre).
+- **A máquina está no limite de núcleos:** 6,1 núcleos ocupados em 8 físicos, com três threads de jogo acima de 77%.
+
+**Rota:** MD (feito; ~30 FPS esperados) → cortes locais na trás e UM (~45) → caminho de diferença do draw e a trás em
+duas etapas (60). Candidatos baratos fora da GPU, se `diag_skip` mostrar o jogo como limite: `CNTPCT` emitido em
+linha pelo JIT (hoje é callback mesmo com `wall_clock_cntpct`, `arm_dynarmic_64.cpp`), `TurboMode`, as threads
+`bsdsocket`.
+
+## 18. O draw passo a passo e os cortes locais 1 (planejador, 2026-11-16; mapa por subagente sobre a ponta do `dev`, conferido por amostragem; desenho fechado dos itens de 18.2)
+
+### 18.1 O que o mapa mostrou (verificado no código, salvo indicação)
+
+- Um draw na trás: `FlushCaching` → chave e busca do pipeline → duas travas → `ConfigureImpl` (storage, handles,
+  views, buffers, uniformes, descritores, render targets) → um registro para o worker → estados dinâmicos → queries
+  → a chamada de draw. Spans da partida `210106` (com estatísticas, que inflam `stage buffers` e `post configure`
+  com o próprio hash): handles 8,1%, stage buffers 8,0%, post configure 5,1%, buffers 4,6%, resolve 3,2%,
+  flush caching 3,1%, push images 2,8%, pipeline 1,4% do tempo de parede.
+- **Roda todo draw, sem portão:** `FixedPipelineState::Refresh` (~40 registradores) e a comparação da chave inteira;
+  `BindHostIndexBuffer` (toque, sincronização e um registro ao worker); o laço de `BindHostVertexBuffers`;
+  `UpdateRenderTargets` preparando 8 cores e a profundidade; a releitura das tabelas de textura em buffer inteiras;
+  `views.resize` zerando; no worker, as constantes de reescala e **todos** os descritores por push (90% dos draws
+  do Ocarina vão pelo caminho de push; um set só, sem offsets dinâmicos).
+- **Reuso que já existe e o que rende:** bancos de views e samplers (replay por imagem), memo de storage nativo
+  (1,90 acertos por draw), memo de uniforme (0,50 acertos e 3,30 faltas: o endereço muda); `descriptor_cache` não
+  age no Ocarina; `sets kept 0/s`.
+- **O que um atalho não pode perder:** sincronização de buffer (a CPU do jogo escreve entre draws), marcas de
+  escrita da GPU, `RefreshContents` de imagem, `MarkModification` dos alvos, queries. Toque de LRU basta por quadro.
+
+### 18.2 Cortes locais 1 (classe localizada, cada um em commit próprio; política `draw_shortcuts = on | off`, padrão `on`)
+
+Com as estatísticas completas ligadas, cada atalho também faz o caminho antigo e conta a diferença (linha
+`Draw shortcuts`): partida de jogo roda rápido, partida de medida se confere. Diferença diferente de zero é defeito.
+
+1. **Chave do pipeline só quando muda:** flag suja própria, ligada por todo registrador que `Refresh` e a montagem
+   da chave leem; entradas que não são registrador (topologia do draw e o que mais a chave ler de `draw_state`)
+   comparadas por valor. Limpa, com `Dirty::Shaders` limpa: o pipeline é o do draw anterior.
+2. **Bind de índice só quando muda** (buffer, offset, tipo), com o estado zerado quando o command buffer troca.
+   A sincronização e o toque continuam por draw.
+3. **`views` sem zerar** o que vai ser escrito em seguida, se o código provar que todo elemento é escrito.
+4. **Constantes de reescala só quando mudam** no worker, com o mesmo cuidado da troca de command buffer e de layout.
+5. **Contador ID-0 (só estatística):** dos lotes de `InnerInvalidation`, quantos não mudam nada em nenhum cache
+   (nenhuma imagem na faixa, páginas de buffer já marcadas como modificadas pela CPU e não pela GPU, nenhum shader,
+   nenhuma query), separando lotes de `FlushCaching` e de upload inline. Decide o item ID de 18.3.
+
+**O que não muda:** o que cada draw desenha; sincronização, marcas e queries por draw. **Derrubaria:** diferença na
+linha `Draw shortcuts`; imagem diferente com `on` e igual com `off`.
+
+### 18.3 Na fila, depois das medidas do Windows
+
+| Item | Ideia | Teto por quadro (hipótese) |
+| --- | --- | --- |
+| ID | invalidação que não acha nada não pega as duas travas: mapa de interesse por página na frente dos caches | ~3,5 ms (`FlushCaching` 1,7; uploads inline ~1,8) |
+| UM-2 | uniforme ligado direto da memória do jogo | ~2,4 ms, mais parte de ID |
+| DS | descritores por taxa de mudança: uniformes num set com offset dinâmico, texturas e storage em sets guardados por chave (generaliza DT, 12) | trás ~1,5 ms; worker ~2,5 ms |
+| RT | `UpdateRenderTargets` sem repreparar alvos iguais quando nada mais foi modificado | ~0,7 ms |
+| P2 | metade de texturas e metade de buffers do draw em paralelo (uma thread auxiliar por draw); pede desenho de contrato: o scheduler não aceita registro de duas threads | ~6 ms |
+
+### 18.4 Relato: cortes locais 1 (codador, 2026-11-16; `2d2c5df8..HEAD`)
+
+```text
+Item: 18.2 itens 1, 2, 4 e 5; item 3 não feito. Commits: `49b36f7a`, `284ec803`, `79ec1ed1`, `b61d8ece`, `a36f72b9`, `ad366d99` + este (docs).
+Harnesses: frame-stats 194 casos/140.321 asserções (O2, TSan, ASan); policy-harness 78 casos, todas as seleções; pipeline-key 2 casos/3.753 (O2, ASan); memory-tracker 37 casos (+1); back-stats 24 casos, 1 falha de base (PrepareCounter).
+Mutações: 28 (draw-shortcuts) + 5 (policy) + 11 (pipeline-key) + 2 (memory-tracker) derrubadas, controles 0.
+msvc-check: 28 arquivos, 0 achados.
+Não compilou na nuvem: vk_pipeline_cache.cpp, vk_rasterizer.cpp, vk_graphics_pipeline.cpp, vk_buffer_cache.cpp, vk_scheduler.cpp, buffer_cache.h e texture_cache.h (templates), back_thread_stats.cpp, shader_cache.cpp (só o msvc-check).
+Só o Windows confirma: zero em `differed` na linha `Draw shortcuts` com `EDEN_BACK_THREAD_STATS=3` (ou `descriptors`), imagem igual com `draw_shortcuts=off`, o custo (A/B devido).
+Custo esperado: caminho por draw tocado em todos os jogos: `CurrentGraphicsPipeline` (menos), `BindIndexBuffer` e `ConfigureDraw` (menos); a terceira tabela suja custa uma carga e uma escrita por escrita de registrador; medida falta.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega; item 3 por falta de prova.
+```
+
+- Linhas (grupo `descriptors` e `held`, nível completo): `Draw shortcuts (draw-path-plan 18.2): pipeline key {n}/s taken, {d} differed; index bind {n}/s taken, {d} differed; rescaling push {n}/s taken, {d} differed (a difference is a defect: the old result was used)` e `Quiet invalidations (ID-0): flush caching batches {n}/s, quiet {p}%; first cache with something: image {n}/s, buffer armed {n}/s, buffer GPU-modified {n}/s, shader {n}/s, query {n}/s; inline upload invalidations {n}/s, quiet {p}%; first cache with something: (as before)`. Erros: `[DrawShortcuts] pipeline key|index bind|rescaling push: ...` (8 primeiros, depois potências de dois).
+- Item 1: lista de registradores em `pipeline_key_registers.h` (derivada de `FixedPipelineState::Refresh` linha a linha, com as estruturas inteiras e os três subblocos; os flags `VertexInput`, `ViewportSwizzles`, `Blending` não são usados pelo atalho). Terceira tabela suja (`Maxwell3D::DirtyState::Tables` 2 para 3), flag `Vulkan::Dirty::PipelineKey`; `InvalidateState` (troca de canal) marca tudo. Comparados por valor: topologia do draw, `engine_state`, `Settings::values.use_squashed_iterated_blend`, o motor 3D (endereço), os 6 hashes de `RefreshStages`, e `key_reusable` (cai quando o draw volta sem pipeline). `DynamicFeatures` só muda no construtor.
+- Itens 2 e 4: a decisão é da thread que grava, em `Scheduler::State` (zerado em `InvalidateState`, que cada submissão e cada `blit_image` chamam); o worker só lê um bool capturado. Desvio do texto "no worker": não há estado compartilhado. Binds de índice fora do caminho (quad, nulo) esquecem o estado. A auto-checagem mantém uma sombra só do worker (`WorkerShadow`, zerada em `AllocateWorkerCommandBuffer`); não vê pushes de `blit_image` (cobertos por `InvalidateState`).
+- Item 5: imagem "algo" = imagem na faixa ainda sem `CpuModified`; buffer = registrado e (GPU escreveu | página não CPU-modificada e não untracked | bit CachedCPU); shader = entrada nas páginas (rejeições não consultadas); query = query no cache. Upload inline só com `EDEN_INLINE_DEFER` fora. Consultas novas: `WordManager::IsCpuWriteQuiet`, `BufferCache::ClassifyWrite`, `TextureCache::WriteMemoryWouldMark`, `ShaderCache::AnyEntryOnPages`, `QueryCacheBase::AnyQueryIn`.
+- Item 3 (não feito): `vk_graphics_pipeline.cpp` `views.clear(); views.resize(num_image_elements)` (~524) zera, e `add_compact_block` soma `view_count += count` sem escrever os elementos (~946; `compact_texture_table.h` "left as they were"): os intervalos de blocos compactos sem expansão só são definidos pelo zero; sem prova de que nenhum leitor os vê, e sem alocador de inicialização por omissão o `resize` zera de qualquer forma.
+- Novo `tools/pipeline-key-harness` (o teste inclui `maxwell_3d.h`, que pede fmt 10; o policy-harness usa o fmt do sistema). Trechos de `code-index.md` encurtados para caber no teto: linhas de `dispatch.h`, `translation_revision.h`, `degradation.h`, `operands.h`, `native_shader_captured.cpp`, `host_shader_caps.h`, `scratch_collision.h`, `pipeline_cache_owner.h` e duas de ferramentas do `native-lowering-diff`.
+- `windows-pending.md` não recebeu a linha desta rodada: o doc está no teto (32 KiB); o que a rodada precisa mostrar está no bloco acima.
+
