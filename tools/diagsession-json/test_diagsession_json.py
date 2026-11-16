@@ -402,7 +402,7 @@ class Symbols(unittest.TestCase):
                 said = io.StringIO(); rep = sym.load(ims, dj.Progress(said))
                 dst = os.path.join(d, 'vibeden.pdb', key, 'vibeden.pdb')
                 self.assertEqual(rep[id(at_[EXE])], 'ok: ' + dst)
-                self.assertIn('downloading vibeden.pdb from the symbol server\ndownloaded vibeden.pdb (0 KiB)\n', said.getvalue())
+                self.assertIn('symbols: looking for the PDBs of 3 module(s)\ndownloaded vibeden.pdb (0 KiB)\nsymbols: 1 of 3 module(s) with a matching PDB\n', said.getvalue())
                 with open(dst, 'rb') as f: self.assertEqual(f.read(), pdb)
                 self.assertIn('1 downloaded', sym.status)
                 self.assertEqual(sym.load(ims)[id(at_[EXE])], 'ok: ' + dst); self.assertEqual(len(seen), 1)   # second time from the cache
@@ -587,10 +587,15 @@ class ProgressOutput(unittest.TestCase):
         p.step('reading'); p.update('reading: 50%'); p.done('done 1 MiB'); p.done()
         self.assertEqual(f.getvalue(), 'reading\ndone 1 MiB\n')
 
-    def test_console_rewrites_one_line(self):
-        f = self.Tty(); p = dj.Progress(f)
-        p.step('reading a long name'); p.last = 0; p.update('50%'); p.done()
-        self.assertEqual(f.getvalue(), '\rreading a long name\r50%' + ' '*16 + '\r' + ' '*3 + '\n')
+    def test_console_keeps_steps_and_rewrites_one_line(self):
+        f = self.Tty(); p = dj.Progress(f, cols=20)
+        p.step('process: a.exe'); p.last = 0; p.update('12345'); p.last = 0; p.update('12')
+        p.done()                                                     # erased, no blank line left
+        p.last = 0; p.update('a line wider than the console'); p.done('downloaded x')
+        self.assertEqual(f.getvalue(), 'process: a.exe\n' '\r12345' '\r12   ' '\r  \r'
+                         '\ra line wider tha...' '\r' + ' '*19 + '\r' 'downloaded x\n')
+        self.assertNotIn('\n\n', f.getvalue())
+        for line in f.getvalue().replace('\r', '\n').split('\n'): self.assertLess(len(line), 20)
 
     def test_quiet(self):
         f = self.Tty(); p = dj.Progress(f, enabled=False)
