@@ -88,6 +88,7 @@ add_executable(tests
     video_core/gpu_written_list.cpp
     video_core/gpu_written_pages.cpp
     video_core/gpu_written_registry.cpp
+    video_core/diag_skip.cpp
     video_core/guest_memory_import.cpp
     video_core/held_write_answer.cpp
     video_core/health.cpp

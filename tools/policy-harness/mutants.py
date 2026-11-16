@@ -26,6 +26,7 @@ NAF = "video_core/engines/native_acquire_fences.h"
 PCO = "video_core/renderer_vulkan/pipeline_cache_owner.h"
 HWA = "video_core/held_write_answer.h"
 GMI = "video_core/renderer_vulkan/guest_memory_import.h"
+DSK = "video_core/diag_skip.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -183,6 +184,22 @@ MUTATIONS = [
     ("gmi-import-accepts-non-power-of-two", GMI, r'\|\| \(alignment & \(alignment - 1\)\) != 0', ''),
     ("gmi-diff-off-by-one", GMI, r'while \(i < size && a\[i\] == b\[i\]\)', 'while (i + 1 < size && a[i] == b[i])'),
     ("gmi-block-sizes-64-is-32", GMI, r'std::uint64_t\{64\} << 20', 'std::uint64_t{32} << 20'),
+    # diag_skip (docs/draw-path-plan.md 16.1), the registry entry and the pure decisions.
+    ("dsk-default-draws", REGISTRY, r'kDiagSkipModes, 0,', 'kDiagSkipModes, 2,'),
+    ("dsk-draws-classified-compat", REGISTRY, r'\{"draws", "experimental",', '{"draws", "compat",'),
+    ("dsk-draws-dispatches-named-plus", REGISTRY, r'\{"draws-dispatches", "experimental",', '{"draws_dispatches", "experimental",'),
+    ("dsk-projection-reads-macro", REGISTRY, r'static_cast<DiagSkip>\(resolution\.selected\[19\]\.mode\)', 'static_cast<DiagSkip>(resolution.selected[17].mode)'),
+    ("dsk-projection-draws-as-calls", REGISTRY, r'static_cast<DiagSkip>\(resolution\.selected\[19\]\.mode\)', 'static_cast<DiagSkip>(resolution.selected[19].mode == 2 ? 1 : resolution.selected[19].mode)'),
+    ("dsk-draws-note-missing", REGISTRY, r'"experiment: diagnostic only; Draw and DrawIndirect return at entry; the image is wrong on purpose"', '""'),
+    ("dsk-call-skipped-in-draws", DSK, r'return mode == Mode::DrawCalls;', 'return mode == Mode::DrawCalls || mode == Mode::Draws;'),
+    ("dsk-call-not-skipped", DSK, r'return mode == Mode::DrawCalls;', 'return mode == Mode::DrawCalls && false;'),
+    ("dsk-draw-skipped-in-calls", DSK, r'return mode == Mode::Draws \|\| mode == Mode::DrawsDispatches;', 'return mode != Mode::Off;'),
+    ("dsk-draw-not-skipped-with-dispatches", DSK, r'return mode == Mode::Draws \|\| mode == Mode::DrawsDispatches;', 'return mode == Mode::Draws;'),
+    ("dsk-dispatch-skipped-in-draws", DSK, r'return mode == Mode::DrawsDispatches;', 'return mode == Mode::Draws || mode == Mode::DrawsDispatches;'),
+    ("dsk-dispatch-not-skipped", DSK, r'return mode == Mode::DrawsDispatches;', 'return mode == Mode::DrawsDispatches && false;'),
+    ("dsk-enum-order-swapped", DSK, r'DrawCalls = 1, Draws = 2,', 'DrawCalls = 2, Draws = 1,'),
+    ("dsk-name-draws-wrong", DSK, r'return "draws";', 'return "draw";'),
+    ("dsk-what-draws-wrong", DSK, r'return "Draw and DrawIndirect return at entry";', 'return "Draw returns at entry";'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),
@@ -260,6 +277,7 @@ def compile_binary(directory):
                str(ROOT / "src/tests/video_core/pipeline_cache_owner.cpp"),
                str(ROOT / "src/tests/video_core/held_write_answer.cpp"),
                str(ROOT / "src/tests/video_core/guest_memory_import.cpp"),
+               str(ROOT / "src/tests/video_core/diag_skip.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)

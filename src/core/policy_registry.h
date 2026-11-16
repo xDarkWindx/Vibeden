@@ -233,7 +233,22 @@ inline constexpr std::array<Machine::Mode, 2> kGuestMemoryImportModes{{
      "experiment: diagnostic only; imports the emulated physical memory as a buffer once at start-up to see whether the "
      "driver accepts it, then destroys it; nothing renders from it"},
 }};
-inline constexpr std::array<Machine::Entry, 19> kEntries{{
+// docs/draw-path-plan.md 16.1, a declared experiment, diagnostic only: the Vulkan rasterizer does not record the draw
+// calls ("draw-calls": everything else of a draw is prepared), returns at the entry of Draw and DrawIndirect ("draws") or
+// also of DispatchCompute ("draws-dispatches"), to read the ceiling of the frame rate with the GPU's work removed. The image
+// is wrong on purpose and the sample queries return zero. "off" changes nothing and logs nothing. Read once when the
+// rasterizer is created; the OpenGL and null backends do not read it. No alias.
+inline constexpr std::array<Machine::Mode, 4> kDiagSkipModes{{
+    {"off", "compat", ""},
+    {"draw-calls", "experimental",
+     "experiment: diagnostic only; the draw calls are not recorded, the rest of each draw is prepared; the image is wrong "
+     "on purpose"},
+    {"draws", "experimental",
+     "experiment: diagnostic only; Draw and DrawIndirect return at entry; the image is wrong on purpose"},
+    {"draws-dispatches", "experimental",
+     "experiment: diagnostic only; Draw, DrawIndirect and DispatchCompute return at entry; the image is wrong on purpose"},
+}};
+inline constexpr std::array<Machine::Entry, 20> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -267,6 +282,7 @@ inline constexpr std::array<Machine::Entry, 19> kEntries{{
     {"held_write_answer", kHeldWriteAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"macro_memory_reads", kMacroMemoryReadsModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
     {"guest_memory_import", kGuestMemoryImportModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"diag_skip", kDiagSkipModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -278,6 +294,9 @@ enum class VkPipelineCacheOwner : std::uint8_t { Auto = 0, Driver = 1, App = 2 }
 
 /// Projection of macro_memory_reads, in the order of its modes (docs/draw-path-plan.md 14).
 enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2 };
+
+/// Projection of diag_skip, in the order of its modes (docs/draw-path-plan.md 16.1).
+enum class DiagSkip : std::uint8_t { Off = 0, DrawCalls = 1, Draws = 2, DrawsDispatches = 3 };
 
 /// Projection of native_acquire_fences, in the order of its modes (docs/speed-round.md V1.2 and V9.1).
 enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2 };
@@ -307,6 +326,8 @@ struct Snapshot {
     MacroMemoryReads macro_memory_reads;
     /// guest_memory_import (docs/unified-memory-plan.md 4, UM-0): true for "probe", false for "off".
     bool guest_memory_import_probe;
+    /// diag_skip (docs/draw-path-plan.md 16.1): the mode index, 0 off, 1 draw-calls, 2 draws, 3 draws-dispatches.
+    DiagSkip diag_skip;
 };
 
 template <class Reader>
@@ -359,10 +380,11 @@ Snapshot Resolve(Reader&& reader) {
                                                 : resolution.selected[17].mode == 1 ? MacroMemoryReads::Verify
                                                                                     : MacroMemoryReads::Snapshot;
     const bool guest_memory_import_probe = resolution.selected[18].mode == 1;
+    const DiagSkip diag_skip = static_cast<DiagSkip>(resolution.selected[19].mode);
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
-            macro_memory_reads, guest_memory_import_probe};
+            macro_memory_reads, guest_memory_import_probe, diag_skip};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

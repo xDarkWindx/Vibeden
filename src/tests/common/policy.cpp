@@ -67,11 +67,17 @@ const std::string held_answer_text =
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
-// The nineteenth (docs/unified-memory-plan.md 4, guest_memory_import) at its default (off) is the last on every line.
-const std::string guest_import_default = ", guest_memory_import=off (origin: default; compat; boundary: process)";
+// The twentieth (docs/draw-path-plan.md 16.1, diag_skip) at its default (off) is the last on every line.
+const std::string diag_skip_default = ", diag_skip=off (origin: default; compat; boundary: process)";
+// The nineteenth (docs/unified-memory-plan.md 4, guest_memory_import) at its default (off) comes before it.
+const std::string guest_import_default =
+    ", guest_memory_import=off (origin: default; compat; boundary: process)" + diag_skip_default;
 const std::string guest_import_probe_text =
     "experimental: experiment: diagnostic only; imports the emulated physical memory as a buffer once at start-up to see "
     "whether the driver accepts it, then destroys it; nothing renders from it; boundary: process)";
+const std::string diag_skip_draws_text =
+    "experimental: experiment: diagnostic only; Draw and DrawIndirect return at entry; the image is wrong on purpose; "
+    "boundary: process)";
 const std::string macro_reads_verify_text =
     "experimental: experiment: the front decides each macro memory read as snapshot would, but still drains and returns the "
     "drained words; differences are counted; boundary: process)";
@@ -1280,7 +1286,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 19);
+    CHECK(P::kEntries.size() == 20);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -1348,7 +1354,7 @@ TEST_CASE("policy guest_memory_import: off by default, probe selectable, said in
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(macro_reads_default + ", guest_memory_import=probe (origin: EDEN_POLICY; " +
-                                      guest_import_probe_text));
+                                      guest_import_probe_text + diag_skip_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "guest_memory_import=off,macro_memory_reads=verify"}});
@@ -1372,6 +1378,60 @@ TEST_CASE("policy guest_memory_import: off by default, probe selectable, said in
     CHECK(P::kEntries[18].default_mode == 0);
     CHECK(P::kEntries[18].alias.empty());
     CHECK(P::kEntries[18].parse_alias == nullptr);
+}
+
+TEST_CASE("policy diag_skip: off by default, the three skips selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/draw-path-plan.md 16.1: a diagnostic whose default changes nothing and says nothing.
+    CHECK(Resolve().diag_skip == P::DiagSkip::Off);
+    CHECK(Resolve().resolution.selected[19].origin == M::Origin::Default);
+    CHECK(Resolve().resolution.selected[19].mode == 0);
+    const std::pair<const char*, P::DiagSkip> skip_modes[] = {{"draw-calls", P::DiagSkip::DrawCalls},
+                                                         {"draws", P::DiagSkip::Draws},
+                                                         {"draws-dispatches", P::DiagSkip::DrawsDispatches}};
+    for (const auto& [name, expected] : skip_modes) {
+        INFO(name);
+        const auto s = Resolve({{"EDEN_POLICY", std::string{"diag_skip="} + name}});
+        CHECK(s.diag_skip == expected);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[19].origin == M::Origin::Policy);
+        CHECK(s.macro_memory_reads == P::MacroMemoryReads::Snapshot);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.find(std::string{", diag_skip="} + name + " (origin: EDEN_POLICY; experimental: experiment: "
+                                                                      "diagnostic only; ") != std::string::npos);
+        CHECK(lines[0].text.ends_with("the image is wrong on purpose; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "diag_skip=draws"}});
+        CHECK(Resolve({{"EDEN_POLICY", "diag_skip=draws"}}).diag_skip == P::DiagSkip::Draws);
+        const auto lines = P::Describe(s, {}, settings);
+        CHECK(lines[0].text.ends_with(", diag_skip=draws (origin: EDEN_POLICY; " + diag_skip_draws_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "diag_skip=off"}});
+        CHECK(s.diag_skip == P::DiagSkip::Off);
+        CHECK(s.resolution.selected[19].origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", diag_skip=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    for (const char* raw : {"diag_skip=Draws", "diag_skip=", "diag_skip=on", "diag_skip=draws+dispatches",
+                            "diag_skip=draws,diag_skip=off"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        // An invalid value keeps the default (off), with an error.
+        CHECK(s.diag_skip == P::DiagSkip::Off);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[19].name == "diag_skip");
+    CHECK(P::kEntries[19].modes.size() == 4);
+    CHECK(P::kEntries[19].modes[0].name == "off");
+    CHECK(P::kEntries[19].modes[1].name == "draw-calls");
+    CHECK(P::kEntries[19].modes[2].name == "draws");
+    CHECK(P::kEntries[19].modes[3].name == "draws-dispatches");
+    CHECK(P::kEntries[19].default_mode == 0);
+    CHECK(P::kEntries[19].alias.empty());
+    CHECK(P::kEntries[19].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
