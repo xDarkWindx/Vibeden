@@ -72,6 +72,17 @@ GROUPS = [
             "chunk-offset-ignored": ("out.data() + chunk.offset + (from - begin)", "out.data() + (from - begin)"),
             "consumer-ignores-the-renderer": ("    return policy_cut && renderer_has_consumer;", "    return policy_cut;"),
             "gpu-bytes-not-counted": ("            result.gpu_bytes += to - from;\n", ""),
+            # docs/gpu-produced-data-plan.md 15.59 (LW-1): the front's snapshot.
+            "snapshot-covers-ignores-a-chunk": ("        for (const Chunk& chunk : chunks) {\n            if (!chunk.device || chunk.size == 0) {",
+                                                "        for (const Chunk& chunk : chunks.first(chunks.empty() ? 0 : 1)) {\n            if (!chunk.device || chunk.size == 0) {"),
+            "snapshot-covers-ignores-page-end": ("it->begin > first || it->end < last", "it->begin > first || it->end <= first"),
+            "snapshot-epoch-not-checked": ("        if (epoch != epoch_now) {", "        if (false) {"),
+            "snapshot-generation-not-checked": ("        if (generation != generation_now) {", "        if (false) {"),
+            "snapshot-rebuild-keeps-old-pages": ("        runs.clear();\n", ""),
+            "snapshot-compose-from-stale-ranges": ("        ranges.clear();\n", ""),
+            "snapshot-trusts-input-order": ("                ordered = false;\n                break;", "                break;"),
+            "snapshot-read-ignores-range-offset": ("bytes.data() + it->offset + (address - it->begin)", "bytes.data() + (address - it->begin)"),
+            "snapshot-clear-keeps-valid": ("        bytes.clear();\n        valid = false;\n", "        bytes.clear();\n"),
         },
     },
     {

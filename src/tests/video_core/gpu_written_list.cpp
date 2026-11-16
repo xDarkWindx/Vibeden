@@ -358,3 +358,195 @@ TEST_CASE("gpu written list: the consumer needs the policy and a renderer that h
     CHECK_FALSE(L::ConsumerOn(false, true));
     CHECK_FALSE(L::ConsumerOn(false, false));
 }
+
+// docs/gpu-produced-data-plan.md 15.59 (LW-1): the front's snapshot. Built from the same World as the cases above: the
+// list pages (device page indices), the provenance (unclipped, overlapping, in insertion order) and memory after a
+// download of every list page, as the buffer cache builds it after the drain.
+namespace {
+struct SnapshotWorld : World {
+    L::ListSnapshot snapshot;
+
+    void Take(u64 epoch, u64 generation, std::initializer_list<u64> device_pages) {
+        for (const u64 page : device_pages) {
+            Download(DeviceBase + page * L::PageSize, L::PageSize);
+        }
+        snapshot.Build(
+            epoch, generation,
+            [&](auto&& func) {
+                for (const u64 page : device_pages) {
+                    func(DeviceBase + page * L::PageSize, DeviceBase + (page + 1) * L::PageSize);
+                }
+            },
+            [this](u64 device, u64 length, auto&& func) {
+                for (const auto& [start, end] : provenance) {
+                    if (start < device + length && device < end) {
+                        func(start, end);
+                    }
+                }
+            },
+            [this](u64 device, u8* destination, u64 length) {
+                for (u64 i = 0; i < length; ++i) {
+                    destination[i] = memory[Index(device + i)];
+                }
+            });
+    }
+    std::vector<u8> FromSnapshot(u64 address, u64 size, const std::vector<u8>& submitted) const {
+        std::vector<u8> out(size, 0xEE);
+        const L::Chunks chunks = Split(address, size);
+        const auto composed = snapshot.ComposeFrom(out, submitted, chunks);
+        CHECK(composed.missed_bytes == 0);
+        return out;
+    }
+};
+
+SnapshotWorld LinearSnapshotWorld() {
+    SnapshotWorld world;
+    for (u64 page = 0; page < DeviceSize; page += L::PageSize) {
+        world.pages[Gpu + page] = DeviceBase + page;
+    }
+    return world;
+}
+} // namespace
+
+TEST_CASE("gpu written list snapshot: coverage of the entry's pages", "[gpu-written-list]") {
+    SnapshotWorld world = LinearSnapshotWorld();
+    world.Take(1, 0, {5, 2, 1}); // out of order: the runs are sorted and joined
+    CHECK(world.snapshot.Pages() == 3);
+    CHECK(world.snapshot.Covers(world.Split(Gpu + 0x1100, 0x40)));
+    CHECK(world.snapshot.Covers(world.Split(Gpu + 0x5ff0, 0x10)));
+    // Two list pages in a row, one entry across their border.
+    CHECK(world.snapshot.Covers(world.Split(Gpu + 0x1ff0, 0x20)));
+    // Page 3 is not a list page: an entry that ends there, starts there, or only touches it.
+    CHECK_FALSE(world.snapshot.Covers(world.Split(Gpu + 0x2ff0, 0x20)));
+    CHECK_FALSE(world.snapshot.Covers(world.Split(Gpu + 0x3000, 0x20)));
+    CHECK_FALSE(world.snapshot.Covers(world.Split(Gpu + 0x0ff0, 0x20)));
+    CHECK_FALSE(world.snapshot.Covers(world.Split(Gpu + 0x4ff0, 0x20)));
+    // A chunk handed whole (not split by page) that runs past the run's end.
+    const L::Chunk wide{0, DeviceBase + 0x1800, 0x1000};
+    CHECK(world.snapshot.Covers(std::span<const L::Chunk>{&wide, 1}));
+    const L::Chunk past{0, DeviceBase + 0x2800, 0x1000};
+    CHECK_FALSE(world.snapshot.Covers(std::span<const L::Chunk>{&past, 1}));
+    // An unmapped piece has no page to cover.
+    world.pages.erase(Gpu + 0x6000);
+    CHECK(world.snapshot.Covers(world.Split(Gpu + 0x5ff0, 0x20)));
+}
+
+TEST_CASE("gpu written list snapshot: decision order and reasons", "[gpu-written-list]") {
+    SnapshotWorld world = LinearSnapshotWorld();
+    const L::Chunks inside = world.Split(Gpu + 0x1000, 0x10);
+    const L::Chunks outside = world.Split(Gpu + 0x3000, 0x10);
+    CHECK(world.snapshot.Decide(0, 0, inside) == L::SnapshotReason::First);
+    world.Take(7, 3, {1});
+    CHECK(world.snapshot.Valid());
+    CHECK(world.snapshot.Epoch() == 7);
+    CHECK(world.snapshot.Generation() == 3);
+    CHECK(world.snapshot.Decide(7, 3, inside) == L::SnapshotReason::Use);
+    CHECK(world.snapshot.Decide(8, 3, inside) == L::SnapshotReason::NewEpoch);
+    CHECK(world.snapshot.Decide(7, 4, inside) == L::SnapshotReason::CpuGeneration);
+    CHECK(world.snapshot.Decide(7, 3, outside) == L::SnapshotReason::PageOutside);
+    // The epoch is looked at before the generation, both before the pages.
+    CHECK(world.snapshot.Decide(8, 4, outside) == L::SnapshotReason::NewEpoch);
+    CHECK(world.snapshot.Decide(7, 4, outside) == L::SnapshotReason::CpuGeneration);
+    world.snapshot.Clear();
+    CHECK(world.snapshot.Decide(7, 3, inside) == L::SnapshotReason::First);
+}
+
+TEST_CASE("gpu written list snapshot: the version at the cut, not what the GPU wrote after it", "[gpu-written-list]") {
+    SnapshotWorld world = LinearSnapshotWorld();
+    world.CpuWrite(DeviceBase + 0x1100, {1, 2, 3, 4, 5, 6, 7, 8});
+    const auto submitted = world.Snapshot(Gpu + 0x1100, 8);
+    world.GpuWrite(DeviceBase + 0x1101, {0xA1, 0xA2});
+    world.Take(1, 0, {1});
+    CHECK(world.FromSnapshot(Gpu + 0x1100, 8, submitted) == std::vector<u8>{1, 0xA1, 0xA2, 4, 5, 6, 7, 8});
+    // After the snapshot (a producer after the cut): the snapshot keeps the cut's version; the drained read sees more.
+    world.GpuWrite(DeviceBase + 0x1105, {0xB1});
+    CHECK(world.FromSnapshot(Gpu + 0x1100, 8, submitted) == std::vector<u8>{1, 0xA1, 0xA2, 4, 5, 6, 7, 8});
+    CHECK(world.Read(Gpu + 0x1100, 8, submitted).first == std::vector<u8>{1, 0xA1, 0xA2, 4, 5, 0xB1, 7, 8});
+    // The next cut: a new epoch, a new snapshot, the new write.
+    const L::Chunks chunks = world.Split(Gpu + 0x1100, 8);
+    REQUIRE(world.snapshot.Decide(2, 0, chunks) == L::SnapshotReason::NewEpoch);
+    world.Take(2, 0, {1});
+    CHECK(world.FromSnapshot(Gpu + 0x1100, 8, submitted) == std::vector<u8>{1, 0xA1, 0xA2, 4, 5, 0xB1, 7, 8});
+}
+
+TEST_CASE("gpu written list snapshot: reused storage, nothing kept from the previous snapshot", "[gpu-written-list]") {
+    SnapshotWorld world = LinearSnapshotWorld();
+    world.CpuWrite(DeviceBase + 0x1000, {0, 0, 0, 0});
+    world.CpuWrite(DeviceBase + 0x2000, {0, 0, 0, 0});
+    const auto first = world.Snapshot(Gpu + 0x1000, 4);
+    const auto second = world.Snapshot(Gpu + 0x2000, 4);
+    world.GpuWrite(DeviceBase + 0x1000, std::initializer_list<u8>{0x11, 0x12, 0x13, 0x14});
+    world.GpuWrite(DeviceBase + 0x2000, {0x21, 0x22});
+    world.Take(1, 0, {1, 2});
+    CHECK(world.snapshot.CopiedBytes() == 6);
+    const u8* const storage = world.snapshot.BytesData();
+    CHECK(world.FromSnapshot(Gpu + 0x1000, 4, first) == std::vector<u8>{0x11, 0x12, 0x13, 0x14});
+    // The GPU rewrites page 2; the new snapshot covers only it, in the same storage.
+    world.GpuWrite(DeviceBase + 0x2000, {0x31, 0x32});
+    world.Take(2, 0, {2});
+    CHECK(world.snapshot.BytesData() == storage);
+    CHECK(world.snapshot.CopiedBytes() == 2);
+    CHECK(world.snapshot.Pages() == 1);
+    CHECK(world.FromSnapshot(Gpu + 0x2000, 4, second) == std::vector<u8>{0x31, 0x32, 0, 0});
+    CHECK_FALSE(world.snapshot.Covers(world.Split(Gpu + 0x1000, 4)));
+    CHECK(world.snapshot.Decide(2, 0, world.Split(Gpu + 0x1000, 4)) == L::SnapshotReason::PageOutside);
+}
+
+TEST_CASE("gpu written list snapshot: composition equal to Compose over the same provenance and memory",
+          "[gpu-written-list]") {
+    std::mt19937_64 rng{59};
+    for (int round = 0; round < 300; ++round) {
+        SnapshotWorld world;
+        std::array<u64, 16> order{};
+        for (u64 i = 0; i < order.size(); ++i) {
+            order[i] = i;
+        }
+        std::shuffle(order.begin(), order.end(), rng);
+        for (u64 i = 0; i < order.size(); ++i) {
+            world.pages[0x40000 + i * L::PageSize] = DeviceBase + order[i] * L::PageSize;
+        }
+        for (u64 i = 0; i < DeviceSize; ++i) {
+            world.memory[i] = world.gpu[i] = static_cast<u8>(rng());
+        }
+        const u64 address = 0x40000 + rng() % (14 * L::PageSize);
+        const u64 size = 1 + rng() % (2 * L::PageSize);
+        const auto submitted = world.Snapshot(address, size);
+        for (int write = 0; write < 6; ++write) {
+            const u64 at = DeviceBase + rng() % (DeviceSize - 64);
+            const u64 length = 1 + rng() % 48;
+            world.provenance.emplace_back(at, at + length);
+            for (u64 i = 0; i < length; ++i) {
+                world.gpu[at + i - DeviceBase] = static_cast<u8>(rng());
+                world.dirty[at + i - DeviceBase] = true;
+                world.gpu_before_cut[at + i - DeviceBase] = world.gpu[at + i - DeviceBase];
+            }
+        }
+        // Every device page is a list page (the entry's pages are, by the time the front takes the snapshot).
+        world.Take(1, 0, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15});
+        const L::Chunks chunks = world.Split(address, size);
+        REQUIRE(world.snapshot.Decide(1, 0, chunks) == L::SnapshotReason::Use);
+        INFO("round " << round);
+        const auto from_snapshot = world.FromSnapshot(address, size, submitted);
+        REQUIRE(from_snapshot == world.Read(address, size, submitted).first);
+        REQUIRE(from_snapshot == world.Expected(address, size, submitted));
+    }
+}
+
+TEST_CASE("gpu written list snapshot: a CPU retirement between snapshots leaves nothing of the old provenance",
+          "[gpu-written-list]") {
+    // 15.36: a CPU write the cache applies takes the GPU words out of the provenance, and the entry reads them from the
+    // copy of its submission. The generation moves (the cache bumps it there), the front takes a new snapshot, and that
+    // snapshot must not keep the old range.
+    SnapshotWorld world = LinearSnapshotWorld();
+    world.CpuWrite(DeviceBase + 0x1200, {1, 2, 3, 4});
+    const auto submitted = world.Snapshot(Gpu + 0x1200, 4);
+    world.GpuWrite(DeviceBase + 0x1200, {0xA1, 0xA2, 0xA3, 0xA4});
+    world.Take(1, 0, {1});
+    CHECK(world.FromSnapshot(Gpu + 0x1200, 4, submitted) == std::vector<u8>{0xA1, 0xA2, 0xA3, 0xA4});
+    world.CpuWrite(DeviceBase + 0x1200, {0x77, 0x77, 0x77, 0x77});
+    world.provenance.clear(); // the retirement
+    REQUIRE(world.snapshot.Decide(1, 1, world.Split(Gpu + 0x1200, 4)) == L::SnapshotReason::CpuGeneration);
+    world.Take(1, 1, {1});
+    CHECK(world.snapshot.RangeCount() == 0);
+    CHECK(world.FromSnapshot(Gpu + 0x1200, 4, submitted) == std::vector<u8>{1, 2, 3, 4});
+}

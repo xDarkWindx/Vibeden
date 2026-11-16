@@ -15,10 +15,12 @@
 // Pure: the caller gives the translation, the provenance and the memory reader.
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include <boost/container/small_vector.hpp>
 
@@ -149,5 +151,225 @@ Composed Compose(std::span<std::uint8_t> out, std::span<const std::uint8_t> subm
     }
     return result;
 }
+
+/// docs/gpu-produced-data-plan.md 15.59 (LW-1): the CPU-overwrite generation. Bumped (release) by the buffer cache, under
+/// its lock, wherever a CPU write or an invalidation can change bytes the GPU wrote on a known list page (OnCPUWrite's
+/// count of 15.13 step 6(iv), a retirement of 15.36, WriteMemory over those words); read by the front (acquire) to know
+/// whether its snapshot still holds. Monotonic for the process: a snapshot never outlives its DmaPusher.
+[[nodiscard]] inline std::atomic<std::uint64_t>& SessionCpuOverwriteGeneration() {
+    static std::atomic<std::uint64_t> generation{0};
+    return generation;
+}
+inline void NoteCpuOverwrite() {
+    SessionCpuOverwriteGeneration().fetch_add(1, std::memory_order_release);
+}
+[[nodiscard]] inline std::uint64_t CpuOverwriteGeneration() {
+    return SessionCpuOverwriteGeneration().load(std::memory_order_acquire);
+}
+
+/// Why the front uses its snapshot for a positive entry, or takes a new one (15.59 item 4, the counters).
+enum class SnapshotReason : std::uint8_t {
+    Use,           ///< the snapshot holds: compose from it, no drain, no cache
+    First,         ///< no snapshot yet (or it was dropped)
+    NewEpoch,      ///< a cut since the snapshot
+    CpuGeneration, ///< a CPU write over GPU words of a list page since the snapshot
+    PageOutside,   ///< a page of the entry is not one the snapshot covers
+};
+
+/// docs/gpu-produced-data-plan.md 15.59 (LW-1): what the front keeps of the GPU-written list pages at one cut. Taken right
+/// after a full drain (the buffer cache fills it under its lock); afterwards only the front reads it, with no cache. Holds
+/// the cut epoch and the CPU-overwrite generation it was taken at, the list pages it covers (page-aligned runs, sorted and
+/// joined) and, inside them, the provenance's ranges (sorted, disjoint) with their bytes from memory after the download.
+/// The storage is kept between snapshots (Build clears, it does not free).
+class ListSnapshot {
+public:
+    struct Run {
+        std::uint64_t begin{};
+        std::uint64_t end{};
+    };
+    struct Range {
+        std::uint64_t begin{};
+        std::uint64_t end{};
+        std::uint64_t offset{}; ///< where its bytes start in `bytes`
+    };
+    struct Composed {
+        GpuWrittenList::Composed composed;
+        /// Bytes `read` asked outside the copied ranges (zero-filled): never expected; the caller reports them.
+        std::uint64_t missed_bytes{};
+    };
+
+    /// `list_runs(func)` calls func(begin, end) for the list pages (any order; rounded out to pages here).
+    /// `for_each_gpu_written(address, size, func)` calls func(start, end) for the provenance that cuts the range (clipped
+    /// or not, any order, overlapping or not). `read(address, destination, size)` reads memory after the download.
+    template <typename ListRuns, typename ForEachGpuWritten, typename Read>
+    void Build(std::uint64_t epoch_, std::uint64_t generation_, ListRuns&& list_runs,
+               ForEachGpuWritten&& for_each_gpu_written, Read&& read) {
+        Clear();
+        list_runs([&](std::uint64_t begin, std::uint64_t end) {
+            const std::uint64_t first = begin & ~(PageSize - 1);
+            const std::uint64_t last = (end + PageSize - 1) & ~(PageSize - 1);
+            if (first < last) {
+                runs.push_back(Run{first, last});
+            }
+        });
+        Normalize(runs);
+        for (const Run& run : runs) {
+            for_each_gpu_written(run.begin, run.end - run.begin, [&](std::uint64_t start, std::uint64_t stop) {
+                const std::uint64_t from = (std::max)(start, run.begin);
+                const std::uint64_t to = (std::min)(stop, run.end);
+                if (from < to) {
+                    ranges.push_back(Range{from, to, 0});
+                }
+            });
+        }
+        Normalize(ranges);
+        std::uint64_t total = 0;
+        for (Range& range : ranges) {
+            range.offset = total;
+            total += range.end - range.begin;
+        }
+        bytes.resize(static_cast<std::size_t>(total));
+        for (const Range& range : ranges) {
+            read(range.begin, bytes.data() + range.offset, range.end - range.begin);
+        }
+        epoch = epoch_;
+        generation = generation_;
+        valid = true;
+    }
+
+    /// Every page of every mapped chunk is a list page of the snapshot.
+    [[nodiscard]] bool Covers(std::span<const Chunk> chunks) const {
+        for (const Chunk& chunk : chunks) {
+            if (!chunk.device || chunk.size == 0) {
+                continue;
+            }
+            const std::uint64_t first = *chunk.device & ~(PageSize - 1);
+            const std::uint64_t last = (*chunk.device + chunk.size + PageSize - 1) & ~(PageSize - 1);
+            // Runs are joined, so a covered stretch of pages is inside one run.
+            const auto it = std::partition_point(runs.begin(), runs.end(),
+                                                 [first](const Run& run) { return run.end <= first; });
+            if (it == runs.end() || it->begin > first || it->end < last) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Whether a positive entry with these chunks may be composed from the snapshot now, or why not.
+    [[nodiscard]] SnapshotReason Decide(std::uint64_t epoch_now, std::uint64_t generation_now,
+                                        std::span<const Chunk> chunks) const {
+        if (!valid) {
+            return SnapshotReason::First;
+        }
+        if (epoch != epoch_now) {
+            return SnapshotReason::NewEpoch;
+        }
+        if (generation != generation_now) {
+            return SnapshotReason::CpuGeneration;
+        }
+        if (!Covers(chunks)) {
+            return SnapshotReason::PageOutside;
+        }
+        return SnapshotReason::Use;
+    }
+
+    /// GpuWrittenList::Compose with the snapshot as provenance and memory. `submitted` must not be empty (an entry
+    /// without a copy is read from memory after a flush, never from here).
+    Composed ComposeFrom(std::span<std::uint8_t> out, std::span<const std::uint8_t> submitted,
+                         std::span<const Chunk> chunks) const {
+        Composed result;
+        result.composed = Compose(
+            out, submitted, chunks,
+            [this](std::uint64_t address, std::uint64_t size, auto&& func) {
+                const std::uint64_t end = address + size;
+                auto it = std::partition_point(ranges.begin(), ranges.end(),
+                                               [address](const Range& range) { return range.end <= address; });
+                for (; it != ranges.end() && it->begin < end; ++it) {
+                    func(it->begin, it->end);
+                }
+            },
+            [this, &result](std::uint64_t address, std::uint8_t* destination, std::uint64_t size) {
+                const auto it = std::partition_point(ranges.begin(), ranges.end(),
+                                                     [address](const Range& range) { return range.end <= address; });
+                if (it == ranges.end() || it->begin > address || address + size > it->end) {
+                    std::memset(destination, 0, static_cast<std::size_t>(size));
+                    result.missed_bytes += size;
+                    return;
+                }
+                std::memcpy(destination, bytes.data() + it->offset + (address - it->begin),
+                            static_cast<std::size_t>(size));
+            });
+        return result;
+    }
+
+    /// Drops the content, keeps the storage.
+    void Clear() {
+        runs.clear();
+        ranges.clear();
+        bytes.clear();
+        valid = false;
+    }
+
+    [[nodiscard]] bool Valid() const {
+        return valid;
+    }
+    [[nodiscard]] std::uint64_t Epoch() const {
+        return epoch;
+    }
+    [[nodiscard]] std::uint64_t Generation() const {
+        return generation;
+    }
+    /// Bytes copied into the snapshot (the provenance inside its list pages).
+    [[nodiscard]] std::uint64_t CopiedBytes() const {
+        return bytes.size();
+    }
+    [[nodiscard]] std::uint64_t Pages() const {
+        std::uint64_t pages = 0;
+        for (const Run& run : runs) {
+            pages += (run.end - run.begin) / PageSize;
+        }
+        return pages;
+    }
+    [[nodiscard]] std::size_t RangeCount() const {
+        return ranges.size();
+    }
+    /// The byte storage kept between snapshots (tests: no reallocation once it is large enough).
+    [[nodiscard]] const std::uint8_t* BytesData() const {
+        return bytes.data();
+    }
+
+private:
+    /// Sorts by begin and joins overlapping or touching pieces; nothing to do on input already sorted and apart.
+    template <typename Piece>
+    static void Normalize(std::vector<Piece>& pieces) {
+        bool ordered = true;
+        for (std::size_t i = 1; i < pieces.size(); ++i) {
+            if (pieces[i].begin <= pieces[i - 1].end) {
+                ordered = false;
+                break;
+            }
+        }
+        if (ordered) {
+            return;
+        }
+        std::sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.begin < b.begin; });
+        std::size_t kept = 0;
+        for (std::size_t i = 1; i < pieces.size(); ++i) {
+            if (pieces[i].begin <= pieces[kept].end) {
+                pieces[kept].end = (std::max)(pieces[kept].end, pieces[i].end);
+            } else {
+                pieces[++kept] = pieces[i];
+            }
+        }
+        pieces.resize(kept + 1);
+    }
+
+    std::vector<Run> runs;
+    std::vector<Range> ranges;
+    std::vector<std::uint8_t> bytes;
+    std::uint64_t epoch{};
+    std::uint64_t generation{};
+    bool valid{};
+};
 
 } // namespace VideoCommon::GpuWrittenList
