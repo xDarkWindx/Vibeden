@@ -164,7 +164,7 @@ u64 DynarmicCallbacks64::GetTicksRemaining() {
 }
 
 u64 DynarmicCallbacks64::GetCNTPCT() {
-    return Timing::GetGuestCounterTicks(m_parent.m_system.CoreTiming().GetClockTicks(),
+    return Timing::GetGuestCounterTicks(m_parent.m_system.CoreTiming().GetGuestClockTicks(),
                                         m_process && m_process->UsesPAuthReturns());
 }
 

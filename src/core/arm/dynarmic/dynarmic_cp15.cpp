@@ -124,7 +124,7 @@ CallbackOrAccessTwoWords DynarmicCP15::CompileGetTwoWords(bool two, unsigned opc
         // CNTPCT
         const auto callback = [](void* arg, u32, u32) -> u64 {
             const auto& parent_arg = *static_cast<ArmDynarmic32*>(arg);
-            return parent_arg.m_system.CoreTiming().GetClockTicks();
+            return parent_arg.m_system.CoreTiming().GetGuestClockTicks();
         };
         return Callback{callback, &parent};
     }

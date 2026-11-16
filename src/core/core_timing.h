@@ -125,6 +125,10 @@ public:
     /// Returns the current CNTPCT tick value.
     u64 GetClockTicks() const;
 
+    /// The value the guest's own CNTPCT reads see: the same scale and epoch as GetClockTicks, but with policy
+    /// guest_counter_read=plain (the default) the host counter is read without its fences. Not for host-side users.
+    u64 GetGuestClockTicks() const;
+
     /// Returns the current GPU tick value.
     u64 GetGPUTicks() const;
 
@@ -164,6 +168,12 @@ public:
     std::atomic<bool> wait_set{};
     std::atomic<bool> has_started{};
     bool is_multicore{};
+    /// Policy guest_counter_read=plain, read once when the object is built (a plain member: the guest's counter callback
+    /// runs millions of times per second).
+    bool guest_counter_plain{};
+
+    /// The CPU clock multiplier and the speed limit applied to a CNTPCT value (shared by both getters).
+    u64 ScaleClockTicks(u64 fres) const;
 };
 
 /// Creates a core timing event with the given name and callback.

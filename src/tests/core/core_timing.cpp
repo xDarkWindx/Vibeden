@@ -157,3 +157,18 @@ TEST_CASE("Guest counter units follow the application ABI", "[guest-clock]") {
     REQUIRE(GetGuestCounterTicks(1ULL << 60, false) == (1ULL << 60));
     REQUIRE(GetGuestCounterTicks(~0ULL, false) == ~0ULL);
 }
+
+TEST_CASE("CoreTiming guest counter read keeps the scale of the host one (draw-path-plan 19.1)", "[guest-clock]") {
+    // Multicore reads the host clock; with guest_counter_read=plain the guest's read skips its fences but must sit between two
+    // host reads (two CNTPCT ticks of slack for the unfenced stamp). Not run on the cloud: the harness for it is
+    // tools/wall-clock-harness, which covers the clock and not this member.
+    Core::Timing::CoreTiming core_timing;
+    core_timing.SetMulticore(true);
+    for (int i = 0; i < 1000; ++i) {
+        const u64 before = core_timing.GetClockTicks();
+        const u64 guest = core_timing.GetGuestClockTicks();
+        const u64 after = core_timing.GetClockTicks();
+        REQUIRE(guest + 2 >= before);
+        REQUIRE(guest <= after + 2);
+    }
+}

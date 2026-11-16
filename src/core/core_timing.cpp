@@ -17,6 +17,7 @@
 
 #include "common/settings.h"
 #include "core/core_timing.h"
+#include "core/policy_registry.h"
 #include "core/hardware_properties.h"
 
 namespace Core::Timing {
@@ -60,7 +61,7 @@ struct CoreTiming::Event {
     }
 };
 
-CoreTiming::CoreTiming() = default;
+CoreTiming::CoreTiming() : guest_counter_plain{Policy::Session().guest_counter_plain} {}
 CoreTiming::~CoreTiming() {
     Reset();
 }
@@ -224,7 +225,19 @@ void CoreTiming::ResetTicks() {
 }
 
 u64 CoreTiming::GetClockTicks() const {
-    u64 fres = is_multicore ? Common::g_wall_clock.GetCNTPCT() : Common::WallClock::CPUTickToCNTPCT(cpu_ticks);
+    return ScaleClockTicks(is_multicore ? Common::g_wall_clock.GetCNTPCT()
+                                        : Common::WallClock::CPUTickToCNTPCT(cpu_ticks));
+}
+
+u64 CoreTiming::GetGuestClockTicks() const {
+    if (!is_multicore) {
+        return ScaleClockTicks(Common::WallClock::CPUTickToCNTPCT(cpu_ticks));
+    }
+    return ScaleClockTicks(guest_counter_plain ? Common::g_wall_clock.GetGuestCNTPCT()
+                                               : Common::g_wall_clock.GetCNTPCT());
+}
+
+u64 CoreTiming::ScaleClockTicks(u64 fres) const {
     if (const u32 target = CpuClockTargetMhz(Settings::values.cpu_clock.GetValue());
         target != CPU_CLOCK_BASE_MHZ) {
         fres = fres * target / CPU_CLOCK_BASE_MHZ;
