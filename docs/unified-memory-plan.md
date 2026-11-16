@@ -9,8 +9,8 @@ desempenho**; só a sonda (UM-0) foi implementada.
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
 | UM-0 | sonda: a placa aceita importar a memória física do jogo como buffer? | `encerrado`: a RTX 5060 Ti aceita 2 MiB, 64 MiB e 1 GiB do backing (`HOST_ALLOCATION`, tipo de memória 2, visível ao host) e a leitura pela placa confere (partida `212244`, `logs/2026-11-15-desempenho-1779840/`); falta a RX 9070 XT | 4, 4.1 |
-| UM-1 | contagem: que parcela dos bindings é elegível, por jogo | `aberto`; é o próximo | 4 |
-| UM-2 | primeira fatia atrás de política: leitura de vértice, índice e storage direto da memória do jogo | `aberto`; espera UM-1 | 4 |
+| UM-1 | contagem: que parcela dos bindings é elegível, por jogo, **com os uniformes** | `aberto`; desenho fechado em 4.2, vai ao codador no próximo lote | 4, 4.2 |
+| UM-2 | primeira fatia atrás de política: leitura de uniforme, vértice, índice e storage direto da memória do jogo | `aberto`; espera UM-1 | 4 |
 | UM-3 | escrita da GPU direto na memória do jogo, leitura da CPU sem download, fence exato | `aberto`; espera UM-2 | 4 |
 | UM-4 | retirar o rastreio de página e o cache do que saiu dele | `aberto`; espera UM-3 | 4 |
 
@@ -87,6 +87,39 @@ Nenhuma hipótese relaxa comando: o que não se prova elegível continua no cami
 E2a, MD e DT (`draw-path-plan.md` 11, 14 e 12) são independentes e continuam: E2a perde alvo à medida que páginas
 saem do rastreio, MD continua valendo (a frente segue lendo memória em macros), DT trata texturas. O item "uniforme
 por comando" de `draw-path-plan.md` 7.5 fica para depois de UM-2, porque boa parte do custo dele é o rastreio.
+
+### 4.2 UM-1: a contagem, com os uniformes dentro (planejador, 2026-11-16; desenho fechado; classe localizada, só estatística)
+
+**Por que os uniformes entram (medido, Ocarina na sacada, partida `210106` de `logs/2026-11-15-desempenho-1779840/`,
+com estatísticas completas):** cada draw faz 5,34 cópias de uniforme de 3.014 B da memória do jogo para o stream
+buffer (~16 KB por draw; span `stage buffers`, 8,0% do tempo de parede, 11% da trás ocupada); os bytes são iguais aos
+do último uso do mesmo pipeline em 7,9% dos draws, e o endereço do binding muda 3,2 vezes por draw. **Hipótese:** o
+jogo dá a cada draw um trecho novo de um anel de uniformes, preenchido pela CPU e retocado por comando (~7,5 palavras
+por draw). Se for isso, o binding direto serve e a cópia some; H5 deixa de excluir o uniforme e H3 passa a ser a
+pergunta a contar.
+
+**O que se conta** (thread de trás, só com a linha completa do grupo `storage`; uma linha `Unified memory eligibility
+(UM-1)`), por draw e por tipo de binding (uniforme rápido, uniforme pelo cache, vértice, índice, storage comum,
+storage nativo): bindings e bytes; e, de cada um, o primeiro motivo de inelegibilidade, nesta ordem:
+1. sem buffer ou tamanho zero;
+2. não contíguo no físico, ou cruza a fronteira de um bloco de import (blocos de 1 GiB do backing);
+3. a faixa tem página que o tracker dá como modificada pela GPU (a cópia do cache é a verdade até UM-3);
+4. (uniforme e storage) offset de dispositivo não alinhado ao mínimo da placa (`minUniformBufferOffsetAlignment`,
+   `minStorageBufferOffsetAlignment`, ditos na linha), com a contagem também para 16, 64 e 256 bytes;
+5. **risco de H3:** a faixa cobre uma página que recebeu escrita por comando (`Maxwell3D::ProcessCBMultiData`, upload
+   inline, cópia DMA) depois de um binding elegível dela ter sido usado por um draw **no mesmo quadro**.
+O resto é elegível. Para o item 5, uma tabela por página de dispositivo (mapeamento direto, tamanho fixo, só inteiros;
+colisão conta como risco): o quadro do último uso por binding e o quadro da última escrita por comando.
+
+Também na linha: escritas por comando por segundo e quantas caem em página usada por um binding de uniforme no mesmo
+quadro (o retoque no lugar, que mataria o binding direto); páginas distintas ligadas como uniforme por quadro.
+
+**Forma:** o decisor é uma função pura num cabeçalho próprio (faixas, alinhamentos e a tabela de páginas entram como
+inteiros), com teste por motivo e mutação por ordem; a fiação em `buffer_cache.h` e `maxwell_3d.cpp` só chama. Nada
+roda sem a linha ligada (`BackStats::Probes`). **Interferência:** uma consulta ao tracker e uma à tabela por binding.
+
+**Portão para UM-2:** uniforme elegível na maioria dos draws do Ocarina e risco de H3 perto de zero. Se o retoque no
+lugar for comum, o uniforme fica na cópia e UM-2 começa por vértice, índice e storage.
 
 ### 4.1 Relato: UM-0, a sonda (codador, 2026-11-15; `deb417a6..3c988026`)
 
