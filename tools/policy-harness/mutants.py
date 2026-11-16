@@ -229,7 +229,7 @@ MUTATIONS = [
     ("rsh-projection-inverted", REGISTRY, r'resolution\.selected\[23\]\.mode == 0', 'resolution.selected[23].mode == 1'),
     ("rsh-projection-reads-quiet", REGISTRY, r'resolution\.selected\[23\]\.mode == 0', 'resolution.selected[22].mode == 0'),
     # draw_sides (docs/draw-path-plan.md 24.3), the registry entry and the projection.
-    ("dsi-default-split", REGISTRY, r'kDrawSidesModes, 0,', 'kDrawSidesModes, 1,'),
+    ("dsi-default-legacy", REGISTRY, r'kDrawSidesModes, 1,', 'kDrawSidesModes, 0,'),
     ("dsi-split-classified-compat", REGISTRY, r'\{"split", "experimental",', '{"split", "compat",'),
     ("dsi-projection-inverted", REGISTRY, r'resolution\.selected\[24\]\.mode == 1', 'resolution.selected[24].mode == 0'),
     ("dsi-projection-reads-ring", REGISTRY, r'resolution\.selected\[24\]\.mode == 1', 'resolution.selected[23].mode == 1'),

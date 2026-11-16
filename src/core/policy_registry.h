@@ -290,17 +290,16 @@ inline constexpr std::array<Machine::Mode, 2> kDrawShortcutsModes{{
     {"on", "experimental", "new default; A/B against off owed before main"},
     {"off", "compat", ""},
 }};
-// docs/draw-path-plan.md 24.3 (PD-1a, draw_sides): how the Vulkan graphics pipeline prepares one draw. "legacy" (the default)
-// is the order of today: texture and buffer work alternating per stage. "split" runs one thread in the order pre-step,
+// docs/draw-path-plan.md 24.3 (PD-1a, draw_sides): how the Vulkan graphics pipeline prepares one draw. "legacy" is the order
+// of before: texture and buffer work alternating per stage. "split" (the default since draw-path-plan 25.1: same image as
+// legacy on the Ocarina, 100% of the draws split, no range or flag error) runs one thread in the order pre-step,
 // texture side (all stages), buffer side (all stages), join: the descriptor queue entries of each side go to their own
 // ranges, the dirty flags a side writes are applied at the join, and the buffer-backed table downloads happen in the
 // pre-step. A pipeline with texture or image buffer descriptors takes the legacy body under "split" (counted). Read once
 // when a graphics pipeline is built; the OpenGL and null backends do not read it. No alias.
 inline constexpr std::array<Machine::Mode, 2> kDrawSidesModes{{
     {"legacy", "compat", ""},
-    {"split", "experimental",
-     "experiment: pre-step, texture side, buffer side, join on one thread; the image is compared against legacy on Windows "
-     "before any default changes"},
+    {"split", "experimental", "new default; A/B against legacy owed before main"},
 }};
 inline constexpr std::array<Machine::Entry, 25> kEntries{{
     {"held_write_grain",
@@ -341,7 +340,7 @@ inline constexpr std::array<Machine::Entry, 25> kEntries{{
     {"guest_counter_read", kGuestCounterReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"quiet_invalidations", kQuietInvalidationsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"ring_shortcuts", kRingShortcutsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"draw_sides", kDrawSidesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"draw_sides", kDrawSidesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
