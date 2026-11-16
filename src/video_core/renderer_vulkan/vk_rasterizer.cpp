@@ -1343,6 +1343,31 @@ std::optional<VideoCommon::GpuWrittenList::EntryRead> RasterizerVulkan::ReadGpuW
     return read;
 }
 
+std::optional<VideoCommon::GpuWrittenList::SnapshotTaken> RasterizerVulkan::TakeGpuWrittenListSnapshot(
+    std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, u64 epoch,
+    VideoCommon::GpuWrittenList::ListSnapshot& snapshot) {
+    // docs/gpu-produced-data-plan.md 15.59 (LW-1): the order of ReadGpuWrittenList (15.42, 15.44): register the entry's
+    // pages, apply the held CPU writes outside the cache's lock, then download every list page and take the snapshot.
+    VideoCommon::GpuWrittenList::SnapshotTaken taken;
+    {
+        const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
+        std::scoped_lock lock{buffer_cache.mutex};
+        lock_timer.Acquired();
+        taken.new_list_pages = buffer_cache.RegisterGpuWrittenListPages(chunks);
+    }
+    const u64 apply_begin = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;
+    gpu.InvalidateGPUCache();
+    if (apply_begin != 0) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.gpu_lists.apply_ticks,
+                                    VideoCommon::BackStats::Stamp() - apply_begin);
+    }
+    const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
+    std::scoped_lock lock{buffer_cache.mutex};
+    lock_timer.Acquired();
+    taken.downloaded_bytes = buffer_cache.SnapshotGpuWrittenLists(epoch, snapshot);
+    return taken;
+}
+
 bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
     DRAW_SIDE_BACK_ONLY(Memory, MustFlushRegion(addr, size, which));
     if ((True(which & VideoCommon::CacheType::BufferCache))) {

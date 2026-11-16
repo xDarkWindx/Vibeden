@@ -113,6 +113,14 @@ struct EntryRead {
     std::uint64_t downloaded_bytes{};
 };
 
+/// What taking the front's snapshot did (15.59, the rasterizer's TakeGpuWrittenListSnapshot), for the counters.
+struct SnapshotTaken {
+    /// Pages that became list pages with the entry that asked for the snapshot.
+    std::uint32_t new_list_pages{};
+    /// Bytes the download over every known list page copied back from the GPU.
+    std::uint64_t downloaded_bytes{};
+};
+
 /// Fills `out` with the entry's bytes. `submitted`: the copy from the submission, the same size as `out`, or empty when
 /// there is none. `for_each_gpu_written(device, size, func)` calls `func(start, end)` for every provenance range that
 /// cuts [device, device + size), clipped or not (this clips). `read(device, destination, size)` reads memory after the

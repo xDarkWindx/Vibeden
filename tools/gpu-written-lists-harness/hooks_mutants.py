@@ -59,6 +59,15 @@ MUTATIONS = {
     "mirror-list-pages-first-byte-only": ("held_write_mirror->ListPages(*chunk.device, chunk.size);", "held_write_mirror->ListPages(*chunk.device, 0);"),
     "mirror-list-pages-block-disabled": ("    if (held_write_mirror) {\n        for (const VideoCommon::GpuWrittenList::Chunk& chunk : chunks) {",
                                                  "    if (held_write_mirror && false) {\n        for (const VideoCommon::GpuWrittenList::Chunk& chunk : chunks) {"),
+    # docs/gpu-produced-data-plan.md 15.59 (LW-1): the CPU-overwrite generation and the front's snapshot.
+    "generation-not-bumped-on-cpu-write": ("        VideoCommon::GpuWrittenList::NoteCpuOverwrite();\n        // CL-D5", "        // CL-D5"),
+    "generation-not-bumped-on-invalidation": ("    if (gpu_written_lists && gpu_written_registry.CpuWriteOverListWords(device_addr, size)) {\n        VideoCommon::GpuWrittenList::NoteCpuOverwrite();\n    }\n    if (IsRegionGpuModified",
+                                              "    if (IsRegionGpuModified"),
+    "generation-not-bumped-on-retire-without-statistics": ("        if (gpu_written_registry.RetireCpuWrite(device_addr, size).removed) {\n            VideoCommon::GpuWrittenList::NoteCpuOverwrite();\n        }",
+                                                           "        gpu_written_registry.RetireCpuWrite(device_addr, size);"),
+    "generation-not-bumped-on-retire-with-statistics": ("    if (retired.removed) {\n        VideoCommon::GpuWrittenList::NoteCpuOverwrite();\n    }\n}", "}"),
+    "snapshot-downloads-only-the-entry": ("        [&](u64 begin, u64 end) { downloaded_bytes += DownloadMemory(begin, end - begin); });",
+                                          "        [&](u64 begin, u64 end) { (void)begin; (void)end; });"),
 }
 # retire-only-when-not-delegated also moves the call after the delegation (a second replacement).
 EXTRA = {
@@ -76,6 +85,9 @@ RASTERIZER_MUTATIONS = {
                              "    lock_timer.Acquired();\n    gpu.InvalidateGPUCache();\n    VideoCommon::GpuWrittenList::EntryRead read"),
     "apply-not-timed": ("VideoCommon::BackStats::Stamp() - apply_start);", "0 * apply_start);"),
     "new-pages-not-reported": ("read.new_list_pages = new_pages;", "read.new_list_pages = 0 * new_pages;"),
+    # 15.59 (LW-1): RasterizerVulkan::TakeGpuWrittenListSnapshot keeps the order of the positive read.
+    "snapshot-skips-held-writes": ("    gpu.InvalidateGPUCache();\n    if (apply_begin", "    if (apply_begin"),
+    "snapshot-pages-not-registered": ("taken.new_list_pages = buffer_cache.RegisterGpuWrittenListPages(chunks);", "(void)chunks;"),
 }
 # apply-before-register and apply-under-the-lock move the call: the original one goes.
 RASTERIZER_EXTRA = {"apply-before-register": (APPLY + "    if (apply_start", "    if (apply_start"),

@@ -178,6 +178,13 @@ public:
         gpu_written_words.ForEachInRange(address, size, std::forward<Func>(func));
     }
 
+    /// docs/gpu-produced-data-plan.md 15.59 (LW-1): the list pages as runs, func(begin, end), sorted and apart (what the
+    /// front's snapshot covers).
+    template <typename Func>
+    void ForEachListRun(Func&& func) const {
+        list_pages.ForEach(std::forward<Func>(func));
+    }
+
     [[nodiscard]] bool IsListPage(std::uint64_t address) const {
         return list_pages.Intersects(address & ~(GpuWrittenList::PageSize - 1), GpuWrittenList::PageSize);
     }

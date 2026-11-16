@@ -182,6 +182,7 @@ struct HookCache {
         return AnyGpu(address, size);
     }
     bool registered = true; ///< false: the buffer is gone (15.40)
+    bool cache_held_without_asking = false; ///< CpuWrite collects without OnCPUWrite (15.59 case)
     bool IsRegionRegistered(u64 address, u64 size) const {
         return registered && address < Base + Size && address + size > Base;
     }
@@ -199,6 +200,7 @@ struct HookCache {
     u32 RegisterGpuWrittenListPages(std::span<const VideoCommon::GpuWrittenList::Chunk> chunks);
     VideoCommon::GpuWrittenList::EntryRead ReadGpuWrittenList(std::span<const VideoCommon::GpuWrittenList::Chunk> chunks,
                                                               std::span<const u8> submitted, std::span<u8> out);
+    u64 SnapshotGpuWrittenLists(u64 epoch, VideoCommon::GpuWrittenList::ListSnapshot& snapshot);
     std::mutex mutex;
     /// BufferCache::DownloadMemory: what is still GPU-modified goes to guest memory.
     u64 DownloadMemory(u64 address, u64 size) {
@@ -234,7 +236,8 @@ struct HookCache {
         for (u64 i = 0; i < bytes.size(); ++i) {
             guest[At(address + i)] = bytes[i];
         }
-        const bool held = OnCPUWrite(address, bytes.size());
+        // held_write_answer=lock: a write on the page this core last had held is collected without asking (memory.cpp).
+        const bool held = cache_held_without_asking || OnCPUWrite(address, bytes.size());
         if (held) {
             manager.Collect(address, bytes.size());
         }
@@ -312,6 +315,9 @@ struct HookRasterizer {
 
     std::optional<VideoCommon::GpuWrittenList::EntryRead> ReadGpuWrittenList(
         std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, std::span<const u8> submitted, std::span<u8> out);
+    std::optional<VideoCommon::GpuWrittenList::SnapshotTaken> TakeGpuWrittenListSnapshot(
+        std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, u64 epoch,
+        VideoCommon::GpuWrittenList::ListSnapshot& snapshot);
 
     /// The positive read of one entry at [address, + size).
     std::vector<u8> Read(u64 address, u64 size, const std::vector<u8>& submitted, u32* new_pages = nullptr) {
@@ -617,4 +623,130 @@ TEST_CASE("cache hooks: the pages of a positive read leave the held-write mirror
         }
         CHECK(c.gpu_written_registry.IsListPage(page));
     }
+}
+
+// docs/gpu-produced-data-plan.md 15.59 (LW-1): the front's snapshot through the real SnapshotGpuWrittenLists and
+// RasterizerVulkan::TakeGpuWrittenListSnapshot, and the CPU-overwrite generation the real hooks bump.
+namespace {
+u64 Generation() {
+    return VideoCommon::GpuWrittenList::CpuOverwriteGeneration();
+}
+} // namespace
+
+TEST_CASE("cache hooks: the snapshot downloads every list page and composes as the positive read (15.59)",
+          "[gpu-written-hooks]") {
+    HookCache c;
+    Core::GPUDirtyMemoryManager manager{Core::DirtyGrain::B4, false};
+    HookRasterizer rasterizer{c, manager};
+    const u64 first = HookCache::Base;
+    const u64 second = HookCache::Base + 2 * Page;
+    c.RegisterListPage(second); // known from an earlier entry
+    c.guest[HookCache::At(first + 0x10)] = 0xA0;
+    c.guest[HookCache::At(second + 0x10)] = 0xB0;
+    const auto first_submitted = c.Snapshot(first + 0x10, 4);
+    const auto second_submitted = c.Snapshot(second + 0x10, 4);
+    c.GpuWrite(first + 0x10, {0xA1, 0xA2}, first + 0x10, 2);
+    c.GpuWrite(second + 0x11, {0xB1}, second + 0x11, 1);
+    VideoCommon::GpuWrittenList::ListSnapshot snapshot;
+    const VideoCommon::GpuWrittenList::Chunk chunk{0, first + 0x10, 4};
+    const auto taken = rasterizer.TakeGpuWrittenListSnapshot(std::span{&chunk, 1}, 5, snapshot);
+    REQUIRE(taken.has_value());
+    CHECK(taken->new_list_pages == 1);
+    CHECK(taken->downloaded_bytes == 3); // the other list page too
+    CHECK(rasterizer.gpu.applications == 1);
+    CHECK(snapshot.Epoch() == 5);
+    CHECK(snapshot.Generation() == Generation());
+    CHECK(snapshot.CopiedBytes() == 3);
+    CHECK(snapshot.Pages() == 2);
+    // The entry on the other list page, from the snapshot, equals the positive read of it.
+    const VideoCommon::GpuWrittenList::Chunk other{0, second + 0x10, 4};
+    REQUIRE(snapshot.Decide(5, Generation(), std::span{&other, 1}) == VideoCommon::GpuWrittenList::SnapshotReason::Use);
+    std::vector<u8> out(4);
+    CHECK(snapshot.ComposeFrom(out, second_submitted, std::span{&other, 1}).missed_bytes == 0);
+    CHECK(out == std::vector<u8>{0xB0, 0xB1, 0, 0});
+    CHECK(out == rasterizer.Read(second + 0x10, 4, second_submitted));
+    std::vector<u8> mine(4);
+    snapshot.ComposeFrom(mine, first_submitted, std::span{&chunk, 1});
+    CHECK(mine == std::vector<u8>{0xA1, 0xA2, 0, 0});
+    // A page that is not a list page is outside.
+    const VideoCommon::GpuWrittenList::Chunk outside{0, HookCache::Base + Page + 0x10, 4};
+    CHECK(snapshot.Decide(5, Generation(), std::span{&outside, 1}) ==
+          VideoCommon::GpuWrittenList::SnapshotReason::PageOutside);
+}
+
+TEST_CASE("cache hooks: a CPU write over GPU words of a list page moves the generation, elsewhere it does not (15.59)",
+          "[gpu-written-hooks]") {
+    HookCache c;
+    Core::GPUDirtyMemoryManager manager{Core::DirtyGrain::B4, false};
+    const u64 page = HookCache::Base;
+    c.RegisterListPage(page);
+    c.GpuWrite(page + 0x40, {1, 2, 3, 4}, page + 0x40, 4);
+    c.Download(page, Page);
+    // Not over the GPU's words, and on a page that is not a list page: nothing.
+    u64 before = Generation();
+    c.CpuWrite(manager, page + 0x80, {9, 9, 9, 9});
+    c.CpuWrite(manager, page + Page + 0x40, {9, 9, 9, 9});
+    c.ApplyHeld(manager);
+    CHECK(Generation() == before);
+    // Over them, not held: OnCPUWrite's count and the retirement.
+    REQUIRE_FALSE(c.CpuWrite(manager, page + 0x40, {7, 7}));
+    CHECK(Generation() > before);
+    // An invalidation over the remaining GPU words (WriteMemory without OnCPUWrite: a service, an engine, an unmap).
+    before = Generation();
+    c.WriteMemory(page + 0x42, 2);
+    CHECK(Generation() > before);
+    // Over GPU words still to download: OnCPUWrite holds it and counts it at once, before any application.
+    c.GpuWrite(page + 0x200, {5, 5, 5, 5}, page + 0x200, 4);
+    before = Generation();
+    REQUIRE(c.CpuWrite(manager, page + 0x200, {6, 6, 6, 6}));
+    CHECK(Generation() > before);
+    c.ApplyHeld(manager);
+    // A held write applied later (held_write_answer=lock skips OnCPUWrite on the page a core last had held): the
+    // retirement at the application moves it, with the statistics on and off.
+    for (const bool statistics : {true, false}) {
+        INFO("statistics " << statistics);
+        VideoCommon::BackStats::enabled = statistics;
+        c.GpuWrite(page + 0x100, {5, 5, 5, 5}, page + 0x100, 4);
+        before = Generation();
+        c.cache_held_without_asking = true;
+        c.CpuWrite(manager, page + 0x100, {6, 6, 6, 6});
+        c.cache_held_without_asking = false;
+        CHECK(Generation() == before);
+        c.ApplyHeld(manager);
+        CHECK(Generation() > before);
+    }
+    VideoCommon::BackStats::enabled = true;
+    // With the policy off nothing moves.
+    c.gpu_written_lists = false;
+    before = Generation();
+    c.WriteMemory(page + 0x40, 0x100);
+    c.CpuWrite(manager, page + 0x40, {8, 8, 8, 8});
+    c.ApplyHeld(manager);
+    CHECK(Generation() == before);
+}
+
+TEST_CASE("cache hooks: held writes applied while the snapshot is taken are in it, not a reason to take it again "
+          "(15.59)",
+          "[gpu-written-hooks]") {
+    HookCache c;
+    Core::GPUDirtyMemoryManager manager{Core::DirtyGrain::B4, false};
+    HookRasterizer rasterizer{c, manager};
+    const u64 page = HookCache::Base;
+    const u64 command = page + 0x30;
+    c.RegisterListPage(page);
+    c.guest[HookCache::At(command)] = 0xA0;
+    const auto submitted = c.Snapshot(command, 8);
+    c.GpuWrite(command, {0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68}, command, 8);
+    c.Download(page, Page);
+    c.GpuWrite(command, {0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78}, command, 8); // dirty again
+    REQUIRE(c.CpuWrite(manager, command, {0xA1, 0xA1, 0xA1, 0xA1}));                  // held
+    VideoCommon::GpuWrittenList::ListSnapshot snapshot;
+    const VideoCommon::GpuWrittenList::Chunk chunk{0, command, 8};
+    REQUIRE(rasterizer.TakeGpuWrittenListSnapshot(std::span{&chunk, 1}, 1, snapshot).has_value());
+    CHECK(rasterizer.gpu.applied == Ranges{{command, 4}});
+    CHECK(snapshot.Decide(1, Generation(), std::span{&chunk, 1}) == VideoCommon::GpuWrittenList::SnapshotReason::Use);
+    std::vector<u8> out(8);
+    snapshot.ComposeFrom(out, submitted, std::span{&chunk, 1});
+    CHECK(out == rasterizer.Read(command, 8, submitted));
+    CHECK(out[0] == 0xA0); // the retired word: the copy
 }

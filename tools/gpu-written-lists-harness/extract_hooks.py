@@ -4,7 +4,8 @@
 """Copies, unchanged, the CPU write hooks of the buffer cache out of buffer_cache.h (docs/gpu-produced-data-plan.md 15.36
 with 15.38): WriteMemory, CachedWriteMemory, OnCPUWrite and NoteCpuWriteApplied; and the positive read (15.42 with 15.44):
 BufferCache's RegisterGpuWrittenListPages and ReadGpuWrittenList, and RasterizerVulkan::ReadGpuWrittenList out of
-vk_rasterizer.cpp (the order: register, apply the held CPU writes, download and compose). Only the qualification changes
+vk_rasterizer.cpp (the order: register, apply the held CPU writes, download and compose); and the front's snapshot (15.59):
+BufferCache's SnapshotGpuWrittenLists and RasterizerVulkan::TakeGpuWrittenListSnapshot. Only the qualification changes
 (`template <class P>` and `BufferCache<P>::` become `HookCache::`, `RasterizerVulkan::` becomes `HookRasterizer::`), so
 that cache_hooks.cpp compiles the real bodies as members of stand-ins. The brace matching skips string and character
 literals and comments.
@@ -15,8 +16,8 @@ import sys
 from pathlib import Path
 
 NAMES = ['WriteMemory', 'CachedWriteMemory', 'OnCPUWrite', 'NoteCpuWriteApplied', 'RegisterGpuWrittenListPages',
-         'ReadGpuWrittenList']
-RASTERIZER_NAMES = ['ReadGpuWrittenList']
+         'ReadGpuWrittenList', 'SnapshotGpuWrittenLists']
+RASTERIZER_NAMES = ['ReadGpuWrittenList', 'TakeGpuWrittenListSnapshot']
 
 
 def body_end(text, i):

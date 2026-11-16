@@ -257,6 +257,16 @@ public:
         return std::nullopt;
     }
 
+    /// docs/gpu-produced-data-plan.md 15.59 (LW-1): the entry's pages become list pages and `snapshot` is taken again over
+    /// every known list page (download of what is dirty there, then the provenance's bytes), for cut epoch `epoch`. Called
+    /// by the front with the back drained, only where ReadGpuWrittenList may be. nullopt: the backend does not do it,
+    /// and the entry is read with ReadGpuWrittenList.
+    [[nodiscard]] virtual std::optional<VideoCommon::GpuWrittenList::SnapshotTaken> TakeGpuWrittenListSnapshot(
+        [[maybe_unused]] std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, [[maybe_unused]] u64 epoch,
+        [[maybe_unused]] VideoCommon::GpuWrittenList::ListSnapshot& snapshot) {
+        return std::nullopt;
+    }
+
     virtual bool SupportsCommandCapture() const { return false; }
     virtual void CaptureCommandList(const std::shared_ptr<VideoCommon::CmdDiag::Session>& session,
         const std::shared_ptr<VideoCommon::CmdDiag::Request>& request,

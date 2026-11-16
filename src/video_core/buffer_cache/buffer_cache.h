@@ -172,6 +172,12 @@ void BufferCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t size
 template <class P>
 void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {
     DrawSides::BufferCacheEntry(DrawSides::Site::BcWriteMemory);
+    // docs/gpu-produced-data-plan.md 15.59 (LW-1): an invalidation (a service's write, an engine's write through the
+    // memory manager, an unmap) over GPU words of a list page changes what the front's snapshot copied. Not counted by
+    // OnCPUWrite; the snapshot is taken again.
+    if (gpu_written_lists && gpu_written_registry.CpuWriteOverListWords(device_addr, size)) {
+        VideoCommon::GpuWrittenList::NoteCpuOverwrite();
+    }
     if (IsRegionGpuModified(device_addr, size)) {
         ClearDownload(device_addr, size);
         gpu_modified_ranges.Subtract(device_addr, size);
@@ -217,6 +223,8 @@ bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
     // provenance when the write is applied (below, or in CachedWriteMemory for a held one): an entry submitted before it
     // reads them from the copy of the submission; a partial word still comes from memory.
     if (gpu_written_lists && gpu_written_registry.CpuWriteOverListWords(device_addr, size)) {
+        // 15.59 (LW-1): the front's snapshot of the list pages no longer holds.
+        VideoCommon::GpuWrittenList::NoteCpuOverwrite();
         // CL-D5: the first lines of each session, then every power of two.
         static Common::LogBudget budget{16};
         if (const auto note = budget.Next(); note.log) {
@@ -2194,8 +2202,12 @@ void BufferCache<P>::NoteCpuWriteApplied(DAddr device_addr, u64 size) {
     }
     namespace BackStats = VideoCommon::BackStats;
     // 15.36 (CL-D14): only the writes that meet a list page are counted and timed; the others leave at once.
+    // 15.59 (LW-1): a retirement changes the provenance the front's snapshot copied (also for a write OnCPUWrite was not
+    // asked about: held_write_answer=lock skips the page a core last had held).
     if (!BackStats::Enabled() || !gpu_written_registry.MeetsListPages(device_addr, size)) {
-        gpu_written_registry.RetireCpuWrite(device_addr, size);
+        if (gpu_written_registry.RetireCpuWrite(device_addr, size).removed) {
+            VideoCommon::GpuWrittenList::NoteCpuOverwrite();
+        }
         return;
     }
     const u64 start = BackStats::Stamp();
@@ -2204,6 +2216,9 @@ void BufferCache<P>::NoteCpuWriteApplied(DAddr device_addr, u64 size) {
     BackStats::Add(lists.retire_ticks, BackStats::Stamp() - start);
     BackStats::Add(lists.retire_searches, retired.searched ? 1 : 0);
     BackStats::Add(lists.retire_removed, retired.removed ? 1 : 0);
+    if (retired.removed) {
+        VideoCommon::GpuWrittenList::NoteCpuOverwrite();
+    }
 }
 
 template <class P>
@@ -2259,6 +2274,25 @@ VideoCommon::GpuWrittenList::EntryRead BufferCache<P>::ReadGpuWrittenList(
         },
         [this](u64 address, u8* destination, u64 size) { device_memory.ReadBlockUnsafe(address, destination, size); });
     return result;
+}
+
+template <class P>
+u64 BufferCache<P>::SnapshotGpuWrittenLists(u64 epoch, VideoCommon::GpuWrittenList::ListSnapshot& snapshot) {
+    u64 downloaded_bytes = 0;
+    // docs/gpu-produced-data-plan.md 15.59 (LW-1): what is still dirty over every known list page, not only the entry's,
+    // so that the next entries of this cut find their bytes in the snapshot.
+    gpu_written_registry.ForEachListRun(
+        [&](u64 begin, u64 end) { downloaded_bytes += DownloadMemory(begin, end - begin); });
+    // Under the lock, as every bump of the generation: a CPU write over GPU words after this moves it.
+    const u64 generation = VideoCommon::GpuWrittenList::CpuOverwriteGeneration();
+    snapshot.Build(
+        epoch, generation,
+        [this](auto&& func) { gpu_written_registry.ForEachListRun(std::forward<decltype(func)>(func)); },
+        [this](u64 address, u64 size, auto&& func) {
+            gpu_written_registry.ForEachGpuWritten(address, size, std::forward<decltype(func)>(func));
+        },
+        [this](u64 address, u8* destination, u64 size) { device_memory.ReadBlockUnsafe(address, destination, size); });
+    return downloaded_bytes;
 }
 
 template <class P>

@@ -341,6 +341,12 @@ public:
     VideoCommon::GpuWrittenList::EntryRead ReadGpuWrittenList(std::span<const VideoCommon::GpuWrittenList::Chunk> chunks,
                                                               std::span<const u8> submitted, std::span<u8> out);
 
+    /// docs/gpu-produced-data-plan.md 15.59 (LW-1): the front's snapshot of every known list page, after
+    /// RegisterGpuWrittenListPages and the application of the held CPU writes, as ReadGpuWrittenList: downloads what is
+    /// dirty over all list pages and fills `snapshot` (cut epoch `epoch`, the CPU-overwrite generation read here) with
+    /// the provenance's bytes inside them. Returns the bytes downloaded. Same lock and threads as ReadGpuWrittenList.
+    u64 SnapshotGpuWrittenLists(u64 epoch, VideoCommon::GpuWrittenList::ListSnapshot& snapshot);
+
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr device_addr, u64 size);
 
     bool InlineMemory(DAddr dest_address, size_t copy_size, std::span<const u8> inlined_buffer);
