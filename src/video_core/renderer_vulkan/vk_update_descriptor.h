@@ -37,6 +37,53 @@ union DescriptorUpdateEntry {
     DescriptorAddress address;
 };
 
+/// docs/draw-path-plan.md 26 (PD-1b, item 4): a cursor of its own over the entries a draw acquired, for the side that does not
+/// use the queue's cursor (the texture side, which under draw_sides=parallel runs on another thread than the buffer side,
+/// whose buffer cache writes through the queue). It has the additions PushImageDescriptors uses, with the queue's probes.
+/// Made by UpdateDescriptorQueue::RangeWriter at the offset of a range (video_core/draw_split.h).
+class DescriptorRangeWriter {
+public:
+    DescriptorRangeWriter(DescriptorUpdateEntry* draw_start_, DescriptorUpdateEntry* cursor_) noexcept
+        : draw_start{draw_start_}, cursor{cursor_} {}
+
+    /// Where the next entry goes.
+    [[nodiscard]] const DescriptorUpdateEntry* Cursor() const noexcept {
+        return cursor;
+    }
+    /// Where it is, in entries from the start of the draw (the range self-check reads it).
+    [[nodiscard]] size_t OffsetInDraw() const noexcept {
+        return static_cast<size_t>(cursor - draw_start);
+    }
+
+    void AddEntries(const void* entries, size_t count) {
+        VideoCommon::DrawSides::QueueAdd(count);
+        std::memcpy(cursor, entries, count * sizeof(DescriptorUpdateEntry));
+        cursor += count;
+    }
+
+    void AddSampledImage(VkImageView image_view, VkSampler sampler) {
+        VideoCommon::DrawSides::QueueAdd();
+        *(cursor++) = VkDescriptorImageInfo{
+            .sampler = sampler,
+            .imageView = image_view,
+            .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+        };
+    }
+
+    void AddImage(VkImageView image_view) {
+        VideoCommon::DrawSides::QueueAdd();
+        *(cursor++) = VkDescriptorImageInfo{
+            .sampler = VK_NULL_HANDLE,
+            .imageView = image_view,
+            .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+        };
+    }
+
+private:
+    DescriptorUpdateEntry* draw_start;
+    DescriptorUpdateEntry* cursor;
+};
+
 class UpdateDescriptorQueue final {
     // This should be plenty for the vast majority of cases. Most desktop platforms only
     // provide up to 3 swapchain images.
@@ -80,6 +127,13 @@ public:
     }
     [[nodiscard]] size_t OffsetInDraw() const noexcept {
         return static_cast<size_t>(payload_cursor - draw_start);
+    }
+    /// A writer of its own at an entry offset inside the entries the last Acquire reserved; the queue's cursor does not move
+    /// (docs/draw-path-plan.md 26).
+    [[nodiscard]] DescriptorRangeWriter RangeWriter(size_t offset) noexcept {
+        ASSERT_MSG(offset <= draw_reserved, "Descriptor range offset {} past the {} entries reserved", offset,
+                   draw_reserved);
+        return DescriptorRangeWriter{draw_start, draw_start + offset};
     }
     void EndDrawRanges(size_t total) noexcept {
         ASSERT_MSG(total <= draw_reserved, "Descriptor draw of {} entries past the {} reserved", total, draw_reserved);

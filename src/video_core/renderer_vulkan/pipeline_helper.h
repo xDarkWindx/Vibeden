@@ -380,8 +380,11 @@ struct CompactTextureBinding {
     size_t next{};
 };
 
+/// `guest_descriptor_queue` is the queue itself (its cursor) or, for the texture side of a split draw, a DescriptorRangeWriter
+/// over its range (docs/draw-path-plan.md 26): the same additions either way.
+template <class DescriptorWriter>
 inline void PushImageDescriptors(TextureCache& texture_cache,
-                                 GuestDescriptorQueue& guest_descriptor_queue,
+                                 DescriptorWriter& guest_descriptor_queue,
                                  const Shader::Info& info, RescalingPushConstant& rescaling,
                                  const VideoCommon::SamplerId*& samplers,
                                  const VideoCommon::ImageViewInOut*& views,

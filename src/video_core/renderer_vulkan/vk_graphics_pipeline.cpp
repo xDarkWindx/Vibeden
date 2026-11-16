@@ -1500,27 +1500,52 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                             probe_stats.draw[VideoCommon::BackStats::PushImages]};
     }
 
-    // Kept between draws (ConfigureImpl does not nest): buffer-backed arrays add hundreds of
-    // records per draw, past the inline capacity of a small_vector, which then allocated on the
-    // heap for every draw. Sized up front and written in place.
-    static thread_local std::vector<VideoCommon::ImageViewInOut> views;
-    static thread_local std::vector<VideoCommon::SamplerId> samplers;
+    // What the pre-step leaves for the texture side, in descriptor order: the record of a one-element descriptor, or the
+    // validated and downloaded base of a table.
+    struct PreStep {
+        const SingleRecordHandle* record;
+        GPUVAddr base;
+    };
+    // Kept between draws (ConfigureImpl does not nest): buffer-backed arrays add hundreds of records per draw, past the
+    // inline capacity of a small_vector, which then allocated on the heap for every draw. Sized up front and written in
+    // place. docs/draw-path-plan.md 26 (PD-1b, item 1): one object of the back thread, reached only through the references
+    // below. Under draw_sides=parallel the texture side runs on the helper thread, where a function-scope thread_local
+    // would name the helper's own instance (empty, and a sampler memo the pre-step never resets: stale samplers, no error).
+    struct DrawScratch {
+        std::vector<VideoCommon::ImageViewInOut> views;
+        std::vector<VideoCommon::SamplerId> samplers;
+        std::vector<VideoCommon::CompactTextureBlock> compact_blocks;
+        std::vector<u8> compact_single;
+        std::vector<VideoCommon::ImageViewId> compact_view_ids;
+        std::vector<VideoCommon::SamplerId> compact_sampler_ids;
+        std::vector<VideoCommon::ImageViewInOut> compact_fill;
+        std::vector<size_t> compact_positions;
+        std::vector<size_t> compact_fill_offsets;
+        VideoCommon::LookupMemo<VideoCommon::SamplerId, 256> sampler_memo;
+        std::vector<u8> buffer_texture_bytes;
+        std::vector<PreStep> pre_steps;
+        std::vector<u8> cbuf_words;
+    };
+    static thread_local DrawScratch back_scratch;
+    DrawScratch& scratch = back_scratch;
+    auto& views = scratch.views;
+    auto& samplers = scratch.samplers;
     views.clear();
     samplers.clear();
     views.resize(num_image_elements);
     // Buffer-backed texture arrays bound as compact tables (compact_texture_table.h): per array, its
     // place in views/samplers and its resolved ids (one per distinct TIC and TSC).
-    static thread_local std::vector<VideoCommon::CompactTextureBlock> compact_blocks;
+    auto& compact_blocks = scratch.compact_blocks;
     // Parallel to compact_blocks: whether the block is the one record of a one-element descriptor (S13c). Those stay out of
     // the resolved banks (a bank of one element that changes with the draw would miss every time and pay for the capture).
     // A record that is not a handle (NullRecord) has the host's null ids put in place and nothing looked up (S13c-D6).
     constexpr u8 TableBlock = 0, RecordBlock = 1, NullRecordBlock = 2;
-    static thread_local std::vector<u8> compact_single;
-    static thread_local std::vector<VideoCommon::ImageViewId> compact_view_ids;
-    static thread_local std::vector<VideoCommon::SamplerId> compact_sampler_ids;
-    static thread_local std::vector<VideoCommon::ImageViewInOut> compact_fill;
-    static thread_local std::vector<size_t> compact_positions;
-    static thread_local std::vector<size_t> compact_fill_offsets;
+    auto& compact_single = scratch.compact_single;
+    auto& compact_view_ids = scratch.compact_view_ids;
+    auto& compact_sampler_ids = scratch.compact_sampler_ids;
+    auto& compact_fill = scratch.compact_fill;
+    auto& compact_positions = scratch.compact_positions;
+    auto& compact_fill_offsets = scratch.compact_fill_offsets;
     VideoCommon::CompactTextureStats& compact_stats = VideoCommon::CompactTextureStats::Get();
     compact_blocks.clear();
     compact_single.clear();
@@ -1563,11 +1588,12 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
 
     // The self-check of the descriptor ranges (full level of the Draw sides group): each side's write into a range is counted.
     u64 ranges_checked{}, ranges_short{}, ranges_long{};
-    const auto judge_range{[&](std::uint32_t expected, std::uint32_t range_offset) {
+    // `offset_now`: where the writer of the range is (the texture side's own writer, or the queue's cursor for the buffer side).
+    const auto judge_range{[&](std::uint32_t expected, std::uint32_t range_offset, size_t offset_now) {
         if (!sides_on) {
             return;
         }
-        const std::uint32_t written = static_cast<std::uint32_t>(guest_descriptor_queue.OffsetInDraw()) - range_offset;
+        const std::uint32_t written = static_cast<std::uint32_t>(offset_now) - range_offset;
         ++ranges_checked;
         switch (Split::JudgeRange(expected, written)) {
         case Split::RangeVerdict::Exact:
@@ -1589,7 +1615,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     const bool stats = VideoCommon::CompactTextureStats::Enabled();
     // Resolved banks reused between draws (texture_bank_reuse.h).
     const bool heap_reuse = VideoCommon::HeapReuseEnabled();
-    static thread_local VideoCommon::LookupMemo<VideoCommon::SamplerId, 256> sampler_memo;
+    auto& sampler_memo = scratch.sampler_memo;
     sampler_memo.Reset();
 
     const auto& regs{maxwell3d->regs};
@@ -1597,7 +1623,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // Buffer-backed texture arrays: the root, size and mapping are validated once per descriptor
     // (index 0) and the handle records are read with one block read instead of per element.
     GPUVAddr buffer_texture_base{};
-    static thread_local std::vector<u8> buffer_texture_bytes;
+    auto& buffer_texture_bytes = scratch.buffer_texture_bytes;
     const auto read_buffer_texture_word{[&](u64 offset) {
         if (offset + sizeof(u32) <= buffer_texture_bytes.size()) {
             u32 word;
@@ -1643,13 +1669,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         }
         return Kind::Elements;
     }};
-    // What the pre-step leaves for the texture side, in descriptor order: the record of a one-element descriptor, or the
-    // validated and downloaded base of a table.
-    struct PreStep {
-        const SingleRecordHandle* record;
-        GPUVAddr base;
-    };
-    static thread_local std::vector<PreStep> pre_steps;
+    auto& pre_steps = scratch.pre_steps;
     pre_steps.clear();
     size_t pre_next{};
 
@@ -1990,7 +2010,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         // Texture arrays indexed from a constant buffer (thousands of elements per draw in Fortune's
         // Weave): the words are read in one block and the decoded handles reused while the words are
         // unchanged, as for buffer-backed arrays. Decoding matches read_handle word for word.
-        static thread_local std::vector<u8> cbuf_words;
+        auto& cbuf_words = scratch.cbuf_words;
         const auto cbuf_handles{[&](const Shader::TextureDescriptor& desc) -> const BufferTextureHandles* {
             ASSERT(cbufs[desc.cbuf_index].enabled);
             const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
@@ -2159,9 +2179,9 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // --- 2. Texture side.
     RescalingPushConstant rescaling;
     RenderAreaPushConstant render_area;
-    {
-        const VideoCommon::BackStats::SideScope texture_side{sides_on, VideoCommon::DrawSides::Side::Texture};
-        const Split::OverlayScope<Flags> texture_flags{texture_overlay, dirty_flags};
+    // It touches only the texture cache, the scratch above, its own descriptor ranges and, through the current overlay, the
+    // dirty flags (docs/draw-path-plan.md 26: what the helper thread of draw_sides=parallel will run).
+    const auto texture_side{[&] {
         for_each_stage([&](size_t stage) { texture_stage(stage, false); });
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::Handles);
         if (view_count != views.size()) {
@@ -2254,11 +2274,11 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         };
         for_each_stage([&](size_t stage) {
             const Split::StageRange& range = descriptor_ranges.stage[stage];
-            guest_descriptor_queue.SeekInDraw(range.texture_offset);
-            PushImageDescriptors(texture_cache, guest_descriptor_queue, stage_infos[stage], rescaling,
-                                 samplers_it, views_it, null_depth_compare_tables,
-                                 compact_blocks.empty() ? nullptr : &compact_binding);
-            judge_range(range.texture_count, range.texture_offset);
+            // Its own cursor over its range (item 4): the queue's cursor is the buffer side's.
+            DescriptorRangeWriter writer = guest_descriptor_queue.RangeWriter(range.texture_offset);
+            PushImageDescriptors(texture_cache, writer, stage_infos[stage], rescaling, samplers_it, views_it,
+                                 null_depth_compare_tables, compact_blocks.empty() ? nullptr : &compact_binding);
+            judge_range(range.texture_count, range.texture_offset, writer.OffsetInDraw());
             VideoCommon::BackStats::Mark(VideoCommon::BackStats::PushImages);
             if (stage_infos[stage].uses_render_area) {
                 render_area.uses_render_area = true;
@@ -2278,12 +2298,10 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                                                                                          compact_fill.size()},
                                             compact_view_ids);
         }
-    }
+    }};
 
     // --- 3. Buffer side.
-    {
-        const VideoCommon::BackStats::SideScope buffer_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
-        const Split::OverlayScope<Flags> buffer_flags{buffer_overlay, dirty_flags};
+    const auto buffer_side{[&] {
         buffer_cache.SetUniformBuffersState(enabled_uniform_buffer_masks, &uniform_buffer_sizes);
         for_each_stage([&](size_t stage) {
             buffer_cache.UnbindGraphicsStorageBuffers(stage);
@@ -2317,9 +2335,20 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             const Split::StageRange& range = descriptor_ranges.stage[stage];
             guest_descriptor_queue.SeekInDraw(range.buffer_offset);
             buffer_cache.BindHostStageBuffers(stage);
-            judge_range(range.buffer_count, range.buffer_offset);
+            judge_range(range.buffer_count, range.buffer_offset, guest_descriptor_queue.OffsetInDraw());
             VideoCommon::BackStats::Mark(VideoCommon::BackStats::StageBuffers);
         });
+    }};
+
+    {
+        const VideoCommon::BackStats::SideScope texture_scope{sides_on, VideoCommon::DrawSides::Side::Texture};
+        const Split::OverlayScope<Flags> texture_flags{texture_overlay, dirty_flags};
+        texture_side();
+    }
+    {
+        const VideoCommon::BackStats::SideScope buffer_scope{sides_on, VideoCommon::DrawSides::Side::Buffer};
+        const Split::OverlayScope<Flags> buffer_flags{buffer_overlay, dirty_flags};
+        buffer_side();
     }
 
     // --- 4. Join.
