@@ -69,7 +69,8 @@ struct CompactTextureTable {
     /// Direct-mapped like the per-draw lookup memos, so a build costs about what binding the elements
     /// one by one did. A collision only lists a key twice (two slots that resolve the same way).
     void Build(std::span<const std::pair<u32, u32>> handles, std::span<const u8> excluded) {
-        if (BackStats::Enabled()) {
+        // Not on the helper thread of draw_sides=parallel: the counters are the back thread's (docs/draw-path-plan.md 26).
+        if (BackStats::Enabled() && !DrawSideWorker::OnHelper()) {
             CountChanges(handles, excluded);
         }
         element_tics.clear();

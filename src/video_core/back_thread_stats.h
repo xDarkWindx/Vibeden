@@ -22,6 +22,7 @@
 #endif
 #endif
 
+#include "video_core/draw_side_worker.h"
 #include "common/common_types.h"
 #include "core/hardware_properties.h"
 #include "video_core/back_stats_selection.h"
@@ -117,6 +118,7 @@ enum Draw : u32 {
     Buffers,       ///< UpdateGraphicsBuffers, BindHostGeometryBuffers, descriptor queue Acquire
     StageBuffers,  ///< BindHostStageBuffers
     PushImages,    ///< PushImageDescriptors
+    SideJoin,      ///< draw_sides=parallel (draw-path-plan 26): the back in Join, waiting for the helper and serving it
     PostConfigure, ///< PostCopyBarrier, UpdateRenderTargets, CheckFeedbackLoop
     DescCompare,   ///< ConfigureDraw: comparing the payload with the last one
     DescAllocate,  ///< DescriptorBufferRing::Allocate
@@ -906,9 +908,11 @@ void CountInvalidations(InvalidationCounters& counters, std::span<const std::pai
     Add(counters.pages, pages);
 }
 
-/// Ends the current draw span in `bucket` and starts the next.
+/// Ends the current draw span in `bucket` and starts the next. On the helper thread of draw_sides=parallel it does nothing:
+/// the spans are the back thread's (docs/draw-path-plan.md 26, item 6; the texture side's time is inside the back's
+/// buffer side and side join spans).
 inline void Mark(Draw bucket) {
-    if (Enabled()) {
+    if (Enabled() && !DrawSideWorker::OnHelper()) {
         const u64 now = Stamp();
         draw_thread.draw[bucket] += now - draw_thread.last;
         draw_thread.last = now;

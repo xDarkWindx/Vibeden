@@ -51,7 +51,7 @@ u64 report_number{}; ///< windowed reports of this session, for the header line
 constexpr std::array<const char*, DrawCount> DRAW_NAMES{
     "flush work",     "flush caching", "pipeline",      "query prepare",  "lock wait",      "setup",
     "storage bind",   "handles",       "resolve",       "bind stage",     "buffers",
-    "stage buffers",  "push images",   "post configure", "desc compare",  "desc allocate",
+    "stage buffers",  "push images",   "side join",     "post configure", "desc compare",  "desc allocate",
     "desc write",     "desc assign",   "desc record",   "dynamic states", "queries",
     "draw func",      "flush storage", "tail",          "unlock",         "tick work",
 };
@@ -249,6 +249,10 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     // thread's own; taken every window, like the counters above. Interference with the line on: a time stamp at each change of
     // side and a load and compare in each probe (draw_sides.h).
     STATS_LINE(Perf, Full, false, "{}", DrawSides::FormatLine(DrawSides::tracker.Take(), ticks_per_us, seconds));
+    // docs/draw-path-plan.md 26 (PD-1b): draw_sides=parallel, the texture side on the helper thread. The counters are the back
+    // thread's own (written after each Join), taken every window. All zero with another draw_sides mode.
+    STATS_LINE(Perf, Basic, false, "{}",
+               DrawSideWorker::FormatLine(DrawSideWorker::parallel_stats.Take(), ticks_per_us, seconds));
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
     // run inside method entries; composites and TickWork inside calls (or inside draws).

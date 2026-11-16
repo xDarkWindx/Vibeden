@@ -29,7 +29,8 @@ enum Bucket : u32 {
 };
 
 /// The graphics FillImageViews call in progress on this thread. Only the thread that prepares draws runs one (the
-/// graphics pipeline's ConfigureImpl), so this and what End folds into BackStats::draw_thread have that one owner.
+/// graphics pipeline's ConfigureImpl), so this and what End folds into BackStats::draw_thread have that one owner. The
+/// helper thread of draw_sides=parallel runs none (FillImageViews does not measure there, docs/draw-path-plan.md 26).
 struct Call {
     bool active{};
     u32 depth{};

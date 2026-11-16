@@ -280,7 +280,8 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
     bool has_blacklisted = false;
     // Statistics (perf-ledger.md 4, P8): the work of this call by path. Graphics only, which is the `resolve` span of a
     // draw and runs on the thread that prepares draws.
-    const bool measure = BackStats::Enabled() && !compute;
+    // Not on the helper thread of draw_sides=parallel: what End adds to is the back thread's (docs/draw-path-plan.md 26).
+    const bool measure = BackStats::Enabled() && !compute && !DrawSideWorker::OnHelper();
     if (measure) {
         ResolveStats::Begin(views.size());
     }

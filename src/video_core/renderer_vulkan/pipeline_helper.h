@@ -540,7 +540,8 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
             }
             if (same_banks || patched) {
                 guest_descriptor_queue.AddEntries(cache.words.data(), desc.count);
-                if (VideoCommon::BackStats::Enabled()) {
+                // Not on the helper thread of draw_sides=parallel: draw_thread is the back's (draw-path-plan 26).
+                if (VideoCommon::BackStats::Enabled() && !VideoCommon::DrawSideWorker::OnHelper()) {
                     VideoCommon::BackStats::draw_thread.copied_bytes +=
                         u64{desc.count} * sizeof(DescriptorUpdateEntry);
                 }
