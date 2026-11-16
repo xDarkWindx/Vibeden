@@ -178,7 +178,10 @@ TEST_CASE("draw shortcuts: the quiet bits part of the Quiet invalidations line a
     CHECK(totals.bits_quiet[1] == 3);
     CHECK(totals.disagreed == 2);
     CHECK(totals.raced == 1);
-    CHECK(DS::TakeQuiet(counters).bits_quiet[0] == 0);
+    const auto again = DS::TakeQuiet(counters); // Take empties the counters
+    CHECK(again.bits_quiet[0] == 0);
+    CHECK(again.disagreed == 0);
+    CHECK(again.raced == 0);
     totals.bits_on = true;
     totals.bits_set = 40;
     totals.bits_cleared = 12;
