@@ -104,8 +104,8 @@ MUTATIONS = [
     ("instance-loop-default-off", REGISTRY, r'kFrontInstanceLoopModes, 0,', 'kFrontInstanceLoopModes, 1,'),
     ("instance-loop-projection-reversed", REGISTRY, r'resolution\.selected\[10\]\.mode == 0;', 'resolution.selected[10].mode != 0;'),
     ("instance-loop-projection-reads-alias-copy", REGISTRY, r'resolution\.selected\[10\]\.mode == 0;', 'resolution.selected[9].mode == 0;'),
-    ("instance-loop-on-classified-compat", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\}', '{"on", "compat", "new default; A/B against off owed before main"}'),
-    ("instance-loop-note-missing", REGISTRY, r'"new default; A/B against off owed before main"', '""'),
+    ("instance-loop-on-classified-compat", REGISTRY, r'kFrontInstanceLoopModes\{\{\n    \{"on", "experimental", "new default; A/B against off owed before main"\}', 'kFrontInstanceLoopModes{{\n    {"on", "compat", "new default; A/B against off owed before main"}'),
+    ("instance-loop-note-missing", REGISTRY, r'kFrontInstanceLoopModes\{\{\n    \{"on", "experimental", "new default; A/B against off owed before main"', 'kFrontInstanceLoopModes{{\n    {"on", "experimental", ""'),
     # buffer_table_depth_compare (docs/native-shader-gaps.md S16.37).
     ("depth-compare-default-null", REGISTRY, r'kBufferTableDepthCompareModes, 0,', 'kBufferTableDepthCompareModes, 1,'),
     ("depth-compare-projection-reversed", REGISTRY, r'resolution\.selected\[11\]\.mode == 1;', 'resolution.selected[11].mode != 1;'),
@@ -117,7 +117,7 @@ MUTATIONS = [
     ("compute-order-projection-reversed", REGISTRY, r'resolution\.selected\[12\]\.mode == 0;', 'resolution.selected[12].mode != 0;'),
     ("compute-order-projection-reads-depth-compare", REGISTRY, r'resolution\.selected\[12\]\.mode == 0;', 'resolution.selected[11].mode == 0;'),
     ("compute-order-barrier-classified-compat", REGISTRY, r'\{"barrier", "experimental", "new default; A/B against legacy owed before main"\}', '{"barrier", "compat", "new default; A/B against legacy owed before main"}'),
-    ("compute-order-note-missing", REGISTRY, r'"new default; A/B against legacy owed before main"', '""'),
+    ("compute-order-note-missing", REGISTRY, r'\{"barrier", "experimental", "new default; A/B against legacy owed before main"\}', '{"barrier", "experimental", ""}'),
     # native_acquire_fences (docs/speed-round.md V1.2), the registry entry.
     ("acquire-fences-default-idle", REGISTRY, r'kNativeAcquireFencesModes, 1,', 'kNativeAcquireFencesModes, 0,'),
     ("acquire-fences-projection-idle-is-quiet", REGISTRY, r'resolution\.selected\[13\]\.mode == 0   \? NativeAcquireFences::Idle', 'resolution.selected[13].mode == 2   ? NativeAcquireFences::Idle'),
