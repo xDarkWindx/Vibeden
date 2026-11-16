@@ -592,3 +592,21 @@ Parei por: fim da entrega.
 - **Sondas:** entradas dos dois caches, `Scheduler` (Record, RequestRenderpass, RequestOutside..., Flush, Finish, InvalidateState), `Add*` e `Acquire` da fila, leituras do `MemoryManager` e do `DeviceMemoryManager`, `StagingBufferPool`; escritas: flags (`Dirty*`, 15 pontos), cache de handles do pipeline (3, só anotadas: só a textura lê).
 - **Linha:** `Draw sides (PD-0, draw-path-plan 24): draws {n}/s, splittable {p}%; not splittable by the first reason: {6 motivos} {n}/s; splittable if the descriptor interleave is set aside {p}%; per draw: texture side {t} us, buffer side {b} us, mixed {m} us, neither {x} us; scheduler records texture {a} buffer {b}; other scheduler calls ...; descriptor entries ...; guest memory reads ...; top crossing sites: {sítio} {n}/s, ...; compute: no dispatches | dispatches {n}/s, splittable {p}%; ...` (grupo `perf`, completo).
 - **Não sondado:** getters inline (`BankGeneration`, `ViewGeneration`, `TakeVirtualRangeCounts`, `any_buffer_uploaded`); leitura por `GetPointer` (só `read_handle_word` conta); `runtime.*` dos caches fora do scheduler e do pool.
+
+### 24.3 PD-1a: o draw reordenado em dois lados, ainda numa thread (planejador, 2026-11-16; desenho fechado; classe contrato)
+
+O relato de PD-0 (24.2) achou, só lendo o código, os cruzamentos que impedem o paralelo hoje. PD-1a tira cada um
+**sem criar thread**: o draw passa a ser pré-passo, lado das texturas inteiro, lado dos buffers inteiro e junta. A
+imagem tem de ficar igual, e a linha `Draw sides` tem de passar a dar ~100% divisível. Só então PD-1b liga a thread.
+
+| Cruzamento (24.2) | O que PD-1a faz |
+| --- | --- |
+| fila de descritores com um cursor, lados alternando por estágio | o pipeline calcula uma vez as faixas de cada lado por estágio; `Acquire` no pré-passo; cada lado escreve só nas suas faixas |
+| download de tabela em buffer feito do lado das texturas (`prepare_buffer_table`, `single_record`) | vai para o pré-passo, antes dos dois lados |
+| `maxwell3d->dirty.flags` escrito pelos dois lados (mesma palavra) | cada lado acumula as flags que quer ligar ou limpar numa máscara própria; a junta aplica |
+| buffer de textura (view de um lado, binding do outro) | o draw com buffer de textura segue pelo caminho de hoje, contado |
+| `PostCopyBarrier` e `any_buffer_uploaded` | vão para a junta |
+| pool de staging e scheduler compartilhados | em PD-1a ficam como estão (uma thread); PD-1b dá lista e faixa de staging por lado |
+
+Política `draw_sides = legacy | split` (padrão `legacy` até a imagem ser conferida no Windows; `split` é a ordem
+nova numa thread). **Derrubaria:** imagem diferente com `split`; `Draw sides` abaixo de ~95% divisível com `split`.
