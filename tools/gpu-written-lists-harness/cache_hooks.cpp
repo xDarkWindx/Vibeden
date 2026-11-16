@@ -29,6 +29,7 @@
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
+#include "video_core/draw_sides.h"
 
 namespace {
 using u8 = std::uint8_t;
@@ -325,6 +326,7 @@ struct HookRasterizer {
     }
 };
 
+namespace DrawSides = VideoCommon::DrawSides; // the extracted hooks are spelled inside namespace VideoCommon
 #include "cache_hooks_extracted.inc"
 
 } // namespace

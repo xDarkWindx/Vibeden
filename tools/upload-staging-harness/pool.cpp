@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include "video_core/draw_sides.h"
 #include "video_core/texture_cache/upload_staging.h"
 
 using u32 = std::uint32_t;

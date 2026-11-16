@@ -35,6 +35,7 @@
 #include "video_core/buffer_cache/buffer_base.h"
 #include "video_core/buffer_cache/usage_tracker.h"
 #include "video_core/contiguous_run_cache.h"
+#include "video_core/draw_sides.h"
 #include "video_core/map_generation.h"
 
 namespace VideoCommon::BackStats {
@@ -70,6 +71,7 @@ template<class... Args> void Capture(fmt::format_string<Args...> format,Args&&..
 #define LOG_DEBUG(...) ((void)0)
 #define LOG_WARNING(...) ((void)0)
 #define ASSERT_MSG(test, ...) do { if (!(test)) throw std::runtime_error("assertion in production recipe"); } while (false)
+namespace DrawSides = VideoCommon::DrawSides; // the extracted recipes are spelled inside namespace VideoCommon
 #include "recipes.h"
 
 TEST_CASE("Cache aligned native ranges survive real creation and usage near four GiB", "[storage-cache]") {
