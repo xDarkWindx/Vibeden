@@ -24,6 +24,7 @@
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/draw_split.h"
 #include "shader_recompiler/index_program.h"
 #include "video_core/texture_cache/cbuf_array_read.h"
 #include "video_core/texture_cache/buffer_texture_record.h"
@@ -394,6 +395,38 @@ GraphicsPipeline::GraphicsPipeline(
         }
     }
 
+    // docs/draw-path-plan.md 24.3 (PD-1a): the entry range of each (stage, side) in the layout order, from the counts of the
+    // stage's descriptors; the split body writes each side into its own ranges. A pipeline it cannot take runs the legacy body.
+    {
+        std::array<VideoCommon::DrawSplit::StageEntries, VideoCommon::DrawSplit::kMaxStages> entry_counts{};
+        bool texture_buffers = false;
+        for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+            const Shader::Info& info{stage_infos[stage]};
+            // Per DescriptorLayoutBuilder::Add and NumDescriptorEntries: the buffer side writes the constant buffer, storage
+            // buffer, texture buffer and image buffer entries of a stage (BindHostStageBuffers); the texture side writes the
+            // texture and image entries (PushImageDescriptors).
+            entry_counts[stage].buffer = Shader::NumDescriptors(info.constant_buffer_descriptors) +
+                                         Shader::NumDescriptors(info.storage_buffers_descriptors) +
+                                         Shader::NumDescriptors(info.texture_buffer_descriptors) +
+                                         Shader::NumDescriptors(info.image_buffer_descriptors);
+            entry_counts[stage].texture = Shader::NumDescriptors(info.texture_descriptors) +
+                                          Shader::NumDescriptors(info.image_descriptors);
+            texture_buffers |= !info.texture_buffer_descriptors.empty() || !info.image_buffer_descriptors.empty();
+        }
+        descriptor_ranges = VideoCommon::DrawSplit::ComputeRanges(entry_counts);
+        const bool ranges_agree = VideoCommon::DrawSplit::Tiles(descriptor_ranges, entry_counts) &&
+                                  descriptor_ranges.total == num_descriptor_entries;
+        if (draw_sides_split && !ranges_agree) {
+            LOG_ERROR(Render_Vulkan,
+                      "[DrawSides] Graphics pipeline {:016X}: descriptor ranges total {} entries, the layout has {}; the "
+                      "pipeline takes the legacy body",
+                      key.Hash(), descriptor_ranges.total, num_descriptor_entries);
+        }
+        legacy_under_split_reason = !ranges_agree ? VideoCommon::DrawSides::LegacyReason::RangesDisagree
+                                                  : VideoCommon::DrawSides::LegacyReason::TextureBuffers;
+        split_body = draw_sides_split && ranges_agree && !texture_buffers;
+    }
+
     DescriptorLayoutBuilder builder{MakeBuilder(device, stage_infos)};
     uses_push_descriptor = builder.CanUsePushDescriptor();
     uses_descriptor_buffer = builder.CanUseDescriptorBuffer() && descriptor_buffer_ring.IsValid();
@@ -496,6 +529,18 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         if (!state.AllowsFullRate(writes))
             throw Shader::RuntimeError("Native VPRS full-rate fallback is unsafe: enabled={:#x}, coarse={:#x}, unsupported={:#x}, fragment_writes={}",
                                        state.enabled, state.coarse, state.unsupported, writes);
+    }
+
+    // docs/draw-path-plan.md 24.3 (PD-1a): under draw_sides=split the draw is prepared by ConfigureSplitImpl (pre-step, texture side,
+    // buffer side, join); a pipeline it cannot take (texture or image buffer descriptors) runs this body and is counted. With
+    // the policy off this is one read of a bool.
+    if (draw_sides_split) [[unlikely]] {
+        if (split_body) {
+            return ConfigureSplitImpl<Spec>(is_indexed);
+        }
+        if (VideoCommon::BackStats::SidesProbes()) {
+            VideoCommon::DrawSides::tracker.NoteLegacyUnderSplit(legacy_under_split_reason);
+        }
     }
 
     // docs/draw-path-plan.md 24 (PD-0), statistics only: which side (texture, buffer, neither) each statement below belongs
@@ -1411,6 +1456,969 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                                       probe_stats.draw[VideoCommon::BackStats::Resolve],
                                       probe_stats.draw[VideoCommon::BackStats::PushImages]});
     }
+    sides_draw.End(); // the record (ConfigureDraw) is not part of the sides
+    VideoCommon::BackStats::Mark(VideoCommon::BackStats::PostConfigure);
+    if (IsBuilt() && !pipeline) {
+        return false;
+    }
+    return ConfigureDraw(rescaling, render_area);
+}
+
+// docs/draw-path-plan.md 24.3 (PD-1a, policy draw_sides=split): the same draw as ConfigureImpl, prepared in the order
+//   1. pre-step (neither side): the table downloads and the one-record reads of buffer-backed texture arrays, the descriptor
+//      queue acquire;
+//   2. texture side, every stage: handles, samplers, views, the image descriptors of each stage's range, render targets,
+//      feedback loop;
+//   3. buffer side, every stage: uniform state, storage binds, vertex and index buffers, the buffer descriptors of each
+//      stage's range;
+//   4. join (neither side): the dirty flags each side made pending, the barrier after buffer uploads, the statistics.
+// One thread: the sides run one after the other. ConfigureImpl stays the order of before and runs for pipelines with texture
+// or image buffer descriptors (their view comes from the texture cache and their binding from the buffer cache). The body of
+// each statement is the one of ConfigureImpl; what differs is where it runs and, for the descriptor queue and the dirty flags,
+// where it writes (draw_split.h).
+template <typename Spec>
+bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
+    namespace Split = VideoCommon::DrawSplit;
+    const bool sides_on = VideoCommon::BackStats::SidesProbes();
+    VideoCommon::BackStats::SidesDraw sides_draw{sides_on, VideoCommon::DrawSides::Path::Graphics};
+    if (sides_on) {
+        VideoCommon::DrawSides::tracker.NoteSplitDraw();
+    }
+
+    using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
+    using BackStatsLevel = VideoCommon::BackStatsSelection::Level;
+    const bool measure_coherence = VideoCommon::BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full);
+    const bool measure_table_split = VideoCommon::BackStats::Probes(BackStatsGroup::Textures, BackStatsLevel::Full);
+    std::array<u64, VideoCommon::DrawPathStats::TexSpanCount> tex_spans_before{};
+    auto& probe_stats = VideoCommon::BackStats::draw_thread;
+    if (measure_coherence) {
+        probe_stats.uniform_bytes_hash = 0; // item 1, chained by BindHostStageBuffers
+    }
+    if (measure_table_split) {
+        tex_spans_before = {probe_stats.draw[VideoCommon::BackStats::Handles],
+                            probe_stats.draw[VideoCommon::BackStats::Resolve],
+                            probe_stats.draw[VideoCommon::BackStats::PushImages]};
+    }
+
+    // Kept between draws (ConfigureImpl does not nest): buffer-backed arrays add hundreds of
+    // records per draw, past the inline capacity of a small_vector, which then allocated on the
+    // heap for every draw. Sized up front and written in place.
+    static thread_local std::vector<VideoCommon::ImageViewInOut> views;
+    static thread_local std::vector<VideoCommon::SamplerId> samplers;
+    views.clear();
+    samplers.clear();
+    views.resize(num_image_elements);
+    // Buffer-backed texture arrays bound as compact tables (compact_texture_table.h): per array, its
+    // place in views/samplers and its resolved ids (one per distinct TIC and TSC).
+    static thread_local std::vector<VideoCommon::CompactTextureBlock> compact_blocks;
+    // Parallel to compact_blocks: whether the block is the one record of a one-element descriptor (S13c). Those stay out of
+    // the resolved banks (a bank of one element that changes with the draw would miss every time and pay for the capture).
+    // A record that is not a handle (NullRecord) has the host's null ids put in place and nothing looked up (S13c-D6).
+    constexpr u8 TableBlock = 0, RecordBlock = 1, NullRecordBlock = 2;
+    static thread_local std::vector<u8> compact_single;
+    static thread_local std::vector<VideoCommon::ImageViewId> compact_view_ids;
+    static thread_local std::vector<VideoCommon::SamplerId> compact_sampler_ids;
+    static thread_local std::vector<VideoCommon::ImageViewInOut> compact_fill;
+    static thread_local std::vector<size_t> compact_positions;
+    static thread_local std::vector<size_t> compact_fill_offsets;
+    VideoCommon::CompactTextureStats& compact_stats = VideoCommon::CompactTextureStats::Get();
+    compact_blocks.clear();
+    compact_single.clear();
+    compact_view_ids.clear();
+    compact_sampler_ids.clear();
+    size_t view_count{};
+    // Whether views/samplers hold every compact block element (see ExpandBlockElements). Writing
+    // them cost ~15% of the GPU thread in the city plaza and the compact descriptor path does not
+    // read them; the feedback loop check takes the blocks' distinct ids instead.
+    bool blocks_expanded{true};
+    const auto add_view{[&](const VideoCommon::ImageViewInOut& view) LAMBDA_FORCEINLINE {
+        if (view_count < views.size()) {
+            views[view_count] = view;
+        } else {
+            views.push_back(view);
+        }
+        ++view_count;
+    }};
+    samplers.resize(num_textures);
+    size_t sampler_count{};
+
+    // Called as body(stage) for each stage the specialization has, in stage order.
+    const auto for_each_stage{[&](auto&& body) LAMBDA_FORCEINLINE {
+        if constexpr (Spec::enabled_stages[0]) {
+            body(size_t{0});
+        }
+        if constexpr (Spec::enabled_stages[1]) {
+            body(size_t{1});
+        }
+        if constexpr (Spec::enabled_stages[2]) {
+            body(size_t{2});
+        }
+        if constexpr (Spec::enabled_stages[3]) {
+            body(size_t{3});
+        }
+        if constexpr (Spec::enabled_stages[4]) {
+            body(size_t{4});
+        }
+    }};
+
+    // The self-check of the descriptor ranges (full level of the Draw sides group): each side's write into a range is counted.
+    u64 ranges_checked{}, ranges_short{}, ranges_long{};
+    const auto judge_range{[&](std::uint32_t expected, std::uint32_t range_offset) {
+        if (!sides_on) {
+            return;
+        }
+        const std::uint32_t written = static_cast<std::uint32_t>(guest_descriptor_queue.OffsetInDraw()) - range_offset;
+        ++ranges_checked;
+        switch (Split::JudgeRange(expected, written)) {
+        case Split::RangeVerdict::Exact:
+            break;
+        case Split::RangeVerdict::Short:
+            ++ranges_short;
+            break;
+        case Split::RangeVerdict::Long:
+            ++ranges_long;
+            break;
+        }
+    }};
+
+    // --- 1. Pre-step.
+    // The descriptor tables are synchronized before the downloads below, as the legacy body does: a download writes the guest
+    // memory the tables are read from.
+    texture_cache.SynchronizeDescriptors(false);
+
+    const bool stats = VideoCommon::CompactTextureStats::Enabled();
+    // Resolved banks reused between draws (texture_bank_reuse.h).
+    const bool heap_reuse = VideoCommon::HeapReuseEnabled();
+    static thread_local VideoCommon::LookupMemo<VideoCommon::SamplerId, 256> sampler_memo;
+    sampler_memo.Reset();
+
+    const auto& regs{maxwell3d->regs};
+    const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
+    // Buffer-backed texture arrays: the root, size and mapping are validated once per descriptor
+    // (index 0) and the handle records are read with one block read instead of per element.
+    GPUVAddr buffer_texture_base{};
+    static thread_local std::vector<u8> buffer_texture_bytes;
+    const auto read_buffer_texture_word{[&](u64 offset) {
+        if (offset + sizeof(u32) <= buffer_texture_bytes.size()) {
+            u32 word;
+            std::memcpy(&word, buffer_texture_bytes.data() + offset, sizeof(word));
+            return word;
+        }
+        return gpu_memory->Read<u32>(buffer_texture_base + offset);
+    }};
+    // Texture handles of a stage usually sit in one constant buffer page; reuse its host pointer
+    // instead of translating every handle address.
+    GPUVAddr handle_page{~GPUVAddr{0}};
+    const u8* handle_page_pointer{};
+    const auto read_handle_word{[&](GPUVAddr addr) -> u32 {
+        constexpr GPUVAddr page_mask = Core::DEVICE_PAGESIZE - 1;
+        if ((addr & page_mask) > Core::DEVICE_PAGESIZE - sizeof(u32)) {
+            return gpu_memory->Read<u32>(addr);
+        }
+        if ((addr & ~page_mask) != handle_page) {
+            handle_page = addr & ~page_mask;
+            handle_page_pointer = gpu_memory->GetPointer(handle_page);
+        }
+        if (!handle_page_pointer) {
+            return gpu_memory->Read<u32>(addr);
+        }
+        u32 word;
+        VideoCommon::DrawSides::GuestRead(); // the read through the page pointer (Read<u32> counts itself)
+        std::memcpy(&word, handle_page_pointer + (addr & page_mask), sizeof(word));
+        return word;
+    }};
+
+    // How the legacy body treats a texture descriptor (its order of tests): one record of a buffer-backed table (S13c), an array
+    // read from a constant buffer, a buffer-backed table, or plain elements. The pre-step and the texture side must agree.
+    enum class Kind : u8 { Record, CbufArray, Table, Elements };
+    const auto classify{[](const Shader::TextureDescriptor& desc) -> Kind {
+        if (desc.index_program != ~0U) {
+            return Kind::Record;
+        }
+        if (!desc.buffer_source.enabled && desc.count >= 16) {
+            return Kind::CbufArray;
+        }
+        if (desc.buffer_source.enabled && desc.count > 0) {
+            return Kind::Table;
+        }
+        return Kind::Elements;
+    }};
+    // What the pre-step leaves for the texture side, in descriptor order: the record of a one-element descriptor, or the
+    // validated and downloaded base of a table.
+    struct PreStep {
+        const SingleRecordHandle* record;
+        GPUVAddr base;
+    };
+    static thread_local std::vector<PreStep> pre_steps;
+    pre_steps.clear();
+    size_t pre_next{};
+
+    const auto texture_stage{[&](size_t stage, bool pre_step) LAMBDA_FORCEINLINE {
+        const Shader::Info& info{stage_infos[stage]};
+        const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
+        // Buffer-backed texture array, pre-step part: validates the root, the size and the mapping and returns the base of
+        // the table (the legacy prepare_buffer_table did this first, before its download).
+        const auto table_base{[&](const Shader::TextureDescriptor& desc) -> GPUVAddr {
+            ASSERT(cbufs[desc.cbuf_index].enabled);
+            const auto& source = desc.buffer_source;
+            const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+            const GPUVAddr base = gpu_memory->Read<u64>(root);
+            if (gpu_memory->Read<u64>(root + 8) != source.size || !base ||
+                base + source.size < base || !gpu_memory->IsFullyMappedRange(base, source.size))
+                throw Shader::RuntimeError("Buffer-backed texture array changed or is unmapped");
+            return base;
+        }};
+        // Pre-step part: downloads the bytes the GPU wrote (the buffer cache), so that the texture side only reads memory.
+        const auto download_table{[&](const Shader::TextureDescriptor& desc, GPUVAddr base) {
+            const auto& source = desc.buffer_source;
+            GPUVAddr expected = base;
+            for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(base, source.size)) {
+                const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
+                if (range_address != expected || !range_size || !device_address)
+                    throw Shader::RuntimeError("Unmapped texture-handle buffer segment");
+                namespace BackStats = VideoCommon::BackStats;
+                const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+                buffer_cache.DownloadMemory(*device_address, range_size);
+                if (download_start != 0) {
+                    auto& draw_stats = BackStats::draw_thread;
+                    ++draw_stats.table_downloads;
+                    draw_stats.table_download_ticks += BackStats::Stamp() - download_start;
+                    draw_stats.table_draws_since_compute +=
+                        draw_stats.draw_serial - draw_stats.last_compute_serial;
+                }
+                expected += range_size;
+            }
+            if (expected != base + source.size)
+                throw Shader::RuntimeError("Incomplete texture-handle buffer mapping");
+        }};
+        // Texture side part: reads the records into buffer_texture_bytes, with the base (validated and downloaded in the
+        // pre-step) in buffer_texture_base. It reads no record: what the elements are is decided after it (S13.43, S13d-D4).
+        const auto prepare_buffer_table{[&](const Shader::TextureDescriptor& desc, GPUVAddr base) {
+            const auto& source = desc.buffer_source;
+            buffer_texture_base = base;
+            const u64 span = (std::min)(u64{source.size},
+                u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8);
+            buffer_texture_bytes.resize(span);
+            gpu_memory->ReadBlockUnsafe(base, buffer_texture_bytes.data(), span);
+            if (VideoCommon::BackStats::Enabled()) {
+                NoteHandleTableBytes(base, buffer_texture_bytes);
+            }
+        }};
+        const auto read_handle{[&](const auto& desc, u32 index) {
+            ASSERT(cbufs[desc.cbuf_index].enabled);
+            if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&>) {
+                // A texture descriptor with a buffer source is a table or a record, resolved before the elements (PreStep
+                // below); one read here would be a descriptor classified wrongly.
+                ASSERT(!desc.buffer_source.enabled);
+            }
+            const u32 index_offset{index << desc.size_shift};
+            const u32 offset{desc.cbuf_offset + index_offset};
+            const GPUVAddr addr{cbufs[desc.cbuf_index].address + offset};
+            // S18 D1: a word past the bound constant buffer reads as 0, as the hardware's out-of-range constant
+            // read (and the SPIR-V backend's bounded dynamic read) gives; an array index never reads past it.
+            const auto word_in = [&](u32 bank, u32 word_offset, GPUVAddr word_addr) -> u32 {
+                return VideoCommon::CbufArrayRead::WordInside(word_offset, cbufs[bank].size) ? read_handle_word(word_addr)
+                                                                                           : 0U;
+            };
+            if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&> ||
+                          std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
+                if (desc.has_secondary) {
+                    ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
+                    const u32 second_offset{desc.secondary_cbuf_offset + index_offset};
+                    const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
+                                                 second_offset};
+                    const u32 lhs_raw{word_in(desc.cbuf_index, offset, addr) << desc.shift_left};
+                    const u32 rhs_raw{word_in(desc.secondary_cbuf_index, second_offset, separate_addr)
+                                      << desc.secondary_shift_left};
+                    const u32 raw{lhs_raw | rhs_raw};
+                    return TexturePair(raw, via_header_index);
+                }
+            }
+            return TexturePair(word_in(desc.cbuf_index, offset, addr), via_header_index);
+        }};
+        // Buffer-backed texture array: reads the records (prepare_buffer_table, after the validation and the download of the
+        // pre-step), then reuses the handles and exclusions decoded at the last draw when the records and every other
+        // input are unchanged. Records outside the bytes read (a clipped span) are read from memory, so such arrays are
+        // always decoded again. Every element, the first included, is classified by ClassifyTableElement: what is not a
+        // handle (outside the buffer, excluded, past the TIC or TSC table) is a null element with the pair (0, 0), counted
+        // and logged, and the draw goes on (S13.43, item 2). Only an exclusion field outside the record throws.
+        static VideoCommon::TableElementWarnings table_element_warnings;
+        const auto buffer_handles{[&](const Shader::TextureDescriptor& desc, GPUVAddr base) -> const BufferTextureHandles& {
+            const auto& source = desc.buffer_source;
+            prepare_buffer_table(desc, base);
+            const u32 tic_limit = regs.tex_header.limit;
+            const u32 tsc_limit = regs.tex_sampler.limit;
+            auto cached = std::ranges::find(buffer_texture_handles, &desc, &BufferTextureHandles::desc);
+            if (cached != buffer_texture_handles.end() && cached->cacheable && cached->source == source &&
+                cached->count == desc.count && cached->via_header_index == via_header_index &&
+                cached->tic_limit == tic_limit && cached->tsc_limit == tsc_limit &&
+                cached->bytes == buffer_texture_bytes) {
+                if (stats) {
+                    ++compact_stats.reused;
+                }
+                return *cached;
+            }
+            if (stats) {
+                ++compact_stats.decoded;
+            }
+            BufferTextureHandles decoded;
+            decoded.desc = &desc;
+            decoded.source = source;
+            decoded.count = desc.count;
+            decoded.via_header_index = via_header_index;
+            decoded.tic_limit = tic_limit;
+            decoded.tsc_limit = tsc_limit;
+            decoded.cacheable = u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8 <=
+                                buffer_texture_bytes.size();
+            using Outcome = VideoCommon::TableElementOutcome;
+            const auto decode = VideoCommon::DecodeTableElements(
+                desc.count, source, source.size, tic_limit, tsc_limit,
+                [&](u64 offset) { return read_buffer_texture_word(offset); },
+                [&](u32 raw) { return TexturePair(raw, via_header_index); }, decoded.handles, decoded.excluded,
+                [&](u32 index, Outcome outcome) {
+                    if (!table_element_warnings.Take(outcome)) return;
+                    // The handle word is read only when it is inside the table (it is, for every outcome but OutsideBuffer).
+                    const u64 offset = u64{index} * source.stride + source.offset;
+                    const bool readable = outcome != Outcome::OutsideBuffer;
+                    LOG_WARNING(Render_Vulkan,
+                                "Buffer-backed texture table {:#x} (CB{}+{:#x}, field {:#x}, stride {}, {} bytes, {} elements): element {} is {}; handle {}; sampling a null view",
+                                buffer_texture_base, desc.cbuf_index, desc.cbuf_offset, source.offset, source.stride,
+                                source.size, desc.count, index, VideoCommon::TableElementOutcomeName(outcome),
+                                readable ? fmt::format("{:#010x}", read_buffer_texture_word(offset))
+                                         : std::string{"not read"});
+                });
+            if (decode.invalid_exclusion) {
+                throw Shader::RuntimeError("Invalid buffer texture exclusion field");
+            }
+            if (VideoCommon::BackStats::Enabled()) {
+                namespace BackStats = VideoCommon::BackStats;
+                const auto& outcomes = decode.outcomes;
+                BackStats::Add(BackStats::shared.table_element_outside, outcomes[static_cast<size_t>(Outcome::OutsideBuffer)]);
+                BackStats::Add(BackStats::shared.table_element_excluded, outcomes[static_cast<size_t>(Outcome::Excluded)]);
+                BackStats::Add(BackStats::shared.table_element_handle_limits,
+                               outcomes[static_cast<size_t>(Outcome::HandleOutsideLimits)]);
+            }
+            decoded.bytes = buffer_texture_bytes;
+            decoded.compact.Build(decoded.handles, decoded.excluded);
+            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
+            if (cached != buffer_texture_handles.end()) {
+                *cached = std::move(decoded);
+                return *cached;
+            }
+            return buffer_texture_handles.emplace_back(std::move(decoded));
+        }};
+        // S13c: a one-element descriptor reads the one record the draw uses (native-shader-gaps.md S13.28). The index is the
+        // program's value over this draw's constant buffer words (an unbound buffer reads zero), the record is validated
+        // against the current size of the table, made available (mapped, and written back if the GPU wrote it) and decoded in
+        // place into a table of one element, rebuilt only when its (TIC, TSC, excluded) changes. Nothing here throws for
+        // what the draw's data may hold: the cases are the null view, a counter and a limited log line each (item 5).
+        // What is made available is the record only. The constant buffer words of the index (and the root) are read from
+        // the CPU's view of the game's memory with no download, as ordinary handles are (S13.28 item 8): words the GPU
+        // wrote and that were not written back give another index than the shader computes, and nothing here detects it.
+        // That the record is available says nothing about the words that chose it.
+        const auto single_record{[&](const Shader::TextureDescriptor& desc) -> const SingleRecordHandle& {
+            namespace BackStats = VideoCommon::BackStats;
+            using Outcome = VideoCommon::SingleRecordOutcome;
+            const auto count_case{[&](std::atomic<u64>& counter) {
+                if (BackStats::Enabled()) BackStats::Add(counter, 1);
+            }};
+            const auto program{std::span<const u32>(info.index_programs.at(desc.index_program))};
+            // A word of a buffer that is not bound, or past the size the buffer is bound with, reads zero and is said below:
+            // the game's memory at that address is not what the shader reads there (S13c-B4, S13.35).
+            using WordSource = VideoCommon::IndexWordSource;
+            bool unbound{};
+            u32 unbound_bank{};
+            WordSource unbound_source{WordSource::Bound};
+            const auto index{Shader::EvaluateIndexProgram(program, [&](u32 bank, u32 offset) -> u32 {
+                const WordSource source = bank < cbufs.size()
+                                              ? VideoCommon::ClassifyIndexWord(cbufs[bank].enabled, cbufs[bank].size, offset)
+                                              : WordSource::NotBound;
+                if (source != WordSource::Bound) {
+                    if (!unbound) {
+                        unbound_bank = bank;
+                        unbound_source = source;
+                    }
+                    unbound = true;
+                    return 0U;
+                }
+                return read_handle_word(cbufs[bank].address + offset);
+            })};
+            if (unbound) count_case(BackStats::shared.single_record_cbuf_unbound);
+            u64 base{}, size{};
+            if (desc.cbuf_index < cbufs.size() && cbufs[desc.cbuf_index].enabled) {
+                const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                base = gpu_memory->Read<u64>(root);
+                size = gpu_memory->Read<u64>(root + 8);
+            }
+            const auto record{VideoCommon::ResolveSingleRecord(
+                index, desc.buffer_source, base, size, regs.tex_header.limit, regs.tex_sampler.limit,
+                [&](GPUVAddr address, u64 bytes) -> bool {
+                    if (!gpu_memory->IsFullyMappedRange(address, bytes)) return false;
+                    GPUVAddr expected = address;
+                    for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(address, bytes)) {
+                        const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
+                        if (range_address != expected || !range_size || !device_address) return false;
+                        const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+                        buffer_cache.DownloadMemory(*device_address, range_size);
+                        if (download_start != 0) {
+                            auto& draw_stats = BackStats::draw_thread;
+                            ++draw_stats.table_downloads;
+                            draw_stats.table_download_ticks += BackStats::Stamp() - download_start;
+                            draw_stats.table_draws_since_compute += draw_stats.draw_serial - draw_stats.last_compute_serial;
+                        }
+                        expected += range_size;
+                    }
+                    return expected == address + bytes;
+                },
+                [&](GPUVAddr address) -> u32 { return gpu_memory->Read<u32>(address); },
+                [&](u32 raw) { return TexturePair(raw, via_header_index); })};
+            // The limited log lines (one counter per case; the draw thread is the only one here).
+            static VideoCommon::SingleRecordWarnings warnings;
+            // A constant buffer word of the index that is not there read zero: said whatever the record resolved to and whether
+            // or not the statistics are on, because that zero may name a valid record (S13.33, S13c-B4).
+            if (warnings.TakeCbufUnbound(unbound)) {
+                LOG_WARNING(Render_Vulkan,
+                            "Buffer-backed texture record (CB{}+{:#x}, field {:#x}, stride {}): constant buffer CB{} of the record index {} and reads zero; index {}, {}",
+                            desc.cbuf_index, desc.cbuf_offset, desc.buffer_source.offset, desc.buffer_source.stride, unbound_bank,
+                            VideoCommon::IndexWordSourceName(unbound_source),
+                            index ? std::to_string(*index) : std::string{"undefined"},
+                            VideoCommon::SingleRecordOutcomeName(record.outcome));
+            }
+            if (record.outcome == Outcome::InvalidExclusion) {
+                throw Shader::RuntimeError("Invalid buffer texture exclusion field");
+            }
+            // A null view for every case that is not a handle: the element is excluded, as a table element is.
+            const bool resolved = record.outcome == Outcome::Resolved;
+            const bool excluded = !resolved;
+            switch (record.outcome) {
+            case Outcome::Resolved: count_case(BackStats::shared.single_record_resolved); break;
+            case Outcome::Excluded: count_case(BackStats::shared.single_record_excluded); break;
+            case Outcome::IndexUndefined: count_case(BackStats::shared.single_record_index_undefined); break;
+            case Outcome::IndexOutsideTable: count_case(BackStats::shared.single_record_index_outside); break;
+            case Outcome::RecordUnmapped: count_case(BackStats::shared.single_record_unmapped); break;
+            case Outcome::HandleOutsideLimits: count_case(BackStats::shared.single_record_handle_limits); break;
+            case Outcome::InvalidExclusion: break;
+            }
+            if (warnings.TakeOutcome(record.outcome)) {
+                LOG_WARNING(Render_Vulkan,
+                            "Buffer-backed texture record (CB{}+{:#x}, field {:#x}, stride {}): {}; index {}, table {:#x} of {} bytes; sampling a null view",
+                            desc.cbuf_index, desc.cbuf_offset, desc.buffer_source.offset, desc.buffer_source.stride,
+                            VideoCommon::SingleRecordOutcomeName(record.outcome),
+                            index ? std::to_string(*index) : std::string{"undefined"}, base, size);
+            }
+            auto cached = std::ranges::find(single_record_handles, &desc, &SingleRecordHandle::desc);
+            if (cached == single_record_handles.end()) {
+                single_record_handles.emplace_back();
+                cached = single_record_handles.end() - 1;
+                cached->desc = &desc;
+            }
+            const u32 tic = resolved ? record.tic : 0U;
+            const u32 tsc = resolved ? record.tsc : 0U;
+            if (cached->key.Matches(tic, tsc, excluded)) {
+                count_case(BackStats::shared.single_record_table_reused);
+                return *cached;
+            }
+            const std::pair<u32, u32> pair{tic, tsc};
+            const u8 excluded_flag = excluded ? 1 : 0;
+            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
+            cached->table.Build(std::span(&pair, 1), std::span(&excluded_flag, 1));
+            cached->key.Set(tic, tsc, excluded);
+            count_case(BackStats::shared.single_record_table_built);
+            return *cached;
+        }};
+        const auto resolve_sampler{[&](u32 tsc_index) LAMBDA_FORCEINLINE {
+            if (const auto* const known = sampler_memo.Find(tsc_index)) {
+                return *known;
+            }
+            const VideoCommon::SamplerId sampler = texture_cache.GetSamplerId(tsc_index, false);
+            sampler_memo.Store(tsc_index, sampler);
+            return sampler;
+        }};
+        const auto add_sampler{[&](u32 tsc_index) LAMBDA_FORCEINLINE {
+            const VideoCommon::SamplerId sampler = resolve_sampler(tsc_index);
+            if (sampler_count < samplers.size()) {
+                samplers[sampler_count] = sampler;
+            } else {
+                samplers.push_back(sampler);
+            }
+            ++sampler_count;
+        }};
+        // A compact table's block: its samplers resolve here, in binding order, one per distinct TSC
+        // (or come from the resolved sampler bank); its views resolve with the draw's other views.
+        const auto add_compact_block{[&](const VideoCommon::CompactTextureTable& table, u32 count, u8 kind) {
+            const bool single = kind != TableBlock;
+            VideoCommon::CompactTextureBlock block{
+                .table = &table,
+                .first_view = view_count,
+                .first_sampler = sampler_count,
+                .view_ids = compact_view_ids.size(),
+                .sampler_ids = compact_sampler_ids.size(),
+            };
+            const size_t num_samplers = table.unique_tscs.size();
+            compact_sampler_ids.resize(block.sampler_ids + num_samplers);
+            const std::span<VideoCommon::SamplerId> ids(compact_sampler_ids.data() + block.sampler_ids,
+                                                        num_samplers);
+            u64 stamp = heap_reuse && !single ? texture_cache.TryReuseSamplerBank(table.tscs_hash, table.unique_tscs, ids) : 0;
+            if (stamp == 0 && kind != NullRecordBlock) {
+                for (size_t slot = 0; slot < num_samplers; ++slot) {
+                    ids[slot] = resolve_sampler(table.unique_tscs[slot]);
+                }
+            }
+            if (stamp == 0 && heap_reuse && !single) {
+                stamp = texture_cache.StoreSamplerBank(table.tscs_hash, table.unique_tscs, ids);
+            }
+            block.sampler_stamp = stamp;
+            if (stats) {
+                compact_stats.unique_samplers += num_samplers;
+            }
+            compact_view_ids.resize(compact_view_ids.size() + table.unique_tics.size());
+            if (kind == NullRecordBlock) {
+                // The host's null view and sampler, in place: the game's TIC 0 and TSC 0 are not looked up (S13c-D6).
+                VideoCommon::BindNullRecord(block, compact_view_ids, compact_sampler_ids);
+            }
+            compact_blocks.push_back(block);
+            compact_single.push_back(kind);
+            view_count += count;
+            sampler_count += count;
+            if (views.size() < view_count) {
+                views.resize(view_count);
+            }
+            if (samplers.size() < sampler_count) {
+                samplers.resize(sampler_count);
+            }
+        }};
+        // Texture arrays indexed from a constant buffer (thousands of elements per draw in Fortune's
+        // Weave): the words are read in one block and the decoded handles reused while the words are
+        // unchanged, as for buffer-backed arrays. Decoding matches read_handle word for word.
+        static thread_local std::vector<u8> cbuf_words;
+        const auto cbuf_handles{[&](const Shader::TextureDescriptor& desc) -> const BufferTextureHandles* {
+            ASSERT(cbufs[desc.cbuf_index].enabled);
+            const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
+            const GPUVAddr primary = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+            GPUVAddr secondary{};
+            if (desc.has_secondary) {
+                ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
+                secondary = cbufs[desc.secondary_cbuf_index].address + desc.secondary_cbuf_offset;
+            }
+            // read_handle computes offsets in 32 bits; keep to arrays where that cannot wrap, and away
+            // from the syncpoint shim (Read<u32> serves it from the syncpoint manager).
+            const u64 last_offset = u64{desc.cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
+            const u64 last_secondary = u64{desc.secondary_cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
+            if (last_offset > 0xffffffffull || (desc.has_secondary && last_secondary > 0xffffffffull) ||
+                gpu_memory->OverlapsSyncpointShim(primary, span) ||
+                (desc.has_secondary && gpu_memory->OverlapsSyncpointShim(secondary, span))) {
+                return nullptr;
+            }
+            // S18 D1: only the bytes inside the bound constant buffer are read; the rest of the array reads as 0, as the
+            // hardware's out-of-range constant read gives (an array of 1024 elements over a smaller buffer, the FE).
+            cbuf_words.resize(desc.has_secondary ? span * 2 : span);
+            const auto read_from = [&](GPUVAddr base) {
+                return [&, base](u64, u8* dst, u64 bytes) { gpu_memory->ReadBlockUnsafe(base, dst, bytes); };
+            };
+            u64 past_bound = VideoCommon::CbufArrayRead::ReadBlock(std::span(cbuf_words.data(), span), desc.cbuf_offset,
+                                                                   cbufs[desc.cbuf_index].size, read_from(primary));
+            if (desc.has_secondary) {
+                past_bound += VideoCommon::CbufArrayRead::ReadBlock(std::span(cbuf_words.data() + span, span),
+                                                                    desc.secondary_cbuf_offset,
+                                                                    cbufs[desc.secondary_cbuf_index].size, read_from(secondary));
+            }
+            if (stats) {
+                compact_stats.cbuf_past_bound_bytes += past_bound;
+            }
+            auto cached = std::ranges::find(buffer_texture_handles, &desc, &BufferTextureHandles::desc);
+            if (cached != buffer_texture_handles.end() && cached->cacheable &&
+                cached->count == desc.count && cached->via_header_index == via_header_index &&
+                cached->bytes == cbuf_words) {
+                if (stats) {
+                    ++compact_stats.cbuf_reused;
+                }
+                return &*cached;
+            }
+            if (stats) {
+                ++compact_stats.cbuf_decoded;
+            }
+            const auto word_at = [&](u64 offset) {
+                u32 word;
+                std::memcpy(&word, cbuf_words.data() + offset, sizeof(word));
+                return word;
+            };
+            // Decoded in place (nothing below throws), reusing the entry's storage: these arrays may
+            // change on every draw, and the table keeps its written descriptors for patching (the
+            // banks usually stay the same when the array changes).
+            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
+            BufferTextureHandles& decoded = cached != buffer_texture_handles.end()
+                                                ? *cached
+                                                : buffer_texture_handles.emplace_back();
+            decoded.desc = &desc;
+            decoded.source = {};
+            decoded.count = desc.count;
+            decoded.via_header_index = via_header_index;
+            decoded.tic_limit = 0;
+            decoded.tsc_limit = 0;
+            decoded.cacheable = true;
+            decoded.handles.clear();
+            for (u32 index = 0; index < desc.count; ++index) {
+                const u64 offset = u64{index} << desc.size_shift;
+                if (desc.has_secondary) {
+                    const u32 lhs_raw{word_at(offset) << desc.shift_left};
+                    const u32 rhs_raw{word_at(span + offset) << desc.secondary_shift_left};
+                    decoded.handles.push_back(TexturePair(lhs_raw | rhs_raw, via_header_index));
+                } else {
+                    decoded.handles.push_back(TexturePair(word_at(offset), via_header_index));
+                }
+            }
+            decoded.excluded.assign(desc.count, 0);
+            decoded.bytes.assign(cbuf_words.begin(), cbuf_words.end());
+            decoded.compact.Build(decoded.handles, decoded.excluded);
+            return &decoded;
+        }};
+        const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
+            for (u32 index = 0; index < desc.count; ++index) {
+                const auto handle{read_handle(desc, index)};
+                add_view({
+                    .index = handle.first,
+                    .blacklist = blacklist,
+                    .id = {}
+                });
+            }
+        }};
+        // Texture and image buffer descriptors make the pipeline take the legacy body (Mixed statement), so none is here.
+        ASSERT(info.texture_buffer_descriptors.empty() && info.image_buffer_descriptors.empty());
+        if (pre_step) {
+            // Pre-step: the work of this stage that is neither side's: the records and the downloads of buffer-backed texture
+            // arrays, in the order of the legacy body, kept for the texture side (PreStep, consumed in the same order).
+            for (const auto& desc : info.texture_descriptors) {
+                switch (classify(desc)) {
+                case Kind::Record:
+                    pre_steps.push_back({&single_record(desc), 0});
+                    break;
+                case Kind::Table: {
+                    const GPUVAddr base = table_base(desc);
+                    download_table(desc, base);
+                    pre_steps.push_back({nullptr, base});
+                    break;
+                }
+                case Kind::CbufArray:
+                case Kind::Elements:
+                    break;
+                }
+            }
+            return true;
+        }
+        for (const auto& desc : info.texture_descriptors) {
+            switch (classify(desc)) {
+            case Kind::Record: {
+                // S13c: one element, the record the draw uses; its sampler and view resolve with the draw's others, and a
+                // record that is not a handle (the key's pair is the excluded one) binds the null ones with no lookup.
+                const SingleRecordHandle& record = *pre_steps.at(pre_next++).record;
+                add_compact_block(record.table, 1, record.key.excluded ? NullRecordBlock : RecordBlock);
+                continue;
+            }
+            case Kind::CbufArray:
+                if (const BufferTextureHandles* const decoded = cbuf_handles(desc)) {
+                    add_compact_block(decoded->compact, desc.count, TableBlock);
+                    continue;
+                }
+                break;
+            case Kind::Table: {
+                const BufferTextureHandles& decoded = buffer_handles(desc, pre_steps.at(pre_next++).base);
+                // Samplers resolve here, in binding order, one per distinct TSC; views resolve with
+                // the draw's other views (FillImageViews), one per distinct TIC.
+                add_compact_block(decoded.compact, desc.count, TableBlock);
+                continue;
+            }
+            case Kind::Elements:
+                break;
+            }
+            for (u32 index = 0; index < desc.count; ++index) {
+                const auto handle{read_handle(desc, index)};
+                add_view({handle.first});
+                add_sampler(handle.second);
+            }
+        }
+        if constexpr (Spec::has_images) {
+            for (const auto& desc : info.image_descriptors) {
+                add_image(desc, desc.is_written);
+            }
+        }
+
+        return true;
+    }};
+    for_each_stage([&](size_t stage) { texture_stage(stage, true); });
+    guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
+    if (sides_on) {
+        guest_descriptor_queue.FillUnwritten(descriptor_ranges.total);
+    }
+    VideoCommon::BackStats::Mark(VideoCommon::BackStats::Setup);
+
+    auto& dirty_flags = maxwell3d->dirty.flags;
+    using Flags = std::remove_reference_t<decltype(dirty_flags)>;
+    Split::DirtyOverlay texture_overlay;
+    Split::DirtyOverlay buffer_overlay;
+
+    // --- 2. Texture side.
+    RescalingPushConstant rescaling;
+    RenderAreaPushConstant render_area;
+    {
+        const VideoCommon::BackStats::SideScope texture_side{sides_on, VideoCommon::DrawSides::Side::Texture};
+        const Split::OverlayScope<Flags> texture_flags{texture_overlay, dirty_flags};
+        for_each_stage([&](size_t stage) { texture_stage(stage, false); });
+        VideoCommon::BackStats::Mark(VideoCommon::BackStats::Handles);
+        if (view_count != views.size()) {
+            views.resize(view_count);
+        }
+        ASSERT(views.size() == num_image_elements);
+        if (sampler_count != samplers.size()) {
+            samplers.resize(sampler_count);
+        }
+        ASSERT(samplers.size() == num_textures);
+        if (compact_blocks.empty()) {
+            texture_cache.FillImageViews(std::span(views.data(), views.size()), false, Spec::has_images);
+        } else {
+            // Banks resolved at an earlier draw and still valid skip their lookups.
+            bool any_reused = false;
+            if (heap_reuse) {
+                for (size_t block_index = 0; block_index < compact_blocks.size(); ++block_index) {
+                    if (compact_single[block_index]) {
+                        continue;
+                    }
+                    auto& block = compact_blocks[block_index];
+                    const auto& table = *block.table;
+                    const std::span<VideoCommon::ImageViewId> ids(compact_view_ids.data() + block.view_ids,
+                                                                  table.unique_tics.size());
+                    const u64 stamp = texture_cache.TryReuseViewBank(table.tics_hash, table.unique_tics, ids);
+                    if (stamp == 0) {
+                        continue;
+                    }
+                    block.views_reused = true;
+                    block.view_stamp = stamp;
+                    any_reused = true;
+                }
+            }
+            // A null element of a table with exclusions would be a distinct id of its own: those
+            // (buffer-backed arrays, rare) are expanded as before.
+            blocks_expanded = std::ranges::any_of(compact_blocks, [](const auto& block) {
+                return block.table->has_excluded;
+            });
+            const auto resolve_views{[&] {
+                // Same lookups in the same order as for the elements (first occurrences), minus the
+                // repeats and the reused banks.
+                if (!VideoCommon::CompactViewLookups<VideoCommon::ImageViewInOut>(
+                        views, compact_blocks, compact_fill, compact_positions, compact_fill_offsets)) {
+                    throw Shader::RuntimeError("Compact texture table outside the draw's views");
+                }
+                texture_cache.FillImageViews(std::span(compact_fill.data(), compact_fill.size()), false,
+                                             Spec::has_images);
+                VideoCommon::ExpandViewLookups<VideoCommon::ImageViewInOut>(
+                    views, samplers, compact_blocks, compact_fill, compact_positions, compact_fill_offsets,
+                    compact_view_ids, compact_sampler_ids, blocks_expanded);
+            }};
+            const u64 generation = texture_cache.BankGeneration();
+            resolve_views();
+            if (any_reused && texture_cache.BankGeneration() != generation) {
+                // The other lookups created, deleted or rescaled images: the reused ids may be stale.
+                for (size_t block_index = 0; block_index < compact_blocks.size(); ++block_index) {
+                    if (compact_single[block_index] == NullRecordBlock) {
+                        continue; // its ids are the null ones, set in place: nothing was reused and nothing is looked up
+                    }
+                    auto& block = compact_blocks[block_index];
+                    block.views_reused = false;
+                    block.view_stamp = 0;
+                }
+                ++compact_stats.view_retries;
+                resolve_views();
+            }
+            if (heap_reuse) {
+                for (size_t block_index = 0; block_index < compact_blocks.size(); ++block_index) {
+                    auto& block = compact_blocks[block_index];
+                    if (block.views_reused || compact_single[block_index]) {
+                        continue;
+                    }
+                    const auto& table = *block.table;
+                    const std::span<const VideoCommon::ImageViewId> ids(
+                        compact_view_ids.data() + block.view_ids, table.unique_tics.size());
+                    block.view_stamp = texture_cache.StoreViewBank(table.tics_hash, table.unique_tics, ids);
+                }
+            }
+        }
+
+        VideoCommon::BackStats::Mark(VideoCommon::BackStats::Resolve);
+
+        const VideoCommon::SamplerId* samplers_it{samplers.data()};
+        const VideoCommon::ImageViewInOut* views_it{views.data()};
+        CompactTextureBinding compact_binding{
+            .blocks = compact_blocks,
+            .views_base = views.data(),
+            .view_ids = compact_view_ids,
+            .sampler_ids = compact_sampler_ids,
+        };
+        for_each_stage([&](size_t stage) {
+            const Split::StageRange& range = descriptor_ranges.stage[stage];
+            guest_descriptor_queue.SeekInDraw(range.texture_offset);
+            PushImageDescriptors(texture_cache, guest_descriptor_queue, stage_infos[stage], rescaling,
+                                 samplers_it, views_it, null_depth_compare_tables,
+                                 compact_blocks.empty() ? nullptr : &compact_binding);
+            judge_range(range.texture_count, range.texture_offset);
+            VideoCommon::BackStats::Mark(VideoCommon::BackStats::PushImages);
+            if (stage_infos[stage].uses_render_area) {
+                render_area.uses_render_area = true;
+                render_area.words = {static_cast<float>(regs.surface_clip.width),
+                                     static_cast<float>(regs.surface_clip.height)};
+            }
+        });
+        // After the image descriptors: PushImageDescriptors fills the rescaling words that the render target update reads.
+        texture_cache.UpdateRenderTargets(false);
+        if (blocks_expanded) {
+            texture_cache.CheckFeedbackLoop(std::span<const VideoCommon::ImageViewInOut>{views.data(),
+                                                                                         views.size()});
+        } else {
+            // The views outside the blocks and the blocks' lookups (compact_fill), plus every block's
+            // resolved ids (reused blocks are not in compact_fill): the same set of ids as the elements.
+            texture_cache.CheckFeedbackLoop(std::span<const VideoCommon::ImageViewInOut>{compact_fill.data(),
+                                                                                         compact_fill.size()},
+                                            compact_view_ids);
+        }
+    }
+
+    // --- 3. Buffer side.
+    {
+        const VideoCommon::BackStats::SideScope buffer_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
+        const Split::OverlayScope<Flags> buffer_flags{buffer_overlay, dirty_flags};
+        buffer_cache.SetUniformBuffersState(enabled_uniform_buffer_masks, &uniform_buffer_sizes);
+        for_each_stage([&](size_t stage) {
+            buffer_cache.UnbindGraphicsStorageBuffers(stage);
+            if constexpr (Spec::has_storage_buffers) {
+                size_t ssbo_index{};
+                for (const auto& desc : stage_infos[stage].storage_buffers_descriptors) {
+                    ASSERT(desc.count == 1);
+                    // Inventory 7.9.42: a buffer behind a pointer table carries the entry's offset in it.
+                    buffer_cache.BindGraphicsStorageBuffer(stage, ssbo_index, desc.cbuf_index,
+                                                           desc.cbuf_offset, desc.is_written, desc.indirect_offset);
+                    ++ssbo_index;
+                }
+            }
+        });
+        VideoCommon::BackStats::Mark(VideoCommon::BackStats::StorageBind);
+        // The legacy body also clears the texture buffer bindings of every stage; this pipeline has none to add.
+        for_each_stage([&](size_t stage) { buffer_cache.UnbindGraphicsTextureBuffers(stage); });
+        VideoCommon::BackStats::Mark(VideoCommon::BackStats::BindStage);
+        if (regs.transform_feedback_enabled != 0) {
+            scheduler.RequestOutsideRenderPassOperationContext();
+        }
+        // A mesh pipeline has no vertex, index or transform feedback buffers (S15.48: only the geometry part of the
+        // update is skipped; the stage resources are updated as for any draw).
+        const bool geometry{!is_mesh_pipeline};
+        buffer_cache.UpdateGraphicsBuffers(is_indexed && geometry, geometry);
+        if (geometry) {
+            buffer_cache.BindHostGeometryBuffers(is_indexed);
+        }
+        VideoCommon::BackStats::Mark(VideoCommon::BackStats::Buffers);
+        for_each_stage([&](size_t stage) {
+            const Split::StageRange& range = descriptor_ranges.stage[stage];
+            guest_descriptor_queue.SeekInDraw(range.buffer_offset);
+            buffer_cache.BindHostStageBuffers(stage);
+            judge_range(range.buffer_count, range.buffer_offset);
+            VideoCommon::BackStats::Mark(VideoCommon::BackStats::StageBuffers);
+        });
+    }
+
+    // --- 4. Join.
+    // The flags each side made pending. No flag is written by both sides or written by one and read from the flags by the
+    // other (draw_split.h Conflicts); the sides' flags are disjoint, so applying the texture side first is not an order the
+    // result depends on.
+    if (const std::uint32_t conflicts = Split::Conflicts(texture_overlay, buffer_overlay); conflicts != 0) [[unlikely]] {
+        if (sides_on) {
+            VideoCommon::DrawSides::tracker.NoteFlagConflicts(conflicts);
+        }
+        static Common::LogBudget budget{8};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(Render_Vulkan,
+                      "[DrawSides] {} dirty flag(s) written by one side and written or read by the other in one draw: the order "
+                      "of the sides shows (draw_sides=split); {} in this session",
+                      conflicts, note.total);
+        }
+    }
+    if (!texture_overlay.Empty()) {
+        texture_overlay.ApplyTo(dirty_flags);
+    }
+    if (!buffer_overlay.Empty()) {
+        buffer_overlay.ApplyTo(dirty_flags);
+    }
+    guest_descriptor_queue.EndDrawRanges(descriptor_ranges.total);
+    if (buffer_cache.any_buffer_uploaded) {
+        buffer_cache.runtime.PostCopyBarrier();
+        buffer_cache.any_buffer_uploaded = false;
+    }
+    if (sides_on) {
+        // Payload self-check: a range a side wrote too few or too many entries into, and an entry no side wrote.
+        const u64 unwritten = guest_descriptor_queue.CountUnwritten(descriptor_ranges.total);
+        VideoCommon::DrawSides::tracker.NotePayload(ranges_checked, ranges_short, ranges_long, unwritten);
+        if (ranges_short != 0 || ranges_long != 0 || unwritten != 0) [[unlikely]] {
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(Render_Vulkan,
+                          "[DrawSides] descriptor payload of pipeline {:016x}: {} range(s) short, {} long, {} of {} entries "
+                          "written by no side (draw_sides=split); {} in this session",
+                          key.Hash(), ranges_short, ranges_long, unwritten, descriptor_ranges.total, note.total);
+            }
+        }
+    }
+    if (stats) {
+        const auto [range_hits, range_misses] = buffer_cache.TakeVirtualRangeCounts();
+        compact_stats.range_hits += range_hits;
+        compact_stats.range_misses += range_misses;
+        ++compact_stats.draws;
+        if (!compact_blocks.empty()) {
+            ++compact_stats.table_draws;
+            for (const auto& block : compact_blocks) {
+                compact_stats.elements += block.table->element_tics.size();
+                compact_stats.pairs += block.table->pairs.size();
+                compact_stats.unique_views += block.table->unique_tics.size();
+            }
+        }
+        compact_stats.Report();
+    }
+    if (measure_coherence) {
+        // V10.3 item 1 (docs/speed-round.md), statistics only: this draw against this pipeline's last one. Its cost (the
+        // hashes) lands in the post configure span; the uniform bytes' hash in the stage buffers span.
+        namespace DrawPathStats = VideoCommon::DrawPathStats;
+        const auto [handles_hash, banks_hash] = HashDrawTextures(
+            std::span<const VideoCommon::ImageViewInOut>{views.data(), views.size()},
+            std::span<const VideoCommon::SamplerId>{samplers.data(), samplers.size()}, compact_blocks,
+            compact_view_ids, compact_sampler_ids);
+        const DrawPathStats::BindingHashes bindings = buffer_cache.HashDrawBindings();
+        DrawPathStats::Snapshot now;
+        now.pipeline = this;
+        now.fields[static_cast<size_t>(DrawPathStats::Field::Handles)] = handles_hash;
+        now.fields[static_cast<size_t>(DrawPathStats::Field::Banks)] = banks_hash;
+        now.fields[static_cast<size_t>(DrawPathStats::Field::Uniform)] = bindings.uniform;
+        now.fields[static_cast<size_t>(DrawPathStats::Field::Storage)] = bindings.storage;
+        now.fields[static_cast<size_t>(DrawPathStats::Field::Vertex)] = bindings.vertex;
+        now.fields[static_cast<size_t>(DrawPathStats::Field::Index)] = bindings.index;
+        now.fields[static_cast<size_t>(DrawPathStats::Field::UniformBytes)] =
+            VideoCommon::BackStats::draw_thread.uniform_bytes_hash;
+        now.epochs[static_cast<size_t>(DrawPathStats::Epoch::Mapping)] = gpu_memory->CommandMapGeneration();
+        now.epochs[static_cast<size_t>(DrawPathStats::Epoch::Buffers)] = bindings.epoch;
+        now.epochs[static_cast<size_t>(DrawPathStats::Epoch::Textures)] = texture_cache.BankGeneration();
+        VideoCommon::BackStats::draw_coherence.Note(coherence_last, now);
+        // DP0 (docs/draw-path-plan.md 7.1): the same hashes against the last 8 distinct ones of this pipeline.
+        if (!simulation_state) {
+            simulation_state = std::make_unique<DrawPathStats::SimulationState>();
+        }
+        VideoCommon::BackStats::draw_simulation.Note(
+            *simulation_state,
+            {handles_hash, banks_hash, bindings.uniform, bindings.storage,
+             VideoCommon::BackStats::draw_thread.uniform_bytes_hash},
+            VideoCommon::BackStats::shared.frame.load(std::memory_order_relaxed), !compact_blocks.empty());
+    }
+    if (measure_table_split) {
+        // V10.3 item 3 (gate G1): what this draw added to the three spans, by whether it had a compact table.
+        probe_stats.table_split.Note(!compact_blocks.empty(), tex_spans_before,
+                                     {probe_stats.draw[VideoCommon::BackStats::Handles],
+                                      probe_stats.draw[VideoCommon::BackStats::Resolve],
+                                      probe_stats.draw[VideoCommon::BackStats::PushImages]});
+    }
+
     sides_draw.End(); // the record (ConfigureDraw) is not part of the sides
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::PostConfigure);
     if (IsBuilt() && !pipeline) {

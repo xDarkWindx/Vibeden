@@ -20,6 +20,7 @@
 #include "common/thread_worker.h"
 #include "shader_recompiler/shader_info.h"
 #include "video_core/draw_path_stats.h"
+#include "video_core/draw_split.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/pipeline_helper.h"
@@ -168,6 +169,10 @@ private:
     template <typename Spec>
     bool ConfigureImpl(bool is_indexed);
 
+    /// draw_sides=split: the same draw in the order pre-step, texture side, buffer side, join (docs/draw-path-plan.md 24.3).
+    template <typename Spec>
+    bool ConfigureSplitImpl(bool is_indexed);
+
     bool ConfigureDraw(const RescalingPushConstant& rescaling,
                        const RenderAreaPushConstant& render_are);
 
@@ -259,6 +264,15 @@ private:
     /// Policy buffer_table_depth_compare=null (docs/native-shader-gaps.md S16.37), read once when the pipeline is
     /// created: depth-compare descriptors of buffer-backed texture tables bind the null view.
     const bool null_depth_compare_tables{Core::Policy::Session().buffer_table_depth_compare_null};
+    /// Policy draw_sides=split (docs/draw-path-plan.md 24.3), read once when the pipeline is created.
+    const bool draw_sides_split{Core::Policy::Session().draw_sides_split};
+    /// The pipeline takes the split body: the policy says split, the entry ranges tile the layout and no stage has texture or
+    /// image buffer descriptors (their view and their binding need both caches). Set by the constructor.
+    bool split_body{false};
+    /// Why the pipeline takes the legacy body under draw_sides=split (valid when draw_sides_split and not split_body).
+    VideoCommon::DrawSides::LegacyReason legacy_under_split_reason{VideoCommon::DrawSides::LegacyReason::TextureBuffers};
+    /// Where each (stage, side) writes its entries in the range a draw acquires (video_core/draw_split.h).
+    VideoCommon::DrawSplit::DrawRanges descriptor_ranges{};
 };
 
 } // namespace Vulkan
