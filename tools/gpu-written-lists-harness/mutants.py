@@ -82,6 +82,7 @@ GROUPS = [
             "snapshot-compose-from-stale-ranges": ("        ranges.clear();\n", ""),
             "snapshot-trusts-input-order": ("                ordered = false;\n                break;", "                break;"),
             "snapshot-read-ignores-range-offset": ("bytes.data() + it->offset + (address - it->begin)", "bytes.data() + (address - it->begin)"),
+            "snapshot-bytes-not-read": ("            read(range.begin, bytes.data() + range.offset, range.end - range.begin);\n", ""),
             "snapshot-clear-keeps-valid": ("        bytes.clear();\n        valid = false;\n", "        bytes.clear();\n"),
         },
     },
