@@ -248,6 +248,15 @@ inline constexpr std::array<Machine::Mode, 4> kDiagSkipModes{{
     {"draws-dispatches", "experimental",
      "experiment: diagnostic only; Draw, DrawIndirect and DispatchCompute return at entry; the image is wrong on purpose"},
 }};
+// docs/draw-path-plan.md 19.1 (guest_counter_read): how the CNTPCT the guest reads is taken from the host counter. "plain"
+// (the default) reads rdtsc without the two lfence; "fenced" is the read of before. Only the guest's own reads (the JIT's
+// CNTPCT callbacks) change; host timing, GetTimeNS, the GPU tick and the event scheduling keep the fenced read. Relaxes the
+// order of the stamp against the instructions around it (a few instructions, never the scale or the epoch). Read once by
+// CoreTiming when it is built. No alias.
+inline constexpr std::array<Machine::Mode, 2> kGuestCounterReadModes{{
+    {"plain", "experimental", "new default; A/B against fenced owed before main"},
+    {"fenced", "compat", ""},
+}};
 // docs/draw-path-plan.md 18.2 (draw_shortcuts): the local cuts of the draw path. "on" (the default) lets a draw reuse the
 // pipeline of the previous one when no register the key reads was written (video_core/draw_shortcuts.h), skip the index
 // buffer bind and the rescaling push constants that repeat what the command buffer holds; "off" does all of it every draw,
@@ -258,7 +267,7 @@ inline constexpr std::array<Machine::Mode, 2> kDrawShortcutsModes{{
     {"on", "experimental", "new default; A/B against off owed before main"},
     {"off", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 21> kEntries{{
+inline constexpr std::array<Machine::Entry, 22> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -294,6 +303,7 @@ inline constexpr std::array<Machine::Entry, 21> kEntries{{
     {"guest_memory_import", kGuestMemoryImportModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"diag_skip", kDiagSkipModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"draw_shortcuts", kDrawShortcutsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"guest_counter_read", kGuestCounterReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -341,6 +351,8 @@ struct Snapshot {
     DiagSkip diag_skip;
     /// draw_shortcuts (docs/draw-path-plan.md 18.2): true for "on", false for "off".
     bool draw_shortcuts_on;
+    /// guest_counter_read (docs/draw-path-plan.md 19.1): true for "plain", false for "fenced".
+    bool guest_counter_plain;
 };
 
 template <class Reader>
@@ -395,10 +407,11 @@ Snapshot Resolve(Reader&& reader) {
     const bool guest_memory_import_probe = resolution.selected[18].mode == 1;
     const DiagSkip diag_skip = static_cast<DiagSkip>(resolution.selected[19].mode);
     const bool draw_shortcuts_on = resolution.selected[20].mode == 0;
+    const bool guest_counter_plain = resolution.selected[21].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
-            macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on};
+            macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

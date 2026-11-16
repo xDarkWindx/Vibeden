@@ -67,9 +67,13 @@ const std::string held_answer_text =
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
-// The twenty-first (docs/draw-path-plan.md 18.2, draw_shortcuts) at its default (on) is the last on every line.
+// The twenty-second (docs/draw-path-plan.md 19.1, guest_counter_read) at its default (plain) is the last on every line.
+const std::string guest_counter_text = "experimental: new default; A/B against fenced owed before main; boundary: process)";
+const std::string guest_counter_default = ", guest_counter_read=plain (origin: default; " + guest_counter_text;
+// The twenty-first (docs/draw-path-plan.md 18.2, draw_shortcuts) at its default (on) comes before it; the string runs to the
+// end of the line.
 const std::string draw_shortcuts_text = "experimental: new default; A/B against off owed before main; boundary: process)";
-const std::string draw_shortcuts_default = ", draw_shortcuts=on (origin: default; " + draw_shortcuts_text;
+const std::string draw_shortcuts_default = ", draw_shortcuts=on (origin: default; " + draw_shortcuts_text + guest_counter_default;
 // The twentieth (docs/draw-path-plan.md 16.1, diag_skip) at its default (off) comes before it.
 const std::string diag_skip_default =
     ", diag_skip=off (origin: default; compat; boundary: process)" + draw_shortcuts_default;
@@ -1290,7 +1294,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 21);
+    CHECK(P::kEntries.size() == 22);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -1454,14 +1458,15 @@ TEST_CASE("policy draw_shortcuts: on by default, off selectable, said in the eff
         CHECK(s.diag_skip == P::DiagSkip::Off);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", draw_shortcuts=off (origin: EDEN_POLICY; compat; boundary: process)"));
+        CHECK(lines[0].text.ends_with(", draw_shortcuts=off (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      guest_counter_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "draw_shortcuts=on"}});
         CHECK(s.draw_shortcuts_on);
         CHECK(s.resolution.selected[20].origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", draw_shortcuts=on (origin: EDEN_POLICY; " +
-                                                             draw_shortcuts_text));
+                                                             draw_shortcuts_text + guest_counter_default));
     }
     for (const char* raw : {"draw_shortcuts=On", "draw_shortcuts=", "draw_shortcuts=1", "draw_shortcuts=auto",
                             "draw_shortcuts=off,draw_shortcuts=on"}) {
@@ -1479,6 +1484,48 @@ TEST_CASE("policy draw_shortcuts: on by default, off selectable, said in the eff
     CHECK(P::kEntries[20].default_mode == 0);
     CHECK(P::kEntries[20].alias.empty());
     CHECK(P::kEntries[20].parse_alias == nullptr);
+}
+
+TEST_CASE("policy guest_counter_read: plain by default, fenced selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/draw-path-plan.md 19.1: "fenced" is the read of before (two lfence around rdtsc).
+    CHECK(Resolve().guest_counter_plain);
+    CHECK(Resolve().resolution.selected[21].origin == M::Origin::Default);
+    CHECK(Resolve().resolution.selected[21].mode == 0);
+    CHECK(Resolve().draw_shortcuts_on);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "guest_counter_read=fenced"}});
+        CHECK_FALSE(s.guest_counter_plain);
+        CHECK(s.draw_shortcuts_on);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[21].origin == M::Origin::Policy);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", guest_counter_read=fenced (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "guest_counter_read=plain"}});
+        CHECK(s.guest_counter_plain);
+        CHECK(s.resolution.selected[21].origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", guest_counter_read=plain (origin: EDEN_POLICY; " +
+                                                             guest_counter_text));
+    }
+    for (const char* raw : {"guest_counter_read=Plain", "guest_counter_read=", "guest_counter_read=on",
+                            "guest_counter_read=unfenced", "guest_counter_read=fenced,guest_counter_read=plain"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        // An invalid value keeps the default (plain), with an error.
+        CHECK(s.guest_counter_plain);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[21].name == "guest_counter_read");
+    CHECK(P::kEntries[21].modes.size() == 2);
+    CHECK(P::kEntries[21].modes[0].name == "plain");
+    CHECK(P::kEntries[21].modes[1].name == "fenced");
+    CHECK(P::kEntries[21].default_mode == 0);
+    CHECK(P::kEntries[21].alias.empty());
+    CHECK(P::kEntries[21].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
