@@ -494,3 +494,26 @@ de leitura. **Retirada:** a conta de 13 de que "a maior parte parece ser a apres
 
 **Próximos:** (1) padrão `mirror`; (2) Ocarina sem estatísticas com `snapshot`; (3) por que a geração do mapeamento
 muda 1,4 mil vezes/s no Ocarina; (4) o que são os fences que a frente espera no FE; (5) UM-1.
+
+## 16. Meta: Ocarina a 60 FPS (planejador, 2026-11-16; direção do usuário: "é pra quebrar as regras", "sem medo")
+
+Um quadro de 60 FPS tem 16,6 ms. Na sacada com `cut` o quadro tem 50 ms e ~3.170 draws. O que cada thread gasta hoje
+por quadro, sem estatísticas (perfil `132327`, 7.5; medido, um perfil), e o que precisa gastar:
+
+| Parede | Hoje, por quadro | Para 16,6 ms | O que derruba |
+| --- | --- | --- | --- |
+| P1: frente e trás se alternam | a frente trabalha ~12,6 ms quase toda fora de sobreposição | as duas em paralelo | MD (14): 91% das leituras já sem dreno em `verify`; falta a geração do mapeamento por página |
+| P2: trabalho da trás | ~32 ms, ~10 µs por draw tudo somado | ≤ ~14 ms: ~4,4 µs por draw, ou o mesmo trabalho em vários gravadores | (a) UM tira cópia, rastreio e invalidação dos buffers (~23% da trás); (b) draw como pacote imutável com estado resolvido por chave e sets guardados: a trás deixa de reexecutar ~45 escritas de registrador e de re-resolver bindings por draw; (c) gravação dos comandos do Vulkan em paralelo por trechos, que só é possível depois de (b) |
+| P3: a frente espera fences | ~8 ms | perto de zero | com UM o dado da GPU já está na memória do jogo: some o download; sobra esperar a placa, uma vez por quadro |
+| P4: a thread principal do jogo | 46 ms de CPU, dos quais ≥ 11 ms lendo o relógio e memória pelo caminho lento; quanto do resto é espera em laço não se sabe | ≤ 16 ms | medir o teto com a trás de graça (16.1); leitura lenta some com UM |
+
+Ordem de ataque: P1 (pronto para ligar) → medir os tetos (16.1) → UM (P2a, P3, parte de P4) → pacote de draw (P2b) →
+gravação em paralelo (P2c). Cada passo entra no `dev` ligado por padrão assim que a conferência dele der zero
+diferença num jogo; revisão em lote no fim; o que quebrar volta por política.
+
+### 16.1 Medir os tetos antes de cavar (classe localizada, só diagnóstico, desligado por padrão)
+
+Política `diag_skip = off | draws | draws+dispatches`: a trás processa tudo (registradores, uniformes, macros) e não
+grava o draw (nem o dispatch) no Vulkan nem prepara os bindings dele. A imagem fica errada de propósito. O FPS com
+`draws` é o teto do que qualquer corte no draw pode dar; o que sobrar de quadro é frente, jogo e esperas. Uma linha
+de log dizendo que o modo está ligado. É o experimento de desligar a peça e olhar o contador.

@@ -44,6 +44,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | Velocidade e compatibilidade vencem arquitetura rígida; na dúvida, o rápido | `AGENTS.md` 1 e 4.1 |
 | O trabalho de desempenho e a sua ordem são do planejador de desempenho, com liberdade para ser agressivo; o outro planejador cuida das adaptações para o Zelda rodar e da refatoração rumo ao `main` (usuário, 2026-11-14) | `draw-path-plan.md` 3 |
 | Os itens de desempenho vão ao revisor **em lote, no fim**; até lá entram no `dev` como experimento declarado com padrão inerte ou como estatística. O plano pode reescrever e desacoplar da arquitetura herdada do yuzu (usuário, 2026-11-15) | `draw-path-plan.md` 7.5; `unified-memory-plan.md` |
+| **Meta de desempenho: Ocarina a 60 FPS.** As regras de processo cedem a ela: itens entram ligados por padrão no `dev` quando a conferência der zero diferença, sem esperar revisão nem A/B formal; o que quebrar volta por política (usuário, 2026-11-16) | `draw-path-plan.md` 16 |
 | Orçamento cumulativo contra âncora fixa; decide o tempo de quadro, não o tempo da trás por draw | `AGENTS.md` 4; `perf-ledger.md` 2 |
 | O FE mira 30 FPS no console: a meta da praça é contra um teto de 30 | `perf-ledger.md` 7 |
 | Custo no Bananza só se afirma com método que resolva 5% em draws/s | `history/planner-2026-11.md` 4.1 |
