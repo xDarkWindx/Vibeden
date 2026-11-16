@@ -91,6 +91,7 @@ add_executable(tests
     video_core/gpu_written_registry.cpp
     video_core/diag_skip.cpp
     video_core/draw_shortcuts.cpp
+    video_core/quiet_pages.cpp
     video_core/pipeline_key_registers.cpp
     video_core/guest_memory_import.cpp
     video_core/held_write_answer.cpp
