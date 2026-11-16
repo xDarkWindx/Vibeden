@@ -595,14 +595,14 @@ Bananza) com `parallel`, para exercitar os pedidos de memória, de passada de co
 
 ### 26.3 O perfil de CPU do Fritchii na sacada (planejador, 2026-11-16; `logs/2026-11-16-fritchii-perfil/`; um perfil)
 
-- **Trás do Fritchii:** ocupada 87% de um núcleo (872 ms/s); a ~37 FPS, ~23,6 ms por quadro, e ociosa ~3,5. Por função
-  (inclusivo, ms por quadro a 37 FPS, hipótese do FPS): `RasterizerVulkan::Draw` ~12,5 (`ConfigureImpl` ~7,2);
-  `Maxwell3D::CallMethod` ~15,6 (com os draws); o resto do laço da trás ~7,5.
+- **Trás do Fritchii:** ocupada 87% de um núcleo (872 ms/s); a ~35 FPS (o usuário, de memória), ~24,9 ms por quadro, e
+  ociosa ~3,7. Por função (inclusivo, ms por quadro): `RasterizerVulkan::Draw` ~13,3 (`ConfigureImpl` ~7,6);
+  `Maxwell3D::CallMethod` ~16,5 (com os draws); o resto do laço da trás ~7,9.
 - **Frente do Fritchii:** 94,5% de um núcleo; `Drain` 22% (~6 ms por quadro esperando a trás), macro JIT 14%.
 - **Nós na sacada (`194041`, nível 1):** trás ocupada 31,8 ms e **ociosa 13,9 ms** por quadro; frente esperando a trás
   22 ms por quadro.
 - **Leitura (medido de um lado, hipótese no outro):** a maior diferença é a trás parada (~10 ms por quadro a mais que a
-  dele), não o custo do draw (ele ~12,5 ms por quadro de draw, nós ~15 a 17). Confirma 25.1: o caminho é o passo 4
+  dele), não o custo do draw (ele ~13,3 ms por quadro de draw, nós ~15 a 17). Confirma 25.1: o caminho é o passo 4
   (o que faz a frente parar a trás: listas, acquire forçado, drenos). Para comparar função por função falta um perfil
   nosso **na sacada, no build atual**: o de 12/11 é na saída da cabana e de um build antigo.
 - **Interferência declarada:** o Fritchii ainda pré-compilava shaders (4 threads `VkPrecompile`, ~1,4 núcleo); a
