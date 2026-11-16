@@ -70,6 +70,18 @@ bool GpuWrittenListsCut() {
     return cut;
 }
 
+/// docs/gpu-produced-data-plan.md 15.59: the policy gpu_list_reads, read once.
+Core::Policy::GpuListReads GpuListReadsPolicy() {
+    static const Core::Policy::GpuListReads mode = Core::Policy::Session().gpu_list_reads;
+    return mode;
+}
+
+/// held_write_answer=mirror (docs/draw-path-plan.md 11), read once.
+bool HeldWriteAnswerMirror() {
+    static const bool mirror = Core::Policy::Session().held_write_answer_mirror;
+    return mirror;
+}
+
 DmaPusher::DmaPusher(Core::System& system_, MemoryManager& memory_manager_, Control::ChannelState& channel_state_)
     : system{system_}
     , memory_manager{memory_manager_}
@@ -410,24 +422,19 @@ DmaPusher::EntryStart DmaPusher::ClassifyEntryStart() const {
 
 bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const CommandListHeader& header) {
     namespace List = VideoCommon::GpuWrittenList;
-    // 15.13 step 5: the back runs everything sent before this entry (every producer before the cut and the bits it
-    // set); from here the front uses the rasterizer until it sends more (AGENTS.md 4, the exception after a DrainBack).
     namespace BackStats = VideoCommon::BackStats;
     const u64 read_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
     auto& split = VideoCommon::GpuSplit::Get();
-    const bool drain_waited = split.Drain(BackStats::DrainGpuWrittenList);
-    const u64 drain_end = read_start != 0 ? BackStats::Stamp() : 0;
-    if (split.Active()) {
-        VideoCommon::ListDiag::MarkThread(VideoCommon::ListDiag::ThreadRole::Front);
-    }
     const u64 bytes = u64{header.size} * sizeof(u32);
     // The copy from the submission, unless the entry resumes after an acquire or has none (15.13 step 6(ii)).
     const bool has_copy =
         command_resume_offset == 0 && dma_pushbuffer_subindex < command_list.submitted_offsets.size();
-    // The address is translated now, page by page (a remap between the submission and the execution is a declared
-    // limit, 15.13 step 6(iii)).
-    const List::Chunks chunks =
-        List::SplitByPage(dma_state.dma_get, bytes, [this](GPUVAddr page) { return memory_manager.GpuToCpuAddress(page); });
+    // The address is translated page by page when the entry is read (a remap between the submission and the execution
+    // is a declared limit, 15.13 step 6(iii)).
+    const auto translate = [this, bytes] {
+        return List::SplitByPage(dma_state.dma_get, bytes,
+                                 [this](GPUVAddr page) { return memory_manager.GpuToCpuAddress(page); });
+    };
     command_headers.resize_destructive(header.size);
     const std::span<u8> out{reinterpret_cast<u8*>(command_headers.data()), static_cast<size_t>(bytes)};
     std::span<const u8> submitted_bytes;
@@ -436,57 +443,207 @@ bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const Co
                                                        command_list.submitted_offsets[dma_pushbuffer_subindex]),
                            static_cast<size_t>(bytes)};
     }
-    const std::optional<List::EntryRead> read = rasterizer->ReadGpuWrittenList(chunks, submitted_bytes, out);
-    if (!read) {
-        // 15.25 item 7 (CL-B7): the renderer said it has the consumer; not composing is an error, counted and logged,
-        // and the entry is read as before.
-        if (BackStats::Enabled()) {
-            BackStats::Add(BackStats::shared.gpu_lists.unavailable, 1);
-        }
-        static Common::LogBudget budget{4};
-        if (const auto note = budget.Next(); note.log) {
-            LOG_ERROR(HW_GPU,
-                      "[GpuWrittenLists] the renderer has the consumer but did not compose the entry at {:#x}: read "
-                      "as before (the copy from the submission or memory without a flush); {} in this session",
-                      dma_state.dma_get, note.total);
-        }
-        return false;
+    // docs/gpu-produced-data-plan.md 15.59 (LW-1): with gpu_list_reads=cut or verify, an entry with a copy from its
+    // submission is composed from the front's snapshot of the list pages while it holds (the same cut epoch, the same
+    // CPU-overwrite generation, every page of the entry covered): no drain, no rasterizer, no cache. Otherwise the drain
+    // below, and the snapshot is taken again. Without the split the epoch does not move: read as entry.
+    const bool by_cut = list_reads != ListReads::Entry && has_copy && split.Active();
+    const bool verify = by_cut && list_reads == ListReads::Verify;
+    if (verify) {
+        list_verify_scratch.resize(static_cast<size_t>(bytes));
     }
-    if (read_start != 0) {
-        auto& lists = BackStats::shared.gpu_lists;
-        BackStats::Add(lists.positive, 1);
-        BackStats::Add(lists.read_ticks, BackStats::Stamp() - read_start);
-        BackStats::Add(lists.gpu_bytes, read->composed.gpu_bytes);
-        if (!has_copy) {
-            BackStats::Add(lists.resumed, 1);
-        }
-        // 15.48 item 1 and 15.51 (a), (b): what decides the cost path. Only an entry read from its start is classified
-        // (a resumed one starts where the acquire left it, not where the filter would look).
-        if (command_resume_offset == 0) {
-            const EntryStart entry_start = ClassifyEntryStart();
-            if (entry_start != EntryStart::Command) {
-                BackStats::Add(lists.in_method, 1);
-                BackStats::Add(lists.in_macro, entry_start == EntryStart::MacroData ? 1 : 0);
-                BackStats::Add(lists.in_inline, entry_start == EntryStart::InlineData ? 1 : 0);
+    // Where the snapshot composes: the entry's words, or with verify the scratch compared with the drained words.
+    const std::span<u8> composed_target =
+        verify ? std::span<u8>{list_verify_scratch.data(), static_cast<size_t>(bytes)} : out;
+    List::SnapshotReason reason = List::SnapshotReason::Use;
+    bool snapshot_composed = false; ///< composed_target holds the entry from the snapshot
+    List::Composed composed;
+    if (by_cut) {
+        const List::Chunks chunks = translate();
+        reason = list_snapshot.Decide(split.ListCutEpoch(), List::CpuOverwriteGeneration(), chunks);
+        if (reason == List::SnapshotReason::Use) {
+            const List::ListSnapshot::Composed from = list_snapshot.ComposeFrom(composed_target, submitted_bytes, chunks);
+            snapshot_composed = NoteSnapshotComposition(from, dma_state.dma_get);
+            if (snapshot_composed && !verify) {
+                if (read_start != 0) {
+                    BackStats::Add(BackStats::shared.gpu_lists.snapshot_entries, 1);
+                }
+                NoteGpuWrittenEntry(read_start, from.composed, true, 0, false, 0, command_list);
+                const std::span<const CommandHeader> commands{command_headers.data(), header.size};
+                command_resume_offset += ProcessCommands(commands.subspan(command_resume_offset), command_resume_offset);
+                return true;
             }
-        }
-        if (read->downloaded_bytes != 0) {
-            BackStats::Add(lists.downloaded, 1);
-            BackStats::Add(lists.downloaded_bytes, read->downloaded_bytes);
-        }
-        BackStats::Add(lists.drain_pending, drain_waited ? 1 : 0);
-        BackStats::Add(lists.drain_ticks, drain_end - read_start);
-        // 15.13 step 6(iii): the generation of the command map is kept per entry only with EDEN_LIST_DIAG=cmd.
-        if (has_copy && dma_pushbuffer_subindex < command_list.submitted_generations.size()) {
-            const u64 submitted_generation = command_list.submitted_generations[dma_pushbuffer_subindex];
-            if (submitted_generation != 0 && submitted_generation != memory_manager.CommandMapGeneration()) {
-                BackStats::Add(lists.remapped, 1);
+            if (!snapshot_composed) {
+                reason = List::SnapshotReason::First; // dropped: taken again below
             }
         }
     }
+    // 15.13 step 5: the back runs everything sent before this entry (every producer before the cut and the bits it
+    // set); from here the front uses the rasterizer until it sends more (AGENTS.md 4, the exception after a DrainBack).
+    const bool drain_waited = split.Drain(BackStats::DrainGpuWrittenList);
+    const u64 drain_end = read_start != 0 ? BackStats::Stamp() : 0;
+    if (split.Active()) {
+        VideoCommon::ListDiag::MarkThread(VideoCommon::ListDiag::ThreadRole::Front);
+    }
+    const List::Chunks chunks = translate();
+    u64 downloaded_bytes = 0;
+    bool composed_here = false; ///< `out` holds the entry from the snapshot just taken (cut)
+    if (by_cut && reason != List::SnapshotReason::Use) {
+        // 15.59: the entry's pages become list pages, what is dirty over every list page is downloaded, and the
+        // snapshot is taken for this cut; the entry is composed from it (verify: into the scratch, compared below).
+        const std::optional<List::SnapshotTaken> taken =
+            rasterizer->TakeGpuWrittenListSnapshot(chunks, split.ListCutEpoch(), list_snapshot);
+        if (!taken) {
+            // The renderer has the consumer and not the snapshot: an error, counted and logged; read as entry.
+            list_snapshot.Clear();
+            if (read_start != 0) {
+                BackStats::Add(BackStats::shared.gpu_lists.unavailable, 1);
+            }
+            static Common::LogBudget budget{4};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "[GpuListReads] the renderer has the consumer but took no snapshot for the entry at {:#x}: "
+                          "read as gpu_list_reads=entry; {} in this session",
+                          dma_state.dma_get, note.total);
+            }
+        } else {
+            downloaded_bytes = taken->downloaded_bytes;
+            if (read_start != 0) {
+                auto& lists = BackStats::shared.gpu_lists;
+                BackStats::Add(reason == List::SnapshotReason::First           ? lists.snapshots_first
+                               : reason == List::SnapshotReason::NewEpoch      ? lists.snapshots_epoch
+                               : reason == List::SnapshotReason::PageOutside   ? lists.snapshots_outside
+                                                                               : lists.snapshots_cpu,
+                               1);
+                BackStats::Add(lists.snapshot_bytes, list_snapshot.CopiedBytes());
+            }
+            const List::ListSnapshot::Composed from = list_snapshot.ComposeFrom(composed_target, submitted_bytes, chunks);
+            if (NoteSnapshotComposition(from, dma_state.dma_get)) {
+                composed = from.composed;
+                snapshot_composed = verify;
+                composed_here = !verify;
+            }
+        }
+    }
+    if (!composed_here) {
+        const std::optional<List::EntryRead> read = rasterizer->ReadGpuWrittenList(chunks, submitted_bytes, out);
+        if (!read) {
+            // 15.25 item 7 (CL-B7): the renderer said it has the consumer; not composing is an error, counted and
+            // logged, and the entry is read as before.
+            if (BackStats::Enabled()) {
+                BackStats::Add(BackStats::shared.gpu_lists.unavailable, 1);
+            }
+            static Common::LogBudget budget{4};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "[GpuWrittenLists] the renderer has the consumer but did not compose the entry at {:#x}: read "
+                          "as before (the copy from the submission or memory without a flush); {} in this session",
+                          dma_state.dma_get, note.total);
+            }
+            return false;
+        }
+        composed = read->composed;
+        downloaded_bytes += read->downloaded_bytes;
+        if (snapshot_composed) {
+            CompareVerifiedEntry(composed_target, out, dma_state.dma_get, reason == List::SnapshotReason::Use);
+        }
+    }
+    NoteGpuWrittenEntry(read_start, composed, has_copy, drain_end, drain_waited, downloaded_bytes, command_list);
     const std::span<const CommandHeader> commands{command_headers.data(), header.size};
     command_resume_offset += ProcessCommands(commands.subspan(command_resume_offset), command_resume_offset);
     return true;
+}
+
+bool DmaPusher::NoteSnapshotComposition(const VideoCommon::GpuWrittenList::ListSnapshot::Composed& from,
+                                        GPUVAddr address) {
+    if (from.missed_bytes == 0) [[likely]] {
+        return true;
+    }
+    // 15.59: the snapshot holds every GPU-written range of its pages, so a read outside them is a defect, never a
+    // limit: counted and logged, the snapshot dropped and the entry read after a drain.
+    list_snapshot.Clear();
+    if (VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.gpu_lists.snapshot_missed, 1);
+    }
+    static Common::LogBudget budget{4};
+    if (const auto note = budget.Next(); note.log) {
+        LOG_ERROR(HW_GPU,
+                  "[GpuListReads] the snapshot composed the entry at {:#x} with {} bytes outside its ranges: dropped, "
+                  "the entry is read after a drain; {} in this session",
+                  address, from.missed_bytes, note.total);
+    }
+    return false;
+}
+
+void DmaPusher::CompareVerifiedEntry(std::span<const u8> from_snapshot, std::span<const u8> drained, GPUVAddr address,
+                                     bool earlier_snapshot) const {
+    namespace BackStats = VideoCommon::BackStats;
+    // 15.59, gpu_list_reads=verify: the drained bytes are executed; the snapshot's are only compared.
+    size_t first = drained.size();
+    size_t different = 0;
+    for (size_t i = 0; i < drained.size(); ++i) {
+        if (from_snapshot[i] != drained[i]) {
+            first = (std::min)(first, i);
+            ++different;
+        }
+    }
+    if (BackStats::Enabled()) {
+        BackStats::Add(BackStats::shared.gpu_lists.verify_compared, 1);
+        BackStats::Add(BackStats::shared.gpu_lists.verify_different, different != 0 ? 1 : 0);
+    }
+    if (different == 0) {
+        return;
+    }
+    static Common::LogBudget budget{16};
+    if (const auto note = budget.Next(); note.log) {
+        LOG_ERROR(HW_GPU,
+                  "[GpuListReads] verify difference at {:#x}: {} of {} bytes differ, the first at +{:#x} (snapshot "
+                  "{:#04x}, drained {:#04x}); snapshot {}; the drained bytes are used; {} entries in this session",
+                  address, different, drained.size(), first, from_snapshot[first], drained[first],
+                  earlier_snapshot ? "of an earlier entry of this cut" : "just taken for this entry", note.total);
+    }
+}
+
+void DmaPusher::NoteGpuWrittenEntry(u64 read_start, const VideoCommon::GpuWrittenList::Composed& composed,
+                                    bool has_copy, u64 drain_end, bool drain_waited, u64 downloaded_bytes,
+                                    const CommandList& command_list) {
+    namespace BackStats = VideoCommon::BackStats;
+    if (read_start == 0) {
+        return;
+    }
+    auto& lists = BackStats::shared.gpu_lists;
+    BackStats::Add(lists.positive, 1);
+    BackStats::Add(lists.read_ticks, BackStats::Stamp() - read_start);
+    BackStats::Add(lists.gpu_bytes, composed.gpu_bytes);
+    if (!has_copy) {
+        BackStats::Add(lists.resumed, 1);
+    }
+    // 15.48 item 1 and 15.51 (a), (b): what decides the cost path. Only an entry read from its start is classified
+    // (a resumed one starts where the acquire left it, not where the filter would look).
+    if (command_resume_offset == 0) {
+        const EntryStart entry_start = ClassifyEntryStart();
+        if (entry_start != EntryStart::Command) {
+            BackStats::Add(lists.in_method, 1);
+            BackStats::Add(lists.in_macro, entry_start == EntryStart::MacroData ? 1 : 0);
+            BackStats::Add(lists.in_inline, entry_start == EntryStart::InlineData ? 1 : 0);
+        }
+    }
+    if (downloaded_bytes != 0) {
+        BackStats::Add(lists.downloaded, 1);
+        BackStats::Add(lists.downloaded_bytes, downloaded_bytes);
+    }
+    // 15.59: an entry composed from the snapshot did not drain (drain_end 0).
+    if (drain_end != 0) {
+        BackStats::Add(lists.drain_pending, drain_waited ? 1 : 0);
+        BackStats::Add(lists.drain_ticks, drain_end - read_start);
+    }
+    // 15.13 step 6(iii): the generation of the command map is kept per entry only with EDEN_LIST_DIAG=cmd.
+    if (has_copy && dma_pushbuffer_subindex < command_list.submitted_generations.size()) {
+        const u64 submitted_generation = command_list.submitted_generations[dma_pushbuffer_subindex];
+        if (submitted_generation != 0 && submitted_generation != memory_manager.CommandMapGeneration()) {
+            BackStats::Add(lists.remapped, 1);
+        }
+    }
 }
 
 size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_t word_offset) {
@@ -677,6 +834,24 @@ void DmaPusher::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
     rasterizer = rasterizer_;
     const bool has_consumer = rasterizer != nullptr && rasterizer->SupportsGpuWrittenLists();
     lists_cut = VideoCommon::GpuWrittenList::ConsumerOn(GpuWrittenListsCut(), has_consumer);
+    // docs/gpu-produced-data-plan.md 15.59: the snapshot holds while the CPU-overwrite generation does not move, and
+    // only OnCPUWrite moves it before the held write is applied. held_write_answer=lock collects a write on the page a
+    // core last had held without asking (core/memory.cpp), list page or not, so the generation would see it only when
+    // the back applies it: with lock, every entry is read as entry, said once.
+    const Core::Policy::GpuListReads reads = GpuListReadsPolicy();
+    list_reads = reads == Core::Policy::GpuListReads::Cut      ? ListReads::Cut
+                 : reads == Core::Policy::GpuListReads::Verify ? ListReads::Verify
+                                                               : ListReads::Entry;
+    if (list_reads != ListReads::Entry && !HeldWriteAnswerMirror()) {
+        list_reads = ListReads::Entry;
+        static Common::LogBudget budget{1};
+        if (const auto note = lists_cut ? budget.Next() : Common::LogBudget::Note{}; note.total == 1) {
+            LOG_WARNING(HW_GPU, "[GpuListReads] gpu_list_reads={} requested with held_write_answer=lock: entry (a CPU "
+                                "write the lock path does not ask about would not move the snapshot's generation; "
+                                "docs/gpu-produced-data-plan.md 15.59)",
+                        reads == Core::Policy::GpuListReads::Cut ? "cut" : "verify");
+        }
+    }
     if (GpuWrittenListsCut() && !has_consumer) {
         // 15.25 item 7 (CL-B7): the [Policy] line says cut; this says what runs. Once per session.
         static Common::LogBudget budget{1};

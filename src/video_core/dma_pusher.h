@@ -173,6 +173,15 @@ private:
     /// 15.13 step 5: drains the back, reads the entry from the buffer cache (rasterizer) and processes it. False: the
     /// backend does not do it; nothing was processed.
     bool ProcessGpuWrittenEntry(const CommandList& command_list, const CommandListHeader& header);
+    /// docs/gpu-produced-data-plan.md 15.59: whether a composition from the snapshot read only inside its ranges;
+    /// otherwise counted, logged and the snapshot dropped.
+    bool NoteSnapshotComposition(const VideoCommon::GpuWrittenList::ListSnapshot::Composed& from, GPUVAddr address);
+    /// 15.59, gpu_list_reads=verify: counts and logs an entry whose bytes from the snapshot differ from the drained ones.
+    void CompareVerifiedEntry(std::span<const u8> from_snapshot, std::span<const u8> drained, GPUVAddr address,
+                              bool earlier_snapshot) const;
+    /// The statistics of a positive entry (15.13 step 8, 15.48, 15.51); drain_end 0: no drain (15.59).
+    void NoteGpuWrittenEntry(u64 read_start, const VideoCommon::GpuWrittenList::Composed& composed, bool has_copy,
+                             u64 drain_end, bool drain_waited, u64 downloaded_bytes, const CommandList& command_list);
     size_t ProcessCommands(std::span<const CommandHeader> commands, size_t word_offset = 0);
     template <bool Observe> size_t ProcessCommandsImpl(std::span<const CommandHeader> commands, size_t word_offset);
     std::unique_ptr<VideoCommon::CmdDiag::Observation> command_observation;
@@ -218,6 +227,12 @@ public:
     VideoCore::RasterizerInterface* rasterizer = nullptr;
     /// gpu_written_lists=cut with a renderer that has the consumer (15.25 item 7, CL-B7); set by BindRasterizer.
     bool lists_cut = false;
+    /// gpu_list_reads (docs/gpu-produced-data-plan.md 15.59), effective; set by BindRasterizer.
+    enum class ListReads : u8 { Entry, Cut, Verify };
+    ListReads list_reads = ListReads::Entry;
+    /// 15.59: the front's snapshot of the list pages at one cut, and the scratch of gpu_list_reads=verify. Front only.
+    VideoCommon::GpuWrittenList::ListSnapshot list_snapshot;
+    std::vector<u8> list_verify_scratch;
 
     const bool ib_enable : 1 = true; ///< IB mode enabled
     bool dma_increment_once : 1 = false;
