@@ -24,6 +24,22 @@ enum class Mode : unsigned char { Off = 0, DrawCalls = 1, Draws = 2, DrawsDispat
     return mode == Mode::DrawsDispatches;
 }
 
+/// docs/draw-path-plan.md 21: with a mode that skips the draws no draw creates the display target, so AccelerateDisplay finds no
+/// image and the presentation fell back to the CPU path (unswizzle of the framebuffer from guest memory, about 10 ms of every
+/// frame on the back thread). The layer leaves that upload out then and shows what it already holds. With `off` and
+/// `draw-calls` (every draw is prepared, the target exists) nothing changes, and an image that was found is always used.
+[[nodiscard]] constexpr bool SkipsRawFramebufferUpload(Mode mode, bool display_image_found) noexcept {
+    return !display_image_found && SkipsDraw(mode);
+}
+
+/// The sentence the warning line adds for the modes that change the presentation, with its separator; empty for the others.
+[[nodiscard]] constexpr const char* PresentationNote(Mode mode) noexcept {
+    return SkipsDraw(mode) ? "; with no image of the framebuffer the presentation shows what its layer already holds and does "
+                             "not upload the framebuffer from guest memory (no CPU presentation path, whose cost these modes "
+                             "used to include)"
+                           : "";
+}
+
 /// The mode as the policy spells it (the L4 names), for the log line.
 [[nodiscard]] constexpr const char* Name(Mode mode) noexcept {
     switch (mode) {

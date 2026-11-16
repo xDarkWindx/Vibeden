@@ -168,6 +168,11 @@ public:
                                                             VAddr framebuffer_addr,
                                                             u32 pixel_stride);
 
+    /// docs/draw-path-plan.md 16.1 and 21: the policy diag_skip as the constructor read it (the presentation layer asks).
+    [[nodiscard]] VideoCommon::DiagSkip::Mode DiagSkipMode() const noexcept {
+        return diag_skip;
+    }
+
 private:
     static constexpr const u64 NEEDS_D24[] = {
         0x01006A800016E000ULL, // SSBU

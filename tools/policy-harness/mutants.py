@@ -198,6 +198,12 @@ MUTATIONS = [
     ("dsk-dispatch-skipped-in-draws", DSK, r'return mode == Mode::DrawsDispatches;', 'return mode == Mode::Draws || mode == Mode::DrawsDispatches;'),
     ("dsk-dispatch-not-skipped", DSK, r'return mode == Mode::DrawsDispatches;', 'return mode == Mode::DrawsDispatches && false;'),
     ("dsk-enum-order-swapped", DSK, r'DrawCalls = 1, Draws = 2,', 'DrawCalls = 2, Draws = 1,'),
+    ("dsk-raw-upload-ignores-found", DSK, r'return !display_image_found && SkipsDraw\(mode\);', 'return SkipsDraw(mode) && (display_image_found || true);'),
+    ("dsk-raw-upload-inverted-found", DSK, r'return !display_image_found && SkipsDraw\(mode\);', 'return display_image_found && SkipsDraw(mode);'),
+    ("dsk-raw-upload-skipped-in-draw-calls", DSK, r'return !display_image_found && SkipsDraw\(mode\);', 'return !display_image_found && mode != Mode::Off;'),
+    ("dsk-raw-upload-never-skipped", DSK, r'return !display_image_found && SkipsDraw\(mode\);', 'return !display_image_found && SkipsDraw(mode) && false;'),
+    ("dsk-note-empty-for-draws", DSK, r'return SkipsDraw\(mode\) \?', 'return (SkipsDraw(mode) && false) ?'),
+    ("dsk-note-for-draw-calls", DSK, r'return SkipsDraw\(mode\) \?', 'return mode != Mode::Off ?'),
     ("dsk-name-draws-wrong", DSK, r'return "draws";', 'return "draw";'),
     ("dsk-what-draws-wrong", DSK, r'return "Draw and DrawIndirect return at entry";', 'return "Draw returns at entry";'),
     # draw_shortcuts (docs/draw-path-plan.md 18.2), the registry entry and the projection.

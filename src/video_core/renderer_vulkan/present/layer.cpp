@@ -13,6 +13,7 @@
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 
 #include "common/settings.h"
+#include "video_core/diag_skip.h"
 #include "video_core/framebuffer_config.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
 #include "video_core/renderer_vulkan/present/sgsr.h"
@@ -113,7 +114,10 @@ void Layer::ConfigureDraw(const Device& device, PresentPushConstants* out_push_c
         resource_ticks[image_index] = scheduler.CurrentTick();
     };
 
-    if (!use_accelerated) {
+    // docs/draw-path-plan.md 21: diag_skip=draws|draws-dispatches creates no display target, and the CPU path below cost about
+    // 10 ms a frame in them. Those modes show what the raw image already holds (the image is wrong on purpose).
+    if (!use_accelerated &&
+        !VideoCommon::DiagSkip::SkipsRawFramebufferUpload(rasterizer.DiagSkipMode(), use_accelerated)) {
         UpdateRawImage(framebuffer, image_index);
     }
 

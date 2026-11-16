@@ -5,6 +5,7 @@
 // [policy-pure] cases) and by the emulator's test target.
 
 #include <cstring>
+#include <string>
 #include <catch2/catch_test_macros.hpp>
 #include "core/policy_registry.h"
 #include "video_core/diag_skip.h"
@@ -45,4 +46,21 @@ TEST_CASE("policy diag_skip: the mode order, the names and the warning text foll
                       "the draw calls are not recorded (everything else of each draw is prepared)") == 0);
     CHECK(std::strcmp(DS::What(DS::Mode::DrawsDispatches),
                       "Draw, DrawIndirect and DispatchCompute return at entry") == 0);
+}
+
+TEST_CASE("policy diag_skip: the raw framebuffer upload is left out only when a skipping mode found no display image",
+          "[policy-pure]") {
+    // docs/draw-path-plan.md 21: the CPU presentation path is what a mode without draws fell into.
+    for (const auto mode : {DS::Mode::Draws, DS::Mode::DrawsDispatches}) {
+        CHECK(DS::SkipsRawFramebufferUpload(mode, false));
+        CHECK_FALSE(DS::SkipsRawFramebufferUpload(mode, true)); // an image that exists is always presented
+        CHECK(std::strlen(DS::PresentationNote(mode)) > 0);
+    }
+    // Off and draw-calls prepare every draw: the target exists, and when it does not the upload is the honest fallback.
+    for (const auto mode : {DS::Mode::Off, DS::Mode::DrawCalls}) {
+        CHECK_FALSE(DS::SkipsRawFramebufferUpload(mode, false));
+        CHECK_FALSE(DS::SkipsRawFramebufferUpload(mode, true));
+        CHECK(std::strcmp(DS::PresentationNote(mode), "") == 0);
+    }
+    CHECK(std::string{DS::PresentationNote(DS::Mode::Draws)}.starts_with("; with no image of the framebuffer"));
 }

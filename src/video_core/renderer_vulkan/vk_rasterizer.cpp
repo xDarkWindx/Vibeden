@@ -343,9 +343,10 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     diag_skip = static_cast<VideoCommon::DiagSkip::Mode>(Core::Policy::Session().diag_skip);
     if (diag_skip != VideoCommon::DiagSkip::Mode::Off) {
         LOG_WARNING(Render_Vulkan,
-                    "[DiagSkip] diag_skip={}: {}; the image is wrong on purpose and sample queries return zero "
+                    "[DiagSkip] diag_skip={}: {}; the image is wrong on purpose and sample queries return zero{} "
                     "(docs/draw-path-plan.md 16.1)",
-                    VideoCommon::DiagSkip::Name(diag_skip), VideoCommon::DiagSkip::What(diag_skip));
+                    VideoCommon::DiagSkip::Name(diag_skip), VideoCommon::DiagSkip::What(diag_skip),
+                    VideoCommon::DiagSkip::PresentationNote(diag_skip));
     }
 }
 
