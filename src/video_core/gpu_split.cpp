@@ -98,6 +98,7 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     system = &system_;
     ring = std::make_unique<u64[]>(RingWords);
     cut_target = 0;
+    ++list_cut_epoch; // 15.59: the cuts before this start are forgotten
     back_thread = std::jthread([this](std::stop_token stop_token) { BackLoop(stop_token); });
     active = true;
     // Statistics: the back prepares draws from here on; this thread (the front) may have before.
@@ -181,6 +182,7 @@ void GpuSplit::Stop(bool session_end) {
     published_local = 0;
     consumed_cache = 0;
     cut_target = 0;
+    ++list_cut_epoch; // 15.59: as cut_target, but never back to a value a snapshot was taken at
     publish_every = PublishEvery;
     front_engine = nullptr;
     back_engine = nullptr;

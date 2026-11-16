@@ -167,9 +167,15 @@ public:
     void NoteListCut() {
         if (active) {
             cut_target = write_position;
+            ++list_cut_epoch;
             NoteHostWait(); // MD: a host-level wait makes the GPU's writes visible
         }
     }
+    /// docs/gpu-produced-data-plan.md 15.59 (LW-1): the cut epoch, the number of cuts noted (and of starts and stops of
+    /// the split, which forget every cut), what the DmaPusher's snapshot of the list pages is checked against. Owner:
+    /// this front, the only writer and reader (NoteListCut, Start and Stop run on it); never reset, so that no snapshot
+    /// taken before a stop matches after a start.
+    [[nodiscard]] u64 ListCutEpoch() const { return list_cut_epoch; }
     /// Before the front decides an entry: waits until the back ran everything up to the last cut (site DrainListCut).
     /// At most one wait per cut; nothing to wait for without the split or once the back passed it. The front holds no
     /// cache lock here.
@@ -282,6 +288,8 @@ private:
     /// 15.13 step 1: write_position at the last entry with the sync bit (0: none). Positions start at 0 with each
     /// back thread (Stop), and so does this.
     u64 cut_target{};
+    /// 15.59: see ListCutEpoch.
+    u64 list_cut_epoch{};
     /// Words between publishes: small right after a drain, while the back has nothing to do.
     size_t publish_every{PublishEvery};
     Tegra::Engines::EngineInterface* front_engine{};
