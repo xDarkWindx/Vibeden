@@ -19,7 +19,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | medido no FE (15): ~10% sem estatísticas; padrão `mirror` no `dev` (`35d99b41`); A/B e revisão em lote devidos | 11, 15 |
 | DT | arrays de tabela de textura em descriptor set próprio, guardado por array | `em desenho` (rascunho para o revisor) | 12 |
 | GW | medida: esperas de GPU fora da trás por origem | `encerrado`: são fences da frente (15) | 13, 15 |
-| MD | leituras de memória de macro sem o dreno (desenho próprio) | `verify` com 0 diferenças e 91% de acerto (15); com o codador: fotos sem a geração global e `snapshot` como padrão (14.4); revisão em lote devida | 14, 14.4, 15 |
+| MD | leituras de memória de macro sem o dreno (desenho próprio) | `verify` com 0 diferenças e 91% de acerto (15); fotos pela id do espaço e `snapshot` como padrão no `dev` (`0d049108`, `04e443db`; 14.4, 14.5); falta o FPS sem estatísticas no Windows; revisão em lote devida | 14, 14.4, 14.5, 15 |
 | ED | declaração do que cada entrada do anel escreve, como tabela única para MD, UM e barreiras | `aberto`; primeira versão: a tabela do relato de MD-0 (registro, 14.2) e as classes de 14 | 3.4 |
 | FA | arena por quadro para os temporários por draw da trás | `aberto`; localizada, depois dos protótipos | 3.4 |
 
@@ -499,6 +499,16 @@ piscando ou sumindo, diferença no `verify` em qualquer jogo.
 página nova, nunca a da antiga; memo sem a geração (mutação) entrega tradução velha e o teste cai; o oráculo aleatório
 de `macro_read_md.cpp` com remapeamentos continua sem diferença.
 
+### 14.5 Relato: 14.4 e 16.1 (codador, 2026-11-16; `0d049108..37343c62`)
+
+- **Desvio:** o modo é `draws-dispatches`, não `draws+dispatches`: o validador do registro (`Token`, `common/policy.h`) só aceita `[a-z0-9_-]` em nome de modo; abrir o `+` mudaria a máquina L4.
+- **Texto que mudou:** a coluna de `Reason::Generation` na linha de MD ficou `other address space` (era `map generation`); ordem das colunas igual. Aviso novo, só com modo != `off`: `[DiagSkip] diag_skip={mode}: {what}; the image is wrong on purpose and sample queries return zero (docs/draw-path-plan.md 16.1)`, `what` = `the draw calls are not recorded (everything else of each draw is prepared)` | `Draw and DrawIndirect return at entry` | `Draw, DrawIndirect and DispatchCompute return at entry`.
+- **Surpresa (14.4):** o oráculo aleatório com remapeamentos passa só se o remapeamento ocorre sem entrada em voo (`pending` vazio). Com entrada em voo a hipótese declarada aparece: caso novo fixa a diferença (a escrita nota o mapa de quando foi mandada, a trás escreve pelo mapa de quando roda); o `verify` é o que a pegaria no jogo.
+- **Memo:** `Generation()` da chave do memo mantém o id do gerenciador nos bits altos (o memo é compartilhado entre canais); `AddressSpace()` (só o id) é a chave das fotos.
+- **16.1, lacunas decididas:** `draw-calls` também não grava o lançamento de malha (`DrawMeshTasksEXT`); `submitted` e `note_outcome(DrawRecorded)` seguem como estão (a saída conta o draw como gravado). `Draw`/`DrawIndirect`/`DispatchCompute` saltados chamam `NoteDiagSkipped`: `MaybeReport` e a contagem de draws (sem eles o relatório de estatísticas nunca sairia) e `gpu.TickWork()`. `Clear` e `DrawTexture` não são saltados.
+- **Padrão `snapshot`:** com a divisão desligada (`EDEN_GPU_SPLIT` != 2, OpenGL, backend nulo) `MaybeStart` não inicia (`gpu_split.cpp` `MaybeStart`) e nenhum mecanismo é criado; a única coisa nova é `NoteBoundEngine` (`dma_pusher.cpp`) encher o registro de motores (64 posições, uma escrita por bind, sem log).
+- **Não compilou na nuvem:** `vk_rasterizer.cpp`, `vk_rasterizer.h` (o `msvc-check` o marcou `checked`, sem achado).
+
 ## 15. Rodada de 2026-11-15 no Windows (planejador; `dev` `17798409`; `logs/2026-11-15-desempenho-1779840/`)
 
 Grau: medido, uma partida por braço. As com estatísticas no nível completo valem pelos contadores, não pelo FPS; o FPS
@@ -549,13 +559,13 @@ diferença num jogo; revisão em lote no fim; o que quebrar volta por política.
 
 ### 16.1 Medir os tetos antes de cavar (classe localizada, só diagnóstico, desligado por padrão)
 
-Política `diag_skip = off | draw-calls | draws | draws+dispatches`, lida uma vez pelo rasterizador do Vulkan:
+Política `diag_skip = off | draw-calls | draws | draws-dispatches`, lida uma vez pelo rasterizador do Vulkan:
 - `draw-calls`: `RasterizerVulkan::PrepareDraw` faz tudo (pipeline, bindings, descriptors) e só não grava a chamada
   de draw. Tira o custo do driver e da placa por draw; o que sobra na trás é preparo nosso.
 - `draws`: `RasterizerVulkan::Draw` e `DrawIndirect` voltam na entrada. A trás ainda processa registradores,
   uniformes, macros, clears e apresentações. O FPS é o teto de qualquer corte no draw; o resto do quadro é frente,
   jogo e esperas.
-- `draws+dispatches`: também `DispatchCompute`.
+- `draws-dispatches`: também `DispatchCompute`.
 
 **Interferência declarada:** imagem errada de propósito; queries de amostras dão zero (o jogo pode esconder ou
 mostrar mais objetos e mudar a carga); nada que um draw ou dispatch escreve chega à memória. Só serve para ler FPS e
