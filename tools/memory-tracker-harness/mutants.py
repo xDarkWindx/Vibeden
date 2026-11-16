@@ -36,6 +36,13 @@ MUTATIONS = {
         "for (size_t index = (std::min)(GetWordPage(offset).first, num_words); "
         "index < (std::min)(GetWordPage(offset + size_t(size) + BYTES_PER_WORD - 1).first, num_words); ++index) {"),
     "exit-ignores-type": ("if (clear && type == Type::CPU && !cpu_hint) {", "if (clear && !cpu_hint) {"),
+    # docs/draw-path-plan.md 18.2 item 5: the quiet CPU write query.
+    # "Ignores the CPU word" and "ignores the Untracked word" are not here: every enable and disable moves the CPU and Untracked bits together, so each is an
+    # equivalent mutant; so is dropping the early exit of the walk.
+    "quiet-ignores-cached": ("                (cached_words[index] & mask) != 0) {\n                quiet = false;",
+                             "                false) {\n                quiet = false;"),
+    "quiet-whole-word": ("(cpu_words[index] & mask) != mask || (untracked_words[index] & mask) != mask ||",
+                         "cpu_words[index] != ~u64{0} || (untracked_words[index] & mask) != mask ||"),
     # docs/draw-path-plan.md 11 (E2a): the places where the held-write mirror follows the tracker's GPU-modified answer.
     "mirror-not-cleared-on-download": ("if (mirror && type == Type::GPU) {", "if (false && mirror && type == Type::GPU) {"),
     "mirror-not-set-on-gpu-mark": ("                        MirrorGpuModified(index, mask & ~untracked_words[index]);", ""),

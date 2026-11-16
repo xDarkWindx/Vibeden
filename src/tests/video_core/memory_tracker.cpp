@@ -512,6 +512,35 @@ TEST_CASE("MemoryTracker: Cached write") {
     REQUIRE(rasterizer.Count() == 0);
 }
 
+TEST_CASE("MemoryTracker: CPU write quiet query", "[video_core]") {
+    // docs/draw-path-plan.md 18.2 item 5: true exactly when MarkRegionAsCpuModified over the region would change nothing.
+    RasterizerInterface rasterizer;
+    std::optional<MemoryTracker> memory_track(rasterizer);
+    memory_track->UnmarkRegionAsCpuModified(c, WORD);
+    REQUIRE(rasterizer.Count() == WORD / PAGE);
+    REQUIRE(!memory_track->IsCpuWriteQuiet(c, PAGE)); // armed: a write would unprotect it
+    memory_track->MarkRegionAsCpuModified(c, PAGE);
+    REQUIRE(memory_track->IsCpuWriteQuiet(c, PAGE));
+    REQUIRE(memory_track->IsCpuWriteQuiet(c, 1));
+    REQUIRE(!memory_track->IsCpuWriteQuiet(c, PAGE * 2));         // the second page is still armed
+    REQUIRE(!memory_track->IsCpuWriteQuiet(c + PAGE, PAGE));
+    REQUIRE(!memory_track->IsCpuWriteQuiet(c + PAGE - 1, 2));     // a byte of each
+    // A CPU write held until the flush leaves its CachedCPU bit: the write would clear it.
+    memory_track->CachedCpuWrite(c + PAGE * 4, PAGE);
+    REQUIRE(!memory_track->IsCpuWriteQuiet(c + PAGE * 4, PAGE));
+    memory_track->FlushCachedWrites();
+    REQUIRE(memory_track->IsCpuWriteQuiet(c + PAGE * 4, PAGE));
+    // A held write on a page that is already CPU-modified: the write would still clear the CachedCPU bit.
+    memory_track->CachedCpuWrite(c, PAGE);
+    REQUIRE(!memory_track->IsCpuWriteQuiet(c, PAGE));
+    memory_track->FlushCachedWrites();
+    REQUIRE(memory_track->IsCpuWriteQuiet(c, PAGE));
+    // The query does not create a region for memory the tracker never saw, and does not count it.
+    const unsigned before = rasterizer.Count();
+    REQUIRE(memory_track->IsCpuWriteQuiet(c + 40 * HIGH_PAGE_SIZE, PAGE));
+    REQUIRE(rasterizer.Count() == before);
+}
+
 TEST_CASE("MemoryTracker: Multiple cached write") {
     RasterizerInterface rasterizer;
     std::optional<MemoryTracker> memory_track(rasterizer);
