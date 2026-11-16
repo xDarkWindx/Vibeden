@@ -9,7 +9,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 | --- | --- | --- |
 | alvo | `decidido` (provisório): ~44 FPS, ~22,5 ms, sobre o Fritchii a 37 FPS na captura de 2026-11-16 | 1 |
 | `draw_sides=split` | padrão no `dev` desde 2026-11-16 (imagem confirmada) | 5, passo 0 |
-| PD-1b, a thread auxiliar do draw | `aberto`: levantamento do estado compartilhado, depois o desenho | 5, passo 1 |
+| PD-1b, a thread auxiliar do draw | `aberto`: desenho fechado (`draw-path-plan.md` 26), a implementar | 5, passo 1 |
 | perfil de CPU sem estatísticas, nosso e do Fritchii | `aberto`: pedido ao usuário | 6 |
 | escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
 | esperas da placa (LW, AW) | `aberto`: sem desenho; agora do mesmo planejador (25.2) | 5, passo 4 |
@@ -110,13 +110,10 @@ menos o log do FE.**
 
 **Passo 1. PD-1b: o lado das texturas numa thread auxiliar** (`draw-path-plan.md` 24, contrato de PD-1).
 - Pronto: o corpo `split` (24.3) e as sondas que provam a independência (linha `Draw sides`).
-- Falta, e é o desenho a fechar antes do pedido: cursor de descritores por lado (`SeekInDraw` usa um cursor só);
-  lista de gravação do scheduler por lado, juntada em ordem (o lado das texturas grava 0,15 vez por draw); faixa do
-  pool de staging por lado; a trás hoje pega as duas travas juntas e cada lado tem de pegar só a sua; contadores de
-  estatística que são por thread; a máscara de flags já é por lado.
-- Repasse por um par de atômicos com espera girando; a auxiliar nasce e morre com a trás.
-- Política `draw_sides=parallel`, padrão `split` ou `legacy`. Conferência: a linha `Draw sides` com 0 conflito e a
-  checagem de faixas com 0 erro, mais a imagem.
+- **Desenho fechado em `draw-path-plan.md` 26:** contexto por draw no lugar dos rascunhos `thread_local`; portão
+  "só da trás" (scheduler, staging, blit, passadas de compute, `FlushRegion`) que, na auxiliar, pede à trás e espera;
+  cursor de descritores por lado; exceção relançada na junta; a trás segue com as duas travas. Política
+  `draw_sides=parallel`, padrão `split`.
 - **Esperado (hipótese):** −4 a −6 ms por quadro no nível 1. **Portão:** se der menos de 2 ms, ou travar, desligar,
   registrar e ir ao passo 2. A máquina tem 6,1 de 8 núcleos ocupados; a auxiliar ocupa mais um.
 

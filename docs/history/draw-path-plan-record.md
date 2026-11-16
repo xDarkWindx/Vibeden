@@ -1360,3 +1360,49 @@ Parei por: fim da entrega. Para PD-1b: `SeekInDraw` move o cursor único da fila
 - **Flags:** texturas escrevem `RenderTargets`, `RenderTargetControl`, `ColorBuffer0..7`, `ZetaBuffer`, `RescaleViewports`, `RescaleScissors`, `DepthBiasGlobal`; buffers, `VertexBuffers`, `VertexBuffer0..31`, `IndexBuffer`: nenhum lido pelo outro (por leitura; `Conflicts` confere). Achado: `Scheduler::SubmitExecution` põe os de vértice direto nas flags (`StateTracker::InvalidateCommandBufferState`); `DirtyOverlay::NoteSets` evita que um clear pendente o desfaça.
 - **Legacy sob `split`** (contado): buffer de textura ou de imagem; faixas que não ladrilham o layout.
 - **Linha:** prefixo igual; antes de `compute:`: `...; split body {n}/s; legacy body under split by reason: texture or image buffer descriptors {n}/s, descriptor ranges disagree with the layout {n}/s; payload check: ranges {n}, short {n}, long {n}, unwritten entries {n}; flag conflicts {n}; compute: ...`
+
+<!-- moved from docs/draw-path-plan.md -->
+
+## 12. DT: arrays de tabela em descriptor set próprio (planejador, 2026-11-15; rascunho de desenho curto para o revisor; sobre `9cf4ed0e`)
+
+**Classe:** localizada com desenho curto (cria mecanismo e muda a saída da tradução; `docs/roles/planner.md` 2).
+**Estado:** `em desenho`; não foi ao codador.
+
+**Problema (medido, 7.5):** no FE, 6,9 mil draws/s ligam ~2.950 descritores de tabela em ~2,9 arrays. Os descritores
+de cada array já são reaproveitados em 83% das vezes (`CompactTextureTable::descriptor_cache`, validado por carimbos de
+views, de samplers e pela geração de views), mas são copiados para a fila do draw, comparados, guardados de novo e
+reescritos pelo driver, porque o array mora no set 0 com os uniformes, que mudam a cada draw (`sets kept 0/s`).
+
+**Mecanismo.**
+1. **Tradução:** o descritor de textura com `buffer_source.enabled` (o array que o backend trata como tabela) recebe
+   `DescriptorSet = 1 + n` e `Binding = 0`, com `n` contado entre os estágios do pipeline, até um limite que vem do
+   perfil (`Profile`); acima do limite, e em compute, fica no set 0 como hoje. Limite 0 reproduz a saída de hoje.
+2. **Layout:** `DescriptorLayoutBuilder` produz o layout do set 0 sem esses arrays e um layout por array; o set 0
+   volta a caber no caminho de push quando tem até `maxPushDescriptors`. O limite é 0 quando o pipeline usaria
+   descriptor buffer (os layouts de um pipeline não misturam os dois modos) ou quando `maxBoundDescriptorSets` não
+   comporta.
+3. **Set guardado por array:** junto de `descriptor_cache` fica o `VkDescriptorSet` escrito com aquelas palavras. Com
+   o array reaproveitado como está (a condição `same_banks` de `PushImageDescriptors`, a mesma de hoje), o draw só
+   liga o set. Com remendo ou falta, as palavras são refeitas como hoje, um set novo é alocado e escrito, e o antigo é
+   aposentado pelo mecanismo de destruição adiada que já existe (um draw gravado pode ainda citá-lo). Os sets vêm de
+   um pool próprio do pipeline, não do alocador por quadro.
+4. **Ligação:** os sets de tabela são ligados numa chamada, a partir do set 1, quando mudam ou quando o pipeline é
+   ligado. O estado de reescala por textura (`RescalingPushConstant`) continua vindo de `descriptor_cache.rescaled`.
+
+**Donos, threads, lifetime, erro.** Tudo na trás, sob as travas de hoje; o set é do pipeline (morre com ele) e a
+validade é a das palavras: carimbos e geração de views iguais. View ou sampler destruído muda a geração, e o set
+antigo não é mais ligado. Falha de alocação do pool: não há caminho alternativo, porque o array
+não está no set 0; o draw é recusado com erro contado e logado (como `Failed to reserve descriptor memory`).
+
+**O que não muda:** o que cada elemento amostra; a resolução de handles, views e samplers; os pipelines sem tabela;
+compute; OpenGL; o caminho de descriptor buffer.
+
+**Revisões e testes:** `TRANSLATION_REVISION` e o `CACHE_VERSION_BASE` do Vulkan sobem, `fingerprint.sh write` no
+mesmo commit. A decisão "reaproveita o set" sai como função pura testada com mutações (carimbo, geração, tamanho);
+caso de tradução com limite 0, 1 e N conferindo set e binding de cada descritor; `native-shader-harness` e
+`fingerprint.sh check`. Política L4 `table_descriptor_sets = split | single` enquanto o A/B não é feito.
+
+**Medida e aceite (Windows):** FE na praça, `split` contra `single`: `sets kept`/`rewritten`, KB copiados e guardados
+por draw, ocupação do worker, FPS e cauda; imagem igual nos quatro jogos (as tabelas são de materiais e de luzes).
+**O que derrubaria:** driver que custe mais para ligar vários sets do que para reescrever um; imagem diferente.
+
