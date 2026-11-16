@@ -16,10 +16,10 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | DP4 | uniformes: cópia de bytes iguais pulada; tradução do endereço | `aberto`; espera DP0 | 6, 7 |
 | DP5 | escritas de macro em bloco | `em desenho` (pré-desenho em `ocarina-walk-design.md` 5); espera DP0 | 5, 7 |
 | DP6 | custos fixos por draw (filtro do `FlushCaching`, chave do pipeline, LRU) | `aberto`; espera DP0 | 6, 7 |
-| E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | medido no FE (15): ~10% sem estatísticas; padrão `mirror` no `dev` a seguir; A/B e revisão em lote devidos | 11, 15 |
+| E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | medido no FE (15): ~10% sem estatísticas; padrão `mirror` no `dev` (`35d99b41`); A/B e revisão em lote devidos | 11, 15 |
 | DT | arrays de tabela de textura em descriptor set próprio, guardado por array | `em desenho` (rascunho para o revisor) | 12 |
 | GW | medida: esperas de GPU fora da trás por origem | `encerrado`: são fences da frente (15) | 13, 15 |
-| MD | leituras de memória de macro sem o dreno (desenho próprio) | `verify` com 0 diferenças e 91% de acerto (15); falta o FPS sem estatísticas com `snapshot`; revisão em lote devida | 14, 15 |
+| MD | leituras de memória de macro sem o dreno (desenho próprio) | `verify` com 0 diferenças e 91% de acerto (15); com o codador: fotos sem a geração global e `snapshot` como padrão (14.4); revisão em lote devida | 14, 14.4, 15 |
 | ED | declaração do que cada entrada do anel escreve, como tabela única para MD, UM e barreiras | `aberto`; primeira versão: a tabela do relato de MD-0 (registro, 14.2) e as classes de 14 | 3.4 |
 | FA | arena por quadro para os temporários por draw da trás | `aberto`; localizada, depois dos protótipos | 3.4 |
 
@@ -467,6 +467,38 @@ Parei por: fim da entrega.
   Agora o bind enche o registro também com a política diferente de `drain` (`DrawPathStats::NoteBoundEngine`, teste puro em `draw_path_stats.cpp`, derrubado por mutação). Com `drain` e sem estatística nada roda a mais.
   Conferido: o `verify`/`snapshot` e a E2a (`held_write_answer=mirror`) não leem mais nada que só exista sob `BackStats::Enabled()`/`Probes` (`MacroWriteScope` e os contadores são só estatística).
 
+### 14.4 Fotos sem a geração global, e `snapshot` como padrão (planejador, 2026-11-16; desenho fechado)
+
+**Problema (medido, 15):** das ~2 mil leituras/s que ainda drenam no Ocarina, ~1,4 mil são "map generation". A geração
+é um contador global: `MemoryManager::Map`, `MapSparse` e `Unmap` (só os três; `memory_manager.cpp`) sobem 2 por
+mudança, chamados pelos ioctls de `nvhost_as_gpu.cpp` (levantamento de 2026-11-16, verificado). Qual ioctl dá ~700
+mudanças/s é hipótese (`NativeRemap` por entrada).
+
+**Fato que resolve (verificado em `macro_read_sim.h` `Tracker` e `macro_read_md.h` `AnswerRead`):** a foto é uma marca
+de validade por página de **dispositivo** ("a memória do jogo desta página está em dia com a GPU até a posição P"), e
+o acerto lê a memória na hora (`ReadUnsafe`). O mapeamento só entra na tradução do endereço da GPU para a página de
+dispositivo, e as escritas anotadas já são guardadas por endereço de dispositivo. Mudar o mapa não muda o conteúdo de
+página nenhuma.
+
+**Mecanismo:** a foto deixa de guardar a geração e passa a guardar só o id do gerenciador (um canal continua sem
+valer para outro). O memo de tradução de `Mechanism::DeviceAt` continua com a geração inteira, lida antes da
+caminhada (o protocolo de `map_generation.h`): geração nova custa uma caminhada da tabela, não um dreno. Leitura cuja
+página da GPU passou a apontar para outra página de dispositivo cai na foto dessa outra (ou em "no snapshot").
+
+**O que fica relaxado (hipótese declarada):** escrita anotada pelo mapa de quando foi mandada e executada pela trás
+depois de um remapeamento do mesmo endereço cairia noutra página sem a frente saber. A geração global cobria isso por
+acaso. Não é exposição nova: a trás traduz na execução **tudo** o que desenha, então um jogo que remapeia sob comando
+em voo já quebra vértice, textura e uniforme. **Derrubaria:** diferença no `verify`.
+
+**Padrão:** `macro_memory_reads=snapshot` passa a ser o padrão no `dev` (evidência: `verify` com 0 palavra diferente
+em 21 mil leituras/s no Ocarina, 15; decisão do usuário de 2026-11-16 em `plan.md`). `drain` e `verify` continuam
+selecionáveis. Devido antes do `main`: `verify` nos outros três jogos e o A/B. **Voltaria a `drain`:** objeto
+piscando ou sumindo, diferença no `verify` em qualquer jogo.
+
+**Testes:** foto sobrevive a uma mudança de geração que não mexe na tradução (acerto); tradução mudada lê a foto da
+página nova, nunca a da antiga; memo sem a geração (mutação) entrega tradução velha e o teste cai; o oráculo aleatório
+de `macro_read_md.cpp` com remapeamentos continua sem diferença.
+
 ## 15. Rodada de 2026-11-15 no Windows (planejador; `dev` `17798409`; `logs/2026-11-15-desempenho-1779840/`)
 
 Grau: medido, uma partida por braço. As com estatísticas no nível completo valem pelos contadores, não pelo FPS; o FPS
@@ -517,7 +549,14 @@ diferença num jogo; revisão em lote no fim; o que quebrar volta por política.
 
 ### 16.1 Medir os tetos antes de cavar (classe localizada, só diagnóstico, desligado por padrão)
 
-Política `diag_skip = off | draws | draws+dispatches`: a trás processa tudo (registradores, uniformes, macros) e não
-grava o draw (nem o dispatch) no Vulkan nem prepara os bindings dele. A imagem fica errada de propósito. O FPS com
-`draws` é o teto do que qualquer corte no draw pode dar; o que sobrar de quadro é frente, jogo e esperas. Uma linha
-de log dizendo que o modo está ligado. É o experimento de desligar a peça e olhar o contador.
+Política `diag_skip = off | draw-calls | draws | draws+dispatches`, lida uma vez pelo rasterizador do Vulkan:
+- `draw-calls`: `RasterizerVulkan::PrepareDraw` faz tudo (pipeline, bindings, descriptors) e só não grava a chamada
+  de draw. Tira o custo do driver e da placa por draw; o que sobra na trás é preparo nosso.
+- `draws`: `RasterizerVulkan::Draw` e `DrawIndirect` voltam na entrada. A trás ainda processa registradores,
+  uniformes, macros, clears e apresentações. O FPS é o teto de qualquer corte no draw; o resto do quadro é frente,
+  jogo e esperas.
+- `draws+dispatches`: também `DispatchCompute`.
+
+**Interferência declarada:** imagem errada de propósito; queries de amostras dão zero (o jogo pode esconder ou
+mostrar mais objetos e mudar a carga); nada que um draw ou dispatch escreve chega à memória. Só serve para ler FPS e
+a repartição do quadro. Uma linha de aviso no início dizendo o modo; `off` não muda nem acrescenta linha.

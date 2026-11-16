@@ -217,6 +217,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | A referência trata pares de draw em blocos? | Fritchii split_batch; o desenho de C-2 aqui é nosso (pular na frente as escritas do laço de instância); entregue em 84c9e69c, falta Windows. | hipótese | `perf-ledger.md` M.2 (C3); `ocarina-walk-design.md` 42 |
 | O que o Ocarina precisa das macros acima da instrução 0x1000? | K2 aberto (contrato MME): esperava confirmar a dependência; ver o estudo do Lichii. | hipótese | `ocarina-plan.md` Quadro de itens (O2) |
 | A leitura de DMA de macro precisa esperar resultados de query publicados? | Na referência sim ("leaves and lights flickered"); aqui temos em parte (dreno de macro memory antes de ReadMacroMemory); o caso pronto-mas-não-publicado não foi conferido. | hipótese | `native-shader-gaps.md` S16.43 (candidato 10); Fritchii `5df8c96da7` |
+| O que sobe a geração do mapa de comandos, e as fotos de MD precisam dela? | Só `MemoryManager::Map`, `MapSparse` e `Unmap` (2 por mudança), pelos ioctls de `nvhost_as_gpu.cpp`; qual deles dá ~700/s no Ocarina é hipótese (`NativeRemap`). A foto é marca por página de dispositivo e não depende do mapa: só o memo de tradução precisa da geração. | verificado (código); hipótese (ioctl) | `draw-path-plan.md` 14.4 |
 
 ## Ocarina
 
