@@ -1137,3 +1137,107 @@ núcleo 0 são um laço de espera: 8,0 milhões por segundo, uma leitura de rel�
 GPU modificou. Torná-las baratas só faria o laço girar mais. **Retirada:** a hipótese de 19 e de `settings-audit.md`
 de que desligar a opção renderia. Não há item aqui.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 7.5 Revisão geral depois dos perfis (planejador, 2026-11-15; mesmas partidas e perfis de 7.4)
+
+**A conta da cadeia (medido nas partidas com estatísticas; sem elas os valores absolutos caem, a forma não).**
+
+| Por quadro | FE, praça (47,2 ms) | Ocarina, sacada com `cut` (54,6 ms) |
+| --- | --- | --- |
+| frente: trabalho próprio | 11,8 ms | 22,2 ms |
+| frente esperando a trás (drenos) | 27,9 ms (40 drenos de `semaphore acquire`) | 32,4 ms (~1.450 drenos; ~1.250 de `macro memory`) |
+| frente esperando o jogo | **7,4 ms** | 0 |
+| trás ocupada / ociosa | 39,8 / 7,4 ms | 41,4 / 13,2 ms |
+
+- **FE:** a trás só fica ociosa quando a frente espera o jogo. O teto de E2a é esse atraso do jogo (7,4 ms com
+  estatísticas; hipótese de que a causa é a trava, a decidir pela linha por núcleo de 11.2).
+- **Ocarina:** o jogo está sempre adiantado. A trás fica ociosa 13,2 ms por quadro **enquanto a frente trabalha
+  sozinha**: frente e trás se alternam, e o trabalho da frente entra no quadro quase 1 para 1, como
+  `perf-ledger.md` 8.5 já dizia. Sem estatísticas a frente trabalha ~12,6 ms por quadro e a trás gira ociosa ~6,6 ms.
+  E2a não ajuda aqui.
+
+**Onde a trás gasta, sem estatísticas (perfis; % das amostras da thread, soma de nós da árvore):**
+- **O complexo "uniforme por comando"** no Ocarina: ~23% da trás (~17% do tempo de parede, ~8 ms por quadro). O jogo
+  escreve ~7,5 palavras de uniforme por draw por comando (`cb_data`, 400 mil/s; FE 528 mil/s). Cada draw paga: as
+  escritas na memória do jogo (`WriteBlockCached`), um lote de `FlushCaching` com duas travas, a cópia de ~16 KB de
+  uniformes (`BindHostStageBuffers`), a sincronização dos buffers que cobrem as mesmas páginas e a troca de proteção
+  de página (`HostMemory::Protect` na trás, 1,3%), mais os uploads inline (`AccelerateInlineToMemory`, 6,8%).
+- **Tabelas de textura no FE:** cada draw com tabela (6,9 mil/s) liga ~2.950 elementos em ~2,9 arrays. Os descritores
+  já são reaproveitados em 83% dos arrays, mas vão no mesmo descriptor set dos uniformes, que mudam a cada draw:
+  `sets kept 0/s`. Custo por draw com tabela: ~70 KB copiados para a fila, ~70 KB guardados para comparar e o driver
+  reescrevendo o set inteiro no worker (26% de um núcleo, quase todo num laço do driver). Na trás: `memcpy` de
+  `PushImageDescriptors` 5,1%, de `ConfigureDraw` 2,4%, `memcmp` ~1%: ~2,3 ms por quadro.
+- **Queries no Ocarina:** um report por draw (47 mil/s; `CounterReport` 2,9% da trás). É o `0x6c3` de 7.3: `report_semaphore.query`
+  (`maxwell_3d.h`, 0x1B00 / 4 + 3; verificado), e o `0x556` é `render_enable.mode` (render condicional, 1,0%).
+- O resto é difuso: nenhuma função da trás passa de 2% fora do que está acima.
+
+**Itens, na ordem (tetos por quadro, hipótese salvo indicação):**
+
+| # | Item | Teto | Classe | Estado |
+| --- | --- | --- | --- | --- |
+| 1 | E2a: resposta "segurada" sem trava | FE até ~7 ms; Ocarina ~0 | contrato | 11; protótipo com o codador |
+| 2 | DT: arrays de tabela em descriptor set próprio, guardado junto dos descritores reaproveitados | FE ~2,3 ms na trás e ~15 pontos do worker | localizada com desenho curto (muda a tradução: revisão de cache) | `aberto`; desenho depois de E2a |
+| 3 | UM: memória unificada, que tira a cópia e o rastreio de página dos buffers; o "uniforme por comando" (UC) fica para depois dela | Ocarina e FE: os ~20% de buffers da trás e a trava do jogo | contrato, estrutural | `unified-memory-plan.md`; sonda UM-0 primeiro |
+| 4 | **MD: leituras de memória de macro sem o dreno** (porte do Fritchii: leitura encaminhada de upload de uniforme ainda na fila, e foto das páginas lidas com a posição do anel) | Ocarina: frente e trás deixam de se alternar; até a trás ociosa (~13 ms com estatísticas, ~6,6 sem) mais a espera de GPU de cada leitura | contrato (comandos exatos; split) | `aberto`; levantamento da referência primeiro (14) |
+| 5 | memo da tabela compacta por bytes de handle | Ocarina ~1 ms | localizada | `aberto` |
+| 6 | DP2, DP3, DP5 | ver 7.3 | contrato | adiados |
+
+**Estruturais, registradas para não se perderem:**
+- **Memória unificada** (`perf-ledger.md` 7, ideia 3): ligar a memória do jogo como buffer com
+  `VK_EXT_external_memory_host`. As duas placas do usuário têm a extensão, com alinhamento de 4 KiB
+  (`reference/host-rtx5060ti-610.88`, `reference/host-rx9070xt-2.0.416`; verificado nos perfis guardados). Tiraria
+  cópias, rastreio de escrita e a trava de E2. Dois obstáculos de contrato: o uniforme por comando precisa de ordem
+  de comando (a escrita na memória não pode ser vista por draws já gravados), e o fence do jogo teria de esperar a GPU
+  do host de verdade. Não é para agora.
+- **Perfil da referência:** um perfil de CPU do Fritchii na mesma cena, com PDB, mostraria função a função onde os
+  nossos ~40% a mais por quadro estão. É a medida que mais encurtaria a busca; depende de o usuário compilar a cópia.
+
+As listas "aproveitar a obra", "o que não entra" e "riscos" do plano do draw guardado estão no registro, rótulos 8, 9 e 10.
+
+## 21. O que compõe o quadro (planejador, 2026-11-16; `dev` `8294e9bd`; `logs/2026-11-16-piso-8294e9b/`; uma partida de cada, nível 1)
+
+| Ocarina, sacada, por quadro | normal `080237` | `diag_skip=draws` `080640` | `=draws-dispatches` `080454` |
+| --- | --- | --- | --- |
+| quadro (CSV) | 47,3 ms (21,2 FPS) | 37,7 ms | 29,3 ms |
+| trás ocupada | 33,9 ms | 25,7 ms | 22,4 ms |
+| da qual `composite` | 0,2 ms | **10,0 ms** | **9,9 ms** |
+| outras threads esperando a placa (`Wait(tick)`) | 13,4 ms | 9,4 ms | 2,4 ms |
+| frente esperando a trás | 24,3 ms | 8,5 ms | 5,2 ms |
+| frente esperando o jogo | 0 | 5,2 ms | 5,0 ms |
+| draws por quadro | 2.863 | 1.815 | 1.750 |
+
+**Retirada (erro meu em 19):** "o preparo do draw não está no caminho crítico" e "o piso é 27,8 ms" estavam
+errados. `diag_skip=draws` e `=draws-dispatches` têm uma interferência que eu não declarei: sem draw o alvo de
+tela nunca é criado, `RasterizerVulkan::AccelerateDisplay` não acha a imagem e a apresentação cai no caminho de
+CPU, ~10 ms por quadro na própria trás; e o jogo passa a mandar um terço a menos de draws. O empate entre
+`draw-calls` e `draws` em 30 FPS foi coincidência desses dois efeitos.
+
+**O que os logs mostram:**
+- **Quadro = trás ocupada + esperas da placa:** 33,9 + 13,4 = 47,3 ms na partida normal. A frente nunca fica parada
+  (ou trabalha, ou espera a trás, ou espera a placa) e não espera o jogo.
+- **A trás, por quadro:** preparo de draw 18,3 ms (38,7%); outras entradas do anel 9,8 (escritas de registrador);
+  upload inline 2,9; compute 2,0; clear 0,4. Sem o `composite` do diagnóstico, o que não é draw soma ~12,5 a 15 ms.
+- **A thread principal do jogo espera girando:** núcleo 0 lê o relógio 8,0 milhões de vezes por segundo e lê uma
+  palavra de página em cache outras 8,0 milhões (nenhuma modificada pela GPU). Com menos trabalho de GPU o laço
+  encolhe (1,4 milhão sem draws, 0,5 sem draws e dispatches). **P4 não é parede** na partida normal; só aparece
+  (5 ms por quadro) quando a GPU sai da frente.
+- **Opções do menu (capturas, uma troca por vez, referência 27 FPS neste build):** `use_reactive_flushing`
+  desligado 20 FPS e imagem estourada; `force_max_clock` desligado 24; `cpu_accuracy=Unsafe` 21; resolução 0,5x 23.
+  Todas pioram. `force_max_clock` ligado ajuda porque as esperas da placa são caminho crítico (hipótese).
+- A referência subiu de 24 para 27 FPS entre `8ed8b124` e `8294e9bd` (uma partida de cada; a diferença de código é
+  `guest_counter_read=plain` e os contadores; não sei atribuir).
+
+**As três parcelas e o que ataca cada uma (por quadro, nível 1):**
+
+| Parcela | Hoje | Itens |
+| --- | --- | --- |
+| preparo de draw na trás | 18,3 ms | a fila do registro 18.3: descritores por taxa de mudança, uniforme sem cópia (UM-2), alvos iguais sem repreparar, metades de textura e de buffer em paralelo |
+| trás fora do draw | ~15 ms | ID (20.1, vai ao codador); pista rápida para escrita de registrador sem efeito; uploads inline |
+| esperas síncronas da placa | 13,4 ms | ~20 por quadro; falta saber o que cada uma entrega antes de desenhar |
+
+**Ordem:** ID agora (certo pelo ID-0); `diag_skip` corrigido para não cair no caminho de CPU da apresentação; depois
+o desenho das esperas da placa e o caminho de diferença do draw. Para 60 FPS as três parcelas precisam cair juntas
+para 16,6 ms: é uma reescrita das três, não um corte.
+
