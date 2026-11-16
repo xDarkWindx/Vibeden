@@ -1769,6 +1769,8 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
         gpu_memory->WriteBlock(address, memory.data(), copy_size);
         return;
     }
+    // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: an inline upload is a write by command.
+    VideoCommon::BackStats::NoteUnifiedMemoryWrite(*cpu_addr, copy_size);
     gpu_memory->WriteBlockUnsafe(address, memory.data(), copy_size);
     // EDEN_INLINE_DEFER (from PokeDinner's EDEN_NX2_INLINE_DEFER): a write the buffer cache did not
     // upload in place (no GPU-written data there) leaves caches' invalidation to the next

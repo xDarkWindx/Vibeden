@@ -278,6 +278,12 @@ public:
     bool BindMultiRangeStorage(const Binding& binding, bool is_written,
                                std::span<const MultiRangeSegment> pool);
 
+    /// UM-1 (docs/unified-memory-plan.md 4.2), statistics only: classifies a binding as the draw uses it (the back/draw
+    /// thread, under the cache lock). Asks BackStats::UnifiedMemoryProbes() first: nothing else runs without the line.
+    /// `one_range`: false for a binding split in several ranges of the device address space.
+    void NoteUnifiedMemoryBinding(VideoCommon::UnifiedMemory::Kind kind, bool has_buffer, DAddr device_addr, u64 size,
+                                  bool one_range = true);
+
     /// Virtual range lookups served from the cache and walked again since the last call.
     std::pair<u64, u64> TakeVirtualRangeCounts() noexcept {
         return virtual_ranges.TakeCounts();

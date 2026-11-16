@@ -281,7 +281,7 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 46> LINES{{
+const std::array<ExpectedLine, 47> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Work outcomes:", Level::Medium, Group::Work},
@@ -305,6 +305,7 @@ const std::array<ExpectedLine, 46> LINES{{
     {"Macro memory read simulation (MD-0,", Level::Full, Group::Engine},
     {"Native storage bindings (7.9.2):", Level::Medium, Group::Storage},
     {"Fast uniform copies (V10.3 item 2)", Level::Full, Group::Storage},
+    {"Unified memory eligibility (UM-1)", Level::Full, Group::Storage},
     {"Compute write order (S16.44):", Level::Medium, Group::Storage},
     {"Native storage windows (7.9.19):", Level::Full, Group::Storage},
     {"Sample segments (7.5.32):", Level::Medium, Group::Queries},
@@ -461,7 +462,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 7}, {"2", Level::Medium, 18}, {"3", Level::Full, 46}}}) {
+             {{"1", Level::Basic, 7}, {"2", Level::Medium, 18}, {"3", Level::Full, 47}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
@@ -474,7 +475,7 @@ TEST_CASE("BackStats levels: each level prints the lines of the table, in the or
     NewGame("1,storage");
     const auto expected = ExpectedHeads(
         [](const ExpectedLine& line) { return line.level == Level::Basic || line.group == Group::Storage; });
-    CHECK(expected.size() == 11);
+    CHECK(expected.size() == 12);
     CHECK(Heads(Window()) == expected);
     NewGame("basic,upload,held");
     CHECK(Heads(Window()) == ExpectedHeads([](const ExpectedLine& line) {

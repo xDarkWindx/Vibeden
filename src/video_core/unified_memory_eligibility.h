@@ -196,7 +196,8 @@ public:
         return reason;
     }
 
-    /// A write by command (constant buffer data, inline upload, DMA copy) to [device_addr, device_addr + size).
+    /// A write by command (constant buffer data, inline upload, DMA copy) to [device_addr, device_addr + size), taken as
+    /// contiguous in device addresses.
     void NoteCommandWrite(std::uint64_t device_addr, std::uint64_t size, std::uint64_t frame) {
         const std::uint32_t stamp = Stamp(frame);
         NoteFrame(stamp);
@@ -331,9 +332,9 @@ private:
         }
         line += ", H3 risk " + percent(by(Reason::H3Risk), kind.bindings) + "%";
     }
-    line += ". Writes by command (constant buffer data, inline uploads, DMA buffer copies; not DMA clears or copies "
-            "through guest memory) " + Fixed(PerSecond(t.writes, seconds), 0) + "/s, of which on a page bound as uniform "
-            "in the same frame " + Fixed(PerSecond(t.writes_on_uniform, seconds), 0) + "/s, on a page an eligible binding "
+    line += ". Writes by command (constant buffer data, inline uploads, buffer cache DMA copies and clears; "
+            "other writes of the engines are not counted) " + Fixed(PerSecond(t.writes, seconds), 0) +
+            "/s, of which on a page bound as uniform in the same frame " + Fixed(PerSecond(t.writes_on_uniform, seconds), 0) + "/s, on a page an eligible binding "
             "used in the same frame (H3) " + Fixed(PerSecond(t.writes_on_used, seconds), 0) + "/s (of those only by cell "
             "collision " + Fixed(PerSecond(t.write_collisions, seconds), 0) + "/s); distinct pages bound as uniform per "
             "frame " + Fixed(Ratio(t.distinct_uniform_pages, t.frames), 1) + " over " + std::to_string(t.frames) +

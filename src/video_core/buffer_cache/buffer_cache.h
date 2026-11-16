@@ -302,6 +302,8 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
     if (!cpu_src_address || !cpu_dest_address) {
         return false;
     }
+    // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: a write by command, whether or not the cache copies it.
+    VideoCommon::BackStats::NoteUnifiedMemoryWrite(*cpu_dest_address, amount);
     const bool source_dirty = IsRegionRegistered(*cpu_src_address, amount);
     const bool dest_dirty = IsRegionRegistered(*cpu_dest_address, amount);
     if (!source_dirty && !dest_dirty) {
@@ -368,6 +370,8 @@ bool BufferCache<P>::DMAClear(GPUVAddr dst_address, u64 amount, u32 value) {
     if (!cpu_dst_address) {
         return false;
     }
+    // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: a write by command (amount is in words here).
+    VideoCommon::BackStats::NoteUnifiedMemoryWrite(*cpu_dst_address, amount * sizeof(u32));
     const bool dest_dirty = IsRegionRegistered(*cpu_dst_address, amount);
     if (!dest_dirty) {
         return false;
@@ -1002,6 +1006,16 @@ void BufferCache<P>::BindHostIndexBuffer() {
     const u32 offset = buffer.Offset(channel_state->index_buffer.device_addr);
     const u32 size = channel_state->index_buffer.size;
     const auto& draw_state = maxwell3d->draw_manager.draw_state;
+    // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: an inline index buffer is not read from the game's memory.
+    if (VideoCommon::BackStats::UnifiedMemoryProbes()) {
+        if (draw_state.inline_index_draw_indexes.empty()) {
+            NoteUnifiedMemoryBinding(VideoCommon::UnifiedMemory::Kind::Index,
+                                     channel_state->index_buffer.buffer_id != NULL_BUFFER_ID,
+                                     channel_state->index_buffer.device_addr, size);
+        } else {
+            VideoCommon::BackStats::unified_memory.NoteInlineIndex();
+        }
+    }
     if (draw_state.inline_index_draw_indexes.empty()) {
         SynchronizeBuffer(buffer, channel_state->index_buffer.device_addr, size);
     } else {
@@ -1089,6 +1103,9 @@ void BufferCache<P>::BindHostVertexBuffers() {
             Buffer& buffer = slot_buffers[binding.buffer_id];
             TouchBuffer(buffer, binding.buffer_id);
             SynchronizeBuffer(buffer, binding.device_addr, binding.size);
+            // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: every enabled vertex buffer, each draw.
+            NoteUnifiedMemoryBinding(VideoCommon::UnifiedMemory::Kind::Vertex, binding.buffer_id != NULL_BUFFER_ID,
+                                     binding.device_addr, binding.size);
             if (!flags[Dirty::VertexBuffer0 + index]) {
                 flush_bindings();
                 continue;
@@ -1236,6 +1253,10 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
     const bool use_fast_buffer = needs_alignment_stream
         || (has_host_buffer && size <= channel_state->uniform_buffer_skip_cache_size
             && !memory_tracker.IsRegionGpuModified(device_addr, size));
+    // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: the binding as this draw uses it, before the paths split.
+    NoteUnifiedMemoryBinding(use_fast_buffer ? VideoCommon::UnifiedMemory::Kind::FastUniform
+                                             : VideoCommon::UnifiedMemory::Kind::CachedUniform,
+                             has_host_buffer, device_addr, size);
     if (use_fast_buffer) {
         if constexpr (IS_OPENGL) {
             if (runtime.HasFastBufferSubData()) {
@@ -1549,11 +1570,55 @@ bool BufferCache<P>::BindMultiRangeStorage(const Binding& binding, bool is_writt
 }
 
 template <class P>
+void BufferCache<P>::NoteUnifiedMemoryBinding(VideoCommon::UnifiedMemory::Kind kind, bool has_buffer, DAddr device_addr,
+                                              u64 size, bool one_range) {
+    namespace BackStats = VideoCommon::BackStats;
+    namespace UnifiedMemory = VideoCommon::UnifiedMemory;
+    if (!BackStats::UnifiedMemoryProbes()) {
+        return;
+    }
+    UnifiedMemory::Binding binding;
+    binding.kind = kind;
+    binding.has_buffer = has_buffer;
+    binding.device_addr = device_addr;
+    binding.size = size;
+    if (has_buffer && size != 0) {
+        // The backing offset is the physical address of the device memory manager (0: unmapped). A range is contiguous
+        // in the backing when the manager hands out one host span for it (its continuity runs).
+        const u64 backing_offset = device_memory.GetPhysicalRawAddressFromDAddr(device_addr);
+        binding.backing_offset = backing_offset;
+        binding.contiguous = one_range && backing_offset != 0 && device_memory.GetSpan(device_addr, size) != nullptr;
+        binding.gpu_modified = memory_tracker.IsRegionGpuModified(device_addr, size);
+    }
+    // The device's minimum offset alignments, read where the line needs them (runtime types without them: no minimum).
+    u64 uniform_alignment = 1;
+    u64 storage_alignment = 1;
+    if constexpr (requires { runtime.GetUniformBufferAlignment(); }) {
+        uniform_alignment = runtime.GetUniformBufferAlignment();
+    }
+    if constexpr (requires { runtime.GetStorageBufferAlignment(); }) {
+        storage_alignment = runtime.GetStorageBufferAlignment();
+    }
+    BackStats::unified_memory.SetAlignments(uniform_alignment, storage_alignment);
+    binding.min_alignment = UnifiedMemory::IsUniform(kind) ? uniform_alignment : storage_alignment;
+    BackStats::unified_memory.Note(binding, BackStats::shared.frame.load(std::memory_order_relaxed));
+}
+
+template <class P>
 void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
     u32 binding_index = 0;
     ForEachEnabledBit(channel_state->enabled_storage_buffers[stage], [&](u32 index) {
         const Binding& binding = channel_state->storage_buffers[stage][index];
         const bool is_written = ((channel_state->written_storage_buffers[stage] >> index) & 1) != 0;
+        // UM-1: a native binding carries its sync window (see BindMultiRangeStorage); several segments are a binding
+        // that is not one range of the device address space, so it is not contiguous in the backing.
+        if (VideoCommon::BackStats::UnifiedMemoryProbes()) {
+            const VideoCommon::UnifiedMemory::Kind kind = binding.sync_size != 0
+                ? VideoCommon::UnifiedMemory::Kind::NativeStorage
+                : VideoCommon::UnifiedMemory::Kind::Storage;
+            NoteUnifiedMemoryBinding(kind, binding.buffer_id != NULL_BUFFER_ID || binding.segment_count >= 2,
+                                     binding.device_addr, binding.size, binding.segment_count < 2);
+        }
         if (BindMultiRangeStorage(binding, is_written, graphics_segments)) {
             return;
         }

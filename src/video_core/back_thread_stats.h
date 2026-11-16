@@ -28,6 +28,7 @@
 #include "video_core/draw_end_outcomes.h"
 #include "video_core/draw_path_stats.h"
 #include "video_core/fence_wait_stats.h"
+#include "video_core/unified_memory_eligibility.h"
 #include "video_core/gpu_wait_origins.h"
 #include "video_core/held_shape.h"
 #include "video_core/macro_read_md.h"
@@ -712,6 +713,21 @@ inline DrawPathStats::Coherence draw_coherence;
 /// DP0 (docs/draw-path-plan.md 7.1): the same draw fields against the last 8 distinct hashes of the pipeline (draw thread
 /// only; each pipeline keeps its own list).
 inline DrawPathStats::Simulation draw_simulation;
+
+/// docs/unified-memory-plan.md 4.2 (UM-1): which bindings of a draw could be read straight from the game's memory, with
+/// the per-page table of writes by command. Draw thread only (the engine thread that applies commands is the same one:
+/// Maxwell3D::ProcessCBMultiData); plain integers, no lock. Every writer asks UnifiedMemoryProbes() first.
+inline UnifiedMemory::State<> unified_memory;
+/// Whether the UM-1 line prints with the selection (the full level of the storage group, as the fast uniform line).
+[[nodiscard]] inline bool UnifiedMemoryProbes() {
+    return Probes(BackStatsSelection::Group::Storage, BackStatsSelection::Level::Full);
+}
+/// UM-1: a write by command to [device_addr, device_addr + size) of the game's memory, in the frame the statistics count.
+inline void NoteUnifiedMemoryWrite(u64 device_addr, u64 size) {
+    if (UnifiedMemoryProbes()) {
+        unified_memory.NoteCommandWrite(device_addr, size, shared.frame.load(std::memory_order_relaxed));
+    }
+}
 
 /// V10.3 item 6: the work a ring entry can set off on the draw thread and that has its own counter (prepared draws,
 /// clears, compute, DMA, inline uploads, the method sink), in ticks. Report resets them: a value lower than the last one

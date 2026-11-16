@@ -736,6 +736,15 @@ void Maxwell3D::ProcessCBMultiData(const u32* start_base, u32 amount) {
     const GPUVAddr address{buffer_address + regs.const_buffer.offset};
     const size_t copy_size = amount * sizeof(u32);
     memory_manager.WriteBlockCached(address, start_base, copy_size);
+    // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: a write by command. This runs on the thread that applies
+    // commands (the back with the split, the only one without), the one that owns the UM-1 table. The range is taken as
+    // contiguous in device addresses from its first byte: a few words, so a write crossing a page may name the wrong
+    // second page.
+    if (VideoCommon::BackStats::UnifiedMemoryProbes()) {
+        if (const auto device_addr = memory_manager.GpuToCpuAddress(address)) {
+            VideoCommon::BackStats::NoteUnifiedMemoryWrite(*device_addr, copy_size);
+        }
+    }
 
     // Increment the current buffer position.
     regs.const_buffer.offset += static_cast<u32>(copy_size);

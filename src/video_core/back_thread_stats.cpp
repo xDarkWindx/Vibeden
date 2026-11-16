@@ -110,6 +110,8 @@ void BeginSession() {
     // V10.3 item 1: nothing of the last game is compared (its pipelines are gone).
     draw_coherence.Reset();
     draw_simulation.Reset();
+    // UM-1: the page table and the counters of the last game.
+    unified_memory.Reset();
 }
 
 void ShaderBuildDone(const std::optional<std::string>& line) {
@@ -687,6 +689,15 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         uniform_totals.root_bytes = d.uniform_root_bytes;
         DrawPathStats::TakeMisses(shared.uniform_misses, uniform_totals);
         STATS_LINE(Storage, Full, false, "{}", DrawPathStats::FormatUniform(uniform_totals));
+    }
+
+    // docs/unified-memory-plan.md 4.2 (UM-1): the table and the counters are the draw thread's, taken here with the line
+    // (a drain takes them too, so that no window starts with the last game's counts).
+    {
+        const UnifiedMemory::Totals um = unified_memory.Take();
+        STATS_LINE(Storage, Full, false, "{}",
+                   UnifiedMemory::Format(um, d.draws, seconds, unified_memory.UniformAlignment(),
+                                         unified_memory.StorageAlignment()));
     }
 
     // docs/native-shader-gaps.md S16.44: volume of the compute_write_order barriers, recorded on the draw thread.
