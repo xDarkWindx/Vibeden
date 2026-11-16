@@ -66,7 +66,35 @@ void UpdateDescriptorQueue::Acquire(Scheduler& scheduler, size_t required_entrie
         }
         payload_cursor = payload_start;
     }
+    draw_start = payload_cursor;
+    draw_reserved = reserve;
     upload_start = payload_cursor;
+}
+
+namespace {
+// A byte pattern for the unwritten check: the first word of a written entry is a handle, a pointer or an address, never
+// eight of these bytes.
+constexpr unsigned char UNWRITTEN_BYTE = 0xa5;
+} // Anonymous namespace
+
+void UpdateDescriptorQueue::FillUnwritten(size_t count) noexcept {
+    std::memset(static_cast<void*>(draw_start), UNWRITTEN_BYTE, count * sizeof(DescriptorUpdateEntry));
+}
+
+size_t UpdateDescriptorQueue::CountUnwritten(size_t count) const noexcept {
+    size_t unwritten = 0;
+    for (size_t index = 0; index < count; ++index) {
+        const auto* const bytes = reinterpret_cast<const unsigned char*>(draw_start + index);
+        bool all_pattern = true;
+        for (size_t i = 0; i < sizeof(DescriptorUpdateEntry); ++i) {
+            if (bytes[i] != UNWRITTEN_BYTE) {
+                all_pattern = false;
+                break;
+            }
+        }
+        unwritten += all_pattern ? 1 : 0;
+    }
+    return unwritten;
 }
 
 } // namespace Vulkan

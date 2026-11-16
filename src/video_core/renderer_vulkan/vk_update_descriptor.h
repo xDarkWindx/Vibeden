@@ -9,6 +9,7 @@
 #include <cstring>
 #include <variant>
 #include <vector>
+#include "common/assert.h"
 #include "video_core/draw_sides.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -67,6 +68,27 @@ public:
     [[nodiscard]] const DescriptorUpdateEntry* Cursor() const noexcept {
         return payload_cursor;
     }
+
+    /// docs/draw-path-plan.md 24.3 (PD-1a, draw_sides=split): the entries of a draw are written by ranges, not by one cursor.
+    /// SeekInDraw puts the cursor at an entry offset inside the entries the last Acquire reserved (the ranges come from
+    /// video_core/draw_split.h and tile the pipeline's entries); OffsetInDraw says where it is; EndDrawRanges leaves it
+    /// where the legacy order leaves it when every entry of the draw was written, so that the next Acquire starts there.
+    void SeekInDraw(size_t offset) noexcept {
+        ASSERT_MSG(offset <= draw_reserved, "Descriptor range offset {} past the {} entries reserved", offset,
+                   draw_reserved);
+        payload_cursor = draw_start + offset;
+    }
+    [[nodiscard]] size_t OffsetInDraw() const noexcept {
+        return static_cast<size_t>(payload_cursor - draw_start);
+    }
+    void EndDrawRanges(size_t total) noexcept {
+        ASSERT_MSG(total <= draw_reserved, "Descriptor draw of {} entries past the {} reserved", total, draw_reserved);
+        payload_cursor = draw_start + total;
+    }
+    /// Payload self-check (full statistics level only): the first `count` entries of the draw hold a pattern that no entry
+    /// a side writes can equal, and CountUnwritten says how many still do after the sides ran.
+    void FillUnwritten(size_t count) noexcept;
+    [[nodiscard]] size_t CountUnwritten(size_t count) const noexcept;
 
     /// Appends count entries copied from raw entry bytes (entries written before, see Cursor).
     void AddEntries(const void* entries, size_t count) {
@@ -144,6 +166,8 @@ private:
     size_t frame_index{0};
     DescriptorUpdateEntry* payload_cursor = nullptr;
     DescriptorUpdateEntry* payload_start = nullptr;
+    DescriptorUpdateEntry* draw_start = nullptr; ///< where the last Acquire put upload_start, writable
+    size_t draw_reserved = 0;                    ///< the entries that Acquire reserved for the draw
     const DescriptorUpdateEntry* upload_start = nullptr;
     std::vector<DescriptorUpdateEntry> payload;
 };
