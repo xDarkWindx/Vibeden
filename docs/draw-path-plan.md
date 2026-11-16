@@ -641,3 +641,20 @@ frente esperando a trás 468 ms/s em 5,1 mil drenos/s; trás ociosa 25,8%; frent
 **O que vale agora:** (1) ID, certo pelo ID-0, que também tira trava das threads do jogo; (2) saber o que compõe o
 piso: partidas `diag_skip` com estatísticas no nível 1 e contadores na thread do jogo (leituras de relógio e de
 memória pelo caminho lento); (3) as esperas síncronas da placa (P3).
+
+### 19.1 Relato: `guest_counter_read` e contadores dos callbacks (codador, 2026-11-16; `3bd959db..HEAD`)
+
+```text
+Item: 19 (2) e relógio do jogo. Commits: `98cd520f`, `10124605`, `a3b3880d`, `fd569cc6`, `818de049` + este (docs).
+Harnesses: policy 82 casos/1.297; wall-clock 3/1.400.004; back-stats 26, 1 falha de base (PrepareCounter, igual a `3bd959db`).
+Mutações: 31 derrubadas (policy 10, back-stats 16, wall-clock 5), controles 0.
+msvc-check: 16 file(s): 14 checked, 0 partial, 2 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `arm_dynarmic_64.cpp`, `dynarmic_cp15.cpp`; `core_timing.cpp` (caso novo incluso) e `gpu.cpp` só no build integrado.
+Só o Windows confirma: sem anomalia de tempo com `plain`; a linha com números; A/B contra `fenced`.
+Custo esperado: `plain` tira os dois `lfence` (nuvem, 1 rodada: 24,3 para 13,4 ns por leitura); estatísticas ligadas: um `lock add` por callback.
+Lacunas locais decididas: `CoreTiming::GetGuestClockTicks` à parte (SVC e serviços usam `GetClockTicks`); só callbacks de 64 bits; 128 bits contam 2; exclusivas contam como escrita lenta.
+Parei por: fim da entrega.
+```
+
+- Linha (nível 1, grupo `perf`, depois de `Held write answers`): `Guest callbacks by core (draw-path-plan 19): core 0: counter reads {}/s, slow reads {}/s (cached pages {}/s, of them GPU-modified {}/s), slow writes {}/s, SVCs {}/s; core 1: ...; other threads: ...`. Onde: `arm_dynarmic_64.cpp` (`GetCNTPCT`, `MemoryRead*`, `MemoryWrite*`, `CallSVC`), `Memory::HandleRasterizerDownload`, `GPU::Impl::OnCPURead` (achou o que despejar). Desligado: uma carga e um desvio. "other threads" fica em 0.
+- Leitura lenta com fastmem (verificado): `memory.cpp:482-488` tira `Read` e `Write` da arena de **toda** página em cache (`use_reactive_flushing`, `settings.h:596`), não só a da GPU; `memory.cpp:510`, `page_table.h:103,112` a marcam sem ponteiro; a falta vai ao callback e, com `recompile_on_fastmem_failure` (`config.h:272`, padrão), `emit_x64_memory.cpp.inc:62-76` recompila a instrução sem fastmem; ela usa a tabela de páginas (`arm_dynarmic_64.cpp:229`), acha ponteiro nulo e chama o callback sempre. Hipótese: quase todas são de página em cache sem escrita da GPU.
