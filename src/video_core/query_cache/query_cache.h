@@ -29,6 +29,7 @@
 #include "video_core/query_cache/query_publication.h"
 #include "video_core/query_cache/query_stream.h"
 #include "video_core/query_cache/types.h"
+#include "video_core/quiet_pages.h"
 #include "video_core/accuracy_parts.h"
 #include "video_core/back_thread_stats.h"
 
@@ -340,6 +341,12 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
     auto [cont_addr, base] = gen_caching_indexing(cpu_addr);
     {
         std::scoped_lock lock(cache_mutex);
+        // docs/draw-path-plan.md 20.1: a registered query makes a write over its word do work (InvalidateRegion drops it), so
+        // the quiet bits of its page go, in the critical section that registers it (AnyQueryIn, the classification, takes the
+        // same mutex). The 16 bytes are the value and the timestamp of the report.
+        if (QuietPages* const quiet = SessionQuietPages()) {
+            quiet->Arm(cpu_addr, 16);
+        }
         auto it1 = cached_queries.try_emplace(cont_addr);
         auto& sub_container = it1.first->second;
         auto it_current = sub_container.find(base);
