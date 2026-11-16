@@ -551,6 +551,20 @@ TEST_CASE("Engine registry: classes by pointer, unknown when not bound", "[draw-
     CHECK(registry.Find(&c) == D::EngineClass::TwoD);
 }
 
+TEST_CASE("Engine registry fed by the bind for the MD mechanism with statistics off", "[draw-path-stats]") {
+    D::EngineRegistry<4> registry;
+    int engine3d = 0, other = 0;
+    // macro_memory_reads=drain, statistics off: nothing is noted (and nothing new runs).
+    CHECK_FALSE(D::NoteBoundEngine(registry, &other, D::EngineClass::Compute, false, false));
+    CHECK(registry.Find(&other) == D::EngineClass::Unknown);
+    // macro_memory_reads=snapshot, statistics off: the 3D engine is Maxwell3D (5 FPS bug: it was Unknown).
+    CHECK(D::NoteBoundEngine(registry, &engine3d, D::EngineClass::Maxwell3D, false, true));
+    CHECK(registry.Find(&engine3d) == D::EngineClass::Maxwell3D);
+    // Statistics at full, policy at drain: as before.
+    CHECK(D::NoteBoundEngine(registry, &other, D::EngineClass::Compute, true, false));
+    CHECK(registry.Find(&other) == D::EngineClass::Compute);
+}
+
 TEST_CASE("Method costs: net time, triggering entries and the dearest", "[draw-path-stats]") {
     D::MethodCosts costs;
     costs.Note(0x100, 50, 0);

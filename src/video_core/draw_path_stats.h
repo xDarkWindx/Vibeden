@@ -880,6 +880,19 @@ private:
     std::atomic<bool> full{};
 };
 
+/// Binds feed the registry for two readers: the statistics' ring by engine (full engine line) and the front's MD
+/// mechanism (macro_memory_reads=verify|snapshot, GpuSplit::NoteEngineSwitch). The second must not depend on statistics:
+/// without the registry every engine is Unknown and every snapshot is dropped. At drain with statistics off nothing runs.
+template <std::size_t Slots>
+inline bool NoteBoundEngine(EngineRegistry<Slots>& registry, const void* engine, EngineClass engine_class,
+                            bool engine_full_statistics, bool macro_md_runs) {
+    if (!engine_full_statistics && !macro_md_runs) {
+        return false;
+    }
+    registry.Note(engine, engine_class);
+    return true;
+}
+
 /// The ring's method entries by engine class ([0] method, [1] macro write, [2] multi-word), and their wall time.
 struct RingByEngine {
     std::array<std::array<std::uint64_t, 3>, EngineClassCount> entries{};

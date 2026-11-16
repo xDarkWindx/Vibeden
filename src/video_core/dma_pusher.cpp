@@ -31,9 +31,12 @@ namespace Tegra {
 
 void DmaPusher::NoteBoundEngine(const Engines::EngineInterface* engine, Engines::EngineTypes engine_type) {
     namespace BackStats = VideoCommon::BackStats;
-    // V10.7: only for the full line of the ring by engine (docs/speed-round.md V10.3 items 5 and 6).
-    if (!BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine,
-                           VideoCommon::BackStatsSelection::Level::Full)) {
+    // V10.7: the full line of the ring by engine, and the MD mechanism of the policy macro_memory_reads (draw-path-plan
+    // 14.3), which classifies engines by this registry with or without statistics.
+    const bool full_statistics = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine,
+                                                   VideoCommon::BackStatsSelection::Level::Full);
+    const bool md_runs = Core::Policy::Session().macro_memory_reads != Core::Policy::MacroMemoryReads::Drain;
+    if (!full_statistics && !md_runs) {
         return;
     }
     using VideoCommon::DrawPathStats::EngineClass;
@@ -55,7 +58,7 @@ void DmaPusher::NoteBoundEngine(const Engines::EngineInterface* engine, Engines:
     case Engines::EngineTypes::KeplerMemory:
         break;
     }
-    BackStats::engine_registry.Note(engine, engine_class);
+    VideoCommon::DrawPathStats::NoteBoundEngine(BackStats::engine_registry, engine, engine_class, full_statistics, md_runs);
 }
 
 constexpr u32 MacroRegistersStart = 0xE00;
