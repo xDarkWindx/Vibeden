@@ -31,6 +31,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/health.h"
 #include "video_core/mesh_stats.h"
+#include "video_core/quiet_pages.h"
 #include "video_core/shader_cache.h"
 #include "video_core/shader_environment.h"
 #include "video_core/texture_cache/util.h"
@@ -118,10 +119,15 @@ void ShaderCache::InvalidateRegions(std::span<const std::pair<DAddr, std::size_t
 
 bool ShaderCache::AnyEntryOnPages(std::span<const std::pair<DAddr, std::size_t>> sequences) {
     std::scoped_lock lock{invalidation_mutex};
+    // Entries marked for removal still wait for RemovePendingShaders, which every InvalidateRegion(s) runs: not quiet.
+    if (!marked_for_removal.empty()) {
+        return true;
+    }
     for (const auto& [addr, size] : sequences) {
         const u64 page_end = (addr + size + YUZU_PAGESIZE - 1) >> YUZU_PAGEBITS;
         for (u64 page = addr >> YUZU_PAGEBITS; page < page_end; ++page) {
-            if (invalidation_cache.contains(page)) {
+            // RemoveEntryFromInvalidationCache leaves the emptied vector of a page behind: no entry, no work.
+            if (const auto it = invalidation_cache.find(page); it != invalidation_cache.end() && !it->second.empty()) {
                 return true;
             }
         }
@@ -430,6 +436,13 @@ void ShaderCache::Register(std::unique_ptr<ShaderInfo> data, VAddr addr, size_t 
     std::scoped_lock lock{invalidation_mutex, lookup_mutex};
 
     const VAddr addr_end = addr + size;
+    // docs/draw-path-plan.md 20.1: an entry on these pages makes a write over them do work (InvalidatePagesInRegion drops it),
+    // so their quiet bits go, in the critical section that registers it (AnyEntryOnPages, the classification, takes the same
+    // mutex). This is where today's own window sits: the code was read by the environment before this call, and a write
+    // between that read and this registration finds no entry either way.
+    if (VideoCommon::QuietPages* const quiet = VideoCommon::SessionQuietPages()) {
+        quiet->Arm(addr, size);
+    }
     Entry* const entry = NewEntry(addr, addr_end, data.get());
 
     const u64 page_end = (addr_end + YUZU_PAGESIZE - 1) >> YUZU_PAGEBITS;
@@ -472,6 +485,7 @@ void ShaderCache::RemovePendingShaders() {
         lookup_cache.erase(it);
     }
     marked_for_removal.clear();
+    pending_removals.store(false, std::memory_order_seq_cst);
 
     if (!removed_shaders.empty()) {
         // Remove the given shaders from the cache
@@ -493,6 +507,7 @@ void ShaderCache::InvalidatePageEntries(std::vector<Entry*>& entries, VAddr addr
         UnmarkMemory(entry);
         RemoveEntryFromInvalidationCache(entry);
         marked_for_removal.push_back(entry);
+        pending_removals.store(true, std::memory_order_seq_cst);
     }
 }
 

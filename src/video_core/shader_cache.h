@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <map>
 #include <array>
 #include <memory>
@@ -89,6 +90,13 @@ public:
     /// docs/draw-path-plan.md 18.2 item 5, statistics only: whether a shader is cached on a page that the ranges touch
     /// (InvalidateRegions would look at its entries). Takes the invalidation lock; changes nothing.
     [[nodiscard]] bool AnyEntryOnPages(std::span<const std::pair<DAddr, std::size_t>> sequences);
+
+    /// docs/draw-path-plan.md 20.1: whether entries wait for RemovePendingShaders (OnCacheInvalidation marks them and leaves
+    /// the removal to the next InvalidateRegion(s), whatever range). A batch of quiet pages may skip InvalidateRegions only
+    /// when this is false. Any thread, no lock.
+    [[nodiscard]] bool HasPendingRemovals() const {
+        return pending_removals.load(std::memory_order_seq_cst);
+    }
 
     /// @brief Unmarks a memory region as cached and marks it for removal
     /// @param addr Start address of the CPU write operation
@@ -198,6 +206,8 @@ private:
     ::Common::unordered_map<u64, std::vector<Entry*>> invalidation_cache;
     std::vector<std::unique_ptr<ShaderInfo>> storage;
     std::vector<Entry*> marked_for_removal;
+    /// marked_for_removal is not empty; written under invalidation_mutex, read without it (HasPendingRemovals).
+    std::atomic<bool> pending_removals{false};
 
     /// Shaders whose environment could not be built (native dry run and lowering both failed). Without
     /// this every draw or dispatch analysed and lowered the same rejected shader again.
