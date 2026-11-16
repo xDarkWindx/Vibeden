@@ -9,7 +9,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 | --- | --- | --- |
 | alvo | `decidido` (provisório): ~44 FPS, ~22,5 ms, sobre o Fritchii a 37 FPS na captura de 2026-11-16 | 1 |
 | `draw_sides=split` | padrão no `dev` desde 2026-11-16 (imagem confirmada) | 5, passo 0 |
-| PD-1b, a thread auxiliar do draw | `aberto`: desenho fechado (`draw-path-plan.md` 26), a implementar | 5, passo 1 |
+| PD-1b, a thread auxiliar do draw | `entregue` no `dev` (`509b3cb2..29fa2f23`), opcional por `draw_sides=parallel`; falta o Windows | 5, passo 1; `draw-path-plan.md` 26.1 |
 | perfil de CPU sem estatísticas, nosso e do Fritchii | `aberto`: pedido ao usuário | 6 |
 | escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
 | esperas da placa (LW, AW) | `aberto`: sem desenho; agora do mesmo planejador (25.2) | 5, passo 4 |
@@ -148,7 +148,9 @@ Fritchii na sacada (37 FPS na captura). Em aberto, para a próxima rodada, num b
 3. **`cut` como padrão (25.2):** a folhagem do Ocarina com `cut` igual à do Fritchii? Sim ou não. Bananza no túnel
    com `gpu_written_lists=cut` e `EDEN_BACK_THREAD_STATS=1` (a linha `GPU-written command lists (15.13)`, trecho
    `cost path`, decide B1 ou B2) e uma partida sem `cut` para o custo. Pokopia com `cut`: abre e fica a 60 FPS?
-4. Quando PD-1b existir: `oot-s1` e `oot-s1` com `draw_sides=parallel`, na mesma sessão, com CSV.
+4. **PD-1b (`draw-path-plan.md` 26.1):** `oot-s1` e `oot-s1` com `draw_sides=parallel`, na mesma sessão, alternando,
+   com CSV; a imagem igual e sem travar; uma partida do FE (ASTC) com `parallel`. O padrão `split` tem de dar a mesma
+   imagem e o mesmo quadro de antes.
 
 Perfis (`vibeden.local.psd1`, um por partida; o Ocarina sempre com `gpu_written_lists=cut`):
 `oot-play` = só `cut` (com o `split`, padrão desde 25.1); `oot-split` = igual ao `oot-play` agora;
