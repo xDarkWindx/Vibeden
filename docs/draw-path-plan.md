@@ -27,6 +27,7 @@ As versões anteriores das seções 2 a 7, 9 e 10 estão em `history/draw-path-p
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
 | PD | o draw em paralelo: lados de textura e de buffer (PD-0 medida, PD-1), estado como dado (ST-1), pacote de draw (PD-2) | `em desenho` (24); PD-0 é o primeiro passo | 24 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
+| RR1 | escritas de registrador 1 (`ring_shortcuts`): macro sem efeito pelo caminho curto; palavra de uniforme com tradução guardada e sem acumular página quieta; report sem alocação (captura de 56 bytes) | `entregue` (23.1); A/B contra `off` e `self-check disagreements 0` devidos no Windows | 23, 23.1 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -544,6 +545,25 @@ flags e dois `switch`, mesmo quando o método não executa nada; as escritas for
 **Tamanho do problema:** sem draws e sem dispatches o quadro ainda tem 19,5 ms (22). Os cortes listados aqui e em
 20 somam uns 8 a 10 ms de 45. Para passar muito de 30 FPS nesta cena o preparo de draw (17 ms) precisa da reescrita
 em paralelo; 60 FPS aqui não sai de uma lista de cortes.
+
+### 23.1 Relato: RR1, três cortes nas escritas de registrador (codador, 2026-11-16; `cf394818..abf2feb6`)
+
+```text
+Item: RR1. Commits: `cf394818..abf2feb6` (6 de código e teste, 1 de docs). Relato: `draw-path-plan.md` 23.1.
+Harnesses: frame-stats 211 casos/140.498 asserções (O2, TSan, ASan); policy 87 casos (O2, ASan); cq-harness 6 binários, `front_method_class` 2 casos; back-stats 26, 1 falha de base (PrepareCounter).
+Mutações: ring-shortcuts 29 de 29 derrubadas (2 equivalentes fora da lista); policy 4 de 4; controles 0. Mutação do teste congelado de máscara: derrubada.
+msvc-check: 18 file(s): 18 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: gpu_split.cpp, maxwell_3d.cpp, memory_manager.cpp, vk_rasterizer.cpp, back_thread_stats.cpp, query_cache.h (instanciado e conferido pelo msvc-check em vk_query_cache.cpp).
+Só o Windows confirma: `self-check disagreements 0` com EDEN_BACK_THREAD_STATS=3; imagem e uniformes iguais a `off`; FPS e `Ring shortcuts` contra `off`.
+Custo esperado: menos trabalho por escrita de macro e de uniforme; extra por palavra de uniforme: leitura de geração, um virtual e `AllQuiet`; medida falta.
+Lacunas locais decididas: memo guarda o endereço de dispositivo, não o ponteiro; virtual `QuietCommandWrite` no rasterizador.
+Parei por: fim da entrega.
+```
+
+- **Item 1, equivalência:** `Maxwell3D::CallMethod` abaixo de `0xE00` (`NUM_REGS`) = `ProcessShadowRam` + `ProcessDirtyRegisters` + `ProcessMethodCall`; `ConsumeSinkImpl` faz os dois primeiros por modo (Track e TrackWithFilter gravam a sombra, Replay lê, o resto passa o valor) e `shadow_ram_control` é executável, logo não muda no meio. Os rótulos de `ProcessMethodCall` e de `DrawManager::ProcessMethodCall` estão todos em `IsMethodExecutable` (`front_method_class.cpp`, cópia congelada); `topology_override` é executável sem rótulo. Contadores D3 e `MacroWriteScope` ficam (mesma função e mesmo escopo). Nenhum rótulo toca `native_execution_failed`: a escrita não falha, e `ClearNativeFailures` já não rodava em escrita de macro. Só o 3D (a frente marca; a trás confere a máscara e `method < NUM_REGS`). Aplicada na hora, não no `method_sink`: o sink é consumido antes (ordem) e o D3 mantém a origem de macro. Única diferença: o `ASSERT(executing_macro)` de CallMethod (depuração; a trás tem 0 com macros na frente).
+- **Item 2:** `WriteBlockCached` por chamada: `WriteBlockImpl` sem invalidar (ponteiro de `GetPointer` e `memcpy`; página grande não contínua usa `WriteBlockUnsafe`; página sem mapa é pulada), `accumulator.Add`, e com `Probes(held, full)` as marcas `flush_origins` e `NoteAddition`. Mantidos: o `NoteUnifiedMemoryWrite` (fica em `ProcessCBMultiData`) e as marcas ao acumular; ao pular, nada é marcado (marca sem lote sujaria o próximo). Threads: costura em `CallMultiMethod`, `CallMethod` e o HLE `ClearConstBuffer`, sempre na thread que aplica comandos (trás com o split, GPU sem); a frente roda só `FrontWrite`. Escrita que cruza página, página sem host ou sem mapa: o caminho de antes. Hipótese: pular na escrita e não no flush é equivalente (ordem de 20.1).
+- **Item 3, achado (leitura, sem medida):** por report: `std::function` de captura ~80 bytes (aloca em qualquer biblioteca), `GpuToCpuAddress`, dois `GetPointer`, `cache_mutex` com `Arm` (época e limpa) e `insert_or_assign` num mapa de mapas (alocação do nó), fila de `std::deque<std::function>` do gerenciador de cercas e depois a execução sob `cache_mutex`. Feito: captura de 56 bytes (`static_assert`), que a MSVC guarda sem alocar (hipótese: a biblioteca não está na nuvem); com libstdc++ ainda aloca. Não feito (muda dono ou ordem): o mapa de consultas registradas e o tipo da fila.
+- **Linha:** `Ring shortcuts (draw-path-plan 23): macro writes to methods that execute nothing, short path {n}/s, full path {n}/s; constant buffer words, short write {n}/s (translation memo hit {p}%, left out of the accumulator {p}%), path of before {n}/s; self-check of the left out: {k} classified, disagreements {d} (must be 0), raced with an arming {r}; reports with the compact capture {n}/s` (`: off` com a política desligada).
 
 ## 24. A reescrita: o draw em paralelo (planejador, 2026-11-16; decisão do usuário: "pode partir pra reescrita"; desenho de contrato, revisão em lote)
 
