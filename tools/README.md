@@ -18,7 +18,8 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   of the draw path measure (`video_core/draw_path_stats.h`, `docs/speed-round.md` V10.3), and `macro-read-mutants.sh`: the simulation of the macro memory reads and its line
   (`video_core/macro_read_sim.h`, `docs/draw-path-plan.md` 14.1), and `macro-read-md-mutants.sh`: the MD mechanism and the Tracker
   (`video_core/macro_read_md.h`, `macro_read_sim.h`, `docs/draw-path-plan.md` 14.3), and `gpu-wait-mutants.sh`: the GPU wait counters and their line
-  (`video_core/gpu_wait_origins.h`, `docs/draw-path-plan.md` 13). `native-shader-harness/ir_suite.sh` with `NATIVE_IR_VIDEO_ENV=1` also links
+  (`video_core/gpu_wait_origins.h`, `docs/draw-path-plan.md` 13). `unified-memory-mutants.sh`: the UM-1 eligibility decision, its page table and its line
+  (`video_core/unified_memory_eligibility.h`, `docs/unified-memory-plan.md` 4.2). `native-shader-harness/ir_suite.sh` with `NATIVE_IR_VIDEO_ENV=1` also links
   `video_core/shader_environment.cpp`, for the cases that write and read that file (`[pipeline-cache-file]`).
 - Per-item harnesses: `query-segments-harness`, `query-publication-harness`, `storage-cache-harness`,
   `command-list-harness`, `memory-tracker-harness`, `address-arbiter-harness`, `nx2-audio-harness`, `audio-sink-harness`, `hwacod-harness`, `sparse-vector-harness`,
