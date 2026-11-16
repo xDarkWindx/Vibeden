@@ -1072,3 +1072,68 @@ Parei por: fim da entrega; item 3 por falta de prova.
 2. Pelo que o piso mostrar: jogo (RF, relógio já entregue, SVCs), frente, ou trás sem draw (ID).
 3. P3, as ~11 esperas síncronas da placa por quadro: precisa saber o que cada uma entrega (linha
    `Acquire fence waits`: 11,6 MB/s de downloads de buffer) antes de desenhar.
+
+<!-- moved from docs/draw-path-plan.md -->
+
+## 19. Rodada dos tetos (planejador, 2026-11-16; `dev` `8ed8b124`; `logs/2026-11-16-tetos-8ed8b12/`; uma partida de cada, capturas do usuário, ruído de ±1 FPS)
+
+| Ocarina, sacada, sem estatísticas | FPS | Quadro |
+| --- | --- | --- |
+| padrões antigos (`drain`, `lock`, atalhos desligados) | 23 | 43,1 ms |
+| padrões novos | 24 | 42,4 ms |
+| `diag_skip=draw-calls` e `=draws` (o mesmo nos dois, relato do usuário) | 30 | 33,3 ms |
+| `diag_skip=draws-dispatches` | 35 | 27,8 ms |
+
+FE na praça: 25 FPS (39,7 ms) nos padrões antigos, 28 (35,7 ms) nos novos; o jogo limita em 30.
+
+Partida `055831` (nível completo, 16,8 FPS): MD responde 20,2 de 21,8 mil leituras/s sem dreno (faltas 1,6 mil/s,
+1,4 mil por escritor sem faixa ou espera de host); `Draw shortcuts` 0 diferenças (chave 32,8 mil/s, índice 25,6
+mil/s, reescala 37,2 mil/s de 51 mil draws/s); ID-0: 100,0% dos 60 mil lotes/s de `FlushCaching` e 98,7% das 177
+mil invalidações/s de upload inline não mudam nada; esperas de GPU fora da trás 234 ms/s (fence 177, `Finish` 57);
+frente esperando a trás 468 ms/s em 5,1 mil drenos/s; trás ociosa 25,8%; frente esperando o jogo 0.
+
+**Leitura (os dois primeiros pontos e o piso caíram: ver a retirada em 21):**
+- **O preparo do draw na trás não está no caminho crítico.** Tirar só a chamada de draw dá o mesmo que tirar o draw
+  inteiro. **Retirada:** a parede P2 de 16 ("trabalho da trás de 32 para 14 ms") e a rota de 17 e 18.3 por cortes
+  no draw (DS, RT, metades em paralelo, uniforme direto) não compram quadro nesta cena; ficam como economia de CPU.
+- **A placa executando os draws custa ~9 ms do quadro** (43 → 33): o quadro espera a placa de forma síncrona,
+  ~11 vezes (P3 de 16, maior do que eu tinha estimado). A causa provável é o jogo desenhar por listas que a GPU
+  escreve: a frente precisa ler de volta o que o compute produziu para saber o que desenhar (hipótese).
+- **Os dispatches custam ~5,5 ms** (33 → 28).
+- **O piso é 27,8 ms (36 FPS) com todo o trabalho de GPU fora.** É frente, trás sem draw e jogo; a rodada não diz
+  qual. Com o piso acima de 16,6 ms, **60 FPS nesta cena não saem só do caminho de GPU**.
+- **MD funciona e rendeu ~1 FPS:** a espera total da frente não caiu, porque os pontos de sincronização que
+  sobraram (acquire de semáforo, 1,9 mil/s) esperam o mesmo trabalho da trás.
+- **UM-1:** uniforme rápido elegível em 82,3% dos bindings; o risco de H3 de 15,5% é quase todo colisão da tabela
+  (4.451 páginas por quadro), então H3 segue sem resposta. Vértice 83,7%, índice 97,0%, storage nativo 1,1%.
+
+**O que vale agora:** (1) ID, certo pelo ID-0, que também tira trava das threads do jogo; (2) saber o que compõe o
+piso: partidas `diag_skip` com estatísticas no nível 1 e contadores na thread do jogo (leituras de relógio e de
+memória pelo caminho lento); (3) as esperas síncronas da placa (P3).
+
+### 19.1 Relato: `guest_counter_read` e contadores dos callbacks (codador, 2026-11-16; `98cd520f..818de049`)
+
+```text
+Item: 19 (2) e relógio do jogo. Commits: `98cd520f`, `10124605`, `a3b3880d`, `fd569cc6`, `818de049` + este (docs).
+Harnesses: policy 82 casos/1.297; wall-clock 3/1.400.004; back-stats 26, 1 falha de base (PrepareCounter, igual a `3bd959db`).
+Mutações: 31 derrubadas (policy 10, back-stats 16, wall-clock 5), controles 0.
+msvc-check: 16 file(s): 14 checked, 0 partial, 2 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `arm_dynarmic_64.cpp`, `dynarmic_cp15.cpp`; `core_timing.cpp` (caso novo incluso) e `gpu.cpp` só no build integrado.
+Só o Windows confirma: sem anomalia de tempo com `plain`; a linha com números; A/B contra `fenced`.
+Custo esperado: `plain` tira os dois `lfence` (nuvem, 1 rodada: 24,3 para 13,4 ns por leitura); estatísticas ligadas: um `lock add` por callback.
+Lacunas locais decididas: `CoreTiming::GetGuestClockTicks` à parte (SVC e serviços usam `GetClockTicks`); só callbacks de 64 bits; 128 bits contam 2; exclusivas contam como escrita lenta.
+Parei por: fim da entrega.
+```
+
+- Linha (nível 1, grupo `perf`, depois de `Held write answers`): `Guest callbacks by core (draw-path-plan 19): core 0: counter reads {}/s, slow reads {}/s (cached pages {}/s, of them GPU-modified {}/s), slow writes {}/s, SVCs {}/s; core 1: ...; other threads: ...`. Onde: `arm_dynarmic_64.cpp` (`GetCNTPCT`, `MemoryRead*`, `MemoryWrite*`, `CallSVC`), `Memory::HandleRasterizerDownload`, `GPU::Impl::OnCPURead` (achou o que despejar). Desligado: uma carga e um desvio. "other threads" fica em 0.
+- Leitura lenta com fastmem (verificado): `memory.cpp:482-488` tira `Read` e `Write` da arena de **toda** página em cache (`use_reactive_flushing`, `settings.h:596`), não só a da GPU; `memory.cpp:510`, `page_table.h:103,112` a marcam sem ponteiro; a falta vai ao callback e, com `recompile_on_fastmem_failure` (`config.h:272`, padrão), `emit_x64_memory.cpp.inc:62-76` recompila a instrução sem fastmem; ela usa a tabela de páginas (`arm_dynarmic_64.cpp:229`), acha ponteiro nulo e chama o callback sempre. Hipótese: quase todas são de página em cache sem escrita da GPU.
+
+### 20.2 RF: leitura do jogo em página de cache (`encerrado`, 2026-11-16)
+
+Com `use_reactive_flushing` (padrão ligado), toda página com cópia em cache da GPU perde leitura e escrita no
+fastmem (`memory.cpp`, verificado), e a instrução que falha vai para o callback para sempre. **Medido (21):** com a
+opção desligada o Ocarina cai de 27 para 20 FPS e a imagem estoura (o brilho lê dado velho). E as leituras lentas do
+núcleo 0 são um laço de espera: 8,0 milhões por segundo, uma leitura de relógio para cada, nenhuma em página que a
+GPU modificou. Torná-las baratas só faria o laço girar mais. **Retirada:** a hipótese de 19 e de `settings-audit.md`
+de que desligar a opção renderia. Não há item aqui.
+
