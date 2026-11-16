@@ -238,6 +238,11 @@ public:
     /// would mark an image, that is, an image lies there that is not CPU-modified yet. Changes nothing.
     [[nodiscard]] bool WriteMemoryWouldMark(DAddr cpu_addr, size_t size);
 
+    /// docs/draw-path-plan.md 20.1 (quiet_invalidations), under the cache lock: the pages the image occupies (its map views,
+    /// the segments of a sparse one) stop being quiet. Called BEFORE the image loses CpuModified (RefreshContents reads guest
+    /// memory right after) and when it is registered. Nothing with the policy off.
+    void ArmQuietPages(ImageId image_id, const ImageBase& image);
+
     /// Download contents of host images to guest memory in a region
     void DownloadMemory(DAddr cpu_addr, size_t size);
 

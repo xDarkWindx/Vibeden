@@ -33,6 +33,7 @@
 #include "video_core/texture_cache/lookup_memo.h"
 #include "video_core/texture_cache/samples_helper.h"
 #include "video_core/texture_cache/texture_cache_base.h"
+#include "video_core/quiet_pages.h"
 #include "video_core/texture_cache/util.h"
 #include "video_core/texture_cache/upload_staging.h"
 #include "video_core/texture_cache/view_null_reason.h"
@@ -739,6 +740,28 @@ bool TextureCache<P>::WriteMemoryWouldMark(DAddr cpu_addr, size_t size) {
 }
 
 template <class P>
+void TextureCache<P>::ArmQuietPages(ImageId image_id, const ImageBase& image) {
+    QuietPages* const quiet = SessionQuietPages();
+    if (quiet == nullptr) {
+        return;
+    }
+    if (False(image.flags & ImageFlagBits::Sparse)) {
+        quiet->Arm(image.cpu_addr, image.guest_size_bytes);
+        return;
+    }
+    // The pages of a sparse image are its segments (RegisterImage), not one range from cpu_addr.
+    const auto it = sparse_views.find(image_id);
+    if (it == sparse_views.end()) {
+        quiet->Arm(image.cpu_addr, image.guest_size_bytes);
+        return;
+    }
+    for (const ImageMapId map_id : it->second) {
+        const ImageMapView& map = slot_map_views[map_id];
+        quiet->Arm(map.cpu_addr, map.size);
+    }
+}
+
+template <class P>
 bool TextureCache<P>::IsDownloadable(const ImageBase& image) const noexcept {
     if (!image.IsSafeGpuCopy()) {
         return false;
@@ -1325,6 +1348,8 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
         return;
     }
 
+    // docs/draw-path-plan.md 20.1: the pages stop being quiet before the contents are read from guest memory below.
+    ArmQuietPages(image_id, image);
     image.flags &= ~ImageFlagBits::CpuModified;
     // Statistics (P8): from here on the refresh does work. The test above is the path of a hit and has no stamp.
     const ResolveStats::Scope scope{ResolveStats::Upload};
@@ -2157,6 +2182,7 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         // call the MSAA branch of RefreshContents makes), so that the rescale that may come before the clear or the
         // copy is recorded copies from a valid, if undefined, image. The decision is of this instant only; nothing is
         // kept on the image.
+        ArmQuietPages(new_image_id, new_image); // docs/draw-path-plan.md 20.1, as in RefreshContents
         new_image.flags &= ~ImageFlagBits::CpuModified;
         TrackImage(new_image, new_image_id);
         runtime.TransitionImageLayout(new_image);
@@ -2714,6 +2740,12 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
                "Trying to register an already registered image");
     image.flags |= ImageFlagBits::Registered;
     ++bank_generation; // New image: overlaps and aliases of existing images may have changed
+    // docs/draw-path-plan.md 20.1: an image starts CpuModified, which is quiet, so this changes nothing today; it keeps the
+    // bits honest should an image ever be registered in another state. Under the cache lock; a sparse image arms its
+    // segments below.
+    if (QuietPages* const quiet = SessionQuietPages(); quiet != nullptr && False(image.flags & ImageFlagBits::Sparse)) {
+        quiet->Arm(image.cpu_addr, image.guest_size_bytes);
+    }
     u64 tentative_size = (std::max)(image.guest_size_bytes, image.unswizzled_size_bytes);
     if ((IsPixelFormatASTC(image.info.format) &&
          True(image.flags & ImageFlagBits::AcceleratedUpload)) ||
@@ -2737,6 +2769,9 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
     boost::container::small_vector<ImageViewId, 16> sparse_maps;
     ForEachSparseSegment(
         image, [this, image_id, &sparse_maps](GPUVAddr gpu_addr, DAddr cpu_addr, size_t size) {
+            if (QuietPages* const quiet = SessionQuietPages()) {
+                quiet->Arm(cpu_addr, size); // docs/draw-path-plan.md 20.1
+            }
             auto map_id = slot_map_views.insert(gpu_addr, cpu_addr, size, image_id);
             ForEachCPUPage(cpu_addr, size,
                            [this, map_id](u64 page) { page_table[page].push_back(map_id); });
@@ -3112,6 +3147,9 @@ template <class P>
 void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool invalidate) {
     Image& image = slot_images[image_id];
     if (invalidate) {
+        if (True(image.flags & ImageFlagBits::CpuModified)) {
+            ArmQuietPages(image_id, image); // docs/draw-path-plan.md 20.1, as in RefreshContents
+        }
         image.flags &= ~(ImageFlagBits::CpuModified | ImageFlagBits::GpuModified);
         if (False(image.flags & ImageFlagBits::Tracked)) {
             TrackImage(image, image_id);
