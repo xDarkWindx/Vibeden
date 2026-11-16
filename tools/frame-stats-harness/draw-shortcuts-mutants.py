@@ -81,7 +81,7 @@ MUTATIONS = {
     "judge-none-is-disagree": ("    if (first == FirstChange::None) {\n        return BitsVerdict::Agree;", "    if (first == FirstChange::Count) {\n        return BitsVerdict::Agree;"),
     "verdict-notasked-counted": ("    if (verdict == BitsVerdict::NotAsked) {\n        return;\n    }\n", ""),
     "verdict-raced-counted-as-disagreed": ("    } else if (verdict == BitsVerdict::Raced) {\n        Detail::Add(counters.raced, 1);", "    } else if (verdict == BitsVerdict::Raced) {\n        Detail::Add(counters.disagreed, 1);"),
-    "verdict-kind-ignored": ("Detail::Add(counters.bits_quiet[static_cast<std::size_t>(kind)], 1);", "Detail::Add(counters.bits_quiet[0], 1);"),
+    "verdict-kind-ignored": ("Detail::Add(counters.bits_quiet[static_cast<std::size_t>(kind)], 1);", "Detail::Add(counters.bits_quiet[static_cast<std::size_t>(kind) * 0], 1);"),
     "take-keeps-raced": ("    totals.raced = Detail::Take(counters.raced);", "    totals.raced = counters.raced.load();"),
     "line-bits-off-ignored": ("    if (!t.bits_on) {\n        return line + \"; quiet bits (draw-path-plan 20.1): off\";\n    }\n", ""),
     "line-set-and-cleared-swapped": ("\"; bits set \" + rate(t.bits_set) +\n            \", cleared by arming \" + rate(t.bits_cleared)", "\"; bits set \" + rate(t.bits_cleared) +\n            \", cleared by arming \" + rate(t.bits_set)"),

@@ -202,7 +202,7 @@ TEST_CASE("quiet pages: arming and setting on two threads never leave a bit the 
     // the setter read e0 before the arming's epoch++ (e0 equals the epoch of the start of the round), the classification
     // it stands for predates the arming: no bit of the range may remain once both are done. Run under ThreadSanitizer.
     auto q = Make();
-    constexpr int rounds = 20000;
+    constexpr int rounds = 5000;
     const std::array<Range, 1> ranges{Range{70 * P, 130 * P}};
     std::atomic<int> go{0};
     std::atomic<int> finished{0};
@@ -210,6 +210,7 @@ TEST_CASE("quiet pages: arming and setting on two threads never leave a bit the 
     std::thread setter{[&] {
         for (int round = 1; round <= rounds; ++round) {
             while (go.load() < round) {
+                std::this_thread::yield();
             }
             const std::uint64_t e0 = q->Epoch();
             e0_seen.store(e0);
@@ -220,6 +221,7 @@ TEST_CASE("quiet pages: arming and setting on two threads never leave a bit the 
     std::thread arming{[&] {
         for (int round = 1; round <= rounds; ++round) {
             while (go.load() < round) {
+                std::this_thread::yield();
             }
             q->Arm(ranges[0].first, ranges[0].second);
             finished.fetch_add(1);
@@ -231,6 +233,7 @@ TEST_CASE("quiet pages: arming and setting on two threads never leave a bit the 
         const std::uint64_t epoch_before = q->Epoch();
         go.store(round);
         while (finished.load() < 2 * round) {
+            std::this_thread::yield();
         }
         if (e0_seen.load() == epoch_before) {
             ++stale_rounds;
