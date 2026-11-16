@@ -36,6 +36,10 @@ namespace Core {
 class System;
 } // namespace Core
 
+namespace VideoCommon::RingShortcuts {
+class TranslationMemo;
+}
+
 namespace Tegra {
 
 class MemoryManager final {
@@ -123,6 +127,13 @@ public:
     void ReadBlockUnsafe(GPUVAddr gpu_src_addr, void* dest_buffer, std::size_t size) const;
     void WriteBlockUnsafe(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size);
     void WriteBlockCached(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size);
+    /// docs/draw-path-plan.md 23 (RR1 item 2): WriteBlockCached for a write that lies inside one 4 KiB page, with the
+    /// translation of that page kept in `memo` (the engine's, used by one thread) and, when `quiet_skip`, the range left out
+    /// of the accumulator if RasterizerInterface::QuietCommandWrite says no cache needs it. Returns false with nothing
+    /// written when the memo path does not apply (the write crosses a page, the page is not mapped to a host pointer): the
+    /// caller then calls WriteBlockCached, which does what it always did.
+    [[nodiscard]] bool WriteBlockCachedMemo(VideoCommon::RingShortcuts::TranslationMemo& memo, GPUVAddr gpu_dest_addr,
+                                            const void* src_buffer, std::size_t size, bool quiet_skip);
 
     /**
      * Checks if a gpu region can be simply read with a pointer.
@@ -193,6 +204,9 @@ private:
     std::unique_ptr<std::shared_mutex> command_map_mutex;
     template <typename FuncMapped, typename FuncReserved, typename FuncUnmapped>
     inline void MemoryOperation(GPUVAddr gpu_src_addr, std::size_t size, bool is_big_page, FuncMapped&& func_mapped, FuncReserved&& func_reserved, FuncUnmapped&& func_unmapped) const;
+
+    /// What WriteBlockCached does after the copy: the range joins the accumulator, with the statistics marks of its origin.
+    void AccumulateCommandWrite(GPUVAddr gpu_addr, std::size_t size);
 
     void ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std::size_t size, VideoCommon::CacheType which, bool unsafe) const;
     void WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size, VideoCommon::CacheType which, bool unsafe);

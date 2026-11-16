@@ -43,6 +43,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/diag_skip.h"
 #include "video_core/draw_shortcuts.h"
+#include "video_core/ring_shortcuts.h"
 #include "video_core/quiet_pages.h"
 #include "video_core/health.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
@@ -1523,6 +1524,61 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
         query_cache.InvalidateRegion(addr, size);
     }
     pipeline_cache.InvalidateRegions(sequences);
+}
+
+bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {
+    // docs/draw-path-plan.md 23 (RR1 item 2): the reader of InnerInvalidation, asked at the write instead of at the flush: the
+    // quiet bit of every page of the range and no shader entry waiting for its removal. The guest words were written before
+    // this call, and AllQuiet fences before it looks (the order of 20.1). The map is null with quiet_invalidations=off.
+    VideoCommon::QuietPages* const quiet_pages = VideoCommon::SessionQuietPages();
+    if (quiet_pages == nullptr) {
+        return false;
+    }
+    const auto bits_say_quiet = [&] {
+        return VideoCommon::RingShortcuts::MaySkipAccumulator(
+            true, [&] { return quiet_pages->AllQuiet(addr, size); }, [&] { return pipeline_cache.HasPendingRemovals(); });
+    };
+    if (!bits_say_quiet()) {
+        return false;
+    }
+    if (!VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                        VideoCommon::BackStatsSelection::Level::Full)) {
+        return true;
+    }
+    // The self-check (declared interference of the statistics: these queries and their locks): what each cache would find in
+    // the pages of the range, asked without telling any of them, as InnerInvalidation's classification does it.
+    const auto [page_addr, page_size] = PageRange(addr, size);
+    VideoCommon::DrawShortcuts::QuietProbe quiet{};
+    {
+        std::scoped_lock lock{texture_cache.mutex};
+        quiet.image = texture_cache.WriteMemoryWouldMark(page_addr, page_size);
+    }
+    {
+        std::scoped_lock lock{buffer_cache.mutex};
+        const auto impact = buffer_cache.ClassifyWrite(page_addr, page_size);
+        quiet.buffer_gpu_modified = impact == BufferCache::WriteImpact::GpuModified;
+        quiet.buffer_armed = impact == BufferCache::WriteImpact::Armed;
+    }
+    quiet.query = query_cache.AnyQueryIn(page_addr, page_size);
+    const std::pair<DAddr, std::size_t> range{addr, size};
+    quiet.shader = pipeline_cache.AnyEntryOnPages(std::span{&range, 1});
+    const auto first = VideoCommon::DrawShortcuts::ClassifyQuiet(quiet);
+    const auto verdict = VideoCommon::DrawShortcuts::JudgeQuietBits(
+        true, first, first != VideoCommon::DrawShortcuts::FirstChange::None && bits_say_quiet());
+    VideoCommon::RingShortcuts::NoteConstBufferVerdict(VideoCommon::BackStats::shared.ring_shortcuts, verdict);
+    if (verdict == VideoCommon::DrawShortcuts::BitsVerdict::Disagree) {
+        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(Render_Vulkan,
+                      "[RingShortcuts] self-check disagreement (constant buffer word): the quiet bits called {:#x} ({} bytes) "
+                      "quiet and the locked classification found {}; the range is accumulated and the bits of its pages are "
+                      "cleared (disagreements in this session: {}; docs/draw-path-plan.md 23; back with "
+                      "EDEN_POLICY=ring_shortcuts=off)",
+                      addr, size, VideoCommon::DrawShortcuts::FirstChangeName(first), note.total);
+        }
+        quiet_pages->Arm(addr, size);
+    }
+    return first == VideoCommon::DrawShortcuts::FirstChange::None;
 }
 
 void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> writes) {

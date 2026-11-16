@@ -107,6 +107,7 @@ public:
     void InvalidateRegion(DAddr addr, u64 size,
                           VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     void InnerInvalidation(std::span<const std::pair<DAddr, std::size_t>> sequences) override;
+    [[nodiscard]] bool QuietCommandWrite(DAddr addr, std::size_t size) override;
     void OnCacheInvalidation(DAddr addr, u64 size) override;
     void OnCachedWrite(DAddr addr, u64 size) override;
     void OnCachedWrites(std::span<const std::pair<DAddr, u64>> writes) override;

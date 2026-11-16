@@ -150,6 +150,14 @@ public:
         }
     }
 
+    /// docs/draw-path-plan.md 23 (RR1 item 2): called after a command (a constant buffer word) wrote guest memory in
+    /// [addr, addr + size), instead of leaving the range to the next InnerInvalidation. True: no cache needs to be told, the
+    /// range is not accumulated. False (the default, and always for a backend without quiet pages): the caller accumulates it.
+    /// Any thread, no lock held by the caller.
+    [[nodiscard]] virtual bool QuietCommandWrite([[maybe_unused]] DAddr addr, [[maybe_unused]] std::size_t size) {
+        return false;
+    }
+
     /// Notify rasterizer that any caches of the specified region are desync with guest
     virtual void OnCacheInvalidation(PAddr addr, u64 size) = 0;
 

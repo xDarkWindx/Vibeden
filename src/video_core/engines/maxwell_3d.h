@@ -21,12 +21,14 @@
 #include "common/common_types.h"
 #include "common/math_util.h"
 #include "video_core/engines/const_buffer_info.h"
+#include "core/policy_registry.h"
 #include "video_core/engines/engine_interface.h"
 #include "video_core/draw_end_outcomes.h"
 #include "video_core/engines/engine_upload.h"
 #include "video_core/gpu.h"
 #include "video_core/macro.h"
 #include "video_core/native_root_table.h"
+#include "video_core/ring_shortcuts.h"
 #include "video_core/textures/texture.h"
 #include "video_core/engines/maxwell_3d.h"
 
@@ -3374,6 +3376,10 @@ private:
     void FinishFrontMacro(Core::System& system);
     std::unique_ptr<FrontState> front;
     bool front_macros{}; ///< The front owns the macro code and bindings (the back skips them)
+    /// docs/draw-path-plan.md 23 (RR1 item 2): policy ring_shortcuts (read once), and the translation of the page the
+    /// constant buffer is being written to. Used only by the thread that applies the engine's commands.
+    bool ring_shortcuts_on{Core::Policy::Session().ring_shortcuts_on};
+    VideoCommon::RingShortcuts::TranslationMemo cb_memo;
 };
 
 #define ASSERT_REG_POSITION(field_name, position)                                                  \

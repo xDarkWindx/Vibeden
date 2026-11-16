@@ -18,6 +18,7 @@
 #include "video_core/guest_memory.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/invalidation_accumulator.h"
+#include "video_core/ring_shortcuts.h"
 #include "video_core/memory_manager.h"
 #include "video_core/list_diag/cmd.h"
 #include "video_core/rasterizer_interface.h"
@@ -561,7 +562,11 @@ bool FlushBatchProbes() {
 
 void MemoryManager::WriteBlockCached(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size) {
     WriteBlockImpl(gpu_dest_addr, src_buffer, size, VideoCommon::CacheType::None, true);
-    accumulator.Add(gpu_dest_addr, size);
+    AccumulateCommandWrite(gpu_dest_addr, size);
+}
+
+void MemoryManager::AccumulateCommandWrite(GPUVAddr gpu_addr, std::size_t size) {
+    accumulator.Add(gpu_addr, size);
     if (FlushBatchProbes()) {
         // V10.3 item 4 (docs/speed-round.md): a constant buffer upload (Maxwell3D::ProcessCBMultiData) of one word or
         // of several.
@@ -569,6 +574,52 @@ void MemoryManager::WriteBlockCached(GPUVAddr gpu_dest_addr, const void* src_buf
         flush_origins |= origin;
         VideoCommon::DrawPathStats::NoteAddition(VideoCommon::BackStats::shared.flush_batches, origin);
     }
+}
+
+bool MemoryManager::WriteBlockCachedMemo(VideoCommon::RingShortcuts::TranslationMemo& memo, GPUVAddr gpu_dest_addr,
+                                         const void* src_buffer, std::size_t size, bool quiet_skip) {
+    namespace RS = VideoCommon::RingShortcuts;
+    // The memo speaks for 4 KiB of the GPU address space: it needs a page table at least that fine, and a write inside one
+    // of those pages (a write across two takes the path of before, which splits it by page).
+    const GPUVAddr last = gpu_dest_addr + size - 1;
+    const bool probes = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                                       VideoCommon::BackStatsSelection::Level::Full);
+    if (page_bits < RS::TranslationMemo::PageBits || size == 0 || last < gpu_dest_addr ||
+        (gpu_dest_addr >> RS::TranslationMemo::PageBits) != (last >> RS::TranslationMemo::PageBits)) {
+        if (probes) {
+            RS::NoteConstBufferFallback(VideoCommon::BackStats::shared.ring_shortcuts);
+        }
+        return false;
+    }
+    // map_generation.h, reader protocol: the generation is read BEFORE the table.
+    const u64 generation = CommandMapGeneration();
+    std::optional<u64> dev_addr = memo.Lookup(gpu_dest_addr, size, generation);
+    const bool memo_hit = dev_addr.has_value();
+    if (!memo_hit) {
+        const std::optional<DAddr> translated = GpuToCpuAddress(gpu_dest_addr);
+        if (translated) {
+            memo.Fill(gpu_dest_addr, *translated, generation);
+            dev_addr = *translated;
+        }
+    }
+    // The pointer is asked again for every write: the device-to-host mapping has no generation, only the GPU page table does.
+    u8* const host = dev_addr ? memory.GetPointer<u8>(*dev_addr) : nullptr;
+    if (host == nullptr) {
+        if (probes) {
+            RS::NoteConstBufferFallback(VideoCommon::BackStats::shared.ring_shortcuts);
+        }
+        return false;
+    }
+    std::memcpy(host, src_buffer, size);
+    // Write first, then ask the bits (the order of draw-path-plan.md 20.1; the rasterizer fences).
+    const bool left_out = quiet_skip && rasterizer != nullptr && rasterizer->QuietCommandWrite(*dev_addr, size);
+    if (!left_out) {
+        AccumulateCommandWrite(gpu_dest_addr, size);
+    }
+    if (probes) {
+        RS::NoteConstBufferWrite(VideoCommon::BackStats::shared.ring_shortcuts, memo_hit, left_out);
+    }
+    return true;
 }
 
 void MemoryManager::AccumulateInvalidation(GPUVAddr gpu_addr, std::size_t size) {
