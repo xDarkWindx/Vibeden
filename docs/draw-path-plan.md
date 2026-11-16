@@ -575,3 +575,52 @@ Por quadro de 50 ms (medido; 1 amostra = 1 ms de CPU):
 duas etapas (60). Candidatos baratos fora da GPU, se `diag_skip` mostrar o jogo como limite: `CNTPCT` emitido em
 linha pelo JIT (hoje é callback mesmo com `wall_clock_cntpct`, `arm_dynarmic_64.cpp`), `TurboMode`, as threads
 `bsdsocket`.
+
+## 18. O draw passo a passo e os cortes locais 1 (planejador, 2026-11-16; mapa por subagente sobre a ponta do `dev`, conferido por amostragem; desenho fechado dos itens de 18.2)
+
+### 18.1 O que o mapa mostrou (verificado no código, salvo indicação)
+
+- Um draw na trás: `FlushCaching` → chave e busca do pipeline → duas travas → `ConfigureImpl` (storage, handles,
+  views, buffers, uniformes, descritores, render targets) → um registro para o worker → estados dinâmicos → queries
+  → a chamada de draw. Spans da partida `210106` (com estatísticas, que inflam `stage buffers` e `post configure`
+  com o próprio hash): handles 8,1%, stage buffers 8,0%, post configure 5,1%, buffers 4,6%, resolve 3,2%,
+  flush caching 3,1%, push images 2,8%, pipeline 1,4% do tempo de parede.
+- **Roda todo draw, sem portão:** `FixedPipelineState::Refresh` (~40 registradores) e a comparação da chave inteira;
+  `BindHostIndexBuffer` (toque, sincronização e um registro ao worker); o laço de `BindHostVertexBuffers`;
+  `UpdateRenderTargets` preparando 8 cores e a profundidade; a releitura das tabelas de textura em buffer inteiras;
+  `views.resize` zerando; no worker, as constantes de reescala e **todos** os descritores por push (90% dos draws
+  do Ocarina vão pelo caminho de push; um set só, sem offsets dinâmicos).
+- **Reuso que já existe e o que rende:** bancos de views e samplers (replay por imagem), memo de storage nativo
+  (1,90 acertos por draw), memo de uniforme (0,50 acertos e 3,30 faltas: o endereço muda); `descriptor_cache` não
+  age no Ocarina; `sets kept 0/s`.
+- **O que um atalho não pode perder:** sincronização de buffer (a CPU do jogo escreve entre draws), marcas de
+  escrita da GPU, `RefreshContents` de imagem, `MarkModification` dos alvos, queries. Toque de LRU basta por quadro.
+
+### 18.2 Cortes locais 1 (classe localizada, cada um em commit próprio; política `draw_shortcuts = on | off`, padrão `on`)
+
+Com as estatísticas completas ligadas, cada atalho também faz o caminho antigo e conta a diferença (linha
+`Draw shortcuts`): partida de jogo roda rápido, partida de medida se confere. Diferença diferente de zero é defeito.
+
+1. **Chave do pipeline só quando muda:** flag suja própria, ligada por todo registrador que `Refresh` e a montagem
+   da chave leem; entradas que não são registrador (topologia do draw e o que mais a chave ler de `draw_state`)
+   comparadas por valor. Limpa, com `Dirty::Shaders` limpa: o pipeline é o do draw anterior.
+2. **Bind de índice só quando muda** (buffer, offset, tipo), com o estado zerado quando o command buffer troca.
+   A sincronização e o toque continuam por draw.
+3. **`views` sem zerar** o que vai ser escrito em seguida, se o código provar que todo elemento é escrito.
+4. **Constantes de reescala só quando mudam** no worker, com o mesmo cuidado da troca de command buffer e de layout.
+5. **Contador ID-0 (só estatística):** dos lotes de `InnerInvalidation`, quantos não mudam nada em nenhum cache
+   (nenhuma imagem na faixa, páginas de buffer já marcadas como modificadas pela CPU e não pela GPU, nenhum shader,
+   nenhuma query), separando lotes de `FlushCaching` e de upload inline. Decide o item ID de 18.3.
+
+**O que não muda:** o que cada draw desenha; sincronização, marcas e queries por draw. **Derrubaria:** diferença na
+linha `Draw shortcuts`; imagem diferente com `on` e igual com `off`.
+
+### 18.3 Na fila, depois das medidas do Windows
+
+| Item | Ideia | Teto por quadro (hipótese) |
+| --- | --- | --- |
+| ID | invalidação que não acha nada não pega as duas travas: mapa de interesse por página na frente dos caches | ~3,5 ms (`FlushCaching` 1,7; uploads inline ~1,8) |
+| UM-2 | uniforme ligado direto da memória do jogo | ~2,4 ms, mais parte de ID |
+| DS | descritores por taxa de mudança: uniformes num set com offset dinâmico, texturas e storage em sets guardados por chave (generaliza DT, 12) | trás ~1,5 ms; worker ~2,5 ms |
+| RT | `UpdateRenderTargets` sem repreparar alvos iguais quando nada mais foi modificado | ~0,7 ms |
+| P2 | metade de texturas e metade de buffers do draw em paralelo (uma thread auxiliar por draw); pede desenho de contrato: o scheduler não aceita registro de duas threads | ~6 ms |
