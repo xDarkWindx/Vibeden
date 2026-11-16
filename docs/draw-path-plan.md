@@ -604,3 +604,19 @@ gravação, que continua em ordem.
 
 **Expectativa, dita antes de medir:** trás de 31 para ~19 a 21 ms com PD-1 e ST-1; com LW, quadro perto de 28 a
 30 ms no nível 1 (hipótese). É ~35 FPS, não 60. PD-2 é o que vem depois, se os números pedirem.
+
+### 24.1 O que os recomps do mesmo jogo fazem (levantamento de leitura, 2026-11-16; Longshot `01d3ee79`, NX2navi `52569592`; relato de subagente, não conferido por mim)
+
+Os dois recompilam o código do jogo e implementam a API NVN2 direto em Vulkan; não têm fluxo de comandos de GPU para
+interpretar, então o custo de registrador que temos (23) não existe neles. O que serve aqui, como regra geral:
+
+| Ideia deles | O que trocaria aqui | Onde entra |
+| --- | --- | --- |
+| argumento de draw escrito pela GPU fica na GPU: conversão na placa e `IndirectCount` | a leitura de volta das listas (8 esperas por quadro, item LW) | substitui o desenho de LW quando a lista só carrega contagens; pede leitura de `gpu-produced-data-plan.md` |
+| passada só de estado, foto a cada N draws, e segmentos de ~160 draws gravados em paralelo | a fila de uma thread da trás | é a forma de PD-2; confirma a ordem PD-1 → PD-2 |
+| esperar só o valor da escrita de volta que a CPU vai ler; terminar a espera do jogo antes do trabalho de fim de quadro | o acquire forçado (item AW) | AW ganha desenho a partir disso |
+| escrita da GPU fica no espelho; a CPU traz no primeiro toque, por falha de página | os 13 MB/s de downloads | UM-3 muda de forma (`unified-memory-plan.md`) |
+| laço de espera detectado e cedendo o núcleo | o núcleo 0 girando 8 milhões de vezes por segundo | sem item: aqui seria no tradutor de CPU |
+
+**O que derruba uma hipótese nossa:** leitura direta da memória importada foi lenta nos dois (voltaram a espelhos):
+UM-2 como "ligar direto" perde prioridade; H2 de `unified-memory-plan.md` fica como provavelmente falsa.

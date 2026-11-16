@@ -56,6 +56,8 @@ GPU escreveu. O que isso custa hoje:
 | H6 | textura e buffer sobre a mesma memória | a regra de flush entre caches continua; página com imagem escrita pela GPU fica fora |
 | H7 | faixa contígua no endereço da GPU é contígua no físico | já medido nos bindings nativos (`several physical ranges` 0/s); o que não for usa a cópia |
 
+**H2, indício contra (2026-11-16):** os dois recomps do Ocarina importam a memória do jogo e voltaram a espelhos na placa para os pools quentes; um relata 7 FPS sem espelho (`findings.md`, "o que os forks fazem"). Não medido aqui; UM-2 perde prioridade até uma medida nossa.
+
 Nenhuma hipótese relaxa comando: o que não se prova elegível continua no caminho exato de hoje.
 
 ## 4. Etapas e portões
