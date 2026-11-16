@@ -53,6 +53,7 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
       command_pool{std::make_unique<CommandPool>(*master_semaphore, device)},
       compute_write_order{Core::Policy::Session().compute_write_order_barrier ? ComputeWriteOrder::Mode::Barrier
                                                                               : ComputeWriteOrder::Mode::Legacy} {
+    draw_shortcuts_on = Core::Policy::Session().draw_shortcuts_on;
 
     AcquireNewChunk();
     AllocateWorkerCommandBuffer();
@@ -306,6 +307,14 @@ bool Scheduler::UpdateRescaling(bool is_rescaling) {
     return true;
 }
 
+bool Scheduler::UpdateIndexBuffer(const VideoCommon::DrawShortcuts::IndexBind& wanted) {
+    if (VideoCommon::DrawShortcuts::MaySkipIndexBind(draw_shortcuts_on, state.index_bind, wanted)) {
+        return false;
+    }
+    state.index_bind = wanted;
+    return true;
+}
+
 bool Scheduler::UpdateDescriptorBufferChunk(u32 descriptor_chunk) {
     if (state.descriptor_buffer_bound && descriptor_chunk == state.descriptor_buffer_chunk) {
         return false;
@@ -409,6 +418,8 @@ void Scheduler::AllocateWorkerCommandBuffer() {
     // A new upload command buffer: the next reordered copy recorded into it carries the begin barrier (T4.3 M2). No barrier is emitted
     // here: a submission without a reordered upload records nothing extra.
     upload_begin_gate.Rearm();
+    // A new command buffer holds no index buffer bind and no push constants (draw_shortcuts self-check).
+    worker_shadow = {};
 }
 
 u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
@@ -490,6 +501,7 @@ void Scheduler::InvalidateState() {
     state.graphics_pipeline = nullptr;
     state.rescaling_defined = false;
     state.descriptor_buffer_bound = false;
+    state.index_bind = {};
     state_tracker.InvalidateCommandBufferState();
 }
 

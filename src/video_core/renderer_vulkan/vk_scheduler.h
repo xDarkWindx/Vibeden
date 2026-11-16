@@ -21,6 +21,7 @@
 #include "common/settings.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/upload_reorder_flow.h"
+#include "video_core/draw_shortcuts.h"
 #include "video_core/renderer_vulkan/compute_write_order.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -104,6 +105,38 @@ public:
 
     /// Invalidates current command buffer state except for render passes
     void InvalidateState();
+
+    // docs/draw-path-plan.md 18.2 item 2 (policy draw_shortcuts). The decisions are taken by the recording thread
+    // (the caller of Record) on `state`, which InvalidateState resets with every command buffer; the worker runs the
+    // commands in that order, so its command buffer holds what `state` says. The self-check (full statistics level of the
+    // group descriptors) keeps the same facts on the worker side, in a shadow that only the worker touches and
+    // AllocateWorkerCommandBuffer resets, and compares.
+
+    /// Whether the shortcuts are on, and whether each also checks itself against the worker's own record of the
+    /// command buffer (the policy and the statistics level, read when asked).
+    [[nodiscard]] bool DrawShortcutsOn() const noexcept {
+        return draw_shortcuts_on;
+    }
+    [[nodiscard]] bool DrawShortcutsCheck() const {
+        return draw_shortcuts_on &&
+               VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Descriptors,
+                                              VideoCommon::BackStatsSelection::Level::Full);
+    }
+
+    /// Item 2, recording thread: true when the index buffer bind has to be recorded (it differs from the last one of this
+    /// command buffer, or the shortcut is off); remembers it. Every other place that records a vkCmdBindIndexBuffer
+    /// calls ForgetIndexBuffer.
+    [[nodiscard]] bool UpdateIndexBuffer(const VideoCommon::DrawShortcuts::IndexBind& wanted);
+    void ForgetIndexBuffer() noexcept {
+        state.index_bind = {};
+    }
+    /// Item 2, worker only (inside a recorded command), self-check only.
+    void WorkerNoteIndexBind(const VideoCommon::DrawShortcuts::IndexBind& bound) noexcept {
+        worker_shadow.index_bind = bound;
+    }
+    [[nodiscard]] bool WorkerIndexBindMatches(const VideoCommon::DrawShortcuts::IndexBind& wanted) const noexcept {
+        return worker_shadow.index_bind == wanted;
+    }
 
     /// Assigns the query cache.
     void SetQueryCache(VideoCommon::QueryCacheBase<QueryCacheParams>& query_cache_) {
@@ -316,6 +349,15 @@ private:
         bool needs_state_enable_refresh = false;
         u32 descriptor_buffer_chunk = 0;
         bool descriptor_buffer_bound = false;
+        /// Item 2: the last index buffer bind of this command buffer (unknown at its start).
+        VideoCommon::DrawShortcuts::IndexBind index_bind;
+    };
+
+    /// What the worker last recorded into the current command buffer, kept only by the self-check of the draw shortcuts.
+    /// Owned by the worker thread (like upload_begin_gate): written by commands it runs, reset by
+    /// AllocateWorkerCommandBuffer, which it also runs; the first call is in the constructor, before the worker exists.
+    struct WorkerShadow {
+        VideoCommon::DrawShortcuts::IndexBind index_bind;
     };
 
     struct DeferredClear {
@@ -370,6 +412,10 @@ private:
     VideoCommon::UploadFlow::UploadBeginGate upload_begin_gate;
 
     DeferredClear deferred_clear;
+
+    /// Policy draw_shortcuts, read once by the constructor.
+    bool draw_shortcuts_on = false;
+    WorkerShadow worker_shadow;
 
     /// V3.1 item 1: commands recorded (RecordWithUploadBuffer), and record_serial at the last
     /// Flush or Finish. Recording-thread state, not atomic: Record, Flush and Finish already run

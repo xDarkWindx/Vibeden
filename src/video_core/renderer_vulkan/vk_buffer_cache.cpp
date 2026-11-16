@@ -8,10 +8,12 @@
 #include <chrono>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <span>
 #include <vector>
 
+#include "common/log_budget.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "shader_recompiler/exception.h"
@@ -258,8 +260,16 @@ public:
         const size_t sub_first_offset = static_cast<size_t>(first % 4) * GetQuadsNum(num_indices);
         const size_t offset =
             (sub_first_offset + GetQuadsNum(first)) * 6ULL * BytesPerIndex(index_type);
-        scheduler.Record([buffer_ = *buffer, index_type_, offset](vk::CommandBuffer cmdbuf) {
+        // docs/draw-path-plan.md 18.2 item 2: this bind is not one the scheduler remembers, so the next index bind of the
+        // draw path is recorded whatever it was (and the worker's shadow, kept only by the self-check, forgets it too).
+        scheduler.ForgetIndexBuffer();
+        const bool check = scheduler.DrawShortcutsCheck();
+        Scheduler* const scheduler_ = &scheduler;
+        scheduler.Record([buffer_ = *buffer, index_type_, offset, check, scheduler_](vk::CommandBuffer cmdbuf) {
             cmdbuf.BindIndexBuffer(buffer_, offset, index_type_);
+            if (check) {
+                scheduler_->WorkerNoteIndexBind({});
+            }
         });
     }
 
@@ -763,16 +773,59 @@ void BufferCacheRuntime::BindIndexBuffer(PrimitiveTopology topology, IndexFormat
         ReserveNullBuffer();
         vk_buffer = *null_buffer;
     }
-    scheduler.Record([vk_buffer, vk_offset, vk_index_type](vk::CommandBuffer cmdbuf) {
+    // docs/draw-path-plan.md 18.2 item 2: the bind is recorded only when the host binding (the handle, not the buffer id,
+    // which can name another buffer after a re-creation) differs from the last one of this command buffer. The assembly
+    // above, the touch and the synchronization of the caller run every draw.
+    static_assert(sizeof(VkBuffer) == sizeof(u64));
+    const VideoCommon::DrawShortcuts::IndexBind wanted{.buffer = std::bit_cast<u64>(vk_buffer),
+                                                       .offset = vk_offset,
+                                                       .type = static_cast<u32>(vk_index_type),
+                                                       .known = true};
+    const bool record = scheduler.UpdateIndexBuffer(wanted);
+    const bool check = scheduler.DrawShortcutsCheck();
+    if (record) {
+        scheduler.Record([this, vk_buffer, vk_offset, vk_index_type, wanted, check](vk::CommandBuffer cmdbuf) {
+            cmdbuf.BindIndexBuffer(vk_buffer, vk_offset, vk_index_type);
+            if (check) {
+                scheduler.WorkerNoteIndexBind(wanted);
+            }
+        });
+        return;
+    }
+    if (!check) {
+        return;
+    }
+    // Self-check: the worker's own record of the command buffer must hold this bind. If it does not, the bind is made
+    // (the old result), counted, and the first ones logged.
+    scheduler.Record([this, vk_buffer, vk_offset, vk_index_type, wanted](vk::CommandBuffer cmdbuf) {
+        namespace DrawShortcuts = VideoCommon::DrawShortcuts;
+        const bool matches = scheduler.WorkerIndexBindMatches(wanted);
+        DrawShortcuts::NoteDraw(VideoCommon::BackStats::shared.draw_shortcuts, DrawShortcuts::Item::IndexBind, !matches);
+        if (matches) {
+            return;
+        }
+        static Common::LogBudget budget{8};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(Render_Vulkan,
+                      "[DrawShortcuts] index bind: skipped, but the command buffer does not hold buffer {:#x} offset {} "
+                      "type {}; bound anyway; {} so far; back with EDEN_POLICY=draw_shortcuts=off",
+                      wanted.buffer, wanted.offset, wanted.type, note.total);
+        }
         cmdbuf.BindIndexBuffer(vk_buffer, vk_offset, vk_index_type);
+        scheduler.WorkerNoteIndexBind(wanted);
     });
 }
 
 void BufferCacheRuntime::BindQuadIndexBuffer(PrimitiveTopology topology, u32 first, u32 count) {
     if (count == 0) {
         ReserveNullBuffer();
-        scheduler.Record([this](vk::CommandBuffer cmdbuf) {
+        scheduler.ForgetIndexBuffer(); // not remembered by the scheduler (draw-path-plan 18.2 item 2)
+        const bool check = scheduler.DrawShortcutsCheck();
+        scheduler.Record([this, check](vk::CommandBuffer cmdbuf) {
             cmdbuf.BindIndexBuffer(*null_buffer, 0, VK_INDEX_TYPE_UINT32);
+            if (check) {
+                scheduler.WorkerNoteIndexBind({});
+            }
         });
         return;
     }
