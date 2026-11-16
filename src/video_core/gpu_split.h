@@ -87,12 +87,14 @@ public:
     void MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, const u32* words,
                      u32 amount, u32 methods_pending, const GPUVAddr* segment,
                      CmdDiag::Observation* observation = nullptr, size_t word_offset = 0);
-    /// A write made by a macro: CallMethod without the method sink, as the engines' macros do.
-    void MacroWrite(Tegra::Engines::EngineInterface* engine, u32 method, u32 argument) {
+    /// A write made by a macro: CallMethod without the method sink, as the engines' macros do. `quiet`
+    /// (docs/draw-path-plan.md 23, RR1 item 1; only Maxwell3D sends it): the method executes nothing, so the back may apply
+    /// the write with Maxwell3D::ApplyQuietMacroWrite instead of CallMethod (it checks the claim again).
+    void MacroWrite(Tegra::Engines::EngineInterface* engine, u32 method, u32 argument, bool quiet = false) {
         SelectEngine(engine);
         u64* const entry = Reserve(1);
-        entry[0] = static_cast<u64>(Kind::Method) | IsLast | Direct | (u64{method & 0xffff} << 8) |
-                   (u64{argument} << 32);
+        entry[0] = static_cast<u64>(Kind::Method) | IsLast | Direct | (quiet ? Quiet : 0) |
+                   (u64{method & 0xffff} << 8) | (u64{argument} << 32);
         Commit(1);
         NoteOtherEngineEntry();
     }
@@ -181,13 +183,14 @@ private:
     enum class Kind : u64 {
         Wrap,   ///< The rest of the ring is unused: continue at its start
         Engine, ///< The engine the next methods go to: word 1
-        Method, ///< Bits 8-23 method, 32-63 argument; flags IsLast, HasSegment (word 1), Direct
+        Method, ///< Bits 8-23 method, 32-63 argument; flags IsLast, HasSegment (word 1), Direct, Quiet
         Multi,  ///< Bits 8-23 method, 32-63 amount; word 1 methods pending, [segment], words
         Call,   ///< Bits 8-31 payload size in words; word 1 thunk, then the payload
     };
     static constexpr u64 IsLast = 1 << 4;
     static constexpr u64 HasSegment = 1 << 5;
     static constexpr u64 Direct = 1 << 6; ///< Method: call it even if not executable (macros)
+    static constexpr u64 Quiet = 1 << 7;  ///< Method, with Direct: the 3D engine's method executes nothing (RR1 item 1)
 
     static constexpr size_t RingWords = size_t{1} << 20; // 8 MiB
     static constexpr size_t RingMask = RingWords - 1;

@@ -17,6 +17,8 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/accuracy_parts.h"
 #include "video_core/engines/engine_interface.h"
+#include "video_core/engines/maxwell_3d.h"
+#include "video_core/ring_shortcuts.h"
 #include "video_core/gpu_split.h"
 #include "video_core/macro_turing.h"
 #include "video_core/list_diag/cmd.h"
@@ -427,9 +429,24 @@ size_t GpuSplit::Execute(const u64* entry) {
         auto* const engine = back_engine;
         if ((head & Direct) != 0) {
             // A macro's write: a failure counts until the macro ends (the front sends that).
-            ConsumeSinkTimed(engine, *system);
+            ConsumeSinkTimed(engine, *system); // the sink first: its entries come before this write
             const BackStats::MacroWriteScope macro_writes; // D3: applied as a macro's
-            engine->CallMethod(*system, method, argument, true);
+            // docs/draw-path-plan.md 23 (RR1 item 1): the front marked the write quiet (policy on, method not executable);
+            // the mask is asked again here. Then the write is what Maxwell3D::ConsumeSinkImpl does for the same entry. A
+            // write that executes nothing cannot set the native failure flags, so leaving ClearNativeFailures out stays as
+            // it was for every macro write.
+            const bool quiet = VideoCommon::RingShortcuts::RouteQuietMacroWrite(
+                (head & Quiet) != 0, engine->execution_mask[method], method,
+                static_cast<u32>(Tegra::Engines::Maxwell3D::Regs::NUM_REGS));
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full))
+                [[unlikely]] {
+                VideoCommon::RingShortcuts::NoteMacroWrite(BackStats::shared.ring_shortcuts, quiet);
+            }
+            if (quiet) {
+                static_cast<Tegra::Engines::Maxwell3D*>(engine)->ApplyQuietMacroWrite(method, argument);
+            } else {
+                engine->CallMethod(*system, method, argument, true);
+            }
         } else if (!engine->execution_mask[method]) {
             engine->method_sink.emplace_back(method, argument);
         } else {

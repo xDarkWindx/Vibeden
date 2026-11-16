@@ -26,6 +26,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/draw_path_stats.h"
 #include "video_core/gpu_split.h"
+#include "video_core/ring_shortcuts.h"
 #include "video_core/macro_read_md_memory.h"
 #ifdef ARCHITECTURE_x86_64
 #include "video_core/macro_turing_jit.h"
@@ -71,6 +72,8 @@ struct Maxwell3D::FrontState {
     bool stats{VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine,
                                               VideoCommon::BackStatsSelection::Level::Full)};
     VideoCommon::DrawPathStats::MacroRuns runs;
+    /// docs/draw-path-plan.md 23 (RR1 item 1): policy ring_shortcuts, read once per front state.
+    bool ring_shortcuts{Core::Policy::Session().ring_shortcuts_on};
 };
 
 Maxwell3D::Maxwell3D(MemoryManager& memory_manager_)
@@ -358,6 +361,12 @@ void Maxwell3D::ConsumeSinkImpl(Core::System& system) {
             ProcessDirtyRegisters(method, value);
     }
     method_sink.clear();
+}
+
+void Maxwell3D::ApplyQuietMacroWrite(u32 method, u32 value) {
+    // CallMethod for a method that executes nothing is these two calls and then ProcessMethodCall, whose switch and the draw
+    // manager's find no label for it (src/tests/video_core/front_method_class.cpp pins that every label is executable).
+    ProcessDirtyRegisters(method, ProcessShadowRam(method, value));
 }
 
 void Maxwell3D::ProcessDirtyRegisters(u32 method, u32 argument) {
@@ -935,7 +944,8 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
     }
     if (from_macro) {
         fs.macro_wrote = true;
-        split.MacroWrite(this, method, argument);
+        split.MacroWrite(this, method, argument,
+                         VideoCommon::RingShortcuts::MarkQuietMacroWrite(fs.ring_shortcuts, sent == Outcome::ExecutableSent));
     } else {
         split.Method(this, method, argument, is_last_call, nullptr);
     }

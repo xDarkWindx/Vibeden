@@ -3191,6 +3191,11 @@ public:
     /// Write multiple values to the register identified by method.
     void CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) override;
 
+    /// docs/draw-path-plan.md 23 (RR1 item 1): the write of a macro to a method with execution_mask false and
+    /// method < Regs::NUM_REGS, applied as Maxwell3D::ConsumeSinkImpl applies the same entry (shadow RAM, then the
+    /// register and the dirty flags). Not virtual; the caller has consumed the method sink already.
+    void ApplyQuietMacroWrite(u32 method, u32 value);
+
     /// GPU thread split with macros on its front half (gpu_split.h, EDEN_GPU_SPLIT=2), called by
     /// the front instead of CallMethod/CallMultiMethod: runs native macros against copies of the
     /// registers they read and sends every write to the back.
