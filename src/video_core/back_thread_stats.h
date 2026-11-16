@@ -27,6 +27,7 @@
 #include "video_core/back_stats_selection.h"
 #include "video_core/draw_end_outcomes.h"
 #include "video_core/draw_path_stats.h"
+#include "video_core/draw_sides.h"
 #include "video_core/draw_shortcuts.h"
 #include "video_core/ring_shortcuts.h"
 #include "video_core/fence_wait_stats.h"
@@ -1108,6 +1109,69 @@ private:
     u64 start;
     u32 core;
     bool read;
+};
+
+/// docs/draw-path-plan.md 24 (PD-0): the sides probes run only while the "Draw sides" line prints (group perf, full level).
+[[nodiscard]] inline bool SidesProbes() {
+    return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Full);
+}
+
+/// One ConfigureImpl or ComputePipeline::Configure as seen by the sides tracker: constructed at its start with
+/// SidesProbes(), ended (End, or the destructor) before the draw is recorded. Inactive: a branch on a local bool.
+class SidesDraw {
+public:
+    SidesDraw(bool active_, DrawSides::Path path) : active{active_} {
+        if (active) {
+            DrawSides::tracker.BeginDraw(path, Stamp());
+        }
+    }
+    void End() {
+        if (active) {
+            active = false;
+            DrawSides::tracker.EndDraw(Stamp());
+        }
+    }
+    ~SidesDraw() {
+        End();
+    }
+    SidesDraw(const SidesDraw&) = delete;
+    SidesDraw& operator=(const SidesDraw&) = delete;
+
+private:
+    bool active;
+};
+
+/// Marks the statements run inside it as belonging to `side` (docs/draw-path-plan.md 24); the time since the last change
+/// of side is charged to the side that was current. A Mixed scope names its statement for the crossing table.
+class SideScope {
+public:
+    SideScope(bool active_, DrawSides::Side side, DrawSides::Site statement = DrawSides::Site::None)
+        : active{active_} {
+        if (active) {
+            previous = DrawSides::current_side;
+            previous_statement = DrawSides::tracker.Statement();
+            DrawSides::tracker.SetStatement(statement);
+            DrawSides::tracker.Switch(side, Stamp());
+        }
+    }
+    /// Leaves the side before the end of the block (the scopes that cover a stretch of a long function).
+    void End() {
+        if (active) {
+            active = false;
+            DrawSides::tracker.Switch(previous, Stamp());
+            DrawSides::tracker.SetStatement(previous_statement);
+        }
+    }
+    ~SideScope() {
+        End();
+    }
+    SideScope(const SideScope&) = delete;
+    SideScope& operator=(const SideScope&) = delete;
+
+private:
+    bool active;
+    DrawSides::Side previous{DrawSides::Side::None};
+    DrawSides::Site previous_statement{DrawSides::Site::None};
 };
 
 /// Constructed right after a draw takes the cache locks, destroyed right before it releases them.

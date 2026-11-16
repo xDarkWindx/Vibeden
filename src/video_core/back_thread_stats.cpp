@@ -245,6 +245,10 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     STATS_LINE(Perf, Basic, false, "Back thread draw spans (% of wall time): {}", spans);
     // V10.3 item 3 (docs/speed-round.md): three of those spans split by whether the draw had a compact table.
     STATS_LINE(Textures, Full, false, "{}", DrawPathStats::FormatTableSplit(d.table_split, ticks_per_us, seconds));
+    // docs/draw-path-plan.md 24 (PD-0): whether the draw splits into a texture side and a buffer side. The tracker is the draw
+    // thread's own; taken every window, like the counters above. Interference with the line on: a time stamp at each change of
+    // side and a load and compare in each probe (draw_sides.h).
+    STATS_LINE(Perf, Full, false, "{}", DrawSides::FormatLine(DrawSides::tracker.Take(), ticks_per_us, seconds));
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
     // run inside method entries; composites and TickWork inside calls (or inside draws).
