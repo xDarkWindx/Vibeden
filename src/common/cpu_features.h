@@ -37,6 +37,11 @@ public:
     /// @returns The guest CNTPCT ticks since the construction of this clock.
     s64 GetCNTPCT() const;
 
+    /// @returns The same value and scale as GetCNTPCT, read without the serialising fences of the host counter (where the
+    /// host counter has them). Only for the guest's own CNTPCT reads (policy guest_counter_read=plain); every other user
+    /// of the clock keeps GetCNTPCT.
+    s64 GetGuestCNTPCT() const;
+
     /// @returns The guest GPU ticks since the construction of this clock.
     s64 GetGPUTick() const;
 

@@ -282,6 +282,13 @@ s64 WallClock::GetCNTPCT() const {
     return MultiplyHigh(GetUptime(), cntpct_rdtsc_factor);
 }
 
+s64 WallClock::GetGuestCNTPCT() const {
+    // Same factor and same epoch as GetCNTPCT; only the lfence pair around rdtsc is left out.
+    if (!invariant)
+        return GetCNTPCT();
+    return MultiplyHigh(s64(Common::X64::RDTSC()), cntpct_rdtsc_factor);
+}
+
 s64 WallClock::GetGPUTick() const {
     if (!invariant)
         return GetUptime() * NsToGPUTickRatio::num / NsToGPUTickRatio::den;
@@ -361,6 +368,10 @@ s64 WallClock::GetCNTPCT() const {
     return MultiplyHigh(GetUptime(), guest_cntfrq_factor);
 }
 
+s64 WallClock::GetGuestCNTPCT() const {
+    return GetCNTPCT();
+}
+
 s64 WallClock::GetGPUTick() const {
     return MultiplyHigh(GetUptime(), gputick_cntfrq_factor);
 }
@@ -400,6 +411,10 @@ std::chrono::milliseconds WallClock::GetTimeMS() const {
 
 s64 WallClock::GetCNTPCT() const {
     return GetUptime() * NsToCNTPCTRatio::num / NsToCNTPCTRatio::den;
+}
+
+s64 WallClock::GetGuestCNTPCT() const {
+    return GetCNTPCT();
 }
 
 s64 WallClock::GetGPUTick() const {

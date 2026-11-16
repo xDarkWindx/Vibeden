@@ -23,6 +23,7 @@ add_executable(tests
     common/scratch_buffer.cpp
     common/undefined_fix.cpp
     common/unique_function.cpp
+    common/wall_clock.cpp
     core/core_timing.cpp
     core/system_test_context.h
     core/hardware_audio_codec.cpp

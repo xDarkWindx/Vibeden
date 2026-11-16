@@ -12,6 +12,11 @@
 namespace Common::X64 {
 
 #ifdef _MSC_VER
+/// The counter without the two lfence of FencedRDTSC: it may execute a few instructions early or late against its
+/// neighbours. For readers that only need a monotonic stamp, not an ordered one (the guest's CNTPCT reads).
+__forceinline static u64 RDTSC() {
+    return __rdtsc();
+}
 __forceinline static u64 FencedRDTSC() {
     _mm_lfence();
     _ReadWriteBarrier();
@@ -21,6 +26,12 @@ __forceinline static u64 FencedRDTSC() {
     return result;
 }
 #else
+static inline u64 RDTSC() {
+    u64 eax;
+    u64 edx;
+    asm volatile("rdtsc\n\t" : "=a"(eax), "=d"(edx));
+    return (edx << 32) | eax;
+}
 static inline u64 FencedRDTSC() {
     u64 eax;
     u64 edx;
