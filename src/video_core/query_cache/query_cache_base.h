@@ -178,6 +178,12 @@ protected:
     void RequestGuestHostSync();
     void UnregisterPending();
 
+    /// docs/draw-path-plan.md 23 (RR1 item 3): what the operation CounterReport hands to the fence manager does when it
+    /// runs (the value of the report written to guest memory, and its registration).
+    template <typename Streamer, typename Query>
+    void FinishCounterReport(bool is_synced, Streamer* streamer, Query* query_base, QueryLocation query_location,
+                             u8* pointer, u8* pointer_timestamp, u64 early_page, u32 early_offset);
+
     ::Common::unordered_map<u64, ::Common::unordered_map<u32, QueryLocation>> cached_queries;
     std::mutex cache_mutex;
 

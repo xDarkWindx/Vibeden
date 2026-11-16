@@ -29,7 +29,9 @@
 #include "video_core/query_cache/query_publication.h"
 #include "video_core/query_cache/query_stream.h"
 #include "video_core/query_cache/types.h"
+#include "core/policy_registry.h"
 #include "video_core/quiet_pages.h"
+#include "video_core/ring_shortcuts.h"
 #include "video_core/accuracy_parts.h"
 #include "video_core/back_thread_stats.h"
 
@@ -239,6 +241,35 @@ void QueryCacheBase<Traits>::BindToChannel(s32 id) {
 }
 
 template <typename Traits>
+template <typename Streamer, typename Query>
+void QueryCacheBase<Traits>::FinishCounterReport(bool is_synced, Streamer* streamer, Query* query_base,
+                                                 QueryLocation query_location, u8* pointer, u8* pointer_timestamp,
+                                                 u64 early_page, u32 early_offset) {
+    const auto write = [this, query_base, pointer, pointer_timestamp] {
+        if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
+            u64 timestamp = impl->gpu.GetTicks();
+            std::memcpy(pointer_timestamp, &timestamp, sizeof(timestamp));
+            std::memcpy(pointer, &query_base->value, sizeof(query_base->value));
+        } else {
+            u32 value = static_cast<u32>(query_base->value);
+            std::memcpy(pointer, &value, sizeof(value));
+        }
+    };
+    // Early (final at creation, producer thread): the report registered at this address, if any,
+    // is marked rewritten and unregistered, then the value is written. Deferred (fencing thread):
+    // decision and write are one section under the cache mutex (7.5.13).
+    const auto outcome = VideoCommon::QueryPublication::FinishReport(
+        is_synced, cache_mutex, cached_queries, early_page, early_offset,
+        [this](QueryLocation loc) { return impl->ObtainQuery(loc); }, *streamer, *query_base, write);
+    if (outcome == VideoCommon::QueryPublication::Outcome::NotFinal) [[unlikely]] {
+        LOG_ERROR(HW_GPU, "Query report value not synchronized. Consider increasing GPU accuracy.");
+    }
+    if (!is_synced) [[likely]] {
+        impl->pending_unregister.push_back(query_location);
+    }
+}
+
+template <typename Traits>
 void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type,
                                            QueryPropertiesFlags flags, u32 payload, u32 subreport) {
     const bool has_timestamp = True(flags & QueryPropertiesFlags::HasTimeout);
@@ -278,33 +309,34 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
     const bool is_synced = (Settings::IsGPUFenceBehaviorDefault() ? !Settings::IsGPULevelHigh() : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate()) && is_fence && final_at_creation;
     const u64 early_page = gen_caching_indexing(cpu_addr).first;
     const u32 early_offset = gen_caching_indexing(cpu_addr).second;
-    std::function<void()> operation([this, is_synced, streamer, query_base = query, query_location,
-                                     pointer, pointer_timestamp, early_page, early_offset] {
-        const auto write = [this, query_base, pointer, pointer_timestamp] {
-            if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
-                u64 timestamp = impl->gpu.GetTicks();
-                std::memcpy(pointer_timestamp, &timestamp, sizeof(timestamp));
-                std::memcpy(pointer, &query_base->value, sizeof(query_base->value));
-            } else {
-                u32 value = static_cast<u32>(query_base->value);
-                std::memcpy(pointer, &value, sizeof(value));
-            }
+    // docs/draw-path-plan.md 23 (RR1 item 3): the operation is stored by value in the fence manager's queues as a
+    // std::function, which keeps a capture that does not fit its inline storage on the heap. With the policy on the capture
+    // is the six pointers and words below plus a flag and the location: 56 bytes, what the MSVC library keeps inline (a
+    // library with a smaller inline storage still allocates; hypothesis, the library is not in the cloud). The body is the
+    // same member function either way, so who owns what and when the value is written do not change.
+    static const bool compact_capture = Core::Policy::Session().ring_shortcuts_on;
+    std::function<void()> operation;
+    if (compact_capture) {
+        // The order is the layout: the two small members last, so that they share one word.
+        const auto compact = [this, streamer, query_base = query, pointer, pointer_timestamp, cpu_addr, query_location,
+                              is_synced] {
+            FinishCounterReport(is_synced, streamer, query_base, query_location, pointer, pointer_timestamp,
+                                cpu_addr >> Core::DEVICE_PAGEBITS, static_cast<u32>(cpu_addr & Core::DEVICE_PAGEMASK));
         };
-        // Early (final at creation, producer thread): the report registered at this address, if any,
-        // is marked rewritten and unregistered, then the value is written. Deferred (fencing thread):
-        // decision and write are one section under the cache mutex (7.5.13).
-        const auto outcome = VideoCommon::QueryPublication::FinishReport(
-            is_synced, cache_mutex, cached_queries, early_page, early_offset,
-            [this](QueryLocation loc) { return impl->ObtainQuery(loc); }, *streamer, *query_base,
-            write);
-        if (outcome == VideoCommon::QueryPublication::Outcome::NotFinal) [[unlikely]] {
-            LOG_ERROR(HW_GPU,
-                      "Query report value not synchronized. Consider increasing GPU accuracy.");
+        static_assert(sizeof(compact) <= 7 * sizeof(void*));
+        static_assert(std::is_nothrow_move_constructible_v<decltype(compact)>);
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                           VideoCommon::BackStatsSelection::Level::Full)) {
+            VideoCommon::RingShortcuts::NoteCompactReport(VideoCommon::BackStats::shared.ring_shortcuts);
         }
-        if (!is_synced) [[likely]] {
-            impl->pending_unregister.push_back(query_location);
-        }
-    });
+        operation = compact;
+    } else {
+        operation = [this, is_synced, streamer, query_base = query, query_location, pointer, pointer_timestamp, early_page,
+                     early_offset] {
+            FinishCounterReport(is_synced, streamer, query_base, query_location, pointer, pointer_timestamp, early_page,
+                                early_offset);
+        };
+    }
     if (is_fence) {
         if (is_synced) {
             impl->rasterizer.SignalFenceCoalesced(std::move(operation));
