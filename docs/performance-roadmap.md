@@ -15,6 +15,19 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 | esperas da placa e custo do `cut` | LW-1 e `auto` no `dev`; o `auto` mede errado (15.62, pendência); **o próximo é C-3**, o acquire sem dreno (`ocarina-walk-design.md` 40) | 5, passo 4 |
 | revisão em lote | `aberto`: nada disto passou pelo revisor | 7 |
 
+## 0. Estado e decisão de 2026-11-17 (revisão pedida pelo usuário, feita nos logs e no código)
+
+- **No `dev`, conferido em log:** `cut` padrão (imagem do DK e do Zelda); `split` padrão (imagem igual, sem ganho);
+  PD-1b opcional (~1 ms); LW-1, a foto por corte, padrão (`verify` 0 diferenças; DK ≥ +4 FPS; Zelda ~2 ms a mais na
+  frente, o resto da medida era aquecimento, `gpu-produced-data-plan.md` 15.63); `auto` desligado (mede errado).
+- **Onde o Zelda perde para o Fritchii (medido):** a trás dele fica ociosa ~3,7 ms por quadro, a nossa ~14; o draw dele
+  custa ~13 ms por quadro, o nosso ~15 a 17 (`draw-path-plan.md` 26.3). Quem para a nossa trás: acquire de semáforo
+  1.506 drenos/s, memória de macro 1.395/s, o resto é pouco (passo 4).
+- **Decisão: o próximo passo é C-3**, o acquire respondido sem dreno, porte do Fritchii (`ocarina-walk-design.md` 40);
+  depois as leituras de macro que ainda drenam; depois, com um perfil nosso na sacada, o que sobrar do draw (DP, ST-1).
+  LW-2, a correção do `auto` e a pré-compilação em segundo plano ficam atrás disso.
+- **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
+
 ## 1. O objetivo, em uma frase
 
 **Ocarina na sacada 20% acima do Fritchii na mesma máquina e no mesmo dia, sem nenhum caminho por jogo**

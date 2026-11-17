@@ -1926,3 +1926,14 @@ medida (o que entra na amostra, a divisão por entradas ou a conversão), não a
 e demora a escolher". **Decisão do usuário:** fica como pendência ("depois otimizamos as picuinhas"); o `auto` segue padrão,
 entre os dois modos fixos em cada jogo. **Para quem retomar:** conferir `ReadModeChooser::Note` e a amostra em
 `ProcessGpuWrittenEntry` contra os números de 15.61 com um caso de duas épocas reais.
+
+### 15.63 Revisão das medidas de 15.61 e 15.62: as partidas eram curtas (planejador, 2026-11-17; mesmos logs)
+
+**Retirada parcial de 15.61:** "Zelda 45,6 → 55,7 ms com a foto" está inflado. As partidas novas duraram ~60 s e ainda
+estabilizavam: quadro médio por trecho de 10 s, `211559` 111 → 63,5 → 53,2 ms (caindo) contra `194041` 50,1 → 49,5 → 45,2
+→ 44,9 (estável); o custo da trás por draw cai dentro da partida (13,9 → 11,1 µs) e na antiga é plano (10,9). O DK
+também ainda melhorava (`211903`: 45,4 → 39,5 → 37,6 ms; antes 45,2 estável): o ganho dele é de pelo menos 4 FPS.
+**O que fica medido no Zelda:** a frente gasta mais nas listas com a foto (140 contra 96 ms/s), ~2 ms por quadro; o
+resto da diferença não se separa do aquecimento. **Não muda:** `verify` com 0 diferenças; `cut` como padrão; o defeito
+de medida do `auto`. **Método daqui em diante:** Zelda e DK parados **60 s** depois de carregar, e o `perf_report`
+precisa avisar quando o custo por draw do primeiro relatório difere do último (hoje só mostra o desvio).
