@@ -35,6 +35,12 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   `Aggressive`), e acima apaga baixando e esperando a GPU. Correção: varredura que apaga cedo e sem baixar o alvo
   substituído (porte próprio do `EXP58` do Fritchii). A linha de memória de vídeo no relatório básico mede o efeito.
   As leituras de macro (MD) ficam logo atrás: a medida por causa está no `dev` (`b8ff5af5`), a ler numa partida `full`.
+- **O Fritchii mede o Zelda com remendos de título ligados (lido em `xFritchx` `patch_manager.cpp`, `BUILTIN_PATCHES`):**
+  "Max Resolution (built-in)", padrão, força o caminho de resolução dinâmica desligada (um desvio em `main`+0x805BD0,
+  build `E0F3CCFA…`), então lá os alvos não mudam de tamanho; e "Dynamic FPS by Dark". **A comparação de 26.3 não é no
+  mesmo terreno.** Aqui isso só entra como mod visível em Add-Ons (`AGENTS.md` 4, perfil por título como dado), nunca
+  em código. Teste sem código passado ao usuário (2026-11-17): o `pchtxt` de Max Resolution; se a `vram` parar de
+  encher andando, a resolução dinâmica é o gatilho confirmado. A varredura de 7.10.37 continua sendo a correção geral.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
