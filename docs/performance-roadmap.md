@@ -19,7 +19,9 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 
 - **No `dev`, conferido em log:** `cut` padrão (imagem do DK e do Zelda); `split` padrão (imagem igual, sem ganho);
   PD-1b opcional (~1 ms); LW-1, a foto por corte, padrão (`verify` 0 diferenças; DK ≥ +4 FPS; Zelda ~2 ms a mais na
-  frente, o resto da medida era aquecimento, `gpu-produced-data-plan.md` 15.63); `auto` desligado (mede errado).
+  frente, medida estável em 15.64: Zelda −4,4 ms, DK +9); **`auto` padrão de novo, por aluguel com previsão
+  (LW-1c, 15.65, `44510157`..`11ad964d`), sem build ainda**. Causa do erro do decisor antigo (relato do implementador,
+  lido no código): a amostra incluía o primeiro dreno de cada corte, que é custo comum aos dois caminhos.
 - **Onde o Zelda perde para o Fritchii (medido):** a trás dele fica ociosa ~3,7 ms por quadro, a nossa ~14; o draw dele
   custa ~13 ms por quadro, o nosso ~15 a 17 (`draw-path-plan.md` 26.3). Quem para a nossa trás: acquire de semáforo
   1.506 drenos/s, memória de macro 1.395/s, o resto é pouco (passo 4).
