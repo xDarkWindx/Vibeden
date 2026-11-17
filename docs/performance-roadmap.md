@@ -172,12 +172,14 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-Rodada de `f49ab9a8` lida (`draw-path-plan.md` 26.2, `gpu-produced-data-plan.md` 15.57): PD-1b ~1 ms; a folhagem do
-Ocarina com `cut` está certa (usuário); o custo do `cut` no Bananza é do mecanismo (~12 ms por quadro), não do que
-passa a ser desenhado. **Próxima rodada (LW-1 no `dev`, `gpu-produced-data-plan.md` 15.60):** Bananza na caverna e Ocarina na sacada no nível
-1 (o padrão já tem `cut` e `gpu_list_reads=cut`); uma partida com `EDEN_POLICY=gpu_list_reads=verify` no Bananza, no
-Ocarina e no FE; **um perfil de CPU nosso, sem estatísticas, na sacada** (para comparar função por função com o do
-Fritchii, `draw-path-plan.md` 26.3: o de 12/11 é de outra cena e build); Pokopia aberto.
+**A próxima rodada (build do `dev` com LW-1c, o overlay e C-3 passo A), 60 s parado em cada cena:**
+1. **Rodada padrão**, só `EDEN_BACK_THREAD_STATS=1`: FE na praça, DK na caverna, Zelda na sacada. Mostra se a escolha
+   automática das listas acertou: DK ~36,5 ms e Zelda ~46,5 ms (`gpu-produced-data-plan.md` 15.65), e o trecho
+   `auto (15.65)` da linha de listas.
+2. **Zelda na sacada com `EDEN_POLICY=native_acquire_answer=verify`** a mais: partida de conferência, **não mede
+   velocidade**. Mostra, na linha `Native acquire answer`, quantos acquires seriam respondidos sem dreno, se algum é
+   desmentido (tem de ser 0) e quantos têm a trás já em dia (`draw-path-plan.md` 27).
+3. **Overlay (Ctrl+V):** abre vazio; as cinco linhas sob o gráfico aparecem e fazem sentido. Pokopia: só abrir.
 
 **Rodada padrão (usuário, 2026-11-17: "cansado de fazer log de A e B, aí muda de B pra C, aí tem que fazer A e C"):**
 sempre as mesmas três partidas, FE na praça, DK na caverna e Zelda na sacada, só com `EDEN_BACK_THREAD_STATS=1` e
