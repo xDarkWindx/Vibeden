@@ -247,6 +247,11 @@ MUTATIONS = [
     ("glr-projection-inverted", REGISTRY, r'resolution\.selected\[25\]\.mode == 0 ', 'resolution.selected[25].mode == 1 '),
     ("glr-projection-reads-draw-sides", REGISTRY, r'resolution\.selected\[25\]\.mode == 0 ', 'resolution.selected[24].mode == 0 '),
     ("glr-verify-projected-as-cut", REGISTRY, r'\? GpuListReads::Verify\n', '? GpuListReads::Cut\n'),
+    # native_acquire_answer (docs/draw-path-plan.md 27, C-3 step A), the registry entry and the projection.
+    ("naa-default-verify", REGISTRY, r'kNativeAcquireAnswerModes, 0,', 'kNativeAcquireAnswerModes, 1,'),
+    ("naa-projection-inverted", REGISTRY, r'native_acquire_answer_verify = resolution\.selected\[26\]\.mode == 1;', 'native_acquire_answer_verify = resolution.selected[26].mode == 0;'),
+    ("naa-projection-reads-gpu-list-reads", REGISTRY, r'native_acquire_answer_verify = resolution\.selected\[26\]\.mode == 1;', 'native_acquire_answer_verify = resolution.selected[25].mode == 1;'),
+    ("naa-verify-classified-compat", REGISTRY, r'\{"verify", "experimental", "experiment: decides the answer', '{"verify", "compat", "experiment: decides the answer'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),
