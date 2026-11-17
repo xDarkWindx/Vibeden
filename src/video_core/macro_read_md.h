@@ -9,9 +9,11 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "video_core/compute_entry_class.h"
 #include "video_core/draw_path_stats.h"
 #include "video_core/macro_read_sim.h"
 
@@ -53,6 +55,17 @@ struct Decision {
     Reason reason{Reason::NoSnapshot}; ///< why it is a miss; Hit or Forwardable otherwise
 };
 
+/// Statistics only (the what-if): what the pages of a missed read are, sampled before its drain. The first that holds.
+enum class PageClass : std::uint8_t {
+    Plain,      ///< neither of the two below
+    Report,     ///< a page that received a ranged write other than an upload (Mechanism::NoteWrite: reports, semaphores)
+    GpuWritten, ///< a page whose bit is set in the session's GPU-written pages (VideoCommon::SessionGpuWrittenPages)
+    Count,
+};
+inline constexpr std::size_t PageClassCount = static_cast<std::size_t>(PageClass::Count);
+using MacroReadSim::Blocker;
+using MacroReadSim::BlockerCount;
+
 /// What one window counted (plain integers on the front; the published form is Counters).
 struct Totals {
     std::uint64_t reads{};
@@ -77,6 +90,14 @@ struct Totals {
     std::array<std::uint64_t, SourceCount> stale_different{}; ///< it would have answered other words
     std::uint64_t stale_missing{};  ///< a page read has no stale snapshot of this address space: nothing to compare
     std::uint64_t stale_drains{};   ///< the stale snapshots would still miss for a later reason (dispatch, write, collision)
+    // Statistics only (counted while the mechanism publishes): the what-if of relaxed rules (MacroReadSim::Blocker).
+    std::array<std::uint64_t, ComputeEntryClass::ClassCount> compute_entries{}; ///< compute entries noted, by class
+    std::uint64_t relaxed_complete{};   ///< misses with a snapshot of every page read (the ones classified below)
+    std::uint64_t relaxed_incomplete{}; ///< misses with a page read without one
+    /// The complete misses by first blocker, page class and whether the words a hit would have answered (taken before
+    /// the drain) were the drained ones: [blocker][page class][0 same, 1 different].
+    std::array<std::array<std::array<std::uint64_t, 2>, PageClassCount>, BlockerCount> relaxed{};
+    std::uint64_t became_gpu_written{}; ///< of those not GPU-written before the drain, GPU-written after it
     Mode mode{Mode::Drain};
 };
 
@@ -90,6 +111,9 @@ struct Totals {
 ///   void FlushPages(address, bytes)                 flush the page-aligned range for all caches (the back is drained)
 ///   bool ReadSafe(address, span)                    ReadMacroMemory
 ///   std::uint64_t Position()                        split.CommandCapturePosition()
+///   std::uint64_t Consumed()                        split.ConsumedNow() (statistics only, the what-if)
+///   bool GpuWritten(device)                         the session's GPU-written bit of the device page at `device`
+///                                                   (statistics only, the what-if)
 ///   void OnDifference(address, index, cand, drained)  the rate-limited log line of verify
 class Mechanism {
 public:
@@ -134,6 +158,9 @@ public:
             const std::uint64_t from = (std::max)(address, page << kPageBits);
             const std::uint64_t to = (std::min)(last, ((page + 1) << kPageBits) - 1);
             tracker.NoteWrite(*device + (from & kPageMask), to - from + 1, position);
+            if (publish) [[unlikely]] {
+                report_pages.insert(*device >> kPageBits); // the what-if's page class, sticky
+            }
         }
         ++totals.writes;
     }
@@ -144,6 +171,9 @@ public:
         if (publish) [[unlikely]] {
             tracker.NoteUnrangedSource(source);
             ++totals.notes_by[static_cast<std::size_t>(source)];
+            if (source != Source::Defer) {
+                relaxed_notes.unranged_other = position; // the what-if keeps dropping on every other source
+            }
         }
     }
     /// A host-level wait: every snapshot taken before it is dropped.
@@ -153,6 +183,16 @@ public:
         if (publish) [[unlikely]] {
             tracker.NoteHostWaitSource(source);
             ++totals.notes_by[static_cast<std::size_t>(source)];
+        }
+    }
+    /// Statistics only (call while publishing, right after the entry's NoteEngineEntry): the class of a compute entry,
+    /// for the what-if, in which only launches and inline uploads still drop snapshots.
+    void NoteComputeEntry(ComputeEntryClass::Class entry, std::uint64_t position) {
+        ++totals.compute_entries[static_cast<std::size_t>(entry)];
+        if (entry == ComputeEntryClass::Class::Launch) {
+            relaxed_notes.launch = position;
+        } else if (entry == ComputeEntryClass::Class::UploadData) {
+            relaxed_notes.upload = position;
         }
     }
     /// An entry to the compute engine: every snapshot is dropped in this stage.
@@ -208,6 +248,18 @@ public:
                                      std::uint32_t* forward) const {
         return tracker.ClassifyStale(segments, space, forward);
     }
+    /// Statistics only: the what-if's view of a read (Tracker::ClassifyRelaxed) and its first blocker.
+    [[nodiscard]] MacroReadSim::Relaxed DecideRelaxed(const std::vector<Segment>& segments, std::uint64_t space,
+                                                      std::uint32_t* forward) const {
+        return tracker.ClassifyRelaxed(segments, space, forward);
+    }
+    [[nodiscard]] Blocker FirstBlocker(const MacroReadSim::Relaxed& relaxed, std::uint64_t consumed) const {
+        return MacroReadSim::FirstBlocker(relaxed, relaxed_notes, consumed);
+    }
+    /// Statistics only: whether the device page `page` (an address >> 12) ever received a NoteWrite while publishing.
+    [[nodiscard]] bool ReportPage(std::uint64_t page) const {
+        return report_pages.contains(page);
+    }
 
     /// docs/draw-path-plan.md 27 (C-3): whether a write noted to the 4-byte word at the GPU address `address` may not have
     /// run yet on the back, which executed up to `consumed` (Tracker::QueuedAt, on the device address). An unaligned
@@ -239,6 +291,7 @@ public:
         for (MemoCell& cell : memo) {
             cell = MemoCell{};
         }
+        relaxed_notes = {}; // positions begin again; the report pages are device pages and stay
         const std::uint64_t kept = totals.differences_total;
         totals = Totals{};
         totals.differences_total = kept;
@@ -260,6 +313,7 @@ public:
     Totals totals;                  ///< the window so far
     std::vector<Segment> read_segments;  ///< scratch of the read in progress
     std::vector<std::uint32_t> read_forward, read_candidate;
+    std::vector<std::uint32_t> relaxed_forward, relaxed_candidate; ///< scratch of the what-if (statistics only)
 
 private:
     static constexpr unsigned kPageBits = 12;
@@ -295,6 +349,8 @@ private:
     bool publish;
     MacroReadSim::Tracker tracker;
     std::array<MemoCell, 256> memo{};
+    MacroReadSim::RelaxedNotes relaxed_notes;     ///< statistics only
+    std::unordered_set<std::uint64_t> report_pages; ///< statistics only: device pages (>> 12) that received a NoteWrite
 };
 
 /// What an entry to another engine does to the snapshots (14.3): the 3D engine's own entries are noted by method
@@ -349,6 +405,76 @@ std::size_t StaleCandidate(Mechanism& m, Env& env, std::uint64_t address, std::s
     return source;
 }
 
+/// Statistics only, the what-if (docs/draw-path-plan.md 14.3): what a missed read was before its drain.
+struct RelaxedRead {
+    bool counted{};                    ///< every page read had a snapshot: compare after the read
+    Blocker blocker{Blocker::None};
+    PageClass page{PageClass::Plain};
+};
+
+/// Whether any page of `segments` (device addresses) has its GPU-written bit set (Env::GpuWritten).
+template <class Env>
+bool AnyGpuWritten(Env& env, const std::vector<Segment>& segments) {
+    for (const Segment& segment : segments) {
+        if (segment.words == 0) {
+            continue;
+        }
+        const std::uint64_t last_page = (segment.address + segment.words * 4 - 1) >> 12;
+        for (std::uint64_t page = segment.address >> 12; page <= last_page; ++page) {
+            if (env.GpuWritten(page << 12)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// Statistics only, for any miss before its drain: under the relaxed rules (MacroReadSim::Blocker), the first blocker,
+/// the page class (the GPU-written bits sampled now, as a speculative answer would) and, in m.relaxed_candidate, the
+/// words a hit would answer now (the forwarded uploads when the noted-write rules forward, the memory as it is
+/// otherwise). The snapshots are not touched; nothing is decided.
+template <class Env>
+RelaxedRead RelaxedBefore(Mechanism& m, Env& env, std::uint64_t address, std::size_t count, std::uint64_t space) {
+    m.relaxed_forward.resize(count);
+    const MacroReadSim::Relaxed relaxed = m.DecideRelaxed(m.read_segments, space, m.relaxed_forward.data());
+    if (!relaxed.complete) {
+        ++m.totals.relaxed_incomplete;
+        return {};
+    }
+    ++m.totals.relaxed_complete;
+    RelaxedRead read{true, m.FirstBlocker(relaxed, env.Consumed()), PageClass::Plain};
+    if (AnyGpuWritten(env, m.read_segments)) {
+        read.page = PageClass::GpuWritten;
+    } else {
+        for (const Segment& segment : m.read_segments) {
+            const std::uint64_t last_page = (segment.address + segment.words * 4 - 1) >> 12;
+            for (std::uint64_t page = segment.address >> 12; segment.words != 0 && page <= last_page; ++page) {
+                if (m.ReportPage(page)) {
+                    read.page = PageClass::Report;
+                }
+            }
+        }
+    }
+    m.relaxed_candidate.resize(count);
+    if (relaxed.reason == Reason::Forwardable) {
+        std::copy(m.relaxed_forward.begin(), m.relaxed_forward.end(), m.relaxed_candidate.begin());
+    } else {
+        env.ReadUnsafe(address, std::span<std::uint32_t>{m.relaxed_candidate});
+    }
+    return read;
+}
+
+/// Statistics only, after the drained read of a miss RelaxedBefore counted: the comparison and the pages the drain made
+/// GPU-written (a speculative answer of those was wrong by construction).
+template <class Env>
+void RelaxedAfter(Mechanism& m, Env& env, const RelaxedRead& read, std::span<const std::uint32_t> words) {
+    const bool same = std::equal(words.begin(), words.end(), m.relaxed_candidate.begin());
+    ++m.totals.relaxed[static_cast<std::size_t>(read.blocker)][static_cast<std::size_t>(read.page)][same ? 0 : 1];
+    if (read.page != PageClass::GpuWritten && AnyGpuWritten(env, m.read_segments)) {
+        ++m.totals.became_gpu_written;
+    }
+}
+
 /// The read of docs/draw-path-plan.md 14, for the macro's memory_read callback. `mechanism` is null with the policy at
 /// drain: then this is the drained read of before and nothing else is touched. False: the read failed (the macro fails).
 template <class Env>
@@ -378,6 +504,10 @@ bool AnswerRead(Mechanism* mechanism, Env& env, std::uint64_t address, std::span
         if (m.Publishes() && decision.reason == Reason::Unranged) [[unlikely]] {
             stale_source = StaleCandidate(m, env, address, words.size(), space);
         }
+        RelaxedRead relaxed; // statistics only: not counted unless publishing
+        if (m.Publishes()) [[unlikely]] {
+            relaxed = RelaxedBefore(m, env, address, words.size(), space);
+        }
         // The snapshot is of the whole pages, as the caches hold them once the back is drained.
         env.Drain();
         env.FlushPages(address & ~std::uint64_t{0xfff}, ((address + words.size() * 4 + 0xfff) & ~std::uint64_t{0xfff}) -
@@ -388,6 +518,9 @@ bool AnswerRead(Mechanism* mechanism, Env& env, std::uint64_t address, std::span
         if (stale_source != SourceCount) [[unlikely]] {
             const bool same = std::equal(words.begin(), words.end(), m.read_candidate.begin());
             ++(same ? m.totals.stale_same : m.totals.stale_different)[stale_source];
+        }
+        if (relaxed.counted) [[unlikely]] {
+            RelaxedAfter(m, env, relaxed, words);
         }
         m.Store(m.read_segments, env.Position(), space);
         return true;
@@ -436,6 +569,9 @@ struct Counters {
     std::atomic<std::uint8_t> mode{};                        ///< gauge: Mode of the running mechanism (Drain: none)
     std::array<std::atomic<std::uint64_t>, SourceCount> notes_by{}, unranged_by{}, stale_same{}, stale_different{};
     std::atomic<std::uint64_t> unranged_both{}, stale_missing{}, stale_drains{};
+    std::array<std::atomic<std::uint64_t>, ComputeEntryClass::ClassCount> compute_entries{};
+    std::atomic<std::uint64_t> relaxed_complete{}, relaxed_incomplete{}, became_gpu_written{};
+    std::array<std::array<std::array<std::atomic<std::uint64_t>, 2>, PageClassCount>, BlockerCount> relaxed{};
 };
 
 inline void Publish(Mechanism& mechanism, Counters& counters) {
@@ -467,6 +603,19 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     Add(counters.unranged_both, t.unranged_both);
     Add(counters.stale_missing, t.stale_missing);
     Add(counters.stale_drains, t.stale_drains);
+    for (std::size_t entry = 0; entry < ComputeEntryClass::ClassCount; ++entry) {
+        Add(counters.compute_entries[entry], t.compute_entries[entry]);
+    }
+    Add(counters.relaxed_complete, t.relaxed_complete);
+    Add(counters.relaxed_incomplete, t.relaxed_incomplete);
+    Add(counters.became_gpu_written, t.became_gpu_written);
+    for (std::size_t blocker = 0; blocker < BlockerCount; ++blocker) {
+        for (std::size_t page = 0; page < PageClassCount; ++page) {
+            for (std::size_t outcome = 0; outcome < 2; ++outcome) {
+                Add(counters.relaxed[blocker][page][outcome], t.relaxed[blocker][page][outcome]);
+            }
+        }
+    }
 }
 
 [[nodiscard]] inline Totals TakeCounters(Counters& counters) {
@@ -498,6 +647,19 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     t.unranged_both = Take(counters.unranged_both);
     t.stale_missing = Take(counters.stale_missing);
     t.stale_drains = Take(counters.stale_drains);
+    for (std::size_t entry = 0; entry < ComputeEntryClass::ClassCount; ++entry) {
+        t.compute_entries[entry] = Take(counters.compute_entries[entry]);
+    }
+    t.relaxed_complete = Take(counters.relaxed_complete);
+    t.relaxed_incomplete = Take(counters.relaxed_incomplete);
+    t.became_gpu_written = Take(counters.became_gpu_written);
+    for (std::size_t blocker = 0; blocker < BlockerCount; ++blocker) {
+        for (std::size_t page = 0; page < PageClassCount; ++page) {
+            for (std::size_t outcome = 0; outcome < 2; ++outcome) {
+                t.relaxed[blocker][page][outcome] = Take(counters.relaxed[blocker][page][outcome]);
+            }
+        }
+    }
     return t;
 }
 
@@ -574,6 +736,55 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
         return rate(t.stale_same[s]) + " same " + rate(t.stale_different[s]) + " different";
     });
     line += "; no stale snapshot " + rate(t.stale_missing) + ", stale snapshot would still drain " + rate(t.stale_drains);
+    return line;
+}
+
+/// The third line of 14.3 (full level, group engine, right after FormatMacroMdCauses), statistics only: how many misses a
+/// relaxed rule set would answer, and whether the answer would have been the drained words. Under it host waits, the
+/// compute macro's flushes (Source::Defer) and compute entries that are not launches drop no snapshot; the first blocker
+/// is the first that holds in the order of MacroReadSim::Blocker. Same/different: the words a hit would have answered
+/// before the drain against the drained ones.
+[[nodiscard]] inline std::string FormatMacroMdWhatIf(const Totals& t, double seconds) {
+    using DrawPathStats::Fixed;
+    namespace Detail = DrawPathStats::Detail;
+    const auto rate = [&](std::uint64_t value) { return Fixed(Detail::PerSecond(value, seconds), 0) + "/s"; };
+    const auto entries = [&](ComputeEntryClass::Class c) { return rate(t.compute_entries[static_cast<std::size_t>(c)]); };
+    const auto& r = t.relaxed;
+    const auto total = [&](Blocker b) {
+        std::uint64_t sum = 0;
+        for (const auto& page : r[static_cast<std::size_t>(b)]) {
+            sum += page[0] + page[1];
+        }
+        return rate(sum);
+    };
+    const auto pages = [&](Blocker b) {
+        const auto& by = r[static_cast<std::size_t>(b)];
+        const auto pair = [&](PageClass p) {
+            const auto& cell = by[static_cast<std::size_t>(p)];
+            return Fixed(Detail::PerSecond(cell[0], seconds), 0) + "/" + Fixed(Detail::PerSecond(cell[1], seconds), 0);
+        };
+        return "plain " + pair(PageClass::Plain) + ", report page " + pair(PageClass::Report) + ", GPU-written page " +
+               pair(PageClass::GpuWritten);
+    };
+    using ComputeEntryClass::Class;
+    std::string line = "Macro memory reads what-if (MD, draw-path-plan 14.3; statistics only): compute entries per s: "
+                       "launch ";
+    line += entries(Class::Launch) + ", upload data " + entries(Class::UploadData) + ", report " +
+            entries(Class::Report) + ", other " + entries(Class::Other);
+    line += "; misses with every page snapshotted " + rate(t.relaxed_complete) + " (without " +
+            rate(t.relaxed_incomplete) + ")";
+    line += "; first blocker if host waits, the compute macro's flushes and non-launch compute entries did not drop "
+            "snapshots: written " + total(Blocker::Written);
+    line += ", other unranged writer " + total(Blocker::UnrangedOther) + ", compute upload " + total(Blocker::Upload);
+    line += ", launch still queued " + total(Blocker::LaunchQueued) + ", launch already run " +
+            total(Blocker::LaunchRan) + ", none " + total(Blocker::None);
+    line += "; by page class, same/different words than the drained read, per s: none: " + pages(Blocker::None);
+    line += "; launch already run: " + pages(Blocker::LaunchRan);
+    line += "; launch still queued: " + pages(Blocker::LaunchQueued);
+    line += "; compute upload: " + pages(Blocker::Upload);
+    line += "; other unranged writer: " + pages(Blocker::UnrangedOther);
+    line += "; written: " + pages(Blocker::Written);
+    line += "; pages that became GPU-written during the drain " + rate(t.became_gpu_written);
     return line;
 }
 

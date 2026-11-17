@@ -69,7 +69,11 @@ MUTATIONS = {
     "position-draw-ge": ("(last_draw > oldest ? 2 : 0)", "(last_draw >= oldest ? 2 : 0)"),
     "position-deferred-ge": ("(last_deferred > oldest ? 1 : 0)", "(last_deferred >= oldest ? 1 : 0)"),
     "oldest-is-the-last-page": ("snapshot_oldest = (std::min)(snapshot_oldest, cell->position);", "snapshot_oldest = cell->position;"),
-    "word-uses-the-oldest-snapshot": ("const std::uint64_t snapshot = Find((key << 2) >> 12)->position;", "const std::uint64_t snapshot = oldest;"),
+    # The oldest snapshot of the read, computed inline: the word loop is in ClassifyWrites, where `oldest` is not in scope.
+    "word-uses-the-oldest-snapshot": ("const std::uint64_t snapshot = Find((key << 2) >> 12)->position;",
+                                      "const std::uint64_t snapshot = [&] { std::uint64_t o = ~std::uint64_t{0}; for (const Segment& s : segments) "
+                                      "{ for (std::uint64_t p = s.address >> 12; s.words != 0 && p <= (s.address + s.words * 4 - 1) >> 12; ++p) "
+                                      "{ o = (std::min)(o, Find(p)->position); } } return o; }();"),
     # Window, reset and the line.
     "take-keeps-the-counts": ("        return std::exchange(totals, Totals{});", "        return totals;"),
     "pages-gauge-missing": ("        totals.pages = tracker.Used();\n", ""),
@@ -78,6 +82,22 @@ MUTATIONS = {
     "line-not-per-second": ("Fixed(Detail::PerSecond(value, seconds), 0)", "Fixed(Detail::PerSecond(value, seconds * 0.0 + 1.0), 0)"),
     "line-words-each-inverted": ("Detail::Ratio(t.words, t.reads)", "Detail::Ratio(t.reads, t.words)"),
     "publish-forgets-reports": ("    Add(counters.reports, t.reports);\n", ""),
+    # The what-if of relaxed rules (statistics only): Tracker::ClassifyRelaxed and FirstBlocker.
+    "whatif-relaxed-oldest-is-the-last-page": ("result.oldest = (std::min)(result.oldest, cell->position);", "result.oldest = cell->position;"),
+    "whatif-relaxed-always-complete": ("Relaxed result{false, ~std::uint64_t{0}, Reason::Hit};", "Relaxed result{true, ~std::uint64_t{0}, Reason::Hit};"),
+    "whatif-relaxed-ignores-space": ("                if (cell == nullptr || cell->space != space) {\n                    return result;",
+                                     "                if (cell == nullptr || (cell->space != space && false)) {\n                    return result;"),
+    "whatif-blocker-collision-not-written": ("if (relaxed.reason == Reason::Collision || relaxed.reason == Reason::Written) {",
+                                            "if (relaxed.reason == Reason::Written) {"),
+    "whatif-blocker-unranged-ge": ("if (notes.unranged_other > relaxed.oldest) {", "if (notes.unranged_other >= relaxed.oldest) {"),
+    "whatif-blocker-upload-ignored": ("    if (notes.upload > relaxed.oldest) {\n        return Blocker::Upload;", "    if (false) {\n        return Blocker::Upload;"),
+    "whatif-blocker-launch-ge": ("if (notes.launch > relaxed.oldest) {", "if (notes.launch >= relaxed.oldest) {"),
+    "whatif-blocker-consumed-strict": ("return notes.launch > consumed ? Blocker::LaunchQueued", "return notes.launch >= consumed ? Blocker::LaunchQueued"),
+    "whatif-blocker-queued-ran-swapped": ("? Blocker::LaunchQueued : Blocker::LaunchRan;", "? Blocker::LaunchRan : Blocker::LaunchQueued;"),
+    "whatif-blocker-upload-before-unranged": ("    if (notes.unranged_other > relaxed.oldest) {\n        return Blocker::UnrangedOther;\n    }\n    if (notes.upload > relaxed.oldest) {\n        return Blocker::Upload;\n    }\n",
+                                              "    if (notes.upload > relaxed.oldest) {\n        return Blocker::Upload;\n    }\n    if (notes.unranged_other > relaxed.oldest) {\n        return Blocker::UnrangedOther;\n    }\n"),
+    "whatif-blocker-written-dropped": ("    if (relaxed.reason == Reason::Collision || relaxed.reason == Reason::Written) {\n        return Blocker::Written;\n    }\n",
+                                    ""),
 }
 
 # The Tracker's statistics of the miss reason Unranged (docs/draw-path-plan.md 14.3), checked by its own case here.

@@ -78,6 +78,54 @@ struct Invalidation {
     bool complete{};                 ///< every page read has a snapshot of this address space (a stale one may be used)
 };
 
+/// Statistics only (Tracker::ClassifyRelaxed): a read's snapshots with every host wait, unranged note and dispatch
+/// ignored.
+struct Relaxed {
+    bool complete{};       ///< every page read has a snapshot of the read's address space
+    std::uint64_t oldest{}; ///< the oldest of those snapshots (complete only)
+    Reason reason{};       ///< the noted-write rules alone: Collision, Written, Forwardable or Hit (complete only)
+};
+
+/// Statistics only (docs/draw-path-plan.md 14.3, the MD what-if): the first thing that would still refuse a read's
+/// snapshots under a relaxed rule set, in which host waits, the unranged notes of the compute macro's flushes
+/// (Source::Defer) and the compute entries that are not launches drop nothing. In the order they are tested.
+enum class Blocker : std::uint8_t {
+    Written,       ///< the noted-write rules refuse: a noted write that is not an upload over all the words, a collision
+    UnrangedOther, ///< an unranged note of another source than Defer, newer than the oldest snapshot
+    Upload,        ///< a compute inline upload (exec or data) newer than the oldest snapshot
+    LaunchQueued,  ///< a compute launch newer than the oldest snapshot, not yet run by the back
+    LaunchRan,     ///< a compute launch newer than the oldest snapshot, already run by the back
+    None,          ///< nothing: answerable under the relaxed rules
+    Count,
+};
+inline constexpr std::size_t BlockerCount = static_cast<std::size_t>(Blocker::Count);
+
+/// The positions the relaxed rules look at (0: none since the last reset), kept by the MD mechanism while it publishes.
+struct RelaxedNotes {
+    std::uint64_t unranged_other{}; ///< the last unranged note whose source is not Defer
+    std::uint64_t upload{};         ///< the last compute entry of class UploadData
+    std::uint64_t launch{};         ///< the last compute entry of class Launch
+};
+
+/// The first blocker of a read whose snapshots are all there (`relaxed.complete`), `consumed` being the position the back
+/// has run up to (GpuSplit::ConsumedNow) when the read is decided.
+[[nodiscard]] inline Blocker FirstBlocker(const Relaxed& relaxed, const RelaxedNotes& notes, std::uint64_t consumed) {
+    if (relaxed.reason == Reason::Collision || relaxed.reason == Reason::Written) {
+        return Blocker::Written;
+    }
+    if (notes.unranged_other > relaxed.oldest) {
+        return Blocker::UnrangedOther;
+    }
+    if (notes.upload > relaxed.oldest) {
+        return Blocker::Upload;
+    }
+    if (notes.launch > relaxed.oldest) {
+        // The newest launch since: once it ran, every older one ran too.
+        return notes.launch > consumed ? Blocker::LaunchQueued : Blocker::LaunchRan;
+    }
+    return Blocker::None;
+}
+
 /// `words` 4-byte words at `address` (in the address space of the caller: GPU addresses for the simulation, device
 /// addresses for the MD mechanism of macro_read_md.h).
 struct Segment {
@@ -203,6 +251,16 @@ private:
         if (last_dispatch > oldest) {
             return Reason::Dispatch;
         }
+        return ClassifyWrites(segments, forward);
+    }
+
+    /// The noted-write rules alone (every page read has a snapshot; some word is read): Collision, Written, Forwardable
+    /// or Hit.
+    [[nodiscard]] Reason ClassifyWrites(const std::vector<Segment>& segments, std::uint32_t* forward) const {
+        std::uint64_t total = 0;
+        for (const Segment& segment : segments) {
+            total += segment.words;
+        }
         std::uint64_t uploaded = 0;
         bool reported = false;
         bool collided = false;
@@ -240,6 +298,36 @@ private:
     }
 
 public:
+    /// Statistics only (the MD what-if, docs/draw-path-plan.md 14.3): the snapshots of a read with host waits, unranged
+    /// notes and dispatches all ignored. `complete`: every page read has a snapshot of `space` (else nothing else is set);
+    /// `oldest`: the oldest of them; `reason`: what the noted-write rules alone decide (Collision, Written, Forwardable
+    /// or Hit), with `forward` filled as in Classify. Never decides a read.
+    [[nodiscard]] Relaxed ClassifyRelaxed(const std::vector<Segment>& segments, std::uint64_t space,
+                                          std::uint32_t* forward) const {
+        Relaxed result{false, ~std::uint64_t{0}, Reason::Hit};
+        std::uint64_t total = 0;
+        for (const Segment& segment : segments) {
+            if (segment.words == 0) {
+                continue;
+            }
+            total += segment.words;
+            const std::uint64_t last_page = (segment.address + segment.words * 4 - 1) >> 12;
+            for (std::uint64_t page = segment.address >> 12; page <= last_page; ++page) {
+                const PageCell* cell = Find(page);
+                if (cell == nullptr || cell->space != space) {
+                    return result;
+                }
+                result.oldest = (std::min)(result.oldest, cell->position);
+            }
+        }
+        if (total == 0) {
+            return result; // nothing is read: nothing to tell
+        }
+        result.complete = true;
+        result.reason = ClassifyWrites(segments, forward);
+        return result;
+    }
+
     /// docs/draw-path-plan.md 27 (C-3): whether a write noted to the 4-byte word at `address` may not have run yet, given
     /// `consumed`, a position the back has executed up to (GpuSplit::ConsumedNow). Why "cell position <= consumed" means
     /// every older note of the slot ran: the notes come in the order of their positions, which only grow, and a note

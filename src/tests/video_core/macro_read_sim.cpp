@@ -373,3 +373,65 @@ TEST_CASE("Macro read simulation: the tracker names what dropped a snapshot and 
     tracker.NoteHostWait();
     CHECK(tracker.InvalidatedBy(read, 7).source == Source::Untagged);
 }
+
+TEST_CASE("Macro read tracker: the relaxed classification ignores host waits, unranged notes and dispatches, not the "
+          "noted writes",
+          "[macro-read-sim]") {
+    using M::Segment;
+    M::Tracker tracker(1 << 10, 1 << 6);
+    const std::vector<Segment> read{{Page, 4}};
+    const std::vector<Segment> across{{Page + 0x1000 - 8, 2}, {Page + 0x1000, 2}};
+    tracker.Snapshot(read, 100, 7);
+    tracker.Snapshot({{Page + 0x2000, 1}}, 90, 7); // another page, older
+    tracker.NoteHostWait();
+    tracker.NoteUnranged(101);
+    tracker.NoteDispatch(102);
+    M::Relaxed relaxed = tracker.ClassifyRelaxed(read, 7, nullptr);
+    CHECK(relaxed.complete);
+    CHECK(relaxed.oldest == 100);
+    CHECK(relaxed.reason == Reason::Hit);
+    // The oldest over every page read, in either order.
+    CHECK(tracker.ClassifyRelaxed({{Page, 1}, {Page + 0x2000, 1}}, 7, nullptr).oldest == 90);
+    CHECK(tracker.ClassifyRelaxed({{Page + 0x2000, 1}, {Page, 1}}, 7, nullptr).oldest == 90);
+    // Incomplete: a page without a snapshot, or one of another address space.
+    CHECK_FALSE(tracker.ClassifyRelaxed(across, 7, nullptr).complete);
+    CHECK_FALSE(tracker.ClassifyRelaxed(read, 8, nullptr).complete);
+    // The noted writes: forwardable, written, collision.
+    std::uint32_t forward[4]{};
+    for (std::uint32_t word = 0; word < 4; ++word) {
+        tracker.NoteUpload(Page + word * 4, 40 + word, 103);
+    }
+    relaxed = tracker.ClassifyRelaxed(read, 7, forward);
+    CHECK(relaxed.reason == Reason::Forwardable);
+    CHECK(forward[2] == 42);
+    tracker.NoteWrite(Page + 8, 4, 104);
+    CHECK(tracker.ClassifyRelaxed(read, 7, nullptr).reason == Reason::Written);
+    tracker.NoteUpload(Page + (1 << 10) * 4, 1, 105); // the cell of the first word, another word
+    CHECK(tracker.ClassifyRelaxed(read, 7, nullptr).reason == Reason::Collision);
+    // A write at the snapshot's position is not since.
+    tracker.Snapshot(read, 105, 7);
+    CHECK(tracker.ClassifyRelaxed(read, 7, nullptr).reason == Reason::Hit);
+    // An unaligned read is unknown.
+    CHECK(tracker.ClassifyRelaxed({{Page + 2, 1}}, 7, nullptr).reason == Reason::Collision);
+}
+
+TEST_CASE("Macro read tracker: the first blocker under the relaxed rules", "[macro-read-sim]") {
+    using M::Blocker;
+    const M::Relaxed hit{true, 100, Reason::Hit};
+    const M::RelaxedNotes none{};
+    CHECK(M::FirstBlocker(hit, none, 0) == Blocker::None);
+    CHECK(M::FirstBlocker({true, 100, Reason::Forwardable}, none, 0) == Blocker::None);
+    CHECK(M::FirstBlocker({true, 100, Reason::Written}, none, 0) == Blocker::Written);
+    CHECK(M::FirstBlocker({true, 100, Reason::Collision}, none, 0) == Blocker::Written);
+    // Each note counts only above the oldest snapshot.
+    CHECK(M::FirstBlocker(hit, {100, 100, 100}, 0) == Blocker::None);
+    CHECK(M::FirstBlocker(hit, {101, 0, 0}, 0) == Blocker::UnrangedOther);
+    CHECK(M::FirstBlocker(hit, {0, 101, 0}, 0) == Blocker::Upload);
+    CHECK(M::FirstBlocker(hit, {0, 0, 101}, 100) == Blocker::LaunchQueued);
+    CHECK(M::FirstBlocker(hit, {0, 0, 101}, 101) == Blocker::LaunchRan);
+    CHECK(M::FirstBlocker(hit, {0, 0, 101}, 200) == Blocker::LaunchRan);
+    // The order.
+    CHECK(M::FirstBlocker({true, 100, Reason::Written}, {101, 101, 101}, 0) == Blocker::Written);
+    CHECK(M::FirstBlocker(hit, {101, 101, 101}, 0) == Blocker::UnrangedOther);
+    CHECK(M::FirstBlocker(hit, {0, 101, 101}, 0) == Blocker::Upload);
+}

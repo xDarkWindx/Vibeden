@@ -26,6 +26,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/draw_path_stats.h"
 #include "video_core/gpu_split.h"
+#include "video_core/gpu_written_pages.h"
 #include "video_core/ring_shortcuts.h"
 #include "video_core/macro_read_md_memory.h"
 #ifdef ARCHITECTURE_x86_64
@@ -1136,6 +1137,10 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         void FlushPages(u64 address, u64 bytes) { engine.memory_manager.FlushRegion(address, bytes); }
         bool ReadSafe(u64 address, std::span<u32> words) { return engine.ReadMacroMemory(address, words); }
         u64 Position() { return split.CommandCapturePosition(); }
+        // Statistics only (the MD what-if): the back's published position and the session's GPU-written bit of a device
+        // page, the two pieces of shared state the front may read (no cache, no scheduler).
+        u64 Consumed() { return split.ConsumedNow(); }
+        bool GpuWritten(u64 device) { return VideoCommon::SessionGpuWrittenPages().Test(device); }
         void OnDifference(u64 address, std::size_t index, u32 candidate, u32 drained) {
             static Common::LogBudget budget{8};
             if (const auto note = budget.Next(); note.log) {

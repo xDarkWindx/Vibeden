@@ -93,6 +93,9 @@ public:
             Apply(entry);
         }
         pending.clear();
+        consumed = position;
+        gpu_written.insert(written_at_drain.begin(), written_at_drain.end());
+        written_at_drain.clear();
     }
     void FlushPages(std::uint64_t address, std::uint64_t bytes) {
         ++calls.flushes;
@@ -109,6 +112,16 @@ public:
     std::uint64_t Position() {
         ++calls.positions;
         return position;
+    }
+    /// The back's consumed position: everything sent before the last drain (a test may set it lower or higher).
+    std::uint64_t Consumed() {
+        ++calls.consumed;
+        return consumed;
+    }
+    /// The session's GPU-written bit of a device page (the address of any byte in it).
+    bool GpuWritten(std::uint64_t device) {
+        ++calls.gpu_written;
+        return gpu_written.contains(device / PageBytes * PageBytes);
     }
     void OnDifference(std::uint64_t address, std::size_t index, Word candidate, Word drained) {
         differences.push_back({address, index, candidate, drained});
@@ -182,6 +195,7 @@ public:
 
     struct Calls {
         int generation{}, address_space{}, translations{}, readable{}, read_unsafe{}, drains{}, flushes{}, read_safe{}, positions{};
+        int consumed{}, gpu_written{};
     } calls;
     struct Difference {
         std::uint64_t address;
@@ -197,6 +211,9 @@ public:
     std::uint64_t generation{1};
     std::uint64_t space{1}; ///< the address space (memory manager id) this model's reads go through
     std::uint64_t position{100};
+    std::uint64_t consumed{0};
+    std::set<std::uint64_t> gpu_written;      ///< device page addresses with their GPU-written bit set
+    std::set<std::uint64_t> written_at_drain; ///< device page addresses the next drain marks GPU-written
     bool fail_reads{false};
     std::uint64_t skew{0}; ///< a page that translates to an address that is not page aligned
 };
@@ -1298,7 +1315,7 @@ TEST_CASE("Macro read md causes: the stale snapshot is compared with the drained
         f.mech.NoteUnranged(f.model.position, Source::Engine2D);
         MissUnranged(f);
         CHECK(ceiling(f, Source::Engine2D) == std::pair<std::uint64_t, std::uint64_t>{1, 0});
-        CHECK(f.model.calls.read_unsafe == 1); // the stale hit's read
+        CHECK(f.model.calls.read_unsafe == 2); // the stale hit's read, and the what-if's own (RelaxedBefore)
         CHECK(f.mech.totals.stale_missing + f.mech.totals.stale_drains == 0);
     }
     {   // The unranged writer changed a word read: it lands at the drain, after the stale words were taken.
@@ -1361,7 +1378,7 @@ TEST_CASE("Macro read md causes: the stale snapshot is compared with the drained
         MissUnranged(f);
         CHECK(f.mech.totals.stale_drains == 1);
         CHECK(ceiling(f, Source::Defer) == std::pair<std::uint64_t, std::uint64_t>{0, 0});
-        CHECK(f.model.calls.read_unsafe == 0);
+        CHECK(f.model.calls.read_unsafe == 1); // the what-if's only (RelaxedBefore): no stale read
     }
     {   // Other reasons are not explained: no attribution and no comparison.
         Front f = Stats();
@@ -1369,7 +1386,7 @@ TEST_CASE("Macro read md causes: the stale snapshot is compared with the drained
         std::vector<Word> words(8);
         CHECK(f.Read(Gpu(1), words));
         CHECK(Sum(f.mech.totals.unranged_by) == 0);
-        CHECK(f.model.calls.read_unsafe == 0);
+        CHECK(f.model.calls.read_unsafe == 1); // the what-if's only (RelaxedBefore): no stale read
     }
     {   // The comparison does not keep the stale snapshot: the miss takes a new one, and the next read is a hit.
         Front f = Stats();
@@ -1524,4 +1541,509 @@ TEST_CASE("Macro read md causes: publish, take and the line", "[macro-read-md]")
           "unranged call 21/s same 28/s different, 3D entry not noted 24/s same 32/s different, 3D launch_dma or "
           "inline_data 27/s same 36/s different, unaligned or untranslatable write 30/s same 40/s different, untagged "
           "33/s same 44/s different; no stale snapshot 6/s, stale snapshot would still drain 7/s");
+}
+
+// ---- The what-if of relaxed rules (statistics only): first blocker, page class, truth ----
+
+namespace {
+using Compute = VideoCommon::ComputeEntryClass::Class;
+using M::Blocker;
+using Md::BlockerCount;
+using Md::PageClass;
+using Md::PageClassCount;
+constexpr std::size_t Of(Blocker blocker) {
+    return static_cast<std::size_t>(blocker);
+}
+/// A compute engine entry as the split notes it: the dispatch of every compute entry, then its class (statistics on).
+/// A launch or an upload scatters into `page` when the back runs it; the others write nothing.
+void ComputeEntry(Front& f, Compute entry, std::uint64_t page = 1, std::uint64_t seed = 7) {
+    if (entry == Compute::Launch || entry == Compute::UploadData) {
+        f.model.Send({Model::Entry::Scatter, page, 0, seed});
+    } else {
+        f.model.SendNothing();
+    }
+    Md::NoteEngineEntry(f.mech, VideoCommon::DrawPathStats::EngineClass::Compute, f.model.position);
+    if (f.mech.Publishes()) {
+        f.mech.NoteComputeEntry(entry, f.model.position);
+    }
+}
+/// The counts of one blocker: {same, different} summed over the page classes.
+std::pair<std::uint64_t, std::uint64_t> Outcome(const Md::Totals& t, Blocker blocker) {
+    std::pair<std::uint64_t, std::uint64_t> sum{};
+    for (const auto& page : t.relaxed[Of(blocker)]) {
+        sum.first += page[0];
+        sum.second += page[1];
+    }
+    return sum;
+}
+/// The one blocker counted (the caller made exactly one complete miss).
+Blocker OnlyBlocker(const Md::Totals& t) {
+    std::size_t found = BlockerCount;
+    std::uint64_t total = 0;
+    for (std::size_t blocker = 0; blocker < BlockerCount; ++blocker) {
+        const auto [same, different] = Outcome(t, static_cast<Blocker>(blocker));
+        total += same + different;
+        if (same + different != 0) {
+            found = blocker;
+        }
+    }
+    CHECK(total == 1);
+    return static_cast<Blocker>(found);
+}
+/// A read of the 8 words of page 1 that misses (whatever the reason), and its first blocker under the relaxed rules.
+Blocker MissBlocker(Front& f) {
+    std::vector<Word> words(8);
+    CHECK(f.Read(Gpu(1), words));
+    CHECK(f.model.calls.drains == 1);
+    CHECK(f.mech.totals.relaxed_complete == 1);
+    return OnlyBlocker(f.mech.totals);
+}
+using Pair = std::pair<std::uint64_t, std::uint64_t>;
+} // namespace
+
+TEST_CASE("Macro read md what-if: compute entries are counted by class, and only with statistics on", "[macro-read-md]") {
+    for (const bool publish : {true, false}) {
+        INFO(publish);
+        Front f(Mode::Snapshot, 1 << 10, 1 << 6, publish);
+        ComputeEntry(f, Compute::Launch);
+        ComputeEntry(f, Compute::UploadData);
+        ComputeEntry(f, Compute::UploadData);
+        ComputeEntry(f, Compute::Report);
+        ComputeEntry(f, Compute::Other);
+        ComputeEntry(f, Compute::Other);
+        ComputeEntry(f, Compute::Other);
+        const auto& by = f.mech.totals.compute_entries;
+        CHECK(f.mech.LastDispatch() == f.model.position); // every entry is still a dispatch for the decision
+        if (!publish) {
+            CHECK(by == std::array<std::uint64_t, 4>{});
+            continue;
+        }
+        CHECK(by == std::array<std::uint64_t, 4>{1, 2, 1, 3});
+    }
+}
+
+TEST_CASE("Macro read md what-if: the first blocker, in order", "[macro-read-md]") {
+    {   // A host wait alone: answerable.
+        Front f = Stats();
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        CHECK(MissBlocker(f) == Blocker::None);
+        CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Unranged)] == 1);
+    }
+    {   // The compute macro's flushes (Defer) and compute entries that are not launches or uploads: answerable.
+        Front f = Stats();
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, Source::Defer);
+        ComputeEntry(f, Compute::Other);
+        ComputeEntry(f, Compute::Report);
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, Source::Defer);
+        CHECK(MissBlocker(f) == Blocker::None);
+    }
+    {   // A compute entry that is not a launch: the decision misses as a dispatch, the what-if answers.
+        Front f = Stats();
+        ComputeEntry(f, Compute::Other);
+        CHECK(MissBlocker(f) == Blocker::None);
+        CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Dispatch)] == 1);
+    }
+    for (const auto source : {Source::Inline3D, Source::EngineDma, Source::Unnoted3D, Source::Untranslatable,
+                              Source::Untagged}) {
+        INFO(static_cast<int>(source)); // every unranged source other than Defer still drops
+        Front f = Stats();
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, source);
+        CHECK(MissBlocker(f) == Blocker::UnrangedOther);
+    }
+    {   // An inline upload of the compute engine.
+        Front f = Stats();
+        ComputeEntry(f, Compute::UploadData, 5);
+        CHECK(MissBlocker(f) == Blocker::Upload);
+    }
+    {   // A launch the back has not run (consumed below it), and one it ran (consumed at or above it).
+        for (const std::uint64_t behind : {1, 0}) {
+            INFO(behind);
+            Front f = Stats();
+            ComputeEntry(f, Compute::Launch, 5);
+            f.model.consumed = f.model.position - behind;
+            CHECK(MissBlocker(f) == (behind != 0 ? Blocker::LaunchQueued : Blocker::LaunchRan));
+            CHECK(f.model.calls.consumed == 1); // sampled once, before the drain
+        }
+    }
+    {   // The newest launch decides queued or ran.
+        Front f = Stats();
+        ComputeEntry(f, Compute::Launch, 5);
+        const std::uint64_t first = f.model.position;
+        ComputeEntry(f, Compute::Launch, 5);
+        f.model.consumed = first;
+        CHECK(MissBlocker(f) == Blocker::LaunchQueued);
+    }
+    {   // Written: a report on the words read since the snapshot.
+        Front f = Stats();
+        f.Report(Gpu(1, 16), 16);
+        CHECK(MissBlocker(f) == Blocker::Written);
+    }
+    {   // An upload over some of the words only: written.
+        Front f = Stats();
+        f.Upload(Gpu(1, 0), 5);
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        CHECK(MissBlocker(f) == Blocker::Written);
+    }
+    {   // The order: written before other unranged, before upload, before launch.
+        Front f = Stats();
+        ComputeEntry(f, Compute::Launch, 5);
+        ComputeEntry(f, Compute::UploadData, 5);
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, Source::Inline3D);
+        f.Report(Gpu(1, 0), 16);
+        CHECK(MissBlocker(f) == Blocker::Written);
+    }
+    {
+        Front f = Stats();
+        ComputeEntry(f, Compute::Launch, 5);
+        ComputeEntry(f, Compute::UploadData, 5);
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, Source::Inline3D);
+        CHECK(MissBlocker(f) == Blocker::UnrangedOther);
+    }
+    {
+        Front f = Stats();
+        ComputeEntry(f, Compute::UploadData, 5);
+        ComputeEntry(f, Compute::Launch, 5);
+        CHECK(MissBlocker(f) == Blocker::Upload);
+    }
+    {   // A Defer note after another source does not hide it.
+        Front f = Stats();
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, Source::Inline3D);
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, Source::Defer);
+        CHECK(MissBlocker(f) == Blocker::UnrangedOther);
+    }
+    {   // Notes at the snapshot's position were drained by it: not since.
+        Front f(Mode::Snapshot, 1 << 10, 1 << 6, true);
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, Source::Inline3D);
+        ComputeEntry(f, Compute::Launch, 5);
+        ComputeEntry(f, Compute::UploadData, 5);
+        f.ReadWords(Gpu(1), 8); // the snapshot, at the position of the last note
+        f.model.calls = {};
+        (void)f.mech.Take();
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        CHECK(MissBlocker(f) == Blocker::None);
+    }
+}
+
+TEST_CASE("Macro read md what-if: a reset forgets the positions of the notes (a new ring)", "[macro-read-md]") {
+    Front f(Mode::Snapshot, 1 << 10, 1 << 6, true);
+    f.model.position = 200;
+    ComputeEntry(f, Compute::Launch);
+    ComputeEntry(f, Compute::UploadData);
+    f.model.SendNothing();
+    f.mech.NoteUnranged(f.model.position, Source::Inline3D);
+    f.mech.Reset();
+    f.model.position = 1; // positions begin again
+    f.ReadWords(Gpu(1), 8);
+    f.model.calls = {};
+    (void)f.mech.Take();
+    f.mech.NoteHostWait(Source::HostWaitIdle);
+    CHECK(MissBlocker(f) == Blocker::None);
+}
+
+TEST_CASE("Macro read md what-if: the page class, the truth and the pages the drain made GPU-written", "[macro-read-md]") {
+    const auto device_page = [](Front& f, std::uint64_t page) { return f.model.DeviceAddress(Gpu(page)); };
+    {   // Nothing changed the words: same, plain.
+        Front f = Stats();
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        MissBlocker(f);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][0] == std::array<std::uint64_t, 2>{1, 0});
+        CHECK(f.model.calls.read_unsafe == 2); // the stale read and the what-if's, both before the drain
+    }
+    {   // The ignored note did write a word read: different (the candidate is taken before the drain).
+        Front f = Stats();
+        f.model.Send({Model::Entry::Store, Gpu(1, 12), 0xdead, 0});
+        f.mech.NoteUnranged(f.model.position, Source::Defer);
+        CHECK(f.ReadWords(Gpu(1), 8)[3] == 0xdead);
+        CHECK(OnlyBlocker(f.mech.totals) == Blocker::None);
+        CHECK(Outcome(f.mech.totals, Blocker::None) == Pair{0, 1});
+    }
+    {   // A launch the back already ran, whose write is in memory before the drain: same.
+        Front f = Stats();
+        ComputeEntry(f, Compute::Launch, 1);
+        f.model.Drain(); // the back ran it (consumed moves to the position)
+        f.model.calls = {};
+        CHECK(MissBlocker(f) == Blocker::LaunchRan);
+        CHECK(Outcome(f.mech.totals, Blocker::LaunchRan) == Pair{1, 0});
+    }
+    {   // Forwardable under the written rules: the forwarded words are the candidate, not the memory.
+        for (const bool right : {true, false}) {
+            INFO(right);
+            Front f = Stats();
+            for (std::uint64_t word = 0; word < 8; ++word) {
+                f.Upload(Gpu(1, word * 4), 0x500 + static_cast<Word>(word));
+            }
+            if (!right) {
+                f.model.Send({Model::Entry::Store, Gpu(1, 4), 0x77, 0}); // lands after the uploads
+                f.mech.NoteUnranged(f.model.position, Source::Defer);
+            } else {
+                f.mech.NoteHostWait(Source::HostWaitIdle);
+            }
+            CHECK(MissBlocker(f) == Blocker::None);
+            CHECK(f.model.calls.read_unsafe == 0);
+            CHECK(Outcome(f.mech.totals, Blocker::None) == (right ? Pair{1, 0} : Pair{0, 1}));
+        }
+    }
+    {   // A page that received a report (not on the words read) is a report page, for good.
+        Front f = Stats();
+        f.Report(Gpu(1, 0x100), 16);
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        MissBlocker(f);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Report)] ==
+              std::array<std::uint64_t, 2>{1, 0});
+        (void)f.mech.Take();
+        f.model.calls = {};
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        MissBlocker(f);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Report)][0] == 1);
+    }
+    {   // A report on another device page does not make the read's page a report page (at an offset whose cells are not
+        // the words read: a collision would be written).
+        Front f = Stats();
+        f.Report(Gpu(2, 0x100), 16);
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        MissBlocker(f);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)][0] == 1);
+        CHECK(f.mech.totals.became_gpu_written == 0); // no bit set by the drain
+    }
+    {   // The GPU-written bit wins over a report, and is read by device page.
+        Front f = Stats();
+        f.Report(Gpu(1, 0x100), 16);
+        f.model.gpu_written.insert(device_page(f, 1));
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        MissBlocker(f);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::GpuWritten)][0] == 1);
+        CHECK(f.mech.totals.became_gpu_written == 0);
+    }
+    {   // The GPU-written bit of a GPU page number, not of its device page: plain.
+        Front f = Stats();
+        f.model.gpu_written.insert(Gpu(1));
+        f.model.gpu_written.insert(DeviceBase + 1 * PageBytes);
+        REQUIRE(device_page(f, 1) != DeviceBase + 1 * PageBytes);
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        MissBlocker(f);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)][0] == 1);
+    }
+    {   // The drain sets the bit: sampled before it, plain; counted as a page that became GPU-written.
+        Front f = Stats();
+        f.model.written_at_drain.insert(device_page(f, 1));
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        MissBlocker(f);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)][0] == 1);
+        CHECK(f.mech.totals.became_gpu_written == 1);
+    }
+    {   // A read over two pages: the class of any page; the second page's bit set at the drain counts.
+        Front f(Mode::Snapshot, 1 << 10, 1 << 6, true);
+        f.ReadWords(Gpu(3, PageBytes - 8), 4);
+        (void)f.mech.Take();
+        f.model.calls = {};
+        f.model.written_at_drain.insert(device_page(f, 4));
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        f.ReadWords(Gpu(3, PageBytes - 8), 4);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)][0] == 1);
+        CHECK(f.mech.totals.became_gpu_written == 1);
+        (void)f.mech.Take();
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        f.ReadWords(Gpu(3, PageBytes - 8), 4);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::GpuWritten)][0] == 1);
+        CHECK(f.mech.totals.became_gpu_written == 0);
+    }
+    {   // A page read without a snapshot: counted apart, nothing classified or compared.
+        Front f = Stats();
+        std::vector<Word> across(4);
+        CHECK(f.Read(Gpu(1, PageBytes - 8), across));
+        CHECK(f.mech.totals.relaxed_incomplete == 1);
+        CHECK(f.mech.totals.relaxed_complete == 0);
+        CHECK(f.mech.totals.relaxed == decltype(f.mech.totals.relaxed){});
+        CHECK(f.model.calls.read_unsafe == 0);
+        CHECK(f.model.calls.consumed == 0);
+    }
+    {   // Another address space: incomplete too.
+        Front f = Stats();
+        f.model.space = 2;
+        std::vector<Word> words(8);
+        CHECK(f.Read(Gpu(1), words));
+        CHECK(f.mech.totals.relaxed_incomplete == 1);
+    }
+    {   // Hits are not counted: only misses.
+        Front f = Stats();
+        f.ReadWords(Gpu(1), 8);
+        CHECK(f.mech.totals.relaxed_complete + f.mech.totals.relaxed_incomplete == 0);
+    }
+}
+
+TEST_CASE("Macro read md what-if: with statistics off nothing is sampled or counted", "[macro-read-md]") {
+    Front f(Mode::Snapshot); // does not publish
+    f.ReadWords(Gpu(1), 8);
+    f.model.calls = {};
+    f.Report(Gpu(1, 0x100), 16);
+    ComputeEntry(f, Compute::Launch);
+    f.mech.NoteHostWait(Source::HostWaitIdle);
+    std::vector<Word> words(8);
+    CHECK(f.Read(Gpu(1), words));
+    CHECK(f.model.calls.drains == 1);
+    CHECK(f.model.calls.read_unsafe == 0);
+    CHECK(f.model.calls.consumed == 0);
+    CHECK(f.model.calls.gpu_written == 0);
+    CHECK(f.mech.totals.relaxed_complete + f.mech.totals.relaxed_incomplete + f.mech.totals.became_gpu_written == 0);
+    CHECK(f.mech.totals.relaxed == decltype(f.mech.totals.relaxed){});
+    // The report page set is filled only while publishing: a mechanism that later published would not see it.
+    CHECK_FALSE(f.mech.ReportPage(f.model.DeviceAddress(Gpu(1)) / PageBytes));
+}
+
+TEST_CASE("Macro read md what-if: over random sequences, on and off decide the same, every miss is classified once, and "
+          "what the relaxed rules answer is right when the notes they ignore write nothing",
+          "[macro-read-md]") {
+    std::uint64_t answerable = 0, queued = 0, queued_different = 0, ran = 0, other = 0;
+    for (std::uint64_t seed = 1; seed <= 150; ++seed) {
+        std::vector<std::vector<Word>> answers[2];
+        Md::Totals totals[2];
+        int drains[2]{};
+        for (int run = 0; run < 2; ++run) {
+            std::mt19937_64 rng{seed};
+            const bool tiny = seed % 4 == 0;
+            Front f(seed % 3 == 0 ? Mode::Verify : Mode::Snapshot, tiny ? 16 : 1 << 10, tiny ? 4 : 1 << 6, run == 1);
+            for (int step = 0; step < 300; ++step) {
+                const auto page = rng() % PageCount;
+                const auto address = Gpu(page, (rng() % 6) * 4);
+                switch (rng() % 14) {
+                case 0: case 1:
+                    f.Upload(address, static_cast<Word>(rng()));
+                    break;
+                case 2:
+                    f.Report(address & ~15ull, 16);
+                    break;
+                case 3: // a launch or an upload of the compute engine: writes
+                    ComputeEntry(f, rng() % 2 == 0 ? Compute::Launch : Compute::UploadData, page, rng());
+                    break;
+                case 4: // the compute entries the relaxed rules ignore: write nothing
+                    ComputeEntry(f, rng() % 2 == 0 ? Compute::Other : Compute::Report);
+                    break;
+                case 5: { // an unranged writer; Defer writes nothing (the premise of the relaxed rules)
+                    const auto source = static_cast<Source>(rng() % M::SourceCount);
+                    if (source != Source::Defer && rng() % 2 == 0) {
+                        f.model.Send({Model::Entry::Store, address, static_cast<Word>(rng()), 0});
+                    } else {
+                        f.model.SendNothing();
+                    }
+                    f.mech.NoteUnranged(f.model.position, source);
+                    break;
+                }
+                case 6: // a host wait with no shader write before it (the premise again)
+                    f.mech.NoteHostWait(rng() % 2 == 0 ? Source::HostWaitListCut : Source::HostWaitIdle);
+                    break;
+                case 7: // the back runs the queue on its own (consumed moves up)
+                    f.model.Drain();
+                    break;
+                case 8:
+                    f.model.gpu_written.insert(f.model.DeviceAddress(Gpu(page)));
+                    break;
+                default: {
+                    const auto count = 1 + rng() % 6;
+                    const auto at = rng() % 4 == 0 ? Gpu(page % (PageCount - 1), PageBytes - 8) : address;
+                    const auto expected = f.model.Expected(at, count);
+                    auto got = f.ReadWords(at, count);
+                    REQUIRE(got == expected);
+                    answers[run].push_back(std::move(got));
+                    break;
+                }
+                }
+            }
+            drains[run] = f.model.calls.drains;
+            totals[run] = f.mech.Take();
+            if (run == 0) {
+                CHECK(f.model.calls.consumed + f.model.calls.gpu_written == 0);
+            }
+        }
+        CHECK(answers[0] == answers[1]);
+        CHECK(drains[0] == drains[1]);
+        CHECK(totals[0].hits == totals[1].hits);
+        CHECK(totals[0].forwards == totals[1].forwards);
+        CHECK(totals[0].misses == totals[1].misses);
+        CHECK(totals[0].differences + totals[1].differences == 0);
+        CHECK(totals[0].relaxed_complete + totals[0].relaxed_incomplete == 0);
+        const auto& on = totals[1];
+        std::uint64_t misses = 0;
+        for (const auto value : on.misses) {
+            misses += value;
+        }
+        CHECK(on.relaxed_complete + on.relaxed_incomplete == misses);
+        std::uint64_t classified = 0;
+        for (std::size_t blocker = 0; blocker < BlockerCount; ++blocker) {
+            const auto [same, different] = Outcome(on, static_cast<Blocker>(blocker));
+            classified += same + different;
+        }
+        CHECK(classified == on.relaxed_complete);
+        // The notes the relaxed rules ignore wrote nothing here: whatever they answer is the drained words. And the model
+        // has no caches: what a launch the back ran wrote is in memory before the drain.
+        CHECK(Outcome(on, Blocker::None).second == 0);
+        CHECK(Outcome(on, Blocker::LaunchRan).second == 0);
+        answerable += Outcome(on, Blocker::None).first;
+        queued += Outcome(on, Blocker::LaunchQueued).first + Outcome(on, Blocker::LaunchQueued).second;
+        ran += Outcome(on, Blocker::LaunchRan).first + Outcome(on, Blocker::LaunchRan).second;
+        queued_different += Outcome(on, Blocker::LaunchQueued).second;
+        other += Outcome(on, Blocker::Written).first + Outcome(on, Blocker::UnrangedOther).first +
+                 Outcome(on, Blocker::Upload).first;
+    }
+    INFO(answerable << " answerable, " << queued << " launch queued (" << queued_different << " different), " << ran
+                    << " launch ran, " << other << " other");
+    CHECK(answerable > 200);
+    CHECK(queued > 20);
+    CHECK(queued_different > 0);
+    CHECK(ran > 20);
+    CHECK(other > 50);
+}
+
+TEST_CASE("Macro read md what-if: publish, take and the line", "[macro-read-md]") {
+    Front f = Stats();
+    ComputeEntry(f, Compute::Other);
+    f.model.written_at_drain.insert(f.model.DeviceAddress(Gpu(1)));
+    f.ReadWords(Gpu(1), 8); // none, plain, same; the page became GPU-written
+    f.model.Send({Model::Entry::Store, Gpu(1, 4), 0xfeed, 0}); // a launch that writes a word read
+    Md::NoteEngineEntry(f.mech, VideoCommon::DrawPathStats::EngineClass::Compute, f.model.position);
+    f.mech.NoteComputeEntry(Compute::Launch, f.model.position);
+    f.model.consumed = f.model.position - 1;
+    CHECK(f.ReadWords(Gpu(1), 8)[1] == 0xfeed); // launch still queued, GPU-written page, different
+    Md::Counters counters;
+    Md::Publish(f.mech, counters);
+    const Md::Totals t = Md::TakeCounters(counters);
+    CHECK(t.compute_entries == std::array<std::uint64_t, 4>{1, 0, 0, 1});
+    CHECK(t.relaxed_complete == 2);
+    CHECK(t.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)] == std::array<std::uint64_t, 2>{1, 0});
+    CHECK(t.relaxed[Of(Blocker::LaunchQueued)][static_cast<std::size_t>(PageClass::GpuWritten)] ==
+          std::array<std::uint64_t, 2>{0, 1});
+    CHECK(t.became_gpu_written == 1);
+    const Md::Totals again = Md::TakeCounters(counters);
+    CHECK(again.relaxed_complete + again.became_gpu_written == 0);
+    CHECK(again.compute_entries == std::array<std::uint64_t, 4>{});
+    CHECK(again.relaxed == decltype(again.relaxed){});
+
+    Md::Totals w;
+    w.compute_entries = {10, 20, 30, 40};
+    w.relaxed_complete = 500;
+    w.relaxed_incomplete = 60;
+    for (std::size_t blocker = 0; blocker < BlockerCount; ++blocker) {
+        for (std::size_t page = 0; page < PageClassCount; ++page) {
+            w.relaxed[blocker][page] = {100 * (blocker + 1) + 10 * page, 100 * (blocker + 1) + 10 * page + 30};
+        }
+    }
+    w.became_gpu_written = 70;
+    CHECK(Md::FormatMacroMdWhatIf(w, 10.0) ==
+          "Macro memory reads what-if (MD, draw-path-plan 14.3; statistics only): compute entries per s: launch 1/s, "
+          "upload data 2/s, report 3/s, other 4/s; misses with every page snapshotted 50/s (without 6/s); first blocker "
+          "if host waits, the compute macro's flushes and non-launch compute entries did not drop snapshots: written "
+          "75/s, other unranged writer 135/s, compute upload 195/s, launch still queued 255/s, launch already run 315/s, "
+          "none 375/s; by page class, same/different words than the drained read, per s: none: plain 60/63, report page "
+          "61/64, GPU-written page 62/65; launch already run: plain 50/53, report page 51/54, GPU-written page 52/55; "
+          "launch still queued: plain 40/43, report page 41/44, GPU-written page 42/45; compute upload: plain 30/33, "
+          "report page 31/34, GPU-written page 32/35; other unranged writer: plain 20/23, report page 21/24, GPU-written "
+          "page 22/25; written: plain 10/13, report page 11/14, GPU-written page 12/15; pages that became GPU-written "
+          "during the drain 7/s");
 }
