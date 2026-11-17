@@ -1952,3 +1952,20 @@ arquivos, 0 achados. **Não rodou:** compilação real de `vk_rasterizer`, `buff
 (Bananza ≤ ~150/s), leituras fora da foto 0; `verify` com 0 diferenças no Bananza, no Ocarina e no FE; a frente nas
 listas e o quadro contra `195421` e `194041`. **Risco:** o FE tem ~1.000 páginas de lista; se a foto custar mais que o
 dreno, é o "derrubaria" de 15.59.
+
+### 15.61 Rodada de `95b4c41`: LW-1 ganha no DK e perde no Zelda; a escolha passa a ser automática (planejador, 2026-11-17; `logs/2026-11-16-lw1-95b4c41/`; uma partida de cada, nível 1)
+
+- **Conferência (`verify`):** 0 entradas com bytes diferentes no DK (16.650 comparadas/s), no Zelda (1.044/s) e no FE.
+  O FE não tem entrada positiva nessa cena (0/s): o LW-1 não muda nada nele.
+- **Velocidade, padrão (`211903`, `211559`) contra `195421`/`200944` e `194041` do mesmo dia:** DK 47,5 → 39,5 ms (21,1 →
+  25,3 FPS); 16.949 de 17.000 entradas/s compostas da foto, 50 fotos/s, frente nas listas ~474 → 206 ms/s. **Zelda 45,6 →
+  55,7 ms (21,9 → 18,0 FPS)**: só ~3,5 entradas por foto, 259 fotos/s de ~163 KB, frente nas listas 140 ms/s (era 96),
+  ~0,5 ms por foto. **Hipótese:** a foto baixa as 41 páginas de lista e espera a GPU terminar o que escreve em página que
+  a entrada não pede.
+- **LW-1b, desenho curto (classe contrato, dentro de 15.59):** modo `auto`, o novo padrão de `gpu_list_reads`: por corte,
+  a frente usa a foto ou a leitura por entrada conforme o **custo medido por entrada** em cada uma (média móvel do
+  tempo da frente nas listas dividido pelas entradas, por modo); fica no mais barato e, a cada 64 cortes, prova o outro
+  modo num corte para atualizar a média. Critério escrito e contado (`AGENTS.md` 4, sugestão por comportamento
+  observado, sem jogo citado): linha com cortes em cada modo, trocas e o custo médio de cada um. `cut` continua forçando
+  a foto e `entry` a leitura por entrada. **Esperado:** Zelda de volta a ~45 ms, DK mantendo ~39,5. **Derrubaria:** a
+  troca oscilando a cada prova (custos próximos), ou o Zelda não voltar.

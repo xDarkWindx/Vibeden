@@ -241,6 +241,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Quanto custa o `cut` no Bananza, separando a imagem certa do mecanismo? | Trabalho a mais: +5,4% draws, trás ocupada +1,4 ms por quadro. Mecanismo: +12 ms por quadro (trás ociosa 4,3 → 14,9 ms); a frente gasta ~24 ms por quadro nas listas, ~14,5 drenando. 94% das entradas começam dentro de dados de macro do 3D; 7% dos downloads acham bytes da GPU. | medido (1 partida de cada) | `gpu-produced-data-plan.md` 15.57 |
 | Os `Unmapped Device ReadBlock` do FE vêm do `cut`? | Não: 3,2 por segundo com e sem, mesmos tamanhos e primeiro endereço. | medido (logs guardados) | `gpu-produced-data-plan.md` 15.56 |
 | Quantas leituras da CPU em memória escrita pela GPU o Fritchii faz no Ocarina? | ~53 por segundo, ~1,2 por quadro (contador do log dele), contra as nossas ~8 por quadro com `Finish`. | medido (1 log dele) | `performance-roadmap.md` 6 |
+| A foto por corte (LW-1) rende quanto? | DK 21,1 → 25,3 FPS (340 entradas por foto); Zelda 21,9 → 18,0 FPS (3,5 entradas por foto, ~0,5 ms cada); `verify` com 0 diferenças nos três jogos; o FE não tem entrada positiva na praça. | medido (1 partida de cada) | `gpu-produced-data-plan.md` 15.61 |
 
 ## Ocarina
 

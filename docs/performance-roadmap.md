@@ -148,6 +148,12 @@ passa a ser desenhado. **Próxima rodada (LW-1 no `dev`, `gpu-produced-data-plan
 Ocarina e no FE; **um perfil de CPU nosso, sem estatísticas, na sacada** (para comparar função por função com o do
 Fritchii, `draw-path-plan.md` 26.3: o de 12/11 é de outra cena e build); Pokopia aberto.
 
+**Rodada padrão (usuário, 2026-11-17: "cansado de fazer log de A e B, aí muda de B pra C, aí tem que fazer A e C"):**
+sempre as mesmas três partidas, FE na praça, DK na caverna e Zelda na sacada, só com `EDEN_BACK_THREAD_STATS=1` e
+nenhuma política escrita. O usuário **nunca refaz o "antes"**: o planejador compara com a rodada padrão anterior
+guardada e só pede repetição com motivo dito. Partida de conferência (`verify`) só quando entra mecanismo novo, uma vez,
+dita como "não mede velocidade". Todo pedido diz para que serve cada partida, em português, não só o nome da política.
+
 **Respondido por logs guardados, sem rodada (usuário, 2026-11-16: "cuidado pra não ficar pedindo log só por costume"):**
 - os `Unmapped Device ReadBlock` do FE não são do `cut` (`gpu-produced-data-plan.md` 15.56);
 - o perfil de CPU sem estatísticas (`logs/2026-11-12-noite-23e3908/perfil-cpu-…171936…`): na trás o maior custo próprio é
