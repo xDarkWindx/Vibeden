@@ -892,6 +892,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              per_s(Take(shared.acquire_release_source[Release3D])),
              per_s(Take(shared.acquire_release_source[ReleaseUnknown])), per_s(acquire_idle_forced),
              us_per_s(acquire_idle_force_ticks));
+    // docs/draw-path-plan.md 27 (C-3, step A): basic, the gate of step B. All zero with native_acquire_answer=drain.
+    STATS_LINE(Split, Basic, false, "{}",
+               Tegra::Engines::NativeAcquireReadable::Format(
+                   Tegra::Engines::NativeAcquireReadable::Take(shared.native_acquire_answer), seconds,
+                   Core::Policy::Session().native_acquire_answer_verify));
     {
         // docs/gpu-produced-data-plan.md 15.13 step 8 (with 15.9 and 15.17): basic, the first numbers of the acceptance.
         auto& lists = shared.gpu_lists;

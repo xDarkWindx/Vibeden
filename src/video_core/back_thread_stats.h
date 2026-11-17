@@ -31,6 +31,7 @@
 #include "video_core/draw_path_stats.h"
 #include "video_core/draw_sides.h"
 #include "video_core/draw_shortcuts.h"
+#include "video_core/engines/native_acquire_readable.h"
 #include "video_core/ring_shortcuts.h"
 #include "video_core/fence_wait_stats.h"
 #include "video_core/unified_memory_eligibility.h"
@@ -377,6 +378,9 @@ struct Shared {
     /// Acquires whose word the drain changed, by the source of the last release the back executed
     /// at that address (ReleaseSource).
     std::array<std::atomic<u64>, 6> acquire_release_source{};
+    /// docs/draw-path-plan.md 27 (C-3, native_acquire_answer=verify): fresh native acquires decided by the front before
+    /// the drain, the met ones, their contradictions and the refusals by reason (the "Native acquire answer" line).
+    Tegra::Engines::NativeAcquireReadable::Counters native_acquire_answer;
     // Cache locks taken outside draws: by other threads, and by the draw thread itself.
     LockCounters cpu_write;
     LockCounters cached_writes;
