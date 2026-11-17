@@ -79,8 +79,20 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   - **O que os perfis guardados dizem (`draw-path-plan.md` 26.3):** a frente do Fritchii passa ~6 ms por quadro em
     `Drain`; a nossa, ~22. Leituras de macro e acquire de semáforo somam 88% da nossa espera. O Fritchii mediu o
     bloco do acquire sozinho em 618 → 434 ms/s de espera e +6 a 10% de FPS (`ocarina-walk-design.md` 40): cada peça
-    vale pouco, o conjunto vale ~10 ms. Falta saber como ele responde a leitura de macro: levantamento em curso
-    (`.git/md-ref-survey.md`, não versionado). O desenho sai dele, como um bloco só, não peça a peça.
+    vale pouco, o conjunto vale ~10 ms (leitura dos perfis, não medida).
+  - **Como o Fritchii responde a leitura de macro (subagente, lido em `xFritchx` `85c513f`, não rodado; relato em
+    `.git/md-ref-survey.md`, não versionado):** foto por página só na leitura `0x158`; ela **ignora** as esperas do jogo
+    (`wait_for_idle`, bit de sync) e os draws; um dispatch custa uma espera parcial, até a trás passar por ele, e a
+    página é conferida contra as faixas que a trás gravou; antes de acertar, a frente consulta o cache de queries
+    (`HasCachedReports`). Classifica os métodos de compute (só lançamento de QMD é dispatch; upload inline com faixa,
+    por espelho dos registradores) e espera muito menos no corte de lista. Medida deles: "0 diferenças em 235 mil
+    leituras"; Lake Hylia 46,5 → 52,3 FPS.
+  - **O que não se porta:** ignorar a espera é regra relaxada sobre parâmetro de macro (`AGENTS.md` 4, comandos
+    exatos) e `HasCachedReports` é a frente consultando cache (invariante). **A forma exata não rende** na leitura que
+    vem logo depois do `wait_for_idle`: a frente teria de aguardar a trás passar pela espera, que é o dreno de hoje.
+    Ganho só respondendo antes de a trás confirmar, em página sem escrita da GPU (`GpuWrittenPages`) e sem report,
+    com alarme contado: é relaxar a regra, decisão do usuário. E nenhum contador guardado diz quantas das 1.409/s
+    caem nessas páginas, nem separa lançamento de QMD das outras entradas de compute.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
