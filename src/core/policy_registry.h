@@ -330,7 +330,18 @@ inline constexpr std::array<Machine::Mode, 2> kNativeAcquireAnswerModes{{
     {"drain", "compat", ""},
     {"verify", "experimental", "experiment: decides the answer without the drain, still drains, counts the contradictions"},
 }};
-inline constexpr std::array<Machine::Entry, 27> kEntries{{
+// docs/gpu-contract-inventory.md 7.10.37 (superseded_targets): what becomes of a render target the game replaced by
+// another of a different shape over the same memory. "sweep" (the default) deletes it without a download once per frame
+// (video_core/texture_cache/superseded_target.h): GPU-written, 2D single level, layer and sample, never read by the CPU,
+// 60 frames unused and covered by a newer image of another shape. "keep" is the exact behaviour before: it waits for the
+// collector, which downloads it above the expected memory. Read by the texture cache once per frame. No alias.
+inline constexpr std::array<Machine::Mode, 2> kSupersededTargetsModes{{
+    {"sweep", "experimental",
+     "mitigation: bytes of a superseded render target are not written back; a read of them through the GPU caches or "
+     "as a command logs an error"},
+    {"keep", "compat", ""},
+}};
+inline constexpr std::array<Machine::Entry, 28> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -372,6 +383,7 @@ inline constexpr std::array<Machine::Entry, 27> kEntries{{
     {"draw_sides", kDrawSidesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"gpu_list_reads", kGpuListReadsModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_acquire_answer", kNativeAcquireAnswerModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"superseded_targets", kSupersededTargetsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -437,6 +449,8 @@ struct Snapshot {
     GpuListReads gpu_list_reads;
     /// native_acquire_answer (docs/draw-path-plan.md 27): true for "verify", false for "drain".
     bool native_acquire_answer_verify;
+    /// superseded_targets (docs/gpu-contract-inventory.md 7.10.37): true for "sweep", false for "keep".
+    bool superseded_targets_sweep;
 };
 
 template <class Reader>
@@ -501,11 +515,13 @@ Snapshot Resolve(Reader&& reader) {
                                         : resolution.selected[25].mode == 2 ? GpuListReads::Verify
                                                                             : GpuListReads::Auto;
     const bool native_acquire_answer_verify = resolution.selected[26].mode == 1;
+    const bool superseded_targets_sweep = resolution.selected[27].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
-            ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, native_acquire_answer_verify};
+            ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, native_acquire_answer_verify,
+            superseded_targets_sweep};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
