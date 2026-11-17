@@ -1967,5 +1967,7 @@ dreno, é o "derrubaria" de 15.59.
   tempo da frente nas listas dividido pelas entradas, por modo); fica no mais barato e, a cada 64 cortes, prova o outro
   modo num corte para atualizar a média. Critério escrito e contado (`AGENTS.md` 4, sugestão por comportamento
   observado, sem jogo citado): linha com cortes em cada modo, trocas e o custo médio de cada um. `cut` continua forçando
-  a foto e `entry` a leitura por entrada. **Esperado:** Zelda de volta a ~45 ms, DK mantendo ~39,5. **Derrubaria:** a
+  a foto e `entry` a leitura por entrada. **Feito no `dev` (LW-1b):** `ReadModeChooser` (puro, ticks injetados, média 1/8, intervalo de prova 64 x razão entre as médias, limitada a 1..16,
+  prova a cada 64 épocas com entrada na razão 1), relógio `BackStats::Stamp` (rdtsc, funciona sem estatísticas); o custo da época
+  inclui a foto retomada e não inclui os comandos; o modo é decidido na primeira entrada positiva da época e vale nela. **Esperado:** Zelda de volta a ~45 ms, DK mantendo ~39,5. **Derrubaria:** a
   troca oscilando a cada prova (custos próximos), ou o Zelda não voltar.
