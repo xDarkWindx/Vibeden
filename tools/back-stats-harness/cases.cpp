@@ -661,7 +661,7 @@ TEST_CASE("BackStats levels: a basic report written as a log gives tools/perf-re
     CHECK(Contains(output, "window 0..20 s of the log, 5 reports"));
     // 50000 draws/s over a window of ten seconds and the few microseconds the test itself takes.
     CHECK(std::regex_search(output, std::regex{R"(back thread: busy [0-9.]+%, (49[0-9]{3}|50000) draws/s, )"}));
-    // The figures of the basic lines, with a value (not "outside the level").
+    // The figures of the basic lines, with a value (not "not in this log").
     for (const char* figure : {"Vulkan worker busy: [0-9.]+%", "front waiting on the back \\(split drains\\): [0-9.]+% of a second",
                                "front waiting for guest submissions: [0-9.]+% of a second",
                                "other threads in Wait\\(tick\\): [0-9.]+% of a second", "query prepare span: [0-9.]+%",
@@ -669,7 +669,7 @@ TEST_CASE("BackStats levels: a basic report written as a log gives tools/perf-re
         INFO(figure);
         CHECK(std::regex_search(output, std::regex{figure}));
     }
-    CHECK(Contains(output, "PrepareCounter (occlusion segments): outside the level (basic)"));
+    CHECK(Contains(output, "PrepareCounter (occlusion segments): not in this log (level basic"));
 }
 
 TEST_CASE("BackStats levels: the basic GPU-written list line says the cost path counters and takes them (15.48, 15.51)",
