@@ -19,9 +19,6 @@ ser `=2`: é `=1,verify` (perfil `verify`).
 traduz de novo: código novo de tradução não age nesses programas e o dump não sai. A primeira partida sem ela compila
 tudo e fica mais lenta; para voltar, desfaça o nome.
 
-Um build do `dev`. Lugar único das pendências de Windows; a linha do `validation-log.md` de cada rodada diz o que ela validou e o
-item sai daqui no mesmo commit.
-
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
 | **Command lists, escritas seguradas antes do download (a próxima)** (`gpu-produced-data-plan.md` 15.42 a 15.45; `dev` a partir de `cdb59d9`; revisão do diff pedida) | Ocarina parado na sacada, duas partidas no mesmo build: `EDEN_BACK_THREAD_STATS=full` e `EDEN_POLICY=gpu_written_lists=cut; EDEN_BACK_THREAD_STATS=full`. Olhar: as manchas brancas somem com `cut`?; na linha `GPU-written command lists (15.13)`, o tempo de "applying held CPU writes first". Depois: Bananza com `cut` (custo) e com `EDEN_LIST_DIAG=cmd` | 15.42, 15.45 |
@@ -83,3 +80,4 @@ item sai daqui no mesmo commit.
 | `vibeden.ps1`, usabilidade | primeira execução no Windows (a nuvem não tem PowerShell): copiar o script para `vibeden-tools`; `status` com perfis numerados e as notas de cópia defasada e de perfis faltando; `run` mostra o commit e avisa de uma `EDEN_*` que o código não lê (testar com um nome errado; sem aviso nos perfis do exemplo); menu 4 aceita número; `deploy` com o emulador aberto recusa com mensagem clara | `validation-log.md`, 2026-11-10 |
 | M3, chave inválida | confirmar `LOG_CRITICAL` com o nome da chave antes do aborto em `BufferCache` e `SamplesStreamer` | `history/mechanical-lot-2026-11-10.md` M3.1 e Lote.1 |
 
+| Overlay com contexto da captura (`performance-roadmap.md` 0) | Ao abrir (Ctrl+V) começa vazio; as linhas sob o gráfico estão lá e são plausíveis | `validation-log.md` |

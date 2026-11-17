@@ -4179,7 +4179,14 @@ void MainWindow::UpdateStatusBar() {
     auto& shader_notify = QtCommon::system->GPU().ShaderNotify();
     const int shaders_building = shader_notify.ShadersBuilding();
 
-    emit statsUpdated(results, shader_notify);
+    // The overlay collects nothing while hidden: no signal, and no video memory query, unless it is visible.
+    if (perf_overlay != nullptr && perf_overlay->isVisible()) {
+        u64 vram_used{};
+        u64 vram_budget{};
+        const bool vram_known = QtCommon::system->GPU().Renderer().QueryVideoMemory(vram_used, vram_budget);
+        perf_overlay->setHostContext(shaders_building, vram_known, vram_used, vram_budget);
+        emit statsUpdated(results, shader_notify);
+    }
 
     if (shaders_building > 0) {
         shader_building_label->setText(tr("Building: %n shader(s)", "", shaders_building));

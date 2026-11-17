@@ -59,6 +59,16 @@ public:
         return device.GetDriverName();
     }
 
+    /// A read-only vkGetPhysicalDeviceMemoryProperties2 query on immutable device state: safe from the frontend thread, no
+    /// lock, nothing on the draw path. False without VK_EXT_memory_budget (the usage would be a guess).
+    [[nodiscard]] bool QueryVideoMemory(u64& used, u64& budget) const override {
+        if (!device.CanReportMemoryUsage()) {
+            return false;
+        }
+        used = device.GetDeviceMemoryUsage(&budget);
+        return budget != 0;
+    }
+
     // Enhanced platform-specific initialization
     void InitializePlatformSpecific();
 

@@ -7,9 +7,17 @@
 
 #include "main_window.h"
 
+#include "common/policy.h"
+#include "core/policy_registry.h"
+#include "video_core/back_thread_stats.h"
+
+#include <chrono>
+#include <cmath>
+
 #include <QChart>
 #include <QChartView>
 #include <QGraphicsLayout>
+#include <QLabel>
 #include <QLineSeries>
 #include <QMouseEvent>
 #include <QPainter>
@@ -71,6 +79,19 @@ PerformanceOverlay::PerformanceOverlay(MainWindow* parent)
 
     ui->verticalLayout->addWidget(m_fpsChartView, 1);
 
+    // Capture context under the graph: small text, so a screenshot says what was on and how settled the run was.
+    m_contextLabel = new QLabel(this);
+    QFont contextFont = ui->ft_min->font();
+    contextFont.setPointSize(8);
+    m_contextLabel->setFont(contextFont);
+    m_contextLabel->setWordWrap(true);
+    m_contextLabel->setTextInteractionFlags(Qt::NoTextInteraction);
+    m_contextLabel->setToolTip(
+        tr("The tail is computed from the frametime means of each update (0.5 s), so a single long frame is averaged "
+           "into its interval: the figures are a floor of the real tail."));
+    ui->verticalLayout->addWidget(m_contextLabel);
+    m_gameStart = std::chrono::steady_clock::now();
+
     // thanks Debian.
     QFont font = ui->fps->font();
     font.setWeight(QFont::DemiBold);
@@ -93,8 +114,36 @@ void PerformanceOverlay::resetPosition(const QPoint& _) {
     move(pos.x() + m_offset.x(), pos.y() + m_offset.y());
 }
 
+void PerformanceOverlay::clearSamples() {
+    m_frametimeSamples.clear();
+    m_fpsSamples.clear();
+    m_fpsPoints.clear();
+    m_fpsSeries->clear();
+    m_tailSamples.clear();
+    m_lastUpdate = {};
+    m_xPos = 0;
+    m_fpsX->setRange(0, NUM_FPS_SAMPLES);
+}
+
+void PerformanceOverlay::showEvent(QShowEvent* event) {
+    // Nothing is collected while hidden, so a shown overlay starts empty instead of with history.
+    clearSamples();
+    QWidget::showEvent(event);
+}
+
+void PerformanceOverlay::setHostContext(int shadersBuilding, bool available, std::uint64_t used,
+                                        std::uint64_t budget) {
+    m_shadersBuilding = shadersBuilding;
+    m_vramAvailable = available;
+    m_vramUsed = used;
+    m_vramBudget = budget;
+}
+
 void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
                                      const VideoCore::ShaderNotify& shaders) {
+    if (!isVisible()) {
+        return;
+    }
     auto fps = results.average_game_fps;
     if (!std::isnan(fps)) {
         // don't sample measurements < 3 fps because they are probably outliers or freezes
@@ -154,6 +203,17 @@ void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
         if (ft_ms <= FT_SAMPLE_THRESHOLD)
             m_frametimeSamples.push_back(ft_ms);
 
+        // The tail keeps every interval (a freeze is the point of it), with the length of the interval it covers.
+        const auto now = std::chrono::steady_clock::now();
+        if (m_lastUpdate != std::chrono::steady_clock::time_point{} && ft_ms > 0.0) {
+            const double seconds = std::chrono::duration<double>(now - m_lastUpdate).count();
+            if (seconds > 0.0 && seconds <= 5.0) {
+                m_tailSamples.push_back({ft_ms, seconds});
+                Common::OverlayFigures::Trim(m_tailSamples);
+            }
+        }
+        m_lastUpdate = now;
+
         if (m_frametimeSamples.size() > NUM_FRAMETIME_SAMPLES)
             m_frametimeSamples.pop_front();
 
@@ -174,6 +234,60 @@ void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
             ui->ft_avg->setText(tr("Avg: %1").arg(avg, 0, 'f', 1));
         }
     }
+
+    updateContext();
+}
+
+void PerformanceOverlay::updateContext() {
+    namespace F = Common::OverlayFigures;
+    const std::string policies = Core::Policy::NonDefaultPolicies();
+    const QString policyText = policies.empty() ? tr("policies: default")
+                                                : tr("policies: %1").arg(QString::fromStdString(policies));
+    const auto up = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - m_gameStart);
+    const QString statsText = tr("stats: %1").arg(QString::fromStdString(VideoCommon::BackStats::SelectionDescription()));
+    const QString upText = tr("up %1:%2")
+                               .arg(up.count() / 60, 2, 10, QLatin1Char('0'))
+                               .arg(up.count() % 60, 2, 10, QLatin1Char('0'));
+    const QString shaderText = tr("shaders building: %1").arg(m_shadersBuilding);
+
+    const F::Tail tail = F::ComputeTail(m_tailSamples);
+    QString tailText;
+    if (tail.frames <= 0.0) {
+        tailText = tr("last 60 s: no data yet");
+    } else {
+        tailText = tr(">40 ms: %1/min | 1% low: %2 fps")
+                       .arg(tail.long_frames_per_minute, 0, 'f', 1)
+                       .arg(tail.low_1pct_fps, 0, 'f', 1);
+        if (tail.frames < F::FULL_PERCENTILE_FRAMES) {
+            tailText += tr(" (%1 frames)").arg(std::lround(tail.frames));
+        }
+    }
+
+    const F::Settle settle = F::ComputeSettle(m_tailSamples);
+    QString settleText;
+    switch (settle.state) {
+    case F::SettleState::Settled:
+        settleText = tr("settled (halves differ %1%)").arg(settle.drift * 100.0, 0, 'f', 1);
+        break;
+    case F::SettleState::TooShort:
+        settleText = tr("settling (%1 s of 60 s)").arg(settle.covered_seconds, 0, 'f', 0);
+        break;
+    case F::SettleState::Drifting:
+        settleText = tr("settling (halves differ %1%)").arg(settle.drift * 100.0, 0, 'f', 1);
+        break;
+    }
+
+    QString vramText = tr("vram: n/a");
+    if (m_vramAvailable) {
+        constexpr double MIB = 1024.0 * 1024.0;
+        vramText = tr("vram: %1 / %2 MiB")
+                       .arg(static_cast<double>(m_vramUsed) / MIB, 0, 'f', 0)
+                       .arg(static_cast<double>(m_vramBudget) / MIB, 0, 'f', 0);
+    }
+
+    m_contextLabel->setText(QStringList{policyText, statsText + QStringLiteral(" | ") + upText, tailText,
+                                        settleText + QStringLiteral(" | ") + shaderText, vramText}
+                                .join(QLatin1Char('\n')));
 }
 
 void PerformanceOverlay::paintEvent(QPaintEvent* event) {
