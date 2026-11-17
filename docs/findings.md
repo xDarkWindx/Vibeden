@@ -211,6 +211,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Qual o requisito para a placa de 8 GB? | Requisito do usuário: placa de 8 GB é alvo; subir o teto serve só a quem tem sobra, o conserto é gerar menos lixo, coletar o substituído antes e recriar barato. | hipótese | `gpu-contract-inventory.md` 7.10.4 |
 | O contador de oclusão deve ser pausado e não zerado a cada submissão? | Sim, é contrato de query (7.5); o xFritchx carrega a contagem para a nova query em vez de zerar (janelas do Ocarina passam de 1.024 slots). | verificado | `gpu-contract-inventory.md` 7.5; `reference/README.md` (xFritchx) |
 | Por que a memória de vídeo enche andando no mesmo lugar (Ocarina)? | O coletor não apaga imagem escrita pela GPU abaixo de `expected_memory` (~11,8 GiB em `Aggressive`); o alvo redimensionado no mesmo endereço deixa a versão antiga viva até lá, e acima cada uma é baixada com um `Finish`. O Fritchii varre e apaga sem baixar o alvo coberto por outro mais novo (`EXP58`). | verificado (coletor); medido (7.10.5) | `gpu-contract-inventory.md` 7.10.37 |
+| A varredura de alvos substituídos (7.10.37) para a memória de encher no Ocarina andando? | Não sozinha: apaga 70 a 240 imagens/s (100 a 390 MiB/s) sem alarme, mas a memória ainda vai de 5,2 a 11,9 GB em ~110 s; o jogo cria 150 a 470 imagens/s andando, e o FPS oscila 15 a 28 com a memória baixa ou alta. | medido (1 partida) | `performance-roadmap.md` 0; `logs/2026-11-17-varredura-c41dc51/` |
 
 ## Command lists e macros
 

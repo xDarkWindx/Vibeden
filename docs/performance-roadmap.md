@@ -41,6 +41,13 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   mesmo terreno.** Aqui isso só entra como mod visível em Add-Ons (`AGENTS.md` 4, perfil por título como dado), nunca
   em código. Teste sem código passado ao usuário (2026-11-17): o `pchtxt` de Max Resolution; se a `vram` parar de
   encher andando, a resolução dinâmica é o gatilho confirmado. A varredura de 7.10.37 continua sendo a correção geral.
+- **Rodada de `c41dc510`, Zelda andando (`logs/2026-11-17-varredura-c41dc51/`, uma partida):** a varredura apaga 70 a
+  240 imagens/s (100 a 390 MiB/s) sem alarme, e a memória **ainda sobe** de 5,2 para 11,9 GB em ~110 s, até o coletor
+  agir. Andando o jogo cria 150 a 470 imagens/s; o FPS oscila de 15 a 28 com a memória em 6 GB ou em 11 GB: quem
+  custa é a criação, não a memória cheia (**retirada** da hipótese de que o FPS caía por causa da memória). Os mods
+  não carregaram: o `LoadDir` da instalação aponta para `eden-fefw\user\load` (erro do planejador no caminho).
+  **Decisão do usuário (2026-11-17): parar de pedir partidas e de empilhar mudanças.** Único passo agora: o mod Max
+  Resolution no lugar certo, que tira a causa no Zelda; nada novo de código até ver esse resultado.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas

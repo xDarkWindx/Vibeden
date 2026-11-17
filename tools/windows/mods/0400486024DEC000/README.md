@@ -3,7 +3,9 @@
 Dados, não código (`AGENTS.md` 4: ajuste por título só como perfil que o jogador vê, liga e desliga). Valem para o
 build `E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348` do módulo `main` (o log diz o build em `HasNSOPatch`).
 
-Instalar: copie as duas pastas para `<instalação>\user\load\0400486024DEC000\`. Elas aparecem em Add-Ons.
+Instalar: copie as duas pastas para `<LoadDir>\0400486024DEC000\`, onde `LoadDir` é o que o log imprime em
+`LogSettings: LoadDir:` (na máquina do usuário é `E:\EmuRoms\Emuladores\eden-fefw\user\load`, **não** a pasta `user` da
+instalação). Elas aparecem em Add-Ons, e o log passa a ter linhas `IPSwitchCompiler` e `Applying IPSwitch patch`.
 
 | Mod | O que faz | Origem |
 | --- | --- | --- |
