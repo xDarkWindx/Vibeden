@@ -29,8 +29,12 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
-  fora do padrão (`nome=valor`, ou "padrão"), o nível de `EDEN_BACK_THREAD_STATS` e o tempo desde o início do jogo. Nada
-  na barra de baixo nem contador novo no caminho do draw. Motivo: capturas do mesmo build deram 24 e 27 FPS e não dizem
+  fora do padrão (`nome=valor`, ou "padrão"), o nível de `EDEN_BACK_THREAD_STATS` e o tempo desde o início do jogo. Mais
+  quatro, todas de valor que já existe e só é lido na atualização do overlay: quadros acima de 40 ms por minuto e `1% low`
+  dos últimos 60 s (das amostras que o gráfico já guarda); shaders compilando agora (`ShadersBuilding`); "estável" ou
+  "assentando" (metades dos últimos 60 s); memória de vídeo usada e orçamento (`GetDeviceMemoryUsage`). **O overlay não
+  coleta nada enquanto está escondido** (hoje abre já com histórico: corrigir). Nada na barra de baixo nem contador novo
+  no caminho do draw. Motivo: capturas do mesmo build deram 24 e 27 FPS e não dizem
   o que estava ligado; a variação de 24 a 27 entre sessões, sem estatísticas, segue sem explicação (item de
   investigação).
 
