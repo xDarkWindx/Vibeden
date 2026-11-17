@@ -30,11 +30,11 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   de memória de macro que ainda drenam** (1.395/s, 292 ms/s de frente esperando em `173845`; MD, `draw-path-plan.md` 14):
   primeiro saber por que a foto falha nelas (os contadores de MD no nível completo dizem o motivo). Depois, o que
   sobrar do draw (DP, ST-1), com um perfil nosso na sacada. LW-2 e a pré-compilação ficam atrás.
-- **Memória de vídeo que enche ao andar (usuário, 2026-11-17; captura de `8c02ce49`: 13,4 de 14,8 GB, 20 FPS sem
-  estatísticas, overlay "settling"):** candidato a explicar a variação de 24 a 27 FPS entre sessões (**hipótese**). O
-  perfil do Zelda usa `vram_usage_mode=Aggressive`. Falta saber se o FPS cai com a memória cheia (pergunta feita ao
-  usuário, pelo overlay). Se cair, passa à frente de MD: porte do Fritchii `8921f9ba` (alvo substituído morre em 60
-  quadros) e `446c34aa`/`75385e99` (imagem apagada liberada), `findings.md` e `gpu-contract-inventory.md` 7.10.
+- **Memória de vídeo que enche ao andar: o próximo passo de código** (`gpu-contract-inventory.md` 7.10.37, desenho
+  fechado). Causa verificada: o coletor não apaga alvo escrito pela GPU abaixo de `expected_memory` (~11,8 GiB em
+  `Aggressive`), e acima apaga baixando e esperando a GPU. Correção: varredura que apaga cedo e sem baixar o alvo
+  substituído (porte próprio do `EXP58` do Fritchii). A linha de memória de vídeo no relatório básico mede o efeito.
+  As leituras de macro (MD) ficam logo atrás: a medida por causa está no `dev` (`b8ff5af5`), a ler numa partida `full`.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas

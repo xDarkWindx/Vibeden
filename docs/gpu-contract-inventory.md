@@ -5030,3 +5030,26 @@ stream, no Ocarina e no FE, e as demais pendências Windows do planejador. **For
 - Os forks (Eglantine, Lichii): nenhuma afirmação sobre eles foi relida; as citações vêm dos planos.
 - O backend OpenGL: só os pontos de leitura de `IsGPULevelHigh`.
 - Execução: nada foi rodado; os caminhos "só com X" são leitura de código.
+
+#### 7.10.37 Alvo substituído: apagar cedo e sem baixar (planejador, 2026-11-17; desenho fechado; classe contrato; levantamento por subagente sobre o `xFritchx` `85c513f`, conferido no coletor)
+
+**Problema (verificado em `TextureCache::RunGarbageCollector`; medido em 7.10.5 e na captura de `8c02ce49`, 13,4 de 14,8
+GB):** abaixo de `expected_memory` o coletor nunca apaga imagem que a GPU escreveu (`must_download`); com
+`vram_usage_mode=Aggressive` isso é ~11,8 GiB. O alvo que o jogo redimensiona no mesmo endereço (7.10.1) deixa a versão
+antiga viva (alias ou sobreposição, não é apagada em `JoinImages`) até lá; acima, cada uma é baixada com um `Finish`.
+**Referência (lido):** varredura por quadro (`SweepColdImages`, `EXP58`, ligada) apaga sem baixar o alvo coberto por
+outro mais novo de outra forma, com 60 quadros sem uso, fora o que a CPU leu; sem teste por título. O estoque de imagens
+dela tem chave de tamanho exato: não serve a tamanho que muda.
+
+**Mecanismo:** política `superseded_targets = sweep | keep`, padrão `sweep` (mitigação declarada: bytes do alvo antigo
+não voltam à memória do jogo; exato: `keep`). A cada `TickFrame`, sob a trava do cache, no máximo 16 imagens por quadro:
+apaga **sem baixar** a imagem que (1) a GPU escreveu e a CPU não; (2) é 2D, 1 nível, 1 camada, 1 amostra, não esparsa
+nem convertida; (3) não está ligada como alvo nem tem download na fila; (4) nunca foi lida pela CPU nem baixada
+(`forced_flushed`, `dma_downloaded`); (5) está há ≥ 60 quadros sem uso; (6) tem a faixa de memória coberta por outra
+imagem registrada, de outra forma, usada depois dela. Cada apagada entra em `discarded_ranges` (o contrato e o alarme
+de `contained_images=discard`, 7.10.34); registro cheio: a imagem fica. A decisão (1) a (6) é função pura, com teste.
+**Junto, em commits próprios:** `--num_iterations` do coletor depois dos testes de pulo; bytes das imagens sentenciadas
+fora do uso que decide o coletor. **Contadores (linha P8):** apagadas pela varredura por segundo e MiB, recusas por
+motivo, substituídas ainda vivas (quantas e MiB).
+**O que derrubaria:** o alarme de leitura de faixa descartada acima de zero; sombra ou imagem errada que volta com `keep`.
+**Esperado (hipótese):** andando, a memória para de subir e as deleções do coletor acima do esperado vão a ~0.
