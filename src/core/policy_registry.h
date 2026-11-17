@@ -509,6 +509,11 @@ inline std::optional<std::string> ReadEnvironment(std::string_view name) {
     return snapshot;
 }
 
+/// The policies not at their default mode of this session, "name=mode, ..." or empty (Machine::NonDefault).
+[[nodiscard]] inline std::string NonDefaultPolicies() {
+    return Machine::NonDefault(kEntries, Session().resolution);
+}
+
 inline constexpr std::array<std::string_view, 16> kObservedNames{{
     "EDEN_GPU_SPLIT",
     "EDEN_GPU_HIGH_PARTS",

@@ -195,4 +195,20 @@ struct Selection {
     return text.empty() ? std::string{"none"} : text;
 }
 
+/// One short phrase for a display: "off", or the level with the groups and "+verify" asked ("full +storage,mesh +verify").
+/// The overlay shows it so a capture says how much was being measured (the statistics cost frame time).
+[[nodiscard]] inline std::string Describe(const Selection& selection) {
+    if (!selection.on) {
+        return "off";
+    }
+    std::string text{LevelName(selection.level)};
+    if (selection.groups != 0) {
+        text += " +" + GroupList(selection);
+    }
+    if (selection.verify) {
+        text += " +verify";
+    }
+    return text;
+}
+
 } // namespace VideoCommon::BackStatsSelection

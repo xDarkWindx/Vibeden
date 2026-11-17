@@ -331,4 +331,24 @@ inline Message Effective(std::span<const Entry> entries, const Resolution& resol
     return {Level::Info, std::move(text)};
 }
 
+/// The policies whose selected mode is not their default, as "name=mode, name=mode" (empty when all are at their
+/// default). The same resolution Effective prints, for a display that cannot carry the whole line (the overlay).
+inline std::string NonDefault(std::span<const Entry> entries, const Resolution& resolved) {
+    std::string text;
+    if (!resolved.registry_errors.empty() || resolved.selected.size() != entries.size()) {
+        return "invalid registry";
+    }
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const auto& selected = resolved.selected[i];
+        if (selected.mode == entries[i].default_mode) {
+            continue;
+        }
+        if (!text.empty()) {
+            text += ", ";
+        }
+        text += std::string{entries[i].name} + "=" + std::string{entries[i].modes[selected.mode].name};
+    }
+    return text;
+}
+
 } // namespace Common::Policy

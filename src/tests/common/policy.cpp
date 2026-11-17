@@ -1917,3 +1917,16 @@ TEST_CASE("policy process: shared capture D2 across translation units",
     Core::GPUDirtyMemoryManager later;
     CHECK(later.Grain() == Core::DirtyGrain::B64);
 }
+
+TEST_CASE("policy: NonDefault lists only the policies off their default mode", "[policy-pure]") {
+    CHECK(M::NonDefault(P::kEntries, Resolve().resolution).empty());
+    const auto s = Resolve({{"EDEN_POLICY", "gpu_list_reads=cut,native_table_pointers=off"}});
+    CHECK(M::NonDefault(P::kEntries, s.resolution) == "native_table_pointers=off, gpu_list_reads=cut");
+    // Explicitly selecting the default mode is not "not at default".
+    const auto same = Resolve({{"EDEN_POLICY", "gpu_list_reads=auto"}});
+    CHECK(M::NonDefault(P::kEntries, same.resolution).empty());
+    // A bad registry says so instead of an empty list that reads as "default".
+    M::Resolution broken;
+    broken.registry_errors.push_back("x");
+    CHECK(M::NonDefault(P::kEntries, broken) == "invalid registry");
+}

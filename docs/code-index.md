@@ -45,7 +45,8 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | Arquivo | O que é |
 | --- | --- |
 | `src/common/page_filtered_range_set.h` | CQ4 (docs/perf-ledger.md 9.2): `Common::RangeSet` com um bit por página de 4 KiB na frente (bit ligado exatamente quando alguma faixa toca a página); `Intersects` negativo sem a árvore, `Subtract` sem consulta por página; puro |
-| `src/common/log_budget.h` | Smell-D4: limitador de log que recomeça a cada partida (geração de sessão subida em `BackStats::BeginSession`; primeiras N e potências de dois); puro |
+| `src/common/log_budget.h` | Smell-D4: limitador de log por partida (primeiras N e potências de dois); puro |
+| `src/common/overlay_figures.h` | cauda 60 s, 1% low, assentado; puro |
 | `src/common/policy.h` | L4: tipos comuns das políticas (fronteira de aplicação, origem do valor, nível de log); base de `core/policy_registry.h` |
 
 ### `src/core/`
@@ -107,7 +108,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/shader_recompiler/frontend/ampere/lowering/multiply.h` | The integer multiply family of the native lowering: IMAD 0x224, 0x424/0x624, 0x824, 0xa24, 0xc24/0xe24, the wide and high multiplies 0x225/0x227/0x625/0x825, 0xa27, 0x827 and the uniform UIMAD.WIDE 0x2a5, IDP 0x226, listed in `MultiplyHandlers`; also reached by the uniform 0x2a4, 0x4a4, 0x8a4, 0x8a5 the driver remaps |
 | `src/shader_recompiler/frontend/ampere/lowering/predicate.h` | The compare and predicate family of the native lowering: ISETP/FSETP 0x20b/0x80b/0xa0b/0xc0b/0x20c/0x80c/0xa0c/0xc0c, PLOP3 0x81c and the uniform UPLOP3 AND 0x89c, P2R 0x803, R2P 0x804 and UP2UR 0x883, listed in `PredicateHandlers` |
 | `src/shader_recompiler/frontend/ampere/lowering/registers.h` | The Maxwell registers the native lowering reserves, by name: `ScratchA`..`ScratchE` (R250-R254), `ExtendedScratch0`..`9` (R240-R249), `UniformBankBase` (R216, UR0), `SavedVectorPredicates` (R238), `UniformPredicates` (R239), `SavedGuardPredicate` (= `ScratchD`); Smell-D9 step 2, S16.2 |
-| `src/shader_recompiler/frontend/ampere/lowering/operands.h` | The register operands of each form of the native lowering, declared once (`RegisterOperand`: field bit, count, read or write, vector or mapped uniform; `Registers`: the operands and `Shadow::Borrow`/`Refuse`), set on each `HandlerEntry::registers` and joined by opcode in `dispatch.h` (`RegistersOf`); `RequiresShadow` and `PrepareRegisterPressure` come from it; S16.20.2 guard 1, S16.28 |
+| `src/shader_recompiler/frontend/ampere/lowering/operands.h` | The register operands of each form of the native lowering, declared once (`RegisterOperand`, `Registers`), set on each `HandlerEntry::registers` and joined by opcode in `dispatch.h` (`RegistersOf`); `RequiresShadow` and `PrepareRegisterPressure` come from it; S16.20.2 guard 1, S16.28 |
 | `src/shader_recompiler/frontend/ampere/lowering/scan.h` | `Lowering::ScanRegisterReserve(Program&)`: the scan of the native lowering before its loop that sets the register reserve (uniform bank use and lowest mapped register, async copy, matrix, signed wide multiply; `register_limit`, `reserved_register`) |
 | `src/shader_recompiler/frontend/ampere/lowering/shift.h` | The shift family of the native lowering (the pilot of S16.8.1): SHF 0x219/0xa19/0xc19, 0x419, 0x819 and the uniform USHF 0x299, 0x899, 0x499, one function per form (`Lowering::Outcome f(Context&)`), listed in `ShiftHandlers` |
 | `src/shader_recompiler/frontend/ampere/lowering/texture_fetch.h` | The texture fetch, gather, query and surface family of the native lowering: TLD4 0xb63/0xf63, TLD 0xb66/0xf66, TXQ 0x370/0xb6f, TMML 0xb69, SULD 0xb97, SUST 0xb9b, listed in `TextureFetchHandlers` |
@@ -134,6 +135,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | --- | --- |
 | `src/tests/common/page_filtered_range_set.cpp` | testes do `PageFilteredRangeSet` contra o `RangeSet` puro (`[page-filtered-range-set]`; `cq-harness`) |
 | `src/tests/common/sparse_large_vector.cpp` | game-notes.md G1: regions and `ZeroRegion` |
+| `src/tests/common/overlay_figures.cpp` | testes de `overlay_figures.h` (`[overlay]`) |
 | `src/tests/common/log_budget.cpp` | testes do `LogBudget` (`[log-budget]`; compila sozinho com Catch2) |
 | `src/tests/common/policy.cpp` | testes das políticas L4 (`policy-harness`) |
 | `src/tests/common/policy_legacy_l4.h` | Frozen oracle from e4b5fd4. Never used by production or updated with its parsers. |

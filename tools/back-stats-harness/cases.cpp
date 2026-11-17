@@ -1444,3 +1444,14 @@ TEST_CASE("BackStats waits: a wait for a sync operation counts by the guest core
     guest_core = saved_core;
     NewGame("3");
 }
+
+TEST_CASE("BackStats levels: Describe says off, or the level, groups and verify", "[back-stats]") {
+    const auto read = [](const char* value) {
+        return BackStatsSelection::FromVariable(value, Core::StatsEnvEnabled(value));
+    };
+    CHECK(BackStatsSelection::Describe(read(nullptr)) == "off");
+    CHECK(BackStatsSelection::Describe(read("0")) == "off");
+    CHECK(BackStatsSelection::Describe(read("1")) == "basic");
+    CHECK(BackStatsSelection::Describe(read("3,mesh,storage,verify")) == "full +storage,mesh +verify");
+    CHECK(BackStatsSelection::Describe(read("perf")) == "basic +perf");
+}

@@ -133,6 +133,10 @@ void ShaderBuildDone(const std::optional<std::string>& line) {
     }
 }
 
+std::string SelectionDescription() {
+    return BackStatsSelection::Describe(selection);
+}
+
 bool LinePrints(BackStatsSelection::Group group, BackStatsSelection::Level level) {
     return BackStatsSelection::Prints(selection, group, level, false);
 }

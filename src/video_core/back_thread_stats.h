@@ -1280,6 +1280,10 @@ void BeginSession();
 /// an alarm). Read where such a line is made, never on a per-draw path (docs/back-thread-split-plan.md 3.29).
 [[nodiscard]] bool LinePrints(BackStatsSelection::Group group, BackStatsSelection::Level level);
 
+/// The selection of the process as one phrase ("off", "basic", "full +storage +verify"), for a display read at its own
+/// rate (the performance overlay); BackStatsSelection::Describe.
+[[nodiscard]] std::string SelectionDescription();
+
 /// Calls Report every so many draws (draw thread only).
 inline void MaybeReport() {
     if (Enabled() && (++draw_thread.report_check & 255) == 0) {
