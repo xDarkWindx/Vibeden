@@ -26,6 +26,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
 | PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2) | 24, 24.3, 25, 26, 26.2 |
+| C-3 | acquire respondido sem dreno e corte das listas estreitado | passo A (conferência, sem mudar comportamento) com desenho fechado; a implementar | 27 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
 
@@ -607,3 +608,32 @@ Bananza) com `parallel`, para exercitar os pedidos de memória, de passada de co
   nosso **na sacada, no build atual**: o de 12/11 é na saída da cabana e de um build antigo.
 - **Interferência declarada:** o Fritchii ainda pré-compilava shaders (4 threads `VkPrecompile`, ~1,4 núcleo); a
   máquina tinha 8,2 de 16 núcleos lógicos ocupados.
+
+## 27. C-3: o acquire sem dreno (planejador, 2026-11-17; levantamento por subagente sobre o `xFritchx` `85c513f`, conferido por amostragem; relato inteiro fora do repositório)
+
+**Medido (Zelda na sacada, `173845`, nível completo):** drenos da frente por origem: acquire novo 1.506/s (205 ms/s; o
+dreno incondicional do ramo nativo de `Puller::ProcessSemaphoreTriggerMethod`), sondagem de acquire em espera 572/s
+(`CanResumeNativeAcquire`), memória de macro 1.395/s. Dos acquires, 775/s já estavam satisfeitos antes do dreno; 1.185/s
+são `gequal`.
+
+**O que a referência faz (lido, não rodado):** cinco regras em cadeia; a primeira responde pela palavra quando a página
+não foi escrita pela GPU e nenhuma escrita conhecida está na fila; uma guarda (`EXP34`) recusa quando há escritor na
+fila da palavra (reset de contador: a imagem lavada do Castle Town). A liberação por conclusão de QMD de compute é ponto
+cego declarado lá. O corte das listas dela só faz esperar quando há escritor de compute ou cópia pendente.
+
+**O que muda o tamanho do item aqui (verificado):** o dreno do acquire é também o corte das listas (`dma_pusher.cpp`,
+"Acquires (semaphore, native) drain already"). Sem dreno, a entrada seguinte espera a trás chegar ao corte
+(`WaitListCut`). O ganho depende de estreitar essa espera, o que é mudança de 15.13, além do porte.
+
+**Passo A, desenho fechado (classe contrato; não muda comportamento):** política `native_acquire_answer = drain | verify`,
+padrão `drain`. Com `verify`, antes do dreno do acquire novo, uma decisão pura (`engines/native_acquire_readable.h`)
+responde "satisfeito sem dreno" só quando: operação `gequal`; a palavra lida já satisfaz; a página não tem o bit de
+escrita da GPU; nenhuma escrita anotada à palavra, dispatch de compute nem escrita sem faixa acima do `consumed` da trás
+(o rastreador de `macro_memory_reads`, com uma consulta nova e `ConsumedNow()`); fora do apelido de syncpoint; sem
+fences atrasados. Depois drena como hoje e conta: acquires que seriam respondidos; os que o dreno desmente (**defeito,
+tem de ser ~0**); recusas por motivo; e, dos respondidos, quantos têm escritor pendente antes do corte (o que a espera
+estreitada ainda pagaria). Sem o rastreador (política `drain` de macro, sem macros na frente) ou sem listas: sempre
+`drain`, contado.
+
+**Portão para o passo B (responder de fato e estreitar o corte):** respondidos ≥ ~500/s no Zelda com desmentidos em 0, e
+a maior parte sem escritor pendente. Senão o item morre aqui, com o número.

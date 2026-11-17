@@ -25,7 +25,8 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 - **Onde o Zelda perde para o Fritchii (medido):** a trás dele fica ociosa ~3,7 ms por quadro, a nossa ~14; o draw dele
   custa ~13 ms por quadro, o nosso ~15 a 17 (`draw-path-plan.md` 26.3). Quem para a nossa trás: acquire de semáforo
   1.506 drenos/s, memória de macro 1.395/s, o resto é pouco (passo 4).
-- **Decisão: o próximo passo é C-3**, o acquire respondido sem dreno, porte do Fritchii (`ocarina-walk-design.md` 40);
+- **Decisão: o próximo passo é C-3**, o acquire respondido sem dreno (`draw-path-plan.md` 27: primeiro em modo de
+  conferência, que mede quantos acquires seriam respondidos e se o corte das listas come o ganho);
   depois as leituras de macro que ainda drenam; depois, com um perfil nosso na sacada, o que sobrar do draw (DP, ST-1).
   LW-2, a correção do `auto` e a pré-compilação em segundo plano ficam atrás disso.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
