@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <mutex>
 #include "common/common_types.h"
+#include "common/overlay_figures.h"
 
 namespace Core {
 
@@ -51,7 +52,15 @@ public:
      */
     double GetLastFrameTimeScale() const;
 
+    /// The time of each presented game frame, for the performance overlay's tail (review Overlay-B1). Off unless the
+    /// overlay is visible: EndGameFrame then pays one relaxed load.
+    Common::OverlayFigures::FrameCapture& GameFrameCapture() {
+        return game_frame_capture;
+    }
+
 private:
+    Common::OverlayFigures::FrameCapture game_frame_capture;
+
     mutable std::mutex object_mutex;
 
     /// Title ID for the game that is running. 0 if there is no game running yet

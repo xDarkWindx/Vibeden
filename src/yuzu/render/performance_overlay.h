@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <vector>
 #include <QWidget>
 
 #include "common/overlay_figures.h"
@@ -38,6 +39,9 @@ public:
     /// shaders building now, and video memory used and its budget in bytes (`available` false, no budget extension or
     /// another renderer, shows "n/a").
     void setHostContext(int shadersBuilding, bool available, std::uint64_t used, std::uint64_t budget);
+    /// The time in ms of each frame presented since the last call (Core::PerfStats::GameFrameCapture), pushed by the
+    /// main window before each stats update while the overlay is visible: the samples of the tail and of "settled".
+    void setFrameTimes(const std::vector<double>& frames_ms);
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -73,7 +77,6 @@ private:
 
     // Capture context (docs/performance-roadmap.md 0): samples of the last 60 s, kept only while visible.
     std::deque<Common::OverlayFigures::Sample> m_tailSamples;
-    std::chrono::steady_clock::time_point m_lastUpdate{};
     std::chrono::steady_clock::time_point m_gameStart;
     QLabel* m_contextLabel = nullptr;
     int m_shadersBuilding = 0;

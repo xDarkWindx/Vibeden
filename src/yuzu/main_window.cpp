@@ -4179,8 +4179,13 @@ void MainWindow::UpdateStatusBar() {
     auto& shader_notify = QtCommon::system->GPU().ShaderNotify();
     const int shaders_building = shader_notify.ShadersBuilding();
 
-    // The overlay collects nothing while hidden: no signal, and no video memory query, unless it is visible.
-    if (perf_overlay != nullptr && perf_overlay->isVisible()) {
+    // The overlay collects nothing while hidden: no signal, no video memory query and no per-frame capture, unless it
+    // is visible. The frames of the tail are per presented frame (Overlay-B1), taken here at the stats rate.
+    const bool overlay_visible = perf_overlay != nullptr && perf_overlay->isVisible();
+    auto& frame_capture = QtCommon::system->GetPerfStats().GameFrameCapture();
+    frame_capture.Enable(overlay_visible);
+    if (overlay_visible) {
+        perf_overlay->setFrameTimes(frame_capture.Take());
         u64 vram_used{};
         u64 vram_budget{};
         const bool vram_known = QtCommon::system->GPU().Renderer().QueryVideoMemory(vram_used, vram_budget);

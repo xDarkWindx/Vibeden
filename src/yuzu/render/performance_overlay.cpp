@@ -87,8 +87,8 @@ PerformanceOverlay::PerformanceOverlay(MainWindow* parent)
     m_contextLabel->setWordWrap(true);
     m_contextLabel->setTextInteractionFlags(Qt::NoTextInteraction);
     m_contextLabel->setToolTip(
-        tr("The tail is computed from the frametime means of each update (0.5 s), so a single long frame is averaged "
-           "into its interval: the figures are a floor of the real tail."));
+        tr("The tail (frames above 40 ms per minute and the 1% low) is computed from the time of each presented frame "
+           "of the last 60 s, collected only while this overlay is visible."));
     ui->verticalLayout->addWidget(m_contextLabel);
     m_gameStart = std::chrono::steady_clock::now();
 
@@ -120,7 +120,6 @@ void PerformanceOverlay::clearSamples() {
     m_fpsPoints.clear();
     m_fpsSeries->clear();
     m_tailSamples.clear();
-    m_lastUpdate = {};
     m_xPos = 0;
     m_fpsX->setRange(0, NUM_FPS_SAMPLES);
 }
@@ -137,6 +136,16 @@ void PerformanceOverlay::setHostContext(int shadersBuilding, bool available, std
     m_vramAvailable = available;
     m_vramUsed = used;
     m_vramBudget = budget;
+}
+
+void PerformanceOverlay::setFrameTimes(const std::vector<double>& frames_ms) {
+    for (const double ms : frames_ms) {
+        // A freeze is the point of the tail: every presented frame counts, whatever its length.
+        if (ms > 0.0) {
+            m_tailSamples.push_back(Common::OverlayFigures::FrameSample(ms));
+        }
+    }
+    Common::OverlayFigures::Trim(m_tailSamples);
 }
 
 void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
@@ -202,17 +211,6 @@ void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
         // sampling
         if (ft_ms <= FT_SAMPLE_THRESHOLD)
             m_frametimeSamples.push_back(ft_ms);
-
-        // The tail keeps every interval (a freeze is the point of it), with the length of the interval it covers.
-        const auto now = std::chrono::steady_clock::now();
-        if (m_lastUpdate != std::chrono::steady_clock::time_point{} && ft_ms > 0.0) {
-            const double seconds = std::chrono::duration<double>(now - m_lastUpdate).count();
-            if (seconds > 0.0 && seconds <= 5.0) {
-                m_tailSamples.push_back({ft_ms, seconds});
-                Common::OverlayFigures::Trim(m_tailSamples);
-            }
-        }
-        m_lastUpdate = now;
 
         if (m_frametimeSamples.size() > NUM_FRAMETIME_SAMPLES)
             m_frametimeSamples.pop_front();

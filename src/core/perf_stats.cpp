@@ -85,6 +85,10 @@ void PerfStats::EndSystemFrame() {
 
 void PerfStats::EndGameFrame() {
     game_frames.fetch_add(1, std::memory_order_relaxed);
+    if (game_frame_capture.Enabled()) [[unlikely]] {
+        game_frame_capture.Present(
+            std::chrono::duration<double, std::milli>(Clock::now().time_since_epoch()).count());
+    }
 }
 
 double PerfStats::GetMeanFrametime() const {

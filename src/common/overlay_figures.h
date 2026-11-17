@@ -4,15 +4,18 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <deque>
+#include <mutex>
 #include <vector>
 
 // Pure figures of the performance overlay's capture context (docs/performance-roadmap.md 0): the tail of the last 60 s
-// and whether the run has settled. No Qt, no clock, no state: the overlay keeps the samples and calls these at its own
-// update rate, only while it is visible. A sample is the mean frametime of one update interval, so a single long frame
-// inside an interval is averaged into it; the figures are therefore a floor of the real tail, never above it.
+// and whether the run has settled. No Qt and no clock: the overlay keeps the samples and calls these at its own update
+// rate, only while it is visible. A sample is ONE presented frame (review Overlay-B1, performance-roadmap 7.1: with the
+// mean of an update interval as the sample, 99 frames of 19 ms and one of 119 ms showed no frame above 40 ms and a 1%
+// low of 50 FPS). The frames come from FrameCapture, which the emulation feeds only while the overlay asks for it.
 namespace Common::OverlayFigures {
 
 inline constexpr double WINDOW_SECONDS = 60.0;
@@ -22,8 +25,70 @@ inline constexpr double SETTLE_DRIFT = 0.05;
 inline constexpr double FULL_PERCENTILE_FRAMES = 1000.0;
 
 struct Sample {
-    double frametime_ms; ///< mean frametime over the interval
-    double seconds;      ///< length of the interval
+    double frametime_ms; ///< time of the frame (of each frame, when the sample stands for several equal ones)
+    double seconds;      ///< time the sample covers: the frame's own time for one frame
+};
+
+/// One presented frame as a sample.
+[[nodiscard]] constexpr Sample FrameSample(double frametime_ms) {
+    return {frametime_ms, frametime_ms / 1000.0};
+}
+
+/// The time of each presented frame, kept only while someone asks (the overlay, while visible): the presenting thread
+/// pays one relaxed load per frame when off, and one clock value and a short lock when on. Bounded: frames beyond
+/// MaxFrames that nobody took are dropped and counted, never grown without limit.
+class FrameCapture {
+public:
+    static constexpr std::size_t MaxFrames = 8192;
+
+    /// Turning it off forgets what was kept and the last frame's time: a later capture starts empty.
+    void Enable(bool on) {
+        if (enabled.exchange(on, std::memory_order_relaxed) == on) {
+            return;
+        }
+        std::scoped_lock lock{mutex};
+        frames_ms.clear();
+        has_last = false;
+        dropped = 0;
+    }
+    [[nodiscard]] bool Enabled() const {
+        return enabled.load(std::memory_order_relaxed);
+    }
+    /// A frame was presented at `now_ms` (any monotonic clock, in milliseconds). The first one only starts the count.
+    void Present(double now_ms) {
+        if (!Enabled()) [[likely]] {
+            return;
+        }
+        std::scoped_lock lock{mutex};
+        if (has_last) {
+            if (frames_ms.size() < MaxFrames) {
+                frames_ms.push_back(now_ms - last_ms);
+            } else {
+                ++dropped;
+            }
+        }
+        last_ms = now_ms;
+        has_last = true;
+    }
+    /// The frames since the last Take, oldest first; `dropped_out`: how many were lost to the bound since then.
+    [[nodiscard]] std::vector<double> Take(std::size_t* dropped_out = nullptr) {
+        std::scoped_lock lock{mutex};
+        if (dropped_out != nullptr) {
+            *dropped_out = dropped;
+        }
+        dropped = 0;
+        std::vector<double> out;
+        out.swap(frames_ms);
+        return out;
+    }
+
+private:
+    std::atomic<bool> enabled{false};
+    std::mutex mutex;
+    std::vector<double> frames_ms;
+    double last_ms{};
+    bool has_last{};
+    std::size_t dropped{};
 };
 
 /// Drops the oldest samples while the rest still cover the window; bounded by the window, not by a count.

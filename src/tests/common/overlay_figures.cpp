@@ -89,3 +89,60 @@ TEST_CASE("Overlay settle: flat 60 s settles; a 10% step does not; 4% does", "[o
     }
     REQUIRE(F::ComputeSettle(small).state == F::SettleState::Settled);
 }
+
+TEST_CASE("Overlay tail: one long frame among short ones is counted and sets the 1% low (Overlay-B1)", "[overlay]") {
+    // The reviewer's case: 99 frames of 19 ms and one of 119 ms. As one 2 s interval of mean 20 ms this showed no
+    // long frame and a 1% low of 50 FPS; per frame it is one long frame in 2 s and a 1% low of 1000 / 119.
+    std::deque<F::Sample> frames;
+    for (int i = 0; i < 99; ++i) {
+        frames.push_back(F::FrameSample(19.0));
+    }
+    frames.push_back(F::FrameSample(119.0));
+    const auto tail = F::ComputeTail(frames);
+    REQUIRE(tail.frames == Approx(100.0));
+    REQUIRE(tail.covered_seconds == Approx(2.0));
+    REQUIRE(tail.long_frames_per_minute == Approx(30.0));
+    REQUIRE(tail.low_1pct_fps == Approx(1000.0 / 119.0));
+}
+
+TEST_CASE("Overlay frame capture: nothing is kept while off, frames are intervals between presents", "[overlay]") {
+    F::FrameCapture capture;
+    capture.Present(0.0);
+    capture.Present(16.0);
+    REQUIRE(capture.Take().empty());
+
+    capture.Enable(true);
+    capture.Present(100.0); // the first present only starts the count
+    capture.Present(119.0);
+    capture.Present(238.0);
+    const std::vector<double> frames = capture.Take();
+    REQUIRE(frames.size() == 2);
+    REQUIRE(frames[0] == Approx(19.0));
+    REQUIRE(frames[1] == Approx(119.0));
+    REQUIRE(capture.Take().empty());
+    // The count goes on across a Take: the next frame is measured from the last present.
+    capture.Present(258.0);
+    REQUIRE(capture.Take() == std::vector<double>{20.0});
+
+    // Off forgets everything, the last present too: a later capture does not measure across the gap.
+    capture.Present(300.0);
+    capture.Enable(false);
+    capture.Enable(true);
+    capture.Present(5000.0);
+    REQUIRE(capture.Take().empty());
+    capture.Present(5010.0);
+    REQUIRE(capture.Take() == std::vector<double>{10.0});
+}
+
+TEST_CASE("Overlay frame capture: frames nobody takes are bounded and the loss is counted", "[overlay]") {
+    F::FrameCapture capture;
+    capture.Enable(true);
+    for (std::size_t i = 0; i <= F::FrameCapture::MaxFrames + 5; ++i) {
+        capture.Present(static_cast<double>(i));
+    }
+    std::size_t dropped = 0;
+    REQUIRE(capture.Take(&dropped).size() == F::FrameCapture::MaxFrames);
+    REQUIRE(dropped == 5);
+    REQUIRE(capture.Take(&dropped).empty());
+    REQUIRE(dropped == 0);
+}
