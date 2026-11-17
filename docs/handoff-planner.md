@@ -1,6 +1,6 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-16 · `dev` no commit deste handoff · `main` em `85beb24`
+Atualizado: 2026-11-17 · `dev` no commit deste handoff · `main` em `85beb24`
 
 A ordem, o que se espera de cada papel, as decisões vigentes e o que foi retirado estão em `plan.md`. Aqui fica só o
 que a sessão seguinte do planejador precisa para continuar.
@@ -9,9 +9,9 @@ que a sessão seguinte do planejador precisa para continuar.
 
 - **Um planejador só** (usuário, 2026-11-16): desempenho, command lists, shaders e o caminho ao `main` são deste papel
   (`plan.md` 4; `draw-path-plan.md` 25.2).
-- **Leia `performance-roadmap.md` 0 antes de qualquer coisa** (estado e decisão de 2026-11-17). Próximo passo: C-3, o
-  acquire sem dreno (porte do Fritchii; referência clonada com `add_repo xDarkWindx/xFritchx`; levantamento por
-  subagente em curso). Partidas de medida: 60 s parado na cena.
+- **Leia `performance-roadmap.md` 0 antes de qualquer coisa** (estado e decisão de 2026-11-17). C-3 fechado (27.1).
+  Aberto: o Zelda andando cria 260 a 410 imagens/s mesmo com o mod Max Resolution; um pedido opcional ao usuário
+  (`contained_images=keep`, seção 6). **Nada novo de código nem de partida além disso** (usuário, 2026-11-17).
 - Seis commits de PD-1b (`509b3cb2..29fa2f23`) passam do limite de corpo de `docs_check.py --commits`: já no
   remoto, ficam; ao trazer trabalho de subagente, encurte a mensagem no cherry-pick.
 - Revisor: os pedidos da caixa dele; nada do desempenho passou por ele (lote no fim).

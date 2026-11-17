@@ -41,13 +41,27 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   mesmo terreno.** Aqui isso só entra como mod visível em Add-Ons (`AGENTS.md` 4, perfil por título como dado), nunca
   em código. Teste sem código passado ao usuário (2026-11-17): o `pchtxt` de Max Resolution; se a `vram` parar de
   encher andando, a resolução dinâmica é o gatilho confirmado. A varredura de 7.10.37 continua sendo a correção geral.
-- **Rodada de `c41dc510`, Zelda andando (`logs/2026-11-17-varredura-c41dc51/`, uma partida):** a varredura apaga 70 a
-  240 imagens/s (100 a 390 MiB/s) sem alarme, e a memória **ainda sobe** de 5,2 para 11,9 GB em ~110 s, até o coletor
-  agir. Andando o jogo cria 150 a 470 imagens/s; o FPS oscila de 15 a 28 com a memória em 6 GB ou em 11 GB: quem
-  custa é a criação, não a memória cheia (**retirada** da hipótese de que o FPS caía por causa da memória). Os mods
-  não carregaram: o `LoadDir` da instalação aponta para `eden-fefw\user\load` (erro do planejador no caminho).
-  **Decisão do usuário (2026-11-17): parar de pedir partidas e de empilhar mudanças.** Único passo agora: o mod Max
-  Resolution no lugar certo, que tira a causa no Zelda; nada novo de código até ver esse resultado.
+- **Rodada de `c41dc510`, Zelda andando (`logs/2026-11-17-varredura-c41dc51/`, uma partida por braço, nível 1):**
+  sem mods (`083651`) a varredura apaga 70 a 240 imagens/s (100 a 390 MiB/s) sem alarme e a memória ainda sobe de 5,2
+  para 11,9 GB em ~110 s; com Max Resolution e Dynamic FPS carregados (`084913`; `Applying IPSwitch patch` no log) sobe
+  de 6,1 para 12,5 GB em 40 s. **Nos dois, ao bater no teto (11,8 GB) o coletor a derruba para ~7 GB e ela fica** entre
+  6,2 e 7,9 GB (50 s observados com mods, 20 s sem), com o coletor apagando 60 a 140/s abaixo do teto; antes da primeira
+  batida ele apagava 0 a 75/s. O FPS oscila de 15 a 28 com 6 ou com 11 GB: quem custa é a criação, não a memória cheia
+  (**retirada** da hipótese de que o FPS caía pela memória). Média andando 20,9 FPS sem mods e 18,2 com (rota e
+  velocidade do jogo diferentes: não é A/B).
+  - **O Max Resolution não baixou a criação: 260 a 410 imagens/s com ele, 140 a 470 sem. Retirada:** "a resolução
+    dinâmica é o gatilho" como causa única. Com o mod a varredura cai a ~0/s depois dos 93 s (coerente com tamanho
+    fixo; **inferido**, o nível 1 não mostra tamanhos) e ~250 apagadas/s não são do coletor nem da varredura. No log
+    completo sem mods (`084040`) esse resto é todo o descarte de contidas (linha P8: o item 11 fecha o item 7).
+  - **Hipótese que sobra (o pingue-pongue de 7.10.29 e 7.10.30):** `contained_images=discard` apaga imagem que o jogo
+    volta a pedir. `keep` foi recusado em 7.10.30 porque a memória explodia; a regra que faltava, a varredura, existe
+    desde hoje. **`keep` com a varredura, que é a combinação do Fritchii, nunca rodou aqui.** Derruba: criação igual
+    com `keep` (aí falta o nível completo com os mods para dizer quem cria).
+  - **Piso do coletor (lido em `texture_cache.h`, construtor e `TickFrame`):** nesta placa em `Aggressive` ele não roda
+    abaixo de `minimum_memory` (5,1 GB) e só leva alvo escrito pela GPU acima de 11,8 GB. Ficar em 6 a 8 GB é o
+    desenho herdado, não vazamento; o Fritchii fica em 5,2 a 5,7 GB (7.10.29).
+  - **Decisão do usuário (2026-11-17): parar de pedir partidas e de empilhar mudanças.** Nada novo de código; um
+    único pedido em 6.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
@@ -191,8 +205,10 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-**Nada pedido ao usuário agora** (rodada de `c2502df6` lida em `draw-path-plan.md` 27.1). No próximo build: conferir
-que o overlay mostra as cinco linhas inteiras.
+**Um pedido, opcional (2026-11-17):** Zelda andando pela mesma rota da `084913`, mesmo build `c41dc510`, mods ligados,
+`EDEN_BACK_THREAD_STATS=1` e `EDEN_POLICY=contained_images=keep`. Serve para ver se o que cria 260 a 410 imagens/s é o
+nosso descarte apagando o que o jogo usa de novo (seção 0). O "antes" é a `084913`. Nenhum log guardado tem `keep` com a
+varredura. Lê-se na linha `Video memory`: criadas/s, memória, e o FPS do CSV.
 
 **Rodada padrão (usuário, 2026-11-17: "cansado de fazer log de A e B, aí muda de B pra C, aí tem que fazer A e C"):**
 sempre as mesmas três partidas, FE na praça, DK na caverna e Zelda na sacada, só com `EDEN_BACK_THREAD_STATS=1` e
