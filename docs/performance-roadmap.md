@@ -27,11 +27,12 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   depois as leituras de macro que ainda drenam; depois, com um perfil nosso na sacada, o que sobrar do draw (DP, ST-1).
   LW-2, a correção do `auto` e a pré-compilação em segundo plano ficam atrás disso.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
-- **Barra de status para capturas (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):** na barra de baixo
-  da janela (`main_window.cpp`, ao lado dos rótulos de FPS), as políticas fora do padrão (`nome=valor`, ou "padrão"), o
-  nível de `EDEN_BACK_THREAD_STATS` e um cronômetro desde o início do jogo. Motivo: capturas do mesmo build deram 24 e
-  27 FPS e não dizem o que estava ligado; e a variação de 24 a 27 entre sessões, sem estatísticas, segue sem
-  explicação (item de investigação).
+- **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
+  no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
+  fora do padrão (`nome=valor`, ou "padrão"), o nível de `EDEN_BACK_THREAD_STATS` e o tempo desde o início do jogo. Nada
+  na barra de baixo nem contador novo no caminho do draw. Motivo: capturas do mesmo build deram 24 e 27 FPS e não dizem
+  o que estava ligado; a variação de 24 a 27 entre sessões, sem estatísticas, segue sem explicação (item de
+  investigação).
 
 ## 1. O objetivo, em uma frase
 
