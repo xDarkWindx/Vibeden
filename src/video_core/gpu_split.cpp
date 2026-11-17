@@ -17,6 +17,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/accuracy_parts.h"
 #include "video_core/engines/engine_interface.h"
+#include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/ring_shortcuts.h"
 #include "video_core/gpu_split.h"
@@ -350,6 +351,21 @@ void GpuSplit::NoteEngineSwitch(Tegra::Engines::EngineInterface* engine) {
     other_engine_is_compute = engine_class == EngineClass::Compute;
 }
 
+void GpuSplit::NoteComputeEntryClass(u32 method, const u32* words, u32 count) {
+    // The table mirrors KeplerCompute's two method paths: keep its constants tied to the engine's registers.
+    using Tegra::Engines::KeplerCompute;
+    namespace Cls = VideoCommon::ComputeEntryClass;
+    static_assert(KEPLER_COMPUTE_REG_INDEX(exec_upload) == Cls::ExecUpload);
+    static_assert(KEPLER_COMPUTE_REG_INDEX(data_upload) == Cls::DataUpload);
+    static_assert(KEPLER_COMPUTE_REG_INDEX(launch) == Cls::LaunchMethod);
+    static_assert(Cls::ReportSemaphoreD < KeplerCompute::Regs::NUM_REGS);
+    // The registry (BackStats::engine_registry, filled at the subchannel binds) says the engine is a KeplerCompute; its
+    // own mode picks the path the back runs (SetNativeMacroMode runs on this thread at a bind, after the back drained).
+    const auto* const compute = static_cast<const KeplerCompute*>(front_engine);
+    const Cls::Mode mode = compute->IsNativeMode() ? Cls::Mode::Native : Cls::Mode::Legacy;
+    macro_md->NoteComputeEntry(Cls::OfEntry(mode, method, words, count), write_position);
+}
+
 void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
     front_engine = engine;
     if (front_notes) [[unlikely]] {
@@ -365,6 +381,9 @@ void GpuSplit::MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, 
                            u32 amount, u32 methods_pending, const GPUVAddr* segment,
                            CmdDiag::Observation* observation, size_t word_offset) {
     SelectEngine(engine);
+    const u32 noted_method = method; // the whole entry, for the MD what-if's statistics (the loop moves these)
+    const u32* const noted_words = words;
+    const u32 noted_amount = amount;
     // Runs too long for a quarter of the ring go in pieces, as when a method's data continues
     // in the next GPFIFO entry (see MaxMultiWords).
     while (amount > 0) {
@@ -387,7 +406,7 @@ void GpuSplit::MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, 
         amount -= piece;
         methods_pending -= piece;
     }
-    NoteOtherEngineEntry();
+    NoteOtherEngineEntry(noted_method, noted_words, noted_amount);
 }
 
 bool GpuSplit::TryCommandCapture(void (*execute)(void*), void* context) {

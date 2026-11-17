@@ -1310,7 +1310,28 @@ TEST_CASE("BackStats levels: the macro memory reads line of the MD mechanism pri
     shared.macro_md.stale_same[static_cast<size_t>(D::Source::HostWaitListCut)].store(120);
     shared.macro_md.stale_different[static_cast<size_t>(D::Source::HostWaitListCut)].store(20);
     shared.macro_md.stale_missing.store(30);
+    shared.macro_md.compute_entries[static_cast<size_t>(VideoCommon::ComputeEntryClass::Class::Launch)].store(80);
+    shared.macro_md.relaxed_complete.store(90);
+    shared.macro_md.relaxed[static_cast<size_t>(D::Blocker::None)][static_cast<size_t>(D::PageClass::Report)][1].store(40);
+    shared.macro_md.became_gpu_written.store(20);
     std::vector<std::string> lines = Window();
+    {   // The what-if (statistics only): its own line, right after the causes, its window taken with it.
+        const std::string what_if = Find(lines, "Macro memory reads what-if (MD,");
+        CHECK(what_if.find('\n') == std::string::npos);
+        CHECK(Contains(what_if, "compute entries per s: launch 8/s, upload data 0/s,"));
+        CHECK(Contains(what_if, "misses with every page snapshotted 9/s (without 0/s)"));
+        CHECK(Contains(what_if, ", none 4/s;"));
+        CHECK(Contains(what_if, "none: plain 0/0, report page 0/4, GPU-written page 0/0;"));
+        CHECK(Contains(what_if, "pages that became GPU-written during the drain 2/s"));
+        size_t causes = 0;
+        while (causes < lines.size() && lines[causes].rfind("Macro memory reads by cause (MD,", 0) != 0) {
+            ++causes;
+        }
+        REQUIRE(causes + 1 < lines.size());
+        CHECK(lines[causes + 1] == what_if);
+        CHECK(shared.macro_md.relaxed_complete.load() == 0);
+        CHECK(shared.macro_md.became_gpu_written.load() == 0);
+    }
     {
         const std::string causes = Find(lines, "Macro memory reads by cause (MD,");
         CHECK(causes.find('\n') == std::string::npos);

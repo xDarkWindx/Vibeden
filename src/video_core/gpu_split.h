@@ -82,7 +82,7 @@ public:
             entry[1] = *segment;
         }
         Commit(words);
-        NoteOtherEngineEntry();
+        NoteOtherEngineEntry(method, &argument, 1);
     }
     void MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, const u32* words,
                      u32 amount, u32 methods_pending, const GPUVAddr* segment,
@@ -96,7 +96,7 @@ public:
         entry[0] = static_cast<u64>(Kind::Method) | IsLast | Direct | (quiet ? Quiet : 0) |
                    (u64{method & 0xffff} << 8) | (u64{argument} << 32);
         Commit(1);
-        NoteOtherEngineEntry();
+        NoteOtherEngineEntry(method, &argument, 1);
     }
 
     /// Runs `func` on the back after everything sent before it. Must be trivially copyable. For the statistics of
@@ -226,8 +226,9 @@ private:
     }
 
     /// MD-0: an entry to an engine that is not the 3D one (compute: a dispatch; the others: a writer whose range the
-    /// front does not know), noted after it was committed. One pointer read per entry with the line off.
-    void NoteOtherEngineEntry() {
+    /// front does not know), noted after it was committed. One pointer read per entry with the line off. `method` and
+    /// its `count` words: only for the statistics of the MD what-if (the class of a compute entry).
+    void NoteOtherEngineEntry(u32 method, const u32* words, u32 count) {
         if (other_engine_noted) [[unlikely]] {
             if (macro_sim != nullptr) {
                 if (other_engine_is_compute) {
@@ -238,9 +239,14 @@ private:
             }
             if (macro_md != nullptr) {
                 MacroReadMd::NoteEngineEntry(*macro_md, other_engine_class, write_position);
+                if (macro_md->Publishes() && other_engine_is_compute) [[unlikely]] {
+                    NoteComputeEntryClass(method, words, count);
+                }
             }
         }
     }
+    /// Statistics only (MD what-if): the class of the compute entry just noted (VideoCommon::ComputeEntryClass).
+    void NoteComputeEntryClass(u32 method, const u32* words, u32 count);
     void NoteEngineSwitch(Tegra::Engines::EngineInterface* engine);
 
     template <typename Func>

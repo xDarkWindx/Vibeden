@@ -139,6 +139,9 @@ MUTATIONS = [
     ('md-not-taken', 'MacroReadMd::TakeCounters(shared.macro_md)',
      '[&] { auto t = MacroReadMd::TakeCounters(shared.macro_md); shared.macro_md.reads.store(t.reads); return t; }()', [MD_LINE]),
     ('md-not-per-window', 'FormatMacroMd(md, seconds)', 'FormatMacroMd(md, 1.0)', [MD_LINE]),
+    # 14.3, the what-if (statistics only): its line is missing, or not per second.
+    ('md-what-if-missing', '            STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMdWhatIf(md, seconds));\n', '', [MD_LINE]),
+    ('md-what-if-not-per-window', 'FormatMacroMdWhatIf(md, seconds)', 'FormatMacroMdWhatIf(md, 1.0)', [MD_LINE]),
     # draw-path-plan 13: the line is in the wrong level or the wrong group.
     ('gw-line-basic', 'STATS_LINE(Held, Full, false, "{}",\n               GpuWaitOrigins::FormatGpuWaits',
      'STATS_LINE(Perf, Basic, false, "{}",\n               GpuWaitOrigins::FormatGpuWaits', [PER_LEVEL, GW_LINE]),

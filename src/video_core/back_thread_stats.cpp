@@ -680,6 +680,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
             STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMd(md, seconds));
             // The miss reason "unranged writer or host wait since" by its source, and its ceiling (statistics only).
             STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMdCauses(md, seconds));
+            // Which misses relaxed rules would answer, and whether rightly (statistics only, the MD what-if).
+            STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMdWhatIf(md, seconds));
         }
     }
 
