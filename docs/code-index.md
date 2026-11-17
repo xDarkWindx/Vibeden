@@ -171,6 +171,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/draw_shortcuts.cpp` | 18.2: decisões e linhas de `draw_shortcuts.h` (`[draw-shortcuts]`, `frame-stats-harness`) |
 | `src/tests/video_core/ring_shortcuts.cpp` | 23: `ring_shortcuts.h` (`[ring-shortcuts]`, `frame-stats-harness`) |
 | `src/tests/video_core/discarded_ranges.cpp` | The record of the images discarded without a download and the question an alarm asks of it |
+| `src/tests/video_core/superseded_target.cpp`, `src/tests/video_core/collector_budget.cpp` | 7.10.37 (`clear-cover-harness`) |
 | `src/tests/video_core/download_staging.cpp` | teste do staging de download: espera e invalida antes da leitura da CPU (`[download]`) |
 | `src/tests/video_core/draw_path_stats.cpp` | V10.3 (docs/speed-round.md): os acumuladores e as linhas da medida do caminho do draw contra o `draw_path_stats.h` real (`[draw-path-stats]`, `frame-stats-harness`; mutações em `draw-path-mutants.sh`) |
 | `src/tests/video_core/draw_sides.cpp` | PD-0 (draw-path-plan 24): o rastreador de lados do draw e a linha `Draw sides` contra o `draw_sides.h` real (`[draw-sides]`, `frame-stats-harness`; mutações em `draw-sides-mutants.sh`) |
@@ -226,8 +227,8 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
-| `src/tests/video_core/native_lowering/form_bits.cpp` | Cases of the unknown-bit check of the native lowering (`[native-lowering]`; S16.12, S16.13): one real word per S16.9 M4 form accepted and refused with one ignored bit flipped (the reason names bit and ISA row), bits 96-104, the same check in the barrier NoOp mode (M6), TLD4 bit 79, IADD3 0xa10 bits 92-95, the own masks of the opcodes without a row; the declared forms, family by family |
-| `src/tests/video_core/native_lowering/register_operands.cpp` | Cases of the declared register operands of the native lowering (`[native-register-operands]`; S16.20.2 guard 1, S16.28): `Context::Reg` returns a declared register outside the reserve, refuses an undeclared field and a declared register left inside the reserve (the first refusal kept), reads the mapped uniform mirrors of a remapped opcode; builds with `g++ -I src ... -lCatch2Main -lCatch2` |
+| `src/tests/video_core/native_lowering/form_bits.cpp` | Cases of the unknown-bit check of the native lowering (`[native-lowering]`; S16.12, S16.13): each S16.9 M4 form accepted and refused with one ignored bit flipped; the declared forms, family by family |
+| `src/tests/video_core/native_lowering/register_operands.cpp` | Cases of the declared register operands of the native lowering (`[native-register-operands]`; S16.20.2 guard 1, S16.28): `Context::Reg`, declared and refused fields, uniform mirrors of a remapped opcode |
 | `src/tests/video_core/native_lowering/scratch_collision.h` | Test only (S16.2, S16-D2): the native lowering's scratch collision checker. `EffectOf` (registers a Maxwell word reads and writes), `ReadsOperandAfterWrite` (the seed check of `ClobbersOperand`), `CheckLowered`/`LowerAndCheck`; `NativeRegisters`/`NativeOperands` (S16.28) |
 | `src/tests/video_core/native_lowering/scratch_collision.cpp` | Cases of the checker (`[native-lowering]`): finds each collision kind in a built sequence, finds nothing in real shift forms with operands just below the reserve; builds with `g++ -I src ... -lCatch2Main -lCatch2` |
 ### `src/video_core/buffer_cache/`
@@ -347,6 +348,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/texture_cache/discard_watch.h` | The alarms of the discard of contained images (docs/gpu-contract-inventory.md 7.10.18, step 2; a declared |
 | `src/video_core/texture_cache/discarded_ranges.h` | The record of the images discarded without a download (docs/gpu-contract-inventory.md 7.10.16 and 7.10.18, step 2). |
 | `src/video_core/texture_cache/resolve_stats.h` | What the view resolution of a graphics draw (TextureCache::FillImageViews, the `resolve` span) spends its time on: |
+| `src/video_core/texture_cache/superseded_target.h`, `src/video_core/texture_cache/collector_budget.h` | 7.10.37: the superseded target sweep decision; the collector pass budget. |
 | `src/video_core/texture_cache/upload_staging.h` | Inventory 7.11-B4 (docs/gpu-contract-inventory.md 7.11.14, 7.11.15): the input staging buffer of |
 | `src/video_core/texture_cache/view_descriptor_index.h` | V2.1 (docs/speed-round.md): o índice reverso view → (canal, descritor) dos mapas `image_views` de cada canal, que `TextureCache::RemoveImageViewReferences` usa no lugar da varredura (porte de Frizti/Fritchii 3871de9d); puro |
 | `src/video_core/texture_cache/view_null_reason.h` | R5 (docs/architecture-plan.md 12.6.6, S16.16 M-6): `InvalidTextureEntryReason`, why a texture entry got the null view (address zero, past 40 bits, not mapped), classified only after `IsValidEntry` said no; pure |
