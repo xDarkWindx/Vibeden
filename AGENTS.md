@@ -37,20 +37,12 @@ desenho fechado, não decide escopo, e para em lacuna de contrato. O fluxo de ca
   verificar, revisão por lote. Localizada (decisão técnica simples): uma revisão do diff. Contrato (contrato,
   sincronização, coerência, kernel, mudança de padrão): desenho em rodada única, revisão do diff, A/B ou validação
   medida. Script de validação, teste e diagnóstico não são mecânicos por serem pequenos.
-- **Subagentes:** até três Sonnet ao mesmo tempo; Opus, um por vez e sem Sonnet rodando junto. Quem roda no Fable
-  delega e **não roda mutações** (mutações, harnesses longos e `msvc-check` vão ao subagente). Escolha do subagente (usuário, 2026-11-17):
-  - **Sonnet com esforço médio** (`model: sonnet`, `effort: medium`): código curto, pedido bem delimitado (entrada,
-    saída e critério de pronto ditos), testes de mutação, harnesses, `msvc-check`, pesquisa, leitura de logs e
-    levantamentos;
-  - **Opus com esforço médio** (`model: opus`, `effort: medium`): o resto, principalmente o que envolve decisão de
-    desenho ou pedido amplo (várias áreas, escopo aberto, investigação sem alvo fixo);
-  - **Sonnet travou ou errou** (relato que não bate, laço sem progresso, entrega errada na conferência): o mesmo pedido
-    vai ao Opus médio, com o que o Sonnet tentou e onde falhou;
-  - nunca outro Fable. Quem roda no Opus pode delegar ao Sonnet médio o que cair na primeira categoria. Quem roda no
-    Sonnet não abre subagentes. Vários Sonnet em paralelo só com pedidos independentes, que não editam os mesmos
-    arquivos.
-  O que volta é relato: confira e diga o grau (5.4). Não se delega a modelo mais barato: decidir a ordem, fechar
-  desenho, analisar rodada, conferir entregas.
+- **Subagentes** (usuário, 2026-11-17), sempre com `effort: medium`: até três Sonnet juntos, em pedidos independentes
+  que não editam os mesmos arquivos; Opus, um por vez e sozinho; nunca outro Fable. **Sonnet**: código curto, pedido
+  delimitado, mutações, harnesses, `msvc-check`, pesquisa, logs. **Opus**: o resto, sobretudo desenho e pedido amplo, e
+  o pedido em que o Sonnet travou ou errou. O Fable não roda mutações. Quem roda no Opus delega ao Sonnet o que for
+  dele; no Sonnet, não abre subagentes. O que volta é relato: confira e diga o grau (5.4). Não se delega: decidir a
+  ordem, fechar desenho, analisar rodada, conferir entregas.
 - **Procure antes de construir e de pesquisar**, nesta ordem: `docs/findings.md`, `docs/code-index.md`,
   `tools/README.md`, os casos de teste da área (inclusive tags ocultas `[.…]`), `docs/env-switches.md`, os forks pela
   ponta mais nova (4). Achou parecido: amplie em commit próprio, não crie paralelo. Diga na entrega o que reaproveitou.
