@@ -53,15 +53,25 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
     dinâmica é o gatilho" como causa única. Com o mod a varredura cai a ~0/s depois dos 93 s (coerente com tamanho
     fixo; **inferido**, o nível 1 não mostra tamanhos) e ~250 apagadas/s não são do coletor nem da varredura. No log
     completo sem mods (`084040`) esse resto é todo o descarte de contidas (linha P8: o item 11 fecha o item 7).
-  - **Hipótese que sobra (o pingue-pongue de 7.10.29 e 7.10.30):** `contained_images=discard` apaga imagem que o jogo
-    volta a pedir. `keep` foi recusado em 7.10.30 porque a memória explodia; a regra que faltava, a varredura, existe
-    desde hoje. **`keep` com a varredura, que é a combinação do Fritchii, nunca rodou aqui.** Derruba: criação igual
-    com `keep` (aí falta o nível completo com os mods para dizer quem cria).
+  - **Partida `keep` (`181057`, build `225fa73`, mesmo código; mods, nível 1): o descarte não custa quadro.** No trecho
+    estável andando, `keep` contra `discard` (`084913`): 19,83 e 19,87 FPS; trás ocupada 33,8 ms nos dois; criadas
+    209 e 333 por segundo; memória média 8,8 e 7,0 GB (com `keep` oscila de 7,5 a 11,1). O resto das apagadas vai a
+    zero com `keep`: **era o descarte (verificado)**. **Retiradas:** "o descarte fabrica o custo" (de novo, como em
+    7.10.30) e "quem custa andando é a criação de imagens" (37% a menos de criações, mesmo quadro). `discard` fica.
+    Com `keep` a varredura volta a apagar 20 a 180/s: há alvos de forma diferente sobre a mesma memória mesmo com o
+    Max Resolution (**retirada** de "tamanho fixo"). Andando estável são ~50 ms, parado ~46: o que falta está no
+    quadro parado (2), não na memória. **Esta linha está encerrada como alavanca de FPS.**
   - **Piso do coletor (lido em `texture_cache.h`, construtor e `TickFrame`):** nesta placa em `Aggressive` ele não roda
     abaixo de `minimum_memory` (5,1 GB) e só leva alvo escrito pela GPU acima de 11,8 GB. Ficar em 6 a 8 GB é o
     desenho herdado, não vazamento; o Fritchii fica em 5,2 a 5,7 GB (7.10.29).
-  - **Decisão do usuário (2026-11-17): parar de pedir partidas e de empilhar mudanças.** Nada novo de código; um
-    único pedido em 6.
+  - **Decisão do usuário (2026-11-17): parar de pedir partidas e de empilhar mudanças.**
+- **Leituras de macro que drenam, por causa (`084040`, Zelda andando, nível completo, 20 relatórios; MD, 14.3):**
+  14.225 leituras/s, 1.593 drenam (239 ms/s de frente esperando, a maior parcela dos drenos por tempo; acquire de
+  semáforo 198). Das que drenam, 1.409/s são "escritor sem faixa ou espera desde a foto": a última causa é o
+  `wait_for_idle` do 3D em 1.011/s e o do puller em 301/s; 1.140/s têm **também** uma nota sem faixa, que é o upload
+  inline da engine de compute (`DeferUnranged`, ~26 mil/s). Manter a foto só através da espera responderia 192/s,
+  todas com as mesmas palavras (0 diferentes). **Leitura:** as duas regras juntas seguram os drenos; só mexer nas
+  duas rende. Próximo passo, sem partida: levantamento no código (faixa do upload de compute; o que a espera protege).
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
@@ -205,10 +215,7 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-**Um pedido, opcional (2026-11-17):** Zelda andando pela mesma rota da `084913`, mesmo build `c41dc510`, mods ligados,
-`EDEN_BACK_THREAD_STATS=1` e `EDEN_POLICY=contained_images=keep`. Serve para ver se o que cria 260 a 410 imagens/s é o
-nosso descarte apagando o que o jogo usa de novo (seção 0). O "antes" é a `084913`. Nenhum log guardado tem `keep` com a
-varredura. Lê-se na linha `Video memory`: criadas/s, memória, e o FPS do CSV.
+**Nada pedido ao usuário agora.** A partida `keep` pedida em 2026-11-17 veio e está lida em 0.
 
 **Rodada padrão (usuário, 2026-11-17: "cansado de fazer log de A e B, aí muda de B pra C, aí tem que fazer A e C"):**
 sempre as mesmas três partidas, FE na praça, DK na caverna e Zelda na sacada, só com `EDEN_BACK_THREAD_STATS=1` e

@@ -9,9 +9,10 @@ que a sessão seguinte do planejador precisa para continuar.
 
 - **Um planejador só** (usuário, 2026-11-16): desempenho, command lists, shaders e o caminho ao `main` são deste papel
   (`plan.md` 4; `draw-path-plan.md` 25.2).
-- **Leia `performance-roadmap.md` 0 antes de qualquer coisa** (estado e decisão de 2026-11-17). C-3 fechado (27.1).
-  Aberto: o Zelda andando cria 260 a 410 imagens/s mesmo com o mod Max Resolution; um pedido opcional ao usuário
-  (`contained_images=keep`, seção 6). **Nada novo de código nem de partida além disso** (usuário, 2026-11-17).
+- **Leia `performance-roadmap.md` 0 antes de qualquer coisa** (estado e decisão de 2026-11-17). C-3 fechado (27.1);
+  a memória de vídeo e a criação de imagens estão encerradas como alavanca de FPS (`keep` medido, `discard` fica).
+  Em curso: MD, as leituras de macro que drenam (causas lidas; levantamento de código em `.git/md-survey.md`, não
+  versionado). **Nada pedido ao usuário; não peça partida sem motivo novo** (usuário, 2026-11-17).
 - Seis commits de PD-1b (`509b3cb2..29fa2f23`) passam do limite de corpo de `docs_check.py --commits`: já no
   remoto, ficam; ao trazer trabalho de subagente, encurte a mensagem no cherry-pick.
 - Revisor: os pedidos da caixa dele; nada do desempenho passou por ele (lote no fim).
