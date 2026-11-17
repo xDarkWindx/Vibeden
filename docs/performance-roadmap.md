@@ -7,7 +7,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 
 | Item | Estado | Onde |
 | --- | --- | --- |
-| alvo | `decidido` (provisório): ~44 FPS, ~22,5 ms, sobre o Fritchii a 37 FPS na captura de 2026-11-16 | 1 |
+| alvo | `decidido` (usuário, 2026-11-17): ~52 FPS, ~19,4 ms, 20% sobre o Lichii `build-341` a 43 FPS na sacada | 1 |
 | `draw_sides=split` | padrão no `dev` desde 2026-11-16 (imagem confirmada) | 5, passo 0 |
 | PD-1b, a thread auxiliar do draw | `parado`: ~1 ms no Ocarina, abaixo do portão; `parallel` fica opcional (`draw-path-plan.md` 26.2) | 5, passo 1 |
 | perfil de CPU sem estatísticas | `encerrado`: o guardado de 12/11 responde (6) | 6 |
@@ -107,11 +107,15 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 
 ## 1. O objetivo, em uma frase
 
-**Ocarina na sacada 20% acima do Fritchii na mesma máquina e no mesmo dia, sem nenhum caminho por jogo**
-(`plan.md` 4; decisão do usuário de 2026-11-16). O Fritchii `v5.8.4` fez 37 FPS (27,5 ms) na captura de 2026-11-16,
-com shaders ainda compilando: o alvo provisório é **~44 FPS, ~22,5 ms** (`draw-path-plan.md` 25.1). Hoje fazemos 23
-a 24 sem estatísticas (~42 ms): faltam ~19 ms, e o piso sem draw nem compute é 19,5 ms. O FE já está em 28 de 30. Não é 60 FPS: sem draw e sem compute o quadro
-ainda tem 19,5 ms (`draw-path-plan.md` registro 22).
+**Ocarina na sacada 20% acima do fork mais rápido na mesma máquina, sem nenhum caminho por jogo** (`plan.md` 4).
+**Referência trocada em 2026-11-17 (usuário, capturas dos quatro emuladores):** sacada: Lichii `build-341` 43 FPS
+(23,3 ms), Fritchii `v5.8.4` ~35 a 37, Eglantine `nx2 rc4` 31, nós 22 a 24; praça do FE: nós ~27 (37,0 ms, com
+estatísticas), Lichii 22, Fritchii 13, Eglantine 13 (portátil e compilando shaders: vale pouco). O alvo passa a
+**~52 FPS, ~19,4 ms**. Hoje ~42 ms sem estatísticas: faltam ~23 ms. **O piso medido sem draw nem compute é 19,5 ms**
+(`draw-path-plan.md` registro 22): o alvo pede baixar também esse piso, o que nenhum passo de 5 faz hoje. O Lichii
+é rápido no Zelda sem afundar o FE: os levantamentos de sincronização, feitos no Fritchii, têm de ser refeitos nele
+(leitura de macro, acquire, corte de lista, custo por draw). Ressalvas: uma captura de cada, câmera do Lichii um
+pouco diferente, mods de cada um não conferidos.
 
 O usuário joga no Fritchii se não formos generalistas **e** rápidos. Generalista quer dizer: FE, Bananza, Pokopia e
 Ocarina com o mesmo código (`AGENTS.md` 4).
