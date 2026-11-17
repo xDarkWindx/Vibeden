@@ -54,6 +54,37 @@ PERCENT = [
 ]
 
 
+# The "Video memory" line (basic level, back_thread_stats.cpp): the device's usage and budget (or "not available"), the
+# texture cache's own accounting and the images of the report's window.
+VIDEO_MEMORY = re.compile(r'Video memory: device (?:used (\d+) of (\d+) MiB|not available); texture cache (\d+) MiB '
+                          r'\(collector expected (\d+), critical (\d+) MiB\); images created ([\d.]+)/s, deleted ([\d.]+)/s '
+                          r'\(by the collector ([\d.]+)/s\)')
+
+
+def video_memory_lines(blocks):
+    """The video memory of the window from the "Video memory" line of each report: the device's usage (mean over the
+    reports, and the first to the last, so a run that is filling up shows), the texture cache's, and the images per
+    second. A log of a build before the line says "not in this log"; a device that never answered says so."""
+    found = [m for block in blocks for line in block if (m := VIDEO_MEMORY.search(line))]
+    if not found:
+        return ['   video memory: not in this log (a build before the Video memory line)']
+    device = [(int(m[1]), int(m[2])) for m in found if m[1] is not None]
+    cache = [int(m[3]) for m in found]
+    out = []
+    if device:
+        used = [u for u, _ in device]
+        out.append(f'   video memory, device used: mean {statistics.mean(used):.0f} MiB of {device[-1][1]} MiB, first {used[0]} -> '
+                   f'last {used[-1]} MiB over {len(device)} reports')
+    else:
+        out.append('   video memory, device used: not available (not Vulkan, or no VK_EXT_memory_budget)')
+    out.append(f'   video memory, texture cache: mean {statistics.mean(cache):.0f} MiB, first {cache[0]} -> last {cache[-1]} MiB '
+               f'(collector expected {found[-1][4]}, critical {found[-1][5]} MiB)')
+    out.append(f'   video memory, images per second: created {statistics.mean(float(m[6]) for m in found):.0f}, deleted '
+               f'{statistics.mean(float(m[7]) for m in found):.0f}, of which by the collector '
+               f'{statistics.mean(float(m[8]) for m in found):.0f}')
+    return out
+
+
 def read_lines(path):
     opener = gzip.open if path.endswith('.gz') else open
     with opener(path, 'rt', encoding='utf-8', errors='replace') as handle:
@@ -569,6 +600,7 @@ def analyse(path, args):
             out.append(f'   {label}: {statistics.mean(values):.1f}%')
         elif outside:
             out.append(f'   {label}: {outside}')
+    out += video_memory_lines(blocks)
     return '\n'.join(out), ok
 
 

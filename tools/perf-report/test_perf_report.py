@@ -342,6 +342,46 @@ def analyse_lines(lines):
         return perf_report.analyse(log, types.SimpleNamespace(start=None, end=None, threshold=40000))
 
 
+def memory_line(t, used=None, budget=15360, cache=5000, created=30, deleted=20, collector=9):
+    """The basic "Video memory" line (back_thread_stats.cpp); used None: the device could not say."""
+    device = f'used {used} of {budget} MiB' if used is not None else 'not available'
+    return (f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Video memory: device {device}; texture cache {cache} MiB '
+            f'(collector expected 4000, critical 6000 MiB); images created {created}/s, deleted {deleted}/s '
+            f'(by the collector {collector}/s)')
+
+
+class VideoMemory(unittest.TestCase):
+    """The "Video memory" line of the report window (basic level): mean and first to last of the device's usage."""
+
+    def run_of(self, used_of, **line):
+        lines = []
+        for n in range(1, 9):
+            lines += basic_report(4.0 * n, n)
+            lines.append(memory_line(4.0 * n + 0.001, used=used_of(n), cache=100 * n, **line))
+        return analyse_lines(lines)
+
+    def test_a_run_that_fills_the_memory_shows_first_to_last(self):
+        text, ok = self.run_of(lambda n: 1000 * n)
+        self.assertTrue(ok, text)
+        # The window is five reports before the last (the third to the seventh): 3000 .. 7000 MiB, mean 5000.
+        self.assertIn('video memory, device used: mean 5000 MiB of 15360 MiB, first 3000 -> last 7000 MiB over 5 reports', text)
+        self.assertIn('video memory, texture cache: mean 500 MiB, first 300 -> last 700 MiB '
+                      '(collector expected 4000, critical 6000 MiB)', text)
+        self.assertIn('video memory, images per second: created 30, deleted 20, of which by the collector 9', text)
+
+    def test_a_device_that_does_not_answer_says_so(self):
+        text, ok = self.run_of(lambda n: None)
+        self.assertTrue(ok, text)
+        self.assertIn('video memory, device used: not available (not Vulkan, or no VK_EXT_memory_budget)', text)
+        self.assertIn('video memory, texture cache: mean 500 MiB', text)
+
+    def test_a_log_before_the_line_says_it_is_not_in_the_log(self):
+        text, ok = analyse_lines([line for n in range(1, 9) for line in basic_report(4.0 * n, n)])
+        self.assertTrue(ok, text)
+        self.assertIn('video memory: not in this log (a build before the Video memory line)', text)
+        self.assertNotIn('video memory, device used', text)
+
+
 class Levels(unittest.TestCase):
     """The levels of the report (docs/back-thread-split-plan.md 3.29, point 5)."""
 
