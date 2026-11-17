@@ -1813,25 +1813,6 @@ Usuário, sobre a rodada de `12bc77a3` (`draw-path-plan.md` 25 e 25.1): FE com `
 captura. Para 15.48 ainda faltam a folhagem do Ocarina e o custo nos quatro jogos. Os `Unmapped Device ReadBlock`
 de `172739` não são do `cut`: 3,2 por segundo com `cut` e em `211542` sem (mesmos tamanhos e primeiro endereço).
 
-### 15.57 Custo do `cut` no Bananza: trabalho a mais contra mecanismo (planejador, 2026-11-16; `logs/2026-11-16-paralelo-f49ab9a/`, `195421` com `cut`, `195639` sem; nível 1; uma partida de cada)
-
-**Pergunta do usuário:** sem `cut` o Bananza não desenha metade das coisas; comparar o quadro com e sem é justo?
-**Não é.** O quadro com `cut` mistura dois custos, e só um deles é do mecanismo:
-- **Trabalho de desenhar o que faltava:** draws por quadro 7.937 contra 7.529 (+5,4%); trás ocupada 30,2 contra
-  28,8 ms por quadro (+1,4 ms, o mesmo que 408 draws × 3,8 µs). Não é custo do `cut`: é a imagem certa.
-- **Mecanismo:** quadro 45,1 contra 33,1 ms (+12 ms); a trás fica ociosa 14,9 contra 4,3 ms por quadro. Na linha de
-  15.53 (primeira vez no Windows): 14.966 entradas positivas/s; a frente gasta nelas 526 ms/s (~24 ms por quadro),
-  dos quais 322 ms/s drenando a trás (todas as drenagens acharam a trás com trabalho).
-- **Métrica justa (proposta, a confirmar pelo usuário):** o critério de 15.48 ("dentro de 3%") vale para o **mecanismo**:
-  o tempo da frente nas listas e a trás ociosa a mais, por quadro. O trabalho a mais (trás ocupada, draws por quadro) é
-  a imagem certa e não conta. Hoje o mecanismo custa ~12 ms por quadro no Bananza: o `cut` continua fora do padrão.
-- **O que a linha diz do caminho (15.52):** 94% das entradas positivas começam dentro dos dados de uma macro do 3D, então
-  o filtro do Fritchii não tira a maior parte. Só 7% dos downloads acharam bytes escritos pela GPU (1.042/s), o que
-  aponta para B1 (página sem escrita nova não drena); mas os produtores do cache de buffers escrevem sobre páginas de
-  lista 14.507 vezes/s, quase uma por entrada: uma regra de B1 apoiada nessas marcas pularia pouco. B1 pede desenho
-  que diga com qual marca prova "nada novo" (CL-D22) antes de prometer ganho. Confundidor: a partida com `cut` usou
-  `draw_sides=parallel` (efeito de ~1 ms, `draw-path-plan.md` 26.2).
-
 ### 15.58 Decisão do usuário: o `cut` é o padrão, e o mecanismo se otimiza (2026-11-16)
 
 "Não tem como jogar Bananza nem Ocarina sem; o mecanismo vai ter que ter; o que tem que fazer é otimizar até o talo"
@@ -1880,23 +1861,6 @@ depende de escrita da GPU sem sync); a foto custando mais que o dreno (páginas 
 
 **Depois (LW-2):** a espera da GPU no download (o resto do Ocarina): a cópia feita logo depois do produtor, como o
 Fritchii (15.48 item 2), para a frente esperar só o tick dela.
-
-### 15.60 LW-1 entregue (planejador, 2026-11-16; `3fa8b8f4..ffda7e61`; implementação por subagente, conferida por mim)
-
-**Conferido no diff:** o caminho da foto em `DmaPusher::ProcessGpuWrittenEntry` não drena nem chama rasterizador ou
-cache (só a tradução de página que a classificação já fazia); a foto é tirada depois do dreno, pela mesma regra de
-`ReadGpuWrittenList`. **Decisões do implementador aceitas:** a geração sobe também em `WriteMemory` e na retirada de
-`NoteCpuWriteApplied` (mais retomadas, nunca menos); a época mora na frente do split e anda em `Start` e `Stop`; com
-`held_write_answer=lock` (não é o padrão) a escrita da CPU pode não mover a geração a tempo, então a leitura vira
-`entry`, com aviso `[GpuListReads]`; `verify` compara também a entrada que acabou de tirar a foto. Hipótese aberta:
-uma escrita da CPU que lê o bit do espelho logo antes do registro da página ser limpo (o `verify` mostraria).
-**Rodou (relato):** gpu-written-lists 48 casos puros e 14 de ganchos, O2 e ASan, três ordens; mutações 10 da foto e
-27 de ganchos derrubadas, controle 0; policy 87 casos e 8 mutações; back-stats 26 de 27 (falha de base); msvc-check 16
-arquivos, 0 achados. **Não rodou:** compilação real de `vk_rasterizer`, `buffer_cache.h`, `back_thread_stats.cpp`; jogo.
-**O Windows tem de mostrar:** na linha de 15.13, entradas compostas da foto perto das positivas, fotos perto dos cortes
-(Bananza ≤ ~150/s), leituras fora da foto 0; `verify` com 0 diferenças no Bananza, no Ocarina e no FE; a frente nas
-listas e o quadro contra `195421` e `194041`. **Risco:** o FE tem ~1.000 páginas de lista; se a foto custar mais que o
-dreno, é o "derrubaria" de 15.59.
 
 ### 15.61 Rodada de `95b4c41`: LW-1 ganha no DK e perde no Zelda; a escolha passa a ser automática (planejador, 2026-11-17; `logs/2026-11-16-lw1-95b4c41/`; uma partida de cada, nível 1)
 
@@ -1947,3 +1911,34 @@ precisa avisar quando o custo por draw do primeiro relatório difere do último 
 - **DK:** foto (`221413`) 36,5 ms, 27,4 FPS; antes, por entrada (`195421`, outro build e partida curta), 45,1 ms.
 - **Consequência:** nenhum dos dois modos fixos serve aos dois jogos (a foto dá ~+5 FPS ao DK e tira ~2 do Zelda). A
   escolha tem de ser a automática de 15.61, e corrigir a medida dela (15.62) deixa de ser detalhe.
+
+### 15.65 LW-1c: a escolha entre foto e leitura por entrada, por aluguel com previsão (planejador, 2026-11-17; desenho fechado; classe contrato; substitui o decisor de 15.61)
+
+**Problema (medido, 15.64 e 15.62):** a foto rende ~9 ms por quadro no DK (~340 entradas por corte) e custa ~4,4 no Zelda
+(~3,5 por corte); o decisor de 15.61 media errado, começava no modo caro e só trocava depois de dezenas de cortes.
+
+**Ideia:** é o problema de alugar ou comprar. Ler uma entrada pelo caminho antigo é o aluguel (custo `E`, o tempo da
+frente no dreno mais a leitura). Tirar a foto é a compra (custo `S`, dreno mais a foto), e depois cada entrada do corte
+custa `C` (compor da foto, quase zero). O ponto de equilíbrio é `b = S / (E − C)` entradas.
+
+**Regra, por corte (época):**
+1. `n̂` é a média móvel das entradas positivas por corte (só cortes com entrada; alfa 1/4). `S`, `E` e `C` são médias
+   móveis (alfa 1/8) do tempo da frente em cada caminho, medidas no próprio caminho: `E` em toda leitura por entrada,
+   `S` em toda foto tirada, `C` em toda composição.
+2. **Se `n̂ ≥ b`:** compra na primeira entrada do corte (o caso do DK).
+3. **Senão:** aluga; se o corte passar de `b` entradas, compra ali (a foto tirada no meio do corte serve o resto).
+   Com isso um corte nunca custa mais que duas vezes o melhor possível, mesmo com a previsão errada, e uma mudança de
+   cena é absorvida dentro do próprio corte, sem esperar média.
+4. **Arranque:** sem `S`, `b = 8`; o primeiro corte aluga até 8 e compra, e já mede os dois.
+5. **Renovar a medida parada, sem tranco:** a cada 256 cortes com entrada, um corte que compraria na primeira entrada
+   aluga antes até `b` (renova `E`; custa no máximo um `S` a mais); a cada 512, um corte que só alugaria compra na
+   primeira (renova `S`).
+6. Trocar de aluguel para foto no meio do corte é permitido (um sentido só); a foto continua sendo tirada logo depois de
+   um dreno. Retomadas, `held_write_answer=lock`, `cut`, `entry` e `verify` ficam como estão.
+
+**Política:** `gpu_list_reads=auto` passa a ser esta regra e volta a ser o padrão. **Linha de 15.13:** `n̂`, `S`, `E`, `C`
+(µs), `b`, cortes comprados na primeira entrada, comprados no meio, só alugados, renovações. **Testes puros** (tiques
+injetados): cena tipo DK e tipo Zelda com os números de 15.61 a 15.64, troca de cena no meio, arranque, medida inicial
+absurda que se corrige, e a propriedade "custo do corte ≤ 2 × o melhor + renovação"; mutações.
+**Esperado:** DK ~36,5 ms e Zelda ~46,5 ms no mesmo build. **Derrubaria:** qualquer um dos dois mais de 1 ms acima do
+seu melhor modo fixo.

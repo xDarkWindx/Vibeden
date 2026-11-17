@@ -1688,3 +1688,42 @@ dreno separado do da leitura; (c) escritas da GPU por segundo que cruzam página
 
 **Para o planejador de S18:** D1 à frente na fila do revisor; D2 e D3 atrás do Ocarina e do Bananza (15.50 C).
 
+
+<!-- moved from docs/gpu-produced-data-plan.md -->
+
+### 15.57 Custo do `cut` no Bananza: trabalho a mais contra mecanismo (planejador, 2026-11-16; `logs/2026-11-16-paralelo-f49ab9a/`, `195421` com `cut`, `195639` sem; nível 1; uma partida de cada)
+
+**Pergunta do usuário:** sem `cut` o Bananza não desenha metade das coisas; comparar o quadro com e sem é justo?
+**Não é.** O quadro com `cut` mistura dois custos, e só um deles é do mecanismo:
+- **Trabalho de desenhar o que faltava:** draws por quadro 7.937 contra 7.529 (+5,4%); trás ocupada 30,2 contra
+  28,8 ms por quadro (+1,4 ms, o mesmo que 408 draws × 3,8 µs). Não é custo do `cut`: é a imagem certa.
+- **Mecanismo:** quadro 45,1 contra 33,1 ms (+12 ms); a trás fica ociosa 14,9 contra 4,3 ms por quadro. Na linha de
+  15.53 (primeira vez no Windows): 14.966 entradas positivas/s; a frente gasta nelas 526 ms/s (~24 ms por quadro),
+  dos quais 322 ms/s drenando a trás (todas as drenagens acharam a trás com trabalho).
+- **Métrica justa (proposta, a confirmar pelo usuário):** o critério de 15.48 ("dentro de 3%") vale para o **mecanismo**:
+  o tempo da frente nas listas e a trás ociosa a mais, por quadro. O trabalho a mais (trás ocupada, draws por quadro) é
+  a imagem certa e não conta. Hoje o mecanismo custa ~12 ms por quadro no Bananza: o `cut` continua fora do padrão.
+- **O que a linha diz do caminho (15.52):** 94% das entradas positivas começam dentro dos dados de uma macro do 3D, então
+  o filtro do Fritchii não tira a maior parte. Só 7% dos downloads acharam bytes escritos pela GPU (1.042/s), o que
+  aponta para B1 (página sem escrita nova não drena); mas os produtores do cache de buffers escrevem sobre páginas de
+  lista 14.507 vezes/s, quase uma por entrada: uma regra de B1 apoiada nessas marcas pularia pouco. B1 pede desenho
+  que diga com qual marca prova "nada novo" (CL-D22) antes de prometer ganho. Confundidor: a partida com `cut` usou
+  `draw_sides=parallel` (efeito de ~1 ms, `draw-path-plan.md` 26.2).
+
+### 15.60 LW-1 entregue (planejador, 2026-11-16; `3fa8b8f4..ffda7e61`; implementação por subagente, conferida por mim)
+
+**Conferido no diff:** o caminho da foto em `DmaPusher::ProcessGpuWrittenEntry` não drena nem chama rasterizador ou
+cache (só a tradução de página que a classificação já fazia); a foto é tirada depois do dreno, pela mesma regra de
+`ReadGpuWrittenList`. **Decisões do implementador aceitas:** a geração sobe também em `WriteMemory` e na retirada de
+`NoteCpuWriteApplied` (mais retomadas, nunca menos); a época mora na frente do split e anda em `Start` e `Stop`; com
+`held_write_answer=lock` (não é o padrão) a escrita da CPU pode não mover a geração a tempo, então a leitura vira
+`entry`, com aviso `[GpuListReads]`; `verify` compara também a entrada que acabou de tirar a foto. Hipótese aberta:
+uma escrita da CPU que lê o bit do espelho logo antes do registro da página ser limpo (o `verify` mostraria).
+**Rodou (relato):** gpu-written-lists 48 casos puros e 14 de ganchos, O2 e ASan, três ordens; mutações 10 da foto e
+27 de ganchos derrubadas, controle 0; policy 87 casos e 8 mutações; back-stats 26 de 27 (falha de base); msvc-check 16
+arquivos, 0 achados. **Não rodou:** compilação real de `vk_rasterizer`, `buffer_cache.h`, `back_thread_stats.cpp`; jogo.
+**O Windows tem de mostrar:** na linha de 15.13, entradas compostas da foto perto das positivas, fotos perto dos cortes
+(Bananza ≤ ~150/s), leituras fora da foto 0; `verify` com 0 diferenças no Bananza, no Ocarina e no FE; a frente nas
+listas e o quadro contra `195421` e `194041`. **Risco:** o FE tem ~1.000 páginas de lista; se a foto custar mais que o
+dreno, é o "derrubaria" de 15.59.
+
