@@ -380,4 +380,103 @@ private:
     bool valid{};
 };
 
+/// docs/gpu-produced-data-plan.md 15.61 (LW-1b, gpu_list_reads=auto): which way the front reads the positive entries of
+/// one cut epoch, the snapshot (cut) or the read per entry (entry), by the measured cost per entry of each. Pure: the
+/// caller measures the ticks (no clock here) and says which epoch (the cut epoch of the split) they belong to.
+///
+/// Per mode it keeps an exponential moving average, alpha = 1/8 (a double; one sample moves it by an eighth of the
+/// distance), of the cost per entry of an epoch: the ticks the front spent on the positive entries of that epoch in that
+/// mode, divided by their number. An epoch with no entry is not a sample. The mode is decided at the first positive
+/// entry of an epoch and stays for the whole epoch (the snapshot is per epoch; changing the mode in the middle would make
+/// one epoch pay for both). Rule: start in Snapshot; a mode never measured is tried next (a probe); then the cheaper
+/// average wins (a tie keeps Snapshot); every `ProbeInterval` measured epochs of the preferred mode, one epoch uses the
+/// other mode so its average does not go stale (a probe).
+class ReadModeChooser {
+public:
+    enum class Mode : std::uint8_t { Snapshot = 0, Entry = 1 };
+    static constexpr std::uint32_t ProbeInterval = 64;
+    static constexpr double Alpha = 1.0 / 8.0;
+
+    struct Counters {
+        std::uint64_t epochs[2]{}; ///< epochs decided, by Mode
+        std::uint64_t probes{};    ///< epochs in the non-preferred mode (refresh or first measure)
+        std::uint64_t switches{};  ///< changes of the preferred mode
+    };
+
+    /// The mode for `epoch`, decided at its first call; the same answer for the rest of the epoch.
+    [[nodiscard]] Mode ModeFor(std::uint64_t epoch) {
+        if (open && epoch == current_epoch) {
+            return current_mode;
+        }
+        Fold();
+        open = true;
+        current_epoch = epoch;
+        probing = false;
+        if (!measured[0]) {
+            current_mode = Mode::Snapshot;
+        } else if (!measured[1]) {
+            current_mode = Mode::Entry;
+            probing = true;
+        } else {
+            const Mode best = average[1] < average[0] ? Mode::Entry : Mode::Snapshot;
+            if (best != preferred) {
+                preferred = best;
+                ++counters.switches;
+            }
+            current_mode = best;
+            if (since_probe >= ProbeInterval) {
+                current_mode = best == Mode::Snapshot ? Mode::Entry : Mode::Snapshot;
+                probing = true;
+            }
+        }
+        if (probing) {
+            ++counters.probes;
+            since_probe = 0;
+        }
+        ++counters.epochs[static_cast<std::size_t>(current_mode)];
+        return current_mode;
+    }
+
+    /// One positive entry of `epoch` cost `ticks` in the mode ModeFor gave for it.
+    void Note(std::uint64_t epoch, std::uint64_t ticks) {
+        (void)ModeFor(epoch);
+        epoch_ticks += ticks;
+        ++epoch_entries;
+    }
+
+    [[nodiscard]] bool Measured(Mode mode) const { return measured[static_cast<std::size_t>(mode)]; }
+    /// Average ticks per entry of the mode (0 until measured).
+    [[nodiscard]] double Average(Mode mode) const { return average[static_cast<std::size_t>(mode)]; }
+    [[nodiscard]] const Counters& GetCounters() const { return counters; }
+    [[nodiscard]] Mode Preferred() const { return preferred; }
+
+private:
+    /// Closes the open epoch: a sample for its mode if it had entries; a probe does not count toward the next probe.
+    void Fold() {
+        if (open && epoch_entries != 0) {
+            const std::size_t index = static_cast<std::size_t>(current_mode);
+            const double sample = static_cast<double>(epoch_ticks) / static_cast<double>(epoch_entries);
+            average[index] = measured[index] ? average[index] + (sample - average[index]) * Alpha : sample;
+            measured[index] = true;
+            if (!probing) {
+                ++since_probe;
+            }
+        }
+        epoch_ticks = 0;
+        epoch_entries = 0;
+    }
+
+    Counters counters;
+    double average[2]{};
+    bool measured[2]{};
+    Mode preferred{Mode::Snapshot};
+    Mode current_mode{Mode::Snapshot};
+    std::uint64_t current_epoch{};
+    std::uint64_t epoch_ticks{};
+    std::uint64_t epoch_entries{};
+    std::uint32_t since_probe{};
+    bool open{};
+    bool probing{};
+};
+
 } // namespace VideoCommon::GpuWrittenList

@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "video_core/gpu_written_list.h"
@@ -549,4 +550,151 @@ TEST_CASE("gpu written list snapshot: a CPU retirement between snapshots leaves 
     world.Take(1, 1, {1});
     CHECK(world.snapshot.RangeCount() == 0);
     CHECK(world.FromSnapshot(Gpu + 0x1200, 4, submitted) == std::vector<u8>{1, 2, 3, 4});
+}
+
+namespace {
+using Chooser = L::ReadModeChooser;
+using Mode = Chooser::Mode;
+
+/// One epoch with `entries` positive entries, each costing the cost of the mode the chooser gave; returns that mode.
+Mode RunEpoch(Chooser& chooser, u64 epoch, u64 snapshot_cost, u64 entry_cost, int entries = 4) {
+    const Mode mode = chooser.ModeFor(epoch);
+    for (int i = 0; i < entries; ++i) {
+        CHECK(chooser.ModeFor(epoch) == mode);
+        chooser.Note(epoch, mode == Mode::Snapshot ? snapshot_cost : entry_cost);
+    }
+    return mode;
+}
+} // namespace
+
+TEST_CASE("gpu written list chooser: starts in the snapshot, then tries the mode never measured", "[gpu-written-list]") {
+    Chooser chooser;
+    CHECK_FALSE(chooser.Measured(Mode::Snapshot));
+    CHECK_FALSE(chooser.Measured(Mode::Entry));
+    CHECK(RunEpoch(chooser, 1, 100, 10) == Mode::Snapshot);
+    CHECK(chooser.GetCounters().probes == 0);
+    // The entry mode was never measured: the next epoch tries it, a probe.
+    CHECK(RunEpoch(chooser, 2, 100, 10) == Mode::Entry);
+    CHECK(chooser.GetCounters().probes == 1);
+    CHECK(chooser.Measured(Mode::Snapshot));
+    CHECK(chooser.Average(Mode::Snapshot) == 100.0);
+    // An epoch is closed when the next one starts.
+    CHECK(RunEpoch(chooser, 3, 100, 10) == Mode::Entry);
+    CHECK(chooser.Average(Mode::Entry) == 10.0);
+    CHECK(chooser.GetCounters().epochs[0] == 1);
+    CHECK(chooser.GetCounters().epochs[1] == 2);
+}
+
+TEST_CASE("gpu written list chooser: stays in the cheaper mode and counts the switch", "[gpu-written-list]") {
+    Chooser chooser;
+    u64 epoch = 1;
+    RunEpoch(chooser, epoch++, 500, 100);
+    RunEpoch(chooser, epoch++, 500, 100);
+    for (int i = 0; i < 20; ++i) {
+        CHECK(RunEpoch(chooser, epoch++, 500, 100) == Mode::Entry);
+    }
+    CHECK(chooser.GetCounters().switches == 1);
+    CHECK(chooser.Preferred() == Mode::Entry);
+
+    Chooser snapshot_cheaper;
+    epoch = 1;
+    RunEpoch(snapshot_cheaper, epoch++, 50, 100);
+    RunEpoch(snapshot_cheaper, epoch++, 50, 100);
+    for (int i = 0; i < 20; ++i) {
+        CHECK(RunEpoch(snapshot_cheaper, epoch++, 50, 100) == Mode::Snapshot);
+    }
+    CHECK(snapshot_cheaper.GetCounters().switches == 0);
+
+    // A tie keeps the snapshot.
+    Chooser tie;
+    epoch = 1;
+    RunEpoch(tie, epoch++, 100, 100);
+    RunEpoch(tie, epoch++, 100, 100);
+    for (int i = 0; i < 20; ++i) {
+        CHECK(RunEpoch(tie, epoch++, 100, 100) == Mode::Snapshot);
+    }
+    CHECK(tie.GetCounters().switches == 0);
+}
+
+TEST_CASE("gpu written list chooser: one probe of the other mode every 64 epochs of the preferred one",
+          "[gpu-written-list]") {
+    Chooser chooser;
+    u64 epoch = 1;
+    RunEpoch(chooser, epoch++, 50, 100); // snapshot measured
+    RunEpoch(chooser, epoch++, 50, 100); // entry measured (the first probe)
+    REQUIRE(chooser.GetCounters().probes == 1);
+    for (int round = 0; round < 3; ++round) {
+        for (int i = 0; i < 64; ++i) {
+            INFO("round " << round << " epoch " << i);
+            CHECK(RunEpoch(chooser, epoch++, 50, 100) == Mode::Snapshot);
+        }
+        CHECK(RunEpoch(chooser, epoch++, 50, 100) == Mode::Entry);
+        CHECK(chooser.GetCounters().probes == 2 + static_cast<u64>(round));
+    }
+}
+
+TEST_CASE("gpu written list chooser: a probe refreshes the average and the preference follows the averages",
+          "[gpu-written-list]") {
+    Chooser chooser;
+    u64 epoch = 1;
+    RunEpoch(chooser, epoch++, 50, 100);
+    RunEpoch(chooser, epoch++, 50, 100);
+    for (int i = 0; i < 64; ++i) {
+        RunEpoch(chooser, epoch++, 50, 100);
+    }
+    // The entry mode became much cheaper: the probe epoch sees it, and the average moves by an eighth of the distance.
+    CHECK(RunEpoch(chooser, epoch++, 50, 1) == Mode::Entry);
+    CHECK(RunEpoch(chooser, epoch++, 50, 1) == Mode::Snapshot); // closes the probe epoch
+    CHECK(chooser.Average(Mode::Entry) == Catch::Approx(100.0 + (1.0 - 100.0) / 8.0));
+    CHECK(chooser.Average(Mode::Snapshot) == 50.0);
+    CHECK(chooser.GetCounters().switches == 0);
+    // Fed cheap entry samples (the next probe is 64 epochs away; ModeFor is asked by hand), the average falls under 50.
+    u64 more = epoch + 1000;
+    chooser = Chooser{};
+    RunEpoch(chooser, more++, 50, 40);
+    RunEpoch(chooser, more++, 50, 40);
+    for (int i = 0; i < 5; ++i) {
+        CHECK(RunEpoch(chooser, more++, 50, 40) == Mode::Entry);
+    }
+    CHECK(chooser.Preferred() == Mode::Entry);
+}
+
+TEST_CASE("gpu written list chooser: an epoch with no entry is not a sample", "[gpu-written-list]") {
+    Chooser chooser;
+    // Asked, no entry noted: nothing measured, nothing counted toward a probe.
+    CHECK(chooser.ModeFor(1) == Mode::Snapshot);
+    CHECK(chooser.ModeFor(2) == Mode::Snapshot);
+    CHECK_FALSE(chooser.Measured(Mode::Snapshot));
+    CHECK(chooser.Average(Mode::Snapshot) == 0.0);
+    RunEpoch(chooser, 3, 80, 40);
+    CHECK(chooser.ModeFor(4) == Mode::Entry); // closes epoch 3, tries entry
+    CHECK(chooser.Average(Mode::Snapshot) == 80.0);
+    // An empty epoch in entry mode leaves it unmeasured: it is tried again, and the snapshot average is untouched.
+    CHECK(chooser.ModeFor(5) == Mode::Entry);
+    CHECK_FALSE(chooser.Measured(Mode::Entry));
+    CHECK(chooser.Average(Mode::Snapshot) == 80.0);
+    RunEpoch(chooser, 6, 80, 40);
+    RunEpoch(chooser, 7, 80, 40);
+    CHECK(chooser.Average(Mode::Entry) == 40.0);
+    // Empty epochs between measured ones do not count toward the 64.
+    for (u64 e = 100; e < 100 + 200; ++e) {
+        const Mode got = chooser.ModeFor(e);
+        CHECK(got == chooser.Preferred());
+    }
+}
+
+TEST_CASE("gpu written list chooser: the mode holds for a whole epoch whatever its entries cost", "[gpu-written-list]") {
+    Chooser chooser;
+    RunEpoch(chooser, 1, 100, 10);
+    RunEpoch(chooser, 2, 100, 10);
+    const Mode mode = chooser.ModeFor(3);
+    for (int i = 0; i < 100; ++i) {
+        chooser.Note(3, i % 2 == 0 ? 1 : 100000);
+        REQUIRE(chooser.ModeFor(3) == mode);
+    }
+    // The cost of the epoch is the sum over its entries divided by their number.
+    (void)chooser.ModeFor(4); // closes epoch 3
+    const double sample = (50.0 * 1 + 50.0 * 100000) / 100.0;
+    const double before = mode == Mode::Entry ? 10.0 : 100.0;
+    CHECK(chooser.Average(mode) == Catch::Approx(before + (sample - before) / 8.0));
 }
