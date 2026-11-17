@@ -37,6 +37,7 @@
 #include "video_core/delayed_destruction_ring.h"
 #include "video_core/texture_cache/alias_cover.h"
 #include "video_core/texture_cache/clear_cover.h"
+#include "video_core/texture_cache/collector_budget.h"
 #include "video_core/engines/fermi_2d.h"
 #include "video_core/surface.h"
 #include "video_core/texture_cache/descriptor_table.h"
@@ -676,6 +677,9 @@ private:
     static constexpr size_t TICKS_TO_DESTROY = 8;
 #endif
     DelayedDestructionRing<Image, TICKS_TO_DESTROY> sentenced_images;
+    /// The estimated bytes of `sentenced_images`, pushed and ticked with it (7.10.37): kept out of the driver's usage the
+    /// collector decides on.
+    CollectorBudget::SentencedBytes<TICKS_TO_DESTROY> sentenced_image_bytes;
     DelayedDestructionRing<ImageView, TICKS_TO_DESTROY> sentenced_image_view;
     DelayedDestructionRing<Framebuffer, TICKS_TO_DESTROY> sentenced_framebuffers;
 

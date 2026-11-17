@@ -73,3 +73,37 @@ TEST_CASE("collector budget: a deletion past the budget does not wrap", "[collec
     CHECK(budget.deletions == 0);
     CHECK_FALSE(budget.Examine());
 }
+
+TEST_CASE("collector budget: the sentenced bytes leave with their ring slot, TICKS ticks later", "[collector-budget]") {
+    SentencedBytes<3> ring;
+    ring.Push(100);
+    ring.Push(20);
+    CHECK(ring.Total() == 120);
+    ring.Tick();
+    ring.Push(5);
+    CHECK(ring.Total() == 125);
+    ring.Tick();
+    CHECK(ring.Total() == 125);
+    // The third tick frees the slot of the first two images, as DelayedDestructionRing<T, 3> does.
+    ring.Tick();
+    CHECK(ring.Total() == 5);
+    ring.Tick();
+    CHECK(ring.Total() == 0);
+    // A freed slot starts empty when it is the current one again.
+    ring.Push(7);
+    ring.Tick();
+    ring.Tick();
+    ring.Tick();
+    CHECK(ring.Total() == 0);
+}
+
+TEST_CASE("collector budget: the collector's memory is the driver's without the sentenced bytes, never below zero",
+          "[collector-budget]") {
+    SentencedBytes<8> ring;
+    CHECK(ring.Exclude(1000) == 1000);
+    ring.Push(300);
+    CHECK(ring.Exclude(1000) == 700);
+    CHECK(ring.Exclude(300) == 0);
+    CHECK(ring.Exclude(200) == 0);
+    CHECK(ring.Exclude(301) == 1);
+}

@@ -29,7 +29,6 @@
 #include "video_core/guest_memory.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/texture_cache/image_view_base.h"
-#include "video_core/texture_cache/collector_budget.h"
 #include "video_core/texture_cache/compact_texture_table.h"
 #include "video_core/texture_cache/depth_color_conversion.h"
 #include "video_core/texture_cache/discard_watch.h"
@@ -375,9 +374,11 @@ void TextureCache<P>::SweepSupersededTargets() {
 
 template <class P>
 void TextureCache<P>::TickFrame() {
-    // If we can obtain the memory info, use it instead of the estimate.
+    // If we can obtain the memory info, use it instead of the estimate. Without the images deleted in the last frames:
+    // the driver counts them until the delayed destruction ring frees them, the estimate already took them out, and
+    // counting them again kept the collector deleting for memory that was on its way out (7.10.37).
     if (runtime.CanReportMemoryUsage()) {
-        total_used_memory = runtime.GetDeviceMemoryUsage();
+        total_used_memory = sentenced_image_bytes.Exclude(runtime.GetDeviceMemoryUsage());
     }
     if (BackStats::Enabled()) {
         // Statistics (P8, metric 7): the memory the collector decides on, as it sees it this frame.
@@ -393,6 +394,7 @@ void TextureCache<P>::TickFrame() {
         RunGarbageCollector();
     }
     sentenced_images.Tick();
+    sentenced_image_bytes.Tick();
     sentenced_framebuffers.Tick();
     sentenced_image_view.Tick();
     TickAsyncDecode();
@@ -3126,9 +3128,8 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
             async_decode->cancelled = true;
         }
     }
-    if (image.HasScaled()) {
-        total_used_memory -= GetScaledImageSizeBytes(image);
-    }
+    const u64 scaled_bytes = image.HasScaled() ? GetScaledImageSizeBytes(image) : 0;
+    total_used_memory -= scaled_bytes;
     u64 tentative_size = (std::max)(image.guest_size_bytes, image.unswizzled_size_bytes);
     if ((IsPixelFormatASTC(image.info.format) &&
          True(image.flags & ImageFlagBits::AcceleratedUpload)) ||
@@ -3136,6 +3137,8 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
         tentative_size = TranscodedAstcSize(tentative_size, image.info.format);
     }
     total_used_memory -= Common::AlignUp(tentative_size, 1024);
+    // What the ring below holds until it frees the image, for the collector's figure (TickFrame).
+    const u64 sentenced_bytes = Common::AlignUp(tentative_size, 1024) + scaled_bytes;
     const GPUVAddr gpu_addr = image.gpu_addr;
     const auto alloc_it = image_allocs_table.find(gpu_addr);
     if (alloc_it == image_allocs_table.end()) {
@@ -3203,6 +3206,7 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
         LOG_INFO(Render_Vulkan, "Retained image for queued download: id={}", image_id.Value());
     } else if (!immediate_delete) {
         sentenced_images.Push(std::move(slot_images[image_id]));
+        sentenced_image_bytes.Push(sentenced_bytes);
     }
     slot_images.erase(image_id);
 

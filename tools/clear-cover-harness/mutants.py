@@ -288,6 +288,14 @@ BUDGET_MUTATIONS = {
     "gcb-deleted-wraps": ("        if (deletions != 0) {\n            --deletions;\n        }", "        --deletions;"),
     "gcb-cap-off-by-one": ("examined == MaxExamined) {", "examined > MaxExamined) {"),
     "gcb-cap-128": ("inline constexpr std::size_t MaxExamined = 256;", "inline constexpr std::size_t MaxExamined = 128;"),
+    # The sentenced bytes.
+    "gcb-slot-not-freed": ("        total -= bytes[index];\n", ""),
+    "gcb-slot-not-cleared": ("        total -= bytes[index];\n        bytes[index] = 0;\n", "        total -= bytes[index];\n"),
+    "gcb-freed-one-tick-early": ("        index = (index + 1) % TICKS;\n        total -= bytes[index];",
+                                 "        total -= bytes[(index + 2) % TICKS];\n        bytes[(index + 2) % TICKS] = 0;\n        index = (index + 1) % TICKS;\n        total -= bytes[index];"),
+    "gcb-push-not-totalled": ("        bytes[index] += size;\n        total += size;", "        bytes[index] += size;"),
+    "gcb-exclude-ignored": ("        return device_usage > total ? device_usage - total : 0;", "        return device_usage;"),
+    "gcb-exclude-wraps": ("        return device_usage > total ? device_usage - total : 0;", "        return device_usage - total;"),
 }
 
 if __name__ == "__main__":

@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 
 // The budget of one pass of the texture cache's garbage collector over its LRU (docs/gpu-contract-inventory.md
 // 7.10.37). The pass used to spend one iteration on every image it looked at, so the oldest images it may not take
@@ -34,6 +36,43 @@ struct Budget {
             --deletions;
         }
     }
+};
+
+/// The estimated bytes of the deleted images that still wait in the delayed destruction ring (TICKS slots). The driver
+/// counts their memory until the ring frees them, so the collector would delete again for memory already on its way
+/// out; it decides on the driver's figure minus Total(). Pushed and ticked together with the ring, which starts at the
+/// same slot.
+template <std::size_t TICKS>
+class SentencedBytes {
+public:
+    static_assert(TICKS > 0);
+
+    /// The ring frees its oldest slot and makes it the current one.
+    constexpr void Tick() {
+        index = (index + 1) % TICKS;
+        total -= bytes[index];
+        bytes[index] = 0;
+    }
+
+    /// An image of `size` bytes enters the current slot.
+    constexpr void Push(std::uint64_t size) {
+        bytes[index] += size;
+        total += size;
+    }
+
+    [[nodiscard]] constexpr std::uint64_t Total() const {
+        return total;
+    }
+
+    /// The memory the collector decides on: the driver's usage without the sentenced images, never below zero.
+    [[nodiscard]] constexpr std::uint64_t Exclude(std::uint64_t device_usage) const {
+        return device_usage > total ? device_usage - total : 0;
+    }
+
+private:
+    std::size_t index = 0;
+    std::uint64_t total = 0;
+    std::array<std::uint64_t, TICKS> bytes{};
 };
 
 } // namespace VideoCommon::CollectorBudget
