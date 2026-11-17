@@ -110,3 +110,26 @@ TEST_CASE("Readback deduplication distinguishes recycled image generations", "[t
     old.retired_image.reset();
     REQUIRE(*destroyed == std::vector<u32>{42});
 }
+
+TEST_CASE("A queued download of a live image is found in either list, retired ones and buffers are not",
+          "[texture-download]") {
+    // docs/gpu-contract-inventory.md 7.10.37: the superseded target sweep keeps an image with a download queued.
+    auto destroyed = std::make_shared<std::vector<u32>>();
+    Common::SlotVector<DownloadImage> images;
+    const auto id = images.insert(1U, destroyed);
+    const auto other = images.insert(2U, destroyed);
+    std::vector<Download> pending;
+    std::deque<std::vector<Download>> submitted;
+    REQUIRE_FALSE(VideoCommon::HasPendingImageDownload(id, pending, submitted));
+    pending.push_back({false, 0, id, {}}); // A buffer download: its id is a buffer slot.
+    pending.push_back({true, 0, other, {}});
+    REQUIRE_FALSE(VideoCommon::HasPendingImageDownload(id, pending, submitted));
+    submitted.push_back({{true, 0, id, {}}});
+    REQUIRE(VideoCommon::HasPendingImageDownload(id, pending, submitted));
+    submitted.clear();
+    pending.push_back({true, 0, id, {}});
+    REQUIRE(VideoCommon::HasPendingImageDownload(id, pending, submitted));
+    // Retired: the slot was recycled, the download belongs to the old image.
+    pending.back().retired_image = std::make_shared<DownloadImage>(3U, destroyed);
+    REQUIRE_FALSE(VideoCommon::HasPendingImageDownload(id, pending, submitted));
+}

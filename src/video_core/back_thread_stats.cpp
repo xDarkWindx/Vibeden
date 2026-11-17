@@ -410,10 +410,17 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         // "Images created {}/s, deleted {}/s" of this line, so neither line leaves residue for the other.
         const u64 images_created_n = Take(shared.images_created);
         const u64 images_deleted_n = Take(shared.images_deleted);
-        const std::array<u64, 8> deleted_by{Take(shared.images_deleted_by[0]), Take(shared.images_deleted_by[1]),
+        const std::array<u64, 9> deleted_by{Take(shared.images_deleted_by[0]), Take(shared.images_deleted_by[1]),
                                             Take(shared.images_deleted_by[2]), Take(shared.images_deleted_by[3]),
                                             Take(shared.images_deleted_by[4]), Take(shared.images_deleted_by[5]),
-                                            Take(shared.images_deleted_by[6]), Take(shared.images_deleted_by[7])};
+                                            Take(shared.images_deleted_by[6]), Take(shared.images_deleted_by[7]),
+                                            Take(shared.images_deleted_by[8])};
+        // The superseded target sweep (docs/gpu-contract-inventory.md 7.10.37): its deletions are deleted_by[8]; the
+        // bytes are shared with the Video memory line too.
+        const u64 superseded_bytes = Take(shared.superseded_deleted_bytes);
+        const auto mib_per_s = [seconds](u64 bytes) {
+            return static_cast<double>(bytes) / 1024.0 / 1024.0 / seconds;
+        };
         STATS_LINE(Textures, Full, false,
                  "View resolution (P8): {:.0f} calls/s for {:.0f} views/s. "
                  "(1) images resent {:.0f}/s, {:.0f} KiB/s, of which with the bytes of the last upload {:.1f}% of the bytes "
@@ -455,7 +462,12 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                  "blocks, {} MiB allocated inside them; all heaps {} MiB reserved, {} MiB allocated. "
                  "(13) image deletions timed {:.0f}/s, us per deleted image: the channel tables (validation stamp and "
                  "invalidation) {:.2f}, the view references {:.2f}, the rest of the deletion {:.2f} (five clock reads per "
-                 "deletion, included)",
+                 "deletion, included). "
+                 "(14) superseded render targets (7.10.37): deleted without download by the sweep {:.0f}/s, {:.1f} "
+                 "MiB/s; looked at and kept: not GPU-only {:.0f}/s, shape {:.0f}/s, read by the CPU {:.0f}/s, used in "
+                 "the last 60 frames {:.0f}/s, bound {:.0f}/s, download queued {:.0f}/s, not covered by a newer image "
+                 "{:.0f}/s, refused because the record of ranges is full {:.0f}/s; superseded images alive at the last "
+                 "full pass {} ({} MiB)",
                  per_s(d.resolve_calls), per_s(d.resolve_views),
                  per_s(resent_n), kib_per_s(resent_bytes), share(same_bytes, resent_bytes), per_s(same_n),
                  kib_per_s(same_bytes), per_s(first_n), kib_per_s(first_bytes), per_s(unhashed), kib_per_s(unhashed_bytes),
@@ -502,7 +514,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                  shared.allocator_reserved.load(std::memory_order_relaxed) >> 20,
                  shared.allocator_allocated.load(std::memory_order_relaxed) >> 20,
                  per_s(delete_timed), per_delete(delete_ticks[0]), per_delete(delete_ticks[1]),
-                 per_delete(delete_ticks[2]));
+                 per_delete(delete_ticks[2]),
+                 per_s(deleted_by[8]), mib_per_s(superseded_bytes), per_s(Take(shared.superseded_kept[1])),
+                 per_s(Take(shared.superseded_kept[2])), per_s(Take(shared.superseded_kept[3])),
+                 per_s(Take(shared.superseded_kept[4])), per_s(Take(shared.superseded_kept[5])),
+                 per_s(Take(shared.superseded_kept[6])), per_s(Take(shared.superseded_kept[7])),
+                 per_s(Take(shared.superseded_kept[0])), shared.superseded_alive.load(std::memory_order_relaxed),
+                 shared.superseded_alive_bytes.load(std::memory_order_relaxed) >> 20);
 
         // The video memory picture, at the basic level so that every measured run records it: the device's own usage and
         // budget (one read per report, through the accessor of the performance overlay) beside the texture cache's own
@@ -516,13 +534,15 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                                   video_memory_query(video_memory_context, device_used, device_budget);
         STATS_LINE(Textures, Basic, false,
                    "Video memory: device {}; texture cache {} MiB (collector expected {}, critical {} MiB); images "
-                   "created {:.0f}/s, deleted {:.0f}/s (by the collector {:.0f}/s)",
+                   "created {:.0f}/s, deleted {:.0f}/s (by the collector {:.0f}/s, by the superseded target sweep "
+                   "{:.0f}/s, {:.1f} MiB/s)",
                    device_known ? fmt::format("used {} of {} MiB", device_used >> 20, device_budget >> 20)
                                 : std::string{"not available"},
                    shared.image_memory_used.load(std::memory_order_relaxed) >> 20,
                    shared.image_memory_expected.load(std::memory_order_relaxed) >> 20,
                    shared.image_memory_critical.load(std::memory_order_relaxed) >> 20, per_s(images_created_n),
-                   per_s(images_deleted_n), per_s(deleted_by[1] + deleted_by[2] + deleted_by[3]));
+                   per_s(images_deleted_n), per_s(deleted_by[1] + deleted_by[2] + deleted_by[3]), per_s(deleted_by[8]),
+                   mib_per_s(superseded_bytes));
 
         // perf-ledger.md 4, P8, metric 13: the upload path by step. Only uploads that read and convert guest bytes on the
         // CPU are timed (the async decode and unswizzle and MSAA are not); the acquisition of the staging buffer and the

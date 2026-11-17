@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Assertion-only mutations of video_core/back_thread_stats.cpp (docs/back-thread-split-plan.md 3.25, Stats-B1) and of the
 levels of the report (3.29, 3.30), in back_thread_stats.cpp and video_core/back_stats_selection.h. Each must be killed by an
-assertion in its named case; the unmutated control must fail none. Uses tools/common/catch2_executor.py."""
+assertion in its named case; the unmutated control must fail none. Uses tools/common/catch2_executor.py.
+
+Usage: python3 mutants.py [mutation-name...] (no name: every mutation)."""
 import os
 from pathlib import Path
 import subprocess
@@ -14,6 +16,15 @@ sys.path.insert(0, str(ROOT / 'tools/common'))
 from catch2_executor import case_spec, list_cases, run_case, run_controls
 
 BASE = Path(os.environ.get('BACK_STATS_OUT', '/tmp/back-stats-harness'))
+# The mutations named on the command line, or all of them; a name that matches none is an error at the end.
+ONLY = set(sys.argv[1:])
+RAN = set()
+
+
+def chosen(mutations):
+    picked = [m for m in mutations if not ONLY or m[0] in ONLY]
+    RAN.update(m[0] for m in picked)
+    return picked
 OUT = BASE / 'mutants'
 OUT.mkdir(parents=True, exist_ok=True)
 ENV = os.environ.copy()
@@ -91,7 +102,23 @@ GCB_LINE = ('BackStats levels: the guest callbacks line prints per second figure
             'counters (draw-path-plan 19.1)')
 GCB_SCOPE = ('BackStats levels: the guest callback notes count by core, mark the thread inside a slow read, and do nothing with '
              'statistics off (draw-path-plan 19.1)')
+SUPERSEDED = 'BackStats levels: the P8 line says the superseded target sweep and takes its counters (7.10.37)'
+VIDEO_MEMORY = 'BackStats levels: the basic video memory line says the device, the cache and the images of the window'
 MUTATIONS = [
+    ('sst-deletions-are-another-path', 'per_s(deleted_by[8]), mib_per_s(superseded_bytes), per_s(Take(shared.superseded_kept[1])),',
+     'per_s(deleted_by[7]), mib_per_s(superseded_bytes), per_s(Take(shared.superseded_kept[1])),', [SUPERSEDED]),
+    ('sst-bytes-not-taken', 'const u64 superseded_bytes = Take(shared.superseded_deleted_bytes);',
+     'const u64 superseded_bytes = shared.superseded_deleted_bytes.load();', [SUPERSEDED, VIDEO_MEMORY]),
+    ('sst-kept-reasons-shifted', 'per_s(Take(shared.superseded_kept[1])),\n                 per_s(Take(shared.superseded_kept[2]))',
+     'per_s(Take(shared.superseded_kept[2])),\n                 per_s(Take(shared.superseded_kept[1]))', [SUPERSEDED]),
+    ('sst-refusals-not-taken', 'per_s(Take(shared.superseded_kept[0])), shared.superseded_alive',
+     'per_s(shared.superseded_kept[0].load()), shared.superseded_alive', [SUPERSEDED]),
+    ('sst-gauge-bytes-not-mib', 'shared.superseded_alive_bytes.load(std::memory_order_relaxed) >> 20);',
+     'shared.superseded_alive_bytes.load(std::memory_order_relaxed) >> 10);', [SUPERSEDED]),
+    ('sst-video-memory-misses-sweep', 'per_s(deleted_by[1] + deleted_by[2] + deleted_by[3]), per_s(deleted_by[8]),',
+     'per_s(deleted_by[1] + deleted_by[2] + deleted_by[3]), per_s(0),', [VIDEO_MEMORY]),
+    ('sst-mib-per-s-is-kib', 'return static_cast<double>(bytes) / 1024.0 / 1024.0 / seconds;',
+     'return static_cast<double>(bytes) / 1024.0 / seconds;', [SUPERSEDED, VIDEO_MEMORY]),
     # draw-path-plan 19.1: the guest callbacks line is in the wrong level or group, not taken, not per second.
     ('gcb-line-medium', 'STATS_LINE(Perf, Basic, false, "{}", GuestCallbacks::Format',
      'STATS_LINE(Perf, Medium, false, "{}", GuestCallbacks::Format', [PER_LEVEL, GCB_LINE]),
@@ -285,7 +312,7 @@ HEADER_MUTATIONS = [
     ('locks-default-core-0', 'inline thread_local u32 guest_core{Core::Hardware::NUM_CPU_CORES};',
      'inline thread_local u32 guest_core{0};', [LOCKS]),
 ]
-for name, old, new, targets in HEADER_MUTATIONS:
+for name, old, new, targets in chosen(HEADER_MUTATIONS):
     if header_original.count(old) != 1:
         raise RuntimeError(f'{name}: mutation target absent or not unique')
     binary = build(name, header_original.replace(old, new, 1), 'video_core/back_thread_stats.h')
@@ -304,7 +331,7 @@ GCB_MUTATIONS = [
     ('gcb-take-not-zeroing', 'DrawPathStats::Detail::Take(counters.rows[core].cell[kind])',
      'counters.rows[core].cell[kind].load()', [GCB_LINE]),
 ]
-for name, old, new, targets in GCB_MUTATIONS:
+for name, old, new, targets in chosen(GCB_MUTATIONS):
     if gcb_original.count(old) != 1:
         raise RuntimeError(f'{name}: mutation target absent or not unique')
     binary = build(name, gcb_original.replace(old, new, 1), 'video_core/guest_callback_stats.h')
@@ -312,7 +339,7 @@ for name, old, new, targets in GCB_MUTATIONS:
         if run_case(binary, case_spec(case), ENV, OUT / f'{name}.xml', PROTOCOL) != 'kill':
             raise RuntimeError(f'{name} survived in {case}')
         print(f'{name}: assertion kill: {case}', flush=True)
-for name, old, new, targets in SELECTION_MUTATIONS:
+for name, old, new, targets in chosen(SELECTION_MUTATIONS):
     if selection_original.count(old) != 1:
         raise RuntimeError(f'{name}: mutation target absent or not unique')
     binary = build(name, selection_original.replace(old, new, 1), 'video_core/back_stats_selection.h')
@@ -320,7 +347,7 @@ for name, old, new, targets in SELECTION_MUTATIONS:
         if run_case(binary, case_spec(case), ENV, OUT / f'{name}.xml', PROTOCOL) != 'kill':
             raise RuntimeError(f'{name} survived in {case}')
         print(f'{name}: assertion kill: {case}', flush=True)
-for name, old, new, targets in MUTATIONS:
+for name, old, new, targets in chosen(MUTATIONS):
     if original.count(old) != 1:
         raise RuntimeError(f'{name}: mutation target absent or not unique')
     text = original.replace(old, new, 1)
@@ -332,4 +359,6 @@ for name, old, new, targets in MUTATIONS:
         if run_case(binary, case_spec(case), ENV, OUT / f'{name}.xml', PROTOCOL) != 'kill':
             raise RuntimeError(f'{name} survived in {case}')
         print(f'{name}: assertion kill: {case}', flush=True)
-print(f'{len(MUTATIONS) + len(SELECTION_MUTATIONS) + len(HEADER_MUTATIONS) + len(GCB_MUTATIONS)} mutations killed by normal assertions', flush=True)
+if ONLY - RAN:
+    raise RuntimeError(f'unknown mutation: {sorted(ONLY - RAN)}')
+print(f'{len(RAN)} mutations killed by normal assertions', flush=True)

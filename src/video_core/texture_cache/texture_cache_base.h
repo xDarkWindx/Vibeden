@@ -45,6 +45,7 @@
 #include "video_core/texture_cache/image_info.h"
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/render_targets.h"
+#include "video_core/texture_cache/superseded_target.h"
 #include "video_core/texture_cache/texture_bank_reuse.h"
 #include "video_core/texture_cache/types.h"
 #include "video_core/texture_cache/view_descriptor_index.h"
@@ -365,6 +366,11 @@ private:
     /// Runs the Garbage Collector.
     void RunGarbageCollector();
 
+    /// Deletes without a download, once per frame and boundedly, the render targets a newer image of another shape has
+    /// superseded (docs/gpu-contract-inventory.md 7.10.37, policy superseded_targets=sweep): each range goes to
+    /// `discarded_ranges` first, and a refused record keeps the image.
+    void SweepSupersededTargets();
+
     /// Find or create an image view in the guest descriptor table
     ImageViewId VisitImageView(u32 index, bool compute);
 
@@ -571,6 +577,14 @@ private:
     /// Where images were discarded without a download (7.10.18): nothing leaves it but what UnmapMemory unmaps.
     /// Touched under `mutex` like the rest of the cache.
     DiscardedRanges::Set discarded_ranges;
+
+    /// The superseded target sweep (7.10.37): the next image slot it visits, kept from frame to frame so that every
+    /// image is visited once per pass, and the superseded images alive seen so far in this pass (statistics only).
+    u32 superseded_cursor = 0;
+    u64 superseded_alive_pass = 0;
+    u64 superseded_alive_pass_bytes = 0;
+    /// The first sweep refused because the record of discarded ranges was full has logged.
+    bool superseded_refusal_logged = false;
 
     /// The clear of the UpdateRenderTargets call in progress, for the targets it resolves; null outside it.
     const ClearCover::Clear* render_target_clear{};

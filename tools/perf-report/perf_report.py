@@ -55,10 +55,11 @@ PERCENT = [
 
 
 # The "Video memory" line (basic level, back_thread_stats.cpp): the device's usage and budget (or "not available"), the
-# texture cache's own accounting and the images of the report's window.
+# texture cache's own accounting and the images of the report's window; since docs/gpu-contract-inventory.md 7.10.37 also
+# the deletions of the superseded target sweep (absent in older logs).
 VIDEO_MEMORY = re.compile(r'Video memory: device (?:used (\d+) of (\d+) MiB|not available); texture cache (\d+) MiB '
                           r'\(collector expected (\d+), critical (\d+) MiB\); images created ([\d.]+)/s, deleted ([\d.]+)/s '
-                          r'\(by the collector ([\d.]+)/s\)')
+                          r'\(by the collector ([\d.]+)/s(?:, by the superseded target sweep ([\d.]+)/s, ([\d.]+) MiB/s)?\)')
 
 
 def video_memory_lines(blocks):
@@ -82,6 +83,10 @@ def video_memory_lines(blocks):
     out.append(f'   video memory, images per second: created {statistics.mean(float(m[6]) for m in found):.0f}, deleted '
                f'{statistics.mean(float(m[7]) for m in found):.0f}, of which by the collector '
                f'{statistics.mean(float(m[8]) for m in found):.0f}')
+    swept = [m for m in found if m[9] is not None]
+    if swept:
+        out.append(f'   video memory, superseded target sweep: deleted {statistics.mean(float(m[9]) for m in swept):.1f}/s, '
+                   f'{statistics.mean(float(m[10]) for m in swept):.1f} MiB/s over {len(swept)} reports')
     return out
 
 

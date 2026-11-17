@@ -342,12 +342,14 @@ def analyse_lines(lines):
         return perf_report.analyse(log, types.SimpleNamespace(start=None, end=None, threshold=40000))
 
 
-def memory_line(t, used=None, budget=15360, cache=5000, created=30, deleted=20, collector=9):
-    """The basic "Video memory" line (back_thread_stats.cpp); used None: the device could not say."""
+def memory_line(t, used=None, budget=15360, cache=5000, created=30, deleted=20, collector=9, sweep=None):
+    """The basic "Video memory" line (back_thread_stats.cpp); used None: the device could not say; sweep None: a log
+    before the superseded target sweep (7.10.37), else (deletions/s, MiB/s)."""
     device = f'used {used} of {budget} MiB' if used is not None else 'not available'
+    swept = f', by the superseded target sweep {sweep[0]}/s, {sweep[1]} MiB/s' if sweep is not None else ''
     return (f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Video memory: device {device}; texture cache {cache} MiB '
             f'(collector expected 4000, critical 6000 MiB); images created {created}/s, deleted {deleted}/s '
-            f'(by the collector {collector}/s)')
+            f'(by the collector {collector}/s{swept})')
 
 
 class VideoMemory(unittest.TestCase):
@@ -368,6 +370,16 @@ class VideoMemory(unittest.TestCase):
         self.assertIn('video memory, texture cache: mean 500 MiB, first 300 -> last 700 MiB '
                       '(collector expected 4000, critical 6000 MiB)', text)
         self.assertIn('video memory, images per second: created 30, deleted 20, of which by the collector 9', text)
+
+    def test_the_superseded_target_sweep_is_read_and_older_lines_still_parse(self):
+        text, ok = self.run_of(lambda n: 1000, sweep=(4, 10.5))
+        self.assertTrue(ok, text)
+        self.assertIn('video memory, images per second: created 30, deleted 20, of which by the collector 9', text)
+        self.assertIn('video memory, superseded target sweep: deleted 4.0/s, 10.5 MiB/s over 5 reports', text)
+        text, ok = self.run_of(lambda n: 1000)
+        self.assertTrue(ok, text)
+        self.assertIn('video memory, images per second: created 30', text)
+        self.assertNotIn('superseded target sweep', text)
 
     def test_a_device_that_does_not_answer_says_so(self):
         text, ok = self.run_of(lambda n: None)

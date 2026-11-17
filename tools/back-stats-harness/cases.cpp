@@ -741,11 +741,14 @@ TEST_CASE("BackStats levels: the basic video memory line says the device, the ca
     Add(shared.images_deleted_by[2], 30);
     Add(shared.images_deleted_by[3], 10);
     Add(shared.images_deleted_by[4], 60);
+    Add(shared.images_deleted_by[8], 40);
+    Add(shared.superseded_deleted_bytes, 105ULL << 20);
     const std::vector<std::string> lines = Window();
     const std::string line = Find(lines, "Video memory:");
     REQUIRE_FALSE(line.empty());
     CHECK(line == "Video memory: device used 6144 of 15360 MiB; texture cache 5000 MiB (collector expected 4000, critical "
-                  "6000 MiB); images created 30/s, deleted 20/s (by the collector 9/s)");
+                  "6000 MiB); images created 30/s, deleted 20/s (by the collector 9/s, by the superseded target sweep "
+                  "4/s, 10.5 MiB/s)");
     CHECK(device.reads == 1);
     // Level basic prints no P8 line; its numbers are the same counters, so the next window starts empty.
     CHECK(Find(lines, "View resolution (P8):").empty());
@@ -753,7 +756,8 @@ TEST_CASE("BackStats levels: the basic video memory line says the device, the ca
     report_context = nullptr;
     const std::string next = Find(Window(), "Video memory:");
     CHECK(Contains(next, "device not available;"));
-    CHECK(Contains(next, "images created 0/s, deleted 0/s (by the collector 0/s)"));
+    CHECK(Contains(next, "images created 0/s, deleted 0/s (by the collector 0/s, by the superseded target sweep 0/s, "
+                         "0.0 MiB/s)"));
     // At full level the P8 line carries the same images, from the same counters.
     NewGame("full");
     Add(shared.images_created, 300);
@@ -761,10 +765,42 @@ TEST_CASE("BackStats levels: the basic video memory line says the device, the ca
     Add(shared.images_deleted_by[1], 50);
     const std::vector<std::string> full = Window();
     CHECK(Contains(Find(full, "View resolution (P8):"), "Images created 30/s, deleted 20/s."));
-    CHECK(Contains(Find(full, "Video memory:"), "images created 30/s, deleted 20/s (by the collector 5/s)"));
+    CHECK(Contains(Find(full, "Video memory:"), "images created 30/s, deleted 20/s (by the collector 5/s, by the "
+                                                "superseded target sweep 0/s, 0.0 MiB/s)"));
     shared.image_memory_used.store(0, std::memory_order_relaxed);
     shared.image_memory_expected.store(0, std::memory_order_relaxed);
     shared.image_memory_critical.store(0, std::memory_order_relaxed);
+}
+
+TEST_CASE("BackStats levels: the P8 line says the superseded target sweep and takes its counters (7.10.37)",
+          "[back-stats]") {
+    // The sweep's deletions and bytes are shared with the Video memory line; the kept reasons and the refusal are P8's
+    // own; the gauge is stored by the sweep at the end of a pass and printed as it is.
+    NewGame("full");
+    Add(shared.images_deleted, 30);
+    Add(shared.images_deleted_by[8], 30);
+    Add(shared.superseded_deleted_bytes, 30ULL << 20);
+    for (u64 reason = 0; reason < 8; ++reason) {
+        Add(shared.superseded_kept[reason], 10 * (reason + 1));
+    }
+    shared.superseded_alive.store(7, std::memory_order_relaxed);
+    shared.superseded_alive_bytes.store(96ULL << 20, std::memory_order_relaxed);
+    const std::vector<std::string> lines = Window();
+    const std::string view = Find(lines, "View resolution (P8):");
+    REQUIRE_FALSE(view.empty());
+    CHECK(Contains(view, "(14) superseded render targets (7.10.37): deleted without download by the sweep 3/s, 3.0 "
+                         "MiB/s; looked at and kept: not GPU-only 2/s, shape 3/s, read by the CPU 4/s, used in the last "
+                         "60 frames 5/s, bound 6/s, download queued 7/s, not covered by a newer image 8/s, refused "
+                         "because the record of ranges is full 1/s; superseded images alive at the last full pass 7 "
+                         "(96 MiB)"));
+    CHECK(Contains(Find(lines, "Video memory:"), "by the superseded target sweep 3/s, 3.0 MiB/s)"));
+    const std::string next = Find(Window(), "View resolution (P8):");
+    CHECK(Contains(next, "deleted without download by the sweep 0/s, 0.0 MiB/s; looked at and kept: not GPU-only 0/s, "
+                         "shape 0/s, read by the CPU 0/s, used in the last 60 frames 0/s, bound 0/s, download queued "
+                         "0/s, not covered by a newer image 0/s, refused because the record of ranges is full 0/s; "
+                         "superseded images alive at the last full pass 7 (96 MiB)"));
+    shared.superseded_alive.store(0, std::memory_order_relaxed);
+    shared.superseded_alive_bytes.store(0, std::memory_order_relaxed);
 }
 
 TEST_CASE("BackStats levels: the basic GPU-written list line says the one-read-per-cut counters and takes them (15.59)",

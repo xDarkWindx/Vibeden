@@ -37,6 +37,17 @@ size_t DeduplicatePendingImageDownloads(Downloads& downloads, Common::SlotVector
     return previous_size - downloads.size();
 }
 
+// Whether a download of the live image `id` is queued, not committed or committed and not yet consumed.
+template <class Downloads, class Batches>
+bool HasPendingImageDownload(Common::SlotId id, const Downloads& pending, const Batches& submitted) {
+    const auto queued = [id](const auto& downloads) {
+        return std::ranges::any_of(downloads, [id](const auto& download) {
+            return download.is_swizzle && download.object_id == id && !download.retired_image;
+        });
+    };
+    return queued(pending) || std::ranges::any_of(submitted, queued);
+}
+
 // Cache slots may be recycled before queued GPU downloads are submitted or
 // consumed. Keep the actual image, including its metadata, until those finish.
 template <class Image, class Downloads, class Batches>

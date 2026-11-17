@@ -580,7 +580,7 @@ struct Shared {
     /// Images deleted by who deleted them (ResolveStats::DeletePath), images created by where they come from
     /// (ResolveStats::Origin), and the texture cache's memory as of its last TickFrame: used, and the two limits of
     /// its garbage collector (P8, metrics 7 and 8).
-    std::array<std::atomic<u64>, 8> images_deleted_by{};
+    std::array<std::atomic<u64>, 9> images_deleted_by{};
     /// V2.1 (docs/speed-round.md): the time of TextureCache::DeleteImage by part (ticks): [0] the channel tables (the
     /// validation stamp over every channel's image_view_ids and the invalidation of its image tables), [1]
     /// RemoveImageViewReferences, [2] the rest of the deletion after the statistics above; and the deletions timed
@@ -606,6 +606,13 @@ struct Shared {
     /// Reads through the texture cache that touch a discarded range and lose nothing (the alarms are not
     /// statistics: texture_cache/discard_watch.h).
     std::atomic<u64> contained_harmless_reads{};
+    /// The superseded target sweep (docs/gpu-contract-inventory.md 7.10.37; the images are images_deleted_by[8]): their
+    /// guest bytes; the images it looked at and kept, by SupersededTarget::Reason ([0]: the decision was to delete but
+    /// the record of discarded ranges was full); and the superseded images still alive at its last full pass over the
+    /// image slots, with their guest bytes (a gauge, stored at the end of each pass; with the statistics on only).
+    std::atomic<u64> superseded_deleted_bytes{};
+    std::array<std::atomic<u64>, 8> superseded_kept{};
+    std::atomic<u64> superseded_alive{}, superseded_alive_bytes{};
     /// The Vulkan allocator (VMA), in bytes, as of the first frame of the report interval: reserved in blocks and
     /// allocated inside them, over every heap and over the device-local heaps (docs/perf-ledger.md 6.2). Zero on a
     /// backend without it.

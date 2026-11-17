@@ -158,6 +158,11 @@ public:
         return values_capacity - free_list.size();
     }
 
+    /// One past the highest slot index: every id with Value() below it may be asked with contains().
+    [[nodiscard]] size_t capacity() const noexcept {
+        return values_capacity;
+    }
+
 private:
     struct NonTrivialDummy {
         NonTrivialDummy() noexcept {}

@@ -216,6 +216,160 @@ void TextureCache<P>::RunGarbageCollector() {
 }
 
 template <class P>
+void TextureCache<P>::SweepSupersededTargets() {
+    // docs/gpu-contract-inventory.md 7.10.37. Own port of the cold sweep of xDarkWindx/xFritchx 85c513f
+    // (TextureCache::SweepColdImages and ColdSuperseded, switch EXP58): a render target the game replaced by one of
+    // another shape over the same memory is deleted without a download once unused for MinIdleFrames, instead of
+    // waiting for the collector, which takes a GPU-written image only above the expected memory and downloads it first.
+    // Unlike the reference, the candidates are not a watch list that JoinImages fills with bad overlaps (a resized
+    // target often becomes an alias instead) but a cursor over the image slots, kept from frame to frame: walking the
+    // LRU from its cold end would meet the same old images that are never candidates (sampled textures) every frame and
+    // stop there. And the newer image must cover the whole range, not merely overlap it. Under the cache lock that the
+    // caller of TickFrame holds.
+    namespace ST = SupersededTarget;
+    const bool stats = BackStats::Enabled();
+    const size_t capacity = slot_images.capacity();
+    const size_t visits = (std::min)(capacity, size_t{ST::MaxSlotsPerFrame});
+    constexpr ImageFlagBits excluded = ImageFlagBits::Sparse | ImageFlagBits::Converted | ImageFlagBits::CostlyLoad |
+                                       ImageFlagBits::Remapped | ImageFlagBits::AsynchronousDecode |
+                                       ImageFlagBits::IsDecoding;
+    const auto is_bound = [this](const ImageBase& image) {
+        return std::ranges::any_of(image.image_view_ids, [this](ImageViewId view) {
+            return render_targets.depth_buffer_id == view ||
+                   std::ranges::find(render_targets.color_buffer_ids, view) != render_targets.color_buffer_ids.end();
+        });
+    };
+    boost::container::small_vector<ST::Other, 16> others;
+    boost::container::small_vector<ImageId, 16> other_ids;
+    u32 walks = 0;
+    u32 deleted = 0;
+    bool recorded = false;
+    for (size_t visit = 0; visit < visits; ++visit) {
+        if (superseded_cursor >= capacity) {
+            // A pass over every slot ended: the gauge is what this pass saw.
+            superseded_cursor = 0;
+            if (stats) {
+                BackStats::shared.superseded_alive.store(superseded_alive_pass, std::memory_order_relaxed);
+                BackStats::shared.superseded_alive_bytes.store(superseded_alive_pass_bytes, std::memory_order_relaxed);
+            }
+            superseded_alive_pass = 0;
+            superseded_alive_pass_bytes = 0;
+        }
+        const ImageId image_id{superseded_cursor};
+        if (!slot_images.contains(image_id) || False(slot_images[image_id].flags & ImageFlagBits::Registered)) {
+            ++superseded_cursor;
+            continue;
+        }
+        Image& image = slot_images[image_id];
+        ST::Facts facts{
+            .gpu_modified = True(image.flags & ImageFlagBits::GpuModified),
+            .cpu_modified = True(image.flags & ImageFlagBits::CpuModified),
+            .type_2d = image.info.type == ImageType::e2D,
+            .levels = static_cast<u32>(image.info.resources.levels),
+            .layers = static_cast<u32>(image.info.resources.layers),
+            .samples = image.info.num_samples,
+            .excluded_flags = True(image.flags & excluded) || image.info.is_sparse,
+            // The two marks of a read: GetFlushArea (a CPU read through a flush area) and the DMA download path.
+            .read_by_cpu = image.info.forced_flushed || image.info.dma_downloaded,
+            .bound = false,
+            .download_queued = false,
+            .last_use = lru_cache.Tick(image.lru_index),
+            .begin = image.cpu_addr,
+            .end = image.cpu_addr_end,
+            .width = image.info.size.width,
+            .height = image.info.size.height,
+            .format = static_cast<u32>(image.info.format),
+        };
+        ST::Reason reason = ST::JudgeOwn(facts, frame_tick);
+        const bool gpu_target = reason != ST::Reason::NotGpuOnly && reason != ST::Reason::Shape;
+        bool superseded = false;
+        size_t coverer = 0;
+        // The walk over the range is the bounded part: a candidate needs it, and with the statistics on so does every
+        // GPU-only target, for the gauge.
+        if (reason == ST::Reason::Delete || (stats && gpu_target)) {
+            if (walks == ST::MaxCoverWalksPerFrame) {
+                break; // This slot is the first one of the next frame.
+            }
+            ++walks;
+            if (reason == ST::Reason::Delete) {
+                facts.bound = is_bound(image);
+                facts.download_queued = HasPendingImageDownload(image_id, uncommitted_downloads, committed_downloads);
+            }
+            others.clear();
+            other_ids.clear();
+            ForEachImageInRegion(image.cpu_addr, image.cpu_addr_end - image.cpu_addr, [&](ImageId other_id, Image& other) {
+                // A sparse image's range is not its memory: it covers nothing here.
+                if (other_id == image_id || True(other.flags & ImageFlagBits::Sparse)) {
+                    return;
+                }
+                others.push_back({
+                    .begin = other.cpu_addr,
+                    .end = other.cpu_addr_end,
+                    .width = other.info.size.width,
+                    .height = other.info.size.height,
+                    .format = static_cast<u32>(other.info.format),
+                    .last_use = lru_cache.Tick(other.lru_index),
+                });
+                other_ids.push_back(other_id);
+            });
+            reason = ST::Decide(facts, others, frame_tick);
+            coverer = ST::Coverer(facts, others);
+            superseded = stats && ST::Superseded(facts, others, frame_tick);
+        }
+        ++superseded_cursor;
+        const auto keep = [&](size_t counter) {
+            if (stats) {
+                BackStats::Add(BackStats::shared.superseded_kept[counter], 1);
+            }
+            if (superseded) {
+                ++superseded_alive_pass;
+                superseded_alive_pass_bytes += image.guest_size_bytes;
+            }
+        };
+        if (reason != ST::Reason::Delete) {
+            keep(static_cast<size_t>(reason));
+            continue;
+        }
+        const Image& newer = slot_images[other_ids[coverer]];
+        // Recorded before it is deleted, and not deleted if it cannot be recorded, as DiscardContainedImages does: a
+        // discard nobody can alarm on is not allowed.
+        if (!discarded_ranges.Add(image.cpu_addr, image.cpu_addr_end, DiscardShape(image.info, image.cpu_addr),
+                                  DiscardShape(newer.info, newer.cpu_addr))) {
+            DiscardWatch::counters.refused_full.fetch_add(1, std::memory_order_relaxed);
+            if (!superseded_refusal_logged) {
+                superseded_refusal_logged = true;
+                LOG_ERROR(HW_GPU,
+                          "[SupersededTargets] the record of discarded ranges is full ({} ranges): superseded render "
+                          "targets are kept from now on wherever they would need a new range, as with "
+                          "superseded_targets=keep. First one kept: {:#x}..{:#x}",
+                          DiscardedRanges::Set::MaxIntervals, image.cpu_addr, image.cpu_addr_end);
+            }
+            keep(0);
+            continue;
+        }
+        recorded = true;
+        if (stats) {
+            BackStats::Add(BackStats::shared.superseded_deleted_bytes, image.guest_size_bytes);
+            delete_path_stats = ResolveStats::DeleteSuperseded;
+        }
+        // As the collector deletes an image: views, framebuffers, aliases and overlaps are let go by DeleteImage, and
+        // the image and its views wait in the delayed destruction rings for the GPU work that may still use them.
+        if (True(image.flags & ImageFlagBits::Tracked)) {
+            UntrackImage(image, image_id);
+        }
+        UnregisterImage(image_id);
+        DeleteImage(image_id);
+        if (++deleted == ST::MaxDeletionsPerFrame) {
+            break;
+        }
+    }
+    if (recorded) {
+        // For the readers outside this cache: from here on a command read inside these ranges alarms.
+        DiscardWatch::Publish(discarded_ranges);
+    }
+}
+
+template <class P>
 void TextureCache<P>::TickFrame() {
     // If we can obtain the memory info, use it instead of the estimate.
     if (runtime.CanReportMemoryUsage()) {
@@ -226,6 +380,10 @@ void TextureCache<P>::TickFrame() {
         BackStats::shared.image_memory_used.store(total_used_memory, std::memory_order_relaxed);
         BackStats::shared.image_memory_expected.store(expected_memory, std::memory_order_relaxed);
         BackStats::shared.image_memory_critical.store(critical_memory, std::memory_order_relaxed);
+    }
+    // Before the collector: what the sweep deletes needs no download, and the collector then decides on less.
+    if (Core::Policy::Session().superseded_targets_sweep) {
+        SweepSupersededTargets();
     }
     if (total_used_memory > minimum_memory) {
         RunGarbageCollector();
