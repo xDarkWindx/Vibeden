@@ -12,7 +12,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 | PD-1b, a thread auxiliar do draw | `parado`: ~1 ms no Ocarina, abaixo do portão; `parallel` fica opcional (`draw-path-plan.md` 26.2) | 5, passo 1 |
 | perfil de CPU sem estatísticas | `encerrado`: o guardado de 12/11 responde (6) | 6 |
 | escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
-| esperas da placa e custo do `cut` | LW-1 `entregue` no `dev` (`gpu-produced-data-plan.md` 15.60), falta o Windows; depois LW-2 | 5, passo 4 |
+| esperas da placa e custo do `cut` | LW-1 e `auto` no `dev`; o `auto` mede errado (15.62, pendência); **o próximo é C-3**, o acquire sem dreno (`ocarina-walk-design.md` 40) | 5, passo 4 |
 | revisão em lote | `aberto`: nada disto passou pelo revisor | 7 |
 
 ## 1. O objetivo, em uma frase
@@ -124,6 +124,11 @@ registrador nem quanto do preparo de draw é de fato nosso sem estatísticas.
 no nível completo (23): report por draw, palavras de uniforme, `render_enable.mode`, `draw.begin` repetido.
 
 **Passo 4. Esperas da placa e o custo do `cut` (o passo em curso desde 2026-11-16; `cut` é padrão, 15.58).**
+- **Quem para a trás no Zelda (partida `173845`, nível completo, 2026-11-16):** drenos da frente por origem: acquire de
+  semáforo 1.506/s (205 ms/s de frente esperando), memória de macro 1.395/s (292 ms/s), acquire nativo 572/s, lista 740/s,
+  corte 126/s; a trás fica ociosa ~12 mil vezes/s, ~22 µs cada (~14 ms por quadro). **O próximo item é C-3** (acquire
+  respondido pela palavra, porte do Fritchii `547ce11` com a guarda de `f33124b`; pré-desenho em `ocarina-walk-design.md`
+  40; lá: drenos do acquire 4.165 → ~50/s). Depois, as leituras de macro que ainda drenam (MD, `draw-path-plan.md` 14).
 - **LW-1, uma leitura por corte** (15.59): a frente drena e baixa uma vez por corte e compõe as outras entradas de uma
   foto. Bananza: de ~15 mil drenos/s para ≤ ~150. Ocarina: ~1 ms. `verify` embutido.
 - **LW-2, a cópia no produtor** (15.48 item 2, como o Fritchii): tira a espera da GPU no download, o que sobra no

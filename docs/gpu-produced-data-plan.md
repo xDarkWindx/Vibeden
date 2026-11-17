@@ -1754,46 +1754,6 @@ que não é jogo de referência e não chega ao jogo) ficam atrás do Ocarina e 
 do array dinâmico limitada pelo cbuf deveria ser o desenho, não o plano B: ler handle além do cbuf ligado não tem
 sentido, e é o que segura o custo no FE.
 
-### 15.51 Dump da partida `cut` e pedidos propostos (sessão de apoio do usuário, 2026-11-15; sobre `725df8de`)
-
-**Chegada `2026-11-15-ocarina-cut-430c392`** (partida `081947`, Ocarina, `cut`, cache de shaders frio, `dump_guest_shaders`):
-no zip entraram só os 15 nativos recusados e os programas de task e mesh (44 arquivos; o resto da pasta estourava o teto
-de 50 MiB e uma parte dos `.env` tem nome igual e conteúdo diferente do guardado, o que recusa a chegada inteira). O
-usuário tem o zip completo (`dump_zelda.zip`, 3.005 arquivos). O log da partida não foi guardado em `docs/logs` (falta
-de tempo da sessão; o usuário o tem).
-
-**Medido nessa partida (cache frio, uma partida):** as mesmas quatro recusas gráficas de 15.50 (19, 7, 6 e 5 linhas) e 37
-linhas de draw falhado; **nenhuma** recusa de handle de textura nem de expressão de tabela em buffer. Logo, com cache
-frio, o que o tradutor recusa da folhagem são só os quatro programas; a hipótese de G1 (S18) nas plantas brancas não
-tem evidência no log e só a comparação de IR dos programas aceitos a testaria.
-
-**Pedidos propostos, na ordem (o planejador do item põe na caixa; um por vez):**
-
-```text
-Papel: codador. Item: folhagem do Ocarina com `cut`, recusas do tradutor nativo (15.50 A).
-Classe: caminho curto de porte (AGENTS 4, forks primeiro); revisão do diff.
-1. UP2UR (0x883) com máscara geral: `LowerUniformPredicateToRegister` (`lowering/predicate.h`) aceita máscara até 0x7f,
-   destino zerado e, por bit k da máscara, UPk (bit 6-k de UniformPredicates) no bit k. Origem: Fritchii `nx2` f66ea63,
-   `lower_to_maxwell.h`, case 0x883 (conferir na cópia `xDarkWindx/xFritchx` e no Lichii, que vence em conflito).
-   Programa: `0400486024dec000_native_115d3fac00_rejected_at_410.bin` (task), palavras 3f057883 00000040 08000000 000fc400.
-   Teste: essas palavras; máscara 1 igual a hoje; mutação no deslocamento. RECORD_REVISION e `fingerprint.sh write`.
-2. `native return linkage mode` em `..._115d30f100_rejected_at_7110.bin` e `..._115d3ffc00_rejected_at_1bb0.bin`, e
-   `native register shadowing mode` em `..._115d332600_rejected_at_21d0.bin` (MOV de cbuf 0xa02): dizer qual condição
-   de `control_scope.h` / `operands.h` cada um quebra e o que a referência faz; porte se couber, senão parar e relatar.
-Windows: Ocarina na sacada com `cut`, cache de shaders fora do lugar: zero `Native graphics shader rejected`; a árvore e
-o arbusto das capturas de 2026-11-15 aparecem; dizer se as plantas distantes continuam brancas.
-```
-
-```text
-Papel: codador. Item: custo do consumidor no Bananza (15.50 B). Classe: localizada (só estatística).
-Acrescentar ao pedido de 15.48 item 1, na mesma linha básica: por entrada positiva, (a) o download achou faixa
-modificada pela GPU na entrada (sim/não); (b) o `Drain` encontrou a trás com trabalho pendente (sim/não) e o tempo do
-dreno separado do da leitura; (c) escritas da GPU por segundo que cruzam páginas de lista. Decide a metade barata de
-15.50 B (página sem escrita nova não drena); se (a) for "não" na maioria, o desenho dela entra antes da cópia.
-```
-
-**Para o planejador de S18:** D1 à frente na fila do revisor; D2 e D3 atrás do Ocarina e do Bananza (15.50 C).
-
 ### 15.52 O que o planejador do item aproveita de 15.50 e 15.51 (planejador, 2026-11-15; sobre `0bf7363c`)
 
 **Conferido nos logs guardados (`ec3c7e3`, `e2787ab`):** com `off`, zero recusa nativa; com `cut`, além das quatro
@@ -1956,3 +1916,13 @@ dreno, é o "derrubaria" de 15.59.
   prova a cada 64 épocas com entrada na razão 1), relógio `BackStats::Stamp` (rdtsc, funciona sem estatísticas); o custo da época
   inclui a foto retomada e não inclui os comandos; o modo é decidido na primeira entrada positiva da época e vale nela. **Esperado:** Zelda de volta a ~45 ms, DK mantendo ~39,5. **Derrubaria:** a
   troca oscilando a cada prova (custos próximos), ou o Zelda não voltar.
+
+### 15.62 Rodada de `69cb66f`: o `auto` mede errado (planejador, 2026-11-17; `logs/2026-11-17-auto-69cb66f/`; uma partida de cada, nível 1)
+
+DK `215023`: 42,2 ms (23,7 FPS), todos os cortes em `entry` (43/s, 0 em foto), custo por entrada medido 521 µs na foto e
+326 na leitura por entrada; Zelda `215203`: 51,0 ms (19,6 FPS), 78 cortes/s em foto e 217 em `entry`, custo medido 218 e
+5.010 µs. **Os custos não batem com 15.61** (foto ~7 µs por entrada no DK) e as razões saem invertidas: o defeito é a
+medida (o que entra na amostra, a divisão por entradas ou a conversão), não a ideia. O usuário viu "começa no caminho caro
+e demora a escolher". **Decisão do usuário:** fica como pendência ("depois otimizamos as picuinhas"); o `auto` segue padrão,
+entre os dois modos fixos em cada jogo. **Para quem retomar:** conferir `ReadModeChooser::Note` e a amostra em
+`ProcessGpuWrittenEntry` contra os números de 15.61 com um caso de duas épocas reais.
