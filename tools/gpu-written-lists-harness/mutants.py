@@ -84,6 +84,13 @@ GROUPS = [
             "snapshot-read-ignores-range-offset": ("bytes.data() + it->offset + (address - it->begin)", "bytes.data() + (address - it->begin)"),
             "snapshot-bytes-not-read": ("            read(range.begin, bytes.data() + range.offset, range.end - range.begin);\n", ""),
             "snapshot-clear-keeps-valid": ("        bytes.clear();\n        valid = false;\n", "        bytes.clear();\n"),
+            # 15.66 (LW-B1): the completion of a CPU write noticed before its store.
+            "notice-not-in-flight": ("    NoteCpuOverwrite();\n    CpuOverwriteInFlight() = true;\n", "    NoteCpuOverwrite();\n"),
+            "notice-no-bump": ("inline void NoteCpuOverwriteNotice() {\n    NoteCpuOverwrite();\n", "inline void NoteCpuOverwriteNotice() {\n"),
+            "complete-never-bumps": ("        in_flight = false;\n        NoteCpuOverwrite();\n", "        in_flight = false;\n"),
+            "complete-keeps-in-flight": ("        in_flight = false;\n", ""),
+            "complete-always-bumps": ("    if (in_flight) [[unlikely]] {", "    if (true) {"),
+            "in-flight-shared-by-threads": ("    thread_local bool in_flight = false;", "    static bool in_flight = false;"),
             # docs/gpu-produced-data-plan.md 15.65 (LW-1c): the decider of gpu_list_reads=auto (rent or buy).
             "decider-never-buys-mid-epoch": ("        return static_cast<double>(rented) >= std::floor(b) ? Decision::Buy : Decision::Rent;", "        return Decision::Rent;"),
             "decider-buys-always": ("        if (plan_buy_first && entries == 0) {", "        if (true) {"),

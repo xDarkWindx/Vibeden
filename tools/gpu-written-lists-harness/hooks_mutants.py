@@ -54,13 +54,16 @@ MUTATIONS = {
     "retire-removed-not-counted": ("    BackStats::Add(lists.retire_removed, retired.removed ? 1 : 0);\n", ""),
     "retire-skipped-with-statistics": ("    const auto retired = gpu_written_registry.RetireCpuWrite(device_addr, size);",
                                        "    const VideoCommon::GpuWrittenRegistry::Retired retired{true, true};"),
+    # 15.66 (LW-B1): the notice of OnCPUWrite leaves the write in flight for the completion after the store.
+    "cpu-write-notice-not-in-flight": ("VideoCommon::GpuWrittenList::NoteCpuOverwriteNotice();",
+                                       "VideoCommon::GpuWrittenList::NoteCpuOverwrite();"),
     # docs/draw-path-plan.md 11: the list pages leave the held-write mirror.
     "mirror-list-pages-not-told": ("                held_write_mirror->ListPages(*chunk.device, chunk.size);\n", "                (void)chunk;\n"),
     "mirror-list-pages-first-byte-only": ("held_write_mirror->ListPages(*chunk.device, chunk.size);", "held_write_mirror->ListPages(*chunk.device, 0);"),
     "mirror-list-pages-block-disabled": ("    if (held_write_mirror) {\n        for (const VideoCommon::GpuWrittenList::Chunk& chunk : chunks) {",
                                                  "    if (held_write_mirror && false) {\n        for (const VideoCommon::GpuWrittenList::Chunk& chunk : chunks) {"),
     # docs/gpu-produced-data-plan.md 15.59 (LW-1): the CPU-overwrite generation and the front's snapshot.
-    "generation-not-bumped-on-cpu-write": ("        VideoCommon::GpuWrittenList::NoteCpuOverwrite();\n        // CL-D5", "        // CL-D5"),
+    "generation-not-bumped-on-cpu-write": ("        VideoCommon::GpuWrittenList::NoteCpuOverwriteNotice();\n        // CL-D5", "        // CL-D5"),
     "generation-not-bumped-on-invalidation": ("    if (gpu_written_lists && gpu_written_registry.CpuWriteOverListWords(device_addr, size)) {\n        VideoCommon::GpuWrittenList::NoteCpuOverwrite();\n    }\n    if (IsRegionGpuModified",
                                               "    if (IsRegionGpuModified"),
     "generation-not-bumped-on-retire-without-statistics": ("        if (gpu_written_registry.RetireCpuWrite(device_addr, size).removed) {\n            VideoCommon::GpuWrittenList::NoteCpuOverwrite();\n        }",
