@@ -39,6 +39,14 @@ enum class Reason : std::size_t {
     /// GPU page names, never what a device page holds. Decided with the no-snapshot test, before the others; listed last
     /// (and still called Generation) so the order of the line's columns does not move.
     Generation,
+    /// MD only (MacroReadMd::GuardGpuWrittenPages, docs/draw-path-plan.md 28, MD-B1): the snapshot rules would answer,
+    /// but a page read has its bit set in the session's GPU-written pages (a buffer the GPU wrote through a binding: a
+    /// draw's storage or texture buffer, transform feedback, a dispatch, a copy). Tested after every reason above, so
+    /// those keep their meaning; listed after them for the same reason.
+    GpuWrittenPage,
+    /// MD only: the snapshot rules would answer, but the GPU-written page bits are not fed (gpu_written_lists other than
+    /// cut), so a clean bit says nothing: every such read takes the drained path.
+    GpuWrittenUnfed,
     Count,
 };
 inline constexpr std::size_t ReasonCount = static_cast<std::size_t>(Reason::Count);

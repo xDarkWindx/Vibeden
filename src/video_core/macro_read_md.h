@@ -80,6 +80,10 @@ struct Totals {
     std::uint64_t checks{};      ///< verify: hits and forwards compared against the drained words
     std::uint64_t differences{}; ///< verify: of those, the reads whose candidate words differed
     std::uint64_t differences_total{}; ///< gauge: the same, for the whole process
+    /// MD-B1 (docs/draw-path-plan.md 28), always counted: drained reads (with the bits fed) whose pages had no
+    /// GPU-written bit before the drain and have one after it. The bit appeared while queued work ran: had the read been
+    /// answered without the drain, it would have missed that write (the residue the bits cannot cover, seen on misses).
+    std::uint64_t written_during_drain{};
     std::uint64_t pages{};     ///< gauge: pages with a snapshot
     std::uint64_t replaced{};  ///< snapshots taken by another page
     // Statistics only (counted while the mechanism publishes): the miss reason Unranged explained.
@@ -112,8 +116,10 @@ struct Totals {
 ///   bool ReadSafe(address, span)                    ReadMacroMemory
 ///   std::uint64_t Position()                        split.CommandCapturePosition()
 ///   std::uint64_t Consumed()                        split.ConsumedNow() (statistics only, the what-if)
+///   bool GpuWrittenFed()                            whether the GPU-written page bits are fed (gpu_written_lists=cut)
 ///   bool GpuWritten(device)                         the session's GPU-written bit of the device page at `device`
-///                                                   (statistics only, the what-if)
+///                                                   (VideoCommon::SessionGpuWrittenPages; read by every decision that
+///                                                   would answer without the drain, MD-B1)
 ///   void OnDifference(address, index, cand, drained)  the rate-limited log line of verify
 class Mechanism {
 public:
@@ -475,6 +481,26 @@ void RelaxedAfter(Mechanism& m, Env& env, const RelaxedRead& read, std::span<con
     }
 }
 
+/// docs/draw-path-plan.md 28 (MD-B1), the conservative fallback for the writes of the GPU that no note follows (a draw's
+/// storage buffers, above all): a decision that would answer without the drain (a hit or a forward) stands only if the
+/// GPU-written page bits are fed and no page of the read has its bit set. Otherwise the read is a miss, and the drained
+/// path flushes the pages and sees the write. Tested after every snapshot rule, so a read those refuse keeps its reason.
+/// What it cannot see: a page's FIRST GPU write by work still queued when the read is decided (the back sets the bit when
+/// it records that work); Totals::written_during_drain counts the same event on the drained reads.
+template <class Env>
+[[nodiscard]] Decision GuardGpuWrittenPages(Env& env, const std::vector<Segment>& segments, Decision decision) {
+    if (decision.action == Action::Miss) {
+        return decision;
+    }
+    if (!env.GpuWrittenFed()) {
+        return {Action::Miss, Reason::GpuWrittenUnfed}; // a clean bit would say nothing: never pretend the page is clean
+    }
+    if (AnyGpuWritten(env, segments)) {
+        return {Action::Miss, Reason::GpuWrittenPage};
+    }
+    return decision;
+}
+
 /// The read of docs/draw-path-plan.md 14, for the macro's memory_read callback. `mechanism` is null with the policy at
 /// drain: then this is the drained read of before and nothing else is touched. False: the read failed (the macro fails).
 template <class Env>
@@ -496,9 +522,14 @@ bool AnswerRead(Mechanism* mechanism, Env& env, std::uint64_t address, std::span
         return drained_read();
     }
     m.read_forward.resize(words.size());
-    const Decision decision = m.Decide(m.read_segments, space, m.read_forward.data());
+    const Decision decision =
+        GuardGpuWrittenPages(env, m.read_segments, m.Decide(m.read_segments, space, m.read_forward.data()));
     if (decision.action == Action::Miss) {
         ++m.totals.misses[static_cast<std::size_t>(decision.reason)];
+        // MD-B1: whether the pages were clean before the drain (a GPU-written page is not; unfed bits say nothing).
+        const bool clean_before = decision.reason != Reason::GpuWrittenPage &&
+                                  decision.reason != Reason::GpuWrittenUnfed && env.GpuWrittenFed() &&
+                                  !AnyGpuWritten(env, m.read_segments);
         // Statistics only: what the stale snapshots would have answered, taken before the drain as a hit would be.
         std::size_t stale_source = SourceCount; // SourceCount: nothing to compare after the read
         if (m.Publishes() && decision.reason == Reason::Unranged) [[unlikely]] {
@@ -521,6 +552,9 @@ bool AnswerRead(Mechanism* mechanism, Env& env, std::uint64_t address, std::span
         }
         if (relaxed.counted) [[unlikely]] {
             RelaxedAfter(m, env, relaxed, words);
+        }
+        if (clean_before && AnyGpuWritten(env, m.read_segments)) {
+            ++m.totals.written_during_drain;
         }
         m.Store(m.read_segments, env.Position(), space);
         return true;
@@ -565,6 +599,7 @@ struct Counters {
     std::atomic<std::uint64_t> reads{}, words{}, hits{}, forwards{}, untranslated{};
     std::array<std::atomic<std::uint64_t>, MacroReadSim::ReasonCount> misses{};
     std::atomic<std::uint64_t> uploads{}, writes{}, unranged{}, checks{}, differences{}, replaced{};
+    std::atomic<std::uint64_t> written_during_drain{};
     std::atomic<std::uint64_t> differences_total{}, pages{}; ///< gauges
     std::atomic<std::uint8_t> mode{};                        ///< gauge: Mode of the running mechanism (Drain: none)
     std::array<std::atomic<std::uint64_t>, SourceCount> notes_by{}, unranged_by{}, stale_same{}, stale_different{};
@@ -591,6 +626,7 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     Add(counters.checks, t.checks);
     Add(counters.differences, t.differences);
     Add(counters.replaced, t.replaced);
+    Add(counters.written_during_drain, t.written_during_drain);
     counters.differences_total.store(t.differences_total, std::memory_order_relaxed);
     counters.pages.store(t.pages, std::memory_order_relaxed);
     counters.mode.store(static_cast<std::uint8_t>(t.mode), std::memory_order_relaxed);
@@ -635,6 +671,7 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     t.checks = Take(counters.checks);
     t.differences = Take(counters.differences);
     t.replaced = Take(counters.replaced);
+    t.written_during_drain = Take(counters.written_during_drain);
     t.differences_total = counters.differences_total.load(std::memory_order_relaxed);
     t.pages = counters.pages.load(std::memory_order_relaxed);
     t.mode = static_cast<Mode>(counters.mode.load(std::memory_order_relaxed));
@@ -683,9 +720,12 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     line += ", compute dispatch since " + miss(Reason::Dispatch);
     line += ", table collision " + miss(Reason::Collision);
     line += ", noted write that is not an upload over all the words " + miss(Reason::Written);
+    line += ", GPU-written page " + miss(Reason::GpuWrittenPage);
+    line += ", GPU-written pages not tracked (gpu_written_lists off) " + miss(Reason::GpuWrittenUnfed);
     line += "), not translatable, unaligned or empty " + rate(t.untranslated);
     line += "; noted per s: upload words " + rate(t.uploads) + ", other ranged writes " + rate(t.writes);
     line += ", unranged " + rate(t.unranged);
+    line += "; drained reads whose pages became GPU-written during the drain " + rate(t.written_during_drain);
     line += "; snapshot pages " + std::to_string(t.pages) + " (" + std::to_string(t.replaced) + " replaced by another page)";
     if (t.mode == Mode::Verify) {
         line += "; verify: checks " + rate(t.checks) + ", reads with different words " + std::to_string(t.differences) +

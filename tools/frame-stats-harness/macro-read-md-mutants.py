@@ -248,6 +248,31 @@ SIM_MUTATIONS.update({
     "whatif-blocker-consumed-strict": ("return notes.launch > consumed ? Blocker::LaunchQueued", "return notes.launch >= consumed ? Blocker::LaunchQueued"),
 })
 
+# docs/draw-path-plan.md 28 (MD-B1): the GPU-written page guard of every decision that would skip the drain, and the
+# always-on count of the drains that saw a page's first GPU write.
+MDB1_LOOP = ("    for (const Segment& segment : segments) {\n        if (segment.words == 0) {\n            continue;\n        }\n        const std::uint64_t last_page = (segment.address + segment.words * 4 - 1) >> 12;\n        for (std::uint64_t page = segment.address >> 12; page <= last_page; ++page) {\n            if (env.GpuWritten(page << 12)) {")
+MD_MUTATIONS.update({
+    "mdb1-guard-dropped": ("    const Decision decision =\n        GuardGpuWrittenPages(env, m.read_segments, m.Decide(m.read_segments, space, m.read_forward.data()));",
+                           "    const Decision decision = m.Decide(m.read_segments, space, m.read_forward.data());"),
+    "mdb1-unfed-trusted": ("    if (!env.GpuWrittenFed()) {\n        return {Action::Miss, Reason::GpuWrittenUnfed};",
+                           "    if (false) {\n        return {Action::Miss, Reason::GpuWrittenUnfed};"),
+    "mdb1-unfed-as-written": ("return {Action::Miss, Reason::GpuWrittenUnfed}; // a clean", "return {Action::Miss, Reason::GpuWrittenPage}; // a clean"),
+    "mdb1-bits-ignored": ("    if (AnyGpuWritten(env, segments)) {\n        return {Action::Miss, Reason::GpuWrittenPage};",
+                          "    if (false) {\n        return {Action::Miss, Reason::GpuWrittenPage};"),
+    "mdb1-guard-overrides-the-rules": ("    if (decision.action == Action::Miss) {\n        return decision;\n    }\n    if (!env.GpuWrittenFed()) {",
+                                       "    if (!env.GpuWrittenFed()) {"),
+    "mdb1-forward-not-guarded": ("    if (decision.action == Action::Miss) {\n        return decision;\n    }\n    if (!env.GpuWrittenFed()) {",
+                                 "    if (decision.action != Action::Hit) {\n        return decision;\n    }\n    if (!env.GpuWrittenFed()) {"),
+    "mdb1-first-segment-only": (MDB1_LOOP, MDB1_LOOP.replace("if (segment.words == 0) {", "if (segment.words == 0 || &segment != &segments.front()) {")),
+    "mdb1-detector-without-the-sample-before": ("        const bool clean_before = decision.reason != Reason::GpuWrittenPage &&",
+                                                "        const bool clean_before = true || decision.reason != Reason::GpuWrittenPage &&"),
+    "mdb1-detector-trusts-unfed-bits": ("decision.reason != Reason::GpuWrittenUnfed && env.GpuWrittenFed() &&", "decision.reason != Reason::GpuWrittenUnfed &&"),
+    "mdb1-detector-uncounted": ("            ++m.totals.written_during_drain;\n", ""),
+    "mdb1-publish-forgets-the-detector": ("    Add(counters.written_during_drain, t.written_during_drain);\n", ""),
+    "mdb1-line-reasons-swapped": ("miss(Reason::GpuWrittenPage);", "miss(Reason::GpuWrittenUnfed);"),
+    "mdb1-line-detector-missing": ("    line += \"; drained reads whose pages became GPU-written during the drain \" + rate(t.written_during_drain);\n", ""),
+})
+
 CEC_MUTATIONS = {
     "native-launch-bit-ignored": ("return (argument & 2) != 0 ? Class::Launch : Class::Other;", "return Class::Launch;"),
     "native-launch-bit-one": ("return (argument & 2) != 0 ? Class::Launch : Class::Other;", "return (argument & 1) != 0 ? Class::Launch : Class::Other;"),

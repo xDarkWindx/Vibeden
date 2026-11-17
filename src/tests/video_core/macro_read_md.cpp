@@ -118,6 +118,11 @@ public:
         ++calls.consumed;
         return consumed;
     }
+    /// Whether the bits are fed (gpu_written_lists=cut).
+    bool GpuWrittenFed() {
+        ++calls.gpu_written_fed;
+        return gpu_written_fed;
+    }
     /// The session's GPU-written bit of a device page (the address of any byte in it).
     bool GpuWritten(std::uint64_t device) {
         ++calls.gpu_written;
@@ -195,7 +200,7 @@ public:
 
     struct Calls {
         int generation{}, address_space{}, translations{}, readable{}, read_unsafe{}, drains{}, flushes{}, read_safe{}, positions{};
-        int consumed{}, gpu_written{};
+        int consumed{}, gpu_written{}, gpu_written_fed{};
     } calls;
     struct Difference {
         std::uint64_t address;
@@ -212,6 +217,7 @@ public:
     std::uint64_t space{1}; ///< the address space (memory manager id) this model's reads go through
     std::uint64_t position{100};
     std::uint64_t consumed{0};
+    bool gpu_written_fed{true};              ///< gpu_written_lists=cut
     std::set<std::uint64_t> gpu_written;      ///< device page addresses with their GPU-written bit set
     std::set<std::uint64_t> written_at_drain; ///< device page addresses the next drain marks GPU-written
     bool fail_reads{false};
@@ -1015,6 +1021,9 @@ TEST_CASE("Macro read md: publish, take and the line", "[macro-read-md]") {
     w.misses[static_cast<std::size_t>(Reason::Dispatch)] = 40;
     w.misses[static_cast<std::size_t>(Reason::Collision)] = 50;
     w.misses[static_cast<std::size_t>(Reason::Written)] = 120;
+    w.misses[static_cast<std::size_t>(Reason::GpuWrittenPage)] = 60;
+    w.misses[static_cast<std::size_t>(Reason::GpuWrittenUnfed)] = 90;
+    w.written_during_drain = 50;
     w.uploads = 5000;
     w.writes = 70;
     w.unranged = 80;
@@ -1025,11 +1034,12 @@ TEST_CASE("Macro read md: publish, take and the line", "[macro-read-md]") {
     w.differences_total = 9;
     const std::string line = Md::FormatMacroMd(w, 10.0);
     CHECK(line.rfind("Macro memory reads (MD, draw-path-plan 14.3; macro_memory_reads=snapshot): reads 100/s, 2.5 words each; "
-                     "answered without the drain: hits 60/s, forwards 10/s; drained: misses 27/s (no snapshot 1/s, other "
+                     "answered without the drain: hits 60/s, forwards 10/s; drained: misses 42/s (no snapshot 1/s, other "
                      "address space 2/s, unranged writer or host wait since 3/s, compute dispatch since 4/s, table collision "
-                     "5/s, noted write that is not an upload over all the words 12/s), not translatable, unaligned or empty "
-                     "3/s; noted per s: upload words 500/s, other ranged writes 7/s, unranged 8/s; snapshot pages 12 (3 "
-                     "replaced by another page)",
+                     "5/s, noted write that is not an upload over all the words 12/s, GPU-written page 6/s, GPU-written "
+                     "pages not tracked (gpu_written_lists off) 9/s), not translatable, unaligned or empty 3/s; noted per s: "
+                     "upload words 500/s, other ranged writes 7/s, unranged 8/s; drained reads whose pages became "
+                     "GPU-written during the drain 5/s; snapshot pages 12 (3 replaced by another page)",
                      0) == 0);
     CHECK_FALSE(Contains(line, "verify:"));
     w.mode = Mode::Verify;
@@ -1891,7 +1901,7 @@ TEST_CASE("Macro read md what-if: with statistics off nothing is sampled or coun
     CHECK(f.model.calls.drains == 1);
     CHECK(f.model.calls.read_unsafe == 0);
     CHECK(f.model.calls.consumed == 0);
-    CHECK(f.model.calls.gpu_written == 0);
+    CHECK(f.model.calls.gpu_written == 2); // MD-B1: the bits before and after the drain, always on (not the what-if)
     CHECK(f.mech.totals.relaxed_complete + f.mech.totals.relaxed_incomplete + f.mech.totals.became_gpu_written == 0);
     CHECK(f.mech.totals.relaxed == decltype(f.mech.totals.relaxed){});
     // The report page set is filled only while publishing: a mechanism that later published would not see it.
@@ -1959,7 +1969,7 @@ TEST_CASE("Macro read md what-if: over random sequences, on and off decide the s
             drains[run] = f.model.calls.drains;
             totals[run] = f.mech.Take();
             if (run == 0) {
-                CHECK(f.model.calls.consumed + f.model.calls.gpu_written == 0);
+                CHECK(f.model.calls.consumed == 0);
             }
         }
         CHECK(answers[0] == answers[1]);
@@ -2046,4 +2056,192 @@ TEST_CASE("Macro read md what-if: publish, take and the line", "[macro-read-md]"
           "report page 31/34, GPU-written page 32/35; other unranged writer: plain 20/23, report page 21/24, GPU-written "
           "page 22/25; written: plain 10/13, report page 11/14, GPU-written page 12/15; pages that became GPU-written "
           "during the drain 7/s");
+}
+
+// ---- MD-B1 (docs/draw-path-plan.md 28): writes of the GPU no note follows, guarded by the GPU-written page bits ----
+
+namespace {
+/// A draw whose storage buffer writes `value` at `gpu`: no note (draws drop nothing, 14.3 item 5); the back sets the
+/// page's GPU-written bit when it records the binding, which the test does at once (the back ran ahead of the read).
+void StorageWrite(Front& f, std::uint64_t gpu, Word value) {
+    f.model.Send({Model::Entry::Store, gpu, value, 0});
+    f.model.gpu_written.insert(f.model.DeviceAddress(gpu) & ~(PageBytes - 1));
+}
+std::uint64_t Missed(const Front& f, Reason reason) {
+    return f.mech.totals.misses[static_cast<std::size_t>(reason)];
+}
+} // namespace
+
+TEST_CASE("Macro read md MD-B1: a read of a GPU-written page drains, even with a valid snapshot and no note",
+          "[macro-read-md]") {
+    for (const Mode mode : {Mode::Snapshot, Mode::Verify}) {
+        INFO(Md::ModeName(mode));
+        Front f(mode);
+        CHECK(f.ReadWords(Gpu(1), 8)[1] == f.model.memory[(f.model.DeviceAddress(Gpu(1, 4)) - DeviceBase) / 4]);
+        f.model.calls = {};
+        StorageWrite(f, Gpu(1, 4), 0xd0d0);
+        CHECK(f.ReadWords(Gpu(1), 8)[1] == 0xd0d0); // the snapshot alone would have answered the old word
+        CHECK(Missed(f, Reason::GpuWrittenPage) == 1);
+        CHECK(f.model.calls.drains == 1);
+        CHECK(f.model.calls.flushes == 1);
+        CHECK(f.mech.totals.hits + f.mech.totals.checks == 0);
+        // Every later read of the page drains too: the bit is sticky for the session.
+        CHECK(f.ReadWords(Gpu(1, 0x40), 2).size() == 2);
+        CHECK(Missed(f, Reason::GpuWrittenPage) == 2);
+        CHECK(f.model.calls.drains == 2);
+        // A page the GPU did not write still hits.
+        f.ReadWords(Gpu(3), 4);
+        f.ReadWords(Gpu(3), 4);
+        CHECK(f.mech.totals.hits == 1);
+    }
+}
+
+TEST_CASE("Macro read md MD-B1: the same read with the bit clear hits; the bit is read by device page, every page of the "
+          "read",
+          "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.ReadWords(Gpu(1), 8);
+    f.model.calls = {};
+    f.model.gpu_written.insert(Gpu(1));                    // a GPU page number as if it were a device page: not ours
+    f.model.gpu_written.insert(DeviceBase + 1 * PageBytes); // device page 1 is GPU page 4's, not GPU page 1's
+    CHECK(f.ReadWords(Gpu(1), 8).size() == 8);
+    CHECK(f.mech.totals.hits == 1);
+    CHECK(f.model.calls.drains == 0);
+    CHECK(f.model.calls.gpu_written == 1); // one bit per page read, on the hit path
+    // A read over two pages: the bit of the second page is enough.
+    f.ReadWords(Gpu(3, PageBytes - 8), 4);
+    f.model.gpu_written.insert(f.model.DeviceAddress(Gpu(4)));
+    f.model.calls = {};
+    f.ReadWords(Gpu(3, PageBytes - 8), 4);
+    CHECK(Missed(f, Reason::GpuWrittenPage) == 1);
+    CHECK(f.model.calls.drains == 1);
+}
+
+TEST_CASE("Macro read md MD-B1: a forwardable read of a GPU-written page drains too", "[macro-read-md]") {
+    for (const Mode mode : {Mode::Snapshot, Mode::Verify}) {
+        INFO(Md::ModeName(mode));
+        Front f(mode);
+        f.ReadWords(Gpu(1), 2);
+        for (std::uint64_t word = 0; word < 2; ++word) {
+            f.Upload(Gpu(1, word * 4), 0x600 + static_cast<Word>(word));
+        }
+        StorageWrite(f, Gpu(1, 4), 0xd1d1); // after the upload: the drained word is the draw's
+        f.model.calls = {};
+        const auto words = f.ReadWords(Gpu(1), 2);
+        CHECK(words[0] == 0x600);
+        CHECK(words[1] == 0xd1d1);
+        CHECK(Missed(f, Reason::GpuWrittenPage) == 1);
+        CHECK(f.mech.totals.forwards == 0);
+        CHECK(f.model.calls.drains == 1);
+    }
+}
+
+TEST_CASE("Macro read md MD-B1: with the bits not fed every read the snapshots would answer drains, under its own reason",
+          "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.model.gpu_written_fed = false;
+    f.ReadWords(Gpu(1), 8); // no snapshot: that reason, not the new one
+    CHECK(Missed(f, Reason::NoSnapshot) == 1);
+    f.model.calls = {};
+    f.model.written_at_drain.insert(f.model.DeviceAddress(Gpu(1))); // bits the back would not feed: they say nothing
+    f.ReadWords(Gpu(1), 8); // would hit
+    for (std::uint64_t word = 0; word < 8; ++word) {
+        f.Upload(Gpu(1, word * 4), 1);
+    }
+    f.ReadWords(Gpu(1), 8); // would forward
+    CHECK(Missed(f, Reason::GpuWrittenUnfed) == 2);
+    CHECK(f.mech.totals.hits + f.mech.totals.forwards == 0);
+    CHECK(f.model.calls.drains == 2);
+    CHECK(f.model.calls.gpu_written == 0); // a bit that is not fed is never read
+    f.mech.NoteHostWait();
+    f.ReadWords(Gpu(1), 8); // refused by a snapshot rule: that reason
+    CHECK(Missed(f, Reason::Unranged) == 1);
+    CHECK(f.mech.totals.written_during_drain == 0); // not counted from bits that are not fed
+    CHECK(f.model.calls.gpu_written == 0);
+}
+
+TEST_CASE("Macro read md MD-B1: a snapshot rule that refuses keeps its reason; the drains that saw a page's first GPU "
+          "write are counted, always",
+          "[macro-read-md]") {
+    {   // A GPU-written page read after a host wait: the host wait's reason.
+        Front f(Mode::Snapshot);
+        f.ReadWords(Gpu(1), 8);
+        StorageWrite(f, Gpu(1, 4), 5);
+        f.mech.NoteHostWait();
+        f.ReadWords(Gpu(1), 8);
+        CHECK(Missed(f, Reason::Unranged) == 1);
+        CHECK(Missed(f, Reason::GpuWrittenPage) == 0);
+    }
+    {   // A drain that runs the page's first GPU write: counted (statistics off).
+        Front f(Mode::Snapshot);
+        f.ReadWords(Gpu(1), 8);
+        CHECK(f.mech.totals.written_during_drain == 0);
+        f.model.written_at_drain.insert(f.model.DeviceAddress(Gpu(1)));
+        f.mech.NoteHostWait();
+        f.ReadWords(Gpu(1), 8);
+        CHECK(f.mech.totals.written_during_drain == 1);
+        // The page is GPU-written from here on: a later drain is not a first write.
+        f.ReadWords(Gpu(1), 8);
+        CHECK(Missed(f, Reason::GpuWrittenPage) == 1);
+        CHECK(f.mech.totals.written_during_drain == 1);
+        Md::Counters counters;
+        Md::Publish(f.mech, counters);
+        CHECK(Md::TakeCounters(counters).written_during_drain == 1);
+    }
+    {   // On the second page of a read; and not counted when nothing was written.
+        Front f(Mode::Snapshot);
+        f.ReadWords(Gpu(3, PageBytes - 8), 4);
+        CHECK(f.mech.totals.written_during_drain == 0);
+        f.model.written_at_drain.insert(f.model.DeviceAddress(Gpu(4)));
+        f.mech.NoteHostWait();
+        f.ReadWords(Gpu(3, PageBytes - 8), 4);
+        CHECK(f.mech.totals.written_during_drain == 1);
+    }
+}
+
+TEST_CASE("Macro read md MD-B1: the what-if counts a GPU-written page miss like the others, page class GPU-written",
+          "[macro-read-md]") {
+    Front f = Stats();
+    StorageWrite(f, Gpu(1, 4), 0xd2d2);
+    CHECK(MissBlocker(f) == Blocker::None); // the relaxed rules are about the snapshot drops, not this guard
+    CHECK(Missed(f, Reason::GpuWrittenPage) == 1);
+    CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::GpuWritten)] ==
+          std::array<std::uint64_t, 2>{0, 1});
+}
+
+TEST_CASE("Macro read md MD-B1: over random sequences of storage writes by draws, every answer is the drained one",
+          "[macro-read-md]") {
+    std::uint64_t guarded = 0, hits = 0;
+    for (std::uint64_t seed = 1; seed <= 150; ++seed) {
+        std::mt19937_64 rng{seed};
+        Front f(seed % 2 == 0 ? Mode::Verify : Mode::Snapshot, seed % 4 == 0 ? 16 : 1 << 10, seed % 4 == 0 ? 4 : 1 << 6);
+        for (int step = 0; step < 300; ++step) {
+            const auto page = rng() % PageCount;
+            const auto address = Gpu(page, (rng() % 6) * 4);
+            switch (rng() % 8) {
+            case 0:
+                f.Upload(address, static_cast<Word>(rng()));
+                break;
+            case 1:
+                StorageWrite(f, address, static_cast<Word>(rng()));
+                break;
+            case 2:
+                f.Draw();
+                break;
+            default: {
+                const auto count = 1 + rng() % 6;
+                const auto at = rng() % 4 == 0 ? Gpu(page % (PageCount - 1), PageBytes - 8) : address;
+                const auto expected = f.model.Expected(at, count);
+                REQUIRE(f.ReadWords(at, count) == expected);
+                break;
+            }
+            }
+        }
+        CHECK(f.mech.totals.differences == 0);
+        guarded += Missed(f, Reason::GpuWrittenPage);
+        hits += f.mech.totals.hits + f.mech.totals.forwards;
+    }
+    INFO(guarded << " guarded, " << hits << " hits and forwards");
+    CHECK(guarded > 1000);
+    CHECK(hits > 1000);
 }

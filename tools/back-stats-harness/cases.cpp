@@ -1299,6 +1299,9 @@ TEST_CASE("BackStats levels: the macro memory reads line of the MD mechanism pri
     shared.macro_md.forwards.store(100);
     shared.macro_md.misses[static_cast<size_t>(D::Reason::NoSnapshot)].store(10);
     shared.macro_md.misses[static_cast<size_t>(D::Reason::Written)].store(120);
+    shared.macro_md.misses[static_cast<size_t>(D::Reason::GpuWrittenPage)].store(70);
+    shared.macro_md.misses[static_cast<size_t>(D::Reason::GpuWrittenUnfed)].store(30);
+    shared.macro_md.written_during_drain.store(40);
     shared.macro_md.uploads.store(5'000);
     shared.macro_md.pages.store(12);
     shared.macro_md.checks.store(700);
@@ -1357,6 +1360,10 @@ TEST_CASE("BackStats levels: the macro memory reads line of the MD mechanism pri
     CHECK(rates[2] == "2.5");
     CHECK(std::abs(std::stoi(rates[3]) - 60) <= 1);
     CHECK(Contains(line, "snapshot pages 12 "));
+    // MD-B1: the reasons of the GPU-written page guard, in the misses' sum, and the drains that saw a page's first write.
+    CHECK(Contains(line, "drained: misses 23/s ("));
+    CHECK(Contains(line, ", GPU-written page 7/s, GPU-written pages not tracked (gpu_written_lists off) 3/s)"));
+    CHECK(Contains(line, "; drained reads whose pages became GPU-written during the drain 4/s;"));
     CHECK(Contains(line, "reads with different words 4 in the window and 9 in the process"));
     { // The miss reason unranged explained: the line right after, same group and level, its window taken with it.
         size_t md = 0;

@@ -1137,9 +1137,15 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         void FlushPages(u64 address, u64 bytes) { engine.memory_manager.FlushRegion(address, bytes); }
         bool ReadSafe(u64 address, std::span<u32> words) { return engine.ReadMacroMemory(address, words); }
         u64 Position() { return split.CommandCapturePosition(); }
-        // Statistics only (the MD what-if): the back's published position and the session's GPU-written bit of a device
-        // page, the two pieces of shared state the front may read (no cache, no scheduler).
+        // The back's published position (statistics only, the MD what-if) and the session's GPU-written bit of a device
+        // page (every decision that would skip the drain, MD-B1): the two pieces of shared state the front may read (no
+        // cache, no scheduler). The bits are fed only with gpu_written_lists=cut (15.13; as DecideAcquireAnswer in
+        // puller.cpp: the split, hence this read, runs only on the Vulkan rasterizer, which has the consumer).
         u64 Consumed() { return split.ConsumedNow(); }
+        bool GpuWrittenFed() {
+            static const bool lists_cut = Core::Policy::Session().gpu_written_lists_cut;
+            return lists_cut;
+        }
         bool GpuWritten(u64 device) { return VideoCommon::SessionGpuWrittenPages().Test(device); }
         void OnDifference(u64 address, std::size_t index, u32 candidate, u32 drained) {
             static Common::LogBudget budget{8};
