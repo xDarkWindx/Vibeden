@@ -110,7 +110,7 @@ aparece acima do ruído e não deve mais ser iniciado.
     poucos KB do limite. Antes de acrescentar, mova o que foi substituído
     (`docs_check.py archive docs/<doc>.md <rótulo>`). Rode `docs_check.py --check` **e leia a saída** antes do push:
     já subi commit com `PROBLEM` por encadear o push no mesmo comando.
-11. **Subagente:** um por vez; quem roda no Sonnet não abre subagentes (`AGENTS.md` 2). Um subagente que reenvia o
+11. **Subagente:** até três Sonnet ao mesmo tempo, Opus um por vez; quem roda no Sonnet não abre subagentes (`AGENTS.md` 2). Um subagente que reenvia o
     mesmo relato em laço deve ser parado. O relato dele é relato: confira no código o que for usar.
 12. **Um planejador só desde 2026-11-16** (`draw-path-plan.md` 25.2): as listas escritas pela GPU (`cut`,
     `gpu-produced-data-plan.md`) e os shaders também são deste roteiro; não há com quem combinar.
