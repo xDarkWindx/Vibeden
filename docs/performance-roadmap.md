@@ -70,8 +70,17 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   semáforo 198). Das que drenam, 1.409/s são "escritor sem faixa ou espera desde a foto": a última causa é o
   `wait_for_idle` do 3D em 1.011/s e o do puller em 301/s; 1.140/s têm **também** uma nota sem faixa, que é o upload
   inline da engine de compute (`DeferUnranged`, ~26 mil/s). Manter a foto só através da espera responderia 192/s,
-  todas com as mesmas palavras (0 diferentes). **Leitura:** as duas regras juntas seguram os drenos; só mexer nas
-  duas rende. Próximo passo, sem partida: levantamento no código (faixa do upload de compute; o que a espera protege).
+  todas com as mesmas palavras (0 diferentes).
+  - **Levantamento no código (subagente; conferido por amostragem em `macro_read_sim.h` `Classify`, `gpu_split.h`
+    `NoteOtherEngineEntry` e `kepler_compute.cpp` `FrontRunMacro`): são três regras, não duas.** Toda entrada da
+    engine de compute é anotada como dispatch, e `Classify` testa "sem faixa" antes de "dispatch": dar faixa ao
+    upload de compute só troca o motivo da recusa. O jogo roda ~13 mil macros de compute por segundo. Os contadores
+    de hoje não dizem quanto cada regra rende. **Decisão: não construir às cegas.**
+  - **O que os perfis guardados dizem (`draw-path-plan.md` 26.3):** a frente do Fritchii passa ~6 ms por quadro em
+    `Drain`; a nossa, ~22. Leituras de macro e acquire de semáforo somam 88% da nossa espera. O Fritchii mediu o
+    bloco do acquire sozinho em 618 → 434 ms/s de espera e +6 a 10% de FPS (`ocarina-walk-design.md` 40): cada peça
+    vale pouco, o conjunto vale ~10 ms. Falta saber como ele responde a leitura de macro: levantamento em curso
+    (`.git/md-ref-survey.md`, não versionado). O desenho sai dele, como um bloco só, não peça a peça.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
