@@ -25,6 +25,8 @@ MD = ("video_core/macro_read_md.h", ROOT / "src/video_core/macro_read_md.h")
 SIM = ("video_core/macro_read_sim.h", ROOT / "src/video_core/macro_read_sim.h")
 NAR = ("video_core/engines/native_acquire_readable.h", ROOT / "src/video_core/engines/native_acquire_readable.h")
 NAR_TEST = ROOT / "src/tests/video_core/native_acquire_readable.cpp"
+CEC = ("video_core/compute_entry_class.h", ROOT / "src/video_core/compute_entry_class.h")
+CEC_TEST = ROOT / "src/tests/video_core/compute_entry_class.cpp"
 
 # Each pattern must occur exactly once in its header.
 MD_MUTATIONS = {
@@ -195,6 +197,28 @@ SIM_MUTATIONS.update({
                                     "                if (cell == nullptr || cell->space != space) {"),
 })
 
+CEC_MUTATIONS = {
+    "native-launch-bit-ignored": ("return (argument & 2) != 0 ? Class::Launch : Class::Other;", "return Class::Launch;"),
+    "native-launch-bit-one": ("return (argument & 2) != 0 ? Class::Launch : Class::Other;", "return (argument & 1) != 0 ? Class::Launch : Class::Other;"),
+    "native-action-any": ("return (argument & 15) > 1 ? Class::Launch : Class::Other;", "return (argument & 15) > 0 ? Class::Launch : Class::Other;"),
+    "native-action-whole-argument": ("return (argument & 15) > 1 ? Class::Launch : Class::Other;", "return argument > 1 ? Class::Launch : Class::Other;"),
+    "native-inline-qmd-other": ("    case InlineQmd:\n        return Class::Launch;", "    case InlineQmd:\n        return Class::Other;"),
+    "native-qmd-action0-launches": ("    case QmdAction0:\n        return Class::Other;", "    case QmdAction0:\n        return Class::Launch;"),
+    "native-macro-other": ("    if (method >= MacroStart) {\n", "    if (false) {\n"),
+    "native-range-ignored": ("    if (method >= NativeMethods) {\n", "    if (false) {\n"),
+    "native-exec-not-upload": ("    case ExecUpload:\n    case DataUpload:\n        return Class::UploadData; // ProcessNativeMethod",
+                               "    case DataUpload:\n        return Class::UploadData; // ProcessNativeMethod"),
+    "native-report-other": ("    case ReportSemaphoreD:\n        return Class::Report;\n    default:\n        return Class::Other; // a register",
+                            "    default:\n        return Class::Other; // a register"),
+    "legacy-launch-other": ("        return Class::Launch; // ProcessLaunch", "        return Class::Other; // ProcessLaunch"),
+    "legacy-data-not-upload": ("    case ExecUpload:\n    case DataUpload:\n        return Class::UploadData;\n    case ReportSemaphoreD:\n        return Class::Report;\n    default:\n        return Class::Other;\n    }\n}",
+                               "    case ExecUpload:\n        return Class::UploadData;\n    case ReportSemaphoreD:\n        return Class::Report;\n    default:\n        return Class::Other;\n    }\n}"),
+    "mode-ignored": ("return mode == Mode::Native ? OfNative(method, argument) : OfLegacy(method);", "return mode == Mode::Native || true ? OfNative(method, argument) : OfLegacy(method);"),
+    "stronger-inverted": ("? a : b;", "? b : a;"),
+    "entry-first-word-only": ("for (std::size_t index = 0; index < count; ++index) {", "for (std::size_t index = 0; index < count && index < 1; ++index) {"),
+    "entry-past-the-count": ("for (std::size_t index = 0; index < count; ++index) {", "for (std::size_t index = 0; index <= count && count != 0; ++index) {"),
+}
+
 
 def _drop(condition, reason):
     """The refusal `reason` of Decide dropped: its test no longer asks for the drain."""
@@ -235,7 +259,8 @@ if __name__ == "__main__":
     codes = []
     for (rel, path), mutations, test, tag in ((MD, MD_MUTATIONS, TEST, "[macro-read-md]"),
                                               (SIM, SIM_MUTATIONS, TEST, "[macro-read-md]"),
-                                              (NAR, NAR_MUTATIONS, NAR_TEST, "[native-acquire-readable]")):
+                                              (NAR, NAR_MUTATIONS, NAR_TEST, "[native-acquire-readable]"),
+                                              (CEC, CEC_MUTATIONS, CEC_TEST, "[compute-entry-class]")):
         chosen = [name for name in requested if name in mutations]
         if requested and not chosen:
             continue

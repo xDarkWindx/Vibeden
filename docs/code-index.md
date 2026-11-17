@@ -279,6 +279,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/macro_read_sim.h` | MD-0: `Tracker` e a simulação estatística; puro |
 | `src/video_core/macro_read_md.h` | MD: `Mechanism`, `AnswerRead`, notas; puro |
 | `src/video_core/macro_read_md_memory.h` | MD: geração e página do gerenciador |
+| `src/video_core/compute_entry_class.h`, `src/tests/video_core/compute_entry_class.cpp` | MD: efeito por método de compute |
 | `src/video_core/map_generation.h` | The mapping generation of one GPU address space (docs/gpu-contract-inventory.md 7.9.37, P1): a change scope that bumps on entry and on exit, and the reader protocol of every result kept from the page table |
 | `src/video_core/mesh_draw.h` | Task and mesh pipelines and draws (B4 step 7, docs/native-shader-gaps.md S15.44 and S15.48; S15-D15 in S15.37): |
 | `src/video_core/mesh_state.h` | The state a Switch 2 task or mesh program is translated with (B4, docs/native-shader-gaps.md S15.37 S15-B4, S15-D16 |
