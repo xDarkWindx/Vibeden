@@ -1847,21 +1847,6 @@ Parei por: fim da entrega (parte B).
 As recusas do Ocarina com `cut` (UP2UR e as demais, gráficas e de compute) estão resolvidas no lowering:
 `native-shader-gaps.md` S17.5. A caixa do codador ficou só com o item (B), a medida do custo no Bananza.
 
-### 15.55 Parecer do diff dos contadores de custo sobre `f66ede3` (revisor, 2026-11-15)
-
-**Veredito:** aprovado. [B] abertos: nenhum. Relato 15.53; não aprova o filtro nem a ausência de dreno.
-
-- **[D] CL-D22:** download zero não prova ausência de produtor pendente na trás ou fora do cache de buffers
-  (verificado: a consulta acontece depois do dreno e só conta suas cópias). Alternativa: usar a linha para escolher a
-  investigação; qualquer regra de pular dreno precisa provar ordenação/publicação e ter desenho próprio.
-- **Fora do diff:** nenhum defeito crítico novo. O retorno novo de `DownloadMemory` e a soma de bytes continuam
-  sendo calculados sem estatísticas; seu custo não é zero por definição, e a linha do dreno inclui a publicação de
-  `consumed`, como o relato declara (verificado nos corpos reais).
-
-**Rodou:** só leitura da classificação compartilhada, do dreno, das cópias e da linha. Conferido no relato: 16 casos,
-15 verdes, falha E2E preexistente; dois builds, três ordens; 3 novas mutações, 16 totais, controle sem E2E verde;
-MSVC-check 0. **Não rodou:** testes repetidos, MSVC/jogo/A-B; falta a medida do Bananza. Próximos ids: CL-B11/D23.
-
 ### 15.56 FE com `cut`: imagem certa (planejador de desempenho, 2026-11-16)
 
 Usuário, sobre a rodada de `12bc77a3` (`draw-path-plan.md` 25 e 25.1): FE com `cut`, imagem certa e 28 FPS na

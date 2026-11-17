@@ -1627,3 +1627,21 @@ inscrição, e os mutantes atingem sua ordem. CL-B9/B10 não reabrem.
 ordens, 16/16 mutações, MSVC-check 0 achados no relato 15.45. **Não rodou:** testes já relatados; MSVC/jogo/A-B
 (Windows). Checks documentais no registro desta entrega. Parecer anterior do diff: 15.41 no registro.
 
+
+<!-- moved from docs/gpu-produced-data-plan.md -->
+
+### 15.55 Parecer do diff dos contadores de custo sobre `f66ede3` (revisor, 2026-11-15)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Relato 15.53; não aprova o filtro nem a ausência de dreno.
+
+- **[D] CL-D22:** download zero não prova ausência de produtor pendente na trás ou fora do cache de buffers
+  (verificado: a consulta acontece depois do dreno e só conta suas cópias). Alternativa: usar a linha para escolher a
+  investigação; qualquer regra de pular dreno precisa provar ordenação/publicação e ter desenho próprio.
+- **Fora do diff:** nenhum defeito crítico novo. O retorno novo de `DownloadMemory` e a soma de bytes continuam
+  sendo calculados sem estatísticas; seu custo não é zero por definição, e a linha do dreno inclui a publicação de
+  `consumed`, como o relato declara (verificado nos corpos reais).
+
+**Rodou:** só leitura da classificação compartilhada, do dreno, das cópias e da linha. Conferido no relato: 16 casos,
+15 verdes, falha E2E preexistente; dois builds, três ordens; 3 novas mutações, 16 totais, controle sem E2E verde;
+MSVC-check 0. **Não rodou:** testes repetidos, MSVC/jogo/A-B; falta a medida do Bananza. Próximos ids: CL-B11/D23.
+
