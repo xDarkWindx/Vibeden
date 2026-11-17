@@ -79,4 +79,3 @@ tudo e fica mais lenta; para voltar, desfaça o nome.
 | `vibeden.ps1`, usabilidade | primeira execução no Windows (a nuvem não tem PowerShell): copiar o script para `vibeden-tools`; `status` com perfis numerados e as notas de cópia defasada e de perfis faltando; `run` mostra o commit e avisa de uma `EDEN_*` que o código não lê (testar com um nome errado; sem aviso nos perfis do exemplo); menu 4 aceita número; `deploy` com o emulador aberto recusa com mensagem clara | `validation-log.md`, 2026-11-10 |
 | M3, chave inválida | confirmar `LOG_CRITICAL` com o nome da chave antes do aborto em `BufferCache` e `SamplesStreamer` | `history/mechanical-lot-2026-11-10.md` M3.1 e Lote.1 |
 
-| Overlay com contexto da captura (`performance-roadmap.md` 0) | linhas vistas em `c2502df6`; falta ver as cinco inteiras depois do ajuste de altura, e que abre vazio | `validation-log.md` |
