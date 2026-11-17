@@ -31,6 +31,8 @@ namespace VideoCommon::MacroReadMd {
 
 using MacroReadSim::Reason;
 using MacroReadSim::Segment;
+using MacroReadSim::Source;
+using MacroReadSim::SourceCount;
 
 enum class Mode : std::uint8_t { Drain, Verify, Snapshot };
 
@@ -67,6 +69,14 @@ struct Totals {
     std::uint64_t differences_total{}; ///< gauge: the same, for the whole process
     std::uint64_t pages{};     ///< gauge: pages with a snapshot
     std::uint64_t replaced{};  ///< snapshots taken by another page
+    // Statistics only (counted while the mechanism publishes): the miss reason Unranged explained.
+    std::array<std::uint64_t, SourceCount> notes_by{};       ///< unranged notes and host waits, by source
+    std::array<std::uint64_t, SourceCount> unranged_by{};    ///< misses Unranged, by the source that dropped the snapshots
+    std::uint64_t unranged_both{};                           ///< of those, with a host wait and an unranged note since
+    std::array<std::uint64_t, SourceCount> stale_same{};      ///< the stale snapshot would have answered the drained words
+    std::array<std::uint64_t, SourceCount> stale_different{}; ///< it would have answered other words
+    std::uint64_t stale_missing{};  ///< a page read has no stale snapshot of this address space: nothing to compare
+    std::uint64_t stale_drains{};   ///< the stale snapshots would still miss for a later reason (dispatch, write, collision)
     Mode mode{Mode::Drain};
 };
 
@@ -104,7 +114,7 @@ public:
     void NoteUpload(Env& env, std::uint64_t address, std::uint32_t value, std::uint64_t position) {
         const auto device = Device(env, address);
         if ((address & 3) != 0 || !device) {
-            NoteUnranged(position);
+            NoteUnranged(position, Source::Untranslatable);
             return;
         }
         tracker.NoteUpload(*device, value, position);
@@ -118,7 +128,7 @@ public:
         for (std::uint64_t page = address >> kPageBits; page <= last >> kPageBits; ++page) {
             const auto device = Device(env, page << kPageBits);
             if (!device) {
-                NoteUnranged(position);
+                NoteUnranged(position, Source::Untranslatable);
                 return;
             }
             const std::uint64_t from = (std::max)(address, page << kPageBits);
@@ -127,15 +137,23 @@ public:
         }
         ++totals.writes;
     }
-    /// A writer whose range the front does not know, or a host-level wait: every snapshot is dropped.
-    void NoteUnranged(std::uint64_t position) {
+    /// A writer whose range the front does not know: every snapshot is dropped. `source`: who, for the statistics.
+    void NoteUnranged(std::uint64_t position, Source source = Source::Untagged) {
         tracker.NoteUnranged(position);
         ++totals.unranged;
+        if (publish) [[unlikely]] {
+            tracker.NoteUnrangedSource(source);
+            ++totals.notes_by[static_cast<std::size_t>(source)];
+        }
     }
     /// A host-level wait: every snapshot taken before it is dropped.
-    void NoteHostWait() {
+    void NoteHostWait(Source source = Source::Untagged) {
         tracker.NoteHostWait();
         ++totals.unranged;
+        if (publish) [[unlikely]] {
+            tracker.NoteHostWaitSource(source);
+            ++totals.notes_by[static_cast<std::size_t>(source)];
+        }
     }
     /// An entry to the compute engine: every snapshot is dropped in this stage.
     void NoteDispatch(std::uint64_t position) {
@@ -178,6 +196,17 @@ public:
             return {Action::Hit, reason};
         }
         return {reason == Reason::Forwardable ? Action::Forward : Action::Miss, reason};
+    }
+
+    /// Statistics only: what dropped the snapshots of a read decided Unranged, and what the stale snapshots would have
+    /// decided (Tracker::InvalidatedBy and ClassifyStale; `forward` as in Decide).
+    [[nodiscard]] MacroReadSim::Invalidation InvalidatedBy(const std::vector<Segment>& segments,
+                                                           std::uint64_t space) const {
+        return tracker.InvalidatedBy(segments, space);
+    }
+    [[nodiscard]] Reason DecideStale(const std::vector<Segment>& segments, std::uint64_t space,
+                                     std::uint32_t* forward) const {
+        return tracker.ClassifyStale(segments, space, forward);
     }
 
     /// docs/draw-path-plan.md 27 (C-3): whether a write noted to the 4-byte word at the GPU address `address` may not have
@@ -278,7 +307,9 @@ inline void NoteEngineEntry(Mechanism& mechanism, DrawPathStats::EngineClass eng
     if (engine == DrawPathStats::EngineClass::Compute) {
         mechanism.NoteDispatch(position);
     } else {
-        mechanism.NoteUnranged(position);
+        mechanism.NoteUnranged(position, engine == DrawPathStats::EngineClass::TwoD  ? Source::Engine2D
+                                         : engine == DrawPathStats::EngineClass::Dma ? Source::EngineDma
+                                                                                     : Source::EngineOther);
     }
 }
 
@@ -289,6 +320,33 @@ template <class Env>
 inline void NoteSemaphoreWrite(Mechanism& mechanism, Env& env, std::uint64_t address, std::uint64_t bytes,
                                std::uint64_t position) {
     mechanism.NoteWrite(env, address, bytes, position);
+}
+
+/// Statistics only, for a miss Unranged before its drain: counts its source and, when the stale snapshots would have
+/// answered (a hit or a forward), leaves their words in m.read_candidate and returns the source's index; SourceCount
+/// when there is nothing to compare (counted here). The snapshots are not touched.
+template <class Env>
+std::size_t StaleCandidate(Mechanism& m, Env& env, std::uint64_t address, std::size_t count, std::uint64_t space) {
+    const MacroReadSim::Invalidation cause = m.InvalidatedBy(m.read_segments, space);
+    const auto source = static_cast<std::size_t>(cause.source);
+    ++m.totals.unranged_by[source];
+    m.totals.unranged_both += cause.both ? 1 : 0;
+    if (!cause.complete) {
+        ++m.totals.stale_missing;
+        return SourceCount;
+    }
+    const Reason stale = m.DecideStale(m.read_segments, space, m.read_forward.data());
+    if (stale != Reason::Hit && stale != Reason::Forwardable) {
+        ++m.totals.stale_drains;
+        return SourceCount;
+    }
+    m.read_candidate.resize(count);
+    if (stale == Reason::Hit) {
+        env.ReadUnsafe(address, std::span<std::uint32_t>{m.read_candidate});
+    } else {
+        std::copy(m.read_forward.begin(), m.read_forward.end(), m.read_candidate.begin());
+    }
+    return source;
 }
 
 /// The read of docs/draw-path-plan.md 14, for the macro's memory_read callback. `mechanism` is null with the policy at
@@ -315,12 +373,21 @@ bool AnswerRead(Mechanism* mechanism, Env& env, std::uint64_t address, std::span
     const Decision decision = m.Decide(m.read_segments, space, m.read_forward.data());
     if (decision.action == Action::Miss) {
         ++m.totals.misses[static_cast<std::size_t>(decision.reason)];
+        // Statistics only: what the stale snapshots would have answered, taken before the drain as a hit would be.
+        std::size_t stale_source = SourceCount; // SourceCount: nothing to compare after the read
+        if (m.Publishes() && decision.reason == Reason::Unranged) [[unlikely]] {
+            stale_source = StaleCandidate(m, env, address, words.size(), space);
+        }
         // The snapshot is of the whole pages, as the caches hold them once the back is drained.
         env.Drain();
         env.FlushPages(address & ~std::uint64_t{0xfff}, ((address + words.size() * 4 + 0xfff) & ~std::uint64_t{0xfff}) -
                                                              (address & ~std::uint64_t{0xfff}));
         if (!env.ReadSafe(address, words)) {
             return false;
+        }
+        if (stale_source != SourceCount) [[unlikely]] {
+            const bool same = std::equal(words.begin(), words.end(), m.read_candidate.begin());
+            ++(same ? m.totals.stale_same : m.totals.stale_different)[stale_source];
         }
         m.Store(m.read_segments, env.Position(), space);
         return true;
@@ -367,6 +434,8 @@ struct Counters {
     std::atomic<std::uint64_t> uploads{}, writes{}, unranged{}, checks{}, differences{}, replaced{};
     std::atomic<std::uint64_t> differences_total{}, pages{}; ///< gauges
     std::atomic<std::uint8_t> mode{};                        ///< gauge: Mode of the running mechanism (Drain: none)
+    std::array<std::atomic<std::uint64_t>, SourceCount> notes_by{}, unranged_by{}, stale_same{}, stale_different{};
+    std::atomic<std::uint64_t> unranged_both{}, stale_missing{}, stale_drains{};
 };
 
 inline void Publish(Mechanism& mechanism, Counters& counters) {
@@ -389,6 +458,15 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     counters.differences_total.store(t.differences_total, std::memory_order_relaxed);
     counters.pages.store(t.pages, std::memory_order_relaxed);
     counters.mode.store(static_cast<std::uint8_t>(t.mode), std::memory_order_relaxed);
+    for (std::size_t source = 0; source < SourceCount; ++source) {
+        Add(counters.notes_by[source], t.notes_by[source]);
+        Add(counters.unranged_by[source], t.unranged_by[source]);
+        Add(counters.stale_same[source], t.stale_same[source]);
+        Add(counters.stale_different[source], t.stale_different[source]);
+    }
+    Add(counters.unranged_both, t.unranged_both);
+    Add(counters.stale_missing, t.stale_missing);
+    Add(counters.stale_drains, t.stale_drains);
 }
 
 [[nodiscard]] inline Totals TakeCounters(Counters& counters) {
@@ -411,6 +489,15 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     t.differences_total = counters.differences_total.load(std::memory_order_relaxed);
     t.pages = counters.pages.load(std::memory_order_relaxed);
     t.mode = static_cast<Mode>(counters.mode.load(std::memory_order_relaxed));
+    for (std::size_t source = 0; source < SourceCount; ++source) {
+        t.notes_by[source] = Take(counters.notes_by[source]);
+        t.unranged_by[source] = Take(counters.unranged_by[source]);
+        t.stale_same[source] = Take(counters.stale_same[source]);
+        t.stale_different[source] = Take(counters.stale_different[source]);
+    }
+    t.unranged_both = Take(counters.unranged_both);
+    t.stale_missing = Take(counters.stale_missing);
+    t.stale_drains = Take(counters.stale_drains);
     return t;
 }
 
@@ -442,6 +529,51 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
         line += "; verify: checks " + rate(t.checks) + ", reads with different words " + std::to_string(t.differences) +
                 " in the window and " + std::to_string(t.differences_total) + " in the process";
     }
+    return line;
+}
+
+[[nodiscard]] constexpr const char* SourceName(Source source) {
+    switch (source) {
+    case Source::HostWaitIdle: return "puller wait for idle";
+    case Source::HostWait3DIdle: return "3D wait_for_idle";
+    case Source::HostWaitListCut: return "command list sync";
+    case Source::Engine2D: return "2D engine";
+    case Source::EngineDma: return "DMA engine";
+    case Source::EngineOther: return "other engine";
+    case Source::Defer: return "deferred unranged call";
+    case Source::Unnoted3D: return "3D entry not noted";
+    case Source::Inline3D: return "3D launch_dma or inline_data";
+    case Source::Untranslatable: return "unaligned or untranslatable write";
+    case Source::Untagged: return "untagged";
+    case Source::Count: break;
+    }
+    return "?";
+}
+
+/// The second line of 14.3 (full level, group engine, right after FormatMacroMd): the miss reason "unranged writer or
+/// host wait since" by its source, and how many of those misses the stale snapshot would have answered right.
+[[nodiscard]] inline std::string FormatMacroMdCauses(const Totals& t, double seconds) {
+    using DrawPathStats::Fixed;
+    namespace Detail = DrawPathStats::Detail;
+    const auto rate = [&](std::uint64_t value) { return Fixed(Detail::PerSecond(value, seconds), 0) + "/s"; };
+    const auto by_source = [&](const auto& part) {
+        std::string text;
+        for (std::size_t source = 0; source < SourceCount; ++source) {
+            text += (source == 0 ? "" : ", ") + std::string{SourceName(static_cast<Source>(source))} + " " + part(source);
+        }
+        return text;
+    };
+    std::string line = "Macro memory reads by cause (MD, draw-path-plan 14.3; statistics only): unranged notes and host "
+                       "waits per s: ";
+    line += by_source([&](std::size_t s) { return rate(t.notes_by[s]); });
+    line += "; misses unranged writer or host wait since, by the latest that dropped the snapshot: ";
+    line += by_source([&](std::size_t s) { return rate(t.unranged_by[s]); });
+    line += "; of those with a host wait and an unranged note since " + rate(t.unranged_both);
+    line += "; the stale snapshot would have answered the same or different words: ";
+    line += by_source([&](std::size_t s) {
+        return rate(t.stale_same[s]) + " same " + rate(t.stale_different[s]) + " different";
+    });
+    line += "; no stale snapshot " + rate(t.stale_missing) + ", stale snapshot would still drain " + rate(t.stale_drains);
     return line;
 }
 

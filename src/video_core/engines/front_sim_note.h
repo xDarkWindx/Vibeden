@@ -82,8 +82,10 @@ struct MdSink {
     }
     void Report(std::uint64_t address, std::uint64_t position) { mechanism.NoteWrite(env, address, 16, position); }
     void Draw(std::uint64_t) {} // draws do not drop snapshots (14 item 5)
-    void Unranged(std::uint64_t position) { mechanism.NoteUnranged(position); }
-    void HostWait(std::uint64_t) { mechanism.NoteHostWait(); }
+    void Unranged(std::uint64_t position) {
+        mechanism.NoteUnranged(position, VideoCommon::MacroReadSim::Source::Inline3D);
+    }
+    void HostWait(std::uint64_t) { mechanism.NoteHostWait(VideoCommon::MacroReadSim::Source::HostWait3DIdle); }
 };
 
 template <class Env>

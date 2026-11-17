@@ -19,18 +19,18 @@ OUT = Path(os.environ.get("MACRO_READ_MUTANTS_OUT",
 HEADER = ROOT / "src/video_core/macro_read_sim.h"
 TEST = ROOT / "src/tests/video_core/macro_read_sim.cpp"
 
-UNRANGED_DISPATCH = ("        if (last_unranged > oldest) {\n            return Reason::Unranged;\n        }\n"
+UNRANGED_DISPATCH = ("        if (!stale && last_unranged > oldest) {\n            return Reason::Unranged;\n        }\n"
                      "        if (last_dispatch > oldest) {\n            return Reason::Dispatch;\n        }\n")
 SWAPPED = ("        if (last_dispatch > oldest) {\n            return Reason::Dispatch;\n        }\n"
-           "        if (last_unranged > oldest) {\n            return Reason::Unranged;\n        }\n")
+           "        if (!stale && last_unranged > oldest) {\n            return Reason::Unranged;\n        }\n")
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
     # Reason order.
     "order-dispatch-before-unranged": (UNRANGED_DISPATCH, SWAPPED),
     "order-written-before-collision": ("        if (collided) {\n            return Reason::Collision;", "        if (collided && !reported) {\n            return Reason::Collision;"),
-    "order-unaligned-before-unranged": ("        if (last_unranged > oldest) {\n            return Reason::Unranged;\n        }\n",
-                                        "        if ((segments[0].address & 3) != 0) {\n            return Reason::Collision;\n        }\n        if (last_unranged > oldest) {\n            return Reason::Unranged;\n        }\n"),
+    "order-unaligned-before-unranged": ("        if (!stale && last_unranged > oldest) {\n            return Reason::Unranged;\n        }\n",
+                                        "        if ((segments[0].address & 3) != 0) {\n            return Reason::Collision;\n        }\n        if (!stale && last_unranged > oldest) {\n            return Reason::Unranged;\n        }\n"),
     "unaligned-not-unknown": ("            if ((segment.address & 3) != 0) {", "            if (false) {"),
     # Re-snapshot.
     "no-resnapshot-on-a-miss": ("        } else if (word_count != 0) {\n            tracker.Snapshot(segment, position, 0);\n        }",
@@ -63,7 +63,7 @@ MUTATIONS = {
                               "(last_draw > oldest ? 1 : 0) + (last_deferred > oldest ? 2 : 0)"),
     "forwardable-counted-with-the-hits": ("            ++totals.forwardable_by[since];", "            ++totals.hit_by[since];"),
     # Positions: strictly greater.
-    "position-unranged-ge": ("if (last_unranged > oldest) {", "if (last_unranged >= oldest) {"),
+    "position-unranged-ge": ("if (!stale && last_unranged > oldest) {", "if (!stale && last_unranged >= oldest) {"),
     "position-dispatch-ge": ("if (last_dispatch > oldest) {", "if (last_dispatch >= oldest) {"),
     "position-cell-lt": ("cell.position <= snapshot", "cell.position < snapshot"),
     "position-draw-ge": ("(last_draw > oldest ? 2 : 0)", "(last_draw >= oldest ? 2 : 0)"),
@@ -79,6 +79,17 @@ MUTATIONS = {
     "line-words-each-inverted": ("Detail::Ratio(t.words, t.reads)", "Detail::Ratio(t.reads, t.words)"),
     "publish-forgets-reports": ("    Add(counters.reports, t.reports);\n", ""),
 }
+
+# The Tracker's statistics of the miss reason Unranged (docs/draw-path-plan.md 14.3), checked by its own case here.
+MUTATIONS.update({
+    "cause-complete-ignores-the-space": ("if (cell == nullptr || cell->space != space) {\n                    result.complete = false;",
+                                         "if (cell == nullptr || (cell->space != space && cell->taken && !cell->taken)) {\n                    result.complete = false;"),
+    "cause-reset-keeps-the-sources": ("        last_unranged_source = last_host_source = Source::Untagged;\n", ""),
+    "cause-host-wins-only-alone": ("result.source = host ? last_host_source : unranged ? last_unranged_source : Source::Untagged;",
+                                   "result.source = host && !unranged ? last_host_source : unranged ? last_unranged_source : Source::Untagged;"),
+    "ceiling-stale-ignores-the-dispatch": ("        if (last_dispatch > oldest) {\n            return Reason::Dispatch;",
+                                           "        if (!stale && last_dispatch > oldest) {\n            return Reason::Dispatch;"),
+})
 
 
 if __name__ == "__main__":

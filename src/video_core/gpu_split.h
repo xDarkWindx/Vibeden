@@ -116,7 +116,7 @@ public:
     void DeferUnranged(const Func& func) {
         Defer(func);
         if (macro_md != nullptr) [[unlikely]] {
-            macro_md->NoteUnranged(write_position);
+            macro_md->NoteUnranged(write_position, MacroReadSim::Source::Defer);
         }
     }
     template <typename Func>
@@ -154,13 +154,14 @@ public:
     /// writer without a range. Called after the entry was sent. Front only.
     void NoteUnnoted3DEntry() {
         if (macro_md != nullptr) [[unlikely]] {
-            macro_md->NoteUnranged(write_position);
+            macro_md->NoteUnranged(write_position, MacroReadSim::Source::Unnoted3D);
         }
     }
-    /// MD: a host-level wait on the front (the puller's WaitForIdle): the snapshots taken before it are dropped.
-    void NoteHostWait() {
+    /// MD: a host-level wait on the front (the puller's WaitForIdle, a list cut): the snapshots taken before it are
+    /// dropped. `source`: who, for the statistics.
+    void NoteHostWait(MacroReadSim::Source source) {
         if (macro_md != nullptr) [[unlikely]] {
-            macro_md->NoteHostWait();
+            macro_md->NoteHostWait(source);
         }
     }
     void Publish();
@@ -175,7 +176,7 @@ public:
         if (active) {
             cut_target = write_position;
             ++list_cut_epoch;
-            NoteHostWait(); // MD: a host-level wait makes the GPU's writes visible
+            NoteHostWait(MacroReadSim::Source::HostWaitListCut); // MD: a host-level wait makes the GPU's writes visible
         }
     }
     /// docs/gpu-produced-data-plan.md 15.59 (LW-1): the cut epoch, the number of cuts noted (and of starts and stops of

@@ -52,6 +52,32 @@ enum class QueuedWrite : std::uint8_t {
     Maybe, ///< the word's cell holds another word above the consumed position: a write to ours may hide under it
 };
 
+/// Statistics only (docs/draw-path-plan.md 14.3, the miss reason "unranged writer or host wait since"): which note dropped
+/// the snapshots. Kept by the Tracker only when its owner asks (Mechanism with statistics on); Untagged is the default of a
+/// note that names none (the MD-0 simulation, tests), so a production caller left untagged shows in the line.
+enum class Source : std::uint8_t {
+    HostWaitIdle,    ///< the puller's WaitForIdle
+    HostWait3DIdle,  ///< the 3D engine's wait_for_idle
+    HostWaitListCut, ///< a command list entry with the sync bit (GpuSplit::NoteListCut)
+    Engine2D,        ///< an entry to the 2D engine (NoteEngineEntry)
+    EngineDma,       ///< an entry to the DMA engine
+    EngineOther,     ///< an entry to another engine (inline to memory, or one the front does not know)
+    Defer,           ///< GpuSplit::DeferUnranged
+    Unnoted3D,       ///< GpuSplit::NoteUnnoted3DEntry
+    Inline3D,        ///< the 3D launch_dma / inline_data
+    Untranslatable,  ///< an upload or write that is unaligned or does not translate
+    Untagged,
+    Count,
+};
+inline constexpr std::size_t SourceCount = static_cast<std::size_t>(Source::Count);
+
+/// What dropped the snapshots of a read missed as Unranged (Tracker::InvalidatedBy).
+struct Invalidation {
+    Source source{Source::Untagged}; ///< the latest host wait newer than a snapshot's epoch, else the latest unranged note
+    bool both{};                     ///< a host wait AND an unranged note newer than the snapshots
+    bool complete{};                 ///< every page read has a snapshot of this address space (a stale one may be used)
+};
+
 /// `words` 4-byte words at `address` (in the address space of the caller: GPU addresses for the simulation, device
 /// addresses for the MD mechanism of macro_read_md.h).
 struct Segment {
@@ -91,12 +117,60 @@ public:
     void NoteHostWait() {
         ++host_epoch;
     }
+    /// Statistics only: the source of the unranged note or host wait just noted (call right after it).
+    void NoteUnrangedSource(Source source) {
+        last_unranged_source = source;
+    }
+    void NoteHostWaitSource(Source source) {
+        last_host_source = source;
+    }
+
+    /// Statistics only, for a read Classify called Unranged: which note dropped its snapshots. A host wait newer than a
+    /// page's epoch wins over an unranged note newer than the oldest snapshot; with both, `both`. Pages without a snapshot
+    /// of `space` are skipped (they leave `complete` false).
+    [[nodiscard]] Invalidation InvalidatedBy(const std::vector<Segment>& segments, std::uint64_t space) const {
+        Invalidation result{Source::Untagged, false, true};
+        bool host = false;
+        std::uint64_t oldest = ~std::uint64_t{0};
+        for (const Segment& segment : segments) {
+            if (segment.words == 0) {
+                continue;
+            }
+            const std::uint64_t last_page = (segment.address + segment.words * 4 - 1) >> 12;
+            for (std::uint64_t page = segment.address >> 12; page <= last_page; ++page) {
+                const PageCell* cell = Find(page);
+                if (cell == nullptr || cell->space != space) {
+                    result.complete = false;
+                    continue;
+                }
+                host = host || cell->host_epoch != host_epoch;
+                oldest = (std::min)(oldest, cell->position);
+            }
+        }
+        const bool unranged = oldest != ~std::uint64_t{0} && last_unranged > oldest;
+        result.both = host && unranged;
+        result.source = host ? last_host_source : unranged ? last_unranged_source : Source::Untagged;
+        return result;
+    }
 
     /// The first reason that holds for reading `segments` through the address space `space`. `oldest` comes in as the
     /// position now and leaves as the oldest snapshot among the pages read. On Forwardable, `forward` (when not null,
     /// room for every word of the segments) has the value of the newest upload of each word.
     [[nodiscard]] Reason Classify(const std::vector<Segment>& segments, std::uint64_t space, std::uint64_t& oldest,
                                   std::uint32_t* forward) const {
+        return ClassifyAs(segments, space, oldest, forward, false);
+    }
+    /// Statistics only: Classify as if no unranged note and no host wait had been noted (the stale snapshots kept), for
+    /// the ceiling of the reason Unranged. Never decides a read.
+    [[nodiscard]] Reason ClassifyStale(const std::vector<Segment>& segments, std::uint64_t space,
+                                       std::uint32_t* forward) const {
+        std::uint64_t oldest = 0;
+        return ClassifyAs(segments, space, oldest, forward, true);
+    }
+
+private:
+    [[nodiscard]] Reason ClassifyAs(const std::vector<Segment>& segments, std::uint64_t space, std::uint64_t& oldest,
+                                    std::uint32_t* forward, bool stale) const {
         std::uint64_t total = 0;
         std::uint64_t snapshot_oldest = ~std::uint64_t{0};
         for (const Segment& segment : segments) {
@@ -113,7 +187,7 @@ public:
                 if (cell->space != space) {
                     return Reason::Generation;
                 }
-                if (cell->host_epoch != host_epoch) {
+                if (!stale && cell->host_epoch != host_epoch) {
                     return Reason::Unranged;
                 }
                 snapshot_oldest = (std::min)(snapshot_oldest, cell->position);
@@ -123,7 +197,7 @@ public:
             return Reason::Hit; // nothing is read: no rule could ask for a drain
         }
         oldest = snapshot_oldest;
-        if (last_unranged > oldest) {
+        if (!stale && last_unranged > oldest) {
             return Reason::Unranged;
         }
         if (last_dispatch > oldest) {
@@ -165,6 +239,7 @@ public:
         return uploaded == total ? Reason::Forwardable : Reason::Hit;
     }
 
+public:
     /// docs/draw-path-plan.md 27 (C-3): whether a write noted to the 4-byte word at `address` may not have run yet, given
     /// `consumed`, a position the back has executed up to (GpuSplit::ConsumedNow). Why "cell position <= consumed" means
     /// every older note of the slot ran: the notes come in the order of their positions, which only grow, and a note
@@ -215,6 +290,7 @@ public:
         replaced = 0;
         last_dispatch = last_unranged = 0;
         host_epoch = 0;
+        last_unranged_source = last_host_source = Source::Untagged;
     }
     /// Pages with a snapshot now (gauge).
     [[nodiscard]] std::uint64_t Used() const {
@@ -257,6 +333,7 @@ private:
     std::uint64_t replaced{};
     std::uint64_t last_dispatch{}, last_unranged{};
     std::uint64_t host_epoch{}; ///< host waits so far; a snapshot keeps the count it was taken under
+    Source last_unranged_source{Source::Untagged}, last_host_source{Source::Untagged}; ///< statistics only
 };
 
 /// What one window counted (plain integers on the front; the published form is MacroReadCounters).

@@ -1211,7 +1211,21 @@ TEST_CASE("BackStats levels: the macro memory reads line of the MD mechanism pri
     shared.macro_md.differences.store(4);
     shared.macro_md.differences_total.store(9);
     shared.macro_md.mode.store(static_cast<std::uint8_t>(D::Mode::Verify));
+    shared.macro_md.notes_by[static_cast<size_t>(D::Source::HostWaitListCut)].store(600);
+    shared.macro_md.unranged_by[static_cast<size_t>(D::Source::HostWaitListCut)].store(140);
+    shared.macro_md.stale_same[static_cast<size_t>(D::Source::HostWaitListCut)].store(120);
+    shared.macro_md.stale_different[static_cast<size_t>(D::Source::HostWaitListCut)].store(20);
+    shared.macro_md.stale_missing.store(30);
     std::vector<std::string> lines = Window();
+    {
+        const std::string causes = Find(lines, "Macro memory reads by cause (MD,");
+        CHECK(causes.find('\n') == std::string::npos);
+        CHECK(Contains(causes, "waits per s: puller wait for idle 0/s, 3D wait_for_idle 0/s, command list sync 60/s,"));
+        CHECK(Contains(causes, "by the latest that dropped the snapshot: puller wait for idle 0/s, 3D wait_for_idle 0/s, command list sync 14/s,"));
+        CHECK(Contains(causes, "command list sync 12/s same 2/s different"));
+        CHECK(Contains(causes, "; no stale snapshot 3/s, stale snapshot would still drain 0/s"));
+        CHECK(shared.macro_md.stale_same[static_cast<size_t>(D::Source::HostWaitListCut)].load() == 0);
+    }
     std::string line = Find(lines, "Macro memory reads (MD,");
     REQUIRE_FALSE(line.empty());
     size_t position = 0;
@@ -1229,6 +1243,14 @@ TEST_CASE("BackStats levels: the macro memory reads line of the MD mechanism pri
     CHECK(std::abs(std::stoi(rates[3]) - 60) <= 1);
     CHECK(Contains(line, "snapshot pages 12 "));
     CHECK(Contains(line, "reads with different words 4 in the window and 9 in the process"));
+    { // The miss reason unranged explained: the line right after, same group and level, its window taken with it.
+        size_t md = 0;
+        while (md < lines.size() && lines[md] != line) {
+            ++md;
+        }
+        REQUIRE(md + 1 < lines.size());
+        CHECK(lines[md + 1].rfind("Macro memory reads by cause (MD, draw-path-plan 14.3; statistics only): ", 0) == 0);
+    }
     // The window took the window counters; the gauges stay.
     CHECK(shared.macro_md.reads.load() == 0);
     CHECK(shared.macro_md.differences.load() == 0);
@@ -1243,15 +1265,23 @@ TEST_CASE("BackStats levels: the macro memory reads line of the MD mechanism pri
         NewGame(value);
         shared.macro_md.reads.store(10);
         shared.macro_md.mode.store(static_cast<std::uint8_t>(D::Mode::Snapshot));
-        CHECK_FALSE(Has(Window(), "Macro memory reads (MD,"));
+        shared.macro_md.notes_by[0].store(10);
+        const std::vector<std::string> out = Window();
+        CHECK_FALSE(Has(out, "Macro memory reads (MD,"));
+        CHECK_FALSE(Has(out, "Macro memory reads by cause (MD,"));
+        CHECK(shared.macro_md.notes_by[0].load() == 0);
         CHECK(shared.macro_md.reads.load() == 0);
     }
     NewGame("1,engine");
     shared.macro_md.mode.store(static_cast<std::uint8_t>(D::Mode::Snapshot));
     CHECK(Has(Window(), "Macro memory reads (MD,"));
-    // The mechanism is gone (the split stopped): the line goes with it.
+    // The mechanism is gone (the split stopped): the lines go with it.
     shared.macro_md.mode.store(0);
-    CHECK_FALSE(Has(Window(), "Macro memory reads (MD,"));
+    {
+        const std::vector<std::string> out = Window();
+        CHECK_FALSE(Has(out, "Macro memory reads (MD,"));
+        CHECK_FALSE(Has(out, "Macro memory reads by cause (MD,"));
+    }
     NewGame("3");
     shared.macro_md.pages.store(0);
     shared.macro_md.differences_total.store(0);

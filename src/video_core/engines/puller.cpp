@@ -561,7 +561,8 @@ void Puller::CallPullerMethod(DmaPusher& dma_pusher, const MethodCall& method_ca
         break;
     case BufferMethods::WaitForIdle:
         OnBack([rasterizer = dma_pusher.rasterizer] { rasterizer->WaitForIdle(); });
-        VideoCommon::GpuSplit::Get().NoteHostWait(); // MD: a host-level wait (14.3)
+        VideoCommon::GpuSplit::Get().NoteHostWait(
+            VideoCommon::MacroReadSim::Source::HostWaitIdle); // MD: a host-level wait (14.3)
         break;
     case BufferMethods::SemaphoreOperation: {
         ProcessSemaphoreTriggerMethod(dma_pusher);

@@ -631,6 +631,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         // either way, so a line out of the level leaves no residue.
         if (const auto md = MacroReadMd::TakeCounters(shared.macro_md); md.mode != MacroReadMd::Mode::Drain) {
             STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMd(md, seconds));
+            // The miss reason "unranged writer or host wait since" by its source, and its ceiling (statistics only).
+            STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMdCauses(md, seconds));
         }
     }
 

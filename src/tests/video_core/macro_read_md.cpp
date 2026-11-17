@@ -205,8 +205,8 @@ public:
 struct Front {
     Model model;
     Md::Mechanism mech;
-    explicit Front(Mode mode, std::size_t write_cells = 1 << 10, std::size_t page_cells = 1 << 6)
-        : mech(mode, false, write_cells, page_cells) {}
+    explicit Front(Mode mode, std::size_t write_cells = 1 << 10, std::size_t page_cells = 1 << 6, bool publish = false)
+        : mech(mode, publish, write_cells, page_cells) {}
 
     void Upload(std::uint64_t gpu, Word value) {
         model.Send({Model::Entry::Store, gpu, value, 0});
@@ -1140,4 +1140,388 @@ TEST_CASE("Macro read md: the mechanism looks up a queued write by the device ad
     f.Unranged(3, 2); // 103
     CHECK(f.mech.LastDispatch() == 102);
     CHECK(f.mech.LastUnranged() == 103);
+}
+
+// ---- The miss reason "unranged writer or host wait since" explained (statistics only) ----
+
+namespace {
+using M::Source;
+constexpr std::size_t Of(Source source) {
+    return static_cast<std::size_t>(source);
+}
+/// A mechanism that publishes (statistics on), with a snapshot of the first 8 words of page 1 at position 100.
+Front Stats(Mode mode = Mode::Snapshot) {
+    Front f(mode, 1 << 10, 1 << 6, true);
+    f.ReadWords(Gpu(1), 8);
+    f.model.calls = {};
+    (void)f.mech.Take();
+    return f;
+}
+/// The miss Unranged of a read of the 8 words of page 1, after the notes the caller made.
+void MissUnranged(Front& f) {
+    std::vector<Word> words(8);
+    CHECK(f.Read(Gpu(1), words));
+    CHECK(f.model.calls.drains == 1);
+    CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Unranged)] == 1);
+}
+std::uint64_t Sum(const std::array<std::uint64_t, M::SourceCount>& by) {
+    std::uint64_t total = 0;
+    for (const std::uint64_t value : by) {
+        total += value;
+    }
+    return total;
+}
+} // namespace
+
+TEST_CASE("Macro read md causes: each note counts its source with statistics on, none with them off", "[macro-read-md]") {
+    using Engine = VideoCommon::DrawPathStats::EngineClass;
+    for (const bool publish : {true, false}) {
+        INFO(publish);
+        Front f(Mode::Snapshot, 1 << 10, 1 << 6, publish);
+        Md::NoteEngineEntry(f.mech, Engine::TwoD, 101);
+        Md::NoteEngineEntry(f.mech, Engine::Dma, 102);
+        Md::NoteEngineEntry(f.mech, Engine::Dma, 103);
+        Md::NoteEngineEntry(f.mech, Engine::Other, 104);
+        Md::NoteEngineEntry(f.mech, Engine::Unknown, 105);
+        Md::NoteEngineEntry(f.mech, Engine::Compute, 106); // a dispatch: not unranged
+        Md::NoteEngineEntry(f.mech, Engine::Maxwell3D, 107);
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        f.mech.NoteHostWait(Source::HostWaitListCut);
+        f.mech.NoteHostWait(Source::HostWaitListCut);
+        f.mech.NoteHostWait(Source::HostWait3DIdle);
+        f.mech.NoteUnranged(108, Source::Defer);
+        f.mech.NoteUnranged(109, Source::Unnoted3D);
+        f.mech.NoteUnranged(110, Source::Inline3D);
+        f.mech.NoteUnranged(111);
+        f.mech.NoteUpload(f.model, Gpu(1, 2), 5, 112);   // unaligned
+        f.model.Unmap(2);
+        f.mech.NoteUpload(f.model, Gpu(2, 4), 5, 113);   // does not translate
+        f.mech.NoteWrite(f.model, Gpu(2, 0), 16, 114);   // does not translate
+        const auto& by = f.mech.totals.notes_by;
+        CHECK(f.mech.totals.unranged == 16); // the merged counter is as before, statistics or not
+        if (!publish) {
+            CHECK(Sum(by) == 0);
+            continue;
+        }
+        CHECK(by[Of(Source::Engine2D)] == 1);
+        CHECK(by[Of(Source::EngineDma)] == 2);
+        CHECK(by[Of(Source::EngineOther)] == 2);
+        CHECK(by[Of(Source::HostWaitIdle)] == 1);
+        CHECK(by[Of(Source::HostWaitListCut)] == 2);
+        CHECK(by[Of(Source::HostWait3DIdle)] == 1);
+        CHECK(by[Of(Source::Defer)] == 1);
+        CHECK(by[Of(Source::Unnoted3D)] == 1);
+        CHECK(by[Of(Source::Inline3D)] == 1);
+        CHECK(by[Of(Source::Untagged)] == 1);
+        CHECK(by[Of(Source::Untranslatable)] == 3);
+        CHECK(Sum(by) == f.mech.totals.unranged);
+    }
+}
+
+TEST_CASE("Macro read md causes: a miss is attributed to the latest note that dropped its snapshot, a host wait first",
+          "[macro-read-md]") {
+    using Engine = VideoCommon::DrawPathStats::EngineClass;
+    const auto cause = [](Front& f) {
+        MissUnranged(f);
+        const auto& by = f.mech.totals.unranged_by;
+        CHECK(Sum(by) == 1);
+        return static_cast<Source>(std::find(by.begin(), by.end(), 1u) - by.begin());
+    };
+    {   // An unranged note alone: its source, kept per engine class.
+        for (const auto& [engine, source] : {std::pair{Engine::TwoD, Source::Engine2D}, std::pair{Engine::Dma, Source::EngineDma},
+                                             std::pair{Engine::Unknown, Source::EngineOther}}) {
+            Front f = Stats();
+            f.model.SendNothing();
+            Md::NoteEngineEntry(f.mech, engine, f.model.position);
+            CHECK(cause(f) == source);
+            CHECK(f.mech.totals.unranged_both == 0);
+        }
+    }
+    {   // A host wait alone (no entry: the position did not move).
+        Front f = Stats();
+        f.mech.NoteHostWait(Source::HostWaitListCut);
+        CHECK(cause(f) == Source::HostWaitListCut);
+        CHECK(f.mech.totals.unranged_both == 0);
+    }
+    {   // Two host waits: the latest.
+        Front f = Stats();
+        f.mech.NoteHostWait(Source::HostWaitListCut);
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        CHECK(cause(f) == Source::HostWaitIdle);
+    }
+    {   // Two unranged notes: the latest.
+        Front f = Stats();
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, Source::Inline3D);
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, Source::Defer);
+        CHECK(cause(f) == Source::Defer);
+    }
+    for (const bool wait_first : {true, false}) {
+        INFO(wait_first);
+        // Both since the snapshot, in either order: the host wait is counted, and "both".
+        Front f = Stats();
+        if (wait_first) {
+            f.mech.NoteHostWait(Source::HostWaitIdle);
+        }
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, Source::Defer);
+        if (!wait_first) {
+            f.mech.NoteHostWait(Source::HostWaitIdle);
+        }
+        CHECK(cause(f) == Source::HostWaitIdle);
+        CHECK(f.mech.totals.unranged_both == 1);
+    }
+    {   // An unranged note at the snapshot's position was drained by it: only the host wait is since.
+        Front f = Stats();
+        f.mech.NoteUnranged(f.model.position, Source::Defer);
+        f.mech.NoteHostWait(Source::HostWaitListCut);
+        CHECK(cause(f) == Source::HostWaitListCut);
+        CHECK(f.mech.totals.unranged_both == 0);
+    }
+    {   // The merged reason counts the same with the attribution.
+        Front f = Stats();
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        MissUnranged(f);
+        CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Unranged)] == Sum(f.mech.totals.unranged_by));
+    }
+}
+
+TEST_CASE("Macro read md causes: the stale snapshot is compared with the drained words, before the drain",
+          "[macro-read-md]") {
+    const auto ceiling = [](const Front& f, Source source) {
+        return std::pair{f.mech.totals.stale_same[Of(source)], f.mech.totals.stale_different[Of(source)]};
+    };
+    {   // Nothing changed the words: the drop was not needed for this read.
+        Front f = Stats();
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, Source::Engine2D);
+        MissUnranged(f);
+        CHECK(ceiling(f, Source::Engine2D) == std::pair<std::uint64_t, std::uint64_t>{1, 0});
+        CHECK(f.model.calls.read_unsafe == 1); // the stale hit's read
+        CHECK(f.mech.totals.stale_missing + f.mech.totals.stale_drains == 0);
+    }
+    {   // The unranged writer changed a word read: it lands at the drain, after the stale words were taken.
+        Front f = Stats();
+        f.model.Send({Model::Entry::Store, Gpu(1, 12), 0xdead, 0});
+        f.mech.NoteUnranged(f.model.position, Source::Defer);
+        const auto words = f.ReadWords(Gpu(1), 8);
+        CHECK(words[3] == 0xdead);
+        CHECK(ceiling(f, Source::Defer) == std::pair<std::uint64_t, std::uint64_t>{0, 1});
+    }
+    {   // A shader write made visible by a host wait: different, under the wait's source.
+        Front f = Stats();
+        f.model.Send({Model::Entry::Store, Gpu(1, 0), 0xbeef, 0});
+        f.mech.NoteHostWait(Source::HostWaitListCut);
+        MissUnranged(f);
+        CHECK(ceiling(f, Source::HostWaitListCut) == std::pair<std::uint64_t, std::uint64_t>{0, 1});
+    }
+    {   // A write outside the words read: same.
+        Front f = Stats();
+        f.model.Send({Model::Entry::Store, Gpu(1, 0x100), 0xbeef, 0});
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        MissUnranged(f);
+        CHECK(ceiling(f, Source::HostWaitIdle) == std::pair<std::uint64_t, std::uint64_t>{1, 0});
+    }
+    {   // The stale snapshots would have forwarded the uploads: the forward is the stale answer, not the memory.
+        for (const bool right : {true, false}) {
+            INFO(right);
+            Front f = Stats();
+            for (std::uint64_t word = 0; word < 8; ++word) {
+                f.Upload(Gpu(1, word * 4), 0x500 + static_cast<Word>(word));
+            }
+            if (!right) { // an unranged writer that lands after the uploads, on a word read
+                f.model.Send({Model::Entry::Store, Gpu(1, 4), 0x77, 0});
+            } else {
+                f.model.SendNothing();
+            }
+            f.mech.NoteUnranged(f.model.position, Source::Inline3D);
+            MissUnranged(f);
+            CHECK(f.model.calls.read_unsafe == 0);
+            CHECK(ceiling(f, Source::Inline3D) ==
+                  (right ? std::pair<std::uint64_t, std::uint64_t>{1, 0} : std::pair<std::uint64_t, std::uint64_t>{0, 1}));
+        }
+    }
+    {   // A page read without a stale snapshot: nothing to compare (the first page's wait decided the reason).
+        Front f = Stats();
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        std::vector<Word> across(4);
+        CHECK(f.Read(Gpu(1, PageBytes - 8), across));
+        CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::Unranged)] == 1);
+        CHECK(f.mech.totals.unranged_by[Of(Source::HostWaitIdle)] == 1);
+        CHECK(f.mech.totals.stale_missing == 1);
+        CHECK(ceiling(f, Source::HostWaitIdle) == std::pair<std::uint64_t, std::uint64_t>{0, 0});
+        CHECK(f.model.calls.read_unsafe == 0);
+    }
+    {   // The stale snapshots would still miss for a later reason (a dispatch since): counted apart, not compared.
+        Front f = Stats();
+        f.Dispatch(5, 1);
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, Source::Defer);
+        MissUnranged(f);
+        CHECK(f.mech.totals.stale_drains == 1);
+        CHECK(ceiling(f, Source::Defer) == std::pair<std::uint64_t, std::uint64_t>{0, 0});
+        CHECK(f.model.calls.read_unsafe == 0);
+    }
+    {   // Other reasons are not explained: no attribution and no comparison.
+        Front f = Stats();
+        f.Dispatch(5, 1);
+        std::vector<Word> words(8);
+        CHECK(f.Read(Gpu(1), words));
+        CHECK(Sum(f.mech.totals.unranged_by) == 0);
+        CHECK(f.model.calls.read_unsafe == 0);
+    }
+    {   // The comparison does not keep the stale snapshot: the miss takes a new one, and the next read is a hit.
+        Front f = Stats();
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        MissUnranged(f);
+        f.model.calls = {};
+        f.ReadWords(Gpu(1), 8);
+        CHECK(f.model.calls.drains == 0);
+    }
+}
+
+TEST_CASE("Macro read md causes: with statistics off nothing is attributed or compared", "[macro-read-md]") {
+    Front f(Mode::Snapshot); // does not publish
+    f.ReadWords(Gpu(1), 8);
+    f.model.calls = {};
+    f.model.Send({Model::Entry::Store, Gpu(1, 12), 0xdead, 0});
+    f.mech.NoteUnranged(f.model.position, Source::Defer);
+    MissUnranged(f);
+    CHECK(f.model.calls.read_unsafe == 0); // no stale read: the miss path is the one of before
+    CHECK(f.model.calls.read_safe == 1);
+    CHECK(Sum(f.mech.totals.unranged_by) == 0);
+    CHECK(Sum(f.mech.totals.stale_same) + Sum(f.mech.totals.stale_different) == 0);
+    CHECK(f.mech.totals.stale_missing + f.mech.totals.stale_drains + f.mech.totals.unranged_both == 0);
+}
+
+TEST_CASE("Macro read md causes: statistics on and off answer and decide the same over random sequences",
+          "[macro-read-md]") {
+    std::uint64_t explained = 0, same = 0, different = 0;
+    for (std::uint64_t seed = 1; seed <= 150; ++seed) {
+        std::vector<std::vector<Word>> answers[2];
+        Md::Totals totals[2];
+        int drains[2]{};
+        for (int run = 0; run < 2; ++run) {
+            std::mt19937_64 rng{seed};
+            const bool tiny = seed % 4 == 0;
+            Front f(seed % 3 == 0 ? Mode::Verify : Mode::Snapshot, tiny ? 16 : 1 << 10, tiny ? 4 : 1 << 6, run == 1);
+            for (int step = 0; step < 300; ++step) {
+                const auto page = rng() % PageCount;
+                const auto address = Gpu(page, (rng() % 6) * 4);
+                switch (rng() % 12) {
+                case 0: case 1:
+                    f.Upload(address, static_cast<Word>(rng()));
+                    break;
+                case 2:
+                    f.Report(address & ~15ull, 16);
+                    break;
+                case 3:
+                    f.Dispatch(page, rng());
+                    break;
+                case 4: { // an unranged writer that may write nothing the reads see, with a source
+                    const auto source = static_cast<Source>(rng() % M::SourceCount);
+                    if (rng() % 2 == 0) {
+                        f.model.Send({Model::Entry::Store, address, static_cast<Word>(rng()), 0});
+                    } else {
+                        f.model.SendNothing();
+                    }
+                    f.mech.NoteUnranged(f.model.position, source);
+                    break;
+                }
+                case 5: // a host wait, with or without a shader write before it
+                    if (rng() % 2 == 0) {
+                        f.model.Send({Model::Entry::Store, address, static_cast<Word>(rng()), 0});
+                    }
+                    f.mech.NoteHostWait(rng() % 2 == 0 ? Source::HostWaitListCut : Source::HostWaitIdle);
+                    break;
+                case 6:
+                    f.Draw();
+                    break;
+                default: {
+                    const auto count = 1 + rng() % 6;
+                    const auto at = rng() % 4 == 0 ? Gpu(page % (PageCount - 1), PageBytes - 8) : address;
+                    const auto expected = f.model.Expected(at, count);
+                    auto got = f.ReadWords(at, count);
+                    REQUIRE(got == expected);
+                    answers[run].push_back(std::move(got));
+                    break;
+                }
+                }
+            }
+            drains[run] = f.model.calls.drains;
+            totals[run] = f.mech.Take();
+        }
+        CHECK(answers[0] == answers[1]);
+        CHECK(drains[0] == drains[1]);
+        CHECK(totals[0].hits == totals[1].hits);
+        CHECK(totals[0].forwards == totals[1].forwards);
+        CHECK(totals[0].misses == totals[1].misses);
+        CHECK(totals[0].unranged == totals[1].unranged);
+        CHECK(totals[0].differences == 0);
+        CHECK(totals[1].differences == 0);
+        // Off: nothing explained. On: every miss Unranged has one source and one outcome.
+        CHECK(Sum(totals[0].unranged_by) + Sum(totals[0].notes_by) == 0);
+        const auto& on = totals[1];
+        const auto unranged = on.misses[static_cast<std::size_t>(Reason::Unranged)];
+        CHECK(Sum(on.unranged_by) == unranged);
+        CHECK(Sum(on.stale_same) + Sum(on.stale_different) + on.stale_missing + on.stale_drains == unranged);
+        CHECK(Sum(on.notes_by) == on.unranged);
+        CHECK((on.unranged_by[Of(Source::Untagged)] == 0 || on.notes_by[Of(Source::Untagged)] != 0));
+        explained += unranged;
+        same += Sum(on.stale_same);
+        different += Sum(on.stale_different);
+    }
+    // The sequences reach both outcomes of the comparison.
+    INFO(explained << " explained, " << same << " same, " << different << " different");
+    CHECK(explained > 500);
+    CHECK(same > 100);
+    CHECK(different > 10);
+}
+
+TEST_CASE("Macro read md causes: publish, take and the line", "[macro-read-md]") {
+    Front f = Stats();
+    f.mech.NoteHostWait(Source::HostWaitListCut);
+    MissUnranged(f);                                 // same, list cut
+    f.model.Send({Model::Entry::Store, Gpu(1, 0), 0xdead, 0});
+    f.mech.NoteUnranged(f.model.position, Source::EngineDma);
+    f.ReadWords(Gpu(1), 8);                          // different, DMA engine
+    CHECK(f.model.calls.drains == 2);
+    Md::Counters counters;
+    Md::Publish(f.mech, counters);
+    const Md::Totals t = Md::TakeCounters(counters);
+    CHECK(t.notes_by[Of(Source::HostWaitListCut)] == 1);
+    CHECK(t.notes_by[Of(Source::EngineDma)] == 1);
+    CHECK(t.unranged_by[Of(Source::HostWaitListCut)] == 1);
+    CHECK(t.unranged_by[Of(Source::EngineDma)] == 1);
+    CHECK(t.stale_same[Of(Source::HostWaitListCut)] == 1);
+    CHECK(t.stale_different[Of(Source::EngineDma)] == 1);
+    const Md::Totals again = Md::TakeCounters(counters);
+    CHECK(Sum(again.notes_by) + Sum(again.unranged_by) + Sum(again.stale_same) + Sum(again.stale_different) == 0);
+
+    Md::Totals w;
+    for (std::size_t source = 0; source < M::SourceCount; ++source) {
+        w.notes_by[source] = 10 * (source + 1);
+        w.unranged_by[source] = 20 * (source + 1);
+        w.stale_same[source] = 30 * (source + 1);
+        w.stale_different[source] = 40 * (source + 1);
+    }
+    w.unranged_both = 50;
+    w.stale_missing = 60;
+    w.stale_drains = 70;
+    const std::string line = Md::FormatMacroMdCauses(w, 10.0);
+    CHECK(line ==
+          "Macro memory reads by cause (MD, draw-path-plan 14.3; statistics only): unranged notes and host waits per s: "
+          "puller wait for idle 1/s, 3D wait_for_idle 2/s, command list sync 3/s, 2D engine 4/s, DMA engine 5/s, other "
+          "engine 6/s, deferred unranged call 7/s, 3D entry not noted 8/s, 3D launch_dma or inline_data 9/s, unaligned or "
+          "untranslatable write 10/s, untagged 11/s; misses unranged writer or host wait since, by the latest that dropped "
+          "the snapshot: puller wait for idle 2/s, 3D wait_for_idle 4/s, command list sync 6/s, 2D engine 8/s, DMA engine "
+          "10/s, other engine 12/s, deferred unranged call 14/s, 3D entry not noted 16/s, 3D launch_dma or inline_data "
+          "18/s, unaligned or untranslatable write 20/s, untagged 22/s; of those with a host wait and an unranged note "
+          "since 5/s; the stale snapshot would have answered the same or different words: puller wait for idle 3/s same "
+          "4/s different, 3D wait_for_idle 6/s same 8/s different, command list sync 9/s same 12/s different, 2D engine "
+          "12/s same 16/s different, DMA engine 15/s same 20/s different, other engine 18/s same 24/s different, deferred "
+          "unranged call 21/s same 28/s different, 3D entry not noted 24/s same 32/s different, 3D launch_dma or "
+          "inline_data 27/s same 36/s different, unaligned or untranslatable write 30/s same 40/s different, untagged "
+          "33/s same 44/s different; no stale snapshot 6/s, stale snapshot would still drain 7/s");
 }

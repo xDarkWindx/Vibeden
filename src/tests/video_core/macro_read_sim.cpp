@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/macro_read_sim.h"
 
@@ -324,4 +325,51 @@ TEST_CASE("Macro read simulation: publish, take and the line", "[macro-read-sim]
     // No reads: no division by zero.
     const std::string quiet = M::FormatMacroReads(M::Totals{}, 10.0);
     CHECK(Contains(quiet, "reads 0/s, 0.0 words each"));
+}
+
+TEST_CASE("Macro read simulation: the tracker names what dropped a snapshot and classifies as if it had not",
+          "[macro-read-sim]") {
+    using M::Source;
+    const std::vector<M::Segment> read{{Page, 4}};
+    const std::vector<M::Segment> across{{Page + 0x1000 - 8, 4}};
+    M::Tracker tracker(1 << 6, 1 << 4);
+    std::uint64_t oldest = 0;
+    tracker.Snapshot(read, 100, 7);
+    // Untagged until a source is noted; a note without a source keeps the last one (the simulation's notes have none).
+    tracker.NoteUnranged(101);
+    CHECK(tracker.InvalidatedBy(read, 7).source == Source::Untagged);
+    tracker.NoteUnrangedSource(Source::Engine2D);
+    M::Invalidation cause = tracker.InvalidatedBy(read, 7);
+    CHECK(cause.source == Source::Engine2D);
+    CHECK_FALSE(cause.both);
+    CHECK(cause.complete);
+    CHECK(tracker.Classify(read, 7, oldest, nullptr) == Reason::Unranged);
+    CHECK(tracker.ClassifyStale(read, 7, nullptr) == Reason::Hit);
+    // A host wait since: it wins, with both.
+    tracker.NoteHostWait();
+    tracker.NoteHostWaitSource(Source::HostWaitListCut);
+    cause = tracker.InvalidatedBy(read, 7);
+    CHECK(cause.source == Source::HostWaitListCut);
+    CHECK(cause.both);
+    CHECK(tracker.ClassifyStale(read, 7, nullptr) == Reason::Hit);
+    // Another address space or a page without a snapshot: incomplete.
+    CHECK_FALSE(tracker.InvalidatedBy(read, 8).complete);
+    CHECK_FALSE(tracker.InvalidatedBy(across, 7).complete);
+    CHECK(tracker.ClassifyStale(across, 7, nullptr) == Reason::NoSnapshot);
+    // The stale classification still sees the later reasons, and the forwards.
+    std::uint32_t forward[4]{};
+    for (std::uint32_t word = 0; word < 4; ++word) {
+        tracker.NoteUpload(Page + word * 4, 40 + word, 102);
+    }
+    CHECK(tracker.ClassifyStale(read, 7, forward) == Reason::Forwardable);
+    CHECK(forward[3] == 43);
+    tracker.NoteDispatch(103);
+    CHECK(tracker.ClassifyStale(read, 7, nullptr) == Reason::Dispatch);
+    // A new snapshot is valid again; a reset forgets the sources.
+    tracker.Snapshot(read, 104, 7);
+    CHECK(tracker.Classify(read, 7, oldest, nullptr) == Reason::Hit);
+    tracker.Reset();
+    tracker.Snapshot(read, 1, 7);
+    tracker.NoteHostWait();
+    CHECK(tracker.InvalidatedBy(read, 7).source == Source::Untagged);
 }
