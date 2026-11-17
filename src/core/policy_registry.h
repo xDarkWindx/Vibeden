@@ -316,9 +316,9 @@ inline constexpr std::array<Machine::Mode, 3> kDrawSidesModes{{
 // acquire (no copy from the submission) read as entry under every mode. Read once by the DmaPusher. No alias.
 inline constexpr std::array<Machine::Mode, 4> kGpuListReadsModes{{
     {"entry", "compat", ""},
-    {"cut", "experimental", "forces the snapshot; verify owed with zero differences in the games that use the lists"},
+    {"cut", "experimental", "default: the snapshot at every cut (auto measures wrong, docs/gpu-produced-data-plan.md 15.62)"},
     {"verify", "experimental", "experiment: decides as cut, reads as entry, counts the entries that differ"},
-    {"auto", "experimental", "new default: per cut, the snapshot or the read per entry by the measured cost per entry"},
+    {"auto", "experimental", "per cut, the snapshot or the read per entry by the measured cost per entry; measures wrong (15.62)"},
 }};
 inline constexpr std::array<Machine::Entry, 26> kEntries{{
     {"held_write_grain",
@@ -360,7 +360,7 @@ inline constexpr std::array<Machine::Entry, 26> kEntries{{
     {"quiet_invalidations", kQuietInvalidationsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"ring_shortcuts", kRingShortcutsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"draw_sides", kDrawSidesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"gpu_list_reads", kGpuListReadsModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"gpu_list_reads", kGpuListReadsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
