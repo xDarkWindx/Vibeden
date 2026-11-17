@@ -690,10 +690,42 @@ class SceneWindow(unittest.TestCase):
         window = perf_report.scene_window(reports, 0, 40000, False)
         self.assertEqual([r[1] for r in window], [63000, 64000, 65000, 66000, 67000])
 
+    def test_a_short_run_after_a_load_is_not_filled_up_from_before_the_load(self):
+        reports = self.reports([50000, 60000, 61000, 62000, 63000, 300, 64000, 65000, 66000, 500])
+        window = perf_report.scene_window(reports, 0, 40000, False)
+        self.assertEqual([r[1] for r in window], [64000, 65000, 66000])
+
     def test_a_short_scene_keeps_every_report_after_the_first(self):
         reports = self.reports([100, 50000, 60000, 61000, 62000])
         window = perf_report.scene_window(reports, 1, 40000, False)
         self.assertEqual([r[1] for r in window], [60000, 61000, 62000])
+
+class Settling(unittest.TestCase):
+    """The WARNING when the window's first and last report differ in back time per draw (busy 50% fixed, so the time per
+    draw is 5e5 / draws/s)."""
+
+    @staticmethod
+    def text(window_draws):
+        # the scene start (holds the load), the window of five, the very last report (left out)
+        draws = [50000, 50000, 50000] + window_draws + [50000]
+        text, _ = analyse_lines([rep(4.0 * (k + 1), d) for k, d in enumerate(draws)])
+        return text
+
+    def test_warns_when_the_time_per_draw_moves_more_than_five_percent(self):
+        # 10.00 -> 12.50 us per draw (+22%) and the other way round (-18%)
+        self.assertIn('WARNING: the window is still settling', self.text([50000, 50000, 50000, 50000, 41000]))
+        self.assertIn('WARNING: the window is still settling', self.text([41000, 50000, 50000, 50000, 50000]))
+
+    def test_no_warning_when_it_moves_less(self):
+        # 10.00 -> 10.20 us per draw (+2%)
+        self.assertNotIn('still settling', self.text([50000, 50000, 50000, 50000, 49000]))
+        self.assertNotIn('still settling', self.text([50000] * 5))
+
+    def test_the_limit_is_five_percent(self):
+        # +4% (draws 50000 -> 48080 gives 10.00 -> 10.4 us, drift 4%) stays quiet; +8% warns
+        self.assertNotIn('still settling', self.text([50000, 50000, 50000, 50000, 48080]))
+        self.assertIn('still settling', self.text([50000, 50000, 50000, 50000, 46300]))
+
 
 if __name__ == '__main__':
     unittest.main()
