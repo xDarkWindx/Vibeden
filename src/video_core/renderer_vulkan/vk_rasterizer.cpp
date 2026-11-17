@@ -24,6 +24,8 @@
 
 #include <fmt/format.h>
 
+#include "video_core/gpu.h"
+#include "video_core/renderer_base.h"
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
 
 #include "common/alignment.h"
@@ -82,6 +84,12 @@ using VideoCommon::ImageViewType;
 
 
 namespace {
+/// The statistics report's source of the device's video memory (the `Video memory` line): the accessor of the performance
+/// overlay, one read-only driver query once per report. The renderer outlives the rasterizer's draws.
+bool QueryVideoMemoryOf(void* gpu, u64& used, u64& budget) {
+    return static_cast<Tegra::GPU*>(gpu)->Renderer().QueryVideoMemory(used, budget);
+}
+
 /// docs/draw-path-plan.md 20.1: the pages a range touches, as a range. The quiet bit speaks for a whole page, so the
 /// classification that sets it asks each cache about the whole page; an empty range stays empty (nothing to invalidate).
 std::pair<DAddr, std::size_t> PageRange(DAddr addr, std::size_t size) {
@@ -357,7 +365,7 @@ void RasterizerVulkan::NoteDiagSkipped(bool is_draw) {
     if (is_draw) {
         // PrepareDraw counts the draw and calls MaybeReport: without them the statistics report would never print and
         // the draws per frame, which tell whether two runs are comparable, would read zero.
-        BackStats::MaybeReport();
+        BackStats::MaybeReport(&QueryVideoMemoryOf, &gpu);
         if (BackStats::Enabled()) {
             BackStats::is_draw_thread = true;
             ++BackStats::draw_thread.draws;
@@ -575,7 +583,7 @@ bool RasterizerVulkan::TryNx2IndirectReset() {
 template <typename Func>
 void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&& draw_func) {
     namespace BackStats = VideoCommon::BackStats;
-    BackStats::MaybeReport();
+    BackStats::MaybeReport(&QueryVideoMemoryOf, &gpu);
     const u64 prepare_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
     if (prepare_start != 0) {
         BackStats::is_draw_thread = true;

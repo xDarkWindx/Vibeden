@@ -1272,8 +1272,13 @@ private:
     u64 start;
 };
 
+/// Where the report reads the device's video memory: `query` fills the bytes used and the budget and says whether it
+/// could (RendererBase::QueryVideoMemory, one read-only driver query, no lock); null means no source (the `Video memory`
+/// line then says "not available"). Called once per report, from the draw thread, only when that line prints.
+using VideoMemoryQuery = bool (*)(void* context, u64& used, u64& budget);
+
 /// Logs and resets the counters every 4 s (draw thread only).
-void Report();
+void Report(VideoMemoryQuery query = nullptr, void* context = nullptr);
 /// V4.3 (docs/speed-round.md): where a shader build measure ends, from the thread that measured it; `line` is what
 /// ShaderBuildStats returned (empty: nothing to say).
 void ShaderBuildDone(const std::optional<std::string>& line);
@@ -1289,9 +1294,9 @@ void BeginSession();
 [[nodiscard]] std::string SelectionDescription();
 
 /// Calls Report every so many draws (draw thread only).
-inline void MaybeReport() {
+inline void MaybeReport(VideoMemoryQuery query = nullptr, void* context = nullptr) {
     if (Enabled() && (++draw_thread.report_check & 255) == 0) {
-        Report();
+        Report(query, context);
     }
 }
 

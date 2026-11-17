@@ -183,7 +183,8 @@ static DrawShortcuts::QuietTotals TakeQuietTotals() {
     return totals;
 }
 
-static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u64 now_stamp) {
+static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u64 now_stamp,
+                   VideoMemoryQuery video_memory_query, void* video_memory_context) {
     const bool emit = !drain;
     const double seconds = drain ? 1.0 : std::chrono::duration<double>(now_time - window_time).count();
     const double wall_ticks = drain ? 1.0 : static_cast<double>(now_stamp - window_stamp);
@@ -405,6 +406,14 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
             return delete_timed != 0 ? static_cast<double>(ticks) / ticks_per_us / static_cast<double>(delete_timed)
                                      : 0.0;
         };
+        // The counters of the Video memory line below are taken here, once: the line shares them with item (7) and with
+        // "Images created {}/s, deleted {}/s" of this line, so neither line leaves residue for the other.
+        const u64 images_created_n = Take(shared.images_created);
+        const u64 images_deleted_n = Take(shared.images_deleted);
+        const std::array<u64, 8> deleted_by{Take(shared.images_deleted_by[0]), Take(shared.images_deleted_by[1]),
+                                            Take(shared.images_deleted_by[2]), Take(shared.images_deleted_by[3]),
+                                            Take(shared.images_deleted_by[4]), Take(shared.images_deleted_by[5]),
+                                            Take(shared.images_deleted_by[6]), Take(shared.images_deleted_by[7])};
         STATS_LINE(Textures, Full, false,
                  "View resolution (P8): {:.0f} calls/s for {:.0f} views/s. "
                  "(1) images resent {:.0f}/s, {:.0f} KiB/s, of which with the bytes of the last upload {:.1f}% of the bytes "
@@ -458,11 +467,9 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                  distinct, top_address, top_extent & 0xffffffffULL, top_extent >> 32, top_format, top_bytes, top_n,
                  per_s(marks), per_s(small_marks), share(small_marks, marks), kib_per_s(small_mark_bytes),
                  per_s(Take(shared.image_entry_first)), per_s(Take(shared.image_entry_rewritten)),
-                 per_s(Take(shared.images_created)), per_s(Take(shared.images_deleted)),
-                 per_s(Take(shared.images_deleted_by[1])), per_s(Take(shared.images_deleted_by[2])),
-                 per_s(Take(shared.images_deleted_by[3])), per_s(Take(shared.images_deleted_by[4])),
-                 per_s(Take(shared.images_deleted_by[5])), per_s(Take(shared.images_deleted_by[6])),
-                 per_s(Take(shared.images_deleted_by[0])),
+                 per_s(images_created_n), per_s(images_deleted_n),
+                 per_s(deleted_by[1]), per_s(deleted_by[2]), per_s(deleted_by[3]), per_s(deleted_by[4]),
+                 per_s(deleted_by[5]), per_s(deleted_by[6]), per_s(deleted_by[0]),
                  shared.image_memory_used.load(std::memory_order_relaxed) >> 20,
                  shared.image_memory_expected.load(std::memory_order_relaxed) >> 20,
                  shared.image_memory_critical.load(std::memory_order_relaxed) >> 20,
@@ -481,7 +488,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                  per_s(Take(shared.render_targets_depth_larger_than_area)),
                  per_s(Take(shared.collector_gpu_waits)), us_per_s(Take(shared.collector_gpu_wait_ticks)),
                  per_s(Take(shared.collector_downloads)),
-                 per_s(Take(shared.images_deleted_by[7])), kib_per_s(Take(shared.contained_discarded_bytes)),
+                 per_s(deleted_by[7]), kib_per_s(Take(shared.contained_discarded_bytes)),
                  per_s(Take(shared.contained_refused_full)), per_s(Take(shared.contained_kept_bound)),
                  per_s(Take(shared.contained_harmless_reads)),
                  DiscardWatch::counters.cover_alarms.load(std::memory_order_relaxed),
@@ -496,6 +503,26 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                  shared.allocator_allocated.load(std::memory_order_relaxed) >> 20,
                  per_s(delete_timed), per_delete(delete_ticks[0]), per_delete(delete_ticks[1]),
                  per_delete(delete_ticks[2]));
+
+        // The video memory picture, at the basic level so that every measured run records it: the device's own usage and
+        // budget (one read per report, through the accessor of the performance overlay) beside the texture cache's own
+        // accounting and the images created and deleted in the window, to tell a run that is filling the memory from one
+        // that is not. The cache's figures are those stored at its last TickFrame (the same as item (7) above); the
+        // images are the counters taken above, not a second count. Statistics only.
+        u64 device_used{}, device_budget{};
+        const bool device_known = emit && video_memory_query != nullptr &&
+                                  BackStatsSelection::Prints(selection, BackStatsSelection::Group::Textures,
+                                                             BackStatsSelection::Level::Basic, false) &&
+                                  video_memory_query(video_memory_context, device_used, device_budget);
+        STATS_LINE(Textures, Basic, false,
+                   "Video memory: device {}; texture cache {} MiB (collector expected {}, critical {} MiB); images "
+                   "created {:.0f}/s, deleted {:.0f}/s (by the collector {:.0f}/s)",
+                   device_known ? fmt::format("used {} of {} MiB", device_used >> 20, device_budget >> 20)
+                                : std::string{"not available"},
+                   shared.image_memory_used.load(std::memory_order_relaxed) >> 20,
+                   shared.image_memory_expected.load(std::memory_order_relaxed) >> 20,
+                   shared.image_memory_critical.load(std::memory_order_relaxed) >> 20, per_s(images_created_n),
+                   per_s(images_deleted_n), per_s(deleted_by[1] + deleted_by[2] + deleted_by[3]));
 
         // perf-ledger.md 4, P8, metric 13: the upload path by step. Only uploads that read and convert guest bytes on the
         // CPU are timed (the async decode and unswizzle and MSAA are not); the acquisition of the staging buffer and the
@@ -1192,13 +1219,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
 }
 #undef STATS_LINE
 
-void Report() {
+void Report(VideoMemoryQuery query, void* context) {
     const auto now_time = std::chrono::steady_clock::now();
     const u64 now_stamp = Stamp();
     if (window_stamp == 0) {
         // Stats-B1: the counters of the previous game are emptied before the window opens, so that numerator and
         // denominator of the first window start at the same instant (as draw_thread already does).
-        Report(true, now_time, now_stamp);
+        Report(true, now_time, now_stamp, nullptr, nullptr);
         window_time = now_time;
         window_stamp = now_stamp;
         draw_thread = DrawThread{};
@@ -1207,7 +1234,7 @@ void Report() {
     if (now_time - window_time < std::chrono::seconds{4}) {
         return;
     }
-    Report(false, now_time, now_stamp);
+    Report(false, now_time, now_stamp, query, context);
 }
 
 } // namespace VideoCommon::BackStats

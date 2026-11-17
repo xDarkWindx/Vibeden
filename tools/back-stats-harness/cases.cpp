@@ -93,11 +93,15 @@ void Age() {
     window_stamp = window_stamp > 30'000'000'000ULL ? window_stamp - 30'000'000'000ULL : 1;
 }
 
+/// The device-memory source of the report under test (the renderer's accessor on a real run); null: none.
+VideoMemoryQuery report_query = nullptr;
+void* report_context = nullptr;
+
 std::vector<std::string> RunReport() {
     captured_lines.clear();
     captured_functions.clear();
     captured_levels.clear();
-    Report();
+    Report(report_query, report_context);
     return captured_lines;
 }
 
@@ -282,7 +286,7 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 54> LINES{{
+const std::array<ExpectedLine, 55> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Work outcomes:", Level::Medium, Group::Work},
@@ -301,6 +305,7 @@ const std::array<ExpectedLine, 54> LINES{{
     {"Back thread tables and ranges:", Level::Medium, Group::Textures},
     {"Single records (S13c):", Level::Medium, Group::Textures},
     {"View resolution (P8):", Level::Full, Group::Textures},
+    {"Video memory:", Level::Basic, Group::Textures},
     {"Upload path (P8, metric 13):", Level::Full, Group::Upload},
     {"New images from a join", Level::Full, Group::Upload},
     {"Register writes applied", Level::Full, Group::Engine},
@@ -470,7 +475,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 10}, {"2", Level::Medium, 21}, {"3", Level::Full, 54}}}) {
+             {{"1", Level::Basic, 11}, {"2", Level::Medium, 22}, {"3", Level::Full, 55}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
@@ -483,7 +488,7 @@ TEST_CASE("BackStats levels: each level prints the lines of the table, in the or
     NewGame("1,storage");
     const auto expected = ExpectedHeads(
         [](const ExpectedLine& line) { return line.level == Level::Basic || line.group == Group::Storage; });
-    CHECK(expected.size() == 15);
+    CHECK(expected.size() == 16);
     CHECK(Heads(Window()) == expected);
     NewGame("basic,upload,held");
     CHECK(Heads(Window()) == ExpectedHeads([](const ExpectedLine& line) {
@@ -707,6 +712,59 @@ TEST_CASE("BackStats levels: the basic GPU-written list line says the cost path 
     CHECK(Contains(next, "those whose download found GPU-modified bytes 0/s (0 B/s)"));
     CHECK(Contains(next, "those whose drain found the back with work 0/s, drain time 0 us/s"));
     CHECK(Contains(next, "GPU writes over known list pages 0/s"));
+}
+
+TEST_CASE("BackStats levels: the basic video memory line says the device, the cache and the images of the window",
+          "[back-stats]") {
+    // The line of every measured run: the device's usage and budget read once through the source the rasterizer passes,
+    // the cache's accounting as it last stored it, and the image counters of the window, shared with the View resolution
+    // (P8) line (taken once: a second window starts at zero, and the P8 line says the same numbers).
+    NewGame("1");
+    struct Device {
+        u64 used, budget;
+        int reads{};
+    } device{6144ULL << 20, 15360ULL << 20};
+    report_query = [](void* context, u64& used, u64& budget) {
+        auto& d = *static_cast<Device*>(context);
+        ++d.reads;
+        used = d.used;
+        budget = d.budget;
+        return true;
+    };
+    report_context = &device;
+    shared.image_memory_used.store(5000ULL << 20, std::memory_order_relaxed);
+    shared.image_memory_expected.store(4000ULL << 20, std::memory_order_relaxed);
+    shared.image_memory_critical.store(6000ULL << 20, std::memory_order_relaxed);
+    Add(shared.images_created, 300);
+    Add(shared.images_deleted, 200);
+    Add(shared.images_deleted_by[1], 50);
+    Add(shared.images_deleted_by[2], 30);
+    Add(shared.images_deleted_by[3], 10);
+    Add(shared.images_deleted_by[4], 60);
+    const std::vector<std::string> lines = Window();
+    const std::string line = Find(lines, "Video memory:");
+    REQUIRE_FALSE(line.empty());
+    CHECK(line == "Video memory: device used 6144 of 15360 MiB; texture cache 5000 MiB (collector expected 4000, critical "
+                  "6000 MiB); images created 30/s, deleted 20/s (by the collector 9/s)");
+    CHECK(device.reads == 1);
+    // Level basic prints no P8 line; its numbers are the same counters, so the next window starts empty.
+    CHECK(Find(lines, "View resolution (P8):").empty());
+    report_query = nullptr;
+    report_context = nullptr;
+    const std::string next = Find(Window(), "Video memory:");
+    CHECK(Contains(next, "device not available;"));
+    CHECK(Contains(next, "images created 0/s, deleted 0/s (by the collector 0/s)"));
+    // At full level the P8 line carries the same images, from the same counters.
+    NewGame("full");
+    Add(shared.images_created, 300);
+    Add(shared.images_deleted, 200);
+    Add(shared.images_deleted_by[1], 50);
+    const std::vector<std::string> full = Window();
+    CHECK(Contains(Find(full, "View resolution (P8):"), "Images created 30/s, deleted 20/s."));
+    CHECK(Contains(Find(full, "Video memory:"), "images created 30/s, deleted 20/s (by the collector 5/s)"));
+    shared.image_memory_used.store(0, std::memory_order_relaxed);
+    shared.image_memory_expected.store(0, std::memory_order_relaxed);
+    shared.image_memory_critical.store(0, std::memory_order_relaxed);
 }
 
 TEST_CASE("BackStats levels: the basic GPU-written list line says the one-read-per-cut counters and takes them (15.59)",
