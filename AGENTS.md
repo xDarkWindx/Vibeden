@@ -37,11 +37,16 @@ desenho fechado, não decide escopo, e para em lacuna de contrato. O fluxo de ca
   verificar, revisão por lote. Localizada (decisão técnica simples): uma revisão do diff. Contrato (contrato,
   sincronização, coerência, kernel, mudança de padrão): desenho em rodada única, revisão do diff, A/B ou validação
   medida. Script de validação, teste e diagnóstico não são mecânicos por serem pequenos.
-- **Subagentes**, um por vez. Quem roda no Fable delega ao Sonnet com esforço médio (`model: sonnet`,
-  `effort: medium`) pesquisa, leitura de logs, levantamentos e trabalho mecânico pesado, e **não roda mutações**:
-  mutações, harnesses longos e `msvc-check` vão ao subagente; Opus com esforço médio só quando o Sonnet não dá conta,
-  com o motivo; nunca outro Fable. Quem roda no Opus pode delegar ao Sonnet médio o que sair mais barato e ele der
-  conta. Quem roda no Sonnet não abre subagentes. O que volta é relato: confira e diga o grau (5.4). Não se delega a
+- **Subagentes**, um por vez. Quem roda no Fable delega e **não roda mutações** (mutações, harnesses longos e
+  `msvc-check` vão ao subagente). Escolha do subagente (usuário, 2026-11-17):
+  - **Sonnet com esforço médio** (`model: sonnet`, `effort: medium`): código curto, pedido bem delimitado (entrada,
+    saída e critério de pronto ditos), testes de mutação, harnesses, `msvc-check`, pesquisa, leitura de logs e
+    levantamentos;
+  - **Opus com esforço médio** (`model: opus`, `effort: medium`): o resto, principalmente o que envolve decisão de
+    desenho ou pedido amplo (várias áreas, escopo aberto, investigação sem alvo fixo);
+  - **Sonnet travou ou errou** (relato que não bate, laço sem progresso, entrega errada na conferência): o mesmo pedido
+    vai ao Opus médio, com o que o Sonnet tentou e onde falhou;
+  - nunca outro Fable. Quem roda no Opus pode delegar ao Sonnet médio o que cair na primeira categoria. Quem roda no Sonnet não abre subagentes. O que volta é relato: confira e diga o grau (5.4). Não se delega a
   modelo mais barato: decidir a ordem, fechar desenho, analisar rodada, conferir entregas.
 - **Procure antes de construir e de pesquisar**, nesta ordem: `docs/findings.md`, `docs/code-index.md`,
   `tools/README.md`, os casos de teste da área (inclusive tags ocultas `[.…]`), `docs/env-switches.md`, os forks pela
