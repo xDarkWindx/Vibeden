@@ -198,7 +198,7 @@ SIM_MUTATIONS.update({
 
 def _drop(condition, reason):
     """The refusal `reason` of Decide dropped: its test no longer asks for the drain."""
-    text = f"    if ({condition}) {{\n        return drain(Reason::{reason});\n    }}\n"
+    text = f"    if ({condition}) {{\n        return Reason::{reason};\n    }}\n"
     return (text, "")
 
 
@@ -217,6 +217,7 @@ NAR_MUTATIONS = {
     "unranged-since-dropped": _drop("in.unranged_since", "UnrangedSince"),
     "syncpoint-shim-dropped": _drop("in.syncpoint_shim", "SyncpointShim"),
     "delayed-fences-dropped": _drop("in.delayed_fences", "DelayedFences"),
+    "word-read-always-allowed": ("    return ReasonBeforeWord(in) == Reason::None;", "    return (void)in, true;"),
     "contradicts-ignores-unmet": ("(!drained_ready || drained_word < word_before)", "(drained_word < word_before)"),
     "contradicts-ignores-lower-word": ("(!drained_ready || drained_word < word_before)", "(!drained_ready)"),
     "contradicts-ignores-the-decision": ("return decision.satisfied && (!drained_ready", "return (void)decision, (!drained_ready"),

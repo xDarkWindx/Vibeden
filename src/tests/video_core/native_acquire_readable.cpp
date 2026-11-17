@@ -6,6 +6,7 @@
 // tools/frame-stats-harness (-O2, ThreadSanitizer, ASan+UBSan) and its macro-read-md-mutants.py.
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -101,11 +102,6 @@ TEST_CASE("Native acquire readable: the first reason that holds is the one count
     in.lists_cut = true;
     CHECK(R::Decide(in).reason == Reason::NotGequal);
     in.op = R::OpAcquireGequal;
-    in.word.reset();
-    CHECK(R::Decide(in).reason == Reason::Unmapped);
-    in.word = 1;
-    CHECK(R::Decide(in).reason == Reason::Unsatisfied);
-    in.word = 11;
     CHECK(R::Decide(in).reason == Reason::PageGpuWritten);
     in.page_gpu_written = false;
     CHECK(R::Decide(in).reason == Reason::QueuedWrite);
@@ -120,7 +116,48 @@ TEST_CASE("Native acquire readable: the first reason that holds is the one count
     in.syncpoint_shim = false;
     CHECK(R::Decide(in).reason == Reason::DelayedFences);
     in.delayed_fences = false;
+    // The word's reasons come last: it is read only when nothing else asks for the drain.
+    in.word.reset();
+    CHECK(R::Decide(in).reason == Reason::Unmapped);
+    in.word = 1;
+    CHECK(R::Decide(in).reason == Reason::Unsatisfied);
+    in.word = 11;
     CHECK(R::Decide(in).satisfied);
+}
+
+TEST_CASE("Native acquire readable: the word may be read only when no writer of the back can touch it (C3-B1)",
+          "[native-acquire-readable]") {
+    // The read is a plain copy: each condition that leaves a back writer possible forbids it, whatever the word.
+    CHECK(R::MayReadWord(Met()));
+    const std::vector<std::function<void(R::Inputs&)>> unsafe{
+        [](R::Inputs& in) { in.tracker_available = false; },
+        [](R::Inputs& in) { in.lists_cut = false; },
+        [](R::Inputs& in) { in.op = 0x2; },
+        [](R::Inputs& in) { in.page_gpu_written = true; },
+        [](R::Inputs& in) { in.queued = Queued::Exact; },
+        [](R::Inputs& in) { in.queued = Queued::Maybe; }, // also an unaligned or untranslatable address
+        [](R::Inputs& in) { in.dispatch_since = true; },
+        [](R::Inputs& in) { in.unranged_since = true; },
+        [](R::Inputs& in) { in.syncpoint_shim = true; },
+        [](R::Inputs& in) { in.delayed_fences = true; },
+    };
+    for (const auto& make_unsafe : unsafe) {
+        R::Inputs in = Met();
+        make_unsafe(in);
+        CHECK_FALSE(R::MayReadWord(in));
+        // Without the word the decision still names the writer, not "unmapped".
+        in.word.reset();
+        const R::Decision decision = R::Decide(in);
+        CHECK_FALSE(decision.satisfied);
+        CHECK(decision.reason != Reason::Unmapped);
+        CHECK(decision.reason != Reason::Unsatisfied);
+    }
+    // The word itself never decides whether it may be read.
+    R::Inputs in = Met();
+    in.word.reset();
+    CHECK(R::MayReadWord(in));
+    in.word = 0;
+    CHECK(R::MayReadWord(in));
 }
 
 TEST_CASE("Native acquire readable: the drain contradicts a met decision when unmet or when the word went down",
@@ -172,10 +209,10 @@ TEST_CASE("Native acquire readable: counters, take and the line", "[native-acqui
     CHECK(line.starts_with("Native acquire answer (C-3, draw-path-plan 27): native_acquire_answer=verify; "));
     CHECK(Contains(line, "fresh native acquires decided 20/s, met without the drain 10/s (back caught up 3/s, work "
                          "still queued 7/s), of those contradicted by the drain (an error) 1/s (2 in the window)"));
-    CHECK(Contains(line, "; drain because: no tracker 1/s, lists off 2/s, not gequal 3/s, unmapped 4/s, word unmet 5/s, "
-                         "page GPU-written 6/s, write queued to the word 7/s, maybe queued 8/s, dispatch since 9/s, "
-                         "unranged since 10/s, syncpoint shim 11/s, delayed fences 12/s"));
-    CHECK(line.ends_with("delayed fences 12/s"));
+    CHECK(Contains(line, "; drain because: no tracker 1/s, lists off 2/s, not gequal 3/s, page GPU-written 4/s, "
+                         "write queued to the word 5/s, maybe queued 6/s, dispatch since 7/s, unranged since 8/s, "
+                         "syncpoint shim 9/s, delayed fences 10/s, unmapped 11/s, word unmet 12/s"));
+    CHECK(line.ends_with("word unmet 12/s"));
     CHECK(R::Format(R::Totals{}, 4.0, false).starts_with(
         "Native acquire answer (C-3, draw-path-plan 27): native_acquire_answer=drain (nothing decided); fresh native "
         "acquires decided 0/s"));

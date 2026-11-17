@@ -119,8 +119,8 @@ struct AcquireAnswerProbe {
 };
 
 /// The decision of NativeAcquireReadable with its inputs, read on the front BEFORE the drain: no cache and no rasterizer
-/// (AGENTS.md 4: the front consults neither before a full drain). The word is a plain read of guest memory, as the
-/// statistics read of word_before; the back may be writing it, which is what the tracker and `consumed` account for.
+/// (AGENTS.md 4: the front consults neither before a full drain). The word is a plain read of guest memory, made only
+/// when the other inputs say no writer of the back can be touching it (NativeAcquireReadable::MayReadWord, C3-B1).
 AcquireAnswerProbe DecideAcquireAnswer(DmaPusher& dma_pusher, GPUVAddr address, u32 op, u32 value) {
     namespace Readable = NativeAcquireReadable;
     auto& split = VideoCommon::GpuSplit::Get();
@@ -142,19 +142,22 @@ AcquireAnswerProbe DecideAcquireAnswer(DmaPusher& dma_pusher, GPUVAddr address, 
     bool work_queued = false;
     if (md != nullptr) {
         // `consumed` first, the word after it: whatever the back wrote while running the entries below `consumed` is
-        // in memory for this read (GpuSplit::ConsumedNow). A later `consumed` would only be more permissive.
+        // in memory for the read (GpuSplit::ConsumedNow). A later `consumed` would only be more permissive.
         const u64 consumed = split.ConsumedNow();
         work_queued = split.CommandCapturePosition() > consumed;
-        in.word = memory.TryRead<u32>(address);
-        // A word that reads has a device page (TryRead translates it the same way), except in the syncpoint shim,
-        // which the decision refuses on its own.
         if (const std::optional<DAddr> device = memory.GpuToCpuAddress(address)) {
             in.page_gpu_written = VideoCommon::SessionGpuWrittenPages().Test(*device);
         }
         VideoCommon::MacroReadMd::MemoryTranslate env{memory};
+        // Maybe for an address that is not aligned or does not translate: no read then.
         in.queued = md->QueuedWriteAt(env, address, consumed);
         in.dispatch_since = md->LastDispatch() > consumed;
         in.unranged_since = md->LastUnranged() > consumed;
+        // C3-B1: the word last, and only when every writer of the back is excluded; a write the back is copying to the
+        // same address would otherwise race with this plain read.
+        if (Readable::MayReadWord(in)) {
+            in.word = memory.TryRead<u32>(address);
+        }
     }
     return {Readable::Decide(in), in.word.value_or(0), work_queued};
 }
