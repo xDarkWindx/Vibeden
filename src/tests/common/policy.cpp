@@ -67,10 +67,13 @@ const std::string held_answer_text =
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
-// The twenty-sixth (docs/gpu-produced-data-plan.md 15.59, gpu_list_reads) at its default (cut) is the last on every line.
+// The twenty-sixth (docs/gpu-produced-data-plan.md 15.59 and 15.61, gpu_list_reads) at its default (auto) is the last on
+// every line.
 const std::string gpu_list_reads_cut_text =
-    "experimental: new default; verify owed with zero differences in the games that use the lists; boundary: process)";
-const std::string gpu_list_reads_default = ", gpu_list_reads=cut (origin: default; " + gpu_list_reads_cut_text;
+    "experimental: forces the snapshot; verify owed with zero differences in the games that use the lists; boundary: process)";
+const std::string gpu_list_reads_auto_text =
+    "experimental: new default: per cut, the snapshot or the read per entry by the measured cost per entry; boundary: process)";
+const std::string gpu_list_reads_default = ", gpu_list_reads=auto (origin: default; " + gpu_list_reads_auto_text;
 // The twenty-fifth (docs/draw-path-plan.md 24.3 and 25.1, draw_sides) at its default (split) comes before it.
 const std::string draw_sides_split_text = "experimental: new default; A/B against legacy owed before main; boundary: process)";
 const std::string draw_sides_default = ", draw_sides=split (origin: default; " + draw_sides_split_text + gpu_list_reads_default;
@@ -1693,12 +1696,12 @@ TEST_CASE("policy draw_sides: split by default, legacy and parallel selectable, 
     CHECK(P::kEntries[24].parse_alias == nullptr);
 }
 
-TEST_CASE("policy gpu_list_reads: cut by default, entry and verify selectable, said in the effective line; no alias",
+TEST_CASE("policy gpu_list_reads: auto by default, entry, cut and verify selectable, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/gpu-produced-data-plan.md 15.59 (LW-1): cut drains once per cut; entry is the behaviour before.
-    CHECK(Resolve().gpu_list_reads == P::GpuListReads::Cut);
+    CHECK(Resolve().gpu_list_reads == P::GpuListReads::Auto);
     CHECK(Resolve().resolution.selected[25].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[25].mode == 1);
+    CHECK(Resolve().resolution.selected[25].mode == 3);
     CHECK(Resolve().draw_sides_split);
     CHECK_FALSE(Resolve().draw_sides_parallel);
     {
@@ -1729,24 +1732,34 @@ TEST_CASE("policy gpu_list_reads: cut by default, entry and verify selectable, s
             ", gpu_list_reads=verify (origin: EDEN_POLICY; experimental: experiment: decides as cut, reads as entry, counts "
             "the entries that differ; boundary: process)"));
     }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "gpu_list_reads=auto"}});
+        CHECK(s.gpu_list_reads == P::GpuListReads::Auto);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[25].origin == M::Origin::Policy);
+        CHECK(s.resolution.selected[25].mode == 3);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", gpu_list_reads=auto (origin: EDEN_POLICY; " +
+                                                             gpu_list_reads_auto_text));
+    }
     // Another entry's mode does not move this one, nor this one another.
-    CHECK(Resolve({{"EDEN_POLICY", "draw_sides=legacy"}}).gpu_list_reads == P::GpuListReads::Cut);
+    CHECK(Resolve({{"EDEN_POLICY", "draw_sides=legacy"}}).gpu_list_reads == P::GpuListReads::Auto);
     CHECK(Resolve({{"EDEN_POLICY", "gpu_list_reads=entry"}}).draw_sides_split);
-    for (const char* raw : {"gpu_list_reads=Cut", "gpu_list_reads=", "gpu_list_reads=1", "gpu_list_reads=off",
+    for (const char* raw : {"gpu_list_reads=Auto", "gpu_list_reads=Cut", "gpu_list_reads=", "gpu_list_reads=1", "gpu_list_reads=off",
                             "gpu_list_reads=entry,gpu_list_reads=cut"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (cut), with an error.
-        CHECK(s.gpu_list_reads == P::GpuListReads::Cut);
+        // An invalid value keeps the default (auto), with an error.
+        CHECK(s.gpu_list_reads == P::GpuListReads::Auto);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[25].name == "gpu_list_reads");
-    CHECK(P::kEntries[25].modes.size() == 3);
+    CHECK(P::kEntries[25].modes.size() == 4);
     CHECK(P::kEntries[25].modes[0].name == "entry");
     CHECK(P::kEntries[25].modes[1].name == "cut");
     CHECK(P::kEntries[25].modes[2].name == "verify");
-    CHECK(P::kEntries[25].default_mode == 1);
+    CHECK(P::kEntries[25].modes[3].name == "auto");
+    CHECK(P::kEntries[25].default_mode == 3);
     CHECK(P::kEntries[25].alias.empty());
     CHECK(P::kEntries[25].parse_alias == nullptr);
 }

@@ -137,7 +137,7 @@ MUTATIONS = [
     ("pipeline-cache-default-app", REGISTRY, r'kVkPipelineCacheModes, 0,', 'kVkPipelineCacheModes, 2,'),
     ("pipeline-cache-projection-auto-is-app", REGISTRY, r'resolution\.selected\[14\]\.mode == 0   \?', 'resolution.selected[14].mode == 2   ?'),
     ("pipeline-cache-projection-reads-acquire-fences", REGISTRY, r'resolution\.selected\[14\]\.mode == 1 \?', 'resolution.selected[13].mode == 1 ?'),
-    ("pipeline-cache-auto-classified-compat", REGISTRY, r'\{"auto", "experimental",', '{"auto", "compat",'),
+    ("pipeline-cache-auto-classified-compat", REGISTRY, r'\{"auto", "experimental",\n', '{"auto", "compat",\n'),
     ("pipeline-cache-driver-note-missing", REGISTRY, r'"no VkPipelineCache of the emulator on any driver"', '""'),
     # gpu_written_lists (docs/gpu-produced-data-plan.md 15.13 step 7), the registry entry.
     ("gpu-lists-default-off", REGISTRY, r'kGpuWrittenListsModes, 0,', 'kGpuWrittenListsModes, 1,'),
@@ -238,12 +238,15 @@ MUTATIONS = [
     ("dsi-parallel-projection-always-off", REGISTRY, r'draw_sides_parallel = resolution\.selected\[24\]\.mode == 2;', 'draw_sides_parallel = false;'),
     ("dsi-parallel-classified-compat", REGISTRY, r'\{"parallel", "experimental",', '{"parallel", "compat",'),
     # gpu_list_reads (docs/gpu-produced-data-plan.md 15.59), the registry entry and the projection.
-    ("glr-default-entry", REGISTRY, r'kGpuListReadsModes, 1,', 'kGpuListReadsModes, 0,'),
-    ("glr-cut-classified-compat", REGISTRY, r'\{"cut", "experimental", "new default; verify owed', '{"cut", "compat", "new default; verify owed'),
+    ("glr-default-entry", REGISTRY, r'kGpuListReadsModes, 3,', 'kGpuListReadsModes, 0,'),
+    ("glr-default-cut", REGISTRY, r'kGpuListReadsModes, 3,', 'kGpuListReadsModes, 1,'),
+    ("glr-cut-classified-compat", REGISTRY, r'\{"cut", "experimental", "forces the snapshot; verify owed', '{"cut", "compat", "forces the snapshot; verify owed'),
+    ("glr-auto-classified-compat", REGISTRY, r'\{"auto", "experimental", "new default: per cut', '{"auto", "compat", "new default: per cut'),
+    ("glr-auto-projected-as-cut", REGISTRY, r': GpuListReads::Auto;', ': GpuListReads::Cut;'),
     ("glr-verify-classified-compat", REGISTRY, r'\{"verify", "experimental", "experiment: decides as cut', '{"verify", "compat", "experiment: decides as cut'),
     ("glr-projection-inverted", REGISTRY, r'resolution\.selected\[25\]\.mode == 0 ', 'resolution.selected[25].mode == 1 '),
     ("glr-projection-reads-draw-sides", REGISTRY, r'resolution\.selected\[25\]\.mode == 0 ', 'resolution.selected[24].mode == 0 '),
-    ("glr-verify-projected-as-cut", REGISTRY, r': GpuListReads::Verify;', ': GpuListReads::Cut;'),
+    ("glr-verify-projected-as-cut", REGISTRY, r'\? GpuListReads::Verify\n', '? GpuListReads::Cut\n'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),

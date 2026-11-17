@@ -308,15 +308,17 @@ inline constexpr std::array<Machine::Mode, 3> kDrawSidesModes{{
 }};
 // docs/gpu-produced-data-plan.md 15.59 (LW-1, gpu_list_reads): how the front reads a command list entry in a page the GPU
 // wrote, under gpu_written_lists=cut. "entry" is the behaviour before: every such entry drains the split and reads through
-// the buffer cache. "cut" (the default) drains once per cut: the front keeps a snapshot of the GPU-written bytes of every
+// the buffer cache. "cut" drains once per cut: the front keeps a snapshot of the GPU-written bytes of every
 // known list page and composes the next entries from it, with no drain and no cache, until a cut, a CPU write over those
 // bytes or a page outside the snapshot. "verify" decides as cut, composes from the snapshot, then reads as entry, uses the
-// entry result and counts and logs the entries whose bytes differ. Entries resumed after an acquire (no copy from the
-// submission) read as entry under every mode. Read once by the DmaPusher. No alias.
-inline constexpr std::array<Machine::Mode, 3> kGpuListReadsModes{{
+// entry result and counts and logs the entries whose bytes differ. "auto" (the default, 15.61, LW-1b) reads each cut epoch
+// as cut or as entry by the measured cost per entry of each (gpu_written_list.h ReadModeChooser). Entries resumed after an
+// acquire (no copy from the submission) read as entry under every mode. Read once by the DmaPusher. No alias.
+inline constexpr std::array<Machine::Mode, 4> kGpuListReadsModes{{
     {"entry", "compat", ""},
-    {"cut", "experimental", "new default; verify owed with zero differences in the games that use the lists"},
+    {"cut", "experimental", "forces the snapshot; verify owed with zero differences in the games that use the lists"},
     {"verify", "experimental", "experiment: decides as cut, reads as entry, counts the entries that differ"},
+    {"auto", "experimental", "new default: per cut, the snapshot or the read per entry by the measured cost per entry"},
 }};
 inline constexpr std::array<Machine::Entry, 26> kEntries{{
     {"held_write_grain",
@@ -358,7 +360,7 @@ inline constexpr std::array<Machine::Entry, 26> kEntries{{
     {"quiet_invalidations", kQuietInvalidationsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"ring_shortcuts", kRingShortcutsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"draw_sides", kDrawSidesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"gpu_list_reads", kGpuListReadsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"gpu_list_reads", kGpuListReadsModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -375,7 +377,7 @@ enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2
 enum class DiagSkip : std::uint8_t { Off = 0, DrawCalls = 1, Draws = 2, DrawsDispatches = 3 };
 
 /// Projection of gpu_list_reads, in the order of its modes (docs/gpu-produced-data-plan.md 15.59).
-enum class GpuListReads : std::uint8_t { Entry = 0, Cut = 1, Verify = 2 };
+enum class GpuListReads : std::uint8_t { Entry = 0, Cut = 1, Verify = 2, Auto = 3 };
 
 /// Projection of native_acquire_fences, in the order of its modes (docs/speed-round.md V1.2 and V9.1).
 enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2 };
@@ -420,7 +422,7 @@ struct Snapshot {
     bool draw_sides_split;
     /// draw_sides (docs/draw-path-plan.md 26, PD-1b): true for "parallel" only (the texture side on the helper thread).
     bool draw_sides_parallel;
-    /// gpu_list_reads (docs/gpu-produced-data-plan.md 15.59): the mode index, 0 entry, 1 cut, 2 verify.
+    /// gpu_list_reads (docs/gpu-produced-data-plan.md 15.59): the mode index, 0 entry, 1 cut, 2 verify, 3 auto.
     GpuListReads gpu_list_reads;
 };
 
@@ -483,7 +485,8 @@ Snapshot Resolve(Reader&& reader) {
     const bool draw_sides_parallel = resolution.selected[24].mode == 2;
     const GpuListReads gpu_list_reads = resolution.selected[25].mode == 0   ? GpuListReads::Entry
                                         : resolution.selected[25].mode == 1 ? GpuListReads::Cut
-                                                                            : GpuListReads::Verify;
+                                        : resolution.selected[25].mode == 2 ? GpuListReads::Verify
+                                                                            : GpuListReads::Auto;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
