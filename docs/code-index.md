@@ -198,7 +198,8 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/mesh_stats.cpp` | B4 step 8 (docs/native-shader-gaps.md S15.44): video_core/mesh_stats.h, the [Mesh] line. tools/mesh-state-harness |
 | `src/tests/video_core/native_hmma.cpp` | testes do HMMA compacto executando o SPIR-V emitido (`[native-hmma]`, `native-hmma-harness`) |
 | `src/tests/video_core/native_mesh.cpp` | B4 step 5 (docs/native-shader-gaps.md S15.44, closed in S15.48): SPIR-V emission of task and mesh programs, read |
-| `src/tests/video_core/native_acquire_fences.cpp` | V1 e V9 (docs/speed-round.md V1.2 e V9.1): a decisão de `engines/native_acquire_fences.h`, com o modo `quiet` contra o estado dos fences (`[policy-pure]`, `policy-harness`) |
+| `src/tests/video_core/native_acquire_fences.cpp` | V1, V9: `engines/native_acquire_fences.h` (`[policy-pure]`, `policy-harness`) |
+| `src/tests/video_core/native_acquire_readable.cpp` | C-3: `engines/native_acquire_readable.h` (`[native-acquire-readable]`, `frame-stats-harness`) |
 | `src/tests/video_core/native_shader_captured.cpp` | o caso oculto dos dumps (`[.native-shader-captured]`: compute, task, mesh, fragmento, vértice e geometria com o host e o perfil da NVIDIA do usuário ou, com `EDEN_NATIVE_HOST_FACTS`, os de um arquivo de fatos; S16.33, `[.host-facts]`); `LoadDumpedCode`, `ReadDumpEnv` e `DumpedGraphicsEnvironment`, e o formato `[shader-dump-env]`; separado de `native_shader.cpp` (Smell-D12) |
 | `src/tests/video_core/native_shader_environment.h` | `EmptyEnvironment`, o ambiente comum dos casos do tradutor nativo (`native_shader.cpp` e `native_shader_captured.cpp`) |
 | `src/tests/video_core/pipeline_cache_owner.cpp` | V3.1 item 4 (docs/speed-round.md): a decisão e a linha de log de `renderer_vulkan/pipeline_cache_owner.h` (`[policy-pure]`, `policy-harness`) |
@@ -292,10 +293,11 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
-| `src/video_core/engines/front_instance_loop.h` | C-2 (docs/ocarina-walk-design.md 38 e 41.1): o que a frente do split sabe do gerenciador de draws da trás (laço de instância, sink de métodos vazio) e a decisão de não mandar `draw.end` no laço e `vertex_buffer.first/count` com o mesmo valor; porte próprio do Fritchii `bd27dc7` |
+| `src/video_core/engines/front_instance_loop.h` | C-2 (ocarina-walk-design.md 38, 41.1): laço de instância na frente; não manda `draw.end` no laço nem `vertex_buffer.first/count` repetido; porte do Fritchii `bd27dc7` |
 | `src/video_core/engines/front_method_class.h` | CQ5 (docs/perf-ledger.md 9.2): a classe de cada método 3D (laço de instância; executável tratado fora do gerenciador de draws) numa tabela `constexpr` de um byte, lida por `FrontWrite` e `DrawManager::IsInstanceLoopMethod` |
 | `src/video_core/engines/front_sim_note.h` | MD: `NoteSent` classifica cada método 3D |
-| `src/video_core/engines/native_acquire_fences.h` | V1 e V9 (docs/speed-round.md V1.2 e V9.1): a decisão pura da política `native_acquire_fences` (`idle`, `force`, `quiet`): ação no acquire nativo não satisfeito e na conferência do canal suspenso (`Suspension`), lida por `Puller` |
+| `src/video_core/engines/native_acquire_fences.h` | V1, V9 (speed-round.md): política `native_acquire_fences`, acquire nativo não satisfeito e canal suspenso; puro |
+| `src/video_core/engines/native_acquire_readable.h` | C-3 (draw-path-plan.md 27): `Decide` (acquire satisfeito sem dreno?), `Contradicts`, linha; puro |
 
 ### `src/video_core/host_shaders/`
 

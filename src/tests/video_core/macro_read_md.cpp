@@ -1041,3 +1041,103 @@ TEST_CASE("Macro read md: reset starts the positions again and keeps the process
     CHECK(f.mech.totals.misses[static_cast<std::size_t>(Reason::NoSnapshot)] == 1); // no snapshot any more
     CHECK(f.mech.totals.hits == 0);
 }
+
+// ---- docs/draw-path-plan.md 27 (C-3): the query of a write still queued at one word ----
+
+TEST_CASE("Macro read md: a noted write is queued while its position is above the consumed one", "[macro-read-md]") {
+    M::Tracker tracker(4, 4);
+    constexpr std::uint64_t A = 0x8000'0010; // key A / 4, slot (A / 4) & 3 == 0
+    CHECK(tracker.QueuedAt(A, 0) == M::QueuedWrite::None); // nothing noted
+    tracker.NoteWrite(A, 4, 10);
+    CHECK(tracker.QueuedAt(A, 9) == M::QueuedWrite::Exact);
+    CHECK(tracker.QueuedAt(A, 10) == M::QueuedWrite::None); // the back ran the entry that ends at 10
+    CHECK(tracker.QueuedAt(A, 11) == M::QueuedWrite::None);
+    CHECK(tracker.QueuedAt(A + 4, 0) == M::QueuedWrite::None); // the next word: another, empty slot
+    tracker.NoteUpload(A + 4, 7, 11);                          // an upload is a write too
+    CHECK(tracker.QueuedAt(A + 4, 10) == M::QueuedWrite::Exact);
+    CHECK(tracker.QueuedAt(A + 1, 9) == M::QueuedWrite::Exact); // a byte address inside the word is the word
+}
+
+TEST_CASE("Macro read md: a cell taken by another word above the consumed position is maybe, at or below it nothing",
+          "[macro-read-md]") {
+    M::Tracker tracker(4, 4);
+    constexpr std::uint64_t A = 0x8000'0010;
+    constexpr std::uint64_t B = A + 16; // the same slot of a 4-cell table
+    tracker.NoteWrite(A, 4, 10);
+    tracker.NoteWrite(B, 4, 12); // evicts the note of A
+    CHECK(tracker.QueuedAt(B, 11) == M::QueuedWrite::Exact);
+    CHECK(tracker.QueuedAt(A, 11) == M::QueuedWrite::Maybe); // A's note at 10 ran, but one in between could hide
+    CHECK(tracker.QueuedAt(A, 9) == M::QueuedWrite::Maybe);  // A's own note is queued and hidden: never None
+    // Positions only grow: the cell at 12 <= consumed means every note the slot held (A's at 10 too) ran.
+    CHECK(tracker.QueuedAt(A, 12) == M::QueuedWrite::None);
+    tracker.Reset();
+    CHECK(tracker.QueuedAt(B, 0) == M::QueuedWrite::None);
+}
+
+TEST_CASE("Macro read md: the queued answer is never None while a write to the word is above the consumed position",
+          "[macro-read-md]") {
+    // The argument of Tracker::QueuedAt over random sequences in a small table: an oracle keeps every note.
+    std::mt19937_64 rng{27};
+    for (int round = 0; round < 200; ++round) {
+        M::Tracker tracker(8, 4);
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> notes; // (word key, position)
+        std::uint64_t position = 1;
+        for (int step = 0; step < 40; ++step) {
+            position += rng() % 3; // equal positions too: several notes of one entry
+            const std::uint64_t key = rng() % 24;
+            tracker.NoteWrite(key * 4, 4, position);
+            notes.push_back({key, position});
+        }
+        for (std::uint64_t key = 0; key < 24; ++key) {
+            for (std::uint64_t consumed = 0; consumed <= position + 1; ++consumed) {
+                bool queued = false;
+                for (const auto& [noted_key, noted_position] : notes) {
+                    queued = queued || (noted_key == key && noted_position > consumed);
+                }
+                const M::QueuedWrite answer = tracker.QueuedAt(key * 4, consumed);
+                INFO(round << " key " << key << " consumed " << consumed);
+                if (queued) {
+                    CHECK(answer != M::QueuedWrite::None);
+                }
+                if (answer == M::QueuedWrite::Exact) {
+                    CHECK(queued);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("Macro read md: the last dispatch and the last unranged writer are kept apart and reset", "[macro-read-md]") {
+    M::Tracker tracker(4, 4);
+    CHECK(tracker.LastDispatch() == 0);
+    CHECK(tracker.LastUnranged() == 0);
+    tracker.NoteDispatch(5);
+    tracker.NoteUnranged(8);
+    CHECK(tracker.LastDispatch() == 5);
+    CHECK(tracker.LastUnranged() == 8);
+    tracker.NoteDispatch(9);
+    CHECK(tracker.LastDispatch() == 9);
+    CHECK(tracker.LastUnranged() == 8);
+    tracker.Reset();
+    CHECK(tracker.LastDispatch() == 0);
+    CHECK(tracker.LastUnranged() == 0);
+}
+
+TEST_CASE("Macro read md: the mechanism looks up a queued write by the device address of the GPU word", "[macro-read-md]") {
+    Front f(Mode::Snapshot);
+    f.Semaphore(Gpu(1, 4), 4); // position 101
+    CHECK(f.mech.QueuedWriteAt(f.model, Gpu(1, 4), 100) == M::QueuedWrite::Exact);
+    CHECK(f.mech.QueuedWriteAt(f.model, Gpu(1, 4), 101) == M::QueuedWrite::None);
+    CHECK(f.mech.QueuedWriteAt(f.model, Gpu(1, 8), 100) == M::QueuedWrite::None);
+    // Another GPU page mapped to the same device page sees the same note (the keys are device addresses).
+    f.model.Map(6, f.model.device_of.at(1));
+    CHECK(f.mech.QueuedWriteAt(f.model, Gpu(6, 4), 100) == M::QueuedWrite::Exact);
+    // A word that cannot be looked up is maybe: unaligned, or a page that does not translate.
+    CHECK(f.mech.QueuedWriteAt(f.model, Gpu(1, 6), 101) == M::QueuedWrite::Maybe);
+    f.model.Unmap(2);
+    CHECK(f.mech.QueuedWriteAt(f.model, Gpu(2, 4), 101) == M::QueuedWrite::Maybe);
+    f.Dispatch(3, 1); // 102
+    f.Unranged(3, 2); // 103
+    CHECK(f.mech.LastDispatch() == 102);
+    CHECK(f.mech.LastUnranged() == 103);
+}

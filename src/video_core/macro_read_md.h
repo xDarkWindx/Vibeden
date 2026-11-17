@@ -180,6 +180,25 @@ public:
         return {reason == Reason::Forwardable ? Action::Forward : Action::Miss, reason};
     }
 
+    /// docs/draw-path-plan.md 27 (C-3): whether a write noted to the 4-byte word at the GPU address `address` may not have
+    /// run yet on the back, which executed up to `consumed` (Tracker::QueuedAt, on the device address). An unaligned
+    /// word or a page that does not translate: Maybe (the notes cannot be looked up).
+    template <class Env>
+    [[nodiscard]] MacroReadSim::QueuedWrite QueuedWriteAt(Env& env, std::uint64_t address, std::uint64_t consumed) {
+        const auto device = Device(env, address);
+        if (!device || (address & 3) != 0) {
+            return MacroReadSim::QueuedWrite::Maybe;
+        }
+        return tracker.QueuedAt(*device, consumed);
+    }
+    /// The positions of the last compute dispatch and of the last writer without a range noted (0: none).
+    [[nodiscard]] std::uint64_t LastDispatch() const {
+        return tracker.LastDispatch();
+    }
+    [[nodiscard]] std::uint64_t LastUnranged() const {
+        return tracker.LastUnranged();
+    }
+
     /// The snapshot after a drained read: the pages of `segments` as they are now.
     void Store(const std::vector<Segment>& segments, std::uint64_t position, std::uint64_t space) {
         tracker.Snapshot(segments, position, space);

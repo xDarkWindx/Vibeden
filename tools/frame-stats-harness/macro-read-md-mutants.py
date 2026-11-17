@@ -5,7 +5,10 @@
 Mutates a COPY of one header at a time (the copy precedes src/ on the include path; the source is never touched), builds
 src/tests/video_core/macro_read_md.cpp against it and runs every [macro-read-md] case alone through the shared Catch2
 executor via tools/common/header_mutants.py. Only a normal CHECK/REQUIRE failure kills a mutant; anything else is exit 2. The mutants build without -Werror (a mutant may leave a parameter unused); the unmutated
-control builds the same way, and the real build of the test stays -Werror in run.sh."""
+control builds the same way, and the real build of the test stays -Werror in run.sh.
+
+docs/draw-path-plan.md 27 (C-3, step A): the same runner mutates video_core/engines/native_acquire_readable.h against
+src/tests/video_core/native_acquire_readable.cpp ([native-acquire-readable]); the Tracker's QueuedAt is in SIM."""
 import os
 from pathlib import Path
 import sys
@@ -20,6 +23,8 @@ OUT = Path(os.environ.get("MACRO_READ_MD_MUTANTS_OUT",
 TEST = ROOT / "src/tests/video_core/macro_read_md.cpp"
 MD = ("video_core/macro_read_md.h", ROOT / "src/video_core/macro_read_md.h")
 SIM = ("video_core/macro_read_sim.h", ROOT / "src/video_core/macro_read_sim.h")
+NAR = ("video_core/engines/native_acquire_readable.h", ROOT / "src/video_core/engines/native_acquire_readable.h")
+NAR_TEST = ROOT / "src/tests/video_core/native_acquire_readable.cpp"
 
 # Each pattern must occur exactly once in its header.
 MD_MUTATIONS = {
@@ -129,17 +134,71 @@ SIM_MUTATIONS = {
     "oldest-is-the-last-page": ("snapshot_oldest = (std::min)(snapshot_oldest, cell->position);", "snapshot_oldest = cell->position;"),
     "page-found-by-cell-only": ("return cell.taken && cell.page == page ? &cell : nullptr;", "return cell.taken ? &cell : nullptr;"),
     "snapshot-replacement-uncounted": ("                } else if (cell.page != page) {\n                    ++replaced;", "                } else if (cell.page != page) {"),
+    # docs/draw-path-plan.md 27 (C-3): the queued-write query and the getters.
+    "queued-consumed-strict": ("cell.position <= consumed) {", "cell.position < consumed) {"),
+    "queued-consumed-inverted": ("cell.position <= consumed) {", "cell.position > consumed) {"),
+    "queued-maybe-as-none": ("return cell.key == key ? QueuedWrite::Exact : QueuedWrite::Maybe;", "return cell.key == key ? QueuedWrite::Exact : QueuedWrite::None;"),
+    "queued-maybe-as-exact": ("return cell.key == key ? QueuedWrite::Exact : QueuedWrite::Maybe;", "return QueuedWrite::Exact;"),
+    "queued-empty-cell-is-exact": ("if (cell.kind == WriteKind::None || cell.position <= consumed) {", "if (cell.kind != WriteKind::None && cell.position <= consumed) {"),
+    "last-dispatch-reads-unranged": ("        return last_dispatch;\n", "        return last_unranged;\n"),
+    "last-unranged-reads-dispatch": ("        return last_unranged;\n", "        return last_dispatch;\n"),
+}
+
+# Additions to MD for docs/draw-path-plan.md 27 (C-3): the wrapper of the query.
+MD_MUTATIONS.update({
+    "queued-unaligned-looked-up": ("        if (!device || (address & 3) != 0) {\n            return MacroReadSim::QueuedWrite::Maybe;",
+                                   "        if (!device) {\n            return MacroReadSim::QueuedWrite::Maybe;"),
+    "queued-untranslated-is-none": ("            return MacroReadSim::QueuedWrite::Maybe;", "            return MacroReadSim::QueuedWrite::None;"),
+    "queued-gpu-address-looked-up": ("return tracker.QueuedAt(*device, consumed);", "return tracker.QueuedAt(address, consumed);"),
+    "queued-ignores-consumed": ("return tracker.QueuedAt(*device, consumed);", "return tracker.QueuedAt(*device, 0);"),
+    "md-last-dispatch-reads-unranged": ("        return tracker.LastDispatch();\n", "        return tracker.LastUnranged();\n"),
+    "md-last-unranged-reads-dispatch": ("        return tracker.LastUnranged();\n", "        return tracker.LastDispatch();\n"),
+})
+
+
+def _drop(condition, reason):
+    """The refusal `reason` of Decide dropped: its test no longer asks for the drain."""
+    text = f"    if ({condition}) {{\n        return drain(Reason::{reason});\n    }}\n"
+    return (text, "")
+
+
+NAR_MUTATIONS = {
+    "no-tracker-dropped": _drop("!in.tracker_available", "NoTracker"),
+    "lists-off-dropped": _drop("!in.lists_cut", "ListsOff"),
+    "gequal-check-dropped": _drop("in.op != OpAcquireGequal", "NotGequal"),
+    "unmapped-as-unsatisfied": ("        return drain(Reason::Unmapped);", "        return drain(Reason::Unsatisfied);"),
+    "unsatisfied-dropped": ("    if (*in.word < in.value) {\n        return drain(Reason::Unsatisfied);\n    }\n", "    (void)in.value;\n"),
+    "word-equal-unmet": ("if (*in.word < in.value) {", "if (*in.word <= in.value) {"),
+    "word-compared-as-equal": ("if (*in.word < in.value) {", "if (*in.word != in.value) {"),
+    "page-written-dropped": _drop("in.page_gpu_written", "PageGpuWritten"),
+    "queued-word-write-dropped": _drop("in.queued == VideoCommon::MacroReadSim::QueuedWrite::Exact", "QueuedWrite"),
+    "maybe-treated-as-none": _drop("in.queued == VideoCommon::MacroReadSim::QueuedWrite::Maybe", "QueuedMaybe"),
+    "dispatch-since-dropped": _drop("in.dispatch_since", "DispatchSince"),
+    "unranged-since-dropped": _drop("in.unranged_since", "UnrangedSince"),
+    "syncpoint-shim-dropped": _drop("in.syncpoint_shim", "SyncpointShim"),
+    "delayed-fences-dropped": _drop("in.delayed_fences", "DelayedFences"),
+    "contradicts-ignores-unmet": ("(!drained_ready || drained_word < word_before)", "(drained_word < word_before)"),
+    "contradicts-ignores-lower-word": ("(!drained_ready || drained_word < word_before)", "(!drained_ready)"),
+    "contradicts-ignores-the-decision": ("return decision.satisfied && (!drained_ready", "return (void)decision, (!drained_ready"),
+    "count-caught-up-inverted": ("    if (!work_queued) {\n        add(counters.caught_up);", "    if (work_queued) {\n        add(counters.caught_up);"),
+    "count-contradiction-lost": ("    if (contradicted) {\n        add(counters.contradicted);\n    }\n", "    (void)contradicted;\n"),
+    "count-refusal-lost": ("        add(counters.refused[static_cast<std::size_t>(decision.reason)]);\n", ""),
+    "take-does-not-reset": ("return counter.exchange(0, std::memory_order_relaxed);", "return counter.load(std::memory_order_relaxed);"),
+    "line-queued-is-caught-up": ("rate(t.satisfied - t.caught_up)", "rate(t.caught_up)"),
+    "line-mode-always-verify": ("line += verify ? \"verify\" : \"drain (nothing decided)\";", "line += \"verify\"; (void)verify;"),
 }
 
 
 if __name__ == "__main__":
     requested = sys.argv[1:]
     codes = []
-    for (rel, path), mutations in ((MD, MD_MUTATIONS), (SIM, SIM_MUTATIONS)):
+    for (rel, path), mutations, test, tag in ((MD, MD_MUTATIONS, TEST, "[macro-read-md]"),
+                                              (SIM, SIM_MUTATIONS, TEST, "[macro-read-md]"),
+                                              (NAR, NAR_MUTATIONS, NAR_TEST, "[native-acquire-readable]")):
         chosen = [name for name in requested if name in mutations]
         if requested and not chosen:
             continue
-        codes.append(header_mutants.main(ROOT, path, rel, TEST, "[macro-read-md]", mutations, OUT / path.stem,
+        codes.append(header_mutants.main(ROOT, path, rel, test, tag, mutations, OUT / path.stem,
                                          "macro-read-md mutants (" + rel + ")", chosen if requested else [],
                                          warnings=["-Wall", "-Wextra"]))
     sys.exit(max(codes) if codes else 2)

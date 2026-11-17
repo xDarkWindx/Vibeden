@@ -45,6 +45,13 @@ inline constexpr std::size_t ReasonCount = static_cast<std::size_t>(Reason::Coun
 
 enum class WriteKind : std::uint8_t { None, Upload, Report };
 
+/// docs/draw-path-plan.md 27 (C-3): whether a noted write to one word may still be queued for the back (Tracker::QueuedAt).
+enum class QueuedWrite : std::uint8_t {
+    None,  ///< every write noted to the word ran: its cell is empty or its position is at or below the consumed one
+    Exact, ///< a write noted to this very word is above the consumed position
+    Maybe, ///< the word's cell holds another word above the consumed position: a write to ours may hide under it
+};
+
 /// `words` 4-byte words at `address` (in the address space of the caller: GPU addresses for the simulation, device
 /// addresses for the MD mechanism of macro_read_md.h).
 struct Segment {
@@ -156,6 +163,29 @@ public:
             return Reason::Written;
         }
         return uploaded == total ? Reason::Forwardable : Reason::Hit;
+    }
+
+    /// docs/draw-path-plan.md 27 (C-3): whether a write noted to the 4-byte word at `address` may not have run yet, given
+    /// `consumed`, a position the back has executed up to (GpuSplit::ConsumedNow). Why "cell position <= consumed" means
+    /// every older note of the slot ran: the notes come in the order of their positions, which only grow, and a note
+    /// replaces its slot's cell; so every note the cell ever held, of this word or of another, has a position at or
+    /// below the cell's. A note of our word evicted by a newer note of another word above `consumed` cannot be ruled
+    /// out: Maybe. A stale (lower) `consumed` only turns None into Exact or Maybe, never the reverse.
+    [[nodiscard]] QueuedWrite QueuedAt(std::uint64_t address, std::uint64_t consumed) const {
+        const std::uint64_t key = address >> 2;
+        const WriteCell& cell = writes[key & write_mask];
+        if (cell.kind == WriteKind::None || cell.position <= consumed) {
+            return QueuedWrite::None;
+        }
+        return cell.key == key ? QueuedWrite::Exact : QueuedWrite::Maybe;
+    }
+    /// The position of the last compute dispatch noted (0: none since the last Reset).
+    [[nodiscard]] std::uint64_t LastDispatch() const {
+        return last_dispatch;
+    }
+    /// The position of the last writer noted without a range (0: none since the last Reset).
+    [[nodiscard]] std::uint64_t LastUnranged() const {
+        return last_unranged;
     }
 
     /// Stores (replaces) the snapshot of every page `segments` touch.
