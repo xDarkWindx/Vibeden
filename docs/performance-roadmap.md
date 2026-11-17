@@ -25,10 +25,11 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 - **Onde o Zelda perde para o Fritchii (medido):** a trás dele fica ociosa ~3,7 ms por quadro, a nossa ~14; o draw dele
   custa ~13 ms por quadro, o nosso ~15 a 17 (`draw-path-plan.md` 26.3). Quem para a nossa trás: acquire de semáforo
   1.506 drenos/s, memória de macro 1.395/s, o resto é pouco (passo 4).
-- **Decisão: o próximo passo é C-3**, o acquire respondido sem dreno (`draw-path-plan.md` 27: primeiro em modo de
-  conferência, que mede quantos acquires seriam respondidos e se o corte das listas come o ganho);
-  depois as leituras de macro que ainda drenam; depois, com um perfil nosso na sacada, o que sobrar do draw (DP, ST-1).
-  LW-2, a correção do `auto` e a pré-compilação em segundo plano ficam atrás disso.
+- **Rodada de `c2502df6` (`draw-path-plan.md` 27.1):** a escolha automática das listas acertou (Zelda 46,1 ms, DK
+  36,7 ms). **C-3 encerrado:** só 24 de 2.460 acquires/s seriam respondidos sem dreno. **O próximo passo são as leituras
+  de memória de macro que ainda drenam** (1.395/s, 292 ms/s de frente esperando em `173845`; MD, `draw-path-plan.md` 14):
+  primeiro saber por que a foto falha nelas (os contadores de MD no nível completo dizem o motivo). Depois, o que
+  sobrar do draw (DP, ST-1), com um perfil nosso na sacada. LW-2 e a pré-compilação ficam atrás.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
@@ -172,14 +173,8 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-**A próxima rodada (build do `dev` com LW-1c, o overlay e C-3 passo A), 60 s parado em cada cena:**
-1. **Rodada padrão**, só `EDEN_BACK_THREAD_STATS=1`: FE na praça, DK na caverna, Zelda na sacada. Mostra se a escolha
-   automática das listas acertou: DK ~36,5 ms e Zelda ~46,5 ms (`gpu-produced-data-plan.md` 15.65), e o trecho
-   `auto (15.65)` da linha de listas.
-2. **Zelda na sacada com `EDEN_POLICY=native_acquire_answer=verify`** a mais: partida de conferência, **não mede
-   velocidade**. Mostra, na linha `Native acquire answer`, quantos acquires seriam respondidos sem dreno, se algum é
-   desmentido (tem de ser 0) e quantos têm a trás já em dia (`draw-path-plan.md` 27).
-3. **Overlay (Ctrl+V):** abre vazio; as cinco linhas sob o gráfico aparecem e fazem sentido. Pokopia: só abrir.
+**Nada pedido ao usuário agora** (rodada de `c2502df6` lida em `draw-path-plan.md` 27.1). No próximo build: conferir
+que o overlay mostra as cinco linhas inteiras.
 
 **Rodada padrão (usuário, 2026-11-17: "cansado de fazer log de A e B, aí muda de B pra C, aí tem que fazer A e C"):**
 sempre as mesmas três partidas, FE na praça, DK na caverna e Zelda na sacada, só com `EDEN_BACK_THREAD_STATS=1` e

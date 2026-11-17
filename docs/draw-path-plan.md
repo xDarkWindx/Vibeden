@@ -26,7 +26,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
 | PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2) | 24, 24.3, 25, 26, 26.2 |
-| C-3 | acquire respondido sem dreno e corte das listas estreitado | passo A `entregue` (`ffd3b1df`..`021d2da9`; `native_acquire_answer=verify`, padrão `drain`); falta a partida de conferência | 27 |
+| C-3 | acquire respondido sem dreno e corte das listas estreitado | `encerrado`: a conferência deu 24 de 2.460 acquires/s respondíveis (27.1) | 27, 27.1 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
 
@@ -637,3 +637,17 @@ estreitada ainda pagaria). Sem o rastreador (política `drain` de macro, sem mac
 
 **Portão para o passo B (responder de fato e estreitar o corte):** respondidos ≥ ~500/s no Zelda com desmentidos em 0, e
 a maior parte sem escritor pendente. Senão o item morre aqui, com o número.
+
+### 27.1 Rodada de `c2502df6`: a escolha das listas acertou; C-3 não passa o portão (planejador, 2026-11-17; `logs/2026-11-17-auto-c3a-c2502df/`; 60 s parado, uma partida de cada)
+
+- **Build:** primeira compilação MSVC do overlay, de LW-1c e de C-3 A: compilou. Overlay: as linhas aparecem (captura do
+  usuário); a altura fixa cortava o texto, corrigido (cresce até o que o layout pede).
+- **`auto` das listas (15.65), padrão:** Zelda `065841` 46,1 ms (21,7 FPS; melhor modo fixo 46,5); DK `070024` 36,7 ms
+  (27,2 FPS; melhor modo fixo 36,5); FE `065626` 37,0 ms, sem entrada positiva. Dentro do critério de 1 ms. Zelda: 239
+  cortes/s só alugados e 87/s comprados na primeira entrada; DK: 59/s comprados na primeira. Os custos medidos ainda
+  parecem altos (`E` 208 a 1.009 µs no Zelda, 936 no DK): a decisão acertou, a escala de `E` fica a conferir.
+- **C-3 passo A (`070301`, `verify`):** 2.460 acquires novos/s; **respondidos sem dreno 24/s**; desmentidos 0. Recusas:
+  palavra ainda não satisfeita 1.016/s, dispatch de compute na fila 812/s, operação não `gequal` 562/s. O portão pedia
+  ≥ ~500/s. **Decisão: C-3 `encerrado` aqui** (a regra exata quase nunca se aplica: o jogo de fato espera trabalho da
+  trás em 4 de cada 10 acquires, e em outro terço há compute pendente). A partida 173845 que dava 775/s "prontos antes
+  do dreno" contava os prontos sem olhar o que estava na fila. O modo `verify` fica como diagnóstico.

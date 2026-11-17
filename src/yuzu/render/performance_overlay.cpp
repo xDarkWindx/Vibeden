@@ -288,6 +288,13 @@ void PerformanceOverlay::updateContext() {
     m_contextLabel->setText(QStringList{policyText, statsText + QStringLiteral(" | ") + upText, tailText,
                                         settleText + QStringLiteral(" | ") + shaderText, vramText}
                                 .join(QLatin1Char('\n')));
+    // The context lines wrap at the overlay's width, so their height changes with the text: grow to what the layout
+    // asks for (the .ui height only fits the graph and the two figures). Never shrinks, so the overlay does not jitter.
+    const int needed = ui->verticalLayout->hasHeightForWidth() ? ui->verticalLayout->heightForWidth(width())
+                                                               : ui->verticalLayout->sizeHint().height();
+    if (needed > height()) {
+        resize(width(), needed);
+    }
 }
 
 void PerformanceOverlay::paintEvent(QPaintEvent* event) {
