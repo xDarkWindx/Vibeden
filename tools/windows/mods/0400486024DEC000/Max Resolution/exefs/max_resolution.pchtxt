@@ -1,0 +1,7 @@
+@nsobid-E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348
+// Max Resolution: the game takes its "dynamic resolution disabled" path, so the 3D targets keep one size.
+// Origin: xDarkWindx/xFritchx 85c513f, src/core/file_sys/patch_manager.cpp, MAX_RESOLUTION_RECORDS
+// (main+0x805BD0, tbz w8, #0 -> b; offsets here count the 0x100 NSO header).
+@enabled
+00805CD0 0F020014
+@stop

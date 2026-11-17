@@ -114,3 +114,8 @@ variable that leaves the code leaves the example in the same commit; `run` warns
   them as `r1`, `r2`, ... A one-off run does not need a profile in the file any more: keep the file for the profiles
   you reuse, and arms you compose.
 - A typed variable outside `EDEN_*` (a driver's, say) is set for the run and the session gets its old value back.
+
+## Mods recomendados por título
+
+`mods/<ID do jogo>/` traz mods em `pchtxt` (dados, não código) e um `README.md` por jogo: copie as pastas para
+`<instalação>\user\load\<ID>\` e ligue em Add-Ons. Hoje: Ocarina (`mods/0400486024DEC000/`).
