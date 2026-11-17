@@ -9,7 +9,7 @@ desempenho**; só a sonda (UM-0) foi implementada.
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
 | UM-0 | sonda: a placa aceita importar a memória física do jogo como buffer? | `encerrado`: a RTX 5060 Ti aceita 2 MiB, 64 MiB e 1 GiB do backing (`HOST_ALLOCATION`, tipo de memória 2, visível ao host) e a leitura pela placa confere (partida `212244`, `logs/2026-11-15-desempenho-1779840/`); falta a RX 9070 XT | 4, 4.1 |
-| UM-1 | contagem: que parcela dos bindings é elegível, por jogo, **com os uniformes** | `entregue`: a contagem está implementada (linha `Unified memory eligibility (UM-1)`, `storage` completo) e espera uma rodada no Windows | 4, 4.2, 4.3 |
+| UM-1 | contagem: que parcela dos bindings é elegível, por jogo, **com os uniformes** | diff `aprovado` (4.4): a contagem está implementada (linha `Unified memory eligibility (UM-1)`, `storage` completo) e espera uma rodada no Windows | 4, 4.2, 4.3 |
 | UM-2 | primeira fatia atrás de política: leitura de uniforme, vértice, índice e storage direto da memória do jogo | `aberto`; espera UM-1 | 4 |
 | UM-3 | escrita da GPU direto na memória do jogo, leitura da CPU sem download, fence exato | `aberto`; espera UM-2 | 4 |
 | UM-4 | retirar o rastreio de página e o cache do que saiu dele | `aberto`; espera UM-3 | 4 |
@@ -192,3 +192,14 @@ Parei por: fim da entrega.
 - **Thread de `ProcessCBMultiData` (verificado):** a trás com o split (`GpuSplit::BackLoop` chama `CallMultiMethod`; a frente só soma `const_buffer.offset`); sem split, a única, a de `PrepareDraw`.
 - **Quadro:** `BackStats::shared.frame` (`RasterizerVulkan::TickFrame`), relaxado.
 - **Reaproveitado:** `Probes`/`STATS_LINE`, `DrawPathStats::Detail`, `Take`/`Reset` de `draw_coherence`, `memory_tracker.IsRegionGpuModified`, `DeviceMemoryManager::GetSpan` (não `DeviceContiguousSize`, que anda a tabela da GPU), `segment_count`/`sync_size`, `header_mutants.py`. `code-index.md`: encurtei a prosa de `context.h` (lowering), `native_shader_captured.cpp` e `scratch_collision.h`.
+
+### 4.4 Parecer dos diffs UM-0 e UM-1 sobre `3c226016` (revisor, 2026-11-17)
+
+**Veredito:** aprovado no escopo de sonda e contadores. [B] abertos: nenhum.
+
+- **[D] UM-D1:** UM-0 importa e compara uma janela com a CPU; a RTX aceitar isso não prova a publicação e
+  visibilidade de escritas com os núcleos do guest ativos. UM-1 conta elegibilidade. O contador não mede
+  economia de tempo e não aprova o uso dessa memória como recurso de draw.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura do probe, dos contadores e dos relatos 4.1/4.3. **Não rodou:** novo teste de driver/jogo.

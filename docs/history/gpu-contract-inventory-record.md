@@ -6255,3 +6255,17 @@ a imagem BC, o pool ou o scheduler de produção. Objetos, clang e `msvc-check` 
 qualidade, memória e ganho permanecem na rodada Windows de 7.11.12. Nenhum código de produção/teste foi commitado
 pelo revisor. **Fora do diff:** B4 e a limitação de D6 vieram da leitura dos consumidores, com a classificação acima.
 
+
+#### 7.10.38 Parecer do diff da varredura sobre `3c226016` (revisor, 2026-11-17)
+
+**Veredito:** bloqueado. [B] aberto: Sweep-B1.
+
+- **[B] Sweep-B1:** `SupersededTarget::Covers` só exige cobertura geométrica, forma diferente e uso mais recente.
+  `SweepSupersededTargets` registra a forma do cobridor como se um clear completo tivesse escrito seus bytes.
+  `LosesOldBytes` então suprime o alarme de um GOB inteiro, inclusive se a imagem nova só foi lida ou escreveu
+  parte da área. Fecha quando todo descarte sem prova de escrita completa alarmar nas leituras relevantes.
+- **[D] Sweep-D1:** o coletor ainda inicia no mesmo ponto a cada quadro. Com um prefixo inelegível maior do
+  que o teto de exame, os candidatos atrás dele continuam inalcançáveis naquela faixa de pressão.
+- **Fora do diff:** nada.
+
+**Rodou:** 1 sonda com os dois cabeçalhos reais, varredura aceita e alarme suprimido. **Não rodou:** Vulkan/jogo.

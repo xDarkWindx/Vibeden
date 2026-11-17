@@ -12,6 +12,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
 | Consumidor de command lists GPU, seção 15 | `bloqueado`; CL-B5 (produto); diffs 48 e contadores aprovados, padrão `off`; recusas de shaders com S17-B1 | planejador; codador (S17); usuário (Windows) | 15.46, 15.55; `native-shader-gaps.md` S17.7 |
+| LW-1 / LW-1c | `bloqueado`: LW-B1; padrão `auto` no dev | codador | 15.66 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1942,3 +1943,20 @@ injetados): cena tipo DK e tipo Zelda com os números de 15.61 a 15.64, troca de
 absurda que se corrige, e a propriedade "custo do corte ≤ 2 × o melhor + renovação"; mutações.
 **Esperado:** DK ~36,5 ms e Zelda ~46,5 ms no mesmo build. **Derrubaria:** qualquer um dos dois mais de 1 ms acima do
 seu melhor modo fixo.
+
+### 15.66 Parecer do diff LW-1/LW-1c sobre `3c226016` (revisor, 2026-11-17)
+
+**Veredito:** bloqueado. [B] aberto: LW-B1.
+
+- **[B] LW-B1:** uma escrita parcial pode deixar a foto velha depois de terminar. Em `core/memory.cpp`
+  `WriteBlockImpl`, o aviso chega antes do memcpy. `BufferCache::OnCPUWrite` sobe a geração antes do store, e
+  `RetireCpuWrite` preserva a proveniência da palavra parcial. Se a foto for tirada nesse intervalo, ela contém
+  o byte velho com a geração nova. Mesmo depois de a CPU terminar, `ListSnapshot::Decide` aceita a foto no
+  mesmo corte. O limite CL-D20 admite escrita em curso durante a leitura; aqui a próxima leitura pode começar
+  depois do store. Fecha quando o caminho rejeitar a foto velha nessa sequência sem perder a palavra parcial.
+- **[D] LW-D1:** a rodada de 17/11 confirma a escolha observada do `auto` em Zelda e DK. A foto fixa custou 4,4 ms
+  no Zelda (15.64); falta comparar o automático com `entry` no mesmo método, inclusive no Pokopia.
+- **Fora do diff:** nada.
+
+**Rodou:** uma sonda determinística de `Build/Decide/ComposeFrom` com geração e store intercalados (alias Boost não
+usado, substituído localmente para compilar). **Não rodou:** integração de threads, MSVC ou jogo.

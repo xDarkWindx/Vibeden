@@ -13,7 +13,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 | perfil de CPU sem estatísticas | `encerrado`: o guardado de 12/11 responde (6) | 6 |
 | escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
 | esperas da placa e custo do `cut` | LW-1 e `auto` no `dev`; o `auto` mede errado (15.62, pendência); **o próximo é C-3**, o acquire sem dreno (`ocarina-walk-design.md` 40) | 5, passo 4 |
-| revisão em lote | `aberto`: nada disto passou pelo revisor | 7 |
+| revisão em lote | parecer entregue; MD, LW, varredura, overlay e código de C-3 `bloqueado` | 7 |
 
 ## 0. Estado e decisão de 2026-11-17 (revisão pedida pelo usuário, feita nos logs e no código)
 
@@ -265,9 +265,8 @@ Perfis (`vibeden.local.psd1`, um por partida; o Ocarina sempre com `gpu_written_
 
 ## 7. Dívidas que não podem ser esquecidas
 
-- **Revisão:** nada do que está em 3 passou pelo revisor (decisão do usuário: em lote, no fim). Os desenhos estão em
-  `draw-path-plan.md` 11, 14, 20.1, 23, 24 e nos relatos do registro (11.3, 14.3, 14.5, 18.4, 19.1, 20.4, 23.1, 24.2,
-  24.4) e em `unified-memory-plan.md`.
+- **Pareceres:** `draw-path-plan.md` 28, `gpu-produced-data-plan.md` 15.66, 7.10.38 no registro de
+  `gpu-contract-inventory.md`, 7.1 abaixo e `unified-memory-plan.md` 4.4.
 - **A/B antes do `main`:** todo padrão novo de 3 deve um A/B por CSV; `verify` nos outros três jogos para
   `macro_memory_reads`; Bananza e Pokopia nunca rodaram com os padrões novos.
 - **AMD:** o driver cai na primeira carga do Ocarina porque o worker do Vulkan espera um pipeline por 2,3 s
@@ -287,3 +286,16 @@ Perfis (`vibeden.local.psd1`, um por partida; o Ocarina sempre com `gpu_written_
   registrador, cortes no preparo do draw que não sejam paralelismo.
 - O que decide é o quadro do CSV no jogo. Tempo da trás por draw e contadores explicam, não decidem.
 - Diga ao usuário o que é hipótese e o que foi medido, e admita o erro na mesma mensagem em que o encontrar.
+
+### 7.1 Parecer do diff do overlay sobre `3c226016` (revisor, 2026-11-17)
+
+**Veredito:** bloqueado. [B] aberto: Overlay-B1.
+
+- **[B] Overlay-B1:** `updateStats` passa a média do intervalo, e `ComputeTail` a trata como tempo de todo
+  quadro. 99 quadros de 19 ms e um de 119 ms aparecem como zero quadros acima de 40 ms e 1% low de 50 FPS
+  (reais: 30/min nessa janela e 8,4 FPS). A afirmação de que a estimativa é sempre um piso também falha:
+  a média acima de 40 ms pode classificar todos os quadros do intervalo como longos. Fecha com amostras por
+  quadro ou retirando/renomeando as duas métricas para descrever o que se mede.
+- **Fora do diff:** nada.
+
+**Rodou:** 1 sonda de `ComputeTail` com média de 20 ms. **Não rodou:** Qt/Windows.

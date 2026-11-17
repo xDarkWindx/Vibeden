@@ -16,17 +16,17 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | DP4 | uniformes: cópia de bytes iguais pulada; tradução do endereço | `aberto`; espera DP0 | 6, 7 |
 | DP5 | escritas de macro em bloco | `em desenho` (pré-desenho em `ocarina-walk-design.md` 5); espera DP0 | 5, 7 |
 | DP6 | custos fixos por draw (filtro do `FlushCaching`, chave do pipeline, LRU) | `aberto`; espera DP0 | 6, 7 |
-| E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | medido no FE (15): ~10% sem estatísticas; padrão `mirror` no `dev` (`35d99b41`); A/B e revisão em lote devidos | 11, 15 |
+| E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | medido no FE (15): ~10% sem estatísticas; padrão `mirror` no `dev` (`35d99b41`); diff `aprovado`; A/B devido | 11, 15, 28 |
 | DT | arrays de tabela de textura em descriptor set próprio, guardado por array | `parado` (rascunho no registro, 12) | registro 12 |
 | GW | medida: esperas de GPU fora da trás por origem | `encerrado`: são fences da frente (15) | 13, 15 |
-| MD | leituras de memória de macro sem o dreno (desenho próprio) | padrão `snapshot` no `dev`; medido (19): 93% sem dreno, ~1 FPS no Ocarina, FE 25 → 28 junto com `mirror`; `verify` nos outros jogos, A/B e revisão em lote devidos | 14, 14.4, 19 |
+| MD | leituras de memória de macro sem o dreno (desenho próprio) | padrão `snapshot` no `dev`; medido (19): 93% sem dreno, ~1 FPS no Ocarina, FE 25 → 28 junto com `mirror`; diff `bloqueado` (MD-B1); A/B devido | 14, 14.4, 19, 28 |
 | ED | declaração do que cada entrada do anel escreve, como tabela única para MD, UM e barreiras | `aberto`; primeira versão: a tabela do relato de MD-0 (registro, 14.2) e as classes de 14 | 3.4 |
 | FA | arena por quadro para os temporários por draw da trás | `aberto`; localizada, depois dos protótipos | 3.4 |
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2) | 24, 24.3, 25, 26, 26.2 |
-| C-3 | acquire respondido sem dreno e corte das listas estreitado | `encerrado`: a conferência deu 24 de 2.460 acquires/s respondíveis (27.1) | 27, 27.1 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado` | 24, 24.3, 25, 26, 26.2, 28 |
+| C-3 | acquire respondido sem dreno e corte das listas estreitado | experimento `encerrado` (24 de 2.460 acquires/s); código `bloqueado` (C3-B1) | 27, 27.1, 28 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
 
@@ -651,3 +651,27 @@ a maior parte sem escritor pendente. Senão o item morre aqui, com o número.
   ≥ ~500/s. **Decisão: C-3 `encerrado` aqui** (a regra exata quase nunca se aplica: o jogo de fato espera trabalho da
   trás em 4 de cada 10 acquires, e em outro terço há compute pendente). A partida 173845 que dava 775/s "prontos antes
   do dreno" contava os prontos sem olhar o que estava na fila. O modo `verify` fica como diagnóstico.
+
+### 28. Parecer dos diffs de desempenho sobre `3c226016` (revisor, 2026-11-17)
+
+**Veredito:** MD e C-3 bloqueados. E2a, PD-0/1a/1b, CL1, GC, ID, RR1 e diagnóstico `diag_skip` aprovados na leitura; os gates de produto continuam. [B] abertos: MD-B1, C3-B1.
+
+- **[B] MD-B1:** a leitura sem dreno ignora draws desde a foto. O item 14.3(5) assume a semântica do hardware. Há
+  escrita de SSBO gráfica em `BufferCache::BindHostGraphicsStorageBuffers` (`SynchronizeAndMarkStorageBinding`), mas
+  `Tracker::ClassifyAs` só barra dispatch, notas sem faixa e escritas anotadas. Uma macro na mesma página pode ler
+  RAM sem o flush que vê a escrita. Fecha com prova do contrato de visibilidade e caso dirigido, ou fallback
+  conservador para escrita gráfica que possa atingir a leitura. Zero diferenças na partida do Ocarina não prova esse caso.
+- **[B] C3-B1:** `DecideAcquireAnswer` lê com `TryRead<u32>` antes de saber se há escritor enfileirado ou se o
+  endereço é alinhado. `TryRead` faz memcpy comum e o escritor da trás pode estar copiando para o mesmo endereço;
+  o acquire de `ConsumedNow` só ordena trabalho já consumido. Rejeitar entradas inseguras antes da leitura e
+  demonstrar que qualquer escritor simultâneo remanescente é excluído ou usa o mesmo acesso sincronizado.
+- **[D] E2a-D1:** o espelho não reserva o estado que observou entre a leitura do bit e Collect. A rodada do FE já contou
+  nove divergências num modo de conferência; ainda faltam os demais jogos e um caso com mudança de dono nesse intervalo.
+- **[D] PD-D1:** as sondas de lados/faixas serializam `parallel` (`ConfigureSplitImpl`). A rodada nível 1 exercita a
+  thread, mas não compara o conteúdo dos descritores. Antes de promover, comparar payloads no caminho realmente
+  paralelo e cobrir pipeline que cai no corpo legado, retomada após submit e render target que muda de escala.
+- **[D] CL1/GC/ID/RR1:** as comparações registradas são locais. As sondas completas de ID/CL1 executam o caminho
+  antigo, e o ganho somado de FE não isola o relógio. Manter o A/B por política antes do `main`.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura e os resultados registrados em 14, 19, 25–27. **Não rodou:** Windows/Vulkan nesta sessão.
