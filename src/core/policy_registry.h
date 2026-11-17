@@ -311,14 +311,15 @@ inline constexpr std::array<Machine::Mode, 3> kDrawSidesModes{{
 // the buffer cache. "cut" drains once per cut: the front keeps a snapshot of the GPU-written bytes of every
 // known list page and composes the next entries from it, with no drain and no cache, until a cut, a CPU write over those
 // bytes or a page outside the snapshot. "verify" decides as cut, composes from the snapshot, then reads as entry, uses the
-// entry result and counts and logs the entries whose bytes differ. "auto" (the default, 15.61, LW-1b) reads each cut epoch
-// as cut or as entry by the measured cost per entry of each (gpu_written_list.h ReadModeChooser). Entries resumed after an
-// acquire (no copy from the submission) read as entry under every mode. Read once by the DmaPusher. No alias.
+// entry result and counts and logs the entries whose bytes differ. "auto" (the default, 15.65, LW-1c) rents or buys per
+// cut epoch: entries read as entry until the measured break-even, then the snapshot, or the snapshot at the first entry
+// when the predicted entries per cut reach it (gpu_written_list.h ListReadDecider). Entries resumed after an acquire (no
+// copy from the submission) read as entry under every mode. Read once by the DmaPusher. No alias.
 inline constexpr std::array<Machine::Mode, 4> kGpuListReadsModes{{
     {"entry", "compat", ""},
-    {"cut", "experimental", "default: the snapshot at every cut (auto measures wrong, docs/gpu-produced-data-plan.md 15.62)"},
+    {"cut", "experimental", "forces the snapshot at every cut"},
     {"verify", "experimental", "experiment: decides as cut, reads as entry, counts the entries that differ"},
-    {"auto", "experimental", "per cut, the snapshot or the read per entry by the measured cost per entry; measures wrong (15.62)"},
+    {"auto", "experimental", "new default: per cut, rent (read per entry) or buy (the snapshot) by the measured break-even (15.65)"},
 }};
 inline constexpr std::array<Machine::Entry, 26> kEntries{{
     {"held_write_grain",
@@ -360,7 +361,7 @@ inline constexpr std::array<Machine::Entry, 26> kEntries{{
     {"quiet_invalidations", kQuietInvalidationsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"ring_shortcuts", kRingShortcutsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"draw_sides", kDrawSidesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"gpu_list_reads", kGpuListReadsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"gpu_list_reads", kGpuListReadsModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
