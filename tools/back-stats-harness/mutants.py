@@ -69,6 +69,8 @@ HEADER = 'BackStats levels: every windowed report opens with its header and the 
 ANNOUNCE = 'BackStats levels: BeginSession announces the selection and logs an error for a part not recognised'
 E2E = 'BackStats levels: a basic report written as a log gives tools/perf-report its figures'
 COST = 'BackStats levels: the basic GPU-written list line says the cost path counters and takes them (15.48, 15.51)'
+AUTO = ("BackStats levels: the auto fragment of the GPU-written list line says the decider's gauges in the report's "
+        "microseconds and takes its counters (15.65)")
 LOCKS = ('BackStats levels: the cache lock waits by guest core count by bucket and core, and only with their line '
          '(draw-path-plan 11.1)')
 LOCK_LINE = ('BackStats levels: the lock waits by guest core line prints per second figures in the order of the cores '
@@ -200,6 +202,16 @@ MUTATIONS = [
     ('cost-drain-as-count', 'us_per_s(Take(lists.drain_ticks))', 'per_s(Take(lists.drain_ticks))', [COST]),
     # The entries inside a method's data are read, not taken: the next window repeats them.
     ('cost-not-taken', 'per_s(Take(lists.in_method))', 'per_s(lists.in_method.load())', [COST]),
+    # docs/gpu-produced-data-plan.md 15.65: S printed in ticks, not with the report's conversion.
+    ('auto-snapshot-in-ticks', 'gauge(lists.auto_snapshot_ticks) / ticks_per_us', 'gauge(lists.auto_snapshot_ticks)',
+     [AUTO]),
+    # The log's conversion is not the report's (TicksPerMicrosecond stays 0).
+    ('auto-calibration-not-kept', '        last_ticks_per_us.store(ticks_per_us, std::memory_order_relaxed);\n', '',
+     [AUTO]),
+    # An epoch counter read, not taken: the next window repeats it.
+    ('auto-counter-not-taken', 'per_s(Take(lists.auto_rented_only))', 'per_s(lists.auto_rented_only.load())', [AUTO]),
+    # The old game's gauges reach the new one.
+    ('auto-gauges-kept-across-games', '    StoreAutoGauges(0.0, 0.0, 0.0, 0.0, 0.0);\n', '', [AUTO]),
 ]
 SELECTION_MUTATIONS = [
     # The parser accepts a part it does not know, silently.

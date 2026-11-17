@@ -47,6 +47,8 @@ u64 Take(std::atomic<u64>& counter) {
 std::chrono::steady_clock::time_point window_time{};
 u64 window_stamp{};
 u64 report_number{}; ///< windowed reports of this session, for the header line
+/// The tick rate the last windowed report measured (TicksPerMicrosecond); 0 before the first one.
+std::atomic<double> last_ticks_per_us{0.0};
 
 constexpr std::array<const char*, DrawCount> DRAW_NAMES{
     "flush work",     "flush caching", "pipeline",      "query prepare",  "lock wait",      "setup",
@@ -70,6 +72,10 @@ DrawThread draw_thread;
 std::array<ReleaseNote, 1024> release_notes{};
 Shared shared;
 
+double TicksPerMicrosecond() {
+    return last_ticks_per_us.load(std::memory_order_relaxed);
+}
+
 void BeginSession() {
     // Smell-D19: the next report opens a new window instead of dividing by the time since the previous game. Called by
     // System before any producer of the game exists (core.cpp, with the ListDiag session), so nothing reads these now.
@@ -83,6 +89,8 @@ void BeginSession() {
     // not counts the report takes: the new game starts with none (its buffer cache is new).
     shared.gpu_lists.known_pages.store(0, std::memory_order_relaxed);
     shared.gpu_lists.word_intervals.store(0, std::memory_order_relaxed);
+    // 15.65: the gauges of gpu_list_reads=auto belong to the old game's decider.
+    StoreAutoGauges(0.0, 0.0, 0.0, 0.0, 0.0);
     // R5 (docs/architecture-plan.md 12.6.6): the health signs of the [Health] block start again with it too.
     VideoCommon::BeginHealthSession();
     // docs/back-thread-split-plan.md 3.29: what the report of this game prints, at its start (the variable is read before
@@ -180,6 +188,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     DrawThread d = drain ? DrawThread{} : draw_thread;
     if (!drain) {
         ++report_number;
+        last_ticks_per_us.store(ticks_per_us, std::memory_order_relaxed);
         window_time = now_time;
         window_stamp = now_stamp;
         draw_thread = DrawThread{};
@@ -886,6 +895,10 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 snapshots_epoch = Take(lists.snapshots_epoch);
         const u64 snapshots_outside = Take(lists.snapshots_outside);
         const u64 snapshots_cpu = Take(lists.snapshots_cpu);
+        // 15.65: the decider's gauges, doubles stored as their bits (the ticks converted like every counter here).
+        const auto gauge = [](const std::atomic<u64>& bits) {
+            return std::bit_cast<double>(bits.load(std::memory_order_relaxed));
+        };
         STATS_LINE(Split, Basic, false,
                    "GPU-written command lists (15.13): positive entries {:.0f}/s (not composed, an error {:.0f}/s; without a "
                    "copy, resumed {:.0f}/s; "
@@ -903,8 +916,9 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "entries composed from the snapshot {:.0f}/s, snapshots taken {:.0f}/s (first {:.0f}/s, new cut "
                    "{:.0f}/s, page outside {:.0f}/s, CPU writes over GPU words {:.0f}/s), bytes copied into snapshots "
                    "{:.0f} B/s, snapshot reads outside its ranges (an error) {:.0f}/s; verify: entries compared "
-                   "{:.0f}/s, with different bytes {:.0f}/s; auto (15.61): epochs snapshot {:.0f}/s entry {:.0f}/s, "
-                   "probes {:.0f}/s, switches {:.0f}/s, cost per entry snapshot {:.2f} us entry {:.2f} us",
+                   "{:.0f}/s, with different bytes {:.0f}/s; auto (15.65): n_hat {:.1f} entries per cut, S {:.2f} us, "
+                   "E {:.2f} us, C {:.2f} us, b {:.1f}; cuts bought at the first entry {:.0f}/s, bought mid-cut "
+                   "{:.0f}/s, rented only {:.0f}/s, refreshes {:.0f}/s, retakes {:.0f}/s",
                    per_s(Take(lists.positive)), per_s(Take(lists.unavailable)), per_s(Take(lists.resumed)),
                    per_s(Take(lists.remapped)),
                    us_per_s(Take(lists.read_ticks)), us_per_s(Take(lists.apply_ticks)), per_s(Take(lists.gpu_bytes)), per_s(Take(lists.cut_points)),
@@ -918,10 +932,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    per_s(snapshots_first), per_s(snapshots_epoch), per_s(snapshots_outside), per_s(snapshots_cpu),
                    per_s(Take(lists.snapshot_bytes)), per_s(Take(lists.snapshot_missed)),
                    per_s(Take(lists.verify_compared)), per_s(Take(lists.verify_different)),
-                   per_s(Take(lists.auto_epochs_snapshot)), per_s(Take(lists.auto_epochs_entry)),
-                   per_s(Take(lists.auto_probes)), per_s(Take(lists.auto_switches)),
-                   static_cast<double>(lists.auto_cost_snapshot.load(std::memory_order_relaxed)) / ticks_per_us,
-                   static_cast<double>(lists.auto_cost_entry.load(std::memory_order_relaxed)) / ticks_per_us);
+                   gauge(lists.auto_entries_per_epoch), gauge(lists.auto_snapshot_ticks) / ticks_per_us,
+                   gauge(lists.auto_entry_ticks) / ticks_per_us, gauge(lists.auto_compose_ticks) / ticks_per_us,
+                   gauge(lists.auto_break_even), per_s(Take(lists.auto_bought_first)),
+                   per_s(Take(lists.auto_bought_mid)), per_s(Take(lists.auto_rented_only)),
+                   per_s(Take(lists.auto_refreshes)), per_s(Take(lists.auto_retakes)));
         STATS_LINE(Split, Full, false,
                    "GPU-written command lists, registry (15.9, 15.15): ranges marked in the bits {:.0f}/s (spared by "
                    "the memo {:.0f}/s), bitmap words read {:.0f}/s; provenance adds {:.0f}/s (spared {:.0f}/s), {} "

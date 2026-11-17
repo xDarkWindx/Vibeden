@@ -27,6 +27,7 @@
 
 #include <unistd.h>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
@@ -722,13 +723,8 @@ TEST_CASE("BackStats levels: the basic GPU-written list line says the one-read-p
     Add(lists.snapshot_missed, 60);
     Add(lists.verify_compared, 70);
     Add(lists.verify_different, 80);
-    Add(lists.auto_epochs_snapshot, 100);
-    Add(lists.auto_epochs_entry, 200);
-    Add(lists.auto_probes, 30);
-    Add(lists.auto_switches, 40);
     const std::string line = Find(Window(), "GPU-written command lists (15.13):");
     REQUIRE_FALSE(line.empty());
-    CHECK(Contains(line, "auto (15.61): epochs snapshot 10/s entry 20/s, probes 3/s, switches 4/s, cost per entry snapshot "));
     CHECK(Contains(line, "entries composed from the snapshot 90/s, snapshots taken 10/s (first 1/s, new cut 2/s, page "
                          "outside 3/s, CPU writes over GPU words 4/s), bytes copied into snapshots 500 B/s, snapshot "
                          "reads outside its ranges (an error) 6/s; verify: entries compared 7/s, with different bytes "
@@ -738,7 +734,44 @@ TEST_CASE("BackStats levels: the basic GPU-written list line says the one-read-p
                          "outside 0/s, CPU writes over GPU words 0/s), bytes copied into snapshots 0 B/s, snapshot "
                          "reads outside its ranges (an error) 0/s; verify: entries compared 0/s, with different bytes "
                          "0/s"));
-    CHECK(Contains(next, "auto (15.61): epochs snapshot 0/s entry 0/s, probes 0/s, switches 0/s"));
+}
+
+TEST_CASE("BackStats levels: the auto fragment of the GPU-written list line says the decider's gauges in the report's "
+          "microseconds and takes its counters (15.65)",
+          "[back-stats]") {
+    // docs/gpu-produced-data-plan.md 15.65 (LW-1c): n_hat and b as they are, S, E and C converted with the window's ticks
+    // per microsecond (the conversion of every tick counter of the report, also what TicksPerMicrosecond gives the log),
+    // the epoch counters per second and taken; the gauges stay (last writer) and a new game clears them.
+    NewGame("1");
+    auto& lists = shared.gpu_lists;
+    // The window of Age() is 10 s over 30e9 ticks: about 3000 ticks per microsecond.
+    StoreAutoGauges(3.5, 3000.0 * 540.0, 3000.0 * 80.0, 3000.0 * 1.0, 540.0 / 79.0);
+    Add(lists.auto_bought_first, 10);
+    Add(lists.auto_bought_mid, 20);
+    Add(lists.auto_rented_only, 6000);
+    Add(lists.auto_refreshes, 30);
+    Add(lists.auto_retakes, 40);
+    const std::string line = Find(Window(), "GPU-written command lists (15.13):");
+    REQUIRE_FALSE(line.empty());
+    const double ticks_per_us = TicksPerMicrosecond();
+    CHECK(ticks_per_us == Catch::Approx(3000.0).epsilon(0.01));
+    const std::regex fragment_re{"auto \\(15\\.65\\): n_hat 3\\.5 entries per cut, S ([0-9.]+) us, E ([0-9.]+) us, C "
+                                 "([0-9.]+) us, b 6\\.8; cuts bought at the first entry 1/s, bought mid-cut 2/s, rented "
+                                 "only 600/s, refreshes 3/s, retakes 4/s"};
+    std::smatch fragment;
+    REQUIRE(std::regex_search(line, fragment, fragment_re));
+    // The same conversion: the printed microseconds are the ticks over the report's own rate, to the printed digit.
+    CHECK(std::stod(fragment[1]) == Catch::Approx(3000.0 * 540.0 / ticks_per_us).margin(0.006));
+    CHECK(std::stod(fragment[2]) == Catch::Approx(3000.0 * 80.0 / ticks_per_us).margin(0.006));
+    CHECK(std::stod(fragment[3]) == Catch::Approx(3000.0 / ticks_per_us).margin(0.006));
+    CHECK(std::stod(fragment[1]) == Catch::Approx(540.0).epsilon(0.01));
+    const std::string next = Find(Window(), "GPU-written command lists (15.13):");
+    CHECK(Contains(next, "auto (15.65): n_hat 3.5 entries per cut,"));
+    CHECK(Contains(next, "cuts bought at the first entry 0/s, bought mid-cut 0/s, rented only 0/s, refreshes 0/s, "
+                         "retakes 0/s"));
+    NewGame("1");
+    CHECK(Contains(Find(Window(), "GPU-written command lists (15.13):"),
+                   "auto (15.65): n_hat 0.0 entries per cut, S 0.00 us, E 0.00 us, C 0.00 us, b 0.0;"));
 }
 
 namespace {

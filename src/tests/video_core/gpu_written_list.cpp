@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <random>
@@ -553,181 +555,405 @@ TEST_CASE("gpu written list snapshot: a CPU retirement between snapshots leaves 
 }
 
 namespace {
-using Chooser = L::ReadModeChooser;
-using Mode = Chooser::Mode;
+using Decider = L::ListReadDecider;
+using Decision = Decider::Decision;
 
-/// One epoch with `entries` positive entries, each costing the cost of the mode the chooser gave; returns that mode.
-Mode RunEpoch(Chooser& chooser, u64 epoch, u64 snapshot_cost, u64 entry_cost, int entries = 4) {
-    const Mode mode = chooser.ModeFor(epoch);
-    for (int i = 0; i < entries; ++i) {
-        CHECK(chooser.ModeFor(epoch) == mode);
-        chooser.Note(epoch, mode == Mode::Snapshot ? snapshot_cost : entry_cost);
+/// The true costs of one scene, in ticks: S one snapshot (with the composition of its entry), E one entry read by the
+/// entry path, C one composition from the held snapshot.
+struct Costs {
+    u64 s;
+    u64 e;
+    u64 c;
+};
+
+/// What one epoch did, as the DmaPusher wiring does it: an entry the held snapshot serves is composed (C); any other
+/// asks the decider and is rented (E) or bought (S; the snapshot is then held for the rest of the epoch). The entry at
+/// `invalidate_at` finds the snapshot invalid (a page outside it or the CPU generation) and asks again.
+struct EpochRun {
+    u64 cost{};
+    u64 rented{};
+    u64 rented_after_buy{};
+    bool bought{};
+    bool bought_first{};
+    // The decider's state once the epoch was opened (at its first entry).
+    bool plan_buy_first{};
+    bool refreshing{};
+    double break_even{};
+};
+
+EpochRun RunEpoch(Decider& decider, u64 epoch, const Costs& costs, u64 entries,
+                  u64 invalidate_at = std::numeric_limits<u64>::max()) {
+    EpochRun run;
+    bool held = false;
+    for (u64 i = 0; i < entries; ++i) {
+        if (held && i != invalidate_at) {
+            decider.NoteCompose(costs.c);
+            run.cost += costs.c;
+            continue;
+        }
+        const Decision decision = decider.AtEntry(epoch);
+        if (i == 0) {
+            run.plan_buy_first = decider.PlanBuyFirst();
+            run.refreshing = decider.Refreshing();
+            run.break_even = decider.BreakEven();
+        }
+        if (decision == Decision::Rent) {
+            run.rented_after_buy += run.bought ? 1 : 0; // one way: once bought, an epoch never rents again
+            decider.NoteRent(costs.e);
+            run.cost += costs.e;
+            ++run.rented;
+        } else {
+            decider.NoteBuy(costs.s);
+            run.cost += costs.s;
+            held = true;
+            if (!run.bought) {
+                run.bought = true;
+                run.bought_first = i == 0;
+            }
+        }
     }
-    return mode;
+    return run;
 }
+
+/// The cost of the epoch under the better of the two fixed choices: rent every entry, or buy at the first.
+u64 BestFixed(const Costs& costs, u64 entries) {
+    return (std::min)(entries * costs.e, costs.s + (entries - 1) * costs.c);
+}
+
+/// The first epoch of a DK-like scene with the snapshot measured at `snapshot` (the bootstrap buys at the ninth entry).
+void FirstEpochWithSnapshotAt(Decider& decider, u64 snapshot) {
+    bool bought = false;
+    for (u64 i = 0; i < 340; ++i) {
+        const Decision decision = decider.AtEntry(1);
+        if (decision == Decision::Rent) {
+            decider.NoteRent(30);
+        } else if (!bought) {
+            bought = true;
+            decider.NoteBuy(snapshot);
+        } else {
+            decider.NoteCompose(1);
+        }
+    }
+    REQUIRE(bought);
+}
+
+// The scenes of docs/gpu-produced-data-plan.md 15.61 to 15.64, in microseconds as ticks.
+constexpr Costs DkLike{2200, 30, 1};   // ~340 entries per cut: buying wins
+constexpr Costs ZeldaLike{540, 80, 1}; // ~3.5 entries per cut: renting wins
 } // namespace
 
-TEST_CASE("gpu written list chooser: starts in the snapshot, then tries the mode never measured", "[gpu-written-list]") {
-    Chooser chooser;
-    CHECK_FALSE(chooser.Measured(Mode::Snapshot));
-    CHECK_FALSE(chooser.Measured(Mode::Entry));
-    CHECK(RunEpoch(chooser, 1, 100, 10) == Mode::Snapshot);
-    CHECK(chooser.GetCounters().probes == 0);
-    // The entry mode was never measured: the next epoch tries it, a probe.
-    CHECK(RunEpoch(chooser, 2, 100, 10) == Mode::Entry);
-    CHECK(chooser.GetCounters().probes == 1);
-    CHECK(chooser.Measured(Mode::Snapshot));
-    CHECK(chooser.Average(Mode::Snapshot) == 100.0);
-    // An epoch is closed when the next one starts.
-    CHECK(RunEpoch(chooser, 3, 100, 10) == Mode::Entry);
-    CHECK(chooser.Average(Mode::Entry) == 10.0);
-    CHECK(chooser.GetCounters().epochs[0] == 1);
-    CHECK(chooser.GetCounters().epochs[1] == 2);
+TEST_CASE("gpu written list decider: bootstrap rents up to 8, then buys, and measures both", "[gpu-written-list]") {
+    Decider decider;
+    CHECK_FALSE(decider.Known());
+    CHECK(decider.BreakEven() == 8.0);
+    // With nothing measured the first entry rents (E unknown: rent first).
+    for (int i = 0; i < 8; ++i) {
+        INFO("entry " << i);
+        REQUIRE(decider.AtEntry(1) == Decision::Rent);
+        decider.NoteRent(30);
+        CHECK(decider.BreakEven() == 8.0); // S still unknown
+    }
+    REQUIRE(decider.AtEntry(1) == Decision::Buy);
+    decider.NoteBuy(2200);
+    CHECK(decider.Known());
+    CHECK(decider.EntryCost() == 30.0);
+    CHECK(decider.SnapshotCost() == 2200.0);
+    CHECK(decider.BreakEven() == Catch::Approx(2200.0 / 30.0)); // C not measured yet: 0
+    // Bought: the rest of the epoch is served by the snapshot; a retake answers Buy again.
+    CHECK(decider.AtEntry(1) == Decision::Buy);
+    decider.NoteCompose(1);
+    CHECK(decider.ComposeCost() == 1.0);
+    CHECK(decider.BreakEven() == Catch::Approx(2200.0 / 29.0));
+    CHECK(decider.EntriesThisEpoch() == 10);
+    // The epoch is counted when the next one opens: bought in the middle.
+    (void)decider.AtEntry(2);
+    CHECK(decider.GetCounters().bought_mid == 1);
+    CHECK(decider.GetCounters().bought_first == 0);
+    CHECK(decider.EntriesPerEpoch() == 10.0);
+    CHECK(decider.EntriesThisEpoch() == 0);
+    // A snapshot cheaper than one entry read: b is clamped to one entry, and an epoch buys at its first entry.
+    Decider cheap;
+    (void)RunEpoch(cheap, 1, Costs{20, 100, 0}, 12);
+    CHECK(cheap.BreakEven() == 1.0);
+    CHECK(RunEpoch(cheap, 2, Costs{20, 100, 0}, 12).bought_first);
 }
 
-TEST_CASE("gpu written list chooser: stays in the cheaper mode and counts the switch", "[gpu-written-list]") {
-    Chooser chooser;
-    u64 epoch = 1;
-    RunEpoch(chooser, epoch++, 500, 100);
-    RunEpoch(chooser, epoch++, 500, 100);
-    for (int i = 0; i < 20; ++i) {
-        CHECK(RunEpoch(chooser, epoch++, 500, 100) == Mode::Entry);
-    }
-    CHECK(chooser.GetCounters().switches == 1);
-    CHECK(chooser.Preferred() == Mode::Entry);
-
-    Chooser snapshot_cheaper;
-    epoch = 1;
-    RunEpoch(snapshot_cheaper, epoch++, 50, 100);
-    RunEpoch(snapshot_cheaper, epoch++, 50, 100);
-    for (int i = 0; i < 20; ++i) {
-        CHECK(RunEpoch(snapshot_cheaper, epoch++, 50, 100) == Mode::Snapshot);
-    }
-    CHECK(snapshot_cheaper.GetCounters().switches == 0);
-
-    // A tie keeps the snapshot.
-    Chooser tie;
-    epoch = 1;
-    RunEpoch(tie, epoch++, 100, 100);
-    RunEpoch(tie, epoch++, 100, 100);
-    for (int i = 0; i < 20; ++i) {
-        CHECK(RunEpoch(tie, epoch++, 100, 100) == Mode::Snapshot);
-    }
-    CHECK(tie.GetCounters().switches == 0);
-}
-
-TEST_CASE("gpu written list chooser: one probe of the other mode every 64 epochs of the preferred one",
+TEST_CASE("gpu written list decider: a DK-like scene buys at the first entry from the second epoch on",
           "[gpu-written-list]") {
-    Chooser chooser;
-    u64 epoch = 1;
-    // Equal costs: the ratio is 1, the interval the base 64, and a tie keeps the snapshot.
-    RunEpoch(chooser, epoch++, 100, 100); // snapshot measured
-    RunEpoch(chooser, epoch++, 100, 100); // entry measured (the first probe)
-    REQUIRE(chooser.GetCounters().probes == 1);
-    for (int round = 0; round < 3; ++round) {
-        for (int i = 0; i < 64; ++i) {
-            INFO("round " << round << " epoch " << i);
-            CHECK(RunEpoch(chooser, epoch++, 100, 100) == Mode::Snapshot);
+    Decider decider;
+    const EpochRun first = RunEpoch(decider, 1, DkLike, 340);
+    CHECK(first.rented == 8);
+    CHECK(first.bought);
+    CHECK_FALSE(first.bought_first);
+    CHECK(first.cost == 8 * 30 + 2200 + (340 - 9) * 1);
+    for (u64 epoch = 2; epoch < 200; ++epoch) {
+        INFO("epoch " << epoch);
+        const EpochRun run = RunEpoch(decider, epoch, DkLike, 340);
+        REQUIRE(run.bought_first);
+        CHECK(run.rented == 0);
+        CHECK(run.cost == 2200 + 339);
+    }
+    (void)decider.AtEntry(200);
+    CHECK(decider.GetCounters().bought_first == 198);
+    CHECK(decider.GetCounters().bought_mid == 1);
+    CHECK(decider.GetCounters().rented_only == 0);
+    CHECK(decider.GetCounters().refreshes == 0);
+    CHECK(decider.GetCounters().regime_changes == 1);
+    CHECK(decider.EntriesPerEpoch() == Catch::Approx(340.0));
+}
+
+TEST_CASE("gpu written list decider: a Zelda-like scene rents and buys only to refresh S", "[gpu-written-list]") {
+    Decider decider;
+    for (u64 epoch = 1; epoch <= 1100; ++epoch) {
+        INFO("epoch " << epoch);
+        const u64 entries = epoch % 2 == 0 ? 3 : 4;
+        const EpochRun run = RunEpoch(decider, epoch, ZeldaLike, entries);
+        if (epoch % 512 == 0) {
+            // The refresh: an epoch that would only rent buys at its first entry (S measured; unknown before 512).
+            CHECK(run.refreshing);
+            CHECK(run.bought_first);
+        } else {
+            CHECK_FALSE(run.refreshing);
+            CHECK_FALSE(run.bought);
+            CHECK(run.cost == entries * 80);
         }
-        CHECK(RunEpoch(chooser, epoch++, 100, 100) == Mode::Entry);
-        CHECK(chooser.GetCounters().probes == 2 + static_cast<u64>(round));
     }
+    (void)decider.AtEntry(1101);
+    CHECK(decider.GetCounters().bought_first == 2);
+    CHECK(decider.GetCounters().bought_mid == 0);
+    CHECK(decider.GetCounters().rented_only == 1098);
+    CHECK(decider.GetCounters().refreshes == 2);
+    CHECK(decider.GetCounters().regime_changes == 0);
+    CHECK(decider.EntriesPerEpoch() == Catch::Approx(3.5).margin(0.5));
+    CHECK(decider.BreakEven() == Catch::Approx(540.0 / 79.0));
 }
 
-TEST_CASE("gpu written list chooser: a probe refreshes the average and the preference follows the averages",
+TEST_CASE("gpu written list decider: a scene switch is absorbed inside the first epoch of the new scene",
           "[gpu-written-list]") {
-    Chooser chooser;
+    Decider decider;
     u64 epoch = 1;
-    RunEpoch(chooser, epoch++, 100, 100);
-    RunEpoch(chooser, epoch++, 100, 100);
-    for (int i = 0; i < 64; ++i) {
-        RunEpoch(chooser, epoch++, 100, 100);
+    for (; epoch <= 600; ++epoch) {
+        (void)RunEpoch(decider, epoch, ZeldaLike, epoch % 2 == 0 ? 3 : 4);
     }
-    // The entry mode became much cheaper: the probe epoch sees it, and the average moves by an eighth of the distance;
-    // it is then below the snapshot's, so the next epoch is read per entry (one switch).
-    CHECK(RunEpoch(chooser, epoch++, 100, 1) == Mode::Entry);
-    CHECK(RunEpoch(chooser, epoch++, 100, 1) == Mode::Entry); // closes the probe epoch
-    CHECK(chooser.Average(Mode::Entry) == Catch::Approx(100.0 + (1.0 - 100.0) / 8.0));
-    CHECK(chooser.Average(Mode::Snapshot) == 100.0);
-    CHECK(chooser.GetCounters().switches == 1);
-    // Fed cheap entry samples (the next probe is 64 epochs away; ModeFor is asked by hand), the average falls under 50.
-    u64 more = epoch + 1000;
-    chooser = Chooser{};
-    RunEpoch(chooser, more++, 50, 40);
-    RunEpoch(chooser, more++, 50, 40);
+    REQUIRE(decider.Known());
+    REQUIRE(std::floor(decider.BreakEven()) == 6.0);
+    // 3 -> 300 entries: the first long epoch rents floor(b) entries and buys at the next; the next ones at the first.
+    const EpochRun long_first = RunEpoch(decider, epoch++, ZeldaLike, 300);
+    CHECK(long_first.rented == 6);
+    CHECK(long_first.bought);
+    CHECK_FALSE(long_first.bought_first);
+    CHECK(long_first.cost <= 2 * BestFixed(ZeldaLike, 300));
     for (int i = 0; i < 5; ++i) {
-        CHECK(RunEpoch(chooser, more++, 50, 40) == Mode::Entry);
+        INFO("long epoch " << i);
+        CHECK(RunEpoch(decider, epoch++, ZeldaLike, 300).bought_first);
     }
-    CHECK(chooser.Preferred() == Mode::Entry);
-}
-
-TEST_CASE("gpu written list chooser: an epoch with no entry is not a sample", "[gpu-written-list]") {
-    Chooser chooser;
-    // Asked, no entry noted: nothing measured, nothing counted toward a probe.
-    CHECK(chooser.ModeFor(1) == Mode::Snapshot);
-    CHECK(chooser.ModeFor(2) == Mode::Snapshot);
-    CHECK_FALSE(chooser.Measured(Mode::Snapshot));
-    CHECK(chooser.Average(Mode::Snapshot) == 0.0);
-    RunEpoch(chooser, 3, 80, 40);
-    CHECK(chooser.ModeFor(4) == Mode::Entry); // closes epoch 3, tries entry
-    CHECK(chooser.Average(Mode::Snapshot) == 80.0);
-    // An empty epoch in entry mode leaves it unmeasured: it is tried again, and the snapshot average is untouched.
-    CHECK(chooser.ModeFor(5) == Mode::Entry);
-    CHECK_FALSE(chooser.Measured(Mode::Entry));
-    CHECK(chooser.Average(Mode::Snapshot) == 80.0);
-    RunEpoch(chooser, 6, 80, 40);
-    RunEpoch(chooser, 7, 80, 40);
-    CHECK(chooser.Average(Mode::Entry) == 40.0);
-    // Empty epochs between measured ones do not count toward the 64.
-    for (u64 e = 100; e < 100 + 200; ++e) {
-        const Mode got = chooser.ModeFor(e);
-        CHECK(got == chooser.Preferred());
-    }
-}
-
-TEST_CASE("gpu written list chooser: the mode holds for a whole epoch whatever its entries cost", "[gpu-written-list]") {
-    Chooser chooser;
-    RunEpoch(chooser, 1, 100, 10);
-    RunEpoch(chooser, 2, 100, 10);
-    const Mode mode = chooser.ModeFor(3);
-    for (int i = 0; i < 100; ++i) {
-        chooser.Note(3, i % 2 == 0 ? 1 : 100000);
-        REQUIRE(chooser.ModeFor(3) == mode);
-    }
-    // The cost of the epoch is the sum over its entries divided by their number.
-    (void)chooser.ModeFor(4); // closes epoch 3
-    const double sample = (50.0 * 1 + 50.0 * 100000) / 100.0;
-    const double before = mode == Mode::Entry ? 10.0 : 100.0;
-    CHECK(chooser.Average(mode) == Catch::Approx(before + (sample - before) / 8.0));
-}
-
-TEST_CASE("gpu written list chooser: the probe interval grows with the gap between the averages, up to 16 times",
-          "[gpu-written-list]") {
-    // A gap of 10x probes every 640 epochs; a gap beyond 16x is clamped to 1024; a near tie stays at 64.
-    const auto probe_gap = [](u64 snapshot_cost, u64 entry_cost) {
-        Chooser chooser;
-        u64 epoch = 1;
-        RunEpoch(chooser, epoch++, snapshot_cost, entry_cost);
-        RunEpoch(chooser, epoch++, snapshot_cost, entry_cost);
-        const u64 probes_before = chooser.GetCounters().probes;
-        u64 since = 0;
-        // Epochs run until the next probe; the count of the others in between is the interval.
-        for (int guard = 0; guard < 5000; ++guard) {
-            const Mode preferred_before = chooser.Preferred();
-            (void)preferred_before;
-            RunEpoch(chooser, epoch++, snapshot_cost, entry_cost);
-            if (chooser.GetCounters().probes != probes_before) {
-                return since;
-            }
-            ++since;
+    // And back to 3: the first short epochs still buy at the first entry (one S each, the prediction is wrong) until
+    // n_hat falls under b; then they rent again.
+    int buying = 0;
+    for (int i = 0; i < 30; ++i) {
+        INFO("short epoch " << i);
+        const EpochRun run = RunEpoch(decider, epoch++, ZeldaLike, 3);
+        if (run.bought_first) {
+            CHECK(buying == i); // only a leading run of them
+            ++buying;
+            CHECK(run.cost <= 2 * BestFixed(ZeldaLike, 3) + ZeldaLike.s);
+        } else {
+            CHECK_FALSE(run.bought);
         }
-        return u64{5000};
-    };
-    CHECK(L::ReadModeChooser{}.ProbeEpochs() == 64.0);
-    CHECK(probe_gap(100, 105) == 68); // 64 x 1.05, rounded up to whole epochs
-    CHECK(probe_gap(100, 1000) == 640);
-    CHECK(probe_gap(1000, 100) == 640);
-    CHECK(probe_gap(100, 100000) == 1024);
-    CHECK(probe_gap(100, 1600) == 1024);
-    CHECK(probe_gap(100, 100) == 64);
+    }
+    CHECK(buying >= 1);
+    CHECK(buying <= 15);
+    CHECK_FALSE(decider.PredictsBuyFirst());
+    CHECK(decider.GetCounters().regime_changes == 2);
+}
+
+TEST_CASE("gpu written list decider: a wild first measure corrects itself", "[gpu-written-list]") {
+    {
+        // The first entry read costs 50 times the rest (a drain behind a whole frame): renting goes on while S is unknown
+        // (b = 8, more than the entries of a cut), each entry is a new sample of E, and E comes back to its value.
+        Decider decider;
+        REQUIRE(decider.AtEntry(1) == Decision::Rent);
+        decider.NoteRent(80 * 50);
+        u64 epoch = 1;
+        for (int i = 0; i < 100; ++i) {
+            (void)RunEpoch(decider, epoch++, ZeldaLike, 3);
+        }
+        CHECK(decider.EntryCost() == Catch::Approx(80.0).epsilon(0.01));
+        for (; epoch <= 1100; ++epoch) {
+            INFO("epoch " << epoch);
+            CHECK(RunEpoch(decider, epoch, ZeldaLike, 3).bought == (epoch % 512 == 0));
+        }
+    }
+    {
+        // The first snapshot costs 4 times its value: b = 8800 / 29 ~ 303, still under the 340 entries of a cut; the
+        // epochs buy at the first entry and S is measured again in each of them.
+        Decider decider;
+        FirstEpochWithSnapshotAt(decider, 4 * 2200);
+        CHECK(decider.SnapshotCost() == 8800.0);
+        for (u64 epoch = 2; epoch < 80; ++epoch) {
+            CHECK(RunEpoch(decider, epoch, DkLike, 340).bought_first);
+        }
+        CHECK(decider.SnapshotCost() == Catch::Approx(2200.0).epsilon(0.01));
+    }
+    {
+        // A first snapshot 10 times its value puts b (~758) above the 340 entries: the epochs rent (no buy in the middle
+        // measures S again) until the refreshes every 512 epochs bring S down. A known limit: only the path in use is
+        // measured at every epoch.
+        Decider decider;
+        FirstEpochWithSnapshotAt(decider, 10 * 2200);
+        u64 epoch = 2;
+        for (; epoch < 512; ++epoch) {
+            REQUIRE_FALSE(RunEpoch(decider, epoch, DkLike, 340).bought);
+        }
+        u64 first_buy_first = 0;
+        for (; epoch < 16 * 512 && first_buy_first == 0; ++epoch) {
+            const EpochRun run = RunEpoch(decider, epoch, DkLike, 340);
+            if (run.bought_first && !run.refreshing) {
+                first_buy_first = epoch;
+            }
+        }
+        CHECK(first_buy_first != 0);
+        CHECK(first_buy_first < 10 * 512);
+        // From there every epoch buys at the first entry (or refreshes E), and S converges.
+        for (int i = 0; i < 100; ++i) {
+            const EpochRun run = RunEpoch(decider, epoch++, DkLike, 340);
+            CHECK((run.bought_first || run.refreshing));
+        }
+        CHECK(decider.SnapshotCost() == Catch::Approx(2200.0).epsilon(0.01));
+    }
+}
+
+TEST_CASE("gpu written list decider: refresh epochs at 256 and 512", "[gpu-written-list]") {
+    {
+        // Buying at the first entry: every 256th epoch rents first up to b and then buys (E measured again).
+        Decider decider;
+        for (u64 epoch = 1; epoch <= 1030; ++epoch) {
+            INFO("epoch " << epoch);
+            const EpochRun run = RunEpoch(decider, epoch, DkLike, 340);
+            if (epoch == 1) {
+                continue;
+            }
+            if (epoch % 256 == 0) {
+                CHECK(run.refreshing);
+                CHECK_FALSE(run.plan_buy_first);
+                CHECK(run.rented == 75); // floor(2200 / 29)
+                CHECK(run.bought);
+                CHECK(run.cost <= 2 * BestFixed(DkLike, 340));
+            } else {
+                CHECK_FALSE(run.refreshing);
+                CHECK(run.bought_first);
+            }
+        }
+        (void)decider.AtEntry(1031);
+        CHECK(decider.GetCounters().refreshes == 4);
+        CHECK(decider.GetCounters().bought_mid == 5); // the bootstrap and the four refreshes
+    }
+    {
+        // Renting: every 512th epoch buys at the first entry (S measured again); the 256 rule leaves it alone.
+        Decider decider;
+        for (u64 epoch = 1; epoch <= 1030; ++epoch) {
+            INFO("epoch " << epoch);
+            const EpochRun run = RunEpoch(decider, epoch, ZeldaLike, 4);
+            CHECK(run.refreshing == (epoch % 512 == 0));
+            CHECK(run.bought_first == (epoch % 512 == 0));
+        }
+        (void)decider.AtEntry(1031);
+        CHECK(decider.GetCounters().refreshes == 2);
+    }
+}
+
+TEST_CASE("gpu written list decider: E <= C never buys outside the bootstrap and the refresh", "[gpu-written-list]") {
+    for (const Costs costs : {Costs{500, 2, 2}, Costs{500, 1, 3}}) {
+        INFO("E " << costs.e << " C " << costs.c);
+        Decider decider;
+        const EpochRun first = RunEpoch(decider, 1, costs, 20);
+        CHECK(first.rented == 8);
+        CHECK(first.bought);
+        CHECK(decider.BreakEven() == std::numeric_limits<double>::infinity());
+        for (u64 epoch = 2; epoch <= 600; ++epoch) {
+            INFO("epoch " << epoch);
+            const EpochRun run = RunEpoch(decider, epoch, costs, 20);
+            CHECK(run.bought == (epoch == 512));
+            CHECK(run.rented == (epoch == 512 ? 0u : 20u));
+        }
+    }
+}
+
+TEST_CASE("gpu written list decider: a retake in a bought epoch is a buy, not a new epoch", "[gpu-written-list]") {
+    Decider decider;
+    for (u64 epoch = 1; epoch <= 3; ++epoch) {
+        (void)RunEpoch(decider, epoch, DkLike, 340);
+    }
+    const EpochRun run = RunEpoch(decider, 4, DkLike, 340, 100);
+    CHECK(run.bought_first);
+    CHECK(run.cost == 2 * 2200 + 338);
+    (void)decider.AtEntry(5);
+    CHECK(decider.GetCounters().retakes == 1);
+    CHECK(decider.GetCounters().bought_first == 3);
+    CHECK(decider.EntriesPerEpoch() == Catch::Approx(340.0));
+}
+
+TEST_CASE("gpu written list decider: an epoch with no entry noted is not a sample", "[gpu-written-list]") {
+    Decider decider;
+    (void)RunEpoch(decider, 1, ZeldaLike, 4);
+    REQUIRE(decider.EntriesPerEpoch() == 0.0); // epoch 1 still open
+    (void)decider.AtEntry(2);                  // asked, nothing noted (the snapshot could not be taken)
+    (void)RunEpoch(decider, 3, ZeldaLike, 4);
+    (void)decider.AtEntry(4);
+    CHECK(decider.EntriesPerEpoch() == 4.0);
+    CHECK(decider.GetCounters().rented_only == 2);
+}
+
+TEST_CASE("gpu written list decider: n_hat with alpha 1/4, the costs with alpha 1/8", "[gpu-written-list]") {
+    Decider decider;
+    (void)RunEpoch(decider, 1, ZeldaLike, 4);
+    (void)RunEpoch(decider, 2, ZeldaLike, 8);
+    (void)decider.AtEntry(3);
+    CHECK(decider.EntriesPerEpoch() == Catch::Approx(4.0 + (8.0 - 4.0) / 4.0));
+    Decider costs;
+    REQUIRE(costs.AtEntry(1) == Decision::Rent);
+    costs.NoteRent(100);
+    REQUIRE(costs.AtEntry(1) == Decision::Rent);
+    costs.NoteRent(20);
+    CHECK(costs.EntryCost() == Catch::Approx(100.0 + (20.0 - 100.0) / 8.0));
+}
+
+TEST_CASE("gpu written list decider: an epoch costs at most twice the better fixed choice, plus one S when it bought at "
+          "the first entry or one S or E when it refreshed",
+          "[gpu-written-list]") {
+    std::mt19937_64 rng{20261117};
+    for (int sequence = 0; sequence < 60; ++sequence) {
+        const Costs costs{std::uniform_int_distribution<u64>{50, 6000}(rng),
+                          std::uniform_int_distribution<u64>{5, 300}(rng),
+                          std::uniform_int_distribution<u64>{0, 4}(rng)};
+        INFO("sequence " << sequence << " S " << costs.s << " E " << costs.e << " C " << costs.c);
+        Decider decider;
+        u64 epoch = 1;
+        u64 checked = 0;
+        // Scenes of random length and size, some with a wide spread inside.
+        while (epoch < 1500) {
+            const u64 scene = std::uniform_int_distribution<u64>{1, 200}(rng);
+            const u64 typical = std::uniform_int_distribution<u64>{1, 400}(rng);
+            const u64 spread = std::uniform_int_distribution<u64>{0, typical}(rng);
+            for (u64 i = 0; i < scene; ++i, ++epoch) {
+                const u64 entries =
+                    (std::max)(u64{1}, typical - spread / 2 + std::uniform_int_distribution<u64>{0, spread}(rng));
+                // The bound needs the true costs: the bootstrap (S or C not measured yet) is left out.
+                const bool measured = decider.Known() && decider.ComposeKnown();
+                const EpochRun run = RunEpoch(decider, epoch, costs, entries);
+                if (!measured) {
+                    continue;
+                }
+                ++checked;
+                INFO("epoch " << epoch << " entries " << entries << " b " << run.break_even);
+                // A wrong prediction to buy at the first entry costs one S more at most. A refresh costs one S more
+                // where b >= 1; where S < E - C, b is clamped to 1 and the refresh still rents one entry: one E more.
+                const u64 refresh = run.refreshing ? (std::max)(costs.s, costs.e) : 0;
+                const u64 predicted = run.plan_buy_first && !run.refreshing ? costs.s : 0;
+                REQUIRE(run.cost <= 2 * BestFixed(costs, entries) + predicted + refresh);
+                REQUIRE(run.rented_after_buy == 0);
+            }
+        }
+        CHECK(checked > 1000);
+    }
 }

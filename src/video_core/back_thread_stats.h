@@ -5,6 +5,7 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <algorithm>
 #include <cstddef>
@@ -280,13 +281,18 @@ struct GpuWrittenListCounters {
     std::atomic<u64> snapshot_missed{};     ///< Snapshot compositions that read outside its ranges (an error; drained)
     std::atomic<u64> verify_compared{};     ///< gpu_list_reads=verify: entries composed both ways and compared
     std::atomic<u64> verify_different{};    ///< ... of them with different bytes (the drained bytes are used)
-    // 15.61 (LW-1b, gpu_list_reads=auto): the chooser's decisions, added by the front.
-    std::atomic<u64> auto_epochs_snapshot{}; ///< Cut epochs read from the snapshot
-    std::atomic<u64> auto_epochs_entry{};    ///< ... read per entry
-    std::atomic<u64> auto_probes{};          ///< ... of them in the mode not preferred (refresh or first measure)
-    std::atomic<u64> auto_switches{};        ///< Changes of the preferred mode
-    std::atomic<u64> auto_cost_snapshot{};   ///< Gauge: average front ticks per entry in snapshot epochs (last writer)
-    std::atomic<u64> auto_cost_entry{};      ///< Gauge: ... in entry epochs
+    // 15.65 (LW-1c, gpu_list_reads=auto): the rent-or-buy decider, added by the front.
+    std::atomic<u64> auto_bought_first{}; ///< Cut epochs closed that bought the snapshot at their first entry
+    std::atomic<u64> auto_bought_mid{};   ///< ... that rented first and bought when the rented entries reached b
+    std::atomic<u64> auto_rented_only{};  ///< ... that only rented (read per entry)
+    std::atomic<u64> auto_refreshes{};    ///< Epochs whose plan a refresh turned around (every 256 or 512)
+    std::atomic<u64> auto_retakes{};      ///< Snapshots taken again in a bought epoch (page outside, CPU generation)
+    // Gauges (last writer), doubles stored as their bits: n_hat, then S, E and C in ticks, then b in entries.
+    std::atomic<u64> auto_entries_per_epoch{};
+    std::atomic<u64> auto_snapshot_ticks{};
+    std::atomic<u64> auto_entry_ticks{};
+    std::atomic<u64> auto_compose_ticks{};
+    std::atomic<u64> auto_break_even{};
     // Full level: the registry's cost (15.9 item 1, 15.15 step 2).
     std::atomic<u64> bit_marks{};       ///< Ranges marked in the bits
     std::atomic<u64> bit_marks_saved{}; ///< ... spared by the memo
@@ -668,6 +674,21 @@ struct Shared {
     std::atomic<u64> space_ticks{};
 };
 extern Shared shared;
+
+/// docs/gpu-produced-data-plan.md 15.65: the gauges of gpu_list_reads=auto (doubles as bits; S, E, C in ticks).
+inline void StoreAutoGauges(double entries_per_epoch, double snapshot_ticks, double entry_ticks, double compose_ticks,
+                            double break_even) {
+    auto& lists = shared.gpu_lists;
+    lists.auto_entries_per_epoch.store(std::bit_cast<u64>(entries_per_epoch), std::memory_order_relaxed);
+    lists.auto_snapshot_ticks.store(std::bit_cast<u64>(snapshot_ticks), std::memory_order_relaxed);
+    lists.auto_entry_ticks.store(std::bit_cast<u64>(entry_ticks), std::memory_order_relaxed);
+    lists.auto_compose_ticks.store(std::bit_cast<u64>(compose_ticks), std::memory_order_relaxed);
+    lists.auto_break_even.store(std::bit_cast<u64>(break_even), std::memory_order_relaxed);
+}
+
+/// Ticks of Stamp() per microsecond as the last report measured them over its window (the conversion of every tick
+/// counter of the report); 0 before the first report of the process (always with the statistics off).
+[[nodiscard]] double TicksPerMicrosecond();
 
 /// Callers of GpuSplit::Drain (the front waits for the back and the back then runs dry).
 enum DrainSite : u32 {

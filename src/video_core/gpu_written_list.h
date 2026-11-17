@@ -16,8 +16,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <span>
 #include <vector>
@@ -380,112 +382,166 @@ private:
     bool valid{};
 };
 
-/// docs/gpu-produced-data-plan.md 15.61 (LW-1b, gpu_list_reads=auto): which way the front reads the positive entries of
-/// one cut epoch, the snapshot (cut) or the read per entry (entry), by the measured cost per entry of each. Pure: the
-/// caller measures the ticks (no clock here) and says which epoch (the cut epoch of the split) they belong to.
+/// docs/gpu-produced-data-plan.md 15.65 (LW-1c, gpu_list_reads=auto): per cut epoch, whether a positive entry the held
+/// snapshot cannot serve is read by the entry path (rent: cost E per entry) or by taking the snapshot (buy: cost S, after
+/// which each entry of the epoch costs C to compose). Pure and deterministic: the caller measures the ticks (no clock
+/// here) and says which cut epoch an entry belongs to.
 ///
-/// Per mode it keeps an exponential moving average, alpha = 1/8 (a double; one sample moves it by an eighth of the
-/// distance), of the cost per entry of an epoch: the ticks the front spent on the positive entries of that epoch in that
-/// mode, divided by their number. An epoch with no entry is not a sample. The mode is decided at the first positive
-/// entry of an epoch and stays for the whole epoch (the snapshot is per epoch; changing the mode in the middle would make
-/// one epoch pay for both). Rule: start in Snapshot; a mode never measured is tried next (a probe); then the cheaper
-/// average wins (a tie keeps Snapshot); every `ProbeEpochs()` measured epochs of the preferred mode (64 times the ratio of the dearer average to the
-/// cheaper, clamped to 1..16: a probe of a much dearer mode is a visible spike, so it comes the less often), one epoch uses the
-/// other mode so its average does not go stale (a probe).
-class ReadModeChooser {
+/// Costs are exponential moving averages, alpha 1/8, the first sample taken as is; n_hat, the positive entries per epoch,
+/// alpha 1/4, over the epochs that had at least one. Break-even b = S / (E - C) entries, at least 1; never buying when
+/// E <= C; 8 while S or E is unknown. At the first entry of an epoch (Open) the plan is made: buy at the first entry when
+/// n_hat >= b, otherwise rent, and buy at the entry where the entries rented in this epoch reach floor(b) (rented to that
+/// point, the epoch costs at most twice the better fixed choice for it). Once bought, the epoch stays bought: an entry the
+/// snapshot can no longer serve (a page outside it, the CPU generation) is a new buy (a retake). Refresh: every
+/// RefreshRentEvery-th epoch with an entry, a plan to buy at the first entry rents first up to b (E is measured again);
+/// every RefreshBuyEvery-th, a plan to only rent buys at the first entry (S is measured again).
+class ListReadDecider {
 public:
-    enum class Mode : std::uint8_t { Snapshot = 0, Entry = 1 };
-    static constexpr std::uint32_t ProbeInterval = 64;
-    static constexpr double MaxProbeScale = 16.0;
-    static constexpr double Alpha = 1.0 / 8.0;
+    enum class Decision : std::uint8_t { Rent, Buy };
+    static constexpr double CostAlpha = 1.0 / 8.0;
+    static constexpr double EntriesAlpha = 1.0 / 4.0;
+    static constexpr double BootstrapBreakEven = 8.0;
+    static constexpr std::uint64_t RefreshRentEvery = 256;
+    static constexpr std::uint64_t RefreshBuyEvery = 512;
 
     struct Counters {
-        std::uint64_t epochs[2]{}; ///< epochs decided, by Mode
-        std::uint64_t probes{};    ///< epochs in the non-preferred mode (refresh or first measure)
-        std::uint64_t switches{};  ///< changes of the preferred mode
+        std::uint64_t bought_first{};   ///< closed epochs that bought at their first entry
+        std::uint64_t bought_mid{};     ///< ... that rented first and bought later
+        std::uint64_t rented_only{};    ///< ... that never bought
+        std::uint64_t refreshes{};      ///< epochs whose plan a refresh turned around
+        std::uint64_t retakes{};        ///< buys after the epoch's first (the snapshot could not serve an entry)
+        std::uint64_t regime_changes{}; ///< predictions going from buying at the first entry to renting or back
     };
 
-    /// The mode for `epoch`, decided at its first call; the same answer for the rest of the epoch.
-    [[nodiscard]] Mode ModeFor(std::uint64_t epoch) {
-        if (open && epoch == current_epoch) {
-            return current_mode;
+    /// Asked for a positive entry of `epoch` that the held snapshot cannot serve. A new epoch closes the open one.
+    [[nodiscard]] Decision AtEntry(std::uint64_t epoch) {
+        if (!open || epoch != current_epoch) {
+            Open(epoch);
         }
-        Fold();
-        open = true;
-        current_epoch = epoch;
-        probing = false;
-        if (!measured[0]) {
-            current_mode = Mode::Snapshot;
-        } else if (!measured[1]) {
-            current_mode = Mode::Entry;
-            probing = true;
+        if (bought) {
+            return Decision::Buy;
+        }
+        if (plan_buy_first && entries == 0) {
+            return Decision::Buy;
+        }
+        const double b = BreakEven();
+        return static_cast<double>(rented) >= std::floor(b) ? Decision::Buy : Decision::Rent;
+    }
+
+    /// The entry AtEntry answered Rent for was read by the entry path in `ticks`.
+    void NoteRent(std::uint64_t ticks) {
+        Sample(e_cost, e_known, ticks);
+        ++rented;
+        ++entries;
+    }
+    /// The entry AtEntry answered Buy for took the snapshot and was composed from it in `ticks`.
+    void NoteBuy(std::uint64_t ticks) {
+        Sample(s_cost, s_known, ticks);
+        if (bought) {
+            ++counters.retakes;
         } else {
-            const Mode best = average[1] < average[0] ? Mode::Entry : Mode::Snapshot;
-            if (best != preferred) {
-                preferred = best;
-                ++counters.switches;
-            }
-            current_mode = best;
-            if (static_cast<double>(since_probe) >= ProbeEpochs()) {
-                current_mode = best == Mode::Snapshot ? Mode::Entry : Mode::Snapshot;
-                probing = true;
-            }
+            bought = true;
+            bought_first = entries == 0;
         }
-        if (probing) {
-            ++counters.probes;
-            since_probe = 0;
-        }
-        ++counters.epochs[static_cast<std::size_t>(current_mode)];
-        return current_mode;
+        ++entries;
+    }
+    /// An entry of the open epoch was composed from the held snapshot in `ticks`.
+    void NoteCompose(std::uint64_t ticks) {
+        Sample(c_cost, c_known, ticks);
+        ++entries;
     }
 
-    /// One positive entry of `epoch` cost `ticks` in the mode ModeFor gave for it.
-    void Note(std::uint64_t epoch, std::uint64_t ticks) {
-        (void)ModeFor(epoch);
-        epoch_ticks += ticks;
-        ++epoch_entries;
+    /// b in entries: S / (E - C), at least 1; infinity (never buy) when E <= C; the bootstrap 8 while S or E is unknown.
+    [[nodiscard]] double BreakEven() const {
+        if (!s_known || !e_known) {
+            return BootstrapBreakEven;
+        }
+        const double margin = e_cost - (c_known ? c_cost : 0.0);
+        if (margin <= 0.0) {
+            return std::numeric_limits<double>::infinity();
+        }
+        return (std::max)(1.0, s_cost / margin);
     }
-
-    [[nodiscard]] bool Measured(Mode mode) const { return measured[static_cast<std::size_t>(mode)]; }
-    /// Average ticks per entry of the mode (0 until measured).
-    [[nodiscard]] double Average(Mode mode) const { return average[static_cast<std::size_t>(mode)]; }
+    [[nodiscard]] bool Known() const { return s_known && e_known; }
+    [[nodiscard]] bool ComposeKnown() const { return c_known; }
+    [[nodiscard]] double SnapshotCost() const { return s_cost; }
+    [[nodiscard]] double EntryCost() const { return e_cost; }
+    [[nodiscard]] double ComposeCost() const { return c_cost; }
+    [[nodiscard]] double EntriesPerEpoch() const { return n_hat; }
+    /// Entries of the open epoch noted so far (rented, bought and composed).
+    [[nodiscard]] std::uint64_t EntriesThisEpoch() const { return entries; }
+    /// The plan of the open epoch: buy at its first entry; whether a refresh made it; the prediction without refresh.
+    [[nodiscard]] bool PlanBuyFirst() const { return plan_buy_first; }
+    [[nodiscard]] bool Refreshing() const { return refreshing; }
+    [[nodiscard]] bool PredictsBuyFirst() const { return predicted_buy_first; }
     [[nodiscard]] const Counters& GetCounters() const { return counters; }
-    [[nodiscard]] Mode Preferred() const { return preferred; }
-    /// Measured epochs of the preferred mode between two probes: ProbeInterval x clamp(dearer / cheaper, 1, 16).
-    [[nodiscard]] double ProbeEpochs() const {
-        const double cheap = (std::min)(average[0], average[1]);
-        const double dear = (std::max)(average[0], average[1]);
-        const double ratio = cheap > 0.0 ? dear / cheap : (dear > 0.0 ? MaxProbeScale : 1.0);
-        return ProbeInterval * (std::clamp)(ratio, 1.0, MaxProbeScale);
-    }
 
 private:
-    /// Closes the open epoch: a sample for its mode if it had entries; a probe does not count toward the next probe.
-    void Fold() {
-        if (open && epoch_entries != 0) {
-            const std::size_t index = static_cast<std::size_t>(current_mode);
-            const double sample = static_cast<double>(epoch_ticks) / static_cast<double>(epoch_entries);
-            average[index] = measured[index] ? average[index] + (sample - average[index]) * Alpha : sample;
-            measured[index] = true;
-            if (!probing) {
-                ++since_probe;
+    static void Sample(double& average, bool& known, std::uint64_t ticks) {
+        const double sample = static_cast<double>(ticks);
+        average = known ? average + (sample - average) * CostAlpha : sample;
+        known = true;
+    }
+
+    /// Closes the open epoch (an epoch with no entry noted is neither a sample nor counted) and plans `epoch`.
+    void Open(std::uint64_t epoch) {
+        if (open && entries != 0) {
+            const double sample = static_cast<double>(entries);
+            n_hat = n_known ? n_hat + (sample - n_hat) * EntriesAlpha : sample;
+            n_known = true;
+            if (!bought) {
+                ++counters.rented_only;
+            } else if (bought_first) {
+                ++counters.bought_first;
+            } else {
+                ++counters.bought_mid;
             }
         }
-        epoch_ticks = 0;
-        epoch_entries = 0;
+        open = true;
+        current_epoch = epoch;
+        entries = 0;
+        rented = 0;
+        bought = false;
+        bought_first = false;
+        ++epochs_planned;
+        const bool predicted = Known() && n_known && n_hat >= BreakEven();
+        if (predicted != predicted_buy_first) {
+            ++counters.regime_changes;
+        }
+        predicted_buy_first = predicted;
+        plan_buy_first = predicted;
+        refreshing = false;
+        if (predicted && epochs_planned % RefreshRentEvery == 0) {
+            plan_buy_first = false;
+            refreshing = true;
+        } else if (!predicted && epochs_planned % RefreshBuyEvery == 0) {
+            plan_buy_first = true;
+            refreshing = true;
+        }
+        if (refreshing) {
+            ++counters.refreshes;
+        }
     }
 
     Counters counters;
-    double average[2]{};
-    bool measured[2]{};
-    Mode preferred{Mode::Snapshot};
-    Mode current_mode{Mode::Snapshot};
+    double s_cost{};
+    double e_cost{};
+    double c_cost{};
+    double n_hat{};
+    bool s_known{};
+    bool e_known{};
+    bool c_known{};
+    bool n_known{};
     std::uint64_t current_epoch{};
-    std::uint64_t epoch_ticks{};
-    std::uint64_t epoch_entries{};
-    std::uint32_t since_probe{};
+    std::uint64_t epochs_planned{};
+    std::uint64_t entries{};
+    std::uint64_t rented{};
     bool open{};
-    bool probing{};
+    bool bought{};
+    bool bought_first{};
+    bool plan_buy_first{};
+    bool predicted_buy_first{};
+    bool refreshing{};
 };
 
 } // namespace VideoCommon::GpuWrittenList
