@@ -14,6 +14,7 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -552,6 +553,48 @@ TEST_CASE("gpu written list snapshot: a CPU retirement between snapshots leaves 
     world.Take(1, 1, {1});
     CHECK(world.snapshot.RangeCount() == 0);
     CHECK(world.FromSnapshot(Gpu + 0x1200, 4, submitted) == std::vector<u8>{1, 2, 3, 4});
+}
+
+TEST_CASE("gpu written list snapshot: a CPU write noticed before its store is completed after it (15.66, LW-B1)",
+          "[gpu-written-list]") {
+    // The order of core/memory.cpp: the notice (OnCPUWrite bumps), the snapshot in between (the old byte under the new
+    // generation; a partial word keeps its provenance), the store, the completion. After the store the snapshot must
+    // not answer in the same cut; one taken after the completion does, with the store.
+    SnapshotWorld world = LinearSnapshotWorld();
+    world.CpuWrite(DeviceBase + 0x1100, {1, 2, 3, 4});
+    const auto submitted = world.Snapshot(Gpu + 0x1100, 4);
+    world.GpuWrite(DeviceBase + 0x1100, {0xA1, 0xA2, 0xA3, 0xA4});
+    const L::Chunks chunks = world.Split(Gpu + 0x1100, 4);
+    REQUIRE_FALSE(L::CpuOverwriteInFlight());
+    const u64 before = L::CpuOverwriteGeneration();
+    L::NoteCpuOverwriteNotice();
+    CHECK(L::CpuOverwriteInFlight());
+    CHECK(L::CpuOverwriteGeneration() == before + 1);
+    world.Take(1, L::CpuOverwriteGeneration(), {1});
+    world.CpuWrite(DeviceBase + 0x1101, {0xC2}); // the store of the partial word (its provenance stays)
+    L::CompleteCpuOverwrite();
+    CHECK_FALSE(L::CpuOverwriteInFlight());
+    CHECK(L::CpuOverwriteGeneration() == before + 2);
+    CHECK(world.snapshot.Decide(1, L::CpuOverwriteGeneration(), chunks) == L::SnapshotReason::CpuGeneration);
+    world.Take(1, L::CpuOverwriteGeneration(), {1});
+    REQUIRE(world.snapshot.Decide(1, L::CpuOverwriteGeneration(), chunks) == L::SnapshotReason::Use);
+    CHECK(world.FromSnapshot(Gpu + 0x1100, 4, submitted) == std::vector<u8>{0xA1, 0xC2, 0xA3, 0xA4});
+    // A completion with nothing in flight, or a second one, does not move the generation.
+    L::CompleteCpuOverwrite();
+    L::NoteCpuOverwrite(); // a bump that is not a notice (a retirement, an invalidation) leaves nothing in flight
+    L::CompleteCpuOverwrite();
+    CHECK(L::CpuOverwriteGeneration() == before + 3);
+    // Per thread: a notice on another thread is completed there, not here.
+    std::thread([] { L::NoteCpuOverwriteNotice(); }).join();
+    CHECK_FALSE(L::CpuOverwriteInFlight());
+    L::CompleteCpuOverwrite();
+    CHECK(L::CpuOverwriteGeneration() == before + 4);
+    std::thread([] {
+        L::NoteCpuOverwriteNotice();
+        L::CompleteCpuOverwrite();
+        CHECK_FALSE(L::CpuOverwriteInFlight());
+    }).join();
+    CHECK(L::CpuOverwriteGeneration() == before + 6);
 }
 
 namespace {

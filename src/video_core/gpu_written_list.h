@@ -177,6 +177,31 @@ inline void NoteCpuOverwrite() {
     return SessionCpuOverwriteGeneration().load(std::memory_order_acquire);
 }
 
+/// docs/gpu-produced-data-plan.md 15.66 (LW-B1): the guest memory layer notifies a CPU write BEFORE its store, so the
+/// bump at the notice (OnCPUWrite) can precede a snapshot that still copies the old bytes (a partial word keeps its
+/// provenance) under the new generation. The notice marks the write in flight on its own thread; the memory layer
+/// completes it right after the store with a second bump (release, after the store), so a snapshot taken between the
+/// two no longer matches once the store is visible, and a snapshot that reads the second bump (acquire) sees the store.
+/// Per thread: OnCPUWrite runs synchronously on the writing thread. Not in flight: one thread-local read.
+[[nodiscard]] inline bool& CpuOverwriteInFlight() noexcept {
+    thread_local bool in_flight = false;
+    return in_flight;
+}
+/// The bump at the notice of a guest CPU write whose store follows on this thread (BufferCache::OnCPUWrite).
+inline void NoteCpuOverwriteNotice() {
+    NoteCpuOverwrite();
+    CpuOverwriteInFlight() = true;
+}
+/// After the store of a guest CPU write on a rasterizer page (core/memory.cpp): the second bump, only when the notice
+/// on this thread bumped. Also safe with no store (a cache operation, a failed exclusive store): one more bump.
+inline void CompleteCpuOverwrite() {
+    bool& in_flight = CpuOverwriteInFlight();
+    if (in_flight) [[unlikely]] {
+        in_flight = false;
+        NoteCpuOverwrite();
+    }
+}
+
 /// Why the front uses its snapshot for a positive entry, or takes a new one (15.59 item 4, the counters).
 enum class SnapshotReason : std::uint8_t {
     Use,           ///< the snapshot holds: compose from it, no drain, no cache

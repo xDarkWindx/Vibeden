@@ -36,6 +36,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/list_diag.h"
 #include "video_core/gpu.h"
+#include "video_core/gpu_written_list.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/rasterizer_download_area.h"
@@ -342,6 +343,9 @@ struct Memory::Impl {
                 HandleRasterizerWrite(GetInteger(current_vaddr), copy_amount, VideoCommon::BackStats::DirtySource::WriteBlock);
             }
             std::memcpy(ptr, reinterpret_cast<u8 const*>(buffer) + offset, copy_amount);
+            if (!unsafe) {
+                CompleteRasterizerWrite();
+            }
         });
     }
 
@@ -356,6 +360,7 @@ struct Memory::Impl {
         [&](const Common::ProcessAddress current_vaddr, const std::size_t offset, const std::size_t copy_amount, u8* const ptr) {
             HandleRasterizerWrite(GetInteger(current_vaddr), copy_amount, VideoCommon::BackStats::DirtySource::ZeroBlock);
             std::memset(ptr, 0, copy_amount);
+            CompleteRasterizerWrite();
         });
     }
 
@@ -402,6 +407,7 @@ struct Memory::Impl {
             // dc cvac: Store to point of coherency
             // CPU flush -> GPU invalidate
             HandleRasterizerWrite(GetInteger(current_vaddr), block_size, VideoCommon::BackStats::DirtySource::CacheOp);
+            CompleteRasterizerWrite(); // the stores came before this notice
         };
         return PerformCacheOperation(dest_addr, size, on_rasterizer);
     }
@@ -411,6 +417,7 @@ struct Memory::Impl {
             // dc civac: Store to point of coherency, and invalidate from cache
             // CPU flush -> GPU invalidate
             HandleRasterizerWrite(GetInteger(current_vaddr), block_size, VideoCommon::BackStats::DirtySource::CacheOp);
+            CompleteRasterizerWrite(); // the stores came before this notice
         };
         return PerformCacheOperation(dest_addr, size, on_rasterizer);
     }
@@ -667,38 +674,61 @@ struct Memory::Impl {
     template <typename T>
     inline void Write(Common::ProcessAddress vaddr, const T data) noexcept requires(std::is_trivially_copyable_v<T>) {
         const u64 addr = GetInteger(vaddr);
+        bool rasterizer = false;
         if (auto const ptr = GetPointerImpl(addr, [addr, data]() {
             LOG_ERROR(HW_Memory, "Unmapped Write{} @ {:#016x} = {:#016x}", sizeof(T) * 8, addr, u64(data));
-        }, [&]() { HandleRasterizerWrite(addr, sizeof(T), VideoCommon::BackStats::DirtySource::WriteT); }); ptr) [[likely]] {
+        }, [&]() {
+            rasterizer = true;
+            HandleRasterizerWrite(addr, sizeof(T), VideoCommon::BackStats::DirtySource::WriteT);
+        }); ptr) [[likely]] {
             std::memcpy(ptr, &data, sizeof(T));
+        }
+        if (rasterizer) [[unlikely]] {
+            CompleteRasterizerWrite();
         }
     }
 
     template <typename T>
     bool WriteExclusive(Common::ProcessAddress vaddr, const T data, const T expected) {
+        bool rasterizer = false;
         u8* const ptr = GetPointerImpl(
             GetInteger(vaddr),
             [vaddr, data]() {
                 LOG_ERROR(HW_Memory, "Unmapped WriteExclusive{} @ {:#016x} = {:#016x}",
                           sizeof(T) * 8, GetInteger(vaddr), static_cast<u64>(data));
             },
-            [&]() { HandleRasterizerWrite(GetInteger(vaddr), sizeof(T), VideoCommon::BackStats::DirtySource::Exclusive); });
+            [&]() {
+                rasterizer = true;
+                HandleRasterizerWrite(GetInteger(vaddr), sizeof(T), VideoCommon::BackStats::DirtySource::Exclusive);
+            });
         if (ptr) {
-            return Common::AtomicCompareAndSwap(reinterpret_cast<T*>(ptr), data, expected);
+            const bool stored = Common::AtomicCompareAndSwap(reinterpret_cast<T*>(ptr), data, expected);
+            if (rasterizer) [[unlikely]] {
+                CompleteRasterizerWrite();
+            }
+            return stored;
         }
         return true;
     }
 
     bool WriteExclusive128(Common::ProcessAddress vaddr, const u128 data, const u128 expected) {
+        bool rasterizer = false;
         u8* const ptr = GetPointerImpl(
             GetInteger(vaddr),
             [vaddr, data]() {
                 LOG_ERROR(HW_Memory, "Unmapped WriteExclusive128 @ {:#016x} = {:#016x}{:016X}",
                           GetInteger(vaddr), static_cast<u64>(data[1]), static_cast<u64>(data[0]));
             },
-            [&]() { HandleRasterizerWrite(GetInteger(vaddr), sizeof(u128), VideoCommon::BackStats::DirtySource::Exclusive); });
+            [&]() {
+                rasterizer = true;
+                HandleRasterizerWrite(GetInteger(vaddr), sizeof(u128), VideoCommon::BackStats::DirtySource::Exclusive);
+            });
         if (ptr) {
-            return Common::AtomicCompareAndSwap(reinterpret_cast<u64*>(ptr), data, expected);
+            const bool stored = Common::AtomicCompareAndSwap(reinterpret_cast<u64*>(ptr), data, expected);
+            if (rasterizer) [[unlikely]] {
+                CompleteRasterizerWrite();
+            }
+            return stored;
         }
         return true;
     }
@@ -721,6 +751,13 @@ struct Memory::Impl {
             }
             current_area = system.GPU().OnCPURead(address, size);
         });
+    }
+
+    /// docs/gpu-produced-data-plan.md 15.66 (LW-B1): HandleRasterizerWrite notifies before the store; once the store is
+    /// in guest memory, a notice that moved the CPU-overwrite generation (OnCPUWrite over GPU words of a list page) moves
+    /// it again, so the front's snapshot taken in between is not used after the store. Otherwise one thread-local read.
+    static void CompleteRasterizerWrite() {
+        VideoCommon::GpuWrittenList::CompleteCpuOverwrite();
     }
 
     void HandleRasterizerWrite(VAddr v_address, size_t size,

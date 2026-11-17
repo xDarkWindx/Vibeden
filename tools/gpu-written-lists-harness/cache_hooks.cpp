@@ -241,6 +241,25 @@ struct HookCache {
         if (held) {
             manager.Collect(address, bytes.size());
         }
+        L::CompleteCpuOverwrite(); // the memory layer's completion; the store is already in (15.66)
+        return held;
+    }
+    /// The order of Memory::Impl (core/memory.cpp) for a write on a rasterizer page: the notice first
+    /// (HandleRasterizerWrite asks the real OnCPUWrite and collects a held one), then the store, then the completion
+    /// the memory layer signals after it. `between` is what another thread (the front) does after the notice and
+    /// before the store lands.
+    template <typename Between>
+    bool CpuWriteNoticeFirst(Core::GPUDirtyMemoryManager& manager, u64 address, std::vector<u8> bytes,
+                             Between&& between) {
+        const bool held = OnCPUWrite(address, bytes.size());
+        if (held) {
+            manager.Collect(address, bytes.size());
+        }
+        between();
+        for (u64 i = 0; i < bytes.size(); ++i) {
+            guest[At(address + i)] = bytes[i];
+        }
+        L::CompleteCpuOverwrite();
         return held;
     }
     /// InvalidateGPUCache: Gather, then CachedWriteMemory for each range (OnCachedWrites).
@@ -749,4 +768,60 @@ TEST_CASE("cache hooks: held writes applied while the snapshot is taken are in i
     snapshot.ComposeFrom(out, submitted, std::span{&chunk, 1});
     CHECK(out == rasterizer.Read(command, 8, submitted));
     CHECK(out[0] == 0xA0); // the retired word: the copy
+}
+
+TEST_CASE("cache hooks: a snapshot taken between the notice of a partial CPU write and its store is not used after the "
+          "store (15.66, LW-B1)",
+          "[gpu-written-hooks]") {
+    // memory.cpp notifies before the store: OnCPUWrite moves the generation, the partial word keeps its provenance, and
+    // the front can take the snapshot in that window (old byte, new generation). Once the store has landed, the next
+    // entry of the same cut must not be composed from that snapshot. Not held (the page was downloaded) and held (the
+    // GPU word still to download; the snapshot applies the collected notice before the store too, and the notice moved
+    // the generation all the same).
+    for (const bool held : {false, true}) {
+        INFO("held " << held);
+        HookCache c;
+        Core::GPUDirtyMemoryManager manager{Core::DirtyGrain::B4, false};
+        HookRasterizer rasterizer{c, manager};
+        const u64 page = HookCache::Base;
+        const u64 command = page + 0x30;
+        c.RegisterListPage(page);
+        c.guest[HookCache::At(command)] = 0xA0;
+        const auto submitted = c.Snapshot(command, 8);
+        c.GpuWrite(command, {0x61, 0x62, 0x63, 0x64}, command, 4);
+        if (!held) {
+            c.Download(page, Page);
+        }
+        VideoCommon::GpuWrittenList::ListSnapshot snapshot;
+        const VideoCommon::GpuWrittenList::Chunk chunk{0, command, 8};
+        const bool was_held = c.CpuWriteNoticeFirst(manager, command + 1, {0xC1}, [&] {
+            REQUIRE(rasterizer.TakeGpuWrittenListSnapshot(std::span{&chunk, 1}, 1, snapshot).has_value());
+        });
+        CHECK(was_held == held);
+        const auto drained = rasterizer.Read(command, 8, submitted);
+        if (!held) {
+            // The partial word keeps its provenance (15.36): it still comes from memory, now with the CPU's byte.
+            CHECK(c.Provenance(command, 4) == Ranges{{command, command + 4}});
+            CHECK(drained[1] == 0xC1);
+        } else {
+            // Held, the application retires the word as the collector rounded it (grain 4): the entry takes the copy.
+            CHECK(c.Provenance(command, 4).empty());
+            CHECK(drained[1] == submitted[1]);
+        }
+        // The same cut, after the store: the snapshot holds the old byte and must not answer.
+        const auto reason = snapshot.Decide(1, Generation(), std::span{&chunk, 1});
+        CHECK(reason == VideoCommon::GpuWrittenList::SnapshotReason::CpuGeneration);
+        if (reason == VideoCommon::GpuWrittenList::SnapshotReason::Use) {
+            std::vector<u8> out(8);
+            snapshot.ComposeFrom(out, submitted, std::span{&chunk, 1});
+            CHECK(out == drained);
+        }
+        // The retake has the store.
+        REQUIRE(rasterizer.TakeGpuWrittenListSnapshot(std::span{&chunk, 1}, 1, snapshot).has_value());
+        REQUIRE(snapshot.Decide(1, Generation(), std::span{&chunk, 1}) ==
+                VideoCommon::GpuWrittenList::SnapshotReason::Use);
+        std::vector<u8> out(8);
+        snapshot.ComposeFrom(out, submitted, std::span{&chunk, 1});
+        CHECK(out == drained);
+    }
 }

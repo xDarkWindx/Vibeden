@@ -223,8 +223,9 @@ bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
     // provenance when the write is applied (below, or in CachedWriteMemory for a held one): an entry submitted before it
     // reads them from the copy of the submission; a partial word still comes from memory.
     if (gpu_written_lists && gpu_written_registry.CpuWriteOverListWords(device_addr, size)) {
-        // 15.59 (LW-1): the front's snapshot of the list pages no longer holds.
-        VideoCommon::GpuWrittenList::NoteCpuOverwrite();
+        // 15.59 (LW-1): the front's snapshot of the list pages no longer holds. 15.66 (LW-B1): the store comes after
+        // this notice; the memory layer bumps again once it has landed (CompleteCpuOverwrite).
+        VideoCommon::GpuWrittenList::NoteCpuOverwriteNotice();
         // CL-D5: the first lines of each session, then every power of two.
         static Common::LogBudget budget{16};
         if (const auto note = budget.Next(); note.log) {
