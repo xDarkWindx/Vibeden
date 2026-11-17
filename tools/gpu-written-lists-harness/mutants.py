@@ -85,8 +85,10 @@ GROUPS = [
             "snapshot-bytes-not-read": ("            read(range.begin, bytes.data() + range.offset, range.end - range.begin);\n", ""),
             "snapshot-clear-keeps-valid": ("        bytes.clear();\n        valid = false;\n", "        bytes.clear();\n"),
             # docs/gpu-produced-data-plan.md 15.61 (LW-1b): the chooser of gpu_list_reads=auto.
-            "chooser-never-probes": ("            if (since_probe >= ProbeInterval) {", "            if (false) {"),
-            "chooser-probes-one-epoch-early": ("            if (since_probe >= ProbeInterval) {", "            if (since_probe + 1 >= ProbeInterval) {"),
+            "chooser-never-probes": ("            if (static_cast<double>(since_probe) >= ProbeEpochs()) {", "            if (false) {"),
+            "chooser-probes-one-epoch-early": ("static_cast<double>(since_probe) >= ProbeEpochs()", "static_cast<double>(since_probe) + 1 >= ProbeEpochs()"),
+            "chooser-probe-interval-ignores-ratio": ("        return ProbeInterval * (std::clamp)(ratio, 1.0, MaxProbeScale);", "        return ProbeInterval;"),
+            "chooser-probe-interval-unclamped": ("(std::clamp)(ratio, 1.0, MaxProbeScale)", "(std::max)(ratio, 1.0)"),
             "chooser-wrong-comparison": ("average[1] < average[0] ? Mode::Entry", "average[1] > average[0] ? Mode::Entry"),
             "chooser-tie-goes-to-entry": ("average[1] < average[0] ? Mode::Entry", "average[1] <= average[0] ? Mode::Entry"),
             "chooser-mode-changes-mid-epoch": ("        if (open && epoch == current_epoch) {\n            return current_mode;", "        if (false) {\n            return current_mode;"),

@@ -389,12 +389,14 @@ private:
 /// mode, divided by their number. An epoch with no entry is not a sample. The mode is decided at the first positive
 /// entry of an epoch and stays for the whole epoch (the snapshot is per epoch; changing the mode in the middle would make
 /// one epoch pay for both). Rule: start in Snapshot; a mode never measured is tried next (a probe); then the cheaper
-/// average wins (a tie keeps Snapshot); every `ProbeInterval` measured epochs of the preferred mode, one epoch uses the
+/// average wins (a tie keeps Snapshot); every `ProbeEpochs()` measured epochs of the preferred mode (64 times the ratio of the dearer average to the
+/// cheaper, clamped to 1..16: a probe of a much dearer mode is a visible spike, so it comes the less often), one epoch uses the
 /// other mode so its average does not go stale (a probe).
 class ReadModeChooser {
 public:
     enum class Mode : std::uint8_t { Snapshot = 0, Entry = 1 };
     static constexpr std::uint32_t ProbeInterval = 64;
+    static constexpr double MaxProbeScale = 16.0;
     static constexpr double Alpha = 1.0 / 8.0;
 
     struct Counters {
@@ -424,7 +426,7 @@ public:
                 ++counters.switches;
             }
             current_mode = best;
-            if (since_probe >= ProbeInterval) {
+            if (static_cast<double>(since_probe) >= ProbeEpochs()) {
                 current_mode = best == Mode::Snapshot ? Mode::Entry : Mode::Snapshot;
                 probing = true;
             }
@@ -449,6 +451,13 @@ public:
     [[nodiscard]] double Average(Mode mode) const { return average[static_cast<std::size_t>(mode)]; }
     [[nodiscard]] const Counters& GetCounters() const { return counters; }
     [[nodiscard]] Mode Preferred() const { return preferred; }
+    /// Measured epochs of the preferred mode between two probes: ProbeInterval x clamp(dearer / cheaper, 1, 16).
+    [[nodiscard]] double ProbeEpochs() const {
+        const double cheap = (std::min)(average[0], average[1]);
+        const double dear = (std::max)(average[0], average[1]);
+        const double ratio = cheap > 0.0 ? dear / cheap : (dear > 0.0 ? MaxProbeScale : 1.0);
+        return ProbeInterval * (std::clamp)(ratio, 1.0, MaxProbeScale);
+    }
 
 private:
     /// Closes the open epoch: a sample for its mode if it had entries; a probe does not count toward the next probe.

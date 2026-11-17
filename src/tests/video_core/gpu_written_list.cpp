@@ -620,15 +620,16 @@ TEST_CASE("gpu written list chooser: one probe of the other mode every 64 epochs
           "[gpu-written-list]") {
     Chooser chooser;
     u64 epoch = 1;
-    RunEpoch(chooser, epoch++, 50, 100); // snapshot measured
-    RunEpoch(chooser, epoch++, 50, 100); // entry measured (the first probe)
+    // Equal costs: the ratio is 1, the interval the base 64, and a tie keeps the snapshot.
+    RunEpoch(chooser, epoch++, 100, 100); // snapshot measured
+    RunEpoch(chooser, epoch++, 100, 100); // entry measured (the first probe)
     REQUIRE(chooser.GetCounters().probes == 1);
     for (int round = 0; round < 3; ++round) {
         for (int i = 0; i < 64; ++i) {
             INFO("round " << round << " epoch " << i);
-            CHECK(RunEpoch(chooser, epoch++, 50, 100) == Mode::Snapshot);
+            CHECK(RunEpoch(chooser, epoch++, 100, 100) == Mode::Snapshot);
         }
-        CHECK(RunEpoch(chooser, epoch++, 50, 100) == Mode::Entry);
+        CHECK(RunEpoch(chooser, epoch++, 100, 100) == Mode::Entry);
         CHECK(chooser.GetCounters().probes == 2 + static_cast<u64>(round));
     }
 }
@@ -637,17 +638,18 @@ TEST_CASE("gpu written list chooser: a probe refreshes the average and the prefe
           "[gpu-written-list]") {
     Chooser chooser;
     u64 epoch = 1;
-    RunEpoch(chooser, epoch++, 50, 100);
-    RunEpoch(chooser, epoch++, 50, 100);
+    RunEpoch(chooser, epoch++, 100, 100);
+    RunEpoch(chooser, epoch++, 100, 100);
     for (int i = 0; i < 64; ++i) {
-        RunEpoch(chooser, epoch++, 50, 100);
+        RunEpoch(chooser, epoch++, 100, 100);
     }
-    // The entry mode became much cheaper: the probe epoch sees it, and the average moves by an eighth of the distance.
-    CHECK(RunEpoch(chooser, epoch++, 50, 1) == Mode::Entry);
-    CHECK(RunEpoch(chooser, epoch++, 50, 1) == Mode::Snapshot); // closes the probe epoch
+    // The entry mode became much cheaper: the probe epoch sees it, and the average moves by an eighth of the distance;
+    // it is then below the snapshot's, so the next epoch is read per entry (one switch).
+    CHECK(RunEpoch(chooser, epoch++, 100, 1) == Mode::Entry);
+    CHECK(RunEpoch(chooser, epoch++, 100, 1) == Mode::Entry); // closes the probe epoch
     CHECK(chooser.Average(Mode::Entry) == Catch::Approx(100.0 + (1.0 - 100.0) / 8.0));
-    CHECK(chooser.Average(Mode::Snapshot) == 50.0);
-    CHECK(chooser.GetCounters().switches == 0);
+    CHECK(chooser.Average(Mode::Snapshot) == 100.0);
+    CHECK(chooser.GetCounters().switches == 1);
     // Fed cheap entry samples (the next probe is 64 epochs away; ModeFor is asked by hand), the average falls under 50.
     u64 more = epoch + 1000;
     chooser = Chooser{};
@@ -697,4 +699,35 @@ TEST_CASE("gpu written list chooser: the mode holds for a whole epoch whatever i
     const double sample = (50.0 * 1 + 50.0 * 100000) / 100.0;
     const double before = mode == Mode::Entry ? 10.0 : 100.0;
     CHECK(chooser.Average(mode) == Catch::Approx(before + (sample - before) / 8.0));
+}
+
+TEST_CASE("gpu written list chooser: the probe interval grows with the gap between the averages, up to 16 times",
+          "[gpu-written-list]") {
+    // A gap of 10x probes every 640 epochs; a gap beyond 16x is clamped to 1024; a near tie stays at 64.
+    const auto probe_gap = [](u64 snapshot_cost, u64 entry_cost) {
+        Chooser chooser;
+        u64 epoch = 1;
+        RunEpoch(chooser, epoch++, snapshot_cost, entry_cost);
+        RunEpoch(chooser, epoch++, snapshot_cost, entry_cost);
+        const u64 probes_before = chooser.GetCounters().probes;
+        u64 since = 0;
+        // Epochs run until the next probe; the count of the others in between is the interval.
+        for (int guard = 0; guard < 5000; ++guard) {
+            const Mode preferred_before = chooser.Preferred();
+            (void)preferred_before;
+            RunEpoch(chooser, epoch++, snapshot_cost, entry_cost);
+            if (chooser.GetCounters().probes != probes_before) {
+                return since;
+            }
+            ++since;
+        }
+        return u64{5000};
+    };
+    CHECK(L::ReadModeChooser{}.ProbeEpochs() == 64.0);
+    CHECK(probe_gap(100, 105) == 68); // 64 x 1.05, rounded up to whole epochs
+    CHECK(probe_gap(100, 1000) == 640);
+    CHECK(probe_gap(1000, 100) == 640);
+    CHECK(probe_gap(100, 100000) == 1024);
+    CHECK(probe_gap(100, 1600) == 1024);
+    CHECK(probe_gap(100, 100) == 64);
 }
