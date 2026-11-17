@@ -8,8 +8,11 @@ The pure headers of `docs/gpu-contract-inventory.md` 7.10, each against its real
   were discarded (`Set`: merge, split by an unmap keeping the layout origins, mixed shapes, refusal at the limit, query
   by range), the cover question of an alarm (`LosesOldBytes`) and the query of the published copy (`TouchesSorted`).
   Cases: `src/tests/video_core/discarded_ranges.cpp`.
+- `src/video_core/texture_cache/superseded_target.h` (7.10.37): whether the sweep deletes a superseded render target
+  (`Decide`: conditions 1 to 6 and their order; `Coverer`; the alive gauge, `Superseded`). Cases:
+  `src/tests/video_core/superseded_target.cpp`.
 
-Both case files are the ones the emulator's test target builds.
+The case files are the ones the emulator's test target builds.
 
 ```
 sh tools/clear-cover-harness/run.sh       # -O2 and ASan+UBSan; declared order and random order, seeds 11 and 12

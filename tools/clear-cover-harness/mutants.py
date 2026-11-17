@@ -228,9 +228,59 @@ ALIAS_MUTATIONS = {
                                      "            for (auto& [kept_address, kept] : entries) {\n                kept.created = 0;\n                kept.sizes.clear();\n                kept.min_side = UINT32_MAX;\n                kept.max_side = 0;\n            }\n"),
 }
 
+SUPERSEDED_REL = "video_core/texture_cache/superseded_target.h"
+SHAPE = "    if (!image.type_2d || image.levels != 1 || image.layers != 1 || image.samples != 1 || image.excluded_flags) {"
+AGE = "    if (image.last_use > now || now - image.last_use < MinIdleFrames) {"
+WHOLE = "    const bool whole = image.begin < image.end && other.begin <= image.begin && image.end <= other.end;"
+OTHER_SHAPE = "        other.width != image.width || other.height != image.height || other.format != image.format;"
+COVERS = "    return whole && other_shape && other.last_use > image.last_use;"
+# docs/gpu-contract-inventory.md 7.10.37: every condition of the superseded target decision. Each pattern occurs once.
+SUPERSEDED_MUTATIONS = {
+    "sst-gpu-modified-ignored": ("    if (!image.gpu_modified || image.cpu_modified) {", "    if (image.cpu_modified) {"),
+    "sst-cpu-modified-ignored": ("    if (!image.gpu_modified || image.cpu_modified) {", "    if (!image.gpu_modified) {"),
+    "sst-type-ignored": (SHAPE, SHAPE.replace("!image.type_2d || ", "")),
+    "sst-levels-ignored": (SHAPE, SHAPE.replace("image.levels != 1 || ", "")),
+    "sst-levels-at-most-one": (SHAPE, SHAPE.replace("image.levels != 1", "image.levels > 1")),
+    "sst-layers-ignored": (SHAPE, SHAPE.replace("image.layers != 1 || ", "")),
+    "sst-samples-ignored": (SHAPE, SHAPE.replace("image.samples != 1 || ", "")),
+    "sst-excluded-flags-ignored": (SHAPE, SHAPE.replace(" || image.excluded_flags", "")),
+    "sst-read-by-cpu-ignored": ("    if (image.read_by_cpu) {\n        return Reason::ReadByCpu;", "    if (false) {\n        return Reason::ReadByCpu;"),
+    "sst-age-ignored": (AGE, "    if (image.last_use > now) {"),
+    "sst-age-off-by-one": (AGE, "    if (image.last_use > now || now - image.last_use <= MinIdleFrames) {"),
+    "sst-future-tick-old": (AGE, "    if (now - image.last_use < MinIdleFrames) {"),
+    "sst-age-constant-59": ("inline constexpr std::uint64_t MinIdleFrames = 60;", "inline constexpr std::uint64_t MinIdleFrames = 59;"),
+    "sst-bound-ignored": ("    if (image.bound) {\n        return Reason::Bound;", "    if (false) {\n        return Reason::Bound;"),
+    "sst-queued-ignored": ("    if (image.download_queued) {\n        return Reason::DownloadQueued;", "    if (false) {\n        return Reason::DownloadQueued;"),
+    "sst-cover-ignored": ("    if (Coverer(image, others) == others.size()) {\n        return Reason::NotCovered;", "    if (false) {\n        return Reason::NotCovered;"),
+    "sst-cover-begin-ignored": (WHOLE, WHOLE.replace(" && other.begin <= image.begin", "")),
+    "sst-cover-end-ignored": (WHOLE, WHOLE.replace(" && image.end <= other.end", "")),
+    "sst-overlap-is-enough": (WHOLE, "    const bool whole = image.begin < image.end && other.begin < image.end && image.begin < other.end;"),
+    "sst-empty-covered": (WHOLE, WHOLE.replace("image.begin < image.end && ", "")),
+    "sst-same-shape-covers": (COVERS, "    return whole && other.last_use > image.last_use;"),
+    "sst-width-not-shape": (OTHER_SHAPE, OTHER_SHAPE.replace("other.width != image.width || ", "")),
+    "sst-height-not-shape": (OTHER_SHAPE, OTHER_SHAPE.replace("other.height != image.height || ", "")),
+    "sst-format-not-shape": (OTHER_SHAPE, OTHER_SHAPE.replace(" || other.format != image.format", "")),
+    "sst-older-covers": (COVERS, "    return whole && other_shape;"),
+    "sst-tie-covers": (COVERS, "    return whole && other_shape && other.last_use >= image.last_use;"),
+    "sst-coverer-first-not-newest": ("(found == others.size() || others[index].last_use > others[found].last_use)",
+                                     "found == others.size()"),
+    "sst-coverer-last-not-newest": ("(found == others.size() || others[index].last_use > others[found].last_use)",
+                                    "true"),
+    "sst-gauge-counts-recent-out": ("    return own != Reason::NotGpuOnly && own != Reason::Shape && Coverer(image, others) != others.size();",
+                                    "    return own == Reason::Delete && Coverer(image, others) != others.size();"),
+    "sst-gauge-ignores-shape": ("    return own != Reason::NotGpuOnly && own != Reason::Shape && Coverer(image, others) != others.size();",
+                                "    return own != Reason::NotGpuOnly && Coverer(image, others) != others.size();"),
+    "sst-gauge-ignores-cover": ("    return own != Reason::NotGpuOnly && own != Reason::Shape && Coverer(image, others) != others.size();",
+                                "    return own != Reason::NotGpuOnly && own != Reason::Shape;"),
+    "sst-deletions-per-frame-17": ("inline constexpr std::uint32_t MaxDeletionsPerFrame = 16;", "inline constexpr std::uint32_t MaxDeletionsPerFrame = 17;"),
+    "sst-own-before-bound-swapped": ("    if (const Reason own = JudgeOwn(image, now); own != Reason::Delete) {\n        return own;\n    }\n    if (image.bound) {\n        return Reason::Bound;\n    }",
+                                     "    if (image.bound) {\n        return Reason::Bound;\n    }\n    if (const Reason own = JudgeOwn(image, now); own != Reason::Delete) {\n        return own;\n    }"),
+}
+
 if __name__ == "__main__":
     argv = sys.argv[1:]
-    unknown = set(argv) - set(MUTATIONS) - set(RANGES_MUTATIONS) - set(ALIAS_MUTATIONS) - set(CBUF_MUTATIONS)
+    unknown = (set(argv) - set(MUTATIONS) - set(RANGES_MUTATIONS) - set(ALIAS_MUTATIONS) - set(CBUF_MUTATIONS) -
+               set(SUPERSEDED_MUTATIONS))
     if unknown:
         print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
         sys.exit(2)
@@ -240,6 +290,8 @@ if __name__ == "__main__":
         (RANGES_REL, "discarded_ranges.cpp", "[discarded-ranges]", RANGES_MUTATIONS, "ranges", "discarded ranges mutants"),
         (ALIAS_REL, "alias_cover.cpp", "[alias-cover]", ALIAS_MUTATIONS, "alias", "alias cover mutants"),
         (CBUF_REL, "cbuf_array_read.cpp", "[cbuf-array-read]", CBUF_MUTATIONS, "cbuf", "cbuf array read mutants"),
+        (SUPERSEDED_REL, "superseded_target.cpp", "[superseded-target]", SUPERSEDED_MUTATIONS, "superseded",
+         "superseded target mutants"),
     )
     for rel, test, tag, mutations, directory, label in groups:
         selected = [name for name in argv if name in mutations]

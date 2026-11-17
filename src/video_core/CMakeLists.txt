@@ -303,6 +303,7 @@ add_library(video_core STATIC
     texture_cache/discarded_ranges.h
     texture_cache/resolve_stats.h
     texture_cache/samples_helper.h
+    texture_cache/superseded_target.h
     texture_cache/texture_cache.cpp
     texture_cache/texture_cache.h
     texture_cache/texture_cache_base.h

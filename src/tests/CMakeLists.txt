@@ -86,6 +86,7 @@ add_executable(tests
     video_core/cbuf_array_read.cpp
     video_core/clear_cover.cpp
     video_core/discarded_ranges.cpp
+    video_core/superseded_target.cpp
     video_core/gpu_timestamp.cpp
     video_core/gpu_written_list.cpp
     video_core/gpu_written_pages.cpp
