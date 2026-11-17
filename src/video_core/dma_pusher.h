@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <condition_variable>
 #include <span>
 #include <vector>
@@ -176,6 +177,8 @@ private:
     /// docs/gpu-produced-data-plan.md 15.59: whether a composition from the snapshot read only inside its ranges;
     /// otherwise counted, logged and the snapshot dropped.
     bool NoteSnapshotComposition(const VideoCommon::GpuWrittenList::ListSnapshot::Composed& from, GPUVAddr address);
+    /// 15.61: after the chooser decided an epoch: adds its counters to the statistics and logs a change of mode.
+    void NoteAutoChoice();
     /// 15.59, gpu_list_reads=verify: counts and logs an entry whose bytes from the snapshot differ from the drained ones.
     void CompareVerifiedEntry(std::span<const u8> from_snapshot, std::span<const u8> drained, GPUVAddr address,
                               bool earlier_snapshot) const;
@@ -228,8 +231,15 @@ public:
     /// gpu_written_lists=cut with a renderer that has the consumer (15.25 item 7, CL-B7); set by BindRasterizer.
     bool lists_cut = false;
     /// gpu_list_reads (docs/gpu-produced-data-plan.md 15.59), effective; set by BindRasterizer.
-    enum class ListReads : u8 { Entry, Cut, Verify };
+    enum class ListReads : u8 { Entry, Cut, Verify, Auto };
     ListReads list_reads = ListReads::Entry;
+    /// 15.61 (LW-1b), gpu_list_reads=auto: the pure decider of the epoch's read mode, the counters already added to the
+    /// statistics, the switches already logged, and the clock pair that turns ticks into microseconds in that log. Front only.
+    VideoCommon::GpuWrittenList::ReadModeChooser list_read_chooser;
+    VideoCommon::GpuWrittenList::ReadModeChooser::Counters list_read_reported;
+    u64 list_read_switches_logged{};
+    u64 list_clock_stamp{};
+    std::chrono::steady_clock::time_point list_clock_time{};
     /// 15.59: the front's snapshot of the list pages at one cut, and the scratch of gpu_list_reads=verify. Front only.
     VideoCommon::GpuWrittenList::ListSnapshot list_snapshot;
     std::vector<u8> list_verify_scratch;

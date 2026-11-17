@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 
 #include "common/logging.h"
@@ -447,7 +448,23 @@ bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const Co
     // submission is composed from the front's snapshot of the list pages while it holds (the same cut epoch, the same
     // CPU-overwrite generation, every page of the entry covered): no drain, no rasterizer, no cache. Otherwise the drain
     // below, and the snapshot is taken again. Without the split the epoch does not move: read as entry.
-    const bool by_cut = list_reads != ListReads::Entry && has_copy && split.Active();
+    //
+    // 15.61 (LW-1b), gpu_list_reads=auto: the chooser gives the mode of this cut epoch (the same for every entry of it);
+    // snapshot is exactly cut and entry is exactly entry. The front time of the entry, from here to the composition
+    // (snapshot retake included, the commands not), is the chooser's sample: BackStats::Stamp (rdtsc, no lock, no
+    // allocation) because it must run with the statistics off, and the ticks are only compared with each other.
+    const bool auto_read = list_reads == ListReads::Auto && has_copy && split.Active();
+    u64 auto_start = 0;
+    u64 auto_epoch = 0;
+    bool auto_snapshot = false;
+    if (auto_read) {
+        auto_epoch = split.ListCutEpoch();
+        auto_snapshot = list_read_chooser.ModeFor(auto_epoch) == VideoCommon::GpuWrittenList::ReadModeChooser::Mode::Snapshot;
+        NoteAutoChoice();
+        auto_start = BackStats::Stamp();
+    }
+    const bool by_cut = (list_reads == ListReads::Cut || list_reads == ListReads::Verify || auto_snapshot) && has_copy &&
+                        split.Active();
     const bool verify = by_cut && list_reads == ListReads::Verify;
     if (verify) {
         list_verify_scratch.resize(static_cast<size_t>(bytes));
@@ -467,6 +484,9 @@ bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const Co
             if (snapshot_composed && !verify) {
                 if (read_start != 0) {
                     BackStats::Add(BackStats::shared.gpu_lists.snapshot_entries, 1);
+                }
+                if (auto_read) {
+                    list_read_chooser.Note(auto_epoch, BackStats::Stamp() - auto_start);
                 }
                 NoteGpuWrittenEntry(read_start, from.composed, true, 0, false, 0, command_list);
                 const std::span<const CommandHeader> commands{command_headers.data(), header.size};
@@ -548,10 +568,48 @@ bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const Co
             CompareVerifiedEntry(composed_target, out, dma_state.dma_get, reason == List::SnapshotReason::Use);
         }
     }
+    if (auto_read) {
+        list_read_chooser.Note(auto_epoch, BackStats::Stamp() - auto_start);
+    }
     NoteGpuWrittenEntry(read_start, composed, has_copy, drain_end, drain_waited, downloaded_bytes, command_list);
     const std::span<const CommandHeader> commands{command_headers.data(), header.size};
     command_resume_offset += ProcessCommands(commands.subspan(command_resume_offset), command_resume_offset);
     return true;
+}
+
+void DmaPusher::NoteAutoChoice() {
+    namespace BackStats = VideoCommon::BackStats;
+    using Chooser = VideoCommon::GpuWrittenList::ReadModeChooser;
+    const Chooser::Counters& now = list_read_chooser.GetCounters();
+    if (BackStats::Enabled()) {
+        auto& lists = BackStats::shared.gpu_lists;
+        BackStats::Add(lists.auto_epochs_snapshot, now.epochs[0] - list_read_reported.epochs[0]);
+        BackStats::Add(lists.auto_epochs_entry, now.epochs[1] - list_read_reported.epochs[1]);
+        BackStats::Add(lists.auto_probes, now.probes - list_read_reported.probes);
+        BackStats::Add(lists.auto_switches, now.switches - list_read_reported.switches);
+        lists.auto_cost_snapshot.store(static_cast<u64>(list_read_chooser.Average(Chooser::Mode::Snapshot)),
+                                       std::memory_order_relaxed);
+        lists.auto_cost_entry.store(static_cast<u64>(list_read_chooser.Average(Chooser::Mode::Entry)),
+                                    std::memory_order_relaxed);
+    }
+    list_read_reported = now;
+    if (now.switches == list_read_switches_logged) {
+        return;
+    }
+    list_read_switches_logged = now.switches;
+    // Ticks to microseconds with the clock pair taken at BindRasterizer; before a millisecond has passed, the ticks.
+    const double elapsed_us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - list_clock_time).count();
+    const double ticks_per_us = elapsed_us > 1000.0 ? static_cast<double>(BackStats::Stamp() - list_clock_stamp) / elapsed_us : 1.0;
+    static Common::LogBudget budget{8};
+    if (const auto note = budget.Next(); note.log) {
+        LOG_INFO(HW_GPU,
+                 "[GpuListReads] auto: the cheaper read is now the {} (cost per entry: snapshot {:.2f} us, entry {:.2f} "
+                 "us{}); {} changes in this session",
+                 list_read_chooser.Preferred() == Chooser::Mode::Snapshot ? "snapshot" : "read per entry",
+                 list_read_chooser.Average(Chooser::Mode::Snapshot) / ticks_per_us,
+                 list_read_chooser.Average(Chooser::Mode::Entry) / ticks_per_us, ticks_per_us == 1.0 ? ", in ticks" : "",
+                 note.total);
+    }
 }
 
 bool DmaPusher::NoteSnapshotComposition(const VideoCommon::GpuWrittenList::ListSnapshot::Composed& from,
@@ -841,7 +899,10 @@ void DmaPusher::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
     const Core::Policy::GpuListReads reads = GpuListReadsPolicy();
     list_reads = reads == Core::Policy::GpuListReads::Cut      ? ListReads::Cut
                  : reads == Core::Policy::GpuListReads::Verify ? ListReads::Verify
+                 : reads == Core::Policy::GpuListReads::Auto   ? ListReads::Auto
                                                                : ListReads::Entry;
+    list_clock_time = std::chrono::steady_clock::now();
+    list_clock_stamp = VideoCommon::BackStats::Stamp();
     if (list_reads != ListReads::Entry && !HeldWriteAnswerMirror()) {
         list_reads = ListReads::Entry;
         static Common::LogBudget budget{1};
@@ -849,7 +910,9 @@ void DmaPusher::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
             LOG_WARNING(HW_GPU, "[GpuListReads] gpu_list_reads={} requested with held_write_answer=lock: entry (a CPU "
                                 "write the lock path does not ask about would not move the snapshot's generation; "
                                 "docs/gpu-produced-data-plan.md 15.59)",
-                        reads == Core::Policy::GpuListReads::Cut ? "cut" : "verify");
+                        reads == Core::Policy::GpuListReads::Cut      ? "cut"
+                        : reads == Core::Policy::GpuListReads::Verify ? "verify"
+                                                                      : "auto");
         }
     }
     if (GpuWrittenListsCut() && !has_consumer) {

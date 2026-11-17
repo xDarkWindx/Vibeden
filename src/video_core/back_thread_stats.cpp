@@ -903,7 +903,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "entries composed from the snapshot {:.0f}/s, snapshots taken {:.0f}/s (first {:.0f}/s, new cut "
                    "{:.0f}/s, page outside {:.0f}/s, CPU writes over GPU words {:.0f}/s), bytes copied into snapshots "
                    "{:.0f} B/s, snapshot reads outside its ranges (an error) {:.0f}/s; verify: entries compared "
-                   "{:.0f}/s, with different bytes {:.0f}/s",
+                   "{:.0f}/s, with different bytes {:.0f}/s; auto (15.61): epochs snapshot {:.0f}/s entry {:.0f}/s, "
+                   "probes {:.0f}/s, switches {:.0f}/s, cost per entry snapshot {:.2f} us entry {:.2f} us",
                    per_s(Take(lists.positive)), per_s(Take(lists.unavailable)), per_s(Take(lists.resumed)),
                    per_s(Take(lists.remapped)),
                    us_per_s(Take(lists.read_ticks)), us_per_s(Take(lists.apply_ticks)), per_s(Take(lists.gpu_bytes)), per_s(Take(lists.cut_points)),
@@ -916,7 +917,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    per_s(snapshots_first + snapshots_epoch + snapshots_outside + snapshots_cpu),
                    per_s(snapshots_first), per_s(snapshots_epoch), per_s(snapshots_outside), per_s(snapshots_cpu),
                    per_s(Take(lists.snapshot_bytes)), per_s(Take(lists.snapshot_missed)),
-                   per_s(Take(lists.verify_compared)), per_s(Take(lists.verify_different)));
+                   per_s(Take(lists.verify_compared)), per_s(Take(lists.verify_different)),
+                   per_s(Take(lists.auto_epochs_snapshot)), per_s(Take(lists.auto_epochs_entry)),
+                   per_s(Take(lists.auto_probes)), per_s(Take(lists.auto_switches)),
+                   static_cast<double>(lists.auto_cost_snapshot.load(std::memory_order_relaxed)) / ticks_per_us,
+                   static_cast<double>(lists.auto_cost_entry.load(std::memory_order_relaxed)) / ticks_per_us);
         STATS_LINE(Split, Full, false,
                    "GPU-written command lists, registry (15.9, 15.15): ranges marked in the bits {:.0f}/s (spared by "
                    "the memo {:.0f}/s), bitmap words read {:.0f}/s; provenance adds {:.0f}/s (spared {:.0f}/s), {} "

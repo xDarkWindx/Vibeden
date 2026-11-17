@@ -722,8 +722,13 @@ TEST_CASE("BackStats levels: the basic GPU-written list line says the one-read-p
     Add(lists.snapshot_missed, 60);
     Add(lists.verify_compared, 70);
     Add(lists.verify_different, 80);
+    Add(lists.auto_epochs_snapshot, 100);
+    Add(lists.auto_epochs_entry, 200);
+    Add(lists.auto_probes, 30);
+    Add(lists.auto_switches, 40);
     const std::string line = Find(Window(), "GPU-written command lists (15.13):");
     REQUIRE_FALSE(line.empty());
+    CHECK(Contains(line, "auto (15.61): epochs snapshot 10/s entry 20/s, probes 3/s, switches 4/s, cost per entry snapshot "));
     CHECK(Contains(line, "entries composed from the snapshot 90/s, snapshots taken 10/s (first 1/s, new cut 2/s, page "
                          "outside 3/s, CPU writes over GPU words 4/s), bytes copied into snapshots 500 B/s, snapshot "
                          "reads outside its ranges (an error) 6/s; verify: entries compared 7/s, with different bytes "
@@ -733,6 +738,7 @@ TEST_CASE("BackStats levels: the basic GPU-written list line says the one-read-p
                          "outside 0/s, CPU writes over GPU words 0/s), bytes copied into snapshots 0 B/s, snapshot "
                          "reads outside its ranges (an error) 0/s; verify: entries compared 0/s, with different bytes "
                          "0/s"));
+    CHECK(Contains(next, "auto (15.61): epochs snapshot 0/s entry 0/s, probes 0/s, switches 0/s"));
 }
 
 namespace {

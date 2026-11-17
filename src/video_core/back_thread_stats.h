@@ -280,6 +280,13 @@ struct GpuWrittenListCounters {
     std::atomic<u64> snapshot_missed{};     ///< Snapshot compositions that read outside its ranges (an error; drained)
     std::atomic<u64> verify_compared{};     ///< gpu_list_reads=verify: entries composed both ways and compared
     std::atomic<u64> verify_different{};    ///< ... of them with different bytes (the drained bytes are used)
+    // 15.61 (LW-1b, gpu_list_reads=auto): the chooser's decisions, added by the front.
+    std::atomic<u64> auto_epochs_snapshot{}; ///< Cut epochs read from the snapshot
+    std::atomic<u64> auto_epochs_entry{};    ///< ... read per entry
+    std::atomic<u64> auto_probes{};          ///< ... of them in the mode not preferred (refresh or first measure)
+    std::atomic<u64> auto_switches{};        ///< Changes of the preferred mode
+    std::atomic<u64> auto_cost_snapshot{};   ///< Gauge: average front ticks per entry in snapshot epochs (last writer)
+    std::atomic<u64> auto_cost_entry{};      ///< Gauge: ... in entry epochs
     // Full level: the registry's cost (15.9 item 1, 15.15 step 2).
     std::atomic<u64> bit_marks{};       ///< Ranges marked in the bits
     std::atomic<u64> bit_marks_saved{}; ///< ... spared by the memo
