@@ -72,6 +72,24 @@ TEST_CASE("discard cover: a shape that is not modeled loses bytes on either side
     CHECK(LosesOldBytes(Base, Base + 4, NotModeled(Base), Image(Base, 16, 8)));
 }
 
+TEST_CASE("discard cover: a newer image without proof of a full write alarms on every byte of the old one (Sweep-B1)",
+          "[discarded-ranges]") {
+    // The sweep of superseded targets knows only that a newer image covers the range. With the newer image's real
+    // shape a read of bytes it covers would be called harmless; recorded as an unproven write, every read alarms.
+    const Shape old_shape = Image(0x10000, 64, 64);
+    const Shape newer = Image(0x10000, 128, 128);
+    REQUIRE_FALSE(LosesOldBytes(0x10000, 0x10000 + 512, old_shape, newer));
+    const Shape unproven = UnprovenWrite(newer);
+    CHECK_FALSE(IsModeled(unproven));
+    CHECK(unproven.origin == newer.origin);
+    CHECK(unproven.width == newer.width);
+    CHECK(unproven.format == newer.format);
+    CHECK(LosesOldBytes(0x10000, 0x10000 + 512, old_shape, unproven));
+    CHECK(LosesOldBytes(0x10000 + 64 * 64 * 4 - 4, 0x10000 + 64 * 64 * 4, old_shape, unproven));
+    // Nothing read, nothing lost.
+    CHECK_FALSE(LosesOldBytes(0x10000, 0x10000, old_shape, unproven));
+}
+
 TEST_CASE("discard cover: a shape with numbers that cannot be walked is not modeled", "[discarded-ranges]") {
     // A new shape with a block height past the limit, or without rows or bytes, would otherwise count as written.
     Shape broken = Image(Base, 16, 8);

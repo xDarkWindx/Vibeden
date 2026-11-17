@@ -57,6 +57,19 @@ struct Shape {
            std::uint64_t{shape.row_bytes} <= std::uint64_t{shape.gobs_in_x} * GobRowBytes;
 }
 
+/// The shape to record as the "new" one when nothing proves that the image which took the place of the discarded one
+/// wrote all its texels (review Sweep-B1: the superseded target sweep only knows that a newer image of another shape
+/// covers the range and was used later; it may have been only read, or drawn in part). Not modeled, so LosesOldBytes
+/// answers true for every byte read of the old image: a discard without proof of a full write always alarms. Width
+/// and format are kept for the log line.
+[[nodiscard]] constexpr Shape UnprovenWrite(const Shape& new_shape) {
+    Shape shape{};
+    shape.origin = new_shape.origin;
+    shape.width = new_shape.width;
+    shape.format = new_shape.format;
+    return shape;
+}
+
 /// The GOB an address falls in, for a modeled shape and an address at or after its origin.
 struct Gob {
     std::uint64_t column{}; ///< GOB column

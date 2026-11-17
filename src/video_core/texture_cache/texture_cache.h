@@ -336,8 +336,10 @@ void TextureCache<P>::SweepSupersededTargets() {
         const Image& newer = slot_images[other_ids[coverer]];
         // Recorded before it is deleted, and not deleted if it cannot be recorded, as DiscardContainedImages does: a
         // discard nobody can alarm on is not allowed.
+        // Sweep-B1: the newer image only covers the range; nothing says it wrote every texel (it may have been read, or
+        // drawn in part), so its shape is recorded as an unproven write and every read of the old bytes alarms.
         if (!discarded_ranges.Add(image.cpu_addr, image.cpu_addr_end, DiscardShape(image.info, image.cpu_addr),
-                                  DiscardShape(newer.info, newer.cpu_addr))) {
+                                  DiscardedRanges::UnprovenWrite(DiscardShape(newer.info, newer.cpu_addr)))) {
             DiscardWatch::counters.refused_full.fetch_add(1, std::memory_order_relaxed);
             if (!superseded_refusal_logged) {
                 superseded_refusal_logged = true;
