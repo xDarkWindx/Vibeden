@@ -11,6 +11,9 @@ The pure headers of `docs/gpu-contract-inventory.md` 7.10, each against its real
 - `src/video_core/texture_cache/superseded_target.h` (7.10.37): whether the sweep deletes a superseded render target
   (`Decide`: conditions 1 to 6 and their order; `Coverer`; the alive gauge, `Superseded`). Cases:
   `src/tests/video_core/superseded_target.cpp`.
+- `src/video_core/texture_cache/collector_budget.h` (7.10.37): the budget of a collector pass (deletions spent only by
+  a deletion, a cap on the images looked at). Cases:
+  `src/tests/video_core/collector_budget.cpp`.
 
 The case files are the ones the emulator's test target builds.
 

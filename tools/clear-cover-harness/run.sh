@@ -12,7 +12,8 @@
 # docs/ocarina-walk-design.md 9.2) and its upload decision (P-2a, same doc, 39 and 41.2), which does not cover the
 # wiring in JoinImages (the inputs it builds, the skip itself) either. And superseded_target.cpp against
 # superseded_target.h (the decision of the superseded target sweep, docs/gpu-contract-inventory.md 7.10.37), which does
-# not cover the sweep in TickFrame (the cursor, the facts it reads, the record, the deletion).
+# not cover the sweep in TickFrame (the cursor, the facts it reads, the record, the deletion); and collector_budget.cpp
+# against collector_budget.h (the budget of a pass of the collector), which does not cover RunGarbageCollector.
 #
 # Usage: tools/clear-cover-harness/run.sh
 
@@ -23,7 +24,7 @@ out=${CLEAR_COVER_OUT:-"${TMPDIR:-/tmp}/clear-cover-harness"}
 mkdir -p "$out"
 
 CXX=${CXX:-g++}
-src="$here/../../src/tests/video_core/cbuf_array_read.cpp $here/../../src/tests/video_core/clear_cover.cpp $here/../../src/tests/video_core/discarded_ranges.cpp $here/../../src/tests/video_core/alias_cover.cpp $here/../../src/tests/video_core/superseded_target.cpp"
+src="$here/../../src/tests/video_core/cbuf_array_read.cpp $here/../../src/tests/video_core/clear_cover.cpp $here/../../src/tests/video_core/discarded_ranges.cpp $here/../../src/tests/video_core/alias_cover.cpp $here/../../src/tests/video_core/superseded_target.cpp $here/../../src/tests/video_core/collector_budget.cpp"
 common="-std=c++20 -Wall -Wextra -Werror -I $here/../../src"
 libs="-lCatch2Main -lCatch2"
 
@@ -45,7 +46,7 @@ for bin in cch cch-asan; do
 done
 
 echo
-total=$("$out/cch" --list-tests --verbosity quiet | grep -c 'clear cover\|range inside\|discard cover\|discarded set\|published ranges\|alias cover\|superseded target' || true)
+total=$("$out/cch" --list-tests --verbosity quiet | grep -c 'clear cover\|range inside\|discard cover\|discarded set\|published ranges\|alias cover\|superseded target\|collector budget' || true)
 echo "== cases: $total listed"
 [ "$total" -gt 0 ] || { echo "FAIL: no case listed" >&2; exit 1; }
 echo "clear-cover-harness: all runs passed"

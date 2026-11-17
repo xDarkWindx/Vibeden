@@ -277,10 +277,23 @@ SUPERSEDED_MUTATIONS = {
                                      "    if (image.bound) {\n        return Reason::Bound;\n    }\n    if (const Reason own = JudgeOwn(image, now); own != Reason::Delete) {\n        return own;\n    }"),
 }
 
+BUDGET_REL = "video_core/texture_cache/collector_budget.h"
+# docs/gpu-contract-inventory.md 7.10.37: the budget of a collector pass. Each pattern occurs once.
+BUDGET_MUTATIONS = {
+    "gcb-deletions-not-stopping": ("        if (deletions == 0 || examined == MaxExamined) {", "        if (examined == MaxExamined) {"),
+    "gcb-examined-uncapped": ("        if (deletions == 0 || examined == MaxExamined) {", "        if (deletions == 0) {"),
+    "gcb-examined-not-counted": ("        ++examined;\n", ""),
+    "gcb-skip-spends-deletion": ("        ++examined;\n", "        ++examined;\n        --deletions;\n"),
+    "gcb-deleted-not-counted": ("        if (deletions != 0) {\n            --deletions;\n        }", "        (void)0;"),
+    "gcb-deleted-wraps": ("        if (deletions != 0) {\n            --deletions;\n        }", "        --deletions;"),
+    "gcb-cap-off-by-one": ("examined == MaxExamined) {", "examined > MaxExamined) {"),
+    "gcb-cap-128": ("inline constexpr std::size_t MaxExamined = 256;", "inline constexpr std::size_t MaxExamined = 128;"),
+}
+
 if __name__ == "__main__":
     argv = sys.argv[1:]
     unknown = (set(argv) - set(MUTATIONS) - set(RANGES_MUTATIONS) - set(ALIAS_MUTATIONS) - set(CBUF_MUTATIONS) -
-               set(SUPERSEDED_MUTATIONS))
+               set(SUPERSEDED_MUTATIONS) - set(BUDGET_MUTATIONS))
     if unknown:
         print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
         sys.exit(2)
@@ -292,6 +305,7 @@ if __name__ == "__main__":
         (CBUF_REL, "cbuf_array_read.cpp", "[cbuf-array-read]", CBUF_MUTATIONS, "cbuf", "cbuf array read mutants"),
         (SUPERSEDED_REL, "superseded_target.cpp", "[superseded-target]", SUPERSEDED_MUTATIONS, "superseded",
          "superseded target mutants"),
+        (BUDGET_REL, "collector_budget.cpp", "[collector-budget]", BUDGET_MUTATIONS, "budget", "collector budget mutants"),
     )
     for rel, test, tag, mutations, directory, label in groups:
         selected = [name for name in argv if name in mutations]

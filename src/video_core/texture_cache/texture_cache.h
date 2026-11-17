@@ -29,6 +29,7 @@
 #include "video_core/guest_memory.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/texture_cache/image_view_base.h"
+#include "video_core/texture_cache/collector_budget.h"
 #include "video_core/texture_cache/compact_texture_table.h"
 #include "video_core/texture_cache/depth_color_conversion.h"
 #include "video_core/texture_cache/discard_watch.h"
@@ -150,18 +151,20 @@ void TextureCache<P>::RunGarbageCollector() {
     bool high_priority_mode = false;
     bool aggressive_mode = false;
     u64 ticks_to_destroy = 0;
-    size_t num_iterations = 0;
+    // Deletions per pass, spent only by an image the pass takes; what it skips counts against the cap of images looked
+    // at (collector_budget.h, docs/gpu-contract-inventory.md 7.10.37), so the oldest images it may not take no longer
+    // keep it from the ones behind them.
+    CollectorBudget::Budget budget{};
     const auto Configure = [&](bool allow_aggressive) {
         high_priority_mode = total_used_memory >= expected_memory;
         aggressive_mode = allow_aggressive && total_used_memory >= critical_memory;
         ticks_to_destroy = aggressive_mode ? 10ULL : high_priority_mode ? 25ULL : 50ULL;
-        num_iterations = aggressive_mode ? 40 : (high_priority_mode ? 20 : 10);
+        budget = {.deletions = aggressive_mode ? 40U : (high_priority_mode ? 20U : 10U), .examined = 0};
     };
-    const auto Cleanup = [this, &num_iterations, &high_priority_mode, &aggressive_mode](ImageId image_id) {
-        if (num_iterations == 0) {
+    const auto Cleanup = [this, &budget, &high_priority_mode, &aggressive_mode](ImageId image_id) {
+        if (!budget.Examine()) {
             return true;
         }
-        --num_iterations;
         auto& image = slot_images[image_id];
         if (True(image.flags & ImageFlagBits::IsDecoding)) {
             return false;
@@ -170,6 +173,7 @@ void TextureCache<P>::RunGarbageCollector() {
         if ((!aggressive_mode && True(image.flags & ImageFlagBits::CostlyLoad)) || (!high_priority_mode && must_download)) {
             return false;
         }
+        budget.Deleted();
         if (must_download) {
             auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
             const auto copies = FullDownloadCopies(image.info);
@@ -199,10 +203,10 @@ void TextureCache<P>::RunGarbageCollector() {
         }
         DeleteImage(image_id, image.scale_tick > frame_tick + 5);
         if (aggressive_mode && total_used_memory < critical_memory) {
-            num_iterations >>= 2;
+            budget.deletions >>= 2;
             aggressive_mode = false;
         } else if (high_priority_mode && total_used_memory < expected_memory) {
-            num_iterations >>= 1;
+            budget.deletions >>= 1;
             high_priority_mode = false;
         }
         return false;
