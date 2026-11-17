@@ -46,7 +46,10 @@ Como medir em casa, o que cada número diz e que ferramenta liga o quê. O usuá
   sacada** (usuário, 2026-11-14; o ponto "andando pela cena 3D", de `docs/gpu-contract-inventory.md` 7.5.26, foi
   aposentado: linha antiga de `windows-pending.md` que diz "andando" vale como "na sacada"); fechar pelo menu.
 - `EDEN_BACK_THREAD_STATS=1` nos dois braços de um A/B.
-- **Alinhamento:** o primeiro relatório acima de 40 mil draws/s é o início da cena; descarte-o e use os 5 seguintes. Cena
+- **Alinhamento (desde 2026-11-17):** a janela são os **5 últimos relatórios da cena** (o trecho acima de 40 mil draws/s),
+  sem o derradeiro, que pode pegar o menu; o começo da cena mede o aquecimento depois do save, não a cena. O
+  `perf_report` avisa quando o custo por draw ainda muda mais de 5% dentro da janela; `--early` dá a regra antiga (os 5
+  logo depois do início), para reproduzir números já escritos. **Fique 60 s parado na cena antes de fechar.** Cena
   que não chega a isso (Ocarina): janela dita em segundos do log.
 - **Ferramenta:** `python3 -I tools/perf-report/perf_report.py <log>[.gz] ...` tira os números abaixo do log e do CSV e
   avisa quando a janela não é estacionária. Use-a em vez de contas à mão.

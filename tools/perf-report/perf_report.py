@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """One table per run from a log of EDEN_BACK_THREAD_STATS=1 and its frame CSV (AGENTS.md 7, docs/perf-ledger.md).
 
-The window is the five 4 s reports after the first one above --threshold draws/s (the scene start), or --from/--to in
+The window is the last five 4 s reports of the scene (the run above --threshold draws/s, without its very last report;
+--early: the five right after the scene start, the rule before 2026-11-17), or --from/--to in
 log seconds for a scene that never crosses it. Everything is read from the log and the CSV; nothing is estimated.
 Per-frame figures divide a per-second counter by the frames the CSV has in the window, so a cost outside the back
 thread shows up even when the time per draw does not move.
@@ -19,7 +20,7 @@ before, 32 lines from "Back thread:". A figure that is absent while the level is
 groups are read from the log, the script keeps no table of which line belongs to which level or group, so it does not
 claim the cause (a build without the line looks the same).
 
-Usage: perf_report.py LOG[.gz] [LOG ...] [--threshold 40000] [--from S --to S] [--summary]
+Usage: perf_report.py LOG[.gz] [LOG ...] [--threshold 40000] [--early] [--from S --to S] [--summary]
 The CSV is LOG + '.frametimes1.csv' (strip '.gz' first). Exit code 1 when a self-check fails.
 """
 import argparse
@@ -469,6 +470,28 @@ def check_csv(lines, times, intervals, csv_window):
     return origin, notes, True
 
 
+def scene_window(reports, first, threshold, early):
+    """The reports the figures are taken from. `first` is the first report above the threshold (the scene start, not
+    used: it holds the load). By default the LAST five reports of the scene's last unbroken run above the threshold,
+    leaving out the very last one, which can hold the menu or the close: a game still settles for tens of seconds after
+    the save loads (shaders, caches), and the start of the scene measured that, not the scene. `early` is the rule of
+    before, the five reports right after `first`, kept to reproduce the figures already in the docs."""
+    if early:
+        return reports[first + 1:first + 6]
+    last = max(k for k, r in enumerate(reports) if r[1] > threshold)
+    begin = last
+    while begin - 1 > first and reports[begin - 1][1] > threshold:
+        begin -= 1
+    run = reports[max(begin, first + 1):last + 1]
+    if len(run) > 5:
+        run = run[:-1]
+    return run[-5:]
+
+
+# A window whose first and last report differ by more than this in back time per draw is still settling.
+SETTLING = 0.05
+
+
 def analyse(path, args):
     lines = read_lines(path)
     reports = [(float(m[1]), int(m[2]), float(m[3]), float(m[4]), index)
@@ -481,7 +504,7 @@ def analyse(path, args):
         first = next((k for k, r in enumerate(reports) if r[1] > args.threshold), None)
         if first is None:
             return f'{path}: no report above {args.threshold} draws/s; give --from and --to', False
-        window = reports[first + 1:first + 6]
+        window = scene_window(reports, first, args.threshold, getattr(args, 'early', False))
     if len(window) < 3:
         return f'{path}: only {len(window)} reports in the window', False
     begin, end = window[0][0] - 4.0, window[-1][0]
@@ -517,6 +540,10 @@ def analyse(path, args):
     spread = statistics.stdev(per_draw) / statistics.mean(per_draw)
     out.append(f'   back thread: busy {busy:.1f}%, {draws_s:.0f} draws/s, {statistics.mean(per_draw):.2f} us per draw '
                f'(per report: {" ".join(f"{value:.2f}" for value in per_draw)}; sd {100 * spread:.1f}%)')
+    drift = (per_draw[-1] - per_draw[0]) / statistics.mean(per_draw)
+    if abs(drift) > SETTLING:
+        out.append(f'   WARNING: the window is still settling: back time per draw goes from {per_draw[0]:.2f} to '
+                   f'{per_draw[-1]:.2f} us ({100 * drift:+.0f}%); stay longer in the scene before closing')
     if frame_ms:
         out.append(f'   back thread per frame: busy {busy / 100 * frame_ms:.1f} ms, not busy {(1 - busy / 100) * frame_ms:.1f} ms')
     drift = (per_draw[-1] - per_draw[0]) / statistics.mean(per_draw)
@@ -788,6 +815,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('logs', nargs='+')
     parser.add_argument('--threshold', type=int, default=40000)
+    parser.add_argument('--early', action='store_true',
+                        help='the window of before: the five reports right after the scene start')
     parser.add_argument('--from', dest='start', type=float)
     parser.add_argument('--to', dest='end', type=float)
     parser.add_argument('--summary', action='store_true',

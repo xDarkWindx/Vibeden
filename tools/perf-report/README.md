@@ -16,6 +16,12 @@ python3 -I tools/perf-report/perf_report.py docs/logs/<round>/<run>.txt.gz [more
 python3 -I tools/perf-report/perf_report.py <run>.txt.gz --from 124 --to 148   # a scene below 40 thousand draws/s
 ```
 
+**The window** (since 2026-11-17): the last five 4 s reports of the scene's last unbroken run above `--threshold`
+draws/s, without the very last one (it can hold the menu or the close). The start of the scene measured the settling
+after the save loads (shaders, caches), not the scene. A window whose first and last report differ by more than 5% in
+back time per draw prints `WARNING: the window is still settling`. `--early` is the rule of before (the five reports
+right after the scene start), kept to reproduce figures already written in the docs.
+
 After the window it prints the options of the run, read from the configuration the emulator logs when a game starts: a
 fixed list that decides which path is measured (`WATCHED` in the script: video memory mode, ASTC recompression and
 decoding, forced clock, asynchronous shaders, resolution), each marked `*` when it is not at its default, and every other

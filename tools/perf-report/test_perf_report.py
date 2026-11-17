@@ -666,5 +666,34 @@ class Shaders(unittest.TestCase):
         self.assertIn('shaders builds: statistics off', text)
 
 
+
+class SceneWindow(unittest.TestCase):
+    """The reports the figures come from: the end of the scene, not its start (a game settles after the save loads)."""
+
+    @staticmethod
+    def reports(draws):
+        return [(4.0 * (k + 1), value, 50.0, 0.0, k) for k, value in enumerate(draws)]
+
+    def test_the_last_five_of_the_scene_without_its_very_last_report(self):
+        reports = self.reports([100, 200, 50000, 60000, 61000, 62000, 63000, 64000, 65000, 66000, 67000])
+        window = perf_report.scene_window(reports, 2, 40000, False)
+        self.assertEqual([r[1] for r in window], [62000, 63000, 64000, 65000, 66000])
+
+    def test_early_is_the_rule_of_before(self):
+        reports = self.reports([100, 200, 50000, 60000, 61000, 62000, 63000, 64000, 65000, 66000, 67000])
+        window = perf_report.scene_window(reports, 2, 40000, True)
+        self.assertEqual([r[1] for r in window], [60000, 61000, 62000, 63000, 64000])
+
+    def test_a_load_in_the_middle_starts_the_run_again_and_the_menu_is_left_out(self):
+        # scene, a load below the threshold, the scene again, then the menu
+        reports = self.reports([50000, 60000, 61000, 300, 62000, 63000, 64000, 65000, 66000, 67000, 68000, 500])
+        window = perf_report.scene_window(reports, 0, 40000, False)
+        self.assertEqual([r[1] for r in window], [63000, 64000, 65000, 66000, 67000])
+
+    def test_a_short_scene_keeps_every_report_after_the_first(self):
+        reports = self.reports([100, 50000, 60000, 61000, 62000])
+        window = perf_report.scene_window(reports, 1, 40000, False)
+        self.assertEqual([r[1] for r in window], [60000, 61000, 62000])
+
 if __name__ == '__main__':
     unittest.main()

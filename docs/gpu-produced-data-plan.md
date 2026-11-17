@@ -1937,3 +1937,13 @@ também ainda melhorava (`211903`: 45,4 → 39,5 → 37,6 ms; antes 45,2 estáve
 resto da diferença não se separa do aquecimento. **Não muda:** `verify` com 0 diferenças; `cut` como padrão; o defeito
 de medida do `auto`. **Método daqui em diante:** Zelda e DK parados **60 s** depois de carregar, e o `perf_report`
 precisa avisar quando o custo por draw do primeiro relatório difere do último (hoje só mostra o desvio).
+
+### 15.64 Medida estável da foto: custa ~4,4 ms no Zelda e rende ~9 ms no DK (planejador, 2026-11-17; `logs/2026-11-17-estavel-f38d135/`; 60 s parado; uma partida de cada; janela nova do `perf_report`)
+
+- **Zelda:** foto (`220950`) 50,9 ms, 19,6 FPS, trás ocupada 32,4 e ociosa 18,6 ms por quadro; `entry` (`221213`) 46,5 ms,
+  21,5 FPS, trás 32,6 e ociosa 13,9. O custo da trás por draw é igual (11,37 e 11,39 µs): a foto custa **~4,4 ms por
+  quadro de trás parada**, não trabalho. **Retirada** da suspeita de 15.63 de que era só aquecimento, e da de uma
+  regressão na trás.
+- **DK:** foto (`221413`) 36,5 ms, 27,4 FPS; antes, por entrada (`195421`, outro build e partida curta), 45,1 ms.
+- **Consequência:** nenhum dos dois modos fixos serve aos dois jogos (a foto dá ~+5 FPS ao DK e tira ~2 do Zelda). A
+  escolha tem de ser a automática de 15.61, e corrigir a medida dela (15.62) deixa de ser detalhe.
