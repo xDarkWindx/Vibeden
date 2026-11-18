@@ -194,6 +194,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/hmma_spirv_interpreter.h` | Test-only interpreter of the ACTUAL software HMMA function emitted by Sirit. No HMMA algorithm is implemented here: |
 | `src/tests/video_core/macro_read_sim.cpp` | MD-0: simulação e linha (`[macro-read-sim]`, `frame-stats-harness`) |
 | `src/tests/video_core/macro_read_md.cpp` | MD: mecanismo e `Tracker` contra um modelo (`[macro-read-md]`, `frame-stats-harness`) |
+| `src/tests/video_core/macro_effects.cpp` | `macro_effects.h` contra o interpretador (`[macro-effects]`) |
 | `src/tests/video_core/mesh_draw.cpp` | B4 step 7 (docs/native-shader-gaps.md S15.44, S15-D15): video_core/mesh_draw.h, the pipeline and draw refusals of |
 | `src/tests/video_core/mesh_state.cpp` | B4 step 6 (docs/native-shader-gaps.md S15.37 S15-B4, S15.44): video_core/mesh_state.h, the copy of the mesh state |
 | `src/tests/video_core/mesh_stats.cpp` | B4 step 8 (docs/native-shader-gaps.md S15.44): video_core/mesh_stats.h, the [Mesh] line. tools/mesh-state-harness |
@@ -278,6 +279,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/macro_read_sim.h` | MD-0: `Tracker` e a simulação estatística; puro |
 | `src/video_core/macro_read_md.h` | MD: `Mechanism`, `AnswerRead`, notas; puro |
 | `src/video_core/macro_read_md_memory.h` | MD: geração e página do gerenciador |
+| `src/video_core/macro_effects.h` | o que uma macro escreve em qualquer caminho; puro |
 | `src/video_core/compute_entry_class.h`, `src/tests/video_core/compute_entry_class.cpp` | MD: efeito por método de compute |
 | `src/video_core/map_generation.h` | The mapping generation of one GPU address space (docs/gpu-contract-inventory.md 7.9.37, P1): a change scope that bumps on entry and on exit, and the reader protocol of every result kept from the page table |
 | `src/video_core/mesh_draw.h` | Task and mesh pipelines and draws (B4 step 7, docs/native-shader-gaps.md S15.44 and S15.48; S15-D15 in S15.37): |

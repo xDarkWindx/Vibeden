@@ -98,6 +98,7 @@ add_library(video_core STATIC
     host1x/vic.h
     macro.cpp
     macro.h
+    macro_effects.h
     macro_turing.h
     macro_turing_jit.h
     fence_manager.h
