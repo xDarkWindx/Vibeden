@@ -193,3 +193,22 @@ finding; the same in a header no root reaches -> none; a new include that makes 
 header, is still counted reachable; the remedy is a rename, never an exemption list. Under: includes produced by macros,
 and Qt roots not declared through `Qt6::` in a `CMakeLists.txt`. What would bring it down: a real finding that MSVC
 builds (then the reachability rule is wrong and is narrowed with evidence), or a Qt TU outside the detected roots.
+
+## Member hides a template parameter: short design (planner, 2026-11-18; implemented with the Qt keyword step)
+
+**Problem (verified).** In the out-of-class definition of a member template, a class member of the same name hides
+the template parameter (MSVC follows [temp.local]; clang 18 does not diagnose it). `9f23055` defined
+`template <typename Draw> void RasterizerVulkan::LendDraw(Draw&& draw)` while `RasterizerVulkan::Draw(...)` exists:
+MSVC C2182/C2447 at `vk_rasterizer.cpp:1105`, fixed by `b73c49b`. The clang pass checked the file and stayed clean.
+
+**Mechanism: lexical, on the changed lines.** For each changed line that starts an out-of-class definition
+`template <...> ... Class::Member(` (the `template` head may be on the line before), take the names of its `typename`
+and `class` parameters; collect the member names of `Class` from its definition (`class Class` / `struct Class` body,
+found in the file or in the headers it includes with quotes, comments and literals blanked): functions, data members,
+nested types and aliases. A parameter name in that set is `FINDING <file>:<line>: template parameter '<name>' is hidden
+by member <Class>::<name> in this out-of-class definition (MSVC)`. A class body that cannot be found is printed as a
+`not checked` line for that definition, never skipped silently.
+
+**Tests** (`selftest.py`, each fails with the rule removed): the `9f23055` shape (finding); the same with the
+parameter renamed (none); an in-class member template with that name (none: only out-of-class definitions);
+a class not found (`not checked`). Calibration: `9f23055~1..9f23055` reports `vk_rasterizer.cpp:1105`; `b73c49b` is clean.
