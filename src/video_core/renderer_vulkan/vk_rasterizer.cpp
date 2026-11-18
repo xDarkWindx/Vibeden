@@ -1241,9 +1241,10 @@ void RasterizerVulkan::NoteWaitInsideHalf() {
         return;
     }
     // PD2-E4-B2 alarm (must be 0): E is about to wait for the render thread holding the buffer or texture cache's mutex
-    // (CacheLockMark, kept at every lock site), which the render thread can take (query drain, fences). TryPostDraw's
-    // checks before its locks (descriptor room, index conversion lent, packets grow, the storage scatter after a catch-up
-    // taken without the lock) leave no known path here.
+    // (CacheLockMark, kept at every lock site), which the render thread can take (query drain, fences). The waits E's
+    // half can reach under its locks are settled before them in TryPostDraw: descriptor room (caught up), index
+    // conversion, buffer-backed handle tables and Accurate buffer sync (lent), storage retirements (deferred), the
+    // storage scatter (caught up without the lock); packets grow. No known path is left here.
     namespace RV = VideoCommon::RenderView;
     if (RV::checks.e_wait_holding_lock.fetch_add(1, std::memory_order_relaxed) < 8) {
         LOG_ERROR(Render_Vulkan, "[RenderThread] E waited for the render thread holding a cache mutex "
@@ -1359,6 +1360,10 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
                                   !device.IsExtIndexTypeUint8Supported();
         facts.index_conversion = quads || byte_indices;
     }
+    // PD2-E4-B2: with Accurate fences FindBuffer waits for each existing buffer's last write (SynchronizeBufferWrites)
+    // under the buffer cache's mutex; past the cap that wait would catch R up, which may need the mutex. Lent before the
+    // half, with the same setting FindBuffer reads.
+    facts.buffer_sync = Settings::IsGPUFenceBehaviorAccurate();
     if (const RV::LendReason reason = RV::Classify(facts); reason != RV::LendReason::Posted) {
         NoteLend(reason);
         return false;

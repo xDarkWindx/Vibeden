@@ -242,10 +242,11 @@ TEST_CASE("render view lend reasons: the first that applies, in order; posted on
         V::LendReason reason;
     };
     // From the last reason to the first: each one set on top of the later ones wins.
-    const std::array<Step, 15> steps{{
+    const std::array<Step, 16> steps{{
         {[](V::DrawFacts& d) { d.guest_read = true; }, V::LendReason::GuestRead},
         {[](V::DrawFacts& d) { d.transform_feedback = true; }, V::LendReason::TransformFeedback},
         {[](V::DrawFacts& d) { d.condition = true; }, V::LendReason::Condition},
+        {[](V::DrawFacts& d) { d.buffer_sync = true; }, V::LendReason::BufferSync},
         {[](V::DrawFacts& d) { d.index_conversion = true; }, V::LendReason::IndexConversion},
         {[](V::DrawFacts& d) { d.handle_tables = true; }, V::LendReason::HandleTables},
         {[](V::DrawFacts& d) { d.texel_buffers = true; }, V::LendReason::TexelBuffers},
@@ -790,4 +791,21 @@ TEST_CASE("render pages PD2-E4-B5: a remap between the pool refresh and the writ
     // The next refresh moves the mark to B.
     pools.Refresh(generation, mark);
     CHECK(marks.AnyPool(0xB000, 4));
+}
+
+TEST_CASE("render view PD2-E4-B2: a draw whose buffer side would wait for buffer writes is lent before E's half",
+          "[render-view][render-lend-b2]") {
+    // Accurate fences: FindBuffer waits for an existing buffer's write tick (SynchronizeBufferWrites) under the buffer
+    // cache's mutex, in E's half; past the cap that wait would catch R up while R may need the mutex (query drain). The
+    // draw goes to R whole instead: no half, no lock held by E while R plays it.
+    V::DrawFacts f;
+    f.posting = true;
+    f.view_seeded = true;
+    f.pipeline_ready = true;
+    f.buffer_sync = true;
+    CHECK(V::Classify(f) == V::LendReason::BufferSync);
+    CHECK(V::ClassifyKind(f) == V::LendReason::BufferSync); // the E3 forecast counts it too
+    CHECK(std::string{V::LendReasonName(V::LendReason::BufferSync)} == "accurate buffer sync");
+    f.buffer_sync = false;
+    CHECK(V::Classify(f) == V::LendReason::Posted);
 }

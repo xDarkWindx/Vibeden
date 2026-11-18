@@ -361,6 +361,7 @@ enum class LendReason : std::uint8_t {
     TransformFeedback,///< transform feedback on (the buffer side's state)
     GuestRead,        ///< the texture side would read guest memory E may write ahead (see the E4 note in the plan)
     Diagnostic,       ///< a command list capture, a frame dump or a diagnostic skip reads E's state
+    BufferSync,       ///< PD2-E4-B2: GPU fence behavior Accurate: the buffer side waits for buffer writes in E's half
     Count,
 };
 
@@ -398,6 +399,8 @@ enum class LendReason : std::uint8_t {
         return "guest read";
     case LendReason::Diagnostic:
         return "diagnostic";
+    case LendReason::BufferSync:
+        return "accurate buffer sync";
     case LendReason::Count:
         break;
     }
@@ -418,6 +421,7 @@ struct DrawFacts {
     bool texel_buffers{};
     bool handle_tables{};
     bool index_conversion{};
+    bool buffer_sync{};   ///< PD2-E4-B2: FindBuffer would wait for a buffer's writes (SynchronizeBufferWrites) in E's half
     bool condition{};
     bool transform_feedback{};
     bool guest_read{};
@@ -452,6 +456,9 @@ struct DrawFacts {
     }
     if (f.index_conversion) {
         return LendReason::IndexConversion;
+    }
+    if (f.buffer_sync) {
+        return LendReason::BufferSync;
     }
     if (f.condition) {
         return LendReason::Condition;

@@ -48,6 +48,9 @@ MUTATIONS = {
                                       "std::to_string(0 * pool_unmapped) + \", pools dropped (process) \""),
     "classify-index-conversion-ignored": ("    if (f.index_conversion) {\n        return LendReason::IndexConversion;",
                                           "    if (false && f.index_conversion) {\n        return LendReason::IndexConversion;"),
+    # PD2-E4-B2 (fourth round): Accurate fences lend before E's half.
+    "classify-buffer-sync-ignored": ("    if (f.buffer_sync) {\n        return LendReason::BufferSync;",
+                                     "    if (false && f.buffer_sync) {\n        return LendReason::BufferSync;"),
     # The view.
     "apply-flags-not-masked": ("flags = flags | (delta.raised & owners.Forwarded());", "flags = flags | (delta.raised & (owners.Forwarded() | delta.raised));"),
     "apply-words-skipped": ("            words[delta.pairs[i].index] = delta.pairs[i].value;", "            (void)i;"),
