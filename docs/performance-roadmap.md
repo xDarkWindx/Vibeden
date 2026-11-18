@@ -122,6 +122,17 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   página escrita pela GPU; 0 páginas viraram escritas durante o dreno). **Decisão: portar o `FrontRunOnBack`**; a
   foto ampliada (what-if) responderia só 69 a 104/s e fica encerrada. Não é medida de velocidade (14,3 FPS no
   nível completo, memória em `Conservative`).
+- **`macro_on_back` entregue (`e27f9380`..`ab563d3c`; porte próprio do `FrontRunOnBack` do xLichx `9c9a1dfa`; classe
+  contrato; padrão `off`):** a chamada de macro elegível vai inteira para a trás (`GpuSplit::DeferWords`), que a roda
+  num motor próprio e lê a memória pelo caminho da leitura drenada; a frente marca os registradores do conjunto de
+  escrita como "da trás" por posição do anel (`macro_on_back.h`, puro) e só espera (`GpuSplit::WaitUntil`) ao ler um
+  deles por `MME_READ`, ao escrever sob shadow em replay, ou na troca de código. A frente não tem consumidor de
+  `0x556` por draw. `verify` confere uma chamada em quatro contra uma execução a seco na frente (palavras lidas,
+  escritas, valores, visão da frente), com dois drenos por conferência. **Hipóteses declaradas:** os métodos que a
+  trás pode ter não escrevem memória do jogo (por isso a chamada não anota nada no rastreador de MD); na janela entre
+  um escape na trás e a sua descoberta a frente pode usar cópia velha (como na referência; contado, deve ser 0). O
+  código do motor (`FrontRunOnBack`, `RunOnBack`, `WaitUntil`) só passou no msvc-check: o modelo aleatório cobre o
+  cabeçalho puro. Pedido em 6.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
@@ -280,7 +291,13 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-**Nada pedido ao usuário agora.** A partida da contagem veio e está lida em 0.
+**Pedido (2026-11-18), no `dev` a partir de `ab563d3c`, nesta ordem:**
+1. **Conferência, não mede velocidade:** Zelda na sacada, 60 s, `EDEN_BACK_THREAD_STATS=full` e
+   `EDEN_POLICY=macro_on_back=verify`. Serve para ver se a macro na trás lê e escreve o mesmo que na frente (linha
+   "Macros run on the back": diferenças, escapes e demoções têm de ser 0) e se a imagem continua certa.
+2. **Se 1 vier limpa, velocidade:** Zelda na sacada, 60 s, `EDEN_BACK_THREAD_STATS=1` e `EDEN_POLICY=macro_on_back=on`,
+   e a mesma partida sem a política (o "antes" no mesmo build, porque o lote de 18/11 ainda não tem rodada de nível 1).
+3. **FE na praça** com `macro_on_back=on`, nível 1, só para ver que não piora; não se espera ganho (a contar).
 
 **Rodada padrão (usuário, 2026-11-17: "cansado de fazer log de A e B, aí muda de B pra C, aí tem que fazer A e C"):**
 sempre as mesmas três partidas, FE na praça, DK na caverna e Zelda na sacada, só com `EDEN_BACK_THREAD_STATS=1` e
