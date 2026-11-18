@@ -286,10 +286,18 @@ public:
             // published, unless E prepares a draw; R in a lent packet: published, E is parked; the alarm otherwise), then
             // the wait covers the cap, flushing it if it is the open tick.
             // Unarmed (before E's first post, Cap 0): completion is the device's, nothing to move; no hook, no alarm.
-            if (const u64 cap = capped_ticks->Cap(); cap != 0 && tick >= cap) {
-                capped_catch_up(capped_context);
+            // Armed: the wait targets the smallest published cap above the tick, not the newest one, so an old stamp
+            // waits for nothing more than its own cover; only a stamp no cap covers yet lets the thread publish one.
+            if (capped_ticks->Cap() != 0) {
+                u64 target = capped_ticks->WaitTarget(tick);
+                if (target == 0) {
+                    capped_catch_up(capped_context);
+                    target = capped_ticks->WaitTarget(tick);
+                }
+                if (target != 0) {
+                    tick = target; // otherwise the hook counted the alarm: the tick itself
+                }
             }
-            tick = (std::max)(tick, capped_ticks->Cap());
         }
         if (tick > 0) {
             const bool retained = StatsRetained();

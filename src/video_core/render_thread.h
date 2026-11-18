@@ -716,11 +716,24 @@ private:
 /// stamped is freed before the commands that use it exist and ran.
 class CappedTicks {
 public:
-    /// At a caught-up moment (R played every posted packet, E not preparing): `current` is the open tick then.
+    /// How many published caps are kept for the answers below (older ones are covered by the completion mark).
+    static constexpr std::size_t kHistory = 32;
+
+    /// At a caught-up moment (R played every posted packet, E not preparing): `current` is the open tick then. Writers
+    /// are E (a catch-up, the first post) and R (a lent body, the last posted packet after its replay): E publishes only
+    /// after seeing R played everything, R only inside a packet, so they never overlap; a spin flag still serializes the
+    /// ring in case they do (counted nowhere: it only orders two stores).
     void Publish(std::uint64_t current) {
-        std::uint64_t seen = cap.load(std::memory_order_relaxed);
-        while (current > seen && !cap.compare_exchange_weak(seen, current, std::memory_order_release)) {
+        while (writing.test_and_set(std::memory_order_acquire)) {
         }
+        const std::uint64_t newest = cap.load(std::memory_order_relaxed);
+        if (current > newest) {
+            const std::uint64_t n = count.load(std::memory_order_relaxed);
+            history[n % kHistory].store(current, std::memory_order_relaxed);
+            count.store(n + 1, std::memory_order_release);
+            cap.store(current, std::memory_order_release);
+        }
+        writing.clear(std::memory_order_release);
     }
     [[nodiscard]] std::uint64_t Cap() const {
         return cap.load(std::memory_order_acquire);
@@ -738,7 +751,24 @@ public:
             Publish(current);
         }
     }
-    /// E: whether a tick it stamped is complete. `complete(tick)` is the device's own answer.
+
+    /// The smallest published cap above `tick` still in the history, 0 when none is. Any published cap C > T covers a
+    /// stamp T: the open tick only grows, so a stamp below C was made before C's caught-up moment and recorded in a tick
+    /// <= C. A slot overwritten during the scan holds a later (larger) cap: still a published one, only less tight.
+    [[nodiscard]] std::uint64_t CapAbove(std::uint64_t tick) const {
+        const std::uint64_t n = count.load(std::memory_order_acquire);
+        const std::uint64_t first = n > kHistory ? n - kHistory : 0;
+        for (std::uint64_t i = first; i < n; ++i) {
+            const std::uint64_t value = history[i % kHistory].load(std::memory_order_relaxed);
+            if (value > tick) {
+                return value;
+            }
+        }
+        return 0;
+    }
+
+    /// Whether a stamped tick is complete for E. `complete(tick)` is the device's own answer. A stamp below a cap known
+    /// complete costs one load; otherwise the answer is the smallest published cap above it, not the newest one.
     template <class Complete>
     [[nodiscard]] bool Free(std::uint64_t tick, Complete&& complete) const {
         if (tick == 0) {
@@ -746,18 +776,52 @@ public:
             // "dead" before the first cap completes and the first clear of a session throws.
             return true;
         }
-        const std::uint64_t c = Cap();
-        if (c == 0) {
+        if (Cap() == 0) {
             // Not armed: nothing was ever posted, every stamp so far is E's own recording (Arm comes before the first
             // post's stamps). The device's answer holds; without it nothing stamped at startup is ever free (a retire
             // loop that waits and drains would spin, fences would not signal, staging would only grow).
             return complete(tick);
         }
-        return tick < c && complete(c);
+        if (tick < complete_mark.load(std::memory_order_acquire)) {
+            return true;
+        }
+        const std::uint64_t c = CapAbove(tick);
+        if (c == 0 || !complete(c)) {
+            return false;
+        }
+        NoteComplete(c);
+        return true;
+    }
+
+    /// What a wait for `tick` waits for: the smallest published cap above it (or a cap known complete), 0 when no cap
+    /// above it was published yet (the caller first lets its thread publish one). Unarmed: the tick itself.
+    [[nodiscard]] std::uint64_t WaitTarget(std::uint64_t tick) const {
+        if (Cap() == 0) {
+            return tick;
+        }
+        if (const std::uint64_t mark = complete_mark.load(std::memory_order_acquire); tick < mark) {
+            return mark;
+        }
+        return CapAbove(tick);
+    }
+
+    /// The highest cap known complete (diagnostics and tests).
+    [[nodiscard]] std::uint64_t CompleteMark() const {
+        return complete_mark.load(std::memory_order_acquire);
     }
 
 private:
+    void NoteComplete(std::uint64_t c) const {
+        std::uint64_t seen = complete_mark.load(std::memory_order_relaxed);
+        while (c > seen && !complete_mark.compare_exchange_weak(seen, c, std::memory_order_release)) {
+        }
+    }
+
     std::atomic<std::uint64_t> cap{0};
+    std::array<std::atomic<std::uint64_t>, kHistory> history{};
+    std::atomic<std::uint64_t> count{0};
+    mutable std::atomic<std::uint64_t> complete_mark{0}; ///< raised by readers that saw a cap complete
+    std::atomic_flag writing = ATOMIC_FLAG_INIT;
 };
 
 /// E4e: the split's front waits for the render thread at its drains (GpuSplit::Drain, WaitUntil): the rasterizer installs

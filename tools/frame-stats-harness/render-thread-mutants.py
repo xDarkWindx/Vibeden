@@ -76,10 +76,10 @@ MUTATIONS = {
                                       "        submitting.store(true, std::memory_order_seq_cst);\n        if (false && preparing.load(std::memory_order_seq_cst)) {"),
     "gate-prepare-ignores-submit": ("        while (submitting.load(std::memory_order_seq_cst)) {", "        while (false && submitting.load(std::memory_order_seq_cst)) {"),
     # PD2-E4-B3 (second round): the capped completion.
-    "capped-ignores-cap": ("        return tick < c && complete(c);", "        (void)c; return complete(tick);"),
-    "capped-cap-not-complete": ("        return tick < c && complete(c);", "        return tick < c && (complete(c) || true);"),
+    "capped-ignores-cap": ("        if (c == 0 || !complete(c)) {\n            return false;", "        if (!complete(tick)) {\n            return false;"),
+    "capped-cap-not-complete": ("        if (c == 0 || !complete(c)) {", "        if (c == 0) {"),
     "capped-unstamped-not-free": ("        if (tick == 0) {", "        if (false) {"),
-    "capped-moves-back": ("while (current > seen && !cap.compare_exchange_weak", "while (current != seen && !cap.compare_exchange_weak"),
+    "capped-moves-back": ("        if (current > newest) {\n            const std::uint64_t n", "        if (current != newest) {\n            const std::uint64_t n"),
     # PD2-E4-B2 (third round): the lock marker.
     "lock-mark-not-counted": ("        ++depth;\n", ""),
     # render_thread=on: the third-thread check names only a thread that is neither E nor R, while R plays.
@@ -88,7 +88,14 @@ MUTATIONS = {
     "third-between-packets": ("        if (OnRender() || OnLender() || playing.load(std::memory_order_relaxed) == 0) {",
                               "        if (OnRender() || OnLender()) {"),
     # Startup under render_thread=on: unarmed completion is the device's; Arm publishes.
-    "unarmed-capped": ("        if (c == 0) {\n            // Not armed", "        if (false) {\n            // Not armed"),
+    "unarmed-capped": ("        if (Cap() == 0) {\n            // Not armed", "        if (false) {\n            // Not armed"),
+    # The cap history (smallest cap above a stamp, the completion mark).
+    "cap-above-newest": ("            if (value > tick) {\n                return value;", "            if (value > tick && i + 1 == n) {\n                return value;"),
+    "cap-above-at-stamp": ("            if (value > tick) {\n                return value;", "            if (value >= tick) {\n                return value;"),
+    "mark-too-loose": ("        if (tick < complete_mark.load(std::memory_order_acquire)) {", "        if (tick <= complete_mark.load(std::memory_order_acquire)) {"),
+    "mark-not-raised": ("        NoteComplete(c);\n        return true;", "        return true;"),
+    "wait-target-newest": ("        return CapAbove(tick);\n    }", "        return CapAbove(tick) != 0 ? Cap() : 0;\n    }"),
+    "history-overflow-index": ("        const std::uint64_t first = n > kHistory ? n - kHistory : 0;", "        const std::uint64_t first = 0;"),
     "advance-arms": ("        if (Cap() != 0) {\n            Publish(current);", "        if (true) {\n            Publish(current);"),
     "arm-no-publish": ("    void Arm(std::uint64_t current) {\n        Publish(current);", "    void Arm(std::uint64_t current) {\n        (void)current;"),
     # PD2-E4-B3 (fourth round): R's cap only after the replay or in a lent body.

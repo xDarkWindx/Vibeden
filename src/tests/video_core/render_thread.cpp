@@ -826,3 +826,63 @@ TEST_CASE("render thread startup: before the first post completion is the device
     ticks.Advance(7); // armed: a catch-up moves it
     CHECK(ticks.Cap() == 7);
 }
+
+TEST_CASE("render thread capped ticks: a stamp is answered by the smallest cap above it, not the newest",
+          "[render-thread][capped-history]") {
+    R::CappedTicks ticks;
+    std::uint64_t completed = 0;
+    std::uint64_t asked = 0; // the last tick the device was asked about
+    const auto complete = [&](std::uint64_t tick) {
+        asked = tick;
+        return completed >= tick;
+    };
+    ticks.Arm(10);
+    ticks.Publish(20);
+    ticks.Publish(30); // the newest cap: open, far from complete
+    CHECK(ticks.Free(0, complete)); // never stamped: free, armed or not
+    completed = 12;
+    // An old stamp (5) is covered by cap 10, which completed: free without waiting for cap 30.
+    CHECK(ticks.Free(5, complete));
+    CHECK(asked == 10);
+    CHECK(ticks.WaitTarget(5) == 10);
+    // Cap 10 is now known complete: a stamp below it costs no device question.
+    asked = 0;
+    CHECK(ticks.Free(7, complete));
+    CHECK(asked == 0);
+    CHECK(ticks.CompleteMark() == 10);
+    // A stamp between two caps (15) waits only for the next one (20).
+    CHECK_FALSE(ticks.Free(15, complete));
+    CHECK(asked == 20);
+    CHECK(ticks.WaitTarget(15) == 20);
+    completed = 20;
+    CHECK(ticks.Free(15, complete));
+    // A stamp at or above the newest cap has no cover yet: the wait must let its thread publish one.
+    CHECK(ticks.WaitTarget(30) == 0);
+    CHECK_FALSE(ticks.Free(30, complete));
+    // Unarmed: the tick itself.
+    R::CappedTicks fresh;
+    CHECK(fresh.WaitTarget(4) == 4);
+}
+
+TEST_CASE("render thread capped ticks: history overflow keeps old stamps answered by a later cap or the mark",
+          "[render-thread][capped-history]") {
+    R::CappedTicks ticks;
+    std::uint64_t completed = 0;
+    const auto complete = [&](std::uint64_t tick) { return completed >= tick; };
+    // Not a multiple of the history: the ring wrapped mid-way, its oldest entry is not in slot 0.
+    const std::uint64_t published = 3 * R::CappedTicks::kHistory + 5;
+    for (std::uint64_t c = 1; c <= published; ++c) {
+        ticks.Publish(c * 10);
+    }
+    // Stamp 15: its tight cap (20) fell out of the history; the oldest kept cap above it covers it.
+    const std::uint64_t oldest_kept = (published - R::CappedTicks::kHistory + 1) * 10;
+    CHECK(ticks.CapAbove(15) == oldest_kept);
+    completed = oldest_kept - 1;
+    CHECK_FALSE(ticks.Free(15, complete)); // conservative, never early
+    completed = oldest_kept;
+    CHECK(ticks.Free(15, complete));
+    CHECK(ticks.CompleteMark() == oldest_kept);
+    // Caps only move forward.
+    ticks.Publish(5);
+    CHECK(ticks.Cap() == published * 10);
+}
