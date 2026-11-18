@@ -7,7 +7,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 
 | Item | Estado | Onde |
 | --- | --- | --- |
-| alvo | `decidido` (usuário, 2026-11-17): ~52 FPS, ~19,4 ms, 20% sobre o Lichii `build-341` a 43 FPS na sacada | 1 |
+| alvo | provisório (2026-11-18): ~60 FPS, ~16,7 ms, 20% sobre o Fritchii `v6.0` a 50 FPS na sacada (Max Resolution desligado lá); antes ~52 sobre o Lichii | 1 |
 | `draw_sides=split` | padrão no `dev` desde 2026-11-16 (imagem confirmada) | 5, passo 0 |
 | PD-1b, a thread auxiliar do draw | `parado`: ~1 ms no Ocarina, abaixo do portão; `parallel` fica opcional (`draw-path-plan.md` 26.2) | 5, passo 1 |
 | perfil de CPU sem estatísticas | `encerrado`: o guardado de 12/11 responde (6) | 6 |
@@ -145,6 +145,17 @@ estatísticas), Lichii 22, Fritchii 13, Eglantine 13 (portátil e compilando sha
 é rápido no Zelda sem afundar o FE: os levantamentos de sincronização, feitos no Fritchii, têm de ser refeitos nele
 (leitura de macro, acquire, corte de lista, custo por draw). Ressalvas: uma captura de cada, câmera do Lichii um
 pouco diferente, mods de cada um não conferidos.
+
+**Fritchii `v6.0` (`c36d853`, 2026-11-18; captura do usuário na sacada, com o overlay dele):** 50 FPS, 20,8 ms, `low` 46,
+"Limited by render", ainda preparando shaders (2%) e com **"up to 1080p", isto é, Max Resolution desligado** (o v6 o
+desliga por padrão; nós medimos com ele ligado: não é o mesmo terreno). Tempo por thread, por quadro: frente 18,8 ms,
+trás 19,3, **render 19,3 (a terceira thread, que grava os draws)**, jogo 12,8. **Leitura:** as três threads da GPU dele
+somam ~57 ms de trabalho por quadro, o mesmo tamanho dos nossos ~56 (frente ~24, trás ~32); a diferença é que lá
+correm sobrepostas e o quadro é o da mais lenta. Não fazemos o dobro do trabalho: fazemos em série. Com sobreposição
+perfeita das nossas duas threads o quadro seria ~32 ms; passar disso pede dividir a trás (PD-2), como eles fizeram.
+O alvo passa a ~60 FPS, **provisório** até medir os dois com o Max Resolution no mesmo estado. As notas do v6 trazem
+ainda: build otimizado por perfil (+6,5 FPS sozinho, lá), relógio lido sem sair do código compilado, cache de código
+único para os núcleos, sombras arredondadas em degraus, threads da GPU com núcleos próprios.
 
 O usuário joga no Fritchii se não formos generalistas **e** rápidos. Generalista quer dizer: FE, Bananza, Pokopia e
 Ocarina com o mesmo código (`AGENTS.md` 4).
