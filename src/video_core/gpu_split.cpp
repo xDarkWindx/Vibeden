@@ -14,6 +14,7 @@
 #include "common/thread.h"
 #include "core/core.h"
 #include "core/policy_registry.h"
+#include "video_core/render_thread.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/accuracy_parts.h"
 #include "video_core/engines/engine_interface.h"
@@ -293,12 +294,18 @@ bool GpuSplit::Drain(u32 site) {
         return false;
     }
     consumed_cache = consumed.load(std::memory_order_acquire);
-    if (consumed_cache == write_position) {
-        return false;
+    bool waited = false;
+    if (consumed_cache != write_position) {
+        WaitForPosition(write_position, site);
+        publish_every = 8;
+        waited = true;
     }
-    WaitForPosition(write_position, site);
-    publish_every = 8;
-    return true;
+    // docs/draw-path-plan.md 29.4 (PD-2 E4e, render_thread=on): the back done is not the draws done; the render thread
+    // plays what the back posted before the front relies on a drained back (a no-op without posted draws).
+    if (RenderThread::WaitForRenderAtDrain()) {
+        waited = true;
+    }
+    return waited;
 }
 
 bool GpuSplit::WaitUntil(u64 position, u32 site) {
@@ -312,11 +319,17 @@ bool GpuSplit::WaitUntil(u64 position, u32 site) {
         position = write_position;
     }
     consumed_cache = consumed.load(std::memory_order_acquire);
-    if (consumed_cache >= position) {
-        return false;
+    bool waited = false;
+    if (consumed_cache < position) {
+        WaitForPosition(position, site);
+        waited = true;
     }
-    WaitForPosition(position, site);
-    return true;
+    // E4e: every packet the back posted so far is played too (it may have posted past `position`: waiting longer is
+    // sound, the precise per-entry position is not tracked).
+    if (RenderThread::WaitForRenderAtDrain()) {
+        waited = true;
+    }
+    return waited;
 }
 
 void GpuSplit::WaitForPosition(u64 target, u32 site) {
@@ -350,6 +363,12 @@ void GpuSplit::WaitListCutSlow() {
     if (!active || consumed_cache >= cut_target) {
         return;
     }
+    // E4e: after the back's wait below, the render thread's too.
+    struct RenderToo {
+        ~RenderToo() {
+            (void)RenderThread::WaitForRenderAtDrain();
+        }
+    } render_too;
     // The back may be asleep with the cut's work unpublished.
     Publish();
     namespace BackStats = VideoCommon::BackStats;

@@ -427,3 +427,31 @@ TEST_CASE("render thread: a full ring and a catch-up are counted; WaitPlayed ret
     CHECK(s.catch_up_waits == 1);
     CHECK(s.ring_full == 0);
 }
+
+TEST_CASE("render thread: a third thread waits until R played everything posted before its call (the front's drain)",
+          "[render-thread]") {
+    R::Counters counters;
+    std::atomic<int> played{0};
+    std::atomic<bool> done{false};
+    R::Channel<8> channel{counters, nullptr, 32};
+    CHECK_FALSE(channel.WaitForAllPosted()); // no R: nothing to wait for
+    channel.Start();
+    std::thread front([&] {
+        // Repeated drains while E posts: each one returns only once R played what was posted when it was called.
+        while (!done.load(std::memory_order_acquire)) {
+            const std::uint64_t target = channel.PostedPublished();
+            (void)channel.WaitForAllPosted();
+            CHECK(channel.Played() >= target);
+        }
+    });
+    for (int i = 0; i < 20000; ++i) {
+        channel.Post([](void* p) { static_cast<std::atomic<int>*>(p)->fetch_add(1, std::memory_order_relaxed); }, &played);
+    }
+    CHECK(channel.PostedPublished() == 20000);
+    (void)channel.WaitForAllPosted(); // E itself may ask too
+    CHECK(played.load() == 20000);
+    done.store(true, std::memory_order_release);
+    front.join();
+    R::front_drain_hook.function.store(nullptr);
+    CHECK_FALSE(R::WaitForRenderAtDrain()); // no hook: nothing
+}

@@ -272,6 +272,29 @@ public:
     [[nodiscard]] std::uint64_t Played() const {
         return played.load(std::memory_order_acquire);
     }
+    /// The last packet number posted, for any thread (E publishes it at each post, release).
+    [[nodiscard]] std::uint64_t PostedPublished() const {
+        return posted_published.load(std::memory_order_acquire);
+    }
+    /// Any thread but R (the split's front at a drain, E4e): waits until R played every packet posted before the call.
+    /// Returns whether it waited. A no-op without a running R.
+    bool WaitForAllPosted() {
+        const std::uint64_t target = PostedPublished();
+        if (!Running() || OnRender() || played.load(std::memory_order_acquire) >= target) {
+            return false;
+        }
+        for (std::uint32_t round = 0;; ++round) {
+            const std::uint64_t now = played.load(std::memory_order_acquire);
+            if (now >= target) {
+                return true;
+            }
+            if (round < spins) {
+                DrawSideWorker::Detail::Relax();
+                continue;
+            }
+            played.wait(now, std::memory_order_acquire);
+        }
+    }
 
     /// E: runs `function(argument)` on R and returns when it ran; rethrows what it threw. In place (counted) when R does not
     /// run or the caller is R.
@@ -366,6 +389,7 @@ private:
             while (size > seen && !counters.high_water.compare_exchange_weak(seen, size, std::memory_order_relaxed)) {
             }
         }
+        posted_published.store(number, std::memory_order_release);
         WakeRender();
         return number;
     }
@@ -450,6 +474,7 @@ private:
                 idle_start = end;
             }
             played.store(packet.number, std::memory_order_seq_cst);
+            played.notify_all(); // a thread in WaitForAllPosted (the split's front at a drain)
             WakeEngine();
         }
     }
@@ -480,6 +505,7 @@ private:
     Ring<Capacity> ring;
     std::uint64_t next_number{0}; ///< E's
     alignas(64) std::atomic<std::uint64_t> played{0};
+    std::atomic<std::uint64_t> posted_published{0}; ///< E's next_number, published for other threads
     std::atomic<std::uint64_t> playing{0};  ///< the packet R plays, 0 between packets (owner checks)
     std::atomic<std::uint64_t> last_end{0}; ///< clock when R ended the last packet (published by `played`)
     std::exception_ptr kept_error;          ///< R writes before `played`, E reads after it
@@ -491,6 +517,21 @@ private:
     std::atomic<bool> running{false};
     std::thread thread;
 };
+
+/// E4e: the split's front waits for the render thread at its drains (GpuSplit::Drain, WaitUntil): the rasterizer installs
+/// the function while posted draws are on; null otherwise (one relaxed load per drain).
+struct FrontDrainHook {
+    std::atomic<bool (*)(void*)> function{};
+    std::atomic<void*> context{};
+};
+inline FrontDrainHook front_drain_hook;
+/// The front, after its wait for the back: R plays everything the back posted. Returns whether it waited.
+inline bool WaitForRenderAtDrain() {
+    if (const auto function = front_drain_hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
+        return function(front_drain_hook.context.load(std::memory_order_relaxed));
+    }
+    return false;
+}
 
 /// The thread-local state E lends to R with a packet. Each Slot is a type with `using Type = ...;` and
 /// `static Type& Get();` naming one thread-local of the calling thread.
