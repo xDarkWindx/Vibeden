@@ -2055,3 +2055,43 @@ mutantes de 29.8 já registrados, build MSVC, Vulkan e jogo. A rodada com `on` a
 com finalização de GPU e tradução de páginas simuladas. **Não rodou:** suítes e mutantes de 29.10 já registrados,
 build MSVC, Vulkan e jogo. A rodada com `render_thread=on` aguarda os deltas.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 29.10 Segundos deltas de PD2-E4-B1, B2, B3 e B5: regra estrutural por item (planejador, 2026-11-18; `e281c588`..`52ccd8dc`; não compilou no MSVC nem rodou em jogo)
+
+- **B2 (`e281c588`):** a trás não espera a render dentro da própria metade (onde segura `buffer_cache.mutex`):
+  espaço da fila de descritores conferido antes (`Fits`; sem espaço, alcança a render sem trava, contado), pacote
+  de comandos cheio cresce em vez de reproduzir, conversão de índice emprestada. **Alarme, tem de dar 0:** "E waited
+  for R holding a cache lock". `ExclusiveServer::ServeUntilEmpty` olha de novo depois de soltar o servidor.
+- **B1 (`6f095088`):** tabela de dono de cada objeto que os dois runtimes recebem (no relato; scheduler, filas de
+  descritores, passes de compute, caches, alocador). Motivo novo de empréstimo: conversão de índice (quads, índice
+  de 8 bits sem suporte), o único uso de passe de compute pela trás. Com `on`, o VMA é criado com as próprias travas.
+- **B3 (`90820bd3`):** `CappedTicks`: com `on`, um tick só conta como concluído abaixo de um teto publicado quando a
+  render tocou tudo o que foi postado e a trás não preparava; vale para qualquer envio (periódico, ASTC, `Finish`
+  de queries). Custo possível: outras threads veem a conclusão mais tarde, até o teto seguinte.
+- **B5 (`52ccd8dc`):** `PoolSet` remarca as páginas dos pools sempre que a geração de mapeamento do gerenciador de
+  memória anda (todo `Map`, `MapSparse`, `Unmap`); outras threads só movem a geração. **Deixas contadas:** página
+  de pool não mapeada na marca; além de 8 pools distintos o mais antigo deixa de seguir remapeamento ("pools dropped").
+- **Rodou:** frame-stats 355 ×3 (TSan), back-stats 34 ×6; 13 mutantes mortos; msvc-check 0 achados, também com
+  `--all-lines` em 7 unidades. **Não rodou:** build real, jogo; as regras de posição no código (nada de espera na
+  metade, tabela de donos, espera limitada da trás) não têm teste direto: o alarme cobre a primeira numa partida.
+
+### 29.12 Terceiros deltas de PD2-E4-B2, B3 e B5 (planejador, 2026-11-18; `bdb8e41d`, `a9e531e3`; não compilou no MSVC nem rodou em jogo)
+
+- **B2 (`bdb8e41d`):** `CacheLockMark` segue cada trava de cache de `vk_rasterizer.cpp` (48 pontos) e toda espera
+  pela render consulta a trava real (`NoteWaitInsideHalf`), não mais `Preparing()`. O scatter de storage alcança
+  a render sem trava antes de `FlushStorageWrites` (contado). Alarme "E waited for R holding a cache lock", 0.
+  **Deixa:** trava nova sem o marcador só se pega em revisão.
+- **B3 (mesmo commit; não deu para separar barato):** `Scheduler::Wait` com tick no teto chama `ProgressCap` (a
+  trás fora da preparação e a render em pacote emprestado publicam o teto); o que não move o teto é contado
+  ("waits that could not move the cap", 0). Dentro da metade, a retirada do multi-range no limite vai para uma
+  lista de transbordo em vez de esperar ("storage retirements deferred"). Sem mutante de `Scheduler::Wait` (não
+  compila no harness); só o modelo.
+- **B5 (`a9e531e3`):** `GuardStreamWrite` lê a geração de mapeamento antes de `RefreshPools` e depois da busca da
+  página; se andou ou está ímpar (remap em curso), alcança a render antes da escrita ("guard retried after a
+  remap"). **Deixa declarada:** a janela entre a segunda leitura e a cópia em si, sem caso em jogo.
+- O contador "E at the scheduler while preparing" de 29.8 não existe mais: virou o alarme de espera sob trava.
+- **Rodou:** frame-stats 367 ×3 (TSan), back-stats 35; 3 mutantes novos mortos; msvc-check 0 achados, também com
+  `--all-lines` em 5 unidades. **Não rodou:** build real, jogo.
+
