@@ -516,34 +516,6 @@ consultar cache. `draw_sides=split` (24.3) já separa os dois lados e é a base;
 E1:** download da corrida inteira escrita pela GPU numa leitura do jogo (`EXP112`), leitura do relógio sem sair do
 código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 
-### 29.6 E4 entregue e deltas de PD2-E3-B1 e PD2-E1-D1 (planejador, 2026-11-18; `001ae46e`..`eecaf223`; `render_thread` padrão `off`; não compilou no MSVC nem rodou em jogo)
-
-- **`render_thread=on` (relaxado, declarado em 29.4):** draws simples (indexado ou de array, pipeline pronto, corpo
-  `split`, handles como elementos simples) são postados; a trás corre à frente. Implica `draw_sides=split` e
-  `buffer_commands=staged`. Recusado com `draw_sides=parallel` e no driver proprietário da AMD (roda `off`, com log).
-- **Trás:** `FlushCaching`, pipeline, motivos de empréstimo, captura das palavras de handle, lado dos buffers com os
-  comandos destacados no pacote, atualização da visão. **Render:** lado das texturas, replay dos comandos, descritores,
-  estado dinâmico, queries, gravação. A render lê uma segunda `Maxwell3D` por canal, alimentada pelos deltas da E3.
-- **Emprestado, contado por motivo:** `DrawTexture`, indireto, índice inline, pipeline não pronto, mesh, texel
-  buffer, tabelas de handle (arrays de uniforme de 16+ elementos, tabelas em buffer, registros: **os arrays grandes
-  do FE ficam aqui**), condição, transform feedback, diagnóstico. Clears, queries, fences, dispatch e fim de quadro
-  continuam alcançando a render antes (E5).
-- **Deixas declaradas, com contador na linha `Render thread`:** leitura adiantada (imagem registrada sobre página
-  escrita depois do pacote; log nas 8 primeiras); guarda de escrita do fluxo ("caught R up", "ahead of R");
-  `PacketTicks` **não ligado**: a render segura o envio periódico enquanto a trás prepara ou está à frente ("R
-  submissions held"; se for alto e o quadro piorar, é o primeiro suspeito). Dreno da frente espera tudo o que foi
-  postado (conservador). `verify` só confere o caminho emprestado; draw postado não é comparado.
-- **PD2-E3-B1 (`85b865db`):** enquanto um programa HLE roda, todo pacote anota de novo os campos dele; a chamada de
-  firmware, o ponteiro de carga de macro e o ajuste AMD de `logic_op` anotam a palavra. Caso dirigido de dois draws
-  HLE com bases diferentes; o mutante que tira a anotação falha no segundo. `verify` teria mostrado "words > 0".
-- **PD2-E1-D1 (`e461f071`):** replay que lança descarta o pacote (contado) e a exceção segue; teste e mutante.
-- **Rodou:** frame-stats 345 ×3 (TSan: marcas de página concorrentes, terceira thread drenando com 20 mil pacotes),
-  back-stats 34 ×6, policy 93 ×6; mutantes 33+6+7+3+6 mortos; msvc-check 0 achados, também com `--all-lines` nas seis
-  unidades. **Não rodou:** build real, jogo, 3 mutantes novos de política. **Riscos da primeira partida
-  (hipótese):** ordem de travas numa escrita da trás com `texture_cache.mutex` tomado; invalidação da trás lendo a
-  visão enquanto a render a atualiza; busca de pipeline em dobro no draw que acaba emprestado.
-
-
 ### 30. C-3 relaxado: `acquire_answer`, o acquire respondido sem o dreno como no Lichii (planejador, 2026-11-18; `c161a331`..`afbfabb6`; porte próprio do xLichx `9c9a1dfa`; padrão `drain`; não rodou em jogo)
 
 - **Modos:** `drain` (exato, padrão), `noted` (relaxado), `verify` (decide como `noted`, drena e compara: late,
@@ -671,3 +643,22 @@ header mudou), com os 9 das linhas tocadas mortos; um sobrevivente anterior a es
 também em `1c5bc80`: o caso só perguntava o tick 0 com o teto desarmado) morto com uma checagem a mais; back-stats; msvc-check 0 achados (`--all-lines` em `vk_rasterizer.cpp`
 e `gpu_split.cpp`). **Não rodou:** a chamada no `gpu_split.cpp` e a instalação no rasterizador (sem harness), build MSVC
 real, jogo.
+
+### 29.18 Primeiras partidas com `render_thread=on` (planejador, 2026-11-18; `logs/2026-11-18-e4-on-62ffef9/`; Zelda na sacada, nível 1, uma partida)
+
+- **Caminho até rodar:** três defeitos de arranque (banco de queries nunca usado sob o teto, a thread de fences
+  despachando o chunk, teto armado antes do primeiro post), depois 1 FPS (cada draw emprestado esperava o teto mais
+  novo: 3 a 5 ms na render), corrigido pelo histórico de tetos (`c5c6fb57`): o emprestado voltou a ~25 µs.
+- **Medido (`204954`, `62ffef9a`):** imagem certa; **65,0 ms por quadro (15,4 FPS)**, contra 49 a 52 ms sem a
+  política nos guardados do mesmo dia (`2026-11-18-e1-9ebcd7b/`). **Pior, não melhor.** Trás ocupada 54,7 ms por
+  quadro (84%); render ocupada 31,5%; frente esperando a trás 39,8 ms por quadro.
+- **Por quê (medido na linha `Render thread`):** postados 31 mil/s, emprestados 12,6 mil/s (tabelas de handle 11,5
+  mil, mesh 1 mil) e **a trás alcança a render 23 mil vezes/s** (~1.500 por quadro: os ~830 empréstimos e ~660
+  entradas que ainda alcançam antes, as da E5). A trás corre à frente uns 2 draws e para; as duas threads quase
+  não se sobrepõem e o quadro paga o trabalho das duas mais o da maquinaria (guarda de escrita 75 mil/s, visão).
+- **Alarmes e deixas:** espera sob trava 0, teto sem progresso 0, leitura adiantada 0, pools 0, `two threads at
+  once` 0. O contador de terceira thread (1,9 milhão) conta a frente depois de dreno completo com a render parada
+  ("front caught R up at an entry" 0/s): não é corrida; a conferência precisa deixar de contar esse caso.
+- **O que derrubaria a conclusão:** uma partida com os draws de tabela postados e as entradas da E5 postadas que
+  ainda não ganhe. Até lá o padrão fica `off` e o modo não é ganho.
+

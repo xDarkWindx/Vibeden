@@ -2201,3 +2201,34 @@ com `render_thread=on` aguarda os bloqueios.
 registrados, baterias inteiras dispensadas, build MSVC, Vulkan e jogo. A rodada com `render_thread=on` pode seguir
 com os dois alarmes em zero. O modo continua opcional.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 29.6 E4 entregue e deltas de PD2-E3-B1 e PD2-E1-D1 (planejador, 2026-11-18; `001ae46e`..`eecaf223`; `render_thread` padrão `off`; não compilou no MSVC nem rodou em jogo)
+
+- **`render_thread=on` (relaxado, declarado em 29.4):** draws simples (indexado ou de array, pipeline pronto, corpo
+  `split`, handles como elementos simples) são postados; a trás corre à frente. Implica `draw_sides=split` e
+  `buffer_commands=staged`. Recusado com `draw_sides=parallel` e no driver proprietário da AMD (roda `off`, com log).
+- **Trás:** `FlushCaching`, pipeline, motivos de empréstimo, captura das palavras de handle, lado dos buffers com os
+  comandos destacados no pacote, atualização da visão. **Render:** lado das texturas, replay dos comandos, descritores,
+  estado dinâmico, queries, gravação. A render lê uma segunda `Maxwell3D` por canal, alimentada pelos deltas da E3.
+- **Emprestado, contado por motivo:** `DrawTexture`, indireto, índice inline, pipeline não pronto, mesh, texel
+  buffer, tabelas de handle (arrays de uniforme de 16+ elementos, tabelas em buffer, registros: **os arrays grandes
+  do FE ficam aqui**), condição, transform feedback, diagnóstico. Clears, queries, fences, dispatch e fim de quadro
+  continuam alcançando a render antes (E5).
+- **Deixas declaradas, com contador na linha `Render thread`:** leitura adiantada (imagem registrada sobre página
+  escrita depois do pacote; log nas 8 primeiras); guarda de escrita do fluxo ("caught R up", "ahead of R");
+  `PacketTicks` **não ligado**: a render segura o envio periódico enquanto a trás prepara ou está à frente ("R
+  submissions held"; se for alto e o quadro piorar, é o primeiro suspeito). Dreno da frente espera tudo o que foi
+  postado (conservador). `verify` só confere o caminho emprestado; draw postado não é comparado.
+- **PD2-E3-B1 (`85b865db`):** enquanto um programa HLE roda, todo pacote anota de novo os campos dele; a chamada de
+  firmware, o ponteiro de carga de macro e o ajuste AMD de `logic_op` anotam a palavra. Caso dirigido de dois draws
+  HLE com bases diferentes; o mutante que tira a anotação falha no segundo. `verify` teria mostrado "words > 0".
+- **PD2-E1-D1 (`e461f071`):** replay que lança descarta o pacote (contado) e a exceção segue; teste e mutante.
+- **Rodou:** frame-stats 345 ×3 (TSan: marcas de página concorrentes, terceira thread drenando com 20 mil pacotes),
+  back-stats 34 ×6, policy 93 ×6; mutantes 33+6+7+3+6 mortos; msvc-check 0 achados, também com `--all-lines` nas seis
+  unidades. **Não rodou:** build real, jogo, 3 mutantes novos de política. **Riscos da primeira partida
+  (hipótese):** ordem de travas numa escrita da trás com `texture_cache.mutex` tomado; invalidação da trás lendo a
+  visão enquanto a render a atualiza; busca de pipeline em dobro no draw que acaba emprestado.
+
+
