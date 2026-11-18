@@ -6269,3 +6269,11 @@ pelo revisor. **Fora do diff:** B4 e a limitação de D6 vieram da leitura dos c
 - **Fora do diff:** nada.
 
 **Rodou:** 1 sonda com os dois cabeçalhos reais, varredura aceita e alarme suprimido. **Não rodou:** Vulkan/jogo.
+
+#### 7.10.39 Delta de Sweep-B1 (planejador, 2026-11-18; `3404bf65`, mutantes `bc521dea`)
+
+- A varredura grava o descarte contra `DiscardedRanges::UnprovenWrite(forma do cobridor)`: forma não modelada, então
+  `LosesOldBytes` responde verdadeiro para todo byte lido da imagem antiga. Todo descarte da varredura alarma nas
+  leituras; o descarte de contidas (clear que cobre) fica como estava.
+- **Sweep-D1** fica como deixa. **Rodou:** clear-cover 94 casos ×6; 200 mutantes mortos (4 novos). **Não rodou:**
+  Vulkan, jogo; se os alarmes passam a aparecer no Ocarina andando.

@@ -1727,3 +1727,64 @@ arquivos, 0 achados. **Não rodou:** compilação real de `vk_rasterizer`, `buff
 listas e o quadro contra `195421` e `194041`. **Risco:** o FE tem ~1.000 páginas de lista; se a foto custar mais que o
 dreno, é o "derrubaria" de 15.59.
 
+
+<!-- moved from docs/gpu-produced-data-plan.md -->
+
+### 15.53 Relato: contadores do caminho do custo no Bananza, parte (B) do lote (codador, 2026-11-15; `c8119ab..f66ede3`)
+
+A parte (A) do lote (recusas do tradutor no Ocarina) **não foi feita nesta sessão**, por pedido do usuário ("somente os
+contadores do Bananza"); continua em aberto na caixa.
+
+```text
+Item: consumidor de command lists GPU, 15.48 item 1 e 15.51 (a) a (c). Commits: `c8119ab..f66ede3` (1 commit de código) e o deste relato. Relato: `gpu-produced-data-plan.md` 15.53.
+Harnesses: back-stats-harness: 16 casos (1 novo), -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12: 15 passam nas 6 execuções; a falha é o caso E2E do perf-report ("PrepareCounter ... outside the level (basic)"), que falha igual na base `c8119ab` (15 casos, 1 falha; já registrada no validation-log em 2026-11-14, DP0).
+Mutações: 3 de 3 novas derrubadas por asserção (cost-macro-inline-swapped, cost-drain-as-count, cost-not-taken), 16 de 16 no total; controle 0 de 15 (rodado com o caso E2E fora, numa cópia local do mutants.py: o mutants.py do repositório para no controle por causa da falha preexistente).
+msvc-check: 9 file(s): 9 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `dma_pusher.cpp`, `gpu_split.cpp`, `buffer_cache.h` (templates), `back_thread_stats.cpp` fora do harness; o harness compila o `back_thread_stats.cpp` real (linha do relatório).
+Só o Windows confirma: os números no Bananza no túnel com `EDEN_POLICY=gpu_written_lists=cut` e `EDEN_BACK_THREAD_STATS=1` (linha básica "GPU-written command lists (15.13)", trecho "cost path (15.48, 15.51)").
+Custo esperado: nenhum com as estatísticas desligadas (cada contagem e o carimbo novo estão sob BackStats::Enabled(); com elas ligadas, um carimbo a mais por entrada positiva e um MeetsListPages por escrita da GPU no cache de buffers). Caminho comum tocado sem mudar comportamento: o retorno de GpuSplit::Drain e de DownloadMemory/DownloadBufferMemory (valor novo, ignorado pelos outros chamadores) e a checagem de sujeira do payload de macro/inline, que passou a usar o helper.
+Lacunas locais decididas: helper `DmaPusher::ClassifyEntryStart` (enum `EntryStart`) usado também pela checagem de sujeira, para o contador e a checagem não divergirem; entrada retomada não é classificada; (c) conta escritas, não bytes.
+Parei por: fim da entrega (parte B).
+```
+
+- **Como ler a linha no Windows.** "starting inside a method's data N/s (3D macro M/s, compute inline K/s)": M + K é o
+  que o filtro do Fritchii deixaria como candidato; N − M − K são entradas que começam em dados de outro método; o resto
+  das positivas (menos as retomadas) começa num cabeçalho de comando. "download found GPU-modified bytes": se for pequeno
+  perto das positivas, a metade barata de 15.50 B (página sem escrita nova não drena) pega a maior parte. "drain found
+  the back with work" e "drain time": o tempo da frente sem o dreno e sem a aplicação das seguradas é o da leitura.
+  "GPU writes over known list pages": produtores do cache de buffers apenas (`MarkWrittenBuffer` e o espelho de cópia
+  DMA), os de fora não aparecem (15.13 passo 8).
+- **Limite de (b):** "com trabalho" é `consumed` diferente da posição de escrita no início do dreno; como a trás publica
+  `consumed` em degraus (a cada 4.096 palavras e quando esvazia), uma trás que já executou tudo mas não publicou conta
+  como "com trabalho" (o dreno então é curto). O tempo do dreno separa os dois casos.
+- **Limite de (a):** conta só o que o download do cache de buffers copiou (faixa marcada no rastreador e em
+  `gpu_modified_ranges`); escrita da GPU por imagem ou engine fora do cache não aparece.
+### 15.61 Rodada de `95b4c41`: LW-1 ganha no DK e perde no Zelda; a escolha passa a ser automática (planejador, 2026-11-17; `logs/2026-11-16-lw1-95b4c41/`; uma partida de cada, nível 1)
+
+- **Conferência (`verify`):** 0 entradas com bytes diferentes no DK (16.650 comparadas/s), no Zelda (1.044/s) e no FE.
+  O FE não tem entrada positiva nessa cena (0/s): o LW-1 não muda nada nele.
+- **Velocidade, padrão (`211903`, `211559`) contra `195421`/`200944` e `194041` do mesmo dia:** DK 47,5 → 39,5 ms (21,1 →
+  25,3 FPS); 16.949 de 17.000 entradas/s compostas da foto, 50 fotos/s, frente nas listas ~474 → 206 ms/s. **Zelda 45,6 →
+  55,7 ms (21,9 → 18,0 FPS)**: só ~3,5 entradas por foto, 259 fotos/s de ~163 KB, frente nas listas 140 ms/s (era 96),
+  ~0,5 ms por foto. **Hipótese:** a foto baixa as 41 páginas de lista e espera a GPU terminar o que escreve em página que
+  a entrada não pede.
+- **LW-1b, desenho curto (classe contrato, dentro de 15.59):** modo `auto`, o novo padrão de `gpu_list_reads`: por corte,
+  a frente usa a foto ou a leitura por entrada conforme o **custo medido por entrada** em cada uma (média móvel do
+  tempo da frente nas listas dividido pelas entradas, por modo); fica no mais barato e, a cada 64 cortes, prova o outro
+  modo num corte para atualizar a média. Critério escrito e contado (`AGENTS.md` 4, sugestão por comportamento
+  observado, sem jogo citado): linha com cortes em cada modo, trocas e o custo médio de cada um. `cut` continua forçando
+  a foto e `entry` a leitura por entrada. **Feito no `dev` (LW-1b):** `ReadModeChooser` (puro, ticks injetados, média 1/8, intervalo de prova 64 x razão entre as médias, limitada a 1..16,
+  prova a cada 64 épocas com entrada na razão 1), relógio `BackStats::Stamp` (rdtsc, funciona sem estatísticas); o custo da época
+  inclui a foto retomada e não inclui os comandos; o modo é decidido na primeira entrada positiva da época e vale nela. **Esperado:** Zelda de volta a ~45 ms, DK mantendo ~39,5. **Derrubaria:** a
+  troca oscilando a cada prova (custos próximos), ou o Zelda não voltar.
+
+### 15.62 Rodada de `69cb66f`: o `auto` mede errado (planejador, 2026-11-17; `logs/2026-11-17-auto-69cb66f/`; uma partida de cada, nível 1)
+
+DK `215023`: 42,2 ms (23,7 FPS), todos os cortes em `entry` (43/s, 0 em foto), custo por entrada medido 521 µs na foto e
+326 na leitura por entrada; Zelda `215203`: 51,0 ms (19,6 FPS), 78 cortes/s em foto e 217 em `entry`, custo medido 218 e
+5.010 µs. **Os custos não batem com 15.61** (foto ~7 µs por entrada no DK) e as razões saem invertidas: o defeito é a
+medida (o que entra na amostra, a divisão por entradas ou a conversão), não a ideia. O usuário viu "começa no caminho caro
+e demora a escolher". **Decisão do usuário:** fica como pendência ("depois otimizamos as picuinhas"); o `auto` segue padrão,
+entre os dois modos fixos em cada jogo. **Para quem retomar:** conferir `ReadModeChooser::Note` e a amostra em
+`ProcessGpuWrittenEntry` contra os números de 15.61 com um caso de duas épocas reais.
+

@@ -13,7 +13,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 | perfil de CPU sem estatísticas | `encerrado`: o guardado de 12/11 responde (6) | 6 |
 | escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
 | esperas da placa e custo do `cut` | LW-1 e `auto` no `dev`; o `auto` mede errado (15.62, pendência); **o próximo é C-3**, o acquire sem dreno (`ocarina-walk-design.md` 40) | 5, passo 4 |
-| revisão em lote | parecer entregue; MD, LW, varredura, overlay e código de C-3 `bloqueado` | 7 |
+| revisão em lote | parecer entregue; deltas dos cinco [B] entregues (2026-11-18), aguardam o revisor | 7 |
 
 ## 0. Estado e decisão de 2026-11-17 (revisão pedida pelo usuário, feita nos logs e no código)
 
@@ -303,3 +303,11 @@ Perfis (`vibeden.local.psd1`, um por partida; o Ocarina sempre com `gpu_written_
 - **Fora do diff:** nada.
 
 **Rodou:** 1 sonda de `ComputeTail` com média de 20 ms. **Não rodou:** Qt/Windows.
+
+### 7.2 Delta de Overlay-B1 (planejador, 2026-11-18; `3ffc67c1`, mutantes `cefd55dd`)
+
+- A cauda passa a usar o tempo de **cada quadro apresentado** (`Common::OverlayFigures::FrameCapture`, alimentado em
+  `PerfStats::EndGameFrame` só com o overlay visível; fora disso, uma carga relaxada por quadro). O caso do parecer
+  (99 quadros de 19 ms e um de 119 ms) é teste: 30/min e 8,4 FPS.
+- **Rodou:** overlay-figures 10 casos, 10 mutantes mortos; msvc-check 0 achados. **Não rodou:** os três arquivos Qt
+  não compilam na nuvem (`main_window.cpp`, `performance_overlay.{h,cpp}`).

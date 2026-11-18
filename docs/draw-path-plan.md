@@ -546,54 +546,6 @@ travamento ou imagem diferente: fica opcional e o roteiro segue. **Derrubaria o 
 que ~6% dos draws na sacada (então o lado das texturas não é independente na prática), ou a espera na junta perto do
 tempo do lado dos buffers.
 
-### 26.1 Entrega de PD-1b e conferência do planejador (2026-11-16; branch `pd1b`, `44563c22..15ff0863`; implementação por subagente, conferida por mim)
-
-**Entregue (relato do subagente):** `video_core/draw_side_worker.h` (vaga única, portão `DRAW_SIDE_BACK_ONLY`,
-`RunOnBack`, `Join` atendendo pedidos em ordem, `Stop` que atende o trabalho em curso); o portão no scheduler, no pool
-de staging, no `BlitImageHelper`, nas passadas de compute, nas entradas de memória do rasterizador e **no alocador**
-(o VMA é criado `EXTERNALLY_SYNCHRONIZED` em `vulkan_device.cpp`: conferido; o levantamento dizia o contrário e
-errou); rascunhos num `DrawScratch` da trás; escritor de faixa de descritores por lado; política `draw_sides=parallel`;
-linha `Draw sides parallel` no nível 1 e o marco `side join`. Não ficaram no portão, por não terem caminho a partir do
-lado das texturas: `OnCachedWrite(s)`, `TryCacheInvalidation`, `OnCPUWrite`, `QueryHeldWriteMirror`.
-
-**Conferido por mim no diff:** a passagem da vaga (release no `fetch_add`, acquire na auxiliar), o sono sem aviso
-perdido (`sleeping` e `sequence` em seq_cst, com nova leitura antes do `wait`), o retorno dos pedidos e a junta sempre
-chamada, mesmo com exceção no lado dos buffers.
-
-**Defeito achado na conferência e corrigido em `15ff0863` (classe contrato, dentro de 26):** o state tracker da trás
-escrevia as palavras das flags (invalidação de command buffer, viewport, scissor, `StateEnable`) enquanto a auxiliar as
-lia. Era uma corrida, e havia pior: uma submissão pedida pelo lado das texturas é atendida **depois** do lado dos
-buffers, e a junta (texturas, depois buffers) deixava a limpeza anterior das flags de vertex buffer apagar o "sujo" da
-submissão. O draw seguinte, no command buffer novo, sairia sem vertex buffers. Agora, dentro de um draw paralelo, essas
-escritas vão para `LateSets` (só a trás escreve), continuam anotadas no lado atual e são aplicadas depois dos dois
-overlays (`ApplyParallelJoin`). Muda o item 5 de 26. O `split` só passa a anotar também as invalidações de uma flag no
-lado atual.
-
-**Rodou:** frame-stats 251 casos, 156.636 asserções (O2, TSan, ASan+UBSan); mutações do `draw_split` 43 de 43 (6 novas,
-das late sets), controle 0 de 17; do `draw_side_worker` 11 de 11 (relato); policy 86 casos (relato); `msvc-check` 25
-arquivos (relato) e 4 depois da correção, 0 achados. **Não rodou:** compilação real dos `vk_*`, jogo.
-
-**O Windows tem de mostrar:** build; com o padrão `split`, imagem e quadro iguais; com `parallel` no Ocarina, imagem
-igual e sem travar, `Draw sides parallel` com os draws em paralelo perto dos draws/s, pedidos à trás em ~6% ou menos,
-espera na junta bem abaixo do lado dos buffers, e o quadro contra `split` na mesma sessão; uma partida com ASTC (FE ou
-Bananza) com `parallel`, para exercitar os pedidos de memória, de passada de compute e de alocador.
-
-### 26.2 Rodada de `f49ab9a8`: PD-1b medido (planejador, 2026-11-16; `logs/2026-11-16-paralelo-f49ab9a/`; uma partida de cada)
-
-- **Build:** o MSVC compilou o lote de PD-1b (primeira compilação dos `vk_*`); nenhuma linha `[DrawSides]` de erro.
-- **Ocarina, nível 1, com `cut`:** `split` (`194041`) 45,6 ms (21,9 FPS), trás ocupada 31,8 ms por quadro; `parallel`
-  (`194434`) 44,6 ms (22,4 FPS), trás 30,9 ms. **Ganho de ~1 ms (2%)**, com os draws por quadro 1,8% diferentes
-  (2.906 e 2.855): triagem, não medida fina. Na linha `Draw sides parallel`: todos os draws em paralelo, 5,3% com
-  pedido à trás (o desenho previa ~6%), quase todos do scheduler; **a trás espera a auxiliar na junta 1,30 µs por
-  draw** (~3,7 ms por quadro), o que come o ganho; a auxiliar acorda do sono ~700 vezes/s.
-- **FE (`194750`) e Bananza (`195421`), com `parallel`:** rodam, sem erro; espera na junta 0,66 e 0,27 µs por draw;
-  pedidos à trás 1,4% e 0,9%. Sem braço `split` no mesmo dia: não medem o ganho.
-- **Decisão (portão escrito antes, `performance-roadmap.md` 5 passo 1):** menos de 2 ms, então `parallel` fica
-  opcional e o roteiro segue. **Retirada:** a hipótese de 24 e 26 de −4 a −6 ms por quadro. **Hipótese do porquê, não
-  medida:** o lado das texturas fica mais lento na auxiliar (dados do cache de texturas e os rascunhos aquecidos no
-  núcleo da trás); uma contagem do tempo do lado na auxiliar diria. Não se retoma sem uma razão nova: o que sobra do
-  quadro está nas esperas (passo 4), não no preparo do draw.
-
 ### 26.3 O perfil de CPU do Fritchii na sacada (planejador, 2026-11-16; `logs/2026-11-16-fritchii-perfil/`; um perfil)
 
 - **Trás do Fritchii:** ocupada 87% de um núcleo (872 ms/s); a ~35 FPS (o usuário, de memória), ~24,9 ms por quadro, e
@@ -675,3 +627,21 @@ a maior parte sem escritor pendente. Senão o item morre aqui, com o número.
 - **Fora do diff:** nada.
 
 **Rodou:** leitura e os resultados registrados em 14, 19, 25–27. **Não rodou:** Windows/Vulkan nesta sessão.
+
+### 28.1 Delta de MD-B1 e C3-B1 (planejador, 2026-11-18; `d7fd0675`, `bb6fb1c3`)
+
+- **C3-B1 (`d7fd0675`):** `DecideAcquireAnswer` reúne primeiro o que exclui escritor da trás (página escrita pela GPU,
+  escrita na fila, endereço desalinhado ou sem tradução, dispatch, sem faixa, shim, fences atrasados) e só lê a palavra
+  quando `NativeAcquireReadable::MayReadWord` deixa. Os motivos da palavra passam ao fim da ordem. Escritor que sobra:
+  a CPU do próprio jogo. Teste e mutante `word-read-always-allowed`; grupo do acquire 24/24.
+- **MD-B1 (`bb6fb1c3`): fallback conservador.** Depois das regras da foto, `GuardGpuWrittenPages` recusa acerto e
+  encaminhamento quando alguma página lida tem o bit de `GpuWrittenPages`; com as listas desligadas os bits não são
+  alimentados e toda leitura drena (motivos `GpuWrittenPage` e `GpuWrittenUnfed`, na linha). Marcam o bit: storage
+  gráfico e de compute (só a janela provada, como o download), buffers de textura escritos, transform feedback, cópia
+  DMA. Custo num acerto: uma carga atômica por página lida.
+- **Resíduos declarados, não fechados:** (1) a **primeira** escrita da GPU numa página, por draw ainda na fila quando a
+  frente decide (o bit só sobe quando a trás executa); contador sempre ligado `written_during_drain` nas leituras
+  drenadas. (2) **Imagens** do cache de texturas não entram no bitmap: só a regra da espera as cobre. (3) Valor de
+  report selado tarde: só a regra da espera, como antes. A prova do contrato de visibilidade não foi feita.
+- **Rodou:** frame-stats 289 casos ×3; back-stats 31; 13 mutações `mdb1-*` e as suítes inteiras (120, 42, 24, 16, 48)
+  mortas; msvc-check 0 achados. **Não rodou:** jogo; quanto a guarda custa em drenos no Ocarina.
