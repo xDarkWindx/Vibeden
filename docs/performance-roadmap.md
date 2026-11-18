@@ -93,6 +93,25 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
     Ganho só respondendo antes de a trás confirmar, em página sem escrita da GPU (`GpuWrittenPages`) e sem report,
     com alarme contado: é relaxar a regra, decisão do usuário. E nenhum contador guardado diz quantas das 1.409/s
     caem nessas páginas, nem separa lançamento de QMD das outras entradas de compute.
+- **Levantamento no Lichii `build-341` (`9c9a1dfa`; subagente, lido, não rodado; relato em `.git/lichii-sync-survey.md`,
+  não versionado). É outro desenho, não o do Fritchii:** não há foto de leitura de macro nem os interruptores de lá.
+  - **`Maxwell3D::FrontRunOnBack` (só no Lichii): exato por construção.** `TuringMacroInterpreter::AnalyzeEffects`
+    interpreta o código da macro por todos os caminhos e diz que métodos ela pode escrever. A macro que lê memória
+    pelo `0x158`, não usa a RAM de dados, não calcula método e só escreve registradores de estado é enfileirada
+    inteira para a trás, que lê em ordem; a frente marca esses registradores como "da trás" e só espera
+    (`WaitUntil(posição)`, mais estreito que o dreno) se for ler um deles. Macro que desenha fica na frente. **Para as
+    elegíveis, contorna o MD-B1: não há foto.** A parcela elegível das nossas ~1.600 leituras/s que drenam é
+    desconhecida: contar antes de portar.
+  - **Para a macro não elegível o Lichii espera o último draw na fila** e só drena se a faixa estiver suja, consultando
+    o cache pela frente (não se porta). Imagens: nem ele nem o caminho de uma thread só as descarregam nessa leitura.
+  - **O resto é relaxado ou é peça nova:** acquire `gequal` respondido pela última liberação anotada (assume que as
+    palavras só avançam) e sondagens sem dreno com válvula de 1 ms; corte de lista que só espera compute e cópia
+    antes do último sync; `wait_for_idle` sem espera; lista escrita pela GPU copiada no produtor, suspendendo só o
+    canal; `Nx2ListIndirect` (a macro de compute roda em marcadores e a trás despacha indireto). "Native compute write
+    mark" é regra do cache na trás (extensão de escrita tirada do shader), a frente não a vê.
+  - **Ordem (planejador):** (1) portar `AnalyzeEffects` como cabeçalho puro e contar, só estatística, quantas leituras
+    que drenam são de macro elegível e por que as outras não; (2) `GpuSplit::WaitUntil`; (3) `FrontRunOnBack` com
+    política e `verify`. As peças relaxadas não entram sem decisão do usuário.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
