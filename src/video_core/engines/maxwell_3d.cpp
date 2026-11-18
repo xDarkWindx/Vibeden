@@ -1533,14 +1533,10 @@ void Maxwell3D::RunOnBack(Core::System& system, BackMacroState& back, u32 start,
         return true;
     };
     const TuringMacroInterpreter::MemoryRead memory_read = [&](u64 address, std::span<u32> words) {
-        // The drained front read (MacroReadMd::AnswerRead: Drain, FlushPages of the whole pages, ReadSafe =
-        // ReadMacroMemory) at the same place in the stream: every entry before this call ran, and this thread owns the
-        // caches the flush asks.
-        if (!words.empty() && (address & 3) == 0 && memory_manager.IsFullyMappedRange(address, words.size_bytes())) {
-            const u64 first = address & ~u64{0xfff};
-            const u64 last = (address + words.size_bytes() + 0xfff) & ~u64{0xfff};
-            memory_manager.FlushRegion(first, last - first);
-        }
+        // The read of one thread (ReadMacroMemory: a safe ReadBlock, which flushes the words it reads and nothing else) at
+        // the same place in the stream: every entry before this call ran, and this thread owns the caches the flush
+        // asks. NOT the whole pages, as the snapshot's drained arm flushes to store a page: a report still pending
+        // anywhere else on the page made every call wait for the host GPU (run 073925: 147 us per call, 4 FPS).
         const bool ok = ReadMacroMemory(address, words);
         ++reads;
         words_read += words.size();
@@ -1704,12 +1700,7 @@ void Maxwell3D::FrontVerifyAfter(VideoCommon::GpuSplit& split, FrontState& fs, u
         return true;
     };
     const TuringMacroInterpreter::MemoryRead memory_read = [&](u64 address, std::span<u32> words) {
-        // The back is drained: the front may flush (as MacroReadMd::AnswerRead's drained arm).
-        if (!words.empty() && (address & 3) == 0 && memory_manager.IsFullyMappedRange(address, words.size_bytes())) {
-            const u64 first = address & ~u64{0xfff};
-            const u64 last = (address + words.size_bytes() + 0xfff) & ~u64{0xfff};
-            memory_manager.FlushRegion(first, last - first);
-        }
+        // The back is drained: the front may flush. The same read as the back's: the words, not their pages.
         const bool ok = ReadMacroMemory(address, words);
         if (ok) {
             dry.words.insert(dry.words.end(), words.begin(), words.end());
