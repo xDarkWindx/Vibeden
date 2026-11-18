@@ -332,10 +332,25 @@ inline constexpr std::array<Machine::Mode, 2> kSupersededTargetsModes{{
      "as a command logs an error"},
     {"keep", "compat", ""},
 }};
+// macro_on_back (video_core/macro_on_back.h; own port of xDarkWindx/xLichx 9c9a1dfa FrontRunOnBack): a native 3D macro
+// call that reads memory with the FIFO DMA read and writes only methods the back alone acts on runs whole on the split's
+// back, which reads memory at the call's place in the stream as a drained front read does; the front does not drain and
+// waits only for a register such a call may have written. Exact by construction (commands stay exact): nothing is
+// relaxed, the drain moves. "off" (the default) is today's path: the front runs every macro and drains for its reads.
+// "verify" runs on the back and checks one call in four against a dry run on the front over two full drains (counted,
+// logged). Experiment with a destination: "on" becomes the default after a measured A/B at the user's machine and verify
+// clean on the four reference games, or the entry goes with the number. Read once per front state. No alias.
+inline constexpr std::array<Machine::Mode, 3> kMacroOnBackModes{{
+    {"off", "compat", ""},
+    {"on", "experimental", "experiment: eligible macros that read memory run on the back; the front waits only for "
+                           "the registers they may write; A/B against off owed"},
+    {"verify", "experimental", "experiment: as on, and one call in four is checked against a dry run on the front "
+                               "between two drains; differences are counted and logged"},
+}};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 27> kEntries{{
+inline constexpr std::array<Machine::Entry, 28> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -377,6 +392,7 @@ inline constexpr std::array<Machine::Entry, 27> kEntries{{
     {"draw_sides", kDrawSidesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"gpu_list_reads", kGpuListReadsModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
     {"superseded_targets", kSupersededTargetsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"macro_on_back", kMacroOnBackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -388,6 +404,9 @@ enum class VkPipelineCacheOwner : std::uint8_t { Auto = 0, Driver = 1, App = 2 }
 
 /// Projection of macro_memory_reads, in the order of its modes (docs/draw-path-plan.md 14).
 enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2 };
+
+/// Projection of macro_on_back, in the order of its modes (video_core/macro_on_back.h).
+enum class MacroOnBack : std::uint8_t { Off = 0, On = 1, Verify = 2 };
 
 /// Projection of diag_skip, in the order of its modes (docs/draw-path-plan.md 16.1).
 enum class DiagSkip : std::uint8_t { Off = 0, DrawCalls = 1, Draws = 2, DrawsDispatches = 3 };
@@ -442,6 +461,8 @@ struct Snapshot {
     GpuListReads gpu_list_reads;
     /// superseded_targets (docs/gpu-contract-inventory.md 7.10.37): true for "sweep", false for "keep".
     bool superseded_targets_sweep;
+    /// macro_on_back (video_core/macro_on_back.h): the mode index, 0 off, 1 on, 2 verify.
+    MacroOnBack macro_on_back;
 };
 
 template <class Reader>
@@ -506,11 +527,15 @@ Snapshot Resolve(Reader&& reader) {
                                         : resolution.selected[25].mode == 2 ? GpuListReads::Verify
                                                                             : GpuListReads::Auto;
     const bool superseded_targets_sweep = resolution.selected[26].mode == 0;
+    const MacroOnBack macro_on_back = resolution.selected[27].mode == 1   ? MacroOnBack::On
+                                      : resolution.selected[27].mode == 2 ? MacroOnBack::Verify
+                                                                          : MacroOnBack::Off;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
-            ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep};
+            ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
+            macro_on_back};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

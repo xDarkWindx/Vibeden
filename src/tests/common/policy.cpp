@@ -67,12 +67,14 @@ const std::string held_answer_text =
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
-// The twenty-seventh (docs/gpu-contract-inventory.md 7.10.37, superseded_targets) at its default (sweep) is the last on
-// every line.
+// The twenty-eighth (video_core/macro_on_back.h, macro_on_back) at its default (off) is the last on every line.
+const std::string macro_on_back_default = ", macro_on_back=off (origin: default; compat; boundary: process)";
+// The twenty-seventh (docs/gpu-contract-inventory.md 7.10.37, superseded_targets) at its default (sweep) comes before it.
 const std::string superseded_sweep_text =
     "experimental: mitigation: bytes of a superseded render target are not written back; a read of them through the GPU "
     "caches or as a command logs an error; boundary: process)";
-const std::string superseded_default = ", superseded_targets=sweep (origin: default; " + superseded_sweep_text;
+const std::string superseded_default =
+    ", superseded_targets=sweep (origin: default; " + superseded_sweep_text + macro_on_back_default;
 // The twenty-sixth (docs/gpu-produced-data-plan.md 15.59 and 15.65, gpu_list_reads) at its default (auto) comes before it.
 const std::string gpu_list_reads_cut_text = "experimental: forces the snapshot at every cut; boundary: process)";
 const std::string gpu_list_reads_auto_text =
@@ -1321,7 +1323,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 27);
+    CHECK(P::kEntries.size() == 28);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -1810,14 +1812,16 @@ TEST_CASE("policy superseded_targets: sweep by default, keep selectable, said in
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(gpu_list_reads_auto_text +
-                                      ", superseded_targets=keep (origin: EDEN_POLICY; compat; boundary: process)"));
+                                      ", superseded_targets=keep (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      macro_on_back_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "superseded_targets=sweep"}});
         CHECK(s.superseded_targets_sweep);
         CHECK(s.resolution.selected[26].origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            gpu_list_reads_auto_text + ", superseded_targets=sweep (origin: EDEN_POLICY; " + superseded_sweep_text));
+            gpu_list_reads_auto_text + ", superseded_targets=sweep (origin: EDEN_POLICY; " + superseded_sweep_text +
+            macro_on_back_default));
     }
     // Another entry's mode does not move this one, nor this one another.
     CHECK(Resolve({{"EDEN_POLICY", "contained_images=keep"}}).superseded_targets_sweep);
@@ -1841,6 +1845,71 @@ TEST_CASE("policy superseded_targets: sweep by default, keep selectable, said in
     CHECK(P::kEntries[26].default_mode == 0);
     CHECK(P::kEntries[26].alias.empty());
     CHECK(P::kEntries[26].parse_alias == nullptr);
+}
+
+TEST_CASE("policy macro_on_back: off by default, on and verify selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // video_core/macro_on_back.h: an experiment; off is today's path (the front runs every macro and drains for its reads).
+    CHECK(Resolve().macro_on_back == P::MacroOnBack::Off);
+    CHECK(Resolve().resolution.selected[27].origin == M::Origin::Default);
+    CHECK(Resolve().resolution.selected[27].mode == 0);
+    const std::string on_text = "experimental: experiment: eligible macros that read memory run on the back; the front "
+                                "waits only for the registers they may write; A/B against off owed; boundary: process)";
+    const std::string verify_text = "experimental: experiment: as on, and one call in four is checked against a dry run "
+                                    "on the front between two drains; differences are counted and logged; boundary: "
+                                    "process)";
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "macro_on_back=on"}});
+        CHECK(s.macro_on_back == P::MacroOnBack::On);
+        CHECK(s.superseded_targets_sweep);
+        CHECK(s.macro_memory_reads == P::MacroMemoryReads::Snapshot);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[27].origin == M::Origin::Policy);
+        CHECK(s.resolution.selected[27].mode == 1);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", superseded_targets=sweep (origin: default; " + superseded_sweep_text +
+                                      ", macro_on_back=on (origin: EDEN_POLICY; " + on_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "macro_on_back=verify"}});
+        CHECK(s.macro_on_back == P::MacroOnBack::Verify);
+        CHECK(s.resolution.selected[27].mode == 2);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(superseded_sweep_text +
+                                                             ", macro_on_back=verify (origin: EDEN_POLICY; " + verify_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "macro_on_back=off"}});
+        CHECK(s.macro_on_back == P::MacroOnBack::Off);
+        CHECK(s.resolution.selected[27].origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            superseded_sweep_text + ", macro_on_back=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    // Another entry's mode does not move this one, nor this one another.
+    CHECK(Resolve({{"EDEN_POLICY", "macro_memory_reads=drain"}}).macro_on_back == P::MacroOnBack::Off);
+    CHECK(Resolve({{"EDEN_POLICY", "superseded_targets=keep"}}).macro_on_back == P::MacroOnBack::Off);
+    CHECK(Resolve({{"EDEN_POLICY", "macro_on_back=on"}}).macro_memory_reads == P::MacroMemoryReads::Snapshot);
+    CHECK(Resolve({{"EDEN_POLICY", "macro_on_back=verify"}}).superseded_targets_sweep);
+    for (const char* raw : {"macro_on_back=On", "macro_on_back=", "macro_on_back=drain", "macro_on_back=1",
+                            "macro_on_back=on,macro_on_back=verify"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        // An invalid value keeps the default (off), with an error.
+        CHECK(s.macro_on_back == P::MacroOnBack::Off);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[27].name == "macro_on_back");
+    CHECK(P::kEntries[27].modes.size() == 3);
+    CHECK(P::kEntries[27].modes[0].name == "off");
+    CHECK(P::kEntries[27].modes[1].name == "on");
+    CHECK(P::kEntries[27].modes[2].name == "verify");
+    CHECK(P::kEntries[27].modes[0].classification == "compat");
+    CHECK(P::kEntries[27].modes[1].classification == "experimental");
+    CHECK(P::kEntries[27].modes[2].classification == "experimental");
+    CHECK(P::kEntries[27].default_mode == 0);
+    CHECK(P::kEntries[27].alias.empty());
+    CHECK(P::kEntries[27].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
