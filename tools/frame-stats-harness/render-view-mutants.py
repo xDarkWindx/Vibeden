@@ -35,6 +35,15 @@ MUTATIONS = {
     # PD2-E3-B1: a running HLE program's fields re-noted at each of its draws.
     "pack-at-draw-ignores-open-writer": ("    if (open_writer) {\n        note_open_writer(written);",
                                          "    if (false && open_writer) {\n        note_open_writer(written);"),
+    # E4a: the handle capture.
+    "capture-not-sealed": ("        sealed = true;\n    }\n    /// R: the captured word", "        sealed = false;\n    }\n    /// R: the captured word"),
+    "capture-duplicate-last": ("std::stable_sort(words.begin(), words.end(),", "std::sort(words.rbegin(), words.rend(),"),
+    "capture-read-memory": ("    if (use == CaptureUse::Read) {\n        result = CaptureResult::Hit;\n        return captured;",
+                            "    if (use == CaptureUse::Read) {\n        result = CaptureResult::Hit;\n        return read_memory();"),
+    "capture-compare-not-counted": ("result = memory == captured ? CaptureResult::Hit : CaptureResult::Differs;",
+                                    "result = CaptureResult::Hit; (void)captured;"),
+    "posting-line-no-read-ahead": ("\"; read ahead (declared leftover, process) \" + std::to_string(read_ahead)",
+                                   "\"; read ahead (declared leftover, process) \" + std::to_string(0 * read_ahead)"),
     # The view.
     "apply-flags-not-masked": ("flags = flags | (delta.raised & owners.Forwarded());", "flags = flags | (delta.raised & (owners.Forwarded() | delta.raised));"),
     "apply-words-skipped": ("            words[delta.pairs[i].index] = delta.pairs[i].value;", "            (void)i;"),

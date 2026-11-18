@@ -685,3 +685,17 @@ TEST_CASE("render pages stress: E stamps while R marks and asks (ThreadSanitizer
     r.join();
     CHECK(marks.WrittenAfter(999u << 12, 1, 0));
 }
+
+TEST_CASE("render view posting line: posted and lent draws by reason, the guard, the leftover", "[render-view]") {
+    V::CheckCounters counters;
+    counters.posted = 600;
+    counters.lends[static_cast<std::size_t>(V::LendReason::Indirect)] = 20;
+    counters.lends[static_cast<std::size_t>(V::LendReason::PipelineNotReady)] = 4;
+    counters.flushes_held = 2;
+    counters.played_failed = 0;
+    const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 2.0);
+    CHECK(line == "; posting (E4): draws posted 300/s, lent by reason: indirect 10/s, pipeline not ready 2/s; stream "
+                  "writes: caught R up 50/s, ahead of R 1000/s; R submissions held 1/s; posted draws not drawn 0/s; read "
+                  "ahead (declared leftover, process) 3; handle misses 0");
+    CHECK(V::FormatPosting(counters.Take(), 0, 0, 0, 2.0).find("lent by reason: none") != std::string::npos);
+}
