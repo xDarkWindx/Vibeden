@@ -324,6 +324,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Que opções do menu estão mortas, se anulam ou custam velocidade aqui? | `gpu_accuracy` só tem `Low` e `High`, e `High` desliga a divisão da GPU; `skip_cpu_inner_invalidation` e `frame_gen*` mortas; os `cpuopt_*` só valem em `Debugging` ou `Unsafe`; `use_reactive_flushing` tira a leitura direta de toda página em cache; `force_max_clock` roda uma thread de 16% de núcleo. | verificado (código, `4198f8c0`); custos: medido no perfil | `settings-audit.md` |
 | Que opções do menu mudam o FPS do Ocarina (sacada, referência 27)? | Todas as testadas pioram: `use_reactive_flushing` desligado 20 FPS e imagem estourada; `force_max_clock` desligado 24; `cpu_accuracy=Unsafe` 21; resolução 0,5x 23. | medido (usuário, 1 captura de cada, `8294e9bd`, ±1 FPS) | `settings-audit.md` 2 |
 | Partida de ~60 s mede o Zelda ou o DK num build novo? | Não: o quadro ainda cai (Zelda 111 → 63,5 → 53,2 ms por trecho de 10 s; DK 45,4 → 39,5 → 37,6) e o custo da trás por draw cai dentro da partida; o `perf_report` não avisa. Ficar 60 s parado. | medido (2 partidas) | `gpu-produced-data-plan.md` 15.63 |
+| Por que um header do `video_core` quebra só o build do `yuzu`? | O Qt define `emit`, `slots`, `signals`, `foreach` e `forever` como macros; header alcançado por TU do Qt que usa essas palavras como identificador é reescrito (`70b45c3`); `!emit(x)` compila calado. O `msvc-check` não vê: compila sem Qt. | verificado | `tools/msvc-check/README.md` "Qt keyword step" |
 
 ## Referências disponíveis
 

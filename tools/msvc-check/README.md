@@ -147,3 +147,49 @@ package installation, sanitizer or MSVC build. The warning map, changed-line fil
 unchanged consumers, template instantiation and partial/not-checked limitations remain
 explicit approximations; zero findings must not be presented as a proven MSVC build.
 Only the blocker and code touched by its correction were reviewed.
+
+## Qt keyword step: short design (planner, 2026-11-18; draft for one review round)
+
+**Problem (verified).** Qt 6.11.1 defines `emit` as nothing, `slots`/`signals` as access-specifier text
+(`qtmetamacros.h:43-52`) and `foreach`/`forever` as `Q_FOREACH`/`Q_FOREVER` (`qforeach.h:72-79`); the build defines none
+of `QT_NO_KEYWORDS`, `QT_NO_EMIT`, `QT_NO_FOREACH`, `QT_NO_SIGNALS_SLOTS_KEYWORDS` (the user's `cl.exe` line, 2026-11-18). Any
+project header that a Qt translation unit reaches and that uses one of these words as an identifier is rewritten by the
+preprocessor there. `af30715` made `macro_turing.h` reachable from `yuzu/render/performance_overlay.cpp`
+(`back_thread_stats.h` -> `macro_read_md.h` -> `macro_effects.h` -> `macro_turing.h`): MSVC broke on `read, , memory_read`
+(lines 95, 102), and line 289 `!emit(method, value)` would have compiled as a comma expression, silently. Fixed by `70b45c3`.
+The current check cannot see it: it compiles without Qt, and `macro_turing.h` had no changed line in `af30715`.
+
+**Mechanism: a lexical rule, no compile.** A word scan finds every case, including the silent ones a compiler accepts
+(`!emit(x)` becomes `!(x)` with no diagnostic), and needs no Qt headers.
+1. *Qt roots*: the directories under `src/` whose `CMakeLists.txt` links a `Qt6::` target (today `yuzu`, `qt_common`),
+   printed in the output. Their files are exempt: they use the keywords on purpose.
+2. *Reachable set*: from every `.cpp`/`.h` in the roots, follow `#include "..."` and `#include <...>`, resolved against the
+   including file's directory, then `src/`; unresolved names are system or third-party headers and are not followed.
+   Conditional includes are followed too (over-approximation, stated below).
+3. *Scan*: in each reachable file outside the roots, after blanking comments, string, character and raw string
+   literals, the whole words `emit`, `slots`, `signals`, `foreach`, `forever` are hits.
+4. *What is reported*: computed twice, at `<base>` (from `git show`) and on the working tree. A finding is a hit on a
+   changed line of a reachable file, or **any** hit in a file that is reachable now and was not at `<base>` (the
+   `af30715` case: no changed line in `macro_turing.h`). Text: `FINDING <file>:<line>: Qt keyword macro '<word>' (reached
+   from <root file> via <chain>)`. Hits already present at `<base>` in files reachable at `<base>` are printed as one
+   count line, not findings (the base built, or the user saw it break).
+5. Runs inside `run.sh` after the clang pass, same exit codes (a finding -> 1); the summary gains `N Qt-reachable file(s)
+   scanned`. A file that cannot be read is `failed` (exit 3), never skipped.
+
+**Does not change:** the clang pass, the warning map, the changed-line filter of the clang pass, `selftest.py`'s existing
+cases. Cost: about 2.5 s for the whole tree on the prototype (two scans, 580 reachable files).
+
+**Calibration (prototype, planner, 2026-11-18, one run each):** reachable files and hits over the whole set: `af30715~1`
+578 / 0; `af30715` 580 / 6 (`macro_turing.h:94,95,101,102,111,289`, the two newly reachable files being `macro_effects.h`
+and `macro_turing.h`); `70b45c3` and `4d3910d` 580 / 0. The prototype resolved only quoted includes; the project also has
+37 angle-bracket includes of its own headers (`<common/...>` 25, `<core/...>` 5, others), which step 2 follows.
+
+**Tests** (`selftest.py`, each must fail with the step removed): a changed line `int slots;` in a reachable header ->
+finding; the same in a header no root reaches -> none; a new include that makes an unchanged header with `emit(x)` reachable
+-> finding on that header; the words inside a comment, a string and a raw string -> none; a file in a Qt root using `emit`
+-> none; an unreadable reachable file -> `failed`, exit 3. Plus the calibration above with the final script.
+
+**Known approximations.** Over: an include under an `#if` not taken on Windows, or a header always included before any Qt
+header, is still counted reachable; the remedy is a rename, never an exemption list. Under: includes produced by macros,
+and Qt roots not declared through `Qt6::` in a `CMakeLists.txt`. What would bring it down: a real finding that MSVC
+builds (then the reachability rule is wrong and is narrowed with evidence), or a Qt TU outside the detected roots.
