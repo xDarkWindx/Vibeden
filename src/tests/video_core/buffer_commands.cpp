@@ -860,3 +860,23 @@ TEST_CASE("buffer commands PD2-E4-B4: a reused slot whose E half failed before i
     CHECK(runtime.stager.Detach(slot.Target(), runtime.executor));
     CHECK(slot.For(133).Commands().size() == 1);
 }
+
+TEST_CASE("buffer commands PD2-E1-D2: an End whose replay throws closes the scope; later sites record directly",
+          "[buffer-commands]") {
+    FakeScheduler scheduler;
+    Runtime runtime{scheduler, B::Mode::Staged};
+    runtime.Begin();
+    runtime.Site(Sample(B::Kind::FillWhole, 1));
+    struct Throwing : Runtime::Executor {
+        void FillWhole(u64) {
+            throw std::runtime_error{"device lost"};
+        }
+    } throwing{{scheduler, runtime}};
+    CHECK_THROWS(runtime.stager.End(throwing));
+    CHECK_FALSE(runtime.stager.Open());
+    CHECK_FALSE(runtime.stager.Pending());
+    const std::size_t before = scheduler.recorded.Log().size();
+    runtime.Site(Sample(B::Kind::IndexBind, 2)); // outside a draw: recorded directly, not into a packet
+    CHECK(scheduler.recorded.Log().size() > before);
+    CHECK_FALSE(runtime.stager.Pending());
+}

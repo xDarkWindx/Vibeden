@@ -25,6 +25,9 @@ TEST = ROOT / "src/tests/video_core/buffer_commands.cpp"
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
+    # PD2-E1-D2: End closes the scope before its replay.
+    "end-closes-after-replay": ("        open = false;\n        ReplayResult result = Replay(executor);",
+                                "        ReplayResult result = Replay(executor);\n        open = false;"),
     # PD2-E4-B4: a slot exposes only its own packet's commands.
     "slot-begin-keeps-commands": ("        packet.Clear();\n        generation = number;", "        generation = number;"),
     "slot-for-ignores-generation": ("return generation == number && detached ? packet : empty;", "(void)number; return detached ? packet : empty;"),

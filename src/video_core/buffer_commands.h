@@ -753,8 +753,10 @@ public:
         if (!open) {
             return {};
         }
-        ReplayResult result = Replay(executor);
+        // PD2-E1-D2: closed before the replay, so that a replay that throws leaves no open scope behind it (a later Emit
+        // outside the draw would join the packet).
         open = false;
+        ReplayResult result = Replay(executor);
         if (counting && staged_in_scope) {
             ++stats.scopes_staged;
         }
