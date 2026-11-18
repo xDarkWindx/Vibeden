@@ -710,6 +710,11 @@ public:
     [[nodiscard]] std::uint64_t Cap() const {
         return cap.load(std::memory_order_acquire);
     }
+    /// E, at a caught-up moment before it stamps ticks for a posted draw: the first call arms the cap (until then Free is
+    /// the device's own answer). `current` is the open tick then, as in Publish.
+    void Arm(std::uint64_t current) {
+        Publish(current);
+    }
     /// E: whether a tick it stamped is complete. `complete(tick)` is the device's own answer.
     template <class Complete>
     [[nodiscard]] bool Free(std::uint64_t tick, Complete&& complete) const {
@@ -719,6 +724,12 @@ public:
             return true;
         }
         const std::uint64_t c = Cap();
+        if (c == 0) {
+            // Not armed: nothing was ever posted, every stamp so far is E's own recording (Arm comes before the first
+            // post's stamps). The device's answer holds; without it nothing stamped at startup is ever free (a retire
+            // loop that waits and drains would spin, fences would not signal, staging would only grow).
+            return complete(tick);
+        }
         return tick < c && complete(c);
     }
 

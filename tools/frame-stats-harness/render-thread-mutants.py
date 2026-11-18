@@ -82,6 +82,9 @@ MUTATIONS = {
     "capped-moves-back": ("while (current > seen && !cap.compare_exchange_weak", "while (current != seen && !cap.compare_exchange_weak"),
     # PD2-E4-B2 (third round): the lock marker.
     "lock-mark-not-counted": ("        ++depth;\n", ""),
+    # Startup under render_thread=on: unarmed completion is the device's; Arm publishes.
+    "unarmed-capped": ("        if (c == 0) {\n            // Not armed", "        if (false) {\n            // Not armed"),
+    "arm-no-publish": ("    void Arm(std::uint64_t current) {\n        Publish(current);", "    void Arm(std::uint64_t current) {\n        (void)current;"),
     # PD2-E4-B3 (fourth round): R's cap only after the replay or in a lent body.
     "cap-before-replay": ("        return playing && replay_done && nothing_posted_after;", "        return playing && nothing_posted_after;"),
     "cap-lent-not-restored": ("        ~LentBody() {\n            lent = before;", "        ~LentBody() {\n            (void)before;"),

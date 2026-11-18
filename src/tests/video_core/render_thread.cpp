@@ -794,3 +794,22 @@ TEST_CASE("render thread PD2-E4-B3: a Finish on the last posted packet before it
     }
     CHECK_FALSE(R::RenderCap::MayPublish(false, true)); // restored on exit
 }
+
+TEST_CASE("render thread startup: before the first post completion is the device's; the first caught-up post arms the cap",
+          "[render-thread][capped-startup]") {
+    // Startup under render_thread=on: nothing posted, no cap. A retire loop (Wait(oldest) then drain by IsFree) must see
+    // a completed tick as free, or it never ends; fences polled by IsFree must signal.
+    R::CappedTicks ticks;
+    std::uint64_t completed = 0;
+    const auto complete = [&](std::uint64_t tick) { return completed >= tick; };
+    CHECK_FALSE(ticks.Free(3, complete)); // not completed yet
+    completed = 3;
+    CHECK(ticks.Free(3, complete)); // unarmed: the device's answer
+    // E's first post: caught up, before its stamps, the open tick 5 arms the cap.
+    ticks.Arm(5);
+    CHECK(ticks.Cap() == 5);
+    CHECK_FALSE(ticks.Free(4, complete)); // armed: tick 4 is free once the cap (5) completed
+    completed = 5;
+    CHECK(ticks.Free(4, complete));
+    CHECK_FALSE(ticks.Free(5, complete)); // stamped in the arming tick: waits for a later cap
+}

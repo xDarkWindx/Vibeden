@@ -1406,6 +1406,11 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
         RV::CheckCounters::Add(RV::checks.room_catch_ups, 1);
         CatchUpRender();
     }
+    // PD2-E4-B3: a caught-up moment before E stamps for this draw (R played every packet, E not preparing yet): the cap
+    // moves to the open tick. The first one arms the cap: until then completion is the device's (startup).
+    if (render_thread->CaughtUp()) {
+        capped_ticks.Arm(scheduler.CurrentTick());
+    }
     // PD2-E4-B3: from here to the post E stamps ticks (staging, buffers) for this draw: no submission meanwhile.
     submit_gate.BeginPrepare();
     struct PrepareScope {
