@@ -1,0 +1,535 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// docs/draw-path-plan.md 29 (PD-2 E3): video_core/render_view.h, the render thread's register view, its deltas, the lend
+// reasons, the packet-tick lifetime rule and the drains' played position. Run by tools/frame-stats-harness (-O2,
+// ThreadSanitizer, ASan+UBSan) and its render-view-mutants.py.
+
+#include <array>
+#include <atomic>
+#include <bitset>
+#include <cstdint>
+#include <deque>
+#include <random>
+#include <thread>
+#include <vector>
+#include <catch2/catch_test_macros.hpp>
+#include "video_core/render_thread.h"
+#include "video_core/render_view.h"
+
+namespace {
+namespace V = VideoCommon::RenderView;
+namespace R = VideoCommon::RenderThread;
+
+constexpr std::size_t kWords = 300;
+constexpr std::size_t kPairs = 32;
+using Table = std::array<std::uint8_t, kWords>;
+using Tables = std::array<Table, 2>;
+
+/// A small engine: words, flags (std::bitset as Maxwell3D's), two dirty tables, the write funnel noting the written words.
+struct Engine {
+    std::array<V::Word, kWords> words{};
+    std::bitset<256> flags;
+    Tables tables{};
+    V::WrittenWords<kWords>* tracker{};
+
+    void Write(std::uint32_t method, V::Word value) {
+        words[method] = value;
+        if (tracker != nullptr) {
+            tracker->Note(method);
+        }
+        for (const Table& table : tables) {
+            flags[table[method]] = true;
+        }
+    }
+    [[nodiscard]] V::FlagMask Flags() const {
+        return V::FlagMask::From(flags);
+    }
+};
+
+/// Flags 1..19 R only, 20..23 both, 24..31 E. Table 0 maps word i to flag 1 + i % 31, table 1 to 0 (null) or 20 + i % 4.
+Tables MakeTables() {
+    Tables tables{};
+    for (std::size_t i = 0; i < kWords; ++i) {
+        tables[0][i] = static_cast<std::uint8_t>(1 + i % 31);
+        tables[1][i] = static_cast<std::uint8_t>(i % 3 == 0 ? 0 : 20 + i % 4);
+    }
+    return tables;
+}
+V::FlagOwnership MakeOwners() {
+    V::FlagOwnership owners;
+    for (std::size_t f = 1; f < 20; ++f) {
+        owners.Assign(f, V::FlagOwner::R);
+    }
+    for (std::size_t f = 20; f < 24; ++f) {
+        owners.Assign(f, V::FlagOwner::Both);
+    }
+    for (std::size_t f = 24; f < 32; ++f) {
+        owners.Assign(f, V::FlagOwner::E);
+    }
+    return owners;
+}
+
+} // namespace
+
+TEST_CASE("render view flag mask: set, test, operators, first, count, from a bitset", "[render-view]") {
+    V::FlagMask a;
+    CHECK(a.None());
+    CHECK(a.First() == V::FlagMask::kFlags);
+    a.Set(3);
+    a.Set(64);
+    a.Set(255);
+    CHECK(a.Test(3));
+    CHECK(a.Test(64));
+    CHECK(a.Test(255));
+    CHECK_FALSE(a.Test(4));
+    CHECK(a.Count() == 3);
+    CHECK(a.First() == 3);
+    V::FlagMask b;
+    b.Set(64);
+    b.Set(7);
+    CHECK((a & b).Count() == 1);
+    CHECK((a | b).Count() == 4);
+    CHECK((a ^ b).Count() == 3);
+    CHECK(a.Without(b).Count() == 2);
+    std::bitset<256> bits;
+    bits[3] = bits[64] = bits[255] = true;
+    CHECK(V::FlagMask::From(bits) == a);
+}
+
+TEST_CASE("render view written words: notes once, visits in order, clears, counts out of range", "[render-view]") {
+    V::WrittenWords<130> written;
+    written.Note(129);
+    written.Note(5);
+    written.Note(5);
+    written.Note(64);
+    written.Note(130); // past the file
+    CHECK(written.Count() == 3);
+    CHECK(written.out_of_range == 1);
+    CHECK(written.Test(64));
+    CHECK_FALSE(written.Test(63));
+    std::vector<std::uint32_t> seen;
+    written.ForEach([&](std::uint32_t i) { seen.push_back(i); });
+    CHECK(seen == std::vector<std::uint32_t>{5, 64, 129});
+    written.Clear();
+    CHECK(written.Count() == 0);
+    CHECK_FALSE(written.Test(5));
+}
+
+TEST_CASE("render view pack: pairs of the written words, flags of their writes, overflow asks for a seed",
+          "[render-view]") {
+    const Tables tables = MakeTables();
+    V::WrittenWords<kWords> written;
+    std::array<V::Word, kWords> words{};
+    words[7] = 70;
+    words[9] = 90;
+    written.Note(9);
+    written.Note(7);
+    V::Delta<kPairs> delta;
+    V::Pack(written, words.data(), tables, false, delta);
+    REQUIRE(delta.count == 2);
+    CHECK(delta.pairs[0].index == 7);
+    CHECK(delta.pairs[0].value == 70);
+    CHECK(delta.pairs[1].index == 9);
+    CHECK_FALSE(delta.seed);
+    CHECK_FALSE(delta.overflow);
+    CHECK(delta.raised.Test(1 + 7 % 31));
+    CHECK(delta.raised.Test(20 + 7 % 4)); // 7 % 3 != 0: table 1 raises
+    CHECK(delta.raised.Test(1 + 9 % 31));
+    CHECK_FALSE(delta.raised.Test(20 + 9 % 4)); // 9 % 3 == 0: the null entry, nothing
+    CHECK_FALSE(delta.raised.Test(0));
+    CHECK(written.Count() == 0);
+    // An unchanged value written again is sent again (its flags are raised as the engine raises them).
+    written.Note(7);
+    V::Pack(written, words.data(), tables, true, delta);
+    CHECK(delta.count == 1);
+    CHECK(delta.seed);
+    for (std::uint32_t i = 0; i <= kPairs; ++i) {
+        written.Note(i);
+    }
+    V::Pack(written, words.data(), tables, false, delta);
+    CHECK(delta.overflow);
+    CHECK(delta.seed);
+    CHECK(delta.count == 0);
+    CHECK(delta.raised.Test(1 + kPairs % 31));
+}
+
+TEST_CASE("render view: seed, apply, compare words and R flags, take flags after a lent draw", "[render-view]") {
+    const V::FlagOwnership owners = MakeOwners();
+    Engine engine;
+    engine.tables = MakeTables();
+    V::WrittenWords<kWords> written;
+    engine.tracker = &written;
+    engine.Write(10, 1);
+    V::View<kWords> view;
+    CHECK_FALSE(view.Seeded());
+    view.Seed(engine.words.data(), engine.Flags(), owners);
+    CHECK(view.Seeded());
+    CHECK(view.seeds == 1);
+    CHECK(view.Flags() == (engine.Flags() & owners.Forwarded()));
+    written.Clear();
+    engine.Write(11, 5);
+    engine.Write(250, 6);
+    V::Delta<kPairs> delta;
+    V::Pack(written, engine.words.data(), engine.tables, false, delta);
+    view.Apply(delta, owners);
+    CHECK(view.CompareWords(engine.words.data()).count == 0);
+    CHECK(view.CompareFlags(engine.Flags(), owners).None());
+    // A writer outside the funnel: the word differs, first index and both values named.
+    engine.words[42] = 99;
+    const V::WordDiff diff = view.CompareWords(engine.words.data());
+    CHECK(diff.count == 1);
+    CHECK(diff.first == 42);
+    CHECK(diff.view == 0);
+    CHECK(diff.engine == 99);
+    // A consumer of an R flag on E: the flag differs; an E flag cleared on E does not count.
+    engine.flags[1 + 11 % 31] = false;
+    engine.flags[24] = !engine.flags[24];
+    const V::FlagMask flag_diff = view.CompareFlags(engine.Flags(), owners);
+    CHECK(flag_diff.Count() == 1);
+    CHECK(flag_diff.First() == 1 + 11 % 31);
+    // After the lent draw, the view takes what the draw left.
+    view.TakeFlags(engine.Flags(), owners);
+    CHECK(view.CompareFlags(engine.Flags(), owners).None());
+    CHECK(view.Exchange(1 + 250 % 31));
+    CHECK_FALSE(view.Exchange(1 + 250 % 31));
+    view.Unseed();
+    CHECK_FALSE(view.Seeded());
+}
+
+TEST_CASE("render view move: R-only flags leave E's engine, shared ones stay, both go to R", "[render-view]") {
+    const V::FlagOwnership owners = MakeOwners();
+    V::FlagMask engine;
+    engine.Set(2);  // R
+    engine.Set(21); // both
+    engine.Set(25); // E
+    const V::FlagMask moved = V::MoveForwarded(engine, owners);
+    CHECK(moved.Test(2));
+    CHECK(moved.Test(21));
+    CHECK_FALSE(moved.Test(25));
+    CHECK_FALSE(engine.Test(2));
+    CHECK(engine.Test(21));
+    CHECK(engine.Test(25));
+}
+
+TEST_CASE("render view lend reasons: the first that applies, in order; posted only when nothing does", "[render-view]") {
+    V::DrawFacts f;
+    f.posting = true;
+    f.view_seeded = true;
+    f.pipeline_ready = true;
+    CHECK(V::Classify(f) == V::LendReason::Posted);
+    CHECK(V::ClassifyKind(f) == V::LendReason::Posted);
+    struct Step {
+        void (*set)(V::DrawFacts&);
+        V::LendReason reason;
+    };
+    // From the last reason to the first: each one set on top of the later ones wins.
+    const std::array<Step, 13> steps{{
+        {[](V::DrawFacts& d) { d.guest_read = true; }, V::LendReason::GuestRead},
+        {[](V::DrawFacts& d) { d.transform_feedback = true; }, V::LendReason::TransformFeedback},
+        {[](V::DrawFacts& d) { d.condition = true; }, V::LendReason::Condition},
+        {[](V::DrawFacts& d) { d.texel_buffers = true; }, V::LendReason::TexelBuffers},
+        {[](V::DrawFacts& d) { d.mesh = true; }, V::LendReason::Mesh},
+        {[](V::DrawFacts& d) { d.pipeline_ready = false; }, V::LendReason::PipelineNotReady},
+        {[](V::DrawFacts& d) { d.inline_index = true; }, V::LendReason::InlineIndex},
+        {[](V::DrawFacts& d) { d.kind = V::DrawKind::Indirect; }, V::LendReason::Indirect},
+        {[](V::DrawFacts& d) { d.kind = V::DrawKind::Texture; }, V::LendReason::DrawTexture},
+        {[](V::DrawFacts& d) { d.diagnostic = true; }, V::LendReason::Diagnostic},
+        {[](V::DrawFacts& d) { d.verify_due = true; }, V::LendReason::Verify},
+        {[](V::DrawFacts& d) { d.view_seeded = false; }, V::LendReason::NotSeeded},
+        {[](V::DrawFacts& d) { d.posting = false; }, V::LendReason::ModeLent},
+    }};
+    for (const Step& step : steps) {
+        step.set(f);
+        CHECK(V::Classify(f) == step.reason);
+    }
+    // The forecast ignores the policy, the view and verify.
+    CHECK(V::ClassifyKind(f) == V::LendReason::Diagnostic);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(V::LendReason::Count); ++i) {
+        CHECK(std::string{V::LendReasonName(static_cast<V::LendReason>(i))} != "?");
+    }
+}
+
+TEST_CASE("render view packet ticks: free only once the tick R recorded the packet in completed", "[render-view]") {
+    V::PacketTicks ticks;
+    CHECK_FALSE(ticks.Free(1, 100)); // not recorded yet: never free, whatever completed
+    REQUIRE(ticks.NoteRecorded(1, 10));
+    REQUIRE(ticks.NoteRecorded(2, 10));
+    REQUIRE(ticks.NoteRecorded(3, 11));
+    CHECK_FALSE(ticks.Free(1, 9));
+    CHECK(ticks.CompletedPacket(9) == 0);
+    CHECK(ticks.Free(2, 10));
+    CHECK_FALSE(ticks.Free(3, 10));
+    CHECK(ticks.Free(3, 11));
+    CHECK_FALSE(ticks.Free(4, 1000)); // R is behind: E's stamp past R's last recording
+    CHECK_FALSE(ticks.NoteRecorded(3, 12)); // a packet twice
+    CHECK_FALSE(ticks.NoteRecorded(4, 10)); // a tick going back
+    CHECK(ticks.order_errors == 2);
+    REQUIRE(ticks.NoteRecorded(4, 12));
+    CHECK(ticks.Free(4, 12));
+}
+
+TEST_CASE("render view played position: min of E's consumed and the entry of R's oldest unplayed packet",
+          "[render-view]") {
+    V::PostedEntries entries;
+    CHECK(entries.PlayedPosition(50, 0) == 50); // nothing posted: E's position
+    entries.Note(1, 10);
+    entries.Note(2, 10);
+    entries.Note(3, 20);
+    CHECK(entries.PlayedPosition(30, 0) == 10);
+    CHECK(entries.PlayedPosition(5, 0) == 5); // E itself behind the oldest mark
+    CHECK(entries.PlayedPosition(30, 2) == 20);
+    CHECK(entries.Pending() == 1);
+    CHECK(entries.PlayedPosition(30, 3) == 30);
+    CHECK(entries.Pending() == 0);
+}
+
+namespace {
+/// What a draw recorded, in both executors: the words it saw and the forwarded flags it consumed.
+struct Recorded {
+    std::uint64_t draw;
+    std::array<V::Word, kWords> words;
+    V::FlagMask consumed;
+    bool operator==(const Recorded&) const = default;
+};
+/// A posted packet of the model: the delta and, for the check, the engine's words at the draw.
+struct ModelPacket {
+    std::uint64_t draw{};
+    V::Delta<kPairs> delta;
+    bool seed_words{};
+    std::array<V::Word, kWords> seed{};
+};
+} // namespace
+
+TEST_CASE("render view model: posted deltas with a lagging R record what one thread records (random interleavings)",
+          "[render-view]") {
+    const V::FlagOwnership owners = MakeOwners();
+    const V::FlagMask forwarded = owners.Forwarded();
+    for (std::uint32_t seed = 1; seed <= 40; ++seed) {
+        std::mt19937 random{seed};
+        const auto chance = [&](unsigned percent) { return random() % 100 < percent; };
+        // Reference: one thread, two channels' engines, the draw consumes the forwarded flags on the engine.
+        std::array<Engine, 2> ref;
+        // E + R: E's engines (tracked), R's view, a queue of posted packets R plays with a random lag.
+        std::array<Engine, 2> e;
+        for (auto* set : {&ref, &e}) {
+            for (Engine& engine : *set) {
+                engine.tables = MakeTables();
+            }
+        }
+        V::WrittenWords<kWords> written;
+        std::size_t ref_bound = 0;
+        std::size_t e_bound = 0;
+        e[0].tracker = &written;
+        V::View<kWords> view;
+        bool need_seed = true;
+        std::deque<ModelPacket> queue;
+        std::vector<Recorded> ref_out;
+        std::vector<Recorded> er_out;
+        std::uint64_t draws = 0;
+        const auto play_one = [&] {
+            ModelPacket& p = queue.front();
+            if (p.seed_words) {
+                view.SeedWords(p.seed.data());
+            }
+            view.Apply(p.delta, owners);
+            V::FlagMask consumed;
+            for (std::size_t f = 0; f < V::FlagMask::kFlags; ++f) {
+                if (forwarded.Test(f) && view.Exchange(f)) {
+                    consumed.Set(f);
+                }
+            }
+            Recorded rec{p.draw, {}, consumed};
+            for (std::uint32_t i = 0; i < kWords; ++i) {
+                rec.words[i] = view.Read(i);
+            }
+            er_out.push_back(rec);
+            queue.pop_front();
+        };
+        const auto catch_up = [&] {
+            while (!queue.empty()) {
+                play_one();
+            }
+        };
+        for (int op = 0; op < 400; ++op) {
+            const unsigned what = random() % 100;
+            if (what < 55) {
+                // A register write (random word, often an unchanged value).
+                const std::uint32_t method = random() % kWords;
+                const V::Word value = chance(30) ? ref[ref_bound].words[method] : random() % 8;
+                ref[ref_bound].Write(method, value);
+                e[e_bound].Write(method, value);
+            } else if (what < 80) {
+                // A draw.
+                ++draws;
+                Recorded rec{draws, ref[ref_bound].words, ref[ref_bound].Flags() & forwarded};
+                for (std::size_t f = 0; f < V::FlagMask::kFlags; ++f) {
+                    if (forwarded.Test(f)) {
+                        ref[ref_bound].flags[f] = false;
+                    }
+                }
+                ref_out.push_back(rec);
+                ModelPacket packet;
+                packet.draw = draws;
+                V::Pack(written, e[e_bound].words.data(), e[e_bound].tables, need_seed, packet.delta);
+                if (packet.delta.seed) {
+                    // A seed is made while E is parked: R catches up, then copies the still engine.
+                    catch_up();
+                    packet.seed_words = true;
+                    packet.seed = e[e_bound].words;
+                    need_seed = false;
+                }
+                V::FlagMask engine_flags = e[e_bound].Flags();
+                const V::FlagMask moved = V::MoveForwarded(engine_flags, owners);
+                // E4: the flags R gets are the move alone (the funnel set them on E's engine). The table-derived raises are E3's
+                // prediction of the engine (lent draws); sent here they would replay a raise a catch-up entry consumed.
+                packet.delta.raised = moved;
+                // E consumes its copy of the shared flags (its own reader, the pipeline lookup) and keeps nothing of R's.
+                for (std::size_t f = 0; f < V::FlagMask::kFlags; ++f) {
+                    if (forwarded.Test(f)) {
+                        e[e_bound].flags[f] = false;
+                    }
+                }
+                queue.push_back(packet);
+            } else if (what < 88) {
+                // A non-register raise on E (an invalidation of R's state): the next packet moves it.
+                const std::size_t flag = 1 + random() % 23;
+                ref[ref_bound].flags[flag] = true;
+                e[e_bound].flags[flag] = true;
+            } else if (what < 95) {
+                // A catch-up entry consuming some R flags on E's engine (a clear): R plays everything first; the view's
+                // flags go to the engine, the entry runs, the view takes them back (the reference's BeforeLent/AfterLent).
+                const std::size_t flag = 1 + random() % 19;
+                ref[ref_bound].flags[flag] = false;
+                catch_up();
+                V::FlagMask engine_flags = e[e_bound].Flags().Without(forwarded) | view.Flags();
+                // Pending raises on E not packed yet stay on E for the next packet's move.
+                engine_flags = engine_flags | (e[e_bound].Flags() & forwarded);
+                for (std::size_t f = 0; f < V::FlagMask::kFlags; ++f) {
+                    e[e_bound].flags[f] = engine_flags.Test(f);
+                }
+                e[e_bound].flags[flag] = false;
+                view.TakeFlags(e[e_bound].Flags(), owners);
+                // The engine keeps no R-only flag: they live in the view (E's shared copies stay).
+                for (std::size_t f = 0; f < V::FlagMask::kFlags; ++f) {
+                    if (owners.r_only.Test(f)) {
+                        e[e_bound].flags[f] = false;
+                    }
+                }
+            } else {
+                // A channel bind: the other engine; its state is invalidated (every forwarded flag set) and the view is
+                // seeded at the next packet.
+                ref_bound ^= 1;
+                e[e_bound].tracker = nullptr;
+                e_bound ^= 1;
+                e[e_bound].tracker = &written;
+                written.Clear();
+                for (std::size_t f = 0; f < V::FlagMask::kFlags; ++f) {
+                    if (forwarded.Test(f)) {
+                        ref[ref_bound].flags[f] = true;
+                        e[e_bound].flags[f] = true;
+                    }
+                }
+                need_seed = true;
+            }
+            // R plays a random number of packets (it lags E by up to the queue).
+            for (unsigned n = random() % 3; n != 0 && !queue.empty(); --n) {
+                play_one();
+            }
+        }
+        catch_up();
+        INFO("seed " << seed);
+        CHECK(view.Seeded());
+        REQUIRE(ref_out.size() == er_out.size());
+        for (std::size_t i = 0; i < ref_out.size(); ++i) {
+            INFO("draw " << i);
+            CHECK(ref_out[i].words == er_out[i].words);
+            CHECK(ref_out[i].consumed == er_out[i].consumed);
+        }
+    }
+}
+
+TEST_CASE("render view stress: E posts deltas through the real channel while R applies them (full ring, drain, stop)",
+          "[render-view]") {
+    const V::FlagOwnership owners = MakeOwners();
+    Engine engine;
+    engine.tables = MakeTables();
+    V::WrittenWords<kWords> written;
+    engine.tracker = &written;
+    constexpr std::size_t kSlots = 8;
+    struct Slot {
+        V::Delta<kPairs> delta;
+        std::array<V::Word, kWords> expect{};
+    };
+    std::array<Slot, kSlots> slots{};
+    struct Ctx {
+        V::View<kWords>* view;
+        const V::FlagOwnership* owners;
+        std::atomic<std::uint64_t> bad{0};
+        std::atomic<std::uint64_t> played{0};
+    };
+    V::View<kWords> view;
+    view.SeedWords(engine.words.data());
+    Ctx ctx{&view, &owners};
+    R::Counters counters;
+    R::Channel<kSlots> channel{counters, nullptr, 64};
+    channel.Start();
+    std::mt19937 random{7};
+    constexpr int kDraws = 5000;
+    for (int draw = 0; draw < kDraws; ++draw) {
+        for (unsigned w = random() % 6; w != 0; --w) {
+            engine.Write(random() % kWords, random());
+        }
+        // The slot of packet n is (n - 1) % kSlots: before writing it, R must have played packet n - kSlots.
+        const std::uint64_t number = channel.Posted() + 1;
+        (void)channel.WaitPlayed(number > kSlots ? number - kSlots : 0);
+        Slot& slot = slots[(number - 1) % kSlots];
+        V::Pack(written, engine.words.data(), engine.tables, false, slot.delta);
+        slot.expect = engine.words;
+        struct Arg {
+            Ctx* ctx;
+            Slot* slot;
+        };
+        static_assert(sizeof(Arg) <= sizeof(void*) * 2);
+        // The argument must outlive the post: the slot itself carries the context pointer through a static table.
+        static thread_local std::array<Arg, kSlots> args{};
+        args[(number - 1) % kSlots] = Arg{&ctx, &slot};
+        const std::uint64_t posted = channel.Post(
+            [](void* p) {
+                const Arg& a = *static_cast<Arg*>(p);
+                a.ctx->view->Apply(a.slot->delta, *a.ctx->owners);
+                if (a.ctx->view->CompareWords(a.slot->expect.data()).count != 0) {
+                    a.ctx->bad.fetch_add(1, std::memory_order_relaxed);
+                }
+                a.ctx->played.fetch_add(1, std::memory_order_relaxed);
+            },
+            &args[(number - 1) % kSlots]);
+        REQUIRE(posted == number);
+        if (draw % 1000 == 999) {
+            channel.Drain();
+            CHECK(view.CompareWords(engine.words.data()).count == 0);
+        }
+    }
+    channel.Stop();
+    CHECK(ctx.played.load() == kDraws);
+    CHECK(ctx.bad.load() == 0);
+    CHECK(view.CompareWords(engine.words.data()).count == 0);
+}
+
+TEST_CASE("render view checks line: names, forecast per second, must-be-0 totals", "[render-view]") {
+    V::CheckCounters counters;
+    counters.compared = 200;
+    counters.seeds = 2;
+    counters.resyncs = 4;
+    counters.pairs = 1000;
+    counters.word_diffs = 1;
+    counters.forecast[static_cast<std::size_t>(V::LendReason::Posted)] = 150;
+    counters.forecast[static_cast<std::size_t>(V::LendReason::Indirect)] = 50;
+    const std::string line = V::FormatChecks(counters.Take(), 2.0);
+    CHECK(line == "; view (E3): compared 100/s, seeds 1/s, flags taken after an entry 2/s, pairs per draw 5.0; view "
+                  "checks (must be 0, process): words 1, R flags 0, R behind at an entry 0, notes out of range 0; E4 "
+                  "forecast per second: posted 75/s indirect 25/s");
+    const V::CheckSnapshot again = counters.Take();
+    CHECK(again.compared == 0);   // a window count: taken
+    CHECK(again.word_diffs == 1); // a process total: kept
+}

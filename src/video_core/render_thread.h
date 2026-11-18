@@ -140,6 +140,8 @@ struct Counters {
     std::atomic<std::uint64_t> r_slept{};           ///< R's waits that ended in a sleep
     std::atomic<std::uint64_t> e_slept{};           ///< E's parks that ended in a sleep
     std::atomic<std::uint64_t> high_water{};        ///< most packets in the ring at a post, this window
+    std::atomic<std::uint64_t> ring_full{};         ///< posts that waited for R to take a packet (the ring was full)
+    std::atomic<std::uint64_t> catch_up_waits{};    ///< WaitPlayed calls that found R behind (E waited for R)
     std::atomic<std::uint64_t> errors{};            ///< exceptions thrown on R and rethrown on E
     std::atomic<std::uint64_t> errors_dropped{};    ///< exceptions of posted packets past the first kept (logged by E)
     // Owner checks (render_thread=verify), process totals: never taken, the alarm.
@@ -152,7 +154,7 @@ struct Counters {
         Mode mode{Mode::Off};
         bool refused_parallel{};
         std::uint64_t lent{}, posted{}, in_place{}, hop_in{}, hop_out{}, play{}, r_busy{}, r_idle{}, r_slept{}, e_slept{},
-            high_water{}, errors{}, errors_dropped{};
+            high_water{}, ring_full{}, catch_up_waits{}, errors{}, errors_dropped{};
         std::uint64_t owner_on_e{}, owner_on_r{}, owner_third{}, draws_off_render{};
         [[nodiscard]] std::uint64_t OwnerProblems() const {
             return owner_on_e + owner_on_r + owner_third + draws_off_render;
@@ -175,6 +177,8 @@ struct Counters {
         s.r_slept = take(r_slept);
         s.e_slept = take(e_slept);
         s.high_water = take(high_water);
+        s.ring_full = take(ring_full);
+        s.catch_up_waits = take(catch_up_waits);
         s.errors = take(errors);
         s.errors_dropped = take(errors_dropped);
         s.owner_on_e = owner_on_e.load(std::memory_order_relaxed);
@@ -250,6 +254,10 @@ public:
     [[nodiscard]] bool Running() const {
         return running.load(std::memory_order_acquire);
     }
+    /// Whether the calling thread lent or posted to this channel (E; false before its first lend or post).
+    [[nodiscard]] bool OnLender() const {
+        return Detail::lender_of == this;
+    }
     /// Whether the calling thread is this channel's R.
     [[nodiscard]] bool OnRender() const {
         return Detail::render_of == this;
@@ -303,6 +311,21 @@ public:
         }
         return Push(function, argument);
     }
+    /// E: waits until R played packet `number` (a catch-up before E touches what R owns, or room for a payload slot of a
+    /// posted packet). Returns whether it had to wait (counted). Does not rethrow: the next Lend or Drain does.
+    bool WaitPlayed(std::uint64_t number) {
+        if (number == 0 || !Running() || played.load(std::memory_order_acquire) >= number) {
+            return false;
+        }
+        Detail::Add(counters.catch_up_waits, 1);
+        Park(number);
+        return true;
+    }
+    /// Whether R played everything E posted (E only).
+    [[nodiscard]] bool CaughtUp() const {
+        return played.load(std::memory_order_acquire) >= next_number;
+    }
+
     /// E: waits until every posted packet is played; rethrows a kept exception.
     void Drain() {
         if (next_number != 0 && Running()) {
@@ -327,9 +350,12 @@ private:
     std::uint64_t Push(void (*function)(void*), void* argument) {
         const std::uint64_t number = ++next_number;
         const Packet packet{number, function, argument, clock != nullptr ? clock() : 0};
-        while (!ring.TryPush(packet)) {
+        if (!ring.TryPush(packet)) {
             // Full (only with Post): wait for R to take one.
-            Park(number - Capacity);
+            Detail::Add(counters.ring_full, 1);
+            do {
+                Park(number - Capacity);
+            } while (!ring.TryPush(packet));
         }
         if (clock != nullptr) {
             const std::uint64_t size = ring.Size();
@@ -546,7 +572,8 @@ private:
            "; us per lent draw: post to R start " + us_per_lent(s.hop_in) + ", R running " + us_per_lent(s.play) +
            ", R end to E resumed " + us_per_lent(s.hop_out) + "; R busy " + percent(s.r_busy) + ", idle " +
            percent(s.r_idle) + ", R slept " + per_second(s.r_slept) + ", E slept " + per_second(s.e_slept) +
-           "; ring high-water " + std::to_string(s.high_water) + " of " + std::to_string(capacity) +
+           "; ring high-water " + std::to_string(s.high_water) + " of " + std::to_string(capacity) + ", full " +
+           per_second(s.ring_full) + ", E caught R up " + per_second(s.catch_up_waits) +
            "; exceptions rethrown on E " + std::to_string(s.errors) + ", dropped " + std::to_string(s.errors_dropped) +
            "; owner checks (must be 0, process): on E " + std::to_string(s.owner_on_e) + ", on R " +
            std::to_string(s.owner_on_r) + ", third thread " + std::to_string(s.owner_third) + ", draws off R " +

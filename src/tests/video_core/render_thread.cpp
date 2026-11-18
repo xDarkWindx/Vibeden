@@ -7,6 +7,7 @@
 // Every case declares the Channel last, so that its destructor (Stop) runs while what the packets touch is still alive.
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -354,10 +355,12 @@ TEST_CASE("render thread line: the counters by name", "[render-thread]") {
     counters.r_idle.store(600'000);
     counters.high_water.store(1);
     counters.owner_on_e.store(0);
+    // ring_full and catch_up_waits: "full 0/s, E caught R up 0/s" below; their counting is the WaitPlayed case.
     const std::string line = R::FormatLine(counters.Take(), 64, 1.0, 2.0);
     CHECK(line == "Render thread (PD-2 E2, draw-path-plan 29, render_thread=lent): draws lent 2000/s, posted 0/s, run in "
                   "place 0/s; us per lent draw: post to R start 2.00, R running 10.00, R end to E resumed 3.00; R busy "
-                  "20.0%, idle 30.0%, R slept 0/s, E slept 0/s; ring high-water 1 of 64; exceptions rethrown on E 0, "
+                  "20.0%, idle 30.0%, R slept 0/s, E slept 0/s; ring high-water 1 of 64, full 0/s, E caught R up 0/s; "
+                  "exceptions rethrown on E 0, "
                   "dropped 0; owner checks (must be 0, process): on E 0, on R 0, third thread 0, draws off R 0");
     counters.refused_parallel.store(true);
     counters.owner_third.store(2);
@@ -366,4 +369,49 @@ TEST_CASE("render thread line: the counters by name", "[render-thread]") {
     CHECK(R::FormatLine(s, 64, 1.0, 2.0).find("render_thread=lent, refused with draw_sides=parallel: ran off)") !=
           std::string::npos);
     CHECK(counters.Take().owner_third == 2); // a process total: not taken
+}
+
+TEST_CASE("render thread: a full ring and a catch-up are counted; WaitPlayed returns once R played the packet",
+          "[render-thread]") {
+    R::Counters counters;
+    std::atomic<int> gate{0};
+    std::atomic<int> runs{0};
+    struct Ctx {
+        std::atomic<int>* gate;
+        std::atomic<int>* runs;
+    } ctx{&gate, &runs};
+    const auto blocked = [](void* p) {
+        auto& c = *static_cast<Ctx*>(p);
+        while (c.gate->load(std::memory_order_acquire) == 0) {
+            std::this_thread::yield();
+        }
+        c.runs->fetch_add(1, std::memory_order_relaxed);
+    };
+    R::Channel<4> channel{counters, nullptr, 16};
+    CHECK_FALSE(channel.WaitPlayed(1)); // not running: nothing to wait for
+    channel.Start();
+    CHECK(channel.CaughtUp());
+    // R takes packet 1 and blocks in it until the releaser opens the gate; 2..5 fill the ring (capacity 4); 6 and 7 must
+    // wait for room (5 may as well, when R has not taken packet 1 yet).
+    std::thread releaser([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        gate.store(1, std::memory_order_release);
+    });
+    for (int i = 0; i < 5; ++i) {
+        channel.Post(blocked, &ctx);
+    }
+    CHECK_FALSE(channel.CaughtUp());
+    for (int i = 0; i < 2; ++i) {
+        channel.Post(blocked, &ctx); // at least one of these finds the ring full while R is held
+    }
+    (void)channel.WaitPlayed(channel.Posted()); // waits (counted) unless R already played everything
+    CHECK(channel.Played() == channel.Posted());
+    CHECK(channel.CaughtUp());
+    CHECK_FALSE(channel.WaitPlayed(channel.Posted())); // already played: no wait, not counted
+    releaser.join();
+    channel.Drain();
+    CHECK(runs.load() == 7);
+    const auto s = counters.Take();
+    CHECK(s.ring_full >= 1);
+    CHECK(s.catch_up_waits <= 1);
 }

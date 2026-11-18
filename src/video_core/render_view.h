@@ -1,0 +1,598 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <string>
+
+#include "video_core/shader_build_stats.h"
+
+// docs/draw-path-plan.md 29 (PD-2 E3, policy render_thread=verify): the render thread's own view of the 3D engine's
+// registers and dirty flags, fed by per-draw deltas, and the pure rules the run-ahead step (E4) builds on. Own port of step 2
+// ("VIEW") of xDarkWindx/xFritchx c36d853 (src/video_core/one_follower.h, PackSpans/ApplySpans/VerifyView/SeedView;
+// one_follower_view.cpp), on our structure.
+//
+// The protocol, between E (the thread that runs the engine) and R (the render thread):
+//  - E notes every register word the engine's write funnel writes (WrittenWords; Maxwell3D::ProcessDirtyRegisters and the
+//    one direct writer, the constant buffer offset). At a packet, Pack turns the written words into (index, value) pairs and
+//    into the dirty flags those writes raised (the engine's own dirty tables, so a write of an unchanged value raises its
+//    flags as the engine does), then clears the set. More words than a packet holds: the packet asks for a seed.
+//  - R applies the pairs to its view's words and ORs the raised flags it owns into its view's flags. A seed (the first
+//    packet, a channel bind, an overflowing delta, a catch-up entry that consumed R's flags on E's engine) copies the engine
+//    in full; it is only made while E is parked (a lent packet), so the copy reads a still engine.
+//  - Flags have owners (FlagOwner): R's are the ones only the texture side, the render targets and the dynamic state read;
+//    E's are the buffer side's and the pipeline lookup's. In E3 every draw is lent and the engine's own flags are the ones
+//    consumed; the view is checked against the engine at every lent draw (Compare*: must be 0) and takes the engine's R
+//    flags back after the draw (what the lent draw consumed). A word or an R flag that differs means a writer outside the
+//    funnel or a consumer of an R flag on E: exactly what would make R's view wrong once draws are posted (E4).
+//
+// Also here, pure, for E4 (tested now, wired when draws post): the lend reason of a draw (Classify), the rule that ties a
+// buffer's or staging region's life to the scheduler tick in which R recorded the packet that used it (PacketTicks), and the
+// position a front drain may consider played (PostedEntries, PlayedPosition).
+//
+// Differences from the reference: written-word tracking at the engine's single write funnel instead of a hook per call site;
+// the raised flags derived from the dirty tables on E (the reference forwards set flags and clears them on E, which is E4's
+// move, modelled in the tests); the view is words only (no private Maxwell3D in E3: nothing on R reads it yet); deltas live in
+// the lent hop on E's parked stack (posted packets will copy them into the ring, E4).
+//
+// Pure (standard library only), so that the tests run THE code (src/tests/video_core/render_view.cpp, frame-stats harness).
+namespace VideoCommon::RenderView {
+
+using Word = std::uint32_t;
+
+/// A set of the engine's dirty flags (Maxwell3D::DirtyState::Flags has 256).
+struct FlagMask {
+    static constexpr std::size_t kFlags = 256;
+    std::array<std::uint64_t, kFlags / 64> bits{};
+
+    constexpr void Set(std::size_t index) {
+        bits[index / 64] |= std::uint64_t{1} << (index % 64);
+    }
+    [[nodiscard]] constexpr bool Test(std::size_t index) const {
+        return (bits[index / 64] >> (index % 64)) & 1;
+    }
+    [[nodiscard]] constexpr FlagMask operator&(const FlagMask& other) const {
+        FlagMask out;
+        for (std::size_t i = 0; i < bits.size(); ++i) {
+            out.bits[i] = bits[i] & other.bits[i];
+        }
+        return out;
+    }
+    [[nodiscard]] constexpr FlagMask operator|(const FlagMask& other) const {
+        FlagMask out;
+        for (std::size_t i = 0; i < bits.size(); ++i) {
+            out.bits[i] = bits[i] | other.bits[i];
+        }
+        return out;
+    }
+    [[nodiscard]] constexpr FlagMask operator^(const FlagMask& other) const {
+        FlagMask out;
+        for (std::size_t i = 0; i < bits.size(); ++i) {
+            out.bits[i] = bits[i] ^ other.bits[i];
+        }
+        return out;
+    }
+    [[nodiscard]] constexpr FlagMask Without(const FlagMask& other) const {
+        FlagMask out;
+        for (std::size_t i = 0; i < bits.size(); ++i) {
+            out.bits[i] = bits[i] & ~other.bits[i];
+        }
+        return out;
+    }
+    [[nodiscard]] constexpr bool None() const {
+        for (const std::uint64_t word : bits) {
+            if (word != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+    [[nodiscard]] constexpr std::size_t Count() const {
+        std::size_t count = 0;
+        for (const std::uint64_t word : bits) {
+            count += static_cast<std::size_t>(std::popcount(word));
+        }
+        return count;
+    }
+    /// The lowest set flag, or kFlags when none.
+    [[nodiscard]] constexpr std::size_t First() const {
+        for (std::size_t i = 0; i < bits.size(); ++i) {
+            if (bits[i] != 0) {
+                return i * 64 + static_cast<std::size_t>(std::countr_zero(bits[i]));
+            }
+        }
+        return kFlags;
+    }
+    friend constexpr bool operator==(const FlagMask&, const FlagMask&) = default;
+
+    /// From any container with `test(index)` (std::bitset).
+    template <class Bits>
+    [[nodiscard]] static FlagMask From(const Bits& source) {
+        FlagMask out;
+        for (std::size_t i = 0; i < kFlags; ++i) {
+            if (source.test(i)) {
+                out.Set(i);
+            }
+        }
+        return out;
+    }
+};
+
+/// Who consumes (clears) a flag once draws are posted (docs/draw-path-plan.md 29 contracts). E: the buffer side and the
+/// pipeline lookup; R: the texture side, render targets and dynamic state; Both: read on both sides (each clears its own copy).
+enum class FlagOwner : std::uint8_t { E, R, Both };
+
+/// The flag ownership table, filled by the backend from its enums (the header knows no flag by name).
+struct FlagOwnership {
+    FlagMask r_only{}; ///< flags only R reads: forwarded, compared by the view checks
+    FlagMask both{};   ///< flags both sides read: raised on both
+
+    void Assign(std::size_t index, FlagOwner owner) {
+        if (owner == FlagOwner::R) {
+            r_only.Set(index);
+        } else if (owner == FlagOwner::Both) {
+            both.Set(index);
+        }
+    }
+    /// The flags R's view carries.
+    [[nodiscard]] FlagMask Forwarded() const {
+        return r_only | both;
+    }
+};
+
+/// The register words the engine's write funnel wrote since the last packet (E only).
+template <std::size_t Words>
+class WrittenWords {
+public:
+    void Note(std::uint32_t index) {
+        if (index >= Words) [[unlikely]] {
+            ++out_of_range;
+            return;
+        }
+        std::uint64_t& word = bits[index / 64];
+        const std::uint64_t bit = std::uint64_t{1} << (index % 64);
+        count += (word & bit) == 0 ? 1 : 0;
+        word |= bit;
+    }
+    [[nodiscard]] std::size_t Count() const {
+        return count;
+    }
+    [[nodiscard]] bool Test(std::uint32_t index) const {
+        return index < Words && ((bits[index / 64] >> (index % 64)) & 1) != 0;
+    }
+    /// Visits the written indices in increasing order.
+    template <class F>
+    void ForEach(F&& visit) const {
+        for (std::size_t i = 0; i < bits.size(); ++i) {
+            for (std::uint64_t word = bits[i]; word != 0; word &= word - 1) {
+                visit(static_cast<std::uint32_t>(i * 64 + static_cast<std::size_t>(std::countr_zero(word))));
+            }
+        }
+    }
+    void Clear() {
+        bits = {};
+        count = 0;
+    }
+    /// Notes of an index past the register file (an engine bug; counted by the caller's checks).
+    std::uint64_t out_of_range{};
+
+private:
+    std::array<std::uint64_t, (Words + 63) / 64> bits{};
+    std::size_t count{};
+};
+
+struct WordPair {
+    std::uint32_t index;
+    Word value;
+};
+
+/// One packet's register delta, by value. `seed`: R must copy the engine in full (first packet, channel bind, overflow,
+/// flags consumed on E) and may do it only while E is parked.
+template <std::size_t MaxPairs>
+struct Delta {
+    std::array<WordPair, MaxPairs> pairs{};
+    std::uint32_t count{};
+    bool seed{};
+    bool overflow{}; ///< more words than MaxPairs were written: a seed
+    FlagMask raised{};
+};
+
+/// E: the delta of the words written since the last packet, with the flags their writes raised through the engine's dirty
+/// tables (`tables[t][index]` is a flag; 0 is the engine's null entry and raises nothing). Clears `written`. `seed`: the
+/// caller asks for a seed (an overflow asks for one too).
+template <std::size_t Words, std::size_t MaxPairs, std::size_t Tables, class Table>
+void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Table, Tables>& tables, bool seed,
+          Delta<MaxPairs>& out) {
+    out.count = 0;
+    out.overflow = written.Count() > MaxPairs;
+    out.raised = {};
+    written.ForEach([&](std::uint32_t index) {
+        if (!out.overflow) {
+            out.pairs[out.count++] = WordPair{index, words[index]};
+        }
+        for (const Table& table : tables) {
+            if (const std::size_t flag = table[index]; flag != 0) {
+                out.raised.Set(flag);
+            }
+        }
+    });
+    out.seed = seed || out.overflow;
+    written.Clear();
+}
+
+/// E4's flag move (the reference's rule 1, one_follower.h PacketRenderState), run by E at a posted packet: the forwarded
+/// flags set on E's engine (by its write funnel, an invalidation, a channel bind) go to R with the packet as its `raised`,
+/// and the R-only ones are cleared on E (R is their only reader); the shared ones stay set for E's own reader. In E4 the
+/// move replaces Pack's table-derived raises (E3's prediction of the engine under lent draws): those would replay a raise a
+/// catch-up entry consumed after the write.
+[[nodiscard]] inline FlagMask MoveForwarded(FlagMask& engine_flags, const FlagOwnership& owners) {
+    const FlagMask moved = engine_flags & owners.Forwarded();
+    engine_flags = engine_flags.Without(owners.r_only);
+    return moved;
+}
+
+/// Where a view and the engine first differ.
+struct WordDiff {
+    std::uint32_t count{};
+    std::uint32_t first{};
+    Word view{};
+    Word engine{};
+};
+
+/// R's view of the engine's registers and of the flags it owns.
+template <std::size_t Words>
+class View {
+public:
+    /// R, E parked: copies the engine's words and its forwarded flags.
+    void Seed(const Word* engine_words, const FlagMask& engine_flags, const FlagOwnership& owners) {
+        for (std::size_t i = 0; i < Words; ++i) {
+            words[i] = engine_words[i];
+        }
+        flags = engine_flags & owners.Forwarded();
+        seeded = true;
+        ++seeds;
+    }
+    /// R, E parked (E4's seed at a channel bind): the words only; the flags keep coming by the move.
+    void SeedWords(const Word* engine_words) {
+        for (std::size_t i = 0; i < Words; ++i) {
+            words[i] = engine_words[i];
+        }
+        seeded = true;
+        ++seeds;
+    }
+    /// R: applies a delta (a seed is the caller's: Seed first, then Apply is a no-op on the words it already has).
+    template <std::size_t MaxPairs>
+    void Apply(const Delta<MaxPairs>& delta, const FlagOwnership& owners) {
+        for (std::uint32_t i = 0; i < delta.count; ++i) {
+            words[delta.pairs[i].index] = delta.pairs[i].value;
+        }
+        flags = flags | (delta.raised & owners.Forwarded());
+        ++packets;
+    }
+    /// R, E parked: every word against the engine's.
+    [[nodiscard]] WordDiff CompareWords(const Word* engine_words) const {
+        WordDiff diff;
+        for (std::size_t i = 0; i < Words; ++i) {
+            if (words[i] != engine_words[i]) {
+                if (diff.count++ == 0) {
+                    diff = WordDiff{1, static_cast<std::uint32_t>(i), words[i], engine_words[i]};
+                }
+            }
+        }
+        return diff;
+    }
+    /// R, E parked: the R-only flags that differ from the engine's.
+    [[nodiscard]] FlagMask CompareFlags(const FlagMask& engine_flags, const FlagOwnership& owners) const {
+        return (flags ^ engine_flags) & owners.r_only;
+    }
+    /// R, after a lent draw (E parked): the view takes what the lent code left in the engine's forwarded flags.
+    void TakeFlags(const FlagMask& engine_flags, const FlagOwnership& owners) {
+        flags = engine_flags & owners.Forwarded();
+    }
+    /// The view needs a seed before its next use (channel bind, catch-up entry, tracking restarted).
+    void Unseed() {
+        seeded = false;
+    }
+    [[nodiscard]] bool Seeded() const {
+        return seeded;
+    }
+    [[nodiscard]] Word Read(std::uint32_t index) const {
+        return words[index];
+    }
+    [[nodiscard]] const FlagMask& Flags() const {
+        return flags;
+    }
+    /// R's own consumption of one of its flags (E4: the texture side and dynamic state on the view).
+    [[nodiscard]] bool Exchange(std::size_t index) {
+        const bool was = flags.Test(index);
+        flags.bits[index / 64] &= ~(std::uint64_t{1} << (index % 64));
+        return was;
+    }
+
+    std::uint64_t packets{};
+    std::uint64_t seeds{};
+
+private:
+    std::array<Word, Words> words{};
+    FlagMask flags{};
+    bool seeded{};
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// E4's pure rules.
+
+/// Why a draw is lent (E parks) instead of posted, the first that applies in this order. Adapted from the reference's
+/// LentReason and UnlendKind (one_follower.h; vk_one_follower_draw.cpp LendReasonOf).
+enum class LendReason : std::uint8_t {
+    Posted = 0,       ///< none: the draw may be posted
+    ModeLent,         ///< the policy does not post (render_thread=lent or verify)
+    NotSeeded,        ///< R's view needs a seed (first packet, channel bind, catch-up, overflow)
+    Verify,           ///< every Nth draw is lent and compared (render_thread=verify)
+    DrawTexture,      ///< DrawTexture: the texture cache resolves its source on E's engine
+    Indirect,         ///< DrawIndirect (counts and arguments in GPU memory, the buffer side reads them)
+    InlineIndex,      ///< indices in a vector of E's draw manager
+    PipelineNotReady, ///< no built pipeline (lookup misses, asynchronous builds, translation)
+    Mesh,             ///< a task or mesh pipeline
+    TexelBuffers,     ///< texture or image buffer descriptors (the buffer cache fills them while it binds)
+    Condition,        ///< conditional rendering E's engine decides (not Always)
+    TransformFeedback,///< transform feedback on (the buffer side's state)
+    GuestRead,        ///< the texture side would read guest memory E may write ahead (see the E4 note in the plan)
+    Diagnostic,       ///< a command list capture, a frame dump or a diagnostic skip reads E's state
+    Count,
+};
+
+[[nodiscard]] constexpr const char* LendReasonName(LendReason reason) {
+    switch (reason) {
+    case LendReason::Posted:
+        return "posted";
+    case LendReason::ModeLent:
+        return "mode";
+    case LendReason::NotSeeded:
+        return "not seeded";
+    case LendReason::Verify:
+        return "verify";
+    case LendReason::DrawTexture:
+        return "draw texture";
+    case LendReason::Indirect:
+        return "indirect";
+    case LendReason::InlineIndex:
+        return "inline index";
+    case LendReason::PipelineNotReady:
+        return "pipeline not ready";
+    case LendReason::Mesh:
+        return "mesh";
+    case LendReason::TexelBuffers:
+        return "texel buffers";
+    case LendReason::Condition:
+        return "condition";
+    case LendReason::TransformFeedback:
+        return "transform feedback";
+    case LendReason::GuestRead:
+        return "guest read";
+    case LendReason::Diagnostic:
+        return "diagnostic";
+    case LendReason::Count:
+        break;
+    }
+    return "?";
+}
+
+enum class DrawKind : std::uint8_t { Direct, Indirect, Texture };
+
+/// What E knows of a draw when it decides (the pipeline facts are the lookup's, on E).
+struct DrawFacts {
+    bool posting{};       ///< the policy posts draws
+    bool view_seeded{};
+    bool verify_due{};    ///< this draw is the Nth (verify)
+    DrawKind kind{DrawKind::Direct};
+    bool inline_index{};
+    bool pipeline_ready{};
+    bool mesh{};
+    bool texel_buffers{};
+    bool condition{};
+    bool transform_feedback{};
+    bool guest_read{};
+    bool diagnostic{};
+};
+
+/// The lend reason of a draw, ignoring the policy (the forecast E3 counts): what E4 would do with it.
+[[nodiscard]] constexpr LendReason ClassifyKind(const DrawFacts& f) {
+    if (f.diagnostic) {
+        return LendReason::Diagnostic;
+    }
+    if (f.kind == DrawKind::Texture) {
+        return LendReason::DrawTexture;
+    }
+    if (f.kind == DrawKind::Indirect) {
+        return LendReason::Indirect;
+    }
+    if (f.inline_index) {
+        return LendReason::InlineIndex;
+    }
+    if (!f.pipeline_ready) {
+        return LendReason::PipelineNotReady;
+    }
+    if (f.mesh) {
+        return LendReason::Mesh;
+    }
+    if (f.texel_buffers) {
+        return LendReason::TexelBuffers;
+    }
+    if (f.condition) {
+        return LendReason::Condition;
+    }
+    if (f.transform_feedback) {
+        return LendReason::TransformFeedback;
+    }
+    if (f.guest_read) {
+        return LendReason::GuestRead;
+    }
+    return LendReason::Posted;
+}
+
+/// The lend reason with the policy and the view's state: Posted only when everything allows it.
+[[nodiscard]] constexpr LendReason Classify(const DrawFacts& f) {
+    if (!f.posting) {
+        return LendReason::ModeLent;
+    }
+    if (!f.view_seeded) {
+        return LendReason::NotSeeded;
+    }
+    if (f.verify_due) {
+        return LendReason::Verify;
+    }
+    return ClassifyKind(f);
+}
+
+/// The life of what a posted packet references (a buffer, a staging region): stamped by E with the packet's number, it may
+/// be reused or destroyed only once the scheduler tick in which R recorded that packet has completed on the GPU (the
+/// reference's MEMSTAGE_TICKS). Today's rule computes the tick on E, which is right only while R is never behind.
+/// R notes, in recording order, the tick each packet was recorded in; any thread asks with the completed tick.
+/// Single-threaded here: the emulator guards it with the scheduler's tick publication (E4).
+class PacketTicks {
+public:
+    /// R: packet `packet` (increasing) was recorded in tick `tick` (non-decreasing). Returns false on a broken order
+    /// (counted by the caller: must be 0).
+    [[nodiscard]] bool NoteRecorded(std::uint64_t packet, std::uint64_t tick) {
+        if (packet <= last_packet || tick < last_tick) {
+            ++order_errors;
+            return false;
+        }
+        if (!spans.empty() && spans.back().tick == tick) {
+            spans.back().last_packet = packet;
+        } else {
+            spans.push_back(Span{tick, packet});
+        }
+        last_packet = packet;
+        last_tick = tick;
+        return true;
+    }
+    /// The newest packet whose recording tick has completed (0: none). Drops the spans it passes.
+    [[nodiscard]] std::uint64_t CompletedPacket(std::uint64_t completed_tick) {
+        while (!spans.empty() && spans.front().tick <= completed_tick) {
+            completed_packet = spans.front().last_packet;
+            spans.pop_front();
+        }
+        return completed_packet;
+    }
+    /// Whether a resource stamped with `packet` is free: its packet was recorded and that tick completed. A packet R has not
+    /// recorded yet is never free, whatever tick completed.
+    [[nodiscard]] bool Free(std::uint64_t packet, std::uint64_t completed_tick) {
+        return packet <= CompletedPacket(completed_tick);
+    }
+    std::uint64_t order_errors{};
+
+private:
+    struct Span {
+        std::uint64_t tick;
+        std::uint64_t last_packet;
+    };
+    std::deque<Span> spans;
+    std::uint64_t last_packet{};
+    std::uint64_t last_tick{};
+    std::uint64_t completed_packet{};
+};
+
+/// The front's drains with posted draws (the reference's GpuSplit `played`): an entry of the split's ring is complete when
+/// the back consumed it AND R played every packet the back posted while running it. E notes the entry position of each
+/// posted packet (increasing); PlayedPosition answers with R's played packet number.
+class PostedEntries {
+public:
+    /// E: packet `packet` was posted while running the entry at `position` (both increasing).
+    void Note(std::uint64_t packet, std::uint64_t position) {
+        marks.push_back(Mark{packet, position});
+    }
+    /// The position every entry before which is complete: min(E's consumed position, the entry of R's oldest unplayed
+    /// packet). Drops the marks R played.
+    [[nodiscard]] std::uint64_t PlayedPosition(std::uint64_t e_consumed, std::uint64_t r_played) {
+        while (!marks.empty() && marks.front().packet <= r_played) {
+            marks.pop_front();
+        }
+        return marks.empty() ? e_consumed : (marks.front().position < e_consumed ? marks.front().position : e_consumed);
+    }
+    [[nodiscard]] std::size_t Pending() const {
+        return marks.size();
+    }
+
+private:
+    struct Mark {
+        std::uint64_t packet;
+        std::uint64_t position;
+    };
+    std::deque<Mark> marks;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Statistics (render_thread=verify).
+
+/// The view checks and the E4 forecast, as the "Render thread" line prints them.
+struct CheckSnapshot {
+    // Must be 0 (process totals).
+    std::uint64_t word_diffs{};      ///< lent draws whose view words differed from the engine
+    std::uint64_t flag_diffs{};      ///< lent draws whose R-only flags differed
+    std::uint64_t behind_at_entry{}; ///< E entered an R-owned entry with R behind (nothing is posted in E3)
+    std::uint64_t out_of_range{};    ///< written-word notes past the register file
+    // Counts (window).
+    std::uint64_t compared{};        ///< lent draws compared
+    std::uint64_t seeds{};           ///< seeds (first packet, channel bind, overflow)
+    std::uint64_t resyncs{};         ///< draws whose flags were taken from the engine (a catch-up entry ran before)
+    std::uint64_t pairs{};           ///< word pairs sent
+    std::array<std::uint64_t, static_cast<std::size_t>(LendReason::Count)> forecast{}; ///< ClassifyKind per draw
+};
+
+/// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
+struct CheckCounters {
+    std::atomic<std::uint64_t> word_diffs{}, flag_diffs{}, behind_at_entry{}, out_of_range{};
+    std::atomic<std::uint64_t> compared{}, seeds{}, resyncs{}, pairs{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> forecast{};
+
+    static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
+        counter.fetch_add(value, std::memory_order_relaxed);
+    }
+    /// The window's values (the must-be-0 totals are not taken).
+    [[nodiscard]] CheckSnapshot Take() {
+        const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        CheckSnapshot s;
+        s.word_diffs = word_diffs.load(std::memory_order_relaxed);
+        s.flag_diffs = flag_diffs.load(std::memory_order_relaxed);
+        s.behind_at_entry = behind_at_entry.load(std::memory_order_relaxed);
+        s.out_of_range = out_of_range.load(std::memory_order_relaxed);
+        s.compared = take(compared);
+        s.seeds = take(seeds);
+        s.resyncs = take(resyncs);
+        s.pairs = take(pairs);
+        for (std::size_t i = 0; i < forecast.size(); ++i) {
+            s.forecast[i] = take(forecast[i]);
+        }
+        return s;
+    }
+};
+/// The emulator's (one rasterizer; the view runs only with render_thread=verify).
+inline CheckCounters checks;
+
+/// The verify part of the "Render thread" line.
+[[nodiscard]] inline std::string FormatChecks(const CheckSnapshot& c, double seconds) {
+    using ShaderBuildStats::Fixed;
+    const auto per_second = [&](std::uint64_t value) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
+    };
+    std::string line = "; view (E3): compared " + per_second(c.compared) + ", seeds " + per_second(c.seeds) +
+                       ", flags taken after an entry " + per_second(c.resyncs) + ", pairs per draw " +
+                       Fixed(c.compared != 0 ? static_cast<double>(c.pairs) / static_cast<double>(c.compared) : 0.0, 1) +
+                       "; view checks (must be 0, process): words " + std::to_string(c.word_diffs) + ", R flags " +
+                       std::to_string(c.flag_diffs) + ", R behind at an entry " + std::to_string(c.behind_at_entry) +
+                       ", notes out of range " + std::to_string(c.out_of_range) + "; E4 forecast per second:";
+    for (std::size_t i = 0; i < c.forecast.size(); ++i) {
+        if (c.forecast[i] != 0 || i == 0) {
+            line += std::string{" "} + LendReasonName(static_cast<LendReason>(i)) + " " + per_second(c.forecast[i]);
+        }
+    }
+    return line;
+}
+
+} // namespace VideoCommon::RenderView
