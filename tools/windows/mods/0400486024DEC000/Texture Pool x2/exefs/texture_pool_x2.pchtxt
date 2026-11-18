@@ -1,0 +1,10 @@
+@nsobid-E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348
+// Texture Pool x2 (RsMan-Dev): doubles the graphics allocator's initial pool. With Max Resolution the guard house
+// outgrows the initial pool and the game dereferences a null allocation.
+// Origin: xDarkWindx/xLichx build-341 (9c9a1dfa), src/core/file_sys/patch_manager.cpp, TEXTURE_POOL_RECORDS
+// (main+0xC2A36C: stp x8, x9, [sp, #0x10] -> bl routine; main+0x3C462C0: lsl x8, x8, #1 ; stp ; ret;
+// offsets here count the 0x100 NSO header).
+@enabled
+00C2A46C D56FC094
+03C463C0 08F97FD3E82701A9C0035FD6
+@stop
