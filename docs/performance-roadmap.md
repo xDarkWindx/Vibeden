@@ -155,6 +155,12 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   etapas de PD-2 (`draw-path-plan.md` 29) seguem em sequência sem rodada por etapa; commits pequenos e compiláveis
   para o `git bisect`; a medida se pede quando houver ganho a explicar (E4), e a pergunta passa a ser por que o
   ganho foi menor que o previsto, não se perdemos 1 FPS. Os ~3 ms sem causa de 29.2 ficam anotados, sem partida.
+- **Decisão do usuário (2026-11-18): relaxar é permitido sob política** (`plan.md` 4), e seguir com o que falta dos
+  planos e encaixa sem problema maior. Fila que isso destrava, depois de E3+E4, uma política por peça com o exato
+  selecionável: (1) acquire respondido pela última liberação anotada e sondagens sem dreno com válvula de 1 ms
+  (Lichii; é quem absorveu a espera que o `macro_on_back` tirou); (2) corte de lista que só espera compute e cópia
+  antes do último sync; (3) `wait_for_idle` sem derrubar a foto de MD; (4) E5 de PD-2. Exatos pequenos do v6 entre
+  elas: download da corrida inteira, relógio inline, leituras de volta em fila própria.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
