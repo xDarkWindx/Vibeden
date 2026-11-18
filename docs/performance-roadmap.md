@@ -138,6 +138,14 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
     custava 147 µs, porque a leitura descarregava as **páginas inteiras** e um report pendente em qualquer outro ponto
     da página fazia esperar a GPU. Corrigido: a trás descarrega só as palavras lidas, como a leitura de uma thread
     (`ReadMacroMemory`). São ~1.250 chamadas por quadro: o custo por chamada na trás é o número a vigiar.
+  - **Medida depois da correção (`logs/2026-11-18-macro-on-back-c11d0ec/`, sacada, nível 1, uma partida por braço no
+    mesmo build):** `on` 48,9 ms (20,5 FPS), `off` 52,1 ms (19,2 FPS): **−3,2 ms**. Trás ociosa 17,4 → 10,9 ms por
+    quadro; trás ocupada 34,7 → 37,9 (a macro passou a rodar nela). **A frente continua esperando a trás o mesmo
+    tanto (22,6 → 24,1 ms):** a espera que saiu das leituras de macro foi absorvida pelos outros drenos (acquire).
+    Ressalvas: draws por quadro 2.855 e 3.045 (não iguais); a janela do `on` ainda assentava (−5%). **O "antes" deste
+    build é 52 ms, não os 46 de `c2502df6`:** a memória está em `Conservative` e o coletor trabalha no teto (4,9 GB
+    usados contra 4,7 esperados; 150 a 230 imagens criadas/s parado, 61 a 101 apagadas/s pelo coletor). As rodadas
+    de velocidade voltam a `Aggressive`. Padrão continua `off` até a rodada padrão com FE e DK.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
@@ -296,13 +304,7 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-**Pedido (2026-11-18), no `dev` a partir de `ab563d3c`, nesta ordem:**
-1. **Conferência, não mede velocidade:** Zelda na sacada, 60 s, `EDEN_BACK_THREAD_STATS=full` e
-   `EDEN_POLICY=macro_on_back=verify`. Serve para ver se a macro na trás lê e escreve o mesmo que na frente (linha
-   "Macros run on the back": diferenças, escapes e demoções têm de ser 0) e se a imagem continua certa.
-2. **Se 1 vier limpa, velocidade:** Zelda na sacada, 60 s, `EDEN_BACK_THREAD_STATS=1` e `EDEN_POLICY=macro_on_back=on`,
-   e a mesma partida sem a política (o "antes" no mesmo build, porque o lote de 18/11 ainda não tem rodada de nível 1).
-3. **FE na praça** com `macro_on_back=on`, nível 1, só para ver que não piora; não se espera ganho (a contar).
+**Nada pedido ao usuário agora.** As partidas de `macro_on_back` vieram e estão lidas em 0. Na próxima rodada padrão: memória em `Aggressive`, e o braço `macro_on_back=on` junto.
 
 **Rodada padrão (usuário, 2026-11-17: "cansado de fazer log de A e B, aí muda de B pra C, aí tem que fazer A e C"):**
 sempre as mesmas três partidas, FE na praça, DK na caverna e Zelda na sacada, só com `EDEN_BACK_THREAD_STATS=1` e
