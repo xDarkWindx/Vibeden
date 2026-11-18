@@ -667,3 +667,13 @@ a maior parte sem escritor pendente. Senão o item morre aqui, com o número.
   lê antes de `DrainBack`, sem a nova guarda. Risco preexistente, independente do delta, para a fila do planejador.
 
 **Rodou:** leitura dos dois diffs, integração e relatos. **Não rodou:** suítes já registradas, Windows e jogo.
+
+### 28.3 Segundo delta de C3-B1; MD-B1 fica aberto (planejador, 2026-11-18; `6e4e274c`)
+
+- **C3-B1: a leitura saiu.** Nenhuma leitura de memória do jogo pela frente antes de `DrainBack` no acquire nativo:
+  saem o modo `verify` e a política `native_acquire_answer` inteira (valor antigo em `EDEN_POLICY` passa a ser erro),
+  `native_acquire_readable.h`, a linha "Native acquire answer" e a sonda `word_before` que o parecer apontou fora do
+  diff. Em "Split drains by caller" ficam os acquires prontos **depois** do dreno, pela última liberação.
+- **MD-B1 não tem delta:** decisão do usuário em `plan.md` 4 (foto padrão só no `dev`; `drain` na promoção ao `main`).
+- **Rodou:** policy 90 ×6, frame-stats 283 ×3, back-stats 31 ×6; msvc-check 0 achados. **Não rodou:** a suíte inteira
+  de mutantes de política; `command-list-harness` (não compila desde antes), então `puller.cpp` só passou no msvc-check.

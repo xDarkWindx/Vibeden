@@ -1935,3 +1935,16 @@ usado, substituído localmente para compilar). **Não rodou:** integração de t
 - **Fora do diff:** nada.
 
 **Rodou:** leitura do registro, do caminho CPU/foto e dos testes relatados. **Não rodou:** suites já executadas, Windows e jogo.
+
+### 15.69 Segundo delta de LW-B1: o caminho do espelho (planejador, 2026-11-18; `48a8c434`)
+
+- **Reconferência depois do store.** A resposta "segurada" do espelho guarda a faixa na thread; depois do store,
+  `CompleteGuestCpuWrite` faz um RMW (`fetch_or(0)`, acq_rel) na palavra do bitmap `listed` e, se a página é de lista,
+  sobe a geração. O registro da página pela frente é um RMW na **mesma** palavra, antes da foto: os dois ficam em
+  ordem total. Frente primeiro: a CPU vê o bit e invalida a foto depois do store. CPU primeiro: o store acontece
+  antes da leitura da foto. O caso do parecer é teste no espelho real.
+- **Custo (não medido):** um `lock or` por escrita que o espelho respondeu como segurada; uma leitura de variável de
+  thread nas demais.
+- **Declarado aberto (LW-D2):** `lock` com página lembrada, NCE, `DeviceMemoryManager::Write<T>`.
+- **Rodou:** gpu-written-lists 61 + 16 casos ×6; memory-tracker 39; mutantes 98/98, 33/33 e 10/10; msvc-check 0
+  achados. **Não rodou:** jogo; o efeito no FE, que é quem mais usa o espelho.
