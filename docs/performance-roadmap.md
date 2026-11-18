@@ -155,9 +155,11 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   etapas de PD-2 (`draw-path-plan.md` 29) seguem em sequência sem rodada por etapa; commits pequenos e compiláveis
   para o `git bisect`; a medida se pede quando houver ganho a explicar (E4), e a pergunta passa a ser por que o
   ganho foi menor que o previsto, não se perdemos 1 FPS. Os ~3 ms sem causa de 29.2 ficam anotados, sem partida.
-- **Decisão do usuário (2026-11-18): relaxar é permitido sob política** (`plan.md` 4), e seguir com o que falta dos
-  planos e encaixa sem problema maior. Fila que isso destrava, depois de E3+E4, uma política por peça com o exato
-  selecionável: (1) acquire respondido pela última liberação anotada e sondagens sem dreno com válvula de 1 ms
+- **Decisão do usuário (2026-11-18): relaxar é permitido sob política, pensando no perfil por jogo** (`plan.md` 4); o
+  padrão fica o mais compatível e rápido possível, e seguir com o que falta dos planos e encaixa sem problema maior.
+  **Primeiro da fila depois de E3+E4: o perfil de políticas por título** (dado visível e editável, aplicado na
+  abertura do jogo antes de `Policy::Session`, com a origem no log), que é quem liga um modo relaxado para um jogo.
+  Depois, uma política por peça, padrão exato salvo quando o relaxado não piora nenhum jogo de referência: (1) acquire respondido pela última liberação anotada e sondagens sem dreno com válvula de 1 ms
   (Lichii; é quem absorveu a espera que o `macro_on_back` tirou); (2) corte de lista que só espera compute e cópia
   antes do último sync; (3) `wait_for_idle` sem derrubar a foto de MD; (4) E5 de PD-2. Exatos pequenos do v6 entre
   elas: download da corrida inteira, relógio inline, leituras de volta em fila própria.
