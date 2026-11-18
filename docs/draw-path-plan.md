@@ -575,3 +575,17 @@ consultar cache. `draw_sides=split` (24.3) já separa os dois lados e é a base;
 **Não se porta:** o remendo "sombras em degraus" (código do jogo, por título). **À parte, exatos e pequenos, depois de
 E1:** download da corrida inteira escrita pela GPU numa leitura do jogo (`EXP112`), leitura do relógio sem sair do
 código compilado, leituras de volta em fila própria, build por perfil no MSVC.
+
+### 29.1 E1 entregue: o lado dos buffers por valor (planejador, 2026-11-18; `740cdd6f`..`1a67434a`; padrão `direct`)
+
+- `video_core/buffer_commands.h` (puro): registro fixo de 48 bytes, 15 tipos (um por chamada do scheduler), área de
+  payload, sem alocação por comando. O runtime do Vulkan grava no pacote dentro do escopo do draw e reproduz no fim
+  do lado dos buffers, antes de alvos, descritores e do draw. **Portão no scheduler:** toda entrada que grava ou lê
+  estado de gravação reproduz antes o pacote pendente, o que mantém a ordem do caminho direto.
+- Ficam diretos, com o pacote reproduzido antes: reconstrução da tabela de quads e os passes de compute de índice.
+- `staged` com `draw_sides=parallel` é recusado em voz alta e roda `direct`.
+- `verify` compara, comando a comando, o pacote com o registro do caminho direto e grava o direto se diferir.
+- **Rodou:** frame-stats 314 ×3, policy 92 ×6, back-stats 33 ×6; mutantes 28+4+5 mortos; msvc-check 0 achados (com
+  `--all-lines` nas unidades do Vulkan). **Não rodou:** build real, jogo; `blit_image.cpp` e `vk_compute_pass.cpp`
+  fora do msvc-check. **O que E2 ainda precisa:** vida de buffers e staging pelo tick do pacote, o portão virando
+  passagem entre threads, um anel de pacotes, regra para os chamadores que ficaram diretos.
