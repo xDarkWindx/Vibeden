@@ -197,7 +197,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/mesh_stats.cpp` | B4 step 8 (docs/native-shader-gaps.md S15.44): video_core/mesh_stats.h, the [Mesh] line. tools/mesh-state-harness |
 | `src/tests/video_core/native_hmma.cpp` | testes do HMMA compacto executando o SPIR-V emitido (`[native-hmma]`, `native-hmma-harness`) |
 | `src/tests/video_core/native_mesh.cpp` | B4 step 5 (docs/native-shader-gaps.md S15.44, closed in S15.48): SPIR-V emission of task and mesh programs, read |
-| `src/tests/video_core/native_acquire_fences.cpp` | V1, V9: `engines/native_acquire_fences.h` (`[policy-pure]`, `policy-harness`) |
+| `src/tests/video_core/native_acquire_fences.cpp` | V1, V9 (`policy-harness`) |
 | `src/tests/video_core/native_shader_captured.cpp` | o caso oculto dos dumps (`[.native-shader-captured]`: compute, task, mesh, fragmento, vértice e geometria com o host e o perfil da NVIDIA do usuário ou, com `EDEN_NATIVE_HOST_FACTS`, os de um arquivo de fatos; S16.33, `[.host-facts]`); `LoadDumpedCode`, `ReadDumpEnv` e `DumpedGraphicsEnvironment`, e o formato `[shader-dump-env]`; separado de `native_shader.cpp` (Smell-D12) |
 | `src/tests/video_core/native_shader_environment.h` | `EmptyEnvironment`, o ambiente comum dos casos do tradutor nativo (`native_shader.cpp` e `native_shader_captured.cpp`) |
 | `src/tests/video_core/pipeline_cache_owner.cpp` | V3.1 item 4 (docs/speed-round.md): a decisão e a linha de log de `renderer_vulkan/pipeline_cache_owner.h` (`[policy-pure]`, `policy-harness`) |
@@ -251,7 +251,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/draw_shortcuts.h` | 18.2: decisões puras dos cortes do draw (chave, bind de índice, push de reescala), contadores e as linhas `Draw shortcuts` e `Quiet invalidations` |
 | `src/video_core/ring_shortcuts.h` | 23 (RR1, `ring_shortcuts`): decisões puras do atalho de macro, do memo de tradução e do salto do acumulador de uniformes; a linha `Ring shortcuts` |
 | `src/video_core/download_staging.h` | The wait may be empty only when the caller already owns a completed fence (async pop). |
-| `src/video_core/draw_path_stats.h` | V10.3 (docs/speed-round.md), só estatística: coerência do draw, simulação de guardar 1 a 8 draws por pipeline (DP0), cópias do uniform rápido, spans por tabela compacta, lotes do `FlushCaching`, corridas das escritas de macro, anel por motor, custo por método e o registro de motores, com as linhas de log; puro |
+| `src/video_core/draw_path_stats.h` | V10.3 (docs/speed-round.md), só estatística: coerência do draw, DP0, uniform rápido, spans por tabela, lotes do `FlushCaching`, escritas de macro, anel e custo por motor e método, com as linhas de log; puro |
 | `src/video_core/draw_sides.h`, `src/tests/video_core/draw_sides.cpp` | PD-0 (24), estatística: lado, sondas por sítio, veredito, linha `Draw sides`; puro |
 | `src/video_core/draw_side_worker.h`, `src/tests/video_core/draw_side_worker.cpp` | PD-1b (26): auxiliar e portão só da trás; puro |
 | `src/video_core/buffer_commands.h`, `src/tests/video_core/buffer_commands.cpp`, `src/video_core/render_thread.h`, `src/tests/video_core/render_thread.cpp`, `src/video_core/render_view.h`, `src/video_core/render_pages.h`, `src/tests/video_core/render_view.cpp`, `tools/frame-stats-harness/render-thread-mutants.py`, `tools/frame-stats-harness/render-thread-mutants.sh`, `tools/frame-stats-harness/render-view-mutants.py`, `tools/frame-stats-harness/render-pages-mutants.py` | PD-2 E1-E4 |
@@ -299,7 +299,8 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/engines/front_method_class.h` | CQ5: a classe de cada método 3D numa tabela `constexpr`, lida por `FrontWrite` e `DrawManager::IsInstanceLoopMethod` |
 | `src/video_core/engines/macro_back_writable.h` | métodos 3D que uma macro na trás pode escrever |
 | `src/video_core/engines/front_sim_note.h` | MD: `NoteSent` classifica cada método 3D |
-| `src/video_core/engines/native_acquire_fences.h` | V1, V9 (speed-round.md): política `native_acquire_fences`, acquire nativo não satisfeito e canal suspenso; puro |
+| `src/video_core/engines/native_acquire_fences.h` | V1, V9: política `native_acquire_fences`; puro |
+| `src/video_core/engines/acquire_answer.h`, `src/tests/video_core/acquire_answer.cpp`, `tools/frame-stats-harness/acquire-answer-mutants.py` | C-3 relaxado: `acquire_answer`; puro |
 
 ### `src/video_core/host_shaders/`
 

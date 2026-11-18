@@ -1,0 +1,442 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+
+// docs/draw-path-plan.md 27 (C-3, relaxed; policy acquire_answer): how the split's front answers a native semaphore
+// acquire without draining the back. Our port of the Lichii's rule (xLichx build-341 9c9a1dfa, engines/puller.cpp
+// CheckWithoutDrain and CanResumeAcquire, gpu_split.cpp NoteSemaphoreWrite): only a greater-or-equal acquire, with the
+// macros on the front, releases that land in memory as the back runs them and the GPU-written page bits fed; the word's
+// page never written by the GPU through the buffer cache. Then the last release the front sent to the word decides while
+// the back may not have run it: a known payload that meets the acquire meets it (the commands after the acquire run on
+// the back after the release, in ring order); a known payload that falls short does not; an unknown one drains. With no
+// release queued there, the word in memory decides.
+// Declared assumption (the reference's): the words a native title syncs on only advance, so a value that meets a gequal
+// acquire now still meets it once the back ran what is queued. Blind spot: a write the front did not note (a compute QMD
+// release, a DMA semaphore, a 3D report, the guest CPU): a busy poll of a suspended acquire then waits for it until the
+// 1 ms valve drains. Policy verify drains as before and counts where this answer would have differed (Compare).
+// Pure: no engine, no Vulkan, no globals. The caller (Tegra::Engines::Puller, with VideoCommon::GpuSplit owning the
+// notes) gathers the inputs, reads the word and owns the counters.
+namespace Tegra::Engines::AcquireAnswer {
+
+/// The policy's modes, in the order of Core::Policy::AcquireAnswer.
+enum class Mode : std::uint8_t { Drain = 0, Noted = 1, Verify = 2 };
+
+/// GpuSemaphoreOperation::AcquireGequal (puller.h; checked there with a static_assert).
+inline constexpr std::uint32_t OpAcquireGequal = 0x4;
+/// The valve: a busy poll of a suspended acquire drains at most once per this many nanoseconds (the reference's 1 ms).
+inline constexpr std::uint64_t ValveNanoseconds = 1'000'000;
+
+/// What the notes say about one word, given the position the back has run up to.
+enum class QueuedKind : std::uint8_t {
+    None,    ///< nothing noted to the word is still queued: memory decides
+    Known,   ///< the last write noted to the word is queued and writes `payload`
+    Unknown, ///< the last write noted to the word is queued and writes a value the front cannot tell
+    Evicted, ///< the word's slot holds another word's queued note: a queued write to ours may hide under it
+};
+struct Queued {
+    QueuedKind kind{QueuedKind::None};
+    std::uint32_t payload{};
+    std::uint64_t position{}; ///< the ring position the back runs the write by (Known and Unknown)
+};
+
+/// The releases the front sent, by 4-byte device word: the last one of each word, in a direct-mapped table (no
+/// allocation, one cell per slot). Front thread only: written when a release is sent, read when an acquire is decided.
+/// Why an evicted note is never missed: notes come in the order of their positions, which only grow, and a note
+/// replaces its slot's cell; so every note a cell ever held has a position at or below the cell's. If the cell's
+/// position is at or below `consumed`, every note it replaced ran too; if it is above and of another word, ours may be
+/// queued: Evicted. A stale (lower) `consumed` only turns None into Known, Unknown or Evicted, never the reverse.
+class ReleaseNotes {
+public:
+    static constexpr std::size_t SlotBits = 12;
+    static constexpr std::size_t Slots = std::size_t{1} << SlotBits;
+
+    /// A write of `payload` to the word at `device_address`, sent at `position` (the ring position after its entry).
+    /// `known` false: a value the front cannot tell. An unaligned address writes part of two words, neither of which
+    /// then holds a value the front names: both are noted unknown.
+    void Note(std::uint64_t device_address, std::uint32_t payload, bool known, std::uint64_t position) {
+        if ((device_address & 3) != 0) {
+            const std::uint64_t word = device_address & ~std::uint64_t{3};
+            NoteWord(word, 0, false, position);
+            NoteWord(word + 4, 0, false, position);
+            return;
+        }
+        NoteWord(device_address, payload, known, position);
+    }
+    /// A puller semaphore release of `bytes` bytes (4: the payload alone; 16: the payload as 64 bits, then a timestamp
+    /// the front cannot tell; query_cache.h FinishCounterReport and the early payload write).
+    void NoteRelease(std::uint64_t device_address, std::uint32_t payload, std::uint64_t bytes, std::uint64_t position) {
+        Note(device_address, payload, true, position);
+        if (bytes > 4) {
+            Note(device_address + 4, 0, true, position);
+            for (std::uint64_t offset = 8; offset < bytes; offset += 4) {
+                Note(device_address + offset, 0, false, position);
+            }
+        }
+    }
+    /// What the notes say about the aligned word at `device_address`, the back having run everything below `consumed`.
+    [[nodiscard]] Queued At(std::uint64_t device_address, std::uint64_t consumed) const {
+        const std::uint64_t key = device_address >> 2;
+        const Cell& cell = cells[Slot(key)];
+        if (cell.kind == QueuedKind::None || cell.position <= consumed) {
+            return {};
+        }
+        if (cell.key != key) {
+            return {QueuedKind::Evicted, 0, cell.position};
+        }
+        return {cell.kind, cell.payload, cell.position};
+    }
+    /// A new ring (the split restarted): positions begin again, so nothing noted before means anything.
+    void Reset() {
+        cells.fill(Cell{});
+    }
+
+private:
+    struct Cell {
+        std::uint64_t key{};
+        std::uint64_t position{};
+        std::uint32_t payload{};
+        QueuedKind kind{QueuedKind::None}; ///< None (empty), Known or Unknown
+    };
+    [[nodiscard]] static std::size_t Slot(std::uint64_t key) {
+        // Semaphores are packed in a few pages: the low bits spread them; the fold keeps far words from aliasing.
+        return static_cast<std::size_t>((key ^ (key >> SlotBits)) & (Slots - 1));
+    }
+    void NoteWord(std::uint64_t address, std::uint32_t payload, bool known, std::uint64_t position) {
+        const std::uint64_t key = address >> 2;
+        cells[Slot(key)] = {key, position, payload, known ? QueuedKind::Known : QueuedKind::Unknown};
+    }
+    std::array<Cell, Slots> cells{};
+};
+
+enum class Answer : std::uint8_t {
+    Met,         ///< by the word in memory
+    MetByQueued, ///< by the last release sent to the word, which the back may not have run yet
+    NotMet,      ///< nothing sent to the word meets it yet (a known short payload, or the word in memory)
+    Drain,       ///< drain the back and read the word as before (`reason` says why)
+};
+
+/// Why the decision asks for the drain, the first that holds in this order. None: not a drain.
+enum class Reason : std::uint8_t {
+    None,
+    NotGequal,      ///< equal and mask acquires are not answered (a reset could make an older word match)
+    NoFrontMacros,  ///< the split is off or runs the macros on the back (the reference's condition)
+    ReleasesLate,   ///< delayed fence operations or ordered queries: a release lands after the back ran it
+    ListsUnfed,     ///< gpu_written_lists is not cut: the page bits are not fed, a clean bit says nothing
+    Untranslated,   ///< the word does not translate, is unaligned or does not read
+    SyncpointShim,  ///< the word is in the native syncpoint shim (read from the syncpoint manager)
+    PageGpuWritten, ///< the buffer cache may hold the word newer than memory
+    QueuedUnknown,  ///< the last write sent to the word is queued and its value is unknown
+    NoteEvicted,    ///< another word's queued note holds the word's slot
+    Count,
+};
+inline constexpr std::size_t ReasonCount = static_cast<std::size_t>(Reason::Count);
+
+struct Inputs {
+    std::uint32_t op{};    ///< the acquire's GpuSemaphoreOperation, raw
+    std::uint32_t value{}; ///< the semaphore sequence it waits for
+    bool front_macros{};   ///< the split is active and runs the macros on the front
+    bool releases_land_at_once{};
+    bool lists_fed{};
+    bool translated{}; ///< the word has a device address and is 4-byte aligned
+    bool syncpoint_shim{};
+    bool page_gpu_written{};
+    Queued queued{};
+};
+
+struct Decision {
+    Answer answer{Answer::Drain};
+    Reason reason{Reason::None};
+    std::uint64_t release_position{}; ///< MetByQueued: the position the back runs the release by
+    std::optional<std::uint32_t> word; ///< the word read from memory (Met, and NotMet decided by memory)
+};
+
+/// The reason, among those that need neither the notes' payload nor the word, why the decision drains; None if none.
+[[nodiscard]] constexpr Reason ReasonBeforeNotes(const Inputs& in) {
+    if (in.op != OpAcquireGequal) {
+        return Reason::NotGequal;
+    }
+    if (!in.front_macros) {
+        return Reason::NoFrontMacros;
+    }
+    if (!in.releases_land_at_once) {
+        return Reason::ReleasesLate;
+    }
+    if (!in.lists_fed) {
+        return Reason::ListsUnfed;
+    }
+    if (!in.translated) {
+        return Reason::Untranslated;
+    }
+    if (in.syncpoint_shim) {
+        return Reason::SyncpointShim;
+    }
+    if (in.page_gpu_written) {
+        return Reason::PageGpuWritten;
+    }
+    return Reason::None;
+}
+
+/// The answer. `read_word()` returns the word from memory (empty: it does not read) and is called only when the notes
+/// leave the decision to memory, after every other condition held.
+template <class ReadWord>
+[[nodiscard]] Decision Decide(const Inputs& in, ReadWord&& read_word) {
+    const auto drain = [](Reason reason) { return Decision{Answer::Drain, reason, 0, std::nullopt}; };
+    if (const Reason before = ReasonBeforeNotes(in); before != Reason::None) {
+        return drain(before);
+    }
+    switch (in.queued.kind) {
+    case QueuedKind::Known:
+        if (in.queued.payload >= in.value) {
+            return {Answer::MetByQueued, Reason::None, in.queued.position, std::nullopt};
+        }
+        // The word will hold the payload, which falls short; waiting without a drain never passes it early.
+        return {Answer::NotMet, Reason::None, 0, std::nullopt};
+    case QueuedKind::Unknown:
+        return drain(Reason::QueuedUnknown);
+    case QueuedKind::Evicted:
+        return drain(Reason::NoteEvicted);
+    case QueuedKind::None:
+        break;
+    }
+    const std::optional<std::uint32_t> word = read_word();
+    if (!word) {
+        return drain(Reason::Untranslated);
+    }
+    return {*word >= in.value ? Answer::Met : Answer::NotMet, Reason::None, 0, word};
+}
+
+/// What a poll of a suspended acquire does with a decision.
+enum class PollStep : std::uint8_t {
+    Resume, ///< met: the channel goes on without a drain
+    Wait,   ///< not met, the valve closed: poll again later without a drain
+    Drain,  ///< drain and read as before
+};
+enum class DrainCause : std::uint8_t {
+    None,
+    Reason, ///< the decision drains (its Reason)
+    Valve,  ///< not met, and the last drain of this suspension is 1 ms old
+    Idle,   ///< not met on an idle turn: the front has nothing else to do, and the turn owes its fence step (V1.2)
+};
+struct Poll {
+    PollStep step{PollStep::Drain};
+    DrainCause cause{DrainCause::None};
+};
+
+/// The 1 ms valve of one suspended acquire (the reference's, b837e742c4): when it last drained.
+class Valve {
+public:
+    void Drained(std::uint64_t now_ns) {
+        last = now_ns;
+        armed = true;
+    }
+    /// Whether a busy poll at `now_ns` may drain. Never drained, or a clock that went back (the unsigned difference
+    /// wraps above the valve): open.
+    [[nodiscard]] bool Open(std::uint64_t now_ns) const {
+        return !armed || now_ns - last >= ValveNanoseconds;
+    }
+
+private:
+    std::uint64_t last{};
+    bool armed{};
+};
+
+[[nodiscard]] constexpr Poll OnPoll(const Decision& decision, bool idle, bool valve_open) {
+    switch (decision.answer) {
+    case Answer::Met:
+    case Answer::MetByQueued:
+        return {PollStep::Resume, DrainCause::None};
+    case Answer::Drain:
+        return {PollStep::Drain, DrainCause::Reason};
+    case Answer::NotMet:
+        break;
+    }
+    if (idle) {
+        return {PollStep::Drain, DrainCause::Idle};
+    }
+    if (valve_open) {
+        return {PollStep::Drain, DrainCause::Valve};
+    }
+    return {PollStep::Wait, DrainCause::None};
+}
+
+/// Verify: how the drained word disagrees with what noted would have answered.
+enum class Disagreement : std::uint8_t {
+    None,
+    Late,      ///< noted would have waited (NotMet), the drained word meets the acquire: a wait until the valve
+    Unlanded,  ///< noted would have passed by a queued release, the drained word does not meet it
+    Wrong,     ///< noted would have passed by memory, the drained word does not meet it (an error)
+    Decreased, ///< passed by memory and still met, but the word went down: the monotone assumption broke
+    Count,
+};
+inline constexpr std::size_t DisagreementCount = static_cast<std::size_t>(Disagreement::Count);
+
+[[nodiscard]] constexpr Disagreement Compare(const Decision& decision, bool drained_ready, std::uint32_t drained_word) {
+    switch (decision.answer) {
+    case Answer::NotMet:
+        return drained_ready ? Disagreement::Late : Disagreement::None;
+    case Answer::MetByQueued:
+        return drained_ready ? Disagreement::None : Disagreement::Unlanded;
+    case Answer::Met:
+        if (!drained_ready) {
+            return Disagreement::Wrong;
+        }
+        return decision.word && drained_word < *decision.word ? Disagreement::Decreased : Disagreement::None;
+    case Answer::Drain:
+        break;
+    }
+    return Disagreement::None;
+}
+
+/// The counters of the "Acquire answer" line, written by the front with relaxed atomics while the statistics run and
+/// taken by the report thread.
+struct Counters {
+    /// The policy's mode while the split runs with notes (GpuSplit sets it at a start, clears it at a stop); the line
+    /// prints only while it is not Drain. Not taken by Take.
+    std::atomic<std::uint8_t> mode{};
+    struct Site {
+        std::atomic<std::uint64_t> seen{};
+        std::atomic<std::uint64_t> met{};
+        std::atomic<std::uint64_t> by_queued{};
+        std::atomic<std::uint64_t> not_met{};
+        std::array<std::atomic<std::uint64_t>, ReasonCount> drained{}; ///< by Reason; [None] unused
+    };
+    Site fresh;
+    Site poll;
+    /// Fresh acquires not met by memory with a compute entry queued: the share a front prediction of QMD releases
+    /// (not built here) could answer.
+    std::atomic<std::uint64_t> not_met_compute_queued{};
+    std::atomic<std::uint64_t> poll_waits{};       ///< polls that waited without a drain
+    std::atomic<std::uint64_t> poll_valve{};       ///< polls drained by the valve
+    std::atomic<std::uint64_t> poll_idle{};        ///< polls drained on an idle turn
+    std::atomic<std::uint64_t> reads_queued{};     ///< memory reads made with work still queued for the back
+    std::array<std::atomic<std::uint64_t>, DisagreementCount> disagreements{}; ///< [None] unused
+};
+
+struct Totals {
+    struct Site {
+        std::uint64_t seen{};
+        std::uint64_t met{};
+        std::uint64_t by_queued{};
+        std::uint64_t not_met{};
+        std::array<std::uint64_t, ReasonCount> drained{};
+    };
+    Site fresh;
+    Site poll;
+    std::uint64_t not_met_compute_queued{};
+    std::uint64_t poll_waits{};
+    std::uint64_t poll_valve{};
+    std::uint64_t poll_idle{};
+    std::uint64_t reads_queued{};
+    std::array<std::uint64_t, DisagreementCount> disagreements{};
+};
+
+inline void Add(std::atomic<std::uint64_t>& counter) {
+    counter.fetch_add(1, std::memory_order_relaxed);
+}
+
+/// One decision at a site (a fresh acquire, or a poll of a suspended one).
+inline void CountDecision(Counters::Site& site, const Decision& decision) {
+    Add(site.seen);
+    switch (decision.answer) {
+    case Answer::Met:
+        Add(site.met);
+        break;
+    case Answer::MetByQueued:
+        Add(site.by_queued);
+        break;
+    case Answer::NotMet:
+        Add(site.not_met);
+        break;
+    case Answer::Drain:
+        Add(site.drained[static_cast<std::size_t>(decision.reason)]);
+        break;
+    }
+}
+
+[[nodiscard]] inline Totals Take(Counters& counters) {
+    const auto take = [](std::atomic<std::uint64_t>& counter) { return counter.exchange(0, std::memory_order_relaxed); };
+    const auto take_site = [&](Counters::Site& site) {
+        Totals::Site out;
+        out.seen = take(site.seen);
+        out.met = take(site.met);
+        out.by_queued = take(site.by_queued);
+        out.not_met = take(site.not_met);
+        for (std::size_t reason = 0; reason < ReasonCount; ++reason) {
+            out.drained[reason] = take(site.drained[reason]);
+        }
+        return out;
+    };
+    Totals totals;
+    totals.fresh = take_site(counters.fresh);
+    totals.poll = take_site(counters.poll);
+    totals.not_met_compute_queued = take(counters.not_met_compute_queued);
+    totals.poll_waits = take(counters.poll_waits);
+    totals.poll_valve = take(counters.poll_valve);
+    totals.poll_idle = take(counters.poll_idle);
+    totals.reads_queued = take(counters.reads_queued);
+    for (std::size_t kind = 0; kind < DisagreementCount; ++kind) {
+        totals.disagreements[kind] = take(counters.disagreements[kind]);
+    }
+    return totals;
+}
+
+[[nodiscard]] constexpr const char* ModeName(Mode mode) {
+    switch (mode) {
+    case Mode::Noted:
+        return "noted";
+    case Mode::Verify:
+        return "verify";
+    case Mode::Drain:
+        break;
+    }
+    return "drain";
+}
+
+/// The line (Split group, basic level). With drain nothing is decided and every count is 0.
+[[nodiscard]] inline std::string Format(const Totals& t, double seconds, Mode mode) {
+    // Rounded to the nearest unit per second; a non-positive window gives 0.
+    const auto rate = [seconds](std::uint64_t value) {
+        const double per_second = seconds > 0 ? static_cast<double>(value) / seconds : 0.0;
+        return std::to_string(static_cast<std::uint64_t>(per_second + 0.5)) + "/s";
+    };
+    const auto reasons = [&](const Totals::Site& site) {
+        const auto r = [&](Reason reason) { return rate(site.drained[static_cast<std::size_t>(reason)]); };
+        return "not gequal " + r(Reason::NotGequal) + ", no front macros " + r(Reason::NoFrontMacros) +
+               ", releases land late " + r(Reason::ReleasesLate) + ", page bits not fed " + r(Reason::ListsUnfed) +
+               ", untranslated " + r(Reason::Untranslated) + ", syncpoint shim " + r(Reason::SyncpointShim) +
+               ", page GPU-written " + r(Reason::PageGpuWritten) + ", queued unknown " + r(Reason::QueuedUnknown) +
+               ", note evicted " + r(Reason::NoteEvicted);
+    };
+    const auto d = [&](Disagreement kind) { return t.disagreements[static_cast<std::size_t>(kind)]; };
+    std::string line = "Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=";
+    line += ModeName(mode);
+    if (mode == Mode::Drain) {
+        line += " (nothing decided)";
+    } else if (mode == Mode::Verify) {
+        line += " (what noted would do; every acquire still drains)";
+    }
+    line += "; fresh " + rate(t.fresh.seen) + ": met from memory " + rate(t.fresh.met) + ", by a queued release " +
+            rate(t.fresh.by_queued) + ", not met (then drained) " + rate(t.fresh.not_met) +
+            " (from memory with compute queued " + rate(t.not_met_compute_queued) + "); drained because " +
+            reasons(t.fresh);
+    line += "; polls " + rate(t.poll.seen) + ": met from memory " + rate(t.poll.met) + ", by a queued release " +
+            rate(t.poll.by_queued) + ", not met " + rate(t.poll.not_met) + " (waits without a drain " +
+            rate(t.poll_waits) + ", valve drains " + rate(t.poll_valve) + ", idle-turn drains " + rate(t.poll_idle) +
+            "); drained because " + reasons(t.poll);
+    line += "; memory reads with work queued " + rate(t.reads_queued);
+    line += "; verify: late " + std::to_string(d(Disagreement::Late)) + ", unlanded " +
+            std::to_string(d(Disagreement::Unlanded)) + ", wrong (an error) " + std::to_string(d(Disagreement::Wrong)) +
+            ", decreased (the monotone assumption broke) " + std::to_string(d(Disagreement::Decreased)) +
+            " in the window";
+    return line;
+}
+
+} // namespace Tegra::Engines::AcquireAnswer
