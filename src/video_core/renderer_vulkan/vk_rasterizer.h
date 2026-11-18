@@ -219,7 +219,7 @@ private:
     void ApplyRenderView();
     void AfterRenderViewDraw();
     /// render_thread=verify, R in the draw body: the E4 forecast of this draw (render_view.h ClassifyKind), counted.
-    void ForecastDraw(bool indirect, bool texture, const GraphicsPipeline* pipeline);
+    void ForecastDraw(bool indirect, bool texture, const GraphicsPipeline* pipeline, bool handle_tables);
 
     void FlushWork();
 

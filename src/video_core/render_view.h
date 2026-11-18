@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -9,6 +10,8 @@
 #include <cstdint>
 #include <deque>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "video_core/shader_build_stats.h"
 
@@ -339,6 +342,7 @@ enum class LendReason : std::uint8_t {
     PipelineNotReady, ///< no built pipeline (lookup misses, asynchronous builds, translation)
     Mesh,             ///< a task or mesh pipeline
     TexelBuffers,     ///< texture or image buffer descriptors (the buffer cache fills them while it binds)
+    HandleTables,     ///< a handle path E does not capture (constant buffer array block, buffer-backed table or record)
     Condition,        ///< conditional rendering E's engine decides (not Always)
     TransformFeedback,///< transform feedback on (the buffer side's state)
     GuestRead,        ///< the texture side would read guest memory E may write ahead (see the E4 note in the plan)
@@ -368,6 +372,8 @@ enum class LendReason : std::uint8_t {
         return "mesh";
     case LendReason::TexelBuffers:
         return "texel buffers";
+    case LendReason::HandleTables:
+        return "handle tables";
     case LendReason::Condition:
         return "condition";
     case LendReason::TransformFeedback:
@@ -394,6 +400,7 @@ struct DrawFacts {
     bool pipeline_ready{};
     bool mesh{};
     bool texel_buffers{};
+    bool handle_tables{};
     bool condition{};
     bool transform_feedback{};
     bool guest_read{};
@@ -422,6 +429,9 @@ struct DrawFacts {
     }
     if (f.texel_buffers) {
         return LendReason::TexelBuffers;
+    }
+    if (f.handle_tables) {
+        return LendReason::HandleTables;
     }
     if (f.condition) {
         return LendReason::Condition;
@@ -528,6 +538,87 @@ private:
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
+// E4a: the texture handle words of a draw, read by E at its place in the stream and given to R by value (the reference's
+// FillGraphicsHandleValues, xDarkWindx/xFritchx c36d853 vk_mem_stage.cpp; keyed by address here, so that R's descriptor walk
+// finds each word whatever order it reads them in). E fills it with the words its plain descriptors name (constant buffer
+// address, offset, index stride and the secondary bank); R's handle reads look them up. A read with no captured word is a
+// miss: under verify counted (must be 0), under posting counted and read from memory (a read ahead of E, declared).
+
+class HandleCapture {
+public:
+    void Clear() {
+        words.clear();
+        sealed = true;
+    }
+    /// E: one word at a guest address.
+    void Add(std::uint64_t address, std::uint32_t value) {
+        words.emplace_back(address, value);
+        sealed = false;
+    }
+    /// E, after the last Add: sorts for the lookups (a duplicate address keeps its first value: the same word read twice).
+    void Seal() {
+        std::stable_sort(words.begin(), words.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
+        words.erase(std::unique(words.begin(), words.end(),
+                                [](const auto& a, const auto& b) { return a.first == b.first; }),
+                    words.end());
+        sealed = true;
+    }
+    /// R: the captured word at `address`; false when none (or not sealed: counted as a miss by the caller).
+    [[nodiscard]] bool Find(std::uint64_t address, std::uint32_t& value) const {
+        if (!sealed) {
+            return false;
+        }
+        const auto it = std::lower_bound(words.begin(), words.end(), address,
+                                          [](const auto& entry, std::uint64_t key) { return entry.first < key; });
+        if (it == words.end() || it->first != address) {
+            return false;
+        }
+        value = it->second;
+        return true;
+    }
+    [[nodiscard]] std::size_t Size() const {
+        return words.size();
+    }
+
+private:
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> words;
+    bool sealed{true};
+};
+
+/// How R's handle reads use the capture: compare it with memory (verify, lent draws) or read from it (posted draws).
+enum class CaptureUse : std::uint8_t { Compare, Read };
+
+/// What one handle read found (CaptureLookup's result), for the counters.
+enum class CaptureResult : std::uint8_t { Hit, Miss, Differs };
+
+/// R's handle read: the word at `address` from the capture or from memory (`read_memory()`), per `use`. Pure: the caller
+/// counts the result.
+template <class ReadMemory>
+[[nodiscard]] std::uint32_t CaptureLookup(const HandleCapture& capture, CaptureUse use, std::uint64_t address,
+                                          ReadMemory&& read_memory, CaptureResult& result) {
+    std::uint32_t captured{};
+    if (!capture.Find(address, captured)) {
+        result = CaptureResult::Miss;
+        return read_memory();
+    }
+    if (use == CaptureUse::Read) {
+        result = CaptureResult::Hit;
+        return captured;
+    }
+    const std::uint32_t memory = read_memory();
+    result = memory == captured ? CaptureResult::Hit : CaptureResult::Differs;
+    return memory;
+}
+
+/// The capture the calling thread's handle reads consult (R, during a draw's texture side); null: none.
+struct ActiveCapture {
+    const HandleCapture* capture{};
+    CaptureUse use{CaptureUse::Compare};
+};
+inline thread_local ActiveCapture active_capture{};
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Statistics (render_thread=verify).
 
 /// The view checks and the E4 forecast, as the "Render thread" line prints them.
@@ -537,18 +628,22 @@ struct CheckSnapshot {
     std::uint64_t flag_diffs{};      ///< lent draws whose R-only flags differed
     std::uint64_t behind_at_entry{}; ///< E entered an R-owned entry with R behind (nothing is posted in E3)
     std::uint64_t out_of_range{};    ///< written-word notes past the register file
+    std::uint64_t handle_misses{};   ///< E4a: handle reads of a captured draw with no captured word (verify: must be 0)
+    std::uint64_t handle_diffs{};    ///< E4a: captured words that differ from memory at the lent draw (must be 0)
     // Counts (window).
     std::uint64_t compared{};        ///< lent draws compared
     std::uint64_t seeds{};           ///< seeds (first packet, channel bind, overflow)
     std::uint64_t resyncs{};         ///< draws whose flags were taken from the engine (a catch-up entry ran before)
     std::uint64_t pairs{};           ///< word pairs sent
+    std::uint64_t handle_words{};    ///< E4a: handle words captured
     std::array<std::uint64_t, static_cast<std::size_t>(LendReason::Count)> forecast{}; ///< ClassifyKind per draw
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
 struct CheckCounters {
-    std::atomic<std::uint64_t> word_diffs{}, flag_diffs{}, behind_at_entry{}, out_of_range{};
-    std::atomic<std::uint64_t> compared{}, seeds{}, resyncs{}, pairs{};
+    std::atomic<std::uint64_t> word_diffs{}, flag_diffs{}, behind_at_entry{}, out_of_range{}, handle_misses{},
+        handle_diffs{};
+    std::atomic<std::uint64_t> compared{}, seeds{}, resyncs{}, pairs{}, handle_words{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> forecast{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
@@ -562,10 +657,13 @@ struct CheckCounters {
         s.flag_diffs = flag_diffs.load(std::memory_order_relaxed);
         s.behind_at_entry = behind_at_entry.load(std::memory_order_relaxed);
         s.out_of_range = out_of_range.load(std::memory_order_relaxed);
+        s.handle_misses = handle_misses.load(std::memory_order_relaxed);
+        s.handle_diffs = handle_diffs.load(std::memory_order_relaxed);
         s.compared = take(compared);
         s.seeds = take(seeds);
         s.resyncs = take(resyncs);
         s.pairs = take(pairs);
+        s.handle_words = take(handle_words);
         for (std::size_t i = 0; i < forecast.size(); ++i) {
             s.forecast[i] = take(forecast[i]);
         }
@@ -586,7 +684,9 @@ inline CheckCounters checks;
                        Fixed(c.compared != 0 ? static_cast<double>(c.pairs) / static_cast<double>(c.compared) : 0.0, 1) +
                        "; view checks (must be 0, process): words " + std::to_string(c.word_diffs) + ", R flags " +
                        std::to_string(c.flag_diffs) + ", R behind at an entry " + std::to_string(c.behind_at_entry) +
-                       ", notes out of range " + std::to_string(c.out_of_range) + "; E4 forecast per second:";
+                       ", notes out of range " + std::to_string(c.out_of_range) + ", handle misses " +
+                       std::to_string(c.handle_misses) + ", handle words differing " + std::to_string(c.handle_diffs) +
+                       "; handle words captured " + per_second(c.handle_words) + "; E4 forecast per second:";
     for (std::size_t i = 0; i < c.forecast.size(); ++i) {
         if (c.forecast[i] != 0 || i == 0) {
             line += std::string{" "} + LendReasonName(static_cast<LendReason>(i)) + " " + per_second(c.forecast[i]);

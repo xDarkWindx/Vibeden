@@ -86,6 +86,21 @@ void NoteHandleTableBytes(GPUVAddr base, std::span<const u8> bytes) {
 /// its table's distinct TICs, TSCs and pairs and the pair of every element. The banks are the resolved view ids of the
 /// elements outside the blocks, their sampler ids, and the blocks' resolved view and sampler ids. The blocks are in
 /// draw order, each covering table->element_tics.size() views and samplers from its first ones.
+/// docs/draw-path-plan.md 29 (PD-2 E4a): a handle read of a draw whose words E captured: counted per result (a miss and a
+/// difference are the alarms of the "Render thread" line).
+template <class ReadMemory>
+u32 ReadCapturedHandle(const VideoCommon::RenderView::ActiveCapture& active, GPUVAddr address, ReadMemory&& read_memory) {
+    namespace RV = VideoCommon::RenderView;
+    RV::CaptureResult result{};
+    const u32 word = RV::CaptureLookup(*active.capture, active.use, address, read_memory, result);
+    if (result == RV::CaptureResult::Miss) [[unlikely]] {
+        RV::CheckCounters::Add(RV::checks.handle_misses, 1);
+    } else if (result == RV::CaptureResult::Differs) [[unlikely]] {
+        RV::CheckCounters::Add(RV::checks.handle_diffs, 1);
+    }
+    return word;
+}
+
 std::pair<u64, u64> HashDrawTextures(std::span<const VideoCommon::ImageViewInOut> views,
                                      std::span<const VideoCommon::SamplerId> samplers,
                                      std::span<const VideoCommon::CompactTextureBlock> blocks,
@@ -507,6 +522,47 @@ void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
     transitions.push_back(transition);
 }
 
+bool GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine, Tegra::MemoryManager& memory,
+                                      VideoCommon::RenderView::HandleCapture& capture) const {
+    capture.Clear();
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        const Shader::Info& info{stage_infos[stage]};
+        const auto& cbufs{engine.state.shader_stages[stage].const_buffers};
+        // The address read_handle computes for element `index` of a descriptor (a word past the bound buffer reads as 0
+        // there without a memory read, so it is not captured).
+        const auto add = [&](u32 bank, u32 base_offset, u32 size_shift, u32 index) {
+            if (bank >= cbufs.size() || !cbufs[bank].enabled) {
+                return;
+            }
+            const u32 offset{base_offset + (index << size_shift)};
+            if (!VideoCommon::CbufArrayRead::WordInside(offset, cbufs[bank].size)) {
+                return;
+            }
+            const GPUVAddr address{cbufs[bank].address + offset};
+            capture.Add(address, memory.Read<u32>(address));
+        };
+        for (const auto& desc : info.texture_descriptors) {
+            if (desc.buffer_source.enabled || desc.index_program != ~0U || desc.count >= 16) {
+                capture.Clear();
+                return false;
+            }
+            for (u32 index = 0; index < desc.count; ++index) {
+                add(desc.cbuf_index, desc.cbuf_offset, desc.size_shift, index);
+                if (desc.has_secondary) {
+                    add(desc.secondary_cbuf_index, desc.secondary_cbuf_offset, desc.size_shift, index);
+                }
+            }
+        }
+        for (const auto& desc : info.image_descriptors) {
+            for (u32 index = 0; index < desc.count; ++index) {
+                add(desc.cbuf_index, desc.cbuf_offset, desc.size_shift, index);
+            }
+        }
+    }
+    capture.Seal();
+    return true;
+}
+
 template <typename Spec>
 bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     if (std::any_of(stage_infos.begin(), stage_infos.end(), [](const auto& info) {
@@ -647,6 +703,11 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     const u8* handle_page_pointer{};
     const auto read_handle_word{[&](GPUVAddr addr) -> u32 {
         constexpr GPUVAddr page_mask = Core::DEVICE_PAGESIZE - 1;
+        if (const auto& active = VideoCommon::RenderView::active_capture; active.capture != nullptr) [[unlikely]] {
+            // docs/draw-path-plan.md 29 (PD-2 E4a): the word E captured at the draw's place (posted), or memory compared
+            // with it (verify).
+            return ReadCapturedHandle(active, addr, [&] { return gpu_memory->Read<u32>(addr); });
+        }
         if ((addr & page_mask) > Core::DEVICE_PAGESIZE - sizeof(u32)) {
             return gpu_memory->Read<u32>(addr);
         }
@@ -1648,6 +1709,11 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     const u8* handle_page_pointer{};
     const auto read_handle_word{[&](GPUVAddr addr) -> u32 {
         constexpr GPUVAddr page_mask = Core::DEVICE_PAGESIZE - 1;
+        if (const auto& active = VideoCommon::RenderView::active_capture; active.capture != nullptr) [[unlikely]] {
+            // docs/draw-path-plan.md 29 (PD-2 E4a): the word E captured at the draw's place (posted), or memory compared
+            // with it (verify).
+            return ReadCapturedHandle(active, addr, [&] { return gpu_memory->Read<u32>(addr); });
+        }
         if ((addr & page_mask) > Core::DEVICE_PAGESIZE - sizeof(u32)) {
             return gpu_memory->Read<u32>(addr);
         }

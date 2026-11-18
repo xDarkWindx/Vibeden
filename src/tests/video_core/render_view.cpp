@@ -240,10 +240,11 @@ TEST_CASE("render view lend reasons: the first that applies, in order; posted on
         V::LendReason reason;
     };
     // From the last reason to the first: each one set on top of the later ones wins.
-    const std::array<Step, 13> steps{{
+    const std::array<Step, 14> steps{{
         {[](V::DrawFacts& d) { d.guest_read = true; }, V::LendReason::GuestRead},
         {[](V::DrawFacts& d) { d.transform_feedback = true; }, V::LendReason::TransformFeedback},
         {[](V::DrawFacts& d) { d.condition = true; }, V::LendReason::Condition},
+        {[](V::DrawFacts& d) { d.handle_tables = true; }, V::LendReason::HandleTables},
         {[](V::DrawFacts& d) { d.texel_buffers = true; }, V::LendReason::TexelBuffers},
         {[](V::DrawFacts& d) { d.mesh = true; }, V::LendReason::Mesh},
         {[](V::DrawFacts& d) { d.pipeline_ready = false; }, V::LendReason::PipelineNotReady},
@@ -543,9 +544,49 @@ TEST_CASE("render view checks line: names, forecast per second, must-be-0 totals
     counters.forecast[static_cast<std::size_t>(V::LendReason::Indirect)] = 50;
     const std::string line = V::FormatChecks(counters.Take(), 2.0);
     CHECK(line == "; view (E3): compared 100/s, seeds 1/s, flags taken after an entry 2/s, pairs per draw 5.0; view "
-                  "checks (must be 0, process): words 1, R flags 0, R behind at an entry 0, notes out of range 0; E4 "
-                  "forecast per second: posted 75/s indirect 25/s");
+                  "checks (must be 0, process): words 1, R flags 0, R behind at an entry 0, notes out of range 0, handle "
+                  "misses 0, handle words differing 0; handle words captured 0/s; E4 forecast per second: posted 75/s "
+                  "indirect 25/s");
     const V::CheckSnapshot again = counters.Take();
     CHECK(again.compared == 0);   // a window count: taken
     CHECK(again.word_diffs == 1); // a process total: kept
+}
+
+TEST_CASE("render view handle capture: sealed lookup by address, first value of a duplicate, misses and differences",
+          "[render-view]") {
+    V::HandleCapture capture;
+    std::uint32_t value = 0;
+    CHECK_FALSE(capture.Find(0x100, value));
+    capture.Add(0x200, 2);
+    capture.Add(0x100, 1);
+    capture.Add(0x200, 9); // the same word read twice: the first value stays
+    CHECK_FALSE(capture.Find(0x100, value)); // not sealed: nothing is found
+    capture.Seal();
+    CHECK(capture.Size() == 2);
+    REQUIRE(capture.Find(0x100, value));
+    CHECK(value == 1);
+    REQUIRE(capture.Find(0x200, value));
+    CHECK(value == 2);
+    CHECK_FALSE(capture.Find(0x104, value));
+    int memory_reads = 0;
+    std::uint32_t memory = 7;
+    const auto read = [&] {
+        ++memory_reads;
+        return memory;
+    };
+    V::CaptureResult result{};
+    CHECK(V::CaptureLookup(capture, V::CaptureUse::Read, 0x100, read, result) == 1);
+    CHECK(result == V::CaptureResult::Hit);
+    CHECK(memory_reads == 0); // posted: the captured word, memory not read
+    CHECK(V::CaptureLookup(capture, V::CaptureUse::Read, 0x300, read, result) == 7);
+    CHECK(result == V::CaptureResult::Miss);
+    CHECK(memory_reads == 1);
+    CHECK(V::CaptureLookup(capture, V::CaptureUse::Compare, 0x100, read, result) == 7);
+    CHECK(result == V::CaptureResult::Differs); // verify: memory read and compared
+    memory = 1;
+    CHECK(V::CaptureLookup(capture, V::CaptureUse::Compare, 0x100, read, result) == 1);
+    CHECK(result == V::CaptureResult::Hit);
+    capture.Clear();
+    CHECK(capture.Size() == 0);
+    CHECK_FALSE(capture.Find(0x100, value));
 }

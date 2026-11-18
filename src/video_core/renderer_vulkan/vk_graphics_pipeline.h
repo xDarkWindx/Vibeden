@@ -30,6 +30,7 @@
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
+#include "video_core/render_view.h"
 #include "video_core/texture_cache/buffer_texture_record.h"
 #include "video_core/texture_cache/compact_texture_table.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -116,6 +117,13 @@ public:
         }
         return false;
     }
+    /// docs/draw-path-plan.md 29 (PD-2 E4a): reads, on E at the draw's place, the handle words this pipeline's texture side
+    /// will read through its handle word reader: every element of its plain texture and image descriptors (no buffer
+    /// source, no index program, fewer than 16 elements), the secondary bank included, from `engine`'s constant buffer
+    /// bindings, into `capture` (sealed). False when a descriptor takes a path the capture does not cover (a constant
+    /// buffer array read as a block, a buffer-backed table or record): such a draw is not posted.
+    bool CaptureHandles(const Tegra::Engines::Maxwell3D& engine, Tegra::MemoryManager& memory,
+                        VideoCommon::RenderView::HandleCapture& capture) const;
     bool SupportsAlphaToCoverage() const noexcept {
         return fragment_has_color0_output;
     }
