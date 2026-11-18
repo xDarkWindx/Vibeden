@@ -14,7 +14,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 | escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
 | esperas da placa e custo do `cut` | LW-1 e `auto` no `dev`; o `auto` mede errado (15.62, pendência); **o próximo é C-3**, o acquire sem dreno (`ocarina-walk-design.md` 40) | 5, passo 4 |
 | revisão em lote | MD-B1 virou deixa MD-D2; PD-2 E1–E3 `aprovado`; E4 `aprovado` para validação | `draw-path-plan.md` 29.15 |
-| PD-2 (thread de render) | E1 a E4 no `dev`, padrão `off`; a rodada com `render_thread=on` pode seguir | `draw-path-plan.md` 29.15 |
+| PD-2 (thread de render) | E1 a E4 no `dev`, padrão `off`; a rodada com `render_thread=on` pode seguir; B6 a B8 no sexto delta (E segue a thread dos métodos), à espera do revisor; D4 mantida | `draw-path-plan.md` 29.16, 29.17 |
 
 ## 0. Estado e decisão de 2026-11-17 (revisão pedida pelo usuário, feita nos logs e no código)
 

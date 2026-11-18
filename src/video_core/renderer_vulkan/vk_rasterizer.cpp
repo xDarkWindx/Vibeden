@@ -595,6 +595,11 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             render_thread = std::make_unique<RT::Channel<>>(
                 RT::stats, VideoCommon::BackStats::Enabled() ? &VideoCommon::BackStats::Stamp : nullptr);
             render_thread->Start(&StartRenderThread, &gpu);
+            // E follows the thread that runs the methods: the split's back when it starts, the front when it stops (a
+            // bind does not come when the channel stays the same).
+            RT::draw_thread_hook.context.store(render_thread.get(), std::memory_order_relaxed);
+            RT::draw_thread_hook.function.store(
+                [](void* channel) { static_cast<RT::Channel<>*>(channel)->AdoptLender(); }, std::memory_order_release);
             render_thread_verify = mode == RT::Mode::Verify;
             render_thread_on = mode == RT::Mode::On;
             if (render_thread_on) {
@@ -784,6 +789,7 @@ RasterizerVulkan::~RasterizerVulkan() {
     // docs/draw-path-plan.md 29 (PD-2 E2): no draw is lent past this point; Stop plays what was posted (nothing: every
     // packet is lent and its lender waited for it) and joins the render thread before any cache goes.
     if (render_thread) {
+        VideoCommon::RenderThread::draw_thread_hook.function.store(nullptr, std::memory_order_release);
         if (render_thread_on) {
             // No stream write or front drain reaches this rasterizer from here on.
             VideoCommon::RenderPages::stream_write_hook.function.store(nullptr, std::memory_order_release);
@@ -1222,9 +1228,10 @@ void RasterizerVulkan::NoteOwnerViolation(const char* who) {
 
 void RasterizerVulkan::GateOnEngine() {
     if (!render_thread->OnLender() || render_thread->OnRender()) {
-        // render_thread=on: neither E nor R. While R plays a packet this thread shares the scheduler with it.
+        // render_thread=on: neither E nor R shares the scheduler with whichever of the two records now (R playing a
+        // packet, or E with R idle); a syncpoint action's Composite is the known one (inventory 7.8). Counted, not stopped.
         if (render_thread->CheckThirdThread()) [[unlikely]] {
-            NoteOwnerViolation("a third thread while R plays");
+            NoteOwnerViolation("a third thread (neither E nor R)");
         }
         return;
     }
@@ -1520,8 +1527,12 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
 void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number) {
     // Only with nothing posted after this packet (their stamped ticks would complete before their commands are recorded)
     // and E not preparing one (the gate); otherwise held, counted, and a later packet or a catch-up entry submits.
+    // A held draw is still counted in draw_counter (R owns it while it plays; E reads it only after a catch-up): the idle
+    // flush (FlushCommands) and the batched one submit what it recorded. Uncounted, the last draw before E went idle could
+    // stay recorded and unsent with the counter at zero.
     if (!submit_gate.TryBeginSubmit()) {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.flushes_held, 1);
+        ++draw_counter;
         return;
     }
     if (render_thread->PostedPublished() == number) {
@@ -1530,6 +1541,7 @@ void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number) {
         FlushWork();
     } else {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.flushes_held, 1);
+        ++draw_counter;
     }
     submit_gate.EndSubmit();
 }
@@ -4272,6 +4284,12 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
         }
     }
     const s32 channel_id = channel.bind_id;
+    if (render_thread) {
+        // The thread that binds is the one that draws (Scheduler::BindChannel defers the bind to the split's back): E from
+        // here, so that its entries before the first lend or post (a Clear right after the bind) catch R up and sync the
+        // view engine the texture cache reads, and a third thread is told apart from E.
+        render_thread->AdoptLender();
+    }
     CatchUpRender();
     Tegra::Engines::Maxwell3D* const previous_engine = maxwell3d;
     BindToChannel(channel_id);

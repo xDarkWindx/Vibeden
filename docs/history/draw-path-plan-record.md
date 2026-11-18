@@ -2157,3 +2157,47 @@ build MSVC, Vulkan e jogo. A rodada com `render_thread=on` aguarda os deltas.
 submissão simulada. **Não rodou:** suítes e mutantes já registrados, build MSVC, Vulkan e jogo. A rodada
 com `render_thread=on` aguarda os bloqueios.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 29.14 Quartos deltas de PD2-E4-B5, B3 e B2 (planejador, 2026-11-18; `9b7257a4`, `7a23c4d1`, `a71c5dc7`; só testes dirigidos, a pedido do usuário)
+
+- **B5 (`9b7257a4`):** `MapGeneration::Stable` fica junto do produtor (estável é ímpar); `GuardStable` o chama. A
+  janela depois da segunda leitura é a deixa PD2-E4-D3.
+- **B3 (`7a23c4d1`):** `RenderCap` guarda estado explícito: `LentBody` no corpo emprestado e `Played::Done` depois
+  de o draw ser gravado; a render só publica teto num corpo emprestado ou no último postado já reproduzido. Um
+  `Finish` antes do replay cai no alarme "waits that could not move the cap".
+- **B2 (`a71c5dc7`):** motivo novo de empréstimo "accurate buffer sync": com fences em `Accurate` (a mesma
+  configuração que `FindBuffer` lê), todo draw é emprestado, e `on` vira `lent` na prática, contado. Esperas
+  alcançáveis na metade da trás sob trava, levantadas por leitura: fila de descritores (alcança antes), sync de
+  buffer (emprestado), conversão de índice (emprestado), tabelas de handle em buffer (emprestado), retirada do
+  multi-range (adiada), scatter (alcança antes). Espera nova só se pega pelo alarme.
+- **Rodou:** só os casos novos (`[render-pages-b5]`, `[render-cap-b3]`, `[render-lend-b2]`) e os controles das
+  tags tocadas; mutantes 4+3+1 mortos; msvc-check 0 achados nos arquivos tocados. **Não rodou:** as baterias
+  inteiras de frame-stats e back-stats (dispensadas pelo usuário nesta rodada), build real, jogo.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 29.15 Parecer dos quartos deltas de E4 sobre `3fe66cc2` (revisor, 2026-11-18)
+
+**Veredito:** aprovado para validação no Windows. [B] abertos: nenhum.
+
+- **PD2-E4-B2 fechado:** `TryPostDraw` classifica `Accurate` antes de configurar sob `buffer_cache.mutex`.
+  `LendDraw` alcança R antes de emprestar e espera o retorno com E parada. O caso dirigido cobre a classificação
+  e o motivo contado. O restante do caminho de scatter permanece coberto pela espera fora da trava.
+- **PD2-E4-B3 fechado:** `ProgressCap` usa o estado explícito de `RenderCap`. `PrepareCounter` roda dentro de
+  `Played` antes de `Done`, então `Finish` durante a preparação do último draw postado já não certifica o tick
+  como concluído para o staging. `LentBody` só é instalado depois de E alcançar R. A submissão periódica continua
+  depois dos comandos do pacote, sob `SubmitGate`. O teste dirigido cobre a diferença entre postado antes do
+  replay, postado concluído e emprestado.
+- **PD2-E4-B5 fechado:** `GuardStable` consulta `MapGeneration::Stable`, e o caso usa gerações reais antes, durante
+  e depois da mudança. **[D] PD2-E4-D3 mantida:** o remap posterior à segunda leitura segue como resíduo declarado.
+  O contador de tentativas refeitas cobre a janela entre leituras.
+- **[D] PD2-E4-D1, mantida:** medir a segunda busca de pipeline na rodada do lote.
+- **Fora do diff:** nada com efeito no veredito.
+
+**Rodou:** leitura dos três deltas, integração e casos dirigidos relatados. **Não rodou:** casos e mutantes já
+registrados, baterias inteiras dispensadas, build MSVC, Vulkan e jogo. A rodada com `render_thread=on` pode seguir
+com os dois alarmes em zero. O modo continua opcional.
+

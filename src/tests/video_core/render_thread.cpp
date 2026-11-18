@@ -276,6 +276,9 @@ TEST_CASE("render thread owner checks: on R outside a packet, on E or a third th
     auto check = [&] { channel.CheckOwner(); };
     channel.LendCallable(check);
     channel.CheckOwner();
+    // render_thread=on: E is known from its first lend; another thread with R idle races E's recording (counted).
+    std::thread after_lend{[&] { CHECK(channel.CheckThirdThread()); }};
+    after_lend.join();
     // A posted packet that holds R: E (not parked) and another thread call in while it plays.
     struct Hold {
         std::atomic<bool>* in_packet;
@@ -305,10 +308,112 @@ TEST_CASE("render thread owner checks: on R outside a packet, on E or a third th
     channel.Drain();
     CHECK(counters.owner_on_r.load() == 1);
     CHECK(counters.owner_on_e.load() == 2);
-    CHECK(counters.owner_third.load() == 2);
-    // Between packets nobody is a third thread.
-    std::thread idle{[&] { CHECK_FALSE(channel.CheckThirdThread()); }};
+    CHECK(counters.owner_third.load() == 3);
+    // Between packets a third thread still races E, which records while R is idle: counted too.
+    std::thread idle{[&] { CHECK(channel.CheckThirdThread()); }};
     idle.join();
+    CHECK(counters.owner_third.load() == 4);
+}
+
+TEST_CASE("render thread lender: E is known from AdoptLender, before any lend or post; a third thread is counted then",
+          "[render-thread][owner-check][render-lender]") {
+    R::Counters counters;
+    R::Channel<8> channel{counters, nullptr, 0};
+    channel.Start();
+    // E and the third thread are fresh threads (the main thread lent to earlier channels; tokens are per thread).
+    // Before any thread adopted the identity there is no E: nobody is a third thread yet.
+    bool third_before_e{true};
+    std::thread early{[&] { third_before_e = channel.CheckThirdThread(); }};
+    early.join();
+    std::atomic<int> step{0};
+    bool e_before{true}, e_after{false}, e_third_check{true};
+    std::thread e{[&] {
+        e_before = channel.OnLender();
+        channel.AdoptLender(); // the rasterizer's channel bind
+        e_after = channel.OnLender();
+        e_third_check = channel.CheckThirdThread();
+        step.store(1);
+        while (step.load() != 2) {
+            std::this_thread::yield();
+        }
+    }};
+    while (step.load() != 1) {
+        std::this_thread::yield();
+    }
+    bool third_on_lender{false}, third_lender_seen{true};
+    std::thread third{[&] {
+        third_lender_seen = channel.OnLender();
+        third_on_lender = channel.CheckThirdThread(); // R idle, nothing posted: E records, so this races E
+    }};
+    third.join();
+    step.store(2);
+    e.join();
+    CHECK_FALSE(third_before_e);
+    CHECK_FALSE(e_before);
+    CHECK(e_after);
+    CHECK_FALSE(e_third_check);
+    CHECK_FALSE(third_lender_seen);
+    CHECK(third_on_lender);
+    CHECK(counters.owner_third.load() == 1);
+}
+
+TEST_CASE("render thread lender: the thread that runs the methods changes (the split starts or stops), same channel",
+          "[render-thread][owner-check][render-lender]") {
+    R::Counters counters;
+    R::Channel<8> channel{counters, nullptr, 0};
+    channel.Start();
+    // The rasterizer's hook, as installed with a render thread; the split calls TakeDrawThread on the new thread.
+    R::draw_thread_hook.context.store(&channel);
+    R::draw_thread_hook.function.store([](void* context) { static_cast<R::Channel<8>*>(context)->AdoptLender(); });
+    std::atomic<int> step{0};
+    bool front_e{false}, front_after{true}, front_third{false};
+    std::thread front{[&] {
+        R::TakeDrawThread(); // the front ran the methods (no split yet)
+        front_e = channel.OnLender();
+        step.store(1);
+        while (step.load() != 2) {
+            std::this_thread::yield();
+        }
+        // The back took the methods with no bind: the front is no longer E, and its entry is a third thread's.
+        front_after = channel.OnLender();
+        front_third = channel.CheckThirdThread();
+        step.store(3);
+        while (step.load() != 4) {
+            std::this_thread::yield();
+        }
+        R::TakeDrawThread(); // the split stopped: the front takes the methods back after the join
+        front_e = channel.OnLender();
+    }};
+    while (step.load() != 1) {
+        std::this_thread::yield();
+    }
+    bool back_e{false}, back_third{true}, back_after{true};
+    std::thread back{[&] {
+        R::TakeDrawThread(); // the back starts
+        back_e = channel.OnLender();
+        back_third = channel.CheckThirdThread();
+        step.store(2);
+        while (step.load() != 3) {
+            std::this_thread::yield();
+        }
+    }};
+    back.join();
+    step.store(4);
+    front.join();
+    {
+        // After the stop the back's thread is gone; another thread is no E either.
+        std::thread later{[&] { back_after = channel.OnLender(); }};
+        later.join();
+    }
+    R::draw_thread_hook.function.store(nullptr);
+    R::TakeDrawThread(); // no hook: nothing
+    CHECK(back_e);
+    CHECK_FALSE(back_third);
+    CHECK_FALSE(front_after);
+    CHECK(front_third);
+    CHECK(front_e);
+    CHECK_FALSE(back_after);
+    CHECK(counters.owner_third.load() == 1);
 }
 
 TEST_CASE("render thread lent identity: R runs with E's thread-locals, E gets R's changes, R keeps its own", "[render-thread]") {
@@ -643,6 +748,7 @@ TEST_CASE("render thread PD2-E4-B3: a stamped tick is not free before the record
     CHECK(ticks.Free(0, complete));
     CHECK_FALSE(ticks.Free(1, complete));
     ticks.Publish(3); // a caught-up moment before E's stamp
+    CHECK(ticks.Free(0, complete)); // armed, cap not complete: tick 0 still free (never stamped)
     const std::uint64_t stamped = 5;
     completed = 5; // R's early submission completed tick 5
     CHECK_FALSE(ticks.Free(stamped, complete)); // packet n is not recorded: the staging stays

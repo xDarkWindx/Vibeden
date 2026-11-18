@@ -201,8 +201,14 @@ inline void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
 }
 /// The channel whose R this thread is; null on every other thread.
 inline thread_local const void* render_of{nullptr};
-/// The channel this thread lent to (E's identity for the owner checks; set at its first lend).
-inline thread_local const void* lender_of{nullptr};
+/// A process-unique, non-zero token for the calling thread, never reused (a thread address or id may be after the thread
+/// ends). E's identity is the channel's copy of it (Channel::AdoptLender): one E at a time, whichever thread took it last.
+/// Not carried to R by a lent packet (LentIdentity): R stays R.
+[[nodiscard]] inline std::uint64_t ThreadToken() noexcept {
+    static std::atomic<std::uint64_t> next{1};
+    thread_local const std::uint64_t token = next.fetch_add(1, std::memory_order_relaxed);
+    return token;
+}
 } // namespace Detail
 
 /// Pauses before a waiting side sleeps (about the split's 8192 between the front and the back).
@@ -258,9 +264,17 @@ public:
     [[nodiscard]] bool Running() const {
         return running.load(std::memory_order_acquire);
     }
-    /// Whether the calling thread lent or posted to this channel (E; false before its first lend or post).
+    /// Whether the calling thread is this channel's E (the last AdoptLender, lend or post).
     [[nodiscard]] bool OnLender() const {
-        return Detail::lender_of == this;
+        return lender.load(std::memory_order_acquire) == Detail::ThreadToken();
+    }
+    /// The thread that runs the methods from now on: E, and the thread that was E before no longer is. Called where that
+    /// thread changes (the split's back starting, the front taking the methods back: TakeDrawThread) and at the channel
+    /// bind, before any lend or post. Without it E's entries before its first draw (a Clear) skip the catch-up that syncs
+    /// the render thread's view engine, and the owner checks take the old thread for E and the new one for a third.
+    /// The caller orders the hand-over (a thread start or a join): E's plain fields pass with it.
+    void AdoptLender() {
+        lender.store(Detail::ThreadToken(), std::memory_order_release);
     }
     /// Whether the calling thread is this channel's R.
     [[nodiscard]] bool OnRender() const {
@@ -309,7 +323,9 @@ public:
             function(argument);
             return;
         }
-        Detail::lender_of = this;
+        if (!OnLender()) [[unlikely]] {
+            AdoptLender();
+        }
         const std::uint64_t number = Push(function, argument);
         if (clock != nullptr) {
             Detail::Add(counters.lent, 1);
@@ -336,7 +352,9 @@ public:
             function(argument);
             return 0;
         }
-        Detail::lender_of = this;
+        if (!OnLender()) [[unlikely]] {
+            AdoptLender();
+        }
         if (clock != nullptr) {
             Detail::Add(counters.posted, 1);
         }
@@ -376,16 +394,17 @@ public:
                 return Owner::OnR;
             }
         } else if (lent_playing) {
-            const bool on_e = Detail::lender_of == this;
+            const bool on_e = OnLender();
             Detail::Add(on_e ? counters.owner_on_e : counters.owner_third, 1);
             return on_e ? Owner::OnE : Owner::Third;
         }
         return Owner::Ok;
     }
-    /// render_thread=on: a thread that is neither E nor R entering what R uses while R plays a packet (E is not parked
-    /// there, so only a third thread is a violation; counted as owner_third). Returns whether it counted.
+    /// render_thread=on: a thread that is neither E nor R entering what R uses, once E is known (counted as owner_third).
+    /// Whether R plays a packet or not: E records while R is idle, so a third thread then races E instead (a syncpoint
+    /// action's Composite, inventory 7.8). Returns whether it counted.
     bool CheckThirdThread() const {
-        if (OnRender() || OnLender() || playing.load(std::memory_order_relaxed) == 0) {
+        if (OnRender() || lender.load(std::memory_order_acquire) == 0 || OnLender()) {
             return false;
         }
         Detail::Add(counters.owner_third, 1);
@@ -535,6 +554,7 @@ private:
     std::atomic<std::uint32_t> e_wake{0};
     std::atomic<bool> stopping{false};
     std::atomic<bool> running{false};
+    std::atomic<std::uint64_t> lender{0}; ///< E's Detail::ThreadToken (AdoptLender); 0 before any
     std::thread thread;
 };
 
@@ -841,6 +861,21 @@ struct FrontDrainHook {
     std::atomic<void*> context{};
 };
 inline FrontDrainHook front_drain_hook;
+/// The thread that runs the GPU's methods changes (the split's back starts, or the front takes them back after joining
+/// it): the rasterizer installs the function that makes the calling thread E (Channel::AdoptLender) while a render thread
+/// exists; null otherwise. A bind is not enough: GPU::BindChannel skips a bind to the channel already bound.
+struct DrawThreadHook {
+    std::atomic<void (*)(void*)> function{};
+    std::atomic<void*> context{};
+};
+inline DrawThreadHook draw_thread_hook;
+/// The thread that runs the methods from here on, before it runs any.
+inline void TakeDrawThread() {
+    if (const auto function = draw_thread_hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
+        function(draw_thread_hook.context.load(std::memory_order_relaxed));
+    }
+}
+
 /// The front, after its wait for the back: R plays everything the back posted. Returns whether it waited.
 inline bool WaitForRenderAtDrain() {
     if (const auto function = front_drain_hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
