@@ -13,7 +13,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 | perfil de CPU sem estatísticas | `encerrado`: o guardado de 12/11 responde (6) | 6 |
 | escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
 | esperas da placa e custo do `cut` | LW-1 e `auto` no `dev`; o `auto` mede errado (15.62, pendência); **o próximo é C-3**, o acquire sem dreno (`ocarina-walk-design.md` 40) | 5, passo 4 |
-| revisão em lote | MD-B1 aberto; C3-B1, LW-B1 (mirror padrão), Sweep-B1 e Overlay-B1 fechados | 7 |
+| revisão em lote | MD-B1 aberto; MDStat-B1 e MOB-B1 bloqueiam os lotes novos; demais deltas fechados | 7, 7.4 |
 
 ## 0. Estado e decisão de 2026-11-17 (revisão pedida pelo usuário, feita nos logs e no código)
 
@@ -122,7 +122,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   página escrita pela GPU; 0 páginas viraram escritas durante o dreno). **Decisão: portar o `FrontRunOnBack`**; a
   foto ampliada (what-if) responderia só 69 a 104/s e fica encerrada. Não é medida de velocidade (14,3 FPS no
   nível completo, memória em `Conservative`).
-- **`macro_on_back` entregue (`e27f9380`..`ab563d3c`; porte próprio do `FrontRunOnBack` do xLichx `9c9a1dfa`; classe
+- **`macro_on_back` entregue, parecer `bloqueado` (7.4) (`e27f9380`..`ab563d3c`; porte próprio do `FrontRunOnBack` do xLichx `9c9a1dfa`; classe
   contrato; padrão `off`):** a chamada de macro elegível vai inteira para a trás (`GpuSplit::DeferWords`), que a roda
   num motor próprio e lê a memória pelo caminho da leitura drenada; a frente marca os registradores do conjunto de
   escrita como "da trás" por posição do anel (`macro_on_back.h`, puro) e só espera (`GpuSplit::WaitUntil`) ao ler um
@@ -383,3 +383,40 @@ Perfis (`vibeden.local.psd1`, um por partida; o Ocarina sempre com `gpu_written_
 
 **Rodou:** leitura do caminho de apresentação até a interface e do caso de 119 ms relatado.
 **Não rodou:** suíte já registrada, build Qt e jogo.
+
+### 7.4 Parecer dos commits novos sobre `aead65d0` (revisor, 2026-11-17)
+
+**Veredito:** what-if de MD e `macro_on_back` bloqueados nos recortes abaixo. [B] abertos: MDStat-B1, MOB-B1.
+
+Recorte: 53 commits de 17/11 no horário de Brasília e 17 da manhã de 18/11 até a ponta examinada.
+Os deltas de varredura, overlay, C-3 e LW mantêm os pareceres publicados. MD-B1 mantém a decisão de
+`plan.md` 4. O piloto de blocos de comandos encerrou a família de estado puro com estimativa, sem alterar
+o executor. As notas de referência e os mods mantêm o escopo de dados. O desenho do passo Qt do msvc-check
+ainda não tem implementação.
+
+- **[B] MDStat-B1** (`b8ff5af5`, `456720fa`): `StaleCandidate` e `RelaxedBefore` fazem
+  `ReadUnsafe` antes de `env.Drain`, em falhas que o caminho real considera inseguras. No what-if,
+  `LaunchQueued`, `UnrangedOther` e `GpuWritten` apenas classificam o resultado, sem impedir a
+  cópia. Depois de formar a foto, basta enfileirar um escritor sem faixa que faz memcpy na mesma
+  página e repetir a leitura enquanto ele roda. A sonda pode concorrer com a escrita da trás no host
+  mesmo quando o caminho normal drena. O dreno posterior não ordena a cópia já feita. Fecha quando
+  as sondas não tocarem os bytes sem exclusão de escritores, ou quando mantiverem só os contadores
+  que não precisam ler o candidato. Um caso dirigido deve verificar que não houve a leitura.
+- **[B] MOB-B1** (`cf8d1cc1`, elegibilidade em `2e2d6e56`): `MacroEffects::Analyze` coleta
+  os registradores lidos, mas `Classify` seleciona por DMA, RAM de dados e métodos escritos.
+  `RunOnBack` lê `regs` da trás e o caminho que substitui lê `fs.regs`. O ajuste AMD em
+  `RasterizerVulkan::UpdateDynamicStates` pode limpar `logic_op.enable` (método `0x671`) num draw
+  sem atualizar a cópia da frente. Uma macro elegível que combina DMA e `MME_READ(0x671)` consegue
+  emitir valores diferentes, mesmo escrevendo só `render_enable.mode` (`0x556`). O bloqueio desse
+  registrador como destino não protege a leitura. Fecha com prova de igualdade dos valores usados
+  ou recusa conservadora das leituras divergentes e das que não se podem resolver, com caso dirigido.
+- **[D] MOB-D1:** o modo `verify` compara palavras e writes, mas a execução seca não executa o
+  handler de `render_enable.mode`. Logo o placar de zero diferenças ainda depende de confirmar o
+  resultado da renderização condicional na execução real. `macro_on_back` já nasce desligado.
+- **[D] Métricas:** a linha de memória e o parser concordam, inclusive quando o dispositivo não
+  responde. A média do relatório é por amostra; a classificação do piloto de blocos é uma estimativa
+  por dois métodos frequentes, sem medir a economia líquida de agrupar.
+- **Fora do diff:** nada.
+
+**Rodou:** uma sonda C++ com o analisador e o interpretador (DMA, leitura de 0x671 e emissão de 0x556),
+54 testes de perf-report, checagens de docs e índice. **Não rodou:** jogo, Vulkan/Qt/MSVC e suites já relatadas.
