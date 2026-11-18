@@ -416,6 +416,9 @@ TEST_CASE("macro_on_back: an escape is handled at the next call: drain, copy, de
     CHECK_FALSE(w.front_escapes.Pending(w.escapes));
     CHECK(w.plans.Demoted(2));
     CHECK_FALSE(w.plans.Demoted(0));
+    // Every copy was taken from the drained back: only the new call's registers are the back's again.
+    CHECK(w.owner.RegisterUntil(3) == 0);
+    CHECK(w.owner.RegisterUntil(2) != 0);
     CHECK(w.plans.DemotedCount() == 1);
     w.OpRead(4);
     // The demoted start runs on the front from now on, even after a code change.

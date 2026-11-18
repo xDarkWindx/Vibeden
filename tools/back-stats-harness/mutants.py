@@ -103,8 +103,21 @@ GCB_LINE = ('BackStats levels: the guest callbacks line prints per second figure
 GCB_SCOPE = ('BackStats levels: the guest callback notes count by core, mark the thread inside a slow read, and do nothing with '
              'statistics off (draw-path-plan 19.1)')
 SUPERSEDED = 'BackStats levels: the P8 line says the superseded target sweep and takes its counters (7.10.37)'
+MOB_LINE = ('BackStats levels: the macro_on_back line prints while a front state runs the policy, right after the macro '
+            'memory read lines; escapes, demotions and verify differences are its alarm')
 VIDEO_MEMORY = 'BackStats levels: the basic video memory line says the device, the cache and the images of the window'
 MUTATIONS = [
+    # macro_on_back (video_core/macro_on_back.h): the line printed with the policy off, its alarm lost, its window not
+    # taken, in the wrong level, or its times not converted.
+    ('mob-line-when-off', 'on_back.mode != MacroOnBack::Mode::Off', 'true', [MOB_LINE]),
+    ('mob-alarm-never', 'const bool faults_rose = faults > on_back_faults_reported;', 'const bool faults_rose = false;', [MOB_LINE]),
+    ('mob-alarm-always', 'const bool faults_rose = faults > on_back_faults_reported;', 'const bool faults_rose = true;', [MOB_LINE]),
+    ('mob-not-taken', 'MacroOnBack::TakeCounters(shared.macro_on_back)',
+     '[&] { auto t = MacroOnBack::TakeCounters(shared.macro_on_back); shared.macro_on_back.calls.store(t.calls); return t; }()',
+     [MOB_LINE]),
+    ('mob-line-basic', 'STATS_LINE(Engine, Full, faults_rose,', 'STATS_LINE(Perf, Basic, faults_rose,', [MOB_LINE]),
+    ('mob-ticks-not-converted', 'MacroOnBack::FormatMacroOnBack(on_back, ticks_per_us, seconds)',
+     'MacroOnBack::FormatMacroOnBack(on_back, 1.0, seconds)', [MOB_LINE]),
     ('sst-deletions-are-another-path', 'per_s(deleted_by[8]), mib_per_s(superseded_bytes), per_s(Take(shared.superseded_kept[1])),',
      'per_s(deleted_by[7]), mib_per_s(superseded_bytes), per_s(Take(shared.superseded_kept[1])),', [SUPERSEDED]),
     ('sst-bytes-not-taken', 'const u64 superseded_bytes = Take(shared.superseded_deleted_bytes);',

@@ -331,12 +331,46 @@ EFFECTS_MUTATIONS = {
 }
 
 
+# Part B (macro_on_back.h, policy macro_on_back): ownership, the front's rules, routing, code copy, escapes, verify, line.
+ON_BACK = ("video_core/macro_on_back.h", ROOT / "src/video_core/macro_on_back.h")
+ON_BACK_TEST = ROOT / "src/tests/video_core/macro_on_back.cpp"
+ON_BACK_MUTATIONS = {
+    "mob-mark-no-register": ("            Set(reg_until[method], end);\n", ""),
+    "mob-mark-no-shadow": ("                Set(shadow_until[method], end);\n", ""),
+    "mob-read-no-wait": ("        env.Wait(until, WaitReason::RegisterRead);\n", ""),
+    "mob-read-not-copied": ("        regs[method] = env.BackRegister(method);\n        owner.TakeRegister(method);",
+                            "        owner.TakeRegister(method);"),
+    "mob-replay-no-copy": ("            shadow[method] = env.BackShadow(method);\n", ""),
+    "mob-write-not-forced": ("    bool stale_compare = reg != 0;", "    bool stale_compare = false;"),
+    "mob-track-shadow-not-forced": ("        stale_compare |= word != 0;\n", ""),
+    "mob-code-wait-skipped": ("        last_end = (std::max)(last_end, end);", "        last_end = 0;"),
+    "mob-code-copy-generation-ignored": ("    return !copy_valid || copy_generation != generation;", "    return !copy_valid;"),
+    "mob-decide-ignores-demoted": ("Eligibility::Eligible || demoted) {", "Eligibility::Eligible) {"),
+    "mob-decide-ignores-mode": ("    if (mode == Mode::Off || plan.eligibility", "    if (plan.eligibility"),
+    "mob-too-many-parameters-on-back": ("    return parameters > MaxParameters ? Route::TooManyParameters : Route::Back;",
+                                        "    return Route::Back;"),
+    "mob-escape-not-counted": ("        count.fetch_add(1, std::memory_order_release);\n", ""),
+    "mob-escape-not-demoted": ("                plans.Demote(start);\n", ""),
+    "mob-escape-ownership-kept": ("        owner.Forget();\n        seen = ", "        seen = "),
+    "mob-plan-keeps-fifo-methods": ("method != 0x154 && method != 0x155 && method != 0x158", "true"),
+    "mob-plans-not-reset-on-generation": ("            plans.clear();\n", ""),
+    "mob-forget-keeps-count": ("        owned = 0;\n", ""),
+    "mob-clear-touched-drops-owned": ("            if (reg_until[method] == 0 && shadow_until[method] == 0) {\n                touched_mark",
+                                      "            if (true) {\n                touched_mark"),
+    "mob-dryrun-replay-not-shadow": ("            value = Shadow(method);\n", ""),
+    "mob-compare-words-skipped": ("    if (back.words != front.words) {\n        return Difference::Words;\n    }\n", ""),
+    "mob-compare-shadow-skipped": ("        if (Tracks(control) && back_shadow(method) != front.Shadow(method)) {", "        if (false) {"),
+    "mob-format-wait-not-per-us": ("static_cast<double>(ticks) / ticks_per_us / seconds", "static_cast<double>(ticks) / seconds"),
+    "mob-take-leaves-calls": ("    t.calls = take(c.calls);", "    t.calls = c.calls.load();"),
+}
+
 if __name__ == "__main__":
     requested = sys.argv[1:]
     codes = []
     for (rel, path), mutations, test, tag in ((MD, MD_MUTATIONS, TEST, "[macro-read-md]"),
                                               (SIM, SIM_MUTATIONS, TEST, "[macro-read-md]"),
                                               (EFFECTS, EFFECTS_MUTATIONS, EFFECTS_TEST, "[macro-effects]"),
+                                              (ON_BACK, ON_BACK_MUTATIONS, ON_BACK_TEST, "[macro-on-back]"),
                                               (CEC, CEC_MUTATIONS, CEC_TEST, "[compute-entry-class]")):
         chosen = [name for name in requested if name in mutations]
         if requested and not chosen:
