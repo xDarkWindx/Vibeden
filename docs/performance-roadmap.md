@@ -157,10 +157,10 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   ganho foi menor que o previsto, não se perdemos 1 FPS. Os ~3 ms sem causa de 29.2 ficam anotados, sem partida.
 - **Decisão do usuário (2026-11-18): relaxar é permitido sob política, pensando no perfil por jogo** (`plan.md` 4); o
   padrão fica o mais compatível e rápido possível, e seguir com o que falta dos planos e encaixa sem problema maior.
-  **Na fila depois de E3+E4, sem bloquear as peças: o perfil de políticas por título** (dado visível e editável, aplicado na
-  abertura do jogo antes de `Policy::Session`, com a origem no log), que é quem liga um modo relaxado para um jogo.
-  Depois, uma política por peça. **O relaxado é o padrão quando não tem colateral grave** (imagem errada, travamento,
-  jogo de referência que piora); com colateral num jogo, fica no perfil de quem ganha: (1) acquire respondido pela última liberação anotada e sondagens sem dreno com válvula de 1 ms
+  **O perfil de políticas por título é ajuste fino para quem quiser e fica no `backlog.md`, fora da fila.** Rigor
+  continua (teste que falha sem o código, política por peça, contador, commit pequeno), mas não trava a fila
+  (`AGENTS.md` 1 e 4). **O relaxado é o padrão quando não tem colateral grave** (imagem errada, travamento,
+  jogo de referência que piora); com colateral num jogo, sai do padrão e fica selecionável. Fila, uma política por peça: (1) acquire respondido pela última liberação anotada e sondagens sem dreno com válvula de 1 ms
   (Lichii; é quem absorveu a espera que o `macro_on_back` tirou); (2) corte de lista que só espera compute e cópia
   antes do último sync; (3) `wait_for_idle` sem derrubar a foto de MD; (4) E5 de PD-2. Exatos pequenos do v6 entre
   elas: download da corrida inteira, relógio inline, leituras de volta em fila própria.

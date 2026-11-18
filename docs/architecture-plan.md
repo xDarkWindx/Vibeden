@@ -80,9 +80,9 @@ exato só volta à fila se a mitigação falhar num jogo ou custar demais.
    programa, e nunca lixo silencioso nem crash.
 5. **Políticas são dados.** Cada escolha de coerência ou de ordem é uma política registrada, com nome,
    padrão, override uniforme e contador.
-6. **Sem especulação em comandos.** Dados lidos pela CPU do jogo podem usar políticas aprendidas;
-   comandos (listas, parâmetros de macro, argumentos indiretos) só usam modos exatos, porque um comando
-   errado muda estado que persiste.
+6. **Comandos: exato primeiro, relaxado sob política.** Comandos (listas, parâmetros de macro, argumentos
+   indiretos) partem do modo exato, porque um comando errado muda estado que persiste; o relaxado entra como
+   política com exato selecionável, log e contador, e pode ser o padrão sem colateral grave (`AGENTS.md` 4).
 7. **Código específico de jogo só como plugin**, reconhecido pela identidade do programa, fora do núcleo,
    desligável e com log.
 8. **Verificável fora do jogo.** Toda mudança de núcleo deve poder ser checada no corpus de shaders e,

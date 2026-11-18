@@ -64,7 +64,9 @@ entra uma mitigação **declarada**: cobra-se rastro, não pureza.
   duradouro); (3) opção do emulador, quando a escolha é do jogador.
 - **Pode relaxar:** exatidão de dado lido pelo shader ou pela CPU do jogo; a ordem "A/B antes de mudar o padrão"; a
   exigência de L4 para escolha provisória; a forma (atalho fora do contrato responsável, com o destino dito).
-- **Nenhuma relaxa:** nada se liga por nome ou ID do jogo; comandos continuam exatos; nada falha em silêncio; o `main`
+- **Comandos e sincronização também relaxam, sob política** (`AGENTS.md` 4): exato selecionável, modo no log,
+  contador; padrão quando não tem colateral grave. Resíduo teórico vira deixa declarada, não [B] que trava a fila.
+- **Nenhuma relaxa:** nada se liga por nome ou ID do jogo; nada falha em silêncio; o `main`
   só recebe o que foi medido; código novo tem teste que falha sem ele.
 - **Obrigações de quem a abre** (subseção própria no doc da área, e uma linha em `docs/plan.md` 4): a evidência; o que
   fica relaxado e para quem; o padrão escolhido e por quê; como voltar ao exato, que continua selecionável; a linha de

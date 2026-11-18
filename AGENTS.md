@@ -12,7 +12,9 @@ Só o que vale para todo agente em toda tarefa. **Antes de agir, leia `docs/role
   (`040074A01BF12000`, na caverna); **Pokopia** (`0400A3A01EE4C000`, leve, 60 FPS); **Zelda: Ocarina of Time (64-bit)**
   (Ocarina, `0400486024DEC000`, nativo do Switch 2, cena 3D depois do save).
 - **Prioridade: velocidade e compatibilidade vencem arquitetura rígida.** Mede-se por jogo que abre, mostra a imagem
-  certa e roda rápido; no choque, ganha o que faz o jogo rodar, declarado (4.1).
+  certa e roda rápido. No choque, nesta ordem (4.1): imagem certa, velocidade, exatidão e forma; só a
+  imagem certa se paga com velocidade (`gpu_written_lists=cut`). **Rigor que deixa sem saída ou patinando cede** ao
+  relaxado sob política.
 - **Meta:** no trecho jogado, sem carga, quedas abaixo de 25 FPS (quadro acima de 40 ms) por minuto perto de zero e
   `1% low` ≥ 25 FPS; média ≥ 30 FPS como ideal, e ela sozinha não decide; jogo por turnos (FE) tolera mais
   (`docs/perf-ledger.md`, "Meta de jogabilidade").
@@ -80,13 +82,13 @@ desenho fechado, não decide escopo, e para em lacuna de contrato. O fluxo de ca
 - **Orçamento** (`docs/perf-ledger.md`): até 3% por item e 10% de saldo, em tempo de quadro, em cada jogo de
   referência que passa pelo caminho, cumulativo contra uma **âncora fixa** por jogo; item com custo medido lança a
   linha no ledger no commit da análise. Saldo acima de 10% num jogo: nada que custe nele vai ao `main`. A âncora só
-  sobe; só o usuário a rebaixa. Exato que estoura o orçamento não fica como padrão: entra a forma mais barata que
-  roda, como mitigação, e o exato continua selecionável.
+  sobe; só o usuário a rebaixa. Exato acima do orçamento não é padrão.
 - **Cobra-se o saldo, não o pai exato:** o braço antigo é qualquer ancestral já medido, de preferência a âncora
   (árvore pai); uma partida de cada, no mesmo dia. A/B de um item só em bissecção ou quando ele muda um padrão.
-- **Comandos só em modo exato** (command lists, parâmetros de macro, argumentos indiretos); relaxado só para dado lido
-  pela CPU do jogo, declarado. Política ou mitigação que funciona pode ser a entrega; o exato entra na fila quando ela
-  falha num jogo real ou estoura o orçamento.
+- **Exato primeiro; relaxado sob política ou chave, inclusive em comandos** (listas, macros, indiretos,
+  sincronização): exato selecionável, modo no log, contador. **Pode ser o padrão sem colateral grave** (imagem
+  errada, travamento, jogo de referência pior); com colateral, só selecionável. Resíduo teórico, sem caso em jogo, é
+  deixa declarada e não trava a fila.
 - **Forks primeiro, pela ponta mais nova (última tag ou branch de release)**, depois de `docs/findings.md` e
   `docs/perf-ledger.md` 6. Porte próprio quando toca contrato, dono, thread ou padrão existente; em bloco quando é
   praticamente independente; **sempre melhorado** em desempenho e desenho (`docs/roles/coder.md` 2). Só leitura:
@@ -109,9 +111,8 @@ desenho fechado, não decide escopo, e para em lacuna de contrato. O fluxo de ca
 
 Quando a forma exata ou arquitetada não faz o jogo rodar, ou o faz devagar demais, entra uma mitigação **declarada**:
 cobra-se rastro, não pureza. **Na dúvida entre exato e lento e relaxado e rápido, o rápido.** Não relaxa a seção 5,
-o zero `if` por jogo, os comandos exatos nem o `main` só com o medido. **Precisa relaxar uma regra ou escolher entre
-jogos? Leia `docs/roles/planner.md` 5** (quando cabe, encruzilhada, obrigações de quem abre, quando vira pergunta ao
-usuário); a mitigação ganha uma linha em `docs/plan.md` 4.
+o zero `if` por jogo nem o `main` só com o medido. **Precisa relaxar uma regra ou escolher entre
+jogos? Leia `docs/roles/planner.md` 5**; a mitigação ganha linha em `docs/plan.md` 4.
 
 ## 5. Contra erros difíceis de rastrear
 

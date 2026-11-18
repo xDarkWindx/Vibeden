@@ -365,6 +365,15 @@ rodar, ou o faz devagar demais, entra uma mitigação, **declarada**. O que se c
    oclusão).
 10. **Custo com tudo desligado não é zero por definição.** Diga o que continua rodando no caminho comum.
 
+**Relaxado sob política, inclusive em comandos; rigor não trava (usuário, 2026-11-18).** Frases: "pode relaxar as
+restrições desde que controladas por politicas ou switches"; "o relaxado pode virar padrao, desde que nao tenha
+colaterais graves"; "rigidez sem sentido nao nos ajuda"; "pode até continuar com certo rigor técnico, mas isso nao
+pode nos deixar sem saida ou patinando". Caso: MD-B1 e C3-B1 seguraram a fila por resíduo sem ocorrência em jogo, e a
+E4 de PD-2 parou em "lacuna de contrato" que a referência resolve com uma conferência. Trocou a regra "comandos só em
+modo exato" (seção 4, 4.1, `roles/planner.md` 5, `architecture-plan.md` princípio 6). O desempate da seção 1 (imagem
+certa, velocidade, exatidão) usa o caso do usuário: `gpu_written_lists=cut` custou quadro e ficou porque dois jogos só
+desenham certo com ele.
+
 ## 6. Verificação na nuvem
 
 **Mutantes só da área tocada (usuário, 2026-11-18).** O conserto de MDStat-B1 (duas funções de diagnóstico) levou uma
