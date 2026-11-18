@@ -133,6 +133,11 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   um escape na trás e a sua descoberta a frente pode usar cópia velha (como na referência; contado, deve ser 0). O
   código do motor (`FrontRunOnBack`, `RunOnBack`, `WaitUntil`) só passou no msvc-check: o modelo aleatório cobre o
   cabeçalho puro. Pedido em 6.
+  - **Primeira rodada (`307383d`, `073925` `verify` e `074230` `on`): correto e lento.** `verify`: 0 diferenças em 693
+    conferências/s, 0 escapes, 0 esperas da frente pelos registradores. Mas 4 FPS nos dois modos: cada chamada na trás
+    custava 147 µs, porque a leitura descarregava as **páginas inteiras** e um report pendente em qualquer outro ponto
+    da página fazia esperar a GPU. Corrigido: a trás descarrega só as palavras lidas, como a leitura de uma thread
+    (`ReadMacroMemory`). São ~1.250 chamadas por quadro: o custo por chamada na trás é o número a vigiar.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
