@@ -101,11 +101,15 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     connect(projection, &QAbstractItemModel::modelAboutToBeReset, this, [this] {
         if (!populating && !m_isTreeMode) {
             projection_cursor = CaptureCursor();
+            projection_was_empty = IsEmpty();
         }
     });
     connect(projection, &QAbstractItemModel::modelReset, this, [this] {
         if (!populating && !m_isTreeMode) {
             search_field->setFilterResult(projection->rowCount(), projection->TotalGames());
+            if (projection_was_empty != IsEmpty()) {
+                emit ShowList(!IsEmpty());
+            }
             RestoreCursor(projection_cursor);
         }
     });
@@ -169,7 +173,8 @@ void GameList::SetFilterVisible(bool visibility) {
 }
 
 bool GameList::IsEmpty() const {
-    return item_model->IsEmpty();
+    // An empty folder remains actionable in the tree. Flat views only display games.
+    return m_isTreeMode ? item_model->IsEmpty() : projection->TotalGames() == 0;
 }
 
 void GameList::OnPopulate() {
@@ -291,6 +296,7 @@ void GameList::ResetViewMode() {
         population_cursor = cursor;
     } else {
         OnTextChanged(search_field->filterText());
+        emit ShowList(!IsEmpty());
         RestoreCursor(cursor);
         if (!m_isTreeMode && cursor.source == tree_cursor.source) {
             tree_cursor_projection = CaptureCursor().source;
@@ -377,7 +383,7 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
     m_currentView->setEnabled(true);
     OnTextChanged(search_field->filterText());
     const auto cursor = std::exchange(population_cursor, LibraryCursor{});
-    emit ShowList(!item_model->IsEmpty());
+    emit ShowList(!IsEmpty());
     RestoreCursor(cursor);
     if (!cursor.game && !cursor.source.isValid() && projection->TotalGames() > 0) {
         SetFilterFocus();

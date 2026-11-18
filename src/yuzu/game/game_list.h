@@ -182,6 +182,7 @@ private:
     GameListProjection* projection = nullptr;
     LibraryCursor population_cursor;
     LibraryCursor projection_cursor;
+    bool projection_was_empty = true;
     LibraryCursor tree_cursor;
     QPersistentModelIndex tree_cursor_projection;
     std::optional<LibraryCursor> launch_cursor;
