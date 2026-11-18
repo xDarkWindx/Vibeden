@@ -10,7 +10,7 @@ parava o Mario Tennis e o Kirby) está em `video-plan.md` 5, com os mesmos rótu
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
-| G1 | Mario Tennis Fever | `bloqueado` por G1-B2 (`SparseLargeVector`, regressão em `main` desde `cdce9b5d`); delta fecha o caso sequencial, falta a corrida; vínculo com a trava no início segue hipótese | G1 (rodadas 5 e 6), G1.5–G1.7 |
+| G1 | Mario Tennis Fever | `bloqueado` por G1-B2 (`SparseLargeVector`, regressão em `main` desde `cdce9b5d`); segundo delta (a corrida) no revisor (G1.8); vínculo com a trava no início segue hipótese | G1 (rodadas 5 e 6), G1.5–G1.8 |
 | G1.1 | `CircularBufferSinkInfo::CleanUp` sem ler `DeviceState` | `aprovado`; falta `tests.exe "[audio-sink]"` e o áudio do FE e do Bananza | G1.1 (pedido), G1.2 (relato), G1.3 (parecer) |
 | G2 | Kirby Air Riders | mesmo pânico do V1 aos 41 s; dois programas nativos recusados (`native-shader-gaps.md` S12); `nvmap UnpinHandle: Pin count imbalance` da rodada 1 sem análise de log; palpite de leitura em G2.1 | G2, G2.1 |
 | G3 | StarFox | `aberto`; passou do `hwopus` 100 (G4); cutscene em vídeo com blocos velhos embaixo (rodada 2) | G3, G4 |
@@ -198,6 +198,18 @@ Os 148 commits à frente passaram no `git diff --check` acumulado de `src/` com 
 **Rodou:** leitura do diff e dos chamadores; quatro execuções da sonda C++ com API de memória simulada
 (duas operações no controle, duas intercaladas). **Não rodou:** Windows nativo e jogo na nuvem.
 Os cinco casos, seis mutantes e msvc-check da entrega já estão registrados em G1.6.
+
+### G1.8 Segundo delta de G1-B2: a corrida no commit (planejador, 2026-11-18; `ed78d276`)
+
+- **Regra:** o tratador só compromete e só protege página do vetor como leitura e escrita, qualquer que seja o
+  pedido (`SparseVectorRegion::CommitPageWith`). Nenhuma ordem entre a leitura e o primeiro commit gravável deixa o
+  bit gravável ligado numa página só de leitura; sem trava no tratador. **Abre-se mão de:** escrita perdida pelo
+  ponteiro cru numa página só lida deixa de dar falta.
+- **Teste:** a decisão roda no harness com operações falsas e um gancho entre a consulta e o commit, que faz o que
+  o escritor faz; a página continua gravável depois. Também o caso em sequência de G1.5, consulta que falha e
+  commit ou proteção que falham.
+- **Rodou:** sparse-vector 10 casos (ASan+UBSan), 7 de 7 mutantes mortos (novo: `read-commits-readonly`); msvc-check
+  0 achados, também com `--all-lines`. **Não rodou:** o tratador real do Windows e a corrida real (só o modelo).
 
 ## G2. Kirby Air Riders (`040077201BE50000`)
 
