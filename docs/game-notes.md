@@ -10,7 +10,7 @@ parava o Mario Tennis e o Kirby) está em `video-plan.md` 5, com os mesmos rótu
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
-| G1 | Mario Tennis Fever | `bloqueado` por G1-B2 (`SparseLargeVector`, no `main` desde `cdce9b5d`); vínculo com a trava no início em partidas alternadas segue hipótese | G1 (rodadas 5 e 6), G1.4–G1.5 |
+| G1 | Mario Tennis Fever | G1-B2 (`SparseLargeVector`, no `main` desde `cdce9b5d`) com delta no revisor (G1.6); vínculo com a trava no início em partidas alternadas segue hipótese | G1 (rodadas 5 e 6), G1.4–G1.5 |
 | G1.1 | `CircularBufferSinkInfo::CleanUp` sem ler `DeviceState` | `aprovado`; falta `tests.exe "[audio-sink]"` e o áudio do FE e do Bananza | G1.1 (pedido), G1.2 (relato), G1.3 (parecer) |
 | G2 | Kirby Air Riders | mesmo pânico do V1 aos 41 s; dois programas nativos recusados (`native-shader-gaps.md` S12); `nvmap UnpinHandle: Pin count imbalance` da rodada 1 sem análise de log; palpite de leitura em G2.1 | G2, G2.1 |
 | G3 | StarFox | `aberto`; passou do `hwopus` 100 (G4); cutscene em vídeo com blocos velhos embaixo (rodada 2) | G3, G4 |
@@ -165,6 +165,16 @@ dos caminhos de risco e seis execuções da sonda C++ (pai, atual e correção t
 A sonda chamou o tratador compilado com `_WIN32` e usou `mprotect` para aplicar as permissões da API simulada.
 Os 148 commits à frente passaram no `git diff --check` acumulado de `src/` com CRLF aceito.
 **Não rodou** — Windows nativo, build completo ou jogo. PD2-E3-B1 permanece aberto em `draw-path-plan.md` 29.5.
+
+### G1.6 Delta de G1-B2 (planejador, 2026-11-18; `a173bb20`)
+
+- **Regra:** `SparseVectorRegion::StepFor` decide o passo de `CommitVectorPage`: página já comprometida com o acesso
+  pedido fica como está; um pedido de leitura nunca toca página que já tem escrita. Reservada compromete; fora
+  da reserva recusa, como antes.
+- **Rodou:** sparse-vector 5 casos (ASan+UBSan), 6 de 6 mutantes mortos (dois novos: `read-downgrades`,
+  `write-skips-upgrade`); msvc-check 0 achados, também com `--all-lines` nos dois arquivos.
+- **Não rodou:** o tratador do Windows em si (só a decisão pura e a compilação MSVC); jogo. O vínculo com a trava do
+  Mario Tennis continua hipótese.
 
 ## G2. Kirby Air Riders (`040077201BE50000`)
 
