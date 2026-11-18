@@ -1331,7 +1331,7 @@ TEST_CASE("BackStats levels: the macro memory reads line of the MD mechanism pri
         const std::string by_macro = Find(lines, "Macro memory reads by macro (FrontRunOnBack what-if, statistics only):");
         CHECK(by_macro.find('\n') == std::string::npos);
         CHECK(Contains(by_macro, "macros seen: eligible 3, no FIFO read 0, uses 0x157 0, computed method 0, data RAM 2, "
-                                 "not back-writable 0;"));
+                                 "reads a register 0, not back-writable 0;"));
         CHECK(Contains(by_macro, "by class: eligible 30/20 ("));
         CHECK(Contains(by_macro, ", not back-writable 5/0 ("));
         CHECK(Contains(by_macro, "; first method that kept a macro on the front, most frequent: 0x2a0 (4 macros)"));
