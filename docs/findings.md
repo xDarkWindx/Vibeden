@@ -130,7 +130,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 
 | Pergunta | Resposta | Grau | Onde |
 | --- | --- | --- | --- |
-| Blocos de escritas de estado puro justificam a sonda de 3 ms/quadro? | Encerrado. Corridas de 2,16 e 2,22 palavras. A 35 ns/escrita, a parcela estimada é 1,12 ms/quadro andando e 1,79 na sacada, antes do custo do bloco. | medido (uma janela por cena), custo estimado | `gpu-command-blocks.md` 5 |
+| Blocos de escritas de estado puro justificam a sonda de 3 ms/quadro? | Encerrado. Corridas de 2,16 e 2,22 palavras. A 35 ns/escrita, a parcela estimada é 1,12 ms/quadro andando e ~1,79 na sacada em dois builds, antes do custo do bloco. | medido (três partidas), custo estimado | `gpu-command-blocks.md` 5 |
 | Pular a espera forçada do acquire (política idle) acelera o Ocarina? | Acelera (23,0 FPS) mas quebra a imagem: o brilho varia a cada segundo porque a espera entregava download ao jogo; padrão voltou a force. V1 retirado como ganho. | retirada | `speed-round.md` V1.5 |
 | "A espera forçada não serve para nada no acquire" vale? | Não: a evidência (7 atendimentos em 130.772 suspensões) media se o acquire foi satisfeito, não o que a espera entrega de passagem (linha D5). | retirada | `speed-round.md` V1.5 |
 | Dá para só pular as esperas quietas do acquire (modo quiet)? | É o C-1 seguro; o "não vale" dito antes foi sem medida e retirado: na sacada 43 a 45 de ~155 esperas/s são quietas; teto ~2 ms por quadro (hipótese). | hipótese | `speed-round.md` V8.2; V9 |
