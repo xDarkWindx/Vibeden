@@ -697,7 +697,7 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     counters.played_failed = 0;
     const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 1, 0, 2.0);
     CHECK(line == "; posting (E4): draws posted 300/s, lent by reason: indirect 10/s, pipeline not ready 2/s; stream "
-                  "writes: caught R up 50/s, ahead of R 1000/s; R submissions held 1/s; caught R up for descriptor room 0/s, for "
+                  "writes: caught R up 50/s, ahead of R 1000/s, guard retried after a remap 0/s; R submissions held 1/s; caught R up for descriptor room 0/s, for "
                   "a storage scatter 0/s; E waited for R holding a cache lock (must be 0, process) 0, waits that could not "
                   "move the cap (process) 0; storage retirements deferred 0/s; posted draws not drawn 0/s; read "
                   "ahead (declared leftover, process) 3, pool pages unmapped when guarded (process) 1, pools dropped (process) 0; "
@@ -756,4 +756,30 @@ TEST_CASE("render pages PD2-E4-B5: a remap keeping kind, base and limits moves t
     }
     CHECK(pools.evicted == 1);
     CHECK(P::counters.pool_evicted.load() == before + 1);
+}
+
+TEST_CASE("render pages PD2-E4-B5: a remap between the pool refresh and the write's lookup is caught before the write",
+          "[render-view]") {
+    namespace P = VideoCommon::RenderPages;
+    // The reviewer's interval: E reads the generation, refreshes the pools (pool at device page A), a remap moves the pool
+    // to device page B (the alias E writes through already maps B), E looks the write up on B: unmarked.
+    P::Marks marks{24};
+    P::PoolSet pools;
+    std::uint64_t generation = 4; // even: no change in progress
+    std::uint64_t pool_page = 0xA000;
+    const auto mark = [&](const P::PoolParams&) { marks.MarkPool(pool_page, 0x1000); };
+    pools.Note({0x1000, 127, nullptr}, generation, mark);
+    const std::uint64_t before = generation;
+    pools.Refresh(generation, mark);
+    generation += 2; // the remap, entry and exit bumps
+    pool_page = 0xB000;
+    const bool hit = marks.AnyPool(0xB000, 4); // the write through the alias of B
+    CHECK_FALSE(hit);                           // the marks are behind...
+    CHECK_FALSE(P::GuardStable(before, generation)); // ...and the guard sees it: E catches R up before writing
+    // A change in progress during both reads (odd, equal) is not stable either; a quiet interval is.
+    CHECK_FALSE(P::GuardStable(5, 5));
+    CHECK(P::GuardStable(6, 6));
+    // The next refresh moves the mark to B.
+    pools.Refresh(generation, mark);
+    CHECK(marks.AnyPool(0xB000, 4));
 }

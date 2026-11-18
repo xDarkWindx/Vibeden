@@ -662,11 +662,12 @@ struct CheckSnapshot {
     std::array<std::uint64_t, static_cast<std::size_t>(LendReason::Count)> lends{}; ///< draws lent, by reason
     std::uint64_t played_failed{};   ///< posted draws R could not configure (not drawn; logged)
     std::uint64_t flushes_held{};    ///< R's periodic submissions held while E prepared or R was behind
-    std::uint64_t e_wait_holding_lock{}; ///< PD2-E4-B2 alarm: E waited for R inside its half (buffer mutex held)
+    std::uint64_t e_wait_holding_lock{}; ///< PD2-E4-B2 alarm: E waited for R holding a cache lock (CacheLockMark)
     std::uint64_t room_catch_ups{};      ///< PD2-E4-B2: E caught R up before its half for descriptor room
     std::uint64_t scatter_catch_ups{};   ///< PD2-E4-B2: E caught R up, unlocked, before a storage scatter
     std::uint64_t waits_without_cap{};   ///< PD2-E4-B3 alarm: a wait past the cap that could not move it (process)
     std::uint64_t retire_deferred{};     ///< PD2-E4-B3: multi-range retirements at the limit deferred in E's half
+    std::uint64_t guard_remap_retries{}; ///< PD2-E4-B5: guarded writes that caught R up after a remap during the check
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
@@ -676,7 +677,7 @@ struct CheckCounters {
     std::atomic<std::uint64_t> compared{}, seeds{}, resyncs{}, pairs{}, handle_words{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> forecast{};
     std::atomic<std::uint64_t> posted{}, played_failed{}, flushes_held{}, e_wait_holding_lock{}, room_catch_ups{},
-        scatter_catch_ups{}, waits_without_cap{}, retire_deferred{};
+        scatter_catch_ups{}, waits_without_cap{}, retire_deferred{}, guard_remap_retries{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> lends{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
@@ -709,6 +710,7 @@ struct CheckCounters {
         s.scatter_catch_ups = take(scatter_catch_ups);
         s.waits_without_cap = waits_without_cap.load(std::memory_order_relaxed);
         s.retire_deferred = take(retire_deferred);
+        s.guard_remap_retries = take(guard_remap_retries);
         return s;
     }
 };
@@ -759,6 +761,7 @@ inline CheckCounters checks;
         line += " none";
     }
     line += "; stream writes: caught R up " + per_second(guard_catch_ups) + ", ahead of R " + per_second(run_ahead_writes) +
+            ", guard retried after a remap " + per_second(c.guard_remap_retries) +
             "; R submissions held " + per_second(c.flushes_held) + "; caught R up for descriptor room " +
             per_second(c.room_catch_ups) + ", for a storage scatter " + per_second(c.scatter_catch_ups) +
             "; E waited for R holding a cache lock (must be 0, process) " +

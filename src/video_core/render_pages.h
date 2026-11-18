@@ -98,6 +98,13 @@ private:
     std::vector<std::atomic<std::uint32_t>> stamps;
 };
 
+/// PD2-E4-B5 (third round): the translation that decided the guard (the pools' refresh and the write's page lookup) is
+/// the one of mapping generation `before` only if `after`, read after the lookup, is the same and even (no change in
+/// progress: MapGeneration bumps on entry and on exit). Otherwise E catches the render thread up before the write.
+[[nodiscard]] constexpr bool GuardStable(std::uint64_t before, std::uint64_t after) noexcept {
+    return before == after && (before & 1) == 0;
+}
+
 /// The session's marks: made by the Vulkan rasterizer under render_thread=on, read by the texture cache's registration.
 inline std::atomic<Marks*> session{nullptr};
 /// The packet the calling thread (R) plays; 0 outside a posted packet (nothing is checked then).

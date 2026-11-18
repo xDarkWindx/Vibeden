@@ -1265,7 +1265,10 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
         return; // not E, or nothing R could still read before this write
     }
     auto& posted = *posted_draws;
-    // PD2-E4-B5: a remap made since the last post (any thread) moved pool pages: E marks the new ones first.
+    // PD2-E4-B5: a remap made since the last post (any thread) moved pool pages: E marks the new ones first. The mapping
+    // generation is read before that and again after the write's page lookup: a remap in between (the alias of the new
+    // page already mapped) leaves the marks behind, so E catches R up before writing.
+    const u64 generation_before = memory.CommandMapGeneration();
     posted.RefreshPools(memory);
     const GPUVAddr end = address + size;
     // The write's device ranges, page by page (an unmapped page is skipped: no cache holds it).
@@ -1289,6 +1292,12 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
                          const std::array<std::pair<DAddr, std::size_t>, 1> range{{{device_address, length}}};
                          return pipeline_cache.AnyEntryOnPages(range);
                      });
+    if (!RP::GuardStable(generation_before, memory.CommandMapGeneration())) [[unlikely]] {
+        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.guard_remap_retries, 1);
+        NoteWaitInsideHalf();
+        (void)render_thread->WaitPlayed(render_thread->Posted());
+        return;
+    }
     if (hit) {
         // A page R may still read for an earlier draw (an image, a shader, a pool): R plays everything first.
         NoteWaitInsideHalf();

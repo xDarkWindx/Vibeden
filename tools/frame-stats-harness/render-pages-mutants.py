@@ -32,6 +32,8 @@ MUTATIONS = {
                       "            return ((image_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;"),
     "pools-ignore-generation": ("        if (generation == marked_generation) {", "        if (true || generation == marked_generation) {"),
     "pools-same-twice": ("            if (kept[i] == params) {\n                return;", "            if (false && kept[i] == params) {\n                return;"),
+    "guard-stable-ignores-move": ("    return before == after && (before & 1) == 0;", "    return static_cast<void>(after), (before & 1) == 0;"),
+    "guard-stable-accepts-in-progress": ("    return before == after && (before & 1) == 0;", "    return before == after;"),
     "registration-not-marked": ("    marks->MarkImage(address, size);\n", ""),
 }
 
