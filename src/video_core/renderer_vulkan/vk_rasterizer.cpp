@@ -13,6 +13,7 @@
 #include <atomic>
 #include <bit>
 #include <algorithm>
+#include <unordered_map>
 #include <set>
 #include <tuple>
 #include <array>
@@ -129,6 +130,38 @@ using VideoCommon::ImageViewId;
 
 // docs/draw-path-plan.md 29 (PD-2 E3, render_thread=verify): R's view of the bound 3D engine (render_view.h). E packs the
 // delta of the written words before it lends a draw; R, inside the lent packet with E parked, applies it and compares.
+namespace {
+/// docs/draw-path-plan.md 29 (PD-2 E4c): what the render thread's view engine takes from the bound engine at a packet, by
+/// value: the written register words, the flags moved to the render thread, the constant buffer bindings, the draw state
+/// and the condition and HLE hint state. Applied by R at the packet, or by E itself while R is caught up.
+struct ViewUpdate {
+    static constexpr std::size_t kPairs = 512;
+    VideoCommon::RenderView::Delta<kPairs> delta;
+    Tegra::Engines::Maxwell3D::DirtyState::Flags moved;
+    std::array<Tegra::Engines::Maxwell3D::State::ShaderStageInfo, Maxwell::MaxShaderStage> stages;
+    Tegra::Engines::Maxwell3D::DrawManager::State draw_state;
+    Tegra::Engines::Maxwell3D::EngineHint engine_state{};
+    bool execute_on{true};
+    bool host_conditional{};
+};
+
+void ApplyViewUpdate(const ViewUpdate& update, Tegra::Engines::Maxwell3D& view, const Tegra::Engines::Maxwell3D& bound) {
+    if (update.delta.seed) {
+        // A seed is made only with E parked or E itself applying (R caught up): the bound engine is still.
+        view.regs.reg_array = bound.regs.reg_array;
+    } else {
+        for (u32 i = 0; i < update.delta.count; ++i) {
+            view.regs.reg_array[update.delta.pairs[i].index] = update.delta.pairs[i].value;
+        }
+    }
+    view.dirty.flags |= update.moved;
+    view.state.shader_stages = update.stages;
+    view.draw_manager.draw_state = update.draw_state;
+    view.engine_state = update.engine_state;
+    view.SetConditionState(update.execute_on, update.host_conditional);
+}
+} // namespace
+
 struct RasterizerVulkan::RenderViewState {
     static constexpr std::size_t kWords = Maxwell::NUM_REGS;
     /// Words a packet carries by value; more written words in one packet ask for a seed (E parked: cheap in E3).
@@ -150,6 +183,11 @@ struct RasterizerVulkan::RenderViewState {
     /// The engine the tracker is attached to (compared, dereferenced only while it is the bound one).
     Tegra::Engines::Maxwell3D* tracked{};
     bool need_seed{true};
+    /// E4c (render_thread=on): the view engine of each channel (made at its first bind) and the bound one's.
+    std::unordered_map<s32, std::unique_ptr<Tegra::Engines::Maxwell3D>> engines;
+    Tegra::Engines::Maxwell3D* engine{};
+    /// E4c: E's scratch for SyncViewEngine (applied at once).
+    ViewUpdate sync;
     /// A catch-up entry ran on E since the last packet: it may have consumed or raised R's flags on the engine, which the
     /// delta does not carry; the view takes the engine's flags at the next draw instead of comparing them.
     bool resync{};
@@ -172,6 +210,29 @@ struct RasterizerVulkan::RenderViewState {
         assign(Dirty::Blending, Dirty::Blending, Owner::Both);
         assign(Dirty::ViewportSwizzles, Dirty::ViewportSwizzles, Owner::Both);
         // E (left out): the vertex and index buffers, the shaders and the pipeline key.
+        for (std::size_t flag = 0; flag < VideoCommon::RenderView::FlagMask::kFlags; ++flag) {
+            r_only_bits[flag] = owners.r_only.Test(flag);
+            forwarded_bits[flag] = owners.Forwarded().Test(flag);
+        }
+    }
+    /// The ownership as the engine's own bitset type (the move at every packet, E4c).
+    Tegra::Engines::Maxwell3D::DirtyState::Flags r_only_bits;
+    Tegra::Engines::Maxwell3D::DirtyState::Flags forwarded_bits;
+
+    /// E4c, E: the update of the view engine since the last packet (MoveForwarded on the engine's bitset: the R-only flags
+    /// leave the bound engine, the shared ones stay for E's own reader).
+    void Fill(ViewUpdate& update, Tegra::Engines::Maxwell3D& bound) {
+        VideoCommon::RenderView::PackAtDraw(
+            written, bound.regs.reg_array.data(), bound.dirty.tables, need_seed, bound.hle_writing,
+            [&bound](auto&) { bound.NoteHleMacroFields(); }, update.delta);
+        need_seed = false;
+        update.moved = bound.dirty.flags & forwarded_bits;
+        bound.dirty.flags &= ~r_only_bits;
+        update.stages = bound.state.shader_stages;
+        update.draw_state = bound.draw_manager.draw_state;
+        update.engine_state = bound.engine_state;
+        update.execute_on = bound.ShouldExecute();
+        update.host_conditional = bound.HostConditionalRendering();
     }
 };
 using VideoCommon::ImageViewType;
@@ -456,18 +517,41 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     namespace RT = VideoCommon::RenderThread;
     if (const auto mode = static_cast<RT::Mode>(Core::Policy::Session().render_thread); mode != RT::Mode::Off) {
         RT::stats.mode.store(static_cast<u8>(mode), std::memory_order_relaxed);
+        // E4 (render_thread=on): the reference keeps its one follower off on AMD's proprietary driver after a device
+        // loss; so does this one, said here (no per-game test: a driver).
+        const bool amd_proprietary = device.GetDriverID() == VK_DRIVER_ID_AMD_PROPRIETARY;
         if (Core::Policy::Session().draw_sides_parallel) {
             // The parallel texture side has its own helper and back-only gate around the thread that prepares the draw;
-            // lending the draw under it is not designed (draw_sides=parallel goes when E4 lands).
+            // lending the draw under it is not designed.
             RT::stats.refused_parallel.store(true, std::memory_order_relaxed);
             LOG_ERROR(Render_Vulkan, "[RenderThread] render_thread={} refused with draw_sides=parallel: draws run on the "
                                      "thread that prepares them (off)",
                       RT::ModeName(mode));
+        } else if (mode == RT::Mode::On && amd_proprietary) {
+            RT::stats.mode.store(static_cast<u8>(RT::Mode::Off), std::memory_order_relaxed);
+            LOG_ERROR(Render_Vulkan, "[RenderThread] render_thread=on refused on AMD's proprietary driver (device losses in "
+                                     "the reference): draws run on the thread that prepares them (off); lent and verify "
+                                     "stay selectable");
         } else {
             render_thread = std::make_unique<RT::Channel<>>(
                 RT::stats, VideoCommon::BackStats::Enabled() ? &VideoCommon::BackStats::Stamp : nullptr);
             render_thread->Start(&StartRenderThread, &gpu);
             render_thread_verify = mode == RT::Mode::Verify;
+            render_thread_on = mode == RT::Mode::On;
+            if (render_thread_on) {
+                // docs/draw-path-plan.md 29 (PD-2 E4): the view engine and posted draws. The buffer runtime records on E
+                // without touching the scheduler's gate; the gate catches the render thread up when E reaches it.
+                render_view = std::make_unique<RenderViewState>();
+                buffer_cache.runtime.posting = true;
+                scheduler.SetOwnerCheck([](void* self) { static_cast<RasterizerVulkan*>(self)->GateOnEngine(); }, this);
+                LOG_INFO(Render_Vulkan,
+                         "[RenderThread] render_thread=on (relaxed, declared; docs/draw-path-plan.md 29.4): plain draws are "
+                         "posted to the GPURender thread from its own view engine while the thread that prepares them runs "
+                         "ahead; every other draw is lent (reasons counted); draw_sides=split and buffer_commands={} ; a "
+                         "page that becomes an image for a draw not played yet is read ahead of the stream (counted)",
+                         Core::Policy::Session().buffer_commands == Core::Policy::BufferCommands::Verify ? "verify"
+                                                                                                         : "staged");
+            }
             if (render_thread_verify) {
                 // docs/draw-path-plan.md 29 (PD-2 E3): the view and its checks; attached to the engine at the first bind.
                 render_view = std::make_unique<RenderViewState>();
@@ -891,7 +975,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
 
     query_cache.NotifySegment(true);
     HandleTransformFeedback();
-    query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, maxwell3d->regs.zpass_pixel_count_enable);
+    query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, RenderEngine()->regs.zpass_pixel_count_enable);
     BackStats::Mark(BackStats::Queries);
     if (mesh) {
         // diag_skip=draw-calls leaves out the mesh launch as well: it is the draw call of this pipeline.
@@ -934,6 +1018,20 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
 
 template <typename Draw>
 void RasterizerVulkan::LendDraw(Draw&& draw) {
+    if (render_thread_on) {
+        // E4c: a lent draw reads the view engine on R like a posted one; it is synced first, with R caught up.
+        CatchUpRender();
+        auto viewed = [this, &draw] {
+            Tegra::Engines::Maxwell3D* const before = RenderHalves::view_engine;
+            RenderHalves::view_engine = render_view->engine;
+            SCOPE_EXIT {
+                RenderHalves::view_engine = before;
+            };
+            draw();
+        };
+        DrawIdentity::Lend(*render_thread, viewed);
+        return;
+    }
     if (render_view) [[unlikely]] {
         // render_thread=verify: the packet carries the delta; R applies and checks it before the draw and takes the flags
         // the draw left after it (an exception included).
@@ -956,13 +1054,65 @@ void RasterizerVulkan::CatchUpRender() {
         return;
     }
     if (!render_thread->CaughtUp()) [[unlikely]] {
-        // E3 posts nothing: every draw is lent, so R is never behind here (must be 0). E4's posted draws make this the
-        // catch-up every entry below needs before E touches what R owns.
-        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.behind_at_entry, 1);
+        // Without posted draws (lent, verify) R is never behind here (must be 0). With render_thread=on this is the
+        // catch-up every entry below needs before E touches what R owns (counted as E caught R up).
+        if (!render_thread_on) {
+            VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.behind_at_entry, 1);
+        }
         (void)render_thread->WaitPlayed(render_thread->Posted());
     }
-    if (render_view) [[unlikely]] {
+    if (render_thread_on) {
+        // E4c: what E wrote since the last packet reaches the view engine before E's entry reads it (R is idle).
+        SyncViewEngine();
+    } else if (render_view) [[unlikely]] {
         render_view->resync = true;
+    }
+}
+
+Tegra::Engines::Maxwell3D* RasterizerVulkan::RenderEngine() const noexcept {
+    return render_thread_on && render_view->engine != nullptr ? render_view->engine : maxwell3d;
+}
+
+void RasterizerVulkan::SyncViewEngine() {
+    auto& v = *render_view;
+    if (v.engine == nullptr || maxwell3d == nullptr) {
+        return;
+    }
+    v.Fill(v.sync, *maxwell3d);
+    ApplyViewUpdate(v.sync, *v.engine, *maxwell3d);
+}
+
+void RasterizerVulkan::AttachViewEngine(Tegra::Control::ChannelState& channel) {
+    auto& v = *render_view;
+    auto& slot = v.engines[channel.bind_id];
+    if (!slot) {
+        // Never executes a method: its registers, flags and state are only what packets give it.
+        slot = std::make_unique<Tegra::Engines::Maxwell3D>(*channel.memory_manager);
+        slot->SetNativeMacroContext(channel.native_macro_context);
+        slot->BindRasterizer(this);
+    }
+    v.engine = slot.get();
+    // Seeded from the bound engine (R is caught up): every word, every forwarded flag set (the bind invalidates the
+    // state, as the state tracker's InvalidateState does), the bindings and the draw state.
+    v.need_seed = true;
+    v.Fill(v.sync, *maxwell3d);
+    v.sync.moved |= v.forwarded_bits;
+    ApplyViewUpdate(v.sync, *v.engine, *maxwell3d);
+    texture_cache.UseMaxwell3D(v.engine);
+    query_cache.UseView3DEngine(v.engine);
+    state_tracker.UseFlags(&v.engine->dirty.flags);
+}
+
+void RasterizerVulkan::GateOnEngine() {
+    if (!render_thread->OnLender() || render_thread->OnRender()) {
+        return;
+    }
+    if (!render_thread->CaughtUp()) {
+        (void)render_thread->WaitPlayed(render_thread->Posted());
+    }
+    // E's own pending buffer commands go first (E records only now, with R idle); not from inside their replay.
+    if (buffer_cache.runtime.CommandsPending()) {
+        buffer_cache.runtime.FlushPending(VideoCommon::BufferCommands::FlushReason::SchedulerRecord);
     }
 }
 
@@ -2608,8 +2758,10 @@ bool AccelerateDMA::BufferToImage(const Tegra::DMA::ImageCopy& copy_info,
 }
 
 void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
-    auto& regs = maxwell3d->regs;
-    auto& flags = maxwell3d->dirty.flags;
+    // E4c: the render thread's view engine under render_thread=on (its flags are the state tracker's).
+    Tegra::Engines::Maxwell3D* const engine = RenderEngine();
+    auto& regs = engine->regs;
+    auto& flags = engine->dirty.flags;
     // S15-D28 (docs/native-shader-gaps.md S15.52): a mesh pipeline has no topology, primitive restart nor vertex input
     // state, dynamic or not, and by the specification what was set before is undefined after binding it. The first
     // ordinary pipeline after one sets them again. (Patch control points are not a dynamic state here.)
@@ -2621,7 +2773,7 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
         flags[Dirty::PrimitiveRestartEnable] = true;
         flags[Dirty::VertexInput] = true;
     }
-    const auto topology = maxwell3d->draw_manager.draw_state.topology;
+    const auto topology = engine->draw_manager.draw_state.topology;
     const bool topology_changed = state_tracker.ChangePrimitiveTopology(topology);
     if (topology_changed) {
         flags[Dirty::DepthBiasEnable] = true;
@@ -2679,7 +2831,7 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
             if (regs.logic_op.enable) {
                 regs.logic_op.enable = static_cast<u32>(!has_float);
                 // A write outside the engine's funnel: the render thread's view takes it (PD2-E3-B1).
-                maxwell3d->NoteDirectWrite(MAXWELL3D_REG_INDEX(logic_op.enable));
+                engine->NoteDirectWrite(MAXWELL3D_REG_INDEX(logic_op.enable));
             }
         }
         UpdateLogicOpEnable(regs);
@@ -2737,7 +2889,7 @@ void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& reg
         return;
     }
 
-    maxwell3d->dirty.flags[Dirty::Scissors] = true;
+    RenderEngine()->dirty.flags[Dirty::Scissors] = true;
 
     if (!regs.viewport_scale_offset_enabled) {
         float x = static_cast<float>(regs.surface_clip.x);
@@ -3077,7 +3229,7 @@ void RasterizerVulkan::UpdatePrimitiveRestartEnable(Tegra::Engines::Maxwell3D::R
     if (device.IsMoltenVK()) {
         enable = true;
     } else if (enable) {
-        const auto topology = MaxwellToVK::PrimitiveTopology(device, maxwell3d->draw_manager.draw_state.topology);
+        const auto topology = MaxwellToVK::PrimitiveTopology(device, RenderEngine()->draw_manager.draw_state.topology);
         enable = IsPrimitiveRestartSupported(device, topology);
     }
 
@@ -3191,7 +3343,7 @@ void RasterizerVulkan::UpdateDepthBiasEnable(Tegra::Engines::Maxwell3D::Regs& re
         regs.polygon_offset_line_enable,
         regs.polygon_offset_fill_enable,
     };
-    const u32 topology_index = u32(maxwell3d->draw_manager.draw_state.topology);
+    const u32 topology_index = u32(RenderEngine()->draw_manager.draw_state.topology);
     const u32 enable = enabled_lut[POLYGON_OFFSET_ENABLE_LUT[topology_index]];
     scheduler.Record([enable](vk::CommandBuffer cmdbuf) { cmdbuf.SetDepthBiasEnableEXT(enable != 0); });
 }
@@ -3447,7 +3599,7 @@ void RasterizerVulkan::UpdateStencilTestEnable(Tegra::Engines::Maxwell3D::Regs& 
 }
 
 void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) {
-    auto& dirty{maxwell3d->dirty.flags};
+    auto& dirty{RenderEngine()->dirty.flags};
     const bool vertex_input_dirty = dirty[Dirty::VertexInput];
     const bool vertex_buffers_dirty = dirty[VideoCommon::Dirty::VertexBuffers];
     if (!vertex_input_dirty && !vertex_buffers_dirty) {
@@ -3573,6 +3725,9 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
     query_cache.BindToChannel(channel_id);
     state_tracker.ChangeChannel(channel);
     state_tracker.InvalidateState();
+    if (render_thread_on) {
+        AttachViewEngine(channel);
+    }
 }
 
 void RasterizerVulkan::ReleaseChannel(s32 channel_id) {

@@ -235,6 +235,12 @@ void QueryCacheBase<Traits>::CounterReset(QueryType counter_type) {
 }
 
 template <typename Traits>
+void QueryCacheBase<Traits>::UseView3DEngine(Tegra::Engines::Maxwell3D* engine) {
+    this->UseMaxwell3D(engine);
+    impl->runtime.Bind3DEngine(engine);
+}
+
+template <typename Traits>
 void QueryCacheBase<Traits>::BindToChannel(s32 id) {
     VideoCommon::ChannelSetupCaches<VideoCommon::ChannelInfo>::BindToChannel(id);
     impl->runtime.Bind3DEngine(maxwell3d);

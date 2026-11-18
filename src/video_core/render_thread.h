@@ -57,6 +57,7 @@ enum class Mode : std::uint8_t {
     Off = 0,    ///< no render thread: draws run on E, as before
     Lent = 1,   ///< every draw runs on R while E is parked
     Verify = 2, ///< as Lent, and the owner checks run (counted; must be 0)
+    On = 3,     ///< E4: plain draws posted (E runs ahead), the rest lent (a declared relaxed mode)
 };
 
 [[nodiscard]] constexpr const char* ModeName(Mode mode) {
@@ -67,6 +68,8 @@ enum class Mode : std::uint8_t {
         return "lent";
     case Mode::Verify:
         return "verify";
+    case Mode::On:
+        return "on";
     }
     return "?";
 }

@@ -220,6 +220,17 @@ private:
     void AfterRenderViewDraw();
     /// render_thread=verify, R in the draw body: the E4 forecast of this draw (render_view.h ClassifyKind), counted.
     void ForecastDraw(bool indirect, bool texture, const GraphicsPipeline* pipeline, bool handle_tables);
+    /// docs/draw-path-plan.md 29 (PD-2 E4c, render_thread=on): the engine the render thread's code reads (the bound
+    /// channel's view engine; the bound engine with any other mode).
+    [[nodiscard]] Tegra::Engines::Maxwell3D* RenderEngine() const noexcept;
+    /// E4c, E with the render thread caught up: the view engine takes what the bound engine wrote since the last packet.
+    void SyncViewEngine();
+    /// E4c, at a channel bind (R caught up): the bound channel's view engine (made at its first bind, seeded), and the
+    /// texture cache, query cache and state tracker pointed at it.
+    void AttachViewEngine(Tegra::Control::ChannelState& channel);
+    /// E4c: the scheduler's gate under render_thread=on: on E, the render thread is caught up first and E's pending buffer
+    /// commands are replayed (E records only with the render thread idle).
+    void GateOnEngine();
 
     void FlushWork();
 
@@ -312,6 +323,8 @@ private:
     /// compared with the engine at each one (render_view.h). Null unless verify.
     struct RenderViewState;
     std::unique_ptr<RenderViewState> render_view;
+    /// render_thread=on (E4): posted draws and the view engine.
+    bool render_thread_on{};
 };
 
 } // namespace Vulkan

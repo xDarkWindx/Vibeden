@@ -372,12 +372,19 @@ inline constexpr std::array<Machine::Mode, 3> kBufferCommandsModes{{
 // draw_sides=parallel, lent and verify run off (an error in the log). Read once by the Vulkan rasterizer; the OpenGL and
 // null backends do not read it (the log says so when it is not off). Experiment with a destination: E3 (the render thread's
 // own register view) builds on lent after the hop is measured at the user's machine. No alias.
-inline constexpr std::array<Machine::Mode, 3> kRenderThreadModes{{
+// "on" (E4, a declared relaxed mode, docs/draw-path-plan.md 29.4): plain draws are posted and the preparing thread runs
+// ahead; the render thread plays them from its own view engine; everything else is lent (reasons counted). It implies
+// draw_sides=split and buffer_commands=staged (a direct buffer_commands runs staged; the log says so) and is refused with
+// draw_sides=parallel. Leftover: a page that becomes an image for a draw not played yet is read ahead of the stream,
+// counted on the "Render thread" line.
+inline constexpr std::array<Machine::Mode, 4> kRenderThreadModes{{
     {"off", "compat", ""},
     {"lent", "experimental", "experiment: every draw runs on the render thread while the preparing thread is parked; "
                              "A/B against off owed"},
     {"verify", "experimental", "experiment: as lent, and the owner checks of the hand-off run; violations are counted "
                                "and logged"},
+    {"on", "experimental", "relaxed, declared: plain draws posted to the render thread, the rest lent; reads ahead of "
+                           "the stream counted; A/B against off owed"},
 }};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
@@ -446,7 +453,7 @@ enum class MacroOnBack : std::uint8_t { Off = 0, On = 1, Verify = 2 };
 enum class BufferCommands : std::uint8_t { Direct = 0, Staged = 1, Verify = 2 };
 
 /// Projection of render_thread, in the order of its modes (video_core/render_thread.h Mode takes the same values).
-enum class RenderThread : std::uint8_t { Off = 0, Lent = 1, Verify = 2 };
+enum class RenderThread : std::uint8_t { Off = 0, Lent = 1, Verify = 2, On = 3 };
 
 /// Projection of diag_skip, in the order of its modes (docs/draw-path-plan.md 16.1).
 enum class DiagSkip : std::uint8_t { Off = 0, DrawCalls = 1, Draws = 2, DrawsDispatches = 3 };
@@ -505,7 +512,7 @@ struct Snapshot {
     MacroOnBack macro_on_back;
     /// buffer_commands (docs/draw-path-plan.md 29, PD-2 E1): the mode index, 0 direct, 1 staged, 2 verify.
     BufferCommands buffer_commands;
-    /// render_thread (docs/draw-path-plan.md 29, PD-2 E2): the mode index, 0 off, 1 lent, 2 verify.
+    /// render_thread (docs/draw-path-plan.md 29, PD-2 E2/E4): the mode index, 0 off, 1 lent, 2 verify, 3 on.
     RenderThread render_thread;
 };
 
@@ -564,7 +571,10 @@ Snapshot Resolve(Reader&& reader) {
     const bool guest_counter_plain = resolution.selected[21].mode == 0;
     const bool quiet_invalidations_on = resolution.selected[22].mode == 0;
     const bool ring_shortcuts_on = resolution.selected[23].mode == 0;
-    const bool draw_sides_split = resolution.selected[24].mode == 1 || resolution.selected[24].mode == 2;
+    // render_thread=on (E4) needs the split draw and the staged buffer side; it is refused with parallel (rasterizer).
+    const bool render_thread_on = resolution.selected[29].mode == 3;
+    const bool draw_sides_split =
+        resolution.selected[24].mode == 1 || resolution.selected[24].mode == 2 || render_thread_on;
     const bool draw_sides_parallel = resolution.selected[24].mode == 2;
     const GpuListReads gpu_list_reads = resolution.selected[25].mode == 0   ? GpuListReads::Entry
                                         : resolution.selected[25].mode == 1 ? GpuListReads::Cut
@@ -576,9 +586,11 @@ Snapshot Resolve(Reader&& reader) {
                                                                           : MacroOnBack::Off;
     const BufferCommands buffer_commands = resolution.selected[28].mode == 1   ? BufferCommands::Staged
                                            : resolution.selected[28].mode == 2 ? BufferCommands::Verify
+                                           : render_thread_on                  ? BufferCommands::Staged
                                                                                : BufferCommands::Direct;
     const RenderThread render_thread = resolution.selected[29].mode == 1   ? RenderThread::Lent
                                        : resolution.selected[29].mode == 2 ? RenderThread::Verify
+                                       : resolution.selected[29].mode == 3 ? RenderThread::On
                                                                            : RenderThread::Off;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,

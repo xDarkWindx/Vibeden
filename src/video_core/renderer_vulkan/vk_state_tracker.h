@@ -302,6 +302,11 @@ public:
     void SetupTables(Tegra::Control::ChannelState& channel_state);
 
     void ChangeChannel(Tegra::Control::ChannelState& channel_state);
+    /// docs/draw-path-plan.md 29 (PD-2 E4c, render_thread=on): the flags the tracker reads and writes are the render
+    /// thread's view engine's (set after every ChangeChannel).
+    void UseFlags(Tegra::Engines::Maxwell3D::DirtyState::Flags* flags_) noexcept {
+        flags = flags_;
+    }
 
     void InvalidateState();
 

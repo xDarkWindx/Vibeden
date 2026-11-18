@@ -267,6 +267,9 @@ MUTATIONS = [
     ("bcm-verify-note-missing", REGISTRY, r'"experiment: as staged, and every replayed packet is compared with the direct calls; "\n\s*"differences are counted and logged and the direct result is recorded"', '""'),
     # render_thread (docs/draw-path-plan.md 29, PD-2 E2), the registry entry and the projection.
     ("rth-default-lent", REGISTRY, r'kRenderThreadModes, 0,', 'kRenderThreadModes, 1,'),
+    ("rth-projection-on-as-off", REGISTRY, r'resolution\.selected\[29\]\.mode == 3 \? RenderThread::On', 'resolution.selected[29].mode == 3 ? RenderThread::Off'),
+    ("rth-on-not-split", REGISTRY, r'resolution\.selected\[24\]\.mode == 2 \|\| render_thread_on;', 'resolution.selected[24].mode == 2;'),
+    ("rth-on-direct-buffer", REGISTRY, r': render_thread_on                  \? BufferCommands::Staged', ': render_thread_on                  ? BufferCommands::Direct'),
     ("rth-projection-verify-as-lent", REGISTRY, r'resolution\.selected\[29\]\.mode == 2 \? RenderThread::Verify', 'resolution.selected[29].mode == 2 ? RenderThread::Lent'),
     ("rth-projection-reads-buffer-commands", REGISTRY, r'resolution\.selected\[29\]\.mode == 1   \? RenderThread::Lent', 'resolution.selected[28].mode == 1   ? RenderThread::Lent'),
     ("rth-lent-classified-compat", REGISTRY, r'\{"lent", "experimental",', '{"lent", "compat",'),

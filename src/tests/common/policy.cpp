@@ -2048,7 +2048,22 @@ TEST_CASE("policy render_thread: off by default, lent and verify selectable, sai
         CHECK(s.draw_sides_parallel);
         CHECK(s.resolution.problems.empty());
     }
-    for (const char* raw : {"render_thread=Lent", "render_thread=", "render_thread=on", "render_thread=1",
+    {
+        // E4: on implies the split draw and the staged buffer side (a direct buffer_commands runs staged); an explicit
+        // verify stays verify.
+        const auto s = Resolve({{"EDEN_POLICY", "render_thread=on,draw_sides=legacy"}});
+        CHECK(s.render_thread == P::RenderThread::On);
+        CHECK(s.resolution.selected[29].mode == 3);
+        CHECK(s.buffer_commands == P::BufferCommands::Staged);
+        CHECK(s.draw_sides_split);
+        CHECK_FALSE(s.draw_sides_parallel);
+        CHECK(s.resolution.problems.empty());
+        CHECK(Resolve({{"EDEN_POLICY", "render_thread=on,buffer_commands=verify"}}).buffer_commands ==
+              P::BufferCommands::Verify);
+        CHECK(Resolve({{"EDEN_POLICY", "draw_sides=legacy"}}).draw_sides_split == false);
+        CHECK(Resolve({{"EDEN_POLICY", "render_thread=lent,draw_sides=legacy"}}).draw_sides_split == false);
+    }
+    for (const char* raw : {"render_thread=Lent", "render_thread=", "render_thread=On", "render_thread=1",
                             "render_thread=lent,render_thread=verify"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
@@ -2058,7 +2073,7 @@ TEST_CASE("policy render_thread: off by default, lent and verify selectable, sai
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[29].name == "render_thread");
-    CHECK(P::kEntries[29].modes.size() == 3);
+    CHECK(P::kEntries[29].modes.size() == 4);
     CHECK(P::kEntries[29].modes[0].name == "off");
     CHECK(P::kEntries[29].modes[1].name == "lent");
     CHECK(P::kEntries[29].modes[2].name == "verify");

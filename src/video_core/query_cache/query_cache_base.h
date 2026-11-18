@@ -57,6 +57,9 @@ public:
 
     ~QueryCacheBase();
 
+    /// docs/draw-path-plan.md 29 (PD-2 E4c): the render thread's view engine for this cache and its runtime.
+    void UseView3DEngine(Tegra::Engines::Maxwell3D* engine);
+
     void InvalidateRegion(VAddr addr, std::size_t size) {
         IterateCache<true>(addr, size,
                            [this](QueryLocation location) { InvalidateQuery(location); });

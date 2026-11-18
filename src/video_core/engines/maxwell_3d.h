@@ -3255,6 +3255,11 @@ public:
     /// A register word written outside ProcessDirtyRegisters (the firmware call stub, the macro bind pointer, a backend
     /// adjustment): noted for the render thread's view. One test of a null pointer without it.
     void NoteDirectWrite(u32 method);
+    /// docs/draw-path-plan.md 29 (PD-2 E4c): the render thread's view engine takes the bound engine's condition state.
+    void SetConditionState(bool execute, bool host) noexcept {
+        execute_on = execute;
+        host_conditional = host;
+    }
 
     DrawManager draw_manager;
 

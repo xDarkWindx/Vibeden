@@ -75,6 +75,12 @@ public:
         return ref->second.storage_id;
     }
 
+    /// docs/draw-path-plan.md 29 (PD-2 E4c, render_thread=on): the 3D engine this cache reads is the render thread's view
+    /// engine of the bound channel (set after every BindToChannel; the bound engine stays the channel's own).
+    void UseMaxwell3D(Tegra::Engines::Maxwell3D* engine) noexcept {
+        maxwell3d = engine;
+    }
+
 protected:
     static constexpr size_t UNSET_CHANNEL{(std::numeric_limits<size_t>::max)()};
 
