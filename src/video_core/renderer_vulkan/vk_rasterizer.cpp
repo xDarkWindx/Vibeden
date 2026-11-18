@@ -1107,6 +1107,8 @@ void RasterizerVulkan::LendDraw(Draw&& draw) {
         // E4c: a lent draw reads the view engine on R like a posted one; it is synced first, with R caught up.
         CatchUpRender();
         auto viewed = [this, &draw] {
+            // PD2-E4-B3: R runs a lent body: a wait inside it may publish the cap (RenderCap).
+            const VideoCommon::RenderThread::RenderCap::LentBody lent_body;
             Tegra::Engines::Maxwell3D* const before = RenderHalves::view_engine;
             RenderHalves::view_engine = render_view->engine;
             SCOPE_EXIT {
@@ -1212,8 +1214,10 @@ void RasterizerVulkan::GateOnEngine() {
 void RasterizerVulkan::ProgressCap() {
     namespace RV = VideoCommon::RenderView;
     if (render_thread->OnRender()) {
-        // R: in a lent packet (E parked, nothing posted after it) every stamp is recorded: the open tick is a cap.
-        if (!submit_gate.Preparing() && render_thread->PostedPublished() == render_thread->PlayingNumber()) {
+        // R: in a lent body (E parked, nothing posted after it), or in the last posted packet after its replay, every
+        // stamp is recorded: the open tick is a cap. Before the replay (PrepareCounter's Finish) it is not (RenderCap).
+        if (VideoCommon::RenderThread::RenderCap::MayPublish(
+                submit_gate.Preparing(), render_thread->PostedPublished() == render_thread->PlayingNumber())) {
             capped_ticks.Publish(scheduler.CurrentTick());
             return;
         }
@@ -1516,6 +1520,8 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
         // PD2-E4-B2: no TickWork here: its sync requests (flushes that take the buffer cache's mutex) run on E after the
         // post, so the render thread never waits for a lock E may hold while E waits for the render thread.
     };
+    // PD2-E4-B3 (fourth round): until Done below (it outlives the submission after the play), a wait R makes (PrepareCounter's Finish first) publishes no cap.
+    VideoCommon::RenderThread::RenderCap::Played played;
     // PD2-E4-B3: the periodic submission comes after this draw's commands, E's replayed ones included (MaybeSubmit at the
     // end), never before them.
     SCOPE_EXIT {
@@ -1561,6 +1567,9 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
         if (engine.GetNativeMacroEngine().native_turing) {
             native_failures.fetch_add(1, std::memory_order_release);
         }
+        if (!slot.configured || slot.cont.replayed) {
+            played.Done(); // E's commands are in; nothing else of this packet will be recorded
+        }
         return;
     }
     UpdateDynamicStates(slot.pipeline);
@@ -1577,6 +1586,7 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
             }
         });
     }
+    played.Done();
 }
 
 void RasterizerVulkan::PackRenderView() {

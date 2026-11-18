@@ -81,6 +81,11 @@ MUTATIONS = {
     "capped-moves-back": ("while (current > seen && !cap.compare_exchange_weak", "while (current != seen && !cap.compare_exchange_weak"),
     # PD2-E4-B2 (third round): the lock marker.
     "lock-mark-not-counted": ("        ++depth;\n", ""),
+    # PD2-E4-B3 (fourth round): R's cap only after the replay or in a lent body.
+    "cap-before-replay": ("        return playing && replay_done && nothing_posted_after;", "        return playing && nothing_posted_after;"),
+    "cap-lent-not-restored": ("        ~LentBody() {\n            lent = before;", "        ~LentBody() {\n            (void)before;"),
+    "cap-ignores-preparing": ("        if (preparing) {\n            return false;\n        }\n        if (lent) {",
+                              "        if (preparing && !lent && !playing) {\n            return false;\n        }\n        if (lent) {"),
     # E4e: the front's drain.
     "wait-all-posted-early": ("            if (now >= target) {\n                return true;", "            if (now + 1 >= target) {\n                return true;"),
     "posted-not-published": ("        posted_published.store(number, std::memory_order_release);\n", ""),

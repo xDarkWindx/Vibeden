@@ -629,6 +629,69 @@ private:
     static inline thread_local std::uint32_t depth{0};
 };
 
+/// PD2-E4-B3 (fourth round): what the render thread has concluded, for publishing a cap from a wait it makes. R may
+/// publish its open tick only when every command that uses a tick E stamped is already recorded: inside a lent body (E
+/// parked after catching R up, nothing posted after it), or in a played packet once its replay is done and nothing was
+/// posted after it. Before the replay (a query Finish from PrepareCounter submits and waits on the last posted packet)
+/// the packet's commands are not recorded yet, so the open tick is no cap. Explicit state, set by the code that runs the
+/// body, never inferred from the packet counters alone. Thread-local: only the render thread sets it.
+class RenderCap {
+public:
+    /// Around a lent body run by the render thread.
+    class [[nodiscard]] LentBody {
+    public:
+        LentBody() noexcept : before{lent} {
+            lent = true;
+        }
+        ~LentBody() {
+            lent = before;
+        }
+        LentBody(const LentBody&) = delete;
+        LentBody& operator=(const LentBody&) = delete;
+
+    private:
+        bool before;
+    };
+
+    /// Around a played (posted) packet; Done() once its commands, E's replayed ones included, are recorded.
+    class [[nodiscard]] Played {
+    public:
+        Played() noexcept : before_playing{playing}, before_done{replay_done} {
+            playing = true;
+            replay_done = false;
+        }
+        ~Played() {
+            playing = before_playing;
+            replay_done = before_done;
+        }
+        Played(const Played&) = delete;
+        Played& operator=(const Played&) = delete;
+        void Done() noexcept {
+            replay_done = true;
+        }
+
+    private:
+        bool before_playing;
+        bool before_done;
+    };
+
+    /// `preparing`: E is inside a draw's half (SubmitGate). `nothing_posted_after`: the playing packet is the last posted.
+    [[nodiscard]] static bool MayPublish(bool preparing, bool nothing_posted_after) noexcept {
+        if (preparing) {
+            return false;
+        }
+        if (lent) {
+            return true;
+        }
+        return playing && replay_done && nothing_posted_after;
+    }
+
+private:
+    static inline thread_local bool lent{false};
+    static inline thread_local bool playing{false};
+    static inline thread_local bool replay_done{false};
+};
+
 /// PD2-E4-B3 (second round): the ticks E may treat as complete. E stamps staging, buffers and their write ticks with the
 /// tick it sees while it prepares a posted draw; the render thread records that draw later, possibly in a later tick, and
 /// any submission the render thread makes in between (a periodic one, an ASTC flush, a query Finish) completes the

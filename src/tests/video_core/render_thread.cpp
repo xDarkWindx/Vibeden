@@ -756,3 +756,38 @@ TEST_CASE("render thread PD2-E4-B3: retirement pressure with the tick at the cap
     CHECK_FALSE(half.Free(oldest));
     CHECK(rounds == 5);
 }
+
+TEST_CASE("render thread PD2-E4-B3: a Finish on the last posted packet before its replay publishes no cap",
+          "[render-thread][render-cap-b3]") {
+    // The reviewer's order: E stamps tick 5 for packet n (the last posted) and posts. R plays n: PrepareCounter, under
+    // pressure, Finishes (submits tick 5, waits) before n's replay, and the wait asks whether R may publish its open tick
+    // (6). If it did, tick 6 completing would free tick 5's staging before n's commands, recorded later, exist.
+    R::CappedTicks ticks;
+    std::uint64_t completed = 0;
+    const auto complete = [&](std::uint64_t tick) { return completed >= tick; };
+    ticks.Publish(3);
+    const std::uint64_t stamped = 5;
+    const bool nothing_posted_after = true; // packet n is the last posted: the counters alone look like a lent packet
+    {
+        R::RenderCap::Played played;
+        // The Finish before the replay: tick 5 submitted and completed, then the wait's question.
+        completed = 5;
+        if (R::RenderCap::MayPublish(false, nothing_posted_after)) {
+            ticks.Publish(6);
+        }
+        completed = 6; // the open tick 6 completes before n's commands are recorded (a later submission)
+        CHECK_FALSE(ticks.Free(stamped, complete));
+        // After the replay the open tick holds n's commands: now it is a cap.
+        played.Done();
+        CHECK(R::RenderCap::MayPublish(false, nothing_posted_after));
+        CHECK_FALSE(R::RenderCap::MayPublish(false, false)); // a packet posted after: not caught up
+        CHECK_FALSE(R::RenderCap::MayPublish(true, nothing_posted_after)); // E prepares
+    }
+    CHECK_FALSE(R::RenderCap::MayPublish(false, true)); // outside any body: nothing concluded
+    {
+        const R::RenderCap::LentBody lent; // a lent body: E parked after catching R up
+        CHECK(R::RenderCap::MayPublish(false, true));
+        CHECK_FALSE(R::RenderCap::MayPublish(true, true));
+    }
+    CHECK_FALSE(R::RenderCap::MayPublish(false, true)); // restored on exit
+}
