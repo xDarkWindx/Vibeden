@@ -589,3 +589,13 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
   `--all-lines` nas unidades do Vulkan). **Não rodou:** build real, jogo; `blit_image.cpp` e `vk_compute_pass.cpp`
   fora do msvc-check. **O que E2 ainda precisa:** vida de buffers e staging pelo tick do pacote, o portão virando
   passagem entre threads, um anel de pacotes, regra para os chamadores que ficaram diretos.
+
+### 29.2 Rodada da E1 (planejador, 2026-11-18; build `9ebcd7b4`; `logs/2026-11-18-e1-9ebcd7b/`; sacada, `Aggressive`, uma partida por braço)
+
+- **Compilou** (primeira compilação real das unidades do Vulkan da E1). **`verify`** (linhas coladas pelo usuário, log não
+  guardado): 0 diferenças em 48 mil a 203 mil comandos/s; 1,4 a 1,5 comandos por draw; nenhuma reprodução antecipada.
+- **Portão:** `staged` 52,0 ms, sem política 52,2 ms; trás ocupada 34,6 e 34,9 ms. Empate, dentro de ±1 ms. **E1 passa.**
+- **Retirada (`performance-roadmap.md` 0):** "o `Conservative` custa ~6 ms ao antes". O antes em `Aggressive` neste lote
+  também é 52 ms. A subida de 46 (`c2502df6`, sem mods) para 52 não está explicada: candidatos são os mods e as
+  correções de 18/11. E o `macro_on_back=on` em `Aggressive` deu 45,3 ms (`080005`, build `c11d0ec2`): contra este
+  antes seriam ~7 ms, entre builds, não A/B.

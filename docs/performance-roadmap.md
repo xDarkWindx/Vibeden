@@ -308,11 +308,7 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-**Pedido (2026-11-18), no `dev` a partir de `1a67434a`, memória em `Aggressive`:**
-1. **Conferência da E1 (não mede velocidade):** Zelda na sacada, 60 s, `EDEN_BACK_THREAD_STATS=full` e
-   `EDEN_POLICY=buffer_commands=verify`. Na linha "Buffer commands" as diferenças têm de ser 0; imagem igual.
-2. **Portão da E1:** Zelda na sacada, 60 s, nível 1, com `EDEN_POLICY=buffer_commands=staged` e sem política. Espera-se
-   empate (±1 ms). É a primeira compilação real das unidades do Vulkan tocadas.
+**Nada pedido ao usuário agora.** A rodada da E1 veio (`draw-path-plan.md` 29.2). A investigar sem partida: por que o antes da sacada foi de 46 para 52 ms.
 
 **Rodada padrão (usuário, 2026-11-17: "cansado de fazer log de A e B, aí muda de B pra C, aí tem que fazer A e C"):**
 sempre as mesmas três partidas, FE na praça, DK na caverna e Zelda na sacada, só com `EDEN_BACK_THREAD_STATS=1` e
