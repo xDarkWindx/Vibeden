@@ -274,6 +274,12 @@ MUTATIONS = [
     ("rth-projection-reads-buffer-commands", REGISTRY, r'resolution\.selected\[29\]\.mode == 1   \? RenderThread::Lent', 'resolution.selected[28].mode == 1   ? RenderThread::Lent'),
     ("rth-lent-classified-compat", REGISTRY, r'\{"lent", "experimental",', '{"lent", "compat",'),
     ("rth-verify-note-missing", REGISTRY, r'"experiment: as lent, and the owner checks of the hand-off run; violations are counted "\n\s*"and logged"', '""'),
+    # acquire_answer (docs/draw-path-plan.md 27, C-3 relaxed), the registry entry and the projection.
+    ("aan-default-noted", REGISTRY, r'kAcquireAnswerModes, 0,', 'kAcquireAnswerModes, 1,'),
+    ("aan-projection-verify-as-noted", REGISTRY, r'resolution\.selected\[30\]\.mode == 2 \? AcquireAnswer::Verify', 'resolution.selected[30].mode == 2 ? AcquireAnswer::Noted'),
+    ("aan-projection-reads-render-thread", REGISTRY, r'resolution\.selected\[30\]\.mode == 1   \? AcquireAnswer::Noted', 'resolution.selected[29].mode == 1   ? AcquireAnswer::Noted'),
+    ("aan-noted-classified-compat", REGISTRY, r'\{"noted", "experimental",', '{"noted", "compat",'),
+    ("aan-verify-note-missing", REGISTRY, r'"experiment: as drain, and what noted would answer is checked against the drained word; late, unlanded and wrong "\n\s*"answers are counted and logged"', '""'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),

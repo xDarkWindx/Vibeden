@@ -67,8 +67,11 @@ const std::string held_answer_text =
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
-// The thirtieth (docs/draw-path-plan.md 29, PD-2 E2, render_thread) at its default (off) is the last on every line.
-const std::string render_thread_default = ", render_thread=off (origin: default; compat; boundary: process)";
+// The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (drain) is the last on every line.
+const std::string acquire_answer_default = ", acquire_answer=drain (origin: default; compat; boundary: process)";
+// The thirtieth (docs/draw-path-plan.md 29, PD-2 E2, render_thread) at its default (off) comes before it.
+const std::string render_thread_default =
+    ", render_thread=off (origin: default; compat; boundary: process)" + acquire_answer_default;
 // The twenty-ninth (docs/draw-path-plan.md 29, buffer_commands) at its default (direct) comes before it.
 const std::string buffer_commands_default =
     ", buffer_commands=direct (origin: default; compat; boundary: process)" + render_thread_default;
@@ -1331,7 +1334,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 30);
+    CHECK(P::kEntries.size() == 31);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2016,21 +2019,22 @@ TEST_CASE("policy render_thread: off by default, lent and verify selectable, sai
         CHECK(s.resolution.selected[29].mode == 1);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(before + ", render_thread=lent (origin: EDEN_POLICY; " + lent_text));
+        CHECK(lines[0].text.ends_with(before + ", render_thread=lent (origin: EDEN_POLICY; " + lent_text +
+                                      acquire_answer_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "render_thread=verify"}});
         CHECK(s.render_thread == P::RenderThread::Verify);
         CHECK(s.resolution.selected[29].mode == 2);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(before + ", render_thread=verify (origin: EDEN_POLICY; " +
-                                                             verify_text));
+                                                             verify_text + acquire_answer_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "render_thread=off"}});
         CHECK(s.render_thread == P::RenderThread::Off);
         CHECK(s.resolution.selected[29].origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            before + ", render_thread=off (origin: EDEN_POLICY; compat; boundary: process)"));
+            before + ", render_thread=off (origin: EDEN_POLICY; compat; boundary: process)" + acquire_answer_default));
     }
     // Another entry's mode does not move this one, nor this one another. The refusal of draw_sides=parallel is the
     // rasterizer's: the registry keeps both as selected. Every buffer_commands mode goes with every render_thread mode.
@@ -2083,6 +2087,77 @@ TEST_CASE("policy render_thread: off by default, lent and verify selectable, sai
     CHECK(P::kEntries[29].default_mode == 0);
     CHECK(P::kEntries[29].alias.empty());
     CHECK(P::kEntries[29].parse_alias == nullptr);
+}
+
+TEST_CASE("policy acquire_answer: drain by default, noted and verify selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/draw-path-plan.md 27 (C-3 relaxed): drain is the exact answer (the back drained before the word is read);
+    // noted is the declared relaxation; verify behaves as drain and counts what noted would have answered.
+    CHECK(Resolve().acquire_answer == P::AcquireAnswer::Drain);
+    CHECK(Resolve().resolution.selected[30].origin == M::Origin::Default);
+    CHECK(Resolve().resolution.selected[30].mode == 0);
+    const std::string noted_text =
+        "experimental: relaxed, declared: a gequal acquire is answered from the last release sent to its word or from "
+        "memory, without the drain; a busy poll drains at most once per 1 ms; counted; A/B against drain owed; "
+        "boundary: process)";
+    const std::string verify_text =
+        "experimental: experiment: as drain, and what noted would answer is checked against the drained word; late, "
+        "unlanded and wrong answers are counted and logged; boundary: process)";
+    const std::string before = ", render_thread=off (origin: default; compat; boundary: process)";
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "acquire_answer=noted"}});
+        CHECK(s.acquire_answer == P::AcquireAnswer::Noted);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[30].origin == M::Origin::Policy);
+        CHECK(s.resolution.selected[30].mode == 1);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(before + ", acquire_answer=noted (origin: EDEN_POLICY; " + noted_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "acquire_answer=verify"}});
+        CHECK(s.acquire_answer == P::AcquireAnswer::Verify);
+        CHECK(s.resolution.selected[30].mode == 2);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(before + ", acquire_answer=verify (origin: EDEN_POLICY; " +
+                                                             verify_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "acquire_answer=drain"}});
+        CHECK(s.acquire_answer == P::AcquireAnswer::Drain);
+        CHECK(s.resolution.selected[30].origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            before + ", acquire_answer=drain (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    // Another entry's mode does not move this one, nor this one another; the old name stays an unknown policy.
+    CHECK(Resolve({{"EDEN_POLICY", "render_thread=lent"}}).acquire_answer == P::AcquireAnswer::Drain);
+    CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=noted"}}).render_thread == P::RenderThread::Off);
+    CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=noted"}}).native_acquire_fences == P::NativeAcquireFences::Force);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "acquire_answer=noted,native_acquire_fences=quiet"}});
+        CHECK(s.acquire_answer == P::AcquireAnswer::Noted);
+        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Quiet);
+        CHECK(s.resolution.problems.empty());
+    }
+    for (const char* raw : {"acquire_answer=Noted", "acquire_answer=", "acquire_answer=snapshot", "acquire_answer=1",
+                            "acquire_answer=noted,acquire_answer=verify", "native_acquire_answer=noted"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        // An invalid value keeps the default (drain), with an error.
+        CHECK(s.acquire_answer == P::AcquireAnswer::Drain);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[30].name == "acquire_answer");
+    CHECK(P::kEntries[30].modes.size() == 3);
+    CHECK(P::kEntries[30].modes[0].name == "drain");
+    CHECK(P::kEntries[30].modes[1].name == "noted");
+    CHECK(P::kEntries[30].modes[2].name == "verify");
+    CHECK(P::kEntries[30].modes[0].classification == "compat");
+    CHECK(P::kEntries[30].modes[1].classification == "experimental");
+    CHECK(P::kEntries[30].modes[2].classification == "experimental");
+    CHECK(P::kEntries[30].default_mode == 0);
+    CHECK(P::kEntries[30].alias.empty());
+    CHECK(P::kEntries[30].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {

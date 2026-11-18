@@ -386,10 +386,25 @@ inline constexpr std::array<Machine::Mode, 4> kRenderThreadModes{{
     {"on", "experimental", "relaxed, declared: plain draws posted to the render thread, the rest lent; reads ahead of "
                            "the stream counted; A/B against off owed"},
 }};
+// docs/draw-path-plan.md 27 (C-3, relaxed) and video_core/engines/acquire_answer.h: how the split's front answers a native
+// semaphore acquire. "drain" (the exact one) drains the back before reading the word, as before; "noted" (relaxed,
+// declared; the Lichii's rule, xLichx build-341 9c9a1dfa) answers a gequal acquire without the drain from the last
+// release the front sent to the word, or from the word in memory, and lets a busy poll of a suspended acquire drain at
+// most once per 1 ms; "verify" behaves as drain and counts where noted would have answered otherwise. The modes keep their
+// indices (drain 0, noted 1, verify 2). Read once by the Puller and the split. No alias.
+inline constexpr std::array<Machine::Mode, 3> kAcquireAnswerModes{{
+    {"drain", "compat", ""},
+    {"noted", "experimental",
+     "relaxed, declared: a gequal acquire is answered from the last release sent to its word or from memory, without "
+     "the drain; a busy poll drains at most once per 1 ms; counted; A/B against drain owed"},
+    {"verify", "experimental",
+     "experiment: as drain, and what noted would answer is checked against the drained word; late, unlanded and wrong "
+     "answers are counted and logged"},
+}};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 30> kEntries{{
+inline constexpr std::array<Machine::Entry, 31> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -434,6 +449,7 @@ inline constexpr std::array<Machine::Entry, 30> kEntries{{
     {"macro_on_back", kMacroOnBackModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"buffer_commands", kBufferCommandsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"render_thread", kRenderThreadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"acquire_answer", kAcquireAnswerModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -460,6 +476,9 @@ enum class DiagSkip : std::uint8_t { Off = 0, DrawCalls = 1, Draws = 2, DrawsDis
 
 /// Projection of gpu_list_reads, in the order of its modes (docs/gpu-produced-data-plan.md 15.59).
 enum class GpuListReads : std::uint8_t { Entry = 0, Cut = 1, Verify = 2, Auto = 3 };
+
+/// Projection of acquire_answer, in the order of its modes (video_core/engines/acquire_answer.h Mode takes the same values).
+enum class AcquireAnswer : std::uint8_t { Drain = 0, Noted = 1, Verify = 2 };
 
 /// Projection of native_acquire_fences, in the order of its modes (docs/speed-round.md V1.2 and V9.1).
 enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2 };
@@ -514,6 +533,8 @@ struct Snapshot {
     BufferCommands buffer_commands;
     /// render_thread (docs/draw-path-plan.md 29, PD-2 E2/E4): the mode index, 0 off, 1 lent, 2 verify, 3 on.
     RenderThread render_thread;
+    /// acquire_answer (docs/draw-path-plan.md 27, C-3 relaxed): the mode index, 0 drain, 1 noted, 2 verify.
+    AcquireAnswer acquire_answer;
 };
 
 template <class Reader>
@@ -592,12 +613,15 @@ Snapshot Resolve(Reader&& reader) {
                                        : resolution.selected[29].mode == 2 ? RenderThread::Verify
                                        : resolution.selected[29].mode == 3 ? RenderThread::On
                                                                            : RenderThread::Off;
+    const AcquireAnswer acquire_answer = resolution.selected[30].mode == 1   ? AcquireAnswer::Noted
+                                         : resolution.selected[30].mode == 2 ? AcquireAnswer::Verify
+                                                                             : AcquireAnswer::Drain;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
             ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
-            macro_on_back, buffer_commands, render_thread};
+            macro_on_back, buffer_commands, render_thread, acquire_answer};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
