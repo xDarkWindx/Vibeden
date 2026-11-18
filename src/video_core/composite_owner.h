@@ -12,12 +12,19 @@
 // header only records and compares; it never changes who runs what, in which order, or under which lock.
 namespace VideoCommon::CompositeOwner {
 
+/// The calling thread's token, made at its first use. Writable only so that a thread lent another's work can act as
+/// it: the render thread takes the lending thread's token for a lent packet and gives its own back after
+/// (video_core/render_thread.h LentIdentity, docs/draw-path-plan.md 29 E2). Nothing else writes it.
+[[nodiscard]] inline std::uint64_t& ThreadToken() noexcept {
+    static std::atomic<std::uint64_t> next{1};
+    thread_local std::uint64_t token = next.fetch_add(1, std::memory_order_relaxed);
+    return token;
+}
+
 /// A process-unique, non-zero token for the calling thread (thread ids are not guaranteed non-zero or unique
 /// after a thread ends; a token is never reused).
 [[nodiscard]] inline std::uint64_t CurrentThreadToken() noexcept {
-    static std::atomic<std::uint64_t> next{1};
-    thread_local const std::uint64_t token = next.fetch_add(1, std::memory_order_relaxed);
-    return token;
+    return ThreadToken();
 }
 
 enum class Verdict : std::uint8_t {
