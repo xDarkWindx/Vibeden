@@ -294,6 +294,20 @@ TEST_CASE("buffer commands: binding arrays of different lengths are refused", "[
     CHECK_THROWS_AS(packet.VertexBuffersExt(0, three, three, three, two), std::invalid_argument);
     CHECK_THROWS_AS(packet.TransformFeedbacks(three, two, three), std::invalid_argument);
     CHECK(packet.Empty());
+    // Through the stager: the gate armed for the refused call is cleared by the next gated entry, nothing is recorded.
+    FakeScheduler scheduler;
+    Runtime runtime{scheduler, B::Mode::Staged};
+    runtime.Begin();
+    Op bad = Sample(B::Kind::VertexBuffers);
+    bad.arrays[1].pop_back();
+    CHECK_THROWS_AS(runtime.Site(bad), std::invalid_argument);
+    CHECK(scheduler.gate == &runtime);
+    scheduler.Direct(Sample(B::Kind::FillWhole));
+    CHECK(scheduler.gate == nullptr);
+    runtime.End();
+    CHECK(std::vector<u64>(scheduler.recorded.Log().begin(), scheduler.recorded.Log().end()) ==
+          Describe({Sample(B::Kind::FillWhole)}));
+    ResetStats();
 }
 
 TEST_CASE("buffer commands: a staged scope records what direct records, in the same order, direct callers included",

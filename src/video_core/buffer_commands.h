@@ -731,11 +731,12 @@ private:
     template <class Executor>
     ReplayResult Replay(Executor& executor) {
         ReplayResult result;
+        // The gate first: the executor's own scheduler calls must not come back here. Also when the packet is empty: a call
+        // that threw while being encoded leaves the gate armed over an empty packet.
+        executor.Disarm();
         if (packet.Empty()) {
             return result;
         }
-        // The gate first: the executor's own scheduler calls must not come back here.
-        executor.Disarm();
         if (counting) {
             ++stats.replays;
             stats.commands += packet.Commands().size();
