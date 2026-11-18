@@ -90,9 +90,18 @@ ADD_LOOP = "        while (last != intervals.end() && last->begin <= end) {"
 MIXED = "            merged.mixed |= last->mixed || last->old_shape != old_shape || last->new_shape != new_shape;"
 # docs/gpu-contract-inventory.md 7.10.18: the record of the discards and the cover question. Each pattern occurs once.
 RANGES_MUTATIONS = {
+    # Sweep-B1: the unproven write of a newer image.
+    "unproven-write-keeps-shape": ("    Shape shape{};\n    shape.origin = new_shape.origin;\n    shape.width = new_shape.width;\n"
+                                   "    shape.format = new_shape.format;\n    return shape;", "    return new_shape;"),
+    "unproven-write-origin-dropped": ("    shape.origin = new_shape.origin;\n", ""),
+    "unproven-write-width-dropped": ("    shape.width = new_shape.width;\n", ""),
+    "unproven-write-format-dropped": ("    shape.format = new_shape.format;\n", ""),
     # The cover question.
     "unmodeled-old-harmless": ("    if (!IsModeled(old_shape) || !IsModeled(new_shape)) {", "    if (!IsModeled(new_shape)) {"),
-    "unmodeled-new-harmless": ("    if (!IsModeled(old_shape) || !IsModeled(new_shape)) {", "    if (!IsModeled(old_shape)) {"),
+    # Answers "no loss" at once for a new shape that is not modeled: walking it would divide by zero (SIGFPE, not a kill
+    # the executor accepts) since the Sweep-B1 case reads through an unproven write.
+    "unmodeled-new-harmless": ("    if (!IsModeled(old_shape) || !IsModeled(new_shape)) {",
+                               "    if (!IsModeled(new_shape)) {\n        return false;\n    }\n    if (!IsModeled(old_shape)) {"),
     "modeled-flag-ignored": ("    return shape.modeled && shape.row_bytes != 0 &&", "    return shape.row_bytes != 0 &&"),
     "zero-row-bytes-modeled": ("shape.modeled && shape.row_bytes != 0 && shape.height != 0", "shape.modeled && shape.height != 0"),
     "zero-height-modeled": ("shape.row_bytes != 0 && shape.height != 0 &&", "shape.row_bytes != 0 &&"),
