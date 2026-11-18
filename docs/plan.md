@@ -29,7 +29,7 @@ Nenhum desenho em aberto aqui hoje.
 | De quem | O quê | Onde |
 | --- | --- | --- |
 | Codador | nenhum pedido aberto | `inbox/coder.md` |
-| Revisor | segundo delta de C3-B2 (o pedido da caixa); depois os quintos deltas de E4, B6 a B8 e D5 (`draw-path-plan.md` 29.16); antes: delta dos [B] S17-B1, S18-B3, S18-B4/B5 e Docs38-B1 e o diff do `hwopus` 100 (`game-notes.md` G4) | `inbox/reviewer.md` |
+| Revisor | um pedido com duas peças: segundo delta de C3-B2 (30.4) e quintos deltas de E4, B6 a B8 e D5 (`draw-path-plan.md` 29.16); antes: delta dos [B] S17-B1, S18-B3, S18-B4/B5 e Docs38-B1 e o diff do `hwopus` 100 (`game-notes.md` G4) | `inbox/reviewer.md` |
 | Usuário (Windows) | o lote, por item, com o que cada partida precisa mostrar | `windows-pending.md`; `speed-round.md` W.2 |
 | Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |
 
