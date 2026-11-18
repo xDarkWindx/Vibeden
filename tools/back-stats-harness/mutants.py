@@ -142,6 +142,12 @@ MUTATIONS = [
     # 14.3, the what-if (statistics only): its line is missing, or not per second.
     ('md-what-if-missing', '            STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMdWhatIf(md, seconds));\n', '', [MD_LINE]),
     ('md-what-if-not-per-window', 'FormatMacroMdWhatIf(md, seconds)', 'FormatMacroMdWhatIf(md, 1.0)', [MD_LINE]),
+    # 14.3, the reads by macro (FrontRunOnBack what-if, statistics only): its line is missing, not per second, or not
+    # right after the what-if.
+    ('md-by-macro-missing', '            STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMdByMacro(md, ticks_per_us, seconds));\n', '', [MD_LINE]),
+    ('md-by-macro-not-per-window', 'FormatMacroMdByMacro(md, ticks_per_us, seconds)', 'FormatMacroMdByMacro(md, ticks_per_us, 1.0)', [MD_LINE]),
+    ('md-by-macro-before-what-if', 'MacroReadMd::FormatMacroMdWhatIf(md, seconds));\n            // The reads by the class of the macro that made them: could it run whole on the back (FrontRunOnBack what-if)?\n            STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMdByMacro(md, ticks_per_us, seconds));',
+     'MacroReadMd::FormatMacroMdByMacro(md, ticks_per_us, seconds));\n            STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMdWhatIf(md, seconds));', [MD_LINE]),
     # draw-path-plan 13: the line is in the wrong level or the wrong group.
     ('gw-line-basic', 'STATS_LINE(Held, Full, false, "{}",\n               GpuWaitOrigins::FormatGpuWaits',
      'STATS_LINE(Perf, Basic, false, "{}",\n               GpuWaitOrigins::FormatGpuWaits', [PER_LEVEL, GW_LINE]),

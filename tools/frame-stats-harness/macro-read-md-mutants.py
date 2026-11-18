@@ -291,11 +291,52 @@ CEC_MUTATIONS = {
 }
 
 
+# The FrontRunOnBack what-if by macro (statistics only): the class cache per start and code generation, the most frequent
+# first refused method, the counts by class, the window and the gauges, the line.
+MD_MUTATIONS.update({
+    "by-macro-classifies-every-read": ("        if (cell == 0) {\n", "        if (true) {\n"),
+    "by-macro-generation-ignored": ("            macro_classes.clear();\n", ""),
+    "by-macro-starts-not-reset": ("            macro_starts = {};\n            refused_methods.clear();", "            refused_methods.clear();"),
+    "by-macro-refused-not-reset": ("            refused_methods.clear();\n", ""),
+    "by-macro-refused-counts-other-classes": ("            if (found == MacroClass::NotBackWritable) {", "            if (true) {"),
+    "by-macro-refused-tie-highest": ("method < totals.refused_method)", "method > totals.refused_method)"),
+    "by-macro-drained-always": ("totals.macro_drained[index] += drained ? 1 : 0;", "totals.macro_drained[index] += 1;"),
+    "by-macro-wait-uncounted": ("        totals.macro_wait_ticks[index] += wait_ticks;\n", ""),
+    "by-macro-reads-not-taken": ("t.macro_reads[c] = Take(counters.macro_reads[c]);", "t.macro_reads[c] = counters.macro_reads[c].load();"),
+    "by-macro-starts-taken": ("t.macro_starts[c] = counters.macro_starts[c].load(std::memory_order_relaxed);", "t.macro_starts[c] = Take(counters.macro_starts[c]);"),
+    "by-macro-refused-not-published": ("    counters.refused_method_macros.store(t.refused_method_macros, std::memory_order_relaxed);\n", ""),
+    "by-macro-wait-not-per-us": ("static_cast<double>(t.macro_wait_ticks[c]) / ticks_per_us / seconds", "static_cast<double>(t.macro_wait_ticks[c]) / seconds"),
+    "by-macro-reads-not-per-second": ("return rate(t.macro_reads[c]) + \"/\"", "return std::to_string(t.macro_reads[c]) + \"/\""),
+})
+
+# Part A (macro_effects.h, the AnalyzeEffects port): the abstract interpretation and the order of the eligibility.
+EFFECTS = ("video_core/macro_effects.h", ROOT / "src/video_core/macro_effects.h")
+EFFECTS_TEST = ROOT / "src/tests/video_core/macro_effects.cpp"
+EFFECTS_MUTATIONS = {
+    "effects-join-keeps-the-first": ("                if (to != from) {\n                    to = Unknown;\n                }", "                (void)to;\n                (void)from;"),
+    "effects-unknown-predicate-one-side": ("                mask_count = 2;\n", "                mask_count = 1;\n"),
+    "effects-loop-not-started-over": ("                            reach(repeat, end_next, state);", "                            (void)repeat;"),
+    "effects-unknown-method-ignored": ("                        effects.methods_known = false;\n                    }\n                    // As the interpreter",
+                                       "                    }\n                    // As the interpreter"),
+    "effects-no-increment": ("Known(state.method.value + state.increment.value)", "Known(state.method.value)"),
+    "effects-end-ignored": ("            if (last) {\n                continue;", "            if (false) {\n                continue;"),
+    "effects-cancel-end-ignored": ("                            cancel_end = f.cancel_end;", "                            cancel_end = false;"),
+    "effects-dread-not-data-ram": ("                case 30:\n                    effects.data_ram = true;\n", "                case 30:\n"),
+    "effects-cap-not-conservative": ("            effects.methods_known = false;\n            effects.data_ram = true;\n", ""),
+    "classify-157-ignored": ("    if (has(MmeDmaRead)) {\n        return {Eligibility::DmaRead, 0};\n    }\n", ""),
+    "classify-data-ram-before-computed": ("    if (!effects.methods_known) {\n        return {Eligibility::ComputedMethod, 0};\n    }\n    if (effects.data_ram) {\n        return {Eligibility::DataRam, 0};\n    }",
+                                          "    if (effects.data_ram) {\n        return {Eligibility::DataRam, 0};\n    }\n    if (!effects.methods_known) {\n        return {Eligibility::ComputedMethod, 0};\n    }"),
+    "classify-back-writable-not-asked": ("        if (!back_writable(method)) {", "        if (false && !back_writable(method)) {"),
+    "classify-refused-method-lost": ("            return {Eligibility::NotBackWritable, method};", "            return {Eligibility::NotBackWritable, 0};"),
+}
+
+
 if __name__ == "__main__":
     requested = sys.argv[1:]
     codes = []
     for (rel, path), mutations, test, tag in ((MD, MD_MUTATIONS, TEST, "[macro-read-md]"),
                                               (SIM, SIM_MUTATIONS, TEST, "[macro-read-md]"),
+                                              (EFFECTS, EFFECTS_MUTATIONS, EFFECTS_TEST, "[macro-effects]"),
                                               (CEC, CEC_MUTATIONS, CEC_TEST, "[compute-entry-class]")):
         chosen = [name for name in requested if name in mutations]
         if requested and not chosen:
