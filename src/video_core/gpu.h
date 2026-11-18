@@ -181,6 +181,10 @@ public:
     /// Tick pending requests within the GPU.
     void TickWork();
 
+    /// Registers the calling thread as a host thread of the emulated system (a GPU thread the GPU starts itself: the
+    /// Vulkan rasterizer's render thread, docs/draw-path-plan.md 29 E2).
+    void RegisterHostThread();
+
     /// Gets a mutable reference to the Host1x interface
     [[nodiscard]] Host1x::Host1x& Host1x();
 

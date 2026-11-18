@@ -661,6 +661,10 @@ void GPU::TickWork() {
     impl->TickWork();
 }
 
+void GPU::RegisterHostThread() {
+    impl->system.RegisterHostThread();
+}
+
 /// Gets a mutable reference to the Host1x interface
 Host1x::Host1x& GPU::Host1x() {
     return impl->system.Host1x();
