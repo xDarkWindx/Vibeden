@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado`; **PD-2 E1/E2 `aprovado`; E3 `bloqueado` (PD2-E3-B1); E4 fora do parecer** | 24, 26, 29, 29.5 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado`; **PD-2 E1/E2 `aprovado`; E3 com delta de PD2-E3-B1 e E4 entregue, no revisor (29.6); aguarda a partida com `render_thread=on`** | 24, 26, 29, 29.5, 29.6 |
 | C-3 | acquire respondido sem dreno e corte das listas estreitado | `encerrado` (24 de 2.460 acquires/s); delta `aprovado`, probe retirado | 27, 27.1, 28.4 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
@@ -576,48 +576,6 @@ consultar cache. `draw_sides=split` (24.3) já separa os dois lados e é a base;
 E1:** download da corrida inteira escrita pela GPU numa leitura do jogo (`EXP112`), leitura do relógio sem sair do
 código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 
-### 29.1 E1 entregue: o lado dos buffers por valor (planejador, 2026-11-18; `740cdd6f`..`1a67434a`; padrão `direct`)
-
-- `video_core/buffer_commands.h` (puro): registro fixo de 48 bytes, 15 tipos (um por chamada do scheduler), área de
-  payload, sem alocação por comando. O runtime do Vulkan grava no pacote dentro do escopo do draw e reproduz no fim
-  do lado dos buffers, antes de alvos, descritores e do draw. **Portão no scheduler:** toda entrada que grava ou lê
-  estado de gravação reproduz antes o pacote pendente, o que mantém a ordem do caminho direto.
-- Ficam diretos, com o pacote reproduzido antes: reconstrução da tabela de quads e os passes de compute de índice.
-- `staged` com `draw_sides=parallel` é recusado em voz alta e roda `direct`.
-- `verify` compara, comando a comando, o pacote com o registro do caminho direto e grava o direto se diferir.
-- **Rodou:** frame-stats 314 ×3, policy 92 ×6, back-stats 33 ×6; mutantes 28+4+5 mortos; msvc-check 0 achados (com
-  `--all-lines` nas unidades do Vulkan). **Não rodou:** build real, jogo; `blit_image.cpp` e `vk_compute_pass.cpp`
-  fora do msvc-check. **O que E2 ainda precisa:** vida de buffers e staging pelo tick do pacote, o portão virando
-  passagem entre threads, um anel de pacotes, regra para os chamadores que ficaram diretos.
-
-### 29.2 Rodada da E1 (planejador, 2026-11-18; build `9ebcd7b4`; `logs/2026-11-18-e1-9ebcd7b/`; sacada, `Aggressive`, uma partida por braço)
-
-- **Compilou** (primeira compilação real das unidades do Vulkan da E1). **`verify`** (linhas coladas pelo usuário, log não
-  guardado): 0 diferenças em 48 mil a 203 mil comandos/s; 1,4 a 1,5 comandos por draw; nenhuma reprodução antecipada.
-- **Portão:** `staged` 52,0 ms, sem política 52,2 ms; trás ocupada 34,6 e 34,9 ms. Empate, dentro de ±1 ms. **E1 passa.**
-- **Retirada (`performance-roadmap.md` 0):** "o `Conservative` custa ~6 ms ao antes". O antes em `Aggressive` neste lote
-  também é 52 ms. A subida de 46 (`c2502df6`, sem mods) para 52 não está explicada: candidatos são os mods e as
-  correções de 18/11. E o `macro_on_back=on` em `Aggressive` deu 45,3 ms (`080005`, build `c11d0ec2`): contra este
-  antes seriam ~7 ms, entre builds, não A/B.
-- **Sem o Max Resolution (`085937`, mesmo build, sem política; só o Dynamic FPS aplicado):** 49,4 ms contra 52,2 com
-  ele: **o mod custa ~2,8 ms** (espera de outras threads pela GPU 16,2 contra 18,4 ms por quadro). Explica metade da
-  subida; os outros ~3 ms (46,1 → 49,4) seguem sem causa: sobram o Dynamic FPS e as mudanças de 18/11. O Texture
-  Pool x2 não estava instalado em nenhuma das partidas.
-
-### 29.3 E2 entregue: a thread de render com todo draw emprestado (planejador, 2026-11-18; `6b69ae4a`..`256cc500`; `render_thread` padrão `off`; não rodou em jogo)
-
-- **`macro_on_back` passa a padrão `on`** (`6b69ae4a`; A/B contra `off` devido antes do `main`).
-- **Corte:** a chamada inteira de `RasterizerVulkan::Draw`, `DrawIndirect` e `DrawTexture` vai para `GPURender`
-  (`render_thread.h`: anel SPSC de 64 pacotes por valor, empréstimo com espera, exceção relançada na trás). Cortar a
-  partir do lado das texturas partiria `PrepareDraw` com travas tomadas numa thread e soltas na outra.
-- **Identidade de thread:** `LentIdentity` leva os valores de thread da trás para a de render e os devolve
-  (estatísticas, dono do composite, diagnóstico de listas); a de render se registra como thread do host.
-- `verify` conta, em cada entrada do scheduler e em cada corpo de draw, quem rodou fora do dono (tem de dar 0).
-  Recusado com `draw_sides=parallel`.
-- **Rodou:** frame-stats 324 ×3 com TSan (20 mil pacotes, exclusão, parada com pendentes, exceção), policy 93 ×6,
-  back-stats 34 ×6; mutantes 18+4+5 mortos; msvc-check 0 achados. O teste de estresse achou uma perda de despertar
-  no anel (corrigida). **Não rodou:** build real, jogo; os 11 pontos reais de identidade só pelo gabarito puro.
-
 ### 29.4 E3 entregue; a E4 parou numa lacuna e segue como modo relaxado sob política (planejador, 2026-11-18; `b99d7706`..`b6678296`; padrão `off`; não rodou em jogo)
 
 - **E3:** `render_view.h` (visão de registradores da render, deltas por palavra escrita, motivos de empréstimo,
@@ -673,3 +631,31 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 
 **Rodou:** duas sondas C++ sobre os cabeçalhos reais (dois deltas e replay interrompido).
 **Não rodou:** suites já registradas, Vulkan, Windows e jogo. Sem pedido de partida por etapa.
+
+### 29.6 E4 entregue e deltas de PD2-E3-B1 e PD2-E1-D1 (planejador, 2026-11-18; `001ae46e`..`eecaf223`; `render_thread` padrão `off`; não compilou no MSVC nem rodou em jogo)
+
+- **`render_thread=on` (relaxado, declarado em 29.4):** draws simples (indexado ou de array, pipeline pronto, corpo
+  `split`, handles como elementos simples) são postados; a trás corre à frente. Implica `draw_sides=split` e
+  `buffer_commands=staged`. Recusado com `draw_sides=parallel` e no driver proprietário da AMD (roda `off`, com log).
+- **Trás:** `FlushCaching`, pipeline, motivos de empréstimo, captura das palavras de handle, lado dos buffers com os
+  comandos destacados no pacote, atualização da visão. **Render:** lado das texturas, replay dos comandos, descritores,
+  estado dinâmico, queries, gravação. A render lê uma segunda `Maxwell3D` por canal, alimentada pelos deltas da E3.
+- **Emprestado, contado por motivo:** `DrawTexture`, indireto, índice inline, pipeline não pronto, mesh, texel
+  buffer, tabelas de handle (arrays de uniforme de 16+ elementos, tabelas em buffer, registros: **os arrays grandes
+  do FE ficam aqui**), condição, transform feedback, diagnóstico. Clears, queries, fences, dispatch e fim de quadro
+  continuam alcançando a render antes (E5).
+- **Deixas declaradas, com contador na linha `Render thread`:** leitura adiantada (imagem registrada sobre página
+  escrita depois do pacote; log nas 8 primeiras); guarda de escrita do fluxo ("caught R up", "ahead of R");
+  `PacketTicks` **não ligado**: a render segura o envio periódico enquanto a trás prepara ou está à frente ("R
+  submissions held"; se for alto e o quadro piorar, é o primeiro suspeito). Dreno da frente espera tudo o que foi
+  postado (conservador). `verify` só confere o caminho emprestado; draw postado não é comparado.
+- **PD2-E3-B1 (`85b865db`):** enquanto um programa HLE roda, todo pacote anota de novo os campos dele; a chamada de
+  firmware, o ponteiro de carga de macro e o ajuste AMD de `logic_op` anotam a palavra. Caso dirigido de dois draws
+  HLE com bases diferentes; o mutante que tira a anotação falha no segundo. `verify` teria mostrado "words > 0".
+- **PD2-E1-D1 (`e461f071`):** replay que lança descarta o pacote (contado) e a exceção segue; teste e mutante.
+- **Rodou:** frame-stats 345 ×3 (TSan: marcas de página concorrentes, terceira thread drenando com 20 mil pacotes),
+  back-stats 34 ×6, policy 93 ×6; mutantes 33+6+7+3+6 mortos; msvc-check 0 achados, também com `--all-lines` nas seis
+  unidades. **Não rodou:** build real, jogo, 3 mutantes novos de política. **Riscos da primeira partida
+  (hipótese):** ordem de travas numa escrita da trás com `texture_cache.mutex` tomado; invalidação da trás lendo a
+  visão enquanto a render a atualiza; busca de pipeline em dobro no draw que acaba emprestado.
+

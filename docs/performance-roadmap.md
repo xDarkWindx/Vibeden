@@ -13,8 +13,8 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 | perfil de CPU sem estatísticas | `encerrado`: o guardado de 12/11 responde (6) | 6 |
 | escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
 | esperas da placa e custo do `cut` | LW-1 e `auto` no `dev`; o `auto` mede errado (15.62, pendência); **o próximo é C-3**, o acquire sem dreno (`ocarina-walk-design.md` 40) | 5, passo 4 |
-| revisão em lote | MD-B1 virou deixa MD-D2; PD-2 E1 e E2 `aprovado`; E3 `bloqueado` (PD2-E3-B1, no codador) | `draw-path-plan.md` 29.5 |
-| PD-2 (thread de render) | E1 a E3 no `dev`, padrão `off`; **E4 em curso como modo relaxado `render_thread=on`**, depois do conserto de PD2-E3-B1 | `draw-path-plan.md` 29.4 |
+| revisão em lote | MD-B1 virou deixa MD-D2; PD-2 E1 e E2 `aprovado`; delta de PD2-E3-B1 e E4 no revisor | `draw-path-plan.md` 29.5, 29.6 |
+| PD-2 (thread de render) | E1 a E4 no `dev`, padrão `off`; **`render_thread=on` aguarda a primeira partida** (6); padrão vira `on` se a imagem sair certa | `draw-path-plan.md` 29.4 |
 
 ## 0. Estado e decisão de 2026-11-17 (revisão pedida pelo usuário, feita nos logs e no código)
 
@@ -323,7 +323,11 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-**Nada pedido ao usuário agora** (decisão de 2026-11-18 em 0: sem rodada por etapa; a próxima medida é a da E4 de PD-2).
+**Pedido ao usuário (2026-11-18, E4 de PD-2, build da ponta do `dev`), tudo com `EDEN_BACK_THREAD_STATS=1`:**
+(1) Zelda na sacada com `EDEN_POLICY=render_thread=on`: mede o ganho e mostra se a imagem sai certa; (2) Zelda na
+sacada com `EDEN_POLICY=render_thread=verify`: conferência da visão (não mede velocidade); (3) FE na praça com
+`render_thread=on`: imagem e quanto fica emprestado; (4) se der, um perfil de CPU do Zelda com `on`. O "antes" é o
+guardado (`logs/2026-11-18-e1-9ebcd7b/`). Se não compilar, basta o erro do MSVC.
 
 **Rodada padrão (usuário, 2026-11-17: "cansado de fazer log de A e B, aí muda de B pra C, aí tem que fazer A e C"):**
 sempre as mesmas três partidas, FE na praça, DK na caverna e Zelda na sacada, só com `EDEN_BACK_THREAD_STATS=1` e

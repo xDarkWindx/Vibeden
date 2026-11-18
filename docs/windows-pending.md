@@ -79,4 +79,6 @@ tudo e fica mais lenta; para voltar, desfaça o nome.
 | A3/A4 | gates de 13.18 e 13.20; A/B FE com `cmd` desligado contra `489357f` | `gpu-produced-data-plan.md` 13 |
 | `vibeden.ps1`, usabilidade | primeira execução no Windows (a nuvem não tem PowerShell): copiar o script para `vibeden-tools`; `status` com perfis numerados e as notas de cópia defasada e de perfis faltando; `run` mostra o commit e avisa de uma `EDEN_*` que o código não lê (testar com um nome errado; sem aviso nos perfis do exemplo); menu 4 aceita número; `deploy` com o emulador aberto recusa com mensagem clara | `validation-log.md`, 2026-11-10 |
 | M3, chave inválida | confirmar `LOG_CRITICAL` com o nome da chave antes do aborto em `BufferCache` e `SamplesStreamer` | `history/mechanical-lot-2026-11-10.md` M3.1 e Lote.1 |
+| PD-2 E4 | build compila; Zelda na sacada com `render_thread=on` (imagem, tempo de quadro, linha `Render thread`) e com `=verify` (contadores em 0); FE na praça com `on` | `performance-roadmap.md` 6; `draw-path-plan.md` 29.6 |
+| G1-B2 | Mario Tennis abre sem crash do `SparseLargeVector`; dizer se a trava do início continua | `game-notes.md` G1.6 |
 

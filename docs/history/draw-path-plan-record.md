@@ -1708,3 +1708,48 @@ a maior parte sem escritor pendente. Senão o item morre aqui, com o número.
 
 **Rodou:** leitura do diff e busca por consumidores da política e dos contadores removidos.
 **Não rodou:** suítes já registradas, Windows e jogo.
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 29.1 E1 entregue: o lado dos buffers por valor (planejador, 2026-11-18; `740cdd6f`..`1a67434a`; padrão `direct`)
+
+- `video_core/buffer_commands.h` (puro): registro fixo de 48 bytes, 15 tipos (um por chamada do scheduler), área de
+  payload, sem alocação por comando. O runtime do Vulkan grava no pacote dentro do escopo do draw e reproduz no fim
+  do lado dos buffers, antes de alvos, descritores e do draw. **Portão no scheduler:** toda entrada que grava ou lê
+  estado de gravação reproduz antes o pacote pendente, o que mantém a ordem do caminho direto.
+- Ficam diretos, com o pacote reproduzido antes: reconstrução da tabela de quads e os passes de compute de índice.
+- `staged` com `draw_sides=parallel` é recusado em voz alta e roda `direct`.
+- `verify` compara, comando a comando, o pacote com o registro do caminho direto e grava o direto se diferir.
+- **Rodou:** frame-stats 314 ×3, policy 92 ×6, back-stats 33 ×6; mutantes 28+4+5 mortos; msvc-check 0 achados (com
+  `--all-lines` nas unidades do Vulkan). **Não rodou:** build real, jogo; `blit_image.cpp` e `vk_compute_pass.cpp`
+  fora do msvc-check. **O que E2 ainda precisa:** vida de buffers e staging pelo tick do pacote, o portão virando
+  passagem entre threads, um anel de pacotes, regra para os chamadores que ficaram diretos.
+
+### 29.2 Rodada da E1 (planejador, 2026-11-18; build `9ebcd7b4`; `logs/2026-11-18-e1-9ebcd7b/`; sacada, `Aggressive`, uma partida por braço)
+
+- **Compilou** (primeira compilação real das unidades do Vulkan da E1). **`verify`** (linhas coladas pelo usuário, log não
+  guardado): 0 diferenças em 48 mil a 203 mil comandos/s; 1,4 a 1,5 comandos por draw; nenhuma reprodução antecipada.
+- **Portão:** `staged` 52,0 ms, sem política 52,2 ms; trás ocupada 34,6 e 34,9 ms. Empate, dentro de ±1 ms. **E1 passa.**
+- **Retirada (`performance-roadmap.md` 0):** "o `Conservative` custa ~6 ms ao antes". O antes em `Aggressive` neste lote
+  também é 52 ms. A subida de 46 (`c2502df6`, sem mods) para 52 não está explicada: candidatos são os mods e as
+  correções de 18/11. E o `macro_on_back=on` em `Aggressive` deu 45,3 ms (`080005`, build `c11d0ec2`): contra este
+  antes seriam ~7 ms, entre builds, não A/B.
+- **Sem o Max Resolution (`085937`, mesmo build, sem política; só o Dynamic FPS aplicado):** 49,4 ms contra 52,2 com
+  ele: **o mod custa ~2,8 ms** (espera de outras threads pela GPU 16,2 contra 18,4 ms por quadro). Explica metade da
+  subida; os outros ~3 ms (46,1 → 49,4) seguem sem causa: sobram o Dynamic FPS e as mudanças de 18/11. O Texture
+  Pool x2 não estava instalado em nenhuma das partidas.
+
+### 29.3 E2 entregue: a thread de render com todo draw emprestado (planejador, 2026-11-18; `6b69ae4a`..`256cc500`; `render_thread` padrão `off`; não rodou em jogo)
+
+- **`macro_on_back` passa a padrão `on`** (`6b69ae4a`; A/B contra `off` devido antes do `main`).
+- **Corte:** a chamada inteira de `RasterizerVulkan::Draw`, `DrawIndirect` e `DrawTexture` vai para `GPURender`
+  (`render_thread.h`: anel SPSC de 64 pacotes por valor, empréstimo com espera, exceção relançada na trás). Cortar a
+  partir do lado das texturas partiria `PrepareDraw` com travas tomadas numa thread e soltas na outra.
+- **Identidade de thread:** `LentIdentity` leva os valores de thread da trás para a de render e os devolve
+  (estatísticas, dono do composite, diagnóstico de listas); a de render se registra como thread do host.
+- `verify` conta, em cada entrada do scheduler e em cada corpo de draw, quem rodou fora do dono (tem de dar 0).
+  Recusado com `draw_sides=parallel`.
+- **Rodou:** frame-stats 324 ×3 com TSan (20 mil pacotes, exclusão, parada com pendentes, exceção), policy 93 ×6,
+  back-stats 34 ×6; mutantes 18+4+5 mortos; msvc-check 0 achados. O teste de estresse achou uma perda de despertar
+  no anel (corrigida). **Não rodou:** build real, jogo; os 11 pontos reais de identidade só pelo gabarito puro.
+
