@@ -632,6 +632,9 @@ TEST_CASE("render thread PD2-E4-B3: a stamped tick is not free before the record
     R::CappedTicks ticks;
     std::uint64_t completed = 0; // the device's completed tick
     const auto complete = [&](std::uint64_t tick) { return completed >= tick; };
+    // Tick 0 was never stamped: free before any cap (a fresh query bank at the first clear of a session).
+    CHECK(ticks.Free(0, complete));
+    CHECK_FALSE(ticks.Free(1, complete));
     ticks.Publish(3); // a caught-up moment before E's stamp
     const std::uint64_t stamped = 5;
     completed = 5; // R's early submission completed tick 5

@@ -78,6 +78,7 @@ MUTATIONS = {
     # PD2-E4-B3 (second round): the capped completion.
     "capped-ignores-cap": ("        return tick < c && complete(c);", "        (void)c; return complete(tick);"),
     "capped-cap-not-complete": ("        return tick < c && complete(c);", "        return tick < c && (complete(c) || true);"),
+    "capped-unstamped-not-free": ("        if (tick == 0) {", "        if (false) {"),
     "capped-moves-back": ("while (current > seen && !cap.compare_exchange_weak", "while (current != seen && !cap.compare_exchange_weak"),
     # PD2-E4-B2 (third round): the lock marker.
     "lock-mark-not-counted": ("        ++depth;\n", ""),

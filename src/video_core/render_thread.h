@@ -713,6 +713,11 @@ public:
     /// E: whether a tick it stamped is complete. `complete(tick)` is the device's own answer.
     template <class Complete>
     [[nodiscard]] bool Free(std::uint64_t tick, Complete&& complete) const {
+        if (tick == 0) {
+            // Never stamped (ticks start at 1): nothing recorded uses it. Without this a fresh query bank is never
+            // "dead" before the first cap completes and the first clear of a session throws.
+            return true;
+        }
         const std::uint64_t c = Cap();
         return tick < c && complete(c);
     }
