@@ -13,7 +13,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 | perfil de CPU sem estatísticas | `encerrado`: o guardado de 12/11 responde (6) | 6 |
 | escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
 | esperas da placa e custo do `cut` | LW-1 e `auto` no `dev`; o `auto` mede errado (15.62, pendência); **o próximo é C-3**, o acquire sem dreno (`ocarina-walk-design.md` 40) | 5, passo 4 |
-| revisão em lote | MD-B1 aberto; MDStat-B1 e MOB-B1 bloqueiam os lotes novos; demais deltas fechados | 7, 7.4 |
+| revisão em lote | MD-B1 aberto; deltas de MDStat-B1 e MOB-B1 aprovados | 7, 7.6 |
 
 ## 0. Estado e decisão de 2026-11-17 (revisão pedida pelo usuário, feita nos logs e no código)
 
@@ -122,7 +122,7 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   página escrita pela GPU; 0 páginas viraram escritas durante o dreno). **Decisão: portar o `FrontRunOnBack`**; a
   foto ampliada (what-if) responderia só 69 a 104/s e fica encerrada. Não é medida de velocidade (14,3 FPS no
   nível completo, memória em `Conservative`).
-- **`macro_on_back` entregue, parecer `bloqueado` (7.4) (`e27f9380`..`ab563d3c`; porte próprio do `FrontRunOnBack` do xLichx `9c9a1dfa`; classe
+- **`macro_on_back` entregue, delta `aprovado` (7.6) (`e27f9380`..`ab563d3c`; porte próprio do `FrontRunOnBack` do xLichx `9c9a1dfa`; classe
   contrato; padrão `off`):** a chamada de macro elegível vai inteira para a trás (`GpuSplit::DeferWords`), que a roda
   num motor próprio e lê a memória pelo caminho da leitura drenada; a frente marca os registradores do conjunto de
   escrita como "da trás" por posição do anel (`macro_on_back.h`, puro) e só espera (`GpuSplit::WaitUntil`) ao ler um
@@ -460,4 +460,21 @@ em `AnswerRead`, só quando publicam; `macro_effects.h` `Classify` não olha `re
   validação de `verify` em jogo continua pedida.
 
 **Entregue (2026-11-18):** `13bed10` (MDStat-B1) e `93aaebd` (MOB-B1), fiéis ao fechamento acima; contagens em
-`history/validation-log.md`. Espera o delta do revisor.
+`history/validation-log.md`. Parecer em 7.6.
+
+### 7.6 Parecer dos deltas de MDStat-B1 e MOB-B1 sobre `c2957861` (revisor, 2026-11-18)
+
+**Veredito:** aprovado. [B] abertos neste recorte: nenhum.
+
+- **MDStat-B1 fechado (`13bed10`).** `StaleCandidate` já não recebe o leitor da memória.
+  `RelaxedBefore` só copia valores encaminhados pelo rastreador da frente. Os demais casos
+  entram nos contadores de não comparados. Os testes dirigidos exigem `read_unsafe == 0`
+  mesmo com dispatch na fila. O caminho de produção de MD e seu bloqueio MD-B1 são outro recorte.
+- **MOB-B1 fechado (`93aaebd`).** `FrontRunOnBack` chama o `Classify` que agora recusa
+  leitura de registrador conhecida ou de endereço calculado. Os casos dirigidos incluem o
+  DMA com leitura de `0x671` e emissão de `0x556` do parecer. MOB-D1 permanece: o teste de
+  aceitação em jogo deve cobrir a renderização condicional e a elegibilidade após a recusa.
+- **Fora do diff:** E1 de PD-2 tem medição em 29.2 de `draw-path-plan.md` e fica fora deste parecer.
+
+**Rodou:** leitura dos diffs, dos pontos de chamada e dos casos dirigidos registrados.
+**Não rodou:** suites já registradas, Windows e jogo.
