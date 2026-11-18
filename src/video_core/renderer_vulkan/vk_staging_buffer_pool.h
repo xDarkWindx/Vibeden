@@ -14,6 +14,7 @@
 
 #include "video_core/list_diag/counters.h"
 #include "video_core/staging_invalidate.h"
+#include "video_core/render_thread.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -63,7 +64,15 @@ public:
 
     void TickFrame();
 
+    /// docs/draw-path-plan.md 29.7 (PD2-E4-B1, render_thread=on): E's buffer uploads and the render thread's texture
+    /// uploads request from this pool at the same time; from here on Request, FreeDeferred and TickFrame take the
+    /// pool's own mutex (with every other mode they take nothing).
+    void Share() noexcept {
+        guard.Share();
+    }
+
 private:
+    VideoCommon::RenderThread::SharedGuard guard;
     struct StreamBufferCommit {
         size_t upper_bound;
         u64 tick;

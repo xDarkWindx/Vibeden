@@ -65,6 +65,9 @@ MUTATIONS = {
     "caught-up-off-by-one": ("return played.load(std::memory_order_acquire) >= next_number;",
                              "return played.load(std::memory_order_acquire) > next_number;"),
     "on-lender-always": ("return Detail::lender_of == this;", "return true;"),
+    # PD2-E4-B1: the shared guard.
+    "shared-guard-no-lock": ("return shared ? std::unique_lock<std::mutex>{mutex} : std::unique_lock<std::mutex>{};",
+                             "return std::unique_lock<std::mutex>{};"),
     # E4e: the front's drain.
     "wait-all-posted-early": ("            if (now >= target) {\n                return true;", "            if (now + 1 >= target) {\n                return true;"),
     "posted-not-published": ("        posted_published.store(number, std::memory_order_release);\n", ""),

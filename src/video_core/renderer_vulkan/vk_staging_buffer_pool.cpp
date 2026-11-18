@@ -105,6 +105,7 @@ StagingBufferPool::~StagingBufferPool() = default;
 
 StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool deferred) {
     DRAW_SIDE_BACK_ONLY(Staging, Request(size, usage, deferred));
+    const auto shared_lock = guard.Lock(); // PD2-E4-B1: E and the render thread under render_thread=on
     VideoCommon::DrawSides::PoolUse(); // docs/draw-path-plan.md 24 (PD-0): both caches take from this pool
     if (!deferred && usage == MemoryUsage::Upload && size <= region_size) {
         return GetStreamBuffer(size);
@@ -114,6 +115,7 @@ StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool
 
 void StagingBufferPool::FreeDeferred(StagingBufferRef& ref) {
     DRAW_SIDE_BACK_ONLY(Staging, FreeDeferred(ref));
+    const auto shared_lock = guard.Lock(); // PD2-E4-B1: E and the render thread under render_thread=on
     auto& entries = GetCache(ref.usage)[ref.log2_level].entries;
     const auto is_this_one = [&ref](const StagingBuffer& entry) {
         return entry.index == ref.index;
@@ -181,6 +183,7 @@ void StagingBufferPool::Invalidate(const StagingBufferRef& ref) {
 
 void StagingBufferPool::TickFrame() {
     DRAW_SIDE_BACK_ONLY(Staging, TickFrame());
+    const auto shared_lock = guard.Lock(); // PD2-E4-B1: E and the render thread under render_thread=on
     current_delete_level = (current_delete_level + 1) % NUM_LEVELS;
 
     ReleaseCache(MemoryUsage::DeviceLocal);

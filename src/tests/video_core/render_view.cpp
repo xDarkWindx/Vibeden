@@ -5,6 +5,7 @@
 // reasons, the packet-tick lifetime rule and the drains' played position. Run by tools/frame-stats-harness (-O2,
 // ThreadSanitizer, ASan+UBSan) and its render-view-mutants.py.
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bitset>

@@ -603,6 +603,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                     [](void* channel) { return static_cast<RT::Channel<>*>(channel)->WaitForAllPosted(); },
                     std::memory_order_release);
                 buffer_cache.runtime.posting = true;
+                // PD2-E4-B1: E's buffer uploads and the render thread's texture uploads share the staging pool.
+                staging_pool.Share();
                 scheduler.SetOwnerCheck([](void* self) { static_cast<RasterizerVulkan*>(self)->GateOnEngine(); }, this);
                 LOG_INFO(Render_Vulkan,
                          "[RenderThread] render_thread=on (relaxed, declared; docs/draw-path-plan.md 29.4): plain draws are "
@@ -1238,6 +1240,9 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
 bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     namespace RV = VideoCommon::RenderView;
     namespace BackStats = VideoCommon::BackStats;
+    // PD2-E4-B1: the statistics report closes its window on E, the owner of the plain counters it takes (the buffer
+    // commands' Stats); the render thread never reports while E runs (a lent draw reports with E parked).
+    BackStats::MaybeReport(&QueryVideoMemoryOf, &gpu);
     auto& v = *render_view;
     auto& posted = *posted_draws;
     RV::DrawFacts facts;
@@ -1347,7 +1352,6 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
     namespace RP = VideoCommon::RenderPages;
     auto& v = *render_view;
     Tegra::Engines::Maxwell3D& engine = *v.engine;
-    VideoCommon::BackStats::MaybeReport(&QueryVideoMemoryOf, &gpu); // as PrepareDraw: the statistics report's clock
     ApplyViewUpdate(slot.update, engine);
     RP::playing_packet = slot.number;
     Tegra::Engines::Maxwell3D* const view_before = RenderHalves::view_engine;

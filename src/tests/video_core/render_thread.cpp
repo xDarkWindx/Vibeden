@@ -6,6 +6,7 @@
 //
 // Every case declares the Channel last, so that its destructor (Stop) runs while what the packets touch is still alive.
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -454,4 +455,37 @@ TEST_CASE("render thread: a third thread waits until R played everything posted 
     front.join();
     R::front_drain_hook.function.store(nullptr);
     CHECK_FALSE(R::WaitForRenderAtDrain()); // no hook: nothing
+}
+
+TEST_CASE("render thread PD2-E4-B1: a shared pool is taken under its mutex by E and R; the report's window is E's",
+          "[render-thread]") {
+    // The pool model: a cursor and a list, as StagingBufferPool::Request mutates them.
+    struct Pool {
+        R::SharedGuard guard;
+        std::uint64_t cursor{};
+        std::uint64_t count{};
+        std::uint64_t Request(std::uint64_t size) {
+            const auto lock = guard.Lock();
+            const std::uint64_t at = cursor;
+            cursor = at + size;
+            ++count;
+            return at;
+        }
+    } pool;
+    CHECK_FALSE(pool.guard.Shared());
+    CHECK_FALSE(pool.guard.Lock().owns_lock()); // unshared: nothing is taken (render_thread off, lent, verify)
+    pool.guard.Share();
+    CHECK(pool.guard.Lock().owns_lock());
+    constexpr int kEach = 200000;
+    std::thread r([&] {
+        for (int i = 0; i < kEach; ++i) {
+            (void)pool.Request(3); // the render thread's texture uploads
+        }
+    });
+    for (int i = 0; i < kEach; ++i) {
+        (void)pool.Request(5); // E's buffer uploads
+    }
+    r.join();
+    CHECK(pool.cursor == std::uint64_t{kEach} * 8);
+    CHECK(pool.count == std::uint64_t{2} * kEach); // no request lost to the other thread
 }

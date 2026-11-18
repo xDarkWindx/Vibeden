@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -516,6 +517,25 @@ private:
     std::atomic<bool> stopping{false};
     std::atomic<bool> running{false};
     std::thread thread;
+};
+
+/// PD2-E4-B1: a mutex taken only once an object is shared by E and the render thread (render_thread=on: Share() before
+/// either thread uses it); with every other mode Lock() takes nothing (one test of a bool, set before any use).
+class SharedGuard {
+public:
+    void Share() noexcept {
+        shared = true;
+    }
+    [[nodiscard]] bool Shared() const noexcept {
+        return shared;
+    }
+    [[nodiscard]] std::unique_lock<std::mutex> Lock() {
+        return shared ? std::unique_lock<std::mutex>{mutex} : std::unique_lock<std::mutex>{};
+    }
+
+private:
+    bool shared{};
+    std::mutex mutex;
 };
 
 /// E4e: the split's front waits for the render thread at its drains (GpuSplit::Drain, WaitUntil): the rasterizer installs

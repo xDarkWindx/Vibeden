@@ -9,7 +9,11 @@
 #include <array>
 #include <cstdint>
 #include <random>
+#include <deque>
+#include <mutex>
 #include <stdexcept>
+#include <thread>
+#include <atomic>
 #include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
@@ -772,4 +776,56 @@ TEST_CASE("buffer commands PD2-E1-D1: a replay that throws drops its packet; no 
     CHECK(B::stats.dropped_total == dropped + 1);
     runtime.End(); // nothing left to replay: the prefix is not recorded again
     CHECK(scheduler.recorded.Log().size() == recorded);
+}
+
+TEST_CASE("buffer commands PD2-E4-B1: E stages, detaches and closes statistics windows while R replays (ThreadSanitizer)",
+          "[buffer-commands]") {
+    // E owns the Stager and the statistics window (Take); the render thread only replays detached packets with the free
+    // Replay, which touches no statistics.
+    std::mutex queue_mutex;
+    std::deque<B::Packet> queue;
+    std::atomic<bool> done{false};
+    std::atomic<std::uint64_t> replayed_commands{0};
+    std::thread r([&] {
+        FakeScheduler render;
+        Runtime replayer{render, B::Mode::Staged};
+        for (;;) {
+            B::Packet packet;
+            {
+                std::scoped_lock lock{queue_mutex};
+                if (queue.empty()) {
+                    if (done.load()) {
+                        break;
+                    }
+                    continue;
+                }
+                packet = std::move(queue.front());
+                queue.pop_front();
+            }
+            replayed_commands.fetch_add(packet.Commands().size());
+            B::Replay(packet, replayer.executor);
+        }
+    });
+    FakeScheduler engine;
+    Runtime runtime{engine, B::Mode::Staged};
+    std::uint64_t staged = 0;
+    for (int draw = 0; draw < 3000; ++draw) {
+        runtime.Begin();
+        runtime.Site(Sample(B::Kind::CopyInOrder, 1));
+        runtime.Site(Sample(B::Kind::IndexBind, 2));
+        staged += 2;
+        B::Packet out;
+        (void)runtime.stager.Detach(out, runtime.executor);
+        {
+            std::scoped_lock lock{queue_mutex};
+            queue.push_back(std::move(out));
+        }
+        if (draw % 100 == 0) {
+            (void)B::stats.Take(); // the report's window, closed on E
+        }
+    }
+    done.store(true);
+    r.join();
+    CHECK(replayed_commands.load() == staged);
+    CHECK(engine.recorded.Log().empty());
 }
