@@ -457,3 +457,6 @@ em `AnswerRead`, só quando publicam; `macro_effects.h` `Classify` não olha `re
   `macro_on_back` mostrar que a recusa leva a maior parte das chamadas elegíveis; então vem uma lista de registradores
   provados iguais nas duas cópias (ou a trás deixa de mudar `regs`), com desenho próprio. MOB-D1 segue como deixa: a
   validação de `verify` em jogo continua pedida.
+
+**Entregue (2026-11-18):** `717112b` (MDStat-B1) e `9cca4b5` (MOB-B1), fiéis ao fechamento acima; contagens em
+`history/validation-log.md`. Espera o delta do revisor.
