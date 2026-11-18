@@ -68,6 +68,9 @@ MUTATIONS = {
     # PD2-E4-B1: the shared guard.
     "shared-guard-no-lock": ("return shared ? std::unique_lock<std::mutex>{mutex} : std::unique_lock<std::mutex>{};",
                              "return std::unique_lock<std::mutex>{};"),
+    # PD2-E4-B2: one server at a time.
+    "server-not-exclusive": ("std::unique_lock<std::mutex> lock{serving, std::try_to_lock};\n        if (!lock.owns_lock()) {",
+                             "std::unique_lock<std::mutex> lock{serving, std::defer_lock};\n        if (false) {"),
     # E4e: the front's drain.
     "wait-all-posted-early": ("            if (now >= target) {\n                return true;", "            if (now + 1 >= target) {\n                return true;"),
     "posted-not-published": ("        posted_published.store(number, std::memory_order_release);\n", ""),

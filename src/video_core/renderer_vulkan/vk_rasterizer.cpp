@@ -1339,6 +1339,9 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
         std::scoped_lock lock{buffer_cache.mutex};
         buffer_cache.runtime.FlushStorageWrites();
     }
+    // The sync requests a draw serves (PD2-E4-B2): on E, holding no lock; what they reach of the render thread's catches
+    // it up first.
+    gpu.TickWork();
     return true;
 }
 
@@ -1362,7 +1365,8 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
         RV::active_capture = {};
         RenderHalves::view_engine = view_before;
         RP::playing_packet = 0;
-        gpu.TickWork();
+        // PD2-E4-B2: no TickWork here: its sync requests (flushes that take the buffer cache's mutex) run on E after the
+        // post, so the render thread never waits for a lock E may hold while E waits for the render thread.
     };
     FlushWork();
     {

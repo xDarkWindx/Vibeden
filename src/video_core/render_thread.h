@@ -538,6 +538,25 @@ private:
     std::mutex mutex;
 };
 
+/// PD2-E4-B2: one executor at a time for a queue of requests (GPU::Impl::TickWork's sync requests, which E, the render
+/// thread and the GPU thread may all tick): a caller that finds another one serving returns at once (the server empties
+/// the queue; what is queued after its last look is served by the next call). Completions are published in queue order.
+class ExclusiveServer {
+public:
+    template <class Serve>
+    bool TryServe(Serve&& serve) {
+        std::unique_lock<std::mutex> lock{serving, std::try_to_lock};
+        if (!lock.owns_lock()) {
+            return false;
+        }
+        serve();
+        return true;
+    }
+
+private:
+    std::mutex serving;
+};
+
 /// E4e: the split's front waits for the render thread at its drains (GpuSplit::Drain, WaitUntil): the rasterizer installs
 /// the function while posted draws are on; null otherwise (one relaxed load per drain).
 struct FrontDrainHook {

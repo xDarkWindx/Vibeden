@@ -45,6 +45,7 @@
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/frame_stats_session.h"
 #include "video_core/gpu.h"
+#include "video_core/render_thread.h"
 #include "video_core/gpu_thread.h"
 #include "video_core/gpu_timestamp.h"
 #include "video_core/host1x/host1x.h"
@@ -314,18 +315,22 @@ struct GPU::Impl {
         if (!has_sync_requests.load(std::memory_order_acquire)) {
             return;
         }
-        std::unique_lock lck{sync_request_mutex};
-        while (!sync_requests.empty()) {
-            auto request = std::move(sync_requests.front());
-            sync_requests.pop_front();
-            sync_request_mutex.unlock();
-            request();
-            current_sync_fence.fetch_add(1, std::memory_order_release);
-            sync_request_mutex.lock();
-            sync_request_cv.notify_all();
-        }
-        // Under the lock with the queue empty: no request can be queued between the loop's last check and this store.
-        has_sync_requests.store(false, std::memory_order_relaxed);
+        // docs/draw-path-plan.md 29.7 (PD2-E4-B2): one thread serves at a time, so that the completions (the fence count)
+        // follow the queue's order even when several threads tick; a thread that finds the server busy goes on.
+        (void)sync_server.TryServe([this] {
+            std::unique_lock lck{sync_request_mutex};
+            while (!sync_requests.empty()) {
+                auto request = std::move(sync_requests.front());
+                sync_requests.pop_front();
+                sync_request_mutex.unlock();
+                request();
+                current_sync_fence.fetch_add(1, std::memory_order_release);
+                sync_request_mutex.lock();
+                sync_request_cv.notify_all();
+            }
+            // Under the lock with the queue empty: no request can be queued between the loop's last check and this store.
+            has_sync_requests.store(false, std::memory_order_relaxed);
+        });
     }
 
     [[nodiscard]] u64 GetTicks() const {
@@ -580,6 +585,8 @@ struct GPU::Impl {
     GpuTimestampSession timestamp_session{Core::Policy::Session().native_gpu_nanoseconds};
     u64 last_sync_fence{};
     std::mutex sync_request_mutex;
+    /// PD2-E4-B2: the one thread that serves the sync requests at a time.
+    VideoCommon::RenderThread::ExclusiveServer sync_server;
     std::condition_variable sync_request_cv;
 
     const bool is_async;

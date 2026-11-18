@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <deque>
+#include <mutex>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -488,4 +490,67 @@ TEST_CASE("render thread PD2-E4-B1: a shared pool is taken under its mutex by E 
     r.join();
     CHECK(pool.cursor == std::uint64_t{kEach} * 8);
     CHECK(pool.count == std::uint64_t{2} * kEach); // no request lost to the other thread
+}
+
+TEST_CASE("render thread PD2-E4-B2: sync requests served by one thread at a time complete in queue order", "[render-thread]") {
+    // GPU::Impl::TickWork's shape: a queue under its mutex, a fence counting completions, several threads ticking.
+    R::ExclusiveServer server;
+    std::mutex queue_mutex;
+    std::deque<std::uint64_t> queue; // each request is its index
+    std::atomic<std::uint64_t> fence{0};
+    std::atomic<std::uint64_t> out_of_order{0};
+    constexpr std::uint64_t kRequests = 20000;
+    for (std::uint64_t i = 0; i < kRequests; ++i) {
+        queue.push_back(i);
+    }
+    const auto tick = [&] {
+        (void)server.TryServe([&] {
+            std::unique_lock lock{queue_mutex};
+            while (!queue.empty()) {
+                const std::uint64_t request = queue.front();
+                queue.pop_front();
+                lock.unlock();
+                // The request runs with every earlier one completed (its index is the fence), then completes.
+                if (fence.load(std::memory_order_acquire) != request) {
+                    out_of_order.fetch_add(1, std::memory_order_relaxed);
+                }
+                fence.fetch_add(1, std::memory_order_release);
+                lock.lock();
+            }
+        });
+    };
+    std::atomic<bool> stop{false};
+    std::thread other([&] {
+        while (!stop.load(std::memory_order_relaxed)) {
+            tick();
+        }
+    });
+    while (fence.load(std::memory_order_acquire) < kRequests) {
+        tick();
+    }
+    stop.store(true);
+    other.join();
+    CHECK(fence.load() == kRequests);
+    CHECK(out_of_order.load() == 0);
+    // A call that finds the server busy returns without serving.
+    std::atomic<bool> inside{false};
+    std::atomic<bool> release{false};
+    std::thread holder([&] {
+        (void)server.TryServe([&] {
+            inside.store(true);
+            while (!release.load()) {
+                std::this_thread::yield();
+            }
+        });
+    });
+    while (!inside.load()) {
+        std::this_thread::yield();
+    }
+    bool ran = false;
+    CHECK_FALSE(server.TryServe([&] { ran = true; }));
+    CHECK_FALSE(ran);
+    release.store(true);
+    holder.join();
+    CHECK(server.TryServe([&] { ran = true; }));
+    CHECK(ran);
 }
