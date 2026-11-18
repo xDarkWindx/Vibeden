@@ -1387,6 +1387,19 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
             Settings::values.disable_macro_hle) {
             maxwell3d.RefreshParameters();
         }
+        // docs/draw-path-plan.md 29 (PD-2 E3, render_thread=verify): an HLE program assigns registers directly; their words
+        // go to the render thread's view with the draws it makes and with the next packet after it.
+        const bool hle_writes = maxwell3d.written_words != nullptr &&
+                                !std::holds_alternative<MacroInterpreterImpl>(cached) &&
+                                !std::holds_alternative<std::unique_ptr<DynamicCachedMacro>>(cached);
+        if (hle_writes) [[unlikely]] {
+            maxwell3d.NoteHleMacroFields();
+        }
+        SCOPE_EXIT {
+            if (hle_writes) [[unlikely]] {
+                maxwell3d.NoteHleMacroFields();
+            }
+        };
 
         if (auto program = std::get_if<HLE_DrawArraysIndirect>(&cached))
             return program->Execute(system, maxwell3d, parameters, method);

@@ -3246,6 +3246,9 @@ public:
     /// rasterizer on the bound channel's engine only (null otherwise: one test of a null pointer per register write).
     /// Written and read by the thread that runs this engine.
     VideoCommon::RenderView::WrittenWords<Regs::NUM_REGS>* written_words{};
+    /// The register fields the HLE macros (macro.cpp) write directly, outside the funnel: noted into written_words before
+    /// and after an HLE macro runs (its draws happen inside it and a packet sends the words' values at the packet).
+    void NoteHleMacroFields();
 
     DrawManager draw_manager;
 

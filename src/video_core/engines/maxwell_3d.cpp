@@ -457,6 +457,51 @@ void Maxwell3D::ApplyQuietMacroWrite(u32 method, u32 value) {
     ProcessDirtyRegisters(method, ProcessShadowRam(method, value));
 }
 
+void Maxwell3D::NoteHleMacroFields() {
+    if (written_words == nullptr) {
+        return;
+    }
+    const auto note = [this](const auto& field) {
+        const auto first = static_cast<std::size_t>(reinterpret_cast<const u8*>(&field) -
+                                                    reinterpret_cast<const u8*>(regs.reg_array.data())) /
+                           sizeof(u32);
+        const std::size_t words = (sizeof(field) + sizeof(u32) - 1) / sizeof(u32);
+        for (std::size_t i = 0; i < words; ++i) {
+            written_words->Note(static_cast<u32>(first + i));
+        }
+    };
+    // Every field an HLE_* program of macro.cpp assigns (draws, clears, shader binds, constant buffer and upload setups).
+    note(regs.vertex_id_base);
+    note(regs.global_base_vertex_index);
+    note(regs.global_base_instance_index);
+    note(regs.clear_surface);
+    note(regs.draw);
+    note(regs.draw_auto_stride);
+    note(regs.draw_auto_byte_count);
+    for (const auto& pipeline : regs.pipelines) {
+        note(pipeline.offset);
+    }
+    for (std::size_t i = 24; i < 53; ++i) {
+        note(regs.shadow_scratch[i]);
+    }
+    note(regs.const_buffer.size);
+    note(regs.const_buffer.address_high);
+    note(regs.const_buffer.address_low);
+    note(regs.const_buffer.offset);
+    for (const auto& group : regs.bind_groups) {
+        note(group.raw_config);
+    }
+    note(regs.raster_bounding_box);
+    note(regs.upload.line_length_in);
+    note(regs.upload.line_count);
+    note(regs.upload.dest.address_high);
+    note(regs.upload.dest.address_low);
+    note(regs.transform_feedback_enabled);
+    for (const auto& buffer : regs.transform_feedback.buffers) {
+        note(buffer.start_offset);
+    }
+}
+
 void Maxwell3D::ProcessDirtyRegisters(u32 method, u32 argument) {
     // The instances after the first are drawn together once their loop ends, and they must see
     // the state they were begun with: NVN's draw macros reset the base instance (and its copy in
