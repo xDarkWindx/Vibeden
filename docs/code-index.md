@@ -174,7 +174,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/superseded_target.cpp`, `src/tests/video_core/collector_budget.cpp` | 7.10.37 (`clear-cover-harness`) |
 | `src/tests/video_core/download_staging.cpp` | teste do staging de download: espera e invalida antes da leitura da CPU (`[download]`) |
 | `src/tests/video_core/draw_path_stats.cpp` | V10.3 (docs/speed-round.md): os acumuladores e as linhas da medida do caminho do draw contra o `draw_path_stats.h` real (`[draw-path-stats]`, `frame-stats-harness`; mutações em `draw-path-mutants.sh`) |
-| `src/tests/video_core/draw_sides.cpp` | PD-0 (draw-path-plan 24): o rastreador de lados do draw e a linha `Draw sides` contra o `draw_sides.h` real (`[draw-sides]`, `frame-stats-harness`; mutações em `draw-sides-mutants.sh`) |
+| `src/tests/video_core/draw_sides.cpp` | PD-0 (24): rastreador e linha `Draw sides` reais (`draw-sides-mutants.sh`) |
 | `src/tests/video_core/draw_split.cpp` | PD-1a/1b (24.3, 26): `draw_split.h` real (`draw-split-mutants.sh`) |
 | `src/tests/video_core/draw_side_worker.cpp` | PD-1b (26): o cabeçalho real, duas threads |
 | `src/tests/video_core/draw_end_outcomes.cpp` | D4 (docs/ocarina-walk-design.md 30 and 31) against the real video_core/draw_end_outcomes.h. |
@@ -256,8 +256,9 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/ring_shortcuts.h` | 23 (RR1, `ring_shortcuts`): decisões puras do atalho de macro, do memo de tradução e do salto do acumulador de uniformes; a linha `Ring shortcuts` |
 | `src/video_core/download_staging.h` | The wait may be empty only when the caller already owns a completed fence (async pop). |
 | `src/video_core/draw_path_stats.h` | V10.3 (docs/speed-round.md), só estatística: coerência do draw, simulação de guardar 1 a 8 draws por pipeline (DP0), cópias do uniform rápido, spans por tabela compacta, lotes do `FlushCaching`, corridas das escritas de macro, anel por motor, custo por método e o registro de motores, com as linhas de log; puro |
-| `src/video_core/draw_sides.h` | PD-0 (draw-path-plan 24), só estatística: o lado (textura, buffer, misto) da thread, as sondas de cruzamento por sítio, o veredito por draw e a linha `Draw sides`; puro |
+| `src/video_core/draw_sides.h` | PD-0 (24), estatística: lado da thread, sondas por sítio, veredito e linha `Draw sides`; puro |
 | `src/video_core/draw_side_worker.h` | PD-1b (26): auxiliar e portão só da trás; puro |
+| `src/video_core/buffer_commands.h`, `src/tests/video_core/buffer_commands.cpp` | PD-2 E1: pacote dos buffers |
 | `src/video_core/draw_split.h` | PD-1a (24.3): faixas de descritores por lado, overlay das flags sujas, `WriteFlag`/`ReadFlag`; PD-1b: `LateSets`; puro |
 | `src/video_core/draw_end_outcomes.h` | D4 (docs/ocarina-walk-design.md 30 and 31), statistics only: where each draw.end of the 3D engine goes. The |
 | `src/video_core/fence_shutdown.h` | The stop predicate and the transition to waiting use the same mutex. Otherwise a stop |
