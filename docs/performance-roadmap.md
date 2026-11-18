@@ -325,7 +325,7 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 **Pode rodar já (não depende da E4), com `EDEN_BACK_THREAD_STATS=1`:** (a) Zelda na sacada, 60 s parado, com `EDEN_POLICY=acquire_answer=verify`: confere a regra relaxada do acquire (`wrong` e `unlanded` têm de dar 0; não mede velocidade); (b) Zelda na sacada com `EDEN_POLICY=acquire_answer=noted`: mede o ganho; (c) FE na praça com `acquire_answer=verify` (`draw-path-plan.md` 30).
 
-**Rodada prevista após o fechamento dos bloqueios de E4 (`draw-path-plan.md` 29.11)**, com `EDEN_BACK_THREAD_STATS=1`.
+**Rodada da E4 (terceiros deltas no `dev`, `draw-path-plan.md` 29.12; parecer pedido, a partida não precisa esperá-lo)**, com `EDEN_BACK_THREAD_STATS=1`. Os alarmes "E waited for R holding a cache lock" e "waits that could not move the cap" têm de dar 0.
 (1) Zelda na sacada com `EDEN_POLICY=render_thread=on`: mede o ganho e mostra se a imagem sai certa; (2) Zelda na
 sacada com `EDEN_POLICY=render_thread=verify`: conferência da visão (não mede velocidade); (3) FE na praça com
 `render_thread=on`: imagem e quanto fica emprestado; (4) se der, um perfil de CPU do Zelda com `on`. O "antes" é o

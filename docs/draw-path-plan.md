@@ -648,3 +648,21 @@ build MSVC, Vulkan e jogo. A rodada com `render_thread=on` aguarda os deltas.
   achados com `--all-lines`. **Não rodou:** `command-list-harness` (já quebrado no `dev`; `puller.cpp` só passou
   pelo msvc-check), build real, jogo.
 
+### 29.12 Terceiros deltas de PD2-E4-B2, B3 e B5 (planejador, 2026-11-18; `bdb8e41d`, `a9e531e3`; não compilou no MSVC nem rodou em jogo)
+
+- **B2 (`bdb8e41d`):** `CacheLockMark` segue cada trava de cache de `vk_rasterizer.cpp` (48 pontos) e toda espera
+  pela render consulta a trava real (`NoteWaitInsideHalf`), não mais `Preparing()`. O scatter de storage alcança
+  a render sem trava antes de `FlushStorageWrites` (contado). Alarme "E waited for R holding a cache lock", 0.
+  **Deixa:** trava nova sem o marcador só se pega em revisão.
+- **B3 (mesmo commit; não deu para separar barato):** `Scheduler::Wait` com tick no teto chama `ProgressCap` (a
+  trás fora da preparação e a render em pacote emprestado publicam o teto); o que não move o teto é contado
+  ("waits that could not move the cap", 0). Dentro da metade, a retirada do multi-range no limite vai para uma
+  lista de transbordo em vez de esperar ("storage retirements deferred"). Sem mutante de `Scheduler::Wait` (não
+  compila no harness); só o modelo.
+- **B5 (`a9e531e3`):** `GuardStreamWrite` lê a geração de mapeamento antes de `RefreshPools` e depois da busca da
+  página; se andou ou está ímpar (remap em curso), alcança a render antes da escrita ("guard retried after a
+  remap"). **Deixa declarada:** a janela entre a segunda leitura e a cópia em si, sem caso em jogo.
+- O contador "E at the scheduler while preparing" de 29.8 não existe mais: virou o alarme de espera sob trava.
+- **Rodou:** frame-stats 367 ×3 (TSan), back-stats 35; 3 mutantes novos mortos; msvc-check 0 achados, também com
+  `--all-lines` em 5 unidades. **Não rodou:** build real, jogo.
+
