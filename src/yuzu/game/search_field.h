@@ -19,6 +19,7 @@ public:
     explicit GameListSearchField(GameList* parent = nullptr);
 
     QString filterText() const;
+    void SetFilterText(const QString& text);
     void setFilterResult(int visible_, int total_);
 
     void clear();
@@ -34,14 +35,13 @@ private:
 
     private:
         GameList* gamelist = nullptr;
-        QString edit_filter_text_old;
 
     protected:
         // EventFilter in order to process systemkeys while editing the searchfield
         bool eventFilter(QObject* obj, QEvent* event) override;
     };
-    int visible;
-    int total;
+    int visible = 0;
+    int total = 0;
 
     QHBoxLayout* layout_filter = nullptr;
     QTreeView* tree_view = nullptr;

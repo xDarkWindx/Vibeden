@@ -1435,7 +1435,6 @@ void MainWindow::OnAppFocusStateChanged(Qt::ApplicationState state) {
 
 void MainWindow::ConnectWidgetEvents() {
     connect(game_list, &GameList::BootGame, this, &MainWindow::BootGameFromList);
-    connect(game_list, &GameList::GameChosen, this, &MainWindow::OnGameListLoadFile);
     connect(game_list, &GameList::OpenDirectory, this, &MainWindow::OnGameListOpenDirectory);
     connect(game_list, &GameList::OpenFolderRequested, this, &MainWindow::OnGameListOpenFolder);
     connect(game_list, &GameList::OpenTransferableShaderCacheRequested, this,
@@ -2053,8 +2052,14 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     OnStartGame();
 }
 
-void MainWindow::BootGameFromList(const QString& filename, StartGameType with_config) {
-    BootGame(filename, ApplicationAppletParameters(), with_config);
+void MainWindow::BootGameFromList(const QString& filename, u64 program_id,
+                                  StartGameType with_config) {
+    auto params = ApplicationAppletParameters();
+    params.program_id = program_id;
+    BootGame(filename, params, with_config);
+    if (!emulation_running) {
+        game_list->RestoreAfterLaunch();
+    }
 }
 
 bool MainWindow::OnShutdownBegin() {
@@ -2157,7 +2162,7 @@ void MainWindow::OnEmulationStopped() {
     } else {
         game_list->show();
     }
-    game_list->SetFilterFocus();
+    game_list->RestoreAfterLaunch();
     tas_label->clear();
     input_subsystem->GetTas()->Stop();
     OnTasStateChanged();
@@ -2241,13 +2246,6 @@ void MainWindow::UpdateRecentFiles() {
 
     // Enable the recent files menu if the list isn't empty
     ui->menu_recent_files->setEnabled(num_recent_files != 0);
-}
-
-void MainWindow::OnGameListLoadFile(QString game_path, u64 program_id) {
-    auto params = ApplicationAppletParameters();
-    params.program_id = program_id;
-
-    BootGame(game_path, params);
 }
 
 // TODO(crueter): Common profile selector
@@ -2689,10 +2687,10 @@ void MainWindow::OnGameListShowList(bool show) {
     game_list_placeholder->setVisible(!show);
 };
 
-void MainWindow::OnGameListOpenPerGameProperties(const std::string& file) {
+void MainWindow::OnGameListOpenPerGameProperties(const std::string& file, u64 program_id) {
     u64 title_id{};
     const auto v_file = Core::GetGameFileFromPath(QtCommon::vfs, file);
-    const auto loader = Loader::GetLoader(*QtCommon::system, v_file);
+    const auto loader = Loader::GetLoader(*QtCommon::system, v_file, program_id);
 
     if (loader == nullptr || loader->ReadProgramId(title_id) != Loader::ResultStatus::Success) {
         QMessageBox::information(this, tr("Properties"),

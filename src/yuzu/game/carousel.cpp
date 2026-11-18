@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "qt_common/config/uisettings.h"
-#include "qt_common/game_list/model.h"
-#include "yuzu/game/common.h"
 #include "yuzu/game/game_card.h"
 #include "yuzu/game/carousel.h"
 
@@ -31,25 +29,9 @@ GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
     setWrapping(false);
 }
 
-void GameCarousel::SetModel(GameListModel* model) {
+void GameCarousel::SetModel(QAbstractItemModel* model) {
     QListView::setModel(model);
     UpdateIconSize();
-}
-
-void GameCarousel::ApplyFilter(const QString& edit_filter_text, GameListModel* model) {
-    int row_count = model->rowCount();
-
-    for (int i = 0; i < row_count; ++i) {
-        QStandardItem* item = model->item(i, 0);
-        if (!item)
-            continue;
-
-        if (Yuzu::FilterMatches(edit_filter_text, item)) {
-            setRowHidden(i, false);
-        } else {
-            setRowHidden(i, true);
-        }
-    }
 }
 
 void GameCarousel::UpdateIconSize() {

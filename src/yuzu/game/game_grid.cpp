@@ -5,8 +5,6 @@
 #include <QScrollerProperties>
 
 #include "qt_common/config/uisettings.h"
-#include "qt_common/game_list/model.h"
-#include "yuzu/game/common.h"
 #include "yuzu/game/game_card.h"
 #include "yuzu/game/game_grid.h"
 
@@ -33,25 +31,9 @@ GameGrid::GameGrid(QWidget* parent) : QListView{parent} {
     setWrapping(true);
 }
 
-void GameGrid::SetModel(GameListModel* model) {
+void GameGrid::SetModel(QAbstractItemModel* model) {
     QListView::setModel(model);
     UpdateIconSize();
-}
-
-void GameGrid::ApplyFilter(const QString& edit_filter_text, GameListModel* model) {
-    int row_count = model->rowCount();
-
-    for (int i = 0; i < row_count; ++i) {
-        QStandardItem* item = model->item(i, 0);
-        if (!item)
-            continue;
-
-        if (Yuzu::FilterMatches(edit_filter_text, item)) {
-            setRowHidden(i, false);
-        } else {
-            setRowHidden(i, true);
-        }
-    }
 }
 
 void GameGrid::UpdateIconSize() {

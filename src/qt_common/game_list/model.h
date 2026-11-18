@@ -64,10 +64,7 @@ public:
 
     QFileSystemWatcher* GetWatcher() const;
 
-    void SetFlat(bool flat);
-
 signals:
-    void ShowList(bool show);
     void PopulatingCompleted(const QStringList& watch_list);
     void PopulatingStarted();
     void SaveConfig();
@@ -78,8 +75,6 @@ private:
     void AddFavorite(u64 program_id);
     void RemoveFavorite(u64 program_id);
     void Repopulate();
-
-    bool m_flat = false;
 
     std::shared_ptr<FileSys::VfsFilesystem> vfs;
     FileSys::ManualContentProvider* provider;

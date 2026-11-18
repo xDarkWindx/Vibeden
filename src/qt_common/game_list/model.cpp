@@ -66,49 +66,45 @@ void GameListModel::WorkerEvent() {
 }
 
 void GameListModel::AddDirEntry(GameListDir* entry_items) {
-    if (m_flat) {
-        return;
-    }
     invisibleRootItem()->appendRow(entry_items);
 }
 
 void GameListModel::AddEntry(const QList<QStandardItem*>& entry_items, GameListDir* parent) {
-    if (m_flat) {
-        invisibleRootItem()->appendRow(entry_items);
-    } else {
-        parent->appendRow(entry_items);
-    }
+    parent->appendRow(entry_items);
 }
 
 void GameListModel::DonePopulating(const QStringList& watch_list) {
-    emit ShowList(!IsEmpty());
-
-    if (!m_flat) {
-        invisibleRootItem()->appendRow(new GameListAddDir());
-        invisibleRootItem()->insertRow(0, new GameListFavorites());
-
-        for (const auto id : std::as_const(UISettings::values.favorited_ids)) {
-            AddFavorite(id);
+    for (int row = rowCount() - 1; row >= 0; --row) {
+        const auto* child = item(row);
+        const auto type = static_cast<GameListItemType>(child->type());
+        if (!child->hasChildren() &&
+            (type == GameListItemType::SdmcDir || type == GameListItemType::UserNandDir ||
+             type == GameListItemType::SysNandDir)) {
+            removeRow(row);
         }
+    }
+    invisibleRootItem()->appendRow(new GameListAddDir());
+    invisibleRootItem()->insertRow(0, new GameListFavorites());
+
+    for (const auto id : std::as_const(UISettings::values.favorited_ids)) {
+        AddFavorite(id);
     }
 
     emit PopulatingCompleted(watch_list);
 }
 
 bool GameListModel::IsEmpty() const {
-    for (int i = 0; i < rowCount(); i++) {
-        const QStandardItem* child = invisibleRootItem()->child(i);
-        const auto type = static_cast<GameListItemType>(child->type());
-
-        if (!child->hasChildren() &&
-            (type == GameListItemType::SdmcDir || type == GameListItemType::UserNandDir ||
-             type == GameListItemType::SysNandDir)) {
-            invisibleRootItem()->removeRow(child->row());
-            i--;
+    for (int row = 0; row < rowCount(); ++row) {
+        const auto* child = item(row);
+        switch (static_cast<GameListItemType>(child->type())) {
+        case GameListItemType::Favorites:
+        case GameListItemType::AddDir:
+            break;
+        default:
+            return false;
         }
     }
-
-    return !invisibleRootItem()->hasChildren();
+    return true;
 }
 
 void GameListModel::ToggleFavorite(u64 program_id) {
@@ -200,8 +196,4 @@ void GameListModel::RetranslateUI() {
 
 QFileSystemWatcher* GameListModel::GetWatcher() const {
     return watcher;
-}
-
-void GameListModel::SetFlat(bool flat) {
-    m_flat = flat;
 }

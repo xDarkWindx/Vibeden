@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: 2015 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <utility>
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QDir>
@@ -16,6 +17,7 @@
 #include <QListView>
 #include <QMenu>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QScroller>
 #include <QScrollerProperties>
 #include <QToolButton>
@@ -23,6 +25,7 @@
 #include <qlayoutitem.h>
 
 #include "common/common_types.h"
+#include "common/logging.h"
 #include "core/core.h"
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/registered_cache.h"
@@ -34,6 +37,7 @@
 #include "yuzu/game/carousel.h"
 #include "yuzu/game/game_grid.h"
 #include "yuzu/game/game_list.h"
+#include "yuzu/game/game_list_projection.h"
 #include "yuzu/game/game_tree.h"
 #include "yuzu/game/search_field.h"
 #include "yuzu/main_window.h"
@@ -86,13 +90,25 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     connect(item_model, &GameListModel::PopulatingCompleted, this,
             &GameList::OnPopulatingCompleted);
 
-    connect(item_model, &GameListModel::ShowList, this, &GameList::ShowList);
     connect(item_model, &GameListModel::SaveConfig, this, &GameList::SaveConfig);
     connect(item_model, &GameListModel::PopulatingStarted, this, &GameList::OnPopulate);
 
-    // TODO: impl on grid/carousel
-    connect(tree_view, &GameTree::FilterResultReady, search_field,
-            [this](int visible, int total) { search_field->setFilterResult(visible, total); });
+    connect(tree_view, &GameTree::FilterResultReady, this, [this](int visible, int total) {
+        if (m_isTreeMode) {
+            search_field->setFilterResult(visible, total);
+        }
+    });
+    connect(projection, &QAbstractItemModel::modelAboutToBeReset, this, [this] {
+        if (!populating && !m_isTreeMode) {
+            projection_cursor = CaptureCursor();
+        }
+    });
+    connect(projection, &QAbstractItemModel::modelReset, this, [this] {
+        if (!populating && !m_isTreeMode) {
+            search_field->setFilterResult(projection->rowCount(), projection->TotalGames());
+            RestoreCursor(projection_cursor);
+        }
+    });
 
     qRegisterMetaType<QList<QStandardItem*>>("QList<QStandardItem*>");
 
@@ -109,12 +125,33 @@ void GameList::SetupViews() {
     carousel_view = new GameCarousel(this);
 
     tree_view->SetModel(item_model);
-    grid_view->SetModel(item_model);
-    carousel_view->SetModel(item_model);
+    projection = new GameListProjection(*item_model, this);
+    grid_view->SetModel(projection);
+    carousel_view->SetModel(projection);
 }
 
-QString GameList::GetLastFilterResultItem() const {
-    return tree_view->GetLastFilterResultItem();
+void GameList::ActivateSingleFilterResult() {
+    if (populating) {
+        return;
+    }
+    ValidateEntry(m_isTreeMode ? tree_view->GetLastFilterResultItem() : projection->index(0, 0));
+}
+
+void GameList::RestoreAfterLaunch() {
+    if (!launch_cursor) {
+        SetFilterFocus();
+        return;
+    }
+    const auto cursor = std::exchange(launch_cursor, std::nullopt);
+    search_field->SetFilterText(std::exchange(launch_filter, QString{}));
+    if (populating) {
+        population_cursor = *cursor;
+    } else {
+        RestoreCursor(*cursor);
+    }
+    if (!cursor->collection_focused) {
+        SetFilterFocus();
+    }
 }
 
 void GameList::ClearFilter() {
@@ -136,7 +173,13 @@ bool GameList::IsEmpty() const {
 }
 
 void GameList::OnPopulate() {
+    if (!populating) {
+        population_cursor = CaptureCursor();
+        populating = true;
+        projection->SetPopulating(true);
+    }
     m_currentView->setEnabled(false);
+    search_field->setFilterResult(0, 0);
 
     switch (game_list_mode) {
     case Settings::GameListMode::TreeView:
@@ -173,10 +216,18 @@ void GameList::UnloadController() {
 
 void GameList::ResetViewMode() {
     const auto mode = UISettings::values.game_list_mode.GetValue();
+    if (m_currentView && game_list_mode == mode) {
+        return;
+    }
+    auto cursor = populating ? population_cursor : CaptureCursor();
+    if (m_isTreeMode && m_currentView && !populating) {
+        tree_cursor = cursor;
+    }
     game_list_mode = mode;
 
-    if (m_currentView)
+    if (m_currentView) {
         layout->removeWidget(m_currentView);
+    }
 
     bool newTreeMode = false;
 
@@ -209,7 +260,7 @@ void GameList::ResetViewMode() {
     carousel_view->setEnabled(false);
 
     m_currentView->setVisible(true);
-    m_currentView->setEnabled(true);
+    m_currentView->setEnabled(!populating);
     layout->insertWidget(0, m_currentView);
 
     auto view = m_currentView->viewport();
@@ -228,22 +279,34 @@ void GameList::ResetViewMode() {
                           QScrollerProperties::OvershootAlwaysOff);
     scroller->setScrollerProperties(props);
 
-    if (m_isTreeMode != newTreeMode) {
-        m_isTreeMode = newTreeMode;
-        item_model->SetFlat(!m_isTreeMode);
-        if (!UISettings::values.game_dirs.empty()) {
-            item_model->PopulateAsync(UISettings::values.game_dirs);
+    m_isTreeMode = newTreeMode;
+    if (m_isTreeMode && tree_cursor_projection.isValid() && cursor.source == tree_cursor_projection) {
+        // The flat view omits favorite copies. Remember the tree branch for the same game.
+        cursor.source = tree_cursor.source;
+        cursor.directory = tree_cursor.directory;
+        cursor.occurrence = tree_cursor.occurrence;
+        cursor.branch_type = tree_cursor.branch_type;
+    }
+    if (populating) {
+        population_cursor = cursor;
+    } else {
+        OnTextChanged(search_field->filterText());
+        RestoreCursor(cursor);
+        if (!m_isTreeMode && cursor.source == tree_cursor.source) {
+            tree_cursor_projection = CaptureCursor().source;
         }
     }
 }
 
-void GameList::OnTextChanged(const QString& new_text) {
-    const QString edit_filter_text = new_text.toLower();
-
-    if (m_isTreeMode) {
-        tree_view->ApplyFilter(edit_filter_text, item_model);
+void GameList::OnTextChanged(const QString& text) {
+    const QString filter = text.toLower();
+    if (populating) {
+        projection->SetFilter(filter);
+    } else if (m_isTreeMode) {
+        tree_view->ApplyFilter(filter, item_model);
     } else {
-        grid_view->ApplyFilter(edit_filter_text, item_model);
+        projection->SetFilter(filter);
+        search_field->setFilterResult(projection->rowCount(), projection->TotalGames());
     }
 }
 
@@ -252,29 +315,18 @@ void GameList::OnFilterCloseClicked() {
 }
 
 void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
-    emit ShowList(!item_model->IsEmpty());
-
-    // favorites row
-    if (m_isTreeMode) {
-        tree_view->setRowHidden(0, item_model->invisibleRootItem()->index(),
-                                UISettings::values.favorited_ids.size() == 0);
-        tree_view->setExpanded(item_model->invisibleRootItem()->child(0)->index(),
-                               UISettings::values.favorites_expanded.GetValue());
-    }
-
-    // restore collapsed/expanded flags
-    if (m_isTreeMode) {
-        const auto* root = item_model->invisibleRootItem();
-        for (int i = 1; i < root->rowCount() - 1; ++i) {
-            const auto* dir_item = root->child(i);
-            const auto type = dir_item->data(GameListItem::TypeRole).value<GameListItemType>();
-            if (type == GameListItemType::CustomDir || type == GameListItemType::SdmcDir ||
-                type == GameListItemType::UserNandDir || type == GameListItemType::SysNandDir) {
-                const int dir_index = dir_item->data(GameListDir::GameDirRole).toInt();
-                if (dir_index >= 0 && dir_index < UISettings::values.game_dirs.size()) {
-                    tree_view->setExpanded(dir_item->index(),
-                                           UISettings::values.game_dirs[dir_index].expanded);
-                }
+    const auto* root = item_model->invisibleRootItem();
+    for (int row = 0; row < root->rowCount(); ++row) {
+        const auto* item = root->child(row);
+        const auto index = item->index();
+        const auto type = index.data(GameListItem::TypeRole).value<GameListItemType>();
+        if (type == GameListItemType::Favorites) {
+            tree_view->setExpanded(index, UISettings::values.favorites_expanded.GetValue());
+        } else if (type == GameListItemType::CustomDir || type == GameListItemType::SdmcDir ||
+                   type == GameListItemType::UserNandDir || type == GameListItemType::SysNandDir) {
+            const int dir = index.data(GameListDir::GameDirRole).toInt();
+            if (dir >= 0 && dir < UISettings::values.game_dirs.size()) {
+                tree_view->setExpanded(index, UISettings::values.game_dirs[dir].expanded);
             }
         }
     }
@@ -317,21 +369,19 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
 
     slice(to_add, [watcher](const QStringList& chunk) { watcher->addPaths(chunk); });
 
-    m_currentView->setEnabled(true);
-
-    int children_total = 0;
-    for (int i = 1; i < item_model->rowCount() - 1; ++i) {
-        children_total += item_model->item(i, 0)->rowCount();
-    }
-
-    search_field->setFilterResult(children_total, children_total);
-    if (children_total > 0) {
-        search_field->setFocus();
-    }
-
-    // TODO: carousel/grid impl.
     item_model->sort(tree_view->header()->sortIndicatorSection(),
                      tree_view->header()->sortIndicatorOrder());
+    projection->SetFilter(search_field->filterText().toLower());
+    projection->SetPopulating(false);
+    populating = false;
+    m_currentView->setEnabled(true);
+    OnTextChanged(search_field->filterText());
+    const auto cursor = std::exchange(population_cursor, LibraryCursor{});
+    emit ShowList(!item_model->IsEmpty());
+    RestoreCursor(cursor);
+    if (!cursor.game && !cursor.source.isValid() && projection->TotalGames() > 0) {
+        SetFilterFocus();
+    }
 
     emit PopulatingCompleted();
 }
@@ -357,31 +407,171 @@ void GameList::UpdateIconSizes() {
     }
 }
 
-void GameList::ValidateEntry(const QModelIndex& item) {
-    const auto selected = item.sibling(item.row(), 0);
+GameList::GameKey GameList::KeyFor(const QModelIndex& source) {
+    return {source.data(GameListItemPath::ProgramIdRole).toULongLong(),
+            source.data(GameListItemPath::FullPathRole).toString()};
+}
 
-    switch (selected.data(GameListItem::TypeRole).value<GameListItemType>()) {
-    case GameListItemType::Game: {
-        const QString file_path = selected.data(GameListItemPath::FullPathRole).toString();
-        if (file_path.isEmpty())
-            return;
-        const QFileInfo file_info(file_path);
-        if (!file_info.exists())
-            return;
+QModelIndex GameList::ToSource(const QModelIndex& item) const {
+    const auto name = item.siblingAtColumn(GameListModel::COLUMN_NAME);
+    return name.model() == projection ? projection->mapToSource(name) : name;
+}
 
-        if (file_info.isDir()) {
-            const QDir dir{file_path};
-            const QStringList matching_main = dir.entryList({QStringLiteral("main")}, QDir::Files);
-            if (matching_main.size() == 1) {
-                emit GameChosen(dir.path() + QDir::separator() + matching_main[0]);
+QList<QModelIndex> GameList::VisibleGames(bool include_collapsed) const {
+    QList<QModelIndex> games;
+    if (!m_isTreeMode) {
+        games.reserve(projection->rowCount());
+        for (int row = 0; row < projection->rowCount(); ++row) {
+            games.append(projection->index(row, 0));
+        }
+        return games;
+    }
+    const auto collect = [&](const auto& self, const QModelIndex& parent) -> void {
+        for (int row = 0; row < item_model->rowCount(parent); ++row) {
+            if (tree_view->isRowHidden(row, parent)) {
+                continue;
             }
+            const auto item = item_model->index(row, 0, parent);
+            if (item.data(GameListItem::TypeRole).value<GameListItemType>() == GameListItemType::Game) {
+                games.append(item);
+            } else if (include_collapsed || tree_view->isExpanded(item)) {
+                self(self, item);
+            }
+        }
+    };
+    collect(collect, {});
+    return games;
+}
+
+GameList::LibraryCursor GameList::CaptureCursor(const QModelIndex& source) const {
+    LibraryCursor cursor;
+    cursor.collection_focused = m_currentView->hasFocus();
+    if (source.data(GameListItem::TypeRole).value<GameListItemType>() != GameListItemType::Game) {
+        cursor.source = source;
+        return cursor;
+    }
+    cursor.game = KeyFor(source);
+    cursor.source = source;
+    const auto parent = source.parent();
+    cursor.branch_type = parent.data(GameListItem::TypeRole).toInt();
+    if (cursor.branch_type == static_cast<int>(GameListItemType::CustomDir)) {
+        cursor.directory = parent.data(Qt::DisplayRole).toString();
+    }
+    for (int row = 0; row < source.row(); ++row) {
+        if (KeyFor(source.sibling(row, 0)) == cursor.game) {
+            ++cursor.occurrence;
+        }
+    }
+    const auto visual = m_isTreeMode ? source : projection->mapFromSource(source);
+    const auto games = VisibleGames();
+    cursor.ordinal = static_cast<int>(std::max<qsizetype>(0, games.indexOf(visual)));
+    const auto rect = m_currentView->visualRect(visual);
+    cursor.scroll_offset =
+        game_list_mode == Settings::GameListMode::CarouselView ? rect.left() : rect.top();
+    return cursor;
+}
+
+GameList::LibraryCursor GameList::CaptureCursor() const {
+    return m_currentView ? CaptureCursor(ToSource(m_currentView->currentIndex())) : LibraryCursor{};
+}
+
+void GameList::RestoreCursor(const LibraryCursor& cursor) {
+    QModelIndex target;
+    if (cursor.game) {
+        const auto candidates = VisibleGames(true);
+        const auto exact = m_isTreeMode ? QModelIndex(cursor.source)
+                                        : projection->mapFromSource(cursor.source);
+        if (candidates.contains(exact) && KeyFor(cursor.source) == cursor.game) {
+            target = exact;
+        } else {
+            int occurrence = 0;
+            for (const auto& item : candidates) {
+                const auto source = ToSource(item);
+                if (KeyFor(source) != cursor.game) {
+                    continue;
+                }
+                if (!target.isValid()) {
+                    target = item;
+                }
+                const auto parent = source.parent();
+                if (parent.data(GameListItem::TypeRole).toInt() == cursor.branch_type &&
+                    (cursor.directory.isEmpty() ||
+                     parent.data(Qt::DisplayRole).toString() == cursor.directory) &&
+                    occurrence++ == cursor.occurrence) {
+                    target = item;
+                    break;
+                }
+            }
+        }
+        if (!target.isValid()) {
+            const auto visible = VisibleGames();
+            if (!visible.empty()) {
+                target = visible.at(std::min<qsizetype>(cursor.ordinal, visible.size() - 1));
+            }
+        }
+    } else if (m_isTreeMode && cursor.source.isValid() &&
+               !tree_view->isRowHidden(cursor.source.row(), cursor.source.parent())) {
+        target = cursor.source;
+    }
+    auto* selection = m_currentView->selectionModel();
+    const QSignalBlocker block(selection);
+    if (target.isValid()) {
+        if (m_isTreeMode) {
+            for (auto parent = target.parent(); parent.isValid(); parent = parent.parent()) {
+                tree_view->setExpanded(parent, true);
+            }
+        }
+        const auto flags = m_isTreeMode ? QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows
+                                        : QItemSelectionModel::ClearAndSelect;
+        selection->setCurrentIndex(target, flags);
+        m_currentView->scrollTo(target);
+        const auto rect = m_currentView->visualRect(target);
+        const bool horizontal = game_list_mode == Settings::GameListMode::CarouselView;
+        auto* scroll_bar = horizontal ? m_currentView->horizontalScrollBar()
+                                      : m_currentView->verticalScrollBar();
+        if (rect.isValid()) {
+            scroll_bar->setValue(scroll_bar->value() + (horizontal ? rect.left() : rect.top()) -
+                                 cursor.scroll_offset);
+        }
+    } else {
+        selection->clear();
+    }
+    m_currentView->viewport()->update();
+    if (cursor.collection_focused) {
+        m_currentView->setFocus();
+    }
+}
+
+void GameList::LaunchEntry(const LibraryCursor& cursor, const QString& path, u64 program_id,
+                           StartGameType type) {
+    const QFileInfo file_info(path);
+    if (path.isEmpty() || !file_info.exists()) {
+        LOG_WARNING(Frontend, "Game list launch path is missing: {}", path.toStdString());
+        return;
+    }
+    QString boot_path = path;
+    if (file_info.isDir()) {
+        const QDir dir{path};
+        const auto matching_main = dir.entryList({QStringLiteral("main")}, QDir::Files);
+        if (matching_main.size() != 1) {
+            LOG_WARNING(Frontend, "Game list launch directory has no main: {}", path.toStdString());
             return;
         }
+        boot_path = dir.filePath(matching_main.front());
+    }
 
-        const auto title_id = selected.data(GameListItemPath::ProgramIdRole).toULongLong();
+    launch_cursor = cursor;
+    launch_filter = search_field->filterText();
+    search_field->clear();
+    emit BootGame(boot_path, program_id, type);
+}
 
-        search_field->clear();
-        emit GameChosen(file_path, title_id);
+void GameList::ValidateEntry(const QModelIndex& item) {
+    const auto selected = ToSource(item);
+    switch (selected.data(GameListItem::TypeRole).value<GameListItemType>()) {
+    case GameListItemType::Game: {
+        const auto game = KeyFor(selected);
+        LaunchEntry(CaptureCursor(selected), game.path, game.program_id, StartGameType::Normal);
         break;
     }
     case GameListItemType::AddDir:
@@ -393,18 +583,16 @@ void GameList::ValidateEntry(const QModelIndex& item) {
 }
 
 void GameList::ToggleFavorite(u64 program_id) {
+    if (populating) {
+        return;
+    }
     item_model->ToggleFavorite(program_id);
 
     if (UISettings::values.favorited_ids.contains(program_id)) {
-        tree_view->setRowHidden(0, item_model->invisibleRootItem()->index(),
-                                !search_field->filterText().isEmpty());
         item_model->sort(tree_view->header()->sortIndicatorSection(),
                          tree_view->header()->sortIndicatorOrder());
-    } else {
-        if (UISettings::values.favorited_ids.size() == 0) {
-            tree_view->setRowHidden(0, item_model->invisibleRootItem()->index(), true);
-        }
     }
+    OnTextChanged(search_field->filterText());
 }
 
 void GameList::PopupContextMenu(const QPoint& menu_location) {
@@ -421,12 +609,11 @@ void GameList::PopupContextMenu(const QPoint& menu_location) {
         return;
     }
 
-    const auto selected = item.sibling(item.row(), 0);
+    const auto selected = ToSource(item);
     QMenu context_menu;
     switch (selected.data(GameListItem::TypeRole).value<GameListItemType>()) {
     case GameListItemType::Game:
-        AddGamePopup(context_menu, selected.data(GameListItemPath::ProgramIdRole).toULongLong(),
-                     selected.data(GameListItemPath::FullPathRole).toString().toStdString());
+        AddGamePopup(context_menu, selected);
         break;
     case GameListItemType::CustomDir:
         AddPermDirPopup(context_menu, selected);
@@ -446,7 +633,11 @@ void GameList::PopupContextMenu(const QPoint& menu_location) {
     context_menu.exec(m_currentView->viewport()->mapToGlobal(menu_location));
 }
 
-void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::string& path) {
+void GameList::AddGamePopup(QMenu& context_menu, const QModelIndex& selected) {
+    const auto game = KeyFor(selected);
+    const auto program_id = game.program_id;
+    const auto path = game.path.toStdString();
+    const auto cursor = CaptureCursor(selected);
     // TODO(crueter): Refactor this and make it less bad
     QAction* favorite = context_menu.addAction(tr("Favorite"));
     context_menu.addSeparator();
@@ -505,10 +696,12 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
     connect(open_save_location, &QAction::triggered, this, [this, program_id, path]() {
         emit OpenFolderRequested(program_id, GameListOpenTarget::SaveData, path);
     });
-    connect(start_game, &QAction::triggered, this,
-            [this, path]() { emit BootGame(QString::fromStdString(path), StartGameType::Normal); });
-    connect(start_game_global, &QAction::triggered, this,
-            [this, path]() { emit BootGame(QString::fromStdString(path), StartGameType::Global); });
+    connect(start_game, &QAction::triggered, this, [this, cursor, game] {
+        LaunchEntry(cursor, game.path, game.program_id, StartGameType::Normal);
+    });
+    connect(start_game_global, &QAction::triggered, this, [this, cursor, game] {
+        LaunchEntry(cursor, game.path, game.program_id, StartGameType::Global);
+    });
     connect(open_mod_location, &QAction::triggered, this, [this, program_id, path]() {
         emit OpenFolderRequested(program_id, GameListOpenTarget::ModData, path);
     });
@@ -568,7 +761,7 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
             });
 #endif
     connect(properties, &QAction::triggered, this,
-            [this, path]() { emit OpenPerGameGeneralRequested(path); });
+            [this, path, program_id]() { emit OpenPerGameGeneralRequested(path, program_id); });
 
     connect(ryujinx, &QAction::triggered, this,
             [this, program_id]() { emit LinkToRyujinxRequested(program_id); });

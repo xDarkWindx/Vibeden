@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <optional>
 #include <QLabel>
 #include <QLineEdit>
 #include <QList>
@@ -27,6 +28,7 @@ class QVariantAnimation;
 
 class GameCard;
 class GameListModel;
+class GameListProjection;
 class GameTree;
 class GameGrid;
 class GameListSearchField;
@@ -69,7 +71,8 @@ public:
                       MainWindow* parent = nullptr);
     ~GameList() override;
 
-    QString GetLastFilterResultItem() const;
+    void ActivateSingleFilterResult();
+    void RestoreAfterLaunch();
     void ClearFilter();
     void SetFilterFocus();
     void SetFilterVisible(bool visibility);
@@ -94,8 +97,7 @@ public slots:
     void OnPopulate();
 
 signals:
-    void BootGame(const QString& game_path, StartGameType type);
-    void GameChosen(const QString& game_path, const u64 title_id = 0);
+    void BootGame(const QString& game_path, u64 program_id, StartGameType type);
     void OpenFolderRequested(u64 program_id, GameListOpenTarget target,
                              const std::string& game_path);
     void OpenTransferableShaderCacheRequested(u64 program_id);
@@ -109,7 +111,7 @@ signals:
     void CopyTIDRequested(u64 program_id);
     void CreateShortcut(u64 program_id, const std::string& game_path,
                         const QtCommon::Game::ShortcutTarget target);
-    void OpenPerGameGeneralRequested(const std::string& file);
+    void OpenPerGameGeneralRequested(const std::string& file, u64 program_id);
     void LinkToRyujinxRequested(const u64& program_id);
     void OpenDirectory(const QString& directory);
     void AddDirectory();
@@ -128,12 +130,37 @@ private:
     bool eventFilter(QObject* obj, QEvent* event) override;
     void changeEvent(QEvent*) override;
 
+    struct GameKey {
+        u64 program_id;
+        QString path;
+        bool operator==(const GameKey&) const = default;
+    };
+
+    struct LibraryCursor {
+        std::optional<GameKey> game;
+        QPersistentModelIndex source;
+        QString directory;
+        int branch_type = 0;
+        int occurrence = 0;
+        int ordinal = 0;
+        int scroll_offset = 0;
+        bool collection_focused = false;
+    };
+
+    static GameKey KeyFor(const QModelIndex& source);
+    QModelIndex ToSource(const QModelIndex& item) const;
+    QList<QModelIndex> VisibleGames(bool include_collapsed = false) const;
+    LibraryCursor CaptureCursor(const QModelIndex& source) const;
+    LibraryCursor CaptureCursor() const;
+    void RestoreCursor(const LibraryCursor& cursor);
+    void LaunchEntry(const LibraryCursor& cursor, const QString& path, u64 program_id,
+                     StartGameType type);
     void ValidateEntry(const QModelIndex& item);
 
     void ToggleFavorite(u64 program_id);
 
     void PopupContextMenu(const QPoint& menu_location);
-    void AddGamePopup(QMenu& context_menu, u64 program_id, const std::string& path);
+    void AddGamePopup(QMenu& context_menu, const QModelIndex& selected);
     void AddCustomDirPopup(QMenu& context_menu, QModelIndex selected);
     void AddPermDirPopup(QMenu& context_menu, QModelIndex selected);
     void AddFavoritesPopup(QMenu& context_menu);
@@ -152,6 +179,14 @@ private:
     GameGrid* grid_view = nullptr;
     GameCarousel* carousel_view = nullptr;
     GameListModel* item_model = nullptr;
+    GameListProjection* projection = nullptr;
+    LibraryCursor population_cursor;
+    LibraryCursor projection_cursor;
+    LibraryCursor tree_cursor;
+    QPersistentModelIndex tree_cursor_projection;
+    std::optional<LibraryCursor> launch_cursor;
+    QString launch_filter;
+    bool populating = false;
     Settings::GameListMode game_list_mode;
 
     ControllerNavigation* controller_navigation = nullptr;

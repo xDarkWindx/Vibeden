@@ -273,7 +273,7 @@ private:
     bool LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params);
     void BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                   StartGameType with_config = StartGameType::Normal);
-    void BootGameFromList(const QString& filename, StartGameType with_config);
+    void BootGameFromList(const QString& filename, u64 program_id, StartGameType with_config);
     void ShutdownGame();
 
     void SetDiscordEnabled(bool state);
@@ -342,7 +342,6 @@ private slots:
     void OnOpenUserHandbook();
 
     /// Called whenever a user selects a game in the game list widget.
-    void OnGameListLoadFile(QString game_path, u64 program_id);
     void OnGameListOpenFolder(u64 program_id, GameListOpenTarget target,
                               const std::string& game_path);
     void OnGameListRemoveInstalledEntry(u64 program_id, QtCommon::Game::InstalledEntryType type);
@@ -358,7 +357,7 @@ private slots:
     void OnGameListOpenDirectory(const QString& directory);
     void OnGameListAddDirectory();
     void OnGameListShowList(bool show);
-    void OnGameListOpenPerGameProperties(const std::string& file);
+    void OnGameListOpenPerGameProperties(const std::string& file, u64 program_id);
     void OnLinkToRyujinx(const u64& program_id);
     void OnMenuLoadFile();
     void OnMenuLoadFolder();

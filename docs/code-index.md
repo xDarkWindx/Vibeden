@@ -12,11 +12,11 @@ o seu índice em `docs/README.md`.
 | --- | --- | --- |
 | Carregar um programa de shader dumpado, com SPH e cbufs, traduzir e emitir | caso oculto `[.native-shader-captured]`, pasta em `EDEN_NATIVE_SHADER_FIXTURES`; `EDEN_NATIVE_SPIRV_CHECK` liga a emissão, e `EDEN_NATIVE_DESCRIPTOR_REPORT`, `EDEN_NATIVE_INFO_REPORT` e `EDEN_NATIVE_LOWERED_REPORT` escrevem relatórios (`docs/env-switches.md`) | `src/tests/video_core/native_shader_captured.cpp` |
 | Traduzir os mesmos programas dumpados pelo nosso tradutor e pelo de um fork e comparar o IR (valor contra forma) e os descritores | `run.sh <dump> <src do fork>`, `compare.py` | `tools/native-ir-diff/` |
-| Baixar (lowering) um programa nativo e ver se aceita, para o zip inteiro; provar movimento puro no lowering | `drv.cpp` (aceita ou recusa por arquivo), `hash.cpp`, `cfg_cmp.cpp`, `modes.sh`; `proof.sh <dump> <arquivo> [<base>]` (resumo do `LoweredProgram` em 12 modos, S16.7, S16.48), `proof_tests.sh`; `bitprobe.sh` e `isa_bits.sh` (bits que a tabela ISA não explica; S16.12), com `probe_corpus.h` | `tools/native-lowering-diff/` |
+| Baixar (lowering) um programa nativo e ver se aceita, para o zip inteiro; provar movimento puro no lowering | `drv.cpp`, `hash.cpp`, `modes.sh`; `proof.sh` resume os programas em 12 modos (S16.2, S16.48), com `proof_tests.sh`; `bitprobe.sh` e `isa_bits.sh` inspecionam a tabela ISA (S16.28) | `tools/native-lowering-diff/` |
 | Ler os programas nativos de uma pasta de dump (`*_native_*.bin`, ou só os recusados) | `ForEachNativeProgram` (usado por `drv.cpp`, `hash.cpp`, `shadow_parity.cpp`, `scratch_check.cpp` e `probe_corpus.h`) | `tools/native-lowering-diff/corpus.h` |
-| Saber, sem lista nenhuma do lowering como oráculo, se um registrador nativo dentro da reserva chega às palavras Maxwell sem proteção (troca o campo por dois registradores da reserva), no zip ou nos programas dos testes | `leak_check.sh <pasta> [modos] [<árvore>]` (S16.28, guarda 2 de S16.20.2); `leak_tests.sh [<arquivo de teste>] [<filtro>] [modos]` roda o verificador nos programas dos casos (`leak_capture.h`) | `tools/native-lowering-diff/` |
-| Saber, no zip inteiro, onde o lowering deixa passar sem sombra um registrador nativo dentro da própria reserva, contra a tabela de operandos da referência | `shadow_parity.sh <dump> <src da referência> [<árvore>]` (S16.22); `pressure_probe.h` lê a tabela de qualquer `PrepareRegisterPressure` chamando-a | `tools/native-lowering-diff/` |
-| O host e o perfil de uma máquina real (limites, recursos, subgrupo, driver) para traduzir e emitir na nuvem como nela | `host_profile.py facts <perfil do vulkaninfo>` (fatos crus, um por linha); os arquivos das duas placas do usuário em `docs/reference/host-*/host-facts.txt`; o caso oculto os lê com `EDEN_NATIVE_HOST_FACTS` (S16.33) | `tools/host-profile/` |
+| Saber, sem lista nenhuma do lowering como oráculo, se um registrador nativo dentro da reserva chega às palavras Maxwell sem proteção (troca o campo por dois registradores da reserva), no zip ou nos programas dos testes | `leak_check.sh` testa vazamento de registradores reservados com dumps ou programas capturados por `leak_tests.sh` (S16.28, guarda 2 de S16.20.2) | `tools/native-lowering-diff/` |
+| Saber, no zip inteiro, onde o lowering deixa passar sem sombra um registrador nativo dentro da própria reserva, contra a tabela de operandos da referência | `shadow_parity.sh` compara tabelas de operandos com `pressure_probe.h` (S16.22) | `tools/native-lowering-diff/` |
+| O host e o perfil de uma máquina real (limites, recursos, subgrupo, driver) para traduzir e emitir na nuvem como nela | `host_profile.py facts` e `docs/reference/host-*/host-facts.txt`; caso oculto com `EDEN_NATIVE_HOST_FACTS` (S16.33) | `tools/host-profile/` |
 | Ler e mexer no zip de dumps | `shader_zip.py` (`extract`, `add`, `drop`, `check`) | `tools/dumps/` |
 | Ler o cache de pipelines do emulador (`vulkan.bin`): chaves, estágios juntos, ambiente de cada programa; extrair os programas como dumps | `pipeline_cache.py` (`list`, `summary`, `extract`; S16.33) | `tools/dumps/` |
 | Rodar casos do tradutor e do IR sem o emulador | `ir_suite.sh '<filtro>'` (stub de log; `TranslateProgram` não liga por `Settings::values`; objetos com identidade de build, `build_identity.sh`, compartilhada com `native-mesh-harness/run.sh`; prova em `build_identity_tests.sh`, R1-B2) | `tools/native-shader-harness/` |
@@ -354,12 +354,19 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/texture_cache/view_descriptor_index.h` | V2.1 (docs/speed-round.md): o índice reverso view → (canal, descritor) dos mapas `image_views` de cada canal, que `TextureCache::RemoveImageViewReferences` usa no lugar da varredura (porte de Frizti/Fritchii 3871de9d); puro |
 | `src/video_core/texture_cache/view_null_reason.h` | R5 (docs/architecture-plan.md 12.6.6, S16.16 M-6): `InvalidTextureEntryReason`, why a texture entry got the null view (address zero, past 40 bits, not mapped), classified only after `IsValidEntry` said no; pure |
 
+### `src/yuzu/game/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/yuzu/game/game_list_projection.cpp`, `src/yuzu/game/game_list_projection.h` | Projeção plana da biblioteca Qt. |
+
 ## 3. Ferramentas nossas em `tools/`, por pasta
 
-Uma linha por ferramenta; o que cada uma cobre e como rodar está no `README.md` dela, no `tools/README.md` e nas tabelas do `AGENTS.md` 6.
+Comandos e cobertura em `tools/README.md`.
 
 | Ferramenta | O que é | Arquivos |
 | --- | --- | --- |
+| `qt-library-harness` | Cursor, filtro e boot da biblioteca Qt. | `tools/qt-library-harness/library.cpp`, `tools/qt-library-harness/run.sh` |
 | `windows` | build, deploy, rodadas e logs no Windows do usuário (`vibeden.ps1`, perfis do `vibeden.local.psd1`; `tools/windows/README.md`) | `tools/windows/vibeden.local.example.psd1` |
 | `nx2-audio-harness` | — | `tools/nx2-audio-harness/fakes/audio_core/audio_core.h`, `tools/nx2-audio-harness/fakes/audio_core/sink/sink.h`, `tools/nx2-audio-harness/fakes/audio_core/sink/sink_stream.h`, `tools/nx2-audio-harness/fakes/common/logging.h`, `tools/nx2-audio-harness/fakes/common/string_util.h`, `tools/nx2-audio-harness/fakes/core/core.h`, `tools/nx2-audio-harness/fakes/core/core_timing.h`, `tools/nx2-audio-harness/fakes/core/hle/kernel/k_event.h`, `tools/nx2-audio-harness/fakes/core/hle/service/audio/errors.h`, `tools/nx2-audio-harness/fakes/core/hle/service/ipc_helpers.h`, `tools/nx2-audio-harness/fakes/core/hle/service/kernel_helpers.h`, `tools/nx2-audio-harness/fakes/core/hle/service/service.h`, `tools/nx2-audio-harness/fakes/core/memory.h`, `tools/nx2-audio-harness/fakes/fmt/ranges.h` |
 | `sparse-vector-harness` | `SparseLargeVector` regions (game-notes.md G1) | `tools/sparse-vector-harness/run.sh` |
