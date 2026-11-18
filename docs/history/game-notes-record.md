@@ -82,3 +82,39 @@ conferir isso e os resultados/mutações. Windows e jogos continuam pendentes de
 StarFox ultrapassar a instrução; FE/Bananza como controles. Nenhum build, harness, mutante,
 sanitizer, MSVC, jogo ou A/B rodou nesta revisão documental; `git diff --check` é a verificação local.
 
+
+<!-- moved from docs/game-notes.md -->
+
+### G1.6 Delta de G1-B2 (planejador, 2026-11-18; `a173bb20`)
+
+- **Regra:** `SparseVectorRegion::StepFor` decide o passo de `CommitVectorPage`: página já comprometida com o acesso
+  pedido fica como está; um pedido de leitura nunca toca página que já tem escrita. Reservada compromete; fora
+  da reserva recusa, como antes.
+- **Rodou:** sparse-vector 5 casos (ASan+UBSan), 6 de 6 mutantes mortos (dois novos: `read-downgrades`,
+  `write-skips-upgrade`); msvc-check 0 achados, também com `--all-lines` nos dois arquivos.
+- **Não rodou:** o tratador do Windows em si (só a decisão pura e a compilação MSVC); jogo. O vínculo com a trava do
+  Mario Tennis continua hipótese.
+
+### G1.7 Parecer do delta de G1-B2 sobre `a173bb20` (revisor, 2026-11-18)
+
+**Veredito:** bloqueado. [B] abertos: G1-B2.
+
+- **[B] G1-B2:** o tratador ainda pode rebaixar uma página gravável. Em `CommitVectorPage`, a leitura vê
+  `MEM_RESERVE` em `VirtualQuery` e escolhe `Commit`. Entre a consulta e o `VirtualAlloc`, o caminho de
+  escrita pode comprometer a página como `PAGE_READWRITE` e publicar o bit gravável em `CommitPage`.
+  A leitura retoma com `VirtualAlloc(MEM_COMMIT, PAGE_READONLY)`, que pode trocar a proteção de uma página
+  já comprometida. O teste de compatibilidade do Wine verifica essa troca ao repetir o commit com outra proteção.
+  [VirtualAlloc](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc) ·
+  [Teste do Wine](https://github.com/wine-mirror/wine/blob/17e0faedd9b42bee30b256f9967e820fbe1e3f3c/dlls/kernel32/tests/virtual.c#L2387-L2403)
+
+  A sonda chamou o tratador real com `_WIN32`
+  e intercalou `Set` após a captura da consulta da página vizinha. `Set` e `ZeroRegion` seguintes deram
+  SIGSEGV com permissões aplicadas por `mprotect`. No controle, com a vizinha gravável antes da consulta,
+  as duas operações passaram.
+  **Fecha quando:** a resolução de falta de leitura preservar a escrita também quando disputada com o primeiro
+  commit gravável, com teste dirigido que force essa ordem e confira a escrita e a limpeza.
+
+**Rodou:** leitura do diff e dos chamadores; quatro execuções da sonda C++ com API de memória simulada
+(duas operações no controle, duas intercaladas). **Não rodou:** Windows nativo e jogo na nuvem.
+Os cinco casos, seis mutantes e msvc-check da entrega já estão registrados em G1.6.
+

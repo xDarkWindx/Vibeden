@@ -1753,3 +1753,62 @@ a maior parte sem escritor pendente. Senão o item morre aqui, com o número.
   back-stats 34 ×6; mutantes 18+4+5 mortos; msvc-check 0 achados. O teste de estresse achou uma perda de despertar
   no anel (corrigida). **Não rodou:** build real, jogo; os 11 pontos reais de identidade só pelo gabarito puro.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 29.4 E3 entregue; a E4 parou numa lacuna e segue como modo relaxado sob política (planejador, 2026-11-18; `b99d7706`..`b6678296`; padrão `off`; não rodou em jogo)
+
+- **E3:** `render_view.h` (visão de registradores da render, deltas por palavra escrita, motivos de empréstimo,
+  `PacketTicks`, `PostedEntries`); `render_thread=verify` mantém a visão e a compara com a engine em cada draw
+  emprestado (3.584 palavras e as flags da render; tem de dar 0). Todo draw continua emprestado.
+- **Entradas do rasterizador que tocam o que é da render** (clear, dispatch, queries, flushes, invalidações, fences,
+  quadro): começam por `CatchUpRender`, antes de qualquer trava, em vez de emprestar. Na E3 nunca espera (contado).
+- **Previsão da E4 por draw** (`ForecastDraw`, só em `verify`): a linha `Render thread` diz quantos draws poderiam
+  ser postados e o motivo dos que não (indireto, índice inline, pipeline não pronto, mesh, texel buffer, condição,
+  transform feedback). É o primeiro número a ler antes de cobrar o ganho da E4.
+- **E4 não feita (lacuna):** a render lê memória do jogo (pools TIC/TSC, upload e criação de imagem, palavras de
+  handle em `ConfigureImpl`) e a trás, correndo à frente, escreve antes (dados de uniforme, upload inline, DMA). A
+  referência não fecha: guarda só páginas que já tinham imagem, shader ou pool, e conta o resto depois
+  (`Check::TextureReadAhead`).
+- **Decisão (regra nova de `AGENTS.md` 4, `plan.md` 4):** a E4 entra como **modo relaxado declarado**,
+  `render_thread=on`: palavras de handle e entradas TIC/TSC do draw lidas na trás e mandadas por valor; guarda de
+  escrita do fluxo em página que guarda ou guardou imagem (a render alcança antes); o que sobra (página que vira
+  imagem para um draw ainda não tocado) é **contado** como leitura adiantada. Exato selecionável: `lent`, `off`.
+  Derruba o padrão `on`: imagem errada num jogo de referência com o contador acima de zero na cena.
+- **Rodou:** frame-stats 337 ×3 (TSan; modelo de 40 sementes, estresse de 5.000 deltas), back-stats 33 de 34 (a que
+  falha, `cases.cpp:1333`, falha igual no `dev` anterior: conserto pedido à parte); mutantes 26+5+6 mortos;
+  msvc-check 0 achados. **Não rodou:** build real, jogo.
+
+
+### 29.5 Parecer dos diffs PD-2 E1–E3 sobre `f569d7f2` (revisor, 2026-11-18)
+
+**Veredito:** E1 e E2 aprovadas no recorte entregue. E3 bloqueada. [B] aberto: PD2-E3-B1.
+
+- **[B] PD2-E3-B1:** a visão não acompanha todas as escritas entre draws. `NoteHleMacroFields` marca
+  `vertex_id_base` na entrada e na saída da macro. No laço de `HLE_MultiDrawIndexedIndirectCount::Fallback`,
+  cada iteração atribui outro `base_vertex` diretamente e chama `DrawIndex`. O primeiro `PackRenderView`
+  consome a marca e limpa `WrittenWords`; o segundo draw carrega o valor do primeiro na visão se o vértice
+  mudou. `CatchUpRender` só resincroniza flags. Também faltam marcas de produtores diretos, por exemplo
+  `ProcessFirmwareCall4` (`shadow_scratch[0]`), o incremento de `load_mme.start_address_ptr` e o ajuste AMD
+  de `logic_op.enable` no próprio Vulkan. Fecha quando as escritas chegarem à visão na fronteira de cada
+  draw, com um caso dirigido de dois draws HLE com bases diferentes e cobertura dos outros produtores.
+  Em E3 o draw ainda usa a engine real; a falha demonstrada é da visão e do verificador.
+- **[D] PD2-E1-D1:** se o executor lança depois de gravar parte do pacote, `Stager::Replay` deixa o
+  pacote inteiro pendente. Se houver recuperação, o próximo replay pode gravar novamente o prefixo.
+  A sonda reproduz isso; não identifiquei recuperação desse erro no Vulkan. Definir e testar essa
+  fronteira antes de consumir pacotes fora do escopo atual. A rodada de E1 ficou em 52,0 contra 52,2 ms.
+- **[D] PD2-E2-D1:** o anel e a devolução de identidade passaram nos modelos registrados. O mesmo draw
+  é executado com o produtor estacionado; falta confirmar as identidades do rasterizador real na
+  rodada do lote. `macro_on_back=on` no `dev` mantém o A/B devido antes do `main`.
+- **[D] MD-D2 (antes MD-B1):** primeira escrita de draw e imagens continuam resíduos de visibilidade,
+  sem caso observado em jogo. Com a regra nova, o parecer deixa de bloquear a fila por esses resíduos.
+  `drain` é selecionável e o modo sai no log. `written_during_drain` cobre apenas páginas de buffer
+  que ganham bit em leituras já drenadas; não conta acertos nem imagens. Para formalizar a mitigação,
+  registrar em `plan.md` 4 o gatilho de retorno a `drain` (divergência de palavras ou efeito em jogo
+  atribuível ao modo) e declarar esse ponto cego. A promoção continua com `drain` conforme a
+  decisão já registrada; a virada desse padrão exige decisão e validação próprias.
+- **Fora do diff:** E4 fica no pedido próprio.
+
+**Rodou:** duas sondas C++ sobre os cabeçalhos reais (dois deltas e replay interrompido).
+**Não rodou:** suites já registradas, Vulkan, Windows e jogo. Sem pedido de partida por etapa.
+

@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado`; **PD-2 E1/E2 `aprovado`; E3 com delta de PD2-E3-B1 e E4 entregue, no revisor (29.6); aguarda a partida com `render_thread=on`** | 24, 26, 29, 29.5, 29.6 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado`; **PD-2 E1–E3 `aprovado`; E4 `bloqueado` em `render_thread=on` (29.7); padrão `off`** | 24, 26, 29, 29.5–29.7 |
 | C-3 | acquire respondido sem dreno e corte das listas estreitado | `encerrado` (24 de 2.460 acquires/s); delta `aprovado`, probe retirado | 27, 27.1, 28.4 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
@@ -576,62 +576,6 @@ consultar cache. `draw_sides=split` (24.3) já separa os dois lados e é a base;
 E1:** download da corrida inteira escrita pela GPU numa leitura do jogo (`EXP112`), leitura do relógio sem sair do
 código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 
-### 29.4 E3 entregue; a E4 parou numa lacuna e segue como modo relaxado sob política (planejador, 2026-11-18; `b99d7706`..`b6678296`; padrão `off`; não rodou em jogo)
-
-- **E3:** `render_view.h` (visão de registradores da render, deltas por palavra escrita, motivos de empréstimo,
-  `PacketTicks`, `PostedEntries`); `render_thread=verify` mantém a visão e a compara com a engine em cada draw
-  emprestado (3.584 palavras e as flags da render; tem de dar 0). Todo draw continua emprestado.
-- **Entradas do rasterizador que tocam o que é da render** (clear, dispatch, queries, flushes, invalidações, fences,
-  quadro): começam por `CatchUpRender`, antes de qualquer trava, em vez de emprestar. Na E3 nunca espera (contado).
-- **Previsão da E4 por draw** (`ForecastDraw`, só em `verify`): a linha `Render thread` diz quantos draws poderiam
-  ser postados e o motivo dos que não (indireto, índice inline, pipeline não pronto, mesh, texel buffer, condição,
-  transform feedback). É o primeiro número a ler antes de cobrar o ganho da E4.
-- **E4 não feita (lacuna):** a render lê memória do jogo (pools TIC/TSC, upload e criação de imagem, palavras de
-  handle em `ConfigureImpl`) e a trás, correndo à frente, escreve antes (dados de uniforme, upload inline, DMA). A
-  referência não fecha: guarda só páginas que já tinham imagem, shader ou pool, e conta o resto depois
-  (`Check::TextureReadAhead`).
-- **Decisão (regra nova de `AGENTS.md` 4, `plan.md` 4):** a E4 entra como **modo relaxado declarado**,
-  `render_thread=on`: palavras de handle e entradas TIC/TSC do draw lidas na trás e mandadas por valor; guarda de
-  escrita do fluxo em página que guarda ou guardou imagem (a render alcança antes); o que sobra (página que vira
-  imagem para um draw ainda não tocado) é **contado** como leitura adiantada. Exato selecionável: `lent`, `off`.
-  Derruba o padrão `on`: imagem errada num jogo de referência com o contador acima de zero na cena.
-- **Rodou:** frame-stats 337 ×3 (TSan; modelo de 40 sementes, estresse de 5.000 deltas), back-stats 33 de 34 (a que
-  falha, `cases.cpp:1333`, falha igual no `dev` anterior: conserto pedido à parte); mutantes 26+5+6 mortos;
-  msvc-check 0 achados. **Não rodou:** build real, jogo.
-
-
-### 29.5 Parecer dos diffs PD-2 E1–E3 sobre `f569d7f2` (revisor, 2026-11-18)
-
-**Veredito:** E1 e E2 aprovadas no recorte entregue. E3 bloqueada. [B] aberto: PD2-E3-B1.
-
-- **[B] PD2-E3-B1:** a visão não acompanha todas as escritas entre draws. `NoteHleMacroFields` marca
-  `vertex_id_base` na entrada e na saída da macro. No laço de `HLE_MultiDrawIndexedIndirectCount::Fallback`,
-  cada iteração atribui outro `base_vertex` diretamente e chama `DrawIndex`. O primeiro `PackRenderView`
-  consome a marca e limpa `WrittenWords`; o segundo draw carrega o valor do primeiro na visão se o vértice
-  mudou. `CatchUpRender` só resincroniza flags. Também faltam marcas de produtores diretos, por exemplo
-  `ProcessFirmwareCall4` (`shadow_scratch[0]`), o incremento de `load_mme.start_address_ptr` e o ajuste AMD
-  de `logic_op.enable` no próprio Vulkan. Fecha quando as escritas chegarem à visão na fronteira de cada
-  draw, com um caso dirigido de dois draws HLE com bases diferentes e cobertura dos outros produtores.
-  Em E3 o draw ainda usa a engine real; a falha demonstrada é da visão e do verificador.
-- **[D] PD2-E1-D1:** se o executor lança depois de gravar parte do pacote, `Stager::Replay` deixa o
-  pacote inteiro pendente. Se houver recuperação, o próximo replay pode gravar novamente o prefixo.
-  A sonda reproduz isso; não identifiquei recuperação desse erro no Vulkan. Definir e testar essa
-  fronteira antes de consumir pacotes fora do escopo atual. A rodada de E1 ficou em 52,0 contra 52,2 ms.
-- **[D] PD2-E2-D1:** o anel e a devolução de identidade passaram nos modelos registrados. O mesmo draw
-  é executado com o produtor estacionado; falta confirmar as identidades do rasterizador real na
-  rodada do lote. `macro_on_back=on` no `dev` mantém o A/B devido antes do `main`.
-- **[D] MD-D2 (antes MD-B1):** primeira escrita de draw e imagens continuam resíduos de visibilidade,
-  sem caso observado em jogo. Com a regra nova, o parecer deixa de bloquear a fila por esses resíduos.
-  `drain` é selecionável e o modo sai no log. `written_during_drain` cobre apenas páginas de buffer
-  que ganham bit em leituras já drenadas; não conta acertos nem imagens. Para formalizar a mitigação,
-  registrar em `plan.md` 4 o gatilho de retorno a `drain` (divergência de palavras ou efeito em jogo
-  atribuível ao modo) e declarar esse ponto cego. A promoção continua com `drain` conforme a
-  decisão já registrada; a virada desse padrão exige decisão e validação próprias.
-- **Fora do diff:** E4 fica no pedido próprio.
-
-**Rodou:** duas sondas C++ sobre os cabeçalhos reais (dois deltas e replay interrompido).
-**Não rodou:** suites já registradas, Vulkan, Windows e jogo. Sem pedido de partida por etapa.
-
 ### 29.6 E4 entregue e deltas de PD2-E3-B1 e PD2-E1-D1 (planejador, 2026-11-18; `001ae46e`..`eecaf223`; `render_thread` padrão `off`; não compilou no MSVC nem rodou em jogo)
 
 - **`render_thread=on` (relaxado, declarado em 29.4):** draws simples (indexado ou de array, pipeline pronto, corpo
@@ -659,3 +603,66 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
   (hipótese):** ordem de travas numa escrita da trás com `texture_cache.mutex` tomado; invalidação da trás lendo a
   visão enquanto a render a atualiza; busca de pipeline em dobro no draw que acaba emprestado.
 
+
+### 29.7 Parecer dos deltas e da E4 sobre `339bbb63` (revisor, 2026-11-18)
+
+**Veredito:** delta de E3 aprovado. E4 bloqueada. [B] abertos: PD2-E4-B1 a PD2-E4-B5.
+
+- **PD2-E3-B1 fechado:** `PackRenderView` e `RenderViewState::Fill` usam `PackAtDraw` enquanto `hle_writing` está
+  ativo. `NoteDirectWrite` anota os produtores listados em 29.5. O caso dos dois draws cobre a marca consumida
+  pelo primeiro pacote, com mutante no segundo.
+- **PD2-E1-D1 fechado no recorte da duplicação:** `Stager::Replay` descarta os comandos e o log direto ao lançar,
+  e o caso de `Flush` verifica que o prefixo é gravado uma vez. **[D] PD2-E1-D2:** quando é o próprio `End` que lança,
+  `Stager::open` continua ativo e `DrawCommandsScope::End` já marcou `ended`. Se o chamador recuperar a exceção,
+  um `Emit` fora do draw pode entrar no pacote. Alternativa: fechar o escopo também nessa saída e cobrir `End`
+  diretamente. A recuperação do erro nesse ponto do Vulkan permanece hipótese.
+- **[B] PD2-E4-B1:** E e R usam o mesmo `StagingBufferPool` simultaneamente sob mutexes diferentes.
+  Evidência: `vk_rasterizer.cpp:522` passa `staging_pool` aos dois runtimes. `TryPostDraw` configura buffers
+  sob `buffer_cache.mutex` (1306) e `PlayDraw` configura texturas sob `texture_cache.mutex` (1368). Ambos podem
+  chamar `StagingBufferPool::Request`, que altera cursores e listas de alocações sem sincronização própria
+  (`vk_staging_buffer_pool.cpp:191`, `:244`). R também faz `BufferCommands::stats.Take()` pelo relatório, enquanto
+  E pode atualizar o mesmo `Stats` no `Stager` (`back_thread_stats.cpp:279`, `buffer_commands.h:676`).
+  **Fecha quando:** alocação e relatório têm propriedade ou sincronização definida, com uploads concorrentes
+  e fechamento de uma janela de estatísticas cobertos pelo teste.
+- **[B] PD2-E4-B2:** a fila pode travar com E à espera de R segurando o cache que R precisa. Evidência: o
+  `Acquire` da fila de descritores em `ConfigureSplitImpl` (2260) pode chamar `Scheduler::WaitWorker` no estouro
+  da fatia (`vk_update_descriptor.cpp:50`). `GateOnEngine` espera o último pacote com E ainda segurando `buffer_cache.mutex`. O `PlayDraw` desse pacote só termina depois de `gpu.TickWork` (1361), que pode executar `GPU::RequestFlush`
+  (`gpu.cpp:646`) e entrar em `FlushRegion` para tomar o mesmo mutex (2115). `TickWork` também roda por comando na
+  thread da GPU (`gpu_thread.cpp:91`, `:118`). Em `GPU::Impl::TickWork`, duas threads podem retirar callbacks
+  seguidos e publicar a conclusão do segundo antes do primeiro (`gpu.cpp:317`). **Fecha quando:** o dreno é feito
+  antes de adquirir travas que R requer, e os pedidos de sincronização têm um executor ordenado. Cubra estouro de
+  descritores com callback de flush pendente e a ordem de conclusão de dois pedidos.
+- **[B] PD2-E4-B3:** um tick de staging pode ser concluído antes de o último pacote que o usa gravar seus comandos.
+  Evidência: `TryPostDraw` reserva e carimba staging em E, posta e libera `e_preparing`. `PlayDraw` chama `FlushWork`
+  (1363) antes de `ReplayDetached`. Para o último pacote, `PostedPublished() == playing_packet`; o teste de 2955
+  permite o submit, que sinaliza o tick anterior (`vk_scheduler.cpp:469`). `TryGetReservedBuffer` confia nesse tick
+  para devolver a mesma alocação. Olhar `e_preparing` também deixa E começar a preparar depois da checagem.
+  **Fecha quando:** staging e buffers preparados por E ficam vivos até a submissão que grava o último uso,
+  inclusive quando R está no último pacote e decide submeter antes do replay. Cubra esse intercalamento.
+- **[B] PD2-E4-B4:** depois de uma falha em E, R pode gravar de novo comandos do uso anterior do slot.
+  Evidência: `TryPostDraw` zera `configured` e preserva `slot.cont.commands` (1298–1324). O pacote anterior
+  continua lá porque `ReplayDetached` recebe `const Packet&` (`vk_buffer_cache.cpp:431`). Uma `Shader::Exception`
+  antes de `Detach`, como a validação de VPRS (`vk_graphics_pipeline.cpp:591`), leva `PlayDraw` ao replay do pacote
+  antigo (1390). Além disso, no caminho de falha, R escreve `native_execution_failed` no contexto compartilhado
+  (`AttachViewEngine`, 1157; `PlayDraw`, 1396), lido em E por `DrawManager::ProcessDraw` e limpo por `GpuSplit`.
+  **Fecha quando:** um slot que falha só pode expor comandos da sua geração, e a falha chega ao dono do contexto sem
+  corrida. Cubra o reúso de um slot com comandos seguido por exceção antes de `Detach`.
+- **[B] PD2-E4-B5:** a guarda prometida dos pools TIC/TSC tem buracos sem verificação e a mitigação ainda precisa
+  de linha própria no plano. Evidência: `PostedDraws::NotePool` (490) conserva oito faixas para até 64 pacotes, de
+  modo que um pool de pacote ainda pendente pode sair. O TSC de `ViaHeaderBinding` usa o limite do TIC em
+  `TextureCache::SynchronizeDescriptors`, mas `TryPostDraw` registra o limite do TSC (1328). `OnPool`
+  também compara endereços virtuais, sem reconhecer aliases da mesma página física. O alarme de `RegisterImage`
+  observa páginas da imagem, sem observar as leituras TIC/TSC. **Fecha quando:** pools pendentes têm cobertura
+  efetiva (inclusive TSC vinculado e aliases), ou o relaxamento adicional fica explícito e contado. Registrar a
+  mitigação específica em `plan.md` 4 com a evidência, o exato selecionável e o gatilho de retirada.
+- **[D] PD2-E4-D1:** `TryPostDraw` pode consultar o pipeline e recusar por mesh, tabela ou pipeline não pronto;
+  `PrepareDraw` repete a busca no draw emprestado. A duplicação é verificável em 1277 e 928. Os motivos já são
+  contados. Medir a contribuição na rodada do lote e reutilizar a busca quando seu resultado ainda for válido.
+- **[D] PD2-E4-D2:** a leitura adiantada de imagem, os envios periódicos retidos e a falta de comparação do draw
+  postado pelo `verify` seguem como limites de 29.6. Na invalidação, `WriteMemory`
+  e `WriteMemoryWouldMark` operam sob `texture_cache.mutex` e usam os registros de imagens do cache.
+  O risco de espera sob trava aparece no caminho do callback em PD2-E4-B2.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura dos deltas, chamadores e casos registrados em 29.6. **Não rodou:** suites e mutantes já relatados,
+Vulkan, build MSVC e jogo. A partida com `render_thread=on` fica pendente dos deltas.
