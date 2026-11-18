@@ -314,12 +314,13 @@ public:
     /// docs/draw-path-plan.md 11 (E2a), the reader. Any thread, NO lock, relaxed loads: true only if the mirror
     /// (held_write_answer=mirror) has the bit of every page the range touches, which makes the answer of OnCPUWrite
     /// "held" (registered, GPU-modified, not a list page). False with the policy at `lock`, and for anything the mirror
-    /// does not assert: the caller then takes the lock and asks OnCPUWrite as before.
+    /// does not assert: the caller then takes the lock and asks OnCPUWrite as before. A true answer is kept on the
+    /// calling thread for the recheck after its store (HeldWriteMirror::CompleteHeldAnswers, LW-B1).
     [[nodiscard]] bool HasHeldWriteMirror() const {
         return held_write_mirror != nullptr;
     }
     [[nodiscard]] bool HeldWriteMirrorCovers(DAddr device_addr, u64 size) const {
-        return held_write_mirror && held_write_mirror->AllHeld(device_addr, size);
+        return held_write_mirror && held_write_mirror->AnswerHeld(device_addr, size);
     }
 
     /// The same question without the mirror and without OnCPUWrite's effects (no application, no counters, no

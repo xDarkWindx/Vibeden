@@ -36,6 +36,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/list_diag.h"
 #include "video_core/gpu.h"
+#include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/gpu_written_list.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/host1x/host1x.h"
@@ -708,6 +709,9 @@ struct Memory::Impl {
             }
             return stored;
         }
+        if (rasterizer) [[unlikely]] {
+            CompleteRasterizerWrite(); // nothing stored; no answer stays pending on this thread
+        }
         return true;
     }
 
@@ -729,6 +733,9 @@ struct Memory::Impl {
                 CompleteRasterizerWrite();
             }
             return stored;
+        }
+        if (rasterizer) [[unlikely]] {
+            CompleteRasterizerWrite(); // nothing stored; no answer stays pending on this thread
         }
         return true;
     }
@@ -755,9 +762,11 @@ struct Memory::Impl {
 
     /// docs/gpu-produced-data-plan.md 15.66 (LW-B1): HandleRasterizerWrite notifies before the store; once the store is
     /// in guest memory, a notice that moved the CPU-overwrite generation (OnCPUWrite over GPU words of a list page) moves
-    /// it again, so the front's snapshot taken in between is not used after the store. Otherwise one thread-local read.
+    /// it again, so the front's snapshot taken in between is not used after the store. 15.68: a write the mirror held
+    /// (no OnCPUWrite) rechecks its pages with one acq_rel read-modify-write and moves it if they became list pages.
+    /// Otherwise two thread-local reads.
     static void CompleteRasterizerWrite() {
-        VideoCommon::GpuWrittenList::CompleteCpuOverwrite();
+        VideoCommon::CompleteGuestCpuWrite();
     }
 
     void HandleRasterizerWrite(VAddr v_address, size_t size,

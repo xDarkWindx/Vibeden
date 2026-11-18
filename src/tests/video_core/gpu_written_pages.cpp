@@ -6,6 +6,7 @@
 // widen them (word borders, the end of the space, Clear, the memo of ranges).
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <random>
@@ -208,7 +209,8 @@ TEST_CASE("gpu written pages: random Mark, Unmark, All and Any agree with a set 
         const u64 first = address / page;
         const u64 last = (address + size - 1) / page;
         if (rng() % 2 == 0) {
-            pages->Mark(address, size);
+            // The order of the setting RMW does not change the bits (the held-write mirror's list pages use acq_rel).
+            pages->Mark(address, size, rng() % 2 == 0 ? std::memory_order_relaxed : std::memory_order_acq_rel);
             for (u64 p = first; p <= last; ++p) {
                 oracle.insert(p);
             }
@@ -228,7 +230,23 @@ TEST_CASE("gpu written pages: random Mark, Unmark, All and Any agree with a set 
         }
         REQUIRE(pages->All(q_address, q_size) == all);
         REQUIRE(pages->Any(q_address, q_size) == any);
+        REQUIRE(pages->AnySynchronized(q_address, q_size) == any);
     }
+}
+
+TEST_CASE("gpu written pages: AnySynchronized answers as Any and writes no bit (LW-B1)", "[gpu-written-pages]") {
+    auto pages = Fresh();
+    const u64 base = u64{64} * 1000 * page; // word 1000
+    pages->Mark(base + 63 * page, 1, std::memory_order_acq_rel); // the last page of the word
+    CHECK_FALSE(pages->AnySynchronized(base, 0));
+    CHECK_FALSE(pages->AnySynchronized(base, 63 * page));
+    CHECK(pages->AnySynchronized(base + 62 * page, 2 * page));
+    CHECK(pages->AnySynchronized(base, 64 * page + 1)); // into the next word
+    CHECK_FALSE(pages->AnySynchronized(base + 64 * page, 3 * page));
+    CHECK(pages->AnySynchronized(~u64{0} - 10, 20));                          // wraps: the caller cannot rule it out
+    CHECK(pages->AnySynchronized(GpuWrittenPages::Pages * page - 8, 16));   // leaves the space
+    CHECK(pages->Word(1000) == u64{1} << 63);
+    CHECK(pages->Word(1001) == 0);
 }
 
 TEST_CASE("gpu written pages: Clear forgets everything", "[gpu-written-pages]") {

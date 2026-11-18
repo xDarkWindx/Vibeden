@@ -97,6 +97,20 @@ RASTERIZER_EXTRA = {"apply-before-register": (APPLY + "    if (apply_start", "  
                     "apply-under-the-lock": (APPLY + "    if (apply_start", "    if (apply_start")}
 RASTERIZER = ROOT / "src" / "video_core" / "renderer_vulkan" / "vk_rasterizer.cpp"
 
+# docs/gpu-produced-data-plan.md 15.68 (LW-B1): the guest's recheck after a held answer of the mirror, mutated in a copy
+# of the real header (put ahead of src/ on the include path). The memory orders are not mutated: one thread runs here.
+MIRROR_H = "video_core/buffer_cache/held_write_mirror.h"
+PAGES_H = "video_core/gpu_written_pages.h"
+HEADER_MUTATIONS = {
+    "held-answer-not-kept": (MIRROR_H, "        answers.mirror = this;\n        ++answers.count;\n", "        answers.mirror = this;\n"),
+    "held-recheck-never-bumps": (MIRROR_H, "    if (HeldWriteMirror::CompleteHeldAnswers()) [[unlikely]] {\n        GpuWrittenList::NoteCpuOverwrite();\n",
+                                 "    if (HeldWriteMirror::CompleteHeldAnswers()) [[unlikely]] {\n"),
+    "held-recheck-always-bumps": (MIRROR_H, "bool listed_now = answers.count > HeldAnswers::Slots;", "bool listed_now = true;"),
+    "held-recheck-reads-held-bits": (MIRROR_H, "answers.mirror->listed.AnySynchronized(", "answers.mirror->held.AnySynchronized("),
+    "held-answers-not-cleared": (MIRROR_H, "        answers.count = 0;\n", ""),
+    "any-synchronized-inverted": (PAGES_H, "fetch_or(0, std::memory_order_acq_rel) & mask) != 0) {", "fetch_or(0, std::memory_order_acq_rel) & mask) == 0) {"),
+}
+
 OUT = Path(os.environ.get("GPU_WRITTEN_LISTS_MUTANTS_OUT",
                           Path(os.environ.get("TMPDIR", "/tmp")) / "gpu-written-lists-mutants")) / "hooks"
 
@@ -109,9 +123,12 @@ def replace_once(text, old, new, name):
     return text.replace(old, new)
 
 
-def build_and_run(source_text, rasterizer_text, label):
+def build_and_run(source_text, rasterizer_text, label, headers=None):
     work = OUT / label
     work.mkdir(parents=True, exist_ok=True)
+    for rel, text in (headers or {}).items():
+        (work / rel).parent.mkdir(parents=True, exist_ok=True)
+        (work / rel).write_text(text)
     cache = work / "buffer_cache.h"
     cache.write_text(source_text)
     rasterizer = work / "vk_rasterizer.cpp"
@@ -142,7 +159,7 @@ def build_and_run(source_text, rasterizer_text, label):
 
 def main():
     argv = sys.argv[1:]
-    unknown = set(argv) - set(MUTATIONS) - set(RASTERIZER_MUTATIONS)
+    unknown = set(argv) - set(MUTATIONS) - set(RASTERIZER_MUTATIONS) - set(HEADER_MUTATIONS)
     if unknown:
         print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
         sys.exit(2)
@@ -154,9 +171,13 @@ def main():
         print("EXECUTOR ERROR: the control fails", file=sys.stderr)
         sys.exit(2)
     survived = []
-    for name in argv or list(MUTATIONS) + list(RASTERIZER_MUTATIONS):
+    for name in argv or list(MUTATIONS) + list(RASTERIZER_MUTATIONS) + list(HEADER_MUTATIONS):
         text, rasterizer_text = original, original_rasterizer
-        if name in MUTATIONS:
+        headers = {}
+        if name in HEADER_MUTATIONS:
+            rel, old, new = HEADER_MUTATIONS[name]
+            headers[rel] = replace_once((ROOT / "src" / rel).read_text(), old, new, name)
+        elif name in MUTATIONS:
             text = replace_once(text, *MUTATIONS[name], name)
             if name in EXTRA:
                 text = replace_once(text, *EXTRA[name], name)
@@ -164,7 +185,7 @@ def main():
             rasterizer_text = replace_once(rasterizer_text, *RASTERIZER_MUTATIONS[name], name)
             if name in RASTERIZER_EXTRA:
                 rasterizer_text = replace_once(rasterizer_text, *RASTERIZER_EXTRA[name], name)
-        code, failed = build_and_run(text, rasterizer_text, name)
+        code, failed = build_and_run(text, rasterizer_text, name, headers)
         if code == 0:
             print(f"== {name}: SURVIVED")
             survived.append(name)

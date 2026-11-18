@@ -71,8 +71,8 @@ MIRROR_REL = "video_core/buffer_cache/held_write_mirror.h"
 MIRROR_MUTATIONS = {
     "unregister-keeps-bits": ("        allowed.Unmark(address, size);\n        held.Unmark(address, size);", "        allowed.Unmark(address, size);"),
     "unregister-keeps-allowed": ("        allowed.Unmark(address, size);\n        held.Unmark(address, size);", "        held.Unmark(address, size);"),
-    "list-pages-keep-bits": ("        listed.Mark(address, size);\n        held.Unmark(address, size);", "        listed.Mark(address, size);"),
-    "list-pages-never-listed": ("        listed.Mark(address, size);\n", ""),
+    "list-pages-keep-bits": ("        listed.Mark(address, size, std::memory_order_acq_rel);\n        held.Unmark(address, size);", "        listed.Mark(address, size, std::memory_order_acq_rel);"),
+    "list-pages-never-listed": ("        listed.Mark(address, size, std::memory_order_acq_rel);\n", ""),
     "set-on-list-page": ("mask & allowed.Word(word) & ~listed.Word(word)", "mask & allowed.Word(word)"),
     "set-outside-registered": ("mask & allowed.Word(word) & ~listed.Word(word)", "mask & ~listed.Word(word)"),
     "reader-needs-first-page-only": ("return held.All(address, size);", "return held.Test(address);"),

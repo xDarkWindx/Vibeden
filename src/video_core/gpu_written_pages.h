@@ -35,8 +35,10 @@ public:
     static constexpr std::size_t Words = static_cast<std::size_t>(Pages / 64);
 
     /// Marks every page [address, address + size) touches. Past the address space: the pages up to its end. Returns
-    /// the words of the bitmap read (15.9 item 1, statistics).
-    std::uint64_t Mark(std::uint64_t address, std::uint64_t size) {
+    /// the words of the bitmap read (15.9 item 1, statistics). `order` is the order of the read-modify-write that sets a
+    /// missing bit (a word whose bits are all set already is not written).
+    std::uint64_t Mark(std::uint64_t address, std::uint64_t size,
+                       std::memory_order order = std::memory_order_relaxed) {
         if (size == 0) {
             return 0;
         }
@@ -55,7 +57,7 @@ public:
             const std::uint64_t mask = (bits == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << bits) - 1) << first_bit;
             auto& word = words[static_cast<std::size_t>(page / 64)];
             if ((word.load(std::memory_order_relaxed) & mask) != mask) {
-                word.fetch_or(mask, std::memory_order_relaxed);
+                word.fetch_or(mask, order);
             }
             ++read;
             page += bits;
@@ -122,6 +124,35 @@ public:
             page += bits;
         }
         return true;
+    }
+
+    /// Any, with a read-modify-write (fetch_or of zero, acq_rel) on every word it reads instead of a load: each read is
+    /// the last value of the word in its modification order, and it releases what this thread stored before it. For a
+    /// reader that pairs with a writer's acq_rel Mark of the same word (the held-write mirror's guest recheck,
+    /// docs/gpu-produced-data-plan.md 15.68, LW-B1). A range that leaves the address space (or wraps) answers true.
+    [[nodiscard]] bool AnySynchronized(std::uint64_t address, std::uint64_t size) {
+        if (size == 0) {
+            return false;
+        }
+        const std::uint64_t first = address >> PageBits;
+        const std::uint64_t end = address + size - 1;
+        if (end < address) {
+            return true;
+        }
+        const std::uint64_t last = end >> PageBits;
+        if (last >= Pages) {
+            return true;
+        }
+        for (std::uint64_t page = first; page <= last;) {
+            const std::uint64_t first_bit = page % 64;
+            const std::uint64_t bits = (std::min)(64 - first_bit, last - page + 1);
+            const std::uint64_t mask = RunMask(first_bit, bits);
+            if ((words[static_cast<std::size_t>(page / 64)].fetch_or(0, std::memory_order_acq_rel) & mask) != 0) {
+                return true;
+            }
+            page += bits;
+        }
+        return false;
     }
 
     /// Clears every page [address, address + size) touches (the inverse of Mark, same rounding and same limits). The

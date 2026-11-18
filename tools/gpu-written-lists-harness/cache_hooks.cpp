@@ -241,7 +241,7 @@ struct HookCache {
         if (held) {
             manager.Collect(address, bytes.size());
         }
-        L::CompleteCpuOverwrite(); // the memory layer's completion; the store is already in (15.66)
+        VideoCommon::CompleteGuestCpuWrite(); // the memory layer's completion; the store is already in (15.66)
         return held;
     }
     /// The order of Memory::Impl (core/memory.cpp) for a write on a rasterizer page: the notice first
@@ -259,8 +259,25 @@ struct HookCache {
         for (u64 i = 0; i < bytes.size(); ++i) {
             guest[At(address + i)] = bytes[i];
         }
-        L::CompleteCpuOverwrite();
+        VideoCommon::CompleteGuestCpuWrite();
         return held;
+    }
+    /// The same order with held_write_answer=mirror (15.68): the real mirror answers "held" with no lock, so OnCPUWrite
+    /// is not asked; `between` runs after that answer and before the notice is collected, then the store and the
+    /// completion of memory.cpp. Returns whether the mirror held (false: the stand-in stops, nothing written).
+    template <typename Between>
+    bool CpuWriteMirrorFirst(Core::GPUDirtyMemoryManager& manager, u64 address, std::vector<u8> bytes,
+                             Between&& between) {
+        if (!held_write_mirror->AnswerHeld(address, bytes.size())) {
+            return false;
+        }
+        between();
+        manager.Collect(address, bytes.size());
+        for (u64 i = 0; i < bytes.size(); ++i) {
+            guest[At(address + i)] = bytes[i];
+        }
+        VideoCommon::CompleteGuestCpuWrite();
+        return true;
     }
     /// InvalidateGPUCache: Gather, then CachedWriteMemory for each range (OnCachedWrites).
     std::vector<std::pair<u64, u64>> ApplyHeld(Core::GPUDirtyMemoryManager& manager) {
@@ -823,5 +840,67 @@ TEST_CASE("cache hooks: a snapshot taken between the notice of a partial CPU wri
         std::vector<u8> out(8);
         snapshot.ComposeFrom(out, submitted, std::span{&chunk, 1});
         CHECK(out == drained);
+    }
+}
+
+TEST_CASE("cache hooks: a snapshot taken between the mirror's held answer and the store is not used after the store "
+          "(15.68, LW-B1, held_write_answer=mirror)",
+          "[gpu-written-hooks]") {
+    // The reviewer's order on the default path: the guest's mirror answers "held" (no OnCPUWrite, no notice bump); the
+    // front registers the page as a list page, applies the held notices it has (none yet) and takes the snapshot; then
+    // the guest collects its notice and stores. The next entry of the same cut must not be composed from that snapshot.
+    // Without a registration in between, the same held write leaves the generation alone (only list pages pay).
+    for (const bool registered_between : {true, false}) {
+        INFO("registered between " << registered_between);
+        HookCache c;
+        Core::GPUDirtyMemoryManager manager{Core::DirtyGrain::B4, false};
+        HookRasterizer rasterizer{c, manager};
+        const u64 page = HookCache::Base;
+        const u64 command = page + 0x30;
+        c.held_write_mirror = std::make_unique<VideoCommon::HeldWriteMirror>();
+        c.held_write_mirror->Registered(page, HookCache::Size);
+        const u64 index = page / Page;
+        c.held_write_mirror->NoteGpuModified(index / 64, u64{1} << (index % 64));
+        c.guest[HookCache::At(command)] = 0xA0;
+        const auto submitted = c.Snapshot(command, 8);
+        c.GpuWrite(command, {0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68}, command, 8); // GPU-modified: held
+        VideoCommon::GpuWrittenList::ListSnapshot snapshot;
+        const VideoCommon::GpuWrittenList::Chunk chunk{0, command, 8};
+        u64 before = 0;
+        const bool held = c.CpuWriteMirrorFirst(manager, command, {0xC1, 0xC2, 0xC3, 0xC4}, [&] {
+            if (registered_between) {
+                REQUIRE(rasterizer.TakeGpuWrittenListSnapshot(std::span{&chunk, 1}, 1, snapshot).has_value());
+                CHECK(rasterizer.gpu.applied.empty()); // the notice is not collected yet
+            }
+            before = Generation();
+        });
+        REQUIRE(held);
+        if (!registered_between) {
+            CHECK(Generation() == before);
+            CHECK(c.held_write_mirror->AllHeld(page, Page)); // not a list page: still held, nothing to recheck
+            continue;
+        }
+        CHECK_FALSE(c.held_write_mirror->AllHeld(page, Page));
+        // After the store, before the notice is gathered: the snapshot has the GPU's word, guest memory the CPU's.
+        CHECK(c.guest[HookCache::At(command)] == 0xC1);
+        const auto reason = snapshot.Decide(1, Generation(), std::span{&chunk, 1});
+        CHECK(reason == VideoCommon::GpuWrittenList::SnapshotReason::CpuGeneration);
+        const auto drained = rasterizer.Read(command, 8, submitted);
+        if (reason == VideoCommon::GpuWrittenList::SnapshotReason::Use) {
+            std::vector<u8> out(8);
+            snapshot.ComposeFrom(out, submitted, std::span{&chunk, 1});
+            CHECK(out == drained);
+        }
+        // The retake has the CPU's word (the gathered notice retired it: the copy of the submission).
+        REQUIRE(rasterizer.TakeGpuWrittenListSnapshot(std::span{&chunk, 1}, 1, snapshot).has_value());
+        REQUIRE(snapshot.Decide(1, Generation(), std::span{&chunk, 1}) ==
+                VideoCommon::GpuWrittenList::SnapshotReason::Use);
+        std::vector<u8> out(8);
+        snapshot.ComposeFrom(out, submitted, std::span{&chunk, 1});
+        CHECK(out == drained);
+        // A pending answer does not outlive its completion: the next write with no answer does not move it.
+        const u64 settled = Generation();
+        VideoCommon::CompleteGuestCpuWrite();
+        CHECK(Generation() == settled);
     }
 }

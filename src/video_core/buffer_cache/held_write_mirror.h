@@ -17,12 +17,16 @@
 //
 // One writer: whoever holds buffer_cache.mutex, in the critical section of the change it mirrors (the tracker's words in
 // word_manager.h, ChangeRegister, RegisterGpuWrittenListPages). Readers: the guest threads, relaxed loads, no lock.
-// `allowed` (registered pages) and `listed` (list pages, sticky for the session) are only the writer's filters.
+// `allowed` (registered pages) and `listed` (list pages, sticky for the session) are the writer's filters; `listed` is
+// also read by the guest's recheck after a held answer (CompleteHeldAnswers).
 // Not kept at all (no object) with held_write_answer=lock.
 
+#include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
+#include "video_core/gpu_written_list.h"
 #include "video_core/gpu_written_pages.h"
 
 namespace VideoCommon {
@@ -62,8 +66,9 @@ public:
     }
 
     /// The pages [address, address + size) touches became list pages: never eligible again, and their bit goes now.
+    /// The mark is the front's half of the recheck of CompleteHeldAnswers: acq_rel, before the front reads the pages.
     void ListPages(std::uint64_t address, std::uint64_t size) {
-        listed.Mark(address, size);
+        listed.Mark(address, size, std::memory_order_acq_rel);
         held.Unmark(address, size);
     }
 
@@ -71,6 +76,44 @@ public:
     /// out-of-space ranges answer false.
     [[nodiscard]] bool AllHeld(std::uint64_t address, std::uint64_t size) const {
         return held.All(address, size);
+    }
+
+    /// The guest's question (HandleRasterizerWrite, held_write_answer=mirror): AllHeld, and on true the range is kept on
+    /// this thread for CompleteHeldAnswers after the store. Any thread, no lock.
+    [[nodiscard]] bool AnswerHeld(std::uint64_t address, std::uint64_t size) {
+        if (!AllHeld(address, size)) {
+            return false;
+        }
+        HeldAnswers& answers = PendingHeldAnswers();
+        if (answers.count < HeldAnswers::Slots) {
+            answers.ranges[answers.count] = {address, size};
+        }
+        answers.mirror = this;
+        ++answers.count;
+        return true;
+    }
+
+    /// docs/gpu-produced-data-plan.md 15.68 (LW-B1). A held answer skips OnCPUWrite, so no notice moves the CPU-overwrite
+    /// generation; the page can become a list page, and the front take its snapshot, between the answer and the store.
+    /// Called after the store on the writing thread: true when a range answered since the last call now touches a list
+    /// page (the caller then moves the generation), or when more ranges were answered than kept (conservative).
+    /// Exact by a read-modify-write pair on the same word of `listed`: the front's acq_rel Mark (ListPages, before its
+    /// snapshot) and this thread's acq_rel fetch_or(0) (AnySynchronized, after the store) are ordered in the word's
+    /// modification order. Front first: the RMW here reads the bit, and the generation moves after the store. This
+    /// first: the front's RMW reads from this release, so the store happens before the front's snapshot reads the page.
+    /// No answer pending: one thread-local read.
+    [[nodiscard]] static bool CompleteHeldAnswers() {
+        HeldAnswers& answers = PendingHeldAnswers();
+        if (answers.count == 0) [[likely]] {
+            return false;
+        }
+        bool listed_now = answers.count > HeldAnswers::Slots;
+        for (std::uint32_t i = 0; i < answers.count && i < HeldAnswers::Slots && !listed_now; ++i) {
+            listed_now = answers.mirror->listed.AnySynchronized(answers.ranges[i].address, answers.ranges[i].size);
+        }
+        answers.count = 0;
+        answers.mirror = nullptr;
+        return listed_now;
     }
 
     /// For tests: the filters and the bits, word by word.
@@ -95,9 +138,34 @@ public:
     }
 
 private:
+    /// The held answers of this thread since its last CompleteHeldAnswers (one per device alias of the written page).
+    struct HeldAnswers {
+        static constexpr std::uint32_t Slots = 4;
+        struct Range {
+            std::uint64_t address{};
+            std::uint64_t size{};
+        };
+        std::array<Range, Slots> ranges{};
+        std::uint32_t count{}; ///< may pass Slots: the ranges past it are not kept
+        HeldWriteMirror* mirror{};
+    };
+    [[nodiscard]] static HeldAnswers& PendingHeldAnswers() noexcept {
+        thread_local HeldAnswers answers;
+        return answers;
+    }
+
     GpuWrittenPages allowed;
     GpuWrittenPages listed;
     GpuWrittenPages held;
 };
+
+/// What the memory layer runs after the store of a guest CPU write on a rasterizer page (core/memory.cpp): the second
+/// bump of a write OnCPUWrite noticed on a list page (15.66), and the recheck of the mirror's held answers (15.68).
+inline void CompleteGuestCpuWrite() {
+    GpuWrittenList::CompleteCpuOverwrite();
+    if (HeldWriteMirror::CompleteHeldAnswers()) [[unlikely]] {
+        GpuWrittenList::NoteCpuOverwrite();
+    }
+}
 
 } // namespace VideoCommon
