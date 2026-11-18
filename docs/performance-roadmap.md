@@ -146,6 +146,10 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
     build é 52 ms, não os 46 de `c2502df6`:** a memória está em `Conservative` e o coletor trabalha no teto (4,9 GB
     usados contra 4,7 esperados; 150 a 230 imagens criadas/s parado, 61 a 101 apagadas/s pelo coletor). As rodadas
     de velocidade voltam a `Aggressive`. Padrão continua `off` até a rodada padrão com FE e DK.
+  - **Mais duas partidas com `on` (`080005`, `080340`) e duas capturas do FE:** Zelda em `Aggressive` 45,3 ms (22,1 FPS;
+    trás ociosa 10,3 ms; sem braço `off` em `Aggressive` neste build, então não é A/B). **FE na praça: nenhuma macro
+    elegível roda** (0 linhas `[MacroOnBack]`), 37,6 ms no nível 1 e 28 FPS sem estatísticas, iguais ao de antes: sem
+    efeito, sem piora. Falta o DK. O padrão passa a `on` no `dev` quando a E1 entrar (mexem no mesmo registro).
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas

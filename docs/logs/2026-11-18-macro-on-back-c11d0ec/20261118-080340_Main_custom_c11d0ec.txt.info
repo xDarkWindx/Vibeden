@@ -1,0 +1,65 @@
+﻿# Vibeden run: tree=Main exe=vibeden.exe profile=custom
+# profile typed: EDEN_POLICY=macro_on_back=on; EDEN_BACK_THREAD_STATS=1
+# profile read as: EDEN_POLICY=macro_on_back=on; EDEN_BACK_THREAD_STATS=1
+# Tree:      Main (E:\GitRepos\Vibeden)
+# Commit:    c11d0ec2d5905bf0591ba04e12b794d9ae0178a3
+# Branch:    dev
+# Subject:   docs: macro_on_back first runs read (correct, 4 FPS: whole-page flush on the back), fix recorded
+# Built:     2026-11-18 07:49:03
+# Deployed:  2026-11-18 07:49:05 as vibeden.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# EDEN_BACK_THREAD_STATS=1
+# EDEN_POLICY=macro_on_back=on
+# [   7.321583] Render.Vulkan <Info> video_core\renderer_vulkan\vk_pipeline_cache.cpp:480:PipelineCache: [Policy] vk_pipeline_cache: effective driver (policy auto; driver Nvidia, id 4, which keeps its own disk cache of built pipelines): no VkPipelineCache of the emulator; the driver keeps the built pipelines
+# [   8.025311] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; compat; boundary: process), contained_images=discard (origin: default; experimental: mitigation: bytes of a discarded image that the new target does not cover are not written back; a read of them through the GPU caches or as a command logs an error; boundary: process), native_gpu_time=nanoseconds (origin: default; experimental: new default; A/B against legacy-ticks owed before main; boundary: process), buffer_table_depth_on_color=null (origin: default; compat; boundary: process), barrier_noop_fallback=on (origin: default; experimental: mitigation: programs the token model refuses at a barrier run with BSSY/BSYNC/BREAK as no-ops; lane reconvergence there is not proven; move the shader disk cache away when changing the mode; boundary: process), texture_handle_float_arm=accept (origin: default; experimental: mitigation: if the unproven arm runs, the use samples the other arms' handle instead of what the arm's bits would name; move the shader disk cache away when changing the mode; boundary: process), native_table_pointers=bind (origin: default; experimental: new default; A/B against off owed before main; move the shader disk cache away when changing the mode; boundary: process), native_form_bits=warn (origin: default; experimental: mitigation: a native instruction with a bit or field its form does not model is lowered as the form it matches and a warning names it; move the shader disk cache away when changing the mode; boundary: process), alias_copy_upload=skip (origin: default; experimental: new default; A/B against upload owed before main; boundary: process), front_instance_loop=on (origin: default; experimental: new default; A/B against off owed before main; boundary: process), buffer_table_depth_compare=bind (origin: default; compat; boundary: process), compute_write_order=barrier (origin: default; experimental: new default; A/B against legacy owed before main; boundary: process), native_acquire_fences=force (origin: default; compat; boundary: process), vk_pipeline_cache=auto (origin: default; experimental: new default: driver on the NVIDIA and AMD proprietary drivers, app on the others; A/B against app owed before main; boundary: process), gpu_written_lists=cut (origin: default; experimental: new default; A/B against off owed before main; GPU bytes past a binding's mark are not consumed (counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); boundary: process), held_write_answer=mirror (origin: default; experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock owed before main; boundary: process), macro_memory_reads=snapshot (origin: default; experimental: new default: a macro memory read is answered without the drain when nothing sent since the last drained read can have changed it; A/B against drain and verify on the other three games owed before main; boundary: process), guest_memory_import=off (origin: default; compat; boundary: process), diag_skip=off (origin: default; compat; boundary: process), draw_shortcuts=on (origin: default; experimental: new default; A/B against off owed before main; boundary: process), guest_counter_read=plain (origin: default; experimental: new default; A/B against fenced owed before main; boundary: process), quiet_invalidations=on (origin: default; experimental: new default; A/B against off owed before main; boundary: process), ring_shortcuts=on (origin: default; experimental: new default; A/B against off owed before main; boundary: process), draw_sides=split (origin: default; experimental: new default; A/B against legacy owed before main; boundary: process), gpu_list_reads=auto (origin: default; experimental: new default: per cut, rent (read per entry) or buy (the snapshot) by the measured break-even (15.65); boundary: process), superseded_targets=sweep (origin: default; experimental: mitigation: bytes of a superseded render target are not written back; a read of them through the GPU caches or as a command logs an error; boundary: process), macro_on_back=on (origin: EDEN_POLICY; experimental: experiment: eligible macros that read memory run on the back; the front waits only for the registers they may write; A/B against off owed; boundary: process)
+# [   8.025423] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+# [   8.025462] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+# frametimes CSV: frametimes_2026-11-18-08-03_semtitulo_04007EF01F8AE000_s1.csv -> 20261118-080340_Main_custom_c11d0ec.txt.frametimes1.csv
+#
+# run report (tools/perf-report --summary):
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261118-080340_Main_custom_c11d0ec.txt
+#    settings watched (* = not the default): vram_usage_mode=Conservative, astc_recompression=Uncompressed, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, Renderer.fsr_sharpening_slider=21 (per game), Renderer.max_anisotropy=X16 (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate (per game)
+#    signs: 213 unmapped device reads
+#    statistics level: basic (groups none, verify off; from the report headers)
+#    health shaders: programs with untracked global accesses: 3 distinct in 8 lines (3184f1ab53f37092, b31b1f0be44c6d0e, 543f140dc26e2160); programs counted by the emulator ("in this game", budgeted lines): 8 (last value of the counter); dynamic pointer leaves without a descriptor: 8 (summed over 8 logged lines; budgeted lines make it a lower bound) [not in this log (level basic, groups none): draws rejected, no pipeline, draws rejected, configure, draws rejected, exception, dispatches rejected, no pipeline, dispatches rejected, configure, dispatches rejected, grid limit, dispatches rejected, exception]
+#    health storage: none [not in this log (level basic, groups none): clipped so far, null, unmapped, null, no contiguous run, null, empty range, null, table holder null, null, table entry unmapped, null, table entry null, null, slot unmapped (7.9.59), table entries (7.9.42), table entries in GPU-written memory, dispatches with more than 32 storage buffers (7.9.50), their storage bindings (7.9.50), of them null (7.9.50), uniform bindings unmapped (bound as null), memo mismatches, native storage, memo mismatches, storage resolution, memo mismatches, uniform]
+#    health textures: image view index past the pool: 18 lines, the emulator's own count 8192; sampler index past the pool: 10 lines, the emulator's own count 32 [not in this log (level basic, groups none): null view, integer format, null view, no view of the type, null view, aspect is not depth, null view, no depth comparison, null view, bound colour under depth compare, null view, depth compare off by policy (S16.37), null table elements, outside the buffer, null table elements, excluded by tag, null table elements, handle past the TIC or TSC table]
+#    health policies not at their default origin: macro_on_back=on (origin EDEN_POLICY)
+#    health session summary: signs that weigh and are not zero: 4 (storage 1, textures 2, rejections 0, translation image 1)
+#    health session translation: programs said 248; image: undeclared_dynamic_pointer_leaf=3/3; precision: fp16_lowered_to_fp32=12/17272 fp32_denorm_flush_and_preserve=188/188 fp32_denorm_preserve_unsupported=9/9; informational: undefined_u32=185/1795 undefined_u1=138/317 dynamic_texture_index_clamped=46/282 loop_safety_guard=87/192 barrier_without_device_memory=15/84
+#    health session storage: native_null_unmapped=26828
+#    health session textures: view_index_past_pool=9435 sampler_index_past_pool=52 view_null_address_zero=1200
+#    health session rejections: none
+#    FPS by window (4 s; time in the log): 15s:13 19s:27 24s:15 28s:25 32s:29 36s:25 40s:26 44s:27 48s:27 52s:27 56s:27 60s:27 64s:27 68s:26 72s:27 76s:27 80s:26 84s:27 88s:27 92s:26 96s:27 100s:27 104s:27 108s:26 112s:26 113s:26
+#    shaders: warm: 951 records read from the pipeline cache
+#    shaders load: 951 records read; 912 graphics and 39 compute pipelines built, 0 failed; skipped 0 by an older translation, 0 by a device feature, 0 duplicate keys; 0.63 s on 15 threads; file kept, no record to remove, 15508351 bytes
+#    shaders builds: not in this log (level basic, groups none)
+#    shaders attribution: no Shader builds line, so no [Shaders] slow line either: not in this log (level basic, groups none)
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261118-080340_Main_custom_c11d0ec.txt
+#    window 88..108 s of the log, 5 reports
+#    CSV t=0 (first present) at 11.450 s of the log; 25 FrameStats windows match the CSV
+#    settings watched (* = not the default): vram_usage_mode=Conservative, astc_recompression=Uncompressed, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, Renderer.fsr_sharpening_slider=21 (per game), Renderer.max_anisotropy=X16 (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate (per game)
+#    frames 531: 26.62 FPS, mean 37.6 ms, median 37.4 ms, p95 41.5 ms
+#    draws per frame 3735 (compare runs only when this matches)
+#    back thread: busy 92.5%, 99415 draws/s, 9.30 us per draw (per report: 9.39 9.22 9.30 9.28 9.31; sd 0.7%)
+#    back thread per frame: busy 34.7 ms, not busy 2.8 ms
+#    other busy (methods outside draws, not attributed): 21.5%
+#    front waiting on the back (split drains): 19.6% of a second, 7.4 ms per frame
+#    front waiting for guest submissions: 7.5% of a second, 2.8 ms per frame
+#    guest threads waiting for the cache locks (OnCPUWrite, all threads): 91.8% of a second, 34.5 ms per frame
+#    other threads in Wait(tick): 28.8% of a second, 10.8 ms per frame
+#    PrepareCounter (occlusion segments): not in this log (level basic, groups none)
+#    query prepare span: 0.6%
+#    lock wait span: 10.6%
+#    Vulkan worker busy: 25.9%
+#    video memory, device used: mean 7562 MiB of 15282 MiB, first 7562 -> last 7562 MiB over 5 reports
+#    video memory, texture cache: mean 7562 MiB, first 7562 -> last 7562 MiB (collector expected 4710, critical 6348 MiB)
+#    video memory, images per second: created 8, deleted 8, of which by the collector 8
+#    video memory, superseded target sweep: deleted 0.0/s, 0.0 MiB/s over 5 reports
+#    tail of the played stretch (AGENTS.md 7, metric 0): automatic, 24.0..112.1 s of the log: the longest run of 22 consecutive reports with draws/s >= 25108 (25% of the run's 75th percentile, 100433)
+#      excluded as outside the stretch: 232 frames before, 15 after (loading, menus and anything the rule did not take); 2344 frames taken, 88.1 s
+#      above 40 ms 210/min (308), above 50 ms 8/min (12), above 100 ms 1/min (1); 1% low 13.3 FPS (mean of the worst 24 frames); mean 26.6 FPS
+#
