@@ -276,6 +276,9 @@ TEST_CASE("render thread owner checks: on R outside a packet, on E or a third th
     auto check = [&] { channel.CheckOwner(); };
     channel.LendCallable(check);
     channel.CheckOwner();
+    // render_thread=on: E is known from its first lend; another thread with R idle races E's recording (counted).
+    std::thread after_lend{[&] { CHECK(channel.CheckThirdThread()); }};
+    after_lend.join();
     // A posted packet that holds R: E (not parked) and another thread call in while it plays.
     struct Hold {
         std::atomic<bool>* in_packet;
@@ -305,10 +308,54 @@ TEST_CASE("render thread owner checks: on R outside a packet, on E or a third th
     channel.Drain();
     CHECK(counters.owner_on_r.load() == 1);
     CHECK(counters.owner_on_e.load() == 2);
-    CHECK(counters.owner_third.load() == 2);
-    // Between packets nobody is a third thread.
-    std::thread idle{[&] { CHECK_FALSE(channel.CheckThirdThread()); }};
+    CHECK(counters.owner_third.load() == 3);
+    // Between packets a third thread still races E, which records while R is idle: counted too.
+    std::thread idle{[&] { CHECK(channel.CheckThirdThread()); }};
     idle.join();
+    CHECK(counters.owner_third.load() == 4);
+}
+
+TEST_CASE("render thread lender: E is known from AdoptLender, before any lend or post; a third thread is counted then",
+          "[render-thread][owner-check][render-lender]") {
+    R::Counters counters;
+    R::Channel<8> channel{counters, nullptr, 0};
+    channel.Start();
+    // E and the third thread are fresh threads: the test's main thread may carry a lender identity from an earlier case
+    // whose channel had this address.
+    // Before any thread adopted the identity there is no E: nobody is a third thread yet.
+    bool third_before_e{true};
+    std::thread early{[&] { third_before_e = channel.CheckThirdThread(); }};
+    early.join();
+    std::atomic<int> step{0};
+    bool e_before{true}, e_after{false}, e_third_check{true};
+    std::thread e{[&] {
+        e_before = channel.OnLender();
+        channel.AdoptLender(); // the rasterizer's channel bind
+        e_after = channel.OnLender();
+        e_third_check = channel.CheckThirdThread();
+        step.store(1);
+        while (step.load() != 2) {
+            std::this_thread::yield();
+        }
+    }};
+    while (step.load() != 1) {
+        std::this_thread::yield();
+    }
+    bool third_on_lender{false}, third_lender_seen{true};
+    std::thread third{[&] {
+        third_lender_seen = channel.OnLender();
+        third_on_lender = channel.CheckThirdThread(); // R idle, nothing posted: E records, so this races E
+    }};
+    third.join();
+    step.store(2);
+    e.join();
+    CHECK_FALSE(third_before_e);
+    CHECK_FALSE(e_before);
+    CHECK(e_after);
+    CHECK_FALSE(e_third_check);
+    CHECK_FALSE(third_lender_seen);
+    CHECK(third_on_lender);
+    CHECK(counters.owner_third.load() == 1);
 }
 
 TEST_CASE("render thread lent identity: R runs with E's thread-locals, E gets R's changes, R keeps its own", "[render-thread]") {

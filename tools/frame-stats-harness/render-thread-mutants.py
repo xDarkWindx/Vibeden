@@ -82,11 +82,19 @@ MUTATIONS = {
     "capped-moves-back": ("while (current > seen && !cap.compare_exchange_weak", "while (current != seen && !cap.compare_exchange_weak"),
     # PD2-E4-B2 (third round): the lock marker.
     "lock-mark-not-counted": ("        ++depth;\n", ""),
-    # render_thread=on: the third-thread check names only a thread that is neither E nor R, while R plays.
-    "third-includes-lender": ("        if (OnRender() || OnLender() || playing.load(std::memory_order_relaxed) == 0) {",
-                              "        if (OnRender() || playing.load(std::memory_order_relaxed) == 0) {"),
-    "third-between-packets": ("        if (OnRender() || OnLender() || playing.load(std::memory_order_relaxed) == 0) {",
-                              "        if (OnRender() || OnLender()) {"),
+    # render_thread=on: the third-thread check names a thread that is neither E nor R, once E is known, R playing or not.
+    "third-includes-lender": ("        if (OnRender() || OnLender() || !has_lender.load(std::memory_order_acquire)) {",
+                              "        if (OnRender() || !has_lender.load(std::memory_order_acquire)) {"),
+    "third-only-while-playing": ("        if (OnRender() || OnLender() || !has_lender.load(std::memory_order_acquire)) {",
+                                 "        if (OnRender() || OnLender() || playing.load(std::memory_order_relaxed) == 0) {"),
+    "third-without-lender": ("        if (OnRender() || OnLender() || !has_lender.load(std::memory_order_acquire)) {",
+                             "        if (OnRender() || OnLender()) {"),
+    # E known from the channel bind, before its first lend or post (a Clear right after the bind).
+    "adopt-no-identity": ("    void AdoptLender() {\n        Detail::lender_of = this;\n", "    void AdoptLender() {\n"),
+    "adopt-not-published": ("        Detail::lender_of = this;\n        has_lender.store(true, std::memory_order_release);\n",
+                            "        Detail::lender_of = this;\n"),
+    "lend-not-published": ("            return;\n        }\n        Detail::lender_of = this;\n        if (!has_lender.load(std::memory_order_relaxed)) [[unlikely]] {\n            has_lender.store(true, std::memory_order_release);\n",
+                           "            return;\n        }\n        Detail::lender_of = this;\n        if (!has_lender.load(std::memory_order_relaxed)) [[unlikely]] {\n"),
     # Startup under render_thread=on: unarmed completion is the device's; Arm publishes.
     "unarmed-capped": ("        if (c == 0) {\n            // Not armed", "        if (false) {\n            // Not armed"),
     "advance-arms": ("        if (Cap() != 0) {\n            Publish(current);", "        if (true) {\n            Publish(current);"),

@@ -258,9 +258,16 @@ public:
     [[nodiscard]] bool Running() const {
         return running.load(std::memory_order_acquire);
     }
-    /// Whether the calling thread lent or posted to this channel (E; false before its first lend or post).
+    /// Whether the calling thread is this channel's E (AdoptLender, or its first lend or post).
     [[nodiscard]] bool OnLender() const {
         return Detail::lender_of == this;
+    }
+    /// E: takes the lender identity before its first lend or post (the rasterizer's channel bind, on the thread that
+    /// draws). Without it E's entries before its first draw (a Clear right after the bind) skip the catch-up that syncs
+    /// the render thread's view engine, and the owner checks know no E.
+    void AdoptLender() {
+        Detail::lender_of = this;
+        has_lender.store(true, std::memory_order_release);
     }
     /// Whether the calling thread is this channel's R.
     [[nodiscard]] bool OnRender() const {
@@ -310,6 +317,9 @@ public:
             return;
         }
         Detail::lender_of = this;
+        if (!has_lender.load(std::memory_order_relaxed)) [[unlikely]] {
+            has_lender.store(true, std::memory_order_release);
+        }
         const std::uint64_t number = Push(function, argument);
         if (clock != nullptr) {
             Detail::Add(counters.lent, 1);
@@ -337,6 +347,9 @@ public:
             return 0;
         }
         Detail::lender_of = this;
+        if (!has_lender.load(std::memory_order_relaxed)) [[unlikely]] {
+            has_lender.store(true, std::memory_order_release);
+        }
         if (clock != nullptr) {
             Detail::Add(counters.posted, 1);
         }
@@ -382,10 +395,11 @@ public:
         }
         return Owner::Ok;
     }
-    /// render_thread=on: a thread that is neither E nor R entering what R uses while R plays a packet (E is not parked
-    /// there, so only a third thread is a violation; counted as owner_third). Returns whether it counted.
+    /// render_thread=on: a thread that is neither E nor R entering what R uses, once E is known (counted as owner_third).
+    /// Whether R plays a packet or not: E records while R is idle, so a third thread then races E instead (a syncpoint
+    /// action's Composite, inventory 7.8). Returns whether it counted.
     bool CheckThirdThread() const {
-        if (OnRender() || OnLender() || playing.load(std::memory_order_relaxed) == 0) {
+        if (OnRender() || OnLender() || !has_lender.load(std::memory_order_acquire)) {
             return false;
         }
         Detail::Add(counters.owner_third, 1);
@@ -535,6 +549,7 @@ private:
     std::atomic<std::uint32_t> e_wake{0};
     std::atomic<bool> stopping{false};
     std::atomic<bool> running{false};
+    std::atomic<bool> has_lender{false}; ///< some thread is E (AdoptLender)
     std::thread thread;
 };
 

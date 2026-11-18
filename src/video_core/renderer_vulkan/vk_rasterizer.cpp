@@ -1213,9 +1213,10 @@ void RasterizerVulkan::NoteOwnerViolation(const char* who) {
 
 void RasterizerVulkan::GateOnEngine() {
     if (!render_thread->OnLender() || render_thread->OnRender()) {
-        // render_thread=on: neither E nor R. While R plays a packet this thread shares the scheduler with it.
+        // render_thread=on: neither E nor R shares the scheduler with whichever of the two records now (R playing a
+        // packet, or E with R idle); a syncpoint action's Composite is the known one (inventory 7.8). Counted, not stopped.
         if (render_thread->CheckThirdThread()) [[unlikely]] {
-            NoteOwnerViolation("a third thread while R plays");
+            NoteOwnerViolation("a third thread (neither E nor R)");
         }
         return;
     }
@@ -4263,6 +4264,12 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
         }
     }
     const s32 channel_id = channel.bind_id;
+    if (render_thread) {
+        // The thread that binds is the one that draws (Scheduler::BindChannel defers the bind to the split's back): E from
+        // here, so that its entries before the first lend or post (a Clear right after the bind) catch R up and sync the
+        // view engine the texture cache reads, and a third thread is told apart from E.
+        render_thread->AdoptLender();
+    }
     CatchUpRender();
     Tegra::Engines::Maxwell3D* const previous_engine = maxwell3d;
     BindToChannel(channel_id);
