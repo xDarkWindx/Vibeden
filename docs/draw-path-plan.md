@@ -599,3 +599,7 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
   também é 52 ms. A subida de 46 (`c2502df6`, sem mods) para 52 não está explicada: candidatos são os mods e as
   correções de 18/11. E o `macro_on_back=on` em `Aggressive` deu 45,3 ms (`080005`, build `c11d0ec2`): contra este
   antes seriam ~7 ms, entre builds, não A/B.
+- **Sem o Max Resolution (`085937`, mesmo build, sem política; só o Dynamic FPS aplicado):** 49,4 ms contra 52,2 com
+  ele: **o mod custa ~2,8 ms** (espera de outras threads pela GPU 16,2 contra 18,4 ms por quadro). Explica metade da
+  subida; os outros ~3 ms (46,1 → 49,4) seguem sem causa: sobram o Dynamic FPS e as mudanças de 18/11. O Texture
+  Pool x2 não estava instalado em nenhuma das partidas.
