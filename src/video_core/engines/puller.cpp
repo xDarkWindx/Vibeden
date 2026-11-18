@@ -5,7 +5,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
+#include <optional>
 
 #include "common/assert.h"
 #include "common/log_budget.h"
@@ -24,6 +26,7 @@
 #include "video_core/gpu.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/gpu_split.h"
+#include "video_core/accuracy_parts.h"
 #include "video_core/gpu_written_pages.h"
 #include "video_core/macro_read_md_memory.h"
 #include "video_core/list_diag/thread_mark.h"
@@ -75,6 +78,117 @@ void NoteSemaphoreWrite(DmaPusher& dma_pusher, GPUVAddr address, size_t bytes) {
         VideoCommon::MacroReadMd::MemoryTranslate env{dma_pusher.memory_manager};
         VideoCommon::MacroReadMd::NoteSemaphoreWrite(*md, env, address, bytes, split.CommandCapturePosition());
     }
+}
+
+// docs/draw-path-plan.md 27 (C-3 relaxed): a puller release of `bytes` bytes of `payload` just sent; the front's notes
+// keep it by device word (GpuSplit::NoteRelease). Nothing without the notes (acquire_answer=drain, split stopped).
+void NoteReleaseForAcquires(DmaPusher& dma_pusher, GPUVAddr address, u32 payload, u64 bytes) {
+    auto& split = VideoCommon::GpuSplit::Get();
+    if (split.ReleaseNotes() == nullptr || !split.Active()) [[likely]] {
+        return;
+    }
+    // An address that does not translate is not noted: an acquire there does not translate either and drains.
+    if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address)) {
+        split.NoteRelease(*device, payload, bytes);
+    }
+}
+
+namespace AA = AcquireAnswer;
+static_assert(static_cast<u8>(Core::Policy::AcquireAnswer::Drain) == static_cast<u8>(AA::Mode::Drain));
+static_assert(static_cast<u8>(Core::Policy::AcquireAnswer::Noted) == static_cast<u8>(AA::Mode::Noted));
+static_assert(static_cast<u8>(Core::Policy::AcquireAnswer::Verify) == static_cast<u8>(AA::Mode::Verify));
+
+// Policy acquire_answer, read once by the front.
+AA::Mode AnswerMode() {
+    static const AA::Mode mode = static_cast<AA::Mode>(Core::Policy::Session().acquire_answer);
+    return mode;
+}
+
+// Whether a release the back runs is in guest memory once it ran its entry: fence operations not delayed
+// (FenceManager::SignalFenceCoalesced runs them at once) and payload queries not ordered (QueryCacheBase::CounterReport
+// writes them at once). The accuracy can change while the game runs: read at each decision.
+bool ReleasesLandAtOnce() {
+    const bool delay_fence = Settings::IsGPUFenceBehaviorDefault()
+                                 ? Settings::IsGPULevelHigh()
+                                 : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
+    return !delay_fence && !VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::QueryOrdering);
+}
+
+// The word read from guest memory without the caches and without the drain (C3-B1, draw-path-plan 28.2): one aligned
+// 4-byte relaxed atomic load, so the front's side of the access is atomic. Declared residue: writers outside the C++
+// atomics (the guest CPU's stores, which the drained read races just the same, and a back writer the front did not note
+// running at the same time; GpuSplit's notes exclude the noted ones). The value is then right by the monotone
+// assumption of acquire_answer.h: an older value only makes the acquire wait.
+std::optional<u32> ReadWordWithoutCaches(Tegra::MemoryManager& memory_manager, GPUVAddr address) {
+    u8* const pointer = memory_manager.GetPointer(address);
+    if (pointer == nullptr || reinterpret_cast<std::uintptr_t>(pointer) % alignof(u32) != 0) {
+        return std::nullopt;
+    }
+    return std::atomic_ref<u32>{*reinterpret_cast<u32*>(pointer)}.load(std::memory_order_relaxed);
+}
+
+// The answer without the drain (acquire_answer.h). Reads only what the front may: the page table, the session's
+// GPU-written page bits, its own notes, the back's published position and guest memory; no cache, no scheduler.
+AA::Decision DecideWithoutDrain(DmaPusher& dma_pusher, u32 op, GPUVAddr address, u32 value) {
+    namespace BackStats = VideoCommon::BackStats;
+    auto& split = VideoCommon::GpuSplit::Get();
+    const AA::ReleaseNotes* const notes = split.ReleaseNotes();
+    AA::Inputs in;
+    in.op = op;
+    in.value = value;
+    in.front_macros = split.Active() && split.FrontMacros() && notes != nullptr;
+    in.releases_land_at_once = ReleasesLandAtOnce();
+    static const bool lists_fed = Core::Policy::Session().gpu_written_lists_cut;
+    in.lists_fed = lists_fed;
+    // The rest only when the reasons before them hold (the order of AA::ReasonBeforeNotes).
+    if (op == AA::OpAcquireGequal && in.front_macros && in.releases_land_at_once && in.lists_fed) {
+        const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address);
+        in.translated = device.has_value() && (address & 3) == 0;
+        in.syncpoint_shim = dma_pusher.memory_manager.OverlapsSyncpointShim(address, sizeof(u32));
+        if (in.translated) {
+            in.page_gpu_written = VideoCommon::SessionGpuWrittenPages().Test(*device);
+            in.queued = notes->At(*device, split.ConsumedNow());
+        }
+    }
+    return AA::Decide(in, [&] {
+        if (BackStats::Enabled() && split.ConsumedNow() < split.CommandCapturePosition()) {
+            AA::Add(BackStats::shared.acquire_answer.reads_queued);
+        }
+        return ReadWordWithoutCaches(dma_pusher.memory_manager, address);
+    });
+}
+
+// Verify: the drained word against what noted would have answered; counted with the statistics, the first ones logged.
+void VerifyAnswer(DmaPusher& dma_pusher, const AA::Decision& decision, GPUVAddr address, u32 value, bool drained_ready,
+                  u32 drained_word, bool poll) {
+    const AA::Disagreement kind = AA::Compare(decision, drained_ready, drained_word);
+    // A fresh acquire noted finds unmet drains anyway (only a poll waits for the valve): no lateness there.
+    if (kind == AA::Disagreement::None || (kind == AA::Disagreement::Late && !poll)) {
+        return;
+    }
+    namespace BackStats = VideoCommon::BackStats;
+    if (BackStats::Enabled()) {
+        AA::Add(BackStats::shared.acquire_answer.disagreements[static_cast<std::size_t>(kind)]);
+    }
+    static Common::LogBudget budget{16};
+    if (const auto note = budget.Next(); note.log) {
+        static constexpr std::array<const char*, AA::DisagreementCount> names{"none", "late", "unlanded", "wrong",
+                                                                               "decreased"};
+        LOG_WARNING(HW_GPU,
+                    "[AcquireAnswer] verify: {} at a {} of channel {}, semaphore {:#x} >= {:#x}: noted would have "
+                    "answered from {} {:#x}, the drained word is {:#x}; {} in this session",
+                    names[static_cast<std::size_t>(kind)], poll ? "poll" : "fresh acquire",
+                    dma_pusher.channel_state.bind_id, address, value,
+                    decision.answer == AA::Answer::MetByQueued ? "a queued release at position" : "the word",
+                    decision.answer == AA::Answer::MetByQueued ? decision.release_position : decision.word.value_or(0),
+                    drained_word, note.total);
+    }
+}
+
+[[nodiscard]] u64 NowNanoseconds() {
+    return static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count());
 }
 
 void DrainBack(VideoCommon::BackStats::DrainSite site) {
@@ -220,6 +334,51 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
     if (!native_acquire) {
         return false;
     }
+    namespace BackStats = VideoCommon::BackStats;
+    // docs/draw-path-plan.md 27 (C-3 relaxed): acquire_answer=noted answers the poll without the drain when it can, and
+    // a busy poll that finds the acquire unmet waits without the drain until the 1 ms valve opens; verify decides the
+    // same, then drains as drain does and compares. The front uses no cache and no scheduler on this path.
+    const AA::Mode answer_mode = AnswerMode();
+    std::optional<AA::Decision> noted;
+    const u64 now = answer_mode != AA::Mode::Drain ? NowNanoseconds() : 0;
+    if (answer_mode != AA::Mode::Drain && !dma_pusher.memory_manager.IsShuttingDown()) {
+        noted = DecideWithoutDrain(dma_pusher, native_acquire->operation, native_acquire->address,
+                                   native_acquire->value);
+        const AA::Poll poll = AA::OnPoll(*noted, idle, acquire_valve.Open(now));
+        if (BackStats::Enabled()) {
+            auto& counters = BackStats::shared.acquire_answer;
+            AA::CountDecision(counters.poll, *noted);
+            if (poll.step == AA::PollStep::Wait) {
+                AA::Add(counters.poll_waits);
+            } else if (poll.cause == AA::DrainCause::Valve) {
+                AA::Add(counters.poll_valve);
+            } else if (poll.cause == AA::DrainCause::Idle) {
+                AA::Add(counters.poll_idle);
+            }
+        }
+        if (answer_mode == AA::Mode::Noted) {
+            if (poll.step == AA::PollStep::Resume) {
+                if (noted->answer == AA::Answer::MetByQueued) {
+                    // What the front reads after the acquire waits for the work sent before the release.
+                    VideoCommon::GpuSplit::Get().NoteQueuedRelease(noted->release_position);
+                }
+                acquire_observed = noted->word.value_or(native_acquire->value);
+                if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) {
+                    auto& split = VideoCommon::GpuSplit::Get();
+                    VideoCommon::CmdDiag::NoteDependency({reinterpret_cast<u64>(&dma_pusher.channel_state),
+                        dma_pusher.memory_manager.GetID(), split.Active() ? split.CommandCapturePosition() : VideoCommon::CmdDiag::owner_position,
+                        native_acquire->address, acquire_observed, native_acquire->value, true, false});
+                }
+                return true;
+            }
+            if (poll.step == AA::PollStep::Wait) {
+                return false;
+            }
+        }
+    }
+    if (answer_mode != AA::Mode::Drain) {
+        acquire_valve.Drained(now);
+    }
     // The release may still be queued for the split GPU thread's back half (and the caches
     // ReadNativeSemaphoreWord asks are its state). From here on the back is idle, and the front
     // may use the rasterizer (the fences below) until it sends more.
@@ -227,12 +386,14 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
     if (!native_acquire || dma_pusher.memory_manager.IsShuttingDown()) return false;
     u32 observed = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);
     bool matched = native_acquire->Matches(observed);
+    if (noted && answer_mode == AA::Mode::Verify) {
+        VerifyAnswer(dma_pusher, *noted, native_acquire->address, native_acquire->value, matched, observed, true);
+    }
     if (!matched) {
         // docs/speed-round.md V1.2: with native_acquire_fences=idle the acquire did not wait for the GPU. When the
         // front has nothing else from the guest to process (an idle turn), the release may depend on the GPU
         // finishing (or, with delayed fence operations, on the next fence): wait for it once per suspension, as the
         // acquire did before; later idle turns only release what the GPU finished. Busy turns and force: nothing.
-        namespace BackStats = VideoCommon::BackStats;
         switch (acquire_fences.OnCheck(AcquireFencesMode(), idle)) {
         case NativeAcquireFences::Action::None:
             break;
@@ -257,6 +418,7 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
             dma_pusher.memory_manager.GetID(), split.Active() ? split.CommandCapturePosition() : VideoCommon::CmdDiag::owner_position,
             native_acquire->address, observed, native_acquire->value, matched, false});
     }
+    acquire_observed = observed;
     return matched;
 }
 
@@ -271,8 +433,8 @@ bool Puller::ResumeNativeAcquire(DmaPusher& dma_pusher) {
         LOG_WARNING(HW_GPU,
                     "Native channel resumed after semaphore: channel={}, address={:#x}, current={}, required={} "
                     "(resumes so far: {})",
-                    dma_pusher.channel_state.bind_id, native_acquire->address,
-                    dma_pusher.memory_manager.Read<u32>(native_acquire->address), native_acquire->value, count);
+                    dma_pusher.channel_state.bind_id, native_acquire->address, acquire_observed,
+                    native_acquire->value, count);
     }
     native_acquire.reset();
     return true;
@@ -281,6 +443,7 @@ bool Puller::ResumeNativeAcquire(DmaPusher& dma_pusher) {
 void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
     const auto semaphoreOperationMask = 0xF;
     const auto op = GpuSemaphoreOperation(regs.semaphore_trigger & semaphoreOperationMask);
+    static_assert(static_cast<u32>(GpuSemaphoreOperation::AcquireGequal) == AcquireAnswer::OpAcquireGequal);
     if (op == GpuSemaphoreOperation::WriteLong) {
         const GPUVAddr sequence_address{regs.semaphore_address.SemaphoreAddress()};
         const u32 payload = regs.semaphore_sequence;
@@ -294,9 +457,41 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         });
         // IsAFence alone writes the payload (4 bytes); with the timestamp (HasTimeout) it writes 16 (query_cache.h,
         // CounterReport).
-        NoteSemaphoreWrite(dma_pusher, sequence_address,
-                           properties == VideoCommon::QueryPropertiesFlags::IsAFence ? sizeof(u32) : 4 * sizeof(u32));
+        const u64 release_bytes =
+            properties == VideoCommon::QueryPropertiesFlags::IsAFence ? sizeof(u32) : 4 * sizeof(u32);
+        NoteSemaphoreWrite(dma_pusher, sequence_address, release_bytes);
+        NoteReleaseForAcquires(dma_pusher, sequence_address, payload, release_bytes);
     } else {
+        // docs/draw-path-plan.md 27 (C-3 relaxed): acquire_answer=noted answers a native acquire it finds met without the
+        // drain (by the word in memory, or by the last release sent to it, which the commands after the acquire follow
+        // on the back); anything else takes the drained path below, as with drain. verify decides the same, drains as
+        // drain does and compares after the drain.
+        const AA::Mode answer_mode = dma_pusher.channel_state.native_abi ? AnswerMode() : AA::Mode::Drain;
+        std::optional<AA::Decision> noted;
+        if (answer_mode != AA::Mode::Drain) {
+            namespace BackStats = VideoCommon::BackStats;
+            auto& split = VideoCommon::GpuSplit::Get();
+            noted = DecideWithoutDrain(dma_pusher, static_cast<u32>(op), regs.semaphore_address.SemaphoreAddress(),
+                                       regs.semaphore_sequence);
+            if (BackStats::Enabled()) {
+                auto& counters = BackStats::shared.acquire_answer;
+                AA::CountDecision(counters.fresh, *noted);
+                // The share a front prediction of compute QMD releases could answer (not built: the QMD is read on the
+                // back): unmet by memory while a compute entry is still queued.
+                if (noted->answer == AA::Answer::NotMet && noted->word &&
+                    split.LastComputeEntry() > split.ConsumedNow()) {
+                    AA::Add(counters.not_met_compute_queued);
+                }
+            }
+            if (answer_mode == AA::Mode::Noted &&
+                (noted->answer == AA::Answer::Met || noted->answer == AA::Answer::MetByQueued)) {
+                if (noted->answer == AA::Answer::MetByQueued) {
+                    // What the front reads after the acquire waits for the work sent before the release.
+                    split.NoteQueuedRelease(noted->release_position);
+                }
+                return;
+            }
+        }
         // Acquires read what the back may still have to write: let it finish first. From here
         // on the back is idle, and the front may use the rasterizer until it sends more. Nothing
         // reads the word before the drain (docs/draw-path-plan.md 28.2, C3-B1: the guest CPU may be
@@ -316,6 +511,10 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                 const auto ready = [&] { return satisfies(word); };
                 namespace BackStats = VideoCommon::BackStats;
                 const bool ready_at_once = ready();
+                if (noted && answer_mode == AA::Mode::Verify) {
+                    VerifyAnswer(dma_pusher, *noted, regs.semaphore_address.SemaphoreAddress(),
+                                 regs.semaphore_sequence, ready_at_once, word, false);
+                }
                 if (probe) {
                     if (ready_at_once) {
                         // The back is idle after the drain: its notes are safe to read here.
@@ -371,6 +570,10 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                     } else {
                         native_acquire = NativeSemaphoreWait{regs.semaphore_address.SemaphoreAddress(), regs.semaphore_sequence, static_cast<u32>(op)};
                         acquire_fences.Begin(); // a new suspension owes its forced wait (V1.2)
+                        if (answer_mode != AA::Mode::Drain) {
+                            acquire_valve.Drained(NowNanoseconds()); // the drain above opens the 1 ms window
+                        }
+                        acquire_observed = word;
                         static std::atomic<u64> suspensions{}; // rate-limited like the resume above
                         if (const u64 count = ++suspensions; count <= 16 || count % 4096 == 0) {
                             LOG_WARNING(HW_GPU, "Native channel suspended for semaphore: channel={}, address={:#x}, current={}, required={} (suspensions so far: {})",
@@ -419,6 +622,7 @@ void Puller::ProcessSemaphoreRelease(DmaPusher& dma_pusher) {
                           VideoCommon::QueryPropertiesFlags::IsAFence, payload, 0);
     });
     NoteSemaphoreWrite(dma_pusher, sequence_address, sizeof(u32)); // IsAFence alone: the payload
+    NoteReleaseForAcquires(dma_pusher, sequence_address, payload, sizeof(u32));
 }
 
 void Puller::ProcessSemaphoreAcquire(DmaPusher& dma_pusher) {
