@@ -2,7 +2,9 @@
 
 Lista conferida contra o código em 2026-11-10 (`grep -rhoE '"EDEN_[A-Z0-9_]+"' src`, mais os `getenv` de `src/`; nenhuma
 variável entrou ou saiu desde 2026-11-09). Toda variável
-nova entra aqui no mesmo commit que a lê (`AGENTS.md` 4). Desde 2026-11-03 o fork não segue mais upstream, e o código de
+nova entra aqui no mesmo commit que a lê (`AGENTS.md` 4). Escolha de comportamento entra na L4 (`EDEN_POLICY`,
+`core/policy_registry.h`), não como `getenv` solto; diagnóstico no caminho quente fica atrás de `BackStats::Enabled()` ou
+equivalente. Desde 2026-11-03 o fork não segue mais upstream, e o código de
 diagnóstico da fase de bring-up foi removido (capturas, traces, profilers, experimentos A/B antigos); as notas antigas que ainda
 citam essas variáveis estão em `docs/history/`.
 

@@ -377,7 +377,11 @@ desenham certo com ele.
 **O `AGENTS.md` guarda princípios e guias gerais; o técnico vai ao doc da área (usuário, 2026-11-18, `2de7737b`).**
 "Achei muito técnico e específico pra ficar no agents." Saíram: as invariantes de núcleo (W1, P0, a frente do split)
 e "antes de mexer num cache", agora em `architecture-plan.md` 2.1; "o mesmo dia" da seção 7; o aviso de
-`git.eden-emu.dev` e a cota do CI da seção 11. O exemplo do `cut` na seção 1 saiu pelo mesmo critério.
+`git.eden-emu.dev` e a cota do CI da seção 11. O exemplo do `cut` na seção 1 saiu pelo mesmo critério. Depois, com "pode mexer": o cache de shaders (seção 11)
+foi para `tools/README.md`; os nomes da L4 e de `BackStats::Enabled()` (seção 4), para `env-switches.md`; os nomes de
+ferramenta da seção 7 já estavam em `measurement.md` 3. Entrou na seção 1 a frase do usuário sobre para que serve o
+rigor: "nao deve ser a principal medida. ele serve pro código nao sair de controle, nao produzirmos bugs que depois
+nao conseguimos encontrar, ou efeitos que só descobriremos la na frente durante o jogo".
 
 ## 6. Verificação na nuvem
 

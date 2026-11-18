@@ -82,7 +82,10 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
 - Rode os harnesses que cobrem o código tocado e leia a contagem de casos de cada execução, não só a linha final.
   Zero casos nunca conta como rodada; SIGSEGV num caso que alcança código não ligado nunca conta como verde.
 - Toda entrega que toca `shader_recompiler/` roda `fingerprint.sh check`. Quem muda a saída da tradução sobe a
-  revisão devida (seção 11) e regenera a impressão digital no mesmo commit.
+  revisão devida e regenera a impressão digital no mesmo commit (`fingerprint.sh write`; quem muda o zip de dumps
+  também). **O cache de shaders em disco guarda o programa depois do lowering:** mudou o lowering ou o sentido do
+  registro, `RECORD_REVISION` (apaga os caches); só a tradução a partir dele, `TRANSLATION_REVISION`
+  (`shader_recompiler/translation_revision.h`; na dúvida, a primeira); só um backend, o `CACHE_VERSION_BASE` dele.
 - `sh tools/msvc-check/run.sh <base>` sobre toda entrega de código: 0 achados.
 - Os casos `[!shouldfail]` documentam defeitos conhecidos: não os apague.
 - Harness novo entra na tabela de `tools/README.md` e em `docs/code-index.md` no commit que o cria.
