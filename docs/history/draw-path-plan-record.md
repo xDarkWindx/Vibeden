@@ -1941,3 +1941,50 @@ estatísticas e menos o repasse. O que vem a seguir, em ordem e com portões, es
 **Rodou:** leitura dos deltas, chamadores e casos registrados em 29.6. **Não rodou:** suites e mutantes já relatados,
 Vulkan, build MSVC e jogo. A partida com `render_thread=on` fica pendente dos deltas.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 29.9 Parecer dos deltas de E4 sobre `4b1c4243` (revisor, 2026-11-18)
+
+**Veredito:** bloqueado. [B] abertos: PD2-E4-B1, B2, B3 e B5. B4 e PD2-E1-D2 fechados.
+
+- **[B] PD2-E4-B1, tardio:** o pool de staging agora tem trava e a janela de `BufferCommands::Stats` é
+  fechada em E ou com E em espera. A fila de descritores de compute continua compartilhada. E pode chegar a
+  `QuadIndexedPass::Assemble` pela conversão de índices de quads (`vk_buffer_cache.cpp:1050`), enquanto R decodifica ASTC.
+  Os dois recebem `compute_pass_descriptor_queue` (`vk_rasterizer.cpp:536`) e chamam `Acquire`/`Add*`
+  (`vk_compute_pass.cpp:396`, `:677`). `Acquire` e `Add*` alteram os mesmos cursores, e `Acquire` pode realocar
+  o payload. A trava do pool termina após a reserva de staging. **Fecha quando:** a fila tem um dono por vez
+  durante toda a reserva e gravação e o payload dura até o consumo. Cubra conversão de índice com upload ASTC pendente.
+- **[B] PD2-E4-B2:** tirar `TickWork` de R fecha o ciclo via callback de CPU. R ainda pode tomar `buffer_cache.mutex`
+  em `PlayDraw → PrepareCounter → Drain → SignalFence → ShouldFlush` (`vk_query_cache.cpp:212`, `:534`,
+  `fence_manager.h:322`). Simultaneamente E pode estar no estouro da fila de descritores, esperando R em
+  `GateOnEngine` com o mesmo mutex tomado (`vk_rasterizer.cpp:1198`, `:1356`). A exclusão em `ExclusiveServer`
+  também deixa uma janela entre soltar `sync_request_mutex` e liberar o servidor (`gpu.cpp:320`), na qual uma
+  solicitação enfileirada pode perder seu único tick se houver dois chamadores. A sonda com o helper real confirmou
+  o pedido pendente nessa janela. **Fecha quando:** o dreno de queries pode terminar com E esperando, e um tick
+  concorrente que encontra o servidor ocupado garante a passagem do novo pedido. Cubra ambos os intercalamentos.
+- **[B] PD2-E4-B3:** o envio periódico passou para depois do replay e o `SubmitGate` protege esse envio. O
+  transcode ASTC chama `scheduler.Flush()` dentro da metade de textura (`vk_texture_cache.cpp:2151`), antes de
+  `ReplayDetached` (`vk_graphics_pipeline.cpp:2558`). A pressão de consultas também pode chamar `scheduler.Finish()`
+  em `PrepareCounter` antes da metade de textura (`vk_query_cache.cpp:237`). R passa pelo `GateOnEngine` sem
+  essa checagem. O tick pode completar e liberar staging preparado por E para o mesmo draw ou um posterior.
+  A deixa contada da preparação em E não cobre essas submissões em R. **Fecha quando:** todos os envios em R
+  preservam o staging e os buffers até o último comando que os usa. Cubra ASTC ou pressão de queries antes do replay.
+- **[B] PD2-E4-B5:** as marcas por página resolvem alias, expulsão e limite do TSC vinculado. A validade do cache
+  de pools ainda falha em remapeamento. `NativeRemap` chama `Map` sobre o endereço anterior
+  (`nvhost_as_gpu.cpp:573`). `PageTableOp` grava o novo endereço de dispositivo e só notifica mudança de tipo
+  (`memory_manager.cpp:143`, `:157`). Um `Mapped → Mapped` pode manter a chave e deixar a página nova sem marca, sem
+  contar `pool_unmapped`. Além disso, `UnmapMemory` roda em threads de serviço (`memory_manager.cpp:287`) e grava
+  `pools.valid` sem sincronizar com `NotePools` (`vk_rasterizer.cpp:503`, `:520`, `:2674`). `CatchUpRender` sai fora
+  de E. **Fecha quando:** a chave pertence a E e acompanha a geração do mapeamento, com caso de remapeamento
+  mantendo tipo, base e limites seguido de escrita por alias. A linha de mitigação em `plan.md` 4 está presente.
+- **B4 e PD2-E1-D2 fechados:** o reúso limpa o pacote, a render só reproduz a geração corrente e publica a falha
+  para E. `Stager::End` fecha o escopo antes do replay que pode lançar.
+- **[D] PD2-E4-D1, mantida:** a busca de pipeline duplicada continua para medir no lote. As deixas contadas de
+  29.8 continuam visíveis na linha `Render thread`.
+- **Fora do diff:** nada com efeito independente no veredito.
+
+**Rodou:** leitura dos seis deltas, chamadores e casos relatados. Uma execução da sonda C++ da passagem do
+`ExclusiveServer`, com um pedido pendente após o primeiro tick e atendido no segundo. **Não rodou:** suítes e
+mutantes de 29.8 já registrados, build MSVC, Vulkan e jogo. A rodada com `on` aguarda os bloqueios.
+
