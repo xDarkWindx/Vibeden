@@ -3374,6 +3374,23 @@ private:
     void ResetFrontInstanceLoop();
     /// What ProcessMacro and CallMacroMethod do after a macro, run on the back.
     void FinishFrontMacro(Core::System& system);
+    // Policy macro_on_back (video_core/macro_on_back.h): an eligible macro call runs whole on the split's back.
+    struct BackMacroState;
+    struct BackCallHead;
+    struct OwnerEnv;
+    /// Queues the call to the back when the policy and its plan allow; false: the front runs it as before.
+    bool FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state, u32 start);
+    /// A front read of a register a back-run call may have written: waits for that call and takes the back's value.
+    u32 FrontOwnedRegister(VideoCommon::GpuSplit& split, FrontState& state, u32 method);
+    /// Before a front write to a register (or its shadow word) a back-run call may have written; true: send it anyway.
+    bool FrontTakeOver(VideoCommon::GpuSplit& split, FrontState& state, u32 method);
+    /// The back reported a call that wrote outside its set: full drain, copy every register, demote the macro.
+    void FrontHandleEscapes(VideoCommon::GpuSplit& split, FrontState& state);
+    /// The back's side: runs the call queued by FrontRunOnBack at its place in the stream.
+    static void RunOnBackThunk(const u64* payload);
+    void RunOnBack(Core::System& system, BackMacroState& back, u32 start, bool verify, std::span<const u32> writes,
+                   std::span<const u32> parameters);
+    std::unique_ptr<BackMacroState> back_macros;
     std::unique_ptr<FrontState> front;
     bool front_macros{}; ///< The front owns the macro code and bindings (the back skips them)
     /// docs/draw-path-plan.md 23 (RR1 item 2): policy ring_shortcuts (read once), and the translation of the page the

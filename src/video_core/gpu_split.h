@@ -7,6 +7,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <span>
 #include <thread>
 #include <type_traits>
 #include <vector>
@@ -122,6 +123,35 @@ public:
     template <typename Func>
     void DeferClassified(const Func& func) {
         DeferEntry(func);
+    }
+    /// Runs `thunk(payload)` on the back after everything sent before it; the payload is `head` (trivially copyable) then
+    /// the words of `first` and of `second`, packed (policy macro_on_back: a macro call queued whole). Like
+    /// DeferClassified, nothing is noted for MD-0 and MD: the caller's call writes no guest memory. The caller bounds
+    /// the words so that the entry fits the ring (macro_on_back.h MaxParameters).
+    template <typename Head>
+    void DeferWords(void (*thunk)(const u64*), const Head& head, std::span<const u32> first,
+                    std::span<const u32> second) {
+        static_assert(std::is_trivially_copyable_v<Head> && alignof(Head) <= alignof(u64));
+        constexpr size_t head_words = (sizeof(Head) + sizeof(u64) - 1) / sizeof(u64);
+        const size_t words = first.size() + second.size();
+        const size_t payload = head_words + (words + 1) / 2;
+        u64* const entry = Reserve(2 + payload);
+        entry[0] = static_cast<u64>(Kind::Call) | (u64{payload} << 8);
+        entry[1] = reinterpret_cast<u64>(thunk);
+        std::memcpy(entry + 2, &head, sizeof(Head));
+        u32* const packed = reinterpret_cast<u32*>(entry + 2 + head_words);
+        if (!first.empty()) {
+            std::memcpy(packed, first.data(), first.size_bytes());
+        }
+        if (!second.empty()) {
+            std::memcpy(packed + first.size(), second.data(), second.size_bytes());
+        }
+        Commit(2 + payload);
+    }
+    /// The words DeferWords packed after a `Head`, as the back's thunk reads them.
+    template <typename Head>
+    [[nodiscard]] static const u32* DeferredWords(const u64* payload) {
+        return reinterpret_cast<const u32*>(payload + (sizeof(Head) + sizeof(u64) - 1) / sizeof(u64));
     }
     void DeferFunction(std::function<void()>&& func);
     bool TryCommandCapture(void (*execute)(void*), void* context);

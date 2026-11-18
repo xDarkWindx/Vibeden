@@ -37,6 +37,7 @@
 #include "video_core/gpu_wait_origins.h"
 #include "video_core/guest_callback_stats.h"
 #include "video_core/held_shape.h"
+#include "video_core/macro_on_back.h"
 #include "video_core/macro_read_md.h"
 #include "video_core/macro_read_sim.h"
 #include "video_core/register_write_stats.h"
@@ -554,6 +555,10 @@ struct Shared {
     /// verify or snapshot), published like macro_reads while the line that prints it does. Its mode is zero (drain) while
     /// no mechanism runs, and then the line is not printed.
     MacroReadMd::Counters macro_md;
+    /// Policy macro_on_back (video_core/macro_on_back.h): the calls run on the back, their reads and time, the front's
+    /// waits for them, escapes and verify. Written by the front and the back while the statistics are on (the totals
+    /// of escapes, demotions and differences always); its mode is Off while no front state runs the policy.
+    MacroOnBack::Counters macro_on_back;
     /// docs/draw-path-plan.md 13 (GW): the waits for the host GPU off the draw thread by origin (the scheduler's
     /// Wait(tick)) and the guest threads blocked in GPU::Impl::WaitForSyncOperation by guest core and caller. Filled only
     /// while the line that prints them does.

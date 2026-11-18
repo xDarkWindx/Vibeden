@@ -30,6 +30,7 @@
 #include "video_core/gpu_written_pages.h"
 #include "video_core/ring_shortcuts.h"
 #include "video_core/macro_read_md_memory.h"
+#include "video_core/macro_on_back.h"
 #ifdef ARCHITECTURE_x86_64
 #include "video_core/macro_turing_jit.h"
 #endif
@@ -76,7 +77,91 @@ struct Maxwell3D::FrontState {
     VideoCommon::DrawPathStats::MacroRuns runs;
     /// docs/draw-path-plan.md 23 (RR1 item 1): policy ring_shortcuts, read once per front state.
     bool ring_shortcuts{Core::Policy::Session().ring_shortcuts_on};
+    /// Policy macro_on_back (video_core/macro_on_back.h), read once per front state, and its front side: which copies
+    /// above are the back's since which ring position, the plan of each macro start, the escapes handled.
+    VideoCommon::MacroOnBack::Mode on_back{OnBackMode()};
+    VideoCommon::MacroOnBack::Ownership owner{Regs::NUM_REGS};
+    VideoCommon::MacroOnBack::PlanTable plans;
+    VideoCommon::MacroOnBack::FrontEscapes escapes;
+    u32 verify_count{}; ///< verify checks one call in four
+
+    static VideoCommon::MacroOnBack::Mode OnBackMode() {
+        switch (Core::Policy::Session().macro_on_back) {
+        case Core::Policy::MacroOnBack::On: return VideoCommon::MacroOnBack::Mode::On;
+        case Core::Policy::MacroOnBack::Verify: return VideoCommon::MacroOnBack::Mode::Verify;
+        case Core::Policy::MacroOnBack::Off: break;
+        }
+        return VideoCommon::MacroOnBack::Mode::Off;
+    }
 };
+
+// macro_on_back: the back's side (video_core/macro_on_back.h). Created by the front before the first call it queues; it
+// lives as long as the engine. Ownership by protocol, not by lock: `valid`, `generation`, `code` and `decoded` (a copy of
+// the native macro code) are written by the front only when no queued entry is a back-run call (it waited for
+// Ownership::LastEnd()), and read by the back only while it runs one; the publish of the ring orders the two. `jit`,
+// `interpreter` and `record` are the back's; the front reads `record` and `escapes.starts` only after a full drain. The
+// back never touches the front's MacroEngine (code, decoded code, JIT) nor its interpreter's data RAM.
+struct Maxwell3D::BackMacroState {
+    bool valid{};
+    u64 generation{};
+    decltype(MacroEngine::native_code) code{};
+    decltype(MacroEngine::native_decoded_code) decoded{};
+#ifdef ARCHITECTURE_x86_64
+    std::unique_ptr<TuringMacroJit> jit;
+#endif
+    TuringMacroInterpreter interpreter;
+    VideoCommon::MacroOnBack::EscapeLog escapes;
+    VideoCommon::MacroOnBack::BackRecord record;
+};
+
+/// The ring payload of a back-run call; DeferWords packs the call's write set, then its parameters, after it.
+struct Maxwell3D::BackCallHead {
+    Maxwell3D* engine;
+    Core::System* system;
+    BackMacroState* back;
+    u32 start;
+    u32 writes;
+    u32 parameters;
+    u32 verify;
+};
+
+/// What the front's ownership rules (macro_on_back.h ReadRegister, PrepareWrite) need: the split's narrow wait, and the
+/// back's register and shadow word, read only after that wait (no later entry writes them: see the rules).
+struct Maxwell3D::OwnerEnv {
+    Maxwell3D& engine;
+    VideoCommon::GpuSplit& split;
+    void Wait(u64 position, VideoCommon::MacroOnBack::WaitReason reason) {
+        namespace BackStats = VideoCommon::BackStats;
+        using Reason = VideoCommon::MacroOnBack::WaitReason;
+        const u32 site = reason == Reason::RegisterRead     ? BackStats::DrainBackMacroRead
+                         : reason == Reason::ReplayWrite    ? BackStats::DrainBackMacroReplay
+                         : reason == Reason::CodeGeneration ? BackStats::DrainBackMacroCode
+                                                            : BackStats::DrainBackMacroEscape;
+        if (split.WaitUntil(position, site) && BackStats::Enabled()) {
+            const auto index = static_cast<size_t>(reason);
+            BackStats::Add(BackStats::shared.macro_on_back.waits[index], 1);
+            BackStats::Add(BackStats::shared.macro_on_back.wait_ticks[index], split.LastDrainTicks());
+        }
+    }
+    u32 BackRegister(u32 method) const {
+        return engine.regs.reg_array[method];
+    }
+    u32 BackShadow(u32 method) const {
+        return engine.shadow_state.reg_array[method];
+    }
+};
+
+// What the front reads to note memory writes (front_sim_note.h) or changes on its own is never back-written, so its
+// copies stay the front's whatever a back-run call does (macro_back_writable.h; checked here, where the readers are).
+static_assert(!MacroBackWritable::Of(MAXWELL3D_REG_INDEX(const_buffer.address_high), false));
+static_assert(!MacroBackWritable::Of(MAXWELL3D_REG_INDEX(const_buffer.address_low), false));
+static_assert(!MacroBackWritable::Of(MAXWELL3D_REG_INDEX(const_buffer.offset), false));
+static_assert(!MacroBackWritable::Of(MAXWELL3D_REG_INDEX(report_semaphore.address_high), false));
+static_assert(!MacroBackWritable::Of(MAXWELL3D_REG_INDEX(report_semaphore.address_low), false));
+static_assert(!MacroBackWritable::Of(MAXWELL3D_REG_INDEX(load_mme.start_address_ptr), false));
+static_assert(!MacroBackWritable::Of(MAXWELL3D_REG_INDEX(shadow_scratch), false));
+static_assert(!MacroBackWritable::Of(MAXWELL3D_REG_INDEX(shadow_ram_control), true));
+static_assert(!MacroBackWritable::Of(MAXWELL3D_REG_INDEX(load_mme.instruction_ptr), true));
 
 Maxwell3D::Maxwell3D(MemoryManager& memory_manager_)
     : draw_manager()
@@ -833,6 +918,9 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
         macro_segments.clear();
         executing_macro = 0;
         front_macros = true;
+        // macro_on_back: the statistics line prints while a front state runs the policy.
+        VideoCommon::BackStats::shared.macro_on_back.mode.store(static_cast<u8>(front->on_back),
+                                                               std::memory_order_relaxed);
         split.OnStop([this] { LeaveFront(); });
     }
     return *front;
@@ -863,6 +951,7 @@ void Maxwell3D::LeaveFront() {
     }
     front.reset();
     front_macros = false;
+    VideoCommon::BackStats::shared.macro_on_back.mode.store(0, std::memory_order_relaxed);
 }
 
 VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs,
@@ -871,6 +960,12 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
     using Outcome = VideoCommon::DrawPathStats::WriteOutcome;
     if (method >= Regs::NUM_REGS) [[unlikely]] {
         return Outcome::OutsideRegisters;
+    }
+    // macro_on_back: a copy below may be a back-run call's; the write takes it over (Replay waits for the shadow word),
+    // and the "unchanged" tests below compare stale copies then, so the write is sent. One branch with the policy off.
+    bool back_owned = false;
+    if (fs.owner.Any()) [[unlikely]] {
+        back_owned = FrontTakeOver(split, fs, method);
     }
     // As ProcessShadowRam does on the back.
     u32 value = argument;
@@ -889,7 +984,7 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
         sent = Outcome::NotExecutableSent;
         // Nothing would change on the back: the register holds the value already and the shadow
         // RAM (tracked by default) too. Only dirty flags would be set, for state that is equal.
-        if (fs.regs[method] == value && shadow_kept && !fs.instance_pending) {
+        if (fs.regs[method] == value && shadow_kept && !fs.instance_pending && !back_owned) {
             return Outcome::NotExecutableRepeat;
         }
         fs.regs[method] = value;
@@ -901,7 +996,7 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
         // C-2, own port of Frizti/Fritchii bd27dc7 (from zortos293/Lichii#178): draw.end inside an instance loop
         // and vertex_buffer.first/count, with the value the register holds, change nothing on the back
         // (front_instance_loop.h): they are not sent. Nothing else of the front's state changes either.
-        if (fs.loop.SkipExecutable(method, value, fs.regs[method], shadow_kept)) {
+        if (fs.loop.SkipExecutable(method, value, fs.regs[method], shadow_kept && !back_owned)) {
             if (method == MAXWELL3D_REG_INDEX(draw.end) && VideoCommon::BackStats::Enabled()) [[unlikely]] {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.draw_end_not_sent, 1);
             }
@@ -1012,6 +1107,11 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         split.MultiMethod(this, method, base_start, amount, methods_pending, nullptr);
         return;
     }
+    if (fs.owner.Any() && amount != 0) [[unlikely]] {
+        // macro_on_back: the words below read the shadow word under Replay and write the register (FrontWrite); a
+        // multi-word entry is always sent.
+        (void)FrontTakeOver(split, fs, method);
+    }
     fs.loop.NoteMultiSent();
     // CallMultiMethod issues a deferred draw first for methods outside the instance loop; the
     // loop's methods may add instances to one.
@@ -1099,8 +1199,19 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     auto& engine = GetNativeMacroEngine();
     const auto positions = GetNativeMacroPositions();
     const u32 start = positions[((method - MacroRegistersStart) >> 1) % positions.size()];
-    const auto read = [&fs](u32 address) {
-        return address < Regs::NUM_REGS ? fs.regs[address] : 0U;
+    if (fs.on_back != VideoCommon::MacroOnBack::Mode::Off) [[unlikely]] {
+        if (FrontRunOnBack(system, split, fs, start)) {
+            return;
+        }
+    }
+    const auto read = [this, &split, &fs](u32 address) {
+        if (address >= Regs::NUM_REGS) {
+            return 0U;
+        }
+        if (fs.owner.Any()) [[unlikely]] {
+            return FrontOwnedRegister(split, fs, address); // macro_on_back: a back-run call's register
+        }
+        return fs.regs[address];
     };
     const auto emit = [&](u32 address, u32 value) {
         if (address >= MacroRegistersStart) {
@@ -1276,6 +1387,244 @@ void Maxwell3D::FinishFrontMacro(Core::System& system) {
     // What ProcessMacro and CallMacroMethod do around the macro.
     ConsumeSink(system);
     draw_manager.DrawDeferred(*this);
+}
+
+// Policy macro_on_back (video_core/macro_on_back.h). Own port of Maxwell3D::FrontRunOnBack, repository xDarkWindx/xLichx,
+// commit 9c9a1dfa, src/video_core/engines/maxwell_3d.cpp; the differences are listed in macro_on_back.h.
+
+u32 Maxwell3D::FrontOwnedRegister(VideoCommon::GpuSplit& split, FrontState& fs, u32 method) {
+    OwnerEnv env{*this, split};
+    return VideoCommon::MacroOnBack::ReadRegister(fs.owner, env, fs.regs, method);
+}
+
+bool Maxwell3D::FrontTakeOver(VideoCommon::GpuSplit& split, FrontState& fs, u32 method) {
+    OwnerEnv env{*this, split};
+    return VideoCommon::MacroOnBack::PrepareWrite(fs.owner, env, fs.shadow, method, static_cast<u32>(fs.control));
+}
+
+bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& split, FrontState& fs, u32 start) {
+    namespace MOB = VideoCommon::MacroOnBack;
+    namespace BackStats = VideoCommon::BackStats;
+    auto& engine = GetNativeMacroEngine();
+    if (!back_macros) [[unlikely]] {
+        back_macros = std::make_unique<BackMacroState>();
+    }
+    BackMacroState& back = *back_macros;
+    if (fs.escapes.Pending(back.escapes)) [[unlikely]] {
+        FrontHandleEscapes(split, fs);
+    }
+    const MOB::Plan& plan = fs.plans.Find(start, engine.native_code_generation, [&] {
+        const auto effects = MacroEffects::Analyze(engine.native_decoded_code, start);
+        const auto verdict = MacroEffects::Classify(effects, [this](u32 written) {
+            return MacroBackWritable::Of(written, written < Regs::NUM_REGS && execution_mask[written]);
+        });
+        auto made = MOB::MakePlan(effects, verdict, Regs::NUM_REGS);
+        if (made.eligibility == MacroEffects::Eligibility::Eligible) {
+            static Common::LogBudget budget{32};
+            if (const auto note = budget.Next(); note.log) {
+                std::string written;
+                for (const u32 m : made.writes) {
+                    written += fmt::format(" {:#x}", m);
+                }
+                LOG_INFO(HW_GPU, "[MacroOnBack] macro at {:#x} (code generation {}) runs on the back; it may write{}; "
+                                 "{} in this session",
+                         start, engine.native_code_generation, written.empty() ? " nothing" : written, note.total);
+            }
+        }
+        return made;
+    });
+    const auto route = MOB::Decide(fs.on_back, plan, fs.plans.Demoted(start), fs.parameters.size());
+    if (route != MOB::Route::Back) {
+        if (route == MOB::Route::TooManyParameters) [[unlikely]] {
+            if (BackStats::Enabled()) {
+                BackStats::Add(BackStats::shared.macro_on_back.refused, 1);
+            }
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_WARNING(HW_GPU, "[MacroOnBack] macro at {:#x} called with {} parameters (more than {}): run on the "
+                                    "front; {} in this session",
+                            start, fs.parameters.size(), MOB::MaxParameters, note.total);
+            }
+        }
+        return false;
+    }
+    const bool check = false;
+    if (MOB::CodeCopyNeeded(back.valid, back.generation, engine.native_code_generation)) {
+        // No queued call may run on the copy replaced here.
+        if (fs.owner.LastEnd() != 0) {
+            OwnerEnv env{*this, split};
+            env.Wait(fs.owner.LastEnd(), MOB::WaitReason::CodeGeneration);
+        }
+        back.code = engine.native_code;
+        back.decoded = engine.native_decoded_code;
+        back.generation = engine.native_code_generation;
+        back.valid = true;
+        if (BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.macro_on_back.code_copies, 1);
+        }
+    }
+    const BackCallHead head{this,
+                            &system,
+                            &back,
+                            start,
+                            static_cast<u32>(plan.writes.size()),
+                            static_cast<u32>(fs.parameters.size()),
+                            check ? 1U : 0U};
+    split.DeferWords(&Maxwell3D::RunOnBackThunk, head, plan.writes, fs.parameters);
+    // The registers the call may write are the back's from the end of its entry; shadow_ram_control is never
+    // back-written, so the back runs it under the front's current control.
+    fs.owner.MarkBack(plan.writes, static_cast<u32>(fs.control), split.CommandCapturePosition());
+    fs.parameters.clear();
+    // The back's call ends as CallMacroMethod on one thread: the sink consumed first, the deferred draw issued, the
+    // failure flags cleared (RunOnBack).
+    fs.draw_pending = false;
+    fs.instance_pending = false;
+    fs.macro_wrote = false;
+    fs.loop.NoteSinkConsumed();
+    if (BackStats::Enabled()) {
+        BackStats::Add(BackStats::shared.macro_on_back.calls, 1);
+    }
+    return true;
+}
+
+void Maxwell3D::RunOnBackThunk(const u64* payload) {
+    BackCallHead head;
+    std::memcpy(&head, payload, sizeof(head));
+    const u32* const words = VideoCommon::GpuSplit::DeferredWords<BackCallHead>(payload);
+    head.engine->RunOnBack(*head.system, *head.back, head.start, head.verify != 0,
+                           std::span<const u32>{words, head.writes},
+                           std::span<const u32>{words + head.writes, head.parameters});
+}
+
+void Maxwell3D::RunOnBack(Core::System& system, BackMacroState& back, u32 start, bool verify,
+                          std::span<const u32> writes, std::span<const u32> parameters) {
+    namespace BackStats = VideoCommon::BackStats;
+    const bool stats = BackStats::Enabled();
+    const u64 begin = stats ? BackStats::Stamp() : 0;
+    // As ProcessMacro on one thread: the writes in the sink come before the call's.
+    ConsumeSink(system);
+    if (verify) {
+        back.record.Clear();
+    }
+    bool escaped = false;
+    u64 reads = 0;
+    u64 words_read = 0;
+    // The engine's registers at this point of the stream (MacroEngine::Execute's read).
+    const auto read = [this](u32 address) {
+        return address < Regs::NUM_REGS ? regs.reg_array[address] : 0U;
+    };
+    const auto emit = [&](u32 address, u32 value) {
+        if (address >= MacroRegistersStart) {
+            return false;
+        }
+        // The front lost track only of the analysed set: a write outside it is an escape (resynchronised, demoted).
+        escaped |= !VideoCommon::MacroOnBack::InWriteSet(writes, address);
+        if (verify) {
+            back.record.writes.emplace_back(address, value);
+        }
+        CallMethod(system, address, value, true);
+        return true;
+    };
+    const TuringMacroInterpreter::MemoryRead memory_read = [&](u64 address, std::span<u32> words) {
+        // The drained front read (MacroReadMd::AnswerRead: Drain, FlushPages of the whole pages, ReadSafe =
+        // ReadMacroMemory) at the same place in the stream: every entry before this call ran, and this thread owns the
+        // caches the flush asks.
+        if (!words.empty() && (address & 3) == 0 && memory_manager.IsFullyMappedRange(address, words.size_bytes())) {
+            const u64 first = address & ~u64{0xfff};
+            const u64 last = (address + words.size_bytes() + 0xfff) & ~u64{0xfff};
+            memory_manager.FlushRegion(first, last - first);
+        }
+        const bool ok = ReadMacroMemory(address, words);
+        ++reads;
+        words_read += words.size();
+        if (verify && ok) {
+            back.record.words.insert(back.record.words.end(), words.begin(), words.end());
+        }
+        return ok;
+    };
+    const auto result = [&] {
+        const BackStats::MacroWriteScope macro_writes; // D3: applied as a macro's, as CallMacroMethod's
+#ifdef ARCHITECTURE_x86_64
+        if (TuringMacroJitEnabled()) {
+            if (!back.jit) {
+                back.jit = std::make_unique<TuringMacroJit>();
+            }
+            if (back.jit->Prepare(back.code, back.generation)) {
+                return back.jit->Execute(start, parameters, std::span<u32>{back.interpreter.dram}, read, emit,
+                                         memory_read);
+            }
+        }
+#endif
+        return back.interpreter.ExecuteDecoded(back.decoded, start, parameters, read, emit, memory_read);
+    }();
+    if (verify) {
+        back.record.success = result.success;
+    }
+    // The end of CallMacroMethod, then what DmaPusher does after the method on one thread.
+    if (!result.success) {
+        GetNativeMacroEngine().native_execution_failed = true;
+        LOG_ERROR(HW_GPU, "Native MME (split back, macro_on_back) failed: start={:#x}, pc={:#x}, consumed={}/{}, error={}",
+                  start, result.pc, result.consumed, parameters.size(), result.error);
+    }
+    draw_manager.DrawDeferred(*this);
+    VideoCommon::GpuSplit::ClearNativeFailures(this);
+    if (escaped) [[unlikely]] {
+        back.escapes.Note(start);
+    }
+    if (stats) {
+        auto& counters = BackStats::shared.macro_on_back;
+        BackStats::Add(counters.reads, reads);
+        BackStats::Add(counters.words, words_read);
+        BackStats::Add(counters.back_ticks, BackStats::Stamp() - begin);
+        BackStats::Add(counters.failures, result.success ? 0 : 1);
+    }
+}
+
+void Maxwell3D::FrontHandleEscapes(VideoCommon::GpuSplit& split, FrontState& fs) {
+    namespace MOB = VideoCommon::MacroOnBack;
+    namespace BackStats = VideoCommon::BackStats;
+    BackMacroState& back = *back_macros;
+    const u64 before = fs.escapes.seen;
+    const auto demoted = fs.escapes.Handle(back.escapes, fs.owner, fs.plans, [&] {
+        // Everything sent, not only the calls: the escaped write may be to any register.
+        if (split.Drain(BackStats::DrainBackMacroEscape) && BackStats::Enabled()) {
+            const auto index = static_cast<size_t>(MOB::WaitReason::Escape);
+            BackStats::Add(BackStats::shared.macro_on_back.waits[index], 1);
+            BackStats::Add(BackStats::shared.macro_on_back.wait_ticks[index], split.LastDrainTicks());
+        }
+        // The back is idle: its registers are the truth, except the words still in its method sink, which the
+        // front sent and holds already (they apply before the back's next executable entry).
+        std::vector<bool> in_sink(Regs::NUM_REGS);
+        for (const auto& [method, value] : method_sink) {
+            if (method < Regs::NUM_REGS) {
+                in_sink[method] = true;
+            }
+        }
+        for (u32 m = 0; m < Regs::NUM_REGS; ++m) {
+            if (!in_sink[m]) {
+                fs.regs[m] = regs.reg_array[m];
+                fs.shadow[m] = shadow_state.reg_array[m];
+            }
+        }
+        fs.control = shadow_state.shadow_ram_control;
+        // What the front follows of the back's draw manager is unknown after an unanalysed write.
+        fs.draw_pending = true;
+        fs.instance_pending = true;
+        fs.loop.Reset();
+    });
+    const u64 escapes = fs.escapes.seen - before;
+    BackStats::shared.macro_on_back.escapes_total.fetch_add(escapes, std::memory_order_relaxed);
+    BackStats::shared.macro_on_back.demotions_total.fetch_add(demoted.size(), std::memory_order_relaxed);
+    for (const u32 start : demoted) {
+        LOG_ERROR(HW_GPU,
+                  "[MacroOnBack] macro at {:#x} wrote a method outside its analysed set on the back (macro_effects.h is "
+                  "unsound for it): the front resynchronised by a full drain and runs it from now on ({} escapes so far)",
+                  start, fs.escapes.seen);
+    }
+    if (demoted.empty()) {
+        LOG_ERROR(HW_GPU, "[MacroOnBack] {} escape(s) of macros demoted already: resynchronised by a full drain",
+                  escapes);
+    }
 }
 
 } // namespace Tegra::Engines
