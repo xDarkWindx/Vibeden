@@ -22,7 +22,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-**Recompilação de blocos da GPU** (`em desenho`, planejador). Revisar os cortes e a equivalência do primeiro bloco. A sonda proposta mede recorrência e custo removível. A contagem de macros elegíveis de MD tem seu próprio portão. [Desenho de contrato](gpu-command-blocks.md)
+Nenhum desenho em aberto aqui hoje.
 
 ## 3. Esperando
 
