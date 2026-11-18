@@ -19,13 +19,13 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | medido no FE (15): ~10% sem estatísticas; padrão `mirror` no `dev` (`35d99b41`); diff `aprovado`; A/B devido | 11, 15, 28 |
 | DT | arrays de tabela de textura em descriptor set próprio, guardado por array | `parado` (rascunho no registro, 12) | registro 12 |
 | GW | medida: esperas de GPU fora da trás por origem | `encerrado`: são fences da frente (15) | 13, 15 |
-| MD | leituras de memória de macro sem o dreno (desenho próprio) | padrão `snapshot` no `dev`; medido (19): 93% sem dreno, ~1 FPS no Ocarina, FE 25 → 28 junto com `mirror`; diff `bloqueado` (MD-B1); A/B devido | 14, 14.4, 19, 28.2 |
+| MD | leituras de memória de macro sem o dreno (desenho próprio) | padrão `snapshot` no `dev`; medido (19): 93% sem dreno, ~1 FPS no Ocarina, FE 25 → 28 junto com `mirror`; resíduos como deixa MD-D2; promoção usa `drain` | 14, 14.4, 29.5 |
 | ED | declaração do que cada entrada do anel escreve, como tabela única para MD, UM e barreiras | `aberto`; primeira versão: a tabela do relato de MD-0 (registro, 14.2) e as classes de 14 | 3.4 |
 | FA | arena por quadro para os temporários por draw da trás | `aberto`; localizada, depois dos protótipos | 3.4 |
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado`; **PD-2 `em desenho` por etapas (29), E1 em implementação** | 24, 24.3, 25, 26, 26.2, 28, 29 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado`; **PD-2 E1/E2 `aprovado`; E3 `bloqueado` (PD2-E3-B1); E4 fora do parecer** | 24, 26, 29, 29.5 |
 | C-3 | acquire respondido sem dreno e corte das listas estreitado | `encerrado` (24 de 2.460 acquires/s); delta `aprovado`, probe retirado | 27, 27.1, 28.4 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
@@ -641,3 +641,35 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
   falha, `cases.cpp:1333`, falha igual no `dev` anterior: conserto pedido à parte); mutantes 26+5+6 mortos;
   msvc-check 0 achados. **Não rodou:** build real, jogo.
 
+
+### 29.5 Parecer dos diffs PD-2 E1–E3 sobre `f569d7f2` (revisor, 2026-11-18)
+
+**Veredito:** E1 e E2 aprovadas no recorte entregue. E3 bloqueada. [B] aberto: PD2-E3-B1.
+
+- **[B] PD2-E3-B1:** a visão não acompanha todas as escritas entre draws. `NoteHleMacroFields` marca
+  `vertex_id_base` na entrada e na saída da macro. No laço de `HLE_MultiDrawIndexedIndirectCount::Fallback`,
+  cada iteração atribui outro `base_vertex` diretamente e chama `DrawIndex`. O primeiro `PackRenderView`
+  consome a marca e limpa `WrittenWords`; o segundo draw carrega o valor do primeiro na visão se o vértice
+  mudou. `CatchUpRender` só resincroniza flags. Também faltam marcas de produtores diretos, por exemplo
+  `ProcessFirmwareCall4` (`shadow_scratch[0]`), o incremento de `load_mme.start_address_ptr` e o ajuste AMD
+  de `logic_op.enable` no próprio Vulkan. Fecha quando as escritas chegarem à visão na fronteira de cada
+  draw, com um caso dirigido de dois draws HLE com bases diferentes e cobertura dos outros produtores.
+  Em E3 o draw ainda usa a engine real; a falha demonstrada é da visão e do verificador.
+- **[D] PD2-E1-D1:** se o executor lança depois de gravar parte do pacote, `Stager::Replay` deixa o
+  pacote inteiro pendente. Se houver recuperação, o próximo replay pode gravar novamente o prefixo.
+  A sonda reproduz isso; não identifiquei recuperação desse erro no Vulkan. Definir e testar essa
+  fronteira antes de consumir pacotes fora do escopo atual. A rodada de E1 ficou em 52,0 contra 52,2 ms.
+- **[D] PD2-E2-D1:** o anel e a devolução de identidade passaram nos modelos registrados. O mesmo draw
+  é executado com o produtor estacionado; falta confirmar as identidades do rasterizador real na
+  rodada do lote. `macro_on_back=on` no `dev` mantém o A/B devido antes do `main`.
+- **[D] MD-D2 (antes MD-B1):** primeira escrita de draw e imagens continuam resíduos de visibilidade,
+  sem caso observado em jogo. Com a regra nova, o parecer deixa de bloquear a fila por esses resíduos.
+  `drain` é selecionável e o modo sai no log. `written_during_drain` cobre apenas páginas de buffer
+  que ganham bit em leituras já drenadas; não conta acertos nem imagens. Para formalizar a mitigação,
+  registrar em `plan.md` 4 o gatilho de retorno a `drain` (divergência de palavras ou efeito em jogo
+  atribuível ao modo) e declarar esse ponto cego. A promoção continua com `drain` conforme a
+  decisão já registrada; a virada desse padrão exige decisão e validação próprias.
+- **Fora do diff:** E4 fica no pedido próprio.
+
+**Rodou:** duas sondas C++ sobre os cabeçalhos reais (dois deltas e replay interrompido).
+**Não rodou:** suites já registradas, Vulkan, Windows e jogo. Sem pedido de partida por etapa.
