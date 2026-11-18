@@ -65,6 +65,9 @@ enum class PageClass : std::uint8_t {
     Count,
 };
 inline constexpr std::size_t PageClassCount = static_cast<std::size_t>(PageClass::Count);
+/// The outcomes of the what-if comparison: the candidate had the drained words, other words, or was not read.
+inline constexpr std::size_t RelaxedOutcomeCount = 3;
+inline constexpr std::size_t RelaxedNotCompared = 2;
 using MacroReadSim::Blocker;
 using MacroReadSim::BlockerCount;
 /// Statistics only, the FrontRunOnBack what-if: the class of the macro whose call made a read (macro_effects.h).
@@ -99,13 +102,17 @@ struct Totals {
     std::array<std::uint64_t, SourceCount> stale_different{}; ///< it would have answered other words
     std::uint64_t stale_missing{};  ///< a page read has no stale snapshot of this address space: nothing to compare
     std::uint64_t stale_drains{};   ///< the stale snapshots would still miss for a later reason (dispatch, write, collision)
+    /// The stale snapshots would have answered from memory (Reason::Hit) and the candidate was not read: the back may be
+    /// writing those bytes before the drain (MDStat-B1), so nothing is compared. Forwarded candidates still are.
+    std::uint64_t stale_unread{};
     // Statistics only (counted while the mechanism publishes): the what-if of relaxed rules (MacroReadSim::Blocker).
     std::array<std::uint64_t, ComputeEntryClass::ClassCount> compute_entries{}; ///< compute entries noted, by class
     std::uint64_t relaxed_complete{};   ///< misses with a snapshot of every page read (the ones classified below)
     std::uint64_t relaxed_incomplete{}; ///< misses with a page read without one
     /// The complete misses by first blocker, page class and whether the words a hit would have answered (taken before
-    /// the drain) were the drained ones: [blocker][page class][0 same, 1 different].
-    std::array<std::array<std::array<std::uint64_t, 2>, PageClassCount>, BlockerCount> relaxed{};
+    /// the drain) were the drained ones: [blocker][page class][0 same, 1 different, 2 not compared]. Not compared: the
+    /// candidate would come from memory, which is not read before the drain (MDStat-B1).
+    std::array<std::array<std::array<std::uint64_t, RelaxedOutcomeCount>, PageClassCount>, BlockerCount> relaxed{};
     std::uint64_t became_gpu_written{}; ///< of those not GPU-written before the drain, GPU-written after it
     // Statistics only (counted while the mechanism publishes): the reads by the class of the running macro (NoteMacroRead).
     std::array<std::uint64_t, MacroClassCount> macro_reads{};       ///< reads that reached AnswerRead
@@ -450,10 +457,11 @@ inline void NoteSemaphoreWrite(Mechanism& mechanism, Env& env, std::uint64_t add
 }
 
 /// Statistics only, for a miss Unranged before its drain: counts its source and, when the stale snapshots would have
-/// answered (a hit or a forward), leaves their words in m.read_candidate and returns the source's index; SourceCount
-/// when there is nothing to compare (counted here). The snapshots are not touched.
-template <class Env>
-std::size_t StaleCandidate(Mechanism& m, Env& env, std::uint64_t address, std::size_t count, std::uint64_t space) {
+/// answered from forwarded uploads, leaves their words in m.read_candidate and returns the source's index; SourceCount
+/// when there is nothing to compare (counted here). The snapshots are not touched. A candidate that would come from
+/// memory (Reason::Hit) is never read (MDStat-B1): the back thread may be writing those bytes before the drain, so the
+/// read would race it on the host; it is counted in stale_unread instead.
+inline std::size_t StaleCandidate(Mechanism& m, std::size_t count, std::uint64_t space) {
     const MacroReadSim::Invalidation cause = m.InvalidatedBy(m.read_segments, space);
     const auto source = static_cast<std::size_t>(cause.source);
     ++m.totals.unranged_by[source];
@@ -467,20 +475,21 @@ std::size_t StaleCandidate(Mechanism& m, Env& env, std::uint64_t address, std::s
         ++m.totals.stale_drains;
         return SourceCount;
     }
-    m.read_candidate.resize(count);
     if (stale == Reason::Hit) {
-        env.ReadUnsafe(address, std::span<std::uint32_t>{m.read_candidate});
-    } else {
-        std::copy(m.read_forward.begin(), m.read_forward.end(), m.read_candidate.begin());
+        ++m.totals.stale_unread;
+        return SourceCount;
     }
+    m.read_candidate.resize(count);
+    std::copy(m.read_forward.begin(), m.read_forward.end(), m.read_candidate.begin());
     return source;
 }
 
 /// Statistics only, the what-if (docs/draw-path-plan.md 14.3): what a missed read was before its drain.
 struct RelaxedRead {
-    bool counted{};                    ///< every page read had a snapshot: compare after the read
+    bool counted{};                    ///< every page read had a snapshot: count after the read
     Blocker blocker{Blocker::None};
     PageClass page{PageClass::Plain};
+    bool compared{};                   ///< the candidate is m.relaxed_candidate (forwarded uploads); else not compared
 };
 
 /// Whether any page of `segments` (device addresses) has its GPU-written bit set (Env::GpuWritten).
@@ -502,10 +511,11 @@ bool AnyGpuWritten(Env& env, const std::vector<Segment>& segments) {
 
 /// Statistics only, for any miss before its drain: under the relaxed rules (MacroReadSim::Blocker), the first blocker,
 /// the page class (the GPU-written bits sampled now, as a speculative answer would) and, in m.relaxed_candidate, the
-/// words a hit would answer now (the forwarded uploads when the noted-write rules forward, the memory as it is
-/// otherwise). The snapshots are not touched; nothing is decided.
+/// words a hit would answer now when the noted-write rules forward them (the forwarded uploads). Memory is never read
+/// here (MDStat-B1: the back thread may be writing those bytes before the drain): any other reason is classified and
+/// counted as not compared. The snapshots are not touched; nothing is decided.
 template <class Env>
-RelaxedRead RelaxedBefore(Mechanism& m, Env& env, std::uint64_t address, std::size_t count, std::uint64_t space) {
+RelaxedRead RelaxedBefore(Mechanism& m, Env& env, std::size_t count, std::uint64_t space) {
     m.relaxed_forward.resize(count);
     const MacroReadSim::Relaxed relaxed = m.DecideRelaxed(m.read_segments, space, m.relaxed_forward.data());
     if (!relaxed.complete) {
@@ -526,11 +536,10 @@ RelaxedRead RelaxedBefore(Mechanism& m, Env& env, std::uint64_t address, std::si
             }
         }
     }
-    m.relaxed_candidate.resize(count);
     if (relaxed.reason == Reason::Forwardable) {
+        m.relaxed_candidate.resize(count);
         std::copy(m.relaxed_forward.begin(), m.relaxed_forward.end(), m.relaxed_candidate.begin());
-    } else {
-        env.ReadUnsafe(address, std::span<std::uint32_t>{m.relaxed_candidate});
+        read.compared = true;
     }
     return read;
 }
@@ -539,8 +548,10 @@ RelaxedRead RelaxedBefore(Mechanism& m, Env& env, std::uint64_t address, std::si
 /// GPU-written (a speculative answer of those was wrong by construction).
 template <class Env>
 void RelaxedAfter(Mechanism& m, Env& env, const RelaxedRead& read, std::span<const std::uint32_t> words) {
-    const bool same = std::equal(words.begin(), words.end(), m.relaxed_candidate.begin());
-    ++m.totals.relaxed[static_cast<std::size_t>(read.blocker)][static_cast<std::size_t>(read.page)][same ? 0 : 1];
+    const std::size_t outcome =
+        !read.compared ? RelaxedNotCompared
+                       : (std::equal(words.begin(), words.end(), m.relaxed_candidate.begin()) ? 0 : 1);
+    ++m.totals.relaxed[static_cast<std::size_t>(read.blocker)][static_cast<std::size_t>(read.page)][outcome];
     if (read.page != PageClass::GpuWritten && AnyGpuWritten(env, m.read_segments)) {
         ++m.totals.became_gpu_written;
     }
@@ -598,11 +609,11 @@ bool AnswerRead(Mechanism* mechanism, Env& env, std::uint64_t address, std::span
         // Statistics only: what the stale snapshots would have answered, taken before the drain as a hit would be.
         std::size_t stale_source = SourceCount; // SourceCount: nothing to compare after the read
         if (m.Publishes() && decision.reason == Reason::Unranged) [[unlikely]] {
-            stale_source = StaleCandidate(m, env, address, words.size(), space);
+            stale_source = StaleCandidate(m, words.size(), space);
         }
         RelaxedRead relaxed; // statistics only: not counted unless publishing
         if (m.Publishes()) [[unlikely]] {
-            relaxed = RelaxedBefore(m, env, address, words.size(), space);
+            relaxed = RelaxedBefore(m, env, words.size(), space);
         }
         // The snapshot is of the whole pages, as the caches hold them once the back is drained.
         env.Drain();
@@ -668,10 +679,10 @@ struct Counters {
     std::atomic<std::uint64_t> differences_total{}, pages{}; ///< gauges
     std::atomic<std::uint8_t> mode{};                        ///< gauge: Mode of the running mechanism (Drain: none)
     std::array<std::atomic<std::uint64_t>, SourceCount> notes_by{}, unranged_by{}, stale_same{}, stale_different{};
-    std::atomic<std::uint64_t> unranged_both{}, stale_missing{}, stale_drains{};
+    std::atomic<std::uint64_t> unranged_both{}, stale_missing{}, stale_drains{}, stale_unread{};
     std::array<std::atomic<std::uint64_t>, ComputeEntryClass::ClassCount> compute_entries{};
     std::atomic<std::uint64_t> relaxed_complete{}, relaxed_incomplete{}, became_gpu_written{};
-    std::array<std::array<std::array<std::atomic<std::uint64_t>, 2>, PageClassCount>, BlockerCount> relaxed{};
+    std::array<std::array<std::array<std::atomic<std::uint64_t>, RelaxedOutcomeCount>, PageClassCount>, BlockerCount> relaxed{};
     std::array<std::atomic<std::uint64_t>, MacroClassCount> macro_reads{}, macro_drained{}, macro_wait_ticks{};
     std::array<std::atomic<std::uint64_t>, MacroClassCount> macro_starts{}; ///< gauge
     std::atomic<std::uint32_t> refused_method{};         ///< gauge
@@ -708,6 +719,7 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     Add(counters.unranged_both, t.unranged_both);
     Add(counters.stale_missing, t.stale_missing);
     Add(counters.stale_drains, t.stale_drains);
+    Add(counters.stale_unread, t.stale_unread);
     for (std::size_t entry = 0; entry < ComputeEntryClass::ClassCount; ++entry) {
         Add(counters.compute_entries[entry], t.compute_entries[entry]);
     }
@@ -716,7 +728,7 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     Add(counters.became_gpu_written, t.became_gpu_written);
     for (std::size_t blocker = 0; blocker < BlockerCount; ++blocker) {
         for (std::size_t page = 0; page < PageClassCount; ++page) {
-            for (std::size_t outcome = 0; outcome < 2; ++outcome) {
+            for (std::size_t outcome = 0; outcome < RelaxedOutcomeCount; ++outcome) {
                 Add(counters.relaxed[blocker][page][outcome], t.relaxed[blocker][page][outcome]);
             }
         }
@@ -761,6 +773,7 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     t.unranged_both = Take(counters.unranged_both);
     t.stale_missing = Take(counters.stale_missing);
     t.stale_drains = Take(counters.stale_drains);
+    t.stale_unread = Take(counters.stale_unread);
     for (std::size_t entry = 0; entry < ComputeEntryClass::ClassCount; ++entry) {
         t.compute_entries[entry] = Take(counters.compute_entries[entry]);
     }
@@ -769,7 +782,7 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     t.became_gpu_written = Take(counters.became_gpu_written);
     for (std::size_t blocker = 0; blocker < BlockerCount; ++blocker) {
         for (std::size_t page = 0; page < PageClassCount; ++page) {
-            for (std::size_t outcome = 0; outcome < 2; ++outcome) {
+            for (std::size_t outcome = 0; outcome < RelaxedOutcomeCount; ++outcome) {
                 t.relaxed[blocker][page][outcome] = Take(counters.relaxed[blocker][page][outcome]);
             }
         }
@@ -860,7 +873,8 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     line += by_source([&](std::size_t s) {
         return rate(t.stale_same[s]) + " same " + rate(t.stale_different[s]) + " different";
     });
-    line += "; no stale snapshot " + rate(t.stale_missing) + ", stale snapshot would still drain " + rate(t.stale_drains);
+    line += "; no stale snapshot " + rate(t.stale_missing) + ", stale snapshot would still drain " + rate(t.stale_drains) +
+            ", stale words from memory not read (the back may be writing them) " + rate(t.stale_unread);
     return line;
 }
 
@@ -868,7 +882,7 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
 /// relaxed rule set would answer, and whether the answer would have been the drained words. Under it host waits, the
 /// compute macro's flushes (Source::Defer) and compute entries that are not launches drop no snapshot; the first blocker
 /// is the first that holds in the order of MacroReadSim::Blocker. Same/different: the words a hit would have answered
-/// before the drain against the drained ones.
+/// before the drain against the drained ones; not compared when they would come from memory (MDStat-B1).
 [[nodiscard]] inline std::string FormatMacroMdWhatIf(const Totals& t, double seconds) {
     using DrawPathStats::Fixed;
     namespace Detail = DrawPathStats::Detail;
@@ -878,7 +892,7 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     const auto total = [&](Blocker b) {
         std::uint64_t sum = 0;
         for (const auto& page : r[static_cast<std::size_t>(b)]) {
-            sum += page[0] + page[1];
+            sum += page[0] + page[1] + page[RelaxedNotCompared];
         }
         return rate(sum);
     };
@@ -886,7 +900,8 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
         const auto& by = r[static_cast<std::size_t>(b)];
         const auto pair = [&](PageClass p) {
             const auto& cell = by[static_cast<std::size_t>(p)];
-            return Fixed(Detail::PerSecond(cell[0], seconds), 0) + "/" + Fixed(Detail::PerSecond(cell[1], seconds), 0);
+            return Fixed(Detail::PerSecond(cell[0], seconds), 0) + "/" + Fixed(Detail::PerSecond(cell[1], seconds), 0) +
+                   "/" + Fixed(Detail::PerSecond(cell[RelaxedNotCompared], seconds), 0);
         };
         return "plain " + pair(PageClass::Plain) + ", report page " + pair(PageClass::Report) + ", GPU-written page " +
                pair(PageClass::GpuWritten);
@@ -903,7 +918,7 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     line += ", other unranged writer " + total(Blocker::UnrangedOther) + ", compute upload " + total(Blocker::Upload);
     line += ", launch still queued " + total(Blocker::LaunchQueued) + ", launch already run " +
             total(Blocker::LaunchRan) + ", none " + total(Blocker::None);
-    line += "; by page class, same/different words than the drained read, per s: none: " + pages(Blocker::None);
+    line += "; by page class, same/different/not compared (memory words are not read before the drain) than the drained read, per s: none: " + pages(Blocker::None);
     line += "; launch already run: " + pages(Blocker::LaunchRan);
     line += "; launch still queued: " + pages(Blocker::LaunchQueued);
     line += "; compute upload: " + pages(Blocker::Upload);

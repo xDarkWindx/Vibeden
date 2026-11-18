@@ -1312,9 +1312,11 @@ TEST_CASE("BackStats levels: the macro memory reads line of the MD mechanism pri
     shared.macro_md.stale_same[static_cast<size_t>(D::Source::HostWaitListCut)].store(120);
     shared.macro_md.stale_different[static_cast<size_t>(D::Source::HostWaitListCut)].store(20);
     shared.macro_md.stale_missing.store(30);
+    shared.macro_md.stale_unread.store(50);
     shared.macro_md.compute_entries[static_cast<size_t>(VideoCommon::ComputeEntryClass::Class::Launch)].store(80);
     shared.macro_md.relaxed_complete.store(90);
     shared.macro_md.relaxed[static_cast<size_t>(D::Blocker::None)][static_cast<size_t>(D::PageClass::Report)][1].store(40);
+    shared.macro_md.relaxed[static_cast<size_t>(D::Blocker::None)][static_cast<size_t>(D::PageClass::Report)][2].store(60);
     shared.macro_md.became_gpu_written.store(20);
     using MacroClass = D::MacroClass;
     shared.macro_md.macro_reads[static_cast<size_t>(MacroClass::Eligible)].store(300);
@@ -1352,8 +1354,8 @@ TEST_CASE("BackStats levels: the macro memory reads line of the MD mechanism pri
         CHECK(what_if.find('\n') == std::string::npos);
         CHECK(Contains(what_if, "compute entries per s: launch 8/s, upload data 0/s,"));
         CHECK(Contains(what_if, "misses with every page snapshotted 9/s (without 0/s)"));
-        CHECK(Contains(what_if, ", none 4/s;"));
-        CHECK(Contains(what_if, "none: plain 0/0, report page 0/4, GPU-written page 0/0;"));
+        CHECK(Contains(what_if, ", none 10/s;"));
+        CHECK(Contains(what_if, "none: plain 0/0/0, report page 0/4/6, GPU-written page 0/0/0;"));
         CHECK(Contains(what_if, "pages that became GPU-written during the drain 2/s"));
         size_t causes = 0;
         while (causes < lines.size() && lines[causes].rfind("Macro memory reads by cause (MD,", 0) != 0) {
@@ -1370,7 +1372,8 @@ TEST_CASE("BackStats levels: the macro memory reads line of the MD mechanism pri
         CHECK(Contains(causes, "waits per s: puller wait for idle 0/s, 3D wait_for_idle 0/s, command list sync 60/s,"));
         CHECK(Contains(causes, "by the latest that dropped the snapshot: puller wait for idle 0/s, 3D wait_for_idle 0/s, command list sync 14/s,"));
         CHECK(Contains(causes, "command list sync 12/s same 2/s different"));
-        CHECK(Contains(causes, "; no stale snapshot 3/s, stale snapshot would still drain 0/s"));
+        CHECK(Contains(causes, "; no stale snapshot 3/s, stale snapshot would still drain 0/s, stale words from memory not read (the back may be writing them) 5/s"));
+        CHECK(shared.macro_md.stale_unread.load() == 0);
         CHECK(shared.macro_md.stale_same[static_cast<size_t>(D::Source::HostWaitListCut)].load() == 0);
     }
     std::string line = Find(lines, "Macro memory reads (MD,");

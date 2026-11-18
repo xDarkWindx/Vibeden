@@ -1314,6 +1314,8 @@ TEST_CASE("Macro read md causes: a miss is attributed to the latest note that dr
     }
 }
 
+// MDStat-B1: a stale or relaxed candidate that would come from memory is never read before the drain (the back thread may
+// be writing those bytes); only the candidates forwarded from the uploads are compared.
 TEST_CASE("Macro read md causes: the stale snapshot is compared with the drained words, before the drain",
           "[macro-read-md]") {
     const auto ceiling = [](const Front& f, Source source) {
@@ -1324,8 +1326,9 @@ TEST_CASE("Macro read md causes: the stale snapshot is compared with the drained
         f.model.SendNothing();
         f.mech.NoteUnranged(f.model.position, Source::Engine2D);
         MissUnranged(f);
-        CHECK(ceiling(f, Source::Engine2D) == std::pair<std::uint64_t, std::uint64_t>{1, 0});
-        CHECK(f.model.calls.read_unsafe == 2); // the stale hit's read, and the what-if's own (RelaxedBefore)
+        CHECK(ceiling(f, Source::Engine2D) == std::pair<std::uint64_t, std::uint64_t>{0, 0}); // from memory: not compared
+        CHECK(f.mech.totals.stale_unread == 1);
+        CHECK(f.model.calls.read_unsafe == 0); // neither the stale hit nor the what-if (RelaxedBefore) reads memory
         CHECK(f.mech.totals.stale_missing + f.mech.totals.stale_drains == 0);
     }
     {   // The unranged writer changed a word read: it lands at the drain, after the stale words were taken.
@@ -1334,21 +1337,24 @@ TEST_CASE("Macro read md causes: the stale snapshot is compared with the drained
         f.mech.NoteUnranged(f.model.position, Source::Defer);
         const auto words = f.ReadWords(Gpu(1), 8);
         CHECK(words[3] == 0xdead);
-        CHECK(ceiling(f, Source::Defer) == std::pair<std::uint64_t, std::uint64_t>{0, 1});
+        CHECK(ceiling(f, Source::Defer) == std::pair<std::uint64_t, std::uint64_t>{0, 0});
+        CHECK(f.mech.totals.stale_unread == 1);
     }
     {   // A shader write made visible by a host wait: different, under the wait's source.
         Front f = Stats();
         f.model.Send({Model::Entry::Store, Gpu(1, 0), 0xbeef, 0});
         f.mech.NoteHostWait(Source::HostWaitListCut);
         MissUnranged(f);
-        CHECK(ceiling(f, Source::HostWaitListCut) == std::pair<std::uint64_t, std::uint64_t>{0, 1});
+        CHECK(ceiling(f, Source::HostWaitListCut) == std::pair<std::uint64_t, std::uint64_t>{0, 0});
+        CHECK(f.mech.totals.stale_unread == 1);
     }
     {   // A write outside the words read: same.
         Front f = Stats();
         f.model.Send({Model::Entry::Store, Gpu(1, 0x100), 0xbeef, 0});
         f.mech.NoteHostWait(Source::HostWaitIdle);
         MissUnranged(f);
-        CHECK(ceiling(f, Source::HostWaitIdle) == std::pair<std::uint64_t, std::uint64_t>{1, 0});
+        CHECK(ceiling(f, Source::HostWaitIdle) == std::pair<std::uint64_t, std::uint64_t>{0, 0});
+        CHECK(f.mech.totals.stale_unread == 1);
     }
     {   // The stale snapshots would have forwarded the uploads: the forward is the stale answer, not the memory.
         for (const bool right : {true, false}) {
@@ -1388,7 +1394,7 @@ TEST_CASE("Macro read md causes: the stale snapshot is compared with the drained
         MissUnranged(f);
         CHECK(f.mech.totals.stale_drains == 1);
         CHECK(ceiling(f, Source::Defer) == std::pair<std::uint64_t, std::uint64_t>{0, 0});
-        CHECK(f.model.calls.read_unsafe == 1); // the what-if's only (RelaxedBefore): no stale read
+        CHECK(f.model.calls.read_unsafe == 0); // no stale read, and no what-if read either (MDStat-B1)
     }
     {   // Other reasons are not explained: no attribution and no comparison.
         Front f = Stats();
@@ -1396,7 +1402,7 @@ TEST_CASE("Macro read md causes: the stale snapshot is compared with the drained
         std::vector<Word> words(8);
         CHECK(f.Read(Gpu(1), words));
         CHECK(Sum(f.mech.totals.unranged_by) == 0);
-        CHECK(f.model.calls.read_unsafe == 1); // the what-if's only (RelaxedBefore): no stale read
+        CHECK(f.model.calls.read_unsafe == 0); // no stale read, and no what-if read either (MDStat-B1)
     }
     {   // The comparison does not keep the stale snapshot: the miss takes a new one, and the next read is a hit.
         Front f = Stats();
@@ -1492,27 +1498,27 @@ TEST_CASE("Macro read md causes: statistics on and off answer and decide the sam
         const auto& on = totals[1];
         const auto unranged = on.misses[static_cast<std::size_t>(Reason::Unranged)];
         CHECK(Sum(on.unranged_by) == unranged);
-        CHECK(Sum(on.stale_same) + Sum(on.stale_different) + on.stale_missing + on.stale_drains == unranged);
+        CHECK(Sum(on.stale_same) + Sum(on.stale_different) + on.stale_missing + on.stale_drains + on.stale_unread ==
+              unranged);
         CHECK(Sum(on.notes_by) == on.unranged);
         CHECK((on.unranged_by[Of(Source::Untagged)] == 0 || on.notes_by[Of(Source::Untagged)] != 0));
         explained += unranged;
         same += Sum(on.stale_same);
         different += Sum(on.stale_different);
     }
-    // The sequences reach both outcomes of the comparison.
+    // The sequences reach the comparison of the forwarded stale words (the memory ones are not read: MDStat-B1).
     INFO(explained << " explained, " << same << " same, " << different << " different");
     CHECK(explained > 500);
-    CHECK(same > 100);
-    CHECK(different > 10);
+    CHECK(same > 10);
 }
 
 TEST_CASE("Macro read md causes: publish, take and the line", "[macro-read-md]") {
     Front f = Stats();
     f.mech.NoteHostWait(Source::HostWaitListCut);
-    MissUnranged(f);                                 // same, list cut
+    MissUnranged(f);                                 // from memory: not compared, list cut
     f.model.Send({Model::Entry::Store, Gpu(1, 0), 0xdead, 0});
     f.mech.NoteUnranged(f.model.position, Source::EngineDma);
-    f.ReadWords(Gpu(1), 8);                          // different, DMA engine
+    f.ReadWords(Gpu(1), 8);                          // from memory: not compared, DMA engine
     CHECK(f.model.calls.drains == 2);
     Md::Counters counters;
     Md::Publish(f.mech, counters);
@@ -1521,10 +1527,33 @@ TEST_CASE("Macro read md causes: publish, take and the line", "[macro-read-md]")
     CHECK(t.notes_by[Of(Source::EngineDma)] == 1);
     CHECK(t.unranged_by[Of(Source::HostWaitListCut)] == 1);
     CHECK(t.unranged_by[Of(Source::EngineDma)] == 1);
-    CHECK(t.stale_same[Of(Source::HostWaitListCut)] == 1);
-    CHECK(t.stale_different[Of(Source::EngineDma)] == 1);
+    CHECK(Sum(t.stale_same) + Sum(t.stale_different) == 0);
+    {   // The forwarded stale words are still compared, and published by source (MDStat-B1: only the memory ones are not).
+        Md::Counters forwarded;
+        for (const bool right : {true, false}) {
+            Front g = Stats();
+            for (std::uint64_t word = 0; word < 8; ++word) {
+                g.Upload(Gpu(1, word * 4), 0x500 + static_cast<Word>(word));
+            }
+            if (!right) {
+                g.model.Send({Model::Entry::Store, Gpu(1, 4), 0x77, 0});
+            } else {
+                g.model.SendNothing();
+            }
+            g.mech.NoteUnranged(g.model.position, right ? Source::Inline3D : Source::EngineDma);
+            MissUnranged(g);
+            Md::Publish(g.mech, forwarded);
+        }
+        const Md::Totals u = Md::TakeCounters(forwarded);
+        CHECK(u.stale_same[Of(Source::Inline3D)] == 1);
+        CHECK(u.stale_different[Of(Source::EngineDma)] == 1);
+        CHECK(Sum(u.stale_same) + Sum(u.stale_different) == 2);
+        CHECK(u.stale_unread == 0);
+    }
+    CHECK(t.stale_unread == 2);
     const Md::Totals again = Md::TakeCounters(counters);
-    CHECK(Sum(again.notes_by) + Sum(again.unranged_by) + Sum(again.stale_same) + Sum(again.stale_different) == 0);
+    CHECK(Sum(again.notes_by) + Sum(again.unranged_by) + Sum(again.stale_same) + Sum(again.stale_different) +
+              again.stale_unread == 0);
 
     Md::Totals w;
     for (std::size_t source = 0; source < M::SourceCount; ++source) {
@@ -1536,6 +1565,7 @@ TEST_CASE("Macro read md causes: publish, take and the line", "[macro-read-md]")
     w.unranged_both = 50;
     w.stale_missing = 60;
     w.stale_drains = 70;
+    w.stale_unread = 80;
     const std::string line = Md::FormatMacroMdCauses(w, 10.0);
     CHECK(line ==
           "Macro memory reads by cause (MD, draw-path-plan 14.3; statistics only): unranged notes and host waits per s: "
@@ -1550,7 +1580,8 @@ TEST_CASE("Macro read md causes: publish, take and the line", "[macro-read-md]")
           "12/s same 16/s different, DMA engine 15/s same 20/s different, other engine 18/s same 24/s different, deferred "
           "unranged call 21/s same 28/s different, 3D entry not noted 24/s same 32/s different, 3D launch_dma or "
           "inline_data 27/s same 36/s different, unaligned or untranslatable write 30/s same 40/s different, untagged "
-          "33/s same 44/s different; no stale snapshot 6/s, stale snapshot would still drain 7/s");
+          "33/s same 44/s different; no stale snapshot 6/s, stale snapshot would still drain 7/s, "
+          "stale words from memory not read (the back may be writing them) 8/s");
 }
 
 // ---- The what-if of relaxed rules (statistics only): first blocker, page class, truth ----
@@ -1586,14 +1617,22 @@ std::pair<std::uint64_t, std::uint64_t> Outcome(const Md::Totals& t, Blocker blo
     }
     return sum;
 }
+/// The counts of one blocker not compared (the candidate would come from memory: MDStat-B1), over the page classes.
+std::uint64_t NotCompared(const Md::Totals& t, Blocker blocker) {
+    std::uint64_t sum = 0;
+    for (const auto& page : t.relaxed[Of(blocker)]) {
+        sum += page[Md::RelaxedNotCompared];
+    }
+    return sum;
+}
 /// The one blocker counted (the caller made exactly one complete miss).
 Blocker OnlyBlocker(const Md::Totals& t) {
     std::size_t found = BlockerCount;
     std::uint64_t total = 0;
     for (std::size_t blocker = 0; blocker < BlockerCount; ++blocker) {
         const auto [same, different] = Outcome(t, static_cast<Blocker>(blocker));
-        total += same + different;
-        if (same + different != 0) {
+        total += same + different + NotCompared(t, static_cast<Blocker>(blocker));
+        if (same + different + NotCompared(t, static_cast<Blocker>(blocker)) != 0) {
             found = blocker;
         }
     }
@@ -1740,6 +1779,17 @@ TEST_CASE("Macro read md what-if: the first blocker, in order", "[macro-read-md]
         f.mech.NoteHostWait(Source::HostWaitIdle);
         CHECK(MissBlocker(f) == Blocker::None);
     }
+    {   // An unranged note exactly at the snapshot's position (nothing newer): drained by it, not a blocker. Kept here
+        // because the random sequences no longer compare the memory words (MDStat-B1) and cannot tell it by a difference.
+        Front f(Mode::Snapshot, 1 << 10, 1 << 6, true);
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, Source::Inline3D);
+        f.ReadWords(Gpu(1), 8);
+        f.model.calls = {};
+        (void)f.mech.Take();
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        CHECK(MissBlocker(f) == Blocker::None);
+    }
 }
 
 TEST_CASE("Macro read md what-if: a reset forgets the positions of the notes (a new ring)", "[macro-read-md]") {
@@ -1764,8 +1814,8 @@ TEST_CASE("Macro read md what-if: the page class, the truth and the pages the dr
         Front f = Stats();
         f.mech.NoteHostWait(Source::HostWaitIdle);
         MissBlocker(f);
-        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][0] == std::array<std::uint64_t, 2>{1, 0});
-        CHECK(f.model.calls.read_unsafe == 2); // the stale read and the what-if's, both before the drain
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][0] == std::array<std::uint64_t, 3>{0, 0, 1});
+        CHECK(f.model.calls.read_unsafe == 0); // MDStat-B1: neither the stale hit nor the what-if reads memory
     }
     {   // The ignored note did write a word read: different (the candidate is taken before the drain).
         Front f = Stats();
@@ -1773,7 +1823,7 @@ TEST_CASE("Macro read md what-if: the page class, the truth and the pages the dr
         f.mech.NoteUnranged(f.model.position, Source::Defer);
         CHECK(f.ReadWords(Gpu(1), 8)[3] == 0xdead);
         CHECK(OnlyBlocker(f.mech.totals) == Blocker::None);
-        CHECK(Outcome(f.mech.totals, Blocker::None) == Pair{0, 1});
+        CHECK(NotCompared(f.mech.totals, Blocker::None) == 1); // from memory: not compared (MDStat-B1)
     }
     {   // A launch the back already ran, whose write is in memory before the drain: same.
         Front f = Stats();
@@ -1781,7 +1831,7 @@ TEST_CASE("Macro read md what-if: the page class, the truth and the pages the dr
         f.model.Drain(); // the back ran it (consumed moves to the position)
         f.model.calls = {};
         CHECK(MissBlocker(f) == Blocker::LaunchRan);
-        CHECK(Outcome(f.mech.totals, Blocker::LaunchRan) == Pair{1, 0});
+        CHECK(NotCompared(f.mech.totals, Blocker::LaunchRan) == 1);
     }
     {   // Forwardable under the written rules: the forwarded words are the candidate, not the memory.
         for (const bool right : {true, false}) {
@@ -1807,12 +1857,12 @@ TEST_CASE("Macro read md what-if: the page class, the truth and the pages the dr
         f.mech.NoteHostWait(Source::HostWaitIdle);
         MissBlocker(f);
         CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Report)] ==
-              std::array<std::uint64_t, 2>{1, 0});
+              std::array<std::uint64_t, 3>{0, 0, 1});
         (void)f.mech.Take();
         f.model.calls = {};
         f.mech.NoteHostWait(Source::HostWaitIdle);
         MissBlocker(f);
-        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Report)][0] == 1);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Report)][Md::RelaxedNotCompared] == 1);
     }
     {   // A report on another device page does not make the read's page a report page (at an offset whose cells are not
         // the words read: a collision would be written).
@@ -1820,7 +1870,7 @@ TEST_CASE("Macro read md what-if: the page class, the truth and the pages the dr
         f.Report(Gpu(2, 0x100), 16);
         f.mech.NoteHostWait(Source::HostWaitIdle);
         MissBlocker(f);
-        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)][0] == 1);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)][Md::RelaxedNotCompared] == 1);
         CHECK(f.mech.totals.became_gpu_written == 0); // no bit set by the drain
     }
     {   // The GPU-written bit wins over a report, and is read by device page.
@@ -1829,7 +1879,7 @@ TEST_CASE("Macro read md what-if: the page class, the truth and the pages the dr
         f.model.gpu_written.insert(device_page(f, 1));
         f.mech.NoteHostWait(Source::HostWaitIdle);
         MissBlocker(f);
-        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::GpuWritten)][0] == 1);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::GpuWritten)][Md::RelaxedNotCompared] == 1);
         CHECK(f.mech.totals.became_gpu_written == 0);
     }
     {   // The GPU-written bit of a GPU page number, not of its device page: plain.
@@ -1839,14 +1889,14 @@ TEST_CASE("Macro read md what-if: the page class, the truth and the pages the dr
         REQUIRE(device_page(f, 1) != DeviceBase + 1 * PageBytes);
         f.mech.NoteHostWait(Source::HostWaitIdle);
         MissBlocker(f);
-        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)][0] == 1);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)][Md::RelaxedNotCompared] == 1);
     }
     {   // The drain sets the bit: sampled before it, plain; counted as a page that became GPU-written.
         Front f = Stats();
         f.model.written_at_drain.insert(device_page(f, 1));
         f.mech.NoteHostWait(Source::HostWaitIdle);
         MissBlocker(f);
-        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)][0] == 1);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)][Md::RelaxedNotCompared] == 1);
         CHECK(f.mech.totals.became_gpu_written == 1);
     }
     {   // A read over two pages: the class of any page; the second page's bit set at the drain counts.
@@ -1857,12 +1907,12 @@ TEST_CASE("Macro read md what-if: the page class, the truth and the pages the dr
         f.model.written_at_drain.insert(device_page(f, 4));
         f.mech.NoteHostWait(Source::HostWaitIdle);
         f.ReadWords(Gpu(3, PageBytes - 8), 4);
-        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)][0] == 1);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)][Md::RelaxedNotCompared] == 1);
         CHECK(f.mech.totals.became_gpu_written == 1);
         (void)f.mech.Take();
         f.mech.NoteHostWait(Source::HostWaitIdle);
         f.ReadWords(Gpu(3, PageBytes - 8), 4);
-        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::GpuWritten)][0] == 1);
+        CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::GpuWritten)][Md::RelaxedNotCompared] == 1);
         CHECK(f.mech.totals.became_gpu_written == 0);
     }
     {   // A page read without a snapshot: counted apart, nothing classified or compared.
@@ -1988,21 +2038,25 @@ TEST_CASE("Macro read md what-if: over random sequences, on and off decide the s
         std::uint64_t classified = 0;
         for (std::size_t blocker = 0; blocker < BlockerCount; ++blocker) {
             const auto [same, different] = Outcome(on, static_cast<Blocker>(blocker));
-            classified += same + different;
+            classified += same + different + NotCompared(on, static_cast<Blocker>(blocker));
         }
         CHECK(classified == on.relaxed_complete);
         // The notes the relaxed rules ignore wrote nothing here: whatever they answer is the drained words. And the model
         // has no caches: what a launch the back ran wrote is in memory before the drain.
         CHECK(Outcome(on, Blocker::None).second == 0);
         CHECK(Outcome(on, Blocker::LaunchRan).second == 0);
-        answerable += Outcome(on, Blocker::None).first;
-        queued += Outcome(on, Blocker::LaunchQueued).first + Outcome(on, Blocker::LaunchQueued).second;
-        ran += Outcome(on, Blocker::LaunchRan).first + Outcome(on, Blocker::LaunchRan).second;
-        queued_different += Outcome(on, Blocker::LaunchQueued).second;
-        other += Outcome(on, Blocker::Written).first + Outcome(on, Blocker::UnrangedOther).first +
-                 Outcome(on, Blocker::Upload).first;
+        // MDStat-B1: a candidate from memory is not read before the drain, so it is not compared; only forwarded
+        // uploads are (their comparison is the "right" above).
+        const auto seen = [&](Blocker b) {
+            return Outcome(on, b).first + Outcome(on, b).second + NotCompared(on, b);
+        };
+        answerable += seen(Blocker::None);
+        queued += seen(Blocker::LaunchQueued);
+        ran += seen(Blocker::LaunchRan);
+        queued_different += NotCompared(on, Blocker::LaunchQueued);
+        other += seen(Blocker::Written) + seen(Blocker::UnrangedOther) + seen(Blocker::Upload);
     }
-    INFO(answerable << " answerable, " << queued << " launch queued (" << queued_different << " different), " << ran
+    INFO(answerable << " answerable, " << queued << " launch queued (" << queued_different << " not compared), " << ran
                     << " launch ran, " << other << " other");
     CHECK(answerable > 200);
     CHECK(queued > 20);
@@ -2026,9 +2080,9 @@ TEST_CASE("Macro read md what-if: publish, take and the line", "[macro-read-md]"
     const Md::Totals t = Md::TakeCounters(counters);
     CHECK(t.compute_entries == std::array<std::uint64_t, 4>{1, 0, 0, 1});
     CHECK(t.relaxed_complete == 2);
-    CHECK(t.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)] == std::array<std::uint64_t, 2>{1, 0});
+    CHECK(t.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::Plain)] == std::array<std::uint64_t, 3>{0, 0, 1});
     CHECK(t.relaxed[Of(Blocker::LaunchQueued)][static_cast<std::size_t>(PageClass::GpuWritten)] ==
-          std::array<std::uint64_t, 2>{0, 1});
+          std::array<std::uint64_t, 3>{0, 0, 1}); // both from memory: not compared (MDStat-B1)
     CHECK(t.became_gpu_written == 1);
     const Md::Totals again = Md::TakeCounters(counters);
     CHECK(again.relaxed_complete + again.became_gpu_written == 0);
@@ -2041,7 +2095,8 @@ TEST_CASE("Macro read md what-if: publish, take and the line", "[macro-read-md]"
     w.relaxed_incomplete = 60;
     for (std::size_t blocker = 0; blocker < BlockerCount; ++blocker) {
         for (std::size_t page = 0; page < PageClassCount; ++page) {
-            w.relaxed[blocker][page] = {100 * (blocker + 1) + 10 * page, 100 * (blocker + 1) + 10 * page + 30};
+            const std::uint64_t base = 100 * (blocker + 1) + 10 * page;
+            w.relaxed[blocker][page] = {base, base + 30, base + 60};
         }
     }
     w.became_gpu_written = 70;
@@ -2049,13 +2104,67 @@ TEST_CASE("Macro read md what-if: publish, take and the line", "[macro-read-md]"
           "Macro memory reads what-if (MD, draw-path-plan 14.3; statistics only): compute entries per s: launch 1/s, "
           "upload data 2/s, report 3/s, other 4/s; misses with every page snapshotted 50/s (without 6/s); first blocker "
           "if host waits, the compute macro's flushes and non-launch compute entries did not drop snapshots: written "
-          "75/s, other unranged writer 135/s, compute upload 195/s, launch still queued 255/s, launch already run 315/s, "
-          "none 375/s; by page class, same/different words than the drained read, per s: none: plain 60/63, report page "
-          "61/64, GPU-written page 62/65; launch already run: plain 50/53, report page 51/54, GPU-written page 52/55; "
-          "launch still queued: plain 40/43, report page 41/44, GPU-written page 42/45; compute upload: plain 30/33, "
-          "report page 31/34, GPU-written page 32/35; other unranged writer: plain 20/23, report page 21/24, GPU-written "
-          "page 22/25; written: plain 10/13, report page 11/14, GPU-written page 12/15; pages that became GPU-written "
+          "126/s, other unranged writer 216/s, compute upload 306/s, launch still queued 396/s, launch already run 486/s, "
+          "none 576/s; by page class, same/different/not compared (memory words are not read before the drain) than the drained read, per s: none: plain 60/63/66, report page 61/64/67, GPU-written page 62/65/68; launch already run: plain 50/53/56, report page 51/54/57, GPU-written page 52/55/58; "
+          "launch still queued: plain 40/43/46, report page 41/44/47, GPU-written page 42/45/48; compute upload: plain 30/33/36, report page 31/34/37, GPU-written page 32/35/38; other unranged writer: plain 20/23/26, report page 21/24/27, GPU-written page 22/25/28; written: plain 10/13/16, report page 11/14/17, GPU-written page 12/15/18; pages that became GPU-written "
           "during the drain 7/s");
+}
+
+TEST_CASE("Macro read md MDStat-B1: a published miss whose candidate would come from memory reads no memory before the drain",
+          "[macro-read-md]") {
+    // A back that is still running a writer on the page: reading the bytes here would race it on the host.
+    for (const Source source : {Source::Defer, Source::EngineDma, Source::HostWaitIdle}) {
+        INFO(static_cast<int>(source));
+        Front f = Stats();
+        f.model.Send({Model::Entry::Store, Gpu(1, 12), 0xdead, 0});
+        if (source == Source::HostWaitIdle) {
+            f.mech.NoteHostWait(source);
+        } else {
+            f.mech.NoteUnranged(f.model.position, source);
+        }
+        const auto words = f.ReadWords(Gpu(1), 8);
+        CHECK(words[3] == 0xdead); // the answer is the drained one
+        CHECK(f.model.calls.drains == 1);
+        CHECK(f.model.calls.read_unsafe == 0); // neither StaleCandidate nor RelaxedBefore touched the memory
+        CHECK(f.mech.totals.stale_unread == 1);
+        CHECK(f.mech.totals.stale_same[Of(source)] + f.mech.totals.stale_different[Of(source)] == 0);
+        CHECK(f.mech.totals.relaxed_complete == 1);
+        CHECK(NotCompared(f.mech.totals, OnlyBlocker(f.mech.totals)) == 1);
+        CHECK(Outcome(f.mech.totals, OnlyBlocker(f.mech.totals)) == Pair{0, 0});
+    }
+    {   // A launch still queued (a relaxed blocker): classified, not compared, nothing read.
+        Front f = Stats();
+        ComputeEntry(f, Compute::Launch, 1);
+        f.model.consumed = f.model.position - 1;
+        f.model.calls = {};
+        CHECK(MissBlocker(f) == Blocker::LaunchQueued);
+        CHECK(f.model.calls.read_unsafe == 0);
+        CHECK(NotCompared(f.mech.totals, Blocker::LaunchQueued) == 1);
+    }
+    {   // Forwarded candidates still compare (they never touch the memory), and are not counted as unread.
+        Front f = Stats();
+        for (std::uint64_t word = 0; word < 8; ++word) {
+            f.Upload(Gpu(1, word * 4), 0x500 + static_cast<Word>(word));
+        }
+        f.model.SendNothing();
+        f.mech.NoteUnranged(f.model.position, Source::Inline3D);
+        MissUnranged(f);
+        CHECK(f.model.calls.read_unsafe == 0);
+        CHECK(f.mech.totals.stale_unread == 0);
+        CHECK(f.mech.totals.stale_same[Of(Source::Inline3D)] == 1);
+    }
+    {   // The counter reaches the report and the line.
+        Front f = Stats();
+        f.mech.NoteHostWait(Source::HostWaitIdle);
+        MissUnranged(f);
+        Md::Counters counters;
+        Md::Publish(f.mech, counters);
+        const Md::Totals t = Md::TakeCounters(counters);
+        CHECK(t.stale_unread == 1);
+        CHECK(NotCompared(t, Blocker::None) == 1);
+        CHECK(Md::FormatMacroMdCauses(t, 1.0).find("stale words from memory not read (the back may be writing them) 1/s") !=
+              std::string::npos);
+    }
 }
 
 // ---- MD-B1 (docs/draw-path-plan.md 28): writes of the GPU no note follows, guarded by the GPU-written page bits ----
@@ -2206,7 +2315,7 @@ TEST_CASE("Macro read md MD-B1: the what-if counts a GPU-written page miss like 
     CHECK(MissBlocker(f) == Blocker::None); // the relaxed rules are about the snapshot drops, not this guard
     CHECK(Missed(f, Reason::GpuWrittenPage) == 1);
     CHECK(f.mech.totals.relaxed[Of(Blocker::None)][static_cast<std::size_t>(PageClass::GpuWritten)] ==
-          std::array<std::uint64_t, 2>{0, 1});
+          std::array<std::uint64_t, 3>{0, 0, 1});
 }
 
 TEST_CASE("Macro read md MD-B1: over random sequences of storage writes by draws, every answer is the drained one",
