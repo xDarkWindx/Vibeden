@@ -336,14 +336,13 @@ inline constexpr std::array<Machine::Mode, 2> kSupersededTargetsModes{{
 // call that reads memory with the FIFO DMA read and writes only methods the back alone acts on runs whole on the split's
 // back, which reads memory at the call's place in the stream as a drained front read does; the front does not drain and
 // waits only for a register such a call may have written. Exact by construction (commands stay exact): nothing is
-// relaxed, the drain moves. "off" (the default) is today's path: the front runs every macro and drains for its reads.
+// relaxed, the drain moves. "on" is the default (docs/performance-roadmap.md 0: -3.2 ms per frame on the Ocarina, verify
+// clean, no effect on the Fire Emblem); "off" is the path of before: the front runs every macro and drains for its reads.
 // "verify" runs on the back and checks one call in four against a dry run on the front over two full drains (counted,
-// logged). Experiment with a destination: "on" becomes the default after a measured A/B at the user's machine and verify
-// clean on the four reference games, or the entry goes with the number. Read once per front state. No alias.
+// logged). The A/B against off at the user's machine is owed before main. Read once per front state. No alias.
 inline constexpr std::array<Machine::Mode, 3> kMacroOnBackModes{{
     {"off", "compat", ""},
-    {"on", "experimental", "experiment: eligible macros that read memory run on the back; the front waits only for "
-                           "the registers they may write; A/B against off owed"},
+    {"on", "experimental", "new default; A/B against off owed before main"},
     {"verify", "experimental", "experiment: as on, and one call in four is checked against a dry run on the front "
                                "between two drains; differences are counted and logged"},
 }};
@@ -409,7 +408,7 @@ inline constexpr std::array<Machine::Entry, 29> kEntries{{
     {"draw_sides", kDrawSidesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"gpu_list_reads", kGpuListReadsModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
     {"superseded_targets", kSupersededTargetsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"macro_on_back", kMacroOnBackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"macro_on_back", kMacroOnBackModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"buffer_commands", kBufferCommandsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 

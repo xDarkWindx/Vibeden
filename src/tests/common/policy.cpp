@@ -69,9 +69,11 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The twenty-ninth (docs/draw-path-plan.md 29, buffer_commands) at its default (direct) is the last on every line.
 const std::string buffer_commands_default = ", buffer_commands=direct (origin: default; compat; boundary: process)";
-// The twenty-eighth (video_core/macro_on_back.h, macro_on_back) at its default (off) comes before it.
+// The twenty-eighth (video_core/macro_on_back.h, macro_on_back) at its default (on) comes before it.
+const std::string macro_on_back_on_text =
+    "experimental: new default; A/B against off owed before main; boundary: process)";
 const std::string macro_on_back_default =
-    ", macro_on_back=off (origin: default; compat; boundary: process)" + buffer_commands_default;
+    ", macro_on_back=on (origin: default; " + macro_on_back_on_text + buffer_commands_default;
 // The twenty-seventh (docs/gpu-contract-inventory.md 7.10.37, superseded_targets) at its default (sweep) comes before it.
 const std::string superseded_sweep_text =
     "experimental: mitigation: bytes of a superseded render target are not written back; a read of them through the GPU "
@@ -1850,14 +1852,14 @@ TEST_CASE("policy superseded_targets: sweep by default, keep selectable, said in
     CHECK(P::kEntries[26].parse_alias == nullptr);
 }
 
-TEST_CASE("policy macro_on_back: off by default, on and verify selectable, said in the effective line; no alias",
+TEST_CASE("policy macro_on_back: on by default, off and verify selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    // video_core/macro_on_back.h: an experiment; off is today's path (the front runs every macro and drains for its reads).
-    CHECK(Resolve().macro_on_back == P::MacroOnBack::Off);
+    // video_core/macro_on_back.h: the new default (docs/performance-roadmap.md 0); off is the path of before (the front
+    // runs every macro and drains for its reads).
+    CHECK(Resolve().macro_on_back == P::MacroOnBack::On);
     CHECK(Resolve().resolution.selected[27].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[27].mode == 0);
-    const std::string on_text = "experimental: experiment: eligible macros that read memory run on the back; the front "
-                                "waits only for the registers they may write; A/B against off owed; boundary: process)";
+    CHECK(Resolve().resolution.selected[27].mode == 1);
+    const std::string& on_text = macro_on_back_on_text;
     const std::string verify_text = "experimental: experiment: as on, and one call in four is checked against a dry run "
                                     "on the front between two drains; differences are counted and logged; boundary: "
                                     "process)";
@@ -1891,16 +1893,16 @@ TEST_CASE("policy macro_on_back: off by default, on and verify selectable, said 
             buffer_commands_default));
     }
     // Another entry's mode does not move this one, nor this one another.
-    CHECK(Resolve({{"EDEN_POLICY", "macro_memory_reads=drain"}}).macro_on_back == P::MacroOnBack::Off);
-    CHECK(Resolve({{"EDEN_POLICY", "superseded_targets=keep"}}).macro_on_back == P::MacroOnBack::Off);
+    CHECK(Resolve({{"EDEN_POLICY", "macro_memory_reads=drain"}}).macro_on_back == P::MacroOnBack::On);
+    CHECK(Resolve({{"EDEN_POLICY", "superseded_targets=keep"}}).macro_on_back == P::MacroOnBack::On);
     CHECK(Resolve({{"EDEN_POLICY", "macro_on_back=on"}}).macro_memory_reads == P::MacroMemoryReads::Snapshot);
     CHECK(Resolve({{"EDEN_POLICY", "macro_on_back=verify"}}).superseded_targets_sweep);
     for (const char* raw : {"macro_on_back=On", "macro_on_back=", "macro_on_back=drain", "macro_on_back=1",
                             "macro_on_back=on,macro_on_back=verify"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (off), with an error.
-        CHECK(s.macro_on_back == P::MacroOnBack::Off);
+        // An invalid value keeps the default (on), with an error.
+        CHECK(s.macro_on_back == P::MacroOnBack::On);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -1912,7 +1914,7 @@ TEST_CASE("policy macro_on_back: off by default, on and verify selectable, said 
     CHECK(P::kEntries[27].modes[0].classification == "compat");
     CHECK(P::kEntries[27].modes[1].classification == "experimental");
     CHECK(P::kEntries[27].modes[2].classification == "experimental");
-    CHECK(P::kEntries[27].default_mode == 0);
+    CHECK(P::kEntries[27].default_mode == 1);
     CHECK(P::kEntries[27].alias.empty());
     CHECK(P::kEntries[27].parse_alias == nullptr);
 }
@@ -1928,11 +1930,11 @@ TEST_CASE("policy buffer_commands: direct by default, staged and verify selectab
     const std::string verify_text = "experimental: experiment: as staged, and every replayed packet is compared with the "
                                     "direct calls; differences are counted and logged and the direct result is recorded; "
                                     "boundary: process)";
-    const std::string before = ", macro_on_back=off (origin: default; compat; boundary: process)";
+    const std::string before = ", macro_on_back=on (origin: default; " + macro_on_back_on_text;
     {
         const auto s = Resolve({{"EDEN_POLICY", "buffer_commands=staged"}});
         CHECK(s.buffer_commands == P::BufferCommands::Staged);
-        CHECK(s.macro_on_back == P::MacroOnBack::Off);
+        CHECK(s.macro_on_back == P::MacroOnBack::On);
         CHECK(s.draw_sides_split);
         CHECK_FALSE(s.draw_sides_parallel);
         CHECK(s.resolution.problems.empty());
@@ -1960,7 +1962,7 @@ TEST_CASE("policy buffer_commands: direct by default, staged and verify selectab
     // runtime's (buffer_commands.h EffectiveMode): the registry keeps both as selected.
     CHECK(Resolve({{"EDEN_POLICY", "macro_on_back=on"}}).buffer_commands == P::BufferCommands::Direct);
     CHECK(Resolve({{"EDEN_POLICY", "draw_sides=parallel"}}).buffer_commands == P::BufferCommands::Direct);
-    CHECK(Resolve({{"EDEN_POLICY", "buffer_commands=verify"}}).macro_on_back == P::MacroOnBack::Off);
+    CHECK(Resolve({{"EDEN_POLICY", "buffer_commands=verify"}}).macro_on_back == P::MacroOnBack::On);
     {
         const auto s = Resolve({{"EDEN_POLICY", "buffer_commands=staged,draw_sides=parallel"}});
         CHECK(s.buffer_commands == P::BufferCommands::Staged);

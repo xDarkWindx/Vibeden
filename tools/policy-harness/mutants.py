@@ -254,10 +254,10 @@ MUTATIONS = [
     ("sst-sweep-classified-compat", REGISTRY, r'\{"sweep", "experimental",', '{"sweep", "compat",'),
     ("sst-mitigation-note-missing", REGISTRY, r'"mitigation: bytes of a superseded render target are not written back; a read of them through the GPU caches or "\n     "as a command logs an error"', '""'),
     # macro_on_back (video_core/macro_on_back.h), the registry entry and the projection.
-    ("mob-default-on", REGISTRY, r'kMacroOnBackModes, 0,', 'kMacroOnBackModes, 1,'),
+    ("mob-default-off", REGISTRY, r'kMacroOnBackModes, 1,', 'kMacroOnBackModes, 0,'),
     ("mob-projection-verify-as-on", REGISTRY, r'resolution\.selected\[27\]\.mode == 2 \? MacroOnBack::Verify', 'resolution.selected[27].mode == 2 ? MacroOnBack::On'),
     ("mob-projection-reads-superseded", REGISTRY, r'resolution\.selected\[27\]\.mode == 1   \? MacroOnBack::On', 'resolution.selected[26].mode == 1   ? MacroOnBack::On'),
-    ("mob-on-classified-compat", REGISTRY, r'\{"on", "experimental", "experiment: eligible macros', '{"on", "compat", "experiment: eligible macros'),
+    ("mob-on-classified-compat", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\},\n    \{"verify"', '{"on", "compat", "new default; A/B against off owed before main"},\n    {"verify"'),
     ("mob-verify-note-missing", REGISTRY, r'"experiment: as on, and one call in four is checked against a dry run on the front "\n\s*"between two drains; differences are counted and logged"', '""'),
     # buffer_commands (docs/draw-path-plan.md 29, PD-2 E1), the registry entry and the projection.
     ("bcm-default-staged", REGISTRY, r'kBufferCommandsModes, 0,', 'kBufferCommandsModes, 1,'),
