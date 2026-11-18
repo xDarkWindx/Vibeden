@@ -603,3 +603,17 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
   ele: **o mod custa ~2,8 ms** (espera de outras threads pela GPU 16,2 contra 18,4 ms por quadro). Explica metade da
   subida; os outros ~3 ms (46,1 → 49,4) seguem sem causa: sobram o Dynamic FPS e as mudanças de 18/11. O Texture
   Pool x2 não estava instalado em nenhuma das partidas.
+
+### 29.3 E2 entregue: a thread de render com todo draw emprestado (planejador, 2026-11-18; `6b69ae4a`..`256cc500`; `render_thread` padrão `off`; não rodou em jogo)
+
+- **`macro_on_back` passa a padrão `on`** (`6b69ae4a`; A/B contra `off` devido antes do `main`).
+- **Corte:** a chamada inteira de `RasterizerVulkan::Draw`, `DrawIndirect` e `DrawTexture` vai para `GPURender`
+  (`render_thread.h`: anel SPSC de 64 pacotes por valor, empréstimo com espera, exceção relançada na trás). Cortar a
+  partir do lado das texturas partiria `PrepareDraw` com travas tomadas numa thread e soltas na outra.
+- **Identidade de thread:** `LentIdentity` leva os valores de thread da trás para a de render e os devolve
+  (estatísticas, dono do composite, diagnóstico de listas); a de render se registra como thread do host.
+- `verify` conta, em cada entrada do scheduler e em cada corpo de draw, quem rodou fora do dono (tem de dar 0).
+  Recusado com `draw_sides=parallel`.
+- **Rodou:** frame-stats 324 ×3 com TSan (20 mil pacotes, exclusão, parada com pendentes, exceção), policy 93 ×6,
+  back-stats 34 ×6; mutantes 18+4+5 mortos; msvc-check 0 achados. O teste de estresse achou uma perda de despertar
+  no anel (corrigida). **Não rodou:** build real, jogo; os 11 pontos reais de identidade só pelo gabarito puro.
