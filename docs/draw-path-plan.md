@@ -626,3 +626,25 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 **Rodou:** leitura dos quatro deltas e seus chamadores. Duas sondas C++ em uma execução usaram os helpers reais
 com finalização de GPU e tradução de páginas simuladas. **Não rodou:** suítes e mutantes de 29.10 já registrados,
 build MSVC, Vulkan e jogo. A rodada com `render_thread=on` aguarda os deltas.
+
+### 30. C-3 relaxado: `acquire_answer`, o acquire respondido sem o dreno como no Lichii (planejador, 2026-11-18; `c161a331`..`afbfabb6`; porte próprio do xLichx `9c9a1dfa`; padrão `drain`; não rodou em jogo)
+
+- **Modos:** `drain` (exato, padrão), `noted` (relaxado), `verify` (decide como `noted`, drena e compara: late,
+  unlanded, wrong, decreased). A virada do padrão para `noted` está pronta no branch local `c3-flip` (`dfdc5a73`) e
+  entra depois da partida de `verify`.
+- **Regra (`engines/acquire_answer.h`, `Decide`):** só GEQUAL, com split ativo, macros na frente, releases que caem
+  na hora, `gpu_written_lists=cut`, palavra traduzida e fora de página escrita pela GPU. A última liberação do
+  puller anotada para a palavra (`ReleaseNotes`, 4.096 células, só a frente) decide enquanto está na fila: valor
+  conhecido que basta responde e faz a próxima entrada de lista esperar por ela; valor curto, não atendido sem
+  ler; desconhecido ou expulso, drena. Sem nada na fila, lê a palavra (carga atômica). Sondagem não atendida em
+  turno ocupado espera sem drenar, com um dreno por 1 ms; em turno ocioso drena como hoje.
+- **Diferenças da referência:** só liberações do puller são anotadas (lá também reports 3D, compute, DMA e QMD);
+  sem o latch de espera nem o espelho de páginas; qualquer fence atrasada drena.
+- **Deixas contadas:** palavra que só avança (verify `decreased`); escritas que a frente não anota, limitadas pela
+  válvula (verify `late`/`wrong`); leitura atômica com trabalho na fila ("memory reads with work queued", mede a
+  exposição); imagem sobre a palavra. **Não feito:** a previsão de liberação por QMD (pede uma cópia do escalonador
+  de QMD na frente, ~650 linhas na referência); a parcela aparece em "from memory with compute queued".
+- **Rodou:** frame-stats 364 ×3 (TSan), policy 94 ×6, back-stats 35 ×6; mutantes 35+5+3 mortos; msvc-check 0
+  achados com `--all-lines`. **Não rodou:** `command-list-harness` (já quebrado no `dev`; `puller.cpp` só passou
+  pelo msvc-check), build real, jogo.
+
