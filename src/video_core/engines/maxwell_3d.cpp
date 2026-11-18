@@ -1302,6 +1302,9 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                 detail = fmt::format("not eligible: {}", Effects::EligibilityName(verdict.eligibility));
                 if (verdict.eligibility == Effects::Eligibility::NotBackWritable) {
                     detail += fmt::format(" (first: {:#x})", verdict.method);
+                } else if (verdict.eligibility == Effects::Eligibility::RegisterRead) {
+                    detail += effects.register_reads_known ? fmt::format(" (first: {:#x})", verdict.method)
+                                                           : std::string{" (computed address)"};
                 }
             }
             LOG_INFO(HW_GPU, "[MacroMemoryReads] macro at {:#x} (code generation {}) reads memory; FrontRunOnBack "

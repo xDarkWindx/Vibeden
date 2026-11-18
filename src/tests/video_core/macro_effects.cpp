@@ -292,6 +292,31 @@ TEST_CASE("macro effects: eligibility, the first reason in order", "[macro-effec
     CHECK(ME::Classify(with({computed, dwrite, EmitConst(0x400)}), below_0x300).eligibility ==
           ME::Eligibility::ComputedMethod);
     CHECK(ME::Classify(with({dwrite, EmitConst(0x400)}), below_0x300).eligibility == ME::Eligibility::DataRam);
+    // MOB-B1: any register read refuses (the back's copy can diverge), after DataRam and before NotBackWritable.
+    Ins read_const;
+    read_const.l0 = {Read, 0, Imm, Zero, 0x671};
+    Ins read_low;
+    read_low.l0 = {Read, 0, Imm, Zero, 0x44};
+    Ins read_computed;
+    read_computed.l0 = {Read, 0, Load0, Zero};
+    const auto reg_read = ME::Classify(with({read_const, EmitConst(0x200)}), all);
+    CHECK(reg_read.eligibility == ME::Eligibility::RegisterRead);
+    CHECK(reg_read.method == 0x671);
+    const auto reg_first = ME::Classify(with({read_const, read_low, EmitConst(0x200)}), all);
+    CHECK(reg_first.eligibility == ME::Eligibility::RegisterRead);
+    CHECK(reg_first.method == 0x44);
+    const auto reg_computed = ME::Classify(with({read_computed, EmitConst(0x200)}), all);
+    CHECK_FALSE(with({read_computed}).register_reads_known);
+    CHECK(reg_computed.eligibility == ME::Eligibility::RegisterRead);
+    CHECK(reg_computed.method == 0);
+    // The reviewer's probe: FIFO DMA (0x158), MME_READ(0x671), emit of 0x556, otherwise eligible.
+    CHECK(ME::Classify(with({read_const, EmitConst(0x556)}), all).eligibility == ME::Eligibility::RegisterRead);
+    CHECK(ME::Classify(with({EmitConst(0x556)}), all).eligibility == ME::Eligibility::Eligible);
+    // Order: data RAM first, then the register read, then the writable predicate.
+    CHECK(ME::Classify(with({dwrite, read_const, EmitConst(0x400)}), below_0x300).eligibility ==
+          ME::Eligibility::DataRam);
+    CHECK(ME::Classify(with({read_const, EmitConst(0x400)}), below_0x300).eligibility ==
+          ME::Eligibility::RegisterRead);
     const auto refused = ME::Classify(with({EmitConst(0x500), EmitConst(0x400)}), below_0x300);
     CHECK(refused.eligibility == ME::Eligibility::NotBackWritable);
     CHECK(refused.method == 0x400);

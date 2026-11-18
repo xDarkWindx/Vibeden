@@ -342,6 +342,11 @@ EFFECTS_MUTATIONS = {
     "classify-data-ram-before-computed": ("    if (!effects.methods_known) {\n        return {Eligibility::ComputedMethod, 0};\n    }\n    if (effects.data_ram) {\n        return {Eligibility::DataRam, 0};\n    }",
                                           "    if (effects.data_ram) {\n        return {Eligibility::DataRam, 0};\n    }\n    if (!effects.methods_known) {\n        return {Eligibility::ComputedMethod, 0};\n    }"),
     "classify-back-writable-not-asked": ("        if (!back_writable(method)) {", "        if (false && !back_writable(method)) {"),
+    "classify-register-read-ignored": ("    if (!effects.register_reads_known || !effects.register_reads.empty()) {", "    if (false) {"),
+    "classify-register-read-unknown-ignored": ("    if (!effects.register_reads_known || !effects.register_reads.empty()) {", "    if (!effects.register_reads.empty()) {"),
+    "classify-register-read-method-lost": ("effects.register_reads.empty() ? 0 : effects.register_reads.front()}", "0}"),
+    "classify-register-read-after-writable": ("    if (!effects.register_reads_known || !effects.register_reads.empty()) {\n        return {Eligibility::RegisterRead, effects.register_reads.empty() ? 0 : effects.register_reads.front()};\n    }\n    for (const Word method : effects.methods) {\n        if (!back_writable(method)) {\n            return {Eligibility::NotBackWritable, method};\n        }\n    }\n",
+                                              "    for (const Word method : effects.methods) {\n        if (!back_writable(method)) {\n            return {Eligibility::NotBackWritable, method};\n        }\n    }\n    if (!effects.register_reads_known || !effects.register_reads.empty()) {\n        return {Eligibility::RegisterRead, effects.register_reads.empty() ? 0 : effects.register_reads.front()};\n    }\n"),
     "classify-refused-method-lost": ("            return {Eligibility::NotBackWritable, method};", "            return {Eligibility::NotBackWritable, 0};"),
 }
 

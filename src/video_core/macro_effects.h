@@ -385,6 +385,7 @@ enum class Eligibility : std::uint8_t {
     DmaRead,         ///< 0x157 (MME_DMA_READ): the words land in the front's data RAM
     ComputedMethod,  ///< a write's method is computed (or the analysis hit its cap)
     DataRam,         ///< DREAD/DWRITE: the data RAM is the front's
+    RegisterRead,    ///< MME_READ: the back's register copy can diverge from the front's (MOB-B1), or the address is computed
     NotBackWritable, ///< it can write a method whose effect the front tracks (the predicate of the engine)
     Count,
 };
@@ -397,6 +398,7 @@ inline constexpr std::size_t EligibilityCount = static_cast<std::size_t>(Eligibi
     case Eligibility::DmaRead: return "uses 0x157";
     case Eligibility::ComputedMethod: return "computed method";
     case Eligibility::DataRam: return "data RAM";
+    case Eligibility::RegisterRead: return "reads a register";
     case Eligibility::NotBackWritable: return "not back-writable";
     case Eligibility::Count: break;
     }
@@ -405,7 +407,8 @@ inline constexpr std::size_t EligibilityCount = static_cast<std::size_t>(Eligibi
 
 struct Verdict {
     Eligibility eligibility{Eligibility::Eligible};
-    Word method{}; ///< NotBackWritable: the first (lowest) method the predicate refuses
+    Word method{}; ///< NotBackWritable: the first (lowest) method the predicate refuses; RegisterRead: the first (lowest)
+                   ///< register read, 0 when an address is computed
 };
 
 /// `back_writable(method)`: whether a macro the back runs may write `method` (the engine's table).
@@ -423,6 +426,12 @@ template <class BackWritable>
     }
     if (effects.data_ram) {
         return {Eligibility::DataRam, 0};
+    }
+    // MOB-B1: a macro on the back reads the back's register copy, which can differ from the front's (the AMD
+    // logic_op.enable tweak in RasterizerVulkan::UpdateDynamicStates writes only the back's); the set of such writes is
+    // not enumerated, so any register read refuses, and so does a read whose address is computed.
+    if (!effects.register_reads_known || !effects.register_reads.empty()) {
+        return {Eligibility::RegisterRead, effects.register_reads.empty() ? 0 : effects.register_reads.front()};
     }
     for (const Word method : effects.methods) {
         if (!back_writable(method)) {

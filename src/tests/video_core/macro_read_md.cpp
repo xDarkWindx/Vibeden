@@ -2448,11 +2448,11 @@ TEST_CASE("Macro read md by macro: reads, drained reads and wait by class; publi
     // 2 s, 10 ticks per us: eligible 1 read/s, 0.5 drained/s (rounded), 150 us/s of wait.
     const std::string line = Md::FormatMacroMdByMacro(t, 10.0, 2.0);
     CHECK(line.rfind("Macro memory reads by macro (FrontRunOnBack what-if, statistics only): macros seen: eligible 1, "
-                     "no FIFO read 0, uses 0x157 0, computed method 0, data RAM 2, not back-writable 1; ",
+                     "no FIFO read 0, uses 0x157 0, computed method 0, data RAM 2, reads a register 0, not back-writable 1; ",
                      0) == 0);
     CHECK(line.find("reads/s and drained/s (front wait us/s) by class: eligible 1/0 (150), no FIFO read 0/0 (0),") !=
           std::string::npos);
-    CHECK(line.find(", data RAM 0/0 (25), not back-writable 0/0 (0); first method that kept a macro on the front, "
+    CHECK(line.find(", data RAM 0/0 (25), reads a register 0/0 (0), not back-writable 0/0 (0); first method that kept a macro on the front, "
                     "most frequent: 0x1d0 (1 macros)") != std::string::npos);
     CHECK(line.find('\n') == std::string::npos);
 }
