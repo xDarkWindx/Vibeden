@@ -367,6 +367,10 @@ rodar, ou o faz devagar demais, entra uma mitigação, **declarada**. O que se c
 
 ## 6. Verificação na nuvem
 
+**Mutantes só da área tocada (usuário, 2026-11-18).** O conserto de MDStat-B1 (duas funções de diagnóstico) levou uma
+hora porque o codador rodou a bateria inteira de `macro-read-md-mutants.sh`, que recompila o harness por mutante; os
+mutantes das sondas bastavam. Os scripts de `tools/common/header_mutants.py` aceitam os nomes como argumento.
+
 | Ferramenta | Comando | Esperado |
 | --- | --- | --- |
 | Diagnóstico e gerenciador | `sh tools/list-diag-harness/run.sh` (precisa de `catch2`, `libboost-dev`, `libfmt-dev`) | `-O2`, TSan e ASan+UBSan, cada um sem a variável (grão padrão, 4 B) e com `EDEN_DIRTY_GRAIN=64`, mais o `-O2` em ordem aleatória; saída 0 |

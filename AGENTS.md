@@ -108,10 +108,10 @@ desenho fechado, não decide escopo, e para em lacuna de contrato. O fluxo de ca
 ### 4.1 Mitigações declaradas
 
 Quando a forma exata ou arquitetada não faz o jogo rodar, ou o faz devagar demais, entra uma mitigação **declarada**:
-cobra-se rastro, não pureza. **Na dúvida entre exato e lento e relaxado e rápido, o rápido.** Nenhuma relaxa: `if` por
-jogo; comandos exatos; nada falha em silêncio; o `main` só recebe o que foi medido; código novo tem teste que falha sem
-ele. **Precisa relaxar uma regra ou escolher entre jogos? Leia `docs/roles/planner.md` 5** (quando cabe, encruzilhada,
-obrigações de quem abre, quando vira pergunta ao usuário); a mitigação ganha uma linha em `docs/plan.md` 4.
+cobra-se rastro, não pureza. **Na dúvida entre exato e lento e relaxado e rápido, o rápido.** Não relaxa a seção 5,
+o zero `if` por jogo, os comandos exatos nem o `main` só com o medido. **Precisa relaxar uma regra ou escolher entre
+jogos? Leia `docs/roles/planner.md` 5** (quando cabe, encruzilhada, obrigações de quem abre, quando vira pergunta ao
+usuário); a mitigação ganha uma linha em `docs/plan.md` 4.
 
 ## 5. Contra erros difíceis de rastrear
 
@@ -133,7 +133,8 @@ obrigações de quem abre, quando vira pergunta ao usuário); a mitigação ganh
 Toda entrega de código: os harnesses que cobrem o código tocado (lendo a contagem de casos; zero casos e SIGSEGV não
 contam), `sh tools/msvc-check/run.sh <base>` com 0 achados, e `fingerprint.sh check` se tocou `shader_recompiler/`.
 Comandos, dependências, o que não compila na nuvem e o que listar na entrega: `tools/README.md`, "Cloud environment"
-e "Harness tables". Casos `[!shouldfail]` não se apagam.
+e "Harness tables". Casos `[!shouldfail]` não se apagam. **Mutantes: só os que cobrem o código tocado** (os scripts
+aceitam nomes); a bateria inteira do script só quando muda um padrão ou o contrato do header, ou o revisor pede.
 
 ## 7. Medição em casa
 
@@ -149,9 +150,8 @@ certa. Vai investigar: siga o roteiro de `docs/measurement.md` 4.
 
 ## 9. Leitura por tarefa
 
-O que ler sempre está no topo; depois, a linha da tarefa em `docs/README.md`, conferindo no código o que for usar. O
-que rodou num commit: `docs/history/validation-log.md`. Rótulo
-de seção que não está no doc citado: `docs/history/<doc>-record.md`, com o mesmo rótulo.
+O topo diz o que ler; o que for usar, confira no código. Rótulo que não está no doc citado:
+`docs/history/<doc>-record.md`.
 
 ## 10. Docs: poucos, curtos e achados
 
