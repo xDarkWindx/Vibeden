@@ -748,6 +748,7 @@ TEST_CASE("render thread PD2-E4-B3: a stamped tick is not free before the record
     CHECK(ticks.Free(0, complete));
     CHECK_FALSE(ticks.Free(1, complete));
     ticks.Publish(3); // a caught-up moment before E's stamp
+    CHECK(ticks.Free(0, complete)); // armed, cap not complete: tick 0 still free (never stamped)
     const std::uint64_t stamped = 5;
     completed = 5; // R's early submission completed tick 5
     CHECK_FALSE(ticks.Free(stamped, complete)); // packet n is not recorded: the staging stays
