@@ -211,6 +211,10 @@ public:
             gpu_memory = gpu_memory_;
         }
     }
+    /// PD2-E4-B2: the descriptor entries a draw with this pipeline acquires.
+    [[nodiscard]] u32 NumDescriptorEntries() const noexcept {
+        return num_descriptor_entries;
+    }
     /// PD-2 E4d: whether ConfigureSplitImpl takes this pipeline (no texture or image buffer descriptors).
     [[nodiscard]] bool UsesSplitBody() const noexcept {
         return draw_sides_split && split_body;

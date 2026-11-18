@@ -250,6 +250,8 @@ private:
     /// The invalidation entries: under render_thread=on the stream-write guard already caught the render thread up where
     /// it had to, so they run ahead of it (the caches they touch take their own locks); CatchUpRender otherwise.
     void CatchUpRenderUnlessGuarded();
+    /// PD2-E4-B2: counts and logs a wait for the render thread made inside E's half (must never happen).
+    void NoteWaitInsideHalf();
     /// E4d: a lent draw, counted by reason (render_thread=on).
     void NoteLend(VideoCommon::RenderView::LendReason reason);
 

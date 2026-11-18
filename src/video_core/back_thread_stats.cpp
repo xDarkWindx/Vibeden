@@ -288,7 +288,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         render.mode != RenderThread::Mode::Off || render.refused_parallel) {
         const RenderView::CheckSnapshot view = RenderView::checks.Take();
         const bool view_alarm = view.word_diffs + view.flag_diffs + view.behind_at_entry + view.out_of_range +
-                                    view.handle_misses + view.handle_diffs !=
+                                    view.handle_misses + view.handle_diffs + view.e_wait_holding_lock !=
                                 0;
         // E4 (render_thread=on): posted and lent draws, the stream-write guard and the declared read-ahead leftover.
         const std::uint64_t guard_catch_ups = RenderPages::counters.guard_catch_ups.exchange(0, std::memory_order_relaxed);

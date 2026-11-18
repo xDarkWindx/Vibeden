@@ -616,7 +616,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                 RT::front_drain_hook.function.store(
                     [](void* channel) { return static_cast<RT::Channel<>*>(channel)->WaitForAllPosted(); },
                     std::memory_order_release);
-                buffer_cache.runtime.posting = true;
+                buffer_cache.runtime.StartPosting();
                 // PD2-E4-B1: E's buffer uploads and the render thread's texture uploads share the staging pool.
                 staging_pool.Share();
                 scheduler.SetOwnerCheck([](void* self) { static_cast<RasterizerVulkan*>(self)->GateOnEngine(); }, this);
@@ -1190,17 +1190,27 @@ void RasterizerVulkan::GateOnEngine() {
     if (!render_thread->OnLender() || render_thread->OnRender()) {
         return;
     }
-    if (submit_gate.Preparing()) [[unlikely]] {
-        // PD2-E4-B3 leftover (declared, counted): E reaches the scheduler inside its half of a posted draw (a download's
-        // Finish, a compute pass); a submission from here could complete a tick this draw's detached commands use.
-        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.e_scheduler_while_preparing, 1);
-    }
     if (!render_thread->CaughtUp()) {
+        NoteWaitInsideHalf();
         (void)render_thread->WaitPlayed(render_thread->Posted());
     }
     // E's own pending buffer commands go first (E records only now, with R idle); not from inside their replay.
     if (buffer_cache.runtime.CommandsPending()) {
         buffer_cache.runtime.FlushPending(VideoCommon::BufferCommands::FlushReason::SchedulerRecord);
+    }
+}
+
+void RasterizerVulkan::NoteWaitInsideHalf() {
+    if (!submit_gate.Preparing()) {
+        return;
+    }
+    // PD2-E4-B2 alarm (must be 0): E is about to wait for the render thread inside its half of a posted draw, holding the
+    // buffer cache's mutex, which the render thread can take (query drain, fences). TryPostDraw's checks before the half
+    // (descriptor room, index conversion lent, packets grow instead of replaying) leave no known path here.
+    namespace RV = VideoCommon::RenderView;
+    if (RV::checks.e_wait_holding_lock.fetch_add(1, std::memory_order_relaxed) < 8) {
+        LOG_ERROR(Render_Vulkan, "[RenderThread] E waited for the render thread holding the buffer cache's mutex "
+                                 "(render_thread=on): a path TryPostDraw does not check before its half");
     }
 }
 
@@ -1246,6 +1256,7 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
                      });
     if (hit) {
         // A page R may still read for an earlier draw (an image, a shader, a pool): R plays everything first.
+        NoteWaitInsideHalf();
         RP::counters.guard_catch_ups.fetch_add(1, std::memory_order_relaxed);
         (void)render_thread->WaitPlayed(render_thread->Posted());
         return;
@@ -1291,6 +1302,13 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
         facts.inline_index = !draw_state.inline_index_draw_indexes.empty();
         facts.condition = !maxwell3d->ShouldExecute() || maxwell3d->HostConditionalRendering();
         facts.transform_feedback = maxwell3d->regs.transform_feedback_enabled != 0;
+        // PD2-E4-B1: the buffer side would run a compute pass (quad index conversion, the quad table, 8-bit indices the
+        // device cannot read), whose descriptor queue, descriptor pool and scheduler the render thread uses too.
+        const bool quads = draw_state.topology == Maxwell::PrimitiveTopology::Quads ||
+                           draw_state.topology == Maxwell::PrimitiveTopology::QuadStrip;
+        const bool byte_indices = is_indexed && draw_state.index_buffer.format == Maxwell::IndexFormat::UnsignedByte &&
+                                  !device.IsExtIndexTypeUint8Supported();
+        facts.index_conversion = quads || byte_indices;
     }
     if (const RV::LendReason reason = RV::Classify(facts); reason != RV::LendReason::Posted) {
         NoteLend(reason);
@@ -1324,6 +1342,13 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     }
     if (BackStats::Enabled()) {
         RV::CheckCounters::Add(RV::checks.handle_words, slot.capture.Size());
+    }
+    // PD2-E4-B2: E's half holds the buffer cache's mutex and must not wait for the render thread inside it. The descriptor
+    // queue's slice overflow is the one wait in it that is known in advance: R is caught up before the half instead
+    // (no lock held), and the overflow then finds nothing to wait for.
+    if (!guest_descriptor_queue.Fits(pipeline->NumDescriptorEntries())) [[unlikely]] {
+        RV::CheckCounters::Add(RV::checks.room_catch_ups, 1);
+        CatchUpRender();
     }
     // PD2-E4-B3: from here to the post E stamps ticks (staging, buffers) for this draw: no submission meanwhile.
     submit_gate.BeginPrepare();

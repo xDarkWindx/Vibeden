@@ -539,22 +539,30 @@ private:
 };
 
 /// PD2-E4-B2: one executor at a time for a queue of requests (GPU::Impl::TickWork's sync requests, which E, the render
-/// thread and the GPU thread may all tick): a caller that finds another one serving returns at once (the server empties
-/// the queue; what is queued after its last look is served by the next call). Completions are published in queue order.
+/// thread and the GPU thread may all tick), and no request left without a tick: a caller that finds the server busy
+/// returns, and the server, after it lets go, looks at the queue again and serves once more if a request came. Dekker on
+/// two sequentially consistent atomics: the requester stores its "pending" before it tries the server; the server
+/// releases before it loads "pending"; one of them sees the other. Completions follow the queue's order.
 class ExclusiveServer {
 public:
-    template <class Serve>
-    bool TryServe(Serve&& serve) {
-        std::unique_lock<std::mutex> lock{serving, std::try_to_lock};
-        if (!lock.owns_lock()) {
-            return false;
+    /// `serve()` empties the queue; `pending()` loads the requests' flag (sequentially consistent, set by the requester
+    /// before its tick).
+    template <class Serve, class Pending>
+    void ServeUntilEmpty(Serve&& serve, Pending&& pending) {
+        for (;;) {
+            if (busy.exchange(true, std::memory_order_seq_cst)) {
+                return; // the server serves it, now or after it lets go
+            }
+            serve();
+            busy.store(false, std::memory_order_seq_cst);
+            if (!pending()) {
+                return;
+            }
         }
-        serve();
-        return true;
     }
 
 private:
-    std::mutex serving;
+    std::atomic<bool> busy{false};
 };
 
 /// PD2-E4-B3: E stamps staging and buffers with the scheduler's current tick while it prepares a posted draw; the render

@@ -276,8 +276,13 @@ public:
     /// moved into `out`; ReplayDetached records them on the render thread at the draw's place (scheduler only: no state
     /// of this runtime is touched but the executor's).
     bool DetachDrawCommands(VideoCommon::BufferCommands::Packet& out);
-    /// Set once by the rasterizer under render_thread=on (before any draw): Arm and Disarm leave the scheduler alone.
+    /// Set once by the rasterizer under render_thread=on (before any draw): Arm and Disarm leave the scheduler alone,
+    /// and a full packet grows instead of being replayed from E's half (PD2-E4-B2).
     bool posting{};
+    void StartPosting() {
+        posting = true;
+        command_stager.SetGrowOnly(true);
+    }
     /// Whether a staged packet waits for its replay (the render thread's gate on E flushes it after a catch-up).
     [[nodiscard]] bool CommandsPending() const noexcept {
         return command_stager.Pending();

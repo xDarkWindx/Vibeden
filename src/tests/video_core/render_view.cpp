@@ -242,10 +242,11 @@ TEST_CASE("render view lend reasons: the first that applies, in order; posted on
         V::LendReason reason;
     };
     // From the last reason to the first: each one set on top of the later ones wins.
-    const std::array<Step, 14> steps{{
+    const std::array<Step, 15> steps{{
         {[](V::DrawFacts& d) { d.guest_read = true; }, V::LendReason::GuestRead},
         {[](V::DrawFacts& d) { d.transform_feedback = true; }, V::LendReason::TransformFeedback},
         {[](V::DrawFacts& d) { d.condition = true; }, V::LendReason::Condition},
+        {[](V::DrawFacts& d) { d.index_conversion = true; }, V::LendReason::IndexConversion},
         {[](V::DrawFacts& d) { d.handle_tables = true; }, V::LendReason::HandleTables},
         {[](V::DrawFacts& d) { d.texel_buffers = true; }, V::LendReason::TexelBuffers},
         {[](V::DrawFacts& d) { d.mesh = true; }, V::LendReason::Mesh},
@@ -696,8 +697,8 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     counters.played_failed = 0;
     const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 1, 2.0);
     CHECK(line == "; posting (E4): draws posted 300/s, lent by reason: indirect 10/s, pipeline not ready 2/s; stream "
-                  "writes: caught R up 50/s, ahead of R 1000/s; R submissions held 1/s, E at the scheduler while preparing 0/s; "
-                  "posted draws not drawn 0/s; read "
+                  "writes: caught R up 50/s, ahead of R 1000/s; R submissions held 1/s; caught R up for descriptor room 0/s; E "
+                  "waited for R holding a cache lock (must be 0, process) 0; posted draws not drawn 0/s; read "
                   "ahead (declared leftover, process) 3, pool pages unmapped when guarded (process) 1; handle misses 0");
     CHECK(V::FormatPosting(counters.Take(), 0, 0, 0, 0, 2.0).find("lent by reason: none") != std::string::npos);
 }

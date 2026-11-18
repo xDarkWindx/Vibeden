@@ -880,3 +880,22 @@ TEST_CASE("buffer commands PD2-E1-D2: an End whose replay throws closes the scop
     CHECK(scheduler.recorded.Log().size() > before);
     CHECK_FALSE(runtime.stager.Pending());
 }
+
+TEST_CASE("buffer commands PD2-E4-B2: a grow-only stager never replays from inside a draw; its packet grows", "[buffer-commands]") {
+    FakeScheduler scheduler;
+    Runtime runtime{scheduler, B::Mode::Staged};
+    runtime.stager.SetGrowOnly(true);
+    runtime.Begin();
+    std::size_t staged = 0;
+    while (!runtime.stager.GetPacket().Full()) {
+        runtime.Site(Sample(B::Kind::CopyInOrder, staged + 1));
+        ++staged;
+    }
+    runtime.Site(Sample(B::Kind::FillWhole, 999)); // past full: grows, nothing reaches the scheduler
+    ++staged;
+    CHECK(scheduler.recorded.Log().empty());
+    CHECK(scheduler.gate_reasons.empty());
+    B::Packet out;
+    CHECK(runtime.stager.Detach(out, runtime.executor));
+    CHECK(out.Commands().size() == staged);
+}

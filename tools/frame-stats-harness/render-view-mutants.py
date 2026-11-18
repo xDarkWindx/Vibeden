@@ -46,6 +46,8 @@ MUTATIONS = {
                                    "\"; read ahead (declared leftover, process) \" + std::to_string(0 * read_ahead)"),
     "posting-line-no-pool-unmapped": ("std::to_string(pool_unmapped) + \"; handle misses \"",
                                       "std::to_string(0 * pool_unmapped) + \"; handle misses \""),
+    "classify-index-conversion-ignored": ("    if (f.index_conversion) {\n        return LendReason::IndexConversion;",
+                                          "    if (false && f.index_conversion) {\n        return LendReason::IndexConversion;"),
     # The view.
     "apply-flags-not-masked": ("flags = flags | (delta.raised & owners.Forwarded());", "flags = flags | (delta.raised & (owners.Forwarded() | delta.raised));"),
     "apply-words-skipped": ("            words[delta.pairs[i].index] = delta.pairs[i].value;", "            (void)i;"),

@@ -69,8 +69,8 @@ MUTATIONS = {
     "shared-guard-no-lock": ("return shared ? std::unique_lock<std::mutex>{mutex} : std::unique_lock<std::mutex>{};",
                              "return std::unique_lock<std::mutex>{};"),
     # PD2-E4-B2: one server at a time.
-    "server-not-exclusive": ("std::unique_lock<std::mutex> lock{serving, std::try_to_lock};\n        if (!lock.owns_lock()) {",
-                             "std::unique_lock<std::mutex> lock{serving, std::defer_lock};\n        if (false) {"),
+    "server-not-exclusive": ("            if (busy.exchange(true, std::memory_order_seq_cst)) {", "            if (false) {"),
+    "server-no-recheck": ("            if (!pending()) {\n                return;\n            }", "            if (true || !pending()) {\n                return;\n            }"),
     # PD2-E4-B3: the submit gate.
     "gate-submit-ignores-preparing": ("        submitting.store(true, std::memory_order_seq_cst);\n        if (preparing.load(std::memory_order_seq_cst)) {",
                                       "        submitting.store(true, std::memory_order_seq_cst);\n        if (false && preparing.load(std::memory_order_seq_cst)) {"),

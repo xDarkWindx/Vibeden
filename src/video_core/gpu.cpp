@@ -277,7 +277,8 @@ struct GPU::Impl {
         const u64 fence = ++last_sync_fence;
         sync_requests.emplace_back(std::forward<Func>(action));
         // V3.1 item 2: set under the lock, with the request already queued (see TickWork).
-        has_sync_requests.store(true, std::memory_order_release);
+        // PD2-E4-B2: sequentially consistent, before the tick that serves it (ExclusiveServer::ServeUntilEmpty).
+        has_sync_requests.store(true, std::memory_order_seq_cst);
         return fence;
     }
 
@@ -315,9 +316,10 @@ struct GPU::Impl {
         if (!has_sync_requests.load(std::memory_order_acquire)) {
             return;
         }
-        // docs/draw-path-plan.md 29.7 (PD2-E4-B2): one thread serves at a time, so that the completions (the fence count)
-        // follow the queue's order even when several threads tick; a thread that finds the server busy goes on.
-        (void)sync_server.TryServe([this] {
+        // docs/draw-path-plan.md 29.9 (PD2-E4-B2): one thread serves at a time, so that the completions (the fence count)
+        // follow the queue's order even when several threads tick; a thread that finds the server busy goes on, and the
+        // server looks at the queue again after it lets go, so no request waits for a later tick.
+        sync_server.ServeUntilEmpty([this] {
             std::unique_lock lck{sync_request_mutex};
             while (!sync_requests.empty()) {
                 auto request = std::move(sync_requests.front());
@@ -330,7 +332,8 @@ struct GPU::Impl {
             }
             // Under the lock with the queue empty: no request can be queued between the loop's last check and this store.
             has_sync_requests.store(false, std::memory_order_relaxed);
-        });
+        },
+        [this] { return has_sync_requests.load(std::memory_order_seq_cst); });
     }
 
     [[nodiscard]] u64 GetTicks() const {

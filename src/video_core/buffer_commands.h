@@ -700,6 +700,11 @@ public:
     [[nodiscard]] Mode GetMode() const noexcept {
         return mode;
     }
+    /// PD2-E4-B2 (render_thread=on): a full packet grows instead of being replayed (a replay from E's half would reach the
+    /// scheduler, and wait for the render thread, while E holds the buffer cache's mutex). Counted as packet grows.
+    void SetGrowOnly(bool grow) noexcept {
+        grow_only = grow;
+    }
     /// The test of every staged site: true only inside a draw scope of a staged or verify runtime.
     [[nodiscard]] bool Open() const noexcept {
         return open;
@@ -721,7 +726,7 @@ public:
     template <class Call, class Executor>
     ReplayResult Stage(Call&& call, Executor& executor) {
         ReplayResult result;
-        if (packet.Full()) {
+        if (packet.Full() && !grow_only) {
             result = Flush(FlushReason::Full, executor);
         }
         if (packet.Empty()) {
@@ -845,6 +850,7 @@ private:
     bool staged_in_scope{};
     std::uint64_t grows_seen{};
     bool replaying{};
+    bool grow_only{};
     Packet packet;
     Describer direct_log;
     Describer replay_log;

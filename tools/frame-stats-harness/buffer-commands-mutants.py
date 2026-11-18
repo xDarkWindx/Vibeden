@@ -25,6 +25,8 @@ TEST = ROOT / "src/tests/video_core/buffer_commands.cpp"
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
+    # PD2-E4-B2: a grow-only stager never replays a full packet from inside a draw.
+    "grow-only-ignored": ("if (packet.Full() && !grow_only) {", "if (packet.Full()) {"),
     # PD2-E1-D2: End closes the scope before its replay.
     "end-closes-after-replay": ("        open = false;\n        ReplayResult result = Replay(executor);",
                                 "        ReplayResult result = Replay(executor);\n        open = false;"),

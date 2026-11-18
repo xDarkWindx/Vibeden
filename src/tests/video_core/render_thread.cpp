@@ -492,67 +492,100 @@ TEST_CASE("render thread PD2-E4-B1: a shared pool is taken under its mutex by E 
     CHECK(pool.count == std::uint64_t{2} * kEach); // no request lost to the other thread
 }
 
-TEST_CASE("render thread PD2-E4-B2: sync requests served by one thread at a time complete in queue order", "[render-thread]") {
-    // GPU::Impl::TickWork's shape: a queue under its mutex, a fence counting completions, several threads ticking.
+TEST_CASE("render thread PD2-E4-B2: one server at a time, completions in order, and no request left for a later tick",
+          "[render-thread]") {
+    // GPU::Impl::TickWork's shape: requesters queue under the mutex, set the flag (sequentially consistent) and tick once;
+    // no other tick comes. Every request must be served by those ticks, in queue order.
     R::ExclusiveServer server;
     std::mutex queue_mutex;
-    std::deque<std::uint64_t> queue; // each request is its index
+    std::deque<std::uint64_t> queue;
+    std::atomic<bool> pending{false};
+    std::uint64_t next_request = 0; // under queue_mutex
     std::atomic<std::uint64_t> fence{0};
     std::atomic<std::uint64_t> out_of_order{0};
-    constexpr std::uint64_t kRequests = 20000;
-    for (std::uint64_t i = 0; i < kRequests; ++i) {
-        queue.push_back(i);
-    }
     const auto tick = [&] {
-        (void)server.TryServe([&] {
-            std::unique_lock lock{queue_mutex};
-            while (!queue.empty()) {
-                const std::uint64_t request = queue.front();
-                queue.pop_front();
-                lock.unlock();
-                // The request runs with every earlier one completed (its index is the fence), then completes.
-                if (fence.load(std::memory_order_acquire) != request) {
-                    out_of_order.fetch_add(1, std::memory_order_relaxed);
-                }
-                fence.fetch_add(1, std::memory_order_release);
-                lock.lock();
-            }
-        });
-    };
-    std::atomic<bool> stop{false};
-    std::thread other([&] {
-        while (!stop.load(std::memory_order_relaxed)) {
-            tick();
+        if (!pending.load(std::memory_order_acquire)) {
+            return;
         }
-    });
-    while (fence.load(std::memory_order_acquire) < kRequests) {
-        tick();
-    }
-    stop.store(true);
-    other.join();
-    CHECK(fence.load() == kRequests);
-    CHECK(out_of_order.load() == 0);
-    // A call that finds the server busy returns without serving.
-    std::atomic<bool> inside{false};
-    std::atomic<bool> release{false};
-    std::thread holder([&] {
-        (void)server.TryServe([&] {
-            inside.store(true);
-            while (!release.load()) {
-                std::this_thread::yield();
+        server.ServeUntilEmpty(
+            [&] {
+                std::unique_lock lock{queue_mutex};
+                while (!queue.empty()) {
+                    const std::uint64_t request = queue.front();
+                    queue.pop_front();
+                    lock.unlock();
+                    if (fence.load(std::memory_order_acquire) != request) {
+                        out_of_order.fetch_add(1, std::memory_order_relaxed);
+                    }
+                    std::this_thread::yield();
+                    fence.fetch_add(1, std::memory_order_release);
+                    lock.lock();
+                }
+                pending.store(false, std::memory_order_relaxed);
+                lock.unlock();
+                // The window the reviewer's probe hit: the queue looked empty, the server is not let go yet.
+                for (int i = 0; i < 4; ++i) {
+                    std::this_thread::yield();
+                }
+            },
+            [&] { return pending.load(std::memory_order_seq_cst); });
+    };
+    constexpr int kThreads = 4;
+    constexpr int kEach = 3000;
+    std::vector<std::thread> requesters;
+    for (int t = 0; t < kThreads; ++t) {
+        requesters.emplace_back([&] {
+            for (int i = 0; i < kEach; ++i) {
+                {
+                    std::scoped_lock lock{queue_mutex};
+                    queue.push_back(next_request++);
+                    pending.store(true, std::memory_order_seq_cst);
+                }
+                tick(); // the request's only tick
             }
         });
+    }
+    for (auto& thread : requesters) {
+        thread.join();
+    }
+    CHECK(fence.load() == std::uint64_t{kThreads} * kEach); // nothing left waiting for a tick that never comes
+    CHECK(out_of_order.load() == 0);
+    CHECK(queue.empty());
+
+    // The window itself, step by step: the server found the queue empty and has not let go; a request comes and its
+    // only tick finds the server busy. The server must serve it before it returns.
+    R::ExclusiveServer window_server;
+    std::atomic<int> step{0};
+    std::atomic<bool> window_pending{false};
+    int served = 0;
+    bool second_request = false;
+    std::thread server_thread([&] {
+        window_server.ServeUntilEmpty(
+            [&] {
+                if (second_request) {
+                    ++served; // the request that came in the window
+                    window_pending.store(false);
+                    return;
+                }
+                window_pending.store(false);
+                step.store(1); // queue empty, server still held
+                while (step.load() != 2) {
+                    std::this_thread::yield();
+                }
+            },
+            [&] { return window_pending.load(std::memory_order_seq_cst); });
     });
-    while (!inside.load()) {
+    while (step.load() != 1) {
         std::this_thread::yield();
     }
-    bool ran = false;
-    CHECK_FALSE(server.TryServe([&] { ran = true; }));
-    CHECK_FALSE(ran);
-    release.store(true);
-    holder.join();
-    CHECK(server.TryServe([&] { ran = true; }));
-    CHECK(ran);
+    second_request = true;
+    window_pending.store(true, std::memory_order_seq_cst);
+    bool ticked = false;
+    window_server.ServeUntilEmpty([&] { ticked = true; }, [] { return false; }); // finds the server busy
+    CHECK_FALSE(ticked);
+    step.store(2);
+    server_thread.join();
+    CHECK(served == 1);
 }
 
 TEST_CASE("render thread PD2-E4-B3: no submission between E's stamp and the post; a held one waits for E", "[render-thread]") {

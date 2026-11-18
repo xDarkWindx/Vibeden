@@ -106,6 +106,12 @@ public:
     void TickFrame();
     void Acquire(Scheduler& scheduler, size_t required_entries = 0,
                  bool use_descriptor_buffer_ = false);
+    /// docs/draw-path-plan.md 29.9 (PD2-E4-B2): whether an Acquire of `required_entries` stays inside the frame's slice (no
+    /// wait for the worker, no reallocation of the payload posted draws point into).
+    [[nodiscard]] bool Fits(size_t required_entries) const noexcept {
+        const size_t reserve = required_entries > 0 ? required_entries : 0x400;
+        return static_cast<size_t>(payload_cursor - payload_start) + reserve < frame_payload_size;
+    }
 
     const DescriptorUpdateEntry* UpdateData() const noexcept {
         return upload_start;

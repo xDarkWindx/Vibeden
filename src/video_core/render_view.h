@@ -356,6 +356,7 @@ enum class LendReason : std::uint8_t {
     Mesh,             ///< a task or mesh pipeline
     TexelBuffers,     ///< texture or image buffer descriptors (the buffer cache fills them while it binds)
     HandleTables,     ///< a handle path E does not capture (constant buffer array block, buffer-backed table or record)
+    IndexConversion,  ///< quads or 8-bit indices without device support: E would run a compute pass (PD2-E4-B1)
     Condition,        ///< conditional rendering E's engine decides (not Always)
     TransformFeedback,///< transform feedback on (the buffer side's state)
     GuestRead,        ///< the texture side would read guest memory E may write ahead (see the E4 note in the plan)
@@ -387,6 +388,8 @@ enum class LendReason : std::uint8_t {
         return "texel buffers";
     case LendReason::HandleTables:
         return "handle tables";
+    case LendReason::IndexConversion:
+        return "index conversion";
     case LendReason::Condition:
         return "condition";
     case LendReason::TransformFeedback:
@@ -414,6 +417,7 @@ struct DrawFacts {
     bool mesh{};
     bool texel_buffers{};
     bool handle_tables{};
+    bool index_conversion{};
     bool condition{};
     bool transform_feedback{};
     bool guest_read{};
@@ -445,6 +449,9 @@ struct DrawFacts {
     }
     if (f.handle_tables) {
         return LendReason::HandleTables;
+    }
+    if (f.index_conversion) {
+        return LendReason::IndexConversion;
     }
     if (f.condition) {
         return LendReason::Condition;
@@ -655,7 +662,8 @@ struct CheckSnapshot {
     std::array<std::uint64_t, static_cast<std::size_t>(LendReason::Count)> lends{}; ///< draws lent, by reason
     std::uint64_t played_failed{};   ///< posted draws R could not configure (not drawn; logged)
     std::uint64_t flushes_held{};    ///< R's periodic submissions held while E prepared or R was behind
-    std::uint64_t e_scheduler_while_preparing{}; ///< PD2-E4-B3 leftover: E reached the scheduler inside its half
+    std::uint64_t e_wait_holding_lock{}; ///< PD2-E4-B2 alarm: E waited for R inside its half (buffer mutex held)
+    std::uint64_t room_catch_ups{};      ///< PD2-E4-B2: E caught R up before its half for descriptor room
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
@@ -664,7 +672,7 @@ struct CheckCounters {
         handle_diffs{};
     std::atomic<std::uint64_t> compared{}, seeds{}, resyncs{}, pairs{}, handle_words{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> forecast{};
-    std::atomic<std::uint64_t> posted{}, played_failed{}, flushes_held{}, e_scheduler_while_preparing{};
+    std::atomic<std::uint64_t> posted{}, played_failed{}, flushes_held{}, e_wait_holding_lock{}, room_catch_ups{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> lends{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
@@ -692,7 +700,8 @@ struct CheckCounters {
         s.posted = take(posted);
         s.played_failed = take(played_failed);
         s.flushes_held = take(flushes_held);
-        s.e_scheduler_while_preparing = take(e_scheduler_while_preparing);
+        s.e_wait_holding_lock = e_wait_holding_lock.load(std::memory_order_relaxed);
+        s.room_catch_ups = take(room_catch_ups);
         return s;
     }
 };
@@ -742,8 +751,9 @@ inline CheckCounters checks;
         line += " none";
     }
     line += "; stream writes: caught R up " + per_second(guard_catch_ups) + ", ahead of R " + per_second(run_ahead_writes) +
-            "; R submissions held " + per_second(c.flushes_held) + ", E at the scheduler while preparing " +
-            per_second(c.e_scheduler_while_preparing) + "; posted draws not drawn " +
+            "; R submissions held " + per_second(c.flushes_held) + "; caught R up for descriptor room " +
+            per_second(c.room_catch_ups) + "; E waited for R holding a cache lock (must be 0, process) " +
+            std::to_string(c.e_wait_holding_lock) + "; posted draws not drawn " +
             per_second(c.played_failed) + "; read ahead (declared leftover, process) " + std::to_string(read_ahead) +
             ", pool pages unmapped when guarded (process) " + std::to_string(pool_unmapped) + "; handle misses " +
             std::to_string(c.handle_misses);
