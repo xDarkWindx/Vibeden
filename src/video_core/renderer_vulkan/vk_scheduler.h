@@ -17,6 +17,7 @@
 #include <queue>
 
 #include "common/alignment.h"
+#include "common/assert.h"
 #include "common/common_types.h"
 #include "video_core/render_thread.h"
 #include "common/polyfill_thread.h"
@@ -198,6 +199,11 @@ public:
         ++record_serial;
         // docs/draw-path-plan.md 24 (PD-0): the record count per side of the draw.
         VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedRecord);
+        if (capped_ticks != nullptr && !chunk) [[unlikely]] {
+            // render_thread=on: another thread is between DispatchWork's push and its new chunk. Loud, not a null read.
+            NoteSchedulerShared("recorded while another thread dispatched the chunk");
+            UNREACHABLE_MSG("Vulkan scheduler entered by two threads at once (render_thread=on)");
+        }
         if (chunk->Record(command)) {
             return;
         }
@@ -257,7 +263,10 @@ public:
         capped_catch_up = catch_up;
         capped_context = context;
     }
-    /// The calling thread is E: its waits for a tick past the cap catch the render thread up first.
+    /// The calling thread is E or the render thread (the two that record under render_thread=on): its waits for a tick
+    /// past the cap first let it move the cap, then cover the cap. Every other thread (the fence thread, presentation)
+    /// waits for its own tick only: it frees nothing E stamped, and raising its tick to the cap made it Flush the open
+    /// tick while E records (a moved-out chunk, null, under E's Record).
     static void MarkCappedThread() noexcept {
         capped_thread = true;
     }
@@ -270,7 +279,7 @@ public:
     /// Waits for the given GPU tick, optionally pacing frames.
     void Wait(u64 tick, double target_fps = 0.0) {
         DRAW_SIDE_BACK_ONLY(Scheduler, Wait(tick, target_fps));
-        if (capped_ticks != nullptr && tick > 0) [[unlikely]] {
+        if (capped_ticks != nullptr && capped_thread && tick > 0) [[unlikely]] {
             // PD2-E4-B3 (third round): a wait for a tick at or past the cap must leave its caller able to free what it
             // waited for: the hook moves the cap where the calling thread can (E: the render thread caught up and a cap
             // published, unless E prepares a draw; R in a lent packet: published, E is parked; the alarm otherwise), then
@@ -547,6 +556,10 @@ private:
     void (*capped_catch_up)(void*){};
     void* capped_context{};
     static inline thread_local bool capped_thread{false};
+    /// render_thread=on: the thread inside DispatchWork (one at a time), and the violations seen (process).
+    std::atomic<const void*> dispatching{nullptr};
+    static inline std::atomic<u64> shared_violations{0};
+    static void NoteSchedulerShared(const char* what);
 
     /// Policy draw_shortcuts, read once by the constructor.
     bool draw_shortcuts_on = false;

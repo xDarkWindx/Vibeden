@@ -1109,6 +1109,7 @@ void RasterizerVulkan::LendDraw(Body&& draw) {
         auto viewed = [this, &draw] {
             // PD2-E4-B3: R runs a lent body: a wait inside it may publish the cap (RenderCap).
             const VideoCommon::RenderThread::RenderCap::LentBody lent_body;
+            Scheduler::MarkCappedThread();
             Tegra::Engines::Maxwell3D* const before = RenderHalves::view_engine;
             RenderHalves::view_engine = render_view->engine;
             SCOPE_EXIT {
@@ -1512,6 +1513,7 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
     namespace RP = VideoCommon::RenderPages;
     auto& v = *render_view;
     Tegra::Engines::Maxwell3D& engine = *v.engine;
+    Scheduler::MarkCappedThread(); // the render thread records: its waits follow the cap
     ApplyViewUpdate(slot.update, engine);
     RP::playing_packet = slot.number;
     Tegra::Engines::Maxwell3D* const view_before = RenderHalves::view_engine;

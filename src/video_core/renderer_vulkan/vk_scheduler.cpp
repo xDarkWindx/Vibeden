@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <bit>
 #include <map>
 #include <cstdlib>
 #include <chrono>
@@ -17,6 +18,8 @@
 #include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 
+#include "common/logging.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/thread.h"
 #include "core/policy_registry.h"
@@ -105,9 +108,30 @@ void Scheduler::WaitWorker() {
     std::scoped_lock el{execution_mutex};
 }
 
+void Scheduler::NoteSchedulerShared(const char* what) {
+    const u64 count = shared_violations.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (count <= 8 || std::has_single_bit(count)) {
+        LOG_CRITICAL(Render_Vulkan, "[RenderThread] scheduler entered by two threads at once: {} ({} so far)", what,
+                     count);
+    }
+}
+
 void Scheduler::DispatchWork() {
     DRAW_SIDE_BACK_ONLY(Scheduler, DispatchWork());
     SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerSubmit);
+    // render_thread=on: one dispatching thread at a time (the chunk is null between the push and AcquireNewChunk).
+    const void* const self = &capped_thread;
+    const bool owner_check = capped_ticks != nullptr;
+    if (owner_check) [[unlikely]] {
+        if (dispatching.exchange(self, std::memory_order_acq_rel) != nullptr) {
+            NoteSchedulerShared("two threads in DispatchWork");
+        }
+    }
+    SCOPE_EXIT {
+        if (owner_check) [[unlikely]] {
+            dispatching.store(nullptr, std::memory_order_release);
+        }
+    };
     if (chunk && !chunk->Empty()) {
         // Waking the worker is a system call: skip it while the worker is still busy, it pops
         // the queue before waiting again. (Eglantine a99484f3.)
