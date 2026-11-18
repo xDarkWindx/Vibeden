@@ -3249,6 +3249,12 @@ public:
     /// The register fields the HLE macros (macro.cpp) write directly, outside the funnel: noted into written_words before
     /// and after an HLE macro runs (its draws happen inside it and a packet sends the words' values at the packet).
     void NoteHleMacroFields();
+    /// PD2-E3-B1: true while an HLE program of macro.cpp runs (set around it by the macro engine): every packet made then
+    /// notes NoteHleMacroFields again, since the program assigns its fields directly between the draws it makes.
+    bool hle_writing{};
+    /// A register word written outside ProcessDirtyRegisters (the firmware call stub, the macro bind pointer, a backend
+    /// adjustment): noted for the render thread's view. One test of a null pointer without it.
+    void NoteDirectWrite(u32 method);
 
     DrawManager draw_manager;
 

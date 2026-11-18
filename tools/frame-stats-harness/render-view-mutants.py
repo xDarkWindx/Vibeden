@@ -32,6 +32,9 @@ MUTATIONS = {
     "pack-overflow-off-by-one": ("out.overflow = written.Count() > MaxPairs;", "out.overflow = written.Count() >= MaxPairs;"),
     "pack-seed-ignored": ("out.seed = seed || out.overflow;", "out.seed = (seed && false) || out.overflow;"),
     "pack-not-cleared": ("    out.seed = seed || out.overflow;\n    written.Clear();", "    out.seed = seed || out.overflow;"),
+    # PD2-E3-B1: a running HLE program's fields re-noted at each of its draws.
+    "pack-at-draw-ignores-open-writer": ("    if (open_writer) {\n        note_open_writer(written);",
+                                         "    if (false && open_writer) {\n        note_open_writer(written);"),
     # The view.
     "apply-flags-not-masked": ("flags = flags | (delta.raised & owners.Forwarded());", "flags = flags | (delta.raised & (owners.Forwarded() | delta.raised));"),
     "apply-words-skipped": ("            words[delta.pairs[i].index] = delta.pairs[i].value;", "            (void)i;"),

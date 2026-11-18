@@ -239,6 +239,19 @@ void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Tabl
     return moved;
 }
 
+/// E, at each packet (PD2-E3-B1): the delta, with the words of a producer that writes registers outside the funnel and is
+/// still running re-noted first (an HLE program draws several times and assigns its fields directly between the draws: a
+/// note made only when it starts would be consumed by its first draw). `note_open_writer(written)` notes that producer's
+/// field set; it is called only while `open_writer` holds.
+template <std::size_t Words, std::size_t MaxPairs, std::size_t Tables, class Table, class NoteFields>
+void PackAtDraw(WrittenWords<Words>& written, const Word* words, const std::array<Table, Tables>& tables, bool seed,
+                bool open_writer, NoteFields&& note_open_writer, Delta<MaxPairs>& out) {
+    if (open_writer) {
+        note_open_writer(written);
+    }
+    Pack(written, words, tables, seed, out);
+}
+
 /// Where a view and the engine first differ.
 struct WordDiff {
     std::uint32_t count{};

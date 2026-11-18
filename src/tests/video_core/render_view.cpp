@@ -590,3 +590,45 @@ TEST_CASE("render view handle capture: sealed lookup by address, first value of 
     CHECK(capture.Size() == 0);
     CHECK_FALSE(capture.Find(0x100, value));
 }
+
+TEST_CASE("render view PD2-E3-B1: an HLE program's direct writes reach each of its draws; direct producers are noted",
+          "[render-view]") {
+    // The program notes its field set at entry, then assigns the base directly before each of its two draws (as
+    // HLE_MultiDrawIndexedIndirectCount::Fallback does), without the funnel.
+    const Tables tables = MakeTables();
+    const V::FlagOwnership owners = MakeOwners();
+    constexpr std::uint32_t kBase = 17; // the program's field
+    std::array<V::Word, kWords> engine{};
+    V::WrittenWords<kWords> written;
+    V::View<kWords> view;
+    view.SeedWords(engine.data());
+    V::Delta<kPairs> delta;
+    const auto note_fields = [&](V::WrittenWords<kWords>& w) { w.Note(kBase); };
+    note_fields(written); // at the program's entry
+    bool open = true;
+    for (const V::Word base : {V::Word{100}, V::Word{200}}) {
+        engine[kBase] = base; // direct assignment, no note
+        V::PackAtDraw(written, engine.data(), tables, false, open, note_fields, delta);
+        view.Apply(delta, owners);
+        INFO("base " << base);
+        CHECK(view.Read(kBase) == base);
+    }
+    open = false;
+    engine[kBase] = 0; // the program resets it at its exit, then notes again (macro.cpp's exit note)
+    note_fields(written);
+    V::PackAtDraw(written, engine.data(), tables, false, open, note_fields, delta);
+    view.Apply(delta, owners);
+    CHECK(view.Read(kBase) == 0);
+    // Out of a program nothing is re-noted: a field nobody wrote is not sent.
+    V::PackAtDraw(written, engine.data(), tables, false, open, note_fields, delta);
+    CHECK(delta.count == 0);
+    // The other producers (the firmware call stub, the macro bind pointer, the backend's logic op adjustment) note the
+    // word they write, as Maxwell3D::NoteDirectWrite does: the next packet carries it.
+    for (const std::uint32_t word : {std::uint32_t{0}, std::uint32_t{120}, std::uint32_t{250}}) {
+        engine[word] = word + 1;
+        written.Note(word);
+    }
+    V::PackAtDraw(written, engine.data(), tables, false, open, note_fields, delta);
+    view.Apply(delta, owners);
+    CHECK(view.CompareWords(engine.data()).count == 0);
+}

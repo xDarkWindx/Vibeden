@@ -1394,9 +1394,11 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                                 !std::holds_alternative<std::unique_ptr<DynamicCachedMacro>>(cached);
         if (hle_writes) [[unlikely]] {
             maxwell3d.NoteHleMacroFields();
+            maxwell3d.hle_writing = true; // every packet made inside notes the fields again (PD2-E3-B1)
         }
         SCOPE_EXIT {
             if (hle_writes) [[unlikely]] {
+                maxwell3d.hle_writing = false;
                 maxwell3d.NoteHleMacroFields();
             }
         };

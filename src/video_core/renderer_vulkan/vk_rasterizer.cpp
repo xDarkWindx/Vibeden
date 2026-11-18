@@ -978,8 +978,10 @@ void RasterizerVulkan::PackRenderView() {
         v.written.Clear();
         v.need_seed = true;
     }
-    VideoCommon::RenderView::Pack(v.written, maxwell3d->regs.reg_array.data(), maxwell3d->dirty.tables, v.need_seed,
-                                  v.delta);
+    // PD2-E3-B1: inside an HLE program the fields it assigns directly are noted again at each of its draws.
+    VideoCommon::RenderView::PackAtDraw(
+        v.written, maxwell3d->regs.reg_array.data(), maxwell3d->dirty.tables, v.need_seed, maxwell3d->hle_writing,
+        [this](auto&) { maxwell3d->NoteHleMacroFields(); }, v.delta);
     v.need_seed = false;
 }
 
@@ -2676,6 +2678,8 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
             );
             if (regs.logic_op.enable) {
                 regs.logic_op.enable = static_cast<u32>(!has_float);
+                // A write outside the engine's funnel: the render thread's view takes it (PD2-E3-B1).
+                maxwell3d->NoteDirectWrite(MAXWELL3D_REG_INDEX(logic_op.enable));
             }
         }
         UpdateLogicOpEnable(regs);

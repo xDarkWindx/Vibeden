@@ -457,6 +457,12 @@ void Maxwell3D::ApplyQuietMacroWrite(u32 method, u32 value) {
     ProcessDirtyRegisters(method, ProcessShadowRam(method, value));
 }
 
+void Maxwell3D::NoteDirectWrite(u32 method) {
+    if (written_words != nullptr) [[unlikely]] {
+        written_words->Note(method);
+    }
+}
+
 void Maxwell3D::NoteHleMacroFields() {
     if (written_words == nullptr) {
         return;
@@ -550,6 +556,7 @@ void Maxwell3D::ProcessMethodCall(u32 method, u32 argument, u32 nonshadow_argume
     case MAXWELL3D_REG_INDEX(load_mme.start_address):
         if (front_macros) {
             ++regs.load_mme.start_address_ptr;
+            NoteDirectWrite(MAXWELL3D_REG_INDEX(load_mme.start_address_ptr));
             return;
         }
         return ProcessMacroBind(argument);
@@ -704,6 +711,7 @@ void Maxwell3D::ProcessMacroBind(u32 data) {
     // against a 0x80 entry table); writing it would run past the table, so drop it.
     const std::span<u32> positions{GetNativeMacroPositions()};
     const u32 index{regs.load_mme.start_address_ptr++};
+    NoteDirectWrite(MAXWELL3D_REG_INDEX(load_mme.start_address_ptr));
     if (index >= positions.size()) {
         static std::atomic<u32> rejected{};
         if (rejected.fetch_add(1) < 8) {
@@ -721,6 +729,7 @@ void Maxwell3D::ProcessFirmwareCall4() {
     // Firmware call 4 is a blob that changes some registers depending on its parameters.
     // These registers don't affect emulation and so are stubbed by setting 0xd00 to 1.
     regs.shadow_scratch[0] = 1;
+    NoteDirectWrite(MAXWELL3D_REG_INDEX(shadow_scratch));
 }
 
 void Maxwell3D::StampQueryResult(Core::System& system, u64 payload, bool long_query) {
