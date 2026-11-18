@@ -617,3 +617,27 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 - **Rodou:** frame-stats 324 ×3 com TSan (20 mil pacotes, exclusão, parada com pendentes, exceção), policy 93 ×6,
   back-stats 34 ×6; mutantes 18+4+5 mortos; msvc-check 0 achados. O teste de estresse achou uma perda de despertar
   no anel (corrigida). **Não rodou:** build real, jogo; os 11 pontos reais de identidade só pelo gabarito puro.
+
+### 29.4 E3 entregue; a E4 parou numa lacuna e segue como modo relaxado sob política (planejador, 2026-11-18; `b99d7706`..`b6678296`; padrão `off`; não rodou em jogo)
+
+- **E3:** `render_view.h` (visão de registradores da render, deltas por palavra escrita, motivos de empréstimo,
+  `PacketTicks`, `PostedEntries`); `render_thread=verify` mantém a visão e a compara com a engine em cada draw
+  emprestado (3.584 palavras e as flags da render; tem de dar 0). Todo draw continua emprestado.
+- **Entradas do rasterizador que tocam o que é da render** (clear, dispatch, queries, flushes, invalidações, fences,
+  quadro): começam por `CatchUpRender`, antes de qualquer trava, em vez de emprestar. Na E3 nunca espera (contado).
+- **Previsão da E4 por draw** (`ForecastDraw`, só em `verify`): a linha `Render thread` diz quantos draws poderiam
+  ser postados e o motivo dos que não (indireto, índice inline, pipeline não pronto, mesh, texel buffer, condição,
+  transform feedback). É o primeiro número a ler antes de cobrar o ganho da E4.
+- **E4 não feita (lacuna):** a render lê memória do jogo (pools TIC/TSC, upload e criação de imagem, palavras de
+  handle em `ConfigureImpl`) e a trás, correndo à frente, escreve antes (dados de uniforme, upload inline, DMA). A
+  referência não fecha: guarda só páginas que já tinham imagem, shader ou pool, e conta o resto depois
+  (`Check::TextureReadAhead`).
+- **Decisão (regra nova de `AGENTS.md` 4, `plan.md` 4):** a E4 entra como **modo relaxado declarado**,
+  `render_thread=on`: palavras de handle e entradas TIC/TSC do draw lidas na trás e mandadas por valor; guarda de
+  escrita do fluxo em página que guarda ou guardou imagem (a render alcança antes); o que sobra (página que vira
+  imagem para um draw ainda não tocado) é **contado** como leitura adiantada. Exato selecionável: `lent`, `off`.
+  Derruba o padrão `on`: imagem errada num jogo de referência com o contador acima de zero na cena.
+- **Rodou:** frame-stats 337 ×3 (TSan; modelo de 40 sementes, estresse de 5.000 deltas), back-stats 33 de 34 (a que
+  falha, `cases.cpp:1333`, falha igual no `dev` anterior: conserto pedido à parte); mutantes 26+5+6 mortos;
+  msvc-check 0 achados. **Não rodou:** build real, jogo.
+
