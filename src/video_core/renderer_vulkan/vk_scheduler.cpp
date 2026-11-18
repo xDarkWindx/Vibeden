@@ -64,6 +64,7 @@ Scheduler::~Scheduler() = default;
 
 u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
     DRAW_SIDE_BACK_ONLY(Scheduler, Flush(signal_semaphore, wait_semaphore));
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerSubmit);
     VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedFlush);
     // When flushing, we only send data to the worker thread; no waiting is necessary.
     const u64 signal_value = SubmitExecution(signal_semaphore, wait_semaphore);
@@ -75,6 +76,7 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
 
 void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
     DRAW_SIDE_BACK_ONLY(Scheduler, Finish(signal_semaphore, wait_semaphore));
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerSubmit);
     VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedFinish);
     const VideoCommon::BackStats::WaitTimer wait_timer{VideoCommon::BackStats::shared.finish,
                                                        StatsQueued(), StatsRetained()};
@@ -88,6 +90,7 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore)
 
 void Scheduler::WaitWorker() {
     DRAW_SIDE_BACK_ONLY(Scheduler, WaitWorker());
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerSubmit);
     const VideoCommon::BackStats::WaitTimer wait_timer{VideoCommon::BackStats::shared.wait_worker,
                                                        StatsQueued(), StatsRetained()};
     DispatchWork();
@@ -104,6 +107,7 @@ void Scheduler::WaitWorker() {
 
 void Scheduler::DispatchWork() {
     DRAW_SIDE_BACK_ONLY(Scheduler, DispatchWork());
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerSubmit);
     if (chunk && !chunk->Empty()) {
         // Waking the worker is a system call: skip it while the worker is still busy, it pops
         // the queue before waiting again. (Eglantine a99484f3.)
@@ -222,6 +226,7 @@ void Scheduler::RealizeDeferredClear() {
 bool Scheduler::DeferColorClear(const Framebuffer* framebuffer, u32 rt_slot,
                                 const VkClearValue& value) {
     DRAW_SIDE_BACK_ONLY(Scheduler, DeferColorClear(framebuffer, rt_slot, value));
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerRenderPass);
     if (IsRenderPassActive()) {
         return false;
     }
@@ -237,6 +242,7 @@ bool Scheduler::DeferColorClear(const Framebuffer* framebuffer, u32 rt_slot,
 
 bool Scheduler::DeferDepthStencilClear(const Framebuffer* framebuffer, const VkClearValue& value) {
     DRAW_SIDE_BACK_ONLY(Scheduler, DeferDepthStencilClear(framebuffer, value));
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerRenderPass);
     if (IsRenderPassActive()) {
         return false;
     }
@@ -252,6 +258,7 @@ bool Scheduler::DeferDepthStencilClear(const Framebuffer* framebuffer, const VkC
 
 void Scheduler::FlushDeferredClear() {
     DRAW_SIDE_BACK_ONLY(Scheduler, FlushDeferredClear());
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerRenderPass);
     if (deferred_clear.framebuffer == nullptr) {
         return;
     }
@@ -261,6 +268,7 @@ void Scheduler::FlushDeferredClear() {
 
 void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
     DRAW_SIDE_BACK_ONLY(Scheduler, RequestRenderpass(framebuffer));
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerRenderPass);
     VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedRequestRenderpass);
     if (deferred_clear.framebuffer == framebuffer) {
         RealizeDeferredClear();
@@ -281,12 +289,14 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
 
 void Scheduler::RequestOutsideRenderPassOperationContext() {
     DRAW_SIDE_BACK_ONLY(Scheduler, RequestOutsideRenderPassOperationContext());
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerRenderPass);
     VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedRequestOutsideRenderPass);
     EndRenderPass();
 }
 
 bool Scheduler::UpdateGraphicsPipeline(GraphicsPipeline* pipeline) {
     DRAW_SIDE_BACK_ONLY(Scheduler, UpdateGraphicsPipeline(pipeline));
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
     if (state.graphics_pipeline == pipeline) {
         if (pipeline && pipeline->UsesExtendedDynamicState() &&
             state.needs_state_enable_refresh) {
@@ -314,6 +324,7 @@ bool Scheduler::UpdateGraphicsPipeline(GraphicsPipeline* pipeline) {
 
 bool Scheduler::UpdateRescaling(bool is_rescaling) {
     DRAW_SIDE_BACK_ONLY(Scheduler, UpdateRescaling(is_rescaling));
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
     if (state.rescaling_defined && is_rescaling == state.is_rescaling) {
         return false;
     }
@@ -324,6 +335,7 @@ bool Scheduler::UpdateRescaling(bool is_rescaling) {
 
 bool Scheduler::UpdateIndexBuffer(const VideoCommon::DrawShortcuts::IndexBind& wanted) {
     DRAW_SIDE_BACK_ONLY(Scheduler, UpdateIndexBuffer(wanted));
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
     if (VideoCommon::DrawShortcuts::MaySkipIndexBind(draw_shortcuts_on, state.index_bind, wanted)) {
         return false;
     }
@@ -333,6 +345,7 @@ bool Scheduler::UpdateIndexBuffer(const VideoCommon::DrawShortcuts::IndexBind& w
 
 bool Scheduler::UpdateRescalePush(const VideoCommon::DrawShortcuts::RescalePush& wanted) {
     DRAW_SIDE_BACK_ONLY(Scheduler, UpdateRescalePush(wanted));
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
     if (VideoCommon::DrawShortcuts::MaySkipRescalePush(draw_shortcuts_on, state.rescale_push, wanted)) {
         return false;
     }
@@ -342,6 +355,7 @@ bool Scheduler::UpdateRescalePush(const VideoCommon::DrawShortcuts::RescalePush&
 
 bool Scheduler::UpdateDescriptorBufferChunk(u32 descriptor_chunk) {
     DRAW_SIDE_BACK_ONLY(Scheduler, UpdateDescriptorBufferChunk(descriptor_chunk));
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
     if (state.descriptor_buffer_bound && descriptor_chunk == state.descriptor_buffer_chunk) {
         return false;
     }
@@ -525,6 +539,7 @@ void Scheduler::AllocateNewContext() {
 
 void Scheduler::InvalidateState() {
     DRAW_SIDE_BACK_ONLY(Scheduler, InvalidateState());
+    SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
     VideoCommon::DrawSides::SchedulerCall(VideoCommon::DrawSides::Site::SchedInvalidateState);
     state.graphics_pipeline = nullptr;
     state.rescaling_defined = false;

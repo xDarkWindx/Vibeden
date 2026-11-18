@@ -21,6 +21,7 @@
 #include "common/settings.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/upload_reorder_flow.h"
+#include "video_core/buffer_commands.h"
 #include "video_core/draw_shortcuts.h"
 #include "video_core/draw_side_worker.h"
 #include "video_core/draw_sides.h"
@@ -32,6 +33,17 @@ namespace VideoCommon {
 template <typename Trait>
 class QueryCacheBase;
 }
+
+/// docs/draw-path-plan.md 29 (PD-2 E1, policy buffer_commands): the second statement of every Scheduler entry that records or
+/// reads recording state (after DRAW_SIDE_BACK_ONLY, so it runs on the back): a packet of the buffer cache runtime that is
+/// pending is replayed first, so that what this entry records or reads comes after the commands staged before it, as in the
+/// direct order. Null unless a packet is pending (always null with buffer_commands=direct): one load and a predictable branch.
+/// CurrentTick, IsFree, RefreshCommandCapture and Wait are not gated: only Flush and Finish (gated) advance the tick, and a
+/// wait for an older tick does not depend on commands of the current one.
+#define SCHEDULER_BUFFER_COMMANDS_GATE(reason)                                                                         \
+    if (pending_buffer_commands != nullptr) [[unlikely]] {                                                              \
+        pending_buffer_commands->FlushPending(::VideoCommon::BufferCommands::FlushReason::reason);                       \
+    }
 
 namespace Vulkan {
 
@@ -93,12 +105,14 @@ public:
     /// mode). Recording-thread state, like `state`: call it only from the thread that calls Record.
     void NoteComputeDispatch() {
         DRAW_SIDE_BACK_ONLY(Scheduler, NoteComputeDispatch());
+        SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
         compute_write_order.NoteDispatch();
     }
 
     /// Returns true when a render pass is currently active in the scheduler state.
     bool IsRenderPassActive() const {
         DRAW_SIDE_BACK_ONLY(Scheduler, IsRenderPassActive());
+        SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
         return state.renderpass != VK_NULL_HANDLE;
     }
 
@@ -137,6 +151,7 @@ public:
     [[nodiscard]] bool UpdateIndexBuffer(const VideoCommon::DrawShortcuts::IndexBind& wanted);
     void ForgetIndexBuffer() noexcept {
         DRAW_SIDE_BACK_ONLY(Scheduler, ForgetIndexBuffer());
+        SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
         state.index_bind = {};
     }
     /// Item 2, worker only (inside a recorded command), self-check only.
@@ -174,6 +189,7 @@ public:
     void RecordWithUploadBuffer(T&& command) {
         // docs/draw-path-plan.md 26 (PD-1b): on the texture side's helper thread the record is made by the back thread.
         DRAW_SIDE_BACK_ONLY(Scheduler, RecordWithUploadBuffer(std::forward<T>(command)));
+        SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerRecord);
         // Every command reaches the chunk here (Record forwards to this function): counting here
         // is what lets RecordedSinceSubmit see all recorded work, render pass begin and end and
         // the submission itself included.
@@ -202,6 +218,7 @@ public:
     /// Recording-thread state, like `state`: call it only from the thread that calls Record.
     [[nodiscard]] bool RecordedSinceSubmit() const noexcept {
         DRAW_SIDE_BACK_ONLY(Scheduler, RecordedSinceSubmit());
+        SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
         return record_serial != submitted_serial || deferred_clear.framebuffer != nullptr;
     }
 
@@ -271,6 +288,12 @@ public:
                 start_time = now;
             }
         }
+    }
+
+    /// docs/draw-path-plan.md 29 (PD-2 E1): the buffer cache runtime sets its hook while a packet is pending and clears it
+    /// before each replay (video_core/buffer_commands.h Stager). Recording-thread state, like `state`.
+    void SetPendingBufferCommands(VideoCommon::BufferCommands::PendingHook* hook) noexcept {
+        pending_buffer_commands = hook;
     }
 
     /// Returns the master timeline semaphore.
@@ -447,6 +470,9 @@ private:
     VideoCommon::UploadFlow::UploadBeginGate upload_begin_gate;
 
     DeferredClear deferred_clear;
+
+    /// SCHEDULER_BUFFER_COMMANDS_GATE: the runtime whose packet is pending, null otherwise.
+    VideoCommon::BufferCommands::PendingHook* pending_buffer_commands{};
 
     /// Policy draw_shortcuts, read once by the constructor.
     bool draw_shortcuts_on = false;
