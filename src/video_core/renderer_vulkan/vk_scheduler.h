@@ -284,7 +284,8 @@ public:
             // waited for: the hook moves the cap where the calling thread can (E: the render thread caught up and a cap
             // published, unless E prepares a draw; R in a lent packet: published, E is parked; the alarm otherwise), then
             // the wait covers the cap, flushing it if it is the open tick.
-            if (tick >= capped_ticks->Cap()) {
+            // Unarmed (before E's first post, Cap 0): completion is the device's, nothing to move; no hook, no alarm.
+            if (const u64 cap = capped_ticks->Cap(); cap != 0 && tick >= cap) {
                 capped_catch_up(capped_context);
             }
             tick = (std::max)(tick, capped_ticks->Cap());
