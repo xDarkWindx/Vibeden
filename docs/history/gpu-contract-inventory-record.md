@@ -6277,3 +6277,16 @@ pelo revisor. **Fora do diff:** B4 e a limitação de D6 vieram da leitura dos c
   leituras; o descarte de contidas (clear que cobre) fica como estava.
 - **Sweep-D1** fica como deixa. **Rodou:** clear-cover 94 casos ×6; 200 mutantes mortos (4 novos). **Não rodou:**
   Vulkan, jogo; se os alarmes passam a aparecer no Ocarina andando.
+
+#### 7.10.40 Parecer do delta de Sweep-B1 sobre `32264541` (revisor, 2026-11-17)
+
+**Veredito:** aprovado. [B] abertos: nenhum.
+
+- **Sweep-B1 fechado.** `SweepSupersededTargets` registra `UnprovenWrite` antes de excluir. Para a leitura
+  observada no cache, `LosesOldBytes` testa a forma não modelada antes de caminhar GOBs e alarma. Os leitores
+  de comandos continuam alarmando por interseção. O caminho do clear que comprova cobertura mantém a forma modelada.
+- **[D] Sweep-D2:** a mensagem publicada dos leitores de comandos ainda indica apenas `contained_images=keep`.
+  Para um descarte pela varredura, a política pertinente é `superseded_targets=keep`.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura da gravação e dos consumidores do alarme. **Não rodou:** suíte já registrada, Vulkan e jogo.

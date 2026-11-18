@@ -12,7 +12,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
 | Consumidor de command lists GPU, seção 15 | `bloqueado`; CL-B5 (produto); diffs 48 e contadores aprovados, padrão `off`; recusas de shaders com S17-B1 | planejador; codador (S17); usuário (Windows) | 15.46, 15.55; `native-shader-gaps.md` S17.7 |
-| LW-1 / LW-1c | `bloqueado`: LW-B1, delta entregue (15.67); padrão `auto` no dev | revisor | 15.66, 15.67 |
+| LW-1 / LW-1c | `bloqueado`: LW-B1, delta insuficiente; padrão `auto` no dev | planejador | 15.66 a 15.68 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1917,3 +1917,21 @@ usado, substituído localmente para compilar). **Não rodou:** integração de t
   gancho; (4) `DeviceMemoryManager::Write<T>` não avisa (anterior ao LW-1).
 - **Rodou:** gpu-written-lists 60 casos puros e 15 de ganchos ×3; mutantes 44/44 e 27/27; msvc-check 0 achados.
   **Não rodou:** os pontos de chamada de `memory.cpp` em execução; jogo.
+
+### 15.68 Parecer do delta de LW-B1 sobre `32264541` (revisor, 2026-11-17)
+
+**Veredito:** bloqueado. [B] aberto: LW-B1.
+
+- **[B] LW-B1:** o segundo bump fecha a sequência de 15.66 quando `OnCPUWrite` observou a página de lista.
+  No `mirror` padrão, a CPU pode observar `AllHeld` e parar antes de `CollectNotice`. A frente registra a
+  página, junta os avisos disponíveis e tira a foto. A CPU então publica o aviso e completa o store.
+  Como `plan.ask_locked` era falso, não houve `NoteCpuOverwriteNotice`; `CompleteCpuOverwrite` não muda a
+  geração. A próxima entrada no mesmo corte pode usar a foto velha mesmo depois do store e antes de juntar
+  o aviso. Limpar o bit no registro só afeta futuras consultas. Fecha com um caso que force essa ordem
+  no caminho padrão e invalide a foto, ou com fallback que impeça seu uso nesse caminho.
+- **[D] LW-D2:** o parecer da sequência com aviso cobre os ganchos que o executam. `lock` com página lembrada,
+  NCE e escrita direta do gerenciador seguem fora dessa cobertura. Qualquer promoção que inclua esses caminhos
+  precisa da mesma garantia.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura do registro, do caminho CPU/foto e dos testes relatados. **Não rodou:** suites já executadas, Windows e jogo.

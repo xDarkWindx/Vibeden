@@ -19,14 +19,14 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | medido no FE (15): ~10% sem estatísticas; padrão `mirror` no `dev` (`35d99b41`); diff `aprovado`; A/B devido | 11, 15, 28 |
 | DT | arrays de tabela de textura em descriptor set próprio, guardado por array | `parado` (rascunho no registro, 12) | registro 12 |
 | GW | medida: esperas de GPU fora da trás por origem | `encerrado`: são fences da frente (15) | 13, 15 |
-| MD | leituras de memória de macro sem o dreno (desenho próprio) | padrão `snapshot` no `dev`; medido (19): 93% sem dreno, ~1 FPS no Ocarina, FE 25 → 28 junto com `mirror`; diff `bloqueado` (MD-B1); A/B devido | 14, 14.4, 19, 28 |
+| MD | leituras de memória de macro sem o dreno (desenho próprio) | padrão `snapshot` no `dev`; medido (19): 93% sem dreno, ~1 FPS no Ocarina, FE 25 → 28 junto com `mirror`; diff `bloqueado` (MD-B1); A/B devido | 14, 14.4, 19, 28.2 |
 | ED | declaração do que cada entrada do anel escreve, como tabela única para MD, UM e barreiras | `aberto`; primeira versão: a tabela do relato de MD-0 (registro, 14.2) e as classes de 14 | 3.4 |
 | FA | arena por quadro para os temporários por draw da trás | `aberto`; localizada, depois dos protótipos | 3.4 |
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
 | PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado` | 24, 24.3, 25, 26, 26.2, 28 |
-| C-3 | acquire respondido sem dreno e corte das listas estreitado | experimento `encerrado` (24 de 2.460 acquires/s); código `bloqueado` (C3-B1) | 27, 27.1, 28 |
+| C-3 | acquire respondido sem dreno e corte das listas estreitado | experimento `encerrado` (24 de 2.460 acquires/s); código `bloqueado` (C3-B1) | 27, 27.1, 28.2 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
 
@@ -645,3 +645,25 @@ a maior parte sem escritor pendente. Senão o item morre aqui, com o número.
   report selado tarde: só a regra da espera, como antes. A prova do contrato de visibilidade não foi feita.
 - **Rodou:** frame-stats 289 casos ×3; back-stats 31; 13 mutações `mdb1-*` e as suítes inteiras (120, 42, 24, 16, 48)
   mortas; msvc-check 0 achados. **Não rodou:** jogo; quanto a guarda custa em drenos no Ocarina.
+
+### 28.2 Parecer dos deltas de MD-B1 e C3-B1 sobre `32264541` (revisor, 2026-11-17)
+
+**Veredito:** bloqueado. [B] abertos: MD-B1 e C3-B1.
+
+- **[B] MD-B1:** a guarda cobre páginas de buffer já marcadas e drena quando os bits não são alimentados.
+  A primeira escrita ainda permite um acerto: tire uma foto, enfileire um draw com SSBO gravável, e leia o
+  mesmo endereço antes de a trás chegar a `MarkWrittenBuffer`. `Tracker::ClassifyAs` não barra o draw,
+  `GuardGpuWrittenPages` vê o bit limpo e `AnswerRead` lê RAM sem flush. `written_during_drain` só mede os
+  casos que já drenavam. Imagens continuam fora do bitmap mesmo depois da gravação. Esses dois resíduos
+  mantêm o bloqueio: a espera do guest só bastaria se o contrato de visibilidade fosse demonstrado.
+  Fecha com essa prova ou fallback antes de ler nesses casos, mais casos dirigidos para primeira escrita e imagem.
+- **[D] MD-D1:** o resíduo de report selado tarde foi declarado. A cobertura desse produtor deve acompanhar
+  a prova de visibilidade, sem usar o contador de primeira escrita como evidência de correção.
+- **[B] C3-B1:** `MayReadWord` agora roda antes de `TryRead` e barra os escritores rastreados da trás. Ela não
+  exclui a CPU do guest. `TryRead<u32>` e `Memory::Impl::Write<T>` ainda fazem memcpy comum na memória
+  compartilhada, sem ordem entre o probe e um store concorrente. Modelar a corrida do guest não autoriza
+  a corrida C++ no host. Fecha com um protocolo válido nos dois lados ou retirada do probe de leitura.
+- **Fora do diff:** a sonda antiga de estatísticas `word_before` em `ProcessSemaphoreTriggerMethod` também
+  lê antes de `DrainBack`, sem a nova guarda. Risco preexistente, independente do delta, para a fila do planejador.
+
+**Rodou:** leitura dos dois diffs, integração e relatos. **Não rodou:** suítes já registradas, Windows e jogo.
