@@ -252,6 +252,8 @@ private:
     void CatchUpRenderUnlessGuarded();
     /// PD2-E4-B2: counts and logs a wait for the render thread made inside E's half (must never happen).
     void NoteWaitInsideHalf();
+    /// PD2-E4-B3: the scheduler's hook for a wait past the cap: moves the cap where the calling thread can.
+    void ProgressCap();
     /// E4d: a lent draw, counted by reason (render_thread=on).
     void NoteLend(VideoCommon::RenderView::LendReason reason);
 

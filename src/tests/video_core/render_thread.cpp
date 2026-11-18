@@ -647,3 +647,112 @@ TEST_CASE("render thread PD2-E4-B3: a stamped tick is not free before the record
     ticks.Publish(4);
     CHECK(ticks.Cap() == 6);
 }
+
+TEST_CASE("render thread PD2-E4-B2: the lock marker follows every cache lock; a wait for R under one is the alarm",
+          "[render-thread]") {
+    // The marker is what every wait for R asks (GateOnEngine, the stream guard, the catch-ups, the slot wait).
+    CHECK_FALSE(R::CacheLockMark::Held());
+    {
+        const R::CacheLockMark buffer_lock;
+        CHECK(R::CacheLockMark::Held());
+        {
+            const R::CacheLockMark texture_lock;
+            CHECK(R::CacheLockMark::Held());
+        }
+        CHECK(R::CacheLockMark::Held());
+        bool other_thread_held = true;
+        std::thread([&] { other_thread_held = R::CacheLockMark::Held(); }).join();
+        CHECK_FALSE(other_thread_held); // per thread
+    }
+    CHECK_FALSE(R::CacheLockMark::Held());
+
+    // The scatter with a query drain pending (model): R's packet takes the buffer mutex (the drain reaching ShouldFlush);
+    // E posted it and must record the scatter after it. E waits only after releasing the mutex: no deadlock, no alarm.
+    R::Counters counters;
+    std::mutex buffer_mutex;
+    std::atomic<int> alarms{0};
+    std::atomic<bool> drained{false};
+    const auto wait_for_render = [&](auto& channel) {
+        if (R::CacheLockMark::Held()) {
+            alarms.fetch_add(1); // NoteWaitInsideHalf
+        }
+        (void)channel.WaitPlayed(channel.Posted());
+    };
+    std::pair<std::mutex*, std::atomic<bool>*> drain_context{&buffer_mutex, &drained};
+    R::Channel<8> channel{counters, nullptr, 32};
+    channel.Start();
+    {
+        std::scoped_lock lock{buffer_mutex};
+        const R::CacheLockMark mark;
+        channel.Post(
+            [](void* p) {
+                auto& ctx = *static_cast<std::pair<std::mutex*, std::atomic<bool>*>*>(p);
+                std::scoped_lock drain{*ctx.first}; // the query drain
+                ctx.second->store(true);
+            },
+            &drain_context);
+        // HasStorageScatter: true. The rule: no wait here.
+    }
+    wait_for_render(channel); // the catch-up, unlocked
+    {
+        std::scoped_lock lock{buffer_mutex};
+        const R::CacheLockMark mark;
+        CHECK(drained.load()); // the scatter is recorded after the draw
+    }
+    channel.Drain();
+    CHECK(alarms.load() == 0);
+    // The alarm itself: a wait taken under a marked lock counts.
+    {
+        const R::CacheLockMark mark;
+        wait_for_render(channel);
+    }
+    CHECK(alarms.load() == 1);
+}
+
+TEST_CASE("render thread PD2-E4-B3: retirement pressure with the tick at the cap progresses where a cap can move, and "
+          "defers inside E's half (model)",
+          "[render-thread]") {
+    // Scheduler::Wait's rule under render_thread=on: a tick at or past the cap first lets the calling thread move the cap
+    // (ProgressCap: E caught up and not preparing, or R in a lent packet), then waits for max(tick, cap), flushing the
+    // open tick. MultiRangeBufferCache::RetireEntry loops Wait(oldest) + drain while its queue is at the limit.
+    struct Model {
+        R::CappedTicks ticks;
+        std::uint64_t current = 10;   // the open tick
+        std::uint64_t completed = 9;  // the GPU's
+        void Wait(std::uint64_t tick, bool can_publish) {
+            if (tick >= ticks.Cap() && can_publish) {
+                ticks.Publish(current);
+            }
+            tick = (std::max)(tick, ticks.Cap());
+            if (tick >= current) {
+                ++current; // Flush: the open tick is submitted
+            }
+            completed = (std::max)(completed, tick); // the wait returns once it completed
+        }
+        bool Free(std::uint64_t tick) {
+            return ticks.Free(tick, [&](std::uint64_t cap) { return completed >= cap; });
+        }
+    };
+    // The reviewer's case: the oldest retired entry was stamped at the cap.
+    Model lent;
+    lent.ticks.Publish(10);
+    const std::uint64_t oldest = 10;
+    int rounds = 0;
+    while (!lent.Free(oldest) && rounds < 10) {
+        lent.Wait(oldest, true); // R in a lent packet, E parked: it may publish
+        ++rounds;
+    }
+    CHECK(lent.Free(oldest));
+    CHECK(rounds <= 2);
+    // Inside E's half nothing may move the cap: the same loop would not progress (what RetireEntry did before), so the
+    // half defers the retirement instead of waiting (MultiRangeBufferCache::defer_waits).
+    Model half;
+    half.ticks.Publish(10);
+    rounds = 0;
+    while (!half.Free(oldest) && rounds < 5) {
+        half.Wait(oldest, false);
+        ++rounds;
+    }
+    CHECK_FALSE(half.Free(oldest));
+    CHECK(rounds == 5);
+}

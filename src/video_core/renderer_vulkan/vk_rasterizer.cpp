@@ -617,11 +617,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                 capped_ticks.Publish(scheduler.CurrentTick());
                 scheduler.SetCappedTicks(
                     &capped_ticks,
-                    [](void* self) {
-                        auto& r = *static_cast<RasterizerVulkan*>(self);
-                        r.NoteWaitInsideHalf();
-                        r.CatchUpRender();
-                    },
+                    [](void* self) { static_cast<RasterizerVulkan*>(self)->ProgressCap(); },
                     this);
                 // PD2-E4-B1: E's buffer uploads and the render thread's texture uploads share the staging pool.
                 staging_pool.Share();
@@ -1025,6 +1021,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
     // Its own span: a pressure drain waits for the fencing thread and used to be counted as lock wait.
     BackStats::Mark(BackStats::QueryPrepare);
     std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     const BackStats::DrawLockHold lock_hold;
     locked = true;
     BackStats::Mark(BackStats::LockWait);
@@ -1147,6 +1144,7 @@ void RasterizerVulkan::CatchUpRender() {
         if (!render_thread_on) {
             VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.behind_at_entry, 1);
         }
+        NoteWaitInsideHalf();
         (void)render_thread->WaitPlayed(render_thread->Posted());
     }
     if (render_thread_on) {
@@ -1211,17 +1209,41 @@ void RasterizerVulkan::GateOnEngine() {
     }
 }
 
+void RasterizerVulkan::ProgressCap() {
+    namespace RV = VideoCommon::RenderView;
+    if (render_thread->OnRender()) {
+        // R: in a lent packet (E parked, nothing posted after it) every stamp is recorded: the open tick is a cap.
+        if (!submit_gate.Preparing() && render_thread->PostedPublished() == render_thread->PlayingNumber()) {
+            capped_ticks.Publish(scheduler.CurrentTick());
+            return;
+        }
+    } else if (render_thread->OnLender()) {
+        CatchUpRender(); // publishes the cap unless E prepares a draw
+        if (!submit_gate.Preparing()) {
+            return;
+        }
+    } else {
+        return; // another thread (a fence, the presentation) waits for the GPU only; it frees nothing E stamped
+    }
+    // A wait that cannot move the cap (E inside its half, R behind E): it returns once its tick completes, but what it
+    // waited for may stay unfreed until the next cap. Counted, logged the first times; never a silent spin.
+    if (RV::checks.waits_without_cap.fetch_add(1, std::memory_order_relaxed) < 8) {
+        LOG_WARNING(Render_Vulkan, "[RenderThread] a wait for a tick past the cap could not move it (render_thread=on)");
+    }
+}
+
 void RasterizerVulkan::NoteWaitInsideHalf() {
-    if (!submit_gate.Preparing()) {
+    if (!VideoCommon::RenderThread::CacheLockMark::Held()) {
         return;
     }
-    // PD2-E4-B2 alarm (must be 0): E is about to wait for the render thread inside its half of a posted draw, holding the
-    // buffer cache's mutex, which the render thread can take (query drain, fences). TryPostDraw's checks before the half
-    // (descriptor room, index conversion lent, packets grow instead of replaying) leave no known path here.
+    // PD2-E4-B2 alarm (must be 0): E is about to wait for the render thread holding the buffer or texture cache's mutex
+    // (CacheLockMark, kept at every lock site), which the render thread can take (query drain, fences). TryPostDraw's
+    // checks before its locks (descriptor room, index conversion lent, packets grow, the storage scatter after a catch-up
+    // taken without the lock) leave no known path here.
     namespace RV = VideoCommon::RenderView;
     if (RV::checks.e_wait_holding_lock.fetch_add(1, std::memory_order_relaxed) < 8) {
-        LOG_ERROR(Render_Vulkan, "[RenderThread] E waited for the render thread holding the buffer cache's mutex "
-                                 "(render_thread=on): a path TryPostDraw does not check before its half");
+        LOG_ERROR(Render_Vulkan, "[RenderThread] E waited for the render thread holding a cache mutex "
+                                 "(render_thread=on): a path TryPostDraw does not check before its locks");
     }
 }
 
@@ -1331,6 +1353,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     // The slot of the next packet must be free before E writes into it.
     const std::uint64_t number = render_thread->Posted() + 1;
     if (number > posted.slots.size()) {
+        NoteWaitInsideHalf();
         (void)render_thread->WaitPlayed(number - posted.slots.size());
     }
     PostedSlot& slot = posted.slots[(number - 1) % posted.slots.size()];
@@ -1393,13 +1416,16 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     {
         // E's half of the draw: the buffer side, its descriptor ranges, its commands detached into the slot.
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         buffer_cache.runtime.BeginStorageBatch(maxwell3d->GetNativeMacroEngine().native_turing);
         pipeline->SetEngine(maxwell3d, gpu_memory);
         RenderHalves::phase = RenderHalves::Phase::EHalf;
         RenderHalves::continuation = &slot.cont;
+        buffer_cache.runtime.SetDeferRetireWaits(true); // PD2-E4-B3: nothing in the half waits for a tick
         SCOPE_EXIT {
             RenderHalves::phase = RenderHalves::Phase::Whole;
             RenderHalves::continuation = nullptr;
+            buffer_cache.runtime.SetDeferRetireWaits(false);
         };
         try {
             slot.configured = pipeline->Configure(is_indexed);
@@ -1417,10 +1443,22 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     (void)render_thread->Post(&RasterizerVulkan::PlayPosted, &slot);
     prepare.End(); // the packet is known to R: a submission now waits for it (MaybeSubmitAfterPlay)
     RV::CheckCounters::Add(RV::checks.posted, 1);
-    // After the draw on R: the scatter of written storage records through the scheduler's gate, which plays this packet
-    // first (GateOnEngine); without a scatter it only clears the batch.
+    // After the draw on R: the scatter of written storage records into the scheduler, after this packet's draw. PD2-E4-B2:
+    // the wait for the render thread it needs happens with no cache lock held (a catch-up first), never under the lock.
+    bool scatter = false;
     {
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark;
+        scatter = buffer_cache.runtime.HasStorageScatter();
+        if (!scatter) {
+            buffer_cache.runtime.FlushStorageWrites(); // clears the batch; records nothing
+        }
+    }
+    if (scatter) {
+        RV::CheckCounters::Add(RV::checks.scatter_catch_ups, 1);
+        CatchUpRender();
+        std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark;
         buffer_cache.runtime.FlushStorageWrites();
     }
     // The sync requests a draw serves (PD2-E4-B2): on E, holding no lock; what they reach of the render thread's catches
@@ -1479,6 +1517,7 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
         query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
     }
     std::scoped_lock lock{texture_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     bool drawn = false;
     if (slot.configured) {
         // The render thread's half: descriptor tables, texture side, E's buffer commands, descriptors and the pipeline.
@@ -1801,6 +1840,7 @@ void RasterizerVulkan::DrawTexture() {
         query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
     }
     std::scoped_lock l{texture_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark l_mark; // PD2-E4-B2: waits for R check it
     texture_cache.SynchronizeDescriptors(false);
     texture_cache.UpdateRenderTargets(false);
 
@@ -1860,6 +1900,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
         query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
     }
     std::scoped_lock lock{texture_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     // A target the cache creates here and that this clear covers gets no upload (7.10.11, step 1). Every path below
     // then has to record the clear: the returns after this point are for a clear that writes nothing to such a
     // target (no depth or stencil asked, no such aspect) or whose rectangle misses the render area, and
@@ -2115,6 +2156,7 @@ void RasterizerVulkan::DispatchCompute() {
         return;
     }
     std::scoped_lock lock{texture_cache.mutex, buffer_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     buffer_cache.runtime.BeginStorageBatch(kepler_compute->IsNativeMode());
     bool dispatched = false;
     SCOPE_EXIT { if (dispatched) buffer_cache.runtime.FlushStorageWrites(); };
@@ -2225,12 +2267,14 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
     if (True(which & VideoCommon::CacheType::TextureCache)) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         texture_cache.DownloadMemory(addr, size);
     }
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         buffer_cache.DownloadMemory(addr, size);
     }
@@ -2248,6 +2292,7 @@ std::optional<VideoCommon::GpuWrittenList::EntryRead> RasterizerVulkan::ReadGpuW
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         new_pages = buffer_cache.RegisterGpuWrittenListPages(chunks);
     }
@@ -2265,6 +2310,7 @@ std::optional<VideoCommon::GpuWrittenList::EntryRead> RasterizerVulkan::ReadGpuW
     }
     const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
     std::scoped_lock lock{buffer_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     lock_timer.Acquired();
     VideoCommon::GpuWrittenList::EntryRead read = buffer_cache.ReadGpuWrittenList(chunks, submitted, out);
     read.new_list_pages = new_pages;
@@ -2281,6 +2327,7 @@ std::optional<VideoCommon::GpuWrittenList::SnapshotTaken> RasterizerVulkan::Take
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         taken.new_list_pages = buffer_cache.RegisterGpuWrittenListPages(chunks);
     }
@@ -2292,6 +2339,7 @@ std::optional<VideoCommon::GpuWrittenList::SnapshotTaken> RasterizerVulkan::Take
     }
     const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
     std::scoped_lock lock{buffer_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     lock_timer.Acquired();
     taken.downloaded_bytes = buffer_cache.SnapshotGpuWrittenLists(epoch, snapshot);
     return taken;
@@ -2303,6 +2351,7 @@ bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheT
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         if (buffer_cache.IsRegionGpuModified(addr, size)) {
             return true;
@@ -2314,6 +2363,7 @@ bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheT
     if (True(which & VideoCommon::CacheType::TextureCache)) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         return texture_cache.IsRegionGpuModified(addr, size);
     }
@@ -2327,6 +2377,7 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
         // Guest CPU reads of buffer memory decide which GPU-written buffer data is copied back.
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         buffer_cache.NoteCpuRead(Common::AlignDown(addr, Core::DEVICE_PAGESIZE),
                                  Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE) -
@@ -2335,6 +2386,7 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         auto area = texture_cache.GetFlushArea(addr, size);
         if (area) {
@@ -2358,12 +2410,14 @@ void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::Cache
     if (True(which & VideoCommon::CacheType::TextureCache)) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         texture_cache.WriteMemory(addr, size);
     }
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         buffer_cache.WriteMemory(addr, size);
     }
@@ -2407,6 +2461,7 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         if (classify) {
             for (const auto& [addr, size] : sequences) {
@@ -2426,6 +2481,7 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         if (stats) {
             for (const auto& [addr, size] : sequences) {
@@ -2517,10 +2573,12 @@ bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {
     VideoCommon::DrawShortcuts::QuietProbe quiet{};
     {
         std::scoped_lock lock{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         quiet.image = texture_cache.WriteMemoryWouldMark(page_addr, page_size);
     }
     {
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         const auto impact = buffer_cache.ClassifyWrite(page_addr, page_size);
         quiet.buffer_gpu_modified = impact == BufferCache::WriteImpact::GpuModified;
         quiet.buffer_armed = impact == BufferCache::WriteImpact::Armed;
@@ -2555,6 +2613,7 @@ void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> wri
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cached_writes};
         std::scoped_lock lock{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         for (const auto& [addr, size] : writes) {
             if (addr != 0 && size != 0) {
@@ -2565,6 +2624,7 @@ void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> wri
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cached_writes};
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         for (const auto& [addr, size] : writes) {
             if (addr != 0 && size != 0) {
@@ -2606,6 +2666,7 @@ VideoCommon::HeldMirrorAnswer RasterizerVulkan::QueryHeldWriteMirror(DAddr addr,
             // the race of draw-path-plan.md 11 item 4 (the back clears a bit between the two reads); expected near zero.
             const BackStats::LockTimer lock_timer{BackStats::shared.other_locks};
             std::scoped_lock lock{buffer_cache.mutex};
+            const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
             lock_timer.Acquired();
             BackStats::Add(BackStats::shared.held_verify_checks, 1);
             if (!buffer_cache.HeldWriteAnswerLocked(addr, size)) {
@@ -2630,6 +2691,7 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cpu_write};
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         if (buffer_cache.OnCPUWrite(addr, size)) {
             return true;
@@ -2638,6 +2700,7 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cpu_write};
         std::scoped_lock lock{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         texture_cache.WriteMemory(addr, size);
     }
@@ -2655,12 +2718,14 @@ void RasterizerVulkan::OnCacheInvalidation(DAddr addr, u64 size) {
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         texture_cache.WriteMemory(addr, size);
     }
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         buffer_cache.WriteMemory(addr, size);
     }
@@ -2675,6 +2740,7 @@ void RasterizerVulkan::OnCachedWrite(DAddr addr, u64 size) {
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cached_writes};
         std::scoped_lock lock{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         texture_cache.WriteMemory(addr, size);
     }
@@ -2683,6 +2749,7 @@ void RasterizerVulkan::OnCachedWrite(DAddr addr, u64 size) {
         // whole from guest memory, over what the GPU wrote there and never copied back.
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cached_writes};
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         buffer_cache.CachedWriteMemory(addr, size);
     }
@@ -2695,6 +2762,7 @@ bool RasterizerVulkan::TryCacheInvalidation(DAddr addr, u64 size) {
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
         if (buffer_cache.IsRegionGpuModified(addr, size)) return false;
         texture_cache.WriteMemory(addr, size);
@@ -2714,10 +2782,12 @@ void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
     DRAW_SIDE_BACK_ONLY(Memory, UnmapMemory(addr, size));
     {
         std::scoped_lock lock{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         texture_cache.UnmapMemory(addr, size);
     }
     {
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         buffer_cache.WriteMemory(addr, size);
     }
     pipeline_cache.OnCacheInvalidation(addr, size);
@@ -2728,6 +2798,7 @@ void RasterizerVulkan::ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) {
     DRAW_SIDE_BACK_ONLY(Memory, ModifyGPUMemory(as_id, addr, size));
     {
         std::scoped_lock lock{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         texture_cache.UnmapGPUMemory(as_id, addr, size);
     }
     buffer_cache.UnmapGPUMemory(as_id, addr, size);
@@ -2888,10 +2959,12 @@ void RasterizerVulkan::TickFrame() {
     staging_pool.TickFrame();
     {
         std::scoped_lock lock{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         texture_cache.TickFrame();
     }
     {
         std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         buffer_cache.TickFrame();
     }
 }
@@ -2911,6 +2984,7 @@ bool RasterizerVulkan::AccelerateSurfaceCopy(const Tegra::Engines::Fermi2D::Surf
                                              const Tegra::Engines::Fermi2D::Config& copy_config) {
     CatchUpRender();
     std::scoped_lock lock{texture_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     return texture_cache.BlitImage(dst, src, copy_config);
 }
 
@@ -2997,6 +3071,7 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     }
     {
         std::scoped_lock lock_texture{texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_texture_mark; // PD2-E4-B2: waits for R check it
         quiet.image = classify && texture_cache.WriteMemoryWouldMark(page_addr, page_size);
         texture_cache.WriteMemory(*cpu_addr, copy_size);
     }
@@ -3032,6 +3107,7 @@ std::optional<FramebufferTextureInfo> RasterizerVulkan::AccelerateDisplay(
         return {};
     }
     std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     const auto [image_view, scaled] =
         texture_cache.TryFindFramebufferImageView(config, framebuffer_addr);
     if (!image_view) {
@@ -3127,12 +3203,14 @@ AccelerateDMA::AccelerateDMA(BufferCache& buffer_cache_, TextureCache& texture_c
 bool AccelerateDMA::BufferClear(GPUVAddr src_address, u64 amount, u32 value) {
     const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};
     std::scoped_lock lock{buffer_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     return buffer_cache.DMAClear(src_address, amount, value);
 }
 
 bool AccelerateDMA::BufferCopy(GPUVAddr src_address, GPUVAddr dest_address, u64 amount) {
     const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};
     std::scoped_lock lock{buffer_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     return buffer_cache.DMACopy(src_address, dest_address, amount);
 }
 
@@ -3142,6 +3220,7 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
                                        const Tegra::DMA::ImageOperand& image_operand) {
     const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};
     std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     const auto image_id = texture_cache.DmaImageId(image_operand, IS_IMAGE_UPLOAD);
     if (image_id == VideoCommon::NULL_IMAGE_ID) {
         return false;
@@ -4089,6 +4168,7 @@ void RasterizerVulkan::InitializeChannel(Tegra::Control::ChannelState& channel) 
     CreateChannel(channel);
     {
         std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         texture_cache.CreateChannel(channel);
         buffer_cache.CreateChannel(channel);
     }
@@ -4143,6 +4223,7 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
     }
     {
         std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         texture_cache.BindToChannel(channel_id);
         buffer_cache.BindToChannel(channel_id);
     }
@@ -4160,6 +4241,7 @@ void RasterizerVulkan::ReleaseChannel(s32 channel_id) {
     EraseChannel(channel_id);
     {
         std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         texture_cache.EraseChannel(channel_id);
         buffer_cache.EraseChannel(channel_id);
     }

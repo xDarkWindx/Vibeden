@@ -283,6 +283,19 @@ public:
         posting = true;
         command_stager.SetGrowOnly(true);
     }
+    /// PD2-E4-B3: around E's half of a posted draw, a multi-range retirement at its limit waits for no tick.
+    void SetDeferRetireWaits(bool defer) noexcept {
+        multi_range_buffers.defer_waits = defer;
+    }
+    /// PD2-E4-B2: whether FlushStorageWrites would record the scatter of written grouped storage (copies after the draw).
+    [[nodiscard]] bool HasStorageScatter() const noexcept {
+        for (const auto& entry : storage_batch) {
+            if (entry.written && !entry.ref.sparse) {
+                return true;
+            }
+        }
+        return false;
+    }
     /// Whether a staged packet waits for its replay (the render thread's gate on E flushes it after a catch-up).
     [[nodiscard]] bool CommandsPending() const noexcept {
         return command_stager.Pending();

@@ -79,6 +79,8 @@ MUTATIONS = {
     "capped-ignores-cap": ("        return tick < c && complete(c);", "        (void)c; return complete(tick);"),
     "capped-cap-not-complete": ("        return tick < c && complete(c);", "        return tick < c && (complete(c) || true);"),
     "capped-moves-back": ("while (current > seen && !cap.compare_exchange_weak", "while (current != seen && !cap.compare_exchange_weak"),
+    # PD2-E4-B2 (third round): the lock marker.
+    "lock-mark-not-counted": ("        ++depth;\n", ""),
     # E4e: the front's drain.
     "wait-all-posted-early": ("            if (now >= target) {\n                return true;", "            if (now + 1 >= target) {\n                return true;"),
     "posted-not-published": ("        posted_published.store(number, std::memory_order_release);\n", ""),

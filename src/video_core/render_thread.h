@@ -273,6 +273,10 @@ public:
     [[nodiscard]] std::uint64_t Played() const {
         return played.load(std::memory_order_acquire);
     }
+    /// The packet R plays now (0 between packets).
+    [[nodiscard]] std::uint64_t PlayingNumber() const {
+        return playing.load(std::memory_order_relaxed);
+    }
     /// The last packet number posted, for any thread (E publishes it at each post, release).
     [[nodiscard]] std::uint64_t PostedPublished() const {
         return posted_published.load(std::memory_order_acquire);
@@ -601,6 +605,28 @@ public:
 private:
     std::atomic<bool> preparing{false};
     std::atomic<bool> submitting{false};
+};
+
+/// PD2-E4-B2 (third round): which cache locks the calling thread holds, kept at every site that takes the buffer or texture
+/// cache's mutex (one marker next to each lock). A wait for the render thread asks this, not whether E prepares a draw:
+/// the render thread can take those mutexes (the query drain reaches the fence manager's ShouldFlush), so E waiting with
+/// one held would deadlock. Thread-local: each thread its own count.
+class CacheLockMark {
+public:
+    CacheLockMark() noexcept {
+        ++depth;
+    }
+    ~CacheLockMark() {
+        --depth;
+    }
+    CacheLockMark(const CacheLockMark&) = delete;
+    CacheLockMark& operator=(const CacheLockMark&) = delete;
+    [[nodiscard]] static bool Held() noexcept {
+        return depth != 0;
+    }
+
+private:
+    static inline thread_local std::uint32_t depth{0};
 };
 
 /// PD2-E4-B3 (second round): the ticks E may treat as complete. E stamps staging, buffers and their write ticks with the

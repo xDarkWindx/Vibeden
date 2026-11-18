@@ -270,9 +270,11 @@ public:
     /// Waits for the given GPU tick, optionally pacing frames.
     void Wait(u64 tick, double target_fps = 0.0) {
         DRAW_SIDE_BACK_ONLY(Scheduler, Wait(tick, target_fps));
-        if (capped_thread && capped_ticks != nullptr && tick > 0) [[unlikely]] {
-            // PD2-E4-B3: past the cap, the stamp's recording may be in a later tick: the render thread catches up (the
-            // cap moves to the current tick) and E waits for the cap.
+        if (capped_ticks != nullptr && tick > 0) [[unlikely]] {
+            // PD2-E4-B3 (third round): a wait for a tick at or past the cap must leave its caller able to free what it
+            // waited for: the hook moves the cap where the calling thread can (E: the render thread caught up and a cap
+            // published, unless E prepares a draw; R in a lent packet: published, E is parked; the alarm otherwise), then
+            // the wait covers the cap, flushing it if it is the open tick.
             if (tick >= capped_ticks->Cap()) {
                 capped_catch_up(capped_context);
             }
