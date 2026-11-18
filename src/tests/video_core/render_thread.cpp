@@ -265,7 +265,7 @@ TEST_CASE("render thread: an exception on R reaches E after the park; a posted o
     channel.Drain(); // nothing kept any more
 }
 
-TEST_CASE("render thread owner checks: on R outside a packet, on E or a third thread while R plays", "[render-thread]") {
+TEST_CASE("render thread owner checks: on R outside a packet, on E or a third thread while R plays", "[render-thread][owner-check]") {
     R::Counters counters;
     std::atomic<bool> in_packet{false};
     std::atomic<bool> release{false};
@@ -293,15 +293,22 @@ TEST_CASE("render thread owner checks: on R outside a packet, on E or a third th
     while (!in_packet.load()) {
         std::this_thread::yield();
     }
-    channel.CheckOwner();
+    CHECK(channel.CheckOwner() == R::Channel<8>::Owner::OnE);
     channel.CheckOwner(); // twice from E, once from the third thread: the two counters are told apart
-    std::thread third{[&] { channel.CheckOwner(); }};
+    std::thread third{[&] { CHECK(channel.CheckOwner() == R::Channel<8>::Owner::Third); }};
     third.join();
+    // render_thread=on (E not parked): only the third thread is a violation.
+    CHECK_FALSE(channel.CheckThirdThread()); // E
+    std::thread third_on{[&] { CHECK(channel.CheckThirdThread()); }};
+    third_on.join();
     release.store(true);
     channel.Drain();
     CHECK(counters.owner_on_r.load() == 1);
     CHECK(counters.owner_on_e.load() == 2);
-    CHECK(counters.owner_third.load() == 1);
+    CHECK(counters.owner_third.load() == 2);
+    // Between packets nobody is a third thread.
+    std::thread idle{[&] { CHECK_FALSE(channel.CheckThirdThread()); }};
+    idle.join();
 }
 
 TEST_CASE("render thread lent identity: R runs with E's thread-locals, E gets R's changes, R keeps its own", "[render-thread]") {

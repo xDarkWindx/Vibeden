@@ -45,6 +45,7 @@ class QueryCacheBase;
 /// wait for an older tick does not depend on commands of the current one.
 #define SCHEDULER_BUFFER_COMMANDS_GATE(reason)                                                                         \
     if (pending_buffer_commands != nullptr) [[unlikely]] {                                                              \
+        ::Vulkan::Scheduler::gate_entry = __func__;                                                                     \
         pending_buffer_commands->FlushPending(::VideoCommon::BufferCommands::FlushReason::reason);                       \
     }
 
@@ -557,6 +558,12 @@ private:
     void (*capped_catch_up)(void*){};
     void* capped_context{};
     static inline thread_local bool capped_thread{false};
+
+public:
+    /// The scheduler entry that last ran its gate on this thread (the owner checks name it).
+    static inline thread_local const char* gate_entry{"?"};
+
+private:
     /// render_thread=on: the thread inside DispatchWork (one at a time), and the violations seen (process).
     std::atomic<const void*> dispatching{nullptr};
     static inline std::atomic<u64> shared_violations{0};

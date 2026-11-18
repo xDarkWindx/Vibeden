@@ -12,6 +12,8 @@
 #include <chrono>
 #include <atomic>
 #include <bit>
+#include <sstream>
+#include <thread>
 #include <algorithm>
 #include <unordered_map>
 #include <set>
@@ -1198,8 +1200,23 @@ void RasterizerVulkan::AttachViewEngine(Tegra::Control::ChannelState& channel) {
     state_tracker.UseFlags(&v.engine->dirty.flags);
 }
 
+void RasterizerVulkan::NoteOwnerViolation(const char* who) {
+    // Which thread and which scheduler entry, so a run names the offender without a debugger (first 16, then powers of 2).
+    static std::atomic<u64> seen{};
+    if (const u64 count = seen.fetch_add(1, std::memory_order_relaxed) + 1; count <= 16 || std::has_single_bit(count)) {
+        std::ostringstream id;
+        id << std::this_thread::get_id();
+        LOG_ERROR(Render_Vulkan, "[RenderThread] scheduler entry {} by {}: thread \"{}\" (id {}) ({} so far)",
+                  Scheduler::gate_entry, who, Common::GetCurrentThreadName(), id.str(), count);
+    }
+}
+
 void RasterizerVulkan::GateOnEngine() {
     if (!render_thread->OnLender() || render_thread->OnRender()) {
+        // render_thread=on: neither E nor R. While R plays a packet this thread shares the scheduler with it.
+        if (render_thread->CheckThirdThread()) [[unlikely]] {
+            NoteOwnerViolation("a third thread while R plays");
+        }
         return;
     }
     if (!render_thread->CaughtUp()) {
@@ -1706,8 +1723,10 @@ void RasterizerVulkan::CheckRenderOwner(bool draw) {
             return;
         }
         RT::stats.draws_off_render.fetch_add(1, std::memory_order_relaxed);
-    } else {
-        render_thread->CheckOwner();
+    } else if (const auto owner = render_thread->CheckOwner(); owner != decltype(owner)::Ok) {
+        NoteOwnerViolation(owner == decltype(owner)::OnE   ? "the lender while R plays"
+                           : owner == decltype(owner)::OnR ? "the render thread outside a packet"
+                                                           : "a third thread while R plays");
     }
     // Rate-limited: the first 8 problems; the totals are on the "Render thread" statistics line.
     const u64 problems = RT::stats.owner_on_e.load(std::memory_order_relaxed) +

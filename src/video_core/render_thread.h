@@ -366,15 +366,30 @@ public:
     }
 
     /// An entry R and E share (render_thread=verify): counts a call that breaks the hand-off. See the header comment.
-    void CheckOwner() const {
+    /// Returns what it counted.
+    enum class Owner : std::uint8_t { Ok, OnE, OnR, Third };
+    Owner CheckOwner() const {
         const bool lent_playing = playing.load(std::memory_order_relaxed) != 0;
         if (OnRender()) {
             if (!lent_playing) {
                 Detail::Add(counters.owner_on_r, 1);
+                return Owner::OnR;
             }
         } else if (lent_playing) {
-            Detail::Add(Detail::lender_of == this ? counters.owner_on_e : counters.owner_third, 1);
+            const bool on_e = Detail::lender_of == this;
+            Detail::Add(on_e ? counters.owner_on_e : counters.owner_third, 1);
+            return on_e ? Owner::OnE : Owner::Third;
         }
+        return Owner::Ok;
+    }
+    /// render_thread=on: a thread that is neither E nor R entering what R uses while R plays a packet (E is not parked
+    /// there, so only a third thread is a violation; counted as owner_third). Returns whether it counted.
+    bool CheckThirdThread() const {
+        if (OnRender() || OnLender() || playing.load(std::memory_order_relaxed) == 0) {
+            return false;
+        }
+        Detail::Add(counters.owner_third, 1);
+        return true;
     }
 
 private:

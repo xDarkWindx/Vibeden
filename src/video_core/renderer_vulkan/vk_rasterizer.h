@@ -235,6 +235,8 @@ private:
     /// E4c: the scheduler's gate under render_thread=on: on E, the render thread is caught up first and E's pending buffer
     /// commands are replayed (E records only with the render thread idle).
     void GateOnEngine();
+    /// Logs an owner check failure with the thread's name and the scheduler entry (rate-limited).
+    void NoteOwnerViolation(const char* who);
     /// E4d: one posted draw by value, and the slots (vk_rasterizer.cpp).
     struct PostedSlot;
     struct PostedDraws;

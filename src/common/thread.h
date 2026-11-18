@@ -107,6 +107,8 @@ enum class ThreadPlacement : u32 {
 
 void SetCurrentThreadPriority(ThreadPriority new_priority);
 void SetCurrentThreadName(const char* name);
+/// The name the calling thread last gave SetCurrentThreadName, or "unnamed" (diagnostics: who entered where).
+[[nodiscard]] const char* GetCurrentThreadName();
 void SetCurrentThreadToPerformanceCores();
 void SetCurrentThreadToEfficiencyCores();
 void SetCurrentThreadToBackgroundWork();
