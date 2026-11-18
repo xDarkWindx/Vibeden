@@ -21,6 +21,7 @@
 #include "video_core/engines/front_instance_loop.h"
 #include "video_core/engines/front_method_class.h"
 #include "video_core/engines/front_sim_note.h"
+#include "video_core/engines/macro_back_writable.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/gpu.h"
 #include "video_core/back_thread_stats.h"
@@ -1132,7 +1133,10 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         void ReadUnsafe(u64 address, std::span<u32> words) {
             engine.memory_manager.ReadBlockUnsafe(address, words.data(), words.size_bytes());
         }
-        void Drain() { split.Drain(VideoCommon::BackStats::DrainMacroMemory); }
+        void Drain() {
+            ++drains;
+            waited = split.Drain(VideoCommon::BackStats::DrainMacroMemory);
+        }
         // The back is drained here: the front may use the caches (the one place the mechanism does).
         void FlushPages(u64 address, u64 bytes) { engine.memory_manager.FlushRegion(address, bytes); }
         bool ReadSafe(u64 address, std::span<u32> words) { return engine.ReadMacroMemory(address, words); }
@@ -1156,13 +1160,58 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                             address, index, candidate, drained, note.total);
             }
         }
+        // Statistics only (the FrontRunOnBack what-if): whether AnswerRead drained, and whether that drain waited.
+        u32 drains{};
+        bool waited{};
+    };
+    // Statistics only, while the mechanism publishes (read once per macro, so that a read costs one branch with them
+    // off): the class of this macro for FrontRunOnBack (macro_effects.h), analysed once per start and code generation.
+    const bool by_macro = md != nullptr && md->Publishes();
+    std::optional<VideoCommon::MacroReadMd::MacroClass> macro_class;
+    const auto classify = [&] {
+        namespace Effects = Tegra::MacroEffects;
+        const auto effects = Effects::Analyze(engine.native_decoded_code, start);
+        const auto verdict = Effects::Classify(effects, [this](u32 written) {
+            return MacroBackWritable::Of(written, written < Regs::NUM_REGS && execution_mask[written]);
+        });
+        if (verdict.eligibility == Effects::Eligibility::NoFifoRead && effects.methods_known) [[unlikely]] {
+            // The call read memory, so it emitted 0x158: a sound analysis cannot miss it.
+            LOG_ERROR(HW_GPU, "[MacroMemoryReads] macro at {:#x} reads memory but its analysed methods lack 0x158 "
+                              "(macro_effects.h is unsound for it)", start);
+        }
+        static Common::LogBudget budget{32};
+        if (const auto note = budget.Next(); note.log && note.total <= 32) { // the first 32 macros of a session
+            std::string detail;
+            if (verdict.eligibility == Effects::Eligibility::Eligible) {
+                detail = "eligible; writes";
+                for (const u32 written : effects.methods) {
+                    detail += fmt::format(" {:#x}", written);
+                }
+            } else {
+                detail = fmt::format("not eligible: {}", Effects::EligibilityName(verdict.eligibility));
+                if (verdict.eligibility == Effects::Eligibility::NotBackWritable) {
+                    detail += fmt::format(" (first: {:#x})", verdict.method);
+                }
+            }
+            LOG_INFO(HW_GPU, "[MacroMemoryReads] macro at {:#x} (code generation {}) reads memory; FrontRunOnBack "
+                             "what-if (statistics only): {}",
+                     start, engine.native_code_generation, detail);
+        }
+        return verdict;
     };
     const TuringMacroInterpreter::MemoryRead memory_read = [&](u64 address, std::span<u32> words) {
         if (sim != nullptr) [[unlikely]] {
             sim->OnRead(address, words.size(), split.CommandCapturePosition());
         }
         ReadEnv env{*this, split};
-        return VideoCommon::MacroReadMd::AnswerRead(md, env, address, words);
+        const bool answered = VideoCommon::MacroReadMd::AnswerRead(md, env, address, words);
+        if (by_macro) [[unlikely]] {
+            if (!macro_class) {
+                macro_class = md->ClassOfMacro(start, engine.native_code_generation, classify);
+            }
+            md->NoteMacroRead(*macro_class, env.drains != 0, env.waited ? split.LastDrainTicks() : 0);
+        }
+        return answered;
     };
     auto& dram = native_interpreter.dram;
     const auto result = [&] {

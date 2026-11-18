@@ -307,6 +307,7 @@ bool GpuSplit::Drain(u32 site) {
         drained_stamp = BackStats::Stamp();
         // Only drains that waited: those leave the back with nothing to do until the front sends more.
         const u64 ticks = BackStats::Stamp() - drain_start;
+        last_drain_ticks = ticks;
         BackStats::Add(BackStats::shared.drains, 1);
         BackStats::Add(BackStats::shared.drain_ticks, ticks);
         auto& counters = BackStats::shared.drain_sites[site < BackStats::shared.drain_sites.size() ? site : 0];

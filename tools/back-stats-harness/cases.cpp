@@ -1316,7 +1316,37 @@ TEST_CASE("BackStats levels: the macro memory reads line of the MD mechanism pri
     shared.macro_md.relaxed_complete.store(90);
     shared.macro_md.relaxed[static_cast<size_t>(D::Blocker::None)][static_cast<size_t>(D::PageClass::Report)][1].store(40);
     shared.macro_md.became_gpu_written.store(20);
+    using MacroClass = D::MacroClass;
+    shared.macro_md.macro_reads[static_cast<size_t>(MacroClass::Eligible)].store(300);
+    shared.macro_md.macro_drained[static_cast<size_t>(MacroClass::Eligible)].store(200);
+    shared.macro_md.macro_reads[static_cast<size_t>(MacroClass::NotBackWritable)].store(50);
+    shared.macro_md.macro_starts[static_cast<size_t>(MacroClass::Eligible)].store(3);
+    shared.macro_md.macro_starts[static_cast<size_t>(MacroClass::DataRam)].store(2);
+    shared.macro_md.refused_method.store(0x2a0);
+    shared.macro_md.refused_method_macros.store(4);
     std::vector<std::string> lines = Window();
+    {   // The FrontRunOnBack what-if (statistics only): its own line, right after the MD what-if, its window taken with it.
+        const std::string by_macro = Find(lines, "Macro memory reads by macro (FrontRunOnBack what-if, statistics only):");
+        CHECK(by_macro.find('\n') == std::string::npos);
+        CHECK(Contains(by_macro, "macros seen: eligible 3, no FIFO read 0, uses 0x157 0, computed method 0, data RAM 2, "
+                                 "not back-writable 0;"));
+        CHECK(Contains(by_macro, "by class: eligible 30/20 ("));
+        CHECK(Contains(by_macro, ", not back-writable 5/0 ("));
+        CHECK(Contains(by_macro, "; first method that kept a macro on the front, most frequent: 0x2a0 (4 macros)"));
+        size_t what_if = 0;
+        while (what_if < lines.size() && lines[what_if].rfind("Macro memory reads what-if (MD,", 0) != 0) {
+            ++what_if;
+        }
+        REQUIRE(what_if + 1 < lines.size());
+        CHECK(lines[what_if + 1] == by_macro);
+        CHECK(shared.macro_md.macro_reads[static_cast<size_t>(MacroClass::Eligible)].load() == 0);
+        CHECK(shared.macro_md.macro_starts[static_cast<size_t>(MacroClass::Eligible)].load() == 3); // a gauge
+        shared.macro_md.macro_starts[static_cast<size_t>(MacroClass::Eligible)].store(0);
+        shared.macro_md.macro_starts[static_cast<size_t>(MacroClass::DataRam)].store(0);
+        CHECK(shared.macro_md.refused_method_macros.load() == 4); // a gauge
+        shared.macro_md.refused_method.store(0);
+        shared.macro_md.refused_method_macros.store(0);
+    }
     {   // The what-if (statistics only): its own line, right after the causes, its window taken with it.
         const std::string what_if = Find(lines, "Macro memory reads what-if (MD,");
         CHECK(what_if.find('\n') == std::string::npos);

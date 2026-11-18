@@ -169,6 +169,11 @@ public:
     /// (VideoCommon::BackStats::DrainSite). Returns whether it found the back with work (it waited); false when the split
     /// is off or the back had run everything already (docs/gpu-produced-data-plan.md 15.51 (b), only for statistics).
     bool Drain(u32 site = 0);
+    /// Statistics only: the Stamp() ticks the last Drain that returned true waited; set only while BackStats::Enabled()
+    /// (stale otherwise: read it only right after such a Drain with the statistics on). Front only.
+    [[nodiscard]] u64 LastDrainTicks() const {
+        return last_drain_ticks;
+    }
 
     /// docs/gpu-produced-data-plan.md 15.13 step 1: a command list entry with the sync bit is a host-level wait. The
     /// work sent before it is the cut: the version a later entry in a page the GPU wrote consumes. Front only.
@@ -332,6 +337,7 @@ private:
     std::atomic<u64> consumed_notify_stamp{};
     std::atomic<u64> publish_notify_stamp{};
     u64 drained_stamp{}; ///< Front: when the last drain ended, until the next publish
+    u64 last_drain_ticks{}; ///< Front, statistics only: LastDrainTicks
     u64 front_sleeps{};  ///< Front: sleeps in WaitForBack (statistics)
     std::atomic<u32> wake{};
     std::jthread back_thread;

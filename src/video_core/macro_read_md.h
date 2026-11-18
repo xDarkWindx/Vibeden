@@ -9,12 +9,14 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include "video_core/compute_entry_class.h"
 #include "video_core/draw_path_stats.h"
+#include "video_core/macro_effects.h"
 #include "video_core/macro_read_sim.h"
 
 // docs/draw-path-plan.md 14 and 14.3 (MD): answering a native macro's memory read on the split's front without the
@@ -65,6 +67,9 @@ enum class PageClass : std::uint8_t {
 inline constexpr std::size_t PageClassCount = static_cast<std::size_t>(PageClass::Count);
 using MacroReadSim::Blocker;
 using MacroReadSim::BlockerCount;
+/// Statistics only, the FrontRunOnBack what-if: the class of the macro whose call made a read (macro_effects.h).
+using MacroClass = Tegra::MacroEffects::Eligibility;
+inline constexpr std::size_t MacroClassCount = Tegra::MacroEffects::EligibilityCount;
 
 /// What one window counted (plain integers on the front; the published form is Counters).
 struct Totals {
@@ -102,6 +107,15 @@ struct Totals {
     /// the drain) were the drained ones: [blocker][page class][0 same, 1 different].
     std::array<std::array<std::array<std::uint64_t, 2>, PageClassCount>, BlockerCount> relaxed{};
     std::uint64_t became_gpu_written{}; ///< of those not GPU-written before the drain, GPU-written after it
+    // Statistics only (counted while the mechanism publishes): the reads by the class of the running macro (NoteMacroRead).
+    std::array<std::uint64_t, MacroClassCount> macro_reads{};       ///< reads that reached AnswerRead
+    std::array<std::uint64_t, MacroClassCount> macro_drained{};     ///< of those, the reads AnswerRead drained for
+    std::array<std::uint64_t, MacroClassCount> macro_wait_ticks{};  ///< Stamp() ticks the front waited in those drains
+    std::array<std::uint64_t, MacroClassCount> macro_starts{};      ///< gauge: macro starts classified, current code
+    /// Gauge: of the NotBackWritable macro starts (current code), the first refused method most of them have, and how
+    /// many have it (0: none; on a tie the lowest method).
+    std::uint32_t refused_method{};
+    std::uint64_t refused_method_macros{};
     Mode mode{Mode::Drain};
 };
 
@@ -304,8 +318,53 @@ public:
         totals.mode = mode;
     }
 
+    /// Statistics only (the caller counts only while Publishes()): the class of the macro at `start` of the macro code
+    /// of `generation`, cached; `classify()` (a Tegra::MacroEffects::Verdict) runs once per start and generation, never
+    /// per read. A new generation forgets every class.
+    template <class Classify>
+    MacroClass ClassOfMacro(std::uint32_t start, std::uint64_t generation, Classify&& classify) {
+        if (generation != macro_generation) {
+            macro_generation = generation;
+            macro_classes.clear();
+            macro_starts = {};
+            refused_methods.clear();
+        }
+        if (start >= macro_classes.size()) {
+            macro_classes.resize(std::size_t{start} + 1, 0);
+        }
+        std::uint8_t& cell = macro_classes[start];
+        if (cell == 0) {
+            const Tegra::MacroEffects::Verdict verdict = classify();
+            const MacroClass found = verdict.eligibility;
+            cell = static_cast<std::uint8_t>(static_cast<std::size_t>(found) + 1);
+            ++macro_starts[static_cast<std::size_t>(found)];
+            if (found == MacroClass::NotBackWritable) {
+                ++refused_methods[verdict.method];
+            }
+        }
+        return static_cast<MacroClass>(cell - 1);
+    }
+    /// Statistics only: one read that reached AnswerRead, by the class of its macro; `drained`: AnswerRead drained for
+    /// it; `wait_ticks`: what the front waited in that drain (0 when it did not wait or the statistics did not time it).
+    void NoteMacroRead(MacroClass macro_class, bool drained, std::uint64_t wait_ticks) {
+        const auto index = static_cast<std::size_t>(macro_class);
+        ++totals.macro_reads[index];
+        totals.macro_drained[index] += drained ? 1 : 0;
+        totals.macro_wait_ticks[index] += wait_ticks;
+    }
+
     /// The window's counts, and starts again (snapshots and noted writes stay).
     [[nodiscard]] Totals Take() {
+        totals.macro_starts = macro_starts;
+        totals.refused_method = 0;
+        totals.refused_method_macros = 0;
+        for (const auto& [method, macros] : refused_methods) {
+            if (macros > totals.refused_method_macros ||
+                (macros == totals.refused_method_macros && method < totals.refused_method)) {
+                totals.refused_method = method;
+                totals.refused_method_macros = macros;
+            }
+        }
         totals.pages = tracker.Used();
         totals.replaced += tracker.TakeReplaced();
         Totals window = totals;
@@ -357,6 +416,12 @@ private:
     std::array<MemoCell, 256> memo{};
     MacroReadSim::RelaxedNotes relaxed_notes;     ///< statistics only
     std::unordered_set<std::uint64_t> report_pages; ///< statistics only: device pages (>> 12) that received a NoteWrite
+    // Statistics only (ClassOfMacro): by start, the class + 1 of each macro classified (0: not yet), for the code of
+    // macro_generation, and how many starts each class has.
+    std::vector<std::uint8_t> macro_classes;
+    std::uint64_t macro_generation{~std::uint64_t{0}};
+    std::array<std::uint64_t, MacroClassCount> macro_starts{};
+    std::unordered_map<std::uint32_t, std::uint64_t> refused_methods; ///< NotBackWritable: first refused method -> starts
 };
 
 /// What an entry to another engine does to the snapshots (14.3): the 3D engine's own entries are noted by method
@@ -607,6 +672,10 @@ struct Counters {
     std::array<std::atomic<std::uint64_t>, ComputeEntryClass::ClassCount> compute_entries{};
     std::atomic<std::uint64_t> relaxed_complete{}, relaxed_incomplete{}, became_gpu_written{};
     std::array<std::array<std::array<std::atomic<std::uint64_t>, 2>, PageClassCount>, BlockerCount> relaxed{};
+    std::array<std::atomic<std::uint64_t>, MacroClassCount> macro_reads{}, macro_drained{}, macro_wait_ticks{};
+    std::array<std::atomic<std::uint64_t>, MacroClassCount> macro_starts{}; ///< gauge
+    std::atomic<std::uint32_t> refused_method{};         ///< gauge
+    std::atomic<std::uint64_t> refused_method_macros{};  ///< gauge
 };
 
 inline void Publish(Mechanism& mechanism, Counters& counters) {
@@ -652,6 +721,14 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
             }
         }
     }
+    for (std::size_t c = 0; c < MacroClassCount; ++c) {
+        Add(counters.macro_reads[c], t.macro_reads[c]);
+        Add(counters.macro_drained[c], t.macro_drained[c]);
+        Add(counters.macro_wait_ticks[c], t.macro_wait_ticks[c]);
+        counters.macro_starts[c].store(t.macro_starts[c], std::memory_order_relaxed);
+    }
+    counters.refused_method.store(t.refused_method, std::memory_order_relaxed);
+    counters.refused_method_macros.store(t.refused_method_macros, std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline Totals TakeCounters(Counters& counters) {
@@ -697,6 +774,14 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
             }
         }
     }
+    for (std::size_t c = 0; c < MacroClassCount; ++c) {
+        t.macro_reads[c] = Take(counters.macro_reads[c]);
+        t.macro_drained[c] = Take(counters.macro_drained[c]);
+        t.macro_wait_ticks[c] = Take(counters.macro_wait_ticks[c]);
+        t.macro_starts[c] = counters.macro_starts[c].load(std::memory_order_relaxed);
+    }
+    t.refused_method = counters.refused_method.load(std::memory_order_relaxed);
+    t.refused_method_macros = counters.refused_method_macros.load(std::memory_order_relaxed);
     return t;
 }
 
@@ -825,6 +910,43 @@ inline void Publish(Mechanism& mechanism, Counters& counters) {
     line += "; other unranged writer: " + pages(Blocker::UnrangedOther);
     line += "; written: " + pages(Blocker::Written);
     line += "; pages that became GPU-written during the drain " + rate(t.became_gpu_written);
+    return line;
+}
+
+/// The fourth line of 14.3 (full level, group engine, right after FormatMacroMdWhatIf), statistics only: the reads by the
+/// class of the macro that made them (Tegra::MacroEffects::Classify with the 3D engine's MacroBackWritable): eligible
+/// to run whole on the split's back (FrontRunOnBack) or the first reason not. `ticks_per_us`: Stamp() ticks per us.
+[[nodiscard]] inline std::string FormatMacroMdByMacro(const Totals& t, double ticks_per_us, double seconds) {
+    using DrawPathStats::Fixed;
+    namespace Detail = DrawPathStats::Detail;
+    const auto rate = [&](std::uint64_t value) { return Fixed(Detail::PerSecond(value, seconds), 0); };
+    const auto each = [&](const auto& part) {
+        std::string text;
+        for (std::size_t c = 0; c < MacroClassCount; ++c) {
+            text += (c == 0 ? "" : ", ") + std::string{Tegra::MacroEffects::EligibilityName(static_cast<MacroClass>(c))} +
+                    " " + part(c);
+        }
+        return text;
+    };
+    std::string line = "Macro memory reads by macro (FrontRunOnBack what-if, statistics only): macros seen: ";
+    line += each([&](std::size_t c) { return std::to_string(t.macro_starts[c]); });
+    line += "; reads/s and drained/s (front wait us/s) by class: ";
+    line += each([&](std::size_t c) {
+        const double wait = ticks_per_us > 0.0 && seconds > 0.0
+                                ? static_cast<double>(t.macro_wait_ticks[c]) / ticks_per_us / seconds
+                                : 0.0;
+        return rate(t.macro_reads[c]) + "/" + rate(t.macro_drained[c]) + " (" + Fixed(wait, 0) + ")";
+    });
+    line += "; first method that kept a macro on the front, most frequent: ";
+    if (t.refused_method_macros == 0) {
+        line += "none";
+    } else {
+        std::string hex;
+        for (std::uint32_t rest = t.refused_method; hex.empty() || rest != 0; rest >>= 4) {
+            hex.insert(hex.begin(), "0123456789abcdef"[rest & 15]);
+        }
+        line += "0x" + hex + " (" + std::to_string(t.refused_method_macros) + " macros)";
+    }
     return line;
 }
 

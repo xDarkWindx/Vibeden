@@ -2245,3 +2245,105 @@ TEST_CASE("Macro read md MD-B1: over random sequences of storage writes by draws
     CHECK(guarded > 1000);
     CHECK(hits > 1000);
 }
+
+// The FrontRunOnBack what-if (statistics only): the reads by the class of the running macro.
+TEST_CASE("Macro read md by macro: the class is classified once per start and code generation", "[macro-read-md]") {
+    using C = Md::MacroClass;
+    using Verdict = Tegra::MacroEffects::Verdict;
+    Md::Mechanism m(Mode::Snapshot, true);
+    int calls = 0;
+    const auto eligible = [&] {
+        ++calls;
+        return Verdict{C::Eligible, 0};
+    };
+    const auto refused = [&] {
+        ++calls;
+        return Verdict{C::NotBackWritable, 0x200};
+    };
+    CHECK(m.ClassOfMacro(0x40, 7, eligible) == C::Eligible);
+    CHECK(m.ClassOfMacro(0x40, 7, refused) == C::Eligible); // cached: the classifier does not run again
+    CHECK(m.ClassOfMacro(0x10, 7, refused) == C::NotBackWritable);
+    CHECK(m.ClassOfMacro(0x10, 7, eligible) == C::NotBackWritable);
+    CHECK(calls == 2);
+    auto t = m.Take();
+    CHECK(t.macro_starts[static_cast<std::size_t>(C::Eligible)] == 1);
+    CHECK(t.macro_starts[static_cast<std::size_t>(C::NotBackWritable)] == 1);
+    CHECK(t.refused_method == 0x200);
+    CHECK(t.refused_method_macros == 1);
+    // The gauges stay across windows.
+    t = m.Take();
+    CHECK(t.macro_starts[static_cast<std::size_t>(C::Eligible)] == 1);
+    CHECK(t.refused_method_macros == 1);
+    // A new code generation classifies again and starts the gauges over.
+    CHECK(m.ClassOfMacro(0x40, 8, [&] { ++calls; return Verdict{C::DataRam, 0}; }) == C::DataRam);
+    CHECK(calls == 3);
+    t = m.Take();
+    CHECK(t.macro_starts[static_cast<std::size_t>(C::Eligible)] == 0);
+    CHECK(t.macro_starts[static_cast<std::size_t>(C::NotBackWritable)] == 0);
+    CHECK(t.macro_starts[static_cast<std::size_t>(C::DataRam)] == 1);
+    CHECK(t.refused_method_macros == 0);
+}
+
+TEST_CASE("Macro read md by macro: the most frequent first refused method counts macros, the lowest on a tie",
+          "[macro-read-md]") {
+    using C = Md::MacroClass;
+    using Verdict = Tegra::MacroEffects::Verdict;
+    Md::Mechanism m(Mode::Snapshot, true);
+    (void)m.ClassOfMacro(0x10, 1, [] { return Verdict{C::NotBackWritable, 0x300}; });
+    (void)m.ClassOfMacro(0x20, 1, [] { return Verdict{C::NotBackWritable, 0x2a0}; });
+    auto t = m.Take();
+    CHECK(t.refused_method == 0x2a0); // tie: the lowest
+    CHECK(t.refused_method_macros == 1);
+    (void)m.ClassOfMacro(0x30, 1, [] { return Verdict{C::NotBackWritable, 0x300}; });
+    // A read of an already classified macro does not count it again.
+    (void)m.ClassOfMacro(0x20, 1, [] { return Verdict{C::NotBackWritable, 0x2a0}; });
+    (void)m.ClassOfMacro(0x40, 1, [] { return Verdict{C::Eligible, 0x2a0}; }); // another class: not counted
+    t = m.Take();
+    CHECK(t.refused_method == 0x300);
+    CHECK(t.refused_method_macros == 2);
+    CHECK(Md::FormatMacroMdByMacro(t, 1.0, 1.0).ends_with(
+        "; first method that kept a macro on the front, most frequent: 0x300 (2 macros)"));
+}
+
+TEST_CASE("Macro read md by macro: reads, drained reads and wait by class; publish, take and the line", "[macro-read-md]") {
+    using C = Md::MacroClass;
+    using Verdict = Tegra::MacroEffects::Verdict;
+    Md::Mechanism m(Mode::Snapshot, true);
+    (void)m.ClassOfMacro(0x20, 1, [] { return Verdict{C::Eligible, 0}; });
+    (void)m.ClassOfMacro(0x30, 1, [] { return Verdict{C::DataRam, 0}; });
+    (void)m.ClassOfMacro(0x31, 1, [] { return Verdict{C::DataRam, 0}; });
+    (void)m.ClassOfMacro(0x32, 1, [] { return Verdict{C::NotBackWritable, 0x1d0}; });
+    m.NoteMacroRead(C::Eligible, true, 3'000);
+    m.NoteMacroRead(C::Eligible, false, 0);
+    m.NoteMacroRead(C::DataRam, true, 500);
+    Md::Counters counters;
+    Md::Publish(m, counters);
+    const Md::Totals t = Md::TakeCounters(counters);
+    const auto at = [](const auto& array, C c) { return array[static_cast<std::size_t>(c)]; };
+    CHECK(at(t.macro_reads, C::Eligible) == 2);
+    CHECK(at(t.macro_drained, C::Eligible) == 1);
+    CHECK(at(t.macro_wait_ticks, C::Eligible) == 3'000);
+    CHECK(at(t.macro_reads, C::DataRam) == 1);
+    CHECK(at(t.macro_drained, C::DataRam) == 1);
+    CHECK(at(t.macro_wait_ticks, C::DataRam) == 500);
+    CHECK(at(t.macro_starts, C::DataRam) == 2);
+    CHECK(at(t.macro_reads, C::NoFifoRead) == 0);
+    CHECK(t.refused_method == 0x1d0);
+    CHECK(t.refused_method_macros == 1);
+    // The window is taken; the gauges are not.
+    const Md::Totals again = Md::TakeCounters(counters);
+    CHECK(at(again.macro_reads, C::Eligible) == 0);
+    CHECK(at(again.macro_starts, C::DataRam) == 2);
+    CHECK(again.refused_method == 0x1d0);
+    CHECK(again.refused_method_macros == 1);
+    // 2 s, 10 ticks per us: eligible 1 read/s, 0.5 drained/s (rounded), 150 us/s of wait.
+    const std::string line = Md::FormatMacroMdByMacro(t, 10.0, 2.0);
+    CHECK(line.rfind("Macro memory reads by macro (FrontRunOnBack what-if, statistics only): macros seen: eligible 1, "
+                     "no FIFO read 0, uses 0x157 0, computed method 0, data RAM 2, not back-writable 1; ",
+                     0) == 0);
+    CHECK(line.find("reads/s and drained/s (front wait us/s) by class: eligible 1/0 (150), no FIFO read 0/0 (0),") !=
+          std::string::npos);
+    CHECK(line.find(", data RAM 0/0 (25), not back-writable 0/0 (0); first method that kept a macro on the front, "
+                    "most frequent: 0x1d0 (1 macros)") != std::string::npos);
+    CHECK(line.find('\n') == std::string::npos);
+}

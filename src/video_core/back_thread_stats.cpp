@@ -682,6 +682,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
             STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMdCauses(md, seconds));
             // Which misses relaxed rules would answer, and whether rightly (statistics only, the MD what-if).
             STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMdWhatIf(md, seconds));
+            // The reads by the class of the macro that made them: could it run whole on the back (FrontRunOnBack what-if)?
+            STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMdByMacro(md, ticks_per_us, seconds));
         }
     }
 
