@@ -420,3 +420,25 @@ ainda não tem implementação.
 
 **Rodou:** uma sonda C++ com o analisador e o interpretador (DMA, leitura de 0x671 e emissão de 0x556),
 54 testes de perf-report, checagens de docs e índice. **Não rodou:** jogo, Vulkan/Qt/MSVC e suites já relatadas.
+
+### 7.5 Fechamento de MDStat-B1 e MOB-B1 (planejador, 2026-11-18)
+
+Conferido no código: `macro_read_md.h` `StaleCandidate` e `RelaxedBefore` chamam `env.ReadUnsafe` antes de `env.Drain`
+em `AnswerRead`, só quando publicam; `macro_effects.h` `Classify` não olha `register_reads`/`register_reads_known`.
+
+- **MDStat-B1, decisão: as sondas não leem memória antes do dreno.** O what-if já respondeu e está encerrado (6, 69 a
+  104/s); manter a comparação pede exclusão de escritores, que custa mais que vale. `StaleCandidate` com `Hit` e
+  `RelaxedBefore` fora de `Forwardable` passam a contar o caso como "não comparado" (contador próprio na linha, nunca
+  descarte calado); a comparação fica só onde o candidato vem das cargas encaminhadas (`read_forward`/`relaxed_forward`),
+  que não tocam a memória. Caso dirigido: num miss publicado cujo candidato seria lido da memória, `read_unsafe == 0`
+  antes do dreno. O que derrubaria: precisar de novo do placar igual/diferente das leituras de memória.
+- **MOB-B1, decisão: recusa conservadora de toda leitura de registrador.** Nova razão `RegisterRead` ("reads a
+  register") em `Classify`, depois de `DataRam` e antes de `NotBackWritable`, quando `register_reads` não é vazio ou
+  `register_reads_known` é falso; `Verdict.method` leva o primeiro registrador lido (0 se desconhecido) e o log de
+  inelegível o mostra. Motivo: a cópia da trás pode divergir da da frente por escrita que só a trás faz (o ajuste AMD de
+  `logic_op.enable` em `RasterizerVulkan::UpdateDynamicStates`), e o conjunto dessas escritas não está enumerado. Casos
+  dirigidos: `MME_READ` de um registrador torna a macro inelegível; leitura de endereço calculado também; a sonda do
+  parecer (DMA, leitura de `0x671`, emissão de `0x556`) fica inelegível. O que derrubaria: a próxima rodada com
+  `macro_on_back` mostrar que a recusa leva a maior parte das chamadas elegíveis; então vem uma lista de registradores
+  provados iguais nas duas cópias (ou a trás deixa de mudar `regs`), com desenho próprio. MOB-D1 segue como deixa: a
+  validação de `verify` em jogo continua pedida.
