@@ -105,8 +105,19 @@ GCB_SCOPE = ('BackStats levels: the guest callback notes count by core, mark the
 SUPERSEDED = 'BackStats levels: the P8 line says the superseded target sweep and takes its counters (7.10.37)'
 MOB_LINE = ('BackStats levels: the macro_on_back line prints while a front state runs the policy, right after the macro '
             'memory read lines; escapes, demotions and verify differences are its alarm')
+BCM_LINE = ('BackStats levels: the buffer commands line (PD-2 E1) prints at every level while buffer_commands is not direct, '
+            'right after the draw sides parallel line; taken every window')
 VIDEO_MEMORY = 'BackStats levels: the basic video memory line says the device, the cache and the images of the window'
 MUTATIONS = [
+    # buffer_commands (video_core/buffer_commands.h): the line printed under direct, silent when refused, its window not
+    # taken, or in a level the default selection does not print.
+    ('bcm-line-when-direct', 'commands.mode != BufferCommands::Mode::Direct || commands.refused_parallel', 'true', [BCM_LINE]),
+    ('bcm-line-not-when-refused', 'commands.mode != BufferCommands::Mode::Direct || commands.refused_parallel',
+     'commands.mode != BufferCommands::Mode::Direct', [BCM_LINE]),
+    ('bcm-not-taken', 'const BufferCommands::Stats commands = BufferCommands::stats.Take();',
+     'const BufferCommands::Stats commands = BufferCommands::stats;', [BCM_LINE]),
+    ('bcm-line-full', 'STATS_LINE(Perf, Basic, false, "{}", BufferCommands::FormatLine(commands, seconds));',
+     'STATS_LINE(Perf, Full, false, "{}", BufferCommands::FormatLine(commands, seconds));', [BCM_LINE]),
     # macro_on_back (video_core/macro_on_back.h): the line printed with the policy off, its alarm lost, its window not
     # taken, in the wrong level, or its times not converted.
     ('mob-line-when-off', 'on_back.mode != MacroOnBack::Mode::Off', 'true', [MOB_LINE]),

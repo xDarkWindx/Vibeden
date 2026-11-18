@@ -261,6 +261,31 @@ TEST_CASE("buffer commands: one packet holds every kind in order; a cleared pack
     CHECK(packet.Grows() == grows);
 }
 
+TEST_CASE("buffer commands: growth of the records and of the payload is counted, and a warm packet does not grow",
+          "[buffer-commands]") {
+    B::Packet records;
+    for (int i = 0; i < 100; ++i) { // records only: no payload
+        records.PostCopyBarrier();
+    }
+    CHECK(records.Payload().empty());
+    const u64 record_grows = records.Grows();
+    CHECK(record_grows > 0);
+    records.Clear();
+    for (int i = 0; i < 100; ++i) {
+        records.PostCopyBarrier();
+    }
+    CHECK(records.Grows() == record_grows);
+    B::Packet payload;
+    payload.CopyInOrder(1, 2, true, std::vector<B::Copy>(1000, B::Copy{1, 2, 3}));
+    const u64 one = payload.Grows(); // the record vector and the payload vector each grew once
+    CHECK(one == 2);
+    payload.Clear();
+    payload.CopyInOrder(1, 2, true, std::vector<B::Copy>(1000, B::Copy{1, 2, 3}));
+    CHECK(payload.Grows() == one);
+    payload.CopyInOrder(1, 2, true, std::vector<B::Copy>(4000, B::Copy{1, 2, 3}));
+    CHECK(payload.Grows() > one);
+}
+
 TEST_CASE("buffer commands: binding arrays of different lengths are refused", "[buffer-commands]") {
     B::Packet packet;
     const std::vector<u64> three{1, 2, 3};
