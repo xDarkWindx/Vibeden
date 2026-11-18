@@ -615,27 +615,10 @@ nos dois pontos de entrada e pode medir `unlanded`. A rodada de velocidade em `n
   msvc-check 0 achados nas linhas mudadas. **Não rodou:** `CounterReportAt` e a ligação no puller não têm harness
   (só msvc-check); baterias inteiras, build real, jogo.
 
-### 29.15 Parecer dos quartos deltas de E4 sobre `3fe66cc2` (revisor, 2026-11-18)
+### 30.5 Parecer do segundo delta de C3-B2 sobre `1c5bc80` (revisor pelo usuário, 2026-11-18)
 
-**Veredito:** aprovado para validação no Windows. [B] abertos: nenhum.
-
-- **PD2-E4-B2 fechado:** `TryPostDraw` classifica `Accurate` antes de configurar sob `buffer_cache.mutex`.
-  `LendDraw` alcança R antes de emprestar e espera o retorno com E parada. O caso dirigido cobre a classificação
-  e o motivo contado. O restante do caminho de scatter permanece coberto pela espera fora da trava.
-- **PD2-E4-B3 fechado:** `ProgressCap` usa o estado explícito de `RenderCap`. `PrepareCounter` roda dentro de
-  `Played` antes de `Done`, então `Finish` durante a preparação do último draw postado já não certifica o tick
-  como concluído para o staging. `LentBody` só é instalado depois de E alcançar R. A submissão periódica continua
-  depois dos comandos do pacote, sob `SubmitGate`. O teste dirigido cobre a diferença entre postado antes do
-  replay, postado concluído e emprestado.
-- **PD2-E4-B5 fechado:** `GuardStable` consulta `MapGeneration::Stable`, e o caso usa gerações reais antes, durante
-  e depois da mudança. **[D] PD2-E4-D3 mantida:** o remap posterior à segunda leitura segue como resíduo declarado.
-  O contador de tentativas refeitas cobre a janela entre leituras.
-- **[D] PD2-E4-D1, mantida:** medir a segunda busca de pipeline na rodada do lote.
-- **Fora do diff:** nada com efeito no veredito.
-
-**Rodou:** leitura dos três deltas, integração e casos dirigidos relatados. **Não rodou:** casos e mutantes já
-registrados, baterias inteiras dispensadas, build MSVC, Vulkan e jogo. A rodada com `render_thread=on` pode seguir
-com os dois alarmes em zero. O modo continua opcional.
+**Veredito:** C3-B2 fechado, por leitura do código: a liberação usa o mesmo endereço que autorizou a espera
+(`puller.cpp`, a resposta do acquire). [B] abertos: nenhum. Falta a validação em `verify` (decisão em `plan.md` 4).
 
 ### 29.16 Parecer sobre `843d909a` e quintos deltas de E4 (revisor pelo usuário, planejador; 2026-11-18; `81ff3b9`..`2626d6b`; só testes dirigidos)
 
@@ -668,3 +651,23 @@ jogo não validado), conferido pelo planejador no código, e o que entrou:
 `adopt-not-published`, `lend-not-published` mortos; msvc-check 0 achados (também com `--all-lines` em
 `vk_rasterizer.cpp` e `vk_query_cache.cpp`). **Não rodou:** a fiação de B6, B7 e D5 (rasterizador, scheduler e cache de
 queries não têm harness), build MSVC real, jogo.
+
+### 29.17 Parecer dos quintos deltas e sexto delta de B6 a B8 (revisor pelo usuário, planejador; 2026-11-18; só testes dirigidos)
+
+**Parecer sobre `1c5bc80` (revisor):** B6 a B8 continuam bloqueados. Quando a GPU passa os métodos à `GPUBack` sem
+trocar de canal, `GPU::BindChannel` pula o bind: a thread nova fica sem a identidade de E até o primeiro draw. E, com o
+bind forçado por outro canal, a thread antiga continua reconhecida como E (`thread_local` por thread). Os dois casos foram
+confirmados em teste dirigido. Fecha quando E acompanhar a troca de thread, inclusive com o canal igual.
+
+**Delta (planejador):** E é um token por canal (`Channel::AdoptLender` guarda o `Detail::ThreadToken` da thread, que
+nunca se reusa): marcar uma thread desmarca a anterior. O split chama `RenderThread::TakeDrawThread` onde a thread dos
+métodos muda: no início da `GPUBack` e na frente depois do `join` (fora do fim de sessão); o rasterizador instala o
+gancho com a thread de render e o tira no destrutor. O bind continua marcando. A passagem é ordenada pela criação da
+thread e pelo `join`, então o estado de E (`next_number`) vai junto. Caso novo `[render-lender]` com frente, trás e
+volta no mesmo canal.
+
+**Rodou:** frame-stats 375 casos em O2, TSan e ASan; a bateria inteira de mutantes do `render_thread.h` (o contrato do
+header mudou), com os 9 das linhas tocadas mortos; um sobrevivente anterior a este delta (`capped-unstamped-not-free`,
+também em `1c5bc80`: o caso só perguntava o tick 0 com o teto desarmado) morto com uma checagem a mais; back-stats; msvc-check 0 achados (`--all-lines` em `vk_rasterizer.cpp`
+e `gpu_split.cpp`). **Não rodou:** a chamada no `gpu_split.cpp` e a instalação no rasterizador (sem harness), build MSVC
+real, jogo.

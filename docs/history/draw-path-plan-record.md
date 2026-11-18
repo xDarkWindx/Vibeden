@@ -2176,3 +2176,28 @@ com `render_thread=on` aguarda os bloqueios.
   tags tocadas; mutantes 4+3+1 mortos; msvc-check 0 achados nos arquivos tocados. **Não rodou:** as baterias
   inteiras de frame-stats e back-stats (dispensadas pelo usuário nesta rodada), build real, jogo.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 29.15 Parecer dos quartos deltas de E4 sobre `3fe66cc2` (revisor, 2026-11-18)
+
+**Veredito:** aprovado para validação no Windows. [B] abertos: nenhum.
+
+- **PD2-E4-B2 fechado:** `TryPostDraw` classifica `Accurate` antes de configurar sob `buffer_cache.mutex`.
+  `LendDraw` alcança R antes de emprestar e espera o retorno com E parada. O caso dirigido cobre a classificação
+  e o motivo contado. O restante do caminho de scatter permanece coberto pela espera fora da trava.
+- **PD2-E4-B3 fechado:** `ProgressCap` usa o estado explícito de `RenderCap`. `PrepareCounter` roda dentro de
+  `Played` antes de `Done`, então `Finish` durante a preparação do último draw postado já não certifica o tick
+  como concluído para o staging. `LentBody` só é instalado depois de E alcançar R. A submissão periódica continua
+  depois dos comandos do pacote, sob `SubmitGate`. O teste dirigido cobre a diferença entre postado antes do
+  replay, postado concluído e emprestado.
+- **PD2-E4-B5 fechado:** `GuardStable` consulta `MapGeneration::Stable`, e o caso usa gerações reais antes, durante
+  e depois da mudança. **[D] PD2-E4-D3 mantida:** o remap posterior à segunda leitura segue como resíduo declarado.
+  O contador de tentativas refeitas cobre a janela entre leituras.
+- **[D] PD2-E4-D1, mantida:** medir a segunda busca de pipeline na rodada do lote.
+- **Fora do diff:** nada com efeito no veredito.
+
+**Rodou:** leitura dos três deltas, integração e casos dirigidos relatados. **Não rodou:** casos e mutantes já
+registrados, baterias inteiras dispensadas, build MSVC, Vulkan e jogo. A rodada com `render_thread=on` pode seguir
+com os dois alarmes em zero. O modo continua opcional.
+
