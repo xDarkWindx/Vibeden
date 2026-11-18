@@ -87,9 +87,8 @@ exato só volta à fila se a mitigação falhar num jogo ou custar demais.
    desligável e com log.
 8. **Verificável fora do jogo.** Toda mudança de núcleo deve poder ser checada no corpus de shaders e,
    depois, em replays de frames.
-9. **Seguro por padrão, rápido por medição.** Entre dois modos corretos, o padrão é o mais barato. Entre um
-   modo correto e um rápido que pode errar, o padrão é o correto, se couber no orçamento. Modos que podem
-   errar só por escolha explícita.
+9. **Rápido e compatível por padrão.** Entre dois modos corretos, o padrão é o mais barato. Um modo rápido que
+   pode errar é o padrão quando não tem colateral grave em jogo, com o exato selecionável (`AGENTS.md` 4).
 10. **Mudança automática só para o lado seguro.** O emulador pode, sozinho, passar um consumidor para um modo
     mais exato quando detecta um problema; nunca o contrário dentro da sessão.
 11. **Defender no ponto de consumo.** Todo dado que vem de um produtor que pode ter falhado ou atrasado
@@ -99,6 +98,12 @@ exato só volta à fila se a mitigação falhar num jogo ou custar demais.
     compartilhado (caches, registradores, comandos gravados). Se não for possível, o canal é suspenso com
     diagnóstico, ou o contexto é reconstruído. Continuar mesmo assim é opção explícita de compatibilidade,
     nunca o padrão.
+
+**Invariantes de núcleo** (saíram do `AGENTS.md` em 2026-11-18): memória suja preserva **W1** (um escritor por
+gerenciador) e **P0** (um `Gather` por vez por gerenciador, aplicações na ordem das retiradas). A frente do split
+não consulta caches nem o scheduler; exceção: depois de um `DrainBack` completo, usa o rasterizador até mandar
+mais trabalho (`puller.cpp`, `ProcessSemaphoreAcquire`). Antes de mexer num cache: o contrato responsável (2.2,
+`gpu-contract-inventory.md`); prefira correção pequena e comprovada, com teste, a esperar interface nova.
 
 ### 2.2 Contratos
 

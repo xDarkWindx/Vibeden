@@ -13,7 +13,7 @@ Só o que vale para todo agente em toda tarefa. **Antes de agir, leia `docs/role
   (Ocarina, `0400486024DEC000`, nativo do Switch 2, cena 3D depois do save).
 - **Prioridade: velocidade e compatibilidade vencem arquitetura rígida.** Mede-se por jogo que abre, mostra a imagem
   certa e roda rápido. No choque, nesta ordem (4.1): imagem certa, velocidade, exatidão e forma; só a
-  imagem certa se paga com velocidade (`gpu_written_lists=cut`). **Rigor que deixa sem saída ou patinando cede** ao
+  imagem certa se paga com velocidade. **Rigor que deixa sem saída ou patinando cede** ao
   relaxado sob política.
 - **Meta:** no trecho jogado, sem carga, quedas abaixo de 25 FPS (quadro acima de 40 ms) por minuto perto de zero e
   `1% low` ≥ 25 FPS; média ≥ 30 FPS como ideal, e ela sozinha não decide; jogo por turnos (FE) tolera mais
@@ -133,7 +133,7 @@ aceitam nomes); a bateria inteira do script só quando muda um padrão ou o cont
 
 ## 7. Medição em casa
 
-`python3 -I tools/perf-report/perf_report.py` em vez de contas à mão; `EDEN_BACK_THREAD_STATS=1` e nos
+`python3 -I tools/perf-report/perf_report.py` em vez de contas à mão; `EDEN_BACK_THREAD_STATS=1` nos
 dois braços; a configuração se confere na linha `[Policy] effective` do log; perfil de CPU chega como JSON
 (`tools/diagsession-json`). Decide, nesta ordem: cauda do trecho jogado, tempo de quadro do CSV, repartição do
 quadro, tempo da trás por draw. Vai medir ou analisar rodada: `docs/measurement.md` 1 e 3.

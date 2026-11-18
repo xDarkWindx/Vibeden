@@ -374,6 +374,11 @@ modo exato" (seção 4, 4.1, `roles/planner.md` 5, `architecture-plan.md` princ�
 certa, velocidade, exatidão) usa o caso do usuário: `gpu_written_lists=cut` custou quadro e ficou porque dois jogos só
 desenham certo com ele.
 
+**O `AGENTS.md` guarda princípios e guias gerais; o técnico vai ao doc da área (usuário, 2026-11-18, `2de7737b`).**
+"Achei muito técnico e específico pra ficar no agents." Saíram: as invariantes de núcleo (W1, P0, a frente do split)
+e "antes de mexer num cache", agora em `architecture-plan.md` 2.1; "o mesmo dia" da seção 7; o aviso de
+`git.eden-emu.dev` e a cota do CI da seção 11. O exemplo do `cut` na seção 1 saiu pelo mesmo critério.
+
 ## 6. Verificação na nuvem
 
 **Mutantes só da área tocada (usuário, 2026-11-18).** O conserto de MDStat-B1 (duas funções de diagnóstico) levou uma
