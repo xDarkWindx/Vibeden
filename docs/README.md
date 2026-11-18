@@ -67,6 +67,8 @@ assunto novo, com a linha aqui (`AGENTS.md` 10; `tools/docs-check` confere).
 | Medição e diagnóstico | `measurement.md` | roteiro de medida em casa, métricas, ferramentas e a interferência de cada uma |
 | Medição e diagnóstico | `env-switches.md` | todas as variáveis `EDEN_*`, a linha `[Policy]`, regras da L4 |
 | Medição e diagnóstico | `settings-audit.md` | auditoria das opções do menu: o que cada uma muda aqui, as mortas e as anuladas, os testes sem build e a configuração de referência das rodadas |
+| Interface | `plano-ui-temas.md` | proposta de redesenho do frontend Qt e dos temas da biblioteca (outra sessão, 2026-11-18); em revisão |
+| Interface | `desenho-tecnico-ui-temas.md` | contrato de implementação dos temas v1, par do plano acima; separado por ser o desenho para o codador |
 | Medição e diagnóstico | `frame-stats-design.md`, `list-diag-design.md` | desenhos fechados do CSV de quadros e do `EDEN_LIST_DIAG` |
 | Shaders | `native-shader-gaps.md` | tradutor de shaders nativos: famílias tratadas e os itens S |
 | Shaders | `hmma-design.md` | HMMA compacto (S11) |
