@@ -169,7 +169,16 @@ public:
     /// (VideoCommon::BackStats::DrainSite). Returns whether it found the back with work (it waited); false when the split
     /// is off or the back had run everything already (docs/gpu-produced-data-plan.md 15.51 (b), only for statistics).
     bool Drain(u32 site = 0);
-    /// Statistics only: the Stamp() ticks the last Drain that returned true waited; set only while BackStats::Enabled()
+    /// Waits until the back consumed every entry before `position` (a CommandCapturePosition taken earlier): narrower
+    /// than Drain, which waits for everything sent. Entries sent after `position` may still be queued or running, so the
+    /// front may only use back state that no entry after `position` changes (policy macro_on_back: a register whose last
+    /// writer before the wait is a back-run macro at or before `position`). The acquire load of `consumed` pairs with the
+    /// back's seq_cst store: what the back did running those entries is visible after the call. `site`: the caller
+    /// (VideoCommon::BackStats::DrainSite), counted with its time like Drain's sites. Returns whether it waited; sets
+    /// LastDrainTicks then (statistics on). A position past what was sent is a caller's error: logged, and it waits for
+    /// everything sent. Front only; the front holds no cache lock here.
+    bool WaitUntil(u64 position, u32 site);
+    /// Statistics only: the Stamp() ticks the last Drain (or WaitUntil) that returned true waited; set only while BackStats::Enabled()
     /// (stale otherwise: read it only right after such a Drain with the statistics on). Front only.
     [[nodiscard]] u64 LastDrainTicks() const {
         return last_drain_ticks;
@@ -277,6 +286,8 @@ private:
     }
     void WaitForSpace(size_t words);
     void WaitListCutSlow();
+    /// Front: the wait of Drain and WaitUntil, counted under `site`. `target`: the consumed position that ends it.
+    void WaitForPosition(u64 target, u32 site);
     /// Front: spins up to spin_limit pauses, then sleeps until the back moves `consumed`, until
     /// done() (which reads consumed_cache) holds.
     template <typename Done>

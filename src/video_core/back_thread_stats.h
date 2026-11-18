@@ -338,7 +338,7 @@ struct Shared {
     WaitCounters wait_worker;
     WaitCounters wait_tick;       ///< On the draw thread
     WaitCounters wait_tick_other; ///< On other threads (fence release, present, ...)
-    std::array<LockCounters, 11> drain_sites{}; ///< GpuSplit::Drain by caller (DrainSite)
+    std::array<LockCounters, 16> drain_sites{}; ///< GpuSplit::Drain and WaitUntil by caller (DrainSite)
     // Native semaphore acquires after their drain: ready at once, ready after the front released
     // fences (it waited for the GPU with native_acquire_fences=force; it only released what the GPU
     // finished with idle, docs/speed-round.md V1.2), or not ready (the channel is suspended).
@@ -708,6 +708,13 @@ enum DrainSite : u32 {
     DrainSignalSync,       ///< DmaPusher: a command list asks for a sync
     DrainListCut,          ///< GpuSplit::WaitListCut: the back reaches the last cut (gpu-produced-data-plan.md 15.13)
     DrainGpuWrittenList,   ///< DmaPusher: an entry in a page the GPU wrote (15.13 step 5)
+    // GpuSplit::WaitUntil for macros the back ran whole (policy macro_on_back): the front waits for the entries before a
+    // position only, not for everything sent.
+    DrainBackMacroRead,    ///< A front macro reads a register a back-run macro may have written
+    DrainBackMacroReplay,  ///< A front write under shadow RAM replay needs the shadow word a back-run macro may have written
+    DrainBackMacroCode,    ///< The macro code changed while back-run calls on the old copy were queued
+    DrainBackMacroEscape,  ///< A back-run macro wrote outside its analysed set: full drain and copy (Drain)
+    DrainBackMacroVerify,  ///< macro_on_back=verify: full drains around a checked call (Drain)
 };
 
 /// Who released a semaphore (statistics only).

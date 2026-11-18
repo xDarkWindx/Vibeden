@@ -296,26 +296,53 @@ bool GpuSplit::Drain(u32 site) {
     if (consumed_cache == write_position) {
         return false;
     }
+    WaitForPosition(write_position, site);
+    publish_every = 8;
+    return true;
+}
+
+bool GpuSplit::WaitUntil(u64 position, u32 site) {
+    if (!active) {
+        return false;
+    }
+    if (position > write_position) [[unlikely]] {
+        // Nothing sent can end such a wait: the caller kept a position of another ring (the split stopped and started).
+        LOG_ERROR(HW_GPU, "GPU thread split: WaitUntil({:#x}) past the write position {:#x}; waiting for everything sent",
+                  position, write_position);
+        position = write_position;
+    }
+    consumed_cache = consumed.load(std::memory_order_acquire);
+    if (consumed_cache >= position) {
+        return false;
+    }
+    WaitForPosition(position, site);
+    return true;
+}
+
+void GpuSplit::WaitForPosition(u64 target, u32 site) {
+    // The back may be asleep with the entries before `target` unpublished.
     Publish();
     namespace BackStats = VideoCommon::BackStats;
-    const u64 drain_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+    const u64 wait_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
     const u64 sleeps_before = front_sleeps;
-    WaitForBack(16384, [&] { return consumed_cache == write_position; });
-    if (drain_start != 0) {
-        // Only the drain's own sleeps (WaitForSpace sleeps in WaitForBack too).
+    // `consumed` moves in steps (every 4096 words, and all of it when the back runs dry), always at entry boundaries:
+    // waiting past `target` only costs time.
+    WaitForBack(16384, [&] { return consumed_cache >= target; });
+    if (wait_start != 0) {
+        // Only this wait's own sleeps (WaitForSpace sleeps in WaitForBack too).
         BackStats::Add(BackStats::shared.front_slept, front_sleeps - sleeps_before);
-        drained_stamp = BackStats::Stamp();
-        // Only drains that waited: those leave the back with nothing to do until the front sends more.
-        const u64 ticks = BackStats::Stamp() - drain_start;
+        const u64 ticks = BackStats::Stamp() - wait_start;
         last_drain_ticks = ticks;
-        BackStats::Add(BackStats::shared.drains, 1);
-        BackStats::Add(BackStats::shared.drain_ticks, ticks);
+        if (target == write_position) {
+            // Only full drains that waited: those leave the back with nothing to do until the front sends more.
+            drained_stamp = BackStats::Stamp();
+            BackStats::Add(BackStats::shared.drains, 1);
+            BackStats::Add(BackStats::shared.drain_ticks, ticks);
+        }
         auto& counters = BackStats::shared.drain_sites[site < BackStats::shared.drain_sites.size() ? site : 0];
         BackStats::Add(counters.count, 1);
         BackStats::Add(counters.ticks, ticks);
     }
-    publish_every = 8;
-    return true;
 }
 
 void GpuSplit::WaitListCutSlow() {
