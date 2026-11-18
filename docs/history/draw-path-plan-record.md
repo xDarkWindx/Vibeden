@@ -2095,3 +2095,65 @@ build MSVC, Vulkan e jogo. A rodada com `render_thread=on` aguarda os deltas.
 - **Rodou:** frame-stats 367 ×3 (TSan), back-stats 35; 3 mutantes novos mortos; msvc-check 0 achados, também com
   `--all-lines` em 5 unidades. **Não rodou:** build real, jogo.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 30.1 Parecer do C-3 relaxado sobre `1b08f48a` (revisor, 2026-11-18)
+
+**Veredito:** bloqueado. [B] abertos: C3-B1 e C3-B2.
+
+- **[B] C3-B1:** o contador e o `verify` não bastam para a leitura concorrente. `DecideWithoutDrain` chama
+  `ReadWordWithoutCaches` antes do dreno nos dois modos (`puller.cpp:122`, `:157`, `:474`). O `atomic_ref`
+  protege apenas a leitura. Um release QMD na trás pode publicar a mesma palavra sem passar pelas notas da
+  frente (`kepler_compute.cpp:176`, `query_cache.h:254`). A publicação usa `memcpy` e a carga não compartilha
+  sua sincronização. O teste de página escrita pela GPU cobre escritas do buffer cache. Essa publicação ocorre fora dele. A leitura de
+  um valor antigo e a suposição de monotonicidade podem ser relaxadas. Uma corrida de dados C++ viola
+  `AGENTS.md` 5.2, inclusive em `verify`, que só compara depois. **Fecha quando:** a frente lê apenas bytes
+  com publicação compatível ou drena antes desse acesso. Cubra QMD pendente nas duas políticas.
+- **[B] C3-B2:** uma nota pode afirmar uma liberação em outro endereço de dispositivo. `OnBack` enfileira
+  o endereço virtual, e `NoteReleaseForAcquires` traduz no momento da nota (`puller.cpp:85`, `:449`).
+  `CounterReport` traduz de novo quando executa (`query_cache.h:290`). Se o VA da liberação passar de A para B
+  nesse intervalo, um acquire feito por alias de A ainda acha a nota e `noted` retorna atendido. Esperar a
+  posição da fila só confirma que o release para B foi executado. A sonda com `ReleaseNotes` e `Decide`
+  confirmou o aceite nesse modelo de remap. **Fecha quando:** a nota só autoriza o acquire se a tradução usada
+  pelo release for válida para ele, com teste de alias da página antiga após remap e controle sem remap.
+- **[D] C3-D1:** o limite de 1 ms e os contadores continuam úteis para medir atraso e mudanças do valor em jogo
+  após fechar a fronteira de memória. O padrão `drain` e o opt-in estão registrados.
+- **Fora do diff:** o `command-list-harness` já consta quebrado no relato de 30.
+
+**Rodou:** leitura dos quatro commits, chamadores e casos registrados. Uma sonda C++, com tradução simulada.
+**Não rodou:** suítes e mutantes já relatados, MSVC, Vulkan e jogo. As rodadas de `verify` e `noted` aguardam os deltas.
+
+### 29.13 Parecer dos terceiros deltas de E4 sobre `1b08f48a` (revisor, 2026-11-18)
+
+**Veredito:** bloqueado. [B] abertos: PD2-E4-B2, B3 e B5.
+
+- **[B] PD2-E4-B2:** o scatter agora alcança R fora da trava e o alarme acompanha o mutex. A regra ainda não
+  cobre a sincronização do próprio buffer. Em precisão `Accurate`, `FindBuffer` chama `SynchronizeBufferWrites`
+  para um buffer existente (`buffer_cache.h:2309`). A metade E usa esse caminho ao preparar segmentos de storage
+  (`buffer_cache.h:1432`) sob `buffer_cache.mutex`. Se o tick ocupado chegar ao teto, `Scheduler::Wait` chama
+  `ProgressCap → CatchUpRender`. Se R estiver no dreno de queries, ele precisa do mesmo mutex. O marcador registra
+  a espera. A chamada continua até a espera bloqueante. **Fecha quando:** a sincronização de buffer em `Accurate` chega à espera sem o
+  mutex ou o draw é emprestado antes de tomá-lo. Cubra buffer com escrita pendente e R no dreno de queries.
+- **[B] PD2-E4-B3:** adiar a retirada sob pressão elimina o laço anterior. A regra nova ainda publica um teto
+  cedo demais: `ProgressCap` toma `PostedPublished() == PlayingNumber()` como prova de empréstimo
+  (`vk_rasterizer.cpp:1216`). A mesma igualdade vale no último draw postado. `PlayDraw` chama
+  `PrepareCounter` antes do replay. Sob pressão, `PrepareCounter` chama `Finish`, que submete e chama `Wait`
+  (`vk_query_cache.cpp:237`, `vk_scheduler.cpp:84`). `ProgressCap` pode publicar o tick aberto seguinte e `Wait`
+  submetê-lo antes do replay. A sonda com `CappedTicks` liberou o tick antigo nessa ordem. **Fecha quando:**
+  R só publica tendo concluído os comandos que usam todos os ticks cobertos. Distinga pacote emprestado do
+  último postado e cubra `Finish` no último postado antes do replay.
+- **[B] PD2-E4-B5:** a janela depois da segunda leitura pode ficar como **[D] PD2-E4-D3**, resíduo declarado da
+  política opcional. O contador atual só observa remaps durante a checagem. Há um erro independente na checagem:
+  `MapGeneration` começa em 1 e soma um na entrada e um na saída (`map_generation.h:35`, `:63`). `GuardStable`
+  aceita somente pares (`render_pages.h:104`). Assim, uma geração estável ímpar drena a cada guarda, e um remap
+  em andamento pode passar como estável. A sonda com os dois helpers reais confirmou as duas direções.
+  **Fecha quando:** a guarda reconhece estado estável conforme o produtor da geração. Cubra valores lidos de
+  `MapGeneration` antes, dentro e depois do remap. A evidência de B5 não se reduz à janela declarada.
+- **[D] PD2-E4-D1, mantida:** medir a segunda busca de pipeline na rodada do lote.
+- **Fora do diff:** nada com efeito independente no veredito.
+
+**Rodou:** leitura dos dois deltas e seus chamadores. Duas sondas C++ em uma execução, com helpers reais e
+submissão simulada. **Não rodou:** suítes e mutantes já registrados, build MSVC, Vulkan e jogo. A rodada
+com `render_thread=on` aguarda os bloqueios.
+
