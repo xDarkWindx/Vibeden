@@ -10,7 +10,7 @@ parava o Mario Tennis e o Kirby) está em `video-plan.md` 5, com os mesmos rótu
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
-| G1 | Mario Tennis Fever | correção do `SparseLargeVector` `aprovado` (`cdce9b5d`); trava no início em partidas alternadas ainda depende do Windows; causa hipótese | G1 (rodadas 5 e 6), G1.4 |
+| G1 | Mario Tennis Fever | `bloqueado` por G1-B2 (`SparseLargeVector`, no `main` desde `cdce9b5d`); vínculo com a trava no início em partidas alternadas segue hipótese | G1 (rodadas 5 e 6), G1.4–G1.5 |
 | G1.1 | `CircularBufferSinkInfo::CleanUp` sem ler `DeviceState` | `aprovado`; falta `tests.exe "[audio-sink]"` e o áudio do FE e do Bananza | G1.1 (pedido), G1.2 (relato), G1.3 (parecer) |
 | G2 | Kirby Air Riders | mesmo pânico do V1 aos 41 s; dois programas nativos recusados (`native-shader-gaps.md` S12); `nvmap UnpinHandle: Pin count imbalance` da rodada 1 sem análise de log; palpite de leitura em G2.1 | G2, G2.1 |
 | G3 | StarFox | `aberto`; passou do `hwopus` 100 (G4); cutscene em vídeo com blocos velhos embaixo (rodada 2) | G3, G4 |
@@ -141,6 +141,30 @@ O aceite é do defeito de cleanup, não dos outros problemas de G1/vídeo.
 
 **Rodou:** só leitura; conferidos os três casos ASan+UBSan, quatro mutações e MSVC sem achados relatados em G1
 rodada 6. **Não rodou:** harness repetido; ramo `_WIN32` e jogo indisponíveis na nuvem.
+
+### G1.5 Parecer da varredura de código sobre `ad8b5436` (revisor, 2026-11-18)
+
+**Veredito** — bloqueado. [B] abertos em G1: G1-B2 (tardio).
+
+- **[B] G1-B2** — uma leitura perto da borda de uma página reservada pode tirar a permissão de escrita da página
+  vizinha já gravável. Evidência em `src/common/sparse_large_vector.cpp`, `FakePageFaultHandler` e
+  `CommitVectorPage`: a sondagem da página seguinte chama `VirtualProtect(PAGE_READONLY)` mesmo quando a página
+  já estava gravável. O bit de página gravável mantido por `SparseLargeVector` continua ligado. Em `cdce9b5d`,
+  `ZeroRegion` passou a gravar zero também em páginas inteiras. Após a leitura simulada, limpar uma página inteira
+  funciona no pai e dá SIGSEGV na árvore revisada. `Memory::MapPages` chama esse caminho ao limpar entradas da
+  tabela de páginas, que o Dynarmic também lê diretamente.
+- **Fora do diff** — `Set` já falhava no pai após a mesma perda de permissão. O vínculo com a trava do Mario Tennis
+  segue em aberto.
+
+**Fecha quando** a resolução da falta de leitura preserva a permissão de páginas graváveis e um teste dirigido
+confirma que a escrita e a limpeza posterior funcionam. A sonda passou nas duas operações com uma cópia temporária
+que evita rebaixar a proteção de uma página já comprometida.
+
+**Rodou** — triagem automatizada dos 345 diffs `[EMULATOR CODE]` em `dev` (148 depois de `main`), leitura dirigida
+dos caminhos de risco e seis execuções da sonda C++ (pai, atual e correção temporária × limpeza e escrita).
+A sonda chamou o tratador compilado com `_WIN32` e usou `mprotect` para aplicar as permissões da API simulada.
+Os 148 commits à frente passaram no `git diff --check` acumulado de `src/` com CRLF aceito.
+**Não rodou** — Windows nativo, build completo ou jogo. PD2-E3-B1 permanece aberto em `draw-path-plan.md` 29.5.
 
 ## G2. Kirby Air Riders (`040077201BE50000`)
 
