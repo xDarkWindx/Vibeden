@@ -64,6 +64,39 @@ enum class PageStep { Keep, Protect, Commit, Refuse };
     }
     return reserved ? PageStep::Commit : PageStep::Refuse;
 }
+
+/// What an Ops::Query reports about one host page; `ok` is false when the query itself failed.
+struct PageInfo {
+    bool ok{};
+    bool committed{};
+    bool reserved{};
+    bool readable{};
+    bool writable{};
+};
+
+/// The decision of the fault handler for one page, with the host calls behind `ops` (Query, Commit, Protect, Refuse;
+/// they log their own failures). Commit and Protect are always asked for read-write: the write path may commit the
+/// same page between our Query and Commit and publish its writable bit, and a read-only commit landing after that
+/// would leave the bit set on a read-only page (game-notes.md G1.7). Given up: a stray write through the raw pointer
+/// into a page that was only ever read no longer faults. Needs no lock.
+template <typename Ops>
+bool CommitPageWith(Ops& ops, uintptr_t addr, bool write) noexcept {
+    if (const PageInfo info = ops.Query(addr); info.ok) {
+        switch (StepFor(info.committed, info.reserved, info.readable, info.writable, write)) {
+        case PageStep::Keep:
+            return true;
+        case PageStep::Protect:
+            return ops.Protect(addr, true);
+        case PageStep::Refuse:
+            ops.Refuse(addr);
+            return false;
+        case PageStep::Commit:
+            break;
+        }
+    }
+    // A failed query commits anyway.
+    return ops.Commit(addr, true);
+}
 } // namespace SparseVectorRegion
 
 /// A large page-aligned buffer that has optimized memory usage for zero-writes.
