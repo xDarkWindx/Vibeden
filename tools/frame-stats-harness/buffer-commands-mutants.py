@@ -25,6 +25,12 @@ TEST = ROOT / "src/tests/video_core/buffer_commands.cpp"
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
+    # PD2-E1-D1: a replay that threw keeps its packet (its prefix would be recorded again); E4b: Detach replays or keeps
+    # the packet; a replay in progress reads as pending.
+    "replay-throw-keeps-packet": ("                if (std::uncaught_exceptions() > exceptions) {",
+                                  "                if (false && std::uncaught_exceptions() > exceptions) {"),
+    "detach-keeps-packet": ("        std::swap(out, packet);\n        packet.Clear();", "        out = packet;"),
+    "pending-while-replaying": ("return !packet.Empty() && !replaying;", "return !packet.Empty();"),
     # The encoder.
     "encode-barrier-dropped": (".flag = static_cast<std::uint8_t>(barrier ? 1 : 0)", ".flag = static_cast<std::uint8_t>(barrier ? 0 : 0)"),
     "encode-copy-src-dst-swapped": ("payload.push_back(copy.src_offset);\n            payload.push_back(copy.dst_offset);",

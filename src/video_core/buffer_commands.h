@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <initializer_list>
 #include <span>
 #include <stdexcept>
@@ -616,6 +617,7 @@ struct Stats {
     std::uint64_t verify_differences{};      ///< in this window
     std::uint64_t verify_differences_total{}; ///< process total, never taken (the alarm)
     std::uint64_t grows_total{};              ///< process total
+    std::uint64_t dropped_total{}; ///< PD2-E1-D1: packets dropped after their replay threw (process total)
     [[nodiscard]] Stats Take() {
         Stats taken = *this;
         scopes = scopes_staged = commands = bytes = replays = verify_commands = verify_differences = 0;
@@ -642,7 +644,8 @@ inline Stats stats;
         line += std::string{reason != 0 ? ", " : " "} + FlushReasonName(static_cast<FlushReason>(reason)) + " " +
                 per_second(s.forced[reason]);
     }
-    line += "; packet grows so far " + std::to_string(s.grows_total) + "; verify: commands " +
+    line += "; packet grows so far " + std::to_string(s.grows_total) + ", dropped after a failed replay " +
+            std::to_string(s.dropped_total) + "; verify: commands " +
             per_second(s.verify_commands) + ", differences " + per_second(s.verify_differences) + ", so far " +
             std::to_string(s.verify_differences_total) + " (must be 0)";
     return line;
@@ -759,12 +762,20 @@ private:
             return result;
         }
         replaying = true;
+        // PD2-E1-D1: a replay that throws has recorded a prefix of the packet; the packet is dropped (counted), never
+        // replayed again, so no prefix is recorded twice. The exception goes on to the caller.
         struct EndReplay {
-            bool& flag;
+            Stager& stager;
+            int exceptions;
             ~EndReplay() {
-                flag = false;
+                stager.replaying = false;
+                if (std::uncaught_exceptions() > exceptions) {
+                    stager.packet.Clear();
+                    stager.direct_log.Clear();
+                    ++stats.dropped_total;
+                }
             }
-        } end_replay{replaying};
+        } end_replay{*this, std::uncaught_exceptions()};
         if (counting) {
             ++stats.replays;
             stats.commands += packet.Commands().size();

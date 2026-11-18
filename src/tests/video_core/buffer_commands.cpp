@@ -680,7 +680,8 @@ TEST_CASE("buffer commands: staged and verify refuse draw_sides=parallel; the li
     CHECK(line == "Buffer commands (PD-2 E1, draw-path-plan 29, buffer_commands=staged): draws 200/s, staged 100/s; per "
                   "staged draw: commands 3.5, bytes 200.0, replays 1.2; replayed early by caller: scheduler record 10/s, "
                   "render pass 0/s, submit 0/s, scheduler state 0/s, compute pass 0/s, quad index table 0/s, full 1/s; "
-                  "packet grows so far 3; verify: commands 3/s, differences 2/s, so far 7 (must be 0)");
+                  "packet grows so far 3, dropped after a failed replay 0; verify: commands 3/s, differences 2/s, so far 7 "
+                  "(must be 0)");
     s.mode = B::Mode::Direct;
     s.refused_parallel = true;
     CHECK(B::FormatLine(s, 10.0).starts_with(
@@ -749,4 +750,26 @@ TEST_CASE("buffer commands: a detached scope hands its commands over unreplayed;
     } peek{{again, second}, &pending_during, &second.stager};
     (void)second.stager.End(peek);
     CHECK_FALSE(pending_during);
+}
+
+TEST_CASE("buffer commands PD2-E1-D1: a replay that throws drops its packet; no prefix is recorded twice", "[buffer-commands]") {
+    FakeScheduler scheduler;
+    Runtime runtime{scheduler, B::Mode::Staged};
+    runtime.Begin();
+    runtime.Site(Sample(B::Kind::CopyInOrder, 1));
+    runtime.Site(Sample(B::Kind::FillWhole, 2));
+    runtime.Site(Sample(B::Kind::PostCopyBarrier, 3));
+    struct Throwing : Runtime::Executor {
+        void FillWhole(u64) {
+            throw std::runtime_error{"device lost"};
+        }
+    } throwing{{scheduler, runtime}};
+    const auto dropped = B::stats.dropped_total;
+    CHECK_THROWS(runtime.stager.Flush(B::FlushReason::SchedulerRecord, throwing));
+    const std::size_t recorded = scheduler.recorded.Log().size();
+    CHECK(recorded != 0); // the prefix before the throw
+    CHECK_FALSE(runtime.stager.Pending());
+    CHECK(B::stats.dropped_total == dropped + 1);
+    runtime.End(); // nothing left to replay: the prefix is not recorded again
+    CHECK(scheduler.recorded.Log().size() == recorded);
 }
