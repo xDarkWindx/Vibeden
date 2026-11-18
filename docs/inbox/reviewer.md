@@ -14,6 +14,6 @@ Regra que mudou (usuário, 2026-11-18; `ac7d6c94`; `AGENTS.md` 1, 4 e 4.1, `role
   com contador, não [B]. MD-B1 passa a caber nessa regra: diga se falta algo para fechá-lo como deixa declarada.
 Fora do pedido: a E4 (em curso, modo relaxado `render_thread=on`; desenho da deixa em 29.4) vem em pedido próprio.
 Já rodou, não repetir: as linhas de 2026-11-18 em `history/validation-log.md` (frame-stats ×3 com TSan, policy,
-  back-stats, mutantes, msvc-check). Sabido: back-stats `cases.cpp:1333` falha no `dev` (conserto em curso).
+  back-stats, mutantes, msvc-check). O caso do back-stats que falhava (`cases.cpp:1333`) foi consertado em `1404cdc3`.
 Resposta: modelo 4.4 de `docs/handoff-template.md`; a resposta é o commit do parecer.
 ```
