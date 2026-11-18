@@ -655,6 +655,7 @@ struct CheckSnapshot {
     std::array<std::uint64_t, static_cast<std::size_t>(LendReason::Count)> lends{}; ///< draws lent, by reason
     std::uint64_t played_failed{};   ///< posted draws R could not configure (not drawn; logged)
     std::uint64_t flushes_held{};    ///< R's periodic submissions held while E prepared or R was behind
+    std::uint64_t e_scheduler_while_preparing{}; ///< PD2-E4-B3 leftover: E reached the scheduler inside its half
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
@@ -663,7 +664,7 @@ struct CheckCounters {
         handle_diffs{};
     std::atomic<std::uint64_t> compared{}, seeds{}, resyncs{}, pairs{}, handle_words{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> forecast{};
-    std::atomic<std::uint64_t> posted{}, played_failed{}, flushes_held{};
+    std::atomic<std::uint64_t> posted{}, played_failed{}, flushes_held{}, e_scheduler_while_preparing{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> lends{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
@@ -691,6 +692,7 @@ struct CheckCounters {
         s.posted = take(posted);
         s.played_failed = take(played_failed);
         s.flushes_held = take(flushes_held);
+        s.e_scheduler_while_preparing = take(e_scheduler_while_preparing);
         return s;
     }
 };
@@ -739,7 +741,8 @@ inline CheckCounters checks;
         line += " none";
     }
     line += "; stream writes: caught R up " + per_second(guard_catch_ups) + ", ahead of R " + per_second(run_ahead_writes) +
-            "; R submissions held " + per_second(c.flushes_held) + "; posted draws not drawn " +
+            "; R submissions held " + per_second(c.flushes_held) + ", E at the scheduler while preparing " +
+            per_second(c.e_scheduler_while_preparing) + "; posted draws not drawn " +
             per_second(c.played_failed) + "; read ahead (declared leftover, process) " + std::to_string(read_ahead) +
             "; handle misses " + std::to_string(c.handle_misses);
     return line;

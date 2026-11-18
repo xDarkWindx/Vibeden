@@ -1175,6 +1175,11 @@ void RasterizerVulkan::GateOnEngine() {
     if (!render_thread->OnLender() || render_thread->OnRender()) {
         return;
     }
+    if (submit_gate.Preparing()) [[unlikely]] {
+        // PD2-E4-B3 leftover (declared, counted): E reaches the scheduler inside its half of a posted draw (a download's
+        // Finish, a compute pass); a submission from here could complete a tick this draw's detached commands use.
+        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.e_scheduler_while_preparing, 1);
+    }
     if (!render_thread->CaughtUp()) {
         (void)render_thread->WaitPlayed(render_thread->Posted());
     }
@@ -1296,10 +1301,20 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     if (BackStats::Enabled()) {
         RV::CheckCounters::Add(RV::checks.handle_words, slot.capture.Size());
     }
-    e_preparing.store(true, std::memory_order_seq_cst);
-    SCOPE_EXIT {
-        e_preparing.store(false, std::memory_order_seq_cst);
-    };
+    // PD2-E4-B3: from here to the post E stamps ticks (staging, buffers) for this draw: no submission meanwhile.
+    submit_gate.BeginPrepare();
+    struct PrepareScope {
+        VideoCommon::RenderThread::SubmitGate& gate;
+        bool open{true};
+        void End() {
+            if (std::exchange(open, false)) {
+                gate.EndPrepare();
+            }
+        }
+        ~PrepareScope() {
+            End();
+        }
+    } prepare{submit_gate};
     slot.rasterizer = this;
     slot.pipeline = pipeline;
     slot.number = number;
@@ -1332,6 +1347,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     posted.NotePool(maxwell3d->regs.tex_header.Address(), maxwell3d->regs.tex_header.limit);
     posted.NotePool(maxwell3d->regs.tex_sampler.Address(), maxwell3d->regs.tex_sampler.limit);
     (void)render_thread->Post(&RasterizerVulkan::PlayPosted, &slot);
+    prepare.End(); // the packet is known to R: a submission now waits for it (MaybeSubmitAfterPlay)
     RV::CheckCounters::Add(RV::checks.posted, 1);
     // After the draw on R: the scatter of written storage records through the scheduler's gate, which plays this packet
     // first (GateOnEngine); without a scatter it only clears the batch.
@@ -1343,6 +1359,21 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     // it up first.
     gpu.TickWork();
     return true;
+}
+
+void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number) {
+    // Only with nothing posted after this packet (their stamped ticks would complete before their commands are recorded)
+    // and E not preparing one (the gate); otherwise held, counted, and a later packet or a catch-up entry submits.
+    if (!submit_gate.TryBeginSubmit()) {
+        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.flushes_held, 1);
+        return;
+    }
+    if (render_thread->PostedPublished() == number) {
+        FlushWork();
+    } else {
+        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.flushes_held, 1);
+    }
+    submit_gate.EndSubmit();
 }
 
 void RasterizerVulkan::PlayPosted(void* slot) {
@@ -1368,7 +1399,11 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
         // PD2-E4-B2: no TickWork here: its sync requests (flushes that take the buffer cache's mutex) run on E after the
         // post, so the render thread never waits for a lock E may hold while E waits for the render thread.
     };
-    FlushWork();
+    // PD2-E4-B3: the periodic submission comes after this draw's commands, E's replayed ones included (MaybeSubmit at the
+    // end), never before them.
+    SCOPE_EXIT {
+        MaybeSubmitAfterPlay(slot.number);
+    };
     {
         const VideoCommon::BackStats::ScopedSharedTime prepare_time{VideoCommon::BackStats::shared.sample_prepare};
         query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
@@ -2957,15 +2992,6 @@ void RasterizerVulkan::LoadDiskResources(u64 title_id, std::stop_token stop_load
 }
 
 void RasterizerVulkan::FlushWork() {
-    // docs/draw-path-plan.md 29.4 (PD-2 E4d): E stamps staging and buffers with the tick it sees; a submission R makes while
-    // E prepares a draw, or while E posted draws R has not played, would let that tick complete before R records the
-    // copies that use them. R holds its periodic submission then (counted); a catch-up entry submits later.
-    if (render_thread_on && VideoCommon::RenderPages::playing_packet != 0 &&
-        (e_preparing.load(std::memory_order_seq_cst) ||
-         render_thread->PostedPublished() > VideoCommon::RenderPages::playing_packet)) [[unlikely]] {
-        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.flushes_held, 1);
-        return;
-    }
 #ifdef __ANDROID__
     static constexpr u32 DRAWS_TO_DISPATCH = 512;
     static constexpr u32 CHECK_MASK = 3;

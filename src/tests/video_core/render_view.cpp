@@ -696,7 +696,8 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     counters.played_failed = 0;
     const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 2.0);
     CHECK(line == "; posting (E4): draws posted 300/s, lent by reason: indirect 10/s, pipeline not ready 2/s; stream "
-                  "writes: caught R up 50/s, ahead of R 1000/s; R submissions held 1/s; posted draws not drawn 0/s; read "
+                  "writes: caught R up 50/s, ahead of R 1000/s; R submissions held 1/s, E at the scheduler while preparing 0/s; "
+                  "posted draws not drawn 0/s; read "
                   "ahead (declared leftover, process) 3; handle misses 0");
     CHECK(V::FormatPosting(counters.Take(), 0, 0, 0, 2.0).find("lent by reason: none") != std::string::npos);
 }

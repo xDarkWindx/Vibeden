@@ -239,6 +239,9 @@ private:
     bool TryPostDraw(bool is_indexed, u32 instance_count);
     /// E4d, R: plays a posted draw from its slot.
     static void PlayPosted(void* slot);
+    /// PD2-E4-B3, R at the end of a posted draw: the periodic submission, only when nothing was posted after `number`
+    /// and E is not preparing a draw.
+    void MaybeSubmitAfterPlay(std::uint64_t number);
     void PlayDraw(PostedSlot& slot);
     /// E4d, E: the stream-write guard (render_pages.h), called by the memory manager before each write.
     void GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
@@ -343,8 +346,8 @@ private:
     bool render_thread_on{};
     /// E4d: the slots of the posted draws (one per ring place), the pools seen and the page marks.
     std::unique_ptr<PostedDraws> posted_draws;
-    /// E4d: E is between its first write into a slot and the post (R holds its periodic submission meanwhile).
-    std::atomic<bool> e_preparing{false};
+    /// PD2-E4-B3: E prepares a posted draw (stamps ticks) or R submits, never both.
+    VideoCommon::RenderThread::SubmitGate submit_gate;
 };
 
 } // namespace Vulkan

@@ -554,3 +554,40 @@ TEST_CASE("render thread PD2-E4-B2: sync requests served by one thread at a time
     CHECK(server.TryServe([&] { ran = true; }));
     CHECK(ran);
 }
+
+TEST_CASE("render thread PD2-E4-B3: no submission between E's stamp and the post; a held one waits for E", "[render-thread]") {
+    // The tick advances only on a submission. E reads it when it stamps and again at the post: the two must agree, or
+    // the stamped tick could complete before the posted draw's commands exist.
+    R::SubmitGate gate;
+    std::atomic<std::uint64_t> tick{1};
+    std::atomic<std::uint64_t> moved_under_e{0};
+    std::atomic<std::uint64_t> submits{0};
+    std::atomic<bool> stop{false};
+    std::thread r([&] {
+        while (!stop.load(std::memory_order_relaxed)) {
+            if (gate.TryBeginSubmit()) {
+                std::this_thread::yield(); // a submission takes a while: E must not start stamping meanwhile
+                tick.fetch_add(1, std::memory_order_seq_cst);
+                submits.fetch_add(1, std::memory_order_relaxed);
+                gate.EndSubmit();
+            }
+        }
+    });
+    for (int draw = 0; draw < 20000; ++draw) {
+        gate.BeginPrepare();
+        CHECK(gate.Preparing());
+        const std::uint64_t stamped = tick.load(std::memory_order_seq_cst);
+        for (int work = 0; work < 8; ++work) {
+            std::this_thread::yield();
+        }
+        if (tick.load(std::memory_order_seq_cst) != stamped) {
+            moved_under_e.fetch_add(1, std::memory_order_relaxed);
+        }
+        gate.EndPrepare();
+    }
+    stop.store(true);
+    r.join();
+    CHECK(moved_under_e.load() == 0);
+    CHECK(submits.load() > 0); // R did submit between E's draws
+    CHECK_FALSE(gate.Preparing());
+}

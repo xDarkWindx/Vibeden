@@ -557,6 +557,44 @@ private:
     std::mutex serving;
 };
 
+/// PD2-E4-B3: E stamps staging and buffers with the scheduler's current tick while it prepares a posted draw; the render
+/// thread records that draw later. A submission between the stamp and the recording would let the stamped tick complete
+/// before the commands that use it exist. The gate keeps them apart (Dekker, sequentially consistent): the render thread
+/// submits only while E is not preparing, and E starts preparing only after a submission in progress ended.
+class SubmitGate {
+public:
+    /// E, before it reads a tick for a posted draw: waits for a submission in progress, then holds new ones off.
+    void BeginPrepare() {
+        preparing.store(true, std::memory_order_seq_cst);
+        while (submitting.load(std::memory_order_seq_cst)) {
+            DrawSideWorker::Detail::Relax();
+        }
+    }
+    /// E, after the post (the render thread knows the packet from then on).
+    void EndPrepare() {
+        preparing.store(false, std::memory_order_seq_cst);
+    }
+    [[nodiscard]] bool Preparing() const {
+        return preparing.load(std::memory_order_seq_cst);
+    }
+    /// The render thread: true when it may submit now; EndSubmit after the submission.
+    [[nodiscard]] bool TryBeginSubmit() {
+        submitting.store(true, std::memory_order_seq_cst);
+        if (preparing.load(std::memory_order_seq_cst)) {
+            submitting.store(false, std::memory_order_seq_cst);
+            return false;
+        }
+        return true;
+    }
+    void EndSubmit() {
+        submitting.store(false, std::memory_order_seq_cst);
+    }
+
+private:
+    std::atomic<bool> preparing{false};
+    std::atomic<bool> submitting{false};
+};
+
 /// E4e: the split's front waits for the render thread at its drains (GpuSplit::Drain, WaitUntil): the rasterizer installs
 /// the function while posted draws are on; null otherwise (one relaxed load per drain).
 struct FrontDrainHook {
