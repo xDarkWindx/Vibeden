@@ -1812,3 +1812,66 @@ a maior parte sem escritor pendente. Senão o item morre aqui, com o número.
 **Rodou:** duas sondas C++ sobre os cabeçalhos reais (dois deltas e replay interrompido).
 **Não rodou:** suites já registradas, Vulkan, Windows e jogo. Sem pedido de partida por etapa.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 24.1 O que os recomps do mesmo jogo fazem (levantamento de leitura, 2026-11-16; Longshot `01d3ee79`, NX2navi `52569592`; relato de subagente, não conferido por mim)
+
+Os dois recompilam o código do jogo e implementam a API NVN2 direto em Vulkan; não têm fluxo de comandos de GPU para
+interpretar, então o custo de registrador que temos (23) não existe neles. O que serve aqui, como regra geral:
+
+| Ideia deles | O que trocaria aqui | Onde entra |
+| --- | --- | --- |
+| argumento de draw escrito pela GPU fica na GPU: conversão na placa e `IndirectCount` | a leitura de volta das listas (8 esperas por quadro, item LW) | substitui o desenho de LW quando a lista só carrega contagens; pede leitura de `gpu-produced-data-plan.md` |
+| passada só de estado, foto a cada N draws, e segmentos de ~160 draws gravados em paralelo | a fila de uma thread da trás | é a forma de PD-2; confirma a ordem PD-1 → PD-2 |
+| esperar só o valor da escrita de volta que a CPU vai ler; terminar a espera do jogo antes do trabalho de fim de quadro | o acquire forçado (item AW) | AW ganha desenho a partir disso |
+| escrita da GPU fica no espelho; a CPU traz no primeiro toque, por falha de página | os 13 MB/s de downloads | UM-3 muda de forma (`unified-memory-plan.md`) |
+| laço de espera detectado e cedendo o núcleo | o núcleo 0 girando 8 milhões de vezes por segundo | sem item: aqui seria no tradutor de CPU |
+
+**O que derruba uma hipótese nossa:** leitura direta da memória importada foi lenta nos dois (voltaram a espelhos):
+UM-2 como "ligar direto" perde prioridade; H2 de `unified-memory-plan.md` fica como provavelmente falsa.
+
+## 25. Rodada de `12bc77a3`: o draw em dois lados e o lote de registradores (planejador, 2026-11-16; `logs/2026-11-16-lados-12bc77a/`; uma partida de cada)
+
+- **PD-0 e PD-1a (24, 24.3):** com `draw_sides=legacy` o draw é 0% divisível (escrita de flag compartilhada 34 mil/s,
+  cache de buffers entrado do lado das texturas 13 mil/s); com `split`, **100% divisível**, 813.992 faixas de
+  descritor conferidas sem nenhuma curta, longa ou não escrita, 0 conflito de flag, nenhum pipeline caindo no corpo
+  antigo. Por draw, nível completo: texturas 2,55 µs, buffers 3,67 µs, resto 1,40 µs. Quadro igual nos dois (59,3 e
+  58,6 ms). As duas capturas sem estatísticas mostram a mesma imagem, 24 e 23 FPS; **falta o usuário confirmar**.
+- **RR1 (`ring_shortcuts`, 23):** 0 divergências em 1,55 milhão de classificações; o caminho curto pega 862 mil de
+  2,0 milhões de escritas de macro por segundo e 100% das palavras de uniforme ficam fora do acumulador (os lotes de
+  `FlushCaching` foram a zero). **Ganho em quadro: nenhum** (45,9 ms com e sem, nível 1; trás 31,8 contra 32,2 ms).
+  **Retirada:** a hipótese de 23 de que o custo das escritas de registrador está no caminho por entrada.
+- **FE com `gpu_written_lists=cut`:** 28 FPS na captura (era 7 FPS em `gpu-produced-data-plan.md` 15.21); o log
+  `172739` tem erros `Unmapped Device ReadBlock` a comparar com uma partida sem `cut`.
+- **Compute:** os dispatches são 0% divisíveis pelo mesmo motivo do draw antigo (o `Acquire` da fila no meio) e o
+  lado dos buffers domina (10,9 µs de 12,2 por dispatch): paralelizar o compute não rende.
+
+**Teto de PD-1b:** o lado menor, ~2,5 µs por draw × ~2.900 draws ≈ 7 ms por quadro no nível completo; menos sem
+estatísticas e menos o repasse. O que vem a seguir, em ordem e com portões, está em `performance-roadmap.md`.
+
+### 25.1 Respostas do usuário ao pedido de `performance-roadmap.md` 6 e o alvo (planejador, 2026-11-16)
+
+- **Imagem de `oot-split` igual à de `oot-play`: sim** (usuário). Com 25 (100% divisível, 0 erro de faixa, 0 conflito
+  de flag), `draw_sides=split` passa a padrão em `c8dfb952` (decisão vigente de `plan.md` 4: conferência com zero
+  diferença liga por padrão no `dev`). Devidos antes do `main`: a imagem com `split` no FE, Bananza e Pokopia (cada
+  partida comum do próximo build já a mostra) e o A/B contra `legacy`. **Derrubaria:** imagem diferente num desses
+  jogos que volte com `EDEN_POLICY=draw_sides=legacy`.
+- **FE com `cut`: imagem certa** (usuário). Vai ao dono do item (`gpu-produced-data-plan.md` 15.48: o padrão ainda pede
+  a folhagem do Ocarina e o custo nos quatro jogos). Falta a partida `fe-play` com log para ver se os `Unmapped Device
+  ReadBlock` de `172739` também aparecem sem `cut`.
+- **Fritchii `v5.8.4` na sacada (captura do usuário, mesmo dia das nossas de 25):** 37 FPS, 27,54 ms, escala 1x,
+  modo TV, com "Preparing shaders 8%" na barra (compilação em segundo plano, que pode baixar o número dele). É
+  triagem (armadilha 1 do roteiro), não medida por CSV. As nossas, sem estatísticas: 23 e 24 FPS (~42 ms).
+  **Alvo provisório: 1,2 × 37 ≈ 44 FPS, ~22,5 ms por quadro** (era ~49 sobre os 41 de um perfil antigo).
+- **Leitura (hipótese, a conferir com o perfil de CPU):** a distância é ~15 ms por quadro. O Fritchii tem a mesma
+  divisão em frente e trás (`findings.md`, linhas de EXP3 e EXP10), e a nossa trás fica ociosa ~14 ms por quadro
+  (roteiro 2: frente parada esperando a placa 7 a 8,5 ms, frente sozinha 5 a 7 ms). A maior parte da distância
+  deve estar no que serializa as duas threads, não no preparo do draw. O alvo (~22,5 ms) fica perto do piso sem
+  draw nem compute (19,5 ms, registro 22): PD-1b sozinho não chega lá. Por isso o roteiro passa a pedir também
+  um perfil do Fritchii no mesmo ponto, e a leitura das listas sem `Finish` (passo 4, LW) sobe de peso: é o que a
+  referência faz (`Nx2ReadListCopy`, `gpu-produced-data-plan.md` 15.48 item 2) e nós não. **Derrubaria:** o perfil
+  do Fritchii mostrar a trás dele ocupada perto dos 27 ms, ou o nosso mostrar a trás como o caminho crítico.
+- Parte do quadro do Fritchii pode vir de remendo por título (EXP24 e EXP25, que não portamos: `findings.md`); a
+  comparação mede o que temos de cobrir com regra geral, não o que ele faz de forma limpa.
+
