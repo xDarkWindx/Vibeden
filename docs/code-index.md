@@ -192,9 +192,10 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/gpu_timestamp.cpp` | docs/ocarina-walk-design.md 9.1 (P-1): the GPU timestamp of reports, against the real |
 | `src/tests/video_core/health.cpp` | R5 (docs/architecture-plan.md 12.6.6): the [Health] block text (`FormatHealth`), the session reset, the program ledger (a hash once per session), the two forms of `StorageBufferSize` (fallback note only in the fallback branch), the native null reasons and the texture entry reasons (`[health]`; `NATIVE_IR_TEST=health.cpp ir_suite.sh`) |
 | `src/tests/video_core/hmma_spirv_interpreter.h` | Test-only interpreter of the ACTUAL software HMMA function emitted by Sirit. No HMMA algorithm is implemented here: |
-| `src/tests/video_core/macro_read_sim.cpp` | MD-0: simulação e linha (`[macro-read-sim]`, `frame-stats-harness`) |
+| `src/tests/video_core/macro_read_sim.cpp` | MD-0: simulação e linha (`[macro-read-sim]`) |
 | `src/tests/video_core/macro_read_md.cpp` | MD: mecanismo e `Tracker` contra um modelo (`[macro-read-md]`, `frame-stats-harness`) |
 | `src/tests/video_core/macro_effects.cpp` | `macro_effects.h` contra o interpretador (`[macro-effects]`) |
+| `src/tests/video_core/macro_on_back.cpp` | modelo contra uma thread (`[macro-on-back]`) |
 | `src/tests/video_core/mesh_draw.cpp` | B4 step 7 (docs/native-shader-gaps.md S15.44, S15-D15): video_core/mesh_draw.h, the pipeline and draw refusals of |
 | `src/tests/video_core/mesh_state.cpp` | B4 step 6 (docs/native-shader-gaps.md S15.37 S15-B4, S15.44): video_core/mesh_state.h, the copy of the mesh state |
 | `src/tests/video_core/mesh_stats.cpp` | B4 step 8 (docs/native-shader-gaps.md S15.44): video_core/mesh_stats.h, the [Mesh] line. tools/mesh-state-harness |
@@ -213,7 +214,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/pipeline_cache_compaction.cpp` | V7.2 item 3 (docs/speed-round.md): o plano de compactação do cache de pipelines contra o `pipeline_cache_compaction.h` real (`[pipeline-cache-compaction]`, `frame-stats-harness`; mutações em `compaction-mutants.sh`) |
 | `src/tests/video_core/pipeline_key_registers.cpp` | 18.2 item 1: a tabela de registradores da chave do pipeline contra o `pipeline_key_registers.h` real (`[pipeline-key]`, `pipeline-key-harness`) |
 | `src/tests/video_core/global_memory_opcodes.cpp` | R2: the global memory table against frozen copies of the four `switch` of the storage buffer pass and of its `Replace` (51133b6a), for every opcode; every `...Global...` opcode with its row and storage pair; `MayHaveSideEffects` against the write and atomic rows (`[global-memory-opcodes]`; `NATIVE_IR_TEST=global_memory_opcodes.cpp ir_suite.sh`) |
-| `src/tests/video_core/front_method_class.cpp` | CQ5: a tabela de classe de método contra os dois `switch` que ela substituiu, congelados ali (`[front-method-class]`; `cq-harness`) |
+| `src/tests/video_core/front_method_class.cpp` | CQ5: a tabela contra os dois `switch` que substituiu (`[front-method-class]`; `cq-harness`) |
 | `src/tests/video_core/front_sim_note.cpp` | MD: anotação da frente por método 3D (`[front-sim-note]`, `cq-harness`) |
 | `src/tests/video_core/register_write_stats.cpp` | D3 (docs/ocarina-walk-design.md 9.3) against the real video_core/register_write_stats.h. |
 | `src/tests/video_core/staging_invalidate.cpp` | Inventory 7.7.4/7.7.5: the immutable invalidation descriptor and InvalidateForRead are the production |
@@ -280,6 +281,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/macro_read_md.h` | MD: `Mechanism`, `AnswerRead`, notas; puro |
 | `src/video_core/macro_read_md_memory.h` | MD: geração e página do gerenciador |
 | `src/video_core/macro_effects.h` | o que uma macro escreve em qualquer caminho; puro |
+| `src/video_core/macro_on_back.h` | `macro_on_back`: dono por posição; puro |
 | `src/video_core/compute_entry_class.h`, `src/tests/video_core/compute_entry_class.cpp` | MD: efeito por método de compute |
 | `src/video_core/map_generation.h` | The mapping generation of one GPU address space (docs/gpu-contract-inventory.md 7.9.37, P1): a change scope that bumps on entry and on exit, and the reader protocol of every result kept from the page table |
 | `src/video_core/mesh_draw.h` | Task and mesh pipelines and draws (B4 step 7, docs/native-shader-gaps.md S15.44 and S15.48; S15-D15 in S15.37): |
@@ -297,7 +299,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | Arquivo | O que é |
 | --- | --- |
 | `src/video_core/engines/front_instance_loop.h` | C-2 (ocarina-walk-design.md 38, 41.1): laço de instância na frente; não manda `draw.end` no laço nem `vertex_buffer.first/count` repetido; porte do Fritchii `bd27dc7` |
-| `src/video_core/engines/front_method_class.h` | CQ5 (docs/perf-ledger.md 9.2): a classe de cada método 3D (laço de instância; executável tratado fora do gerenciador de draws) numa tabela `constexpr` de um byte, lida por `FrontWrite` e `DrawManager::IsInstanceLoopMethod` |
+| `src/video_core/engines/front_method_class.h` | CQ5: a classe de cada método 3D numa tabela `constexpr`, lida por `FrontWrite` e `DrawManager::IsInstanceLoopMethod` |
 | `src/video_core/engines/macro_back_writable.h` | métodos 3D que uma macro na trás pode escrever |
 | `src/video_core/engines/front_sim_note.h` | MD: `NoteSent` classifica cada método 3D |
 | `src/video_core/engines/native_acquire_fences.h` | V1, V9 (speed-round.md): política `native_acquire_fences`, acquire nativo não satisfeito e canal suspenso; puro |
