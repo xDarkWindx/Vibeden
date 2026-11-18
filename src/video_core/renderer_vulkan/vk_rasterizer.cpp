@@ -63,6 +63,7 @@
 #include "video_core/list_diag/cmd.h"
 #include "video_core/list_diag/thread_mark.h"
 #include "video_core/render_thread.h"
+#include "video_core/render_view.h"
 #include "video_core/mesh_stats.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 #include "video_core/indirect_reset.h"
@@ -125,6 +126,52 @@ void StartRenderThread(void* context) {
 
 using Maxwell = Tegra::Engines::Maxwell3D::Regs;
 using VideoCommon::ImageViewId;
+
+// docs/draw-path-plan.md 29 (PD-2 E3, render_thread=verify): R's view of the bound 3D engine (render_view.h). E packs the
+// delta of the written words before it lends a draw; R, inside the lent packet with E parked, applies it and compares.
+struct RasterizerVulkan::RenderViewState {
+    static constexpr std::size_t kWords = Maxwell::NUM_REGS;
+    /// Words a packet carries by value; more written words in one packet ask for a seed (E parked: cheap in E3).
+    static constexpr std::size_t kPairs = 512;
+    using Written = VideoCommon::RenderView::WrittenWords<kWords>;
+    /// The tracker an engine notes into. Function-local static storage: an engine keeps its pointer until the next bind and
+    /// the engines (GPU::Impl's channels) may outlive the rasterizer, so the tracker must outlive both.
+    static Written& SharedWritten() {
+        static Written written;
+        return written;
+    }
+
+    Written& written{SharedWritten()};
+    VideoCommon::RenderView::View<kWords> view;
+    VideoCommon::RenderView::FlagOwnership owners;
+    VideoCommon::RenderView::Delta<kPairs> delta;
+    /// The engine the tracker is attached to (compared, dereferenced only while it is the bound one).
+    Tegra::Engines::Maxwell3D* tracked{};
+    bool need_seed{true};
+    /// A catch-up entry ran on E since the last packet: it may have consumed or raised R's flags on the engine, which the
+    /// delta does not carry; the view takes the engine's flags at the next draw instead of comparing them.
+    bool resync{};
+
+    RenderViewState() {
+        using Owner = VideoCommon::RenderView::FlagOwner;
+        namespace CommonDirty = VideoCommon::Dirty;
+        const auto assign = [this](std::size_t first, std::size_t last, Owner owner) {
+            for (std::size_t flag = first; flag <= last; ++flag) {
+                owners.Assign(flag, owner);
+            }
+        };
+        // R: the texture side (descriptors), render targets, the rescale flags and the dynamic state.
+        assign(CommonDirty::Descriptors, CommonDirty::RescaleScissors, Owner::R);
+        assign(CommonDirty::DepthBiasGlobal, CommonDirty::DepthBiasGlobal, Owner::R);
+        assign(Dirty::Viewports, Dirty::AlphaToOneEnable, Owner::R);
+        assign(Dirty::BlendEnable, Dirty::ColorMask, Owner::R);
+        // Both: read by the pipeline key (E's lookup) and by the dynamic state (R).
+        assign(Dirty::VertexInput, Dirty::VertexBinding31, Owner::Both);
+        assign(Dirty::Blending, Dirty::Blending, Owner::Both);
+        assign(Dirty::ViewportSwizzles, Dirty::ViewportSwizzles, Owner::Both);
+        // E (left out): the vertex and index buffers, the shaders and the pipeline key.
+    }
+};
 using VideoCommon::ImageViewType;
 
 
@@ -420,6 +467,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             render_thread->Start(&StartRenderThread, &gpu);
             render_thread_verify = mode == RT::Mode::Verify;
             if (render_thread_verify) {
+                // docs/draw-path-plan.md 29 (PD-2 E3): the view and its checks; attached to the engine at the first bind.
+                render_view = std::make_unique<RenderViewState>();
                 scheduler.SetOwnerCheck([](void* self) { static_cast<RasterizerVulkan*>(self)->CheckRenderOwner(false); },
                                         this);
             }
@@ -428,7 +477,9 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                      "thread while the thread that prepares it is parked; same code, same order (docs/draw-path-plan.md "
                      "29 E2){}",
                      RT::ModeName(mode),
-                     render_thread_verify ? "; owner checks at every scheduler entry and draw body, must be 0" : "");
+                     render_thread_verify ? "; owner checks at every scheduler entry and draw body, and the render "
+                                            "thread's register view (E3) compared with the engine at every draw, must be 0"
+                                          : "");
         }
     }
 }
@@ -723,6 +774,9 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
 
     GraphicsPipeline* const pipeline{pipeline_cache.CurrentGraphicsPipeline()};
     BackStats::Mark(BackStats::Pipeline);
+    if (render_view) [[unlikely]] {
+        ForecastDraw(indirect, false, pipeline);
+    }
     if (!pipeline) {
         // A draw withheld for an asynchronous pipeline build is not a failure of the native work.
         submitted = pipeline_cache.TakeDeferredDraw();
@@ -860,7 +914,130 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
 
 template <typename Draw>
 void RasterizerVulkan::LendDraw(Draw&& draw) {
+    if (render_view) [[unlikely]] {
+        // render_thread=verify: the packet carries the delta; R applies and checks it before the draw and takes the flags
+        // the draw left after it (an exception included).
+        PackRenderView();
+        auto viewed = [this, &draw] {
+            ApplyRenderView();
+            SCOPE_EXIT {
+                AfterRenderViewDraw();
+            };
+            draw();
+        };
+        DrawIdentity::Lend(*render_thread, viewed);
+        return;
+    }
     DrawIdentity::Lend(*render_thread, draw);
+}
+
+void RasterizerVulkan::CatchUpRender() {
+    if (!render_thread || render_thread->OnRender() || !render_thread->OnLender()) {
+        return;
+    }
+    if (!render_thread->CaughtUp()) [[unlikely]] {
+        // E3 posts nothing: every draw is lent, so R is never behind here (must be 0). E4's posted draws make this the
+        // catch-up every entry below needs before E touches what R owns.
+        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.behind_at_entry, 1);
+        (void)render_thread->WaitPlayed(render_thread->Posted());
+    }
+    if (render_view) [[unlikely]] {
+        render_view->resync = true;
+    }
+}
+
+void RasterizerVulkan::PackRenderView() {
+    auto& v = *render_view;
+    if (maxwell3d == nullptr) [[unlikely]] {
+        return;
+    }
+    if (v.tracked != maxwell3d) [[unlikely]] {
+        // Not attached by BindChannel (the first bind came before the view existed): attach now and seed.
+        maxwell3d->written_words = &v.written;
+        v.tracked = maxwell3d;
+        v.written.Clear();
+        v.need_seed = true;
+    }
+    VideoCommon::RenderView::Pack(v.written, maxwell3d->regs.reg_array.data(), maxwell3d->dirty.tables, v.need_seed,
+                                  v.delta);
+    v.need_seed = false;
+}
+
+void RasterizerVulkan::ApplyRenderView() {
+    namespace RV = VideoCommon::RenderView;
+    auto& v = *render_view;
+    if (maxwell3d == nullptr) [[unlikely]] {
+        return;
+    }
+    const u32* const words = maxwell3d->regs.reg_array.data();
+    const RV::FlagMask engine_flags = RV::FlagMask::From(maxwell3d->dirty.flags);
+    bool compare_flags = true;
+    if (v.delta.seed) {
+        v.view.Seed(words, engine_flags, v.owners);
+        RV::CheckCounters::Add(RV::checks.seeds, 1);
+        compare_flags = false;
+    }
+    v.view.Apply(v.delta, v.owners);
+    if (v.resync) {
+        v.view.TakeFlags(engine_flags, v.owners);
+        RV::CheckCounters::Add(RV::checks.resyncs, 1);
+        compare_flags = false;
+    }
+    v.resync = false;
+    RV::CheckCounters::Add(RV::checks.compared, 1);
+    RV::CheckCounters::Add(RV::checks.pairs, v.delta.count);
+    if (const u64 out = std::exchange(v.written.out_of_range, 0); out != 0) [[unlikely]] {
+        RV::CheckCounters::Add(RV::checks.out_of_range, out);
+    }
+    const RV::WordDiff word_diff = v.view.CompareWords(words);
+    RV::FlagMask flag_diff{};
+    if (compare_flags) {
+        flag_diff = v.view.CompareFlags(engine_flags, v.owners);
+    }
+    if (word_diff.count == 0 && flag_diff.None()) [[likely]] {
+        return;
+    }
+    if (word_diff.count != 0) {
+        RV::CheckCounters::Add(RV::checks.word_diffs, 1);
+    }
+    if (!flag_diff.None()) {
+        RV::CheckCounters::Add(RV::checks.flag_diffs, 1);
+    }
+    // Rate-limited: the first 8 draws that differ; the totals are on the "Render thread" statistics line. The view is seeded
+    // again, so that each later difference is a new one.
+    static std::atomic<u32> logged{};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+        LOG_ERROR(Render_Vulkan,
+                  "[RenderThread] view check failed: {} words differ (first {:#x}: view {:#x}, engine {:#x}), {} R flags "
+                  "differ (first {}); a writer outside the engine's funnel or an R flag changed on E",
+                  word_diff.count, word_diff.first, word_diff.view, word_diff.engine, flag_diff.Count(),
+                  flag_diff.First());
+    }
+    v.view.Seed(words, engine_flags, v.owners);
+}
+
+void RasterizerVulkan::AfterRenderViewDraw() {
+    namespace RV = VideoCommon::RenderView;
+    if (maxwell3d != nullptr) {
+        render_view->view.TakeFlags(RV::FlagMask::From(maxwell3d->dirty.flags), render_view->owners);
+    }
+}
+
+void RasterizerVulkan::ForecastDraw(bool indirect, bool texture, const GraphicsPipeline* pipeline) {
+    namespace RV = VideoCommon::RenderView;
+    const auto& draw_state = maxwell3d->draw_manager.draw_state;
+    RV::DrawFacts facts;
+    facts.kind = texture ? RV::DrawKind::Texture : indirect ? RV::DrawKind::Indirect : RV::DrawKind::Direct;
+    facts.inline_index = !draw_state.inline_index_draw_indexes.empty();
+    facts.pipeline_ready = pipeline != nullptr;
+    facts.mesh = pipeline != nullptr && pipeline->IsMeshPipeline();
+    facts.texel_buffers = pipeline != nullptr && pipeline->HasTexelBuffers();
+    facts.condition = !maxwell3d->ShouldExecute() || maxwell3d->HostConditionalRendering();
+    facts.transform_feedback = maxwell3d->regs.transform_feedback_enabled != 0;
+    facts.diagnostic = diag_skip != VideoCommon::DiagSkip::Mode::Off ||
+                       VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed);
+    // guest_read stays false: E4 has no rule yet for R reading guest memory E may write ahead (docs/draw-path-plan.md 29).
+    RV::CheckCounters::Add(RV::checks.forecast[static_cast<std::size_t>(RV::ClassifyKind(facts))], 1);
 }
 
 void RasterizerVulkan::CheckRenderOwner(bool draw) {
@@ -1009,6 +1186,9 @@ void RasterizerVulkan::DrawTexture() {
     }
     if (render_thread_verify) [[unlikely]] {
         CheckRenderOwner(true);
+    }
+    if (render_view) [[unlikely]] {
+        ForecastDraw(false, true, nullptr);
     }
     SCOPE_EXIT {
         gpu.TickWork();
@@ -3298,7 +3478,21 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
         }
     }
     const s32 channel_id = channel.bind_id;
+    CatchUpRender();
+    Tegra::Engines::Maxwell3D* const previous_engine = maxwell3d;
     BindToChannel(channel_id);
+    if (render_view) [[unlikely]] {
+        // docs/draw-path-plan.md 29 (PD-2 E3): the tracker follows the bound engine; the view is seeded at the next draw.
+        if (render_view->tracked == previous_engine && previous_engine != nullptr) {
+            previous_engine->written_words = nullptr;
+        }
+        if (maxwell3d != nullptr) {
+            maxwell3d->written_words = &render_view->written;
+        }
+        render_view->tracked = maxwell3d;
+        render_view->written.Clear();
+        render_view->need_seed = true;
+    }
     {
         std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
         texture_cache.BindToChannel(channel_id);

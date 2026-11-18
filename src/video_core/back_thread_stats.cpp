@@ -17,6 +17,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_commands.h"
 #include "video_core/render_thread.h"
+#include "video_core/render_view.h"
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/health.h"
 #include "video_core/mesh_stats.h"
@@ -281,10 +282,14 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     // docs/draw-path-plan.md 29 (PD-2 E2, render_thread): the render thread and the hop of each lent draw. Relaxed counters
     // of both threads, taken every window; printed at every level while the policy is not off (or was refused by
     // draw_sides=parallel). Its owner checks are process totals: any at all is the alarm.
+    // E3 (render_thread=verify): the view's checks (process totals, must be 0) and the E4 forecast on the same line.
     if (const RenderThread::Counters::Snapshot render = RenderThread::stats.Take();
         render.mode != RenderThread::Mode::Off || render.refused_parallel) {
-        STATS_LINE(Perf, Basic, render.OwnerProblems() != 0, "{}",
-                   RenderThread::FormatLine(render, RenderThread::RingCapacity, ticks_per_us, seconds));
+        const RenderView::CheckSnapshot view = RenderView::checks.Take();
+        const bool view_alarm = view.word_diffs + view.flag_diffs + view.behind_at_entry + view.out_of_range != 0;
+        STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm, "{}{}",
+                   RenderThread::FormatLine(render, RenderThread::RingCapacity, ticks_per_us, seconds),
+                   render.mode == RenderThread::Mode::Verify ? RenderView::FormatChecks(view, seconds) : std::string{});
     }
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads

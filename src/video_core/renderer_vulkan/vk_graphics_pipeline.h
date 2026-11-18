@@ -106,6 +106,16 @@ public:
     bool IsMeshPipeline() const noexcept { return is_mesh_pipeline; }
     /// With a task program the draw launches task workgroups, else mesh workgroups.
     bool HasTaskProgram() const noexcept { return has_task_program; }
+    /// docs/draw-path-plan.md 29 (PD-2 E3 forecast): texture or image buffer descriptors in any stage (the buffer cache
+    /// fills them while it binds, so such a draw stays lent once draws post).
+    bool HasTexelBuffers() const noexcept {
+        for (const Shader::Info& info : stage_infos) {
+            if (!info.texture_buffer_descriptors.empty() || !info.image_buffer_descriptors.empty()) {
+                return true;
+            }
+        }
+        return false;
+    }
     bool SupportsAlphaToCoverage() const noexcept {
         return fragment_has_color0_output;
     }

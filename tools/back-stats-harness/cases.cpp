@@ -1555,7 +1555,7 @@ TEST_CASE("BackStats levels: the buffer commands line (PD-2 E1) prints at every 
 }
 
 TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every level while render_thread is not off, right "
-          "after the buffer commands line; taken every window, its owner checks kept",
+          "after the buffer commands line; taken every window, its owner checks kept; verify adds the view's checks (E3)",
           "[back-stats][render-thread]") {
     namespace RT = VideoCommon::RenderThread;
     namespace BC = VideoCommon::BufferCommands;
@@ -1595,6 +1595,25 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     CHECK(Contains(Find(Window(), "Render thread"), "third thread 3"));
     CHECK(Contains(Find(Window(), "Render thread"), "third thread 3"));
     RT::stats.owner_third.store(0);
+    // Verify (E3): the view's checks and the E4 forecast on the same line; a check that failed is the alarm, kept across
+    // windows; the window counts are taken.
+    namespace RV = VideoCommon::RenderView;
+    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Verify));
+    RV::checks.compared.store(10'000);
+    RV::checks.forecast[0].store(5'000);
+    const std::string verify_line = Find(Window(), "Render thread");
+    INFO(verify_line);
+    CHECK(Contains(verify_line, "render_thread=verify"));
+    CHECK(Contains(verify_line, "; view (E3): compared "));
+    CHECK(Contains(verify_line, "view checks (must be 0, process): words 0, R flags 0, R behind at an entry 0"));
+    CHECK(Contains(verify_line, "E4 forecast per second: posted "));
+    CHECK(RV::checks.compared.load() == 0);
+    RV::checks.word_diffs.store(2);
+    CHECK(Contains(Find(Window(), "Render thread"), "words 2,"));
+    CHECK(Contains(Find(Window(), "Render thread"), "words 2,"));
+    RV::checks.word_diffs.store(0);
+    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Lent));
+    CHECK_FALSE(Contains(Find(Window(), "Render thread"), "view (E3)"));
     // Refused by draw_sides=parallel: the line says why.
     RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Off));
     RT::stats.refused_parallel.store(true);

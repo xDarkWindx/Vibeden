@@ -48,6 +48,11 @@ namespace VideoCommon::DrawPathStats {
 enum class WriteOutcome : std::uint8_t; // video_core/draw_path_stats.h
 }
 
+namespace VideoCommon::RenderView {
+template <std::size_t Words>
+class WrittenWords; // video_core/render_view.h
+}
+
 namespace VideoCore {
 class RasterizerInterface;
 }
@@ -3235,6 +3240,12 @@ public:
         Flags flags;
         Tables tables{};
     } dirty;
+
+    /// docs/draw-path-plan.md 29 (PD-2 E3, render_thread=verify): the register words written since the render thread's last
+    /// packet, noted by the write funnel (ProcessDirtyRegisters) and the constant buffer offset's own write. Set by the Vulkan
+    /// rasterizer on the bound channel's engine only (null otherwise: one test of a null pointer per register write).
+    /// Written and read by the thread that runs this engine.
+    VideoCommon::RenderView::WrittenWords<Regs::NUM_REGS>* written_words{};
 
     DrawManager draw_manager;
 

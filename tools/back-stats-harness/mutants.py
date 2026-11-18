@@ -108,7 +108,7 @@ MOB_LINE = ('BackStats levels: the macro_on_back line prints while a front state
 BCM_LINE = ('BackStats levels: the buffer commands line (PD-2 E1) prints at every level while buffer_commands is not direct, '
             'right after the draw sides parallel line; taken every window')
 RTH_LINE = ('BackStats levels: the render thread line (PD-2 E2) prints at every level while render_thread is not off, right '
-            'after the buffer commands line; taken every window, its owner checks kept')
+            'after the buffer commands line; taken every window, its owner checks kept; verify adds the view\'s checks (E3)')
 VIDEO_MEMORY = 'BackStats levels: the basic video memory line says the device, the cache and the images of the window'
 MUTATIONS = [
     # render_thread (video_core/render_thread.h): the line printed under off, silent when refused, its window not taken, in
@@ -119,8 +119,14 @@ MUTATIONS = [
     ('rth-not-taken', 'const RenderThread::Counters::Snapshot render = RenderThread::stats.Take();',
      'const RenderThread::Counters::Snapshot render = [] { auto s = RenderThread::stats.Take(); '
      'RenderThread::stats.lent.store(s.lent); return s; }();', [RTH_LINE]),
-    ('rth-line-full', 'STATS_LINE(Perf, Basic, render.OwnerProblems() != 0, "{}",',
-     'STATS_LINE(Perf, Full, render.OwnerProblems() != 0, "{}",', [RTH_LINE]),
+    ('rth-line-full', 'STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm, "{}{}",',
+     'STATS_LINE(Perf, Full, render.OwnerProblems() != 0 || view_alarm, "{}{}",', [RTH_LINE]),
+    # E3 (render_view.h): the view part printed outside verify, or its window not taken.
+    ('rth-view-not-verify', 'render.mode == RenderThread::Mode::Verify ? RenderView::FormatChecks(view, seconds)',
+     'render.mode != RenderThread::Mode::Off ? RenderView::FormatChecks(view, seconds)', [RTH_LINE]),
+    ('rth-view-not-taken', 'const RenderView::CheckSnapshot view = RenderView::checks.Take();',
+     'const RenderView::CheckSnapshot view = [] { auto s = RenderView::checks.Take(); '
+     'RenderView::checks.compared.store(s.compared); return s; }();', [RTH_LINE]),
     # buffer_commands (video_core/buffer_commands.h): the line printed under direct, silent when refused, its window not
     # taken, or in a level the default selection does not print.
     ('bcm-line-when-direct', 'commands.mode != BufferCommands::Mode::Direct || commands.refused_parallel', 'true', [BCM_LINE]),

@@ -207,6 +207,19 @@ private:
     void LendDraw(Draw&& draw);
     /// render_thread=verify: the owner check of the hand-off (`draw`: a draw body entered), its alarm logged.
     void CheckRenderOwner(bool draw);
+    /// docs/draw-path-plan.md 29 (PD-2 E3): the first statement of every entry that touches what the render thread owns
+    /// (scheduler, texture, pipeline and query caches, fences, state tracker), on the thread that lends draws (E): R plays
+    /// everything E posted before E goes on (a catch-up; never waits while every draw is lent, counted when it would), and
+    /// the view takes the engine's flags at the next draw. A no-op on R, on other threads and with render_thread=off.
+    void CatchUpRender();
+    /// render_thread=verify, E, before lending a draw: the delta of the bound engine's written words (render_view.h Pack).
+    void PackRenderView();
+    /// render_thread=verify, R inside the lent packet (E parked): applies the delta, compares the view with the engine
+    /// (counted, logged within a budget); after the draw, the view takes the flags the draw left.
+    void ApplyRenderView();
+    void AfterRenderViewDraw();
+    /// render_thread=verify, R in the draw body: the E4 forecast of this draw (render_view.h ClassifyKind), counted.
+    void ForecastDraw(bool indirect, bool texture, const GraphicsPipeline* pipeline);
 
     void FlushWork();
 
@@ -295,6 +308,10 @@ private:
     std::unique_ptr<VideoCommon::RenderThread::Channel<>> render_thread;
     /// render_thread=verify: the owner checks run (the scheduler's gate and each draw body).
     bool render_thread_verify{};
+    /// docs/draw-path-plan.md 29 (PD-2 E3, render_thread=verify): R's register view, fed by a delta per lent draw and
+    /// compared with the engine at each one (render_view.h). Null unless verify.
+    struct RenderViewState;
+    std::unique_ptr<RenderViewState> render_view;
 };
 
 } // namespace Vulkan

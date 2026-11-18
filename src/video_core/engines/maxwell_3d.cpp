@@ -23,6 +23,7 @@
 #include "video_core/engines/front_sim_note.h"
 #include "video_core/engines/macro_back_writable.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/render_view.h"
 #include "video_core/gpu.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/draw_path_stats.h"
@@ -468,6 +469,9 @@ void Maxwell3D::ProcessDirtyRegisters(u32 method, u32 argument) {
         VideoCommon::BackStats::NoteRegisterWrite(method, regs.reg_array[method] == argument);
     }
     regs.reg_array[method] = argument;
+    if (written_words != nullptr) [[unlikely]] {
+        written_words->Note(method);
+    }
     for (auto const& table : dirty.tables)
         dirty.flags[table[method]] = true;
 }
@@ -848,6 +852,10 @@ void Maxwell3D::ProcessCBMultiData(const u32* start_base, u32 amount) {
 
     // Increment the current buffer position.
     regs.const_buffer.offset += static_cast<u32>(copy_size);
+    if (written_words != nullptr) [[unlikely]] {
+        // The one register write outside ProcessDirtyRegisters (it raises no dirty flag): the render view needs it too.
+        written_words->Note(MAXWELL3D_REG_INDEX(const_buffer.offset));
+    }
 }
 
 void Maxwell3D::ProcessCBData(u32 value) {
