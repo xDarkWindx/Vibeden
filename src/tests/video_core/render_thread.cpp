@@ -1,0 +1,369 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// docs/draw-path-plan.md 29 (PD-2 E2): video_core/render_thread.h, the render thread R, its ring and the hop that lends it
+// a draw. Run by tools/frame-stats-harness (-O2, ThreadSanitizer, ASan+UBSan) and its render-thread-mutants.py.
+//
+// Every case declares the Channel last, so that its destructor (Stop) runs while what the packets touch is still alive.
+
+#include <atomic>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+#include <catch2/catch_test_macros.hpp>
+#include "video_core/composite_owner.h"
+#include "video_core/render_thread.h"
+
+namespace {
+namespace R = VideoCommon::RenderThread;
+
+std::uint64_t TestClock() {
+    static std::atomic<std::uint64_t> now{1000};
+    return now.fetch_add(10, std::memory_order_relaxed);
+}
+
+// Two thread-locals of "E" the lent code reads and writes, as the emulator's identity slots name theirs.
+thread_local int t_flag = 0;
+thread_local std::uint64_t t_owner = 0;
+struct FlagSlot {
+    using Type = int;
+    static int& Get() {
+        return t_flag;
+    }
+};
+struct OwnerSlot {
+    using Type = std::uint64_t;
+    static std::uint64_t& Get() {
+        return t_owner;
+    }
+};
+struct TokenSlot {
+    using Type = std::uint64_t;
+    static std::uint64_t& Get() {
+        return VideoCommon::CompositeOwner::ThreadToken();
+    }
+};
+using Identity = R::LentIdentity<FlagSlot, OwnerSlot, TokenSlot>;
+
+} // namespace
+
+TEST_CASE("render thread ring: in order, bounded, wraps around", "[render-thread]") {
+    R::Ring<4> ring;
+    R::Packet out;
+    CHECK_FALSE(ring.TryPop(out));
+    for (std::uint64_t round = 0; round < 3; ++round) {
+        for (std::uint64_t i = 1; i <= 4; ++i) {
+            REQUIRE(ring.TryPush(R::Packet{round * 4 + i, nullptr, nullptr, 0}));
+        }
+        CHECK_FALSE(ring.TryPush(R::Packet{99, nullptr, nullptr, 0}));
+        CHECK(ring.Size() == 4);
+        for (std::uint64_t i = 1; i <= 4; ++i) {
+            REQUIRE(ring.TryPop(out));
+            CHECK(out.number == round * 4 + i);
+        }
+        CHECK_FALSE(ring.TryPop(out));
+        CHECK(ring.Size() == 0);
+    }
+}
+
+TEST_CASE("render thread: a lent call runs on R and returns after it ran; numbers count up", "[render-thread]") {
+    R::Counters counters;
+    std::thread::id ran_on;
+    bool on_render = false;
+    int value = 0;
+    R::Channel<8> channel{counters, &TestClock, 0};
+    CHECK_FALSE(channel.Running());
+    channel.Start();
+    CHECK(channel.Running());
+    CHECK_FALSE(channel.OnRender());
+    auto call = [&] {
+        ran_on = std::this_thread::get_id();
+        on_render = channel.OnRender();
+        ++value;
+    };
+    channel.LendCallable(call);
+    CHECK(value == 1);
+    CHECK(on_render);
+    CHECK(ran_on != std::this_thread::get_id());
+    CHECK(channel.Posted() == 1);
+    CHECK(channel.Played() == 1);
+    channel.LendCallable(call);
+    CHECK(value == 2);
+    CHECK(channel.Played() == 2);
+    const auto s = counters.Take();
+    CHECK(s.lent == 2);
+    CHECK(s.in_place == 0);
+    CHECK(s.high_water == 1);
+    CHECK(s.hop_in != 0);
+    CHECK(s.hop_out != 0);
+    CHECK(s.play != 0);
+    CHECK(counters.Take().lent == 0); // the window is taken
+}
+
+TEST_CASE("render thread: without a running R, and on R itself, a lend runs in place, counted", "[render-thread]") {
+    R::Counters counters;
+    std::thread::id ran_on;
+    std::thread::id nested_on;
+    std::thread::id render_id;
+    R::Channel<8> channel{counters};
+    auto here = [&] { ran_on = std::this_thread::get_id(); };
+    channel.LendCallable(here);
+    CHECK(ran_on == std::this_thread::get_id());
+    CHECK(counters.in_place.load() == 1);
+    channel.Start();
+    auto nested = [&] {
+        render_id = std::this_thread::get_id();
+        auto inner = [&] { nested_on = std::this_thread::get_id(); };
+        channel.LendCallable(inner); // on R: in place, no deadlock
+    };
+    channel.LendCallable(nested);
+    CHECK(nested_on == render_id);
+    CHECK(counters.in_place.load() == 2);
+    channel.Stop();
+    CHECK_FALSE(channel.Running());
+    channel.LendCallable(here);
+    CHECK(ran_on == std::this_thread::get_id());
+    CHECK(counters.in_place.load() == 3);
+}
+
+TEST_CASE("render thread stress: every posted packet is played once, in order (spinning and sleeping)", "[render-thread]") {
+    for (const std::uint32_t spins : {0u, 64u, R::DefaultSpins}) {
+        INFO(spins);
+        R::Counters counters;
+        std::vector<std::uint64_t> played; // written only on R; read after Drain
+        struct Item {
+            std::vector<std::uint64_t>* log;
+            std::uint64_t value;
+        };
+        constexpr std::uint64_t Count = 20000;
+        std::vector<Item> items(Count);
+        R::Channel<16> channel{counters, &TestClock, spins};
+        channel.Start();
+        for (std::uint64_t i = 0; i < Count; ++i) {
+            items[i] = Item{&played, i};
+            const std::uint64_t number = channel.Post(
+                [](void* context) {
+                    const Item& item = *static_cast<Item*>(context);
+                    item.log->push_back(item.value);
+                },
+                &items[i]);
+            REQUIRE(number == i + 1);
+        }
+        channel.Drain();
+        REQUIRE(played.size() == Count);
+        bool in_order = true;
+        for (std::uint64_t i = 0; i < Count; ++i) {
+            in_order = in_order && played[i] == i;
+        }
+        CHECK(in_order);
+        const auto s = counters.Take();
+        CHECK(s.posted == Count);
+        CHECK(s.high_water >= 1);
+        CHECK(s.high_water <= 16);
+    }
+}
+
+TEST_CASE("render thread stress: E never runs while R plays a lent packet (hand-off, no lock)", "[render-thread]") {
+    for (const std::uint32_t spins : {0u, R::DefaultSpins}) {
+        INFO(spins);
+        R::Counters counters;
+        // Plain data both threads write: ThreadSanitizer reports a race unless the hand-off orders every access.
+        std::uint64_t shared_plain = 0;
+        std::atomic<bool> e_running{false};
+        std::atomic<bool> r_running{false};
+        std::atomic<std::uint64_t> overlaps{0};
+        R::Channel<8> channel{counters, nullptr, spins};
+        channel.Start();
+        auto body = [&] {
+            r_running.store(true);
+            if (e_running.load()) {
+                overlaps.fetch_add(1);
+            }
+            shared_plain += 2;
+            for (int spin = 0; spin < 50; ++spin) {
+                if (e_running.load()) {
+                    overlaps.fetch_add(1);
+                }
+            }
+            r_running.store(false);
+        };
+        constexpr int Rounds = 5000;
+        for (int round = 0; round < Rounds; ++round) {
+            e_running.store(true);
+            if (r_running.load()) {
+                overlaps.fetch_add(1);
+            }
+            shared_plain += 1;
+            e_running.store(false);
+            channel.LendCallable(body);
+        }
+        CHECK(overlaps.load() == 0);
+        CHECK(shared_plain == 3u * Rounds);
+        CHECK(counters.owner_on_e.load() == 0);
+    }
+}
+
+TEST_CASE("render thread: Stop plays every packet already posted, then R exits", "[render-thread]") {
+    R::Counters counters;
+    std::atomic<int> played{0};
+    constexpr int Count = 64;
+    {
+        R::Channel<8> channel{counters, nullptr, 0};
+        channel.Start();
+        for (int i = 0; i < Count; ++i) {
+            channel.Post(
+                [](void* context) {
+                    std::this_thread::sleep_for(std::chrono::microseconds{20});
+                    static_cast<std::atomic<int>*>(context)->fetch_add(1);
+                },
+                &played);
+        }
+        channel.Stop();
+        CHECK_FALSE(channel.Running());
+        CHECK(played.load() == Count);
+        channel.Stop(); // idempotent
+    }
+    CHECK(played.load() == Count);
+}
+
+TEST_CASE("render thread: an exception on R reaches E after the park; a posted one at the next drain", "[render-thread]") {
+    R::Counters counters;
+    int after = 0;
+    R::Channel<8> channel{counters, nullptr, 0};
+    channel.Start();
+    auto throwing = [] { throw std::runtime_error{"lost device"}; };
+    std::string caught;
+    try {
+        channel.LendCallable(throwing);
+    } catch (const std::runtime_error& error) {
+        caught = error.what();
+    }
+    CHECK(caught == "lost device");
+    CHECK(counters.errors.load() == 1);
+    // R goes on with the next packet.
+    auto fine = [&] { ++after; };
+    channel.LendCallable(fine);
+    CHECK(after == 1);
+    // Posted packets: the first exception is kept for the drain, a second is counted as dropped.
+    channel.Post([](void*) { throw std::logic_error{"first"}; }, nullptr);
+    channel.Post([](void*) { throw std::logic_error{"second"}; }, nullptr);
+    caught.clear();
+    try {
+        channel.Drain();
+    } catch (const std::logic_error& error) {
+        caught = error.what();
+    }
+    CHECK(caught == "first");
+    CHECK(counters.errors.load() == 2);
+    CHECK(counters.errors_dropped.load() == 1);
+    channel.Drain(); // nothing kept any more
+}
+
+TEST_CASE("render thread owner checks: on R outside a packet, on E or a third thread while R plays", "[render-thread]") {
+    R::Counters counters;
+    std::atomic<bool> in_packet{false};
+    std::atomic<bool> release{false};
+    R::Channel<8> channel{counters, nullptr, 0};
+    // On R before its loop: outside any packet.
+    channel.Start([](void* context) { static_cast<R::Channel<8>*>(context)->CheckOwner(); }, &channel);
+    // Inside a lent packet on R, and on E between packets: clean.
+    auto check = [&] { channel.CheckOwner(); };
+    channel.LendCallable(check);
+    channel.CheckOwner();
+    // A posted packet that holds R: E (not parked) and another thread call in while it plays.
+    struct Hold {
+        std::atomic<bool>* in_packet;
+        std::atomic<bool>* release;
+    } hold{&in_packet, &release};
+    channel.Post(
+        [](void* context) {
+            Hold& h = *static_cast<Hold*>(context);
+            h.in_packet->store(true);
+            while (!h.release->load()) {
+                std::this_thread::yield();
+            }
+        },
+        &hold);
+    while (!in_packet.load()) {
+        std::this_thread::yield();
+    }
+    channel.CheckOwner();
+    channel.CheckOwner(); // twice from E, once from the third thread: the two counters are told apart
+    std::thread third{[&] { channel.CheckOwner(); }};
+    third.join();
+    release.store(true);
+    channel.Drain();
+    CHECK(counters.owner_on_r.load() == 1);
+    CHECK(counters.owner_on_e.load() == 2);
+    CHECK(counters.owner_third.load() == 1);
+}
+
+TEST_CASE("render thread lent identity: R runs with E's thread-locals, E gets R's changes, R keeps its own", "[render-thread]") {
+    R::Counters counters;
+    t_flag = 7;
+    t_owner = 0x1234;
+    const std::uint64_t e_token = VideoCommon::CompositeOwner::CurrentThreadToken();
+    int seen_flag = 0;
+    std::uint64_t seen_owner = 0;
+    std::uint64_t seen_token = 0;
+    std::uint64_t r_token_after = 0;
+    int r_flag_after = -1;
+    R::Channel<8> channel{counters, nullptr, 0};
+    channel.Start([](void*) { t_flag = 100; }, nullptr);
+    auto body = [&] {
+        seen_flag = t_flag;
+        seen_owner = t_owner;
+        seen_token = VideoCommon::CompositeOwner::CurrentThreadToken();
+        t_flag = 8;
+    };
+    Identity::Lend(channel, body);
+    CHECK(seen_flag == 7);
+    CHECK(seen_owner == 0x1234);
+    CHECK(seen_token == e_token);
+    CHECK(t_flag == 8);
+    CHECK(VideoCommon::CompositeOwner::CurrentThreadToken() == e_token);
+    // R's own values are back after the packet.
+    auto probe = [&] {
+        r_flag_after = t_flag;
+        r_token_after = VideoCommon::CompositeOwner::CurrentThreadToken();
+    };
+    channel.LendCallable(probe);
+    CHECK(r_flag_after == 100);
+    CHECK(r_token_after != e_token);
+    // An exception: E still gets R's changes, R still gets its own back.
+    auto throwing = [&] {
+        t_flag = 9;
+        throw std::runtime_error{"x"};
+    };
+    CHECK_THROWS_AS(Identity::Lend(channel, throwing), std::runtime_error);
+    CHECK(t_flag == 9);
+    channel.LendCallable(probe);
+    CHECK(r_flag_after == 100);
+}
+
+TEST_CASE("render thread line: the counters by name", "[render-thread]") {
+    R::Counters counters;
+    counters.mode.store(static_cast<std::uint8_t>(R::Mode::Lent));
+    counters.lent.store(4000);
+    counters.hop_in.store(8000);   // 2 ticks per lent draw
+    counters.hop_out.store(12000); // 3
+    counters.play.store(40000);    // 10
+    counters.r_busy.store(400'000);
+    counters.r_idle.store(600'000);
+    counters.high_water.store(1);
+    counters.owner_on_e.store(0);
+    const std::string line = R::FormatLine(counters.Take(), 64, 1.0, 2.0);
+    CHECK(line == "Render thread (PD-2 E2, draw-path-plan 29, render_thread=lent): draws lent 2000/s, posted 0/s, run in "
+                  "place 0/s; us per lent draw: post to R start 2.00, R running 10.00, R end to E resumed 3.00; R busy "
+                  "20.0%, idle 30.0%, R slept 0/s, E slept 0/s; ring high-water 1 of 64; exceptions rethrown on E 0, "
+                  "dropped 0; owner checks (must be 0, process): on E 0, on R 0, third thread 0, draws off R 0");
+    counters.refused_parallel.store(true);
+    counters.owner_third.store(2);
+    const auto s = counters.Take();
+    CHECK(s.OwnerProblems() == 2);
+    CHECK(R::FormatLine(s, 64, 1.0, 2.0).find("render_thread=lent, refused with draw_sides=parallel: ran off)") !=
+          std::string::npos);
+    CHECK(counters.Take().owner_third == 2); // a process total: not taken
+}

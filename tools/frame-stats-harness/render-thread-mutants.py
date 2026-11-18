@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Mutation check for docs/draw-path-plan.md 29 (PD-2 E2, policy render_thread): the render thread's ring and hop.
+
+Mutates a COPY of src/video_core/render_thread.h (the copy precedes src/ on the include path; the source is never
+touched), builds src/tests/video_core/render_thread.cpp against it and runs every [render-thread] case alone through the
+shared Catch2 executor via tools/common/header_mutants.py. Only a normal CHECK/REQUIRE failure kills a mutant.
+
+Left out on purpose: a lend that does not park (the lent code would outlive the caller's stack: undefined behaviour, not a
+failed check) and a release-only wake handshake (it hangs, which the executor does not count as a kill); the first is
+shown by the exclusion stress case under ThreadSanitizer (frame-stats run.sh), the second by its sleeping round."""
+import os
+from pathlib import Path
+import sys
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "common"))
+import header_mutants  # noqa: E402
+
+OUT = Path(os.environ.get("RENDER_THREAD_MUTANTS_OUT",
+                          Path(os.environ.get("TMPDIR", "/tmp")) / "render-thread-mutants"))
+HEADER = ROOT / "src/video_core/render_thread.h"
+TEST = ROOT / "src/tests/video_core/render_thread.cpp"
+
+# Each pattern must occur exactly once in the header.
+MUTATIONS = {
+    # The ring.
+    "ring-full-unchecked": ("if (at - head.load(std::memory_order_acquire) == Capacity) {",
+                            "if (at - head.load(std::memory_order_acquire) == Capacity + 1) {"),
+    "ring-size-counts-one-more": ("return tail.load(std::memory_order_relaxed) - head.load(std::memory_order_acquire);",
+                                  "return tail.load(std::memory_order_relaxed) - head.load(std::memory_order_acquire) + 1;"),
+    # The hop.
+    "in-place-not-counted": ("            Detail::Add(counters.in_place, 1);\n            function(argument);\n            return;\n",
+                             "            function(argument);\n            return;\n"),
+    "stop-drops-pending": ("            if (!ring.TryPop(packet)) {\n                if (stopping.load(std::memory_order_seq_cst) && !ring.HasPacket()) {",
+                           "            if (stopping.load(std::memory_order_seq_cst) || !ring.TryPop(packet)) {\n                if (stopping.load(std::memory_order_seq_cst)) {"),
+    "hop-in-lost": ("Detail::Add(counters.hop_in, start > packet.posted ? start - packet.posted : 0);", "(void)packet.posted;"),
+    "rethrow-dropped": ("std::rethrow_exception(std::exchange(kept_error, nullptr));", "kept_error = nullptr;"),
+    "second-error-overwrites": ("                if (kept_error == nullptr) {\n                    kept_error = std::current_exception();",
+                                "                if (true) {\n                    kept_error = std::current_exception();"),
+    # The owner checks.
+    "owner-on-r-unchecked": ("            if (!lent_playing) {\n                Detail::Add(counters.owner_on_r, 1);",
+                             "            if (false && !lent_playing) {\n                Detail::Add(counters.owner_on_r, 1);"),
+    "owner-lender-as-third": ("Detail::lender_of == this ? counters.owner_on_e : counters.owner_third",
+                              "Detail::lender_of == this ? counters.owner_third : counters.owner_on_e"),
+    "playing-not-marked": ("playing.store(packet.number, std::memory_order_relaxed);",
+                           "playing.store(0 * packet.number, std::memory_order_relaxed);"),
+    # The lent identity.
+    "identity-not-applied-on-r": ("                own.Capture();\n                h.carried.Apply();\n", "                own.Capture();\n"),
+    "identity-not-back-to-e": ("                        h.carried.Capture();\n                        own.Apply();",
+                               "                        own.Apply();"),
+    "identity-r-not-restored": ("                        h.carried.Capture();\n                        own.Apply();",
+                                "                        h.carried.Capture();"),
+    # The counters and the line.
+    "high-water-not-kept": ("while (size > seen && !counters.high_water", "while (size < seen && !counters.high_water"),
+    "hop-out-lost": ("Detail::Add(counters.hop_out, now > end ? now - end : 0);", "(void)now; (void)end;"),
+    "take-keeps-lent": ("s.lent = take(lent);", "s.lent = lent.load(std::memory_order_relaxed);"),
+    "take-resets-owner-totals": ("s.owner_third = owner_third.load(std::memory_order_relaxed);", "s.owner_third = take(owner_third);"),
+    "line-hop-out-as-hop-in": ("\", R end to E resumed \" + us_per_lent(s.hop_out)", "\", R end to E resumed \" + us_per_lent(s.hop_in)"),
+}
+
+
+if __name__ == "__main__":
+    sys.exit(header_mutants.main(ROOT, HEADER, "video_core/render_thread.h", TEST, "[render-thread]", MUTATIONS,
+                                 OUT, "render-thread mutants", sys.argv[1:]))

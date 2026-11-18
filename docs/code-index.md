@@ -163,7 +163,6 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/contiguous_run_cache.cpp` | V8.3 (docs/speed-round.md): o memo do tamanho contíguo contra o `contiguous_run_cache.h` real, com threads (`[contiguous-run]`, `frame-stats-harness`; mutações em `contiguous-run-mutants.sh`) |
 | `src/tests/video_core/compute_write_order.cpp` | S16.44: as receitas e o bit pendente de `renderer_vulkan/compute_write_order.h` (`[policy-pure]`, `policy-harness`) |
 | `src/tests/video_core/command_list_diag.cpp` | testes do diagnóstico `EDEN_LIST_DIAG=cmd` (`[cmd-diag]`, `command-list-harness`) |
-| `src/tests/video_core/composite_owner.cpp` | Inventory 7.8 step 1: the production tracker (video_core/composite_owner.h) with real threads. |
 | `src/tests/video_core/depth_color_conversion.cpp` | Every depth/colour view pair and the A8B8G8R8 views of an X8_D24 alias, against the real header (`ir_suite.sh`, `NATIVE_IR_TEST`). |
 | `src/tests/video_core/descriptor_table.cpp` | V2.1 (docs/speed-round.md): o `Invalidate` preguiçoso do `texture_cache/descriptor_table.h` real contra uma cópia congelada da classe que limpava na hora, em sequências aleatórias de `Read`, escrita na memória, `Invalidate` e `Synchronize` (`[descriptor-table]`; `cq-harness`) |
 | `src/tests/video_core/diag_skip.cpp` | 16.1: casos de `diag_skip.h` (`policy-harness`) |
@@ -249,7 +248,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | Arquivo | O que é |
 | --- | --- |
 | `src/video_core/back_stats_selection.h` | Which lines of the statistics report print (docs/back-thread-split-plan.md 3.29 and 3.30): the parser of `EDEN_BACK_THREAD_STATS` (levels, groups, `verify`; unknown parts kept for the error line), `Mode` and `Prints` (level, group or alarm); on or off stays `Core::StatsEnvEnabled`; pure |
-| `src/video_core/composite_owner.h` | Inventory 7.8, step 1: observe which thread runs Composite relative to the thread that runs TickWork. |
+| `src/video_core/composite_owner.h`, `src/tests/video_core/composite_owner.cpp` | 7.8: Composite contra o dono do TickWork; token emprestado no E2 |
 | `src/video_core/diag_skip.h` | 16.1: o que cada modo de `diag_skip` tira; puro |
 | `src/video_core/quiet_pages.h` | 20.1 (ID, política `quiet_invalidations`): 1 bit por página de 4 KiB "invalidar não faz nada" e a época de armar; leitor, setor e pontos que armam |
 | `src/video_core/draw_shortcuts.h` | 18.2: decisões puras dos cortes do draw (chave, bind de índice, push de reescala), contadores e as linhas `Draw shortcuts` e `Quiet invalidations` |
@@ -258,10 +257,10 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/draw_path_stats.h` | V10.3 (docs/speed-round.md), só estatística: coerência do draw, simulação de guardar 1 a 8 draws por pipeline (DP0), cópias do uniform rápido, spans por tabela compacta, lotes do `FlushCaching`, corridas das escritas de macro, anel por motor, custo por método e o registro de motores, com as linhas de log; puro |
 | `src/video_core/draw_sides.h` | PD-0 (24), estatística: lado da thread, sondas por sítio, veredito e linha `Draw sides`; puro |
 | `src/video_core/draw_side_worker.h` | PD-1b (26): auxiliar e portão só da trás; puro |
-| `src/video_core/buffer_commands.h`, `src/tests/video_core/buffer_commands.cpp` | PD-2 E1: pacote dos buffers |
-| `src/video_core/draw_split.h` | PD-1a (24.3): faixas de descritores por lado, overlay das flags sujas, `WriteFlag`/`ReadFlag`; PD-1b: `LateSets`; puro |
-| `src/video_core/draw_end_outcomes.h` | D4 (docs/ocarina-walk-design.md 30 and 31), statistics only: where each draw.end of the 3D engine goes. The |
-| `src/video_core/fence_shutdown.h` | The stop predicate and the transition to waiting use the same mutex. Otherwise a stop |
+| `src/video_core/buffer_commands.h`, `src/tests/video_core/buffer_commands.cpp`, `src/video_core/render_thread.h`, `src/tests/video_core/render_thread.cpp`, `tools/frame-stats-harness/render-thread-mutants.py`, `tools/frame-stats-harness/render-thread-mutants.sh` | PD-2 E1, E2 |
+| `src/video_core/draw_split.h` | PD-1a (24.3): faixas por lado, overlay das flags sujas; PD-1b: `LateSets`; puro |
+| `src/video_core/draw_end_outcomes.h` | D4 (docs/ocarina-walk-design.md 30 and 31), statistics only: where each draw.end of the 3D engine goes. |
+| `src/video_core/fence_shutdown.h` | The stop predicate and the transition to waiting use the same mutex. |
 | `src/video_core/contiguous_run_cache.h` | V8.3 (docs/speed-round.md): o memo de `MemoryManager::DeviceContiguousSize`, um trecho invalidado só por mudança da tabela que o toque, com marca de mudança em curso e época; puro |
 | `src/video_core/fence_wait_stats.h` | D5 (docs/ocarina-walk-design.md 30 and 31), statistics only: what the forced fence wait of an unmet native |
 | `src/video_core/frame_stats.h` | Completion cadence of RendererVulkan::Composite on the CPU (docs/frame-stats-design.md). |

@@ -1,0 +1,556 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <string>
+#include <thread>
+#include <tuple>
+#include <utility>
+
+#include "video_core/draw_side_worker.h"
+#include "video_core/shader_build_stats.h"
+
+// docs/draw-path-plan.md 29 (PD-2 E2, policy render_thread): the render thread R ("GPURender") and the hop that lends it a
+// draw. Own port of the "lent" step of xDarkWindx/xFritchx c36d853 (src/video_core/one_follower.{h,cpp}, step 1: R exists
+// and every draw is lent); the differences are listed below.
+//
+// Roles. E is the thread that prepares draws today (the split's back, or the GPU thread without the split). R is a new
+// thread that only plays packets. In E2 every packet is LENT: E posts it and parks; R runs the packet's function (the draw's
+// own code, on E's engine and caches) and releases E. Exclusion is by hand-off, not by locks: while a lent packet plays, E
+// runs nothing; while E runs, R has nothing to play. The same code runs in the same order; only the thread differs.
+//
+// Pure (standard library only: no Vulkan, no log), so that the tests run THE channel (src/tests/video_core/
+// render_thread.cpp, built by tools/frame-stats-harness with ThreadSanitizer among others).
+//
+// Shape:
+//  - Ring: single producer (E), single consumer (R), bounded, packets by value with a number (1, 2, ... in posting order).
+//    E2 only lends, so it never holds more than one packet; Post (no park) is there for E4's run-ahead and for the tests.
+//  - Channel::Lend: post, wake R if it sleeps, spin, then sleep until R's `played` reaches the packet's number. An exception
+//    the function throws on R is kept and rethrown on E, after the park (as draw_side_worker.h Join does).
+//  - R: plays packets in order; between packets it spins for a while, then sleeps on an atomic wait.
+//  - Stop: R plays every packet already posted, then exits (nothing posted is lost). A Lend with no running R (before
+//    Start, after Stop, or on R itself) runs the function in place, counted.
+//  - Owner checks (render_thread=verify; must be 0): CheckOwner in an entry R and E share counts a call from R outside a lent
+//    packet ("owner on R"), from the lending thread while R plays one ("owner on E", E is meant to be parked), and from any
+//    other thread while R plays one ("third thread").
+//  - LentIdentity: the thread-local state of E that the lent code reads or writes (statistics flags, diagnostic owners, the
+//    composite owner's token) is copied to R for the packet and back to E after it, so that R counts as E while E is parked.
+//
+// Memory order. The packet slot is plain data handed over by the ring's release/acquire indices; what the function did is
+// handed back by `played` (release on R, acquire on E). Waking is Dekker's: the sleeper stores its flag and then loads the
+// condition, the waker stores the condition and then loads the flag, all four sequentially consistent, so one of the two sees
+// the other (no lost wake-up; no fence needed, which GCC's ThreadSanitizer does not model).
+//
+// Differences from the reference: no register view, spans or draw player (E3, E4); one kind of packet (a call) instead of
+// lent, op, draw and delta packets; no lock hand-over (E holds no lock when it lends a draw: the callers are the engines'
+// draw methods); the waits reuse draw_side_worker.h's Relax; counters only with a clock (statistics on).
+namespace VideoCommon::RenderThread {
+
+/// Projection of the policy render_thread (core/policy_registry.h), in the order of its modes.
+enum class Mode : std::uint8_t {
+    Off = 0,    ///< no render thread: draws run on E, as before
+    Lent = 1,   ///< every draw runs on R while E is parked
+    Verify = 2, ///< as Lent, and the owner checks run (counted; must be 0)
+};
+
+[[nodiscard]] constexpr const char* ModeName(Mode mode) {
+    switch (mode) {
+    case Mode::Off:
+        return "off";
+    case Mode::Lent:
+        return "lent";
+    case Mode::Verify:
+        return "verify";
+    }
+    return "?";
+}
+
+/// A clock for the statistics (BackStats::Stamp in the emulator). Null: nothing is timed or counted but the alarms.
+using Clock = std::uint64_t (*)();
+
+/// One packet: a call R makes. By value: the ring copies it.
+struct Packet {
+    std::uint64_t number{};      ///< 1, 2, ... in posting order
+    void (*function)(void*){};   ///< run on R
+    void* argument{};            ///< lives until the packet is played (a lent packet's lives on E's parked stack)
+    std::uint64_t posted{};      ///< clock at the post (0 without a clock)
+};
+
+/// Single producer, single consumer, bounded. The producer owns `tail`, the consumer `head`.
+template <std::size_t Capacity>
+class Ring {
+    static_assert(Capacity != 0 && (Capacity & (Capacity - 1)) == 0, "a power of two");
+
+public:
+    /// Producer: false when full.
+    [[nodiscard]] bool TryPush(const Packet& packet) {
+        const std::uint64_t at = tail.load(std::memory_order_relaxed);
+        if (at - head.load(std::memory_order_acquire) == Capacity) {
+            return false;
+        }
+        slots[at & (Capacity - 1)] = packet;
+        // Sequentially consistent: the store half of the waker's side of Dekker (the producer then loads R's sleep flag).
+        tail.store(at + 1, std::memory_order_seq_cst);
+        return true;
+    }
+    /// Consumer: false when empty.
+    [[nodiscard]] bool TryPop(Packet& out) {
+        const std::uint64_t at = head.load(std::memory_order_relaxed);
+        if (at == tail.load(std::memory_order_acquire)) {
+            return false;
+        }
+        out = slots[at & (Capacity - 1)];
+        head.store(at + 1, std::memory_order_release);
+        return true;
+    }
+    /// Producer: packets in the ring (the consumer may be taking one).
+    [[nodiscard]] std::uint64_t Size() const {
+        return tail.load(std::memory_order_relaxed) - head.load(std::memory_order_acquire);
+    }
+    /// Consumer: whether the producer published a packet not taken yet (sequentially consistent: R's sleep check).
+    [[nodiscard]] bool HasPacket() const {
+        return head.load(std::memory_order_relaxed) != tail.load(std::memory_order_seq_cst);
+    }
+    static constexpr std::size_t capacity = Capacity;
+
+private:
+    std::array<Packet, Capacity> slots{};
+    alignas(64) std::atomic<std::uint64_t> head{0};
+    alignas(64) std::atomic<std::uint64_t> tail{0};
+};
+
+/// The counters of the "Render thread" line. Relaxed atomics: E and R both write them (E2 serializes them anyway).
+struct Counters {
+    std::atomic<std::uint8_t> mode{0};              ///< Mode while a channel runs (the line prints while not Off)
+    std::atomic<bool> refused_parallel{};           ///< asked with draw_sides=parallel: ran off (an error in the log)
+    std::atomic<std::uint64_t> lent{};              ///< packets lent (E parked for each)
+    std::atomic<std::uint64_t> posted{};            ///< packets posted without a park
+    std::atomic<std::uint64_t> in_place{};          ///< lends run in place: no R running (or on R itself)
+    std::atomic<std::uint64_t> hop_in{};            ///< ticks from the post to R starting the packet (lent)
+    std::atomic<std::uint64_t> hop_out{};           ///< ticks from R ending the packet to E resuming (lent)
+    std::atomic<std::uint64_t> play{};              ///< ticks R ran lent packets
+    std::atomic<std::uint64_t> r_busy{};            ///< ticks R ran any packet
+    std::atomic<std::uint64_t> r_idle{};            ///< ticks R waited for packets
+    std::atomic<std::uint64_t> r_slept{};           ///< R's waits that ended in a sleep
+    std::atomic<std::uint64_t> e_slept{};           ///< E's parks that ended in a sleep
+    std::atomic<std::uint64_t> high_water{};        ///< most packets in the ring at a post, this window
+    std::atomic<std::uint64_t> errors{};            ///< exceptions thrown on R and rethrown on E
+    std::atomic<std::uint64_t> errors_dropped{};    ///< exceptions of posted packets past the first kept (logged by E)
+    // Owner checks (render_thread=verify), process totals: never taken, the alarm.
+    std::atomic<std::uint64_t> owner_on_e{};
+    std::atomic<std::uint64_t> owner_on_r{};
+    std::atomic<std::uint64_t> owner_third{};
+    std::atomic<std::uint64_t> draws_off_render{};  ///< a draw body entered off R while lending is on
+
+    struct Snapshot {
+        Mode mode{Mode::Off};
+        bool refused_parallel{};
+        std::uint64_t lent{}, posted{}, in_place{}, hop_in{}, hop_out{}, play{}, r_busy{}, r_idle{}, r_slept{}, e_slept{},
+            high_water{}, errors{}, errors_dropped{};
+        std::uint64_t owner_on_e{}, owner_on_r{}, owner_third{}, draws_off_render{};
+        [[nodiscard]] std::uint64_t OwnerProblems() const {
+            return owner_on_e + owner_on_r + owner_third + draws_off_render;
+        }
+    };
+    /// The window's values, resetting the window counters (the owner checks are process totals).
+    [[nodiscard]] Snapshot Take() {
+        const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        Snapshot s;
+        s.mode = static_cast<Mode>(mode.load(std::memory_order_relaxed));
+        s.refused_parallel = refused_parallel.load(std::memory_order_relaxed);
+        s.lent = take(lent);
+        s.posted = take(posted);
+        s.in_place = take(in_place);
+        s.hop_in = take(hop_in);
+        s.hop_out = take(hop_out);
+        s.play = take(play);
+        s.r_busy = take(r_busy);
+        s.r_idle = take(r_idle);
+        s.r_slept = take(r_slept);
+        s.e_slept = take(e_slept);
+        s.high_water = take(high_water);
+        s.errors = take(errors);
+        s.errors_dropped = take(errors_dropped);
+        s.owner_on_e = owner_on_e.load(std::memory_order_relaxed);
+        s.owner_on_r = owner_on_r.load(std::memory_order_relaxed);
+        s.owner_third = owner_third.load(std::memory_order_relaxed);
+        s.draws_off_render = draws_off_render.load(std::memory_order_relaxed);
+        return s;
+    }
+};
+/// The emulator's counters (one rasterizer). The tests give their channels their own.
+inline Counters stats;
+
+namespace Detail {
+inline void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
+    counter.fetch_add(value, std::memory_order_relaxed);
+}
+/// The channel whose R this thread is; null on every other thread.
+inline thread_local const void* render_of{nullptr};
+/// The channel this thread lent to (E's identity for the owner checks; set at its first lend).
+inline thread_local const void* lender_of{nullptr};
+} // namespace Detail
+
+/// Pauses before a waiting side sleeps (about the split's 8192 between the front and the back).
+inline constexpr std::uint32_t DefaultSpins = 8192;
+/// The emulator's ring: E2 holds at most one packet; E4's run-ahead window will be bounded by it.
+inline constexpr std::size_t RingCapacity = 64;
+
+template <std::size_t Capacity = RingCapacity>
+class Channel {
+public:
+    /// `counters`: where the statistics and alarms go. `clock`: see Clock. `spins`: pauses before E or R sleeps.
+    explicit Channel(Counters& counters_, Clock clock_ = nullptr, std::uint32_t spins_ = DefaultSpins)
+        : counters{counters_}, clock{clock_}, spins{spins_} {}
+    ~Channel() {
+        Stop();
+    }
+    Channel(const Channel&) = delete;
+    Channel& operator=(const Channel&) = delete;
+
+    /// Owner: creates R. `on_start(context)` runs first on R (its name, priority, host-thread registration).
+    void Start(void (*on_start)(void*) = nullptr, void* context = nullptr) {
+        if (thread.joinable()) {
+            return;
+        }
+        stopping.store(false, std::memory_order_seq_cst);
+        thread = std::thread([this, on_start, context] {
+            Detail::render_of = this;
+            if (on_start != nullptr) {
+                on_start(context);
+            }
+            Loop();
+            Detail::render_of = nullptr;
+        });
+        running.store(true, std::memory_order_release);
+    }
+
+    /// Owner: R plays every packet already posted, then exits. Idempotent. A kept exception of a posted packet is dropped
+    /// (counted: nobody is left to rethrow it).
+    void Stop() {
+        if (!thread.joinable()) {
+            return;
+        }
+        running.store(false, std::memory_order_seq_cst);
+        stopping.store(true, std::memory_order_seq_cst);
+        WakeRender();
+        thread.join();
+        if (std::exchange(kept_error, nullptr) != nullptr) {
+            Detail::Add(counters.errors_dropped, 1);
+        }
+    }
+
+    /// Whether R runs (Start made it and Stop did not end it).
+    [[nodiscard]] bool Running() const {
+        return running.load(std::memory_order_acquire);
+    }
+    /// Whether the calling thread is this channel's R.
+    [[nodiscard]] bool OnRender() const {
+        return Detail::render_of == this;
+    }
+    /// The last packet number posted (E) and played (any thread).
+    [[nodiscard]] std::uint64_t Posted() const {
+        return next_number;
+    }
+    [[nodiscard]] std::uint64_t Played() const {
+        return played.load(std::memory_order_acquire);
+    }
+
+    /// E: runs `function(argument)` on R and returns when it ran; rethrows what it threw. In place (counted) when R does not
+    /// run or the caller is R.
+    void Lend(void (*function)(void*), void* argument) {
+        if (!Running() || OnRender()) [[unlikely]] {
+            Detail::Add(counters.in_place, 1);
+            function(argument);
+            return;
+        }
+        Detail::lender_of = this;
+        const std::uint64_t number = Push(function, argument);
+        if (clock != nullptr) {
+            Detail::Add(counters.lent, 1);
+        }
+        Park(number);
+        if (clock != nullptr) {
+            const std::uint64_t now = clock();
+            const std::uint64_t end = last_end.load(std::memory_order_relaxed);
+            Detail::Add(counters.hop_out, now > end ? now - end : 0);
+        }
+        RethrowKept();
+    }
+    /// E: Lend with a callable that lives until it returns.
+    template <class F>
+    void LendCallable(F& callable) {
+        Lend([](void* context) { (*static_cast<F*>(context))(); }, &callable);
+    }
+
+    /// E: posts without a park (E4's run-ahead; the tests). Waits for room when the ring is full. Returns the number. With
+    /// no running R the function runs in place (counted). An exception it throws on R is kept for E's next Lend or Drain.
+    std::uint64_t Post(void (*function)(void*), void* argument) {
+        if (!Running() || OnRender()) [[unlikely]] {
+            Detail::Add(counters.in_place, 1);
+            function(argument);
+            return 0;
+        }
+        Detail::lender_of = this;
+        if (clock != nullptr) {
+            Detail::Add(counters.posted, 1);
+        }
+        return Push(function, argument);
+    }
+    /// E: waits until every posted packet is played; rethrows a kept exception.
+    void Drain() {
+        if (next_number != 0 && Running()) {
+            Park(next_number);
+        }
+        RethrowKept();
+    }
+
+    /// An entry R and E share (render_thread=verify): counts a call that breaks the hand-off. See the header comment.
+    void CheckOwner() const {
+        const bool lent_playing = playing.load(std::memory_order_relaxed) != 0;
+        if (OnRender()) {
+            if (!lent_playing) {
+                Detail::Add(counters.owner_on_r, 1);
+            }
+        } else if (lent_playing) {
+            Detail::Add(Detail::lender_of == this ? counters.owner_on_e : counters.owner_third, 1);
+        }
+    }
+
+private:
+    std::uint64_t Push(void (*function)(void*), void* argument) {
+        const std::uint64_t number = ++next_number;
+        const Packet packet{number, function, argument, clock != nullptr ? clock() : 0};
+        while (!ring.TryPush(packet)) {
+            // Full (only with Post): wait for R to take one.
+            Park(number - Capacity);
+        }
+        if (clock != nullptr) {
+            const std::uint64_t size = ring.Size();
+            std::uint64_t seen = counters.high_water.load(std::memory_order_relaxed);
+            while (size > seen && !counters.high_water.compare_exchange_weak(seen, size, std::memory_order_relaxed)) {
+            }
+        }
+        WakeRender();
+        return number;
+    }
+
+    /// E: waits until `played` reaches `number`.
+    void Park(std::uint64_t number) {
+        for (std::uint32_t round = 0;; ++round) {
+            if (played.load(std::memory_order_acquire) >= number) {
+                return;
+            }
+            if (round < spins) {
+                DrawSideWorker::Detail::Relax();
+                continue;
+            }
+            e_sleeping.store(true, std::memory_order_seq_cst);
+            const std::uint32_t seen = e_wake.load(std::memory_order_seq_cst);
+            if (played.load(std::memory_order_seq_cst) < number) {
+                if (clock != nullptr) {
+                    Detail::Add(counters.e_slept, 1);
+                }
+                e_wake.wait(seen, std::memory_order_seq_cst);
+            }
+            e_sleeping.store(false, std::memory_order_relaxed);
+            round = 0;
+        }
+    }
+
+    void WakeRender() {
+        if (r_sleeping.load(std::memory_order_seq_cst)) {
+            r_wake.fetch_add(1, std::memory_order_seq_cst);
+            r_wake.notify_one();
+        }
+    }
+    void WakeEngine() {
+        if (e_sleeping.load(std::memory_order_seq_cst)) {
+            e_wake.fetch_add(1, std::memory_order_seq_cst);
+            e_wake.notify_one();
+        }
+    }
+
+    void RethrowKept() {
+        if (kept_error != nullptr) [[unlikely]] {
+            Detail::Add(counters.errors, 1);
+            std::rethrow_exception(std::exchange(kept_error, nullptr));
+        }
+    }
+
+    /// R: plays packets until Stop with nothing left.
+    void Loop() {
+        std::uint64_t idle_start = clock != nullptr ? clock() : 0;
+        Packet packet;
+        for (;;) {
+            if (!ring.TryPop(packet)) {
+                if (stopping.load(std::memory_order_seq_cst) && !ring.HasPacket()) {
+                    break;
+                }
+                WaitForPacket();
+                continue;
+            }
+            const std::uint64_t start = clock != nullptr ? clock() : 0;
+            if (clock != nullptr) {
+                Detail::Add(counters.r_idle, start - idle_start);
+                Detail::Add(counters.hop_in, start > packet.posted ? start - packet.posted : 0);
+            }
+            playing.store(packet.number, std::memory_order_relaxed);
+            try {
+                packet.function(packet.argument);
+            } catch (...) {
+                // Kept for E (the lend rethrows it); a second one before E took the first is counted.
+                if (kept_error == nullptr) {
+                    kept_error = std::current_exception();
+                } else {
+                    Detail::Add(counters.errors_dropped, 1);
+                }
+            }
+            playing.store(0, std::memory_order_relaxed);
+            if (clock != nullptr) {
+                const std::uint64_t end = clock();
+                Detail::Add(counters.r_busy, end - start);
+                Detail::Add(counters.play, end - start);
+                last_end.store(end, std::memory_order_relaxed);
+                idle_start = end;
+            }
+            played.store(packet.number, std::memory_order_seq_cst);
+            WakeEngine();
+        }
+    }
+
+    /// R: spins, then sleeps until a packet or Stop.
+    void WaitForPacket() {
+        for (std::uint32_t round = 0; round < spins; ++round) {
+            if (ring.HasPacket() || stopping.load(std::memory_order_relaxed)) {
+                return;
+            }
+            DrawSideWorker::Detail::Relax();
+        }
+        r_sleeping.store(true, std::memory_order_seq_cst);
+        const std::uint32_t seen = r_wake.load(std::memory_order_seq_cst);
+        if (!ring.HasPacket() && !stopping.load(std::memory_order_seq_cst)) {
+            if (clock != nullptr) {
+                Detail::Add(counters.r_slept, 1);
+            }
+            r_wake.wait(seen, std::memory_order_seq_cst);
+        }
+        r_sleeping.store(false, std::memory_order_relaxed);
+    }
+
+    Counters& counters;
+    const Clock clock;
+    const std::uint32_t spins;
+
+    Ring<Capacity> ring;
+    std::uint64_t next_number{0}; ///< E's
+    alignas(64) std::atomic<std::uint64_t> played{0};
+    std::atomic<std::uint64_t> playing{0};  ///< the packet R plays, 0 between packets (owner checks)
+    std::atomic<std::uint64_t> last_end{0}; ///< clock when R ended the last packet (published by `played`)
+    std::exception_ptr kept_error;          ///< R writes before `played`, E reads after it
+    alignas(64) std::atomic<bool> r_sleeping{false};
+    std::atomic<std::uint32_t> r_wake{0};
+    alignas(64) std::atomic<bool> e_sleeping{false};
+    std::atomic<std::uint32_t> e_wake{0};
+    std::atomic<bool> stopping{false};
+    std::atomic<bool> running{false};
+    std::thread thread;
+};
+
+/// The thread-local state E lends to R with a packet. Each Slot is a type with `using Type = ...;` and
+/// `static Type& Get();` naming one thread-local of the calling thread.
+template <class... Slot>
+class LentIdentity {
+public:
+    /// Copies the calling thread's values.
+    void Capture() {
+        values = std::tuple<typename Slot::Type...>{Slot::Get()...};
+    }
+    /// Writes them into the calling thread's.
+    void Apply() const {
+        ApplyImpl(std::index_sequence_for<Slot...>{});
+    }
+
+    /// E: lends `body` to R as E: R runs it with E's values, and E gets R's values back after it (an exception included);
+    /// R's own values are restored after the packet.
+    template <std::size_t Capacity, class F>
+    static void Lend(Channel<Capacity>& channel, F& body) {
+        struct Hop {
+            LentIdentity carried;
+            F& body;
+        };
+        Hop hop{{}, body};
+        hop.carried.Capture();
+        struct BackToE {
+            const LentIdentity& carried;
+            ~BackToE() {
+                carried.Apply();
+            }
+        } back_to_e{hop.carried};
+        channel.Lend(
+            [](void* context) {
+                Hop& h = *static_cast<Hop*>(context);
+                LentIdentity own;
+                own.Capture();
+                h.carried.Apply();
+                struct Restore {
+                    Hop& h;
+                    LentIdentity& own;
+                    ~Restore() {
+                        h.carried.Capture();
+                        own.Apply();
+                    }
+                } restore{h, own};
+                h.body();
+            },
+            &hop);
+    }
+
+private:
+    template <std::size_t... I>
+    void ApplyImpl(std::index_sequence<I...>) const {
+        ((Slot::Get() = std::get<I>(values)), ...);
+    }
+    std::tuple<typename Slot::Type...> values{};
+};
+
+/// The "Render thread" line (Perf group, basic level), printed while the policy is not off.
+[[nodiscard]] inline std::string FormatLine(const Counters::Snapshot& s, std::size_t capacity, double ticks_per_us,
+                                            double seconds) {
+    using ShaderBuildStats::Fixed;
+    const auto per_second = [&](std::uint64_t value) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
+    };
+    const auto us_per_lent = [&](std::uint64_t ticks) {
+        return Fixed(ticks_per_us > 0.0 && s.lent != 0
+                         ? static_cast<double>(ticks) / ticks_per_us / static_cast<double>(s.lent)
+                         : 0.0,
+                     2);
+    };
+    const auto percent = [&](std::uint64_t ticks) {
+        return Fixed(ticks_per_us > 0.0 && seconds > 0.0 ? 100.0 * static_cast<double>(ticks) / ticks_per_us /
+                                                               (seconds * 1e6)
+                                                         : 0.0,
+                     1) +
+               "%";
+    };
+    return std::string{"Render thread (PD-2 E2, draw-path-plan 29, render_thread="} + ModeName(s.mode) +
+           (s.refused_parallel ? ", refused with draw_sides=parallel: ran off" : "") + "): draws lent " +
+           per_second(s.lent) + ", posted " + per_second(s.posted) + ", run in place " + per_second(s.in_place) +
+           "; us per lent draw: post to R start " + us_per_lent(s.hop_in) + ", R running " + us_per_lent(s.play) +
+           ", R end to E resumed " + us_per_lent(s.hop_out) + "; R busy " + percent(s.r_busy) + ", idle " +
+           percent(s.r_idle) + ", R slept " + per_second(s.r_slept) + ", E slept " + per_second(s.e_slept) +
+           "; ring high-water " + std::to_string(s.high_water) + " of " + std::to_string(capacity) +
+           "; exceptions rethrown on E " + std::to_string(s.errors) + ", dropped " + std::to_string(s.errors_dropped) +
+           "; owner checks (must be 0, process): on E " + std::to_string(s.owner_on_e) + ", on R " +
+           std::to_string(s.owner_on_r) + ", third thread " + std::to_string(s.owner_third) + ", draws off R " +
+           std::to_string(s.draws_off_render);
+}
+
+} // namespace VideoCommon::RenderThread

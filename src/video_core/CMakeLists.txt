@@ -102,6 +102,7 @@ add_library(video_core STATIC
     macro_effects.h
     macro_on_back.h
     buffer_commands.h
+    render_thread.h
     macro_turing.h
     macro_turing_jit.h
     fence_manager.h
