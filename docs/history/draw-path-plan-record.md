@@ -1552,3 +1552,24 @@ Bananza) com `parallel`, para exercitar os pedidos de memória, de passada de co
   núcleo da trás); uma contagem do tempo do lado na auxiliar diria. Não se retoma sem uma razão nova: o que sobra do
   quadro está nas esperas (passo 4), não no preparo do draw.
 
+
+<!-- histórico do primeiro delta; parecer em 28.2 -->
+
+### 28.1 Delta de MD-B1 e C3-B1 (planejador, 2026-11-18; `d7fd0675`, `bb6fb1c3`)
+
+- **C3-B1 (`d7fd0675`):** `DecideAcquireAnswer` reúne primeiro o que exclui escritor da trás (página escrita pela GPU,
+  escrita na fila, endereço desalinhado ou sem tradução, dispatch, sem faixa, shim, fences atrasados) e só lê a palavra
+  quando `NativeAcquireReadable::MayReadWord` deixa. Os motivos da palavra passam ao fim da ordem. Escritor que sobra:
+  a CPU do próprio jogo. Teste e mutante `word-read-always-allowed`; grupo do acquire 24/24.
+- **MD-B1 (`bb6fb1c3`): fallback conservador.** Depois das regras da foto, `GuardGpuWrittenPages` recusa acerto e
+  encaminhamento quando alguma página lida tem o bit de `GpuWrittenPages`; com as listas desligadas os bits não são
+  alimentados e toda leitura drena (motivos `GpuWrittenPage` e `GpuWrittenUnfed`, na linha). Marcam o bit: storage
+  gráfico e de compute (só a janela provada, como o download), buffers de textura escritos, transform feedback, cópia
+  DMA. Custo num acerto: uma carga atômica por página lida.
+- **Resíduos declarados, não fechados:** (1) a **primeira** escrita da GPU numa página, por draw ainda na fila quando a
+  frente decide (o bit só sobe quando a trás executa); contador sempre ligado `written_during_drain` nas leituras
+  drenadas. (2) **Imagens** do cache de texturas não entram no bitmap: só a regra da espera as cobre. (3) Valor de
+  report selado tarde: só a regra da espera, como antes. A prova do contrato de visibilidade não foi feita.
+- **Rodou:** frame-stats 289 casos ×3; back-stats 31; 13 mutações `mdb1-*` e as suítes inteiras (120, 42, 24, 16, 48)
+  mortas; msvc-check 0 achados. **Não rodou:** jogo; quanto a guarda custa em drenos no Ocarina.
+

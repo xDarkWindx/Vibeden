@@ -12,7 +12,7 @@ dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.
 | Item atual | Estado | Quem age | Parecer |
 | --- | --- | --- | --- |
 | Consumidor de command lists GPU, seção 15 | `bloqueado`; CL-B5 (produto); diffs 48 e contadores aprovados, padrão `off`; recusas de shaders com S17-B1 | planejador; codador (S17); usuário (Windows) | 15.46, 15.55; `native-shader-gaps.md` S17.7 |
-| LW-1 / LW-1c | `bloqueado`: LW-B1, delta insuficiente; padrão `auto` no dev | planejador | 15.66 a 15.68 |
+| LW-1 / LW-1c | delta `aprovado` no mirror padrão; LW-D2 e medição de custo pendentes | planejador | 15.69, 15.70 |
 
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
@@ -1948,3 +1948,19 @@ usado, substituído localmente para compilar). **Não rodou:** integração de t
 - **Declarado aberto (LW-D2):** `lock` com página lembrada, NCE, `DeviceMemoryManager::Write<T>`.
 - **Rodou:** gpu-written-lists 61 + 16 casos ×6; memory-tracker 39; mutantes 98/98, 33/33 e 10/10; msvc-check 0
   achados. **Não rodou:** jogo; o efeito no FE, que é quem mais usa o espelho.
+
+### 15.70 Parecer do segundo delta de LW-B1 sobre `4a2ba7a7` (revisor, 2026-11-17)
+
+**Veredito:** aprovado no caminho do espelho padrão. [B] abertos neste delta: nenhum.
+
+- **LW-B1 fechado no `mirror`.** `RegisterGpuWrittenListPages` marca `listed` antes da foto. Se o
+  registro antecede o RMW da CPU, `CompleteGuestCpuWrite` invalida a geração depois do store. Se o
+  RMW da CPU antecede a primeira marca da página, o registro adquire a publicação do store antes
+  de copiar. Conferi os ganchos de conclusão em `Memory::Impl` e a sequência dirigida em
+  `cache_hooks.cpp`, que exige `CpuGeneration` antes de reunir o aviso e compara a nova foto com `entry`.
+- **[D] LW-D2 mantida:** `lock` com página lembrada, NCE e escrita direta do gerenciador seguem fora da
+  cobertura. O limite de CL-D20 para escritas em curso continua. O RMW por resposta do espelho ainda
+  deve medição no FE antes de promoção.
+
+**Rodou:** leitura do diff, dos chamadores e do teste registrado.
+**Não rodou:** suítes já registradas, Windows e jogo.

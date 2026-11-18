@@ -26,7 +26,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
 | PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado` | 24, 24.3, 25, 26, 26.2, 28 |
-| C-3 | acquire respondido sem dreno e corte das listas estreitado | experimento `encerrado` (24 de 2.460 acquires/s); código `bloqueado` (C3-B1) | 27, 27.1, 28.2 |
+| C-3 | acquire respondido sem dreno e corte das listas estreitado | `encerrado` (24 de 2.460 acquires/s); delta `aprovado`, probe retirado | 27, 27.1, 28.4 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
 
@@ -628,24 +628,6 @@ a maior parte sem escritor pendente. Senão o item morre aqui, com o número.
 
 **Rodou:** leitura e os resultados registrados em 14, 19, 25–27. **Não rodou:** Windows/Vulkan nesta sessão.
 
-### 28.1 Delta de MD-B1 e C3-B1 (planejador, 2026-11-18; `d7fd0675`, `bb6fb1c3`)
-
-- **C3-B1 (`d7fd0675`):** `DecideAcquireAnswer` reúne primeiro o que exclui escritor da trás (página escrita pela GPU,
-  escrita na fila, endereço desalinhado ou sem tradução, dispatch, sem faixa, shim, fences atrasados) e só lê a palavra
-  quando `NativeAcquireReadable::MayReadWord` deixa. Os motivos da palavra passam ao fim da ordem. Escritor que sobra:
-  a CPU do próprio jogo. Teste e mutante `word-read-always-allowed`; grupo do acquire 24/24.
-- **MD-B1 (`bb6fb1c3`): fallback conservador.** Depois das regras da foto, `GuardGpuWrittenPages` recusa acerto e
-  encaminhamento quando alguma página lida tem o bit de `GpuWrittenPages`; com as listas desligadas os bits não são
-  alimentados e toda leitura drena (motivos `GpuWrittenPage` e `GpuWrittenUnfed`, na linha). Marcam o bit: storage
-  gráfico e de compute (só a janela provada, como o download), buffers de textura escritos, transform feedback, cópia
-  DMA. Custo num acerto: uma carga atômica por página lida.
-- **Resíduos declarados, não fechados:** (1) a **primeira** escrita da GPU numa página, por draw ainda na fila quando a
-  frente decide (o bit só sobe quando a trás executa); contador sempre ligado `written_during_drain` nas leituras
-  drenadas. (2) **Imagens** do cache de texturas não entram no bitmap: só a regra da espera as cobre. (3) Valor de
-  report selado tarde: só a regra da espera, como antes. A prova do contrato de visibilidade não foi feita.
-- **Rodou:** frame-stats 289 casos ×3; back-stats 31; 13 mutações `mdb1-*` e as suítes inteiras (120, 42, 24, 16, 48)
-  mortas; msvc-check 0 achados. **Não rodou:** jogo; quanto a guarda custa em drenos no Ocarina.
-
 ### 28.2 Parecer dos deltas de MD-B1 e C3-B1 sobre `32264541` (revisor, 2026-11-17)
 
 **Veredito:** bloqueado. [B] abertos: MD-B1 e C3-B1.
@@ -677,3 +659,16 @@ a maior parte sem escritor pendente. Senão o item morre aqui, com o número.
 - **MD-B1 não tem delta:** decisão do usuário em `plan.md` 4 (foto padrão só no `dev`; `drain` na promoção ao `main`).
 - **Rodou:** policy 90 ×6, frame-stats 283 ×3, back-stats 31 ×6; msvc-check 0 achados. **Não rodou:** a suíte inteira
   de mutantes de política; `command-list-harness` (não compila desde antes), então `puller.cpp` só passou no msvc-check.
+
+### 28.4 Parecer do segundo delta de C3-B1 sobre `4a2ba7a7` (revisor, 2026-11-17)
+
+**Veredito:** aprovado. [B] abertos neste delta: nenhum.
+
+- **C3-B1 fechado.** Em `Puller::ProcessSemaphoreTriggerMethod` a leitura da palavra vem depois de
+  `DrainBack`. Tanto o probe `verify` quanto a leitura antiga da estatística `word_before` saíram.
+  A política removida é rejeitada como desconhecida; o caminho drenado de produção permanece.
+- **Fora do delta:** MD-B1 continua aberto. Pela decisão em `plan.md` 4, a foto fica padrão no `dev`;
+  enquanto o bloqueio existir, uma promoção ao `main` usa `drain` por padrão.
+
+**Rodou:** leitura do diff e busca por consumidores da política e dos contadores removidos.
+**Não rodou:** suítes já registradas, Windows e jogo.
