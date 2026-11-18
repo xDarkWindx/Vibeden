@@ -173,6 +173,10 @@ void GpuSplit::Stop(bool session_end) {
     back_thread.join();
     CmdDiag::AfterSplitJoin();
     active = false;
+    if (!session_end) {
+        // The front runs the methods again (after the join: the back's E state passes with it).
+        RenderThread::TakeDrawThread();
+    }
     // Engines that ran their macros on the front take them back (one thread from here on).
     // At the end of a session they may be gone already: nothing runs on them again anyway.
     auto leave = std::move(on_stop);
@@ -571,6 +575,9 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
     system->RegisterHostThread();
+    // The methods run here from now on: the render thread's E is this thread, not the front (no bind may come: the
+    // channel can stay the same).
+    RenderThread::TakeDrawThread();
     // EDEN_LIST_DIAG: this thread uses the rasterizer as the back (3.8.6).
     VideoCommon::ListDiag::MarkThread(VideoCommon::ListDiag::ThreadRole::Back);
     namespace BackStats = VideoCommon::BackStats;

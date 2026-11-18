@@ -595,6 +595,11 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             render_thread = std::make_unique<RT::Channel<>>(
                 RT::stats, VideoCommon::BackStats::Enabled() ? &VideoCommon::BackStats::Stamp : nullptr);
             render_thread->Start(&StartRenderThread, &gpu);
+            // E follows the thread that runs the methods: the split's back when it starts, the front when it stops (a
+            // bind does not come when the channel stays the same).
+            RT::draw_thread_hook.context.store(render_thread.get(), std::memory_order_relaxed);
+            RT::draw_thread_hook.function.store(
+                [](void* channel) { static_cast<RT::Channel<>*>(channel)->AdoptLender(); }, std::memory_order_release);
             render_thread_verify = mode == RT::Mode::Verify;
             render_thread_on = mode == RT::Mode::On;
             if (render_thread_on) {
@@ -784,6 +789,7 @@ RasterizerVulkan::~RasterizerVulkan() {
     // docs/draw-path-plan.md 29 (PD-2 E2): no draw is lent past this point; Stop plays what was posted (nothing: every
     // packet is lent and its lender waited for it) and joins the render thread before any cache goes.
     if (render_thread) {
+        VideoCommon::RenderThread::draw_thread_hook.function.store(nullptr, std::memory_order_release);
         if (render_thread_on) {
             // No stream write or front drain reaches this rasterizer from here on.
             VideoCommon::RenderPages::stream_write_hook.function.store(nullptr, std::memory_order_release);

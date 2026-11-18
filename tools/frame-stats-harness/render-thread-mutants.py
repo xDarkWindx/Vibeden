@@ -42,8 +42,8 @@ MUTATIONS = {
     # The owner checks.
     "owner-on-r-unchecked": ("            if (!lent_playing) {\n                Detail::Add(counters.owner_on_r, 1);",
                              "            if (false && !lent_playing) {\n                Detail::Add(counters.owner_on_r, 1);"),
-    "owner-lender-as-third": ("Detail::lender_of == this ? counters.owner_on_e : counters.owner_third",
-                              "Detail::lender_of == this ? counters.owner_third : counters.owner_on_e"),
+    "owner-lender-as-third": ("Detail::Add(on_e ? counters.owner_on_e : counters.owner_third, 1);",
+                              "Detail::Add(on_e ? counters.owner_third : counters.owner_on_e, 1);"),
     "playing-not-marked": ("playing.store(packet.number, std::memory_order_relaxed);",
                            "playing.store(0 * packet.number, std::memory_order_relaxed);"),
     # The lent identity.
@@ -64,7 +64,6 @@ MUTATIONS = {
     "catch-up-not-counted": ("        Detail::Add(counters.catch_up_waits, 1);\n        Park(number);\n", "        Park(number);\n"),
     "caught-up-off-by-one": ("return played.load(std::memory_order_acquire) >= next_number;",
                              "return played.load(std::memory_order_acquire) > next_number;"),
-    "on-lender-always": ("return Detail::lender_of == this;", "return true;"),
     # PD2-E4-B1: the shared guard.
     "shared-guard-no-lock": ("return shared ? std::unique_lock<std::mutex>{mutex} : std::unique_lock<std::mutex>{};",
                              "return std::unique_lock<std::mutex>{};"),
@@ -83,18 +82,22 @@ MUTATIONS = {
     # PD2-E4-B2 (third round): the lock marker.
     "lock-mark-not-counted": ("        ++depth;\n", ""),
     # render_thread=on: the third-thread check names a thread that is neither E nor R, once E is known, R playing or not.
-    "third-includes-lender": ("        if (OnRender() || OnLender() || !has_lender.load(std::memory_order_acquire)) {",
-                              "        if (OnRender() || !has_lender.load(std::memory_order_acquire)) {"),
-    "third-only-while-playing": ("        if (OnRender() || OnLender() || !has_lender.load(std::memory_order_acquire)) {",
+    "third-includes-lender": ("        if (OnRender() || lender.load(std::memory_order_acquire) == 0 || OnLender()) {",
+                              "        if (OnRender() || lender.load(std::memory_order_acquire) == 0) {"),
+    "third-only-while-playing": ("        if (OnRender() || lender.load(std::memory_order_acquire) == 0 || OnLender()) {",
                                  "        if (OnRender() || OnLender() || playing.load(std::memory_order_relaxed) == 0) {"),
-    "third-without-lender": ("        if (OnRender() || OnLender() || !has_lender.load(std::memory_order_acquire)) {",
+    "third-without-lender": ("        if (OnRender() || lender.load(std::memory_order_acquire) == 0 || OnLender()) {",
                              "        if (OnRender() || OnLender()) {"),
-    # E known from the channel bind, before its first lend or post (a Clear right after the bind).
-    "adopt-no-identity": ("    void AdoptLender() {\n        Detail::lender_of = this;\n", "    void AdoptLender() {\n"),
-    "adopt-not-published": ("        Detail::lender_of = this;\n        has_lender.store(true, std::memory_order_release);\n",
-                            "        Detail::lender_of = this;\n"),
-    "lend-not-published": ("            return;\n        }\n        Detail::lender_of = this;\n        if (!has_lender.load(std::memory_order_relaxed)) [[unlikely]] {\n            has_lender.store(true, std::memory_order_release);\n",
-                           "            return;\n        }\n        Detail::lender_of = this;\n        if (!has_lender.load(std::memory_order_relaxed)) [[unlikely]] {\n"),
+    # E is the thread that runs the methods: known from the bind, before its first lend or post, and moved when the split
+    # starts or stops with the channel unchanged (the old thread is no longer E).
+    "adopt-noop": ("        lender.store(Detail::ThreadToken(), std::memory_order_release);\n", ""),
+    "adopt-keeps-first": ("        lender.store(Detail::ThreadToken(), std::memory_order_release);\n",
+                          "        if (lender.load(std::memory_order_relaxed) == 0) lender.store(Detail::ThreadToken(), std::memory_order_release);\n"),
+    "lender-any-thread": ("        return lender.load(std::memory_order_acquire) == Detail::ThreadToken();",
+                          "        return lender.load(std::memory_order_acquire) != 0;"),
+    "lend-no-adopt": ("            return;\n        }\n        if (!OnLender()) [[unlikely]] {\n            AdoptLender();\n        }\n        const std::uint64_t number = Push",
+                      "            return;\n        }\n        const std::uint64_t number = Push"),
+    "take-draw-thread-noop": ("        function(draw_thread_hook.context.load(std::memory_order_relaxed));\n", "        (void)function;\n"),
     # Startup under render_thread=on: unarmed completion is the device's; Arm publishes.
     "unarmed-capped": ("        if (c == 0) {\n            // Not armed", "        if (false) {\n            // Not armed"),
     "advance-arms": ("        if (Cap() != 0) {\n            Publish(current);", "        if (true) {\n            Publish(current);"),

@@ -320,8 +320,7 @@ TEST_CASE("render thread lender: E is known from AdoptLender, before any lend or
     R::Counters counters;
     R::Channel<8> channel{counters, nullptr, 0};
     channel.Start();
-    // E and the third thread are fresh threads: the test's main thread may carry a lender identity from an earlier case
-    // whose channel had this address.
+    // E and the third thread are fresh threads (the main thread lent to earlier channels; tokens are per thread).
     // Before any thread adopted the identity there is no E: nobody is a third thread yet.
     bool third_before_e{true};
     std::thread early{[&] { third_before_e = channel.CheckThirdThread(); }};
@@ -355,6 +354,65 @@ TEST_CASE("render thread lender: E is known from AdoptLender, before any lend or
     CHECK_FALSE(e_third_check);
     CHECK_FALSE(third_lender_seen);
     CHECK(third_on_lender);
+    CHECK(counters.owner_third.load() == 1);
+}
+
+TEST_CASE("render thread lender: the thread that runs the methods changes (the split starts or stops), same channel",
+          "[render-thread][owner-check][render-lender]") {
+    R::Counters counters;
+    R::Channel<8> channel{counters, nullptr, 0};
+    channel.Start();
+    // The rasterizer's hook, as installed with a render thread; the split calls TakeDrawThread on the new thread.
+    R::draw_thread_hook.context.store(&channel);
+    R::draw_thread_hook.function.store([](void* context) { static_cast<R::Channel<8>*>(context)->AdoptLender(); });
+    std::atomic<int> step{0};
+    bool front_e{false}, front_after{true}, front_third{false};
+    std::thread front{[&] {
+        R::TakeDrawThread(); // the front ran the methods (no split yet)
+        front_e = channel.OnLender();
+        step.store(1);
+        while (step.load() != 2) {
+            std::this_thread::yield();
+        }
+        // The back took the methods with no bind: the front is no longer E, and its entry is a third thread's.
+        front_after = channel.OnLender();
+        front_third = channel.CheckThirdThread();
+        step.store(3);
+        while (step.load() != 4) {
+            std::this_thread::yield();
+        }
+        R::TakeDrawThread(); // the split stopped: the front takes the methods back after the join
+        front_e = channel.OnLender();
+    }};
+    while (step.load() != 1) {
+        std::this_thread::yield();
+    }
+    bool back_e{false}, back_third{true}, back_after{true};
+    std::thread back{[&] {
+        R::TakeDrawThread(); // the back starts
+        back_e = channel.OnLender();
+        back_third = channel.CheckThirdThread();
+        step.store(2);
+        while (step.load() != 3) {
+            std::this_thread::yield();
+        }
+    }};
+    back.join();
+    step.store(4);
+    front.join();
+    {
+        // After the stop the back's thread is gone; another thread is no E either.
+        std::thread later{[&] { back_after = channel.OnLender(); }};
+        later.join();
+    }
+    R::draw_thread_hook.function.store(nullptr);
+    R::TakeDrawThread(); // no hook: nothing
+    CHECK(back_e);
+    CHECK_FALSE(back_third);
+    CHECK_FALSE(front_after);
+    CHECK(front_third);
+    CHECK(front_e);
+    CHECK_FALSE(back_after);
     CHECK(counters.owner_third.load() == 1);
 }
 
