@@ -9,7 +9,7 @@ sh tools/msvc-check/run.sh <base-commit>                 # changed lines of the 
 sh tools/msvc-check/run.sh <base> --all-lines -- <file>  # every line of the given files
 ```
 
-The last line is the result: files checked, partial, not checked, findings. Exit 1 when there is a finding, 3 when a compiler run failed (see MSVC-B1 closure below), 0 otherwise. About 20 s
+The last line is the result: files checked, partial, not checked, failed, findings, then the lexical rules (Qt keyword step, member hides a template parameter; see below). Exit 1 when there is a finding, 3 when a compiler run or a lexical rule failed (see MSVC-B1 closure below), 0 otherwise. About 20 s
 for a usual delivery and 1 min for the 88 files changed between `main` and `dev` at `389d379`, on 4 cores.
 
 ## Mapping
@@ -148,7 +148,7 @@ unchanged consumers, template instantiation and partial/not-checked limitations 
 explicit approximations; zero findings must not be presented as a proven MSVC build.
 Only the blocker and code touched by its correction were reviewed.
 
-## Qt keyword step: short design (planner, 2026-11-18; draft for one review round)
+## Qt keyword step (coder, 2026-11-18; implemented in `lexical.py`, called from `check.py`)
 
 **Problem (verified).** Qt 6.11.1 defines `emit` as nothing, `slots`/`signals` as access-specifier text
 (`qtmetamacros.h:43-52`) and `foreach`/`forever` as `Q_FOREACH`/`Q_FOREVER` (`qforeach.h:72-79`); the build defines none
@@ -157,58 +157,73 @@ project header that a Qt translation unit reaches and that uses one of these wor
 preprocessor there. `af30715` made `macro_turing.h` reachable from `yuzu/render/performance_overlay.cpp`
 (`back_thread_stats.h` -> `macro_read_md.h` -> `macro_effects.h` -> `macro_turing.h`): MSVC broke on `read, , memory_read`
 (lines 95, 102), and line 289 `!emit(method, value)` would have compiled as a comma expression, silently. Fixed by `70b45c3`.
-The current check cannot see it: it compiles without Qt, and `macro_turing.h` had no changed line in `af30715`.
+The clang pass cannot see it: it compiles without Qt, and `macro_turing.h` had no changed line in `af30715`.
 
-**Mechanism: a lexical rule, no compile.** A word scan finds every case, including the silent ones a compiler accepts
-(`!emit(x)` becomes `!(x)` with no diagnostic), and needs no Qt headers.
-1. *Qt roots*: the directories under `src/` whose `CMakeLists.txt` links a `Qt6::` target (today `yuzu`, `qt_common`),
-   printed in the output. Their files are exempt: they use the keywords on purpose.
-2. *Reachable set*: from every `.cpp`/`.h` in the roots, follow `#include "..."` and `#include <...>`, resolved against the
-   including file's directory, then `src/`; unresolved names are system or third-party headers and are not followed.
-   Conditional includes are followed too (over-approximation, stated below).
-3. *Scan*: in each reachable file outside the roots, after blanking comments, string, character and raw string
-   literals, the whole words `emit`, `slots`, `signals`, `foreach`, `forever` are hits.
-4. *What is reported*: computed twice, at `<base>` (from `git show`) and on the working tree. A finding is a hit on a
-   changed line of a reachable file, or **any** hit in a file that is reachable now and was not at `<base>` (the
-   `af30715` case: no changed line in `macro_turing.h`). Text: `FINDING <file>:<line>: Qt keyword macro '<word>' (reached
-   from <root file> via <chain>)`. Hits already present at `<base>` in files reachable at `<base>` are printed as one
-   count line, not findings (the base built, or the user saw it break).
-5. Runs inside `run.sh` after the clang pass, same exit codes (a finding -> 1); the summary gains `N Qt-reachable file(s)
-   scanned`. A file that cannot be read is `failed` (exit 3), never skipped.
+**What runs** (after the clang pass, every run, whole tree, about 1.5 s for two reachability passes):
+1. *Qt roots*: directories under `src/` whose `CMakeLists.txt` mentions `Qt6::` (today `src/yuzu`, `src/qt_common`), printed
+   as `msvc-check: Qt roots ...`. Their files are exempt (they use the keywords on purpose). No root found prints a
+   `[not checked]` line.
+2. *Reachable set*, at `<base>` (`git show`) and on the working tree (tracked and untracked): from every C++ file in the
+   roots, follow `#include "..."` and `#include <...>` that resolve to a project file (including file's directory, then
+   `src/`); other names are system or third-party and are not followed. Includes under `#if` count (over-approximation).
+3. *Scan*: in each reachable file outside the roots, with comments, strings, character and raw string literals blanked,
+   the whole words `emit slots signals foreach forever` are hits.
+4. *Findings*: a hit on a changed line of a reachable file, or any hit of a file reachable now and not at `<base>`.
+   `FINDING <file>:<line>: Qt keyword macro '<word>' (reached from <root file> via <chain>)`. Hits on unchanged lines of
+   files already reachable at `<base>` are one line, `[qt-keywords] N hit(s) already present ... (not findings)`.
+   `--all-lines` makes every hit a finding.
+5. A reachable file that cannot be read is `[failed] <file>: could not read (...)`; the run exits 3. A crash of either
+   lexical rule is a `[failed]` line too.
 
-**Does not change:** the clang pass, the warning map, the changed-line filter of the clang pass, `selftest.py`'s existing
-cases. Cost: about 2.5 s for the whole tree on the prototype (two scans, 580 reachable files).
+**Summary line** gained `; lexical rules: N Qt-reachable file(s) scanned, T template definition(s) examined, U not checked,
+V failed` (N counts the files scanned, outside the roots). Exit codes are unchanged: 1 on any finding, 3 when `failed` (clang
+or lexical) is not zero, 0 otherwise.
 
-**Calibration (prototype, planner, 2026-11-18, one run each):** reachable files and hits over the whole set: `af30715~1`
-578 / 0; `af30715` 580 / 6 (`macro_turing.h:94,95,101,102,111,289`, the two newly reachable files being `macro_effects.h`
-and `macro_turing.h`); `70b45c3` and `4d3910d` 580 / 0. The prototype resolved only quoted includes; the project also has
-37 angle-bracket includes of its own headers (`<common/...>` 25, `<core/...>` 5, others), which step 2 follows.
-
-**Tests** (`selftest.py`, each must fail with the step removed): a changed line `int slots;` in a reachable header ->
-finding; the same in a header no root reaches -> none; a new include that makes an unchanged header with `emit(x)` reachable
--> finding on that header; the words inside a comment, a string and a raw string -> none; a file in a Qt root using `emit`
--> none; an unreadable reachable file -> `failed`, exit 3. Plus the calibration above with the final script.
+**Calibration (final script, 2026-11-18, one run each, each commit checked out in a temporary worktree and the script run from this branch):**
+`af30715~1` -> `af30715`: 6 findings, `macro_turing.h:94,95,101,102,111,289`, all via `performance_overlay.cpp ->
+back_thread_stats.h -> macro_read_md.h -> macro_effects.h`; base `70b45c3~1` at `70b45c3`: 0; base `af30715~1` at `70b45c3`: 0
+(349 files scanned each). `origin/dev` at the delivery: 0 (352 scanned). Reachable files differ from the prototype's 580
+because that count included the root files.
 
 **Known approximations.** Over: an include under an `#if` not taken on Windows, or a header always included before any Qt
 header, is still counted reachable; the remedy is a rename, never an exemption list. Under: includes produced by macros,
 and Qt roots not declared through `Qt6::` in a `CMakeLists.txt`. What would bring it down: a real finding that MSVC
 builds (then the reachability rule is wrong and is narrowed with evidence), or a Qt TU outside the detected roots.
 
-## Member hides a template parameter: short design (planner, 2026-11-18; implemented with the Qt keyword step)
+## Member hides a template parameter (coder, 2026-11-18; implemented in `lexical.py`)
 
 **Problem (verified).** In the out-of-class definition of a member template, a class member of the same name hides
 the template parameter (MSVC follows [temp.local]; clang 18 does not diagnose it). `9f23055` defined
 `template <typename Draw> void RasterizerVulkan::LendDraw(Draw&& draw)` while `RasterizerVulkan::Draw(...)` exists:
 MSVC C2182/C2447 at `vk_rasterizer.cpp:1105`, fixed by `b73c49b`. The clang pass checked the file and stayed clean.
 
-**Mechanism: lexical, on the changed lines.** For each changed line that starts an out-of-class definition
-`template <...> ... Class::Member(` (the `template` head may be on the line before), take the names of its `typename`
-and `class` parameters; collect the member names of `Class` from its definition (`class Class` / `struct Class` body,
-found in the file or in the headers it includes with quotes, comments and literals blanked): functions, data members,
-nested types and aliases. A parameter name in that set is `FINDING <file>:<line>: template parameter '<name>' is hidden
-by member <Class>::<name> in this out-of-class definition (MSVC)`. A class body that cannot be found is printed as a
-`not checked` line for that definition, never skipped silently.
+**What runs** (on the files of the clang pass, after it): each `template <...> ... Class::Member(` whose lines, from the
+first `template` head (several heads allowed) to the line of `Class::Member(`, include a changed line (or any line, for an
+untracked file and with `--all-lines`) is an examined definition. Its `typename`/`class` parameter names are compared with
+the member names of `Class`: functions, data members, nested types and aliases declared at the class body's own level
+(initializers, `friend` and nested bodies are not members), taken from the first `class|struct Class {` found in the file
+and then breadth first in the headers it includes with quotes, comments and literals blanked. A hit is `FINDING <file>:<line>:
+template parameter '<name>' is hidden by member <Class>::<name> in this out-of-class definition (MSVC C2182/C2447)`, with
+`<line>` the line of `Class::Member(`. A class body not found is `[not checked] <file>:<line>: template definition
+Class::Member: no class body ...` and counts in the summary's `not checked`; an unreadable file is `[failed]`.
+Decision: non-type parameters and base-class members are not compared (the design named type parameters and the class itself).
 
-**Tests** (`selftest.py`, each fails with the rule removed): the `9f23055` shape (finding); the same with the
-parameter renamed (none); an in-class member template with that name (none: only out-of-class definitions);
-a class not found (`not checked`). Calibration: `9f23055~1..9f23055` reports `vk_rasterizer.cpp:1105`; `b73c49b` is clean.
+**Calibration (final script, 2026-11-18):** `9f23055~1` -> `9f23055`: 1 finding, `vk_rasterizer.cpp:862` (the file
+then had the definition at 861-862; the design's `1105` is the same definition in the later state, below). `9f23055~1` at
+`b73c49b~1` (the state MSVC broke on): 1 finding, `vk_rasterizer.cpp:1105`. `9f23055~1` at `b73c49b`: 0 findings, 3
+definitions examined. Over the whole tree at the delivery (every line of every C++ file, 344 definitions): 0 findings, 8
+`not checked` (class defined in a header reached only through `<...>`, or a namespace-qualified name).
+
+## Tests of the two rules (coder, 2026-11-18)
+
+`python3 -I tools/msvc-check/selftest.py`: 23 cases (9 earlier, 14 new, each in its own repository with a `clang++` that
+accepts everything, through `main()`): Qt: changed `int slots;` in a reachable header; the same in an unreached header (none);
+angle-bracket include followed; a new include making an unchanged `emit(x)` header reachable (finding on it, chain printed);
+comment, string and raw string (none); a Qt-root file using `emit` (none); an old hit on an unchanged line (a count);
+an unreadable reachable file (`failed`, exit 3). Template: the `9f23055` shape; a data member of that name; the parameter
+renamed (none); an in-class member template with the name (none); class body missing (`not checked`, never silent); an old
+definition not re-reported. **Mutations** (temporary copy of the directory, each undone by discarding the copy; case failures
+with the rule altered): Qt step returns early 5; newly-reachable rule removed 1; no blanking 1; angle includes not followed 1;
+old hits as findings 1; unreached files scanned 1; Qt-root files not exempt in the scan 1; unreadable-file failure swallowed at both
+sites 1 (at one site alone 0: the other site still reports it); template rule finds nothing 2; every parameter flagged 1; class
+not found silent 1; unqualified `Name(` accepted as a definition 1 (twice, two mutations); changed-line filter removed 1.
