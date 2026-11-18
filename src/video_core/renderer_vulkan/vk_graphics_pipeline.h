@@ -41,6 +41,24 @@ class ShaderNotify;
 
 namespace Vulkan {
 
+/// docs/draw-path-plan.md 29 (PD-2 E4b): which part of a draw ConfigureSplitImpl runs on the calling thread. Whole: the draw as
+/// before (every policy but render_thread=on, and every lent draw). EHalf (E, a posted draw): the buffer side, its descriptor
+/// ranges and its commands, which it detaches into the continuation instead of replaying. RHalf (the render thread, later):
+/// the descriptor tables, the texture side, the replay of E's commands and ConfigureDraw, reading the view engine.
+namespace RenderHalves {
+enum class Phase : u8 { Whole, EHalf, RHalf };
+/// What E's half leaves for the render thread's half, by value (one per posted packet).
+struct Continuation {
+    const void* descriptor_data{};            ///< the draw's payload (the queue's upload start at E's Acquire)
+    DescriptorUpdateEntry* draw_start{};      ///< the first entry of the draw's ranges
+    VideoCommon::BufferCommands::Packet commands; ///< the buffer side's commands, replayed by R before its descriptors
+};
+inline thread_local Phase phase{Phase::Whole};
+inline thread_local Continuation* continuation{};
+/// The render thread's view engine (E4c): what the texture side and the R-side reads take instead of the bound engine.
+inline thread_local Tegra::Engines::Maxwell3D* view_engine{};
+} // namespace RenderHalves
+
 struct GraphicsPipelineCacheKey {
     std::array<u64, 6> unique_hashes;
     FixedPipelineState state;
@@ -193,8 +211,8 @@ private:
     template <typename Spec>
     bool ConfigureSplitImpl(bool is_indexed);
 
-    bool ConfigureDraw(const RescalingPushConstant& rescaling,
-                       const RenderAreaPushConstant& render_are);
+    bool ConfigureDraw(const RescalingPushConstant& rescaling, const RenderAreaPushConstant& render_are,
+                       const void* descriptor_data);
 
     void MakePipeline(VkRenderPass render_pass);
 

@@ -135,6 +135,11 @@ public:
                    draw_reserved);
         return DescriptorRangeWriter{draw_start, draw_start + offset};
     }
+    /// docs/draw-path-plan.md 29 (PD-2 E4b): the first entry of the draw Acquire reserved (a posted draw's texture side writes
+    /// its ranges there from the render thread, through its own DescriptorRangeWriter).
+    [[nodiscard]] DescriptorUpdateEntry* DrawStart() const noexcept {
+        return draw_start;
+    }
     void EndDrawRanges(size_t total) noexcept {
         ASSERT_MSG(total <= draw_reserved, "Descriptor draw of {} entries past the {} reserved", total, draw_reserved);
         payload_cursor = draw_start + total;

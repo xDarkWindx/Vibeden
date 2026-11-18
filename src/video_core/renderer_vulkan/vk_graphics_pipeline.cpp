@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <optional>
 #include <bit>
 #include <cstring>
 #include <cstdlib>
@@ -568,14 +569,17 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     if (std::any_of(stage_infos.begin(), stage_infos.end(), [](const auto& info) {
             return info.stores[Shader::IR::Attribute::VprsTableIndex];
         })) {
-        if (!maxwell3d->GetNativeMacroEngine().native_turing)
+        // E4c: the render thread's half reads its view engine (RenderHalves::view_engine), never the bound one.
+        Tegra::Engines::Maxwell3D* const vprs_engine =
+            RenderHalves::view_engine != nullptr ? RenderHalves::view_engine : maxwell3d;
+        if (!vprs_engine->GetNativeMacroEngine().native_turing)
             throw Shader::RuntimeError("VPRS table-index output requires native graphics state");
         std::array<u32, 16> controls{}, rates_a{}, rates_b{};
         for (u32 table = 0; table < controls.size(); ++table) {
             const u32 base = 0x2a00 / 4 + table * 4;
-            controls[table] = maxwell3d->regs.reg_array[base];
-            rates_a[table] = maxwell3d->regs.reg_array[base + 1];
-            rates_b[table] = maxwell3d->regs.reg_array[base + 2];
+            controls[table] = vprs_engine->regs.reg_array[base];
+            rates_a[table] = vprs_engine->regs.reg_array[base + 1];
+            rates_b[table] = vprs_engine->regs.reg_array[base + 2];
         }
         const auto state = Tegra::ClassifyNativeVprs(controls, rates_a, rates_b);
         const auto& fragment = stage_infos.back();
@@ -1530,7 +1534,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     if (IsBuilt() && !pipeline) {
         return false;
     }
-    return ConfigureDraw(rescaling, render_area);
+    return ConfigureDraw(rescaling, render_area, guest_descriptor_queue.UpdateData());
 }
 
 // docs/draw-path-plan.md 24.3 (PD-1a, policy draw_sides=split): the same draw as ConfigureImpl, prepared in the order
@@ -1550,6 +1554,13 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
 template <typename Spec>
 bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     namespace Split = VideoCommon::DrawSplit;
+    // docs/draw-path-plan.md 29 (PD-2 E4b): the part of the draw this call runs, and the engine the texture side reads (the
+    // render thread's view engine under render_thread=on; the bound engine otherwise).
+    const RenderHalves::Phase phase = RenderHalves::phase;
+    RenderHalves::Continuation* const continuation = RenderHalves::continuation;
+    Tegra::Engines::Maxwell3D* const engine = RenderHalves::view_engine != nullptr ? RenderHalves::view_engine : maxwell3d;
+    const bool run_texture = phase != RenderHalves::Phase::EHalf;
+    const bool run_buffer = phase != RenderHalves::Phase::RHalf;
     const bool sides_on = VideoCommon::BackStats::SidesProbes();
     VideoCommon::BackStats::SidesDraw sides_draw{sides_on, VideoCommon::DrawSides::Path::Graphics};
     if (sides_on) {
@@ -1681,7 +1692,9 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // --- 1. Pre-step.
     // The descriptor tables are synchronized before the downloads below, as the legacy body does: a download writes the guest
     // memory the tables are read from.
-    texture_cache.SynchronizeDescriptors(false);
+    if (run_texture) {
+        texture_cache.SynchronizeDescriptors(false);
+    }
 
     const bool stats = VideoCommon::CompactTextureStats::Enabled();
     // Resolved banks reused between draws (texture_bank_reuse.h).
@@ -1689,7 +1702,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     auto& sampler_memo = scratch.sampler_memo;
     sampler_memo.Reset();
 
-    const auto& regs{maxwell3d->regs};
+    const auto& regs{engine->regs};
     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
     // Buffer-backed texture arrays: the root, size and mapping are validated once per descriptor
     // (index 0) and the handle records are read with one block read instead of per element.
@@ -1751,7 +1764,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
 
     const auto texture_stage{[&](size_t stage, bool pre_step) LAMBDA_FORCEINLINE {
         const Shader::Info& info{stage_infos[stage]};
-        const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
+        const auto& cbufs{engine->state.shader_stages[stage].const_buffers};
         // Buffer-backed texture array, pre-step part: validates the root, the size and the mapping and returns the base of
         // the table (the legacy prepare_buffer_table did this first, before its download).
         const auto table_base{[&](const Shader::TextureDescriptor& desc) -> GPUVAddr {
@@ -2240,14 +2253,25 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
 
         return true;
     }};
-    for_each_stage([&](size_t stage) { texture_stage(stage, true); });
-    guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
-    if (sides_on) {
-        guest_descriptor_queue.FillUnwritten(descriptor_ranges.total);
+    if (run_texture) {
+        for_each_stage([&](size_t stage) { texture_stage(stage, true); });
+    }
+    if (run_buffer) {
+        guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
+        if (sides_on) {
+            guest_descriptor_queue.FillUnwritten(descriptor_ranges.total);
+        }
+        if (phase == RenderHalves::Phase::EHalf) {
+            continuation->descriptor_data = guest_descriptor_queue.UpdateData();
+            continuation->draw_start = guest_descriptor_queue.DrawStart();
+        }
     }
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::Setup);
 
+    // E4b/E4c: the texture side's flags are the view engine's (the render thread owns them under render_thread=on), the
+    // buffer side's the bound engine's; the same object otherwise.
     auto& dirty_flags = maxwell3d->dirty.flags;
+    auto& texture_dirty_flags = engine->dirty.flags;
     using Flags = std::remove_reference_t<decltype(dirty_flags)>;
     Split::DirtyOverlay texture_overlay;
     Split::DirtyOverlay buffer_overlay;
@@ -2352,7 +2376,10 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         for_each_stage([&](size_t stage) {
             const Split::StageRange& range = descriptor_ranges.stage[stage];
             // Its own cursor over its range (item 4): the queue's cursor is the buffer side's.
-            DescriptorRangeWriter writer = guest_descriptor_queue.RangeWriter(range.texture_offset);
+            DescriptorRangeWriter writer =
+                phase == RenderHalves::Phase::RHalf
+                    ? DescriptorRangeWriter{continuation->draw_start, continuation->draw_start + range.texture_offset}
+                    : guest_descriptor_queue.RangeWriter(range.texture_offset);
             PushImageDescriptors(texture_cache, writer, stage_infos[stage], rescaling, samplers_it, views_it,
                                  null_depth_compare_tables, compact_blocks.empty() ? nullptr : &compact_binding);
             judge_range(range.texture_count, range.texture_offset, writer.OffsetInDraw());
@@ -2434,7 +2461,11 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // docs/draw-path-plan.md 29 (PD-2 E1, buffer_commands=staged|verify): the buffer side's records go into a packet from
     // here, replayed at the join after the post-copy barrier (or earlier, by the scheduler's gate). A no-op under direct and
     // under parallel (buffer_commands refuses it: the runtime runs direct).
-    BufferCacheRuntime::DrawCommandsScope buffer_commands{buffer_cache.runtime};
+    // E4b: the render thread's half opens no scope (the runtime is E's); it replays E's detached commands at the join.
+    std::optional<BufferCacheRuntime::DrawCommandsScope> buffer_commands;
+    if (run_buffer) {
+        buffer_commands.emplace(buffer_cache.runtime);
+    }
     if (parallel) {
         auto texture_job{[&] {
             const Split::CurrentOverlay current{texture_overlay};
@@ -2472,12 +2503,12 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             std::rethrow_exception(texture_failed ? texture_failed : buffer_failed);
         }
     } else {
-        {
+        if (run_texture) {
             const VideoCommon::BackStats::SideScope texture_scope{sides_on, VideoCommon::DrawSides::Side::Texture};
-            const Split::OverlayScope<Flags> texture_flags{texture_overlay, dirty_flags};
+            const Split::OverlayScope<Flags> texture_flags{texture_overlay, texture_dirty_flags};
             texture_side();
         }
-        {
+        if (run_buffer) {
             const VideoCommon::BackStats::SideScope buffer_scope{sides_on, VideoCommon::DrawSides::Side::Buffer};
             const Split::OverlayScope<Flags> buffer_flags{buffer_overlay, dirty_flags};
             buffer_side();
@@ -2504,19 +2535,28 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         Split::ApplyParallelJoin(dirty_flags, texture_overlay, buffer_overlay, late_sets);
     } else {
         if (!texture_overlay.Empty()) {
-            texture_overlay.ApplyTo(dirty_flags);
+            texture_overlay.ApplyTo(texture_dirty_flags);
         }
         if (!buffer_overlay.Empty()) {
             buffer_overlay.ApplyTo(dirty_flags);
         }
     }
-    guest_descriptor_queue.EndDrawRanges(descriptor_ranges.total);
-    if (buffer_cache.any_buffer_uploaded) {
-        buffer_cache.runtime.PostCopyBarrier();
-        buffer_cache.any_buffer_uploaded = false;
+    if (run_buffer) {
+        guest_descriptor_queue.EndDrawRanges(descriptor_ranges.total);
+        if (buffer_cache.any_buffer_uploaded) {
+            buffer_cache.runtime.PostCopyBarrier();
+            buffer_cache.any_buffer_uploaded = false;
+        }
     }
-    // PD-2 E1: the end of the buffer side; the descriptors and the draw are recorded after it.
-    buffer_commands.End();
+    // PD-2 E1: the end of the buffer side; the descriptors and the draw are recorded after it. E4b: E's half hands its
+    // commands to the render thread, whose half replays them here, at the same place.
+    if (phase == RenderHalves::Phase::EHalf) {
+        buffer_commands->Detach(continuation->commands);
+    } else if (phase == RenderHalves::Phase::RHalf) {
+        buffer_cache.runtime.ReplayDetached(continuation->commands);
+    } else {
+        buffer_commands->End();
+    }
     if (sides_on) {
         // Payload self-check: a range a side wrote too few or too many entries into, and an entry no side wrote.
         const u64 unwritten = guest_descriptor_queue.CountUnwritten(descriptor_ranges.total);
@@ -2592,13 +2632,17 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     if (IsBuilt() && !pipeline) {
         return false;
     }
-    return ConfigureDraw(rescaling, render_area);
+    if (phase == RenderHalves::Phase::EHalf) {
+        return true; // the descriptors and the draw are the render thread's half
+    }
+    return ConfigureDraw(rescaling, render_area,
+                         phase == RenderHalves::Phase::RHalf ? continuation->descriptor_data
+                                                             : guest_descriptor_queue.UpdateData());
 }
 
 bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
-                                     const RenderAreaPushConstant& render_area) {
+                                     const RenderAreaPushConstant& render_area, const void* descriptor_data) {
     namespace BackStats = VideoCommon::BackStats;
-    const void* const descriptor_data{guest_descriptor_queue.UpdateData()};
     const u64 payload_bytes = u64{num_descriptor_entries} * sizeof(DescriptorUpdateEntry);
     auto& draw_stats = BackStats::draw_thread;
     if (BackStats::Enabled()) {

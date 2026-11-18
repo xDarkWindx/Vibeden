@@ -699,3 +699,54 @@ TEST_CASE("buffer commands: staged and verify refuse draw_sides=parallel; the li
     }
     CHECK(std::string{B::KindName(B::Kind::Count)} == "?");
 }
+
+TEST_CASE("buffer commands: a detached scope hands its commands over unreplayed; their replay elsewhere records the direct "
+          "sequence; a replay in progress is not pending",
+          "[buffer-commands]") {
+    // docs/draw-path-plan.md 29 (PD-2 E4b): E's half detaches, the render thread replays at the draw's place.
+    const auto draw = [](Runtime& runtime) {
+        runtime.Site(Sample(B::Kind::CopyInOrder, 1));
+        runtime.Site(Sample(B::Kind::IndexBind, 2));
+        runtime.Site(Sample(B::Kind::PostCopyBarrier, 3));
+    };
+    FakeScheduler direct;
+    {
+        Runtime runtime{direct, B::Mode::Direct};
+        draw(runtime);
+    }
+    FakeScheduler staged;
+    Runtime runtime{staged, B::Mode::Staged};
+    runtime.Begin();
+    draw(runtime);
+    CHECK(runtime.stager.Pending());
+    B::Packet out;
+    out.FillWhole(99); // stale content: emptied by the detach
+    CHECK(runtime.stager.Detach(out, runtime.executor));
+    CHECK(staged.recorded.Log().empty()); // nothing replayed on E
+    CHECK(staged.gate == nullptr);        // the gate is disarmed
+    CHECK_FALSE(runtime.stager.Pending());
+    CHECK_FALSE(runtime.stager.Open());
+    B::Replay(out, runtime.executor); // the render thread's replay
+    CHECK(std::vector<u64>(staged.recorded.Log().begin(), staged.recorded.Log().end()) ==
+          std::vector<u64>(direct.recorded.Log().begin(), direct.recorded.Log().end()));
+    // A detach outside a scope hands nothing.
+    CHECK_FALSE(runtime.stager.Detach(out, runtime.executor));
+    CHECK(out.Empty());
+    // A gate reached from inside a replay sees nothing pending (no second replay of the same packet).
+    FakeScheduler again;
+    Runtime second{again, B::Mode::Staged};
+    second.Begin();
+    second.Site(Sample(B::Kind::FillWhole, 4));
+    // The executor's recorder sees the stager while it replays: Pending() is false then.
+    bool pending_during = true;
+    struct PeekExecutor : Runtime::Executor {
+        bool* flag;
+        B::Stager* stager;
+        void FillWhole(u64 b) {
+            *flag = stager->Pending();
+            Runtime::Executor::FillWhole(b);
+        }
+    } peek{{again, second}, &pending_during, &second.stager};
+    (void)second.stager.End(peek);
+    CHECK_FALSE(pending_during);
+}

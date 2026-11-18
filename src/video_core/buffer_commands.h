@@ -699,8 +699,10 @@ public:
         staged_in_scope = true;
         return result;
     }
+    /// Whether commands wait for a replay (false while one runs: a gate reached from the replay itself must not start
+    /// another; docs/draw-path-plan.md 29 E4b, the render thread's gate on E).
     [[nodiscard]] bool Pending() const noexcept {
-        return !packet.Empty();
+        return !packet.Empty() && !replaying;
     }
     /// Replays the pending packet now (a caller outside it reached the scheduler, or the packet is full).
     template <class Executor>
@@ -726,6 +728,25 @@ public:
     [[nodiscard]] const Packet& GetPacket() const noexcept {
         return packet;
     }
+    /// docs/draw-path-plan.md 29 (PD-2 E4b): closes the draw scope without a replay and hands the pending commands to `out`
+    /// (emptied first), for the render thread to replay at the draw's place (Replay). Under verify the direct log is dropped
+    /// (a posted draw is not compared; counted by the caller's statistics as a scope). Returns whether a command went.
+    template <class Executor>
+    bool Detach(Packet& out, Executor& executor) {
+        executor.Disarm();
+        out.Clear();
+        if (!open) {
+            return false;
+        }
+        open = false;
+        if (counting && staged_in_scope) {
+            ++stats.scopes_staged;
+        }
+        std::swap(out, packet);
+        packet.Clear();
+        direct_log.Clear();
+        return !out.Empty();
+    }
 
 private:
     template <class Executor>
@@ -737,6 +758,13 @@ private:
         if (packet.Empty()) {
             return result;
         }
+        replaying = true;
+        struct EndReplay {
+            bool& flag;
+            ~EndReplay() {
+                flag = false;
+            }
+        } end_replay{replaying};
         if (counting) {
             ++stats.replays;
             stats.commands += packet.Commands().size();
@@ -771,6 +799,7 @@ private:
     bool counting{};
     bool staged_in_scope{};
     std::uint64_t grows_seen{};
+    bool replaying{};
     Packet packet;
     Describer direct_log;
     Describer replay_log;

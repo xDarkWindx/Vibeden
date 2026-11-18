@@ -230,11 +230,18 @@ struct BufferCacheRuntime::CommandExecutor {
     BufferCacheRuntime& runtime;
     Scheduler& scheduler;
 
+    // docs/draw-path-plan.md 29 (PD-2 E4b): with draws posted the runtime records on E and the scheduler is the render
+    // thread's: the gate's hook is not touched from here (the render thread's own gate catches it up and flushes the
+    // pending packet on E, RasterizerVulkan::GateOnEngine).
     void Arm() {
-        scheduler.SetPendingBufferCommands(&runtime);
+        if (!runtime.posting) {
+            scheduler.SetPendingBufferCommands(&runtime);
+        }
     }
     void Disarm() {
-        scheduler.SetPendingBufferCommands(nullptr);
+        if (!runtime.posting) {
+            scheduler.SetPendingBufferCommands(nullptr);
+        }
     }
     void OutsideRenderPass() {
         scheduler.RequestOutsideRenderPassOperationContext();
@@ -414,6 +421,19 @@ void BufferCacheRuntime::BeginDrawCommands() {
 void BufferCacheRuntime::EndDrawCommands() {
     CommandExecutor executor{*this, scheduler};
     NoteReplay(command_stager.End(executor));
+}
+
+bool BufferCacheRuntime::DetachDrawCommands(BC::Packet& out) {
+    CommandExecutor executor{*this, scheduler};
+    return command_stager.Detach(out, executor);
+}
+
+void BufferCacheRuntime::ReplayDetached(const BC::Packet& packet) {
+    if (packet.Empty()) {
+        return;
+    }
+    CommandExecutor executor{*this, scheduler};
+    BC::Replay(packet, executor);
 }
 
 BufferCacheRuntime::DrawCommandsScope::~DrawCommandsScope() {

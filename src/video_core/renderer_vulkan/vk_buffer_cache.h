@@ -272,6 +272,17 @@ public:
     /// draw_sides=parallel).
     void BeginDrawCommands();
     void EndDrawCommands();
+    /// docs/draw-path-plan.md 29 (PD-2 E4b, render_thread=on): the draw scope closed on E without a replay, its commands
+    /// moved into `out`; ReplayDetached records them on the render thread at the draw's place (scheduler only: no state
+    /// of this runtime is touched but the executor's).
+    bool DetachDrawCommands(VideoCommon::BufferCommands::Packet& out);
+    /// Set once by the rasterizer under render_thread=on (before any draw): Arm and Disarm leave the scheduler alone.
+    bool posting{};
+    /// Whether a staged packet waits for its replay (the render thread's gate on E flushes it after a catch-up).
+    [[nodiscard]] bool CommandsPending() const noexcept {
+        return command_stager.Pending();
+    }
+    void ReplayDetached(const VideoCommon::BufferCommands::Packet& packet);
     /// The scheduler's gate: replay the pending packet now (a caller outside it reached the scheduler).
     void FlushPending(VideoCommon::BufferCommands::FlushReason reason) override;
 
@@ -287,6 +298,11 @@ public:
         void End() {
             ended = true;
             runtime.EndDrawCommands();
+        }
+        /// PD-2 E4b: closes the scope without a replay (DetachDrawCommands).
+        bool Detach(VideoCommon::BufferCommands::Packet& out) {
+            ended = true;
+            return runtime.DetachDrawCommands(out);
         }
 
     private:
