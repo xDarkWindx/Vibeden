@@ -153,7 +153,7 @@ trás 19,3, **render 19,3 (a terceira thread, que grava os draws)**, jogo 12,8. 
 somam ~57 ms de trabalho por quadro, o mesmo tamanho dos nossos ~56 (frente ~24, trás ~32); a diferença é que lá
 correm sobrepostas e o quadro é o da mais lenta. Não fazemos o dobro do trabalho: fazemos em série. Com sobreposição
 perfeita das nossas duas threads o quadro seria ~32 ms; passar disso pede dividir a trás (PD-2), como eles fizeram.
-O alvo passa a ~60 FPS, **provisório** até medir os dois com o Max Resolution no mesmo estado. As notas do v6 trazem
+O alvo passa a ~60 FPS (o estado do Max Resolution não explica a distância: o nosso limite é a CPU, e a GPU dele está 41% ocupada). **Praça do FE no v6:** 24 FPS, 40,4 ms (frente 39,2, trás 23,6, render 40,1); nós ~27 (37,0 ms com estatísticas). Ainda à frente, por ~10%, não mais pelo dobro (o v5.8.4 fazia 13). As notas do v6 trazem
 ainda: build otimizado por perfil (+6,5 FPS sozinho, lá), relógio lido sem sair do código compilado, cache de código
 único para os núcleos, sombras arredondadas em degraus, threads da GPU com núcleos próprios.
 
