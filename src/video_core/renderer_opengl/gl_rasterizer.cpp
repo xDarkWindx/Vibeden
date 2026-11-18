@@ -131,6 +131,11 @@ RasterizerOpenGL::RasterizerOpenGL(Core::Frontend::EmuWindow& emu_window_, Tegra
         LOG_WARNING(Render_OpenGL, "[BufferCommands] buffer_commands is not direct, but only the Vulkan backend reads it: "
                                    "OpenGL records the buffer side direct");
     }
+    // docs/draw-path-plan.md 29 (PD-2 E2): render_thread is read only by the Vulkan rasterizer.
+    if (Core::Policy::Session().render_thread != Core::Policy::RenderThread::Off) {
+        LOG_WARNING(Render_OpenGL, "[RenderThread] render_thread is not off, but only the Vulkan backend reads it: OpenGL "
+                                   "runs every draw on the thread that prepares it");
+    }
 }
 
 RasterizerOpenGL::~RasterizerOpenGL() = default;

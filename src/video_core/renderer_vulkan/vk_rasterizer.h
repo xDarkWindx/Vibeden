@@ -7,6 +7,7 @@
 #pragma once
 
 #include <chrono>
+#include <memory>
 #include <array>
 
 #include <boost/container/static_vector.hpp>
@@ -14,6 +15,7 @@
 #include "common/common_types.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/diag_skip.h"
+#include "video_core/render_thread.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/rasterizer_interface.h"
@@ -198,6 +200,14 @@ private:
     /// still does, so that the statistics report and the work ticks go on without the draw.
     void NoteDiagSkipped(bool is_draw);
 
+    /// docs/draw-path-plan.md 29 (PD-2 E2, policy render_thread): runs `draw` (the entry that called it, called again) on
+    /// the render thread with this thread's identity while this thread is parked; returns when it ran, rethrows what it
+    /// threw.
+    template <typename Draw>
+    void LendDraw(Draw&& draw);
+    /// render_thread=verify: the owner check of the hand-off (`draw`: a draw body entered), its alarm logged.
+    void CheckRenderOwner(bool draw);
+
     void FlushWork();
 
     void UpdateDynamicStates(const GraphicsPipeline* pipeline);
@@ -279,6 +289,12 @@ private:
     VideoCommon::DiagSkip::Mode diag_skip{VideoCommon::DiagSkip::Mode::Off};
     std::chrono::steady_clock::time_point last_list_flush{};
     u32 last_written_color_targets = 0xff;
+
+    /// docs/draw-path-plan.md 29 (PD-2 E2, policy render_thread): the render thread every draw is lent to; null with off
+    /// (or refused), so that a draw entry tests one pointer. Stopped first by the destructor, before any cache goes.
+    std::unique_ptr<VideoCommon::RenderThread::Channel<>> render_thread;
+    /// render_thread=verify: the owner checks run (the scheduler's gate and each draw body).
+    bool render_thread_verify{};
 };
 
 } // namespace Vulkan

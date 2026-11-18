@@ -34,6 +34,7 @@
 #include "common/log_budget.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
+#include "common/thread.h"
 #include "core/policy_registry.h"
 #include "common/settings.h"
 #include "video_core/textures/decoders.h"
@@ -58,6 +59,10 @@
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/composite_owner.h"
+#include "video_core/list_diag/cmd.h"
+#include "video_core/list_diag/thread_mark.h"
+#include "video_core/render_thread.h"
 #include "video_core/mesh_stats.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 #include "video_core/indirect_reset.h"
@@ -77,6 +82,46 @@
 #include "video_core/accuracy_parts.h"
 
 namespace Vulkan {
+
+namespace {
+// docs/draw-path-plan.md 29 (PD-2 E2, policy render_thread): the thread-locals of the thread that prepares draws (E) that a
+// draw body reads or writes, lent to the render thread with each draw and given back after it (render_thread.h
+// LentIdentity). Each one, with what it decides: the statistics thread's flags (LockTimer and the scheduler's waits count
+// by is_draw_thread; FlushCaching hands its batch origins to InnerInvalidation; the macro-write and wait-origin tags), the
+// command list diagnostic's owner (CmdDiag::BeginWork and the producers of a draw), the list diagnostic's thread role and
+// the composite owner's token (TickWork, run at the end of every draw, records the owner the present compares with).
+#define RENDER_THREAD_SLOT(name, type, expression)                                                                     \
+    struct name {                                                                                                      \
+        using Type = type;                                                                                             \
+        static Type& Get() {                                                                                           \
+            return expression;                                                                                         \
+        }                                                                                                              \
+    }
+RENDER_THREAD_SLOT(DrawThreadSlot, bool, VideoCommon::BackStats::is_draw_thread);
+RENDER_THREAD_SLOT(FlushOriginsSlot, u8, VideoCommon::BackStats::flush_batch_origins);
+RENDER_THREAD_SLOT(MacroWriteSlot, bool, VideoCommon::BackStats::applying_macro_write);
+RENDER_THREAD_SLOT(WaitOriginSlot, VideoCommon::GpuWaitOrigins::Origin, VideoCommon::BackStats::wait_origin);
+RENDER_THREAD_SLOT(SyncWaitReadSlot, bool, VideoCommon::BackStats::sync_wait_is_read);
+RENDER_THREAD_SLOT(OwnerChannelSlot, u64, VideoCommon::CmdDiag::owner_channel);
+RENDER_THREAD_SLOT(OwnerPositionSlot, u64, VideoCommon::CmdDiag::owner_position);
+RENDER_THREAD_SLOT(OwnerSpaceSlot, u64, VideoCommon::CmdDiag::owner_address_space);
+RENDER_THREAD_SLOT(OwnerEpochSlot, u64, VideoCommon::CmdDiag::owner_epoch);
+RENDER_THREAD_SLOT(ThreadRoleSlot, VideoCommon::ListDiag::ThreadRole, VideoCommon::ListDiag::t_role);
+RENDER_THREAD_SLOT(CompositeTokenSlot, std::uint64_t, VideoCommon::CompositeOwner::ThreadToken());
+#undef RENDER_THREAD_SLOT
+using DrawIdentity =
+    VideoCommon::RenderThread::LentIdentity<DrawThreadSlot, FlushOriginsSlot, MacroWriteSlot, WaitOriginSlot,
+                                            SyncWaitReadSlot, OwnerChannelSlot, OwnerPositionSlot, OwnerSpaceSlot,
+                                            OwnerEpochSlot, ThreadRoleSlot, CompositeTokenSlot>;
+
+/// The render thread's first statements: its name, priority and registration as a host thread (as GPUBack's).
+void StartRenderThread(void* context) {
+    Common::SetCurrentThreadName("GPURender");
+    Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
+    Common::SetCurrentThreadToPerformanceCores();
+    static_cast<Tegra::GPU*>(context)->RegisterHostThread();
+}
+} // namespace
 
 using Maxwell = Tegra::Engines::Maxwell3D::Regs;
 using VideoCommon::ImageViewId;
@@ -358,6 +403,34 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                     VideoCommon::DiagSkip::Name(diag_skip), VideoCommon::DiagSkip::What(diag_skip),
                     VideoCommon::DiagSkip::PresentationNote(diag_skip));
     }
+    // docs/draw-path-plan.md 29 (PD-2 E2): the render thread. Off: no thread, and a draw entry tests one null pointer.
+    namespace RT = VideoCommon::RenderThread;
+    if (const auto mode = static_cast<RT::Mode>(Core::Policy::Session().render_thread); mode != RT::Mode::Off) {
+        RT::stats.mode.store(static_cast<u8>(mode), std::memory_order_relaxed);
+        if (Core::Policy::Session().draw_sides_parallel) {
+            // The parallel texture side has its own helper and back-only gate around the thread that prepares the draw;
+            // lending the draw under it is not designed (draw_sides=parallel goes when E4 lands).
+            RT::stats.refused_parallel.store(true, std::memory_order_relaxed);
+            LOG_ERROR(Render_Vulkan, "[RenderThread] render_thread={} refused with draw_sides=parallel: draws run on the "
+                                     "thread that prepares them (off)",
+                      RT::ModeName(mode));
+        } else {
+            render_thread = std::make_unique<RT::Channel<>>(
+                RT::stats, VideoCommon::BackStats::Enabled() ? &VideoCommon::BackStats::Stamp : nullptr);
+            render_thread->Start(&StartRenderThread, &gpu);
+            render_thread_verify = mode == RT::Mode::Verify;
+            if (render_thread_verify) {
+                scheduler.SetOwnerCheck([](void* self) { static_cast<RasterizerVulkan*>(self)->CheckRenderOwner(false); },
+                                        this);
+            }
+            LOG_INFO(Render_Vulkan,
+                     "[RenderThread] render_thread={}: every draw (Draw, DrawIndirect, DrawTexture) runs on the GPURender "
+                     "thread while the thread that prepares it is parked; same code, same order (docs/draw-path-plan.md "
+                     "29 E2){}",
+                     RT::ModeName(mode),
+                     render_thread_verify ? "; owner checks at every scheduler entry and draw body, must be 0" : "");
+        }
+    }
 }
 
 void RasterizerVulkan::NoteDiagSkipped(bool is_draw) {
@@ -490,6 +563,14 @@ void RasterizerVulkan::CaptureCommandList(
 }
 
 RasterizerVulkan::~RasterizerVulkan() {
+    // docs/draw-path-plan.md 29 (PD-2 E2): no draw is lent past this point; Stop plays what was posted (nothing: every
+    // packet is lent and its lender waited for it) and joins the render thread before any cache goes.
+    if (render_thread) {
+        render_thread->Stop();
+        if (render_thread_verify) {
+            scheduler.SetOwnerCheck(nullptr, nullptr);
+        }
+    }
     scheduler.WaitWorker();
     scheduler.Finish();
     if (command_capture) {
@@ -583,6 +664,9 @@ bool RasterizerVulkan::TryNx2IndirectReset() {
 template <typename Func>
 void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&& draw_func) {
     namespace BackStats = VideoCommon::BackStats;
+    if (render_thread_verify) [[unlikely]] {
+        CheckRenderOwner(true);
+    }
     BackStats::MaybeReport(&QueryVideoMemoryOf, &gpu);
     const u64 prepare_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
     if (prepare_start != 0) {
@@ -774,8 +858,49 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
     BackStats::Mark(BackStats::FlushStorage);
 }
 
+template <typename Draw>
+void RasterizerVulkan::LendDraw(Draw&& draw) {
+    DrawIdentity::Lend(*render_thread, draw);
+}
+
+void RasterizerVulkan::CheckRenderOwner(bool draw) {
+    namespace RT = VideoCommon::RenderThread;
+    if (draw) {
+        if (render_thread->OnRender()) {
+            return;
+        }
+        RT::stats.draws_off_render.fetch_add(1, std::memory_order_relaxed);
+    } else {
+        render_thread->CheckOwner();
+    }
+    // Rate-limited: the first 8 problems; the totals are on the "Render thread" statistics line.
+    const u64 problems = RT::stats.owner_on_e.load(std::memory_order_relaxed) +
+                         RT::stats.owner_on_r.load(std::memory_order_relaxed) +
+                         RT::stats.owner_third.load(std::memory_order_relaxed) +
+                         RT::stats.draws_off_render.load(std::memory_order_relaxed);
+    static std::atomic<u64> logged{};
+    for (u64 seen = logged.load(std::memory_order_relaxed); problems > seen && seen < 8;) {
+        if (logged.compare_exchange_weak(seen, problems, std::memory_order_relaxed)) {
+            LOG_ERROR(Render_Vulkan,
+                      "[RenderThread] owner check failed ({}): on E {}, on R {}, third thread {}, draws off R {}",
+                      draw ? "a draw body off the render thread" : "a scheduler entry",
+                      RT::stats.owner_on_e.load(std::memory_order_relaxed),
+                      RT::stats.owner_on_r.load(std::memory_order_relaxed),
+                      RT::stats.owner_third.load(std::memory_order_relaxed),
+                      RT::stats.draws_off_render.load(std::memory_order_relaxed));
+            break;
+        }
+    }
+}
+
 void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
+    // docs/draw-path-plan.md 29 (PD-2 E2): the whole entry runs on the render thread, this thread parked.
+    if (render_thread && !render_thread->OnRender()) [[unlikely]] {
+        LendDraw([this, is_indexed, instance_count] { Draw(is_indexed, instance_count); });
+        return;
+    }
     if (VideoCommon::DiagSkip::SkipsDraw(diag_skip)) [[unlikely]] {
+
         NoteDiagSkipped(true);
         return;
     }
@@ -812,6 +937,10 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
 }
 
 void RasterizerVulkan::DrawIndirect() {
+    if (render_thread && !render_thread->OnRender()) [[unlikely]] {
+        LendDraw([this] { DrawIndirect(); });
+        return;
+    }
     if (VideoCommon::DiagSkip::SkipsDraw(diag_skip)) [[unlikely]] {
         NoteDiagSkipped(true);
         return;
@@ -874,7 +1003,13 @@ void RasterizerVulkan::DrawIndirect() {
 }
 
 void RasterizerVulkan::DrawTexture() {
-
+    if (render_thread && !render_thread->OnRender()) [[unlikely]] {
+        LendDraw([this] { DrawTexture(); });
+        return;
+    }
+    if (render_thread_verify) [[unlikely]] {
+        CheckRenderOwner(true);
+    }
     SCOPE_EXIT {
         gpu.TickWork();
     };
