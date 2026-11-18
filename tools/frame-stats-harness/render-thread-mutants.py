@@ -75,6 +75,10 @@ MUTATIONS = {
     "gate-submit-ignores-preparing": ("        submitting.store(true, std::memory_order_seq_cst);\n        if (preparing.load(std::memory_order_seq_cst)) {",
                                       "        submitting.store(true, std::memory_order_seq_cst);\n        if (false && preparing.load(std::memory_order_seq_cst)) {"),
     "gate-prepare-ignores-submit": ("        while (submitting.load(std::memory_order_seq_cst)) {", "        while (false && submitting.load(std::memory_order_seq_cst)) {"),
+    # PD2-E4-B3 (second round): the capped completion.
+    "capped-ignores-cap": ("        return tick < c && complete(c);", "        (void)c; return complete(tick);"),
+    "capped-cap-not-complete": ("        return tick < c && complete(c);", "        return tick < c && (complete(c) || true);"),
+    "capped-moves-back": ("while (current > seen && !cap.compare_exchange_weak", "while (current != seen && !cap.compare_exchange_weak"),
     # E4e: the front's drain.
     "wait-all-posted-early": ("            if (now >= target) {\n                return true;", "            if (now + 1 >= target) {\n                return true;"),
     "posted-not-published": ("        posted_published.store(number, std::memory_order_release);\n", ""),

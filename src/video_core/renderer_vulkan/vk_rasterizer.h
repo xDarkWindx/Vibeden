@@ -352,6 +352,8 @@ private:
     std::unique_ptr<PostedDraws> posted_draws;
     /// PD2-E4-B3: E prepares a posted draw (stamps ticks) or R submits, never both.
     VideoCommon::RenderThread::SubmitGate submit_gate;
+    /// PD2-E4-B3: the ticks every thread may treat as complete, published at caught-up moments.
+    VideoCommon::RenderThread::CappedTicks capped_ticks;
     /// PD2-E4-B4: native draws the render thread could not record, handed to E (the shared context's owner).
     std::atomic<std::uint64_t> native_failures{0};
 };

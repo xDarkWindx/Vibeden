@@ -603,6 +603,35 @@ private:
     std::atomic<bool> submitting{false};
 };
 
+/// PD2-E4-B3 (second round): the ticks E may treat as complete. E stamps staging, buffers and their write ticks with the
+/// tick it sees while it prepares a posted draw; the render thread records that draw later, possibly in a later tick, and
+/// any submission the render thread makes in between (a periodic one, an ASTC flush, a query Finish) completes the
+/// stamped tick before the recording. So E's view of completion is capped: a tick T counts as complete for E only when a
+/// cap C > T was published at a moment when the render thread had played everything E posted (and E was not preparing),
+/// and C itself completed: every stamp made before that moment was recorded in a tick <= C. Whatever submits, nothing E
+/// stamped is freed before the commands that use it exist and ran.
+class CappedTicks {
+public:
+    /// At a caught-up moment (R played every posted packet, E not preparing): `current` is the open tick then.
+    void Publish(std::uint64_t current) {
+        std::uint64_t seen = cap.load(std::memory_order_relaxed);
+        while (current > seen && !cap.compare_exchange_weak(seen, current, std::memory_order_release)) {
+        }
+    }
+    [[nodiscard]] std::uint64_t Cap() const {
+        return cap.load(std::memory_order_acquire);
+    }
+    /// E: whether a tick it stamped is complete. `complete(tick)` is the device's own answer.
+    template <class Complete>
+    [[nodiscard]] bool Free(std::uint64_t tick, Complete&& complete) const {
+        const std::uint64_t c = Cap();
+        return tick < c && complete(c);
+    }
+
+private:
+    std::atomic<std::uint64_t> cap{0};
+};
+
 /// E4e: the split's front waits for the render thread at its drains (GpuSplit::Drain, WaitUntil): the rasterizer installs
 /// the function while posted draws are on; null otherwise (one relaxed load per drain).
 struct FrontDrainHook {

@@ -231,9 +231,10 @@ StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
 }
 
 bool StagingBufferPool::AreRegionsActive(size_t region_begin, size_t region_end) const {
-    const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
+    // PD2-E4-B3: through IsFree, so that E's check follows the render thread's cap under render_thread=on (the same
+    // answer as the known GPU tick otherwise: IsFree refreshes it when needed).
     return std::any_of(sync_ticks.begin() + region_begin, sync_ticks.begin() + region_end,
-                       [gpu_tick](u64 sync_tick) { return gpu_tick < sync_tick; });
+                       [this](u64 sync_tick) { return !scheduler.IsFree(sync_tick); });
 };
 
 StagingBufferRef StagingBufferPool::GetStagingBuffer(size_t size, MemoryUsage usage,

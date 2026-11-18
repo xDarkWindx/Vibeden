@@ -617,6 +617,16 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                     [](void* channel) { return static_cast<RT::Channel<>*>(channel)->WaitForAllPosted(); },
                     std::memory_order_release);
                 buffer_cache.runtime.StartPosting();
+                // PD2-E4-B3: completion is capped at the last caught-up tick (published below and at every catch-up).
+                capped_ticks.Publish(scheduler.CurrentTick());
+                scheduler.SetCappedTicks(
+                    &capped_ticks,
+                    [](void* self) {
+                        auto& r = *static_cast<RasterizerVulkan*>(self);
+                        r.NoteWaitInsideHalf();
+                        r.CatchUpRender();
+                    },
+                    this);
                 // PD2-E4-B1: E's buffer uploads and the render thread's texture uploads share the staging pool.
                 staging_pool.Share();
                 scheduler.SetOwnerCheck([](void* self) { static_cast<RasterizerVulkan*>(self)->GateOnEngine(); }, this);
@@ -1147,6 +1157,11 @@ void RasterizerVulkan::CatchUpRender() {
         // E4c: what E wrote since the last packet reaches the view engine before E's entry reads it (R is idle).
         SyncViewEngine();
         TakeNativeFailures();
+        // PD2-E4-B3: a caught-up moment: every stamp E made so far was recorded in a tick <= the open one.
+        Scheduler::MarkCappedThread();
+        if (!submit_gate.Preparing()) {
+            capped_ticks.Publish(scheduler.CurrentTick());
+        }
     } else if (render_view) [[unlikely]] {
         render_view->resync = true;
     }
@@ -1283,6 +1298,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     // PD2-E4-B1: the statistics report closes its window on E, the owner of the plain counters it takes (the buffer
     // commands' Stats); the render thread never reports while E runs (a lent draw reports with E parked).
     BackStats::MaybeReport(&QueryVideoMemoryOf, &gpu);
+    Scheduler::MarkCappedThread(); // PD2-E4-B3: E's waits past the cap catch the render thread up
     auto& v = *render_view;
     auto& posted = *posted_draws;
     RV::DrawFacts facts;
@@ -1423,6 +1439,8 @@ void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number) {
         return;
     }
     if (render_thread->PostedPublished() == number) {
+        // PD2-E4-B3: caught up with E not preparing: the cap moves to the open tick, which holds this draw's commands.
+        capped_ticks.Publish(scheduler.CurrentTick());
         FlushWork();
     } else {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.flushes_held, 1);

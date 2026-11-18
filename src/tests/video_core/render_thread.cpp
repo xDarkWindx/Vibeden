@@ -624,3 +624,26 @@ TEST_CASE("render thread PD2-E4-B3: no submission between E's stamp and the post
     CHECK(submits.load() > 0); // R did submit between E's draws
     CHECK_FALSE(gate.Preparing());
 }
+
+TEST_CASE("render thread PD2-E4-B3: a stamped tick is not free before the recording that uses it, whatever submits",
+          "[render-thread]") {
+    // The reviewer's interleaving: E stamps staging with tick 5 for packet n and posts; the render thread, still on an
+    // earlier packet, submits tick 5 (an ASTC flush, a query Finish) before it records packet n, which lands in tick 6.
+    R::CappedTicks ticks;
+    std::uint64_t completed = 0; // the device's completed tick
+    const auto complete = [&](std::uint64_t tick) { return completed >= tick; };
+    ticks.Publish(3); // a caught-up moment before E's stamp
+    const std::uint64_t stamped = 5;
+    completed = 5; // R's early submission completed tick 5
+    CHECK_FALSE(ticks.Free(stamped, complete)); // packet n is not recorded: the staging stays
+    // R plays packet n in tick 6; caught up (nothing posted after, E not preparing) it publishes the open tick.
+    ticks.Publish(6);
+    CHECK_FALSE(ticks.Free(stamped, complete)); // tick 6 (the recording) has not completed
+    completed = 6;
+    CHECK(ticks.Free(stamped, complete));
+    // A stamp at the cap itself waits for the next cap (it may have been made after the publication).
+    CHECK_FALSE(ticks.Free(6, complete));
+    // Caps only move forward.
+    ticks.Publish(4);
+    CHECK(ticks.Cap() == 6);
+}

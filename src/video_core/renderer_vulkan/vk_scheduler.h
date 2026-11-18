@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
@@ -17,6 +18,7 @@
 
 #include "common/alignment.h"
 #include "common/common_types.h"
+#include "video_core/render_thread.h"
 #include "common/polyfill_thread.h"
 #include "common/settings.h"
 #include "video_core/back_thread_stats.h"
@@ -240,7 +242,24 @@ public:
     /// Returns true when a tick has been triggered by the GPU.
     [[nodiscard]] bool IsFree(u64 tick) const noexcept {
         DRAW_SIDE_BACK_ONLY(Scheduler, IsFree(tick));
+        if (capped_ticks != nullptr) [[unlikely]] {
+            // PD2-E4-B3: under render_thread=on every thread sees a tick complete (free to reuse what it stamped) only
+            // past the last caught-up cap: the render thread shares the staging E stamps.
+            return capped_ticks->Free(tick, [this](u64 cap) { return master_semaphore->IsFree(cap); });
+        }
         return master_semaphore->IsFree(tick);
+    }
+
+    /// docs/draw-path-plan.md 29.9 (PD2-E4-B3, render_thread=on): the caps E's completion checks follow, and how E catches
+    /// the render thread up when it must wait for a tick past the cap. Set once, before any draw.
+    void SetCappedTicks(VideoCommon::RenderThread::CappedTicks* ticks, void (*catch_up)(void*), void* context) noexcept {
+        capped_ticks = ticks;
+        capped_catch_up = catch_up;
+        capped_context = context;
+    }
+    /// The calling thread is E: its waits for a tick past the cap catch the render thread up first.
+    static void MarkCappedThread() noexcept {
+        capped_thread = true;
     }
 
     void RefreshCommandCapture() {
@@ -251,6 +270,14 @@ public:
     /// Waits for the given GPU tick, optionally pacing frames.
     void Wait(u64 tick, double target_fps = 0.0) {
         DRAW_SIDE_BACK_ONLY(Scheduler, Wait(tick, target_fps));
+        if (capped_thread && capped_ticks != nullptr && tick > 0) [[unlikely]] {
+            // PD2-E4-B3: past the cap, the stamp's recording may be in a later tick: the render thread catches up (the
+            // cap moves to the current tick) and E waits for the cap.
+            if (tick >= capped_ticks->Cap()) {
+                capped_catch_up(capped_context);
+            }
+            tick = (std::max)(tick, capped_ticks->Cap());
+        }
         if (tick > 0) {
             const bool retained = StatsRetained();
             if (tick >= master_semaphore->CurrentTick()) {
@@ -512,6 +539,12 @@ private:
         VideoCommon::BufferCommands::PendingHook* inner{};
     };
     OwnerGate owner_gate;
+
+    /// PD2-E4-B3: E's capped completion (null with every other mode).
+    VideoCommon::RenderThread::CappedTicks* capped_ticks{};
+    void (*capped_catch_up)(void*){};
+    void* capped_context{};
+    static inline thread_local bool capped_thread{false};
 
     /// Policy draw_shortcuts, read once by the constructor.
     bool draw_shortcuts_on = false;
