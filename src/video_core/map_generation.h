@@ -47,6 +47,13 @@ public:
         MapGeneration& generation;
     };
 
+    /// True when `value` (from Read) names a table with no change in progress. The value starts at 1 and every change
+    /// adds two (entry and exit), so a quiet table is odd and a change in progress is even. Readers ask here instead of
+    /// testing parity themselves (PD2-E4-B5).
+    [[nodiscard]] static constexpr bool Stable(u64 value) noexcept {
+        return (value & 1) == (kInitial & 1);
+    }
+
     [[nodiscard]] u64 Read() const noexcept {
         return value.load(std::memory_order_acquire);
     }
@@ -60,7 +67,8 @@ private:
         value.fetch_add(1, std::memory_order_release);
     }
 
-    std::atomic<u64> value{1};
+    static constexpr u64 kInitial = 1;
+    std::atomic<u64> value{kInitial};
 };
 
 } // namespace VideoCommon

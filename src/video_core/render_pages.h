@@ -9,6 +9,8 @@
 #include <memory>
 #include <vector>
 
+#include "video_core/map_generation.h"
+
 // docs/draw-path-plan.md 29.4 (PD-2 E4d, render_thread=on): the guest pages the render thread may read ahead of E. Port of the
 // stream-write guard of xDarkWindx/xFritchx c36d853 (one_follower_view.cpp GuardStreamWrite, Check::TextureReadAhead), as a
 // declared relaxed rule:
@@ -18,7 +20,7 @@
 //    page is written at once and stamped with the first packet posted after the write (StampWrite).
 //  - R, when it registers an image while playing packet p: a page stamped after p was written by E ahead of R's place, and
 //    the image takes E's later bytes. That leftover is counted and logged (ReadAhead), not prevented.
-// Pure (standard library only); the tests are src/tests/video_core/render_view.cpp ([render-pages]).
+// Pure (standard library and video_core/map_generation.h only); the tests are src/tests/video_core/render_view.cpp ([render-pages]).
 namespace VideoCommon::RenderPages {
 
 inline constexpr std::size_t kPageBits = 12;
@@ -98,11 +100,12 @@ private:
     std::vector<std::atomic<std::uint32_t>> stamps;
 };
 
-/// PD2-E4-B5 (third round): the translation that decided the guard (the pools' refresh and the write's page lookup) is
-/// the one of mapping generation `before` only if `after`, read after the lookup, is the same and even (no change in
-/// progress: MapGeneration bumps on entry and on exit). Otherwise E catches the render thread up before the write.
+/// PD2-E4-B5: the translation that decided the guard (the pools' refresh and the write's page lookup) is the one of
+/// mapping generation `before` only if `after`, read after the lookup, is the same and names no change in progress (the
+/// producer's rule, MapGeneration::Stable). Otherwise E catches the render thread up before the write. A remap that
+/// starts after the second read is the declared leftover PD2-E4-D3.
 [[nodiscard]] constexpr bool GuardStable(std::uint64_t before, std::uint64_t after) noexcept {
-    return before == after && (before & 1) == 0;
+    return before == after && MapGeneration::Stable(before);
 }
 
 /// The session's marks: made by the Vulkan rasterizer under render_thread=on, read by the texture cache's registration.

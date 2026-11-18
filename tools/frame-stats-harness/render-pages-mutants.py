@@ -32,11 +32,29 @@ MUTATIONS = {
                       "            return ((image_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;"),
     "pools-ignore-generation": ("        if (generation == marked_generation) {", "        if (true || generation == marked_generation) {"),
     "pools-same-twice": ("            if (kept[i] == params) {\n                return;", "            if (false && kept[i] == params) {\n                return;"),
-    "guard-stable-ignores-move": ("    return before == after && (before & 1) == 0;", "    return static_cast<void>(after), (before & 1) == 0;"),
-    "guard-stable-accepts-in-progress": ("    return before == after && (before & 1) == 0;", "    return before == after;"),
+    "guard-stable-ignores-move": ("    return before == after && MapGeneration::Stable(before);",
+                                  "    return static_cast<void>(after), MapGeneration::Stable(before);"),
+    "guard-stable-accepts-in-progress": ("    return before == after && MapGeneration::Stable(before);", "    return before == after;"),
     "registration-not-marked": ("    marks->MarkImage(address, size);\n", ""),
 }
 
+# PD2-E4-B5: the producer's stable predicate, killed by the same cases through the guard.
+MAP_HEADER = ROOT / "src/video_core/map_generation.h"
+MAP_MUTATIONS = {
+    "map-stable-even": ("        return (value & 1) == (kInitial & 1);", "        return (value & 1) == 0;"),
+    "map-stable-always": ("        return (value & 1) == (kInitial & 1);", "        return static_cast<void>(value), true;"),
+}
+
 if __name__ == "__main__":
-    sys.exit(header_mutants.main(ROOT, HEADER, "video_core/render_pages.h", TEST, "[render-view]", MUTATIONS,
-                                 OUT, "render-pages mutants", sys.argv[1:]))
+    names = sys.argv[1:]
+    map_names = [name for name in names if name in MAP_MUTATIONS]
+    header_names = [name for name in names if name not in MAP_MUTATIONS]
+    status = 0
+    if not names or header_names:
+        status = header_mutants.main(ROOT, HEADER, "video_core/render_pages.h", TEST, "[render-view]", MUTATIONS,
+                                     OUT, "render-pages mutants", header_names)
+    if status == 0 and (not names or map_names):
+        status = header_mutants.main(ROOT, MAP_HEADER, "video_core/map_generation.h", TEST, "[render-view]",
+                                     MAP_MUTATIONS, OUT.parent / (OUT.name + "-map"), "map-generation mutants",
+                                     map_names)
+    sys.exit(status)

@@ -759,26 +759,34 @@ TEST_CASE("render pages PD2-E4-B5: a remap keeping kind, base and limits moves t
 }
 
 TEST_CASE("render pages PD2-E4-B5: a remap between the pool refresh and the write's lookup is caught before the write",
-          "[render-view]") {
+          "[render-view][render-pages-b5]") {
     namespace P = VideoCommon::RenderPages;
     // The reviewer's interval: E reads the generation, refreshes the pools (pool at device page A), a remap moves the pool
     // to device page B (the alias E writes through already maps B), E looks the write up on B: unmarked.
     P::Marks marks{24};
     P::PoolSet pools;
-    std::uint64_t generation = 4; // even: no change in progress
+    VideoCommon::MapGeneration map;
+    std::uint64_t generation = map.Read(); // a real quiet value
     std::uint64_t pool_page = 0xA000;
     const auto mark = [&](const P::PoolParams&) { marks.MarkPool(pool_page, 0x1000); };
     pools.Note({0x1000, 127, nullptr}, generation, mark);
     const std::uint64_t before = generation;
     pools.Refresh(generation, mark);
-    generation += 2; // the remap, entry and exit bumps
-    pool_page = 0xB000;
+    {
+        const auto change = map.Change(); // the remap: inside it the value names a change in progress
+        const std::uint64_t inside = map.Read();
+        CHECK_FALSE(P::GuardStable(inside, inside));
+        CHECK_FALSE(P::GuardStable(before, inside));
+        pool_page = 0xB000;
+    }
+    generation = map.Read();
+    CHECK(P::GuardStable(generation, generation)); // after the remap: quiet again, no drain at every guard
     const bool hit = marks.AnyPool(0xB000, 4); // the write through the alias of B
     CHECK_FALSE(hit);                           // the marks are behind...
     CHECK_FALSE(P::GuardStable(before, generation)); // ...and the guard sees it: E catches R up before writing
-    // A change in progress during both reads (odd, equal) is not stable either; a quiet interval is.
-    CHECK_FALSE(P::GuardStable(5, 5));
-    CHECK(P::GuardStable(6, 6));
+    // A quiet interval read from the real producer is stable before any remap too.
+    VideoCommon::MapGeneration fresh;
+    CHECK(P::GuardStable(fresh.Read(), fresh.Read()));
     // The next refresh moves the mark to B.
     pools.Refresh(generation, mark);
     CHECK(marks.AnyPool(0xB000, 4));
