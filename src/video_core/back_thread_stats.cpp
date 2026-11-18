@@ -15,6 +15,7 @@
 #include "core/policy_registry.h"
 #include "video_core/back_stats_selection.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/buffer_commands.h"
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/health.h"
 #include "video_core/mesh_stats.h"
@@ -269,6 +270,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     // thread's own (written after each Join), taken every window. All zero with another draw_sides mode.
     STATS_LINE(Perf, Basic, false, "{}",
                DrawSideWorker::FormatLine(DrawSideWorker::parallel_stats.Take(), ticks_per_us, seconds));
+    // docs/draw-path-plan.md 29 (PD-2 E1, buffer_commands): the buffer side's packets. The counters are the back thread's own
+    // (the buffer cache runtime's stager), taken every window; printed at every level while the policy is not direct or was
+    // refused by draw_sides=parallel (a verify difference is also logged as an error when it happens).
+    if (const BufferCommands::Stats commands = BufferCommands::stats.Take();
+        commands.mode != BufferCommands::Mode::Direct || commands.refused_parallel) {
+        STATS_LINE(Perf, Basic, false, "{}", BufferCommands::FormatLine(commands, seconds));
+    }
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
     // run inside method entries; composites and TickWork inside calls (or inside draws).

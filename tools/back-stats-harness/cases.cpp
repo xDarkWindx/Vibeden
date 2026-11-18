@@ -1501,6 +1501,56 @@ TEST_CASE("BackStats levels: the macro_on_back line prints while a front state r
     NewGame("3");
 }
 
+TEST_CASE("BackStats levels: the buffer commands line (PD-2 E1) prints at every level while buffer_commands is not direct, "
+          "right after the draw sides parallel line; taken every window",
+          "[back-stats][buffer-commands]") {
+    namespace BC = VideoCommon::BufferCommands;
+    NewGame("1");
+    // Direct (the default): the window is taken, nothing is printed.
+    BC::stats.scopes = 7;
+    CHECK_FALSE(Has(Window(), "Buffer commands"));
+    CHECK(BC::stats.scopes == 0);
+    // Staged, one window of about ten seconds.
+    BC::stats.mode = BC::Mode::Staged;
+    BC::stats.scopes = 20'000;
+    BC::stats.scopes_staged = 10'000;
+    BC::stats.commands = 35'000;
+    BC::stats.bytes = 2'000'000;
+    BC::stats.replays = 12'000;
+    BC::stats.forced[static_cast<size_t>(BC::FlushReason::SchedulerRenderPass)] = 2'000;
+    BC::stats.verify_differences_total = 0;
+    std::vector<std::string> lines = Window();
+    const std::string line = Find(lines, "Buffer commands (PD-2 E1, draw-path-plan 29, buffer_commands=staged): ");
+    REQUIRE_FALSE(line.empty());
+    INFO(line);
+    CHECK(line.find('\n') == std::string::npos);
+    std::smatch rates; // the window is about ten seconds of the wall clock
+    REQUIRE(std::regex_search(line, rates, std::regex{"draws ([0-9]+)/s, staged ([0-9]+)/s; per staged draw: commands "
+                                                      "3\\.5, bytes 200\\.0, replays 1\\.2;"}));
+    CHECK(std::abs(std::stoi(rates[1]) - 2'000) <= 4);
+    CHECK(std::abs(std::stoi(rates[2]) - 1'000) <= 2);
+    CHECK(Contains(line, "replayed early by caller: scheduler record 0/s, render pass 200/s"));
+    CHECK(Contains(line, "verify: commands 0/s, differences 0/s, so far 0 (must be 0)"));
+    { // Right after the draw sides parallel line.
+        size_t position = 0;
+        while (position < lines.size() && lines[position].rfind("Draw sides parallel (PD-1b,", 0) != 0) {
+            ++position;
+        }
+        REQUIRE(position + 1 < lines.size());
+        CHECK(lines[position + 1] == line);
+    }
+    CHECK(BC::stats.scopes == 0);
+    CHECK(BC::stats.forced == std::array<std::uint64_t, BC::FlushReasonCount>{});
+    CHECK(Contains(Find(Window(), "Buffer commands"), "draws 0/s"));
+    // Refused by draw_sides=parallel: the mode is direct and the line says why.
+    BC::stats.mode = BC::Mode::Direct;
+    BC::stats.refused_parallel = true;
+    CHECK(Contains(Find(Window(), "Buffer commands"), "buffer_commands=direct, refused with draw_sides=parallel: ran direct"));
+    BC::stats = {};
+    CHECK_FALSE(Has(Window(), "Buffer commands"));
+    NewGame("3");
+}
+
 TEST_CASE("BackStats levels: the GPU waits by origin line follows the back thread waits, only with its group or level "
           "(draw-path-plan 13)",
           "[back-stats][gpu-waits]") {
