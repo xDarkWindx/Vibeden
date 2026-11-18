@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <string>
 
+#include "video_core/map_generation.h"
+
 // docs/draw-path-plan.md 27 (C-3, relaxed; policy acquire_answer): how the split's front answers a native semaphore
 // acquire without draining the back. Our port of the Lichii's rule (xLichx build-341 9c9a1dfa, engines/puller.cpp
 // CheckWithoutDrain and CanResumeAcquire, gpu_split.cpp NoteSemaphoreWrite): only a greater-or-equal acquire, with the
@@ -41,10 +43,19 @@ enum class QueuedKind : std::uint8_t {
     Unknown, ///< the last write noted to the word is queued and writes a value the front cannot tell
     Evicted, ///< the word's slot holds another word's queued note: a queued write to ours may hide under it
 };
+/// The translation a device address came from (C3-B2, draw-path-plan 30.1): the address space (the memory manager's id)
+/// and its mapping generation (VideoCommon::MapGeneration), read before the page table was. A release queues its GPU
+/// address and the back translates it again when it runs it, so a note of its device word holds only while that
+/// generation has not moved.
+struct Translation {
+    std::uint64_t space{};
+    std::uint64_t generation{};
+};
 struct Queued {
     QueuedKind kind{QueuedKind::None};
     std::uint32_t payload{};
     std::uint64_t position{}; ///< the ring position the back runs the write by (Known and Unknown)
+    Translation translation{}; ///< the release's, at the note (Known and Unknown)
 };
 
 /// The releases the front sent, by 4-byte device word: the last one of each word, in a direct-mapped table (no
@@ -61,23 +72,26 @@ public:
     /// A write of `payload` to the word at `device_address`, sent at `position` (the ring position after its entry).
     /// `known` false: a value the front cannot tell. An unaligned address writes part of two words, neither of which
     /// then holds a value the front names: both are noted unknown.
-    void Note(std::uint64_t device_address, std::uint32_t payload, bool known, std::uint64_t position) {
+    /// `translation`: where `device_address` came from.
+    void Note(std::uint64_t device_address, std::uint32_t payload, bool known, std::uint64_t position,
+              Translation translation) {
         if ((device_address & 3) != 0) {
             const std::uint64_t word = device_address & ~std::uint64_t{3};
-            NoteWord(word, 0, false, position);
-            NoteWord(word + 4, 0, false, position);
+            NoteWord(word, 0, false, position, translation);
+            NoteWord(word + 4, 0, false, position, translation);
             return;
         }
-        NoteWord(device_address, payload, known, position);
+        NoteWord(device_address, payload, known, position, translation);
     }
     /// A puller semaphore release of `bytes` bytes (4: the payload alone; 16: the payload as 64 bits, then a timestamp
     /// the front cannot tell; query_cache.h FinishCounterReport and the early payload write).
-    void NoteRelease(std::uint64_t device_address, std::uint32_t payload, std::uint64_t bytes, std::uint64_t position) {
-        Note(device_address, payload, true, position);
+    void NoteRelease(std::uint64_t device_address, std::uint32_t payload, std::uint64_t bytes, std::uint64_t position,
+                     Translation translation) {
+        Note(device_address, payload, true, position, translation);
         if (bytes > 4) {
-            Note(device_address + 4, 0, true, position);
+            Note(device_address + 4, 0, true, position, translation);
             for (std::uint64_t offset = 8; offset < bytes; offset += 4) {
-                Note(device_address + offset, 0, false, position);
+                Note(device_address + offset, 0, false, position, translation);
             }
         }
     }
@@ -89,9 +103,9 @@ public:
             return {};
         }
         if (cell.key != key) {
-            return {QueuedKind::Evicted, 0, cell.position};
+            return {QueuedKind::Evicted, 0, cell.position, {}};
         }
-        return {cell.kind, cell.payload, cell.position};
+        return {cell.kind, cell.payload, cell.position, cell.translation};
     }
     /// A new ring (the split restarted): positions begin again, so nothing noted before means anything.
     void Reset() {
@@ -102,6 +116,7 @@ private:
     struct Cell {
         std::uint64_t key{};
         std::uint64_t position{};
+        Translation translation{};
         std::uint32_t payload{};
         QueuedKind kind{QueuedKind::None}; ///< None (empty), Known or Unknown
     };
@@ -109,9 +124,10 @@ private:
         // Semaphores are packed in a few pages: the low bits spread them; the fold keeps far words from aliasing.
         return static_cast<std::size_t>((key ^ (key >> SlotBits)) & (Slots - 1));
     }
-    void NoteWord(std::uint64_t address, std::uint32_t payload, bool known, std::uint64_t position) {
+    void NoteWord(std::uint64_t address, std::uint32_t payload, bool known, std::uint64_t position,
+                  Translation translation) {
         const std::uint64_t key = address >> 2;
-        cells[Slot(key)] = {key, position, payload, known ? QueuedKind::Known : QueuedKind::Unknown};
+        cells[Slot(key)] = {key, position, translation, payload, known ? QueuedKind::Known : QueuedKind::Unknown};
     }
     std::array<Cell, Slots> cells{};
 };
@@ -135,6 +151,8 @@ enum class Reason : std::uint8_t {
     QueuedUnknown,  ///< the last write sent to the word is queued and its value is unknown
     NoteEvicted,    ///< another word's queued note holds the word's slot
     NoQueuedRelease, ///< no release noted to the word is queued: only memory could answer, and it is read after a drain
+    MappingMoved,    ///< the queued release was noted through a translation the page table no longer holds (C3-B2)
+    OtherSpace,      ///< the queued release was noted through another address space than the acquire's (C3-B2)
     Count,
 };
 inline constexpr std::size_t ReasonCount = static_cast<std::size_t>(Reason::Count);
@@ -149,6 +167,8 @@ struct Inputs {
     bool syncpoint_shim{};
     bool page_gpu_written{};
     Queued queued{};
+    /// The acquire's own translation: its address space and the generation read before it translated its address.
+    Translation translation{};
 };
 
 struct Decision {
@@ -188,6 +208,18 @@ struct Decision {
     const auto drain = [](Reason reason) { return Decision{Answer::Drain, reason, 0}; };
     if (const Reason before = ReasonBeforeNotes(in); before != Reason::None) {
         return drain(before);
+    }
+    if (in.queued.kind == QueuedKind::Known || in.queued.kind == QueuedKind::Unknown) {
+        // C3-B2: the back translates the release's GPU address again when it runs it. The note names this word only if
+        // the page table did not change since the note and is not changing now; with another address space the two
+        // generations cannot be compared.
+        if (in.queued.translation.space != in.translation.space) {
+            return drain(Reason::OtherSpace);
+        }
+        if (!VideoCommon::MapGeneration::Stable(in.translation.generation) ||
+            in.queued.translation.generation != in.translation.generation) {
+            return drain(Reason::MappingMoved);
+        }
     }
     switch (in.queued.kind) {
     case QueuedKind::Known:
@@ -395,7 +427,8 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
                ", releases land late " + r(Reason::ReleasesLate) + ", page bits not fed " + r(Reason::ListsUnfed) +
                ", untranslated " + r(Reason::Untranslated) + ", syncpoint shim " + r(Reason::SyncpointShim) +
                ", page GPU-written " + r(Reason::PageGpuWritten) + ", queued unknown " + r(Reason::QueuedUnknown) +
-               ", note evicted " + r(Reason::NoteEvicted) + ", no queued release " + r(Reason::NoQueuedRelease);
+               ", note evicted " + r(Reason::NoteEvicted) + ", no queued release " + r(Reason::NoQueuedRelease) +
+               ", mapping moved " + r(Reason::MappingMoved) + ", other address space " + r(Reason::OtherSpace);
     };
     const auto d = [&](Disagreement kind) { return t.disagreements[static_cast<std::size_t>(kind)]; };
     std::string line = "Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=";
@@ -407,7 +440,7 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
     }
     line += "; fresh " + rate(t.fresh.seen) + ": met by a queued release " + rate(t.fresh.by_queued) +
             ", not met (then drained) " + rate(t.fresh.not_met) + "; drained because " + reasons(t.fresh) +
-            " (of those, with compute queued " + rate(t.unnoted_compute_queued) + ")";
+            "; no queued release while compute was queued " + rate(t.unnoted_compute_queued);
     line += "; polls " + rate(t.poll.seen) + ": met by a queued release " + rate(t.poll.by_queued) + ", not met " +
             rate(t.poll.not_met) + " (waits without a drain " + rate(t.poll_waits) + ", valve drains " +
             rate(t.poll_valve) + ", idle-turn drains " + rate(t.poll_idle) + "); drained because " + reasons(t.poll);

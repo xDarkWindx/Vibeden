@@ -178,10 +178,12 @@ public:
         return release_notes.get();
     }
     /// C-3 relaxed: a puller semaphore release of `bytes` bytes of `payload` to `device_address` was just sent (noted at
-    /// the position after its entry). Nothing without the notes. Front only.
-    void NoteRelease(u64 device_address, u32 payload, u64 bytes) {
+    /// the position after its entry); `translation`: the address space and mapping generation it was translated in
+    /// (C3-B2). Nothing without the notes. Front only.
+    void NoteRelease(u64 device_address, u32 payload, u64 bytes,
+                     Tegra::Engines::AcquireAnswer::Translation translation) {
         if (release_notes != nullptr) [[unlikely]] {
-            release_notes->NoteRelease(device_address, payload, bytes, write_position);
+            release_notes->NoteRelease(device_address, payload, bytes, write_position, translation);
         }
     }
     /// C-3 relaxed: an acquire was met by a release still queued at `position`: what the front reads after the acquire

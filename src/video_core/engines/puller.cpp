@@ -87,9 +87,13 @@ void NoteReleaseForAcquires(DmaPusher& dma_pusher, GPUVAddr address, u32 payload
     if (split.ReleaseNotes() == nullptr || !split.Active()) [[likely]] {
         return;
     }
+    // C3-B2: the generation is read before the table (map_generation.h reader protocol); the back translates the
+    // address again when it runs the release, so the note holds only while this generation does.
+    const AcquireAnswer::Translation translation{dma_pusher.memory_manager.GetID(),
+                                                 dma_pusher.memory_manager.CommandMapGeneration()};
     // An address that does not translate is not noted: an acquire there does not translate either and drains.
     if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address)) {
-        split.NoteRelease(*device, payload, bytes);
+        split.NoteRelease(*device, payload, bytes, translation);
     }
 }
 
@@ -129,6 +133,8 @@ AA::Decision DecideWithoutDrain(DmaPusher& dma_pusher, u32 op, GPUVAddr address,
     in.lists_fed = lists_fed;
     // The rest only when the reasons before them hold (the order of AA::ReasonBeforeNotes).
     if (op == AA::OpAcquireGequal && in.front_macros && in.releases_land_at_once && in.lists_fed) {
+        // C3-B2: the generation before the table, as for the note it is compared with.
+        in.translation = {dma_pusher.memory_manager.GetID(), dma_pusher.memory_manager.CommandMapGeneration()};
         const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address);
         in.translated = device.has_value() && (address & 3) == 0;
         in.syncpoint_shim = dma_pusher.memory_manager.OverlapsSyncpointShim(address, sizeof(u32));

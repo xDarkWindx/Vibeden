@@ -12,6 +12,13 @@ namespace {
 
 namespace A = Tegra::Engines::AcquireAnswer;
 
+// A stable translation (the mapping generation starts at 1 and is odd while no change is in progress).
+constexpr A::Translation T{1, 1};
+
+A::Queued Q(A::QueuedKind kind, std::uint32_t payload, std::uint64_t position) {
+    return {kind, payload, position, T};
+}
+
 // Every condition before the notes holds: a gequal acquire of `value`, nothing queued.
 A::Inputs Ready(std::uint32_t value) {
     A::Inputs in;
@@ -21,6 +28,7 @@ A::Inputs Ready(std::uint32_t value) {
     in.releases_land_at_once = true;
     in.lists_fed = true;
     in.translated = true;
+    in.translation = T;
     return in;
 }
 
@@ -30,7 +38,7 @@ TEST_CASE("AcquireAnswer notes: the last release of a word decides while queued,
           "[acquire-answer]") {
     A::ReleaseNotes notes;
     CHECK(notes.At(0x1000, 0).kind == A::QueuedKind::None);
-    notes.Note(0x1000, 5, true, 100);
+    notes.Note(0x1000, 5, true, 100, T);
     {
         const A::Queued q = notes.At(0x1000, 99);
         CHECK(q.kind == A::QueuedKind::Known);
@@ -40,9 +48,9 @@ TEST_CASE("AcquireAnswer notes: the last release of a word decides while queued,
     // Ran: the position is at or below the consumed one.
     CHECK(notes.At(0x1000, 100).kind == A::QueuedKind::None);
     // The last note replaces the earlier one of the same word.
-    notes.Note(0x1000, 3, true, 120);
+    notes.Note(0x1000, 3, true, 120, T);
     CHECK(notes.At(0x1000, 110).payload == 3);
-    notes.Note(0x1000, 0, false, 130);
+    notes.Note(0x1000, 0, false, 130, T);
     CHECK(notes.At(0x1000, 110).kind == A::QueuedKind::Unknown);
     // Another word in another slot is not touched.
     CHECK(notes.At(0x1004, 0).kind == A::QueuedKind::None);
@@ -61,8 +69,8 @@ TEST_CASE("AcquireAnswer notes: an evicted note is never taken for nothing queue
         ++other_key;
     }
     const std::uint64_t second = other_key << 2;
-    notes.Note(first, 7, true, 100);
-    notes.Note(second, 9, true, 200);
+    notes.Note(first, 7, true, 100, T);
+    notes.Note(second, 9, true, 200, T);
     // Ours may still be queued under the other word's queued note.
     const A::Queued evicted = notes.At(first, 150);
     CHECK(evicted.kind == A::QueuedKind::Evicted);
@@ -75,7 +83,7 @@ TEST_CASE("AcquireAnswer notes: a 16-byte release writes the payload as 64 bits 
           "unknown",
           "[acquire-answer]") {
     A::ReleaseNotes notes;
-    notes.NoteRelease(0x2000, 11, 16, 50);
+    notes.NoteRelease(0x2000, 11, 16, 50, T);
     CHECK(notes.At(0x2000, 0).kind == A::QueuedKind::Known);
     CHECK(notes.At(0x2000, 0).payload == 11);
     CHECK(notes.At(0x2004, 0).kind == A::QueuedKind::Known);
@@ -83,10 +91,10 @@ TEST_CASE("AcquireAnswer notes: a 16-byte release writes the payload as 64 bits 
     CHECK(notes.At(0x2008, 0).kind == A::QueuedKind::Unknown);
     CHECK(notes.At(0x200c, 0).kind == A::QueuedKind::Unknown);
     CHECK(notes.At(0x2010, 0).kind == A::QueuedKind::None);
-    notes.NoteRelease(0x3000, 4, 4, 60);
+    notes.NoteRelease(0x3000, 4, 4, 60, T);
     CHECK(notes.At(0x3000, 0).kind == A::QueuedKind::Known);
     CHECK(notes.At(0x3004, 0).kind == A::QueuedKind::None);
-    notes.Note(0x4002, 1, true, 70);
+    notes.Note(0x4002, 1, true, 70, T);
     CHECK(notes.At(0x4000, 0).kind == A::QueuedKind::Unknown);
     CHECK(notes.At(0x4004, 0).kind == A::QueuedKind::Unknown);
 }
@@ -127,13 +135,13 @@ TEST_CASE("AcquireAnswer decision: the reasons that drain come first, in order",
     expect(in, A::Reason::SyncpointShim);
     in = Ready(5);
     in.page_gpu_written = true;
-    in.queued = {A::QueuedKind::Known, 9, 10};
+    in.queued = Q(A::QueuedKind::Known, 9, 10);
     expect(in, A::Reason::PageGpuWritten);
     in = Ready(5);
-    in.queued = {A::QueuedKind::Unknown, 0, 10};
+    in.queued = Q(A::QueuedKind::Unknown, 0, 10);
     expect(in, A::Reason::QueuedUnknown);
     in = Ready(5);
-    in.queued = {A::QueuedKind::Evicted, 0, 10};
+    in.queued = Q(A::QueuedKind::Evicted, 0, 10);
     expect(in, A::Reason::NoteEvicted);
 }
 
@@ -142,14 +150,14 @@ TEST_CASE("AcquireAnswer decision: a queued known release meets or falls short; 
           "[acquire-answer]") {
     {
         A::Inputs in = Ready(5);
-        in.queued = {A::QueuedKind::Known, 5, 77};
+        in.queued = Q(A::QueuedKind::Known, 5, 77);
         const A::Decision d = A::Decide(in);
         CHECK(d.answer == A::Answer::MetByQueued);
         CHECK(d.release_position == 77);
     }
     {
         A::Inputs in = Ready(5);
-        in.queued = {A::QueuedKind::Known, 4, 77};
+        in.queued = Q(A::QueuedKind::Known, 4, 77);
         const A::Decision d = A::Decide(in);
         CHECK(d.answer == A::Answer::NotMet);
     }
@@ -175,13 +183,52 @@ TEST_CASE("AcquireAnswer decision: a pending QMD release (no note at the word, c
     CHECK(A::OnPoll(pending_qmd, false, false).step == A::PollStep::Drain);
     CHECK(A::OnPoll(pending_qmd, false, false).cause == A::DrainCause::Reason);
     A::Inputs in = Ready(5);
-    in.queued = {A::QueuedKind::Known, 6, 9};
+    in.queued = Q(A::QueuedKind::Known, 6, 9);
     const A::Decision queued = A::Decide(in);
     CHECK(A::PassesWithoutDrain(A::Mode::Noted, queued));
     CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Verify, queued));
     CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Drain, queued));
-    in.queued = {A::QueuedKind::Known, 4, 9};
+    in.queued = Q(A::QueuedKind::Known, 4, 9);
     CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Noted, A::Decide(in)));
+}
+
+TEST_CASE("AcquireAnswer decision: a note authorizes the acquire only in the translation the release used (C3-B2)",
+          "[acquire-answer]") {
+    // The release to GPU address X was noted at device page A; the back translates X again when it runs it. Model of a
+    // remap of X from A to B before the acquire, which comes through an alias of A, with the real generation.
+    VideoCommon::MapGeneration generation;
+    const std::uint64_t noted_at = generation.Read();
+    A::ReleaseNotes notes;
+    notes.NoteRelease(0x5000, 9, 4, 40, {7, noted_at});
+    A::Inputs in = Ready(5);
+    in.translation = {7, generation.Read()};
+    in.queued = notes.At(0x5000, 0);
+    // Control: no remap, the queued release meets the acquire.
+    CHECK(A::Decide(in).answer == A::Answer::MetByQueued);
+    std::uint64_t during = 0;
+    {
+        const auto change = generation.Change();
+        during = generation.Read();
+    }
+    // A remap in progress at the acquire, and a remap done before it: the alias of the old page must drain.
+    in.translation = {7, during};
+    CHECK(A::Decide(in).reason == A::Reason::MappingMoved);
+    in.translation = {7, generation.Read()};
+    CHECK(A::Decide(in).answer == A::Answer::Drain);
+    CHECK(A::Decide(in).reason == A::Reason::MappingMoved);
+    // The same holds for a known-short note (no wait on a release that writes elsewhere).
+    notes.NoteRelease(0x6000, 1, 4, 50, {7, noted_at});
+    in.queued = notes.At(0x6000, 0);
+    CHECK(A::Decide(in).reason == A::Reason::MappingMoved);
+    // Another address space: the generations do not compare.
+    in.queued = notes.At(0x5000, 0);
+    in.translation = {8, noted_at};
+    CHECK(A::Decide(in).reason == A::Reason::OtherSpace);
+    // A note taken during a change never matches, even an acquire read in the same change.
+    notes.NoteRelease(0x7000, 9, 4, 60, {7, during});
+    in.queued = notes.At(0x7000, 0);
+    in.translation = {7, during};
+    CHECK(A::Decide(in).reason == A::Reason::MappingMoved);
 }
 
 TEST_CASE("AcquireAnswer polls: met resumes; not met waits until the 1 ms valve; idle turns and drain reasons drain",
@@ -227,7 +274,9 @@ TEST_CASE("AcquireAnswer counters: each decision lands in its site and bucket; t
     A::CountDecision(counters.fresh, {A::Answer::Drain, A::Reason::PageGpuWritten, 0});
     A::CountDecision(counters.poll, {A::Answer::NotMet, A::Reason::None, 0});
     A::Add(counters.poll_waits);
-    A::Add(counters.unnoted_compute_queued);
+    for (int i = 0; i < 3; ++i) {
+        A::Add(counters.unnoted_compute_queued); // 3 in 2 s: 2/s, apart from the waits' 1/s
+    }
     A::Add(counters.disagreements[static_cast<std::size_t>(A::Disagreement::Unlanded)]);
     const A::Totals t = A::Take(counters);
     CHECK(t.fresh.seen == 4);
@@ -242,7 +291,8 @@ TEST_CASE("AcquireAnswer counters: each decision lands in its site and bucket; t
     CHECK(line.starts_with("Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=noted; fresh 2/s: met by a "
                            "queued release 1/s, not met (then drained) 0/s; drained because not gequal 0/s"));
     CHECK(line.find("page GPU-written 1/s") != std::string::npos);
-    CHECK(line.find("no queued release 1/s (of those, with compute queued 1/s)") != std::string::npos);
+    CHECK(line.find("no queued release 1/s, mapping moved 0/s, other address space 0/s; no queued release while "
+                    "compute was queued 2/s") != std::string::npos);
     CHECK(line.find("waits without a drain 1/s") != std::string::npos);
     CHECK(line.ends_with("verify: late 0, unlanded (an error) 1 in the window"));
     CHECK(A::Format(A::Totals{}, 1.0, A::Mode::Drain).find("acquire_answer=drain (nothing decided)") !=
