@@ -1875,3 +1875,69 @@ estatísticas e menos o repasse. O que vem a seguir, em ordem e com portões, es
 - Parte do quadro do Fritchii pode vir de remendo por título (EXP24 e EXP25, que não portamos: `findings.md`); a
   comparação mede o que temos de cobrir com regra geral, não o que ele faz de forma limpa.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 29.7 Parecer dos deltas e da E4 sobre `339bbb63` (revisor, 2026-11-18)
+
+**Veredito:** delta de E3 aprovado. E4 bloqueada. [B] abertos: PD2-E4-B1 a PD2-E4-B5.
+
+- **PD2-E3-B1 fechado:** `PackRenderView` e `RenderViewState::Fill` usam `PackAtDraw` enquanto `hle_writing` está
+  ativo. `NoteDirectWrite` anota os produtores listados em 29.5. O caso dos dois draws cobre a marca consumida
+  pelo primeiro pacote, com mutante no segundo.
+- **PD2-E1-D1 fechado no recorte da duplicação:** `Stager::Replay` descarta os comandos e o log direto ao lançar,
+  e o caso de `Flush` verifica que o prefixo é gravado uma vez. **[D] PD2-E1-D2:** quando é o próprio `End` que lança,
+  `Stager::open` continua ativo e `DrawCommandsScope::End` já marcou `ended`. Se o chamador recuperar a exceção,
+  um `Emit` fora do draw pode entrar no pacote. Alternativa: fechar o escopo também nessa saída e cobrir `End`
+  diretamente. A recuperação do erro nesse ponto do Vulkan permanece hipótese.
+- **[B] PD2-E4-B1:** E e R usam o mesmo `StagingBufferPool` simultaneamente sob mutexes diferentes.
+  Evidência: `vk_rasterizer.cpp:522` passa `staging_pool` aos dois runtimes. `TryPostDraw` configura buffers
+  sob `buffer_cache.mutex` (1306) e `PlayDraw` configura texturas sob `texture_cache.mutex` (1368). Ambos podem
+  chamar `StagingBufferPool::Request`, que altera cursores e listas de alocações sem sincronização própria
+  (`vk_staging_buffer_pool.cpp:191`, `:244`). R também faz `BufferCommands::stats.Take()` pelo relatório, enquanto
+  E pode atualizar o mesmo `Stats` no `Stager` (`back_thread_stats.cpp:279`, `buffer_commands.h:676`).
+  **Fecha quando:** alocação e relatório têm propriedade ou sincronização definida, com uploads concorrentes
+  e fechamento de uma janela de estatísticas cobertos pelo teste.
+- **[B] PD2-E4-B2:** a fila pode travar com E à espera de R segurando o cache que R precisa. Evidência: o
+  `Acquire` da fila de descritores em `ConfigureSplitImpl` (2260) pode chamar `Scheduler::WaitWorker` no estouro
+  da fatia (`vk_update_descriptor.cpp:50`). `GateOnEngine` espera o último pacote com E ainda segurando `buffer_cache.mutex`. O `PlayDraw` desse pacote só termina depois de `gpu.TickWork` (1361), que pode executar `GPU::RequestFlush`
+  (`gpu.cpp:646`) e entrar em `FlushRegion` para tomar o mesmo mutex (2115). `TickWork` também roda por comando na
+  thread da GPU (`gpu_thread.cpp:91`, `:118`). Em `GPU::Impl::TickWork`, duas threads podem retirar callbacks
+  seguidos e publicar a conclusão do segundo antes do primeiro (`gpu.cpp:317`). **Fecha quando:** o dreno é feito
+  antes de adquirir travas que R requer, e os pedidos de sincronização têm um executor ordenado. Cubra estouro de
+  descritores com callback de flush pendente e a ordem de conclusão de dois pedidos.
+- **[B] PD2-E4-B3:** um tick de staging pode ser concluído antes de o último pacote que o usa gravar seus comandos.
+  Evidência: `TryPostDraw` reserva e carimba staging em E, posta e libera `e_preparing`. `PlayDraw` chama `FlushWork`
+  (1363) antes de `ReplayDetached`. Para o último pacote, `PostedPublished() == playing_packet`; o teste de 2955
+  permite o submit, que sinaliza o tick anterior (`vk_scheduler.cpp:469`). `TryGetReservedBuffer` confia nesse tick
+  para devolver a mesma alocação. Olhar `e_preparing` também deixa E começar a preparar depois da checagem.
+  **Fecha quando:** staging e buffers preparados por E ficam vivos até a submissão que grava o último uso,
+  inclusive quando R está no último pacote e decide submeter antes do replay. Cubra esse intercalamento.
+- **[B] PD2-E4-B4:** depois de uma falha em E, R pode gravar de novo comandos do uso anterior do slot.
+  Evidência: `TryPostDraw` zera `configured` e preserva `slot.cont.commands` (1298–1324). O pacote anterior
+  continua lá porque `ReplayDetached` recebe `const Packet&` (`vk_buffer_cache.cpp:431`). Uma `Shader::Exception`
+  antes de `Detach`, como a validação de VPRS (`vk_graphics_pipeline.cpp:591`), leva `PlayDraw` ao replay do pacote
+  antigo (1390). Além disso, no caminho de falha, R escreve `native_execution_failed` no contexto compartilhado
+  (`AttachViewEngine`, 1157; `PlayDraw`, 1396), lido em E por `DrawManager::ProcessDraw` e limpo por `GpuSplit`.
+  **Fecha quando:** um slot que falha só pode expor comandos da sua geração, e a falha chega ao dono do contexto sem
+  corrida. Cubra o reúso de um slot com comandos seguido por exceção antes de `Detach`.
+- **[B] PD2-E4-B5:** a guarda prometida dos pools TIC/TSC tem buracos sem verificação e a mitigação ainda precisa
+  de linha própria no plano. Evidência: `PostedDraws::NotePool` (490) conserva oito faixas para até 64 pacotes, de
+  modo que um pool de pacote ainda pendente pode sair. O TSC de `ViaHeaderBinding` usa o limite do TIC em
+  `TextureCache::SynchronizeDescriptors`, mas `TryPostDraw` registra o limite do TSC (1328). `OnPool`
+  também compara endereços virtuais, sem reconhecer aliases da mesma página física. O alarme de `RegisterImage`
+  observa páginas da imagem, sem observar as leituras TIC/TSC. **Fecha quando:** pools pendentes têm cobertura
+  efetiva (inclusive TSC vinculado e aliases), ou o relaxamento adicional fica explícito e contado. Registrar a
+  mitigação específica em `plan.md` 4 com a evidência, o exato selecionável e o gatilho de retirada.
+- **[D] PD2-E4-D1:** `TryPostDraw` pode consultar o pipeline e recusar por mesh, tabela ou pipeline não pronto;
+  `PrepareDraw` repete a busca no draw emprestado. A duplicação é verificável em 1277 e 928. Os motivos já são
+  contados. Medir a contribuição na rodada do lote e reutilizar a busca quando seu resultado ainda for válido.
+- **[D] PD2-E4-D2:** a leitura adiantada de imagem, os envios periódicos retidos e a falta de comparação do draw
+  postado pelo `verify` seguem como limites de 29.6. Na invalidação, `WriteMemory`
+  e `WriteMemoryWouldMark` operam sob `texture_cache.mutex` e usam os registros de imagens do cache.
+  O risco de espera sob trava aparece no caminho do callback em PD2-E4-B2.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura dos deltas, chamadores e casos registrados em 29.6. **Não rodou:** suites e mutantes já relatados,
+Vulkan, build MSVC e jogo. A partida com `render_thread=on` fica pendente dos deltas.
+
