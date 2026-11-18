@@ -54,6 +54,7 @@ add_library(video_core STATIC
     engines/fermi_2d.h
     engines/front_instance_loop.h
     engines/front_method_class.h
+    engines/macro_back_writable.h
     engines/kepler_compute.cpp
     engines/kepler_compute.h
     engines/kepler_memory.cpp

@@ -298,6 +298,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | --- | --- |
 | `src/video_core/engines/front_instance_loop.h` | C-2 (ocarina-walk-design.md 38, 41.1): laço de instância na frente; não manda `draw.end` no laço nem `vertex_buffer.first/count` repetido; porte do Fritchii `bd27dc7` |
 | `src/video_core/engines/front_method_class.h` | CQ5 (docs/perf-ledger.md 9.2): a classe de cada método 3D (laço de instância; executável tratado fora do gerenciador de draws) numa tabela `constexpr` de um byte, lida por `FrontWrite` e `DrawManager::IsInstanceLoopMethod` |
+| `src/video_core/engines/macro_back_writable.h` | métodos 3D que uma macro na trás pode escrever |
 | `src/video_core/engines/front_sim_note.h` | MD: `NoteSent` classifica cada método 3D |
 | `src/video_core/engines/native_acquire_fences.h` | V1, V9 (speed-round.md): política `native_acquire_fences`, acquire nativo não satisfeito e canal suspenso; puro |
 

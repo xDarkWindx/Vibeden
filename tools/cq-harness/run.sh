@@ -7,7 +7,8 @@
 #  - src/tests/common/page_filtered_range_set.cpp against the REAL common/page_filtered_range_set.h and
 #    common/range_sets.inc (Boost.ICL): the page map against the plain range set;
 #  - src/tests/video_core/front_method_class.cpp against the REAL video_core/engines/front_method_class.h and
-#    maxwell_3d.h: the method class table against the frozen switches it replaced;
+#    maxwell_3d.h: the method class table against the frozen switches it replaced, and the back-writable methods of
+#    video_core/engines/macro_back_writable.h against the frozen executable switch;
 #  - src/tests/video_core/front_instance_loop.cpp (C-2, docs/ocarina-walk-design.md 38 and 41.1) against the REAL
 #    video_core/engines/front_instance_loop.h: random method streams with and without the instance loop writes the
 #    front leaves out, on a replica of the back's draw mode state machine;
