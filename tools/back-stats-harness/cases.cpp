@@ -1554,6 +1554,57 @@ TEST_CASE("BackStats levels: the buffer commands line (PD-2 E1) prints at every 
     NewGame("3");
 }
 
+TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every level while render_thread is not off, right "
+          "after the buffer commands line; taken every window, its owner checks kept",
+          "[back-stats][render-thread]") {
+    namespace RT = VideoCommon::RenderThread;
+    namespace BC = VideoCommon::BufferCommands;
+    NewGame("1");
+    // Off (the default): the window is taken, nothing is printed.
+    RT::stats.lent.store(7);
+    CHECK_FALSE(Has(Window(), "Render thread"));
+    CHECK(RT::stats.lent.load() == 0);
+    // Lent, one window of about ten seconds, with the buffer commands line before it.
+    BC::stats.mode = BC::Mode::Staged;
+    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Lent));
+    RT::stats.lent.store(20'000);
+    RT::stats.high_water.store(1);
+    std::vector<std::string> lines = Window();
+    const std::string line = Find(lines, "Render thread (PD-2 E2, draw-path-plan 29, render_thread=lent): ");
+    REQUIRE_FALSE(line.empty());
+    INFO(line);
+    CHECK(line.find('\n') == std::string::npos);
+    std::smatch rates; // the window is about ten seconds of the wall clock
+    REQUIRE(std::regex_search(line, rates, std::regex{"draws lent ([0-9]+)/s, posted 0/s, run in place 0/s;"}));
+    CHECK(std::abs(std::stoi(rates[1]) - 2'000) <= 4);
+    CHECK(Contains(line, "ring high-water 1 of 64"));
+    CHECK(Contains(line, "owner checks (must be 0, process): on E 0, on R 0, third thread 0, draws off R 0"));
+    { // Right after the buffer commands line.
+        size_t position = 0;
+        while (position < lines.size() && lines[position].rfind("Buffer commands (PD-2 E1,", 0) != 0) {
+            ++position;
+        }
+        REQUIRE(position + 1 < lines.size());
+        CHECK(lines[position + 1] == line);
+    }
+    CHECK(RT::stats.lent.load() == 0);
+    CHECK(RT::stats.high_water.load() == 0);
+    CHECK(Contains(Find(Window(), "Render thread"), "draws lent 0/s"));
+    // An owner check failed: kept across windows.
+    RT::stats.owner_third.store(3);
+    CHECK(Contains(Find(Window(), "Render thread"), "third thread 3"));
+    CHECK(Contains(Find(Window(), "Render thread"), "third thread 3"));
+    RT::stats.owner_third.store(0);
+    // Refused by draw_sides=parallel: the line says why.
+    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Off));
+    RT::stats.refused_parallel.store(true);
+    CHECK(Contains(Find(Window(), "Render thread"), "render_thread=off, refused with draw_sides=parallel: ran off"));
+    RT::stats.refused_parallel.store(false);
+    BC::stats = {};
+    CHECK_FALSE(Has(Window(), "Render thread"));
+    NewGame("3");
+}
+
 TEST_CASE("BackStats levels: the GPU waits by origin line follows the back thread waits, only with its group or level "
           "(draw-path-plan 13)",
           "[back-stats][gpu-waits]") {

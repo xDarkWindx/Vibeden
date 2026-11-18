@@ -16,6 +16,7 @@
 #include "video_core/back_stats_selection.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_commands.h"
+#include "video_core/render_thread.h"
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/health.h"
 #include "video_core/mesh_stats.h"
@@ -276,6 +277,14 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     if (const BufferCommands::Stats commands = BufferCommands::stats.Take();
         commands.mode != BufferCommands::Mode::Direct || commands.refused_parallel) {
         STATS_LINE(Perf, Basic, false, "{}", BufferCommands::FormatLine(commands, seconds));
+    }
+    // docs/draw-path-plan.md 29 (PD-2 E2, render_thread): the render thread and the hop of each lent draw. Relaxed counters
+    // of both threads, taken every window; printed at every level while the policy is not off (or was refused by
+    // draw_sides=parallel). Its owner checks are process totals: any at all is the alarm.
+    if (const RenderThread::Counters::Snapshot render = RenderThread::stats.Take();
+        render.mode != RenderThread::Mode::Off || render.refused_parallel) {
+        STATS_LINE(Perf, Basic, render.OwnerProblems() != 0, "{}",
+                   RenderThread::FormatLine(render, RenderThread::RingCapacity, ticks_per_us, seconds));
     }
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads

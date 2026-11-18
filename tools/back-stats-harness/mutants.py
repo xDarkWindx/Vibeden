@@ -107,8 +107,20 @@ MOB_LINE = ('BackStats levels: the macro_on_back line prints while a front state
             'memory read lines; escapes, demotions and verify differences are its alarm')
 BCM_LINE = ('BackStats levels: the buffer commands line (PD-2 E1) prints at every level while buffer_commands is not direct, '
             'right after the draw sides parallel line; taken every window')
+RTH_LINE = ('BackStats levels: the render thread line (PD-2 E2) prints at every level while render_thread is not off, right '
+            'after the buffer commands line; taken every window, its owner checks kept')
 VIDEO_MEMORY = 'BackStats levels: the basic video memory line says the device, the cache and the images of the window'
 MUTATIONS = [
+    # render_thread (video_core/render_thread.h): the line printed under off, silent when refused, its window not taken, in
+    # a level the default selection does not print, or its ring capacity wrong.
+    ('rth-line-when-off', 'render.mode != RenderThread::Mode::Off || render.refused_parallel', 'true', [RTH_LINE]),
+    ('rth-line-not-when-refused', 'render.mode != RenderThread::Mode::Off || render.refused_parallel',
+     'render.mode != RenderThread::Mode::Off', [RTH_LINE]),
+    ('rth-not-taken', 'const RenderThread::Counters::Snapshot render = RenderThread::stats.Take();',
+     'const RenderThread::Counters::Snapshot render = [] { auto s = RenderThread::stats.Take(); '
+     'RenderThread::stats.lent.store(s.lent); return s; }();', [RTH_LINE]),
+    ('rth-line-full', 'STATS_LINE(Perf, Basic, render.OwnerProblems() != 0, "{}",',
+     'STATS_LINE(Perf, Full, render.OwnerProblems() != 0, "{}",', [RTH_LINE]),
     # buffer_commands (video_core/buffer_commands.h): the line printed under direct, silent when refused, its window not
     # taken, or in a level the default selection does not print.
     ('bcm-line-when-direct', 'commands.mode != BufferCommands::Mode::Direct || commands.refused_parallel', 'true', [BCM_LINE]),
