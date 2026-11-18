@@ -742,7 +742,11 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     functions.vkGetInstanceProcAddr = dld.vkGetInstanceProcAddr;
     functions.vkGetDeviceProcAddr = dld.vkGetDeviceProcAddr;
 
-    VmaAllocatorCreateFlags flags = VMA_ALLOCATOR_CREATE_EXTERNALLY_SYNCHRONIZED_BIT;
+    // docs/draw-path-plan.md 29.9 (PD2-E4-B1): under render_thread=on E creates buffers and staging while the render thread
+    // creates images: VMA keeps its own locks then. Every other mode allocates from one thread at a time, as before.
+    VmaAllocatorCreateFlags flags = Core::Policy::Session().render_thread == Core::Policy::RenderThread::On
+                                        ? VmaAllocatorCreateFlags{0}
+                                        : VmaAllocatorCreateFlags{VMA_ALLOCATOR_CREATE_EXTERNALLY_SYNCHRONIZED_BIT};
     if (extensions.memory_budget) {
         flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
     }
