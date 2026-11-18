@@ -3386,6 +3386,11 @@ private:
     bool FrontTakeOver(VideoCommon::GpuSplit& split, FrontState& state, u32 method);
     /// The back reported a call that wrote outside its set: full drain, copy every register, demote the macro.
     void FrontHandleEscapes(VideoCommon::GpuSplit& split, FrontState& state);
+    /// verify: before a checked call (drain, compare what back-run calls wrote, take every register back).
+    void FrontVerifyBefore(VideoCommon::GpuSplit& split, FrontState& state);
+    /// verify: after a checked call (drain, dry run on the front over the same copies and words, compare).
+    void FrontVerifyAfter(VideoCommon::GpuSplit& split, FrontState& state, u32 start, std::span<const u32> writes,
+                          std::span<const u32> parameters);
     /// The back's side: runs the call queued by FrontRunOnBack at its place in the stream.
     static void RunOnBackThunk(const u64* payload);
     void RunOnBack(Core::System& system, BackMacroState& back, u32 start, bool verify, std::span<const u32> writes,

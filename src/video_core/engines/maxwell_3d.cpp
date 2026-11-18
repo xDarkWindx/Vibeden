@@ -1448,7 +1448,11 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
         }
         return false;
     }
-    const bool check = false;
+    // verify: one call in four is checked (FrontVerifyBefore and FrontVerifyAfter, two full drains).
+    const bool check = fs.on_back == MOB::Mode::Verify && (fs.verify_count++ % 4) == 0;
+    if (check) [[unlikely]] {
+        FrontVerifyBefore(split, fs);
+    }
     if (MOB::CodeCopyNeeded(back.valid, back.generation, engine.native_code_generation)) {
         // No queued call may run on the copy replaced here.
         if (fs.owner.LastEnd() != 0) {
@@ -1474,6 +1478,9 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
     // The registers the call may write are the back's from the end of its entry; shadow_ram_control is never
     // back-written, so the back runs it under the front's current control.
     fs.owner.MarkBack(plan.writes, static_cast<u32>(fs.control), split.CommandCapturePosition());
+    if (check) [[unlikely]] {
+        FrontVerifyAfter(split, fs, start, plan.writes, fs.parameters);
+    }
     fs.parameters.clear();
     // The back's call ends as CallMacroMethod on one thread: the sink consumed first, the deferred draw issued, the
     // failure flags cleared (RunOnBack).
@@ -1625,6 +1632,124 @@ void Maxwell3D::FrontHandleEscapes(VideoCommon::GpuSplit& split, FrontState& fs)
         LOG_ERROR(HW_GPU, "[MacroOnBack] {} escape(s) of macros demoted already: resynchronised by a full drain",
                   escapes);
     }
+}
+
+void Maxwell3D::FrontVerifyBefore(VideoCommon::GpuSplit& split, FrontState& fs) {
+    namespace MOB = VideoCommon::MacroOnBack;
+    namespace BackStats = VideoCommon::BackStats;
+    split.Drain(BackStats::DrainBackMacroVerify);
+    // The registers back-run calls wrote since the last check, whose copy the front took (or holds): equal to the back's,
+    // unless the front still has a newer word for them in the back's method sink.
+    std::vector<u32> sink_methods;
+    for (const auto& [method, value] : method_sink) {
+        sink_methods.push_back(method);
+    }
+    const auto in_sink = [&](u32 m) {
+        return std::find(sink_methods.begin(), sink_methods.end(), m) != sink_methods.end();
+    };
+    u32 first_method = 0;
+    u32 differences = 0;
+    for (const u32 m : fs.owner.Touched()) {
+        if (in_sink(m)) {
+            continue;
+        }
+        const bool reg_differs = fs.owner.RegisterUntil(m) == 0 && fs.regs[m] != regs.reg_array[m];
+        const bool shadow_differs = fs.owner.ShadowUntil(m) == 0 && fs.shadow[m] != shadow_state.reg_array[m];
+        if (reg_differs || shadow_differs) {
+            first_method = differences == 0 ? m : first_method;
+            ++differences;
+        }
+    }
+    if (differences != 0) [[unlikely]] {
+        BackStats::Add(BackStats::shared.macro_on_back.differences[static_cast<size_t>(MOB::Difference::View)], 1);
+        BackStats::shared.macro_on_back.differences_total.fetch_add(1, std::memory_order_relaxed);
+        static Common::LogBudget budget{8};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(HW_GPU, "[MacroOnBack] verify difference: {} register(s) back-run calls wrote differ between the "
+                              "front's copy and the back (first {:#x}: front {:#x}, back {:#x}); {} in this session",
+                      differences, first_method, fs.regs[first_method], regs.reg_array[first_method], note.total);
+        }
+    }
+    // Every copy the front's again, as it is now on the back: the checked call starts from exact copies.
+    fs.owner.ForEachOwned([&](u32 m, u64 reg_until, u64 shadow_until) {
+        if (reg_until != 0) {
+            fs.regs[m] = regs.reg_array[m];
+        }
+        if (shadow_until != 0) {
+            fs.shadow[m] = shadow_state.reg_array[m];
+        }
+    });
+    fs.owner.Forget();
+    fs.owner.ClearTouched();
+}
+
+void Maxwell3D::FrontVerifyAfter(VideoCommon::GpuSplit& split, FrontState& fs, u32 start, std::span<const u32> writes,
+                                 std::span<const u32> parameters) {
+    namespace MOB = VideoCommon::MacroOnBack;
+    namespace BackStats = VideoCommon::BackStats;
+    split.Drain(BackStats::DrainBackMacroVerify);
+    BackMacroState& back = *back_macros;
+    auto& engine = GetNativeMacroEngine();
+    // The dry run: the front's own code, executor and copies (as before the call: the front changed none since), and
+    // the drained read of the same words. The back ran the call and nothing after it, and the call writes no guest
+    // memory (macro_back_writable.h), so the words are those the back read.
+    const auto control = static_cast<u32>(fs.control);
+    MOB::DryRun dry{fs.regs, fs.shadow, control};
+    const auto read = [&dry](u32 address) { return dry.Read(address); };
+    const auto emit = [&dry](u32 address, u32 value) {
+        if (address >= MacroRegistersStart) {
+            return false;
+        }
+        dry.Write(address, value);
+        return true;
+    };
+    const TuringMacroInterpreter::MemoryRead memory_read = [&](u64 address, std::span<u32> words) {
+        // The back is drained: the front may flush (as MacroReadMd::AnswerRead's drained arm).
+        if (!words.empty() && (address & 3) == 0 && memory_manager.IsFullyMappedRange(address, words.size_bytes())) {
+            const u64 first = address & ~u64{0xfff};
+            const u64 last = (address + words.size_bytes() + 0xfff) & ~u64{0xfff};
+            memory_manager.FlushRegion(first, last - first);
+        }
+        const bool ok = ReadMacroMemory(address, words);
+        if (ok) {
+            dry.words.insert(dry.words.end(), words.begin(), words.end());
+        }
+        return ok;
+    };
+    const auto result = [&] {
+#ifdef ARCHITECTURE_x86_64
+        if (engine.native_jit && engine.native_jit->Prepare(engine.native_code, engine.native_code_generation)) {
+            return engine.native_jit->Execute(start, parameters, std::span<u32>{native_interpreter.dram}, read,
+                                              emit, memory_read);
+        }
+#endif
+        return native_interpreter.ExecuteDecoded(engine.native_decoded_code, start, parameters, read, emit,
+                                                 memory_read);
+    }();
+    const auto difference = MOB::CompareCall(
+        back.record, result.success, dry, writes, control, [this](u32 m) { return regs.reg_array[m]; },
+        [this](u32 m) { return shadow_state.reg_array[m]; });
+    if (BackStats::Enabled()) {
+        BackStats::Add(BackStats::shared.macro_on_back.checks, 1);
+    }
+    if (difference != MOB::Difference::None) [[unlikely]] {
+        BackStats::Add(BackStats::shared.macro_on_back.differences[static_cast<size_t>(difference)], 1);
+        BackStats::shared.macro_on_back.differences_total.fetch_add(1, std::memory_order_relaxed);
+        static Common::LogBudget budget{8};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(HW_GPU, "[MacroOnBack] verify difference: macro at {:#x} (code generation {}): {} (back: {} words "
+                              "read, {} writes, {}; front dry run: {} words, {} writes, {}); {} in this session",
+                      start, back.generation, MOB::DifferenceName(difference), back.record.words.size(),
+                      back.record.writes.size(), back.record.success ? "ran" : "failed", dry.words.size(),
+                      dry.writes.size(), result.success ? "ran" : "failed", note.total);
+        }
+    }
+    // The back is idle: take every register the call wrote.
+    for (const u32 m : writes) {
+        fs.regs[m] = regs.reg_array[m];
+        fs.shadow[m] = shadow_state.reg_array[m];
+    }
+    fs.owner.Forget();
 }
 
 } // namespace Tegra::Engines
