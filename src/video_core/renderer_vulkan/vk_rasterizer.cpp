@@ -1512,8 +1512,12 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
 void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number) {
     // Only with nothing posted after this packet (their stamped ticks would complete before their commands are recorded)
     // and E not preparing one (the gate); otherwise held, counted, and a later packet or a catch-up entry submits.
+    // A held draw is still counted in draw_counter (R owns it while it plays; E reads it only after a catch-up): the idle
+    // flush (FlushCommands) and the batched one submit what it recorded. Uncounted, the last draw before E went idle could
+    // stay recorded and unsent with the counter at zero.
     if (!submit_gate.TryBeginSubmit()) {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.flushes_held, 1);
+        ++draw_counter;
         return;
     }
     if (render_thread->PostedPublished() == number) {
@@ -1522,6 +1526,7 @@ void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number) {
         FlushWork();
     } else {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.flushes_held, 1);
+        ++draw_counter;
     }
     submit_gate.EndSubmit();
 }
