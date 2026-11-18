@@ -805,6 +805,10 @@ TEST_CASE("render thread startup: before the first post completion is the device
     CHECK_FALSE(ticks.Free(3, complete)); // not completed yet
     completed = 3;
     CHECK(ticks.Free(3, complete)); // unarmed: the device's answer
+    // A catch-up entry before the first post (WaitForIdle at startup) must not arm the cap.
+    ticks.Advance(4);
+    CHECK(ticks.Cap() == 0);
+    CHECK(ticks.Free(3, complete));
     // E's first post: caught up, before its stamps, the open tick 5 arms the cap.
     ticks.Arm(5);
     CHECK(ticks.Cap() == 5);
@@ -812,4 +816,6 @@ TEST_CASE("render thread startup: before the first post completion is the device
     completed = 5;
     CHECK(ticks.Free(4, complete));
     CHECK_FALSE(ticks.Free(5, complete)); // stamped in the arming tick: waits for a later cap
+    ticks.Advance(7); // armed: a catch-up moves it
+    CHECK(ticks.Cap() == 7);
 }

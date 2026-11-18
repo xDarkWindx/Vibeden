@@ -715,6 +715,14 @@ public:
     void Arm(std::uint64_t current) {
         Publish(current);
     }
+    /// A caught-up moment that is not E's first post (a catch-up entry, a wait's progress hook): moves an armed cap and
+    /// leaves an unarmed one alone. Before the first post nothing is stamped for the render thread, and a cap published
+    /// at startup would make every completion wait for a tick that is still open.
+    void Advance(std::uint64_t current) {
+        if (Cap() != 0) {
+            Publish(current);
+        }
+    }
     /// E: whether a tick it stamped is complete. `complete(tick)` is the device's own answer.
     template <class Complete>
     [[nodiscard]] bool Free(std::uint64_t tick, Complete&& complete) const {

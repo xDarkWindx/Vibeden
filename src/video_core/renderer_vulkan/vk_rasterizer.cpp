@@ -613,8 +613,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                     [](void* channel) { return static_cast<RT::Channel<>*>(channel)->WaitForAllPosted(); },
                     std::memory_order_release);
                 buffer_cache.runtime.StartPosting();
-                // PD2-E4-B3: completion is capped at the last caught-up tick (published below and at every catch-up).
-                capped_ticks.Publish(scheduler.CurrentTick());
+                // PD2-E4-B3: completion is capped at the last caught-up tick once E's first post arms the cap (TryPostDraw);
+                // nothing is published here: an armed cap at startup holds every completion behind the open tick.
                 scheduler.SetCappedTicks(
                     &capped_ticks,
                     [](void* self) { static_cast<RasterizerVulkan*>(self)->ProgressCap(); },
@@ -1157,7 +1157,7 @@ void RasterizerVulkan::CatchUpRender() {
         // PD2-E4-B3: a caught-up moment: every stamp E made so far was recorded in a tick <= the open one.
         Scheduler::MarkCappedThread();
         if (!submit_gate.Preparing()) {
-            capped_ticks.Publish(scheduler.CurrentTick());
+            capped_ticks.Advance(scheduler.CurrentTick());
         }
     } else if (render_view) [[unlikely]] {
         render_view->resync = true;
@@ -1219,7 +1219,7 @@ void RasterizerVulkan::ProgressCap() {
         // stamp is recorded: the open tick is a cap. Before the replay (PrepareCounter's Finish) it is not (RenderCap).
         if (VideoCommon::RenderThread::RenderCap::MayPublish(
                 submit_gate.Preparing(), render_thread->PostedPublished() == render_thread->PlayingNumber())) {
-            capped_ticks.Publish(scheduler.CurrentTick());
+            capped_ticks.Advance(scheduler.CurrentTick());
             return;
         }
     } else if (render_thread->OnLender()) {
