@@ -13,8 +13,8 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
 | perfil de CPU sem estatísticas | `encerrado`: o guardado de 12/11 responde (6) | 6 |
 | escritas de registrador (ST-1) | `parado`: o corte feito não rendeu; espera o perfil | 5, passo 3 |
 | esperas da placa e custo do `cut` | LW-1 e `auto` no `dev`; o `auto` mede errado (15.62, pendência); **o próximo é C-3**, o acquire sem dreno (`ocarina-walk-design.md` 40) | 5, passo 4 |
-| revisão em lote | MD-B1 virou deixa MD-D2; PD-2 E1–E3 `aprovado`; E4 `bloqueado` após os segundos deltas | `draw-path-plan.md` 29.11 |
-| PD-2 (thread de render) | E1 a E4 no `dev`, padrão `off`; a rodada com `render_thread=on` aguarda B2, B3 e B5 | `draw-path-plan.md` 29.11 |
+| revisão em lote | MD-B1 virou deixa MD-D2; PD-2 E1–E3 `aprovado`; E4 `bloqueado` após os terceiros deltas | `draw-path-plan.md` 29.13 |
+| PD-2 (thread de render) | E1 a E4 no `dev`, padrão `off`; a rodada com `render_thread=on` aguarda B2, B3 e B5 | `draw-path-plan.md` 29.13 |
 
 ## 0. Estado e decisão de 2026-11-17 (revisão pedida pelo usuário, feita nos logs e no código)
 
@@ -323,9 +323,9 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-**Pode rodar já (não depende da E4), com `EDEN_BACK_THREAD_STATS=1`:** (a) Zelda na sacada, 60 s parado, com `EDEN_POLICY=acquire_answer=verify`: confere a regra relaxada do acquire (`wrong` e `unlanded` têm de dar 0; não mede velocidade); (b) Zelda na sacada com `EDEN_POLICY=acquire_answer=noted`: mede o ganho; (c) FE na praça com `acquire_answer=verify` (`draw-path-plan.md` 30).
+**C-3 após C3-B1 e C3-B2 (`draw-path-plan.md` 30.1), com `EDEN_BACK_THREAD_STATS=1`.** (a) Zelda na sacada, 60 s parado, com `EDEN_POLICY=acquire_answer=verify`: confere a regra relaxada do acquire (`wrong` e `unlanded` têm de dar 0; não mede velocidade); (b) Zelda na sacada com `EDEN_POLICY=acquire_answer=noted`: mede o ganho; (c) FE na praça com `acquire_answer=verify` (`draw-path-plan.md` 30).
 
-**Rodada da E4 (terceiros deltas no `dev`, `draw-path-plan.md` 29.12; parecer pedido, a partida não precisa esperá-lo)**, com `EDEN_BACK_THREAD_STATS=1`. Os alarmes "E waited for R holding a cache lock" e "waits that could not move the cap" têm de dar 0.
+**Rodada da E4 após B2, B3 e B5 (`draw-path-plan.md` 29.13)**, com `EDEN_BACK_THREAD_STATS=1`. Os alarmes "E waited for R holding a cache lock" e "waits that could not move the cap" têm de dar 0.
 (1) Zelda na sacada com `EDEN_POLICY=render_thread=on`: mede o ganho e mostra se a imagem sai certa; (2) Zelda na
 sacada com `EDEN_POLICY=render_thread=verify`: conferência da visão (não mede velocidade); (3) FE na praça com
 `render_thread=on`: imagem e quanto fica emprestado; (4) se der, um perfil de CPU do Zelda com `on`. O "antes" é o

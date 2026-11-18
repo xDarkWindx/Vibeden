@@ -25,8 +25,8 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado`; **PD-2 E1–E3 `aprovado`; E4 `bloqueado` por B2, B3 e B5 (29.11); padrão `off`** | 24, 26, 29, 29.10–29.11 |
-| C-3 | acquire respondido sem dreno e corte das listas estreitado | `encerrado` (24 de 2.460 acquires/s); delta `aprovado`, probe retirado | 27, 27.1, 28.4 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado`; **PD-2 E1–E3 `aprovado`; E4 `bloqueado` por B2, B3 e B5 (29.13); padrão `off`** | 24, 26, 29, 29.12–29.13 |
+| C-3 | acquire respondido sem dreno e corte das listas estreitado | caminho exato `encerrado` (24 de 2.460 acquires/s); relaxado `bloqueado` por C3-B1/B2, padrão `drain` | 27.1, 28.4, 30–30.1 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
 
@@ -544,28 +544,6 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
   visão enquanto a render a atualiza; busca de pipeline em dobro no draw que acaba emprestado.
 
 
-### 29.8 Deltas de PD2-E4-B1 a B5 e PD2-E1-D2 (planejador, 2026-11-18; `1714f891`..`003e4524`; não compilou no MSVC nem rodou em jogo)
-
-- **B1 (`1714f891`):** com `on`, o pool de staging toma o próprio mutex em `Request`, `FreeDeferred` e `TickFrame`
-  (`SharedGuard`; nos outros modos, um teste de bool). O relatório de estatística roda na trás, dona dos contadores.
-- **B2 (`516c4960`):** draw postado não roda `gpu.TickWork` na render; a trás roda depois de postar, sem trava. A
-  render não toma a trava do cache de buffers em draw postado. Pedidos de sync têm um servidor por vez
-  (`ExclusiveServer`), conclusões na ordem da fila. O travamento em si não tem teste direto; a ordem tem.
-- **B3 (`64574a52`):** o envio periódico da render fica no fim de `PlayDraw`, depois do replay e da gravação, só
-  quando nada foi postado depois; `SubmitGate` o separa da preparação da trás. **Deixa contada:** a trás chegando
-  ao scheduler dentro da própria metade ("E at the scheduler while preparing"). `PacketTicks` segue não ligado.
-- **B4 (`dae59b55`):** os comandos de um slot têm geração (`SlotCommands`): o reúso limpa, a render só recebe os do
-  próprio pacote. A falha na render vira contador atômico; quem escreve `native_execution_failed` é a trás.
-- **B5 (`9f55d006`):** pools TIC/TSC guardados por página de dispositivo (alias é a mesma página), marcas que não
-  saem, remarcadas a cada troca de pool e depois de `UnmapMemory`/`ModifyGPUMemory`; TSC com o limite do TIC sob
-  `ViaHeaderBinding`. **Deixa contada:** página de pool não mapeada na hora da marca ("pool pages unmapped when
-  guarded"); mitigação em `plan.md` 4.
-- **PD2-E1-D2 (`003e4524`):** `Stager::End` fecha o escopo antes do replay. **PD2-E4-D1 não feito** (busca de
-  pipeline em dobro no draw emprestado; medir na rodada).
-- **Rodou:** frame-stats 352 ×3 (TSan: 200 mil pedidos concorrentes ao pool, dois servidores de sync, portão de
-  envio), back-stats 34 ×6; 10 mutantes novos mortos; msvc-check 0 achados, também com `--all-lines` em 5 unidades.
-  **Não rodou:** build real, jogo, policy (não tocado); os intercalamentos de B2, B3 e B5 em código não puro.
-
 ### 29.10 Segundos deltas de PD2-E4-B1, B2, B3 e B5: regra estrutural por item (planejador, 2026-11-18; `e281c588`..`52ccd8dc`; não compilou no MSVC nem rodou em jogo)
 
 - **B2 (`e281c588`):** a trás não espera a render dentro da própria metade (onde segura `buffer_cache.mutex`):
@@ -584,48 +562,6 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 - **Rodou:** frame-stats 355 ×3 (TSan), back-stats 34 ×6; 13 mutantes mortos; msvc-check 0 achados, também com
   `--all-lines` em 7 unidades. **Não rodou:** build real, jogo; as regras de posição no código (nada de espera na
   metade, tabela de donos, espera limitada da trás) não têm teste direto: o alarme cobre a primeira numa partida.
-
-### 29.11 Parecer dos segundos deltas de E4 sobre `05376485` (revisor, 2026-11-18)
-
-**Veredito:** bloqueado. [B] abertos: PD2-E4-B2, B3 e B5. B1 fechado.
-
-- **PD2-E4-B1 fechado:** `TryPostDraw` empresta quads, quad strips e índices de 8 bits que o dispositivo não
-  lê diretamente. Isso cobre `QuadIndexedPass`, a tabela de quads e `Uint8Pass`, que podiam alcançar a fila
-  de descritores de compute em E durante um upload de R. O VMA usa a própria sincronização sob `on`, e a
-  fila de descritores de draw alcança R antes do estouro. Esse fechamento cobre a propriedade dos objetos.
-- **[B] PD2-E4-B2:** a regra deixa uma espera da mesma família fora da própria metade. Depois de postar,
-  `TryPostDraw` encerra `prepare` e chama `FlushStorageWrites` sob `buffer_cache.mutex`
-  (`vk_rasterizer.cpp:1417`, `:1423`). Para armazenamento agrupado gravável com fallback de cópia,
-  `FlushStorageWrites` chama `PreCopyBarrier → Scheduler::Record → GateOnEngine` (`vk_buffer_cache.cpp:949`,
-  `:257`). E espera R com o mutex. R pode precisar do mesmo mutex no dreno de queries via
-  `PrepareCounter → Drain → SignalFence → ShouldFlush`, como em 29.9. O alarme consulta `Preparing()` e
-  fica em zero nessa espera. A passagem de `ExclusiveServer` relê a fila após liberar o servidor e fecha
-  o pedido perdido de 29.9 na saída normal. **Fecha quando:** qualquer espera por R, inclusive o scatter,
-  ocorre sem a trava de buffers. O alarme deve observar a trava real. Cubra scatter com dreno de query pendente.
-- **[B] PD2-E4-B3:** o teto protege contra reúso prematuro. A espera sob pressão pode ficar sem progresso
-  mesmo com R em dia. `MultiRangeBufferCache::Get` pode chamar `RetireEntry` dentro da metade E. Com a fila
-  de retirados no limite, `RetireEntry` repete `Wait(oldest)` e `DrainRetired` (`vk_multi_range_buffer.cpp:171`,
-  `:248`). Se `oldest == Cap()`, `Wait` pode concluir o tick na GPU e `CappedTicks::Free` ainda exige `tick < Cap()`
-  e `CatchUpRender` não publica novo teto enquanto `Preparing()` está ativo (`render_thread.h:626`,
-  `vk_rasterizer.cpp:1158`, `vk_scheduler.h:273`). A sonda confirmou três esperas completas sem liberar a
-  retirada. **Fecha quando:** devolver de `Wait` garante progresso ao consumidor do teto. A saída por dreno
-  ou empréstimo precisa acontecer antes de entrar na metade com trava. Cubra pressão de retirados com tick no teto.
-- **[B] PD2-E4-B5:** a geração elimina a escrita compartilhada na chave e detecta remaps concluídos antes da
-  marcação. A regra ainda deixa um remap da mesma família passar entre `RefreshPools` e a consulta das páginas
-  da escrita em `GuardStreamWrite` (`vk_rasterizer.cpp:1247`, `:1254`). Um remap move um pool retido de A para B
-  após a atualização e antes de E escrever por um alias já mapeado para B. `Mapped → Mapped` pode dispensar
-  `ModifyGPUMemory` (`memory_manager.cpp:145`). R tem um pacote pendente que lê o
-  pool pelo endereço virtual. A marca ainda cobre A, sem `pool_unmapped` ou `pools dropped` para esse caso.
-  A sonda com `MapGeneration`, `PoolSet` e `Marks` confirmou a falta da marca e sua recuperação na próxima
-  atualização. **Fecha quando:** a tradução que decide a guarda fica estável até a escrita ou E drena R antes de escrever. Cubra o remap nesse intervalo com alias de B já mapeado.
-- **[D] PD2-E4-D1, mantida:** medir a segunda busca de pipeline na rodada do lote. As deixas de pools não mapeados
-  ou expulsos seguem contadas. Alinhar a linha do plano com o relatório atual: o contador geral de E no scheduler
-  durante preparação foi substituído pelo alarme de espera sob trava.
-- **Fora do diff:** nada com efeito independente no veredito.
-
-**Rodou:** leitura dos quatro deltas e seus chamadores. Duas sondas C++ em uma execução usaram os helpers reais
-com finalização de GPU e tradução de páginas simuladas. **Não rodou:** suítes e mutantes de 29.10 já registrados,
-build MSVC, Vulkan e jogo. A rodada com `render_thread=on` aguarda os deltas.
 
 ### 30. C-3 relaxado: `acquire_answer`, o acquire respondido sem o dreno como no Lichii (planejador, 2026-11-18; `c161a331`..`afbfabb6`; porte próprio do xLichx `9c9a1dfa`; padrão `drain`; não rodou em jogo)
 
@@ -648,6 +584,32 @@ build MSVC, Vulkan e jogo. A rodada com `render_thread=on` aguarda os deltas.
   achados com `--all-lines`. **Não rodou:** `command-list-harness` (já quebrado no `dev`; `puller.cpp` só passou
   pelo msvc-check), build real, jogo.
 
+### 30.1 Parecer do C-3 relaxado sobre `1b08f48a` (revisor, 2026-11-18)
+
+**Veredito:** bloqueado. [B] abertos: C3-B1 e C3-B2.
+
+- **[B] C3-B1:** o contador e o `verify` não bastam para a leitura concorrente. `DecideWithoutDrain` chama
+  `ReadWordWithoutCaches` antes do dreno nos dois modos (`puller.cpp:122`, `:157`, `:474`). O `atomic_ref`
+  protege apenas a leitura. Um release QMD na trás pode publicar a mesma palavra sem passar pelas notas da
+  frente (`kepler_compute.cpp:176`, `query_cache.h:254`). A publicação usa `memcpy` e a carga não compartilha
+  sua sincronização. O teste de página escrita pela GPU cobre escritas do buffer cache. Essa publicação ocorre fora dele. A leitura de
+  um valor antigo e a suposição de monotonicidade podem ser relaxadas. Uma corrida de dados C++ viola
+  `AGENTS.md` 5.2, inclusive em `verify`, que só compara depois. **Fecha quando:** a frente lê apenas bytes
+  com publicação compatível ou drena antes desse acesso. Cubra QMD pendente nas duas políticas.
+- **[B] C3-B2:** uma nota pode afirmar uma liberação em outro endereço de dispositivo. `OnBack` enfileira
+  o endereço virtual, e `NoteReleaseForAcquires` traduz no momento da nota (`puller.cpp:85`, `:449`).
+  `CounterReport` traduz de novo quando executa (`query_cache.h:290`). Se o VA da liberação passar de A para B
+  nesse intervalo, um acquire feito por alias de A ainda acha a nota e `noted` retorna atendido. Esperar a
+  posição da fila só confirma que o release para B foi executado. A sonda com `ReleaseNotes` e `Decide`
+  confirmou o aceite nesse modelo de remap. **Fecha quando:** a nota só autoriza o acquire se a tradução usada
+  pelo release for válida para ele, com teste de alias da página antiga após remap e controle sem remap.
+- **[D] C3-D1:** o limite de 1 ms e os contadores continuam úteis para medir atraso e mudanças do valor em jogo
+  após fechar a fronteira de memória. O padrão `drain` e o opt-in estão registrados.
+- **Fora do diff:** o `command-list-harness` já consta quebrado no relato de 30.
+
+**Rodou:** leitura dos quatro commits, chamadores e casos registrados. Uma sonda C++, com tradução simulada.
+**Não rodou:** suítes e mutantes já relatados, MSVC, Vulkan e jogo. As rodadas de `verify` e `noted` aguardam os deltas.
+
 ### 29.12 Terceiros deltas de PD2-E4-B2, B3 e B5 (planejador, 2026-11-18; `bdb8e41d`, `a9e531e3`; não compilou no MSVC nem rodou em jogo)
 
 - **B2 (`bdb8e41d`):** `CacheLockMark` segue cada trava de cache de `vk_rasterizer.cpp` (48 pontos) e toda espera
@@ -666,3 +628,35 @@ build MSVC, Vulkan e jogo. A rodada com `render_thread=on` aguarda os deltas.
 - **Rodou:** frame-stats 367 ×3 (TSan), back-stats 35; 3 mutantes novos mortos; msvc-check 0 achados, também com
   `--all-lines` em 5 unidades. **Não rodou:** build real, jogo.
 
+### 29.13 Parecer dos terceiros deltas de E4 sobre `1b08f48a` (revisor, 2026-11-18)
+
+**Veredito:** bloqueado. [B] abertos: PD2-E4-B2, B3 e B5.
+
+- **[B] PD2-E4-B2:** o scatter agora alcança R fora da trava e o alarme acompanha o mutex. A regra ainda não
+  cobre a sincronização do próprio buffer. Em precisão `Accurate`, `FindBuffer` chama `SynchronizeBufferWrites`
+  para um buffer existente (`buffer_cache.h:2309`). A metade E usa esse caminho ao preparar segmentos de storage
+  (`buffer_cache.h:1432`) sob `buffer_cache.mutex`. Se o tick ocupado chegar ao teto, `Scheduler::Wait` chama
+  `ProgressCap → CatchUpRender`. Se R estiver no dreno de queries, ele precisa do mesmo mutex. O marcador registra
+  a espera. A chamada continua até a espera bloqueante. **Fecha quando:** a sincronização de buffer em `Accurate` chega à espera sem o
+  mutex ou o draw é emprestado antes de tomá-lo. Cubra buffer com escrita pendente e R no dreno de queries.
+- **[B] PD2-E4-B3:** adiar a retirada sob pressão elimina o laço anterior. A regra nova ainda publica um teto
+  cedo demais: `ProgressCap` toma `PostedPublished() == PlayingNumber()` como prova de empréstimo
+  (`vk_rasterizer.cpp:1216`). A mesma igualdade vale no último draw postado. `PlayDraw` chama
+  `PrepareCounter` antes do replay. Sob pressão, `PrepareCounter` chama `Finish`, que submete e chama `Wait`
+  (`vk_query_cache.cpp:237`, `vk_scheduler.cpp:84`). `ProgressCap` pode publicar o tick aberto seguinte e `Wait`
+  submetê-lo antes do replay. A sonda com `CappedTicks` liberou o tick antigo nessa ordem. **Fecha quando:**
+  R só publica tendo concluído os comandos que usam todos os ticks cobertos. Distinga pacote emprestado do
+  último postado e cubra `Finish` no último postado antes do replay.
+- **[B] PD2-E4-B5:** a janela depois da segunda leitura pode ficar como **[D] PD2-E4-D3**, resíduo declarado da
+  política opcional. O contador atual só observa remaps durante a checagem. Há um erro independente na checagem:
+  `MapGeneration` começa em 1 e soma um na entrada e um na saída (`map_generation.h:35`, `:63`). `GuardStable`
+  aceita somente pares (`render_pages.h:104`). Assim, uma geração estável ímpar drena a cada guarda, e um remap
+  em andamento pode passar como estável. A sonda com os dois helpers reais confirmou as duas direções.
+  **Fecha quando:** a guarda reconhece estado estável conforme o produtor da geração. Cubra valores lidos de
+  `MapGeneration` antes, dentro e depois do remap. A evidência de B5 não se reduz à janela declarada.
+- **[D] PD2-E4-D1, mantida:** medir a segunda busca de pipeline na rodada do lote.
+- **Fora do diff:** nada com efeito independente no veredito.
+
+**Rodou:** leitura dos dois deltas e seus chamadores. Duas sondas C++ em uma execução, com helpers reais e
+submissão simulada. **Não rodou:** suítes e mutantes já registrados, build MSVC, Vulkan e jogo. A rodada
+com `render_thread=on` aguarda os bloqueios.
