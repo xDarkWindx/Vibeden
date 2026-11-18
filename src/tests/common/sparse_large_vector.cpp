@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The region bookkeeping of the Windows fault handler of SparseLargeVector (game-notes.md G1, round 6) and the zeroing
+// The region bookkeeping and page decision (StepFor) of the Windows fault handler of SparseLargeVector (game-notes.md G1) and the zeroing
 // of ZeroRegion. The handler itself and the decommit it no longer does only exist on Windows; what runs here is the
 // pure region logic it uses and the values ZeroRegion leaves.
 
@@ -53,4 +53,24 @@ TEST_CASE("ZeroRegion zeroes exactly its range, whole pages included", "[sparse-
     // The zeroed pages stay usable for the next mapping.
     vector.Set(per_page + 7, 99);
     REQUIRE(vector[per_page + 7] == 99);
+}
+
+TEST_CASE("A read request never downgrades a committed read-write page", "[sparse-large-vector]") {
+    // committed, reserved, readable, writable, write
+    REQUIRE(StepFor(true, false, true, true, false) == PageStep::Keep);
+    REQUIRE(StepFor(true, false, true, true, true) == PageStep::Keep);
+}
+
+TEST_CASE("The page step table of the fault handler", "[sparse-large-vector]") {
+    // A read-only committed page is upgraded by a write, kept by a read.
+    REQUIRE(StepFor(true, false, true, false, true) == PageStep::Protect);
+    REQUIRE(StepFor(true, false, true, false, false) == PageStep::Keep);
+    // A committed page with no access is protected for either request.
+    REQUIRE(StepFor(true, false, false, false, false) == PageStep::Protect);
+    REQUIRE(StepFor(true, false, false, false, true) == PageStep::Protect);
+    // Reserved pages commit, anything else is refused.
+    REQUIRE(StepFor(false, true, false, false, false) == PageStep::Commit);
+    REQUIRE(StepFor(false, true, false, false, true) == PageStep::Commit);
+    REQUIRE(StepFor(false, false, false, false, false) == PageStep::Refuse);
+    REQUIRE(StepFor(false, false, false, false, true) == PageStep::Refuse);
 }

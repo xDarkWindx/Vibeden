@@ -53,6 +53,17 @@ using Pages = std::pair<u64, u64>;
 [[nodiscard]] constexpr bool StartsAt(const Pages& region, u64 base, u64 page_bits) noexcept {
     return region.first == base >> page_bits;
 }
+/// What the fault handler does to a page it was asked to make readable (or writable). The page the handler touches for
+/// a read near a page end is the neighbour, which may already be committed read-write: it must be left alone, or the
+/// next Set/ZeroRegion writes to a read-only page (game-notes.md G1.5, G1-B2).
+enum class PageStep { Keep, Protect, Commit, Refuse };
+[[nodiscard]] constexpr PageStep StepFor(bool committed, bool reserved, bool readable, bool writable,
+                                         bool write) noexcept {
+    if (committed) {
+        return (write ? writable : readable) ? PageStep::Keep : PageStep::Protect;
+    }
+    return reserved ? PageStep::Commit : PageStep::Refuse;
+}
 } // namespace SparseVectorRegion
 
 /// A large page-aligned buffer that has optimized memory usage for zero-writes.

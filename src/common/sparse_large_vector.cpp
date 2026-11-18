@@ -82,17 +82,29 @@ bool CommitVectorPage(uintptr_t addr, bool write) noexcept {
     auto res = VirtualQuery(reinterpret_cast<void*>(addr), &info, sizeof(info));
     if (res == 0) {
         LOG_CRITICAL(HW_Memory, "Failed to query large buffer region at {:#x} with error {}, will try committing anyway", addr, GetLastError());
-    } else if (info.State == MEM_COMMIT) {
-        DWORD old_protect {};
-        auto perm = write ? PAGE_READWRITE : PAGE_READONLY;
-        if (!VirtualProtect(reinterpret_cast<void*>(addr), HostPageSize, perm, &old_protect)) {
-            LOG_ERROR(HW_Memory, "Failed to change permissions of large buffer region at {:#x}, error {}", addr, GetLastError());
-            return false;
+    } else {
+        // The step comes from SparseVectorRegion::StepFor: a read never downgrades a page that is already read-write
+        // (game-notes.md G1.5, G1-B2).
+        const bool readable = info.Protect == PAGE_READONLY || info.Protect == PAGE_READWRITE;
+        switch (SparseVectorRegion::StepFor(info.State == MEM_COMMIT, info.State == MEM_RESERVE, readable,
+                                            info.Protect == PAGE_READWRITE, write)) {
+        case SparseVectorRegion::PageStep::Keep:
+            return true;
+        case SparseVectorRegion::PageStep::Protect: {
+            DWORD old_protect {};
+            auto perm = write ? PAGE_READWRITE : PAGE_READONLY;
+            if (!VirtualProtect(reinterpret_cast<void*>(addr), HostPageSize, perm, &old_protect)) {
+                LOG_ERROR(HW_Memory, "Failed to change permissions of large buffer region at {:#x}, error {}", addr, GetLastError());
+                return false;
+            }
+            return true;
         }
-        return true;
-    } else if (info.State != MEM_RESERVE) {
-        LOG_ERROR(HW_Memory, "Tried to commit an unreserved large buffer region at {:#x} that is not mapped (state {:#x})", addr, info.State);
-        return false;
+        case SparseVectorRegion::PageStep::Refuse:
+            LOG_ERROR(HW_Memory, "Tried to commit an unreserved large buffer region at {:#x} that is not mapped (state {:#x})", addr, info.State);
+            return false;
+        case SparseVectorRegion::PageStep::Commit:
+            break;
+        }
     }
 
     auto perm = write ? PAGE_READWRITE : PAGE_READONLY;
