@@ -112,6 +112,10 @@ public:
 
     void CounterReport(GPUVAddr addr, QueryType counter_type, QueryPropertiesFlags flags,
                        u32 payload, u32 subreport);
+    /// CounterReport at a device address the caller already translated (docs/draw-path-plan.md 30.3, C3-B2: a puller
+    /// release bound to the translation the split's front used for its note).
+    void CounterReportAt(DAddr cpu_addr, QueryType counter_type, QueryPropertiesFlags flags, u32 payload,
+                         u32 subreport);
 
     void NotifyWFI();
 

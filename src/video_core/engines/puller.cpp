@@ -80,21 +80,57 @@ void NoteSemaphoreWrite(DmaPusher& dma_pusher, GPUVAddr address, size_t bytes) {
     }
 }
 
-// docs/draw-path-plan.md 27 (C-3 relaxed): a puller release of `bytes` bytes of `payload` just sent; the front's notes
-// keep it by device word (GpuSplit::NoteRelease). Nothing without the notes (acquire_answer=drain, split stopped).
-void NoteReleaseForAcquires(DmaPusher& dma_pusher, GPUVAddr address, u32 payload, u64 bytes) {
+// docs/draw-path-plan.md 27 (C-3 relaxed) and 30.3 (C3-B2): a puller release the front's notes will keep by device word,
+// bound to the device address the front translates it to here, before it is sent: the back publishes it there
+// (PublishRelease), so the word a note names is the word the release writes even if the page table changes before the
+// back runs it. Nothing bound without the notes (acquire_answer=drain, split stopped): the back translates as before.
+struct BoundRelease {
+    AcquireAnswer::ReleaseTarget target;
+    AcquireAnswer::Translation translation;
+};
+BoundRelease BindReleaseForAcquires(DmaPusher& dma_pusher, GPUVAddr address) {
     auto& split = VideoCommon::GpuSplit::Get();
     if (split.ReleaseNotes() == nullptr || !split.Active()) [[likely]] {
-        return;
+        return {};
     }
-    // C3-B2: the generation is read before the table (map_generation.h reader protocol); the back translates the
-    // address again when it runs the release, so the note holds only while this generation does.
+    // The generation is read before the table (map_generation.h reader protocol).
     const AcquireAnswer::Translation translation{dma_pusher.memory_manager.GetID(),
                                                  dma_pusher.memory_manager.CommandMapGeneration()};
-    // An address that does not translate is not noted: an acquire there does not translate either and drains.
+    // An address that does not translate is not bound nor noted: an acquire there does not translate either and drains.
     if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address)) {
-        split.NoteRelease(*device, payload, bytes, translation);
+        return {{*device, true}, translation};
     }
+    return {};
+}
+
+// The release bound above was just sent (its entry is committed): the notes keep it at the position after it.
+void NoteReleaseForAcquires(const BoundRelease& bound, u32 payload, u64 bytes) {
+    if (bound.target.bound) {
+        VideoCommon::GpuSplit::Get().NoteRelease(bound.target.device, payload, bytes, bound.translation);
+    }
+}
+
+// The back's publication of a puller release: at the bound device address, or through its own translation of `address`.
+void PublishRelease(VideoCore::RasterizerInterface* rasterizer, AcquireAnswer::ReleaseTarget target, GPUVAddr address,
+                    VideoCommon::QueryPropertiesFlags properties, u32 payload) {
+    AcquireAnswer::Publish(
+        target,
+        [&](u64 device) {
+            if (rasterizer->QueryAtDevice(device, VideoCommon::QueryType::Payload, properties, payload, 0)) {
+                return true;
+            }
+            // Only the Vulkan rasterizer runs the split, and it takes a device address: a backend that does not would
+            // reopen C3-B2 for this release, so it is said.
+            static Common::LogBudget budget{4};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "[AcquireAnswer] the rasterizer cannot publish a noted release at its bound device address "
+                          "{:#x}; published through GPU address {:#x}; {} in this session",
+                          device, address, note.total);
+            }
+            return false;
+        },
+        [&] { rasterizer->Query(address, VideoCommon::QueryType::Payload, properties, payload, 0); });
 }
 
 namespace AA = AcquireAnswer;
@@ -436,18 +472,19 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         const u32 payload = regs.semaphore_sequence;
         const auto properties = dma_pusher.channel_state.native_abi && (regs.semaphore_trigger & (1U << 24))
             ? VideoCommon::QueryPropertiesFlags::IsAFence : VideoCommon::QueryPropertiesFlags::HasTimeout;
-        OnBack([rasterizer = dma_pusher.rasterizer, sequence_address, properties, payload] {
+        const BoundRelease bound = BindReleaseForAcquires(dma_pusher, sequence_address);
+        OnBack([rasterizer = dma_pusher.rasterizer, sequence_address, properties, payload, target = bound.target] {
             VideoCommon::CmdDiag::NoteDependency({VideoCommon::CmdDiag::owner_channel, VideoCommon::CmdDiag::owner_address_space,
             VideoCommon::CmdDiag::owner_position, sequence_address, payload, payload, false, true});
         VideoCommon::BackStats::NoteRelease(sequence_address, VideoCommon::BackStats::ReleasePuller);
-            rasterizer->Query(sequence_address, VideoCommon::QueryType::Payload, properties, payload, 0);
+            PublishRelease(rasterizer, target, sequence_address, properties, payload);
         });
         // IsAFence alone writes the payload (4 bytes); with the timestamp (HasTimeout) it writes 16 (query_cache.h,
         // CounterReport).
         const u64 release_bytes =
             properties == VideoCommon::QueryPropertiesFlags::IsAFence ? sizeof(u32) : 4 * sizeof(u32);
         NoteSemaphoreWrite(dma_pusher, sequence_address, release_bytes);
-        NoteReleaseForAcquires(dma_pusher, sequence_address, payload, release_bytes);
+        NoteReleaseForAcquires(bound, payload, release_bytes);
     } else {
         // docs/draw-path-plan.md 27 (C-3 relaxed): acquire_answer=noted answers a native acquire met by the last release
         // sent to it and still queued (the commands after the acquire follow it on the back) without the drain; anything
@@ -597,15 +634,15 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
 void Puller::ProcessSemaphoreRelease(DmaPusher& dma_pusher) {
     const GPUVAddr sequence_address{regs.semaphore_address.SemaphoreAddress()};
     const u32 payload = regs.semaphore_release;
-    OnBack([rasterizer = dma_pusher.rasterizer, sequence_address, payload] {
+    const BoundRelease bound = BindReleaseForAcquires(dma_pusher, sequence_address);
+    OnBack([rasterizer = dma_pusher.rasterizer, sequence_address, payload, target = bound.target] {
         VideoCommon::CmdDiag::NoteDependency({VideoCommon::CmdDiag::owner_channel, VideoCommon::CmdDiag::owner_address_space,
             VideoCommon::CmdDiag::owner_position, sequence_address, payload, payload, false, true});
         VideoCommon::BackStats::NoteRelease(sequence_address, VideoCommon::BackStats::ReleasePuller);
-        rasterizer->Query(sequence_address, VideoCommon::QueryType::Payload,
-                          VideoCommon::QueryPropertiesFlags::IsAFence, payload, 0);
+        PublishRelease(rasterizer, target, sequence_address, VideoCommon::QueryPropertiesFlags::IsAFence, payload);
     });
     NoteSemaphoreWrite(dma_pusher, sequence_address, sizeof(u32)); // IsAFence alone: the payload
-    NoteReleaseForAcquires(dma_pusher, sequence_address, payload, sizeof(u32));
+    NoteReleaseForAcquires(bound, payload, sizeof(u32));
 }
 
 void Puller::ProcessSemaphoreAcquire(DmaPusher& dma_pusher) {

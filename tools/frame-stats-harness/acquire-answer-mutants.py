@@ -76,6 +76,11 @@ MUTATIONS = {
                                  "        if (false ||"),
     "line-compute-as-waits": ("\"; no queued release while compute was queued \" + rate(t.unnoted_compute_queued)",
                               "\"; no queued release while compute was queued \" + rate(t.poll_waits)"),
+    # C3-B2 (30.3): a noted release publishes at its bound device address.
+    "publish-ignores-binding": ("    if (target.bound && at_device(target.device)) {", "    if (false && target.bound && at_device(target.device)) {"),
+    "publish-bound-and-gpu": ("    if (target.bound && at_device(target.device)) {\n        return;\n    }",
+                              "    if (target.bound && at_device(target.device)) {\n        at_gpu();\n        return;\n    }"),
+    "publish-unbound-at-device": ("    if (target.bound && at_device(target.device)) {", "    if (at_device(target.device)) {"),
     # The poll and the valve.
     "poll-idle-waits": ("    if (idle) {\n        return {PollStep::Drain, DrainCause::Idle};",
                         "    if (idle && false) {\n        return {PollStep::Drain, DrainCause::Idle};"),

@@ -58,6 +58,25 @@ struct Queued {
     Translation translation{}; ///< the release's, at the note (Known and Unknown)
 };
 
+/// C3-B2 (draw-path-plan 30.3): where the back publishes a puller release. A release the front noted is bound to the
+/// device address the front translated it to when it noted it, so a remap between an acquire's answer and the back
+/// running the release cannot send it to another page than the word that answered the acquire. That is also when the
+/// one-thread emulator translates it (the puller processes the method); the split only deferred the translation.
+/// A release no note names keeps the back's translation.
+struct ReleaseTarget {
+    std::uint64_t device{};
+    bool bound{};
+};
+/// `at_device(device)` publishes at a device address and returns false when the backend cannot; `at_gpu()` publishes
+/// through the back's own translation of the GPU address.
+template <class AtDevice, class AtGpu>
+void Publish(const ReleaseTarget& target, AtDevice&& at_device, AtGpu&& at_gpu) {
+    if (target.bound && at_device(target.device)) {
+        return;
+    }
+    at_gpu();
+}
+
 /// The releases the front sent, by 4-byte device word: the last one of each word, in a direct-mapped table (no
 /// allocation, one cell per slot). Front thread only: written when a release is sent, read when an acquire is decided.
 /// Why an evicted note is never missed: notes come in the order of their positions, which only grow, and a note

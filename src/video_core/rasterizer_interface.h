@@ -71,6 +71,15 @@ public:
     virtual void Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
                        VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) = 0;
 
+    /// docs/draw-path-plan.md 30.3 (C3-B2): Query at a device address the caller translated (a puller release the split's
+    /// front noted, bound to that translation). Returns false when the backend cannot: the caller queries by GPU address.
+    [[nodiscard]] virtual bool QueryAtDevice([[maybe_unused]] DAddr device_addr,
+                                             [[maybe_unused]] VideoCommon::QueryType type,
+                                             [[maybe_unused]] VideoCommon::QueryPropertiesFlags flags,
+                                             [[maybe_unused]] u32 payload, [[maybe_unused]] u32 subreport) {
+        return false;
+    }
+
     /// Signal an uniform buffer binding
     virtual void BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr gpu_addr,
                                            u32 size) = 0;

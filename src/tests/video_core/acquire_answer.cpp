@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <cstdint>
+#include <map>
 #include <thread>
 
 #include <catch2/catch_test_macros.hpp>
@@ -229,6 +230,57 @@ TEST_CASE("AcquireAnswer decision: a note authorizes the acquire only in the tra
     in.queued = notes.At(0x7000, 0);
     in.translation = {7, during};
     CHECK(A::Decide(in).reason == A::Reason::MappingMoved);
+}
+
+TEST_CASE("AcquireAnswer publication: a noted release publishes at the word that answered the acquire, even after a remap "
+          "between the answer and the back's translation (C3-B2)",
+          "[acquire-answer]") {
+    // Model: GPU address X of the release, an alias Y of the same device page A; the page table is the map; memory is
+    // indexed by device address. The front binds and notes the release, answers the acquire through Y, then (after the
+    // decision, before the back runs the release) X is remapped to B.
+    constexpr std::uint64_t X = 0x10000, Y = 0x20000, A_ = 0x5000, B_ = 0x9000;
+    for (const bool remap : {false, true}) {
+        INFO("remap " << remap);
+        VideoCommon::MapGeneration generation;
+        std::map<std::uint64_t, std::uint64_t> table{{X, A_}, {Y, A_}};
+        std::map<std::uint64_t, std::uint32_t> memory;
+        const A::Translation at_note{7, generation.Read()};
+        const A::ReleaseTarget target{table.at(X), true};
+        A::ReleaseNotes notes;
+        notes.NoteRelease(target.device, 9, 4, 40, at_note);
+        A::Inputs in = Ready(5);
+        in.translation = {7, generation.Read()};
+        in.queued = notes.At(table.at(Y), 0);
+        REQUIRE(A::Decide(in).answer == A::Answer::MetByQueued);
+        if (remap) {
+            const auto change = generation.Change();
+            table[X] = B_;
+        }
+        // The back runs the release.
+        A::Publish(
+            target, [&](std::uint64_t device) { memory[device] = 9; return true; },
+            [&] { memory[table.at(X)] = 9; });
+        // The acquire passed through Y: the word it names holds the release.
+        CHECK(memory[table.at(Y)] >= 5);
+        CHECK(memory.count(B_) == 0);
+    }
+    // A release no note names keeps the back's translation (and an acquire on it drained: no note).
+    {
+        std::map<std::uint64_t, std::uint64_t> table{{X, B_}};
+        std::map<std::uint64_t, std::uint32_t> memory;
+        A::Publish(
+            A::ReleaseTarget{}, [&](std::uint64_t device) { memory[device] = 1; return true; },
+            [&] { memory[table.at(X)] = 2; });
+        CHECK(memory[B_] == 2);
+        CHECK(memory.size() == 1);
+    }
+    // A backend that cannot publish at a device address falls back to the GPU address (the caller logs it).
+    {
+        int at_gpu = 0;
+        A::Publish(
+            A::ReleaseTarget{A_, true}, [](std::uint64_t) { return false; }, [&] { ++at_gpu; });
+        CHECK(at_gpu == 1);
+    }
 }
 
 TEST_CASE("AcquireAnswer polls: met resumes; not met waits until the 1 ms valve; idle turns and drain reasons drain",
