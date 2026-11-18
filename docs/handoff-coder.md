@@ -20,7 +20,7 @@ Atualizado: 2026-11-18 · entrega 1 da biblioteca Qt na branch `ui/temas-v1`
 
 Entregas já feitas e ainda sem revisão do diff: `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); aplicação das seguradas nas command lists GPU (`gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`); contadores do custo das command lists GPU (15.53, no `dev`); linha da espera da trava por núcleo (`draw-path-plan.md` 11.2, `1e6c58a7`); protótipo de E2a (11.3); MD-0 (14.2); GW (13.1); protótipo de MD (14.3); UM-0 (`unified-memory-plan.md` 4.1).
 
-- Para o revisor, entrega 1 de `desenho-tecnico-ui-temas.md` 8, diff `ddb2002..d6333ec`.
+- Para o revisor, delta da entrega 1 de `desenho-tecnico-ui-temas.md` 8, diff `46dc761..ae098d3`.
 
 ## 5. Armadilhas desta tarefa
 
