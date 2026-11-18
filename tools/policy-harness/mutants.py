@@ -259,6 +259,12 @@ MUTATIONS = [
     ("mob-projection-reads-superseded", REGISTRY, r'resolution\.selected\[27\]\.mode == 1   \? MacroOnBack::On', 'resolution.selected[26].mode == 1   ? MacroOnBack::On'),
     ("mob-on-classified-compat", REGISTRY, r'\{"on", "experimental", "experiment: eligible macros', '{"on", "compat", "experiment: eligible macros'),
     ("mob-verify-note-missing", REGISTRY, r'"experiment: as on, and one call in four is checked against a dry run on the front "\n\s*"between two drains; differences are counted and logged"', '""'),
+    # buffer_commands (docs/draw-path-plan.md 29, PD-2 E1), the registry entry and the projection.
+    ("bcm-default-staged", REGISTRY, r'kBufferCommandsModes, 0,', 'kBufferCommandsModes, 1,'),
+    ("bcm-projection-verify-as-staged", REGISTRY, r'resolution\.selected\[28\]\.mode == 2 \? BufferCommands::Verify', 'resolution.selected[28].mode == 2 ? BufferCommands::Staged'),
+    ("bcm-projection-reads-macro-on-back", REGISTRY, r'resolution\.selected\[28\]\.mode == 1   \? BufferCommands::Staged', 'resolution.selected[27].mode == 1   ? BufferCommands::Staged'),
+    ("bcm-staged-classified-compat", REGISTRY, r'\{"staged", "experimental",', '{"staged", "compat",'),
+    ("bcm-verify-note-missing", REGISTRY, r'"experiment: as staged, and every replayed packet is compared with the direct calls; "\n\s*"differences are counted and logged and the direct result is recorded"', '""'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),

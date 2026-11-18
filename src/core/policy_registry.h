@@ -347,10 +347,27 @@ inline constexpr std::array<Machine::Mode, 3> kMacroOnBackModes{{
     {"verify", "experimental", "experiment: as on, and one call in four is checked against a dry run on the front "
                                "between two drains; differences are counted and logged"},
 }};
+// buffer_commands (docs/draw-path-plan.md 29, PD-2 E1; video_core/buffer_commands.h): how the Vulkan buffer cache runtime
+// records the buffer side of a graphics draw. "direct" (the default) is today's path: each bind, copy, barrier and clear is
+// recorded into the scheduler where the buffer cache asks for it. "staged" writes them into a by-value packet while the
+// draw's buffer side runs and replays the packet into the same scheduler calls, in the same order, at the end of the buffer
+// side or before any other scheduler entry (the step a render thread needs; one thread here). "verify" stages, compares the
+// replayed packet with the direct calls command by command (counted, logged) and records the direct result when they
+// differ. Compute dispatches and calls outside a draw stay direct. With draw_sides=parallel, staged and verify run direct
+// (an error in the log). Read once by the Vulkan buffer cache runtime; the OpenGL and null backends do not read it (the log
+// says so when it is not direct). Experiment with a destination: E2 builds on staged after verify is clean on the four
+// reference games and the frame time is within the gate of draw-path-plan 29. No alias.
+inline constexpr std::array<Machine::Mode, 3> kBufferCommandsModes{{
+    {"direct", "compat", ""},
+    {"staged", "experimental", "experiment: the buffer side of a draw is recorded from a packet replayed in order; "
+                               "A/B against direct owed"},
+    {"verify", "experimental", "experiment: as staged, and every replayed packet is compared with the direct calls; "
+                               "differences are counted and logged and the direct result is recorded"},
+}};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 28> kEntries{{
+inline constexpr std::array<Machine::Entry, 29> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -393,6 +410,7 @@ inline constexpr std::array<Machine::Entry, 28> kEntries{{
     {"gpu_list_reads", kGpuListReadsModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
     {"superseded_targets", kSupersededTargetsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"macro_on_back", kMacroOnBackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"buffer_commands", kBufferCommandsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -407,6 +425,9 @@ enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2
 
 /// Projection of macro_on_back, in the order of its modes (video_core/macro_on_back.h).
 enum class MacroOnBack : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+
+/// Projection of buffer_commands, in the order of its modes (video_core/buffer_commands.h Mode takes the same values).
+enum class BufferCommands : std::uint8_t { Direct = 0, Staged = 1, Verify = 2 };
 
 /// Projection of diag_skip, in the order of its modes (docs/draw-path-plan.md 16.1).
 enum class DiagSkip : std::uint8_t { Off = 0, DrawCalls = 1, Draws = 2, DrawsDispatches = 3 };
@@ -463,6 +484,8 @@ struct Snapshot {
     bool superseded_targets_sweep;
     /// macro_on_back (video_core/macro_on_back.h): the mode index, 0 off, 1 on, 2 verify.
     MacroOnBack macro_on_back;
+    /// buffer_commands (docs/draw-path-plan.md 29, PD-2 E1): the mode index, 0 direct, 1 staged, 2 verify.
+    BufferCommands buffer_commands;
 };
 
 template <class Reader>
@@ -530,12 +553,15 @@ Snapshot Resolve(Reader&& reader) {
     const MacroOnBack macro_on_back = resolution.selected[27].mode == 1   ? MacroOnBack::On
                                       : resolution.selected[27].mode == 2 ? MacroOnBack::Verify
                                                                           : MacroOnBack::Off;
+    const BufferCommands buffer_commands = resolution.selected[28].mode == 1   ? BufferCommands::Staged
+                                           : resolution.selected[28].mode == 2 ? BufferCommands::Verify
+                                                                               : BufferCommands::Direct;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
             ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
-            macro_on_back};
+            macro_on_back, buffer_commands};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
