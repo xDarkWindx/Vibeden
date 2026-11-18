@@ -67,23 +67,19 @@ const std::string held_answer_text =
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
-// The twenty-eighth (docs/gpu-contract-inventory.md 7.10.37, superseded_targets) at its default (sweep) is the last on
+// The twenty-seventh (docs/gpu-contract-inventory.md 7.10.37, superseded_targets) at its default (sweep) is the last on
 // every line.
 const std::string superseded_sweep_text =
     "experimental: mitigation: bytes of a superseded render target are not written back; a read of them through the GPU "
     "caches or as a command logs an error; boundary: process)";
 const std::string superseded_default = ", superseded_targets=sweep (origin: default; " + superseded_sweep_text;
-// The twenty-seventh (docs/draw-path-plan.md 27, native_acquire_answer) at its default (drain) comes before it.
-const std::string native_acquire_answer_text = "compat; boundary: process)";
-const std::string native_acquire_answer_default =
-    ", native_acquire_answer=drain (origin: default; " + native_acquire_answer_text + superseded_default;
 // The twenty-sixth (docs/gpu-produced-data-plan.md 15.59 and 15.65, gpu_list_reads) at its default (auto) comes before it.
 const std::string gpu_list_reads_cut_text = "experimental: forces the snapshot at every cut; boundary: process)";
 const std::string gpu_list_reads_auto_text =
     "experimental: new default: per cut, rent (read per entry) or buy (the snapshot) by the measured break-even (15.65); "
     "boundary: process)";
 const std::string gpu_list_reads_default =
-    ", gpu_list_reads=auto (origin: default; " + gpu_list_reads_auto_text + native_acquire_answer_default;
+    ", gpu_list_reads=auto (origin: default; " + gpu_list_reads_auto_text + superseded_default;
 // The twenty-fifth (docs/draw-path-plan.md 24.3 and 25.1, draw_sides) at its default (split) comes before it.
 const std::string draw_sides_split_text = "experimental: new default; A/B against legacy owed before main; boundary: process)";
 const std::string draw_sides_default = ", draw_sides=split (origin: default; " + draw_sides_split_text + gpu_list_reads_default;
@@ -1325,7 +1321,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 28);
+    CHECK(P::kEntries.size() == 27);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -1725,14 +1721,14 @@ TEST_CASE("policy gpu_list_reads: auto by default, entry, cut and verify selecta
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(draw_sides_split_text +
                                       ", gpu_list_reads=entry (origin: EDEN_POLICY; compat; boundary: process)" +
-                                      native_acquire_answer_default));
+                                      superseded_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_list_reads=cut"}});
         CHECK(s.gpu_list_reads == P::GpuListReads::Cut);
         CHECK(s.resolution.selected[25].origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", gpu_list_reads=cut (origin: EDEN_POLICY; " +
-                                                             gpu_list_reads_cut_text + native_acquire_answer_default));
+                                                             gpu_list_reads_cut_text + superseded_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_list_reads=verify"}});
@@ -1743,7 +1739,7 @@ TEST_CASE("policy gpu_list_reads: auto by default, entry, cut and verify selecta
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", gpu_list_reads=verify (origin: EDEN_POLICY; experimental: experiment: decides as cut, reads as entry, counts "
             "the entries that differ; boundary: process)" +
-            native_acquire_answer_default));
+            superseded_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_list_reads=auto"}});
@@ -1752,7 +1748,7 @@ TEST_CASE("policy gpu_list_reads: auto by default, entry, cut and verify selecta
         CHECK(s.resolution.selected[25].origin == M::Origin::Policy);
         CHECK(s.resolution.selected[25].mode == 3);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", gpu_list_reads=auto (origin: EDEN_POLICY; " +
-                                                             gpu_list_reads_auto_text + native_acquire_answer_default));
+                                                             gpu_list_reads_auto_text + superseded_default));
     }
     // Another entry's mode does not move this one, nor this one another.
     CHECK(Resolve({{"EDEN_POLICY", "draw_sides=legacy"}}).gpu_list_reads == P::GpuListReads::Auto);
@@ -1777,89 +1773,56 @@ TEST_CASE("policy gpu_list_reads: auto by default, entry, cut and verify selecta
     CHECK(P::kEntries[25].parse_alias == nullptr);
 }
 
-TEST_CASE("policy native_acquire_answer: drain by default, verify selectable, said in the effective line; no alias",
+TEST_CASE("policy native_acquire_answer: removed (draw-path-plan.md 28.2, C3-B1); naming it is an error, never a default",
           "[policy-pure]") {
-    // docs/draw-path-plan.md 27 (C-3, step A): drain is the behaviour before; verify decides, still drains and counts.
-    CHECK_FALSE(Resolve().native_acquire_answer_verify);
-    CHECK(Resolve().resolution.selected[26].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[26].mode == 0);
-    {
-        const auto s = Resolve({{"EDEN_POLICY", "native_acquire_answer=verify"}});
-        CHECK(s.native_acquire_answer_verify);
-        CHECK(s.gpu_list_reads == P::GpuListReads::Auto);
-        CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[26].origin == M::Origin::Policy);
-        CHECK(s.resolution.selected[26].mode == 1);
-        const auto lines = P::Describe(s, {}, settings);
-        REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(gpu_list_reads_auto_text +
-                                      ", native_acquire_answer=verify (origin: EDEN_POLICY; experimental: experiment: "
-                                      "decides the answer without the drain, still drains, counts the contradictions; "
-                                      "boundary: process)" +
-                                      superseded_default));
-    }
-    {
-        const auto s = Resolve({{"EDEN_POLICY", "native_acquire_answer=drain"}});
-        CHECK_FALSE(s.native_acquire_answer_verify);
-        CHECK(s.resolution.selected[26].origin == M::Origin::Policy);
-        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            gpu_list_reads_auto_text + ", native_acquire_answer=drain (origin: EDEN_POLICY; compat; boundary: process)" +
-            superseded_default));
-    }
-    // Another entry's mode does not move this one, nor this one another.
-    CHECK_FALSE(Resolve({{"EDEN_POLICY", "gpu_list_reads=verify"}}).native_acquire_answer_verify);
-    CHECK_FALSE(Resolve({{"EDEN_POLICY", "draw_sides=parallel"}}).native_acquire_answer_verify);
-    CHECK(Resolve({{"EDEN_POLICY", "native_acquire_answer=verify"}}).gpu_list_reads == P::GpuListReads::Auto);
-    CHECK(Resolve({{"EDEN_POLICY", "native_acquire_answer=verify"}}).draw_sides_split);
-    for (const char* raw : {"native_acquire_answer=Verify", "native_acquire_answer=", "native_acquire_answer=1",
-                            "native_acquire_answer=on", "native_acquire_answer=verify,native_acquire_answer=drain"}) {
+    // Its verify mode read the semaphore word before the drain. An item that names it is an unknown policy: the whole
+    // EDEN_POLICY is refused with an error, as for any unknown name, and the other items in it are not applied either.
+    for (const char* raw : {"native_acquire_answer=verify", "native_acquire_answer=drain",
+                            "superseded_targets=keep,native_acquire_answer=verify"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (drain), with an error.
-        CHECK_FALSE(s.native_acquire_answer_verify);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
+        CHECK(s.resolution.problems.front().text.find("unknown policy 'native_acquire_answer'") != std::string::npos);
+        CHECK(s.resolution.problems.front().text.ends_with("; EDEN_POLICY NOT applied"));
+        CHECK(s.superseded_targets_sweep);
+        CHECK(s.resolution.selected[26].origin == M::Origin::Default);
     }
-    CHECK(P::kEntries[26].name == "native_acquire_answer");
-    CHECK(P::kEntries[26].modes.size() == 2);
-    CHECK(P::kEntries[26].modes[0].name == "drain");
-    CHECK(P::kEntries[26].modes[1].name == "verify");
-    CHECK(P::kEntries[26].default_mode == 0);
-    CHECK(P::kEntries[26].alias.empty());
-    CHECK(P::kEntries[26].parse_alias == nullptr);
+    for (const auto& entry : P::kEntries) {
+        CHECK(entry.name != "native_acquire_answer");
+    }
+    CHECK(P::Describe(Resolve(), {}, settings)[0].text.find("native_acquire_answer") == std::string::npos);
 }
 
 TEST_CASE("policy superseded_targets: sweep by default, keep selectable, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/gpu-contract-inventory.md 7.10.37: sweep is a declared mitigation (no download); keep is the exact behaviour.
     CHECK(Resolve().superseded_targets_sweep);
-    CHECK(Resolve().resolution.selected[27].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[27].mode == 0);
+    CHECK(Resolve().resolution.selected[26].origin == M::Origin::Default);
+    CHECK(Resolve().resolution.selected[26].mode == 0);
     {
         const auto s = Resolve({{"EDEN_POLICY", "superseded_targets=keep"}});
         CHECK_FALSE(s.superseded_targets_sweep);
-        CHECK_FALSE(s.native_acquire_answer_verify);
         CHECK(s.discard_contained_images);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[27].origin == M::Origin::Policy);
-        CHECK(s.resolution.selected[27].mode == 1);
+        CHECK(s.resolution.selected[26].origin == M::Origin::Policy);
+        CHECK(s.resolution.selected[26].mode == 1);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", native_acquire_answer=drain (origin: default; " + native_acquire_answer_text +
+        CHECK(lines[0].text.ends_with(gpu_list_reads_auto_text +
                                       ", superseded_targets=keep (origin: EDEN_POLICY; compat; boundary: process)"));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "superseded_targets=sweep"}});
         CHECK(s.superseded_targets_sweep);
-        CHECK(s.resolution.selected[27].origin == M::Origin::Policy);
+        CHECK(s.resolution.selected[26].origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            native_acquire_answer_text + ", superseded_targets=sweep (origin: EDEN_POLICY; " + superseded_sweep_text));
+            gpu_list_reads_auto_text + ", superseded_targets=sweep (origin: EDEN_POLICY; " + superseded_sweep_text));
     }
     // Another entry's mode does not move this one, nor this one another.
     CHECK(Resolve({{"EDEN_POLICY", "contained_images=keep"}}).superseded_targets_sweep);
-    CHECK(Resolve({{"EDEN_POLICY", "native_acquire_answer=verify"}}).superseded_targets_sweep);
+    CHECK(Resolve({{"EDEN_POLICY", "gpu_list_reads=entry"}}).superseded_targets_sweep);
     CHECK(Resolve({{"EDEN_POLICY", "superseded_targets=keep"}}).discard_contained_images);
-    CHECK_FALSE(Resolve({{"EDEN_POLICY", "superseded_targets=keep"}}).native_acquire_answer_verify);
     for (const char* raw : {"superseded_targets=Keep", "superseded_targets=", "superseded_targets=off",
                             "superseded_targets=0", "superseded_targets=keep,superseded_targets=sweep"}) {
         INFO(raw);
@@ -1869,15 +1832,15 @@ TEST_CASE("policy superseded_targets: sweep by default, keep selectable, said in
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[27].name == "superseded_targets");
-    CHECK(P::kEntries[27].modes.size() == 2);
-    CHECK(P::kEntries[27].modes[0].name == "sweep");
-    CHECK(P::kEntries[27].modes[1].name == "keep");
-    CHECK(P::kEntries[27].modes[0].classification == "experimental");
-    CHECK(P::kEntries[27].modes[1].classification == "compat");
-    CHECK(P::kEntries[27].default_mode == 0);
-    CHECK(P::kEntries[27].alias.empty());
-    CHECK(P::kEntries[27].parse_alias == nullptr);
+    CHECK(P::kEntries[26].name == "superseded_targets");
+    CHECK(P::kEntries[26].modes.size() == 2);
+    CHECK(P::kEntries[26].modes[0].name == "sweep");
+    CHECK(P::kEntries[26].modes[1].name == "keep");
+    CHECK(P::kEntries[26].modes[0].classification == "experimental");
+    CHECK(P::kEntries[26].modes[1].classification == "compat");
+    CHECK(P::kEntries[26].default_mode == 0);
+    CHECK(P::kEntries[26].alias.empty());
+    CHECK(P::kEntries[26].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {

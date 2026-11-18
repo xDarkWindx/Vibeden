@@ -321,15 +321,6 @@ inline constexpr std::array<Machine::Mode, 4> kGpuListReadsModes{{
     {"verify", "experimental", "experiment: decides as cut, reads as entry, counts the entries that differ"},
     {"auto", "experimental", "new default: per cut, rent (read per entry) or buy (the snapshot) by the measured break-even (15.65)"},
 }};
-// docs/draw-path-plan.md 27 (C-3, step A, native_acquire_answer): whether the front decides that a fresh native semaphore
-// acquire is already met without draining the split (video_core/engines/native_acquire_readable.h). "drain" is the
-// behaviour before: the acquire drains and reads the word, nothing else. "verify" decides first (a cache-free read of the
-// word, the macro memory read tracker against the back's consumed position, the GPU-written page bits), then drains as
-// before and counts the decisions the drained word contradicts; it changes no behaviour. Read once by the puller. No alias.
-inline constexpr std::array<Machine::Mode, 2> kNativeAcquireAnswerModes{{
-    {"drain", "compat", ""},
-    {"verify", "experimental", "experiment: decides the answer without the drain, still drains, counts the contradictions"},
-}};
 // docs/gpu-contract-inventory.md 7.10.37 (superseded_targets): what becomes of a render target the game replaced by
 // another of a different shape over the same memory. "sweep" (the default) deletes it without a download once per frame
 // (video_core/texture_cache/superseded_target.h): GPU-written, 2D single level, layer and sample, never read by the CPU,
@@ -341,7 +332,10 @@ inline constexpr std::array<Machine::Mode, 2> kSupersededTargetsModes{{
      "as a command logs an error"},
     {"keep", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 28> kEntries{{
+// native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
+// before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
+// EDEN_POLICY is not applied.
+inline constexpr std::array<Machine::Entry, 27> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -382,7 +376,6 @@ inline constexpr std::array<Machine::Entry, 28> kEntries{{
     {"ring_shortcuts", kRingShortcutsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"draw_sides", kDrawSidesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"gpu_list_reads", kGpuListReadsModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"native_acquire_answer", kNativeAcquireAnswerModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"superseded_targets", kSupersededTargetsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
@@ -447,8 +440,6 @@ struct Snapshot {
     bool draw_sides_parallel;
     /// gpu_list_reads (docs/gpu-produced-data-plan.md 15.59): the mode index, 0 entry, 1 cut, 2 verify, 3 auto.
     GpuListReads gpu_list_reads;
-    /// native_acquire_answer (docs/draw-path-plan.md 27): true for "verify", false for "drain".
-    bool native_acquire_answer_verify;
     /// superseded_targets (docs/gpu-contract-inventory.md 7.10.37): true for "sweep", false for "keep".
     bool superseded_targets_sweep;
 };
@@ -514,14 +505,12 @@ Snapshot Resolve(Reader&& reader) {
                                         : resolution.selected[25].mode == 1 ? GpuListReads::Cut
                                         : resolution.selected[25].mode == 2 ? GpuListReads::Verify
                                                                             : GpuListReads::Auto;
-    const bool native_acquire_answer_verify = resolution.selected[26].mode == 1;
-    const bool superseded_targets_sweep = resolution.selected[27].mode == 0;
+    const bool superseded_targets_sweep = resolution.selected[26].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
-            ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, native_acquire_answer_verify,
-            superseded_targets_sweep};
+            ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

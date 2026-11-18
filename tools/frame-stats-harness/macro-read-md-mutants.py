@@ -5,10 +5,7 @@
 Mutates a COPY of one header at a time (the copy precedes src/ on the include path; the source is never touched), builds
 src/tests/video_core/macro_read_md.cpp against it and runs every [macro-read-md] case alone through the shared Catch2
 executor via tools/common/header_mutants.py. Only a normal CHECK/REQUIRE failure kills a mutant; anything else is exit 2. The mutants build without -Werror (a mutant may leave a parameter unused); the unmutated
-control builds the same way, and the real build of the test stays -Werror in run.sh.
-
-docs/draw-path-plan.md 27 (C-3, step A): the same runner mutates video_core/engines/native_acquire_readable.h against
-src/tests/video_core/native_acquire_readable.cpp ([native-acquire-readable]); the Tracker's QueuedAt is in SIM."""
+control builds the same way, and the real build of the test stays -Werror in run.sh."""
 import os
 from pathlib import Path
 import sys
@@ -23,8 +20,6 @@ OUT = Path(os.environ.get("MACRO_READ_MD_MUTANTS_OUT",
 TEST = ROOT / "src/tests/video_core/macro_read_md.cpp"
 MD = ("video_core/macro_read_md.h", ROOT / "src/video_core/macro_read_md.h")
 SIM = ("video_core/macro_read_sim.h", ROOT / "src/video_core/macro_read_sim.h")
-NAR = ("video_core/engines/native_acquire_readable.h", ROOT / "src/video_core/engines/native_acquire_readable.h")
-NAR_TEST = ROOT / "src/tests/video_core/native_acquire_readable.cpp"
 CEC = ("video_core/compute_entry_class.h", ROOT / "src/video_core/compute_entry_class.h")
 CEC_TEST = ROOT / "src/tests/video_core/compute_entry_class.cpp"
 
@@ -296,46 +291,11 @@ CEC_MUTATIONS = {
 }
 
 
-def _drop(condition, reason):
-    """The refusal `reason` of Decide dropped: its test no longer asks for the drain."""
-    text = f"    if ({condition}) {{\n        return Reason::{reason};\n    }}\n"
-    return (text, "")
-
-
-NAR_MUTATIONS = {
-    "no-tracker-dropped": _drop("!in.tracker_available", "NoTracker"),
-    "lists-off-dropped": _drop("!in.lists_cut", "ListsOff"),
-    "gequal-check-dropped": _drop("in.op != OpAcquireGequal", "NotGequal"),
-    "unmapped-as-unsatisfied": ("        return drain(Reason::Unmapped);", "        return drain(Reason::Unsatisfied);"),
-    "unsatisfied-dropped": ("    if (*in.word < in.value) {\n        return drain(Reason::Unsatisfied);\n    }\n", "    (void)in.value;\n"),
-    "word-equal-unmet": ("if (*in.word < in.value) {", "if (*in.word <= in.value) {"),
-    "word-compared-as-equal": ("if (*in.word < in.value) {", "if (*in.word != in.value) {"),
-    "page-written-dropped": _drop("in.page_gpu_written", "PageGpuWritten"),
-    "queued-word-write-dropped": _drop("in.queued == VideoCommon::MacroReadSim::QueuedWrite::Exact", "QueuedWrite"),
-    "maybe-treated-as-none": _drop("in.queued == VideoCommon::MacroReadSim::QueuedWrite::Maybe", "QueuedMaybe"),
-    "dispatch-since-dropped": _drop("in.dispatch_since", "DispatchSince"),
-    "unranged-since-dropped": _drop("in.unranged_since", "UnrangedSince"),
-    "syncpoint-shim-dropped": _drop("in.syncpoint_shim", "SyncpointShim"),
-    "delayed-fences-dropped": _drop("in.delayed_fences", "DelayedFences"),
-    "word-read-always-allowed": ("    return ReasonBeforeWord(in) == Reason::None;", "    return (void)in, true;"),
-    "contradicts-ignores-unmet": ("(!drained_ready || drained_word < word_before)", "(drained_word < word_before)"),
-    "contradicts-ignores-lower-word": ("(!drained_ready || drained_word < word_before)", "(!drained_ready)"),
-    "contradicts-ignores-the-decision": ("return decision.satisfied && (!drained_ready", "return (void)decision, (!drained_ready"),
-    "count-caught-up-inverted": ("    if (!work_queued) {\n        add(counters.caught_up);", "    if (work_queued) {\n        add(counters.caught_up);"),
-    "count-contradiction-lost": ("    if (contradicted) {\n        add(counters.contradicted);\n    }\n", "    (void)contradicted;\n"),
-    "count-refusal-lost": ("        add(counters.refused[static_cast<std::size_t>(decision.reason)]);\n", ""),
-    "take-does-not-reset": ("return counter.exchange(0, std::memory_order_relaxed);", "return counter.load(std::memory_order_relaxed);"),
-    "line-queued-is-caught-up": ("rate(t.satisfied - t.caught_up)", "rate(t.caught_up)"),
-    "line-mode-always-verify": ("line += verify ? \"verify\" : \"drain (nothing decided)\";", "line += \"verify\"; (void)verify;"),
-}
-
-
 if __name__ == "__main__":
     requested = sys.argv[1:]
     codes = []
     for (rel, path), mutations, test, tag in ((MD, MD_MUTATIONS, TEST, "[macro-read-md]"),
                                               (SIM, SIM_MUTATIONS, TEST, "[macro-read-md]"),
-                                              (NAR, NAR_MUTATIONS, NAR_TEST, "[native-acquire-readable]"),
                                               (CEC, CEC_MUTATIONS, CEC_TEST, "[compute-entry-class]")):
         chosen = [name for name in requested if name in mutations]
         if requested and not chosen:

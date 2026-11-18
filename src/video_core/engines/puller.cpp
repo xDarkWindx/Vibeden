@@ -20,7 +20,6 @@
 #include "video_core/engines/kepler_memory.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/maxwell_dma.h"
-#include "video_core/engines/native_acquire_readable.h"
 #include "video_core/engines/puller.h"
 #include "video_core/gpu.h"
 #include "video_core/back_thread_stats.h"
@@ -102,85 +101,6 @@ NativeAcquireFences::Mode AcquireFencesMode() {
         return NativeAcquireFences::Mode::Force;
     }();
     return mode;
-}
-
-// docs/draw-path-plan.md 27 (C-3, step A): policy native_acquire_answer, read once by the front. verify decides before the
-// drain of a fresh native acquire whether it is met, then drains as before and checks the decision; drain does nothing.
-bool AcquireAnswerVerify() {
-    static const bool verify = Core::Policy::Session().native_acquire_answer_verify;
-    return verify;
-}
-
-/// What the front decided before the drain of a fresh native acquire (native_acquire_answer=verify).
-struct AcquireAnswerProbe {
-    NativeAcquireReadable::Decision decision;
-    u32 word_before;  ///< the word the decision read (0 when it read none)
-    bool work_queued; ///< something sent is above the back's consumed position: what a narrowed cut would wait for
-};
-
-/// The decision of NativeAcquireReadable with its inputs, read on the front BEFORE the drain: no cache and no rasterizer
-/// (AGENTS.md 4: the front consults neither before a full drain). The word is a plain read of guest memory, made only
-/// when the other inputs say no writer of the back can be touching it (NativeAcquireReadable::MayReadWord, C3-B1).
-AcquireAnswerProbe DecideAcquireAnswer(DmaPusher& dma_pusher, GPUVAddr address, u32 op, u32 value) {
-    namespace Readable = NativeAcquireReadable;
-    auto& split = VideoCommon::GpuSplit::Get();
-    const auto& memory = dma_pusher.memory_manager;
-    // 15.13: the page bits are fed only with gpu_written_lists=cut.
-    static const bool lists_cut = Core::Policy::Session().gpu_written_lists_cut;
-    Readable::Inputs in;
-    in.op = op;
-    in.value = value;
-    in.lists_cut = lists_cut;
-    // As FenceManager::SignalFenceCoalesced: with delayed fences a puller release lands at fence completion, after the
-    // back ran its entry, so `consumed` does not say it landed.
-    in.delayed_fences = Settings::IsGPUFenceBehaviorDefault()
-                            ? Settings::IsGPULevelHigh()
-                            : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
-    in.syncpoint_shim = memory.OverlapsSyncpointShim(address, sizeof(u32));
-    VideoCommon::MacroReadMd::Mechanism* const md = split.Active() ? split.MacroMd() : nullptr;
-    in.tracker_available = md != nullptr;
-    bool work_queued = false;
-    if (md != nullptr) {
-        // `consumed` first, the word after it: whatever the back wrote while running the entries below `consumed` is
-        // in memory for the read (GpuSplit::ConsumedNow). A later `consumed` would only be more permissive.
-        const u64 consumed = split.ConsumedNow();
-        work_queued = split.CommandCapturePosition() > consumed;
-        if (const std::optional<DAddr> device = memory.GpuToCpuAddress(address)) {
-            in.page_gpu_written = VideoCommon::SessionGpuWrittenPages().Test(*device);
-        }
-        VideoCommon::MacroReadMd::MemoryTranslate env{memory};
-        // Maybe for an address that is not aligned or does not translate: no read then.
-        in.queued = md->QueuedWriteAt(env, address, consumed);
-        in.dispatch_since = md->LastDispatch() > consumed;
-        in.unranged_since = md->LastUnranged() > consumed;
-        // C3-B1: the word last, and only when every writer of the back is excluded; a write the back is copying to the
-        // same address would otherwise race with this plain read.
-        if (Readable::MayReadWord(in)) {
-            in.word = memory.TryRead<u32>(address);
-        }
-    }
-    return {Readable::Decide(in), in.word.value_or(0), work_queued};
-}
-
-/// After the drain: the check of the decision against the drained word (`drained_ready`: the acquire's ready() on it,
-/// before any fence work). A contradiction is a defect of the decision: one error line within a budget, and counted.
-void CheckAcquireAnswer(const AcquireAnswerProbe& probe, GPUVAddr address, u32 op, u32 value, u32 drained_word,
-                        bool drained_ready) {
-    namespace Readable = NativeAcquireReadable;
-    const bool contradicted = Readable::Contradicts(probe.decision, probe.word_before, drained_ready, drained_word);
-    if (contradicted) [[unlikely]] {
-        static Common::LogBudget budget{8};
-        if (const Common::LogBudget::Note note = budget.Next(); note.log) {
-            LOG_ERROR(HW_GPU,
-                      "[NativeAcquireAnswer] verify contradiction at {:#x}: op {}, value {}, word before the drain {}, "
-                      "after it {} (docs/draw-path-plan.md 27; {} in this session)",
-                      address, op, value, probe.word_before, drained_word, note.total);
-        }
-    }
-    if (VideoCommon::BackStats::Enabled()) {
-        Readable::Count(VideoCommon::BackStats::shared.native_acquire_answer, probe.decision, probe.work_queued,
-                        contradicted);
-    }
 }
 
 // The forced fence wait for an unmet native acquire (FenceManager::WaitPendingFences(true): the front waits for the
@@ -378,21 +298,10 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                            properties == VideoCommon::QueryPropertiesFlags::IsAFence ? sizeof(u32) : 4 * sizeof(u32));
     } else {
         // Acquires read what the back may still have to write: let it finish first. From here
-        // on the back is idle, and the front may use the rasterizer until it sends more.
-        // Statistics only: the word as guest memory holds it before the drain (a plain read; the
-        // back may be writing it, which is what the drain is for).
+        // on the back is idle, and the front may use the rasterizer until it sends more. Nothing
+        // reads the word before the drain (docs/draw-path-plan.md 28.2, C3-B1: the guest CPU may be
+        // storing it, and a plain read racing that store is a data race on the host).
         const bool probe = VideoCommon::BackStats::Enabled() && dma_pusher.channel_state.native_abi;
-        const u32 word_before =
-            probe ? dma_pusher.memory_manager.Read<u32>(regs.semaphore_address.SemaphoreAddress()) : 0;
-        // docs/draw-path-plan.md 27 (C-3, step A): with native_acquire_answer=verify, the decision whether this acquire
-        // is met without the drain, made before it; the drained path below runs unchanged and checks it. With drain,
-        // nothing of this runs.
-        static_assert(static_cast<u32>(GpuSemaphoreOperation::AcquireGequal) == NativeAcquireReadable::OpAcquireGequal);
-        std::optional<AcquireAnswerProbe> answer;
-        if (dma_pusher.channel_state.native_abi && AcquireAnswerVerify()) [[unlikely]] {
-            answer = DecideAcquireAnswer(dma_pusher, regs.semaphore_address.SemaphoreAddress(), static_cast<u32>(op),
-                                         regs.semaphore_sequence);
-        }
         DrainBack(VideoCommon::BackStats::DrainSemaphoreAcquire);
         do {
             u32 word = dma_pusher.memory_manager.Read<u32>(regs.semaphore_address.SemaphoreAddress());
@@ -406,16 +315,9 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                 };
                 const auto ready = [&] { return satisfies(word); };
                 namespace BackStats = VideoCommon::BackStats;
+                const bool ready_at_once = ready();
                 if (probe) {
-                    if (satisfies(word_before)) {
-                        BackStats::Add(BackStats::shared.acquire_ready_before, 1);
-                    }
-                    // The raw word again: `word` may come from a readback of a GPU buffer, which
-                    // is not a change the drain made (counted apart, semaphore_readbacks).
-                    const u32 word_after = dma_pusher.memory_manager.Read<u32>(
-                        regs.semaphore_address.SemaphoreAddress());
-                    if (word_before != word_after) {
-                        BackStats::Add(BackStats::shared.acquire_changed, 1);
+                    if (ready_at_once) {
                         // The back is idle after the drain: its notes are safe to read here.
                         BackStats::Add(BackStats::shared.acquire_release_source[BackStats::LastRelease(
                                            regs.semaphore_address.SemaphoreAddress())],
@@ -428,11 +330,6 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                     } else if (op == GpuSemaphoreOperation::AcquireMask) {
                         BackStats::Add(BackStats::shared.acquire_ops[2], 1);
                     }
-                }
-                const bool ready_at_once = ready();
-                if (answer) [[unlikely]] {
-                    CheckAcquireAnswer(*answer, regs.semaphore_address.SemaphoreAddress(), static_cast<u32>(op),
-                                       regs.semaphore_sequence, word, ready_at_once);
                 }
                 if (!ready_at_once) {
                     // docs/speed-round.md V1.1, V1.2 and V9.1: the release that satisfies an unmet native acquire

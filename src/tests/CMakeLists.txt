@@ -116,7 +116,6 @@ add_executable(tests
     video_core/macro_read_sim.cpp
     video_core/macro_read_md.cpp
     video_core/compute_entry_class.cpp
-    video_core/native_acquire_readable.cpp
     video_core/front_sim_note.cpp
     video_core/gpu_wait_origins.cpp
     video_core/pipeline_cache_compaction.cpp

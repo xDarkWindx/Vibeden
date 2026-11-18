@@ -31,7 +31,6 @@
 #include "video_core/draw_path_stats.h"
 #include "video_core/draw_sides.h"
 #include "video_core/draw_shortcuts.h"
-#include "video_core/engines/native_acquire_readable.h"
 #include "video_core/ring_shortcuts.h"
 #include "video_core/fence_wait_stats.h"
 #include "video_core/unified_memory_eligibility.h"
@@ -371,16 +370,11 @@ struct Shared {
     /// downloads); the guest size of the images written back, a ceiling (it includes the padding a linear image's pitch
     /// leaves, Walk-B8); and query flush batches completed on the host (FenceWaitStats::RunQueryBatch).
     std::atomic<u64> delivered_buffer_bytes_total{}, delivered_image_guest_bytes_total{}, delivered_query_batches_total{};
-    // The semaphore word read from guest memory before the drain (statistics only).
-    std::atomic<u64> acquire_ready_before{}; ///< Already satisfied before draining
-    std::atomic<u64> acquire_changed{};      ///< The drain changed the word
+    // Native acquires after the drain (statistics only; nothing reads the word before it, draw-path-plan.md 28.2).
     std::array<std::atomic<u64>, 3> acquire_ops{}; ///< Equal, greater or equal, mask
-    /// Acquires whose word the drain changed, by the source of the last release the back executed
-    /// at that address (ReleaseSource).
+    /// Acquires the drained word satisfies at once, by the source of the last release the back executed at that
+    /// address (ReleaseSource).
     std::array<std::atomic<u64>, 6> acquire_release_source{};
-    /// docs/draw-path-plan.md 27 (C-3, native_acquire_answer=verify): fresh native acquires decided by the front before
-    /// the drain, the met ones, their contradictions and the refusals by reason (the "Native acquire answer" line).
-    Tegra::Engines::NativeAcquireReadable::Counters native_acquire_answer;
     // Cache locks taken outside draws: by other threads, and by the draw thread itself.
     LockCounters cpu_write;
     LockCounters cached_writes;

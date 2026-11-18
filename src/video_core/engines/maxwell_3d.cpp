@@ -1139,8 +1139,8 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         u64 Position() { return split.CommandCapturePosition(); }
         // The back's published position (statistics only, the MD what-if) and the session's GPU-written bit of a device
         // page (every decision that would skip the drain, MD-B1): the two pieces of shared state the front may read (no
-        // cache, no scheduler). The bits are fed only with gpu_written_lists=cut (15.13; as DecideAcquireAnswer in
-        // puller.cpp: the split, hence this read, runs only on the Vulkan rasterizer, which has the consumer).
+        // cache, no scheduler). The bits are fed only with gpu_written_lists=cut (15.13; the split, hence this read, runs only
+        // on the Vulkan rasterizer, which has the consumer).
         u64 Consumed() { return split.ConsumedNow(); }
         bool GpuWrittenFed() {
             static const bool lists_cut = Core::Policy::Session().gpu_written_lists_cut;

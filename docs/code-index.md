@@ -200,7 +200,6 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/native_hmma.cpp` | testes do HMMA compacto executando o SPIR-V emitido (`[native-hmma]`, `native-hmma-harness`) |
 | `src/tests/video_core/native_mesh.cpp` | B4 step 5 (docs/native-shader-gaps.md S15.44, closed in S15.48): SPIR-V emission of task and mesh programs, read |
 | `src/tests/video_core/native_acquire_fences.cpp` | V1, V9: `engines/native_acquire_fences.h` (`[policy-pure]`, `policy-harness`) |
-| `src/tests/video_core/native_acquire_readable.cpp` | C-3: `engines/native_acquire_readable.h` (`[native-acquire-readable]`, `frame-stats-harness`) |
 | `src/tests/video_core/native_shader_captured.cpp` | o caso oculto dos dumps (`[.native-shader-captured]`: compute, task, mesh, fragmento, vértice e geometria com o host e o perfil da NVIDIA do usuário ou, com `EDEN_NATIVE_HOST_FACTS`, os de um arquivo de fatos; S16.33, `[.host-facts]`); `LoadDumpedCode`, `ReadDumpEnv` e `DumpedGraphicsEnvironment`, e o formato `[shader-dump-env]`; separado de `native_shader.cpp` (Smell-D12) |
 | `src/tests/video_core/native_shader_environment.h` | `EmptyEnvironment`, o ambiente comum dos casos do tradutor nativo (`native_shader.cpp` e `native_shader_captured.cpp`) |
 | `src/tests/video_core/pipeline_cache_owner.cpp` | V3.1 item 4 (docs/speed-round.md): a decisão e a linha de log de `renderer_vulkan/pipeline_cache_owner.h` (`[policy-pure]`, `policy-harness`) |
@@ -299,7 +298,6 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/engines/front_method_class.h` | CQ5 (docs/perf-ledger.md 9.2): a classe de cada método 3D (laço de instância; executável tratado fora do gerenciador de draws) numa tabela `constexpr` de um byte, lida por `FrontWrite` e `DrawManager::IsInstanceLoopMethod` |
 | `src/video_core/engines/front_sim_note.h` | MD: `NoteSent` classifica cada método 3D |
 | `src/video_core/engines/native_acquire_fences.h` | V1, V9 (speed-round.md): política `native_acquire_fences`, acquire nativo não satisfeito e canal suspenso; puro |
-| `src/video_core/engines/native_acquire_readable.h` | C-3 (draw-path-plan.md 27): `Decide` (acquire satisfeito sem dreno?), `Contradicts`, linha; puro |
 
 ### `src/video_core/host_shaders/`
 

@@ -917,8 +917,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 acquire_after_fences = Take(shared.acquire_ready_after_fences);
     const u64 acquire_suspended = Take(shared.acquire_suspended);
     const u64 acquire_fence_ticks = Take(shared.acquire_fence_ticks);
-    const u64 acquire_ready_before = Take(shared.acquire_ready_before);
-    const u64 acquire_changed = Take(shared.acquire_changed);
     const u64 op_equal = Take(shared.acquire_ops[0]);
     const u64 op_gequal = Take(shared.acquire_ops[1]);
     const u64 op_mask = Take(shared.acquire_ops[2]);
@@ -926,15 +924,14 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 acquire_idle_force_ticks = Take(shared.acquire_idle_force_ticks);
     STATS_LINE(Split, Medium, false,
              "Split drains by caller (count/s, front waiting): {}. Native acquires: ready {:.0f}/s, "
-             "ready after releasing fences {:.0f}/s, suspended {:.0f}/s; releasing fences {:.0f} us/s; "
-             "before the drain: ready {:.0f}/s, word changed by the drain {:.0f}/s; ops equal "
-             "{:.0f}/s, gequal {:.0f}/s, mask {:.0f}/s. Acquires the drain satisfied, by the last "
+             "ready after releasing fences {:.0f}/s, suspended {:.0f}/s; releasing fences {:.0f} us/s; ops equal "
+             "{:.0f}/s, gequal {:.0f}/s, mask {:.0f}/s. Acquires ready after the drain, by the last "
              "release there: puller {:.0f}/s, DMA {:.0f}/s, compute QMD {:.0f}/s, compute QMD add "
              "{:.0f}/s, 3D report {:.0f}/s, unknown {:.0f}/s. Suspended native acquires on an idle turn "
              "(V1.2): forced fence waits {:.0f}/s, {:.0f} us/s",
              drain_sites.empty() ? std::string{"none"} : drain_sites, per_s(acquire_ready),
              per_s(acquire_after_fences), per_s(acquire_suspended), us_per_s(acquire_fence_ticks),
-             per_s(acquire_ready_before), per_s(acquire_changed), per_s(op_equal), per_s(op_gequal),
+             per_s(op_equal), per_s(op_gequal),
              per_s(op_mask),
              per_s(Take(shared.acquire_release_source[ReleasePuller])),
              per_s(Take(shared.acquire_release_source[ReleaseDma])),
@@ -943,11 +940,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              per_s(Take(shared.acquire_release_source[Release3D])),
              per_s(Take(shared.acquire_release_source[ReleaseUnknown])), per_s(acquire_idle_forced),
              us_per_s(acquire_idle_force_ticks));
-    // docs/draw-path-plan.md 27 (C-3, step A): basic, the gate of step B. All zero with native_acquire_answer=drain.
-    STATS_LINE(Split, Basic, false, "{}",
-               Tegra::Engines::NativeAcquireReadable::Format(
-                   Tegra::Engines::NativeAcquireReadable::Take(shared.native_acquire_answer), seconds,
-                   Core::Policy::Session().native_acquire_answer_verify));
     {
         // docs/gpu-produced-data-plan.md 15.13 step 8 (with 15.9 and 15.17): basic, the first numbers of the acceptance.
         auto& lists = shared.gpu_lists;
