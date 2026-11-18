@@ -10,7 +10,7 @@ parava o Mario Tennis e o Kirby) está em `video-plan.md` 5, com os mesmos rótu
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
-| G1 | Mario Tennis Fever | G1-B2 (`SparseLargeVector`, no `main` desde `cdce9b5d`) com delta no revisor (G1.6); vínculo com a trava no início em partidas alternadas segue hipótese | G1 (rodadas 5 e 6), G1.4–G1.5 |
+| G1 | Mario Tennis Fever | `bloqueado` por G1-B2 (`SparseLargeVector`, regressão em `main` desde `cdce9b5d`); delta fecha o caso sequencial, falta a corrida; vínculo com a trava no início segue hipótese | G1 (rodadas 5 e 6), G1.5–G1.7 |
 | G1.1 | `CircularBufferSinkInfo::CleanUp` sem ler `DeviceState` | `aprovado`; falta `tests.exe "[audio-sink]"` e o áudio do FE e do Bananza | G1.1 (pedido), G1.2 (relato), G1.3 (parecer) |
 | G2 | Kirby Air Riders | mesmo pânico do V1 aos 41 s; dois programas nativos recusados (`native-shader-gaps.md` S12); `nvmap UnpinHandle: Pin count imbalance` da rodada 1 sem análise de log; palpite de leitura em G2.1 | G2, G2.1 |
 | G3 | StarFox | `aberto`; passou do `hwopus` 100 (G4); cutscene em vídeo com blocos velhos embaixo (rodada 2) | G3, G4 |
@@ -175,6 +175,29 @@ Os 148 commits à frente passaram no `git diff --check` acumulado de `src/` com 
   `write-skips-upgrade`); msvc-check 0 achados, também com `--all-lines` nos dois arquivos.
 - **Não rodou:** o tratador do Windows em si (só a decisão pura e a compilação MSVC); jogo. O vínculo com a trava do
   Mario Tennis continua hipótese.
+
+### G1.7 Parecer do delta de G1-B2 sobre `a173bb20` (revisor, 2026-11-18)
+
+**Veredito:** bloqueado. [B] abertos: G1-B2.
+
+- **[B] G1-B2:** o tratador ainda pode rebaixar uma página gravável. Em `CommitVectorPage`, a leitura vê
+  `MEM_RESERVE` em `VirtualQuery` e escolhe `Commit`. Entre a consulta e o `VirtualAlloc`, o caminho de
+  escrita pode comprometer a página como `PAGE_READWRITE` e publicar o bit gravável em `CommitPage`.
+  A leitura retoma com `VirtualAlloc(MEM_COMMIT, PAGE_READONLY)`, que pode trocar a proteção de uma página
+  já comprometida. O teste de compatibilidade do Wine verifica essa troca ao repetir o commit com outra proteção.
+  [VirtualAlloc](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc) ·
+  [Teste do Wine](https://github.com/wine-mirror/wine/blob/17e0faedd9b42bee30b256f9967e820fbe1e3f3c/dlls/kernel32/tests/virtual.c#L2387-L2403)
+
+  A sonda chamou o tratador real com `_WIN32`
+  e intercalou `Set` após a captura da consulta da página vizinha. `Set` e `ZeroRegion` seguintes deram
+  SIGSEGV com permissões aplicadas por `mprotect`. No controle, com a vizinha gravável antes da consulta,
+  as duas operações passaram.
+  **Fecha quando:** a resolução de falta de leitura preservar a escrita também quando disputada com o primeiro
+  commit gravável, com teste dirigido que force essa ordem e confira a escrita e a limpeza.
+
+**Rodou:** leitura do diff e dos chamadores; quatro execuções da sonda C++ com API de memória simulada
+(duas operações no controle, duas intercaladas). **Não rodou:** Windows nativo e jogo na nuvem.
+Os cinco casos, seis mutantes e msvc-check da entrega já estão registrados em G1.6.
 
 ## G2. Kirby Air Riders (`040077201BE50000`)
 
