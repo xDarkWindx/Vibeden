@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <cstdint>
-#include <optional>
 #include <thread>
 
 #include <catch2/catch_test_macros.hpp>
@@ -24,15 +23,6 @@ A::Inputs Ready(std::uint32_t value) {
     in.translated = true;
     return in;
 }
-
-struct Reader {
-    std::optional<std::uint32_t> word;
-    int calls = 0;
-    std::optional<std::uint32_t> operator()() {
-        ++calls;
-        return word;
-    }
-};
 
 } // namespace
 
@@ -101,14 +91,12 @@ TEST_CASE("AcquireAnswer notes: a 16-byte release writes the payload as 64 bits 
     CHECK(notes.At(0x4004, 0).kind == A::QueuedKind::Unknown);
 }
 
-TEST_CASE("AcquireAnswer decision: the reasons that drain come first, in order, and the word is never read for them",
+TEST_CASE("AcquireAnswer decision: the reasons that drain come first, in order",
           "[acquire-answer]") {
     const auto expect = [](A::Inputs in, A::Reason reason) {
-        Reader read{5};
-        const A::Decision d = A::Decide(in, read);
+        const A::Decision d = A::Decide(in);
         CHECK(d.answer == A::Answer::Drain);
         CHECK(d.reason == reason);
-        CHECK(read.calls == 0);
     };
     A::Inputs in = Ready(5);
     in.op = 0x1; // equal
@@ -149,54 +137,59 @@ TEST_CASE("AcquireAnswer decision: the reasons that drain come first, in order, 
     expect(in, A::Reason::NoteEvicted);
 }
 
-TEST_CASE("AcquireAnswer decision: a queued known release meets or falls short without a read; memory decides otherwise",
+TEST_CASE("AcquireAnswer decision: a queued known release meets or falls short; with nothing queued it drains, memory is "
+          "never read before the drain (C3-B1)",
           "[acquire-answer]") {
     {
         A::Inputs in = Ready(5);
         in.queued = {A::QueuedKind::Known, 5, 77};
-        Reader read{0};
-        const A::Decision d = A::Decide(in, read);
+        const A::Decision d = A::Decide(in);
         CHECK(d.answer == A::Answer::MetByQueued);
         CHECK(d.release_position == 77);
-        CHECK(read.calls == 0);
     }
     {
         A::Inputs in = Ready(5);
         in.queued = {A::QueuedKind::Known, 4, 77};
-        Reader read{9}; // memory would meet it: the queued release writes 4 over it
-        const A::Decision d = A::Decide(in, read);
+        const A::Decision d = A::Decide(in);
         CHECK(d.answer == A::Answer::NotMet);
-        CHECK_FALSE(d.word);
-        CHECK(read.calls == 0);
     }
     {
-        Reader read{5};
-        const A::Decision d = A::Decide(Ready(5), read);
-        CHECK(d.answer == A::Answer::Met);
-        CHECK(d.word == 5u);
-        CHECK(read.calls == 1);
-    }
-    {
-        Reader read{4};
-        const A::Decision d = A::Decide(Ready(5), read);
-        CHECK(d.answer == A::Answer::NotMet);
-        CHECK(d.word == 4u);
-    }
-    {
-        Reader read{std::nullopt};
-        const A::Decision d = A::Decide(Ready(5), read);
+        // Nothing queued at the word: only memory could answer, and it is read after the drain.
+        const A::Decision d = A::Decide(Ready(5));
         CHECK(d.answer == A::Answer::Drain);
-        CHECK(d.reason == A::Reason::Untranslated);
+        CHECK(d.reason == A::Reason::NoQueuedRelease);
     }
+}
+
+TEST_CASE("AcquireAnswer decision: a pending QMD release (no note at the word, compute queued) drains under noted and "
+          "under verify; only a queued release passes, and only with noted (C3-B1)",
+          "[acquire-answer]") {
+    // The QMD release is published by the back with a plain copy and never noted by the front: the word may be written
+    // at any time until the back ran it, so the front must not touch it before a drain, in either mode.
+    const A::Decision pending_qmd = A::Decide(Ready(5));
+    REQUIRE(pending_qmd.answer == A::Answer::Drain);
+    CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Noted, pending_qmd));
+    CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Verify, pending_qmd));
+    CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Drain, pending_qmd));
+    // The poll of a suspended acquire on that word drains too (no wait on memory it cannot read).
+    CHECK(A::OnPoll(pending_qmd, false, false).step == A::PollStep::Drain);
+    CHECK(A::OnPoll(pending_qmd, false, false).cause == A::DrainCause::Reason);
+    A::Inputs in = Ready(5);
+    in.queued = {A::QueuedKind::Known, 6, 9};
+    const A::Decision queued = A::Decide(in);
+    CHECK(A::PassesWithoutDrain(A::Mode::Noted, queued));
+    CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Verify, queued));
+    CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Drain, queued));
+    in.queued = {A::QueuedKind::Known, 4, 9};
+    CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Noted, A::Decide(in)));
 }
 
 TEST_CASE("AcquireAnswer polls: met resumes; not met waits until the 1 ms valve; idle turns and drain reasons drain",
           "[acquire-answer]") {
-    A::Decision met{A::Answer::Met, A::Reason::None, 0, 5u};
-    A::Decision queued{A::Answer::MetByQueued, A::Reason::None, 9, std::nullopt};
-    A::Decision not_met{A::Answer::NotMet, A::Reason::None, 0, 1u};
-    A::Decision drain{A::Answer::Drain, A::Reason::NotGequal, 0, std::nullopt};
-    CHECK(A::OnPoll(met, true, false).step == A::PollStep::Resume);
+    A::Decision queued{A::Answer::MetByQueued, A::Reason::None, 9};
+    A::Decision not_met{A::Answer::NotMet, A::Reason::None, 0};
+    A::Decision drain{A::Answer::Drain, A::Reason::NotGequal, 0};
+    CHECK(A::OnPoll(queued, true, false).step == A::PollStep::Resume);
     CHECK(A::OnPoll(queued, false, true).step == A::PollStep::Resume);
     CHECK(A::OnPoll(drain, false, false).step == A::PollStep::Drain);
     CHECK(A::OnPoll(drain, false, false).cause == A::DrainCause::Reason);
@@ -213,48 +206,45 @@ TEST_CASE("AcquireAnswer polls: met resumes; not met waits until the 1 ms valve;
     CHECK(valve.Open(5)); // a clock that went back opens it
 }
 
-TEST_CASE("AcquireAnswer verify: late, unlanded, wrong and decreased against the drained word", "[acquire-answer]") {
-    const A::Decision met{A::Answer::Met, A::Reason::None, 0, 7u};
-    const A::Decision queued{A::Answer::MetByQueued, A::Reason::None, 9, std::nullopt};
-    const A::Decision not_met{A::Answer::NotMet, A::Reason::None, 0, 1u};
-    const A::Decision drain{A::Answer::Drain, A::Reason::NotGequal, 0, std::nullopt};
-    CHECK(A::Compare(met, true, 7) == A::Disagreement::None);
-    CHECK(A::Compare(met, true, 8) == A::Disagreement::None);
-    CHECK(A::Compare(met, true, 6) == A::Disagreement::Decreased);
-    CHECK(A::Compare(met, false, 1) == A::Disagreement::Wrong);
-    CHECK(A::Compare(queued, true, 9) == A::Disagreement::None);
-    CHECK(A::Compare(queued, false, 1) == A::Disagreement::Unlanded);
-    CHECK(A::Compare(not_met, false, 1) == A::Disagreement::None);
-    CHECK(A::Compare(not_met, true, 9) == A::Disagreement::Late);
-    CHECK(A::Compare(drain, false, 0) == A::Disagreement::None);
-    CHECK(A::Compare(drain, true, 0) == A::Disagreement::None);
+TEST_CASE("AcquireAnswer verify: late and unlanded against the drained word", "[acquire-answer]") {
+    const A::Decision queued{A::Answer::MetByQueued, A::Reason::None, 9};
+    const A::Decision not_met{A::Answer::NotMet, A::Reason::None, 0};
+    const A::Decision drain{A::Answer::Drain, A::Reason::NotGequal, 0};
+    CHECK(A::Compare(queued, true) == A::Disagreement::None);
+    CHECK(A::Compare(queued, false) == A::Disagreement::Unlanded);
+    CHECK(A::Compare(not_met, false) == A::Disagreement::None);
+    CHECK(A::Compare(not_met, true) == A::Disagreement::Late);
+    CHECK(A::Compare(drain, false) == A::Disagreement::None);
+    CHECK(A::Compare(drain, true) == A::Disagreement::None);
 }
 
 TEST_CASE("AcquireAnswer counters: each decision lands in its site and bucket; the line says them per second",
           "[acquire-answer]") {
     A::Counters counters;
-    A::CountDecision(counters.fresh, {A::Answer::Met, A::Reason::None, 0, 5u});
-    A::CountDecision(counters.fresh, {A::Answer::MetByQueued, A::Reason::None, 3, std::nullopt});
-    A::CountDecision(counters.fresh, {A::Answer::MetByQueued, A::Reason::None, 3, std::nullopt});
-    A::CountDecision(counters.fresh, {A::Answer::Drain, A::Reason::PageGpuWritten, 0, std::nullopt});
-    A::CountDecision(counters.poll, {A::Answer::NotMet, A::Reason::None, 0, 1u});
+    A::CountDecision(counters.fresh, {A::Answer::Drain, A::Reason::NoQueuedRelease, 0});
+    A::CountDecision(counters.fresh, {A::Answer::MetByQueued, A::Reason::None, 3});
+    A::CountDecision(counters.fresh, {A::Answer::MetByQueued, A::Reason::None, 3});
+    A::CountDecision(counters.fresh, {A::Answer::Drain, A::Reason::PageGpuWritten, 0});
+    A::CountDecision(counters.poll, {A::Answer::NotMet, A::Reason::None, 0});
     A::Add(counters.poll_waits);
-    A::Add(counters.disagreements[static_cast<std::size_t>(A::Disagreement::Wrong)]);
+    A::Add(counters.unnoted_compute_queued);
+    A::Add(counters.disagreements[static_cast<std::size_t>(A::Disagreement::Unlanded)]);
     const A::Totals t = A::Take(counters);
     CHECK(t.fresh.seen == 4);
-    CHECK(t.fresh.met == 1);
     CHECK(t.fresh.by_queued == 2);
+    CHECK(t.fresh.drained[static_cast<std::size_t>(A::Reason::NoQueuedRelease)] == 1);
     CHECK(t.fresh.drained[static_cast<std::size_t>(A::Reason::PageGpuWritten)] == 1);
     CHECK(t.poll.seen == 1);
     CHECK(t.poll.not_met == 1);
     CHECK(t.poll_waits == 1);
     CHECK(A::Take(counters).fresh.seen == 0); // taken
     const std::string line = A::Format(t, 2.0, A::Mode::Noted);
-    CHECK(line.starts_with("Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=noted; fresh 2/s: met from "
-                           "memory 1/s, by a queued release 1/s"));
+    CHECK(line.starts_with("Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=noted; fresh 2/s: met by a "
+                           "queued release 1/s, not met (then drained) 0/s; drained because not gequal 0/s"));
     CHECK(line.find("page GPU-written 1/s") != std::string::npos);
+    CHECK(line.find("no queued release 1/s (of those, with compute queued 1/s)") != std::string::npos);
     CHECK(line.find("waits without a drain 1/s") != std::string::npos);
-    CHECK(line.ends_with("wrong (an error) 1, decreased (the monotone assumption broke) 0 in the window"));
+    CHECK(line.ends_with("verify: late 0, unlanded (an error) 1 in the window"));
     CHECK(A::Format(A::Totals{}, 1.0, A::Mode::Drain).find("acquire_answer=drain (nothing decided)") !=
           std::string::npos);
     CHECK(A::Format(A::Totals{}, 0.0, A::Mode::Verify).find("acquire_answer=verify (what noted") != std::string::npos);
@@ -268,7 +258,7 @@ TEST_CASE("AcquireAnswer counters: the front counts while the report thread take
     std::uint64_t taken = 0;
     std::thread front([&] {
         for (int i = 0; i < Rounds; ++i) {
-            A::CountDecision(counters.fresh, {A::Answer::MetByQueued, A::Reason::None, 1, std::nullopt});
+            A::CountDecision(counters.fresh, {A::Answer::MetByQueued, A::Reason::None, 1});
         }
     });
     for (int i = 0; i < 200; ++i) {

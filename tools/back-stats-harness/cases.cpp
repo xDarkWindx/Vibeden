@@ -1669,15 +1669,15 @@ TEST_CASE("BackStats levels: the acquire answer line (C-3 relaxed) prints at eve
     CHECK(std::abs(std::stoi(rates[1]) - 2'000) <= 4);
     REQUIRE(std::regex_search(line, rates, std::regex{"waits without a drain ([0-9]+)/s"}));
     CHECK(std::abs(std::stoi(rates[1]) - 500) <= 2);
-    CHECK(Contains(line, "verify: late 0, unlanded 0, wrong (an error) 0"));
+    CHECK(Contains(line, "verify: late 0, unlanded (an error) 0 in the window"));
     CHECK(counters.fresh.seen.load() == 0);
     CHECK(Contains(Find(Window(), "Acquire answer"), "fresh 0/s"));
     // Verify: the disagreements of the window, by kind.
     counters.mode.store(static_cast<std::uint8_t>(AA::Mode::Verify));
-    counters.disagreements[static_cast<std::size_t>(AA::Disagreement::Wrong)].store(2);
+    counters.disagreements[static_cast<std::size_t>(AA::Disagreement::Unlanded)].store(2);
     const std::string verify_line = Find(Window(), "Acquire answer");
     CHECK(Contains(verify_line, "acquire_answer=verify (what noted would do; every acquire still drains)"));
-    CHECK(Contains(verify_line, "wrong (an error) 2,"));
+    CHECK(Contains(verify_line, "unlanded (an error) 2 in the window"));
     counters.mode.store(0);
     CHECK_FALSE(Has(Window(), "Acquire answer"));
     NewGame("3");

@@ -7,7 +7,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <string>
 
 // docs/draw-path-plan.md 27 (C-3, relaxed; policy acquire_answer): how the split's front answers a native semaphore
@@ -17,13 +16,14 @@
 // page never written by the GPU through the buffer cache. Then the last release the front sent to the word decides while
 // the back may not have run it: a known payload that meets the acquire meets it (the commands after the acquire run on
 // the back after the release, in ring order); a known payload that falls short does not; an unknown one drains. With no
-// release queued there, the word in memory decides.
-// Declared assumption (the reference's): the words a native title syncs on only advance, so a value that meets a gequal
-// acquire now still meets it once the back ran what is queued. Blind spot: a write the front did not note (a compute QMD
-// release, a DMA semaphore, a 3D report, the guest CPU): a busy poll of a suspended acquire then waits for it until the
-// 1 ms valve drains. Policy verify drains as before and counts where this answer would have differed (Compare).
+// release queued there, the acquire drains: the front never reads the word before a drain (C3-B1, draw-path-plan 30.1:
+// the back's QMD releases and the guest CPU store it with plain copies, so a read racing them is a data race whatever
+// the reader does). The reference reads memory there; we do not.
+// Blind spot: a write the front did not note (a compute QMD release, a DMA semaphore, a 3D report, the guest CPU) while
+// a noted short payload makes a busy poll of a suspended acquire wait: the 1 ms valve drains for it. Policy verify
+// drains as before and counts where this answer would have differed (Compare).
 // Pure: no engine, no Vulkan, no globals. The caller (Tegra::Engines::Puller, with VideoCommon::GpuSplit owning the
-// notes) gathers the inputs, reads the word and owns the counters.
+// notes) gathers the inputs and owns the counters.
 namespace Tegra::Engines::AcquireAnswer {
 
 /// The policy's modes, in the order of Core::Policy::AcquireAnswer.
@@ -36,7 +36,7 @@ inline constexpr std::uint64_t ValveNanoseconds = 1'000'000;
 
 /// What the notes say about one word, given the position the back has run up to.
 enum class QueuedKind : std::uint8_t {
-    None,    ///< nothing noted to the word is still queued: memory decides
+    None,    ///< nothing noted to the word is still queued: memory would decide, so the acquire drains
     Known,   ///< the last write noted to the word is queued and writes `payload`
     Unknown, ///< the last write noted to the word is queued and writes a value the front cannot tell
     Evicted, ///< the word's slot holds another word's queued note: a queued write to ours may hide under it
@@ -117,9 +117,8 @@ private:
 };
 
 enum class Answer : std::uint8_t {
-    Met,         ///< by the word in memory
     MetByQueued, ///< by the last release sent to the word, which the back may not have run yet
-    NotMet,      ///< nothing sent to the word meets it yet (a known short payload, or the word in memory)
+    NotMet,      ///< the last release sent to the word is queued and its known payload falls short
     Drain,       ///< drain the back and read the word as before (`reason` says why)
 };
 
@@ -135,6 +134,7 @@ enum class Reason : std::uint8_t {
     PageGpuWritten, ///< the buffer cache may hold the word newer than memory
     QueuedUnknown,  ///< the last write sent to the word is queued and its value is unknown
     NoteEvicted,    ///< another word's queued note holds the word's slot
+    NoQueuedRelease, ///< no release noted to the word is queued: only memory could answer, and it is read after a drain
     Count,
 };
 inline constexpr std::size_t ReasonCount = static_cast<std::size_t>(Reason::Count);
@@ -155,7 +155,6 @@ struct Decision {
     Answer answer{Answer::Drain};
     Reason reason{Reason::None};
     std::uint64_t release_position{}; ///< MetByQueued: the position the back runs the release by
-    std::optional<std::uint32_t> word; ///< the word read from memory (Met, and NotMet decided by memory)
 };
 
 /// The reason, among those that need neither the notes' payload nor the word, why the decision drains; None if none.
@@ -184,21 +183,19 @@ struct Decision {
     return Reason::None;
 }
 
-/// The answer. `read_word()` returns the word from memory (empty: it does not read) and is called only when the notes
-/// leave the decision to memory, after every other condition held.
-template <class ReadWord>
-[[nodiscard]] Decision Decide(const Inputs& in, ReadWord&& read_word) {
-    const auto drain = [](Reason reason) { return Decision{Answer::Drain, reason, 0, std::nullopt}; };
+/// The answer, from the inputs and the notes alone: no guest memory is read for it.
+[[nodiscard]] constexpr Decision Decide(const Inputs& in) {
+    const auto drain = [](Reason reason) { return Decision{Answer::Drain, reason, 0}; };
     if (const Reason before = ReasonBeforeNotes(in); before != Reason::None) {
         return drain(before);
     }
     switch (in.queued.kind) {
     case QueuedKind::Known:
         if (in.queued.payload >= in.value) {
-            return {Answer::MetByQueued, Reason::None, in.queued.position, std::nullopt};
+            return {Answer::MetByQueued, Reason::None, in.queued.position};
         }
         // The word will hold the payload, which falls short; waiting without a drain never passes it early.
-        return {Answer::NotMet, Reason::None, 0, std::nullopt};
+        return {Answer::NotMet, Reason::None, 0};
     case QueuedKind::Unknown:
         return drain(Reason::QueuedUnknown);
     case QueuedKind::Evicted:
@@ -206,11 +203,13 @@ template <class ReadWord>
     case QueuedKind::None:
         break;
     }
-    const std::optional<std::uint32_t> word = read_word();
-    if (!word) {
-        return drain(Reason::Untranslated);
-    }
-    return {*word >= in.value ? Answer::Met : Answer::NotMet, Reason::None, 0, word};
+    return drain(Reason::NoQueuedRelease);
+}
+
+/// Whether the fresh acquire goes on without the drain: only a release still queued meets it, and only with noted
+/// (verify decides the same and drains anyway; drain decides nothing).
+[[nodiscard]] constexpr bool PassesWithoutDrain(Mode mode, const Decision& decision) {
+    return mode == Mode::Noted && decision.answer == Answer::MetByQueued;
 }
 
 /// What a poll of a suspended acquire does with a decision.
@@ -250,7 +249,6 @@ private:
 
 [[nodiscard]] constexpr Poll OnPoll(const Decision& decision, bool idle, bool valve_open) {
     switch (decision.answer) {
-    case Answer::Met:
     case Answer::MetByQueued:
         return {PollStep::Resume, DrainCause::None};
     case Answer::Drain:
@@ -271,24 +269,17 @@ private:
 enum class Disagreement : std::uint8_t {
     None,
     Late,      ///< noted would have waited (NotMet), the drained word meets the acquire: a wait until the valve
-    Unlanded,  ///< noted would have passed by a queued release, the drained word does not meet it
-    Wrong,     ///< noted would have passed by memory, the drained word does not meet it (an error)
-    Decreased, ///< passed by memory and still met, but the word went down: the monotone assumption broke
+    Unlanded,  ///< noted would have passed by a queued release, the drained word does not meet it (an error)
     Count,
 };
 inline constexpr std::size_t DisagreementCount = static_cast<std::size_t>(Disagreement::Count);
 
-[[nodiscard]] constexpr Disagreement Compare(const Decision& decision, bool drained_ready, std::uint32_t drained_word) {
+[[nodiscard]] constexpr Disagreement Compare(const Decision& decision, bool drained_ready) {
     switch (decision.answer) {
     case Answer::NotMet:
         return drained_ready ? Disagreement::Late : Disagreement::None;
     case Answer::MetByQueued:
         return drained_ready ? Disagreement::None : Disagreement::Unlanded;
-    case Answer::Met:
-        if (!drained_ready) {
-            return Disagreement::Wrong;
-        }
-        return decision.word && drained_word < *decision.word ? Disagreement::Decreased : Disagreement::None;
     case Answer::Drain:
         break;
     }
@@ -303,38 +294,34 @@ struct Counters {
     std::atomic<std::uint8_t> mode{};
     struct Site {
         std::atomic<std::uint64_t> seen{};
-        std::atomic<std::uint64_t> met{};
         std::atomic<std::uint64_t> by_queued{};
         std::atomic<std::uint64_t> not_met{};
         std::array<std::atomic<std::uint64_t>, ReasonCount> drained{}; ///< by Reason; [None] unused
     };
     Site fresh;
     Site poll;
-    /// Fresh acquires not met by memory with a compute entry queued: the share a front prediction of QMD releases
-    /// (not built here) could answer.
-    std::atomic<std::uint64_t> not_met_compute_queued{};
+    /// Fresh acquires drained for NoQueuedRelease with a compute entry queued: the share a front prediction of QMD
+    /// releases (not built here) could answer.
+    std::atomic<std::uint64_t> unnoted_compute_queued{};
     std::atomic<std::uint64_t> poll_waits{};       ///< polls that waited without a drain
     std::atomic<std::uint64_t> poll_valve{};       ///< polls drained by the valve
     std::atomic<std::uint64_t> poll_idle{};        ///< polls drained on an idle turn
-    std::atomic<std::uint64_t> reads_queued{};     ///< memory reads made with work still queued for the back
     std::array<std::atomic<std::uint64_t>, DisagreementCount> disagreements{}; ///< [None] unused
 };
 
 struct Totals {
     struct Site {
         std::uint64_t seen{};
-        std::uint64_t met{};
         std::uint64_t by_queued{};
         std::uint64_t not_met{};
         std::array<std::uint64_t, ReasonCount> drained{};
     };
     Site fresh;
     Site poll;
-    std::uint64_t not_met_compute_queued{};
+    std::uint64_t unnoted_compute_queued{};
     std::uint64_t poll_waits{};
     std::uint64_t poll_valve{};
     std::uint64_t poll_idle{};
-    std::uint64_t reads_queued{};
     std::array<std::uint64_t, DisagreementCount> disagreements{};
 };
 
@@ -346,9 +333,6 @@ inline void Add(std::atomic<std::uint64_t>& counter) {
 inline void CountDecision(Counters::Site& site, const Decision& decision) {
     Add(site.seen);
     switch (decision.answer) {
-    case Answer::Met:
-        Add(site.met);
-        break;
     case Answer::MetByQueued:
         Add(site.by_queued);
         break;
@@ -366,7 +350,6 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
     const auto take_site = [&](Counters::Site& site) {
         Totals::Site out;
         out.seen = take(site.seen);
-        out.met = take(site.met);
         out.by_queued = take(site.by_queued);
         out.not_met = take(site.not_met);
         for (std::size_t reason = 0; reason < ReasonCount; ++reason) {
@@ -377,11 +360,10 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
     Totals totals;
     totals.fresh = take_site(counters.fresh);
     totals.poll = take_site(counters.poll);
-    totals.not_met_compute_queued = take(counters.not_met_compute_queued);
+    totals.unnoted_compute_queued = take(counters.unnoted_compute_queued);
     totals.poll_waits = take(counters.poll_waits);
     totals.poll_valve = take(counters.poll_valve);
     totals.poll_idle = take(counters.poll_idle);
-    totals.reads_queued = take(counters.reads_queued);
     for (std::size_t kind = 0; kind < DisagreementCount; ++kind) {
         totals.disagreements[kind] = take(counters.disagreements[kind]);
     }
@@ -413,7 +395,7 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
                ", releases land late " + r(Reason::ReleasesLate) + ", page bits not fed " + r(Reason::ListsUnfed) +
                ", untranslated " + r(Reason::Untranslated) + ", syncpoint shim " + r(Reason::SyncpointShim) +
                ", page GPU-written " + r(Reason::PageGpuWritten) + ", queued unknown " + r(Reason::QueuedUnknown) +
-               ", note evicted " + r(Reason::NoteEvicted);
+               ", note evicted " + r(Reason::NoteEvicted) + ", no queued release " + r(Reason::NoQueuedRelease);
     };
     const auto d = [&](Disagreement kind) { return t.disagreements[static_cast<std::size_t>(kind)]; };
     std::string line = "Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=";
@@ -423,19 +405,14 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
     } else if (mode == Mode::Verify) {
         line += " (what noted would do; every acquire still drains)";
     }
-    line += "; fresh " + rate(t.fresh.seen) + ": met from memory " + rate(t.fresh.met) + ", by a queued release " +
-            rate(t.fresh.by_queued) + ", not met (then drained) " + rate(t.fresh.not_met) +
-            " (from memory with compute queued " + rate(t.not_met_compute_queued) + "); drained because " +
-            reasons(t.fresh);
-    line += "; polls " + rate(t.poll.seen) + ": met from memory " + rate(t.poll.met) + ", by a queued release " +
-            rate(t.poll.by_queued) + ", not met " + rate(t.poll.not_met) + " (waits without a drain " +
-            rate(t.poll_waits) + ", valve drains " + rate(t.poll_valve) + ", idle-turn drains " + rate(t.poll_idle) +
-            "); drained because " + reasons(t.poll);
-    line += "; memory reads with work queued " + rate(t.reads_queued);
-    line += "; verify: late " + std::to_string(d(Disagreement::Late)) + ", unlanded " +
-            std::to_string(d(Disagreement::Unlanded)) + ", wrong (an error) " + std::to_string(d(Disagreement::Wrong)) +
-            ", decreased (the monotone assumption broke) " + std::to_string(d(Disagreement::Decreased)) +
-            " in the window";
+    line += "; fresh " + rate(t.fresh.seen) + ": met by a queued release " + rate(t.fresh.by_queued) +
+            ", not met (then drained) " + rate(t.fresh.not_met) + "; drained because " + reasons(t.fresh) +
+            " (of those, with compute queued " + rate(t.unnoted_compute_queued) + ")";
+    line += "; polls " + rate(t.poll.seen) + ": met by a queued release " + rate(t.poll.by_queued) + ", not met " +
+            rate(t.poll.not_met) + " (waits without a drain " + rate(t.poll_waits) + ", valve drains " +
+            rate(t.poll_valve) + ", idle-turn drains " + rate(t.poll_idle) + "); drained because " + reasons(t.poll);
+    line += "; verify: late " + std::to_string(d(Disagreement::Late)) + ", unlanded (an error) " +
+            std::to_string(d(Disagreement::Unlanded)) + " in the window";
     return line;
 }
 

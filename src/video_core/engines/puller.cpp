@@ -114,23 +114,10 @@ bool ReleasesLandAtOnce() {
     return !delay_fence && !VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::QueryOrdering);
 }
 
-// The word read from guest memory without the caches and without the drain (C3-B1, draw-path-plan 28.2): one aligned
-// 4-byte relaxed atomic load, so the front's side of the access is atomic. Declared residue: writers outside the C++
-// atomics (the guest CPU's stores, which the drained read races just the same, and a back writer the front did not note
-// running at the same time; GpuSplit's notes exclude the noted ones). The value is then right by the monotone
-// assumption of acquire_answer.h: an older value only makes the acquire wait.
-std::optional<u32> ReadWordWithoutCaches(Tegra::MemoryManager& memory_manager, GPUVAddr address) {
-    u8* const pointer = memory_manager.GetPointer(address);
-    if (pointer == nullptr || reinterpret_cast<std::uintptr_t>(pointer) % alignof(u32) != 0) {
-        return std::nullopt;
-    }
-    return std::atomic_ref<u32>{*reinterpret_cast<u32*>(pointer)}.load(std::memory_order_relaxed);
-}
-
 // The answer without the drain (acquire_answer.h). Reads only what the front may: the page table, the session's
-// GPU-written page bits, its own notes, the back's published position and guest memory; no cache, no scheduler.
+// GPU-written page bits, its own notes and the back's published position. Never guest memory (C3-B1, draw-path-plan
+// 30.1: the back's QMD releases and the guest CPU write the word with plain copies); no cache, no scheduler.
 AA::Decision DecideWithoutDrain(DmaPusher& dma_pusher, u32 op, GPUVAddr address, u32 value) {
-    namespace BackStats = VideoCommon::BackStats;
     auto& split = VideoCommon::GpuSplit::Get();
     const AA::ReleaseNotes* const notes = split.ReleaseNotes();
     AA::Inputs in;
@@ -150,18 +137,13 @@ AA::Decision DecideWithoutDrain(DmaPusher& dma_pusher, u32 op, GPUVAddr address,
             in.queued = notes->At(*device, split.ConsumedNow());
         }
     }
-    return AA::Decide(in, [&] {
-        if (BackStats::Enabled() && split.ConsumedNow() < split.CommandCapturePosition()) {
-            AA::Add(BackStats::shared.acquire_answer.reads_queued);
-        }
-        return ReadWordWithoutCaches(dma_pusher.memory_manager, address);
-    });
+    return AA::Decide(in);
 }
 
 // Verify: the drained word against what noted would have answered; counted with the statistics, the first ones logged.
 void VerifyAnswer(DmaPusher& dma_pusher, const AA::Decision& decision, GPUVAddr address, u32 value, bool drained_ready,
                   u32 drained_word, bool poll) {
-    const AA::Disagreement kind = AA::Compare(decision, drained_ready, drained_word);
+    const AA::Disagreement kind = AA::Compare(decision, drained_ready);
     // A fresh acquire noted finds unmet drains anyway (only a poll waits for the valve): no lateness there.
     if (kind == AA::Disagreement::None || (kind == AA::Disagreement::Late && !poll)) {
         return;
@@ -172,15 +154,13 @@ void VerifyAnswer(DmaPusher& dma_pusher, const AA::Decision& decision, GPUVAddr 
     }
     static Common::LogBudget budget{16};
     if (const auto note = budget.Next(); note.log) {
-        static constexpr std::array<const char*, AA::DisagreementCount> names{"none", "late", "unlanded", "wrong",
-                                                                               "decreased"};
+        static constexpr std::array<const char*, AA::DisagreementCount> names{"none", "late", "unlanded"};
         LOG_WARNING(HW_GPU,
                     "[AcquireAnswer] verify: {} at a {} of channel {}, semaphore {:#x} >= {:#x}: noted would have "
-                    "answered from {} {:#x}, the drained word is {:#x}; {} in this session",
+                    "answered {} (queued release at position {:#x}), the drained word is {:#x}; {} in this session",
                     names[static_cast<std::size_t>(kind)], poll ? "poll" : "fresh acquire",
                     dma_pusher.channel_state.bind_id, address, value,
-                    decision.answer == AA::Answer::MetByQueued ? "a queued release at position" : "the word",
-                    decision.answer == AA::Answer::MetByQueued ? decision.release_position : decision.word.value_or(0),
+                    decision.answer == AA::Answer::MetByQueued ? "met" : "not met", decision.release_position,
                     drained_word, note.total);
     }
 }
@@ -335,9 +315,10 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
         return false;
     }
     namespace BackStats = VideoCommon::BackStats;
-    // docs/draw-path-plan.md 27 (C-3 relaxed): acquire_answer=noted answers the poll without the drain when it can, and
-    // a busy poll that finds the acquire unmet waits without the drain until the 1 ms valve opens; verify decides the
-    // same, then drains as drain does and compares. The front uses no cache and no scheduler on this path.
+    // docs/draw-path-plan.md 27 (C-3 relaxed): acquire_answer=noted resumes the channel without the drain when a queued
+    // release meets the acquire, and a busy poll whose queued release falls short waits without the drain until the
+    // 1 ms valve opens; everything else drains, and the word is read only after it (C3-B1, 30.1). verify decides the
+    // same, then drains as drain does and compares. The front uses no cache, no scheduler and no guest memory here.
     const AA::Mode answer_mode = AnswerMode();
     std::optional<AA::Decision> noted;
     const u64 now = answer_mode != AA::Mode::Drain ? NowNanoseconds() : 0;
@@ -362,7 +343,7 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
                     // What the front reads after the acquire waits for the work sent before the release.
                     VideoCommon::GpuSplit::Get().NoteQueuedRelease(noted->release_position);
                 }
-                acquire_observed = noted->word.value_or(native_acquire->value);
+                acquire_observed = native_acquire->value; // the queued release meets it; the word is not read
                 if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) {
                     auto& split = VideoCommon::GpuSplit::Get();
                     VideoCommon::CmdDiag::NoteDependency({reinterpret_cast<u64>(&dma_pusher.channel_state),
@@ -462,10 +443,10 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         NoteSemaphoreWrite(dma_pusher, sequence_address, release_bytes);
         NoteReleaseForAcquires(dma_pusher, sequence_address, payload, release_bytes);
     } else {
-        // docs/draw-path-plan.md 27 (C-3 relaxed): acquire_answer=noted answers a native acquire it finds met without the
-        // drain (by the word in memory, or by the last release sent to it, which the commands after the acquire follow
-        // on the back); anything else takes the drained path below, as with drain. verify decides the same, drains as
-        // drain does and compares after the drain.
+        // docs/draw-path-plan.md 27 (C-3 relaxed): acquire_answer=noted answers a native acquire met by the last release
+        // sent to it and still queued (the commands after the acquire follow it on the back) without the drain; anything
+        // else takes the drained path below, as with drain, and the word is read only there (C3-B1, 30.1). verify
+        // decides the same, drains as drain does and compares after the drain.
         const AA::Mode answer_mode = dma_pusher.channel_state.native_abi ? AnswerMode() : AA::Mode::Drain;
         std::optional<AA::Decision> noted;
         if (answer_mode != AA::Mode::Drain) {
@@ -477,18 +458,14 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                 auto& counters = BackStats::shared.acquire_answer;
                 AA::CountDecision(counters.fresh, *noted);
                 // The share a front prediction of compute QMD releases could answer (not built: the QMD is read on the
-                // back): unmet by memory while a compute entry is still queued.
-                if (noted->answer == AA::Answer::NotMet && noted->word &&
-                    split.LastComputeEntry() > split.ConsumedNow()) {
-                    AA::Add(counters.not_met_compute_queued);
+                // back): no release noted to the word while a compute entry is still queued.
+                if (noted->reason == AA::Reason::NoQueuedRelease && split.LastComputeEntry() > split.ConsumedNow()) {
+                    AA::Add(counters.unnoted_compute_queued);
                 }
             }
-            if (answer_mode == AA::Mode::Noted &&
-                (noted->answer == AA::Answer::Met || noted->answer == AA::Answer::MetByQueued)) {
-                if (noted->answer == AA::Answer::MetByQueued) {
-                    // What the front reads after the acquire waits for the work sent before the release.
-                    split.NoteQueuedRelease(noted->release_position);
-                }
+            if (AA::PassesWithoutDrain(answer_mode, *noted)) {
+                // What the front reads after the acquire waits for the work sent before the release.
+                split.NoteQueuedRelease(noted->release_position);
                 return;
             }
         }

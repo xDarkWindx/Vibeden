@@ -53,15 +53,18 @@ MUTATIONS = {
     "decide-page-ignored": ("    if (in.page_gpu_written) {\n        return Reason::PageGpuWritten;",
                             "    if (false) {\n        return Reason::PageGpuWritten;"),
     "decide-queued-strict": ("if (in.queued.payload >= in.value) {", "if (in.queued.payload > in.value) {"),
-    "decide-short-reads-memory": ("        return {Answer::NotMet, Reason::None, 0, std::nullopt};\n    case QueuedKind::Unknown:",
+    "decide-short-drains": ("        return {Answer::NotMet, Reason::None, 0};\n    case QueuedKind::Unknown:",
                                   "        break;\n    case QueuedKind::Unknown:"),
-    "decide-unknown-reads-memory": ("        return drain(Reason::QueuedUnknown);", "        break;"),
-    "decide-evicted-reads-memory": ("        return drain(Reason::NoteEvicted);", "        break;"),
-    "decide-memory-strict": ("return {*word >= in.value ? Answer::Met", "return {*word > in.value ? Answer::Met"),
-    "decide-unread-met": ("    if (!word) {\n        return drain(Reason::Untranslated);\n    }",
-                          "    if (!word) {\n        return {Answer::Met, Reason::None, 0, word};\n    }"),
-    "decide-position-dropped": ("return {Answer::MetByQueued, Reason::None, in.queued.position, std::nullopt};",
-                                "return {Answer::MetByQueued, Reason::None, 0, std::nullopt};"),
+    "decide-unknown-as-none": ("        return drain(Reason::QueuedUnknown);", "        break;"),
+    "decide-evicted-as-none": ("        return drain(Reason::NoteEvicted);", "        break;"),
+    "decide-position-dropped": ("return {Answer::MetByQueued, Reason::None, in.queued.position};",
+                                "return {Answer::MetByQueued, Reason::None, 0};"),
+    # C3-B1: nothing queued drains; only a met queued release passes, only with noted.
+    "decide-none-passes": ("    return drain(Reason::NoQueuedRelease);", "    return {Answer::MetByQueued, Reason::None, 0};"),
+    "passes-in-verify": ("return mode == Mode::Noted && decision.answer == Answer::MetByQueued;",
+                         "return mode != Mode::Drain && decision.answer == Answer::MetByQueued;"),
+    "passes-any-answer": ("return mode == Mode::Noted && decision.answer == Answer::MetByQueued;",
+                          "return mode == Mode::Noted && decision.answer != Answer::Drain;"),
     # The poll and the valve.
     "poll-idle-waits": ("    if (idle) {\n        return {PollStep::Drain, DrainCause::Idle};",
                         "    if (idle && false) {\n        return {PollStep::Drain, DrainCause::Idle};"),
@@ -73,16 +76,14 @@ MUTATIONS = {
     # Verify.
     "compare-late-missed": ("return drained_ready ? Disagreement::Late : Disagreement::None;", "return Disagreement::None;"),
     "compare-unlanded-missed": ("return drained_ready ? Disagreement::None : Disagreement::Unlanded;", "return Disagreement::None;"),
-    "compare-wrong-missed": ("            return Disagreement::Wrong;", "            return Disagreement::None;"),
-    "compare-decreased-missed": ("drained_word < *decision.word ? Disagreement::Decreased", "drained_word < *decision.word && drained_word == 0xffffffffu ? Disagreement::Decreased"),
     # The counters and the line.
-    "count-queued-as-met": ("    case Answer::MetByQueued:\n        Add(site.by_queued);", "    case Answer::MetByQueued:\n        Add(site.met);"),
+    "count-queued-as-not-met": ("    case Answer::MetByQueued:\n        Add(site.by_queued);", "    case Answer::MetByQueued:\n        Add(site.not_met);"),
     "count-drain-reason-lost": ("        Add(site.drained[static_cast<std::size_t>(decision.reason)]);", "        Add(site.drained[0]);"),
     "take-keeps": ("const auto take = [](std::atomic<std::uint64_t>& counter) { return counter.exchange(0, std::memory_order_relaxed); };",
                    "const auto take = [](std::atomic<std::uint64_t>& counter) { return counter.load(std::memory_order_relaxed); };"),
-    "line-waits-as-valve": ("\" (waits without a drain \" +\n            rate(t.poll_waits)", "\" (waits without a drain \" +\n            rate(t.poll_valve)"),
-    "line-wrong-as-late": ("\", wrong (an error) \" + std::to_string(d(Disagreement::Wrong))",
-                           "\", wrong (an error) \" + std::to_string(d(Disagreement::Late))"),
+    "line-waits-as-valve": ("\" (waits without a drain \" + rate(t.poll_waits)", "\" (waits without a drain \" + rate(t.poll_valve)"),
+    "line-unlanded-as-late": ("\", unlanded (an error) \" +\n            std::to_string(d(Disagreement::Unlanded))",
+                              "\", unlanded (an error) \" +\n            std::to_string(d(Disagreement::Late))"),
 }
 
 
