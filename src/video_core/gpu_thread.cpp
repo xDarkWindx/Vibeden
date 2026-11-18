@@ -19,6 +19,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/gpu_split.h"
 #include "video_core/gpu_thread.h"
+#include "video_core/render_thread.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/renderer_base.h"
 #include "video_core/accuracy_parts.h"
@@ -35,6 +36,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
     rasterizer = renderer.ReadRasterizer();
     thread = std::jthread([&](std::stop_token stop_token) {
         Common::SetCurrentThreadName("GPU");
+        VideoCommon::RenderThread::MarkFrontThread(); // render_thread=on: its rasterizer entries catch R up
         Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
         Common::SetCurrentThreadToPerformanceCores();
         system.RegisterHostThread();

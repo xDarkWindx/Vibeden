@@ -886,3 +886,56 @@ TEST_CASE("render thread capped ticks: history overflow keeps old stamps answere
     ticks.Publish(5);
     CHECK(ticks.Cap() == published * 10);
 }
+
+TEST_CASE("render thread: the split's front is marked per thread; its catch-up waits for every posted packet",
+          "[render-thread][front-catch-up]") {
+    bool marked_here = false;
+    bool other_thread = true;
+    std::thread front{[&] {
+        CHECK_FALSE(R::OnFront());
+        R::MarkFrontThread();
+        marked_here = R::OnFront();
+    }};
+    front.join();
+    std::thread other{[&] { other_thread = R::OnFront(); }};
+    other.join();
+    CHECK(marked_here);
+    CHECK_FALSE(other_thread); // thread-local: guest cores and the fence thread are not the front
+    // The front's wait (CatchUpRender under render_thread=on): R plays a posted packet; the front waits until it ends.
+    R::Counters counters;
+    R::Channel<8> channel{counters, nullptr, 0};
+    channel.Start(nullptr, nullptr);
+    std::atomic<bool> in_packet{false};
+    std::atomic<bool> release{false};
+    struct Hold {
+        std::atomic<bool>* in_packet;
+        std::atomic<bool>* release;
+    } hold{&in_packet, &release};
+    channel.Post(
+        [](void* context) {
+            Hold& h = *static_cast<Hold*>(context);
+            h.in_packet->store(true);
+            while (!h.release->load()) {
+                std::this_thread::yield();
+            }
+        },
+        &hold);
+    while (!in_packet.load()) {
+        std::this_thread::yield();
+    }
+    std::atomic<bool> front_done{false};
+    std::thread front_wait{[&] {
+        R::MarkFrontThread();
+        CHECK(channel.WaitForAllPosted());
+        CHECK(channel.Played() == 1);
+        front_done.store(true);
+    }};
+    for (int i = 0; i < 1000; ++i) {
+        std::this_thread::yield();
+    }
+    CHECK_FALSE(front_done.load()); // still waiting while R plays
+    release.store(true);
+    front_wait.join();
+    CHECK(front_done.load());
+    channel.Drain();
+}

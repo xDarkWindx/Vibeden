@@ -824,6 +824,16 @@ private:
     std::atomic_flag writing = ATOMIC_FLAG_INIT;
 };
 
+/// The split's front ("GPU" thread), marked once at its start: after a drain it uses the rasterizer (AGENTS.md 4), and
+/// under render_thread=on its entries catch the render thread up first, whatever wait brought it there.
+inline thread_local bool front_thread{false};
+inline void MarkFrontThread() noexcept {
+    front_thread = true;
+}
+[[nodiscard]] inline bool OnFront() noexcept {
+    return front_thread;
+}
+
 /// E4e: the split's front waits for the render thread at its drains (GpuSplit::Drain, WaitUntil): the rasterizer installs
 /// the function while posted draws are on; null otherwise (one relaxed load per drain).
 struct FrontDrainHook {

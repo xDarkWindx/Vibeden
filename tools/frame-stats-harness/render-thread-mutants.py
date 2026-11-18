@@ -82,6 +82,7 @@ MUTATIONS = {
     "capped-moves-back": ("        if (current > newest) {\n            const std::uint64_t n", "        if (current != newest) {\n            const std::uint64_t n"),
     # PD2-E4-B2 (third round): the lock marker.
     "lock-mark-not-counted": ("        ++depth;\n", ""),
+    "front-not-marked": ("inline void MarkFrontThread() noexcept {\n    front_thread = true;", "inline void MarkFrontThread() noexcept {\n    front_thread = false;"),
     # render_thread=on: the third-thread check names only a thread that is neither E nor R, while R plays.
     "third-includes-lender": ("        if (OnRender() || OnLender() || playing.load(std::memory_order_relaxed) == 0) {",
                               "        if (OnRender() || playing.load(std::memory_order_relaxed) == 0) {"),

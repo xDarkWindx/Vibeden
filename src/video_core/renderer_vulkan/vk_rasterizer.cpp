@@ -1140,7 +1140,16 @@ void RasterizerVulkan::LendDraw(Body&& draw) {
 }
 
 void RasterizerVulkan::CatchUpRender() {
-    if (!render_thread || render_thread->OnRender() || !render_thread->OnLender()) {
+    if (!render_thread || render_thread->OnRender()) {
+        return;
+    }
+    if (!render_thread->OnLender()) {
+        // render_thread=on: the split's front enters the rasterizer after a drain, which waits for R too; a front entry
+        // that finds R still playing (a wait that returned early, or a path without the drain) waits here, before any
+        // lock, instead of sharing the scheduler with R (owner checks: the "GPU" thread while R plays).
+        if (render_thread_on && VideoCommon::RenderThread::OnFront() && render_thread->WaitForAllPosted()) [[unlikely]] {
+            VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.front_catch_ups, 1);
+        }
         return;
     }
     if (!render_thread->CaughtUp()) [[unlikely]] {

@@ -698,7 +698,7 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     counters.played_failed = 0;
     const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 1, 0, 2.0);
     CHECK(line == "; posting (E4): draws posted 300/s, lent by reason: indirect 10/s, pipeline not ready 2/s; stream "
-                  "writes: caught R up 50/s, ahead of R 1000/s, guard retried after a remap 0/s; R submissions held 1/s; caught R up for descriptor room 0/s, for "
+                  "writes: caught R up 50/s, ahead of R 1000/s, guard retried after a remap 0/s; front caught R up at an entry 0/s; R submissions held 1/s; caught R up for descriptor room 0/s, for "
                   "a storage scatter 0/s; E waited for R holding a cache lock (must be 0, process) 0, waits that could not "
                   "move the cap (process) 0; storage retirements deferred 0/s; posted draws not drawn 0/s; read "
                   "ahead (declared leftover, process) 3, pool pages unmapped when guarded (process) 1, pools dropped (process) 0; "
