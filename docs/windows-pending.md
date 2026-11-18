@@ -1,26 +1,21 @@
 # Lote do Windows: o que falta mostrar numa rodada
 
-Lugar único das pendências de Windows (`AGENTS.md` 10). Mudou de `handoff-planner.md` 3 para cá em 2026-11-12 (revisão
-de rotina, Rot-D4), sem mudar o texto. A linha do `history/validation-log.md` de cada rodada diz o que ela validou, e o
-item sai daqui no mesmo commit. O roteiro da próxima rodada é a primeira linha da tabela que diz "a próxima".
+Pendências do Windows (`AGENTS.md` 10). Registre a rodada em `history/validation-log.md` e retire o item validado
+no mesmo commit. A primeira linha marcada "a próxima" indica o roteiro.
 
-**Nível das estatísticas (desde `aa03755`, `back-thread-split-plan.md` 3.29):** `EDEN_BACK_THREAD_STATS=1` (o perfil
-`base`) passou a escrever só as 6 linhas de desempenho; uma linha com alarme (rejeição, recusa, falha) sai em qualquer
-nível. As linhas desta tabela que citam outra linha do relatório pedem mais: **`base medio`** (`=2`) para `Work
-outcomes`, `Draw ends (D4)`, `Fences`, `Sample segments`, `Back thread tables and ranges` (inclui `IsRegionGpuModified`),
-`Single records (S13c)`, `Native storage bindings`, `Compute write order`, `Split drains` e `[Mesh]`; o grupo
-**`upload`** (`=1,upload`) para `Upload path` e a linha D1 (`New images from a join`); o grupo **`held`** para `Guest
-CPU writes`; **`full`** quando a linha pedida não estiver nesta lista. A conferência dos memos (linha de CQ2) deixou de
-ser `=2`: é `=1,verify` (perfil `verify`).
+**Estatísticas desde `aa03755` (`back-thread-split-plan.md` 3.29).** `EDEN_BACK_THREAD_STATS=1` (`base`) traz seis
+linhas de desempenho e os alarmes. Use `=2` (`base medio`) para `Work outcomes`, `Draw ends (D4)`, `Fences`,
+`Sample segments`, `Back thread tables and ranges` (inclui `IsRegionGpuModified`), `Single records (S13c)`,
+`Native storage bindings`, `Compute write order`, `Split drains` e `[Mesh]`. Use `=1,upload` para `Upload path`
+e D1 (`New images from a join`), `=1,held` para `Guest CPU writes` e `full` para outras linhas. CQ2 usa `=1,verify`.
 
-**"Cache de shaders fora do lugar", na prática:** antes da partida, renomeie (não apague) a pasta do jogo em
-`E:\EmuRoms\Emuladores\Vibeden\user\cache\shader\<ID do jogo em minúsculas>\`; o Ocarina é `0400486024dec000`
-(`vk_pipeline_cache.cpp`, `vulkan.bin` dentro dela). Com a pasta no lugar, o emulador carrega os pipelines prontos e não
-traduz de novo: código novo de tradução não age nesses programas e o dump não sai. A primeira partida sem ela compila
-tudo e fica mais lenta; para voltar, desfaça o nome.
+**Cache de shaders.** Renomeie antes de jogar a pasta `E:\EmuRoms\Emuladores\Vibeden\user\cache\shader\<ID minúsculo>\`.
+Para o Ocarina, use `0400486024dec000`. Com o `vulkan.bin` anterior, os pipelines prontos pulam a tradução e o dump.
+A primeira carga sem cache é mais lenta. Restaure o nome da pasta para voltar ao cache anterior.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
+| **Biblioteca Qt, entrega 1** (`ui/temas-v1`) | Build MSVC. Num arquivo com dois programas, abrir B por duplo clique e pelo menu em Normal e Global, com A selecionado ao abrir o menu. Confirmar o título carregado, o perfil aplicado e a restauração do filtro e da seleção após encerrar. | `desenho-tecnico-ui-temas.md` 8, relato 1.1 |
 | **Command lists, escritas seguradas antes do download (a próxima)** (`gpu-produced-data-plan.md` 15.42 a 15.45; `dev` a partir de `cdb59d9`; revisão do diff pedida) | Ocarina parado na sacada, duas partidas no mesmo build: `EDEN_BACK_THREAD_STATS=full` e `EDEN_POLICY=gpu_written_lists=cut; EDEN_BACK_THREAD_STATS=full`. Olhar: as manchas brancas somem com `cut`?; na linha `GPU-written command lists (15.13)`, o tempo de "applying held CPU writes first". Depois: Bananza com `cut` (custo) e com `EDEN_LIST_DIAG=cmd` | 15.42, 15.45 |
 | **7.10.37** (sem revisão) | Ocarina andando ~120 s, `full`, e `superseded_targets=keep`: `Video memory` plana, `superseded target sweep` > 0, coletor acima do esperado ~0, zero `[ContainedImages]`; sombras iguais | 7.10.37 |
 | **S19: shaders do StarFox e do PRAGMATA** (`native-shader-gaps.md` S19, S19.2; registro 9 apaga os caches) | Dump ligado: só sobra `c[URn]`. Confirmar BMSK/SURED 2D-array/REDUX com guarda. StarFox, vídeo da cutscene com lixo embaixo (`game-notes.md` G3): o log com `Native video` | S19 |
