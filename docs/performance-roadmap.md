@@ -259,7 +259,11 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-**Nada pedido ao usuário agora.** A partida `keep` pedida em 2026-11-17 veio e está lida em 0.
+**Um pedido (2026-11-18), no `dev` a partir de `d8d86612`:** Zelda na sacada, 60 s parado, mods como estão,
+`EDEN_BACK_THREAD_STATS=full`, nenhuma política escrita; sem "antes" a refazer. Serve para três linhas novas: "Macro
+memory reads by macro" (quanto do dreno é de macro elegível ao `FrontRunOnBack`), "what-if" (classe de página e
+palavras iguais) e os motivos novos de MD-B1 em "Macro memory reads". É também a primeira compilação real do overlay
+por quadro, dos ganchos de LW-B1 e da retirada de `native_acquire_answer`. Nenhum log guardado tem essas linhas.
 
 **Rodada padrão (usuário, 2026-11-17: "cansado de fazer log de A e B, aí muda de B pra C, aí tem que fazer A e C"):**
 sempre as mesmas três partidas, FE na praça, DK na caverna e Zelda na sacada, só com `EDEN_BACK_THREAD_STATS=1` e
