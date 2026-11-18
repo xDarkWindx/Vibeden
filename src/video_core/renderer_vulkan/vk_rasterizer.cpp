@@ -1101,8 +1101,8 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
     BackStats::Mark(BackStats::FlushStorage);
 }
 
-template <typename Draw>
-void RasterizerVulkan::LendDraw(Draw&& draw) {
+template <typename Body>
+void RasterizerVulkan::LendDraw(Body&& draw) {
     if (render_thread_on) {
         // E4c: a lent draw reads the view engine on R like a posted one; it is synced first, with R caught up.
         CatchUpRender();
