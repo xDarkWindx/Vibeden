@@ -2551,9 +2551,10 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // PD-2 E1: the end of the buffer side; the descriptors and the draw are recorded after it. E4b: E's half hands its
     // commands to the render thread, whose half replays them here, at the same place.
     if (phase == RenderHalves::Phase::EHalf) {
-        buffer_commands->Detach(continuation->commands);
+        buffer_commands->Detach(continuation->commands.Target());
     } else if (phase == RenderHalves::Phase::RHalf) {
-        buffer_cache.runtime.ReplayDetached(continuation->commands);
+        continuation->replayed = true;
+        buffer_cache.runtime.ReplayDetached(continuation->commands.For(continuation->number));
     } else {
         buffer_commands->End();
     }

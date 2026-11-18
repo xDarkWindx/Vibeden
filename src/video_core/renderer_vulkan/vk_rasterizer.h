@@ -242,6 +242,8 @@ private:
     /// PD2-E4-B3, R at the end of a posted draw: the periodic submission, only when nothing was posted after `number`
     /// and E is not preparing a draw.
     void MaybeSubmitAfterPlay(std::uint64_t number);
+    /// PD2-E4-B4, E: the render thread's native failures reach the shared context.
+    void TakeNativeFailures();
     void PlayDraw(PostedSlot& slot);
     /// E4d, E: the stream-write guard (render_pages.h), called by the memory manager before each write.
     void GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
@@ -348,6 +350,8 @@ private:
     std::unique_ptr<PostedDraws> posted_draws;
     /// PD2-E4-B3: E prepares a posted draw (stamps ticks) or R submits, never both.
     VideoCommon::RenderThread::SubmitGate submit_gate;
+    /// PD2-E4-B4: native draws the render thread could not record, handed to E (the shared context's owner).
+    std::atomic<std::uint64_t> native_failures{0};
 };
 
 } // namespace Vulkan

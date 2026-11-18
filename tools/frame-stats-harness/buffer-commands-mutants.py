@@ -25,6 +25,9 @@ TEST = ROOT / "src/tests/video_core/buffer_commands.cpp"
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
+    # PD2-E4-B4: a slot exposes only its own packet's commands.
+    "slot-begin-keeps-commands": ("        packet.Clear();\n        generation = number;", "        generation = number;"),
+    "slot-for-ignores-generation": ("return generation == number && detached ? packet : empty;", "(void)number; return detached ? packet : empty;"),
     # PD2-E1-D1: a replay that threw keeps its packet (its prefix would be recorded again); E4b: Detach replays or keeps
     # the packet; a replay in progress reads as pending.
     "replay-throw-keeps-packet": ("                if (std::uncaught_exceptions() > exceptions) {",

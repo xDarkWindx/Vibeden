@@ -657,6 +657,38 @@ struct ReplayResult {
     bool checked{};
 };
 
+/// docs/draw-path-plan.md 29.7 (PD2-E4-B4): the commands of one posted slot belong to the packet E prepared it for. E begins
+/// each use of the slot (the previous use's commands go), detaches into it, and the render thread asks for the commands of
+/// its packet: an E half that failed before its detach exposes nothing, never the slot's previous commands.
+class SlotCommands {
+public:
+    /// E, at the slot's reuse for packet `number`.
+    void Begin(std::uint64_t number) {
+        packet.Clear();
+        generation = number;
+        detached = false;
+    }
+    /// E's half: where Stager::Detach puts the draw's commands.
+    [[nodiscard]] Packet& Target() {
+        detached = true;
+        return packet;
+    }
+    /// The render thread: the commands of packet `number`; empty when the slot belongs to another packet or nothing was
+    /// detached.
+    [[nodiscard]] const Packet& For(std::uint64_t number) const {
+        static const Packet empty;
+        return generation == number && detached ? packet : empty;
+    }
+    [[nodiscard]] const Packet& Raw() const {
+        return packet;
+    }
+
+private:
+    Packet packet;
+    std::uint64_t generation{};
+    bool detached{};
+};
+
 /// The runtime's side of the mechanism: the packet, the draw scope, and the order of the replays. `Executor` is what records
 /// (the Vulkan runtime; a reference recorder in the tests): the interface above, plus Arm() (set the scheduler's gate: a
 /// packet is pending) and Disarm() (clear it: called before every replay). Mode Direct: Stage is never asked (the runtime

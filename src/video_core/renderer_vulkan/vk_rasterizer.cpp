@@ -1132,6 +1132,7 @@ void RasterizerVulkan::CatchUpRender() {
     if (render_thread_on) {
         // E4c: what E wrote since the last packet reaches the view engine before E's entry reads it (R is idle).
         SyncViewEngine();
+        TakeNativeFailures();
     } else if (render_view) [[unlikely]] {
         render_view->resync = true;
     }
@@ -1242,9 +1243,17 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
     });
 }
 
+void RasterizerVulkan::TakeNativeFailures() {
+    if (native_failures.load(std::memory_order_relaxed) != 0 && native_failures.exchange(0, std::memory_order_acquire) != 0 &&
+        maxwell3d != nullptr) [[unlikely]] {
+        maxwell3d->GetNativeMacroEngine().native_execution_failed = true;
+    }
+}
+
 bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     namespace RV = VideoCommon::RenderView;
     namespace BackStats = VideoCommon::BackStats;
+    TakeNativeFailures();
     // PD2-E4-B1: the statistics report closes its window on E, the owner of the plain counters it takes (the buffer
     // commands' Stats); the render thread never reports while E runs (a lent draw reports with E parked).
     BackStats::MaybeReport(&QueryVideoMemoryOf, &gpu);
@@ -1318,6 +1327,12 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     slot.rasterizer = this;
     slot.pipeline = pipeline;
     slot.number = number;
+    // PD2-E4-B4: the slot's previous commands go; R replays only what this packet's half detached.
+    slot.cont.commands.Begin(number);
+    slot.cont.number = number;
+    slot.cont.replayed = false;
+    slot.cont.descriptor_data = nullptr;
+    slot.cont.draw_start = nullptr;
     slot.is_indexed = is_indexed;
     slot.params = MakeDrawParams(maxwell3d->draw_manager.draw_state, instance_count, is_indexed);
     slot.configured = false;
@@ -1418,8 +1433,11 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
         try {
             drawn = slot.pipeline->Configure(slot.is_indexed);
         } catch (const Shader::Exception& exception) {
-            // The texture side threw before the join: E's buffer commands still go in, at the draw's place.
-            buffer_cache.runtime.ReplayDetached(slot.cont.commands);
+            // The texture side threw before the join: E's buffer commands still go in, at the draw's place, once.
+            if (!slot.cont.replayed) {
+                slot.cont.replayed = true;
+                buffer_cache.runtime.ReplayDetached(slot.cont.commands.For(slot.number));
+            }
             static std::atomic<u64> failures{};
             if (const u64 count = ++failures; count <= 8 || std::has_single_bit(count)) {
                 LOG_ERROR(Render_Vulkan, "Graphics descriptor binding failed on a posted draw: {} ({} so far)",
@@ -1430,13 +1448,15 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
         RenderHalves::continuation = nullptr;
         RV::active_capture = {};
     } else {
-        buffer_cache.runtime.ReplayDetached(slot.cont.commands);
+        buffer_cache.runtime.ReplayDetached(slot.cont.commands.For(slot.number));
     }
     if (!drawn) {
         RV::CheckCounters::Add(RV::checks.played_failed, 1);
         VideoCommon::NoteHealth(VideoCommon::HealthSign::DrawConfigure);
-        if (auto& native = engine.GetNativeMacroEngine(); native.native_turing) {
-            native.native_execution_failed = true;
+        // PD2-E4-B4: the failure goes to E, the owner of the shared native context (DrawManager reads it, GpuSplit clears
+        // it); E sets the flag at its next post or catch-up.
+        if (engine.GetNativeMacroEngine().native_turing) {
+            native_failures.fetch_add(1, std::memory_order_release);
         }
         return;
     }

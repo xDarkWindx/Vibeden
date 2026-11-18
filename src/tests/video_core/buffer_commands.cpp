@@ -829,3 +829,34 @@ TEST_CASE("buffer commands PD2-E4-B1: E stages, detaches and closes statistics w
     CHECK(replayed_commands.load() == staged);
     CHECK(engine.recorded.Log().empty());
 }
+
+TEST_CASE("buffer commands PD2-E4-B4: a reused slot whose E half failed before its detach exposes nothing of its past",
+          "[buffer-commands]") {
+    FakeScheduler scheduler;
+    Runtime runtime{scheduler, B::Mode::Staged};
+    B::SlotCommands slot;
+    // Packet 5: the half detached two commands into the slot.
+    slot.Begin(5);
+    runtime.Begin();
+    runtime.Site(Sample(B::Kind::CopyInOrder, 1));
+    runtime.Site(Sample(B::Kind::IndexBind, 2));
+    CHECK(runtime.stager.Detach(slot.Target(), runtime.executor));
+    CHECK(slot.For(5).Commands().size() == 2);
+    CHECK(slot.For(6).Empty()); // another packet's commands are never exposed
+    // Packet 69 reuses the slot; its half throws before the detach (the VPRS check): nothing is exposed, the old
+    // commands are gone.
+    slot.Begin(69);
+    CHECK(slot.Raw().Empty());
+    CHECK(slot.For(69).Empty());
+    CHECK(slot.For(5).Empty());
+    FakeScheduler render;
+    Runtime replayer{render, B::Mode::Staged};
+    B::Replay(slot.For(69), replayer.executor);
+    CHECK(render.recorded.Log().empty());
+    // A later successful use exposes its own.
+    slot.Begin(133);
+    runtime.Begin();
+    runtime.Site(Sample(B::Kind::FillWhole, 3));
+    CHECK(runtime.stager.Detach(slot.Target(), runtime.executor));
+    CHECK(slot.For(133).Commands().size() == 1);
+}

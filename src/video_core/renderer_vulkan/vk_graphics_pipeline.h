@@ -51,7 +51,10 @@ enum class Phase : u8 { Whole, EHalf, RHalf };
 struct Continuation {
     const void* descriptor_data{};            ///< the draw's payload (the queue's upload start at E's Acquire)
     DescriptorUpdateEntry* draw_start{};      ///< the first entry of the draw's ranges
-    VideoCommon::BufferCommands::Packet commands; ///< the buffer side's commands, replayed by R before its descriptors
+    /// The buffer side's commands, replayed by R before its descriptors; only those of packet `number` (PD2-E4-B4).
+    VideoCommon::BufferCommands::SlotCommands commands;
+    std::uint64_t number{};
+    bool replayed{}; ///< R's half replayed them (an exception after the join must not replay them again)
 };
 inline thread_local Phase phase{Phase::Whole};
 inline thread_local Continuation* continuation{};
