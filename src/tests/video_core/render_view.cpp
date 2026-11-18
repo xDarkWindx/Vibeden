@@ -694,10 +694,28 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     counters.lends[static_cast<std::size_t>(V::LendReason::PipelineNotReady)] = 4;
     counters.flushes_held = 2;
     counters.played_failed = 0;
-    const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 2.0);
+    const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 1, 2.0);
     CHECK(line == "; posting (E4): draws posted 300/s, lent by reason: indirect 10/s, pipeline not ready 2/s; stream "
                   "writes: caught R up 50/s, ahead of R 1000/s; R submissions held 1/s, E at the scheduler while preparing 0/s; "
                   "posted draws not drawn 0/s; read "
-                  "ahead (declared leftover, process) 3; handle misses 0");
-    CHECK(V::FormatPosting(counters.Take(), 0, 0, 0, 2.0).find("lent by reason: none") != std::string::npos);
+                  "ahead (declared leftover, process) 3, pool pages unmapped when guarded (process) 1; handle misses 0");
+    CHECK(V::FormatPosting(counters.Take(), 0, 0, 0, 0, 2.0).find("lent by reason: none") != std::string::npos);
+}
+
+TEST_CASE("render pages PD2-E4-B5: descriptor pool pages by device page, sticky, apart from images", "[render-view]") {
+    namespace P = VideoCommon::RenderPages;
+    P::Marks marks{24};
+    // A TIC pool of 200 entries (6400 bytes) at a device address: two pages; the device page is what an alias of the
+    // same memory at another GPU address translates to, so a write through either is caught.
+    marks.MarkPool(0x10000, 200 * 32);
+    CHECK(marks.AnyPool(0x10000, 4));
+    CHECK(marks.AnyPool(0x11000 + 0x900, 4)); // the second page
+    CHECK_FALSE(marks.AnyPool(0x12000, 0x1000));
+    CHECK_FALSE(marks.AnyImage(0x10000, 4)); // pools are not images
+    marks.MarkImage(0x20000, 0x10);
+    CHECK_FALSE(marks.AnyPool(0x20000, 0x10));
+    // Sticky: a pool marked for a packet stays guarded for every later one, so a pending packet's pool never falls out.
+    marks.MarkPool(0x30000, 32);
+    CHECK(marks.AnyPool(0x10000, 4));
+    CHECK(marks.AnyPool(0x30000, 4));
 }

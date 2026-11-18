@@ -27,7 +27,8 @@ inline constexpr std::size_t kAddressBits = 34;
 class Marks {
 public:
     explicit Marks(std::size_t address_bits = kAddressBits)
-        : pages{std::size_t{1} << (address_bits - kPageBits)}, image_words(pages / 64 + 1), stamps(pages) {}
+        : pages{std::size_t{1} << (address_bits - kPageBits)}, image_words(pages / 64 + 1), pool_words(pages / 64 + 1),
+          stamps(pages) {}
 
     /// R (the texture cache, under its lock): the pages of an image registered at [address, address + size).
     void MarkImage(std::uint64_t address, std::uint64_t size) {
@@ -40,6 +41,20 @@ public:
     [[nodiscard]] bool AnyImage(std::uint64_t address, std::uint64_t size) const {
         return ForEachPage(address, size, [&](std::size_t page) {
             return ((image_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;
+        });
+    }
+    /// E, at a post (PD2-E4-B5): the device pages of a descriptor pool (TIC or TSC) a posted draw's texture side reads.
+    /// Sticky, by device page (an alias of the same page is the same page).
+    void MarkPool(std::uint64_t address, std::uint64_t size) {
+        ForEachPage(address, size, [&](std::size_t page) {
+            pool_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);
+            return false;
+        });
+    }
+    /// E: whether a page of the range holds or held a descriptor pool of a posted draw.
+    [[nodiscard]] bool AnyPool(std::uint64_t address, std::uint64_t size) const {
+        return ForEachPage(address, size, [&](std::size_t page) {
+            return ((pool_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;
         });
     }
     /// E: the range was written ahead of R; `packet` is the first packet posted after the write.
@@ -78,6 +93,7 @@ private:
 
     std::size_t pages;
     mutable std::vector<std::atomic<std::uint64_t>> image_words;
+    std::vector<std::atomic<std::uint64_t>> pool_words;
     std::vector<std::atomic<std::uint32_t>> stamps;
 };
 
@@ -104,6 +120,7 @@ struct Counters {
     std::atomic<std::uint64_t> guard_catch_ups{};  ///< stream writes that caught R up first (window)
     std::atomic<std::uint64_t> run_ahead_writes{}; ///< stream writes made while R had packets, stamped (window)
     std::atomic<std::uint64_t> read_ahead{};       ///< images registered over pages written after their packet (process)
+    std::atomic<std::uint64_t> pool_unmapped{};    ///< PD2-E4-B5 leftover: pool pages unmapped when marked (process)
 };
 inline Counters counters;
 

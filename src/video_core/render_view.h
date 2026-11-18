@@ -723,7 +723,8 @@ inline CheckCounters checks;
 
 /// The render_thread=on part of the "Render thread" line (E4d): posted and lent draws, the guard and the leftover.
 [[nodiscard]] inline std::string FormatPosting(const CheckSnapshot& c, std::uint64_t guard_catch_ups,
-                                               std::uint64_t run_ahead_writes, std::uint64_t read_ahead, double seconds) {
+                                               std::uint64_t run_ahead_writes, std::uint64_t read_ahead,
+                                               std::uint64_t pool_unmapped, double seconds) {
     using ShaderBuildStats::Fixed;
     const auto per_second = [&](std::uint64_t value) {
         return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
@@ -744,7 +745,8 @@ inline CheckCounters checks;
             "; R submissions held " + per_second(c.flushes_held) + ", E at the scheduler while preparing " +
             per_second(c.e_scheduler_while_preparing) + "; posted draws not drawn " +
             per_second(c.played_failed) + "; read ahead (declared leftover, process) " + std::to_string(read_ahead) +
-            "; handle misses " + std::to_string(c.handle_misses);
+            ", pool pages unmapped when guarded (process) " + std::to_string(pool_unmapped) + "; handle misses " +
+            std::to_string(c.handle_misses);
     return line;
 }
 

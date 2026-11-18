@@ -300,6 +300,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    : render.mode == RenderThread::Mode::On
                        ? RenderView::FormatPosting(view, guard_catch_ups, run_ahead_writes,
                                                    RenderPages::counters.read_ahead.load(std::memory_order_relaxed),
+                                                   RenderPages::counters.pool_unmapped.load(std::memory_order_relaxed),
                                                    seconds)
                        : std::string{});
     }

@@ -26,6 +26,10 @@ MUTATIONS = {
     "read-ahead-outside-packet": ("if (playing_packet == 0 || !marks->WrittenAfter(address, size, playing_packet)) {",
                                   "if (!marks->WrittenAfter(address, size, playing_packet)) {"),
     "read-ahead-not-counted": ("    counters.read_ahead.fetch_add(1, std::memory_order_relaxed);\n", ""),
+    "pool-not-marked": ("            pool_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);",
+                        "            (void)page;"),
+    "pool-as-image": ("            return ((pool_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;",
+                      "            return ((image_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;"),
     "registration-not-marked": ("    marks->MarkImage(address, size);\n", ""),
 }
 
