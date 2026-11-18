@@ -387,31 +387,43 @@ TEST_CASE("render thread: a full ring and a catch-up are counted; WaitPlayed ret
         }
         c.runs->fetch_add(1, std::memory_order_relaxed);
     };
+    const auto open_later = [&gate] {
+        return std::thread([&gate] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            gate.store(1, std::memory_order_release);
+        });
+    };
     R::Channel<4> channel{counters, nullptr, 16};
     CHECK_FALSE(channel.WaitPlayed(1)); // not running: nothing to wait for
     channel.Start();
     CHECK(channel.CaughtUp());
-    // R takes packet 1 and blocks in it until the releaser opens the gate; 2..5 fill the ring (capacity 4); 6 and 7 must
-    // wait for room (5 may as well, when R has not taken packet 1 yet).
-    std::thread releaser([&] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        gate.store(1, std::memory_order_release);
-    });
-    for (int i = 0; i < 5; ++i) {
+    CHECK_FALSE(channel.OnLender());
+    // R takes packet 1 and blocks in it until the gate opens; 2..5 fill the ring (capacity 4); 6 and 7 must wait for room
+    // (5 may as well, when R has not taken packet 1 yet).
+    std::thread releaser = open_later();
+    for (int i = 0; i < 7; ++i) {
         channel.Post(blocked, &ctx);
     }
-    CHECK_FALSE(channel.CaughtUp());
-    for (int i = 0; i < 2; ++i) {
-        channel.Post(blocked, &ctx); // at least one of these finds the ring full while R is held
-    }
-    (void)channel.WaitPlayed(channel.Posted()); // waits (counted) unless R already played everything
+    CHECK(channel.OnLender());
+    (void)channel.WaitPlayed(channel.Posted());
     CHECK(channel.Played() == channel.Posted());
     CHECK(channel.CaughtUp());
     CHECK_FALSE(channel.WaitPlayed(channel.Posted())); // already played: no wait, not counted
     releaser.join();
-    channel.Drain();
-    CHECK(runs.load() == 7);
-    const auto s = counters.Take();
+    R::Counters::Snapshot s = counters.Take();
     CHECK(s.ring_full >= 1);
     CHECK(s.catch_up_waits <= 1);
+    // A catch-up that must wait: R is held in a packet when E asks.
+    gate.store(0, std::memory_order_release);
+    channel.Post(blocked, &ctx);
+    CHECK_FALSE(channel.CaughtUp());
+    releaser = open_later();
+    CHECK(channel.WaitPlayed(channel.Posted()));
+    CHECK(channel.CaughtUp());
+    releaser.join();
+    channel.Drain();
+    CHECK(runs.load() == 8);
+    s = counters.Take();
+    CHECK(s.catch_up_waits == 1);
+    CHECK(s.ring_full == 0);
 }

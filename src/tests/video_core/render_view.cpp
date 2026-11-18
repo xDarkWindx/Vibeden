@@ -144,6 +144,13 @@ TEST_CASE("render view pack: pairs of the written words, flags of their writes, 
     V::Pack(written, words.data(), tables, true, delta);
     CHECK(delta.count == 1);
     CHECK(delta.seed);
+    for (std::uint32_t i = 0; i < kPairs; ++i) {
+        written.Note(i);
+    }
+    V::Pack(written, words.data(), tables, false, delta); // exactly a packet's worth: no overflow
+    CHECK_FALSE(delta.overflow);
+    CHECK_FALSE(delta.seed);
+    CHECK(delta.count == kPairs);
     for (std::uint32_t i = 0; i <= kPairs; ++i) {
         written.Note(i);
     }
@@ -161,6 +168,7 @@ TEST_CASE("render view: seed, apply, compare words and R flags, take flags after
     V::WrittenWords<kWords> written;
     engine.tracker = &written;
     engine.Write(10, 1);
+    engine.flags[25] = true; // an E flag: the seed leaves it out
     V::View<kWords> view;
     CHECK_FALSE(view.Seeded());
     view.Seed(engine.words.data(), engine.Flags(), owners);
@@ -170,15 +178,23 @@ TEST_CASE("render view: seed, apply, compare words and R flags, take flags after
     written.Clear();
     engine.Write(11, 5);
     engine.Write(250, 6);
+    engine.Write(23, 7); // raises flag 24, an E flag: it never enters the view
     V::Delta<kPairs> delta;
     V::Pack(written, engine.words.data(), engine.tables, false, delta);
     view.Apply(delta, owners);
     CHECK(view.CompareWords(engine.words.data()).count == 0);
     CHECK(view.CompareFlags(engine.Flags(), owners).None());
+    CHECK(view.Flags() == (view.Flags() & owners.Forwarded())); // E's flags never enter the view
+    CHECK(view.packets == 1);
+    // A shared flag differing is not R's to compare (E consumes its own copy).
+    engine.flags[21] = !engine.flags[21];
+    CHECK(view.CompareFlags(engine.Flags(), owners).None());
+    engine.flags[21] = !engine.flags[21];
     // A writer outside the funnel: the word differs, first index and both values named.
     engine.words[42] = 99;
+    engine.words[43] = 98;
     const V::WordDiff diff = view.CompareWords(engine.words.data());
-    CHECK(diff.count == 1);
+    CHECK(diff.count == 2);
     CHECK(diff.first == 42);
     CHECK(diff.view == 0);
     CHECK(diff.engine == 99);

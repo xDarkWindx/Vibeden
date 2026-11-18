@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Mutation check for docs/draw-path-plan.md 29 (PD-2 E3, render_thread=verify): the render thread's register view.
+
+Mutates a COPY of src/video_core/render_view.h (the copy precedes src/ on the include path; the source is never
+touched), builds src/tests/video_core/render_view.cpp against it and runs every [render-view] case alone through the
+shared Catch2 executor via tools/common/header_mutants.py. Only a normal CHECK/REQUIRE failure kills a mutant.
+
+Left out on purpose: merging two packets recorded in one tick into one span or keeping them apart (PacketTicks answers
+the same either way: an equivalent mutant)."""
+import os
+from pathlib import Path
+import sys
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "common"))
+import header_mutants  # noqa: E402
+
+OUT = Path(os.environ.get("RENDER_VIEW_MUTANTS_OUT",
+                          Path(os.environ.get("TMPDIR", "/tmp")) / "render-view-mutants"))
+HEADER = ROOT / "src/video_core/render_view.h"
+TEST = ROOT / "src/tests/video_core/render_view.cpp"
+
+# Each pattern must occur exactly once in the header.
+MUTATIONS = {
+    # The written words and the delta.
+    "written-count-every-note": ("count += (word & bit) == 0 ? 1 : 0;", "count += 1;"),
+    "pack-no-flags": ("            if (const std::size_t flag = table[index]; flag != 0) {\n                out.raised.Set(flag);",
+                      "            if (const std::size_t flag = table[index]; false && flag != 0) {\n                out.raised.Set(flag);"),
+    "pack-null-entry-raises": ("flag = table[index]; flag != 0)", "flag = table[index]; true)"),
+    "pack-overflow-off-by-one": ("out.overflow = written.Count() > MaxPairs;", "out.overflow = written.Count() >= MaxPairs;"),
+    "pack-seed-ignored": ("out.seed = seed || out.overflow;", "out.seed = (seed && false) || out.overflow;"),
+    "pack-not-cleared": ("    out.seed = seed || out.overflow;\n    written.Clear();", "    out.seed = seed || out.overflow;"),
+    # The view.
+    "apply-flags-not-masked": ("flags = flags | (delta.raised & owners.Forwarded());", "flags = flags | (delta.raised & (owners.Forwarded() | delta.raised));"),
+    "apply-words-skipped": ("            words[delta.pairs[i].index] = delta.pairs[i].value;", "            (void)i;"),
+    "seed-flags-unmasked": ("        flags = engine_flags & owners.Forwarded();\n        seeded = true;",
+                            "        flags = engine_flags & (owners.Forwarded() | engine_flags);\n        seeded = true;"),
+    "compare-flags-includes-shared": ("return (flags ^ engine_flags) & owners.r_only;",
+                                      "return (flags ^ engine_flags) & owners.Forwarded();"),
+    "compare-words-first-last": ("                if (diff.count++ == 0) {", "                if (++diff.count != 0) {"),
+    "take-flags-ignored": ("    void TakeFlags(const FlagMask& engine_flags, const FlagOwnership& owners) {\n        flags = engine_flags & owners.Forwarded();",
+                           "    void TakeFlags(const FlagMask& engine_flags, const FlagOwnership& owners) {\n        (void)engine_flags; (void)owners;"),
+    # E4's flag move.
+    "move-clears-shared": ("engine_flags = engine_flags.Without(owners.r_only);", "engine_flags = engine_flags.Without(owners.Forwarded());"),
+    "move-keeps-r-on-e": ("engine_flags = engine_flags.Without(owners.r_only);",
+                          "engine_flags = engine_flags.Without(owners.r_only & FlagMask{});"),
+    # The lend reasons.
+    "classify-texture-before-diagnostic": ("    if (f.diagnostic) {\n        return LendReason::Diagnostic;\n    }\n    if (f.kind == DrawKind::Texture) {\n        return LendReason::DrawTexture;\n    }",
+                                           "    if (f.kind == DrawKind::Texture) {\n        return LendReason::DrawTexture;\n    }\n    if (f.diagnostic) {\n        return LendReason::Diagnostic;\n    }"),
+    "classify-mesh-ignored": ("    if (f.mesh) {\n        return LendReason::Mesh;", "    if (false && f.mesh) {\n        return LendReason::Mesh;"),
+    "classify-verify-after-kind": ("    if (f.verify_due) {\n        return LendReason::Verify;\n    }\n    return ClassifyKind(f);",
+                                   "    if (const LendReason kind = ClassifyKind(f); kind != LendReason::Posted) {\n        return kind;\n    }\n    return f.verify_due ? LendReason::Verify : LendReason::Posted;"),
+    # The packet ticks.
+    "ticks-order-unchecked": ("if (packet <= last_packet || tick < last_tick) {", "if (false) {"),
+    "ticks-free-unrecorded": ("return packet <= CompletedPacket(completed_tick);", "(void)CompletedPacket(completed_tick); return packet != 0;"),
+    "ticks-completed-strict": ("while (!spans.empty() && spans.front().tick <= completed_tick) {",
+                               "while (!spans.empty() && spans.front().tick < completed_tick) {"),
+    # The played position.
+    "played-ignores-marks": ("return marks.empty() ? e_consumed :", "return true ? e_consumed :"),
+    "played-drops-unplayed": ("while (!marks.empty() && marks.front().packet <= r_played) {",
+                              "while (!marks.empty() && marks.front().packet <= r_played + 1) {"),
+    "played-ignores-e": ("(marks.front().position < e_consumed ? marks.front().position : e_consumed)", "marks.front().position"),
+    # The counters and the line.
+    "take-resets-totals": ("s.word_diffs = word_diffs.load(std::memory_order_relaxed);", "s.word_diffs = take(word_diffs);"),
+    "take-keeps-compared": ("s.compared = take(compared);", "s.compared = compared.load(std::memory_order_relaxed);"),
+    "line-resyncs-as-seeds": ("\", flags taken after an entry \" + per_second(c.resyncs)", "\", flags taken after an entry \" + per_second(c.seeds)"),
+}
+
+
+if __name__ == "__main__":
+    sys.exit(header_mutants.main(ROOT, HEADER, "video_core/render_view.h", TEST, "[render-view]", MUTATIONS,
+                                 OUT, "render-view mutants", sys.argv[1:]))

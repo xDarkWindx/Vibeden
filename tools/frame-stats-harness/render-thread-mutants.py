@@ -57,6 +57,14 @@ MUTATIONS = {
     "hop-out-lost": ("Detail::Add(counters.hop_out, now > end ? now - end : 0);", "(void)now; (void)end;"),
     "take-keeps-lent": ("s.lent = take(lent);", "s.lent = lent.load(std::memory_order_relaxed);"),
     "take-resets-owner-totals": ("s.owner_third = owner_third.load(std::memory_order_relaxed);", "s.owner_third = take(owner_third);"),
+    # E3: the catch-up, the full ring and the lender identity.
+    "ring-full-not-counted": ("            Detail::Add(counters.ring_full, 1);\n", ""),
+    "wait-played-no-park": ("        Detail::Add(counters.catch_up_waits, 1);\n        Park(number);\n",
+                            "        Detail::Add(counters.catch_up_waits, 1);\n"),
+    "catch-up-not-counted": ("        Detail::Add(counters.catch_up_waits, 1);\n        Park(number);\n", "        Park(number);\n"),
+    "caught-up-off-by-one": ("return played.load(std::memory_order_acquire) >= next_number;",
+                             "return played.load(std::memory_order_acquire) > next_number;"),
+    "on-lender-always": ("return Detail::lender_of == this;", "return true;"),
     "line-hop-out-as-hop-in": ("\", R end to E resumed \" + us_per_lent(s.hop_out)", "\", R end to E resumed \" + us_per_lent(s.hop_in)"),
 }
 
