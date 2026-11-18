@@ -293,7 +293,30 @@ public:
     /// docs/draw-path-plan.md 29 (PD-2 E1): the buffer cache runtime sets its hook while a packet is pending and clears it
     /// before each replay (video_core/buffer_commands.h Stager). Recording-thread state, like `state`.
     void SetPendingBufferCommands(VideoCommon::BufferCommands::PendingHook* hook) noexcept {
+        if (owner_gate.check != nullptr) [[unlikely]] {
+            owner_gate.inner = hook; // the owner gate stays armed and forwards to the packet's hook
+            return;
+        }
         pending_buffer_commands = hook;
+    }
+
+    /// docs/draw-path-plan.md 29 (PD-2 E2, render_thread=verify): `check(context)` runs at every gated entry, before the
+    /// pending buffer command packet is replayed (the render thread's owner check). Null clears it. The gate stays armed
+    /// while it is set, so with render_thread=off or lent nothing changes here. Recording-thread state, like `state`.
+    void SetOwnerCheck(void (*check)(void*), void* context) noexcept {
+        if (check != nullptr) {
+            if (owner_gate.check == nullptr) {
+                owner_gate.inner = pending_buffer_commands;
+            }
+            owner_gate.check = check;
+            owner_gate.context = context;
+            pending_buffer_commands = &owner_gate;
+        } else if (owner_gate.check != nullptr) {
+            pending_buffer_commands = owner_gate.inner;
+            owner_gate.check = nullptr;
+            owner_gate.context = nullptr;
+            owner_gate.inner = nullptr;
+        }
     }
 
     /// Returns the master timeline semaphore.
@@ -471,8 +494,24 @@ private:
 
     DeferredClear deferred_clear;
 
-    /// SCHEDULER_BUFFER_COMMANDS_GATE: the runtime whose packet is pending, null otherwise.
+    /// SCHEDULER_BUFFER_COMMANDS_GATE: the runtime whose packet is pending, null otherwise (the owner gate instead while
+    /// SetOwnerCheck holds one).
     VideoCommon::BufferCommands::PendingHook* pending_buffer_commands{};
+
+    /// SetOwnerCheck: the check, then the packet's hook, if any.
+    class OwnerGate final : public VideoCommon::BufferCommands::PendingHook {
+    public:
+        void FlushPending(VideoCommon::BufferCommands::FlushReason reason) override {
+            check(context);
+            if (inner != nullptr) {
+                inner->FlushPending(reason);
+            }
+        }
+        void (*check)(void*){};
+        void* context{};
+        VideoCommon::BufferCommands::PendingHook* inner{};
+    };
+    OwnerGate owner_gate;
 
     /// Policy draw_shortcuts, read once by the constructor.
     bool draw_shortcuts_on = false;
