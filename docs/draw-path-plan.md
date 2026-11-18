@@ -603,6 +603,18 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 casos dirigidos já relatados, baterias inteiras dispensadas, MSVC, Vulkan e jogo. `verify` só compara após o dreno
 nos dois pontos de entrada e pode medir `unlanded`. A rodada de velocidade em `noted` aguarda C3-B2.
 
+### 30.4 Segundo delta de C3-B2 (planejador, 2026-11-18; `614f5bea`; só testes dirigidos)
+
+- **Regra:** com notas e split ativos, a frente traduz o endereço da liberação uma vez, antes de enviá-la, e a trás
+  publica nesse endereço de dispositivo (`RasterizerInterface::QueryAtDevice`, `QueryCacheBase::CounterReportAt`),
+  sem traduzir de novo. A nota num endereço D passa a significar que a liberação pendente escreve em D; um remap
+  depois da resposta não a desvia. É o ponto em que o caminho de uma thread já traduzia. Liberação sem nota
+  (`drain`, split parado, endereço não traduzido) segue como antes. A conferência de geração de 30.2 fica como
+  guarda extra.
+- **Rodou:** `[acquire-answer]` 12 casos (`-O1`, TSan), 3 mutantes novos mortos (um reproduz a sonda do revisor),
+  msvc-check 0 achados nas linhas mudadas. **Não rodou:** `CounterReportAt` e a ligação no puller não têm harness
+  (só msvc-check); baterias inteiras, build real, jogo.
+
 ### 29.14 Quartos deltas de PD2-E4-B5, B3 e B2 (planejador, 2026-11-18; `9b7257a4`, `7a23c4d1`, `a71c5dc7`; só testes dirigidos, a pedido do usuário)
 
 - **B5 (`9b7257a4`):** `MapGeneration::Stable` fica junto do produtor (estável é ímpar); `GuardStable` o chama. A
