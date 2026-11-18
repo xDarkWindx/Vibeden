@@ -458,5 +458,5 @@ em `AnswerRead`, só quando publicam; `macro_effects.h` `Classify` não olha `re
   provados iguais nas duas cópias (ou a trás deixa de mudar `regs`), com desenho próprio. MOB-D1 segue como deixa: a
   validação de `verify` em jogo continua pedida.
 
-**Entregue (2026-11-18):** `717112b` (MDStat-B1) e `9cca4b5` (MOB-B1), fiéis ao fechamento acima; contagens em
+**Entregue (2026-11-18):** `13bed10` (MDStat-B1) e `93aaebd` (MOB-B1), fiéis ao fechamento acima; contagens em
 `history/validation-log.md`. Espera o delta do revisor.
