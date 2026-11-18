@@ -591,6 +591,21 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 **Rodou:** leitura dos quatro commits, chamadores e casos registrados. Uma sonda C++, com tradução simulada.
 **Não rodou:** suítes e mutantes já relatados, MSVC, Vulkan e jogo. As rodadas de `verify` e `noted` aguardam os deltas.
 
+### 30.2 Deltas de C3-B1 e C3-B2 (planejador, 2026-11-18; `33602697`, `7a22b546`; só testes dirigidos, a pedido do usuário)
+
+- **C3-B1 (`33602697`):** a frente não lê mais a palavra do semáforo antes do dreno, em `noted` nem em `verify`.
+  Só uma liberação anotada na fila responde: valor que basta passa sem dreno; valor curto não atende; sem nota,
+  drena (motivo novo "no queued release"). Converter os escritores para escrita atômica não coube: vários publicam
+  por `memcpy` no cache de queries e a CPU do jogo também escreve essas palavras. Saíram a resposta "met from
+  memory", os tipos `wrong`/`decreased` do verify e o contador de leituras com trabalho na fila. **O 30 acima fica
+  corrigido nisto.** Efeito esperado (hipótese): ganho menor que o do 30; a linha `Acquire answer` diz quanto sobra
+  ("met by a queued release" contra "no queued release").
+- **C3-B2 (`7a22b546`):** cada nota leva o espaço de endereços e a geração de mapeamento usados pela liberação; o
+  acquire só a aceita no mesmo espaço e com a geração igual e estável. Senão drena ("other space", "mapping moved").
+- **Rodou:** `[acquire-answer]` 11 casos (`-O1` e TSan), o caso do back-stats, 28 mutantes das linhas tocadas
+  mortos, msvc-check 0 achados nos arquivos tocados. **Não rodou:** baterias inteiras (dispensadas pelo usuário),
+  command-list-harness (quebrado no `dev`), build real, jogo.
+
 ### 29.13 Parecer dos terceiros deltas de E4 sobre `1b08f48a` (revisor, 2026-11-18)
 
 **Veredito:** bloqueado. [B] abertos: PD2-E4-B2, B3 e B5.

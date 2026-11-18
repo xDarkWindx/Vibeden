@@ -323,7 +323,7 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-**C-3 após C3-B1 e C3-B2 (`draw-path-plan.md` 30.1), com `EDEN_BACK_THREAD_STATS=1`.** (a) Zelda na sacada, 60 s parado, com `EDEN_POLICY=acquire_answer=verify`: confere a regra relaxada do acquire (`wrong` e `unlanded` têm de dar 0; não mede velocidade); (b) Zelda na sacada com `EDEN_POLICY=acquire_answer=noted`: mede o ganho; (c) FE na praça com `acquire_answer=verify` (`draw-path-plan.md` 30).
+**C-3 após C3-B1 e C3-B2 (`draw-path-plan.md` 30.1), com `EDEN_BACK_THREAD_STATS=1`.** (a) Zelda na sacada, 60 s parado, com `EDEN_POLICY=acquire_answer=verify`: confere a regra relaxada do acquire (`unlanded` tem de dar 0; "met by a queued release" contra "no queued release" diz quanto a regra responde; não mede velocidade); (b) Zelda na sacada com `EDEN_POLICY=acquire_answer=noted`: mede o ganho; (c) FE na praça com `acquire_answer=verify` (`draw-path-plan.md` 30).
 
 **Rodada da E4 após B2, B3 e B5 (`draw-path-plan.md` 29.13)**, com `EDEN_BACK_THREAD_STATS=1`. Os alarmes "E waited for R holding a cache lock" e "waits that could not move the cap" têm de dar 0.
 (1) Zelda na sacada com `EDEN_POLICY=render_thread=on`: mede o ganho e mostra se a imagem sai certa; (2) Zelda na
