@@ -163,6 +163,9 @@ void ConfigurePerGame::LoadConfiguration() {
     const auto control = pm.GetControlMetadata();
     const auto loader = Loader::GetLoader(system, file, title_id);
 
+    ui->display_version->clear();
+    ui->display_name->clear();
+    ui->display_developer->clear();
     if (control.first != nullptr) {
         ui->display_version->setText(QString::fromStdString(control.first->GetVersionString()));
         ui->display_name->setText(QString::fromStdString(control.first->GetApplicationName()));
@@ -179,32 +182,24 @@ void ConfigurePerGame::LoadConfiguration() {
         ui->display_version->setText(QStringLiteral("1.0.0"));
     }
 
+    scene->clear();
+    std::vector<u8> icon_bytes;
     if (control.second != nullptr) {
-        scene->clear();
-
-        QPixmap map;
-        const auto bytes = control.second->ReadAllBytes();
-        map.loadFromData(bytes.data(), static_cast<u32>(bytes.size()));
-
-        scene->addPixmap(map.scaled(ui->icon_view->width(), ui->icon_view->height(),
-                                    Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
-    } else {
-        std::vector<u8> bytes;
-        if (loader->ReadIcon(bytes) == Loader::ResultStatus::Success) {
-            scene->clear();
-
-            QPixmap map;
-            map.loadFromData(bytes.data(), static_cast<u32>(bytes.size()));
-
-            scene->addPixmap(map.scaled(ui->icon_view->width(), ui->icon_view->height(),
-                                        Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
-        }
+        icon_bytes = control.second->ReadAllBytes();
+    } else if (loader && loader->ReadIcon(icon_bytes) != Loader::ResultStatus::Success) {
+        icon_bytes.clear();
+    }
+    QPixmap icon;
+    if (!icon_bytes.empty() && icon.loadFromData(icon_bytes.data(),
+                                                static_cast<u32>(icon_bytes.size()))) {
+        scene->addPixmap(icon.scaled(ui->icon_view->size(), Qt::IgnoreAspectRatio,
+                                     Qt::SmoothTransformation));
     }
 
     ui->display_filename->setText(QString::fromStdString(file->GetName()));
 
-    ui->display_format->setText(
-        QString::fromStdString(Loader::GetFileTypeString(loader->GetFileType())));
+    const auto type = loader ? loader->GetFileType() : Loader::FileType::Unknown;
+    ui->display_format->setText(QString::fromStdString(Loader::GetFileTypeString(type)));
 
     const auto valueText = QtCommon::ReadableByteSize(file->GetSize());
     ui->display_size->setText(valueText);

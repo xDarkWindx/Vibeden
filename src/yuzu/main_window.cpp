@@ -2684,14 +2684,21 @@ void MainWindow::OnGameListShowList(bool show) {
 };
 
 void MainWindow::OnGameListOpenPerGameProperties(const std::string& file, u64 program_id) {
-    u64 title_id{};
     const auto v_file = Core::GetGameFileFromPath(QtCommon::vfs, file);
-    const auto loader = Loader::GetLoader(*QtCommon::system, v_file, program_id);
-
-    if (loader == nullptr || loader->ReadProgramId(title_id) != Loader::ResultStatus::Success) {
+    if (!v_file) {
         QMessageBox::information(this, tr("Properties"),
                                  tr("The game properties could not be loaded."));
         return;
+    }
+
+    // The catalog already identifies the configuration, even if the loader is unavailable.
+    u64 title_id = program_id;
+    if (title_id == 0) {
+        const auto loader = Loader::GetLoader(*QtCommon::system, v_file);
+        u64 loaded_id{};
+        if (loader && loader->ReadProgramId(loaded_id) == Loader::ResultStatus::Success) {
+            title_id = loaded_id;
+        }
     }
 
     OpenPerGameConfiguration(title_id, file);
