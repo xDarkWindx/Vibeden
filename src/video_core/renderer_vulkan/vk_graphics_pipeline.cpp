@@ -395,7 +395,7 @@ GraphicsPipeline::GraphicsPipeline(
         num_textures += Shader::NumDescriptors(info->texture_descriptors);
         num_image_elements += Shader::NumDescriptors(info->texture_descriptors);
         num_image_elements += Shader::NumDescriptors(info->image_descriptors);
-        num_descriptor_entries += NumDescriptorEntries(*info);
+        num_descriptor_entries += Vulkan::NumDescriptorEntries(*info); // the member of the same name hides it
     }
     for (const Shader::Info& info : stage_infos) {
         is_mesh_pipeline |= info.is_task || info.is_mesh;
