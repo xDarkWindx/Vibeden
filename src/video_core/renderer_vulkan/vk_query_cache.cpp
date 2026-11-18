@@ -95,7 +95,8 @@ public:
     }
 
     [[nodiscard]] bool IsDead() const {
-        return BankBase::IsDead() && scheduler.IsFree(last_used_tick);
+        // Stamped when recorded: the device's completion, not render_thread=on's cap (Scheduler::IsFreeOnDevice).
+        return BankBase::IsDead() && scheduler.IsFreeOnDevice(last_used_tick);
     }
 
     void Sync(size_t start, size_t size) {
@@ -598,7 +599,8 @@ public:
     }
 
     [[nodiscard]] bool IsDead() const {
-        return BankBase::IsDead() && scheduler.IsFree(last_used_tick);
+        // Stamped when recorded: the device's completion, not render_thread=on's cap (Scheduler::IsFreeOnDevice).
+        return BankBase::IsDead() && scheduler.IsFreeOnDevice(last_used_tick);
     }
 
     void Sync(StagingBufferRef& stagging_buffer, size_t extra_offset, size_t start, size_t size) {

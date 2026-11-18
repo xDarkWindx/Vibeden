@@ -256,6 +256,14 @@ public:
         }
         return master_semaphore->IsFree(tick);
     }
+    /// The device's answer, never the cap: only for what the thread that records stamps at the moment it records
+    /// (query banks: R under render_thread=on, or E with R caught up). The cap guards ticks E stamps for a draw R records
+    /// later; under it a bank a Finish already completed stayed "in use" inside a posted packet before its replay, and the
+    /// next StartCounter threw (budget exhausted). Equal to IsFree with every other mode.
+    [[nodiscard]] bool IsFreeOnDevice(u64 tick) const noexcept {
+        DRAW_SIDE_BACK_ONLY(Scheduler, IsFreeOnDevice(tick));
+        return master_semaphore->IsFree(tick);
+    }
 
     /// docs/draw-path-plan.md 29.9 (PD2-E4-B3, render_thread=on): the caps E's completion checks follow, and how E catches
     /// the render thread up when it must wait for a tick past the cap. Set once, before any draw.
