@@ -158,13 +158,18 @@ O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da proj
 
 | Campo | Resultado |
 | --- | --- |
-| Estado | Delta disponível para revisão na branch `ui/temas-v1`. |
+| Estado | Aprovado. Falta a validação no Windows. |
 | Pasta vazia | Pasta real cadastrada no teste Qt. A árvore exibiu a pasta vazia e a grade e o carrossel exibiram Adicionar pasta. O duplo clique abriu a ação de adicionar pasta e a troca de vista preservou a contagem de varreduras. Um filtro sem resultados manteve a biblioteca visível quando havia jogos. |
 | Propriedades | O formulário Qt abriu com arquivo legível, loader simulado como ausente e sem ícone de controle. Nome do arquivo, tamanho e ID ficaram disponíveis, o formato ficou desconhecido e o botão OK fechou o diálogo. O teste cobriu ID conhecido e zero. |
 | Harnesses | `tools/qt-library-harness/run.sh`, 3 casos / 85 asserções no Qt 6.8.2 offscreen. |
 | Mutações | 2 de 2 falharam por asserção. Uma restaurou a decisão antiga de catálogo vazio e a outra removeu a proteção do loader na leitura do ícone. |
 | MSVC | `msvc-check` conferiu 4 arquivos e registrou 0 achados. |
 | Só o Windows confirma | Build MSVC, título e perfil de um arquivo multiprograma real e retorno à biblioteca após encerrar o jogo. |
+
+### Entrega 1.3 Parecer do delta sobre `e3ef794` (2026-11-18)
+
+O usuário aprovou o delta. Os dois bloqueios da entrega 1 foram fechados após a leitura do código e dos casos de
+teste e a conferência de `git diff --check`. As contagens do harness Qt e do `msvc-check` vêm do relato do codador.
 
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
