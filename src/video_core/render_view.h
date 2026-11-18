@@ -650,6 +650,11 @@ struct CheckSnapshot {
     std::uint64_t pairs{};           ///< word pairs sent
     std::uint64_t handle_words{};    ///< E4a: handle words captured
     std::array<std::uint64_t, static_cast<std::size_t>(LendReason::Count)> forecast{}; ///< ClassifyKind per draw
+    // E4d (render_thread=on), window counts.
+    std::uint64_t posted{};          ///< draws posted
+    std::array<std::uint64_t, static_cast<std::size_t>(LendReason::Count)> lends{}; ///< draws lent, by reason
+    std::uint64_t played_failed{};   ///< posted draws R could not configure (not drawn; logged)
+    std::uint64_t flushes_held{};    ///< R's periodic submissions held while E prepared or R was behind
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
@@ -658,6 +663,8 @@ struct CheckCounters {
         handle_diffs{};
     std::atomic<std::uint64_t> compared{}, seeds{}, resyncs{}, pairs{}, handle_words{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> forecast{};
+    std::atomic<std::uint64_t> posted{}, played_failed{}, flushes_held{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> lends{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
         counter.fetch_add(value, std::memory_order_relaxed);
@@ -679,7 +686,11 @@ struct CheckCounters {
         s.handle_words = take(handle_words);
         for (std::size_t i = 0; i < forecast.size(); ++i) {
             s.forecast[i] = take(forecast[i]);
+            s.lends[i] = take(lends[i]);
         }
+        s.posted = take(posted);
+        s.played_failed = take(played_failed);
+        s.flushes_held = take(flushes_held);
         return s;
     }
 };
@@ -705,6 +716,32 @@ inline CheckCounters checks;
             line += std::string{" "} + LendReasonName(static_cast<LendReason>(i)) + " " + per_second(c.forecast[i]);
         }
     }
+    return line;
+}
+
+/// The render_thread=on part of the "Render thread" line (E4d): posted and lent draws, the guard and the leftover.
+[[nodiscard]] inline std::string FormatPosting(const CheckSnapshot& c, std::uint64_t guard_catch_ups,
+                                               std::uint64_t run_ahead_writes, std::uint64_t read_ahead, double seconds) {
+    using ShaderBuildStats::Fixed;
+    const auto per_second = [&](std::uint64_t value) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
+    };
+    std::string line = "; posting (E4): draws posted " + per_second(c.posted) + ", lent by reason:";
+    bool any = false;
+    for (std::size_t i = 0; i < c.lends.size(); ++i) {
+        if (c.lends[i] != 0) {
+            line += std::string{any ? ", " : " "} + LendReasonName(static_cast<LendReason>(i)) + " " +
+                    per_second(c.lends[i]);
+            any = true;
+        }
+    }
+    if (!any) {
+        line += " none";
+    }
+    line += "; stream writes: caught R up " + per_second(guard_catch_ups) + ", ahead of R " + per_second(run_ahead_writes) +
+            "; R submissions held " + per_second(c.flushes_held) + "; posted draws not drawn " +
+            per_second(c.played_failed) + "; read ahead (declared leftover, process) " + std::to_string(read_ahead) +
+            "; handle misses " + std::to_string(c.handle_misses);
     return line;
 }
 

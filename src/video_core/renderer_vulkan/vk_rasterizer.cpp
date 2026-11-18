@@ -64,6 +64,7 @@
 #include "video_core/list_diag/cmd.h"
 #include "video_core/list_diag/thread_mark.h"
 #include "video_core/render_thread.h"
+#include "video_core/render_pages.h"
 #include "video_core/render_view.h"
 #include "video_core/mesh_stats.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
@@ -143,12 +144,13 @@ struct ViewUpdate {
     Tegra::Engines::Maxwell3D::EngineHint engine_state{};
     bool execute_on{true};
     bool host_conditional{};
+    /// Every word, only when the delta asks for a seed (a channel bind, more words than a packet holds).
+    std::array<u32, Maxwell::NUM_REGS> words{};
 };
 
-void ApplyViewUpdate(const ViewUpdate& update, Tegra::Engines::Maxwell3D& view, const Tegra::Engines::Maxwell3D& bound) {
+void ApplyViewUpdate(const ViewUpdate& update, Tegra::Engines::Maxwell3D& view) {
     if (update.delta.seed) {
-        // A seed is made only with E parked or E itself applying (R caught up): the bound engine is still.
-        view.regs.reg_array = bound.regs.reg_array;
+        view.regs.reg_array = update.words;
     } else {
         for (u32 i = 0; i < update.delta.count; ++i) {
             view.regs.reg_array[update.delta.pairs[i].index] = update.delta.pairs[i].value;
@@ -226,6 +228,9 @@ struct RasterizerVulkan::RenderViewState {
             written, bound.regs.reg_array.data(), bound.dirty.tables, need_seed, bound.hle_writing,
             [&bound](auto&) { bound.NoteHleMacroFields(); }, update.delta);
         need_seed = false;
+        if (update.delta.seed) {
+            update.words = bound.regs.reg_array;
+        }
         update.moved = bound.dirty.flags & forwarded_bits;
         bound.dirty.flags &= ~r_only_bits;
         update.stages = bound.state.shader_stages;
@@ -460,6 +465,48 @@ struct RasterizerVulkan::CommandCapture {
     u64 tick{};
 };
 
+// docs/draw-path-plan.md 29.4 (PD-2 E4d, render_thread=on): one posted draw, by value: what E prepared at its place in the
+// stream (the view update, its buffer commands and descriptor payload, the handle words, the draw's parameters) and what R
+// plays it with. One slot per ring place; E fills slot n only after R played packet n - slots.
+struct RasterizerVulkan::PostedSlot {
+    ViewUpdate update;
+    RenderHalves::Continuation cont;
+    VideoCommon::RenderView::HandleCapture capture;
+    DrawParams params{};
+    GraphicsPipeline* pipeline{};
+    RasterizerVulkan* rasterizer{};
+    std::uint64_t number{};
+    bool is_indexed{};
+    bool configured{}; ///< E's half ran to its end (false: R only replays E's buffer commands)
+};
+
+struct RasterizerVulkan::PostedDraws {
+    std::array<PostedSlot, VideoCommon::RenderThread::RingCapacity> slots;
+    /// The descriptor pools of the last posted draws (GPU addresses): a stream write into one catches R up first.
+    std::array<std::pair<GPUVAddr, GPUVAddr>, 8> pools{};
+    std::size_t next_pool{};
+    VideoCommon::RenderPages::Marks marks;
+
+    void NotePool(GPUVAddr address, u32 limit) {
+        const std::pair<GPUVAddr, GPUVAddr> range{address, address + (u64{limit} + 1) * 32};
+        for (const auto& known : pools) {
+            if (known == range) {
+                return;
+            }
+        }
+        pools[next_pool++ % pools.size()] = range;
+    }
+    [[nodiscard]] bool OnPool(GPUVAddr address, u64 size) const {
+        const GPUVAddr end = address + size;
+        for (const auto& [begin, pool_end] : pools) {
+            if (begin < end && address < pool_end) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
 RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra::GPU& gpu_,
                                    Tegra::MaxwellDeviceMemoryManager& device_memory_,
                                    const Device& device_, MemoryAllocator& memory_allocator_,
@@ -542,6 +589,19 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                 // docs/draw-path-plan.md 29 (PD-2 E4): the view engine and posted draws. The buffer runtime records on E
                 // without touching the scheduler's gate; the gate catches the render thread up when E reaches it.
                 render_view = std::make_unique<RenderViewState>();
+                posted_draws = std::make_unique<PostedDraws>();
+                VideoCommon::RenderPages::session.store(&posted_draws->marks, std::memory_order_release);
+                VideoCommon::RenderPages::stream_write_hook.context.store(this, std::memory_order_relaxed);
+                VideoCommon::RenderPages::stream_write_hook.function.store(
+                    [](void* self, void* memory, std::uint64_t address, std::uint64_t size) {
+                        static_cast<RasterizerVulkan*>(self)->GuardStreamWrite(
+                            *static_cast<Tegra::MemoryManager*>(memory), address, size);
+                    },
+                    std::memory_order_release);
+                RT::front_drain_hook.context.store(render_thread.get(), std::memory_order_relaxed);
+                RT::front_drain_hook.function.store(
+                    [](void* channel) { return static_cast<RT::Channel<>*>(channel)->WaitForAllPosted(); },
+                    std::memory_order_release);
                 buffer_cache.runtime.posting = true;
                 scheduler.SetOwnerCheck([](void* self) { static_cast<RasterizerVulkan*>(self)->GateOnEngine(); }, this);
                 LOG_INFO(Render_Vulkan,
@@ -704,7 +764,13 @@ RasterizerVulkan::~RasterizerVulkan() {
     // docs/draw-path-plan.md 29 (PD-2 E2): no draw is lent past this point; Stop plays what was posted (nothing: every
     // packet is lent and its lender waited for it) and joins the render thread before any cache goes.
     if (render_thread) {
+        if (render_thread_on) {
+            // No stream write or front drain reaches this rasterizer from here on.
+            VideoCommon::RenderPages::stream_write_hook.function.store(nullptr, std::memory_order_release);
+            VideoCommon::RenderThread::front_drain_hook.function.store(nullptr, std::memory_order_release);
+        }
         render_thread->Stop();
+        VideoCommon::RenderPages::session.store(nullptr, std::memory_order_release);
         if (render_thread_verify) {
             scheduler.SetOwnerCheck(nullptr, nullptr);
         }
@@ -1079,7 +1145,7 @@ void RasterizerVulkan::SyncViewEngine() {
         return;
     }
     v.Fill(v.sync, *maxwell3d);
-    ApplyViewUpdate(v.sync, *v.engine, *maxwell3d);
+    ApplyViewUpdate(v.sync, *v.engine);
 }
 
 void RasterizerVulkan::AttachViewEngine(Tegra::Control::ChannelState& channel) {
@@ -1097,7 +1163,7 @@ void RasterizerVulkan::AttachViewEngine(Tegra::Control::ChannelState& channel) {
     v.need_seed = true;
     v.Fill(v.sync, *maxwell3d);
     v.sync.moved |= v.forwarded_bits;
-    ApplyViewUpdate(v.sync, *v.engine, *maxwell3d);
+    ApplyViewUpdate(v.sync, *v.engine);
     texture_cache.UseMaxwell3D(v.engine);
     query_cache.UseView3DEngine(v.engine);
     state_tracker.UseFlags(&v.engine->dirty.flags);
@@ -1113,6 +1179,237 @@ void RasterizerVulkan::GateOnEngine() {
     // E's own pending buffer commands go first (E records only now, with R idle); not from inside their replay.
     if (buffer_cache.runtime.CommandsPending()) {
         buffer_cache.runtime.FlushPending(VideoCommon::BufferCommands::FlushReason::SchedulerRecord);
+    }
+}
+
+void RasterizerVulkan::CatchUpRenderUnlessGuarded() {
+    if (render_thread_on) {
+        return;
+    }
+    CatchUpRender();
+}
+
+void RasterizerVulkan::NoteLend(VideoCommon::RenderView::LendReason reason) {
+    namespace RV = VideoCommon::RenderView;
+    RV::CheckCounters::Add(RV::checks.lends[static_cast<std::size_t>(reason)], 1);
+}
+
+void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size) {
+    namespace RP = VideoCommon::RenderPages;
+    if (size == 0 || !render_thread->OnLender() || render_thread->OnRender() || render_thread->CaughtUp()) {
+        return; // not E, or nothing R could still read before this write
+    }
+    auto& posted = *posted_draws;
+    const GPUVAddr end = address + size;
+    // The write's device ranges, page by page (an unmapped page is skipped: no cache holds it).
+    const auto for_each_range = [&](auto&& visit) {
+        for (GPUVAddr page = address & ~GPUVAddr{Core::DEVICE_PAGEMASK}; page < end; page += Core::DEVICE_PAGESIZE) {
+            const GPUVAddr from = (std::max)(page, address);
+            const u64 length = (std::min)(page + Core::DEVICE_PAGESIZE, end) - from;
+            if (const auto device_address = memory.GpuToCpuAddress(from)) {
+                if (visit(*device_address, length)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    const bool hit = posted.OnPool(address, size) || for_each_range([&](DAddr device_address, u64 length) {
+                         if (posted.marks.AnyImage(device_address, length)) {
+                             return true;
+                         }
+                         const std::array<std::pair<DAddr, std::size_t>, 1> range{{{device_address, length}}};
+                         return pipeline_cache.AnyEntryOnPages(range);
+                     });
+    if (hit) {
+        // A page R may still read for an earlier draw (an image, a shader, a pool): R plays everything first.
+        RP::counters.guard_catch_ups.fetch_add(1, std::memory_order_relaxed);
+        (void)render_thread->WaitPlayed(render_thread->Posted());
+        return;
+    }
+    RP::counters.run_ahead_writes.fetch_add(1, std::memory_order_relaxed);
+    const std::uint64_t first_after = render_thread->Posted() + 1;
+    (void)for_each_range([&](DAddr device_address, u64 length) {
+        posted.marks.StampWrite(device_address, length, first_after);
+        return false;
+    });
+}
+
+bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
+    namespace RV = VideoCommon::RenderView;
+    namespace BackStats = VideoCommon::BackStats;
+    auto& v = *render_view;
+    auto& posted = *posted_draws;
+    RV::DrawFacts facts;
+    facts.posting = true;
+    facts.view_seeded = v.engine != nullptr && maxwell3d != nullptr;
+    // What reads E's state from the draw body, or a statistic that reaches the buffer cache from the texture side.
+    facts.diagnostic = diag_skip != VideoCommon::DiagSkip::Mode::Off ||
+                       VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed) || BackStats::SidesProbes() ||
+                       VideoCommon::CompactTextureStats::Enabled() ||
+                       BackStats::Probes(VideoCommon::BackStatsSelection::Group::Descriptors,
+                                         VideoCommon::BackStatsSelection::Level::Full) ||
+                       BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures,
+                                         VideoCommon::BackStatsSelection::Level::Full);
+    facts.pipeline_ready = true; // asked below, after the lookup
+    if (facts.view_seeded) {
+        const auto& draw_state = maxwell3d->draw_manager.draw_state;
+        facts.inline_index = !draw_state.inline_index_draw_indexes.empty();
+        facts.condition = !maxwell3d->ShouldExecute() || maxwell3d->HostConditionalRendering();
+        facts.transform_feedback = maxwell3d->regs.transform_feedback_enabled != 0;
+    }
+    if (const RV::LendReason reason = RV::Classify(facts); reason != RV::LendReason::Posted) {
+        NoteLend(reason);
+        return false;
+    }
+    // The slot of the next packet must be free before E writes into it.
+    const std::uint64_t number = render_thread->Posted() + 1;
+    if (number > posted.slots.size()) {
+        (void)render_thread->WaitPlayed(number - posted.slots.size());
+    }
+    PostedSlot& slot = posted.slots[(number - 1) % posted.slots.size()];
+    // E's part of PrepareDraw: the stream's invalidations, then the lookup. A shader removal may destroy a pipeline an
+    // unplayed packet holds: R plays everything first.
+    if (pipeline_cache.HasPendingRemovals()) {
+        CatchUpRender();
+    }
+    gpu_memory->FlushCaching();
+    GraphicsPipeline* const pipeline = pipeline_cache.CurrentGraphicsPipeline();
+    facts.pipeline_ready = pipeline != nullptr && pipeline->IsBuilt();
+    if (facts.pipeline_ready) {
+        facts.mesh = pipeline->IsMeshPipeline();
+        facts.texel_buffers = pipeline->HasTexelBuffers() || !pipeline->UsesSplitBody();
+        facts.handle_tables = !pipeline->CaptureHandles(*maxwell3d, *gpu_memory, slot.capture);
+        if (!is_indexed && maxwell3d->GetNativeMacroEngine().native_turing && pipeline_cache.IsIndirectResetShader()) {
+            facts.kind = RV::DrawKind::Indirect; // TryNx2IndirectReset reads guest memory in place of the draw
+        }
+    }
+    if (const RV::LendReason reason = RV::Classify(facts); reason != RV::LendReason::Posted) {
+        NoteLend(reason);
+        return false;
+    }
+    if (BackStats::Enabled()) {
+        RV::CheckCounters::Add(RV::checks.handle_words, slot.capture.Size());
+    }
+    e_preparing.store(true, std::memory_order_seq_cst);
+    SCOPE_EXIT {
+        e_preparing.store(false, std::memory_order_seq_cst);
+    };
+    slot.rasterizer = this;
+    slot.pipeline = pipeline;
+    slot.number = number;
+    slot.is_indexed = is_indexed;
+    slot.params = MakeDrawParams(maxwell3d->draw_manager.draw_state, instance_count, is_indexed);
+    slot.configured = false;
+    {
+        // E's half of the draw: the buffer side, its descriptor ranges, its commands detached into the slot.
+        std::scoped_lock lock{buffer_cache.mutex};
+        buffer_cache.runtime.BeginStorageBatch(maxwell3d->GetNativeMacroEngine().native_turing);
+        pipeline->SetEngine(maxwell3d, gpu_memory);
+        RenderHalves::phase = RenderHalves::Phase::EHalf;
+        RenderHalves::continuation = &slot.cont;
+        SCOPE_EXIT {
+            RenderHalves::phase = RenderHalves::Phase::Whole;
+            RenderHalves::continuation = nullptr;
+        };
+        try {
+            slot.configured = pipeline->Configure(is_indexed);
+        } catch (const Shader::Exception& exception) {
+            VideoCommon::NoteHealth(VideoCommon::HealthSign::DrawException);
+            static std::atomic<u64> failures{};
+            if (const u64 count = ++failures; count <= 8 || std::has_single_bit(count)) {
+                LOG_ERROR(Render_Vulkan, "Graphics descriptor binding failed on E's half of a posted draw: {} ({} so far)",
+                          exception.what(), count);
+            }
+        }
+    }
+    v.Fill(slot.update, *maxwell3d);
+    posted.NotePool(maxwell3d->regs.tex_header.Address(), maxwell3d->regs.tex_header.limit);
+    posted.NotePool(maxwell3d->regs.tex_sampler.Address(), maxwell3d->regs.tex_sampler.limit);
+    (void)render_thread->Post(&RasterizerVulkan::PlayPosted, &slot);
+    RV::CheckCounters::Add(RV::checks.posted, 1);
+    // After the draw on R: the scatter of written storage records through the scheduler's gate, which plays this packet
+    // first (GateOnEngine); without a scatter it only clears the batch.
+    {
+        std::scoped_lock lock{buffer_cache.mutex};
+        buffer_cache.runtime.FlushStorageWrites();
+    }
+    return true;
+}
+
+void RasterizerVulkan::PlayPosted(void* slot) {
+    PostedSlot& posted_slot = *static_cast<PostedSlot*>(slot);
+    posted_slot.rasterizer->PlayDraw(posted_slot);
+}
+
+void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
+    namespace RV = VideoCommon::RenderView;
+    namespace RP = VideoCommon::RenderPages;
+    auto& v = *render_view;
+    Tegra::Engines::Maxwell3D& engine = *v.engine;
+    VideoCommon::BackStats::MaybeReport(&QueryVideoMemoryOf, &gpu); // as PrepareDraw: the statistics report's clock
+    ApplyViewUpdate(slot.update, engine);
+    RP::playing_packet = slot.number;
+    Tegra::Engines::Maxwell3D* const view_before = RenderHalves::view_engine;
+    RenderHalves::view_engine = &engine;
+    SCOPE_EXIT {
+        RenderHalves::phase = RenderHalves::Phase::Whole;
+        RenderHalves::continuation = nullptr;
+        RV::active_capture = {};
+        RenderHalves::view_engine = view_before;
+        RP::playing_packet = 0;
+        gpu.TickWork();
+    };
+    FlushWork();
+    {
+        const VideoCommon::BackStats::ScopedSharedTime prepare_time{VideoCommon::BackStats::shared.sample_prepare};
+        query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
+    }
+    std::scoped_lock lock{texture_cache.mutex};
+    bool drawn = false;
+    if (slot.configured) {
+        // The render thread's half: descriptor tables, texture side, E's buffer commands, descriptors and the pipeline.
+        RenderHalves::phase = RenderHalves::Phase::RHalf;
+        RenderHalves::continuation = &slot.cont;
+        RV::active_capture = {&slot.capture, RV::CaptureUse::Read};
+        try {
+            drawn = slot.pipeline->Configure(slot.is_indexed);
+        } catch (const Shader::Exception& exception) {
+            // The texture side threw before the join: E's buffer commands still go in, at the draw's place.
+            buffer_cache.runtime.ReplayDetached(slot.cont.commands);
+            static std::atomic<u64> failures{};
+            if (const u64 count = ++failures; count <= 8 || std::has_single_bit(count)) {
+                LOG_ERROR(Render_Vulkan, "Graphics descriptor binding failed on a posted draw: {} ({} so far)",
+                          exception.what(), count);
+            }
+        }
+        RenderHalves::phase = RenderHalves::Phase::Whole;
+        RenderHalves::continuation = nullptr;
+        RV::active_capture = {};
+    } else {
+        buffer_cache.runtime.ReplayDetached(slot.cont.commands);
+    }
+    if (!drawn) {
+        RV::CheckCounters::Add(RV::checks.played_failed, 1);
+        VideoCommon::NoteHealth(VideoCommon::HealthSign::DrawConfigure);
+        if (auto& native = engine.GetNativeMacroEngine(); native.native_turing) {
+            native.native_execution_failed = true;
+        }
+        return;
+    }
+    UpdateDynamicStates(slot.pipeline);
+    query_cache.NotifySegment(true);
+    query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, engine.regs.zpass_pixel_count_enable);
+    if (!VideoCommon::DiagSkip::SkipsDrawCall(diag_skip)) {
+        scheduler.Record([draw_params = slot.params](vk::CommandBuffer cmdbuf) {
+            if (draw_params.is_indexed) {
+                cmdbuf.DrawIndexed(draw_params.num_vertices, draw_params.num_instances, draw_params.first_index,
+                                   draw_params.base_vertex, draw_params.base_instance);
+            } else {
+                cmdbuf.Draw(draw_params.num_vertices, draw_params.num_instances, draw_params.base_vertex,
+                            draw_params.base_instance);
+            }
+        });
     }
 }
 
@@ -1247,6 +1544,10 @@ void RasterizerVulkan::CheckRenderOwner(bool draw) {
 void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
     // docs/draw-path-plan.md 29 (PD-2 E2): the whole entry runs on the render thread, this thread parked.
     if (render_thread && !render_thread->OnRender()) [[unlikely]] {
+        // docs/draw-path-plan.md 29.4 (PD-2 E4d): a plain draw is posted under render_thread=on; the rest is lent.
+        if (render_thread_on && TryPostDraw(is_indexed, instance_count)) {
+            return;
+        }
         LendDraw([this, is_indexed, instance_count] { Draw(is_indexed, instance_count); });
         return;
     }
@@ -1289,6 +1590,9 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
 
 void RasterizerVulkan::DrawIndirect() {
     if (render_thread && !render_thread->OnRender()) [[unlikely]] {
+        if (render_thread_on) {
+            NoteLend(VideoCommon::RenderView::LendReason::Indirect);
+        }
         LendDraw([this] { DrawIndirect(); });
         return;
     }
@@ -1355,6 +1659,9 @@ void RasterizerVulkan::DrawIndirect() {
 
 void RasterizerVulkan::DrawTexture() {
     if (render_thread && !render_thread->OnRender()) [[unlikely]] {
+        if (render_thread_on) {
+            NoteLend(VideoCommon::RenderView::LendReason::DrawTexture);
+        }
         LendDraw([this] { DrawTexture(); });
         return;
     }
@@ -1925,7 +2232,7 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
 }
 
 void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
-    CatchUpRender();
+    CatchUpRenderUnlessGuarded();
     DRAW_SIDE_BACK_ONLY(Memory, InvalidateRegion(addr, size, which));
     if (addr == 0 || size == 0) {
         return;
@@ -1951,7 +2258,7 @@ void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::Cache
 }
 
 void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::size_t>> sequences) {
-    CatchUpRender();
+    CatchUpRenderUnlessGuarded();
     DRAW_SIDE_BACK_ONLY(Memory, InnerInvalidation(sequences));
     VideoCommon::BackStats::CountInvalidations(VideoCommon::BackStats::shared.flush_caching, sequences);
     // docs/draw-path-plan.md 20.1 (policy quiet_invalidations), the reader: every page of every range carries the quiet bit
@@ -2066,7 +2373,7 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
 }
 
 bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {
-    CatchUpRender();
+    CatchUpRenderUnlessGuarded();
     DRAW_SIDE_BACK_ONLY(Memory, QuietCommandWrite(addr, size));
     // docs/draw-path-plan.md 23 (RR1 item 2): the reader of InnerInvalidation, asked at the write instead of at the flush: the
     // quiet bit of every page of the range and no shader entry waiting for its removal. The guest words were written before
@@ -2123,7 +2430,7 @@ bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {
 }
 
 void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> writes) {
-    CatchUpRender();
+    CatchUpRenderUnlessGuarded();
     VideoCommon::BackStats::CountInvalidations(VideoCommon::BackStats::shared.held_writes, writes);
     // As OnCachedWrite for each, with each cache locked once: the caches are independent, so
     // their order between regions does not matter.
@@ -2221,7 +2528,7 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
 }
 
 void RasterizerVulkan::OnCacheInvalidation(DAddr addr, u64 size) {
-    CatchUpRender();
+    CatchUpRenderUnlessGuarded();
     DRAW_SIDE_BACK_ONLY(Memory, OnCacheInvalidation(addr, size));
     if (addr == 0 || size == 0) {
         return;
@@ -2243,7 +2550,7 @@ void RasterizerVulkan::OnCacheInvalidation(DAddr addr, u64 size) {
 }
 
 void RasterizerVulkan::OnCachedWrite(DAddr addr, u64 size) {
-    CatchUpRender();
+    CatchUpRenderUnlessGuarded();
     if (addr == 0 || size == 0) {
         return;
     }
@@ -2265,7 +2572,7 @@ void RasterizerVulkan::OnCachedWrite(DAddr addr, u64 size) {
 }
 
 bool RasterizerVulkan::TryCacheInvalidation(DAddr addr, u64 size) {
-    CatchUpRender();
+    CatchUpRenderUnlessGuarded();
     if (addr == 0 || size == 0) return true;
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
@@ -2642,6 +2949,15 @@ void RasterizerVulkan::LoadDiskResources(u64 title_id, std::stop_token stop_load
 }
 
 void RasterizerVulkan::FlushWork() {
+    // docs/draw-path-plan.md 29.4 (PD-2 E4d): E stamps staging and buffers with the tick it sees; a submission R makes while
+    // E prepares a draw, or while E posted draws R has not played, would let that tick complete before R records the
+    // copies that use them. R holds its periodic submission then (counted); a catch-up entry submits later.
+    if (render_thread_on && VideoCommon::RenderPages::playing_packet != 0 &&
+        (e_preparing.load(std::memory_order_seq_cst) ||
+         render_thread->PostedPublished() > VideoCommon::RenderPages::playing_packet)) [[unlikely]] {
+        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.flushes_held, 1);
+        return;
+    }
 #ifdef __ANDROID__
     static constexpr u32 DRAWS_TO_DISPATCH = 512;
     static constexpr u32 CHECK_MASK = 3;

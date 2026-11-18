@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include "video_core/render_pages.h"
 #include "video_core/render_thread.h"
 #include "video_core/render_view.h"
 
@@ -631,4 +632,56 @@ TEST_CASE("render view PD2-E3-B1: an HLE program's direct writes reach each of i
     V::PackAtDraw(written, engine.data(), tables, false, open, note_fields, delta);
     view.Apply(delta, owners);
     CHECK(view.CompareWords(engine.data()).count == 0);
+}
+
+TEST_CASE("render pages: images ever held, stamps of writes ahead, the read-ahead leftover counted", "[render-view]") {
+    namespace P = VideoCommon::RenderPages;
+    P::Marks marks{24}; // 4096 pages of 4 KiB
+    CHECK_FALSE(marks.AnyImage(0x3000, 0x10));
+    marks.MarkImage(0x3ff0, 0x20); // crosses into the next page
+    CHECK(marks.AnyImage(0x3000, 1));
+    CHECK(marks.AnyImage(0x4000, 1));
+    CHECK_FALSE(marks.AnyImage(0x5000, 0x1000));
+    CHECK_FALSE(marks.AnyImage(0x3000, 0)); // an empty range touches nothing
+    CHECK_FALSE(marks.AnyImage(std::uint64_t{1} << 30, 0x1000)); // past the space: nothing
+    marks.StampWrite(0x8000, 0x2000, 5); // written after packet 4 was posted: stamped 5
+    marks.StampWrite(0x8000, 4, 3);      // an older stamp does not lower it
+    CHECK_FALSE(marks.WrittenAfter(0x8000, 4, 5)); // packet 5 was posted after the write: it may see it
+    CHECK(marks.WrittenAfter(0x8000, 4, 4));
+    CHECK(marks.WrittenAfter(0x9000, 0x10, 4));
+    CHECK_FALSE(marks.WrittenAfter(0xa000, 0x10, 0));
+    // The leftover: an image registered by R while it plays packet 4 over a page E wrote ahead.
+    P::session.store(&marks);
+    const auto before = P::counters.read_ahead.load();
+    P::playing_packet = 0;
+    CHECK_FALSE(P::ImageRegistered(0x8000, 0x100)); // outside a posted packet: not checked
+    P::playing_packet = 4;
+    CHECK(P::ImageRegistered(0x8000, 0x100));
+    P::playing_packet = 5;
+    CHECK_FALSE(P::ImageRegistered(0x8000, 0x100));
+    P::playing_packet = 0;
+    P::session.store(nullptr);
+    CHECK(P::counters.read_ahead.load() == before + 1);
+    CHECK(marks.AnyImage(0x8000, 1)); // registered images mark their pages
+}
+
+TEST_CASE("render pages stress: E stamps while R marks and asks (ThreadSanitizer)", "[render-view]") {
+    namespace P = VideoCommon::RenderPages;
+    P::Marks marks{22};
+    std::atomic<bool> stop{false};
+    std::thread r([&] {
+        std::uint64_t page = 0;
+        while (!stop.load(std::memory_order_relaxed)) {
+            marks.MarkImage((page % 1000) << 12, 0x1000);
+            (void)marks.WrittenAfter((page % 1000) << 12, 0x1000, page);
+            ++page;
+        }
+    });
+    for (std::uint64_t packet = 1; packet <= 20000; ++packet) {
+        marks.StampWrite((packet % 1000) << 12, 0x10, packet);
+        (void)marks.AnyImage((packet % 1000) << 12, 0x10);
+    }
+    stop.store(true);
+    r.join();
+    CHECK(marks.WrittenAfter(999u << 12, 1, 0));
 }

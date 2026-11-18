@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <array>
@@ -231,6 +232,21 @@ private:
     /// E4c: the scheduler's gate under render_thread=on: on E, the render thread is caught up first and E's pending buffer
     /// commands are replayed (E records only with the render thread idle).
     void GateOnEngine();
+    /// E4d: one posted draw by value, and the slots (vk_rasterizer.cpp).
+    struct PostedSlot;
+    struct PostedDraws;
+    /// E4d, E: posts a plain draw (render_thread=on) or returns false with its lend reason counted.
+    bool TryPostDraw(bool is_indexed, u32 instance_count);
+    /// E4d, R: plays a posted draw from its slot.
+    static void PlayPosted(void* slot);
+    void PlayDraw(PostedSlot& slot);
+    /// E4d, E: the stream-write guard (render_pages.h), called by the memory manager before each write.
+    void GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
+    /// The invalidation entries: under render_thread=on the stream-write guard already caught the render thread up where
+    /// it had to, so they run ahead of it (the caches they touch take their own locks); CatchUpRender otherwise.
+    void CatchUpRenderUnlessGuarded();
+    /// E4d: a lent draw, counted by reason (render_thread=on).
+    void NoteLend(VideoCommon::RenderView::LendReason reason);
 
     void FlushWork();
 
@@ -325,6 +341,10 @@ private:
     std::unique_ptr<RenderViewState> render_view;
     /// render_thread=on (E4): posted draws and the view engine.
     bool render_thread_on{};
+    /// E4d: the slots of the posted draws (one per ring place), the pools seen and the page marks.
+    std::unique_ptr<PostedDraws> posted_draws;
+    /// E4d: E is between its first write into a slot and the post (R holds its periodic submission meanwhile).
+    std::atomic<bool> e_preparing{false};
 };
 
 } // namespace Vulkan

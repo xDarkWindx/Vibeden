@@ -104,6 +104,7 @@ add_library(video_core STATIC
     buffer_commands.h
     render_thread.h
     render_view.h
+    render_pages.h
     macro_turing.h
     macro_turing_jit.h
     fence_manager.h

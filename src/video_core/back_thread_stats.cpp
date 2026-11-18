@@ -17,6 +17,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_commands.h"
 #include "video_core/render_thread.h"
+#include "video_core/render_pages.h"
 #include "video_core/render_view.h"
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/health.h"
@@ -286,10 +287,21 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     if (const RenderThread::Counters::Snapshot render = RenderThread::stats.Take();
         render.mode != RenderThread::Mode::Off || render.refused_parallel) {
         const RenderView::CheckSnapshot view = RenderView::checks.Take();
-        const bool view_alarm = view.word_diffs + view.flag_diffs + view.behind_at_entry + view.out_of_range != 0;
+        const bool view_alarm = view.word_diffs + view.flag_diffs + view.behind_at_entry + view.out_of_range +
+                                    view.handle_misses + view.handle_diffs !=
+                                0;
+        // E4 (render_thread=on): posted and lent draws, the stream-write guard and the declared read-ahead leftover.
+        const std::uint64_t guard_catch_ups = RenderPages::counters.guard_catch_ups.exchange(0, std::memory_order_relaxed);
+        const std::uint64_t run_ahead_writes =
+            RenderPages::counters.run_ahead_writes.exchange(0, std::memory_order_relaxed);
         STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm, "{}{}",
                    RenderThread::FormatLine(render, RenderThread::RingCapacity, ticks_per_us, seconds),
-                   render.mode == RenderThread::Mode::Verify ? RenderView::FormatChecks(view, seconds) : std::string{});
+                   render.mode == RenderThread::Mode::Verify ? RenderView::FormatChecks(view, seconds)
+                   : render.mode == RenderThread::Mode::On
+                       ? RenderView::FormatPosting(view, guard_catch_ups, run_ahead_writes,
+                                                   RenderPages::counters.read_ahead.load(std::memory_order_relaxed),
+                                                   seconds)
+                       : std::string{});
     }
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads

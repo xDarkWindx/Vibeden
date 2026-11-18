@@ -35,6 +35,7 @@
 #include "video_core/texture_cache/lookup_memo.h"
 #include "video_core/texture_cache/samples_helper.h"
 #include "video_core/texture_cache/texture_cache_base.h"
+#include "video_core/render_pages.h"
 #include "video_core/quiet_pages.h"
 #include "video_core/texture_cache/util.h"
 #include "video_core/texture_cache/upload_staging.h"
@@ -2933,6 +2934,18 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
     // segments below.
     if (QuietPages* const quiet = SessionQuietPages(); quiet != nullptr && False(image.flags & ImageFlagBits::Sparse)) {
         quiet->Arm(image.cpu_addr, image.guest_size_bytes);
+    }
+    // docs/draw-path-plan.md 29.4 (PD-2 E4d, render_thread=on): the pages that ever held an image (E's stream-write guard
+    // catches the render thread up before writing them), and the declared leftover: an image registered while a posted
+    // packet plays, over a page E wrote after that packet, takes E's later bytes (counted, logged the first times).
+    if (RenderPages::ImageRegistered(image.cpu_addr, image.guest_size_bytes)) [[unlikely]] {
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+            LOG_WARNING(HW_GPU,
+                        "[RenderThread] read ahead (render_thread=on, declared leftover): image at {:#x} ({} bytes) "
+                        "registered over a page written after its draw was posted",
+                        image.cpu_addr, image.guest_size_bytes);
+        }
     }
     u64 tentative_size = (std::max)(image.guest_size_bytes, image.unswizzled_size_bytes);
     if ((IsPixelFormatASTC(image.info.format) &&

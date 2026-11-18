@@ -19,6 +19,7 @@
 #include "video_core/guest_memory.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/invalidation_accumulator.h"
+#include "video_core/render_pages.h"
 #include "video_core/ring_shortcuts.h"
 #include "video_core/memory_manager.h"
 #include "video_core/list_diag/cmd.h"
@@ -361,6 +362,7 @@ T MemoryManager::Read(GPUVAddr addr) const {
 
 template <typename T>
 void MemoryManager::Write(GPUVAddr addr, T data) {
+    VideoCommon::RenderPages::NoteStreamWrite(this, addr, sizeof(T)); // E4d: the render thread's guard
     if (auto page_pointer{GetPointer(addr)}; page_pointer) {
         // NOTE: Avoid adding any extra logic to this fast-path block
         std::memcpy(page_pointer, &data, sizeof(T));
@@ -515,6 +517,8 @@ void MemoryManager::ReadBlockUnsafe(GPUVAddr gpu_src_addr, void* dest_buffer, co
 }
 
 void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size, [[maybe_unused]] VideoCommon::CacheType which, bool unsafe) {
+    // docs/draw-path-plan.md 29.4 (PD-2 E4d): the render thread's guard sees the write before it lands.
+    VideoCommon::RenderPages::NoteStreamWrite(this, gpu_dest_addr, size);
     auto just_advance = [&]([[maybe_unused]] std::size_t page_index, [[maybe_unused]] std::size_t offset, std::size_t copy_amount) {
         src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
     };
@@ -613,6 +617,7 @@ bool MemoryManager::WriteBlockCachedMemo(VideoCommon::RingShortcuts::Translation
         }
         return false;
     }
+    VideoCommon::RenderPages::NoteStreamWrite(this, gpu_dest_addr, size); // E4d: the render thread's guard
     std::memcpy(host, src_buffer, size);
     // Write first, then ask the bits (the order of draw-path-plan.md 20.1; the rasterizer fences).
     const bool left_out = quiet_skip && rasterizer != nullptr && rasterizer->QuietCommandWrite(*dev_addr, size);

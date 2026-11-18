@@ -1614,6 +1614,26 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     RV::checks.word_diffs.store(0);
     RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Lent));
     CHECK_FALSE(Contains(Find(Window(), "Render thread"), "view (E3)"));
+    // On (E4): posted and lent draws by reason, the stream-write guard and the declared read-ahead leftover (process).
+    namespace RP = VideoCommon::RenderPages;
+    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::On));
+    RV::checks.posted.store(30'000);
+    RV::checks.lends[static_cast<std::size_t>(RV::LendReason::Indirect)].store(1'000);
+    RP::counters.guard_catch_ups.store(500);
+    RP::counters.read_ahead.store(2);
+    const std::string on_line = Find(Window(), "Render thread");
+    INFO(on_line);
+    CHECK(Contains(on_line, "render_thread=on"));
+    CHECK(Contains(on_line, "; posting (E4): draws posted "));
+    CHECK(Contains(on_line, "lent by reason: indirect "));
+    CHECK(Contains(on_line, "; stream writes: caught R up "));
+    CHECK(Contains(on_line, "read ahead (declared leftover, process) 2"));
+    CHECK_FALSE(Contains(on_line, "view (E3)"));
+    CHECK(RV::checks.posted.load() == 0);
+    CHECK(RP::counters.guard_catch_ups.load() == 0);
+    CHECK(Contains(Find(Window(), "Render thread"), "lent by reason: none"));
+    RP::counters.read_ahead.store(0);
+    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Lent));
     // Refused by draw_sides=parallel: the line says why.
     RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Off));
     RT::stats.refused_parallel.store(true);

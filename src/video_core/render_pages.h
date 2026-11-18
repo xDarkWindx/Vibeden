@@ -1,0 +1,124 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+// docs/draw-path-plan.md 29.4 (PD-2 E4d, render_thread=on): the guest pages the render thread may read ahead of E. Port of the
+// stream-write guard of xDarkWindx/xFritchx c36d853 (one_follower_view.cpp GuardStreamWrite, Check::TextureReadAhead), as a
+// declared relaxed rule:
+//  - E, before a stream write (constant buffer data, inline uploads, DMA, any engine write through the memory manager) while
+//    R still has packets to play: a page that holds or ever held an image (MarkImage, set by the texture cache when it
+//    registers one), a shader page or a descriptor pool catches R up first (the caller's test of the last two). Any other
+//    page is written at once and stamped with the first packet posted after the write (StampWrite).
+//  - R, when it registers an image while playing packet p: a page stamped after p was written by E ahead of R's place, and
+//    the image takes E's later bytes. That leftover is counted and logged (ReadAhead), not prevented.
+// Pure (standard library only); the tests are src/tests/video_core/render_view.cpp ([render-pages]).
+namespace VideoCommon::RenderPages {
+
+inline constexpr std::size_t kPageBits = 12;
+/// The device address space (host1x/gpu_device_memory_manager.h, device_virtual_bits).
+inline constexpr std::size_t kAddressBits = 34;
+
+class Marks {
+public:
+    explicit Marks(std::size_t address_bits = kAddressBits)
+        : pages{std::size_t{1} << (address_bits - kPageBits)}, image_words(pages / 64 + 1), stamps(pages) {}
+
+    /// R (the texture cache, under its lock): the pages of an image registered at [address, address + size).
+    void MarkImage(std::uint64_t address, std::uint64_t size) {
+        ForEachPage(address, size, [&](std::size_t page) {
+            image_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);
+            return false;
+        });
+    }
+    /// E: whether a page of the range holds or ever held an image.
+    [[nodiscard]] bool AnyImage(std::uint64_t address, std::uint64_t size) const {
+        return ForEachPage(address, size, [&](std::size_t page) {
+            return ((image_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;
+        });
+    }
+    /// E: the range was written ahead of R; `packet` is the first packet posted after the write.
+    void StampWrite(std::uint64_t address, std::uint64_t size, std::uint64_t packet) {
+        const auto value = static_cast<std::uint32_t>(packet);
+        ForEachPage(address, size, [&](std::size_t page) {
+            std::uint32_t seen = stamps[page].load(std::memory_order_relaxed);
+            while (seen < value && !stamps[page].compare_exchange_weak(seen, value, std::memory_order_relaxed)) {
+            }
+            return false;
+        });
+    }
+    /// R, playing packet `packet`: whether a page of the range was written by E after that packet was posted.
+    [[nodiscard]] bool WrittenAfter(std::uint64_t address, std::uint64_t size, std::uint64_t packet) const {
+        const auto value = static_cast<std::uint32_t>(packet);
+        return ForEachPage(address, size,
+                           [&](std::size_t page) { return stamps[page].load(std::memory_order_relaxed) > value; });
+    }
+
+private:
+    /// Calls `visit(page)` for each page of the range until it returns true; returns whether it did. Out of the space: none.
+    template <class Visit>
+    bool ForEachPage(std::uint64_t address, std::uint64_t size, Visit&& visit) const {
+        if (size == 0) {
+            return false;
+        }
+        const std::uint64_t first = address >> kPageBits;
+        const std::uint64_t last = (address + size - 1) >> kPageBits;
+        for (std::uint64_t page = first; page <= last && page < pages; ++page) {
+            if (visit(static_cast<std::size_t>(page))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::size_t pages;
+    mutable std::vector<std::atomic<std::uint64_t>> image_words;
+    std::vector<std::atomic<std::uint32_t>> stamps;
+};
+
+/// The session's marks: made by the Vulkan rasterizer under render_thread=on, read by the texture cache's registration.
+inline std::atomic<Marks*> session{nullptr};
+/// The packet the calling thread (R) plays; 0 outside a posted packet (nothing is checked then).
+inline thread_local std::uint64_t playing_packet{0};
+
+/// E's stream writes (the memory manager calls this before every write it makes): the rasterizer's guard under
+/// render_thread=on (null otherwise: one relaxed load per write). `memory` is the writing Tegra::MemoryManager.
+struct StreamWriteHook {
+    std::atomic<void (*)(void* context, void* memory, std::uint64_t gpu_address, std::uint64_t size)> function{};
+    std::atomic<void*> context{};
+};
+inline StreamWriteHook stream_write_hook;
+inline void NoteStreamWrite(void* memory, std::uint64_t gpu_address, std::uint64_t size) {
+    if (const auto function = stream_write_hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
+        function(stream_write_hook.context.load(std::memory_order_relaxed), memory, gpu_address, size);
+    }
+}
+
+/// The counters of the guard and the leftover (relaxed; printed on the "Render thread" line).
+struct Counters {
+    std::atomic<std::uint64_t> guard_catch_ups{};  ///< stream writes that caught R up first (window)
+    std::atomic<std::uint64_t> run_ahead_writes{}; ///< stream writes made while R had packets, stamped (window)
+    std::atomic<std::uint64_t> read_ahead{};       ///< images registered over pages written after their packet (process)
+};
+inline Counters counters;
+
+/// R, at an image registration: counts the leftover; returns true when it applies (the caller logs within a budget).
+[[nodiscard]] inline bool ImageRegistered(std::uint64_t address, std::uint64_t size) {
+    Marks* const marks = session.load(std::memory_order_acquire);
+    if (marks == nullptr) {
+        return false;
+    }
+    marks->MarkImage(address, size);
+    if (playing_packet == 0 || !marks->WrittenAfter(address, size, playing_packet)) {
+        return false;
+    }
+    counters.read_ahead.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+} // namespace VideoCommon::RenderPages

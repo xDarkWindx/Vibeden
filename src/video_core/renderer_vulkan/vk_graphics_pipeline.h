@@ -199,8 +199,18 @@ public:
     }
 
     void SetEngine(Tegra::Engines::Maxwell3D* maxwell3d_, Tegra::MemoryManager* gpu_memory_) {
-        maxwell3d = maxwell3d_;
-        gpu_memory = gpu_memory_;
+        // docs/draw-path-plan.md 29 (PD-2 E4d): E sets them while the render thread may read them for an earlier posted
+        // draw; they change only at a channel bind (the render thread is caught up then), so an equal value is not written.
+        if (maxwell3d != maxwell3d_) {
+            maxwell3d = maxwell3d_;
+        }
+        if (gpu_memory != gpu_memory_) {
+            gpu_memory = gpu_memory_;
+        }
+    }
+    /// PD-2 E4d: whether ConfigureSplitImpl takes this pipeline (no texture or image buffer descriptors).
+    [[nodiscard]] bool UsesSplitBody() const noexcept {
+        return draw_sides_split && split_body;
     }
 
 private:
