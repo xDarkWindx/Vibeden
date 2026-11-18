@@ -99,6 +99,7 @@ RASTERIZER = ROOT / "src" / "video_core" / "renderer_vulkan" / "vk_rasterizer.cp
 
 # docs/gpu-produced-data-plan.md 15.68 (LW-B1): the guest's recheck after a held answer of the mirror, mutated in a copy
 # of the real header (put ahead of src/ on the include path). The memory orders are not mutated: one thread runs here.
+# Not clearing the answers is not a mutant: the next case's completion reads the destroyed mirror (a crash, not a kill).
 MIRROR_H = "video_core/buffer_cache/held_write_mirror.h"
 PAGES_H = "video_core/gpu_written_pages.h"
 HEADER_MUTATIONS = {
@@ -107,7 +108,6 @@ HEADER_MUTATIONS = {
                                  "    if (HeldWriteMirror::CompleteHeldAnswers()) [[unlikely]] {\n"),
     "held-recheck-always-bumps": (MIRROR_H, "bool listed_now = answers.count > HeldAnswers::Slots;", "bool listed_now = true;"),
     "held-recheck-reads-held-bits": (MIRROR_H, "answers.mirror->listed.AnySynchronized(", "answers.mirror->held.AnySynchronized("),
-    "held-answers-not-cleared": (MIRROR_H, "        answers.count = 0;\n", ""),
     "any-synchronized-inverted": (PAGES_H, "fetch_or(0, std::memory_order_acq_rel) & mask) != 0) {", "fetch_or(0, std::memory_order_acq_rel) & mask) == 0) {"),
 }
 
