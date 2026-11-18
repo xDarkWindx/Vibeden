@@ -244,7 +244,7 @@ public:
             total = 0;
         }
         std::size_t next = 0, done = 0;
-        const auto emit = [&] {
+        const auto flush_segment = [&] {
             while (next < packet.reports.size() && packet.reports[next].slices == done) {
                 packet.reports[next++].absolute = total;
             }
@@ -254,17 +254,17 @@ public:
                 if (!packet.IsZeroing(done)) throw std::logic_error("sample packet step covered by no span and not a zeroing");
                 total = 0;
                 ++done;
-                emit();
+                flush_segment();
             }
         };
-        emit();
+        flush_segment();
         for (const auto& span : packet.spans) {
             zeroings_until(span.offset);
             for (std::size_t i = 0; i < span.count; ++i) {
                 if (packet.IsZeroing(done)) throw std::logic_error("sample packet slice on a zeroing step");
                 total += read(span, i);
                 ++done;
-                emit();
+                flush_segment();
             }
         }
         zeroings_until(packet.count);

@@ -91,15 +91,15 @@ public:
 
     template <typename Read, typename Emit>
     Result Execute(std::span<const Word> code, Word start,
-                   std::span<const Word> parameters, Read read, Emit emit, MemoryRead memory_read = {}) {
-        return ExecuteProgram(code.size() / 3, start, parameters, read, emit,
+                   std::span<const Word> parameters, Read read, Emit emit_method, MemoryRead memory_read = {}) {
+        return ExecuteProgram(code.size() / 3, start, parameters, read, emit_method,
             [&](Word pc) { return Decode(std::span<const Word, 3>{code.data() + pc * 3, 3}); }, memory_read);
     }
 
     template <typename Read, typename Emit>
     Result ExecuteDecoded(std::span<const Instruction> code, Word start,
-                          std::span<const Word> parameters, Read read, Emit emit, MemoryRead memory_read = {}) {
-        return ExecuteProgram(code.size(), start, parameters, read, emit,
+                          std::span<const Word> parameters, Read read, Emit emit_method, MemoryRead memory_read = {}) {
+        return ExecuteProgram(code.size(), start, parameters, read, emit_method,
             [&](Word pc) -> const Instruction& { return code[pc]; }, memory_read);
     }
 
@@ -108,7 +108,7 @@ public:
 private:
     template <typename Read, typename Emit, typename Fetch>
     Result ExecuteProgram(std::size_t instruction_count, Word start,
-                          std::span<const Word> parameters, Read read, Emit emit, Fetch fetch, const MemoryRead& memory_read) {
+                          std::span<const Word> parameters, Read read, Emit emit_method, Fetch fetch, const MemoryRead& memory_read) {
         std::array<Word, 24> regs{};
         Word initialized{}, carry{}, method{}, increment{};
         Word pc = start, loop_count{}, loop_start{}, loop_end{};
@@ -286,7 +286,7 @@ private:
                         case 0x156: case 0x157: case 0x159: case 0x15a:
                             fail("unsupported DMA method"); break;
                         default:
-                            if (!emit(method, value)) fail("unsupported emitted method");
+                            if (!emit_method(method, value)) fail("unsupported emitted method");
                             break;
                         }
                     }

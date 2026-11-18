@@ -104,7 +104,7 @@ public:
         const Word* params;
         Word* dram;
         void* user;
-        bool (*emit)(State*, Word method, Word value);
+        bool (*emit_method)(State*, Word method, Word value);
         Word (*read)(State*, Word address);
         bool (*extended)(State*, Word x, Word y);
     };
@@ -167,7 +167,7 @@ public:
     /// `data_ram` must hold 0xc00 words.
     template <typename Read, typename Emit>
     Result Execute(Word start, std::span<const Word> parameters, std::span<Word> data_ram, Read read,
-                   Emit emit, const MemoryRead& memory_read = {}) {
+                   Emit emit_method, const MemoryRead& memory_read = {}) {
         State state;
         state.regs.fill(0);
         state.carry = state.method = state.increment = 0;
@@ -183,9 +183,9 @@ public:
         state.params_size = static_cast<Word>(parameters.size());
         state.dram = data_ram.data();
         std::array<Word, 1024> dma_fifo; // only the words a FIFO DMA read fills are used
-        Thunks<Read, Emit> thunks{read, emit, memory_read, dma_fifo.data()};
+        Thunks<Read, Emit> thunks{read, emit_method, memory_read, dma_fifo.data()};
         state.user = &thunks;
-        state.emit = &Thunks<Read, Emit>::CallEmit;
+        state.emit_method = &Thunks<Read, Emit>::CallEmit;
         state.read = &Thunks<Read, Emit>::CallRead;
         state.extended = &Thunks<Read, Emit>::CallExtended;
         ++running;
@@ -204,7 +204,7 @@ private:
     template <typename Read, typename Emit>
     struct Thunks {
         Read& read;
-        Emit& emit;
+        Emit& emit_method;
         const MemoryRead& memory_read;
         Word* dma_fifo;
 
@@ -228,7 +228,7 @@ private:
                 state->pending_error = UnsupportedDma;
                 return false;
             default:
-                return static_cast<Thunks*>(state->user)->emit(method, value);
+                return static_cast<Thunks*>(state->user)->emit_method(method, value);
             }
         }
         static Word CallRead(State* state, Word address) {
@@ -509,7 +509,7 @@ private:
                     mov(arg2.cvt32(), eax);
                     mov(arg1.cvt32(), dword[st + offsetof(State, method)]);
                     mov(arg0, st);
-                    call(ptr[st + offsetof(State, emit)]);
+                    call(ptr[st + offsetof(State, emit_method)]);
                     test(al, al);
                     jz(fail_emit, T_NEAR);
                     mov(eax, dword[st + offsetof(State, increment)]);
