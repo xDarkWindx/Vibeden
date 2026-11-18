@@ -265,6 +265,12 @@ MUTATIONS = [
     ("bcm-projection-reads-macro-on-back", REGISTRY, r'resolution\.selected\[28\]\.mode == 1   \? BufferCommands::Staged', 'resolution.selected[27].mode == 1   ? BufferCommands::Staged'),
     ("bcm-staged-classified-compat", REGISTRY, r'\{"staged", "experimental",', '{"staged", "compat",'),
     ("bcm-verify-note-missing", REGISTRY, r'"experiment: as staged, and every replayed packet is compared with the direct calls; "\n\s*"differences are counted and logged and the direct result is recorded"', '""'),
+    # render_thread (docs/draw-path-plan.md 29, PD-2 E2), the registry entry and the projection.
+    ("rth-default-lent", REGISTRY, r'kRenderThreadModes, 0,', 'kRenderThreadModes, 1,'),
+    ("rth-projection-verify-as-lent", REGISTRY, r'resolution\.selected\[29\]\.mode == 2 \? RenderThread::Verify', 'resolution.selected[29].mode == 2 ? RenderThread::Lent'),
+    ("rth-projection-reads-buffer-commands", REGISTRY, r'resolution\.selected\[29\]\.mode == 1   \? RenderThread::Lent', 'resolution.selected[28].mode == 1   ? RenderThread::Lent'),
+    ("rth-lent-classified-compat", REGISTRY, r'\{"lent", "experimental",', '{"lent", "compat",'),
+    ("rth-verify-note-missing", REGISTRY, r'"experiment: as lent, and the owner checks of the hand-off run; violations are counted "\n\s*"and logged"', '""'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
     ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),

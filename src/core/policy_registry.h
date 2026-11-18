@@ -363,10 +363,26 @@ inline constexpr std::array<Machine::Mode, 3> kBufferCommandsModes{{
     {"verify", "experimental", "experiment: as staged, and every replayed packet is compared with the direct calls; "
                                "differences are counted and logged and the direct result is recorded"},
 }};
+// render_thread (docs/draw-path-plan.md 29, PD-2 E2; video_core/render_thread.h): who runs the body of a Vulkan graphics
+// draw (Draw, DrawIndirect, DrawTexture). "off" (the default) is today's path: the thread that prepares draws runs it.
+// "lent" starts a render thread ("GPURender") with the Vulkan rasterizer; every draw is a packet the preparing thread posts
+// and parks on while the render thread runs the same code on the same engine and caches, then releases it: the hop's price,
+// no gain expected. "verify" is lent with the owner checks (an entry of the scheduler used by the render thread outside a
+// packet, or by another thread while it plays one; a draw body off the render thread): counted, must be 0. With
+// draw_sides=parallel, lent and verify run off (an error in the log). Read once by the Vulkan rasterizer; the OpenGL and
+// null backends do not read it (the log says so when it is not off). Experiment with a destination: E3 (the render thread's
+// own register view) builds on lent after the hop is measured at the user's machine. No alias.
+inline constexpr std::array<Machine::Mode, 3> kRenderThreadModes{{
+    {"off", "compat", ""},
+    {"lent", "experimental", "experiment: every draw runs on the render thread while the preparing thread is parked; "
+                             "A/B against off owed"},
+    {"verify", "experimental", "experiment: as lent, and the owner checks of the hand-off run; violations are counted "
+                               "and logged"},
+}};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 29> kEntries{{
+inline constexpr std::array<Machine::Entry, 30> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -410,6 +426,7 @@ inline constexpr std::array<Machine::Entry, 29> kEntries{{
     {"superseded_targets", kSupersededTargetsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"macro_on_back", kMacroOnBackModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"buffer_commands", kBufferCommandsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"render_thread", kRenderThreadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -427,6 +444,9 @@ enum class MacroOnBack : std::uint8_t { Off = 0, On = 1, Verify = 2 };
 
 /// Projection of buffer_commands, in the order of its modes (video_core/buffer_commands.h Mode takes the same values).
 enum class BufferCommands : std::uint8_t { Direct = 0, Staged = 1, Verify = 2 };
+
+/// Projection of render_thread, in the order of its modes (video_core/render_thread.h Mode takes the same values).
+enum class RenderThread : std::uint8_t { Off = 0, Lent = 1, Verify = 2 };
 
 /// Projection of diag_skip, in the order of its modes (docs/draw-path-plan.md 16.1).
 enum class DiagSkip : std::uint8_t { Off = 0, DrawCalls = 1, Draws = 2, DrawsDispatches = 3 };
@@ -485,6 +505,8 @@ struct Snapshot {
     MacroOnBack macro_on_back;
     /// buffer_commands (docs/draw-path-plan.md 29, PD-2 E1): the mode index, 0 direct, 1 staged, 2 verify.
     BufferCommands buffer_commands;
+    /// render_thread (docs/draw-path-plan.md 29, PD-2 E2): the mode index, 0 off, 1 lent, 2 verify.
+    RenderThread render_thread;
 };
 
 template <class Reader>
@@ -555,12 +577,15 @@ Snapshot Resolve(Reader&& reader) {
     const BufferCommands buffer_commands = resolution.selected[28].mode == 1   ? BufferCommands::Staged
                                            : resolution.selected[28].mode == 2 ? BufferCommands::Verify
                                                                                : BufferCommands::Direct;
+    const RenderThread render_thread = resolution.selected[29].mode == 1   ? RenderThread::Lent
+                                       : resolution.selected[29].mode == 2 ? RenderThread::Verify
+                                                                           : RenderThread::Off;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
             ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
-            macro_on_back, buffer_commands};
+            macro_on_back, buffer_commands, render_thread};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

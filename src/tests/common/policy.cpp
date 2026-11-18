@@ -67,8 +67,11 @@ const std::string held_answer_text =
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
-// The twenty-ninth (docs/draw-path-plan.md 29, buffer_commands) at its default (direct) is the last on every line.
-const std::string buffer_commands_default = ", buffer_commands=direct (origin: default; compat; boundary: process)";
+// The thirtieth (docs/draw-path-plan.md 29, PD-2 E2, render_thread) at its default (off) is the last on every line.
+const std::string render_thread_default = ", render_thread=off (origin: default; compat; boundary: process)";
+// The twenty-ninth (docs/draw-path-plan.md 29, buffer_commands) at its default (direct) comes before it.
+const std::string buffer_commands_default =
+    ", buffer_commands=direct (origin: default; compat; boundary: process)" + render_thread_default;
 // The twenty-eighth (video_core/macro_on_back.h, macro_on_back) at its default (on) comes before it.
 const std::string macro_on_back_on_text =
     "experimental: new default; A/B against off owed before main; boundary: process)";
@@ -1328,7 +1331,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 29);
+    CHECK(P::kEntries.size() == 30);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -1942,21 +1945,22 @@ TEST_CASE("policy buffer_commands: direct by default, staged and verify selectab
         CHECK(s.resolution.selected[28].mode == 1);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(before + ", buffer_commands=staged (origin: EDEN_POLICY; " + staged_text));
+        CHECK(lines[0].text.ends_with(before + ", buffer_commands=staged (origin: EDEN_POLICY; " + staged_text +
+                                      render_thread_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "buffer_commands=verify"}});
         CHECK(s.buffer_commands == P::BufferCommands::Verify);
         CHECK(s.resolution.selected[28].mode == 2);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(before + ", buffer_commands=verify (origin: EDEN_POLICY; " +
-                                                             verify_text));
+                                                             verify_text + render_thread_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "buffer_commands=direct"}});
         CHECK(s.buffer_commands == P::BufferCommands::Direct);
         CHECK(s.resolution.selected[28].origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            before + ", buffer_commands=direct (origin: EDEN_POLICY; compat; boundary: process)"));
+            before + ", buffer_commands=direct (origin: EDEN_POLICY; compat; boundary: process)" + render_thread_default));
     }
     // Another entry's mode does not move this one, nor this one another. The refusal of draw_sides=parallel is the
     // runtime's (buffer_commands.h EffectiveMode): the registry keeps both as selected.
@@ -1989,6 +1993,81 @@ TEST_CASE("policy buffer_commands: direct by default, staged and verify selectab
     CHECK(P::kEntries[28].default_mode == 0);
     CHECK(P::kEntries[28].alias.empty());
     CHECK(P::kEntries[28].parse_alias == nullptr);
+}
+
+TEST_CASE("policy render_thread: off by default, lent and verify selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/draw-path-plan.md 29 (PD-2 E2): an experiment; off is today's path (the thread that prepares draws runs them).
+    CHECK(Resolve().render_thread == P::RenderThread::Off);
+    CHECK(Resolve().resolution.selected[29].origin == M::Origin::Default);
+    CHECK(Resolve().resolution.selected[29].mode == 0);
+    const std::string lent_text = "experimental: experiment: every draw runs on the render thread while the preparing "
+                                  "thread is parked; A/B against off owed; boundary: process)";
+    const std::string verify_text = "experimental: experiment: as lent, and the owner checks of the hand-off run; "
+                                    "violations are counted and logged; boundary: process)";
+    const std::string before = ", buffer_commands=direct (origin: default; compat; boundary: process)";
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "render_thread=lent"}});
+        CHECK(s.render_thread == P::RenderThread::Lent);
+        CHECK(s.buffer_commands == P::BufferCommands::Direct);
+        CHECK(s.draw_sides_split);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[29].origin == M::Origin::Policy);
+        CHECK(s.resolution.selected[29].mode == 1);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(before + ", render_thread=lent (origin: EDEN_POLICY; " + lent_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "render_thread=verify"}});
+        CHECK(s.render_thread == P::RenderThread::Verify);
+        CHECK(s.resolution.selected[29].mode == 2);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(before + ", render_thread=verify (origin: EDEN_POLICY; " +
+                                                             verify_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "render_thread=off"}});
+        CHECK(s.render_thread == P::RenderThread::Off);
+        CHECK(s.resolution.selected[29].origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            before + ", render_thread=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    // Another entry's mode does not move this one, nor this one another. The refusal of draw_sides=parallel is the
+    // rasterizer's: the registry keeps both as selected. Every buffer_commands mode goes with every render_thread mode.
+    CHECK(Resolve({{"EDEN_POLICY", "buffer_commands=staged"}}).render_thread == P::RenderThread::Off);
+    CHECK(Resolve({{"EDEN_POLICY", "render_thread=lent"}}).macro_on_back == P::MacroOnBack::On);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "render_thread=lent,buffer_commands=verify"}});
+        CHECK(s.render_thread == P::RenderThread::Lent);
+        CHECK(s.buffer_commands == P::BufferCommands::Verify);
+        CHECK(s.resolution.problems.empty());
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "render_thread=verify,draw_sides=parallel"}});
+        CHECK(s.render_thread == P::RenderThread::Verify);
+        CHECK(s.draw_sides_parallel);
+        CHECK(s.resolution.problems.empty());
+    }
+    for (const char* raw : {"render_thread=Lent", "render_thread=", "render_thread=on", "render_thread=1",
+                            "render_thread=lent,render_thread=verify"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        // An invalid value keeps the default (off), with an error.
+        CHECK(s.render_thread == P::RenderThread::Off);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[29].name == "render_thread");
+    CHECK(P::kEntries[29].modes.size() == 3);
+    CHECK(P::kEntries[29].modes[0].name == "off");
+    CHECK(P::kEntries[29].modes[1].name == "lent");
+    CHECK(P::kEntries[29].modes[2].name == "verify");
+    CHECK(P::kEntries[29].modes[0].classification == "compat");
+    CHECK(P::kEntries[29].modes[1].classification == "experimental");
+    CHECK(P::kEntries[29].modes[2].classification == "experimental");
+    CHECK(P::kEntries[29].default_mode == 0);
+    CHECK(P::kEntries[29].alias.empty());
+    CHECK(P::kEntries[29].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
