@@ -30,6 +30,8 @@ MUTATIONS = {
                         "            (void)page;"),
     "pool-as-image": ("            return ((pool_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;",
                       "            return ((image_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;"),
+    "pools-ignore-generation": ("        if (generation == marked_generation) {", "        if (true || generation == marked_generation) {"),
+    "pools-same-twice": ("            if (kept[i] == params) {\n                return;", "            if (false && kept[i] == params) {\n                return;"),
     "registration-not-marked": ("    marks->MarkImage(address, size);\n", ""),
 }
 

@@ -44,8 +44,8 @@ MUTATIONS = {
                                     "result = CaptureResult::Hit; (void)captured;"),
     "posting-line-no-read-ahead": ("\"; read ahead (declared leftover, process) \" + std::to_string(read_ahead)",
                                    "\"; read ahead (declared leftover, process) \" + std::to_string(0 * read_ahead)"),
-    "posting-line-no-pool-unmapped": ("std::to_string(pool_unmapped) + \"; handle misses \"",
-                                      "std::to_string(0 * pool_unmapped) + \"; handle misses \""),
+    "posting-line-no-pool-unmapped": ("std::to_string(pool_unmapped) + \", pools dropped (process) \"",
+                                      "std::to_string(0 * pool_unmapped) + \", pools dropped (process) \""),
     "classify-index-conversion-ignored": ("    if (f.index_conversion) {\n        return LendReason::IndexConversion;",
                                           "    if (false && f.index_conversion) {\n        return LendReason::IndexConversion;"),
     # The view.

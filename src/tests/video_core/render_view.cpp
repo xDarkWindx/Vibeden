@@ -695,12 +695,13 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     counters.lends[static_cast<std::size_t>(V::LendReason::PipelineNotReady)] = 4;
     counters.flushes_held = 2;
     counters.played_failed = 0;
-    const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 1, 2.0);
+    const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 1, 0, 2.0);
     CHECK(line == "; posting (E4): draws posted 300/s, lent by reason: indirect 10/s, pipeline not ready 2/s; stream "
                   "writes: caught R up 50/s, ahead of R 1000/s; R submissions held 1/s; caught R up for descriptor room 0/s; E "
                   "waited for R holding a cache lock (must be 0, process) 0; posted draws not drawn 0/s; read "
-                  "ahead (declared leftover, process) 3, pool pages unmapped when guarded (process) 1; handle misses 0");
-    CHECK(V::FormatPosting(counters.Take(), 0, 0, 0, 0, 2.0).find("lent by reason: none") != std::string::npos);
+                  "ahead (declared leftover, process) 3, pool pages unmapped when guarded (process) 1, pools dropped (process) 0; "
+                  "handle misses 0");
+    CHECK(V::FormatPosting(counters.Take(), 0, 0, 0, 0, 0, 2.0).find("lent by reason: none") != std::string::npos);
 }
 
 TEST_CASE("render pages PD2-E4-B5: descriptor pool pages by device page, sticky, apart from images", "[render-view]") {
@@ -719,4 +720,39 @@ TEST_CASE("render pages PD2-E4-B5: descriptor pool pages by device page, sticky,
     marks.MarkPool(0x30000, 32);
     CHECK(marks.AnyPool(0x10000, 4));
     CHECK(marks.AnyPool(0x30000, 4));
+}
+
+TEST_CASE("render pages PD2-E4-B5: a remap keeping kind, base and limits moves the guard to the new page", "[render-view]") {
+    namespace P = VideoCommon::RenderPages;
+    P::Marks marks{24};
+    P::PoolSet pools;
+    // The address space: GPU page -> device page, changed by a remap (Map over the previous address).
+    std::array<std::uint64_t, 4> table{0x10000, 0x11000, 0x12000, 0x13000};
+    std::uint64_t generation = 7;
+    int marked = 0;
+    const auto mark = [&](const P::PoolParams& params) {
+        ++marked;
+        for (std::uint64_t at = params.address; at < params.address + (std::uint64_t{params.limit} + 1) * 32; at += 0x1000) {
+            marks.MarkPool(table[at >> 12], 0x1000);
+        }
+    };
+    const P::PoolParams tic{0x1000, 127, nullptr}; // 128 entries in GPU page 1
+    pools.Note(tic, generation, mark);
+    CHECK(marked == 1);
+    CHECK(marks.AnyPool(0x11000, 4));
+    pools.Note(tic, generation, mark); // the same pool again: nothing to do
+    CHECK(marked == 1);
+    // Remap: GPU page 1 now maps device page 0x13000 (an alias of other memory); kind, base and limits unchanged.
+    table[1] = 0x13000;
+    ++generation;
+    pools.Refresh(generation, mark); // before E's next guarded write
+    CHECK(marked == 2);
+    CHECK(marks.AnyPool(0x13000, 4)); // a write through any alias of the new page is caught
+    // More distinct pools than kept: the oldest is dropped and counted.
+    const auto before = P::counters.pool_evicted.load();
+    for (std::uint32_t i = 0; i < P::PoolSet::kKept; ++i) {
+        pools.Note({0x2000, i, nullptr}, generation, mark);
+    }
+    CHECK(pools.evicted == 1);
+    CHECK(P::counters.pool_evicted.load() == before + 1);
 }

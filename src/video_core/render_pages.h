@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -121,8 +122,65 @@ struct Counters {
     std::atomic<std::uint64_t> run_ahead_writes{}; ///< stream writes made while R had packets, stamped (window)
     std::atomic<std::uint64_t> read_ahead{};       ///< images registered over pages written after their packet (process)
     std::atomic<std::uint64_t> pool_unmapped{};    ///< PD2-E4-B5 leftover: pool pages unmapped when marked (process)
+    std::atomic<std::uint64_t> pool_evicted{};     ///< PD2-E4-B5 leftover: kept pools dropped past PoolSet::kKept (process)
 };
 inline Counters counters;
+
+/// PD2-E4-B5 (second round): the descriptor pools posted draws read, as E noted them, and the mapping generation their
+/// pages were translated in. E alone owns it; other threads only move the memory manager's generation (map, remap,
+/// unmap), and E translates every kept pool again when it sees the generation move (at a post and before a guarded
+/// write). A remap keeping the kind, the base and the limits changes the device page under the same GPU address: the new
+/// page is marked before E's next write is checked. More distinct pools than kept: the oldest is dropped, counted.
+struct PoolParams {
+    std::uint64_t address{};
+    std::uint32_t limit{};
+    const void* memory{}; ///< the address space (Tegra::MemoryManager) it is translated in
+    friend bool operator==(const PoolParams&, const PoolParams&) = default;
+};
+
+class PoolSet {
+public:
+    static constexpr std::size_t kKept = 8;
+    /// E, at a post: `mark(params)` translates and marks a pool's pages; called for a new pool and, when the generation
+    /// moved, for every kept one.
+    template <class Mark>
+    void Note(const PoolParams& params, std::uint64_t generation, Mark&& mark) {
+        Refresh(generation, mark);
+        for (std::size_t i = 0; i < count; ++i) {
+            if (kept[i] == params) {
+                return;
+            }
+        }
+        if (count == kKept) {
+            ++evicted; // its pages stay marked (sticky); a later remap of it is not followed
+            counters.pool_evicted.fetch_add(1, std::memory_order_relaxed);
+            for (std::size_t i = 1; i < kKept; ++i) {
+                kept[i - 1] = kept[i];
+            }
+            --count;
+        }
+        kept[count++] = params;
+        mark(params);
+    }
+    /// E, before a guarded write: every kept pool again when the generation moved.
+    template <class Mark>
+    void Refresh(std::uint64_t generation, Mark&& mark) {
+        if (generation == marked_generation) {
+            return;
+        }
+        marked_generation = generation;
+        for (std::size_t i = 0; i < count; ++i) {
+            mark(kept[i]);
+        }
+    }
+    std::uint64_t evicted{};
+
+private:
+    std::array<PoolParams, kKept> kept{};
+    std::size_t count{};
+    std::uint64_t marked_generation{~std::uint64_t{0}};
+};
+
 
 /// R, at an image registration: counts the leftover; returns true when it applies (the caller logs within a budget).
 [[nodiscard]] inline bool ImageRegistered(std::uint64_t address, std::uint64_t size) {

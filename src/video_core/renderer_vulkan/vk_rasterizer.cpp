@@ -483,41 +483,37 @@ struct RasterizerVulkan::PostedSlot {
 struct RasterizerVulkan::PostedDraws {
     std::array<PostedSlot, VideoCommon::RenderThread::RingCapacity> slots;
     VideoCommon::RenderPages::Marks marks;
-    /// PD2-E4-B5: the pools last marked (TIC and TSC as SynchronizeDescriptors reads them: the TSC takes the TIC's limit
-    /// when bound through the header), and the address space they were translated in. Invalid after a map change.
-    struct PoolKey {
-        GPUVAddr tic{};
-        u32 tic_limit{};
-        GPUVAddr tsc{};
-        u32 tsc_limit{};
-        const Tegra::MemoryManager* memory{};
-        bool valid{};
-        bool operator==(const PoolKey&) const = default;
-    } pools;
+    /// PD2-E4-B5: the pools posted draws read (TIC and TSC as SynchronizeDescriptors reads them: the TSC takes the TIC's
+    /// limit when bound through the header), followed through the memory manager's mapping generation. E's only.
+    VideoCommon::RenderPages::PoolSet pools;
+
+    void MarkPool(const VideoCommon::RenderPages::PoolParams& params) {
+        const auto& memory = *static_cast<const Tegra::MemoryManager*>(params.memory);
+        const GPUVAddr end = params.address + (u64{params.limit} + 1) * 32;
+        for (GPUVAddr page = params.address & ~GPUVAddr{Core::DEVICE_PAGEMASK}; page < end; page += Core::DEVICE_PAGESIZE) {
+            const GPUVAddr from = (std::max)(page, GPUVAddr{params.address});
+            const u64 length = (std::min)(page + Core::DEVICE_PAGESIZE, end) - from;
+            if (const auto device_address = memory.GpuToCpuAddress(from)) {
+                marks.MarkPool(*device_address, length);
+            } else {
+                VideoCommon::RenderPages::counters.pool_unmapped.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+    }
 
     /// E, at a post: the device pages of the draw's pools join the guarded set (sticky). A page unmapped now is counted.
     void NotePools(Tegra::MemoryManager& memory, const Maxwell& regs) {
         const bool linked = regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding;
-        PoolKey key{regs.tex_header.Address(), regs.tex_header.limit, regs.tex_sampler.Address(),
-                    linked ? regs.tex_header.limit : regs.tex_sampler.limit, &memory, true};
-        if (key == pools) {
-            return;
-        }
-        const auto mark = [&](GPUVAddr base, u32 limit) {
-            const GPUVAddr end = base + (u64{limit} + 1) * 32;
-            for (GPUVAddr page = base & ~GPUVAddr{Core::DEVICE_PAGEMASK}; page < end; page += Core::DEVICE_PAGESIZE) {
-                const GPUVAddr from = (std::max)(page, base);
-                const u64 length = (std::min)(page + Core::DEVICE_PAGESIZE, end) - from;
-                if (const auto device_address = memory.GpuToCpuAddress(from)) {
-                    marks.MarkPool(*device_address, length);
-                } else {
-                    VideoCommon::RenderPages::counters.pool_unmapped.fetch_add(1, std::memory_order_relaxed);
-                }
-            }
-        };
-        mark(key.tic, key.tic_limit);
-        mark(key.tsc, key.tsc_limit);
-        pools = key;
+        const u64 generation = memory.CommandMapGeneration();
+        const auto mark = [this](const VideoCommon::RenderPages::PoolParams& params) { MarkPool(params); };
+        pools.Note({regs.tex_header.Address(), regs.tex_header.limit, &memory}, generation, mark);
+        pools.Note({regs.tex_sampler.Address(), linked ? regs.tex_header.limit : regs.tex_sampler.limit, &memory},
+                   generation, mark);
+    }
+    /// E, before a guarded write through `memory`: the kept pools follow a map change made meanwhile.
+    void RefreshPools(Tegra::MemoryManager& memory) {
+        pools.Refresh(memory.CommandMapGeneration(),
+                      [this](const VideoCommon::RenderPages::PoolParams& params) { MarkPool(params); });
     }
 };
 
@@ -1247,6 +1243,8 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
         return; // not E, or nothing R could still read before this write
     }
     auto& posted = *posted_draws;
+    // PD2-E4-B5: a remap made since the last post (any thread) moved pool pages: E marks the new ones first.
+    posted.RefreshPools(memory);
     const GPUVAddr end = address + size;
     // The write's device ranges, page by page (an unmapped page is skipped: no cache holds it).
     const auto for_each_range = [&](auto&& visit) {
@@ -2713,9 +2711,6 @@ void RasterizerVulkan::InvalidateGPUCache() {
 
 void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
     CatchUpRender();
-    if (posted_draws) {
-        posted_draws->pools.valid = false; // PD2-E4-B5: the pools' pages are translated again at the next post
-    }
     DRAW_SIDE_BACK_ONLY(Memory, UnmapMemory(addr, size));
     {
         std::scoped_lock lock{texture_cache.mutex};
@@ -2730,9 +2725,6 @@ void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
 
 void RasterizerVulkan::ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) {
     CatchUpRender();
-    if (posted_draws) {
-        posted_draws->pools.valid = false; // PD2-E4-B5: the pools' pages are translated again at the next post
-    }
     DRAW_SIDE_BACK_ONLY(Memory, ModifyGPUMemory(as_id, addr, size));
     {
         std::scoped_lock lock{texture_cache.mutex};
