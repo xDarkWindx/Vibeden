@@ -10,25 +10,44 @@ python3 - "$out" <<'PY'
 from pathlib import Path
 import sys
 
-source = Path("src/yuzu/main_window.cpp").read_text()
+main = Path("src/yuzu/main_window.cpp").read_text()
+properties = Path("src/yuzu/configuration/configure_per_game.cpp").read_text()
 output = Path(sys.argv[1])
 
-def method(name):
+def method(source, name, owner, fixture):
     begin = source.index(name)
-    return source[begin:source.index("\n}", begin) + 2].replace("MainWindow::", "BootReceiver::")
+    return source[begin:source.index("\n}", begin) + 2].replace(owner + "::", fixture + "::", 1)
 
-wiring = next(line for line in source.splitlines() if "connect(game_list, &GameList::BootGame," in line)
+def wiring(signal, fixture):
+    line = next(line for line in main.splitlines() if f"connect(game_list, &GameList::{signal}," in line)
+    return line.replace("MainWindow::", fixture + "::")
+
 (output / "boot_slot.inc").write_text(
     "BootReceiver::BootReceiver(GameList* list) : game_list(list) {\n"
-    + wiring.replace("MainWindow::", "BootReceiver::") + "\n}\n"
-    + method("void MainWindow::BootGameFromList") + "\n"
-    + method("Service::AM::FrontendAppletParameters MainWindow::ApplicationAppletParameters") + "\n"
+    + wiring("BootGame", "BootReceiver") + "\n}\n"
+    + method(main, "void MainWindow::BootGameFromList", "MainWindow", "BootReceiver") + "\n"
+    + method(main, "Service::AM::FrontendAppletParameters MainWindow::ApplicationAppletParameters",
+             "MainWindow", "BootReceiver") + "\n"
 )
+(output / "visibility.inc").write_text(
+    "LibraryVisibility::LibraryVisibility(GameList* list, GameListPlaceholder* placeholder)\n"
+    "    : game_list(list), game_list_placeholder(placeholder) {\n"
+    + wiring("ShowList", "LibraryVisibility") + "\n}\n"
+    + method(main, "void MainWindow::OnGameListShowList", "MainWindow", "LibraryVisibility") + "\n"
+)
+(output / "properties.inc").write_text(
+    method(main, "void MainWindow::OnGameListOpenPerGameProperties", "MainWindow", "PropertiesWindow") + "\n"
+    + method(properties, "void ConfigurePerGame::LoadFromFile", "ConfigurePerGame", "PropertiesDialog") + "\n"
+    + method(properties, "void ConfigurePerGame::LoadConfiguration", "ConfigurePerGame", "PropertiesDialog") + "\n"
+)
+
 PY
 
 : "${QT_CFLAGS:=$(pkg-config --cflags Qt6Widgets Qt6DBus Qt6Test)}"
 : "${QT_LIBS:=$(pkg-config --libs Qt6Widgets Qt6DBus Qt6Test)}"
 : "${QT_MOC:=$(pkg-config --variable=libexecdir Qt6Core)/moc}"
+: "${QT_UIC:=$(dirname "$QT_MOC")/uic}"
+"$QT_UIC" src/yuzu/configuration/configure_per_game.ui -o "$out/ui_configure_per_game.h"
 for header in src/yuzu/game/game_list.h src/yuzu/game/game_tree.h src/yuzu/game/game_grid.h \
     src/yuzu/game/game_card.h src/yuzu/game/carousel.h src/yuzu/game/search_field.h \
     src/yuzu/util/controller_navigation.h src/qt_common/game_list/model.h src/qt_common/game_list/worker.h; do
@@ -42,5 +61,5 @@ done
     src/yuzu/game/game_list.cpp src/yuzu/game/game_tree.cpp src/yuzu/game/game_grid.cpp \
     src/yuzu/game/game_card.cpp src/yuzu/game/game_list_projection.cpp \
     src/yuzu/game/carousel.cpp src/yuzu/game/search_field.cpp src/qt_common/game_list/model.cpp src/common/settings_common.cpp \
-    "$here/library.cpp" "$out"/moc_*.cpp $QT_LIBS -o "$out/library"
+    "$here/library.cpp" "$here/properties.cpp" "$out"/moc_*.cpp $QT_LIBS -o "$out/library"
 QT_QPA_PLATFORM=offscreen "$out/library" "$@"

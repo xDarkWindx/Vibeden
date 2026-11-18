@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QLineEdit>
 #include <QMenu>
+#include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTest>
 #include <QThreadPool>
@@ -67,18 +68,20 @@ GameListWorker::~GameListWorker() = default;
 void GameListWorker::run() {}
 void GameListWorker::ProcessEvents(GameListModel*) { std::abort(); }
 
-namespace {
+static int checks = 0;
 
-int checks = 0;
+void ExerciseProperties();
 
-void Check(bool passed, const char* expression, int line) {
+void Check(bool passed, const char* expression, const char* file, int line) {
     ++checks;
     if (!passed) {
-        std::fprintf(stderr, "library.cpp:%d: %s\n", line, expression);
+        std::fprintf(stderr, "%s:%d: %s\n", file, line, expression);
         std::exit(1);
     }
 }
-#define CHECK(condition) Check((condition), #condition, __LINE__)
+#define CHECK(condition) Check((condition), #condition, __FILE__, __LINE__)
+
+namespace {
 
 class BootReceiver : public QObject {
 public:
@@ -103,6 +106,24 @@ private:
 };
 
 #include "boot_slot.inc"
+
+class LibraryVisibility : public QObject {
+public:
+    LibraryVisibility(GameList* list, GameListPlaceholder* placeholder);
+    void OnGameListShowList(bool show);
+
+private:
+    QAction single_window_mode;
+    struct {
+        QAction* action_Single_Window_Mode;
+    } options{&single_window_mode};
+    decltype(options)* ui = &options;
+    const bool emulation_running = false;
+    GameList* game_list;
+    GameListPlaceholder* game_list_placeholder;
+};
+
+#include "visibility.inc"
 
 constexpr u64 first_program = 0x0100000000000000;
 constexpr u64 second_program = 0x0100000000001000;
@@ -298,10 +319,66 @@ void ExerciseLibrary() {
     CHECK(list.IsEmpty() && scans == 3 && filter->text() == "alpha");
 }
 
+void ExerciseEmptyFolder() {
+    QTemporaryDir directory;
+    CHECK(directory.isValid());
+    Core::System system;
+    PlayTime::PlayTimeManager time;
+    UISettings::values.game_list_mode.SetValue(Settings::GameListMode::GridView);
+    UISettings::values.game_dirs = {{.path = directory.path().toStdString(), .expanded = true}};
+    UISettings::values.favorited_ids.clear();
+
+    QWidget host;
+    GameList list({}, nullptr, time, system);
+    GameListPlaceholder placeholder;
+    auto* layout = new QVBoxLayout(&host);
+    layout->addWidget(&list);
+    layout->addWidget(&placeholder);
+    LibraryVisibility visibility(&list, &placeholder);
+    host.show();
+
+    auto* source = qobject_cast<GameListModel*>(list.GetModel());
+    int scans = 0;
+    QObject::connect(source, &GameListModel::PopulatingStarted, &list, [&] { ++scans; });
+    list.PopulateAsync(UISettings::values.game_dirs);
+    QThreadPool::globalInstance()->waitForDone();
+    auto* folder = new GameListDir(UISettings::values.game_dirs[0]);
+    source->AddDirEntry(folder);
+    source->DonePopulating({});
+    QApplication::processEvents();
+    CHECK(placeholder.isVisible() && !list.isVisible());
+
+    Switch(list, Settings::GameListMode::TreeView);
+    auto* tree = list.findChild<GameTree*>();
+    CHECK(tree->isVisible() && !placeholder.isVisible());
+    const auto index = folder->index();
+    CHECK(index.data(Qt::DisplayRole).toString() == directory.path());
+    CHECK(tree->visualRect(index).isValid());
+    CHECK(source->rowCount(index) == 0);
+    Switch(list, Settings::GameListMode::CarouselView);
+    CHECK(placeholder.isVisible() && !list.isVisible());
+
+    int add_requests = 0;
+    QObject::connect(&placeholder, &GameListPlaceholder::AddDirectory, &list, [&] { ++add_requests; });
+    QTest::mouseDClick(&placeholder, Qt::LeftButton);
+    CHECK(add_requests == 1);
+    Switch(list, Settings::GameListMode::GridView);
+    CHECK(placeholder.isVisible() && !list.isVisible() && scans == 1);
+
+    source->AddEntry(Game("Alpha", directory.filePath("alpha.nsp"), first_program), folder);
+    CHECK(list.isVisible() && !placeholder.isVisible());
+    list.findChild<QLineEdit*>()->setText("no matching title");
+    CHECK(list.isVisible() && !placeholder.isVisible());
+    folder->removeRow(0);
+    CHECK(placeholder.isVisible() && !list.isVisible() && scans == 1);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     ExerciseLibrary();
-    std::printf("Qt library: 1 case / %d assertions passed\n", checks);
+    ExerciseEmptyFolder();
+    ExerciseProperties();
+    std::printf("Qt library: 3 cases / %d assertions passed\n", checks);
 }
