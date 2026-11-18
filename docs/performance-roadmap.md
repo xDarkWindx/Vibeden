@@ -112,6 +112,16 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
   - **Ordem (planejador):** (1) portar `AnalyzeEffects` como cabeçalho puro e contar, só estatística, quantas leituras
     que drenam são de macro elegível e por que as outras não; (2) `GpuSplit::WaitUntil`; (3) `FrontRunOnBack` com
     política e `verify`. As peças relaxadas não entram sem decisão do usuário.
+- **Partida da contagem (`logs/2026-11-18-macros-4d3910d/` `061819`, sacada, nível completo; primeira compilação
+  real do lote de 18/11, compilou):** **uma única macro lê memória, a `0x142`, e é elegível** (escreve `0x154`, `0x155`,
+  `0x158` e `0x556`, o modo de `render_enable`: é a renderização condicional lendo o resultado de query). Dela são
+  todas as ~18 mil leituras/s e todos os 1.360 a 1.425 drenos/s de leitura de macro (152 a 166 ms/s de frente
+  esperando; acquire de semáforo 156 a 160). Todas as leituras que drenam caem em **página de report**; em ~1.080/s
+  há escrita de report na fila sobre as palavras (o dreno espera um resultado que ainda não saiu); palavras
+  diferentes da leitura drenada em 6 a 10/s, só nesse grupo. A guarda de MD-B1 não custou nada aqui (0 leituras em
+  página escrita pela GPU; 0 páginas viraram escritas durante o dreno). **Decisão: portar o `FrontRunOnBack`**; a
+  foto ampliada (what-if) responderia só 69 a 104/s e fica encerrada. Não é medida de velocidade (14,3 FPS no
+  nível completo, memória em `Conservative`).
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
@@ -259,11 +269,7 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-**Um pedido (2026-11-18), no `dev` a partir de `d8d86612`:** Zelda na sacada, 60 s parado, mods como estão,
-`EDEN_BACK_THREAD_STATS=full`, nenhuma política escrita; sem "antes" a refazer. Serve para três linhas novas: "Macro
-memory reads by macro" (quanto do dreno é de macro elegível ao `FrontRunOnBack`), "what-if" (classe de página e
-palavras iguais) e os motivos novos de MD-B1 em "Macro memory reads". É também a primeira compilação real do overlay
-por quadro, dos ganchos de LW-B1 e da retirada de `native_acquire_answer`. Nenhum log guardado tem essas linhas.
+**Nada pedido ao usuário agora.** A partida da contagem veio e está lida em 0.
 
 **Rodada padrão (usuário, 2026-11-17: "cansado de fazer log de A e B, aí muda de B pra C, aí tem que fazer A e C"):**
 sempre as mesmas três partidas, FE na praça, DK na caverna e Zelda na sacada, só com `EDEN_BACK_THREAD_STATS=1` e
