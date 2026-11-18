@@ -1438,6 +1438,69 @@ TEST_CASE("BackStats levels: the macro memory reads line of the MD mechanism pri
     shared.macro_md.differences_total.store(0);
 }
 
+TEST_CASE("BackStats levels: the macro_on_back line prints while a front state runs the policy, right after the macro "
+          "memory read lines; escapes, demotions and verify differences are its alarm",
+          "[back-stats][macro-on-back]") {
+    namespace O = MacroOnBack;
+    NewGame("3");
+    // Policy off (no front state runs it): the window is taken, nothing is printed.
+    shared.macro_on_back.calls.store(5);
+    CHECK_FALSE(Has(Window(), "Macros run on the back"));
+    CHECK(shared.macro_on_back.calls.load() == 0);
+    // One window of ten seconds on a clock of 3000 ticks per microsecond (after Age).
+    shared.macro_on_back.mode.store(static_cast<std::uint8_t>(O::Mode::Verify));
+    shared.macro_on_back.calls.store(14'000);
+    shared.macro_on_back.reads.store(180'000);
+    shared.macro_on_back.words.store(360'000);
+    shared.macro_on_back.back_ticks.store(30'000'000);
+    shared.macro_on_back.waits[static_cast<size_t>(O::WaitReason::RegisterRead)].store(200);
+    shared.macro_on_back.wait_ticks[static_cast<size_t>(O::WaitReason::RegisterRead)].store(3'000'000);
+    shared.macro_on_back.waits[static_cast<size_t>(O::WaitReason::CodeGeneration)].store(10);
+    shared.macro_on_back.checks.store(3'500);
+    std::vector<std::string> lines = Window();
+    const std::string line = Find(lines, "Macros run on the back (macro_on_back=verify): ");
+    REQUIRE_FALSE(line.empty());
+    INFO(line);
+    CHECK(line.find('\n') == std::string::npos);
+    std::smatch rates; // the window is about ten seconds of the wall clock
+    REQUIRE(std::regex_search(line, rates, std::regex{"calls ([0-9]+)/s, their memory reads ([0-9]+)/s \\(([0-9]+) "
+                                                      "words/s\\), back time ([0-9]+) us/s, failed 0/s;"}));
+    CHECK(std::abs(std::stoi(rates[1]) - 1'400) <= 2);
+    CHECK(std::abs(std::stoi(rates[2]) - 18'000) <= 20);
+    CHECK(std::abs(std::stoi(rates[3]) - 36'000) <= 40);
+    CHECK(std::abs(std::stoi(rates[4]) - 1'000) <= 2);
+    CHECK(Contains(line, "front waits for them (count/s, us/s): register read 20 100, write under shadow replay 0 0, "
+                         "code change 1 0, escape 0 0;"));
+    CHECK(Contains(line, "escapes so far 0, demotions so far 0 (both must be 0)"));
+    CHECK(Contains(line, "verify: checked 350/s, differences outcome 0, read words 0,"));
+    { // Right after the MD-0 simulation's line while no MD mechanism runs (its four lines come between otherwise).
+        size_t position = 0;
+        while (position < lines.size() && lines[position].rfind("Macro memory read simulation (MD-0,", 0) != 0) {
+            ++position;
+        }
+        REQUIRE(position + 1 < lines.size());
+        CHECK(lines[position + 1] == line);
+    }
+    CHECK(shared.macro_on_back.calls.load() == 0);
+    CHECK(shared.macro_on_back.checks.load() == 0);
+    CHECK(Contains(Find(Window(), "Macros run on the back"), "calls 0/s"));
+    // The alarm: at level 1 the line prints only in the window where an escape, a demotion or a difference was added.
+    NewGame("1");
+    shared.macro_on_back.mode.store(static_cast<std::uint8_t>(O::Mode::On));
+    CHECK_FALSE(Has(Window(), "Macros run on the back"));
+    shared.macro_on_back.escapes_total.store(1);
+    shared.macro_on_back.demotions_total.store(1);
+    CHECK(Contains(Find(Window(), "Macros run on the back"), "escapes so far 1, demotions so far 1"));
+    CHECK_FALSE(Has(Window(), "Macros run on the back"));
+    shared.macro_on_back.differences_total.store(1);
+    CHECK(Has(Window(), "Macros run on the back"));
+    shared.macro_on_back.mode.store(0);
+    shared.macro_on_back.escapes_total.store(0);
+    shared.macro_on_back.demotions_total.store(0);
+    shared.macro_on_back.differences_total.store(0);
+    NewGame("3");
+}
+
 TEST_CASE("BackStats levels: the GPU waits by origin line follows the back thread waits, only with its group or level "
           "(draw-path-plan 13)",
           "[back-stats][gpu-waits]") {

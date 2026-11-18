@@ -687,6 +687,16 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
             // The reads by the class of the macro that made them: could it run whole on the back (FrontRunOnBack what-if)?
             STATS_LINE(Engine, Full, false, "{}", MacroReadMd::FormatMacroMdByMacro(md, ticks_per_us, seconds));
         }
+        // Policy macro_on_back (video_core/macro_on_back.h): the calls run whole on the back and the front's waits for
+        // them. Printed while a front state runs the policy; the window is taken either way. The alarm: an escape, a
+        // demotion or a verify difference since the last report (process totals, never taken).
+        if (const auto on_back = MacroOnBack::TakeCounters(shared.macro_on_back); on_back.mode != MacroOnBack::Mode::Off) {
+            static u64 on_back_faults_reported{};
+            const u64 faults = on_back.escapes_total + on_back.demotions_total + on_back.differences_total;
+            const bool faults_rose = faults > on_back_faults_reported;
+            on_back_faults_reported = faults;
+            STATS_LINE(Engine, Full, faults_rose, "{}", MacroOnBack::FormatMacroOnBack(on_back, ticks_per_us, seconds));
+        }
     }
 
     {
