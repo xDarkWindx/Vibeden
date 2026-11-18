@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado` | 24, 24.3, 25, 26, 26.2, 28 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado`; **PD-2 `em desenho` por etapas (29), E1 em implementação** | 24, 24.3, 25, 26, 26.2, 28, 29 |
 | C-3 | acquire respondido sem dreno e corte das listas estreitado | `encerrado` (24 de 2.460 acquires/s); delta `aprovado`, probe retirado | 27, 27.1, 28.4 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
@@ -469,27 +469,6 @@ estatísticas e menos o repasse. O que vem a seguir, em ordem e com portões, es
 - Parte do quadro do Fritchii pode vir de remendo por título (EXP24 e EXP25, que não portamos: `findings.md`); a
   comparação mede o que temos de cobrir com regra geral, não o que ele faz de forma limpa.
 
-### 25.2 Um planejador só, e o que isso muda na ordem (planejador, 2026-11-16)
-
-**Decisão do usuário (2026-11-16):** "não tem outro planejador no momento; avoque as competências de qualquer outro
-planejador" (`plan.md` 4). As command lists escritas pela GPU (`gpu-produced-data-plan.md` 15) e os shaders passam a
-este roteiro.
-
-**Convergência (verificado nos docs, não no código):** a leitura de lista escrita pela GPU é ao mesmo tempo (a) o que
-segura o `cut` fora do padrão (Bananza ~28% de custo, 15.48), (b) 2,8 ms das esperas da placa no Ocarina (23, passo 4
-do roteiro) e (c) o que o Fritchii faz de outro jogo (cópia na hora do produtor, 15.48 item 2). Os contadores que
-decidem entre a metade barata (15.52 B1: página sem escrita nova da GPU não drena) e a cópia (B2) já estão no `dev`
-(15.53) e nunca rodaram no Windows.
-
-**O que falta para o `cut` virar padrão (15.48):** FE, imagem certa (15.56); Ocarina, a folhagem aparece desde S17.6,
-falta o usuário dizer se está igual à do Fritchii; Bananza, a medida de 15.53 e o custo; Pokopia, nenhuma partida com
-`cut`. Os três dados entram na próxima rodada (`performance-roadmap.md` 6).
-
-**Ordem:** PD-1b continua o próximo código (o levantamento do estado compartilhado está em curso). Se a linha de 15.53
-no Bananza mostrar que B1 pega a maior parte, B1 passa à frente de PD-1b: destrava a imagem do Bananza e o Ocarina sem
-`EDEN_POLICY` (`AGENTS.md` 1, imagem antes de velocidade) e tira espera do Ocarina. **Derrubaria:** a linha mostrar
-download com escrita nova em quase toda entrada positiva (então é B2, com desenho próprio, e PD-1b segue primeiro).
-
 ## 26. PD-1b: o lado das texturas numa thread auxiliar (planejador, 2026-11-16; desenho fechado; classe contrato; revisão em lote)
 
 **Base:** levantamento por subagente do estado que o lado das texturas toca em `ConfigureSplitImpl` (sobre `4f481714`;
@@ -561,114 +540,38 @@ tempo do lado dos buffers.
 - **Interferência declarada:** o Fritchii ainda pré-compilava shaders (4 threads `VkPrecompile`, ~1,4 núcleo); a
   máquina tinha 8,2 de 16 núcleos lógicos ocupados.
 
-## 27. C-3: o acquire sem dreno (planejador, 2026-11-17; levantamento por subagente sobre o `xFritchx` `85c513f`, conferido por amostragem; relato inteiro fora do repositório)
 
-**Medido (Zelda na sacada, `173845`, nível completo):** drenos da frente por origem: acquire novo 1.506/s (205 ms/s; o
-dreno incondicional do ramo nativo de `Puller::ProcessSemaphoreTriggerMethod`), sondagem de acquire em espera 572/s
-(`CanResumeNativeAcquire`), memória de macro 1.395/s. Dos acquires, 775/s já estavam satisfeitos antes do dreno; 1.185/s
-são `gequal`.
+## 29. PD-2 pela fronteira do Fritchii v6: uma thread de render alimentada por draw (planejador, 2026-11-18; desenho por etapas; classe contrato)
 
-**O que a referência faz (lido, não rodado):** cinco regras em cadeia; a primeira responde pela palavra quando a página
-não foi escrita pela GPU e nenhuma escrita conhecida está na fila; uma guarda (`EXP34`) recusa quando há escritor na
-fila da palavra (reset de contador: a imagem lavada do Castle Town). A liberação por conclusão de QMD de compute é ponto
-cego declarado lá. O corte das listas dela só faz esperar quando há escritor de compute ou cópia pendente.
+**Evidência.** Mesma máquina, sacada: Fritchii `v6.0` 50 FPS com três threads de GPU sobrepostas (frente 18,8 ms, trás
+19,3, render 19,3 por quadro); nós 22 a 24 com duas que se revezam (`performance-roadmap.md` 1). Levantamento por
+subagente no `xFritchx` `fritchii-v6` (`c36d853`), lido e não rodado; relato em `.git/fritchii-v6-survey.md`, não
+versionado. As estimativas de ganho abaixo saem do perfil do v5.8.4 (26.3) e são **hipótese**.
 
-**O que muda o tamanho do item aqui (verificado):** o dreno do acquire é também o corte das listas (`dma_pusher.cpp`,
-"Acquires (semaphore, native) drain already"). Sem dreno, a entrada seguinte espera a trás chegar ao corte
-(`WaitListCut`). O ganho depende de estreitar essa espera, o que é mudança de 15.13, além do porte.
+**O que o v6 fez (`one_follower.*`, `vk_one_follower_draw.*`, `vk_mem_stage.*`).** Um estágio novo, `GPURender`, entre a
+trás e o worker do Vulkan (que não mudou). **Um pacote por draw** num anel de um produtor e um consumidor; **a trás
+corre à frente sem junta por draw**. A trás fica com `FlushCaching`, a busca do pipeline, o lado dos buffers (binds,
+uploads e cópias gravados **por valor** num segundo anel) e as palavras de handle de textura. A de render roda o lado
+das texturas, o `Configure` (descritores), alvos de render, estado dinâmico, queries e todo `scheduler.Record`, sobre
+uma cópia própria dos registradores, conferida contra a engine real. Quando a trás precisa de algo que é da de
+render (leitura de volta, invalidação de textura, fence), ela "empresta": estaciona, a de render alcança e roda o
+código da trás. Geral, sem teste de título. **Por que PD-1b deu ~1 ms (26.2):** juntava a cada draw.
 
-**Passo A, desenho fechado (classe contrato; não muda comportamento):** política `native_acquire_answer = drain | verify`,
-padrão `drain`. Com `verify`, antes do dreno do acquire novo, uma decisão pura (`engines/native_acquire_readable.h`)
-responde "satisfeito sem dreno" só quando: operação `gequal`; a palavra lida já satisfaz; a página não tem o bit de
-escrita da GPU; nenhuma escrita anotada à palavra, dispatch de compute nem escrita sem faixa acima do `consumed` da trás
-(o rastreador de `macro_memory_reads`, com uma consulta nova e `ConsumedNow()`); fora do apelido de syncpoint; sem
-fences atrasados. Depois drena como hoje e conta: acquires que seriam respondidos; os que o dreno desmente (**defeito,
-tem de ser ~0**); recusas por motivo; e, dos respondidos, quantos têm escritor pendente antes do corte (o que a espera
-estreitada ainda pagaria). Sem o rastreador (política `drain` de macro, sem macros na frente) ou sem listas: sempre
-`drain`, contado.
+**Etapas, cada uma desligável e com portão.**
 
-**Portão para o passo B (responder de fato e estreitar o corte):** respondidos ≥ ~500/s no Zelda com desmentidos em 0, e
-a maior parte sem escritor pendente. Senão o item morre aqui, com o número.
+| Etapa | O que entra | Portão |
+| --- | --- | --- |
+| E1 | lado dos buffers **por valor**, ainda na mesma thread: os `scheduler.Record` do `vk_buffer_cache.cpp` viram comandos num pacote, reproduzidos em ordem logo depois | neutro: imagem igual e quadro dentro de ±1 ms; conferência do pacote contra o caminho direto |
+| E2 | a thread de render, com **todo** draw emprestado | mede o preço do salto; nenhum ganho esperado |
+| E3 | cópia de registradores da de render, deltas por pacote, conferências que têm de dar 0 | 0 diferenças nos quatro jogos |
+| E4 | draws indexados e de arrays deixam de ser emprestados; a trás corre à frente | ganho: 8 a 11 ms da trás (hipótese); se < 3 ms, parar e ler os contadores de empréstimo |
+| E5 | clear, query, fence, `wait_for_idle` e dispatch como operações postadas | 2 a 5 ms (hipótese) |
 
-### 27.1 Rodada de `c2502df6`: a escolha das listas acertou; C-3 não passa o portão (planejador, 2026-11-17; `logs/2026-11-17-auto-c3a-c2502df/`; 60 s parado, uma partida de cada)
+**Contratos.** Produtor único do scheduler (a de render, a partir de E2); dono dos caches: buffers na trás, texturas,
+pipelines e queries na de render; W1 por gerenciador, com as invalidações de textura emprestadas até existir carimbo
+de página; vida dos buffers presa ao tick do pacote que os usou, não só aos 8 quadros; a frente continua sem
+consultar cache. `draw_sides=split` (24.3) já separa os dois lados e é a base; `parallel` (26) sai quando E4 entrar.
 
-- **Build:** primeira compilação MSVC do overlay, de LW-1c e de C-3 A: compilou. Overlay: as linhas aparecem (captura do
-  usuário); a altura fixa cortava o texto, corrigido (cresce até o que o layout pede).
-- **`auto` das listas (15.65), padrão:** Zelda `065841` 46,1 ms (21,7 FPS; melhor modo fixo 46,5); DK `070024` 36,7 ms
-  (27,2 FPS; melhor modo fixo 36,5); FE `065626` 37,0 ms, sem entrada positiva. Dentro do critério de 1 ms. Zelda: 239
-  cortes/s só alugados e 87/s comprados na primeira entrada; DK: 59/s comprados na primeira. Os custos medidos ainda
-  parecem altos (`E` 208 a 1.009 µs no Zelda, 936 no DK): a decisão acertou, a escala de `E` fica a conferir.
-- **C-3 passo A (`070301`, `verify`):** 2.460 acquires novos/s; **respondidos sem dreno 24/s**; desmentidos 0. Recusas:
-  palavra ainda não satisfeita 1.016/s, dispatch de compute na fila 812/s, operação não `gequal` 562/s. O portão pedia
-  ≥ ~500/s. **Decisão: C-3 `encerrado` aqui** (a regra exata quase nunca se aplica: o jogo de fato espera trabalho da
-  trás em 4 de cada 10 acquires, e em outro terço há compute pendente). A partida 173845 que dava 775/s "prontos antes
-  do dreno" contava os prontos sem olhar o que estava na fila. O modo `verify` fica como diagnóstico.
-
-### 28. Parecer dos diffs de desempenho sobre `3c226016` (revisor, 2026-11-17)
-
-**Veredito:** MD e C-3 bloqueados. E2a, PD-0/1a/1b, CL1, GC, ID, RR1 e diagnóstico `diag_skip` aprovados na leitura; os gates de produto continuam. [B] abertos: MD-B1, C3-B1.
-
-- **[B] MD-B1:** a leitura sem dreno ignora draws desde a foto. O item 14.3(5) assume a semântica do hardware. Há
-  escrita de SSBO gráfica em `BufferCache::BindHostGraphicsStorageBuffers` (`SynchronizeAndMarkStorageBinding`), mas
-  `Tracker::ClassifyAs` só barra dispatch, notas sem faixa e escritas anotadas. Uma macro na mesma página pode ler
-  RAM sem o flush que vê a escrita. Fecha com prova do contrato de visibilidade e caso dirigido, ou fallback
-  conservador para escrita gráfica que possa atingir a leitura. Zero diferenças na partida do Ocarina não prova esse caso.
-- **[B] C3-B1:** `DecideAcquireAnswer` lê com `TryRead<u32>` antes de saber se há escritor enfileirado ou se o
-  endereço é alinhado. `TryRead` faz memcpy comum e o escritor da trás pode estar copiando para o mesmo endereço;
-  o acquire de `ConsumedNow` só ordena trabalho já consumido. Rejeitar entradas inseguras antes da leitura e
-  demonstrar que qualquer escritor simultâneo remanescente é excluído ou usa o mesmo acesso sincronizado.
-- **[D] E2a-D1:** o espelho não reserva o estado que observou entre a leitura do bit e Collect. A rodada do FE já contou
-  nove divergências num modo de conferência; ainda faltam os demais jogos e um caso com mudança de dono nesse intervalo.
-- **[D] PD-D1:** as sondas de lados/faixas serializam `parallel` (`ConfigureSplitImpl`). A rodada nível 1 exercita a
-  thread, mas não compara o conteúdo dos descritores. Antes de promover, comparar payloads no caminho realmente
-  paralelo e cobrir pipeline que cai no corpo legado, retomada após submit e render target que muda de escala.
-- **[D] CL1/GC/ID/RR1:** as comparações registradas são locais. As sondas completas de ID/CL1 executam o caminho
-  antigo, e o ganho somado de FE não isola o relógio. Manter o A/B por política antes do `main`.
-- **Fora do diff:** nada.
-
-**Rodou:** leitura e os resultados registrados em 14, 19, 25–27. **Não rodou:** Windows/Vulkan nesta sessão.
-
-### 28.2 Parecer dos deltas de MD-B1 e C3-B1 sobre `32264541` (revisor, 2026-11-17)
-
-**Veredito:** bloqueado. [B] abertos: MD-B1 e C3-B1.
-
-- **[B] MD-B1:** a guarda cobre páginas de buffer já marcadas e drena quando os bits não são alimentados.
-  A primeira escrita ainda permite um acerto: tire uma foto, enfileire um draw com SSBO gravável, e leia o
-  mesmo endereço antes de a trás chegar a `MarkWrittenBuffer`. `Tracker::ClassifyAs` não barra o draw,
-  `GuardGpuWrittenPages` vê o bit limpo e `AnswerRead` lê RAM sem flush. `written_during_drain` só mede os
-  casos que já drenavam. Imagens continuam fora do bitmap mesmo depois da gravação. Esses dois resíduos
-  mantêm o bloqueio: a espera do guest só bastaria se o contrato de visibilidade fosse demonstrado.
-  Fecha com essa prova ou fallback antes de ler nesses casos, mais casos dirigidos para primeira escrita e imagem.
-- **[D] MD-D1:** o resíduo de report selado tarde foi declarado. A cobertura desse produtor deve acompanhar
-  a prova de visibilidade, sem usar o contador de primeira escrita como evidência de correção.
-- **[B] C3-B1:** `MayReadWord` agora roda antes de `TryRead` e barra os escritores rastreados da trás. Ela não
-  exclui a CPU do guest. `TryRead<u32>` e `Memory::Impl::Write<T>` ainda fazem memcpy comum na memória
-  compartilhada, sem ordem entre o probe e um store concorrente. Modelar a corrida do guest não autoriza
-  a corrida C++ no host. Fecha com um protocolo válido nos dois lados ou retirada do probe de leitura.
-- **Fora do diff:** a sonda antiga de estatísticas `word_before` em `ProcessSemaphoreTriggerMethod` também
-  lê antes de `DrainBack`, sem a nova guarda. Risco preexistente, independente do delta, para a fila do planejador.
-
-**Rodou:** leitura dos dois diffs, integração e relatos. **Não rodou:** suítes já registradas, Windows e jogo.
-
-### 28.3 Segundo delta de C3-B1; MD-B1 fica aberto (planejador, 2026-11-18; `6e4e274c`)
-
-- **C3-B1: a leitura saiu.** Nenhuma leitura de memória do jogo pela frente antes de `DrainBack` no acquire nativo:
-  saem o modo `verify` e a política `native_acquire_answer` inteira (valor antigo em `EDEN_POLICY` passa a ser erro),
-  `native_acquire_readable.h`, a linha "Native acquire answer" e a sonda `word_before` que o parecer apontou fora do
-  diff. Em "Split drains by caller" ficam os acquires prontos **depois** do dreno, pela última liberação.
-- **MD-B1 não tem delta:** decisão do usuário em `plan.md` 4 (foto padrão só no `dev`; `drain` na promoção ao `main`).
-- **Rodou:** policy 90 ×6, frame-stats 283 ×3, back-stats 31 ×6; msvc-check 0 achados. **Não rodou:** a suíte inteira
-  de mutantes de política; `command-list-harness` (não compila desde antes), então `puller.cpp` só passou no msvc-check.
-
-### 28.4 Parecer do segundo delta de C3-B1 sobre `4a2ba7a7` (revisor, 2026-11-17)
-
-**Veredito:** aprovado. [B] abertos neste delta: nenhum.
-
-- **C3-B1 fechado.** Em `Puller::ProcessSemaphoreTriggerMethod` a leitura da palavra vem depois de
-  `DrainBack`. Tanto o probe `verify` quanto a leitura antiga da estatística `word_before` saíram.
-  A política removida é rejeitada como desconhecida; o caminho drenado de produção permanece.
-- **Fora do delta:** MD-B1 continua aberto. Pela decisão em `plan.md` 4, a foto fica padrão no `dev`;
-  enquanto o bloqueio existir, uma promoção ao `main` usa `drain` por padrão.
-
-**Rodou:** leitura do diff e busca por consumidores da política e dos contadores removidos.
-**Não rodou:** suítes já registradas, Windows e jogo.
+**Não se porta:** o remendo "sombras em degraus" (código do jogo, por título). **À parte, exatos e pequenos, depois de
+E1:** download da corrida inteira escrita pela GPU numa leitura do jogo (`EXP112`), leitura do relógio sem sair do
+código compilado, leituras de volta em fila própria, build por perfil no MSVC.
