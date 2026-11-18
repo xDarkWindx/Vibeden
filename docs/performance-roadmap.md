@@ -150,6 +150,11 @@ hipótese está marcado. O desenho de cada item mora em `draw-path-plan.md` (se�
     trás ociosa 10,3 ms; sem braço `off` em `Aggressive` neste build, então não é A/B). **FE na praça: nenhuma macro
     elegível roda** (0 linhas `[MacroOnBack]`), 37,6 ms no nível 1 e 28 FPS sem estatísticas, iguais ao de antes: sem
     efeito, sem piora. Falta o DK. O padrão passa a `on` no `dev` quando a E1 entrar (mexem no mesmo registro).
+- **Decisão do usuário (2026-11-18): avançar tudo o que der e bisseccionar depois.** "É mais rápido avançar tudo
+  possível e depois ter que fazer bisect do que ficar a cada micro passo testando pra ver se não perdemos 1 FPS." As
+  etapas de PD-2 (`draw-path-plan.md` 29) seguem em sequência sem rodada por etapa; commits pequenos e compiláveis
+  para o `git bisect`; a medida se pede quando houver ganho a explicar (E4), e a pergunta passa a ser por que o
+  ganho foi menor que o previsto, não se perdemos 1 FPS. Os ~3 ms sem causa de 29.2 ficam anotados, sem partida.
 - **Método:** partidas com 60 s parado na cena; rodada padrão (6); nada de A/B sem mudança de padrão.
 - **Overlay de desempenho com o contexto da captura (usuário, 2026-11-17; a fazer junto do LW-1c, classe localizada):**
   no overlay que já existe (`yuzu/render/performance_overlay.cpp`, Ctrl+V), embaixo do gráfico, três linhas: as políticas
@@ -308,7 +313,7 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-**Nada pedido ao usuário agora.** A rodada da E1 veio (`draw-path-plan.md` 29.2). A investigar sem partida: por que o antes da sacada foi de 46 para 52 ms.
+**Nada pedido ao usuário agora** (decisão de 2026-11-18 em 0: sem rodada por etapa; a próxima medida é a da E4 de PD-2).
 
 **Rodada padrão (usuário, 2026-11-17: "cansado de fazer log de A e B, aí muda de B pra C, aí tem que fazer A e C"):**
 sempre as mesmas três partidas, FE na praça, DK na caverna e Zelda na sacada, só com `EDEN_BACK_THREAD_STATS=1` e
