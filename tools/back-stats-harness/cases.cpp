@@ -1644,6 +1644,45 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     NewGame("3");
 }
 
+TEST_CASE("BackStats levels: the acquire answer line (C-3 relaxed) prints at every level while acquire_answer is not "
+          "drain; taken every window",
+          "[back-stats][acquire-answer]") {
+    namespace AA = Tegra::Engines::AcquireAnswer;
+    auto& counters = VideoCommon::BackStats::shared.acquire_answer;
+    NewGame("1");
+    // Drain (no notes): the window is taken, nothing is printed.
+    counters.fresh.by_queued.store(7);
+    CHECK_FALSE(Has(Window(), "Acquire answer"));
+    CHECK(counters.fresh.by_queued.load() == 0);
+    // Noted, one window of about ten seconds.
+    counters.mode.store(static_cast<std::uint8_t>(AA::Mode::Noted));
+    counters.fresh.seen.store(30'000);
+    counters.fresh.by_queued.store(20'000);
+    counters.fresh.drained[static_cast<std::size_t>(AA::Reason::NotGequal)].store(10'000);
+    counters.poll_waits.store(5'000);
+    const std::string line = Find(Window(), "Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=noted; ");
+    REQUIRE_FALSE(line.empty());
+    INFO(line);
+    CHECK(line.find('\n') == std::string::npos);
+    std::smatch rates; // the window is about ten seconds of the wall clock
+    REQUIRE(std::regex_search(line, rates, std::regex{"by a queued release ([0-9]+)/s, not met"}));
+    CHECK(std::abs(std::stoi(rates[1]) - 2'000) <= 4);
+    REQUIRE(std::regex_search(line, rates, std::regex{"waits without a drain ([0-9]+)/s"}));
+    CHECK(std::abs(std::stoi(rates[1]) - 500) <= 2);
+    CHECK(Contains(line, "verify: late 0, unlanded 0, wrong (an error) 0"));
+    CHECK(counters.fresh.seen.load() == 0);
+    CHECK(Contains(Find(Window(), "Acquire answer"), "fresh 0/s"));
+    // Verify: the disagreements of the window, by kind.
+    counters.mode.store(static_cast<std::uint8_t>(AA::Mode::Verify));
+    counters.disagreements[static_cast<std::size_t>(AA::Disagreement::Wrong)].store(2);
+    const std::string verify_line = Find(Window(), "Acquire answer");
+    CHECK(Contains(verify_line, "acquire_answer=verify (what noted would do; every acquire still drains)"));
+    CHECK(Contains(verify_line, "wrong (an error) 2,"));
+    counters.mode.store(0);
+    CHECK_FALSE(Has(Window(), "Acquire answer"));
+    NewGame("3");
+}
+
 TEST_CASE("BackStats levels: the GPU waits by origin line follows the back thread waits, only with its group or level "
           "(draw-path-plan 13)",
           "[back-stats][gpu-waits]") {

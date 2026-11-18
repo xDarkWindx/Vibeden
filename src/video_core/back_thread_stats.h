@@ -31,6 +31,7 @@
 #include "video_core/draw_path_stats.h"
 #include "video_core/draw_sides.h"
 #include "video_core/draw_shortcuts.h"
+#include "video_core/engines/acquire_answer.h"
 #include "video_core/ring_shortcuts.h"
 #include "video_core/fence_wait_stats.h"
 #include "video_core/unified_memory_eligibility.h"
@@ -376,6 +377,9 @@ struct Shared {
     /// Acquires the drained word satisfies at once, by the source of the last release the back executed at that
     /// address (ReleaseSource).
     std::array<std::atomic<u64>, 6> acquire_release_source{};
+    /// docs/draw-path-plan.md 27 (C-3 relaxed, policy acquire_answer): the front's answers to native acquires without
+    /// the drain, the polls of suspended ones, the drains by reason and verify's disagreements ("Acquire answer" line).
+    Tegra::Engines::AcquireAnswer::Counters acquire_answer;
     // Cache locks taken outside draws: by other threads, and by the draw thread itself.
     LockCounters cpu_write;
     LockCounters cached_writes;

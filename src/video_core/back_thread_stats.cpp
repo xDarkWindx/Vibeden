@@ -991,6 +991,16 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              per_s(Take(shared.acquire_release_source[ReleaseUnknown])), per_s(acquire_idle_forced),
              us_per_s(acquire_idle_force_ticks));
     {
+        // docs/draw-path-plan.md 27 (C-3 relaxed): taken every window, printed at every level while the split runs with
+        // acquire_answer other than drain; verify's disagreements must stay zero for noted to be trusted.
+        namespace AA = Tegra::Engines::AcquireAnswer;
+        const AA::Totals totals = AA::Take(shared.acquire_answer);
+        if (const auto answer_mode = static_cast<AA::Mode>(shared.acquire_answer.mode.load(std::memory_order_relaxed));
+            answer_mode != AA::Mode::Drain) {
+            STATS_LINE(Split, Basic, false, "{}", AA::Format(totals, seconds, answer_mode));
+        }
+    }
+    {
         // docs/gpu-produced-data-plan.md 15.13 step 8 (with 15.9 and 15.17): basic, the first numbers of the acceptance.
         auto& lists = shared.gpu_lists;
         const u64 snapshots_first = Take(lists.snapshots_first);

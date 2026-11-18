@@ -142,6 +142,14 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         }
     }
     front_notes = macro_sim != nullptr || macro_md != nullptr;
+    // C-3 relaxed (docs/draw-path-plan.md 27): the release notes exist with acquire_answer at noted or verify; a new ring
+    // starts them empty (positions begin again).
+    if (Core::Policy::Session().acquire_answer != Core::Policy::AcquireAnswer::Drain) {
+        release_notes = std::make_unique<Tegra::Engines::AcquireAnswer::ReleaseNotes>();
+        BackStats::shared.acquire_answer.mode.store(static_cast<u8>(Core::Policy::Session().acquire_answer),
+                                                    std::memory_order_relaxed); // the "Acquire answer" line prints
+    }
+    last_compute_entry = 0;
     LOG_INFO(HW_GPU, "GPU thread split: engine methods run on a second thread{}",
              front_macros ? ", macros on the first" : "");
 }
@@ -191,6 +199,9 @@ void GpuSplit::Stop(bool session_end) {
     front_macros = false;
     macro_sim.reset(); // positions begin again with the next ring
     macro_md.reset();
+    release_notes.reset();
+    last_compute_entry = 0;
+    BackStats::shared.acquire_answer.mode.store(0, std::memory_order_relaxed); // the line stops printing with the notes
     BackStats::shared.macro_md.mode.store(0, std::memory_order_relaxed); // the line stops printing with the mechanism
     front_notes = false;
     other_engine_noted = false;
@@ -415,7 +426,7 @@ void GpuSplit::NoteComputeEntryClass(u32 method, const u32* words, u32 count) {
 
 void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
     front_engine = engine;
-    if (front_notes) [[unlikely]] {
+    if (front_notes || release_notes != nullptr) [[unlikely]] {
         NoteEngineSwitch(engine);
     }
     u64* const entry = Reserve(2);

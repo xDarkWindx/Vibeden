@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "video_core/engines/acquire_answer.h"
 #include "video_core/macro_read_md.h"
 #include "video_core/macro_read_sim.h"
 
@@ -171,6 +172,32 @@ public:
     [[nodiscard]] u64 ConsumedNow() const {
         return consumed.load(std::memory_order_acquire);
     }
+    /// docs/draw-path-plan.md 27 (C-3 relaxed, policy acquire_answer=noted|verify): the releases the front sent, by device
+    /// word, null with the policy at drain or while the split is stopped. Front thread only.
+    [[nodiscard]] const Tegra::Engines::AcquireAnswer::ReleaseNotes* ReleaseNotes() const {
+        return release_notes.get();
+    }
+    /// C-3 relaxed: a puller semaphore release of `bytes` bytes of `payload` to `device_address` was just sent (noted at
+    /// the position after its entry). Nothing without the notes. Front only.
+    void NoteRelease(u64 device_address, u32 payload, u64 bytes) {
+        if (release_notes != nullptr) [[unlikely]] {
+            release_notes->NoteRelease(device_address, payload, bytes, write_position);
+        }
+    }
+    /// C-3 relaxed: an acquire was met by a release still queued at `position`: what the front reads after the acquire
+    /// (the next command list entry, WaitListCut) waits for the back to run the work sent before that release, as the
+    /// drain it replaces did (the reference's NoteSync(release)). The cut epoch and the MD snapshots do not move: the
+    /// drain did not move them either. Front only.
+    void NoteQueuedRelease(u64 position) {
+        if (active && position > cut_target) {
+            cut_target = position;
+        }
+    }
+    /// C-3 relaxed, statistics only: the position after the last entry sent to a compute engine while the notes exist (0:
+    /// none). Front only.
+    [[nodiscard]] u64 LastComputeEntry() const {
+        return last_compute_entry;
+    }
     /// docs/draw-path-plan.md 14.1 (MD-0), statistics only: the front's simulation of the macro memory reads, null while
     /// the line that prints it does not (or the front does not run macros). Front thread only.
     [[nodiscard]] MacroReadSim::Simulation* MacroSim() const { return macro_sim.get(); }
@@ -274,6 +301,9 @@ private:
     /// its `count` words: only for the statistics of the MD what-if (the class of a compute entry).
     void NoteOtherEngineEntry(u32 method, const u32* words, u32 count) {
         if (other_engine_noted) [[unlikely]] {
+            if (release_notes != nullptr && other_engine_is_compute) {
+                last_compute_entry = write_position;
+            }
             if (macro_sim != nullptr) {
                 if (other_engine_is_compute) {
                     macro_sim->NoteDispatch(write_position);
@@ -358,6 +388,9 @@ private:
     std::unique_ptr<MacroReadSim::Simulation> macro_sim;
     /// MD (14.3, front only): the mechanism of the policy macro_memory_reads=verify|snapshot (snapshot is the default). Null at drain.
     std::unique_ptr<MacroReadMd::Mechanism> macro_md;
+    /// C-3 relaxed (front only): see ReleaseNotes. Created at each start with acquire_answer other than drain.
+    std::unique_ptr<Tegra::Engines::AcquireAnswer::ReleaseNotes> release_notes;
+    u64 last_compute_entry{}; ///< see LastComputeEntry
     bool front_notes{};         ///< macro_sim or macro_md exists
     bool other_engine_noted{};  ///< the engine entries go to is not the 3D one and something is noted
     bool other_engine_is_compute{};

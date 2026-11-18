@@ -109,8 +109,18 @@ BCM_LINE = ('BackStats levels: the buffer commands line (PD-2 E1) prints at ever
             'right after the draw sides parallel line; taken every window')
 RTH_LINE = ('BackStats levels: the render thread line (PD-2 E2) prints at every level while render_thread is not off, right '
             'after the buffer commands line; taken every window, its owner checks kept; verify adds the view\'s checks (E3)')
+AAN_LINE = ('BackStats levels: the acquire answer line (C-3 relaxed) prints at every level while acquire_answer is not '
+            'drain; taken every window')
 VIDEO_MEMORY = 'BackStats levels: the basic video memory line says the device, the cache and the images of the window'
 MUTATIONS = [
+    # acquire_answer (video_core/engines/acquire_answer.h): the line printed under drain, at a level the default selection
+    # does not print, or its window not taken.
+    ('aan-line-when-drain', 'answer_mode != AA::Mode::Drain) {', 'true) {', [AAN_LINE]),
+    ('aan-line-full', 'STATS_LINE(Split, Basic, false, "{}", AA::Format(totals, seconds, answer_mode));',
+     'STATS_LINE(Split, Full, false, "{}", AA::Format(totals, seconds, answer_mode));', [AAN_LINE]),
+    ('aan-not-taken', 'const AA::Totals totals = AA::Take(shared.acquire_answer);',
+     'const AA::Totals totals = [] { auto t = AA::Take(shared.acquire_answer); '
+     'shared.acquire_answer.fresh.seen.store(t.fresh.seen); return t; }();', [AAN_LINE]),
     # render_thread (video_core/render_thread.h): the line printed under off, silent when refused, its window not taken, in
     # a level the default selection does not print, or its ring capacity wrong.
     ('rth-line-when-off', 'render.mode != RenderThread::Mode::Off || render.refused_parallel', 'true', [RTH_LINE]),
