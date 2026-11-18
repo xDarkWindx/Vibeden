@@ -14,6 +14,7 @@
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/buffer_cache/memory_tracker_base.h"
 #include "video_core/buffer_cache/usage_tracker.h"
+#include "video_core/buffer_commands.h"
 #include "video_core/list_diag/counters.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
@@ -98,7 +99,12 @@ private:
 class QuadArrayIndexBuffer;
 class QuadStripIndexBuffer;
 
-class BufferCacheRuntime {
+/// docs/draw-path-plan.md 29 (PD-2 E1, policy buffer_commands): under staged or verify, inside a draw scope
+/// (BeginDrawCommands/EndDrawCommands, opened by the graphics pipeline around the buffer side), every command this runtime
+/// records into the scheduler is written into a packet (video_core/buffer_commands.h) and replayed in order at the end of
+/// the scope or before any other scheduler entry (the scheduler's gate calls FlushPending). Outside a scope, and under
+/// direct, it records as before.
+class BufferCacheRuntime final : public VideoCommon::BufferCommands::PendingHook {
     friend Buffer;
 
     using PrimitiveTopology = Tegra::Engines::Maxwell3D::Regs::PrimitiveTopology;
@@ -262,7 +268,41 @@ public:
         return max_dynamic_storage_buffers;
     }
 
+    /// PD-2 E1: the draw scope. No-ops under buffer_commands=direct (and under staged or verify refused by
+    /// draw_sides=parallel).
+    void BeginDrawCommands();
+    void EndDrawCommands();
+    /// The scheduler's gate: replay the pending packet now (a caller outside it reached the scheduler).
+    void FlushPending(VideoCommon::BufferCommands::FlushReason reason) override;
+
+    /// Closes the draw scope on every way out of the draw (an exception included); End() closes it earlier.
+    class DrawCommandsScope {
+    public:
+        explicit DrawCommandsScope(BufferCacheRuntime& runtime_) : runtime{runtime_} {
+            runtime.BeginDrawCommands();
+        }
+        ~DrawCommandsScope();
+        DrawCommandsScope(const DrawCommandsScope&) = delete;
+        DrawCommandsScope& operator=(const DrawCommandsScope&) = delete;
+        void End() {
+            ended = true;
+            runtime.EndDrawCommands();
+        }
+
+    private:
+        BufferCacheRuntime& runtime;
+        bool ended{};
+    };
+
 private:
+    struct CommandExecutor;
+    /// Every recording site: the call is staged inside a draw scope, recorded through CommandExecutor otherwise.
+    template <class Call>
+    void Emit(Call&& call);
+    /// A path that records into the scheduler itself (compute passes, the quad table): the pending packet goes first.
+    void FlushBeforeDirect(VideoCommon::BufferCommands::FlushReason reason);
+    void NoteReplay(const VideoCommon::BufferCommands::ReplayResult& result);
+
     void BindBuffer(const Buffer& buffer, u32 offset, u32 size) {
         const VkBuffer handle = buffer.Handle();
         if (handle == VK_NULL_HANDLE) {
@@ -306,6 +346,8 @@ private:
 
     bool limit_dynamic_storage_buffers = false;
     u32 max_dynamic_storage_buffers = (std::numeric_limits<u32>::max)();
+
+    VideoCommon::BufferCommands::Stager command_stager;
 };
 
 struct BufferCacheParams {

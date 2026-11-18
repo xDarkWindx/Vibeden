@@ -19,6 +19,7 @@
 #include "common/math_util.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "core/policy_registry.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
@@ -123,7 +124,14 @@ RasterizerOpenGL::RasterizerOpenGL(Core::Frontend::EmuWindow& emu_window_, Tegra
                    program_manager, state_tracker, gpu.ShaderNotify()),
       query_cache(*this, device_memory_), accelerate_dma(buffer_cache, texture_cache),
       fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache),
-      blit_image(program_manager_) {}
+      blit_image(program_manager_) {
+    // docs/draw-path-plan.md 29 (PD-2 E1): buffer_commands is read only by the Vulkan buffer cache runtime; the OpenGL one
+    // records direct whatever it says. Said once, so that a log of a staged or verify run on OpenGL is not taken for one.
+    if (Core::Policy::Session().buffer_commands != Core::Policy::BufferCommands::Direct) {
+        LOG_WARNING(Render_OpenGL, "[BufferCommands] buffer_commands is not direct, but only the Vulkan backend reads it: "
+                                   "OpenGL records the buffer side direct");
+    }
+}
 
 RasterizerOpenGL::~RasterizerOpenGL() = default;
 

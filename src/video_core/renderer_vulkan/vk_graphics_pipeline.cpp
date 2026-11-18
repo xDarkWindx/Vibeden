@@ -1339,6 +1339,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     if (regs.transform_feedback_enabled != 0) {
         scheduler.RequestOutsideRenderPassOperationContext();
     }
+    // docs/draw-path-plan.md 29 (PD-2 E1, buffer_commands=staged|verify): the buffer side's records go into a packet from
+    // here, replayed after the post-copy barrier below (or earlier, by the scheduler's gate, before the texture side's own
+    // scheduler calls between the stages). A no-op under direct.
+    BufferCacheRuntime::DrawCommandsScope buffer_commands{buffer_cache.runtime};
 
     // A mesh pipeline has no vertex, index or transform feedback buffers (S15.48: only the geometry part of the
     // update is skipped; the stage resources are updated as for any draw).
@@ -1405,6 +1409,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         buffer_cache.runtime.PostCopyBarrier();
         buffer_cache.any_buffer_uploaded = false;
     }
+    // PD-2 E1: the end of the buffer side; the render targets, the descriptors and the draw are recorded after it.
+    buffer_commands.End();
     VideoCommon::BackStats::SideScope targets_side{sides_on, VideoCommon::DrawSides::Side::Texture};
     texture_cache.UpdateRenderTargets(false);
     if (blocks_expanded) {
@@ -2359,6 +2365,10 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                                                        : SideWorker::SerialReason::TextureSpansProbe);
     }
     Split::LateSets late_sets;
+    // docs/draw-path-plan.md 29 (PD-2 E1, buffer_commands=staged|verify): the buffer side's records go into a packet from
+    // here, replayed at the join after the post-copy barrier (or earlier, by the scheduler's gate). A no-op under direct and
+    // under parallel (buffer_commands refuses it: the runtime runs direct).
+    BufferCacheRuntime::DrawCommandsScope buffer_commands{buffer_cache.runtime};
     if (parallel) {
         auto texture_job{[&] {
             const Split::CurrentOverlay current{texture_overlay};
@@ -2439,6 +2449,8 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         buffer_cache.runtime.PostCopyBarrier();
         buffer_cache.any_buffer_uploaded = false;
     }
+    // PD-2 E1: the end of the buffer side; the descriptors and the draw are recorded after it.
+    buffer_commands.End();
     if (sides_on) {
         // Payload self-check: a range a side wrote too few or too many entries into, and an entry no side wrote.
         const u64 unwritten = guest_descriptor_queue.CountUnwritten(descriptor_ranges.total);

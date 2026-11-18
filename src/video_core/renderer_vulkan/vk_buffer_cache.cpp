@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "common/log_budget.h"
+#include "core/policy_registry.h"
+#include "video_core/buffer_commands.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "shader_recompiler/exception.h"
@@ -94,7 +96,356 @@ vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allo
     }
     return memory_allocator.CreateBuffer(buffer_ci, MemoryUsage::DeviceLocal);
 }
+
+namespace BC = VideoCommon::BufferCommands;
+
+// docs/draw-path-plan.md 29 (PD-2 E1): a packet holds a VkBuffer as an opaque 64-bit word.
+static_assert(sizeof(VkBuffer) == sizeof(u64));
+static_assert(sizeof(VkDeviceSize) == sizeof(u64));
+[[nodiscard]] u64 ToHandle(VkBuffer buffer) noexcept {
+    return std::bit_cast<u64>(buffer);
+}
+[[nodiscard]] VkBuffer FromHandle(u64 handle) noexcept {
+    return std::bit_cast<VkBuffer>(handle);
+}
+
+// The barriers of the buffer copies and clears (one definition for the direct and the replayed records).
+constexpr VkMemoryBarrier COPY_READ_BARRIER{
+    .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+    .pNext = nullptr,
+    .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+    .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+};
+constexpr VkMemoryBarrier COPY_WRITE_BARRIER{
+    .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+    .pNext = nullptr,
+    .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+    .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+};
+// T4.3 M2: before the first reordered copy of an upload command buffer (UploadFlow::EmitReorderedCopy, decided on the worker)
+constexpr VkMemoryBarrier UPLOAD_BEGIN_BARRIER{
+    .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+    .pNext = nullptr,
+    .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+    .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+};
+
+// The branches and the barrier recipe are shared with the harness (buffer_cache/upload_reorder_flow.h); this adapter only
+// forwards them to the scheduler and to the command buffer, with the same captures as before. Used by CopyBuffer (direct)
+// and by the replay of a packet.
+struct CopyRecorder {
+    Scheduler& scheduler;
+    VkBuffer src_buffer;
+    VkBuffer dst_buffer;
+    const boost::container::small_vector<VkBufferCopy, 8>& vk_copies;
+
+    void RecordReordered() {
+        // The lambda runs on the scheduler's worker. It captures the scheduler (stable; it outlives the queued commands, as the
+        // `this` of SubmitExecution does), the handles and the copies BY VALUE, and never `this` of this local Recorder nor the
+        // tick: whether this copy carries the begin barrier is decided there, by the gate of the command buffer it is recorded into.
+        scheduler.RecordWithUploadBuffer([scheduler = &scheduler, src_buffer = src_buffer, dst_buffer = dst_buffer,
+                                          vk_copies = vk_copies](vk::CommandBuffer, vk::CommandBuffer upload_cmdbuf) {
+            struct Sink {
+                Scheduler& scheduler;
+                vk::CommandBuffer& upload_cmdbuf;
+                VkBuffer src_buffer;
+                VkBuffer dst_buffer;
+                const boost::container::small_vector<VkBufferCopy, 8>& vk_copies;
+                bool ClaimUploadBegin() {
+                    return scheduler.ClaimUploadBegin();
+                }
+                void UploadBeginBarrier() {
+                    if (VideoCommon::BackStats::Enabled()) {
+                        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.upload_begin_barriers, 1);
+                    }
+                    upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                                                  UPLOAD_BEGIN_BARRIER);
+                }
+                void Copy() {
+                    upload_cmdbuf.CopyBuffer(src_buffer, dst_buffer, vk_copies);
+                }
+            } sink{*scheduler, upload_cmdbuf, src_buffer, dst_buffer, vk_copies};
+            VideoCommon::UploadFlow::EmitReorderedCopy(sink);
+        });
+    }
+    void RequestOutsideRenderPass() {
+        scheduler.RequestOutsideRenderPassOperationContext();
+    }
+    void RecordInOrder(bool barrier) {
+        scheduler.Record([src_buffer = src_buffer, dst_buffer = dst_buffer, vk_copies = vk_copies,
+                          barrier](vk::CommandBuffer cmdbuf) {
+            struct Sink {
+                vk::CommandBuffer& cmdbuf;
+                VkBuffer src_buffer;
+                VkBuffer dst_buffer;
+                const boost::container::small_vector<VkBufferCopy, 8>& vk_copies;
+                void BarrierA() {
+                    cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                                           VK_PIPELINE_STAGE_TRANSFER_BIT, 0, COPY_READ_BARRIER);
+                }
+                void Copy() {
+                    cmdbuf.CopyBuffer(src_buffer, dst_buffer, vk_copies);
+                }
+                void BarrierB() {
+                    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                           vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0, COPY_WRITE_BARRIER);
+                }
+            } sink{cmdbuf, src_buffer, dst_buffer, vk_copies};
+            VideoCommon::UploadFlow::EmitInOrderCopy(sink, barrier);
+        });
+    }
+};
+
+// The same branches written into a packet (or a verify log): the copy path is decided when the copy is asked for, as direct.
+template <class Sink>
+struct SinkCopyRecorder {
+    Sink& sink;
+    u64 src_buffer;
+    u64 dst_buffer;
+    std::span<const BC::Copy> copies;
+    void RecordReordered() {
+        sink.CopyReordered(src_buffer, dst_buffer, copies);
+    }
+    void RequestOutsideRenderPass() {
+        sink.OutsideRenderPass();
+    }
+    void RecordInOrder(bool barrier) {
+        sink.CopyInOrder(src_buffer, dst_buffer, barrier, copies);
+    }
+};
+
+boost::container::small_vector<VkBufferCopy, 8> ToVkCopies(std::span<const BC::Copy> copies) {
+    boost::container::small_vector<VkBufferCopy, 8> vk_copies(copies.size());
+    std::ranges::transform(copies, vk_copies.begin(), [](const BC::Copy& copy) {
+        return VkBufferCopy{.srcOffset = copy.src_offset, .dstOffset = copy.dst_offset, .size = copy.size};
+    });
+    return vk_copies;
+}
 } // Anonymous namespace
+
+// docs/draw-path-plan.md 29 (PD-2 E1): what records the buffer side's commands into the scheduler, directly (Emit outside a
+// draw scope or under direct) or from a packet (the replay). Every lambda is the one the runtime recorded before E1, with the
+// same captures by value; only where the arguments come from differs.
+struct BufferCacheRuntime::CommandExecutor {
+    BufferCacheRuntime& runtime;
+    Scheduler& scheduler;
+
+    void Arm() {
+        scheduler.SetPendingBufferCommands(&runtime);
+    }
+    void Disarm() {
+        scheduler.SetPendingBufferCommands(nullptr);
+    }
+    void OutsideRenderPass() {
+        scheduler.RequestOutsideRenderPassOperationContext();
+    }
+    void CopyInOrder(u64 src, u64 dst, bool barrier, std::span<const BC::Copy> copies) {
+        const auto vk_copies = ToVkCopies(copies);
+        CopyRecorder{scheduler, FromHandle(src), FromHandle(dst), vk_copies}.RecordInOrder(barrier);
+    }
+    void CopyReordered(u64 src, u64 dst, std::span<const BC::Copy> copies) {
+        const auto vk_copies = ToVkCopies(copies);
+        CopyRecorder{scheduler, FromHandle(src), FromHandle(dst), vk_copies}.RecordReordered();
+    }
+    void PreCopyBarrier() {
+        scheduler.Record([](vk::CommandBuffer cmdbuf) {
+            cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                   0, COPY_READ_BARRIER);
+        });
+    }
+    void PostCopyBarrier() {
+        scheduler.Record([](vk::CommandBuffer cmdbuf) {
+            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE,
+                                   0, COPY_WRITE_BARRIER);
+        });
+    }
+    void ClearBuffer(u64 dest, u32 offset, u64 size_, u32 value) {
+        const VkBuffer dest_buffer = FromHandle(dest);
+        const size_t size = static_cast<size_t>(size_);
+        scheduler.Record([dest_buffer, offset, size, value](vk::CommandBuffer cmdbuf) {
+            cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                   0, COPY_READ_BARRIER);
+            cmdbuf.FillBuffer(dest_buffer, offset, size, value);
+            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE,
+                                   0, COPY_WRITE_BARRIER);
+        });
+    }
+    void FillWhole(u64 handle) {
+        scheduler.Record([buffer = FromHandle(handle)](vk::CommandBuffer cmdbuf) {
+            cmdbuf.FillBuffer(buffer, 0, VK_WHOLE_SIZE, 0);
+        });
+    }
+    void IndexBind(u64 handle, u64 vk_offset, u32 type) {
+        // docs/draw-path-plan.md 18.2 item 2: the bind is recorded only when the host binding (the handle, not the buffer id,
+        // which can name another buffer after a re-creation) differs from the last one of this command buffer. Decided here,
+        // when the bind is recorded, so that a replayed packet asks the scheduler's state at its own place in the order.
+        const VkBuffer vk_buffer = FromHandle(handle);
+        const auto vk_index_type = static_cast<VkIndexType>(type);
+        const VideoCommon::DrawShortcuts::IndexBind wanted{.buffer = handle, .offset = vk_offset, .type = type, .known = true};
+        const bool record = scheduler.UpdateIndexBuffer(wanted);
+        const bool check = scheduler.DrawShortcutsCheck();
+        Scheduler* const scheduler_ = &scheduler;
+        if (record) {
+            scheduler.Record([scheduler_, vk_buffer, vk_offset, vk_index_type, wanted, check](vk::CommandBuffer cmdbuf) {
+                cmdbuf.BindIndexBuffer(vk_buffer, vk_offset, vk_index_type);
+                if (check) {
+                    scheduler_->WorkerNoteIndexBind(wanted);
+                }
+            });
+            return;
+        }
+        if (!check) {
+            return;
+        }
+        // Self-check: the worker's own record of the command buffer must hold this bind. If it does not, the bind is made
+        // (the old result), counted, and the first ones logged.
+        scheduler.Record([scheduler_, vk_buffer, vk_offset, vk_index_type, wanted](vk::CommandBuffer cmdbuf) {
+            namespace DrawShortcuts = VideoCommon::DrawShortcuts;
+            const bool matches = scheduler_->WorkerIndexBindMatches(wanted);
+            DrawShortcuts::NoteDraw(VideoCommon::BackStats::shared.draw_shortcuts, DrawShortcuts::Item::IndexBind, !matches);
+            if (matches) {
+                return;
+            }
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(Render_Vulkan,
+                          "[DrawShortcuts] index bind: skipped, but the command buffer does not hold buffer {:#x} offset {} "
+                          "type {}; bound anyway; {} so far; back with EDEN_POLICY=draw_shortcuts=off",
+                          wanted.buffer, wanted.offset, wanted.type, note.total);
+            }
+            cmdbuf.BindIndexBuffer(vk_buffer, vk_offset, vk_index_type);
+            scheduler_->WorkerNoteIndexBind(wanted);
+        });
+    }
+    void IndexBindForget(u64 handle, u64 offset, u32 type) {
+        // docs/draw-path-plan.md 18.2 item 2: this bind is not one the scheduler remembers, so the next index bind of the
+        // draw path is recorded whatever it was (and the worker's shadow, kept only by the self-check, forgets it too).
+        scheduler.ForgetIndexBuffer();
+        const bool check = scheduler.DrawShortcutsCheck();
+        Scheduler* const scheduler_ = &scheduler;
+        scheduler.Record([buffer_ = FromHandle(handle), offset, index_type_ = static_cast<VkIndexType>(type), check,
+                          scheduler_](vk::CommandBuffer cmdbuf) {
+            cmdbuf.BindIndexBuffer(buffer_, offset, index_type_);
+            if (check) {
+                scheduler_->WorkerNoteIndexBind({});
+            }
+        });
+    }
+    void VertexBuffer(u32 index, u64 handle, u32 offset) {
+        scheduler.Record([index, buffer = FromHandle(handle), offset](vk::CommandBuffer cmdbuf) {
+            cmdbuf.BindVertexBuffer(index, buffer, offset);
+        });
+    }
+    void VertexBufferExt(u32 index, u64 handle, u32 offset, u32 size, u32 stride) {
+        scheduler.Record([index, buffer = FromHandle(handle), offset, size, stride](vk::CommandBuffer cmdbuf) {
+            const VkDeviceSize vk_offset = buffer != VK_NULL_HANDLE ? offset : 0;
+            const VkDeviceSize vk_size = buffer != VK_NULL_HANDLE ? size : VK_WHOLE_SIZE;
+            const VkDeviceSize vk_stride = stride;
+            cmdbuf.BindVertexBuffers2EXT(index, 1, &buffer, &vk_offset, &vk_size, &vk_stride);
+        });
+    }
+    using Handles = boost::container::static_vector<VkBuffer, VideoCommon::NUM_VERTEX_BUFFERS>;
+    using Words = boost::container::static_vector<u64, VideoCommon::NUM_VERTEX_BUFFERS>;
+    static Handles ToHandles(std::span<const u64> handles) {
+        Handles result;
+        for (const u64 handle : handles) {
+            result.push_back(FromHandle(handle));
+        }
+        return result;
+    }
+    static Words ToWords(std::span<const u64> words) {
+        return Words(words.begin(), words.end());
+    }
+    void VertexBuffers(u32 first, std::span<const u64> buffers, std::span<const u64> offsets) {
+        scheduler.Record([first, buffers_ = ToHandles(buffers), offsets_ = ToWords(offsets)](vk::CommandBuffer cmdbuf) {
+            cmdbuf.BindVertexBuffers(first, static_cast<u32>(buffers_.size()), buffers_.data(), offsets_.data());
+        });
+    }
+    void VertexBuffersExt(u32 first, std::span<const u64> buffers, std::span<const u64> offsets, std::span<const u64> sizes,
+                          std::span<const u64> strides) {
+        scheduler.Record([first, buffers_ = ToHandles(buffers), offsets_ = ToWords(offsets), sizes_ = ToWords(sizes),
+                          strides_ = ToWords(strides)](vk::CommandBuffer cmdbuf) {
+            cmdbuf.BindVertexBuffers2EXT(first, static_cast<u32>(buffers_.size()), buffers_.data(), offsets_.data(),
+                                         sizes_.data(), strides_.data());
+        });
+    }
+    void TransformFeedback(u32 index, u64 handle, u32 offset, u32 size) {
+        scheduler.Record([index, buffer = FromHandle(handle), offset, size](vk::CommandBuffer cmdbuf) {
+            const VkDeviceSize vk_offset = offset;
+            const VkDeviceSize vk_size = size;
+            cmdbuf.BindTransformFeedbackBuffersEXT(index, 1, &buffer, &vk_offset, &vk_size);
+        });
+    }
+    void TransformFeedbacks(std::span<const u64> buffers, std::span<const u64> offsets, std::span<const u64> sizes) {
+        scheduler.Record([buffers_ = ToHandles(buffers), offsets_ = ToWords(offsets), sizes_ = ToWords(sizes)](
+                             vk::CommandBuffer cmdbuf) {
+            cmdbuf.BindTransformFeedbackBuffersEXT(0, static_cast<u32>(buffers_.size()), buffers_.data(), offsets_.data(),
+                                                   sizes_.data());
+        });
+    }
+};
+
+template <class Call>
+void BufferCacheRuntime::Emit(Call&& call) {
+    CommandExecutor executor{*this, scheduler};
+    // The one test of the direct path: a draw scope is open only under staged or verify.
+    if (command_stager.Open()) [[unlikely]] {
+        NoteReplay(command_stager.Stage(call, executor));
+        return;
+    }
+    call(executor);
+}
+
+void BufferCacheRuntime::FlushPending(BC::FlushReason reason) {
+    CommandExecutor executor{*this, scheduler};
+    NoteReplay(command_stager.Flush(reason, executor));
+}
+
+void BufferCacheRuntime::FlushBeforeDirect(BC::FlushReason reason) {
+    if (command_stager.Pending()) {
+        FlushPending(reason);
+    }
+}
+
+void BufferCacheRuntime::BeginDrawCommands() {
+    command_stager.Begin(VideoCommon::BackStats::Enabled());
+}
+
+void BufferCacheRuntime::EndDrawCommands() {
+    CommandExecutor executor{*this, scheduler};
+    NoteReplay(command_stager.End(executor));
+}
+
+BufferCacheRuntime::DrawCommandsScope::~DrawCommandsScope() {
+    if (ended) {
+        return;
+    }
+    try {
+        runtime.EndDrawCommands();
+    } catch (const std::exception& e) {
+        LOG_ERROR(Render_Vulkan, "[BufferCommands] the replay at the end of a draw that left by an exception failed: {}",
+                  e.what());
+    }
+}
+
+void BufferCacheRuntime::NoteReplay(const BC::ReplayResult& result) {
+    if (!result.checked || result.comparison.differences == 0) [[likely]] {
+        return;
+    }
+    static Common::LogBudget budget{8};
+    if (const auto note = budget.Next(); note.log) {
+        std::string first;
+        for (u32 i = 0; i < result.comparison.kept; ++i) {
+            const BC::Difference& d = result.comparison.first[i];
+            first += fmt::format("{}command {}: direct {}, packet {}, word {}", i != 0 ? "; " : "", d.command,
+                                 BC::KindName(d.expected), BC::KindName(d.got), d.word);
+        }
+        LOG_ERROR(Render_Vulkan,
+                  "[BufferCommands] verify: {} of {} commands of a packet differ from the direct calls ({}); the direct "
+                  "result was recorded; {} packets so far; back with EDEN_POLICY=buffer_commands=direct",
+                  result.comparison.differences, result.comparison.commands, first, note.total);
+    }
+}
 
 Buffer::Buffer(BufferCacheRuntime& runtime, VideoCommon::NullBufferParams null_params)
     : VideoCommon::BufferBase(null_params), scheduler{&runtime.scheduler}, tracker{4096} {
@@ -178,6 +529,11 @@ public:
 
     virtual ~QuadIndexBuffer() = default;
 
+    /// Whether UpdateBuffer rebuilds the table (it finishes the scheduler and records a copy itself).
+    [[nodiscard]] bool NeedsUpdate(u32 num_indices_) const noexcept {
+        return num_indices_ > num_indices;
+    }
+
     void UpdateBuffer(u32 num_indices_) {
         if (num_indices_ <= num_indices) {
             return;
@@ -255,22 +611,17 @@ public:
         }
     }
 
-    void BindBuffer(u32 first) {
-        const VkIndexType index_type_ = index_type;
+    struct Binding {
+        VkBuffer buffer;
+        size_t offset;
+        VkIndexType type;
+    };
+    /// The bind of the table for a draw from `first` (recorded by the runtime as an index bind the scheduler forgets).
+    [[nodiscard]] Binding BindingFor(u32 first) const {
         const size_t sub_first_offset = static_cast<size_t>(first % 4) * GetQuadsNum(num_indices);
         const size_t offset =
             (sub_first_offset + GetQuadsNum(first)) * 6ULL * BytesPerIndex(index_type);
-        // docs/draw-path-plan.md 18.2 item 2: this bind is not one the scheduler remembers, so the next index bind of the
-        // draw path is recorded whatever it was (and the worker's shadow, kept only by the self-check, forgets it too).
-        scheduler.ForgetIndexBuffer();
-        const bool check = scheduler.DrawShortcutsCheck();
-        Scheduler* const scheduler_ = &scheduler;
-        scheduler.Record([buffer_ = *buffer, index_type_, offset, check, scheduler_](vk::CommandBuffer cmdbuf) {
-            cmdbuf.BindIndexBuffer(buffer_, offset, index_type_);
-            if (check) {
-                scheduler_->WorkerNoteIndexBind({});
-            }
-        });
+        return {*buffer, offset, index_type};
     }
 
 protected:
@@ -393,6 +744,26 @@ BufferCacheRuntime::BufferCacheRuntime(const Device& device_, MemoryAllocator& m
                                                                      scheduler_, staging_pool_);
     quad_strip_index_buffer = std::make_shared<QuadStripIndexBuffer>(device_, memory_allocator_,
                                                                      scheduler_, staging_pool_);
+    // docs/draw-path-plan.md 29 (PD-2 E1): policy buffer_commands, read once.
+    static_assert(static_cast<u8>(Core::Policy::BufferCommands::Direct) == static_cast<u8>(BC::Mode::Direct) &&
+                  static_cast<u8>(Core::Policy::BufferCommands::Staged) == static_cast<u8>(BC::Mode::Staged) &&
+                  static_cast<u8>(Core::Policy::BufferCommands::Verify) == static_cast<u8>(BC::Mode::Verify));
+    const auto& policy = Core::Policy::Session();
+    const auto requested = static_cast<BC::Mode>(policy.buffer_commands);
+    const BC::Mode mode = BC::EffectiveMode(requested, policy.draw_sides_parallel);
+    command_stager = BC::Stager{mode};
+    BC::stats.mode = mode;
+    BC::stats.refused_parallel = mode != requested;
+    if (mode != requested) {
+        LOG_ERROR(Render_Vulkan,
+                  "[BufferCommands] buffer_commands={} with draw_sides=parallel: the texture side's helper reaches the "
+                  "scheduler while the back would hold a packet; the buffer side records direct",
+                  BC::ModeName(requested));
+    } else if (mode != BC::Mode::Direct) {
+        LOG_INFO(Render_Vulkan, "[BufferCommands] buffer_commands={}: the buffer side of graphics draws is recorded from a "
+                                "packet replayed in order (draw-path-plan 29, E1)",
+                 BC::ModeName(mode));
+    }
 }
 
 StagingBufferRef BufferCacheRuntime::UploadStagingBuffer(size_t size) {
@@ -477,29 +848,10 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
     if (dst_buffer == VK_NULL_HANDLE || src_buffer == VK_NULL_HANDLE) {
         return;
     }
-    static constexpr VkMemoryBarrier READ_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-    };
-    static constexpr VkMemoryBarrier WRITE_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-    };
-    // T4.3 M2: before the first reordered copy of an upload command buffer (UploadFlow::EmitReorderedCopy, decided on the worker)
-    static constexpr VkMemoryBarrier UPLOAD_BEGIN_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-    };
-
     // Measuring a popular game, this number never exceeds the specified size once data is warmed up
     boost::container::small_vector<VkBufferCopy, 8> vk_copies(copies.size());
     std::ranges::transform(copies, vk_copies.begin(), MakeBufferCopy);
+    const bool stream = src_buffer == staging_pool.StreamBuf();
     if (VideoCommon::BackStats::Enabled()) {
         // EFFECT (not permission): which path this copy takes. The permission, CanReorderUpload, is counted at
         // its callers (buffer_cache.h).
@@ -507,7 +859,6 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
         for (const auto& copy : vk_copies) {
             bytes += copy.size;
         }
-        const bool stream = src_buffer == staging_pool.StreamBuf();
         VideoCommon::BackStats::NoteCopyPath(stream && can_reorder_upload ? VideoCommon::BackStats::CopyPath::UploadCmdbuf
                                              : stream                      ? VideoCommon::BackStats::CopyPath::InOrderUpload
                                                                            : VideoCommon::BackStats::CopyPath::InOrderOther,
@@ -520,12 +871,12 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
     static_assert(UF::Stage::GraphicsComputeTransfer == vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER);
     static_assert(UF::kBarrierA.src_stage == vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER &&
                   UF::kBarrierA.dst_stage == VK_PIPELINE_STAGE_TRANSFER_BIT &&
-                  UF::kBarrierA.src_access == READ_BARRIER.srcAccessMask &&
-                  UF::kBarrierA.dst_access == READ_BARRIER.dstAccessMask);
+                  UF::kBarrierA.src_access == COPY_READ_BARRIER.srcAccessMask &&
+                  UF::kBarrierA.dst_access == COPY_READ_BARRIER.dstAccessMask);
     static_assert(UF::kBarrierB.src_stage == VK_PIPELINE_STAGE_TRANSFER_BIT &&
                   UF::kBarrierB.dst_stage == vk::PIPELINE_STAGE_GRAPHICS_COMPUTE &&
-                  UF::kBarrierB.src_access == WRITE_BARRIER.srcAccessMask &&
-                  UF::kBarrierB.dst_access == WRITE_BARRIER.dstAccessMask);
+                  UF::kBarrierB.src_access == COPY_WRITE_BARRIER.srcAccessMask &&
+                  UF::kBarrierB.dst_access == COPY_WRITE_BARRIER.dstAccessMask);
     static_assert(UF::kBarrierUploadBegin.src_stage == VK_PIPELINE_STAGE_TRANSFER_BIT &&
                   UF::kBarrierUploadBegin.dst_stage == VK_PIPELINE_STAGE_TRANSFER_BIT &&
                   UF::kBarrierUploadBegin.src_access == UPLOAD_BEGIN_BARRIER.srcAccessMask &&
@@ -534,99 +885,34 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
                   UF::Access::TransferWrite == VK_ACCESS_TRANSFER_WRITE_BIT &&
                   UF::Access::MemoryRead == VK_ACCESS_MEMORY_READ_BIT &&
                   UF::Access::MemoryWrite == VK_ACCESS_MEMORY_WRITE_BIT);
-    // The branches and the barrier recipe are shared with the harness (buffer_cache/upload_reorder_flow.h); this adapter only
-    // forwards them to the scheduler and to the command buffer, with the same captures as before.
-    struct Recorder {
-        Scheduler& scheduler;
-        VkBuffer src_buffer;
-        VkBuffer dst_buffer;
-        const boost::container::small_vector<VkBufferCopy, 8>& vk_copies;
-
-        void RecordReordered() {
-            // The lambda runs on the scheduler's worker. It captures the scheduler (stable; it outlives the queued commands, as the
-            // `this` of SubmitExecution does), the handles and the copies BY VALUE, and never `this` of this local Recorder nor the
-            // tick: whether this copy carries the begin barrier is decided there, by the gate of the command buffer it is recorded into.
-            scheduler.RecordWithUploadBuffer([scheduler = &scheduler, src_buffer = src_buffer, dst_buffer = dst_buffer,
-                                              vk_copies = vk_copies](vk::CommandBuffer, vk::CommandBuffer upload_cmdbuf) {
-                struct Sink {
-                    Scheduler& scheduler;
-                    vk::CommandBuffer& upload_cmdbuf;
-                    VkBuffer src_buffer;
-                    VkBuffer dst_buffer;
-                    const boost::container::small_vector<VkBufferCopy, 8>& vk_copies;
-                    bool ClaimUploadBegin() {
-                        return scheduler.ClaimUploadBegin();
-                    }
-                    void UploadBeginBarrier() {
-                        if (VideoCommon::BackStats::Enabled()) {
-                            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.upload_begin_barriers, 1);
-                        }
-                        upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                                                      UPLOAD_BEGIN_BARRIER);
-                    }
-                    void Copy() {
-                        upload_cmdbuf.CopyBuffer(src_buffer, dst_buffer, vk_copies);
-                    }
-                } sink{*scheduler, upload_cmdbuf, src_buffer, dst_buffer, vk_copies};
-                VideoCommon::UploadFlow::EmitReorderedCopy(sink);
-            });
-        }
-        void RequestOutsideRenderPass() {
-            scheduler.RequestOutsideRenderPassOperationContext();
-        }
-        void RecordInOrder(bool barrier) {
-            scheduler.Record([src_buffer = src_buffer, dst_buffer = dst_buffer, vk_copies = vk_copies,
-                              barrier](vk::CommandBuffer cmdbuf) {
-                struct Sink {
-                    vk::CommandBuffer& cmdbuf;
-                    VkBuffer src_buffer;
-                    VkBuffer dst_buffer;
-                    const boost::container::small_vector<VkBufferCopy, 8>& vk_copies;
-                    void BarrierA() {
-                        cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
-                                               VK_PIPELINE_STAGE_TRANSFER_BIT, 0, READ_BARRIER);
-                    }
-                    void Copy() {
-                        cmdbuf.CopyBuffer(src_buffer, dst_buffer, vk_copies);
-                    }
-                    void BarrierB() {
-                        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                               vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0, WRITE_BARRIER);
-                    }
-                } sink{cmdbuf, src_buffer, dst_buffer, vk_copies};
-                VideoCommon::UploadFlow::EmitInOrderCopy(sink, barrier);
-            });
-        }
-    } recorder{scheduler, src_buffer, dst_buffer, vk_copies};
-    VideoCommon::UploadFlow::RecordCopyPath(recorder, src_buffer == staging_pool.StreamBuf(), can_reorder_upload,
-                                            barrier);
+    if (command_stager.Open()) [[unlikely]] {
+        // PD-2 E1: the same path decision, written into the packet; the replay records it through CopyRecorder.
+        boost::container::small_vector<BC::Copy, 8> staged(vk_copies.size());
+        std::ranges::transform(vk_copies, staged.begin(), [](const VkBufferCopy& copy) {
+            return BC::Copy{copy.srcOffset, copy.dstOffset, copy.size};
+        });
+        Emit([&](auto& sink) {
+            SinkCopyRecorder<std::remove_reference_t<decltype(sink)>> recorder{sink, ToHandle(src_buffer),
+                                                                             ToHandle(dst_buffer), staged};
+            UF::RecordCopyPath(recorder, stream, can_reorder_upload, barrier);
+        });
+        return;
+    }
+    CopyRecorder recorder{scheduler, src_buffer, dst_buffer, vk_copies};
+    UF::RecordCopyPath(recorder, stream, can_reorder_upload, barrier);
 }
 
 void BufferCacheRuntime::PreCopyBarrier() {
-    static constexpr VkMemoryBarrier READ_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-    };
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([](vk::CommandBuffer cmdbuf) {
-        cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                               0, READ_BARRIER);
+    Emit([](auto& sink) {
+        sink.OutsideRenderPass();
+        sink.PreCopyBarrier();
     });
 }
 
 void BufferCacheRuntime::PostCopyBarrier() {
-    static constexpr VkMemoryBarrier WRITE_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-    };
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([](vk::CommandBuffer cmdbuf) {
-        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE,
-                               0, WRITE_BARRIER);
+    Emit([](auto& sink) {
+        sink.OutsideRenderPass();
+        sink.PostCopyBarrier();
     });
 }
 
@@ -634,26 +920,9 @@ void BufferCacheRuntime::ClearBuffer(VkBuffer dest_buffer, u32 offset, size_t si
     if (dest_buffer == VK_NULL_HANDLE) {
         return;
     }
-    static constexpr VkMemoryBarrier READ_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-    };
-    static constexpr VkMemoryBarrier WRITE_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-    };
-
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([dest_buffer, offset, size, value](vk::CommandBuffer cmdbuf) {
-        cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                               0, READ_BARRIER);
-        cmdbuf.FillBuffer(dest_buffer, offset, size, value);
-        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE,
-                               0, WRITE_BARRIER);
+    Emit([&](auto& sink) {
+        sink.OutsideRenderPass();
+        sink.ClearBuffer(ToHandle(dest_buffer), offset, static_cast<u64>(size), value);
     });
 }
 
@@ -755,12 +1024,15 @@ void BufferCacheRuntime::BindIndexBuffer(PrimitiveTopology topology, IndexFormat
     VkBuffer vk_buffer = buffer;
     if (topology == PrimitiveTopology::Quads || topology == PrimitiveTopology::QuadStrip) {
         vk_index_type = VK_INDEX_TYPE_UINT32;
+        // The conversion pass records into the scheduler itself (PD-2 E1: direct): what is staged goes first.
+        FlushBeforeDirect(BC::FlushReason::ComputePass);
         std::tie(vk_buffer, vk_offset) =
             quad_index_pass.Assemble(index_format, num_indices, base_vertex, buffer, offset,
                                      topology == PrimitiveTopology::QuadStrip);
     } else if (vk_index_type == VK_INDEX_TYPE_UINT8_EXT && !device.IsExtIndexTypeUint8Supported()) {
         vk_index_type = VK_INDEX_TYPE_UINT16;
         if (uint8_pass) {
+            FlushBeforeDirect(BC::FlushReason::ComputePass);
             std::tie(vk_buffer, vk_offset) = uint8_pass->Assemble(num_indices, buffer, offset);
         } else if (device.GetDriverID() == VK_DRIVER_ID_QUALCOMM_PROPRIETARY) {
             ReserveNullBuffer();
@@ -773,70 +1045,38 @@ void BufferCacheRuntime::BindIndexBuffer(PrimitiveTopology topology, IndexFormat
         ReserveNullBuffer();
         vk_buffer = *null_buffer;
     }
-    // docs/draw-path-plan.md 18.2 item 2: the bind is recorded only when the host binding (the handle, not the buffer id,
-    // which can name another buffer after a re-creation) differs from the last one of this command buffer. The assembly
-    // above, the touch and the synchronization of the caller run every draw.
-    static_assert(sizeof(VkBuffer) == sizeof(u64));
-    const VideoCommon::DrawShortcuts::IndexBind wanted{.buffer = std::bit_cast<u64>(vk_buffer),
-                                                       .offset = vk_offset,
-                                                       .type = static_cast<u32>(vk_index_type),
-                                                       .known = true};
-    const bool record = scheduler.UpdateIndexBuffer(wanted);
-    const bool check = scheduler.DrawShortcutsCheck();
-    if (record) {
-        scheduler.Record([this, vk_buffer, vk_offset, vk_index_type, wanted, check](vk::CommandBuffer cmdbuf) {
-            cmdbuf.BindIndexBuffer(vk_buffer, vk_offset, vk_index_type);
-            if (check) {
-                scheduler.WorkerNoteIndexBind(wanted);
-            }
-        });
-        return;
-    }
-    if (!check) {
-        return;
-    }
-    // Self-check: the worker's own record of the command buffer must hold this bind. If it does not, the bind is made
-    // (the old result), counted, and the first ones logged.
-    scheduler.Record([this, vk_buffer, vk_offset, vk_index_type, wanted](vk::CommandBuffer cmdbuf) {
-        namespace DrawShortcuts = VideoCommon::DrawShortcuts;
-        const bool matches = scheduler.WorkerIndexBindMatches(wanted);
-        DrawShortcuts::NoteDraw(VideoCommon::BackStats::shared.draw_shortcuts, DrawShortcuts::Item::IndexBind, !matches);
-        if (matches) {
-            return;
-        }
-        static Common::LogBudget budget{8};
-        if (const auto note = budget.Next(); note.log) {
-            LOG_ERROR(Render_Vulkan,
-                      "[DrawShortcuts] index bind: skipped, but the command buffer does not hold buffer {:#x} offset {} "
-                      "type {}; bound anyway; {} so far; back with EDEN_POLICY=draw_shortcuts=off",
-                      wanted.buffer, wanted.offset, wanted.type, note.total);
-        }
-        cmdbuf.BindIndexBuffer(vk_buffer, vk_offset, vk_index_type);
-        scheduler.WorkerNoteIndexBind(wanted);
-    });
+    // docs/draw-path-plan.md 18.2 item 2 (the bind recorded only when it differs from the command buffer's) is decided by
+    // CommandExecutor::IndexBind when the bind is recorded. The assembly above, the touch and the synchronization of the
+    // caller run every draw.
+    const auto vk_index = static_cast<u32>(vk_index_type);
+    Emit([&](auto& sink) { sink.IndexBind(ToHandle(vk_buffer), vk_offset, vk_index); });
 }
 
 void BufferCacheRuntime::BindQuadIndexBuffer(PrimitiveTopology topology, u32 first, u32 count) {
     if (count == 0) {
         ReserveNullBuffer();
-        scheduler.ForgetIndexBuffer(); // not remembered by the scheduler (draw-path-plan 18.2 item 2)
-        const bool check = scheduler.DrawShortcutsCheck();
-        scheduler.Record([this, check](vk::CommandBuffer cmdbuf) {
-            cmdbuf.BindIndexBuffer(*null_buffer, 0, VK_INDEX_TYPE_UINT32);
-            if (check) {
-                scheduler.WorkerNoteIndexBind({});
-            }
-        });
+        // Not remembered by the scheduler (draw-path-plan 18.2 item 2). The null buffer is created once and never replaced.
+        const u64 null_handle = ToHandle(*null_buffer);
+        Emit([&](auto& sink) { sink.IndexBindForget(null_handle, 0, static_cast<u32>(VK_INDEX_TYPE_UINT32)); });
         return;
     }
 
-    if (topology == PrimitiveTopology::Quads) {
-        quad_array_index_buffer->UpdateBuffer(first + count);
-        quad_array_index_buffer->BindBuffer(first);
-    } else if (topology == PrimitiveTopology::QuadStrip) {
-        quad_strip_index_buffer->UpdateBuffer(first + count);
-        quad_strip_index_buffer->BindBuffer(first);
+    QuadIndexBuffer* const table = topology == PrimitiveTopology::Quads       ? quad_array_index_buffer.get()
+                                   : topology == PrimitiveTopology::QuadStrip ? static_cast<QuadIndexBuffer*>(
+                                                                                    quad_strip_index_buffer.get())
+                                                                              : nullptr;
+    if (table == nullptr) {
+        return;
     }
+    if (table->NeedsUpdate(first + count)) {
+        // The rebuild finishes the scheduler and records its upload itself (PD-2 E1: direct): what is staged goes first.
+        FlushBeforeDirect(BC::FlushReason::QuadIndexTable);
+    }
+    table->UpdateBuffer(first + count);
+    const QuadIndexBuffer::Binding binding = table->BindingFor(first);
+    Emit([&](auto& sink) {
+        sink.IndexBindForget(ToHandle(binding.buffer), binding.offset, static_cast<u32>(binding.type));
+    });
 }
 
 void BufferCacheRuntime::BindVertexBuffer(u32 index, VkBuffer buffer, u32 offset, u32 size, u32 stride) {
@@ -844,26 +1084,19 @@ void BufferCacheRuntime::BindVertexBuffer(u32 index, VkBuffer buffer, u32 offset
         return;
     }
     if (device.IsExtExtendedDynamicStateSupported()) {
-        scheduler.Record([index, buffer, offset, size, stride](vk::CommandBuffer cmdbuf) {
-            const VkDeviceSize vk_offset = buffer != VK_NULL_HANDLE ? offset : 0;
-            const VkDeviceSize vk_size = buffer != VK_NULL_HANDLE ? size : VK_WHOLE_SIZE;
-            const VkDeviceSize vk_stride = stride;
-            cmdbuf.BindVertexBuffers2EXT(index, 1, &buffer, &vk_offset, &vk_size, &vk_stride);
-        });
+        Emit([&](auto& sink) { sink.VertexBufferExt(index, ToHandle(buffer), offset, size, stride); });
     } else {
         if (!device.HasNullDescriptor() && buffer == VK_NULL_HANDLE) {
             ReserveNullBuffer();
             buffer = *null_buffer;
             offset = 0;
         }
-        scheduler.Record([index, buffer, offset](vk::CommandBuffer cmdbuf) {
-            cmdbuf.BindVertexBuffer(index, buffer, offset);
-        });
+        Emit([&](auto& sink) { sink.VertexBuffer(index, ToHandle(buffer), offset); });
     }
 }
 
 void BufferCacheRuntime::BindVertexBuffers(VideoCommon::HostBindings<Buffer>& bindings) {
-    boost::container::static_vector<VkBuffer, VideoCommon::NUM_VERTEX_BUFFERS> buffer_handles(bindings.buffers.size());
+    boost::container::static_vector<u64, VideoCommon::NUM_VERTEX_BUFFERS> buffer_handles(bindings.buffers.size());
     for (u32 i = 0; i < bindings.buffers.size(); ++i) {
         auto handle = bindings.buffers[i]->Handle();
         if (handle == VK_NULL_HANDLE) {
@@ -874,7 +1107,7 @@ void BufferCacheRuntime::BindVertexBuffers(VideoCommon::HostBindings<Buffer>& bi
                 handle = *null_buffer;
             }
         }
-        buffer_handles[i] = handle;
+        buffer_handles[i] = ToHandle(handle);
     }
     const u32 device_max = device.GetMaxVertexInputBindings();
     const u32 min_binding = (std::min)(bindings.min_index, device_max);
@@ -883,14 +1116,17 @@ void BufferCacheRuntime::BindVertexBuffers(VideoCommon::HostBindings<Buffer>& bi
     if (binding_count == 0) {
         return;
     }
+    // max_index - min_index is the number of buffers (buffer_cache.h), so binding_count never passes the arrays.
+    ASSERT(binding_count <= buffer_handles.size() && binding_count <= bindings.offsets.size() &&
+           binding_count <= bindings.sizes.size() && binding_count <= bindings.strides.size());
+    const std::span<const u64> handles{buffer_handles.data(), binding_count};
+    const std::span<const u64> offsets{bindings.offsets.data(), binding_count};
     if (device.IsExtExtendedDynamicStateSupported()) {
-        scheduler.Record([bindings_ = std::move(bindings), buffer_handles_ = std::move(buffer_handles), binding_count](vk::CommandBuffer cmdbuf) {
-            cmdbuf.BindVertexBuffers2EXT(bindings_.min_index, binding_count, buffer_handles_.data(), bindings_.offsets.data(), bindings_.sizes.data(), bindings_.strides.data());
-        });
+        const std::span<const u64> sizes{bindings.sizes.data(), binding_count};
+        const std::span<const u64> strides{bindings.strides.data(), binding_count};
+        Emit([&](auto& sink) { sink.VertexBuffersExt(bindings.min_index, handles, offsets, sizes, strides); });
     } else {
-        scheduler.Record([bindings_ = std::move(bindings), buffer_handles_ = std::move(buffer_handles), binding_count](vk::CommandBuffer cmdbuf) {
-            cmdbuf.BindVertexBuffers(bindings_.min_index, binding_count, buffer_handles_.data(), bindings_.offsets.data());
-        });
+        Emit([&](auto& sink) { sink.VertexBuffers(bindings.min_index, handles, offsets); });
     }
 }
 
@@ -908,11 +1144,7 @@ void BufferCacheRuntime::BindTransformFeedbackBuffer(u32 index, VkBuffer buffer,
         offset = 0;
         size = 0;
     }
-    scheduler.Record([index, buffer, offset, size](vk::CommandBuffer cmdbuf) {
-        const VkDeviceSize vk_offset = offset;
-        const VkDeviceSize vk_size = size;
-        cmdbuf.BindTransformFeedbackBuffersEXT(index, 1, &buffer, &vk_offset, &vk_size);
-    });
+    Emit([&](auto& sink) { sink.TransformFeedback(index, ToHandle(buffer), offset, size); });
 }
 
 void BufferCacheRuntime::BindTransformFeedbackBuffers(VideoCommon::HostBindings<Buffer>& bindings) {
@@ -920,7 +1152,7 @@ void BufferCacheRuntime::BindTransformFeedbackBuffers(VideoCommon::HostBindings<
         // Already logged in the rasterizer
         return;
     }
-    boost::container::static_vector<VkBuffer, VideoCommon::NUM_VERTEX_BUFFERS> buffer_handles(bindings.buffers.size());
+    boost::container::static_vector<u64, VideoCommon::NUM_VERTEX_BUFFERS> buffer_handles(bindings.buffers.size());
     for (u32 i = 0; i < bindings.buffers.size(); ++i) {
         auto handle = bindings.buffers[i]->Handle();
         if (handle == VK_NULL_HANDLE) {
@@ -929,11 +1161,10 @@ void BufferCacheRuntime::BindTransformFeedbackBuffers(VideoCommon::HostBindings<
             bindings.offsets[i] = 0;
             bindings.sizes[i] = 0;
         }
-        buffer_handles[i] = handle;
+        buffer_handles[i] = ToHandle(handle);
     }
-    scheduler.Record([bindings_ = std::move(bindings), buffer_handles_ = std::move(buffer_handles)](vk::CommandBuffer cmdbuf) {
-        cmdbuf.BindTransformFeedbackBuffersEXT(0, u32(buffer_handles_.size()), buffer_handles_.data(), bindings_.offsets.data(), bindings_.sizes.data());
-    });
+    ASSERT(bindings.offsets.size() == buffer_handles.size() && bindings.sizes.size() == buffer_handles.size());
+    Emit([&](auto& sink) { sink.TransformFeedbacks(buffer_handles, bindings.offsets, bindings.sizes); });
 }
 
 void BufferCacheRuntime::ReserveNullBuffer() {
@@ -965,9 +1196,9 @@ vk::Buffer BufferCacheRuntime::CreateNullBuffer() {
         ret.SetObjectNameEXT("Null buffer");
     }
 
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([buffer = *ret](vk::CommandBuffer cmdbuf) {
-        cmdbuf.FillBuffer(buffer, 0, VK_WHOLE_SIZE, 0);
+    Emit([handle = ToHandle(*ret)](auto& sink) {
+        sink.OutsideRenderPass();
+        sink.FillWhole(handle);
     });
 
     return ret;
