@@ -297,7 +297,7 @@ Entrega 2 aprovada; falta o Windows. As três deixas conferidas no código (veri
 | Lacunas locais decididas | O nome do arquivo também corta em `\\`, para caminhos do Windows; o caso cobre os dois separadores. |
 | Parei por | Fim da entrega. |
 
-**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor, no lote da entrega 3a. Conferi: o diff de `34cc194` corta o nome no último `/` ou `\\` do caminho cru antes de `sluggify`, e `file_path` não tem outro uso em `FilterMatches` (verificado, `common.h`). Discordo de: nada. Decisões locais: aceitas.
+**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor, no lote da entrega 3a. Conferi: o diff de `34cc194` corta o nome no último `/` ou `\` do caminho cru antes de `sluggify`, e `file_path` não tem outro uso em `FilterMatches` (verificado, `common.h`). Discordo de: nada. Decisões locais: aceitas.
 
 ### Entrega 3.0 Recorte da entrega 3 (planejador, 2026-11-19)
 
