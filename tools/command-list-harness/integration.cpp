@@ -20,7 +20,7 @@ namespace Core { Tegra::GPU& System::GPU() { static Tegra::GPU gpu; return gpu; 
 namespace Common::Log { void FmtLogMessageImpl(Class,Level,const char*,unsigned,const char*,fmt::string_view,const fmt::format_args&) {} }
 void AssertFailSoftImpl() { throw std::runtime_error("unexpected production assertion"); }
 [[noreturn]] void AssertFatalImpl() { throw std::runtime_error("unexpected production fatal"); }
-namespace VideoCommon::BackStats { const int mode=0; std::uint64_t probe_lines=0; Shared shared; DrawThread draw_thread; }
+namespace VideoCommon::BackStats { const int mode=0; std::uint64_t probe_lines=0; Shared shared; DrawThread draw_thread; double TicksPerMicrosecond() { return 0.0; } }
 namespace Tegra::Engines {
 // Hardware branches not exercised by this fixture must fail loudly, never fake success.
 void Puller::ProcessBindMethod(DmaPusher&,const MethodCall&) { throw std::runtime_error("hardware bind"); }
@@ -330,7 +330,7 @@ struct FenceBackend : VideoCore::RasterizerInterface {
 };
 void SetWord(Fixture& f,u32 value) { std::memcpy(f.channel->memory_manager_owner->data.data()+8192,&value,4); }
 }
-TEST_CASE("cmd real native acquire fences (V1.2), idle: busy checks do nothing; first idle check forces, later ones release", "[cmd-integration]") {
+TEST_CASE("cmd real native acquire fences (V1.2), idle: busy checks do nothing; first idle check forces, later ones release", "[cmd-integration][.fences-idle]") {
     REQUIRE(Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Idle);
     Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
     FenceBackend b; f.p.BindRasterizer(&b);
@@ -349,7 +349,7 @@ TEST_CASE("cmd real native acquire fences (V1.2), idle: busy checks do nothing; 
     CHECK_FALSE(f.p.CanResumeNativeAcquire(true));
     CHECK(b.forced==2); CHECK(b.released==1);
 }
-TEST_CASE("cmd real native acquire fences (V1.2), idle: the word written by the forced wait or the release resumes the channel", "[cmd-integration]") {
+TEST_CASE("cmd real native acquire fences (V1.2), idle: the word written by the forced wait or the release resumes the channel", "[cmd-integration][.fences-idle]") {
     REQUIRE(Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Idle);
     Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
     FenceBackend b; f.p.BindRasterizer(&b);

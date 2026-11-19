@@ -14,6 +14,8 @@ class MemoryManager { public:
     bool IsShuttingDown() const { return false; }
     std::optional<DAddr> GpuToCpuAddress(u64 a) const { return a; }
     u64 GetID() const { return 1; }
+    // Acquire answer (draw-path-plan 30.2): the syncpoint shim is not modelled.
+    bool OverlapsSyncpointShim(u64,u64) const noexcept { return false; }
     u64 CommandMapGeneration() const { return generation; }
     std::shared_mutex* CommandMapMutex() { return &mutex; }
     bool IsMemoryDirty(u64,u64) const { return false; }

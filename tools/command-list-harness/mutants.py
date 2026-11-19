@@ -13,7 +13,7 @@ sys.path.insert(0,str(ROOT/'tools/common'))
 from catch2_executor import ExecutorError,run_controls,list_cases,run_case,case_spec
 OUT=Path(os.environ.get('CMD_DIAG_MUTANTS_OUT','/tmp/command-list-mutants'))
 CXX=os.environ.get('CXX','g++')
-# Compiler dependency flags can be supplied through CXX (the ordinary project runner convention).
+# Include flags (the fmt 10+ headers on a cloud image with fmt 9) come from CMD_DIAG_INCLUDES, as in run.sh.
 MUTANTS={
  'maxwell-early-run':('engines/maxwell_3d.cpp','if (amount == methods_pending) {','if (amount != 0) {'),
  'kepler-early-run':('engines/kepler_compute.cpp','methods_pending - i <= 1, segment','true, segment'),
@@ -79,7 +79,7 @@ def build(directory,mutation=None):
     binary=directory/'tests'
     binary.unlink(missing_ok=True)
     source=lambda rel: str(target if target and target.name==Path(rel).name and target.suffix=='.cpp' else ROOT/rel)
-    args=[CXX,'-std=c++20','-O2','-pthread','-DFMT_HEADER_ONLY','-ffunction-sections','-fdata-sections','-I',str(directory),'-I',str(HERE/'fakes'),'-I',str(ROOT/'src'),source('src/video_core/dma_pusher.cpp'),source('src/video_core/gpu_split.cpp'),str(directory/'puller.cpp'),str(HERE/'integration.cpp'),str(ROOT/'src/tests/video_core/command_list_diag.cpp'),'-Wl,--gc-sections','-lCatch2Main','-lCatch2','-o',str(binary)]
+    args=[CXX,'-std=c++20','-O2','-pthread','-DFMT_HEADER_ONLY','-ffunction-sections','-fdata-sections',*os.environ.get('CMD_DIAG_INCLUDES','').split(),'-I',str(directory),'-I',str(HERE/'fakes'),'-I',str(ROOT/'src'),source('src/video_core/dma_pusher.cpp'),source('src/video_core/gpu_split.cpp'),str(directory/'puller.cpp'),str(HERE/'integration.cpp'),str(ROOT/'src/tests/video_core/command_list_diag.cpp'),'-Wl,--gc-sections','-lCatch2Main','-lCatch2','-o',str(binary)]
     with (directory/'build.log').open('w') as log: subprocess.run(args,check=True,stdout=log,stderr=subprocess.STDOUT)
     return binary
 
@@ -87,7 +87,11 @@ def exercise(binary,directory,protocol):
     cases=list_cases(binary,'[cmd-diag],[cmd-integration]',dict(os.environ))
     killed=[]
     for i,name in enumerate(cases):
-        outcome=run_case(binary,case_spec(name),dict(os.environ),directory/f'{i}.xml',protocol)
+        env=dict(os.environ)
+        # The fence cases of mode idle need that policy in their process (read once; the default is quiet, 30.7): hidden
+        # from the plain runs and given it here, as run.sh does.
+        if 'native acquire fences (V1.2), idle' in name: env['EDEN_POLICY']='native_acquire_fences=idle'
+        outcome=run_case(binary,case_spec(name),env,directory/f'{i}.xml',protocol)
         if outcome=='kill': killed.append(name)
     return cases,killed
 

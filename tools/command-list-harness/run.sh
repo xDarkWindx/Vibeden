@@ -32,11 +32,17 @@ for build in o2 tsan asan; do
     echo "== build $build (recipe + actual pusher/puller/ring)"
     rm -f "$out/cmd-$build" "$out/integration-$build"
     $CXX $common $flags -I "$root/src" "$root/src/tests/video_core/command_list_diag.cpp" $libs -o "$out/cmd-$build"
-    $CXX $common $flags -I "$here/fakes" -I "$root/src" "$root/src/video_core/dma_pusher.cpp" "$root/src/video_core/gpu_split.cpp" "$out/puller.cpp" "$here/integration.cpp" $libs -Wl,--gc-sections -o "$out/integration-$build"
+    $CXX $common $flags -I "$here/fakes" -I "$out" -I "$root/src" "$root/src/video_core/dma_pusher.cpp" "$root/src/video_core/gpu_split.cpp" "$out/puller.cpp" "$here/integration.cpp" $libs -Wl,--gc-sections -o "$out/integration-$build"
     echo "== run $build"
     for binary in "$out/cmd-$build" "$out/integration-$build"; do
         "$binary" --order lex
         "$binary" --order rand --rng-seed 11
         "$binary" --order rand --rng-seed 12
+    done
+    # The two cases of native_acquire_fences=idle need that policy in the process (it is read once, and the default has been
+    # quiet since draw-path-plan.md 30.7): hidden from the runs above, run alone here with it.
+    for order in "--order lex" "--order rand --rng-seed 11" "--order rand --rng-seed 12"; do
+        # shellcheck disable=SC2086
+        EDEN_POLICY=native_acquire_fences=idle "$out/integration-$build" "[fences-idle]" $order
     done
 done

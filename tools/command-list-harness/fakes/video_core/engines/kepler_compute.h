@@ -5,12 +5,24 @@
 namespace Tegra::Engines {
 class KeplerCompute : public EngineInterface {
 public:
+    // gpu_split.cpp NoteComputeEntryClass ties its constants to these three register indices and to NUM_REGS (the real
+    // layout is src/video_core/engines/kepler_compute.h; only the positions the split reads are modelled here).
+    struct Regs {
+        static constexpr std::size_t NUM_REGS = 0xCF8;
+        u32 pad_before_upload[0x6c];
+        u32 exec_upload;
+        u32 data_upload;
+        u32 pad_before_launch[0xaf - 0x6e];
+        u32 launch;
+        u32 pad_after_launch[NUM_REGS - 0xb0];
+    };
     struct FrontState {
         std::array<u32,0x1000> registers{};
         std::optional<u32> executing_macro;
         std::vector<u32> parameters;
     } state;
     bool native_mode{true};
+    bool IsNativeMode() const { return native_mode; }
     bool FrontRunsMacros() const;
     HarnessMacroEngine macro;
     HarnessUpload upload_state;
@@ -29,3 +41,4 @@ public:
     void CallMultiMethod(Core::System&,u32,const u32*,u32,u32) override {}
 };
 }
+#define KEPLER_COMPUTE_REG_INDEX(field_name) (offsetof(Tegra::Engines::KeplerCompute::Regs, field_name) / sizeof(u32))

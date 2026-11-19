@@ -30,14 +30,23 @@ and rejection of a later Ready retry. A terminal-transition mutant removes only 
 The full engine/backend/MSVC build and game observations still belong to Windows. Since the required
 macro bodies now fit this harness, no B1 case is deferred to tests.exe as a substitute for cloud coverage.
 
-V1.2 of `docs/speed-round.md` (policy `native_acquire_fences`; the default is `force` again since V1.5): the extraction also takes the two
-puller helpers (`AcquireFencesMode`, `ForceFencesForAcquire`), the fake rasterizer gains `ReleaseFences(bool)` and
+V1.2 of `docs/speed-round.md` (policy `native_acquire_fences`; the default has been `quiet` since `docs/draw-path-plan.md` 30.7): the fake rasterizer has `ReleaseFences(bool)` and
 `PendingFenceWork` (named `FenceWorkForStats` until V9.1), and two `[cmd-integration]` cases call the real `DmaPusher::CanResumeNativeAcquire(idle)` without
 the split, with a backend that counts forced and plain releases: busy checks do nothing, the first idle check of a
 suspension forces, later ones release, a new suspension forces again, and the word is read again after either. They
-need `EDEN_POLICY=native_acquire_fences=idle` in the environment. Five source mutants cover the wiring.
+need `EDEN_POLICY=native_acquire_fences=idle` in their process (read once): they carry the hidden tag `[.fences-idle]`, so the plain runs skip
+them, and `run.sh` and `mutants.py` run them alone with that variable. Five source mutants cover the wiring.
 The acquire site (`ProcessSemaphoreTriggerMethod`) stays a throwing stub here; its decision is the pure
 `AtAcquire` of `policy-harness`.
 Known at 2026-11-14 (`16c577a3`): the integration binary does not build since C-2 (`84c9e69c`): the fake `Maxwell3D`
 `FrontState` has no `loop` (`FrontInstanceLoop::Tracker`) that the extracted front bodies use. The V1.2 cases were run
 from this file with the four front bodies replaced by throwing stubs (a scratch build, not part of the harness).
+
+CLH-FIX (`docs/draw-path-plan.md` 33): the extraction takes the whole anonymous namespace of `puller.cpp` (it grew with
+`acquire_answer`, the release notes and the fence modes, and a list of helpers went stale each time), and `Maxwell3D::Regs`
+of the fixture engine is the real register file (the real `maxwell_3d.h` is read with its class renamed; `gpu_enums.h` copies
+`RenderTargetFormat` and `DepthFormat` out of `gpu.h` for it). The fixture `FrontState` carries the real `Tracker`,
+`MacroRuns` and `Ownership`; `macro_on_back` is off and its three entry points throw if reached. The fake rasterizer refuses
+`QueryAtDevice` and the GPU-written list reads as the real base class does. The cloud image needs the fmt 10+ headers:
+`CMD_DIAG_INCLUDES="-I $(sh tools/cq-harness/fmt.sh)"` for `run.sh` and `mutants.py`. Not covered: `acquire_answer=noted`
+decisions (`acquire-answer` cases of `frame-stats-harness`), `front_publish` (`ring-publish` ones), the real `FrontWrite`.
