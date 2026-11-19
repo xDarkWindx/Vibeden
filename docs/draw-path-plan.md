@@ -264,19 +264,6 @@ Cinco partidas no mesmo build (`71204fc`, Zelda na sacada, `EDEN_BACK_THREAD_STA
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
-### 32.9 Parecer do delta de PD2-E5-B3 e B4' sobre `eec58a2` (revisor, 2026-11-19)
-
-**Veredito:** aprovado. [B] abertos: nenhum. Fecha o lote de PD2-E5.
-
-- **B3 e B4' fechados:** `TryReserveClear`/`TryReserveDraw` (via `TryReserveStep`) exigem `packets`, `slices` e `bank_slots` acima de `Margin` (`render_view.h`); com isso o `PrepareCounter` de R em `PlayDraw` (`vk_rasterizer.cpp:1759`) e em `ClearOn` (2158) nunca vê `InFlight() == MaxPackets` nem `Slices() == MaxSlices` (`sample_segments.h:420-427`) nem banco fechado com o próximo ocupado (`vk_query_cache.cpp:247-259`). Draw não gasta o pacote que um relatório reservou, porque não sela. A reserva fica em `TryPostDraw` depois do último `CatchUpRender` e antes de escrever no slot (`vk_rasterizer.cpp:1470`), e a recusa devolve o empréstimo, cuja entrada refresca o orçamento mesmo com R alcançada (`CatchUpRender`, 1192-1193). `OnDrawPosted` saiu sem restar chamador (grep). Os casos de `render_view.cpp:875-923` cobrem anel, passo, relatórios e banco para os quatro tipos.
-- **[D] E5-D5:** o foto é tirada no começo do `CatchUpRender`, antes da operação que E roda em seguida (empréstimo de draw, clear, relatório ou reset em E, cada uma com `PrepareCounter`/`WriteCounter` e talvez selo). O que ela gasta no contador não está no orçamento até o próximo alcance; `Margin = 1` absorve um passo, um banco ou um pacote, não dois (relatório em E com `ReportsFull` e `TailCrosses` sela duas vezes, `PrepareReport`). Hipótese, sem caso em jogo; o alarme `samples drains in a posted packet` a pegaria. Alternativa: renovar a foto depois da operação em E, ou `Margin = 2`.
-- **[D] E5-D6:** `TryReserveReset` exige `packets > Margin`, que o reset em R não usa (`ResetTail` não sela com `slices > Margin`; `Discard` e `Zeroed` não selam). Custo: recusa a mais com o anel quase cheio; o teste `render_view.cpp:910` fixa isso. Alternativa: tirar a checagem, ou deixá-la como folga declarada.
-- **[D] E5-D7:** `SamplesPostBudget::Invalidate` não tem chamador (o arranque é coberto por `valid = false`). Apagar ou chamar na troca de canal.
-- **[D] E5-D8 (medida):** o custo em FPS de "~1 empréstimo a cada 255 draws" é do relato 32.7, não medido; a bateria Windows de 32.8 diz `run on E for samples room` baixo e é onde isso se confere (um passo e um slot por draw postado, mesmo sem abrir fatia, é pessimista).
-- **Fora do diff:** nada. O erro de 32.5 (B4 sobre `PlayDraw`) já está retirado em 32.6.
-
-**Rodou:** só leitura (diff `eec58a2`, `TryPostDraw`, `CatchUpRender`, `PlayDraw`, `Prepare`, `PrepareCounter`, casos de `render_view.cpp`). **Não rodou:** frame-stats 391, 92/92 mutantes e `msvc-check` (relato 32.8; `vk_rasterizer.cpp` fica sem compilar na nuvem), MSVC e jogo.
-
 ### 32.10 Rodada Windows `db6007d` (planejador, 2026-11-19; Zelda sacada, 2 partidas, `perf_report.py`)
 
 - **Base** (`20261119-182243_Main_base_db6007d.txt`, janela 58..78 s, 446 quadros, 2923 draws/q): **22,34 FPS** (média 44,8 ms, mediana 44,5 ms, p95 49,8 ms, sd 1,3%), back busy 77,7% (34,8 ms/q), front esperando back 46,5%.
@@ -375,6 +362,54 @@ Não coberto por teste: a ordem das chamadas em `texture_cache.h` (`GetFramebuff
 Parei por: fim da entrega.
 ```
 
+### 32.16 Desenho: `PD2-E5-S1` (stream buffer sem lock para E) e `PD2-E5-H1` (`HandleCapture` sem zero-init + zero cópia dupla em R) (planejador, 2026-11-19; classe: contrato)
+
+Baseado no perfil `db6007dc4f-Ocarina.json` (32.10, itens 4 e 5 da ordem): dois commits compiláveis, independentes, sem chave nem política nova, sem `if` por jogo. **Não** inclui mudança de nível de sonda em `NoteHandleTableBytes` (fica para higiene separada se preciso).
+
+#### 1. `PD2-E5-S1` — Stream buffer sem `guard.Lock()` para E sob `render_thread=on`
+
+- **Problema (medido):** `StagingBufferPool::Request` (`vk_staging_buffer_pool.cpp:106-114`) toma `guard.Lock()` em toda chamada quando `staging_pool.Share()` foi chamado (`vk_rasterizer.cpp:642`), inclusive no caminho quente de UBOs de E (`vk_buffer_cache.h:184`, `vk_buffer_cache.cpp:636`). No perfil `db6007d`, `_Mtx_unlock` / `RtlReleaseSRWLockExclusive` desse lock custa **5,58% de `GPUBack`**.
+- **Invariante de propriedade (verificado em `vk_staging_buffer_pool.cpp`):** os 7 campos do stream buffer (`stream_buffer`, `stream_buffer_address`, `stream_pointer`, `iterator`, `used_iterator`, `free_iterator`, `sync_ticks`) são **disjuntos** das 3 caches (`device_local_cache`, `upload_cache`, `download_cache`, `current_delete_level`, `unique_ids`). Nenhum outro método (`FreeDeferred`, `TickFrame`, `ReleaseIdleBuffers`, `GetStagingBuffer`, `TryGetReservedBuffer`, `CreateStagingBuffer`, `ReleaseCache`) toca no stream buffer; `StreamBuf()` (`vk_staging_buffer_pool.h:61`, usado em `vk_buffer_cache.cpp:918`) lê `*stream_buffer`, imutável após o construtor.
+- **Contrato de thread (dono único do stream buffer):**
+  - Sob `render_thread=off|lent|verify` (`!guard.Shared()`): comportamento idêntico ao atual (zero lock).
+  - Sob `render_thread=on` (`guard.Shared()`): o stream buffer tem **dono único: a thread E corrente**, identificada por `Channel::OnLender()` (`lender.load(acquire) == Detail::ThreadToken()`, leitura de `thread_local` + linha read-mostly, sem lock nem RMW).
+  - **Por que `OnLender()` e não `!OnRender()`:** R nunca é `OnLender()` (mesmo em pacote emprestado, `LentIdentity` não transfere `ThreadToken`, `render_thread.h:206`); uma 3ª thread inesperada (ou E antes do primeiro `AdoptLender()`) também não é `OnLender()` e cai com segurança no caminho travado. Trocas de thread de E (`TakeDrawThread` / início do back) já ordenam o hand-over via `AdoptLender()` (`release` → `acquire`, `render_thread.h:277`).
+  - `AreRegionsActive` (`vk_staging_buffer_pool.cpp:249`) lê `sync_ticks` (só E) e `scheduler.IsFree` (atômico via `capped_ticks` / `master_semaphore`); `scheduler.CurrentTick()` nunca dependeu de `guard`.
+- **Forma exata:**
+  1. Em `src/video_core/render_thread.h`:
+     - `enum class StagingRoute : std::uint8_t { StreamNoLock, CacheLocked };`
+     - `[[nodiscard]] constexpr StagingRoute RouteStagingRequest(bool shared, bool on_stream_owner, bool deferred, bool is_upload, std::size_t size, std::size_t region_size) noexcept`: retorna `StreamNoLock` sse `!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)`; senão `CacheLocked`.
+     - Em `SharedGuard`: manter `Share()` (conservador: `is_stream_owner = nullptr`, trata todo chamador como não-dono) e adicionar `Share(bool (*on_owner)(const void*) noexcept, const void* context) noexcept` e `[[nodiscard]] bool OnStreamOwner() const noexcept` (`!shared || (is_stream_owner != nullptr && is_stream_owner(owner_context))`).
+  2. Em `src/video_core/renderer_vulkan/vk_staging_buffer_pool.{h,cpp}`:
+     - `Share(bool (*on_owner)(const void*) noexcept = nullptr, const void* context = nullptr) noexcept` repassa para `guard.Share(...)`.
+     - Trocar `GetStreamBuffer(size_t size)` por `std::optional<StagingBufferRef> TryGetStreamBuffer(size_t size)`: nos dois pontos em que `AreRegionsActive` é verdadeiro (`:215` e `:232`), retorna `std::nullopt` (preservando exatamente a atualização de iteradores/wrap-around) em vez de chamar `GetStagingBuffer` lá dentro.
+     - Em `Request(size, usage, deferred)`: chama `DRAW_SIDE_BACK_ONLY` e `DrawSides::PoolUse()`; se `RouteStagingRequest(guard.Shared(), guard.OnStreamOwner(), deferred, usage == MemoryUsage::Upload, size, region_size) == StagingRoute::StreamNoLock` e `TryGetStreamBuffer(size)` retornar valor, retorna **sem pegar `guard.Lock()`**. Caso contrário (R, 3ª thread, fallback de `TryGetStreamBuffer`, `deferred`, `size > region_size` ou `usage != Upload`), toma `const auto shared_lock = guard.Lock();` em um único ponto e retorna `GetStagingBuffer(size, usage, deferred)`.
+     - `FreeDeferred`, `TickFrame` e `ReleaseIdleBuffers` mantêm `guard.Lock()` incondicionalmente.
+  3. Em `src/video_core/renderer_vulkan/vk_rasterizer.cpp:642`: passar o predicado `OnLender()` de `render_thread.get()` para `staging_pool.Share(...)`.
+- **Testes e mutantes (`src/tests/video_core/render_thread.cpp`, `tools/frame-stats-harness`):**
+  - Casos puros cobrindo as 6 entradas de `RouteStagingRequest` e `SharedGuard::OnStreamOwner()` (inclusive `Share()` sem predicado = conservador).
+  - Teste concorrente sob **TSan**: `Channel<>` real com `AdoptLender()`, E martelando `StreamNoLock` (escrevendo estado plano do stream) + fallback periódico em `CacheLocked` sob `guard.Lock()`, concorrentemente com R e uma 3ª thread martelando `CacheLocked` sob `guard.Lock()`. Mutantes no novo trecho de `render_thread.h`.
+
+#### 2. `PD2-E5-H1` — `HandleCapture` em arena sem zero-init (E) + zero cópia dupla (R)
+
+- **Problema (medido):** no perfil `db6007d`, `GraphicsPipeline::CaptureHandles` custa **4,5% de `GPUBack`** (com `std::vector::resize` / `memset` em **1,25%**, porque `AddBlock` chama `block.bytes.clear()` em `render_view.h:639` e `CaptureHandles` chama `block.bytes.resize(span)` em `vk_graphics_pipeline.cpp:678, 720` imediatamente antes de sobrescrever todos os bytes). Em R, `buffer_texture_bytes.assign(captured->bytes.begin(), captured->bytes.end())` (`vk_graphics_pipeline.cpp:2029`) custa **1,28% de `GPURender`** (mesma cópia em `cbuf_handles`, `:2368`).
+- **Por que não pular `ReadBlockUnsafe` via `map_generation`:** escritas da CPU do guest em páginas limpas (não GPU-modified) não avançam `CommandMapGeneration()` nem tocam o `buffer_cache`; pular `ReadBlockUnsafe` sem rastreio de escrita da CPU perderia atualizações de handles feitas pela CPU. Este item corta os custos medidos sem relaxar coerência.
+- **Forma exata:**
+  1. Em `src/video_core/render_view.h`:
+     - `BlockCapture` troca `std::vector<std::uint8_t> bytes` por `std::size_t offset{}; std::size_t size{};`.
+     - `HandleCapture` (não-copiável, movível; verificado que nenhum chamador o copia) mantém `std::unique_ptr<std::uint8_t[]> arena;` + `std::size_t arena_capacity{};` + `std::size_t arena_used{};`.
+     - `Clear()` zera `arena_used = 0` (mantém `arena` e `arena_capacity`: zero alocação e zero `memset` em regime).
+     - `AllocateBlockBytes(BlockCapture& block, std::size_t size) -> std::span<std::uint8_t>`: se `size == 0`, grava `{arena_used, 0}` e retorna `{}`. Se `arena_used + size > arena_capacity`, cresce geometricamente (`std::max(arena_used + size, arena_capacity * 2)`, checando overflow) com `std::make_unique_for_overwrite<std::uint8_t[]>(new_cap)` (C++20, sem zero-init) e preserva `[0, arena_used)` com `std::memcpy` quando `arena_used > 0` (para não perder blocos anteriores do mesmo draw). Grava `block.offset = arena_used; block.size = size; arena_used += size;` e retorna o span gravável.
+     - `BlockBytes(const BlockCapture& block) const noexcept -> std::span<const std::uint8_t>`: retorna `{arena.get() + block.offset, block.size}` (ou `{}` se `block.size == 0`).
+     - `CompareBlock` recebe `const HandleCapture& capture, const BlockCapture* captured, std::uint64_t base, std::uint64_t past_bound_bytes, std::span<const std::uint8_t> bytes` (compara `capture.BlockBytes(*captured)` com `bytes`).
+  2. Em `src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp`:
+     - **Em `CaptureHandles` (`:677-688`, `:718-722`):** usa `capture.AllocateBlockBytes(block, ...)` e escreve direto no span devolvido. Verificado: `CbufArrayRead::ReadBlock` (`cbuf_array_read.h:37-44`) zera explicitamente a cauda past-bound (`std::memset`), e `memory.ReadBlockUnsafe(base, dst.data(), span)` preenche todos os `span` bytes — nenhum byte não-inicializado é lido. `CaptureCleanRange` (`PD2-E4e-B1`) permanece intacto; falha chama `refuse()` → `capture.Clear()`.
+     - **Em `ConfigureSplitImpl` (`:1899-1912`, `:2020-2144`):** introduzir `std::span<const u8> buffer_texture_view{}`. Quando `reading_capture`: `buffer_texture_view = active.capture->BlockBytes(*captured);` (elimina `buffer_texture_bytes.assign(...)`). Quando `!reading_capture`: lê em `buffer_texture_bytes` e aponta `buffer_texture_view = buffer_texture_bytes`. `read_buffer_texture_word`, `NoteHandleTableBytes`, a checagem de hit (`std::ranges::equal(cached->bytes, buffer_texture_view)`), `decoded.cacheable` e o miss (`decoded.bytes.assign(buffer_texture_view.begin(), buffer_texture_view.end())`) leem de `buffer_texture_view`.
+     - **Em `cbuf_handles` (`:2360-2455`):** mesma troca por `std::span<const u8> cbuf_words_view{}` (elimina `cbuf_words.assign(...)` quando `reading_capture && captured != nullptr`).
+     - **Tempo de vida:** `active.capture` pertence exclusivamente a R durante todo `ConfigureSplitImpl` (até avançar `played`); `buffer_texture_view` e `cbuf_words_view` nunca escapam da função (no miss de `BufferTextureHandles`, os bytes são copiados para `decoded.bytes`).
+- **Testes e mutantes (`src/tests/video_core/render_view.cpp`, `tools/frame-stats-harness`):**
+  - Cobrir `HandleCapture` com: múltiplos blocos no mesmo draw forçando crescimento da arena no 2º bloco (verificando que os bytes do 1º bloco ficam intactos!), bloco de tamanho 0, `Clear()` + reuso sem realocar (mesmo ponteiro `arena.get()` quando cabe), `CompareBlock` (miss, hit, bytes diferentes, tamanho diferente, base/past_bound diferentes), e `Seal()`/`FindBlock()`. Rodar O2, ASan+UBSan, TSan + mutantes em `render-view-mutants.py`.
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
@@ -383,64 +418,4 @@ Parei por: fim da entrega.
 - **34.2 Relógio `CNTPCT` inline no Dynarmic x86_64 (Parte 6, classe localizada, padrão segue `plain`):**
   - **Problema (medido em `71204fc`):** o Core 0 faz **5,6–7,1 milhões/s** de callbacks `GetCNTPCT` (`Guest callbacks by core`).
   - **Mecanismo:** adicionar valor `inline` à política já existente `guest_counter_read=plain|fenced|inline` (padrão permanece `plain` até A/B no Windows; `plain` e `fenced` continuam selecionáveis). Quando `inline` está ativo em x86_64 e o relógio do `CoreTiming` é monotônico linear sobre `rdtsc`, emitir o `rdtsc` + conversão linear diretamente no backend x86_64 do Dynarmic sem sair para `GetCNTPCT` (ou usar o caminho `plain` com log claro se a arquitetura/relógio não suportar). Atualizar `docs/env-switches.md`, testes de política e testes unitários da fórmula de conversão/guarda. Bônus de diagnóstico no relato: apontar no código por que o Core 0 dispara 6–7 milhões/s de `slow reads` em `cached pages` (0 GPU-modified), sem mudar `page_table` neste item.
-
-### 34.3 Relato: `gpu_thread_placement=off|pin` (codador, 2026-11-19; `746d747..86f8346`)
-
-```text
-Item: GPU-AFFINITY. Commits: `746d747..86f8346` (2). Relato: `draw-path-plan.md` 34.3.
-Harnesses: policy-harness: 100 casos, O2 e ASan+UBSan, mais os processos de `scenarios.py`.
-Mutações: 12 de 12 novas derrubadas por asserção (registro e plano); bateria inteira parada em 8 de 287 (~3 h, acima do teto).
-msvc-check: 9 checked, 0 finding(s). O ramo `_WIN32` só foi conferido com MinGW (`-fsyntax-only`).
-Não compilou na nuvem: `gpu_thread_placement.cpp` no MSVC.
-Só o Windows confirma: com `pin`, a linha `[Policy] gpu_thread_placement=pin` com as máscaras e uma linha por thread fixada; FPS e cauda contra `off`.
-Custo esperado: nenhum caminho por draw; uma chamada por início de thread.
-Lacunas locais decididas: núcleos do jogo no complemento (usuário, 2026-11-19); núcleo da render só com `render_thread` ligado; mínimo de 2 núcleos para o jogo.
-Parei por: fim da entrega.
-```
-
-- **Desvio (usuário):** `pin` também tira os 6 núcleos do jogo dos núcleos da GPU, como a referência.
-- **Diferença da referência:** o jogo fica com o complemento inteiro, eficiência incluída; sem a escolha por L3 (X3D).
-
-### 34.4 Relato: `guest_counter_read=inline`, o `CNTPCT` no bloco do JIT x86-64 (codador, 2026-11-19; `bdee3a1..59b8855`)
-
-```text
-Item: JIT-CLOCK. Commits: `bdee3a1..59b8855` (2). Relato: `draw-path-plan.md` 34.4.
-Harnesses: policy-harness: 102 casos / 2.066 asserções, O2 e ASan+UBSan, mais `scenarios.py`; JIT real: programa descartável (não versionado) sobre `libdynarmic.a` compilada na nuvem, 6 de 6 rodadas.
-Mutações: 15 de 15 derrubadas por asserção (política e modelo); no emissor, 1 mutação à mão (sem o `div`) derrubada pelo programa do JIT.
-msvc-check: 6 checked, 3 not checked (includes do Dynarmic), 0 finding(s); os 3 compilados à parte com clang `-fsyntax-only`, sem erro.
-Não compilou na nuvem: o projeto inteiro no MSVC.
-Só o Windows confirma: com `EDEN_POLICY=guest_counter_read=inline`, a linha `[Policy] guest_counter_read=inline` e `counter reads` do núcleo 0 perto de 0 em `Guest callbacks by core`; jogo e tempo normais; FPS contra `plain`.
-Custo esperado: com `inline`, `rdtsc`, uma carga e duas ou três multiplicações (e um `div` na ABI nativa) por leitura no lugar do callback; com `plain`/`fenced`, nada; uma carga de `Settings` por `Advance`.
-Lacunas locais decididas: palavra atômica no `CoreTiming` em vez de ler a escala no JIT; `sync_core_speed` recusa na criação do JIT; caminho lento por `call` a um trecho (alinhamento dos fallbacks de memória); só A64 (A32 fica `plain`).
-Parei por: fim da entrega.
-```
-
-- **Exato, verificado:** com escala 1, o `plain` é `high64(tsc · F)` e, na ABI nativa, `(t / C) · f + (t % C) · f / C`, que é `floor(t · f / C)`; o bloco faz `mul` de 128 bits e `div` (teste contra o `plain` em 5 frequências e nas duas ABIs; JIT real dentro da janela de `rdtsc`).
-- **Deixa declarada:** mudar o multiplicador de clock com o jogo rodando chega às leituras inline no próximo `Advance` do `CoreTiming`.
-- **Diagnóstico (leitura, sem mudar `page_table`):** com `use_reactive_flushing`, a página que o buffer cache marca como cacheada perde a permissão de leitura no fastmem (`core/memory.cpp` `RasterizerMarkRegionCached`) e o ponteiro na tabela (`MarkRasterizerCached`); toda leitura do jogo ali vira `MemoryRead` (`arm_dynarmic_64.cpp`, `GuestReadScope`) → `GetPointerImpl` → `HandleRasterizerDownload` → `OnCPURead`, mesmo sem nada escrito pela GPU. Os 6–7 milhões/s do núcleo 0 são o laço de espera lendo uma palavra numa página assim (hipótese sobre qual palavra; o RF do quadro já mediu que desligar `use_reactive_flushing` piora e quebra a imagem).
-
-### 34.5 Parecer do diff de GPU-AFFINITY e JIT-CLOCK sobre `cd6245c7` (revisor, 2026-11-19)
-
-**Veredito:** aprovado. [B] abertos: nenhum. Os dois modos seguem opt-in.
-
-- **[D] AFF-D1** — As máscaras são planejadas para o grupo 0 e reservam um núcleo para GPUBack mesmo
-  quando o split não inicia. A aplicação por thread pode falhar conforme as restrições do processo
-  ou do grupo. `PinCurrentThread` loga a máscara aplicada ou o erro. Confira as linhas por papel e a
-  cauda no Windows com e sem pin antes de considerar promoção.
-- **[D] JCLK-D1** — `CoreTiming::Advance` executa `NoteGuestCounterScale` também em `plain` e
-  `fenced`. A atualização lê `cpu_clock`, consulta `sync_core_speed` quando a escala é normal
-  e grava o atômico a cada passagem. É custo fora do draw, sem medida. A configuração da escala entre
-  dois `Advance` continua sendo o limite declarado em 34.4.
-- **[D] JCLK-D2** — A sonda descartável do JIT em 34.4 verificou o emissor real, incluindo a mutação
-  sem `div`. A suíte versionada cobre o modelo puro. Guardar a sonda permitiria repetir a verificação
-  da ABI e do fallback numa mudança futura do emissor.
-- **Fora do diff:** nenhum bloqueante independente encontrado.
-
-**Rodou:** leitura da topologia e aplicação Win32, da seleção da ABI e escala, do `mul/div` e do
-thunk de fallback de CNTPCT. **Não rodou:** baterias, mutações e sonda já relatadas em 34.3/34.4,
-MSVC real, afinidade no Windows e A/B em jogo.
-
-### 34.6 Decisão das deixas de 34.5 (planejador, 2026-11-19)
-
-- `AFF-D1` fica para conferência do log e da cauda no Windows; `JCLK-D1` (`NoteGuestCounterScale` em `Advance` fora do draw) fica como deixa até A/B indicar custo; `JCLK-D2` (versionar a sonda do emissor JIT) fica como deixa opcional sem travar a fila de FPS.
 

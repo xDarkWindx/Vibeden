@@ -3119,3 +3119,91 @@ mutex (`vk_rasterizer.cpp:2097, 2166`; `PlayDraw`); `TickFrame` com `CatchUpRend
 (`vk_rasterizer.cpp` `TickFrame`), então o dreno no início dele roda com R parado; `End` postado na ordem do fluxo.
 **Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.9 Parecer do delta de PD2-E5-B3 e B4' sobre `eec58a2` (revisor, 2026-11-19)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Fecha o lote de PD2-E5.
+
+- **B3 e B4' fechados:** `TryReserveClear`/`TryReserveDraw` (via `TryReserveStep`) exigem `packets`, `slices` e `bank_slots` acima de `Margin` (`render_view.h`); com isso o `PrepareCounter` de R em `PlayDraw` (`vk_rasterizer.cpp:1759`) e em `ClearOn` (2158) nunca vê `InFlight() == MaxPackets` nem `Slices() == MaxSlices` (`sample_segments.h:420-427`) nem banco fechado com o próximo ocupado (`vk_query_cache.cpp:247-259`). Draw não gasta o pacote que um relatório reservou, porque não sela. A reserva fica em `TryPostDraw` depois do último `CatchUpRender` e antes de escrever no slot (`vk_rasterizer.cpp:1470`), e a recusa devolve o empréstimo, cuja entrada refresca o orçamento mesmo com R alcançada (`CatchUpRender`, 1192-1193). `OnDrawPosted` saiu sem restar chamador (grep). Os casos de `render_view.cpp:875-923` cobrem anel, passo, relatórios e banco para os quatro tipos.
+- **[D] E5-D5:** o foto é tirada no começo do `CatchUpRender`, antes da operação que E roda em seguida (empréstimo de draw, clear, relatório ou reset em E, cada uma com `PrepareCounter`/`WriteCounter` e talvez selo). O que ela gasta no contador não está no orçamento até o próximo alcance; `Margin = 1` absorve um passo, um banco ou um pacote, não dois (relatório em E com `ReportsFull` e `TailCrosses` sela duas vezes, `PrepareReport`). Hipótese, sem caso em jogo; o alarme `samples drains in a posted packet` a pegaria. Alternativa: renovar a foto depois da operação em E, ou `Margin = 2`.
+- **[D] E5-D6:** `TryReserveReset` exige `packets > Margin`, que o reset em R não usa (`ResetTail` não sela com `slices > Margin`; `Discard` e `Zeroed` não selam). Custo: recusa a mais com o anel quase cheio; o teste `render_view.cpp:910` fixa isso. Alternativa: tirar a checagem, ou deixá-la como folga declarada.
+- **[D] E5-D7:** `SamplesPostBudget::Invalidate` não tem chamador (o arranque é coberto por `valid = false`). Apagar ou chamar na troca de canal.
+- **[D] E5-D8 (medida):** o custo em FPS de "~1 empréstimo a cada 255 draws" é do relato 32.7, não medido; a bateria Windows de 32.8 diz `run on E for samples room` baixo e é onde isso se confere (um passo e um slot por draw postado, mesmo sem abrir fatia, é pessimista).
+- **Fora do diff:** nada. O erro de 32.5 (B4 sobre `PlayDraw`) já está retirado em 32.6.
+
+**Rodou:** só leitura (diff `eec58a2`, `TryPostDraw`, `CatchUpRender`, `PlayDraw`, `Prepare`, `PrepareCounter`, casos de `render_view.cpp`). **Não rodou:** frame-stats 391, 92/92 mutantes e `msvc-check` (relato 32.8; `vk_rasterizer.cpp` fica sem compilar na nuvem), MSVC e jogo.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 34.5 Parecer do diff de GPU-AFFINITY e JIT-CLOCK sobre `cd6245c7` (revisor, 2026-11-19)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Os dois modos seguem opt-in.
+
+- **[D] AFF-D1** — As máscaras são planejadas para o grupo 0 e reservam um núcleo para GPUBack mesmo
+  quando o split não inicia. A aplicação por thread pode falhar conforme as restrições do processo
+  ou do grupo. `PinCurrentThread` loga a máscara aplicada ou o erro. Confira as linhas por papel e a
+  cauda no Windows com e sem pin antes de considerar promoção.
+- **[D] JCLK-D1** — `CoreTiming::Advance` executa `NoteGuestCounterScale` também em `plain` e
+  `fenced`. A atualização lê `cpu_clock`, consulta `sync_core_speed` quando a escala é normal
+  e grava o atômico a cada passagem. É custo fora do draw, sem medida. A configuração da escala entre
+  dois `Advance` continua sendo o limite declarado em 34.4.
+- **[D] JCLK-D2** — A sonda descartável do JIT em 34.4 verificou o emissor real, incluindo a mutação
+  sem `div`. A suíte versionada cobre o modelo puro. Guardar a sonda permitiria repetir a verificação
+  da ABI e do fallback numa mudança futura do emissor.
+- **Fora do diff:** nenhum bloqueante independente encontrado.
+
+**Rodou:** leitura da topologia e aplicação Win32, da seleção da ABI e escala, do `mul/div` e do
+thunk de fallback de CNTPCT. **Não rodou:** baterias, mutações e sonda já relatadas em 34.3/34.4,
+MSVC real, afinidade no Windows e A/B em jogo.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 34.6 Decisão das deixas de 34.5 (planejador, 2026-11-19)
+
+- `AFF-D1` fica para conferência do log e da cauda no Windows; `JCLK-D1` (`NoteGuestCounterScale` em `Advance` fora do draw) fica como deixa até A/B indicar custo; `JCLK-D2` (versionar a sonda do emissor JIT) fica como deixa opcional sem travar a fila de FPS.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 34.3 Relato: `gpu_thread_placement=off|pin` (codador, 2026-11-19; `746d747..86f8346`)
+
+```text
+Item: GPU-AFFINITY. Commits: `746d747..86f8346` (2). Relato: `draw-path-plan.md` 34.3.
+Harnesses: policy-harness: 100 casos, O2 e ASan+UBSan, mais os processos de `scenarios.py`.
+Mutações: 12 de 12 novas derrubadas por asserção (registro e plano); bateria inteira parada em 8 de 287 (~3 h, acima do teto).
+msvc-check: 9 checked, 0 finding(s). O ramo `_WIN32` só foi conferido com MinGW (`-fsyntax-only`).
+Não compilou na nuvem: `gpu_thread_placement.cpp` no MSVC.
+Só o Windows confirma: com `pin`, a linha `[Policy] gpu_thread_placement=pin` com as máscaras e uma linha por thread fixada; FPS e cauda contra `off`.
+Custo esperado: nenhum caminho por draw; uma chamada por início de thread.
+Lacunas locais decididas: núcleos do jogo no complemento (usuário, 2026-11-19); núcleo da render só com `render_thread` ligado; mínimo de 2 núcleos para o jogo.
+Parei por: fim da entrega.
+```
+
+- **Desvio (usuário):** `pin` também tira os 6 núcleos do jogo dos núcleos da GPU, como a referência.
+- **Diferença da referência:** o jogo fica com o complemento inteiro, eficiência incluída; sem a escolha por L3 (X3D).
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 34.4 Relato: `guest_counter_read=inline`, o `CNTPCT` no bloco do JIT x86-64 (codador, 2026-11-19; `bdee3a1..59b8855`)
+
+```text
+Item: JIT-CLOCK. Commits: `bdee3a1..59b8855` (2). Relato: `draw-path-plan.md` 34.4.
+Harnesses: policy-harness: 102 casos / 2.066 asserções, O2 e ASan+UBSan, mais `scenarios.py`; JIT real: programa descartável (não versionado) sobre `libdynarmic.a` compilada na nuvem, 6 de 6 rodadas.
+Mutações: 15 de 15 derrubadas por asserção (política e modelo); no emissor, 1 mutação à mão (sem o `div`) derrubada pelo programa do JIT.
+msvc-check: 6 checked, 3 not checked (includes do Dynarmic), 0 finding(s); os 3 compilados à parte com clang `-fsyntax-only`, sem erro.
+Não compilou na nuvem: o projeto inteiro no MSVC.
+Só o Windows confirma: com `EDEN_POLICY=guest_counter_read=inline`, a linha `[Policy] guest_counter_read=inline` e `counter reads` do núcleo 0 perto de 0 em `Guest callbacks by core`; jogo e tempo normais; FPS contra `plain`.
+Custo esperado: com `inline`, `rdtsc`, uma carga e duas ou três multiplicações (e um `div` na ABI nativa) por leitura no lugar do callback; com `plain`/`fenced`, nada; uma carga de `Settings` por `Advance`.
+Lacunas locais decididas: palavra atômica no `CoreTiming` em vez de ler a escala no JIT; `sync_core_speed` recusa na criação do JIT; caminho lento por `call` a um trecho (alinhamento dos fallbacks de memória); só A64 (A32 fica `plain`).
+Parei por: fim da entrega.
+```
+
+- **Exato, verificado:** com escala 1, o `plain` é `high64(tsc · F)` e, na ABI nativa, `(t / C) · f + (t % C) · f / C`, que é `floor(t · f / C)`; o bloco faz `mul` de 128 bits e `div` (teste contra o `plain` em 5 frequências e nas duas ABIs; JIT real dentro da janela de `rdtsc`).
+- **Deixa declarada:** mudar o multiplicador de clock com o jogo rodando chega às leituras inline no próximo `Advance` do `CoreTiming`.
+- **Diagnóstico (leitura, sem mudar `page_table`):** com `use_reactive_flushing`, a página que o buffer cache marca como cacheada perde a permissão de leitura no fastmem (`core/memory.cpp` `RasterizerMarkRegionCached`) e o ponteiro na tabela (`MarkRasterizerCached`); toda leitura do jogo ali vira `MemoryRead` (`arm_dynarmic_64.cpp`, `GuestReadScope`) → `GetPointerImpl` → `HandleRasterizerDownload` → `OnCPURead`, mesmo sem nada escrito pela GPU. Os 6–7 milhões/s do núcleo 0 são o laço de espera lendo uma palavra numa página assim (hipótese sobre qual palavra; o RF do quadro já mediu que desligar `use_reactive_flushing` piora e quebra a imagem).
+
