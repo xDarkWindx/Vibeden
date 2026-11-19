@@ -1,12 +1,12 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-19 sobre `12133f4`.
+Atualizado em 2026-11-19 sobre `eec58a2`.
 
 ## 1. Agora
 
 - Caixa vazia. Aprovados: capture_compat (`measurement.md` 5.1), C3-B3 (`draw-path-plan.md` 30.11), PD2-E4e-B1 (31.5), PD2-E5-B1 (32.5).
-- PD2-E5 bloqueado: B3 (clear sem folga de pacotes; draw drena igual) e B4' (reserva de pacotes não consumida por draw); o B4 de 32.5 foi retirado, 32.6.
-- Próximo passo: planejador fecha B3/B4; o revisor confere só o delta.
+- PD2-E5 aprovado (32.9): B3 e B4' fechados; 5 [D]. Lote de deltas [B] encerrado.
+- Próximo passo: planejador lê 32.9 e decide os [D]; Windows confirma o alarme em 0.
 
 ## 2. Aguardando validação
 

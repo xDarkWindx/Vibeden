@@ -2910,3 +2910,52 @@ baterias de 29.20, já relatadas, a fiação Vulkan em execução, MSVC real e j
   3. **Testes e mutantes (`tests/video_core/render_view.cpp` e mutantes de `render_view.h`):** cobrir tabela e registro com página `A` limpa remapeada para `B` GPU-modified entre a checagem e a leitura (empresta com `HandleTables`), geração par aberta (empresta), e registro GPU-modified sem chamar o callback de leitura; matar mutantes correspondentes.
 - **Deixas de 31.2:** `PD2-E4e-D1` entra neste delta; `PD2-E4e-D2` fica para a medida no Windows (Zelda + FE).
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.3 Fechamento do delta `PD2-E5-B1` e `PD2-E5-B2` (planejador, 2026-11-19; sobre `ce576695`)
+
+- **Leitura:** o revisor tem razão nos dois bloqueantes (verificados em `vk_rasterizer.cpp:1321-1365, 1638-1686, 2116`, `vk_query_cache.cpp:213-239, 302-320, 535-539` e `fence_manager.h:125-164`):
+  - **`PD2-E5-B1`:** `GuardStreamWrite` só checa `AnyImage`, `AnyPool` e `pipeline_cache.AnyEntryOnPages`; uma escrita de E na página de um relatório postado ainda não jogado por R invalida antes do registro e o relatório atrasado sobrescreve a escrita mais nova.
+  - **`PD2-E5-B2`:** `ClearOn` (`PrepareCounter`) e `CounterReportAt` (`WriteCounter`) em R podem atingir `SamplesCounter::Drain()`, que chama `rasterizer->SignalFence([] {})` → `FenceManager::SignalFence`, tocando `buffer_cache.mutex` e estado de E no `FenceManager` (violando fronteira de E5 e podendo incluir trabalho posterior de E).
+- **Fechamento (2 commits pequenos):**
+  1. **Commit 1 (`PD2-E5-B1`):** em `src/video_core/render_pages.h`, adicionar `MarkQuery(address, size)` / `AnyQuery(address, size)` em `RenderPages::Marks` (bitset sticky `query_words`, igual a `image_words`/`pool_words`). Em `vk_rasterizer.cpp`, `TryPostQuery` marca `[device_addr, ReportWidth(has_timestamp))` antes de `EndPostedPacket`, e `GuardStreamWrite` inclui `posted.marks.AnyQuery(device_address, length)` no teste que alcança R antes da escrita/invalidação. **Teste e mutantes:** cobrir relatório postado → escrita de E na mesma página (sem imagem, pool nem shader) com R atrasada → guarda alcança R antes da invalidação.
+  2. **Commit 2 (`PD2-E5-B2` + `ResetCounter` postado):** dono do `SamplesCounter::Drain()` e do `FenceManager::SignalFence` continua sendo **E com R parada**. Em `src/video_core/render_view.h`, adicionar modelo puro `SamplesPostBudget` (rastreando conservadoramente `in_flight` contra `MaxPackets`, `tail_slices` contra `MaxSlices` e `bank_slots_safe` antes de banco ocupado) com `Refresh(snapshot)`, `TryReserveClear()`, `TryReserveQuery()`, `TryReserveReset()` e `OnDrawPosted()` (exigindo folga estrita para que nenhum pacote postado possa alcançar `Drain()`, retornando `false` quando não couber — o chamador cai no caminho síncrono `CatchUpRender`). Em `vk_query_cache.cpp`, expor o snapshot (lido em E com R alcançada em `CatchUpRender` / `WaitForRenderAtDrain` / `LendDraw`) e contar/logar um alarme em `CheckCounters` se `SamplesCounter::Drain()` ainda for chamado em R (nada falha em silêncio). **Incluir `PacketKind::ResetCounter` para `ZPassPixelCount64`:** medido na rodada `19e4854` no Zelda (base `23,16 FPS` / `43,2 ms`; `custom` com `render_thread=on` caiu para `19,27 FPS` porque `handle_tables` zerou e `counter reports posted` chegou a `50.440/s`, mas `ResetCounter` em `vk_rasterizer.cpp:2445` disparou `50.800/s` de `CatchUpSite::Query`, deixando R `70,7%` ociosa); `SamplesCounter::ResetCounter` não toca `buffer_cache` nem memória do guest, e `TryReserveReset()` protege contra `Drain()` se o tail atingir `MaxSlices`. **Testes e mutantes (`render_view.cpp` + `render-view-mutants.py`):** cobrir fila cheia (`MaxPackets` / `MaxPackets - 1` com selo), bancos esgotados (`bank_slots_safe == 0`) e recarga após `Refresh`, para `Clear`, `Query` e `ResetCounter`.
+- **Deixas de 32.2:** `PD2-E5-D1` (medida de custo/imagem no Windows) fica pendente para a bateria Windows.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.4 Relato: deltas PD2-E5-B1 e B2 e `ResetCounter` postado (codador, 2026-11-19; `bae907e..54dbcfe`)
+
+```text
+Item: PD2-E5-B1, PD2-E5-B2 e ResetCounter. Commits: `bae907e..54dbcfe` (2: B1; B2 com o reset). Relato: `draw-path-plan.md` 32.4.
+Harnesses: frame-stats: 391 casos / 654.660 asserções, O2, TSan e ASan+UBSan; command-list-harness: 20 + 13 casos e os 2 de `idle`, três builds, três ordens.
+Mutações: 83 de 83 de `render-view-mutants.py` (12 novas) e 17 + 2 de `render-pages-mutants.py` (5 novas), por asserção; controles 0 de 25 e 0 de 24.
+msvc-check: 7 checked (base `bae907e`), 0 finding(s).
+Não compilou na nuvem: nenhum dos arquivos tocados.
+Só o Windows confirma: Zelda com `on`: `CatchUpSite::Query` perto de 0 com `counter resets posted` ~50 mil/s; `samples drains in a posted packet` em 0; `run on E for samples room` baixo; oclusão e imagem certas; FPS contra `off`.
+Custo esperado: uma marca de página por relatório postado; a guarda passa a alcançar R numa escrita em página de relatório postado; uma foto de 4 números do contador de amostras por alcance.
+Lacunas locais decididas: `RenderPages::Marks::AnyPostedUse` (imagem, pool ou relatório) na guarda; largura marcada 16 bytes com timestamp e 4 sem; a foto conta só o próximo banco, e só já livre; o alarme vale para qualquer pacote postado (draws também).
+Parei por: fim da entrega.
+```
+
+- **Dono do dreno:** continua E com R parada; com a folga estrita, clear, relatório e reset postados não chegam ao `Drain`; um draw postado não é recusado (E4) e só gasta folga. O alarme conta o dreno dentro de qualquer pacote postado.
+- **Não coberto por teste:** a fiação (`TryPost*`, `PlayOutsideDraw`, `Pressure()`, o alarme no `Drain`) está em `vk_rasterizer.cpp` e `vk_query_cache.cpp`, sem harness.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.5 Parecer do delta de PD2-E5-B1, B2 e `ResetCounter` sobre `54dbcfed` (revisor, 2026-11-19)
+
+**Veredito:** bloqueado. B1 aprovado; B2 incompleto. [B] abertos: PD2-E5-B3 e PD2-E5-B4.
+
+- **B1 fechado (`7d4d7360`):** `TryPostQuery` marca `[addr, 16)` com timestamp e `[addr, 4)` sem, antes de `EndPostedPacket`; `GuardStreamWrite` usa `AnyPostedUse`, então a escrita de E na página (sem imagem, pool nem shader) alcança R antes da invalidação. A largura 16 cobre valor de 64 bits mais timestamp em `+8` (`query_cache.h` `CounterReportAt`), mais larga que `ReportWidth` (8), a certa para o que o guest vê. Marca sticky: toda escrita futura naquela página alcança R; é custo, igual ao de imagem e pool.
+- **[B] PD2-E5-B3** — `TryReserveClear` não olha `packets`. `Samples::Prepare` drena sempre que `InFlight() == MaxPackets`, mesmo com `Slices() < MaxSlices` (`sample_segments.h:420-422`), e `ClearOn` chama `PrepareCounter` em R. Com o anel cheio no snapshot (`SamplesPressure::packets == 0`) o clear é postado (só `slices` e `bank_slots` contam, `render_view.h` `TryReserveClear`) e o dreno, com `SignalFence` e `buffer_cache.mutex`, roda em R com E rodando: o caso exato que B2 devia fechar. Fecha quando: `TryReserveClear` exige `packets > Margin` e leva em conta o selo possível (`Slices() == MaxSlices` consome um pacote), com caso de teste de anel cheio (`packets == 0`/`Margin`) para `Clear` e mutante que tire a checagem.
+- **[B] PD2-E5-B4** — relatório e reset postados não reservam o passo e o slot que o próximo draw abre. `PauseCounter` encerra a fatia no relatório; o draw postado seguinte começa outra em R por `StartCounter` → `Ledger::Begin`, que lança com `slices == MaxSlices` (`sample_segments.h:107`) e `StartCounter` lança com banco fechado e o próximo não livre (`vk_query_cache.cpp` `StartCounter`). Draw postado não chama `PrepareCounter` (os três chamadores são o draw legado, `Clear` e `DrawTexture`; nada em `PlayDraw`), e `OnDrawPosted` só desconta e nunca recusa. `TryReserveQuery` testa só `packets` e `reports`: com a cauda em 255 passos, relatório, draw, relatório, draw leva R a `Begin` com 256 (exceção em R, sem relato). Antes de E5 isso não ocorria: clear, relatório e reset ficavam em E, com `PrepareCounter` no caminho. Fecha quando: `TryReserveQuery` exige também `slices > Margin` e `bank_slots > Margin` (e os desconta), ou o modelo diz por que não é preciso; com caso de teste de relatório e draw alternados com `slices == Margin` e mutante.
+- **[D] E5-D2:** o alarme `samples drains in a posted packet` não vê a exceção de `Begin`/`StartCounter` em R, só o dreno. Alternativa: contar também a falha do `StartCounter` postado.
+- **[D] E5-D3:** `playing_packet` é `thread_local` (`render_pages.h:135`), então o alarme só vale na thread R; correto, mas vale dizer no relato.
+- **Fora do diff:** nada além de B3 e B4, que o diff expõe.
+
+**Rodou:** só leitura (diff, `Prepare`, `PrepareReport`, `ResetTail`, `Begin`, `StartCounter`, chamadores de `PrepareCounter`, fiação de `TryPost*`). **Não rodou:** frame-stats 391 casos e 83/83 e 17+2 mutantes já relatados em 32.4, command-list-harness, MSVC, jogo. B3 e B4 são verificados por leitura, sem reprodução (o modelo puro não vê a exceção).
+
