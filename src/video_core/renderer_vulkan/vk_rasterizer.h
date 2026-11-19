@@ -204,8 +204,9 @@ private:
     /// docs/draw-path-plan.md 29 (PD-2 E2, policy render_thread): runs `draw` (the entry that called it, called again) on
     /// the render thread with this thread's identity while this thread is parked; returns when it ran, rethrows what it
     /// threw.
-    template <typename Draw>
-    void LendDraw(Draw&& draw);
+    // Not named Draw: in the out-of-class definition the member Draw() hides a template parameter of that name (MSVC).
+    template <typename Body>
+    void LendDraw(Body&& draw);
     /// render_thread=verify: the owner check of the hand-off (`draw`: a draw body entered), its alarm logged.
     void CheckRenderOwner(bool draw);
     /// docs/draw-path-plan.md 29 (PD-2 E3): the first statement of every entry that touches what the render thread owns
