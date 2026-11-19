@@ -2721,3 +2721,23 @@ nova numa thread). **Derrubaria:** imagem diferente com `split`; `Draw sides` ab
 - **Problema (verificado):** `tools/command-list-harness` é o único harness na nuvem que compila e integra `dma_pusher.cpp`, `gpu_split.cpp` e o `puller.cpp` extraído; está quebrado no `dev` desde `84c9e69c` (`speed-round.md` V1.3, `validation-log.md` 750 e 769) porque os fakes em `tools/command-list-harness/fakes/` ficaram para trás.
 - **Escopo (classe localizada, só `tools/command-list-harness/`):** atualizar os fakes, `extract.py` e `integration.cpp` para o `dev` atual (incluindo `FrontState`, `acquire_answer`, `front_publish`, `Kind::MacroEnd` e `RenderThread::EnterFrontDrain/LeaveFrontDrain`) até `run.sh` passar em `o2`, `asan` e `tsan` (com `CMD_DIAG_CATCH_DIR`/`CMD_DIAG_INCLUDES` da nuvem) e `mutants.py` matar todos os mutantes. Não alterar `src/`; se achar defeito real em `src/`, parar e devolver ao planejador.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 29.19 Parecer do sexto delta de E4 sobre `cbf345b1` (revisor, 2026-11-18)
+
+**Veredito:** bloqueado. [B] aberto: PD2-E4-B8.
+
+- **B6 e B7 fechados.** O início da `GPUBack` e a volta à `GPU` após dreno e join transferem o dono mesmo com
+  o canal igual. O envio segurado conta o draw para o flush de ociosidade.
+- **[B] PD2-E4-B8.** O alarme de terceira thread ainda conta a `GPU` quando ela usa o scheduler após um dreno
+  completo. `CanResumeNativeAcquire` drena antes de liberar fences. Com as filas da trás e de render já
+  vazias, `GateOnEngine` ainda chama `CheckThirdThread`, que só reconhece E e R. A sonda confirmou o alarme
+  com E parada e R em dia. A partida de 29.18 registrou 1,9 milhão desses avisos.
+  Fecha quando o alarme aceita a frente no intervalo protegido por dreno completo e continua acusando
+  uma terceira thread fora desse intervalo. Cubra os dois casos no mesmo teste.
+- **Fora do diff:** o `validation-log.md` tem marcadores de conflito publicados em `cbf345b1`.
+
+**Rodou:** leitura da fiação e uma sonda C++ com `Channel` real e dreno da trás simulado.
+**Não rodou:** Vulkan, MSVC e jogo nesta revisão.
+
