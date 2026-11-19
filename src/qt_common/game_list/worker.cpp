@@ -306,6 +306,9 @@ QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::stri
     const QString launch_path = FormatGameName(path);
     const auto metadata = FindLibraryMetadata(path, program_id);
     QString display_name = metadata.title.isEmpty() ? QString::fromStdString(name) : metadata.title;
+    if (display_name.trimmed().isEmpty() && program_id != 0 && IsExtractedNCAMain(path)) {
+        display_name = QString::fromStdString(fmt::format("{:016X}", program_id));
+    }
     if (display_name.trimmed().isEmpty()) {
         display_name = QFileInfo(launch_path).fileName();
         if (display_name.isEmpty()) {

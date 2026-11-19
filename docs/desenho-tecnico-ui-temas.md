@@ -176,7 +176,7 @@ teste e a conferência de `git diff --check`. As contagens do harness Qt e do `m
 
 O leitor tipado resolve variantes e faixas de largura. O esquema em `docs/config/theme-v1.schema.json` documenta a forma do manifesto. O leitor também verifica invariantes que dependem da árvore resolvida, como unicidade de IDs e a presença de uma coleção ou host por camada. As três amostras do harness exercitam o formato. A integração com widgets, a descoberta de pacotes e a verificação dos recursos no sistema de arquivos são trabalhos seguintes. O leitor recebe dados em memória e trata referências a imagens como dados.
 
-Para jogos extraídos em pasta, o catálogo usa o título válido retornado pelo loader e depois o nome da pasta do `main`. Para um arquivo avulso sem título, usa o nome do arquivo. Preservar o ícone local quando disponível e recorrer ao ícone padrão se ausente. A convenção de mídia local da seção 10 permite complementar a arte pelo ID quando ele estiver disponível.
+Para jogos extraídos em pasta, o catálogo usa o título válido retornado pelo loader, o ID real do programa em 16 dígitos hexadecimais quando disponível e, por último, o nome da pasta do `main`. Para um arquivo avulso sem título, usa o nome do arquivo. Preservar o ícone local quando disponível e recorrer ao ícone padrão se ausente. A convenção de mídia local da seção 10 permite complementar a arte pelo ID quando ele estiver disponível.
 
 ### Metadados locais da biblioteca
 
@@ -189,9 +189,11 @@ Para uma cópia extraída, crie `vibeden-game.json` ao lado do arquivo `main` ef
 }
 ```
 
-Os campos são independentes e opcionais. A imagem fica ao lado do JSON, em PNG ou JPEG. O arquivo específico da cópia tem precedência por campo sobre o arquivo por ID. Depois vêm os metadados do loader e o título ou ícone padrão. Atualize a lista de jogos após editar o arquivo. Os campos só afetam a apresentação do catálogo. O boot e a configuração por jogo continuam usando o caminho e o ID da entrada.
+Os campos são independentes e opcionais. A imagem fica ao lado do JSON, em PNG ou JPEG. O arquivo específico da cópia tem precedência por campo sobre o arquivo por ID. Depois vêm os metadados do loader. Para jogos abertos pelo `main` sem título, mostrar o ID real do programa quando disponível. Se o ID for zero, usar o nome da pasta. Para o ícone, usar o padrão quando nenhuma imagem estiver disponível. Atualize a lista de jogos após editar o arquivo. Os campos só afetam a apresentação do catálogo. O boot e a configuração por jogo continuam usando o caminho e o ID da entrada.
 
-Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que aponta para `updates/655360/exefs/main`. Com o exemplo acima, conferir título pesquisável e ícone sob árvore, grade e carrossel, e confirmar o mesmo programa no boot. Repetir com ícone inválido, título omitido e JSON removido para verificar os fallbacks de cada campo.
+Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que aponta para `updates/655360/exefs/main`. Com o exemplo acima, conferir título pesquisável e ícone sob árvore, grade e carrossel, e confirmar o mesmo programa no boot. Repetir com ícone inválido, título omitido e JSON removido. Para um `main` sem título, conferir o ID pesquisável e, numa entrada sem ID, o nome da pasta.
+
+O editor de metadados de NUP fica para uma etapa futura.
 
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
