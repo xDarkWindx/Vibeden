@@ -323,31 +323,6 @@ Três itens independentes (1 commit compilável por item; desenho vai ao revisor
      - `SlowCatchUp` (ou `!render_thread_on`): executa `CatchUpRender(CatchUpSite::Query)`, `gpu_memory->FlushCaching()`, `const bool active = query_cache.AccelerateHostConditionalRendering();`, atualiza `hcr_may_be_active = active || is_unknown_mode` (conservador para modo desconhecido) e retorna `active`.
   4. **Verificação na nuvem:** testes em `src/tests/video_core/render_view.cpp` (O2, ASan+UBSan, TSan) e mutantes em `tools/frame-stats-harness/render-view-mutants.py` cobrindo todas as combinações de `ClassifyAcr` (inclusive modo desconhecido → `SlowCatchUp`) e `PendingRemovalPlan` (0 sobreviventes); `sh tools/msvc-check/run.sh <base>` com 0 achados; Windows A/B sem stats (C-00) e com stats (confirmando `third thread = 0` e distribuição de ACR por modo).
 
-### 32.13 Fechamento do delta `PD2-E5-T1-B1` (planejador, 2026-11-19; sobre `f87dbb58`)
-
-- **`PD2-E5-T1-B1` (fechado):** conferido `texture_cache_base.h:505` (`DeleteImage(ImageId image, bool immediate_delete = false)`) e `texture_cache.h:204` (coletor). A escolha de remoção de framebuffer usa um tipo próprio **`enum class FramebufferRemoval : std::uint8_t { Flush, Defer };`** como **terceiro** parâmetro de `DeleteImage`:
-  - `void DeleteImage(ImageId image, bool immediate_delete = false, FramebufferRemoval fb_removal = FramebufferRemoval::Flush);`
-  - `void RemoveFramebuffers(std::span<const ImageViewId> removed_views, FramebufferRemoval fb_removal = FramebufferRemoval::Flush);`
-  - A chamada do coletor em `texture_cache.h:204` (`DeleteImage(image_id, image.scale_tick > frame_tick + 5)`) **não muda**. Somente `TextureCache::UnmapMemory` (`texture_cache.h:1073`) chama `DeleteImage(id, false, FramebufferRemoval::Defer)`.
-- **Deixas adotadas no mesmo pacote:**
-  - `T1-D3`: `FramebufferRemoval` e o modelo puro `PendingRemovalPlan` moram em cabeçalho próprio `src/video_core/texture_cache/pending_framebuffer_removals.h` (registrado em `docs/code-index.md`), não em `render_view.h`.
-  - `A1-D1`: são **7** contadores (`acr_override`, `acr_true`, `acr_false`, `acr_conditional`, `acr_compare_values`, `acr_fast_posted`, `acr_fast_skipped`), com custo de 1 leitura de `BackStats::Enabled()` por ACR (~26k/s) quando stats está desligado (`AGENTS.md` 5.10).
-  - `A2-D1`: teste de `ClassifyAcr` cobre também "ativo sem HCR" (retornando `FastPostEnd`, seguro) além de modo desconhecido (`SlowCatchUp`).
-  - `T1-D1`, `T1-D2`, `A2-D2` e `A2-D3` registrados (`T1` entra também no A/B da base no Windows).
-
-### 32.14 Parecer do delta `PD2-E5-T1-B1` sobre `a0158216` (revisor, 2026-11-19)
-
-**Veredito:** aprovado. [B] abertos: nenhum. O desenho 32.11 com o fechamento 32.13 (T1, A1, A2) pode ir ao codador.
-
-- **[D] T1-D4:** 32.11 item 1.3 ainda descreve `RemoveFramebuffers` e `DeleteImage` com `bool flush_deferred_clear`;
-  vale a assinatura de 32.13. Alternativa: uma linha em 32.11 apontando para 32.13, para o codador não ler as duas.
-- **Fora do diff:** nada.
-
-Conferido: `immediate_delete` continua o segundo parâmetro e o coletor (`texture_cache.h:204`) é o único chamador de
-`DeleteImage` com dois argumentos, então não muda; `FramebufferRemoval` e `pending_framebuffer_removals.h` não colidem com
-nada em `src/`; só `UnmapMemory` passa `Defer`. **Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check`
-(sem diff).
-
 ### 32.15 Relato: `PD2-E5-T1`, `A1` e `A2` (codador, 2026-11-19; `cf64b4a..10e9c77`)
 
 ```text
@@ -399,7 +374,7 @@ Baseado no perfil `db6007dc4f-Ocarina.json` (32.10, itens 4 e 5 da ordem): dois 
      - `BlockCapture` troca `std::vector<std::uint8_t> bytes` por `std::size_t offset{}; std::size_t size{};`.
      - `HandleCapture` (não-copiável, movível; verificado que nenhum chamador o copia) mantém `std::unique_ptr<std::uint8_t[]> arena;` + `std::size_t arena_capacity{};` + `std::size_t arena_used{};`.
      - `Clear()` zera `arena_used = 0` (mantém `arena` e `arena_capacity`: zero alocação e zero `memset` em regime).
-     - `AllocateBlockBytes(BlockCapture& block, std::size_t size) -> std::span<std::uint8_t>`: se `size == 0`, grava `{arena_used, 0}` e retorna `{}`. Se `arena_used + size > arena_capacity`, cresce geometricamente (`std::max(arena_used + size, arena_capacity * 2)`, checando overflow) com `std::make_unique_for_overwrite<std::uint8_t[]>(new_cap)` (C++20, sem zero-init) e preserva `[0, arena_used)` com `std::memcpy` quando `arena_used > 0` (para não perder blocos anteriores do mesmo draw). Grava `block.offset = arena_used; block.size = size; arena_used += size;` e retorna o span gravável.
+     - `AllocateBlockBytes(BlockCapture& block, std::size_t size) -> std::span<std::uint8_t>`: se `size == 0`, grava `{arena_used, 0}` e retorna `{}`. Se `arena_used + size > arena_capacity`, cresce geometricamente (`std::max(arena_used + size, arena_capacity * 2)`, checando overflow) com `std::make_unique_for_overwrite<std::uint8_t[]>(new_cap)` (C++20, sem zero-init) e preserva `[0, arena_used)` com `std::memcpy` quando `arena_used > 0` (para não perder blocos anteriores do mesmo draw). Grava `block.offset = arena_used; block.size = size; arena_used += size;` e retorna o span gravável. **Contrato (`H1-D1`):** o span devolvido é invalidado pela próxima chamada a `AllocateBlockBytes` (a arena pode crescer e realocar); o chamador deve preencher o bloco antes de alocar o próximo e nunca guardar spans entre chamadas.
      - `BlockBytes(const BlockCapture& block) const noexcept -> std::span<const std::uint8_t>`: retorna `{arena.get() + block.offset, block.size}` (ou `{}` se `block.size == 0`).
      - `CompareBlock` recebe `const HandleCapture& capture, const BlockCapture* captured, std::uint64_t base, std::uint64_t past_bound_bytes, std::span<const std::uint8_t> bytes` (compara `capture.BlockBytes(*captured)` com `bytes`).
   2. Em `src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp`:
@@ -409,6 +384,37 @@ Baseado no perfil `db6007dc4f-Ocarina.json` (32.10, itens 4 e 5 da ordem): dois 
      - **Tempo de vida:** `active.capture` pertence exclusivamente a R durante todo `ConfigureSplitImpl` (até avançar `played`); `buffer_texture_view` e `cbuf_words_view` nunca escapam da função (no miss de `BufferTextureHandles`, os bytes são copiados para `decoded.bytes`).
 - **Testes e mutantes (`src/tests/video_core/render_view.cpp`, `tools/frame-stats-harness`):**
   - Cobrir `HandleCapture` com: múltiplos blocos no mesmo draw forçando crescimento da arena no 2º bloco (verificando que os bytes do 1º bloco ficam intactos!), bloco de tamanho 0, `Clear()` + reuso sem realocar (mesmo ponteiro `arena.get()` quando cabe), `CompareBlock` (miss, hit, bytes diferentes, tamanho diferente, base/past_bound diferentes), e `Seal()`/`FindBlock()`. Rodar O2, ASan+UBSan, TSan + mutantes em `render-view-mutants.py`.
+
+### 32.17 Parecer do diff de `PD2-E5-T1/A1/A2` (`10e9c77`) e do desenho `32.16` (`S1`, `H1`) sobre `1629a8f8` (revisor, 2026-11-19)
+
+**Veredito:** aprovado nas duas partes. [B] abertos: nenhum. `S1` e `H1` podem ir ao codador.
+
+- **[D] T1-D5:** `GetFramebufferId` drena também quando acha a chave no mapa; com remoção pendente, isso realiza um
+  clear adiado que o draw seguinte poderia ter juntado ao seu render pass. Só depois de um `UnmapMemory` com framebuffer
+  atingido; custo de imagem nenhum. Alternativa: drenar só no ramo `is_new`, antes do `insert` (o que 32.11 pedia).
+- **[D] T1-D6 (conferido, sem defeito):** no encerramento o scheduler pode guardar `deferred_clear` apontando para um
+  framebuffer adiado; o `scheduler.Finish()` do destrutor do rasterizador o realiza com o texture cache ainda vivo
+  (`vk_rasterizer.cpp` `~RasterizerVulkan`), e o scheduler não grava mais nada depois. Se essa ordem mudar, o dreno tem de
+  entrar antes do `Finish`.
+- **[D] S1-D1:** o desenho muda o caminho de R sem dizer: hoje os uploads pequenos de textura de R
+  (`TextureCacheRuntime::UploadStagingBuffer`, `vk_texture_cache.cpp:1034`, chamado em `RefreshContents` no `ClearOn` de R)
+  usam o stream buffer; com `RouteStagingRequest`, R vai sempre a `GetStagingBuffer` (buffers dedicados por nível).
+  É correto, mas R está no caminho crítico (32.10). Alternativa: o relato conta os pedidos de R que caem no cache por
+  janela, e a rodada do Windows mede R busy contra `10e9c77`.
+- **[D] S1-D2:** o perfil não separa contenção de custo fixo do `std::mutex` do `msvcp140`; o ganho dos 5,58% vale
+  nos dois casos para E, mas R passa a pegar o lock em todo upload. Medir, não presumir.
+- **[D] H1-D1:** o span de `AllocateBlockBytes` não sobrevive à próxima chamada (a arena pode crescer e mudar de
+  endereço). O desenho deve dizer isso no contrato e o teste de crescimento deve mostrar que `CaptureHandles` não guarda
+  span de um bloco anterior (hoje cada bloco é escrito antes de alocar o próximo: conferir no diff).
+- **Fora do diff:** nada.
+
+Conferido (parte 1): só `UnmapMemory` passa `Defer`; `TickFrame` drena antes do coletor e dos anéis; `RemoveFramebuffers`
+com `Flush` drena antes do próprio flush; `ClassifyAcr`/`HcrMayBeActiveAfterSlow` seguem 32.11 e 32.12 A2-D1; o pacote
+`EndConditionalRendering` não toca `samples_budget`. Conferido (parte 2): os campos do stream são disjuntos das três caches
+em `vk_staging_buffer_pool.cpp`; `IsFree` sem lock passa por `capped_ticks`, já compartilhado por E e R; o caminho de
+fallback de `GetStreamBuffer` vira `nullopt` sem mudar a atualização dos iteradores. **Rodou:** leitura do diff e do
+desenho. **Não rodou:** harness, mutantes e `msvc-check` (relatados em 32.15 com contagem, sem divergência com o diff);
+Windows.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 

@@ -3207,3 +3207,34 @@ Parei por: fim da entrega.
 - **Deixa declarada:** mudar o multiplicador de clock com o jogo rodando chega às leituras inline no próximo `Advance` do `CoreTiming`.
 - **Diagnóstico (leitura, sem mudar `page_table`):** com `use_reactive_flushing`, a página que o buffer cache marca como cacheada perde a permissão de leitura no fastmem (`core/memory.cpp` `RasterizerMarkRegionCached`) e o ponteiro na tabela (`MarkRasterizerCached`); toda leitura do jogo ali vira `MemoryRead` (`arm_dynarmic_64.cpp`, `GuestReadScope`) → `GetPointerImpl` → `HandleRasterizerDownload` → `OnCPURead`, mesmo sem nada escrito pela GPU. Os 6–7 milhões/s do núcleo 0 são o laço de espera lendo uma palavra numa página assim (hipótese sobre qual palavra; o RF do quadro já mediu que desligar `use_reactive_flushing` piora e quebra a imagem).
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.13 Fechamento do delta `PD2-E5-T1-B1` (planejador, 2026-11-19; sobre `f87dbb58`)
+
+- **`PD2-E5-T1-B1` (fechado):** conferido `texture_cache_base.h:505` (`DeleteImage(ImageId image, bool immediate_delete = false)`) e `texture_cache.h:204` (coletor). A escolha de remoção de framebuffer usa um tipo próprio **`enum class FramebufferRemoval : std::uint8_t { Flush, Defer };`** como **terceiro** parâmetro de `DeleteImage`:
+  - `void DeleteImage(ImageId image, bool immediate_delete = false, FramebufferRemoval fb_removal = FramebufferRemoval::Flush);`
+  - `void RemoveFramebuffers(std::span<const ImageViewId> removed_views, FramebufferRemoval fb_removal = FramebufferRemoval::Flush);`
+  - A chamada do coletor em `texture_cache.h:204` (`DeleteImage(image_id, image.scale_tick > frame_tick + 5)`) **não muda**. Somente `TextureCache::UnmapMemory` (`texture_cache.h:1073`) chama `DeleteImage(id, false, FramebufferRemoval::Defer)`.
+- **Deixas adotadas no mesmo pacote:**
+  - `T1-D3`: `FramebufferRemoval` e o modelo puro `PendingRemovalPlan` moram em cabeçalho próprio `src/video_core/texture_cache/pending_framebuffer_removals.h` (registrado em `docs/code-index.md`), não em `render_view.h`.
+  - `A1-D1`: são **7** contadores (`acr_override`, `acr_true`, `acr_false`, `acr_conditional`, `acr_compare_values`, `acr_fast_posted`, `acr_fast_skipped`), com custo de 1 leitura de `BackStats::Enabled()` por ACR (~26k/s) quando stats está desligado (`AGENTS.md` 5.10).
+  - `A2-D1`: teste de `ClassifyAcr` cobre também "ativo sem HCR" (retornando `FastPostEnd`, seguro) além de modo desconhecido (`SlowCatchUp`).
+  - `T1-D1`, `T1-D2`, `A2-D2` e `A2-D3` registrados (`T1` entra também no A/B da base no Windows).
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.14 Parecer do delta `PD2-E5-T1-B1` sobre `a0158216` (revisor, 2026-11-19)
+
+**Veredito:** aprovado. [B] abertos: nenhum. O desenho 32.11 com o fechamento 32.13 (T1, A1, A2) pode ir ao codador.
+
+- **[D] T1-D4:** 32.11 item 1.3 ainda descreve `RemoveFramebuffers` e `DeleteImage` com `bool flush_deferred_clear`;
+  vale a assinatura de 32.13. Alternativa: uma linha em 32.11 apontando para 32.13, para o codador não ler as duas.
+- **Fora do diff:** nada.
+
+Conferido: `immediate_delete` continua o segundo parâmetro e o coletor (`texture_cache.h:204`) é o único chamador de
+`DeleteImage` com dois argumentos, então não muda; `FramebufferRemoval` e `pending_framebuffer_removals.h` não colidem com
+nada em `src/`; só `UnmapMemory` passa `Defer`. **Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check`
+(sem diff).
+
