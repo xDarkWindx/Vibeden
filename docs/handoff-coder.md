@@ -4,7 +4,7 @@ Atualizado: 2026-11-19 · branch `dev`
 
 ## 1. Agora
 
-- Em curso: nenhum. Entregue no `dev`, sem revisão do diff: PD2-E4e, tabelas de handle postadas em `render_thread=on` (`draw-path-plan.md` 31.1, `c1d0e40..d96f89e`).
+- Em curso: nenhum. Entregues no `dev`, sem revisão do diff: PD2-E4e (`draw-path-plan.md` 31.1, `c1d0e40..d96f89e`) e PD2-E5 (32.1, `981d9a1..4b7f6e4`; `WaitForIdle` e fences coalescidas ficaram síncronos).
 - Próximo passo: a próxima parte de `inbox/coder.md` que o usuário pedir. Do branch `dp0-sim` (2026-11-15, não publicado) continua a parte A do lote (recusas do tradutor no Ocarina com `cut`).
 
 ## 2. Leia antes de agir
@@ -18,7 +18,7 @@ Atualizado: 2026-11-19 · branch `dev`
 
 ## 4. Passagens em aberto
 
-Entregas já feitas e ainda sem revisão do diff: PD2-E4e (`draw-path-plan.md` 31.1); `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); aplicação das seguradas nas command lists GPU (`gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`); contadores do custo das command lists GPU (15.53, no `dev`); linha da espera da trava por núcleo (`draw-path-plan.md` 11.2, `1e6c58a7`); protótipo de E2a (11.3); MD-0 (14.2); GW (13.1); protótipo de MD (14.3); UM-0 (`unified-memory-plan.md` 4.1).
+Entregas já feitas e ainda sem revisão do diff: PD2-E4e e PD2-E5 (`draw-path-plan.md` 31.1, 32.1); `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); aplicação das seguradas nas command lists GPU (`gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`); contadores do custo das command lists GPU (15.53, no `dev`); linha da espera da trava por núcleo (`draw-path-plan.md` 11.2, `1e6c58a7`); protótipo de E2a (11.3); MD-0 (14.2); GW (13.1); protótipo de MD (14.3); UM-0 (`unified-memory-plan.md` 4.1).
 
 ## 5. Armadilhas desta tarefa
 

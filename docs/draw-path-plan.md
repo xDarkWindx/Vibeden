@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `entregue` (7º delta, B8 em revisão, 29.20); **E4e (`handle_tables`) `entregue` (31.1, sem revisão do diff); E5 (`CatchUpRender`/pacotes não-draw) em `desenho fechado` (32)** | 24, 29, 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `entregue` (7º delta, B8 em revisão, 29.20); **E4e (`handle_tables`) `entregue` (31.1, sem revisão do diff); E5 (`CatchUpRender`/pacotes não-draw) `entregue` em parte (32.1: contagem, `Clear` e relatório de amostras; `WaitForIdle` e fences coalescidas síncronos), sem revisão do diff** | 24, 29, 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); virada dos 3 padrões no `dev` em `inbox/coder.md` (Parte 1) | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `desenho fechado` (33); `inbox/coder.md` Parte 2 | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | `desenho fechado` (34); `inbox/coder.md` Partes 5 e 6 | 34 |
@@ -381,58 +381,6 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 - **Rodou:** `[acquire-answer]` 15 casos (`-O1`, TSan), caso do back-stats, 47 mutantes mortos, msvc-check 0
   achados. **Não rodou:** ganchos do `query_cache.h` e laço da trás sem harness; baterias; build real; jogo.
 
-### 29.16 Parecer sobre `843d909a` e quintos deltas de E4 (revisor pelo usuário, planejador; 2026-11-18; `81ff3b9`..`2626d6b`; só testes dirigidos)
-
-Parecer (revisor, levado pelo usuário; verificações dirigidas com trechos do código real, Vulkan simulado; efeito em
-jogo não validado), conferido pelo planejador no código, e o que entrou:
-
-- **PD2-E4-B6 [B], primeiro Clear com alvo antigo:** antes do primeiro `Lend`/`Post`, `OnLender()` era falso e
-  `CatchUpRender` saía sem `SyncViewEngine`; o cache de texturas lê a engine de visão desde `AttachViewEngine`.
-  **Delta:** `Channel::AdoptLender` no `BindChannel` do rasterizador (a thread que faz o bind é a que desenha:
-  `Scheduler::BindChannel` adia o bind para a trás do split). Caso `[render-lender]`.
-- **PD2-E4-B7 [B], último draw gravado e não enviado:** `MaybeSubmitAfterPlay` segurado (E entre o `Post` e
-  `prepare.End()`, ou pacote posterior) não contava o draw; com `draw_counter` em 0, `FlushCommands` saía antes de
-  `RecordedSinceSubmit`. **Delta:** o envio segurado conta o draw (R é dono do contador enquanto toca; E só o lê depois
-  de alcançar R). Fiação no rasterizador, sem caso na nuvem.
-- **PD2-E4-B8 [B], terceira thread no scheduler com R ociosa:** a conferência só contava com R tocando um pacote.
-  **Delta:** em `on`, conta toda entrada de quem não é E nem R, desde que E seja conhecida; alarme na linha
-  `Render thread` ("third thread"), com nome e entrada no log. A corrida em si (o `Composite` por ação de syncpoint)
-  continua a do inventário 7.8 (`backlog.md`), também em `off`; medido antes: `Composite off-owner: 0` no FE e no
-  Ocarina (`gpu-contract-inventory.md` 7.8). **Sai** do modo `on` com o contador acima de zero numa cena.
-- **[D] PD2-E4-D4, `WaitListCut` sem a espera da render quando a trás já passou o corte: mantida.** Motivo (leitura,
-  hipótese): o que a frente lê depois do corte é memória escrita pela CPU da trás (já rodou) ou pela GPU (exige uma
-  espera de fence, que na trás alcança R pelo portão do scheduler); a gravação em R não escreve memória do jogo. Cai com
-  divergência de palavras de command list (`cut`) em `on` atribuível ao corte.
-- **[D] PD2-E4-D5, banco de queries concluído recusado sob o teto: corrigida.** Os bancos são carimbados por quem grava,
-  no momento em que grava: `IsDead` usa `Scheduler::IsFreeOnDevice` (a resposta do dispositivo, sem teto). Igual a
-  `IsFree` fora de `on`. Sem caso na nuvem.
-
-**Rodou:** `[render-thread]` 21 casos e a bateria de frame-stats (374 casos) em O2, TSan e ASan; mutantes
-`third-includes-lender`, `third-only-while-playing`, `third-without-lender`, `adopt-no-identity`,
-`adopt-not-published`, `lend-not-published` mortos; msvc-check 0 achados (também com `--all-lines` em
-`vk_rasterizer.cpp` e `vk_query_cache.cpp`). **Não rodou:** a fiação de B6, B7 e D5 (rasterizador, scheduler e cache de
-queries não têm harness), build MSVC real, jogo.
-
-### 29.17 Parecer dos quintos deltas e sexto delta de B6 a B8 (revisor pelo usuário, planejador; 2026-11-18; só testes dirigidos)
-
-**Parecer sobre `1c5bc80` (revisor):** B6 a B8 continuam bloqueados. Quando a GPU passa os métodos à `GPUBack` sem
-trocar de canal, `GPU::BindChannel` pula o bind: a thread nova fica sem a identidade de E até o primeiro draw. E, com o
-bind forçado por outro canal, a thread antiga continua reconhecida como E (`thread_local` por thread). Os dois casos foram
-confirmados em teste dirigido. Fecha quando E acompanhar a troca de thread, inclusive com o canal igual.
-
-**Delta (planejador):** E é um token por canal (`Channel::AdoptLender` guarda o `Detail::ThreadToken` da thread, que
-nunca se reusa): marcar uma thread desmarca a anterior. O split chama `RenderThread::TakeDrawThread` onde a thread dos
-métodos muda: no início da `GPUBack` e na frente depois do `join` (fora do fim de sessão); o rasterizador instala o
-gancho com a thread de render e o tira no destrutor. O bind continua marcando. A passagem é ordenada pela criação da
-thread e pelo `join`, então o estado de E (`next_number`) vai junto. Caso novo `[render-lender]` com frente, trás e
-volta no mesmo canal.
-
-**Rodou:** frame-stats 375 casos em O2, TSan e ASan; a bateria inteira de mutantes do `render_thread.h` (o contrato do
-header mudou), com os 9 das linhas tocadas mortos; um sobrevivente anterior a este delta (`capped-unstamped-not-free`,
-também em `1c5bc80`: o caso só perguntava o tick 0 com o teto desarmado) morto com uma checagem a mais; back-stats; msvc-check 0 achados (`--all-lines` em `vk_rasterizer.cpp`
-e `gpu_split.cpp`). **Não rodou:** a chamada no `gpu_split.cpp` e a instalação no rasterizador (sem harness), build MSVC
-real, jogo.
-
 ### 29.18 Primeiras partidas com `render_thread=on` (planejador, 2026-11-18; `logs/2026-11-18-e4-on-62ffef9/`; Zelda na sacada, nível 1, uma partida)
 
 - **Caminho até rodar:** três defeitos de arranque (banco de queries nunca usado sob o teto, a thread de fences
@@ -543,6 +491,25 @@ Parei por: fim da entrega.
 - **Medidas e validação:** Windows Zelda sacada com `render_thread=on` (`EDEN_BACK_THREAD_STATS=1`): conferir que `CatchUpSite` cai drasticamente, todos os alarmes ficam em 0 (`owner_third`, `e_wait_holding_lock`, `waits_without_cap`, `two_threads`) e medir FPS contra `render_thread=off` no mesmo build.
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
+
+### 32.1 Relato: catch-ups por entrada, clears e relatórios de amostras postados (codador, 2026-11-19; `981d9a1..4b7f6e4`)
+
+```text
+Item: PD2-E5. Commits: `981d9a1..4b7f6e4` (3 commits: 4a; 4b `Clear`; 4b `Query`). Relato: `draw-path-plan.md` 32.1.
+Harnesses: frame-stats: 387 casos / 654.582 asserções, O2, TSan e ASan+UBSan.
+Mutações: 67 de 67 de `render-view-mutants.py` derrubadas por asserção (9 novas; bateria inteira, o header mudou); controle 0 de 22.
+msvc-check: 4 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); `--all-lines` em `vk_rasterizer.cpp` e `render_view.h`: 0.
+Não compilou na nuvem: `vk_rasterizer.cpp` (só o msvc-check; sem harness).
+Só o Windows confirma: Zelda na sacada, `render_thread=on`: a parte "E caught R up by entry" da linha `Render thread` (que entradas ainda param E), "clears posted" e "counter reports posted" acima de 0, alarmes em 0, imagem certa (clears, oclusão) e FPS contra `off` no mesmo build.
+Custo esperado: `off`/`lent`/`verify`: um teste de `render_thread_on` em `Clear`, `Query` e `QueryAtDevice`; em `on`, um slot do anel e um `ViewUpdate` por clear ou relatório no lugar do alcance. Medida no Zelda, a fazer.
+Lacunas locais decididas: sites `MemoryFlush` e `Submit` além da lista do desenho; `Done()` no início do pacote fora de draw (sem comandos de E a repor, uma espera nele pode mover o teto); `Clear` dividido em entrada e `ClearOn(engine)`.
+Parei por: fim da entrega; dois dos quatro chamadores têm dependência oculta e ficaram síncronos (abaixo).
+```
+
+- **Síncronos, com o site contado (o "Pare se" do desenho):** `WaitForIdle`: `query_cache.NotifyWFI` → `SyncWrites` → `QueryCacheRuntime::SyncValues` toma `buffer_cache.mutex` (`vk_query_cache.cpp:1614`) quando há sincronização pendente, e só R sabe se há. `SignalFenceCoalesced*`: o único chamador de E é o QMD add (`kepler_compute.cpp:174`), cujo callback escreve pelo `memory_manager.Write` (invalida no buffer cache) e publica a palavra pelo escopo `thread_local` de E na tabela de escritor único (30.6). Em R chegam só pelo `Query` postado.
+- **`Query` só para `ZPassPixelCount64`** (`render_view.h` `PostsQuery`): o `Payload` publica palavras do `acquire_answer` dentro do escopo de E; os streamers de transform feedback tocam o buffer cache. Com fences atrasadas, o relatório com fence fica síncrono (`SignalFence` faz o commit no buffer cache). Verificado por leitura: o de amostras nunca publica dentro do escopo (`query_cache.h`, `FinishCounterReport` adiado). `ResetCounter` não foi postado.
+- **Desvio:** sem caso novo em `render_thread.cpp` para a fila mista: o `Channel` é genérico (função e argumento) e a ordem FIFO já é coberta; um caso novo passaria sem o código novo (`AGENTS.md` 5.3). O despacho por tipo está em `PlayPosted`, sem harness.
+- **Movido:** 29.16 e 29.17 foram ao registro para caber este relato (substituídas por 29.19 e 29.20).
 
 ## 33. Conserto do `command-list-harness` no `dev` (CLH-FIX) (planejador, 2026-11-19; sobre `71204fc`)
 

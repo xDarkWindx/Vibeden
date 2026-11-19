@@ -1,22 +1,8 @@
 # Pedido em aberto ao codador
 
-Fila organizada em **6 partes independentes** (Parte 3, `PD2-E4e`, entregue: `draw-path-plan.md` 31.1) (peça ao codador uma por vez, na ordem; cada uma gera commits pequenos,
+Fila organizada em **6 partes independentes** (Partes 3 e 4, `PD2-E4e` e `PD2-E5`, entregues: `draw-path-plan.md` 31.1 e 32.1) (peça ao codador uma por vez, na ordem; cada uma gera commits pequenos,
 compiláveis e prontos para `git bisect`, sempre trazendo a ponta atual do `dev` antes de começar). **Não tocar** na
 frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `tools/qt-library-harness/`).
-
----
-
-## Parte 4 — PD-2 E5: contar `CatchUpRender` por origem e postar operações fora de draw (`PD2-E5`)
-
-```text
-Papel: codador. Traga a ponta do `dev`.
-Item: PD2-E5, contagem por origem de CatchUpRender e pacotes E5 (WaitForIdle, Clear, SignalFenceCoalesced*, Query).
-Classe: contrato, porque amplia a fila da RenderThread com pacotes fora de draw preservando ordem FIFO, SubmitGate e CappedTicks.
-Especificação: `draw-path-plan.md` 32 (Passo 4a em commit próprio: enum `CatchUpSite` + contadores na linha `Render thread`; Passo 4b em commits incrementais: pacotes `WaitForIdle`, `Clear`, `SignalFenceCoalesced*` e `Query` assíncrona no `PostedSlot`/`Channel`, mantendo `CatchUpRender(site)` para casos síncronos ou que toquem `buffer_cache`; testes + mutantes de `render-thread-mutants.py` + `frame-stats-harness` O2/ASan/TSan + `msvc-check`).
-Não fazer: tomar `buffer_cache.mutex` em R; quebrar qualquer invariante PD2-E4-B1..B8; tocar em UI.
-Pare: no fim da entrega; ou antes, se algum dos 4 chamadores tiver dependência oculta em `buffer_cache`/E que exija síncrono (mantenha `CatchUpRender(site)` para esse caso, documente e siga com os demais).
-Resposta: modelo 4.2.
-```
 
 ---
 

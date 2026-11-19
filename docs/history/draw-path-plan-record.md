@@ -2474,3 +2474,58 @@ tempo do lado dos buffers.
   máquina tinha 8,2 de 16 núcleos lógicos ocupados.
 
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 29.16 Parecer sobre `843d909a` e quintos deltas de E4 (revisor pelo usuário, planejador; 2026-11-18; `81ff3b9`..`2626d6b`; só testes dirigidos)
+
+Parecer (revisor, levado pelo usuário; verificações dirigidas com trechos do código real, Vulkan simulado; efeito em
+jogo não validado), conferido pelo planejador no código, e o que entrou:
+
+- **PD2-E4-B6 [B], primeiro Clear com alvo antigo:** antes do primeiro `Lend`/`Post`, `OnLender()` era falso e
+  `CatchUpRender` saía sem `SyncViewEngine`; o cache de texturas lê a engine de visão desde `AttachViewEngine`.
+  **Delta:** `Channel::AdoptLender` no `BindChannel` do rasterizador (a thread que faz o bind é a que desenha:
+  `Scheduler::BindChannel` adia o bind para a trás do split). Caso `[render-lender]`.
+- **PD2-E4-B7 [B], último draw gravado e não enviado:** `MaybeSubmitAfterPlay` segurado (E entre o `Post` e
+  `prepare.End()`, ou pacote posterior) não contava o draw; com `draw_counter` em 0, `FlushCommands` saía antes de
+  `RecordedSinceSubmit`. **Delta:** o envio segurado conta o draw (R é dono do contador enquanto toca; E só o lê depois
+  de alcançar R). Fiação no rasterizador, sem caso na nuvem.
+- **PD2-E4-B8 [B], terceira thread no scheduler com R ociosa:** a conferência só contava com R tocando um pacote.
+  **Delta:** em `on`, conta toda entrada de quem não é E nem R, desde que E seja conhecida; alarme na linha
+  `Render thread` ("third thread"), com nome e entrada no log. A corrida em si (o `Composite` por ação de syncpoint)
+  continua a do inventário 7.8 (`backlog.md`), também em `off`; medido antes: `Composite off-owner: 0` no FE e no
+  Ocarina (`gpu-contract-inventory.md` 7.8). **Sai** do modo `on` com o contador acima de zero numa cena.
+- **[D] PD2-E4-D4, `WaitListCut` sem a espera da render quando a trás já passou o corte: mantida.** Motivo (leitura,
+  hipótese): o que a frente lê depois do corte é memória escrita pela CPU da trás (já rodou) ou pela GPU (exige uma
+  espera de fence, que na trás alcança R pelo portão do scheduler); a gravação em R não escreve memória do jogo. Cai com
+  divergência de palavras de command list (`cut`) em `on` atribuível ao corte.
+- **[D] PD2-E4-D5, banco de queries concluído recusado sob o teto: corrigida.** Os bancos são carimbados por quem grava,
+  no momento em que grava: `IsDead` usa `Scheduler::IsFreeOnDevice` (a resposta do dispositivo, sem teto). Igual a
+  `IsFree` fora de `on`. Sem caso na nuvem.
+
+**Rodou:** `[render-thread]` 21 casos e a bateria de frame-stats (374 casos) em O2, TSan e ASan; mutantes
+`third-includes-lender`, `third-only-while-playing`, `third-without-lender`, `adopt-no-identity`,
+`adopt-not-published`, `lend-not-published` mortos; msvc-check 0 achados (também com `--all-lines` em
+`vk_rasterizer.cpp` e `vk_query_cache.cpp`). **Não rodou:** a fiação de B6, B7 e D5 (rasterizador, scheduler e cache de
+queries não têm harness), build MSVC real, jogo.
+
+### 29.17 Parecer dos quintos deltas e sexto delta de B6 a B8 (revisor pelo usuário, planejador; 2026-11-18; só testes dirigidos)
+
+**Parecer sobre `1c5bc80` (revisor):** B6 a B8 continuam bloqueados. Quando a GPU passa os métodos à `GPUBack` sem
+trocar de canal, `GPU::BindChannel` pula o bind: a thread nova fica sem a identidade de E até o primeiro draw. E, com o
+bind forçado por outro canal, a thread antiga continua reconhecida como E (`thread_local` por thread). Os dois casos foram
+confirmados em teste dirigido. Fecha quando E acompanhar a troca de thread, inclusive com o canal igual.
+
+**Delta (planejador):** E é um token por canal (`Channel::AdoptLender` guarda o `Detail::ThreadToken` da thread, que
+nunca se reusa): marcar uma thread desmarca a anterior. O split chama `RenderThread::TakeDrawThread` onde a thread dos
+métodos muda: no início da `GPUBack` e na frente depois do `join` (fora do fim de sessão); o rasterizador instala o
+gancho com a thread de render e o tira no destrutor. O bind continua marcando. A passagem é ordenada pela criação da
+thread e pelo `join`, então o estado de E (`next_number`) vai junto. Caso novo `[render-lender]` com frente, trás e
+volta no mesmo canal.
+
+**Rodou:** frame-stats 375 casos em O2, TSan e ASan; a bateria inteira de mutantes do `render_thread.h` (o contrato do
+header mudou), com os 9 das linhas tocadas mortos; um sobrevivente anterior a este delta (`capped-unstamped-not-free`,
+também em `1c5bc80`: o caso só perguntava o tick 0 com o teto desarmado) morto com uma checagem a mais; back-stats; msvc-check 0 achados (`--all-lines` em `vk_rasterizer.cpp`
+e `gpu_split.cpp`). **Não rodou:** a chamada no `gpu_split.cpp` e a instalação no rasterizador (sem harness), build MSVC
+real, jogo.
+
