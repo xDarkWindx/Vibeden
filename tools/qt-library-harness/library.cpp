@@ -378,7 +378,7 @@ void ExercisePokopiaMetadata() {
     QTemporaryDir temp;
     CHECK(temp.isValid());
     const QDir root(temp.path());
-    const QString exefs_dir = root.filePath(QStringLiteral("games/Pokopia/updates/655360/exefs"));
+    const QString exefs_dir = root.filePath(QStringLiteral("games/Extracted/updates/655360/exefs"));
     CHECK(QDir().mkpath(exefs_dir));
     const QString main_path = QDir(exefs_dir).filePath(QStringLiteral("main"));
     {
@@ -460,14 +460,14 @@ void ExercisePokopiaMetadata() {
     source->DonePopulating({});
 
     auto* grid = list.findChild<GameGrid*>();
-    auto* projection = qobject_cast<GameListProjection*>(grid->model());
+    auto* projection = dynamic_cast<GameListProjection*>(grid->model());
     auto* filter = list.findChild<QLineEdit*>();
     filter->setText(QStringLiteral("0400A3A01EE4C000"));
     CHECK(projection->rowCount() == 1);
     const QModelIndex before_idx = projection->index(0, 0);
     grid->setCurrentIndex(before_idx);
     QTest::keyClick(grid, Qt::Key_Return);
-    CHECK(boot.calls.size() == 1 && boot.calls[0].path == launch_path &&
+    CHECK(boot.calls.size() == 1 && boot.calls[0].path == main_path &&
           boot.calls[0].id == pokopia_id);
 
     // Replace title with custom override and verify search by custom name + identical boot target

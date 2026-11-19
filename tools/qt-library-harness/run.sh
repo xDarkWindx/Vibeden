@@ -62,6 +62,6 @@ done
     src/yuzu/game/game_card.cpp src/yuzu/game/game_list_projection.cpp \
     src/yuzu/game/carousel.cpp src/yuzu/game/search_field.cpp \
     src/qt_common/game_list/library_metadata.cpp src/qt_common/game_list/model.cpp \
-    src/common/settings_common.cpp \
+    src/common/settings_common.cpp src/common/fs/fs_util.cpp \
     "$here/library.cpp" "$here/properties.cpp" "$out"/moc_*.cpp $QT_LIBS -o "$out/library"
 QT_QPA_PLATFORM=offscreen "$out/library" "$@"
