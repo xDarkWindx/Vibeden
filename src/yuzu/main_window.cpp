@@ -4775,6 +4775,10 @@ static void AdjustLinkColor() {
 }
 
 void MainWindow::UpdateUITheme() {
+    if (style_applier) {
+        // The application's own look is about to change: take the package's styling off first.
+        style_applier->Restore();
+    }
     const QString default_theme = QString::fromUtf8(UISettings::themes[size_t(UISettings::default_theme)].second);
     QString current_theme = QString::fromStdString(UISettings::values.theme);
 
@@ -4815,10 +4819,7 @@ void MainWindow::UpdateUITheme() {
         const QString sheet = ts.readAll();
         qApp->setStyleSheet(sheet);
         setStyleSheet({});
-        if (style_applier) {
-            // The generated rules of a themed UI layer go after this sheet.
-            style_applier->SetBaseStyleSheet(sheet);
-        }
+
     } else {
         LOG_ERROR(Frontend, "Unable to set style \"{}\", stylesheet file not found",
                   UISettings::values.theme);
@@ -4830,6 +4831,10 @@ void MainWindow::UpdateUITheme() {
     RemoveTitlebarFilter();
     ApplyGlobalDarkTitlebar(UISettings::IsDarkTheme());
 #endif
+    if (style_applier) {
+        // The new palette, font and sheet are the originals now; the active package goes on top again.
+        style_applier->Rebase();
+    }
 }
 
 void MainWindow::LoadTranslation() {

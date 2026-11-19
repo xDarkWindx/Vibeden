@@ -45,6 +45,12 @@ public:
     // The QSS file the application loaded (UpdateUITheme); generated rules go after it.
     void SetBaseStyleSheet(const QString& sheet);
 
+    // For a change of the application's own look (UpdateUITheme): Restore() puts the saved palette,
+    // font, style and sheet back, the caller changes them, and Rebase() takes what is there now as the
+    // new original and applies the active package on top again. Without it a package would restore
+    // the look of the moment the applier was created.
+    void Restore();
+    void Rebase();
 
     void ApplyUi(const std::optional<ResolvedStyle>& style, const StyleFiles& files);
     void ApplyLibrary(QWidget* root, const std::optional<ResolvedStyle>& style,

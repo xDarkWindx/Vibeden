@@ -1050,6 +1050,49 @@ void ExerciseThemeUnicodePaths() {
     }
 }
 
+// 3b-D1: when the application's own look changes under an active package, the package goes on top of
+// the new palette, and leaving the package restores the new one, not the one from startup.
+void ExerciseThemeRebase() {
+    ThemeFixture f;
+    f.applier.SetBaseStyleSheet(QStringLiteral("/*old*/"));
+    std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic()))};
+    packages.push_back(ParseOrDie(StyledPackage("night",
+        {{"surface", "#101820"}, {"text", "#E0E0E0"}, {"accent", "#3080FF"}}, nullptr)));
+    f.host->SetPackages(packages);
+    const QPalette startup = QApplication::palette();
+    CHECK(f.Apply("night"));
+    CHECK(QApplication::palette().color(QPalette::Window).name() == QStringLiteral("#101820"));
+
+    // What UpdateUITheme does: restore, change the application's look, rebase.
+    f.applier.Restore();
+    CHECK(QApplication::palette() == startup && qApp->styleSheet() == QStringLiteral("/*old*/"));
+    QPalette system = startup;
+    system.setColor(QPalette::Window, QColor(QStringLiteral("#445566")));
+    QApplication::setPalette(system);
+    QFont bigger = QApplication::font();
+    bigger.setPointSize(bigger.pointSize() + 3);
+    QApplication::setFont(bigger);
+    qApp->setStyleSheet(QStringLiteral("/*new*/"));
+    f.applier.Rebase();
+    // The package is on top of the new look...
+    CHECK(QApplication::palette().color(QPalette::Window).name() == QStringLiteral("#101820"));
+    CHECK(qApp->styleSheet().startsWith(QStringLiteral("/*new*/")));
+    // ...and leaving it restores the new look.
+    CHECK(f.Apply("classic"));
+    CHECK(QApplication::palette().color(QPalette::Window).name() == QStringLiteral("#445566"));
+    CHECK(QApplication::font().pointSize() == bigger.pointSize());
+    CHECK(qApp->styleSheet() == QStringLiteral("/*new*/"));
+
+    // Without an active package Rebase only records the new look.
+    f.applier.Restore();
+    QApplication::setPalette(startup);
+    QApplication::setFont(bigger);
+    qApp->setStyleSheet(QString());
+    f.applier.Rebase();
+    CHECK(QApplication::palette() == startup);
+    QApplication::setFont(QFont());
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -1066,4 +1109,5 @@ void ExerciseTheme() {
     ExerciseThemeStatusChips();
     ExerciseThemeBreakpoints();
     ExerciseThemeUnicodePaths();
+    ExerciseThemeRebase();
 }

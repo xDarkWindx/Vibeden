@@ -143,6 +143,31 @@ StyleBase StyleApplier::Base() const {
             FromQColor(original_palette.color(QPalette::Highlight))};
 }
 
+void StyleApplier::Restore() {
+    delete background_layer.data();
+    if (ui_font_id >= 0) {
+        QFontDatabase::removeApplicationFont(ui_font_id);
+        ui_font_id = -1;
+    }
+    if (current_style_name != original_style_name) {
+        QApplication::setStyle(QStyleFactory::create(original_style_name));
+        current_style_name = original_style_name;
+    }
+    QApplication::setPalette(original_palette);
+    QApplication::setFont(original_font);
+    qApp->setStyleSheet(base_sheet);
+}
+
+void StyleApplier::Rebase() {
+    original_palette = QApplication::palette();
+    original_font = QApplication::font();
+    // Restore() put the platform style back, so the style names stay as they are.
+    base_sheet = qApp->styleSheet();
+    if (ui_style) {
+        ApplyUi(ui_style, ui_files);
+    }
+}
+
 void StyleApplier::SetBaseStyleSheet(const QString& sheet) {
     base_sheet = sheet;
     if (ui_style) {
