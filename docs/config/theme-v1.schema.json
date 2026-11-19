@@ -415,7 +415,8 @@
               "maximum": 32767
             },
             "font": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "density": {
               "enum": [
@@ -431,7 +432,8 @@
                 "pattern": "^[a-z0-9-]+$"
               },
               "additionalProperties": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1
               }
             }
           },

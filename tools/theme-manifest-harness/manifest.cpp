@@ -45,23 +45,24 @@ int main() {
             ]
         }
     })json");
-    const auto package = ParseManifest(fixture.dump());
-    if (!package) {
-        std::cerr << package.error().path << ' ' << package.error().message << '\n';
+    const auto parsed = ParseManifest(fixture.dump());
+    if (const auto* err = std::get_if<Error>(&parsed)) {
+        std::cerr << err->path << ' ' << err->message << '\n';
     }
-    check(package.has_value(), "fixture parses");
-    check(package->ui->style.density == Density::Large, "typed style");
-    check(ResolveLayout(*package->ui, "", 800)->children[0].presentation == Presentation::Menu,
+    check(std::holds_alternative<Manifest>(parsed), "fixture parses");
+    const auto& package = std::get<Manifest>(parsed);
+    check(package.ui->style.density == Density::Large, "typed style");
+    check(ResolveLayout(*package.ui, "", 800)->children[0].presentation == Presentation::Menu,
           "context menu layout");
-    check(ResolveLayout(*package->library, "", 800)->children[0].view == View::Grid, "wide default");
-    check(ResolveLayout(*package->library, "text", 600)->children[1].view == View::List,
+    check(ResolveLayout(*package.library, "", 800)->children[0].view == View::Grid, "wide default");
+    check(ResolveLayout(*package.library, "text", 600)->children[1].view == View::List,
           "variant survives breakpoint reorder");
-    check(ResolveLayout(*package->library, "text", 400)->gap == 4, "smallest applicable width");
-    check(ResolveLayout(*package->library, "absent", 600) == nullptr, "missing variant");
+    check(ResolveLayout(*package.library, "text", 400)->gap == 4, "smallest applicable width");
+    check(ResolveLayout(*package.library, "absent", 600) == nullptr, "missing variant");
 
     const auto reject = [&](const Json& input, std::string_view path) {
         const auto result = ParseManifest(input.dump());
-        check(!result && result.error().path == path, path);
+        check(std::holds_alternative<Error>(result) && std::get<Error>(result).path == path, path);
     };
     auto bad = fixture;
     bad["formatVersion"] = 2;
@@ -87,12 +88,16 @@ int main() {
     }
     reject(bad, path);
     const auto too_large = ParseManifest(std::string(1024 * 1024 + 1, ' '));
-    check(!too_large && too_large.error().path == "$", "byte limit");
+    check(std::holds_alternative<Error>(too_large) && std::get<Error>(too_large).path == "$",
+          "byte limit");
     for (const std::string id : {"classic", "studio", "lounge"}) {
         std::ifstream file("tools/theme-manifest-harness/fixtures/" + id + ".json");
         const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         const auto official = ParseManifest(bytes);
-        check(official && official->id == id && official->ui && official->library, id);
+        check(std::holds_alternative<Manifest>(official) &&
+                  std::get<Manifest>(official).id == id &&
+                  std::get<Manifest>(official).ui && std::get<Manifest>(official).library,
+              id);
     }
     std::cout << checks << " assertions passed\n";
 }

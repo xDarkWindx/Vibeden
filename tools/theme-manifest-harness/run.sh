@@ -5,6 +5,6 @@ set -eu
 cd "$(dirname "$0")/../.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-"${CXX:-c++}" -std=c++23 -Wall -Wextra -Werror -Isrc -I"${JSON_INCLUDE:-/usr/include}" \
+"${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -Isrc -I"${JSON_INCLUDE:-/usr/include}" \
     src/yuzu/theme/manifest.cpp tools/theme-manifest-harness/manifest.cpp -o "$out/test"
 "$out/test"

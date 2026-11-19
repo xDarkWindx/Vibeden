@@ -163,13 +163,13 @@ struct LayoutReader {
         case Kind::Actions:
             CheckKeys(object, {"type", "id", "grow", "items", "presentation"}, path);
             node.items = Strings(object, "items", path);
-            for (const auto& item : node.items) {
+            for (std::size_t i = 0; i < node.items.size(); ++i) {
                 static constexpr std::string_view commands[] = {
                     "open-file", "add-directory", "settings", "play", "properties",
                     "filter-favorites", "sort-title", "sort-playtime",
                 };
-                Require(std::ranges::find(commands, item) != std::end(commands), path + ".items",
-                        "Unknown command");
+                Require(std::ranges::find(commands, node.items[i]) != std::end(commands),
+                        path + ".items[" + std::to_string(i) + "]", "Unknown command");
             }
             if (object.contains("presentation")) {
                 node.presentation = Choice<Presentation>(
@@ -292,12 +292,14 @@ Style ReadStyle(const Json& object, const std::string& path) {
     }
     if (object.contains("font")) {
         style.font = String(object, "font", path);
+        Require(!style.font.empty(), path + ".font", "Expected a nonempty string");
     }
     if (const auto icons = object.find("icons"); icons != object.end()) {
         Require(icons->is_object(), path + ".icons", "Expected an object");
         for (const auto& [id, value] : icons->items()) {
             const auto where = path + ".icons." + id;
-            Require(ValidId(id) && value.is_string(), where, "Invalid icon ID or resource");
+            Require(ValidId(id) && value.is_string() && !value.get_ref<const std::string&>().empty(),
+                    where, "Invalid icon ID or resource");
             style.icons.emplace(id, value.get<std::string>());
         }
     }
@@ -359,9 +361,9 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library) {
 
 } // namespace
 
-std::expected<Manifest, Error> ParseManifest(std::string_view bytes) {
+std::variant<Manifest, Error> ParseManifest(std::string_view bytes) {
     if (bytes.size() > 1024 * 1024) {
-        return std::unexpected(Error{"$", "Manifest exceeds 1 MiB"});
+        return Error{"$", "Manifest exceeds 1 MiB"};
     }
     try {
         const auto json = Json::parse(bytes, [](int depth, Json::parse_event_t, Json&) {
@@ -384,9 +386,9 @@ std::expected<Manifest, Error> ParseManifest(std::string_view bytes) {
         Require(manifest.ui || manifest.library, "$", "Missing theme layer");
         return manifest;
     } catch (Error& problem) {
-        return std::unexpected(std::move(problem));
+        return std::move(problem);
     } catch (const Json::exception& problem) {
-        return std::unexpected(Error{"$", problem.what()});
+        return Error{"$", problem.what()};
     }
 }
 

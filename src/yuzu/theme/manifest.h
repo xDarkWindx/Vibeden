@@ -3,11 +3,11 @@
 
 #pragma once
 
-#include <expected>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace DesktopTheme {
@@ -71,7 +71,7 @@ struct Error {
     std::string message;
 };
 
-[[nodiscard]] std::expected<Manifest, Error> ParseManifest(std::string_view bytes);
+[[nodiscard]] std::variant<Manifest, Error> ParseManifest(std::string_view bytes);
 
 // A null result indicates a missing variant or a layer that inherits its base layout.
 [[nodiscard]] const Node* ResolveLayout(const Layer& layer, std::string_view variant, int width);
