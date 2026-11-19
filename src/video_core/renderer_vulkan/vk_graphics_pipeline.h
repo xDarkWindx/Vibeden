@@ -138,13 +138,17 @@ public:
         }
         return false;
     }
-    /// docs/draw-path-plan.md 29 (PD-2 E4a): reads, on E at the draw's place, the handle words this pipeline's texture side
-    /// will read through its handle word reader: every element of its plain texture and image descriptors (no buffer
-    /// source, no index program, fewer than 16 elements), the secondary bank included, from `engine`'s constant buffer
-    /// bindings, into `capture` (sealed). False when a descriptor takes a path the capture does not cover (a constant
-    /// buffer array read as a block, a buffer-backed table or record): such a draw is not posted.
-    bool CaptureHandles(const Tegra::Engines::Maxwell3D& engine, Tegra::MemoryManager& memory,
-                        VideoCommon::RenderView::HandleCapture& capture) const;
+    /// docs/draw-path-plan.md 29 (PD-2 E4a) and 31 (E4e): reads, on E at the draw's place, what this pipeline's texture side
+    /// will read of the game's memory for its handles, from `engine`'s constant buffer bindings, into `capture` (sealed):
+    /// the words of plain texture and image descriptors (the secondary bank included) and of index programs, the block of
+    /// a constant buffer array, the records' span of a buffer-backed table and the resolved record of a one-element
+    /// descriptor. Takes the buffer cache's mutex (E only) to ask whether a table's or record's bytes are GPU-modified.
+    /// Posted when everything was captured; HandleTableGpuModified when a table or record reads bytes the GPU wrote (R
+    /// must not download them: the draw is lent); HandleTables when a path cannot be captured (an array past 32-bit
+    /// offsets or over the syncpoint shim, a root or mapping the legacy path throws for, an invalid exclusion field).
+    [[nodiscard]] VideoCommon::RenderView::LendReason CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
+                                                                     Tegra::MemoryManager& memory,
+                                                                     VideoCommon::RenderView::HandleCapture& capture) const;
     bool SupportsAlphaToCoverage() const noexcept {
         return fragment_has_color0_output;
     }

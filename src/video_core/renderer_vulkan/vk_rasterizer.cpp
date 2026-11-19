@@ -956,15 +956,17 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
     // docs/draw-path-plan.md 29 (PD-2 E4a, render_thread=verify): the handle words E would capture for a posted draw, read
     // here and compared with every handle read of the texture side below (misses and differences must be 0).
     bool handles_captured = false;
+    VideoCommon::RenderView::LendReason capture_reason = VideoCommon::RenderView::LendReason::Posted;
     if (render_view && pipeline != nullptr) [[unlikely]] {
-        handles_captured = pipeline->CaptureHandles(*maxwell3d, *gpu_memory, render_view->capture);
+        capture_reason = pipeline->CaptureHandles(*maxwell3d, *gpu_memory, render_view->capture);
+        handles_captured = capture_reason == VideoCommon::RenderView::LendReason::Posted;
         if (handles_captured) {
             VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.handle_words,
                                                         render_view->capture.Size());
         }
     }
     if (render_view) [[unlikely]] {
-        ForecastDraw(indirect, false, pipeline, pipeline != nullptr && !handles_captured);
+        ForecastDraw(indirect, false, pipeline, capture_reason);
     }
     if (!pipeline) {
         // A draw withheld for an asynchronous pipeline build is not a failure of the native work.
@@ -1421,7 +1423,10 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     if (facts.pipeline_ready) {
         facts.mesh = pipeline->IsMeshPipeline();
         facts.texel_buffers = pipeline->HasTexelBuffers() || !pipeline->UsesSplitBody();
-        facts.handle_tables = !pipeline->CaptureHandles(*maxwell3d, *gpu_memory, slot.capture);
+        // E4e: before BeginPrepare and with no cache lock held (CaptureHandles takes the buffer cache's for its lookups).
+        const RV::LendReason capture = pipeline->CaptureHandles(*maxwell3d, *gpu_memory, slot.capture);
+        facts.handle_tables = capture == RV::LendReason::HandleTables;
+        facts.handle_table_gpu_modified = capture == RV::LendReason::HandleTableGpuModified;
         if (!is_indexed && maxwell3d->GetNativeMacroEngine().native_turing && pipeline_cache.IsIndirectResetShader()) {
             facts.kind = RV::DrawKind::Indirect; // TryNx2IndirectReset reads guest memory in place of the draw
         }
@@ -1720,7 +1725,7 @@ void RasterizerVulkan::AfterRenderViewDraw() {
 }
 
 void RasterizerVulkan::ForecastDraw(bool indirect, bool texture, const GraphicsPipeline* pipeline,
-                                    bool handle_tables) {
+                                    VideoCommon::RenderView::LendReason capture) {
     namespace RV = VideoCommon::RenderView;
     const auto& draw_state = maxwell3d->draw_manager.draw_state;
     RV::DrawFacts facts;
@@ -1729,7 +1734,8 @@ void RasterizerVulkan::ForecastDraw(bool indirect, bool texture, const GraphicsP
     facts.pipeline_ready = pipeline != nullptr;
     facts.mesh = pipeline != nullptr && pipeline->IsMeshPipeline();
     facts.texel_buffers = pipeline != nullptr && pipeline->HasTexelBuffers();
-    facts.handle_tables = handle_tables;
+    facts.handle_tables = capture == RV::LendReason::HandleTables;
+    facts.handle_table_gpu_modified = capture == RV::LendReason::HandleTableGpuModified;
     facts.condition = !maxwell3d->ShouldExecute() || maxwell3d->HostConditionalRendering();
     facts.transform_feedback = maxwell3d->regs.transform_feedback_enabled != 0;
     facts.diagnostic = diag_skip != VideoCommon::DiagSkip::Mode::Off ||
@@ -1898,7 +1904,7 @@ void RasterizerVulkan::DrawTexture() {
         CheckRenderOwner(true);
     }
     if (render_view) [[unlikely]] {
-        ForecastDraw(false, true, nullptr, false);
+        ForecastDraw(false, true, nullptr, VideoCommon::RenderView::LendReason::Posted);
     }
     SCOPE_EXIT {
         gpu.TickWork();

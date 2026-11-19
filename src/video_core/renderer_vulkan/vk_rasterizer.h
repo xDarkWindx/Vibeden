@@ -223,7 +223,9 @@ private:
     void ApplyRenderView();
     void AfterRenderViewDraw();
     /// render_thread=verify, R in the draw body: the E4 forecast of this draw (render_view.h ClassifyKind), counted.
-    void ForecastDraw(bool indirect, bool texture, const GraphicsPipeline* pipeline, bool handle_tables);
+    /// `capture`: CaptureHandles' answer for the draw (Posted when nothing was refused, or no pipeline).
+    void ForecastDraw(bool indirect, bool texture, const GraphicsPipeline* pipeline,
+                      VideoCommon::RenderView::LendReason capture);
     /// docs/draw-path-plan.md 29 (PD-2 E4c, render_thread=on): the engine the render thread's code reads (the bound
     /// channel's view engine; the bound engine with any other mode).
     [[nodiscard]] Tegra::Engines::Maxwell3D* RenderEngine() const noexcept;

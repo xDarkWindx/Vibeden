@@ -26,6 +26,7 @@
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/draw_split.h"
+#include "video_core/render_thread.h"
 #include "shader_recompiler/index_program.h"
 #include "video_core/texture_cache/cbuf_array_read.h"
 #include "video_core/texture_cache/buffer_texture_record.h"
@@ -89,16 +90,22 @@ void NoteHandleTableBytes(GPUVAddr base, std::span<const u8> bytes) {
 /// draw order, each covering table->element_tics.size() views and samplers from its first ones.
 /// docs/draw-path-plan.md 29 (PD-2 E4a): a handle read of a draw whose words E captured: counted per result (a miss and a
 /// difference are the alarms of the "Render thread" line).
-template <class ReadMemory>
-u32 ReadCapturedHandle(const VideoCommon::RenderView::ActiveCapture& active, GPUVAddr address, ReadMemory&& read_memory) {
+/// docs/draw-path-plan.md 29 and 31 (PD-2 E4a, E4e): a miss and a difference are the alarms of the "Render thread" line.
+void CountCaptureResult(VideoCommon::RenderView::CaptureResult result) {
     namespace RV = VideoCommon::RenderView;
-    RV::CaptureResult result{};
-    const u32 word = RV::CaptureLookup(*active.capture, active.use, address, read_memory, result);
     if (result == RV::CaptureResult::Miss) [[unlikely]] {
         RV::CheckCounters::Add(RV::checks.handle_misses, 1);
     } else if (result == RV::CaptureResult::Differs) [[unlikely]] {
         RV::CheckCounters::Add(RV::checks.handle_diffs, 1);
     }
+}
+
+template <class ReadMemory>
+u32 ReadCapturedHandle(const VideoCommon::RenderView::ActiveCapture& active, GPUVAddr address, ReadMemory&& read_memory) {
+    namespace RV = VideoCommon::RenderView;
+    RV::CaptureResult result{};
+    const u32 word = RV::CaptureLookup(*active.capture, active.use, address, read_memory, result);
+    CountCaptureResult(result);
     return word;
 }
 
@@ -523,9 +530,39 @@ void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
     transitions.push_back(transition);
 }
 
-bool GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine, Tegra::MemoryManager& memory,
-                                      VideoCommon::RenderView::HandleCapture& capture) const {
+VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
+                                                                     Tegra::MemoryManager& memory,
+                                                                     VideoCommon::RenderView::HandleCapture& capture) const {
+    namespace RV = VideoCommon::RenderView;
     capture.Clear();
+    const auto& regs{engine.regs};
+    const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
+    // docs/draw-path-plan.md 31 (PD-2 E4e): whether the bytes of [address, address + size) were written by the GPU, walked by
+    // device range as the legacy download walks them; false when a range is not mapped in order (the legacy path throws or
+    // resolves the record as unmapped: such a draw is lent or keeps that outcome). Asked under the buffer cache's mutex,
+    // held only for the walk (page table lookups and IsRegionGpuModified, which downloads nothing and never waits for the
+    // render thread: PD2-E4-B2). R never takes this mutex.
+    const auto gpu_modified = [&](GPUVAddr address, u64 size, bool& modified) {
+        std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark;
+        GPUVAddr expected = address;
+        for (const auto& [range_address, range_size] : memory.GetSubmappedRange(address, size)) {
+            const auto device_address = memory.GpuToCpuAddress(range_address);
+            if (range_address != expected || !range_size || !device_address) {
+                return false;
+            }
+            modified = modified || buffer_cache.IsRegionGpuModified(*device_address, range_size);
+            expected += range_size;
+        }
+        return expected == address + size;
+    };
+    // A table or record over GPU-written bytes is lent with its own reason; a path the capture cannot take wins over it
+    // (the draw could not be posted even with the bytes clean).
+    bool any_gpu_modified = false;
+    const auto refuse = [&] {
+        capture.Clear();
+        return RV::LendReason::HandleTables;
+    };
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         const Shader::Info& info{stage_infos[stage]};
         const auto& cbufs{engine.state.shader_stages[stage].const_buffers};
@@ -542,10 +579,129 @@ bool GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine, T
             const GPUVAddr address{cbufs[bank].address + offset};
             capture.Add(address, memory.Read<u32>(address));
         };
-        for (const auto& desc : info.texture_descriptors) {
-            if (desc.buffer_source.enabled || desc.index_program != ~0U || desc.count >= 16) {
-                capture.Clear();
-                return false;
+        const auto bound = [&](u32 bank) { return bank < cbufs.size() && cbufs[bank].enabled; };
+        for (size_t desc_index = 0; desc_index < info.texture_descriptors.size(); ++desc_index) {
+            const auto& desc = info.texture_descriptors[desc_index];
+            const u32 desc_key = RV::DescriptorKey(stage, desc_index);
+            if (desc.index_program != ~0U) {
+                // ConfigureSplitImpl's single_record on E's memory: the index program over the bound words (captured as
+                // words, so that verify compares them too), the root, and the record made available only if clean.
+                using WordSource = VideoCommon::IndexWordSource;
+                const auto program{std::span<const u32>(info.index_programs.at(desc.index_program))};
+                RV::RecordCapture resolved;
+                WordSource unbound_source{WordSource::Bound};
+                const auto index{Shader::EvaluateIndexProgram(program, [&](u32 bank, u32 offset) -> u32 {
+                    const WordSource source = bank < cbufs.size()
+                                                  ? VideoCommon::ClassifyIndexWord(cbufs[bank].enabled, cbufs[bank].size, offset)
+                                                  : WordSource::NotBound;
+                    if (source != WordSource::Bound) {
+                        if (!resolved.unbound) {
+                            resolved.unbound_bank = bank;
+                            unbound_source = source;
+                        }
+                        resolved.unbound = true;
+                        return 0U;
+                    }
+                    const GPUVAddr address{cbufs[bank].address + offset};
+                    const u32 word = memory.Read<u32>(address);
+                    capture.Add(address, word);
+                    return word;
+                })};
+                u64 base{}, size{};
+                if (bound(desc.cbuf_index)) {
+                    const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                    base = memory.Read<u64>(root);
+                    size = memory.Read<u64>(root + 8);
+                }
+                bool modified = false;
+                const auto record{VideoCommon::ResolveSingleRecord(
+                    index, desc.buffer_source, base, size, regs.tex_header.limit, regs.tex_sampler.limit,
+                    [&](GPUVAddr address, u64 bytes) -> bool {
+                        return memory.IsFullyMappedRange(address, bytes) && gpu_modified(address, bytes, modified);
+                    },
+                    [&](GPUVAddr address) -> u32 { return memory.Read<u32>(address); },
+                    [&](u32 raw) { return TexturePair(raw, via_header_index); })};
+                if (record.outcome == VideoCommon::SingleRecordOutcome::InvalidExclusion) {
+                    return refuse(); // the legacy path throws
+                }
+                if (modified) {
+                    any_gpu_modified = true;
+                    continue;
+                }
+                RV::RecordCapture& captured = capture.AddRecord(desc_key);
+                captured = resolved;
+                captured.key = desc_key;
+                captured.outcome = static_cast<std::uint8_t>(record.outcome);
+                captured.tic = record.tic;
+                captured.tsc = record.tsc;
+                captured.unbound_source = static_cast<std::uint8_t>(unbound_source);
+                captured.has_index = index.has_value();
+                captured.index = index.value_or(0);
+                captured.base = base;
+                captured.size = size;
+                continue;
+            }
+            if (!desc.buffer_source.enabled && desc.count >= 16) {
+                // ConfigureSplitImpl's cbuf_handles: the same limits, then the block of words.
+                if (!bound(desc.cbuf_index) || (desc.has_secondary && !bound(desc.secondary_cbuf_index))) {
+                    return refuse();
+                }
+                const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
+                const GPUVAddr primary = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                const GPUVAddr secondary =
+                    desc.has_secondary ? cbufs[desc.secondary_cbuf_index].address + desc.secondary_cbuf_offset : 0;
+                const u64 last_offset = u64{desc.cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
+                const u64 last_secondary = u64{desc.secondary_cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
+                if (last_offset > 0xffffffffull || (desc.has_secondary && last_secondary > 0xffffffffull) ||
+                    memory.OverlapsSyncpointShim(primary, span) ||
+                    (desc.has_secondary && memory.OverlapsSyncpointShim(secondary, span))) {
+                    return refuse();
+                }
+                RV::BlockCapture& block = capture.AddBlock(desc_key);
+                block.bytes.resize(desc.has_secondary ? span * 2 : span);
+                const auto read_from = [&](GPUVAddr base) {
+                    return [&, base](u64, u8* dst, u64 bytes) { memory.ReadBlockUnsafe(base, dst, bytes); };
+                };
+                block.past_bound_bytes = VideoCommon::CbufArrayRead::ReadBlock(
+                    std::span(block.bytes.data(), span), desc.cbuf_offset, cbufs[desc.cbuf_index].size, read_from(primary));
+                if (desc.has_secondary) {
+                    block.past_bound_bytes += VideoCommon::CbufArrayRead::ReadBlock(
+                        std::span(block.bytes.data() + span, span), desc.secondary_cbuf_offset,
+                        cbufs[desc.secondary_cbuf_index].size, read_from(secondary));
+                }
+                continue;
+            }
+            if (desc.buffer_source.enabled && desc.count > 0) {
+                // ConfigureSplitImpl's table_base, download_table and prepare_buffer_table: what the legacy path would
+                // throw for is lent; bytes the GPU wrote are lent (R must not download them); clean ones are read here.
+                if (!bound(desc.cbuf_index)) {
+                    return refuse();
+                }
+                const auto& source = desc.buffer_source;
+                const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                const GPUVAddr base = memory.Read<u64>(root);
+                if (memory.Read<u64>(root + 8) != source.size || !base || base + source.size < base ||
+                    !memory.IsFullyMappedRange(base, source.size)) {
+                    return refuse();
+                }
+                bool modified = false;
+                if (!gpu_modified(base, source.size, modified)) {
+                    return refuse();
+                }
+                if (modified) {
+                    any_gpu_modified = true;
+                    continue;
+                }
+                const u64 span = (std::min)(u64{source.size},
+                                            u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8);
+                RV::BlockCapture& block = capture.AddBlock(desc_key);
+                block.base = base;
+                block.bytes.resize(span);
+                memory.ReadBlockUnsafe(base, block.bytes.data(), span);
+                continue;
+            }
+            if (desc.buffer_source.enabled) {
+                return refuse(); // no element: the legacy body asserts on such a descriptor
             }
             for (u32 index = 0; index < desc.count; ++index) {
                 add(desc.cbuf_index, desc.cbuf_offset, desc.size_shift, index);
@@ -560,8 +716,12 @@ bool GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine, T
             }
         }
     }
+    if (any_gpu_modified) {
+        capture.Clear();
+        return RV::LendReason::HandleTableGpuModified;
+    }
     capture.Seal();
-    return true;
+    return RV::LendReason::Posted;
 }
 
 template <typename Spec>
@@ -1708,11 +1868,16 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // (index 0) and the handle records are read with one block read instead of per element.
     GPUVAddr buffer_texture_base{};
     auto& buffer_texture_bytes = scratch.buffer_texture_bytes;
+    // docs/draw-path-plan.md 31 (PD-2 E4e): the bytes are E's capture (a posted draw): a word past them is read ahead of E.
+    bool buffer_texture_captured{};
     const auto read_buffer_texture_word{[&](u64 offset) {
         if (offset + sizeof(u32) <= buffer_texture_bytes.size()) {
             u32 word;
             std::memcpy(&word, buffer_texture_bytes.data() + offset, sizeof(word));
             return word;
+        }
+        if (buffer_texture_captured) [[unlikely]] {
+            CountCaptureResult(VideoCommon::RenderView::CaptureResult::Miss);
         }
         return gpu_memory->Read<u32>(buffer_texture_base + offset);
     }};
@@ -1765,6 +1930,27 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     const auto texture_stage{[&](size_t stage, bool pre_step) LAMBDA_FORCEINLINE {
         const Shader::Info& info{stage_infos[stage]};
         const auto& cbufs{engine->state.shader_stages[stage].const_buffers};
+        // docs/draw-path-plan.md 31 (PD-2 E4e): what E captured for a table, an array or a record of this stage (CaptureHandles,
+        // same key). Posted (Read): used in place of memory; a table or record not captured is a miss that throws (R never
+        // downloads: the draw is not drawn, counted and logged). Verify (Compare): memory is read and compared with it.
+        namespace RV = VideoCommon::RenderView;
+        const RV::ActiveCapture& active = RV::active_capture;
+        const bool reading_capture = active.capture != nullptr && active.use == RV::CaptureUse::Read;
+        const auto key_of{[&](const Shader::TextureDescriptor& desc) {
+            return RV::DescriptorKey(stage, static_cast<size_t>(&desc - info.texture_descriptors.data()));
+        }};
+        const auto captured_block{[&](const Shader::TextureDescriptor& desc) -> const RV::BlockCapture* {
+            return active.capture != nullptr ? active.capture->FindBlock(key_of(desc)) : nullptr;
+        }};
+        const auto captured_record{[&](const Shader::TextureDescriptor& desc) -> const RV::RecordCapture* {
+            return active.capture != nullptr ? active.capture->FindRecord(key_of(desc)) : nullptr;
+        }};
+        const auto require_captured{[&](const void* captured) {
+            if (captured == nullptr) [[unlikely]] {
+                CountCaptureResult(RV::CaptureResult::Miss);
+                throw Shader::RuntimeError("Posted draw without the captured handle table or record");
+            }
+        }};
         // Buffer-backed texture array, pre-step part: validates the root, the size and the mapping and returns the base of
         // the table (the legacy prepare_buffer_table did this first, before its download).
         const auto table_base{[&](const Shader::TextureDescriptor& desc) -> GPUVAddr {
@@ -1805,10 +1991,21 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         const auto prepare_buffer_table{[&](const Shader::TextureDescriptor& desc, GPUVAddr base) {
             const auto& source = desc.buffer_source;
             buffer_texture_base = base;
+            buffer_texture_captured = false;
             const u64 span = (std::min)(u64{source.size},
                 u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8);
-            buffer_texture_bytes.resize(span);
-            gpu_memory->ReadBlockUnsafe(base, buffer_texture_bytes.data(), span);
+            const RV::BlockCapture* const captured = captured_block(desc);
+            if (reading_capture) {
+                require_captured(captured);
+                buffer_texture_bytes.assign(captured->bytes.begin(), captured->bytes.end());
+                buffer_texture_captured = true;
+            } else {
+                buffer_texture_bytes.resize(span);
+                gpu_memory->ReadBlockUnsafe(base, buffer_texture_bytes.data(), span);
+                if (active.capture != nullptr) [[unlikely]] {
+                    CountCaptureResult(RV::CompareBlock(captured, base, 0, buffer_texture_bytes));
+                }
+            }
             if (VideoCommon::BackStats::Enabled() && !VideoCommon::DrawSideWorker::OnHelper()) { // draw_thread is the back's
                 NoteHandleTableBytes(base, buffer_texture_bytes);
             }
@@ -1931,56 +2128,88 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             const auto count_case{[&](std::atomic<u64>& counter) {
                 if (BackStats::Enabled()) BackStats::Add(counter, 1);
             }};
-            const auto program{std::span<const u32>(info.index_programs.at(desc.index_program))};
             // A word of a buffer that is not bound, or past the size the buffer is bound with, reads zero and is said below:
             // the game's memory at that address is not what the shader reads there (S13c-B4, S13.35).
             using WordSource = VideoCommon::IndexWordSource;
             bool unbound{};
             u32 unbound_bank{};
             WordSource unbound_source{WordSource::Bound};
-            const auto index{Shader::EvaluateIndexProgram(program, [&](u32 bank, u32 offset) -> u32 {
-                const WordSource source = bank < cbufs.size()
-                                              ? VideoCommon::ClassifyIndexWord(cbufs[bank].enabled, cbufs[bank].size, offset)
-                                              : WordSource::NotBound;
-                if (source != WordSource::Bound) {
-                    if (!unbound) {
-                        unbound_bank = bank;
-                        unbound_source = source;
-                    }
-                    unbound = true;
-                    return 0U;
-                }
-                return read_handle_word(cbufs[bank].address + offset);
-            })};
-            if (unbound) count_case(BackStats::shared.single_record_cbuf_unbound);
+            std::optional<u32> index;
             u64 base{}, size{};
-            if (desc.cbuf_index < cbufs.size() && cbufs[desc.cbuf_index].enabled) {
-                const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
-                base = gpu_memory->Read<u64>(root);
-                size = gpu_memory->Read<u64>(root + 8);
-            }
-            const auto record{VideoCommon::ResolveSingleRecord(
-                index, desc.buffer_source, base, size, regs.tex_header.limit, regs.tex_sampler.limit,
-                [&](GPUVAddr address, u64 bytes) -> bool {
-                    if (!gpu_memory->IsFullyMappedRange(address, bytes)) return false;
-                    GPUVAddr expected = address;
-                    for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(address, bytes)) {
-                        const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
-                        if (range_address != expected || !range_size || !device_address) return false;
-                        const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
-                        buffer_cache.DownloadMemory(*device_address, range_size);
-                        if (download_start != 0) {
-                            auto& draw_stats = BackStats::draw_thread;
-                            ++draw_stats.table_downloads;
-                            draw_stats.table_download_ticks += BackStats::Stamp() - download_start;
-                            draw_stats.table_draws_since_compute += draw_stats.draw_serial - draw_stats.last_compute_serial;
+            VideoCommon::SingleRecord record{};
+            const RV::RecordCapture* const captured = captured_record(desc);
+            if (reading_capture) {
+                // E4e: the record E resolved at the draw's place (clean bytes, nothing to download); the counters and the
+                // log lines below are R's, as for a record resolved here.
+                require_captured(captured);
+                unbound = captured->unbound;
+                unbound_bank = captured->unbound_bank;
+                unbound_source = static_cast<WordSource>(captured->unbound_source);
+                if (captured->has_index) {
+                    index = captured->index;
+                }
+                base = captured->base;
+                size = captured->size;
+                record = {static_cast<Outcome>(captured->outcome), captured->tic, captured->tsc};
+            } else {
+                const auto program{std::span<const u32>(info.index_programs.at(desc.index_program))};
+                index = Shader::EvaluateIndexProgram(program, [&](u32 bank, u32 offset) -> u32 {
+                    const WordSource source = bank < cbufs.size()
+                                                  ? VideoCommon::ClassifyIndexWord(cbufs[bank].enabled, cbufs[bank].size, offset)
+                                                  : WordSource::NotBound;
+                    if (source != WordSource::Bound) {
+                        if (!unbound) {
+                            unbound_bank = bank;
+                            unbound_source = source;
                         }
-                        expected += range_size;
+                        unbound = true;
+                        return 0U;
                     }
-                    return expected == address + bytes;
-                },
-                [&](GPUVAddr address) -> u32 { return gpu_memory->Read<u32>(address); },
-                [&](u32 raw) { return TexturePair(raw, via_header_index); })};
+                    return read_handle_word(cbufs[bank].address + offset);
+                });
+                if (desc.cbuf_index < cbufs.size() && cbufs[desc.cbuf_index].enabled) {
+                    const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                    base = gpu_memory->Read<u64>(root);
+                    size = gpu_memory->Read<u64>(root + 8);
+                }
+                record = VideoCommon::ResolveSingleRecord(
+                    index, desc.buffer_source, base, size, regs.tex_header.limit, regs.tex_sampler.limit,
+                    [&](GPUVAddr address, u64 bytes) -> bool {
+                        if (!gpu_memory->IsFullyMappedRange(address, bytes)) return false;
+                        GPUVAddr expected = address;
+                        for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(address, bytes)) {
+                            const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
+                            if (range_address != expected || !range_size || !device_address) return false;
+                            const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+                            buffer_cache.DownloadMemory(*device_address, range_size);
+                            if (download_start != 0) {
+                                auto& draw_stats = BackStats::draw_thread;
+                                ++draw_stats.table_downloads;
+                                draw_stats.table_download_ticks += BackStats::Stamp() - download_start;
+                                draw_stats.table_draws_since_compute += draw_stats.draw_serial - draw_stats.last_compute_serial;
+                            }
+                            expected += range_size;
+                        }
+                        return expected == address + bytes;
+                    },
+                    [&](GPUVAddr address) -> u32 { return gpu_memory->Read<u32>(address); },
+                    [&](u32 raw) { return TexturePair(raw, via_header_index); });
+                if (active.capture != nullptr) [[unlikely]] {
+                    RV::RecordCapture resolved;
+                    resolved.outcome = static_cast<std::uint8_t>(record.outcome);
+                    resolved.tic = record.tic;
+                    resolved.tsc = record.tsc;
+                    resolved.unbound = unbound;
+                    resolved.unbound_bank = unbound ? unbound_bank : 0;
+                    resolved.unbound_source = static_cast<std::uint8_t>(unbound_source);
+                    resolved.has_index = index.has_value();
+                    resolved.index = index.value_or(0);
+                    resolved.base = base;
+                    resolved.size = size;
+                    CountCaptureResult(RV::CompareRecord(captured, resolved));
+                }
+            }
+            if (unbound) count_case(BackStats::shared.single_record_cbuf_unbound);
             // The limited log lines (one counter per case; the draw thread is the only one here).
             static VideoCommon::SingleRecordWarnings warnings;
             // A constant buffer word of the index that is not there read zero: said whatever the record resolved to and whether
@@ -2103,33 +2332,47 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         const auto cbuf_handles{[&](const Shader::TextureDescriptor& desc) -> const BufferTextureHandles* {
             ASSERT(cbufs[desc.cbuf_index].enabled);
             const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
-            const GPUVAddr primary = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
-            GPUVAddr secondary{};
-            if (desc.has_secondary) {
-                ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
-                secondary = cbufs[desc.secondary_cbuf_index].address + desc.secondary_cbuf_offset;
-            }
-            // read_handle computes offsets in 32 bits; keep to arrays where that cannot wrap, and away
-            // from the syncpoint shim (Read<u32> serves it from the syncpoint manager).
-            const u64 last_offset = u64{desc.cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
-            const u64 last_secondary = u64{desc.secondary_cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
-            if (last_offset > 0xffffffffull || (desc.has_secondary && last_secondary > 0xffffffffull) ||
-                gpu_memory->OverlapsSyncpointShim(primary, span) ||
-                (desc.has_secondary && gpu_memory->OverlapsSyncpointShim(secondary, span))) {
-                return nullptr;
-            }
-            // S18 D1: only the bytes inside the bound constant buffer are read; the rest of the array reads as 0, as the
-            // hardware's out-of-range constant read gives (an array of 1024 elements over a smaller buffer, the FE).
-            cbuf_words.resize(desc.has_secondary ? span * 2 : span);
-            const auto read_from = [&](GPUVAddr base) {
-                return [&, base](u64, u8* dst, u64 bytes) { gpu_memory->ReadBlockUnsafe(base, dst, bytes); };
-            };
-            u64 past_bound = VideoCommon::CbufArrayRead::ReadBlock(std::span(cbuf_words.data(), span), desc.cbuf_offset,
+            const RV::BlockCapture* const captured = captured_block(desc);
+            u64 past_bound{};
+            if (reading_capture && captured != nullptr) {
+                // E4e: E read the block at the draw's place, with the limits below checked there.
+                cbuf_words.assign(captured->bytes.begin(), captured->bytes.end());
+                past_bound = captured->past_bound_bytes;
+            } else {
+                if (reading_capture) [[unlikely]] {
+                    CountCaptureResult(RV::CaptureResult::Miss); // read below from memory, ahead of E (declared, counted)
+                }
+                const GPUVAddr primary = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                GPUVAddr secondary{};
+                if (desc.has_secondary) {
+                    ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
+                    secondary = cbufs[desc.secondary_cbuf_index].address + desc.secondary_cbuf_offset;
+                }
+                // read_handle computes offsets in 32 bits; keep to arrays where that cannot wrap, and away
+                // from the syncpoint shim (Read<u32> serves it from the syncpoint manager).
+                const u64 last_offset = u64{desc.cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
+                const u64 last_secondary = u64{desc.secondary_cbuf_offset} + (u64{desc.count - 1} << desc.size_shift);
+                if (last_offset > 0xffffffffull || (desc.has_secondary && last_secondary > 0xffffffffull) ||
+                    gpu_memory->OverlapsSyncpointShim(primary, span) ||
+                    (desc.has_secondary && gpu_memory->OverlapsSyncpointShim(secondary, span))) {
+                    return nullptr;
+                }
+                // S18 D1: only the bytes inside the bound constant buffer are read; the rest of the array reads as 0, as the
+                // hardware's out-of-range constant read gives (an array of 1024 elements over a smaller buffer, the FE).
+                cbuf_words.resize(desc.has_secondary ? span * 2 : span);
+                const auto read_from = [&](GPUVAddr base) {
+                    return [&, base](u64, u8* dst, u64 bytes) { gpu_memory->ReadBlockUnsafe(base, dst, bytes); };
+                };
+                past_bound = VideoCommon::CbufArrayRead::ReadBlock(std::span(cbuf_words.data(), span), desc.cbuf_offset,
                                                                    cbufs[desc.cbuf_index].size, read_from(primary));
-            if (desc.has_secondary) {
-                past_bound += VideoCommon::CbufArrayRead::ReadBlock(std::span(cbuf_words.data() + span, span),
-                                                                    desc.secondary_cbuf_offset,
-                                                                    cbufs[desc.secondary_cbuf_index].size, read_from(secondary));
+                if (desc.has_secondary) {
+                    past_bound += VideoCommon::CbufArrayRead::ReadBlock(std::span(cbuf_words.data() + span, span),
+                                                                        desc.secondary_cbuf_offset,
+                                                                        cbufs[desc.secondary_cbuf_index].size, read_from(secondary));
+                }
+                if (active.capture != nullptr && !reading_capture) [[unlikely]] {
+                    CountCaptureResult(RV::CompareBlock(captured, 0, past_bound, cbuf_words));
+                }
             }
             if (stats) {
                 compact_stats.cbuf_past_bound_bytes += past_bound;
@@ -2202,6 +2445,13 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                     pre_steps.push_back({&single_record(desc), 0});
                     break;
                 case Kind::Table: {
+                    if (reading_capture) {
+                        // E4e: E validated the root and found the table clean: nothing to download, the base is E's.
+                        const RV::BlockCapture* const captured = captured_block(desc);
+                        require_captured(captured);
+                        pre_steps.push_back({nullptr, captured->base});
+                        break;
+                    }
                     const GPUVAddr base = table_base(desc);
                     download_table(desc, base);
                     pre_steps.push_back({nullptr, base});
