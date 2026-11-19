@@ -13,6 +13,10 @@ if ((ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHIT
     add_library(dynarmic::dynarmic ALIAS dynarmic)
 endif()
 
+# PGO flags (empty unless VIBEDEN_PGO is set). Included after dynarmic is added on purpose: the flags below are
+# directory-scoped, so dynarmic and the externals keep the normal build.
+include(VibedenPgo)
+
 # CMake seems to only define _DEBUG on Windows
 set_property(DIRECTORY APPEND PROPERTY
     COMPILE_DEFINITIONS $<$<CONFIG:Debug>:_DEBUG> $<$<NOT:$<CONFIG:Debug>>:NDEBUG>)
@@ -146,6 +150,12 @@ if (MSVC AND NOT CXX_CLANG)
 
     set(CMAKE_EXE_LINKER_FLAGS_DEBUG   "/DEBUG /MANIFEST:NO" CACHE STRING "" FORCE)
     set(CMAKE_EXE_LINKER_FLAGS_RELEASE "/DEBUG /MANIFEST:NO /INCREMENTAL:NO /OPT:REF,ICF" CACHE STRING "" FORCE)
+
+    if (VIBEDEN_PGO_COMPILE_OPTIONS)
+        add_compile_options(${VIBEDEN_PGO_COMPILE_OPTIONS})
+        set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} ${VIBEDEN_PGO_EXE_LINK_FLAGS}" CACHE STRING "" FORCE)
+        set(CMAKE_STATIC_LINKER_FLAGS "${CMAKE_STATIC_LINKER_FLAGS} ${VIBEDEN_PGO_LIB_LINK_FLAGS}")
+    endif()
 else()
     if (NOT MSVC)
         add_compile_options(
