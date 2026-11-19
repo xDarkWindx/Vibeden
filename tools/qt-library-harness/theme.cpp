@@ -21,6 +21,7 @@
 #include <QFontDatabase>
 #include <QLabel>
 #include <QDialog>
+#include <QTranslator>
 #include <QKeyEvent>
 #include <QPushButton>
 #include <QStyle>
@@ -1393,6 +1394,115 @@ void ExerciseScaleFactor() {
     CHECK(f.base.window.width() == 500);
 }
 
+// A translator that only knows two sentences, enough to follow a language change through the theme.
+class TestTranslator : public QTranslator {
+public:
+    QString translate(const char* context, const char* source, const char*, int) const override {
+        if (std::string_view(context) == "GameList" && std::string_view(source) == "Play") {
+            return QStringLiteral("Jogar");
+        }
+        if (std::string_view(context) == "DesktopTheme" && std::string_view(source) == "Actions") {
+            return QStringLiteral("A\u00e7\u00f5es");
+        }
+        if (std::string_view(context) == "DesktopTheme" && std::string_view(source) == "Menu") {
+            return QStringLiteral("Menu\u00e9");
+        }
+        return {};
+    }
+    bool isEmpty() const override {
+        return false;
+    }
+};
+
+// 3c item 4: a language change gives the buttons the translated names, keeps the theme's icons and the
+// selection, and does not rebuild the collection.
+void ExerciseThemeTranslation() {
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    QImage blue(8, 8, QImage::Format_ARGB32);
+    blue.fill(Qt::blue);
+    const QString icon_file = temp.path() + QStringLiteral("/blue.png");
+    CHECK(blue.save(icon_file, "PNG"));
+
+    ThemeFixture f;
+    const auto theme = ParseOrDie({{"formatVersion", 1}, {"id", "words"}, {"name", "Words"},
+        {"ui", {{"style", {{"icons", {{"play", "icons/play.png"}}}}},
+                {"layout", {{"type", "column"}, {"children", Json::array({
+                    {{"id", "bar"}, {"type", "actions"}, {"items", Json::array({"play", "open-file"})},
+                     {"presentation", "iconButtons"}},
+                    {{"id", "menu"}, {"type", "actions"}, {"items", Json::array({"play"})},
+                     {"presentation", "menu"}},
+                    {{"type", "libraryHost"}}})}}}}}});
+    f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), theme},
+                        {{"words", {{"$.ui.style.icons.play", std::filesystem::path(icon_file.toStdString())}}}});
+    CHECK(!f.host->Apply({"words", "", "classic", ""}, 900, 900));
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QApplication::processEvents();
+    auto* list = f.base.list.get();
+    auto* grid = list->findChild<GameGrid*>();
+    CHECK(grid != nullptr);
+    grid->setCurrentIndex(grid->model()->index(0, 0));
+    const auto selected = [&] {
+        return list->findChild<GameGrid*>()->currentIndex().data(GameListItemPath::ProgramIdRole).toULongLong();
+    };
+    const auto bar_buttons = [&] {
+        QList<QToolButton*> result;
+        for (auto* b : f.Buttons()) {
+            if (!b->menu()) {
+                result.push_back(b);
+            }
+        }
+        return result;
+    };
+    const auto menu_button = [&] {
+        for (auto* b : f.Buttons()) {
+            if (b->menu()) {
+                return b;
+            }
+        }
+        return static_cast<QToolButton*>(nullptr);
+    };
+    CHECK(bar_buttons().size() == 2 && bar_buttons()[0]->accessibleName() == QStringLiteral("Play"));
+    CHECK(menu_button()->accessibleName() == QStringLiteral("Actions"));
+    const int built = f.host->AppliedCount();
+    const void* collection = list->CollectionPart();
+    const void* grid_before = grid;
+
+    TestTranslator translator;
+    QCoreApplication::installTranslator(&translator);
+    QTest::qWait(50);
+    CHECK(f.host->AppliedCount() == built + 1); // rebuilt once for the language change
+    CHECK(bar_buttons()[0]->accessibleName() == QStringLiteral("Jogar") &&
+          bar_buttons()[0]->toolTip() == QStringLiteral("Jogar"));
+    CHECK(menu_button()->accessibleName() == QStringLiteral("A\u00e7\u00f5es") &&
+          menu_button()->text() == QStringLiteral("Menu\u00e9"));
+    // The theme's icon is still on the translated button, the selection is the same, and the collection
+    // is the very same object (no rebuild of the view, so no rescan either).
+    CHECK(PixelName(bar_buttons()[0]->icon()) == QStringLiteral("#0000ff"));
+    CHECK(selected() == kProgram && list->CollectionPart() == collection &&
+          list->findChild<GameGrid*>() == grid_before);
+
+    // A change of the action's own text (without a rebuild) reaches the accessible name too.
+    f.registry.Resolve("open-file")->setText(QStringLiteral("&Abrir arquivo"));
+    CHECK(bar_buttons()[1]->accessibleName() == QStringLiteral("Abrir arquivo"));
+    CHECK(bar_buttons()[1]->toolTip() == QStringLiteral("Abrir arquivo")); // the tooltip follows the action
+
+    // Several language events in one go rebuild once.
+    const int before_burst = f.host->AppliedCount();
+    for (int i = 0; i < 3; ++i) {
+        QEvent change(QEvent::LanguageChange);
+        QCoreApplication::sendEvent(&f.base.window, &change);
+    }
+    QTest::qWait(50);
+    CHECK(f.host->AppliedCount() == before_burst + 1);
+
+    QCoreApplication::removeTranslator(&translator);
+    QTest::qWait(50);
+    CHECK(bar_buttons()[0]->accessibleName() == QStringLiteral("Play"));
+    CHECK(menu_button()->accessibleName() == QStringLiteral("Actions"));
+    CHECK(selected() == kProgram && PixelName(bar_buttons()[0]->icon()) == QStringLiteral("#0000ff"));
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -1413,4 +1523,5 @@ void ExerciseTheme() {
     ExerciseControllerRouter();
     ExerciseThemePreview();
     ExerciseScaleFactor();
+    ExerciseThemeTranslation();
 }

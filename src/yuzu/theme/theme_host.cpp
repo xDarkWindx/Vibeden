@@ -181,7 +181,27 @@ bool ThemeHost::Commit() {
     return true;
 }
 
+void ThemeHost::Reapply() {
+    if (applied_ui_node == nullptr) {
+        return;
+    }
+    const auto width = HostWidget()->width();
+    if (const auto problem = Apply(current, width, width)) {
+        LOG_ERROR(Frontend, "Theme '{}' not reapplied: {} {}", problem->package, problem->json_path,
+                  problem->message);
+    }
+}
+
 bool ThemeHost::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::LanguageChange && watched == ui_layout.parentWidget() &&
+        !reapply_queued) {
+        // Every widget gets the event; the actions are retranslated by then, so rebuild from the loop.
+        reapply_queued = true;
+        QTimer::singleShot(0, this, [this] {
+            reapply_queued = false;
+            Reapply();
+        });
+    }
     if (event->type() == QEvent::Resize && watched == ui_layout.parentWidget()) {
         OnWidthChanged(ui_layout.parentWidget()->width());
     }

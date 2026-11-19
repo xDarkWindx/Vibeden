@@ -82,6 +82,10 @@ public:
     void Cancel();
     bool Commit();
 
+    // Builds the current choice again with the objects it already has (the collection, its selection
+    // and the search text stay): a language change does this so labels and names are the new ones.
+    void Reapply();
+
     // How many compositions were built (a change of width across a breakpoint builds a new one).
     [[nodiscard]] int AppliedCount() const {
         return applied_count;
@@ -109,6 +113,7 @@ private:
     ThemeChoice current;
     QPointer<QWidget> ui_root;
     bool applying = false;
+    bool reapply_queued = false;
     int applied_count = 0;
     bool preview_active = false;
     ThemeChoice preview_previous;

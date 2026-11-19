@@ -198,6 +198,11 @@ private:
                 }
             }
             button->setAccessibleName(action->text().remove(QLatin1Char('&')));
+            // The accessible name comes from the action, so a retranslation (which changes the action's
+            // text) carries over to it; the tooltip already follows the action by itself.
+            QObject::connect(action, &QAction::changed, button, [button, action] {
+                button->setAccessibleName(action->text().remove(QLatin1Char('&')));
+            });
             layout->addWidget(button);
         }
         return holder;
