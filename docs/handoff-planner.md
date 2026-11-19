@@ -3,22 +3,22 @@
 Atualizado: 2026-11-19 · `dev` no commit deste handoff · todas as frentes fora de UI (UI `ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
-- Em curso: `capture_compat=off|on` foi entregue pelo codador (`ac68d9b`, `7e15a78`), conferido contra `docs/measurement.md` 5 e enfileirado como Parte 4 em `docs/inbox/reviewer.md` (junto com a volta dos 3 deltas `[B]`: `C3-B3`, `PD2-E4e-B1`+`D1`, `PD2-E5-B1`/`B2` + `ResetCounter`). Caixa do codador vazia.
-- Próximo passo: revisor responde as 4 partes de `inbox/reviewer.md`; usuário compila `7e15a78+` no Windows para rodar a bateria de desempenho (`render_thread=on` sem gargalo de `ResetCounter`, `pin`, `inline`) e testar a captura multi-frame no Nsight com `EDEN_POLICY=capture_compat=on` no `vibeden-cli.exe`.
+- Em curso: revisor respondeu todo o lote (`2f86d883`). **Aprovados:** `capture_compat` (`measurement.md` 5.1), `C3-B3` (30.11), `PD2-E4e-B1` (31.5), `PD2-E5-B1` (32.5). Único bloqueante restante: `PD2-E5-B3` + `PD2-E5-B4'` (32.6), conferidos no código, fechados em `draw-path-plan.md` 32.7 (`TryReserveDraw` + folga de `packets` em clear/draw/reset) e enfileirados em `docs/inbox/coder.md`.
+- Próximo passo: codador entrega `PD2-E5-B3/B4'`; volta só esse delta ao revisor; usuário roda a bateria Windows (`render_thread=on` + `pin` + `inline`, FE `acquire_answer=verify`, Bananza, e captura Nsight com `capture_compat=on`).
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `inbox/reviewer.md`: 4 partes em aberto (3 deltas `[B]` + diff de `capture_compat`).
-- `windows-pending.md`: rodada Windows `7e15a78+` e captura da piscada no Ocarina.
-- `measurement.md` 5: desenho e uso de `capture_compat=on`.
+- `draw-path-plan.md` 32.6–32.7: contra-revisão do revisor e fechamento de `PD2-E5-B3/B4'`.
+- `inbox/coder.md`: pedido único do delta `PD2-E5-B3/B4'`.
+- `windows-pending.md`: rodada Windows e captura da piscada no Ocarina.
 
 ## 3. Aguardando validação
-`windows-pending.md`: Zelda `7e15a78+` (`render_thread=verify/on`, A/Bs isolados de `pin` e `inline`), FE `acquire_answer=verify`, Bananza nos padrões novos, PGO MSVC e captura multi-frame no Nsight (`vibeden-cli.exe` + `EDEN_POLICY=capture_compat=on`).
+`windows-pending.md`: Zelda (`render_thread=verify/on`, A/Bs isolados de `pin` e `inline`), FE `acquire_answer=verify`, Bananza nos padrões novos, PGO MSVC e captura multi-frame no Nsight (`vibeden-cli.exe` + `EDEN_POLICY=capture_compat=on`).
 
 ## 4. Passagens em aberto
-- Para codador: nada em aberto (`inbox/coder.md` vazio).
-- Para revisor: 4 partes (`C3-B3`, `PD2-E4e-B1`+`D1`, `PD2-E5-B1`/`B2` + `ResetCounter`, e `capture_compat`) · `inbox/reviewer.md`.
+- Para codador: delta `PD2-E5-B3` + `PD2-E5-B4'` · `inbox/coder.md`.
+- Para revisor: nada em aberto (`inbox/reviewer.md` vazio; aguarda só o delta `PD2-E5-B3/B4'`).
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`, `tools/qt-library-harness/`).
-- No Nsight Graphics, usar sempre **Launch** em `vibeden-cli.exe` (evita D3D9/ANGLE do Qt) e desmarcar *"Coherent Memory Write Watches"*.
+- `docs/draw-path-plan.md` perto do teto de 64 KiB (arquivar seções fechadas quando passar de ~62 KiB).

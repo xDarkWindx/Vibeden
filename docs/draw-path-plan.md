@@ -291,37 +291,6 @@ itens mecânicos. **Não rodou:** baterias e mutantes já relatados, MSVC real e
 - **Deixas do revisor:** nenhuma específica; preserva todas as guardas de E4.
 - **Pare se:** algum caminho de `ConfigureSplitImpl` para tabela/record precisar de `buffer_cache` em R, ou se `IsRegionGpuModified` em `TryPostDraw` puder disparar `CatchUpRender` sob trava (`PD2-E4-B2`).
 
-### 31.2 Parecer do diff de PD2-E4e sobre `cd6245c7` (revisor, 2026-11-19)
-
-**Veredito:** bloqueado. [B] aberto: PD2-E4e-B1.
-
-- **[B] PD2-E4e-B1** — A faixa provada limpa pode ser diferente da faixa capturada.
-  `GraphicsPipeline::CaptureHandles` traduz, consulta `IsRegionGpuModified` sob o mutex do cache e
-  depois relê por endereço virtual em `ReadBlockUnsafe` ou em `ResolveSingleRecord`. `MemoryManager::Map`
-  pode trocar a tradução entre a consulta e a leitura. Um remap de A limpa para B modificada permite postar
-  os bytes de B sem o download que o caminho emprestado faria. O mutex protege o cache e o remap é feito
-  na tabela de páginas. Fecha quando o teste de limpeza e a captura usam a mesma tradução estável, com
-  empréstimo em caso de mudança. Cubra tabela e registro com A limpa e B GPU-modified.
-- **[D] PD2-E4e-D1** — Para um registro reconhecidamente modificado, o callback de preparo ainda retorna
-  sucesso e `ResolveSingleRecord` chega a ler os bytes antes de o chamador descartar o resultado. A tabela
-  inteira já pula a leitura nesse caso. É possível evitar esse trabalho recusando o preparo do registro.
-- **[D] PD2-E4e-D2** — O custo das cópias e da consulta ao cache por draw continua hipótese. Veja a
-  sacada do Zelda para a queda dos empréstimos e o FE para o custo de copiar arrays grandes no mesmo build.
-  A validação de `verify` compara os caminhos capturados que usam `ConfigureSplitImpl`.
-- **Fora do diff:** nenhum bloqueante independente encontrado.
-
-**Rodou:** leitura das três capturas, do reuso dos slots, da comparação e da fiação Vulkan.
-**Não rodou:** baterias de 31.1 já relatadas, reprodução do remap em Vulkan, MSVC real e jogo.
-
-### 31.3 Fechamento do delta `PD2-E4e-B1` (+ `PD2-E4e-D1`) (planejador, 2026-11-19; sobre `ce576695`)
-
-- **Leitura:** o revisor tem razão (verificado em `vk_graphics_pipeline.cpp:545-558, 617-630, 687-701`): `CaptureHandles` consulta `IsRegionGpuModified` e depois lê por endereço virtual em `ReadBlockUnsafe` / `ResolveSingleRecord` sem confirmar que a tabela de páginas não mudou no meio; além disso (`PD2-E4e-D1`), o preparo do registro retornava `true` mesmo com `modified == true`, lendo bytes descartados.
-- **Fechamento (delta único):**
-  1. Em `src/video_core/render_view.h` (puro): adicionar um helper puro do protocolo estável de captura limpa (ex.: `TryCaptureCleanRange(read_gen, check_clean, read_bytes)` usando `MapGeneration::Stable`): lê `gen_before`; se `!Stable(gen_before)` → `HandleTables`; chama `check_clean` → se unmapped/inválido → `HandleTables`, se `gpu_modified` → `HandleTableGpuModified` **sem chamar `read_bytes`** (fecha `PD2-E4e-D1`); chama `read_bytes`; emite barreira `acquire` e lê `gen_after`; se `gen_after != gen_before` → `HandleTables`; senão `None`.
-  2. Em `src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp` (`CaptureHandles`): usar esse protocolo tanto para `Kind::Table` (envolvendo `IsFullyMappedRange` + `gpu_modified` + `ReadBlockUnsafe`) quanto para `Kind::Record` (envolvendo `ResolveSingleRecord`, com o callback de preparo retornando `false` quando `modified` é `true` para não ler bytes; se `gen_before` instável ou `gen_after != gen_before`, `refuse()`).
-  3. **Testes e mutantes (`tests/video_core/render_view.cpp` e mutantes de `render_view.h`):** cobrir tabela e registro com página `A` limpa remapeada para `B` GPU-modified entre a checagem e a leitura (empresta com `HandleTables`), geração par aberta (empresta), e registro GPU-modified sem chamar o callback de leitura; matar mutantes correspondentes.
-- **Deixas de 31.2:** `PD2-E4e-D1` entra neste delta; `PD2-E4e-D2` fica para a medida no Windows (Zelda + FE).
-
 ### 31.4 Relato: delta PD2-E4e-B1 e D1, prova de limpeza e cópia na mesma tradução (codador, 2026-11-19; `1729dab..fe63162`)
 
 ```text
@@ -421,6 +390,17 @@ Parei por: fim da entrega.
 - **Fora do diff:** nada.
 
 **Rodou:** só leitura (`PlayDraw` 1731-1760, `TryPostDraw`, `Prepare`, `PrepareCounter`, `Begin`). **Não rodou:** harnesses, mutantes, MSVC e jogo, pelos mesmos motivos de 32.5.
+
+### 32.7 Fechamento do delta `PD2-E5-B3` e `PD2-E5-B4'` (planejador, 2026-11-19; sobre `2f86d883`)
+
+- **Leitura:** o revisor tem razão em B3 e B4' (verificados em `render_view.h:908-936`, `vk_rasterizer.cpp:1529, 1759`, `sample_segments.h:420-427`): tanto `ClearOn` quanto `PlayDraw` chamam `PrepareCounter` em R, que drena com `packets == 0` ou sela um pacote com `slices == 0`; como `TryPostDraw` não recusa e `TryReserveClear` não checa `packets`, ambos podem acionar `Drain` em R ou consumir `packets` reservados para `TryReserveQuery`.
+- **Decisão (fecha B3 e B4' juntos, sem exceção de E4):** **draws postados passam a respeitar a mesma folga estrita (`TryReserveDraw`)** — portanto o alarme `samples drains in a posted packet` vale `0` por contrato para **todos** os pacotes postados (draw, clear, relatório e reset). Motivo: o orçamento só cai em empréstimo quando `slices`, `bank_slots` ou `packets` se aproximam do limite (uma vez a cada ~255 draws ou com o anel já cheio, onde o dreno ocorreria de qualquer forma), então o custo em FPS é desprezível e fecha o contrato sem exceção nem corrida com `buffer_cache.mutex`.
+- **Mudança exata (`src/video_core/render_view.h`, `src/video_core/renderer_vulkan/vk_rasterizer.cpp`):**
+  1. `SamplesPostBudget::TryReserveClear()` e novo `TryReserveDraw()` exigem `valid && room.packets > Margin && room.slices > Margin && room.bank_slots > Margin`, descontando `--room.slices; --room.bank_slots;`. Como `room.slices` nunca chega a `0` em pacote postado, `PrepareCounter` nunca sela um pacote por `Slices() == MaxSlices`, logo nenhum draw nem clear consome `packets` (fecha B4' por invariante).
+  2. `TryReserveReset()` exige `valid && room.packets > Margin && room.slices > Margin`, descontando `--room.slices;`.
+  3. Remover `OnDrawPosted()` sem guarda: em `TryPostDraw` (`vk_rasterizer.cpp`), checar `samples_budget.TryReserveDraw()` antes de postar (antes de `BeginPostedPacket`, ou se `BeginPostedPacket` falhar não descontar); se recusar, incrementar `samples_budget_refused` e retornar `false` (cai no empréstimo normal, que faz `CatchUpRender` + `Refresh`).
+  4. `src/tests/video_core/render_view.cpp` + `tools/frame-stats-harness/render-view-mutants.py`: casos de teste para anel cheio (`packets == 0`/`Margin`) em `TryReserveClear`, `TryReserveDraw` e `TryReserveReset`; sequência `TryReserveQuery` + N `TryReserveDraw` até `slices == Margin` recusando antes de zerar `slices` (sem tocar `packets`); mutantes que removam cada checagem de `packets` e `slices` (0 sobreviventes).
+- **Deixas:** `E5-D2` e `E5-D3` mantidas; `CC-D1/D2/D3` (`measurement.md` 5.1) mantidas como deixas.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
