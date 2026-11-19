@@ -140,6 +140,47 @@ void ThemeHost::ShowMainMenu() {
     menu->popup(HostWidget()->mapToGlobal(HostWidget()->rect().center()));
 }
 
+std::optional<ApplyProblem> ThemeHost::Preview(const ThemeChoice& choice, int ui_width,
+                                               int library_width) {
+    const bool first = !preview_active;
+    const ThemeChoice previous = current;
+    auto view = std::make_shared<GameList::ViewState>(library.SaveViewState());
+    auto problem = Apply(choice, ui_width, library_width);
+    if (problem) {
+        return problem; // nothing changed, so a first preview does not start
+    }
+    if (first) {
+        preview_active = true;
+        preview_previous = previous;
+        preview_view = std::move(view);
+    }
+    return std::nullopt;
+}
+
+void ThemeHost::Cancel() {
+    if (!preview_active) {
+        return;
+    }
+    preview_active = false;
+    const auto width = HostWidget()->width();
+    if (const auto problem = Apply(preview_previous, width, width)) {
+        LOG_ERROR(Frontend, "Theme '{}' not restored after a preview: {} {}", problem->package,
+                  problem->json_path, problem->message);
+    }
+    library.RestoreViewState(*preview_view);
+    preview_view.reset();
+}
+
+bool ThemeHost::Commit() {
+    if (!preview_active) {
+        return false;
+    }
+    preview_active = false;
+    preview_view.reset();
+    emit Committed(current);
+    return true;
+}
+
 bool ThemeHost::eventFilter(QObject* watched, QEvent* event) {
     if (event->type() == QEvent::Resize && watched == ui_layout.parentWidget()) {
         OnWidthChanged(ui_layout.parentWidget()->width());

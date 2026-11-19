@@ -612,6 +612,35 @@ void GameList::LaunchEntry(const LibraryCursor& cursor, const QString& path, u64
     emit BootGame(boot_path, program_id, type);
 }
 
+struct GameList::ViewState::Impl {
+    LibraryCursor cursor;
+    QString filter;
+};
+
+GameList::ViewState::ViewState() = default;
+GameList::ViewState::~ViewState() = default;
+GameList::ViewState::ViewState(const ViewState&) = default;
+GameList::ViewState& GameList::ViewState::operator=(const ViewState&) = default;
+
+GameList::ViewState GameList::SaveViewState() const {
+    ViewState state;
+    state.impl = std::make_shared<ViewState::Impl>(
+        ViewState::Impl{populating ? population_cursor : CaptureCursor(), search_field->filterText()});
+    return state;
+}
+
+void GameList::RestoreViewState(const ViewState& state) {
+    if (!state.impl) {
+        return;
+    }
+    search_field->SetFilterText(state.impl->filter);
+    if (populating) {
+        population_cursor = state.impl->cursor;
+    } else {
+        RestoreCursor(state.impl->cursor);
+    }
+}
+
 QWidget* GameList::CurrentView() const {
     return m_currentView;
 }

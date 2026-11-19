@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <QLabel>
 #include <QLineEdit>
@@ -102,6 +103,22 @@ public:
     QAction* AddDirectoryAction() const {
         return add_directory_action;
     }
+
+    // The library's visible state (selection, scroll, filter) for a theme preview to put back.
+    class ViewState {
+    public:
+        ViewState();
+        ~ViewState();
+        ViewState(const ViewState&);
+        ViewState& operator=(const ViewState&);
+
+    private:
+        friend class GameList;
+        struct Impl;
+        std::shared_ptr<Impl> impl;
+    };
+    ViewState SaveViewState() const;
+    void RestoreViewState(const ViewState& state);
 
     // For the controller router: the collection's current view, the menu of the current entry (the
     // same one the right click opens), and the controller object that feeds it.

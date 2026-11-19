@@ -948,6 +948,11 @@ void MainWindow::InitializeTheme() {
         });
     theme_host = new DesktopTheme::ThemeHost(*game_list, *ui->horizontalLayout, *theme_commands,
                                              style_applier.get(), this);
+    // Applying a previewed choice saves both layers together.
+    connect(theme_host, &DesktopTheme::ThemeHost::Committed, this,
+            [](const DesktopTheme::ThemeChoice& choice) {
+                UISettings::values.appearance_choice = DesktopTheme::FormatChoice(choice);
+            });
     ApplyTheme(true);
 
     // Controller buttons go to the widget that has the focus (a dialog, an open menu, the library).

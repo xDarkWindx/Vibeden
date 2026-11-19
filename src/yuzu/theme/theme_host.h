@@ -13,6 +13,9 @@
 #include <QMetaType>
 #include <QPointer>
 
+#include <memory>
+
+#include "yuzu/game/game_list.h"
 #include "yuzu/theme/choice.h"
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
@@ -67,6 +70,18 @@ public:
     [[nodiscard]] const std::vector<Manifest>& Packages() const {
         return packages;
     }
+    // Preview: the same atomic swap, in memory. The first call keeps the choice and the library's
+    // view state; Cancel puts both back (and the style with them), Commit keeps the previewed choice
+    // and announces it once, for both layers together, so the owner can save it. Nothing is saved
+    // by a preview.
+    [[nodiscard]] std::optional<ApplyProblem> Preview(const ThemeChoice& choice, int ui_width,
+                                                      int library_width);
+    [[nodiscard]] bool IsPreviewing() const {
+        return preview_active;
+    }
+    void Cancel();
+    bool Commit();
+
     // How many compositions were built (a change of width across a breakpoint builds a new one).
     [[nodiscard]] int AppliedCount() const {
         return applied_count;
@@ -76,6 +91,7 @@ public:
     }
 
 signals:
+    void Committed(const DesktopTheme::ThemeChoice& choice);
     // A width change re-resolved the layouts and the new composition failed to build.
     void ResizeApplyFailed(const DesktopTheme::ApplyProblem& problem);
 
@@ -94,6 +110,9 @@ private:
     QPointer<QWidget> ui_root;
     bool applying = false;
     int applied_count = 0;
+    bool preview_active = false;
+    ThemeChoice preview_previous;
+    std::shared_ptr<GameList::ViewState> preview_view;
     // The layouts the live composition was built from; a resize rebuilds only when these change.
     const Node* applied_ui_node = nullptr;
     const Node* applied_library_node = nullptr;

@@ -1273,6 +1273,79 @@ void ExerciseControllerRouter() {
     CHECK(regions.front()->hasFocus());
 }
 
+// 3c item 2: a preview is the atomic swap in memory; Cancel restores choice, view state and style;
+// Commit announces the choice once for both layers and a preview alone saves nothing.
+void ExerciseThemePreview() {
+    ThemeFixture f;
+    f.applier.SetBaseStyleSheet(QStringLiteral("/*base*/"));
+    std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic())),
+                                                 ParseOrDie(Json::parse(kTop)),
+                                                 ParseOrDie(Json::parse(kLateral))};
+    packages.push_back(ParseOrDie(StyledPackage("night",
+        {{"surface", "#101820"}, {"text", "#E0E0E0"}, {"accent", "#3080FF"}}, nullptr)));
+    f.host->SetPackages(packages);
+    std::vector<DesktopTheme::ThemeChoice> committed;
+    QObject::connect(f.host.get(), &DesktopTheme::ThemeHost::Committed,
+                     [&](const DesktopTheme::ThemeChoice& choice) { committed.push_back(choice); });
+    auto* list = f.base.list.get();
+    const QPalette original = QApplication::palette();
+
+    CHECK(f.Apply("classic"));
+    const DesktopTheme::ThemeChoice before = f.host->Current();
+    auto* grid = list->findChild<GameGrid*>();
+    auto* edit = list->findChild<QLineEdit*>();
+    edit->setText(QStringLiteral("sam"));
+    QApplication::processEvents();
+    // Grid view, so the selection is a game of the flat projection.
+    CHECK(f.Apply("top"));
+    grid = list->findChild<GameGrid*>();
+    grid->setCurrentIndex(grid->model()->index(0, 0));
+    const DesktopTheme::ThemeChoice start = f.host->Current();
+
+    // Two previews in a row: Cancel goes back to the choice before the first one.
+    CHECK(!f.host->Preview({"lateral", "", "lateral", ""}, 900, 900));
+    CHECK(f.host->IsPreviewing() && f.host->Current().ui_id == "lateral");
+    CHECK(!f.host->Preview({"night", "", "night", ""}, 900, 900));
+    CHECK(f.host->Current().ui_id == "night");
+    CHECK(QApplication::palette().color(QPalette::Window).name() == QStringLiteral("#101820"));
+    // While previewing the user changes the view; Cancel puts the saved one back.
+    edit->setText(QStringLiteral("zzz"));
+    QApplication::processEvents();
+    CHECK(committed.empty()); // nothing was announced, so nothing was saved
+
+    f.host->Cancel();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(!f.host->IsPreviewing());
+    CHECK(f.host->Current() == start);
+    CHECK(QApplication::palette() == original && qApp->styleSheet() == QStringLiteral("/*base*/"));
+    edit = list->findChild<QLineEdit*>();
+    CHECK(edit->text() == QStringLiteral("sam"));
+    grid = list->findChild<GameGrid*>();
+    CHECK(grid->currentIndex().isValid() &&
+          grid->currentIndex().data(GameListItemPath::ProgramIdRole).toULongLong() == kProgram);
+    CHECK(committed.empty());
+    f.host->Cancel(); // no preview: nothing happens
+    CHECK(f.host->Current() == start);
+
+    // A preview that fails does not start one and changes nothing.
+    const auto counts = f.WidgetCounts();
+    const auto problem = f.host->Preview({"missing", "", "missing", ""}, 900, 900);
+    CHECK(problem && !f.host->IsPreviewing() && f.host->Current() == start);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(f.WidgetCounts() == counts);
+
+    // Commit keeps the previewed choice and announces both layers together, once.
+    CHECK(!f.host->Preview({"lateral", "", "lateral", ""}, 900, 900));
+    CHECK(f.host->Commit());
+    CHECK(!f.host->IsPreviewing() && committed.size() == 1);
+    CHECK(committed[0] == DesktopTheme::ThemeChoice({"lateral", "", "lateral", ""}));
+    CHECK(f.host->Current().ui_id == "lateral");
+    CHECK(!f.host->Commit() && committed.size() == 1);
+    f.host->Cancel();
+    CHECK(f.host->Current().ui_id == "lateral"); // a committed choice is not undone
+    (void)before;
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -1291,4 +1364,5 @@ void ExerciseTheme() {
     ExerciseThemeUnicodePaths();
     ExerciseThemeRebase();
     ExerciseControllerRouter();
+    ExerciseThemePreview();
 }
