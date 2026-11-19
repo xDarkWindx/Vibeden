@@ -368,6 +368,11 @@ public:
         return properties.properties.limits.maxStorageBufferRange;
     }
 
+    /// Returns the most sampler objects the driver lets exist at once (Lote A, A4).
+    u32 GetMaxSamplerAllocationCount() const {
+        return properties.properties.limits.maxSamplerAllocationCount;
+    }
+
     std::array<u32, 3> GetMaxComputeWorkGroupCount() const {
         const auto& count = properties.properties.limits.maxComputeWorkGroupCount;
         return {count[0], count[1], count[2]};

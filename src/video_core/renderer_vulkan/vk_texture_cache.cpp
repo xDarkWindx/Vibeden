@@ -32,6 +32,8 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/surface.h"
+#include "video_core/vulkan_common/oom_fallback.h"
+#include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/texture_cache/bc_transcode.h"
 #include "video_core/texture_cache/depth_color_conversion.h"
 #include "video_core/texture_cache/formatter.h"
@@ -3121,6 +3123,10 @@ vk::ImageView ImageView::MakeView(VkFormat vk_format, VkImageAspectFlags aspect_
     });
 }
 
+static_assert(OomFallback::ErrorOutOfHostMemory == VK_ERROR_OUT_OF_HOST_MEMORY &&
+              OomFallback::ErrorOutOfDeviceMemory == VK_ERROR_OUT_OF_DEVICE_MEMORY &&
+              OomFallback::ErrorTooManyObjects == VK_ERROR_TOO_MANY_OBJECTS);
+
 CustomBorderColorBudget::~CustomBorderColorBudget() {
     Release();
 }
@@ -3147,6 +3153,13 @@ bool CustomBorderColorBudget::TryAcquire(const Device& device, size_t count) {
     return true;
 }
 
+void CustomBorderColorBudget::GiveBack(size_t count) noexcept {
+    if (device_ptr != nullptr && held >= count) {
+        device_ptr->ReleaseCustomBorderColorSamplers(count);
+        held -= count;
+    }
+}
+
 void CustomBorderColorBudget::Release() noexcept {
     if (device_ptr != nullptr) {
         device_ptr->ReleaseCustomBorderColorSamplers(held);
@@ -3155,9 +3168,22 @@ void CustomBorderColorBudget::Release() noexcept {
     held = 0;
 }
 
+Sampler::~Sampler() {
+    // A sampler this one owned must not be lent to a later one once it is gone.
+    if (spare_sampler != nullptr) {
+        for (const Variant& variant : variants) {
+            if (*variant.sampler != VK_NULL_HANDLE) {
+                VkSampler expected = *variant.sampler;
+                spare_sampler->compare_exchange_strong(expected, VK_NULL_HANDLE);
+            }
+        }
+    }
+}
+
 Sampler::Sampler(TextureCacheRuntime& runtime, const Tegra::Texture::TSCEntry& tsc) {
     const auto& device = runtime.device;
     device_ptr = &device;
+    spare_sampler = &runtime.spare_sampler;
     border_color = tsc.BorderColor();
     srgb_border_color = tsc.SrgbBorderColor();
 
@@ -3252,7 +3278,7 @@ VkSampler Sampler::Find(const VariantKey& key) const noexcept {
     if (it == variants.end()) {
         return VK_NULL_HANDLE;
     }
-    return *it->sampler;
+    return it->handle;
 }
 
 VkSampler Sampler::Emplace(VariantKey key) {
@@ -3317,11 +3343,34 @@ VkSampler Sampler::Emplace(VariantKey key) {
     if (!custom_border) {
         create_info.borderColor = ConvertBorderColor(color);
     }
-    variants.push_back(Variant{
-        .key = key,
-        .sampler = device_ptr->GetLogical().CreateSampler(create_info),
-    });
-    return *variants.back().sampler;
+    namespace Fallback = OomFallback;
+    try {
+        vk::Sampler created = device_ptr->GetLogical().CreateSampler(create_info);
+        const VkSampler handle = *created;
+        variants.push_back(Variant{.key = key, .sampler = std::move(created), .handle = handle});
+        VkSampler expected = VK_NULL_HANDLE;
+        spare_sampler->compare_exchange_strong(expected, handle);
+        return handle;
+    } catch (const vk::Exception& exception) {
+        // A4-B1: with no variant yet (the constructor's first Emplace) only the spare can serve, never variants.front().
+        const VkSampler borrowed = Fallback::SelectFallbackSampler(
+            static_cast<Fallback::Result>(exception.GetResult()), !variants.empty(),
+            variants.empty() ? VkSampler{VK_NULL_HANDLE} : variants.front().handle,
+            spare_sampler->load(std::memory_order_acquire));
+        if (custom_border) {
+            custom_border_color_budget.GiveBack(1); // no sampler of this variant was created: the slot is not held
+        }
+        if (borrowed == VK_NULL_HANDLE) {
+            throw;
+        }
+        static std::atomic<u64> borrows{};
+        if (const u64 count = ++borrows; count <= 8 || std::has_single_bit(count)) {
+            LOG_ERROR(Render_Vulkan, "Sampler creation failed with {} (driver limit {}): borrowing an existing sampler ({} so far)",
+                      string_VkResult(exception.GetResult()), device_ptr->GetMaxSamplerAllocationCount(), count);
+        }
+        variants.push_back(Variant{.key = key, .sampler = {}, .handle = borrowed});
+        return borrowed;
+    }
 }
 
 VkSampler Sampler::HandleFor(const ImageView& image_view, bool is_depth) {
