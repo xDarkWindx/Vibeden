@@ -11,8 +11,8 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | Todas as 6 partes (`POL-FLIP`, `CLH-FIX`, `PD2-E4e`, `PD2-E5`, `GPU-AFFINITY`, `JIT-CLOCK`) entregues no `dev` (`6b96340`); fila de 5 partes na caixa do revisor e nova rodada Windows (`render_thread=verify/on`, `gpu_thread_placement=pin`, `guest_counter_read=inline`, FE `acquire_answer=verify`, PGO) | revisor, depois usuário | `draw-path-plan.md` 29.20–34; `performance-roadmap.md` |
-| 2 | **Revisão em lote para o `main`** | Na caixa do revisor (Partes 1–5): `PD2-E4-B8`, `acquire_answer` 30.6 + `front_publish` + `POL-FLIP`, `PD2-E4e`, `PD2-E5`, `GPU-AFFINITY` + `JIT-CLOCK`; depois entram os itens V (`speed-round.md` I) | revisor | `inbox/reviewer.md`; `draw-path-plan.md` 29.20–34 |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | Pareceres do lote fechados (`ce576695`): aprovados `PD2-E4-B8`, `front_publish`, `quiet`, `MacroEnd`, `CLH-FIX`, `GPU-AFFINITY` e `JIT-CLOCK`; 3 deltas `[B]` (`C3-B3`, `PD2-E4e-B1`+`D1`, `PD2-E5-B1`/`B2`) na caixa do codador antes da volta ao revisor e bateria Windows | codador, depois revisor e usuário | `draw-path-plan.md` 29.21, 30.8–32.3, 34.5; `inbox/coder.md` |
+| 2 | **Revisão em lote para o `main`** | Lote 1–5 respondido (`ce576695`); caixa do revisor limpa até chegarem os 3 deltas `[B]` (`C3-B3`, `PD2-E4e-B1`, `PD2-E5-B1`/`B2`); depois entram os itens V (`speed-round.md` I) | codador → revisor | `inbox/coder.md`; `draw-path-plan.md` 30.9, 31.3, 32.3 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; falta `gpu_list_reads=verify` limpo nos jogos com listas antes do `main` | usuário (Windows) | `gpu-produced-data-plan.md` 15.58–15.65 |
 | 4 | **Imagem do Ocarina (sombra piscando) e jogos secundários** | Sombra piscando adiada pelo usuário (2026-11-14) até avançar o FPS; S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário decide | `native-shader-gaps.md` S16.43, S17–S19; `game-notes.md` G4 |
 
@@ -27,9 +27,9 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | nenhum pedido; Partes 1–6 (`POL-FLIP`, `CLH-FIX`, `PD2-E4e`, `PD2-E5`, `GPU-AFFINITY`, `JIT-CLOCK`) entregues até `6b96340` | `inbox/coder.md` |
-| Revisor | fila de 5 partes: (1) `PD2-E4-B8`, (2) `acquire_answer` 30.6 + `front_publish` + `POL-FLIP`, (3) `PD2-E4e`, (4) `PD2-E5`, (5) `GPU-AFFINITY` + `JIT-CLOCK` | `inbox/reviewer.md` |
-| Usuário (Windows) | rodada do `dev` (`6b96340`+): `render_thread=verify/on` (E4e+E5), `gpu_thread_placement=pin`, `guest_counter_read=inline`, FE `acquire_answer=verify`, Bananza e PGO MSVC | `windows-pending.md`; `draw-path-plan.md` 30.7–34 |
+| Codador | 3 deltas `[B]` do parecer `ce576695`: (1) `C3-B3`, (2) `PD2-E4e-B1`+`D1`, (3) `PD2-E5-B1`/`B2` | `inbox/coder.md` |
+| Revisor | nenhum pedido em aberto (fila anterior respondida até `ce576695`; aguarda os 3 deltas `[B]`) | `inbox/reviewer.md` |
+| Usuário (Windows) | rodada do `dev` (`gpu_thread_placement=pin`, `guest_counter_read=inline`, PGO MSVC; `render_thread=verify/on` e FE `acquire_answer=verify` após os 3 deltas) | `windows-pending.md`; `draw-path-plan.md` 30.7–34 |
 
 Sem pedido nem dono: `backlog.md`.
 

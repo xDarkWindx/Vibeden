@@ -301,6 +301,15 @@ para `dev`. C3-B3 bloqueia a promoção de `noted` como padrão.
 e uma sobreposição desalinhada. Leitura dos produtores, do protocolo de publicação, da virada e dos dois
 itens mecânicos. **Não rodou:** baterias e mutantes já relatados, MSVC real e jogo.
 
+### 30.9 Fechamento do delta `C3-B3` (planejador, 2026-11-19; sobre `ce576695`)
+
+- **Leitura:** o revisor tem razão (verificado em `engines/puller.cpp:175-186` e `engines/acquire_answer.h:388-423`): `DecideWithoutDrain` lê `CommandMapGeneration()` só antes de `GpuToCpuAddress` e `Decide` só testa `MapGeneration::Stable` no ramo `queued`, deixando `published` aceitar uma tradução lida durante ou atravessando `MemoryManager::Map`.
+- **Fechamento (delta único):**
+  1. Em `engines/acquire_answer.h`: adicionar `std::uint64_t translation_after{1};` (ou campo equivalente) em `Inputs`; em `Decide` (antes de `queued` **e** de `published`), exigir `MapGeneration::Stable(in.translation.generation) && in.translation_after == in.translation.generation`, retornando `Drain(Reason::MappingMoved)` em caso contrário.
+  2. Em `engines/puller.cpp` (`DecideWithoutDrain`): após `GpuToCpuAddress` e `OverlapsSyncpointShim`, emitir `std::atomic_thread_fence(std::memory_order_acquire)` e ler `in.translation_after = dma_pusher.memory_manager.CommandMapGeneration()`.
+  3. **Testes e mutantes (`tests/video_core/acquire_answer.cpp` e mutantes de `acquire_answer`):** cobrir `published` (e `queued`) com geração par (alteração aberta → `Drain`/`MappingMoved`), geração alterada entre antes e depois (`translation_after != translation.generation` → `Drain`/`MappingMoved`) e tradução estável (`MetByPublished`); matar mutantes que removam qualquer das duas checagens.
+- **Deixas de 30.8:** `C3-D2` (atribuição de produtor em colisão: só estatística), `C3-D3` (escrita desalinhada: coberta por `verify`, sem caso em jogo) e `C3-D4` (teste de estresse de `front_publish`) ficam como deixas declaradas.
+
 ## 31. PD-2 E4e: tabelas de handle postadas em `render_thread=on` — desenho fechado (planejador, 2026-11-19; sobre `71204fc`)
 
 - **Problema (verificado):** em `vk_graphics_pipeline.cpp`, `GraphicsPipeline::CaptureHandles` recusa `desc.buffer_source.enabled || desc.index_program != ~0U || desc.count >= 16`. Na partida de 29.18, isso causou **11.500 empréstimos/s** (`handle_tables`, >90% dos empréstimos), reduzindo o avanço de E sobre R para ~2 draws.
@@ -360,6 +369,15 @@ Parei por: fim da entrega.
 
 **Rodou:** leitura das três capturas, do reuso dos slots, da comparação e da fiação Vulkan.
 **Não rodou:** baterias de 31.1 já relatadas, reprodução do remap em Vulkan, MSVC real e jogo.
+
+### 31.3 Fechamento do delta `PD2-E4e-B1` (+ `PD2-E4e-D1`) (planejador, 2026-11-19; sobre `ce576695`)
+
+- **Leitura:** o revisor tem razão (verificado em `vk_graphics_pipeline.cpp:545-558, 617-630, 687-701`): `CaptureHandles` consulta `IsRegionGpuModified` e depois lê por endereço virtual em `ReadBlockUnsafe` / `ResolveSingleRecord` sem confirmar que a tabela de páginas não mudou no meio; além disso (`PD2-E4e-D1`), o preparo do registro retornava `true` mesmo com `modified == true`, lendo bytes descartados.
+- **Fechamento (delta único):**
+  1. Em `src/video_core/render_view.h` (puro): adicionar um helper puro do protocolo estável de captura limpa (ex.: `TryCaptureCleanRange(read_gen, check_clean, read_bytes)` usando `MapGeneration::Stable`): lê `gen_before`; se `!Stable(gen_before)` → `HandleTables`; chama `check_clean` → se unmapped/inválido → `HandleTables`, se `gpu_modified` → `HandleTableGpuModified` **sem chamar `read_bytes`** (fecha `PD2-E4e-D1`); chama `read_bytes`; emite barreira `acquire` e lê `gen_after`; se `gen_after != gen_before` → `HandleTables`; senão `None`.
+  2. Em `src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp` (`CaptureHandles`): usar esse protocolo tanto para `Kind::Table` (envolvendo `IsFullyMappedRange` + `gpu_modified` + `ReadBlockUnsafe`) quanto para `Kind::Record` (envolvendo `ResolveSingleRecord`, com o callback de preparo retornando `false` quando `modified` é `true` para não ler bytes; se `gen_before` instável ou `gen_after != gen_before`, `refuse()`).
+  3. **Testes e mutantes (`tests/video_core/render_view.cpp` e mutantes de `render_view.h`):** cobrir tabela e registro com página `A` limpa remapeada para `B` GPU-modified entre a checagem e a leitura (empresta com `HandleTables`), geração par aberta (empresta), e registro GPU-modified sem chamar o callback de leitura; matar mutantes correspondentes.
+- **Deixas de 31.2:** `PD2-E4e-D1` entra neste delta; `PD2-E4e-D2` fica para a medida no Windows (Zelda + FE).
 
 ## 32. PD-2 E5: contagem de `CatchUpRender` e operações fora de draw postadas — desenho fechado (planejador, 2026-11-19; sobre `71204fc`)
 
@@ -423,6 +441,16 @@ Parei por: fim da entrega; dois dos quatro chamadores têm dependência oculta e
 
 **Rodou:** leitura da fiação, da invalidação de queries e dos caminhos de pressão até o fence manager.
 **Não rodou:** baterias de 32.1 já relatadas, reprodução em Vulkan, MSVC real e jogo.
+
+### 32.3 Fechamento do delta `PD2-E5-B1` e `PD2-E5-B2` (planejador, 2026-11-19; sobre `ce576695`)
+
+- **Leitura:** o revisor tem razão nos dois bloqueantes (verificados em `vk_rasterizer.cpp:1321-1365, 1638-1686, 2116`, `vk_query_cache.cpp:213-239, 302-320, 535-539` e `fence_manager.h:125-164`):
+  - **`PD2-E5-B1`:** `GuardStreamWrite` só checa `AnyImage`, `AnyPool` e `pipeline_cache.AnyEntryOnPages`; uma escrita de E na página de um relatório postado ainda não jogado por R invalida antes do registro e o relatório atrasado sobrescreve a escrita mais nova.
+  - **`PD2-E5-B2`:** `ClearOn` (`PrepareCounter`) e `CounterReportAt` (`WriteCounter`) em R podem atingir `SamplesCounter::Drain()`, que chama `rasterizer->SignalFence([] {})` → `FenceManager::SignalFence`, tocando `buffer_cache.mutex` e estado de E no `FenceManager` (violando fronteira de E5 e podendo incluir trabalho posterior de E).
+- **Fechamento (2 commits pequenos):**
+  1. **Commit 1 (`PD2-E5-B1`):** em `src/video_core/render_pages.h`, adicionar `MarkQuery(address, size)` / `AnyQuery(address, size)` em `RenderPages::Marks` (bitset sticky `query_words`, igual a `image_words`/`pool_words`). Em `vk_rasterizer.cpp`, `TryPostQuery` marca `[device_addr, ReportWidth(has_timestamp))` antes de `EndPostedPacket`, e `GuardStreamWrite` inclui `posted.marks.AnyQuery(device_address, length)` no teste que alcança R antes da escrita/invalidação. **Teste e mutantes:** cobrir relatório postado → escrita de E na mesma página (sem imagem, pool nem shader) com R atrasada → guarda alcança R antes da invalidação.
+  2. **Commit 2 (`PD2-E5-B2`):** dono do `SamplesCounter::Drain()` e do `FenceManager::SignalFence` continua sendo **E com R parada**. Em `src/video_core/render_view.h`, adicionar modelo puro `SamplesPostBudget` (rastreando conservadoramente `in_flight` contra `MaxPackets`, `tail_slices` contra `MaxSlices` e `bank_slots_safe` antes de banco ocupado) com `Refresh(snapshot)`, `TryReserveClear()`, `TryReserveQuery()` e `OnDrawPosted()` (exigindo folga estrita para que nenhum pacote postado possa alcançar `Drain()`, retornando `false` quando não couber — o chamador cai no caminho síncrono `CatchUpRender`). Em `vk_query_cache.cpp`, expor o snapshot (lido em E com R alcançada em `CatchUpRender` / `WaitForRenderAtDrain` / `LendDraw`) e contar/logar um alarme em `CheckCounters` se `SamplesCounter::Drain()` ainda for chamado em R (nada falha em silêncio). **Testes e mutantes (`render_view.cpp` + `render-view-mutants.py`):** cobrir fila cheia (`MaxPackets` / `MaxPackets - 1` com selo), bancos esgotados (`bank_slots_safe == 0`) e recarga após `Refresh`, tanto para `Clear` quanto para `Query`.
+- **Deixas de 32.2:** `PD2-E5-D1` (medida de custo/imagem no Windows) fica pendente para a bateria Windows.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
@@ -488,3 +516,8 @@ Parei por: fim da entrega.
 **Rodou:** leitura da topologia e aplicação Win32, da seleção da ABI e escala, do `mul/div` e do
 thunk de fallback de CNTPCT. **Não rodou:** baterias, mutações e sonda já relatadas em 34.3/34.4,
 MSVC real, afinidade no Windows e A/B em jogo.
+
+### 34.6 Decisão das deixas de 34.5 (planejador, 2026-11-19)
+
+- `AFF-D1` fica para conferência do log e da cauda no Windows; `JCLK-D1` (`NoteGuestCounterScale` em `Advance` fora do draw) fica como deixa até A/B indicar custo; `JCLK-D2` (versionar a sonda do emissor JIT) fica como deixa opcional sem travar a fila de FPS.
+
