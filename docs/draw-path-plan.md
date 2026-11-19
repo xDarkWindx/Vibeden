@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `entregue` (31.1, sem revisão do diff); E5 (`CatchUpRender`/pacotes não-draw) `entregue` em parte (32.1: contagem, `Clear` e relatório de amostras; `WaitForIdle` e fences coalescidas síncronos), sem revisão do diff** | 24, 29, 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 (`CatchUpRender`/pacotes não-draw) `entregue` em parte (32.1: contagem, `Clear` e relatório de amostras; `WaitForIdle` e fences coalescidas síncronos), sem revisão do diff** | 24, 29, 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF `entregue` (34.3) e JCLK `entregue` (34.4), sem revisão, `inbox/coder.md` Parte 6 | 34 |
@@ -338,6 +338,28 @@ Parei por: fim da entrega.
 - **Lacuna decidida:** o que o caminho antigo lança ou afirma (raiz inválida ou não mapeada, faixa fora de ordem, exclusão inválida, `buffer_source` sem elementos, banco não ligado) empresta com `HandleTables`.
 - **Hipótese (leitura):** pular `DownloadMemory` sobre faixa limpa não muda a imagem; o download só copia o que `gpu_modified_ranges` cruza, mas também limpa as marcas do `memory_tracker` na faixa, o que deixa de ocorrer em `on`.
 - **Surpresa:** em `verify`, o draw com tabela passa a ser conferido; as palavras do programa de índice entram na captura (senão dariam miss). O corpo legado (`ConfigureImpl`) só confere palavras.
+
+### 31.2 Parecer do diff de PD2-E4e sobre `cd6245c7` (revisor, 2026-11-19)
+
+**Veredito:** bloqueado. [B] aberto: PD2-E4e-B1.
+
+- **[B] PD2-E4e-B1** — A faixa provada limpa pode ser diferente da faixa capturada.
+  `GraphicsPipeline::CaptureHandles` traduz, consulta `IsRegionGpuModified` sob o mutex do cache e
+  depois relê por endereço virtual em `ReadBlockUnsafe` ou em `ResolveSingleRecord`. `MemoryManager::Map`
+  pode trocar a tradução entre a consulta e a leitura. Um remap de A limpa para B modificada permite postar
+  os bytes de B sem o download que o caminho emprestado faria. O mutex protege o cache e o remap é feito
+  na tabela de páginas. Fecha quando o teste de limpeza e a captura usam a mesma tradução estável, com
+  empréstimo em caso de mudança. Cubra tabela e registro com A limpa e B GPU-modified.
+- **[D] PD2-E4e-D1** — Para um registro reconhecidamente modificado, o callback de preparo ainda retorna
+  sucesso e `ResolveSingleRecord` chega a ler os bytes antes de o chamador descartar o resultado. A tabela
+  inteira já pula a leitura nesse caso. É possível evitar esse trabalho recusando o preparo do registro.
+- **[D] PD2-E4e-D2** — O custo das cópias e da consulta ao cache por draw continua hipótese. Veja a
+  sacada do Zelda para a queda dos empréstimos e o FE para o custo de copiar arrays grandes no mesmo build.
+  A validação de `verify` compara os caminhos capturados que usam `ConfigureSplitImpl`.
+- **Fora do diff:** nenhum bloqueante independente encontrado.
+
+**Rodou:** leitura das três capturas, do reuso dos slots, da comparação e da fiação Vulkan.
+**Não rodou:** baterias de 31.1 já relatadas, reprodução do remap em Vulkan, MSVC real e jogo.
 
 ## 32. PD-2 E5: contagem de `CatchUpRender` e operações fora de draw postadas — desenho fechado (planejador, 2026-11-19; sobre `71204fc`)
 
