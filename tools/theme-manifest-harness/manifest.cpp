@@ -17,6 +17,7 @@
 #include "yuzu/theme/choice.h"
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
+#include "yuzu/theme/path_util.h"
 #include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/style.h"
 
@@ -581,6 +582,37 @@ int main() {
     reject(styled("ui", {{"statusChips", {{"aa", {{"glow", "#112233"}}}}}}), "$.ui.style.statusChips.aa.glow");
     reject(styled("ui", {{"statusChips", Json::array()}}), "$.ui.style.statusChips");
     reject(styled("library", {{"statusChips", {{"aa", {{"text", "#112233"}}}}}}), "$.library.style.statusChips");
+
+    // Non-ASCII package folders and resource names (3b-D2): paths are built from and reported as UTF-8
+    const std::string unicode_dir = "Jo\u00e3o-\u00e7"; // "João-ç"
+    const auto u_themes = tmp.path / "themes-utf8";
+    const auto u_pkg = PathFromUtf8(unicode_dir);
+    WritePng(u_themes / u_pkg / PathFromUtf8("icons/\u00edcone.png"), 16, 16);
+    WritePng(u_themes / u_pkg / PathFromUtf8("art/c\u00e9u.png"), 16, 16);
+    WriteFile(u_themes / u_pkg / PathFromUtf8("fonts/f\u00f4rma.ttf"), std::string("\x00\x01\x00\x00-font", 9));
+    WriteFile(u_themes / u_pkg / "theme.json", R"json({
+        "formatVersion": 1, "id": "joao", "name": "Jo\u00e3o",
+        "ui": {"style": {"font": "fonts/f\u00f4rma.ttf", "icons": {"play": "icons/\u00edcone.png"},
+                         "background": {"image": "package:art/c\u00e9u.png"}},
+               "layout": {"type": "libraryHost"}}
+    })json");
+    WriteFile(u_themes / PathFromUtf8("Jo\u00e3o-ruim") / "keep.txt", "x"); // no theme.json
+    const auto u_found = DiscoverPackages(u_themes);
+    check(u_found.packages.size() == 1 && u_found.packages[0].manifest.id == "joao",
+          "a package under a non-ASCII folder with non-ASCII resource names loads");
+    const auto u_canonical = std::filesystem::canonical(u_themes / u_pkg);
+    check(u_found.packages[0].resources.size() == 3 &&
+              u_found.packages[0].resources.at("$.ui.style.icons.play") ==
+                  u_canonical / PathFromUtf8("icons/\u00edcone.png") &&
+              u_found.packages[0].resources.at("$.ui.style.font") ==
+                  u_canonical / PathFromUtf8("fonts/f\u00f4rma.ttf") &&
+              u_found.packages[0].resources.at("$.ui.style.background.image") ==
+                  u_canonical / PathFromUtf8("art/c\u00e9u.png"),
+          "resource paths keep the non-ASCII names");
+    check(Utf8FromPath(u_found.packages[0].listed_dir.filename()) == unicode_dir,
+          "the listed folder reads back as the same UTF-8 text");
+    check(u_found.problems.size() == 1 && u_found.problems[0].package == "Jo\u00e3o-ruim",
+          "a problem is labelled with the UTF-8 folder name");
 
     std::cout << checks << " assertions passed\n";
 }

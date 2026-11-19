@@ -16,6 +16,7 @@
 
 #include "common/logging.h"
 #include "yuzu/theme/image.h"
+#include "yuzu/theme/path_util.h"
 #include "yuzu/theme/status_chips.h"
 
 namespace DesktopTheme {
@@ -250,7 +251,7 @@ QString StyleApplier::MakeStyleSheet(const ResolvedStyle& s,
     if (s.frame && frame_file) {
         // The Qt stylesheet engine does the nine-slice cut: border-image with the four distances.
         const auto& cut = s.frame->slice;
-        const QString url = QString::fromStdString(frame_file->generic_string());
+        const QString url = QStringFromPath(*frame_file).replace(QLatin1Char('\\'), QLatin1Char('/'));
         sheet += QStringLiteral(
                      "QMenu, QPushButton, QToolButton, QToolTip { border-image: url(\"%1\") %2 %3 %4 %5"
                      " stretch stretch; border-width: %2px %3px %4px %5px; }\n")
@@ -274,10 +275,10 @@ QFont StyleApplier::LoadFont(const ResolvedStyle& style,
     QString family = QString::fromStdString(style.font);
     if (file) {
         // The file comes from the validated resource map: register it and use the family it holds.
-        font_id = QFontDatabase::addApplicationFont(QString::fromStdString(file->string()));
+        font_id = QFontDatabase::addApplicationFont(QStringFromPath(*file));
         const auto families = QFontDatabase::applicationFontFamilies(font_id);
         if (families.isEmpty()) {
-            LOG_WARNING(Frontend, "Theme font file could not be registered: {}", file->string());
+            LOG_WARNING(Frontend, "Theme font file could not be registered: {}", Utf8FromPath(*file));
             font_id = -1;
         } else {
             family = families.front();

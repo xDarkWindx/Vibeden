@@ -13,6 +13,8 @@
 #include <optional>
 #include <utility>
 
+#include "yuzu/theme/path_util.h"
+
 namespace DesktopTheme {
 namespace {
 
@@ -34,13 +36,13 @@ bool IsSafeRelativePath(std::string_view raw) {
         raw.find(':') != std::string_view::npos) {
         return false;
     }
-    const std::filesystem::path rel(raw);
+    const auto rel = PathFromUtf8(raw);
     if (rel.is_absolute() || rel.has_root_path()) {
         return false;
     }
     bool has_component = false;
     for (const auto& part : rel) {
-        const auto s = part.string();
+        const auto s = Utf8FromPath(part);
         if (s.empty() || s == "." || s == "..") {
             return false;
         }
@@ -209,7 +211,7 @@ bool LooksLikeSvg(const std::filesystem::path& file_path) {
 }
 
 bool ValidateFontFile(const std::filesystem::path& file_path) {
-    const auto ext = LowerAscii(file_path.extension().string());
+    const auto ext = LowerAscii(Utf8FromPath(file_path.extension()));
     if (ext != ".ttf" && ext != ".otf" && ext != ".ttc" && ext != ".woff" && ext != ".woff2") {
         return false;
     }
@@ -225,7 +227,7 @@ bool ValidateFontFile(const std::filesystem::path& file_path) {
 }
 
 bool ValidateImageFile(const std::filesystem::path& file_path) {
-    const auto ext = LowerAscii(file_path.extension().string());
+    const auto ext = LowerAscii(Utf8FromPath(file_path.extension()));
     if (ext == ".svg") {
         return LooksLikeSvg(file_path);
     }
@@ -247,12 +249,12 @@ bool LooksLikeFontPath(std::string_view font) {
         font.find(':') != std::string_view::npos || font.find("..") != std::string_view::npos) {
         return true;
     }
-    const auto ext = LowerAscii(std::filesystem::path(font).extension().string());
+    const auto ext = LowerAscii(Utf8FromPath(PathFromUtf8(font).extension()));
     return ext == ".ttf" || ext == ".otf" || ext == ".ttc" || ext == ".woff" || ext == ".woff2";
 }
 
 std::string InvalidImageMessage(const std::filesystem::path& file, const char* what) {
-    if (LowerAscii(file.extension().string()) == ".svg") {
+    if (LowerAscii(Utf8FromPath(file.extension())) == ".svg") {
         return std::string(what) + " is not a plain svg document (expected <svg after an optional xml "
                                    "declaration, comments or a DOCTYPE without an internal subset)";
     }
@@ -267,13 +269,13 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
     for (const auto& [icon_id, rel] : style.icons) {
         const auto json_path = layer_path + ".style.icons." + icon_id;
         if (!IsSafeRelativePath(rel)) {
-            return PackageProblem{package_label, canonical_root / rel, json_path,
+            return PackageProblem{package_label, canonical_root / PathFromUtf8(rel), json_path,
                                   "Icon path must stay inside the package directory"};
         }
         const auto resolved =
-            ResolveContainedFile(canonical_root, canonical_root / rel, MaxImageBytes);
+            ResolveContainedFile(canonical_root, canonical_root / PathFromUtf8(rel), MaxImageBytes);
         if (!resolved) {
-            return PackageProblem{package_label, canonical_root / rel, json_path,
+            return PackageProblem{package_label, canonical_root / PathFromUtf8(rel), json_path,
                                   "Icon resource is missing or outside the package directory"};
         }
         if (!ValidateImageFile(*resolved)) {
@@ -294,13 +296,13 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
         }
         const auto json_path = layer_path + ".style." + name + ".image";
         if (!IsSafeRelativePath(*rel)) {
-            return PackageProblem{package_label, canonical_root / *rel, json_path,
+            return PackageProblem{package_label, canonical_root / PathFromUtf8(*rel), json_path,
                                   "Image path must stay inside the package directory"};
         }
         const auto resolved =
-            ResolveContainedFile(canonical_root, canonical_root / *rel, MaxImageBytes);
+            ResolveContainedFile(canonical_root, canonical_root / PathFromUtf8(*rel), MaxImageBytes);
         if (!resolved) {
-            return PackageProblem{package_label, canonical_root / *rel, json_path,
+            return PackageProblem{package_label, canonical_root / PathFromUtf8(*rel), json_path,
                                   "Image is missing or outside the package directory"};
         }
         if (!ValidateImageFile(*resolved)) {
@@ -314,20 +316,20 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
         std::error_code ec;
         const auto json_path = layer_path + ".style.font";
         const bool is_local_candidate = LooksLikeFontPath(style.font);
-        if (!is_local_candidate && std::filesystem::exists(canonical_root / style.font, ec)) {
-            return PackageProblem{package_label, canonical_root / style.font, json_path,
+        if (!is_local_candidate && std::filesystem::exists(canonical_root / PathFromUtf8(style.font), ec)) {
+            return PackageProblem{package_label, canonical_root / PathFromUtf8(style.font), json_path,
                                   "Font family name matches a file in the package folder; rename the "
                                   "file or give the font file path with its ttf, otf, ttc or woff extension"};
         }
         if (is_local_candidate) {
             if (!IsSafeRelativePath(style.font)) {
-                return PackageProblem{package_label, canonical_root / style.font, json_path,
+                return PackageProblem{package_label, canonical_root / PathFromUtf8(style.font), json_path,
                                       "Font path must stay inside the package directory"};
             }
             const auto resolved =
-                ResolveContainedFile(canonical_root, canonical_root / style.font, MaxFontBytes);
+                ResolveContainedFile(canonical_root, canonical_root / PathFromUtf8(style.font), MaxFontBytes);
             if (!resolved) {
-                return PackageProblem{package_label, canonical_root / style.font, json_path,
+                return PackageProblem{package_label, canonical_root / PathFromUtf8(style.font), json_path,
                                       "Font file is missing or outside the package directory"};
             }
             if (!ValidateFontFile(*resolved)) {
@@ -353,13 +355,13 @@ std::optional<PackageProblem> ValidatePackageSources(const Layer& layer,
             continue;
         }
         if (!IsSafeRelativePath(rel)) {
-            return PackageProblem{package_label, canonical_root / rel, json_path,
+            return PackageProblem{package_label, canonical_root / PathFromUtf8(rel), json_path,
                                   "Image source must stay inside the package directory"};
         }
         const auto resolved =
-            ResolveContainedFile(canonical_root, canonical_root / rel, MaxImageBytes);
+            ResolveContainedFile(canonical_root, canonical_root / PathFromUtf8(rel), MaxImageBytes);
         if (!resolved) {
-            return PackageProblem{package_label, canonical_root / rel, json_path,
+            return PackageProblem{package_label, canonical_root / PathFromUtf8(rel), json_path,
                                   "Image source is missing or outside the package directory"};
         }
         if (!ValidateImageFile(*resolved)) {
@@ -378,7 +380,7 @@ bool IsBuiltinId(std::string_view id) {
 }
 
 std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::path& package_dir) {
-    const std::string fallback_label = package_dir.filename().string();
+    const std::string fallback_label = Utf8FromPath(package_dir.filename());
     std::error_code ec;
     const auto canonical_root = std::filesystem::canonical(package_dir, ec);
     if (ec || !std::filesystem::is_directory(canonical_root, ec) || ec) {

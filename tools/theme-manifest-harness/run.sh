@@ -9,3 +9,4 @@ trap 'rm -rf "$out"' EXIT
     src/yuzu/theme/catalog.cpp src/yuzu/theme/choice.cpp src/yuzu/theme/manifest.cpp src/yuzu/theme/package.cpp src/yuzu/theme/style.cpp tools/theme-manifest-harness/manifest.cpp -o "$out/test"
 "$out/test"
 python3 tools/theme-manifest-harness/schema_check.py
+python3 tools/theme-manifest-harness/path_lint.py

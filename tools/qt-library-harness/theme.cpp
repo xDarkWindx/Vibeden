@@ -44,6 +44,7 @@
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/host.h"
 #include "yuzu/theme/image.h"
+#include "yuzu/theme/path_util.h"
 #include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/style_apply.h"
 #include "yuzu/theme/theme_host.h"
@@ -1000,6 +1001,55 @@ void ExerciseThemeBreakpoints() {
     CHECK(f.host->AppliedCount() == classic_count);
 }
 
+// 3b-D2: resources under a non-ASCII folder with non-ASCII names are read through UTF-8 paths.
+void ExerciseThemeUnicodePaths() {
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QString folder = temp.path() + QStringLiteral("/Jo\u00e3o-\u00e7/molduras");
+    CHECK(QDir().mkpath(folder));
+    const QString frame_file = folder + QStringLiteral("/cant\u00f3.png");
+    QImage red(12, 12, QImage::Format_ARGB32);
+    red.fill(Qt::red);
+    CHECK(red.save(frame_file, "PNG"));
+    const auto path = DesktopTheme::PathFromUtf8(frame_file.toUtf8().toStdString());
+    CHECK(DesktopTheme::QStringFromPath(path) == frame_file);
+
+    std::string error;
+    CHECK(!DesktopTheme::ReadPackageImage(path, error).isNull() && error.empty());
+
+    ThemeFixture f;
+    f.applier.SetBaseStyleSheet(QStringLiteral("/*base*/"));
+    std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic()))};
+    packages.push_back(ParseOrDie(StyledPackage("framed",
+        {{"frame", {{"image", "package:molduras/cant\u00f3.png"}, {"slice", Json::array({4, 4, 4, 4})}}}},
+        nullptr)));
+    std::map<std::string, DesktopTheme::ResourceMap> resources;
+    resources["framed"]["$.ui.style.frame.image"] = path;
+    f.host->SetPackages(packages, resources);
+    CHECK(f.Apply("framed"));
+    QPushButton button(QStringLiteral("x"));
+    button.resize(60, 30);
+    CHECK(button.grab().toImage().pixelColor(8, 8).name() == QStringLiteral("#ff0000"));
+    CHECK(qApp->styleSheet().contains(QStringLiteral("Jo\u00e3o-\u00e7/molduras/cant\u00f3.png")));
+    CHECK(f.Apply("classic"));
+
+    // A font file under the same folder registers a family.
+    for (const char* candidate : {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                                  "/usr/share/fonts/truetype/crosextra/Caladea-Regular.ttf",
+                                  "/usr/share/fonts/truetype/freefont/FreeSans.ttf"}) {
+        if (!QFile::exists(QLatin1String(candidate))) {
+            continue;
+        }
+        const QString copy = folder + QStringLiteral("/f\u00f4rma.ttf");
+        CHECK(QFile::copy(QLatin1String(candidate), copy));
+        const int id = QFontDatabase::addApplicationFont(
+            DesktopTheme::QStringFromPath(DesktopTheme::PathFromUtf8(copy.toUtf8().toStdString())));
+        CHECK(id >= 0 && !QFontDatabase::applicationFontFamilies(id).isEmpty());
+        QFontDatabase::removeApplicationFont(id);
+        break;
+    }
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -1015,4 +1065,5 @@ void ExerciseTheme() {
     ExerciseThemeGlass();
     ExerciseThemeStatusChips();
     ExerciseThemeBreakpoints();
+    ExerciseThemeUnicodePaths();
 }

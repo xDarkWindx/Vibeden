@@ -10,7 +10,7 @@
 namespace DesktopTheme {
 
 QImage ReadPackageImage(const std::filesystem::path& canonical_file, std::string& error) {
-    const QFileInfo info(QString::fromStdString(canonical_file.string()));
+    const QFileInfo info(QStringFromPath(canonical_file));
     const QString suffix = info.suffix().toLower();
     QByteArray format;
     if (suffix == QStringLiteral("png")) {

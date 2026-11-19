@@ -45,6 +45,7 @@ public:
     // The QSS file the application loaded (UpdateUITheme); generated rules go after it.
     void SetBaseStyleSheet(const QString& sheet);
 
+
     void ApplyUi(const std::optional<ResolvedStyle>& style, const StyleFiles& files);
     void ApplyLibrary(QWidget* root, const std::optional<ResolvedStyle>& style,
                       const StyleFiles& files);
