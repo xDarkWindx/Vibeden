@@ -614,5 +614,12 @@ int main() {
     check(u_found.problems.size() == 1 && u_found.problems[0].package == "Jo\u00e3o-ruim",
           "a problem is labelled with the UTF-8 folder name");
 
+    // 3b-D3: the package: prefix is checked by content, not only by length
+    for (const char* text : {"pack:art/bg.png", "Package:art/bg.png", "packages/art/bg.png", "xxxxxxxx/art"}) {
+        reject(styled("ui", {{"background", {{"image", text}}}}), "$.ui.style.background.image");
+        reject(styled("ui", {{"frame", {{"image", text}, {"slice", Json::array({1, 1, 1, 1})}}}}),
+               "$.ui.style.frame.image");
+    }
+
     std::cout << checks << " assertions passed\n";
 }
