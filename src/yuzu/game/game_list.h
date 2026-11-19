@@ -103,6 +103,14 @@ public:
         return add_directory_action;
     }
 
+    // For the controller router: the collection's current view, the menu of the current entry (the
+    // same one the right click opens), and the controller object that feeds it.
+    QWidget* CurrentView() const;
+    void OpenCurrentContextMenu();
+    ControllerNavigation* Controller() const {
+        return controller_navigation;
+    }
+
     // Parts a theme layout places. The collection holds whichever view is current; the search field is
     // the same widget in every layout. Until SetComposition runs, both sit directly in this widget.
     QWidget* CollectionPart() const {

@@ -8,6 +8,7 @@
 
 #include "common/input.h"
 #include "common/settings_input.h"
+#include "yuzu/theme/pad.h"
 
 namespace Core::HID {
 using ButtonValues = std::array<Common::Input::ButtonStatus, Settings::NativeButton::NumButtons>;
@@ -29,6 +30,9 @@ public:
 
 signals:
     void TriggerKeyboardEvent(Qt::Key key);
+    // Every change of a menu button, press and release, for the theme's controller router. The
+    // legacy TriggerKeyboardEvent above is unchanged for the dialogs that still use it.
+    void PadButtonChanged(DesktopTheme::PadButton button, bool pressed);
 
 private:
     void TriggerButton(Settings::NativeButton::Values native_button, Qt::Key key);
@@ -37,9 +41,14 @@ private:
     void ControllerUpdateButton();
 
     void ControllerUpdateStick();
+    void PublishPad();
 
     Core::HID::ButtonValues button_values{};
     Core::HID::SticksValues stick_values{};
+    // Menu buttons from the d-pad and face buttons, from the sticks, and what was last published.
+    std::array<bool, static_cast<std::size_t>(DesktopTheme::PadButton::Count)> pad_from_buttons{};
+    std::array<bool, static_cast<std::size_t>(DesktopTheme::PadButton::Count)> pad_from_sticks{};
+    std::array<bool, static_cast<std::size_t>(DesktopTheme::PadButton::Count)> pad_published{};
 
     int player1_callback_key{};
     int handheld_callback_key{};

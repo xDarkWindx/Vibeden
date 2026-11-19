@@ -5,7 +5,12 @@
 
 #include <algorithm>
 
+#include <functional>
+
 #include <QAbstractItemView>
+#include <QActionGroup>
+#include <QMenu>
+#include <QToolButton>
 #include <QApplication>
 #include <QBoxLayout>
 #include <QIcon>
@@ -51,6 +56,88 @@ ThemeHost::ThemeHost(GameList& library_, QBoxLayout& ui_layout_, CommandRegistry
     if (auto* host = ui_layout.parentWidget()) {
         host->installEventFilter(this);
     }
+}
+
+QList<QWidget*> ThemeHost::FocusRegions() const {
+    QList<QWidget*> regions;
+    if (!ui_root) {
+        return regions;
+    }
+    // Depth first in layout order. The action buttons of the theme, the collection's view and the
+    // search field are regions; their own children are not.
+    const std::function<void(QWidget*)> walk = [&](QWidget* widget) {
+        for (auto* child : widget->children()) {
+            auto* w = qobject_cast<QWidget*>(child);
+            if (w == nullptr || !w->isVisibleTo(ui_root)) {
+                continue;
+            }
+            if (w == library.CollectionPart()) {
+                for (auto* view : w->findChildren<QAbstractItemView*>()) {
+                    if (view->isVisibleTo(ui_root) && view->isEnabled()) {
+                        regions.push_back(view);
+                        break;
+                    }
+                }
+            } else if (w == library.SearchPart()) {
+                regions.push_back(w);
+            } else if (auto* button = qobject_cast<QToolButton*>(w)) {
+                if (button->isEnabled() && button->focusPolicy() != Qt::NoFocus) {
+                    regions.push_back(button);
+                }
+            } else {
+                walk(w);
+            }
+        }
+    };
+    walk(ui_root);
+    return regions;
+}
+
+void ThemeHost::ShowFilterMenu() {
+    // Variants of the library layer, then the filter and order commands (disabled until they exist).
+    auto* menu = new QMenu(HostWidget());
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setObjectName(QStringLiteral("filterMenu"));
+    if (const auto* package = Find(current.library_id); package != nullptr && package->library) {
+        auto* group = new QActionGroup(menu);
+        auto* base = menu->addAction(tr("Default layout"));
+        base->setCheckable(true);
+        base->setChecked(current.library_variant.empty());
+        group->addAction(base);
+        connect(base, &QAction::triggered, this, [this] {
+            auto choice = current;
+            choice.library_variant.clear();
+            (void)Apply(choice, HostWidget()->width(), HostWidget()->width());
+        });
+        for (const auto& [name, layout] : package->library->variants) {
+            auto* action = menu->addAction(QString::fromStdString(name));
+            action->setCheckable(true);
+            action->setChecked(current.library_variant == name);
+            group->addAction(action);
+            connect(action, &QAction::triggered, this, [this, name] {
+                auto choice = current;
+                choice.library_variant = name;
+                (void)Apply(choice, HostWidget()->width(), HostWidget()->width());
+            });
+        }
+        menu->addSeparator();
+    }
+    for (const char* id : {"filter-favorites", "sort-title", "sort-playtime"}) {
+        if (auto* action = commands.Resolve(id)) {
+            menu->addAction(action);
+        }
+    }
+    menu->popup(HostWidget()->mapToGlobal(HostWidget()->rect().center()));
+}
+
+void ThemeHost::ShowMainMenu() {
+    auto* menu = new QMenu(HostWidget());
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setObjectName(QStringLiteral("mainMenu"));
+    if (auto* settings = commands.Resolve("settings")) {
+        menu->addAction(settings);
+    }
+    menu->popup(HostWidget()->mapToGlobal(HostWidget()->rect().center()));
 }
 
 bool ThemeHost::eventFilter(QObject* watched, QEvent* event) {

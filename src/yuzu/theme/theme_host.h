@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include <QList>
 #include <QObject>
 #include <QMetaType>
 #include <QPointer>
@@ -56,6 +57,13 @@ public:
 
     // The widget that stands for the whole library surface: show or hide it as one.
     [[nodiscard]] QWidget* HostWidget() const;
+
+    // The places the focus can move between (L and R), in layout order: the theme's action buttons,
+    // the collection's visible view and the search field.
+    [[nodiscard]] QList<QWidget*> FocusRegions() const;
+    // Menus the controller opens (minus and plus); they pop up over the library.
+    void ShowFilterMenu();
+    void ShowMainMenu();
     [[nodiscard]] const std::vector<Manifest>& Packages() const {
         return packages;
     }

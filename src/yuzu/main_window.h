@@ -47,6 +47,7 @@ namespace DesktopTheme {
 class CommandRegistry;
 class ThemeHost;
 class StyleApplier;
+class ControllerRouter;
 } // namespace DesktopTheme
 class GImageInfo;
 class GRenderWindow;
@@ -511,6 +512,7 @@ private:
     DesktopTheme::CommandRegistry* theme_commands = nullptr;
     DesktopTheme::ThemeHost* theme_host = nullptr;
     std::unique_ptr<DesktopTheme::StyleApplier> style_applier;
+    DesktopTheme::ControllerRouter* controller_router = nullptr;
     LoadingScreen* loading_screen = nullptr;
     QTimer shutdown_timer;
     OverlayDialog* shutdown_dialog{};

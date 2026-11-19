@@ -20,6 +20,8 @@
 #include <QImage>
 #include <QFontDatabase>
 #include <QLabel>
+#include <QDialog>
+#include <QKeyEvent>
 #include <QPushButton>
 #include <QStyle>
 #include <QTreeView>
@@ -42,6 +44,7 @@
 #include "yuzu/game/game_list_projection.h"
 #include "yuzu/game/game_tree.h"
 #include "yuzu/theme/commands.h"
+#include "yuzu/theme/controller_router.h"
 #include "yuzu/theme/host.h"
 #include "yuzu/theme/image.h"
 #include "yuzu/theme/path_util.h"
@@ -1093,6 +1096,183 @@ void ExerciseThemeRebase() {
     QApplication::setFont(QFont());
 }
 
+// A widget that records the keys it receives.
+class KeyLog : public QPushButton {
+public:
+    using QPushButton::QPushButton;
+    std::vector<int> keys;
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override {
+        keys.push_back(event->key());
+        // Arrow keys are consumed here (a slider would use them); the base class would move the focus.
+        if (event->key() >= Qt::Key_Left && event->key() <= Qt::Key_Down) {
+            event->accept();
+            return;
+        }
+        QPushButton::keyPressEvent(event);
+    }
+};
+
+// 3c item 1: controller buttons reach the focused widget, repeat with the right timing, and stop.
+void ExerciseControllerRouter() {
+    using DesktopTheme::PadButton;
+    ThemeFixture f;
+    f.applier.SetBaseStyleSheet(QString());
+    std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic())),
+                                                 ParseOrDie(Json::parse(kLateral))};
+    f.host->SetPackages(packages);
+    CHECK(f.Apply("lateral"));
+    f.base.window.activateWindow();
+    CHECK(QTest::qWaitForWindowActive(&f.base.window));
+
+    bool game = false;
+    int searches = 0;
+    int context_menus = 0;
+    int filters = 0;
+    int mains = 0;
+    DesktopTheme::ControllerRouter::Env env;
+    env.game_owns_input = [&] { return game; };
+    env.fallback = [&] { return f.base.list->CurrentView(); };
+    env.regions = [&] { return f.host->FocusRegions(); };
+    env.open_search = [&] { ++searches; f.base.list->SearchPart()->setFocus(); };
+    env.open_context_menu = [&] { ++context_menus; };
+    env.open_filter_menu = [&] { ++filters; };
+    env.open_main_menu = [&] { ++mains; };
+    DesktopTheme::ControllerRouter router(&f.base.window, env);
+    auto* grid = f.base.list->findChild<QAbstractItemView*>();
+    (void)grid;
+
+    // The focused widget gets the key, not the collection's view.
+    KeyLog probe(QStringLiteral("probe"));
+    probe.setParent(&f.base.window);
+    probe.show();
+    probe.setFocus();
+    CHECK(probe.hasFocus() && router.Target() == &probe);
+    router.Press(PadButton::Down, true);
+    router.Press(PadButton::Down, false);
+    CHECK(probe.keys.size() == 1 && probe.keys[0] == Qt::Key_Down);
+
+    // With a modal dialog open the buttons go to the dialog and not to the library underneath.
+    {
+        QDialog dialog(&f.base.window);
+        auto* inside = new KeyLog(QStringLiteral("inside"), &dialog);
+        dialog.setModal(true);
+        dialog.show();
+        inside->setFocus();
+        CHECK(QTest::qWaitForWindowActive(&dialog));
+        CHECK(QApplication::activeModalWidget() == &dialog);
+        CHECK(router.Target() == inside);
+        const auto library_keys = probe.keys.size();
+        router.Press(PadButton::Right, true);
+        router.Press(PadButton::Right, false);
+        CHECK(inside->keys.size() == 1 && inside->keys[0] == Qt::Key_Right && probe.keys.size() == library_keys);
+        // A dialog that waits for a button to map owns the controller: nothing is routed.
+        dialog.setProperty("capturesController", true);
+        router.Press(PadButton::Left, true);
+        router.Press(PadButton::Left, false);
+        CHECK(inside->keys.size() == 1);
+        dialog.setProperty("capturesController", false);
+    }
+    probe.keys.clear();
+    QTest::qWait(100); // let the dialog's deactivation settle before the window is activated again
+    f.base.window.activateWindow();
+    CHECK(QTest::qWaitForWindowActive(&f.base.window));
+    probe.setFocus();
+    QTest::qWait(50);
+
+    // Repeat: one step at once, then the first delay, then the short interval; stops on release.
+    router.Press(PadButton::Up, true);
+    CHECK(probe.keys.size() == 1 && router.Repeating());
+    // The design's values, written out so the constants cannot change unnoticed: 350 ms, then 90 ms.
+    QTest::qWait(230);
+    CHECK(probe.keys.size() == 1); // still inside the first delay (350 ms)
+    QTest::qWait(200);
+    CHECK(probe.keys.size() >= 2); // the repeat has begun
+    const auto first_run = probe.keys.size();
+    QTest::qWait(300);
+    CHECK(probe.keys.size() >= first_run + 2 && probe.keys.size() <= first_run + 5); // about every 90 ms
+    router.Press(PadButton::Up, false);
+    CHECK(!router.Repeating());
+    const auto stopped = probe.keys.size();
+    QTest::qWait(300);
+    CHECK(probe.keys.size() == stopped);
+
+    // The game taking the input ends a repeat and blocks new presses.
+    router.Press(PadButton::Down, true);
+    game = true;
+    QTest::qWait(400);
+    CHECK(!router.Repeating());
+    const auto at_game = probe.keys.size();
+    router.Press(PadButton::Down, true);
+    router.Press(PadButton::A, true);
+    CHECK(probe.keys.size() == at_game);
+    router.Press(PadButton::Down, false);
+    game = false;
+
+    // The focus leaving the window ends a repeat; moving inside it (arrow keys do that) does not.
+    probe.setFocus();
+    router.Press(PadButton::Left, true);
+    CHECK(router.Repeating());
+    QWidget elsewhere;
+    elsewhere.show();
+    elsewhere.activateWindow();
+    CHECK(QTest::qWaitForWindowActive(&elsewhere));
+    elsewhere.setFocus();
+    QCoreApplication::processEvents();
+    CHECK(!router.Repeating());
+    router.Press(PadButton::Left, false);
+    elsewhere.hide();
+    f.base.window.activateWindow();
+    CHECK(QTest::qWaitForWindowActive(&f.base.window));
+
+    // A confirms (a button is clicked), B gives the focus back to where A was pressed.
+    int clicks = 0;
+    QObject::connect(&probe, &QPushButton::clicked, [&] { ++clicks; });
+    probe.setFocus();
+    router.Press(PadButton::A, true);
+    CHECK(clicks == 1);
+    KeyLog other(QStringLiteral("other"), &f.base.window);
+    other.show();
+    other.setFocus();
+    router.Press(PadButton::B, true);
+    QTest::qWait(30);
+    CHECK(probe.hasFocus());
+
+    // X, Y, minus and plus call their hooks, but not while a menu is open.
+    router.Press(PadButton::X, true);
+    router.Press(PadButton::Y, true);
+    router.Press(PadButton::Minus, true);
+    router.Press(PadButton::Plus, true);
+    CHECK(searches == 1 && context_menus == 1 && filters == 1 && mains == 1);
+    QMenu menu;
+    menu.addAction(QStringLiteral("item"));
+    menu.popup(QPoint(50, 50));
+    CHECK(QTest::qWaitForWindowExposed(&menu));
+    CHECK(QApplication::activePopupWidget() == &menu && router.Target() == &menu);
+    router.Press(PadButton::X, true);
+    router.Press(PadButton::Plus, true);
+    CHECK(searches == 1 && mains == 1);
+    menu.close();
+
+    // L and R walk the regions in layout order and wrap around.
+    const auto regions = f.host->FocusRegions();
+    CHECK(regions.size() >= 3); // the actions menu button, the collection's view, the search field
+    CHECK(regions.front() == f.Buttons().front());
+    regions.front()->setFocus();
+    router.Press(PadButton::R, true);
+    CHECK(regions[1]->hasFocus() || regions[1]->isAncestorOf(QApplication::focusWidget()));
+    router.Press(PadButton::R, true);
+    CHECK(regions[2]->hasFocus() || regions[2]->isAncestorOf(QApplication::focusWidget()));
+    router.Press(PadButton::L, true);
+    CHECK(regions[1]->hasFocus() || regions[1]->isAncestorOf(QApplication::focusWidget()));
+    regions.front()->setFocus();
+    router.Press(PadButton::L, true);
+    CHECK(regions.back()->hasFocus() || regions.back()->isAncestorOf(QApplication::focusWidget()));
+    router.Press(PadButton::R, true);
+    CHECK(regions.front()->hasFocus());
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -1110,4 +1290,5 @@ void ExerciseTheme() {
     ExerciseThemeBreakpoints();
     ExerciseThemeUnicodePaths();
     ExerciseThemeRebase();
+    ExerciseControllerRouter();
 }

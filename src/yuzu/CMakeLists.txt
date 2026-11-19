@@ -159,6 +159,8 @@ add_executable(yuzu
     theme/catalog.cpp theme/catalog.h
     theme/choice.cpp theme/choice.h
     theme/commands.cpp theme/commands.h
+    theme/controller_router.cpp theme/controller_router.h
+    theme/pad.h
     theme/host.cpp theme/host.h
     theme/image.cpp theme/image.h
     theme/theme_host.cpp theme/theme_host.h

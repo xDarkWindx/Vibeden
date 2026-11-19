@@ -45,6 +45,7 @@
 #include "yuzu/game/game_list.h"
 #include "yuzu/theme/catalog.h"
 #include "yuzu/theme/commands.h"
+#include "yuzu/theme/controller_router.h"
 #include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/style_apply.h"
 #include "yuzu/theme/theme_host.h"
@@ -948,6 +949,19 @@ void MainWindow::InitializeTheme() {
     theme_host = new DesktopTheme::ThemeHost(*game_list, *ui->horizontalLayout, *theme_commands,
                                              style_applier.get(), this);
     ApplyTheme(true);
+
+    // Controller buttons go to the widget that has the focus (a dialog, an open menu, the library).
+    DesktopTheme::ControllerRouter::Env env;
+    env.game_owns_input = [this] { return emulation_running; };
+    env.fallback = [this]() -> QWidget* { return game_list->CurrentView(); };
+    env.regions = [this] { return theme_host->FocusRegions(); };
+    env.open_search = [this] { game_list->SearchPart()->setFocus(Qt::OtherFocusReason); };
+    env.open_context_menu = [this] { game_list->OpenCurrentContextMenu(); };
+    env.open_filter_menu = [this] { theme_host->ShowFilterMenu(); };
+    env.open_main_menu = [this] { theme_host->ShowMainMenu(); };
+    controller_router = new DesktopTheme::ControllerRouter(this, std::move(env), this);
+    connect(game_list->Controller(), &ControllerNavigation::PadButtonChanged, controller_router,
+            &DesktopTheme::ControllerRouter::Press);
 }
 
 void MainWindow::ApplyTheme(bool reload_catalog) {

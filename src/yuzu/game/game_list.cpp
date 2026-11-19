@@ -100,17 +100,8 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     connect(carousel_view, &QListView::activated, this, &GameList::ValidateEntry);
     connect(carousel_view, &QListView::customContextMenuRequested, this, &GameList::PopupContextMenu);
 
-    connect(controller_navigation, &ControllerNavigation::TriggerKeyboardEvent, this,
-            [this](Qt::Key key) {
-                if (system.IsPoweredOn()) {
-                    return;
-                }
-                if (!this->isActiveWindow()) {
-                    return;
-                }
-                QKeyEvent* event = new QKeyEvent(QEvent::KeyPress, key, Qt::NoModifier);
-                QCoreApplication::postEvent(m_currentView, event);
-            });
+    // Controller buttons reach the widget that has the focus through the theme's ControllerRouter
+    // (ControllerNavigation::PadButtonChanged), not always the current view.
 
     connect(item_model, &GameListModel::PopulatingCompleted, this,
             &GameList::OnPopulatingCompleted);
@@ -619,6 +610,19 @@ void GameList::LaunchEntry(const LibraryCursor& cursor, const QString& path, u64
     launch_filter = search_field->filterText();
     search_field->clear();
     emit BootGame(boot_path, program_id, type);
+}
+
+QWidget* GameList::CurrentView() const {
+    return m_currentView;
+}
+
+void GameList::OpenCurrentContextMenu() {
+    const auto current = m_currentView->currentIndex();
+    if (!current.isValid()) {
+        LOG_INFO(Frontend, "Game list context menu ignored: no entry is selected");
+        return;
+    }
+    PopupContextMenu(m_currentView->visualRect(current).center());
 }
 
 QModelIndex GameList::CurrentGameSource(const char* command) const {
