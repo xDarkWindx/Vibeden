@@ -537,60 +537,30 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
   achados com `--all-lines`. **Não rodou:** `command-list-harness` (já quebrado no `dev`; `puller.cpp` só passou
   pelo msvc-check), build real, jogo.
 
-### 30.2 Deltas de C3-B1 e C3-B2 (planejador, 2026-11-18; `33602697`, `7a22b546`; só testes dirigidos, a pedido do usuário)
-
-- **C3-B1 (`33602697`):** a frente não lê mais a palavra do semáforo antes do dreno, em `noted` nem em `verify`.
-  Só uma liberação anotada na fila responde: valor que basta passa sem dreno; valor curto não atende; sem nota,
-  drena (motivo novo "no queued release"). Converter os escritores para escrita atômica não coube: vários publicam
-  por `memcpy` no cache de queries e a CPU do jogo também escreve essas palavras. Saíram a resposta "met from
-  memory", os tipos `wrong`/`decreased` do verify e o contador de leituras com trabalho na fila. **O 30 acima fica
-  corrigido nisto.** Efeito esperado (hipótese): ganho menor que o do 30; a linha `Acquire answer` diz quanto sobra
-  ("met by a queued release" contra "no queued release").
-- **C3-B2 (`7a22b546`):** cada nota leva o espaço de endereços e a geração de mapeamento usados pela liberação; o
-  acquire só a aceita no mesmo espaço e com a geração igual e estável. Senão drena ("other space", "mapping moved").
-- **Rodou:** `[acquire-answer]` 11 casos (`-O1` e TSan), o caso do back-stats, 28 mutantes das linhas tocadas
-  mortos, msvc-check 0 achados nos arquivos tocados. **Não rodou:** baterias inteiras (dispensadas pelo usuário),
-  command-list-harness (quebrado no `dev`), build real, jogo.
-
-### 30.3 Parecer dos deltas do C-3 sobre `3fe66cc2` (revisor, 2026-11-18)
-
-**Veredito:** `noted` bloqueado. [B] aberto: C3-B2. `verify` aprovado para a rodada de diagnóstico.
-
-- **C3-B1 fechado:** `DecideWithoutDrain` consulta tradução, bits e notas nos acquires novos e nos polls. A leitura
-  do semáforo ocorre no caminho drenado, também em `verify`. A nota curta continua usando a válvula e a ausência
-  de uma nota drena, incluindo o caso QMD do teste dirigido.
-- **[B] C3-B2:** o delta recusa um remap já visível quando a frente lê a geração. A nota pode continuar autorizando
-  um acquire pela página antiga se o remap ocorrer depois dessa leitura e antes da tradução do release na trás.
-  `DecideWithoutDrain` lê uma vez (`puller.cpp:137`) e `PassesWithoutDrain` aceita com os dados capturados (472).
-  A chamada enfileirada leva o VA (439–444) e `CounterReport` o traduz quando executa (`query_cache.h:290`).
-  Mesmo com a geração estável até o aceite, um remap posterior pode levar o release para B. A fila só garante que
-  o release roda antes dos comandos que seguem. A sonda com `ReleaseNotes`, `MapGeneration` e `Decide` confirmou
-  `MetByQueued` para A e `Unlanded` quando a publicação simulada cai em B. No controle com a decisão depois do remap,
-  o delta drena. **Fecha quando:** aceitar a nota garante que o release pendente publica na palavra que autorizou
-  o acquire, ou a frente espera e valida a publicação antes de liberar o canal. Cubra remap após a decisão e antes
-  da tradução no back, com alias da página antiga e controle sem remap.
-- **Fora do diff:** nada com efeito no veredito.
-
-**Rodou:** leitura dos dois deltas e uma sonda C++ com os helpers reais e publicação simulada. **Não rodou:**
-casos dirigidos já relatados, baterias inteiras dispensadas, MSVC, Vulkan e jogo. `verify` só compara após o dreno
-nos dois pontos de entrada e pode medir `unlanded`. A rodada de velocidade em `noted` aguarda C3-B2.
-
-### 30.4 Segundo delta de C3-B2 (planejador, 2026-11-18; `614f5bea`; só testes dirigidos)
-
-- **Regra:** com notas e split ativos, a frente traduz o endereço da liberação uma vez, antes de enviá-la, e a trás
-  publica nesse endereço de dispositivo (`RasterizerInterface::QueryAtDevice`, `QueryCacheBase::CounterReportAt`),
-  sem traduzir de novo. A nota num endereço D passa a significar que a liberação pendente escreve em D; um remap
-  depois da resposta não a desvia. É o ponto em que o caminho de uma thread já traduzia. Liberação sem nota
-  (`drain`, split parado, endereço não traduzido) segue como antes. A conferência de geração de 30.2 fica como
-  guarda extra.
-- **Rodou:** `[acquire-answer]` 12 casos (`-O1`, TSan), 3 mutantes novos mortos (um reproduz a sonda do revisor),
-  msvc-check 0 achados nas linhas mudadas. **Não rodou:** `CounterReportAt` e a ligação no puller não têm harness
-  (só msvc-check); baterias inteiras, build real, jogo.
-
 ### 30.5 Parecer do segundo delta de C3-B2 sobre `1c5bc80` (revisor pelo usuário, 2026-11-18)
 
 **Veredito:** C3-B2 fechado, por leitura do código: a liberação usa o mesmo endereço que autorizou a espera
 (`puller.cpp`, a resposta do acquire). [B] abertos: nenhum. Falta a validação em `verify` (decisão em `plan.md` 4).
+
+### 30.6 A trás publica as palavras de semáforo que suas liberações escrevem (planejador, 2026-11-19; três commits `acquire answer from the words the back published`..`puller: acquire_answer answers from the words the back published`; padrão `drain`; revisão devida; só testes dirigidos)
+
+- **Por que:** medido no Zelda (log `205341`, `62ffef9a`): acquires custam 441 ms/s de espera da frente, e os
+  acquires prontos depois do dreno foram liberados por QMD 280/s, QMD add 635/s, report 3D 119/s, sem origem 412/s;
+  **puller 0/s**. O `noted` de 30 só anotava o puller: respondia 0/s neste jogo.
+- **Regra (`engines/acquire_answer.h`, `PublishedWords`, `Decide`):** a trás publica, numa tabela de escritor único
+  com atômicos, o valor e a posição de cada palavra de semáforo que uma liberação sua escreve (payload do cache de
+  queries: puller, report 3D, QMD release, DMA; e o QMD add), pela chave do endereço de dispositivo escrito. A
+  frente responde o acquire GEQUAL por esse valor publicado, sem ler memória do jogo, e faz a próxima lista esperar
+  a posição publicada. Liberação anotada na fila continua decidindo antes.
+- **Não segue o `FrontQmdView` do xLichx:** o nosso escalonador lê o descritor quando o QMD roda (o SDK o corrige
+  enquanto espera); prever na frente pediria ler descritores adiantados. **Não respondido:** QMD ainda na fila,
+  contado em "no queued release while compute was queued".
+- **Deixa declarada:** a tabela não vê escrita da CPU do jogo nem escritores que não publicam; palavra que só
+  avança. `verify` conta `wrong` e `decreased` e loga as primeiras.
+- **"Sem origem" da estatística:** tabela de 1.024 células por endereço virtual, só dos produtores que anotam; cai
+  ali o report sem liberação, alias da página, colisão e a CPU do jogo (hipótese: a maior parte).
+- **Rodou:** `[acquire-answer]` 15 casos (`-O1`, TSan), caso do back-stats, 47 mutantes mortos, msvc-check 0
+  achados. **Não rodou:** ganchos do `query_cache.h` e laço da trás sem harness; baterias; build real; jogo.
 
 ### 29.16 Parecer sobre `843d909a` e quintos deltas de E4 (revisor pelo usuário, planejador; 2026-11-18; `81ff3b9`..`2626d6b`; só testes dirigidos)
 

@@ -2232,3 +2232,56 @@ com os dois alarmes em zero. O modo continua opcional.
   visão enquanto a render a atualiza; busca de pipeline em dobro no draw que acaba emprestado.
 
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 30.2 Deltas de C3-B1 e C3-B2 (planejador, 2026-11-18; `33602697`, `7a22b546`; só testes dirigidos, a pedido do usuário)
+
+- **C3-B1 (`33602697`):** a frente não lê mais a palavra do semáforo antes do dreno, em `noted` nem em `verify`.
+  Só uma liberação anotada na fila responde: valor que basta passa sem dreno; valor curto não atende; sem nota,
+  drena (motivo novo "no queued release"). Converter os escritores para escrita atômica não coube: vários publicam
+  por `memcpy` no cache de queries e a CPU do jogo também escreve essas palavras. Saíram a resposta "met from
+  memory", os tipos `wrong`/`decreased` do verify e o contador de leituras com trabalho na fila. **O 30 acima fica
+  corrigido nisto.** Efeito esperado (hipótese): ganho menor que o do 30; a linha `Acquire answer` diz quanto sobra
+  ("met by a queued release" contra "no queued release").
+- **C3-B2 (`7a22b546`):** cada nota leva o espaço de endereços e a geração de mapeamento usados pela liberação; o
+  acquire só a aceita no mesmo espaço e com a geração igual e estável. Senão drena ("other space", "mapping moved").
+- **Rodou:** `[acquire-answer]` 11 casos (`-O1` e TSan), o caso do back-stats, 28 mutantes das linhas tocadas
+  mortos, msvc-check 0 achados nos arquivos tocados. **Não rodou:** baterias inteiras (dispensadas pelo usuário),
+  command-list-harness (quebrado no `dev`), build real, jogo.
+
+### 30.3 Parecer dos deltas do C-3 sobre `3fe66cc2` (revisor, 2026-11-18)
+
+**Veredito:** `noted` bloqueado. [B] aberto: C3-B2. `verify` aprovado para a rodada de diagnóstico.
+
+- **C3-B1 fechado:** `DecideWithoutDrain` consulta tradução, bits e notas nos acquires novos e nos polls. A leitura
+  do semáforo ocorre no caminho drenado, também em `verify`. A nota curta continua usando a válvula e a ausência
+  de uma nota drena, incluindo o caso QMD do teste dirigido.
+- **[B] C3-B2:** o delta recusa um remap já visível quando a frente lê a geração. A nota pode continuar autorizando
+  um acquire pela página antiga se o remap ocorrer depois dessa leitura e antes da tradução do release na trás.
+  `DecideWithoutDrain` lê uma vez (`puller.cpp:137`) e `PassesWithoutDrain` aceita com os dados capturados (472).
+  A chamada enfileirada leva o VA (439–444) e `CounterReport` o traduz quando executa (`query_cache.h:290`).
+  Mesmo com a geração estável até o aceite, um remap posterior pode levar o release para B. A fila só garante que
+  o release roda antes dos comandos que seguem. A sonda com `ReleaseNotes`, `MapGeneration` e `Decide` confirmou
+  `MetByQueued` para A e `Unlanded` quando a publicação simulada cai em B. No controle com a decisão depois do remap,
+  o delta drena. **Fecha quando:** aceitar a nota garante que o release pendente publica na palavra que autorizou
+  o acquire, ou a frente espera e valida a publicação antes de liberar o canal. Cubra remap após a decisão e antes
+  da tradução no back, com alias da página antiga e controle sem remap.
+- **Fora do diff:** nada com efeito no veredito.
+
+**Rodou:** leitura dos dois deltas e uma sonda C++ com os helpers reais e publicação simulada. **Não rodou:**
+casos dirigidos já relatados, baterias inteiras dispensadas, MSVC, Vulkan e jogo. `verify` só compara após o dreno
+nos dois pontos de entrada e pode medir `unlanded`. A rodada de velocidade em `noted` aguarda C3-B2.
+
+### 30.4 Segundo delta de C3-B2 (planejador, 2026-11-18; `614f5bea`; só testes dirigidos)
+
+- **Regra:** com notas e split ativos, a frente traduz o endereço da liberação uma vez, antes de enviá-la, e a trás
+  publica nesse endereço de dispositivo (`RasterizerInterface::QueryAtDevice`, `QueryCacheBase::CounterReportAt`),
+  sem traduzir de novo. A nota num endereço D passa a significar que a liberação pendente escreve em D; um remap
+  depois da resposta não a desvia. É o ponto em que o caminho de uma thread já traduzia. Liberação sem nota
+  (`drain`, split parado, endereço não traduzido) segue como antes. A conferência de geração de 30.2 fica como
+  guarda extra.
+- **Rodou:** `[acquire-answer]` 12 casos (`-O1`, TSan), 3 mutantes novos mortos (um reproduz a sonda do revisor),
+  msvc-check 0 achados nas linhas mudadas. **Não rodou:** `CounterReportAt` e a ligação no puller não têm harness
+  (só msvc-check); baterias inteiras, build real, jogo.
+

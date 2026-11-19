@@ -323,7 +323,7 @@ medido. É o que os recomps fazem e é a única via conhecida para passar muito 
 
 ## 6. O que pedir ao usuário (ele não gosta de rodada extra: peça pouco e de uma vez)
 
-**Sem código novo (2026-11-19):** Zelda na sacada, sem `render_thread`, com `EDEN_POLICY=native_acquire_fences=quiet`: mede os ~60 ms/s de `releasing fences` com 0 acertos (log `205341`). **PGO (experimental, nunca compilado):** os três passos de `tools/windows/README.md`, "PGO build"; antes, conferir que o `vibeden.ps1` novo abre.
+**Acquire com a tabela publicada (2026-11-19; `draw-path-plan.md` 30.6), Zelda na sacada, 60 s parado, sem `render_thread`:** primeiro `EDEN_POLICY=acquire_answer=verify` (`wrong`, `unlanded` e `decreased` têm de dar 0; "met by a published release" por produtor é o que seria ganho; não mede velocidade); depois `EDEN_POLICY=acquire_answer=noted` (mede: `Split drains by caller` contra os 441 ms/s e o tempo de quadro). **Sem código novo (2026-11-19):** Zelda na sacada, sem `render_thread`, com `EDEN_POLICY=native_acquire_fences=quiet`: mede os ~60 ms/s de `releasing fences` com 0 acertos (log `205341`). **PGO (experimental, nunca compilado):** os três passos de `tools/windows/README.md`, "PGO build"; antes, conferir que o `vibeden.ps1` novo abre.
 
 **C-3 (`draw-path-plan.md` 30.3), com `EDEN_BACK_THREAD_STATS=1`.** Zelda na sacada, 60 s parado, e FE na praça
 com `EDEN_POLICY=acquire_answer=verify`. `unlanded` tem de dar 0, e "met by a queued release" contra
