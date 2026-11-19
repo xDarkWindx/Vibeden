@@ -225,6 +225,18 @@ O editor de metadados de NUP fica para uma etapa futura.
 | 3a-D1 ponteiro cru no caso da busca | No mesmo delta (é o mesmo harness): `QPointer` e asserção, para a mutação do `setParent` cair por asserção. |
 | 3a-D3 ícone do tema sobrescrito por `ActionChanged` | 3b, junto da tradução: reaplicar os ícones do tema depois de `RetranslateUI` e de mudança de estado da ação, com caso que emite `changed()`. |
 
+### Entrega 3.4 Relato: delta 3.3, visibilidade na troca e `QPointer` (codador, 2026-11-19; `60ceae3..07f94ba`)
+
+| Campo | Resultado |
+| --- | --- |
+| Estado | Entregue na branch `ui/temas-v1`: 3a-D2 `60ceae3`, 3a-D1 `07f94ba`. 3a-D3 e a 3b não foram tocadas. |
+| Harnesses | `qt-library-harness`: 9 casos / 381 asserções (Qt 6.4.2; eram 356). `theme-manifest-harness`: 71 asserções, sem mudança. |
+| Mutações | Todas caem por asserção, controle limpo: `ui_root->show()` incondicional (`HostWidget()->isHidden()`); sem `library.show()` na troca (a lista ficava oculta ao mostrar a superfície); sem o `setParent` do campo de busca (agora `CHECK(search && edit)`, antes SIGSEGV). |
+| msvc-check | `e54cc0c..HEAD`: 1 arquivo, 0 verificados (Qt), 0 achados. |
+| Só o Windows confirma | Recarregar tema e menu de modo com o jogo em janela única e com o placeholder visível: a biblioteca não reaparece. |
+| Lacunas locais decididas | A visibilidade é a marca explícita de ocultar (`isHidden`) de `HostWidget()` antes da troca. Na primeira troca a lista, que podia estar oculta por si, é marcada como mostrada e o estado passa à raiz da superfície; sem isso, mostrar a superfície depois não mostraria a lista (caso do teste). |
+| Parei por | Fim do delta. |
+
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
 Tela alvo: logo e sinopse à esquerda, captura à direita esvaecendo no fundo, faixa de capas embaixo e barra de dicas do controle. A gramática da v1 cobre a composição (`column`, `row`, `grow`, `collection` `carousel` com `neighborScale: 1` e `overlap: 0`, `hints`). Faltam quatro peças, que entram na entrega 4 (decidido; não é cópia do tema do ES-DE, só a mesma ideia de layout):
