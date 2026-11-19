@@ -2,10 +2,9 @@
 
 ```text
 Papel: codador. Trabalhe na branch `ui/temas-v1`, na ponta.
-Peça: Temas Qt, delta 3.3: 3a-D2 (visibilidade preservada na troca) e 3a-D1 (`QPointer` no caso da busca); um commit cada, classe localizada.
-Desenho fechado: `desenho-tecnico-ui-temas.md` 8, "Entrega 3.3 Fechamento do parecer 3.2".
-Testes: os casos de 3.3 no `qt-library-harness`, cada um com mutação que cai por asserção.
-3a-D3 e o resto da 3b não entram.
-Rodar: os dois harnesses, `msvc-check` sobre a faixa, `docs_check.py --check`.
-Resposta: relato 3.4 em `desenho-tecnico-ui-temas.md` 8 (modelo 4.2) e a linha do `validation-log.md`.
+Peça: Temas Qt, entrega 3b (estilo), classe contrato, um commit por item.
+Desenho fechado: `desenho-tecnico-ui-temas.md` 8, "Entrega 3.5 Recorte da 3b"; contrato em 10 ("Estilo"), 3.0, 4.0c e 4.0d.
+Controle, prévia, 150% e tradução são a 3c: não entram. Pare em lacuna de contrato e diga qual.
+Rodar: os dois harnesses, mutações do código tocado, `msvc-check`, `docs_check.py --check` e `code_index.py --check`.
+Resposta: relato 3.6 em `desenho-tecnico-ui-temas.md` 8 (modelo 4.2) e a linha do `validation-log.md`.
 ```

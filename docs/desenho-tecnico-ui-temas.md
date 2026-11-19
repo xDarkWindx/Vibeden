@@ -144,7 +144,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
 
-Os relatos e pareceres das entregas 1 (1.1 a 1.3, aprovada em `e3ef794`) e 2 (2.2, 2.3, 2.5, 2.6 e 2.8, aprovada em 2.6) estão em `history/desenho-tecnico-ui-temas-record.md`; os fechamentos 2.4 e 2.7 também, depois de usados na 3a.
+Os relatos e pareceres das entregas 1 (1.1 a 1.3, aprovada em `e3ef794`) e 2 (2.2, 2.3, 2.5, 2.6 e 2.8, aprovada em 2.6) estão em `history/desenho-tecnico-ui-temas-record.md`; os fechamentos 2.4 e 2.7 também, depois de usados na 3a; e o relato 3.1 e o parecer 3.2 da 3a, aprovada.
 
 ### Entrega 2.1 Leitor do manifesto e nomes de catálogo
 
@@ -187,34 +187,6 @@ O editor de metadados de NUP fica para uma etapa futura.
 
 **3b também leva o estilo de widgets** (usuário, 2026-11-19, referência: o visual Chicago95, tipo Windows 95). `ui.style` ganha `widgetStyle`, enumeração fechada `native` (padrão, o de hoje), `fusion` e `windows`, os estilos que o Qt traz em todas as plataformas (`QStyleFactory`); o `windows` desenha bevels, menus, barras de rolagem e cabeçalhos clássicos. E `fontAntialias` (booleano, padrão verdadeiro) para fonte bitmap. Aplicação em `UpdateUITheme`: estilo da aplicação inteira, depois a paleta de novo, porque trocar o estilo a recompõe; os tons do bevel (`light`, `midlight`, `dark`, `shadow` da `QPalette`) saem de `surface`, sem campo novo. Estilo que o Qt do build não tem é erro de pacote, com caminho JSON e log, e a camada fica no anterior. Teste: pacote com `widgetStyle: windows`, `surface` `#C0C0C0`, `accent` `#000080` e `radius` 0, alternado com Clássico duas vezes; menus, diálogos e a árvore trocam de estilo, a paleta é a do pacote e nada sobra do anterior.
 
-### Entrega 3.1 Relato: 3a, host Qt, ações móveis e Clássico (codador, 2026-11-19; `dc850d1^..30ace9a`)
-
-| Campo | Resultado |
-| --- | --- |
-| Estado | Entregue ao revisor na branch `ui/temas-v1`, um commit por item: 1 `dc850d1` (2.6-D2 e D3), 2 `9ba1dc8` e `30ace9a` (registro e log dos comandos sem operação), 3 `6dde8a5`, 4 `7ed40c4`, 5 `0df51af`, 6 `69905d8`. 3b não foi tocada. |
-| Harnesses | `theme-manifest-harness`: 71 asserções (eram 45). `qt-library-harness`: 9 casos / 356 asserções (Qt 6.4.2, rodou; eram 8 / 156), com o arquivo novo `theme.cpp` (registro, `BuildHost`, a demonstração da seção 1 por JSON, falha que conserva a janela, imagens e ícones). |
-| Mutações | Todas derrubam por asserção, com controle limpo: item 1 (4: sem `[`, sem `<!DOCTYPE`, mensagem de SVG, `package:` em variante e em breakpoint); item 2 (4 + 2); item 3 (8); item 4 (7); item 5 (8, no `theme-manifest-harness`); item 6 (4 + `listed_dir`). **Sobrevive:** `setDecideFormatFromContent(false)` em `image.cpp`, redundante com o formato passado ao construtor do `QImageReader` (a mutação sem os dois cai). **Derruba por SIGSEGV, não por asserção:** tirar o `setParent` do campo de busca em `theme_host.cpp` (o campo é apagado com a composição velha). **Sem mutação:** o código novo de `main_window.cpp` (`InitializeTheme`, `ApplyTheme`, `OnReloadTheme`, `LibrarySurface`), que o harness não compila. |
-| msvc-check | `origin/ui/temas-v1` a `HEAD`: 20 arquivos, 5 verificados, 15 não verificados (Qt, `nlohmann/json`), 0 achados. |
-| Não compilou na nuvem | Build MSVC; `main_window.cpp`, `choice.cpp`, os arquivos Qt de `theme/` no `msvc-check`; o `themes.qrc` (o `rcc` do CMake). |
-| Só o Windows confirma | Build MSVC; Clássico no lugar da janela atual (árvore, grade e carrossel pelo modo salvo); View > Recarregar tema; pacote em `themes/` sob o diretório de configuração; ocultar e mostrar a superfície inteira em janela única e ao iniciar o jogo; o menu de modo da lista com o host aplicado; o log "listed at ... root ...". |
-| Comandos sem operação | `filter-favorites`, `sort-title` e `sort-playtime` resolvem para uma ação desabilitada, com uma linha de log por camada que os usa. `open-file` e `settings` ligam às ações da janela; `play`, `properties` e `add-directory` à `GameList`. |
-| Lacunas locais decididas | `view: list` não tem vista plana de texto: usa a grade, com nota no log. A variante da biblioteca do Clássico sai do modo salvo da lista enquanto a escolha não traz variante (`ChoiceForMode`); o menu de modo reaplica o tema, então um tema de vista fixa passa por cima do menu. Largura de camada e breakpoints resolvem uma vez na aplicação, com a largura do widget central (sem nova resolução ao redimensionar). `SetCollectionView` troca a vista sem gravar `game_list_mode`. `details`, `text`, `image` e `hints` não montam nada e dão uma nota por camada. Estilos de cor, fonte, raio e densidade do pacote não são aplicados (fora do recorte 3a); só os ícones dos comandos. A preferência `appearance_choice` existe e é lida; nada a grava ainda (Aparência é a 5). Clássico embutido só; `studio` e `lounge` seguem fixtures do harness. `tools/theme-manifest-harness/fixtures/classic.json` virou `src/yuzu/theme/packages/classic/theme.json` (o QRC e os dois harnesses leem o mesmo arquivo). A fixture `LibraryVisibility` do harness ganhou `LibrarySurface`. |
-| Surpresa | O harness Qt agora liga `package.cpp`, `manifest.cpp` e `catalog.cpp`: precisa de `JSON_INCLUDE` (documentado em `tools/README.md`). |
-| Parei por | Fim da entrega 3a. Nenhuma lacuna de contrato apareceu que o recorte não cobrisse. |
-
-**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: `theme-manifest-harness` refeito, 71 asserções (verificado); `classic/theme.json` põe a busca sob a árvore, como hoje, com grade e carrossel como variantes (verificado). Discordo de: nada que bloqueie. Decisões locais: aceitas, com três notas. (1) Breakpoints resolvidos uma vez com `ui->centralwidget->width()` em `InitializeTheme`, que pode rodar antes de a janela ter tamanho (hipótese): sem efeito no Clássico, que não tem breakpoint; a resolução ao redimensionar entra na 3b, junto da escala de 150%. (2) A mutação que derruba por SIGSEGV não conta (`AGENTS.md` 6): o caso do campo de busca precisa de asserção (por exemplo, `QPointer` vivo depois da troca), no delta se o revisor pedir, senão na 3b. (3) O código novo de `main_window.cpp` não tem harness: o Windows é o teste dele (`windows-pending.md`).
-
-### Entrega 3.2 Parecer do diff de 3a e de `34cc194` sobre `30ace9a` (revisor, 2026-11-19)
-
-**Veredito:** aprovado (3a e `34cc194`; falta Windows). [B] abertos: nenhum.
-
-- **[D] 3a-D1:** em `tools/qt-library-harness/theme.cpp`, `ExerciseThemeSwap` guarda `search` em ponteiro cru `QWidget*`; sem `setParent(&library)` em `theme_host.cpp` (`ThemeHost::Apply`), o `DeferredDelete` apaga o campo e a linha seguinte cai por SIGSEGV em vez de falhar asserção (verificado; `AGENTS.md` 6). Alternativa: trocar para `QPointer<QWidget>` e `CHECK(search && ...)` na entrega 3b, como o planejador já anotou em 3.1.
-- **[D] 3a-D2:** `ThemeHost::Apply` (`src/yuzu/theme/theme_host.cpp`) chama `ui_root->show()` incondicionalmente ao fim da troca (verificado). Se `OnReloadTheme` ou `SetGameListMode` rodar com a superfície oculta (coleção vazia com `game_list_placeholder`, ou emulação em janela única), `ui_root` reaparece ao lado do outro widget em `ui->horizontalLayout` (hipótese). Alternativa: preservar a visibilidade anterior de `HostWidget()` antes de mostrar `ui_root`.
-- **[D] 3a-D3:** em `src/yuzu/theme/host.cpp` (`BuildActions`), `button->setIcon(...)` após `button->setDefaultAction(action)` pode ser sobrescrito por `QToolButton::actionEvent` quando `action` emite `ActionChanged` (por exemplo `RetranslateUI` ou mudança de estado) se a `QAction` não tiver ícone (hipótese). Alternativa: tratar a troca de texto/estado na 3b ou reaplicar ícones do tema após `RetranslateUI`.
-- **Fora do diff:** `main_window.cpp` (`InitializeTheme`, `ApplyTheme`, `OnReloadTheme`, `LibrarySurface`, `SetGameListMode`) segue sem harness na nuvem e depende da validação no Windows (`windows-pending.md`). `34cc194` (2.5-D1) separa o nome do arquivo no último `/` ou `\` de `raw_path` antes de `sluggify` em `src/yuzu/game/common.h` (`FilterMatches`), com caso em `tools/qt-library-harness/library.cpp` (`ExerciseFilterUsesFileName`): verificado sem ressalvas.
-
-**Rodou:** leitura do diff (`dc850d1^..30ace9a` e `34cc194`), `git diff --check` (0 achados). **Não rodou:** `theme-manifest-harness` (já rodado pelo codador e planejador, 71 asserções), `qt-library-harness` (já rodado pelo codador, 9 casos / 356 asserções no Qt 6.4.2), `msvc-check` (já rodado pelo codador, 0 achados), build MSVC e Windows.
-
 ### Entrega 3.3 Fechamento do parecer 3.2 (planejador, 2026-11-19)
 
 3a aprovada; falta o Windows. As três deixas conferidas no código (verificado).
@@ -236,6 +208,21 @@ O editor de metadados de NUP fica para uma etapa futura.
 | Só o Windows confirma | Recarregar tema e menu de modo com o jogo em janela única e com o placeholder visível: a biblioteca não reaparece. |
 | Lacunas locais decididas | A visibilidade é a marca explícita de ocultar (`isHidden`) de `HostWidget()` antes da troca. Na primeira troca a lista, que podia estar oculta por si, é marcada como mostrada e o estado passa à raiz da superfície; sem isso, mostrar a superfície depois não mostraria a lista (caso do teste). |
 | Parei por | Fim do delta. |
+
+**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: `HostWidget()->isHidden()` lido antes da troca e `ui_root->setVisible(!was_hidden)` no lugar do `show()` incondicional (verificado, `theme_host.cpp`). Discordo de: nada. Decisões locais: aceitas.
+
+### Entrega 3.5 Recorte da 3b: estilo (planejador, 2026-11-19)
+
+A 3b do recorte 3.0 é grande; divide-se. **3b agora, estilo; 3c depois:** controle (`ControllerNavigation`), prévia e Cancelar, escala de 150% e tradução. Um commit por item:
+
+1. Estilo da seção 10, "Estilo": `surface`, `text`, `accent`, `focus`, `surfaceAlt`, `border`, `textMuted`, `radius`, `scrim`, `density` e `font` resolvidos uma vez para `QPalette` e QSS parametrizado em `UpdateUITheme`, escopo local para a biblioteca; luminância decide claro ou escuro (inclusive a barra de título do Windows); o Clássico conserva as folhas QSS de hoje. Fonte local só pelo mapa de recursos.
+2. `widgetStyle` (`native`, `fusion`, `windows`) e `fontAntialias` (3.0, "3b também leva"); paleta reaplicada depois de trocar o estilo.
+3. Cores com alfa e `background` (4.0c, item 2); `frame` de 9 fatias nos widgets por `border-image` (4.0d, item 1, a parte de widgets).
+4. IDs públicos dos indicadores da barra de status e `statusChips` (4.0c, item 3).
+5. Breakpoints resolvidos de novo quando a largura cruza um limite (não a cada pixel), preservando seleção e foco (3.1, nota 1 da leitura, no registro).
+6. 3a-D3 (3.3).
+
+Cada campo novo entra no leitor, no schema e no `theme-manifest-harness` no mesmo commit. Testes no `qt-library-harness`, com mutação: pacote claro e escuro de ID arbitrário trocados duas vezes sem estilo residual; `windows` e volta ao `native`; chip com a cor do pacote; breakpoint que muda ao estreitar e volta ao alargar sem perder a seleção; ícone que sobrevive a `changed()`.
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
