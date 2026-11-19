@@ -262,6 +262,18 @@ Tudo conferido no código (verificado). Entra num delta antes da entrega 3, um c
 
 **2.5-D1 (planejador): `FilterMatches` casa o título pelo diretório.** Herdado (verificado: `sluggify` antes de `lastIndexOf('/')` já existia antes de `59e62b4`). Decisão: commit localizado agora, separado do delta. Pegar o nome do arquivo do caminho cru e só depois aplicar `sluggify`; teste em que um filtro igual ao nome de uma pasta pai não lista os jogos dela pelo caminho, e a mutação que volta a ordem antiga falha. Revisado junto da entrega 3.
 
+### Entrega 2.6 Relato: 2.5-D1, filtro pelo nome do arquivo (codador, 2026-11-19; `34cc194`)
+
+| Campo | Resultado |
+| --- | --- |
+| Estado | Entregue na branch `ui/temas-v1`, um commit, só `src/yuzu/game/common.h` e o harness Qt. |
+| Harnesses | `qt-library-harness`: 8 casos / 156 asserções (eram 7 / 151), Qt 6.4.2 na VM. |
+| Mutações | Voltar a ordem antiga (`sluggify` antes do último separador) derruba `FilterListsPath("zeldafolder")` por asserção; controle limpo. |
+| msvc-check | `HEAD~1..HEAD`: 1 arquivo, 0 verificados (`QModelIndex` ausente), 0 achados. |
+| Não compilou na nuvem | Build MSVC. |
+| Lacunas locais decididas | O nome do arquivo também corta em `\\`, para caminhos do Windows; o caso cobre os dois separadores. |
+| Parei por | Fim da entrega. |
+
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
 Os menus e formulários padrão conservam seus controles, posições, ordem e interações. Recebem paleta, fontes e ícones do tema. A liberdade de composição inclui superfícies adicionais que o autor declara em `ui.panels`. Cada painel tem ID, título e uma árvore própria com row, column, ações e folhas `setting`. O painel pertence ao pacote da interface e pode ser aberto mesmo durante um jogo, conforme a disponibilidade de cada ajuste.
