@@ -1,13 +1,13 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-19 sobre `63ed37a1`.
+Atualizado em 2026-11-19 sobre `a0158216`.
 
 ## 1. Agora
 
-- Desenho 32.11 bloqueado por `PD2-E5-T1-B1` (`draw-path-plan.md` 32.12); A1 e A2 aprovados; só o delta de T1 volta.
+- Desenho 32.11 + 32.13 (T1, A1, A2) aprovado (`draw-path-plan.md` 32.14, 1 [D]); próxima peça: o diff desses itens.
 - Diff do Lote A (A1–A6, `db6007d..153f33f`) aprovado (`architecture-plan.md` 14.7, 0 [B], 4 [D]). Antes: desenho do
   Lote A (14.5), capture_compat (`measurement.md` 5.1), C3-B3 (`draw-path-plan.md` 30.11), PD2-E4e-B1 (31.5), PD2-E5 (32.9).
-- Próximo passo: planejador fecha o delta de T1-B1 e decide os [D] de 32.12 e 14.7; Windows compila e confirma A1–A6.
+- Próximo passo: planejador libera T1/A1/A2 ao codador e decide os [D] de 32.12, 32.14 e 14.7; Windows compila e confirma A1–A6.
 
 ## 2. Aguardando validação
 

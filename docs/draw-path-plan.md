@@ -387,6 +387,19 @@ mutex (`vk_rasterizer.cpp:2097, 2166`; `PlayDraw`); `TickFrame` com `CatchUpRend
   - `A2-D1`: teste de `ClassifyAcr` cobre também "ativo sem HCR" (retornando `FastPostEnd`, seguro) além de modo desconhecido (`SlowCatchUp`).
   - `T1-D1`, `T1-D2`, `A2-D2` e `A2-D3` registrados (`T1` entra também no A/B da base no Windows).
 
+### 32.14 Parecer do delta `PD2-E5-T1-B1` sobre `a0158216` (revisor, 2026-11-19)
+
+**Veredito:** aprovado. [B] abertos: nenhum. O desenho 32.11 com o fechamento 32.13 (T1, A1, A2) pode ir ao codador.
+
+- **[D] T1-D4:** 32.11 item 1.3 ainda descreve `RemoveFramebuffers` e `DeleteImage` com `bool flush_deferred_clear`;
+  vale a assinatura de 32.13. Alternativa: uma linha em 32.11 apontando para 32.13, para o codador não ler as duas.
+- **Fora do diff:** nada.
+
+Conferido: `immediate_delete` continua o segundo parâmetro e o coletor (`texture_cache.h:204`) é o único chamador de
+`DeleteImage` com dois argumentos, então não muda; `FramebufferRemoval` e `pending_framebuffer_removals.h` não colidem com
+nada em `src/`; só `UnmapMemory` passa `Defer`. **Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check`
+(sem diff).
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
