@@ -15,6 +15,7 @@
 
 #include "common/alignment.h"
 #include "common/assert.h"
+#include "common/memory_detect.h"
 #include "common/sparse_large_vector.h"
 
 namespace Common {
@@ -101,7 +102,8 @@ struct WindowsPageOps {
         LOG_ERROR(HW_Memory, "Tried to commit an unreserved large buffer region at {:#x} that is not mapped (state {:#x})", addr, info.State);
     }
     bool Commit(uintptr_t addr, bool writable) noexcept {
-        void* res = VirtualAlloc(reinterpret_cast<LPVOID>(addr), HostPageSize, MEM_COMMIT, writable ? PAGE_READWRITE : PAGE_READONLY);
+        // Inside the vectored exception handler: waits without logging (A6).
+        void* res = Common::CommitPagesWaiting(reinterpret_cast<LPVOID>(addr), HostPageSize, MEM_COMMIT, writable ? PAGE_READWRITE : PAGE_READONLY, true);
         if (res == nullptr) {
             LOG_ERROR(HW_Memory, "Failed to commit large buffer region at {:#x}, error {}", addr, GetLastError());
             return false;
@@ -139,7 +141,7 @@ void* AllocateMemoryPages(std::size_t size) noexcept {
     } else {
         // Try committing everything instead??
         LOG_WARNING(HW_Memory, "Failed to reserve large vector region with error {}, trying to commit instead..", GetLastError());
-        base = VirtualAlloc(nullptr, size, MEM_COMMIT, PAGE_READWRITE);
+        base = Common::CommitPagesWaiting(nullptr, size, MEM_COMMIT, PAGE_READWRITE);
     }
     ASSERT_MSG(base, "Failed to reserve {:#x} sized region with error {}", size, GetLastError());
 #else

@@ -12,6 +12,7 @@
 #include "common/fs/fs.h"
 #include "common/logging.h"
 #include "common/adpf.h"
+#include "common/memory_detect.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "common/string_util.h"
@@ -124,6 +125,11 @@ struct System::Impl {
         // The statistics report (video_core/back_thread_stats.cpp) sums the guard counter of THESE managers, registered here
         // explicitly: a manager made elsewhere is never read, and there is no allocator of slots.
         dirty_guard_registration = SessionDirtyGuardRegistry().Register(gpu_dirty_memory_managers);
+#ifdef _WIN32
+        // Lote A (docs/architecture-plan.md 14, A6): a short wait at the commit limit for operator new too. Here, not in a
+        // frontend: both vibeden.exe and vibeden-cli.exe build a System.
+        Common::InstallCommitLimitNewHandler();
+#endif
     }
 
     ~Impl() {

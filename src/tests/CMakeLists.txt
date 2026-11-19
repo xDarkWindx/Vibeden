@@ -6,6 +6,7 @@
 
 add_executable(tests
     common/bit_field.cpp
+    common/commit_wait.cpp
     common/log_budget.cpp
     common/overlay_figures.cpp
     common/cityhash.cpp

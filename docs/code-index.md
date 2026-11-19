@@ -303,6 +303,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/engines/acquire_answer.h`, `src/tests/video_core/acquire_answer.cpp`, `tools/frame-stats-harness/acquire-answer-mutants.py` | C-3 relaxado: `acquire_answer`; puro |
 | `src/video_core/ring_publish.h`, `src/tests/video_core/ring_publish.cpp`, `tools/frame-stats-harness/ring-publish-mutants.py` | `front_publish`; puro |
 | `src/video_core/vulkan_common/oom_fallback.h`, `src/tests/video_core/oom_fallback.cpp`, `tools/frame-stats-harness/oom-fallback-mutants.py` | Lote A (`architecture-plan.md` 14): cooldown do alívio do staging (A3) e escolha do sampler emprestado (A4); puro |
+| `src/common/commit_wait.h`, `src/tests/common/commit_wait.cpp`, `tools/frame-stats-harness/commit-wait-mutants.py` | Lote A (`architecture-plan.md` 14, A6): espera curta no limite de commit do Windows (`CommitWaitLoop`, `NewHandlerWindow`); puro; a fiação Win32 está em `src/common/memory_detect.cpp` |
 
 ### `src/video_core/host_shaders/`
 

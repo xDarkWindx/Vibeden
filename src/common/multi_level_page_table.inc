@@ -8,6 +8,7 @@
 #endif
 
 #include "common/assert.h"
+#include "common/memory_detect.h"
 #include "common/multi_level_page_table.h"
 
 namespace Common {
@@ -62,7 +63,7 @@ template <typename BaseAddr>
 void MultiLevelPageTable<BaseAddr>::AllocateLevel(u64 index) {
     void* ptr = reinterpret_cast<char *>(base_ptr) + index * first_level_chunk_size;
 #ifdef _WIN32
-    void* base = VirtualAlloc(ptr, first_level_chunk_size, MEM_COMMIT, PAGE_READWRITE);
+    void* base = CommitPagesWaiting(ptr, first_level_chunk_size, MEM_COMMIT, PAGE_READWRITE);
     ASSERT(base);
 #else
     void* base = ptr;
