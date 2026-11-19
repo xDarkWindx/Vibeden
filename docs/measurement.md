@@ -127,3 +127,27 @@ Ache a **primeira divergência**; não saia ligando precisão (`docs/architectur
 
 Shader sem rejeição não é shader correto. Imagem borrada começa por resolução, mip/LOD, sampler e passes temporais;
 objeto ausente começa por draw, argumentos, shader e oclusão. Ferramentas: `docs/measurement.md` 2.
+
+## 5. Modo compatível com captura (`capture_compat=on`) — desenho curto (planejador, 2026-11-19; classe: localizada)
+
+**Problema (verificado).** Ao dar *Launch* no Vibeden sob NVIDIA Nsight Graphics (para captura multi-frame de defeitos intermitentes como a piscada no Ocarina), seis mecanismos causam falha de captura/replay ou `EXCEPTION_ACCESS_VIOLATION`:
+1. `cpuopt_fastmem` (`arm_dynarmic_64.cpp`, `arm_dynarmic_32.cpp`): page faults intencionais de Fastmem colidem com o handler de exceções / *Coherent Memory Write Watches* do Nsight.
+2. `VK_EXT_descriptor_buffer` + `VK_KHR_buffer_device_address` (`vulkan_device.cpp`): endereços GPU crus quebram o replay offline de `.ngfx-capture` (`measurement.md` 2).
+3. `NsightAftermathTracker` (`vulkan_device.cpp`) e Validation Layer (`renderer_vulkan.cpp`): conflitam com a layer de captura do Nsight Graphics.
+4. `async_presentation` (`vk_present_manager.cpp`, `vk_swapchain.cpp`): apresenta fora da thread de gravação e confunde limites de quadro.
+5. `use_asynchronous_shaders` e `use_vulkan_pipeline_cache` (`vk_pipeline_cache.cpp`): compilação paralela e cache de pipelines em disco quebram rastreamento de estado.
+6. Modos multi-thread experimentais (`render_thread=on/lent/verify`, `draw_sides=parallel`, `gpu_thread_placement=pin`): disputam threads/VMA com a captura.
+
+**Mecanismo.** Política L4 `capture_compat=off|on` (padrão **`off`**, sem apelido) em `src/core/policy_registry.h`:
+- **Resolução em `policy_registry.h`:** quando `capture_compat=on`, efetiva `render_thread = RenderThread::Off`, `draw_sides_parallel = false` e `gpu_thread_placement_pin = false` no `Snapshot`.
+- **Pontos de leitura (todos apenas na inicialização; custo zero quando `off`):**
+  1. `src/core/arm/dynarmic/arm_dynarmic_64.cpp` e `arm_dynarmic_32.cpp`: se `capture_compat`, força `config.fastmem_pointer = std::nullopt` e `config.fastmem_exclusive_access = false`.
+  2. `src/video_core/renderer_vulkan/renderer_vulkan.cpp`: se `capture_compat`, passa `enable_validation = false` para `CreateInstance` e não cria `debug_messenger`.
+  3. `src/video_core/vulkan_common/vulkan_device.cpp`: se `capture_compat`, remove `extensions.descriptor_buffer` via `RemoveExtensionFeature` antes do bloco que remove `buffer_device_address` quando `!extensions.descriptor_buffer`, e força `use_diagnostics_nv = false` (sem `NsightAftermathTracker`).
+  4. `src/video_core/renderer_vulkan/vk_present_manager.cpp` e `vk_swapchain.cpp`: se `capture_compat`, trata `async_presentation` como `false`.
+  5. `src/video_core/renderer_vulkan/vk_pipeline_cache.cpp`: se `capture_compat`, força `use_asynchronous_shaders = false` (desliga também `use_async_translation`) e `use_vulkan_pipeline_cache = false`.
+- **Log (`AGENTS.md` 5.6):** no arranque do dispositivo Vulkan (`vulkan_device.cpp`), quando `capture_compat` está ativo, logar uma linha `LOG_INFO`: `[Policy] capture_compat=on: disabled fastmem, descriptor_buffer, aftermath, validation, async_presentation, async_shaders, vk_pipeline_cache, render_thread, draw_sides=parallel, gpu_thread_placement=pin`.
+- **Uso no Windows (Nsight Graphics):** sempre usar **Launch** em `vibeden-cli.exe` (evita erro D3D9/ANGLE do Qt do `vibeden.exe`), jogo em *Arguments*, `EDEN_POLICY=capture_compat=on` em *Environment*, e desmarcar *"Coherent Memory Write Watches"* no Nsight.
+- **Destino:** ferramenta permanente de diagnóstico (desligada por padrão); novos conflitos de captura descobertos depois entram atrás da mesma política.
+- **Verificação:** `sh tools/policy-harness/run.sh`, mutantes novos/afetados em `tools/policy-harness/mutants.sh`, `sh tools/msvc-check/run.sh <base>` (0 achados), atualizar `docs/env-switches.md` no mesmo commit (`AGENTS.md` 4).
+

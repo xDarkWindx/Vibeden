@@ -11,10 +11,10 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | Pareceres do lote fechados (`ce576695`): aprovados `PD2-E4-B8`, `front_publish`, `quiet`, `MacroEnd`, `CLH-FIX`, `GPU-AFFINITY` e `JIT-CLOCK`; 3 deltas `[B]` (`C3-B3`, `PD2-E4e-B1`+`D1`, `PD2-E5-B1`/`B2`) na caixa do codador antes da volta ao revisor e bateria Windows | codador, depois revisor e usuário | `draw-path-plan.md` 29.21, 30.8–32.3, 34.5; `inbox/coder.md` |
-| 2 | **Revisão em lote para o `main`** | Lote 1–5 respondido (`ce576695`); caixa do revisor limpa até chegarem os 3 deltas `[B]` (`C3-B3`, `PD2-E4e-B1`, `PD2-E5-B1`/`B2`); depois entram os itens V (`speed-round.md` I) | codador → revisor | `inbox/coder.md`; `draw-path-plan.md` 30.9, 31.3, 32.3 |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | Os 3 deltas `[B]` (`C3-B3`, `PD2-E4e-B1`+`D1`, `PD2-E5-B1`/`B2` + `ResetCounter`) foram entregues (`332ea06f`); aguardam bateria Windows e volta dos deltas ao revisor | usuário (Windows), depois revisor | `draw-path-plan.md` 29.21, 30.8–32.4, 34.5 |
+| 2 | **Revisão em lote para o `main`** | Lote 1–5 respondido (`ce576695`); 3 deltas `[B]` entregues (`332ea06f`), prontos para volta ao revisor; depois entram os itens V (`speed-round.md` I) | planejador → revisor | `draw-path-plan.md` 30.9–32.4 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; falta `gpu_list_reads=verify` limpo nos jogos com listas antes do `main` | usuário (Windows) | `gpu-produced-data-plan.md` 15.58–15.65 |
-| 4 | **Imagem do Ocarina (sombra piscando) e jogos secundários** | Sombra piscando adiada pelo usuário (2026-11-14) até avançar o FPS; S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário decide | `native-shader-gaps.md` S16.43, S17–S19; `game-notes.md` G4 |
+| 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` desenhada (`measurement.md` 5) e na caixa do codador para destravar captura multi-frame no Nsight Graphics; S17/S18/S19 e `hwopus` 100 aguardam validação Windows | codador, depois usuário | `measurement.md` 5; `inbox/coder.md`; `native-shader-gaps.md` S16.43 |
 
 ## 2. Em foco
 
@@ -27,9 +27,9 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | 3 deltas `[B]` do parecer `ce576695`: (1) `C3-B3`, (2) `PD2-E4e-B1`+`D1`, (3) `PD2-E5-B1`/`B2` | `inbox/coder.md` |
-| Revisor | nenhum pedido em aberto (fila anterior respondida até `ce576695`; aguarda os 3 deltas `[B]`) | `inbox/reviewer.md` |
-| Usuário (Windows) | rodada do `dev` (`gpu_thread_placement=pin`, `guest_counter_read=inline`, PGO MSVC; `render_thread=verify/on` e FE `acquire_answer=verify` após os 3 deltas) | `windows-pending.md`; `draw-path-plan.md` 30.7–34 |
+| Codador | Política L4 `capture_compat=off\|on` (modo compatível com Nsight Graphics / RenderDoc) | `inbox/coder.md`; `measurement.md` 5 |
+| Revisor | volta dos 3 deltas `[B]` (`C3-B3`, `PD2-E4e-B1`, `PD2-E5-B1`/`B2`) quando enfileirados | `draw-path-plan.md` 30.10, 31.4, 32.4 |
+| Usuário (Windows) | rodada do `dev` pós-`332ea06f` (`render_thread=verify/on` com `ResetCounter` postado, `gpu_thread_placement=pin`, `guest_counter_read=inline`, FE `acquire_answer=verify`, PGO MSVC) | `windows-pending.md`; `draw-path-plan.md` 30.7–34 |
 
 Sem pedido nem dono: `backlog.md`.
 
