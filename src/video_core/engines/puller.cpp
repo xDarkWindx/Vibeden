@@ -176,6 +176,9 @@ AA::Decision DecideWithoutDrain(DmaPusher& dma_pusher, u32 op, GPUVAddr address,
         const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address);
         in.translated = device.has_value() && (address & 3) == 0;
         in.syncpoint_shim = dma_pusher.memory_manager.OverlapsSyncpointShim(address, sizeof(u32));
+        // C3-B3 (draw-path-plan 30.9): the generation again after the lookups; Decide drains unless it did not move.
+        std::atomic_thread_fence(std::memory_order_acquire);
+        in.translation_after = dma_pusher.memory_manager.CommandMapGeneration();
         if (in.translated) {
             in.page_gpu_written = VideoCommon::SessionGpuWrittenPages().Test(*device);
             in.queued = notes->At(*device, split.ConsumedNow());

@@ -324,7 +324,7 @@ enum class Reason : std::uint8_t {
     QueuedUnknown,  ///< the last write sent to the word is queued and its value is unknown
     NoteEvicted,    ///< another word's queued note holds the word's slot
     NoQueuedRelease, ///< no release noted to the word is queued and the back published none: only memory could answer
-    MappingMoved,    ///< the queued release was noted through a translation the page table no longer holds (C3-B2)
+    MappingMoved,    ///< the page table changed around the acquire's translation (C3-B3) or since the queued note (C3-B2)
     OtherSpace,      ///< the queued release was noted through another address space than the acquire's (C3-B2)
     Count,
 };
@@ -343,6 +343,9 @@ struct Inputs {
     PublishedWords::Seen published{}; ///< what the back published at the word (PublishedWords::At)
     /// The acquire's own translation: its address space and the generation read before it translated its address.
     Translation translation{};
+    /// C3-B3 (docs/draw-path-plan.md 30.9): the generation read again after the translation (and the shim test). Equal to
+    /// translation.generation and stable: no change of the page table overlapped the lookup.
+    std::uint64_t translation_after{1};
 };
 
 struct Decision {
@@ -385,15 +388,22 @@ struct Decision {
     if (const Reason before = ReasonBeforeNotes(in); before != Reason::None) {
         return drain(before);
     }
+    // C3-B3: what decides below (a queued note or a published value) is found by the device address the acquire
+    // translated; that address names the word only if no change of the page table was in progress or happened between
+    // the generation read before the translation and the one read after it (a remap of A to B could otherwise answer
+    // the acquire from A's release).
+    if (!VideoCommon::MapGeneration::Stable(in.translation.generation) ||
+        in.translation_after != in.translation.generation) {
+        return drain(Reason::MappingMoved);
+    }
     if (in.queued.kind == QueuedKind::Known || in.queued.kind == QueuedKind::Unknown) {
         // C3-B2: the back translates the release's GPU address again when it runs it. The note names this word only if
-        // the page table did not change since the note and is not changing now; with another address space the two
-        // generations cannot be compared.
+        // the page table did not change since the note (the acquire's own translation is stable, C3-B3 above); with
+        // another address space the two generations cannot be compared.
         if (in.queued.translation.space != in.translation.space) {
             return drain(Reason::OtherSpace);
         }
-        if (!VideoCommon::MapGeneration::Stable(in.translation.generation) ||
-            in.queued.translation.generation != in.translation.generation) {
+        if (in.queued.translation.generation != in.translation.generation) {
             return drain(Reason::MappingMoved);
         }
     }

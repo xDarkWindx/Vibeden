@@ -30,6 +30,7 @@ A::Inputs Ready(std::uint32_t value) {
     in.lists_fed = true;
     in.translated = true;
     in.translation = T;
+    in.translation_after = T.generation;
     return in;
 }
 
@@ -215,8 +216,10 @@ TEST_CASE("AcquireAnswer decision: a note authorizes the acquire only in the tra
     }
     // A remap in progress at the acquire, and a remap done before it: the alias of the old page must drain.
     in.translation = {7, during};
+    in.translation_after = during;
     CHECK(A::Decide(in).reason == A::Reason::MappingMoved);
     in.translation = {7, generation.Read()};
+    in.translation_after = generation.Read(); // stable around the lookup: the note's own translation moved
     CHECK(A::Decide(in).answer == A::Answer::Drain);
     CHECK(A::Decide(in).reason == A::Reason::MappingMoved);
     // The same holds for a known-short note (no wait on a release that writes elsewhere).
@@ -226,12 +229,66 @@ TEST_CASE("AcquireAnswer decision: a note authorizes the acquire only in the tra
     // Another address space: the generations do not compare.
     in.queued = notes.At(0x5000, 0);
     in.translation = {8, noted_at};
+    in.translation_after = noted_at;
     CHECK(A::Decide(in).reason == A::Reason::OtherSpace);
     // A note taken during a change never matches, even an acquire read in the same change.
     notes.NoteRelease(0x7000, 9, 4, 60, {7, during});
     in.queued = notes.At(0x7000, 0);
     in.translation = {7, during};
     CHECK(A::Decide(in).reason == A::Reason::MappingMoved);
+}
+
+TEST_CASE("AcquireAnswer decision: the acquire's translation must hold from before the lookup to after it (C3-B3)",
+          "[acquire-answer]") {
+    // Model of MemoryManager::Map remapping the acquire's GPU address from page A to page B with the real generation:
+    // the front reads the generation, translates (to A), looks the word up, and reads the generation again.
+    for (const bool queued : {false, true}) {
+        INFO("decided by " << (queued ? "a queued note" : "a published value"));
+        VideoCommon::MapGeneration generation;
+        A::Inputs in = Ready(5);
+        const auto answer_from_a = [&] {
+            if (queued) {
+                in.queued = {A::QueuedKind::Known, 9, 40, {7, in.translation.generation}};
+                in.published = {};
+            } else {
+                in.queued = {};
+                in.published = {true, 9, 40, A::Producer::Qmd};
+            }
+        };
+        const A::Answer met = queued ? A::Answer::MetByQueued : A::Answer::MetByPublished;
+        // Stable: read, translate, read again, the same odd generation.
+        in.translation = {7, generation.Read()};
+        answer_from_a();
+        in.translation_after = generation.Read();
+        CHECK(A::Decide(in).answer == met);
+        // A change already open at the translation: both reads see the same even generation.
+        {
+            const auto change = generation.Change();
+            in.translation = {7, generation.Read()};
+            answer_from_a();
+            in.translation_after = generation.Read();
+        }
+        CHECK(A::Decide(in).answer == A::Answer::Drain);
+        CHECK(A::Decide(in).reason == A::Reason::MappingMoved);
+        // A whole change between the translation and the second read: stable before and after, not equal.
+        in.translation = {7, generation.Read()};
+        answer_from_a();
+        {
+            const auto change = generation.Change();
+        }
+        in.translation_after = generation.Read();
+        CHECK(A::Decide(in).answer == A::Answer::Drain);
+        CHECK(A::Decide(in).reason == A::Reason::MappingMoved);
+        // A change that opens after the translation and is still open at the second read.
+        in.translation = {7, generation.Read()};
+        answer_from_a();
+        {
+            const auto change = generation.Change();
+            in.translation_after = generation.Read();
+        }
+        CHECK(A::Decide(in).reason == A::Reason::MappingMoved);
+        CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Noted, A::Decide(in)));
+    }
 }
 
 TEST_CASE("AcquireAnswer publication: a noted release publishes at the word that answered the acquire, even after a remap "
