@@ -239,6 +239,12 @@ add_executable(yuzu
     game/carousel.h game/carousel.cpp
 )
 
+# MSVC PGO (CMakeModules/VibedenPgo.cmake): this is the one executable that is instrumented and optimized. The profile
+# database belongs to one image, so the option is not in the global linker flags that yuzu-cmd and the tests share.
+if (VIBEDEN_PGO_PROFILE_LINK_OPTION)
+    target_link_options(yuzu PRIVATE "$<$<CONFIG:Release>:${VIBEDEN_PGO_PROFILE_LINK_OPTION}>")
+endif()
+
 # The Windows executable is vibeden.exe. Elsewhere it stays "eden": the Linux desktop entry (dev.eden_emu.eden.desktop, Exec=eden)
 # and the AppImage packaging name it.
 if (WIN32)

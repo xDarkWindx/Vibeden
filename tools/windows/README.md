@@ -123,18 +123,19 @@ run is the test; compare the result with a normal build before trusting any gain
 CMake option `VIBEDEN_PGO` stays `OFF` and adds no flag. The flags go to the emulator's own code (`src/`, except
 dynarmic); the externals and dynarmic are built as usual.
 
-1. Instrumented build (own folder `<BuildDir>-pgo-gen`, deployed as `vibeden-pgogen.exe`, with `pgort140.dll`):
+1. Instrumented build (folder `<BuildDir>-pgo`, deployed as `vibeden-pgogen.exe`, with `pgort140.dll`):
    ```powershell
    .\vibeden.ps1 build -Pgo Generate; .\vibeden.ps1 deploy -Pgo Generate
    ```
 2. Training run: `.\vibeden.ps1 run -Pgo Generate -Profile base`. Play the scenes that matter, a couple of minutes each:
    Zelda Ocarina at the balcony scene and Fire Emblem at the plaza, then **exit the emulator normally** (the counts are
    written on exit; a kill writes nothing).
-3. Optimized build (own folder `<BuildDir>-pgo-use`, deployed as `vibeden-pgo.exe`):
+3. Optimized build (the same folder: the objects are reused, only the link runs again, deployed as `vibeden-pgo.exe`):
    ```powershell
    .\vibeden.ps1 build -Pgo Use; .\vibeden.ps1 deploy -Pgo Use
    ```
-   `run -Pgo Use -Profile ...` runs it. It stops with an error, and builds nothing, when the `.pgd` or a `.pgc` newer
+   `run -Pgo Use -Profile ...` runs it. Steps 1 and 3 share the build folder and its `bin`: deploy step 1 before
+   building step 3 (after step 3 the folder holds the optimized executable), and only `yuzu` is built there. It stops with an error, and builds nothing, when the `.pgd` or a `.pgc` newer
    than it is missing.
 
 Where things land (`PgoDir` of the config, default `<Install>\pgo`): `vibeden.pgd` (written by the instrumented link),

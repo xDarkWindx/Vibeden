@@ -113,17 +113,15 @@ function Get-DeployedName($cfg, $tree) {
     return "$($cfg.ExeBase)$(Get-PgoSuffix)"
 }
 
-# PGO modes (-Pgo) keep their own build folder and executable name, so the normal build tree is never invalidated.
+# PGO modes (-Pgo) keep their own build folder and executable names, so the normal build tree is never invalidated.
+# Generate and Use share ONE folder: the /GL objects are the same in both, so Use only links again.
 function Get-PgoSuffix {
     switch ($Pgo) { 'Generate' { return '-pgogen' } 'Use' { return '-pgo' } default { return '' } }
 }
 
 function Get-BuildDirName($cfg) {
-    switch ($Pgo) {
-        'Generate' { return "$($cfg.BuildDir)-pgo-gen" }
-        'Use' { return "$($cfg.BuildDir)-pgo-use" }
-        default { return $cfg.BuildDir }
-    }
+    if ($Pgo -ne 'Off') { return "$($cfg.BuildDir)-pgo" }
+    return $cfg.BuildDir
 }
 
 function Get-PgoDir($cfg) {
@@ -395,11 +393,12 @@ function Get-PgoArgs($cfg, $tree) {
         return @('-DVIBEDEN_PGO=GENERATE', "-DVIBEDEN_PGO_PGD=$pgd")
     }
     if (-not (Test-Path $pgd)) { throw "PGO Use: $pgd not found. Build with -Pgo Generate, deploy, play and exit the emulator first." }
-    $genBin = Join-Path (Join-Path $dir "$($cfg.BuildDir)-pgo-gen") 'bin'
-    $found = @(@($cfg.Install, $genBin, (Join-Path $pgoDir 'runs')) | Where-Object { Test-Path $_ } |
+    $genBin = Join-Path (Join-Path $dir (Get-BuildDirName $cfg)) 'bin'
+    # The run writes its .pgc next to the .pgd it was linked with or next to the executable, depending on the toolset.
+    $found = @(@($pgoDir, $cfg.Install, $genBin, (Join-Path $pgoDir 'runs')) | Where-Object { Test-Path $_ } |
         ForEach-Object { Get-ChildItem $_ -Filter '*.pgc' -File } |
         Where-Object { $_.LastWriteTime -gt (Get-Item $pgd).LastWriteTime })
-    if ($found.Count -eq 0) { throw "PGO Use: no .pgc file newer than $pgd in $($cfg.Install), $genBin or $pgoDir\runs. Run the instrumented executable ($($cfg.ExeBase)-pgogen.exe) and exit it normally." }
+    if ($found.Count -eq 0) { throw "PGO Use: no .pgc file newer than $pgd in $pgoDir, $($cfg.Install), $genBin or $pgoDir\runs. Run the instrumented executable ($($cfg.ExeBase)-pgogen.exe) and exit it normally." }
     $pgomgr = Get-Command pgomgr.exe -ErrorAction SilentlyContinue
     if (-not $pgomgr) { throw 'PGO Use: pgomgr.exe not found in the MSVC environment.' }
     $runs = Join-Path $pgoDir 'runs'
@@ -407,7 +406,7 @@ function Get-PgoArgs($cfg, $tree) {
     $copies = @($found | ForEach-Object {
             $to = Join-Path $runs $_.Name
             if ($_.FullName -ne $to) { Copy-Item $_.FullName $to -Force }
-            $to })
+            $to } | Select-Object -Unique)
     $merged = Join-Path $pgoDir 'vibeden-merged.pgd'
     Copy-Item $pgd $merged -Force
     & $pgomgr.Source /merge @copies $merged
@@ -425,6 +424,8 @@ function Invoke-Build($cfg, $tree) {
     $build = Join-Path $dir $buildDirName
     $targets = @('yuzu', 'yuzu-cmd')
     if ($cfg.Targets) { $targets = $cfg.Targets }
+    # PGO profiles the main executable only (one .pgd, one image); nothing else is built in that folder.
+    if ($Pgo -ne 'Off') { $targets = @('yuzu') }
     $start = Get-Date
     & cmake --build $build --target @targets
     if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)." }
