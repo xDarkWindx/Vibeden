@@ -5,6 +5,7 @@
 
 #include <array>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -26,6 +27,10 @@ struct PackageEntry {
     Manifest manifest;
     std::filesystem::path root;
     std::filesystem::path manifest_path;
+    // Canonical, validated path of every local resource, keyed by the JSON path that names it (for
+    // example "$.ui.style.icons.play" or "$.ui.style.font"). Consumers open only files from this map and
+    // never compose root / relative path again, so a swap after validation cannot widen what is read.
+    std::map<std::string, std::filesystem::path, std::less<>> resources;
 };
 
 struct PackageProblem {

@@ -254,6 +254,12 @@ int main() {
     const auto discovered = DiscoverPackages(themes_dir);
     check(discovered.packages.size() == 1 && discovered.packages[0].manifest.id == "my-theme",
           "only valid external package is exposed");
+    const auto& mine = discovered.packages[0];
+    const auto canonical_pkg = std::filesystem::canonical(valid_pkg);
+    check(mine.resources.size() == 2 &&
+              mine.resources.at("$.ui.style.icons.play") == canonical_pkg / "icons" / "play.png" &&
+              mine.resources.at("$.ui.style.font") == canonical_pkg / "fonts" / "custom.ttf",
+          "resolved resource map holds canonical icon and font paths");
     check(discovered.problems.size() == 6, "all 6 invalid/colliding packages report problems");
     const auto has_problem = [&](std::string_view pkg, std::string_view jpath) {
         return std::ranges::any_of(discovered.problems, [&](const PackageProblem& p) {

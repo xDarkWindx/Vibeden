@@ -187,10 +187,13 @@ bool LooksLikeFontPath(std::string_view font) {
     return ext == ".ttf" || ext == ".otf" || ext == ".ttc" || ext == ".woff" || ext == ".woff2";
 }
 
+using ResourceMap = std::map<std::string, std::filesystem::path, std::less<>>;
+
 std::optional<PackageProblem> ValidateStyleResources(const Style& style,
                                                      const std::string& layer_path,
                                                      const std::filesystem::path& canonical_root,
-                                                     const std::string& package_label) {
+                                                     const std::string& package_label,
+                                                     ResourceMap& resources) {
     for (const auto& [icon_id, rel] : style.icons) {
         const auto json_path = layer_path + ".style.icons." + icon_id;
         if (!IsSafeRelativePath(rel)) {
@@ -207,6 +210,7 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
             return PackageProblem{package_label, *resolved, json_path,
                                   "Icon image is invalid or exceeds 4096 pixels per axis"};
         }
+        resources.emplace(json_path, *resolved);
     }
 
     if (!style.font.empty()) {
@@ -226,6 +230,7 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
                 return PackageProblem{package_label, canonical_root / style.font, json_path,
                                       "Font file is missing or outside the package directory"};
             }
+            resources.emplace(json_path, *resolved);
         }
     }
 
@@ -279,20 +284,22 @@ std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::pa
                               "Package ID is reserved for a built-in theme"};
     }
 
+    ResourceMap resources;
     if (manifest.ui) {
-        if (auto problem =
-                ValidateStyleResources(manifest.ui->style, "$.ui", canonical_root, manifest.id)) {
+        if (auto problem = ValidateStyleResources(manifest.ui->style, "$.ui", canonical_root,
+                                                  manifest.id, resources)) {
             return *problem;
         }
     }
     if (manifest.library) {
         if (auto problem = ValidateStyleResources(manifest.library->style, "$.library",
-                                                  canonical_root, manifest.id)) {
+                                                  canonical_root, manifest.id, resources)) {
             return *problem;
         }
     }
 
-    return PackageEntry{std::move(manifest), canonical_root, *canonical_manifest};
+    return PackageEntry{std::move(manifest), canonical_root, *canonical_manifest,
+                        std::move(resources)};
 }
 
 DiscoveryResult DiscoverPackages(const std::filesystem::path& themes_dir) {
