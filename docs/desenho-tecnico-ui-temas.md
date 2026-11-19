@@ -243,6 +243,21 @@ Aceite: fixture `vitrine` no `theme-manifest-harness`; na tela, Pokopia só com 
    {"type": "hints"}]}}}
 ```
 
+### Entrega 4.1 Dados do ES-DE como fonte local (planejador, 2026-11-19; pedido do usuário)
+
+Quem lança o Vibeden pelo ES-DE já tem metadados e mídia baixados pelo scraper dele. Ler isso, sem rede e só leitura, dá capa, logo e sinopse sem trabalho a mais.
+
+**O que o ES-DE guarda** (verificado, `USERGUIDE.md` do ES-DE 3.5, "Manually copying game media files" e "Migrating from EmulationStation"): mídia em `<ES-DE>/downloaded_media/switch/<tipo>/`, com `<ES-DE>` igual a `~/ES-DE` ou ao diretório da configuração _Game media directory_; tipos `covers`, `screenshots`, `marquees`, `fanart`, `titlescreens`, `3dboxes`, `backcovers`, `miniatures`/`miximages`, `physicalmedia`, `manuals`, `videos`, `custom`. O arquivo de mídia repete o caminho do jogo relativo à pasta do sistema, sem a extensão (`switch/covers/Sub/Jogo.png` para `ROMs/switch/Sub/Jogo.nsp`), e o casamento é pelo nome, não por ID; imagens `.jpg`, `.png`, `.webp`; extensões em minúsculas. Metadados em `<ES-DE>/gamelists/switch/gamelist.xml`, com `<path>` começando em `./`. **Hipótese, a conferir num arquivo real do usuário:** os nomes das chaves em `es_settings.xml` (pasta de ROMs e de mídia) e as tags de `<game>` (`name`, `desc`, `developer`, `publisher`, `genre`, `releasedate`, `rating`, `players`).
+
+**Desenho (entrega 4, no provedor da seção 10):**
+1. Configuração "Pasta do ES-DE" em Aparência, com detecção de `~/ES-DE` e do modo portátil; vazia desliga a fonte. O log diz a pasta, quantas entradas casaram e quantas não.
+2. O worker lê `gamelist.xml` uma vez por varredura e indexa por caminho relativo; a mídia só é procurada quando a vista pede (sem `stat` por entrada na varredura).
+3. Casamento: caminho da entrada relativo à pasta `switch` das ROMs do ES-DE, sem extensão. Entrada fora dessa pasta ou pasta extraída com `main` não casa (contada, sem erro). Nunca escreve nos arquivos do ES-DE.
+4. Mapeamento, transparente ao tema: `covers` → `cover`, `screenshots` → `screenshot`, `marquees` → `logo`, `desc` → `description`; `fanart` vira fonte nova `fanart`; `videos` fica para a 1.1. O tema continua pedindo só nomes semânticos, e o mesmo pacote funciona com ou sem ES-DE.
+5. Precedência por campo: metadados locais do Vibeden (por cópia, depois por ID) → ES-DE → loader → ID → pasta; mídia: `media/<ID>/` → ES-DE → ícone. `.webp` entra só para esta fonte, se o Qt do build tiver o plugin; sem ele, o arquivo é contado e pulado.
+
+Aceite: com um `gamelist.xml` e mídia de teste no harness (sintéticos), título, sinopse, capa e logo aparecem; apagar a pasta do ES-DE volta à cadeia local sem erro; nenhum arquivo do ES-DE muda (hash antes e depois).
+
 ### Futuro: vídeo e efeitos sobre mídia (aberto, sem pedido; usuário, 2026-11-19)
 
 Fora da v1. Lugar: depois da entrega 4 (provedor de mídia da seção 10), como formato 1.1. Rascunho do planejador, ainda sem revisão.
