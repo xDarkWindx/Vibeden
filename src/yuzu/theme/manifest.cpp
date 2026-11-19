@@ -277,14 +277,24 @@ void ApplyPatches(Json& layout, const Json& patches, const std::string& path) {
     }
 }
 
+// "package:<relative path>" names a file inside the package; the relative path is returned.
+std::string PackageRef(const Json& object, const char* key, const std::string& path) {
+    const auto text = String(object, key, path);
+    Require(text.starts_with("package:") && text.size() > 8, path + "." + key,
+            "Expected package:<relative path>");
+    return text.substr(8);
+}
+
 Style ReadStyle(const Json& object, const std::string& path, bool library) {
-    if (library) {
-        CheckKeys(object, {"surface", "text", "accent", "focus", "surfaceAlt", "border",
-                           "textMuted", "scrim", "radius", "font", "density", "icons"}, path);
-    } else {
-        CheckKeys(object, {"surface", "text", "accent", "focus", "surfaceAlt", "border",
-                           "textMuted", "scrim", "radius", "font", "density", "icons",
-                           "widgetStyle", "fontAntialias"}, path);
+    std::vector<std::string_view> keys{"surface", "text", "accent", "focus", "surfaceAlt", "border",
+                                       "textMuted", "scrim", "radius", "font", "density", "icons",
+                                       "frame"};
+    if (!library) {
+        keys.insert(keys.end(), {"widgetStyle", "fontAntialias", "background"});
+    }
+    Require(object.is_object(), path, "Expected an object");
+    for (const auto& [key, _] : object.items()) {
+        Require(std::ranges::find(keys, key) != keys.end(), path + "." + key, "Unknown property");
     }
     Style style;
     for (const char* role : {"surface", "text", "accent", "focus", "surfaceAlt", "border",
@@ -293,14 +303,45 @@ Style ReadStyle(const Json& object, const std::string& path, bool library) {
             continue;
         }
         const auto color = String(object, role, path);
-        const auto length = std::string_view(role) == "scrim" ? 9u : 7u;
+        // The surfaces may be translucent (#RRGGBBAA); the scrim always carries its alpha.
+        const std::string_view name = role;
+        const bool alpha_ok = name == "surface" || name == "surfaceAlt" || name == "border";
+        const bool length_ok = name == "scrim" ? color.size() == 9
+                                               : (color.size() == 7 || (alpha_ok && color.size() == 9));
         const auto hex = [](char c) {
             return std::string_view("0123456789abcdefABCDEF").find(c) != std::string_view::npos;
         };
-        Require(color.size() == length && color.front() == '#' &&
+        Require(length_ok && color.front() == '#' &&
                     std::ranges::all_of(std::string_view(color).substr(1), hex),
                 path + "." + role, "Invalid hexadecimal color");
         style.colors.emplace(role, color);
+    }
+    if (const auto frame = object.find("frame"); frame != object.end()) {
+        const auto where = path + ".frame";
+        CheckKeys(*frame, {"image", "slice"}, where);
+        Frame result;
+        result.image = PackageRef(*frame, "image", where);
+        const auto slice = frame->find("slice");
+        Require(slice != frame->end() && slice->is_array() && slice->size() == 4, where + ".slice",
+                "Expected four distances: top, right, bottom, left");
+        for (std::size_t i = 0; i < 4; ++i) {
+            const auto& value = (*slice)[i];
+            Require(value.is_number_integer() && value.get<int>() >= 0 && value.get<int>() <= 4096,
+                    where + ".slice[" + std::to_string(i) + "]", "Expected 0 to 4096");
+            result.slice[i] = value.get<int>();
+        }
+        style.frame = std::move(result);
+    }
+    if (const auto background = object.find("background"); background != object.end()) {
+        const auto where = path + ".background";
+        CheckKeys(*background, {"image", "fit"}, where);
+        Background result;
+        result.image = PackageRef(*background, "image", where);
+        if (background->contains("fit")) {
+            result.fit = Choice<Fit>(*background, "fit", where,
+                                     {{"contain", Fit::Contain}, {"cover", Fit::Cover}});
+        }
+        style.background = std::move(result);
     }
     if (object.contains("radius")) {
         style.radius = static_cast<int>(Number(object, "radius", path, 0, 32767, true));

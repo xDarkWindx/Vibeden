@@ -235,10 +235,12 @@ int main() {
         "ui": {
             "style": {"font": "fonts/custom.ttf",
                       "icons": {"play": "icons/play.png", "mark": "icons/ok.svg",
-                                "doc": "icons/doctype.svg"}},
+                                "doc": "icons/doctype.svg"},
+                      "background": {"image": "package:art/cover.png", "fit": "contain"}},
             "layout": {"type": "libraryHost"}
         },
-        "library": {"layout": {"type": "column", "children": [
+        "library": {"style": {"frame": {"image": "package:art/cover.png", "slice": [4, 4, 4, 4]}},
+            "layout": {"type": "column", "children": [
             {"type": "collection", "view": "grid", "id": "games"},
             {"type": "image", "id": "art", "sources": ["cover", "package:art/cover.png"]}
         ]}}
@@ -338,6 +340,11 @@ int main() {
                 {"type": "image", "id": "art", "sources": ["cover"]}]}, )json" + where + "}}");
     }
 
+    write_style_package("bg-missing", R"({"background": {"image": "package:art/none.png"}})", "keep.txt", "x");
+    write_style_package("frame-traversal",
+                        R"({"frame": {"image": "package:../../outside/escape.png", "slice": [1, 1, 1, 1]}})",
+                        "keep.txt", "x");
+
     // 9. A family name that coincides with a file in the folder gets its own message
     write_style_package("font-clash", R"({"font": "Roboto"})", "Roboto", "text");
 
@@ -353,14 +360,16 @@ int main() {
           "a plain package folder lists and resolves alike");
     const auto& mine = discovered.packages[1];
     const auto canonical_pkg = std::filesystem::canonical(valid_pkg);
-    check(mine.resources.size() == 5 &&
+    check(mine.resources.size() == 7 &&
+              mine.resources.at("$.ui.style.background.image") == canonical_pkg / "art" / "cover.png" &&
+              mine.resources.at("$.library.style.frame.image") == canonical_pkg / "art" / "cover.png" &&
               mine.resources.at("$.ui.style.icons.doc") == canonical_pkg / "icons" / "doctype.svg" &&
               mine.resources.at("$.ui.style.icons.mark") == canonical_pkg / "icons" / "ok.svg" &&
               mine.resources.at("$.ui.style.icons.play") == canonical_pkg / "icons" / "play.png" &&
               mine.resources.at("$.ui.style.font") == canonical_pkg / "fonts" / "custom.ttf" &&
               mine.resources.at("package:art/cover.png") == canonical_pkg / "art" / "cover.png",
           "resolved resource map holds canonical icon and font paths");
-    check(discovered.problems.size() == 16, "all 16 invalid/colliding packages report problems");
+    check(discovered.problems.size() == 18, "all 18 invalid/colliding packages report problems");
     const auto has_problem = [&](std::string_view pkg, std::string_view jpath) {
         return std::ranges::any_of(discovered.problems, [&](const PackageProblem& p) {
             return p.package == pkg && p.json_path == jpath;
@@ -393,6 +402,8 @@ int main() {
           "package source traversal in a variant rejected");
     check(has_problem("bp-source", "$.library.breakpoints[0].children[1].sources[0]"),
           "package source traversal in a breakpoint rejected");
+    check(has_problem("bg-missing", "$.ui.style.background.image"), "missing background image rejected");
+    check(has_problem("frame-traversal", "$.ui.style.frame.image"), "frame image traversal rejected");
     int shared_problems = 0;
     for (const auto& p : discovered.problems) {
         if (p.package == "shared-id" && p.json_path == "$.id") {
@@ -515,6 +526,36 @@ int main() {
     reject(styled("ui", {{"fontAntialias", "no"}}), "$.ui.style.fontAntialias");
     reject(styled("library", {{"widgetStyle", "fusion"}}), "$.library.style.widgetStyle");
     reject(styled("library", {{"fontAntialias", true}}), "$.library.style.fontAntialias");
+
+    // Alpha colors, background and frame (3b item 3)
+    const auto parsed_style = [&](const char* layer, const Json& style) {
+        return ParseManifest(styled(layer, style).dump());
+    };
+    const auto glass = parsed_style("ui", {{"surface", "#10203080"}, {"surfaceAlt", "#10203040"}, {"border", "#ffffff40"},
+        {"background", {{"image", "package:art/bg.png"}, {"fit", "contain"}}},
+        {"frame", {{"image", "package:art/f.png"}, {"slice", Json::array({1, 2, 3, 4})}}}});
+    check(std::holds_alternative<Manifest>(glass), "translucent surfaces, background and frame parse");
+    const auto& glass_style = std::get<Manifest>(glass).ui->style;
+    check(glass_style.background && glass_style.background->image == "art/bg.png" &&
+              glass_style.background->fit == Fit::Contain && glass_style.frame &&
+              glass_style.frame->image == "art/f.png" && glass_style.frame->slice == std::array<int, 4>{1, 2, 3, 4},
+          "background and frame values");
+    check(ResolveStyle(glass_style, base).surface == Rgba{0x10, 0x20, 0x30, 0x80} &&
+              ResolveStyle(glass_style, base).frame && ResolveStyle(glass_style, base).background,
+          "alpha and images reach the resolved style");
+    check(DeclaresLook(glass_style), "images and alpha declare a look");
+    reject(styled("ui", {{"text", "#ffffff80"}}), "$.ui.style.text");
+    reject(styled("ui", {{"scrim", "#000000"}}), "$.ui.style.scrim");
+    reject(styled("ui", {{"background", {{"image", "bg.png"}}}}), "$.ui.style.background.image");
+    reject(styled("ui", {{"background", {{"image", "package:"}}}}), "$.ui.style.background.image");
+    reject(styled("ui", {{"background", {{"image", "package:a.png"}, {"fit", "stretch"}}}}), "$.ui.style.background.fit");
+    reject(styled("ui", {{"background", {{"image", "package:a.png"}, {"extra", 1}}}}), "$.ui.style.background.extra");
+    reject(styled("library", {{"background", {{"image", "package:a.png"}}}}), "$.library.style.background");
+    reject(styled("ui", {{"frame", {{"image", "package:a.png"}, {"slice", Json::array({1, 2, 3})}}}}), "$.ui.style.frame.slice");
+    reject(styled("ui", {{"frame", {{"image", "package:a.png"}, {"slice", Json::array({1, 2, 3, -1})}}}}), "$.ui.style.frame.slice[3]");
+    reject(styled("ui", {{"frame", {{"image", "package:a.png"}, {"slice", Json::array({1, 2, 3, 5000})}}}}), "$.ui.style.frame.slice[3]");
+    check(std::holds_alternative<Manifest>(parsed_style("library", {{"frame", {{"image", "package:a.png"}, {"slice", Json::array({1, 1, 1, 1})}}}})),
+          "a library layer accepts a frame");
 
     std::cout << checks << " assertions passed\n";
 }

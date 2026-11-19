@@ -20,6 +20,7 @@
 #include <QImage>
 #include <QFontDatabase>
 #include <QLabel>
+#include <QPushButton>
 #include <QStyle>
 #include <QTreeView>
 #include <QPointer>
@@ -801,6 +802,71 @@ void ExerciseThemeWidgetStyle() {
     CHECK(f.Apply("classic"));
 }
 
+// 3b item 3: translucent colors, a background painted once per size, and nine-slice frames by QSS.
+void ExerciseThemeGlass() {
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir dir(temp.path());
+    QImage background(40, 20, QImage::Format_ARGB32);
+    background.fill(Qt::blue);
+    CHECK(background.save(dir.filePath(QStringLiteral("bg.png")), "PNG"));
+    QImage frame(12, 12, QImage::Format_ARGB32);
+    frame.fill(Qt::red);
+    CHECK(frame.save(dir.filePath(QStringLiteral("frame.png")), "PNG"));
+
+    ThemeFixture f;
+    f.applier.SetBaseStyleSheet(QStringLiteral("/*base*/"));
+    const QPalette original = QApplication::palette();
+    std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic()))};
+    packages.push_back(ParseOrDie(StyledPackage("glass",
+        {{"surface", "#10203080"}, {"text", "#FFFFFF"},
+         {"background", {{"image", "package:bg.png"}, {"fit", "cover"}}},
+         {"frame", {{"image", "package:frame.png"}, {"slice", Json::array({4, 4, 4, 4})}}}},
+        nullptr)));
+    std::map<std::string, DesktopTheme::ResourceMap> resources;
+    resources["glass"]["$.ui.style.background.image"] = std::filesystem::path(dir.filePath(QStringLiteral("bg.png")).toStdString());
+    resources["glass"]["$.ui.style.frame.image"] = std::filesystem::path(dir.filePath(QStringLiteral("frame.png")).toStdString());
+    f.host->SetPackages(packages, resources);
+
+    const auto center_of_button = [] {
+        QPushButton button(QStringLiteral("x"));
+        button.resize(60, 30);
+        return button.grab().toImage().pixelColor(8, 8).name();
+    };
+    const auto before_frame = center_of_button();
+    CHECK(before_frame != QStringLiteral("#ff0000"));
+
+    CHECK(f.Apply("glass"));
+    // The translucent surface keeps its alpha in the palette.
+    CHECK(QApplication::palette().color(QPalette::Window).alpha() == 0x80);
+    // The background: one layer over the whole window, scaled once per size, not once per paint.
+    CHECK(f.applier.BackgroundLayerWidget() != nullptr);
+    CHECK(f.applier.BackgroundLayerWidget()->geometry() == f.base.window.rect());
+    CHECK(f.applier.BackgroundLayerWidget()->isVisible());
+    const auto margin_pixel = [&] { return f.base.window.grab().toImage().pixelColor(2, 2); };
+    CHECK(margin_pixel().blue() > 200 && margin_pixel().red() < 60);
+    CHECK(f.applier.BackgroundRenders() == 1);
+    margin_pixel();
+    margin_pixel();
+    CHECK(f.applier.BackgroundRenders() == 1);
+    f.base.window.resize(700, 300);
+    QApplication::processEvents();
+    CHECK(f.applier.BackgroundLayerWidget()->geometry() == f.base.window.rect());
+    margin_pixel();
+    CHECK(f.applier.BackgroundRenders() == 2);
+    margin_pixel();
+    CHECK(f.applier.BackgroundRenders() == 2);
+    // The frame reaches widgets by border-image: the stretched centre of the slice is red.
+    CHECK(center_of_button() == QStringLiteral("#ff0000"));
+
+    // Gone with the layer: no background widget, no frame.
+    CHECK(f.Apply("classic"));
+    CHECK(f.applier.BackgroundLayerWidget() == nullptr);
+    CHECK(center_of_button() != QStringLiteral("#ff0000"));
+    CHECK(QApplication::palette() == original);
+    f.base.window.resize(900, 400);
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -813,4 +879,5 @@ void ExerciseTheme() {
     ExerciseThemeImages();
     ExerciseThemeStyle();
     ExerciseThemeWidgetStyle();
+    ExerciseThemeGlass();
 }

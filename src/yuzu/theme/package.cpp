@@ -283,6 +283,33 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
         resources.emplace(json_path, *resolved);
     }
 
+    // Package images that are not icons: the background and the frame's nine-slice image.
+    const std::pair<const char*, const std::string*> images[] = {
+        {"background", style.background ? &style.background->image : nullptr},
+        {"frame", style.frame ? &style.frame->image : nullptr},
+    };
+    for (const auto& [name, rel] : images) {
+        if (rel == nullptr) {
+            continue;
+        }
+        const auto json_path = layer_path + ".style." + name + ".image";
+        if (!IsSafeRelativePath(*rel)) {
+            return PackageProblem{package_label, canonical_root / *rel, json_path,
+                                  "Image path must stay inside the package directory"};
+        }
+        const auto resolved =
+            ResolveContainedFile(canonical_root, canonical_root / *rel, MaxImageBytes);
+        if (!resolved) {
+            return PackageProblem{package_label, canonical_root / *rel, json_path,
+                                  "Image is missing or outside the package directory"};
+        }
+        if (!ValidateImageFile(*resolved)) {
+            return PackageProblem{package_label, *resolved, json_path,
+                                  InvalidImageMessage(*resolved, "Image")};
+        }
+        resources.emplace(json_path, *resolved);
+    }
+
     if (!style.font.empty()) {
         std::error_code ec;
         const auto json_path = layer_path + ".style.font";

@@ -42,7 +42,12 @@ Settings::GameListMode ModeFor(View view) {
 ThemeHost::ThemeHost(GameList& library_, QBoxLayout& ui_layout_, CommandRegistry& commands_,
                      StyleApplier* style_, QObject* parent)
     : QObject(parent), library(library_), ui_layout(ui_layout_), commands(commands_),
-      style(style_) {}
+      style(style_) {
+    if (style != nullptr) {
+        // The window's background is painted on the widget that holds the composition.
+        style->SetBackgroundHost(ui_layout.parentWidget());
+    }
+}
 
 ThemeHost::~ThemeHost() = default;
 
@@ -225,19 +230,32 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, int ui_w
             }
             return ResolveStyle(declared, style->Base());
         };
-        const auto font_of = [&](const std::string& package, const char* key)
-            -> std::optional<std::filesystem::path> {
-            const auto files = resources.find(package);
-            if (files == resources.end()) {
-                return std::nullopt;
+        // Files of one layer, only from the validated resource map.
+        const auto files_of = [&](const std::string& package, const std::string& layer_path,
+                                  const Style& declared) {
+            StyleFiles files;
+            const auto map = resources.find(package);
+            if (map == resources.end()) {
+                return files;
             }
-            const auto file = files->second.find(key);
-            return file == files->second.end() ? std::nullopt
-                                               : std::optional<std::filesystem::path>(file->second);
+            const auto find = [&](const std::string& key) -> std::optional<std::filesystem::path> {
+                const auto file = map->second.find(key);
+                return file == map->second.end() ? std::nullopt
+                                                 : std::optional<std::filesystem::path>(file->second);
+            };
+            files.font = find(layer_path + ".style.font");
+            if (declared.background) {
+                files.background = find(layer_path + ".style.background.image");
+            }
+            if (declared.frame) {
+                files.frame = find(layer_path + ".style.frame.image");
+            }
+            return files;
         };
-        style->ApplyUi(resolve(ui_package->ui->style), font_of(choice.ui_id, "$.ui.style.font"));
+        style->ApplyUi(resolve(ui_package->ui->style),
+                       files_of(choice.ui_id, "$.ui", ui_package->ui->style));
         style->ApplyLibrary(library_layer.root, resolve(library_package->library->style),
-                            font_of(choice.library_id, "$.library.style.font"));
+                            files_of(choice.library_id, "$.library", library_package->library->style));
     }
 
     current = choice;

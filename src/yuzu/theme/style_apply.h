@@ -9,6 +9,7 @@
 
 #include <QFont>
 #include <QPalette>
+#include <QPointer>
 #include <QStringList>
 #include <QString>
 
@@ -22,6 +23,13 @@ namespace DesktopTheme {
 // top of the file-based one, font), the library layer's style locally to its composition root. A
 // layer without a style puts back exactly what the application had, so nothing of the previous theme
 // is left behind.
+// Files from the validated resource map that a style refers to.
+struct StyleFiles {
+    std::optional<std::filesystem::path> font;
+    std::optional<std::filesystem::path> background;
+    std::optional<std::filesystem::path> frame;
+};
+
 class StyleApplier {
 public:
     // `title_bar(dark)` is told the appearance the window should use: a value for a themed UI layer,
@@ -37,10 +45,15 @@ public:
     // The QSS file the application loaded (UpdateUITheme); generated rules go after it.
     void SetBaseStyleSheet(const QString& sheet);
 
-    void ApplyUi(const std::optional<ResolvedStyle>& style,
-                 const std::optional<std::filesystem::path>& font_file);
+    void ApplyUi(const std::optional<ResolvedStyle>& style, const StyleFiles& files);
     void ApplyLibrary(QWidget* root, const std::optional<ResolvedStyle>& style,
-                      const std::optional<std::filesystem::path>& font_file);
+                      const StyleFiles& files);
+
+    // The widget the window background is painted on (the central widget); null disables backgrounds.
+    void SetBackgroundHost(QWidget* host);
+    // The live background layer, and how many times it scaled its image (once per size).
+    [[nodiscard]] QWidget* BackgroundLayerWidget() const;
+    [[nodiscard]] int BackgroundRenders() const;
 
     // The Qt style the application runs on (QApplication::style() is a stylesheet proxy once a QSS is set).
     [[nodiscard]] QString CurrentWidgetStyle() const {
@@ -51,7 +64,8 @@ public:
     [[nodiscard]] bool HasWidgetStyle(WidgetStyle style) const;
 
     [[nodiscard]] static QPalette MakePalette(const ResolvedStyle& style, const QPalette& base);
-    [[nodiscard]] static QString MakeStyleSheet(const ResolvedStyle& style);
+    [[nodiscard]] static QString MakeStyleSheet(const ResolvedStyle& style,
+                                                const std::optional<std::filesystem::path>& frame_file);
 
 private:
     QFont LoadFont(const ResolvedStyle& style, const std::optional<std::filesystem::path>& file,
@@ -67,7 +81,9 @@ private:
     int ui_font_id = -1;
     int library_font_id = -1;
     std::optional<ResolvedStyle> ui_style;
-    std::optional<std::filesystem::path> ui_font_file;
+    StyleFiles ui_files;
+    QPointer<QWidget> background_host;
+    QPointer<QWidget> background_layer;
 };
 
 } // namespace DesktopTheme

@@ -49,6 +49,8 @@ struct ResolvedStyle {
     Density density = Density::Normal;
     WidgetStyle widget_style = WidgetStyle::Native;
     bool font_antialias = true;
+    std::optional<Background> background;
+    std::optional<Frame> frame;
     std::string font;
     bool dark = false;
 };

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <map>
 #include <optional>
 #include <string>
@@ -46,6 +47,18 @@ struct LayoutSet {
 enum class Density { Compact, Normal, Large };
 enum class WidgetStyle { Native, Fusion, Windows };
 
+// An image the package supplies: "package:<relative path>" is stored as the relative path.
+struct Background {
+    std::string image;
+    Fit fit{Fit::Cover};
+};
+
+// Nine-slice frame: the image and the four cut distances in pixels (top, right, bottom, left).
+struct Frame {
+    std::string image;
+    std::array<int, 4> slice{};
+};
+
 struct Style {
     std::map<std::string, std::string, std::less<>> colors;
     std::map<std::string, std::string, std::less<>> icons;
@@ -55,6 +68,8 @@ struct Style {
     // UI layer only: the Qt widget style and text antialiasing of the whole application.
     std::optional<WidgetStyle> widget_style;
     std::optional<bool> font_antialias;
+    std::optional<Background> background; // UI layer only
+    std::optional<Frame> frame;
 };
 
 // Image node sources are a closed vocabulary: "cover", "screenshot" and "icon" name the entry media chain,

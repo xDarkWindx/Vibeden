@@ -6,11 +6,16 @@
 #include <QApplication>
 #include <QColor>
 #include <QFontDatabase>
+#include <QImage>
+#include <QPaintEvent>
+#include <QPainter>
+#include <QPixmap>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QWidget>
 
 #include "common/logging.h"
+#include "yuzu/theme/image.h"
 
 namespace DesktopTheme {
 namespace {
@@ -58,6 +63,59 @@ QString PlatformStyleName() {
     return name;
 }
 
+// Paints one image behind the window. The scaled copy is made once per size, never per paint.
+class BackgroundLayer : public QWidget {
+public:
+    BackgroundLayer(QWidget* host, QImage image_, Fit fit_)
+        : QWidget(host), image(std::move(image_)), fit(fit_) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        host->installEventFilter(this);
+        Reposition();
+    }
+
+    int renders = 0;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == parentWidget() && event->type() == QEvent::Resize) {
+            Reposition();
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+
+    void paintEvent(QPaintEvent*) override {
+        const QSize wanted = size() * devicePixelRatioF();
+        if (cached.isNull() || cached_size != wanted) {
+            cached_size = wanted;
+            ++renders;
+            QImage target(wanted, QImage::Format_ARGB32_Premultiplied);
+            target.fill(Qt::transparent);
+            const auto mode = fit == Fit::Cover ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio;
+            const QImage scaled = image.scaled(wanted, mode, Qt::SmoothTransformation);
+            QPainter painter(&target);
+            painter.drawImage((wanted.width() - scaled.width()) / 2,
+                              (wanted.height() - scaled.height()) / 2, scaled);
+            painter.end();
+            cached = QPixmap::fromImage(target);
+            cached.setDevicePixelRatio(devicePixelRatioF());
+        }
+        QPainter painter(this);
+        painter.drawPixmap(0, 0, cached);
+    }
+
+private:
+    void Reposition() {
+        setGeometry(parentWidget()->rect());
+        lower();
+    }
+
+    QImage image;
+    Fit fit;
+    QPixmap cached;
+    QSize cached_size;
+};
+
 } // namespace
 
 StyleApplier::StyleApplier(std::function<void(std::optional<bool>)> title_bar_,
@@ -86,7 +144,7 @@ StyleBase StyleApplier::Base() const {
 void StyleApplier::SetBaseStyleSheet(const QString& sheet) {
     base_sheet = sheet;
     if (ui_style) {
-        ApplyUi(ui_style, ui_font_file);
+        ApplyUi(ui_style, ui_files);
     }
 }
 
@@ -154,7 +212,8 @@ QPalette StyleApplier::MakePalette(const ResolvedStyle& s, const QPalette& base)
     return palette;
 }
 
-QString StyleApplier::MakeStyleSheet(const ResolvedStyle& s) {
+QString StyleApplier::MakeStyleSheet(const ResolvedStyle& s,
+                                     const std::optional<std::filesystem::path>& frame_file) {
     const int pad = Padding(s.density);
     QString sheet;
     sheet += QStringLiteral(
@@ -175,6 +234,19 @@ QString StyleApplier::MakeStyleSheet(const ResolvedStyle& s) {
                  .arg(Css(s.text))
                  .arg(Css(s.accent))
                  .arg(Css(OnColor(s.accent, s.text, s.surface)));
+    if (s.frame && frame_file) {
+        // The Qt stylesheet engine does the nine-slice cut: border-image with the four distances.
+        const auto& cut = s.frame->slice;
+        const QString url = QString::fromStdString(frame_file->generic_string());
+        sheet += QStringLiteral(
+                     "QMenu, QPushButton, QToolButton, QToolTip { border-image: url(\"%1\") %2 %3 %4 %5"
+                     " stretch stretch; border-width: %2px %3px %4px %5px; }\n")
+                     .arg(url)
+                     .arg(cut[0])
+                     .arg(cut[1])
+                     .arg(cut[2])
+                     .arg(cut[3]);
+    }
     return sheet;
 }
 
@@ -204,10 +276,23 @@ QFont StyleApplier::LoadFont(const ResolvedStyle& style,
     return font;
 }
 
-void StyleApplier::ApplyUi(const std::optional<ResolvedStyle>& style,
-                           const std::optional<std::filesystem::path>& font_file) {
+void StyleApplier::SetBackgroundHost(QWidget* host) {
+    background_host = host;
+}
+
+QWidget* StyleApplier::BackgroundLayerWidget() const {
+    return background_layer.data();
+}
+
+int StyleApplier::BackgroundRenders() const {
+    const auto* layer = dynamic_cast<const BackgroundLayer*>(background_layer.data());
+    return layer != nullptr ? layer->renders : 0;
+}
+
+void StyleApplier::ApplyUi(const std::optional<ResolvedStyle>& style, const StyleFiles& files) {
     ui_style = style;
-    ui_font_file = font_file;
+    ui_files = files;
+    delete background_layer.data();
     if (!style) {
         if (ui_font_id >= 0) {
             QFontDatabase::removeApplicationFont(ui_font_id);
@@ -236,18 +321,29 @@ void StyleApplier::ApplyUi(const std::optional<ResolvedStyle>& style,
             LOG_ERROR(Frontend, "Theme widget style '{}' is not available", wanted.toStdString());
         }
     }
-    QFont font = LoadFont(*style, font_file, original_font, ui_font_id);
+    if (style->background && files.background && background_host) {
+        std::string error;
+        QImage image = ReadPackageImage(*files.background, error);
+        if (image.isNull()) {
+            LOG_WARNING(Frontend, "Theme background could not be read: {}", error);
+        } else {
+            background_layer = new BackgroundLayer(background_host, std::move(image),
+                                                   style->background->fit);
+            background_layer->show();
+        }
+    }
+    QFont font = LoadFont(*style, files.font, original_font, ui_font_id);
     font.setStyleStrategy(style->font_antialias ? QFont::PreferDefault : QFont::NoAntialias);
     QApplication::setFont(font);
     QApplication::setPalette(MakePalette(*style, original_palette));
-    qApp->setStyleSheet(base_sheet + QLatin1Char('\n') + MakeStyleSheet(*style));
+    qApp->setStyleSheet(base_sheet + QLatin1Char('\n') + MakeStyleSheet(*style, files.frame));
     if (title_bar) {
         title_bar(style->dark);
     }
 }
 
 void StyleApplier::ApplyLibrary(QWidget* root, const std::optional<ResolvedStyle>& style,
-                                const std::optional<std::filesystem::path>& font_file) {
+                                const StyleFiles& files) {
     if (!style) {
         if (library_font_id >= 0) {
             QFontDatabase::removeApplicationFont(library_font_id);
@@ -258,9 +354,9 @@ void StyleApplier::ApplyLibrary(QWidget* root, const std::optional<ResolvedStyle
         root->setFont(QFont());
         return;
     }
-    root->setFont(LoadFont(*style, font_file, QApplication::font(), library_font_id));
+    root->setFont(LoadFont(*style, files.font, QApplication::font(), library_font_id));
     root->setPalette(MakePalette(*style, QApplication::palette()));
-    root->setStyleSheet(MakeStyleSheet(*style));
+    root->setStyleSheet(MakeStyleSheet(*style, files.frame));
 }
 
 } // namespace DesktopTheme

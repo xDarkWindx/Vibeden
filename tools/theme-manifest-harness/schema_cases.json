@@ -1,8 +1,179 @@
 [
-  {"name": "widgetStyle windows in ui", "valid": true, "styles": {"ui": {"widgetStyle": "windows", "fontAntialias": false}}},
-  {"name": "widgetStyle native in ui", "valid": true, "styles": {"ui": {"widgetStyle": "native"}}},
-  {"name": "widgetStyle unknown value", "valid": false, "styles": {"ui": {"widgetStyle": "motif"}}},
-  {"name": "widgetStyle in library", "valid": false, "styles": {"library": {"widgetStyle": "fusion"}}},
-  {"name": "fontAntialias in library", "valid": false, "styles": {"library": {"fontAntialias": true}}},
-  {"name": "fontAntialias not a boolean", "valid": false, "styles": {"ui": {"fontAntialias": "no"}}}
+  {
+    "name": "widgetStyle windows in ui",
+    "valid": true,
+    "styles": {
+      "ui": {
+        "widgetStyle": "windows",
+        "fontAntialias": false
+      }
+    }
+  },
+  {
+    "name": "widgetStyle native in ui",
+    "valid": true,
+    "styles": {
+      "ui": {
+        "widgetStyle": "native"
+      }
+    }
+  },
+  {
+    "name": "widgetStyle unknown value",
+    "valid": false,
+    "styles": {
+      "ui": {
+        "widgetStyle": "motif"
+      }
+    }
+  },
+  {
+    "name": "widgetStyle in library",
+    "valid": false,
+    "styles": {
+      "library": {
+        "widgetStyle": "fusion"
+      }
+    }
+  },
+  {
+    "name": "fontAntialias in library",
+    "valid": false,
+    "styles": {
+      "library": {
+        "fontAntialias": true
+      }
+    }
+  },
+  {
+    "name": "fontAntialias not a boolean",
+    "valid": false,
+    "styles": {
+      "ui": {
+        "fontAntialias": "no"
+      }
+    }
+  },
+  {
+    "name": "translucent surface",
+    "valid": true,
+    "styles": {
+      "ui": {
+        "surface": "#10203080",
+        "surfaceAlt": "#10203080",
+        "border": "#ffffff40"
+      }
+    }
+  },
+  {
+    "name": "text with alpha",
+    "valid": false,
+    "styles": {
+      "ui": {
+        "text": "#ffffff80"
+      }
+    }
+  },
+  {
+    "name": "frame in ui",
+    "valid": true,
+    "styles": {
+      "ui": {
+        "frame": {
+          "image": "package:f.png",
+          "slice": [
+            4,
+            4,
+            4,
+            4
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "frame in library",
+    "valid": true,
+    "styles": {
+      "library": {
+        "frame": {
+          "image": "package:f.png",
+          "slice": [
+            1,
+            2,
+            3,
+            4
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "frame slice of three",
+    "valid": false,
+    "styles": {
+      "ui": {
+        "frame": {
+          "image": "package:f.png",
+          "slice": [
+            4,
+            4,
+            4
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "frame without package prefix",
+    "valid": false,
+    "styles": {
+      "ui": {
+        "frame": {
+          "image": "f.png",
+          "slice": [
+            4,
+            4,
+            4,
+            4
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "background cover",
+    "valid": true,
+    "styles": {
+      "ui": {
+        "background": {
+          "image": "package:bg.png",
+          "fit": "cover"
+        }
+      }
+    }
+  },
+  {
+    "name": "background bad fit",
+    "valid": false,
+    "styles": {
+      "ui": {
+        "background": {
+          "image": "package:bg.png",
+          "fit": "stretch"
+        }
+      }
+    }
+  },
+  {
+    "name": "background in library",
+    "valid": false,
+    "styles": {
+      "library": {
+        "background": {
+          "image": "package:bg.png"
+        }
+      }
+    }
+  }
 ]

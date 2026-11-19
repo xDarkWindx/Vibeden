@@ -380,7 +380,7 @@
           "properties": {
             "surface": {
               "type": "string",
-              "pattern": "^#[0-9a-fA-F]{6}$"
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
             },
             "text": {
               "type": "string",
@@ -396,11 +396,11 @@
             },
             "surfaceAlt": {
               "type": "string",
-              "pattern": "^#[0-9a-fA-F]{6}$"
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
             },
             "border": {
               "type": "string",
-              "pattern": "^#[0-9a-fA-F]{6}$"
+              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
             },
             "textMuted": {
               "type": "string",
@@ -448,6 +448,51 @@
             "fontAntialias": {
               "type": "boolean",
               "description": "UI layer only: false asks for non-antialiased text (bitmap fonts)."
+            },
+            "frame": {
+              "type": "object",
+              "properties": {
+                "image": {
+                  "type": "string",
+                  "pattern": "^package:.+"
+                },
+                "slice": {
+                  "type": "array",
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4096
+                  }
+                }
+              },
+              "required": [
+                "image",
+                "slice"
+              ],
+              "additionalProperties": false,
+              "description": "Nine-slice frame for menus, buttons and tooltips: the image and the top, right, bottom and left cuts."
+            },
+            "background": {
+              "type": "object",
+              "properties": {
+                "image": {
+                  "type": "string",
+                  "pattern": "^package:.+"
+                },
+                "fit": {
+                  "enum": [
+                    "contain",
+                    "cover"
+                  ]
+                }
+              },
+              "required": [
+                "image"
+              ],
+              "additionalProperties": false,
+              "description": "UI layer only: image painted behind the window."
             }
           },
           "required": [],
@@ -790,6 +835,11 @@
                   {
                     "required": [
                       "fontAntialias"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "background"
                     ]
                   }
                 ]
