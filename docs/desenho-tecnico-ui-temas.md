@@ -297,6 +297,24 @@ Entrega 2 aprovada; falta o Windows. As três deixas conferidas no código (veri
 | Lacunas locais decididas | O nome do arquivo também corta em `\\`, para caminhos do Windows; o caso cobre os dois separadores. |
 | Parei por | Fim da entrega. |
 
+**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor, no lote da entrega 3a. Conferi: o diff de `34cc194` corta o nome no último `/` ou `\\` do caminho cru antes de `sluggify`, e `file_path` não tem outro uso em `FilterMatches` (verificado, `common.h`). Discordo de: nada. Decisões locais: aceitas.
+
+### Entrega 3.0 Recorte da entrega 3 (planejador, 2026-11-19)
+
+**Portão.** A entrega 1 tem o ID do alvo verificado na fronteira de `BootGame` em todas as vistas (harness, relato 1.1); o Windows confirma só o efeito no loader. A 3 começa sem esperar: o host não muda o transporte do ID, e o que derrubaria a decisão é o Windows mostrar outro programa no boot.
+
+**3a (agora), um commit por item:**
+1. 2.6-D2 e 2.6-D3 (2.7).
+2. Registro fechado de comandos (`src/yuzu/theme/`): ID do formato → `QAction` da janela ou ação persistente de `GameList`, ligada uma vez, índice fonte resolvido na execução (4). Comando sem operação existente (`filter-favorites`, `sort-*`, se for o caso) fica desabilitado, com uma linha de log por pacote, e é listado no relato; entra na 4.
+3. `BuildHost` (4): `row`, `column`, `stack`, `actions` nas três apresentações, `libraryHost`, `collection` com as vistas existentes e `search`. `details`, `text`, `image` e `hints` são da 4: não montam nada e dão uma linha de log por pacote.
+4. Troca atômica em `MainWindow` (4): construir oculto, encaixar o mesmo `GameList`, `deleteLater` da árvore antiga, restaurar o cursor; erro conserva a janela anterior e mostra o caminho JSON.
+5. Clássico como dado no QRC, reproduzindo a janela atual; `DiscoverPackages` nos dados do usuário (7). Escolha: preferência `ThemeChoice` versionada só com o padrão `classic` e sem migração (a migração e Aparência são a 5), mais "Recarregar tema" no menu Exibir.
+6. Recursos só pelo mapa de 2.3-D2; leitura com formato fixo (2.3-D6); log da pasta listada e da raiz resolvida por pacote (2.3-D5).
+
+**Testes da 3a** (`qt-library-harness`, cada um com mutação): a demonstração da seção 1 por JSON (ações em coluna, botões em menu, busca sob a grade, grade → carrossel); clique, atalho e menu acionam o comando uma vez; `PopulateAsync` sem incremento; nenhum widget órfão nem conexão repetida depois de duas trocas; foco e seleção mantidos; pacote inválido conserva a janela.
+
+**3b (depois da revisão da 3a):** `ControllerNavigation` para o controle focado, prévia e Cancelar, escala de 150% e tradução (8, linha 3).
+
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
 Os menus e formulários padrão conservam seus controles, posições, ordem e interações. Recebem paleta, fontes e ícones do tema. A liberdade de composição inclui superfícies adicionais que o autor declara em `ui.panels`. Cada painel tem ID, título e uma árvore própria com row, column, ações e folhas `setting`. O painel pertence ao pacote da interface e pode ser aberto mesmo durante um jogo, conforme a disponibilidade de cada ajuste.
