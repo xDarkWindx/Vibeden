@@ -48,7 +48,7 @@ PY
 : "${QT_MOC:=$(pkg-config --variable=libexecdir Qt6Core)/moc}"
 : "${QT_UIC:=$(dirname "$QT_MOC")/uic}"
 "$QT_UIC" src/yuzu/configuration/configure_per_game.ui -o "$out/ui_configure_per_game.h"
-for header in src/yuzu/game/game_list.h src/yuzu/game/game_tree.h src/yuzu/game/game_grid.h \
+for header in src/yuzu/theme/commands.h src/yuzu/game/game_list.h src/yuzu/game/game_tree.h src/yuzu/game/game_grid.h \
     src/yuzu/game/game_card.h src/yuzu/game/carousel.h src/yuzu/game/search_field.h \
     src/yuzu/util/controller_navigation.h src/qt_common/game_list/model.h src/qt_common/game_list/worker.h; do
     # shellcheck disable=SC2086
@@ -57,11 +57,12 @@ done
 
 # shellcheck disable=SC2086
 "${CXX:-c++}" -std=c++23 -O0 -g0 -fPIC -pthread -DFMT_HEADER_ONLY -DCANNOT_EXPLICITLY_INSTANTIATE -ffunction-sections \
-    -fdata-sections -Wl,--gc-sections -Isrc -Isrc/yuzu -I"$out" $QT_CFLAGS \
+    -fdata-sections -Wl,--gc-sections -Isrc -Isrc/yuzu -I"$out" -I"${JSON_INCLUDE:-/usr/include}" $QT_CFLAGS \
     src/yuzu/game/game_list.cpp src/yuzu/game/game_tree.cpp src/yuzu/game/game_grid.cpp \
     src/yuzu/game/game_card.cpp src/yuzu/game/game_list_projection.cpp \
     src/yuzu/game/carousel.cpp src/yuzu/game/search_field.cpp \
     src/qt_common/game_list/library_metadata.cpp src/qt_common/game_list/model.cpp \
     src/common/settings_common.cpp src/common/fs/fs_util.cpp \
-    "$here/library.cpp" "$here/properties.cpp" "$out"/moc_*.cpp $QT_LIBS -o "$out/library"
+    src/yuzu/theme/commands.cpp src/yuzu/theme/manifest.cpp \
+    "$here/library.cpp" "$here/properties.cpp" "$here/theme.cpp" "$out"/moc_*.cpp $QT_LIBS -o "$out/library"
 QT_QPA_PLATFORM=offscreen "$out/library" "$@"

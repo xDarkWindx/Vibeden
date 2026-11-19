@@ -1,0 +1,65 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "yuzu/theme/commands.h"
+
+#include <algorithm>
+
+#include <QAction>
+
+#include "common/logging.h"
+
+namespace DesktopTheme {
+
+bool IsCommandId(std::string_view id) {
+    return std::ranges::find(CommandIds, id) != CommandIds.end();
+}
+
+CommandRegistry::CommandRegistry(QObject* parent) : QObject(parent) {}
+
+bool CommandRegistry::Bind(std::string_view id, QAction* action) {
+    if (!IsCommandId(id) || action == nullptr) {
+        LOG_ERROR(Frontend, "Theme command '{}' is not part of the format", std::string(id));
+        return false;
+    }
+    if (!bound.emplace(std::string(id), action).second) {
+        LOG_ERROR(Frontend, "Theme command '{}' is already bound", std::string(id));
+        return false;
+    }
+    return true;
+}
+
+bool CommandRegistry::IsBound(std::string_view id) const {
+    return bound.find(id) != bound.end();
+}
+
+QAction* CommandRegistry::Resolve(std::string_view id) {
+    if (const auto it = bound.find(id); it != bound.end()) {
+        return it->second;
+    }
+    if (!IsCommandId(id)) {
+        return nullptr;
+    }
+    auto& placeholder = placeholders[std::string(id)];
+    if (placeholder == nullptr) {
+        // These commands have no operation in the frontend yet. A visible, disabled control tells the
+        // user the theme asked for it instead of dropping it silently.
+        static constexpr std::pair<std::string_view, const char*> labels[] = {
+            {"filter-favorites", QT_TR_NOOP("Filter favorites")},
+            {"sort-title", QT_TR_NOOP("Sort by title")},
+            {"sort-playtime", QT_TR_NOOP("Sort by play time")},
+        };
+        QString text = QString::fromUtf8(id.data(), static_cast<qsizetype>(id.size()));
+        for (const auto& [name, label] : labels) {
+            if (name == id) {
+                text = tr(label);
+            }
+        }
+        placeholder = new QAction(text, this);
+        placeholder->setEnabled(false);
+        placeholder->setToolTip(tr("Not available in this version"));
+    }
+    return placeholder;
+}
+
+} // namespace DesktopTheme

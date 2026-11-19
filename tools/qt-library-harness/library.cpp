@@ -80,6 +80,7 @@ void GameListWorker::ProcessEvents(GameListModel*) { std::abort(); }
 static int checks = 0;
 
 void ExerciseProperties();
+void ExerciseTheme();
 
 void Check(bool passed, const char* expression, const char* file, int line) {
     ++checks;
@@ -663,5 +664,6 @@ int main(int argc, char** argv) {
     ExerciseIdFilterMinimum();
     ExerciseMetadataChain();
     ExerciseFilterUsesFileName();
-    std::printf("Qt library: 8 cases / %d assertions passed\n", checks);
+    ExerciseTheme();
+    std::printf("Qt library: 9 cases / %d assertions passed\n", checks);
 }

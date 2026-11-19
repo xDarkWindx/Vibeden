@@ -6,6 +6,7 @@
 
 #include <utility>
 #include <QAbstractItemView>
+#include <QAction>
 #include <QApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -63,6 +64,23 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     layout->addWidget(search_field);
 
     controller_navigation = new ControllerNavigation(system.HIDCore(), this);
+
+    play_action = new QAction(tr("Play"), this);
+    properties_action = new QAction(tr("Properties"), this);
+    add_directory_action = new QAction(tr("Add New Game Directory"), this);
+    connect(play_action, &QAction::triggered, this, [this] {
+        if (const auto selected = CurrentGameSource("play"); selected.isValid()) {
+            const auto key = KeyFor(selected);
+            LaunchEntry(CaptureCursor(selected), key.path, key.program_id, StartGameType::Normal);
+        }
+    });
+    connect(properties_action, &QAction::triggered, this, [this] {
+        if (const auto selected = CurrentGameSource("properties"); selected.isValid()) {
+            const auto key = KeyFor(selected);
+            emit OpenPerGameGeneralRequested(key.path.toStdString(), key.program_id);
+        }
+    });
+    connect(add_directory_action, &QAction::triggered, this, &GameList::AddDirectory);
 
     SetupScrollAnimation();
 
@@ -572,6 +590,16 @@ void GameList::LaunchEntry(const LibraryCursor& cursor, const QString& path, u64
     emit BootGame(boot_path, program_id, type);
 }
 
+QModelIndex GameList::CurrentGameSource(const char* command) const {
+    const auto selected = ToSource(m_currentView->currentIndex());
+    if (!selected.isValid() ||
+        selected.data(GameListItem::TypeRole).value<GameListItemType>() != GameListItemType::Game) {
+        LOG_INFO(Frontend, "Game list command '{}' ignored: no game is selected", command);
+        return {};
+    }
+    return selected;
+}
+
 void GameList::ValidateEntry(const QModelIndex& item) {
     const auto selected = ToSource(item);
     switch (selected.data(GameListItem::TypeRole).value<GameListItemType>()) {
@@ -859,6 +887,9 @@ void GameList::changeEvent(QEvent* event) {
 
 void GameList::RetranslateUI() {
     item_model->RetranslateUI();
+    play_action->setText(tr("Play"));
+    properties_action->setText(tr("Properties"));
+    add_directory_action->setText(tr("Add New Game Directory"));
 }
 
 void GameList::SetupScrollAnimation() {

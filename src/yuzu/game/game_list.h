@@ -42,6 +42,7 @@ enum class StartGameType;
 class GameCarousel;
 
 class QAbstractItemView;
+class QAction;
 namespace Core {
 class System;
 }
@@ -89,6 +90,18 @@ public:
     void UnloadController();
 
     void ResetViewMode();
+
+    // Persistent actions for the theme command registry. They resolve the source index of the current
+    // game when triggered, so a layout can place them anywhere without holding an index.
+    QAction* PlayAction() const {
+        return play_action;
+    }
+    QAction* PropertiesAction() const {
+        return properties_action;
+    }
+    QAction* AddDirectoryAction() const {
+        return add_directory_action;
+    }
 
 public slots:
     void RefreshGameDirectory();
@@ -156,6 +169,8 @@ private:
     void LaunchEntry(const LibraryCursor& cursor, const QString& path, u64 program_id,
                      StartGameType type);
     void ValidateEntry(const QModelIndex& item);
+    // Returns the source index of the current game, or an invalid index (with a log line) if none.
+    QModelIndex CurrentGameSource(const char* command) const;
 
     void ToggleFavorite(u64 program_id);
 
@@ -172,6 +187,9 @@ private:
     std::shared_ptr<FileSys::VfsFilesystem> vfs;
     FileSys::ManualContentProvider* provider;
     GameListSearchField* search_field = nullptr;
+    QAction* play_action = nullptr;
+    QAction* properties_action = nullptr;
+    QAction* add_directory_action = nullptr;
     MainWindow* main_window = nullptr;
     QVBoxLayout* layout = nullptr;
 
