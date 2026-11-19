@@ -51,8 +51,22 @@ LibraryMetadata ReadLibraryMetadata(const QString& path) {
 
     const auto metadata = json.object();
     LibraryMetadata result;
-    result.title = metadata.value(QStringLiteral("title")).toString().trimmed();
-    const auto icon_name = metadata.value(QStringLiteral("icon")).toString();
+    const auto title_value = metadata.value(QStringLiteral("title"));
+    if (title_value.isString()) {
+        result.title = title_value.toString().trimmed();
+    } else if (!title_value.isUndefined()) {
+        LOG_WARNING(Frontend, "Library metadata {}: field 'title' must be text, ignored",
+                    path.toStdString());
+    }
+    const auto icon_value = metadata.value(QStringLiteral("icon"));
+    if (!icon_value.isString()) {
+        if (!icon_value.isUndefined()) {
+            LOG_WARNING(Frontend, "Library metadata {}: field 'icon' must be text, ignored",
+                        path.toStdString());
+        }
+        return result;
+    }
+    const auto icon_name = icon_value.toString();
     if (icon_name.isEmpty()) {
         return result;
     }

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
+#include <fmt/format.h>
 #include <QAbstractItemModelTester>
 #include <QApplication>
 #include <QLineEdit>
@@ -50,8 +51,13 @@ std::shared_ptr<FileSys::RealVfsFilesystem> QtCommon::vfs;
 [[noreturn]] void AssertFatalImpl() { std::abort(); }
 Settings::Values Settings::values;
 UISettings::Values UISettings::values;
-void Common::Log::FmtLogMessageImpl(Class, Level, const char*, unsigned int, const char*,
-                                    fmt::string_view, const fmt::format_args&) {}
+std::vector<std::string> logged_warnings;
+void Common::Log::FmtLogMessageImpl(Class, Level level, const char*, unsigned int, const char*,
+                                    fmt::string_view format, const fmt::format_args& args) {
+    if (level == Level::Warning) {
+        logged_warnings.push_back(fmt::vformat(format, args));
+    }
+}
 PlayTime::PlayTimeManager::PlayTimeManager() = default;
 PlayTime::PlayTimeManager::~PlayTimeManager() = default;
 void QtCommon::Game::ResetMetadata(bool) { std::abort(); }
@@ -553,6 +559,77 @@ void ExerciseIdFilterMinimum() {
     CHECK(!FilterListsId(QStringLiteral("0400zzzz"), pokopia_id));
 }
 
+bool WarnedAbout(const std::string& needle) {
+    return std::ranges::any_of(logged_warnings, [&](const std::string& line) {
+        return line.find(needle) != std::string::npos;
+    });
+}
+
+void WriteText(const QString& path, const char* text) {
+    QFile f(path);
+    CHECK(f.open(QIODevice::WriteOnly));
+    f.write(text);
+}
+
+void WritePng(const QString& path, QColor color) {
+    QImage image(8, 8, QImage::Format_ARGB32);
+    image.fill(color);
+    CHECK(image.save(path, "PNG"));
+}
+
+// 2.3-D6: per-field precedence, wrongly typed fields and local icon containment.
+void ExerciseMetadataChain() {
+    constexpr u64 id = 0x0100ABCD00000000ULL;
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir root(temp.path());
+    const QString exefs = root.filePath(QStringLiteral("game/exefs"));
+    const QString by_id = root.filePath(QStringLiteral("config/library-metadata/0100ABCD00000000"));
+    CHECK(QDir().mkpath(exefs) && QDir().mkpath(by_id));
+    const std::string main_path = QDir(exefs).filePath(QStringLiteral("main")).toStdString();
+    WriteText(QString::fromStdString(main_path), "main");
+    const std::filesystem::path config_dir = root.filePath(QStringLiteral("config")).toStdString();
+    const QString copy_json = QDir(exefs).filePath(QStringLiteral("vibeden-game.json"));
+    const QString id_json = QDir(by_id).filePath(QStringLiteral("metadata.json"));
+    const auto find = [&] { return QtCommon::GameList::FindLibraryMetadata(main_path, id, config_dir); };
+    const auto top_left = [](const QImage& image) { return image.pixelColor(0, 0).name(); };
+
+    // The copy supplies only a title, the ID file supplies title and icon: field by field.
+    WritePng(QDir(by_id).filePath(QStringLiteral("blue.png")), Qt::blue);
+    WriteText(id_json, R"({"title":"ID Title","icon":"blue.png"})");
+    WriteText(copy_json, R"({"title":"Copy Title"})");
+    auto result = find();
+    CHECK(result.title == QStringLiteral("Copy Title") && top_left(result.icon) == QStringLiteral("#0000ff"));
+
+    // A valid copy icon wins over a valid ID icon.
+    WritePng(QDir(exefs).filePath(QStringLiteral("red.png")), Qt::red);
+    WriteText(copy_json, R"({"icon":"red.png"})");
+    result = find();
+    CHECK(result.title == QStringLiteral("ID Title") && top_left(result.icon) == QStringLiteral("#ff0000"));
+
+    // Wrongly typed fields are ignored with a warning naming the file and the field.
+    logged_warnings.clear();
+    WriteText(copy_json, R"({"title":123,"icon":["red.png"]})");
+    result = find();
+    CHECK(result.title == QStringLiteral("ID Title") && top_left(result.icon) == QStringLiteral("#0000ff"));
+    CHECK(WarnedAbout("vibeden-game.json: field 'title' must be text"));
+    CHECK(WarnedAbout("vibeden-game.json: field 'icon' must be text"));
+
+    // A local icon that leaves its folder is refused: parent, absolute path and a symlink to outside.
+    WritePng(root.filePath(QStringLiteral("game/outside.png")), Qt::green);
+    CHECK(QFile::link(root.filePath(QStringLiteral("game/outside.png")),
+                      QDir(exefs).filePath(QStringLiteral("link.png"))));
+    for (const QString& icon : {QStringLiteral("../outside.png"),
+                                root.filePath(QStringLiteral("game/outside.png")),
+                                QStringLiteral("link.png")}) {
+        logged_warnings.clear();
+        WriteText(copy_json, QStringLiteral(R"({"icon":"%1"})").arg(icon).toUtf8().constData());
+        result = find();
+        CHECK(top_left(result.icon) == QStringLiteral("#0000ff"));
+        CHECK(WarnedAbout("Invalid library icon"));
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -563,5 +640,6 @@ int main(int argc, char** argv) {
     ExercisePokopiaMetadata();
     ExerciseZeroId();
     ExerciseIdFilterMinimum();
-    std::printf("Qt library: 6 cases / %d assertions passed\n", checks);
+    ExerciseMetadataChain();
+    std::printf("Qt library: 7 cases / %d assertions passed\n", checks);
 }
