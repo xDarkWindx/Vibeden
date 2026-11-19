@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -355,7 +356,9 @@ enum class LendReason : std::uint8_t {
     PipelineNotReady, ///< no built pipeline (lookup misses, asynchronous builds, translation)
     Mesh,             ///< a task or mesh pipeline
     TexelBuffers,     ///< texture or image buffer descriptors (the buffer cache fills them while it binds)
-    HandleTables,     ///< a handle path E does not capture (constant buffer array block, buffer-backed table or record)
+    HandleTables,     ///< a handle path E does not capture (an array past 32-bit offsets or over the syncpoint shim, an
+                      ///< invalid table root or mapping, a record with an invalid exclusion field)
+    HandleTableGpuModified, ///< E4e: a buffer-backed table or record over bytes the GPU wrote (R must not download them)
     IndexConversion,  ///< quads or 8-bit indices without device support: E would run a compute pass (PD2-E4-B1)
     Condition,        ///< conditional rendering E's engine decides (not Always)
     TransformFeedback,///< transform feedback on (the buffer side's state)
@@ -389,6 +392,8 @@ enum class LendReason : std::uint8_t {
         return "texel buffers";
     case LendReason::HandleTables:
         return "handle tables";
+    case LendReason::HandleTableGpuModified:
+        return "handle table GPU-modified";
     case LendReason::IndexConversion:
         return "index conversion";
     case LendReason::Condition:
@@ -420,6 +425,7 @@ struct DrawFacts {
     bool mesh{};
     bool texel_buffers{};
     bool handle_tables{};
+    bool handle_table_gpu_modified{}; ///< E4e: a table or record E could capture but for bytes the GPU wrote
     bool index_conversion{};
     bool buffer_sync{};   ///< PD2-E4-B2: FindBuffer would wait for a buffer's writes (SynchronizeBufferWrites) in E's half
     bool condition{};
@@ -453,6 +459,9 @@ struct DrawFacts {
     }
     if (f.handle_tables) {
         return LendReason::HandleTables;
+    }
+    if (f.handle_table_gpu_modified) {
+        return LendReason::HandleTableGpuModified;
     }
     if (f.index_conversion) {
         return LendReason::IndexConversion;
@@ -571,11 +580,105 @@ private:
 // address, offset, index stride and the secondary bank); R's handle reads look them up. A read with no captured word is a
 // miss: under verify counted (must be 0), under posting counted and read from memory (a read ahead of E, declared).
 
+/// docs/draw-path-plan.md 31 (PD-2 E4e): which texture descriptor a block or a record belongs to, the stage and the
+/// descriptor's index among that stage's texture descriptors (E and R walk them in the same order).
+[[nodiscard]] constexpr std::uint32_t DescriptorKey(std::size_t stage, std::size_t index) {
+    return static_cast<std::uint32_t>(stage << 16 | (index & 0xffff));
+}
+
+/// E4e: the bytes R's texture side would read in one block for a descriptor: a constant buffer array (the words, the
+/// secondary bank's after the primary's) or a buffer-backed table (the records' span from the validated base).
+struct BlockCapture {
+    std::uint32_t key{};
+    std::uint64_t base{};             ///< a table: its validated base; an array: 0
+    std::uint64_t past_bound_bytes{}; ///< an array: bytes past the bound buffer, read as zero (the statistic)
+    std::vector<std::uint8_t> bytes;
+};
+
+/// E4e: the one record of a one-element descriptor as E resolved it (SingleRecord with the index and its cbuf words).
+/// Outcomes and word sources are the integers of buffer_texture_record.h's enums: this header stays pure.
+struct RecordCapture {
+    std::uint32_t key{};
+    std::uint8_t outcome{};
+    std::uint32_t tic{};
+    std::uint32_t tsc{};
+    bool unbound{};
+    std::uint32_t unbound_bank{};
+    std::uint8_t unbound_source{};
+    bool has_index{};
+    std::uint32_t index{};
+    std::uint64_t base{};
+    std::uint64_t size{};
+
+    [[nodiscard]] bool SameResult(const RecordCapture& other) const {
+        return outcome == other.outcome && tic == other.tic && tsc == other.tsc && unbound == other.unbound &&
+               unbound_bank == other.unbound_bank && unbound_source == other.unbound_source &&
+               has_index == other.has_index && index == other.index && base == other.base && size == other.size;
+    }
+};
+
 class HandleCapture {
 public:
     void Clear() {
         words.clear();
+        blocks_used = 0;
+        records_used = 0;
         sealed = true;
+    }
+    /// E: a block for descriptor `key`, its bytes empty. The slot's storage is reused between draws (no allocation per
+    /// draw once the ring's slots have grown to the draws' sizes).
+    BlockCapture& AddBlock(std::uint32_t key) {
+        if (blocks_used == blocks.size()) {
+            blocks.emplace_back();
+        }
+        BlockCapture& block = blocks[blocks_used++];
+        block.key = key;
+        block.base = 0;
+        block.past_bound_bytes = 0;
+        block.bytes.clear();
+        sealed = false;
+        return block;
+    }
+    /// E: the record of descriptor `key`.
+    RecordCapture& AddRecord(std::uint32_t key) {
+        if (records_used == records.size()) {
+            records.emplace_back();
+        }
+        RecordCapture& record = records[records_used++];
+        record = RecordCapture{};
+        record.key = key;
+        sealed = false;
+        return record;
+    }
+    /// R: the block of descriptor `key`; null when none (or not sealed).
+    [[nodiscard]] const BlockCapture* FindBlock(std::uint32_t key) const {
+        if (!sealed) {
+            return nullptr;
+        }
+        for (std::size_t i = 0; i < blocks_used; ++i) {
+            if (blocks[i].key == key) {
+                return &blocks[i];
+            }
+        }
+        return nullptr;
+    }
+    /// R: the record of descriptor `key`; null when none (or not sealed).
+    [[nodiscard]] const RecordCapture* FindRecord(std::uint32_t key) const {
+        if (!sealed) {
+            return nullptr;
+        }
+        for (std::size_t i = 0; i < records_used; ++i) {
+            if (records[i].key == key) {
+                return &records[i];
+            }
+        }
+        return nullptr;
+    }
+    [[nodiscard]] std::size_t Blocks() const {
+        return blocks_used;
+    }
+    [[nodiscard]] std::size_t Records() const {
+        return records_used;
     }
     /// E: one word at a guest address.
     void Add(std::uint64_t address, std::uint32_t value) {
@@ -610,6 +713,10 @@ public:
 
 private:
     std::vector<std::pair<std::uint64_t, std::uint32_t>> words;
+    std::vector<BlockCapture> blocks;
+    std::vector<RecordCapture> records;
+    std::size_t blocks_used{};
+    std::size_t records_used{};
     bool sealed{true};
 };
 
@@ -636,6 +743,26 @@ template <class ReadMemory>
     const std::uint32_t memory = read_memory();
     result = memory == captured ? CaptureResult::Hit : CaptureResult::Differs;
     return memory;
+}
+
+/// E4e: a block R read from memory (verify, lent draws) against the one E captured: a miss without a capture, a
+/// difference when the base, the bytes past the bound buffer or any byte differs.
+[[nodiscard]] inline CaptureResult CompareBlock(const BlockCapture* captured, std::uint64_t base,
+                                                std::uint64_t past_bound_bytes, std::span<const std::uint8_t> bytes) {
+    if (captured == nullptr) {
+        return CaptureResult::Miss;
+    }
+    const bool same = captured->base == base && captured->past_bound_bytes == past_bound_bytes &&
+                      std::equal(bytes.begin(), bytes.end(), captured->bytes.begin(), captured->bytes.end());
+    return same ? CaptureResult::Hit : CaptureResult::Differs;
+}
+
+/// E4e: a record R resolved (verify, lent draws) against the one E captured.
+[[nodiscard]] inline CaptureResult CompareRecord(const RecordCapture* captured, const RecordCapture& resolved) {
+    if (captured == nullptr) {
+        return CaptureResult::Miss;
+    }
+    return captured->SameResult(resolved) ? CaptureResult::Hit : CaptureResult::Differs;
 }
 
 /// The capture the calling thread's handle reads consult (R, during a draw's texture side); null: none.

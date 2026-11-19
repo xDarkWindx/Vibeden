@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <deque>
 #include <random>
+#include <string>
 #include <thread>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
@@ -242,12 +243,13 @@ TEST_CASE("render view lend reasons: the first that applies, in order; posted on
         V::LendReason reason;
     };
     // From the last reason to the first: each one set on top of the later ones wins.
-    const std::array<Step, 16> steps{{
+    const std::array<Step, 17> steps{{
         {[](V::DrawFacts& d) { d.guest_read = true; }, V::LendReason::GuestRead},
         {[](V::DrawFacts& d) { d.transform_feedback = true; }, V::LendReason::TransformFeedback},
         {[](V::DrawFacts& d) { d.condition = true; }, V::LendReason::Condition},
         {[](V::DrawFacts& d) { d.buffer_sync = true; }, V::LendReason::BufferSync},
         {[](V::DrawFacts& d) { d.index_conversion = true; }, V::LendReason::IndexConversion},
+        {[](V::DrawFacts& d) { d.handle_table_gpu_modified = true; }, V::LendReason::HandleTableGpuModified},
         {[](V::DrawFacts& d) { d.handle_tables = true; }, V::LendReason::HandleTables},
         {[](V::DrawFacts& d) { d.texel_buffers = true; }, V::LendReason::TexelBuffers},
         {[](V::DrawFacts& d) { d.mesh = true; }, V::LendReason::Mesh},
@@ -593,6 +595,107 @@ TEST_CASE("render view handle capture: sealed lookup by address, first value of 
     capture.Clear();
     CHECK(capture.Size() == 0);
     CHECK_FALSE(capture.Find(0x100, value));
+}
+
+TEST_CASE("render view E4e: blocks and records captured by descriptor key, compared with what R reads",
+          "[render-view]") {
+    // docs/draw-path-plan.md 31: the key tells stages and descriptors apart.
+    CHECK(V::DescriptorKey(0, 1) != V::DescriptorKey(1, 0));
+    CHECK(V::DescriptorKey(4, 0) != V::DescriptorKey(0, 4));
+    CHECK(V::DescriptorKey(2, 3) == V::DescriptorKey(2, 3));
+    V::HandleCapture capture;
+    CHECK(capture.FindBlock(V::DescriptorKey(0, 0)) == nullptr);
+    V::BlockCapture& array = capture.AddBlock(V::DescriptorKey(0, 0));
+    array.past_bound_bytes = 8;
+    array.bytes = {1, 2, 3, 4};
+    V::BlockCapture& table = capture.AddBlock(V::DescriptorKey(1, 2));
+    table.base = 0x4000;
+    table.bytes = {9, 9};
+    V::RecordCapture& record = capture.AddRecord(V::DescriptorKey(4, 1));
+    record.outcome = 2;
+    record.tic = 7;
+    record.tsc = 3;
+    record.has_index = true;
+    record.index = 5;
+    record.base = 0x8000;
+    record.size = 0x100;
+    capture.Add(0x100, 11); // an index program's word, beside the blocks
+    // Not sealed: nothing is found (E is still filling the slot).
+    CHECK(capture.FindBlock(V::DescriptorKey(0, 0)) == nullptr);
+    CHECK(capture.FindRecord(V::DescriptorKey(4, 1)) == nullptr);
+    capture.Seal();
+    CHECK(capture.Blocks() == 2);
+    CHECK(capture.Records() == 1);
+    const V::BlockCapture* found = capture.FindBlock(V::DescriptorKey(1, 2));
+    REQUIRE(found != nullptr);
+    CHECK(found->base == 0x4000);
+    CHECK(found->bytes == std::vector<std::uint8_t>{9, 9});
+    found = capture.FindBlock(V::DescriptorKey(0, 0));
+    REQUIRE(found != nullptr);
+    CHECK(found->past_bound_bytes == 8);
+    CHECK(capture.FindBlock(V::DescriptorKey(0, 1)) == nullptr);
+    CHECK(capture.FindRecord(V::DescriptorKey(1, 2)) == nullptr); // a block's key is no record
+    const V::RecordCapture* const found_record = capture.FindRecord(V::DescriptorKey(4, 1));
+    REQUIRE(found_record != nullptr);
+    CHECK(found_record->tic == 7);
+    std::uint32_t word = 0;
+    REQUIRE(capture.Find(0x100, word));
+    CHECK(word == 11);
+
+    // Compare (verify): a miss without a capture, a hit when equal, a difference in any part.
+    const std::array<std::uint8_t, 4> same{1, 2, 3, 4};
+    const std::array<std::uint8_t, 4> other_byte{1, 2, 3, 5};
+    const std::array<std::uint8_t, 3> shorter{1, 2, 3};
+    CHECK(V::CompareBlock(nullptr, 0, 8, same) == V::CaptureResult::Miss);
+    CHECK(V::CompareBlock(found, 0, 8, same) == V::CaptureResult::Hit);
+    CHECK(V::CompareBlock(found, 0, 8, other_byte) == V::CaptureResult::Differs);
+    CHECK(V::CompareBlock(found, 0, 8, shorter) == V::CaptureResult::Differs);
+    CHECK(V::CompareBlock(found, 0, 4, same) == V::CaptureResult::Differs);
+    CHECK(V::CompareBlock(found, 0x10, 8, same) == V::CaptureResult::Differs);
+    V::RecordCapture resolved = *found_record;
+    resolved.key = 0; // the key is not part of the result
+    CHECK(V::CompareRecord(nullptr, resolved) == V::CaptureResult::Miss);
+    CHECK(V::CompareRecord(found_record, resolved) == V::CaptureResult::Hit);
+    const std::array<void (*)(V::RecordCapture&), 10> changes{{
+        [](V::RecordCapture& r) { r.outcome = 0; },
+        [](V::RecordCapture& r) { r.tic = 8; },
+        [](V::RecordCapture& r) { r.tsc = 4; },
+        [](V::RecordCapture& r) { r.unbound = true; },
+        [](V::RecordCapture& r) { r.unbound_bank = 2; },
+        [](V::RecordCapture& r) { r.unbound_source = 1; },
+        [](V::RecordCapture& r) { r.has_index = false; },
+        [](V::RecordCapture& r) { r.index = 6; },
+        [](V::RecordCapture& r) { r.base = 0x9000; },
+        [](V::RecordCapture& r) { r.size = 0x200; },
+    }};
+    for (std::size_t i = 0; i < changes.size(); ++i) {
+        V::RecordCapture changed = resolved;
+        changes[i](changed);
+        INFO("field " << i);
+        CHECK(V::CompareRecord(found_record, changed) == V::CaptureResult::Differs);
+    }
+
+    // The next draw in the same slot: everything goes, the blocks' storage stays (no allocation per draw).
+    capture.Clear();
+    CHECK(capture.Blocks() == 0);
+    CHECK(capture.Records() == 0);
+    CHECK(capture.FindBlock(V::DescriptorKey(0, 0)) == nullptr);
+    CHECK(capture.FindRecord(V::DescriptorKey(4, 1)) == nullptr);
+    V::BlockCapture& again = capture.AddBlock(V::DescriptorKey(3, 0));
+    CHECK(again.bytes.empty());
+    CHECK(again.base == 0);
+    CHECK(again.past_bound_bytes == 0);
+    CHECK(again.bytes.capacity() >= 4); // the first block's storage, kept
+    V::BlockCapture& again_table = capture.AddBlock(V::DescriptorKey(3, 1)); // the earlier table's place
+    CHECK(again_table.base == 0);
+    CHECK(again_table.bytes.empty());
+    V::RecordCapture& record_again = capture.AddRecord(V::DescriptorKey(0, 0));
+    CHECK(record_again.tic == 0);
+    CHECK_FALSE(record_again.has_index);
+    capture.Seal();
+    CHECK(capture.FindBlock(V::DescriptorKey(1, 2)) == nullptr); // the earlier draw's second block is gone
+    CHECK(capture.FindBlock(V::DescriptorKey(3, 0)) != nullptr);
+    CHECK(std::string{V::LendReasonName(V::LendReason::HandleTableGpuModified)} == "handle table GPU-modified");
 }
 
 TEST_CASE("render view PD2-E3-B1: an HLE program's direct writes reach each of its draws; direct producers are noted",
