@@ -1,20 +1,6 @@
 # Pedido em aberto ao codador
 
-Fila organizada em **3 deltas `[B]` independentes**, vindos do parecer do revisor (`ce576695`; as outras duas partes — `PD2-E4-B8`, `GPU-AFFINITY` e `JIT-CLOCK` — foram aprovadas). Peça ao codador um por vez, na ordem; cada delta gera commits pequenos, compiláveis e prontos para `git bisect`, sempre trazendo a ponta atual do `dev` antes de começar. **Não tocar** na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`, `tools/qt-library-harness/`).
-
----
-
-## Parte 1 — Delta `C3-B3` (`acquire_answer`: tradução estável antes e depois)
-
-```text
-Papel: codador. Traga a ponta do `dev`.
-Item: C3-B3 (delta do parecer `draw-path-plan.md` 30.8). Classe: contrato.
-Desenho fechado: `draw-path-plan.md` 30.9 (ler também 30.8).
-Escopo: `src/video_core/engines/acquire_answer.h`, `src/video_core/engines/puller.cpp`, `src/tests/video_core/acquire_answer.cpp` e mutantes de `acquire_answer`.
-Não tocar: `front_publish`, `native_acquire_fences`, `PublishedWords` (C3-D2/D3/D4 ficam como deixas).
-Verificação: `[acquire-answer]` em O2, ASan+UBSan e TSan; mutantes novos e afetados de `acquire_answer` (0 sobreviventes); `sh tools/msvc-check/run.sh <base>` com 0 achados; `docs_check.py --check` e `code_index.py --check`.
-Entrega: relato curto no modelo de `docs/handoff-template.md` em `draw-path-plan.md` (logo após 30.9), linha em `docs/history/validation-log.md`, e retirar esta Parte 1 de `docs/inbox/coder.md`.
-```
+Fila organizada em **3 deltas `[B]` independentes** (Parte 1, `C3-B3`, entregue: `draw-path-plan.md` 30.10), vindos do parecer do revisor (`ce576695`; as outras duas partes — `PD2-E4-B8`, `GPU-AFFINITY` e `JIT-CLOCK` — foram aprovadas). Peça ao codador um por vez, na ordem; cada delta gera commits pequenos, compiláveis e prontos para `git bisect`, sempre trazendo a ponta atual do `dev` antes de começar. **Não tocar** na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`, `tools/qt-library-harness/`).
 
 ---
 

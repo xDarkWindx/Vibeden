@@ -310,6 +310,23 @@ itens mecânicos. **Não rodou:** baterias e mutantes já relatados, MSVC real e
   3. **Testes e mutantes (`tests/video_core/acquire_answer.cpp` e mutantes de `acquire_answer`):** cobrir `published` (e `queued`) com geração par (alteração aberta → `Drain`/`MappingMoved`), geração alterada entre antes e depois (`translation_after != translation.generation` → `Drain`/`MappingMoved`) e tradução estável (`MetByPublished`); matar mutantes que removam qualquer das duas checagens.
 - **Deixas de 30.8:** `C3-D2` (atribuição de produtor em colisão: só estatística), `C3-D3` (escrita desalinhada: coberta por `verify`, sem caso em jogo) e `C3-D4` (teste de estresse de `front_publish`) ficam como deixas declaradas.
 
+### 30.10 Relato: delta C3-B3, tradução estável em volta da consulta (codador, 2026-11-19; `19e4854..8ac2857`)
+
+```text
+Item: C3-B3. Commits: `19e4854..8ac2857` (2: o conserto do harness e o delta). Relato: `draw-path-plan.md` 30.10.
+Harnesses: frame-stats: 388 casos (16 de `[acquire-answer]`), O2, TSan e ASan+UBSan; command-list-harness (compila o `puller.cpp`): 20 + 13 casos e os 2 de `idle`, três builds, três ordens.
+Mutações: 70 de 70 de `acquire-answer-mutants.py` derrubadas por asserção (3 novas, 2 reapontadas); controle 0 de 16.
+msvc-check: 3 checked, 0 finding(s).
+Não compilou na nuvem: nenhum dos arquivos tocados.
+Só o Windows confirma: `acquire_answer=verify` com `wrong`/`unlanded` em 0; `mapping moved` sem salto sem remapeamento.
+Custo esperado: uma barreira acquire e uma carga atômica por acquire GEQUAL decidido sem dreno.
+Lacunas locais decididas: a checagem fica no topo do `Decide`, antes da nota e da tabela; o `Stable` antigo do ramo da nota saiu (redundante).
+Parei por: fim da entrega.
+```
+
+- **Surpresa:** o `command-list-harness` não ligava desde GPU-AFFINITY (`86f8346`): o `gpu_split.cpp` chama `PinCurrentThread`; agora o harness compila `gpu_thread_placement.cpp` (`1d242e2`).
+- **Ambiente:** o harness só compila na nuvem com o `fmt` 12 (`CMD_DIAG_INCLUDES` apontando para os cabeçalhos que o `msvc-check` baixa); o `fmt` 9 do sistema não serve.
+
 ## 31. PD-2 E4e: tabelas de handle postadas em `render_thread=on` — desenho fechado (planejador, 2026-11-19; sobre `71204fc`)
 
 - **Problema (verificado):** em `vk_graphics_pipeline.cpp`, `GraphicsPipeline::CaptureHandles` recusa `desc.buffer_source.enabled || desc.index_program != ~0U || desc.count >= 16`. Na partida de 29.18, isso causou **11.500 empréstimos/s** (`handle_tables`, >90% dos empréstimos), reduzindo o avanço de E sobre R para ~2 draws.
