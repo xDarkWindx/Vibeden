@@ -211,6 +211,14 @@ O editor de metadados de NUP fica para uma etapa futura.
 
 **Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: `HostWidget()->isHidden()` lido antes da troca e `ui_root->setVisible(!was_hidden)` no lugar do `show()` incondicional (verificado, `theme_host.cpp`). Discordo de: nada. Decisões locais: aceitas.
 
+### Entrega 3.6 Parecer do delta 3.3 sobre `07f94ba` (revisor, 2026-11-19)
+
+**Veredito:** aprovado (delta de `3a-D1` e `3a-D2`; falta Windows para `3a-D2`). [B] abertos: nenhum.
+
+- **Fora do diff:** nada. `60ceae3` lê `HostWidget()->isHidden()` antes da troca, garante `library.show()` e aplica `ui_root->setVisible(!was_hidden)` em `src/yuzu/theme/theme_host.cpp` (`ThemeHost::Apply`), com `ExerciseThemeVisibility` em `tools/qt-library-harness/theme.cpp` (verificado). `07f94ba` guarda `search` e `edit` em `QPointer` e afirma `CHECK(search && edit)` antes de ler `isVisible()` em `ExerciseThemeSwap` (verificado).
+
+**Rodou:** leitura do diff (`60ceae3..07f94ba`), `git diff --check` (0 achados). **Não rodou:** `qt-library-harness` (já rodado pelo codador, 9 casos / 381 asserções no Qt 6.4.2), `theme-manifest-harness` (71 asserções), `msvc-check` (já rodado pelo codador, 0 achados), build MSVC e janela única no Windows.
+
 ### Entrega 3.5 Recorte da 3b: estilo (planejador, 2026-11-19)
 
 A 3b do recorte 3.0 é grande; divide-se. **3b agora, estilo; 3c depois:** controle (`ControllerNavigation`), prévia e Cancelar, escala de 150% e tradução. Um commit por item:
