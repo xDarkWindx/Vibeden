@@ -584,6 +584,24 @@ void ExerciseThemeImages() {
     CHECK(buttons[1]->icon().isNull() && buttons[1]->toolButtonStyle() == Qt::ToolButtonTextOnly);
     CHECK(buttons[2]->icon().isNull());
 
+    // 3a-D3: the theme's icon survives the action emitting changed() (a retranslation, a new state).
+    auto* play = f.registry.Resolve("play");
+    play->setText(QStringLiteral("Renamed"));
+    CHECK(PixelName(buttons[0]->icon()) == QStringLiteral("#0000ff"));
+    play->setEnabled(false);
+    play->setEnabled(true);
+    play->setToolTip(QStringLiteral("Other tip"));
+    emit play->changed();
+    CHECK(PixelName(buttons[0]->icon()) == QStringLiteral("#0000ff"));
+    // The button follows the action's other data meanwhile.
+    CHECK(buttons[0]->text() == QStringLiteral("Renamed"));
+    // The theme's icon wins over an icon the action gets later, on this button only.
+    QImage own(8, 8, QImage::Format_ARGB32);
+    own.fill(Qt::green);
+    play->setIcon(QIcon(QPixmap::fromImage(own)));
+    CHECK(PixelName(buttons[0]->icon()) == QStringLiteral("#0000ff"));
+    play->setIcon(QIcon());
+
     // A mapped file that fails to decode is left out with a log line, and the button keeps its text.
     resources["iconic"]["$.ui.style.icons.properties"] = std_path("jpeg-in.png");
     f.host->SetPackages(packages, resources);

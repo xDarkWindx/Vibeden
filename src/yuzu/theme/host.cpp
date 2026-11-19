@@ -188,6 +188,11 @@ private:
             }
             if (const auto icon = icons.find(id); icon != icons.end()) {
                 button->setIcon(icon->second);
+                // QToolButton copies the action's data again when it changes (retranslation, state),
+                // and the action has no icon of its own: put the theme's back. The action notifies its
+                // widgets first and emits changed() after, so this runs last.
+                QObject::connect(action, &QAction::changed, button,
+                                 [button, themed = icon->second] { button->setIcon(themed); });
                 if (node.presentation == Presentation::IconButtons) {
                     button->setToolButtonStyle(Qt::ToolButtonIconOnly);
                 }
