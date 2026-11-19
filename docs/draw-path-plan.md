@@ -228,39 +228,6 @@ Cinco partidas no mesmo build (`71204fc`, Zelda na sacada, `EDEN_BACK_THREAD_STA
 - **Decisão (Parte 1 em `inbox/coder.md`, classe mecânica):** virar os 3 padrões no `dev` (`front_publish=back-idle`, `acquire_answer=noted`, `native_acquire_fences=quiet`), mantendo `batch`, `drain` e `force` selecionáveis; atualizar `docs/env-switches.md` e `policy-harness` (`scenarios.py`). Antes do `main` permanecem devidos: revisão de `acquire_answer` (30.6), `acquire_answer=verify` no FE, conferência de imagem/FE/DK para `quiet` e A/B assentado de `back-idle`.
 - **Estado (POL-FLIP, codador, 2026-11-19):** virados em `policy_registry.h` (`native_acquire_fences` 1→2, `acquire_answer` 0→1, `front_publish` 0→1); `force`, `drain` e `batch` continuam selecionáveis e o log diz a origem `default`. Testes e mutantes de `policy-harness` ajustados; `scenarios.py` não nomeia essas políticas e não mudou. Nenhuma lógica de política mudou.
 
-### 30.8 Parecer da tabela publicada, front_publish e POL-FLIP sobre `cd6245c7` (revisor, 2026-11-19)
-
-**Veredito:** bloqueado. [B] aberto: C3-B3. `front_publish`, `quiet`, `MacroEnd` e CLH-FIX aprovados
-para `dev`. C3-B3 bloqueia a promoção de `noted` como padrão.
-
-- **[B] C3-B3** — A resposta da tabela pode liberar um acquire de outra página durante um remapeamento.
-  `DecideWithoutDrain` (`engines/puller.cpp`) lê a geração antes de traduzir e segue sem confirmar a
-  tradução. `Decide` (`engines/acquire_answer.h`) só consulta a geração no ramo dos releases anotados.
-  Enquanto `MemoryManager::Map` troca A por B, a frente pode traduzir para A, usar o valor publicado de A
-  e prosseguir mesmo que B nunca tenha recebido aquele release. A sonda com os tipos de produção retornou
-  `MetByPublished` com a geração em alteração e `Drain` ao consultar a página nova. Fecha quando a
-  decisão rápida exige uma tradução estável e o teste cobre tanto alteração já aberta quanto troca
-  entre a tradução e a aceitação. `drain` é a opção exata enquanto o delta está aberto.
-- **[D] C3-D2** — Em `PublishedWords`, a carga com acquire garante a posição da publicação observada ou
-  de uma posterior na mesma célula. A segunda continua sendo um limite seguro para esperar, mas o produtor
-  pode vir de uma colisão posterior e distorcer a atribuição dos contadores. Se a atribuição passar a
-  decidir política, capture produtor e valor juntos ou descarte amostras inconsistentes.
-- **[D] C3-D3** — O descarte de publicação desalinhada preserva entradas anteriores que o write sobrepõe.
-  A sonda manteve `0xffffffff` na tabela depois da chamada de publicação de zero em `A+1`. A escrita usa
-  `memcpy` do endereço de relatório em `QueryCacheBase::FinishCounterReport`. É um caso da hipótese de
-  palavra monotônica de 30.6, sem ocorrência em jogo demonstrada. Alternativa: esquecer cada palavra
-  sobreposta quando não se conhece seu novo valor.
-- **[D] C3-D4** — O teste concorrente de `front_publish` exige ao menos uma publicação por ociosidade sem
-  ordenar o início de E e da frente. A falha intermitente registrada na rodada de E4e pode ser essa asserção
-  (hipótese). Sincronizar o ponto ocioso num caso dirigido permitiria validar a dica independentemente do estresse.
-- **Fora do diff:** em `MacroEnd` o ponteiro guardado já é de `EngineInterface` e a execução retorna as duas
-  palavras reservadas. Em CLH-FIX, a extração e os fakes acompanham as novas entradas e o protocolo do split.
-  Para `main`, seguem as rodadas de 30.7, incluindo FE em `verify`, imagem com `quiet`, e A/B assentado.
-
-**Rodou:** uma sonda C++20/O2 com a tabela e a decisão de produção, cobrindo três estados da tradução
-e uma sobreposição desalinhada. Leitura dos produtores, do protocolo de publicação, da virada e dos dois
-itens mecânicos. **Não rodou:** baterias e mutantes já relatados, MSVC real e jogo.
-
 ### 30.11 Parecer do delta de C3-B3 sobre `8ac28570` (revisor, 2026-11-19)
 
 **Veredito:** aprovado. [B] abertos: nenhum.
@@ -291,23 +258,6 @@ itens mecânicos. **Não rodou:** baterias e mutantes já relatados, MSVC real e
 - **Deixas do revisor:** nenhuma específica; preserva todas as guardas de E4.
 - **Pare se:** algum caminho de `ConfigureSplitImpl` para tabela/record precisar de `buffer_cache` em R, ou se `IsRegionGpuModified` em `TryPostDraw` puder disparar `CatchUpRender` sob trava (`PD2-E4-B2`).
 
-### 31.4 Relato: delta PD2-E4e-B1 e D1, prova de limpeza e cópia na mesma tradução (codador, 2026-11-19; `1729dab..fe63162`)
-
-```text
-Item: PD2-E4e-B1 (+ D1). Commits: `1729dab..fe63162` (1). Relato: `draw-path-plan.md` 31.4.
-Harnesses: frame-stats: 389 casos / 654.612 asserções, O2, TSan e ASan+UBSan.
-Mutações: 71 de 71 de `render-view-mutants.py` derrubadas por asserção (4 novas; bateria inteira, o header mudou); controle 0 de 23.
-msvc-check: 2 checked, 0 finding(s) (`vk_graphics_pipeline.cpp` incluso).
-Não compilou na nuvem: nenhum dos arquivos tocados.
-Só o Windows confirma: `render_thread=verify` com `handle misses`/`handle words differing` em 0 e `on` sem salto de `handle tables`.
-Custo esperado: duas leituras atômicas da geração e uma barreira por tabela ou registro capturado (só `on`/`verify`).
-Lacunas locais decididas: protocolo `RenderView::CaptureCleanRange` (geração antes, prova, leitura, barreira, geração depois), devolvendo `LendReason`; a janela cobre também a leitura da raiz; as palavras do programa de índice do registro ficam fora (leitura por palavra, como as soltas).
-Parei por: fim da entrega.
-```
-
-- **Sob TSan:** `atomic_thread_fence` é erro com `-Werror` no GCC; um RMW `seq_cst` ocupa o lugar, como em `quiet_pages.h`.
-- **Não coberto por teste:** o preparo do registro que recusa com `modified` (D1) está na fiação do `vk_graphics_pipeline.cpp`, sem harness; o protocolo puro cobre o "não lê" do ramo GPU-modified.
-
 ### 31.5 Parecer do delta de PD2-E4e-B1 (+D1) sobre `fe631626` (revisor, 2026-11-19)
 
 **Veredito:** aprovado. [B] abertos: nenhum.
@@ -337,44 +287,6 @@ Parei por: fim da entrega.
 - **Medidas e validação:** Windows Zelda sacada com `render_thread=on` (`EDEN_BACK_THREAD_STATS=1`): conferir que `CatchUpSite` cai drasticamente, todos os alarmes ficam em 0 (`owner_third`, `e_wait_holding_lock`, `waits_without_cap`, `two_threads`) e medir FPS contra `render_thread=off` no mesmo build.
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
-
-### 32.6 Contra-revisão do parecer 32.5 (revisor, 2026-11-19; sobre `12133f4`)
-
-**Veredito:** B1 e B3 confirmados; B4 retirado como escrito e substituído por B4'. [B] abertos: PD2-E5-B3 e PD2-E5-B4'.
-
-- **Retirada de PD2-E5-B4 (mecanismo):** 32.5 afirma que draw postado não chama `PrepareCounter` e que `Ledger::Begin` lança em R com `slices == MaxSlices`. Falso: `PlayDraw` chama `query_cache.PrepareCounter(ZPassPixelCount64)` antes de tudo (`vk_rasterizer.cpp:1759`). `Prepare` sela a cauda com `Slices() == MaxSlices` e o ramo de bancos de `PrepareCounter` trata banco fechado com o próximo ocupado (`sample_segments.h:420-427`, `vk_query_cache.cpp:233-259`). `Begin` e `StartCounter` não lançam por esse caminho. Grau: verificado por leitura.
-- **[B] PD2-E5-B3 (confirmado, com escopo corrigido):** o clear postado com `packets == 0` no snapshot drena em R (`Prepare`, `sample_segments.h:420-422`; `ClearOn`, `vk_rasterizer.cpp:2158`), como diz 32.5. Mas `PlayDraw` drena sob a mesma condição, e `TryPostDraw` não consulta o contador (nenhuma referência a amostras nem a `samples_budget` fora de `OnDrawPosted`, `vk_rasterizer.cpp` 1384-1535). Fechar só o clear deixa o alarme `samples drains in a posted packet` alcançável por draw. Fecha quando: `TryReserveClear` exige `packets > Margin` (e leva em conta o selo possível), com caso de teste de anel cheio e mutante; **e** o planejador diz, com motivo, se draw postado passa a ser limitado pela mesma folga (então o alarme vale 0 por contrato) ou se o dreno por draw fica declarado como exceção de E4 (então o alarme conta só clear, relatório e reset: o contador deve distinguir o tipo do pacote).
-- **[B] PD2-E5-B4' (substitui B4):** a reserva de `packets` por relatório e reset não é consumida por draw: `OnDrawPosted` desconta só `slices` e `bank_slots`, mas o `PrepareCounter` do draw em R sela (um pacote) quando a cauda chega a `MaxSlices`. A folga estrita de `TryReserveQuery` pode ser gasta por draws depois dela, e o dreno cai em R. É o mesmo ponto de B3 visto do lado do relatório; fecha junto com ele (`OnDrawPosted` desconta `packets` quando `slices` zera, ou a decisão de B3 aceita o dreno por draw). Teste: relatório, N draws com `slices` no limite, relatório; mutante que tire o desconto. Grau: hipótese sobre o consumo (verificado: `Prepare` sela e `OnDrawPosted` não toca `packets`).
-- **[D] E5-D2, E5-D3:** mantidos.
-- **[D] E5-D4:** a retirada de B4 mostra que a leitura de 32.5 partiu de `PlayDraw` sem tê-lo lido; vale o codador conferir B4' contra `PlayDraw` e `PlayOutsideDraw` antes de codar.
-- **Fora do diff:** nada.
-
-**Rodou:** só leitura (`PlayDraw` 1731-1760, `TryPostDraw`, `Prepare`, `PrepareCounter`, `Begin`). **Não rodou:** harnesses, mutantes, MSVC e jogo, pelos mesmos motivos de 32.5.
-
-### 32.7 Fechamento do delta `PD2-E5-B3` e `PD2-E5-B4'` (planejador, 2026-11-19; sobre `2f86d883`)
-
-- **Leitura:** o revisor tem razão em B3 e B4' (verificados em `render_view.h:908-936`, `vk_rasterizer.cpp:1529, 1759`, `sample_segments.h:420-427`): tanto `ClearOn` quanto `PlayDraw` chamam `PrepareCounter` em R, que drena com `packets == 0` ou sela um pacote com `slices == 0`; como `TryPostDraw` não recusa e `TryReserveClear` não checa `packets`, ambos podem acionar `Drain` em R ou consumir `packets` reservados para `TryReserveQuery`.
-- **Decisão (fecha B3 e B4' juntos, sem exceção de E4):** **draws postados passam a respeitar a mesma folga estrita (`TryReserveDraw`)** — portanto o alarme `samples drains in a posted packet` vale `0` por contrato para **todos** os pacotes postados (draw, clear, relatório e reset). Motivo: o orçamento só cai em empréstimo quando `slices`, `bank_slots` ou `packets` se aproximam do limite (uma vez a cada ~255 draws ou com o anel já cheio, onde o dreno ocorreria de qualquer forma), então o custo em FPS é desprezível e fecha o contrato sem exceção nem corrida com `buffer_cache.mutex`.
-- **Mudança exata (`src/video_core/render_view.h`, `src/video_core/renderer_vulkan/vk_rasterizer.cpp`):**
-  1. `SamplesPostBudget::TryReserveClear()` e novo `TryReserveDraw()` exigem `valid && room.packets > Margin && room.slices > Margin && room.bank_slots > Margin`, descontando `--room.slices; --room.bank_slots;`. Como `room.slices` nunca chega a `0` em pacote postado, `PrepareCounter` nunca sela um pacote por `Slices() == MaxSlices`, logo nenhum draw nem clear consome `packets` (fecha B4' por invariante).
-  2. `TryReserveReset()` exige `valid && room.packets > Margin && room.slices > Margin`, descontando `--room.slices;`.
-  3. Remover `OnDrawPosted()` sem guarda: em `TryPostDraw` (`vk_rasterizer.cpp`), checar `samples_budget.TryReserveDraw()` antes de postar (antes de `BeginPostedPacket`, ou se `BeginPostedPacket` falhar não descontar); se recusar, incrementar `samples_budget_refused` e retornar `false` (cai no empréstimo normal, que faz `CatchUpRender` + `Refresh`).
-  4. `src/tests/video_core/render_view.cpp` + `tools/frame-stats-harness/render-view-mutants.py`: casos de teste para anel cheio (`packets == 0`/`Margin`) em `TryReserveClear`, `TryReserveDraw` e `TryReserveReset`; sequência `TryReserveQuery` + N `TryReserveDraw` até `slices == Margin` recusando antes de zerar `slices` (sem tocar `packets`); mutantes que removam cada checagem de `packets` e `slices` (0 sobreviventes).
-- **Deixas:** `E5-D2` e `E5-D3` mantidas; `CC-D1/D2/D3` (`measurement.md` 5.1) mantidas como deixas.
-
-### 32.8 Relato: delta PD2-E5-B3 e B4' (codador, 2026-11-19; `df3e993..eec58a2`)
-
-```text
-Item: PD2-E5-B3 + PD2-E5-B4'. Commits: `df3e993..eec58a2` (1). Relato: `draw-path-plan.md` 32.8.
-Harnesses: frame-stats: 391 casos / 654.686 asserções, O2, TSan e ASan+UBSan.
-Mutações: 92 de 92 de `render-view-mutants.py` (19 de `budget-*`, 0 sobreviventes; 2 sobreviveram na 1ª rodada e ganharam caso: `bank_slots == Margin` e decremento de `packets` pelo relatório); controle 0 de 25.
-msvc-check: 2 checked, 1 not checked (`vk_rasterizer.cpp`: sem `libavcodec`), 0 finding(s); base `origin/dev`.
-Não compilou na nuvem: `vk_rasterizer.cpp` (só Windows).
-Só o Windows confirma: Zelda com `render_thread=on`: `samples drains in a posted packet` em 0; `run on E for samples room` e empréstimos por recusa de draw baixos; FPS contra `off`.
-Custo esperado: um empréstimo de draw quando `slices`, `bank_slots` ou `packets` chegam à margem (~1 a cada 255 draws, por 32.7).
-Lacunas locais decididas: `TryReserveClear` e `TryReserveDraw` dividem o auxiliar `TryReserveStep`; a reserva do draw fica em `TryPostDraw` depois do último `CatchUpRender` (que dá `Refresh`) e antes de qualquer escrita no slot, então a recusa não desfaz nada.
-Parei por: fim da entrega.
-```
 
 ### 32.9 Parecer do delta de PD2-E5-B3 e B4' sobre `eec58a2` (revisor, 2026-11-19)
 
@@ -410,6 +322,43 @@ Parei por: fim da entrega.
   - **Retirada:** "`Fill` em Reset/Query é desperdício puro"; `Fill` é delta (`PackAtDraw` limpa `written`): pular só adia os pares; e `PlayOutsideDraw` aplica a view antes do report. "`FragmentBarrier` grava um barrier": chama `RequestOutsideRenderPassOperationContext` (fecha o render pass).
   - **Retirada:** projeção 28–32 FPS; cortar 25% do E inteiro no caminho crítico dá ~25,6 FPS. As esperas não somam: ACR ~2,7 µs por catch-up, `FragmentBarrier` ~15 µs, budget ~22 µs, mesh ~21 µs; com 31,6k catch-ups/s em 165k pacotes/s, tirar um ponto move a espera para o próximo (hipótese). Os 2.604 drains/s do front também expõem o atraso de R.
   - **Fora da conta (medido no perfil):** R está no caminho crítico (~16 ms/quadro): decodificar tabelas 3,3%, `CompactTextureTable::Build` 2,6%, `PushImageDescriptors` 4,8%, cópia dos bytes capturados 1,28% (dupla com `CaptureHandles`), `CounterReportAt` com heap ~1,3%. Sonda: `NoteHandleTableBytes` 1,85% de R só com stats. ACR (`query_cache.h` `AccelerateHostConditionalRendering`) só precisa do cache nos modos condicionais; `True`/`False` ou override ≠ `UseRenderEnable` dispensam catch-up (falta contador por modo). O combo mistura três chaves: os −1,8 FPS não são só do `render_thread`.
+
+### 32.11 Desenho: `PD2-E5-T1` (`FlushDeferredClear` 3ª thread), `PD2-E5-A1` (contador ACR por modo) e `PD2-E5-A2` (caminho rápido ACR não-condicional) (planejador, 2026-11-19; classe: contrato)
+
+Três itens independentes (1 commit compilável por item; desenho vai ao revisor antes de codar).
+
+#### 1. `PD2-E5-T1` — Eliminar `FlushDeferredClear` por 3ª thread (`owner_third` = 0 por contrato)
+- **Problema (verificado em `db6007d`, `vk_rasterizer.cpp:3077`, `texture_cache.h:1061, 3191, 3270`):** `RasterizerVulkan::UnmapMemory` roda em `CPUCore_*` (durante carga) e `EmuControlThread` (no shutdown); chama `texture_cache.UnmapMemory` → `DeleteImage` → `RemoveFramebuffers` → `runtime.FlushDeferredClear()` → `scheduler.FlushDeferredClear()` concorrentemente com E/R (violação real de dono único do `Scheduler`, `third thread = 18` em jogo + >1.024 no shutdown).
+- **Contrato e invariante (`src/video_core/texture_cache/texture_cache_base.h`, `texture_cache.h`):**
+  1. `TextureCache<P>` ganha `std::vector<FramebufferId> pending_framebuffer_removals;` (protegido por `texture_cache.mutex`, já segurado por todo chamador) e `void DrainPendingFramebufferRemovals()`: se vazio retorna em 1 check sem tocar no scheduler; senão chama `runtime.FlushDeferredClear()`, move cada `slot_framebuffers[fb_id]` para `sentenced_framebuffers` e limpa o vetor.
+  2. `DrainPendingFramebufferRemovals()` é chamado (sempre sob `texture_cache.mutex`, na thread dona do scheduler): no início de `GetFramebufferId` (antes de `slot_framebuffers.insert`), no início de `TickFrame()` (**antes** de `sentenced_images.Tick()`, `sentenced_framebuffers.Tick()` e `sentenced_image_view.Tick()`), e em `RemoveFramebuffers(..., /*flush_deferred_clear=*/true)`.
+  3. `RemoveFramebuffers(std::span<const ImageViewId> removed_views, bool flush_deferred_clear = true)` e `DeleteImage(ImageId, bool flush_deferred_clear = true)`:
+     - `flush_deferred_clear == true` (E/R): drena pendentes + `runtime.FlushDeferredClear()` + move para `sentenced_framebuffers`, como hoje.
+     - `flush_deferred_clear == false` (chamado **somente** por `TextureCache::UnmapMemory`): **não** chama `runtime.FlushDeferredClear()`, apaga a entrada do mapa `framebuffers` (`framebuffers.erase(it)` e limpa `last_framebuffer_id`), e empurra `framebuffer_id` em `pending_framebuffer_removals` deixando o objeto `Framebuffer` vivo no seu slot em `slot_framebuffers`.
+  4. **Segurança provada:** `UnmapMemory` nunca chama `slot_framebuffers.insert(...)` (não realoca `SlotVector::values`); `Framebuffer` (`vk_texture_cache.h:254-340`) guarda apenas handles Vulkan (`vk::Framebuffer`, `VkRenderPass`, `std::array<VkImage, 9>`) e `runtime_ptr` (nenhum ponteiro `Image*`/`ImageView*`); `sentenced_images`/`sentenced_image_view` mantêm os `VkImage`/`VkImageView` e `resolve_shadows` vivos até `TickFrame()`, que drena `pending_framebuffer_removals` (chamando `FlushDeferredClear()`) **antes** de `sentenced_*.Tick()`. No shutdown (`~TextureCache`), `pending_framebuffer_removals` é descartado sem tocar no scheduler.
+  5. **Modelo puro + teste:** extrair o plano de remoção (`PendingRemovalPlan` em `render_view.h` ou pequeno cabeçalho puro) + testes em `frame-stats-harness` cobrindo remoção por 3ª thread sem flush, dreno antes do `Tick` de sentenciados, e ausência de duplicata se `GetFramebufferId` drenar antes de `TickFrame`.
+
+#### 2. `PD2-E5-A1` — Contador barato de `AccelerateConditionalRendering` por modo
+- **Problema:** `db6007d` mostrou 26.006/s `CatchUpSite::Query` (ACR 9,21% de `GPUBack`), sem saber quanto é `True`/`False`/override vs `Conditional`/`IfEqual`/`IfNotEqual`.
+- **Mecanismo (`src/video_core/render_view.h`, `src/video_core/renderer_vulkan/vk_rasterizer.cpp`, `src/video_core/back_thread_stats.cpp`):**
+  - Em `RenderView::CheckCounters`, 6 contadores `std::atomic<u64>` para ACR: `acr_override`, `acr_true`, `acr_false`, `acr_conditional`, `acr_compare_values`, `acr_fast_posted` (e `acr_fast_skipped` quando `!hcr_may_be_active`), incrementados **somente quando `BackStats::Enabled()`** (zero custo com stats desligado).
+  - Impressos na linha `Render thread` (nível `basic`, junto de `E caught R up by entry`, apenas quando `render_thread_on` ou soma > 0).
+
+#### 3. `PD2-E5-A2` — Caminho rápido de `AccelerateConditionalRendering` nos modos não-condicionais (`render_thread=on`)
+- **Base verificada (`query_cache.h:508-525`, `maxwell_3d.cpp:787-810`, `vk_query_cache.cpp:1371-1388`):**
+  - Quando `render_enable_override != UseRenderEnable` ou `render_enable.mode` é `True`/`False`: `AccelerateHostConditionalRendering` não consulta `cached_queries`, não chama `NotifyWFI()`, não lê memória do jogo (nem `ProcessQueryCondition` lê após receber `false`): apenas chama `EndHostConditionalRendering()` (que grava `vkCmdEndConditionalRenderingEXT` se `hcr_is_set && is_hcr_running` e zera `impl->hcr_*`) e retorna `false`.
+  - Os únicos lugares que ligam `hcr_is_set = true` no repositório são `HostConditionalRenderingCompareValueImpl` e `HostConditionalRenderingCompareBCImpl` (`vk_query_cache.cpp:1426, 1456`), ambos alcançados exclusivamente pelo ramo condicional de `AccelerateHostConditionalRendering`.
+- **Contrato (`src/video_core/render_view.h`, `src/video_core/renderer_vulkan/vk_rasterizer.{h,cpp}`):**
+  1. Novo `PacketKind::EndConditionalRendering` em `render_view.h`. Em `PlayOutsideDraw`: `case RV::PacketKind::EndConditionalRendering: query_cache_runtime.EndHostConditionalRendering(); break;`. Não toca em `SamplesStreamer` nem em `buffer_cache.mutex` (não consome `samples_budget`).
+  2. Novo `bool hcr_may_be_active{false};` em `RasterizerVulkan` (dono exclusivo: E). Função pura `ClassifyAcr(override_mode, render_mode, hcr_may_be_active)` em `render_view.h` devolve `{SlowCatchUp, FastSkipNoOp, FastPostEnd}`:
+     - Modo condicional (`Conditional`/`IfEqual`/`IfNotEqual`) ou modo desconhecido: `SlowCatchUp`.
+     - Modo não-condicional (`override != UseRenderEnable`, `True` ou `False`): se `!hcr_may_be_active` → `FastSkipNoOp`; se `hcr_may_be_active` → `FastPostEnd`.
+  3. Em `RasterizerVulkan::AccelerateConditionalRendering()`:
+     - Sob `render_thread_on`:
+       - `FastSkipNoOp`: retorna `false` direto (sem `CatchUpRender`, sem `FlushCaching`, sem pacote).
+       - `FastPostEnd`: se `PostedSlot* slot = BeginPostedPacket()` for não-nulo, grava `slot->kind = PacketKind::EndConditionalRendering`, chama `EndPostedPacket(*slot)`, faz `hcr_may_be_active = false`, e retorna `false` (sem `CatchUpRender` nem `FlushCaching`). Se `BeginPostedPacket()` retornar `nullptr` (fora de E ou sem canal), cai no `SlowCatchUp`.
+     - `SlowCatchUp` (ou `!render_thread_on`): executa `CatchUpRender(CatchUpSite::Query)`, `gpu_memory->FlushCaching()`, `const bool active = query_cache.AccelerateHostConditionalRendering();`, atualiza `hcr_may_be_active = active || is_unknown_mode` (conservador para modo desconhecido) e retorna `active`.
+  4. **Verificação na nuvem:** testes em `src/tests/video_core/render_view.cpp` (O2, ASan+UBSan, TSan) e mutantes em `tools/frame-stats-harness/render-view-mutants.py` cobrindo todas as combinações de `ClassifyAcr` (inclusive modo desconhecido → `SlowCatchUp`) e `PendingRemovalPlan` (0 sobreviventes); `sh tools/msvc-check/run.sh <base>` com 0 achados; Windows A/B sem stats (C-00) e com stats (confirmando `third thread = 0` e distribuição de ACR por modo).
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 

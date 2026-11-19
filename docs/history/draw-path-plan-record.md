@@ -2959,3 +2959,94 @@ Parei por: fim da entrega.
 
 **Rodou:** só leitura (diff, `Prepare`, `PrepareReport`, `ResetTail`, `Begin`, `StartCounter`, chamadores de `PrepareCounter`, fiação de `TryPost*`). **Não rodou:** frame-stats 391 casos e 83/83 e 17+2 mutantes já relatados em 32.4, command-list-harness, MSVC, jogo. B3 e B4 são verificados por leitura, sem reprodução (o modelo puro não vê a exceção).
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 30.8 Parecer da tabela publicada, front_publish e POL-FLIP sobre `cd6245c7` (revisor, 2026-11-19)
+
+**Veredito:** bloqueado. [B] aberto: C3-B3. `front_publish`, `quiet`, `MacroEnd` e CLH-FIX aprovados
+para `dev`. C3-B3 bloqueia a promoção de `noted` como padrão.
+
+- **[B] C3-B3** — A resposta da tabela pode liberar um acquire de outra página durante um remapeamento.
+  `DecideWithoutDrain` (`engines/puller.cpp`) lê a geração antes de traduzir e segue sem confirmar a
+  tradução. `Decide` (`engines/acquire_answer.h`) só consulta a geração no ramo dos releases anotados.
+  Enquanto `MemoryManager::Map` troca A por B, a frente pode traduzir para A, usar o valor publicado de A
+  e prosseguir mesmo que B nunca tenha recebido aquele release. A sonda com os tipos de produção retornou
+  `MetByPublished` com a geração em alteração e `Drain` ao consultar a página nova. Fecha quando a
+  decisão rápida exige uma tradução estável e o teste cobre tanto alteração já aberta quanto troca
+  entre a tradução e a aceitação. `drain` é a opção exata enquanto o delta está aberto.
+- **[D] C3-D2** — Em `PublishedWords`, a carga com acquire garante a posição da publicação observada ou
+  de uma posterior na mesma célula. A segunda continua sendo um limite seguro para esperar, mas o produtor
+  pode vir de uma colisão posterior e distorcer a atribuição dos contadores. Se a atribuição passar a
+  decidir política, capture produtor e valor juntos ou descarte amostras inconsistentes.
+- **[D] C3-D3** — O descarte de publicação desalinhada preserva entradas anteriores que o write sobrepõe.
+  A sonda manteve `0xffffffff` na tabela depois da chamada de publicação de zero em `A+1`. A escrita usa
+  `memcpy` do endereço de relatório em `QueryCacheBase::FinishCounterReport`. É um caso da hipótese de
+  palavra monotônica de 30.6, sem ocorrência em jogo demonstrada. Alternativa: esquecer cada palavra
+  sobreposta quando não se conhece seu novo valor.
+- **[D] C3-D4** — O teste concorrente de `front_publish` exige ao menos uma publicação por ociosidade sem
+  ordenar o início de E e da frente. A falha intermitente registrada na rodada de E4e pode ser essa asserção
+  (hipótese). Sincronizar o ponto ocioso num caso dirigido permitiria validar a dica independentemente do estresse.
+- **Fora do diff:** em `MacroEnd` o ponteiro guardado já é de `EngineInterface` e a execução retorna as duas
+  palavras reservadas. Em CLH-FIX, a extração e os fakes acompanham as novas entradas e o protocolo do split.
+  Para `main`, seguem as rodadas de 30.7, incluindo FE em `verify`, imagem com `quiet`, e A/B assentado.
+
+**Rodou:** uma sonda C++20/O2 com a tabela e a decisão de produção, cobrindo três estados da tradução
+e uma sobreposição desalinhada. Leitura dos produtores, do protocolo de publicação, da virada e dos dois
+itens mecânicos. **Não rodou:** baterias e mutantes já relatados, MSVC real e jogo.
+
+### 31.4 Relato: delta PD2-E4e-B1 e D1, prova de limpeza e cópia na mesma tradução (codador, 2026-11-19; `1729dab..fe63162`)
+
+```text
+Item: PD2-E4e-B1 (+ D1). Commits: `1729dab..fe63162` (1). Relato: `draw-path-plan.md` 31.4.
+Harnesses: frame-stats: 389 casos / 654.612 asserções, O2, TSan e ASan+UBSan.
+Mutações: 71 de 71 de `render-view-mutants.py` derrubadas por asserção (4 novas; bateria inteira, o header mudou); controle 0 de 23.
+msvc-check: 2 checked, 0 finding(s) (`vk_graphics_pipeline.cpp` incluso).
+Não compilou na nuvem: nenhum dos arquivos tocados.
+Só o Windows confirma: `render_thread=verify` com `handle misses`/`handle words differing` em 0 e `on` sem salto de `handle tables`.
+Custo esperado: duas leituras atômicas da geração e uma barreira por tabela ou registro capturado (só `on`/`verify`).
+Lacunas locais decididas: protocolo `RenderView::CaptureCleanRange` (geração antes, prova, leitura, barreira, geração depois), devolvendo `LendReason`; a janela cobre também a leitura da raiz; as palavras do programa de índice do registro ficam fora (leitura por palavra, como as soltas).
+Parei por: fim da entrega.
+```
+
+- **Sob TSan:** `atomic_thread_fence` é erro com `-Werror` no GCC; um RMW `seq_cst` ocupa o lugar, como em `quiet_pages.h`.
+- **Não coberto por teste:** o preparo do registro que recusa com `modified` (D1) está na fiação do `vk_graphics_pipeline.cpp`, sem harness; o protocolo puro cobre o "não lê" do ramo GPU-modified.
+
+### 32.6 Contra-revisão do parecer 32.5 (revisor, 2026-11-19; sobre `12133f4`)
+
+**Veredito:** B1 e B3 confirmados; B4 retirado como escrito e substituído por B4'. [B] abertos: PD2-E5-B3 e PD2-E5-B4'.
+
+- **Retirada de PD2-E5-B4 (mecanismo):** 32.5 afirma que draw postado não chama `PrepareCounter` e que `Ledger::Begin` lança em R com `slices == MaxSlices`. Falso: `PlayDraw` chama `query_cache.PrepareCounter(ZPassPixelCount64)` antes de tudo (`vk_rasterizer.cpp:1759`). `Prepare` sela a cauda com `Slices() == MaxSlices` e o ramo de bancos de `PrepareCounter` trata banco fechado com o próximo ocupado (`sample_segments.h:420-427`, `vk_query_cache.cpp:233-259`). `Begin` e `StartCounter` não lançam por esse caminho. Grau: verificado por leitura.
+- **[B] PD2-E5-B3 (confirmado, com escopo corrigido):** o clear postado com `packets == 0` no snapshot drena em R (`Prepare`, `sample_segments.h:420-422`; `ClearOn`, `vk_rasterizer.cpp:2158`), como diz 32.5. Mas `PlayDraw` drena sob a mesma condição, e `TryPostDraw` não consulta o contador (nenhuma referência a amostras nem a `samples_budget` fora de `OnDrawPosted`, `vk_rasterizer.cpp` 1384-1535). Fechar só o clear deixa o alarme `samples drains in a posted packet` alcançável por draw. Fecha quando: `TryReserveClear` exige `packets > Margin` (e leva em conta o selo possível), com caso de teste de anel cheio e mutante; **e** o planejador diz, com motivo, se draw postado passa a ser limitado pela mesma folga (então o alarme vale 0 por contrato) ou se o dreno por draw fica declarado como exceção de E4 (então o alarme conta só clear, relatório e reset: o contador deve distinguir o tipo do pacote).
+- **[B] PD2-E5-B4' (substitui B4):** a reserva de `packets` por relatório e reset não é consumida por draw: `OnDrawPosted` desconta só `slices` e `bank_slots`, mas o `PrepareCounter` do draw em R sela (um pacote) quando a cauda chega a `MaxSlices`. A folga estrita de `TryReserveQuery` pode ser gasta por draws depois dela, e o dreno cai em R. É o mesmo ponto de B3 visto do lado do relatório; fecha junto com ele (`OnDrawPosted` desconta `packets` quando `slices` zera, ou a decisão de B3 aceita o dreno por draw). Teste: relatório, N draws com `slices` no limite, relatório; mutante que tire o desconto. Grau: hipótese sobre o consumo (verificado: `Prepare` sela e `OnDrawPosted` não toca `packets`).
+- **[D] E5-D2, E5-D3:** mantidos.
+- **[D] E5-D4:** a retirada de B4 mostra que a leitura de 32.5 partiu de `PlayDraw` sem tê-lo lido; vale o codador conferir B4' contra `PlayDraw` e `PlayOutsideDraw` antes de codar.
+- **Fora do diff:** nada.
+
+**Rodou:** só leitura (`PlayDraw` 1731-1760, `TryPostDraw`, `Prepare`, `PrepareCounter`, `Begin`). **Não rodou:** harnesses, mutantes, MSVC e jogo, pelos mesmos motivos de 32.5.
+
+### 32.7 Fechamento do delta `PD2-E5-B3` e `PD2-E5-B4'` (planejador, 2026-11-19; sobre `2f86d883`)
+
+- **Leitura:** o revisor tem razão em B3 e B4' (verificados em `render_view.h:908-936`, `vk_rasterizer.cpp:1529, 1759`, `sample_segments.h:420-427`): tanto `ClearOn` quanto `PlayDraw` chamam `PrepareCounter` em R, que drena com `packets == 0` ou sela um pacote com `slices == 0`; como `TryPostDraw` não recusa e `TryReserveClear` não checa `packets`, ambos podem acionar `Drain` em R ou consumir `packets` reservados para `TryReserveQuery`.
+- **Decisão (fecha B3 e B4' juntos, sem exceção de E4):** **draws postados passam a respeitar a mesma folga estrita (`TryReserveDraw`)** — portanto o alarme `samples drains in a posted packet` vale `0` por contrato para **todos** os pacotes postados (draw, clear, relatório e reset). Motivo: o orçamento só cai em empréstimo quando `slices`, `bank_slots` ou `packets` se aproximam do limite (uma vez a cada ~255 draws ou com o anel já cheio, onde o dreno ocorreria de qualquer forma), então o custo em FPS é desprezível e fecha o contrato sem exceção nem corrida com `buffer_cache.mutex`.
+- **Mudança exata (`src/video_core/render_view.h`, `src/video_core/renderer_vulkan/vk_rasterizer.cpp`):**
+  1. `SamplesPostBudget::TryReserveClear()` e novo `TryReserveDraw()` exigem `valid && room.packets > Margin && room.slices > Margin && room.bank_slots > Margin`, descontando `--room.slices; --room.bank_slots;`. Como `room.slices` nunca chega a `0` em pacote postado, `PrepareCounter` nunca sela um pacote por `Slices() == MaxSlices`, logo nenhum draw nem clear consome `packets` (fecha B4' por invariante).
+  2. `TryReserveReset()` exige `valid && room.packets > Margin && room.slices > Margin`, descontando `--room.slices;`.
+  3. Remover `OnDrawPosted()` sem guarda: em `TryPostDraw` (`vk_rasterizer.cpp`), checar `samples_budget.TryReserveDraw()` antes de postar (antes de `BeginPostedPacket`, ou se `BeginPostedPacket` falhar não descontar); se recusar, incrementar `samples_budget_refused` e retornar `false` (cai no empréstimo normal, que faz `CatchUpRender` + `Refresh`).
+  4. `src/tests/video_core/render_view.cpp` + `tools/frame-stats-harness/render-view-mutants.py`: casos de teste para anel cheio (`packets == 0`/`Margin`) em `TryReserveClear`, `TryReserveDraw` e `TryReserveReset`; sequência `TryReserveQuery` + N `TryReserveDraw` até `slices == Margin` recusando antes de zerar `slices` (sem tocar `packets`); mutantes que removam cada checagem de `packets` e `slices` (0 sobreviventes).
+- **Deixas:** `E5-D2` e `E5-D3` mantidas; `CC-D1/D2/D3` (`measurement.md` 5.1) mantidas como deixas.
+
+### 32.8 Relato: delta PD2-E5-B3 e B4' (codador, 2026-11-19; `df3e993..eec58a2`)
+
+```text
+Item: PD2-E5-B3 + PD2-E5-B4'. Commits: `df3e993..eec58a2` (1). Relato: `draw-path-plan.md` 32.8.
+Harnesses: frame-stats: 391 casos / 654.686 asserções, O2, TSan e ASan+UBSan.
+Mutações: 92 de 92 de `render-view-mutants.py` (19 de `budget-*`, 0 sobreviventes; 2 sobreviveram na 1ª rodada e ganharam caso: `bank_slots == Margin` e decremento de `packets` pelo relatório); controle 0 de 25.
+msvc-check: 2 checked, 1 not checked (`vk_rasterizer.cpp`: sem `libavcodec`), 0 finding(s); base `origin/dev`.
+Não compilou na nuvem: `vk_rasterizer.cpp` (só Windows).
+Só o Windows confirma: Zelda com `render_thread=on`: `samples drains in a posted packet` em 0; `run on E for samples room` e empréstimos por recusa de draw baixos; FPS contra `off`.
+Custo esperado: um empréstimo de draw quando `slices`, `bank_slots` ou `packets` chegam à margem (~1 a cada 255 draws, por 32.7).
+Lacunas locais decididas: `TryReserveClear` e `TryReserveDraw` dividem o auxiliar `TryReserveStep`; a reserva do draw fica em `TryPostDraw` depois do último `CatchUpRender` (que dá `Refresh`) e antes de qualquer escrita no slot, então a recusa não desfaz nada.
+Parei por: fim da entrega.
+```
+
