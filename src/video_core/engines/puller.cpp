@@ -185,7 +185,7 @@ AA::Decision DecideWithoutDrain(DmaPusher& dma_pusher, u32 op, GPUVAddr address,
 // Verify: the drained word against what noted would have answered; counted with the statistics, the first ones logged.
 void VerifyAnswer(DmaPusher& dma_pusher, const AA::Decision& decision, GPUVAddr address, u32 value, bool drained_ready,
                   u32 drained_word, bool poll) {
-    const AA::Disagreement kind = AA::Compare(decision, drained_ready);
+    const AA::Disagreement kind = AA::Compare(decision, drained_ready, drained_word);
     // A fresh acquire noted finds unmet drains anyway (only a poll waits for the valve): no lateness there.
     if (kind == AA::Disagreement::None || (kind == AA::Disagreement::Late && !poll)) {
         return;
@@ -196,14 +196,21 @@ void VerifyAnswer(DmaPusher& dma_pusher, const AA::Decision& decision, GPUVAddr 
     }
     static Common::LogBudget budget{16};
     if (const auto note = budget.Next(); note.log) {
-        static constexpr std::array<const char*, AA::DisagreementCount> names{"none", "late", "unlanded"};
+        static constexpr std::array<const char*, AA::DisagreementCount> names{"none", "late", "unlanded", "wrong",
+                                                                               "decreased"};
+        static constexpr std::array<const char*, 3> answers{"met by a published release", "met by a queued release",
+                                                            "not met"};
         LOG_WARNING(HW_GPU,
                     "[AcquireAnswer] verify: {} at a {} of channel {}, semaphore {:#x} >= {:#x}: noted would have "
-                    "answered {} (queued release at position {:#x}), the drained word is {:#x}; {} in this session",
+                    "answered {} (value {:#x}, producer {}, position {:#x}), the drained word is {:#x}; {} in this "
+                    "session",
                     names[static_cast<std::size_t>(kind)], poll ? "poll" : "fresh acquire",
                     dma_pusher.channel_state.bind_id, address, value,
-                    decision.answer == AA::Answer::MetByQueued ? "met" : "not met", decision.release_position,
-                    drained_word, note.total);
+                    answers[static_cast<std::size_t>(decision.answer) < answers.size()
+                                ? static_cast<std::size_t>(decision.answer)
+                                : answers.size() - 1],
+                    decision.value, static_cast<u32>(decision.producer), decision.release_position, drained_word,
+                    note.total);
     }
 }
 
@@ -381,11 +388,10 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
         }
         if (answer_mode == AA::Mode::Noted) {
             if (poll.step == AA::PollStep::Resume) {
-                if (noted->answer == AA::Answer::MetByQueued) {
-                    // What the front reads after the acquire waits for the work sent before the release.
-                    VideoCommon::GpuSplit::Get().NoteQueuedRelease(noted->release_position);
-                }
-                acquire_observed = native_acquire->value; // the queued release meets it; the word is not read
+                // What the front reads after the acquire waits for the work sent before the release (queued) or for the
+                // entry that wrote it (published).
+                VideoCommon::GpuSplit::Get().NoteQueuedRelease(noted->release_position);
+                acquire_observed = noted->value; // what meets it; the word is not read
                 if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) {
                     auto& split = VideoCommon::GpuSplit::Get();
                     VideoCommon::CmdDiag::NoteDependency({reinterpret_cast<u64>(&dma_pusher.channel_state),

@@ -18,7 +18,8 @@
 // page never written by the GPU through the buffer cache. Then the last release the front sent to the word decides while
 // the back may not have run it: a known payload that meets the acquire meets it (the commands after the acquire run on
 // the back after the release, in ring order); a known payload that falls short does not; an unknown one drains. With no
-// release queued there, the acquire drains: the front never reads the word before a drain (C3-B1, draw-path-plan 30.1:
+// release queued there, the value the back already published at the word (PublishedWords: a release that ran, of any
+// producer) decides; with none, the acquire drains: the front never reads the word before a drain (C3-B1, draw-path-plan 30.1:
 // the back's QMD releases and the guest CPU store it with plain copies, so a read racing them is a data race whatever
 // the reader does). The reference reads memory there; we do not.
 // Blind spot: a write the front did not note (a compute QMD release, a DMA semaphore, a 3D report, the guest CPU) while
@@ -151,9 +152,146 @@ private:
     std::array<Cell, Slots> cells{};
 };
 
+/// Who published a semaphore word (the back's producers), for the statistics and the published table.
+enum class Producer : std::uint8_t { Puller, Qmd, QmdAdd, Report3D, Dma, Other, Count };
+inline constexpr std::size_t ProducerCount = static_cast<std::size_t>(Producer::Count);
+
+/// docs/draw-path-plan.md 27 (C-3, QMD feed): the semaphore words the BACK published, by 4-byte device word, with the
+/// value it wrote and a ring position after the entry that wrote it. The back writes it at the moment a release lands
+/// in guest memory (the query cache's payload writes, the compute QMD reduction), whoever sent it; the front reads it to
+/// answer an acquire whose release already ran, without reading guest memory (C3-B1: the table is the only shared state,
+/// and both sides use atomics on it). Keyed by the device address the back actually wrote, so a remap cannot make it
+/// name another word (C3-B2). One writer (the split's back thread), one reader (the front); direct-mapped: a slot holds
+/// the last word published there, and a lookup of another word finds nothing.
+/// What it cannot see: a write by the guest CPU or by a writer that does not publish (copies, inline uploads, the
+/// buffer cache's downloads; the last are excluded by the GPU-written page test). With the monotone assumption a value
+/// that met the acquire still does; verify counts where the drained word says otherwise ("wrong", "decreased").
+class PublishedWords {
+public:
+    static constexpr std::size_t SlotBits = 12;
+    static constexpr std::size_t Slots = std::size_t{1} << SlotBits;
+    /// Positions are kept below this bit; the producer is above it.
+    static constexpr unsigned ProducerShift = 59;
+
+    struct Seen {
+        bool found{};
+        std::uint32_t value{};
+        std::uint64_t position{}; ///< at or after the end of the entry that wrote it (a later write's, at worst)
+        Producer producer{Producer::Other};
+    };
+
+    /// Back: `value` landed at the word `device_address`, written by `producer` during the entry that ends before
+    /// `position`. Unaligned addresses and the first word of the space are not kept (the key 0 means empty).
+    void Publish(std::uint64_t device_address, std::uint32_t value, std::uint64_t position, Producer producer) {
+        const std::uint64_t key = device_address >> 2;
+        if ((device_address & 3) != 0 || key == 0 || key > 0xffffffffULL) {
+            return;
+        }
+        Cell& cell = cells[Slot(key)];
+        // The meta first: a reader that sees the packed word sees this meta or a later one (a later position).
+        cell.meta.store((position & ((std::uint64_t{1} << ProducerShift) - 1)) |
+                            (std::uint64_t(producer) << ProducerShift),
+                        std::memory_order_relaxed);
+        cell.packed.store((key << 32) | value, std::memory_order_release);
+    }
+    /// Back: the word was written with a value the back does not publish (a report's timestamp): forget it.
+    void Forget(std::uint64_t device_address) {
+        const std::uint64_t key = device_address >> 2;
+        Cell& cell = cells[Slot(key)];
+        if ((cell.packed.load(std::memory_order_relaxed) >> 32) == key) {
+            cell.packed.store(0, std::memory_order_release);
+        }
+    }
+    /// Front: what the back last published at the aligned word `device_address`.
+    [[nodiscard]] Seen At(std::uint64_t device_address) const {
+        const std::uint64_t key = device_address >> 2;
+        const Cell& cell = cells[Slot(key)];
+        const std::uint64_t packed = cell.packed.load(std::memory_order_acquire);
+        if (key == 0 || (packed >> 32) != key) {
+            return {};
+        }
+        const std::uint64_t meta = cell.meta.load(std::memory_order_relaxed);
+        const auto producer = static_cast<std::size_t>(meta >> ProducerShift);
+        return {true, static_cast<std::uint32_t>(packed),
+                meta & ((std::uint64_t{1} << ProducerShift) - 1),
+                producer < ProducerCount ? static_cast<Producer>(producer) : Producer::Other};
+    }
+    /// With the back stopped (a new ring: positions begin again).
+    void Reset() {
+        for (Cell& cell : cells) {
+            cell.packed.store(0, std::memory_order_relaxed);
+            cell.meta.store(0, std::memory_order_relaxed);
+        }
+    }
+
+private:
+    struct Cell {
+        std::atomic<std::uint64_t> packed{}; ///< key (device word) << 32 | value; 0: empty
+        std::atomic<std::uint64_t> meta{};   ///< position | producer << ProducerShift
+    };
+    [[nodiscard]] static std::size_t Slot(std::uint64_t key) {
+        return static_cast<std::size_t>((key ^ (key >> SlotBits)) & (Slots - 1));
+    }
+    std::array<Cell, Slots> cells{};
+};
+
+/// The table of the session (the split's back writes it while the policy is not drain).
+[[nodiscard]] inline PublishedWords& SessionPublishedWords() {
+    static PublishedWords table;
+    return table;
+}
+/// Set by the split's front at a start with the policy not drain (before the back thread starts), cleared after the
+/// back thread stopped: whether the back publishes.
+inline std::atomic<bool> publishing_enabled{};
+/// The back thread: the ring position at the start of the entry it runs, and whether this thread is the back.
+inline thread_local std::uint64_t back_entry_position{};
+inline thread_local bool on_back_thread{};
+
+/// What the back thread publishes while a producer's release call runs (PublishScope); empty elsewhere, so a write the
+/// query cache makes on another thread (a deferred fence operation) is not published.
+struct Publishing {
+    bool active{};
+    Producer producer{Producer::Other};
+    std::uint64_t position{};
+};
+inline thread_local Publishing publishing{};
+
+/// Around a producer's release call on the back: what lands during it is published under `producer`, at the position
+/// after the current entry's start (the entry ends at or after it; the front's later list reads wait for it).
+class PublishScope {
+public:
+    explicit PublishScope(Producer producer) : saved{publishing} {
+        if (on_back_thread && publishing_enabled.load(std::memory_order_relaxed)) {
+            publishing = {true, producer, back_entry_position + 1};
+        }
+    }
+    ~PublishScope() {
+        publishing = saved;
+    }
+    PublishScope(const PublishScope&) = delete;
+    PublishScope& operator=(const PublishScope&) = delete;
+
+private:
+    Publishing saved;
+};
+
+/// Called where a write lands in guest memory (query cache, compute reduction): `value` at `device_address`.
+inline void PublishLanded(std::uint64_t device_address, std::uint32_t value) {
+    if (publishing.active) [[unlikely]] {
+        SessionPublishedWords().Publish(device_address, value, publishing.position, publishing.producer);
+    }
+}
+/// The same for a word written with a value the back does not publish.
+inline void ForgetLanded(std::uint64_t device_address) {
+    if (publishing.active) [[unlikely]] {
+        SessionPublishedWords().Forget(device_address);
+    }
+}
+
 enum class Answer : std::uint8_t {
+    MetByPublished, ///< by the value the back already published at the word (a release that ran)
     MetByQueued, ///< by the last release sent to the word, which the back may not have run yet
-    NotMet,      ///< the last release sent to the word is queued and its known payload falls short
+    NotMet,      ///< the queued release's known payload, or the published value, falls short
     Drain,       ///< drain the back and read the word as before (`reason` says why)
 };
 
@@ -169,7 +307,7 @@ enum class Reason : std::uint8_t {
     PageGpuWritten, ///< the buffer cache may hold the word newer than memory
     QueuedUnknown,  ///< the last write sent to the word is queued and its value is unknown
     NoteEvicted,    ///< another word's queued note holds the word's slot
-    NoQueuedRelease, ///< no release noted to the word is queued: only memory could answer, and it is read after a drain
+    NoQueuedRelease, ///< no release noted to the word is queued and the back published none: only memory could answer
     MappingMoved,    ///< the queued release was noted through a translation the page table no longer holds (C3-B2)
     OtherSpace,      ///< the queued release was noted through another address space than the acquire's (C3-B2)
     Count,
@@ -186,6 +324,7 @@ struct Inputs {
     bool syncpoint_shim{};
     bool page_gpu_written{};
     Queued queued{};
+    PublishedWords::Seen published{}; ///< what the back published at the word (PublishedWords::At)
     /// The acquire's own translation: its address space and the generation read before it translated its address.
     Translation translation{};
 };
@@ -193,7 +332,9 @@ struct Inputs {
 struct Decision {
     Answer answer{Answer::Drain};
     Reason reason{Reason::None};
-    std::uint64_t release_position{}; ///< MetByQueued: the position the back runs the release by
+    std::uint64_t release_position{}; ///< MetByQueued, MetByPublished: the position the back runs the release by
+    Producer producer{Producer::Puller}; ///< MetByQueued, MetByPublished, and NotMet: who wrote what decided
+    std::uint32_t value{};               ///< MetByPublished and NotMet by a published value: the value
 };
 
 /// The reason, among those that need neither the notes' payload nor the word, why the decision drains; None if none.
@@ -224,7 +365,7 @@ struct Decision {
 
 /// The answer, from the inputs and the notes alone: no guest memory is read for it.
 [[nodiscard]] constexpr Decision Decide(const Inputs& in) {
-    const auto drain = [](Reason reason) { return Decision{Answer::Drain, reason, 0}; };
+    const auto drain = [](Reason reason) { return Decision{Answer::Drain, reason, 0, Producer::Other, 0}; };
     if (const Reason before = ReasonBeforeNotes(in); before != Reason::None) {
         return drain(before);
     }
@@ -243,10 +384,10 @@ struct Decision {
     switch (in.queued.kind) {
     case QueuedKind::Known:
         if (in.queued.payload >= in.value) {
-            return {Answer::MetByQueued, Reason::None, in.queued.position};
+            return {Answer::MetByQueued, Reason::None, in.queued.position, Producer::Puller, in.queued.payload};
         }
         // The word will hold the payload, which falls short; waiting without a drain never passes it early.
-        return {Answer::NotMet, Reason::None, 0};
+        return {Answer::NotMet, Reason::None, 0, Producer::Puller, in.queued.payload};
     case QueuedKind::Unknown:
         return drain(Reason::QueuedUnknown);
     case QueuedKind::Evicted:
@@ -254,13 +395,27 @@ struct Decision {
     case QueuedKind::None:
         break;
     }
+    // Nothing queued that the front noted: what the back already published decides (the release ran). A value that
+    // meets the acquire still does by the monotone assumption; one that falls short waits like a short queued payload.
+    if (in.published.found) {
+        if (in.published.value >= in.value) {
+            return {Answer::MetByPublished, Reason::None, in.published.position, in.published.producer,
+                    in.published.value};
+        }
+        return {Answer::NotMet, Reason::None, 0, in.published.producer, in.published.value};
+    }
     return drain(Reason::NoQueuedRelease);
 }
 
-/// Whether the fresh acquire goes on without the drain: only a release still queued meets it, and only with noted
-/// (verify decides the same and drains anyway; drain decides nothing).
+/// Whether a decision lets the acquire go on without the drain.
+[[nodiscard]] constexpr bool Met(const Decision& decision) {
+    return decision.answer == Answer::MetByQueued || decision.answer == Answer::MetByPublished;
+}
+
+/// Whether the fresh acquire goes on without the drain: a release still queued or one the back published meets it, and
+/// only with noted (verify decides the same and drains anyway; drain decides nothing).
 [[nodiscard]] constexpr bool PassesWithoutDrain(Mode mode, const Decision& decision) {
-    return mode == Mode::Noted && decision.answer == Answer::MetByQueued;
+    return mode == Mode::Noted && Met(decision);
 }
 
 /// What a poll of a suspended acquire does with a decision.
@@ -301,9 +456,15 @@ private:
 [[nodiscard]] constexpr Poll OnPoll(const Decision& decision, bool idle, bool valve_open) {
     switch (decision.answer) {
     case Answer::MetByQueued:
+    case Answer::MetByPublished:
         return {PollStep::Resume, DrainCause::None};
     case Answer::Drain:
-        return {PollStep::Drain, DrainCause::Reason};
+        // A poll with nothing noted or published at the word waits like an unmet one: what would release it (the guest
+        // CPU, a writer that does not publish) is seen by the drain the valve or an idle turn makes.
+        if (decision.reason != Reason::NoQueuedRelease) {
+            return {PollStep::Drain, DrainCause::Reason};
+        }
+        break;
     case Answer::NotMet:
         break;
     }
@@ -321,16 +482,23 @@ enum class Disagreement : std::uint8_t {
     None,
     Late,      ///< noted would have waited (NotMet), the drained word meets the acquire: a wait until the valve
     Unlanded,  ///< noted would have passed by a queued release, the drained word does not meet it (an error)
+    Wrong,     ///< noted would have passed by a published value, the drained word does not meet it (an error)
+    Decreased, ///< passed by a published value and still met, but the word is below it: the monotone assumption broke
     Count,
 };
 inline constexpr std::size_t DisagreementCount = static_cast<std::size_t>(Disagreement::Count);
 
-[[nodiscard]] constexpr Disagreement Compare(const Decision& decision, bool drained_ready) {
+[[nodiscard]] constexpr Disagreement Compare(const Decision& decision, bool drained_ready, std::uint32_t drained_word) {
     switch (decision.answer) {
     case Answer::NotMet:
         return drained_ready ? Disagreement::Late : Disagreement::None;
     case Answer::MetByQueued:
         return drained_ready ? Disagreement::None : Disagreement::Unlanded;
+    case Answer::MetByPublished:
+        if (!drained_ready) {
+            return Disagreement::Wrong;
+        }
+        return drained_word < decision.value ? Disagreement::Decreased : Disagreement::None;
     case Answer::Drain:
         break;
     }
@@ -346,6 +514,7 @@ struct Counters {
     struct Site {
         std::atomic<std::uint64_t> seen{};
         std::atomic<std::uint64_t> by_queued{};
+        std::array<std::atomic<std::uint64_t>, ProducerCount> by_published{}; ///< by the producer of the value
         std::atomic<std::uint64_t> not_met{};
         std::array<std::atomic<std::uint64_t>, ReasonCount> drained{}; ///< by Reason; [None] unused
     };
@@ -364,6 +533,7 @@ struct Totals {
     struct Site {
         std::uint64_t seen{};
         std::uint64_t by_queued{};
+        std::array<std::uint64_t, ProducerCount> by_published{};
         std::uint64_t not_met{};
         std::array<std::uint64_t, ReasonCount> drained{};
     };
@@ -387,6 +557,9 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
     case Answer::MetByQueued:
         Add(site.by_queued);
         break;
+    case Answer::MetByPublished:
+        Add(site.by_published[static_cast<std::size_t>(decision.producer)]);
+        break;
     case Answer::NotMet:
         Add(site.not_met);
         break;
@@ -402,6 +575,9 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
         Totals::Site out;
         out.seen = take(site.seen);
         out.by_queued = take(site.by_queued);
+        for (std::size_t producer = 0; producer < ProducerCount; ++producer) {
+            out.by_published[producer] = take(site.by_published[producer]);
+        }
         out.not_met = take(site.not_met);
         for (std::size_t reason = 0; reason < ReasonCount; ++reason) {
             out.drained[reason] = take(site.drained[reason]);
@@ -449,6 +625,12 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
                ", note evicted " + r(Reason::NoteEvicted) + ", no queued release " + r(Reason::NoQueuedRelease) +
                ", mapping moved " + r(Reason::MappingMoved) + ", other address space " + r(Reason::OtherSpace);
     };
+    const auto published = [&](const Totals::Site& site) {
+        const auto p = [&](Producer producer) { return rate(site.by_published[static_cast<std::size_t>(producer)]); };
+        return "met by a published release: puller " + p(Producer::Puller) + ", QMD " + p(Producer::Qmd) +
+               ", QMD add " + p(Producer::QmdAdd) + ", 3D report " + p(Producer::Report3D) + ", DMA " +
+               p(Producer::Dma) + ", other " + p(Producer::Other);
+    };
     const auto d = [&](Disagreement kind) { return t.disagreements[static_cast<std::size_t>(kind)]; };
     std::string line = "Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=";
     line += ModeName(mode);
@@ -457,14 +639,17 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
     } else if (mode == Mode::Verify) {
         line += " (what noted would do; every acquire still drains)";
     }
-    line += "; fresh " + rate(t.fresh.seen) + ": met by a queued release " + rate(t.fresh.by_queued) +
-            ", not met (then drained) " + rate(t.fresh.not_met) + "; drained because " + reasons(t.fresh) +
+    line += "; fresh " + rate(t.fresh.seen) + ": met by a queued release " + rate(t.fresh.by_queued) + ", " +
+            published(t.fresh) + ", not met (then drained) " + rate(t.fresh.not_met) + "; drained because " + reasons(t.fresh) +
             "; no queued release while compute was queued " + rate(t.unnoted_compute_queued);
-    line += "; polls " + rate(t.poll.seen) + ": met by a queued release " + rate(t.poll.by_queued) + ", not met " +
+    line += "; polls " + rate(t.poll.seen) + ": met by a queued release " + rate(t.poll.by_queued) + ", " +
+            published(t.poll) + ", not met " +
             rate(t.poll.not_met) + " (waits without a drain " + rate(t.poll_waits) + ", valve drains " +
             rate(t.poll_valve) + ", idle-turn drains " + rate(t.poll_idle) + "); drained because " + reasons(t.poll);
     line += "; verify: late " + std::to_string(d(Disagreement::Late)) + ", unlanded (an error) " +
-            std::to_string(d(Disagreement::Unlanded)) + " in the window";
+            std::to_string(d(Disagreement::Unlanded)) + ", wrong (an error) " + std::to_string(d(Disagreement::Wrong)) +
+            ", decreased (the monotone assumption broke) " + std::to_string(d(Disagreement::Decreased)) +
+            " in the window";
     return line;
 }
 

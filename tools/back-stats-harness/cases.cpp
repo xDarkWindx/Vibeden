@@ -1660,16 +1660,20 @@ TEST_CASE("BackStats levels: the acquire answer line (C-3 relaxed) prints at eve
     counters.fresh.by_queued.store(20'000);
     counters.fresh.drained[static_cast<std::size_t>(AA::Reason::NotGequal)].store(10'000);
     counters.poll_waits.store(5'000);
+    counters.fresh.by_published[static_cast<std::size_t>(AA::Producer::QmdAdd)].store(10'000);
     const std::string line = Find(Window(), "Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=noted; ");
     REQUIRE_FALSE(line.empty());
     INFO(line);
     CHECK(line.find('\n') == std::string::npos);
     std::smatch rates; // the window is about ten seconds of the wall clock
-    REQUIRE(std::regex_search(line, rates, std::regex{"by a queued release ([0-9]+)/s, not met"}));
+    REQUIRE(std::regex_search(line, rates, std::regex{"fresh [0-9]+/s: met by a queued release ([0-9]+)/s, met by a "
+                                                      "published release: puller 0/s, QMD 0/s, QMD add ([0-9]+)/s"}));
     CHECK(std::abs(std::stoi(rates[1]) - 2'000) <= 4);
+    CHECK(std::abs(std::stoi(rates[2]) - 1'000) <= 2);
     REQUIRE(std::regex_search(line, rates, std::regex{"waits without a drain ([0-9]+)/s"}));
     CHECK(std::abs(std::stoi(rates[1]) - 500) <= 2);
-    CHECK(Contains(line, "verify: late 0, unlanded (an error) 0 in the window"));
+    CHECK(Contains(line, "verify: late 0, unlanded (an error) 0, wrong (an error) 0, decreased (the monotone "
+                         "assumption broke) 0 in the window"));
     CHECK(counters.fresh.seen.load() == 0);
     CHECK(Contains(Find(Window(), "Acquire answer"), "fresh 0/s"));
     // Verify: the disagreements of the window, by kind.
@@ -1677,7 +1681,7 @@ TEST_CASE("BackStats levels: the acquire answer line (C-3 relaxed) prints at eve
     counters.disagreements[static_cast<std::size_t>(AA::Disagreement::Unlanded)].store(2);
     const std::string verify_line = Find(Window(), "Acquire answer");
     CHECK(Contains(verify_line, "acquire_answer=verify (what noted would do; every acquire still drains)"));
-    CHECK(Contains(verify_line, "unlanded (an error) 2 in the window"));
+    CHECK(Contains(verify_line, "unlanded (an error) 2, wrong"));
     counters.mode.store(0);
     CHECK_FALSE(Has(Window(), "Acquire answer"));
     NewGame("3");

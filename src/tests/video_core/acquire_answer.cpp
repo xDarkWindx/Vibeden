@@ -180,9 +180,11 @@ TEST_CASE("AcquireAnswer decision: a pending QMD release (no note at the word, c
     CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Noted, pending_qmd));
     CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Verify, pending_qmd));
     CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Drain, pending_qmd));
-    // The poll of a suspended acquire on that word drains too (no wait on memory it cannot read).
-    CHECK(A::OnPoll(pending_qmd, false, false).step == A::PollStep::Drain);
-    CHECK(A::OnPoll(pending_qmd, false, false).cause == A::DrainCause::Reason);
+    // A busy poll of a suspended acquire on that word waits without a drain and without a read; the valve and idle
+    // turns drain (and read after the drain).
+    CHECK(A::OnPoll(pending_qmd, false, false).step == A::PollStep::Wait);
+    CHECK(A::OnPoll(pending_qmd, false, true).cause == A::DrainCause::Valve);
+    CHECK(A::OnPoll(pending_qmd, true, false).cause == A::DrainCause::Idle);
     A::Inputs in = Ready(5);
     in.queued = Q(A::QueuedKind::Known, 6, 9);
     const A::Decision queued = A::Decide(in);
@@ -283,6 +285,142 @@ TEST_CASE("AcquireAnswer publication: a noted release publishes at the word that
     }
 }
 
+TEST_CASE("AcquireAnswer published: the back's landed value answers when nothing is queued; a queued note still decides "
+          "first",
+          "[acquire-answer]") {
+    A::PublishedWords table;
+    CHECK_FALSE(table.At(0x1000).found);
+    table.Publish(0x1000, 7, 120, A::Producer::QmdAdd);
+    {
+        const auto seen = table.At(0x1000);
+        CHECK(seen.found);
+        CHECK(seen.value == 7);
+        CHECK(seen.position == 120);
+        CHECK(seen.producer == A::Producer::QmdAdd);
+    }
+    CHECK_FALSE(table.At(0x1004).found);
+    A::Inputs in = Ready(5);
+    in.published = table.At(0x1000);
+    {
+        const A::Decision d = A::Decide(in);
+        CHECK(d.answer == A::Answer::MetByPublished);
+        CHECK(d.release_position == 120);
+        CHECK(d.producer == A::Producer::QmdAdd);
+        CHECK(d.value == 7);
+        CHECK(A::PassesWithoutDrain(A::Mode::Noted, d));
+        CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Verify, d));
+        CHECK(A::OnPoll(d, false, false).step == A::PollStep::Resume);
+    }
+    in.value = 7; // equal meets (greater or equal)
+    CHECK(A::Decide(in).answer == A::Answer::MetByPublished);
+    in.value = 8; // published 7 falls short: not met, without a drain on a poll
+    CHECK(A::Decide(in).answer == A::Answer::NotMet);
+    CHECK(A::OnPoll(A::Decide(in), false, false).step == A::PollStep::Wait);
+    CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Noted, A::Decide(in)));
+    // A queued release the front noted runs after what the back published: it decides.
+    in.value = 5;
+    in.queued = Q(A::QueuedKind::Known, 3, 200);
+    CHECK(A::Decide(in).answer == A::Answer::NotMet);
+    in.queued = Q(A::QueuedKind::Unknown, 0, 200);
+    CHECK(A::Decide(in).reason == A::Reason::QueuedUnknown);
+    // The reasons before the notes still drain first (a page the GPU wrote through the buffer cache).
+    in.queued = {};
+    in.page_gpu_written = true;
+    CHECK(A::Decide(in).reason == A::Reason::PageGpuWritten);
+    // A word written with an unpublished value is forgotten; a later word in the same slot replaces it.
+    table.Forget(0x1000);
+    CHECK_FALSE(table.At(0x1000).found);
+    table.Publish(0x1000, 9, 130, A::Producer::Qmd);
+    const auto slot = [](std::uint64_t k) { return (k ^ (k >> A::PublishedWords::SlotBits)) & (A::PublishedWords::Slots - 1); };
+    std::uint64_t other = (0x1000 >> 2) + 1;
+    while (slot(other) != slot(0x1000 >> 2)) {
+        ++other;
+    }
+    table.Forget(other << 2); // another word: ours stays
+    CHECK(table.At(0x1000).value == 9);
+    table.Publish(other << 2, 1, 140, A::Producer::Puller);
+    CHECK_FALSE(table.At(0x1000).found);
+    CHECK(table.At(other << 2).value == 1);
+    // Not kept: unaligned and the first word.
+    table.Publish(0x2002, 4, 1, A::Producer::Dma);
+    CHECK_FALSE(table.At(0x2000).found);
+    table.Publish(0x0, 4, 1, A::Producer::Dma);
+    CHECK_FALSE(table.At(0x0).found);
+    table.Reset();
+    CHECK_FALSE(table.At(other << 2).found);
+}
+
+TEST_CASE("AcquireAnswer published: only a producer's scope on the back thread with publishing on publishes",
+          "[acquire-answer]") {
+    auto& table = A::SessionPublishedWords();
+    table.Reset();
+    A::publishing_enabled.store(true);
+    A::PublishLanded(0x3000, 5); // no scope: a deferred write on another thread
+    CHECK_FALSE(table.At(0x3000).found);
+    {
+        A::PublishScope scope{A::Producer::Qmd}; // not the back thread
+        A::PublishLanded(0x3000, 5);
+    }
+    CHECK_FALSE(table.At(0x3000).found);
+    A::on_back_thread = true;
+    A::back_entry_position = 41;
+    {
+        A::PublishScope scope{A::Producer::Report3D};
+        A::PublishLanded(0x3000, 5);
+        A::PublishLanded(0x3004, 0);
+        A::ForgetLanded(0x3004);
+    }
+    CHECK(table.At(0x3000).value == 5);
+    CHECK(table.At(0x3000).position == 42); // after the entry's start: its end
+    CHECK(table.At(0x3000).producer == A::Producer::Report3D);
+    CHECK_FALSE(table.At(0x3004).found);
+    A::PublishLanded(0x3008, 1); // the scope ended
+    CHECK_FALSE(table.At(0x3008).found);
+    A::publishing_enabled.store(false);
+    {
+        A::PublishScope scope{A::Producer::Qmd}; // publishing off (acquire_answer=drain)
+        A::PublishLanded(0x3008, 1);
+    }
+    CHECK_FALSE(table.At(0x3008).found);
+    A::on_back_thread = false;
+    table.Reset();
+}
+
+TEST_CASE("AcquireAnswer published: the back publishes while the front reads; a found value always belongs to its word "
+          "(TSan)",
+          "[acquire-answer]") {
+    A::PublishedWords table;
+    constexpr std::uint32_t Rounds = 50000;
+    std::atomic<bool> done{};
+    std::thread back([&] {
+        for (std::uint32_t i = 1; i <= Rounds; ++i) {
+            const std::uint64_t word = 0x10000 + std::uint64_t{i % 64} * 4 * A::PublishedWords::Slots; // same slot
+            table.Publish(word, static_cast<std::uint32_t>(word >> 2) ^ i, i * 2, A::Producer::Qmd);
+        }
+        done.store(true);
+    });
+    std::uint64_t found = 0, mismatched = 0, positions_back = 0;
+    for (bool last = false; !last;) {
+        last = done.load(); // one more pass after the back finished: the table is not empty then
+        for (std::uint64_t k = 0; k < 64; ++k) {
+            const std::uint64_t word = 0x10000 + k * 4 * A::PublishedWords::Slots;
+            const auto seen = table.At(word);
+            if (!seen.found) {
+                continue;
+            }
+            ++found;
+            const std::uint32_t i = seen.value ^ static_cast<std::uint32_t>(word >> 2);
+            // The value names a round of this word, and the position is never older than that round's.
+            mismatched += (i == 0 || i > Rounds || i % 64 != k) ? 1 : 0;
+            positions_back += seen.position < std::uint64_t{i} * 2 ? 1 : 0;
+        }
+    }
+    back.join();
+    CHECK(found > 0);
+    CHECK(mismatched == 0);
+    CHECK(positions_back == 0);
+}
+
 TEST_CASE("AcquireAnswer polls: met resumes; not met waits until the 1 ms valve; idle turns and drain reasons drain",
           "[acquire-answer]") {
     A::Decision queued{A::Answer::MetByQueued, A::Reason::None, 9};
@@ -305,16 +443,21 @@ TEST_CASE("AcquireAnswer polls: met resumes; not met waits until the 1 ms valve;
     CHECK(valve.Open(5)); // a clock that went back opens it
 }
 
-TEST_CASE("AcquireAnswer verify: late and unlanded against the drained word", "[acquire-answer]") {
+TEST_CASE("AcquireAnswer verify: late, unlanded, wrong and decreased against the drained word", "[acquire-answer]") {
     const A::Decision queued{A::Answer::MetByQueued, A::Reason::None, 9};
     const A::Decision not_met{A::Answer::NotMet, A::Reason::None, 0};
     const A::Decision drain{A::Answer::Drain, A::Reason::NotGequal, 0};
-    CHECK(A::Compare(queued, true) == A::Disagreement::None);
-    CHECK(A::Compare(queued, false) == A::Disagreement::Unlanded);
-    CHECK(A::Compare(not_met, false) == A::Disagreement::None);
-    CHECK(A::Compare(not_met, true) == A::Disagreement::Late);
-    CHECK(A::Compare(drain, false) == A::Disagreement::None);
-    CHECK(A::Compare(drain, true) == A::Disagreement::None);
+    CHECK(A::Compare(queued, true, 9) == A::Disagreement::None);
+    CHECK(A::Compare(queued, false, 1) == A::Disagreement::Unlanded);
+    CHECK(A::Compare(not_met, false, 1) == A::Disagreement::None);
+    CHECK(A::Compare(not_met, true, 9) == A::Disagreement::Late);
+    CHECK(A::Compare(drain, false, 1) == A::Disagreement::None);
+    CHECK(A::Compare(drain, true, 9) == A::Disagreement::None);
+    const A::Decision published{A::Answer::MetByPublished, A::Reason::None, 9, A::Producer::Qmd, 7};
+    CHECK(A::Compare(published, true, 7) == A::Disagreement::None);
+    CHECK(A::Compare(published, true, 8) == A::Disagreement::None);
+    CHECK(A::Compare(published, true, 6) == A::Disagreement::Decreased);
+    CHECK(A::Compare(published, false, 1) == A::Disagreement::Wrong);
 }
 
 TEST_CASE("AcquireAnswer counters: each decision lands in its site and bucket; the line says them per second",
@@ -325,28 +468,38 @@ TEST_CASE("AcquireAnswer counters: each decision lands in its site and bucket; t
     A::CountDecision(counters.fresh, {A::Answer::MetByQueued, A::Reason::None, 3});
     A::CountDecision(counters.fresh, {A::Answer::Drain, A::Reason::PageGpuWritten, 0});
     A::CountDecision(counters.poll, {A::Answer::NotMet, A::Reason::None, 0});
+    for (int i = 0; i < 4; ++i) { // 4 in 2 s: 2/s
+        A::CountDecision(counters.fresh, {A::Answer::MetByPublished, A::Reason::None, 3, A::Producer::QmdAdd, 5});
+    }
+    A::CountDecision(counters.poll, {A::Answer::MetByPublished, A::Reason::None, 3, A::Producer::Report3D, 5});
     A::Add(counters.poll_waits);
     for (int i = 0; i < 3; ++i) {
         A::Add(counters.unnoted_compute_queued); // 3 in 2 s: 2/s, apart from the waits' 1/s
     }
     A::Add(counters.disagreements[static_cast<std::size_t>(A::Disagreement::Unlanded)]);
     const A::Totals t = A::Take(counters);
-    CHECK(t.fresh.seen == 4);
+    CHECK(t.fresh.seen == 8);
     CHECK(t.fresh.by_queued == 2);
+    CHECK(t.fresh.by_published[static_cast<std::size_t>(A::Producer::QmdAdd)] == 4);
+    CHECK(t.poll.by_published[static_cast<std::size_t>(A::Producer::Report3D)] == 1);
     CHECK(t.fresh.drained[static_cast<std::size_t>(A::Reason::NoQueuedRelease)] == 1);
     CHECK(t.fresh.drained[static_cast<std::size_t>(A::Reason::PageGpuWritten)] == 1);
-    CHECK(t.poll.seen == 1);
+    CHECK(t.poll.seen == 2);
     CHECK(t.poll.not_met == 1);
     CHECK(t.poll_waits == 1);
     CHECK(A::Take(counters).fresh.seen == 0); // taken
     const std::string line = A::Format(t, 2.0, A::Mode::Noted);
-    CHECK(line.starts_with("Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=noted; fresh 2/s: met by a "
-                           "queued release 1/s, not met (then drained) 0/s; drained because not gequal 0/s"));
+    CHECK(line.starts_with("Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=noted; fresh 4/s: met by a "
+                           "queued release 1/s, met by a published release: puller 0/s, QMD 0/s, QMD add 2/s, 3D "
+                           "report 0/s, DMA 0/s, other 0/s, not met (then drained) 0/s; drained because not gequal 0/s"));
+    CHECK(line.find("; polls 1/s: met by a queued release 0/s, met by a published release: puller 0/s, QMD 0/s, QMD add "
+                    "0/s, 3D report 1/s,") != std::string::npos);
     CHECK(line.find("page GPU-written 1/s") != std::string::npos);
     CHECK(line.find("no queued release 1/s, mapping moved 0/s, other address space 0/s; no queued release while "
                     "compute was queued 2/s") != std::string::npos);
     CHECK(line.find("waits without a drain 1/s") != std::string::npos);
-    CHECK(line.ends_with("verify: late 0, unlanded (an error) 1 in the window"));
+    CHECK(line.ends_with("verify: late 0, unlanded (an error) 1, wrong (an error) 0, decreased (the monotone assumption "
+                         "broke) 0 in the window"));
     CHECK(A::Format(A::Totals{}, 1.0, A::Mode::Drain).find("acquire_answer=drain (nothing decided)") !=
           std::string::npos);
     CHECK(A::Format(A::Totals{}, 0.0, A::Mode::Verify).find("acquire_answer=verify (what noted") != std::string::npos);
