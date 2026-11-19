@@ -227,6 +227,19 @@ O editor de metadados de NUP fica para uma etapa futura.
 **Pontos pedidos.** Contenção em `package.cpp`: correta. Sondei `icons/` como symlink de diretório, fonte symlink e fonte simbólica com nome de família, todos rejeitados; `canonical` mais comparação por componente fecha `..` e links (verificado, sonda local). Mutação própria (`IsContainedIn` sempre verdadeiro) derrubou o harness, igual ao relato. Precedência: cópia (`vibeden-game.json`) > ID (`library-metadata`) > loader, por campo, como no desenho; título/ID/pasta em `ResolveDisplayName` bate com "Metadados locais" (verificado, leitura). ID zero: `FindLibraryMetadata` e `FilterMatches` estão certos pelo código; falta o teste (B1).
 
 **Rodou:** `theme-manifest-harness` com `nlohmann/json` 3.11.3, 33 asserções; 1 mutação própria em `package.cpp`, derrubada; 1 sonda local de 7 pacotes. **Não rodou:** `qt-library-harness` (sem Qt6 na VM), `msvc-check` (já rodado pelo codador, 0 achados, 6 de 9 arquivos não verificados), build MSVC e varredura real do Pokopia (Windows).
+### Entrega 2.4 Fechamento das deixas (planejador, 2026-11-19)
+
+Todas conferidas no código (verificado). Entram num delta antes da entrega 3, um commit por deixa, salvo onde se diz outra coisa.
+
+| Deixa | Decisão e motivo |
+| --- | --- |
+| 2.3-D1 filtro por ID sem mínimo (`common.h`, `FilterMatches`) | Delta. O ID só casa quando o filtro aparado tem ao menos 4 caracteres, todos hexadecimais; abaixo disso valem só título e arquivo. Teste: `2` e `10` não listam pelo ID; `4c000` e o ID inteiro listam o Pokopia; ID zero nunca casa. |
+| 2.3-D2 `PackageEntry` sem caminhos resolvidos | Delta. `PackageEntry` guarda o mapa caminho JSON → caminho canônico validado de cada recurso (ícones, fonte local, imagens de 2.3-D3). A entrega 3 só abre arquivos desse mapa; nunca recompõe `root / rel`. |
+| 2.3-D3 `Node::sources` em texto livre | Delta. Vocabulário fechado: `cover`, `screenshot`, `icon` (mídia da entrada, seção 10) e `package:<caminho relativo>` (substituto do pacote, validado como ícone e posto no mapa de 2.3-D2). Outro valor é erro com caminho JSON; lista vazia também. |
+| 2.3-D4 SVG e fonte sem conferência | Delta. Fonte local exige extensão da lista e assinatura (`00 01 00 00`, `true`, `OTTO`, `ttcf`, `wOFF`, `wOF2`). SVG exige, nos primeiros 4 KiB, `<svg` depois de espaço, BOM, declaração XML ou comentário, e o mesmo teto de bytes das imagens. A validação completa do SVG fica com o Qt na entrega 3, e falha vira diagnóstico. |
+| 2.3-D5 pasta de pacote que é symlink | Fica, declarada. Serve a quem edita o pacote fora de `themes/`; a contenção já é medida contra a raiz canônica, e o recurso não sai dela (verificado, `LoadPackage`). A entrega 3 registra no log, por pacote, a pasta listada e a raiz resolvida. |
+| 2.3-D6 `.png` que é SVG no `QImageReader` | Entrega 3: ler com o formato fixado pela extensão já validada (`setFormat`, `setDecideFormatFromContent(false)`). |
+| 2.3-D6 `title` que não é texto ignorado sem log (`library_metadata.cpp`) | Delta. Campo presente com tipo errado gera `LOG_WARNING` com arquivo e campo, e segue a cadeia; o mesmo para `icon`. |
 
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
