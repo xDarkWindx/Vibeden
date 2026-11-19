@@ -246,3 +246,15 @@ Entrega 2 aprovada; falta o Windows. As três deixas conferidas no código (veri
 - **Fora do diff:** nada. `60ceae3` lê `HostWidget()->isHidden()` antes da troca, garante `library.show()` e aplica `ui_root->setVisible(!was_hidden)` em `src/yuzu/theme/theme_host.cpp` (`ThemeHost::Apply`), com `ExerciseThemeVisibility` em `tools/qt-library-harness/theme.cpp` (verificado). `07f94ba` guarda `search` e `edit` em `QPointer` e afirma `CHECK(search && edit)` antes de ler `isVisible()` em `ExerciseThemeSwap` (verificado).
 
 **Rodou:** leitura do diff (`60ceae3..07f94ba`), `git diff --check` (0 achados). **Não rodou:** `qt-library-harness` (já rodado pelo codador, 9 casos / 381 asserções no Qt 6.4.2), `theme-manifest-harness` (71 asserções), `msvc-check` (já rodado pelo codador, 0 achados), build MSVC e janela única no Windows.
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md: fechamento 3.3, aplicado e aprovado em 3.6 -->
+
+### Entrega 3.3 Fechamento do parecer 3.2 (planejador, 2026-11-19)
+
+3a aprovada; falta o Windows. As três deixas conferidas no código (verificado).
+
+| Deixa | Decisão e motivo |
+| --- | --- |
+| 3a-D2 `ui_root->show()` sem condição em `ThemeHost::Apply` | Delta agora, antes do build do Windows. Procede: com o jogo em janela única, Exibir > Recarregar tema e o menu de modo (`ApplyTheme(false)`) continuam acessíveis e poriam a biblioteca sobre o jogo (verificado, `main_window.cpp`: a superfície é escondida ao iniciar o jogo e o menu não é desabilitado). A troca preserva a visibilidade que `HostWidget()` tinha antes; a primeira aplicação segue a regra de hoje (placeholder ou biblioteca). Teste no `qt-library-harness`: superfície oculta, trocar o tema duas vezes, continua oculta; visível continua visível. |
+| 3a-D1 ponteiro cru no caso da busca | No mesmo delta (é o mesmo harness): `QPointer` e asserção, para a mutação do `setParent` cair por asserção. |
+| 3a-D3 ícone do tema sobrescrito por `ActionChanged` | 3b, junto da tradução: reaplicar os ícones do tema depois de `RetranslateUI` e de mudança de estado da ação, com caso que emite `changed()`. |

@@ -187,16 +187,6 @@ O editor de metadados de NUP fica para uma etapa futura.
 
 **3b também leva o estilo de widgets** (usuário, 2026-11-19, referência: o visual Chicago95, tipo Windows 95). `ui.style` ganha `widgetStyle`, enumeração fechada `native` (padrão, o de hoje), `fusion` e `windows`, os estilos que o Qt traz em todas as plataformas (`QStyleFactory`); o `windows` desenha bevels, menus, barras de rolagem e cabeçalhos clássicos. E `fontAntialias` (booleano, padrão verdadeiro) para fonte bitmap. Aplicação em `UpdateUITheme`: estilo da aplicação inteira, depois a paleta de novo, porque trocar o estilo a recompõe; os tons do bevel (`light`, `midlight`, `dark`, `shadow` da `QPalette`) saem de `surface`, sem campo novo. Estilo que o Qt do build não tem é erro de pacote, com caminho JSON e log, e a camada fica no anterior. Teste: pacote com `widgetStyle: windows`, `surface` `#C0C0C0`, `accent` `#000080` e `radius` 0, alternado com Clássico duas vezes; menus, diálogos e a árvore trocam de estilo, a paleta é a do pacote e nada sobra do anterior.
 
-### Entrega 3.3 Fechamento do parecer 3.2 (planejador, 2026-11-19)
-
-3a aprovada; falta o Windows. As três deixas conferidas no código (verificado).
-
-| Deixa | Decisão e motivo |
-| --- | --- |
-| 3a-D2 `ui_root->show()` sem condição em `ThemeHost::Apply` | Delta agora, antes do build do Windows. Procede: com o jogo em janela única, Exibir > Recarregar tema e o menu de modo (`ApplyTheme(false)`) continuam acessíveis e poriam a biblioteca sobre o jogo (verificado, `main_window.cpp`: a superfície é escondida ao iniciar o jogo e o menu não é desabilitado). A troca preserva a visibilidade que `HostWidget()` tinha antes; a primeira aplicação segue a regra de hoje (placeholder ou biblioteca). Teste no `qt-library-harness`: superfície oculta, trocar o tema duas vezes, continua oculta; visível continua visível. |
-| 3a-D1 ponteiro cru no caso da busca | No mesmo delta (é o mesmo harness): `QPointer` e asserção, para a mutação do `setParent` cair por asserção. |
-| 3a-D3 ícone do tema sobrescrito por `ActionChanged` | 3b, junto da tradução: reaplicar os ícones do tema depois de `RetranslateUI` e de mudança de estado da ação, com caso que emite `changed()`. |
-
 ### Entrega 3.5 Recorte da 3b: estilo (planejador, 2026-11-19)
 
 A 3b do recorte 3.0 é grande; divide-se. **3b agora, estilo; 3c depois:** controle (`ControllerNavigation`), prévia e Cancelar, escala de 150% e tradução. Um commit por item:
@@ -206,7 +196,7 @@ A 3b do recorte 3.0 é grande; divide-se. **3b agora, estilo; 3c depois:** contr
 3. Cores com alfa e `background` (4.0c, item 2); `frame` de 9 fatias nos widgets por `border-image` (4.0d, item 1, a parte de widgets).
 4. IDs públicos dos indicadores da barra de status e `statusChips` (4.0c, item 3).
 5. Breakpoints resolvidos de novo quando a largura cruza um limite (não a cada pixel), preservando seleção e foco (3.1, nota 1 da leitura, no registro).
-6. 3a-D3 (3.3).
+6. 3a-D3 (3.3, no registro).
 
 Cada campo novo entra no leitor, no schema e no `theme-manifest-harness` no mesmo commit. Testes no `qt-library-harness`, com mutação: pacote claro e escuro de ID arbitrário trocados duas vezes sem estilo residual; `windows` e volta ao `native`; chip com a cor do pacote; breakpoint que muda ao estreitar e volta ao alargar sem perder a seleção; ícone que sobrevive a `changed()`.
 
@@ -223,6 +213,8 @@ Cada campo novo entra no leitor, no schema e no `theme-manifest-harness` no mesm
 | Lacunas locais decididas | O estilo da UI vale para a aplicação (paleta e QSS gerado depois da folha do arquivo); o da biblioteca, só para a raiz da sua composição (paleta, fonte e QSS). `density` mexe só no padding do QSS (2, 4, 8 px). `focus` e `scrim` são resolvidos e ainda não pintados (delegates da 4). A paleta original é a de quando o `StyleApplier` nasce: uma troca de tema Qt em execução não a atualiza. Fonte de família que não existe não gera diagnóstico (o Qt aceita o nome); fonte local só pelo mapa. `frame` vale para `QMenu`, `QPushButton`, `QToolButton` e `QToolTip`, só em `style` (por nó fica para a 4). O fundo é pintado no widget central; aparece onde as superfícies são translúcidas. Os indicadores levam a propriedade `statusChip`; o nome de objeto `TogglableStatusBarButton` e os QSS de hoje ficam. A largura dos breakpoints é a do widget central; uma falha na reconstrução por largura vai ao log e ao sinal `ResizeApplyFailed`, sem diálogo (um arrasto o repetiria). Mudança em relação à 3a: o foco volta pelo laço de eventos, ao widget que o tinha, e a troca não o toma quando a biblioteca não o tinha. |
 | Surpresa | `QApplication::style()` é o proxy da folha de estilo (sem nome) assim que há QSS; o nome do estilo base é lido com a folha levantada por um instante e guardado no `StyleApplier`. Reparentar o widget em foco o deixa oculto até o laço de eventos, por isso o foco restaurado na hora não pegava. |
 | Parei por | Fim da 3b. Nenhuma lacuna de contrato apareceu. |
+
+**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: `theme-manifest-harness` refeito, 129 asserções e `schema_check` 22 casos (verificado); em `UpdateUITheme`, `setStyleSheet({})` no lugar de `setStyleSheet(ts.readAll())` não muda nada, porque o segundo `readAll()` já devolvia vazio (verificado, diff de `main_window.cpp`). Discordo de: nada que bloqueie. Notas ao revisor: (1) a mutação de `package:` que cai por abort não conta (`AGENTS.md` 6), e uma exceção não tratada no caminho de carga é o que 4.0e proíbe: conferir se só a mutação a lança. (2) A paleta original guardada no nascimento do `StyleApplier` (hipótese): trocar o tema Qt de hoje (claro e escuro em Configurações) com um pacote de cor ativo, ou depois de voltar ao Clássico, pode deixar a paleta antiga. (3) O código novo de `main_window.cpp` só o Windows testa.
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
