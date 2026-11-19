@@ -300,6 +300,9 @@ int main() {
     write_style_package("svg-late", R"({"icons": {"a": "a.svg"}})", "a.svg",
                         std::string(5000, ' ') + "<svg/>");
 
+    // 9. A family name that coincides with a file in the folder gets its own message
+    write_style_package("font-clash", R"({"font": "Roboto"})", "Roboto", "text");
+
     const auto discovered = DiscoverPackages(themes_dir);
     check(discovered.packages.size() == 1 && discovered.packages[0].manifest.id == "my-theme",
           "only valid external package is exposed");
@@ -311,7 +314,7 @@ int main() {
               mine.resources.at("$.ui.style.font") == canonical_pkg / "fonts" / "custom.ttf" &&
               mine.resources.at("package:art/cover.png") == canonical_pkg / "art" / "cover.png",
           "resolved resource map holds canonical icon and font paths");
-    check(discovered.problems.size() == 12, "all 12 invalid/colliding packages report problems");
+    check(discovered.problems.size() == 13, "all 13 invalid/colliding packages report problems");
     const auto has_problem = [&](std::string_view pkg, std::string_view jpath) {
         return std::ranges::any_of(discovered.problems, [&](const PackageProblem& p) {
             return p.package == pkg && p.json_path == jpath;
@@ -329,6 +332,11 @@ int main() {
     check(has_problem("font-ext", "$.ui.style.font"), "font with a wrong extension rejected");
     check(has_problem("svg-html", "$.ui.style.icons.a"), "svg icon that is HTML rejected");
     check(has_problem("svg-late", "$.ui.style.icons.a"), "svg icon starting after 4 KiB rejected");
+    check(std::ranges::any_of(discovered.problems, [](const PackageProblem& p) {
+              return p.package == "font-clash" && p.json_path == "$.ui.style.font" &&
+                     p.message.starts_with("Font family name matches a file");
+          }),
+          "font family clashing with a file says so");
     int shared_problems = 0;
     for (const auto& p : discovered.problems) {
         if (p.package == "shared-id" && p.json_path == "$.id") {

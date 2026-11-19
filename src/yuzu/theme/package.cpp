@@ -270,11 +270,14 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
 
     if (!style.font.empty()) {
         std::error_code ec;
-        const bool is_local_candidate =
-            LooksLikeFontPath(style.font) ||
-            std::filesystem::exists(canonical_root / style.font, ec);
+        const auto json_path = layer_path + ".style.font";
+        const bool is_local_candidate = LooksLikeFontPath(style.font);
+        if (!is_local_candidate && std::filesystem::exists(canonical_root / style.font, ec)) {
+            return PackageProblem{package_label, canonical_root / style.font, json_path,
+                                  "Font family name matches a file in the package folder; rename the "
+                                  "file or give the font file path with its ttf, otf, ttc or woff extension"};
+        }
         if (is_local_candidate) {
-            const auto json_path = layer_path + ".style.font";
             if (!IsSafeRelativePath(style.font)) {
                 return PackageProblem{package_label, canonical_root / style.font, json_path,
                                       "Font path must stay inside the package directory"};
