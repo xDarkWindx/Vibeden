@@ -258,6 +258,16 @@ Quem lança o Vibeden pelo ES-DE já tem metadados e mídia baixados pelo scrape
 
 Aceite: com um `gamelist.xml` e mídia de teste no harness (sintéticos), título, sinopse, capa e logo aparecem; apagar a pasta do ES-DE volta à cadeia local sem erro; nenhum arquivo do ES-DE muda (hash antes e depois).
 
+### Futuro: buscador de metadados (ScreenScraper e TheGamesDB; aberto, sem pedido; usuário, 2026-11-19)
+
+Rascunho do planejador, sem revisão. Substitui o "fora" de 4.0 para quem não usa o ES-DE; quem usa já tem 4.1, que vem antes.
+
+- **Forma:** ação explícita "Buscar metadados" (por jogo e para a coleção), nunca na varredura nem ao abrir a biblioteca. O resultado é gravado no formato local que já existe (`library-metadata/<ID>/metadata.json` e `media/<ID>/`), então a biblioteca continua offline e o tema não sabe de onde veio. Não sobrescreve campo que o usuário editou; o log e um resumo dizem o que veio de qual serviço.
+- **Casamento:** pelo título do NACP e pelo ID do programa; sem hash do arquivo (XCI e NSP têm gigabytes). Resultado ambíguo pede escolha, não adivinha.
+- **Credenciais:** do próprio usuário (conta do ScreenScraper, chave do TheGamesDB), guardadas no armazenamento de segredos do sistema, nunca em texto puro na configuração (o ES-DE guarda a senha em claro, `USERGUIDE.md` do ES-DE). O ScreenScraper também exige credencial de desenvolvedor do aplicativo (hipótese, a conferir na documentação da API).
+- **Limites:** respeitar cota e número de threads de cada serviço; cancelar e retomar; sem rede, a ação diz que não há rede e não toca em nada.
+- **A decidir antes do desenho:** termos de uso de cada serviço para um emulador, registro do Vibeden como aplicativo no ScreenScraper, e se a primeira forma é uma ferramenta de linha de comando (que agentes também usam) antes da tela.
+
 ### Futuro: vídeo e efeitos sobre mídia (aberto, sem pedido; usuário, 2026-11-19)
 
 Fora da v1. Lugar: depois da entrega 4 (provedor de mídia da seção 10), como formato 1.1. Rascunho do planejador, ainda sem revisão.
