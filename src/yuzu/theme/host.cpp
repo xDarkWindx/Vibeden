@@ -3,6 +3,7 @@
 
 #include "yuzu/theme/host.h"
 
+#include <set>
 #include <string>
 #include <type_traits>
 
@@ -137,6 +138,12 @@ private:
         }
     }
 
+    void NoteUnbound(const std::string& id) {
+        if (!commands.IsBound(id)) {
+            unbound.insert(id);
+        }
+    }
+
     QWidget* BuildActions(const Node& node, const std::string& path, Kind parent) {
         const bool vertical = parent == Kind::Column;
         auto* holder = new QWidget;
@@ -152,6 +159,7 @@ private:
                     delete holder;
                     Fail(path, "Unknown command " + id);
                 }
+                NoteUnbound(id);
                 menu->addAction(action);
             }
             button->setMenu(menu);
@@ -167,6 +175,7 @@ private:
                 delete holder;
                 Fail(path, "Unknown command " + id);
             }
+            NoteUnbound(id);
             auto* button = new QToolButton(holder);
             button->setDefaultAction(action);
             if (node.presentation == Presentation::IconButtons) {
@@ -192,6 +201,20 @@ private:
     CommandRegistry& commands;
     BuiltLayer& out;
     const IconMap& icons;
+    std::set<std::string> unbound;
+
+public:
+    // One note per layer naming the commands that have no operation and are shown disabled.
+    void FinishNotes() {
+        if (unbound.empty()) {
+            return;
+        }
+        std::string line = "commands without an operation are shown disabled:";
+        for (const auto& id : unbound) {
+            line += " " + id;
+        }
+        out.notes.push_back(std::move(line));
+    }
 };
 
 } // namespace
@@ -202,6 +225,7 @@ std::variant<BuiltLayer, BuildProblem> BuildHost(const Node& root, std::string_v
     Builder builder(commands, result, icons);
     try {
         result.root = builder.Build(root, std::string(base_path), Kind::Column);
+        builder.FinishNotes();
     } catch (BuildProblem& problem) {
         return std::move(problem);
     }

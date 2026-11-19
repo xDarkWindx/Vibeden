@@ -218,7 +218,10 @@ void ExerciseBuildHost() {
     auto layer = BuildOrDie(*DesktopTheme::ResolveLayout(*manifest.ui, "", 800), "$.ui.layout", registry);
     std::unique_ptr<QWidget> root(layer.root);
     CHECK(layer.library_slot && layer.library_slot->objectName() == QStringLiteral("host"));
-    CHECK(!layer.collection_slot && !layer.search_slot && layer.notes.empty());
+    CHECK(!layer.collection_slot && !layer.search_slot);
+    // `sort-title` has no operation: one note for the layer, however many nodes use it.
+    CHECK(layer.notes.size() == 1 && layer.notes[0].find("sort-title") != std::string::npos &&
+          layer.notes[0].find("play") == std::string::npos);
 
     auto* column = qobject_cast<QBoxLayout*>(root->layout());
     CHECK(column && column->direction() == QBoxLayout::TopToBottom && column->spacing() == 7);
