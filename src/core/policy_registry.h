@@ -147,9 +147,10 @@ inline constexpr std::array<Machine::Mode, 2> kComputeWriteOrderModes{{
     {"legacy", "compat", ""},
 }};
 // docs/speed-round.md V1.2: when the front waits for the host GPU on an unmet native semaphore acquire. "force" (the
-// default, as before V1) forces the fences at every unmet acquire; "idle" releases them without forcing at the acquire
+// default until 2026-11-19, as before V1) forces the fences at every unmet acquire; "idle" releases them without forcing at the acquire
 // and forces them once per suspension, when the front has nothing else from the guest to process
-// (video_core/engines/native_acquire_fences.h). "idle" is not the default because it breaks the image: the forced wait
+// (video_core/engines/native_acquire_fences.h). "quiet" is the default on the dev since draw-path-plan.md 30.7 (round
+// 71204fc); force stays selectable. "idle" is not the default because it breaks the image: the forced wait
 // also delivered to the guest the downloads of GPU buffers that it reads, and without it they arrive late (Ocarina: the
 // brightness of the screen varies; V1.5 of docs/speed-round.md, measured on Windows on 2026-11-14). It stays
 // selectable as an option. "quiet" (V9.1) skips the forced wait only when the fence manager has nothing to deliver
@@ -162,8 +163,8 @@ inline constexpr std::array<Machine::Mode, 3> kNativeAcquireFencesModes{{
      "selectable"},
     {"force", "compat", ""},
     {"quiet", "experimental",
-     "mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to deliver); A/B "
-     "against force owed"},
+     "new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to "
+     "deliver); A/B against force owed before main"},
 }};
 // docs/speed-round.md V3.1 item 4: who keeps the cache of built pipelines on Vulkan (our port of Frizti/Fritchii 70b39fe1).
 // "auto" (the default) is "driver" on the drivers that keep a disk cache of built pipelines of their own (the NVIDIA and
@@ -387,7 +388,7 @@ inline constexpr std::array<Machine::Mode, 4> kRenderThreadModes{{
                            "the stream counted; A/B against off owed"},
 }};
 // docs/draw-path-plan.md 27 (C-3, relaxed) and video_core/engines/acquire_answer.h: how the split's front answers a native
-// semaphore acquire. "drain" (the exact one) drains the back before reading the word, as before; "noted" (relaxed,
+// semaphore acquire. "noted" is the default on the dev since draw-path-plan.md 30.7 (round 71204fc); "drain" (the exact one, selectable) drains the back before reading the word, as before; "noted" (relaxed,
 // declared; the Lichii's rule, xLichx build-341 9c9a1dfa) answers a gequal acquire without the drain from the last
 // release the front sent to the word, or from the word in memory, and lets a busy poll of a suspended acquire drain at
 // most once per 1 ms; "verify" behaves as drain and counts where noted would have answered otherwise. The modes keep their
@@ -395,20 +396,23 @@ inline constexpr std::array<Machine::Mode, 4> kRenderThreadModes{{
 inline constexpr std::array<Machine::Mode, 3> kAcquireAnswerModes{{
     {"drain", "compat", ""},
     {"noted", "experimental",
-     "relaxed, declared: a gequal acquire is answered from the last release sent to its word or from memory, without "
-     "the drain; a busy poll drains at most once per 1 ms; counted; A/B against drain owed"},
+     "new default, relaxed, declared: a gequal acquire is answered from the last release sent to its word or from "
+     "memory, without the drain; a busy poll drains at most once per 1 ms; counted; A/B against drain owed before "
+     "main"},
     {"verify", "experimental",
      "experiment: as drain, and what noted would answer is checked against the drained word; late, unlanded and wrong "
      "answers are counted and logged"},
 }};
-// video_core/ring_publish.h: when the split's front publishes its ring words to the back. "batch" (the exact former
-// behaviour) every publish_every words (8 after a drain, up to 256) and at the explicit publishes; "back-idle" also once
+// video_core/ring_publish.h: when the split's front publishes its ring words to the back. "back-idle" is the default on
+// the dev since draw-path-plan.md 30.7 (round 71204fc). "batch" (the exact former
+// behaviour, selectable) every publish_every words (8 after a drain, up to 256) and at the explicit publishes; "back-idle" also once
 // 8 words are held while the back waits at the last published position (the references' rule, xLichx build-341
 // 9c9a1dfa and xFritchx c36d853). Only when to publish moves; what is published and the wake-up protocol do not. The
 // modes keep their indices (batch 0, back-idle 1). Read once by the split at a start. No alias.
 inline constexpr std::array<Machine::Mode, 2> kFrontPublishModes{{
     {"batch", "compat", ""},
-    {"back-idle", "experimental", "experiment: publish once 8 words are held while the back waits for them; A/B against batch owed"},
+    {"back-idle", "experimental",
+     "new default: publish once 8 words are held while the back waits for them; A/B against batch owed before main"},
 }};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
@@ -441,7 +445,7 @@ inline constexpr std::array<Machine::Entry, 32> kEntries{{
     {"front_instance_loop", kFrontInstanceLoopModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"buffer_table_depth_compare", kBufferTableDepthCompareModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"compute_write_order", kComputeWriteOrderModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"native_acquire_fences", kNativeAcquireFencesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"native_acquire_fences", kNativeAcquireFencesModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
     {"vk_pipeline_cache", kVkPipelineCacheModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"gpu_written_lists", kGpuWrittenListsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"held_write_answer", kHeldWriteAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
@@ -458,8 +462,8 @@ inline constexpr std::array<Machine::Entry, 32> kEntries{{
     {"macro_on_back", kMacroOnBackModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"buffer_commands", kBufferCommandsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"render_thread", kRenderThreadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"acquire_answer", kAcquireAnswerModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"front_publish", kFrontPublishModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"acquire_answer", kAcquireAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"front_publish", kFrontPublishModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).

@@ -119,18 +119,18 @@ MUTATIONS = [
     ("compute-order-barrier-classified-compat", REGISTRY, r'\{"barrier", "experimental", "new default; A/B against legacy owed before main"\}', '{"barrier", "compat", "new default; A/B against legacy owed before main"}'),
     ("compute-order-note-missing", REGISTRY, r'\{"barrier", "experimental", "new default; A/B against legacy owed before main"\}', '{"barrier", "experimental", ""}'),
     # native_acquire_fences (docs/speed-round.md V1.2), the registry entry.
-    ("acquire-fences-default-idle", REGISTRY, r'kNativeAcquireFencesModes, 1,', 'kNativeAcquireFencesModes, 0,'),
+    ("acquire-fences-default-idle", REGISTRY, r'kNativeAcquireFencesModes, 2,', 'kNativeAcquireFencesModes, 0,'),
     ("acquire-fences-projection-idle-is-quiet", REGISTRY, r'resolution\.selected\[13\]\.mode == 0   \? NativeAcquireFences::Idle', 'resolution.selected[13].mode == 2   ? NativeAcquireFences::Idle'),
     ("acquire-fences-projection-reads-compute-order", REGISTRY, r'resolution\.selected\[13\]\.mode == 1 \? NativeAcquireFences::Force', 'resolution.selected[12].mode == 1 ? NativeAcquireFences::Force'),
     # V9.1: the mode quiet.
-    ("acquire-fences-default-quiet", REGISTRY, r'kNativeAcquireFencesModes, 1,', 'kNativeAcquireFencesModes, 2,'),
+    ("acquire-fences-default-force", REGISTRY, r'kNativeAcquireFencesModes, 2,', 'kNativeAcquireFencesModes, 1,'),
     ("acquire-fences-projection-quiet-is-force", REGISTRY, r': NativeAcquireFences::Quiet;', ': NativeAcquireFences::Force;'),
     ("acquire-fences-quiet-classified-compat", REGISTRY, r'\{"quiet", "experimental",', '{"quiet", "compat",'),
-    ("acquire-fences-quiet-note-missing", REGISTRY, r'"mitigation: no forced fence wait at an unmet acquire when no fence work is pending \(nothing to deliver\); A/B "\n     "against force owed"', '""'),
+    ("acquire-fences-quiet-note-missing", REGISTRY, r'"new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending \(nothing to "\n     "deliver\); A/B against force owed before main"', '""'),
     # The order of the modes is their meaning (the projection reads indices): quiet moved before force.
     ("acquire-fences-quiet-before-force", REGISTRY,
-     r'    \{"force", "compat", ""\},\n    \{"quiet", "experimental",\n     "mitigation: no forced fence wait at an unmet acquire when no fence work is pending \(nothing to deliver\); A/B "\n     "against force owed"\},\n',
-     '    {"quiet", "experimental",\n     "mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to deliver); A/B "\n     "against force owed"},\n    {"force", "compat", ""},\n'),
+     r'    \{"force", "compat", ""\},\n    \{"quiet", "experimental",\n     "new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending \(nothing to "\n     "deliver\); A/B against force owed before main"\},\n',
+     '    {"quiet", "experimental",\n     "new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to "\n     "deliver); A/B against force owed before main"},\n    {"force", "compat", ""},\n'),
     ("acquire-fences-idle-classified-compat", REGISTRY, r'\{"idle", "experimental",\n     "breaks the image', '{"idle", "compat",\n     "breaks the image'),
     ("acquire-fences-note-missing", REGISTRY, r'"breaks the image: data the guest reads from GPU buffers arrives late \(Ocarina: the brightness varies\); kept "\n     "selectable"', '""'),
     # vk_pipeline_cache (docs/speed-round.md V3.1 item 4), the registry entry.
@@ -275,12 +275,12 @@ MUTATIONS = [
     ("rth-lent-classified-compat", REGISTRY, r'\{"lent", "experimental",', '{"lent", "compat",'),
     ("rth-verify-note-missing", REGISTRY, r'"experiment: as lent, and the owner checks of the hand-off run; violations are counted "\n\s*"and logged"', '""'),
     # front_publish (video_core/ring_publish.h), the registry entry and the projection.
-    ("fpu-default-back-idle", REGISTRY, r'kFrontPublishModes, 0,', 'kFrontPublishModes, 1,'),
+    ("fpu-default-batch", REGISTRY, r'kFrontPublishModes, 1,', 'kFrontPublishModes, 0,'),
     ("fpu-projection-reads-acquire-answer", REGISTRY, r'resolution\.selected\[31\]\.mode == 1 \? FrontPublish::BackIdle', 'resolution.selected[30].mode == 1 ? FrontPublish::BackIdle'),
     ("fpu-back-idle-classified-compat", REGISTRY, r'\{"back-idle", "experimental",', '{"back-idle", "compat",'),
-    ("fpu-note-missing", REGISTRY, r'"experiment: publish once 8 words are held while the back waits for them; A/B against batch owed"', '""'),
+    ("fpu-note-missing", REGISTRY, r'"new default: publish once 8 words are held while the back waits for them; A/B against batch owed before main"', '""'),
     # acquire_answer (docs/draw-path-plan.md 27, C-3 relaxed), the registry entry and the projection.
-    ("aan-default-noted", REGISTRY, r'kAcquireAnswerModes, 0,', 'kAcquireAnswerModes, 1,'),
+    ("aan-default-drain", REGISTRY, r'kAcquireAnswerModes, 1,', 'kAcquireAnswerModes, 0,'),
     ("aan-projection-verify-as-noted", REGISTRY, r'resolution\.selected\[30\]\.mode == 2 \? AcquireAnswer::Verify', 'resolution.selected[30].mode == 2 ? AcquireAnswer::Noted'),
     ("aan-projection-reads-render-thread", REGISTRY, r'resolution\.selected\[30\]\.mode == 1   \? AcquireAnswer::Noted', 'resolution.selected[29].mode == 1   ? AcquireAnswer::Noted'),
     ("aan-noted-classified-compat", REGISTRY, r'\{"noted", "experimental",', '{"noted", "compat",'),

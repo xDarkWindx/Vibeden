@@ -67,11 +67,19 @@ const std::string held_answer_text =
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
-// The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (drain) is the last on every line.
-// The thirty-second (video_core/ring_publish.h, front_publish) at its default (batch) is the last on every line.
-const std::string front_publish_default = ", front_publish=batch (origin: default; compat; boundary: process)";
+// The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
+// before the last on every line.
+// The thirty-second (video_core/ring_publish.h, front_publish) at its default (back-idle, flipped by 30.7) is the last.
+const std::string front_publish_idle_text =
+    "experimental: new default: publish once 8 words are held while the back waits for them; A/B against batch owed "
+    "before main; boundary: process)";
+const std::string front_publish_default = ", front_publish=back-idle (origin: default; " + front_publish_idle_text;
+const std::string acquire_answer_noted_text =
+    "experimental: new default, relaxed, declared: a gequal acquire is answered from the last release sent to its word "
+    "or from memory, without the drain; a busy poll drains at most once per 1 ms; counted; A/B against drain owed "
+    "before main; boundary: process)";
 const std::string acquire_answer_default =
-    ", acquire_answer=drain (origin: default; compat; boundary: process)" + front_publish_default;
+    ", acquire_answer=noted (origin: default; " + acquire_answer_noted_text + front_publish_default;
 // The thirtieth (docs/draw-path-plan.md 29, PD-2 E2, render_thread) at its default (off) comes before it.
 const std::string render_thread_default =
     ", render_thread=off (origin: default; compat; boundary: process)" + acquire_answer_default;
@@ -138,16 +146,17 @@ const std::string gpu_lists_default =
     ", gpu_written_lists=cut (origin: default; " + gpu_lists_text + held_answer_default + macro_reads_default + guest_import_default;
 const std::string pipeline_cache_default =
     ", vk_pipeline_cache=auto (origin: default; " + pipeline_cache_text + gpu_lists_default;
-// The fourteenth (docs/speed-round.md V1.2, native_acquire_fences) at its default (force, V1.5) comes before it.
+// The fourteenth (docs/speed-round.md V1.2, native_acquire_fences) at its default (quiet since 30.7; force from V1.5) comes before it.
 const std::string acquire_fences_text =
     "experimental: breaks the image: data the guest reads from GPU buffers arrives late (Ocarina: the brightness varies); "
     "kept selectable; boundary: process)";
 // V9.1: the mode quiet.
 const std::string acquire_fences_quiet_text =
-    "experimental: mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to "
-    "deliver); A/B against force owed; boundary: process)";
+    "experimental: new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending "
+    "(nothing to deliver); A/B against force owed before main; boundary: process)";
+// The default since draw-path-plan.md 30.7 (round 71204fc), as it is said in the effective line.
 const std::string acquire_fences_default =
-    ", native_acquire_fences=force (origin: default; compat; boundary: process)" + pipeline_cache_default;
+    ", native_acquire_fences=quiet (origin: default; " + acquire_fences_quiet_text + pipeline_cache_default;
 // The thirteenth (S16.44, compute_write_order) at its default comes before it.
 const std::string compute_order_text = "experimental: new default; A/B against legacy owed before main; boundary: process)";
 const std::string compute_order_default =
@@ -1050,7 +1059,7 @@ TEST_CASE("policy compute_write_order: barrier by default, legacy selectable, sa
         CHECK(s.alias_copy_upload_skip);
         CHECK(s.front_instance_loop);
         CHECK_FALSE(s.buffer_table_depth_compare_null);
-        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Force);
+        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Quiet);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", compute_write_order=legacy (origin: EDEN_POLICY; compat; boundary: process)" +
@@ -1082,11 +1091,11 @@ TEST_CASE("policy compute_write_order: barrier by default, legacy selectable, sa
     CHECK(P::kEntries[12].parse_alias == nullptr);
 }
 
-TEST_CASE("policy native_acquire_fences: force by default, idle and quiet selectable, said in the effective line; no "
+TEST_CASE("policy native_acquire_fences: quiet by default (30.7), idle and force selectable, said in the effective line; no "
           "alias",
           "[policy-pure]") {
     // docs/speed-round.md V1.2: when the front waits for the host GPU on an unmet native semaphore acquire.
-    CHECK(Resolve().native_acquire_fences == P::NativeAcquireFences::Force);
+    CHECK(Resolve().native_acquire_fences == P::NativeAcquireFences::Quiet);
     CHECK(Resolve().resolution.selected[13].origin == M::Origin::Default);
     {
         const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=idle"}});
@@ -1139,7 +1148,7 @@ TEST_CASE("policy native_acquire_fences: force by default, idle and quiet select
         CHECK(P::kEntries[13].modes[0].name == "idle");
         CHECK(P::kEntries[13].modes[1].name == "force");
         CHECK(P::kEntries[13].modes[2].name == "quiet");
-        CHECK(P::kEntries[13].default_mode == 1);
+        CHECK(P::kEntries[13].default_mode == 2);
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "compute_write_order=legacy,native_acquire_fences=quiet"}});
@@ -1156,7 +1165,7 @@ TEST_CASE("policy native_acquire_fences: force by default, idle and quiet select
                             "native_acquire_fences=quiet,native_acquire_fences=force"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Force);
+        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Quiet);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -1188,10 +1197,10 @@ TEST_CASE("policy vk_pipeline_cache: auto by default, driver and app selectable,
         CHECK(s.front_instance_loop);
         CHECK_FALSE(s.buffer_table_depth_compare_null);
         CHECK(s.compute_write_order_barrier);
-        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Force);
+        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Quiet);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", native_acquire_fences=force (origin: default; compat; boundary: process)"
+        CHECK(lines[0].text.ends_with(", native_acquire_fences=quiet (origin: default; " + acquire_fences_quiet_text +
                                       ", vk_pipeline_cache=app (origin: EDEN_POLICY; compat; boundary: process)" +
                                       gpu_lists_default));
     }
@@ -1246,7 +1255,7 @@ TEST_CASE("policy gpu_written_lists: cut by default, off selectable, said in the
         // The others keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
         CHECK(s.held_write_merge);
-        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Force);
+        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Quiet);
         CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::Auto);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
@@ -1301,7 +1310,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
         CHECK(s.resolution.selected[16].origin == M::Origin::Policy);
         // The others keep their defaults.
         CHECK(s.gpu_written_lists_cut);
-        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Force);
+        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Quiet);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", held_write_answer=mirror (origin: EDEN_POLICY; " + held_answer_text +
@@ -2092,17 +2101,15 @@ TEST_CASE("policy render_thread: off by default, lent and verify selectable, sai
     CHECK(P::kEntries[29].parse_alias == nullptr);
 }
 
-TEST_CASE("policy acquire_answer: drain by default, noted and verify selectable, said in the effective line; no alias",
+TEST_CASE("policy acquire_answer: noted by default (30.7), drain and verify selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    // docs/draw-path-plan.md 27 (C-3 relaxed): drain is the exact answer (the back drained before the word is read);
-    // noted is the declared relaxation; verify behaves as drain and counts what noted would have answered.
-    CHECK(Resolve().acquire_answer == P::AcquireAnswer::Drain);
+    // docs/draw-path-plan.md 27 (C-3 relaxed) and 30.7: noted is the declared relaxation and the default on the dev;
+    // drain is the exact answer (the back drained before the word is read), selectable; verify behaves as drain and
+    // counts what noted would have answered.
+    CHECK(Resolve().acquire_answer == P::AcquireAnswer::Noted);
     CHECK(Resolve().resolution.selected[30].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[30].mode == 0);
-    const std::string noted_text =
-        "experimental: relaxed, declared: a gequal acquire is answered from the last release sent to its word or from "
-        "memory, without the drain; a busy poll drains at most once per 1 ms; counted; A/B against drain owed; "
-        "boundary: process)";
+    CHECK(Resolve().resolution.selected[30].mode == 1);
+    const std::string& noted_text = acquire_answer_noted_text;
     const std::string verify_text =
         "experimental: experiment: as drain, and what noted would answer is checked against the drained word; late, "
         "unlanded and wrong answers are counted and logged; boundary: process)";
@@ -2133,9 +2140,10 @@ TEST_CASE("policy acquire_answer: drain by default, noted and verify selectable,
             before + ", acquire_answer=drain (origin: EDEN_POLICY; compat; boundary: process)" + front_publish_default));
     }
     // Another entry's mode does not move this one, nor this one another; the old name stays an unknown policy.
-    CHECK(Resolve({{"EDEN_POLICY", "render_thread=lent"}}).acquire_answer == P::AcquireAnswer::Drain);
+    CHECK(Resolve({{"EDEN_POLICY", "render_thread=lent"}}).acquire_answer == P::AcquireAnswer::Noted);
+    CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=drain"}}).front_publish == P::FrontPublish::BackIdle);
     CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=noted"}}).render_thread == P::RenderThread::Off);
-    CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=noted"}}).native_acquire_fences == P::NativeAcquireFences::Force);
+    CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=noted"}}).native_acquire_fences == P::NativeAcquireFences::Quiet);
     {
         const auto s = Resolve({{"EDEN_POLICY", "acquire_answer=noted,native_acquire_fences=quiet"}});
         CHECK(s.acquire_answer == P::AcquireAnswer::Noted);
@@ -2146,8 +2154,8 @@ TEST_CASE("policy acquire_answer: drain by default, noted and verify selectable,
                             "acquire_answer=noted,acquire_answer=verify", "native_acquire_answer=noted"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (drain), with an error.
-        CHECK(s.acquire_answer == P::AcquireAnswer::Drain);
+        // An invalid value keeps the default (noted), with an error.
+        CHECK(s.acquire_answer == P::AcquireAnswer::Noted);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2159,20 +2167,20 @@ TEST_CASE("policy acquire_answer: drain by default, noted and verify selectable,
     CHECK(P::kEntries[30].modes[0].classification == "compat");
     CHECK(P::kEntries[30].modes[1].classification == "experimental");
     CHECK(P::kEntries[30].modes[2].classification == "experimental");
-    CHECK(P::kEntries[30].default_mode == 0);
+    CHECK(P::kEntries[30].default_mode == 1);
     CHECK(P::kEntries[30].alias.empty());
     CHECK(P::kEntries[30].parse_alias == nullptr);
 }
 
-TEST_CASE("policy front_publish: batch by default, back-idle selectable, said in the effective line; no alias",
+TEST_CASE("policy front_publish: back-idle by default (30.7), batch selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    // video_core/ring_publish.h: batch is the former behaviour; back-idle also publishes 8 words to a back that waits.
-    CHECK(Resolve().front_publish == P::FrontPublish::Batch);
+    // video_core/ring_publish.h and 30.7: back-idle (the default on the dev) also publishes 8 words to a back that
+    // waits; batch is the former behaviour, selectable.
+    CHECK(Resolve().front_publish == P::FrontPublish::BackIdle);
     CHECK(Resolve().resolution.selected[31].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[31].mode == 0);
-    const std::string idle_text = "experimental: experiment: publish once 8 words are held while the back waits for "
-                                  "them; A/B against batch owed; boundary: process)";
-    const std::string before = ", acquire_answer=drain (origin: default; compat; boundary: process)";
+    CHECK(Resolve().resolution.selected[31].mode == 1);
+    const std::string& idle_text = front_publish_idle_text;
+    const std::string before = ", acquire_answer=noted (origin: default; " + acquire_answer_noted_text;
     {
         const auto s = Resolve({{"EDEN_POLICY", "front_publish=back-idle"}});
         CHECK(s.front_publish == P::FrontPublish::BackIdle);
@@ -2191,14 +2199,14 @@ TEST_CASE("policy front_publish: batch by default, back-idle selectable, said in
             before + ", front_publish=batch (origin: EDEN_POLICY; compat; boundary: process)"));
     }
     // Another entry's mode does not move this one, nor this one another.
-    CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=noted"}}).front_publish == P::FrontPublish::Batch);
-    CHECK(Resolve({{"EDEN_POLICY", "front_publish=back-idle"}}).acquire_answer == P::AcquireAnswer::Drain);
+    CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=drain"}}).front_publish == P::FrontPublish::BackIdle);
+    CHECK(Resolve({{"EDEN_POLICY", "front_publish=batch"}}).acquire_answer == P::AcquireAnswer::Noted);
     for (const char* raw : {"front_publish=Back-idle", "front_publish=", "front_publish=idle", "front_publish=1",
                             "front_publish=batch,front_publish=back-idle"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (batch), with an error.
-        CHECK(s.front_publish == P::FrontPublish::Batch);
+        // An invalid value keeps the default (back-idle), with an error.
+        CHECK(s.front_publish == P::FrontPublish::BackIdle);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2208,7 +2216,7 @@ TEST_CASE("policy front_publish: batch by default, back-idle selectable, said in
     CHECK(P::kEntries[31].modes[1].name == "back-idle");
     CHECK(P::kEntries[31].modes[0].classification == "compat");
     CHECK(P::kEntries[31].modes[1].classification == "experimental");
-    CHECK(P::kEntries[31].default_mode == 0);
+    CHECK(P::kEntries[31].default_mode == 1);
     CHECK(P::kEntries[31].alias.empty());
     CHECK(P::kEntries[31].parse_alias == nullptr);
 }
