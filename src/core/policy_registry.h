@@ -431,10 +431,20 @@ inline constexpr std::array<Machine::Mode, 2> kGpuThreadPlacementModes{{
      "experiment: the GPU threads get a physical core each and the guest cores keep off them (Windows); A/B against "
      "off owed"},
 }};
+// capture_compat (docs/measurement.md 5): diagnostic mode for NVIDIA Nsight Graphics / RenderDoc capture. "off" (the
+// default) changes nothing; "on" disables fastmem, descriptor_buffer, aftermath, validation, async_presentation,
+// async_shaders, vk_pipeline_cache, render_thread, draw_sides=parallel and gpu_thread_placement=pin. Read at startup;
+// zero cost when off. No alias.
+inline constexpr std::array<Machine::Mode, 2> kCaptureCompatModes{{
+    {"off", "compat", ""},
+    {"on", "experimental",
+     "diagnostic: disables fastmem, descriptor_buffer, aftermath, validation, async_presentation, async_shaders, "
+     "vk_pipeline_cache, render_thread, draw_sides=parallel and gpu_thread_placement=pin for capture"},
+}};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 33> kEntries{{
+inline constexpr std::array<Machine::Entry, 34> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -482,6 +492,7 @@ inline constexpr std::array<Machine::Entry, 33> kEntries{{
     {"acquire_answer", kAcquireAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"front_publish", kFrontPublishModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"gpu_thread_placement", kGpuThreadPlacementModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"capture_compat", kCaptureCompatModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -577,6 +588,8 @@ struct Snapshot {
     bool gpu_thread_placement_pin;
     /// guest_counter_read (docs/draw-path-plan.md 34, JIT-CLOCK): true for "inline" only.
     bool guest_counter_inline;
+    /// capture_compat (docs/measurement.md 5): true for "on", false for "off".
+    bool capture_compat;
 };
 
 template <class Reader>
@@ -635,11 +648,13 @@ Snapshot Resolve(Reader&& reader) {
     const bool guest_counter_inline = resolution.selected[21].mode == 2;
     const bool quiet_invalidations_on = resolution.selected[22].mode == 0;
     const bool ring_shortcuts_on = resolution.selected[23].mode == 0;
+    const bool capture_compat = resolution.selected[33].mode == 1;
     // render_thread=on (E4) needs the split draw and the staged buffer side; it is refused with parallel (rasterizer).
-    const bool render_thread_on = resolution.selected[29].mode == 3;
+    // capture_compat=on forces render_thread=Off, draw_sides_parallel=false and gpu_thread_placement_pin=false.
+    const bool render_thread_on = !capture_compat && resolution.selected[29].mode == 3;
     const bool draw_sides_split =
         resolution.selected[24].mode == 1 || resolution.selected[24].mode == 2 || render_thread_on;
-    const bool draw_sides_parallel = resolution.selected[24].mode == 2;
+    const bool draw_sides_parallel = !capture_compat && resolution.selected[24].mode == 2;
     const GpuListReads gpu_list_reads = resolution.selected[25].mode == 0   ? GpuListReads::Entry
                                         : resolution.selected[25].mode == 1 ? GpuListReads::Cut
                                         : resolution.selected[25].mode == 2 ? GpuListReads::Verify
@@ -652,22 +667,23 @@ Snapshot Resolve(Reader&& reader) {
                                            : resolution.selected[28].mode == 2 ? BufferCommands::Verify
                                            : render_thread_on                  ? BufferCommands::Staged
                                                                                : BufferCommands::Direct;
-    const RenderThread render_thread = resolution.selected[29].mode == 1   ? RenderThread::Lent
-                                       : resolution.selected[29].mode == 2 ? RenderThread::Verify
-                                       : resolution.selected[29].mode == 3 ? RenderThread::On
-                                                                           : RenderThread::Off;
+    const RenderThread render_thread = capture_compat                       ? RenderThread::Off
+                                       : resolution.selected[29].mode == 1  ? RenderThread::Lent
+                                       : resolution.selected[29].mode == 2  ? RenderThread::Verify
+                                       : resolution.selected[29].mode == 3  ? RenderThread::On
+                                                                            : RenderThread::Off;
     const AcquireAnswer acquire_answer = resolution.selected[30].mode == 1   ? AcquireAnswer::Noted
                                          : resolution.selected[30].mode == 2 ? AcquireAnswer::Verify
                                                                              : AcquireAnswer::Drain;
     const FrontPublish front_publish = resolution.selected[31].mode == 1 ? FrontPublish::BackIdle : FrontPublish::Batch;
-    const bool gpu_thread_placement_pin = resolution.selected[32].mode == 1;
+    const bool gpu_thread_placement_pin = !capture_compat && resolution.selected[32].mode == 1;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
             ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
-            guest_counter_inline};
+            guest_counter_inline, capture_compat};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

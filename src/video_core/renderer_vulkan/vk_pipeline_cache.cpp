@@ -446,11 +446,13 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
       descriptor_buffer_ring{descriptor_buffer_ring_},
       render_pass_cache{render_pass_cache_}, buffer_cache{buffer_cache_},
       texture_cache{texture_cache_}, shader_notify{shader_notify_},
-      use_asynchronous_shaders{Settings::values.use_asynchronous_shaders.GetValue()},
+      use_asynchronous_shaders{!Core::Policy::Session().capture_compat &&
+                               Settings::values.use_asynchronous_shaders.GetValue()},
       // docs/speed-round.md V3.1 item 4 (policy vk_pipeline_cache; our port of Frizti/Fritchii 70b39fe1): "app" keeps
       // what this line was before (the setting alone); "driver", and "auto" on the NVIDIA and AMD proprietary drivers,
       // leave the cache of built pipelines to the driver: no VkPipelineCache is created, loaded or saved.
       use_vulkan_pipeline_cache{
+          !Core::Policy::Session().capture_compat &&
           PipelineCacheOwner::Decide(PipelineCacheOwner::FromPolicy(Core::Policy::Session().vk_pipeline_cache),
                                      static_cast<u32>(device_.GetDriverID()),
                                      Settings::values.use_vulkan_driver_pipeline_cache.GetValue())

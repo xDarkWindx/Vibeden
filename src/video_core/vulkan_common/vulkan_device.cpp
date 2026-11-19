@@ -486,7 +486,15 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     const void* first_next = &features2;
 
     VkDeviceDiagnosticsConfigCreateInfoNV diagnostics_nv{};
-    const bool use_diagnostics_nv = Settings::values.enable_nsight_aftermath && extensions.device_diagnostics_config;
+    const bool capture_compat = Core::Policy::Session().capture_compat;
+    if (capture_compat) {
+        LOG_INFO(Render_Vulkan,
+                 "[Policy] capture_compat=on: disabled fastmem, descriptor_buffer, aftermath, validation, "
+                 "async_presentation, async_shaders, vk_pipeline_cache, render_thread, draw_sides=parallel, "
+                 "gpu_thread_placement=pin");
+    }
+    const bool use_diagnostics_nv =
+        !capture_compat && Settings::values.enable_nsight_aftermath && extensions.device_diagnostics_config;
     if (use_diagnostics_nv) {
         nsight_aftermath_tracker = std::make_unique<NsightAftermathTracker>();
 
@@ -722,6 +730,10 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
         descriptor_indexing.runtimeDescriptorArray = false;
     }
 
+    if (capture_compat && extensions.descriptor_buffer) {
+        RemoveExtensionFeature(extensions.descriptor_buffer, features.descriptor_buffer,
+                               VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);
+    }
     // VK_EXT_descriptor_buffer requires VK_KHR_buffer_device_address
     if (extensions.descriptor_buffer && !features.buffer_device_address.bufferDeviceAddress) {
         LOG_WARNING(Render_Vulkan, "Descriptor buffer needs buffer device address, disabling.");

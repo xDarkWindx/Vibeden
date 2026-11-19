@@ -292,6 +292,14 @@ MUTATIONS = [
     ("fpu-projection-reads-acquire-answer", REGISTRY, r'resolution\.selected\[31\]\.mode == 1 \? FrontPublish::BackIdle', 'resolution.selected[30].mode == 1 ? FrontPublish::BackIdle'),
     ("fpu-back-idle-classified-compat", REGISTRY, r'\{"back-idle", "experimental",', '{"back-idle", "compat",'),
     ("fpu-note-missing", REGISTRY, r'"new default: publish once 8 words are held while the back waits for them; A/B against batch owed before main"', '""'),
+    # capture_compat (docs/measurement.md 5), the registry entry, projection and Snapshot overrides.
+    ("cc-default-on", REGISTRY, r'kCaptureCompatModes, 0,', 'kCaptureCompatModes, 1,'),
+    ("cc-projection-always-off", REGISTRY, r'const bool capture_compat = resolution\.selected\[33\]\.mode == 1;', 'const bool capture_compat = false;'),
+    ("cc-keeps-render-thread", REGISTRY, r'const RenderThread render_thread = capture_compat                       \? RenderThread::Off', 'const RenderThread render_thread = false                                ? RenderThread::Off'),
+    ("cc-keeps-render-thread-on", REGISTRY, r'const bool render_thread_on = !capture_compat && resolution\.selected\[29\]\.mode == 3;', 'const bool render_thread_on = resolution.selected[29].mode == 3;'),
+    ("cc-keeps-draw-sides-parallel", REGISTRY, r'const bool draw_sides_parallel = !capture_compat && resolution\.selected\[24\]\.mode == 2;', 'const bool draw_sides_parallel = resolution.selected[24].mode == 2;'),
+    ("cc-keeps-gpu-thread-pin", REGISTRY, r'const bool gpu_thread_placement_pin = !capture_compat && resolution\.selected\[32\]\.mode == 1;', 'const bool gpu_thread_placement_pin = resolution.selected[32].mode == 1;'),
+    ("cc-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "diagnostic: disables fastmem,', '{"on", "compat",\n     "diagnostic: disables fastmem,'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-pin", REGISTRY, r'kGpuThreadPlacementModes, 0,', 'kGpuThreadPlacementModes, 1,'),
     ("gtp-projection-reads-front-publish", REGISTRY, r'resolution\.selected\[32\]\.mode == 1;', 'resolution.selected[31].mode == 1;'),

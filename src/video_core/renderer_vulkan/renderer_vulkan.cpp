@@ -21,6 +21,7 @@
 #include "common/settings.h"
 #include "core/core_timing.h"
 #include "core/frontend/graphics_context.h"
+#include "core/policy_registry.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/capture.h"
 #include "video_core/frame_stats_session.h"
@@ -139,10 +140,12 @@ try
                             dld,
                             VK_API_VERSION_1_1,
                             render_window.GetWindowInfo().type,
-                            Settings::values.renderer_debug.GetValue()))
+                            !Core::Policy::Session().capture_compat &&
+                                Settings::values.renderer_debug.GetValue()))
     // Create debug messenger if debug is enabled
-    , debug_messenger(Settings::values.renderer_debug ? CreateDebugUtilsCallback(instance)
-                                                    : vk::DebugUtilsMessenger{})
+    , debug_messenger(!Core::Policy::Session().capture_compat && Settings::values.renderer_debug
+                          ? CreateDebugUtilsCallback(instance)
+                          : vk::DebugUtilsMessenger{})
     // Create surface
     , surface(CreateSurface(instance, render_window.GetWindowInfo()))
     , device(CreateDevice(instance, dld, *surface))

@@ -69,8 +69,11 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The thirty-third (docs/draw-path-plan.md 34, gpu_thread_placement) at its default (off) is the last.
-const std::string gpu_thread_placement_default = ", gpu_thread_placement=off (origin: default; compat; boundary: process)";
+// The thirty-fourth (docs/measurement.md 5, capture_compat) at its default (off) is the last.
+const std::string capture_compat_default = ", capture_compat=off (origin: default; compat; boundary: process)";
+// The thirty-third (docs/draw-path-plan.md 34, gpu_thread_placement) at its default (off) comes before it.
+const std::string gpu_thread_placement_default =
+    ", gpu_thread_placement=off (origin: default; compat; boundary: process)" + capture_compat_default;
 // The thirty-second (video_core/ring_publish.h, front_publish) at its default (back-idle, flipped by 30.7) comes before it.
 const std::string front_publish_idle_text =
     "experimental: new default: publish once 8 words are held while the back waits for them; A/B against batch owed "
@@ -1349,7 +1352,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 33);
+    CHECK(P::kEntries.size() == 34);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2256,14 +2259,15 @@ TEST_CASE("policy gpu_thread_placement: off by default, pin selectable, said in 
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", gpu_thread_placement=pin (origin: EDEN_POLICY; experimental: experiment: the GPU threads get a "
                      "physical core each and the guest cores keep off them (Windows); A/B against off owed; boundary: "
-                     "process)"));
+                     "process)" + capture_compat_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_thread_placement=off"}});
         CHECK_FALSE(s.gpu_thread_placement_pin);
         CHECK(s.resolution.selected[32].origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            before + ", gpu_thread_placement=off (origin: EDEN_POLICY; compat; boundary: process)"));
+            before + ", gpu_thread_placement=off (origin: EDEN_POLICY; compat; boundary: process)" +
+            capture_compat_default));
     }
     // Another entry's mode does not move this one, nor this one another.
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "front_publish=batch"}}).gpu_thread_placement_pin);
@@ -2286,6 +2290,60 @@ TEST_CASE("policy gpu_thread_placement: off by default, pin selectable, said in 
     CHECK(P::kEntries[32].default_mode == 0);
     CHECK(P::kEntries[32].alias.empty());
     CHECK(P::kEntries[32].parse_alias == nullptr);
+}
+
+TEST_CASE("policy capture_compat: off by default, on overrides multi-thread policies; no alias", "[policy-pure]") {
+    // docs/measurement.md 5: off changes nothing; on disables capture-conflicting features and multi-thread modes.
+    CHECK_FALSE(Resolve().capture_compat);
+    CHECK(Resolve().resolution.selected[33].origin == M::Origin::Default);
+    const std::string before = ", gpu_thread_placement=off (origin: default; compat; boundary: process)";
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "capture_compat=on"}});
+        CHECK(s.capture_compat);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[33].origin == M::Origin::Policy);
+        CHECK(s.resolution.selected[33].mode == 1);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            before + ", capture_compat=on (origin: EDEN_POLICY; experimental: diagnostic: disables fastmem, "
+                     "descriptor_buffer, aftermath, validation, async_presentation, async_shaders, vk_pipeline_cache, "
+                     "render_thread, draw_sides=parallel and gpu_thread_placement=pin for capture; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "capture_compat=off"}});
+        CHECK_FALSE(s.capture_compat);
+        CHECK(s.resolution.selected[33].origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            before + ", capture_compat=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    // capture_compat=on forces render_thread=Off, draw_sides_parallel=false (keeping split), and gpu_thread_placement_pin=false.
+    {
+        const auto s = Resolve({
+            {"EDEN_POLICY", "capture_compat=on,render_thread=on,draw_sides=parallel,gpu_thread_placement=pin"},
+        });
+        CHECK(s.capture_compat);
+        CHECK(s.render_thread == P::RenderThread::Off);
+        CHECK(s.buffer_commands == P::BufferCommands::Direct);
+        CHECK(s.draw_sides_split);
+        CHECK_FALSE(s.draw_sides_parallel);
+        CHECK_FALSE(s.gpu_thread_placement_pin);
+    }
+    for (const char* raw : {"capture_compat=On", "capture_compat=", "capture_compat=1",
+                            "capture_compat=on,capture_compat=off"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK_FALSE(s.capture_compat); // an invalid value keeps the default, with an error
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[33].name == "capture_compat");
+    CHECK(P::kEntries[33].modes.size() == 2);
+    CHECK(P::kEntries[33].modes[0].name == "off");
+    CHECK(P::kEntries[33].modes[1].name == "on");
+    CHECK(P::kEntries[33].modes[0].classification == "compat");
+    CHECK(P::kEntries[33].modes[1].classification == "experimental");
+    CHECK(P::kEntries[33].default_mode == 0);
+    CHECK(P::kEntries[33].alias.empty());
+    CHECK(P::kEntries[33].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {

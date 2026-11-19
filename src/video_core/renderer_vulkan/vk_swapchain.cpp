@@ -16,6 +16,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
+#include "core/policy_registry.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
@@ -184,7 +185,7 @@ bool Swapchain::AcquireNextImage() {
     // tick makes Scheduler::Wait flush the GPU thread's command chunk from the wrong thread. Wait
     // for the last submitted tick instead; the swapchain copy does not use scheduler work.
     u64 wait_tick = resource_ticks[image_index];
-    if (Settings::values.async_presentation.GetValue()) {
+    if (!Core::Policy::Session().capture_compat && Settings::values.async_presentation.GetValue()) {
         wait_tick = (std::min)(wait_tick, scheduler.CurrentTick() - 1);
     }
 
