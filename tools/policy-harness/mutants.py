@@ -27,6 +27,7 @@ PCO = "video_core/renderer_vulkan/pipeline_cache_owner.h"
 HWA = "video_core/held_write_answer.h"
 GMI = "video_core/renderer_vulkan/guest_memory_import.h"
 DSK = "video_core/diag_skip.h"
+GTP = "video_core/gpu_thread_placement.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -279,6 +280,19 @@ MUTATIONS = [
     ("fpu-projection-reads-acquire-answer", REGISTRY, r'resolution\.selected\[31\]\.mode == 1 \? FrontPublish::BackIdle', 'resolution.selected[30].mode == 1 ? FrontPublish::BackIdle'),
     ("fpu-back-idle-classified-compat", REGISTRY, r'\{"back-idle", "experimental",', '{"back-idle", "compat",'),
     ("fpu-note-missing", REGISTRY, r'"new default: publish once 8 words are held while the back waits for them; A/B against batch owed before main"', '""'),
+    # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
+    ("gtp-default-pin", REGISTRY, r'kGpuThreadPlacementModes, 0,', 'kGpuThreadPlacementModes, 1,'),
+    ("gtp-projection-reads-front-publish", REGISTRY, r'resolution\.selected\[32\]\.mode == 1;', 'resolution.selected[31].mode == 1;'),
+    ("gtp-pin-classified-compat", REGISTRY, r'\{"pin", "experimental",', '{"pin", "compat",'),
+    ("gtp-plan-core-zero-allowed", GTP, r'if \(\(core\.mask & 1\) == 0 && gpu\.size\(\) < plan\.reserved\)', 'if (gpu.size() < plan.reserved)'),
+    ("gtp-plan-no-guest-room", GTP, r'plan\.performance_cores < plan\.reserved \+ MinGuestCores', 'plan.performance_cores < plan.reserved'),
+    ("gtp-plan-render-always", GTP, r'plan\.reserved = render_core \? 3 : 2;', 'plan.reserved = render_core ? 3 : 3;'),
+    ("gtp-plan-render-mask-missing", GTP, r'plan\.render = render_core \? gpu\[2\] : 0;', 'plan.render = 0;'),
+    ("gtp-plan-guest-keeps-render", GTP, r'plan\.guest = all & ~\(plan\.front \| plan\.back \| plan\.render\);', 'plan.guest = all & ~(plan.front | plan.back);'),
+    ("gtp-plan-efficiency-as-performance", GTP, r'if \(core\.efficiency_class != fastest\) \{', 'if (false) {'),
+    ("gtp-plan-guest-only-performance", GTP, r'        all \|= core\.mask;\n', '        all |= core.efficiency_class == fastest ? core.mask : 0;\n'),
+    ("gtp-mask-back-as-front", GTP, r'    case Role::Back:\n        return plan\.back;', '    case Role::Back:\n        return plan.front;'),
+    ("gtp-describe-no-outside", GTP, r'if \(topology\.logical_processors > group0\)', 'if (false)'),
     # acquire_answer (docs/draw-path-plan.md 27, C-3 relaxed), the registry entry and the projection.
     ("aan-default-drain", REGISTRY, r'kAcquireAnswerModes, 1,', 'kAcquireAnswerModes, 0,'),
     ("aan-projection-verify-as-noted", REGISTRY, r'resolution\.selected\[30\]\.mode == 2 \? AcquireAnswer::Verify', 'resolution.selected[30].mode == 2 ? AcquireAnswer::Noted'),
@@ -363,6 +377,7 @@ def compile_binary(directory):
                str(ROOT / "src/tests/video_core/held_write_answer.cpp"),
                str(ROOT / "src/tests/video_core/guest_memory_import.cpp"),
                str(ROOT / "src/tests/video_core/diag_skip.cpp"),
+               str(ROOT / "src/tests/video_core/gpu_thread_placement.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)

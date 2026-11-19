@@ -414,10 +414,23 @@ inline constexpr std::array<Machine::Mode, 2> kFrontPublishModes{{
     {"back-idle", "experimental",
      "new default: publish once 8 words are held while the back waits for them; A/B against batch owed before main"},
 }};
+// gpu_thread_placement (docs/draw-path-plan.md 34, video_core/gpu_thread_placement.h): where the GPU threads and the
+// guest cores run. "off" (the default) leaves them to the system. "pin" (Windows; adapted from xFritchx bcb57076 and
+// e9a04cc5) gives the split's front ("GPU"), its back ("GPUBack") and, when render_thread is not off, the render thread
+// ("GPURender") one physical core each, never the core of logical processor 0, and keeps the guest cores on every other
+// core, so no SMT sibling shares a GPU thread's core. Planned once from the topology and logged with the masks, or with
+// why nothing is placed (too few cores; another OS). Experiment with a destination: A/B against off on the user's machine.
+// No alias.
+inline constexpr std::array<Machine::Mode, 2> kGpuThreadPlacementModes{{
+    {"off", "compat", ""},
+    {"pin", "experimental",
+     "experiment: the GPU threads get a physical core each and the guest cores keep off them (Windows); A/B against "
+     "off owed"},
+}};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 32> kEntries{{
+inline constexpr std::array<Machine::Entry, 33> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -464,6 +477,7 @@ inline constexpr std::array<Machine::Entry, 32> kEntries{{
     {"render_thread", kRenderThreadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"acquire_answer", kAcquireAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"front_publish", kFrontPublishModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"gpu_thread_placement", kGpuThreadPlacementModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -554,6 +568,8 @@ struct Snapshot {
     AcquireAnswer acquire_answer;
     /// front_publish (video_core/ring_publish.h): the mode index, 0 batch, 1 back-idle.
     FrontPublish front_publish;
+    /// gpu_thread_placement (docs/draw-path-plan.md 34): true for "pin", false for "off".
+    bool gpu_thread_placement_pin;
 };
 
 template <class Reader>
@@ -636,12 +652,13 @@ Snapshot Resolve(Reader&& reader) {
                                          : resolution.selected[30].mode == 2 ? AcquireAnswer::Verify
                                                                              : AcquireAnswer::Drain;
     const FrontPublish front_publish = resolution.selected[31].mode == 1 ? FrontPublish::BackIdle : FrontPublish::Batch;
+    const bool gpu_thread_placement_pin = resolution.selected[32].mode == 1;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
             ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
-            macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish};
+            macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
