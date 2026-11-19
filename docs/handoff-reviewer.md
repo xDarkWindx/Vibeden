@@ -8,7 +8,7 @@ Atualizado em 2026-11-19. Temas Qt 3b (`dc0b63c..8282b5a`) aprovada em `ui/temas
   da caixa e encaminha os deltas pendentes.
 - O gatilho de MD-D2 e o limite do contador estão em `plan.md` 4. A promoção usa `drain`.
 - Temas Qt: 3b (`dc0b63c..8282b5a`, estilo) aprovada em `desenho-tecnico-ui-temas.md` 3.8, com 3 deixas
-  (`3b-D1` a `3b-D3`). Falta Windows; 3c e 4 vêm ao revisor quando prontas.
+  (`3b-D1` a `3b-D3`) fechadas no delta 3.9, aprovado em 3.12 (só [D]). Falta Windows; 3c e 4 vêm ao revisor.
 
 ## 2. Aguardando validação
 
