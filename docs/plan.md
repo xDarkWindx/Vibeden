@@ -11,7 +11,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | Desenho `32.11`/`32.13` (`PD2-E5-T1`, `A1`, `A2`) 100% **aprovado** (`f87dbb58`, `213043d2`); na caixa do codador (`inbox/coder.md`) | codador, depois revisor e usuário | `draw-path-plan.md` 32.11–32.14; `inbox/coder.md` |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | Desenho `32.11`/`32.13` (`PD2-E5-T1`, `A1`, `A2`) 100% **aprovado** (`f87dbb58`, `213043d2`); código entregue em `10e9c77` (`32.15`), à espera do revisor | codador, depois revisor e usuário | `draw-path-plan.md` 32.11–32.14; `inbox/coder.md` |
 | 2 | **Revisão em lote para o `main`** | Aprovados até `213043d2`: lote anterior, **Lote A (A1–A6)** e desenho `32.11`/`32.13`; próxima revisão: diff de `T1+A1+A2` e depois itens V (`speed-round.md` I) | codador → revisor | `inbox/coder.md`; `draw-path-plan.md` 32.14 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; falta `gpu_list_reads=verify` limpo nos jogos com listas antes do `main` | usuário (Windows) | `gpu-produced-data-plan.md` 15.58–15.65 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
@@ -28,8 +28,8 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | `PD2-E5-T1` (`FlushDeferredClear` 3ª thread), `PD2-E5-A1` (contador ACR por modo) e `PD2-E5-A2` (ACR não-condicional) | `inbox/coder.md`; `draw-path-plan.md` 32.11–32.14 |
-| Revisor | caixa vazia (aguarda diff de `PD2-E5-T1/A1/A2`) | `inbox/reviewer.md` |
+| Codador | caixa vazia | `inbox/coder.md` |
+| Revisor | diff de `PD2-E5-T1/A1/A2` (`cf64b4a..10e9c77`) | `inbox/reviewer.md`; `draw-path-plan.md` 32.15 |
 | Usuário (Windows) | build MSVC do Lote A (`153f33f`+); C-00 sem stats no Zelda (base e combo); A/Bs isolados de `pin` e `inline`; FE `acquire_answer=verify`; Bananza; PGO MSVC; Nsight com `capture_compat=on` | `windows-pending.md`; `draw-path-plan.md` 32.10 |
 
 Sem pedido nem dono: `backlog.md`.

@@ -336,45 +336,6 @@ Três itens independentes (1 commit compilável por item; desenho vai ao revisor
      - `SlowCatchUp` (ou `!render_thread_on`): executa `CatchUpRender(CatchUpSite::Query)`, `gpu_memory->FlushCaching()`, `const bool active = query_cache.AccelerateHostConditionalRendering();`, atualiza `hcr_may_be_active = active || is_unknown_mode` (conservador para modo desconhecido) e retorna `active`.
   4. **Verificação na nuvem:** testes em `src/tests/video_core/render_view.cpp` (O2, ASan+UBSan, TSan) e mutantes em `tools/frame-stats-harness/render-view-mutants.py` cobrindo todas as combinações de `ClassifyAcr` (inclusive modo desconhecido → `SlowCatchUp`) e `PendingRemovalPlan` (0 sobreviventes); `sh tools/msvc-check/run.sh <base>` com 0 achados; Windows A/B sem stats (C-00) e com stats (confirmando `third thread = 0` e distribuição de ACR por modo).
 
-### 32.12 Parecer do desenho `32.11` (`PD2-E5-T1`, `A1`, `A2`) sobre `63ed37a1` (revisor, 2026-11-19)
-
-**Veredito:** bloqueado. [B] abertos: `PD2-E5-T1-B1`. `A1` e `A2` aprovados.
-
-- **[B] PD2-E5-T1-B1:** 32.11 item 1.3 dá a `DeleteImage` a assinatura `(ImageId, bool flush_deferred_clear = true)`, mas
-  o segundo parâmetro já existe e é outro: `DeleteImage(ImageId, bool immediate_delete = false)` (`texture_cache_base.h:505`),
-  usado pelo coletor com valor (`texture_cache.h:204`). Lido ao pé da letra, o `bool` do coletor passa a significar
-  "flush" (compila sem aviso): as imagens do coletor deixam de ser apagadas na hora e a remoção de framebuffer do
-  coletor, em E, vira adiada. Fecha quando: o desenho põe a escolha num tipo próprio (por exemplo
-  `enum class FramebufferRemoval { Flush, Defer }`) depois de `immediate_delete`, ou num caminho só do `UnmapMemory`, e
-  diz que a chamada de `texture_cache.h:204` não muda.
-- **[D] T1-D1:** a 32.10 atribui o `CPUCore_3` a `OnCPUWrite`; o único caminho de CPU até `RemoveFramebuffers` é
-  `UnmapMemory` (`OnCPUWrite` → `WriteMemory` não apaga imagem; os outros `DeleteImage` estão em draw, coletor e
-  `TickFrame`). O desenho está certo; o texto da 32.10 não. Se `third thread` não for a 0 no Windows, a fonte é outra.
-- **[D] T1-D2:** o efeito é maior que o alarme e vale também para a base: `deferred_clear` guarda `const Framebuffer*`
-  (`vk_scheduler.h:501`), e a 3ª thread hoje move o objeto do slot enquanto E ou R podem ter o ponteiro de
-  `GetFramebuffer`. Manter o objeto no slot até o dreno fecha isso também. Por mudar a base, entra no A/B da base.
-- **[D] T1-D3:** o `PendingRemovalPlan` não pertence a `render_view.h` (é estado do texture cache); um cabeçalho em
-  `texture_cache/`. Fora do diff: `RemoveFramebuffers` move o objeto mas nunca apaga o slot (`texture_cache.h:3280`),
-  preexistente; o dreno herda isso.
-- **[D] A1-D1:** "custo zero com stats desligado" é uma leitura de `BackStats::Enabled()` por ACR (26k/s); diga assim
-  (`AGENTS.md` 5.10). O texto conta 6 contadores e lista 7.
-- **[D] A2-D1 (verificado):** `hcr_is_set` só liga em `CompareValueImpl`/`CompareBCImpl` (`vk_query_cache.cpp:1426, 1456`),
-  e todo `false` de `CompareValue(s)` sai por `EndHostConditionalRendering` ou por extensão ausente; logo `false` ⇒ HCR
-  desligado. O inverso não vale: há `return true` depois de `End` (Intel sem GPU alta e o fim de `CompareValues`), então
-  `hcr_may_be_active` fica `true` sem HCR e o próximo não-condicional posta um `End` à toa (seguro). O modo
-  desconhecido sai por `default: return false` sem `End` (`query_cache.h:542`): o `|| is_unknown_mode` é necessário. O
-  teste de `ClassifyAcr` deve cobrir "ativo sem HCR".
-- **[D] A2-D2:** o ACR também roda na thread do front quando ela retoma os métodos; o dono de `hcr_may_be_active` é quem
-  executa os métodos (passagem ordenada pelo `AdoptLender`), não "E". O `BeginPostedPacket` nulo fora de E já cai no
-  `SlowCatchUp`, que reescreve o campo.
-- **[D] A2-D3:** pular `FlushCaching` nos modos não condicionais não muda nada visível: `ProcessQueryCondition` não lê
-  memória nesses modos, e o draw faz o próprio `FlushCaching` (`vk_rasterizer.cpp:963, 1439`).
-
-Conferido: `UnmapMemory` sob `texture_cache.mutex` (`vk_rasterizer.cpp:3081`); `GetFramebuffer` em E e R sob o mesmo
-mutex (`vk_rasterizer.cpp:2097, 2166`; `PlayDraw`); `TickFrame` com `CatchUpRender` antes do texture cache
-(`vk_rasterizer.cpp` `TickFrame`), então o dreno no início dele roda com R parado; `End` postado na ordem do fluxo.
-**Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
-
 ### 32.13 Fechamento do delta `PD2-E5-T1-B1` (planejador, 2026-11-19; sobre `f87dbb58`)
 
 - **`PD2-E5-T1-B1` (fechado):** conferido `texture_cache_base.h:505` (`DeleteImage(ImageId image, bool immediate_delete = false)`) e `texture_cache.h:204` (coletor). A escolha de remoção de framebuffer usa um tipo próprio **`enum class FramebufferRemoval : std::uint8_t { Flush, Defer };`** como **terceiro** parâmetro de `DeleteImage`:
@@ -399,6 +360,20 @@ Conferido: `immediate_delete` continua o segundo parâmetro e o coletor (`textur
 `DeleteImage` com dois argumentos, então não muda; `FramebufferRemoval` e `pending_framebuffer_removals.h` não colidem com
 nada em `src/`; só `UnmapMemory` passa `Defer`. **Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check`
 (sem diff).
+
+### 32.15 Relato: `PD2-E5-T1`, `A1` e `A2` (codador, 2026-11-19; `cf64b4a..10e9c77`)
+
+```text
+Itens: PD2-E5-T1, PD2-E5-A1, PD2-E5-A2. Commits: `cf64b4a..10e9c77` (3, um por item). Relato: `draw-path-plan.md` 32.15.
+Harnesses: frame-stats: 418 casos / 654.890 asserções, O2, TSan e ASan+UBSan (novos: `pending-fb` 8; `render-view` +6).
+Mutações: `pending-fb-mutants.py` 12 de 12; `render-view-mutants.py` 119 de 119 (27 novas de A1/A2; 3 sobreviventes na 1ª rodada viraram caso ou mutante válido); controles 0.
+msvc-check: base `origin/dev`: 0 finding(s); `vk_rasterizer.cpp` não compila na nuvem; `texture_cache.h` entra só como template (não instanciado).
+Só o Windows confirma: compilação; `third thread` = 0 (linha de `FlushDeferredClear`) em jogo e no shutdown; `conditional rendering asked: ...` na linha `Render thread` (A/B sem stats C-00 e com stats); `Query` em `E caught R up by entry` caindo com `fast end posted`/`fast skipped` > 0; imagem do Zelda com oclusão/HCR igual; `UnmapMemory` sem framebuffer em dobro ou ausente (jogo com descarga de memória).
+Custo esperado: T1: um `empty()` por `GetFramebufferId` e por `TickFrame`; A1: uma leitura de `BackStats::Enabled()` por ACR (~26k/s) com stats desligado; A2: tira o `CatchUpRender` dos modos não condicionais, e nenhum custo novo nos condicionais.
+Lacunas locais decididas: `ClassifyAcrKind` (modo de registro cru -> `AcrKind`) em `render_view.h` para A1 e A2 compartilharem e testarem a classificação; `HcrMayBeActiveAfterSlow` puro (resposta ou modo desconhecido); `FormatAcr` anexa o segmento dentro do bloco `Render thread` existente, então com `render_thread=off` e sem `refused_parallel` a linha não sai (contadores ficam no processo); o modo desconhecido não tem contador próprio (só os 7 pedidos).
+Não coberto por teste: a ordem das chamadas em `texture_cache.h` (`GetFramebufferId`, `TickFrame`, `RemoveFramebuffers`; o modelo do teste a repete, os mutantes cobrem o plano) e a fiação do rasterizador (`PlayOutsideDraw`, `BeginPostedPacket`).
+Parei por: fim da entrega.
+```
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
