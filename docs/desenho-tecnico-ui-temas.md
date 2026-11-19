@@ -216,6 +216,17 @@ Cada campo novo entra no leitor, no schema e no `theme-manifest-harness` no mesm
 
 **Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: `theme-manifest-harness` refeito, 129 asserções e `schema_check` 22 casos (verificado); em `UpdateUITheme`, `setStyleSheet({})` no lugar de `setStyleSheet(ts.readAll())` não muda nada, porque o segundo `readAll()` já devolvia vazio (verificado, diff de `main_window.cpp`). Discordo de: nada que bloqueie. Notas ao revisor: (1) a mutação de `package:` que cai por abort não conta (`AGENTS.md` 6), e uma exceção não tratada no caminho de carga é o que 4.0e proíbe: conferir se só a mutação a lança. (2) A paleta original guardada no nascimento do `StyleApplier` (hipótese): trocar o tema Qt de hoje (claro e escuro em Configurações) com um pacote de cor ativo, ou depois de voltar ao Clássico, pode deixar a paleta antiga. (3) O código novo de `main_window.cpp` só o Windows testa.
 
+### Entrega 3.8 Parecer do diff da 3b (estilo) sobre `8282b5a` (revisor, 2026-11-19)
+
+**Veredito:** aprovado (falta Windows). [B] abertos: nenhum.
+
+- **[D] 3b-D1:** `StyleApplier` (`src/yuzu/theme/style_apply.cpp`, `StyleApplier::StyleApplier` e `SetBaseStyleSheet`) guarda `original_palette` na construção e não a atualiza quando `MainWindow::UpdateUITheme` troca o tema Qt em Configurações; se o usuário mudar o tema Qt com um pacote ativo ou antes de voltar ao Clássico, a restauração volta à paleta inicial (verificado no código; entra na entrega 5). Alternativa: atualizar `original_palette` ao trocar a paleta base em `UpdateUITheme`.
+- **[D] 3b-D2:** `StyleApplier::MakeStyleSheet` e `LoadFont` (`src/yuzu/theme/style_apply.cpp`) convertem `std::filesystem::path` com `generic_string()` e `string()`, o que no Windows pode falhar em caminhos fora da página de código ANSI (hipótese). Alternativa: usar `QString::fromStdU16String(path.u16string())` (e barras `/` para `url(...)`).
+- **[D] 3b-D3:** em `PackageRef` (`src/yuzu/theme/manifest.cpp`), `Require(text.starts_with("package:") && text.size() > 8, ...)` garante o tamanho antes de `text.substr(8)`, então só a mutação que tira o `Require` lança `std::out_of_range` e cai por abort em vez de asserção (verificado; `AGENTS.md` 6). Alternativa: na mutação, testar também `"local/bg.png"` (> 8 bytes) para o erro ser capturado por asserção.
+- **Fora do diff:** `main_window.cpp` (`StyleApplier` em `InitializeTheme`, `SetBaseStyleSheet` em `UpdateUITheme`, barra de título e `statusChip`) segue sem harness na nuvem e aguarda o Windows (`windows-pending.md`).
+
+**Rodou:** leitura do diff (`dc0b63c^..8282b5a`), `git diff --check` (0 achados). **Não rodou:** `theme-manifest-harness` (já rodado pelo codador e planejador, 129 asserções e `schema_check.py` 22 casos), `qt-library-harness` (já rodado pelo codador, 9 casos / 609 asserções no Qt 6.4.2), `msvc-check` (já rodado pelo codador, 0 achados), build MSVC e Windows.
+
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
 Tela alvo: logo e sinopse à esquerda, captura à direita esvaecendo no fundo, faixa de capas embaixo e barra de dicas do controle. A gramática da v1 cobre a composição (`column`, `row`, `grow`, `collection` `carousel` com `neighborScale: 1` e `overlap: 0`, `hints`). Faltam quatro peças, que entram na entrega 4 (decidido; não é cópia do tema do ES-DE, só a mesma ideia de layout):
