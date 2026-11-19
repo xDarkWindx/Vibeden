@@ -4,7 +4,7 @@ Atualizado: 2026-11-19 · branch `dev`
 
 ## 1. Agora
 
-- Em curso: nenhum. Entregues no `dev`, sem revisão do diff: PD2-E4e (`draw-path-plan.md` 31.4, deltas C3-B3 e E4e-B1 entregues) PD2-E5 (32.1, `981d9a1..4b7f6e4`; `WaitForIdle` e fences coalescidas ficaram síncronos) GPU-AFFINITY (34.3, `746d747..86f8346`) e JIT-CLOCK (34.4, `bdee3a1..59b8855`).
+- Em curso: nenhum. Entregues no `dev`, sem revisão do diff: PD2-E4e (`draw-path-plan.md` 31.4 e 32.4: deltas C3-B3, E4e-B1 e E5-B1/B2 entregues; caixa vazia) PD2-E5 (32.1, `981d9a1..4b7f6e4`; `WaitForIdle` e fences coalescidas ficaram síncronos) GPU-AFFINITY (34.3, `746d747..86f8346`) e JIT-CLOCK (34.4, `bdee3a1..59b8855`).
 - Próximo passo: a caixa está vazia; esperar pedido. Do branch `dp0-sim` (2026-11-15, não publicado) continua a parte A do lote (recusas do tradutor no Ocarina com `cut`).
 
 ## 2. Leia antes de agir

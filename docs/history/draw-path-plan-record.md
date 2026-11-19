@@ -2774,3 +2774,25 @@ Parei por: fim da entrega.
 - **Hipótese (leitura):** pular `DownloadMemory` sobre faixa limpa não muda a imagem; o download só copia o que `gpu_modified_ranges` cruza, mas também limpa as marcas do `memory_tracker` na faixa, o que deixa de ocorrer em `on`.
 - **Surpresa:** em `verify`, o draw com tabela passa a ser conferido; as palavras do programa de índice entram na captura (senão dariam miss). O corpo legado (`ConfigureImpl`) só confere palavras.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.1 Relato: catch-ups por entrada, clears e relatórios de amostras postados (codador, 2026-11-19; `981d9a1..4b7f6e4`)
+
+```text
+Item: PD2-E5. Commits: `981d9a1..4b7f6e4` (3 commits: 4a; 4b `Clear`; 4b `Query`). Relato: `draw-path-plan.md` 32.1.
+Harnesses: frame-stats: 387 casos / 654.582 asserções, O2, TSan e ASan+UBSan.
+Mutações: 67 de 67 de `render-view-mutants.py` derrubadas por asserção (9 novas; bateria inteira, o header mudou); controle 0 de 22.
+msvc-check: 4 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); `--all-lines` em `vk_rasterizer.cpp` e `render_view.h`: 0.
+Não compilou na nuvem: `vk_rasterizer.cpp` (só o msvc-check; sem harness).
+Só o Windows confirma: Zelda na sacada, `render_thread=on`: a parte "E caught R up by entry" da linha `Render thread` (que entradas ainda param E), "clears posted" e "counter reports posted" acima de 0, alarmes em 0, imagem certa (clears, oclusão) e FPS contra `off` no mesmo build.
+Custo esperado: `off`/`lent`/`verify`: um teste de `render_thread_on` em `Clear`, `Query` e `QueryAtDevice`; em `on`, um slot do anel e um `ViewUpdate` por clear ou relatório no lugar do alcance. Medida no Zelda, a fazer.
+Lacunas locais decididas: sites `MemoryFlush` e `Submit` além da lista do desenho; `Done()` no início do pacote fora de draw (sem comandos de E a repor, uma espera nele pode mover o teto); `Clear` dividido em entrada e `ClearOn(engine)`.
+Parei por: fim da entrega; dois dos quatro chamadores têm dependência oculta e ficaram síncronos (abaixo).
+```
+
+- **Síncronos, com o site contado (o "Pare se" do desenho):** `WaitForIdle`: `query_cache.NotifyWFI` → `SyncWrites` → `QueryCacheRuntime::SyncValues` toma `buffer_cache.mutex` (`vk_query_cache.cpp:1614`) quando há sincronização pendente, e só R sabe se há. `SignalFenceCoalesced*`: o único chamador de E é o QMD add (`kepler_compute.cpp:174`), cujo callback escreve pelo `memory_manager.Write` (invalida no buffer cache) e publica a palavra pelo escopo `thread_local` de E na tabela de escritor único (30.6). Em R chegam só pelo `Query` postado.
+- **`Query` só para `ZPassPixelCount64`** (`render_view.h` `PostsQuery`): o `Payload` publica palavras do `acquire_answer` dentro do escopo de E; os streamers de transform feedback tocam o buffer cache. Com fences atrasadas, o relatório com fence fica síncrono (`SignalFence` faz o commit no buffer cache). Verificado por leitura: o de amostras nunca publica dentro do escopo (`query_cache.h`, `FinishCounterReport` adiado). `ResetCounter` não foi postado.
+- **Desvio:** sem caso novo em `render_thread.cpp` para a fila mista: o `Channel` é genérico (função e argumento) e a ordem FIFO já é coberta; um caso novo passaria sem o código novo (`AGENTS.md` 5.3). O despacho por tipo está em `PlayPosted`, sem harness.
+- **Movido:** 29.16 e 29.17 foram ao registro para caber este relato (substituídas por 29.19 e 29.20).
+

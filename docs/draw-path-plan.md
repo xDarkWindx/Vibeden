@@ -386,25 +386,6 @@ Parei por: fim da entrega.
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
-### 32.1 Relato: catch-ups por entrada, clears e relatórios de amostras postados (codador, 2026-11-19; `981d9a1..4b7f6e4`)
-
-```text
-Item: PD2-E5. Commits: `981d9a1..4b7f6e4` (3 commits: 4a; 4b `Clear`; 4b `Query`). Relato: `draw-path-plan.md` 32.1.
-Harnesses: frame-stats: 387 casos / 654.582 asserções, O2, TSan e ASan+UBSan.
-Mutações: 67 de 67 de `render-view-mutants.py` derrubadas por asserção (9 novas; bateria inteira, o header mudou); controle 0 de 22.
-msvc-check: 4 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); `--all-lines` em `vk_rasterizer.cpp` e `render_view.h`: 0.
-Não compilou na nuvem: `vk_rasterizer.cpp` (só o msvc-check; sem harness).
-Só o Windows confirma: Zelda na sacada, `render_thread=on`: a parte "E caught R up by entry" da linha `Render thread` (que entradas ainda param E), "clears posted" e "counter reports posted" acima de 0, alarmes em 0, imagem certa (clears, oclusão) e FPS contra `off` no mesmo build.
-Custo esperado: `off`/`lent`/`verify`: um teste de `render_thread_on` em `Clear`, `Query` e `QueryAtDevice`; em `on`, um slot do anel e um `ViewUpdate` por clear ou relatório no lugar do alcance. Medida no Zelda, a fazer.
-Lacunas locais decididas: sites `MemoryFlush` e `Submit` além da lista do desenho; `Done()` no início do pacote fora de draw (sem comandos de E a repor, uma espera nele pode mover o teto); `Clear` dividido em entrada e `ClearOn(engine)`.
-Parei por: fim da entrega; dois dos quatro chamadores têm dependência oculta e ficaram síncronos (abaixo).
-```
-
-- **Síncronos, com o site contado (o "Pare se" do desenho):** `WaitForIdle`: `query_cache.NotifyWFI` → `SyncWrites` → `QueryCacheRuntime::SyncValues` toma `buffer_cache.mutex` (`vk_query_cache.cpp:1614`) quando há sincronização pendente, e só R sabe se há. `SignalFenceCoalesced*`: o único chamador de E é o QMD add (`kepler_compute.cpp:174`), cujo callback escreve pelo `memory_manager.Write` (invalida no buffer cache) e publica a palavra pelo escopo `thread_local` de E na tabela de escritor único (30.6). Em R chegam só pelo `Query` postado.
-- **`Query` só para `ZPassPixelCount64`** (`render_view.h` `PostsQuery`): o `Payload` publica palavras do `acquire_answer` dentro do escopo de E; os streamers de transform feedback tocam o buffer cache. Com fences atrasadas, o relatório com fence fica síncrono (`SignalFence` faz o commit no buffer cache). Verificado por leitura: o de amostras nunca publica dentro do escopo (`query_cache.h`, `FinishCounterReport` adiado). `ResetCounter` não foi postado.
-- **Desvio:** sem caso novo em `render_thread.cpp` para a fila mista: o `Channel` é genérico (função e argumento) e a ordem FIFO já é coberta; um caso novo passaria sem o código novo (`AGENTS.md` 5.3). O despacho por tipo está em `PlayPosted`, sem harness.
-- **Movido:** 29.16 e 29.17 foram ao registro para caber este relato (substituídas por 29.19 e 29.20).
-
 ### 32.2 Parecer do diff de PD2-E5 sobre `cd6245c7` (revisor, 2026-11-19)
 
 **Veredito:** bloqueado. [B] abertos: PD2-E5-B1 e PD2-E5-B2.
@@ -441,6 +422,23 @@ Parei por: fim da entrega; dois dos quatro chamadores têm dependência oculta e
   1. **Commit 1 (`PD2-E5-B1`):** em `src/video_core/render_pages.h`, adicionar `MarkQuery(address, size)` / `AnyQuery(address, size)` em `RenderPages::Marks` (bitset sticky `query_words`, igual a `image_words`/`pool_words`). Em `vk_rasterizer.cpp`, `TryPostQuery` marca `[device_addr, ReportWidth(has_timestamp))` antes de `EndPostedPacket`, e `GuardStreamWrite` inclui `posted.marks.AnyQuery(device_address, length)` no teste que alcança R antes da escrita/invalidação. **Teste e mutantes:** cobrir relatório postado → escrita de E na mesma página (sem imagem, pool nem shader) com R atrasada → guarda alcança R antes da invalidação.
   2. **Commit 2 (`PD2-E5-B2` + `ResetCounter` postado):** dono do `SamplesCounter::Drain()` e do `FenceManager::SignalFence` continua sendo **E com R parada**. Em `src/video_core/render_view.h`, adicionar modelo puro `SamplesPostBudget` (rastreando conservadoramente `in_flight` contra `MaxPackets`, `tail_slices` contra `MaxSlices` e `bank_slots_safe` antes de banco ocupado) com `Refresh(snapshot)`, `TryReserveClear()`, `TryReserveQuery()`, `TryReserveReset()` e `OnDrawPosted()` (exigindo folga estrita para que nenhum pacote postado possa alcançar `Drain()`, retornando `false` quando não couber — o chamador cai no caminho síncrono `CatchUpRender`). Em `vk_query_cache.cpp`, expor o snapshot (lido em E com R alcançada em `CatchUpRender` / `WaitForRenderAtDrain` / `LendDraw`) e contar/logar um alarme em `CheckCounters` se `SamplesCounter::Drain()` ainda for chamado em R (nada falha em silêncio). **Incluir `PacketKind::ResetCounter` para `ZPassPixelCount64`:** medido na rodada `19e4854` no Zelda (base `23,16 FPS` / `43,2 ms`; `custom` com `render_thread=on` caiu para `19,27 FPS` porque `handle_tables` zerou e `counter reports posted` chegou a `50.440/s`, mas `ResetCounter` em `vk_rasterizer.cpp:2445` disparou `50.800/s` de `CatchUpSite::Query`, deixando R `70,7%` ociosa); `SamplesCounter::ResetCounter` não toca `buffer_cache` nem memória do guest, e `TryReserveReset()` protege contra `Drain()` se o tail atingir `MaxSlices`. **Testes e mutantes (`render_view.cpp` + `render-view-mutants.py`):** cobrir fila cheia (`MaxPackets` / `MaxPackets - 1` com selo), bancos esgotados (`bank_slots_safe == 0`) e recarga após `Refresh`, para `Clear`, `Query` e `ResetCounter`.
 - **Deixas de 32.2:** `PD2-E5-D1` (medida de custo/imagem no Windows) fica pendente para a bateria Windows.
+
+### 32.4 Relato: deltas PD2-E5-B1 e B2 e `ResetCounter` postado (codador, 2026-11-19; `bae907e..54dbcfe`)
+
+```text
+Item: PD2-E5-B1, PD2-E5-B2 e ResetCounter. Commits: `bae907e..54dbcfe` (2: B1; B2 com o reset). Relato: `draw-path-plan.md` 32.4.
+Harnesses: frame-stats: 391 casos / 654.660 asserções, O2, TSan e ASan+UBSan; command-list-harness: 20 + 13 casos e os 2 de `idle`, três builds, três ordens.
+Mutações: 83 de 83 de `render-view-mutants.py` (12 novas) e 17 + 2 de `render-pages-mutants.py` (5 novas), por asserção; controles 0 de 25 e 0 de 24.
+msvc-check: 7 checked (base `bae907e`), 0 finding(s).
+Não compilou na nuvem: nenhum dos arquivos tocados.
+Só o Windows confirma: Zelda com `on`: `CatchUpSite::Query` perto de 0 com `counter resets posted` ~50 mil/s; `samples drains in a posted packet` em 0; `run on E for samples room` baixo; oclusão e imagem certas; FPS contra `off`.
+Custo esperado: uma marca de página por relatório postado; a guarda passa a alcançar R numa escrita em página de relatório postado; uma foto de 4 números do contador de amostras por alcance.
+Lacunas locais decididas: `RenderPages::Marks::AnyPostedUse` (imagem, pool ou relatório) na guarda; largura marcada 16 bytes com timestamp e 4 sem; a foto conta só o próximo banco, e só já livre; o alarme vale para qualquer pacote postado (draws também).
+Parei por: fim da entrega.
+```
+
+- **Dono do dreno:** continua E com R parada; com a folga estrita, clear, relatório e reset postados não chegam ao `Drain`; um draw postado não é recusado (E4) e só gasta folga. O alarme conta o dreno dentro de qualquer pacote postado.
+- **Não coberto por teste:** a fiação (`TryPost*`, `PlayOutsideDraw`, `Pressure()`, o alarme no `Drain`) está em `vk_rasterizer.cpp` e `vk_query_cache.cpp`, sem harness.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
