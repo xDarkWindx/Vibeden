@@ -228,17 +228,6 @@ Cinco partidas no mesmo build (`71204fc`, Zelda na sacada, `EDEN_BACK_THREAD_STA
 - **Decisão (Parte 1 em `inbox/coder.md`, classe mecânica):** virar os 3 padrões no `dev` (`front_publish=back-idle`, `acquire_answer=noted`, `native_acquire_fences=quiet`), mantendo `batch`, `drain` e `force` selecionáveis; atualizar `docs/env-switches.md` e `policy-harness` (`scenarios.py`). Antes do `main` permanecem devidos: revisão de `acquire_answer` (30.6), `acquire_answer=verify` no FE, conferência de imagem/FE/DK para `quiet` e A/B assentado de `back-idle`.
 - **Estado (POL-FLIP, codador, 2026-11-19):** virados em `policy_registry.h` (`native_acquire_fences` 1→2, `acquire_answer` 0→1, `front_publish` 0→1); `force`, `drain` e `batch` continuam selecionáveis e o log diz a origem `default`. Testes e mutantes de `policy-harness` ajustados; `scenarios.py` não nomeia essas políticas e não mudou. Nenhuma lógica de política mudou.
 
-### 30.11 Parecer do delta de C3-B3 sobre `8ac28570` (revisor, 2026-11-19)
-
-**Veredito:** aprovado. [B] abertos: nenhum.
-
-- **Fechado:** `DecideWithoutDrain` (`puller.cpp:174-181`) lê a geração antes de `GpuToCpuAddress` e de novo depois dela e do teste do shim; `Decide` (`acquire_answer.h:391-397`) exige geração estável e igual nas duas leituras antes de `queued` **e** de `published`. A remap A→B atravessando a consulta, ou em andamento (geração par), cai em `MappingMoved`. Os ramos anteriores (`ReasonBeforeNotes`) só drenam, então não precisam da checagem. Não sobra ramo de resposta sem ela. Há um só chamador de `Decide` (`puller.cpp:165`).
-- **[D] C3-D5:** a ordem de atribuição mudou: um acquire de outro espaço, com geração instável, agora conta `MappingMoved` em vez de `OtherSpace`. Só estatística; nada a fazer.
-- **[D] C3-D6:** o `ChangeScope` só dá `release` na entrada (`map_generation.h` `Bump`); escritas da tabela depois da entrada podem subir sobre ela em CPU fraca. Herdado e declarado no cabeçalho (7.9-D22); x86 não é afetado. Alternativa: `fence(seq_cst)` na entrada, se houver porte ARM do host.
-- **Fora do diff:** nada.
-
-**Rodou:** só leitura (diff, `map_generation.h`, chamadores). **Não rodou:** frame-stats 388 casos, 70/70 mutantes e command-list-harness já relatados em 30.10 (a nuvem não tem `catch2`); Windows.
-
 ## 31. PD-2 E4e: tabelas de handle postadas em `render_thread=on` — desenho fechado (planejador, 2026-11-19; sobre `71204fc`)
 
 - **Problema (verificado):** em `vk_graphics_pipeline.cpp`, `GraphicsPipeline::CaptureHandles` recusa `desc.buffer_source.enabled || desc.index_program != ~0U || desc.count >= 16`. Na partida de 29.18, isso causou **11.500 empréstimos/s** (`handle_tables`, >90% dos empréstimos), reduzindo o avanço de E sobre R para ~2 draws.
@@ -257,19 +246,6 @@ Cinco partidas no mesmo build (`71204fc`, Zelda na sacada, `EDEN_BACK_THREAD_STA
 - **Medidas e validação:** Windows Zelda sacada (`render_thread=verify`: `handle_misses == 0`, `handle_diffs == 0`; depois `render_thread=on`: `handle_tables` cai de ~11.500/s para perto de 0, e `HandleTableGpuModified` mostra se há tabelas dinâmicas na GPU).
 - **Deixas do revisor:** nenhuma específica; preserva todas as guardas de E4.
 - **Pare se:** algum caminho de `ConfigureSplitImpl` para tabela/record precisar de `buffer_cache` em R, ou se `IsRegionGpuModified` em `TryPostDraw` puder disparar `CatchUpRender` sob trava (`PD2-E4-B2`).
-
-### 31.5 Parecer do delta de PD2-E4e-B1 (+D1) sobre `fe631626` (revisor, 2026-11-19)
-
-**Veredito:** aprovado. [B] abertos: nenhum.
-
-- **Fechado:** `RenderView::CaptureCleanRange` (`render_view.h`) lê a geração (acquire), recusa geração aberta, roda prova e cópia na mesma janela e relê a geração depois da cópia; qualquer troca vira `HandleTables`. `CaptureHandles` usa o protocolo na tabela (raiz, `IsFullyMappedRange`, `gpu_modified`, `ReadBlockUnsafe`) e no registro (raiz e `ResolveSingleRecord`). Não há janela A limpa → B GPU-modified com bytes de B postados.
-- **D1 (verificado):** o preparo do registro devolve `false` com `modified`, e `ResolveSingleRecord` sai em `RecordUnmapped` antes de ler palavra (`buffer_texture_record.h:165-166`); a tabela GPU-modified não chama a cópia. Os dois voltam como `HandleTableGpuModified`, sem leitura do jogo.
-- **Reuso do slot:** a cópia que termina em `HandleTables` passa por `refuse()`, que faz `capture.Clear()`; o bloco já adicionado não sobra. Registro só é gravado depois de `Posted`.
-- **[D] E4e-D3:** o preparo do registro que recusa com `modified` (D1) está na fiação de `vk_graphics_pipeline.cpp` e não tem harness (o relato 31.4 já diz). Só `render_thread=verify` no Windows (`handle misses`/`diffs` em 0) o cobre. Alternativa: extrair o lambda para função pura testável.
-- **[D] E4e-D4:** as palavras do programa de índice do registro ficam fora da janela (leitura por palavra, como as soltas). Declarado em 31.4; sem caso em jogo.
-- **Fora do diff:** nada.
-
-**Rodou:** só leitura (diff, helper, `ResolveSingleRecord`, `refuse`). **Não rodou:** frame-stats 389 casos, 71/71 mutantes e msvc-check de 31.4 (sem `catch2` na nuvem); Windows.
 
 ## 32. PD-2 E5: contagem de `CatchUpRender` e operações fora de draw postadas — desenho fechado (planejador, 2026-11-19; sobre `71204fc`)
 
@@ -398,6 +374,18 @@ Conferido: `UnmapMemory` sob `texture_cache.mutex` (`vk_rasterizer.cpp:3081`); `
 mutex (`vk_rasterizer.cpp:2097, 2166`; `PlayDraw`); `TickFrame` com `CatchUpRender` antes do texture cache
 (`vk_rasterizer.cpp` `TickFrame`), então o dreno no início dele roda com R parado; `End` postado na ordem do fluxo.
 **Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
+
+### 32.13 Fechamento do delta `PD2-E5-T1-B1` (planejador, 2026-11-19; sobre `f87dbb58`)
+
+- **`PD2-E5-T1-B1` (fechado):** conferido `texture_cache_base.h:505` (`DeleteImage(ImageId image, bool immediate_delete = false)`) e `texture_cache.h:204` (coletor). A escolha de remoção de framebuffer usa um tipo próprio **`enum class FramebufferRemoval : std::uint8_t { Flush, Defer };`** como **terceiro** parâmetro de `DeleteImage`:
+  - `void DeleteImage(ImageId image, bool immediate_delete = false, FramebufferRemoval fb_removal = FramebufferRemoval::Flush);`
+  - `void RemoveFramebuffers(std::span<const ImageViewId> removed_views, FramebufferRemoval fb_removal = FramebufferRemoval::Flush);`
+  - A chamada do coletor em `texture_cache.h:204` (`DeleteImage(image_id, image.scale_tick > frame_tick + 5)`) **não muda**. Somente `TextureCache::UnmapMemory` (`texture_cache.h:1073`) chama `DeleteImage(id, false, FramebufferRemoval::Defer)`.
+- **Deixas adotadas no mesmo pacote:**
+  - `T1-D3`: `FramebufferRemoval` e o modelo puro `PendingRemovalPlan` moram em cabeçalho próprio `src/video_core/texture_cache/pending_framebuffer_removals.h` (registrado em `docs/code-index.md`), não em `render_view.h`.
+  - `A1-D1`: são **7** contadores (`acr_override`, `acr_true`, `acr_false`, `acr_conditional`, `acr_compare_values`, `acr_fast_posted`, `acr_fast_skipped`), com custo de 1 leitura de `BackStats::Enabled()` por ACR (~26k/s) quando stats está desligado (`AGENTS.md` 5.10).
+  - `A2-D1`: teste de `ClassifyAcr` cobre também "ativo sem HCR" (retornando `FastPostEnd`, seguro) além de modo desconhecido (`SlowCatchUp`).
+  - `T1-D1`, `T1-D2`, `A2-D2` e `A2-D3` registrados (`T1` entra também no A/B da base no Windows).
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
