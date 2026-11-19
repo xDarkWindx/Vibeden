@@ -58,6 +58,13 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
 
     item_model = new GameListModel(vfs, provider, play_time_manager, system, this);
 
+    collection_host = new QWidget(this);
+    collection_host->setObjectName(QStringLiteral("collection"));
+    collection_layout = new QVBoxLayout(collection_host);
+    collection_layout->setContentsMargins(0, 0, 0, 0);
+    collection_layout->setSpacing(0);
+    layout->addWidget(collection_host, 1);
+
     SetupViews();
 
     search_field = new GameListSearchField(this);
@@ -187,7 +194,31 @@ void GameList::SetFilterFocus() {
 }
 
 void GameList::SetFilterVisible(bool visibility) {
-    search_field->setVisible(visibility);
+    filter_bar_visible = visibility;
+    search_field->setVisible(filter_bar_visible && search_placed);
+}
+
+QWidget* GameList::SearchPart() const {
+    return search_field;
+}
+
+QWidget* GameList::SetComposition(QWidget* root) {
+    QWidget* previous = std::exchange(composition_root, root);
+    if (previous != nullptr) {
+        layout->removeWidget(previous);
+    }
+    layout->addWidget(root, 1);
+    return previous;
+}
+
+void GameList::SetCollectionView(std::optional<Settings::GameListMode> mode) {
+    mode_override = mode;
+    ResetViewMode();
+}
+
+void GameList::SetSearchPlaced(bool placed) {
+    search_placed = placed;
+    search_field->setVisible(filter_bar_visible && search_placed);
 }
 
 bool GameList::IsEmpty() const {
@@ -238,7 +269,7 @@ void GameList::UnloadController() {
 }
 
 void GameList::ResetViewMode() {
-    const auto mode = UISettings::values.game_list_mode.GetValue();
+    const auto mode = mode_override.value_or(UISettings::values.game_list_mode.GetValue());
     if (m_currentView && game_list_mode == mode) {
         return;
     }
@@ -249,7 +280,7 @@ void GameList::ResetViewMode() {
     game_list_mode = mode;
 
     if (m_currentView) {
-        layout->removeWidget(m_currentView);
+        collection_layout->removeWidget(m_currentView);
     }
 
     bool newTreeMode = false;
@@ -284,7 +315,7 @@ void GameList::ResetViewMode() {
 
     m_currentView->setVisible(true);
     m_currentView->setEnabled(!populating);
-    layout->insertWidget(0, m_currentView);
+    collection_layout->addWidget(m_currentView);
 
     auto view = m_currentView->viewport();
     view->installEventFilter(this);

@@ -1,0 +1,206 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "yuzu/theme/host.h"
+
+#include <string>
+#include <type_traits>
+
+#include <QAction>
+#include <QBoxLayout>
+#include <QCoreApplication>
+#include <QMenu>
+#include <QSizePolicy>
+#include <QStackedLayout>
+#include <QToolButton>
+
+#include "yuzu/theme/commands.h"
+
+namespace DesktopTheme {
+namespace {
+
+class Builder {
+public:
+    Builder(CommandRegistry& commands_, BuiltLayer& out_) : commands(commands_), out(out_) {}
+
+    // Returns null for a node that builds nothing; the caller skips it. Throws BuildProblem.
+    QWidget* Build(const Node& node, const std::string& path, Kind parent) {
+        QWidget* widget = nullptr;
+        switch (node.kind) {
+        case Kind::Row:
+        case Kind::Column:
+            widget = BuildBox(node, path);
+            break;
+        case Kind::Stack:
+            widget = BuildStack(node, path);
+            break;
+        case Kind::Actions:
+            widget = BuildActions(node, path, parent);
+            break;
+        case Kind::LibraryHost:
+            Claim(out.library_slot, path, "library host");
+            widget = out.library_slot = MakeSlot("libraryHost");
+            break;
+        case Kind::Collection:
+            Claim(out.collection_slot, path, "collection");
+            widget = out.collection_slot = MakeSlot("collection");
+            out.collection_view = node.view;
+            if (node.view == View::List) {
+                out.notes.push_back(path + ": view 'list' has no flat text view yet, the grid is used");
+            }
+            break;
+        case Kind::Search:
+            if (out.search_slot != nullptr) {
+                out.notes.push_back(path + ": a second search field is not built");
+                return nullptr;
+            }
+            widget = out.search_slot = MakeSlot("search");
+            break;
+        case Kind::Details:
+        case Kind::Text:
+        case Kind::Image:
+        case Kind::Hints:
+            out.notes.push_back(path + ": component is not built in this version");
+            return nullptr;
+        }
+        if (widget != nullptr && !node.id.empty()) {
+            widget->setObjectName(QString::fromStdString(node.id));
+        }
+        return widget;
+    }
+
+private:
+    [[noreturn]] static void Fail(const std::string& path, std::string message) {
+        throw BuildProblem{path, std::move(message)};
+    }
+
+    static void Claim(const QWidget* existing, const std::string& path, const char* what) {
+        if (existing != nullptr) {
+            Fail(path, std::string("Duplicate ") + what);
+        }
+    }
+
+    static QWidget* MakeSlot(const char* name) {
+        auto* slot = new QWidget;
+        slot->setObjectName(QLatin1String(name));
+        auto* layout = new QVBoxLayout(slot);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(0);
+        slot->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        return slot;
+    }
+
+    static void ApplyMetrics(QLayout* layout, const Node& node) {
+        layout->setContentsMargins(node.padding, node.padding, node.padding, node.padding);
+        layout->setSpacing(node.gap);
+    }
+
+    QWidget* BuildBox(const Node& node, const std::string& path) {
+        auto* widget = new QWidget;
+        auto* layout = new QBoxLayout(node.kind == Kind::Row ? QBoxLayout::LeftToRight
+                                                              : QBoxLayout::TopToBottom,
+                                      widget);
+        ApplyMetrics(layout, node);
+        AddChildren(widget, layout, node, path);
+        return widget;
+    }
+
+    QWidget* BuildStack(const Node& node, const std::string& path) {
+        auto* widget = new QWidget;
+        auto* layout = new QStackedLayout(widget);
+        layout->setStackingMode(QStackedLayout::StackAll);
+        ApplyMetrics(layout, node);
+        AddChildren(widget, layout, node, path);
+        return widget;
+    }
+
+    template <typename Layout>
+    void AddChildren(QWidget* widget, Layout* layout, const Node& node, const std::string& path) {
+        for (std::size_t i = 0; i < node.children.size(); ++i) {
+            const auto& child = node.children[i];
+            QWidget* built = nullptr;
+            try {
+                built = Build(child, path + ".children[" + std::to_string(i) + "]", node.kind);
+            } catch (...) {
+                delete widget; // the partial tree dies with its parent
+                throw;
+            }
+            if (built == nullptr) {
+                continue;
+            }
+            if constexpr (std::is_same_v<Layout, QBoxLayout>) {
+                layout->addWidget(built, child.grow);
+            } else {
+                layout->addWidget(built);
+            }
+        }
+    }
+
+    QWidget* BuildActions(const Node& node, const std::string& path, Kind parent) {
+        const bool vertical = parent == Kind::Column;
+        auto* holder = new QWidget;
+        auto* layout = new QBoxLayout(vertical ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight,
+                                      holder);
+        layout->setContentsMargins(0, 0, 0, 0);
+        if (node.presentation == Presentation::Menu) {
+            auto* button = new QToolButton(holder);
+            auto* menu = new QMenu(button);
+            for (const auto& id : node.items) {
+                auto* action = commands.Resolve(id);
+                if (action == nullptr) {
+                    delete holder;
+                    Fail(path, "Unknown command " + id);
+                }
+                menu->addAction(action);
+            }
+            button->setMenu(menu);
+            button->setPopupMode(QToolButton::InstantPopup);
+            button->setText(QCoreApplication::translate("DesktopTheme", "Menu"));
+            button->setAccessibleName(QCoreApplication::translate("DesktopTheme", "Actions"));
+            layout->addWidget(button);
+            return holder;
+        }
+        for (const auto& id : node.items) {
+            auto* action = commands.Resolve(id);
+            if (action == nullptr) {
+                delete holder;
+                Fail(path, "Unknown command " + id);
+            }
+            auto* button = new QToolButton(holder);
+            button->setDefaultAction(action);
+            if (node.presentation == Presentation::IconButtons) {
+                // Without an icon an icon-only button would be blank: keep the text then.
+                button->setToolButtonStyle(action->icon().isNull() ? Qt::ToolButtonTextOnly
+                                                                   : Qt::ToolButtonIconOnly);
+                button->setToolTip(action->text().remove(QLatin1Char('&')));
+            } else {
+                button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            }
+            button->setAccessibleName(action->text().remove(QLatin1Char('&')));
+            layout->addWidget(button);
+        }
+        return holder;
+    }
+
+    CommandRegistry& commands;
+    BuiltLayer& out;
+};
+
+} // namespace
+
+std::variant<BuiltLayer, BuildProblem> BuildHost(const Node& root, std::string_view base_path,
+                                                 CommandRegistry& commands) {
+    BuiltLayer result;
+    Builder builder(commands, result);
+    try {
+        result.root = builder.Build(root, std::string(base_path), Kind::Column);
+    } catch (BuildProblem& problem) {
+        return std::move(problem);
+    }
+    if (result.root == nullptr) {
+        return BuildProblem{std::string(base_path), "The layout builds no widget"};
+    }
+    return result;
+}
+
+} // namespace DesktopTheme

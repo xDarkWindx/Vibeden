@@ -63,6 +63,6 @@ done
     src/yuzu/game/carousel.cpp src/yuzu/game/search_field.cpp \
     src/qt_common/game_list/library_metadata.cpp src/qt_common/game_list/model.cpp \
     src/common/settings_common.cpp src/common/fs/fs_util.cpp \
-    src/yuzu/theme/commands.cpp src/yuzu/theme/manifest.cpp \
+    src/yuzu/theme/commands.cpp src/yuzu/theme/host.cpp src/yuzu/theme/manifest.cpp \
     "$here/library.cpp" "$here/properties.cpp" "$here/theme.cpp" "$out"/moc_*.cpp $QT_LIBS -o "$out/library"
 QT_QPA_PLATFORM=offscreen "$out/library" "$@"

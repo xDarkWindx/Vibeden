@@ -103,6 +103,20 @@ public:
         return add_directory_action;
     }
 
+    // Parts a theme layout places. The collection holds whichever view is current; the search field is
+    // the same widget in every layout. Until SetComposition runs, both sit directly in this widget.
+    QWidget* CollectionPart() const {
+        return collection_host;
+    }
+    QWidget* SearchPart() const;
+    // Makes `root` the only composition child and returns the previous one for the caller to dispose of.
+    // The caller has already moved the parts into slots of `root`.
+    QWidget* SetComposition(QWidget* root);
+    // Selects the collection view without touching the saved list mode; nullopt follows the setting.
+    void SetCollectionView(std::optional<Settings::GameListMode> mode);
+    // A layout that omits the search node keeps the field hidden; the filter bar toggle still applies.
+    void SetSearchPlaced(bool placed);
+
 public slots:
     void RefreshGameDirectory();
     void RefreshExternalContent();
@@ -192,6 +206,12 @@ private:
     QAction* add_directory_action = nullptr;
     MainWindow* main_window = nullptr;
     QVBoxLayout* layout = nullptr;
+    QWidget* collection_host = nullptr;
+    QVBoxLayout* collection_layout = nullptr;
+    QWidget* composition_root = nullptr;
+    std::optional<Settings::GameListMode> mode_override;
+    bool filter_bar_visible = true;
+    bool search_placed = true;
 
     GameTree* tree_view = nullptr;
     GameGrid* grid_view = nullptr;

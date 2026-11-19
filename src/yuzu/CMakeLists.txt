@@ -157,6 +157,7 @@ add_executable(yuzu
     game/game_list_projection.cpp game/game_list_projection.h
     theme/manifest.cpp theme/manifest.h
     theme/commands.cpp theme/commands.h
+    theme/host.cpp theme/host.h
     theme/package.cpp theme/package.h
     game/game_grid.cpp game/game_grid.h
 
