@@ -1360,3 +1360,18 @@ Os três `[B]` de 14.3 procedem (conferidos em `vk_texture_cache.cpp:3232-3233`,
 - **Fora do diff:** nada.
 
 Conferido: A4-B1 (vazio só com `spare`, nulo relança, casos com e sem `spare` e `handle` resolvido no `Emplace` sem ramo por draw, devolução do orçamento de borda); A3-B2 (portões `Staging` com `guard.Lock()` e `Allocator`, mesmo contrato de `Request`); A6-B3 (`thread_local`, `GiveUp` lança `std::bad_alloc`, teste de `GiveUp` aos 5 s). **Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
+
+### 14.6 Relato: Lote A, A1 a A6 (codador, 2026-11-19; `db6007d..153f33f`)
+
+```text
+Item: Lote A (A1..A6). Commits: `db6007d..153f33f` (6, um por sub-item). Relato: `architecture-plan.md` 14.6 (depois de 14.5, para não renumerar).
+Harnesses: frame-stats: 405 casos / 654.781 asserções, O2, TSan e ASan+UBSan (novos: `oom_fallback` 5 casos, `commit_wait` 9).
+Mutações: `oom-fallback-mutants.py` 16 de 16; `commit-wait-mutants.py` 23 de 23 (1ª rodada: 1 sobrevivente virou caso de teste; 1 equivalente declarado no script); controles 0.
+msvc-check: base `db6007d`: 0 finding(s); `vk_*`, `core.cpp`, `.inc` e a parte `_WIN32` não compilam na nuvem (faltam libavcodec, vk_enum_string_helper).
+Só o Windows confirma: compilação de A1..A6; `pin`/imagem sem mudança; A6 sob pressão de commit (erro 1455: espera e depois `bad_alloc`); A3 com VRAM cheia (`released N idle staging buffers`, `created over the memory budget`); A4 em driver de `maxSamplerAllocationCount` baixo (`borrowing an existing sampler`).
+Custo esperado: nenhum no caminho saudável (A4: `handle` resolvido no `Emplace`, sem ramo por draw; A3/A5/A6 só em erro).
+Lacunas locais decididas: A2 conta como `DispatchConfigure` (sem novo balde em `work_outcomes.h`); `Sampler` ganhou dtor que limpa o `spare_sampler` próprio e move default (um sampler emprestado de uma `Sampler` destruída continua dangling: risco herdado de ba590516, hipótese; mover-atribuir não limpa o spare); `CreateAlignedBuffer` virou o corpo comum dos dois `CreateBuffer` (o de alinhamento ≤1 delega a ele, A3-D3); cooldown A3 com `steady_clock` e CAS sem lock; `CommitPagesWaiting` repõe `SetLastError` com o erro final.
+Deixas mantidas (14.4/14.5): A3-D2 (CRITICAL falso no passo a), A6-D4 (log do estouro dentro do VEH não separado), A6-D5 (janela de 5 s por thread), TryPopGeneralChannel LIFO.
+Surpresa: `ring_publish.cpp:181` falhou uma vez no ASan e passou em duas reexecuções (a intermitência de C3-D4; não tocado).
+Parei por: fim da entrega.
+```
