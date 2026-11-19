@@ -1675,86 +1675,6 @@ pergunta de gosto entre folhagem branca e ausente (substitui o último item de 1
 **Folhagem branca (Ocarina):** pela regra de defeito visual, primeiro a referência: o Fritchii desenha essa folhagem com
 cor? Depois, a primeira divergência num desses draws (captura do Nsight com `cut` na sacada).
 
-### 15.50 Segunda leitura: o que falta na folhagem do Ocarina e por que o `cut` custa (sessão de apoio do usuário, 2026-11-15; sobre `3b1c0c6`; só leitura de logs e de código)
-
-(15.49 fica reservado ao relato da medida pedida em `inbox/coder.md`.)
-
-**A. Folhagem do Ocarina: com `cut` o tradutor recusa quatro programas gráficos que o `off` nunca vê.**
-**Medido** (logs guardados; três partidas `cut`: `232957`, `065936`, `074537`; duas `off`: `232830`, `065820`): com
-`off`, zero linhas `Native graphics shader rejected` e zero `Native graphics draw failed`; com `cut`, as mesmas quatro
-recusas nas três partidas e de 1.024 a mais de 4.096 draws falhados por partida.
-
-| Programa (endereço em `074537`) | Instrução | Motivo | Palavras |
-| --- | --- | --- | --- |
-| `0x115d7fac00`, chave `6bf44a32799776dc`, **estágio 7 (`Task`)** | `0x410` | `native uniform predicate-to-register mode` (16 a 17 por partida) | `3f057883 00000040 08000000 000fc400` |
-| `0x115d70f100` | `0x7110` | `native return linkage mode` | `02007950 ffff8ee0 03c3ffff 000fea00` |
-| `0x115d7ffc00` | `0x1bb0` | `native return linkage mode` | `00007950 ffffe440 03c3ffff 000fea00` |
-| `0x115d732600` | `0x21d0` (`0x370` em `ec3c7e3`) | `native register shadowing mode` | `00e97a02 01008900 00000f00 000fc400` |
-
-**Leitura:** a folhagem é desenhada por pipelines de task e mesh cujas contagens a GPU escreve (por isso só existe com
-`cut`), e parte desses pipelines falha na tradução. As capturas do usuário (2026-11-15: Vibeden `cut`, Fritchii v5.8.4,
-Vibeden `off`) mostram dois defeitos, não um: (1) a folhagem de perto **não aparece nem com `cut`** (a árvore continua
-seca, o arbusto não existe), o que casa com draws falhados (hipótese forte); (2) as plantas distantes aparecem brancas e
-brilhantes (causa aberta: pode ser um passe que falta por recusa, ou textura errada num programa aceito). A referência
-desenha as duas certas, então a pergunta de 15.48 ("o Fritchii desenha com cor?") está respondida: sim.
-**Nenhum dos quatro programas está em `shaders.zip`** (conferido no manifesto): eles só são traduzidos numa partida com
-`cut`, e nenhum dump veio de uma.
-
-**O que fazer, em ordem:**
-1. **`UP2UR` com máscara geral (caminho curto, porte; `AGENTS.md` 2).** `LowerUniformPredicateToRegister`
-   (`lowering/predicate.h`) só aceita a máscara `1`; o programa de task usa `0x40`. O Fritchii (`nx2` `f66ea63`,
-   `lower_to_maxwell.h`, `case 0x883`) aceita qualquer máscara até `0x7f`: zera o destino e, para cada bit `k` da
-   máscara, põe `UPk` (bit `6-k` do registrador de predicados uniformes) no bit `k`. A forma de hoje é o caso `k = 0`.
-   Teste: as palavras acima e a máscara `1` com o mesmo resultado de hoje; mutação no deslocamento.
-2. **Dump numa partida `cut`** (usuário): Ocarina na sacada, `EDEN_POLICY=gpu_written_lists=cut`, `dump_guest_shaders`
-   ligado, cache de shaders do jogo fora do lugar. Traz os quatro recusados e os programas dos draws que aparecem brancos.
-   Com ele: as duas recusas de `return linkage` e a de `register shadowing` viram itens de `native-shader-gaps.md`, e
-   `fingerprint.sh check` com a regra D1 de S18 diz se o índice dinâmico sem base (G1) atinge os programas da folhagem.
-3. **Só depois, se as plantas distantes continuarem brancas com zero recusa:** captura do Nsight de um desses draws
-   (`docs/measurement.md` 4).
-
-**B. Custo no Bananza: o que custa é o dreno completo por entrada, não a leitura.**
-**Medido** (`232700`, Bananza no túnel, `cut`): 13.669 positivas/s, 520 ms/s da frente nelas (38 µs por entrada), 442 kB/s
-compostos, ou seja **~32 bytes (8 palavras) por entrada**, em 99 páginas: ~490 entradas por quadro, cada uma os
-argumentos de um draw. **Verificado no código:** cada entrada positiva faz `split.Drain` completo, `InvalidateGPUCache` e
-a leitura do cache (`DmaPusher::ProcessGpuWrittenEntry`, `RasterizerVulkan::ReadGpuWrittenList`). Como entre duas
-entradas a frente manda os draws da anterior, o dreno seguinte espera esses draws: frente e trás andam em série ~490
-vezes por quadro. A referência não drena (`Frizti/Fritchii` `nx2` `f66ea63`):
-- `GpuSplit::WaitForWriters` espera só até `last_writer_position`, a posição do último trabalho **que escreve** (dispatch
-  de compute, cópia de DMA) que a frente mandou; depois da primeira entrada do lote, as outras não esperam nada;
-- `BufferCache::Nx2ReadListCopy` devolve `Synced` quando nenhuma escrita da GPU chegou à página desde a última
-  sincronização (`synced_writes == writes`): a entrada lê a memória do jogo, sem tocar o cache;
-- só a página reescrita usa a cópia feita pela trás logo depois do produtor (`Copied`), e a página escrita por draw
-  espera o último ponto de sincronização (`WaitForSync`), não a fila inteira.
-
-**Proposta de ordem para o custo (substitui a ordem de 15.48; o planejador do item decide):** a etapa 2 de 15.48 tem
-duas metades de custo muito diferente, e a primeira não pede os protocolos de CL-B3 e CL-B4.
-1. **Metade barata, "página sem escrita nova não drena":** a trás conta as escritas da GPU por página de lista (o passo 3
-   de 15.13 já passa por lá) num contador que a frente lê; a frente guarda, por página, o valor da última leitura com
-   dreno e o conjunto de proveniência daquele momento; a frente guarda também a posição do último trabalho que pode
-   escrever pelo cache de buffers. Entrada positiva: espera a trás passar dessa posição (espera dirigida, como o corte de
-   15.13 passo 1); se o contador das páginas não mudou, compõe da memória com a proveniência guardada, sem dreno, sem
-   `InvalidateGPUCache` e sem download (não há download, então nada sobrescreve escrita segurada: 15.42 não se aplica);
-   se mudou, o caminho de hoje. A retirada de 15.36 tem de mexer no mesmo contador. **Hipótese a medir antes:** quase
-   todas as ~490 entradas por quadro caem no caso sem escrita nova (a GPU escreve as páginas uma vez por quadro).
-2. **Metade cara, a cópia na hora do produtor:** só se o que sobrar do item 1 ainda passar de 3%.
-3. **O filtro de `method_count`** (pedido em curso) continua útil como número, mas não ataca o dreno das entradas que
-   são de fato da GPU; não deve decidir sozinho.
-
-**Medida que decide o item 1 (acrescentar ao pedido em curso, mesma classe, só estatística):** por entrada positiva,
-(a) o download achou faixa modificada pela GPU na entrada ou não; (b) o `Drain` encontrou a trás com trabalho pendente
-ou não, e o tempo dele separado do tempo da leitura; (c) quantas escritas da GPU por segundo cruzam páginas de lista.
-Se (a) for "não" na grande maioria, o item 1 resolve.
-
-**C. Ligação com S18 (`native-shader-gaps.md`).** Conferido em `TryGetConstBuffer` e `Track` (`texture_pass.cpp`): com
-`GetCbufU32(b, idx << s)` a função devolve `nullopt` e a busca em largura **desce pelo operando de offset** da leitura;
-se o índice vem de storage, lança; se vem de outra leitura de cbuf, devolve essa leitura como se fosse o handle. O caso
-do FE é isso (verificado pela leitura; o efeito na imagem é hipótese). É defeito da classe "funciona por acaso"
-(`AGENTS.md` 5.2) no caminho comum, não só lacuna do Kirby: D1 merece passar à frente na fila do revisor, e D2/D3 (Kirby,
-que não é jogo de referência e não chega ao jogo) ficam atrás do Ocarina e do Bananza pela ordem da seção 1. A contagem
-do array dinâmico limitada pelo cbuf deveria ser o desenho, não o plano B: ler handle além do cbuf ligado não tem
-sentido, e é o que segura o custo no FE.
-
 ### 15.52 O que o planejador do item aproveita de 15.50 e 15.51 (planejador, 2026-11-15; sobre `0bf7363c`)
 
 **Conferido nos logs guardados (`ec3c7e3`, `e2787ab`):** com `off`, zero recusa nativa; com `cut`, além das quatro
@@ -1792,58 +1712,6 @@ de `172739` não são do `cut`: 3,2 por segundo com `cut` e em `211542` sem (mes
 `cut` vira padrão já (`off` continua selecionável), e o custo do mecanismo (15.57) passa a ser o item de desempenho
 mais alto do roteiro (`performance-roadmap.md` 5, passo 4). Derrubaria: imagem errada com `cut` num jogo que com `off`
 estava certo.
-
-### 15.59 LW-1: uma leitura por corte (planejador, 2026-11-16; desenho fechado; classe contrato; revisão em lote)
-
-**Problema (medido, 15.57; Ocarina na mesma rodada):** cada entrada positiva faz `Drain` completo e lê pelo cache de
-buffers (`DmaPusher::ProcessGpuWrittenEntry`, `BufferCache::ReadGpuWrittenList`). Bananza: 14.966 entradas/s, 136 cortes/s,
-322 ms/s de dreno; só 7% das leituras baixam bytes novos. Ocarina: 1.192 entradas/s, 608 cortes/s, 96 ms/s na frente
-(22 de dreno, o resto é a espera da GPU no download, que é LW-2).
-
-**Por que pode (verificado no código e na semântica de 15.13 passo 1):** uma entrada com o bit de sync é a espera de
-nível de host e marca o corte (`NoteListCut`); uma entrada sem ele não espera nada no hardware e só pode contar com o
-que a GPU escreveu antes do último corte. O dreno por entrada dá mais do que isso (vê produtores depois do corte).
-
-**Mecanismo:**
-1. **Foto da frente** (`ListSnapshot`, cabeçalho puro em `gpu_written_list.h`): a época do corte em que foi tirada, as
-   páginas de lista que cobre e, para elas, as faixas que o registro diz escritas pela GPU, com os bytes copiados.
-2. **Entrada positiva com cópia da submissão** (as retomadas seguem como hoje): se a foto é da época atual, cobre todas
-   as páginas da entrada e nenhuma escrita da CPU sobre palavra da GPU mudou o registro desde ela (geração atômica,
-   aumentada onde hoje se conta `CPU writes over GPU words on known list pages`), a entrada é composta da foto pelo
-   mesmo `Compose`, **sem dreno e sem cache**. Senão: dreno como hoje, o cache de buffers registra as páginas da
-   entrada, baixa o que está sujo em **todas** as páginas de lista conhecidas, tira a foto nova e a entrada é composta
-   dela.
-3. **Política `gpu_list_reads = entry | cut | verify`**, padrão `cut` (decisão vigente de `plan.md` 4: conferência com
-   zero diferença liga no `dev`). `entry` é o de hoje. `verify` decide como `cut`, compõe da foto, depois drena e lê
-   como `entry`, usa o resultado de `entry` e conta as entradas com bytes diferentes (linha de erro limitada
-   `[GpuListReads] verify difference`).
-4. **Contadores** na linha de 15.13: entradas compostas da foto, fotos tiradas e por motivo (época nova, página fora,
-   geração da CPU, sem cópia), bytes copiados para a foto.
-
-**O que não muda:** a classificação por bits de página, a espera do corte (`WaitListCut`), o caminho das retomadas, o
-caminho `off`. A frente continua sem consultar cache fora do dreno (`AGENTS.md` 4).
-
-**Testes:** casos puros da foto (cobertura, composição igual à de `Compose` com o registro, página fora, época velha,
-geração) com mutações; política no `policy-harness`; `msvc-check`.
-
-**Esperado (hipótese):** Bananza, drenos de ~15 mil/s para ≤ ~150/s e a frente nas listas de ~24 para ~2 ms por quadro;
-Ocarina, ~1 ms por quadro. **Portão:** `verify` com 0 diferenças nos três jogos que usam listas; ganho no Bananza
-abaixo de 5 ms por quadro faz rever a hipótese antes de LW-2. **Derrubaria:** diferença no `verify` (um jogo que
-depende de escrita da GPU sem sync); a foto custando mais que o dreno (páginas de lista demais).
-
-**Depois (LW-2):** a espera da GPU no download (o resto do Ocarina): a cópia feita logo depois do produtor, como o
-Fritchii (15.48 item 2), para a frente esperar só o tick dela.
-
-### 15.63 Revisão das medidas de 15.61 e 15.62: as partidas eram curtas (planejador, 2026-11-17; mesmos logs)
-
-**Retirada parcial de 15.61:** "Zelda 45,6 → 55,7 ms com a foto" está inflado. As partidas novas duraram ~60 s e ainda
-estabilizavam: quadro médio por trecho de 10 s, `211559` 111 → 63,5 → 53,2 ms (caindo) contra `194041` 50,1 → 49,5 → 45,2
-→ 44,9 (estável); o custo da trás por draw cai dentro da partida (13,9 → 11,1 µs) e na antiga é plano (10,9). O DK
-também ainda melhorava (`211903`: 45,4 → 39,5 → 37,6 ms; antes 45,2 estável): o ganho dele é de pelo menos 4 FPS.
-**O que fica medido no Zelda:** a frente gasta mais nas listas com a foto (140 contra 96 ms/s), ~2 ms por quadro; o
-resto da diferença não se separa do aquecimento. **Não muda:** `verify` com 0 diferenças; `cut` como padrão; o defeito
-de medida do `auto`. **Método daqui em diante:** Zelda e DK parados **60 s** depois de carregar, e o `perf_report`
-precisa avisar quando o custo por draw do primeiro relatório difere do último (hoje só mostra o desvio).
 
 ### 15.64 Medida estável da foto: custa ~4,4 ms no Zelda e rende ~9 ms no DK (planejador, 2026-11-17; `logs/2026-11-17-estavel-f38d135/`; 60 s parado; uma partida de cada; janela nova do `perf_report`)
 
@@ -1885,56 +1753,6 @@ injetados): cena tipo DK e tipo Zelda com os números de 15.61 a 15.64, troca de
 absurda que se corrige, e a propriedade "custo do corte ≤ 2 × o melhor + renovação"; mutações.
 **Esperado:** DK ~36,5 ms e Zelda ~46,5 ms no mesmo build. **Derrubaria:** qualquer um dos dois mais de 1 ms acima do
 seu melhor modo fixo.
-
-### 15.66 Parecer do diff LW-1/LW-1c sobre `3c226016` (revisor, 2026-11-17)
-
-**Veredito:** bloqueado. [B] aberto: LW-B1.
-
-- **[B] LW-B1:** uma escrita parcial pode deixar a foto velha depois de terminar. Em `core/memory.cpp`
-  `WriteBlockImpl`, o aviso chega antes do memcpy. `BufferCache::OnCPUWrite` sobe a geração antes do store, e
-  `RetireCpuWrite` preserva a proveniência da palavra parcial. Se a foto for tirada nesse intervalo, ela contém
-  o byte velho com a geração nova. Mesmo depois de a CPU terminar, `ListSnapshot::Decide` aceita a foto no
-  mesmo corte. O limite CL-D20 admite escrita em curso durante a leitura; aqui a próxima leitura pode começar
-  depois do store. Fecha quando o caminho rejeitar a foto velha nessa sequência sem perder a palavra parcial.
-- **[D] LW-D1:** a rodada de 17/11 confirma a escolha observada do `auto` em Zelda e DK. A foto fixa custou 4,4 ms
-  no Zelda (15.64); falta comparar o automático com `entry` no mesmo método, inclusive no Pokopia.
-- **Fora do diff:** nada.
-
-**Rodou:** uma sonda determinística de `Build/Decide/ComposeFrom` com geração e store intercalados (alias Boost não
-usado, substituído localmente para compilar). **Não rodou:** integração de threads, MSVC ou jogo.
-
-### 15.67 Delta de LW-B1 (planejador, 2026-11-18; `0649b3eb`, `8105a66a`)
-
-- **Correção:** a escrita da CPU sobre palavra de lista sobe a geração no aviso e **de novo depois do store**
-  (`NoteCpuOverwriteNotice`, `CompleteCpuOverwrite` em `gpu_written_list.h`; marca por thread). A foto tirada no
-  intervalo fica com a geração do meio e `Decide` a recusa quando a escrita termina; a proveniência da palavra
-  parcial não muda. Ganchos de conclusão em `core/memory.cpp` (`WriteBlockImpl`, `ZeroBlock`, `Write<T>`,
-  `WriteExclusive`, caches de dados); o fastmem cai em `Write<T>` pela falta de permissão das páginas em cache.
-- **A sequência do revisor virou caso** (falhava antes: `Decide` devolvia `Use` com o byte velho).
-- **Aberto, declarado:** (1) `held_write_answer=lock` (não padrão): a escrita na página já segurada pula o aviso;
-  (2) **`mirror`, o padrão:** corrida de registro, a resposta sem trava sai antes de a página virar de lista e o store
-  cai depois da foto; fechar pede barreira em toda escrita coberta pelo espelho, não posta; (3) NCE (arm64) sem
-  gancho; (4) `DeviceMemoryManager::Write<T>` não avisa (anterior ao LW-1).
-- **Rodou:** gpu-written-lists 60 casos puros e 15 de ganchos ×3; mutantes 44/44 e 27/27; msvc-check 0 achados.
-  **Não rodou:** os pontos de chamada de `memory.cpp` em execução; jogo.
-
-### 15.68 Parecer do delta de LW-B1 sobre `32264541` (revisor, 2026-11-17)
-
-**Veredito:** bloqueado. [B] aberto: LW-B1.
-
-- **[B] LW-B1:** o segundo bump fecha a sequência de 15.66 quando `OnCPUWrite` observou a página de lista.
-  No `mirror` padrão, a CPU pode observar `AllHeld` e parar antes de `CollectNotice`. A frente registra a
-  página, junta os avisos disponíveis e tira a foto. A CPU então publica o aviso e completa o store.
-  Como `plan.ask_locked` era falso, não houve `NoteCpuOverwriteNotice`; `CompleteCpuOverwrite` não muda a
-  geração. A próxima entrada no mesmo corte pode usar a foto velha mesmo depois do store e antes de juntar
-  o aviso. Limpar o bit no registro só afeta futuras consultas. Fecha com um caso que force essa ordem
-  no caminho padrão e invalide a foto, ou com fallback que impeça seu uso nesse caminho.
-- **[D] LW-D2:** o parecer da sequência com aviso cobre os ganchos que o executam. `lock` com página lembrada,
-  NCE e escrita direta do gerenciador seguem fora dessa cobertura. Qualquer promoção que inclua esses caminhos
-  precisa da mesma garantia.
-- **Fora do diff:** nada.
-
-**Rodou:** leitura do registro, do caminho CPU/foto e dos testes relatados. **Não rodou:** suites já executadas, Windows e jogo.
 
 ### 15.69 Segundo delta de LW-B1: o caminho do espelho (planejador, 2026-11-18; `48a8c434`)
 

@@ -758,3 +758,79 @@ saída 0), seguido do build isolado que retorna 2 e confirma objeto ausente. Fon
 `/tmp/vibeden-review-build-test-failure/` (`run.log`, `direct-build.log`, wrapper e fixture). **Não rodou:** a suíte em
 condição normal, mutações e fingerprint já relatados; produto, MSVC, GPU ou jogo. Próximos ids: R1-B4/D2.
 
+
+<!-- moved from docs/architecture-plan.md -->
+
+### 12.9 Relato: R1-B2, identidade de build dos objetos (codador, 2026-11-14; `8b00cd2..d584a97`, mais o commit deste relato)
+
+- **O que mudou:** `tools/native-shader-harness/build_identity.sh` (novo) tem a única função `build_identity_sync <pasta de objetos> <candidato>`,
+  usada por `ir_suite.sh` e por `native-mesh-harness/run.sh` (a função `backend()`). A identidade é a raiz resolvida (`pwd -P`; no
+  `ir_suite.sh` a raiz passou a ser resolvida, o que não muda nome de objeto), a linha de versão de `g++ --version`, o comando de
+  compilação inteiro (no backend ele carrega a pasta do Sirit e a do `ir`) e a lista de fontes. Fica em `build-identity.txt` na
+  pasta de objetos. Com objetos na pasta e identidade guardada diferente ou ausente, os `.o` e `.d` são apagados antes do `make`, com a
+  linha `build identity: ...` dizendo por quê; pasta nova ou identidade igual não muda nada. `fingerprint.sh` não mudou.
+- **Procurado antes de construir:** `docs/code-index.md` e `tools/README.md` não têm helper de identidade de build; reaproveitado o
+  próprio construtor incremental (`ir_suite.sh`, `run.sh`) e o estilo de `proof_tests.sh`. Nada paralelo foi criado além da função
+  pedida.
+- **Testes:** `tools/native-shader-harness/build_identity_tests.sh`, 13 casos, com o `ir_suite.sh` e o `run.sh` reais (copiados em
+  duas árvores mínimas A/B preparadas antes de qualquer build, fontes com mtime de 2 dias atrás, g++ e make reais, nada baixado; o
+  Sirit é uma pasta de fontes vazias): A depois B na mesma saída dá 1 e 2 (mais a linha que diz por quê); A, B, A dá 1, 2, 1;
+  a mesma árvore duas vezes não reconstrói (carimbo do objeto igual, nenhuma linha); saídas separadas dão 1 e 2; a mesma árvore por
+  link simbólico não reconstrói; flags diferentes na mesma árvore reconstroem (a única forma de variar as flags é editar uma
+  cópia do script com `sed`, ou seja, esse caso usa o `ir_suite.sh` real editado em uma linha); outra versão do compilador
+  (um `g++` na frente do `PATH`) reconstrói; objetos sem identidade guardada são refeitos; e, no construtor do backend, A depois B,
+  controles separados, mesma árvore e Sirit duas vezes sem reconstruir e outra pasta de Sirit reconstruindo. O caso do backend
+  coube sem o Sirit real: não foi preciso deixá-lo por leitura.
+- **Mutações** (cópias mutadas em pasta fora do repositório, passada como argumento): sem a invalidação (o `rm` vira `true`):
+  7 casos derrubados por asserção, entre eles "A depois B" (1,1) e "A, B, A" (1,1,1) e "A depois B" do backend; identidade ausente
+  tratada como confiável: derruba "sem identidade guardada"; sem a linha de versão do compilador: derruba "outro compilador";
+  raiz não resolvida: derruba o caso do link simbólico. Controle sem mutação: 13 de 13.
+- **Validação pedida:** `NATIVE_MESH_SIRIT=/tmp/claude-0/sirit/sirit-src` (Sirit v1.0.5) `sh tools/native-shader-harness/fingerprint.sh check`, nesta
+  árvore: `fingerprint: case ran in 47 s (exit 1; ...)`, `fingerprint check: 1899 (modules 1766, report lines 1766); case totals: test cases: 3 | 2 passed | 1 failed; assertions: 8 | 7 passed | 1 failed`,
+  `fingerprint check: OK, digest 1c938d8584c751f0 (revision 8, Vulkan cache 47)`; **saída 0**. O "1 failed" é do caso do corpus
+  (`native_shader_captured.cpp:992`, 14 programas de compute que não despejam), que o `fingerprint.sh` já tolera; não foi
+  comparado com a base e `src/` não foi tocado. O arquivo da impressão digital não foi regenerado nem commitado.
+- **Limite conhecido (verificado por leitura):** o P6 (`NATIVE_MESH_BASE`) extrai a base com `git archive`, e o `ir_suite.sh` dela
+  é o do commit base: se esse commit for anterior a este, a pasta `base-ir` não ganha a identidade (mesma raiz, conteúdo de outro
+  commit fica com o `make`, como a seção 12.8 já deixa). Não mudei isso.
+- **Não rodou:** `msvc-check` (só `sh`/Python, nenhum `.cpp` de produto); harnesses de produto; Windows e jogo (sem efeito). Os dois
+  scripts `.sh` foram exercidos no sistema real, mas o `run.sh` só até `NATIVE_MESH_BUILD_ONLY=1` na fixture e, no fingerprint, até o fim.
+- **Lacunas locais decididas:** o candidato da identidade é escrito pelo construtor (`build-identity.candidate`) e a função junta a
+  versão do compilador; nome do arquivo `build-identity.txt`; a raiz do `ir_suite.sh` passou a `pwd -P`.
+
+### 12.12 Relato: R1-B3 e R1-D1, build_identity_tests recusa build falho e P6 troca de base (codador, 2026-11-14; `4c1a82d..a4a468e`, R1-B3 em `fa788be`, R1-D1 em `a4a468e`)
+
+**R1-B3**
+
+- **O que mudou:** em `tools/native-shader-harness/build_identity_tests.sh`, `ir_build` e `be_build` guardam o status do
+  construtor e, se for diferente de 0, chamam `build_failed`: caso reprovado com as últimas linhas do log daquele build e
+  suíte com saída 1 (não conta como caso a mais quando tudo passa, então os 13 continuam 13). Como os dois são os únicos
+  pontos de chamada dos construtores, a conferência vale para **todas** as chamadas do roteiro: `ir_build` 15 (casos 1, 2, 3, 4, 5,
+  6 com 4, 7) e `be_build` 7 (caso 8). Além disso, carimbo ou objeto ausente nunca vale como "recompilou" nem como
+  "sem mudança": os casos 3, 5, 6 (flags e compilador), 7 e 8 (Sirit) exigem os carimbos não vazios. Os casos 1, 2, 4 e 8
+  (A/B) já comparavam com valores literais, então o objeto ausente os reprova.
+- **Caso dirigido (14º):** a suíte roda por dentro (`sh "$0" "$srcdir"`, com `BUILD_IDENTITY_INNER` contra recursão e saída em
+  `$work/directed`) sob um `g++` no `PATH` que devolve 42 só quando recebe `-DBUILD_IDENTITY_EXTRA=1` e delega o resto, `--version`
+  incluído, ao g++ real. Esperado: saída diferente de 0, linha `FAIL build failed with status ...` e nenhum `all cases passed`.
+- **Resultado:** `build_identity_tests.sh` em condição normal: **14 casos, all cases passed** (13 antigos sem mudança de nome nem de
+  ordem, mais o dirigido). Por dentro, o log do dirigido mostra `build failed with status 2` e a falha do caso das flags.
+- **Mutação:** tirar a conferência do status das duas funções faz o caso dirigido falhar (a suíte de dentro ainda reprova o caso
+  das flags, pelo carimbo vazio, mas sem a linha de build falho; o dirigido exige essa linha), saída 1 com `FAILED:|a failing build is
+  refused`. Desfeita. As conferências de carimbo não vazio ficam **só por leitura**: com o status conferido, o build falho
+  para antes delas e nenhum caso as exercita sozinho.
+
+**R1-D1**
+
+- **O que mudou:** `tools/native-mesh-harness/run.sh`, parte P6: grava `git rev-parse "$NATIVE_MESH_BASE^{commit}"` em
+  `$out/base-commit.txt`; se existe `base-ir/obj` ou `base-obj` e o guardado é outro ou não existe, apaga os dois e imprime em
+  stderr `P6 base objects dropped: base commit is <novo>, stored <antigo|none>`; base igual: nada muda. Não toca no
+  `ir_suite.sh` de commits antigos (a condição "Pare se" não se aplicou).
+- **Teste:** **não há caso**. Exercitar o trecho pede um repositório git com dois commits de base carregando o harness e um
+  Sirit, e chega ao P6 depois de compilar `native_mesh.cpp` com o Catch2 e o backend; não cabe na fixture sem montar isso inteiro, e
+  `NATIVE_MESH_BUILD_ONLY` sai antes. Fica por leitura. Verificação extra, fora do repositório: o trecho extraído para um script
+  de rascunho com pastas de objetos vazias deu: sem arquivo guardado, apagou e disse `stored none`; mesma base, manteve `base-obj`;
+  outra base, apagou e disse os dois commits (grau: verificado no rascunho, não no `run.sh` inteiro).
+- **Não rodou:** `run.sh` do mesh de ponta a ponta (precisa do Sirit e de rede para o SPIRV-Headers), o corpus de shaders, o
+  `fingerprint.sh check` e o `msvc-check` (nenhum C++ tocado). Lacunas locais: nome do arquivo (`base-commit.txt`) e lugar do
+  guarda (antes do `rm -rf "$base"`), decididos aqui.
+
