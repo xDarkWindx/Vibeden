@@ -867,7 +867,7 @@ enum class CatchUpSite : std::uint8_t {
 
 /// E5 (step 4b): what a posted packet plays on R. Every kind shares the ring, the numbering and the view update of draws;
 /// R plays them in the order E posted them.
-enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter };
+enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering };
 
 /// E5: whether E posts a counter report to R instead of catching R up. Only the samples counter: its streamer takes no
 /// buffer cache lock and publishes no word for the split's front (the Payload streamer publishes acquire answers from E's
@@ -977,6 +977,36 @@ inline constexpr std::uint32_t AcrModeIfNotEqual = 4;
     default:
         return AcrKind::Unknown;
     }
+}
+
+/// PD2-E5-A2: how AccelerateConditionalRendering answers. A register state that is not conditional (an override, or the
+/// True and False modes) only ends a conditional-rendering region the host may have open and answers false: it reads no
+/// query and no guest memory, so E need not wait for R. SlowCatchUp: the conditional modes and any mode this header does
+/// not know (the slow path's own default answers false without ending, so `hcr_may_be_active` stays set for it).
+/// FastSkipNoOp: nothing can be open, return false at once. FastPostEnd: an open region is possible, post its End to R in
+/// stream order (hcr_may_be_active can be true with nothing open: the End is then harmless).
+enum class AcrPath : std::uint8_t { SlowCatchUp, FastSkipNoOp, FastPostEnd };
+
+[[nodiscard]] constexpr AcrPath ClassifyAcr(std::uint32_t override_mode, std::uint32_t render_mode,
+                                            bool hcr_may_be_active) {
+    switch (ClassifyAcrKind(override_mode, render_mode)) {
+    case AcrKind::Override:
+    case AcrKind::True:
+    case AcrKind::False:
+        return hcr_may_be_active ? AcrPath::FastPostEnd : AcrPath::FastSkipNoOp;
+    case AcrKind::Conditional:
+    case AcrKind::CompareValues:
+    case AcrKind::Unknown:
+        break;
+    }
+    return AcrPath::SlowCatchUp;
+}
+
+/// The conservative `hcr_may_be_active` after the slow path ran: what it answered, or an unknown mode (which answers false
+/// without ending a region that may be open).
+[[nodiscard]] constexpr bool HcrMayBeActiveAfterSlow(std::uint32_t override_mode, std::uint32_t render_mode,
+                                                     bool answered_active) {
+    return answered_active || ClassifyAcrKind(override_mode, render_mode) == AcrKind::Unknown;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

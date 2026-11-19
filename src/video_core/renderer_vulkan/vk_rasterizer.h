@@ -375,6 +375,10 @@ private:
     std::unique_ptr<RenderViewState> render_view;
     /// render_thread=on (E4): posted draws and the view engine.
     bool render_thread_on{};
+    /// PD2-E5-A2: whether a conditional-rendering region may be open on R (set by the slow ACR path when it answered true or
+    /// met a mode it does not know; cleared when an End is posted). Owner: whoever runs the methods (E, or the front after
+    /// AdoptLender): the order is the stream's, not a thread's.
+    bool hcr_may_be_active{false};
     /// E4d: the slots of the posted draws (one per ring place), the pools seen and the page marks.
     std::unique_ptr<PostedDraws> posted_draws;
     /// PD2-E4-B3: E prepares a posted draw (stamps ticks) or R submits, never both.

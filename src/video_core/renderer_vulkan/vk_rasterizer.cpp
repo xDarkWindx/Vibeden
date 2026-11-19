@@ -1657,6 +1657,10 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
     case RV::PacketKind::ResetCounter:
         query_cache.CounterReset(slot.query.type);
         break;
+    case RV::PacketKind::EndConditionalRendering:
+        // PD2-E5-A2: touches neither the samples counter nor the buffer cache (no samples_budget).
+        query_cache_runtime.EndHostConditionalRendering();
+        break;
     case RV::PacketKind::Draw:
         break;
     }
@@ -3267,10 +3271,12 @@ void RasterizerVulkan::TickFrame() {
 }
 
 bool RasterizerVulkan::AccelerateConditionalRendering() {
+    namespace RV = VideoCommon::RenderView;
+    const auto& regs = maxwell3d->regs;
+    const u32 override_mode = static_cast<u32>(regs.render_enable_override);
+    const u32 render_mode = static_cast<u32>(regs.render_enable.mode);
     if (VideoCommon::BackStats::Enabled()) { // PD2-E5-A1: one read of the flag per call when the statistics are off
-        namespace RV = VideoCommon::RenderView;
-        const auto& regs = maxwell3d->regs;
-        switch (RV::ClassifyAcrKind(static_cast<u32>(regs.render_enable_override), static_cast<u32>(regs.render_enable.mode))) {
+        switch (RV::ClassifyAcrKind(override_mode, render_mode)) {
         case RV::AcrKind::Override: RV::CheckCounters::Add(RV::checks.acr_override, 1); break;
         case RV::AcrKind::True: RV::CheckCounters::Add(RV::checks.acr_true, 1); break;
         case RV::AcrKind::False: RV::CheckCounters::Add(RV::checks.acr_false, 1); break;
@@ -3279,9 +3285,35 @@ bool RasterizerVulkan::AccelerateConditionalRendering() {
         case RV::AcrKind::Unknown: break; // answered by the slow path's default: false
         }
     }
+    if (render_thread_on) {
+        // PD2-E5-A2 (docs/draw-path-plan.md 32.11): the non-conditional states read no query and no guest memory; they only
+        // end a region R may have open, in stream order. No wait for R, no FlushCaching (the draw flushes its own).
+        switch (RV::ClassifyAcr(override_mode, render_mode, hcr_may_be_active)) {
+        case RV::AcrPath::FastSkipNoOp:
+            if (VideoCommon::BackStats::Enabled()) {
+                RV::CheckCounters::Add(RV::checks.acr_fast_skipped, 1);
+            }
+            return false;
+        case RV::AcrPath::FastPostEnd:
+            if (PostedSlot* const slot = BeginPostedPacket(); slot != nullptr) {
+                slot->kind = RV::PacketKind::EndConditionalRendering;
+                EndPostedPacket(*slot);
+                hcr_may_be_active = false;
+                if (VideoCommon::BackStats::Enabled()) {
+                    RV::CheckCounters::Add(RV::checks.acr_fast_posted, 1);
+                }
+                return false;
+            }
+            break; // not on E, or no channel: the slow path catches R up and rewrites the flag
+        case RV::AcrPath::SlowCatchUp:
+            break;
+        }
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
     gpu_memory->FlushCaching();
-    return query_cache.AccelerateHostConditionalRendering();
+    const bool active = query_cache.AccelerateHostConditionalRendering();
+    hcr_may_be_active = RV::HcrMayBeActiveAfterSlow(override_mode, render_mode, active);
+    return active;
 }
 
 bool RasterizerVulkan::HasDrawTransformFeedback() {

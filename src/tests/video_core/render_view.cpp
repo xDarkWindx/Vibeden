@@ -1201,3 +1201,44 @@ TEST_CASE("render view PD2-E5-A1: the ACR counters are taken per window and prin
     // Rates divide by the window.
     CHECK(V::FormatAcr(window, 5.0, false).find("compare values 1/s") != std::string::npos); // 5 over 5 s
 }
+
+TEST_CASE("render view PD2-E5-A2: conditional rendering takes the fast path only for non-conditional states", "[render-view]") {
+    using P = V::AcrPath;
+    for (const bool active : {false, true}) {
+        const P fast = active ? P::FastPostEnd : P::FastSkipNoOp;
+        // An override (any mode), and the True / False modes.
+        for (const std::uint32_t mode : {0u, 1u, 2u, 3u, 4u, 7u}) {
+            CHECK(V::ClassifyAcr(1, mode, active) == fast);
+            CHECK(V::ClassifyAcr(2, mode, active) == fast);
+        }
+        CHECK(V::ClassifyAcr(0, 0, active) == fast);
+        CHECK(V::ClassifyAcr(0, 1, active) == fast);
+        // The conditional modes and an unknown mode catch R up, whatever may be open.
+        CHECK(V::ClassifyAcr(0, 2, active) == P::SlowCatchUp);
+        CHECK(V::ClassifyAcr(0, 3, active) == P::SlowCatchUp);
+        CHECK(V::ClassifyAcr(0, 4, active) == P::SlowCatchUp);
+        CHECK(V::ClassifyAcr(0, 5, active) == P::SlowCatchUp);
+        CHECK(V::ClassifyAcr(0, 0xffffffffu, active) == P::SlowCatchUp);
+    }
+}
+
+TEST_CASE("render view PD2-E5-A2: a region may be open after a true answer or an unknown mode", "[render-view]") {
+    // The slow path answered true: a region is open.
+    CHECK(V::HcrMayBeActiveAfterSlow(0, 2, true));
+    CHECK(V::HcrMayBeActiveAfterSlow(0, 3, true));
+    // It answered false for a known mode: its own code ended any region.
+    CHECK_FALSE(V::HcrMayBeActiveAfterSlow(0, 2, false));
+    CHECK_FALSE(V::HcrMayBeActiveAfterSlow(0, 4, false));
+    // An unknown mode answers false without ending one that may be open: stays conservative.
+    CHECK(V::HcrMayBeActiveAfterSlow(0, 9, false));
+    CHECK(V::HcrMayBeActiveAfterSlow(0, 9, true));
+    // An override with an odd mode value is an override, not an unknown mode.
+    CHECK_FALSE(V::HcrMayBeActiveAfterSlow(1, 9, false));
+}
+
+TEST_CASE("render view PD2-E5-A2: the End packet is a kind of its own", "[render-view]") {
+    CHECK(V::PacketKind::EndConditionalRendering != V::PacketKind::Draw);
+    CHECK(V::PacketKind::EndConditionalRendering != V::PacketKind::Clear);
+    CHECK(V::PacketKind::EndConditionalRendering != V::PacketKind::Query);
+    CHECK(V::PacketKind::EndConditionalRendering != V::PacketKind::ResetCounter);
+}
