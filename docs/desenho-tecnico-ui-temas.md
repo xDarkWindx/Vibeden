@@ -211,6 +211,24 @@ O editor de metadados de NUP fica para uma etapa futura.
 
 **Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: `theme-manifest-harness` refeito na nuvem com `nlohmann/json` 3.11.3, 33 asserções (verificado); o harness cobre os casos do portão 2 desta seção (versão futura, ID repetido, host duplicado, enum inválido, ordem incompleta, profundidade acima do limite) e, na descoberta, ID reservado, travessia, symlink, imagem acima de 4096 e colisão externa nos dois pacotes (verificado, `tools/theme-manifest-harness/manifest.cpp`). Discordo de: nada. Decisões locais: aceitas.
 
+### Entrega 2.3 Parecer do revisor sobre `5c60bfa..7d3e440` (2026-11-19, trazido pelo usuário)
+
+Sem [B]. Rodou: `theme-manifest-harness` 33 asserções (`nlohmann/json` 3.11.3), uma mutação própria e uma sonda local de 7 pacotes. Deixas: 2.3-D1 a 2.3-D6, decididas em 2.4.
+
+### Entrega 2.4 Fechamento das deixas (planejador, 2026-11-19)
+
+Todas conferidas no código (verificado). Entram num delta antes da entrega 3, um commit por deixa, salvo onde se diz outra coisa.
+
+| Deixa | Decisão e motivo |
+| --- | --- |
+| 2.3-D1 filtro por ID sem mínimo (`common.h`, `FilterMatches`) | Delta. O ID só casa quando o filtro aparado tem ao menos 4 caracteres, todos hexadecimais; abaixo disso valem só título e arquivo. Teste: `2` e `10` não listam pelo ID; `4c000` e o ID inteiro listam o Pokopia; ID zero nunca casa. |
+| 2.3-D2 `PackageEntry` sem caminhos resolvidos | Delta. `PackageEntry` guarda o mapa caminho JSON → caminho canônico validado de cada recurso (ícones, fonte local, imagens de 2.3-D3). A entrega 3 só abre arquivos desse mapa; nunca recompõe `root / rel`. |
+| 2.3-D3 `Node::sources` em texto livre | Delta. Vocabulário fechado: `cover`, `screenshot`, `icon` (mídia da entrada, seção 10) e `package:<caminho relativo>` (substituto do pacote, validado como ícone e posto no mapa de 2.3-D2). Outro valor é erro com caminho JSON; lista vazia também. |
+| 2.3-D4 SVG e fonte sem conferência | Delta. Fonte local exige extensão da lista e assinatura (`00 01 00 00`, `true`, `OTTO`, `ttcf`, `wOFF`, `wOF2`). SVG exige, nos primeiros 4 KiB, `<svg` depois de espaço, BOM, declaração XML ou comentário, e o mesmo teto de bytes das imagens. A validação completa do SVG fica com o Qt na entrega 3, e falha vira diagnóstico. |
+| 2.3-D5 pasta de pacote que é symlink | Fica, declarada. Serve a quem edita o pacote fora de `themes/`; a contenção já é medida contra a raiz canônica, e o recurso não sai dela (verificado, `LoadPackage`). A entrega 3 registra no log, por pacote, a pasta listada e a raiz resolvida. |
+| 2.3-D6 `.png` que é SVG no `QImageReader` | Entrega 3: ler com o formato fixado pela extensão já validada (`setFormat`, `setDecideFormatFromContent(false)`). |
+| 2.3-D6 `title` que não é texto ignorado sem log (`library_metadata.cpp`) | Delta. Campo presente com tipo errado gera `LOG_WARNING` com arquivo e campo, e segue a cadeia; o mesmo para `icon`. |
+
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
 Os menus e formulários padrão conservam seus controles, posições, ordem e interações. Recebem paleta, fontes e ícones do tema. A liberdade de composição inclui superfícies adicionais que o autor declara em `ui.panels`. Cada painel tem ID, título e uma árvore própria com row, column, ações e folhas `setting`. O painel pertence ao pacote da interface e pode ser aberto mesmo durante um jogo, conforme a disponibilidade de cada ajuste.
