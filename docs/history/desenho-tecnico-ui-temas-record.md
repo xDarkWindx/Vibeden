@@ -141,3 +141,18 @@ Rascunho do planejador, sem revisão. Substitui o "fora" de 4.0 para quem não u
 - **Credenciais:** do próprio usuário (conta do ScreenScraper, chave do TheGamesDB), guardadas no armazenamento de segredos do sistema, nunca em texto puro na configuração (o ES-DE guarda a senha em claro, `USERGUIDE.md` do ES-DE). O ScreenScraper também exige credencial de desenvolvedor do aplicativo (hipótese, a conferir na documentação da API).
 - **Limites:** respeitar cota e número de threads de cada serviço; cancelar e retomar; sem rede, a ação diz que não há rede e não toca em nada.
 - **A decidir antes do desenho:** termos de uso de cada serviço para um emulador, registro do Vibeden como aplicativo no ScreenScraper, e se a primeira forma é uma ferramenta de linha de comando (que agentes também usam) antes da tela.
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md: retirado; o cliente embutido sai, fica só a camada preparada (usuário, 2026-11-19) -->
+
+### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
+
+Rascunho do planejador, sem revisão. **Retirada:** a leitura da pasta do ES-DE (rascunho anterior de 4.1, no registro) cai; o usuário quer buscar direto dos serviços e gravar no formato do Vibeden, sem depender de outro frontend.
+
+- **Forma:** ação explícita "Buscar metadados" (por jogo e para a coleção), nunca na varredura nem ao abrir a biblioteca. Grava no formato local, numa camada própria (`library-metadata/<ID>/scraped/metadata.json` e `media/<ID>/scraped/`), separada do que o usuário escreveu à mão, então a biblioteca continua offline, nada editado é sobrescrito e a ordem de 4.2 decide quem aparece. O log e um resumo dizem o que veio de qual serviço.
+- **Mapeamento para o nosso formato:** capa 2D → `cover.png|jpg`, captura → `screenshot`, logotipo (wheel) → `logo`, fanart → `fanart` (fonte nova da seção 10, junto de `logo`), sinopse → `description`; também `developer`, `publisher`, `genre`, `releaseDate`, `players` como campos opcionais de `metadata.json`. Imagem salva em PNG ou JPEG, reduzida a 4096 por eixo; vídeo fica para a 1.1.
+- **Casamento:** pelo título do NACP e pelo ID do programa; sem hash do arquivo (XCI e NSP têm gigabytes). Resultado ambíguo pede escolha, não adivinha.
+- **Opção, desligada por padrão; sem conta do emulador** (usuário, 2026-11-19): o Vibeden não registra aplicativo, não distribui chave e não tem conta própria em serviço algum. Todas as credenciais são do jogador, que se cadastra no serviço se precisar: conta do ScreenScraper e, se a API exigir, a credencial de desenvolvedor dele (hipótese, a conferir); chave do TheGamesDB. Ficam no armazenamento de segredos do sistema, nunca em texto puro. Serviço sem credencial preenchida não aparece como ativo; a ação diz qual campo falta e onde se obtém.
+- **Limites:** respeitar cota e número de threads de cada serviço; cancelar e retomar; sem rede, a ação diz que não há rede e não toca em nada.
+- **A decidir antes do desenho fechado:** se a API do ScreenScraper aceita só a credencial do jogador; ordem entre os dois serviços por campo; e se a primeira forma é uma ferramenta de linha de comando (que agentes também usam) antes da tela. Os termos de uso são aceitos pelo jogador ao se cadastrar.
+
+Aceite: com respostas gravadas dos dois serviços (sem rede no harness), título, sinopse, capa e logo aparecem em `media/<ID>/` e `metadata.json`; campo editado à mão continua; sem credencial, a ação diz qual falta.
