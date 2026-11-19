@@ -1,15 +1,12 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-19 sobre `cd6245c7`.
+Atualizado em 2026-11-19 sobre `05a568a`.
 
 ## 1. Agora
 
-- PD2-E4-B8 fechado (29.21).
-- C3-B3 aberto em `acquire_answer=noted`; as duas outras políticas e o lote mecânico passam (30.8).
-- PD2-E4e-B1 aberto para a captura que atravessa remap (31.2).
-- PD2-E5-B1/B2 abertos para ordenação de relatórios e dreno sob pressão (32.2).
-- GPU-AFFINITY e JIT-CLOCK aprovados opt-in (34.5).
-- Próximo passo: planejador lê o lote, retira os pedidos respondidos da caixa e encaminha só os deltas [B].
+- Caixa vazia. Aprovados: capture_compat (`measurement.md` 5.1), C3-B3 (`draw-path-plan.md` 30.11), PD2-E4e-B1 (31.5), PD2-E5-B1 (32.5).
+- PD2-E5 bloqueado: B3 (clear sem folga de pacotes) e B4 (relatório sem reserva do slice/slot do próximo draw), 32.5.
+- Próximo passo: planejador fecha B3/B4; o revisor confere só o delta.
 
 ## 2. Aguardando validação
 

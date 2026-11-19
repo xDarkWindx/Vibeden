@@ -464,6 +464,19 @@ Parei por: fim da entrega.
 - **Dono do dreno:** continua E com R parada; com a folga estrita, clear, relatório e reset postados não chegam ao `Drain`; um draw postado não é recusado (E4) e só gasta folga. O alarme conta o dreno dentro de qualquer pacote postado.
 - **Não coberto por teste:** a fiação (`TryPost*`, `PlayOutsideDraw`, `Pressure()`, o alarme no `Drain`) está em `vk_rasterizer.cpp` e `vk_query_cache.cpp`, sem harness.
 
+### 32.5 Parecer do delta de PD2-E5-B1, B2 e `ResetCounter` sobre `54dbcfed` (revisor, 2026-11-19)
+
+**Veredito:** bloqueado. B1 aprovado; B2 incompleto. [B] abertos: PD2-E5-B3 e PD2-E5-B4.
+
+- **B1 fechado (`7d4d7360`):** `TryPostQuery` marca `[addr, 16)` com timestamp e `[addr, 4)` sem, antes de `EndPostedPacket`; `GuardStreamWrite` usa `AnyPostedUse`, então a escrita de E na página (sem imagem, pool nem shader) alcança R antes da invalidação. A largura 16 cobre valor de 64 bits mais timestamp em `+8` (`query_cache.h` `CounterReportAt`), mais larga que `ReportWidth` (8), a certa para o que o guest vê. Marca sticky: toda escrita futura naquela página alcança R; é custo, igual ao de imagem e pool.
+- **[B] PD2-E5-B3** — `TryReserveClear` não olha `packets`. `Samples::Prepare` drena sempre que `InFlight() == MaxPackets`, mesmo com `Slices() < MaxSlices` (`sample_segments.h:420-422`), e `ClearOn` chama `PrepareCounter` em R. Com o anel cheio no snapshot (`SamplesPressure::packets == 0`) o clear é postado (só `slices` e `bank_slots` contam, `render_view.h` `TryReserveClear`) e o dreno, com `SignalFence` e `buffer_cache.mutex`, roda em R com E rodando: o caso exato que B2 devia fechar. Fecha quando: `TryReserveClear` exige `packets > Margin` e leva em conta o selo possível (`Slices() == MaxSlices` consome um pacote), com caso de teste de anel cheio (`packets == 0`/`Margin`) para `Clear` e mutante que tire a checagem.
+- **[B] PD2-E5-B4** — relatório e reset postados não reservam o passo e o slot que o próximo draw abre. `PauseCounter` encerra a fatia no relatório; o draw postado seguinte começa outra em R por `StartCounter` → `Ledger::Begin`, que lança com `slices == MaxSlices` (`sample_segments.h:107`) e `StartCounter` lança com banco fechado e o próximo não livre (`vk_query_cache.cpp` `StartCounter`). Draw postado não chama `PrepareCounter` (os três chamadores são o draw legado, `Clear` e `DrawTexture`; nada em `PlayDraw`), e `OnDrawPosted` só desconta e nunca recusa. `TryReserveQuery` testa só `packets` e `reports`: com a cauda em 255 passos, relatório, draw, relatório, draw leva R a `Begin` com 256 (exceção em R, sem relato). Antes de E5 isso não ocorria: clear, relatório e reset ficavam em E, com `PrepareCounter` no caminho. Fecha quando: `TryReserveQuery` exige também `slices > Margin` e `bank_slots > Margin` (e os desconta), ou o modelo diz por que não é preciso; com caso de teste de relatório e draw alternados com `slices == Margin` e mutante.
+- **[D] E5-D2:** o alarme `samples drains in a posted packet` não vê a exceção de `Begin`/`StartCounter` em R, só o dreno. Alternativa: contar também a falha do `StartCounter` postado.
+- **[D] E5-D3:** `playing_packet` é `thread_local` (`render_pages.h:135`), então o alarme só vale na thread R; correto, mas vale dizer no relato.
+- **Fora do diff:** nada além de B3 e B4, que o diff expõe.
+
+**Rodou:** só leitura (diff, `Prepare`, `PrepareReport`, `ResetTail`, `Begin`, `StartCounter`, chamadores de `PrepareCounter`, fiação de `TryPost*`). **Não rodou:** frame-stats 391 casos e 83/83 e 17+2 mutantes já relatados em 32.4, command-list-harness, MSVC, jogo. B3 e B4 são verificados por leitura, sem reprodução (o modelo puro não vê a exceção).
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
