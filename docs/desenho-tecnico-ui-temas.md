@@ -178,6 +178,21 @@ O leitor tipado resolve variantes e faixas de largura. O esquema em `docs/config
 
 Para jogos extraídos em pasta, o catálogo usa o título válido retornado pelo loader e depois o nome da pasta do `main`. Para um arquivo avulso sem título, usa o nome do arquivo. Preservar o ícone local quando disponível e recorrer ao ícone padrão se ausente. A convenção de mídia local da seção 10 permite complementar a arte pelo ID quando ele estiver disponível.
 
+### Metadados locais da biblioteca
+
+Para uma cópia extraída, crie `vibeden-game.json` ao lado do arquivo `main` efetivamente listado. Isso funciona também quando o ID do programa está ausente e a pasta imediata se chama `exefs`. Para compartilhar os ajustes entre cópias com o mesmo ID, use `library-metadata/<ID em 16 hexadecimais maiúsculos>/metadata.json` dentro do diretório de configuração do Vibeden. Ambos os caminhos usam o mesmo formato:
+
+```json
+{
+  "title": "Pokémon Pokopia",
+  "icon": "pokopia.png"
+}
+```
+
+Os campos são independentes e opcionais. A imagem fica ao lado do JSON, em PNG ou JPEG. O arquivo específico da cópia tem precedência por campo sobre o arquivo por ID. Depois vêm os metadados do loader e o título ou ícone padrão. Atualize a lista de jogos após editar o arquivo. Os campos só afetam a apresentação do catálogo. O boot e a configuração por jogo continuam usando o caminho e o ID da entrada.
+
+Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que aponta para `updates/655360/exefs/main`. Com o exemplo acima, conferir título pesquisável e ícone sob árvore, grade e carrossel, e confirmar o mesmo programa no boot. Repetir com ícone inválido, título omitido e JSON removido para verificar os fallbacks de cada campo.
+
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
 Os menus e formulários padrão conservam seus controles, posições, ordem e interações. Recebem paleta, fontes e ícones do tema. A liberdade de composição inclui superfícies adicionais que o autor declara em `ui.panels`. Cada painel tem ID, título e uma árvore própria com row, column, ações e folhas `setting`. O painel pertence ao pacote da interface e pode ser aberto mesmo durante um jogo, conforme a disponibilidade de cada ajuste.

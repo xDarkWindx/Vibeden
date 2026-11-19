@@ -13,6 +13,8 @@
 
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QImage>
+#include <QPixmap>
 #include <QObject>
 #include <QRegularExpression>
 #include <QStandardItem>
@@ -84,7 +86,7 @@ public:
     GameListItemPath() = default;
     GameListItemPath(const QString& game_path, const std::vector<u8>& picture_data,
                      const QString& game_name, const QString& game_type, u64 program_id,
-                     u64 play_time, const QString& patch_versions) {
+                     u64 play_time, const QString& patch_versions, const QImage& custom_icon = {}) {
         setData(type(), TypeRole);
         setData(game_path, FullPathRole);
         setData(game_name, TitleRole);
@@ -115,10 +117,17 @@ public:
         const u32 size = UISettings::values.game_icon_size.GetValue();
 
         QPixmap picture;
-        if (!picture.loadFromData(picture_data.data(), static_cast<u32>(picture_data.size()))) {
-            picture = GetDefaultIcon(size);
+        if (size != 0) {
+            if (!custom_icon.isNull()) {
+                picture = QPixmap::fromImage(custom_icon.scaled(size, size, Qt::KeepAspectRatio,
+                                                               Qt::SmoothTransformation));
+            } else {
+                if (!picture.loadFromData(picture_data.data(), static_cast<u32>(picture_data.size()))) {
+                    picture = GetDefaultIcon(size);
+                }
+                picture = picture.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            }
         }
-        picture = picture.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 
         setData(picture, Qt::DecorationRole);
     }
