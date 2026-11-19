@@ -254,10 +254,14 @@ inline constexpr std::array<Machine::Mode, 4> kDiagSkipModes{{
 // (the default) reads rdtsc without the two lfence; "fenced" is the read of before. Only the guest's own reads (the JIT's
 // CNTPCT callbacks) change; host timing, GetTimeNS, the GPU tick and the event scheduling keep the fenced read. Relaxes the
 // order of the stamp against the instructions around it (a few instructions, never the scale or the epoch). Read once by
-// CoreTiming when it is built. No alias.
-inline constexpr std::array<Machine::Mode, 2> kGuestCounterReadModes{{
+// CoreTiming when it is built. No alias. "inline" (docs/draw-path-plan.md 34, JIT-CLOCK; experiment, A/B against plain owed)
+// is plain with the 64-bit JIT's x86-64 backend reading the counter in the block itself (rdtsc and the same arithmetic,
+// bit-identical to plain), with no callback; it falls back to plain, logged, where it does not apply (another host, no
+// invariant counter, single core, sync_core_speed) and per read while the CPU clock multiplier is not 1 (core_timing.h).
+inline constexpr std::array<Machine::Mode, 3> kGuestCounterReadModes{{
     {"plain", "experimental", "new default; A/B against fenced owed before main"},
     {"fenced", "compat", ""},
+    {"inline", "experimental", "experiment: the 64-bit JIT reads the counter inline (x86-64); A/B against plain owed"},
 }};
 // docs/draw-path-plan.md 23 (RR1, ring_shortcuts): three cuts in what the back thread does for register writes. "on" (the
 // default): a macro write to a method that executes nothing is applied by the short path the writes outside macros already
@@ -543,7 +547,8 @@ struct Snapshot {
     DiagSkip diag_skip;
     /// draw_shortcuts (docs/draw-path-plan.md 18.2): true for "on", false for "off".
     bool draw_shortcuts_on;
-    /// guest_counter_read (docs/draw-path-plan.md 19.1): true for "plain", false for "fenced".
+    /// guest_counter_read (docs/draw-path-plan.md 19.1): true for "plain" and "inline" (its fallback reads plain), false for
+    /// "fenced".
     bool guest_counter_plain;
     /// quiet_invalidations (docs/draw-path-plan.md 20.1): true for "on", false for "off".
     bool quiet_invalidations_on;
@@ -570,6 +575,8 @@ struct Snapshot {
     FrontPublish front_publish;
     /// gpu_thread_placement (docs/draw-path-plan.md 34): true for "pin", false for "off".
     bool gpu_thread_placement_pin;
+    /// guest_counter_read (docs/draw-path-plan.md 34, JIT-CLOCK): true for "inline" only.
+    bool guest_counter_inline;
 };
 
 template <class Reader>
@@ -624,7 +631,8 @@ Snapshot Resolve(Reader&& reader) {
     const bool guest_memory_import_probe = resolution.selected[18].mode == 1;
     const DiagSkip diag_skip = static_cast<DiagSkip>(resolution.selected[19].mode);
     const bool draw_shortcuts_on = resolution.selected[20].mode == 0;
-    const bool guest_counter_plain = resolution.selected[21].mode == 0;
+    const bool guest_counter_plain = resolution.selected[21].mode != 1;
+    const bool guest_counter_inline = resolution.selected[21].mode == 2;
     const bool quiet_invalidations_on = resolution.selected[22].mode == 0;
     const bool ring_shortcuts_on = resolution.selected[23].mode == 0;
     // render_thread=on (E4) needs the split draw and the staged buffer side; it is refused with parallel (rasterizer).
@@ -658,7 +666,8 @@ Snapshot Resolve(Reader&& reader) {
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
             ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
-            macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin};
+            macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
+            guest_counter_inline};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

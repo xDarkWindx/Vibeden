@@ -28,6 +28,7 @@ HWA = "video_core/held_write_answer.h"
 GMI = "video_core/renderer_vulkan/guest_memory_import.h"
 DSK = "video_core/diag_skip.h"
 GTP = "video_core/gpu_thread_placement.h"
+GCI = "core/guest_counter_inline.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -216,8 +217,19 @@ MUTATIONS = [
     # guest_counter_read (docs/draw-path-plan.md 19.1), the registry entry and the projection.
     ("gcr-default-fenced", REGISTRY, r'kGuestCounterReadModes, 0,', 'kGuestCounterReadModes, 1,'),
     ("gcr-plain-classified-compat", REGISTRY, r'\{"plain", "experimental", "new default; A/B against fenced owed before main"\},', '{"plain", "compat", ""},'),
-    ("gcr-projection-inverted", REGISTRY, r'resolution\.selected\[21\]\.mode == 0', 'resolution.selected[21].mode == 1'),
-    ("gcr-projection-reads-draw-shortcuts", REGISTRY, r'resolution\.selected\[21\]\.mode == 0', 'resolution.selected[20].mode == 0'),
+    ("gcr-projection-inverted", REGISTRY, r'resolution\.selected\[21\]\.mode != 1;', 'resolution.selected[21].mode == 1;'),
+    ("gcr-projection-reads-draw-shortcuts", REGISTRY, r'resolution\.selected\[21\]\.mode != 1;', 'resolution.selected[20].mode != 1;'),
+    ("gcr-inline-not-plain", REGISTRY, r'resolution\.selected\[21\]\.mode != 1;', 'resolution.selected[21].mode == 0;'),
+    ("gcr-inline-projection-off", REGISTRY, r'resolution\.selected\[21\]\.mode == 2;', 'resolution.selected[21].mode == 3;'),
+    ("gcr-inline-classified-compat", REGISTRY, r'\{"inline", "experimental",', '{"inline", "compat",'),
+    # guest_counter_read=inline (docs/draw-path-plan.md 34, JIT-CLOCK), the pure model of what the JIT emits.
+    ("gci-native-not-scaled", GCI, r'    if \(!native_abi\) \{\n        return \{cntpct_rdtsc_factor, 0, 1\};', '    if (true) {\n        (void)native_abi;\n        return {cntpct_rdtsc_factor, 0, 1};'),
+    ("gci-native-wrong-divisor", GCI, r'GetGuestCounterFrequency\(true\), Hardware::CNTFREQ\}', 'GetGuestCounterFrequency(true), Hardware::CNTFREQ + 1}'),
+    ("gci-value-low-half", GCI, r'\(U128\{tsc\} \* params\.factor\) >> 64', '(U128{tsc} * params.factor) >> 63'),
+    ("gci-value-truncated-product", GCI, r'U128\{scaled\} \* params\.multiplier / params\.divisor', 'scaled * params.multiplier / params.divisor'),
+    ("gci-refusal-ignores-sync", GCI, r'    if \(sync_core_speed\) \{', '    if (false && sync_core_speed) {'),
+    ("gci-refusal-ignores-invariant", GCI, r'    if \(!invariant_counter\) \{', '    if (false && !invariant_counter) {'),
+    ("gci-refusal-order", GCI, r'    if \(!x86_64_host\) \{\n        return "the host is not x86-64";\n    \}\n    if \(!invariant_counter\) \{\n        return "the host counter is not invariant \(the clock is not rdtsc\)";\n    \}', '    if (!invariant_counter) {\n        return "the host counter is not invariant (the clock is not rdtsc)";\n    }\n    if (!x86_64_host) {\n        return "the host is not x86-64";\n    }'),
     ("gcr-mode-order-swapped", REGISTRY, r'\{"plain", "experimental", "new default; A/B against fenced owed before main"\},\n    \{"fenced", "compat", ""\},', '{"fenced", "compat", ""},\n    {"plain", "experimental", "new default; A/B against fenced owed before main"},'),
     # quiet_invalidations (docs/draw-path-plan.md 20.1), the registry entry and the projection.
     ("qin-default-off", REGISTRY, r'kQuietInvalidationsModes, 0,', 'kQuietInvalidationsModes, 1,'),
@@ -378,6 +390,7 @@ def compile_binary(directory):
                str(ROOT / "src/tests/video_core/guest_memory_import.cpp"),
                str(ROOT / "src/tests/video_core/diag_skip.cpp"),
                str(ROOT / "src/tests/video_core/gpu_thread_placement.cpp"),
+               str(ROOT / "src/tests/core/guest_counter_inline.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)

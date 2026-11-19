@@ -1560,6 +1560,20 @@ TEST_CASE("policy guest_counter_read: plain by default, fenced selectable, said 
                                       quiet_invalidations_default));
     }
     {
+        // docs/draw-path-plan.md 34 (JIT-CLOCK): inline is plain with the JIT's inline read; its fallback reads plain.
+        const auto s = Resolve({{"EDEN_POLICY", "guest_counter_read=inline"}});
+        CHECK(s.guest_counter_plain);
+        CHECK(s.guest_counter_inline);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[21].mode == 2);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", guest_counter_read=inline (origin: EDEN_POLICY; experimental: experiment: the 64-bit JIT reads the "
+            "counter inline (x86-64); A/B against plain owed; boundary: process)" + quiet_invalidations_default));
+    }
+    CHECK_FALSE(Resolve().guest_counter_inline);
+    CHECK_FALSE(Resolve({{"EDEN_POLICY", "guest_counter_read=fenced"}}).guest_counter_inline);
+    CHECK_FALSE(Resolve({{"EDEN_POLICY", "guest_counter_read=plain"}}).guest_counter_inline);
+    {
         const auto s = Resolve({{"EDEN_POLICY", "guest_counter_read=plain"}});
         CHECK(s.guest_counter_plain);
         CHECK(s.resolution.selected[21].origin == M::Origin::Policy);
@@ -1576,9 +1590,11 @@ TEST_CASE("policy guest_counter_read: plain by default, fenced selectable, said 
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[21].name == "guest_counter_read");
-    CHECK(P::kEntries[21].modes.size() == 2);
+    CHECK(P::kEntries[21].modes.size() == 3);
     CHECK(P::kEntries[21].modes[0].name == "plain");
     CHECK(P::kEntries[21].modes[1].name == "fenced");
+    CHECK(P::kEntries[21].modes[2].name == "inline");
+    CHECK(P::kEntries[21].modes[2].classification == "experimental");
     CHECK(P::kEntries[21].default_mode == 0);
     CHECK(P::kEntries[21].alias.empty());
     CHECK(P::kEntries[21].parse_alias == nullptr);
