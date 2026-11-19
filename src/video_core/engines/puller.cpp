@@ -157,7 +157,7 @@ bool ReleasesLandAtOnce() {
 }
 
 // The answer without the drain (acquire_answer.h). Reads only what the front may: the page table, the session's
-// GPU-written page bits, its own notes and the back's published position. Never guest memory (C3-B1, draw-path-plan
+// GPU-written page bits, its own notes, the words the back published (PublishedWords) and its published position. Never guest memory (C3-B1, draw-path-plan
 // 30.1: the back's QMD releases and the guest CPU write the word with plain copies); no cache, no scheduler.
 AA::Decision DecideWithoutDrain(DmaPusher& dma_pusher, u32 op, GPUVAddr address, u32 value) {
     auto& split = VideoCommon::GpuSplit::Get();
@@ -179,6 +179,8 @@ AA::Decision DecideWithoutDrain(DmaPusher& dma_pusher, u32 op, GPUVAddr address,
         if (in.translated) {
             in.page_gpu_written = VideoCommon::SessionGpuWrittenPages().Test(*device);
             in.queued = notes->At(*device, split.ConsumedNow());
+            // The QMD feed: what the back already published at the word (atomics on both sides; no guest memory).
+            in.published = AA::SessionPublishedWords().At(*device);
         }
     }
     return AA::Decide(in);
