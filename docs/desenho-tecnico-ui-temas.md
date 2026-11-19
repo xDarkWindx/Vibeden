@@ -181,6 +181,19 @@ O editor de metadados de NUP fica para uma etapa futura.
 
 **3c, depois do delta:** `ControllerNavigation` para o controle focado e a tabela de entrada da seção 10; prévia e Cancelar (4, "Troca atômica"); escala de 150%; tradução. Recorte quando o delta voltar.
 
+### Entrega 3.10 Relato: delta 3.9, caminhos em UTF-8, paleta base e mutação por asserção (codador, 2026-11-19; `d8224f5..6444282`)
+
+| Campo | Resultado |
+| --- | --- |
+| Estado | Entregue na branch `ui/temas-v1`, um commit por item: 3b-D2 `d8224f5`, 3b-D1 `de44d67`, 3b-D3 `6444282`. A 3c não foi tocada. |
+| Harnesses | `theme-manifest-harness`: 141 asserções (eram 129), `schema_check` 22 casos e o novo `path_lint.py`. `qt-library-harness`: 9 casos / 660 asserções (Qt 6.4.2; eram 609). |
+| Mutações | Rebase (4): sem recapturar paleta e fonte, sem a folha, sem reaplicar o pacote, e `Restore` sem a paleta caem por asserção. `package:` por tamanho em vez de conteúdo cai por asserção (3b-D3). Voltar a `string()` ou `generic_string()` cai no `path_lint.py` (em `image.cpp`, `package.cpp` e `style_apply.cpp`). **Não cai por teste de comportamento no Linux:** voltar a `string()`, porque aqui `string()` já é UTF-8; só o Windows (página de código ANSI) distingue. Por isso a guarda é o lint sobre o código, mais os casos de pasta e arquivos com nome não ASCII (`João-ç`, `ícone.png`, `fôrma.ttf`, `céu.png`, `cantó.png`) nos dois harnesses. **Sobrevive e foi removido:** a releitura do nome do estilo base no `Rebase`, redundante porque `Restore` já o repõe. |
+| msvc-check | `431bbaf..HEAD`: 7 arquivos, 2 verificados, 5 não verificados (Qt), 0 achados. |
+| Não compilou na nuvem | Build MSVC; `UpdateUITheme` com `Restore` e `Rebase` em `main_window.cpp` (sem harness). |
+| Só o Windows confirma | Um perfil com acento (`C:\Users\João`) carregando ícone, fundo, moldura e fonte de `themes/`; trocar o tema Qt do aplicativo com um pacote ativo e voltar ao Clássico. |
+| Lacunas locais decididas | `PathFromUtf8`, `Utf8FromPath` (`path_util.h`) e `QStringFromPath` (`image.h`) são os únicos caminhos de conversão; a extensão e o rótulo do pacote passam por eles. `library_metadata.cpp` não tinha o padrão (já usa `PathToUTF8String`). `Restore` e `Rebase` são públicos no `StyleApplier`; o `UpdateUITheme` chama `Restore` no início e `Rebase` no fim, depois da barra de título (o `Rebase` reaplica o pacote e a avisa de novo). |
+| Parei por | Fim do delta. |
+
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
 Tela alvo: logo e sinopse à esquerda, captura à direita esvaecendo no fundo, faixa de capas embaixo e barra de dicas do controle. A gramática da v1 cobre a composição (`column`, `row`, `grow`, `collection` `carousel` com `neighborScale: 1` e `overlap: 0`, `hints`). Faltam quatro peças, que entram na entrega 4 (decidido; não é cópia do tema do ES-DE, só a mesma ideia de layout):
