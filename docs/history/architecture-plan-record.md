@@ -834,3 +834,24 @@ condição normal, mutações e fingerprint já relatados; produto, MSVC, GPU ou
   `fingerprint.sh check` e o `msvc-check` (nenhum C++ tocado). Lacunas locais: nome do arquivo (`base-commit.txt`) e lugar do
   guarda (antes do `rm -rf "$base"`), decididos aqui.
 
+
+<!-- moved from docs/architecture-plan.md -->
+
+### 5.0.1 Tabela original (2026-11-05), superada por 5.0
+
+Fica como registro do raciocínio inicial. Cada passo entrava sozinho, com A/B no FE (praça e palácio, draws/s com estatísticas
+desligadas) e sem mudar o padrão antes de medir.
+
+| # | Passo | Risco para o FE |
+| --- | --- | --- |
+| 1 | Corpus de shaders + sweep; inventário de configurações e de todos os efeitos do nível High | nenhum |
+| 2 | Diagnóstico de command lists e matriz de testes (gpu-produced-data-plan 4.1), sem trocar a fonte | nenhum com o diagnóstico desligado |
+| 3 | Teste das faixas de downloads pendentes (15126fb), independente do Bananza | baixo |
+| 4 | Casos dirigidos num harness (primeira escrita, outro canal, retomada, reuso pela CPU, dois produtores); espera real do acquire de syncpoint, atrás de chave | médio na espera de syncpoint; A/B |
+| 4b | Protocolo mínimo: filtro, dependências satisfeitas (não só posições), cópias ordenadas na posição do consumidor e publicadas pela thread de trás, conclusão na GPU | médio; medir o custo fixo e das esperas |
+| 5 | Consumidor de command lists, opt-in; validar reutilização pela CPU, primeira escrita e retomada depois de acquire | baixo enquanto opt-in |
+| 6 | Decidir: reverter o 6d3dd9a no split, padrão do consumidor | o objetivo é ganhar de volta as macros na frente |
+| 7 | Registro de políticas (sem mudar padrões) | nenhum |
+| 1b | Proteções da seção 12.2 que não dependem de nada: guardas no consumo, contenção de exceções, esperas com limite, relatório de saúde | baixo; entram cedo, junto do passo 1 |
+| 8 | Trabalhos separados, cada um com evidência própria: arrays de ids, plugins, BDA, heap bindless, replay | varia |
+

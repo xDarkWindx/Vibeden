@@ -15,7 +15,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 | 2 | **Revisão em lote para o `main`** | Lote inteiro aprovado até `bf4244e` (`PD2-E4-B8`, `front_publish`, `quiet`, `MacroEnd`, `CLH-FIX`, `GPU-AFFINITY`, `JIT-CLOCK`, `C3-B3`, `PD2-E4e-B1`, `PD2-E5-B1/B2/B3/B4'`, `capture_compat`); próxima revisão em lote: itens V (`speed-round.md` I) quando enfileirados | planejador → revisor | `draw-path-plan.md` 32.9; `speed-round.md` I |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; falta `gpu_list_reads=verify` limpo nos jogos com listas antes do `main` | usuário (Windows) | `gpu-produced-data-plan.md` 15.58–15.65 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
-| 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Desenho fechado em `architecture-plan.md` 14 (6 correções de crash/OOM/shutdown sem `if` por jogo e sem tocar `src/yuzu/`); na caixa do codador enquanto aguarda build Windows | codador, depois revisor | `architecture-plan.md` 14; `inbox/coder.md` |
+| 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Desenho fechado em `architecture-plan.md` 14 (6 correções de crash/OOM/shutdown sem `if` por jogo e sem tocar `src/yuzu/`); revisão do desenho: **bloqueado** (A4-B1, A3-B2, A6-B3, `architecture-plan.md` 14.3); o planejador fecha os 3 [B] e só então a caixa segue ao codador | codador, depois revisor | `architecture-plan.md` 14; `inbox/coder.md` |
 
 ## 2. Em foco
 
@@ -28,7 +28,7 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | Lote A de estabilidade geral (A1–A6: shutdown kernel, `DispatchIndirect` nulo, OOM buffer fallback, limite samplers, `Present` device lost, Windows commit limit) | `inbox/coder.md`; `architecture-plan.md` 14 |
+| Codador | Lote A de estabilidade geral (A1–A6), **retido até o planejador fechar os 3 [B] do parecer** | `inbox/coder.md`; `architecture-plan.md` 14.3 |
 | Revisor | caixa vazia (lote anterior aprovado até `bf4244e`, 0 `[B]` abertos) | `inbox/reviewer.md` |
 | Usuário (Windows) | rodada do `dev` (`bf4244e`+): `render_thread=verify/on` com `ResetCounter` postado, `pin`, `inline`, FE `acquire_answer=verify`, Bananza, PGO MSVC e captura Nsight com `capture_compat=on` | `windows-pending.md`; `draw-path-plan.md` 30.7–34 |
 

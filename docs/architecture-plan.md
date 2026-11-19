@@ -349,24 +349,6 @@ evidências de cada passo. Estados: `handoff-template.md` 2. O que falta rodar n
 O que derrubaria esta ordem: o perfil (passo 6) mostrar o limite fora da thread de trás; um jogo do passo 5 revelar uma regra
 que a fatia do passo 7 precisa generalizar de outro jeito.
 
-### 5.0.1 Tabela original (2026-11-05), superada por 5.0
-
-Fica como registro do raciocínio inicial. Cada passo entrava sozinho, com A/B no FE (praça e palácio, draws/s com estatísticas
-desligadas) e sem mudar o padrão antes de medir.
-
-| # | Passo | Risco para o FE |
-| --- | --- | --- |
-| 1 | Corpus de shaders + sweep; inventário de configurações e de todos os efeitos do nível High | nenhum |
-| 2 | Diagnóstico de command lists e matriz de testes (gpu-produced-data-plan 4.1), sem trocar a fonte | nenhum com o diagnóstico desligado |
-| 3 | Teste das faixas de downloads pendentes (15126fb), independente do Bananza | baixo |
-| 4 | Casos dirigidos num harness (primeira escrita, outro canal, retomada, reuso pela CPU, dois produtores); espera real do acquire de syncpoint, atrás de chave | médio na espera de syncpoint; A/B |
-| 4b | Protocolo mínimo: filtro, dependências satisfeitas (não só posições), cópias ordenadas na posição do consumidor e publicadas pela thread de trás, conclusão na GPU | médio; medir o custo fixo e das esperas |
-| 5 | Consumidor de command lists, opt-in; validar reutilização pela CPU, primeira escrita e retomada depois de acquire | baixo enquanto opt-in |
-| 6 | Decidir: reverter o 6d3dd9a no split, padrão do consumidor | o objetivo é ganhar de volta as macros na frente |
-| 7 | Registro de políticas (sem mudar padrões) | nenhum |
-| 1b | Proteções da seção 12.2 que não dependem de nada: guardas no consumo, contenção de exceções, esperas com limite, relatório de saúde | baixo; entram cedo, junto do passo 1 |
-| 8 | Trabalhos separados, cada um com evidência própria: arrays de ids, plugins, BDA, heap bindless, replay | varia |
-
 ### 5.1 Rumo revisado (2026-11-06, usuário e revisão 4)
 
 O próximo marco entrega **capacidade de extensão e de investigação**, sem esperar que todos os defeitos conhecidos
@@ -1404,3 +1386,19 @@ Seis correções gerais (zero `if` por jogo, zero mudança no caminho quente sau
 - Testes Catch2 (integrados num harness existente, ex. `tools/frame-stats-harness/` ou `tools/policy-harness/`, sem depender de Vulkan/Win32): cobrir `commit_wait.h` (sucesso imediato, erro não-commit sai na hora, recuperação antes de 5 s, estouro em 5 s, `NewHandlerWindow` acima/abaixo de 4 GiB e reset >250 ms), cooldown A3 (1º dispara, <1000 ms pula, ≥1000 ms dispara) e fallback de sampler A4 (erros elegíveis vs não elegíveis, 1ª variante vs `spare` vs nulo).
 - Mutações temporárias ou script de mutantes sobre `commit_wait.h` e `oom_fallback.h` (0 sobreviventes); `sh tools/msvc-check/run.sh <base>` com 0 achados; `docs_check.py --check` e `code_index.py --check`.
 
+
+### 14.3 Parecer do desenho do Lote A sobre `394831d` (revisor, 2026-11-19)
+
+**Veredito:** bloqueado. [B]: A4-B1, A3-B2, A6-B3. A1, A2, A5 aprovados.
+
+- **[B] A4-B1:** o construtor chama `Emplace(VariantKey{})` com `variants` vazio (`vk_texture_cache.cpp:3232-3233`); `variants.front()` ali é UB (5.2). Fecha quando: com `variants` vazio só `spare_sampler` serve (nulo: relança) e o helper puro cobre "vazio" com e sem `spare`.
+- **[B] A3-B2:** `ReleaseIdleBuffers` e `CreateBufferOverBudget` sem thread. `Request` e `FreeDeferred` usam `DRAW_SIDE_BACK_ONLY(Staging, ...)` e `guard.Lock()` (`vk_staging_buffer_pool.cpp:106-108,120-122`); `CreateBuffer` usa `DRAW_SIDE_BACK_ONLY(Allocator, ...)` (`vulkan_memory_allocator.cpp:350,407`). O `Buffer` nasce no helper: sem portão, o `erase` corre contra `Request`. Fecha quando: o desenho exige os dois portões e o `guard.Lock()`.
+- **[B] A6-B3:** o `new_handler` não diz o que faz ao desistir (5 s); retorno sem liberar memória vira laço infinito no `operator new`; o estado de `NewHandlerWindow` é compartilhado entre threads. Fecha quando: o desenho fixa uma saída (lançar `std::bad_alloc` ou `set_new_handler(nullptr)`), a proteção do estado sem alocação, e o teste "desiste em 5 s sem pedir nova tentativa".
+
+- **[D] A2-D1:** testar `buffer->Handle()` (`vk_rasterizer.cpp:2446`); a saída precisa de `note_outcome` (`:2397`).
+- **[D] A3-D2:** `CreateBuffer` já loga `LOG_CRITICAL` antes de lançar (`vulkan_memory_allocator.cpp:371`): o passo (a) imprime CRITICAL falso. Alternativa: nível de log por parâmetro.
+- **[D] A4-D3:** `Variant::Get()` põe um ramo em `Handle()`/`Find()`, por draw, sem medida. Alternativa: campo `handle` resolvido no `Emplace`. `held` da borda custom (`:3260`) vaza ao emprestar.
+- **[D] A6-D4:** a espera roda no VEH e sob locks; logar o estouro fora dele.
+- **Fora do diff:** `TryPopGeneralChannel` é LIFO (`core.cpp:1036`), [D]. Chamadores só HLE: A1.2 seguro.
+
+**Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
