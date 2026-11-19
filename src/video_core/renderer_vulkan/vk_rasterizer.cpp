@@ -685,7 +685,7 @@ void RasterizerVulkan::CaptureCommandList(
     const std::shared_ptr<VideoCommon::CmdDiag::Session>& session,
     const std::shared_ptr<VideoCommon::CmdDiag::Request>& request,
     const std::shared_ptr<Tegra::MemoryManager>& memory) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Other);
     using namespace VideoCommon::CmdDiag;
     if (command_capture) { request->Terminal(State::Unavailable, "quarantine busy"); return; }
     command_capture = std::make_unique<CommandCapture>();
@@ -1115,7 +1115,7 @@ template <typename Body>
 void RasterizerVulkan::LendDraw(Body&& draw) {
     if (render_thread_on) {
         // E4c: a lent draw reads the view engine on R like a posted one; it is synced first, with R caught up.
-        CatchUpRender();
+        CatchUpRender(VideoCommon::RenderView::CatchUpSite::LendDraw);
         auto viewed = [this, &draw] {
             // PD2-E4-B3: R runs a lent body: a wait inside it may publish the cap (RenderCap).
             const VideoCommon::RenderThread::RenderCap::LentBody lent_body;
@@ -1147,7 +1147,7 @@ void RasterizerVulkan::LendDraw(Body&& draw) {
     DrawIdentity::Lend(*render_thread, draw);
 }
 
-void RasterizerVulkan::CatchUpRender() {
+void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) {
     if (!render_thread || render_thread->OnRender()) {
         return;
     }
@@ -1165,6 +1165,11 @@ void RasterizerVulkan::CatchUpRender() {
         // catch-up every entry below needs before E touches what R owns (counted as E caught R up).
         if (!render_thread_on) {
             VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.behind_at_entry, 1);
+        }
+        // E5 (docs/draw-path-plan.md 32, step 4a): which entry made E wait, for the "Render thread" line.
+        if (render_thread_on) {
+            VideoCommon::RenderView::CheckCounters::Add(
+                VideoCommon::RenderView::checks.catch_up_sites[static_cast<std::size_t>(site)], 1);
         }
         NoteWaitInsideHalf();
         (void)render_thread->WaitPlayed(render_thread->Posted());
@@ -1259,7 +1264,7 @@ void RasterizerVulkan::ProgressCap() {
             return;
         }
     } else if (render_thread->OnLender()) {
-        CatchUpRender(); // publishes the cap unless E prepares a draw
+        CatchUpRender(VideoCommon::RenderView::CatchUpSite::Other); // publishes the cap unless E prepares a draw
         if (!submit_gate.Preparing()) {
             return;
         }
@@ -1293,7 +1298,7 @@ void RasterizerVulkan::CatchUpRenderUnlessGuarded() {
     if (render_thread_on) {
         return;
     }
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Other);
 }
 
 void RasterizerVulkan::NoteLend(VideoCommon::RenderView::LendReason reason) {
@@ -1415,7 +1420,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     // E's part of PrepareDraw: the stream's invalidations, then the lookup. A shader removal may destroy a pipeline an
     // unplayed packet holds: R plays everything first.
     if (pipeline_cache.HasPendingRemovals()) {
-        CatchUpRender();
+        CatchUpRender(VideoCommon::RenderView::CatchUpSite::Other);
     }
     gpu_memory->FlushCaching();
     GraphicsPipeline* const pipeline = pipeline_cache.CurrentGraphicsPipeline();
@@ -1443,7 +1448,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     // (no lock held), and the overflow then finds nothing to wait for.
     if (!guest_descriptor_queue.Fits(pipeline->NumDescriptorEntries())) [[unlikely]] {
         RV::CheckCounters::Add(RV::checks.room_catch_ups, 1);
-        CatchUpRender();
+        CatchUpRender(VideoCommon::RenderView::CatchUpSite::DescriptorRoom);
     }
     // PD2-E4-B3: a caught-up moment before E stamps for this draw (R played every packet, E not preparing yet): the cap
     // moves to the open tick. The first one arms the cap: until then completion is the device's (startup).
@@ -1519,7 +1524,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     }
     if (scatter) {
         RV::CheckCounters::Add(RV::checks.scatter_catch_ups, 1);
-        CatchUpRender();
+        CatchUpRender(VideoCommon::RenderView::CatchUpSite::StorageScatter);
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark;
         buffer_cache.runtime.FlushStorageWrites();
@@ -1959,7 +1964,7 @@ void RasterizerVulkan::DrawTexture() {
 }
 
 void RasterizerVulkan::Clear(u32 layer_count) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Clear);
     const VideoCommon::BackStats::ScopedSharedTime clear_time{VideoCommon::BackStats::shared.clear};
     FlushWork();
     gpu_memory->FlushCaching();
@@ -2190,7 +2195,7 @@ void RecordDispatchBarrier(Scheduler& scheduler, ComputeWriteOrder::DispatchForm
 } // Anonymous namespace
 
 void RasterizerVulkan::DispatchCompute() {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::DispatchCompute);
     if (VideoCommon::DiagSkip::SkipsDispatch(diag_skip)) [[unlikely]] {
         NoteDiagSkipped(false);
         return;
@@ -2305,7 +2310,7 @@ void RasterizerVulkan::DispatchCompute() {
 }
 
 void RasterizerVulkan::ResetCounter(VideoCommon::QueryType type) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
     switch (type) {
     case VideoCommon::QueryType::ZPassPixelCount64:
     case VideoCommon::QueryType::StreamingByteCount:
@@ -2321,13 +2326,13 @@ void RasterizerVulkan::ResetCounter(VideoCommon::QueryType type) {
 
 void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
                              VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
     query_cache.CounterReport(gpu_addr, type, flags, payload, subreport);
 }
 
 bool RasterizerVulkan::QueryAtDevice(DAddr device_addr, VideoCommon::QueryType type,
                                      VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
     query_cache.CounterReportAt(device_addr, type, flags, payload, subreport);
     return true;
 }
@@ -2344,7 +2349,7 @@ void Vulkan::RasterizerVulkan::DisableGraphicsUniformBuffer(size_t stage, u32 in
 void RasterizerVulkan::FlushAll() {}
 
 void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     DRAW_SIDE_BACK_ONLY(Memory, FlushRegion(addr, size, which));
     if (addr == 0 || size == 0) {
         return;
@@ -2370,7 +2375,7 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
 
 std::optional<VideoCommon::GpuWrittenList::EntryRead> RasterizerVulkan::ReadGpuWrittenList(
     std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, std::span<const u8> submitted, std::span<u8> out) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     // docs/gpu-produced-data-plan.md 15.13 step 5 with 15.42 and 15.44: only the buffer cache, as FlushRegion's
     // BufferCache part, in this order: register the entry's pages, apply the held CPU writes, download and compose.
     u32 new_pages{};
@@ -2405,7 +2410,7 @@ std::optional<VideoCommon::GpuWrittenList::EntryRead> RasterizerVulkan::ReadGpuW
 std::optional<VideoCommon::GpuWrittenList::SnapshotTaken> RasterizerVulkan::TakeGpuWrittenListSnapshot(
     std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, u64 epoch,
     VideoCommon::GpuWrittenList::ListSnapshot& snapshot) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     // docs/gpu-produced-data-plan.md 15.59 (LW-1): the order of ReadGpuWrittenList (15.42, 15.44): register the entry's
     // pages, apply the held CPU writes outside the cache's lock, then download every list page and take the snapshot.
     VideoCommon::GpuWrittenList::SnapshotTaken taken;
@@ -2431,7 +2436,7 @@ std::optional<VideoCommon::GpuWrittenList::SnapshotTaken> RasterizerVulkan::Take
 }
 
 bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     DRAW_SIDE_BACK_ONLY(Memory, MustFlushRegion(addr, size, which));
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
@@ -2456,7 +2461,7 @@ bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheT
 }
 
 VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64 size) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     DRAW_SIDE_BACK_ONLY(Memory, GetFlushArea(addr, size));
     {
         // Guest CPU reads of buffer memory decide which GPU-written buffer data is copied back.
@@ -2730,7 +2735,7 @@ void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> wri
 }
 
 VideoCommon::HeldMirrorAnswer RasterizerVulkan::QueryHeldWriteMirror(DAddr addr, u64 size) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     // docs/draw-path-plan.md 11 (E2a): no lock, relaxed loads of the buffer cache's mirror. With the policy at `lock` (no longer the default)
     // the guest thread never calls this; if the object is missing the renderer says so and the caller asks the lock.
     namespace BackStats = VideoCommon::BackStats;
@@ -2771,7 +2776,7 @@ VideoCommon::HeldMirrorAnswer RasterizerVulkan::QueryHeldWriteMirror(DAddr addr,
 }
 
 bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
     DEBUG_ASSERT(addr != 0 || size != 0);
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cpu_write};
@@ -2858,12 +2863,12 @@ bool RasterizerVulkan::TryCacheInvalidation(DAddr addr, u64 size) {
 }
 
 void RasterizerVulkan::InvalidateGPUCache() {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
     gpu.InvalidateGPUCache();
 }
 
 void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
     DRAW_SIDE_BACK_ONLY(Memory, UnmapMemory(addr, size));
     {
         std::scoped_lock lock{texture_cache.mutex};
@@ -2879,7 +2884,7 @@ void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
 }
 
 void RasterizerVulkan::ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
     DRAW_SIDE_BACK_ONLY(Memory, ModifyGPUMemory(as_id, addr, size));
     {
         std::scoped_lock lock{texture_cache.mutex};
@@ -2890,48 +2895,48 @@ void RasterizerVulkan::ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) {
 }
 
 void RasterizerVulkan::SignalFence(std::function<void()>&& func) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     fence_manager.SignalFence(std::move(func));
 }
 
 void RasterizerVulkan::SignalFenceCoalesced(std::function<void()>&& func) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     fence_manager.SignalFenceCoalesced(std::move(func));
 }
 
 void RasterizerVulkan::SignalFenceCoalescedDeferred(std::function<void()>&& func) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     fence_manager.SignalFenceCoalescedDeferred(std::move(func));
 }
 
 void RasterizerVulkan::SyncOperation(std::function<void()>&& func) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     fence_manager.SyncOperation(std::move(func));
 }
 
 void RasterizerVulkan::SignalSyncPoint(u32 value) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     fence_manager.SignalSyncPoint(value);
 }
 
 void RasterizerVulkan::SignalReference() {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     fence_manager.SignalReference();
 }
 
 void RasterizerVulkan::ReleaseFences(bool force) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::ReleaseFences);
     fence_manager.WaitPendingFences(force);
 }
 
 std::optional<VideoCommon::FenceWaitStats::FenceWork> RasterizerVulkan::PendingFenceWork() {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::ReleaseFences);
     return fence_manager.PendingFenceWork();
 }
 
 void RasterizerVulkan::FlushAndInvalidateRegion(DAddr addr, u64 size,
                                                 VideoCommon::CacheType which) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
     DRAW_SIDE_BACK_ONLY(Memory, FlushAndInvalidateRegion(addr, size, which));
     if (VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::FlushOnInvalidate)) {
         FlushRegion(addr, size, which);
@@ -2940,7 +2945,7 @@ void RasterizerVulkan::FlushAndInvalidateRegion(DAddr addr, u64 size,
 }
 
 void RasterizerVulkan::WaitForIdle() {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::WaitForIdle);
     // Everything but wait pixel operations. This intentionally includes FRAGMENT_SHADER_BIT because
     // fragment shaders can still write storage buffers.
     VkPipelineStageFlags flags =
@@ -2982,18 +2987,18 @@ void RasterizerVulkan::WaitForIdle() {
 }
 
 void RasterizerVulkan::FragmentBarrier() {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Other);
     // We already put barriers when a render pass finishes
     scheduler.RequestOutsideRenderPassOperationContext();
 }
 
 void RasterizerVulkan::TiledCacheBarrier() {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Other);
     // TODO: Implementing tiled barriers requires rewriting a good chunk of the Vulkan backend
 }
 
 void RasterizerVulkan::FlushCommands() {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Submit);
     if (draw_counter == 0) {
         return;
     }
@@ -3013,14 +3018,14 @@ void RasterizerVulkan::FlushCommands() {
 }
 
 void RasterizerVulkan::OnGpuThreadIdle() {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Submit);
     CollectCommandCapture();
     fence_manager.FlushCoalesced();
     FlushCommands();
 }
 
 void RasterizerVulkan::FlushCommandsBatched() {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Submit);
     CollectCommandCapture();
     // Hold back small batches: draw_counter counts draws and dispatches since the last submit.
     // Anything that needs the work on the GPU (fences, sync points, presents, readbacks) submits itself.
@@ -3034,7 +3039,7 @@ void RasterizerVulkan::FlushCommandsBatched() {
 }
 
 void RasterizerVulkan::TickFrame() {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Submit);
     VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.frame, 1);
     draw_counter = 0;
     guest_descriptor_queue.TickFrame();
@@ -3055,7 +3060,7 @@ void RasterizerVulkan::TickFrame() {
 }
 
 bool RasterizerVulkan::AccelerateConditionalRendering() {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
     gpu_memory->FlushCaching();
     return query_cache.AccelerateHostConditionalRendering();
 }
@@ -3067,7 +3072,7 @@ bool RasterizerVulkan::HasDrawTransformFeedback() {
 bool RasterizerVulkan::AccelerateSurfaceCopy(const Tegra::Engines::Fermi2D::Surface& src,
                                              const Tegra::Engines::Fermi2D::Surface& dst,
                                              const Tegra::Engines::Fermi2D::Config& copy_config) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
     std::scoped_lock lock{texture_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     return texture_cache.BlitImage(dst, src, copy_config);
@@ -3076,13 +3081,13 @@ bool RasterizerVulkan::AccelerateSurfaceCopy(const Tegra::Engines::Fermi2D::Surf
 Tegra::Engines::AccelerateDMAInterface& RasterizerVulkan::AccessAccelerateDMA() {
     // docs/draw-path-plan.md 29 (PD-2 E3): the DMA engine reaches the buffer cache, the texture cache and the scheduler through
     // this object right after it asks for it.
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
     return accelerate_dma;
 }
 
 void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,
                                                 std::span<const u8> memory) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
     const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
     auto cpu_addr = gpu_memory->GpuToCpuAddress(address);
     if (!cpu_addr) [[unlikely]] {
@@ -3187,7 +3192,7 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
 
 std::optional<FramebufferTextureInfo> RasterizerVulkan::AccelerateDisplay(
     const Tegra::FramebufferConfig& config, DAddr framebuffer_addr, u32 pixel_stride) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Other);
     if (!framebuffer_addr) {
         return {};
     }
@@ -4249,7 +4254,7 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
 }
 
 void RasterizerVulkan::InitializeChannel(Tegra::Control::ChannelState& channel) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::BindChannel);
     CreateChannel(channel);
     {
         std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
@@ -4297,7 +4302,7 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
         // view engine the texture cache reads, and a third thread is told apart from E.
         render_thread->AdoptLender();
     }
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::BindChannel);
     Tegra::Engines::Maxwell3D* const previous_engine = maxwell3d;
     BindToChannel(channel_id);
     if (render_view) [[unlikely]] {
@@ -4328,7 +4333,7 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
 }
 
 void RasterizerVulkan::ReleaseChannel(s32 channel_id) {
-    CatchUpRender();
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::BindChannel);
     EraseChannel(channel_id);
     {
         std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};

@@ -82,6 +82,13 @@ MUTATIONS = {
     "record-ignores-has-index": ("has_index == other.has_index && index", "index"),
     "record-ignores-index": ("index == other.index && base", "base"),
     "record-ignores-size": ("base == other.base && size == other.size;", "base == other.base;"),
+    # E5 step 4a: where E caught R up (docs/draw-path-plan.md 32).
+    "sites-not-taken": ("s.catch_up_sites[i] = take(catch_up_sites[i]);",
+                        "s.catch_up_sites[i] = catch_up_sites[i].load(std::memory_order_relaxed);"),
+    "sites-line-omitted": ("        if (c.catch_up_sites[i] != 0) {", "        if (false && c.catch_up_sites[i] != 0) {"),
+    "sites-line-wrong-name": ("CatchUpSiteName(static_cast<CatchUpSite>(i)) + \" \" +", "CatchUpSiteName(CatchUpSite::Other) + \" \" +"),
+    "sites-line-no-none": ("    if (!any) {\n        line += \" none\";\n    }\n    line += \"; stream writes:",
+                           "    line += \"; stream writes:"),
     # The view.
     "apply-flags-not-masked": ("flags = flags | (delta.raised & owners.Forwarded());", "flags = flags | (delta.raised & (owners.Forwarded() | delta.raised));"),
     "apply-words-skipped": ("            words[delta.pairs[i].index] = delta.pairs[i].value;", "            (void)i;"),

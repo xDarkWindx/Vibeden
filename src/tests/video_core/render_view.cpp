@@ -799,14 +799,22 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     counters.lends[static_cast<std::size_t>(V::LendReason::PipelineNotReady)] = 4;
     counters.flushes_held = 2;
     counters.played_failed = 0;
+    counters.catch_up_sites[static_cast<std::size_t>(V::CatchUpSite::Query)] = 14;
+    counters.catch_up_sites[static_cast<std::size_t>(V::CatchUpSite::LendDraw)] = 2;
     const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 1, 0, 2.0);
-    CHECK(line == "; posting (E4): draws posted 300/s, lent by reason: indirect 10/s, pipeline not ready 2/s; stream "
+    CHECK(line == "; posting (E4): draws posted 300/s, lent by reason: indirect 10/s, pipeline not ready 2/s; E caught R "
+                  "up by entry: query 7/s, lend draw 1/s; stream "
                   "writes: caught R up 50/s, ahead of R 1000/s, guard retried after a remap 0/s; front caught R up at an entry 0/s; R submissions held 1/s; caught R up for descriptor room 0/s, for "
                   "a storage scatter 0/s; E waited for R holding a cache lock (must be 0, process) 0, waits that could not "
                   "move the cap (process) 0; storage retirements deferred 0/s; posted draws not drawn 0/s; read "
                   "ahead (declared leftover, process) 3, pool pages unmapped when guarded (process) 1, pools dropped (process) 0; "
                   "handle misses 0");
-    CHECK(V::FormatPosting(counters.Take(), 0, 0, 0, 0, 0, 2.0).find("lent by reason: none") != std::string::npos);
+    const std::string empty = V::FormatPosting(counters.Take(), 0, 0, 0, 0, 0, 2.0);
+    CHECK(empty.find("lent by reason: none") != std::string::npos);
+    CHECK(empty.find("E caught R up by entry: none") != std::string::npos); // a window count: taken
+    for (std::size_t i = 0; i < static_cast<std::size_t>(V::CatchUpSite::Count); ++i) {
+        CHECK(std::string{V::CatchUpSiteName(static_cast<V::CatchUpSite>(i))} != "?");
+    }
 }
 
 TEST_CASE("render pages PD2-E4-B5: descriptor pool pages by device page, sticky, apart from images", "[render-view]") {

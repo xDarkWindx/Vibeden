@@ -215,7 +215,8 @@ private:
     /// (scheduler, texture, pipeline and query caches, fences, state tracker), on the thread that lends draws (E): R plays
     /// everything E posted before E goes on (a catch-up; never waits while every draw is lent, counted when it would), and
     /// the view takes the engine's flags at the next draw. A no-op on R, on other threads and with render_thread=off.
-    void CatchUpRender();
+    /// `site`: the entry, counted when R was behind (render_thread=on, docs/draw-path-plan.md 32 step 4a).
+    void CatchUpRender(VideoCommon::RenderView::CatchUpSite site);
     /// render_thread=verify, E, before lending a draw: the delta of the bound engine's written words (render_view.h Pack).
     void PackRenderView();
     /// render_thread=verify, R inside the lent packet (E parked): applies the delta, compares the view with the engine

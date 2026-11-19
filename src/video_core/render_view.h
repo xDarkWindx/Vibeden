@@ -773,6 +773,68 @@ struct ActiveCapture {
 inline thread_local ActiveCapture active_capture{};
 
 // ---------------------------------------------------------------------------------------------------------------------
+// E5: where E catches R up (docs/draw-path-plan.md 32, step 4a).
+
+/// The rasterizer entry that made E wait for R to play everything it posted. Counted only when R was behind (a real
+/// wait), per entry kind, so the line says which entries still stop E's run-ahead.
+enum class CatchUpSite : std::uint8_t {
+    Clear,
+    WaitForIdle,
+    Query,           ///< counter reports and resets, conditional rendering
+    SignalFence,     ///< fences, sync points, sync operations
+    ReleaseFences,   ///< releasing pending fences, asking for their work
+    DispatchCompute,
+    BlitCopy,        ///< surface copies, DMA, inline-to-memory
+    MemoryInvalidate,///< CPU writes, unmaps, GPU cache invalidation, remaps
+    MemoryFlush,     ///< flushes and reads of what the GPU wrote (download areas, written lists, held mirrors)
+    Submit,          ///< submissions and frame ticks
+    BindChannel,     ///< channel initialization, bind and release
+    LendDraw,        ///< a draw lent instead of posted
+    DescriptorRoom,  ///< PD2-E4-B2: descriptor room before E's half
+    StorageScatter,  ///< PD2-E4-B2: the storage scatter after a post
+    Other,           ///< pipeline removals, barriers, command list capture, presentation, the cap
+    Count,
+};
+
+[[nodiscard]] constexpr const char* CatchUpSiteName(CatchUpSite site) {
+    switch (site) {
+    case CatchUpSite::Clear:
+        return "clear";
+    case CatchUpSite::WaitForIdle:
+        return "wait for idle";
+    case CatchUpSite::Query:
+        return "query";
+    case CatchUpSite::SignalFence:
+        return "signal fence";
+    case CatchUpSite::ReleaseFences:
+        return "release fences";
+    case CatchUpSite::DispatchCompute:
+        return "dispatch compute";
+    case CatchUpSite::BlitCopy:
+        return "blit or copy";
+    case CatchUpSite::MemoryInvalidate:
+        return "memory invalidate";
+    case CatchUpSite::MemoryFlush:
+        return "memory flush";
+    case CatchUpSite::Submit:
+        return "submit";
+    case CatchUpSite::BindChannel:
+        return "bind channel";
+    case CatchUpSite::LendDraw:
+        return "lend draw";
+    case CatchUpSite::DescriptorRoom:
+        return "descriptor room";
+    case CatchUpSite::StorageScatter:
+        return "storage scatter";
+    case CatchUpSite::Other:
+        return "other";
+    case CatchUpSite::Count:
+        break;
+    }
+    return "?";
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Statistics (render_thread=verify).
 
 /// The view checks and the E4 forecast, as the "Render thread" line prints them.
@@ -803,6 +865,7 @@ struct CheckSnapshot {
     std::uint64_t retire_deferred{};     ///< PD2-E4-B3: multi-range retirements at the limit deferred in E's half
     std::uint64_t guard_remap_retries{}; ///< PD2-E4-B5: guarded writes that caught R up after a remap during the check
     std::uint64_t front_catch_ups{};     ///< the split's front waited for R at a rasterizer entry (R still playing)
+    std::array<std::uint64_t, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sites{}; ///< E5: E waited for R, by entry
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
@@ -815,6 +878,7 @@ struct CheckCounters {
         scatter_catch_ups{}, waits_without_cap{}, retire_deferred{}, guard_remap_retries{},
         front_catch_ups{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> lends{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sites{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
         counter.fetch_add(value, std::memory_order_relaxed);
@@ -848,6 +912,9 @@ struct CheckCounters {
         s.retire_deferred = take(retire_deferred);
         s.guard_remap_retries = take(guard_remap_retries);
         s.front_catch_ups = take(front_catch_ups);
+        for (std::size_t i = 0; i < catch_up_sites.size(); ++i) {
+            s.catch_up_sites[i] = take(catch_up_sites[i]);
+        }
         return s;
     }
 };
@@ -891,6 +958,18 @@ inline CheckCounters checks;
         if (c.lends[i] != 0) {
             line += std::string{any ? ", " : " "} + LendReasonName(static_cast<LendReason>(i)) + " " +
                     per_second(c.lends[i]);
+            any = true;
+        }
+    }
+    if (!any) {
+        line += " none";
+    }
+    line += "; E caught R up by entry:";
+    any = false;
+    for (std::size_t i = 0; i < c.catch_up_sites.size(); ++i) {
+        if (c.catch_up_sites[i] != 0) {
+            line += std::string{any ? ", " : " "} + CatchUpSiteName(static_cast<CatchUpSite>(i)) + " " +
+                    per_second(c.catch_up_sites[i]);
             any = true;
         }
     }
