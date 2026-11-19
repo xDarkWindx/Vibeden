@@ -191,6 +191,22 @@ void StagingBufferPool::TickFrame() {
     ReleaseCache(MemoryUsage::Download);
 }
 
+size_t StagingBufferPool::ReleaseIdleBuffers() {
+    DRAW_SIDE_BACK_ONLY(Staging, ReleaseIdleBuffers());
+    const auto shared_lock = guard.Lock(); // same contract as Request/FreeDeferred/TickFrame (A3-B2)
+    size_t released = 0;
+    for (StagingBuffersCache* cache : {&device_local_cache, &upload_cache, &download_cache}) {
+        for (StagingBuffers& staging : *cache) {
+            released += std::erase_if(staging.entries, [this](const StagingBuffer& entry) {
+                return scheduler.IsFree(entry.tick);
+            });
+            staging.iterate_index = 0;
+            staging.delete_index = 0;
+        }
+    }
+    return released;
+}
+
 StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
     VideoCommon::DrawSides::PoolUse();
     if (AreRegionsActive(Region(free_iterator) + 1,

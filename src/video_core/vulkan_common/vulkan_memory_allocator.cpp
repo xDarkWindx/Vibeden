@@ -348,12 +348,36 @@ vk::Image MemoryAllocator::TryCreateDedicatedImage(const VkImageCreateInfo &ci) 
 
 vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage) const {
     DRAW_SIDE_BACK_ONLY(Allocator, CreateBuffer(ci, usage));
+    return CreateAlignedBuffer(ci, usage, 1, true);
+}
+
+vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage,
+                                         VkDeviceSize min_alignment) const {
+    DRAW_SIDE_BACK_ONLY(Allocator, CreateBuffer(ci, usage, min_alignment));
+    return CreateAlignedBuffer(ci, usage, min_alignment, true);
+}
+
+vk::Buffer MemoryAllocator::CreateBufferOverBudget(const VkBufferCreateInfo &ci, MemoryUsage usage,
+                                                   VkDeviceSize min_alignment) const {
+    DRAW_SIDE_BACK_ONLY(Allocator, CreateBufferOverBudget(ci, usage, min_alignment));
+    // Lote A (docs/architecture-plan.md 14, A3): the caller already tried within the budget and released what it could.
+    static std::atomic<u64> over_budget{};
+    if (const u64 count = ++over_budget; count <= 8 || std::has_single_bit(count)) {
+        LOG_WARNING(Render_Vulkan, "Buffer of {} bytes (usage {}) created over the memory budget ({} so far)", ci.size,
+                    static_cast<u32>(usage), count);
+    }
+    return CreateAlignedBuffer(ci, usage, min_alignment, false);
+}
+
+vk::Buffer MemoryAllocator::CreateAlignedBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage,
+                                                VkDeviceSize min_alignment, bool within_budget) const {
+    DRAW_SIDE_BACK_ONLY(Allocator, CreateAlignedBuffer(ci, usage, min_alignment, within_budget));
     // MESA will do memcpy() if not marked as host cached, so just force mark it for most buffers
     auto const anv_flags = (usage == MemoryUsage::Stream
         && device.GetDriverID() == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA)
         ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : 0;
     const VmaAllocationCreateInfo alloc_ci = {
-        .flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT | MemoryUsageVmaFlags(usage),
+        .flags = (within_budget ? VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT : 0) | MemoryUsageVmaFlags(usage),
         .usage = MemoryUsageVma(usage),
         .requiredFlags = 0,
         .preferredFlags = MemoryUsagePreferredVmaFlags(usage) | anv_flags,
@@ -368,7 +392,10 @@ vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsa
     VmaAllocation allocation{};
     VkMemoryPropertyFlags property_flags{};
 
-    const VkResult result = vmaCreateBuffer(allocator, &ci, &alloc_ci, &handle, &allocation, &alloc_info);
+    const VkResult result = min_alignment > 1
+                                ? vmaCreateBufferWithAlignment(allocator, &ci, &alloc_ci, min_alignment, &handle,
+                                                               &allocation, &alloc_info)
+                                : vmaCreateBuffer(allocator, &ci, &alloc_ci, &handle, &allocation, &alloc_info);
     if (result != VK_SUCCESS) {
         LOG_CRITICAL(Render_Vulkan, "Buffer allocation failed: bytes={}, usage={}, buffer_flags={:#x}, result={}",
                      ci.size, static_cast<u32>(usage), ci.usage, static_cast<s32>(result));
@@ -391,60 +418,6 @@ vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsa
 
     u8 *data = reinterpret_cast<u8 *>(alloc_info.pMappedData);
     const std::span<u8> mapped_data = data ? std::span<u8>{data, ci.size} : std::span<u8>{};
-    const bool is_coherent = (property_flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
-
-    const vk::MemoryLocation location{
-        .memory = alloc_info.deviceMemory,
-        .offset = alloc_info.offset,
-        .memory_type = alloc_info.memoryType,
-    };
-    return vk::Buffer(handle, *device.GetLogical(), allocator, allocation, mapped_data, is_coherent,
-                      location, device.GetDispatchLoader());
-}
-
-vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage,
-                                         VkDeviceSize min_alignment) const {
-    DRAW_SIDE_BACK_ONLY(Allocator, CreateBuffer(ci, usage, min_alignment));
-    if (min_alignment <= 1) {
-        return CreateBuffer(ci, usage);
-    }
-    VkMemoryPropertyFlags anv_flags = 0;
-    if (usage == MemoryUsage::Stream &&
-        device.GetDriverID() == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA) {
-        anv_flags = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-    }
-    u32 memory_type_bits = valid_memory_types;
-    if (usage == MemoryUsage::Stream) {
-        memory_type_bits = 0u;
-    }
-    const VmaAllocationCreateInfo alloc_ci = {
-        .flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT | MemoryUsageVmaFlags(usage),
-        .usage = MemoryUsageVma(usage),
-        .requiredFlags = 0,
-        .preferredFlags = MemoryUsagePreferredVmaFlags(usage) | anv_flags,
-        .memoryTypeBits = memory_type_bits,
-        .pool = VK_NULL_HANDLE,
-        .pUserData = nullptr,
-        .priority = 0.f,
-    };
-
-    VkBuffer handle{};
-    VmaAllocationInfo alloc_info{};
-    VmaAllocation allocation{};
-    VkMemoryPropertyFlags property_flags{};
-
-    vk::Check(vmaCreateBufferWithAlignment(allocator, &ci, &alloc_ci, min_alignment, &handle,
-                                           &allocation, &alloc_info));
-    vmaGetAllocationMemoryProperties(allocator, allocation, &property_flags);
-    if (usage == MemoryUsage::DeviceLocal) {
-        CheckPlacement(allocator, allocation, alloc_info.size, "buffer");
-    }
-
-    u8 *data = reinterpret_cast<u8 *>(alloc_info.pMappedData);
-    std::span<u8> mapped_data{};
-    if (data) {
-        mapped_data = std::span<u8>{data, ci.size};
-    }
     const bool is_coherent = (property_flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
 
     const vk::MemoryLocation location{

@@ -302,6 +302,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/engines/native_acquire_fences.h` | V1, V9: política `native_acquire_fences`; puro |
 | `src/video_core/engines/acquire_answer.h`, `src/tests/video_core/acquire_answer.cpp`, `tools/frame-stats-harness/acquire-answer-mutants.py` | C-3 relaxado: `acquire_answer`; puro |
 | `src/video_core/ring_publish.h`, `src/tests/video_core/ring_publish.cpp`, `tools/frame-stats-harness/ring-publish-mutants.py` | `front_publish`; puro |
+| `src/video_core/vulkan_common/oom_fallback.h`, `src/tests/video_core/oom_fallback.cpp`, `tools/frame-stats-harness/oom-fallback-mutants.py` | Lote A (`architecture-plan.md` 14): cooldown do alívio do staging (A3) e escolha do sampler emprestado (A4); puro |
 
 ### `src/video_core/host_shaders/`
 

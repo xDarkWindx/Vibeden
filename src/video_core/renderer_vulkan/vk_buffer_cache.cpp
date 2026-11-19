@@ -8,6 +8,7 @@
 #include <chrono>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cstring>
 #include <span>
@@ -25,6 +26,7 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
+#include "video_core/vulkan_common/oom_fallback.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -64,8 +66,11 @@ size_t BytesPerIndex(VkIndexType index_type) {
     }
 }
 
-vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allocator, u64 size,
-                        VkDeviceSize sparse_alignment) {
+static_assert(OomFallback::ErrorOutOfHostMemory == VK_ERROR_OUT_OF_HOST_MEMORY &&
+              OomFallback::ErrorOutOfDeviceMemory == VK_ERROR_OUT_OF_DEVICE_MEMORY &&
+              OomFallback::ErrorTooManyObjects == VK_ERROR_TOO_MANY_OBJECTS);
+
+VkBufferCreateInfo GuestBufferCreateInfo(const Device& device, u64 size) {
     VkBufferUsageFlags flags =
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
         VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT |
@@ -81,7 +86,7 @@ vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allo
     if (device.IsBufferDeviceAddressSupported()) {
         flags |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     }
-    const VkBufferCreateInfo buffer_ci = {
+    return VkBufferCreateInfo{
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .pNext = nullptr,
         .flags = 0,
@@ -91,10 +96,49 @@ vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allo
         .queueFamilyIndexCount = 0,
         .pQueueFamilyIndices = nullptr,
     };
-    if (sparse_alignment > 1) {
-        return memory_allocator.CreateBuffer(buffer_ci, MemoryUsage::DeviceLocal, sparse_alignment);
+}
+
+/// Lote A (docs/architecture-plan.md 14, A3; Fritchii cfd69216 / 05a9b32c, Lichii #1931/#1963): a guest buffer that runs
+/// out of memory (a) is retried once after the staging pool freed its idle buffers (at most once a second, no wait for
+/// the GPU), and (b) then created over the budget; only when that fails too it is an error.
+vk::Buffer CreateGuestBuffer(const Device& device, const MemoryAllocator& memory_allocator,
+                             StagingBufferPool& staging_pool, u64 size, VkDeviceSize sparse_alignment) {
+    static OomFallback::ReleaseCooldown release_cooldown;
+    const VkBufferCreateInfo buffer_ci = GuestBufferCreateInfo(device, size);
+    const VkDeviceSize alignment = sparse_alignment > 1 ? sparse_alignment : 1;
+    const auto create = [&] { return memory_allocator.CreateBuffer(buffer_ci, MemoryUsage::DeviceLocal, alignment); };
+    try {
+        return create();
+    } catch (const vk::Exception& first) {
+        if (!OomFallback::IsMemoryPressure(static_cast<OomFallback::Result>(first.GetResult()))) {
+            throw;
+        }
+        const auto now_ms = static_cast<u64>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                 std::chrono::steady_clock::now().time_since_epoch())
+                                                 .count());
+        if (release_cooldown.TryFire(now_ms)) {
+            const size_t released = staging_pool.ReleaseIdleBuffers();
+            static std::atomic<u64> releases{};
+            if (const u64 count = ++releases; count <= 8 || std::has_single_bit(count)) {
+                LOG_WARNING(Render_Vulkan,
+                            "Guest buffer of {} bytes ran out of memory ({}): released {} idle staging buffers ({} so far)",
+                            size, first.what(), released, count);
+            }
+            try {
+                return create();
+            } catch (const vk::Exception& second) {
+                if (!OomFallback::IsMemoryPressure(static_cast<OomFallback::Result>(second.GetResult()))) {
+                    throw;
+                }
+            }
+        }
+        try {
+            return memory_allocator.CreateBufferOverBudget(buffer_ci, MemoryUsage::DeviceLocal, alignment);
+        } catch (const vk::Exception& last) {
+            LOG_CRITICAL(Render_Vulkan, "Guest buffer of {} bytes failed over the budget too: {}", size, last.what());
+            throw;
+        }
     }
-    return memory_allocator.CreateBuffer(buffer_ci, MemoryUsage::DeviceLocal);
 }
 
 namespace BC = VideoCommon::BufferCommands;
@@ -484,8 +528,8 @@ Buffer::Buffer(BufferCacheRuntime& runtime, DAddr cpu_addr_, u64 size_bytes_,
                bool sparse_compatible_)
     : VideoCommon::BufferBase(cpu_addr_, size_bytes_), device{&runtime.device},
       scheduler{&runtime.scheduler},
-      buffer{CreateBuffer(*device, runtime.memory_allocator, SizeBytes(),
-                          runtime.SparseAlignmentFor(sparse_compatible_))},
+      buffer{CreateGuestBuffer(*device, runtime.memory_allocator, runtime.staging_pool, SizeBytes(),
+                               runtime.SparseAlignmentFor(sparse_compatible_))},
       tracker{SizeBytes()} {
     sparse_compatible = sparse_compatible_;
     if (runtime.device.HasDebuggingToolAttached()) {
