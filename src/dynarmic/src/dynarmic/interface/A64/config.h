@@ -297,6 +297,16 @@ struct UserConfig {
     /// to avoid writting certain unnecessary code only needed for cycle timers.
     bool wall_clock_cntpct = false;
 
+    /// x86-64 backend, with wall_clock_cntpct: CNTPCT_EL0 is read in the block, with no GetCNTPCT call, while the aligned
+    /// 8-byte word at inline_cntpct_fallback is zero: value = high64(rdtsc * inline_cntpct_factor), then, when
+    /// inline_cntpct_multiplier is not zero, value * inline_cntpct_multiplier / inline_cntpct_divisor (a 128-bit product,
+    /// the quotient must fit 64 bits). With the word non-zero, GetCNTPCT is called instead. Null (the default): every read
+    /// calls GetCNTPCT. Other backends ignore these.
+    const void* inline_cntpct_fallback = nullptr;
+    std::uint64_t inline_cntpct_factor = 0;
+    std::uint64_t inline_cntpct_multiplier = 0;
+    std::uint64_t inline_cntpct_divisor = 1;
+
     /// This allows accurately emulating protection fault handlers. If true, we check
     /// for exit after every data memory access by the emulated program.
     bool check_halt_on_memory_access = false;
