@@ -206,6 +206,16 @@ Fica para a 3d: teclado na tela da busca pelo controle e o retorno ao frontend d
 
 **Rodou:** leitura do diff (`9fe7945^..6bd857b`), `git diff --check` (0 achados). **Não rodou:** `qt-library-harness` (já rodado pelo codador, 9 casos / 785 a 100% e 799 a 150% no Qt 6.4.2), `theme-manifest-harness` (141 asserções), `msvc-check` (já rodado pelo codador, 0 achados), build MSVC e controle real no Windows.
 
+### Entrega 3.17 Fechamento do parecer 3.15 (planejador, 2026-11-19)
+
+Prévia, 150% e tradução aprovados; o controle está bloqueado por 3c-B1. Tudo conferido no código (verificado).
+
+| Item | Decisão e motivo |
+| --- | --- |
+| 3c-B1 `capturesController` num filho do modal | Aceito, sem contra-evidência: a propriedade é gravada em `ConfigureInputPlayer` (`configure_input_player.cpp`, `HandleClick`) e `ControllerRouter::Blocked` só lê `activeModalWidget()`. Correção geral, não por diálogo: `Blocked` percorre do widget focado até a janela de topo e bloqueia se qualquer um tiver `capturesController`. Caso do parecer no `qt-library-harness` e a mutação que volta a ler só o modal. Entra no delta 3.14, em commit próprio. |
+| 3c-D1 sticks do handheld e `GameList` pelo roteador | Fica para o Windows, que já tem o controle real no roteiro; é correção, e só um controle de verdade a confirma. |
+| 3c-D2 X sem efeito com a busca oculta | 3d, com o campo transitório e o teclado na tela. |
+
 ### Entrega 3.14 Fechamento do parecer 3.12 (planejador, 2026-11-19)
 
 Delta 3.9 aprovado; falta o Windows. **Retirada:** a faixa do pedido ao revisor (`d8224f5..6444282`) excluía `d8224f5`; o certo era `d8224f5^..6444282`, que o revisor usou. Deixas conferidas no código (verificado), num delta depois da 3c, para não cruzar com ela:
