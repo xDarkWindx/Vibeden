@@ -262,6 +262,19 @@ Tudo conferido no código (verificado). Entra num delta antes da entrega 3, um c
 
 **2.5-D1 (planejador): `FilterMatches` casa o título pelo diretório.** Herdado (verificado: `sluggify` antes de `lastIndexOf('/')` já existia antes de `59e62b4`). Decisão: commit localizado agora, separado do delta. Pegar o nome do arquivo do caminho cru e só depois aplicar `sluggify`; teste em que um filtro igual ao nome de uma pasta pai não lista os jogos dela pelo caminho, e a mutação que volta a ordem antiga falha. Revisado junto da entrega 3.
 
+### Entrega 2.6 Parecer do delta de 2.3-B1 e das deixas sobre `40eec29` (revisor, 2026-11-19)
+
+**Veredito:** aprovado. [B] abertos: nenhum. 2.3-B1 fechado.
+
+- **[D] 2.6-D1:** `theme-v1.schema.json` não mudou no delta: `sources` segue como texto livre, e o leitor agora aceita só `cover`, `screenshot`, `icon` e `package:<caminho>` (verificado, `git diff --stat`). Um validador externo aceitaria o que o leitor recusa. Alternativa: `pattern` `^(cover|screenshot|icon|package:.+)$` nos dois pontos de `sources`.
+- **[D] 2.6-D2:** `LooksLikeSvg` recusa `<!DOCTYPE` (desvio declarado em 2.5), e SVG de Illustrator e de Inkscape antigo costuma trazê-lo. A mensagem de recusa é a dos ícones ("exceeds 4096 pixels per axis"), que não se aplica a SVG. Alternativa: aceitar `<!DOCTYPE` simples antes de `<svg`, ou mensagem própria para SVG.
+- **[D] 2.6-D3:** o harness cobre `package:` em `layout`; variante e breakpoint passam pela mesma função de leitura. Sondei os dois (`package:../../etc/passwd` em variante, `package:/etc/passwd` em patch de breakpoint, `Cover` fora do vocabulário, caminho ausente): todos recusados com o caminho JSON certo (verificado, sonda local). Sugestão: um caso para variante ou breakpoint, para a regressão não depender de a lambda `build` continuar única.
+- **Fora do diff:** nada. 2.5-D1 (nome de arquivo no filtro) fica com o planejador, como decidido.
+
+**Pontos pedidos.** B1 (a) `0000` não lista o ID zero e lista `0x0100000000001000`; (b) `library-metadata/0000000000000000/` não alcança a entrada de ID zero e o ID `…0001` acha o próprio diretório; (c) as duas mutações de guarda falham por construção: sem `program_id != 0`, `MatchesProgramId("0000", "0000000000000000")` é verdadeiro, e sem o guarda em `FindLibraryMetadata` o `metadata.json` do diretório zero é lido (verificado, leitura do código e do caso). D2: a chave é o caminho JSON para ícone e fonte e o texto literal `package:<caminho>` para imagem de nó, igual ao que o nó guarda; as duas formas não colidem (prefixo `$.` contra `package:`) e a de nó deduplica por `contains` (verificado). `2a5dc72`: só `tools/qt-library-harness/`; o esperado do boot passou de pasta para `main` porque `GameList::LaunchEntry` resolve o `main` da pasta antes de emitir `BootGame`, como no desenho da entrega 1 (verificado, `game_list.cpp`).
+
+**Rodou:** `theme-manifest-harness` com `nlohmann/json` 3.11.3, 45 asserções; sonda local de 4 pacotes. **Não rodou:** `qt-library-harness` (sem Qt6 nesta VM; o relato traz 7 casos / 151 asserções no Qt 6.4.2), as mutações (relato), `msvc-check`, build MSVC e Pokopia real no Windows.
+
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
 Os menus e formulários padrão conservam seus controles, posições, ordem e interações. Recebem paleta, fontes e ícones do tema. A liberdade de composição inclui superfícies adicionais que o autor declara em `ui.panels`. Cada painel tem ID, título e uma árvore própria com row, column, ações e folhas `setting`. O painel pertence ao pacote da interface e pode ser aberto mesmo durante um jogo, conforme a disponibilidade de cada ajuste.

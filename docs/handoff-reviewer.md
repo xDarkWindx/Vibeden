@@ -1,6 +1,6 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-19. Segundos deltas de E4 revisados sobre `05376485`; temas Qt 2.1 e 2.2 revisados.
+Atualizado em 2026-11-19. Segundos deltas de E4 revisados sobre `05376485`; temas Qt 2.1 a 2.5 revisados.
 
 ## 1. Agora
 
@@ -8,8 +8,8 @@ Atualizado em 2026-11-19. Segundos deltas de E4 revisados sobre `05376485`; tema
   da caixa e encaminha os deltas pendentes.
 - O gatilho de MD-D2 e o limite do contador estão em `plan.md` 4. A promoção usa `drain`.
 
-- Temas Qt: parecer `desenho-tecnico-ui-temas.md` 2.3, bloqueado por 2.3-B1 (teste dos guardas de ID zero). O delta
-  volta só com B1.
+- Temas Qt: delta 2.4 aprovado (`desenho-tecnico-ui-temas.md` 2.6, só [D]). Falta Windows; entrega 3 e 2.5-D1 vêm
+  ao revisor.
 
 ## 2. Aguardando validação
 
