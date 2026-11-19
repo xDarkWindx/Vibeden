@@ -4,6 +4,8 @@
 // Theme host cases. The game list, the models and the theme code are production code; the emulator
 // core, the scanner and the controller are the stubs of library.cpp.
 
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -288,12 +290,11 @@ void ExerciseBuildLibrary() {
           std::get<DesktopTheme::BuildProblem>(problem).json_path == "$.ui.layout.children[1]");
 }
 
-const char* kClassic = R"json({"formatVersion": 1, "id": "classic", "name": "Classic",
-  "ui": {"layout": {"type": "libraryHost"}},
-  "library": {"layout": {"type": "column", "children": [
-      {"id": "games", "type": "collection", "view": "tree", "grow": 1}, {"type": "search"}]},
-    "variants": {"grid": [{"target": "games", "set": {"view": "grid"}}],
-                 "carousel": [{"target": "games", "set": {"view": "carousel"}}]}}})json";
+// The shipped Classic package, read from the source tree (run.sh runs from the repository root).
+std::string ShippedClassic() {
+    std::ifstream file("src/yuzu/theme/packages/classic/theme.json");
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
 
 // Section 1 of the design: actions on top as buttons, search above a grid.
 const char* kTop = R"json({"formatVersion": 1, "id": "top", "name": "Top",
@@ -349,7 +350,8 @@ struct ThemeFixture {
                          [this] { ++scans; });
         host = std::make_unique<DesktopTheme::ThemeHost>(*base.list, *base.hbox, registry);
         std::vector<DesktopTheme::Manifest> packages;
-        for (const char* json : {kClassic, kTop, kLateral, kNoSearch}) {
+        packages.push_back(ParseOrDie(Json::parse(ShippedClassic())));
+        for (const char* json : {kTop, kLateral, kNoSearch}) {
             packages.push_back(ParseOrDie(Json::parse(json)));
         }
         host->SetPackages(std::move(packages));

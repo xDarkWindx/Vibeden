@@ -12,6 +12,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "yuzu/theme/catalog.h"
+#include "yuzu/theme/choice.h"
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
 
@@ -199,7 +201,9 @@ int main() {
     check(std::holds_alternative<Error>(too_large) && std::get<Error>(too_large).path == "$",
           "byte limit");
     for (const std::string id : {"classic", "studio", "lounge"}) {
-        std::ifstream file("tools/theme-manifest-harness/fixtures/" + id + ".json");
+        // Classic is the shipped package; the other two are still harness fixtures.
+        std::ifstream file(id == "classic" ? std::string("src/yuzu/theme/packages/classic/theme.json")
+                                           : "tools/theme-manifest-harness/fixtures/" + id + ".json");
         const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         const auto official = ParseManifest(bytes);
         check(std::holds_alternative<Manifest>(official) &&
@@ -380,6 +384,51 @@ int main() {
         }
     }
     check(shared_problems == 2, "both colliding external packages report diagnostic");
+
+    // Appearance preference and catalog (3a item 5)
+    const auto default_choice = ParseChoice("");
+    check(std::holds_alternative<ThemeChoice>(default_choice) &&
+              std::get<ThemeChoice>(default_choice) == ThemeChoice{},
+          "empty preference is the default Classic");
+    const ThemeChoice saved{"studio", "wide", "lounge", "carousel"};
+    const auto round_trip = ParseChoice(FormatChoice(saved));
+    check(std::holds_alternative<ThemeChoice>(round_trip) && std::get<ThemeChoice>(round_trip) == saved,
+          "preference round trip");
+    for (const char* bad : {"not json", "[]", R"({"v":2,"ui":"a","library":"a","uiVariant":"","libraryVariant":""})",
+                            R"({"v":1,"ui":"A b","library":"a","uiVariant":"","libraryVariant":""})",
+                            R"({"v":1,"ui":"a","library":"a","uiVariant":""})",
+                            R"({"v":1,"ui":"a","library":"a","uiVariant":3,"libraryVariant":""})",
+                            R"({"v":1,"ui":"a","library":"a","uiVariant":"","libraryVariant":"Bad Variant"})"}) {
+        const auto result = ParseChoice(bad);
+        check(std::holds_alternative<ChoiceError>(result), bad);
+    }
+
+    std::ifstream classic_file("src/yuzu/theme/packages/classic/theme.json");
+    const std::string classic_bytes{std::istreambuf_iterator<char>(classic_file),
+                                    std::istreambuf_iterator<char>()};
+    const auto catalog = BuildCatalog(classic_bytes, themes_dir);
+    check(!catalog.builtin_error && !catalog.manifests.empty() && catalog.manifests[0].id == "classic" &&
+              catalog.manifests.size() == 1 + catalog.externals.size() &&
+              catalog.externals.size() == 1 && catalog.manifests[1].id == "my-theme",
+          "catalog lists Classic first, then the valid external packages");
+    check(catalog.problems.size() == discovered.problems.size(), "catalog carries the discovery problems");
+    const auto broken = BuildCatalog("{", themes_dir);
+    check(broken.builtin_error && broken.manifests.size() == 1 && broken.manifests[0].id == "my-theme",
+          "a broken built-in is reported, not hidden");
+    const auto missing_dir = BuildCatalog(classic_bytes, themes_dir / "none");
+    check(missing_dir.manifests.size() == 1 && missing_dir.problems.empty(), "absent themes folder is fine");
+
+    // Without a saved variant, the list mode picks one that the package defines.
+    const auto& classic = catalog.manifests;
+    check(ChoiceForMode(ThemeChoice{}, "grid", classic).library_variant == "grid", "grid mode variant");
+    check(ChoiceForMode(ThemeChoice{}, "carousel", classic).library_variant == "carousel", "carousel mode variant");
+    check(ChoiceForMode(ThemeChoice{}, "tree", classic).library_variant.empty(), "tree mode is the base layout");
+    check(ChoiceForMode(ThemeChoice{"classic", "", "my-theme", ""}, "grid", classic).library_variant.empty(),
+          "a package without that variant keeps the base layout");
+    ThemeChoice explicit_choice;
+    explicit_choice.library_variant = "carousel";
+    check(ChoiceForMode(explicit_choice, "grid", classic).library_variant == "carousel",
+          "a saved variant wins over the list mode");
 
     std::cout << checks << " assertions passed\n";
 }

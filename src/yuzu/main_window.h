@@ -43,6 +43,10 @@
 class QtConfig;
 class EmuThread;
 class GameList;
+namespace DesktopTheme {
+class CommandRegistry;
+class ThemeHost;
+} // namespace DesktopTheme
 class GImageInfo;
 class GRenderWindow;
 class LoadingScreen;
@@ -255,6 +259,11 @@ private:
                             const bool tas_allowed = false);
 
     void InitializeWidgets();
+    void InitializeTheme();
+    // Rebuilds the catalog when `reload_catalog`, then applies the saved choice to the window.
+    void ApplyTheme(bool reload_catalog);
+    // The widget that stands for the whole library surface (the theme host, or the game list itself).
+    QWidget* LibrarySurface() const;
     void InitializeDebugWidgets();
     void InitializeRecentFileMenuActions();
 
@@ -391,6 +400,7 @@ private slots:
     void OnEdenDependencies();
     void OnDataDialog();
     void OnToggleFilterBar();
+    void OnReloadTheme();
     void OnToggleStatusBar();
     void OnTogglePerfOverlay();
 #ifdef HAS_RESHADE
@@ -497,6 +507,8 @@ private:
 
     GRenderWindow* render_window = nullptr;
     GameList* game_list = nullptr;
+    DesktopTheme::CommandRegistry* theme_commands = nullptr;
+    DesktopTheme::ThemeHost* theme_host = nullptr;
     LoadingScreen* loading_screen = nullptr;
     QTimer shutdown_timer;
     OverlayDialog* shutdown_dialog{};

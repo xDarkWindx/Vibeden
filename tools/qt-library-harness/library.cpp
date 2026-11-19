@@ -129,6 +129,8 @@ private:
     } options{&single_window_mode};
     decltype(options)* ui = &options;
     const bool emulation_running = false;
+    // Production code hides the library surface; without a theme host that is the list itself.
+    QWidget* LibrarySurface() const { return game_list; }
     GameList* game_list;
     GameListPlaceholder* game_list_placeholder;
 };

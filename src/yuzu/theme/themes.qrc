@@ -1,0 +1,10 @@
+<!--
+SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+<RCC>
+    <qresource prefix="/themes">
+        <file alias="classic/theme.json">packages/classic/theme.json</file>
+    </qresource>
+</RCC>

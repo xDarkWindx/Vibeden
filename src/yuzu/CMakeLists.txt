@@ -156,6 +156,8 @@ add_executable(yuzu
     game/game_list.cpp game/game_list.h
     game/game_list_projection.cpp game/game_list_projection.h
     theme/manifest.cpp theme/manifest.h
+    theme/catalog.cpp theme/catalog.h
+    theme/choice.cpp theme/choice.h
     theme/commands.cpp theme/commands.h
     theme/host.cpp theme/host.h
     theme/theme_host.cpp theme/theme_host.h
@@ -223,6 +225,7 @@ add_executable(yuzu
     user_data_migration.h user_data_migration.cpp
 
     yuzu.qrc
+    theme/themes.qrc
     yuzu.rc
     migration_dialog.h migration_dialog.cpp
     migration_worker.h migration_worker.cpp

@@ -146,6 +146,7 @@
     <addaction name="action_Single_Window_Mode"/>
     <addaction name="action_Enable_Overlay_Applet"/>
     <addaction name="action_Show_Filter_Bar"/>
+    <addaction name="action_Reload_Theme"/>
     <addaction name="action_Show_Status_Bar"/>
     <addaction name="action_Show_Performance_Overlay"/>
     <addaction name="action_Post_Processing_Shaders"/>
@@ -320,6 +321,11 @@
    </property>
    <property name="text">
     <string>Enable Overlay Display Applet</string>
+   </property>
+  </action>
+  <action name="action_Reload_Theme">
+   <property name="text">
+    <string>Reload &amp;Theme</string>
    </property>
   </action>
   <action name="action_Show_Filter_Bar">

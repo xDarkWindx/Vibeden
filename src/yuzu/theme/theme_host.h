@@ -10,6 +10,7 @@
 #include <QObject>
 #include <QPointer>
 
+#include "yuzu/theme/choice.h"
 #include "yuzu/theme/manifest.h"
 
 class GameList;
@@ -19,16 +20,6 @@ class QWidget;
 namespace DesktopTheme {
 
 class CommandRegistry;
-
-// The two layers a window shows: the UI composition and the library composition. Variants are
-// optional; an empty variant means the layer's base layout.
-struct ThemeChoice {
-    std::string ui_id = "classic";
-    std::string ui_variant;
-    std::string library_id = "classic";
-    std::string library_variant;
-    bool operator==(const ThemeChoice&) const = default;
-};
 
 struct ApplyProblem {
     std::string package;
@@ -57,6 +48,9 @@ public:
 
     // The widget that stands for the whole library surface: show or hide it as one.
     [[nodiscard]] QWidget* HostWidget() const;
+    [[nodiscard]] const std::vector<Manifest>& Packages() const {
+        return packages;
+    }
     [[nodiscard]] const ThemeChoice& Current() const {
         return current;
     }

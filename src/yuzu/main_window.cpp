@@ -9,6 +9,7 @@
 #endif
 
 #include <boost/algorithm/string/split.hpp>
+#include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
@@ -42,6 +43,9 @@
 #include "set_play_time_dialog.h"
 #include "util/util.h"
 #include "yuzu/game/game_list.h"
+#include "yuzu/theme/catalog.h"
+#include "yuzu/theme/commands.h"
+#include "yuzu/theme/theme_host.h"
 
 #include "applets/qt_amiibo_settings.h"
 #include "applets/qt_controller.h"
@@ -73,6 +77,7 @@
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -462,6 +467,8 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     // Set up game list mode checkboxes.
     SetGameListMode(UISettings::values.game_list_mode.GetValue());
+
+    InitializeTheme();
 
     // make sure menubar has the arrow cursor instead of inheriting from this
     ui->menubar->setCursor(QCursor());
@@ -913,6 +920,81 @@ void MainWindow::WebBrowserRequestExit() {
         web_applet->SetFinished(true);
     }
 #endif
+}
+
+QWidget* MainWindow::LibrarySurface() const {
+    return theme_host != nullptr ? theme_host->HostWidget() : static_cast<QWidget*>(game_list);
+}
+
+void MainWindow::InitializeTheme() {
+    // Window commands and the game list's own actions: one QAction per format command, bound once.
+    theme_commands = new DesktopTheme::CommandRegistry(this);
+    theme_commands->Bind("open-file", ui->action_Load_File);
+    theme_commands->Bind("settings", ui->action_Configure);
+    theme_commands->Bind("play", game_list->PlayAction());
+    theme_commands->Bind("properties", game_list->PropertiesAction());
+    theme_commands->Bind("add-directory", game_list->AddDirectoryAction());
+    theme_host = new DesktopTheme::ThemeHost(*game_list, *ui->horizontalLayout, *theme_commands, this);
+    ApplyTheme(true);
+}
+
+void MainWindow::ApplyTheme(bool reload_catalog) {
+    if (reload_catalog) {
+        QFile classic(QStringLiteral(":/themes/classic/theme.json"));
+        const QByteArray bytes = classic.open(QIODevice::ReadOnly) ? classic.readAll() : QByteArray{};
+        auto catalog = DesktopTheme::BuildCatalog(
+            std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())),
+            Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "themes");
+        if (catalog.builtin_error) {
+            LOG_ERROR(Frontend, "Built-in theme 'classic' is invalid: {} {}",
+                      catalog.builtin_error->path, catalog.builtin_error->message);
+        }
+        for (const auto& problem : catalog.problems) {
+            LOG_WARNING(Frontend, "Theme package '{}' skipped: {} {} ({})", problem.package,
+                        problem.json_path, problem.message, Common::FS::PathToUTF8String(problem.file));
+        }
+        theme_host->SetPackages(std::move(catalog.manifests));
+    }
+
+    DesktopTheme::ThemeChoice choice;
+    auto saved = DesktopTheme::ParseChoice(UISettings::values.appearance_choice.GetValue());
+    if (auto* error = std::get_if<DesktopTheme::ChoiceError>(&saved)) {
+        LOG_ERROR(Frontend, "Saved appearance ignored, using Classic: {}", error->message);
+    } else {
+        choice = std::get<DesktopTheme::ThemeChoice>(saved);
+    }
+    const char* mode_name = "tree";
+    switch (UISettings::values.game_list_mode.GetValue()) {
+    case Settings::GameListMode::GridView:
+        mode_name = "grid";
+        break;
+    case Settings::GameListMode::CarouselView:
+        mode_name = "carousel";
+        break;
+    case Settings::GameListMode::TreeView:
+        break;
+    }
+    choice = DesktopTheme::ChoiceForMode(choice, mode_name, theme_host->Packages());
+
+    const int width = ui->centralwidget->width();
+    if (const auto problem = theme_host->Apply(choice, width, width)) {
+        // The window keeps the composition it had; say which package and which JSON path failed.
+        LOG_ERROR(Frontend, "Theme '{}' not applied: {} {}", problem->package, problem->json_path,
+                  problem->message);
+        QMessageBox::warning(
+            this, tr("Theme"),
+            tr("The theme \"%1\" could not be applied (%2): %3")
+                .arg(QString::fromStdString(problem->package),
+                     QString::fromStdString(problem->json_path),
+                     QString::fromStdString(problem->message)));
+        return;
+    }
+    LOG_INFO(Frontend, "Theme applied: ui={}/{} library={}/{}", choice.ui_id, choice.ui_variant,
+             choice.library_id, choice.library_variant);
+}
+
+void MainWindow::OnReloadTheme() {
+    ApplyTheme(true);
 }
 
 void MainWindow::InitializeWidgets() {
@@ -1486,6 +1568,7 @@ void MainWindow::ConnectMenuEvents() {
     // File
     connect_menu(ui->action_Load_File, &MainWindow::OnMenuLoadFile);
     connect_menu(ui->action_Load_Folder, &MainWindow::OnMenuLoadFolder);
+    connect_menu(ui->action_Reload_Theme, &MainWindow::OnReloadTheme);
     connect_menu(ui->action_Install_File_NAND, &MainWindow::OnMenuInstallToNAND);
     connect_menu(ui->action_Exit, &QMainWindow::close);
     connect_menu(ui->action_Load_Amiibo, &MainWindow::OnLoadAmiibo);
@@ -1996,7 +2079,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     // Update the GUI
     UpdateStatusButtons();
     if (ui->action_Single_Window_Mode->isChecked()) {
-        game_list->hide();
+        LibrarySurface()->hide();
         game_list_placeholder->hide();
     }
     status_bar_update_timer.start(500);
@@ -2679,7 +2762,7 @@ void MainWindow::OnGameListAddDirectory() {
 void MainWindow::OnGameListShowList(bool show) {
     if (emulation_running && ui->action_Single_Window_Mode->isChecked())
         return;
-    game_list->setVisible(show);
+    LibrarySurface()->setVisible(show);
     game_list_placeholder->setVisible(!show);
 };
 
@@ -3293,7 +3376,7 @@ void MainWindow::ToggleWindowMode() {
         if (emulation_running) {
             render_window->setVisible(true);
             render_window->setFocus();
-            game_list->hide();
+            LibrarySurface()->hide();
         }
 
     } else {
@@ -3304,7 +3387,7 @@ void MainWindow::ToggleWindowMode() {
         if (emulation_running) {
             render_window->setVisible(true);
             render_window->RestoreGeometry();
-            game_list->show();
+            LibrarySurface()->show();
         }
     }
 }
@@ -3342,7 +3425,12 @@ void MainWindow::SetGameListMode(Settings::GameListMode mode) {
     ui->action_Show_Game_Name->setEnabled(mode != Settings::GameListMode::TreeView);
 
     CheckIconSize();
-    game_list->ResetViewMode();
+    if (theme_host != nullptr) {
+        // The saved mode picks the collection view of a theme without a saved variant.
+        ApplyTheme(false);
+    } else {
+        game_list->ResetViewMode();
+    }
 }
 
 void MainWindow::SetGridView() {
