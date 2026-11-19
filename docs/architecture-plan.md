@@ -1361,3 +1361,46 @@ corrigida localmente, com evidência, sem contaminar o resto**.
 - **Roda na nuvem:** harness e casos não precisam do PC do usuário. O jogo só entra depois, para a matriz
   do Bananza e o A/B do FE.
 | (revisão do T1) Regra por dependências retirada da preferência de padrões; exact-drain como referência; custo não torna exato um caminho potencialmente incorreto | 12.3 (`list_fetch`, `macro_params`) e 13.2 |
+
+---
+
+## 14. Lote A de estabilidade (planejador, 2026-11-19; classe: localizada; origem: Fritchii v6.2 / Lichii)
+
+Seis correções gerais (zero `if` por jogo, zero mudança no caminho quente saudável, zero chave `FRITCHII_TEST_*` solta; cada item em commit próprio, compilável e pronto para `git bisect`). **Não tocar** em `src/yuzu/` (frente de UI).
+
+### 14.1 Itens e contrato exato
+
+- **A1 — Encerramento de objetos do kernel antes de `kernel.Shutdown()`** (`src/core/core.cpp`; porte de `Frizti/Fritchii` `0794db25`, Lichii #1932):
+  1. Nos dois ramos de falha de `Load` (`load_result != Loader::ResultStatus::Success` e `init_result != SystemResultStatus::Success`), chamar `process.reset()` antes de `ShutdownMainProcess()` para que `~KProcess` não rode depois de `kernel.Shutdown()`.
+  2. Em `ShutdownMainProcess()`, logo antes de `kernel.Shutdown()`, sob `general_channel_mutex`, chamar `general_channel_event.reset()` e `general_channel_context.reset()`, preservando a fila `general_channel`.
+  3. Em `EnsureGeneralChannelInitialized`, se `!general_channel.empty()` após criar o evento, chamar `general_channel_event->Signal(kernel)`. Em `TryPopGeneralChannel`, testar `impl->general_channel.empty()` (não `!general_channel_event`) e chamar `EnsureGeneralChannelInitialized(*this)`.
+
+- **A2 — Guarda `VK_NULL_HANDLE` em `DispatchIndirect`** (`src/video_core/renderer_vulkan/vk_rasterizer.cpp`; porte melhorado de `Frizti/Fritchii` `763871b7`):
+  - Em `RasterizerVulkan::DispatchCompute`, após `buffer_cache.ObtainBuffer(*indirect_address, 12, ...)`, se `buffer == VK_NULL_HANDLE` (endereço indireto não mapeado em dispositivo com `nullDescriptor`): logar `LOG_ERROR` raleado (8 primeiros + potências de 2, `AGENTS.md` 5.1; melhora sobre a referência, que retorna em silêncio) e retornar sem gravar `DispatchIndirect` nem chamar `scheduler.NoteComputeDispatch()`.
+
+- **A3 — Fallback OOM de guest buffer (liberar staging idle + over-budget)** (`src/video_core/vulkan_common/vulkan_memory_allocator.{h,cpp}`, `src/video_core/renderer_vulkan/vk_staging_buffer_pool.{h,cpp}`, `src/video_core/renderer_vulkan/vk_buffer_cache.cpp`; porte melhorado de `Frizti/Fritchii` `cfd69216` + `05a9b32c`, Lichii #1931/#1963):
+  1. `StagingBufferPool::ReleaseIdleBuffers()`: varre `device_local_cache`, `upload_cache` e `download_cache`, apaga toda entrada com `scheduler.IsFree(entry.tick)` (já respeita `capped_ticks` sob `render_thread=on` e preserva `deferred` cujo tick é `max`), zera `iterate_index = 0` e `delete_index = 0` em cada nível, e devolve a contagem liberada.
+  2. `MemoryAllocator::CreateBufferOverBudget(ci, usage, min_alignment = 1)`: extrai `CreateAlignedBuffer(ci, usage, min_alignment, within_budget)` preservando `DRAW_SIDE_BACK_ONLY(Allocator, ...)`; `CreateBufferOverBudget` loga `LOG_WARNING` raleado e cria sem `VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT`.
+  3. `vk_buffer_cache.cpp`: novo `CreateGuestBuffer` (chamado pelo construtor de `Buffer`, passando `runtime.staging_pool`) com 3 passos e sem `Wait`/`Finish`: (a) `CreateBuffer` normal; (b) em `VK_ERROR_OUT_OF_DEVICE_MEMORY`/`VK_ERROR_OUT_OF_HOST_MEMORY`, consulta helper puro de cooldown (1.000 ms) — se liberado, chama `staging_pool.ReleaseIdleBuffers()`, loga `LOG_WARNING` raleado e tenta `CreateBuffer` de novo; (c) se continuar OOM, chama `CreateBufferOverBudget` e, se falhar, loga `LOG_CRITICAL` e relança.
+
+- **A4 — Empréstimo de sampler no limite do driver** (`src/video_core/vulkan_common/vulkan_device.h`, `src/video_core/renderer_vulkan/vk_texture_cache.{h,cpp}`; porte melhorado de `Frizti/Fritchii` `ba590516`):
+  1. `Device::GetMaxSamplerAllocationCount()` devolve `properties.properties.limits.maxSamplerAllocationCount`.
+  2. `TextureCacheRuntime` guarda `std::atomic<VkSampler> spare_sampler{VK_NULL_HANDLE}`; `Sampler` guarda ponteiro para ele; `Sampler::Variant` ganha `VkSampler borrowed{}` e `Get()` (`borrowed != VK_NULL_HANDLE ? borrowed : *sampler`), usado em `Handle()` e `Find()`.
+  3. Em `Sampler::Emplace`: sucesso publica o primeiro sampler em `spare_sampler` (`compare_exchange_strong`); exceção `vk::Exception` com `VK_ERROR_TOO_MANY_OBJECTS`, `OUT_OF_HOST_MEMORY` ou `OUT_OF_DEVICE_MEMORY` (decisão em helper puro) empresta `variants.front().Get()` ou `spare_sampler` (relança se nulo) e loga `LOG_ERROR` raleado (8 primeiros + potências de 2) com `string_VkResult` e `GetMaxSamplerAllocationCount()`.
+
+- **A5 — `PresentManager` e `Swapchain`: `VK_ERROR_DEVICE_LOST` e `DiscardFrame` recusado** (`src/video_core/renderer_vulkan/vk_present_manager.cpp`, `src/video_core/renderer_vulkan/vk_swapchain.cpp`; porte de `Frizti/Fritchii` `63f89e23`):
+  1. `PresentManager::GetRenderFrame`: se `frame->present_done.Wait() == VK_ERROR_DEVICE_LOST`, chamar `device.ReportLoss()`.
+  2. `PresentManager::DiscardFrame`: checar `VkResult` de `Submit`; se `!= VK_SUCCESS`, chamar `device.ReportLoss()` se `VK_ERROR_DEVICE_LOST`, logar `LOG_ERROR` com `string_VkResult(result)` e recriar `frame->present_done` com `VK_FENCE_CREATE_SIGNALED_BIT` para não travar no próximo uso.
+  3. `Swapchain::Present`: acrescentar `case VK_ERROR_DEVICE_LOST: device.ReportLoss(); break;`.
+
+- **A6 — Espera curta no Windows commit limit (erro 1455)** (`src/common/commit_wait.h`, `src/common/memory_detect.{h,cpp}`, `src/common/multi_level_page_table.inc`, `src/common/sparse_large_vector.cpp`, `src/common/host_memory.cpp`, `src/core/core.cpp`; porte melhorado de `Frizti/Fritchii` `10ca7744`, sem tocar `src/yuzu/`):
+  1. Novo cabeçalho puro `src/common/commit_wait.h` (multiplataforma; registrar em `docs/code-index.md`): `IsOutOfCommitError(u32)` (`1455`/`8`/`14`/`1450`/`1454`), `CommitWaitLoop` (retry de 50 ms por até 5.000 ms só em erro de commit; sem alocação), `NewHandlerWindow` (rejeita se `commit_room > 4 GiB` ou ausente; reinicia janela se intervalo > 250 ms; espera até 5.000 ms antes de desistir).
+  2. `src/common/memory_detect.{h,cpp}` (`#ifdef _WIN32`): `GetSystemCommitRoom()`, `CommitPagesWaiting(void* address, u64 bytes, DWORD alloc_type, DWORD protect, bool quiet = false)` (log raleado quando `!quiet`, zero log dentro de VEH) e `InstallCommitLimitNewHandler()` (`std::call_once` + `std::set_new_handler` com guarda `thread_local in_log`).
+  3. Fiação: chamar `Common::InstallCommitLimitNewHandler()` uma vez no construtor de `Core::System::Impl` (`src/core/core.cpp`; cobre `vibeden.exe` e `vibeden-cli.exe` sem tocar `src/yuzu/`); usar `CommitPagesWaiting` em `multi_level_page_table.inc:65`, `sparse_large_vector.cpp:104` (`quiet = true` no VEH) e `:142`, e `host_memory.cpp:183` (`MEM_RESERVE | MEM_COMMIT`).
+
+### 14.2 Lógica pura, testes e verificação na nuvem
+
+- Criar `src/common/commit_wait.h` (A6) e pequeno cabeçalho puro `src/video_core/vulkan_common/oom_fallback.h` (cooldown 1.000 ms de A3 + predicado/seleção de fallback de sampler de A4; ambos registrados em `docs/code-index.md`).
+- Testes Catch2 (integrados num harness existente, ex. `tools/frame-stats-harness/` ou `tools/policy-harness/`, sem depender de Vulkan/Win32): cobrir `commit_wait.h` (sucesso imediato, erro não-commit sai na hora, recuperação antes de 5 s, estouro em 5 s, `NewHandlerWindow` acima/abaixo de 4 GiB e reset >250 ms), cooldown A3 (1º dispara, <1000 ms pula, ≥1000 ms dispara) e fallback de sampler A4 (erros elegíveis vs não elegíveis, 1ª variante vs `spare` vs nulo).
+- Mutações temporárias ou script de mutantes sobre `commit_wait.h` e `oom_fallback.h` (0 sobreviventes); `sh tools/msvc-check/run.sh <base>` com 0 achados; `docs_check.py --check` e `code_index.py --check`.
+

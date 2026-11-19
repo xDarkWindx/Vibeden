@@ -3,22 +3,22 @@
 Atualizado: 2026-11-19 · `dev` no commit deste handoff · todas as frentes fora de UI (UI `ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
-- Em curso: **todo o lote está aprovado pelo revisor** até `bf4244e` (`0 [B]` abertos; último delta `PD2-E5-B3/B4'` aprovado em `draw-path-plan.md` 32.9 com 5 `[D]`, incluindo `E5-D5` a vigiar pelo alarme `samples drains in a posted packet` no Windows). Caixas de codador e revisor vazias.
-- Próximo passo: rodada Windows em `bf4244e`+ (`render_thread=verify/on`, `pin`, `inline`, FE `acquire_answer=verify`, Bananza, PGO MSVC) e captura multi-frame da piscada no Ocarina via Launch em `vibeden-cli.exe` com `EDEN_POLICY=capture_compat=on`; depois analisar os logs e decidir a próxima frente de FPS ou imagem.
+- Em curso: lote de desempenho/políticas inteiro aprovado até `bf4244e` (`0 [B]` abertos). Levantamento do Fritchii v6.1/v6.2 registrado em `docs/findings.md` e itens de AMD/VRAM em `docs/backlog.md`. Desenho fechado do **Lote A de estabilidade (A1–A6)** em `docs/architecture-plan.md` 14 e enfileirado em `docs/inbox/coder.md` enquanto o usuário não compila.
+- Próximo passo: codador implementa Lote A (6 commits pequenos, zero toque em `src/yuzu/`); depois revisão do diff em lote; usuário roda a bateria Windows (`render_thread=on` + `pin` + `inline`, FE `acquire_answer=verify`, Bananza, PGO MSVC e Nsight com `capture_compat=on`).
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `windows-pending.md`: bateria Windows em `bf4244e`+ e captura da piscada no Ocarina.
-- `draw-path-plan.md` 32.9: parecer final do lote (`E5-D5` e alarmes a conferir no Windows).
-- `measurement.md` 5–5.1: uso de `capture_compat=on` no Nsight Graphics.
+- `architecture-plan.md` 14: desenho fechado do Lote A (A1–A6).
+- `inbox/coder.md`: pedido do Lote A ao codador.
+- `windows-pending.md`: bateria Windows e captura da piscada no Ocarina.
 
 ## 3. Aguardando validação
 `windows-pending.md`: Zelda (`render_thread=verify/on`, `samples drains in a posted packet` = 0, A/Bs isolados de `pin` e `inline`), FE `acquire_answer=verify`, Bananza nos padrões novos, PGO MSVC e captura Nsight (`vibeden-cli.exe` + `EDEN_POLICY=capture_compat=on`).
 
 ## 4. Passagens em aberto
-- Para codador: nada em aberto (`inbox/coder.md` vazio).
+- Para codador: Lote A de estabilidade (A1–A6) · `inbox/coder.md`.
 - Para revisor: nada em aberto (`inbox/reviewer.md` vazio).
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`, `tools/qt-library-harness/`).
-- No Windows, conferir no log de `render_thread=on` se `samples drains in a posted packet` fica em `0` (cobre a hipótese `E5-D5` de `draw-path-plan.md` 32.9).
+- No A6 (`InstallCommitLimitNewHandler`), instalar via `Core::System::Impl` (`src/core/core.cpp`) para cobrir `vibeden.exe` e `vibeden-cli.exe` sem tocar `src/yuzu/`.
