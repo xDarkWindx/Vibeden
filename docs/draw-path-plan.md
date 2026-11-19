@@ -389,6 +389,16 @@ Parei por: fim da entrega.
 
 **Rodou:** só leitura (diff `eec58a2`, `TryPostDraw`, `CatchUpRender`, `PlayDraw`, `Prepare`, `PrepareCounter`, casos de `render_view.cpp`). **Não rodou:** frame-stats 391, 92/92 mutantes e `msvc-check` (relato 32.8; `vk_rasterizer.cpp` fica sem compilar na nuvem), MSVC e jogo.
 
+### 32.10 Rodada Windows `db6007d` (planejador, 2026-11-19; Zelda sacada, 2 partidas, `perf_report.py`)
+
+- **Base** (`20261119-182243_Main_base_db6007d.txt`, janela 58..78 s, 446 quadros, 2923 draws/q): **22,34 FPS** (média 44,8 ms, mediana 44,5 ms, p95 49,8 ms, sd 1,3%), back busy 77,7% (34,8 ms/q), front esperando back 46,5%.
+- **Combo `render_thread=on + gpu_thread_placement=pin + guest_counter_read=inline`** (`20261119-182426_Main_custom_db6007d.txt`, janela 54..78 s, 492 quadros): **20,53 FPS** (média 48,7 ms, mediana 48,1 ms, p95 52,8 ms, `>100 ms: 0/min` na janela), subindo +1,26 FPS vs `19e4854` (19,27 FPS).
+- **Verificado no log:**
+  1. `ResetCounter` postado funcionou: `counter resets posted 53031/s`, `counter reports posted 53783/s`, `draws posted 58149/s`, `run on E for samples room 1108/s`.
+  2. **Alarmes de contrato zerados:** `samples drains in a posted packet = 0` (`E5-D5` não disparou), `on E 0`, `on R 0`, `draws off R 0`, `cache lock 0`, `cap 0`, `handle misses 0`, `read ahead 0`; `counter reads 0/s` em todos os cores (`inline` ok).
+  3. **Próximo gargalo de `render_thread=on`:** ainda há **`E caught R up by entry: query 26006/s`** (R fica 67,1% ociosa) — os únicos chamadores restantes de `CatchUpSite::Query` são `AccelerateConditionalRendering()` (`vk_rasterizer.cpp:3258`) e `Query` não-samples.
+  4. **Alarme real capturado (`third thread = 18` em jogo + shutdown):** `FlushDeferredClear` chamado por `CPUCore_3` (em `OnCPUWrite` durante carga) e `EmuControlThread` (no shutdown) fora de E/R (`texture_cache.h:885, 3270`).
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
