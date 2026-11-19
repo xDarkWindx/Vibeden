@@ -377,6 +377,8 @@ void TextureCache<P>::SweepSupersededTargets() {
 
 template <class P>
 void TextureCache<P>::TickFrame() {
+    // PD2-E5-T1: before anything ticks, so that the images and views a deferred framebuffer refers to are still alive.
+    DrainPendingFramebufferRemovals();
     // If we can obtain the memory info, use it instead of the estimate. Without the images deleted in the last frames:
     // the driver counts them until the delayed destruction ring frees them, the estimate already took them out, and
     // counting them again kept the collector deleting for memory that was on its way out (7.10.37).
@@ -872,6 +874,7 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
 
 template <class P>
 FramebufferId TextureCache<P>::GetFramebufferId(const RenderTargets& key) {
+    DrainPendingFramebufferRemovals(); // PD2-E5-T1: the slot insert below must not find a deferred one beside it
     const auto [pair, is_new] = framebuffers.try_emplace(key);
     FramebufferId& framebuffer_id = pair->second;
     if (!is_new) {
@@ -1070,7 +1073,8 @@ void TextureCache<P>::UnmapMemory(DAddr cpu_addr, size_t size) {
         if (BackStats::Enabled()) {
             delete_path_stats = ResolveStats::DeleteUnmap;
         }
-        DeleteImage(id);
+        // PD2-E5-T1: this thread (a CPU core, or the control thread at shutdown) does not own the scheduler.
+        DeleteImage(id, false, FramebufferRemoval::Defer);
     }
     // The only way out of the record of discarded images (7.10.18): what is unmapped can no longer be read.
     if (discarded_ranges.Remove(cpu_addr, cpu_addr + size)) {
@@ -3118,7 +3122,7 @@ void TextureCache<P>::UntrackImage(ImageBase& image, ImageId image_id) {
 }
 
 template <class P>
-void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
+void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete, FramebufferRemoval fb_removal) {
     ImageBase& image = slot_images[image_id];
     if (BackStats::Enabled()) {
         // Statistics (P8): an image created later at this address starts with a first upload; who deleted this one, and
@@ -3188,7 +3192,7 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
     const u64 references_start = time_delete ? BackStats::Stamp() : 0;
     RemoveImageViewReferences(image_view_ids);
     const u64 references_end = time_delete ? BackStats::Stamp() : 0;
-    RemoveFramebuffers(image_view_ids);
+    RemoveFramebuffers(image_view_ids, fb_removal);
 
     for (const AliasedImage& alias : image.aliased_images) {
         ImageBase& other_image = slot_images[alias.id];
@@ -3266,8 +3270,19 @@ void TextureCache<P>::RemoveImageViewReferences(std::span<const ImageViewId> rem
 }
 
 template <class P>
-void TextureCache<P>::RemoveFramebuffers(std::span<const ImageViewId> removed_views) {
-    runtime.FlushDeferredClear();
+void TextureCache<P>::DrainPendingFramebufferRemovals() {
+    pending_framebuffer_removals.Drain(
+        [this] { runtime.FlushDeferredClear(); },
+        [this](FramebufferId id) { sentenced_framebuffers.Push(std::move(slot_framebuffers[id])); });
+}
+
+template <class P>
+void TextureCache<P>::RemoveFramebuffers(std::span<const ImageViewId> removed_views, FramebufferRemoval fb_removal) {
+    const bool defer = fb_removal == FramebufferRemoval::Defer;
+    if (!defer) {
+        DrainPendingFramebufferRemovals();
+        runtime.FlushDeferredClear();
+    }
     auto it = framebuffers.begin();
     while (it != framebuffers.end()) {
         if (it->first.Contains(removed_views)) {
@@ -3277,7 +3292,12 @@ void TextureCache<P>::RemoveFramebuffers(std::span<const ImageViewId> removed_vi
                 last_framebuffer_id = {};
                 last_framebuffer_serial = 0;
             }
-            sentenced_framebuffers.Push(std::move(slot_framebuffers[framebuffer_id]));
+            if (defer) {
+                // The object stays in its slot (the scheduler's deferred clear may point at it): see the plan's header.
+                pending_framebuffer_removals.Defer(framebuffer_id);
+            } else {
+                sentenced_framebuffers.Push(std::move(slot_framebuffers[framebuffer_id]));
+            }
             it = framebuffers.erase(it);
         } else {
             ++it;

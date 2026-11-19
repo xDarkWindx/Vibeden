@@ -29,6 +29,7 @@
 #include "common/scratch_buffer.h"
 #include "common/slot_vector.h"
 #include "video_core/texture_cache/pending_download.h"
+#include "video_core/texture_cache/pending_framebuffer_removals.h"
 #include "video_core/texture_cache/resolve_stats.h"
 #include "common/thread_worker.h"
 #include "core/policy_registry.h"
@@ -502,7 +503,9 @@ private:
     void UntrackImage(ImageBase& image, ImageId image_id);
 
     /// Delete image from the cache
-    void DeleteImage(ImageId image, bool immediate_delete = false);
+    /// fb_removal: Defer only from UnmapMemory (a thread that does not own the scheduler, docs/draw-path-plan.md 32.13).
+    void DeleteImage(ImageId image, bool immediate_delete = false,
+                     FramebufferRemoval fb_removal = FramebufferRemoval::Flush);
 
     /// Remove image views references from the cache
     void RemoveImageViewReferences(std::span<const ImageViewId> removed_views);
@@ -513,7 +516,13 @@ private:
     ViewDescriptorIndex<ImageViewId, TICEntry> image_view_descriptors;
 
     /// Remove framebuffers using the given image views from the cache
-    void RemoveFramebuffers(std::span<const ImageViewId> removed_views);
+    void RemoveFramebuffers(std::span<const ImageViewId> removed_views,
+                            FramebufferRemoval fb_removal = FramebufferRemoval::Flush);
+
+    /// PD2-E5-T1: sentences the framebuffers UnmapMemory deferred (flushing the scheduler's deferred clear first). Called
+    /// under the mutex on the thread that owns the scheduler: GetFramebufferId, TickFrame (before the rings tick) and
+    /// every flushing RemoveFramebuffers. One check when there is nothing pending.
+    void DrainPendingFramebufferRemovals();
 
     /// Mark an image as modified from the GPU
     void MarkModification(ImageBase& image) noexcept;
@@ -568,6 +577,7 @@ private:
     bool last_feedback_loop_result = false;
     FramebufferId last_framebuffer_id{};
     u64 last_framebuffer_serial = 0;
+    PendingRemovalPlan<FramebufferId> pending_framebuffer_removals; ///< PD2-E5-T1; guarded by `mutex`
 
     ::Common::unordered_map<RenderTargets, FramebufferId> framebuffers;
     ::Common::unordered_map<u64, std::vector<ImageMapId>, Common::IdentityHash<u64>> page_table;
