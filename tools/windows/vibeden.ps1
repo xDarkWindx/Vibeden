@@ -43,6 +43,12 @@
     .\vibeden.ps1 tests
     .\vibeden.ps1 tests -Filter '[upload-reorder]'
     .\vibeden.ps1 tests -Scenarios
+    .\vibeden.ps1 build -Pgo Generate; .\vibeden.ps1 deploy -Pgo Generate
+    .\vibeden.ps1 run -Pgo Generate -Profile base
+    .\vibeden.ps1 build -Pgo Use; .\vibeden.ps1 deploy -Pgo Use
+
+    -Pgo Generate / Use: MSVC profile-guided optimization of the main tree (README, "PGO build"). Own build folders
+    and own executable names (<ExeBase>-pgogen.exe, <ExeBase>-pgo.exe); the normal build and deploy are not touched.
 #>
 [CmdletBinding()]
 param(
@@ -59,7 +65,9 @@ param(
     [switch]$Pack,
     [switch]$Push,
     [switch]$NoWait,
-    [switch]$Scenarios
+    [switch]$Scenarios,
+    [ValidateSet('Off', 'Generate', 'Use')]
+    [string]$Pgo = 'Off'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -102,7 +110,25 @@ function Get-CacheValue($build, $name) {
 
 function Get-DeployedName($cfg, $tree) {
     if ($tree -eq 'Pai') { return "$($cfg.ExeBase)-pai" }
-    return $cfg.ExeBase
+    return "$($cfg.ExeBase)$(Get-PgoSuffix)"
+}
+
+# PGO modes (-Pgo) keep their own build folder and executable name, so the normal build tree is never invalidated.
+function Get-PgoSuffix {
+    switch ($Pgo) { 'Generate' { return '-pgogen' } 'Use' { return '-pgo' } default { return '' } }
+}
+
+function Get-BuildDirName($cfg) {
+    switch ($Pgo) {
+        'Generate' { return "$($cfg.BuildDir)-pgo-gen" }
+        'Use' { return "$($cfg.BuildDir)-pgo-use" }
+        default { return $cfg.BuildDir }
+    }
+}
+
+function Get-PgoDir($cfg) {
+    if ($cfg.PgoDir) { return $cfg.PgoDir }
+    return (Join-Path $cfg.Install 'pgo')
 }
 
 function Get-GitInfo($dir) {
@@ -354,10 +380,49 @@ function Invoke-Configure($cfg, $tree, $buildDir = $null, $extraArgs = @()) {
     if ($LASTEXITCODE -ne 0) { throw "CMake configure failed ($LASTEXITCODE)." }
 }
 
-function Invoke-Build($cfg, $tree) {
-    Invoke-Configure $cfg $tree
+# The CMake arguments of a PGO build (src/CMakeLists.txt, CMakeModules/VibedenPgo.cmake). Generate: the linker writes the
+# .pgd of the instrumented build. Use: the .pgc files the instrumented run left are merged into a copy of that .pgd
+# (the original stays, so the merge can be repeated), and the optimized build reads the copy. Stops, never falls back to
+# an ordinary build, when there is nothing to use.
+function Get-PgoArgs($cfg, $tree) {
     $dir = Get-TreeDir $cfg $tree
-    $build = Join-Path $dir $cfg.BuildDir
+    $pgoDir = Get-PgoDir $cfg
+    $pgd = Join-Path $pgoDir 'vibeden.pgd'
+    Enter-Msvc $dir
+    if ($Pgo -eq 'Generate') {
+        New-Item -ItemType Directory -Force $pgoDir | Out-Null
+        Write-Host "PGO mode: GENERATE (instrumented build; slow, never measure with it). Profile database written to $pgd" -ForegroundColor Yellow
+        return @('-DVIBEDEN_PGO=GENERATE', "-DVIBEDEN_PGO_PGD=$pgd")
+    }
+    if (-not (Test-Path $pgd)) { throw "PGO Use: $pgd not found. Build with -Pgo Generate, deploy, play and exit the emulator first." }
+    $genBin = Join-Path (Join-Path $dir "$($cfg.BuildDir)-pgo-gen") 'bin'
+    $found = @(@($cfg.Install, $genBin, (Join-Path $pgoDir 'runs')) | Where-Object { Test-Path $_ } |
+        ForEach-Object { Get-ChildItem $_ -Filter '*.pgc' -File } |
+        Where-Object { $_.LastWriteTime -gt (Get-Item $pgd).LastWriteTime })
+    if ($found.Count -eq 0) { throw "PGO Use: no .pgc file newer than $pgd in $($cfg.Install), $genBin or $pgoDir\runs. Run the instrumented executable ($($cfg.ExeBase)-pgogen.exe) and exit it normally." }
+    $pgomgr = Get-Command pgomgr.exe -ErrorAction SilentlyContinue
+    if (-not $pgomgr) { throw 'PGO Use: pgomgr.exe not found in the MSVC environment.' }
+    $runs = Join-Path $pgoDir 'runs'
+    New-Item -ItemType Directory -Force $runs | Out-Null
+    $copies = @($found | ForEach-Object {
+            $to = Join-Path $runs $_.Name
+            if ($_.FullName -ne $to) { Copy-Item $_.FullName $to -Force }
+            $to })
+    $merged = Join-Path $pgoDir 'vibeden-merged.pgd'
+    Copy-Item $pgd $merged -Force
+    & $pgomgr.Source /merge @copies $merged
+    if ($LASTEXITCODE -ne 0) { throw "pgomgr /merge failed ($LASTEXITCODE)." }
+    Write-Host "PGO mode: USE. Profile data read from $merged (merged from $($copies.Count) .pgc file(s): $(($found | ForEach-Object { '{0} {1:n1} MB' -f $_.Name, ($_.Length / 1MB) }) -join ', '))" -ForegroundColor Yellow
+    return @('-DVIBEDEN_PGO=USE', "-DVIBEDEN_PGO_PGD=$merged")
+}
+
+function Invoke-Build($cfg, $tree) {
+    $buildDirName = Get-BuildDirName $cfg
+    $extra = @()
+    if ($Pgo -ne 'Off') { $extra = Get-PgoArgs $cfg $tree }
+    Invoke-Configure $cfg $tree $buildDirName $extra
+    $dir = Get-TreeDir $cfg $tree
+    $build = Join-Path $dir $buildDirName
     $targets = @('yuzu', 'yuzu-cmd')
     if ($cfg.Targets) { $targets = $cfg.Targets }
     $start = Get-Date
@@ -464,7 +529,8 @@ function Find-BuiltExe($bin, $names) {
 
 function Invoke-Deploy($cfg, $tree) {
     $dir = Get-TreeDir $cfg $tree
-    $bin = Join-Path (Join-Path $dir $cfg.BuildDir) 'bin'
+    $buildDirName = Get-BuildDirName $cfg
+    $bin = Join-Path (Join-Path $dir $buildDirName) 'bin'
     if (-not (Test-Path $bin)) { throw "No build output at $bin; run build first." }
     $install = $cfg.Install
     New-Item -ItemType Directory -Force $install | Out-Null
@@ -498,11 +564,11 @@ function Invoke-Deploy($cfg, $tree) {
     if ($cli) { Copy-Item $cli (Join-Path $install "$name-cli.exe") -Force }
 
     # Symbols keep their original names (the executable records the PDB name); one folder per tree.
-    $sym = Join-Path $install "symbols\$tree"
+    $sym = Join-Path $install "symbols\$tree$(Get-PgoSuffix)"
     New-Item -ItemType Directory -Force $sym | Out-Null
     $pdbs = @(Get-ChildItem $bin -Filter '*.pdb' | Where-Object { $_.Name -match '^(eden|vibeden)(-cli)?\.pdb$' })
     $pdbs | ForEach-Object { Copy-Item $_.FullName $sym -Force }
-    if ($tree -eq 'Main') {
+    if ($tree -eq 'Main' -and $Pgo -eq 'Off') {
         # Also next to the executable, where a profiler or debugger looks first: a PDB left there by an older deploy
         # is otherwise picked instead of the current one. Only the main tree, since both trees build the same PDB
         # name and the second one would overwrite it.
@@ -518,9 +584,17 @@ function Invoke-Deploy($cfg, $tree) {
         "Subject:   $($git.Subject)"
         "Built:     $((Get-Item $gui).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))"
         "Deployed:  $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) as $name.exe"
-        "BuildType: $(Get-CacheValue (Join-Path $dir $cfg.BuildDir) 'CMAKE_BUILD_TYPE')"
-        "DebugInfo: $(Get-CacheValue (Join-Path $dir $cfg.BuildDir) 'CMAKE_MSVC_DEBUG_INFORMATION_FORMAT')"
+        "BuildType: $(Get-CacheValue (Join-Path $dir $buildDirName) 'CMAKE_BUILD_TYPE')"
+        "DebugInfo: $(Get-CacheValue (Join-Path $dir $buildDirName) 'CMAKE_MSVC_DEBUG_INFORMATION_FORMAT')"
+        "Pgo:       $(Get-CacheValue (Join-Path $dir $buildDirName) 'VIBEDEN_PGO')"
     ) | Set-Content $infoFile -Encoding UTF8
+    if ($Pgo -eq 'Generate') {
+        # The instrumented executable loads the PGO runtime; without it next to the executable it does not start.
+        $rt = if ($env:VCToolsInstallDir) { Get-ChildItem $env:VCToolsInstallDir -Recurse -Filter 'pgort140.dll' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1 }
+        if ($rt) { Copy-Item $rt.FullName $install -Force }
+        else { Write-Host "WARNING: pgort140.dll not found (load the MSVC environment); copy it next to $name.exe from the MSVC bin\Hostx64\x64 folder." -ForegroundColor Red }
+        Write-Host "PGO mode: GENERATE. Play, then exit the emulator normally; the .pgc files land next to $name.exe (or beside the .pgd)." -ForegroundColor Yellow
+    }
     Write-Host "Deployed $tree ($($git.Short)) as $install\$name.exe" -ForegroundColor Green
 }
 
@@ -929,6 +1003,10 @@ function Show-Menu($cfg) {
 # ---------------------------------------------------------------------------------------------- main
 
 $cfg = Get-Config
+if ($Pgo -ne 'Off') {
+    if ($Action -notin 'build', 'deploy', 'run') { throw "-Pgo works with build, deploy and run only (not '$Action')." }
+    if ($Tree -ne 'Main') { throw '-Pgo works on the main tree only.' }
+}
 switch ($Action) {
     'menu' { Show-Menu $cfg }
     'status' { Show-Status $cfg }
