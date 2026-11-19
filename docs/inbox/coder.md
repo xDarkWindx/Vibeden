@@ -2,10 +2,10 @@
 
 ```text
 Papel: codador. Trabalhe na branch `ui/temas-v1`, na ponta.
-Peça: Temas Qt, delta 2.4: 2.3-B1 e as deixas D1, D2, D3, D4, a mensagem de fonte de D5 e o log e os casos de D6; um commit por item.
-Desenho fechado: `desenho-tecnico-ui-temas.md` 8, "Entrega 2.4 Fechamento do parecer 2.3"; B1 pelos critérios (a) a (c) de 2.3.
-Testes: cada item com caso no `theme-manifest-harness` ou no `qt-library-harness`, e mutação que o derruba.
-O log de raiz de D5 e a leitura de D6 entram na entrega 3, não neste delta.
-Rodar: os dois harnesses (o Qt, se a VM tiver Qt6; senão diga), `msvc-check` sobre a faixa, `docs_check.py --check`.
-Resposta: relato 2.5 em `desenho-tecnico-ui-temas.md` 8 (modelo 4.2) e a linha do `validation-log.md`.
+Peça: 2.5-D1, `FilterMatches` não casa o título pelo diretório; um commit, classe localizada.
+Desenho: `desenho-tecnico-ui-temas.md` 8, "2.5-D1" logo depois da leitura do relato 2.5.
+Teste: caso no `qt-library-harness` e a mutação que volta a ordem antiga, falhando por asserção.
+Não tocar nos arquivos do delta 2.4 além de `common.h` e do harness; a revisão do 2.4 está em curso.
+Rodar: `qt-library-harness`, `msvc-check` sobre o commit, `docs_check.py --check`.
+Resposta: relato 2.6 em `desenho-tecnico-ui-temas.md` 8 (modelo 4.2) e a linha do `validation-log.md`.
 ```
