@@ -253,6 +253,16 @@ private:
     /// PD2-E4-B4, E: the render thread's native failures reach the shared context.
     void TakeNativeFailures();
     void PlayDraw(PostedSlot& slot);
+    /// docs/draw-path-plan.md 32 (PD-2 E5), E: the next slot for a packet outside draws (waits for room like a draw), or
+    /// null when E cannot post here (not E, no view engine); then EndPostedPacket fills the view update and posts it.
+    PostedSlot* BeginPostedPacket();
+    void EndPostedPacket(PostedSlot& slot);
+    /// E5, R: plays a clear from its slot, in stream order, with the draws' cap and submission rules.
+    void PlayOutsideDraw(PostedSlot& slot);
+    /// E5, E: posts a clear (render_thread=on); false: the caller catches R up and clears.
+    bool TryPostClear(u32 layer_count);
+    /// The body of Clear on `engine` (E caught up, or R playing a posted clear).
+    void ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_count);
     /// E4d, E: the stream-write guard (render_pages.h), called by the memory manager before each write.
     void GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
     /// The invalidation entries: under render_thread=on the stream-write guard already caught the render thread up where

@@ -480,6 +480,9 @@ struct RasterizerVulkan::PostedSlot {
     std::uint64_t number{};
     bool is_indexed{};
     bool configured{}; ///< E's half ran to its end (false: R only replays E's buffer commands)
+    /// docs/draw-path-plan.md 32 (PD-2 E5): what R plays; a draw unless E posted an entry outside draws.
+    VideoCommon::RenderView::PacketKind kind{VideoCommon::RenderView::PacketKind::Draw};
+    u32 layer_count{}; ///< Clear
 };
 
 struct RasterizerVulkan::PostedDraws {
@@ -1469,6 +1472,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
             End();
         }
     } prepare{submit_gate};
+    slot.kind = RV::PacketKind::Draw;
     slot.rasterizer = this;
     slot.pipeline = pipeline;
     slot.number = number;
@@ -1559,7 +1563,92 @@ void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number) {
 
 void RasterizerVulkan::PlayPosted(void* slot) {
     PostedSlot& posted_slot = *static_cast<PostedSlot*>(slot);
-    posted_slot.rasterizer->PlayDraw(posted_slot);
+    if (posted_slot.kind == VideoCommon::RenderView::PacketKind::Draw) {
+        posted_slot.rasterizer->PlayDraw(posted_slot);
+    } else {
+        posted_slot.rasterizer->PlayOutsideDraw(posted_slot);
+    }
+}
+
+RasterizerVulkan::PostedSlot* RasterizerVulkan::BeginPostedPacket() {
+    // Only E posts, with R's view attached (a channel bound): elsewhere the caller catches R up as before.
+    if (!render_thread->OnLender() || render_thread->OnRender() || render_view->engine == nullptr ||
+        maxwell3d == nullptr) {
+        return nullptr;
+    }
+    Scheduler::MarkCappedThread(); // PD2-E4-B3: E's waits past the cap catch the render thread up
+    auto& posted = *posted_draws;
+    const std::uint64_t number = render_thread->Posted() + 1;
+    if (number > posted.slots.size()) {
+        NoteWaitInsideHalf();
+        (void)render_thread->WaitPlayed(number - posted.slots.size());
+    }
+    PostedSlot& slot = posted.slots[(number - 1) % posted.slots.size()];
+    slot.rasterizer = this;
+    slot.number = number;
+    slot.pipeline = nullptr;
+    // PD2-E4-B4: the slot's previous commands go; a packet outside draws replays none.
+    slot.cont.commands.Begin(number);
+    slot.cont.number = number;
+    slot.cont.replayed = false;
+    slot.configured = false;
+    return &slot;
+}
+
+void RasterizerVulkan::EndPostedPacket(PostedSlot& slot) {
+    // PD2-E4-B3: as before a draw's half: a caught-up moment moves the cap to the open tick (the first arms it). E stamps
+    // nothing for these packets, so no prepare gate is opened.
+    if (render_thread->CaughtUp()) {
+        capped_ticks.Arm(scheduler.CurrentTick());
+    }
+    // What E wrote since the last packet reaches R's view first, in stream order.
+    render_view->Fill(slot.update, *maxwell3d);
+    (void)render_thread->Post(&RasterizerVulkan::PlayPosted, &slot);
+}
+
+void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
+    namespace RV = VideoCommon::RenderView;
+    namespace RP = VideoCommon::RenderPages;
+    Tegra::Engines::Maxwell3D& engine = *render_view->engine;
+    Scheduler::MarkCappedThread(); // the render thread records: its waits follow the cap
+    ApplyViewUpdate(slot.update, engine);
+    RP::playing_packet = slot.number;
+    Tegra::Engines::Maxwell3D* const view_before = RenderHalves::view_engine;
+    RenderHalves::view_engine = &engine;
+    SCOPE_EXIT {
+        RenderHalves::view_engine = view_before;
+        RP::playing_packet = 0;
+    };
+    // PD2-E4-B3: no E commands to replay here, so the packet's commands are complete as they are recorded: a wait inside
+    // it (a samples drain, PrepareCounter's Finish) may publish the cap when nothing was posted after it.
+    VideoCommon::RenderThread::RenderCap::Played played;
+    played.Done();
+    SCOPE_EXIT {
+        MaybeSubmitAfterPlay(slot.number);
+    };
+    switch (slot.kind) {
+    case RV::PacketKind::Clear: {
+        const VideoCommon::BackStats::ScopedSharedTime clear_time{VideoCommon::BackStats::shared.clear};
+        ClearOn(engine, slot.layer_count);
+        break;
+    }
+    case RV::PacketKind::Draw:
+        break;
+    }
+}
+
+bool RasterizerVulkan::TryPostClear(u32 layer_count) {
+    PostedSlot* const slot = BeginPostedPacket();
+    if (slot == nullptr) {
+        return false;
+    }
+    // E's part of the legacy entry: its memory manager's cache; the periodic submission is R's (MaybeSubmitAfterPlay).
+    gpu_memory->FlushCaching();
+    slot->kind = VideoCommon::RenderView::PacketKind::Clear;
+    slot->layer_count = layer_count;
+    EndPostedPacket(*slot);
+    VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.posted_clears, 1);
+    return true;
 }
 
 void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
@@ -1964,12 +2053,21 @@ void RasterizerVulkan::DrawTexture() {
 }
 
 void RasterizerVulkan::Clear(u32 layer_count) {
+    // docs/draw-path-plan.md 32 (PD-2 E5): under render_thread=on the clear is a packet R plays in stream order.
+    if (render_thread_on && TryPostClear(layer_count)) {
+        return;
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Clear);
     const VideoCommon::BackStats::ScopedSharedTime clear_time{VideoCommon::BackStats::shared.clear};
     FlushWork();
     gpu_memory->FlushCaching();
+    ClearOn(*RenderEngine(), layer_count);
+}
 
-    auto& regs = maxwell3d->regs;
+void RasterizerVulkan::ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_count) {
+    // `engine`: R's view engine under render_thread=on (posted, or E with R caught up: the same words), the bound one
+    // otherwise. The texture cache, query cache and state tracker already read the view engine under on.
+    auto& regs = engine.regs;
     const bool use_color = regs.clear_surface.R || regs.clear_surface.G || regs.clear_surface.B ||
                            regs.clear_surface.A;
     const bool use_depth = regs.clear_surface.Z;
@@ -1989,7 +2087,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
     // target (no depth or stencil asked, no such aspect) or whose rectangle misses the render area, and
     // MakeClearCover says "does not cover" for all of them.
     const VideoCommon::ClearCover::Clear clear_cover =
-        MakeClearCover(regs, layer_count, maxwell3d->HostConditionalRendering());
+        MakeClearCover(regs, layer_count, engine.HostConditionalRendering());
     texture_cache.UpdateRenderTargets(true, &clear_cover);
     const Framebuffer* const framebuffer = texture_cache.GetFramebuffer();
     const VkExtent2D render_area = framebuffer->RenderArea();
@@ -2077,7 +2175,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
     }
 
     query_cache.NotifySegment(true);
-    query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, maxwell3d->regs.zpass_pixel_count_enable);
+    query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, regs.zpass_pixel_count_enable);
     UpdateViewportsState(regs);
 
     const u32 color_attachment = regs.clear_surface.RT;

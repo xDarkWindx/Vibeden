@@ -834,6 +834,10 @@ enum class CatchUpSite : std::uint8_t {
     return "?";
 }
 
+/// E5 (step 4b): what a posted packet plays on R. Every kind shares the ring, the numbering and the view update of draws;
+/// R plays them in the order E posted them.
+enum class PacketKind : std::uint8_t { Draw, Clear };
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Statistics (render_thread=verify).
 
@@ -866,6 +870,7 @@ struct CheckSnapshot {
     std::uint64_t guard_remap_retries{}; ///< PD2-E4-B5: guarded writes that caught R up after a remap during the check
     std::uint64_t front_catch_ups{};     ///< the split's front waited for R at a rasterizer entry (R still playing)
     std::array<std::uint64_t, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sites{}; ///< E5: E waited for R, by entry
+    std::uint64_t posted_clears{};       ///< E5: clears posted
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
@@ -879,6 +884,7 @@ struct CheckCounters {
         front_catch_ups{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> lends{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sites{};
+    std::atomic<std::uint64_t> posted_clears{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
         counter.fetch_add(value, std::memory_order_relaxed);
@@ -915,6 +921,7 @@ struct CheckCounters {
         for (std::size_t i = 0; i < catch_up_sites.size(); ++i) {
             s.catch_up_sites[i] = take(catch_up_sites[i]);
         }
+        s.posted_clears = take(posted_clears);
         return s;
     }
 };
@@ -952,7 +959,8 @@ inline CheckCounters checks;
     const auto per_second = [&](std::uint64_t value) {
         return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
     };
-    std::string line = "; posting (E4): draws posted " + per_second(c.posted) + ", lent by reason:";
+    std::string line = "; posting (E4): draws posted " + per_second(c.posted) + ", clears posted " +
+                       per_second(c.posted_clears) + ", lent by reason:";
     bool any = false;
     for (std::size_t i = 0; i < c.lends.size(); ++i) {
         if (c.lends[i] != 0) {

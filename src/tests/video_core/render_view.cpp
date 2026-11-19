@@ -799,10 +799,11 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     counters.lends[static_cast<std::size_t>(V::LendReason::PipelineNotReady)] = 4;
     counters.flushes_held = 2;
     counters.played_failed = 0;
+    counters.posted_clears = 10;
     counters.catch_up_sites[static_cast<std::size_t>(V::CatchUpSite::Query)] = 14;
     counters.catch_up_sites[static_cast<std::size_t>(V::CatchUpSite::LendDraw)] = 2;
     const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 1, 0, 2.0);
-    CHECK(line == "; posting (E4): draws posted 300/s, lent by reason: indirect 10/s, pipeline not ready 2/s; E caught R "
+    CHECK(line == "; posting (E4): draws posted 300/s, clears posted 5/s, lent by reason: indirect 10/s, pipeline not ready 2/s; E caught R "
                   "up by entry: query 7/s, lend draw 1/s; stream "
                   "writes: caught R up 50/s, ahead of R 1000/s, guard retried after a remap 0/s; front caught R up at an entry 0/s; R submissions held 1/s; caught R up for descriptor room 0/s, for "
                   "a storage scatter 0/s; E waited for R holding a cache lock (must be 0, process) 0, waits that could not "
@@ -812,6 +813,7 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     const std::string empty = V::FormatPosting(counters.Take(), 0, 0, 0, 0, 0, 2.0);
     CHECK(empty.find("lent by reason: none") != std::string::npos);
     CHECK(empty.find("E caught R up by entry: none") != std::string::npos); // a window count: taken
+    CHECK(empty.find("clears posted 0/s, lent by reason") != std::string::npos);
     for (std::size_t i = 0; i < static_cast<std::size_t>(V::CatchUpSite::Count); ++i) {
         CHECK(std::string{V::CatchUpSiteName(static_cast<V::CatchUpSite>(i))} != "?");
     }

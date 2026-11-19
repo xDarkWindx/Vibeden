@@ -89,6 +89,8 @@ MUTATIONS = {
     "sites-line-wrong-name": ("CatchUpSiteName(static_cast<CatchUpSite>(i)) + \" \" +", "CatchUpSiteName(CatchUpSite::Other) + \" \" +"),
     "sites-line-no-none": ("    if (!any) {\n        line += \" none\";\n    }\n    line += \"; stream writes:",
                            "    line += \"; stream writes:"),
+    # E5 step 4b: the posted packets on the line.
+    "posted-clears-not-taken": ("s.posted_clears = take(posted_clears);", "s.posted_clears = posted_clears.load(std::memory_order_relaxed);"),
     # The view.
     "apply-flags-not-masked": ("flags = flags | (delta.raised & owners.Forwarded());", "flags = flags | (delta.raised & (owners.Forwarded() | delta.raised));"),
     "apply-words-skipped": ("            words[delta.pairs[i].index] = delta.pairs[i].value;", "            (void)i;"),
