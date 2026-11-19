@@ -16,6 +16,7 @@
 #include "video_core/engines/acquire_answer.h"
 #include "video_core/macro_read_md.h"
 #include "video_core/macro_read_sim.h"
+#include "video_core/ring_publish.h"
 
 namespace Core {
 class System;
@@ -354,9 +355,27 @@ private:
     u64* ReserveSlow(size_t words);
     void Commit(size_t words) {
         write_position += words;
-        if (write_position - published_local >= publish_every) {
-            Publish();
+        // publish_check is publish_every with front_publish=batch; with back-idle it is RingPublish::AfterIdle (or
+        // less), so only a commit that holds that many words loads the back's back_idle_at (PublishAfterCommit).
+        if (write_position - published_local >= publish_check) {
+            PublishAfterCommit();
         }
+    }
+    /// The rule of front_publish (ring_publish.h) after a commit; publishes when it says so.
+    void PublishAfterCommit() {
+        const RingPublish::Cause cause =
+            RingPublish::AfterCommit(publish_mode, write_position, published_local, publish_every,
+                                     [this] { return back_idle_at.load(std::memory_order_relaxed); });
+        if (cause != RingPublish::Cause::None) {
+            PublishFor(cause);
+        }
+    }
+    /// Publish, counted under `cause` (None: an explicit Publish).
+    void PublishFor(RingPublish::Cause cause);
+    /// publish_every and the threshold Commit compares with.
+    void SetPublishEvery(size_t words) {
+        publish_every = words;
+        publish_check = RingPublish::CheckFrom(publish_mode, words);
     }
     void WaitForSpace(size_t words);
     void WaitListCutSlow();
@@ -396,6 +415,9 @@ private:
     u64 list_cut_epoch{};
     /// Words between publishes: small right after a drain, while the back has nothing to do.
     size_t publish_every{PublishEvery};
+    /// front_publish (ring_publish.h): the mode, read at each start, and the threshold Commit compares with.
+    RingPublish::Mode publish_mode{RingPublish::Mode::Batch};
+    u64 publish_check{PublishEvery};
     Tegra::Engines::EngineInterface* front_engine{};
     /// MD-0 (statistics only, front only): the simulation while the line prints and the front runs macros; the same
     /// pointer in other_engine_sim while the engine entries go to is not the 3D one.
@@ -419,6 +441,10 @@ private:
     alignas(64) std::atomic<u64> published{};
     alignas(64) std::atomic<u64> consumed{};
     alignas(64) std::atomic<bool> back_waiting{};
+    /// front_publish=back-idle: the position the back last found nothing at (RingPublish::NotIdle before it first
+    /// waits). Back stores it (relaxed) when it runs dry; the front loads it (relaxed) only in PublishAfterCommit. A
+    /// hint for when to publish: the wake-up protocol is Publish's and the back's, unchanged (ring_publish.h).
+    alignas(64) std::atomic<u64> back_idle_at{RingPublish::NotIdle};
     // The front sleeps on `consumed` once Drain/WaitForSpace have spun a while; the back wakes it.
     alignas(64) std::atomic<bool> front_waiting{};
     // Statistics (EDEN_BACK_THREAD_STATS): when each side last called the other awake.

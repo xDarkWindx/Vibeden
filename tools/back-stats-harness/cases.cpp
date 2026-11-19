@@ -1644,6 +1644,32 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     NewGame("3");
 }
 
+TEST_CASE("BackStats levels: the split handoffs line says the front's publishes by cause (front_publish); taken every "
+          "window",
+          "[back-stats][ring-publish]") {
+    auto& counters = VideoCommon::BackStats::shared.ring_publish;
+    NewGame("1");
+    counters.batch.store(10'000);
+    counters.back_idle.store(30'000);
+    counters.explicit_publishes.store(10'000);
+    counters.words.store(500'000);
+    const std::string line = Find(Window(), "Split handoffs:");
+    REQUIRE_FALSE(line.empty());
+    INFO(line);
+    std::smatch rates; // the window is about ten seconds of the wall clock
+    REQUIRE(std::regex_search(line, rates, std::regex{"; publishes ([0-9]+)/s \\(([0-9.]+) words each\\): batch ([0-9]+)/s, "
+                                                      "back idle ([0-9]+)/s, explicit ([0-9]+)/s$"}));
+    CHECK(std::abs(std::stoi(rates[1]) - 5'000) <= 10);
+    CHECK(rates[2] == "10.0");
+    CHECK(std::abs(std::stoi(rates[3]) - 1'000) <= 2);
+    CHECK(std::abs(std::stoi(rates[4]) - 3'000) <= 6);
+    CHECK(std::abs(std::stoi(rates[5]) - 1'000) <= 2);
+    CHECK(counters.back_idle.load() == 0);
+    CHECK(counters.words.load() == 0);
+    CHECK(Contains(Find(Window(), "Split handoffs:"), "; publishes 0/s (0.0 words each): batch 0/s, back idle 0/s"));
+    NewGame("3");
+}
+
 TEST_CASE("BackStats levels: the acquire answer line (C-3 relaxed) prints at every level while acquire_answer is not "
           "drain; taken every window",
           "[back-stats][acquire-answer]") {

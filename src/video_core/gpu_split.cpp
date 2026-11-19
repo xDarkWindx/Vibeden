@@ -107,6 +107,12 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         Tegra::Engines::AcquireAnswer::SessionPublishedWords().Reset();
         Tegra::Engines::AcquireAnswer::publishing_enabled.store(true, std::memory_order_relaxed);
     }
+    // front_publish (ring_publish.h): read at each start; the back has not waited anywhere yet.
+    publish_mode = Core::Policy::Session().front_publish == Core::Policy::FrontPublish::BackIdle
+                       ? RingPublish::Mode::BackIdle
+                       : RingPublish::Mode::Batch;
+    SetPublishEvery(PublishEvery);
+    back_idle_at.store(RingPublish::NotIdle, std::memory_order_relaxed);
     back_thread = std::jthread([this](std::stop_token stop_token) { BackLoop(stop_token); });
     active = true;
     // Statistics: the back prepares draws from here on; this thread (the front) may have before.
@@ -204,7 +210,8 @@ void GpuSplit::Stop(bool session_end) {
     consumed_cache = 0;
     cut_target = 0;
     ++list_cut_epoch; // 15.59: as cut_target, but never back to a value a snapshot was taken at
-    publish_every = PublishEvery;
+    SetPublishEvery(PublishEvery);
+    back_idle_at.store(RingPublish::NotIdle, std::memory_order_relaxed);
     front_engine = nullptr;
     back_engine = nullptr;
     front_macros = false;
@@ -290,11 +297,18 @@ void GpuSplit::StoreConsumed(u64 position) {
 }
 
 void GpuSplit::Publish() {
+    PublishFor(RingPublish::Cause::None);
+}
+
+void GpuSplit::PublishFor(RingPublish::Cause cause) {
     if (published_local == write_position) {
         return;
     }
+    if (VideoCommon::BackStats::Enabled()) {
+        RingPublish::Count(VideoCommon::BackStats::shared.ring_publish, cause, write_position - published_local);
+    }
     published_local = write_position;
-    publish_every = (std::min<size_t>)(publish_every * 2, PublishEvery);
+    SetPublishEvery((std::min<size_t>)(publish_every * 2, PublishEvery));
     if (drained_stamp != 0) {
         namespace BackStats = VideoCommon::BackStats;
         BackStats::Add(BackStats::shared.drain_to_publish, BackStats::Stamp() - drained_stamp);
@@ -319,7 +333,7 @@ bool GpuSplit::Drain(u32 site) {
     bool waited = false;
     if (consumed_cache != write_position) {
         WaitForPosition(write_position, site);
-        publish_every = 8;
+        SetPublishEvery(8);
         waited = true;
     }
     // docs/draw-path-plan.md 29.4 (PD-2 E4e, render_thread=on): the back done is not the draws done; the render thread
@@ -598,6 +612,8 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
     // docs/draw-path-plan.md 27 (the QMD feed): this thread publishes semaphore words (AcquireAnswer::PublishScope), at
     // a position after the entry it runs. Read once: the policy is fixed for the process.
     Tegra::Engines::AcquireAnswer::on_back_thread = true;
+    // front_publish: set by the front before this thread started, fixed until it stops.
+    const bool idle_hint = publish_mode == RingPublish::Mode::BackIdle;
     const bool publishing = Tegra::Engines::AcquireAnswer::publishing_enabled.load(std::memory_order_relaxed);
     u64 idle_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
     // V10.3 items 5 and 6 (docs/speed-round.md), statistics only: the class of back_engine, looked up in the front's
@@ -612,6 +628,10 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
     while (!stop_token.stop_requested()) {
         u64 available = published.load(std::memory_order_acquire);
         if (available == read_position) {
+            // front_publish=back-idle: the front publishes what it holds once it holds a few words more.
+            if (idle_hint) {
+                back_idle_at.store(read_position, std::memory_order_relaxed);
+            }
             if (idle_start != 0) {
                 ++BackStats::draw_thread.back_idle_episodes;
             }
