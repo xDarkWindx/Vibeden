@@ -398,6 +398,11 @@ Parei por: fim da entrega.
   2. **Alarmes de contrato zerados:** `samples drains in a posted packet = 0` (`E5-D5` não disparou), `on E 0`, `on R 0`, `draws off R 0`, `cache lock 0`, `cap 0`, `handle misses 0`, `read ahead 0`; `counter reads 0/s` em todos os cores (`inline` ok).
   3. **Próximo gargalo de `render_thread=on`:** ainda há **`E caught R up by entry: query 26006/s`** (R fica 67,1% ociosa) — os únicos chamadores restantes de `CatchUpSite::Query` são `AccelerateConditionalRendering()` (`vk_rasterizer.cpp:3258`) e `Query` não-samples.
   4. **Alarme real capturado (`third thread = 18` em jogo + shutdown):** `FlushDeferredClear` chamado por `CPUCore_3` (em `OnCPUWrite` durante carga) e `EmuControlThread` (no shutdown) fora de E/R (`texture_cache.h:885, 3270`).
+- **Perfil de CPU `db6007dc4f-Ocarina.json` (15,46 s, `on+pin+inline`, `EDEN_BACK_THREAD_STATS=1`; `GPUBack` = 81,2% de 1 núcleo, `GPURender` = 67,5% sendo 48,4% spin em `Loop`):**
+  - E descarregou ~30% de trabalho para R, mas devolveu **~32,7% de `GPUBack`** em overhead próprio de `render_thread=on`:
+    1. **`Channel<64>::Park` = 22,53% da `GPUBack`:** `AccelerateConditionalRendering` **9,21%** (`Park` 8,23%), `LendDraw` (mesh) **3,74%** (`Park` 3,35%), `ResetCounter` (estouro de `samples_budget`) **3,08%** (`Park` 3,03%), `TryPostQuery` → `BeginPostedPacket` → `WaitPlayed` (anel de 64 cheio) **3,10%** (`Park` 2,99%), `FragmentBarrier` **2,56%** (`Park` 2,48%), `AccelerateInlineToMemory` **2,97%**.
+    2. **Empacotamento/cópia por pacote = ~10,2% da `GPUBack`:** `RenderViewState::Fill` + `RenderView::Pack<3584>` (**~5,7%**, rodando até em `EndPostedPacket` de `ResetCounter` e `Query`, 106k/s, e em `CatchUpRender` de `Inline`) + `CaptureHandles` (**4,50%**, incluindo `vector::resize` 1,25%).
+  - **Fora de `render_thread=on`:** `BackLoopImpl` self 10,66%, `RtlReleaseSRWLockExclusive` 6,07%, lado buffers em E 22,4%, `FrontRunMacro` alocando heap (`malloc`/`free` ~6,1% da `GPU`), e `CPUCore_0` (94,2%) com 15,2% em `slow reads` de páginas cached não GPU-modified (6,6–9,5M/s).
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
