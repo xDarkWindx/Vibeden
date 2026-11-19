@@ -172,6 +172,12 @@ O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da proj
 O usuário aprovou o delta. Os dois bloqueios da entrega 1 foram fechados após a leitura do código e dos casos de
 teste e a conferência de `git diff --check`. As contagens do harness Qt e do `msvc-check` vêm do relato do codador.
 
+### Entrega 2.1 Leitor do manifesto e nomes de catálogo
+
+O leitor tipado resolve variantes e faixas de largura. O esquema em `docs/config/theme-v1.schema.json` documenta a forma do manifesto. O leitor também verifica invariantes que dependem da árvore resolvida, como unicidade de IDs e a presença de uma coleção ou host por camada. As três amostras do harness exercitam o formato. A integração com widgets, a descoberta de pacotes e a verificação dos recursos no sistema de arquivos são trabalhos seguintes. O leitor recebe dados em memória e trata referências a imagens como dados.
+
+Para jogos extraídos em pasta, o catálogo usa o título válido retornado pelo loader e depois o nome da pasta do `main`. Para um arquivo avulso sem título, usa o nome do arquivo. Preservar o ícone local quando disponível e recorrer ao ícone padrão se ausente. A convenção de mídia local da seção 10 permite complementar a arte pelo ID quando ele estiver disponível.
+
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
 Os menus e formulários padrão conservam seus controles, posições, ordem e interações. Recebem paleta, fontes e ícones do tema. A liberdade de composição inclui superfícies adicionais que o autor declara em `ui.panels`. Cada painel tem ID, título e uma árvore própria com row, column, ações e folhas `setting`. O painel pertence ao pacote da interface e pode ser aberto mesmo durante um jogo, conforme a disponibilidade de cada ajuste.

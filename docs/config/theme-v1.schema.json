@@ -1,0 +1,780 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Vibeden theme manifest v1",
+  "$defs": {
+    "node": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "row"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$"
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/node"
+              },
+              "minItems": 1,
+              "maxItems": 256
+            },
+            "gap": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            },
+            "padding": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            }
+          },
+          "required": [
+            "type",
+            "children"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "column"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$"
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/node"
+              },
+              "minItems": 1,
+              "maxItems": 256
+            },
+            "gap": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            },
+            "padding": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            }
+          },
+          "required": [
+            "type",
+            "children"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "stack"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$"
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/node"
+              },
+              "minItems": 1,
+              "maxItems": 256
+            },
+            "gap": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            },
+            "padding": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            }
+          },
+          "required": [
+            "type",
+            "children"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "actions"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$"
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "open-file",
+                  "add-directory",
+                  "settings",
+                  "play",
+                  "properties",
+                  "filter-favorites",
+                  "sort-title",
+                  "sort-playtime"
+                ]
+              },
+              "minItems": 1
+            },
+            "presentation": {
+              "enum": [
+                "buttons",
+                "menu",
+                "iconButtons"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "items"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "libraryHost"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$"
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "collection"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$"
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            },
+            "view": {
+              "enum": [
+                "tree",
+                "list",
+                "grid",
+                "carousel"
+              ]
+            },
+            "focusAnchor": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "neighborScale": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "exclusiveMinimum": 0
+            },
+            "overlap": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "exclusiveMaximum": 1
+            },
+            "visibleNeighbors": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 12
+            }
+          },
+          "required": [
+            "type",
+            "view"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "search"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$"
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "details"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$"
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "text"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$"
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            },
+            "field": {
+              "enum": [
+                "title",
+                "playTime"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "field"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "image"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$"
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "fit": {
+              "enum": [
+                "contain",
+                "cover"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "sources"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "hints"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$"
+            },
+            "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "layer": {
+      "type": "object",
+      "properties": {
+        "style": {
+          "type": "object",
+          "properties": {
+            "surface": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "text": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "accent": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "focus": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "surfaceAlt": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "border": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "textMuted": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "scrim": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{8}$"
+            },
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            },
+            "font": {
+              "type": "string"
+            },
+            "density": {
+              "enum": [
+                "compact",
+                "normal",
+                "large"
+              ]
+            },
+            "icons": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "layout": {
+          "$ref": "#/$defs/node"
+        },
+        "variants": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9-]+$"
+                    },
+                    "set": {
+                      "type": "object",
+                      "properties": {
+                        "order": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9-]+$"
+                          },
+                          "minItems": 1,
+                          "uniqueItems": true
+                        },
+                        "grow": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 32767
+                        },
+                        "gap": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 32767
+                        },
+                        "padding": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 32767
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "enum": [
+                              "open-file",
+                              "add-directory",
+                              "settings",
+                              "play",
+                              "properties",
+                              "filter-favorites",
+                              "sort-title",
+                              "sort-playtime"
+                            ]
+                          },
+                          "minItems": 1
+                        },
+                        "presentation": {
+                          "enum": [
+                            "buttons",
+                            "menu",
+                            "iconButtons"
+                          ]
+                        },
+                        "view": {
+                          "enum": [
+                            "tree",
+                            "list",
+                            "grid",
+                            "carousel"
+                          ]
+                        },
+                        "focusAnchor": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "neighborScale": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1,
+                          "exclusiveMinimum": 0
+                        },
+                        "overlap": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1,
+                          "exclusiveMaximum": 1
+                        },
+                        "visibleNeighbors": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 12
+                        },
+                        "field": {
+                          "enum": [
+                            "title",
+                            "playTime"
+                          ]
+                        },
+                        "sources": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "minItems": 1
+                        },
+                        "fit": {
+                          "enum": [
+                            "contain",
+                            "cover"
+                          ]
+                        }
+                      },
+                      "required": [],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "target",
+                    "set"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "layout": {
+                    "$ref": "#/$defs/node"
+                  }
+                },
+                "required": [
+                  "layout"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "breakpoints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "maxWidth": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 32767
+              },
+              "patches": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9-]+$"
+                    },
+                    "set": {
+                      "type": "object",
+                      "properties": {
+                        "order": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9-]+$"
+                          },
+                          "minItems": 1,
+                          "uniqueItems": true
+                        },
+                        "grow": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 32767
+                        },
+                        "gap": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 32767
+                        },
+                        "padding": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 32767
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "enum": [
+                              "open-file",
+                              "add-directory",
+                              "settings",
+                              "play",
+                              "properties",
+                              "filter-favorites",
+                              "sort-title",
+                              "sort-playtime"
+                            ]
+                          },
+                          "minItems": 1
+                        },
+                        "presentation": {
+                          "enum": [
+                            "buttons",
+                            "menu",
+                            "iconButtons"
+                          ]
+                        },
+                        "view": {
+                          "enum": [
+                            "tree",
+                            "list",
+                            "grid",
+                            "carousel"
+                          ]
+                        },
+                        "focusAnchor": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "neighborScale": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1,
+                          "exclusiveMinimum": 0
+                        },
+                        "overlap": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1,
+                          "exclusiveMaximum": 1
+                        },
+                        "visibleNeighbors": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 12
+                        },
+                        "field": {
+                          "enum": [
+                            "title",
+                            "playTime"
+                          ]
+                        },
+                        "sources": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "minItems": 1
+                        },
+                        "fit": {
+                          "enum": [
+                            "contain",
+                            "cover"
+                          ]
+                        }
+                      },
+                      "required": [],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "target",
+                    "set"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "maxWidth",
+              "patches"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 8
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "variants": [
+          "layout"
+        ],
+        "breakpoints": [
+          "layout"
+        ]
+      }
+    }
+  },
+  "type": "object",
+  "properties": {
+    "formatVersion": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ui": {
+      "$ref": "#/$defs/layer"
+    },
+    "library": {
+      "$ref": "#/$defs/layer"
+    }
+  },
+  "required": [
+    "formatVersion",
+    "id",
+    "name"
+  ],
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "required": [
+        "ui"
+      ]
+    },
+    {
+      "required": [
+        "library"
+      ]
+    }
+  ]
+}

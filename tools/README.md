@@ -100,6 +100,7 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
 | Ferramenta | Comando | Esperado |
 | --- | --- | --- |
 | Biblioteca Qt | `sh tools/qt-library-harness/run.sh` (Qt 6 Widgets, DBus e Test de desenvolvimento, C++23, Boost, fmt e SimpleIni) | Qt offscreen com varredura sintética. Exercita o ID do item sob o menu nos dois modos de boot, a tela Adicionar pasta nas vistas planas e o diálogo de Propriedades sem loader ou ícone de controle. |
+| Manifestos de tema Qt | `sh tools/theme-manifest-harness/run.sh` (C++23 e nlohmann/json) | Resolução de variantes, larguras, componentes e diagnósticos do formato. Use `JSON_INCLUDE` para a raiz de headers. |
 | Diagnóstico e gerenciador | `sh tools/list-diag-harness/run.sh` (precisa de `catch2`, `libboost-dev`, `libfmt-dev`) | `-O2`, TSan e ASan+UBSan, cada um sem a variável (grão padrão, 4 B) e com `EDEN_DIRTY_GRAIN=64`, mais o `-O2` em ordem aleatória; saída 0 |
 | Mutantes do diagnóstico | `LIST_DIAG_FORCE_MUTANT=coverage` e `=open` no binário `-O2` (`$LIST_DIAG_OUT/ldh`) | os dois derrubam casos |
 | FrameStats | `sh tools/frame-stats-harness/run.sh`; `sh tools/frame-stats-harness/work-mutants.sh` (D2 de `ocarina-walk-design.md` 12) | três builds passam; cada mutação de `work-mutants` derruba casos por asserção |
