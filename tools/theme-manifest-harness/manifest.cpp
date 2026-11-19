@@ -208,11 +208,14 @@ int main() {
     // 1. Valid external package with local PNG icon and local TTF font
     const auto valid_pkg = themes_dir / "my-theme";
     WritePng(valid_pkg / "icons" / "play.png", 128, 128);
-    WriteFile(valid_pkg / "fonts" / "custom.ttf", "dummy-font-bytes");
+    WriteFile(valid_pkg / "fonts" / "custom.ttf", std::string("\x00\x01\x00\x00-font", 9));
+    WriteFile(valid_pkg / "icons" / "ok.svg",
+              "\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<!-- c -->\n  <svg width=\"1\"/>");
     WriteFile(valid_pkg / "theme.json", R"json({
         "formatVersion": 1, "id": "my-theme", "name": "My Theme",
         "ui": {
-            "style": {"font": "fonts/custom.ttf", "icons": {"play": "icons/play.png"}},
+            "style": {"font": "fonts/custom.ttf",
+                      "icons": {"play": "icons/play.png", "mark": "icons/ok.svg"}},
             "layout": {"type": "libraryHost"}
         },
         "library": {"layout": {"type": "column", "children": [
@@ -280,17 +283,35 @@ int main() {
                 {"type": "image", "id": "art", "sources": [")json" + source + R"json("]}]}}})json");
     }
 
+    // 8. Font and SVG content checks (extension and signature; shape of the first 4 KiB)
+    const auto write_style_package = [&](const std::string& dir, const std::string& style,
+                                         const std::string& file, const std::string& bytes) {
+        WriteFile(themes_dir / dir / file, bytes);
+        WriteFile(themes_dir / dir / "theme.json",
+                  R"json({"formatVersion": 1, "id": ")json" + dir +
+                      R"json(", "name": "X", "ui": {"style": )json" + style +
+                      R"json(, "layout": {"type": "libraryHost"}}})json");
+    };
+    write_style_package("font-text", R"({"font": "notes.ttf"})", "notes.ttf", "just some text");
+    write_style_package("font-ext", R"({"font": "notes.txt"})", "notes.txt",
+                        std::string("OTTO-signature-but-wrong-extension"));
+    write_style_package("svg-html", R"({"icons": {"a": "a.svg"}})", "a.svg",
+                        "<html><body>not an svg</body></html>");
+    write_style_package("svg-late", R"({"icons": {"a": "a.svg"}})", "a.svg",
+                        std::string(5000, ' ') + "<svg/>");
+
     const auto discovered = DiscoverPackages(themes_dir);
     check(discovered.packages.size() == 1 && discovered.packages[0].manifest.id == "my-theme",
           "only valid external package is exposed");
     const auto& mine = discovered.packages[0];
     const auto canonical_pkg = std::filesystem::canonical(valid_pkg);
-    check(mine.resources.size() == 3 &&
+    check(mine.resources.size() == 4 &&
+              mine.resources.at("$.ui.style.icons.mark") == canonical_pkg / "icons" / "ok.svg" &&
               mine.resources.at("$.ui.style.icons.play") == canonical_pkg / "icons" / "play.png" &&
               mine.resources.at("$.ui.style.font") == canonical_pkg / "fonts" / "custom.ttf" &&
               mine.resources.at("package:art/cover.png") == canonical_pkg / "art" / "cover.png",
           "resolved resource map holds canonical icon and font paths");
-    check(discovered.problems.size() == 8, "all 8 invalid/colliding packages report problems");
+    check(discovered.problems.size() == 12, "all 12 invalid/colliding packages report problems");
     const auto has_problem = [&](std::string_view pkg, std::string_view jpath) {
         return std::ranges::any_of(discovered.problems, [&](const PackageProblem& p) {
             return p.package == pkg && p.json_path == jpath;
@@ -304,6 +325,10 @@ int main() {
           "package image source traversal rejected");
     check(has_problem("src-missing", "$.library.layout.children[1].sources[0]"),
           "missing package image source rejected");
+    check(has_problem("font-text", "$.ui.style.font"), "font with a text signature rejected");
+    check(has_problem("font-ext", "$.ui.style.font"), "font with a wrong extension rejected");
+    check(has_problem("svg-html", "$.ui.style.icons.a"), "svg icon that is HTML rejected");
+    check(has_problem("svg-late", "$.ui.style.icons.a"), "svg icon starting after 4 KiB rejected");
     int shared_problems = 0;
     for (const auto& p : discovered.problems) {
         if (p.package == "shared-id" && p.json_path == "$.id") {

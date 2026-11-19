@@ -160,10 +160,65 @@ bool CheckJpegDimensions(std::ifstream& file) {
     return false;
 }
 
+// Cheap shape check only: the first 4 KiB must open with an optional BOM, XML declarations or comments,
+// then "<svg". Full SVG validation (and any external reference it makes) is left to the renderer.
+bool LooksLikeSvg(const std::filesystem::path& file_path) {
+    std::ifstream file(file_path, std::ios::binary);
+    if (!file.is_open()) {
+        return false;
+    }
+    std::string head(4096, '\0');
+    file.read(head.data(), static_cast<std::streamsize>(head.size()));
+    head.resize(static_cast<std::size_t>(file.gcount()));
+    std::string_view rest(head);
+    if (rest.starts_with("\xEF\xBB\xBF")) {
+        rest.remove_prefix(3);
+    }
+    const auto skip_space = [&rest] {
+        while (!rest.empty() && std::isspace(static_cast<unsigned char>(rest.front()))) {
+            rest.remove_prefix(1);
+        }
+    };
+    for (;;) {
+        skip_space();
+        const bool xml = rest.starts_with("<?xml");
+        if (!xml && !rest.starts_with("<!--")) {
+            break;
+        }
+        const auto end = rest.find(xml ? "?>" : "-->");
+        if (end == std::string_view::npos) {
+            return false;
+        }
+        rest.remove_prefix(end + (xml ? 2 : 3));
+    }
+    if (!rest.starts_with("<svg")) {
+        return false;
+    }
+    rest.remove_prefix(4);
+    return !rest.empty() && (std::isspace(static_cast<unsigned char>(rest.front())) ||
+                             rest.front() == '>' || rest.front() == '/');
+}
+
+bool ValidateFontFile(const std::filesystem::path& file_path) {
+    const auto ext = LowerAscii(file_path.extension().string());
+    if (ext != ".ttf" && ext != ".otf" && ext != ".ttc" && ext != ".woff" && ext != ".woff2") {
+        return false;
+    }
+    std::ifstream file(file_path, std::ios::binary);
+    char tag[4]{};
+    file.read(tag, sizeof(tag));
+    if (file.gcount() != sizeof(tag)) {
+        return false;
+    }
+    const std::string_view head(tag, sizeof(tag));
+    return head == std::string_view("\x00\x01\x00\x00", 4) || head == "true" || head == "OTTO" ||
+           head == "ttcf" || head == "wOFF" || head == "wOF2";
+}
+
 bool ValidateImageFile(const std::filesystem::path& file_path) {
     const auto ext = LowerAscii(file_path.extension().string());
     if (ext == ".svg") {
-        return true;
+        return LooksLikeSvg(file_path);
     }
     std::ifstream file(file_path, std::ios::binary);
     if (!file.is_open()) {
@@ -229,6 +284,10 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
             if (!resolved) {
                 return PackageProblem{package_label, canonical_root / style.font, json_path,
                                       "Font file is missing or outside the package directory"};
+            }
+            if (!ValidateFontFile(*resolved)) {
+                return PackageProblem{package_label, *resolved, json_path,
+                                      "Font needs a ttf, otf, ttc, woff or woff2 extension and signature"};
             }
             resources.emplace(json_path, *resolved);
         }
