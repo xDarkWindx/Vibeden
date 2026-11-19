@@ -46,6 +46,7 @@ class GameList;
 namespace DesktopTheme {
 class CommandRegistry;
 class ThemeHost;
+class StyleApplier;
 } // namespace DesktopTheme
 class GImageInfo;
 class GRenderWindow;
@@ -509,6 +510,7 @@ private:
     GameList* game_list = nullptr;
     DesktopTheme::CommandRegistry* theme_commands = nullptr;
     DesktopTheme::ThemeHost* theme_host = nullptr;
+    std::unique_ptr<DesktopTheme::StyleApplier> style_applier;
     LoadingScreen* loading_screen = nullptr;
     QTimer shutdown_timer;
     OverlayDialog* shutdown_dialog{};

@@ -45,6 +45,7 @@
 #include "yuzu/game/game_list.h"
 #include "yuzu/theme/catalog.h"
 #include "yuzu/theme/commands.h"
+#include "yuzu/theme/style_apply.h"
 #include "yuzu/theme/theme_host.h"
 
 #include "applets/qt_amiibo_settings.h"
@@ -934,7 +935,17 @@ void MainWindow::InitializeTheme() {
     theme_commands->Bind("play", game_list->PlayAction());
     theme_commands->Bind("properties", game_list->PropertiesAction());
     theme_commands->Bind("add-directory", game_list->AddDirectoryAction());
-    theme_host = new DesktopTheme::ThemeHost(*game_list, *ui->horizontalLayout, *theme_commands, this);
+    style_applier = std::make_unique<DesktopTheme::StyleApplier>(
+        [this](std::optional<bool> dark) {
+#ifdef _WIN32
+            RemoveTitlebarFilter();
+            ApplyGlobalDarkTitlebar(dark.value_or(UISettings::IsDarkTheme()));
+#else
+            Q_UNUSED(dark);
+#endif
+        });
+    theme_host = new DesktopTheme::ThemeHost(*game_list, *ui->horizontalLayout, *theme_commands,
+                                             style_applier.get(), this);
     ApplyTheme(true);
 }
 
@@ -4794,8 +4805,13 @@ void MainWindow::UpdateUITheme() {
     QFile f(theme_uri);
     if (f.open(QFile::ReadOnly | QFile::Text)) {
         QTextStream ts(&f);
-        qApp->setStyleSheet(ts.readAll());
-        setStyleSheet(ts.readAll());
+        const QString sheet = ts.readAll();
+        qApp->setStyleSheet(sheet);
+        setStyleSheet({});
+        if (style_applier) {
+            // The generated rules of a themed UI layer go after this sheet.
+            style_applier->SetBaseStyleSheet(sheet);
+        }
     } else {
         LOG_ERROR(Frontend, "Unable to set style \"{}\", stylesheet file not found",
                   UISettings::values.theme);

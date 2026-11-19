@@ -18,6 +18,7 @@
 #include <QBuffer>
 #include <QDir>
 #include <QImage>
+#include <QFontDatabase>
 #include <QLabel>
 #include <QPointer>
 #include <QTemporaryDir>
@@ -40,6 +41,7 @@
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/host.h"
 #include "yuzu/theme/image.h"
+#include "yuzu/theme/style_apply.h"
 #include "yuzu/theme/theme_host.h"
 #include "yuzu/theme/manifest.h"
 
@@ -342,6 +344,12 @@ struct ThemeFixture {
     int open_file_runs = 0;
     int settings_runs = 0;
     int scans = 0;
+    std::optional<bool> title_dark;
+    int title_calls = 0;
+    DesktopTheme::StyleApplier applier{[this](std::optional<bool> dark) {
+        title_dark = dark;
+        ++title_calls;
+    }};
     std::unique_ptr<DesktopTheme::ThemeHost> host;
     QLabel before{QStringLiteral("before")};
     QLabel after{QStringLiteral("after")};
@@ -359,7 +367,7 @@ struct ThemeFixture {
         CHECK(registry.Bind("add-directory", base.list->AddDirectoryAction()));
         QObject::connect(base.source, &GameListModel::PopulatingStarted, base.list.get(),
                          [this] { ++scans; });
-        host = std::make_unique<DesktopTheme::ThemeHost>(*base.list, *base.hbox, registry);
+        host = std::make_unique<DesktopTheme::ThemeHost>(*base.list, *base.hbox, registry, &applier);
         std::vector<DesktopTheme::Manifest> packages;
         packages.push_back(ParseOrDie(Json::parse(ShippedClassic())));
         for (const char* json : {kTop, kLateral, kNoSearch}) {
@@ -608,6 +616,108 @@ void ExerciseThemeVisibility() {
     CHECK(f.host->HostWidget()->isVisible() && f.base.list->isVisible());
 }
 
+Json StyledPackage(const char* id, const Json& ui_style, const Json& library_style) {
+    Json ui = {{"layout", {{"type", "libraryHost"}}}};
+    Json library = {{"layout", {{"type", "column"}, {"children", Json::array({
+        {{"id", "games"}, {"type", "collection"}, {"view", "grid"}, {"grow", 1}},
+        {{"type", "search"}}})}}}};
+    if (!ui_style.is_null()) {
+        ui["style"] = ui_style;
+    }
+    if (!library_style.is_null()) {
+        library["style"] = library_style;
+    }
+    return {{"formatVersion", 1}, {"id", id}, {"name", id}, {"ui", ui}, {"library", library}};
+}
+
+// 3b item 1: resolved style applied once to the palette and a generated QSS, locally for the library,
+// luminance picking light or dark, and nothing of the previous theme left behind.
+void ExerciseThemeStyle() {
+    ThemeFixture f;
+    f.applier.SetBaseStyleSheet(QStringLiteral("/*base*/"));
+    const QPalette original = QApplication::palette();
+    const QFont original_font = QApplication::font();
+    std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic()))};
+    packages.push_back(ParseOrDie(StyledPackage("x-night-7",
+        {{"surface", "#101820"}, {"text", "#E0E0E0"}, {"accent", "#3080FF"}},
+        {{"surface", "#202020"}, {"text", "#FFFFFF"}, {"accent", "#FF8000"}})));
+    packages.push_back(ParseOrDie(StyledPackage("paper-3",
+        {{"surface", "#F4F0E8"}, {"text", "#202020"}, {"accent", "#C04000"}, {"radius", 0},
+         {"density", "large"}, {"font", "Test Family"}},
+        nullptr)));
+    packages.push_back(ParseOrDie(StyledPackage("lib-only", nullptr, {{"surface", "#334455"}, {"text", "#EEEEEE"}})));
+    f.host->SetPackages(packages);
+    const auto apply = [&](const char* id) { CHECK(f.Apply(id)); };
+    const auto window_color = [&] { return QApplication::palette().color(QPalette::Window).name(); };
+    const auto library_root = [&] { return f.base.list->CollectionPart()->parentWidget()->parentWidget(); }; // slot, then composition root
+
+    apply("x-night-7");
+    CHECK(window_color() == QStringLiteral("#101820"));
+    CHECK(QApplication::palette().color(QPalette::Highlight).name() == QStringLiteral("#3080ff"));
+    CHECK(qApp->styleSheet().startsWith(QStringLiteral("/*base*/")) &&
+          qApp->styleSheet().contains(QStringLiteral("border-radius: 6px")));
+    CHECK(f.title_dark.has_value() && *f.title_dark);
+    // The library root carries its own look; the app palette stays the UI layer's.
+    auto* root = library_root();
+    CHECK(root->palette().color(QPalette::Window).name() == QStringLiteral("#202020"));
+    CHECK(root->styleSheet().contains(QStringLiteral("rgba(32, 32, 32, 255)")));
+    CHECK(f.before.palette().color(QPalette::Window).name() == QStringLiteral("#101820"));
+
+    apply("paper-3");
+    CHECK(window_color() == QStringLiteral("#f4f0e8"));
+    CHECK(f.title_dark.has_value() && !*f.title_dark);
+    CHECK(qApp->styleSheet().contains(QStringLiteral("border-radius: 0px")) &&
+          !qApp->styleSheet().contains(QStringLiteral("border-radius: 6px")) &&
+          !qApp->styleSheet().contains(QStringLiteral("rgba(16, 24, 32")));
+    CHECK(qApp->styleSheet().contains(QStringLiteral("padding: 8px")));
+    CHECK(QApplication::font().family() == QStringLiteral("Test Family"));
+    // No library style: the library root keeps nothing of the previous theme.
+    root = library_root();
+    CHECK(root->styleSheet().isEmpty() && root->palette().color(QPalette::Window) == QApplication::palette().color(QPalette::Window));
+
+    // A layer that declares nothing restores exactly what the application had.
+    apply("classic");
+    CHECK(QApplication::palette() == original && qApp->styleSheet() == QStringLiteral("/*base*/"));
+    CHECK(QApplication::font() == original_font && !f.title_dark.has_value());
+    CHECK(library_root()->styleSheet().isEmpty());
+
+    // Back and forth twice: still no residue.
+    for (int i = 0; i < 2; ++i) {
+        apply("x-night-7");
+        apply("paper-3");
+    }
+    apply("classic");
+    CHECK(QApplication::palette() == original && qApp->styleSheet() == QStringLiteral("/*base*/") &&
+          QApplication::font() == original_font);
+
+    // A library-only style is local: the application palette is untouched.
+    DesktopTheme::ThemeChoice mixed{"classic", "", "lib-only", ""};
+    CHECK(!f.host->Apply(mixed, 900, 900));
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(QApplication::palette() == original);
+    CHECK(library_root()->palette().color(QPalette::Window).name() == QStringLiteral("#334455"));
+    apply("classic");
+
+    // A local font file, only through the resource map: registered, and removed when the layer goes.
+    for (const char* candidate : {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                                  "/usr/share/fonts/truetype/crosextra/Caladea-Regular.ttf",
+                                  "/usr/share/fonts/truetype/freefont/FreeSans.ttf"}) {
+        if (!QFile::exists(QLatin1String(candidate))) {
+            continue;
+        }
+        std::map<std::string, DesktopTheme::ResourceMap> resources;
+        resources["paper-3"]["$.ui.style.font"] = std::filesystem::path(candidate);
+        f.host->SetPackages(packages, resources);
+        apply("paper-3");
+        const int id = QFontDatabase::addApplicationFont(QLatin1String(candidate));
+        const auto family = QFontDatabase::applicationFontFamilies(id).value(0);
+        CHECK(!family.isEmpty() && QApplication::font().family() == family);
+        apply("classic");
+        CHECK(QApplication::font() == original_font);
+        break;
+    }
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -618,4 +728,5 @@ void ExerciseTheme() {
     ExerciseThemeFailure();
     ExerciseThemeVisibility();
     ExerciseThemeImages();
+    ExerciseThemeStyle();
 }

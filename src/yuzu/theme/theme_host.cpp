@@ -19,6 +19,7 @@
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/host.h"
 #include "yuzu/theme/image.h"
+#include "yuzu/theme/style_apply.h"
 
 namespace DesktopTheme {
 namespace {
@@ -39,8 +40,9 @@ Settings::GameListMode ModeFor(View view) {
 } // namespace
 
 ThemeHost::ThemeHost(GameList& library_, QBoxLayout& ui_layout_, CommandRegistry& commands_,
-                     QObject* parent)
-    : QObject(parent), library(library_), ui_layout(ui_layout_), commands(commands_) {}
+                     StyleApplier* style_, QObject* parent)
+    : QObject(parent), library(library_), ui_layout(ui_layout_), commands(commands_),
+      style(style_) {}
 
 ThemeHost::~ThemeHost() = default;
 
@@ -207,6 +209,29 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, int ui_w
                 break;
             }
         }
+    }
+
+    if (style != nullptr) {
+        // Resolved once per swap. A layer that declares no look puts the application's own styling back.
+        const auto resolve = [&](const Style& declared) -> std::optional<ResolvedStyle> {
+            if (!DeclaresLook(declared)) {
+                return std::nullopt;
+            }
+            return ResolveStyle(declared, style->Base());
+        };
+        const auto font_of = [&](const std::string& package, const char* key)
+            -> std::optional<std::filesystem::path> {
+            const auto files = resources.find(package);
+            if (files == resources.end()) {
+                return std::nullopt;
+            }
+            const auto file = files->second.find(key);
+            return file == files->second.end() ? std::nullopt
+                                               : std::optional<std::filesystem::path>(file->second);
+        };
+        style->ApplyUi(resolve(ui_package->ui->style), font_of(choice.ui_id, "$.ui.style.font"));
+        style->ApplyLibrary(library_layer.root, resolve(library_package->library->style),
+                            font_of(choice.library_id, "$.library.style.font"));
     }
 
     current = choice;

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -16,6 +17,7 @@
 #include "yuzu/theme/choice.h"
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
+#include "yuzu/theme/style.h"
 
 using namespace DesktopTheme;
 using Json = nlohmann::json;
@@ -443,6 +445,52 @@ int main() {
     explicit_choice.library_variant = "carousel";
     check(ChoiceForMode(explicit_choice, "grid", classic).library_variant == "carousel",
           "a saved variant wins over the list mode");
+
+    // Style resolution (3b item 1)
+    check(ParseHex("#112233") == Rgba{0x11, 0x22, 0x33, 255} && ParseHex("#11223344") == Rgba{0x11, 0x22, 0x33, 0x44},
+          "hex with and without alpha");
+    for (const char* bad : {"", "#12345", "#1234567", "112233", "#11223G"}) {
+        check(!ParseHex(bad), bad);
+    }
+    check(Mix(Rgba{0, 0, 0, 255}, Rgba{200, 100, 50, 0}, 0.5) == Rgba{100, 50, 25, 255}, "mix keeps base alpha");
+    check(RelativeLuminance(Rgba{0, 0, 0}) == 0.0 && std::abs(RelativeLuminance(Rgba{255, 255, 255}) - 1.0) < 1e-9,
+          "luminance bounds");
+    const StyleBase base{Rgba{255, 255, 255}, Rgba{0, 0, 0}, Rgba{0, 0, 255}, Rgba{0, 128, 255}};
+    check(!DeclaresLook(Style{}), "an empty style declares no look");
+    Style radius_only;
+    radius_only.radius = 0;
+    check(DeclaresLook(radius_only), "radius alone declares a look");
+    const auto defaults = ResolveStyle(Style{}, base);
+    check(defaults.surface == base.surface && defaults.radius == 6 && !defaults.dark &&
+              defaults.scrim == Rgba{0, 0, 0, 140} && defaults.density == Density::Normal,
+          "omitted roles fall back to the base, radius 6 and scrim 55%");
+    check(defaults.surface_alt == Mix(base.surface, base.text, 0.08) &&
+              defaults.border == Mix(base.surface, base.text, 0.24) &&
+              defaults.text_muted == Mix(base.surface, base.text, 0.70),
+          "derived roles mix 8, 24 and 70 percent");
+    Style dark;
+    dark.colors = {{"surface", "#101010"}, {"text", "#F0F0F0"}, {"border", "#FF0000"}};
+    dark.density = Density::Large;
+    const auto resolved_dark = ResolveStyle(dark, base);
+    check(resolved_dark.dark && resolved_dark.border == Rgba{255, 0, 0} &&
+              resolved_dark.surface_alt == Mix(Rgba{16, 16, 16}, Rgba{240, 240, 240}, 0.08) &&
+              resolved_dark.density == Density::Large,
+          "declared roles win; the rest derive from the declared surface and text");
+    Style light;
+    light.colors = {{"surface", "#C0C0C0"}};
+    check(!ResolveStyle(light, base).dark, "light surface is not dark");
+    Style edge;
+    edge.colors = {{"surface", "#767676"}}; // luminance just above the 0.179 threshold
+    check(!ResolveStyle(edge, base).dark, "the threshold is 0.179");
+    edge.colors = {{"surface", "#747474"}};
+    check(ResolveStyle(edge, base).dark, "just below the threshold is dark");
+
+    check(std::abs(ContrastRatio(Rgba{0, 0, 0}, Rgba{255, 255, 255}) - 21.0) < 1e-9 &&
+              std::abs(ContrastRatio(Rgba{9, 9, 9}, Rgba{9, 9, 9}) - 1.0) < 1e-9,
+          "contrast ratio bounds");
+    check(OnColor(Rgba{0, 0, 128}, Rgba{0, 0, 0}, Rgba{255, 255, 255}) == Rgba{255, 255, 255} &&
+              OnColor(Rgba{255, 255, 0}, Rgba{0, 0, 0}, Rgba{255, 255, 255}) == Rgba{0, 0, 0},
+          "the text on an accent is the one with more contrast");
 
     std::cout << checks << " assertions passed\n";
 }

@@ -1,0 +1,63 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "yuzu/theme/manifest.h"
+
+namespace DesktopTheme {
+
+struct Rgba {
+    std::uint8_t r{};
+    std::uint8_t g{};
+    std::uint8_t b{};
+    std::uint8_t a{255};
+    bool operator==(const Rgba&) const = default;
+};
+
+// "#RRGGBB" or "#RRGGBBAA".
+[[nodiscard]] std::optional<Rgba> ParseHex(std::string_view text);
+
+// `base` + (`over` - `base`) * t per channel; alpha stays `base`'s.
+[[nodiscard]] Rgba Mix(Rgba base, Rgba over, double t);
+
+// Relative luminance of the sRGB color, 0 (black) to 1 (white); alpha is ignored.
+[[nodiscard]] double RelativeLuminance(Rgba color);
+
+// WCAG contrast ratio of two colors, 1 to 21.
+[[nodiscard]] double ContrastRatio(Rgba a, Rgba b);
+
+// Whichever of `first` and `second` reads better on `background`.
+[[nodiscard]] Rgba OnColor(Rgba background, Rgba first, Rgba second);
+
+// Colors a package may omit fall back to these (the application's own palette).
+struct StyleBase {
+    Rgba surface;
+    Rgba text;
+    Rgba accent;
+    Rgba focus;
+};
+
+struct ResolvedStyle {
+    Rgba surface, text, accent, focus, surface_alt, border, text_muted, scrim;
+    int radius = 6;
+    Density density = Density::Normal;
+    std::string font;
+    bool dark = false;
+};
+
+// True when the style declares anything that changes the look; a layer without it keeps the
+// application's own styling (Classic keeps its QSS files).
+[[nodiscard]] bool DeclaresLook(const Style& style);
+
+// Resolves a style once: declared roles win, the rest derive from surface and text (surfaceAlt, border
+// and textMuted mix 8%, 24% and 70% of text into surface), radius 6, scrim black at 55%. Dark is the
+// relative luminance of the effective surface below 0.179.
+[[nodiscard]] ResolvedStyle ResolveStyle(const Style& style, const StyleBase& base);
+
+} // namespace DesktopTheme

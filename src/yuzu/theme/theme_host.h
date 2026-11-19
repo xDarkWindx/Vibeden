@@ -22,6 +22,7 @@ class QWidget;
 namespace DesktopTheme {
 
 class CommandRegistry;
+class StyleApplier;
 
 struct ApplyProblem {
     std::string package;
@@ -38,8 +39,9 @@ class ThemeHost : public QObject {
 public:
     // `ui_layout` is the window layout that holds the game list today; the UI composition takes the
     // list's place in it.
+    // `style` (optional) receives the resolved UI and library styles after each successful swap.
     ThemeHost(GameList& library, QBoxLayout& ui_layout, CommandRegistry& commands,
-              QObject* parent = nullptr);
+              StyleApplier* style = nullptr, QObject* parent = nullptr);
     ~ThemeHost() override;
 
     // `resources` holds, per package ID, the validated canonical paths of its local files (package.h);
@@ -66,6 +68,7 @@ private:
     GameList& library;
     QBoxLayout& ui_layout;
     CommandRegistry& commands;
+    StyleApplier* style;
     std::vector<Manifest> packages;
     std::map<std::string, ResourceMap> resources;
     ThemeChoice current;
