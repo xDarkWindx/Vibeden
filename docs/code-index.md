@@ -44,7 +44,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
-| `src/common/page_filtered_range_set.h` | CQ4 (docs/perf-ledger.md 9.2): `Common::RangeSet` com um bit por página de 4 KiB na frente (bit ligado exatamente quando alguma faixa toca a página); `Intersects` negativo sem a árvore, `Subtract` sem consulta por página; puro |
+| `src/common/page_filtered_range_set.h` | CQ4 (perf-ledger.md 9.2): `Common::RangeSet` com um bit por página de 4 KiB na frente; `Intersects` negativo sem a árvore; puro |
 | `src/common/log_budget.h` | Smell-D4: limitador de log por partida (primeiras N e potências de dois); puro |
 | `src/common/overlay_figures.h` | cauda 60 s, 1% low, assentado; puro |
 | `src/common/policy.h` | L4: tipos comuns das políticas (fronteira de aplicação, origem do valor, nível de log); base de `core/policy_registry.h` |
@@ -198,7 +198,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/native_hmma.cpp` | testes do HMMA compacto executando o SPIR-V emitido (`[native-hmma]`, `native-hmma-harness`) |
 | `src/tests/video_core/native_mesh.cpp` | B4 step 5 (docs/native-shader-gaps.md S15.44, closed in S15.48): SPIR-V emission of task and mesh programs, read |
 | `src/tests/video_core/native_acquire_fences.cpp` | V1, V9 (`policy-harness`) |
-| `src/tests/video_core/native_shader_captured.cpp` | o caso oculto dos dumps (`[.native-shader-captured]`: compute, task, mesh, fragmento, vértice e geometria com o host e o perfil da NVIDIA do usuário ou, com `EDEN_NATIVE_HOST_FACTS`, os de um arquivo de fatos; S16.33, `[.host-facts]`); `LoadDumpedCode`, `ReadDumpEnv` e `DumpedGraphicsEnvironment`, e o formato `[shader-dump-env]`; separado de `native_shader.cpp` (Smell-D12) |
+| `src/tests/video_core/native_shader_captured.cpp` | o caso oculto dos dumps (`[.native-shader-captured]`, host da NVIDIA do usuário ou `EDEN_NATIVE_HOST_FACTS`; S16.33, `[.host-facts]`); `LoadDumpedCode`, `ReadDumpEnv`, `DumpedGraphicsEnvironment`, `[shader-dump-env]` (Smell-D12) |
 | `src/tests/video_core/native_shader_environment.h` | `EmptyEnvironment`, o ambiente comum dos casos do tradutor nativo (`native_shader.cpp` e `native_shader_captured.cpp`) |
 | `src/tests/video_core/pipeline_cache_owner.cpp` | V3.1 item 4 (docs/speed-round.md): a decisão e a linha de log de `renderer_vulkan/pipeline_cache_owner.h` (`[policy-pure]`, `policy-harness`) |
 | `src/tests/video_core/query_publication.cpp` | 7.5.13: the publication sections of the query cache (video_core/query_cache/query_publication.h, the code |
@@ -301,6 +301,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/engines/front_sim_note.h` | MD: `NoteSent` classifica cada método 3D |
 | `src/video_core/engines/native_acquire_fences.h` | V1, V9: política `native_acquire_fences`; puro |
 | `src/video_core/engines/acquire_answer.h`, `src/tests/video_core/acquire_answer.cpp`, `tools/frame-stats-harness/acquire-answer-mutants.py` | C-3 relaxado: `acquire_answer`; puro |
+| `src/video_core/ring_publish.h`, `src/tests/video_core/ring_publish.cpp`, `tools/frame-stats-harness/ring-publish-mutants.py` | `front_publish`; puro |
 
 ### `src/video_core/host_shaders/`
 

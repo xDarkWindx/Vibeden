@@ -121,6 +121,7 @@ add_executable(tests
     video_core/render_thread.cpp
     video_core/render_view.cpp
     video_core/acquire_answer.cpp
+    video_core/ring_publish.cpp
     video_core/compute_entry_class.cpp
     video_core/front_sim_note.cpp
     video_core/gpu_wait_origins.cpp
