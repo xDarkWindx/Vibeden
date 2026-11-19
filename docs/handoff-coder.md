@@ -4,7 +4,7 @@ Atualizado: 2026-11-19 · branch `dev`
 
 ## 1. Agora
 
-- Em curso: nenhum. Entregues no `dev`, sem revisão do diff: PD2-E4e (`draw-path-plan.md` 31.4 e 32.4: deltas C3-B3, E4e-B1 e E5-B1/B2 entregues; caixa vazia) PD2-E5 (32.1, `981d9a1..4b7f6e4`; `WaitForIdle` e fences coalescidas ficaram síncronos) GPU-AFFINITY (34.3, `746d747..86f8346`) e JIT-CLOCK (34.4, `bdee3a1..59b8855`).
+- Em curso: nenhum. Entregues no `dev`, sem revisão do diff: L4 `capture_compat=off|on` (`docs/measurement.md` 5), PD2-E4e (`draw-path-plan.md` 31.4 e 32.4: deltas C3-B3, E4e-B1 e E5-B1/B2 entregues; caixa vazia) PD2-E5 (32.1, `981d9a1..4b7f6e4`; `WaitForIdle` e fences coalescidas ficaram síncronos) GPU-AFFINITY (34.3, `746d747..86f8346`) e JIT-CLOCK (34.4, `bdee3a1..59b8855`).
 - Próximo passo: a caixa está vazia; esperar pedido. Do branch `dp0-sim` (2026-11-15, não publicado) continua a parte A do lote (recusas do tradutor no Ocarina com `cut`).
 
 ## 2. Leia antes de agir
@@ -18,7 +18,7 @@ Atualizado: 2026-11-19 · branch `dev`
 
 ## 4. Passagens em aberto
 
-Entregas já feitas e ainda sem revisão do diff: PD2-E4e, PD2-E5, GPU-AFFINITY e JIT-CLOCK (`draw-path-plan.md` 31.1, 32.1, 34.3, 34.4); `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); aplicação das seguradas nas command lists GPU (`gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`); contadores do custo das command lists GPU (15.53, no `dev`); linha da espera da trava por núcleo (`draw-path-plan.md` 11.2, `1e6c58a7`); protótipo de E2a (11.3); MD-0 (14.2); GW (13.1); protótipo de MD (14.3); UM-0 (`unified-memory-plan.md` 4.1).
+Entregas já feitas e ainda sem revisão do diff: `capture_compat=off|on` (`docs/measurement.md` 5); PD2-E4e, PD2-E5, GPU-AFFINITY e JIT-CLOCK (`draw-path-plan.md` 31.1, 32.1, 34.3, 34.4); `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); aplicação das seguradas nas command lists GPU (`gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`); contadores do custo das command lists GPU (15.53, no `dev`); linha da espera da trava por núcleo (`draw-path-plan.md` 11.2, `1e6c58a7`); protótipo de E2a (11.3); MD-0 (14.2); GW (13.1); protótipo de MD (14.3); UM-0 (`unified-memory-plan.md` 4.1).
 
 ## 5. Armadilhas desta tarefa
 

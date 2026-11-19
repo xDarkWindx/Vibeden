@@ -97,7 +97,7 @@ Como medir em casa, o que cada número diz e que ferramenta liga o quê. O usuá
 | Configuração efetiva | `EDEN_POLICY`; linha `[Policy] effective` do log | o valor de cada política e de onde veio | nenhuma |
 | Releitura de macro do Switch 2 | `EDEN_NX2_MACRO_REFRESH=1` | — | muda o comportamento: é opt-in |
 | Saúde da tradução e dos bindings | `perf_report.py --summary`, linhas `health` | acesso global não rastreado, bindings e views nulos por motivo, políticas fora do padrão | nenhuma (lê o log) |
-| Captura de quadro | NVIDIA Nsight Graphics, Frame Debugger ao vivo | draws, recursos e a lista de eventos (`events.csv`) | serializa o quadro; desligar "Coherent Memory Write Watches" e o cache de pipelines em disco; replay de arquivo falha com descriptor buffer |
+| Captura de quadro | NVIDIA Nsight Graphics, Frame Debugger ao vivo (`EDEN_POLICY=capture_compat=on` no `vibeden-cli.exe`, seção 5) | draws, recursos e a lista de eventos (`events.csv`) | serializa o quadro; `capture_compat=on` desliga fastmem, descriptor buffer, aftermath, validation, apresentação/shaders assíncronos, `vk_pipeline_cache`, `render_thread`, `draw_sides=parallel` e `gpu_thread_placement=pin`; desmarcar "Coherent Memory Write Watches" no Nsight |
 
 Ainda não existe: o verificador por amostragem; o relatório de saúde dentro do emulador.
 
