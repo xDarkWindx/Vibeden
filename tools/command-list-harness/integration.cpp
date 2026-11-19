@@ -67,6 +67,9 @@ struct CommandListDiagnosticHarness {
     static void Full(GpuSplit& s) { s.write_position=s.RingWords; s.consumed=0; }
     static void NearWrap(GpuSplit& s) { s.write_position=s.RingWords-1; s.consumed=s.RingWords-1; }
     static u64 Published(GpuSplit& s) { return s.published.load(); }
+    /// Runs the entry at ring position `at` as the back does; returns its size in words.
+    static size_t ExecuteAt(GpuSplit& s,u64 at) { return s.Execute(s.ring.get()+(at & s.RingMask)); }
+    static u64 WritePosition(GpuSplit& s) { return s.write_position; }
     static void ConsumeCall(GpuSplit& s) {
         const auto pos=s.published.load()-4;
         s.Execute(s.ring.get()+(pos & s.RingMask));
@@ -135,6 +138,30 @@ TEST_CASE("cmd real ring publishes tiny Call immediately and checks wrap capacit
     REQUIRE(f.split.TryCommandCapture(callback,&calls));
     REQUIRE(VideoCommon::CommandListDiagnosticHarness::Published(f.split)==(u64{1}<<20)+4);
     VideoCommon::CommandListDiagnosticHarness::ConsumeCall(f.split); REQUIRE(calls==2);
+}
+TEST_CASE("cmd real ring MacroEnd clears the failure flags at its position", "[cmd-integration]") {
+    using H=VideoCommon::CommandListDiagnosticHarness;
+    Fixture f; Engine engine; bool a=false,b=false;
+    engine.native_failure_flags={&a,&b};
+    int calls=0;
+    auto callback=+[](void* pointer) { ++*static_cast<int*>(pointer); };
+    // Ring order: call, MacroEnd, call, MacroEnd (the layout of the macros the front ends with no draw).
+    std::vector<u64> at; at.push_back(H::WritePosition(f.split));
+    REQUIRE(f.split.TryCommandCapture(callback,&calls)); at.push_back(H::WritePosition(f.split));
+    f.split.MacroEnd(&engine); at.push_back(H::WritePosition(f.split));
+    REQUIRE(f.split.TryCommandCapture(callback,&calls)); at.push_back(H::WritePosition(f.split));
+    f.split.MacroEnd(&engine); at.push_back(H::WritePosition(f.split));
+    REQUIRE(at[2]-at[1]==2); REQUIRE(at[4]-at[3]==2);
+    // Round trip: the sizes the back reads are the sizes the front wrote, and the entries run in order.
+    a=true; b=true; // a failure set by the entries before
+    REQUIRE(H::ExecuteAt(f.split,at[0])==at[1]-at[0]); REQUIRE(calls==1); REQUIRE(a); REQUIRE(b); // a call leaves it
+    REQUIRE(H::ExecuteAt(f.split,at[1])==2); REQUIRE_FALSE(a); REQUIRE_FALSE(b);                    // MacroEnd clears
+    a=true; // a failure set after it survives until the next MacroEnd
+    REQUIRE(H::ExecuteAt(f.split,at[2])==at[3]-at[2]); REQUIRE(calls==2); REQUIRE(a);
+    REQUIRE(H::ExecuteAt(f.split,at[3])==2); REQUIRE_FALSE(a); REQUIRE_FALSE(b);
+    // A null flag slot (an engine without a compute twin) is skipped, as ClearNativeFailures has it.
+    engine.native_failure_flags={&a,nullptr}; a=true;
+    f.split.MacroEnd(&engine); REQUIRE(H::ExecuteAt(f.split,at[4])==2); REQUIRE_FALSE(a);
 }
 namespace {
 struct ReferenceBackend : VideoCore::RasterizerInterface {

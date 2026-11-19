@@ -125,6 +125,15 @@ public:
     void DeferClassified(const Func& func) {
         DeferEntry(func);
     }
+    /// The end of a front macro that wrote and issues nothing else: what DeferClassified([engine] { ClearNativeFailures(engine); })
+    /// did, as an entry with no callable (header, engine). Same ring position, same MD-0 and MD notes (none: it writes no
+    /// guest memory); the back clears the engine's failure flags inline, with no thunk call.
+    void MacroEnd(Tegra::Engines::EngineInterface* engine) {
+        u64* const entry = Reserve(2);
+        entry[0] = static_cast<u64>(Kind::MacroEnd);
+        entry[1] = reinterpret_cast<u64>(engine);
+        Commit(2);
+    }
     /// Runs `thunk(payload)` on the back after everything sent before it; the payload is `head` (trivially copyable) then
     /// the words of `first` and of `second`, packed (policy macro_on_back: a macro call queued whole). Like
     /// DeferClassified, nothing is noted for MD-0 and MD: the caller's call writes no guest memory. The caller bounds
@@ -273,6 +282,7 @@ private:
         Method, ///< Bits 8-23 method, 32-63 argument; flags IsLast, HasSegment (word 1), Direct, Quiet
         Multi,  ///< Bits 8-23 method, 32-63 amount; word 1 methods pending, [segment], words
         Call,   ///< Bits 8-31 payload size in words; word 1 thunk, then the payload
+        MacroEnd, ///< Word 1 the engine whose native failure flags clear (ClearNativeFailures), as a Call of it would
     };
     static constexpr u64 IsLast = 1 << 4;
     static constexpr u64 HasSegment = 1 << 5;

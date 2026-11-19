@@ -314,13 +314,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 list_end = Take(shared.list_end);
     STATS_LINE(Engine, Full, false,
              "Back thread ring (% of wall time, entries/s): methods {:.1f}% {:.0f}/s, macro writes "
-             "{:.1f}% {:.0f}/s, multi-word {:.1f}% {:.0f}/s, calls {:.1f}% {:.0f}/s, other {:.1f}%; "
+             "{:.1f}% {:.0f}/s, multi-word {:.1f}% {:.0f}/s, calls {:.1f}% {:.0f}/s, other {:.1f}% {:.0f}/s; "
              "methods minus draws/clears/compute/DMA/inline {:.1f}% (method sink {:.1f}%); calls: "
              "list start (held guest writes) {:.1f}%, list end (fences, batched flush) {:.1f}%, rest "
              "{:.1f}%",
              pct(d.ring_ticks[0]), per_s(d.ring_count[0]), pct(d.ring_ticks[1]), per_s(d.ring_count[1]),
              pct(d.ring_ticks[2]), per_s(d.ring_count[2]), pct(d.ring_ticks[3]), per_s(d.ring_count[3]),
-             pct(d.ring_ticks[4]),
+             pct(d.ring_ticks[4]), per_s(d.ring_count[4]),
              method_like > inside_methods ? pct(method_like - inside_methods) : 0.0, pct(d.sink_ticks),
              pct(list_start), pct(list_end),
              d.ring_ticks[3] > list_start + list_end ? pct(d.ring_ticks[3] - list_start - list_end)

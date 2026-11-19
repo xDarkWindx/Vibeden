@@ -1444,7 +1444,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         });
     } else if (fs.macro_wrote) {
         fs.macro_wrote = false;
-        split.DeferClassified([this] { VideoCommon::GpuSplit::ClearNativeFailures(this); }); // MD-0: no memory
+        split.MacroEnd(this); // MD-0: no memory (no note, as DeferClassified); clears the failure flags on the back
     }
 }
 

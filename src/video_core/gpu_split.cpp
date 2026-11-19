@@ -561,6 +561,9 @@ size_t GpuSplit::Execute(const u64* entry) {
         reinterpret_cast<void (*)(const u64*)>(entry[1])(entry + 2);
         return 2 + payload;
     }
+    case Kind::MacroEnd:
+        ClearNativeFailures(reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]));
+        return 2;
     }
     return 1;
 }

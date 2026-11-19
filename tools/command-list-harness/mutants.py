@@ -54,6 +54,7 @@ MUTANTS={
                         maxwell3d->FrontCallMultiMethod''','''if constexpr (Observe) if (command_observation) command_observation->Ring({base_start,num_methods}, dma_state.dma_word_offset / 4);
                         maxwell3d->FrontCallMultiMethod'''),
  'no-ring-observation':('gpu_split.cpp','if (observation) observation->Ring({reinterpret_cast<const u32*>(entry + head), piece}, word_offset);','(void)observation;'),
+ 'macro-end-no-clear':('gpu_split.cpp','        ClearNativeFailures(reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]));\n        return 2;','        return 2;'),
  'no-immediate-publish':('gpu_split.cpp','Commit(words);\n    Publish();','Commit(words);'),
  'no-suffix-resume':('dma_pusher.cpp','id.resume = command_resume_offset;','id.resume = 0;'),
  # docs/speed-round.md V1.2: the native acquire's fences when a suspended channel is checked again.
