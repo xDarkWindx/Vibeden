@@ -28,7 +28,7 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | fila restante (`GPU-AFFINITY`, `JIT-CLOCK`), uma por vez; `PD2-E4e` e `PD2-E5` entregues sem revisão do diff (`draw-path-plan.md` 31.1, 32.1; E5 com `WaitForIdle` e fences coalescidas ainda síncronos) | `inbox/coder.md` |
+| Codador | fila restante (`JIT-CLOCK`); `PD2-E4e`, `PD2-E5` e `GPU-AFFINITY` entregues sem revisão do diff (`draw-path-plan.md` 31.1, 32.1, 34.3; E5 com `WaitForIdle` e fences coalescidas ainda síncronos) | `inbox/coder.md` |
 | Revisor | sétimo delta de E4, PD2-E4-B8: frente aceita em `CheckThirdThread` no intervalo de dreno completo (`draw-path-plan.md` 29.20); na fila depois: `acquire_answer` com tabela publicada (`30.6`) e diff do `hwopus` 100 (`game-notes.md` G4) | `inbox/reviewer.md` |
 | Usuário (Windows) | após as partes do codador: conferir `render_thread=verify/on` (E4e+E5), FE `acquire_answer=verify` e PGO MSVC | `windows-pending.md`; `draw-path-plan.md` 30.7–32 |
 | Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |

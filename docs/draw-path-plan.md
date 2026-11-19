@@ -28,7 +28,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `entregue` (7º delta, B8 em revisão, 29.20); **E4e (`handle_tables`) `entregue` (31.1, sem revisão do diff); E5 (`CatchUpRender`/pacotes não-draw) `entregue` em parte (32.1: contagem, `Clear` e relatório de amostras; `WaitForIdle` e fences coalescidas síncronos), sem revisão do diff** | 24, 29, 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); virada dos 3 padrões no `dev` em `inbox/coder.md` (Parte 1) | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `desenho fechado` (33); `inbox/coder.md` Parte 2 | 33 |
-| AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | `desenho fechado` (34); `inbox/coder.md` Partes 5 e 6 | 34 |
+| AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF `entregue` (34.3, sem revisão); JCLK `desenho fechado`, `inbox/coder.md` Parte 6 | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
 
@@ -524,5 +524,22 @@ Parei por: fim da entrega; dois dos quatro chamadores têm dependência oculta e
 - **34.2 Relógio `CNTPCT` inline no Dynarmic x86_64 (Parte 6, classe localizada, padrão segue `plain`):**
   - **Problema (medido em `71204fc`):** o Core 0 faz **5,6–7,1 milhões/s** de callbacks `GetCNTPCT` (`Guest callbacks by core`).
   - **Mecanismo:** adicionar valor `inline` à política já existente `guest_counter_read=plain|fenced|inline` (padrão permanece `plain` até A/B no Windows; `plain` e `fenced` continuam selecionáveis). Quando `inline` está ativo em x86_64 e o relógio do `CoreTiming` é monotônico linear sobre `rdtsc`, emitir o `rdtsc` + conversão linear diretamente no backend x86_64 do Dynarmic sem sair para `GetCNTPCT` (ou usar o caminho `plain` com log claro se a arquitetura/relógio não suportar). Atualizar `docs/env-switches.md`, testes de política e testes unitários da fórmula de conversão/guarda. Bônus de diagnóstico no relato: apontar no código por que o Core 0 dispara 6–7 milhões/s de `slow reads` em `cached pages` (0 GPU-modified), sem mudar `page_table` neste item.
+
+### 34.3 Relato: `gpu_thread_placement=off|pin` (codador, 2026-11-19; `746d747..86f8346`)
+
+```text
+Item: GPU-AFFINITY. Commits: `746d747..86f8346` (2). Relato: `draw-path-plan.md` 34.3.
+Harnesses: policy-harness: 100 casos, O2 e ASan+UBSan, mais os processos de `scenarios.py`.
+Mutações: 12 de 12 novas derrubadas por asserção (registro e plano); bateria inteira parada em 8 de 287 (~3 h, acima do teto).
+msvc-check: 9 checked, 0 finding(s). O ramo `_WIN32` só foi conferido com MinGW (`-fsyntax-only`).
+Não compilou na nuvem: `gpu_thread_placement.cpp` no MSVC.
+Só o Windows confirma: com `pin`, a linha `[Policy] gpu_thread_placement=pin` com as máscaras e uma linha por thread fixada; FPS e cauda contra `off`.
+Custo esperado: nenhum caminho por draw; uma chamada por início de thread.
+Lacunas locais decididas: núcleos do jogo no complemento (usuário, 2026-11-19); núcleo da render só com `render_thread` ligado; mínimo de 2 núcleos para o jogo.
+Parei por: fim da entrega.
+```
+
+- **Desvio (usuário):** `pin` também tira os 6 núcleos do jogo dos núcleos da GPU, como a referência.
+- **Diferença da referência:** o jogo fica com o complemento inteiro, eficiência incluída; sem a escolha por L3 (X3D).
 
 

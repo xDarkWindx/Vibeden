@@ -1,22 +1,8 @@
 # Pedido em aberto ao codador
 
-Fila organizada em **6 partes independentes** (Partes 3 e 4, `PD2-E4e` e `PD2-E5`, entregues: `draw-path-plan.md` 31.1 e 32.1) (peça ao codador uma por vez, na ordem; cada uma gera commits pequenos,
+Fila organizada em **6 partes independentes** (Partes 3 a 5 entregues: `draw-path-plan.md` 31.1, 32.1 e 34.3) (peça ao codador uma por vez, na ordem; cada uma gera commits pequenos,
 compiláveis e prontos para `git bisect`, sempre trazendo a ponta atual do `dev` antes de começar). **Não tocar** na
 frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `tools/qt-library-harness/`).
-
----
-
-## Parte 5 — Afinidade das threads da GPU (`GPU-AFFINITY`)
-
-```text
-Papel: codador. Traga a ponta do `dev`.
-Item: GPU-AFFINITY, política gpu_thread_placement=off|pin (padrão off).
-Classe: localizada, porque isola o cálculo de máscaras em cabeçalho puro e aplica na criação das threads GPU no Windows.
-Especificação: `draw-path-plan.md` 34.1 (cabeçalho puro `src/video_core/gpu_thread_placement.h` + testes e mutantes; política L4 `gpu_thread_placement=off|pin` padrão `off` em `docs/env-switches.md` e `policy-harness`; fiação Win32 na criação de `GPU`, `GPUBack` e `RenderThread` com log das máscaras ou motivo de fallback; `msvc-check`).
-Não fazer: ligar `pin` por padrão; `if` por jogo; tocar em UI.
-Pare: no fim da entrega; ou antes, se houver lacuna de contrato ou ambiguidade de topologia.
-Resposta: modelo 4.2.
-```
 
 ---
 

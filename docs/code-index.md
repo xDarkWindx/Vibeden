@@ -165,7 +165,6 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/command_list_diag.cpp` | testes do diagnóstico `EDEN_LIST_DIAG=cmd` (`[cmd-diag]`, `command-list-harness`) |
 | `src/tests/video_core/depth_color_conversion.cpp` | Every depth/colour view pair and the A8B8G8R8 views of an X8_D24 alias, against the real header (`ir_suite.sh`, `NATIVE_IR_TEST`). |
 | `src/tests/video_core/descriptor_table.cpp` | V2.1 (docs/speed-round.md): o `Invalidate` preguiçoso do `texture_cache/descriptor_table.h` real contra uma cópia congelada da classe que limpava na hora, em sequências aleatórias de `Read`, escrita na memória, `Invalidate` e `Synchronize` (`[descriptor-table]`; `cq-harness`) |
-| `src/tests/video_core/diag_skip.cpp` | 16.1: casos de `diag_skip.h` (`policy-harness`) |
 | `src/tests/video_core/quiet_pages.cpp` | 20.1 (ID): o mapa de bits quietos e o protocolo da época de `quiet_pages.h` (`[quiet-pages]`, `frame-stats-harness`; TSan) |
 | `src/tests/video_core/draw_shortcuts.cpp` | 18.2: decisões e linhas de `draw_shortcuts.h` (`[draw-shortcuts]`, `frame-stats-harness`) |
 | `src/tests/video_core/ring_shortcuts.cpp` | 23: `ring_shortcuts.h` (`[ring-shortcuts]`, `frame-stats-harness`) |
@@ -246,8 +245,8 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | --- | --- |
 | `src/video_core/back_stats_selection.h` | Which lines of the statistics report print (docs/back-thread-split-plan.md 3.29 and 3.30): the parser of `EDEN_BACK_THREAD_STATS` (levels, groups, `verify`; unknown parts kept for the error line), `Mode` and `Prints` (level, group or alarm); on or off stays `Core::StatsEnvEnabled`; pure |
 | `src/video_core/composite_owner.h`, `src/tests/video_core/composite_owner.cpp` | 7.8: Composite contra o dono do TickWork; token emprestado no E2 |
-| `src/video_core/diag_skip.h` | 16.1: o que cada modo de `diag_skip` tira; puro |
-| `src/video_core/gpu_thread_placement.h`, `src/tests/video_core/gpu_thread_placement.cpp` | 34: plano de `pin` |
+| `src/video_core/diag_skip.h`, `src/tests/video_core/diag_skip.cpp` | 16.1: o que cada modo de `diag_skip` tira; puro (`policy-harness`) |
+| `src/video_core/gpu_thread_placement.h`, `src/video_core/gpu_thread_placement.cpp`, `src/tests/video_core/gpu_thread_placement.cpp` | 34 |
 | `src/video_core/quiet_pages.h` | 20.1 (ID, política `quiet_invalidations`): 1 bit por página de 4 KiB "invalidar não faz nada" e a época de armar; leitor, setor e pontos que armam |
 | `src/video_core/draw_shortcuts.h` | 18.2: decisões puras dos cortes do draw (chave, bind de índice, push de reescala), contadores e as linhas `Draw shortcuts` e `Quiet invalidations` |
 | `src/video_core/ring_shortcuts.h` | 23 (RR1, `ring_shortcuts`): decisões puras do atalho de macro, do memo de tradução e do salto do acumulador de uniformes; a linha `Ring shortcuts` |
