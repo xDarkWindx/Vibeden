@@ -66,3 +66,5 @@ done
     src/yuzu/theme/commands.cpp src/yuzu/theme/controller_router.cpp src/yuzu/theme/host.cpp src/yuzu/theme/image.cpp src/yuzu/theme/style.cpp src/yuzu/theme/style_apply.cpp src/yuzu/theme/theme_host.cpp src/yuzu/theme/catalog.cpp src/yuzu/theme/package.cpp src/yuzu/theme/manifest.cpp \
     "$here/library.cpp" "$here/properties.cpp" "$here/theme.cpp" "$out"/moc_*.cpp $QT_LIBS -o "$out/library"
 QT_QPA_PLATFORM=offscreen "$out/library" "$@"
+# The same cases at a 150% screen scale: breakpoints, frames and backgrounds are in logical pixels.
+QT_SCALE_FACTOR=1.5 QT_QPA_PLATFORM=offscreen "$out/library" "$@"

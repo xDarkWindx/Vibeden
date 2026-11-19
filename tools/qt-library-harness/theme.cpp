@@ -835,6 +835,11 @@ void ExerciseThemeGlass() {
     CHECK(background.save(dir.filePath(QStringLiteral("bg.png")), "PNG"));
     QImage frame(12, 12, QImage::Format_ARGB32);
     frame.fill(Qt::red);
+    for (int y = 0; y < 12; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            frame.setPixelColor(x, y, Qt::green); // the left cut: 4 logical pixels of green
+        }
+    }
     CHECK(frame.save(dir.filePath(QStringLiteral("frame.png")), "PNG"));
 
     ThemeFixture f;
@@ -851,11 +856,16 @@ void ExerciseThemeGlass() {
     resources["glass"]["$.ui.style.frame.image"] = std::filesystem::path(dir.filePath(QStringLiteral("frame.png")).toStdString());
     f.host->SetPackages(packages, resources);
 
-    const auto center_of_button = [] {
+    // Frame distances are logical pixels: at a 150% screen a 4 px cut covers 6 device pixels.
+    const auto button_pixel = [](int logical_x) {
         QPushButton button(QStringLiteral("x"));
         button.resize(60, 30);
-        return button.grab().toImage().pixelColor(8, 8).name();
+        const double dpr = button.devicePixelRatioF();
+        const auto image = button.grab().toImage();
+        CHECK(image.size() == QSize(qRound(60 * dpr), qRound(30 * dpr)));
+        return image.pixelColor(qRound(logical_x * dpr), qRound(15 * dpr)).name();
     };
+    const auto center_of_button = [&] { return button_pixel(10); };
     const auto before_frame = center_of_button();
     CHECK(before_frame != QStringLiteral("#ff0000"));
 
@@ -881,6 +891,25 @@ void ExerciseThemeGlass() {
     CHECK(f.applier.BackgroundRenders() == 2);
     // The frame reaches widgets by border-image: the stretched centre of the slice is red.
     CHECK(center_of_button() == QStringLiteral("#ff0000"));
+    {
+        // The left cut ends where the red centre starts: about 4 logical px in, whatever the scale.
+        QPushButton button(QStringLiteral("x"));
+        button.resize(60, 30);
+        const double dpr = button.devicePixelRatioF();
+        const auto image = button.grab().toImage();
+        int first_red = -1;
+        for (int x = 0; x < image.width() && first_red < 0; ++x) {
+            if (image.pixelColor(x, qRound(15 * dpr)).name() == QStringLiteral("#ff0000")) {
+                first_red = x;
+            }
+        }
+        CHECK(first_red > 0 && first_red / dpr >= 3.5 && first_red / dpr <= 4.5);
+    }
+    // The scaled background is sized in device pixels.
+    margin_pixel();
+    CHECK(f.applier.BackgroundDeviceSize() ==
+          QSize(qRound(f.base.window.width() * f.base.window.devicePixelRatioF()),
+                qRound(f.base.window.height() * f.base.window.devicePixelRatioF())));
 
     // Gone with the layer: no background widget, no frame.
     CHECK(f.Apply("classic"));
@@ -1346,6 +1375,24 @@ void ExerciseThemePreview() {
     (void)before;
 }
 
+// 3c item 3: when the run asks for a scale factor, the screen really has it, so the cases above are
+// the 150% cases (breakpoints, frames and the background are all in logical pixels).
+void ExerciseScaleFactor() {
+    const auto text = qEnvironmentVariable("QT_SCALE_FACTOR");
+    if (text.isEmpty()) {
+        return;
+    }
+    ThemeFixture f;
+    bool ok = false;
+    const double factor = text.toDouble(&ok);
+    CHECK(ok && factor > 1.0);
+    CHECK(qFuzzyCompare(f.base.window.devicePixelRatioF(), factor));
+    // A logical width is the same number at any scale: the window resizes to exactly 500.
+    f.base.window.resize(500, 300);
+    QApplication::processEvents();
+    CHECK(f.base.window.width() == 500);
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -1365,4 +1412,5 @@ void ExerciseTheme() {
     ExerciseThemeRebase();
     ExerciseControllerRouter();
     ExerciseThemePreview();
+    ExerciseScaleFactor();
 }

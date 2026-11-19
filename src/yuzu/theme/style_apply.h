@@ -11,6 +11,7 @@
 #include <QPalette>
 #include <QPointer>
 #include <QStringList>
+#include <QSize>
 #include <QString>
 
 #include "yuzu/theme/style.h"
@@ -61,6 +62,8 @@ public:
     // The live background layer, and how many times it scaled its image (once per size).
     [[nodiscard]] QWidget* BackgroundLayerWidget() const;
     [[nodiscard]] int BackgroundRenders() const;
+    // The device-pixel size of the scaled background (the layer's logical size times the screen scale).
+    [[nodiscard]] QSize BackgroundDeviceSize() const;
 
     // The Qt style the application runs on (QApplication::style() is a stylesheet proxy once a QSS is set).
     [[nodiscard]] QString CurrentWidgetStyle() const {

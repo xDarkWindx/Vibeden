@@ -77,6 +77,9 @@ public:
     }
 
     int renders = 0;
+    QSize DeviceSize() const {
+        return cached_size;
+    }
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
@@ -326,6 +329,11 @@ QWidget* StyleApplier::BackgroundLayerWidget() const {
 int StyleApplier::BackgroundRenders() const {
     const auto* layer = dynamic_cast<const BackgroundLayer*>(background_layer.data());
     return layer != nullptr ? layer->renders : 0;
+}
+
+QSize StyleApplier::BackgroundDeviceSize() const {
+    const auto* layer = dynamic_cast<const BackgroundLayer*>(background_layer.data());
+    return layer != nullptr ? layer->DeviceSize() : QSize();
 }
 
 void StyleApplier::ApplyUi(const std::optional<ResolvedStyle>& style, const StyleFiles& files) {
