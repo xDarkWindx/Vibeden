@@ -197,28 +197,6 @@ O editor de metadados de NUP fica para uma etapa futura.
 | 3a-D1 ponteiro cru no caso da busca | No mesmo delta (é o mesmo harness): `QPointer` e asserção, para a mutação do `setParent` cair por asserção. |
 | 3a-D3 ícone do tema sobrescrito por `ActionChanged` | 3b, junto da tradução: reaplicar os ícones do tema depois de `RetranslateUI` e de mudança de estado da ação, com caso que emite `changed()`. |
 
-### Entrega 3.4 Relato: delta 3.3, visibilidade na troca e `QPointer` (codador, 2026-11-19; `60ceae3..07f94ba`)
-
-| Campo | Resultado |
-| --- | --- |
-| Estado | Entregue na branch `ui/temas-v1`: 3a-D2 `60ceae3`, 3a-D1 `07f94ba`. 3a-D3 e a 3b não foram tocadas. |
-| Harnesses | `qt-library-harness`: 9 casos / 381 asserções (Qt 6.4.2; eram 356). `theme-manifest-harness`: 71 asserções, sem mudança. |
-| Mutações | Todas caem por asserção, controle limpo: `ui_root->show()` incondicional (`HostWidget()->isHidden()`); sem `library.show()` na troca (a lista ficava oculta ao mostrar a superfície); sem o `setParent` do campo de busca (agora `CHECK(search && edit)`, antes SIGSEGV). |
-| msvc-check | `e54cc0c..HEAD`: 1 arquivo, 0 verificados (Qt), 0 achados. |
-| Só o Windows confirma | Recarregar tema e menu de modo com o jogo em janela única e com o placeholder visível: a biblioteca não reaparece. |
-| Lacunas locais decididas | A visibilidade é a marca explícita de ocultar (`isHidden`) de `HostWidget()` antes da troca. Na primeira troca a lista, que podia estar oculta por si, é marcada como mostrada e o estado passa à raiz da superfície; sem isso, mostrar a superfície depois não mostraria a lista (caso do teste). |
-| Parei por | Fim do delta. |
-
-**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: `HostWidget()->isHidden()` lido antes da troca e `ui_root->setVisible(!was_hidden)` no lugar do `show()` incondicional (verificado, `theme_host.cpp`). Discordo de: nada. Decisões locais: aceitas.
-
-### Entrega 3.6 Parecer do delta 3.3 sobre `07f94ba` (revisor, 2026-11-19)
-
-**Veredito:** aprovado (delta de `3a-D1` e `3a-D2`; falta Windows para `3a-D2`). [B] abertos: nenhum.
-
-- **Fora do diff:** nada. `60ceae3` lê `HostWidget()->isHidden()` antes da troca, garante `library.show()` e aplica `ui_root->setVisible(!was_hidden)` em `src/yuzu/theme/theme_host.cpp` (`ThemeHost::Apply`), com `ExerciseThemeVisibility` em `tools/qt-library-harness/theme.cpp` (verificado). `07f94ba` guarda `search` e `edit` em `QPointer` e afirma `CHECK(search && edit)` antes de ler `isVisible()` em `ExerciseThemeSwap` (verificado).
-
-**Rodou:** leitura do diff (`60ceae3..07f94ba`), `git diff --check` (0 achados). **Não rodou:** `qt-library-harness` (já rodado pelo codador, 9 casos / 381 asserções no Qt 6.4.2), `theme-manifest-harness` (71 asserções), `msvc-check` (já rodado pelo codador, 0 achados), build MSVC e janela única no Windows.
-
 ### Entrega 3.5 Recorte da 3b: estilo (planejador, 2026-11-19)
 
 A 3b do recorte 3.0 é grande; divide-se. **3b agora, estilo; 3c depois:** controle (`ControllerNavigation`), prévia e Cancelar, escala de 150% e tradução. Um commit por item:
@@ -231,6 +209,20 @@ A 3b do recorte 3.0 é grande; divide-se. **3b agora, estilo; 3c depois:** contr
 6. 3a-D3 (3.3).
 
 Cada campo novo entra no leitor, no schema e no `theme-manifest-harness` no mesmo commit. Testes no `qt-library-harness`, com mutação: pacote claro e escuro de ID arbitrário trocados duas vezes sem estilo residual; `windows` e volta ao `native`; chip com a cor do pacote; breakpoint que muda ao estreitar e volta ao alargar sem perder a seleção; ícone que sobrevive a `changed()`.
+
+### Entrega 3.7 Relato: 3b, o estilo (codador, 2026-11-19; `dc0b63c..8282b5a`)
+
+| Campo | Resultado |
+| --- | --- |
+| Estado | Entregue ao revisor na branch `ui/temas-v1`, um commit por item: 1 `dc0b63c`, 2 `2aed254`, 3 `644844e`, 4 `a618a5a`, 5 `bc3465f`, 6 `8282b5a`. A 3c (controle, prévia, 150%, tradução) não foi tocada. |
+| Harnesses | `theme-manifest-harness`: 129 asserções (eram 71) e `schema_check.py` (22 casos, novo, chamado pelo `run.sh`; sem `jsonschema` ele diz que não conferiu). `qt-library-harness`: 9 casos / 609 asserções (Qt 6.4.2; eram 381). |
+| Mutações | Item 1: 8, 7 caem; **sobrevive** `ApplyLibrary` sem limpar a folha da raiz, porque a raiz é refeita a cada troca (defesa redundante). Item 2: 6 + 3 sem Qt; uma sobrevivia (voltar ao estilo original) e o caso `windows` direto ao Clássico a derrubou. Item 3: 5 + 7 sem Qt, todas caem; a de `package:` sem prefixo cai por **abort** (exceção não tratada), não por asserção. Item 4: 2 + 3, todas caem. Item 5: 5; duas sobreviviam (restaurar foco; roubar foco) e os casos do campo de busca e de foco ausente as derrubaram. Item 6: 1. Esquema: tirar a regra que proíbe os campos de UI na biblioteca derruba o `schema_check`. |
+| msvc-check | `origin/ui/temas-v1` a `HEAD`: 13 arquivos, 5 verificados, 8 não verificados (Qt, `nlohmann/json`), 0 achados. |
+| Não compilou na nuvem | Build MSVC; o código novo de `main_window.cpp` (`StyleApplier` no `InitializeTheme`, `SetBaseStyleSheet` no `UpdateUITheme`, a chamada da barra de título, as seis marcas `statusChip`), sem harness e sem mutação. |
+| Só o Windows confirma | Build MSVC; barra de título clara e escura pela luminância; Clássico sem mudança visível (folhas QSS de hoje); um pacote claro e um escuro alternados sem resíduo na janela, nos diálogos e no menu; `windows` e volta ao nativo; fundo, moldura e indicadores com a cor do pacote; breakpoints ao arrastar a janela. |
+| Lacunas locais decididas | O estilo da UI vale para a aplicação (paleta e QSS gerado depois da folha do arquivo); o da biblioteca, só para a raiz da sua composição (paleta, fonte e QSS). `density` mexe só no padding do QSS (2, 4, 8 px). `focus` e `scrim` são resolvidos e ainda não pintados (delegates da 4). A paleta original é a de quando o `StyleApplier` nasce: uma troca de tema Qt em execução não a atualiza. Fonte de família que não existe não gera diagnóstico (o Qt aceita o nome); fonte local só pelo mapa. `frame` vale para `QMenu`, `QPushButton`, `QToolButton` e `QToolTip`, só em `style` (por nó fica para a 4). O fundo é pintado no widget central; aparece onde as superfícies são translúcidas. Os indicadores levam a propriedade `statusChip`; o nome de objeto `TogglableStatusBarButton` e os QSS de hoje ficam. A largura dos breakpoints é a do widget central; uma falha na reconstrução por largura vai ao log e ao sinal `ResizeApplyFailed`, sem diálogo (um arrasto o repetiria). Mudança em relação à 3a: o foco volta pelo laço de eventos, ao widget que o tinha, e a troca não o toma quando a biblioteca não o tinha. |
+| Surpresa | `QApplication::style()` é o proxy da folha de estilo (sem nome) assim que há QSS; o nome do estilo base é lido com a folha levantada por um instante e guardado no `StyleApplier`. Reparentar o widget em foco o deixa oculto até o laço de eventos, por isso o foco restaurado na hora não pegava. |
+| Parei por | Fim da 3b. Nenhuma lacuna de contrato apareceu. |
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 

@@ -224,3 +224,25 @@ Entrega 2 aprovada; falta o Windows. As três deixas conferidas no código (veri
 - **Fora do diff:** `main_window.cpp` (`InitializeTheme`, `ApplyTheme`, `OnReloadTheme`, `LibrarySurface`, `SetGameListMode`) segue sem harness na nuvem e depende da validação no Windows (`windows-pending.md`). `34cc194` (2.5-D1) separa o nome do arquivo no último `/` ou `\` de `raw_path` antes de `sluggify` em `src/yuzu/game/common.h` (`FilterMatches`), com caso em `tools/qt-library-harness/library.cpp` (`ExerciseFilterUsesFileName`): verificado sem ressalvas.
 
 **Rodou:** leitura do diff (`dc850d1^..30ace9a` e `34cc194`), `git diff --check` (0 achados). **Não rodou:** `theme-manifest-harness` (já rodado pelo codador e planejador, 71 asserções), `qt-library-harness` (já rodado pelo codador, 9 casos / 356 asserções no Qt 6.4.2), `msvc-check` (já rodado pelo codador, 0 achados), build MSVC e Windows.
+
+### Entrega 3.4 Relato: delta 3.3, visibilidade na troca e `QPointer` (codador, 2026-11-19; `60ceae3..07f94ba`)
+
+| Campo | Resultado |
+| --- | --- |
+| Estado | Entregue na branch `ui/temas-v1`: 3a-D2 `60ceae3`, 3a-D1 `07f94ba`. 3a-D3 e a 3b não foram tocadas. |
+| Harnesses | `qt-library-harness`: 9 casos / 381 asserções (Qt 6.4.2; eram 356). `theme-manifest-harness`: 71 asserções, sem mudança. |
+| Mutações | Todas caem por asserção, controle limpo: `ui_root->show()` incondicional (`HostWidget()->isHidden()`); sem `library.show()` na troca (a lista ficava oculta ao mostrar a superfície); sem o `setParent` do campo de busca (agora `CHECK(search && edit)`, antes SIGSEGV). |
+| msvc-check | `e54cc0c..HEAD`: 1 arquivo, 0 verificados (Qt), 0 achados. |
+| Só o Windows confirma | Recarregar tema e menu de modo com o jogo em janela única e com o placeholder visível: a biblioteca não reaparece. |
+| Lacunas locais decididas | A visibilidade é a marca explícita de ocultar (`isHidden`) de `HostWidget()` antes da troca. Na primeira troca a lista, que podia estar oculta por si, é marcada como mostrada e o estado passa à raiz da superfície; sem isso, mostrar a superfície depois não mostraria a lista (caso do teste). |
+| Parei por | Fim do delta. |
+
+**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: `HostWidget()->isHidden()` lido antes da troca e `ui_root->setVisible(!was_hidden)` no lugar do `show()` incondicional (verificado, `theme_host.cpp`). Discordo de: nada. Decisões locais: aceitas.
+
+### Entrega 3.6 Parecer do delta 3.3 sobre `07f94ba` (revisor, 2026-11-19)
+
+**Veredito:** aprovado (delta de `3a-D1` e `3a-D2`; falta Windows para `3a-D2`). [B] abertos: nenhum.
+
+- **Fora do diff:** nada. `60ceae3` lê `HostWidget()->isHidden()` antes da troca, garante `library.show()` e aplica `ui_root->setVisible(!was_hidden)` em `src/yuzu/theme/theme_host.cpp` (`ThemeHost::Apply`), com `ExerciseThemeVisibility` em `tools/qt-library-harness/theme.cpp` (verificado). `07f94ba` guarda `search` e `edit` em `QPointer` e afirma `CHECK(search && edit)` antes de ler `isVisible()` em `ExerciseThemeSwap` (verificado).
+
+**Rodou:** leitura do diff (`60ceae3..07f94ba`), `git diff --check` (0 achados). **Não rodou:** `qt-library-harness` (já rodado pelo codador, 9 casos / 381 asserções no Qt 6.4.2), `theme-manifest-harness` (71 asserções), `msvc-check` (já rodado pelo codador, 0 achados), build MSVC e janela única no Windows.
