@@ -36,6 +36,17 @@ MUTATIONS = {
                                   "    return static_cast<void>(after), MapGeneration::Stable(before);"),
     "guard-stable-accepts-in-progress": ("    return before == after && MapGeneration::Stable(before);", "    return before == after;"),
     "registration-not-marked": ("    marks->MarkImage(address, size);\n", ""),
+    # PD2-E5-B1: a posted counter report's pages.
+    "query-not-marked": ("            query_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);",
+                         "            (void)page;"),
+    "query-as-pool": ("            return ((query_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;",
+                      "            return ((pool_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;"),
+    "posted-use-ignores-query": ("return AnyImage(address, size) || AnyPool(address, size) || AnyQuery(address, size);",
+                                 "return AnyImage(address, size) || AnyPool(address, size);"),
+    "posted-use-ignores-pool": ("return AnyImage(address, size) || AnyPool(address, size) || AnyQuery(address, size);",
+                                "return AnyImage(address, size) || AnyQuery(address, size);"),
+    "posted-use-ignores-image": ("return AnyImage(address, size) || AnyPool(address, size) || AnyQuery(address, size);",
+                                 "return AnyPool(address, size) || AnyQuery(address, size);"),
 }
 
 # PD2-E4-B5: the producer's stable predicate, killed by the same cases through the guard.

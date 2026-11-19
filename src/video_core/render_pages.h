@@ -31,7 +31,7 @@ class Marks {
 public:
     explicit Marks(std::size_t address_bits = kAddressBits)
         : pages{std::size_t{1} << (address_bits - kPageBits)}, image_words(pages / 64 + 1), pool_words(pages / 64 + 1),
-          stamps(pages) {}
+          query_words(pages / 64 + 1), stamps(pages) {}
 
     /// R (the texture cache, under its lock): the pages of an image registered at [address, address + size).
     void MarkImage(std::uint64_t address, std::uint64_t size) {
@@ -59,6 +59,26 @@ public:
         return ForEachPage(address, size, [&](std::size_t page) {
             return ((pool_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;
         });
+    }
+    /// PD2-E5-B1 (docs/draw-path-plan.md 32.3), E at a post: the words a posted counter report registers and writes when R
+    /// plays it. Sticky, by device page: E's later write there catches R up first, so the report is registered (and the
+    /// write invalidates it) before the write lands, never after.
+    void MarkQuery(std::uint64_t address, std::uint64_t size) {
+        ForEachPage(address, size, [&](std::size_t page) {
+            query_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);
+            return false;
+        });
+    }
+    /// E: whether a page of the range holds or held a posted counter report.
+    [[nodiscard]] bool AnyQuery(std::uint64_t address, std::uint64_t size) const {
+        return ForEachPage(address, size, [&](std::size_t page) {
+            return ((query_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;
+        });
+    }
+    /// E, the stream-write guard: whether R may still read or write the range for a packet already posted (an image, a
+    /// descriptor pool, a counter report). The shader pages are the pipeline cache's (asked apart).
+    [[nodiscard]] bool AnyPostedUse(std::uint64_t address, std::uint64_t size) const {
+        return AnyImage(address, size) || AnyPool(address, size) || AnyQuery(address, size);
     }
     /// E: the range was written ahead of R; `packet` is the first packet posted after the write.
     void StampWrite(std::uint64_t address, std::uint64_t size, std::uint64_t packet) {
@@ -97,6 +117,7 @@ private:
     std::size_t pages;
     mutable std::vector<std::atomic<std::uint64_t>> image_words;
     std::vector<std::atomic<std::uint64_t>> pool_words;
+    std::vector<std::atomic<std::uint64_t>> query_words;
     std::vector<std::atomic<std::uint32_t>> stamps;
 };
 

@@ -1344,8 +1344,8 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
         return false;
     };
     const bool hit = for_each_range([&](DAddr device_address, u64 length) {
-                         if (posted.marks.AnyImage(device_address, length) ||
-                             posted.marks.AnyPool(device_address, length)) {
+                         // PD2-E5-B1: a posted counter report's page too (R registers the report when it plays it).
+                         if (posted.marks.AnyPostedUse(device_address, length)) {
                              return true;
                          }
                          const std::array<std::pair<DAddr, std::size_t>, 1> range{{{device_address, length}}};
@@ -1358,7 +1358,7 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
         return;
     }
     if (hit) {
-        // A page R may still read for an earlier draw (an image, a shader, a pool): R plays everything first.
+        // A page R may still read for an earlier draw (an image, a shader, a pool, a counter report it registers): R plays everything first.
         NoteWaitInsideHalf();
         RP::counters.guard_catch_ups.fetch_add(1, std::memory_order_relaxed);
         (void)render_thread->WaitPlayed(render_thread->Posted());
@@ -1681,6 +1681,9 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     }
     slot->kind = RV::PacketKind::Query;
     slot->query = {device_addr, type, flags, payload, subreport};
+    // PD2-E5-B1: the value and, with a timestamp, the timestamp after it (query_cache.h CounterReportAt).
+    const bool has_timestamp = True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout);
+    posted_draws->marks.MarkQuery(device_addr, has_timestamp ? 16 : sizeof(u32));
     EndPostedPacket(*slot);
     RV::CheckCounters::Add(RV::checks.posted_queries, 1);
     return true;

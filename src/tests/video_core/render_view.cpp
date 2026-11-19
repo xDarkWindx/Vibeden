@@ -908,6 +908,34 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     }
 }
 
+TEST_CASE("render pages PD2-E5-B1: a posted counter report's page sends E's later write to R first", "[render-view]") {
+    namespace P = VideoCommon::RenderPages;
+    P::Marks marks{24};
+    // E posts a report at 0x5010 (R behind: not registered yet); the page holds no image, pool or shader.
+    constexpr std::uint64_t report = 0x5010;
+    CHECK_FALSE(marks.AnyPostedUse(0x5000, 0x1000));
+    marks.MarkQuery(report, 16);
+    // E's later write to another word of the same page (ProcessCBMultiData): the guard catches R up before it.
+    CHECK(marks.AnyQuery(0x5ff0, 4));
+    CHECK(marks.AnyPostedUse(0x5ff0, 4));
+    // A write that straddles into the page, and one in another page.
+    CHECK(marks.AnyPostedUse(0x4ffc, 8));
+    CHECK_FALSE(marks.AnyPostedUse(0x6000, 4));
+    CHECK_FALSE(marks.AnyQuery(0x4000, 0x1000));
+    // The report's marks are its own: no image or pool on that page.
+    CHECK_FALSE(marks.AnyImage(report, 16));
+    CHECK_FALSE(marks.AnyPool(report, 16));
+    // Images and pools still answer the posted-use question, each alone.
+    marks.MarkImage(0x8000, 4);
+    marks.MarkPool(0x9000, 4);
+    CHECK(marks.AnyPostedUse(0x8000, 4));
+    CHECK(marks.AnyPostedUse(0x9000, 4));
+    CHECK_FALSE(marks.AnyQuery(0x8000, 4));
+    CHECK_FALSE(marks.AnyQuery(0x9000, 4));
+    // Sticky: still marked later (a report registered by R and freed is not tracked; a write there catches R up).
+    CHECK(marks.AnyQuery(report, 4));
+}
+
 TEST_CASE("render pages PD2-E4-B5: descriptor pool pages by device page, sticky, apart from images", "[render-view]") {
     namespace P = VideoCommon::RenderPages;
     P::Marks marks{24};
