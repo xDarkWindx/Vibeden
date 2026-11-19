@@ -29,7 +29,7 @@ Nenhum desenho em aberto aqui hoje.
 | De quem | O quê | Onde |
 | --- | --- | --- |
 | Codador | nenhum pedido aberto | `inbox/coder.md` |
-| Revisor | sexto delta de E4, B6 a B8: E segue a thread dos métodos (`draw-path-plan.md` 29.17); antes: delta dos [B] S17-B1, S18-B3, S18-B4/B5 e Docs38-B1 e o diff do `hwopus` 100 (`game-notes.md` G4) | `inbox/reviewer.md` |
+| Revisor | sétimo delta de E4, PD2-E4-B8: frente aceita em `CheckThirdThread` no intervalo de dreno completo (`draw-path-plan.md` 29.20); na fila depois: `acquire_answer` com tabela publicada (`30.6`) e diff do `hwopus` 100 (`game-notes.md` G4) | `inbox/reviewer.md` |
 | Usuário (Windows) | o lote, por item, com o que cada partida precisa mostrar | `windows-pending.md`; `speed-round.md` W.2 |
 | Planejador | conferir se os branches `coder-logs5` e `coder-tools` do remoto ainda têm algo fora do `dev` (os commits citados em `handoff-coder.md` estão no `dev`: verificado por assunto em 2026-11-14) | — |
 

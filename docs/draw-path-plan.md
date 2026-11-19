@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado`; **PD-2 E1–E3 `aprovado`; E4 `bloqueado` por B8; padrão `off`** | 24, 26, 29, 29.19 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado`; **PD-2 E1–E3 `aprovado`; E4 `entregue` (7º delta, B8 em revisão); padrão `off`** | 24, 26, 29, 29.20 |
 | C-3 | acquire respondido sem dreno e corte das listas estreitado | caminho exato `encerrado` (24 de 2.460 acquires/s); `noted` bloqueado por C3-B2; `verify` liberado para medir; padrão `drain` | 27.1, 28.4, 30–30.3 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
@@ -649,3 +649,12 @@ real, jogo.
 
 **Rodou:** leitura da fiação e uma sonda C++ com `Channel` real e dreno da trás simulado.
 **Não rodou:** Vulkan, MSVC e jogo nesta revisão.
+
+### 29.20 Sétimo delta de E4: PD2-E4-B8 (planejador, 2026-11-19; `2ad9858`, sobre `a492f83`)
+
+- **Correção (`render_thread.h`, `gpu_split.{h,cpp}`, `vk_rasterizer.cpp`):** `EnterFrontDrain()`/`LeaveFrontDrain()`/`OnFrontDrained()` em `thread_local` por thread (`front_thread && front_drained`). `GpuSplit::Drain` entra no intervalo depois de esperar E e `RenderThread::WaitForRenderAtDrain`; `GpuSplit::Commit`, `PublishFor`, `MaybeStart` e `Stop` saem dele (`WaitUntil` e `WaitListCut` não entram). Em `Channel::CheckThirdThread`, a frente dentro do intervalo só é aceita se `played >= posted_published` (lido nessa ordem, `acquire`) e `playing == 0`; qualquer outra thread (inclusive se chamar `EnterFrontDrain`) e a frente fora do intervalo ou com R atrasada continuam contadas. `~RasterizerVulkan` também limpa `SetOwnerCheck` quando `render_thread_on`.
+- **Teste e mutantes (`tests/video_core/render_thread.cpp`, `render-thread-mutants.py`):** caso `[render-thread][owner-check][front-drain]` cobre frente antes do dreno, dentro do dreno (aceita), terceira thread concorrente (com e sem `EnterFrontDrain`), frente com R tocando pacote 2 e após `WaitForAllPosted`, e frente após `LeaveFrontDrain` (`owner_third == 5`); corrigido também `CHECK` concorrente no caso pré-existente do dreno da frente. 5 mutantes novos (`front-drain-*`).
+- **Fora do diff de 29.19:** marcadores de conflito em `history/validation-log.md` removidos em `b2e68ba`.
+- **Rodou:** `frame-stats-harness` 385 casos / 654.505 asserções em O2, ASan+UBSan e TSan; todos os 60 mutantes de `render-thread-mutants.py` mortos por asserção (controle 0/26; `gate-prepare-ignores-submit` sobreviveu numa rodada probabilística e morreu na reexecução); `msvc-check` 0 achados (3 verificados, 2 `not checked`: `gpu_split.cpp` e `vk_rasterizer.cpp`, sem Boost na nuvem).
+- **Não rodou:** fiação em `gpu_split.cpp` e `vk_rasterizer.cpp` (sem harness na nuvem), build MSVC real, jogo.
+
