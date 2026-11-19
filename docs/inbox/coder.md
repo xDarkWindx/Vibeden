@@ -6,34 +6,6 @@ frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `t
 
 ---
 
-## Parte 1 — Virar os 3 padrões ganhadores no `dev` (`POL-FLIP`)
-
-```text
-Papel: codador. Traga a ponta do `dev`.
-Item: POL-FLIP, virar padrões de front_publish, acquire_answer e native_acquire_fences no dev.
-Classe: mecânica, porque os três modos já existem e ganharam na rodada 71204fc.
-Especificação: `draw-path-plan.md` 30.7 (padrões novos no `dev`: `front_publish=back-idle`, `acquire_answer=noted`, `native_acquire_fences=quiet`; manter `batch`, `drain` e `force` selecionáveis; atualizar `docs/env-switches.md` e `policy-harness`/`scenarios.py`).
-Não fazer: mudar lógica das políticas nem tocar em UI.
-Pare: no fim da entrega; ou antes, se algum teste existente exigir o padrão antigo sem explicação.
-Resposta: modelo 4.2.
-```
-
----
-
-## Parte 2 — Consertar `command-list-harness` no `dev` (`CLH-FIX`)
-
-```text
-Papel: codador. Traga a ponta do `dev`.
-Item: CLH-FIX, consertar command-list-harness para compilar e passar no dev.
-Classe: localizada, porque atualiza fakes e integração de um harness existente sem mudar o emulador.
-Especificação: `draw-path-plan.md` 33 (atualizar `tools/command-list-harness/fakes/`, `extract.py` e `integration.cpp` para `dma_pusher.cpp`, `gpu_split.cpp` e `puller.cpp` atuais; rodar `run.sh` em o2/asan/tsan e `mutants.py` até 0 sobreviventes).
-Não fazer: alterar `src/` (nem `src/yuzu/`); nada além do harness.
-Pare: no fim da entrega; ou antes, se encontrar defeito real em `src/` (relate e devolva ao planejador).
-Resposta: modelo 4.2.
-```
-
----
-
 ## Parte 4 — PD-2 E5: contar `CatchUpRender` por origem e postar operações fora de draw (`PD2-E5`)
 
 ```text
