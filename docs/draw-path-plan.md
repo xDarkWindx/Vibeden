@@ -402,6 +402,20 @@ Parei por: fim da entrega.
   4. `src/tests/video_core/render_view.cpp` + `tools/frame-stats-harness/render-view-mutants.py`: casos de teste para anel cheio (`packets == 0`/`Margin`) em `TryReserveClear`, `TryReserveDraw` e `TryReserveReset`; sequência `TryReserveQuery` + N `TryReserveDraw` até `slices == Margin` recusando antes de zerar `slices` (sem tocar `packets`); mutantes que removam cada checagem de `packets` e `slices` (0 sobreviventes).
 - **Deixas:** `E5-D2` e `E5-D3` mantidas; `CC-D1/D2/D3` (`measurement.md` 5.1) mantidas como deixas.
 
+### 32.8 Relato: delta PD2-E5-B3 e B4' (codador, 2026-11-19; `df3e993..eec58a2`)
+
+```text
+Item: PD2-E5-B3 + PD2-E5-B4'. Commits: `df3e993..eec58a2` (1). Relato: `draw-path-plan.md` 32.8.
+Harnesses: frame-stats: 391 casos / 654.686 asserções, O2, TSan e ASan+UBSan.
+Mutações: 92 de 92 de `render-view-mutants.py` (19 de `budget-*`, 0 sobreviventes; 2 sobreviveram na 1ª rodada e ganharam caso: `bank_slots == Margin` e decremento de `packets` pelo relatório); controle 0 de 25.
+msvc-check: 2 checked, 1 not checked (`vk_rasterizer.cpp`: sem `libavcodec`), 0 finding(s); base `origin/dev`.
+Não compilou na nuvem: `vk_rasterizer.cpp` (só Windows).
+Só o Windows confirma: Zelda com `render_thread=on`: `samples drains in a posted packet` em 0; `run on E for samples room` e empréstimos por recusa de draw baixos; FPS contra `off`.
+Custo esperado: um empréstimo de draw quando `slices`, `bank_slots` ou `packets` chegam à margem (~1 a cada 255 draws, por 32.7).
+Lacunas locais decididas: `TryReserveClear` e `TryReserveDraw` dividem o auxiliar `TryReserveStep`; a reserva do draw fica em `TryPostDraw` depois do último `CatchUpRender` (que dá `Refresh`) e antes de qualquer escrita no slot, então a recusa não desfaz nada.
+Parei por: fim da entrega.
+```
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
