@@ -18,6 +18,7 @@
 #include "core/core_timing.h"
 #include "core/policy_registry.h"
 #include "video_core/dirty_flags.h"
+#include "video_core/engines/acquire_answer.h"
 #include "video_core/engines/front_instance_loop.h"
 #include "video_core/engines/front_method_class.h"
 #include "video_core/engines/front_sim_note.h"
@@ -758,15 +759,21 @@ void Maxwell3D::ProcessQueryGet() {
             flags |= VideoCommon::QueryPropertiesFlags::IsAFence;
         }
         VideoCommon::BackStats::NoteRelease(sequence_address, VideoCommon::BackStats::Release3D);
-        rasterizer->Query(sequence_address, query_type, flags, payload, subreport);
+        {
+            // docs/draw-path-plan.md 27 (the QMD feed): what lands is published for the split's front.
+            const Tegra::Engines::AcquireAnswer::PublishScope publish{Tegra::Engines::AcquireAnswer::Producer::Report3D};
+            rasterizer->Query(sequence_address, query_type, flags, payload, subreport);
+        }
         break;
     case Regs::ReportSemaphore::Operation::Acquire:
         // TODO(Blinkhawk): Under this operation, the GPU waits for the CPU to write a value that
         // matches the current payload.
         UNIMPLEMENTED_MSG("Unimplemented query operation ACQUIRE");
         break;
-    case Regs::ReportSemaphore::Operation::ReportOnly:
+    case Regs::ReportSemaphore::Operation::ReportOnly: {
+        const Tegra::Engines::AcquireAnswer::PublishScope publish{Tegra::Engines::AcquireAnswer::Producer::Report3D};
         rasterizer->Query(sequence_address, query_type, flags, payload, subreport);
+    }
         break;
     case Regs::ReportSemaphore::Operation::Trap:
         UNIMPLEMENTED_MSG("Unimplemented query operation TRAP");

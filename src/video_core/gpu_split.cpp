@@ -101,6 +101,12 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     ring = std::make_unique<u64[]>(RingWords);
     cut_target = 0;
     ++list_cut_epoch; // 15.59: the cuts before this start are forgotten
+    // docs/draw-path-plan.md 27 (the QMD feed): with acquire_answer other than drain the back publishes the semaphore
+    // words it writes; a new ring starts the table empty (its positions are of the old ring). Before the back starts.
+    if (Core::Policy::Session().acquire_answer != Core::Policy::AcquireAnswer::Drain) {
+        Tegra::Engines::AcquireAnswer::SessionPublishedWords().Reset();
+        Tegra::Engines::AcquireAnswer::publishing_enabled.store(true, std::memory_order_relaxed);
+    }
     back_thread = std::jthread([this](std::stop_token stop_token) { BackLoop(stop_token); });
     active = true;
     // Statistics: the back prepares draws from here on; this thread (the front) may have before.
@@ -171,6 +177,7 @@ void GpuSplit::Stop(bool session_end) {
     wake.fetch_add(1, std::memory_order_seq_cst);
     wake.notify_one();
     back_thread.join();
+    Tegra::Engines::AcquireAnswer::publishing_enabled.store(false, std::memory_order_relaxed);
     CmdDiag::AfterSplitJoin();
     active = false;
     if (!session_end) {
@@ -588,6 +595,10 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
         if (auto s = CmdDiag::active.load()) CmdDiag::owner_epoch = s->epoch;
     }
     u64 read_position = 0;
+    // docs/draw-path-plan.md 27 (the QMD feed): this thread publishes semaphore words (AcquireAnswer::PublishScope), at
+    // a position after the entry it runs. Read once: the policy is fixed for the process.
+    Tegra::Engines::AcquireAnswer::on_back_thread = true;
+    const bool publishing = Tegra::Engines::AcquireAnswer::publishing_enabled.load(std::memory_order_relaxed);
     u64 idle_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
     // V10.3 items 5 and 6 (docs/speed-round.md), statistics only: the class of back_engine, looked up in the front's
     // registry of bound engines when an Engine entry changes it.
@@ -648,6 +659,9 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
                                 : (head & 0xf) == static_cast<u64>(Kind::Call)  ? 3
                                                                                 : 4;
             if constexpr (Diagnostic) CmdDiag::owner_position = read_position;
+            if (publishing) {
+                Tegra::Engines::AcquireAnswer::back_entry_position = read_position;
+            }
             const size_t size = Execute(&ring[index]);
             if (entry_start != 0) {
                 const u64 now = BackStats::Stamp();

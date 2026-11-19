@@ -374,6 +374,20 @@ TEST_CASE("AcquireAnswer published: only a producer's scope on the back thread w
     CHECK(table.At(0x3000).position == 42); // after the entry's start: its end
     CHECK(table.At(0x3000).producer == A::Producer::Report3D);
     CHECK_FALSE(table.At(0x3004).found);
+    {
+        // A 16-byte report: the payload as 64 bits, then a timestamp that is not a semaphore value.
+        A::PublishScope scope{A::Producer::Dma};
+        A::PublishLanded(0x4008, 3);
+        A::PublishLandedReport(0x4000, 0x0000000200000011ULL, true);
+        A::PublishLandedReport(0x5000, 0x0000000200000013ULL, false);
+    }
+    CHECK(table.At(0x4000).value == 0x11);
+    CHECK(table.At(0x4004).value == 2);
+    CHECK_FALSE(table.At(0x4008).found);
+    CHECK(table.At(0x5000).value == 0x13);
+    CHECK_FALSE(table.At(0x5004).found);
+    A::PublishLandedReport(0x6000, 1, false); // no scope
+    CHECK_FALSE(table.At(0x6000).found);
     A::PublishLanded(0x3008, 1); // the scope ended
     CHECK_FALSE(table.At(0x3008).found);
     A::publishing_enabled.store(false);

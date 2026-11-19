@@ -11,6 +11,7 @@
 #include "common/logging.h"
 #include "shader_recompiler/exception.h"
 #include "core/core.h"
+#include "video_core/engines/acquire_answer.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/back_thread_stats.h"
@@ -166,14 +167,27 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             },
             [&](u64 address, u32 payload, u32 flags) {
                 if (!memory_manager.IsFullyMappedRange(address, sizeof(payload))) return false;
+                namespace AA = Tegra::Engines::AcquireAnswer;
                 if (flags & (1U << 26)) {
                     VideoCommon::BackStats::NoteRelease(address, VideoCommon::BackStats::ReleaseQmdAdd);
+                    const AA::PublishScope publish{AA::Producer::QmdAdd}; // docs/draw-path-plan.md 27, the QMD feed
                     rasterizer->SignalFenceCoalesced([this, address, payload] {
+                        // The generation around both translations (the write's and ours): the word published is the
+                        // word written, or nothing is published (a remap in between).
+                        const u64 generation = memory_manager.CommandMapGeneration();
                         const u32 value = memory_manager.Read<u32>(address) + payload;
                         memory_manager.Write<u32>(address, value);
+                        if (AA::publishing.active) [[unlikely]] {
+                            const auto device = memory_manager.GpuToCpuAddress(address);
+                            if (device && VideoCommon::MapGeneration::Stable(generation) &&
+                                memory_manager.CommandMapGeneration() == generation) {
+                                AA::PublishLanded(*device, value);
+                            }
+                        }
                     });
                 } else {
                     VideoCommon::BackStats::NoteRelease(address, VideoCommon::BackStats::ReleaseQmd);
+                    const AA::PublishScope publish{AA::Producer::Qmd};
                     rasterizer->Query(address, VideoCommon::QueryType::Payload,
                         VideoCommon::QueryPropertiesFlags::IsAFence, payload, 0);
                 }

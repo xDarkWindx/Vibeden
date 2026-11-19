@@ -200,6 +200,8 @@ public:
     /// drain it replaces did (the reference's NoteSync(release)). The cut epoch and the MD snapshots do not move: the
     /// drain did not move them either. Front only.
     void NoteQueuedRelease(u64 position) {
+        // A position past what was sent would make WaitListCut wait forever: never more than write_position.
+        position = (std::min)(position, write_position);
         if (active && position > cut_target) {
             cut_target = position;
         }

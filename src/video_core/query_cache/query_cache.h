@@ -251,14 +251,19 @@ template <typename Streamer, typename Query>
 void QueryCacheBase<Traits>::FinishCounterReport(bool is_synced, Streamer* streamer, Query* query_base,
                                                  QueryLocation query_location, u8* pointer, u8* pointer_timestamp,
                                                  u64 early_page, u32 early_offset) {
-    const auto write = [this, query_base, pointer, pointer_timestamp] {
+    const auto write = [this, query_base, pointer, pointer_timestamp, early_page, early_offset] {
+        // docs/draw-path-plan.md 27 (the QMD feed): the words land here; a producer's scope on the split's back
+        // publishes them for the front (nothing outside a scope: a deferred operation on another thread).
+        const u64 device = (early_page << Core::DEVICE_PAGEBITS) | early_offset;
         if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
             u64 timestamp = impl->gpu.GetTicks();
             std::memcpy(pointer_timestamp, &timestamp, sizeof(timestamp));
             std::memcpy(pointer, &query_base->value, sizeof(query_base->value));
+            Tegra::Engines::AcquireAnswer::PublishLandedReport(device, query_base->value, true);
         } else {
             u32 value = static_cast<u32>(query_base->value);
             std::memcpy(pointer, &value, sizeof(value));
+            Tegra::Engines::AcquireAnswer::PublishLandedReport(device, value, false);
         }
     };
     // Early (final at creation, producer thread): the report registered at this address, if any,
@@ -368,6 +373,8 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
                 } else {
                     std::memcpy(pointer, &payload, sizeof(payload));
                 }
+                // docs/draw-path-plan.md 27 (the QMD feed): published for the split's front inside a producer's scope.
+                Tegra::Engines::AcquireAnswer::PublishLandedReport(cpu_addr, payload, has_timestamp);
             };
             VideoCommon::QueryPublication::PublishEarly(
                 cache_mutex, cached_queries, early_page, early_offset,

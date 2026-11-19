@@ -113,6 +113,8 @@ void NoteReleaseForAcquires(const BoundRelease& bound, u32 payload, u64 bytes) {
 // The back's publication of a puller release: at the bound device address, or through its own translation of `address`.
 void PublishRelease(VideoCore::RasterizerInterface* rasterizer, AcquireAnswer::ReleaseTarget target, GPUVAddr address,
                     VideoCommon::QueryPropertiesFlags properties, u32 payload) {
+    // docs/draw-path-plan.md 27 (the QMD feed): what lands is published for the split's front, under the puller.
+    const AcquireAnswer::PublishScope publish{AcquireAnswer::Producer::Puller};
     AcquireAnswer::Publish(
         target,
         [&](u64 device) {

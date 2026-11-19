@@ -11,6 +11,7 @@
 #include "common/settings.h"
 #include "core/core.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/engines/acquire_answer.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/guest_memory.h"
@@ -355,11 +356,14 @@ void MaxwellDMA::ReleaseSemaphore() {
         break;
     case LaunchDMA::SemaphoreType::RELEASE_ONE_WORD_SEMAPHORE: {
         VideoCommon::BackStats::NoteRelease(address, VideoCommon::BackStats::ReleaseDma);
+        // docs/draw-path-plan.md 27 (the QMD feed): what lands is published for the split's front.
+        const Tegra::Engines::AcquireAnswer::PublishScope publish{Tegra::Engines::AcquireAnswer::Producer::Dma};
         rasterizer->Query(address, VideoCommon::QueryType::Payload, flags, payload, 0);
         break;
     }
     case LaunchDMA::SemaphoreType::RELEASE_FOUR_WORD_SEMAPHORE: {
         VideoCommon::BackStats::NoteRelease(address, VideoCommon::BackStats::ReleaseDma);
+        const Tegra::Engines::AcquireAnswer::PublishScope publish{Tegra::Engines::AcquireAnswer::Producer::Dma};
         rasterizer->Query(address, VideoCommon::QueryType::Payload,
                           flags | VideoCommon::QueryPropertiesFlags::HasTimeout, payload, 0);
         break;

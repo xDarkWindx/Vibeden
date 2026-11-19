@@ -288,6 +288,22 @@ inline void ForgetLanded(std::uint64_t device_address) {
     }
 }
 
+/// A query report landed at `device_address` (query_cache.h): `value` as one word, or (`long_report`) as two words
+/// followed by a timestamp, which is not a semaphore value and is forgotten.
+inline void PublishLandedReport(std::uint64_t device_address, std::uint64_t value, bool long_report) {
+    if (!publishing.active) [[likely]] {
+        return;
+    }
+    PublishedWords& table = SessionPublishedWords();
+    table.Publish(device_address, static_cast<std::uint32_t>(value), publishing.position, publishing.producer);
+    if (long_report) {
+        table.Publish(device_address + 4, static_cast<std::uint32_t>(value >> 32), publishing.position,
+                      publishing.producer);
+        table.Forget(device_address + 8);
+        table.Forget(device_address + 12);
+    }
+}
+
 enum class Answer : std::uint8_t {
     MetByPublished, ///< by the value the back already published at the word (a release that ran)
     MetByQueued, ///< by the last release sent to the word, which the back may not have run yet

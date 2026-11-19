@@ -112,6 +112,12 @@ MUTATIONS = {
     "count-published-as-queued": ("        Add(site.by_published[static_cast<std::size_t>(decision.producer)]);", "        Add(site.by_queued);"),
     "line-published-producer": ("\"met by a published release: puller \" + p(Producer::Puller) + \", QMD \" + p(Producer::Qmd) +",
                                 "\"met by a published release: puller \" + p(Producer::Puller) + \", QMD \" + p(Producer::QmdAdd) +"),
+    "report-long-high-skipped": ("        table.Publish(device_address + 4, static_cast<std::uint32_t>(value >> 32), publishing.position,",
+                                 "        table.Publish(device_address + 4, static_cast<std::uint32_t>(value), publishing.position,"),
+    "report-timestamp-kept": ("        table.Forget(device_address + 8);\n", ""),
+    "report-short-as-long": ("    if (long_report) {\n        table.Publish(device_address + 4", "    if (long_report || true) {\n        table.Publish(device_address + 4"),
+    "report-without-scope": ("    if (!publishing.active) [[likely]] {\n        return;\n    }\n    PublishedWords& table",
+                             "    if (false) {\n        return;\n    }\n    PublishedWords& table"),
     # The poll and the valve.
     "poll-idle-waits": ("    if (idle) {\n        return {PollStep::Drain, DrainCause::Idle};",
                         "    if (idle && false) {\n        return {PollStep::Drain, DrainCause::Idle};"),
