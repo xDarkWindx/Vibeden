@@ -1350,3 +1350,13 @@ Os três `[B]` de 14.3 procedem (conferidos em `vk_texture_cache.cpp:3232-3233`,
   3. Teste puro obrigatório em `commit_wait.h`: ao atingir `5.000 ms` (e com `commit_room > 4 GiB` ou `nullopt`), `NewHandlerWindow::Step` devolve `GiveUp` (sem pedir nova tentativa).
 - **Deixas:** `A2-D1` adotado (`!buffer || buffer->Handle() == VK_NULL_HANDLE` + `note_outcome` antes do `return`); `A3-D2` (nível de log na tentativa normal), `A6-D4` (log de estouro fora do VEH) e `TryPopGeneralChannel` LIFO ficam como deixas.
 
+
+### 14.5 Parecer do delta de A4-B1, A3-B2 e A6-B3 sobre `b0fece5` (revisor, 2026-11-19)
+
+**Veredito:** aprovado. [B] abertos: nenhum. O desenho do Lote A (A1–A6) pode ir ao codador.
+
+- **[D] A3-D3:** `CreateAlignedBuffer` chamado de `CreateBuffer` (já sob `DRAW_SIDE_BACK_ONLY(Allocator, ...)`) repete o portão: inofensivo na back, mas o `CreateBuffer(ci, usage, min_alignment)` com alinhamento ≤1 (`vulkan_memory_allocator.cpp:409`) deve continuar delegando sem o novo caminho. Alternativa: portão só nas entradas públicas.
+- **[D] A6-D5:** com `thread_local` cada thread tem a própria janela de 5 s: N threads em OOM esperam em paralelo, sem teto global. Aceitável (a espera é só em erro de commit); o relato do codador diz isso.
+- **Fora do diff:** nada.
+
+Conferido: A4-B1 (vazio só com `spare`, nulo relança, casos com e sem `spare` e `handle` resolvido no `Emplace` sem ramo por draw, devolução do orçamento de borda); A3-B2 (portões `Staging` com `guard.Lock()` e `Allocator`, mesmo contrato de `Request`); A6-B3 (`thread_local`, `GiveUp` lança `std::bad_alloc`, teste de `GiveUp` aos 5 s). **Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
