@@ -115,26 +115,6 @@ A política efetiva chega como valor ao caso de uso; os círculos internos não 
 - A compilação dos casos reais do núcleo sem backend e o exame dos includes/assinaturas conferem a direção das
   dependências. Stubs de Vulkan ou réplicas da validação não provam essa separação.
 
-### 3.4 Os princípios do texto aplicados aos itens de agora (planejador, 2026-11-15; pedido do usuário)
-
-O emulador não escolhe a cena nem a ordem: o jogo manda os comandos. Cada princípio entra onde muda custo ou risco
-medido, e a tabela diz também onde **não** entra.
-
-| Princípio | Onde entra | O que fica de fora, e por quê |
-| --- | --- | --- |
-| Dados contíguos (DOD) | tabelas de tamanho fixo e mapeamento direto no que roda por draw ou por escrita: escritas anotadas e fotos de MD, espelho de E2a, palavras de descritor por array em DT, blocos importados de UM como (índice, offset) | um ECS geral: não há entidades para compor, o estado é o do hardware emulado |
-| Alocadores próprios | **FA (item novo):** arena por quadro para os temporários por draw da trás (o perfil mostra ~2% da trás no alocador do sistema no Ocarina e ~1% zerando vetores no FE); pool por pipeline para os sets de DT | trocar o alocador global |
-| Tarefas em paralelo | compilação de shaders e decodificação de texturas, que já são tarefas; preparar draws em paralelo só depois que o draw for um pacote imutável e a trás voltar a ser o limite | paralelizar a aplicação de comandos: a ordem é do hardware |
-| Handles com geração | blocos importados de UM e sets guardados de DT referidos por índice e geração; os caches continuam donos (DP1 quando um consumidor precisar) | geração em todo slot agora: custa em todos os caminhos sem consumidor que a use |
-| Fronteira imutável entre simulação e renderização | a frente é a simulação do processador de comandos, a trás é a renderização: o anel é o instantâneo. MD formaliza o que a frente pode ler (só o que é dela e o que a trás publica sem trava); a regra "a frente não consulta caches" é esse princípio | triple buffering de quadro: o jogo já controla o seu |
-| Contratos conferíveis | os modos `verify` de E2a e de MD e as conferências de UM-2 rodam só quando pedidos; `ASSERT` de desenvolvimento nos invariantes novos | — |
-| Grafo declarativo de leituras e escritas | **ED (item novo): toda entrada do anel declara o que escreve** (faixa conhecida, sem faixa, só cache, nada). A tabela de 14.2 é a primeira versão; MD decide dreno por ela, UM decide o que precisa de cópia por ela, e as barreiras do Vulkan passam a sair dela em vez de serem postas à mão por caminho | reordenar passes: a ordem dos comandos é exata (3.3) |
-| Passo de tempo fixo | — | não se aplica: o tempo é do jogo; a apresentação já é desacoplada |
-| Degradação com fallback | caminho de cópia de hoje quando o import de UM falha ou a faixa não é elegível; view nula tipada; draw recusado com contador | falha silenciosa: toda queda para o fallback é contada (`AGENTS.md` 5.1) |
-| Orientado a dados | escolhas na L4 (`EDEN_POLICY`) e perfis por título como dado; classes de entrada de ED como tabela, não como `if` espalhado | — |
-| Sistemas sem estado | núcleo puro com o estado entregue por parâmetro e testado sem backend (`macro_read_sim.h`, `held_write_answer.h`, `draw_path_stats.h`): é a forma de todo item novo | recarga de módulo em execução |
-| RHI enxuta | o que é do Vulkan fica no adaptador (3.1, 3.2): handles, pools, import de memória; o núcleo fala em faixas e índices | um segundo backend novo |
-
 ## 4. O draw guardado
 
 Adiado em 7.5 (o custo está nos draws com tabela e na cadeia, não na falta de memória do draw). O rascunho do
@@ -181,125 +161,6 @@ depois de `Back thread waits`) separa as esperas de `Wait(tick)` fora da trás p
 do cache de buffers, outras) e as threads do jogo em `WaitForSyncOperation` por núcleo. A especificação e o relato do
 codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatísticas, no rótulo 7.4.
 
-## 20. Fila depois da rodada dos tetos (planejador, 2026-11-16)
-
-O que 19 mudou: a ordem passa a ser guiada pelo piso de 27,8 ms e pelas esperas síncronas da placa, não pelo custo
-do draw na trás. Os rótulos 16, 17 e 18 foram para o registro.
-
-### 20.1 ID: invalidação quieta sem as travas (desenho fechado em 2026-11-16; classe contrato; revisão em lote)
-
-**Problema (medido, 19):** 60 mil lotes/s de `FlushCaching` e 177 mil invalidações/s de upload inline pegam
-`texture_cache.mutex` e `buffer_cache.mutex` e não mudam nada.
-
-**Mecanismo:** um mapa de bits atômico, 1 bit por página de dispositivo, "invalidar esta página não faz nada".
-`RasterizerVulkan::InnerInvalidation` e a invalidação de `AccelerateInlineToMemory` consultam o mapa antes das
-travas; todas as páginas com o bit: voltam sem travar. Senão, o caminho de hoje, e no fim ligam o bit das páginas
-que a classificação de ID-0 (já sob as travas) deu como quietas. **Todo ponto que arma uma página desliga o bit
-antes de ler a memória do jogo para a cópia do cache:** registro de buffer, sincronização que limpa a marca de CPU,
-marca de escrita da GPU, registro e rastreio de imagem, registro de shader, registro de query. Escrita do jogo só
-deixa a página mais quieta.
-
-**Ordem que garante (a conferir na revisão):** quem escreve a memória e depois lê o bit, contra quem desliga o bit
-e depois lê a memória: pelo menos um vê o outro. **Conferência:** com estatísticas completas, o atalho também roda
-a classificação sob as travas e conta divergência. **Risco:** ponto de armar esquecido é dado velho em silêncio; a
-lista sai das quatro consultas de ID-0, e a conferência é o que a prova em jogo.
-
-**Ganho esperado:** ~3,5 ms por quadro de CPU da trás e 240 mil aquisições de trava por segundo a menos, que as
-threads do jogo também disputam. A trás ocupada é caminho crítico (21), então conta em quadro (hipótese até medir).
-
-## 23. As esperas da placa e as escritas de registrador, por dentro (planejador, 2026-11-16; levantamento por subagente sobre `6ce84b5e` e os logs de 22; conferido por amostragem; tabelas completas no relato, não guardadas)
-
-**Esperas (corrige 22):** das 13,4 ms por quadro de "outras threads esperando a placa", ~10,6 são a
-`GPUFencingThread`, uma thread auxiliar; só parte disso segura alguém. O que **segura a frente com a trás parada**:
-
-| Espera | Por quadro | O que entrega | Grau |
-| --- | --- | --- | --- |
-| `Scheduler::Finish` na leitura de lista escrita pela GPU (`DmaPusher::ProcessGpuWrittenEntry` → `RasterizerVulkan::ReadGpuWrittenList` → `DownloadBufferMemory`) | 8,1 vezes, 2,8 ms | ~58 bytes de argumentos de draw por espera; cada `Finish` submete e espera **tudo** o que foi gravado até ali | medido |
-| acquire nativo forçado (`ForceFencesForAcquire`, `native_acquire_fences=force`) | ~4,6 vezes, 4 a 5 ms | 13 MB/s de downloads de buffer que o jogo lê e as queries; nunca satisfaz o próprio acquire | medido no nível completo; hipótese no nível 1 |
-
-A soma "trás ocupada + esperas = quadro" de 21 e 22 fecha em parte por coincidência: a trás fica parada 14 ms por
-quadro, dos quais ~7 a 8,5 são essas duas esperas e o resto é a frente trabalhando sozinha. A referência (Fritchii)
-copia a página da lista logo depois do dispatch que a escreve e espera só o tick dessa cópia, não um `Finish`.
-
-**Escritas de registrador (nível completo, que infla o custo por entrada):** 2,28 milhões de entradas/s de 3D fora
-do que disparam, 63 ns cada, 8,4 ms por quadro. As maiores: report por draw (`report_semaphore.query`, 45 mil/s a
-628 ns: monta um `std::function`, pega `cache_mutex`); palavras de uniforme (`const_buffer.buffer`, 319 mil/s a
-~73 ns, cada uma com tradução de endereço e entrada no acumulador de invalidação); `render_enable.mode` (43 mil/s a
-338 ns, chama `FlushCaching`); `draw.begin` (253 mil/s, 99% repetindo o valor); endereço e tamanho do uniforme (398
-mil/s a ~34 ns, armazenamento puro). Toda escrita de macro passa por chamada virtual, shadow, três tabelas de
-flags e dois `switch`, mesmo quando o método não executa nada; as escritas fora de macro já têm um caminho curto
-(`method_sink`).
-
-**Itens que saem daqui:**
-
-| Item | Ideia | Teto por quadro (hipótese) |
-| --- | --- | --- |
-| RR1 | escritas de registrador 1: escrita de macro que não executa nada pelo caminho curto que a de fora de macro já usa; palavra de uniforme com a tradução guardada e sem acumular invalidação de página quieta; report sem alocação | ~3 ms |
-| LW | leitura de lista sem `Finish`: a trás copia as páginas de lista conhecidas logo depois do dispatch que as escreve, a frente espera só esse tick (porte próprio do Fritchii; mexe no consumidor `cut` de `gpu-produced-data-plan.md`) | ~2,5 ms |
-| AW | acquire forçado: saber o que os 13 MB/s de downloads são e se dá para esperar só o tick deles | até ~4 ms; sem desenho |
-
-**Tamanho do problema:** sem draws e sem dispatches o quadro ainda tem 19,5 ms (22). Os cortes listados aqui e em
-20 somam uns 8 a 10 ms de 45. Para passar muito de 30 FPS nesta cena o preparo de draw (17 ms) precisa da reescrita
-em paralelo; 60 FPS aqui não sai de uma lista de cortes.
-
-## 24. A reescrita: o draw em paralelo (planejador, 2026-11-16; decisão do usuário: "pode partir pra reescrita"; desenho de contrato, revisão em lote)
-
-**Por quê (22, 23):** o quadro do Ocarina é a trás ocupada (31 ms) mais as esperas que param a frente (7 a 8 ms).
-Na trás, 17 ms são preparo de draw e 10 ms são escritas de registrador, as duas numa thread só, sem ponto quente.
-Lista de cortes não chega: sem draw e sem dispatch o quadro ainda tem 19,5 ms. O que muda a conta é a trás deixar
-de ser uma fila de uma thread.
-
-**Forma final (os princípios de 3.4):** a frente já é a dona dos registradores (`FrontState`) e roda as macros. O
-que sai dela passa a ser **dado**, não chamada: blocos de estado e, por draw, um pacote imutável. A trás vira dois
-trabalhos que não se tocam, cada um com o seu cache e a sua trava: o lado das **texturas** (handles, views, alvos,
-descritores de imagem) e o lado dos **buffers** (storage, vértice, índice, uniformes). Eles só se encontram na
-gravação, que continua em ordem.
-
-**Etapas, cada uma mensurável sozinha e desligável por política:**
-
-| # | Etapa | O que muda | Teto na trás (hipótese) |
-| --- | --- | --- | --- |
-| PD-0 | medida: o draw de hoje já se divide? | cada lado marca a thread com o lado em que está; toda entrada do outro cache, do scheduler e da fila de descritores conta por sítio. Só estatística | 0; decide PD-1 |
-| PD-1 | os dois lados em paralelo dentro do draw | uma thread auxiliar faz o lado das texturas enquanto a trás faz o dos buffers; faixas de descritores pré-calculadas por pipeline; gravações de cada lado em lista própria, juntadas em ordem fixa antes do registro do draw; draw com dependência cruzada roda em série e conta o motivo | ~5 a 6 ms |
-| ST-1 | estado como dado | a frente manda as escritas de registrador que não executam nada em blocos; a trás aplica num laço (valor, shadow, flags), sem chamada por escrita. RR1 item 1 é o primeiro degrau | ~4 a 6 ms |
-| LW | lista da GPU sem `Finish` (23) | cópia logo depois do dispatch, espera só do tick dela | ~2,5 ms de espera |
-| PD-2 | pacote de draw e segunda thread de recursos | o draw para de ler `maxwell3d->regs` na resolução: lê o pacote. Só depois de PD-1 e ST-1 medidos | a decidir |
-
-**Contrato de PD-1 (o que não pode ser violado):**
-- Cada lado só entra no próprio cache e só pega a própria trava. Os registradores são só leitura durante o draw
-  (a trás não aplica entradas enquanto prepara).
-- Nenhum lado grava no scheduler nem na fila de descritores compartilhada: grava na lista e na faixa dele. A junta
-  é um ponto só, na trás, em ordem fixa (texturas, depois buffers), antes de `ConfigureDraw`.
-- A thread auxiliar é da trás: nasce e morre com ela, não tem fila própria, só o draw corrente; a trás espera por
-  ela girando. Nada de trava nova: o repasse é um par de atômicos.
-- O que cruza os lados não é paralelizado: buffer de textura, barreira depois de cópia, laço de realimentação,
-  mudança de reescala, qualquer coisa que PD-0 contar. Esses draws seguem pelo caminho de hoje, contados por motivo.
-- Política `draw_sides = serial | parallel` (padrão `serial` até PD-0 dar zero cruzamento nos quatro jogos).
-
-**O que derrubaria:** PD-0 mostrar cruzamento na maioria dos draws; o repasse custar mais do que o lado menor
-(~2 µs por draw); a máquina sem núcleo livre (hoje 6,1 de 8 ocupados, um deles o jogo girando em espera).
-
-**Expectativa, dita antes de medir:** trás de 31 para ~19 a 21 ms com PD-1 e ST-1; com LW, quadro perto de 28 a
-30 ms no nível 1 (hipótese). É ~35 FPS, não 60. PD-2 é o que vem depois, se os números pedirem.
-
-### 24.3 PD-1a: o draw reordenado em dois lados, ainda numa thread (planejador, 2026-11-16; desenho fechado; classe contrato)
-
-O relato de PD-0 (24.2) achou, só lendo o código, os cruzamentos que impedem o paralelo hoje. PD-1a tira cada um
-**sem criar thread**: o draw passa a ser pré-passo, lado das texturas inteiro, lado dos buffers inteiro e junta. A
-imagem tem de ficar igual, e a linha `Draw sides` tem de passar a dar ~100% divisível. Só então PD-1b liga a thread.
-
-| Cruzamento (24.2) | O que PD-1a faz |
-| --- | --- |
-| fila de descritores com um cursor, lados alternando por estágio | o pipeline calcula uma vez as faixas de cada lado por estágio; `Acquire` no pré-passo; cada lado escreve só nas suas faixas |
-| download de tabela em buffer feito do lado das texturas (`prepare_buffer_table`, `single_record`) | vai para o pré-passo, antes dos dois lados |
-| `maxwell3d->dirty.flags` escrito pelos dois lados (mesma palavra) | cada lado acumula as flags que quer ligar ou limpar numa máscara própria; a junta aplica |
-| buffer de textura (view de um lado, binding do outro) | o draw com buffer de textura segue pelo caminho de hoje, contado |
-| `PostCopyBarrier` e `any_buffer_uploaded` | vão para a junta |
-| pool de staging e scheduler compartilhados | em PD-1a ficam como estão (uma thread); PD-1b dá lista e faixa de staging por lado |
-
-Política `draw_sides = legacy | split` (padrão `legacy` até a imagem ser conferida no Windows; `split` é a ordem
-nova numa thread). **Derrubaria:** imagem diferente com `split`; `Draw sides` abaixo de ~95% divisível com `split`.
-
 ## 29. PD-2 pela fronteira do Fritchii v6: uma thread de render alimentada por draw (planejador, 2026-11-18; desenho por etapas; classe contrato)
 
 **Evidência.** Mesma máquina, sacada: Fritchii `v6.0` 50 FPS com três threads de GPU sobrepostas (frente 18,8 ms, trás
@@ -335,32 +196,6 @@ consultar cache. `draw_sides=split` (24.3) já separa os dois lados e é a base;
 E1:** download da corrida inteira escrita pela GPU numa leitura do jogo (`EXP112`), leitura do relógio sem sair do
 código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 
-### 30. C-3 relaxado: `acquire_answer`, o acquire respondido sem o dreno como no Lichii (planejador, 2026-11-18; `c161a331`..`afbfabb6`; porte próprio do xLichx `9c9a1dfa`; padrão `drain`; não rodou em jogo)
-
-- **Modos:** `drain` (exato, padrão), `noted` (relaxado), `verify` (decide como `noted`, drena e compara: late,
-  unlanded, wrong, decreased). A virada do padrão para `noted` está pronta no branch local `c3-flip` (`dfdc5a73`) e
-  entra depois da partida de `verify`.
-- **Regra (`engines/acquire_answer.h`, `Decide`):** só GEQUAL, com split ativo, macros na frente, releases que caem
-  na hora, `gpu_written_lists=cut`, palavra traduzida e fora de página escrita pela GPU. A última liberação do
-  puller anotada para a palavra (`ReleaseNotes`, 4.096 células, só a frente) decide enquanto está na fila: valor
-  conhecido que basta responde e faz a próxima entrada de lista esperar por ela; valor curto, não atendido sem
-  ler; desconhecido ou expulso, drena. Sem nada na fila, lê a palavra (carga atômica). Sondagem não atendida em
-  turno ocupado espera sem drenar, com um dreno por 1 ms; em turno ocioso drena como hoje.
-- **Diferenças da referência:** só liberações do puller são anotadas (lá também reports 3D, compute, DMA e QMD);
-  sem o latch de espera nem o espelho de páginas; qualquer fence atrasada drena.
-- **Deixas contadas:** palavra que só avança (verify `decreased`); escritas que a frente não anota, limitadas pela
-  válvula (verify `late`/`wrong`); leitura atômica com trabalho na fila ("memory reads with work queued", mede a
-  exposição); imagem sobre a palavra. **Não feito:** a previsão de liberação por QMD (pede uma cópia do escalonador
-  de QMD na frente, ~650 linhas na referência); a parcela aparece em "from memory with compute queued".
-- **Rodou:** frame-stats 364 ×3 (TSan), policy 94 ×6, back-stats 35 ×6; mutantes 35+5+3 mortos; msvc-check 0
-  achados com `--all-lines`. **Não rodou:** `command-list-harness` (já quebrado no `dev`; `puller.cpp` só passou
-  pelo msvc-check), build real, jogo.
-
-### 30.5 Parecer do segundo delta de C3-B2 sobre `1c5bc80` (revisor pelo usuário, 2026-11-18)
-
-**Veredito:** C3-B2 fechado, por leitura do código: a liberação usa o mesmo endereço que autorizou a espera
-(`puller.cpp`, a resposta do acquire). [B] abertos: nenhum. Falta a validação em `verify` (decisão em `plan.md` 4).
-
 ### 30.6 A trás publica as palavras de semáforo que suas liberações escrevem (planejador, 2026-11-19; três commits `acquire answer from the words the back published`..`puller: acquire_answer answers from the words the back published`; padrão `drain`; revisão devida; só testes dirigidos)
 
 - **Por que:** medido no Zelda (log `205341`, `62ffef9a`): acquires custam 441 ms/s de espera da frente, e os
@@ -380,25 +215,6 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
   ali o report sem liberação, alias da página, colisão e a CPU do jogo (hipótese: a maior parte).
 - **Rodou:** `[acquire-answer]` 15 casos (`-O1`, TSan), caso do back-stats, 47 mutantes mortos, msvc-check 0
   achados. **Não rodou:** ganchos do `query_cache.h` e laço da trás sem harness; baterias; build real; jogo.
-
-### 29.18 Primeiras partidas com `render_thread=on` (planejador, 2026-11-18; `logs/2026-11-18-e4-on-62ffef9/`; Zelda na sacada, nível 1, uma partida)
-
-- **Caminho até rodar:** três defeitos de arranque (banco de queries nunca usado sob o teto, a thread de fences
-  despachando o chunk, teto armado antes do primeiro post), depois 1 FPS (cada draw emprestado esperava o teto mais
-  novo: 3 a 5 ms na render), corrigido pelo histórico de tetos (`c5c6fb57`): o emprestado voltou a ~25 µs.
-- **Medido (`204954`, `62ffef9a`):** imagem certa; **65,0 ms por quadro (15,4 FPS)**, contra 49 a 52 ms sem a
-  política nos guardados do mesmo dia (`2026-11-18-e1-9ebcd7b/`). **Pior, não melhor.** Trás ocupada 54,7 ms por
-  quadro (84%); render ocupada 31,5%; frente esperando a trás 39,8 ms por quadro.
-- **Por quê (medido na linha `Render thread`):** postados 31 mil/s, emprestados 12,6 mil/s (tabelas de handle 11,5
-  mil, mesh 1 mil) e **a trás alcança a render 23 mil vezes/s** (~1.500 por quadro: os ~830 empréstimos e ~660
-  entradas que ainda alcançam antes, as da E5). A trás corre à frente uns 2 draws e para; as duas threads quase
-  não se sobrepõem e o quadro paga o trabalho das duas mais o da maquinaria (guarda de escrita 75 mil/s, visão).
-- **Alarmes e deixas:** espera sob trava 0, teto sem progresso 0, leitura adiantada 0, pools 0, `two threads at
-  once` 0. O contador de terceira thread (1,9 milhão) conta a frente depois de dreno completo com a render parada
-  ("front caught R up at an entry" 0/s): não é corrida; a conferência precisa deixar de contar esse caso.
-- **O que derrubaria a conclusão:** uma partida com os draws de tabela postados e as entradas da E5 postadas que
-  ainda não ganhe. Até lá o padrão fica `off` e o modo não é ganho.
-
 
 ### 29.19 Parecer do sexto delta de E4 sobre `cbf345b1` (revisor, 2026-11-18)
 
@@ -510,11 +326,6 @@ Parei por: fim da entrega; dois dos quatro chamadores têm dependência oculta e
 - **`Query` só para `ZPassPixelCount64`** (`render_view.h` `PostsQuery`): o `Payload` publica palavras do `acquire_answer` dentro do escopo de E; os streamers de transform feedback tocam o buffer cache. Com fences atrasadas, o relatório com fence fica síncrono (`SignalFence` faz o commit no buffer cache). Verificado por leitura: o de amostras nunca publica dentro do escopo (`query_cache.h`, `FinishCounterReport` adiado). `ResetCounter` não foi postado.
 - **Desvio:** sem caso novo em `render_thread.cpp` para a fila mista: o `Channel` é genérico (função e argumento) e a ordem FIFO já é coberta; um caso novo passaria sem o código novo (`AGENTS.md` 5.3). O despacho por tipo está em `PlayPosted`, sem harness.
 - **Movido:** 29.16 e 29.17 foram ao registro para caber este relato (substituídas por 29.19 e 29.20).
-
-## 33. Conserto do `command-list-harness` no `dev` (CLH-FIX) (planejador, 2026-11-19; sobre `71204fc`)
-
-- **Problema (verificado):** `tools/command-list-harness` é o único harness na nuvem que compila e integra `dma_pusher.cpp`, `gpu_split.cpp` e o `puller.cpp` extraído; está quebrado no `dev` desde `84c9e69c` (`speed-round.md` V1.3, `validation-log.md` 750 e 769) porque os fakes em `tools/command-list-harness/fakes/` ficaram para trás.
-- **Escopo (classe localizada, só `tools/command-list-harness/`):** atualizar os fakes, `extract.py` e `integration.cpp` para o `dev` atual (incluindo `FrontState`, `acquire_answer`, `front_publish`, `Kind::MacroEnd` e `RenderThread::EnterFrontDrain/LeaveFrontDrain`) até `run.sh` passar em `o2`, `asan` e `tsan` (com `CMD_DIAG_CATCH_DIR`/`CMD_DIAG_INCLUDES` da nuvem) e `mutants.py` matar todos os mutantes. Não alterar `src/`; se achar defeito real em `src/`, parar e devolver ao planejador.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
