@@ -132,7 +132,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 
 | Pergunta | Resposta | Grau | Onde |
 | --- | --- | --- | --- |
-| Blocos de escritas de estado puro justificam a sonda de 3 ms/quadro? | Encerrado. Corridas de 2,16 e 2,22 palavras. A 35 ns/escrita, a parcela estimada é 1,12 ms/quadro andando e ~1,79 na sacada em dois builds, antes do custo do bloco. | medido (três partidas), custo estimado | `gpu-command-blocks.md` 5 |
+| Blocos de escritas de estado puro justificam a sonda de 3 ms/quadro? | Encerrado. Corridas de 2,16 e 2,22 palavras. A 35 ns/escrita, a parcela estimada é 1,12 ms/quadro andando e ~1,79 na sacada em dois builds, antes do custo do bloco. | medido (três partidas), custo estimado | `history/gpu-command-blocks-record.md` 5 |
 | Pular a espera forçada do acquire (política idle) acelera o Ocarina? | Acelera (23,0 FPS) mas quebra a imagem: o brilho varia a cada segundo porque a espera entregava download ao jogo; padrão voltou a force. V1 retirado como ganho. | retirada | `speed-round.md` V1.5 |
 | "A espera forçada não serve para nada no acquire" vale? | Não: a evidência (7 atendimentos em 130.772 suspensões) media se o acquire foi satisfeito, não o que a espera entrega de passagem (linha D5). | retirada | `speed-round.md` V1.5 |
 | Dá para só pular as esperas quietas do acquire (modo quiet)? | É o C-1 seguro; o "não vale" dito antes foi sem medida e retirado: na sacada 43 a 45 de ~155 esperas/s são quietas; teto ~2 ms por quadro (hipótese). | hipótese | `speed-round.md` V8.2; V9 |
@@ -267,7 +267,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Pergunta | Resposta | Grau | Onde |
 | --- | --- | --- | --- |
 | Por que o Ocarina abortava aos 8,35 s com 0xF001? | Sem o K1 (WaitIfEqual64, tipo 3 de arbitragem) o jogo abortava com ResultInvalidEnumValue antes de desenhar; o K1 como causa é hipótese forte apoiada pela rodada. | hipótese | `ocarina-plan.md` Boot (O0.1) |
-| O WaitIfEqual64 é só um enum? | Não: precisa de cadeia de ABI de ponta a ponta (X2 convertido para int32, validador rejeita tipo 3, alinhamento de 8 bytes, leitura de 64 bits). | verificado | `implementation-plan-audit.md` A1 |
+| O WaitIfEqual64 é só um enum? | Não: precisa de cadeia de ABI de ponta a ponta (X2 convertido para int32, validador rejeita tipo 3, alinhamento de 8 bytes, leitura de 64 bits). | verificado | `history/implementation-plan-audit.md` A1 |
 | Por que o vídeo de abertura fica numa tela preta viva? | O jogo devolve a imagem 7 cerca de 2,9 milhões de vezes com a mesma fence; com EDEN_NX2_VDEC_EOS_RELEASE_NOW=1 prossegue (chave opt-in). | verificado | `ocarina-plan.md` Fim do vídeo de abertura (O0.9) |
 | Por que a cena 3D abria preta só com a interface? | O tradutor recusava programas gráficos: 71 programas em f5cb965, um terço dos draws sem pipeline. | medido | `ocarina-plan.md` Cena 3D e queda do driver, item 1 |
 | O que cai dentro do driver NVIDIA no Ocarina e onde? | Violação de acesso lendo 0x10 em nvoglv64.dll, sempre no mesmo deslocamento, em vk::Device::CreateGraphicsPipeline durante LoadDiskResources; suspeitos: centroid da IPA, SGXT, bindings maiores do 7.9. | verificado | `ocarina-plan.md` Cena 3D e queda do driver, itens 2 a 5 (O0.17.1) |
@@ -345,7 +345,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Um fork com o nome Fritchii é o original? | Não necessariamente: o ZuanCrisp/Fritchii tem tags em outros SHAs; conferir por git ls-remote do SHA 4f5c5314. | verificado | `reference/README.md` |
 | Que perfis de hardware do usuário estão guardados? | vulkaninfo da RTX 5060 Ti (driver 610.88; subgrupo de 32, sem preservação de denormal fp32) e da AMD RX 9070 XT (2.0.416); usados no caso oculto dos dumps. | verificado | `reference/README.md` |
 | O que explica o ganho do build 95 do Lichii (zortos) na AMD? | Provavelmente tipos de shader/atomics/travadas do compilador na AMD (68caa6c7) e o tamanho de subgrupo (7223507e); relato de usuário numa RX 7800 XT (12-25 → 50-60 FPS no OoT); efeito esperado pequeno na RTX do usuário. | hipótese | `future-optimizations-plan.md` 9 |
-| Há estudo do que o Ocarina precisa vindo do Lichii (91d1aada)? | Sim: seis comportamentos (espera 64 bits, macros efetivas, task/mesh e warp, publicação de queries, objetos apontados, ordem de clear/cópia); a arquitetura admite como extensões de contratos, mas não como patches pequenos. | verificado | `ocarina-lichii-adaptation-study.md` 1 |
+| Há estudo do que o Ocarina precisa vindo do Lichii (91d1aada)? | Sim: seis comportamentos (espera 64 bits, macros efetivas, task/mesh e warp, publicação de queries, objetos apontados, ordem de clear/cópia); a arquitetura admite como extensões de contratos, mas não como patches pequenos. | verificado | `history/ocarina-lichii-adaptation-study.md` 1 |
 
 ## Lacunas desta versão
 
