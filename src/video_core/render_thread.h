@@ -216,6 +216,8 @@ inline constexpr std::uint32_t DefaultSpins = 8192;
 /// The emulator's ring: E2 holds at most one packet; E4's run-ahead window will be bounded by it.
 inline constexpr std::size_t RingCapacity = 64;
 
+[[nodiscard]] inline bool OnFrontDrained() noexcept;
+
 template <std::size_t Capacity = RingCapacity>
 class Channel {
 public:
@@ -402,10 +404,20 @@ public:
     }
     /// render_thread=on: a thread that is neither E nor R entering what R uses, once E is known (counted as owner_third).
     /// Whether R plays a packet or not: E records while R is idle, so a third thread then races E instead (a syncpoint
-    /// action's Composite, inventory 7.8). Returns whether it counted.
+    /// action's Composite, inventory 7.8). Exception (PD2-E4-B8): the split's front thread inside an interval protected
+    /// by a full drain (OnFrontDrained()), provided R has played every posted packet and is not playing now. Returns
+    /// whether it counted.
     bool CheckThirdThread() const {
         if (OnRender() || lender.load(std::memory_order_acquire) == 0 || OnLender()) {
             return false;
+        }
+        if (OnFrontDrained()) {
+            // Read `played` before `posted_published`: a concurrent post cannot look caught up.
+            const std::uint64_t done = played.load(std::memory_order_acquire);
+            const std::uint64_t posted = posted_published.load(std::memory_order_acquire);
+            if (done >= posted && playing.load(std::memory_order_relaxed) == 0) {
+                return false;
+            }
         }
         Detail::Add(counters.owner_third, 1);
         return true;
@@ -852,6 +864,20 @@ inline void MarkFrontThread() noexcept {
 }
 [[nodiscard]] inline bool OnFront() noexcept {
     return front_thread;
+}
+/// PD2-E4-B8: true on the split's front thread only while it is inside an interval protected by a full drain
+/// (GpuSplit::Drain waited for E to consume everything sent and for R to play every posted packet), cleared as soon as
+/// the front commits or publishes more work or the split starts/stops. Thread-local so another thread (e.g. a syncpoint
+/// action's Composite) is never accepted while the front is in its drained interval.
+inline thread_local bool front_drained{false};
+inline void EnterFrontDrain() noexcept {
+    front_drained = true;
+}
+inline void LeaveFrontDrain() noexcept {
+    front_drained = false;
+}
+[[nodiscard]] inline bool OnFrontDrained() noexcept {
+    return front_thread && front_drained;
 }
 
 /// E4e: the split's front waits for the render thread at its drains (GpuSplit::Drain, WaitUntil): the rasterizer installs

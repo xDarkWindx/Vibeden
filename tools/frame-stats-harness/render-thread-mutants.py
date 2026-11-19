@@ -118,6 +118,17 @@ MUTATIONS = {
     # E4e: the front's drain.
     "wait-all-posted-early": ("            if (now >= target) {\n                return true;", "            if (now + 1 >= target) {\n                return true;"),
     "posted-not-published": ("        posted_published.store(number, std::memory_order_release);\n", ""),
+    # PD2-E4-B8: front full-drain interval in CheckThirdThread.
+    "front-drain-enter-noop": ("inline void EnterFrontDrain() noexcept {\n    front_drained = true;",
+                               "inline void EnterFrontDrain() noexcept {\n    front_drained = false;"),
+    "front-drain-leave-noop": ("inline void LeaveFrontDrain() noexcept {\n    front_drained = false;",
+                               "inline void LeaveFrontDrain() noexcept {\n    (void)front_drained;"),
+    "front-drain-ignores-front-mark": ("    return front_thread && front_drained;",
+                                       "    return front_drained;"),
+    "front-drain-ignores-drained-flag": ("    return front_thread && front_drained;",
+                                         "    return front_thread;"),
+    "front-drain-ignores-r-behind": ("            if (done >= posted && playing.load(std::memory_order_relaxed) == 0) {",
+                                     "            (void)done; (void)posted; if (true) {"),
     "line-hop-out-as-hop-in": ("\", R end to E resumed \" + us_per_lent(s.hop_out)", "\", R end to E resumed \" + us_per_lent(s.hop_in)"),
 }
 

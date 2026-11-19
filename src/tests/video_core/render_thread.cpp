@@ -551,22 +551,29 @@ TEST_CASE("render thread: a third thread waits until R played everything posted 
     R::Channel<8> channel{counters, nullptr, 32};
     CHECK_FALSE(channel.WaitForAllPosted()); // no R: nothing to wait for
     channel.Start();
+    std::atomic<bool> ok{true};
+    std::atomic<std::uint64_t> checks{0};
     std::thread front([&] {
         // Repeated drains while E posts: each one returns only once R played what was posted when it was called.
         while (!done.load(std::memory_order_acquire)) {
             const std::uint64_t target = channel.PostedPublished();
             (void)channel.WaitForAllPosted();
-            CHECK(channel.Played() >= target);
+            if (channel.Played() < target) {
+                ok.store(false, std::memory_order_relaxed);
+            }
+            checks.fetch_add(1, std::memory_order_relaxed);
         }
     });
     for (int i = 0; i < 20000; ++i) {
         channel.Post([](void* p) { static_cast<std::atomic<int>*>(p)->fetch_add(1, std::memory_order_relaxed); }, &played);
     }
+    done.store(true, std::memory_order_release);
+    front.join();
+    CHECK(checks.load() > 0);
+    CHECK(ok.load());
     CHECK(channel.PostedPublished() == 20000);
     (void)channel.WaitForAllPosted(); // E itself may ask too
     CHECK(played.load() == 20000);
-    done.store(true, std::memory_order_release);
-    front.join();
     R::front_drain_hook.function.store(nullptr);
     CHECK_FALSE(R::WaitForRenderAtDrain()); // no hook: nothing
 }
@@ -1044,4 +1051,115 @@ TEST_CASE("render thread: the split's front is marked per thread; its catch-up w
     front_wait.join();
     CHECK(front_done.load());
     channel.Drain();
+}
+
+TEST_CASE("render thread third-thread alarm: accepts the split front inside a full-drain interval, counts every other case",
+          "[render-thread][owner-check][front-drain]") {
+    R::Counters counters;
+    R::Channel<8> channel{counters, nullptr, 0};
+    channel.Start();
+    // E runs on its own thread (the split's back), posts one packet and waits idle after R plays it.
+    std::atomic<int> step{0};
+    std::atomic<bool> posted_second{false};
+    std::atomic<bool> in_packet{false};
+    std::atomic<bool> release_packet{false};
+    struct Hold {
+        std::atomic<bool>* in_packet;
+        std::atomic<bool>* release;
+    } hold{&in_packet, &release_packet};
+    std::thread back{[&] {
+        channel.AdoptLender();
+        auto noop = [] {};
+        channel.LendCallable(noop); // packet 1 played; E is idle and R is caught up
+        step.store(1);
+        while (step.load() != 2) {
+            std::this_thread::yield();
+        }
+        // Post packet 2 that holds R playing, to verify that a stale drain flag does not hide a live R.
+        channel.Post(
+            [](void* context) {
+                Hold& h = *static_cast<Hold*>(context);
+                h.in_packet->store(true);
+                while (!h.release->load()) {
+                    std::this_thread::yield();
+                }
+            },
+            &hold);
+        posted_second.store(true);
+        while (step.load() != 3) {
+            std::this_thread::yield();
+        }
+        channel.Drain();
+    }};
+    while (step.load() != 1) {
+        std::this_thread::yield();
+    }
+
+    bool drained_before{true};
+    bool before_drain_alarm{false};
+    bool drained_inside{false};
+    bool inside_drain_alarm{true};
+    bool concurrent_third_alarm{false};
+    bool unmarked_enter_drained{true};
+    bool unmarked_enter_alarm{false};
+    bool while_r_playing_alarm{false};
+    std::uint64_t played_after_wait{0};
+    bool after_r_caught_up_alarm{true};
+    bool drained_after_leave{true};
+    bool after_leave_alarm{false};
+
+    std::thread front{[&] {
+        R::MarkFrontThread();
+        // Outside a full-drain interval (no drain yet, or only a partial wait): front is still accused.
+        drained_before = R::OnFrontDrained();
+        before_drain_alarm = channel.CheckThirdThread();
+
+        // Inside a full-drain interval (E idle and R caught up): accepted without incrementing owner_third.
+        R::EnterFrontDrain();
+        drained_inside = R::OnFrontDrained();
+        inside_drain_alarm = channel.CheckThirdThread();
+
+        // At the same time, a real third thread (not the front) is still accused, even if it calls EnterFrontDrain.
+        std::thread third{[&] {
+            concurrent_third_alarm = channel.CheckThirdThread();
+            R::EnterFrontDrain();
+            unmarked_enter_drained = R::OnFrontDrained();
+            unmarked_enter_alarm = channel.CheckThirdThread();
+            R::LeaveFrontDrain();
+        }};
+        third.join();
+
+        // If R is playing a posted packet, even the marked drained front is accused (cannot race R).
+        step.store(2);
+        while (!in_packet.load() || !posted_second.load()) {
+            std::this_thread::yield();
+        }
+        while_r_playing_alarm = channel.CheckThirdThread();
+        release_packet.store(true);
+        (void)channel.WaitForAllPosted();
+        played_after_wait = channel.Played();
+        after_r_caught_up_alarm = channel.CheckThirdThread();
+
+        // Once the front sends new work (LeaveFrontDrain), the protected interval ends and it is accused again.
+        R::LeaveFrontDrain();
+        drained_after_leave = R::OnFrontDrained();
+        after_leave_alarm = channel.CheckThirdThread();
+    }};
+    front.join();
+    step.store(3);
+    back.join();
+
+    CHECK_FALSE(drained_before);
+    CHECK(before_drain_alarm);
+    CHECK(drained_inside);
+    CHECK_FALSE(inside_drain_alarm);
+    CHECK(concurrent_third_alarm);
+    CHECK_FALSE(unmarked_enter_drained);
+    CHECK(unmarked_enter_alarm);
+    CHECK(while_r_playing_alarm);
+    CHECK(played_after_wait == 2);
+    CHECK_FALSE(after_r_caught_up_alarm);
+    CHECK_FALSE(drained_after_leave);
+    CHECK(after_leave_alarm);
+    CHECK(counters.owner_third.load() == 5);
 }

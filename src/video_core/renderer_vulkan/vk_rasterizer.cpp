@@ -797,7 +797,7 @@ RasterizerVulkan::~RasterizerVulkan() {
         }
         render_thread->Stop();
         VideoCommon::RenderPages::session.store(nullptr, std::memory_order_release);
-        if (render_thread_verify) {
+        if (render_thread_verify || render_thread_on) {
             scheduler.SetOwnerCheck(nullptr, nullptr);
         }
     }
@@ -1229,7 +1229,8 @@ void RasterizerVulkan::NoteOwnerViolation(const char* who) {
 void RasterizerVulkan::GateOnEngine() {
     if (!render_thread->OnLender() || render_thread->OnRender()) {
         // render_thread=on: neither E nor R shares the scheduler with whichever of the two records now (R playing a
-        // packet, or E with R idle); a syncpoint action's Composite is the known one (inventory 7.8). Counted, not stopped.
+        // packet, or E with R idle); CheckThirdThread accepts the split's front only inside a full-drain interval
+        // (PD2-E4-B8), and still counts any other thread (e.g. a syncpoint action's Composite, inventory 7.8).
         if (render_thread->CheckThirdThread()) [[unlikely]] {
             NoteOwnerViolation("a third thread (neither E nor R)");
         }

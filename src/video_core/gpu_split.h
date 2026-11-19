@@ -16,6 +16,7 @@
 #include "video_core/engines/acquire_answer.h"
 #include "video_core/macro_read_md.h"
 #include "video_core/macro_read_sim.h"
+#include "video_core/render_thread.h"
 #include "video_core/ring_publish.h"
 
 namespace Core {
@@ -354,6 +355,8 @@ private:
     }
     u64* ReserveSlow(size_t words);
     void Commit(size_t words) {
+        // PD2-E4-B8: sending new work ends the front's full-drain interval before the back can observe it.
+        RenderThread::LeaveFrontDrain();
         write_position += words;
         // publish_check is publish_every with front_publish=batch; with back-idle it is RingPublish::AfterIdle (or
         // less), so only a commit that holds that many words loads the back's back_idle_at (PublishAfterCommit).

@@ -115,6 +115,7 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     back_idle_at.store(RingPublish::NotIdle, std::memory_order_relaxed);
     back_thread = std::jthread([this](std::stop_token stop_token) { BackLoop(stop_token); });
     active = true;
+    RenderThread::LeaveFrontDrain();
     // Statistics: the back prepares draws from here on; this thread (the front) may have before.
     VideoCommon::BackStats::is_draw_thread = false;
 #ifdef ARCHITECTURE_x86_64
@@ -186,6 +187,7 @@ void GpuSplit::Stop(bool session_end) {
     Tegra::Engines::AcquireAnswer::publishing_enabled.store(false, std::memory_order_relaxed);
     CmdDiag::AfterSplitJoin();
     active = false;
+    RenderThread::LeaveFrontDrain();
     if (!session_end) {
         // The front runs the methods again (after the join: the back's E state passes with it).
         RenderThread::TakeDrawThread();
@@ -304,6 +306,7 @@ void GpuSplit::PublishFor(RingPublish::Cause cause) {
     if (published_local == write_position) {
         return;
     }
+    RenderThread::LeaveFrontDrain();
     if (VideoCommon::BackStats::Enabled()) {
         RingPublish::Count(VideoCommon::BackStats::shared.ring_publish, cause, write_position - published_local);
     }
@@ -341,6 +344,9 @@ bool GpuSplit::Drain(u32 site) {
     if (RenderThread::WaitForRenderAtDrain()) {
         waited = true;
     }
+    // PD2-E4-B8: E consumed everything sent and R played every posted packet; the front may use the scheduler safely
+    // until it commits or publishes more work (or the split starts/stops).
+    RenderThread::EnterFrontDrain();
     return waited;
 }
 
