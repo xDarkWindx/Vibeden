@@ -169,63 +169,17 @@ Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que a
 
 O editor de metadados de NUP fica para uma etapa futura.
 
-### Entrega 3.0 Recorte da entrega 3 (planejador, 2026-11-19)
+### Entrega 3.9 Fechamento do parecer 3.8 e o que vem (planejador, 2026-11-19)
 
-**Portão.** A entrega 1 tem o ID do alvo verificado na fronteira de `BootGame` em todas as vistas (harness, relato 1.1); o Windows confirma só o efeito no loader. A 3 começa sem esperar: o host não muda o transporte do ID, e o que derrubaria a decisão é o Windows mostrar outro programa no boot.
+3a e 3b aprovadas; falta o Windows. Deixas conferidas no código (verificado):
 
-**3a (agora), um commit por item:**
-1. 2.6-D2 e 2.6-D3 (2.7, no registro).
-2. Registro fechado de comandos (`src/yuzu/theme/`): ID do formato → `QAction` da janela ou ação persistente de `GameList`, ligada uma vez, índice fonte resolvido na execução (4). Comando sem operação existente (`filter-favorites`, `sort-*`, se for o caso) fica desabilitado, com uma linha de log por pacote, e é listado no relato; entra na 4.
-3. `BuildHost` (4): `row`, `column`, `stack`, `actions` nas três apresentações, `libraryHost`, `collection` com as vistas existentes e `search`. `details`, `text`, `image` e `hints` são da 4: não montam nada e dão uma linha de log por pacote.
-4. Troca atômica em `MainWindow` (4): construir oculto, encaixar o mesmo `GameList`, `deleteLater` da árvore antiga, restaurar o cursor; erro conserva a janela anterior e mostra o caminho JSON.
-5. Clássico como dado no QRC, reproduzindo a janela atual; `DiscoverPackages` nos dados do usuário (7). Escolha: preferência `ThemeChoice` versionada só com o padrão `classic` e sem migração (a migração e Aparência são a 5), mais "Recarregar tema" no menu Exibir.
-6. Recursos só pelo mapa de 2.3-D2; leitura com formato fixo (2.3-D6); log da pasta listada e da raiz resolvida por pacote (2.3-D5).
-
-**Testes da 3a** (`qt-library-harness`, cada um com mutação): a demonstração da seção 1 por JSON (ações em coluna, botões em menu, busca sob a grade, grade → carrossel); clique, atalho e menu acionam o comando uma vez; `PopulateAsync` sem incremento; nenhum widget órfão nem conexão repetida depois de duas trocas; foco e seleção mantidos; pacote inválido conserva a janela.
-
-**3b (depois da revisão da 3a):** `ControllerNavigation` para o controle focado, prévia e Cancelar, escala de 150% e tradução (8, linha 3).
-
-**3b também leva o estilo de widgets** (usuário, 2026-11-19, referência: o visual Chicago95, tipo Windows 95). `ui.style` ganha `widgetStyle`, enumeração fechada `native` (padrão, o de hoje), `fusion` e `windows`, os estilos que o Qt traz em todas as plataformas (`QStyleFactory`); o `windows` desenha bevels, menus, barras de rolagem e cabeçalhos clássicos. E `fontAntialias` (booleano, padrão verdadeiro) para fonte bitmap. Aplicação em `UpdateUITheme`: estilo da aplicação inteira, depois a paleta de novo, porque trocar o estilo a recompõe; os tons do bevel (`light`, `midlight`, `dark`, `shadow` da `QPalette`) saem de `surface`, sem campo novo. Estilo que o Qt do build não tem é erro de pacote, com caminho JSON e log, e a camada fica no anterior. Teste: pacote com `widgetStyle: windows`, `surface` `#C0C0C0`, `accent` `#000080` e `radius` 0, alternado com Clássico duas vezes; menus, diálogos e a árvore trocam de estilo, a paleta é a do pacote e nada sobra do anterior.
-
-### Entrega 3.5 Recorte da 3b: estilo (planejador, 2026-11-19)
-
-A 3b do recorte 3.0 é grande; divide-se. **3b agora, estilo; 3c depois:** controle (`ControllerNavigation`), prévia e Cancelar, escala de 150% e tradução. Um commit por item:
-
-1. Estilo da seção 10, "Estilo": `surface`, `text`, `accent`, `focus`, `surfaceAlt`, `border`, `textMuted`, `radius`, `scrim`, `density` e `font` resolvidos uma vez para `QPalette` e QSS parametrizado em `UpdateUITheme`, escopo local para a biblioteca; luminância decide claro ou escuro (inclusive a barra de título do Windows); o Clássico conserva as folhas QSS de hoje. Fonte local só pelo mapa de recursos.
-2. `widgetStyle` (`native`, `fusion`, `windows`) e `fontAntialias` (3.0, "3b também leva"); paleta reaplicada depois de trocar o estilo.
-3. Cores com alfa e `background` (4.0c, item 2); `frame` de 9 fatias nos widgets por `border-image` (4.0d, item 1, a parte de widgets).
-4. IDs públicos dos indicadores da barra de status e `statusChips` (4.0c, item 3).
-5. Breakpoints resolvidos de novo quando a largura cruza um limite (não a cada pixel), preservando seleção e foco (3.1, nota 1 da leitura, no registro).
-6. 3a-D3 (3.3, no registro).
-
-Cada campo novo entra no leitor, no schema e no `theme-manifest-harness` no mesmo commit. Testes no `qt-library-harness`, com mutação: pacote claro e escuro de ID arbitrário trocados duas vezes sem estilo residual; `windows` e volta ao `native`; chip com a cor do pacote; breakpoint que muda ao estreitar e volta ao alargar sem perder a seleção; ícone que sobrevive a `changed()`.
-
-### Entrega 3.7 Relato: 3b, o estilo (codador, 2026-11-19; `dc0b63c..8282b5a`)
-
-| Campo | Resultado |
+| Deixa | Decisão e motivo |
 | --- | --- |
-| Estado | Entregue ao revisor na branch `ui/temas-v1`, um commit por item: 1 `dc0b63c`, 2 `2aed254`, 3 `644844e`, 4 `a618a5a`, 5 `bc3465f`, 6 `8282b5a`. A 3c (controle, prévia, 150%, tradução) não foi tocada. |
-| Harnesses | `theme-manifest-harness`: 129 asserções (eram 71) e `schema_check.py` (22 casos, novo, chamado pelo `run.sh`; sem `jsonschema` ele diz que não conferiu). `qt-library-harness`: 9 casos / 609 asserções (Qt 6.4.2; eram 381). |
-| Mutações | Item 1: 8, 7 caem; **sobrevive** `ApplyLibrary` sem limpar a folha da raiz, porque a raiz é refeita a cada troca (defesa redundante). Item 2: 6 + 3 sem Qt; uma sobrevivia (voltar ao estilo original) e o caso `windows` direto ao Clássico a derrubou. Item 3: 5 + 7 sem Qt, todas caem; a de `package:` sem prefixo cai por **abort** (exceção não tratada), não por asserção. Item 4: 2 + 3, todas caem. Item 5: 5; duas sobreviviam (restaurar foco; roubar foco) e os casos do campo de busca e de foco ausente as derrubaram. Item 6: 1. Esquema: tirar a regra que proíbe os campos de UI na biblioteca derruba o `schema_check`. |
-| msvc-check | `origin/ui/temas-v1` a `HEAD`: 13 arquivos, 5 verificados, 8 não verificados (Qt, `nlohmann/json`), 0 achados. |
-| Não compilou na nuvem | Build MSVC; o código novo de `main_window.cpp` (`StyleApplier` no `InitializeTheme`, `SetBaseStyleSheet` no `UpdateUITheme`, a chamada da barra de título, as seis marcas `statusChip`), sem harness e sem mutação. |
-| Só o Windows confirma | Build MSVC; barra de título clara e escura pela luminância; Clássico sem mudança visível (folhas QSS de hoje); um pacote claro e um escuro alternados sem resíduo na janela, nos diálogos e no menu; `windows` e volta ao nativo; fundo, moldura e indicadores com a cor do pacote; breakpoints ao arrastar a janela. |
-| Lacunas locais decididas | O estilo da UI vale para a aplicação (paleta e QSS gerado depois da folha do arquivo); o da biblioteca, só para a raiz da sua composição (paleta, fonte e QSS). `density` mexe só no padding do QSS (2, 4, 8 px). `focus` e `scrim` são resolvidos e ainda não pintados (delegates da 4). A paleta original é a de quando o `StyleApplier` nasce: uma troca de tema Qt em execução não a atualiza. Fonte de família que não existe não gera diagnóstico (o Qt aceita o nome); fonte local só pelo mapa. `frame` vale para `QMenu`, `QPushButton`, `QToolButton` e `QToolTip`, só em `style` (por nó fica para a 4). O fundo é pintado no widget central; aparece onde as superfícies são translúcidas. Os indicadores levam a propriedade `statusChip`; o nome de objeto `TogglableStatusBarButton` e os QSS de hoje ficam. A largura dos breakpoints é a do widget central; uma falha na reconstrução por largura vai ao log e ao sinal `ResizeApplyFailed`, sem diálogo (um arrasto o repetiria). Mudança em relação à 3a: o foco volta pelo laço de eventos, ao widget que o tinha, e a troca não o toma quando a biblioteca não o tinha. |
-| Surpresa | `QApplication::style()` é o proxy da folha de estilo (sem nome) assim que há QSS; o nome do estilo base é lido com a folha levantada por um instante e guardado no `StyleApplier`. Reparentar o widget em foco o deixa oculto até o laço de eventos, por isso o foco restaurado na hora não pegava. |
-| Parei por | Fim da 3b. Nenhuma lacuna de contrato apareceu. |
+| 3b-D2 caminho por `string()` | Delta agora, antes do build do Windows. Procede e é maior: `QString::fromStdString(path.string())` em `image.cpp` (ícones, desde a 3a) e `generic_string()` e `string()` em `style_apply.cpp` (moldura e fonte). No Windows, `string()` sai na página de código ANSI e `fromStdString` lê UTF-8: um perfil `C:\Users\João` quebra todo recurso de `themes/`. Converter sempre por `u16string()` (e `/` em `url(...)`); caso no `qt-library-harness` com pasta de pacote de nome não ASCII, e a mutação que volta a `string()`. Procurar o mesmo padrão no resto de `src/yuzu/theme/` e em `library_metadata.cpp`. |
+| 3b-D1 paleta original presa | No mesmo delta (cabe em poucas linhas): `UpdateUITheme` atualiza a paleta e a fonte base do `StyleApplier` antes de reaplicar o pacote; caso que troca a paleta base com pacote ativo e volta ao Clássico. |
+| 3b-D3 mutação que cai por abort | No mesmo delta: o caso de `package:` também com texto maior que 8 bytes sem o prefixo, para a mutação cair por asserção. |
 
-**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: `theme-manifest-harness` refeito, 129 asserções e `schema_check` 22 casos (verificado); em `UpdateUITheme`, `setStyleSheet({})` no lugar de `setStyleSheet(ts.readAll())` não muda nada, porque o segundo `readAll()` já devolvia vazio (verificado, diff de `main_window.cpp`). Discordo de: nada que bloqueie. Notas ao revisor: (1) a mutação de `package:` que cai por abort não conta (`AGENTS.md` 6), e uma exceção não tratada no caminho de carga é o que 4.0e proíbe: conferir se só a mutação a lança. (2) A paleta original guardada no nascimento do `StyleApplier` (hipótese): trocar o tema Qt de hoje (claro e escuro em Configurações) com um pacote de cor ativo, ou depois de voltar ao Clássico, pode deixar a paleta antiga. (3) O código novo de `main_window.cpp` só o Windows testa.
-
-### Entrega 3.8 Parecer do diff da 3b (estilo) sobre `8282b5a` (revisor, 2026-11-19)
-
-**Veredito:** aprovado (falta Windows). [B] abertos: nenhum.
-
-- **[D] 3b-D1:** `StyleApplier` (`src/yuzu/theme/style_apply.cpp`, `StyleApplier::StyleApplier` e `SetBaseStyleSheet`) guarda `original_palette` na construção e não a atualiza quando `MainWindow::UpdateUITheme` troca o tema Qt em Configurações; se o usuário mudar o tema Qt com um pacote ativo ou antes de voltar ao Clássico, a restauração volta à paleta inicial (verificado no código; entra na entrega 5). Alternativa: atualizar `original_palette` ao trocar a paleta base em `UpdateUITheme`.
-- **[D] 3b-D2:** `StyleApplier::MakeStyleSheet` e `LoadFont` (`src/yuzu/theme/style_apply.cpp`) convertem `std::filesystem::path` com `generic_string()` e `string()`, o que no Windows pode falhar em caminhos fora da página de código ANSI (hipótese). Alternativa: usar `QString::fromStdU16String(path.u16string())` (e barras `/` para `url(...)`).
-- **[D] 3b-D3:** em `PackageRef` (`src/yuzu/theme/manifest.cpp`), `Require(text.starts_with("package:") && text.size() > 8, ...)` garante o tamanho antes de `text.substr(8)`, então só a mutação que tira o `Require` lança `std::out_of_range` e cai por abort em vez de asserção (verificado; `AGENTS.md` 6). Alternativa: na mutação, testar também `"local/bg.png"` (> 8 bytes) para o erro ser capturado por asserção.
-- **Fora do diff:** `main_window.cpp` (`StyleApplier` em `InitializeTheme`, `SetBaseStyleSheet` em `UpdateUITheme`, barra de título e `statusChip`) segue sem harness na nuvem e aguarda o Windows (`windows-pending.md`).
-
-**Rodou:** leitura do diff (`dc0b63c^..8282b5a`), `git diff --check` (0 achados). **Não rodou:** `theme-manifest-harness` (já rodado pelo codador e planejador, 129 asserções e `schema_check.py` 22 casos), `qt-library-harness` (já rodado pelo codador, 9 casos / 609 asserções no Qt 6.4.2), `msvc-check` (já rodado pelo codador, 0 achados), build MSVC e Windows.
+**3c, depois do delta:** `ControllerNavigation` para o controle focado e a tabela de entrada da seção 10; prévia e Cancelar (4, "Troca atômica"); escala de 150%; tradução. Recorte quando o delta voltar.
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 

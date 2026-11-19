@@ -15,8 +15,8 @@ que a sessão seguinte do planejador precisa para continuar.
   versionado). **Nada pedido ao usuário; não peça partida sem motivo novo** (usuário, 2026-11-17).
 - Seis commits de PD-1b (`509b3cb2..29fa2f23`) passam do limite de corpo de `docs_check.py --commits`: já no
   remoto, ficam; ao trazer trabalho de subagente, encurte a mensagem no cherry-pick.
-- **Temas Qt** (branch `ui/temas-v1`, não é avanço direto do `dev`): 3a e delta 3.3 aprovados; 3b entregue
-  (relato 3.7) e com o revisor. Depois: 3c (controle, prévia, 150%, tradução). Windows: o build pode rodar já
+- **Temas Qt** (branch `ui/temas-v1`, não é avanço direto do `dev`): 3a e 3b aprovadas (3.8); delta 3.9
+  (caminhos não ASCII, paleta, mutação) com o codador; depois, recorte da 3c. Depois: 3c (controle, prévia, 150%, tradução). Windows: o build pode rodar já
   (`windows-pending.md`, "Temas Qt").
 - Revisor: os pedidos da caixa dele; nada do desempenho passou por ele (lote no fim).
 
