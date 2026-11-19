@@ -115,6 +115,44 @@ variable that leaves the code leaves the example in the same commit; `run` warns
   you reuse, and arms you compose.
 - A typed variable outside `EDEN_*` (a driver's, say) is set for the run and the session gets its old value back.
 
+## PGO build (profile-guided optimization, MSVC)
+
+Experimental and **not tested yet**: the script and CMake were written without MSVC or PowerShell at hand, so the first
+run is the test; compare the result with a normal build before trusting any gain. It uses `cl` and `link` only
+(`/GL`, then `/LTCG /GENPROFILE` to instrument and `/LTCG /USEPROFILE` to optimize). Without `-Pgo` nothing changes: the
+CMake option `VIBEDEN_PGO` stays `OFF` and adds no flag. The flags go to the emulator's own code (`src/`, except
+dynarmic); the externals and dynarmic are built as usual.
+
+1. Instrumented build (own folder `<BuildDir>-pgo-gen`, deployed as `vibeden-pgogen.exe`, with `pgort140.dll`):
+   ```powershell
+   .\vibeden.ps1 build -Pgo Generate; .\vibeden.ps1 deploy -Pgo Generate
+   ```
+2. Training run: `.\vibeden.ps1 run -Pgo Generate -Profile base`. Play the scenes that matter, a couple of minutes each:
+   Zelda Ocarina at the balcony scene and Fire Emblem at the plaza, then **exit the emulator normally** (the counts are
+   written on exit; a kill writes nothing).
+3. Optimized build (own folder `<BuildDir>-pgo-use`, deployed as `vibeden-pgo.exe`):
+   ```powershell
+   .\vibeden.ps1 build -Pgo Use; .\vibeden.ps1 deploy -Pgo Use
+   ```
+   `run -Pgo Use -Profile ...` runs it. It stops with an error, and builds nothing, when the `.pgd` or a `.pgc` newer
+   than it is missing.
+
+Where things land (`PgoDir` of the config, default `<Install>\pgo`): `vibeden.pgd` (written by the instrumented link),
+`runs\*.pgc` (copied there from the install folder or the instrumented `bin` when step 3 starts) and
+`vibeden-merged.pgd` (the `.pgd` plus the runs, merged by `pgomgr`; the original is kept, so step 3 can be repeated).
+The normal build, the normal deploy and `vibeden.exe` are not touched; the PDBs go to `symbols\Main-pgogen` or
+`symbols\Main-pgo`. The script prints the active mode and the profile path on each step.
+
+Cost and caveats:
+- Both builds link with `/LTCG`, so linking is slow and needs much memory, and everything under `src/` is recompiled;
+  expect each to take longer than a normal build (not measured here), plus the disk of two more build folders. The
+  `.pgc` files can be large (not measured here).
+- The instrumented build runs much slower: **never use it for measurements or A/B**, only for the training run.
+- A profile belongs to the code it was made from. After changing source, the optimized build warns about out-of-date
+  functions and uses the profile for the rest; repeat steps 1 and 2 for a profile of the current commit.
+- Not verified: where the runtime writes the `.pgc` files, and that `pgomgr` accepts them under the renamed executable;
+  the script looks in the install folder, the instrumented `bin` and `<PgoDir>\runs`.
+
 ## Mods recomendados por título
 
 `mods/<ID do jogo>/` traz mods em `pchtxt` (dados, não código) e um `README.md` por jogo: copie as pastas para
