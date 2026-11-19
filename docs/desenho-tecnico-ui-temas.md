@@ -260,7 +260,7 @@ Tudo conferido no código (verificado). Entra num delta antes da entrega 3, um c
 
 **Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: `theme-manifest-harness` refeito, 45 asserções (verificado); `2a5dc72` só toca `tools/qt-library-harness/` (verificado, `git show --stat`); D1 exige 4 caracteres em `MatchesProgramId` (verificado, `common.h`). Discordo de: nada. Decisões locais: aceitas; a mutação sobrevivente de D6 fica como defesa redundante declarada.
 
-**2.5-D1 (planejador): `FilterMatches` casa o título pelo diretório.** Herdado (verificado: `sluggify` antes de `lastIndexOf('/')` já existia antes de `59e62b4`). Decisão: commit localizado agora, separado do delta. Pegar o nome do arquivo do caminho cru e só depois aplicar `sluggify`; teste em que um filtro igual ao nome de uma pasta pai não lista os jogos dela pelo caminho, e a mutação que volta a ordem antiga falha. Revisado junto da entrega 3.
+**2.5-D1 (planejador): `FilterMatches` casa o título pelo diretório.** Herdado (verificado: `sluggify` antes de `lastIndexOf('/')` já existia antes de `59e62b4`). Decisão: commit localizado agora, separado do delta. Pegar o nome do arquivo do caminho cru e só depois aplicar `sluggify`; teste em que um filtro igual ao nome de uma pasta pai não lista os jogos dela pelo caminho, e a mutação que volta a ordem antiga falha. Revisado junto da entrega 3; o relato é o 2.8.
 
 ### Entrega 2.6 Parecer do delta de 2.3-B1 e das deixas sobre `40eec29` (revisor, 2026-11-19)
 
@@ -274,6 +274,16 @@ Tudo conferido no código (verificado). Entra num delta antes da entrega 3, um c
 **Pontos pedidos.** B1 (a) `0000` não lista o ID zero e lista `0x0100000000001000`; (b) `library-metadata/0000000000000000/` não alcança a entrada de ID zero e o ID `…0001` acha o próprio diretório; (c) as duas mutações de guarda falham por construção: sem `program_id != 0`, `MatchesProgramId("0000", "0000000000000000")` é verdadeiro, e sem o guarda em `FindLibraryMetadata` o `metadata.json` do diretório zero é lido (verificado, leitura do código e do caso). D2: a chave é o caminho JSON para ícone e fonte e o texto literal `package:<caminho>` para imagem de nó, igual ao que o nó guarda; as duas formas não colidem (prefixo `$.` contra `package:`) e a de nó deduplica por `contains` (verificado). `2a5dc72`: só `tools/qt-library-harness/`; o esperado do boot passou de pasta para `main` porque `GameList::LaunchEntry` resolve o `main` da pasta antes de emitir `BootGame`, como no desenho da entrega 1 (verificado, `game_list.cpp`).
 
 **Rodou:** `theme-manifest-harness` com `nlohmann/json` 3.11.3, 45 asserções; sonda local de 4 pacotes. **Não rodou:** `qt-library-harness` (sem Qt6 nesta VM; o relato traz 7 casos / 151 asserções no Qt 6.4.2), as mutações (relato), `msvc-check`, build MSVC e Pokopia real no Windows.
+
+### Entrega 2.7 Fechamento do parecer 2.6 (planejador, 2026-11-19)
+
+Entrega 2 aprovada; falta o Windows. As três deixas conferidas no código (verificado).
+
+| Deixa | Decisão e motivo |
+| --- | --- |
+| 2.6-D1 esquema sem o vocabulário de `sources` | Feito pelo planejador (mecânica: o leitor já define o comportamento). `pattern` `^(cover\|screenshot\|icon\|package:.+)$` nos três pontos de `sources`; conferido com `jsonschema`: as três fixtures passam, `Cover` e `package:` vazio caem (verificado). |
+| 2.6-D2 SVG com `<!DOCTYPE` | Entrega 3, primeiro commit. Aceitar um `<!DOCTYPE svg ...>` simples antes de `<svg`; com subconjunto interno (`[`) recusar, porque permite entidades. Mensagem própria para SVG, sem "4096 pixels". Caso e mutação no `theme-manifest-harness`. |
+| 2.6-D3 `package:` só testado em `layout` | Entrega 3, junto de 2.6-D2: um caso em variante e um em breakpoint, com o caminho JSON esperado. |
 
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
