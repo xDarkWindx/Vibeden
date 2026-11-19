@@ -227,9 +227,18 @@ QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::stri
         }
     }
 
+    const QString launch_path = FormatGameName(path);
+    QString display_name = QString::fromStdString(name);
+    if (display_name.trimmed().isEmpty()) {
+        display_name = QFileInfo(launch_path).fileName();
+        if (display_name.isEmpty()) {
+            display_name = launch_path;
+        }
+    }
+
     u64 play_time = play_time_manager.GetPlayTime(program_id);
     return QList<QStandardItem*>{
-        new GameListItemPath(FormatGameName(path), icon, QString::fromStdString(name),
+        new GameListItemPath(launch_path, icon, display_name,
                              file_type_string, program_id, play_time, patch_versions),
         new GameListItem(file_type_string),
         new GameListItemSize(size),
@@ -407,7 +416,7 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::string& dir_pa
                     std::vector<u8> icon;
                     [[maybe_unused]] const auto res1 = app_loader->ReadIcon(icon);
 
-                    std::string name = " ";
+                    std::string name;
                     [[maybe_unused]] const auto res3 = app_loader->ReadTitle(name);
 
                     const FileSys::PatchManager patch{id, system.GetFileSystemController(),
