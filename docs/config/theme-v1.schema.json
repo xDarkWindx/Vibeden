@@ -436,6 +436,18 @@
                 "type": "string",
                 "minLength": 1
               }
+            },
+            "widgetStyle": {
+              "enum": [
+                "native",
+                "fusion",
+                "windows"
+              ],
+              "description": "UI layer only: Qt widget style of the whole application; native keeps the platform one."
+            },
+            "fontAntialias": {
+              "type": "boolean",
+              "description": "UI layer only: false asks for non-antialiased text (bitmap fonts)."
             }
           },
           "required": [],
@@ -761,7 +773,31 @@
       "$ref": "#/$defs/layer"
     },
     "library": {
-      "$ref": "#/$defs/layer"
+      "allOf": [
+        {
+          "$ref": "#/$defs/layer"
+        },
+        {
+          "properties": {
+            "style": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "widgetStyle"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "fontAntialias"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "required": [

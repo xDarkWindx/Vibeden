@@ -84,7 +84,8 @@ Rgba OnColor(Rgba background, Rgba first, Rgba second) {
 }
 
 bool DeclaresLook(const Style& style) {
-    return !style.colors.empty() || style.radius || style.density || !style.font.empty();
+    return !style.colors.empty() || style.radius || style.density || !style.font.empty() ||
+           style.widget_style || style.font_antialias;
 }
 
 ResolvedStyle ResolveStyle(const Style& style, const StyleBase& base) {
@@ -99,6 +100,8 @@ ResolvedStyle ResolveStyle(const Style& style, const StyleBase& base) {
     out.scrim = Role(style, "scrim", Rgba{0, 0, 0, 140}); // 55% of 255
     out.radius = style.radius.value_or(6);
     out.density = style.density.value_or(Density::Normal);
+    out.widget_style = style.widget_style.value_or(WidgetStyle::Native);
+    out.font_antialias = style.font_antialias.value_or(true);
     out.font = style.font;
     out.dark = RelativeLuminance(out.surface) < 0.179;
     return out;

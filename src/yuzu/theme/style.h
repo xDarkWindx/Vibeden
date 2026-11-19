@@ -47,6 +47,8 @@ struct ResolvedStyle {
     Rgba surface, text, accent, focus, surface_alt, border, text_muted, scrim;
     int radius = 6;
     Density density = Density::Normal;
+    WidgetStyle widget_style = WidgetStyle::Native;
+    bool font_antialias = true;
     std::string font;
     bool dark = false;
 };

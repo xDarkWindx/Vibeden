@@ -20,6 +20,8 @@
 #include <QImage>
 #include <QFontDatabase>
 #include <QLabel>
+#include <QStyle>
+#include <QTreeView>
 #include <QPointer>
 #include <QTemporaryDir>
 #include <QLineEdit>
@@ -718,6 +720,87 @@ void ExerciseThemeStyle() {
     }
 }
 
+// 3b item 2: the widget style, text antialiasing and the bevel tones, with the palette set after the
+// style and everything restored on the way back.
+void ExerciseThemeWidgetStyle() {
+    ThemeFixture f;
+    const QString original_style = f.applier.CurrentWidgetStyle();
+    const QPalette original = QApplication::palette();
+    const QFont original_font = QApplication::font();
+    std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic()))};
+    packages.push_back(ParseOrDie(StyledPackage("chicago-like",
+        {{"widgetStyle", "windows"}, {"fontAntialias", false}, {"surface", "#C0C0C0"},
+         {"text", "#000000"}, {"accent", "#000080"}, {"radius", 0}},
+        nullptr)));
+    packages.push_back(ParseOrDie(StyledPackage("fusion-dark",
+        {{"widgetStyle", "fusion"}, {"surface", "#202020"}, {"text", "#F0F0F0"}}, nullptr)));
+    f.host->SetPackages(packages);
+
+    CHECK(f.applier.HasWidgetStyle(DesktopTheme::WidgetStyle::Native));
+    CHECK(f.applier.HasWidgetStyle(DesktopTheme::WidgetStyle::Windows));
+
+    int windows_extent = 0;
+    const int original_extent = QApplication::style()->pixelMetric(QStyle::PM_ScrollBarExtent);
+    for (int round = 0; round < 2; ++round) {
+        CHECK(f.Apply("chicago-like"));
+        CHECK(f.applier.CurrentWidgetStyle() == QStringLiteral("windows"));
+        // The application style is a stylesheet proxy; its metrics still come from the Windows base.
+        windows_extent = QApplication::style()->pixelMetric(QStyle::PM_ScrollBarExtent);
+        // Straight back to Classic (no other style in between) restores the platform style's metrics.
+        if (round == 0) {
+            CHECK(f.Apply("classic"));
+            CHECK(QApplication::style()->pixelMetric(QStyle::PM_ScrollBarExtent) == original_extent);
+            CHECK(f.Apply("chicago-like"));
+        }
+        QMenu menu;
+        QTreeView tree;
+        CHECK(menu.style() == QApplication::style() && tree.style() == QApplication::style());
+        // The palette is the package's even though the style swap recomposed it.
+        const auto palette = QApplication::palette();
+        CHECK(palette.color(QPalette::Window).name() == QStringLiteral("#c0c0c0") &&
+              palette.color(QPalette::Highlight).name() == QStringLiteral("#000080"));
+        // Bevel tones derive from the surface: light above it, dark and shadow below it.
+        CHECK(palette.color(QPalette::Light).lightness() > palette.color(QPalette::Window).lightness() &&
+              palette.color(QPalette::Midlight).lightness() > palette.color(QPalette::Window).lightness() &&
+              palette.color(QPalette::Dark).lightness() < palette.color(QPalette::Window).lightness() &&
+              palette.color(QPalette::Shadow).lightness() < palette.color(QPalette::Dark).lightness());
+        CHECK(QApplication::font().styleStrategy() == QFont::NoAntialias);
+
+        CHECK(f.Apply("fusion-dark"));
+        CHECK(f.applier.CurrentWidgetStyle() == QStringLiteral("fusion"));
+        CHECK(QApplication::style()->pixelMetric(QStyle::PM_ScrollBarExtent) != windows_extent);
+        CHECK(QApplication::font().styleStrategy() == original_font.styleStrategy());
+        CHECK(QApplication::palette().color(QPalette::Window).name() == QStringLiteral("#202020"));
+
+        // Back to Classic: the platform style, palette, font and QSS are the original ones.
+        CHECK(f.Apply("classic"));
+        CHECK(f.applier.CurrentWidgetStyle() == original_style);
+        CHECK(QApplication::palette() == original && QApplication::font() == original_font);
+    }
+
+    // A style the Qt build lacks is a package error with its JSON path; the window stays as it was.
+    CHECK(f.Apply("fusion-dark"));
+    const QString style_before = f.applier.CurrentWidgetStyle();
+    const QString sheet_before = qApp->styleSheet();
+    DesktopTheme::StyleApplier limited{{}, [] { return QStringList{QStringLiteral("Fusion")}; }};
+    CHECK(limited.HasWidgetStyle(DesktopTheme::WidgetStyle::Fusion) &&
+          !limited.HasWidgetStyle(DesktopTheme::WidgetStyle::Windows) &&
+          limited.HasWidgetStyle(DesktopTheme::WidgetStyle::Native));
+    {
+        ThemeFixture g; // a host whose build has only Fusion
+        DesktopTheme::StyleApplier fusion_only{{}, [] { return QStringList{QStringLiteral("Fusion")}; }};
+        DesktopTheme::ThemeHost host(*g.base.list, *g.base.hbox, g.registry, &fusion_only);
+        host.SetPackages(packages);
+        const auto g_before = g.WidgetCounts();
+        const auto problem = host.Apply({"chicago-like", "", "classic", ""}, 900, 900);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        CHECK(problem && problem->package == "chicago-like" && problem->json_path == "$.ui.style.widgetStyle");
+        CHECK(host.Current() == DesktopTheme::ThemeChoice{} && g.WidgetCounts() == g_before);
+    }
+    CHECK(f.applier.CurrentWidgetStyle() == style_before && qApp->styleSheet() == sheet_before);
+    CHECK(f.Apply("classic"));
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -729,4 +812,5 @@ void ExerciseTheme() {
     ExerciseThemeVisibility();
     ExerciseThemeImages();
     ExerciseThemeStyle();
+    ExerciseThemeWidgetStyle();
 }

@@ -9,6 +9,7 @@
 
 #include <QFont>
 #include <QPalette>
+#include <QStringList>
 #include <QString>
 
 #include "yuzu/theme/style.h"
@@ -25,7 +26,9 @@ class StyleApplier {
 public:
     // `title_bar(dark)` is told the appearance the window should use: a value for a themed UI layer,
     // nullopt to follow the application setting again.
-    explicit StyleApplier(std::function<void(std::optional<bool> dark)> title_bar = {});
+    // `available_styles` lists the Qt style names of this build (QStyleFactory::keys() by default).
+    explicit StyleApplier(std::function<void(std::optional<bool> dark)> title_bar = {},
+                          std::function<QStringList()> available_styles = {});
     ~StyleApplier();
 
     // The application's own colors, the fallback for roles a package omits.
@@ -39,6 +42,14 @@ public:
     void ApplyLibrary(QWidget* root, const std::optional<ResolvedStyle>& style,
                       const std::optional<std::filesystem::path>& font_file);
 
+    // The Qt style the application runs on (QApplication::style() is a stylesheet proxy once a QSS is set).
+    [[nodiscard]] QString CurrentWidgetStyle() const {
+        return current_style_name;
+    }
+
+    // False when this Qt build does not carry the style (native is always available).
+    [[nodiscard]] bool HasWidgetStyle(WidgetStyle style) const;
+
     [[nodiscard]] static QPalette MakePalette(const ResolvedStyle& style, const QPalette& base);
     [[nodiscard]] static QString MakeStyleSheet(const ResolvedStyle& style);
 
@@ -47,8 +58,11 @@ private:
                    const QFont& base, int& font_id);
 
     std::function<void(std::optional<bool>)> title_bar;
+    std::function<QStringList()> available_styles;
     QPalette original_palette;
     QFont original_font;
+    QString original_style_name;
+    QString current_style_name;
     QString base_sheet;
     int ui_font_id = -1;
     int library_font_id = -1;

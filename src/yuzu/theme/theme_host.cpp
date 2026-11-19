@@ -121,6 +121,12 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, int ui_w
     if (!library_package->library) {
         return problem(choice.library_id, "$.library", "Package has no library layer");
     }
+    if (const auto wanted = ui_package->ui->style.widget_style;
+        wanted && style != nullptr && !style->HasWidgetStyle(*wanted)) {
+        // An unavailable Qt style is a package error, not a silent fallback: the layer stays as it was.
+        return problem(choice.ui_id, "$.ui.style.widgetStyle",
+                       "The widget style is not available in this Qt build");
+    }
     const Node* ui_node = ResolveLayout(*ui_package->ui, choice.ui_variant, ui_width);
     if (ui_node == nullptr) {
         return problem(choice.ui_id, "$.ui.variants." + choice.ui_variant,

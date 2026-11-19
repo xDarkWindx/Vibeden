@@ -492,5 +492,29 @@ int main() {
               OnColor(Rgba{255, 255, 0}, Rgba{0, 0, 0}, Rgba{255, 255, 255}) == Rgba{0, 0, 0},
           "the text on an accent is the one with more contrast");
 
+    // widgetStyle and fontAntialias (3b item 2): UI layer only
+    const auto styled = [&](const char* layer, const Json& style) {
+        Json doc = {{"formatVersion", 1}, {"id", "ws"}, {"name", "Ws"}};
+        doc["ui"] = {{"layout", {{"type", "libraryHost"}}}};
+        doc["library"] = {{"layout", {{"type", "column"}, {"children", Json::array({{{"type", "collection"}, {"view", "grid"}}})}}}};
+        doc[layer]["style"] = style;
+        return doc;
+    };
+    const auto ws = ParseManifest(styled("ui", {{"widgetStyle", "windows"}, {"fontAntialias", false}}).dump());
+    check(std::holds_alternative<Manifest>(ws) &&
+              std::get<Manifest>(ws).ui->style.widget_style == WidgetStyle::Windows &&
+              std::get<Manifest>(ws).ui->style.font_antialias == false,
+          "widgetStyle and fontAntialias parse in the ui layer");
+    check(DeclaresLook(std::get<Manifest>(ws).ui->style), "a widget style alone declares a look");
+    check(ResolveStyle(std::get<Manifest>(ws).ui->style, base).widget_style == WidgetStyle::Windows &&
+              !ResolveStyle(std::get<Manifest>(ws).ui->style, base).font_antialias,
+          "widget style and antialias resolve");
+    check(ResolveStyle(Style{}, base).widget_style == WidgetStyle::Native && ResolveStyle(Style{}, base).font_antialias,
+          "native style and antialiasing by default");
+    reject(styled("ui", {{"widgetStyle", "motif"}}), "$.ui.style.widgetStyle");
+    reject(styled("ui", {{"fontAntialias", "no"}}), "$.ui.style.fontAntialias");
+    reject(styled("library", {{"widgetStyle", "fusion"}}), "$.library.style.widgetStyle");
+    reject(styled("library", {{"fontAntialias", true}}), "$.library.style.fontAntialias");
+
     std::cout << checks << " assertions passed\n";
 }

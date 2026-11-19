@@ -6,6 +6,8 @@
 #include <QApplication>
 #include <QColor>
 #include <QFontDatabase>
+#include <QStyle>
+#include <QStyleFactory>
 #include <QWidget>
 
 #include "common/logging.h"
@@ -40,9 +42,30 @@ int Padding(Density density) {
 
 } // namespace
 
-StyleApplier::StyleApplier(std::function<void(std::optional<bool>)> title_bar_)
-    : title_bar(std::move(title_bar_)), original_palette(QApplication::palette()),
-      original_font(QApplication::font()) {}
+namespace {
+
+// With a stylesheet set, QApplication::style() is the stylesheet proxy and has no name: read the real
+// style with the sheet lifted for a moment.
+QString PlatformStyleName() {
+    const QString sheet = qApp->styleSheet();
+    if (!sheet.isEmpty()) {
+        qApp->setStyleSheet({});
+    }
+    const QString name = QApplication::style()->name();
+    if (!sheet.isEmpty()) {
+        qApp->setStyleSheet(sheet);
+    }
+    return name;
+}
+
+} // namespace
+
+StyleApplier::StyleApplier(std::function<void(std::optional<bool>)> title_bar_,
+                           std::function<QStringList()> available_styles_)
+    : title_bar(std::move(title_bar_)), available_styles(std::move(available_styles_)),
+      original_palette(QApplication::palette()),
+      original_font(QApplication::font()), original_style_name(PlatformStyleName()),
+      current_style_name(original_style_name) {}
 
 StyleApplier::~StyleApplier() {
     if (ui_font_id >= 0) {
@@ -67,6 +90,35 @@ void StyleApplier::SetBaseStyleSheet(const QString& sheet) {
     }
 }
 
+namespace {
+
+QString QtStyleName(WidgetStyle style) {
+    switch (style) {
+    case WidgetStyle::Fusion:
+        return QStringLiteral("fusion");
+    case WidgetStyle::Windows:
+        return QStringLiteral("windows");
+    case WidgetStyle::Native:
+        break;
+    }
+    return {};
+}
+
+} // namespace
+
+bool StyleApplier::HasWidgetStyle(WidgetStyle style) const {
+    if (style == WidgetStyle::Native) {
+        return true;
+    }
+    const QStringList keys = available_styles ? available_styles() : QStyleFactory::keys();
+    for (const auto& key : keys) {
+        if (key.compare(QtStyleName(style), Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QPalette StyleApplier::MakePalette(const ResolvedStyle& s, const QPalette& base) {
     QPalette palette = base;
     const auto set = [&](QPalette::ColorRole role, Rgba color) {
@@ -88,6 +140,14 @@ QPalette StyleApplier::MakePalette(const ResolvedStyle& s, const QPalette& base)
     set(QPalette::HighlightedText, on_accent);
     set(QPalette::Link, s.accent);
     set(QPalette::LinkVisited, s.text_muted);
+    // Bevel tones for the classic styles come from the surface, so a package needs no field for them.
+    const Rgba white{255, 255, 255};
+    const Rgba black{0, 0, 0};
+    set(QPalette::Light, Mix(s.surface, white, 0.70));
+    set(QPalette::Midlight, Mix(s.surface, white, 0.35));
+    set(QPalette::Mid, Mix(s.surface, black, 0.25));
+    set(QPalette::Dark, Mix(s.surface, black, 0.50));
+    set(QPalette::Shadow, Mix(s.surface, black, 0.80));
     for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) {
         palette.setColor(QPalette::Disabled, role, ToQColor(s.text_muted));
     }
@@ -153,6 +213,10 @@ void StyleApplier::ApplyUi(const std::optional<ResolvedStyle>& style,
             QFontDatabase::removeApplicationFont(ui_font_id);
             ui_font_id = -1;
         }
+        if (current_style_name != original_style_name) {
+            QApplication::setStyle(QStyleFactory::create(original_style_name));
+            current_style_name = original_style_name;
+        }
         QApplication::setPalette(original_palette);
         QApplication::setFont(original_font);
         qApp->setStyleSheet(base_sheet);
@@ -161,7 +225,20 @@ void StyleApplier::ApplyUi(const std::optional<ResolvedStyle>& style,
         }
         return;
     }
-    QApplication::setFont(LoadFont(*style, font_file, original_font, ui_font_id));
+    // Changing the widget style recomposes the palette, so the style goes first and the palette after.
+    const QString wanted = style->widget_style == WidgetStyle::Native ? original_style_name
+                                                                      : QtStyleName(style->widget_style);
+    if (current_style_name.compare(wanted, Qt::CaseInsensitive) != 0) {
+        if (auto* created = QStyleFactory::create(wanted)) {
+            QApplication::setStyle(created);
+            current_style_name = wanted;
+        } else {
+            LOG_ERROR(Frontend, "Theme widget style '{}' is not available", wanted.toStdString());
+        }
+    }
+    QFont font = LoadFont(*style, font_file, original_font, ui_font_id);
+    font.setStyleStrategy(style->font_antialias ? QFont::PreferDefault : QFont::NoAntialias);
+    QApplication::setFont(font);
     QApplication::setPalette(MakePalette(*style, original_palette));
     qApp->setStyleSheet(base_sheet + QLatin1Char('\n') + MakeStyleSheet(*style));
     if (title_bar) {

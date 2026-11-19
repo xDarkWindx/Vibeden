@@ -44,6 +44,7 @@ struct LayoutSet {
 };
 
 enum class Density { Compact, Normal, Large };
+enum class WidgetStyle { Native, Fusion, Windows };
 
 struct Style {
     std::map<std::string, std::string, std::less<>> colors;
@@ -51,6 +52,9 @@ struct Style {
     std::string font;
     std::optional<int> radius;
     std::optional<Density> density;
+    // UI layer only: the Qt widget style and text antialiasing of the whole application.
+    std::optional<WidgetStyle> widget_style;
+    std::optional<bool> font_antialias;
 };
 
 // Image node sources are a closed vocabulary: "cover", "screenshot" and "icon" name the entry media chain,

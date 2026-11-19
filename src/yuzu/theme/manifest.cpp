@@ -277,9 +277,15 @@ void ApplyPatches(Json& layout, const Json& patches, const std::string& path) {
     }
 }
 
-Style ReadStyle(const Json& object, const std::string& path) {
-    CheckKeys(object, {"surface", "text", "accent", "focus", "surfaceAlt", "border",
-                       "textMuted", "scrim", "radius", "font", "density", "icons"}, path);
+Style ReadStyle(const Json& object, const std::string& path, bool library) {
+    if (library) {
+        CheckKeys(object, {"surface", "text", "accent", "focus", "surfaceAlt", "border",
+                           "textMuted", "scrim", "radius", "font", "density", "icons"}, path);
+    } else {
+        CheckKeys(object, {"surface", "text", "accent", "focus", "surfaceAlt", "border",
+                           "textMuted", "scrim", "radius", "font", "density", "icons",
+                           "widgetStyle", "fontAntialias"}, path);
+    }
     Style style;
     for (const char* role : {"surface", "text", "accent", "focus", "surfaceAlt", "border",
                              "textMuted", "scrim"}) {
@@ -303,6 +309,16 @@ Style ReadStyle(const Json& object, const std::string& path) {
         style.density = Choice<Density>(object, "density", path,
             {{"compact", Density::Compact}, {"normal", Density::Normal}, {"large", Density::Large}});
     }
+    if (object.contains("widgetStyle")) {
+        style.widget_style = Choice<WidgetStyle>(object, "widgetStyle", path,
+            {{"native", WidgetStyle::Native}, {"fusion", WidgetStyle::Fusion},
+             {"windows", WidgetStyle::Windows}});
+    }
+    if (object.contains("fontAntialias")) {
+        const auto& value = object.at("fontAntialias");
+        Require(value.is_boolean(), path + ".fontAntialias", "Expected a boolean");
+        style.font_antialias = value.get<bool>();
+    }
     if (object.contains("font")) {
         style.font = String(object, "font", path);
         Require(!style.font.empty(), path + ".font", "Expected a nonempty string");
@@ -323,7 +339,7 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library) {
     CheckKeys(object, {"layout", "variants", "breakpoints", "style"}, path);
     Layer layer;
     if (object.contains("style")) {
-        layer.style = ReadStyle(object.at("style"), path + ".style");
+        layer.style = ReadStyle(object.at("style"), path + ".style", library);
     }
     const auto layout = object.find("layout");
     if (layout == object.end()) {

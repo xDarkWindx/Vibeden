@@ -1,0 +1,8 @@
+[
+  {"name": "widgetStyle windows in ui", "valid": true, "styles": {"ui": {"widgetStyle": "windows", "fontAntialias": false}}},
+  {"name": "widgetStyle native in ui", "valid": true, "styles": {"ui": {"widgetStyle": "native"}}},
+  {"name": "widgetStyle unknown value", "valid": false, "styles": {"ui": {"widgetStyle": "motif"}}},
+  {"name": "widgetStyle in library", "valid": false, "styles": {"library": {"widgetStyle": "fusion"}}},
+  {"name": "fontAntialias in library", "valid": false, "styles": {"library": {"fontAntialias": true}}},
+  {"name": "fontAntialias not a boolean", "valid": false, "styles": {"ui": {"fontAntialias": "no"}}}
+]
