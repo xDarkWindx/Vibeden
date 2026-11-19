@@ -19,6 +19,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/gpu_split.h"
 #include "video_core/gpu_thread.h"
+#include "video_core/gpu_thread_placement.h"
 #include "video_core/render_thread.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/renderer_base.h"
@@ -39,6 +40,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
         VideoCommon::RenderThread::MarkFrontThread(); // render_thread=on: its rasterizer entries catch R up
         Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
         Common::SetCurrentThreadToPerformanceCores();
+        VideoCommon::GpuThreadPlacement::PinCurrentThread(VideoCommon::GpuThreadPlacement::Role::Front);
         system.RegisterHostThread();
 
         auto current_context = context.Acquire();

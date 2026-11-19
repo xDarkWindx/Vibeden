@@ -22,6 +22,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/ring_shortcuts.h"
 #include "video_core/gpu_split.h"
+#include "video_core/gpu_thread_placement.h"
 #include "video_core/macro_turing.h"
 #include "video_core/list_diag/cmd.h"
 #include "video_core/list_diag/thread_mark.h"
@@ -604,6 +605,7 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
     Common::SetCurrentThreadName("GPUBack");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
+    GpuThreadPlacement::PinCurrentThread(GpuThreadPlacement::Role::Back);
     system->RegisterHostThread();
     // The methods run here from now on: the render thread's E is this thread, not the front (no bind may come: the
     // channel can stay the same).

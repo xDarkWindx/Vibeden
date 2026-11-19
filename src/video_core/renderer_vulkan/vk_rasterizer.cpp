@@ -28,6 +28,7 @@
 #include <fmt/format.h>
 
 #include "video_core/gpu.h"
+#include "video_core/gpu_thread_placement.h"
 #include "video_core/renderer_base.h"
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
 
@@ -124,6 +125,7 @@ void StartRenderThread(void* context) {
     Common::SetCurrentThreadName("GPURender");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
+    VideoCommon::GpuThreadPlacement::PinCurrentThread(VideoCommon::GpuThreadPlacement::Role::Render);
     static_cast<Tegra::GPU*>(context)->RegisterHostThread();
 }
 } // namespace

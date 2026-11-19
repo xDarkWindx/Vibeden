@@ -130,6 +130,8 @@ add_library(video_core STATIC
     gpu_split.cpp
     gpu_split.h
     gpu_thread.cpp
+    gpu_thread_placement.cpp
+    gpu_thread_placement.h
     gpu_thread.h
     gpu_timestamp.h
     gpu_written_list.h
