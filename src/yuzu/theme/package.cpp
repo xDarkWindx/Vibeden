@@ -1,0 +1,340 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "yuzu/theme/package.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <utility>
+
+namespace DesktopTheme {
+namespace {
+
+constexpr std::uintmax_t MaxManifestBytes = 1024 * 1024;
+constexpr std::uintmax_t MaxImageBytes = 16 * 1024 * 1024;
+constexpr std::uintmax_t MaxFontBytes = 32 * 1024 * 1024;
+constexpr std::uint32_t MaxImageDimension = 4096;
+
+std::string LowerAscii(std::string_view text) {
+    std::string out(text);
+    for (char& c : out) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+bool IsSafeRelativePath(std::string_view raw) {
+    if (raw.empty() || raw.front() == '/' || raw.find('\\') != std::string_view::npos ||
+        raw.find(':') != std::string_view::npos) {
+        return false;
+    }
+    const std::filesystem::path rel(raw);
+    if (rel.is_absolute() || rel.has_root_path()) {
+        return false;
+    }
+    bool has_component = false;
+    for (const auto& part : rel) {
+        const auto s = part.string();
+        if (s.empty() || s == "." || s == "..") {
+            return false;
+        }
+        has_component = true;
+    }
+    return has_component;
+}
+
+bool IsContainedIn(const std::filesystem::path& root, const std::filesystem::path& candidate) {
+    auto root_it = root.begin();
+    auto cand_it = candidate.begin();
+    for (; root_it != root.end(); ++root_it, ++cand_it) {
+        if (cand_it == candidate.end() || *root_it != *cand_it) {
+            return false;
+        }
+    }
+    return cand_it != candidate.end();
+}
+
+std::optional<std::filesystem::path> ResolveContainedFile(const std::filesystem::path& canonical_root,
+                                                          const std::filesystem::path& raw_path,
+                                                          std::uintmax_t max_bytes) {
+    std::error_code ec;
+    const auto canonical_file = std::filesystem::canonical(raw_path, ec);
+    if (ec || !IsContainedIn(canonical_root, canonical_file)) {
+        return std::nullopt;
+    }
+    if (!std::filesystem::is_regular_file(canonical_file, ec) || ec) {
+        return std::nullopt;
+    }
+    const auto size = std::filesystem::file_size(canonical_file, ec);
+    if (ec || size == 0 || size > max_bytes) {
+        return std::nullopt;
+    }
+    return canonical_file;
+}
+
+std::uint16_t ReadBE16(const unsigned char* p) {
+    return static_cast<std::uint16_t>((static_cast<std::uint16_t>(p[0]) << 8) | p[1]);
+}
+
+std::uint32_t ReadBE32(const unsigned char* p) {
+    return (static_cast<std::uint32_t>(p[0]) << 24) | (static_cast<std::uint32_t>(p[1]) << 16) |
+           (static_cast<std::uint32_t>(p[2]) << 8) | static_cast<std::uint32_t>(p[3]);
+}
+
+bool CheckPngDimensions(std::ifstream& file) {
+    unsigned char header[24]{};
+    file.read(reinterpret_cast<char*>(header), sizeof(header));
+    if (file.gcount() != sizeof(header)) {
+        return false;
+    }
+    static constexpr unsigned char sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    if (!std::equal(std::begin(sig), std::end(sig), header)) {
+        return false;
+    }
+    if (ReadBE32(header + 8) < 13 || header[12] != 'I' || header[13] != 'H' ||
+        header[14] != 'D' || header[15] != 'R') {
+        return false;
+    }
+    const auto width = ReadBE32(header + 16);
+    const auto height = ReadBE32(header + 20);
+    return width >= 1 && width <= MaxImageDimension && height >= 1 && height <= MaxImageDimension;
+}
+
+bool CheckJpegDimensions(std::ifstream& file) {
+    unsigned char soi[2]{};
+    file.read(reinterpret_cast<char*>(soi), 2);
+    if (file.gcount() != 2 || soi[0] != 0xFF || soi[1] != 0xD8) {
+        return false;
+    }
+    while (file) {
+        int b = file.get();
+        if (b == EOF) {
+            return false;
+        }
+        if (b != 0xFF) {
+            continue;
+        }
+        int marker = file.get();
+        while (marker == 0xFF) {
+            marker = file.get();
+        }
+        if (marker == EOF || marker == 0xD9 || marker == 0xDA) {
+            return false;
+        }
+        if (marker == 0x00 || (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01) {
+            continue;
+        }
+        unsigned char len_bytes[2]{};
+        file.read(reinterpret_cast<char*>(len_bytes), 2);
+        if (file.gcount() != 2) {
+            return false;
+        }
+        const auto segment_len = ReadBE16(len_bytes);
+        if (segment_len < 2) {
+            return false;
+        }
+        const bool is_sof = (marker >= 0xC0 && marker <= 0xCF) && marker != 0xC4 &&
+                            marker != 0xC8 && marker != 0xCC;
+        if (is_sof) {
+            if (segment_len < 7) {
+                return false;
+            }
+            unsigned char sof[5]{};
+            file.read(reinterpret_cast<char*>(sof), sizeof(sof));
+            if (file.gcount() != sizeof(sof)) {
+                return false;
+            }
+            const auto height = ReadBE16(sof + 1);
+            const auto width = ReadBE16(sof + 3);
+            return width >= 1 && width <= MaxImageDimension && height >= 1 &&
+                   height <= MaxImageDimension;
+        }
+        file.seekg(segment_len - 2, std::ios::cur);
+    }
+    return false;
+}
+
+bool ValidateImageFile(const std::filesystem::path& file_path) {
+    const auto ext = LowerAscii(file_path.extension().string());
+    if (ext == ".svg") {
+        return true;
+    }
+    std::ifstream file(file_path, std::ios::binary);
+    if (!file.is_open()) {
+        return false;
+    }
+    if (ext == ".png") {
+        return CheckPngDimensions(file);
+    }
+    if (ext == ".jpg" || ext == ".jpeg") {
+        return CheckJpegDimensions(file);
+    }
+    return false;
+}
+
+bool LooksLikeFontPath(std::string_view font) {
+    if (font.find('/') != std::string_view::npos || font.find('\\') != std::string_view::npos ||
+        font.find(':') != std::string_view::npos || font.find("..") != std::string_view::npos) {
+        return true;
+    }
+    const auto ext = LowerAscii(std::filesystem::path(font).extension().string());
+    return ext == ".ttf" || ext == ".otf" || ext == ".ttc" || ext == ".woff" || ext == ".woff2";
+}
+
+std::optional<PackageProblem> ValidateStyleResources(const Style& style,
+                                                     const std::string& layer_path,
+                                                     const std::filesystem::path& canonical_root,
+                                                     const std::string& package_label) {
+    for (const auto& [icon_id, rel] : style.icons) {
+        const auto json_path = layer_path + ".style.icons." + icon_id;
+        if (!IsSafeRelativePath(rel)) {
+            return PackageProblem{package_label, canonical_root / rel, json_path,
+                                  "Icon path must stay inside the package directory"};
+        }
+        const auto resolved =
+            ResolveContainedFile(canonical_root, canonical_root / rel, MaxImageBytes);
+        if (!resolved) {
+            return PackageProblem{package_label, canonical_root / rel, json_path,
+                                  "Icon resource is missing or outside the package directory"};
+        }
+        if (!ValidateImageFile(*resolved)) {
+            return PackageProblem{package_label, *resolved, json_path,
+                                  "Icon image is invalid or exceeds 4096 pixels per axis"};
+        }
+    }
+
+    if (!style.font.empty()) {
+        std::error_code ec;
+        const bool is_local_candidate =
+            LooksLikeFontPath(style.font) ||
+            std::filesystem::exists(canonical_root / style.font, ec);
+        if (is_local_candidate) {
+            const auto json_path = layer_path + ".style.font";
+            if (!IsSafeRelativePath(style.font)) {
+                return PackageProblem{package_label, canonical_root / style.font, json_path,
+                                      "Font path must stay inside the package directory"};
+            }
+            const auto resolved =
+                ResolveContainedFile(canonical_root, canonical_root / style.font, MaxFontBytes);
+            if (!resolved) {
+                return PackageProblem{package_label, canonical_root / style.font, json_path,
+                                      "Font file is missing or outside the package directory"};
+            }
+        }
+    }
+
+    return std::nullopt;
+}
+
+} // namespace
+
+bool IsBuiltinId(std::string_view id) {
+    return std::ranges::find(BuiltinIds, id) != BuiltinIds.end();
+}
+
+std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::path& package_dir) {
+    const std::string fallback_label = package_dir.filename().string();
+    std::error_code ec;
+    const auto canonical_root = std::filesystem::canonical(package_dir, ec);
+    if (ec || !std::filesystem::is_directory(canonical_root, ec) || ec) {
+        return PackageProblem{fallback_label, package_dir, "$",
+                              "Package directory is not accessible"};
+    }
+
+    const auto manifest_raw = canonical_root / "theme.json";
+    if (!std::filesystem::exists(manifest_raw, ec) || ec) {
+        return PackageProblem{fallback_label, manifest_raw, "$", "Missing theme.json"};
+    }
+
+    const auto canonical_manifest =
+        ResolveContainedFile(canonical_root, manifest_raw, MaxManifestBytes);
+    if (!canonical_manifest) {
+        return PackageProblem{fallback_label, manifest_raw, "$",
+                              "Manifest is invalid, exceeds 1 MiB, or escapes package directory"};
+    }
+
+    std::ifstream file(*canonical_manifest, std::ios::binary);
+    if (!file.is_open()) {
+        return PackageProblem{fallback_label, *canonical_manifest, "$",
+                              "Failed to open theme.json"};
+    }
+    const std::string bytes{std::istreambuf_iterator<char>(file),
+                            std::istreambuf_iterator<char>()};
+
+    auto parsed = ParseManifest(bytes);
+    if (auto* error = std::get_if<Error>(&parsed)) {
+        return PackageProblem{fallback_label, *canonical_manifest, std::move(error->path),
+                              std::move(error->message)};
+    }
+
+    auto manifest = std::move(std::get<Manifest>(parsed));
+    if (IsBuiltinId(manifest.id)) {
+        return PackageProblem{manifest.id, *canonical_manifest, "$.id",
+                              "Package ID is reserved for a built-in theme"};
+    }
+
+    if (manifest.ui) {
+        if (auto problem =
+                ValidateStyleResources(manifest.ui->style, "$.ui", canonical_root, manifest.id)) {
+            return *problem;
+        }
+    }
+    if (manifest.library) {
+        if (auto problem = ValidateStyleResources(manifest.library->style, "$.library",
+                                                  canonical_root, manifest.id)) {
+            return *problem;
+        }
+    }
+
+    return PackageEntry{std::move(manifest), canonical_root, *canonical_manifest};
+}
+
+DiscoveryResult DiscoverPackages(const std::filesystem::path& themes_dir) {
+    DiscoveryResult result;
+    std::error_code ec;
+    if (!std::filesystem::exists(themes_dir, ec) ||
+        !std::filesystem::is_directory(themes_dir, ec) || ec) {
+        return result;
+    }
+
+    std::vector<std::filesystem::path> children;
+    for (const auto& entry : std::filesystem::directory_iterator(themes_dir, ec)) {
+        if (entry.is_directory(ec)) {
+            children.push_back(entry.path());
+        }
+    }
+    std::ranges::sort(children);
+
+    std::vector<PackageEntry> candidates;
+    std::map<std::string, int, std::less<>> counts;
+    for (const auto& child : children) {
+        auto loaded = LoadPackage(child);
+        if (auto* problem = std::get_if<PackageProblem>(&loaded)) {
+            result.problems.push_back(std::move(*problem));
+        } else {
+            auto entry = std::move(std::get<PackageEntry>(loaded));
+            counts[entry.manifest.id]++;
+            candidates.push_back(std::move(entry));
+        }
+    }
+
+    for (auto& candidate : candidates) {
+        if (counts[candidate.manifest.id] > 1) {
+            result.problems.push_back(PackageProblem{
+                candidate.manifest.id, candidate.manifest_path, "$.id",
+                "Duplicate external package ID"});
+        } else {
+            result.packages.push_back(std::move(candidate));
+        }
+    }
+
+    return result;
+}
+
+} // namespace DesktopTheme

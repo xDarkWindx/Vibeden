@@ -360,6 +360,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | --- | --- |
 | `src/yuzu/game/game_list_projection.cpp`, `src/yuzu/game/game_list_projection.h` | Projeção plana da biblioteca Qt. |
 | `src/yuzu/theme/manifest.cpp`, `src/yuzu/theme/manifest.h` | Leitor tipado de manifestos e resolução dos layouts por variante e largura. |
+| `src/yuzu/theme/package.cpp`, `src/yuzu/theme/package.h` | Descoberta de pacotes externos em `themes/`, colisões de ID e validação de recursos locais. |
 
 ## 3. Ferramentas nossas em `tools/`, por pasta
 

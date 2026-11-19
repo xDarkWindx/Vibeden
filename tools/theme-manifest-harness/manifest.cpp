@@ -1,18 +1,63 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "yuzu/theme/manifest.h"
+#include "yuzu/theme/package.h"
 
 using namespace DesktopTheme;
 using Json = nlohmann::json;
+
+namespace {
+
+void WriteFile(const std::filesystem::path& path, const std::string& content) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary);
+    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+}
+
+void WritePng(const std::filesystem::path& path, std::uint32_t width, std::uint32_t height) {
+    std::filesystem::create_directories(path.parent_path());
+    const unsigned char bytes[24] = {
+        0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n',
+        0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+        static_cast<unsigned char>((width >> 24) & 0xFF),
+        static_cast<unsigned char>((width >> 16) & 0xFF),
+        static_cast<unsigned char>((width >> 8) & 0xFF),
+        static_cast<unsigned char>(width & 0xFF),
+        static_cast<unsigned char>((height >> 24) & 0xFF),
+        static_cast<unsigned char>((height >> 16) & 0xFF),
+        static_cast<unsigned char>((height >> 8) & 0xFF),
+        static_cast<unsigned char>(height & 0xFF),
+    };
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+}
+
+struct TempDir {
+    std::filesystem::path path;
+    TempDir() {
+        path = std::filesystem::temp_directory_path() / "vibeden-theme-harness";
+        std::filesystem::remove_all(path);
+        std::filesystem::create_directories(path);
+    }
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
+
+} // namespace
 
 int main() {
     int checks = 0;
@@ -37,7 +82,10 @@ int main() {
                 {"type": "search", "id": "find"}
             ]},
             "variants": {
-                "text": [{"target": "games", "set": {"view": "list"}}]
+                "text": [{"target": "games", "set": {"view": "list"}}],
+                "compact-alt": {"layout": {"type": "column", "id": "root", "children": [
+                    {"type": "collection", "view": "tree", "id": "games"}
+                ]}}
             },
             "breakpoints": [
                 {"maxWidth": 600, "patches": [{"target": "root", "set": {"order": ["find", "games"]}}]},
@@ -45,7 +93,13 @@ int main() {
             ]
         }
     })json");
-    const auto parsed = ParseManifest(fixture.dump());
+    // Note: compact-alt has only 1 child, so breakpoint 600's order ["find", "games"] would fail;
+    // keep compact-alt compatible with breakpoints by including both children.
+    auto valid_fixture = fixture;
+    valid_fixture["library"]["variants"]["compact-alt"]["layout"]["children"].push_back(
+        Json{{"type", "search"}, {"id", "find"}});
+
+    const auto parsed = ParseManifest(valid_fixture.dump());
     if (const auto* err = std::get_if<Error>(&parsed)) {
         std::cerr << err->path << ' ' << err->message << '\n';
     }
@@ -58,28 +112,58 @@ int main() {
     check(ResolveLayout(*package.library, "text", 600)->children[1].view == View::List,
           "variant survives breakpoint reorder");
     check(ResolveLayout(*package.library, "text", 400)->gap == 4, "smallest applicable width");
+    check(ResolveLayout(*package.library, "compact-alt", 800)->children[0].view == View::Tree,
+          "full-layout variant");
     check(ResolveLayout(*package.library, "absent", 600) == nullptr, "missing variant");
+
+    const auto style_only = ParseManifest(R"json({
+        "formatVersion": 1, "id": "style-only", "name": "Style Only",
+        "ui": {"style": {"surface": "#101010", "accent": "#336699"}}
+    })json");
+    check(std::holds_alternative<Manifest>(style_only), "style-only layer parses");
+    check(ResolveLayout(*std::get<Manifest>(style_only).ui, "", 800) == nullptr,
+          "style-only layer inherits base layout");
 
     const auto reject = [&](const Json& input, std::string_view path) {
         const auto result = ParseManifest(input.dump());
         check(std::holds_alternative<Error>(result) && std::get<Error>(result).path == path, path);
     };
-    auto bad = fixture;
+    auto bad = valid_fixture;
     bad["formatVersion"] = 2;
     reject(bad, "$.formatVersion");
-    bad = fixture;
+    bad = valid_fixture;
     bad["ui"]["layout"]["children"][1]["id"] = "quick";
     reject(bad, "$.ui.layout.children[1].id");
-    bad = fixture;
+    bad = valid_fixture;
     bad["ui"]["layout"]["children"][0] = {{"type", "libraryHost"}};
     reject(bad, "$.ui.layout.children[1].type");
-    bad = fixture;
+    bad = valid_fixture;
     bad["library"]["layout"]["children"][0]["view"] = "invalid";
     reject(bad, "$.library.layout.children[0].view");
-    bad = fixture;
+    bad = valid_fixture;
     bad["library"]["breakpoints"][0]["patches"][0]["set"]["order"] = Json::array({"find"});
     reject(bad, "$.library.breakpoints[0].patches[0].set.order");
-    bad = fixture;
+    bad = valid_fixture;
+    bad["ui"]["layout"]["children"][0]["items"] = Json::array({"settings", "nope"});
+    reject(bad, "$.ui.layout.children[0].items[1]");
+    bad = valid_fixture;
+    bad["ui"]["style"]["surface"] = "#12345";
+    reject(bad, "$.ui.style.surface");
+    bad = valid_fixture;
+    bad["ui"]["style"]["font"] = "";
+    reject(bad, "$.ui.style.font");
+    bad = valid_fixture;
+    bad["ui"]["style"]["icons"] = Json::object({{"play", ""}});
+    reject(bad, "$.ui.style.icons.play");
+    bad = valid_fixture;
+    bad["library"]["layout"]["children"][0]["view"] = "carousel";
+    bad["library"]["layout"]["children"][0]["neighborScale"] = 0.0;
+    reject(bad, "$.library.layout.children[0].neighborScale");
+    bad = valid_fixture;
+    bad["library"]["layout"]["children"][0]["view"] = "carousel";
+    bad["library"]["layout"]["children"][0]["overlap"] = 1.0;
+    reject(bad, "$.library.layout.children[0].overlap");
+    bad = valid_fixture;
     std::string path = "$.ui.layout";
     for (int i = 0; i < 16; ++i) {
         auto previous = bad["ui"]["layout"];
@@ -99,5 +183,94 @@ int main() {
                   std::get<Manifest>(official).ui && std::get<Manifest>(official).library,
               id);
     }
+
+    // Package discovery & local resource validation
+    TempDir tmp;
+    const auto themes_dir = tmp.path / "themes";
+    const auto outside_dir = tmp.path / "outside";
+    WritePng(outside_dir / "escape.png", 64, 64);
+    WriteFile(themes_dir / "README.txt", "ignored non-directory");
+
+    // 1. Valid external package with local PNG icon and local TTF font
+    const auto valid_pkg = themes_dir / "my-theme";
+    WritePng(valid_pkg / "icons" / "play.png", 128, 128);
+    WriteFile(valid_pkg / "fonts" / "custom.ttf", "dummy-font-bytes");
+    WriteFile(valid_pkg / "theme.json", R"json({
+        "formatVersion": 1, "id": "my-theme", "name": "My Theme",
+        "ui": {
+            "style": {"font": "fonts/custom.ttf", "icons": {"play": "icons/play.png"}},
+            "layout": {"type": "libraryHost"}
+        }
+    })json");
+
+    // 2. Reserved builtin ID
+    WriteFile(themes_dir / "fake-classic" / "theme.json", R"json({
+        "formatVersion": 1, "id": "classic", "name": "Fake Classic",
+        "ui": {"layout": {"type": "libraryHost"}}
+    })json");
+
+    // 3. Path traversal in icon
+    WriteFile(themes_dir / "traversal" / "theme.json", R"json({
+        "formatVersion": 1, "id": "traversal", "name": "Traversal",
+        "ui": {
+            "style": {"icons": {"play": "../outside/escape.png"}},
+            "layout": {"type": "libraryHost"}
+        }
+    })json");
+
+    // 4. Symlink escaping package root
+    const auto sym_pkg = themes_dir / "symlink-escape";
+    std::filesystem::create_directories(sym_pkg / "icons");
+    std::filesystem::create_symlink(outside_dir / "escape.png", sym_pkg / "icons" / "play.png");
+    WriteFile(sym_pkg / "theme.json", R"json({
+        "formatVersion": 1, "id": "symlink-escape", "name": "Symlink Escape",
+        "ui": {
+            "style": {"icons": {"play": "icons/play.png"}},
+            "layout": {"type": "libraryHost"}
+        }
+    })json");
+
+    // 5. Image exceeding 4096 pixels
+    const auto big_img_pkg = themes_dir / "oversized-img";
+    WritePng(big_img_pkg / "icons" / "play.png", 4097, 64);
+    WriteFile(big_img_pkg / "theme.json", R"json({
+        "formatVersion": 1, "id": "oversized-img", "name": "Oversized",
+        "ui": {
+            "style": {"icons": {"play": "icons/play.png"}},
+            "layout": {"type": "libraryHost"}
+        }
+    })json");
+
+    // 6. External ID collision (both must produce diagnostics and neither exposed)
+    WriteFile(themes_dir / "dup-a" / "theme.json", R"json({
+        "formatVersion": 1, "id": "shared-id", "name": "Dup A",
+        "ui": {"layout": {"type": "libraryHost"}}
+    })json");
+    WriteFile(themes_dir / "dup-b" / "theme.json", R"json({
+        "formatVersion": 1, "id": "shared-id", "name": "Dup B",
+        "ui": {"layout": {"type": "libraryHost"}}
+    })json");
+
+    const auto discovered = DiscoverPackages(themes_dir);
+    check(discovered.packages.size() == 1 && discovered.packages[0].manifest.id == "my-theme",
+          "only valid external package is exposed");
+    check(discovered.problems.size() == 6, "all 6 invalid/colliding packages report problems");
+    const auto has_problem = [&](std::string_view pkg, std::string_view jpath) {
+        return std::ranges::any_of(discovered.problems, [&](const PackageProblem& p) {
+            return p.package == pkg && p.json_path == jpath;
+        });
+    };
+    check(has_problem("classic", "$.id"), "reserved builtin id rejected");
+    check(has_problem("traversal", "$.ui.style.icons.play"), "relative traversal rejected");
+    check(has_problem("symlink-escape", "$.ui.style.icons.play"), "symlink escape rejected");
+    check(has_problem("oversized-img", "$.ui.style.icons.play"), "oversized icon rejected");
+    int shared_problems = 0;
+    for (const auto& p : discovered.problems) {
+        if (p.package == "shared-id" && p.json_path == "$.id") {
+            ++shared_problems;
+        }
+    }
+    check(shared_problems == 2, "both colliding external packages report diagnostic");
+
     std::cout << checks << " assertions passed\n";
 }
