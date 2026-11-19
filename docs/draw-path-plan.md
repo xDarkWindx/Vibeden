@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 (`CatchUpRender`/pacotes não-draw) `entregue` em parte (32.1: contagem, `Clear` e relatório de amostras; `WaitForIdle` e fences coalescidas síncronos), sem revisão do diff** | 24, 29, 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 (contagem, clear e relatório de amostras) `bloqueado` (PD2-E5-B1/B2, 32.2)** | 24, 29, 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF `entregue` (34.3) e JCLK `entregue` (34.4), sem revisão, `inbox/coder.md` Parte 6 | 34 |
@@ -396,6 +396,33 @@ Parei por: fim da entrega; dois dos quatro chamadores têm dependência oculta e
 - **`Query` só para `ZPassPixelCount64`** (`render_view.h` `PostsQuery`): o `Payload` publica palavras do `acquire_answer` dentro do escopo de E; os streamers de transform feedback tocam o buffer cache. Com fences atrasadas, o relatório com fence fica síncrono (`SignalFence` faz o commit no buffer cache). Verificado por leitura: o de amostras nunca publica dentro do escopo (`query_cache.h`, `FinishCounterReport` adiado). `ResetCounter` não foi postado.
 - **Desvio:** sem caso novo em `render_thread.cpp` para a fila mista: o `Channel` é genérico (função e argumento) e a ordem FIFO já é coberta; um caso novo passaria sem o código novo (`AGENTS.md` 5.3). O despacho por tipo está em `PlayPosted`, sem harness.
 - **Movido:** 29.16 e 29.17 foram ao registro para caber este relato (substituídas por 29.19 e 29.20).
+
+### 32.2 Parecer do diff de PD2-E5 sobre `cd6245c7` (revisor, 2026-11-19)
+
+**Veredito:** bloqueado. [B] abertos: PD2-E5-B1 e PD2-E5-B2.
+
+- **[B] PD2-E5-B1** — Um relatório postado pode ser registrado depois de uma escrita subsequente
+  de E na mesma palavra. `PlayOutsideDraw` só registra a query em `CounterReportAt` quando R joga o slot.
+  Antes disso, E pode escrever via `ProcessCBMultiData` e aplicar `FlushCaching`. `GuardStreamWrite`
+  consulta imagens, pools e shaders, e `InnerInvalidation` apenas invalida queries já registradas.
+  Em uma página fora da guarda, a invalidação passa antes do registro e o callback do relatório
+  pode escrever por cima do valor mais novo. Fecha quando uma escrita sobreposta puder invalidar também
+  o relatório postado, ou esperar seu registro antes da invalidação. Cubra relatório, escrita e entrega
+  nessa ordem, com R atrasada e página sem imagem, pool ou shader.
+- **[B] PD2-E5-B2** — A guarda de postagem só olha o tipo e o modo de fence. Em R, `ClearOn` chama
+  `PrepareCounter` e `CounterReportAt` chama `WriteCounter`. Ambos podem chegar ao `Drain` do
+  `SamplesCounter` (`vk_query_cache.cpp`: 213, 302, 535), que chama `SignalFence` e espera publicação.
+  `FenceManager::SignalFence` consulta e confirma flushes de buffer sob `buffer_cache.mutex`,
+  mesmo sem fence atrasada ou `IsAFence`. Isso viola a fronteira de E5 e pode incluir trabalho
+  posterior de E na fence do pacote. Fecha quando o caminho de pressão tiver dono e ordem definidos,
+  com teste de fila cheia para clear e relatório. Até lá, vale manter síncrona a entrada que alcança o dreno.
+- **[D] PD2-E5-D1** — A parte de contagem por entrada pode ser aproveitada independentemente dos pacotes.
+  A medida de custo e imagem de 32.1 continua pendente. `WaitForIdle` e as fences coalescidas seguem
+  síncronos pelos motivos de 32.1.
+- **Fora do diff:** nenhum bloqueante independente encontrado.
+
+**Rodou:** leitura da fiação, da invalidação de queries e dos caminhos de pressão até o fence manager.
+**Não rodou:** baterias de 32.1 já relatadas, reprodução em Vulkan, MSVC real e jogo.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 

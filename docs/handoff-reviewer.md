@@ -7,7 +7,8 @@ Atualizado em 2026-11-19 sobre `cd6245c7`.
 - PD2-E4-B8 fechado (29.21).
 - C3-B3 aberto em `acquire_answer=noted`; as duas outras políticas e o lote mecânico passam (30.8).
 - PD2-E4e-B1 aberto para a captura que atravessa remap (31.2).
-- Próximo passo: parte 4 em `inbox/reviewer.md`.
+- PD2-E5-B1/B2 abertos para ordenação de relatórios e dreno sob pressão (32.2).
+- Próximo passo: parte 5 em `inbox/reviewer.md`.
 
 ## 2. Aguardando validação
 
