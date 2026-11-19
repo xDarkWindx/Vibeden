@@ -11,8 +11,8 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | Os 3 deltas `[B]` (`C3-B3`, `PD2-E4e-B1`+`D1`, `PD2-E5-B1`/`B2` + `ResetCounter`) foram entregues (`332ea06f`); aguardam bateria Windows e volta dos deltas ao revisor | usuário (Windows), depois revisor | `draw-path-plan.md` 29.21, 30.8–32.4, 34.5 |
-| 2 | **Revisão em lote para o `main`** | Lote 1–5 respondido (`ce576695`); 3 deltas `[B]` entregues (`332ea06f`), prontos para volta ao revisor; depois entram os itens V (`speed-round.md` I) | planejador → revisor | `draw-path-plan.md` 30.9–32.4 |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | Os 3 deltas `[B]` (`C3-B3`, `PD2-E4e-B1`+`D1`, `PD2-E5-B1`/`B2` + `ResetCounter`) foram entregues (`332ea06f`) e enfileirados em `inbox/reviewer.md`; aguardam parecer dos deltas e bateria Windows | revisor e usuário (Windows) | `inbox/reviewer.md`; `draw-path-plan.md` 30.10–32.4 |
+| 2 | **Revisão em lote para o `main`** | Volta dos 3 deltas `[B]` (`8ac28570`, `fe631626`, `7d4d7360`, `54dbcfed`) na caixa do revisor; depois entram os itens V (`speed-round.md` I) e `capture_compat` | revisor | `inbox/reviewer.md`; `draw-path-plan.md` 30.10–32.4 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; falta `gpu_list_reads=verify` limpo nos jogos com listas antes do `main` | usuário (Windows) | `gpu-produced-data-plan.md` 15.58–15.65 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` desenhada (`measurement.md` 5) e na caixa do codador para destravar captura multi-frame no Nsight Graphics; S17/S18/S19 e `hwopus` 100 aguardam validação Windows | codador, depois usuário | `measurement.md` 5; `inbox/coder.md`; `native-shader-gaps.md` S16.43 |
 
@@ -28,7 +28,7 @@ Nenhum desenho em aberto aqui hoje.
 | De quem | O quê | Onde |
 | --- | --- | --- |
 | Codador | Política L4 `capture_compat=off\|on` (modo compatível com Nsight Graphics / RenderDoc) | `inbox/coder.md`; `measurement.md` 5 |
-| Revisor | volta dos 3 deltas `[B]` (`C3-B3`, `PD2-E4e-B1`, `PD2-E5-B1`/`B2`) quando enfileirados | `draw-path-plan.md` 30.10, 31.4, 32.4 |
+| Revisor | Volta dos 3 deltas `[B]` (`C3-B3`, `PD2-E4e-B1`+`D1`, `PD2-E5-B1`/`B2` + `ResetCounter`) | `inbox/reviewer.md` |
 | Usuário (Windows) | rodada do `dev` pós-`332ea06f` (`render_thread=verify/on` com `ResetCounter` postado, `gpu_thread_placement=pin`, `guest_counter_read=inline`, FE `acquire_answer=verify`, PGO MSVC) | `windows-pending.md`; `draw-path-plan.md` 30.7–34 |
 
 Sem pedido nem dono: `backlog.md`.
