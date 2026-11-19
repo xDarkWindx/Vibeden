@@ -227,6 +227,8 @@ Entrega 2 aprovada; falta o Windows. As três deixas conferidas no código (veri
 | Surpresa | O harness Qt agora liga `package.cpp`, `manifest.cpp` e `catalog.cpp`: precisa de `JSON_INCLUDE` (documentado em `tools/README.md`). |
 | Parei por | Fim da entrega 3a. Nenhuma lacuna de contrato apareceu que o recorte não cobrisse. |
 
+**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: `theme-manifest-harness` refeito, 71 asserções (verificado); `classic/theme.json` põe a busca sob a árvore, como hoje, com grade e carrossel como variantes (verificado). Discordo de: nada que bloqueie. Decisões locais: aceitas, com três notas. (1) Breakpoints resolvidos uma vez com `ui->centralwidget->width()` em `InitializeTheme`, que pode rodar antes de a janela ter tamanho (hipótese): sem efeito no Clássico, que não tem breakpoint; a resolução ao redimensionar entra na 3b, junto da escala de 150%. (2) A mutação que derruba por SIGSEGV não conta (`AGENTS.md` 6): o caso do campo de busca precisa de asserção (por exemplo, `QPointer` vivo depois da troca), no delta se o revisor pedir, senão na 3b. (3) O código novo de `main_window.cpp` não tem harness: o Windows é o teste dele (`windows-pending.md`).
+
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
 Tela alvo: logo e sinopse à esquerda, captura à direita esvaecendo no fundo, faixa de capas embaixo e barra de dicas do controle. A gramática da v1 cobre a composição (`column`, `row`, `grow`, `collection` `carousel` com `neighborScale: 1` e `overlap: 0`, `hints`). Faltam quatro peças, que entram na entrega 4 (decidido; não é cópia do tema do ES-DE, só a mesma ideia de layout):
