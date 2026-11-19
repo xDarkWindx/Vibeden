@@ -151,3 +151,15 @@ objeto ausente começa por draw, argumentos, shader e oclusão. Ferramentas: `do
 - **Destino:** ferramenta permanente de diagnóstico (desligada por padrão); novos conflitos de captura descobertos depois entram atrás da mesma política.
 - **Verificação:** `sh tools/policy-harness/run.sh`, mutantes novos/afetados em `tools/policy-harness/mutants.sh`, `sh tools/msvc-check/run.sh <base>` (0 achados), atualizar `docs/env-switches.md` no mesmo commit (`AGENTS.md` 4).
 
+
+### 5.1 Parecer do diff sobre `ac68d9b` (revisor, 2026-11-19)
+
+**Veredito:** aprovado. [B] abertos: nenhum.
+
+- **[D] CC-D1:** a linha `[Policy] capture_compat=on: ...` sai só em `vulkan_device.cpp`. Com o renderer OpenGL, fastmem e `render_thread` são desligados sem linha de log (`AGENTS.md` 5.1). Alternativa: logar também no ponto de leitura do JIT, ou só dizer no doc que o modo é Vulkan.
+- **[D] CC-D2:** a linha lista tudo como desligado, mesmo o que já estava desligado ou não existe no aparelho (por exemplo `descriptor_buffer` sem a extensão). Efetivo e pedido se confundem na captura. Alternativa: logar só o que mudou.
+- **[D] CC-D3:** `capture_compat=on` junto de `render_thread=on` ou `draw_sides=parallel` explícitos descarta o pedido sem erro; só `Describe` e a linha acima mostram os dois. O resolvedor poderia emitir aviso. Não trava: é diagnóstico opt-in.
+- **Fora do diff:** nada. Conferi que `arm_dynarmic_32/64.cpp` só estreita `fastmem_pointer` (os ramos de `cpuopt_fastmem` seguem depois e só desligam mais); que `use_async_translation` deriva de `use_asynchronous_shaders` (`vk_pipeline_cache.cpp:462`), então cai junto; e que `descriptor_buffer` é removido antes do bloco que remove `buffer_device_address` (`vulkan_device.cpp:733-745`), sem sobra de uso (`vulkan_device.h:525`).
+- **Padrão `off`:** as leituras são de inicialização (`Session()`), os `&&` curto-circuitam; nada no caminho quente.
+
+**Rodou:** só leitura do diff e dos consumidores. **Não rodou:** `policy-harness` (sem `catch2` nesta nuvem; vale o relato 103×3×2 e 7/7 mutantes `cc-*` da linha do `validation-log.md`), MSVC, Nsight e jogo (Windows).

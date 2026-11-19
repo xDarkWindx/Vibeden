@@ -42,17 +42,3 @@ Pontos a fechar:
 2. B2 + `ResetCounter` (`54dbcfed`): clear, relatório de amostras e `ResetCounter(ZPassPixelCount64)` só são postados com folga estrita no snapshot do contador de amostras (`samples_room`), garantindo que R nunca alcance `Drain`/fence/buffer_cache com E rodando, e que o contador de alarme `samples drains in a posted packet` fica em 0.
 Entrega: parecer curto (modelo `docs/handoff-template.md`) em `draw-path-plan.md` logo após 32.4, linha em `docs/history/validation-log.md`, e retirar esta Parte 3 de `docs/inbox/reviewer.md`.
 ```
-
----
-
-## Parte 4 — Revisão do diff `capture_compat=off|on` (modo compatível com Nsight Graphics / RenderDoc)
-
-```text
-Papel: revisor. Traga a ponta do `dev`.
-Item: política L4 `capture_compat=off|on` (`ac68d9b`, docs em `7e15a78`). Classe: localizada (uma revisão do diff).
-Desenho fechado: `docs/measurement.md` 5.
-Diff a conferir: `git show ac68d9b` (`policy_registry.h`, `arm_dynarmic_32.cpp`, `arm_dynarmic_64.cpp`, `renderer_vulkan.cpp`, `vulkan_device.cpp`, `vk_present_manager.cpp`, `vk_swapchain.cpp`, `vk_pipeline_cache.cpp`, `src/tests/common/policy.cpp`, `tools/policy-harness/mutants.py`, `docs/env-switches.md`).
-Pontos a conferir: padrão `off` sem alterar comportamento nem tocar caminho quente; `on` desliga todos os itens do desenho (`fastmem`, `descriptor_buffer`+`buffer_device_address`, `aftermath`, `validation`, `async_presentation`, `async_shaders`, `vk_pipeline_cache`, `render_thread`, `draw_sides=parallel`, `gpu_thread_placement=pin`) e loga `[Policy] capture_compat=on: ...`.
-Entrega: parecer curto (modelo `docs/handoff-template.md`) em `docs/measurement.md` logo após a seção 5, linha em `docs/history/validation-log.md`, e retirar esta Parte 4 de `docs/inbox/reviewer.md`.
-```
-
