@@ -562,11 +562,16 @@ void ExerciseIdFilterMinimum() {
     CHECK(!FilterListsId(QStringLiteral("0400zzzz"), pokopia_id));
 }
 
+} // namespace
+
 bool WarnedAbout(const std::string& needle) {
     return std::ranges::any_of(logged_warnings, [&](const std::string& line) {
         return line.find(needle) != std::string::npos;
     });
 }
+void logged_warnings_cleared() { logged_warnings.clear(); }
+
+namespace {
 
 void WriteText(const QString& path, const char* text) {
     QFile f(path);
@@ -631,6 +636,15 @@ void ExerciseMetadataChain() {
         CHECK(top_left(result.icon) == QStringLiteral("#0000ff"));
         CHECK(WarnedAbout("Invalid library icon"));
     }
+
+    // 2.3-D6: the decoder follows the extension; JPEG bytes under a .png name are not an icon.
+    QImage jpeg(8, 8, QImage::Format_ARGB32);
+    jpeg.fill(Qt::green);
+    CHECK(jpeg.save(QDir(exefs).filePath(QStringLiteral("fake.png")), "JPEG"));
+    logged_warnings.clear();
+    WriteText(copy_json, R"({"icon":"fake.png"})");
+    result = find();
+    CHECK(top_left(result.icon) == QStringLiteral("#0000ff") && WarnedAbout("Invalid library icon"));
 }
 
 bool FilterListsPath(const QString& filter, const QString& path, const QString& title) {

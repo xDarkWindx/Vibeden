@@ -9,6 +9,9 @@
 #include <variant>
 #include <vector>
 
+#include <map>
+
+#include <QIcon>
 #include <QPointer>
 #include <QWidget>
 
@@ -36,9 +39,13 @@ struct BuildProblem {
     std::string message;
 };
 
+// Icons the layer's style assigns to command IDs, already decoded from validated package files.
+using IconMap = std::map<std::string, QIcon, std::less<>>;
+
 // `base_path` is the JSON path of `root` (for example "$.ui.layout"), used for problem and note paths.
 [[nodiscard]] std::variant<BuiltLayer, BuildProblem> BuildHost(const Node& root,
                                                                std::string_view base_path,
-                                                               CommandRegistry& commands);
+                                                               CommandRegistry& commands,
+                                                               const IconMap& icons = {});
 
 } // namespace DesktopTheme

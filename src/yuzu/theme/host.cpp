@@ -21,7 +21,8 @@ namespace {
 
 class Builder {
 public:
-    Builder(CommandRegistry& commands_, BuiltLayer& out_) : commands(commands_), out(out_) {}
+    Builder(CommandRegistry& commands_, BuiltLayer& out_, const IconMap& icons_)
+        : commands(commands_), out(out_), icons(icons_) {}
 
     // Returns null for a node that builds nothing; the caller skips it. Throws BuildProblem.
     QWidget* Build(const Node& node, const std::string& path, Kind parent) {
@@ -176,6 +177,12 @@ private:
             } else {
                 button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
             }
+            if (const auto icon = icons.find(id); icon != icons.end()) {
+                button->setIcon(icon->second);
+                if (node.presentation == Presentation::IconButtons) {
+                    button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+                }
+            }
             button->setAccessibleName(action->text().remove(QLatin1Char('&')));
             layout->addWidget(button);
         }
@@ -184,14 +191,15 @@ private:
 
     CommandRegistry& commands;
     BuiltLayer& out;
+    const IconMap& icons;
 };
 
 } // namespace
 
 std::variant<BuiltLayer, BuildProblem> BuildHost(const Node& root, std::string_view base_path,
-                                                 CommandRegistry& commands) {
+                                                 CommandRegistry& commands, const IconMap& icons) {
     BuiltLayer result;
-    Builder builder(commands, result);
+    Builder builder(commands, result, icons);
     try {
         result.root = builder.Build(root, std::string(base_path), Kind::Column);
     } catch (BuildProblem& problem) {

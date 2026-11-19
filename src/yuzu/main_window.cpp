@@ -953,7 +953,14 @@ void MainWindow::ApplyTheme(bool reload_catalog) {
             LOG_WARNING(Frontend, "Theme package '{}' skipped: {} {} ({})", problem.package,
                         problem.json_path, problem.message, Common::FS::PathToUTF8String(problem.file));
         }
-        theme_host->SetPackages(std::move(catalog.manifests));
+        for (const auto& entry : catalog.externals) {
+            // A package folder may be a link: say which folder was listed and where its files are read from.
+            LOG_INFO(Frontend, "Theme package '{}' listed at {}, root {}", entry.manifest.id,
+                     Common::FS::PathToUTF8String(entry.listed_dir),
+                     Common::FS::PathToUTF8String(entry.root));
+        }
+        auto resources = DesktopTheme::ResourceIndex(catalog);
+        theme_host->SetPackages(std::move(catalog.manifests), std::move(resources));
     }
 
     DesktopTheme::ThemeChoice choice;

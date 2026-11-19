@@ -83,7 +83,9 @@ LibraryMetadata ReadLibraryMetadata(const QString& path) {
         !icon_path.isEmpty() &&
         QFileInfo(icon_path).absolutePath() == manifest.dir().canonicalPath() &&
         icon_file.isFile() && icon_file.size() <= max_image_bytes) {
-        QImageReader reader(icon_path);
+        // The extension was checked above: fix the decoder by it so the content cannot pick another.
+        QImageReader reader(icon_path, suffix == QStringLiteral("png") ? "png" : "jpeg");
+        reader.setDecideFormatFromContent(false);
         const auto size = reader.size();
         if (size.isValid() && size.width() <= 4096 && size.height() <= 4096) {
             result.icon = reader.read();

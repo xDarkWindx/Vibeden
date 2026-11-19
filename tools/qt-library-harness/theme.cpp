@@ -15,7 +15,11 @@
 #include <QHBoxLayout>
 #include <QStackedLayout>
 #include <QApplication>
+#include <QBuffer>
+#include <QDir>
+#include <QImage>
 #include <QLabel>
+#include <QTemporaryDir>
 #include <QLineEdit>
 #include <QShortcut>
 #include <QMenu>
@@ -34,10 +38,13 @@
 #include "yuzu/game/game_tree.h"
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/host.h"
+#include "yuzu/theme/image.h"
 #include "yuzu/theme/theme_host.h"
 #include "yuzu/theme/manifest.h"
 
 void Check(bool passed, const char* expression, const char* file, int line);
+bool WarnedAbout(const std::string& needle);
+void logged_warnings_cleared();
 #define CHECK(condition) Check((condition), #condition, __FILE__, __LINE__)
 
 namespace {
@@ -503,6 +510,78 @@ void ExerciseThemeFailure() {
     unchanged();
 }
 
+// 3a item 6: images read with the decoder fixed by the extension, and icons only from the resource map.
+void WriteImage(const QString& path, QColor color, const char* format) {
+    QImage image(8, 8, QImage::Format_ARGB32);
+    image.fill(color);
+    CHECK(image.save(path, format));
+}
+
+QString PixelName(const QIcon& icon) {
+    return icon.pixmap(QSize(8, 8)).toImage().pixelColor(0, 0).name();
+}
+
+void ExerciseThemeImages() {
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir dir(temp.path());
+    const auto path = [&](const char* name) { return dir.filePath(QLatin1String(name)); };
+    const auto std_path = [&](const char* name) { return std::filesystem::path(path(name).toStdString()); };
+    WriteImage(path("red.png"), Qt::red, "PNG");
+    WriteImage(path("blue.png"), Qt::blue, "PNG");
+    WriteImage(path("jpeg-in.png"), Qt::green, "JPEG"); // JPEG bytes under a .png name
+    WriteImage(path("real.jpg"), Qt::green, "JPEG");
+
+    std::string error;
+    CHECK(!DesktopTheme::ReadPackageImage(std_path("red.png"), error).isNull() && error.empty());
+    CHECK(!DesktopTheme::ReadPackageImage(std_path("real.jpg"), error).isNull());
+    // The extension fixes the decoder: other content under the name is refused, not re-detected.
+    CHECK(DesktopTheme::ReadPackageImage(std_path("jpeg-in.png"), error).isNull() && !error.empty());
+    error.clear();
+    CHECK(DesktopTheme::ReadPackageImage(std_path("missing.png"), error).isNull() && !error.empty());
+    error.clear();
+    WriteImage(path("x.bmp"), Qt::red, "BMP");
+    CHECK(DesktopTheme::ReadPackageImage(std_path("x.bmp"), error).isNull() && !error.empty());
+
+    ThemeFixture f;
+    const auto theme = [&] {
+        return ParseOrDie({{"formatVersion", 1}, {"id", "iconic"}, {"name", "Iconic"},
+            {"ui", {{"style", {{"icons", {{"play", "icons/play.png"}, {"properties", "icons/props.png"}}}}},
+                    {"layout", {{"type", "column"}, {"children", Json::array({
+                        {{"id", "bar"}, {"type", "actions"}, {"items", Json::array({"play", "properties", "open-file"})},
+                         {"presentation", "iconButtons"}},
+                        {{"type", "libraryHost"}}})}}}}}});
+    };
+    std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic())), theme()};
+    // `play` maps to blue.png although its relative path names another file; `properties` has no entry
+    // in the map, so it is not loaded even if a file with that name existed.
+    std::map<std::string, DesktopTheme::ResourceMap> resources;
+    resources["iconic"]["$.ui.style.icons.play"] = std_path("blue.png");
+    f.host->SetPackages(packages, resources);
+    DesktopTheme::ThemeChoice choice{"iconic", "", "classic", ""};
+    CHECK(!f.host->Apply(choice, 900, 900));
+    auto buttons = f.Buttons();
+    CHECK(buttons.size() == 3);
+    CHECK(PixelName(buttons[0]->icon()) == QStringLiteral("#0000ff"));
+    CHECK(buttons[0]->toolButtonStyle() == Qt::ToolButtonIconOnly);
+    CHECK(buttons[1]->icon().isNull() && buttons[1]->toolButtonStyle() == Qt::ToolButtonTextOnly);
+    CHECK(buttons[2]->icon().isNull());
+
+    // A mapped file that fails to decode is left out with a log line, and the button keeps its text.
+    resources["iconic"]["$.ui.style.icons.properties"] = std_path("jpeg-in.png");
+    f.host->SetPackages(packages, resources);
+    logged_warnings_cleared();
+    CHECK(!f.host->Apply({"iconic", "", "classic", ""}, 900, 900));
+    buttons = f.Buttons();
+    CHECK(buttons[1]->icon().isNull() && WarnedAbout("icon $.ui.style.icons.properties could not be read"));
+    CHECK(WarnedAbout("icon $.ui.style.icons.properties could not be read"));
+    // No resource map at all for the package: nothing is loaded, and it says so.
+    f.host->SetPackages(packages, {});
+    logged_warnings_cleared();
+    CHECK(!f.host->Apply({"iconic", "", "classic", ""}, 900, 900));
+    CHECK(f.Buttons()[0]->icon().isNull() && WarnedAbout("has no validated file"));
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -511,4 +590,5 @@ void ExerciseTheme() {
     ExerciseBuildLibrary();
     ExerciseThemeSwap();
     ExerciseThemeFailure();
+    ExerciseThemeImages();
 }

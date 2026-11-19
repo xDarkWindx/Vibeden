@@ -8,6 +8,8 @@
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QBoxLayout>
+#include <QIcon>
+#include <QPixmap>
 #include <QSizePolicy>
 #include <QWidget>
 
@@ -16,6 +18,7 @@
 #include "yuzu/game/game_list.h"
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/host.h"
+#include "yuzu/theme/image.h"
 
 namespace DesktopTheme {
 namespace {
@@ -41,9 +44,39 @@ ThemeHost::ThemeHost(GameList& library_, QBoxLayout& ui_layout_, CommandRegistry
 
 ThemeHost::~ThemeHost() = default;
 
-void ThemeHost::SetPackages(std::vector<Manifest> list) {
+void ThemeHost::SetPackages(std::vector<Manifest> list,
+                            std::map<std::string, ResourceMap> resource_index) {
     packages = std::move(list);
+    resources = std::move(resource_index);
 }
+
+namespace {
+
+// Decodes the style icons of one layer from the validated resource map. A file that fails to decode
+// despite validation (a missing svg plugin, say) is logged and left out; the button keeps its text.
+IconMap LoadIcons(const Style& style, const std::string& layer_path, const std::string& package,
+                  const ResourceMap* files) {
+    IconMap icons;
+    for (const auto& [command, rel] : style.icons) {
+        const auto key = layer_path + ".style.icons." + command;
+        const auto file = files != nullptr ? files->find(key) : ResourceMap::const_iterator{};
+        if (files == nullptr || file == files->end()) {
+            LOG_WARNING(Frontend, "Theme '{}' icon {} ({}) has no validated file, not loaded",
+                        package, key, rel);
+            continue;
+        }
+        std::string error;
+        const QImage image = ReadPackageImage(file->second, error);
+        if (image.isNull()) {
+            LOG_WARNING(Frontend, "Theme '{}' icon {} could not be read: {}", package, key, error);
+            continue;
+        }
+        icons.emplace(command, QIcon(QPixmap::fromImage(image)));
+    }
+    return icons;
+}
+
+} // namespace
 
 const Manifest* ThemeHost::Find(const std::string& id) const {
     const auto it = std::ranges::find(packages, id, &Manifest::id);
@@ -99,11 +132,18 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, int ui_w
     }
 
     // 2. Build both trees hidden. A failure in either discards both.
-    auto ui_built = BuildHost(*ui_node, "$.ui.layout", commands);
+    const auto ui_files = resources.find(choice.ui_id);
+    const auto library_files = resources.find(choice.library_id);
+    const auto ui_icons = LoadIcons(ui_package->ui->style, "$.ui", choice.ui_id,
+                                    ui_files != resources.end() ? &ui_files->second : nullptr);
+    const auto library_icons =
+        LoadIcons(library_package->library->style, "$.library", choice.library_id,
+                  library_files != resources.end() ? &library_files->second : nullptr);
+    auto ui_built = BuildHost(*ui_node, "$.ui.layout", commands, ui_icons);
     if (auto* failure = std::get_if<BuildProblem>(&ui_built)) {
         return problem(choice.ui_id, failure->json_path, failure->message);
     }
-    auto library_built = BuildHost(*library_node, "$.library.layout", commands);
+    auto library_built = BuildHost(*library_node, "$.library.layout", commands, library_icons);
     if (auto* failure = std::get_if<BuildProblem>(&library_built)) {
         delete std::get<BuiltLayer>(ui_built).root;
         return problem(choice.library_id, failure->json_path, failure->message);

@@ -291,6 +291,13 @@ int main() {
         "ui": {"layout": {"type": "libraryHost"}}
     })json");
 
+    // 6b. A package folder that is a link: listed under themes/, resolved to its real root (2.3-D5)
+    WriteFile(outside_dir / "linked-target" / "theme.json", R"json({
+        "formatVersion": 1, "id": "linked-theme", "name": "Linked",
+        "ui": {"layout": {"type": "libraryHost"}}
+    })json");
+    std::filesystem::create_directory_symlink(outside_dir / "linked-target", themes_dir / "linked");
+
     // 7. Image sources that traverse or point at a missing file
     for (const auto& [dir, source] : {std::pair{"src-traversal", "package:../../outside/escape.png"},
                                       std::pair{"src-missing", "package:art/none.png"}}) {
@@ -333,9 +340,16 @@ int main() {
     write_style_package("font-clash", R"({"font": "Roboto"})", "Roboto", "text");
 
     const auto discovered = DiscoverPackages(themes_dir);
-    check(discovered.packages.size() == 1 && discovered.packages[0].manifest.id == "my-theme",
-          "only valid external package is exposed");
-    const auto& mine = discovered.packages[0];
+    check(discovered.packages.size() == 2 && discovered.packages[0].manifest.id == "linked-theme" &&
+              discovered.packages[1].manifest.id == "my-theme",
+          "only valid external packages are exposed");
+    check(discovered.packages[0].listed_dir == themes_dir / "linked" &&
+              discovered.packages[0].root == std::filesystem::canonical(outside_dir / "linked-target"),
+          "a linked package folder keeps the listed path and the resolved root");
+    check(discovered.packages[1].listed_dir == themes_dir / "my-theme" &&
+              discovered.packages[1].root == std::filesystem::canonical(themes_dir / "my-theme"),
+          "a plain package folder lists and resolves alike");
+    const auto& mine = discovered.packages[1];
     const auto canonical_pkg = std::filesystem::canonical(valid_pkg);
     check(mine.resources.size() == 5 &&
               mine.resources.at("$.ui.style.icons.doc") == canonical_pkg / "icons" / "doctype.svg" &&
@@ -409,11 +423,11 @@ int main() {
     const auto catalog = BuildCatalog(classic_bytes, themes_dir);
     check(!catalog.builtin_error && !catalog.manifests.empty() && catalog.manifests[0].id == "classic" &&
               catalog.manifests.size() == 1 + catalog.externals.size() &&
-              catalog.externals.size() == 1 && catalog.manifests[1].id == "my-theme",
+              catalog.externals.size() == 2 && catalog.manifests[2].id == "my-theme",
           "catalog lists Classic first, then the valid external packages");
     check(catalog.problems.size() == discovered.problems.size(), "catalog carries the discovery problems");
     const auto broken = BuildCatalog("{", themes_dir);
-    check(broken.builtin_error && broken.manifests.size() == 1 && broken.manifests[0].id == "my-theme",
+    check(broken.builtin_error && broken.manifests.size() == 2 && broken.manifests[1].id == "my-theme",
           "a broken built-in is reported, not hidden");
     const auto missing_dir = BuildCatalog(classic_bytes, themes_dir / "none");
     check(missing_dir.manifests.size() == 1 && missing_dir.problems.empty(), "absent themes folder is fine");

@@ -160,6 +160,7 @@ add_executable(yuzu
     theme/choice.cpp theme/choice.h
     theme/commands.cpp theme/commands.h
     theme/host.cpp theme/host.h
+    theme/image.cpp theme/image.h
     theme/theme_host.cpp theme/theme_host.h
     theme/package.cpp theme/package.h
     game/game_grid.cpp game/game_grid.h

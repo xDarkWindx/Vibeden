@@ -24,6 +24,14 @@ Catalog BuildCatalog(std::string_view classic_bytes, const std::filesystem::path
     return catalog;
 }
 
+std::map<std::string, ResourceMap> ResourceIndex(const Catalog& catalog) {
+    std::map<std::string, ResourceMap> index;
+    for (const auto& entry : catalog.externals) {
+        index.emplace(entry.manifest.id, entry.resources);
+    }
+    return index;
+}
+
 ThemeChoice ChoiceForMode(ThemeChoice choice, std::string_view mode_name,
                           const std::vector<Manifest>& manifests) {
     if (!choice.library_variant.empty() || (mode_name != "grid" && mode_name != "carousel")) {

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -12,6 +13,7 @@
 
 #include "yuzu/theme/choice.h"
 #include "yuzu/theme/manifest.h"
+#include "yuzu/theme/package.h"
 
 class GameList;
 class QBoxLayout;
@@ -40,7 +42,10 @@ public:
               QObject* parent = nullptr);
     ~ThemeHost() override;
 
-    void SetPackages(std::vector<Manifest> packages);
+    // `resources` holds, per package ID, the validated canonical paths of its local files (package.h);
+    // icons are loaded only from there, never from a path composed with the package folder.
+    void SetPackages(std::vector<Manifest> packages,
+                     std::map<std::string, ResourceMap> resources = {});
 
     // On success returns nullopt. `ui_width` and `library_width` select breakpoints.
     [[nodiscard]] std::optional<ApplyProblem> Apply(const ThemeChoice& choice, int ui_width,
@@ -62,6 +67,7 @@ private:
     QBoxLayout& ui_layout;
     CommandRegistry& commands;
     std::vector<Manifest> packages;
+    std::map<std::string, ResourceMap> resources;
     ThemeChoice current;
     QPointer<QWidget> ui_root;
     bool applying = false;

@@ -23,14 +23,17 @@ inline constexpr std::array<std::string_view, 3> BuiltinIds{
 
 [[nodiscard]] bool IsBuiltinId(std::string_view id);
 
+using ResourceMap = std::map<std::string, std::filesystem::path, std::less<>>;
+
 struct PackageEntry {
     Manifest manifest;
-    std::filesystem::path root;
+    std::filesystem::path listed_dir; // the folder as the themes/ listing named it (may be a link)
+    std::filesystem::path root;       // its canonical target: resources are contained in this
     std::filesystem::path manifest_path;
     // Canonical, validated path of every local resource, keyed by the JSON path that names it (for
     // example "$.ui.style.icons.play" or "$.ui.style.font"). Consumers open only files from this map and
     // never compose root / relative path again, so a swap after validation cannot widen what is read.
-    std::map<std::string, std::filesystem::path, std::less<>> resources;
+    ResourceMap resources;
 };
 
 struct PackageProblem {

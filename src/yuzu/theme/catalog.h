@@ -4,6 +4,8 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
+#include <string>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -20,6 +22,9 @@ struct Catalog {
     std::vector<PackageProblem> problems;
     std::optional<Error> builtin_error; // the shipped Classic did not parse: a build defect
 };
+
+// Resource maps of the external packages keyed by package ID, for ThemeHost::SetPackages.
+[[nodiscard]] std::map<std::string, ResourceMap> ResourceIndex(const Catalog& catalog);
 
 // `classic_bytes` is the shipped theme.json of the built-in Classic package; `themes_dir` is the
 // user's themes/ folder (missing is fine).

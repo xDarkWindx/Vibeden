@@ -259,8 +259,6 @@ std::string InvalidImageMessage(const std::filesystem::path& file, const char* w
     return std::string(what) + " is invalid or exceeds 4096 pixels per axis";
 }
 
-using ResourceMap = std::map<std::string, std::filesystem::path, std::less<>>;
-
 std::optional<PackageProblem> ValidateStyleResources(const Style& style,
                                                      const std::string& layer_path,
                                                      const std::filesystem::path& canonical_root,
@@ -415,7 +413,7 @@ std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::pa
         }
     }
 
-    return PackageEntry{std::move(manifest), canonical_root, *canonical_manifest,
+    return PackageEntry{std::move(manifest), package_dir, canonical_root, *canonical_manifest,
                         std::move(resources)};
 }
 
