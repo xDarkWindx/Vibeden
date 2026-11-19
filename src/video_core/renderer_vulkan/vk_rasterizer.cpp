@@ -1464,6 +1464,13 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
         RV::CheckCounters::Add(RV::checks.room_catch_ups, 1);
         CatchUpRender(VideoCommon::RenderView::CatchUpSite::DescriptorRoom);
     }
+    // PD2-E5-B3/B4': R's PrepareCounter for this draw must find room: with a full ring it would drain (a fence and the
+    // buffer cache's mutex, with E running), with a full tail it would seal and spend a packet a report reserved. Reserved
+    // here, after the last wait that refreshes the budget and before anything is written, so a refusal costs nothing.
+    if (!samples_budget.TryReserveDraw()) {
+        RV::CheckCounters::Add(RV::checks.samples_budget_refused, 1);
+        return false; // lent: the caller catches R up, which refreshes the budget
+    }
     // PD2-E4-B3: a caught-up moment before E stamps for this draw (R played every packet, E not preparing yet): the cap
     // moves to the open tick. The first one arms the cap: until then completion is the device's (startup).
     if (render_thread->CaughtUp()) {
@@ -1526,7 +1533,6 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     (void)render_thread->Post(&RasterizerVulkan::PlayPosted, &slot);
     prepare.End(); // the packet is known to R: a submission now waits for it (MaybeSubmitAfterPlay)
     RV::CheckCounters::Add(RV::checks.posted, 1);
-    samples_budget.OnDrawPosted(); // PD2-E5-B2: its slice and slot are not left to the packets after it
     // After the draw on R: the scatter of written storage records into the scheduler, after this packet's draw. PD2-E4-B2:
     // the wait for the render thread it needs happens with no cache lock held (a catch-up first), never under the lock.
     bool scatter = false;

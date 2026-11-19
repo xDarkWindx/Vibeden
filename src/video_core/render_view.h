@@ -887,12 +887,14 @@ struct SamplesPressure {
     std::size_t bank_slots{};///< query slots before a bank that is not free yet (the drain of PrepareCounter)
 };
 
-/// PD2-E5-B2: what E may still post that reaches the samples counter on R without it ever draining there. Refreshed at
-/// each catch-up (R stopped: the counter's real room); every packet posted after takes its worst case off it: a posted
-/// draw or clear one step and one slot (it may start a slice), a report one packet (a seal when the tail crosses or is
-/// full) and one report, a reset one step (its zeroing). A clear, a report or a reset is posted only with strict room
-/// (more than Margin left of each thing it takes); otherwise false and the caller catches R up and runs it on E.
-/// Conservative: retirements and seals while R plays are not given back until the next refresh.
+/// PD2-E5-B2/B3/B4': what E may still post that reaches the samples counter on R without it ever draining or sealing
+/// there. Refreshed at each catch-up (R stopped: the counter's real room); every packet posted after takes its worst case
+/// off it. A posted draw or clear takes one step and one slot (it may start a slice); a report one packet (a seal when
+/// the tail crosses or is full) and one report; a reset one step (its zeroing). Every kind is posted only with strict
+/// room (more than Margin left of each thing it takes, a draw and a clear also of packets): R's PrepareCounter then
+/// never drains for a full ring and never seals for a full tail, so no draw or clear spends a packet a report reserved.
+/// Otherwise false and the caller catches R up and runs it on E (a draw is lent). Conservative: retirements and seals
+/// while R plays are not given back until the next refresh.
 class SamplesPostBudget {
 public:
     static constexpr std::size_t Margin = 1;
@@ -906,12 +908,11 @@ public:
         valid = false;
     }
     [[nodiscard]] bool TryReserveClear() {
-        if (!valid || room.slices <= Margin || room.bank_slots <= Margin) {
-            return false;
-        }
-        --room.slices;
-        --room.bank_slots;
-        return true;
+        return TryReserveStep();
+    }
+    /// A draw's PrepareCounter on R (PD2-E5-B3/B4'): same room as a clear.
+    [[nodiscard]] bool TryReserveDraw() {
+        return TryReserveStep();
     }
     [[nodiscard]] bool TryReserveQuery() {
         if (!valid || room.packets <= Margin || room.reports <= Margin) {
@@ -922,23 +923,25 @@ public:
         return true;
     }
     [[nodiscard]] bool TryReserveReset() {
-        if (!valid || room.slices <= Margin) {
+        if (!valid || room.packets <= Margin || room.slices <= Margin) {
             return false;
         }
         --room.slices;
         return true;
-    }
-    /// A draw was posted: it is not refused here (E4 posts it anyway), but its slice and slot are taken from what the
-    /// packets after it may use.
-    void OnDrawPosted() {
-        room.slices -= room.slices != 0 ? 1 : 0;
-        room.bank_slots -= room.bank_slots != 0 ? 1 : 0;
     }
     [[nodiscard]] const SamplesPressure& Room() const {
         return room;
     }
 
 private:
+    [[nodiscard]] bool TryReserveStep() {
+        if (!valid || room.packets <= Margin || room.slices <= Margin || room.bank_slots <= Margin) {
+            return false;
+        }
+        --room.slices;
+        --room.bank_slots;
+        return true;
+    }
     SamplesPressure room{};
     bool valid{};
 };

@@ -870,53 +870,89 @@ TEST_CASE("render view PD2-E4e-B1: a table or record is captured only through on
     CHECK(reads == 0);
 }
 
-TEST_CASE("render view PD2-E5-B2: clears, reports and resets are posted only with strict samples room", "[render-view]") {
+TEST_CASE("render view PD2-E5-B2/B3/B4': draws, clears, reports and resets are posted only with strict samples room",
+          "[render-view]") {
     V::SamplesPostBudget budget;
     // Nothing is posted before the first refresh (R caught up).
     CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveDraw());
     CHECK_FALSE(budget.TryReserveQuery());
     CHECK_FALSE(budget.TryReserveReset());
     // Room for two of each: one is posted, the last is kept (strict room, Margin 1).
     budget.Refresh({2, 2, 2, 2});
     CHECK(budget.TryReserveClear());
     CHECK_FALSE(budget.TryReserveClear()); // one step and one slot left: a clear could start the last slice
+    CHECK_FALSE(budget.TryReserveDraw());
     CHECK_FALSE(budget.TryReserveReset()); // the clear took the step the reset needed
     CHECK(budget.TryReserveQuery());
     CHECK_FALSE(budget.TryReserveQuery());
-    // The ring near full (MaxPackets - 1 sealed): a report could seal the last packet and drain.
+    // The ring near full (MaxPackets - 1 sealed): a report could seal the last packet and drain; a draw or clear could
+    // seal (full tail) or drain (PrepareCounter with InFlight == MaxPackets), and a reset could seal on its zeroing.
     budget.Refresh({1, 100, 100, 100});
     CHECK_FALSE(budget.TryReserveQuery());
+    CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveDraw());
+    CHECK_FALSE(budget.TryReserveReset());
+    // One packet more than the margin: all four go.
+    budget.Refresh({2, 100, 100, 100});
     CHECK(budget.TryReserveClear());
+    CHECK(budget.TryReserveDraw());
     CHECK(budget.TryReserveReset());
     // The ring full.
     budget.Refresh({0, 100, 100, 100});
     CHECK_FALSE(budget.TryReserveQuery());
+    CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveDraw());
+    CHECK_FALSE(budget.TryReserveReset());
     // Reports full on the tail.
     budget.Refresh({100, 100, 1, 100});
     CHECK_FALSE(budget.TryReserveQuery());
     CHECK(budget.TryReserveReset());
-    // The tail at its last steps (MaxSlices - 1): neither a clear nor a reset (a zeroing or a seal could drain).
+    CHECK(budget.TryReserveDraw());
+    // The tail at its last steps (MaxSlices - 1): no draw, clear or reset (a zeroing or a seal could drain).
     budget.Refresh({100, 1, 100, 100});
     CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveDraw());
     CHECK_FALSE(budget.TryReserveReset());
     CHECK(budget.TryReserveQuery());
-    // Banks used up (no free bank after the current one): no clear; a reset or report takes no slot.
+    // Banks used up (no free bank after the current one): no draw or clear; a reset or report takes no slot.
     budget.Refresh({100, 100, 100, 0});
     CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveDraw());
     CHECK(budget.TryReserveReset());
     CHECK(budget.TryReserveQuery());
-    // Posted draws take their slice and slot from what follows them, down to the margin.
+    // Each report takes a packet (a seal) as well as a report.
+    budget.Refresh({3, 100, 100, 100});
+    CHECK(budget.TryReserveQuery());
+    CHECK(budget.TryReserveQuery());
+    CHECK_FALSE(budget.TryReserveQuery());
+    CHECK(budget.Room().packets == 1);
+    // One free slot left (== Margin): refused; two: posted.
+    budget.Refresh({100, 100, 100, 1});
+    CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveDraw());
+    budget.Refresh({100, 100, 100, 2});
+    CHECK(budget.TryReserveDraw());
+    // A report, then draws until the tail reaches the margin: the draws are refused before the steps run out, and the
+    // packets the report reserved are never touched (B4': no draw seals).
+    budget.Refresh({100, 4, 100, 100});
+    CHECK(budget.TryReserveQuery());
+    const std::size_t packets_after_report = budget.Room().packets;
+    CHECK(budget.TryReserveDraw());
+    CHECK(budget.TryReserveDraw());
+    CHECK(budget.TryReserveDraw());       // 4 -> 1 steps
+    CHECK_FALSE(budget.TryReserveDraw()); // slices == Margin
+    CHECK(budget.Room().slices == V::SamplesPostBudget::Margin);
+    CHECK(budget.Room().packets == packets_after_report);
+    // A draw takes its slice and slot from what follows it, down to the margin.
     budget.Refresh({100, 3, 100, 3});
-    budget.OnDrawPosted();
+    CHECK(budget.TryReserveDraw());
     CHECK(budget.Room().slices == 2);
     CHECK(budget.Room().bank_slots == 2);
     CHECK(budget.TryReserveClear());
     CHECK(budget.Room().slices == 1);
-    CHECK(budget.Room().bank_slots == 1); // the clear's slot
-    budget.OnDrawPosted();
-    budget.OnDrawPosted(); // never below zero
-    CHECK(budget.Room().slices == 0);
-    CHECK(budget.Room().bank_slots == 0);
+    CHECK(budget.Room().bank_slots == 1);
+    CHECK_FALSE(budget.TryReserveDraw());
     CHECK_FALSE(budget.TryReserveReset());
     // A refresh after R played gives the room back; an invalidation takes it away.
     budget.Refresh({10, 10, 10, 10});
