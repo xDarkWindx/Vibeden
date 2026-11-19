@@ -25,10 +25,11 @@ inline bool FilterMatches(const QString& filter, const QModelIndex& item) {
 
     auto const sluggify = [](const QString& s) {
         QString o(s.normalized(QString::NormalizationForm_D).toLower());
-        return o.replace(QRegularExpression(QStringLiteral("[^a-z\\s]")), QStringLiteral(""));
+        return o.replace(QRegularExpression(QStringLiteral("[^a-z0-9\\s]")), QStringLiteral(""));
     };
 
     const auto norm_filter = sluggify(filter);
+    const auto trimmed_filter = norm_filter.trimmed();
     const auto program_id = item.data(GameListItemPath::ProgramIdRole).toULongLong();
     const QString file_path = sluggify(item.data(GameListItemPath::FullPathRole).toString());
     const QString file_title = sluggify(item.data(GameListItemPath::TitleRole).toString());
@@ -36,7 +37,7 @@ inline bool FilterMatches(const QString& filter, const QModelIndex& item) {
     const QString file_name = sluggify(file_path.mid(file_path.lastIndexOf(QLatin1Char{'/'}) + 1) + QLatin1Char{' '} + file_title);
     return (ContainsAllWords(file_name, norm_filter)
         || ContainsAllWords(file_title, norm_filter))
-        || (file_program_id.size() == 16 && file_program_id.contains(norm_filter));
+        || (program_id != 0 && !trimmed_filter.isEmpty() && file_program_id.contains(trimmed_filter));
 }
 
 } // namespace Yuzu
