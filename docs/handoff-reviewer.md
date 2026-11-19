@@ -8,7 +8,8 @@ Atualizado em 2026-11-19 sobre `cd6245c7`.
 - C3-B3 aberto em `acquire_answer=noted`; as duas outras políticas e o lote mecânico passam (30.8).
 - PD2-E4e-B1 aberto para a captura que atravessa remap (31.2).
 - PD2-E5-B1/B2 abertos para ordenação de relatórios e dreno sob pressão (32.2).
-- Próximo passo: parte 5 em `inbox/reviewer.md`.
+- GPU-AFFINITY e JIT-CLOCK aprovados opt-in (34.5).
+- Próximo passo: planejador lê o lote, retira os pedidos respondidos da caixa e encaminha só os deltas [B].
 
 ## 2. Aguardando validação
 

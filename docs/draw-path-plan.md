@@ -28,7 +28,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 (contagem, clear e relatório de amostras) `bloqueado` (PD2-E5-B1/B2, 32.2)** | 24, 29, 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
-| AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF `entregue` (34.3) e JCLK `entregue` (34.4), sem revisão, `inbox/coder.md` Parte 6 | 34 |
+| AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
 
@@ -468,4 +468,23 @@ Parei por: fim da entrega.
 - **Deixa declarada:** mudar o multiplicador de clock com o jogo rodando chega às leituras inline no próximo `Advance` do `CoreTiming`.
 - **Diagnóstico (leitura, sem mudar `page_table`):** com `use_reactive_flushing`, a página que o buffer cache marca como cacheada perde a permissão de leitura no fastmem (`core/memory.cpp` `RasterizerMarkRegionCached`) e o ponteiro na tabela (`MarkRasterizerCached`); toda leitura do jogo ali vira `MemoryRead` (`arm_dynarmic_64.cpp`, `GuestReadScope`) → `GetPointerImpl` → `HandleRasterizerDownload` → `OnCPURead`, mesmo sem nada escrito pela GPU. Os 6–7 milhões/s do núcleo 0 são o laço de espera lendo uma palavra numa página assim (hipótese sobre qual palavra; o RF do quadro já mediu que desligar `use_reactive_flushing` piora e quebra a imagem).
 
+### 34.5 Parecer do diff de GPU-AFFINITY e JIT-CLOCK sobre `cd6245c7` (revisor, 2026-11-19)
 
+**Veredito:** aprovado. [B] abertos: nenhum. Os dois modos seguem opt-in.
+
+- **[D] AFF-D1** — As máscaras são planejadas para o grupo 0 e reservam um núcleo para GPUBack mesmo
+  quando o split não inicia. A aplicação por thread pode falhar conforme as restrições do processo
+  ou do grupo. `PinCurrentThread` loga a máscara aplicada ou o erro. Confira as linhas por papel e a
+  cauda no Windows com e sem pin antes de considerar promoção.
+- **[D] JCLK-D1** — `CoreTiming::Advance` executa `NoteGuestCounterScale` também em `plain` e
+  `fenced`. A atualização lê `cpu_clock`, consulta `sync_core_speed` quando a escala é normal
+  e grava o atômico a cada passagem. É custo fora do draw, sem medida. A configuração da escala entre
+  dois `Advance` continua sendo o limite declarado em 34.4.
+- **[D] JCLK-D2** — A sonda descartável do JIT em 34.4 verificou o emissor real, incluindo a mutação
+  sem `div`. A suíte versionada cobre o modelo puro. Guardar a sonda permitiria repetir a verificação
+  da ABI e do fallback numa mudança futura do emissor.
+- **Fora do diff:** nenhum bloqueante independente encontrado.
+
+**Rodou:** leitura da topologia e aplicação Win32, da seleção da ABI e escala, do `mul/div` e do
+thunk de fallback de CNTPCT. **Não rodou:** baterias, mutações e sonda já relatadas em 34.3/34.4,
+MSVC real, afinidade no Windows e A/B em jogo.
