@@ -493,6 +493,35 @@
               ],
               "additionalProperties": false,
               "description": "UI layer only: image painted behind the window."
+            },
+            "statusChips": {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "renderer",
+                  "gpu-accuracy",
+                  "dock-mode",
+                  "filter",
+                  "aa",
+                  "volume"
+                ]
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "border": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                  },
+                  "text": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                  }
+                },
+                "minProperties": 1,
+                "additionalProperties": false
+              },
+              "description": "UI layer only: colors of the status bar indicators, by their public IDs."
             }
           },
           "required": [],
@@ -840,6 +869,11 @@
                   {
                     "required": [
                       "background"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "statusChips"
                     ]
                   }
                 ]

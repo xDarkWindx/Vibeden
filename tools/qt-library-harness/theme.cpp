@@ -44,6 +44,7 @@
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/host.h"
 #include "yuzu/theme/image.h"
+#include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/style_apply.h"
 #include "yuzu/theme/theme_host.h"
 #include "yuzu/theme/manifest.h"
@@ -867,6 +868,38 @@ void ExerciseThemeGlass() {
     f.base.window.resize(900, 400);
 }
 
+// 3b item 4: status bar indicators tagged with a public ID take the package's chip colors.
+void ExerciseThemeStatusChips() {
+    ThemeFixture f;
+    f.applier.SetBaseStyleSheet(QStringLiteral("/*base*/"));
+    std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic()))};
+    packages.push_back(ParseOrDie(StyledPackage("chips",
+        {{"statusChips", {{"renderer", {{"border", "#00FF00"}, {"text", "#FF00FF"}}}}}}, nullptr)));
+    f.host->SetPackages(packages);
+    // The window's own indicator keeps its object name (the file QSS selects on it) and gets the tag.
+    QPushButton renderer(QStringLiteral("VULKAN"));
+    renderer.setObjectName(QStringLiteral("TogglableStatusBarButton"));
+    renderer.setProperty(DesktopTheme::StatusChipProperty, "renderer");
+    QPushButton aa(QStringLiteral("NO AA"));
+    aa.setObjectName(QStringLiteral("TogglableStatusBarButton"));
+    aa.setProperty(DesktopTheme::StatusChipProperty, "aa");
+    renderer.resize(80, 30);
+    aa.resize(80, 30);
+    const auto edge = [](QPushButton& b) { return b.grab().toImage().pixelColor(0, 15).name(); };
+
+    CHECK(f.Apply("chips"));
+    renderer.style()->unpolish(&renderer);
+    renderer.style()->polish(&renderer);
+    CHECK(edge(renderer) == QStringLiteral("#00ff00"));
+    CHECK(edge(aa) != QStringLiteral("#00ff00")); // another ID is untouched
+    CHECK(qApp->styleSheet().contains(QStringLiteral("QPushButton[statusChip=\"renderer\"]")) &&
+          !qApp->styleSheet().contains(QStringLiteral("statusChip=\"aa\"")));
+    CHECK(f.Apply("classic"));
+    renderer.style()->unpolish(&renderer);
+    renderer.style()->polish(&renderer);
+    CHECK(edge(renderer) != QStringLiteral("#00ff00") && qApp->styleSheet() == QStringLiteral("/*base*/"));
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -880,4 +913,5 @@ void ExerciseTheme() {
     ExerciseThemeStyle();
     ExerciseThemeWidgetStyle();
     ExerciseThemeGlass();
+    ExerciseThemeStatusChips();
 }

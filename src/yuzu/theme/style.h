@@ -4,9 +4,11 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "yuzu/theme/manifest.h"
 
@@ -51,6 +53,8 @@ struct ResolvedStyle {
     bool font_antialias = true;
     std::optional<Background> background;
     std::optional<Frame> frame;
+    // Status indicator ID -> its colors, already parsed.
+    std::map<std::string, std::pair<std::optional<Rgba>, std::optional<Rgba>>, std::less<>> status_chips;
     std::string font;
     bool dark = false;
 };

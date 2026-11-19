@@ -17,6 +17,7 @@
 #include "yuzu/theme/choice.h"
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
+#include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/style.h"
 
 using namespace DesktopTheme;
@@ -556,6 +557,30 @@ int main() {
     reject(styled("ui", {{"frame", {{"image", "package:a.png"}, {"slice", Json::array({1, 2, 3, 5000})}}}}), "$.ui.style.frame.slice[3]");
     check(std::holds_alternative<Manifest>(parsed_style("library", {{"frame", {{"image", "package:a.png"}, {"slice", Json::array({1, 1, 1, 1})}}}})),
           "a library layer accepts a frame");
+
+    // Status chips (3b item 4)
+    const auto chips = parsed_style("ui", {{"statusChips", {{"renderer", {{"border", "#00FF00"}, {"text", "#FF00FF80"}}},
+                                                           {"aa", {{"text", "#FFFFFF"}}}}}});
+    check(std::holds_alternative<Manifest>(chips), "status chips parse");
+    const auto& chip_style = std::get<Manifest>(chips).ui->style;
+    check(chip_style.status_chips.size() == 2 && chip_style.status_chips.at("renderer").border == "#00FF00" &&
+              !chip_style.status_chips.at("aa").border && DeclaresLook(chip_style),
+          "chip colors and omissions");
+    const auto resolved_chips = ResolveStyle(chip_style, base);
+    check(resolved_chips.status_chips.at("renderer").first == Rgba{0, 255, 0} &&
+              resolved_chips.status_chips.at("renderer").second == Rgba{255, 0, 255, 0x80} &&
+              !resolved_chips.status_chips.at("aa").first,
+          "chip colors resolve with alpha");
+    for (const auto id : StatusChipIds) {
+        check(std::holds_alternative<Manifest>(parsed_style("ui", {{"statusChips", {{std::string(id), {{"text", "#112233"}}}}}})),
+              std::string(id));
+    }
+    reject(styled("ui", {{"statusChips", {{"wifi", {{"text", "#112233"}}}}}}), "$.ui.style.statusChips.wifi");
+    reject(styled("ui", {{"statusChips", {{"aa", Json::object()}}}}), "$.ui.style.statusChips.aa");
+    reject(styled("ui", {{"statusChips", {{"aa", {{"text", "red"}}}}}}), "$.ui.style.statusChips.aa.text");
+    reject(styled("ui", {{"statusChips", {{"aa", {{"glow", "#112233"}}}}}}), "$.ui.style.statusChips.aa.glow");
+    reject(styled("ui", {{"statusChips", Json::array()}}), "$.ui.style.statusChips");
+    reject(styled("library", {{"statusChips", {{"aa", {{"text", "#112233"}}}}}}), "$.library.style.statusChips");
 
     std::cout << checks << " assertions passed\n";
 }

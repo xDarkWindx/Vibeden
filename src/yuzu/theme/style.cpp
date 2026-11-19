@@ -85,7 +85,8 @@ Rgba OnColor(Rgba background, Rgba first, Rgba second) {
 
 bool DeclaresLook(const Style& style) {
     return !style.colors.empty() || style.radius || style.density || !style.font.empty() ||
-           style.widget_style || style.font_antialias || style.background || style.frame;
+           style.widget_style || style.font_antialias || style.background || style.frame ||
+           !style.status_chips.empty();
 }
 
 ResolvedStyle ResolveStyle(const Style& style, const StyleBase& base) {
@@ -104,6 +105,10 @@ ResolvedStyle ResolveStyle(const Style& style, const StyleBase& base) {
     out.font_antialias = style.font_antialias.value_or(true);
     out.background = style.background;
     out.frame = style.frame;
+    for (const auto& [id, chip] : style.status_chips) {
+        out.status_chips[id] = {chip.border ? ParseHex(*chip.border) : std::nullopt,
+                                chip.text ? ParseHex(*chip.text) : std::nullopt};
+    }
     out.font = style.font;
     out.dark = RelativeLuminance(out.surface) < 0.179;
     return out;

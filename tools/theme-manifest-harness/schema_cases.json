@@ -175,5 +175,59 @@
         }
       }
     }
+  },
+  {
+    "name": "status chips",
+    "valid": true,
+    "styles": {
+      "ui": {
+        "statusChips": {
+          "renderer": {
+            "border": "#00ff00",
+            "text": "#ff00ff80"
+          },
+          "aa": {
+            "text": "#ffffff"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "status chip unknown id",
+    "valid": false,
+    "styles": {
+      "ui": {
+        "statusChips": {
+          "wifi": {
+            "border": "#00ff00"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "status chip empty",
+    "valid": false,
+    "styles": {
+      "ui": {
+        "statusChips": {
+          "renderer": {}
+        }
+      }
+    }
+  },
+  {
+    "name": "status chip in library",
+    "valid": false,
+    "styles": {
+      "library": {
+        "statusChips": {
+          "renderer": {
+            "border": "#00ff00"
+          }
+        }
+      }
+    }
   }
 ]

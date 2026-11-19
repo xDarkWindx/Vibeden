@@ -16,6 +16,7 @@
 
 #include "common/logging.h"
 #include "yuzu/theme/image.h"
+#include "yuzu/theme/status_chips.h"
 
 namespace DesktopTheme {
 namespace {
@@ -234,6 +235,18 @@ QString StyleApplier::MakeStyleSheet(const ResolvedStyle& s,
                  .arg(Css(s.text))
                  .arg(Css(s.accent))
                  .arg(Css(OnColor(s.accent, s.text, s.surface)));
+    for (const auto& [id, colors] : s.status_chips) {
+        // Chips are tagged by a dynamic property, so the existing object names stay as they are.
+        QString rule;
+        if (colors.first) {
+            rule += QStringLiteral(" border: 1px solid %1;").arg(Css(*colors.first));
+        }
+        if (colors.second) {
+            rule += QStringLiteral(" color: %1;").arg(Css(*colors.second));
+        }
+        sheet += QStringLiteral("QPushButton[%1=\"%2\"] {%3 }\n")
+                     .arg(QLatin1String(StatusChipProperty), QString::fromStdString(id), rule);
+    }
     if (s.frame && frame_file) {
         // The Qt stylesheet engine does the nine-slice cut: border-image with the four distances.
         const auto& cut = s.frame->slice;

@@ -59,6 +59,12 @@ struct Frame {
     std::array<int, 4> slice{};
 };
 
+// Colors of one status bar indicator; an omitted color leaves the application's own.
+struct StatusChip {
+    std::optional<std::string> border;
+    std::optional<std::string> text;
+};
+
 struct Style {
     std::map<std::string, std::string, std::less<>> colors;
     std::map<std::string, std::string, std::less<>> icons;
@@ -70,6 +76,7 @@ struct Style {
     std::optional<bool> font_antialias;
     std::optional<Background> background; // UI layer only
     std::optional<Frame> frame;
+    std::map<std::string, StatusChip, std::less<>> status_chips; // UI layer only
 };
 
 // Image node sources are a closed vocabulary: "cover", "screenshot" and "icon" name the entry media chain,

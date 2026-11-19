@@ -9,6 +9,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "yuzu/theme/status_chips.h"
+
 namespace DesktopTheme {
 namespace {
 
@@ -290,7 +292,7 @@ Style ReadStyle(const Json& object, const std::string& path, bool library) {
                                        "textMuted", "scrim", "radius", "font", "density", "icons",
                                        "frame"};
     if (!library) {
-        keys.insert(keys.end(), {"widgetStyle", "fontAntialias", "background"});
+        keys.insert(keys.end(), {"widgetStyle", "fontAntialias", "background", "statusChips"});
     }
     Require(object.is_object(), path, "Expected an object");
     for (const auto& [key, _] : object.items()) {
@@ -331,6 +333,32 @@ Style ReadStyle(const Json& object, const std::string& path, bool library) {
             result.slice[i] = value.get<int>();
         }
         style.frame = std::move(result);
+    }
+    if (const auto chips = object.find("statusChips"); chips != object.end()) {
+        const auto where = path + ".statusChips";
+        Require(chips->is_object(), where, "Expected an object");
+        const auto hex = [](char c) {
+            return std::string_view("0123456789abcdefABCDEF").find(c) != std::string_view::npos;
+        };
+        for (const auto& [id, value] : chips->items()) {
+            const auto chip_path = where + "." + id;
+            Require(std::ranges::find(StatusChipIds, std::string_view(id)) != StatusChipIds.end(),
+                    chip_path, "Unknown status indicator ID");
+            CheckKeys(value, {"border", "text"}, chip_path);
+            StatusChip chip;
+            for (const char* key : {"border", "text"}) {
+                if (!value.contains(key)) {
+                    continue;
+                }
+                const auto color = String(value, key, chip_path);
+                Require((color.size() == 7 || color.size() == 9) && color.front() == '#' &&
+                            std::ranges::all_of(std::string_view(color).substr(1), hex),
+                        chip_path + "." + key, "Invalid hexadecimal color");
+                (std::string_view(key) == "border" ? chip.border : chip.text) = color;
+            }
+            Require(chip.border || chip.text, chip_path, "Expected a border or a text color");
+            style.status_chips.emplace(id, std::move(chip));
+        }
     }
     if (const auto background = object.find("background"); background != object.end()) {
         const auto where = path + ".background";
