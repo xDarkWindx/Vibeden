@@ -369,6 +369,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/yuzu/theme/manifest.cpp`, `src/yuzu/theme/manifest.h` | Leitor tipado de manifestos e resolução dos layouts por variante e largura. |
 | `src/yuzu/theme/style.cpp`, `src/yuzu/theme/style.h` | Resolução do estilo (papéis, derivados, luminância, contraste), sem Qt. |
 | `src/yuzu/theme/style_apply.cpp`, `src/yuzu/theme/style_apply.h` | Aplica o estilo resolvido: paleta, QSS gerado, estilo de widgets, fonte, fundo da janela e moldura. |
+| `src/yuzu/theme/controller_router.cpp`, `src/yuzu/theme/controller_router.h`, `src/yuzu/theme/pad.h` | Botões do controle encaminhados ao widget focado, com repetição e regiões de foco (L e R). |
 | `src/yuzu/theme/path_util.h` | Caminhos de recurso construídos e lidos como UTF-8 (nunca `path::string()`). |
 | `src/yuzu/theme/status_chips.h` | IDs públicos dos indicadores da barra de status e a propriedade que os marca. |
 | `src/yuzu/theme/package.cpp`, `src/yuzu/theme/package.h` | Descoberta de pacotes externos em `themes/`, colisões de ID e validação de recursos locais. |
