@@ -5,7 +5,8 @@ Atualizado em 2026-11-19 sobre `cd6245c7`.
 ## 1. Agora
 
 - PD2-E4-B8 fechado (29.21).
-- Próximo passo: parte 2 em `inbox/reviewer.md`.
+- C3-B3 aberto em `acquire_answer=noted`; as duas outras políticas e o lote mecânico passam (30.8).
+- Próximo passo: parte 3 em `inbox/reviewer.md`.
 
 ## 2. Aguardando validação
 

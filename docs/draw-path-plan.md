@@ -26,8 +26,8 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
 | PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `entregue` (31.1, sem revisão do diff); E5 (`CatchUpRender`/pacotes não-draw) `entregue` em parte (32.1: contagem, `Clear` e relatório de amostras; `WaitForIdle` e fences coalescidas síncronos), sem revisão do diff** | 24, 29, 31, 32 |
-| C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); virada dos 3 padrões no `dev` em `inbox/coder.md` (Parte 1) | 27.1, 30–30.7 |
-| CLH | conserto do `command-list-harness` no `dev` | `desenho fechado` (33); `inbox/coder.md` Parte 2 | 33 |
+| C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
+| CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF `entregue` (34.3) e JCLK `entregue` (34.4), sem revisão, `inbox/coder.md` Parte 6 | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
@@ -267,6 +267,39 @@ Cinco partidas no mesmo build (`71204fc`, Zelda na sacada, `EDEN_BACK_THREAD_STA
 - **`front_publish=back-idle` (`224731`, 50..70 s, sd 9,8%):** 21,28 FPS, **47,0 / 45,8 / 54,7 ms (−4,8 ms média / −5,7 ms med)**; `back_idle` agiu 16k–18k/s, cortando a pausa média da trás ociosa de 27,5 → 10,8 µs (sono 4% → 1%). Ressalva: janela automática ainda assentava (−19%, 678 quadros); 58..74 s fechou 22,2 FPS (`1% low` 11,4 FPS, 65,4k draws/s).
 - **Decisão (Parte 1 em `inbox/coder.md`, classe mecânica):** virar os 3 padrões no `dev` (`front_publish=back-idle`, `acquire_answer=noted`, `native_acquire_fences=quiet`), mantendo `batch`, `drain` e `force` selecionáveis; atualizar `docs/env-switches.md` e `policy-harness` (`scenarios.py`). Antes do `main` permanecem devidos: revisão de `acquire_answer` (30.6), `acquire_answer=verify` no FE, conferência de imagem/FE/DK para `quiet` e A/B assentado de `back-idle`.
 - **Estado (POL-FLIP, codador, 2026-11-19):** virados em `policy_registry.h` (`native_acquire_fences` 1→2, `acquire_answer` 0→1, `front_publish` 0→1); `force`, `drain` e `batch` continuam selecionáveis e o log diz a origem `default`. Testes e mutantes de `policy-harness` ajustados; `scenarios.py` não nomeia essas políticas e não mudou. Nenhuma lógica de política mudou.
+
+### 30.8 Parecer da tabela publicada, front_publish e POL-FLIP sobre `cd6245c7` (revisor, 2026-11-19)
+
+**Veredito:** bloqueado. [B] aberto: C3-B3. `front_publish`, `quiet`, `MacroEnd` e CLH-FIX aprovados
+para `dev`. C3-B3 bloqueia a promoção de `noted` como padrão.
+
+- **[B] C3-B3** — A resposta da tabela pode liberar um acquire de outra página durante um remapeamento.
+  `DecideWithoutDrain` (`engines/puller.cpp`) lê a geração antes de traduzir e segue sem confirmar a
+  tradução. `Decide` (`engines/acquire_answer.h`) só consulta a geração no ramo dos releases anotados.
+  Enquanto `MemoryManager::Map` troca A por B, a frente pode traduzir para A, usar o valor publicado de A
+  e prosseguir mesmo que B nunca tenha recebido aquele release. A sonda com os tipos de produção retornou
+  `MetByPublished` com a geração em alteração e `Drain` ao consultar a página nova. Fecha quando a
+  decisão rápida exige uma tradução estável e o teste cobre tanto alteração já aberta quanto troca
+  entre a tradução e a aceitação. `drain` é a opção exata enquanto o delta está aberto.
+- **[D] C3-D2** — Em `PublishedWords`, a carga com acquire garante a posição da publicação observada ou
+  de uma posterior na mesma célula. A segunda continua sendo um limite seguro para esperar, mas o produtor
+  pode vir de uma colisão posterior e distorcer a atribuição dos contadores. Se a atribuição passar a
+  decidir política, capture produtor e valor juntos ou descarte amostras inconsistentes.
+- **[D] C3-D3** — O descarte de publicação desalinhada preserva entradas anteriores que o write sobrepõe.
+  A sonda manteve `0xffffffff` na tabela depois da chamada de publicação de zero em `A+1`. A escrita usa
+  `memcpy` do endereço de relatório em `QueryCacheBase::FinishCounterReport`. É um caso da hipótese de
+  palavra monotônica de 30.6, sem ocorrência em jogo demonstrada. Alternativa: esquecer cada palavra
+  sobreposta quando não se conhece seu novo valor.
+- **[D] C3-D4** — O teste concorrente de `front_publish` exige ao menos uma publicação por ociosidade sem
+  ordenar o início de E e da frente. A falha intermitente registrada na rodada de E4e pode ser essa asserção
+  (hipótese). Sincronizar o ponto ocioso num caso dirigido permitiria validar a dica independentemente do estresse.
+- **Fora do diff:** em `MacroEnd` o ponteiro guardado já é de `EngineInterface` e a execução retorna as duas
+  palavras reservadas. Em CLH-FIX, a extração e os fakes acompanham as novas entradas e o protocolo do split.
+  Para `main`, seguem as rodadas de 30.7, incluindo FE em `verify`, imagem com `quiet`, e A/B assentado.
+
+**Rodou:** uma sonda C++20/O2 com a tabela e a decisão de produção, cobrindo três estados da tradução
+e uma sobreposição desalinhada. Leitura dos produtores, do protocolo de publicação, da virada e dos dois
+itens mecânicos. **Não rodou:** baterias e mutantes já relatados, MSVC real e jogo.
 
 ## 31. PD-2 E4e: tabelas de handle postadas em `render_thread=on` — desenho fechado (planejador, 2026-11-19; sobre `71204fc`)
 
