@@ -401,10 +401,19 @@ inline constexpr std::array<Machine::Mode, 3> kAcquireAnswerModes{{
      "experiment: as drain, and what noted would answer is checked against the drained word; late, unlanded and wrong "
      "answers are counted and logged"},
 }};
+// video_core/ring_publish.h: when the split's front publishes its ring words to the back. "batch" (the exact former
+// behaviour) every publish_every words (8 after a drain, up to 256) and at the explicit publishes; "back-idle" also once
+// 8 words are held while the back waits at the last published position (the references' rule, xLichx build-341
+// 9c9a1dfa and xFritchx c36d853). Only when to publish moves; what is published and the wake-up protocol do not. The
+// modes keep their indices (batch 0, back-idle 1). Read once by the split at a start. No alias.
+inline constexpr std::array<Machine::Mode, 2> kFrontPublishModes{{
+    {"batch", "compat", ""},
+    {"back-idle", "experimental", "experiment: publish once 8 words are held while the back waits for them; A/B against batch owed"},
+}};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 31> kEntries{{
+inline constexpr std::array<Machine::Entry, 32> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -450,6 +459,7 @@ inline constexpr std::array<Machine::Entry, 31> kEntries{{
     {"buffer_commands", kBufferCommandsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"render_thread", kRenderThreadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"acquire_answer", kAcquireAnswerModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"front_publish", kFrontPublishModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -476,6 +486,9 @@ enum class DiagSkip : std::uint8_t { Off = 0, DrawCalls = 1, Draws = 2, DrawsDis
 
 /// Projection of gpu_list_reads, in the order of its modes (docs/gpu-produced-data-plan.md 15.59).
 enum class GpuListReads : std::uint8_t { Entry = 0, Cut = 1, Verify = 2, Auto = 3 };
+
+/// Projection of front_publish, in the order of its modes (video_core/ring_publish.h Mode takes the same values).
+enum class FrontPublish : std::uint8_t { Batch = 0, BackIdle = 1 };
 
 /// Projection of acquire_answer, in the order of its modes (video_core/engines/acquire_answer.h Mode takes the same values).
 enum class AcquireAnswer : std::uint8_t { Drain = 0, Noted = 1, Verify = 2 };
@@ -535,6 +548,8 @@ struct Snapshot {
     RenderThread render_thread;
     /// acquire_answer (docs/draw-path-plan.md 27, C-3 relaxed): the mode index, 0 drain, 1 noted, 2 verify.
     AcquireAnswer acquire_answer;
+    /// front_publish (video_core/ring_publish.h): the mode index, 0 batch, 1 back-idle.
+    FrontPublish front_publish;
 };
 
 template <class Reader>
@@ -616,12 +631,13 @@ Snapshot Resolve(Reader&& reader) {
     const AcquireAnswer acquire_answer = resolution.selected[30].mode == 1   ? AcquireAnswer::Noted
                                          : resolution.selected[30].mode == 2 ? AcquireAnswer::Verify
                                                                              : AcquireAnswer::Drain;
+    const FrontPublish front_publish = resolution.selected[31].mode == 1 ? FrontPublish::BackIdle : FrontPublish::Batch;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
             ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
-            macro_on_back, buffer_commands, render_thread, acquire_answer};
+            macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

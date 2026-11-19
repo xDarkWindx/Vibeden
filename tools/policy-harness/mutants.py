@@ -274,6 +274,11 @@ MUTATIONS = [
     ("rth-projection-reads-buffer-commands", REGISTRY, r'resolution\.selected\[29\]\.mode == 1   \? RenderThread::Lent', 'resolution.selected[28].mode == 1   ? RenderThread::Lent'),
     ("rth-lent-classified-compat", REGISTRY, r'\{"lent", "experimental",', '{"lent", "compat",'),
     ("rth-verify-note-missing", REGISTRY, r'"experiment: as lent, and the owner checks of the hand-off run; violations are counted "\n\s*"and logged"', '""'),
+    # front_publish (video_core/ring_publish.h), the registry entry and the projection.
+    ("fpu-default-back-idle", REGISTRY, r'kFrontPublishModes, 0,', 'kFrontPublishModes, 1,'),
+    ("fpu-projection-reads-acquire-answer", REGISTRY, r'resolution\.selected\[31\]\.mode == 1 \? FrontPublish::BackIdle', 'resolution.selected[30].mode == 1 ? FrontPublish::BackIdle'),
+    ("fpu-back-idle-classified-compat", REGISTRY, r'\{"back-idle", "experimental",', '{"back-idle", "compat",'),
+    ("fpu-note-missing", REGISTRY, r'"experiment: publish once 8 words are held while the back waits for them; A/B against batch owed"', '""'),
     # acquire_answer (docs/draw-path-plan.md 27, C-3 relaxed), the registry entry and the projection.
     ("aan-default-noted", REGISTRY, r'kAcquireAnswerModes, 0,', 'kAcquireAnswerModes, 1,'),
     ("aan-projection-verify-as-noted", REGISTRY, r'resolution\.selected\[30\]\.mode == 2 \? AcquireAnswer::Verify', 'resolution.selected[30].mode == 2 ? AcquireAnswer::Noted'),

@@ -68,7 +68,10 @@ const std::string held_answer_text =
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (drain) is the last on every line.
-const std::string acquire_answer_default = ", acquire_answer=drain (origin: default; compat; boundary: process)";
+// The thirty-second (video_core/ring_publish.h, front_publish) at its default (batch) is the last on every line.
+const std::string front_publish_default = ", front_publish=batch (origin: default; compat; boundary: process)";
+const std::string acquire_answer_default =
+    ", acquire_answer=drain (origin: default; compat; boundary: process)" + front_publish_default;
 // The thirtieth (docs/draw-path-plan.md 29, PD-2 E2, render_thread) at its default (off) comes before it.
 const std::string render_thread_default =
     ", render_thread=off (origin: default; compat; boundary: process)" + acquire_answer_default;
@@ -1334,7 +1337,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 31);
+    CHECK(P::kEntries.size() == 32);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2112,21 +2115,22 @@ TEST_CASE("policy acquire_answer: drain by default, noted and verify selectable,
         CHECK(s.resolution.selected[30].mode == 1);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(before + ", acquire_answer=noted (origin: EDEN_POLICY; " + noted_text));
+        CHECK(lines[0].text.ends_with(before + ", acquire_answer=noted (origin: EDEN_POLICY; " + noted_text +
+                                      front_publish_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "acquire_answer=verify"}});
         CHECK(s.acquire_answer == P::AcquireAnswer::Verify);
         CHECK(s.resolution.selected[30].mode == 2);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(before + ", acquire_answer=verify (origin: EDEN_POLICY; " +
-                                                             verify_text));
+                                                             verify_text + front_publish_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "acquire_answer=drain"}});
         CHECK(s.acquire_answer == P::AcquireAnswer::Drain);
         CHECK(s.resolution.selected[30].origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            before + ", acquire_answer=drain (origin: EDEN_POLICY; compat; boundary: process)"));
+            before + ", acquire_answer=drain (origin: EDEN_POLICY; compat; boundary: process)" + front_publish_default));
     }
     // Another entry's mode does not move this one, nor this one another; the old name stays an unknown policy.
     CHECK(Resolve({{"EDEN_POLICY", "render_thread=lent"}}).acquire_answer == P::AcquireAnswer::Drain);
@@ -2158,6 +2162,55 @@ TEST_CASE("policy acquire_answer: drain by default, noted and verify selectable,
     CHECK(P::kEntries[30].default_mode == 0);
     CHECK(P::kEntries[30].alias.empty());
     CHECK(P::kEntries[30].parse_alias == nullptr);
+}
+
+TEST_CASE("policy front_publish: batch by default, back-idle selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // video_core/ring_publish.h: batch is the former behaviour; back-idle also publishes 8 words to a back that waits.
+    CHECK(Resolve().front_publish == P::FrontPublish::Batch);
+    CHECK(Resolve().resolution.selected[31].origin == M::Origin::Default);
+    CHECK(Resolve().resolution.selected[31].mode == 0);
+    const std::string idle_text = "experimental: experiment: publish once 8 words are held while the back waits for "
+                                  "them; A/B against batch owed; boundary: process)";
+    const std::string before = ", acquire_answer=drain (origin: default; compat; boundary: process)";
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "front_publish=back-idle"}});
+        CHECK(s.front_publish == P::FrontPublish::BackIdle);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[31].origin == M::Origin::Policy);
+        CHECK(s.resolution.selected[31].mode == 1);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(before + ", front_publish=back-idle (origin: EDEN_POLICY; " + idle_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "front_publish=batch"}});
+        CHECK(s.front_publish == P::FrontPublish::Batch);
+        CHECK(s.resolution.selected[31].origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            before + ", front_publish=batch (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    // Another entry's mode does not move this one, nor this one another.
+    CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=noted"}}).front_publish == P::FrontPublish::Batch);
+    CHECK(Resolve({{"EDEN_POLICY", "front_publish=back-idle"}}).acquire_answer == P::AcquireAnswer::Drain);
+    for (const char* raw : {"front_publish=Back-idle", "front_publish=", "front_publish=idle", "front_publish=1",
+                            "front_publish=batch,front_publish=back-idle"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        // An invalid value keeps the default (batch), with an error.
+        CHECK(s.front_publish == P::FrontPublish::Batch);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[31].name == "front_publish");
+    CHECK(P::kEntries[31].modes.size() == 2);
+    CHECK(P::kEntries[31].modes[0].name == "batch");
+    CHECK(P::kEntries[31].modes[1].name == "back-idle");
+    CHECK(P::kEntries[31].modes[0].classification == "compat");
+    CHECK(P::kEntries[31].modes[1].classification == "experimental");
+    CHECK(P::kEntries[31].default_mode == 0);
+    CHECK(P::kEntries[31].alias.empty());
+    CHECK(P::kEntries[31].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
