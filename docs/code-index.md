@@ -359,6 +359,13 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | Arquivo | O que é |
 | --- | --- |
 | `src/yuzu/game/game_list_projection.cpp`, `src/yuzu/game/game_list_projection.h` | Projeção plana da biblioteca Qt. |
+| `src/yuzu/theme/commands.cpp`, `src/yuzu/theme/commands.h` | Registro fechado dos IDs de comando do formato para `QAction` (ligada uma vez; sem operação vira espaço desabilitado). |
+| `src/yuzu/theme/host.cpp`, `src/yuzu/theme/host.h` | `BuildHost`: árvore oculta de uma camada, com espaços para a lista, a coleção e a busca. |
+| `src/yuzu/theme/theme_host.cpp`, `src/yuzu/theme/theme_host.h` | Troca atômica das composições em volta do mesmo `GameList`; ícones só pelo mapa validado. |
+| `src/yuzu/theme/choice.cpp`, `src/yuzu/theme/choice.h` | Preferência de aparência versionada (`appearance_choice`). |
+| `src/yuzu/theme/catalog.cpp`, `src/yuzu/theme/catalog.h` | Catálogo: Clássico embutido, pacotes externos e variante pelo modo da lista. |
+| `src/yuzu/theme/image.cpp`, `src/yuzu/theme/image.h` | Leitura de imagem de pacote com o decodificador fixado pela extensão. |
+| `src/yuzu/theme/themes.qrc` | Recurso Qt do pacote embutido `classic` (`packages/classic/theme.json`). |
 | `src/yuzu/theme/manifest.cpp`, `src/yuzu/theme/manifest.h` | Leitor tipado de manifestos e resolução dos layouts por variante e largura. |
 | `src/yuzu/theme/package.cpp`, `src/yuzu/theme/package.h` | Descoberta de pacotes externos em `themes/`, colisões de ID e validação de recursos locais. |
 | `src/qt_common/game_list/library_metadata.cpp`, `src/qt_common/game_list/library_metadata.h` | Resolução de nomes, caminho de boot e metadados locais (`vibeden-game.json` e por ID) do catálogo. |
@@ -369,7 +376,7 @@ Comandos e cobertura em `tools/README.md`.
 
 | Ferramenta | O que é | Arquivos |
 | --- | --- | --- |
-| `qt-library-harness` | Biblioteca Qt e Propriedades. | `tools/qt-library-harness/library.cpp`, `tools/qt-library-harness/properties.cpp`, `tools/qt-library-harness/run.sh` |
+| `qt-library-harness` | Biblioteca Qt e Propriedades. | `tools/qt-library-harness/library.cpp`, `tools/qt-library-harness/properties.cpp`, `tools/qt-library-harness/theme.cpp`, `tools/qt-library-harness/run.sh` |
 | `theme-manifest-harness` | Leitor, resolução de variantes/larguras e descoberta de pacotes de tema sem Qt. | `tools/theme-manifest-harness/manifest.cpp`, `tools/theme-manifest-harness/run.sh` |
 | `windows` | build, deploy, rodadas e logs no Windows do usuário (`vibeden.ps1`, perfis do `vibeden.local.psd1`; `tools/windows/README.md`) | `tools/windows/vibeden.local.example.psd1` |
 | `nx2-audio-harness` | — | `tools/nx2-audio-harness/fakes/audio_core/audio_core.h`, `tools/nx2-audio-harness/fakes/audio_core/sink/sink.h`, `tools/nx2-audio-harness/fakes/audio_core/sink/sink_stream.h`, `tools/nx2-audio-harness/fakes/common/logging.h`, `tools/nx2-audio-harness/fakes/common/string_util.h`, `tools/nx2-audio-harness/fakes/core/core.h`, `tools/nx2-audio-harness/fakes/core/core_timing.h`, `tools/nx2-audio-harness/fakes/core/hle/kernel/k_event.h`, `tools/nx2-audio-harness/fakes/core/hle/service/audio/errors.h`, `tools/nx2-audio-harness/fakes/core/hle/service/ipc_helpers.h`, `tools/nx2-audio-harness/fakes/core/hle/service/kernel_helpers.h`, `tools/nx2-audio-harness/fakes/core/hle/service/service.h`, `tools/nx2-audio-harness/fakes/core/memory.h`, `tools/nx2-audio-harness/fakes/fmt/ranges.h` |
