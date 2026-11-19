@@ -19,6 +19,7 @@
 #include <QDir>
 #include <QImage>
 #include <QLabel>
+#include <QPointer>
 #include <QTemporaryDir>
 #include <QLineEdit>
 #include <QShortcut>
@@ -405,8 +406,8 @@ void ExerciseThemeSwap() {
     // Classic reproduces the current window: the list sits directly in a host slot.
     CHECK(list->parentWidget() == f.host->HostWidget() && f.Buttons().isEmpty());
 
-    auto* search = list->SearchPart();
-    auto* edit = list->findChild<QLineEdit*>();
+    QPointer<QWidget> search = list->SearchPart();
+    QPointer<QLineEdit> edit = list->findChild<QLineEdit*>();
     edit->setText(QStringLiteral("sam"));
     const auto selected_id = [&] {
         auto* grid = list->findChild<GameGrid*>();
@@ -435,9 +436,10 @@ void ExerciseThemeSwap() {
 
     // A layout without a search node hides the field; it survives, with its text, into the next layout.
     CHECK(f.Apply("nosearch"));
+    CHECK(search && edit); // a dangling field would be a crash, so assert it is alive first
     CHECK(!search->isVisible() && edit->text() == QStringLiteral("sam"));
     CHECK(f.Apply("lateral"));
-    CHECK(search->isVisible() && edit->text() == QStringLiteral("sam"));
+    CHECK(search && edit && search->isVisible() && edit->text() == QStringLiteral("sam"));
 
     // One run per trigger, whatever the control: button, menu item, and the action itself.
     f.Buttons()[0]->menu()->actions()[0]->trigger();
