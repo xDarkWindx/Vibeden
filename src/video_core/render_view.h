@@ -836,7 +836,15 @@ enum class CatchUpSite : std::uint8_t {
 
 /// E5 (step 4b): what a posted packet plays on R. Every kind shares the ring, the numbering and the view update of draws;
 /// R plays them in the order E posted them.
-enum class PacketKind : std::uint8_t { Draw, Clear };
+enum class PacketKind : std::uint8_t { Draw, Clear, Query };
+
+/// E5: whether E posts a counter report to R instead of catching R up. Only the samples counter: its streamer takes no
+/// buffer cache lock and publishes no word for the split's front (the Payload streamer publishes acquire answers from E's
+/// producer scope, a single-writer table; the transform feedback streamers reach the buffer cache). A fence report only
+/// when fences are not delayed: a delayed one signals a real fence, whose commit takes the buffer cache's mutex.
+[[nodiscard]] constexpr bool PostsQuery(bool samples_counter, bool is_fence, bool fences_delayed) {
+    return samples_counter && !(is_fence && fences_delayed);
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Statistics (render_thread=verify).
@@ -871,6 +879,7 @@ struct CheckSnapshot {
     std::uint64_t front_catch_ups{};     ///< the split's front waited for R at a rasterizer entry (R still playing)
     std::array<std::uint64_t, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sites{}; ///< E5: E waited for R, by entry
     std::uint64_t posted_clears{};       ///< E5: clears posted
+    std::uint64_t posted_queries{};      ///< E5: counter reports posted
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
@@ -884,7 +893,7 @@ struct CheckCounters {
         front_catch_ups{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> lends{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sites{};
-    std::atomic<std::uint64_t> posted_clears{};
+    std::atomic<std::uint64_t> posted_clears{}, posted_queries{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
         counter.fetch_add(value, std::memory_order_relaxed);
@@ -922,6 +931,7 @@ struct CheckCounters {
             s.catch_up_sites[i] = take(catch_up_sites[i]);
         }
         s.posted_clears = take(posted_clears);
+        s.posted_queries = take(posted_queries);
         return s;
     }
 };
@@ -960,7 +970,8 @@ inline CheckCounters checks;
         return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
     };
     std::string line = "; posting (E4): draws posted " + per_second(c.posted) + ", clears posted " +
-                       per_second(c.posted_clears) + ", lent by reason:";
+                       per_second(c.posted_clears) + ", counter reports posted " + per_second(c.posted_queries) +
+                       ", lent by reason:";
     bool any = false;
     for (std::size_t i = 0; i < c.lends.size(); ++i) {
         if (c.lends[i] != 0) {

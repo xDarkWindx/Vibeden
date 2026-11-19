@@ -483,6 +483,13 @@ struct RasterizerVulkan::PostedSlot {
     /// docs/draw-path-plan.md 32 (PD-2 E5): what R plays; a draw unless E posted an entry outside draws.
     VideoCommon::RenderView::PacketKind kind{VideoCommon::RenderView::PacketKind::Draw};
     u32 layer_count{}; ///< Clear
+    struct QueryArgs {
+        DAddr address{};
+        VideoCommon::QueryType type{};
+        VideoCommon::QueryPropertiesFlags flags{};
+        u32 payload{};
+        u32 subreport{};
+    } query{};           ///< Query: the report, its address translated by E
 };
 
 struct RasterizerVulkan::PostedDraws {
@@ -1632,6 +1639,10 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
         ClearOn(engine, slot.layer_count);
         break;
     }
+    case RV::PacketKind::Query:
+        query_cache.CounterReportAt(slot.query.address, slot.query.type, slot.query.flags, slot.query.payload,
+                                    slot.query.subreport);
+        break;
     case RV::PacketKind::Draw:
         break;
     }
@@ -1648,6 +1659,28 @@ bool RasterizerVulkan::TryPostClear(u32 layer_count) {
     slot->layer_count = layer_count;
     EndPostedPacket(*slot);
     VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.posted_clears, 1);
+    return true;
+}
+
+bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType type,
+                                    VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
+    namespace RV = VideoCommon::RenderView;
+    // The fence manager delays a fence with this setting (its SignalFence* read the same one).
+    const bool fences_delayed = Settings::IsGPUFenceBehaviorDefault()
+                                    ? Settings::IsGPULevelHigh()
+                                    : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
+    if (!RV::PostsQuery(type == VideoCommon::QueryType::ZPassPixelCount64,
+                        True(flags & VideoCommon::QueryPropertiesFlags::IsAFence), fences_delayed)) {
+        return false;
+    }
+    PostedSlot* const slot = BeginPostedPacket();
+    if (slot == nullptr) {
+        return false;
+    }
+    slot->kind = RV::PacketKind::Query;
+    slot->query = {device_addr, type, flags, payload, subreport};
+    EndPostedPacket(*slot);
+    RV::CheckCounters::Add(RV::checks.posted_queries, 1);
     return true;
 }
 
@@ -2424,12 +2457,23 @@ void RasterizerVulkan::ResetCounter(VideoCommon::QueryType type) {
 
 void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
                              VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
+    if (render_thread_on) {
+        // docs/draw-path-plan.md 32 (PD-2 E5): E translates (R reads no page table); an address with no translation is
+        // dropped, as CounterReport drops it.
+        if (const auto device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
+            device_addr && TryPostQuery(*device_addr, type, flags, payload, subreport)) {
+            return;
+        }
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
     query_cache.CounterReport(gpu_addr, type, flags, payload, subreport);
 }
 
 bool RasterizerVulkan::QueryAtDevice(DAddr device_addr, VideoCommon::QueryType type,
                                      VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
+    if (render_thread_on && TryPostQuery(device_addr, type, flags, payload, subreport)) {
+        return true;
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
     query_cache.CounterReportAt(device_addr, type, flags, payload, subreport);
     return true;

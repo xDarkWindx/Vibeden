@@ -257,10 +257,13 @@ private:
     /// null when E cannot post here (not E, no view engine); then EndPostedPacket fills the view update and posts it.
     PostedSlot* BeginPostedPacket();
     void EndPostedPacket(PostedSlot& slot);
-    /// E5, R: plays a clear from its slot, in stream order, with the draws' cap and submission rules.
+    /// E5, R: plays a clear or a counter report from its slot, in stream order, with the draws' cap and submission rules.
     void PlayOutsideDraw(PostedSlot& slot);
     /// E5, E: posts a clear (render_thread=on); false: the caller catches R up and clears.
     bool TryPostClear(u32 layer_count);
+    /// E5, E: posts a counter report when render_view.h PostsQuery allows it; false: the caller catches R up.
+    bool TryPostQuery(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
+                      u32 payload, u32 subreport);
     /// The body of Clear on `engine` (E caught up, or R playing a posted clear).
     void ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_count);
     /// E4d, E: the stream-write guard (render_pages.h), called by the memory manager before each write.

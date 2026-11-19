@@ -89,8 +89,12 @@ MUTATIONS = {
     "sites-line-wrong-name": ("CatchUpSiteName(static_cast<CatchUpSite>(i)) + \" \" +", "CatchUpSiteName(CatchUpSite::Other) + \" \" +"),
     "sites-line-no-none": ("    if (!any) {\n        line += \" none\";\n    }\n    line += \"; stream writes:",
                            "    line += \"; stream writes:"),
-    # E5 step 4b: the posted packets on the line.
+    # E5 step 4b: which counter reports are posted, and the posted packets on the line.
+    "posts-query-any-counter": ("return samples_counter && !(is_fence && fences_delayed);", "return (void(samples_counter), !(is_fence && fences_delayed));"),
+    "posts-query-delayed-fence": ("return samples_counter && !(is_fence && fences_delayed);", "return (void(is_fence), void(fences_delayed), samples_counter);"),
+    "posts-query-no-fence": ("return samples_counter && !(is_fence && fences_delayed);", "return (void(fences_delayed), samples_counter && !is_fence);"),
     "posted-clears-not-taken": ("s.posted_clears = take(posted_clears);", "s.posted_clears = posted_clears.load(std::memory_order_relaxed);"),
+    "posted-queries-as-clears": ("\", counter reports posted \" + per_second(c.posted_queries)", "\", counter reports posted \" + per_second(c.posted_clears)"),
     # The view.
     "apply-flags-not-masked": ("flags = flags | (delta.raised & owners.Forwarded());", "flags = flags | (delta.raised & (owners.Forwarded() | delta.raised));"),
     "apply-words-skipped": ("            words[delta.pairs[i].index] = delta.pairs[i].value;", "            (void)i;"),
