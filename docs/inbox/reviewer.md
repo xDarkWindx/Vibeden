@@ -3,13 +3,12 @@
 Um pedido por vez (`inbox/README.md`).
 
 ```text
-Papel: revisor. Traga a ponta do `dev` (este arquivo está nela).
-Peça: segundos deltas de PD2-E4 (`draw-path-plan.md` 29.9), pelo fechamento de 29.10, um commit por bloqueio:
-  B2 `e281c588`, B1 `6f095088` (depende do B2), B3 `90820bd3`, B5 `52ccd8dc`.
-  A forma mudou: regra estrutural por item e saída grossa (emprestar ou alcançar, contado) nos casos raros, em vez
-  de fechar caminho por caminho. Se achar outro caminho da mesma família, diga se a regra não o cobre ou se é uso
-  novo fora dela. Deixas contadas e o alarme que tem de dar 0 estão em `plan.md` 4.
-Já rodou, não repetir: a linha de `e281c588`..`52ccd8dc` em `history/validation-log.md`.
-Não rodou: build MSVC e jogo. A partida com `render_thread=on` segue pedida ao usuário (`performance-roadmap.md` 6).
-Resposta: modelo 4.4 de `docs/handoff-template.md`; a resposta é o commit do parecer.
+Papel: revisor. Traga `ui/temas-v1` na ponta (este arquivo está nela).
+Peça: Temas Qt, entregas 2.1 e 2.2, diff; nova (nada desta faixa foi revisado).
+Faixa: `5c60bfa..7d3e440`. Classe: contrato (desenho fechado: `desenho-tecnico-ui-temas.md` 3, 7 e 10).
+Desenho ou fechamento: `desenho-tecnico-ui-temas.md` 3, 7, "Metadados locais da biblioteca" e 10. Relato: 8, relato 2.2 e leitura do planejador.
+Olhar: contenção de caminho e symlink em `theme/package.cpp`; precedência por campo dos metadados locais; `FilterMatches` com ID zero.
+Já rodou, não repetir: `validation-log.md`, linhas de 2026-11-18 e 2026-11-19 com `7d3e440`.
+Mecânicas desde o último lote: nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
 ```

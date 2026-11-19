@@ -209,6 +209,8 @@ O editor de metadados de NUP fica para uma etapa futura.
 | Lacunas locais decididas | `ParseManifest` migrado de `std::expected` (C++23) para `std::variant<Manifest, Error>` (C++20 do `CMakeLists.txt`). `FilterMatches` (`src/yuzu/game/common.h`) preserva dígitos `0-9` e exige `program_id != 0` para busca por ID. Helpers de `worker.cpp` extraídos para `library_metadata.{h,cpp}` para uso direto pelo harness Qt. |
 | Parei por | Fim da entrega. |
 
+**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: `theme-manifest-harness` refeito na nuvem com `nlohmann/json` 3.11.3, 33 asserções (verificado); o harness cobre os casos do portão 2 desta seção (versão futura, ID repetido, host duplicado, enum inválido, ordem incompleta, profundidade acima do limite) e, na descoberta, ID reservado, travessia, symlink, imagem acima de 4096 e colisão externa nos dois pacotes (verificado, `tools/theme-manifest-harness/manifest.cpp`). Discordo de: nada. Decisões locais: aceitas.
+
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
 Os menus e formulários padrão conservam seus controles, posições, ordem e interações. Recebem paleta, fontes e ícones do tema. A liberdade de composição inclui superfícies adicionais que o autor declara em `ui.panels`. Cada painel tem ID, título e uma árvore própria com row, column, ações e folhas `setting`. O painel pertence ao pacote da interface e pode ser aberto mesmo durante um jogo, conforme a disponibilidade de cada ajuste.

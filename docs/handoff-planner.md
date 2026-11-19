@@ -15,6 +15,9 @@ que a sessão seguinte do planejador precisa para continuar.
   versionado). **Nada pedido ao usuário; não peça partida sem motivo novo** (usuário, 2026-11-17).
 - Seis commits de PD-1b (`509b3cb2..29fa2f23`) passam do limite de corpo de `docs_check.py --commits`: já no
   remoto, ficam; ao trazer trabalho de subagente, encurte a mensagem no cherry-pick.
+- **Temas Qt** (branch `ui/temas-v1`, não é avanço direto do `dev`): entrega 2 (`5c60bfa..7d3e440`) entregue, com o
+  revisor (`inbox/reviewer.md`). Depois do parecer: pedido da entrega 3 (`desenho-tecnico-ui-temas.md` 8); o
+  `qt-library-harness` pede Qt6 na VM (instalar foi negado em 2026-11-19).
 - Revisor: os pedidos da caixa dele; nada do desempenho passou por ele (lote no fim).
 
 ## 2. Leia antes de agir
