@@ -1,0 +1,16 @@
+{
+  "formatVersion": 1,
+  "id": "studio",
+  "name": "Estúdio",
+  "ui": {"layout": {"type": "column", "children": [
+    {"type": "actions", "items": ["open-file", "add-directory", "settings"]},
+    {"type": "libraryHost", "grow": 1}
+  ]}},
+  "library": {"layout": {"type": "column", "children": [
+    {"type": "search"},
+    {"type": "row", "grow": 1, "children": [
+      {"type": "collection", "view": "grid", "grow": 2},
+      {"type": "details", "grow": 1}
+    ]}
+  ]}}
+}

@@ -1,0 +1,16 @@
+{
+  "formatVersion": 1,
+  "id": "classic",
+  "name": "Clássico",
+  "ui": {"layout": {"type": "libraryHost"}},
+  "library": {
+    "layout": {"type": "column", "children": [
+      {"id": "games", "type": "collection", "view": "tree", "grow": 1},
+      {"type": "search"}
+    ]},
+    "variants": {
+      "grid": [{"target": "games", "set": {"view": "grid"}}],
+      "carousel": [{"target": "games", "set": {"view": "carousel"}}]
+    }
+  }
+}

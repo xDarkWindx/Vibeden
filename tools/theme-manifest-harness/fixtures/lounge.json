@@ -1,0 +1,14 @@
+{
+  "formatVersion": 1,
+  "id": "lounge",
+  "name": "Sala",
+  "ui": {"style": {"density": "large"}, "layout": {"type": "column", "children": [
+    {"type": "libraryHost", "grow": 1},
+    {"type": "hints"}
+  ]}},
+  "library": {"layout": {"type": "column", "children": [
+    {"type": "text", "field": "title"},
+    {"type": "collection", "view": "carousel", "grow": 1, "focusAnchor": 0.22,
+     "neighborScale": 0.85, "overlap": 0.4, "visibleNeighbors": 5}
+  ]}}
+}

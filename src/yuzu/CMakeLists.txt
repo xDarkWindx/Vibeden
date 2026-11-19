@@ -155,6 +155,7 @@ add_executable(yuzu
 
     game/game_list.cpp game/game_list.h
     game/game_list_projection.cpp game/game_list_projection.h
+    theme/manifest.cpp theme/manifest.h
     game/game_grid.cpp game/game_grid.h
 
     game/game_tree.h game/game_tree.cpp
