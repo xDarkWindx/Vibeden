@@ -15,9 +15,9 @@ que a sessão seguinte do planejador precisa para continuar.
   versionado). **Nada pedido ao usuário; não peça partida sem motivo novo** (usuário, 2026-11-17).
 - Seis commits de PD-1b (`509b3cb2..29fa2f23`) passam do limite de corpo de `docs_check.py --commits`: já no
   remoto, ficam; ao trazer trabalho de subagente, encurte a mensagem no cherry-pick.
-- **Temas Qt** (branch `ui/temas-v1`, não é avanço direto do `dev`): 3a entregue (relato 3.1) e com o revisor, junto de
-  `34cc194`. Depois: 3b (controle, prévia, 150%, breakpoints ao redimensionar, estilo de 3b, 4.0c e 4.0d).
-  Doc perto do teto: arquivar 2.4 e 2.7 quando a 3a for aprovada.
+- **Temas Qt** (branch `ui/temas-v1`, não é avanço direto do `dev`): 3a aprovada (3.2); delta 3.3 (3a-D1, D2) com o
+  codador. Depois: 3b (controle, prévia, 150%, breakpoints ao redimensionar, 3a-D3, estilo de 3b, 4.0c, 4.0d).
+  O revisor postou o 3.2 no branch `temas`; trazido por avanço direto.
 - Revisor: os pedidos da caixa dele; nada do desempenho passou por ele (lote no fim).
 
 ## 2. Leia antes de agir

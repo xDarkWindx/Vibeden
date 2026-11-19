@@ -144,7 +144,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
 
-Os relatos e pareceres das entregas 1 (1.1 a 1.3, aprovada em `e3ef794`) e 2 (2.2, 2.3, 2.5, 2.6 e 2.8, aprovada em 2.6) estão em `history/desenho-tecnico-ui-temas-record.md`; os fechamentos 2.4 e 2.7 ficam aqui porque a entrega 3 os usa.
+Os relatos e pareceres das entregas 1 (1.1 a 1.3, aprovada em `e3ef794`) e 2 (2.2, 2.3, 2.5, 2.6 e 2.8, aprovada em 2.6) estão em `history/desenho-tecnico-ui-temas-record.md`; os fechamentos 2.4 e 2.7 também, depois de usados na 3a.
 
 ### Entrega 2.1 Leitor do manifesto e nomes de catálogo
 
@@ -169,37 +169,12 @@ Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que a
 
 O editor de metadados de NUP fica para uma etapa futura.
 
-### Entrega 2.4 Fechamento do parecer 2.3 (planejador, 2026-11-19)
-
-Tudo conferido no código (verificado). Entra num delta antes da entrega 3, um commit por item, salvo onde se diz outra coisa. **Retirada:** uma versão anterior deste fechamento dizia "sem [B]", a partir de um resumo do parecer; o parecer commitado (`1fb780d`) tem 2.3-B1.
-
-| Item | Decisão e motivo |
-| --- | --- |
-| 2.3-B1 guardas de ID zero sem teste | Aceito, sem contra-evidência (verificado: nenhum filtro do caso Pokopia casa com `0000000000000000`, e a fixture não tem `library-metadata/0000000000000000/`). Delta pelos critérios (a) a (c) do parecer; com 2.3-D1, o filtro curto de (a) passa a ser `0000`. |
-| 2.3-D1 filtro por ID sem mínimo (`common.h`, `FilterMatches`) | Delta. O ID só casa quando o filtro aparado tem ao menos 4 caracteres, todos hexadecimais; abaixo disso valem só título e arquivo. Teste: `2` e `10` não listam pelo ID; `4c000` e o ID inteiro listam o Pokopia; ID zero nunca casa. |
-| 2.3-D2 `PackageEntry` sem caminhos resolvidos | Delta. `PackageEntry` guarda o mapa caminho JSON → caminho canônico validado de cada recurso (ícones, fonte local, imagens de 2.3-D3). A entrega 3 só abre arquivos desse mapa; nunca recompõe `root / rel`. |
-| 2.3-D3 `Node::sources` em texto livre | Delta. Vocabulário fechado: `cover`, `screenshot`, `icon` (mídia da entrada, seção 10) e `package:<caminho relativo>` (substituto do pacote, validado como ícone e posto no mapa de 2.3-D2). Outro valor é erro com caminho JSON; lista vazia também. |
-| 2.3-D4 SVG e fonte sem conferência | Delta. Fonte local exige extensão da lista e assinatura (`00 01 00 00`, `true`, `OTTO`, `ttcf`, `wOFF`, `wOF2`). SVG exige, nos primeiros 4 KiB, `<svg` depois de espaço, BOM, declaração XML ou comentário, e o mesmo teto de bytes das imagens. A validação completa do SVG fica com o Qt na entrega 3, e falha vira diagnóstico. |
-| 2.3-D5 pasta de pacote que é symlink | Fica, declarada. Serve a quem edita o pacote fora de `themes/`; a contenção já é medida contra a raiz canônica, e o recurso não sai dela (verificado, `LoadPackage`). A entrega 3 registra no log, por pacote, a pasta listada e a raiz resolvida; o guia do pacote diz isso. Delta: fonte com nome de família que coincide com um arquivo da pasta tem mensagem própria (não "ausente ou fora"). |
-| 2.3-D6 `.png` que é SVG no `QImageReader` | Entrega 3: ler com o formato fixado pela extensão já validada (`setFormat`, `setDecideFormatFromContent(false)`). |
-| 2.3-D6 `title` que não é texto ignorado sem log (`library_metadata.cpp`) | Delta. Campo presente com tipo errado gera `LOG_WARNING` com arquivo e campo, e segue a cadeia; o mesmo para `icon`. Casos novos no harness Qt: precedência por campo (cópia só com título, ID só com ícone válido) e contenção do ícone local (`..`, absoluto, symlink). |
-
-### Entrega 2.7 Fechamento do parecer 2.6 (planejador, 2026-11-19)
-
-Entrega 2 aprovada; falta o Windows. As três deixas conferidas no código (verificado).
-
-| Deixa | Decisão e motivo |
-| --- | --- |
-| 2.6-D1 esquema sem o vocabulário de `sources` | Feito pelo planejador (mecânica: o leitor já define o comportamento). `pattern` `^(cover\|screenshot\|icon\|package:.+)$` nos três pontos de `sources`; conferido com `jsonschema`: as três fixtures passam, `Cover` e `package:` vazio caem (verificado). |
-| 2.6-D2 SVG com `<!DOCTYPE` | Entrega 3, primeiro commit. Aceitar um `<!DOCTYPE svg ...>` simples antes de `<svg`; com subconjunto interno (`[`) recusar, porque permite entidades. Mensagem própria para SVG, sem "4096 pixels". Caso e mutação no `theme-manifest-harness`. |
-| 2.6-D3 `package:` só testado em `layout` | Entrega 3, junto de 2.6-D2: um caso em variante e um em breakpoint, com o caminho JSON esperado. |
-
 ### Entrega 3.0 Recorte da entrega 3 (planejador, 2026-11-19)
 
 **Portão.** A entrega 1 tem o ID do alvo verificado na fronteira de `BootGame` em todas as vistas (harness, relato 1.1); o Windows confirma só o efeito no loader. A 3 começa sem esperar: o host não muda o transporte do ID, e o que derrubaria a decisão é o Windows mostrar outro programa no boot.
 
 **3a (agora), um commit por item:**
-1. 2.6-D2 e 2.6-D3 (2.7).
+1. 2.6-D2 e 2.6-D3 (2.7, no registro).
 2. Registro fechado de comandos (`src/yuzu/theme/`): ID do formato → `QAction` da janela ou ação persistente de `GameList`, ligada uma vez, índice fonte resolvido na execução (4). Comando sem operação existente (`filter-favorites`, `sort-*`, se for o caso) fica desabilitado, com uma linha de log por pacote, e é listado no relato; entra na 4.
 3. `BuildHost` (4): `row`, `column`, `stack`, `actions` nas três apresentações, `libraryHost`, `collection` com as vistas existentes e `search`. `details`, `text`, `image` e `hints` são da 4: não montam nada e dão uma linha de log por pacote.
 4. Troca atômica em `MainWindow` (4): construir oculto, encaixar o mesmo `GameList`, `deleteLater` da árvore antiga, restaurar o cursor; erro conserva a janela anterior e mostra o caminho JSON.
@@ -239,6 +214,16 @@ Entrega 2 aprovada; falta o Windows. As três deixas conferidas no código (veri
 - **Fora do diff:** `main_window.cpp` (`InitializeTheme`, `ApplyTheme`, `OnReloadTheme`, `LibrarySurface`, `SetGameListMode`) segue sem harness na nuvem e depende da validação no Windows (`windows-pending.md`). `34cc194` (2.5-D1) separa o nome do arquivo no último `/` ou `\` de `raw_path` antes de `sluggify` em `src/yuzu/game/common.h` (`FilterMatches`), com caso em `tools/qt-library-harness/library.cpp` (`ExerciseFilterUsesFileName`): verificado sem ressalvas.
 
 **Rodou:** leitura do diff (`dc850d1^..30ace9a` e `34cc194`), `git diff --check` (0 achados). **Não rodou:** `theme-manifest-harness` (já rodado pelo codador e planejador, 71 asserções), `qt-library-harness` (já rodado pelo codador, 9 casos / 356 asserções no Qt 6.4.2), `msvc-check` (já rodado pelo codador, 0 achados), build MSVC e Windows.
+
+### Entrega 3.3 Fechamento do parecer 3.2 (planejador, 2026-11-19)
+
+3a aprovada; falta o Windows. As três deixas conferidas no código (verificado).
+
+| Deixa | Decisão e motivo |
+| --- | --- |
+| 3a-D2 `ui_root->show()` sem condição em `ThemeHost::Apply` | Delta agora, antes do build do Windows. Procede: com o jogo em janela única, Exibir > Recarregar tema e o menu de modo (`ApplyTheme(false)`) continuam acessíveis e poriam a biblioteca sobre o jogo (verificado, `main_window.cpp`: a superfície é escondida ao iniciar o jogo e o menu não é desabilitado). A troca preserva a visibilidade que `HostWidget()` tinha antes; a primeira aplicação segue a regra de hoje (placeholder ou biblioteca). Teste no `qt-library-harness`: superfície oculta, trocar o tema duas vezes, continua oculta; visível continua visível. |
+| 3a-D1 ponteiro cru no caso da busca | No mesmo delta (é o mesmo harness): `QPointer` e asserção, para a mutação do `setParent` cair por asserção. |
+| 3a-D3 ícone do tema sobrescrito por `ActionChanged` | 3b, junto da tradução: reaplicar os ícones do tema depois de `RetranslateUI` e de mudança de estado da ação, com caso que emite `changed()`. |
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
