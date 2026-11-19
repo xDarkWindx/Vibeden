@@ -361,3 +361,16 @@ Cada campo novo entra no leitor, no schema e no `theme-manifest-harness` no mesm
 **Pontos conferidos.** 3b-D2: `PathFromUtf8`, `Utf8FromPath` e `QStringFromPath` cobrem `package.cpp`, `image.cpp`, `style_apply.cpp` e o rótulo do pacote; `main_window.cpp` já usava `PathToUTF8String` (verificado). Os casos de nome não ASCII usam pasta, ícone, fonte e fundo e conferem o caminho canônico no mapa. Como o Linux não distingue `string()`, a guarda é o lint, como o relato declara. 3b-D1: `Restore` antes e `Rebase` depois da barra de título, que o `Rebase` reaplica via `ApplyUi`; o teste cobre paleta, fonte e folha, com as 4 mutações do relato. 3b-D3: minha mutação (só `text.size() > 8`, sem `starts_with`) sai com código 1 por asserção em `$.ui.style.background.image`, não por abort.
 
 **Rodou:** `theme-manifest-harness` 141 asserções, `schema_check` 22 casos, `path_lint` 23 arquivos limpos (`nlohmann/json` 3.11.3); 1 mutação própria. **Não rodou:** `qt-library-harness` (sem Qt6 aqui; relato 9 casos / 660 asserções), as 4 mutações do `Rebase` (relato), `msvc-check`, `UpdateUITheme` com `Restore` e `Rebase` (sem harness) e o build MSVC com perfil acentuado (Windows).
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md: recorte da 3c, implementado (relato 3.13) -->
+
+### Entrega 3.11 Recorte da 3c (planejador, 2026-11-19)
+
+Um commit por item; contrato em 4 e em 10 ("Entrada e movimento", "Cursor e custo de aplicação").
+
+1. **Controle:** a conexão de `ControllerNavigation` encaminha ao widget focado (não mais sempre à vista corrente), respeitando janela modal, captura do jogo e configuração de botões. Tabela de 10: direcional navega; A/B confirmam e voltam (foco ao acionador); X abre a busca; Y, o menu de contexto com Propriedades; L/R, região de foco anterior e seguinte (ordem do layout); −, filtros e variantes; +, menu com Configurações e Voltar à biblioteca. Repetição só de navegação e ajuste: primeiro passo imediato, 350 ms, depois 90 ms; para ao soltar, perder o foco ou o jogo pegar a entrada. Joy-Con avulsos e os sticks do handheld pelo controller deles.
+2. **Prévia e Cancelar** no `ThemeHost`: o mesmo fluxo da troca atômica, em memória, com cópia do cursor e da escolha anterior; Cancelar restaura as duas; Aplicar persiste as duas camadas juntas. A tela que chama é a 5; aqui, a API e os testes.
+3. **150%:** breakpoints, `minSize` futuro e molduras em pixels lógicos; o harness roda os casos de troca, breakpoint e moldura com `QT_SCALE_FACTOR=1.5`.
+4. **Tradução:** rótulos e nomes acessíveis dos comandos vêm das `QAction` traduzidas; `RetranslateUI` reaplica o tema sem reconstruir a coleção; menu de ações com nome acessível.
+
+Fica para a 3d: teclado na tela da busca pelo controle e o retorno ao frontend durante o jogo (10). Testes no `qt-library-harness`, com mutação: evento de controle chega ao widget focado e não à vista com um diálogo modal aberto; repetição com os tempos certos e parada ao soltar; L/R percorre as regiões na ordem; prévia → Cancelar restaura escolha, cursor e estilo; a 150% o breakpoint muda na mesma largura lógica; trocar o idioma mantém os ícones e a seleção.

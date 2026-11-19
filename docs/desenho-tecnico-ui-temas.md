@@ -169,17 +169,6 @@ Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que a
 
 O editor de metadados de NUP fica para uma etapa futura.
 
-### Entrega 3.11 Recorte da 3c (planejador, 2026-11-19)
-
-Um commit por item; contrato em 4 e em 10 ("Entrada e movimento", "Cursor e custo de aplicação").
-
-1. **Controle:** a conexão de `ControllerNavigation` encaminha ao widget focado (não mais sempre à vista corrente), respeitando janela modal, captura do jogo e configuração de botões. Tabela de 10: direcional navega; A/B confirmam e voltam (foco ao acionador); X abre a busca; Y, o menu de contexto com Propriedades; L/R, região de foco anterior e seguinte (ordem do layout); −, filtros e variantes; +, menu com Configurações e Voltar à biblioteca. Repetição só de navegação e ajuste: primeiro passo imediato, 350 ms, depois 90 ms; para ao soltar, perder o foco ou o jogo pegar a entrada. Joy-Con avulsos e os sticks do handheld pelo controller deles.
-2. **Prévia e Cancelar** no `ThemeHost`: o mesmo fluxo da troca atômica, em memória, com cópia do cursor e da escolha anterior; Cancelar restaura as duas; Aplicar persiste as duas camadas juntas. A tela que chama é a 5; aqui, a API e os testes.
-3. **150%:** breakpoints, `minSize` futuro e molduras em pixels lógicos; o harness roda os casos de troca, breakpoint e moldura com `QT_SCALE_FACTOR=1.5`.
-4. **Tradução:** rótulos e nomes acessíveis dos comandos vêm das `QAction` traduzidas; `RetranslateUI` reaplica o tema sem reconstruir a coleção; menu de ações com nome acessível.
-
-Fica para a 3d: teclado na tela da busca pelo controle e o retorno ao frontend durante o jogo (10). Testes no `qt-library-harness`, com mutação: evento de controle chega ao widget focado e não à vista com um diálogo modal aberto; repetição com os tempos certos e parada ao soltar; L/R percorre as regiões na ordem; prévia → Cancelar restaura escolha, cursor e estilo; a 150% o breakpoint muda na mesma largura lógica; trocar o idioma mantém os ícones e a seleção.
-
 ### Entrega 3.13 Relato: 3c, controle, prévia, 150% e tradução (codador, 2026-11-19; `9fe7945..6bd857b`)
 
 | Campo | Resultado |
