@@ -2444,6 +2444,18 @@ void RasterizerVulkan::DispatchCompute() {
         const auto post_op = VideoCommon::ObtainBufferOperation::DiscardWrite;
         const auto [buffer, offset] =
             buffer_cache.ObtainBuffer(*indirect_address, 12, sync_info, post_op);
+        if (!buffer || buffer->Handle() == VK_NULL_HANDLE) {
+            // An unmapped indirect address on a device with nullDescriptor: there is no argument buffer to dispatch from.
+            // Counted as a configure refusal (no new outcome bucket for a Fritchii 763871b7 port); the log is thinned.
+            static std::atomic<u64> refusals{};
+            if (const u64 count = ++refusals; count <= 8 || std::has_single_bit(count)) {
+                LOG_ERROR(Render_Vulkan, "DispatchIndirect skipped: no buffer behind the indirect address {:#x} ({} so far)",
+                          *indirect_address, count);
+            }
+            VideoCommon::NoteHealth(VideoCommon::HealthSign::DispatchConfigure);
+            note_outcome(WorkEvent::DispatchConfigure);
+            return;
+        }
         scheduler.RequestOutsideRenderPassOperationContext();
         RecordDispatchBarrier(scheduler, ComputeWriteOrder::DispatchForm::Indirect);
         scheduler.Record([pipeline, indirect_buffer = buffer->Handle(),
