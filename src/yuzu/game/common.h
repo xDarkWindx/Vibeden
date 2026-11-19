@@ -19,6 +19,17 @@ inline bool ContainsAllWords(const QString& haystack, const QString& userinput) 
     });
 }
 
+// A program ID matches only a filter of at least four characters, so a short numeric title
+// ("2", "10") does not list every game whose ID happens to contain the digit.
+inline bool MatchesProgramId(const QString& trimmed_filter, const QString& program_id) {
+    constexpr int min_id_filter_length = 4;
+    if (trimmed_filter.size() < min_id_filter_length) {
+        return false;
+    }
+    // The ID string is hexadecimal only, so any other character in the filter never matches.
+    return program_id.contains(trimmed_filter, Qt::CaseInsensitive);
+}
+
 inline bool FilterMatches(const QString& filter, const QModelIndex& item) {
     if (filter.isEmpty())
         return true;
@@ -37,7 +48,7 @@ inline bool FilterMatches(const QString& filter, const QModelIndex& item) {
     const QString file_name = sluggify(file_path.mid(file_path.lastIndexOf(QLatin1Char{'/'}) + 1) + QLatin1Char{' '} + file_title);
     return (ContainsAllWords(file_name, norm_filter)
         || ContainsAllWords(file_title, norm_filter))
-        || (program_id != 0 && !trimmed_filter.isEmpty() && file_program_id.contains(trimmed_filter));
+        || (program_id != 0 && MatchesProgramId(trimmed_filter, file_program_id));
 }
 
 } // namespace Yuzu

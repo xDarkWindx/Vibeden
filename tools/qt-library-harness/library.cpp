@@ -538,6 +538,21 @@ void ExerciseZeroId() {
     CHECK(named.title == QStringLiteral("Own ID"));
 }
 
+void ExerciseIdFilterMinimum() {
+    constexpr u64 pokopia_id = 0x0400A3A01EE4C000ULL;
+    constexpr u64 id_with_digits = 0x0100000000001020ULL;
+    // 2.3-D1: below four hexadecimal digits only title and file name match, never the ID.
+    CHECK(!FilterListsId(QStringLiteral("2"), id_with_digits));
+    CHECK(!FilterListsId(QStringLiteral("10"), id_with_digits));
+    CHECK(!FilterListsId(QStringLiteral("400"), pokopia_id));
+    CHECK(FilterListsId(QStringLiteral("4c000"), pokopia_id));
+    CHECK(FilterListsId(QStringLiteral("400A"), pokopia_id));
+    CHECK(FilterListsId(QStringLiteral("0400A3A01EE4C000"), pokopia_id));
+    CHECK(!FilterListsId(QStringLiteral("0400A3A01EE4C000"), 0));
+    // A filter with a non-hexadecimal character never matches an ID.
+    CHECK(!FilterListsId(QStringLiteral("0400zzzz"), pokopia_id));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -547,5 +562,6 @@ int main(int argc, char** argv) {
     ExerciseProperties();
     ExercisePokopiaMetadata();
     ExerciseZeroId();
-    std::printf("Qt library: 5 cases / %d assertions passed\n", checks);
+    ExerciseIdFilterMinimum();
+    std::printf("Qt library: 6 cases / %d assertions passed\n", checks);
 }
