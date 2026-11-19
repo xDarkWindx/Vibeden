@@ -855,3 +855,79 @@ desligadas) e sem mudar o padrão antes de medir.
 | 1b | Proteções da seção 12.2 que não dependem de nada: guardas no consumo, contenção de exceções, esperas com limite, relatório de saúde | baixo; entram cedo, junto do passo 1 |
 | 8 | Trabalhos separados, cada um com evidência própria: arrays de ids, plugins, BDA, heap bindless, replay | varia |
 
+
+<!-- moved from docs/architecture-plan.md -->
+
+### 12.8 R1-B2 e Cache-B1: fechamento do planejador (planejador, 2026-11-14; sobre `356fbfd`)
+
+**R1-B2, aceito sem contestação.**
+
+- **Problema (verificado):** `tools/native-shader-harness/ir_suite.sh` gera `objects.mk` com alvos nomeados pelo caminho
+  relativo da fonte dentro de `$out/obj`; a raiz, o compilador e as flags não entram no nome nem nas dependências. Uma
+  segunda árvore com fontes mais antigas que os objetos, no mesmo `NATIVE_IR_OUT`, recebe os objetos da primeira.
+  `tools/native-mesh-harness/run.sh` gera o Makefile do backend do mesmo jeito, e `fingerprint.sh` usa os dois com a
+  pasta padrão comum. A sonda do revisor (`history/reviewer-structure-2026-11-14.md` 4.3) é relato dele.
+- **Mecanismo:** (1) cada construtor (o de `ir_suite.sh` e o de `native-mesh-harness/run.sh`) calcula a **identidade do
+  build**: raiz da árvore resolvida (`pwd -P`), o comando de compilação inteiro (compilador, versão dele, flags, e no
+  backend a pasta do Sirit) e a lista de fontes. (2) A identidade fica num arquivo na pasta de saída; quando a pasta já
+  tem objetos e a identidade guardada é outra, ou não existe, **os objetos e os `.d` são apagados antes do `make`**, com
+  uma linha dizendo por quê. Pasta nova ou identidade igual: nada muda, o build incremental continua. (3) A função é
+  uma só, usada pelos dois construtores (um arquivo `sh` comum na pasta do harness), não duas cópias. (4)
+  `fingerprint.sh` não ganha lógica própria: herda dos construtores; a pasta `base-ir` do P6 também (é outra chamada do
+  mesmo `ir_suite.sh`, com a raiz da base).
+- **Não muda:** os nomes dos objetos, as variáveis de ambiente, a pasta padrão, o conteúdo do arquivo da impressão
+  digital. Mudança de conteúdo na mesma raiz continua por conta do `make` (mtime e `.d`); não se põe hash de conteúdo.
+- **Testes:** um script de casos ao lado do `ir_suite.sh`, no estilo de `proof_tests.sh`, com a fixture do revisor: duas
+  árvores mínimas preparadas **antes** de qualquer build, um helper que devolve 1 em A e 2 em B, o `ir_suite.sh` real com
+  `NATIVE_IR_BUILD_ONLY=1`. Casos: A e depois B na mesma saída dão 1 e 2; A, B, A dão 1, 2, 1; a mesma árvore duas vezes
+  não recompila (mtime do objeto igual); flags diferentes na mesma árvore recompilam; controles com saídas separadas.
+  O mesmo par de casos para o construtor do backend, se couber sem o Sirit real; se não couber, o relato diz e o caso
+  fica por leitura. Mutação: tirar a invalidação derruba "A depois B". Entra em `tools/README.md` e `code-index.md`.
+- **Validação:** `fingerprint.sh check` na árvore entregue, `OK`.
+- **Pare se:** a identidade exigir mudar o formato de `docs/dumps/translation.fingerprint`.
+
+**Cache-B1, aceito como item, fora da fila de agora.**
+
+- **Conferido (verificado):** `vk_pipeline_cache.cpp`, `CreateGraphicsPipeline`: a leitura de `maxwell3d` vem **depois**
+  de `!device.IsGeometryShaderSupported()` na mesma condição, então só acontece em dispositivo sem geometry shader. As
+  duas placas do usuário (RTX 5060 Ti e RX 9070 XT) têm; nelas o ponteiro não é lido pelo worker.
+- **Decisão:** fica no `backlog.md` como está (crítico deduzido, sem ocorrência possível no hardware de referência),
+  atrás do que impede jogo de rodar (`AGENTS.md` 1, ordem 4). Destino quando entrar: a guarda passa a ler um fato
+  copiado para o ambiente destacado ou para a chave no momento do draw, em vez do canal vivo; classe contrato (thread).
+  O que o faria subir: um dispositivo de usuário sem geometry shader, ou outra leitura do canal pelo worker fora dessa
+  condição.
+
+
+<!-- moved from docs/architecture-plan.md -->
+
+### 12.11 R1-B3 e R1-D1: fechamento do planejador (planejador, 2026-11-14; sobre `516f817`)
+
+**R1-B3, aceito sem contestação.**
+
+- **Problema (verificado):** `tools/native-shader-harness/build_identity_tests.sh` não confere o retorno de `ir_build`
+  nem de `be_build`, e `objstamp` devolve vazio para objeto ausente; no caso das flags, "carimbo diferente" passa com um
+  build que falhou. A sonda do revisor (parecer 12.10) é relato dele.
+- **Mecanismo:** (1) todo build que um caso espera ver dar certo tem o retorno conferido; retorno diferente de 0 reprova
+  o caso com o diagnóstico (as últimas linhas do log) e a suíte sai com 1. (2) Carimbo ou objeto ausente nunca conta como
+  "recompilou": a consulta falha o caso. (3) Vale para **todas** as chamadas dos dois construtores no roteiro, não só
+  para o caso das flags; o relato lista as chamadas conferidas. (4) Um **caso dirigido** novo: a suíte é rodada por
+  dentro (ou o caso das flags é rodado) com um `g++` no `PATH` que falha só no build marcado e delega o resto ao real,
+  como na sonda; o esperado é o roteiro **recusar** (caso reprovado, saída diferente de 0).
+- **Testes:** os 13 casos continuam passando em condição normal; o caso dirigido passa. Mutação: tirar a conferência do
+  retorno faz o caso dirigido falhar (o roteiro volta a anunciar sucesso com o build falho).
+- **Não muda:** `build_identity.sh`, os construtores, os nomes e a ordem dos 13 casos.
+
+**R1-D1, incorporada (o risco é o mesmo defeito de R1-B2 na pasta da base).**
+
+- **Conferido (verificado):** em `native-mesh-harness/run.sh`, a árvore da base é extraída sempre no mesmo caminho
+  (`$out/base-tree`) por `git archive`, que dá às fontes a data do commit, anterior aos objetos. Trocar
+  `NATIVE_MESH_BASE` na mesma pasta de saída deixa `base-ir/obj` (construído pelo `ir_suite.sh` da base, que pode não
+  conhecer a identidade) e `base-obj` (identidade igual: mesma raiz, mesmo comando) com objetos da base anterior. O
+  fechamento 12.8 errou ao dizer que o P6 herdava o reparo.
+- **Mecanismo:** o `run.sh` corrente guarda o commit da base já resolvido (`git rev-parse <base>^{commit}`) num arquivo
+  da pasta de saída; quando o guardado é outro ou não existe e há objetos, apaga `base-ir/obj` e `base-obj` antes de
+  construir, com uma linha dizendo por quê. Base igual: nada muda. Commit próprio.
+- **Testes:** um caso no mesmo roteiro, se couber com a fixture (dois commits de base num repositório de fixture); se
+  não couber sem montar um repositório git inteiro com o harness dentro, o relato diz e fica por leitura.
+- **Pare se:** o caso de R1-D1 exigir mudar o `ir_suite.sh` de commits antigos.
+

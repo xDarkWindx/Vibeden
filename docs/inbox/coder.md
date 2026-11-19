@@ -1,6 +1,6 @@
 # Pedido em aberto ao codador
 
-Fila com **1 lote de estabilidade** (6 sub-itens independentes, classe: localizada, 1 commit compilável por sub-item). **Não tocar** na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`, `tools/qt-library-harness/`).
+Fila com **1 lote de estabilidade** (6 sub-itens independentes, classe: localizada, 1 commit compilável por sub-item). **Aguarda aprovação do delta de desenho `14.4` pelo revisor (`docs/inbox/reviewer.md`) antes de começar.** **Não tocar** na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`, `tools/qt-library-harness/`).
 
 ---
 
@@ -9,7 +9,7 @@ Fila com **1 lote de estabilidade** (6 sub-itens independentes, classe: localiza
 ```text
 Papel: codador. Traga a ponta do `dev`.
 Item: Lote A de estabilidade (A1..A6). Classe: localizada (6 commits pequenos compiláveis, um por sub-item, citando origem Frizti/Fritchii + SHA no corpo do commit).
-Desenho fechado: `docs/architecture-plan.md` 14 (ler 14.1 e 14.2 por inteiro).
+Desenho fechado: `docs/architecture-plan.md` 14 (ler 14.1, 14.2 e 14.4 por inteiro — 14.4 fecha A4-B1/+D3, A3-B2, A6-B3 e A2-D1).
 Escopo (um commit por sub-item):
 - A1: `src/core/core.cpp` (fechar `process` e `general_channel` antes de `kernel.Shutdown()`, manter fila e sinalizar no reuso; origem `0794db25`, Lichii #1932).
 - A2: `src/video_core/renderer_vulkan/vk_rasterizer.cpp` (guarda `VK_NULL_HANDLE` em `DispatchIndirect` com `LOG_ERROR` raleado; origem `763871b7`).
