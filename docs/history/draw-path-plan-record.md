@@ -2752,3 +2752,25 @@ nova numa thread). **Derrubaria:** imagem diferente com `split`; `Draw sides` ab
 - **Rodou:** `frame-stats-harness` 385 casos / 654.505 asserções em O2, ASan+UBSan e TSan; todos os 60 mutantes de `render-thread-mutants.py` mortos por asserção (controle 0/26; `gate-prepare-ignores-submit` sobreviveu numa rodada probabilística e morreu na reexecução); `msvc-check` 0 achados (3 verificados, 2 `not checked`: `gpu_split.cpp` e `vk_rasterizer.cpp`, sem Boost na nuvem).
 - **Não rodou:** fiação em `gpu_split.cpp` e `vk_rasterizer.cpp` (sem harness na nuvem), build MSVC real, jogo.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 31.1 Relato: tabelas de handle capturadas por E e consumidas por R (codador, 2026-11-19; `c1d0e40..d96f89e`)
+
+```text
+Item: PD2-E4e. Commits: `c1d0e40..d96f89e` (2 commits). Relato: `draw-path-plan.md` 31.1.
+Harnesses: frame-stats: 386 casos / 654.559 asserções, O2, TSan e ASan+UBSan.
+Mutações: 58 de 58 de `render-view-mutants.py` derrubadas por asserção (23 novas; bateria inteira, o header mudou); controle 0 de 21.
+msvc-check: 6 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); `--all-lines` nos dois `vk_*`: 0.
+Não compilou na nuvem: `vk_graphics_pipeline.cpp`, `vk_rasterizer.cpp` (só o msvc-check; sem harness).
+Só o Windows confirma: Zelda na sacada, `verify` com `handle misses` e `handle words differing` em 0; `on` com `handle tables` perto de 0, o valor de `handle table GPU-modified` e imagem certa.
+Custo esperado: em `on`, E copia por draw o bloco do array (FE: até ~8 KiB) e o span da tabela, resolve o registro e toma o mutex do buffer cache por tabela ou registro; R deixa de ler esses bytes. `off`/`lent`: nada. Medida no Zelda, a fazer.
+Lacunas locais decididas: chave `DescriptorKey(stage, índice do descritor de textura)`; vetores reaproveitados no `PostedSlot`; o mutex do buffer cache só na consulta de cada faixa, com `CacheLockMark`; `HandleTables` vence `HandleTableGpuModified` no mesmo draw.
+Parei por: fim da entrega.
+```
+
+- **Desvio:** em `Read`, tabela ou registro sem captura lança `Shader::RuntimeError` (miss contado, draw não desenhado, logado) em vez de baixar em R; array sem captura conta miss e lê a memória, como a palavra solta.
+- **Lacuna decidida:** o que o caminho antigo lança ou afirma (raiz inválida ou não mapeada, faixa fora de ordem, exclusão inválida, `buffer_source` sem elementos, banco não ligado) empresta com `HandleTables`.
+- **Hipótese (leitura):** pular `DownloadMemory` sobre faixa limpa não muda a imagem; o download só copia o que `gpu_modified_ranges` cruza, mas também limpa as marcas do `memory_tracker` na faixa, o que deixa de ocorrer em `on`.
+- **Surpresa:** em `verify`, o draw com tabela passa a ser conferido; as palavras do programa de índice entram na captura (senão dariam miss). O corpo legado (`ConfigureImpl`) só confere palavras.
+

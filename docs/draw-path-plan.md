@@ -321,25 +321,6 @@ Parei por: fim da entrega.
 - **Deixas do revisor:** nenhuma específica; preserva todas as guardas de E4.
 - **Pare se:** algum caminho de `ConfigureSplitImpl` para tabela/record precisar de `buffer_cache` em R, ou se `IsRegionGpuModified` em `TryPostDraw` puder disparar `CatchUpRender` sob trava (`PD2-E4-B2`).
 
-### 31.1 Relato: tabelas de handle capturadas por E e consumidas por R (codador, 2026-11-19; `c1d0e40..d96f89e`)
-
-```text
-Item: PD2-E4e. Commits: `c1d0e40..d96f89e` (2 commits). Relato: `draw-path-plan.md` 31.1.
-Harnesses: frame-stats: 386 casos / 654.559 asserções, O2, TSan e ASan+UBSan.
-Mutações: 58 de 58 de `render-view-mutants.py` derrubadas por asserção (23 novas; bateria inteira, o header mudou); controle 0 de 21.
-msvc-check: 6 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); `--all-lines` nos dois `vk_*`: 0.
-Não compilou na nuvem: `vk_graphics_pipeline.cpp`, `vk_rasterizer.cpp` (só o msvc-check; sem harness).
-Só o Windows confirma: Zelda na sacada, `verify` com `handle misses` e `handle words differing` em 0; `on` com `handle tables` perto de 0, o valor de `handle table GPU-modified` e imagem certa.
-Custo esperado: em `on`, E copia por draw o bloco do array (FE: até ~8 KiB) e o span da tabela, resolve o registro e toma o mutex do buffer cache por tabela ou registro; R deixa de ler esses bytes. `off`/`lent`: nada. Medida no Zelda, a fazer.
-Lacunas locais decididas: chave `DescriptorKey(stage, índice do descritor de textura)`; vetores reaproveitados no `PostedSlot`; o mutex do buffer cache só na consulta de cada faixa, com `CacheLockMark`; `HandleTables` vence `HandleTableGpuModified` no mesmo draw.
-Parei por: fim da entrega.
-```
-
-- **Desvio:** em `Read`, tabela ou registro sem captura lança `Shader::RuntimeError` (miss contado, draw não desenhado, logado) em vez de baixar em R; array sem captura conta miss e lê a memória, como a palavra solta.
-- **Lacuna decidida:** o que o caminho antigo lança ou afirma (raiz inválida ou não mapeada, faixa fora de ordem, exclusão inválida, `buffer_source` sem elementos, banco não ligado) empresta com `HandleTables`.
-- **Hipótese (leitura):** pular `DownloadMemory` sobre faixa limpa não muda a imagem; o download só copia o que `gpu_modified_ranges` cruza, mas também limpa as marcas do `memory_tracker` na faixa, o que deixa de ocorrer em `on`.
-- **Surpresa:** em `verify`, o draw com tabela passa a ser conferido; as palavras do programa de índice entram na captura (senão dariam miss). O corpo legado (`ConfigureImpl`) só confere palavras.
-
 ### 31.2 Parecer do diff de PD2-E4e sobre `cd6245c7` (revisor, 2026-11-19)
 
 **Veredito:** bloqueado. [B] aberto: PD2-E4e-B1.
@@ -370,6 +351,23 @@ Parei por: fim da entrega.
   2. Em `src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp` (`CaptureHandles`): usar esse protocolo tanto para `Kind::Table` (envolvendo `IsFullyMappedRange` + `gpu_modified` + `ReadBlockUnsafe`) quanto para `Kind::Record` (envolvendo `ResolveSingleRecord`, com o callback de preparo retornando `false` quando `modified` é `true` para não ler bytes; se `gen_before` instável ou `gen_after != gen_before`, `refuse()`).
   3. **Testes e mutantes (`tests/video_core/render_view.cpp` e mutantes de `render_view.h`):** cobrir tabela e registro com página `A` limpa remapeada para `B` GPU-modified entre a checagem e a leitura (empresta com `HandleTables`), geração par aberta (empresta), e registro GPU-modified sem chamar o callback de leitura; matar mutantes correspondentes.
 - **Deixas de 31.2:** `PD2-E4e-D1` entra neste delta; `PD2-E4e-D2` fica para a medida no Windows (Zelda + FE).
+
+### 31.4 Relato: delta PD2-E4e-B1 e D1, prova de limpeza e cópia na mesma tradução (codador, 2026-11-19; `1729dab..fe63162`)
+
+```text
+Item: PD2-E4e-B1 (+ D1). Commits: `1729dab..fe63162` (1). Relato: `draw-path-plan.md` 31.4.
+Harnesses: frame-stats: 389 casos / 654.612 asserções, O2, TSan e ASan+UBSan.
+Mutações: 71 de 71 de `render-view-mutants.py` derrubadas por asserção (4 novas; bateria inteira, o header mudou); controle 0 de 23.
+msvc-check: 2 checked, 0 finding(s) (`vk_graphics_pipeline.cpp` incluso).
+Não compilou na nuvem: nenhum dos arquivos tocados.
+Só o Windows confirma: `render_thread=verify` com `handle misses`/`handle words differing` em 0 e `on` sem salto de `handle tables`.
+Custo esperado: duas leituras atômicas da geração e uma barreira por tabela ou registro capturado (só `on`/`verify`).
+Lacunas locais decididas: protocolo `RenderView::CaptureCleanRange` (geração antes, prova, leitura, barreira, geração depois), devolvendo `LendReason`; a janela cobre também a leitura da raiz; as palavras do programa de índice do registro ficam fora (leitura por palavra, como as soltas).
+Parei por: fim da entrega.
+```
+
+- **Sob TSan:** `atomic_thread_fence` é erro com `-Werror` no GCC; um RMW `seq_cst` ocupa o lugar, como em `quiet_pages.h`.
+- **Não coberto por teste:** o preparo do registro que recusa com `modified` (D1) está na fiação do `vk_graphics_pipeline.cpp`, sem harness; o protocolo puro cobre o "não lê" do ramo GPU-modified.
 
 ## 32. PD-2 E5: contagem de `CatchUpRender` e operações fora de draw postadas — desenho fechado (planejador, 2026-11-19; sobre `71204fc`)
 
