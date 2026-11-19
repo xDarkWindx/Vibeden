@@ -160,8 +160,8 @@ bool CheckJpegDimensions(std::ifstream& file) {
     return false;
 }
 
-// Cheap shape check only: the first 4 KiB must open with an optional BOM, XML declarations or comments,
-// then "<svg". Full SVG validation (and any external reference it makes) is left to the renderer.
+// Cheap shape check only: the first 4 KiB must open with an optional BOM, XML declarations, comments or a
+// simple DOCTYPE, then "<svg". Full SVG validation (and any external reference it makes) is left to the renderer.
 bool LooksLikeSvg(const std::filesystem::path& file_path) {
     std::ifstream file(file_path, std::ios::binary);
     if (!file.is_open()) {
@@ -181,6 +181,15 @@ bool LooksLikeSvg(const std::filesystem::path& file_path) {
     };
     for (;;) {
         skip_space();
+        if (rest.starts_with("<!DOCTYPE")) {
+            // A plain DOCTYPE is common in editor exports; an internal subset ('[') can declare entities.
+            const auto end = rest.find('>');
+            if (end == std::string_view::npos || rest.substr(0, end).find('[') != std::string_view::npos) {
+                return false;
+            }
+            rest.remove_prefix(end + 1);
+            continue;
+        }
         const bool xml = rest.starts_with("<?xml");
         if (!xml && !rest.starts_with("<!--")) {
             break;
@@ -242,6 +251,14 @@ bool LooksLikeFontPath(std::string_view font) {
     return ext == ".ttf" || ext == ".otf" || ext == ".ttc" || ext == ".woff" || ext == ".woff2";
 }
 
+std::string InvalidImageMessage(const std::filesystem::path& file, const char* what) {
+    if (LowerAscii(file.extension().string()) == ".svg") {
+        return std::string(what) + " is not a plain svg document (expected <svg after an optional xml "
+                                   "declaration, comments or a DOCTYPE without an internal subset)";
+    }
+    return std::string(what) + " is invalid or exceeds 4096 pixels per axis";
+}
+
 using ResourceMap = std::map<std::string, std::filesystem::path, std::less<>>;
 
 std::optional<PackageProblem> ValidateStyleResources(const Style& style,
@@ -263,7 +280,7 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
         }
         if (!ValidateImageFile(*resolved)) {
             return PackageProblem{package_label, *resolved, json_path,
-                                  "Icon image is invalid or exceeds 4096 pixels per axis"};
+                                  InvalidImageMessage(*resolved, "Icon image")};
         }
         resources.emplace(json_path, *resolved);
     }
@@ -322,7 +339,7 @@ std::optional<PackageProblem> ValidatePackageSources(const Layer& layer,
         }
         if (!ValidateImageFile(*resolved)) {
             return PackageProblem{package_label, *resolved, json_path,
-                                  "Image source is invalid or exceeds 4096 pixels per axis"};
+                                  InvalidImageMessage(*resolved, "Image source")};
         }
         resources.emplace(key, *resolved);
     }

@@ -184,6 +184,16 @@ int main() {
           "closed image source vocabulary parses");
     reject(image_manifest(R"(["cover", "wallpaper"])"), "$.library.layout.children[1].sources[1]");
     reject(image_manifest(R"(["package:"])"), "$.library.layout.children[1].sources[0]");
+    {
+        auto variant = image_manifest(R"(["cover"])");
+        variant["library"]["variants"] = {{"v", Json::array({Json{{"target", "art"},
+            {"set", {{"sources", Json::array({"Cover"})}}}}})}};
+        reject(variant, "$.library.variants.v.children[1].sources[0]");
+        auto point = image_manifest(R"(["cover"])");
+        point["library"]["breakpoints"] = Json::array({Json{{"maxWidth", 500}, {"patches",
+            Json::array({Json{{"target", "art"}, {"set", {{"sources", Json::array({"package:"})}}}}})}}});
+        reject(point, "$.library.breakpoints[0].children[1].sources[0]");
+    }
     reject(image_manifest("[]"), "$.library.layout.children[1].sources");
     const auto too_large = ParseManifest(std::string(1024 * 1024 + 1, ' '));
     check(std::holds_alternative<Error>(too_large) && std::get<Error>(too_large).path == "$",
@@ -209,13 +219,17 @@ int main() {
     const auto valid_pkg = themes_dir / "my-theme";
     WritePng(valid_pkg / "icons" / "play.png", 128, 128);
     WriteFile(valid_pkg / "fonts" / "custom.ttf", std::string("\x00\x01\x00\x00-font", 9));
+    WriteFile(valid_pkg / "icons" / "doctype.svg",
+              "<?xml version=\"1.0\"?>\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" "
+              "\"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n<svg/>");
     WriteFile(valid_pkg / "icons" / "ok.svg",
               "\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<!-- c -->\n  <svg width=\"1\"/>");
     WriteFile(valid_pkg / "theme.json", R"json({
         "formatVersion": 1, "id": "my-theme", "name": "My Theme",
         "ui": {
             "style": {"font": "fonts/custom.ttf",
-                      "icons": {"play": "icons/play.png", "mark": "icons/ok.svg"}},
+                      "icons": {"play": "icons/play.png", "mark": "icons/ok.svg",
+                                "doc": "icons/doctype.svg"}},
             "layout": {"type": "libraryHost"}
         },
         "library": {"layout": {"type": "column", "children": [
@@ -300,6 +314,17 @@ int main() {
     write_style_package("svg-late", R"({"icons": {"a": "a.svg"}})", "a.svg",
                         std::string(5000, ' ') + "<svg/>");
 
+    write_style_package("svg-subset", R"({"icons": {"a": "a.svg"}})", "a.svg",
+                        "<!DOCTYPE svg [ ]><svg/>");
+    for (const auto& [dir, where] : {std::pair{"var-source", R"("variants": {"v": [{"target": "art", "set": {"sources": ["package:../../outside/escape.png"]}}]})"},
+                                     std::pair{"bp-source", R"("breakpoints": [{"maxWidth": 500, "patches": [{"target": "art", "set": {"sources": ["package:../../outside/escape.png"]}}]}])"}}) {
+        WriteFile(themes_dir / dir / "theme.json",
+                  std::string(R"json({"formatVersion": 1, "id": ")json") + dir +
+                      R"json(", "name": "X", "library": {"layout": {"type": "column", "children": [
+                {"type": "collection", "view": "grid", "id": "games"},
+                {"type": "image", "id": "art", "sources": ["cover"]}]}, )json" + where + "}}");
+    }
+
     // 9. A family name that coincides with a file in the folder gets its own message
     write_style_package("font-clash", R"({"font": "Roboto"})", "Roboto", "text");
 
@@ -308,13 +333,14 @@ int main() {
           "only valid external package is exposed");
     const auto& mine = discovered.packages[0];
     const auto canonical_pkg = std::filesystem::canonical(valid_pkg);
-    check(mine.resources.size() == 4 &&
+    check(mine.resources.size() == 5 &&
+              mine.resources.at("$.ui.style.icons.doc") == canonical_pkg / "icons" / "doctype.svg" &&
               mine.resources.at("$.ui.style.icons.mark") == canonical_pkg / "icons" / "ok.svg" &&
               mine.resources.at("$.ui.style.icons.play") == canonical_pkg / "icons" / "play.png" &&
               mine.resources.at("$.ui.style.font") == canonical_pkg / "fonts" / "custom.ttf" &&
               mine.resources.at("package:art/cover.png") == canonical_pkg / "art" / "cover.png",
           "resolved resource map holds canonical icon and font paths");
-    check(discovered.problems.size() == 13, "all 13 invalid/colliding packages report problems");
+    check(discovered.problems.size() == 16, "all 16 invalid/colliding packages report problems");
     const auto has_problem = [&](std::string_view pkg, std::string_view jpath) {
         return std::ranges::any_of(discovered.problems, [&](const PackageProblem& p) {
             return p.package == pkg && p.json_path == jpath;
@@ -337,6 +363,16 @@ int main() {
                      p.message.starts_with("Font family name matches a file");
           }),
           "font family clashing with a file says so");
+    check(has_problem("svg-subset", "$.ui.style.icons.a"), "svg with an internal DOCTYPE subset rejected");
+    check(std::ranges::any_of(discovered.problems, [](const PackageProblem& p) {
+              return p.package == "svg-subset" && p.message.find("svg document") != std::string::npos &&
+                     p.message.find("4096") == std::string::npos;
+          }),
+          "svg refusal has its own message");
+    check(has_problem("var-source", "$.library.variants.v.children[1].sources[0]"),
+          "package source traversal in a variant rejected");
+    check(has_problem("bp-source", "$.library.breakpoints[0].children[1].sources[0]"),
+          "package source traversal in a breakpoint rejected");
     int shared_problems = 0;
     for (const auto& p : discovered.problems) {
         if (p.package == "shared-id" && p.json_path == "$.id") {
