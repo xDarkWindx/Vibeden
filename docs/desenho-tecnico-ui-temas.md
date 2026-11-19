@@ -128,6 +128,8 @@ Em QtConfig, guardar uma única preferência versionada de aparência com os qua
 
 Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. Descobrir também filhos diretos de themes/ sob o diretório de dados escolhido pelo frontend, inclusive modo portátil. ID embutido é reservado. Colisão entre pacotes externos gera diagnóstico nos dois. Criar cópia editável gera pasta e ID livres, copia recursos e só publica após escrita completa. Recarregar por ação explícita; validar versão, caminho canônico contido na pasta inclusive links, cores, tipos, enumerações, recursos e limites antes de aplicar. Limites iniciais de implementação: manifesto até 1 MiB, árvore até 256 nós e 16 níveis, imagens até 4096 por eixo. Erro estrutural aponta arquivo e caminho JSON; imagem opcional ausente segue a cadeia de mídia. Previews não sobrescrevem preferências salvas. Distribuir junto o schema, a lista de comandos e campos e um pacote editável de exemplo derivado de um oficial.
 
+**Autoria por agentes (entrega 5; usuário, 2026-11-19).** Quem escreve tema quase sempre é uma LLM; à mão continua possível. Por isso a distribuição leva, ao lado do schema: (1) `THEMES.md`, guia curto em inglês feito para ser colado num agente, com o vocabulário fechado (tipos, comandos, campos, `sources`, faixas), as regras de recursos e três exemplos completos que o harness valida; (2) `description` e `examples` em cada campo do schema; (3) `vibeden --validate-theme <pasta>`, sem abrir janela, com saída de uma linha por problema (`arquivo`, caminho JSON, mensagem) e código de saída, para o agente corrigir em laço; (4) mensagens de erro que dizem o valor aceito, não só o recusado. Aceite: um agente sem acesso ao código, só com `THEMES.md` e o validador, cria a demonstração da seção 1 e um tema com vídeo (quando houver) até zerar o validador.
+
 ## 8. Entregas e portões para o codador
 
 | Ordem | Diff verificável | Evidência para revisão |
@@ -142,35 +144,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
 
-### Entrega 1.1 Relato (codador, 2026-11-18; `ddb2002..d6333ec`)
-
-| Campo | Resultado |
-| --- | --- |
-| Estado | Entregue ao revisor na branch `ui/temas-v1`. |
-| Harnesses | `tools/qt-library-harness/run.sh`, 1 caso / 49 asserções no Qt 6.8.2 offscreen. O teste exercitou widgets, modelos e ações reais e capturou os argumentos na entrada de `BootGame`. |
-| Mutações | 2 de 2 falharam por asserção de ID. Cada mutação trocou o ID de B por zero em um modo do menu. O controle passou. |
-| MSVC | `msvc-check` registrou 19 arquivos conferidos e 0 achados. |
-| Só o Windows confirma | Build MSVC, título e perfil efetivamente carregados com um arquivo multiprograma e retorno à biblioteca depois de encerrar o jogo. |
-| Custo esperado | O diff se limita ao frontend Qt e aos testes. |
-| Lacunas locais decididas | Árvore e projeção reaproveitam o predicado de filtro existente. A ordem da projeção segue a travessia da árvore. |
-| Parei por | Fim da entrega 1. |
-
-### Entrega 1.2 Delta da revisão (codador, 2026-11-18; `46dc761..ae098d3`)
-
-| Campo | Resultado |
-| --- | --- |
-| Estado | Aprovado. Falta a validação no Windows. |
-| Pasta vazia | Pasta real cadastrada no teste Qt. A árvore exibiu a pasta vazia e a grade e o carrossel exibiram Adicionar pasta. O duplo clique abriu a ação de adicionar pasta e a troca de vista preservou a contagem de varreduras. Um filtro sem resultados manteve a biblioteca visível quando havia jogos. |
-| Propriedades | O formulário Qt abriu com arquivo legível, loader simulado como ausente e sem ícone de controle. Nome do arquivo, tamanho e ID ficaram disponíveis, o formato ficou desconhecido e o botão OK fechou o diálogo. O teste cobriu ID conhecido e zero. |
-| Harnesses | `tools/qt-library-harness/run.sh`, 3 casos / 85 asserções no Qt 6.8.2 offscreen. |
-| Mutações | 2 de 2 falharam por asserção. Uma restaurou a decisão antiga de catálogo vazio e a outra removeu a proteção do loader na leitura do ícone. |
-| MSVC | `msvc-check` conferiu 4 arquivos e registrou 0 achados. |
-| Só o Windows confirma | Build MSVC, título e perfil de um arquivo multiprograma real e retorno à biblioteca após encerrar o jogo. |
-
-### Entrega 1.3 Parecer do delta sobre `e3ef794` (2026-11-18)
-
-O usuário aprovou o delta. Os dois bloqueios da entrega 1 foram fechados após a leitura do código e dos casos de
-teste e a conferência de `git diff --check`. As contagens do harness Qt e do `msvc-check` vêm do relato do codador.
+Os relatos e pareceres das entregas 1 (1.1 a 1.3, aprovada em `e3ef794`) e 2 (2.2, 2.3, 2.5, 2.6 e 2.8, aprovada em 2.6) estão em `history/desenho-tecnico-ui-temas-record.md`; os fechamentos 2.4 e 2.7 ficam aqui porque a entrega 3 os usa.
 
 ### Entrega 2.1 Leitor do manifesto e nomes de catálogo
 
@@ -195,39 +169,6 @@ Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que a
 
 O editor de metadados de NUP fica para uma etapa futura.
 
-### Entrega 2.2 Relato: fechamento dos manifestos, descoberta de pacotes e caso Pokopia (codador, 2026-11-18; `686a924..7d3e440`)
-
-| Campo | Resultado |
-| --- | --- |
-| Estado | Entregue ao revisor na branch `ui/temas-v1` (delta sobre `5c60bfac..f7bf66dc`). |
-| Harnesses | `tools/theme-manifest-harness/run.sh` (`-std=c++20`, `nlohmann/json` v3.11.3): 33 asserções passam. `tools/qt-library-harness/run.sh`: não rodou (Qt6Widgets/DBus/Test ausentes na VM). |
-| Mutações | 2 de 2 em `theme/package.cpp` derrubadas por asserção (contenção de symlink e colisão de ID externo); controle 0 falhas. |
-| msvc-check | `msvc-check` em `5c60bfa..HEAD`: 9 arquivos (3 verificados, 6 não verificados por headers Qt/`nlohmann`, 0 achados). |
-| Não compilou na nuvem | `src/qt_common/game_list/*`, `src/yuzu/game/common.h` (sem Qt6 na VM) e `theme/manifest.cpp` no `msvc-check` (sem `nlohmann/json.hpp` no sistema). |
-| Só o Windows confirma | Build MSVC, `tools/qt-library-harness/run.sh` (4 casos com `ExercisePokopiaMetadata`), varredura real de `updates/655360/exefs/main` com `vibeden-game.json` / `metadata.json` / ID zero / ícone inválido, busca por título e ID, e identidade de boot antes e depois. |
-| Custo esperado | Nenhum caminho por draw, report ou dispatch tocado; apenas frontend e catálogo Qt. |
-| Lacunas locais decididas | `ParseManifest` migrado de `std::expected` (C++23) para `std::variant<Manifest, Error>` (C++20 do `CMakeLists.txt`). `FilterMatches` (`src/yuzu/game/common.h`) preserva dígitos `0-9` e exige `program_id != 0` para busca por ID. Helpers de `worker.cpp` extraídos para `library_metadata.{h,cpp}` para uso direto pelo harness Qt. |
-| Parei por | Fim da entrega. |
-
-**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: `theme-manifest-harness` refeito na nuvem com `nlohmann/json` 3.11.3, 33 asserções (verificado); o harness cobre os casos do portão 2 desta seção (versão futura, ID repetido, host duplicado, enum inválido, ordem incompleta, profundidade acima do limite) e, na descoberta, ID reservado, travessia, symlink, imagem acima de 4096 e colisão externa nos dois pacotes (verificado, `tools/theme-manifest-harness/manifest.cpp`). Discordo de: nada. Decisões locais: aceitas.
-
-### Entrega 2.3 Parecer do diff sobre `7d3e440` (revisor, 2026-11-19)
-
-**Veredito:** bloqueado. [B] abertos: 2.3-B1.
-
-- **[B] 2.3-B1:** os guardas de ID zero não têm teste que falhe sem eles (`AGENTS.md` 5.3). Evidência: em `FilterMatches` (`common.h`), `program_id != 0` só importa para um filtro que case com `0000000000000000`; o caso Pokopia do `library.cpp` (`ExercisePokopiaMetadata`) filtra por `0400A3A01EE4C000`, `0400A3A0` e `pokopia`, e a entrada de ID zero ("exefs") não casa com nenhum deles com ou sem o guarda (verificado, leitura). O mesmo vale para `program_id != 0` em `FindLibraryMetadata`: não há `library-metadata/0000000000000000/` na fixture, então remover o guarda passa. As 2 mutações do relato só tocaram `package.cpp`. Fecha quando: (a) um filtro numérico curto, como `0`, não devolve a entrada de ID zero e devolve a de ID conhecido que o contém; (b) um `metadata.json` em `library-metadata/0000000000000000/` não alcança uma entrada de ID zero; (c) a mutação que tira cada guarda falha por asserção, e o harness Qt roda (Windows ou VM com Qt6).
-- **[D] 2.3-D1:** com os dígitos preservados, o filtro por ID é substring sem tamanho mínimo, e quase todo ID de Switch tem `0` e `1`. Digitar `2` ou `10` para achar um título numerado lista também todo jogo cujo ID contém o dígito (hipótese; o código só garante a substring). Alternativa: casar por ID só com filtro de pelo menos 4 caracteres hexadecimais, ou por prefixo.
-- **[D] 2.3-D2:** `PackageEntry` guarda `root` e o manifesto, mas não os caminhos resolvidos; `ResolveContainedFile` fica em namespace anônimo. O consumidor da entrega 3 abrirá `root / rel` depois da validação (janela de troca de arquivo, e o limite de 16 MiB/4096 px não se repete). Alternativa: publicar o mapa ícone → caminho canônico em `PackageEntry` e carregar só por ele.
-- **[D] 2.3-D3:** `Node::sources` (`image`) é texto livre e `ValidateStyleResources` só olha `style.icons` e `style.font`. Se a entrega 4 tratar uma fonte como arquivo do pacote, nada a contém. Alternativa: fixar `sources` como nomes semânticos da cadeia de mídia no leitor, ou passá-los por `ResolveContainedFile`.
-- **[D] 2.3-D4:** SVG passa só por existência e limite de bytes, e `font` aceita qualquer extensão e conteúdo (sonda: `notes.txt` aceito como fonte). O Qt SVG pode carregar `<image href>` de arquivo local ao renderizar (hipótese, não rodei). Alternativa: tamanho menor para SVG, rejeitar `href` externo e exigir extensão `ttf/otf/ttc` com assinatura.
-- **[D] 2.3-D5:** pasta de pacote que é symlink para fora de `themes/` é aceita, e os recursos são contidos no destino (sonda: pacote `d`). Isso segue "a própria pasta" do desenho 7, mas deve estar dito no guia. Fonte cujo nome coincide com um arquivo da pasta (`Roboto`) rejeita o pacote com mensagem "ausente ou fora", que engana.
-- **[D] 2.3-D6:** em `ReadLibraryMetadata`, `QImageReader` detecta o formato pelo conteúdo quando o sufixo falha; um `.png` com SVG pode passar se o plugin SVG estiver carregado (hipótese). Alternativa: `reader.setFormat` por sufixo e comparar `reader.format()`. `title` que não é texto é ignorado sem linha de log (5.1), e a precedência por campo (cópia só com título, ID com ícone) não tem caso; a fixture usa ícone inválido por ID, então a ordem do ícone não se distingue. A contenção do ícone (`..`, absoluto, symlink) também não tem caso.
-- **Fora do diff:** nada.
-
-**Pontos pedidos.** Contenção em `package.cpp`: correta. Sondei `icons/` como symlink de diretório, fonte symlink e fonte simbólica com nome de família, todos rejeitados; `canonical` mais comparação por componente fecha `..` e links (verificado, sonda local). Mutação própria (`IsContainedIn` sempre verdadeiro) derrubou o harness, igual ao relato. Precedência: cópia (`vibeden-game.json`) > ID (`library-metadata`) > loader, por campo, como no desenho; título/ID/pasta em `ResolveDisplayName` bate com "Metadados locais" (verificado, leitura). ID zero: `FindLibraryMetadata` e `FilterMatches` estão certos pelo código; falta o teste (B1).
-
-**Rodou:** `theme-manifest-harness` com `nlohmann/json` 3.11.3, 33 asserções; 1 mutação própria em `package.cpp`, derrubada; 1 sonda local de 7 pacotes. **Não rodou:** `qt-library-harness` (sem Qt6 na VM), `msvc-check` (já rodado pelo codador, 0 achados, 6 de 9 arquivos não verificados), build MSVC e varredura real do Pokopia (Windows).
-
 ### Entrega 2.4 Fechamento do parecer 2.3 (planejador, 2026-11-19)
 
 Tudo conferido no código (verificado). Entra num delta antes da entrega 3, um commit por item, salvo onde se diz outra coisa. **Retirada:** uma versão anterior deste fechamento dizia "sem [B]", a partir de um resumo do parecer; o parecer commitado (`1fb780d`) tem 2.3-B1.
@@ -243,38 +184,6 @@ Tudo conferido no código (verificado). Entra num delta antes da entrega 3, um c
 | 2.3-D6 `.png` que é SVG no `QImageReader` | Entrega 3: ler com o formato fixado pela extensão já validada (`setFormat`, `setDecideFormatFromContent(false)`). |
 | 2.3-D6 `title` que não é texto ignorado sem log (`library_metadata.cpp`) | Delta. Campo presente com tipo errado gera `LOG_WARNING` com arquivo e campo, e segue a cadeia; o mesmo para `icon`. Casos novos no harness Qt: precedência por campo (cópia só com título, ID só com ícone válido) e contenção do ícone local (`..`, absoluto, symlink). |
 
-### Entrega 2.5 Relato: fechamento do parecer 2.3 (codador, 2026-11-19; `2a5dc72..40eec29`)
-
-| Campo | Resultado |
-| --- | --- |
-| Estado | Entregue ao revisor na branch `ui/temas-v1`, um commit por item: B1 `ccb0b06`, D1 `1308ed5`, D2 `a399619`, D3 `e2dad5d`, D4 `54b6f9a`, D5 (mensagem) `0d72901`, D6 (log e casos) `40eec29`. O log de raiz de D5, a leitura de D6 por formato e a leitura de D2 pela UI ficam na entrega 3. |
-| Harnesses | `theme-manifest-harness`: 45 asserções (eram 33). `qt-library-harness`: **rodou** na VM (Qt 6.4.2, fmt 11.0.2 de fora do sistema), 7 casos / 151 asserções (eram 4 / 106 depois do conserto abaixo). |
-| Mutações | Todas derrubam por asserção, com controle limpo: B1 tirar cada guarda de ID zero (2); D1 mínimo 4 para 1; D2 não gravar ícone nem fonte (2); D3 vocabulário aberto, sem contenção, chamada omitida; D4 sem assinatura, sem extensão, SVG sem conferência, janela de 4 KiB a 8 KiB; D5 guarda da mensagem; D6 sem aviso de `title`, sem aviso de `icon`, sem o limite da pasta do ícone, precedência da cópia. **Sobrevive:** tirar só a conferência de nome (`..`, absoluto, `:`) em `ReadLibraryMetadata`, porque a comparação da pasta canônica já recusa os três; fica como defesa em profundidade (verificado, mutação). |
-| msvc-check | `origin/ui/temas-v1` (`2a5be4c`) a `HEAD`: 6 arquivos, 3 verificados, 3 não verificados (Qt e `nlohmann/json`), 0 achados. |
-| Não compilou na nuvem | Build MSVC; `manifest.cpp` no `msvc-check` (sem `nlohmann/json.hpp`). |
-| Só o Windows confirma | Build MSVC e o `qt-library-harness` com o Qt do usuário; varredura real do Pokopia (2.2). |
-| Desvio e correção da 2.2 | O caso Pokopia do `qt-library-harness` nunca tinha rodado e não passava: `qobject_cast` em `GameListProjection` (sem `Q_OBJECT`; agora `dynamic_cast`), `fs_util.cpp` não ligado, caminho de boot esperado era a pasta (o `LaunchEntry` resolve o `main`) e "Pokopia" no caminho da fixture fazia o filtro por título casar as duas linhas. Commit `2a5dc72`; sem mudança de código de produto. |
-| Lacunas locais decididas | D1: sem teste do "só hexadecimais", pois a sequência acima de 4 caracteres com outro caractere nunca está contida no ID (mutação sobreviveu); o código só exige 4 caracteres. D2: a chave do mapa é o caminho JSON para ícone e fonte e o texto literal `package:<caminho>` para imagens de nó (o nó guarda esse texto, então o consumidor acha o arquivo por ele). D3: o leitor valida o vocabulário e guarda `Layer::package_sources`; a contenção e o tamanho ficam em `package.cpp` com as regras dos ícones. D4: o SVG não aceita `<!DOCTYPE` antes de `<svg` (o desenho lista só BOM, declaração XML e comentário); a extensão da fonte é a do arquivo canônico, então um link `.ttf` para `.txt` cai. D5: o nome de família que coincide com um arquivo é recusado sempre (antes só quando o arquivo falhava a contenção). D6: o harness captura os avisos de `LOG_WARNING` (o stub do log passa a guardar as linhas). |
-| Surpresa | `FilterMatches` (`common.h`) limpa as barras com `sluggify` antes de `file_path.mid(lastIndexOf('/') + 1)`, então "o nome do arquivo" é o caminho inteiro e um título pesquisado casa pelo diretório (verificado, o caso Pokopia falhou assim). Não mexi: fora do pedido; é candidato a [D]. |
-| Parei por | Fim da entrega. |
-
-**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: `theme-manifest-harness` refeito, 45 asserções (verificado); `2a5dc72` só toca `tools/qt-library-harness/` (verificado, `git show --stat`); D1 exige 4 caracteres em `MatchesProgramId` (verificado, `common.h`). Discordo de: nada. Decisões locais: aceitas; a mutação sobrevivente de D6 fica como defesa redundante declarada.
-
-**2.5-D1 (planejador): `FilterMatches` casa o título pelo diretório.** Herdado (verificado: `sluggify` antes de `lastIndexOf('/')` já existia antes de `59e62b4`). Decisão: commit localizado agora, separado do delta. Pegar o nome do arquivo do caminho cru e só depois aplicar `sluggify`; teste em que um filtro igual ao nome de uma pasta pai não lista os jogos dela pelo caminho, e a mutação que volta a ordem antiga falha. Revisado junto da entrega 3; o relato é o 2.8.
-
-### Entrega 2.6 Parecer do delta de 2.3-B1 e das deixas sobre `40eec29` (revisor, 2026-11-19)
-
-**Veredito:** aprovado. [B] abertos: nenhum. 2.3-B1 fechado.
-
-- **[D] 2.6-D1:** `theme-v1.schema.json` não mudou no delta: `sources` segue como texto livre, e o leitor agora aceita só `cover`, `screenshot`, `icon` e `package:<caminho>` (verificado, `git diff --stat`). Um validador externo aceitaria o que o leitor recusa. Alternativa: `pattern` `^(cover|screenshot|icon|package:.+)$` nos dois pontos de `sources`.
-- **[D] 2.6-D2:** `LooksLikeSvg` recusa `<!DOCTYPE` (desvio declarado em 2.5), e SVG de Illustrator e de Inkscape antigo costuma trazê-lo. A mensagem de recusa é a dos ícones ("exceeds 4096 pixels per axis"), que não se aplica a SVG. Alternativa: aceitar `<!DOCTYPE` simples antes de `<svg`, ou mensagem própria para SVG.
-- **[D] 2.6-D3:** o harness cobre `package:` em `layout`; variante e breakpoint passam pela mesma função de leitura. Sondei os dois (`package:../../etc/passwd` em variante, `package:/etc/passwd` em patch de breakpoint, `Cover` fora do vocabulário, caminho ausente): todos recusados com o caminho JSON certo (verificado, sonda local). Sugestão: um caso para variante ou breakpoint, para a regressão não depender de a lambda `build` continuar única.
-- **Fora do diff:** nada. 2.5-D1 (nome de arquivo no filtro) fica com o planejador, como decidido.
-
-**Pontos pedidos.** B1 (a) `0000` não lista o ID zero e lista `0x0100000000001000`; (b) `library-metadata/0000000000000000/` não alcança a entrada de ID zero e o ID `…0001` acha o próprio diretório; (c) as duas mutações de guarda falham por construção: sem `program_id != 0`, `MatchesProgramId("0000", "0000000000000000")` é verdadeiro, e sem o guarda em `FindLibraryMetadata` o `metadata.json` do diretório zero é lido (verificado, leitura do código e do caso). D2: a chave é o caminho JSON para ícone e fonte e o texto literal `package:<caminho>` para imagem de nó, igual ao que o nó guarda; as duas formas não colidem (prefixo `$.` contra `package:`) e a de nó deduplica por `contains` (verificado). `2a5dc72`: só `tools/qt-library-harness/`; o esperado do boot passou de pasta para `main` porque `GameList::LaunchEntry` resolve o `main` da pasta antes de emitir `BootGame`, como no desenho da entrega 1 (verificado, `game_list.cpp`).
-
-**Rodou:** `theme-manifest-harness` com `nlohmann/json` 3.11.3, 45 asserções; sonda local de 4 pacotes. **Não rodou:** `qt-library-harness` (sem Qt6 nesta VM; o relato traz 7 casos / 151 asserções no Qt 6.4.2), as mutações (relato), `msvc-check`, build MSVC e Pokopia real no Windows.
-
 ### Entrega 2.7 Fechamento do parecer 2.6 (planejador, 2026-11-19)
 
 Entrega 2 aprovada; falta o Windows. As três deixas conferidas no código (verificado).
@@ -284,20 +193,6 @@ Entrega 2 aprovada; falta o Windows. As três deixas conferidas no código (veri
 | 2.6-D1 esquema sem o vocabulário de `sources` | Feito pelo planejador (mecânica: o leitor já define o comportamento). `pattern` `^(cover\|screenshot\|icon\|package:.+)$` nos três pontos de `sources`; conferido com `jsonschema`: as três fixtures passam, `Cover` e `package:` vazio caem (verificado). |
 | 2.6-D2 SVG com `<!DOCTYPE` | Entrega 3, primeiro commit. Aceitar um `<!DOCTYPE svg ...>` simples antes de `<svg`; com subconjunto interno (`[`) recusar, porque permite entidades. Mensagem própria para SVG, sem "4096 pixels". Caso e mutação no `theme-manifest-harness`. |
 | 2.6-D3 `package:` só testado em `layout` | Entrega 3, junto de 2.6-D2: um caso em variante e um em breakpoint, com o caminho JSON esperado. |
-
-### Entrega 2.8 Relato: 2.5-D1, filtro pelo nome do arquivo (codador, 2026-11-19; `34cc194`)
-
-| Campo | Resultado |
-| --- | --- |
-| Estado | Entregue na branch `ui/temas-v1`, um commit, só `src/yuzu/game/common.h` e o harness Qt. |
-| Harnesses | `qt-library-harness`: 8 casos / 156 asserções (eram 7 / 151), Qt 6.4.2 na VM. |
-| Mutações | Voltar a ordem antiga (`sluggify` antes do último separador) derruba `FilterListsPath("zeldafolder")` por asserção; controle limpo. |
-| msvc-check | `HEAD~1..HEAD`: 1 arquivo, 0 verificados (`QModelIndex` ausente), 0 achados. |
-| Não compilou na nuvem | Build MSVC. |
-| Lacunas locais decididas | O nome do arquivo também corta em `\\`, para caminhos do Windows; o caso cobre os dois separadores. |
-| Parei por | Fim da entrega. |
-
-**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor, no lote da entrega 3a. Conferi: o diff de `34cc194` corta o nome no último `/` ou `\` do caminho cru antes de `sluggify`, e `file_path` não tem outro uso em `FilterMatches` (verificado, `common.h`). Discordo de: nada. Decisões locais: aceitas.
 
 ### Entrega 3.0 Recorte da entrega 3 (planejador, 2026-11-19)
 
@@ -314,6 +209,116 @@ Entrega 2 aprovada; falta o Windows. As três deixas conferidas no código (veri
 **Testes da 3a** (`qt-library-harness`, cada um com mutação): a demonstração da seção 1 por JSON (ações em coluna, botões em menu, busca sob a grade, grade → carrossel); clique, atalho e menu acionam o comando uma vez; `PopulateAsync` sem incremento; nenhum widget órfão nem conexão repetida depois de duas trocas; foco e seleção mantidos; pacote inválido conserva a janela.
 
 **3b (depois da revisão da 3a):** `ControllerNavigation` para o controle focado, prévia e Cancelar, escala de 150% e tradução (8, linha 3).
+
+**3b também leva o estilo de widgets** (usuário, 2026-11-19, referência: o visual Chicago95, tipo Windows 95). `ui.style` ganha `widgetStyle`, enumeração fechada `native` (padrão, o de hoje), `fusion` e `windows`, os estilos que o Qt traz em todas as plataformas (`QStyleFactory`); o `windows` desenha bevels, menus, barras de rolagem e cabeçalhos clássicos. E `fontAntialias` (booleano, padrão verdadeiro) para fonte bitmap. Aplicação em `UpdateUITheme`: estilo da aplicação inteira, depois a paleta de novo, porque trocar o estilo a recompõe; os tons do bevel (`light`, `midlight`, `dark`, `shadow` da `QPalette`) saem de `surface`, sem campo novo. Estilo que o Qt do build não tem é erro de pacote, com caminho JSON e log, e a camada fica no anterior. Teste: pacote com `widgetStyle: windows`, `surface` `#C0C0C0`, `accent` `#000080` e `radius` 0, alternado com Clássico duas vezes; menus, diálogos e a árvore trocam de estilo, a paleta é a do pacote e nada sobra do anterior.
+
+### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
+
+Tela alvo: logo e sinopse à esquerda, captura à direita esvaecendo no fundo, faixa de capas embaixo e barra de dicas do controle. A gramática da v1 cobre a composição (`column`, `row`, `grow`, `collection` `carousel` com `neighborScale: 1` e `overlap: 0`, `hints`). Faltam quatro peças, que entram na entrega 4 (decidido; não é cópia do tema do ES-DE, só a mesma ideia de layout):
+
+1. Fonte `logo` na cadeia de mídia: `media/<ID>/logo.png|jpg`, depois de `cover` e `screenshot` na ordem da seção 10.
+2. Texto `field: "description"`, lido dos metadados locais (`description` em `vibeden-game.json` e `metadata.json`, mesma precedência por campo); o NACP não traz sinopse. Ausente: o nó recolhe.
+3. `align` em `image` (`start`, `center`, `end`, por eixo) para `contain`; o logo encosta à esquerda.
+4. `effects` em imagem estática, só `fade` (bordas em gradiente), `fog` e `dim`, aplicados uma vez na decodificação e guardados junto da imagem pronta; nada por quadro. `tint`, `desaturate`, `blur` e vídeo ficam para a 1.1.
+
+**O que o Art Book Next mostra além da tela** (lido em `anthonycaccese/art-book-next-es`, README, 2026-11-19; licença CC BY-NC-SA, então nada dele entra no pacote: só a ideia). As opções do tema são **eixos independentes** escolhidos pelo jogador: proporção (`16:9`, `16:10`, `4:3`, `3:2`, `1:1`, automática), arte do jogo (`Image`, `Image (Cropped)`, `Boxart`, `Logo`), metadados ligados ou não, tamanho de fonte e esquema de cor (`Default`, `Light`, `OLED` e outros). A variante única da v1 obrigaria o autor a declarar o produto das combinações. Decidido para a entrega 4:
+
+5. `options`: mapa de grupo → escolhas, cada escolha com a mesma lista `{target,set}` das variantes e, para cor, um `style` parcial. O jogador escolhe uma por grupo; ordem de resolução: base → variante → grupos na ordem declarada → breakpoint → acessibilidade. O leitor valida cada escolha isolada e a combinação dos padrões; um conflito entre grupos (dois grupos mexendo na mesma propriedade do mesmo nó) é erro com os dois caminhos JSON. `ThemeChoice` passa a guardar o mapa grupo → escolha (persistência na entrega 5).
+6. Breakpoint por proporção: `minAspect` e `maxAspect` opcionais ao lado de `maxWidth`, para o caso 4:3 contra 16:9 sem depender só da largura.
+
+Fora: rótulo do sistema ("Nintendo Switch"), sem dado útil num emulador de uma plataforma. A mídia vem de `media/<ID>/`, preenchida à mão, ou de `media/<ID>/scraped/`, preenchida pelo buscador de 4.1, por fork ou por script.
+
+Aceite: fixture `vitrine` no `theme-manifest-harness`; na tela, Pokopia só com ícone (logo ausente, sinopse ausente) continua com título legível e a faixa navegável pelo controle.
+
+```json
+{"formatVersion": 1, "id": "vitrine", "name": "Vitrine",
+ "library": {"layout": {"type": "column", "children": [
+   {"type": "row", "grow": 3, "children": [
+     {"type": "column", "grow": 1, "padding": 24, "children": [
+       {"type": "image", "sources": ["logo"], "fit": "contain", "align": "start"},
+       {"type": "text", "field": "title"},
+       {"type": "text", "field": "description"}]},
+     {"type": "image", "grow": 1, "sources": ["screenshot", "cover"], "fit": "cover",
+      "effects": [{"type": "fade", "sides": ["left", "bottom"], "width": 160}]}]},
+   {"type": "collection", "id": "faixa", "view": "carousel", "grow": 2,
+    "focusAnchor": 0.5, "neighborScale": 1, "overlap": 0, "visibleNeighbors": 4},
+   {"type": "hints"}]}}}
+```
+
+### Entrega 4.0b Prova "Estúdio escuro" (planejador, 2026-11-19; maquete do usuário)
+
+Maquete: barra superior com logo, abas (Library, Performance, Shader Engine, Settings) e chips de estado (`Vulkan 1.3`, `Docked 1440p`, `60 FPS`); grade de capas com cantos arredondados e foco com brilho em gradiente; busca com o atalho visível; painel lateral com arte, título, horas jogadas, botão Play em gradiente e três chaves por jogo; barra de status com volume, backend e um medidor de áudio. Serve de inspiração para o Estúdio da seção 1 do plano, não de modelo a copiar: o que se tira dela são as peças que faltam ao formato, abaixo; composição, cores e proporções do Estúdio são decididas na entrega 4.
+
+Já cobre: `row`/`column`, `actions` (inclusive `settings` e `play`), `search`, `collection` `grid`, `details`, `image`, `text` (`title`, `playTime`), `radius`, cores e o menu da barra de status (9). Decidido, por entrega:
+
+1. **Entrega 4:** `accentGradient` (duas cores) e `focusGlow` (raio em px lógicos, 0 desliga) em `style`; o brilho é pintado pelo delegate da coleção a partir de uma borda pré-renderizada por tamanho, sem efeito por quadro. `emphasis: "primary"` em `actions` para o botão principal. `search` mostra o atalho da janela, se houver.
+2. **Entrega 7c:** folha `status` (só leitura) com campos fechados do registro de ajustes de 9: `backend`, `dockedMode`, `resolution`; `fps` só com jogo rodando (com a biblioteca visível em janela separada), oculto fora disso. Folha `setting` dentro de `details`, com escopo **do jogo selecionado** (perfil gráfico, add-ons ligados), pelas mesmas regras de escrita de 9; sem contexto de escrita inequívoco, desabilitada com o motivo.
+3. **Abas:** `actions` com `presentation: "tabs"` em `ui`, cada item um `panelLink` (9) ou comando. "Performance" e "Shader Engine" não existem como página: viram painéis de ajustes declarados pelo pacote; uma página de métricas própria fica fora da v1.
+
+Fora: o selo "Verified Playable" (não há base de compatibilidade, e o README promete que nunca haverá) e o medidor de áudio animado (decorativo, custa por quadro).
+
+### Entrega 4.0c Prova "árvore neon" (planejador, 2026-11-19; maquete do usuário, só inspiração)
+
+Maquete: a árvore do Clássico com cada pasta e cada jogo em cartão translúcido, borda em gradiente e brilho na seleção; linha do jogo com capa, título, ID na cor de destaque, tipo, tamanho e selo de tempo jogado; fundo com imagem; chips coloridos na barra de status (`VULKAN`, `BALANCED`, `DOCKED`, `BILINEAR`, `NO AA`, volume). A estrutura é a de hoje; muda só a pintura. Decidido:
+
+1. **Entrega 4, delegate da coleção:** `rowFields` em `collection`, lista ordenada de campos fechados (`title`, `programId`, `fileType`, `size`, `playTime`, `icon`), cada um com `line` (1 ou 2) e `align` (`start` ou `end`); vale para `tree` e `list`, e o Clássico continua sendo os campos de linha de hoje. `cardRows` (booleano) pinta pasta e jogo como cartão com `radius`, `border` e o `focusGlow`/`accentGradient` de 4.0b.
+2. **Entrega 3b, estilo:** cores com alfa (`#RRGGBBAA`) em `surface`, `surfaceAlt` e `border`; `background` em `ui.style` com `package:<caminho>` e `fit`, pintado uma vez por tamanho atrás da janela. Sem desfoque em tempo real: quem quer vidro fosco entrega a imagem já desfocada.
+3. **Entrega 3b, barra de status:** os indicadores que já existem (renderizador, precisão da GPU, modo docked, filtro, AA, volume) ganham IDs públicos estáveis, e `style.statusChips` mapeia ID → cor da borda e do texto. Os botões, a ordem e o que fazem não mudam (9).
+
+### Entrega 4.0d Prova "HUD" (planejador, 2026-11-19; maquete do usuário, só inspiração)
+
+Maquete: menus e pastas em molduras de cantos cortados; cartões de jogo inclinados em perspectiva, cada um na cor da própria capa, com capa, tipo, tamanho, tempo jogado e ID dentro da moldura; fundo de circuito. Cabe com quatro peças, sem código por tema:
+
+1. **Molduras de 9 fatias (3b e 4):** `frame` em `style` e por nó, com `package:<imagem>` e as quatro margens de corte; nos widgets Qt vira `border-image` do QSS (o Qt já fatia), nos cartões o delegate fatia uma vez por tamanho. Cantos cortados, marcas de HUD e brilho vêm desenhados na imagem.
+2. **Cor por jogo (4):** `accentFrom: "cover"` tira a cor dominante da capa uma vez, na decodificação, e a guarda com a imagem; sem capa, vale `accent`. Contraste mínimo do texto sobre ela conferido pela luminância (10, "Estilo").
+3. **Perspectiva no carrossel (4):** `tilt` (−45° a 45°, giro no eixo vertical) e `tiltStep` (quanto cada vizinho gira a mais). Pinta com `QTransform` projetivo sobre a imagem já pronta; com a seleção parada, o quadro fica em cache. Clique e foco usam o polígono transformado e a inversa da transformação, mantendo `indexAt` e `visualRect` coerentes com a pintura (6).
+4. **Campos no cartão (4):** os mesmos `rowFields` de 4.0c dentro do cartão da grade e do carrossel.
+
+Fora da v1: o fundo animado ("chuva de caracteres"), que é o vídeo da 1.1; parado, é só `background`.
+
+### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
+
+Rascunho do planejador, sem revisão. **Retirada:** a versão "sem cliente embutido" (no registro) cai; o usuário quer o cliente pronto, e só o cadastro de desenvolvedor fica com quem precisar dele.
+
+- **Forma:** opção desligada por padrão; ação explícita "Buscar metadados" (por jogo e para a coleção), nunca na varredura nem ao abrir a biblioteca. Grava na camada `scraper` de 4.2 (`library-metadata/<ID>/scraped/metadata.json` e `media/<ID>/scraped/`), separada do que o usuário escreveu, então a biblioteca continua offline e nada editado é sobrescrito. O log e um resumo dizem o que veio de qual serviço.
+- **Mapeamento:** capa 2D → `cover`, captura → `screenshot`, logotipo (wheel) → `logo`, fanart → `fanart`, sinopse → `description`; também `developer`, `publisher`, `genre`, `releaseDate`, `players`, e `source` para o rastro. Imagem salva em PNG ou JPEG, reduzida a 4096 por eixo; vídeo fica para a 1.1.
+- **Casamento:** pelo título do NACP e pelo ID do programa; sem hash do arquivo (XCI e NSP têm gigabytes). Resultado ambíguo pede escolha, não adivinha.
+- **Credenciais, todas de quem usa; o Vibeden não tem conta nem registra aplicativo.** Campos em Ajustes: conta do ScreenScraper, chave do TheGamesDB e, se a API exigir (hipótese, a conferir), a credencial de desenvolvedor do ScreenScraper, que o build distribui **vazia**: quem quiser se cadastra como desenvolvedor e a preenche, ou a põe no seu fork. Guardadas no armazenamento de segredos do sistema, nunca em texto puro. Serviço sem o que precisa não aparece como ativo, e a ação diz qual campo falta e onde se obtém.
+- **Limites:** respeitar cota e número de threads de cada serviço; cancelar e retomar; sem rede, a ação diz que não há rede e não toca em nada.
+- **Porta aberta para fork e script:** a mesma camada `scraper` aceita arquivos gravados por fora. `METADATA.md` (entrega 5, junto de `THEMES.md`) publica o esquema do `metadata.json`, a regra do ID em 16 hexadecimais maiúsculos, os tetos de imagem e um exemplo; `vibeden --validate-metadata <pasta>` valida sem janela. Arquivo inválido é recusado por campo, com linha de log, e a cadeia segue.
+- **A decidir antes do desenho fechado:** o que a API do ScreenScraper exige de fato; ordem entre os dois serviços por campo; se a primeira forma é uma ferramenta de linha de comando (que agentes também usam) antes da tela.
+
+Aceite: respostas gravadas dos dois serviços no harness (sem rede) preenchem `scraped/`; campo editado à mão continua; sem credencial, a ação diz qual falta; `scraped/` escrito à mão também é lido; apagar `scraped/` cai na fonte seguinte, sem erro.
+
+### Entrega 4.2 Prioridade das fontes de metadados (em desenho; usuário, 2026-11-19)
+
+Rascunho do planejador, sem revisão. Três fontes, e o jogador decide a ordem; na falta de um campo numa fonte, vale a seguinte.
+
+| Fonte | O que dá | Onde |
+| --- | --- | --- |
+| `manual` | o que o usuário escreveu | `vibeden-game.json` da cópia, depois `library-metadata/<ID>/metadata.json`, e `media/<ID>/` |
+| `package` | título, editora e ícone do NACP (NUP, NSP, XCI, pasta extraída) | loader, como hoje |
+| `scraper` | o que o buscador de 4.1, um fork ou um script gravou | `library-metadata/<ID>/scraped/` e `media/<ID>/scraped/` |
+
+- **Ordem em dois grupos:** textos (`title`, `description`, `developer`, `publisher`, `genre`, `releaseDate`, `players`) e imagens (`icon`, `cover`, `screenshot`, `logo`, `fanart`). Padrão: textos `manual → package → scraper`, porque o título do NACP é o do jogo; imagens `manual → scraper → package`, porque o ícone do NACP é pequeno. ID e nome da pasta continuam no fim da cadeia de título, e o ícone padrão no fim da de imagem.
+- **Onde se escolhe:** em Aparência, uma lista ordenável por grupo (global); a cópia pode fixar a sua ordem num campo `priority` de `vibeden-game.json`. Uma fonte pode ser desligada tirando-a da lista.
+- **O que não muda:** boot e configuração por jogo usam o caminho e o ID da entrada; a ordem só muda o que a biblioteca mostra. Trocar a ordem não refaz a varredura, só a apresentação (seção 10, "Cursor e custo de aplicação").
+- **Rastro:** o log da varredura diz a ordem efetiva e de onde ela veio (padrão, Aparência ou cópia), e Propriedades mostra de qual fonte veio cada campo.
+- **Teste:** mesmo jogo com as três fontes diferentes em cada campo; cada ordem mostra a fonte certa; tirar o campo da primeira cai na segunda; ordem inválida no JSON é erro com caminho e volta ao padrão, com log.
+
+Muda a precedência de "Metadados locais" (cópia > ID > loader): ela vira o padrão de textos, `manual → package`, com o `scraper` acrescentado no fim.
+
+### Futuro: vídeo e efeitos sobre mídia (aberto, sem pedido; usuário, 2026-11-19)
+
+Fora da v1. Lugar: depois da entrega 4 (provedor de mídia da seção 10), como formato 1.1. Rascunho do planejador, ainda sem revisão.
+
+- **Folha `video`** (biblioteca): `source` só `package:<caminho>`, validado como os ícones (contido, com teto de bytes, de duração e de resolução); `loop`, `fit`, sem áudio na v1.1. O retângulo é o do nó: para não cobrir o fundo todo, basta pôr a folha num contêiner ou num `stack` com o tamanho desejado, sem gramática nova de posição.
+- **`effects`** em `image` e `video`, lista ordenada e fechada: `fade` (máscara em gradiente nas bordas: lados e largura em px lógicos), `fog` (cor com alfa em gradiente, generalizando o `scrim` da seção 10), `dim` e `desaturate` (0 a 1), `tint` (cor e força), `blur` (raio limitado). Valor fora da faixa é erro com caminho JSON.
+- **Custo:** quadro limitado a 30 por segundo e à resolução física do retângulo; `blur` por redução e ampliação, não por filtro de pixel; nada de `QGraphicsEffect` por quadro. Com a biblioteca oculta ou o jogo aberto, o decodificador para e libera memória (seção 6); movimento reduzido mostra o primeiro quadro parado. Medida na entrega 6: idle e memória contra o mesmo tema sem vídeo.
+- **Fallback:** vídeo ausente, inválido ou sem decodificador cai na imagem seguinte da cadeia ou na cor, com uma linha de log.
+- **A decidir antes do desenho fechado:** a dependência nova (`Qt6Multimedia` e o backend de vídeo no Windows), o formato aceito e o teto de duração.
+- **Pacote de exemplo:** o tema da casa, no tom do README, com um loop **original** feito para o projeto (vai na release, então sem conteúdo de terceiros nem rosto de pessoa real). Clipes de terceiros ficam na pasta `themes/` do usuário.
+- **Aceite:** o vídeo do Will Smith comendo macarrão, em loop, mudo, num retângulo à direita da grade, com `fade` nas bordas e `fog` atrás do título; pausado e liberado durante o jogo; a mesma tela com o arquivo apagado mostra a imagem de fallback.
 
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
