@@ -276,32 +276,6 @@ para `dev`. C3-B3 bloqueia a promoção de `noted` como padrão.
 e uma sobreposição desalinhada. Leitura dos produtores, do protocolo de publicação, da virada e dos dois
 itens mecânicos. **Não rodou:** baterias e mutantes já relatados, MSVC real e jogo.
 
-### 30.9 Fechamento do delta `C3-B3` (planejador, 2026-11-19; sobre `ce576695`)
-
-- **Leitura:** o revisor tem razão (verificado em `engines/puller.cpp:175-186` e `engines/acquire_answer.h:388-423`): `DecideWithoutDrain` lê `CommandMapGeneration()` só antes de `GpuToCpuAddress` e `Decide` só testa `MapGeneration::Stable` no ramo `queued`, deixando `published` aceitar uma tradução lida durante ou atravessando `MemoryManager::Map`.
-- **Fechamento (delta único):**
-  1. Em `engines/acquire_answer.h`: adicionar `std::uint64_t translation_after{1};` (ou campo equivalente) em `Inputs`; em `Decide` (antes de `queued` **e** de `published`), exigir `MapGeneration::Stable(in.translation.generation) && in.translation_after == in.translation.generation`, retornando `Drain(Reason::MappingMoved)` em caso contrário.
-  2. Em `engines/puller.cpp` (`DecideWithoutDrain`): após `GpuToCpuAddress` e `OverlapsSyncpointShim`, emitir `std::atomic_thread_fence(std::memory_order_acquire)` e ler `in.translation_after = dma_pusher.memory_manager.CommandMapGeneration()`.
-  3. **Testes e mutantes (`tests/video_core/acquire_answer.cpp` e mutantes de `acquire_answer`):** cobrir `published` (e `queued`) com geração par (alteração aberta → `Drain`/`MappingMoved`), geração alterada entre antes e depois (`translation_after != translation.generation` → `Drain`/`MappingMoved`) e tradução estável (`MetByPublished`); matar mutantes que removam qualquer das duas checagens.
-- **Deixas de 30.8:** `C3-D2` (atribuição de produtor em colisão: só estatística), `C3-D3` (escrita desalinhada: coberta por `verify`, sem caso em jogo) e `C3-D4` (teste de estresse de `front_publish`) ficam como deixas declaradas.
-
-### 30.10 Relato: delta C3-B3, tradução estável em volta da consulta (codador, 2026-11-19; `19e4854..8ac2857`)
-
-```text
-Item: C3-B3. Commits: `19e4854..8ac2857` (2: o conserto do harness e o delta). Relato: `draw-path-plan.md` 30.10.
-Harnesses: frame-stats: 388 casos (16 de `[acquire-answer]`), O2, TSan e ASan+UBSan; command-list-harness (compila o `puller.cpp`): 20 + 13 casos e os 2 de `idle`, três builds, três ordens.
-Mutações: 70 de 70 de `acquire-answer-mutants.py` derrubadas por asserção (3 novas, 2 reapontadas); controle 0 de 16.
-msvc-check: 3 checked, 0 finding(s).
-Não compilou na nuvem: nenhum dos arquivos tocados.
-Só o Windows confirma: `acquire_answer=verify` com `wrong`/`unlanded` em 0; `mapping moved` sem salto sem remapeamento.
-Custo esperado: uma barreira acquire e uma carga atômica por acquire GEQUAL decidido sem dreno.
-Lacunas locais decididas: a checagem fica no topo do `Decide`, antes da nota e da tabela; o `Stable` antigo do ramo da nota saiu (redundante).
-Parei por: fim da entrega.
-```
-
-- **Surpresa:** o `command-list-harness` não ligava desde GPU-AFFINITY (`86f8346`): o `gpu_split.cpp` chama `PinCurrentThread`; agora o harness compila `gpu_thread_placement.cpp` (`1d242e2`).
-- **Ambiente:** o harness só compila na nuvem com o `fmt` 12 (`CMD_DIAG_INCLUDES` apontando para os cabeçalhos que o `msvc-check` baixa); o `fmt` 9 do sistema não serve.
-
 ### 30.11 Parecer do delta de C3-B3 sobre `8ac28570` (revisor, 2026-11-19)
 
 **Veredito:** aprovado. [B] abertos: nenhum.
