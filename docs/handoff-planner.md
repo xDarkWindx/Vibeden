@@ -16,7 +16,7 @@ que a sessão seguinte do planejador precisa para continuar.
 - Seis commits de PD-1b (`509b3cb2..29fa2f23`) passam do limite de corpo de `docs_check.py --commits`: já no
   remoto, ficam; ao trazer trabalho de subagente, encurte a mensagem no cherry-pick.
 - **Temas Qt** (branch `ui/temas-v1`, não é avanço direto do `dev`): entrega 2 aprovada (2.6); 2.5-D1 entregue
-  (`34cc194`). Entrega 3a com o codador pelo recorte 3.0; a revisão do lote leva `34cc194`. Depois: 3b.
+  (`34cc194`). Entrega 3a com o codador pelo recorte 3.0; a revisão do lote leva `34cc194`. Depois: 3b; a 4 leva a prova "vitrine" (4.0).
   O `qt-library-harness` roda na VM com Qt 6.4 (relato 2.5).
 - Revisor: os pedidos da caixa dele; nada do desempenho passou por ele (lote no fim).
 
