@@ -169,33 +169,6 @@ Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que a
 
 O editor de metadados de NUP fica para uma etapa futura.
 
-### Entrega 3.9 Fechamento do parecer 3.8 e o que vem (planejador, 2026-11-19)
-
-3a e 3b aprovadas; falta o Windows. Deixas conferidas no código (verificado):
-
-| Deixa | Decisão e motivo |
-| --- | --- |
-| 3b-D2 caminho por `string()` | Delta agora, antes do build do Windows. Procede e é maior: `QString::fromStdString(path.string())` em `image.cpp` (ícones, desde a 3a) e `generic_string()` e `string()` em `style_apply.cpp` (moldura e fonte). No Windows, `string()` sai na página de código ANSI e `fromStdString` lê UTF-8: um perfil `C:\Users\João` quebra todo recurso de `themes/`. Converter sempre por `u16string()` (e `/` em `url(...)`); caso no `qt-library-harness` com pasta de pacote de nome não ASCII, e a mutação que volta a `string()`. Procurar o mesmo padrão no resto de `src/yuzu/theme/` e em `library_metadata.cpp`. |
-| 3b-D1 paleta original presa | No mesmo delta (cabe em poucas linhas): `UpdateUITheme` atualiza a paleta e a fonte base do `StyleApplier` antes de reaplicar o pacote; caso que troca a paleta base com pacote ativo e volta ao Clássico. |
-| 3b-D3 mutação que cai por abort | No mesmo delta: o caso de `package:` também com texto maior que 8 bytes sem o prefixo, para a mutação cair por asserção. |
-
-**3c, depois do delta:** `ControllerNavigation` para o controle focado e a tabela de entrada da seção 10; prévia e Cancelar (4, "Troca atômica"); escala de 150%; tradução. Recorte quando o delta voltar.
-
-### Entrega 3.10 Relato: delta 3.9, caminhos em UTF-8, paleta base e mutação por asserção (codador, 2026-11-19; `d8224f5..6444282`)
-
-| Campo | Resultado |
-| --- | --- |
-| Estado | Entregue na branch `ui/temas-v1`, um commit por item: 3b-D2 `d8224f5`, 3b-D1 `de44d67`, 3b-D3 `6444282`. A 3c não foi tocada. |
-| Harnesses | `theme-manifest-harness`: 141 asserções (eram 129), `schema_check` 22 casos e o novo `path_lint.py`. `qt-library-harness`: 9 casos / 660 asserções (Qt 6.4.2; eram 609). |
-| Mutações | Rebase (4): sem recapturar paleta e fonte, sem a folha, sem reaplicar o pacote, e `Restore` sem a paleta caem por asserção. `package:` por tamanho em vez de conteúdo cai por asserção (3b-D3). Voltar a `string()` ou `generic_string()` cai no `path_lint.py` (em `image.cpp`, `package.cpp` e `style_apply.cpp`). **Não cai por teste de comportamento no Linux:** voltar a `string()`, porque aqui `string()` já é UTF-8; só o Windows (página de código ANSI) distingue. Por isso a guarda é o lint sobre o código, mais os casos de pasta e arquivos com nome não ASCII (`João-ç`, `ícone.png`, `fôrma.ttf`, `céu.png`, `cantó.png`) nos dois harnesses. **Sobrevive e foi removido:** a releitura do nome do estilo base no `Rebase`, redundante porque `Restore` já o repõe. |
-| msvc-check | `431bbaf..HEAD`: 7 arquivos, 2 verificados, 5 não verificados (Qt), 0 achados. |
-| Não compilou na nuvem | Build MSVC; `UpdateUITheme` com `Restore` e `Rebase` em `main_window.cpp` (sem harness). |
-| Só o Windows confirma | Um perfil com acento (`C:\Users\João`) carregando ícone, fundo, moldura e fonte de `themes/`; trocar o tema Qt do aplicativo com um pacote ativo e voltar ao Clássico. |
-| Lacunas locais decididas | `PathFromUtf8`, `Utf8FromPath` (`path_util.h`) e `QStringFromPath` (`image.h`) são os únicos caminhos de conversão; a extensão e o rótulo do pacote passam por eles. `library_metadata.cpp` não tinha o padrão (já usa `PathToUTF8String`). `Restore` e `Rebase` são públicos no `StyleApplier`; o `UpdateUITheme` chama `Restore` no início e `Rebase` no fim, depois da barra de título (o `Rebase` reaplica o pacote e a avisa de novo). |
-| Parei por | Fim do delta. |
-
-**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: nenhum `fromStdString(...string())` sobra em `src/yuzu/theme/` e `src/qt_common/game_list/` (verificado, `grep`); `theme-manifest-harness` refeito, 141 asserções, `schema_check` 22 casos e `path_lint` 23 arquivos limpos (verificado). Discordo de: nada. Decisões locais: aceitas; o lint como guarda do que o Linux não distingue está bem declarado.
-
 ### Entrega 3.11 Recorte da 3c (planejador, 2026-11-19)
 
 Um commit por item; contrato em 4 e em 10 ("Entrada e movimento", "Cursor e custo de aplicação").
@@ -207,19 +180,15 @@ Um commit por item; contrato em 4 e em 10 ("Entrada e movimento", "Cursor e cust
 
 Fica para a 3d: teclado na tela da busca pelo controle e o retorno ao frontend durante o jogo (10). Testes no `qt-library-harness`, com mutação: evento de controle chega ao widget focado e não à vista com um diálogo modal aberto; repetição com os tempos certos e parada ao soltar; L/R percorre as regiões na ordem; prévia → Cancelar restaura escolha, cursor e estilo; a 150% o breakpoint muda na mesma largura lógica; trocar o idioma mantém os ícones e a seleção.
 
-### Entrega 3.12 Parecer do delta 3.9 sobre `6444282` (revisor, 2026-11-19)
+### Entrega 3.14 Fechamento do parecer 3.12 (planejador, 2026-11-19)
 
-**Veredito:** aprovado. [B] abertos: nenhum. 3b-D1, 3b-D2 e 3b-D3 fechados no código; falta o Windows.
+Delta 3.9 aprovado; falta o Windows. **Retirada:** a faixa do pedido ao revisor (`d8224f5..6444282`) excluía `d8224f5`; o certo era `d8224f5^..6444282`, que o revisor usou. Deixas conferidas no código (verificado), num delta depois da 3c, para não cruzar com ela:
 
-- **Nota de faixa:** o pedido diz `d8224f5..6444282`, que exclui `d8224f5` (3b-D2, caminhos em UTF-8); a faixa só tem `de44d67` e `6444282`. Revisei `d8224f5^..6444282`.
-- **[D] 3.12-D1:** `StyleApplier::Restore` troca paleta e fonte do aplicativo mesmo sem pacote ativo, e `UpdateUITheme` o chama sempre. Em `__unix__`, `MainWindow::changeEvent` chama `UpdateUITheme` num `PaletteChange` do sistema: `Restore` repõe a paleta antiga de forma explícita (o evento volta sem recursão, pela guarda de `last_window_color`) e `Rebase` grava essa paleta velha como original. O tema escuro do sistema perde a paleta nova e deixa de acompanhá-la (hipótese, só leitura; sem Qt aqui e fora do alvo Windows). No Windows o único retoque de paleta em `UpdateUITheme` é `AdjustLinkColor`, que o ciclo preserva. Alternativa: `Restore` e `Rebase` só atuam com `ui_style` ativo, o que devolve o caminho sem pacote ao comportamento anterior.
-- **[D] 3.12-D2:** `path_lint.py` só vê `.string()`, `.generic_string()` e `.native()`. `canonical_root / std::string` e `std::filesystem::path(std::string)` compilam e usam a página ANSI no Windows, e nada impede a volta do padrão que o `d8224f5` removeu à mão (verificado: nenhum sobra hoje, `grep` de operandos de `/` e de construtores). Alternativa: o lint recusar `path` construído ou concatenado com operando que não seja literal nem `PathFromUtf8`. `QStringFromPath` usa `u16string()`, que no libstdc++ pode lançar com nome de arquivo em UTF-8 inválido (hipótese; só Linux).
-- **[D] 3.12-D3:** `SetBaseStyleSheet` ficou sem chamador de produção (só o harness o usa), e `Restore` repete o corpo de `ApplyUi(nullopt)` sem o aviso à barra de título. Cada troca de tema agora reaplica a folha do aplicativo três vezes (`Restore`, `UpdateUITheme`, `Rebase`); é só ação do usuário e não foi medido (hipótese). Alternativa: `Restore` não gravar a folha, já que o chamador a grava, e `ApplyUi` reaproveitar `Restore`.
-- **Fora do diff:** nada.
-
-**Pontos conferidos.** 3b-D2: `PathFromUtf8`, `Utf8FromPath` e `QStringFromPath` cobrem `package.cpp`, `image.cpp`, `style_apply.cpp` e o rótulo do pacote; `main_window.cpp` já usava `PathToUTF8String` (verificado). Os casos de nome não ASCII usam pasta, ícone, fonte e fundo e conferem o caminho canônico no mapa. Como o Linux não distingue `string()`, a guarda é o lint, como o relato declara. 3b-D1: `Restore` antes e `Rebase` depois da barra de título, que o `Rebase` reaplica via `ApplyUi`; o teste cobre paleta, fonte e folha, com as 4 mutações do relato. 3b-D3: minha mutação (só `text.size() > 8`, sem `starts_with`) sai com código 1 por asserção em `$.ui.style.background.image`, não por abort.
-
-**Rodou:** `theme-manifest-harness` 141 asserções, `schema_check` 22 casos, `path_lint` 23 arquivos limpos (`nlohmann/json` 3.11.3); 1 mutação própria. **Não rodou:** `qt-library-harness` (sem Qt6 aqui; relato 9 casos / 660 asserções), as 4 mutações do `Rebase` (relato), `msvc-check`, `UpdateUITheme` com `Restore` e `Rebase` (sem harness) e o build MSVC com perfil acentuado (Windows).
+| Deixa | Decisão e motivo |
+| --- | --- |
+| 3.12-D1 `Restore` e `Rebase` sem pacote ativo | Delta. Sem `ui_style` ativo, os dois não fazem nada: o caminho sem pacote volta a ser o de antes da 3b, e o Clássico não paga nada. Não afeta o Windows (no Windows só `AdjustLinkColor` mexe na paleta, e o ciclo a preserva), por isso não segura o build. |
+| 3.12-D3 folha aplicada três vezes | No mesmo commit de D1: `Restore` não grava a folha (o chamador grava), `ApplyUi(nullopt)` reaproveita `Restore`, e `SetBaseStyleSheet` sem chamador de produção sai ou passa a ser o único caminho. |
+| 3.12-D2 lint só vê `.string()` | Delta: `path_lint.py` recusa `path` construído ou concatenado com operando que não seja literal nem `PathFromUtf8`; caso negativo no próprio lint. |
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
