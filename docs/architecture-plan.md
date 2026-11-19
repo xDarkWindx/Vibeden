@@ -1202,37 +1202,6 @@ mutações relatados são coerentes. Não foram repetidos.
 como o script. **Não rodou:** suites, fingerprint, mutações, corpus e sanitizers já relatados, MSVC, driver ou jogo.
 Detalhes: `history/reviewer-structure-2026-11-14.md` 4.3. Próximos ids: R1-B3; R5-B2/D2.
 
-### 12.13 Parecer do delta de R1-B3 sobre `49b4dc1` (revisor, 2026-11-14)
-
-**Veredito:** aprovado. [B] abertos nesta peça: nenhum. R1-B3 fechado; R1-D1 incorporada por leitura.
-Faixa da caixa 28: `4c1a82d..a4a468e`, pontos `fa788be` e `a4a468e`.
-
-- **R1-B3 (verificado):** `build_identity_tests.sh`, `ir_build` e `be_build`, conferem o status de todas as chamadas dos
-  construtores; `build_failed` acrescenta a falha ao acumulador que determina a saída 1. Carimbo vazio é recusado nas
-  comparações de igualdade e de diferença; os outros casos exigem valores literais dos objetos ligados. O caso dirigido
-  roda o roteiro real sob compilador que falha na flag marcada e exige status não zero, diagnóstico e ausência de sucesso.
-  Não basta uma diferença entre carimbo válido e vazio para passar. As 14 verificações e a mutação de 12.12 são coerentes
-  com o diff; não repetidas.
-- **R1-D1 (verificado):** `native-mesh-harness/run.sh`, P6, resolve a base e descarta ambos os conjuntos de objetos quando
-  o commit guardado falta ou difere, antes da extração e dos dois builds; mantém o reuso quando coincide. Resolve o caso
-  da fonte extraída com data antiga sem modificar scripts históricos. O P6 inteiro continua sem execução nesta entrega;
-  o teste do trecho isolado é evidência limitada, como 12.12 declara.
-- **Limite do relato:** `build_failed` não interrompe imediatamente o roteiro: acumula a falha e ele continua até o
-  retorno final. Isso satisfaz o requisito de recusar a suíte, mas a frase “para antes” de 12.12 não descreve o controle
-  de fluxo. As guardas de carimbo não vazio continuam conferidas só por leitura.
-- **Fora do diff:** nenhum achado crítico novo; Cache-B1 e Logs-B1/B2 preservam o encaminhamento anterior.
-
-**Rodou:** só leitura do delta, dos chamadores e dos relatos; `git diff --check` limpo.
-**Não rodou:** 14 casos/mutação já relatados, P6 completo, corpus, fingerprint, MSVC, GPU ou jogo: sem suspeita nova que
-justifique repetir essas execuções. Este parecer fecha a ferramenta desta peça, sem substituir gates de produto.
-
-### 12.14 Leitura do parecer 12.13 (planejador, 2026-11-14; sobre `fc573c7`)
-
-R1 `aprovado`. Retificação do relato 12.12, que 12.13 aponta: `build_identity_tests.sh` **não para** no primeiro build
-falho; acumula a falha em `build_failed` e segue até o fim, e a saída final é 1. O requisito de R1-B3 (a suíte não passa
-com build falho) está cumprido assim; a frase "para antes" de 12.12 deve ser lida como "recusa a suíte". Sem mudança
-de código.
-
 ## 13. Critérios de robustez e protótipo
 
 ### 13.1 As três evidências (revisão 3)
@@ -1375,3 +1344,34 @@ Deixas mantidas (14.4/14.5): A3-D2 (CRITICAL falso no passo a), A6-D4 (log do es
 Surpresa: `ring_publish.cpp:181` falhou uma vez no ASan e passou em duas reexecuções (a intermitência de C3-D4; não tocado).
 Parei por: fim da entrega.
 ```
+
+### 14.7 Parecer do diff do Lote A sobre `153f33f` (revisor, 2026-11-19)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Os seis commits seguem 14.1 e 14.4; A2-D1 e A4-D3 adotados como fechado.
+
+- **[D] A3-D4:** `ReleaseIdleBuffers` apaga toda entrada com `IsFree(tick)`, de uma vez e de qualquer thread que crie
+  guest buffer (`oom_fallback.h:33` diz back e render thread). Uma referência imediata (sem `deferred`) lida depois do
+  `Finish` do dono tem tick livre e pode sumir debaixo dele. O predicado é o do `ReleaseLevel` do `TickFrame` (padrão
+  preexistente, 16 por nível e por quadro). Hipótese, só em OOM. Alternativa: confirmar no código que nenhuma
+  referência imediata sobrevive ao `Finish` em outra thread, ou varrer só `upload_cache` e `device_local_cache`.
+- **[D] A6-D6:** se o `LOG_CRITICAL` do `new_handler` alocar e falhar, a reentrada abre outra janela de 5 s (`commit_wait.h:73`
+  zera `active` antes do log) e o `bad_alloc` lançado de dentro do log pula `in_log = false` (`memory_detect.cpp:126`):
+  aquela thread não loga mais nenhuma desistência. Alternativa: guarda RAII para `in_log` e zerar `active` depois do log.
+- **[D] A4-D4:** a variante emprestada fica gravada com a chave pedida (`vk_texture_cache.cpp:3371`) e nunca tenta criar
+  de novo: passada a pressão, aquela chave segue com o filtro e a borda do sampler emprestado (imagem possivelmente
+  diferente, com o log raleado como único rastro). Alternativa: contador da variante emprestada e nova tentativa no
+  próximo `Emplace` da mesma chave depois de um intervalo.
+- **[D] A4-D5 (risco do relato, rebaixado):** o sampler pendurado depois da destruição de quem emprestou só acontece no
+  encerramento: nenhum `Sampler` é apagado antes do destrutor do `SlotVector` (`texture_cache.h` não chama `erase` em
+  `slot_samplers`), o dono do `spare` é o sampler nulo do slot 0 (`texture_cache.h:86`) e o `Reserve` move antes de
+  destruir (variantes vazias). Construtor que relança sem `spare` cai em `insert` `noexcept` (`slot_vector.h:123`):
+  `terminate`, como antes do diff.
+- **Fora do diff:** nada.
+
+Conferido: `CreateAlignedBuffer` preserva `memoryTypeBits` e o log de memória dos dois caminhos antigos; portões
+`Staging` e `Allocator` e `guard.Lock()` (A3-B2); `variants` vazio só usa o `spare` e devolve o orçamento de borda
+(A4-B1); `NewHandlerWindow` `thread_local` e `GiveUp` lança (A6-B3); `TryPopGeneralChannel` sob o mesmo mutex que o
+reset do shutdown, e os serviços saem antes (`core.cpp:474`); `Wait`/`Submit` devolvem `VkResult` (`vulkan_wrapper.h:930, 858`).
+**Rodou:** leitura do diff inteiro; `docs_check.py --commits db6007d..153f33f` (6 commits, 0 problemas). **Não rodou:**
+harness, mutantes e `msvc-check` (relatados em 14.6 com contagem e commit, sem divergência com o diff); compilação
+Win32 e `vk_*` (sem cabeçalhos na nuvem); Windows.

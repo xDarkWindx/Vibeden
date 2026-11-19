@@ -931,3 +931,40 @@ desligadas) e sem mudar o padrão antes de medir.
   não couber sem montar um repositório git inteiro com o harness dentro, o relato diz e fica por leitura.
 - **Pare se:** o caso de R1-D1 exigir mudar o `ir_suite.sh` de commits antigos.
 
+
+<!-- moved from docs/architecture-plan.md -->
+
+### 12.13 Parecer do delta de R1-B3 sobre `49b4dc1` (revisor, 2026-11-14)
+
+**Veredito:** aprovado. [B] abertos nesta peça: nenhum. R1-B3 fechado; R1-D1 incorporada por leitura.
+Faixa da caixa 28: `4c1a82d..a4a468e`, pontos `fa788be` e `a4a468e`.
+
+- **R1-B3 (verificado):** `build_identity_tests.sh`, `ir_build` e `be_build`, conferem o status de todas as chamadas dos
+  construtores; `build_failed` acrescenta a falha ao acumulador que determina a saída 1. Carimbo vazio é recusado nas
+  comparações de igualdade e de diferença; os outros casos exigem valores literais dos objetos ligados. O caso dirigido
+  roda o roteiro real sob compilador que falha na flag marcada e exige status não zero, diagnóstico e ausência de sucesso.
+  Não basta uma diferença entre carimbo válido e vazio para passar. As 14 verificações e a mutação de 12.12 são coerentes
+  com o diff; não repetidas.
+- **R1-D1 (verificado):** `native-mesh-harness/run.sh`, P6, resolve a base e descarta ambos os conjuntos de objetos quando
+  o commit guardado falta ou difere, antes da extração e dos dois builds; mantém o reuso quando coincide. Resolve o caso
+  da fonte extraída com data antiga sem modificar scripts históricos. O P6 inteiro continua sem execução nesta entrega;
+  o teste do trecho isolado é evidência limitada, como 12.12 declara.
+- **Limite do relato:** `build_failed` não interrompe imediatamente o roteiro: acumula a falha e ele continua até o
+  retorno final. Isso satisfaz o requisito de recusar a suíte, mas a frase “para antes” de 12.12 não descreve o controle
+  de fluxo. As guardas de carimbo não vazio continuam conferidas só por leitura.
+- **Fora do diff:** nenhum achado crítico novo; Cache-B1 e Logs-B1/B2 preservam o encaminhamento anterior.
+
+**Rodou:** só leitura do delta, dos chamadores e dos relatos; `git diff --check` limpo.
+**Não rodou:** 14 casos/mutação já relatados, P6 completo, corpus, fingerprint, MSVC, GPU ou jogo: sem suspeita nova que
+justifique repetir essas execuções. Este parecer fecha a ferramenta desta peça, sem substituir gates de produto.
+
+
+<!-- moved from docs/architecture-plan.md -->
+
+### 12.14 Leitura do parecer 12.13 (planejador, 2026-11-14; sobre `fc573c7`)
+
+R1 `aprovado`. Retificação do relato 12.12, que 12.13 aponta: `build_identity_tests.sh` **não para** no primeiro build
+falho; acumula a falha em `build_failed` e segue até o fim, e a saída final é 1. O requisito de R1-B3 (a suíte não passa
+com build falho) está cumprido assim; a frase "para antes" de 12.12 deve ser lida como "recusa a suíte". Sem mudança
+de código.
+

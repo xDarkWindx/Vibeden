@@ -1,16 +1,17 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-19 sobre `b0fece5`.
+Atualizado em 2026-11-19 sobre `153f33f`.
 
 ## 1. Agora
 
-- Desenho do Lote A aprovado (`architecture-plan.md` 14.5, 2 [D]); próxima: revisão do diff em lote. Antes: aprovados: capture_compat (`measurement.md` 5.1), C3-B3 (`draw-path-plan.md` 30.11), PD2-E4e-B1 (31.5), PD2-E5-B1 (32.5).
-- PD2-E5 aprovado (32.9): B3 e B4' fechados; 5 [D]. Lote de deltas [B] encerrado.
-- Próximo passo: planejador lê 32.9 e decide os [D]; Windows confirma o alarme em 0.
+- Diff do Lote A (A1–A6, `db6007d..153f33f`) aprovado (`architecture-plan.md` 14.7, 0 [B], 4 [D]). Antes: desenho do
+  Lote A (14.5), capture_compat (`measurement.md` 5.1), C3-B3 (`draw-path-plan.md` 30.11), PD2-E4e-B1 (31.5), PD2-E5 (32.9).
+- Próximo passo: planejador lê 14.7, decide os [D] e tira o pedido de `inbox/reviewer.md`; Windows compila e confirma A1–A6.
 
 ## 2. Aguardando validação
 
-- Bateria Windows de `performance-roadmap.md` e `windows-pending.md`, com os bloqueios do lote acima.
+- Lote A no Windows: compilação, imagem sem mudança, e as linhas de A3/A4/A6 só sob pressão (`architecture-plan.md` 14.6).
+- Bateria Windows de `performance-roadmap.md` e `windows-pending.md`.
 - G1-B2 passou na revisão do delta. Falta Windows para testar o tratador e esclarecer a trava do Mario Tennis
   (`game-notes.md` G1.9).
 - A promoção de MD-D2 usa `drain` (`plan.md` 4).
