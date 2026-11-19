@@ -900,6 +900,88 @@ void ExerciseThemeStatusChips() {
     CHECK(edge(renderer) != QStringLiteral("#00ff00") && qApp->styleSheet() == QStringLiteral("/*base*/"));
 }
 
+// 3b item 5: breakpoints are resolved again when the width crosses a limit, once per crossing.
+void ExerciseThemeBreakpoints() {
+    ThemeFixture f;
+    std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic()))};
+    packages.push_back(ParseOrDie({{"formatVersion", 1}, {"id", "responsive"}, {"name", "Responsive"},
+        {"ui", {{"layout", {{"type", "libraryHost"}}}}},
+        {"library", {
+            {"layout", {{"type", "column"}, {"id", "root"}, {"children", Json::array({
+                {{"id", "games"}, {"type", "collection"}, {"view", "grid"}, {"grow", 1}},
+                {{"id", "find"}, {"type", "search"}}})}}},
+            {"breakpoints", Json::array({{{"maxWidth", 600}, {"patches", Json::array({
+                {{"target", "root"}, {"set", {{"order", Json::array({"find", "games"})}}}}})}}})}}}}));
+    f.host->SetPackages(packages);
+    auto* list = f.base.list.get();
+    auto* grid = list->findChild<GameGrid*>();
+    const auto y_of = [&](QWidget* w) { return w->mapTo(&f.base.window, QPoint(0, 0)).y(); };
+    const auto resize = [&](int width) {
+        f.base.window.resize(width, 400);
+        QApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    };
+
+    CHECK(f.Apply("responsive"));
+    const int built = f.host->AppliedCount();
+    CHECK(y_of(list->SearchPart()) > y_of(list->CollectionPart())); // wide: search below the grid
+    grid->setCurrentIndex(grid->model()->index(0, 0));
+    f.base.window.activateWindow();
+    CHECK(QTest::qWaitForWindowActive(&f.base.window));
+    grid->setFocus();
+    CHECK(grid->hasFocus());
+
+    // Resizing inside the wide range never rebuilds.
+    resize(850);
+    resize(800);
+    CHECK(f.host->AppliedCount() == built);
+
+    // Crossing 600 rebuilds once, with the narrow layout; dragging further in the range does not.
+    resize(500);
+    CHECK(f.host->AppliedCount() == built + 1);
+    CHECK(y_of(list->SearchPart()) < y_of(list->CollectionPart()));
+    resize(480);
+    resize(450);
+    CHECK(f.host->AppliedCount() == built + 1);
+    // Selection and focus survive the rebuild.
+    CHECK(grid->currentIndex().isValid() &&
+          grid->currentIndex().data(GameListItemPath::ProgramIdRole).toULongLong() == kProgram);
+    CHECK(grid->hasFocus());
+
+    // Back above the limit: one more rebuild, the wide layout again.
+    resize(900);
+    QTest::qWait(20);
+    CHECK(f.host->AppliedCount() == built + 2);
+    CHECK(grid->hasFocus());
+    // Focus held by the search field (not the view) goes back to that field, not to the collection.
+    auto* edit = list->findChild<QLineEdit*>();
+    edit->setFocus();
+    CHECK(edit->hasFocus());
+    resize(500);
+    QTest::qWait(20);
+    CHECK(f.host->AppliedCount() == built + 3 && edit->hasFocus() && !grid->hasFocus());
+    resize(900);
+    QTest::qWait(20);
+    CHECK(f.host->AppliedCount() == built + 4);
+    grid->setFocus();
+    CHECK(y_of(list->SearchPart()) > y_of(list->CollectionPart()));
+    CHECK(grid->currentIndex().data(GameListItemPath::ProgramIdRole).toULongLong() == kProgram);
+
+    // A swap does not steal the focus when the library did not hold it.
+    f.base.window.setFocus();
+    grid->clearFocus();
+    CHECK(f.Apply("classic"));
+    QTest::qWait(20); // let the deferred focus step run: it must find nothing to restore
+    grid = list->findChild<GameGrid*>();
+    CHECK(!QApplication::focusWidget() || !list->isAncestorOf(QApplication::focusWidget()));
+
+    // A package without breakpoints is never rebuilt by a resize.
+    const int classic_count = f.host->AppliedCount();
+    resize(500);
+    resize(900);
+    CHECK(f.host->AppliedCount() == classic_count);
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -914,4 +996,5 @@ void ExerciseTheme() {
     ExerciseThemeWidgetStyle();
     ExerciseThemeGlass();
     ExerciseThemeStatusChips();
+    ExerciseThemeBreakpoints();
 }

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <QObject>
+#include <QMetaType>
 #include <QPointer>
 
 #include "yuzu/theme/choice.h"
@@ -58,11 +59,21 @@ public:
     [[nodiscard]] const std::vector<Manifest>& Packages() const {
         return packages;
     }
+    // How many compositions were built (a change of width across a breakpoint builds a new one).
+    [[nodiscard]] int AppliedCount() const {
+        return applied_count;
+    }
     [[nodiscard]] const ThemeChoice& Current() const {
         return current;
     }
 
+signals:
+    // A width change re-resolved the layouts and the new composition failed to build.
+    void ResizeApplyFailed(const DesktopTheme::ApplyProblem& problem);
+
 private:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    void OnWidthChanged(int width);
     const Manifest* Find(const std::string& id) const;
 
     GameList& library;
@@ -74,6 +85,10 @@ private:
     ThemeChoice current;
     QPointer<QWidget> ui_root;
     bool applying = false;
+    int applied_count = 0;
+    // The layouts the live composition was built from; a resize rebuilds only when these change.
+    const Node* applied_ui_node = nullptr;
+    const Node* applied_library_node = nullptr;
 };
 
 } // namespace DesktopTheme

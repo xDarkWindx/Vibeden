@@ -11,6 +11,7 @@
 #include <QIcon>
 #include <QPixmap>
 #include <QSizePolicy>
+#include <QTimer>
 #include <QWidget>
 
 #include "common/logging.h"
@@ -47,6 +48,40 @@ ThemeHost::ThemeHost(GameList& library_, QBoxLayout& ui_layout_, CommandRegistry
         // The window's background is painted on the widget that holds the composition.
         style->SetBackgroundHost(ui_layout.parentWidget());
     }
+    if (auto* host = ui_layout.parentWidget()) {
+        host->installEventFilter(this);
+    }
+}
+
+bool ThemeHost::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::Resize && watched == ui_layout.parentWidget()) {
+        OnWidthChanged(ui_layout.parentWidget()->width());
+    }
+    return QObject::eventFilter(watched, event);
+}
+
+void ThemeHost::OnWidthChanged(int width) {
+    if (applying || applied_ui_node == nullptr) {
+        return;
+    }
+    // Compare the layouts the width selects with the ones built, so a drag rebuilds once per
+    // breakpoint crossed and not once per pixel.
+    const auto* ui_package = Find(current.ui_id);
+    const auto* library_package = Find(current.library_id);
+    if (ui_package == nullptr || library_package == nullptr || !ui_package->ui ||
+        !library_package->library) {
+        return;
+    }
+    if (ResolveLayout(*ui_package->ui, current.ui_variant, width) == applied_ui_node &&
+        ResolveLayout(*library_package->library, current.library_variant, width) ==
+            applied_library_node) {
+        return;
+    }
+    if (const auto problem = Apply(current, width, width)) {
+        LOG_ERROR(Frontend, "Theme '{}' not rebuilt for width {}: {} {}", problem->package, width,
+                  problem->json_path, problem->message);
+        emit ResizeApplyFailed(*problem);
+    }
 }
 
 ThemeHost::~ThemeHost() = default;
@@ -54,6 +89,9 @@ ThemeHost::~ThemeHost() = default;
 void ThemeHost::SetPackages(std::vector<Manifest> list,
                             std::map<std::string, ResourceMap> resource_index) {
     packages = std::move(list);
+    // The pointers into the old catalog are dead; the next Apply sets them again.
+    applied_ui_node = nullptr;
+    applied_library_node = nullptr;
     resources = std::move(resource_index);
 }
 
@@ -209,18 +247,24 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, int ui_w
     library.show();
     ui_root->setVisible(!was_hidden);
 
-    if (focus && focus->isVisibleTo(ui_root)) {
-        focus->setFocus();
-    } else if (const auto views = library.CollectionPart()->findChildren<QAbstractItemView*>();
-               !views.isEmpty()) {
-        // The focused node is gone: focus the collection (3a: the visible view).
-        for (auto* view : views) {
-            if (view->isVisibleTo(ui_root)) {
+    // Reparented widgets are shown again from the event loop, so focus is restored after that: the
+    // focused widget if it is still shown, else the collection's visible view.
+    const bool had_focus = focus != nullptr;
+    QTimer::singleShot(0, this, [this, focus, had_focus] {
+        if (!had_focus) {
+            return; // the library did not own the focus: leave it where it was
+        }
+        if (focus && focus->isVisible()) {
+            focus->setFocus();
+            return;
+        }
+        for (auto* view : library.CollectionPart()->findChildren<QAbstractItemView*>()) {
+            if (view->isVisible()) {
                 view->setFocus();
-                break;
+                return;
             }
         }
-    }
+    });
 
     if (style != nullptr) {
         // Resolved once per swap. A layer that declares no look puts the application's own styling back.
@@ -259,6 +303,9 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, int ui_w
     }
 
     current = choice;
+    applied_ui_node = ui_node;
+    applied_library_node = library_node;
+    ++applied_count;
     for (const auto* layer : {&ui_layer, &library_layer}) {
         for (const auto& note : layer->notes) {
             LOG_WARNING(Frontend, "Theme '{}' {}", layer == &ui_layer ? choice.ui_id : choice.library_id,
