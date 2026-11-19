@@ -31,6 +31,7 @@
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
+#include "video_core/render_pages.h"
 #include "video_core/renderer_vulkan/vk_resource_pool.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
@@ -82,6 +83,10 @@ public:
         next_bank = 0;
     }
 
+    /// PD2-E5-B2: the slots Reserve still gives before the bank is closed.
+    size_t FreeSlots() const {
+        return IsClosed() ? 0 : bank_size - current_slot;
+    }
     void AddReference(size_t how_many = 1) {
         BankBase::AddReference(how_many);
         last_used_tick = scheduler.CurrentTick();
@@ -207,6 +212,21 @@ public:
                 buffer.snapshot = CreateBuffer(VideoCommon::Samples::MaxReports * sizeof(u64));
             }
         }
+    }
+
+    /// PD2-E5-B2 (docs/draw-path-plan.md 32.3): the room before each limit this counter drains at, for E with R caught
+    /// up (render_view.h SamplesPostBudget). Only the next bank is counted, and only when it is already free.
+    VideoCommon::RenderView::SamplesPressure Pressure() const {
+        namespace S = VideoCommon::Samples;
+        VideoCommon::RenderView::SamplesPressure pressure;
+        pressure.packets = S::MaxPackets - ledger.InFlight();
+        pressure.slices = S::MaxSlices - ledger.Slices();
+        pressure.reports = S::MaxReports - ledger.TailReports();
+        pressure.bank_slots = current_bank != nullptr ? current_bank->FreeSlots() : 0;
+        if (bank_pool[next_bank]->IsDead()) {
+            pressure.bank_slots += SamplesQueryBank::BANK_SIZE;
+        }
+        return pressure;
     }
 
     // Called by draw entry points BEFORE taking either cache lock. No wait is allowed in StartCounter.
@@ -533,6 +553,16 @@ private:
         packet.cpu_done.store(true, std::memory_order_release);
     }
     void Drain() {
+        // PD2-E5-B2 alarm (must be 0): a drain signals a fence, which commits on the buffer cache: E's, with R stopped.
+        // Inside a posted packet R would do it with E running (SamplesPostBudget should have prevented it).
+        if (VideoCommon::RenderPages::playing_packet != 0) [[unlikely]] {
+            namespace RV = VideoCommon::RenderView;
+            if (RV::checks.samples_drains_posted.fetch_add(1, std::memory_order_relaxed) < 8) {
+                LOG_ERROR(Render_Vulkan, "[RenderThread] the samples counter drained inside posted packet {} "
+                                         "(render_thread=on): its fence commits on the buffer cache with E running",
+                          VideoCommon::RenderPages::playing_packet);
+            }
+        }
         VideoCommon::Samples::DrainPackets(ledger,
             [this] { rasterizer->SignalFence([] {}); },
             [](Packet& last) { last.published.wait(false, std::memory_order_acquire); });
@@ -1321,6 +1351,10 @@ QueryCacheRuntime::QueryCacheRuntime(VideoCore::RasterizerInterface* rasterizer,
     impl = std::make_unique<QueryCacheRuntimeImpl>(
         *this, rasterizer, device_memory_, buffer_cache_, device_, memory_allocator_, scheduler_,
         staging_pool_, compute_pass_descriptor_queue, descriptor_pool, texture_cache_);
+}
+
+VideoCommon::RenderView::SamplesPressure QueryCacheRuntime::SamplesPressure() const {
+    return impl->sample_streamer.Pressure();
 }
 
 void QueryCacheRuntime::Bind3DEngine(Maxwell3D* maxwell3d) {

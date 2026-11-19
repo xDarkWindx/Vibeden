@@ -264,6 +264,8 @@ private:
     /// E5, E: posts a counter report when render_view.h PostsQuery allows it; false: the caller catches R up.
     bool TryPostQuery(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
                       u32 payload, u32 subreport);
+    /// E5 (32.3), E: posts the samples counter's reset when SamplesPostBudget has room; false: the caller catches R up.
+    bool TryPostReset(VideoCommon::QueryType type);
     /// The body of Clear on `engine` (E caught up, or R playing a posted clear).
     void ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_count);
     /// E4d, E: the stream-write guard (render_pages.h), called by the memory manager before each write.
@@ -339,6 +341,8 @@ private:
     TextureCache texture_cache;
     BufferCacheRuntime buffer_cache_runtime;
     BufferCache buffer_cache;
+    /// PD2-E5-B2 (render_view.h): E's only; refreshed at each catch-up of render_thread=on.
+    VideoCommon::RenderView::SamplesPostBudget samples_budget;
     QueryCacheRuntime query_cache_runtime;
     QueryCache query_cache;
     PipelineCache pipeline_cache;

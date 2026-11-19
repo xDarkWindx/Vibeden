@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "video_core/query_cache/query_cache_base.h"
+#include "video_core/render_view.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 namespace VideoCore {
@@ -57,6 +58,9 @@ public:
     VideoCommon::StreamerInterface* GetStreamerInterface(VideoCommon::QueryType query_type);
 
     void Bind3DEngine(Tegra::Engines::Maxwell3D* maxwell3d);
+
+    /// PD2-E5-B2: the samples counter's room (E, with the render thread caught up).
+    [[nodiscard]] VideoCommon::RenderView::SamplesPressure SamplesPressure() const;
 
     template <typename Func>
     void View3DRegs(Func&& func);

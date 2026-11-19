@@ -870,6 +870,64 @@ TEST_CASE("render view PD2-E4e-B1: a table or record is captured only through on
     CHECK(reads == 0);
 }
 
+TEST_CASE("render view PD2-E5-B2: clears, reports and resets are posted only with strict samples room", "[render-view]") {
+    V::SamplesPostBudget budget;
+    // Nothing is posted before the first refresh (R caught up).
+    CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveQuery());
+    CHECK_FALSE(budget.TryReserveReset());
+    // Room for two of each: one is posted, the last is kept (strict room, Margin 1).
+    budget.Refresh({2, 2, 2, 2});
+    CHECK(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveClear()); // one step and one slot left: a clear could start the last slice
+    CHECK_FALSE(budget.TryReserveReset()); // the clear took the step the reset needed
+    CHECK(budget.TryReserveQuery());
+    CHECK_FALSE(budget.TryReserveQuery());
+    // The ring near full (MaxPackets - 1 sealed): a report could seal the last packet and drain.
+    budget.Refresh({1, 100, 100, 100});
+    CHECK_FALSE(budget.TryReserveQuery());
+    CHECK(budget.TryReserveClear());
+    CHECK(budget.TryReserveReset());
+    // The ring full.
+    budget.Refresh({0, 100, 100, 100});
+    CHECK_FALSE(budget.TryReserveQuery());
+    // Reports full on the tail.
+    budget.Refresh({100, 100, 1, 100});
+    CHECK_FALSE(budget.TryReserveQuery());
+    CHECK(budget.TryReserveReset());
+    // The tail at its last steps (MaxSlices - 1): neither a clear nor a reset (a zeroing or a seal could drain).
+    budget.Refresh({100, 1, 100, 100});
+    CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveReset());
+    CHECK(budget.TryReserveQuery());
+    // Banks used up (no free bank after the current one): no clear; a reset or report takes no slot.
+    budget.Refresh({100, 100, 100, 0});
+    CHECK_FALSE(budget.TryReserveClear());
+    CHECK(budget.TryReserveReset());
+    CHECK(budget.TryReserveQuery());
+    // Posted draws take their slice and slot from what follows them, down to the margin.
+    budget.Refresh({100, 3, 100, 3});
+    budget.OnDrawPosted();
+    CHECK(budget.Room().slices == 2);
+    CHECK(budget.Room().bank_slots == 2);
+    CHECK(budget.TryReserveClear());
+    CHECK(budget.Room().slices == 1);
+    CHECK(budget.Room().bank_slots == 1); // the clear's slot
+    budget.OnDrawPosted();
+    budget.OnDrawPosted(); // never below zero
+    CHECK(budget.Room().slices == 0);
+    CHECK(budget.Room().bank_slots == 0);
+    CHECK_FALSE(budget.TryReserveReset());
+    // A refresh after R played gives the room back; an invalidation takes it away.
+    budget.Refresh({10, 10, 10, 10});
+    CHECK(budget.TryReserveReset());
+    CHECK(budget.Room().slices == 9);
+    budget.Invalidate();
+    CHECK_FALSE(budget.TryReserveQuery());
+    CHECK_FALSE(budget.TryReserveClear());
+    CHECK_FALSE(budget.TryReserveReset());
+}
+
 TEST_CASE("render view E5: a counter report is posted only from the samples counter, a fence one only undelayed",
           "[render-view]") {
     CHECK(V::PostsQuery(true, false, false));
@@ -889,10 +947,14 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     counters.played_failed = 0;
     counters.posted_clears = 10;
     counters.posted_queries = 6;
+    counters.posted_resets = 4;
+    counters.samples_budget_refused = 2;
     counters.catch_up_sites[static_cast<std::size_t>(V::CatchUpSite::Query)] = 14;
     counters.catch_up_sites[static_cast<std::size_t>(V::CatchUpSite::LendDraw)] = 2;
     const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 1, 0, 2.0);
-    CHECK(line == "; posting (E4): draws posted 300/s, clears posted 5/s, counter reports posted 3/s, lent by reason: indirect 10/s, pipeline not ready 2/s; E caught R "
+    CHECK(line == "; posting (E4): draws posted 300/s, clears posted 5/s, counter reports posted 3/s, counter "
+                  "resets posted 2/s, run on E for samples room 1/s, samples drains in a posted packet (must be 0, "
+                  "process) 0, lent by reason: indirect 10/s, pipeline not ready 2/s; E caught R "
                   "up by entry: query 7/s, lend draw 1/s; stream "
                   "writes: caught R up 50/s, ahead of R 1000/s, guard retried after a remap 0/s; front caught R up at an entry 0/s; R submissions held 1/s; caught R up for descriptor room 0/s, for "
                   "a storage scatter 0/s; E waited for R holding a cache lock (must be 0, process) 0, waits that could not "
@@ -903,6 +965,10 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     CHECK(empty.find("lent by reason: none") != std::string::npos);
     CHECK(empty.find("E caught R up by entry: none") != std::string::npos); // a window count: taken
     CHECK(empty.find("clears posted 0/s, counter reports posted 0/s") != std::string::npos);
+    // The drain alarm is a process total: kept by every window.
+    counters.samples_drains_posted = 3;
+    CHECK(counters.Take().samples_drains_posted == 3);
+    CHECK(counters.Take().samples_drains_posted == 3);
     for (std::size_t i = 0; i < static_cast<std::size_t>(V::CatchUpSite::Count); ++i) {
         CHECK(std::string{V::CatchUpSiteName(static_cast<V::CatchUpSite>(i))} != "?");
     }

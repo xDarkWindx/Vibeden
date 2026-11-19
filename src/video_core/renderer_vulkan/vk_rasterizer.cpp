@@ -1189,6 +1189,8 @@ void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) 
     if (render_thread_on) {
         // E4c: what E wrote since the last packet reaches the view engine before E's entry reads it (R is idle).
         SyncViewEngine();
+        // PD2-E5-B2: R is stopped: the samples counter's real room, for what E posts until the next catch-up.
+        samples_budget.Refresh(query_cache_runtime.SamplesPressure());
         TakeNativeFailures();
         // PD2-E4-B3: a caught-up moment: every stamp E made so far was recorded in a tick <= the open one.
         Scheduler::MarkCappedThread();
@@ -1524,6 +1526,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     (void)render_thread->Post(&RasterizerVulkan::PlayPosted, &slot);
     prepare.End(); // the packet is known to R: a submission now waits for it (MaybeSubmitAfterPlay)
     RV::CheckCounters::Add(RV::checks.posted, 1);
+    samples_budget.OnDrawPosted(); // PD2-E5-B2: its slice and slot are not left to the packets after it
     // After the draw on R: the scatter of written storage records into the scheduler, after this packet's draw. PD2-E4-B2:
     // the wait for the render thread it needs happens with no cache lock held (a catch-up first), never under the lock.
     bool scatter = false;
@@ -1645,12 +1648,43 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
         query_cache.CounterReportAt(slot.query.address, slot.query.type, slot.query.flags, slot.query.payload,
                                     slot.query.subreport);
         break;
+    case RV::PacketKind::ResetCounter:
+        query_cache.CounterReset(slot.query.type);
+        break;
     case RV::PacketKind::Draw:
         break;
     }
 }
 
+bool RasterizerVulkan::TryPostReset(VideoCommon::QueryType type) {
+    namespace RV = VideoCommon::RenderView;
+    // docs/draw-path-plan.md 32.3: the samples counter's reset (its zeroing step) touches neither the buffer cache nor
+    // guest memory; with strict room it never seals and drains on R (PD2-E5-B2).
+    if (type != VideoCommon::QueryType::ZPassPixelCount64) {
+        return false;
+    }
+    if (!samples_budget.TryReserveReset()) {
+        RV::CheckCounters::Add(RV::checks.samples_budget_refused, 1);
+        return false;
+    }
+    PostedSlot* const slot = BeginPostedPacket();
+    if (slot == nullptr) {
+        return false;
+    }
+    slot->kind = RV::PacketKind::ResetCounter;
+    slot->query = {};
+    slot->query.type = type;
+    EndPostedPacket(*slot);
+    RV::CheckCounters::Add(RV::checks.posted_resets, 1);
+    return true;
+}
+
 bool RasterizerVulkan::TryPostClear(u32 layer_count) {
+    // PD2-E5-B2: the clear's PrepareCounter and slice on R must never reach the samples counter's drain.
+    if (!samples_budget.TryReserveClear()) {
+        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.samples_budget_refused, 1);
+        return false;
+    }
     PostedSlot* const slot = BeginPostedPacket();
     if (slot == nullptr) {
         return false;
@@ -1673,6 +1707,11 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
                                     : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
     if (!RV::PostsQuery(type == VideoCommon::QueryType::ZPassPixelCount64,
                         True(flags & VideoCommon::QueryPropertiesFlags::IsAFence), fences_delayed)) {
+        return false;
+    }
+    // PD2-E5-B2: the report's WriteCounter on R must never reach the samples counter's drain.
+    if (!samples_budget.TryReserveQuery()) {
+        RV::CheckCounters::Add(RV::checks.samples_budget_refused, 1);
         return false;
     }
     PostedSlot* const slot = BeginPostedPacket();
@@ -2446,6 +2485,9 @@ void RasterizerVulkan::DispatchCompute() {
 }
 
 void RasterizerVulkan::ResetCounter(VideoCommon::QueryType type) {
+    if (render_thread_on && TryPostReset(type)) {
+        return;
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
     switch (type) {
     case VideoCommon::QueryType::ZPassPixelCount64:

@@ -867,7 +867,7 @@ enum class CatchUpSite : std::uint8_t {
 
 /// E5 (step 4b): what a posted packet plays on R. Every kind shares the ring, the numbering and the view update of draws;
 /// R plays them in the order E posted them.
-enum class PacketKind : std::uint8_t { Draw, Clear, Query };
+enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter };
 
 /// E5: whether E posts a counter report to R instead of catching R up. Only the samples counter: its streamer takes no
 /// buffer cache lock and publishes no word for the split's front (the Payload streamer publishes acquire answers from E's
@@ -876,6 +876,72 @@ enum class PacketKind : std::uint8_t { Draw, Clear, Query };
 [[nodiscard]] constexpr bool PostsQuery(bool samples_counter, bool is_fence, bool fences_delayed) {
     return samples_counter && !(is_fence && fences_delayed);
 }
+
+/// PD2-E5-B2 (docs/draw-path-plan.md 32.3): the samples counter's room as E saw it with R caught up (the Vulkan query
+/// cache's SamplesStreamer: its ledger and its banks). Its Drain signals a fence, which commits on the buffer cache: that
+/// stays E's, with R stopped. Room left before each limit the counter drains at.
+struct SamplesPressure {
+    std::size_t packets{};   ///< packets the ring can still seal (MaxPackets - in flight, retired ones not counted)
+    std::size_t slices{};    ///< steps the open tail can still take (MaxSlices - its steps)
+    std::size_t reports{};   ///< reports the open tail can still register (MaxReports - its reports)
+    std::size_t bank_slots{};///< query slots before a bank that is not free yet (the drain of PrepareCounter)
+};
+
+/// PD2-E5-B2: what E may still post that reaches the samples counter on R without it ever draining there. Refreshed at
+/// each catch-up (R stopped: the counter's real room); every packet posted after takes its worst case off it: a posted
+/// draw or clear one step and one slot (it may start a slice), a report one packet (a seal when the tail crosses or is
+/// full) and one report, a reset one step (its zeroing). A clear, a report or a reset is posted only with strict room
+/// (more than Margin left of each thing it takes); otherwise false and the caller catches R up and runs it on E.
+/// Conservative: retirements and seals while R plays are not given back until the next refresh.
+class SamplesPostBudget {
+public:
+    static constexpr std::size_t Margin = 1;
+
+    void Refresh(const SamplesPressure& pressure) {
+        room = pressure;
+        valid = true;
+    }
+    /// A path that cannot see the counter (startup, a channel bind): nothing is posted until the next refresh.
+    void Invalidate() {
+        valid = false;
+    }
+    [[nodiscard]] bool TryReserveClear() {
+        if (!valid || room.slices <= Margin || room.bank_slots <= Margin) {
+            return false;
+        }
+        --room.slices;
+        --room.bank_slots;
+        return true;
+    }
+    [[nodiscard]] bool TryReserveQuery() {
+        if (!valid || room.packets <= Margin || room.reports <= Margin) {
+            return false;
+        }
+        --room.packets;
+        --room.reports;
+        return true;
+    }
+    [[nodiscard]] bool TryReserveReset() {
+        if (!valid || room.slices <= Margin) {
+            return false;
+        }
+        --room.slices;
+        return true;
+    }
+    /// A draw was posted: it is not refused here (E4 posts it anyway), but its slice and slot are taken from what the
+    /// packets after it may use.
+    void OnDrawPosted() {
+        room.slices -= room.slices != 0 ? 1 : 0;
+        room.bank_slots -= room.bank_slots != 0 ? 1 : 0;
+    }
+    [[nodiscard]] const SamplesPressure& Room() const {
+        return room;
+    }
+
+private:
+    SamplesPressure room{};
+    bool valid{};
+};
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Statistics (render_thread=verify).
@@ -911,6 +977,9 @@ struct CheckSnapshot {
     std::array<std::uint64_t, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sites{}; ///< E5: E waited for R, by entry
     std::uint64_t posted_clears{};       ///< E5: clears posted
     std::uint64_t posted_queries{};      ///< E5: counter reports posted
+    std::uint64_t posted_resets{};       ///< E5: counter resets posted
+    std::uint64_t samples_budget_refused{}; ///< PD2-E5-B2: clears, reports and resets run on E for lack of room
+    std::uint64_t samples_drains_posted{};  ///< PD2-E5-B2 alarm: the samples counter drained in a posted packet (process)
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
@@ -924,7 +993,8 @@ struct CheckCounters {
         front_catch_ups{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> lends{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sites{};
-    std::atomic<std::uint64_t> posted_clears{}, posted_queries{};
+    std::atomic<std::uint64_t> posted_clears{}, posted_queries{}, posted_resets{}, samples_budget_refused{},
+        samples_drains_posted{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
         counter.fetch_add(value, std::memory_order_relaxed);
@@ -963,6 +1033,9 @@ struct CheckCounters {
         }
         s.posted_clears = take(posted_clears);
         s.posted_queries = take(posted_queries);
+        s.posted_resets = take(posted_resets);
+        s.samples_budget_refused = take(samples_budget_refused);
+        s.samples_drains_posted = samples_drains_posted.load(std::memory_order_relaxed);
         return s;
     }
 };
@@ -1002,7 +1075,10 @@ inline CheckCounters checks;
     };
     std::string line = "; posting (E4): draws posted " + per_second(c.posted) + ", clears posted " +
                        per_second(c.posted_clears) + ", counter reports posted " + per_second(c.posted_queries) +
-                       ", lent by reason:";
+                       ", counter resets posted " + per_second(c.posted_resets) + ", run on E for samples room " +
+                       per_second(c.samples_budget_refused) +
+                       ", samples drains in a posted packet (must be 0, process) " +
+                       std::to_string(c.samples_drains_posted) + ", lent by reason:";
     bool any = false;
     for (std::size_t i = 0; i < c.lends.size(); ++i) {
         if (c.lends[i] != 0) {
