@@ -237,6 +237,36 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
     return std::nullopt;
 }
 
+// Image sources of the form "package:<path>" are resolved like icons. The map key is the literal source
+// text, which is also what the layout node holds, so a consumer looks the file up by that string.
+std::optional<PackageProblem> ValidatePackageSources(const Layer& layer,
+                                                     const std::filesystem::path& canonical_root,
+                                                     const std::string& package_label,
+                                                     ResourceMap& resources) {
+    for (const auto& [json_path, rel] : layer.package_sources) {
+        const auto key = "package:" + rel;
+        if (resources.contains(key)) {
+            continue;
+        }
+        if (!IsSafeRelativePath(rel)) {
+            return PackageProblem{package_label, canonical_root / rel, json_path,
+                                  "Image source must stay inside the package directory"};
+        }
+        const auto resolved =
+            ResolveContainedFile(canonical_root, canonical_root / rel, MaxImageBytes);
+        if (!resolved) {
+            return PackageProblem{package_label, canonical_root / rel, json_path,
+                                  "Image source is missing or outside the package directory"};
+        }
+        if (!ValidateImageFile(*resolved)) {
+            return PackageProblem{package_label, *resolved, json_path,
+                                  "Image source is invalid or exceeds 4096 pixels per axis"};
+        }
+        resources.emplace(key, *resolved);
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 bool IsBuiltinId(std::string_view id) {
@@ -290,10 +320,18 @@ std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::pa
                                                   manifest.id, resources)) {
             return *problem;
         }
+        if (auto problem =
+                ValidatePackageSources(*manifest.ui, canonical_root, manifest.id, resources)) {
+            return *problem;
+        }
     }
     if (manifest.library) {
         if (auto problem = ValidateStyleResources(manifest.library->style, "$.library",
                                                   canonical_root, manifest.id, resources)) {
+            return *problem;
+        }
+        if (auto problem = ValidatePackageSources(*manifest.library, canonical_root, manifest.id,
+                                                  resources)) {
             return *problem;
         }
     }

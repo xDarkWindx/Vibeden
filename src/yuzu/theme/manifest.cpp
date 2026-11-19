@@ -82,6 +82,7 @@ std::vector<std::string> Strings(const Json& object, const char* key, const std:
 
 struct LayoutReader {
     bool library;
+    std::vector<PackageSource>* package_sources;
     int count{};
     int required_nodes{};
     std::set<std::string> ids;
@@ -188,6 +189,17 @@ struct LayoutReader {
             Require(library, path + ".type", "Image requires a library layer");
             CheckKeys(object, {"type", "id", "grow", "fit", "sources"}, path);
             node.sources = Strings(object, "sources", path);
+            for (std::size_t i = 0; i < node.sources.size(); ++i) {
+                const auto& source = node.sources[i];
+                const auto where = path + ".sources[" + std::to_string(i) + "]";
+                if (source.starts_with("package:")) {
+                    Require(source.size() > 8, where, "Package source needs a relative path");
+                    package_sources->push_back({where, source.substr(8)});
+                    continue;
+                }
+                Require(source == "cover" || source == "screenshot" || source == "icon", where,
+                        "Unknown image source");
+            }
             if (object.contains("fit")) {
                 node.fit = Choice<Fit>(object, "fit", path, {{"contain", Fit::Contain}, {"cover", Fit::Cover}});
             }
@@ -204,8 +216,9 @@ struct LayoutReader {
     }
 };
 
-Node ReadLayout(const Json& json, const std::string& path, bool library) {
-    LayoutReader reader{.library = library, .ids = {}};
+Node ReadLayout(const Json& json, const std::string& path, bool library,
+                std::vector<PackageSource>& package_sources) {
+    LayoutReader reader{.library = library, .package_sources = &package_sources, .ids = {}};
     auto root = reader.Read(json, path, 1);
     Require(reader.required_nodes == 1, path, "Missing collection or library host");
     return root;
@@ -319,7 +332,7 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library) {
         return layer;
     }
     const auto build = [&](const Json& base, const std::string& where) {
-        LayoutSet result{ReadLayout(base, where, library), {}};
+        LayoutSet result{ReadLayout(base, where, library, layer.package_sources), {}};
         if (const auto points = object.find("breakpoints"); points != object.end()) {
             Require(points->is_array() && points->size() <= 8, path + ".breakpoints",
                     "Expected up to eight breakpoints");
@@ -333,7 +346,7 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library) {
                 Require(point.contains("patches"), point_path + ".patches", "Missing patches");
                 auto adjusted = base;
                 ApplyPatches(adjusted, point.at("patches"), point_path + ".patches");
-                result.narrow.emplace(width, ReadLayout(adjusted, point_path, library));
+                result.narrow.emplace(width, ReadLayout(adjusted, point_path, library, layer.package_sources));
             }
         }
         return result;

@@ -171,6 +171,20 @@ int main() {
         path += ".children[0]";
     }
     reject(bad, path);
+    const auto image_manifest = [](const char* sources) {
+        return Json::parse(std::string(R"json({"formatVersion": 1, "id": "art", "name": "Art",
+            "library": {"layout": {"type": "column", "children": [
+                {"type": "collection", "view": "grid", "id": "games"},
+                {"type": "image", "id": "art", "sources": )json") + sources + "}]}}}");
+    };
+    const auto art = ParseManifest(image_manifest(R"(["cover", "screenshot", "icon", "package:art/x.png"])").dump());
+    check(std::holds_alternative<Manifest>(art) &&
+              std::get<Manifest>(art).library->package_sources.size() == 1 &&
+              std::get<Manifest>(art).library->package_sources[0].resource == "art/x.png",
+          "closed image source vocabulary parses");
+    reject(image_manifest(R"(["cover", "wallpaper"])"), "$.library.layout.children[1].sources[1]");
+    reject(image_manifest(R"(["package:"])"), "$.library.layout.children[1].sources[0]");
+    reject(image_manifest("[]"), "$.library.layout.children[1].sources");
     const auto too_large = ParseManifest(std::string(1024 * 1024 + 1, ' '));
     check(std::holds_alternative<Error>(too_large) && std::get<Error>(too_large).path == "$",
           "byte limit");
@@ -200,8 +214,13 @@ int main() {
         "ui": {
             "style": {"font": "fonts/custom.ttf", "icons": {"play": "icons/play.png"}},
             "layout": {"type": "libraryHost"}
-        }
+        },
+        "library": {"layout": {"type": "column", "children": [
+            {"type": "collection", "view": "grid", "id": "games"},
+            {"type": "image", "id": "art", "sources": ["cover", "package:art/cover.png"]}
+        ]}}
     })json");
+    WritePng(valid_pkg / "art" / "cover.png", 64, 64);
 
     // 2. Reserved builtin ID
     WriteFile(themes_dir / "fake-classic" / "theme.json", R"json({
@@ -251,16 +270,27 @@ int main() {
         "ui": {"layout": {"type": "libraryHost"}}
     })json");
 
+    // 7. Image sources that traverse or point at a missing file
+    for (const auto& [dir, source] : {std::pair{"src-traversal", "package:../../outside/escape.png"},
+                                      std::pair{"src-missing", "package:art/none.png"}}) {
+        WriteFile(themes_dir / dir / "theme.json",
+                  std::string(R"json({"formatVersion": 1, "id": ")json") + dir +
+                      R"json(", "name": "X", "library": {"layout": {"type": "column", "children": [
+                {"type": "collection", "view": "grid", "id": "games"},
+                {"type": "image", "id": "art", "sources": [")json" + source + R"json("]}]}}})json");
+    }
+
     const auto discovered = DiscoverPackages(themes_dir);
     check(discovered.packages.size() == 1 && discovered.packages[0].manifest.id == "my-theme",
           "only valid external package is exposed");
     const auto& mine = discovered.packages[0];
     const auto canonical_pkg = std::filesystem::canonical(valid_pkg);
-    check(mine.resources.size() == 2 &&
+    check(mine.resources.size() == 3 &&
               mine.resources.at("$.ui.style.icons.play") == canonical_pkg / "icons" / "play.png" &&
-              mine.resources.at("$.ui.style.font") == canonical_pkg / "fonts" / "custom.ttf",
+              mine.resources.at("$.ui.style.font") == canonical_pkg / "fonts" / "custom.ttf" &&
+              mine.resources.at("package:art/cover.png") == canonical_pkg / "art" / "cover.png",
           "resolved resource map holds canonical icon and font paths");
-    check(discovered.problems.size() == 6, "all 6 invalid/colliding packages report problems");
+    check(discovered.problems.size() == 8, "all 8 invalid/colliding packages report problems");
     const auto has_problem = [&](std::string_view pkg, std::string_view jpath) {
         return std::ranges::any_of(discovered.problems, [&](const PackageProblem& p) {
             return p.package == pkg && p.json_path == jpath;
@@ -270,6 +300,10 @@ int main() {
     check(has_problem("traversal", "$.ui.style.icons.play"), "relative traversal rejected");
     check(has_problem("symlink-escape", "$.ui.style.icons.play"), "symlink escape rejected");
     check(has_problem("oversized-img", "$.ui.style.icons.play"), "oversized icon rejected");
+    check(has_problem("src-traversal", "$.library.layout.children[1].sources[0]"),
+          "package image source traversal rejected");
+    check(has_problem("src-missing", "$.library.layout.children[1].sources[0]"),
+          "missing package image source rejected");
     int shared_problems = 0;
     for (const auto& p : discovered.problems) {
         if (p.package == "shared-id" && p.json_path == "$.id") {

@@ -53,8 +53,16 @@ struct Style {
     std::optional<Density> density;
 };
 
+// Image node sources are a closed vocabulary: "cover", "screenshot" and "icon" name the entry media chain,
+// and "package:<relative path>" names a replacement file inside the package.
+struct PackageSource {
+    std::string json_path;
+    std::string resource;
+};
+
 struct Layer {
     Style style;
+    std::vector<PackageSource> package_sources;
     std::optional<LayoutSet> layout;
     std::map<std::string, LayoutSet, std::less<>> variants;
 };
