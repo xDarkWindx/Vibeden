@@ -42,10 +42,14 @@ inline bool FilterMatches(const QString& filter, const QModelIndex& item) {
     const auto norm_filter = sluggify(filter);
     const auto trimmed_filter = norm_filter.trimmed();
     const auto program_id = item.data(GameListItemPath::ProgramIdRole).toULongLong();
-    const QString file_path = sluggify(item.data(GameListItemPath::FullPathRole).toString());
+    // Take the file name from the raw path: sluggify drops the separators, so doing it first would
+    // make every parent directory part of the name.
+    const QString raw_path = item.data(GameListItemPath::FullPathRole).toString();
+    const QString file_path = raw_path.mid(
+        std::max(raw_path.lastIndexOf(QLatin1Char{'/'}), raw_path.lastIndexOf(QLatin1Char{'\\'})) + 1);
     const QString file_title = sluggify(item.data(GameListItemPath::TitleRole).toString());
     const QString file_program_id = QStringLiteral("%1").arg(program_id, 16, 16, QLatin1Char{'0'});
-    const QString file_name = sluggify(file_path.mid(file_path.lastIndexOf(QLatin1Char{'/'}) + 1) + QLatin1Char{' '} + file_title);
+    const QString file_name = sluggify(file_path + QLatin1Char{' '} + file_title);
     return (ContainsAllWords(file_name, norm_filter)
         || ContainsAllWords(file_title, norm_filter))
         || (program_id != 0 && MatchesProgramId(trimmed_filter, file_program_id));

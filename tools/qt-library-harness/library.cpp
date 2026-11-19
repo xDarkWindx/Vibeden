@@ -630,6 +630,27 @@ void ExerciseMetadataChain() {
     }
 }
 
+bool FilterListsPath(const QString& filter, const QString& path, const QString& title) {
+    QStandardItemModel model;
+    auto* item = new QStandardItem(title);
+    item->setData(path, GameListItemPath::FullPathRole);
+    item->setData(title, GameListItemPath::TitleRole);
+    item->setData(QVariant::fromValue<qulonglong>(0), GameListItemPath::ProgramIdRole);
+    model.appendRow(item);
+    return Yuzu::FilterMatches(filter, model.index(0, 0));
+}
+
+// 2.5-D1: the file name is the last path component, not the whole path.
+void ExerciseFilterUsesFileName() {
+    const QString path = QStringLiteral("/library/zeldafolder/game.nsp");
+    CHECK(!FilterListsPath(QStringLiteral("zeldafolder"), path, QStringLiteral("Other Title")));
+    CHECK(FilterListsPath(QStringLiteral("game"), path, QStringLiteral("Other Title")));
+    CHECK(FilterListsPath(QStringLiteral("other"), path, QStringLiteral("Other Title")));
+    const QString windows = QStringLiteral("C:\\library\\zeldafolder\\game.nsp");
+    CHECK(!FilterListsPath(QStringLiteral("zeldafolder"), windows, QStringLiteral("Other Title")));
+    CHECK(FilterListsPath(QStringLiteral("game"), windows, QStringLiteral("Other Title")));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -641,5 +662,6 @@ int main(int argc, char** argv) {
     ExerciseZeroId();
     ExerciseIdFilterMinimum();
     ExerciseMetadataChain();
-    std::printf("Qt library: 7 cases / %d assertions passed\n", checks);
+    ExerciseFilterUsesFileName();
+    std::printf("Qt library: 8 cases / %d assertions passed\n", checks);
 }
