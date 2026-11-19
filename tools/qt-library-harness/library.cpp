@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QLineEdit>
 #include <QMenu>
+#include <QStandardItemModel>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTest>
@@ -19,6 +20,7 @@
 #include "qt_common/game_list/game_list_p.h"
 #include "qt_common/game_list/library_metadata.h"
 #include "qt_common/game_list/worker.h"
+#include "yuzu/game/common.h"
 #include "yuzu/game/game_grid.h"
 #include "yuzu/game/game_list.h"
 #include "yuzu/game/game_list_projection.h"
@@ -483,6 +485,59 @@ void ExercisePokopiaMetadata() {
           boot.calls[1].id == boot.calls[0].id);
 }
 
+// Filter helper over plain items, so the match never depends on the random temporary directory name.
+bool FilterListsId(const QString& filter, u64 program_id) {
+    QStandardItemModel model;
+    auto* item = new QStandardItem(QStringLiteral("Title"));
+    item->setData(QStringLiteral("/g/title"), GameListItemPath::FullPathRole);
+    item->setData(QStringLiteral("Title"), GameListItemPath::TitleRole);
+    item->setData(QVariant::fromValue<qulonglong>(program_id), GameListItemPath::ProgramIdRole);
+    model.appendRow(item);
+    return Yuzu::FilterMatches(filter, model.index(0, 0));
+}
+
+void ExerciseZeroId() {
+    constexpr u64 id_with_zero_run = 0x0100000000001000ULL;
+    // 2.3-B1 (a): a short numeric filter never lists the zero-ID entry, and lists the known ID.
+    CHECK(!FilterListsId(QStringLiteral("0000"), 0));
+    CHECK(FilterListsId(QStringLiteral("0000"), id_with_zero_run));
+    CHECK(!FilterListsId(QStringLiteral("0000000000000000"), 0));
+
+    // 2.3-B1 (b): library-metadata/0000000000000000 never reaches a zero-ID entry.
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir root(temp.path());
+    const QString exefs_dir = root.filePath(QStringLiteral("games/Extracted/exefs"));
+    CHECK(QDir().mkpath(exefs_dir));
+    const QString main_path = QDir(exefs_dir).filePath(QStringLiteral("main"));
+    {
+        QFile f(main_path);
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.write("main");
+    }
+    const QString zero_dir = root.filePath(QStringLiteral("config/library-metadata/0000000000000000"));
+    CHECK(QDir().mkpath(zero_dir));
+    {
+        QFile f(QDir(zero_dir).filePath(QStringLiteral("metadata.json")));
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.write(R"({"title":"Shared By Zero ID"})");
+    }
+    const std::filesystem::path config_dir = root.filePath(QStringLiteral("config")).toStdString();
+    const auto zero = QtCommon::GameList::FindLibraryMetadata(main_path.toStdString(), 0, config_dir);
+    CHECK(zero.title.isEmpty() && zero.icon.isNull());
+    // A real ID still finds its own directory, so the zero guard is the only difference.
+    const QString own_dir = root.filePath(QStringLiteral("config/library-metadata/0000000000000001"));
+    CHECK(QDir().mkpath(own_dir));
+    {
+        QFile f(QDir(own_dir).filePath(QStringLiteral("metadata.json")));
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.write(R"({"title":"Own ID"})");
+    }
+    const auto named =
+        QtCommon::GameList::FindLibraryMetadata(main_path.toStdString(), 0x1, config_dir);
+    CHECK(named.title == QStringLiteral("Own ID"));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -491,5 +546,6 @@ int main(int argc, char** argv) {
     ExerciseEmptyFolder();
     ExerciseProperties();
     ExercisePokopiaMetadata();
-    std::printf("Qt library: 4 cases / %d assertions passed\n", checks);
+    ExerciseZeroId();
+    std::printf("Qt library: 5 cases / %d assertions passed\n", checks);
 }
