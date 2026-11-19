@@ -3267,6 +3267,18 @@ void RasterizerVulkan::TickFrame() {
 }
 
 bool RasterizerVulkan::AccelerateConditionalRendering() {
+    if (VideoCommon::BackStats::Enabled()) { // PD2-E5-A1: one read of the flag per call when the statistics are off
+        namespace RV = VideoCommon::RenderView;
+        const auto& regs = maxwell3d->regs;
+        switch (RV::ClassifyAcrKind(static_cast<u32>(regs.render_enable_override), static_cast<u32>(regs.render_enable.mode))) {
+        case RV::AcrKind::Override: RV::CheckCounters::Add(RV::checks.acr_override, 1); break;
+        case RV::AcrKind::True: RV::CheckCounters::Add(RV::checks.acr_true, 1); break;
+        case RV::AcrKind::False: RV::CheckCounters::Add(RV::checks.acr_false, 1); break;
+        case RV::AcrKind::Conditional: RV::CheckCounters::Add(RV::checks.acr_conditional, 1); break;
+        case RV::AcrKind::CompareValues: RV::CheckCounters::Add(RV::checks.acr_compare_values, 1); break;
+        case RV::AcrKind::Unknown: break; // answered by the slow path's default: false
+        }
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
     gpu_memory->FlushCaching();
     return query_cache.AccelerateHostConditionalRendering();

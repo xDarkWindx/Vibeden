@@ -1141,3 +1141,63 @@ TEST_CASE("render view PD2-E4-B2: a draw whose buffer side would wait for buffer
     f.buffer_sync = false;
     CHECK(V::Classify(f) == V::LendReason::Posted);
 }
+
+TEST_CASE("render view PD2-E5-A1: conditional rendering is classified by what the registers ask", "[render-view]") {
+    using K = V::AcrKind;
+    // Any override other than UseRenderEnable (0) wins over the mode.
+    for (const std::uint32_t mode : {0u, 1u, 2u, 3u, 4u, 9u}) {
+        CHECK(V::ClassifyAcrKind(1, mode) == K::Override);
+        CHECK(V::ClassifyAcrKind(2, mode) == K::Override);
+    }
+    CHECK(V::ClassifyAcrKind(0, 0) == K::False);
+    CHECK(V::ClassifyAcrKind(0, 1) == K::True);
+    CHECK(V::ClassifyAcrKind(0, 2) == K::Conditional);
+    CHECK(V::ClassifyAcrKind(0, 3) == K::CompareValues);
+    CHECK(V::ClassifyAcrKind(0, 4) == K::CompareValues);
+    CHECK(V::ClassifyAcrKind(0, 5) == K::Unknown);
+    CHECK(V::ClassifyAcrKind(0, 0xffffffffu) == K::Unknown);
+}
+
+TEST_CASE("render view PD2-E5-A1: the ACR counters are taken per window and printed", "[render-view]") {
+    V::CheckCounters counters;
+    counters.acr_override = 1;
+    counters.acr_true = 2;
+    counters.acr_false = 3;
+    counters.acr_conditional = 4;
+    counters.acr_compare_values = 5;
+    counters.acr_fast_posted = 6;
+    counters.acr_fast_skipped = 7;
+    const V::CheckSnapshot window = counters.Take();
+    CHECK(window.acr_override == 1);
+    CHECK(window.acr_true == 2);
+    CHECK(window.acr_false == 3);
+    CHECK(window.acr_conditional == 4);
+    CHECK(window.acr_compare_values == 5);
+    CHECK(window.acr_fast_posted == 6);
+    CHECK(window.acr_fast_skipped == 7);
+    const std::string line = V::FormatAcr(window, 1.0, false);
+    CHECK(line.find("override 1/s") != std::string::npos);
+    CHECK(line.find("true 2/s") != std::string::npos);
+    CHECK(line.find("false 3/s") != std::string::npos);
+    CHECK(line.find("conditional 4/s") != std::string::npos);
+    CHECK(line.find("compare values 5/s") != std::string::npos);
+    CHECK(line.find("fast end posted 6/s") != std::string::npos);
+    CHECK(line.find("fast skipped 7/s") != std::string::npos);
+    // The next window starts at zero.
+    const V::CheckSnapshot next = counters.Take();
+    CHECK(next.acr_override + next.acr_true + next.acr_false + next.acr_conditional + next.acr_compare_values +
+              next.acr_fast_posted + next.acr_fast_skipped ==
+          0);
+    // Nothing asked and not `on`: no segment; `on` always says, zeros included.
+    CHECK(V::FormatAcr(next, 1.0, false).empty());
+    CHECK(V::FormatAcr(next, 1.0, true).find("override 0/s") != std::string::npos);
+    // Any one asked counter makes the segment appear, compare values included.
+    V::CheckSnapshot only_compare{};
+    only_compare.acr_compare_values = 1;
+    CHECK_FALSE(V::FormatAcr(only_compare, 1.0, false).empty());
+    V::CheckSnapshot only_fast{};
+    only_fast.acr_fast_skipped = 4; // fast counters alone do not say anything was asked
+    CHECK(V::FormatAcr(only_fast, 1.0, false).empty());
+    // Rates divide by the window.
+    CHECK(V::FormatAcr(window, 5.0, false).find("compare values 1/s") != std::string::npos); // 5 over 5 s
+}

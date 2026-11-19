@@ -294,7 +294,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const std::uint64_t guard_catch_ups = RenderPages::counters.guard_catch_ups.exchange(0, std::memory_order_relaxed);
         const std::uint64_t run_ahead_writes =
             RenderPages::counters.run_ahead_writes.exchange(0, std::memory_order_relaxed);
-        STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm, "{}{}",
+        STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm, "{}{}{}",
                    RenderThread::FormatLine(render, RenderThread::RingCapacity, ticks_per_us, seconds),
                    render.mode == RenderThread::Mode::Verify ? RenderView::FormatChecks(view, seconds)
                    : render.mode == RenderThread::Mode::On
@@ -303,7 +303,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                                                    RenderPages::counters.pool_unmapped.load(std::memory_order_relaxed),
                                                    RenderPages::counters.pool_evicted.load(std::memory_order_relaxed),
                                                    seconds)
-                       : std::string{});
+                       : std::string{},
+                   RenderView::FormatAcr(view, seconds, render.mode == RenderThread::Mode::On));
     }
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads

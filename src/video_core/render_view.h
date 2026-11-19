@@ -947,6 +947,39 @@ private:
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Conditional rendering (docs/draw-path-plan.md 32.11, PD2-E5-A1/A2).
+
+/// What the render-enable registers ask of AccelerateConditionalRendering. The raw register values (Maxwell3D's
+/// RenderEnable::Override, and Mode / the query cache's ComparisonMode): this header knows no engine.
+enum class AcrKind : std::uint8_t { Override, True, False, Conditional, CompareValues, Unknown };
+
+inline constexpr std::uint32_t AcrUseRenderEnable = 0; ///< RenderEnable::Override::UseRenderEnable
+inline constexpr std::uint32_t AcrModeFalse = 0;
+inline constexpr std::uint32_t AcrModeTrue = 1;
+inline constexpr std::uint32_t AcrModeConditional = 2;
+inline constexpr std::uint32_t AcrModeIfEqual = 3;
+inline constexpr std::uint32_t AcrModeIfNotEqual = 4;
+
+[[nodiscard]] constexpr AcrKind ClassifyAcrKind(std::uint32_t override_mode, std::uint32_t render_mode) {
+    if (override_mode != AcrUseRenderEnable) {
+        return AcrKind::Override;
+    }
+    switch (render_mode) {
+    case AcrModeTrue:
+        return AcrKind::True;
+    case AcrModeFalse:
+        return AcrKind::False;
+    case AcrModeConditional:
+        return AcrKind::Conditional;
+    case AcrModeIfEqual:
+    case AcrModeIfNotEqual:
+        return AcrKind::CompareValues;
+    default:
+        return AcrKind::Unknown;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Statistics (render_thread=verify).
 
 /// The view checks and the E4 forecast, as the "Render thread" line prints them.
@@ -983,6 +1016,10 @@ struct CheckSnapshot {
     std::uint64_t posted_resets{};       ///< E5: counter resets posted
     std::uint64_t samples_budget_refused{}; ///< PD2-E5-B2: clears, reports and resets run on E for lack of room
     std::uint64_t samples_drains_posted{};  ///< PD2-E5-B2 alarm: the samples counter drained in a posted packet (process)
+    // PD2-E5-A1: AccelerateConditionalRendering by what the registers asked (window counts; only with BackStats::Enabled()).
+    std::uint64_t acr_override{}, acr_true{}, acr_false{}, acr_conditional{}, acr_compare_values{};
+    std::uint64_t acr_fast_posted{};  ///< PD2-E5-A2: an End posted instead of catching R up
+    std::uint64_t acr_fast_skipped{}; ///< PD2-E5-A2: nothing to end, returned at once
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
@@ -998,6 +1035,8 @@ struct CheckCounters {
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sites{};
     std::atomic<std::uint64_t> posted_clears{}, posted_queries{}, posted_resets{}, samples_budget_refused{},
         samples_drains_posted{};
+    std::atomic<std::uint64_t> acr_override{}, acr_true{}, acr_false{}, acr_conditional{}, acr_compare_values{},
+        acr_fast_posted{}, acr_fast_skipped{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
         counter.fetch_add(value, std::memory_order_relaxed);
@@ -1039,6 +1078,13 @@ struct CheckCounters {
         s.posted_resets = take(posted_resets);
         s.samples_budget_refused = take(samples_budget_refused);
         s.samples_drains_posted = samples_drains_posted.load(std::memory_order_relaxed);
+        s.acr_override = take(acr_override);
+        s.acr_true = take(acr_true);
+        s.acr_false = take(acr_false);
+        s.acr_conditional = take(acr_conditional);
+        s.acr_compare_values = take(acr_compare_values);
+        s.acr_fast_posted = take(acr_fast_posted);
+        s.acr_fast_skipped = take(acr_fast_skipped);
         return s;
     }
 };
@@ -1119,6 +1165,23 @@ inline CheckCounters checks;
             std::to_string(pool_evicted) + "; handle misses " +
             std::to_string(c.handle_misses);
     return line;
+}
+
+/// PD2-E5-A1: the conditional-rendering part of the "Render thread" line. Empty when nothing was asked in the window and
+/// the policy is not `on`; with `on` it always says (zeros included), so a missing segment is never read as "none".
+[[nodiscard]] inline std::string FormatAcr(const CheckSnapshot& c, double seconds, bool always) {
+    const std::uint64_t total = c.acr_override + c.acr_true + c.acr_false + c.acr_conditional + c.acr_compare_values;
+    if (total == 0 && !always) {
+        return {};
+    }
+    using ShaderBuildStats::Fixed;
+    const auto per_second = [&](std::uint64_t value) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
+    };
+    return "; conditional rendering asked: override " + per_second(c.acr_override) + ", true " + per_second(c.acr_true) +
+           ", false " + per_second(c.acr_false) + ", conditional " + per_second(c.acr_conditional) +
+           ", compare values " + per_second(c.acr_compare_values) + ", fast end posted " +
+           per_second(c.acr_fast_posted) + ", fast skipped " + per_second(c.acr_fast_skipped);
 }
 
 } // namespace VideoCommon::RenderView
