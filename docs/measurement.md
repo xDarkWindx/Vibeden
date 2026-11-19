@@ -92,7 +92,7 @@ Como medir em casa, o que cada número diz e que ferramenta liga o quê. O usuá
 
 | Ferramenta | Liga com | Mostra | Interferência declarada |
 | --- | --- | --- | --- |
-| Estatísticas da thread de trás e CSV de quadros | `EDEN_BACK_THREAD_STATS=1` (níveis `2`, `3` e grupos) | relatório por janela, repartição do quadro, alarmes | até ~0,5 FPS no FE saudável |
+| Estatísticas da thread de trás e CSV de quadros | `EDEN_BACK_THREAD_STATS=1` (níveis `2`, `3` e grupos) | relatório por janela, repartição do quadro, alarmes | até ~0,5 FPS no FE saudável; ~1 FPS no Zelda (observação do usuário em semanas, sem A/B de método fixo); no nível `basic` liga `NoteHandleTableBytes` (CityHash por tabela) e o relógio por pacote do `render_thread` |
 | Coerência das escritas seguradas | `EDEN_LIST_DIAG=pop,blk[,blkcmp]` | o que a lista leu contra o que estava segurado | o `Finish` do `blkcmp` zera as queries de oclusão |
 | Configuração efetiva | `EDEN_POLICY`; linha `[Policy] effective` do log | o valor de cada política e de onde veio | nenhuma |
 | Releitura de macro do Switch 2 | `EDEN_NX2_MACRO_REFRESH=1` | — | muda o comportamento: é opt-in |
