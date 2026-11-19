@@ -585,6 +585,27 @@ void ExerciseThemeImages() {
     CHECK(f.Buttons()[0]->icon().isNull() && WarnedAbout("has no validated file"));
 }
 
+// 3a-D2: a swap keeps the visibility the library surface had, so a reload while the game owns the window
+// (or the placeholder is shown) does not bring the library back.
+void ExerciseThemeVisibility() {
+    ThemeFixture f;
+    f.base.list->hide(); // as OnGameListShowList(false) does before any theme is applied
+    CHECK(f.Apply("top"));
+    CHECK(f.host->HostWidget()->isHidden());
+    f.host->HostWidget()->show();
+    CHECK(f.base.list->isVisible()); // the list itself was not left explicitly hidden
+
+    f.host->HostWidget()->hide();
+    CHECK(f.Apply("lateral"));
+    CHECK(f.host->HostWidget()->isHidden());
+    CHECK(f.Apply("top"));
+    CHECK(f.host->HostWidget()->isHidden() && !f.base.list->isVisible());
+
+    f.host->HostWidget()->show();
+    CHECK(f.Apply("lateral"));
+    CHECK(f.host->HostWidget()->isVisible() && f.base.list->isVisible());
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -593,5 +614,6 @@ void ExerciseTheme() {
     ExerciseBuildLibrary();
     ExerciseThemeSwap();
     ExerciseThemeFailure();
+    ExerciseThemeVisibility();
     ExerciseThemeImages();
 }

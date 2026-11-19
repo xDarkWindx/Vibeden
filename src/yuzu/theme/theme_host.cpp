@@ -157,6 +157,9 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, int ui_w
     }
 
     // 3. Commit: only moves and parenting from here, none of which can fail.
+    // The surface may be hidden on purpose (placeholder shown, game in the single window): a swap
+    // must not bring it back.
+    const bool was_hidden = HostWidget()->isHidden();
     QPointer<QWidget> focus = QApplication::focusWidget();
     if (focus && !library.isAncestorOf(focus)) {
         focus = nullptr;
@@ -188,7 +191,10 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, int ui_w
     if (previous_library_root != nullptr) {
         previous_library_root->deleteLater();
     }
-    ui_root->show();
+    // The list sat directly in the window on the first swap, where hiding the surface hid the list
+    // itself; from now on the surface root carries that state, so the list must not stay hidden.
+    library.show();
+    ui_root->setVisible(!was_hidden);
 
     if (focus && focus->isVisibleTo(ui_root)) {
         focus->setFocus();
