@@ -1,13 +1,11 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-18. E4 e C-3 revisados sobre `3fe66cc2`.
+Atualizado em 2026-11-18. E4 revisada sobre `cbf345b1`.
 
 ## 1. Agora
 
-- E4 aprovada para validação no Windows. B2, B3 e B5 fechados. Padrão `off` (`draw-path-plan.md` 29.15).
-- C3-B1 fechado. C3-B2 aberto pelo remap entre o aceite e a tradução da liberação. `verify` pode medir
-  `unlanded`. A rodada em `noted` aguarda o delta. Padrão `drain` (`draw-path-plan.md` 30.3).
-- O planejador retira o pedido respondido da caixa e encaminha o delta restante.
+- E4 aguarda o delta de B8. O alarme conta a frente após dreno completo. Padrão `off` (`draw-path-plan.md` 29.19).
+- C3-B2 fechado na revisão registrada em 29.17. A tabela de palavras publicadas (30.6) aguarda revisão própria.
 - A promoção de MD-D2 usa `drain` (`plan.md` 4).
 
 ## 2. Aguardando validação

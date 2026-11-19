@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado`; **PD-2 E1–E3 `aprovado`; E4 `aprovado` para rodada Windows (29.15); padrão `off`** | 24, 26, 29, 29.14–29.15 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional, ~1 ms no Ocarina, abaixo do portão (26.2); diffs `aprovado`; **PD-2 E1–E3 `aprovado`; E4 `bloqueado` por B8; padrão `off`** | 24, 26, 29, 29.19 |
 | C-3 | acquire respondido sem dreno e corte das listas estreitado | caminho exato `encerrado` (24 de 2.460 acquires/s); `noted` bloqueado por C3-B2; `verify` liberado para medir; padrão `drain` | 27.1, 28.4, 30–30.3 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
@@ -632,3 +632,20 @@ real, jogo.
 - **O que derrubaria a conclusão:** uma partida com os draws de tabela postados e as entradas da E5 postadas que
   ainda não ganhe. Até lá o padrão fica `off` e o modo não é ganho.
 
+
+### 29.19 Parecer do sexto delta de E4 sobre `cbf345b1` (revisor, 2026-11-18)
+
+**Veredito:** bloqueado. [B] aberto: PD2-E4-B8.
+
+- **B6 e B7 fechados.** O início da `GPUBack` e a volta à `GPU` após dreno e join transferem o dono mesmo com
+  o canal igual. O envio segurado conta o draw para o flush de ociosidade.
+- **[B] PD2-E4-B8.** O alarme de terceira thread ainda conta a `GPU` quando ela usa o scheduler após um dreno
+  completo. `CanResumeNativeAcquire` drena antes de liberar fences. Com as filas da trás e de render já
+  vazias, `GateOnEngine` ainda chama `CheckThirdThread`, que só reconhece E e R. A sonda confirmou o alarme
+  com E parada e R em dia. A partida de 29.18 registrou 1,9 milhão desses avisos.
+  Fecha quando o alarme aceita a frente no intervalo protegido por dreno completo e continua acusando
+  uma terceira thread fora desse intervalo. Cubra os dois casos no mesmo teste.
+- **Fora do diff:** o `validation-log.md` tem marcadores de conflito publicados em `cbf345b1`.
+
+**Rodou:** leitura da fiação e uma sonda C++ com `Channel` real e dreno da trás simulado.
+**Não rodou:** Vulkan, MSVC e jogo nesta revisão.
