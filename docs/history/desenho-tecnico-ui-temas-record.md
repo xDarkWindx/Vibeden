@@ -114,3 +114,30 @@ teste e a conferência de `git diff --check`. As contagens do harness Qt e do `m
 | Parei por | Fim da entrega. |
 
 **Leitura do planejador (2026-11-19).** Veredito: segue ao revisor, no lote da entrega 3a. Conferi: o diff de `34cc194` corta o nome no último `/` ou `\` do caminho cru antes de `sluggify`, e `file_path` não tem outro uso em `FilterMatches` (verificado, `common.h`). Discordo de: nada. Decisões locais: aceitas.
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md: retirado; o usuário quer buscar direto dos serviços (2026-11-19) -->
+
+### Entrega 4.1 Dados do ES-DE como fonte local (planejador, 2026-11-19; pedido do usuário)
+
+Quem lança o Vibeden pelo ES-DE já tem metadados e mídia baixados pelo scraper dele. Ler isso, sem rede e só leitura, dá capa, logo e sinopse sem trabalho a mais.
+
+**O que o ES-DE guarda** (verificado, `USERGUIDE.md` do ES-DE 3.5, "Manually copying game media files" e "Migrating from EmulationStation"): mídia em `<ES-DE>/downloaded_media/switch/<tipo>/`, com `<ES-DE>` igual a `~/ES-DE` ou ao diretório da configuração _Game media directory_; tipos `covers`, `screenshots`, `marquees`, `fanart`, `titlescreens`, `3dboxes`, `backcovers`, `miniatures`/`miximages`, `physicalmedia`, `manuals`, `videos`, `custom`. O arquivo de mídia repete o caminho do jogo relativo à pasta do sistema, sem a extensão (`switch/covers/Sub/Jogo.png` para `ROMs/switch/Sub/Jogo.nsp`), e o casamento é pelo nome, não por ID; imagens `.jpg`, `.png`, `.webp`; extensões em minúsculas. Metadados em `<ES-DE>/gamelists/switch/gamelist.xml`, com `<path>` começando em `./`. **Hipótese, a conferir num arquivo real do usuário:** os nomes das chaves em `es_settings.xml` (pasta de ROMs e de mídia) e as tags de `<game>` (`name`, `desc`, `developer`, `publisher`, `genre`, `releasedate`, `rating`, `players`).
+
+**Desenho (entrega 4, no provedor da seção 10):**
+1. Configuração "Pasta do ES-DE" em Aparência, com detecção de `~/ES-DE` e do modo portátil; vazia desliga a fonte. O log diz a pasta, quantas entradas casaram e quantas não.
+2. O worker lê `gamelist.xml` uma vez por varredura e indexa por caminho relativo; a mídia só é procurada quando a vista pede (sem `stat` por entrada na varredura).
+3. Casamento: caminho da entrada relativo à pasta `switch` das ROMs do ES-DE, sem extensão. Entrada fora dessa pasta ou pasta extraída com `main` não casa (contada, sem erro). Nunca escreve nos arquivos do ES-DE.
+4. Mapeamento, transparente ao tema: `covers` → `cover`, `screenshots` → `screenshot`, `marquees` → `logo`, `desc` → `description`; `fanart` vira fonte nova `fanart`; `videos` fica para a 1.1. O tema continua pedindo só nomes semânticos, e o mesmo pacote funciona com ou sem ES-DE.
+5. Precedência por campo: metadados locais do Vibeden (por cópia, depois por ID) → ES-DE → loader → ID → pasta; mídia: `media/<ID>/` → ES-DE → ícone. `.webp` entra só para esta fonte, se o Qt do build tiver o plugin; sem ele, o arquivo é contado e pulado.
+
+Aceite: com um `gamelist.xml` e mídia de teste no harness (sintéticos), título, sinopse, capa e logo aparecem; apagar a pasta do ES-DE volta à cadeia local sem erro; nenhum arquivo do ES-DE muda (hash antes e depois).
+
+### Futuro: buscador de metadados (ScreenScraper e TheGamesDB; aberto, sem pedido; usuário, 2026-11-19)
+
+Rascunho do planejador, sem revisão. Substitui o "fora" de 4.0 para quem não usa o ES-DE; quem usa já tem 4.1, que vem antes.
+
+- **Forma:** ação explícita "Buscar metadados" (por jogo e para a coleção), nunca na varredura nem ao abrir a biblioteca. O resultado é gravado no formato local que já existe (`library-metadata/<ID>/metadata.json` e `media/<ID>/`), então a biblioteca continua offline e o tema não sabe de onde veio. Não sobrescreve campo que o usuário editou; o log e um resumo dizem o que veio de qual serviço.
+- **Casamento:** pelo título do NACP e pelo ID do programa; sem hash do arquivo (XCI e NSP têm gigabytes). Resultado ambíguo pede escolha, não adivinha.
+- **Credenciais:** do próprio usuário (conta do ScreenScraper, chave do TheGamesDB), guardadas no armazenamento de segredos do sistema, nunca em texto puro na configuração (o ES-DE guarda a senha em claro, `USERGUIDE.md` do ES-DE). O ScreenScraper também exige credencial de desenvolvedor do aplicativo (hipótese, a conferir na documentação da API).
+- **Limites:** respeitar cota e número de threads de cada serviço; cancelar e retomar; sem rede, a ação diz que não há rede e não toca em nada.
+- **A decidir antes do desenho:** termos de uso de cada serviço para um emulador, registro do Vibeden como aplicativo no ScreenScraper, e se a primeira forma é uma ferramenta de linha de comando (que agentes também usam) antes da tela.
