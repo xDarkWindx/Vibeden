@@ -4,32 +4,6 @@ Fila de **volta de 3 deltas `[B]`** do parecer `ce576695` (revisar **só o delta
 
 ---
 
-## Parte 1 — Volta do delta `C3-B3` (`acquire_answer`: tradução estável em volta da consulta)
-
-```text
-Papel: revisor. Traga a ponta do `dev`.
-Item: volta do delta C3-B3 (`8ac28570`). Classe: contrato (só o delta do `[B]` de `draw-path-plan.md` 30.8).
-Desenho e relato: `draw-path-plan.md` 30.8 (parecer), 30.9 (fechamento) e 30.10 (entrega do codador).
-Diff a conferir: `git show 8ac28570` (`acquire_answer.h`, `puller.cpp`, `acquire_answer.cpp`, `acquire-answer-mutants.py`).
-Ponto a fechar: confirmar que a leitura de `MapGeneration` antes e depois da consulta fecha a corrida de remap A→B (inclusive sob troca concorrente no mesmo quadro) e que não sobra ramo sem checagem de geração.
-Entrega: parecer curto (modelo `docs/handoff-template.md`) em `draw-path-plan.md` logo após 30.10, linha em `docs/history/validation-log.md`, e retirar esta Parte 1 de `docs/inbox/reviewer.md`.
-```
-
----
-
-## Parte 2 — Volta do delta `PD2-E4e-B1` (+ `D1`) (`CaptureHandles`: tradução estável e registro GPU-modified)
-
-```text
-Papel: revisor. Traga a ponta do `dev`.
-Item: volta do delta PD2-E4e-B1 + D1 (`fe631626`). Classe: contrato (só o delta do `[B]` de `draw-path-plan.md` 31.2).
-Desenho e relato: `draw-path-plan.md` 31.2 (parecer), 31.3 (fechamento) e 31.4 (entrega do codador).
-Diff a conferir: `git show fe631626` (`render_view.h`, `vk_graphics_pipeline.cpp`, `render_view.cpp`, `render-view-mutants.py`).
-Ponto a fechar: confirmar que prova de limpeza e cópia da tabela e do registro usam uma única tradução estável (sem janela de remap A limpa → B GPU-modified), que alteração aberta e registro GPU-modified (D1) caem em empréstimo sem ler memória do jogo, e que o caso de reuso do slot segue fechado.
-Entrega: parecer curto (modelo `docs/handoff-template.md`) em `draw-path-plan.md` logo após 31.4, linha em `docs/history/validation-log.md`, e retirar esta Parte 2 de `docs/inbox/reviewer.md`.
-```
-
----
-
 ## Parte 3 — Volta do delta `PD2-E5-B1`, `PD2-E5-B2` e `ResetCounter` postado
 
 ```text
