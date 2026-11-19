@@ -1,6 +1,6 @@
 # Pedido em aberto ao codador
 
-Fila organizada em **6 partes independentes** (peça ao codador uma por vez, na ordem; cada uma gera commits pequenos,
+Fila organizada em **6 partes independentes** (Parte 3, `PD2-E4e`, entregue: `draw-path-plan.md` 31.1) (peça ao codador uma por vez, na ordem; cada uma gera commits pequenos,
 compiláveis e prontos para `git bisect`, sempre trazendo a ponta atual do `dev` antes de começar). **Não tocar** na
 frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `tools/qt-library-harness/`).
 
@@ -29,20 +29,6 @@ Classe: localizada, porque atualiza fakes e integração de um harness existente
 Especificação: `draw-path-plan.md` 33 (atualizar `tools/command-list-harness/fakes/`, `extract.py` e `integration.cpp` para `dma_pusher.cpp`, `gpu_split.cpp` e `puller.cpp` atuais; rodar `run.sh` em o2/asan/tsan e `mutants.py` até 0 sobreviventes).
 Não fazer: alterar `src/` (nem `src/yuzu/`); nada além do harness.
 Pare: no fim da entrega; ou antes, se encontrar defeito real em `src/` (relate e devolva ao planejador).
-Resposta: modelo 4.2.
-```
-
----
-
-## Parte 3 — PD-2 E4e: postar draws com tabelas de handle em `render_thread=on` (`PD2-E4e`)
-
-```text
-Papel: codador. Traga a ponta do `dev`.
-Item: PD2-E4e, postar draws com tabelas de handle (CbufArray, Table, Record) em render_thread=on.
-Classe: contrato, porque estende o contrato de captura E->R entre TryPostDraw e ConfigureSplitImpl sob render_thread=on.
-Especificação: `draw-path-plan.md` 31 (estender `HandleCapture` em `render_view.h` com blocos/registros; capturar em `TryPostDraw` fora de locks para `CbufArray`, e para `Table`/`Record` limpos via `IsRegionGpuModified`; tabela GPU-modified empresta com `LendReason::HandleTableGpuModified`; `RHalf` consome captura em `Read` e compara em `Compare`/`verify`; testes + mutantes + `frame-stats-harness` O2/ASan/TSan + `msvc-check`).
-Não fazer: chamar `DownloadMemory` em `TryPostDraw` ou em R; mexer em `render_thread=off/lent` ou em UI.
-Pare: no fim da entrega; ou antes, se `RHalf` precisar de `buffer_cache` ou `IsRegionGpuModified` criar risco de `PD2-E4-B2`.
 Resposta: modelo 4.2.
 ```
 

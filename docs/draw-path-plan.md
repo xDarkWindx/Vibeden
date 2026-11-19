@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `entregue` (7º delta, B8 em revisão, 29.20); **E4e (`handle_tables`) e E5 (`CatchUpRender`/pacotes não-draw) em `desenho fechado` (31, 32)** | 24, 29, 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `entregue` (7º delta, B8 em revisão, 29.20); **E4e (`handle_tables`) `entregue` (31.1, sem revisão do diff); E5 (`CatchUpRender`/pacotes não-draw) em `desenho fechado` (32)** | 24, 29, 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); virada dos 3 padrões no `dev` em `inbox/coder.md` (Parte 1) | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `desenho fechado` (33); `inbox/coder.md` Parte 2 | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | `desenho fechado` (34); `inbox/coder.md` Partes 5 e 6 | 34 |
@@ -507,6 +507,25 @@ Cinco partidas no mesmo build (`71204fc`, Zelda na sacada, `EDEN_BACK_THREAD_STA
 - **Medidas e validação:** Windows Zelda sacada (`render_thread=verify`: `handle_misses == 0`, `handle_diffs == 0`; depois `render_thread=on`: `handle_tables` cai de ~11.500/s para perto de 0, e `HandleTableGpuModified` mostra se há tabelas dinâmicas na GPU).
 - **Deixas do revisor:** nenhuma específica; preserva todas as guardas de E4.
 - **Pare se:** algum caminho de `ConfigureSplitImpl` para tabela/record precisar de `buffer_cache` em R, ou se `IsRegionGpuModified` em `TryPostDraw` puder disparar `CatchUpRender` sob trava (`PD2-E4-B2`).
+
+### 31.1 Relato: tabelas de handle capturadas por E e consumidas por R (codador, 2026-11-19; `c1d0e40..d96f89e`)
+
+```text
+Item: PD2-E4e. Commits: `c1d0e40..d96f89e` (2 commits). Relato: `draw-path-plan.md` 31.1.
+Harnesses: frame-stats: 386 casos / 654.559 asserções, O2, TSan e ASan+UBSan.
+Mutações: 58 de 58 de `render-view-mutants.py` derrubadas por asserção (23 novas; bateria inteira, o header mudou); controle 0 de 21.
+msvc-check: 6 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); `--all-lines` nos dois `vk_*`: 0.
+Não compilou na nuvem: `vk_graphics_pipeline.cpp`, `vk_rasterizer.cpp` (só o msvc-check; sem harness).
+Só o Windows confirma: Zelda na sacada, `verify` com `handle misses` e `handle words differing` em 0; `on` com `handle tables` perto de 0, o valor de `handle table GPU-modified` e imagem certa.
+Custo esperado: em `on`, E copia por draw o bloco do array (FE: até ~8 KiB) e o span da tabela, resolve o registro e toma o mutex do buffer cache por tabela ou registro; R deixa de ler esses bytes. `off`/`lent`: nada. Medida no Zelda, a fazer.
+Lacunas locais decididas: chave `DescriptorKey(stage, índice do descritor de textura)`; vetores reaproveitados no `PostedSlot`; o mutex do buffer cache só na consulta de cada faixa, com `CacheLockMark`; `HandleTables` vence `HandleTableGpuModified` no mesmo draw.
+Parei por: fim da entrega.
+```
+
+- **Desvio:** em `Read`, tabela ou registro sem captura lança `Shader::RuntimeError` (miss contado, draw não desenhado, logado) em vez de baixar em R; array sem captura conta miss e lê a memória, como a palavra solta.
+- **Lacuna decidida:** o que o caminho antigo lança ou afirma (raiz inválida ou não mapeada, faixa fora de ordem, exclusão inválida, `buffer_source` sem elementos, banco não ligado) empresta com `HandleTables`.
+- **Hipótese (leitura):** pular `DownloadMemory` sobre faixa limpa não muda a imagem; o download só copia o que `gpu_modified_ranges` cruza, mas também limpa as marcas do `memory_tracker` na faixa, o que deixa de ocorrer em `on`.
+- **Surpresa:** em `verify`, o draw com tabela passa a ser conferido; as palavras do programa de índice entram na captura (senão dariam miss). O corpo legado (`ConfigureImpl`) só confere palavras.
 
 ## 32. PD-2 E5: contagem de `CatchUpRender` e operações fora de draw postadas — desenho fechado (planejador, 2026-11-19; sobre `71204fc`)
 
