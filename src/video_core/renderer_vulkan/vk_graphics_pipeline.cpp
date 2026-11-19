@@ -563,6 +563,8 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
         capture.Clear();
         return RV::LendReason::HandleTables;
     };
+    // PD2-E4e-B1: the proof that a range is clean and its copy go through one translation (render_view.h).
+    const auto map_generation = [&] { return memory.CommandMapGeneration(); };
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         const Shader::Info& info{stage_infos[stage]};
         const auto& cbufs{engine.state.shader_stages[stage].const_buffers};
@@ -608,23 +610,38 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                     return word;
                 })};
                 u64 base{}, size{};
-                if (bound(desc.cbuf_index)) {
-                    const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
-                    base = memory.Read<u64>(root);
-                    size = memory.Read<u64>(root + 8);
+                VideoCommon::SingleRecord record{};
+                // The root, the proof and the record's words through one stable translation (PD2-E4e-B1); a record
+                // over GPU-written bytes is refused by its preparation, so none of its words is read (PD2-E4e-D1).
+                const RV::LendReason taken = RV::CaptureCleanRange(
+                    map_generation, [] { return RV::LendReason::Posted; },
+                    [&] {
+                        if (bound(desc.cbuf_index)) {
+                            const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                            base = memory.Read<u64>(root);
+                            size = memory.Read<u64>(root + 8);
+                        }
+                        bool modified = false;
+                        record = VideoCommon::ResolveSingleRecord(
+                            index, desc.buffer_source, base, size, regs.tex_header.limit, regs.tex_sampler.limit,
+                            [&](GPUVAddr address, u64 bytes) -> bool {
+                                return memory.IsFullyMappedRange(address, bytes) &&
+                                       gpu_modified(address, bytes, modified) && !modified;
+                            },
+                            [&](GPUVAddr address) -> u32 { return memory.Read<u32>(address); },
+                            [&](u32 raw) { return TexturePair(raw, via_header_index); });
+                        if (modified) {
+                            return RV::LendReason::HandleTableGpuModified;
+                        }
+                        // The legacy path throws for an invalid exclusion field.
+                        return record.outcome == VideoCommon::SingleRecordOutcome::InvalidExclusion
+                                   ? RV::LendReason::HandleTables
+                                   : RV::LendReason::Posted;
+                    });
+                if (taken == RV::LendReason::HandleTables) {
+                    return refuse();
                 }
-                bool modified = false;
-                const auto record{VideoCommon::ResolveSingleRecord(
-                    index, desc.buffer_source, base, size, regs.tex_header.limit, regs.tex_sampler.limit,
-                    [&](GPUVAddr address, u64 bytes) -> bool {
-                        return memory.IsFullyMappedRange(address, bytes) && gpu_modified(address, bytes, modified);
-                    },
-                    [&](GPUVAddr address) -> u32 { return memory.Read<u32>(address); },
-                    [&](u32 raw) { return TexturePair(raw, via_header_index); })};
-                if (record.outcome == VideoCommon::SingleRecordOutcome::InvalidExclusion) {
-                    return refuse(); // the legacy path throws
-                }
-                if (modified) {
+                if (taken == RV::LendReason::HandleTableGpuModified) {
                     any_gpu_modified = true;
                     continue;
                 }
@@ -678,26 +695,38 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                     return refuse();
                 }
                 const auto& source = desc.buffer_source;
-                const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
-                const GPUVAddr base = memory.Read<u64>(root);
-                if (memory.Read<u64>(root + 8) != source.size || !base || base + source.size < base ||
-                    !memory.IsFullyMappedRange(base, source.size)) {
+                GPUVAddr base{};
+                // The root, the proof and the copy through one stable translation (PD2-E4e-B1).
+                const RV::LendReason taken = RV::CaptureCleanRange(
+                    map_generation,
+                    [&] {
+                        const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                        base = memory.Read<u64>(root);
+                        if (memory.Read<u64>(root + 8) != source.size || !base || base + source.size < base ||
+                            !memory.IsFullyMappedRange(base, source.size)) {
+                            return RV::LendReason::HandleTables;
+                        }
+                        bool modified = false;
+                        if (!gpu_modified(base, source.size, modified)) {
+                            return RV::LendReason::HandleTables;
+                        }
+                        return modified ? RV::LendReason::HandleTableGpuModified : RV::LendReason::Posted;
+                    },
+                    [&] {
+                        const u64 span = (std::min)(u64{source.size}, u64{desc.count} * source.stride +
+                                                                          (std::max)(source.offset, source.stride) + 8);
+                        RV::BlockCapture& block = capture.AddBlock(desc_key);
+                        block.base = base;
+                        block.bytes.resize(span);
+                        memory.ReadBlockUnsafe(base, block.bytes.data(), span);
+                        return RV::LendReason::Posted;
+                    });
+                if (taken == RV::LendReason::HandleTables) {
                     return refuse();
                 }
-                bool modified = false;
-                if (!gpu_modified(base, source.size, modified)) {
-                    return refuse();
-                }
-                if (modified) {
+                if (taken == RV::LendReason::HandleTableGpuModified) {
                     any_gpu_modified = true;
-                    continue;
                 }
-                const u64 span = (std::min)(u64{source.size},
-                                            u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8);
-                RV::BlockCapture& block = capture.AddBlock(desc_key);
-                block.base = base;
-                block.bytes.resize(span);
-                memory.ReadBlockUnsafe(base, block.bytes.data(), span);
                 continue;
             }
             if (desc.buffer_source.enabled) {

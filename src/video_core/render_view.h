@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "video_core/map_generation.h"
 #include "video_core/shader_build_stats.h"
 
 // docs/draw-path-plan.md 29 (PD-2 E3, policy render_thread=verify): the render thread's own view of the 3D engine's
@@ -743,6 +744,36 @@ template <class ReadMemory>
     const std::uint32_t memory = read_memory();
     result = memory == captured ? CaptureResult::Hit : CaptureResult::Differs;
     return memory;
+}
+
+/// PD2-E4e-B1 (docs/draw-path-plan.md 31.3): E captures a table's or a record's bytes only through one translation. The
+/// page table's generation is read before (`read_generation`); a change in progress lends. `check_clean` proves the
+/// bytes clean through that translation (Posted), or answers HandleTables (unmapped, invalid) or HandleTableGpuModified;
+/// only a clean range is read (`read`: Posted, or the reason it could not be captured; PD2-E4e-D1: a GPU-modified range
+/// is never read). The generation is read again after an acquire fence: any change of the table since the first read
+/// lends (a remap of a clean page A to a GPU-modified B between the proof and the copy would post B's stale bytes).
+template <class ReadGeneration, class CheckClean, class Read>
+[[nodiscard]] LendReason CaptureCleanRange(ReadGeneration&& read_generation, CheckClean&& check_clean, Read&& read) {
+    const std::uint64_t before = read_generation();
+    if (!MapGeneration::Stable(before)) {
+        return LendReason::HandleTables;
+    }
+    if (const LendReason checked = check_clean(); checked != LendReason::Posted) {
+        return checked;
+    }
+    const LendReason captured = read();
+    // The copy's loads before the second read of the generation. GCC's ThreadSanitizer does not model
+    // atomic_thread_fence (-Wtsan, an error under -Werror): a seq_cst read-modify-write stands in, as in quiet_pages.h.
+#if defined(__SANITIZE_THREAD__)
+    thread_local std::atomic<int> fence_stand_in{0};
+    fence_stand_in.fetch_add(0, std::memory_order_seq_cst);
+#else
+    std::atomic_thread_fence(std::memory_order_acquire);
+#endif
+    if (read_generation() != before) {
+        return LendReason::HandleTables;
+    }
+    return captured;
 }
 
 /// E4e: a block R read from memory (verify, lent draws) against the one E captured: a miss without a capture, a

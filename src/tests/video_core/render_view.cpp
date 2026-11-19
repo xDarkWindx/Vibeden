@@ -11,6 +11,7 @@
 #include <bitset>
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
@@ -790,6 +791,83 @@ TEST_CASE("render pages stress: E stamps while R marks and asks (ThreadSanitizer
     stop.store(true);
     r.join();
     CHECK(marks.WrittenAfter(999u << 12, 1, 0));
+}
+
+TEST_CASE("render view PD2-E4e-B1: a table or record is captured only through one stable translation",
+          "[render-view]") {
+    // Model: the GPU address of a table translates to device page A (clean) or, after a remap, to B (GPU-modified); the
+    // page table's generation is the real one (MemoryManager::CommandMapGeneration).
+    constexpr int A = 1, B = 2;
+    VideoCommon::MapGeneration generation;
+    int page = A;
+    const auto read_generation = [&] { return generation.Read(); };
+    const auto remap_to_b = [&] {
+        const auto change = generation.Change();
+        page = B;
+    };
+    int checks = 0, reads = 0, read_from = 0;
+    const auto check_clean = [&] {
+        ++checks;
+        return page == A ? V::LendReason::Posted : V::LendReason::HandleTableGpuModified;
+    };
+    const auto read = [&] {
+        ++reads;
+        read_from = page;
+        return V::LendReason::Posted;
+    };
+    // Control: stable and clean, read once from A.
+    CHECK(V::CaptureCleanRange(read_generation, check_clean, read) == V::LendReason::Posted);
+    CHECK(reads == 1);
+    CHECK(read_from == A);
+    // A remap of A to B between the proof and the copy: the bytes read are B's, never posted.
+    page = A;
+    checks = reads = 0;
+    const auto remap_then_read = [&] {
+        remap_to_b();
+        return read();
+    };
+    CHECK(V::CaptureCleanRange(read_generation, check_clean, remap_then_read) == V::LendReason::HandleTables);
+    CHECK(read_from == B);
+    // A remap between the first generation and the proof: the proof itself sees B (GPU-modified), and nothing is read
+    // (PD2-E4e-D1: a GPU-modified range is never read).
+    page = A;
+    checks = reads = 0;
+    const auto remap_then_check = [&] {
+        remap_to_b();
+        return check_clean();
+    };
+    CHECK(V::CaptureCleanRange(read_generation, remap_then_check, read) == V::LendReason::HandleTableGpuModified);
+    CHECK(reads == 0);
+    // A change already open: lent before anything is checked or read.
+    page = A;
+    checks = reads = 0;
+    {
+        const auto change = generation.Change();
+        CHECK(V::CaptureCleanRange(read_generation, check_clean, read) == V::LendReason::HandleTables);
+    }
+    CHECK(checks == 0);
+    CHECK(reads == 0);
+    // A change that opens during the copy and is still open at the second read.
+    std::optional<VideoCommon::MapGeneration::ChangeScope> open;
+    const auto open_then_read = [&] {
+        open.emplace(generation);
+        return read();
+    };
+    CHECK(V::CaptureCleanRange(read_generation, check_clean, open_then_read) == V::LendReason::HandleTables);
+    open.reset();
+    // What the proof or the copy refuses is the answer (invalid root, unmapped range), with no read after a refused proof.
+    reads = 0;
+    CHECK(V::CaptureCleanRange(read_generation, [] { return V::LendReason::HandleTables; }, read) ==
+          V::LendReason::HandleTables);
+    CHECK(reads == 0);
+    CHECK(V::CaptureCleanRange(read_generation, [] { return V::LendReason::Posted; },
+                               [] { return V::LendReason::HandleTableGpuModified; }) ==
+          V::LendReason::HandleTableGpuModified);
+    // A GPU-modified page: lent with its reason, unread.
+    page = B;
+    reads = 0;
+    CHECK(V::CaptureCleanRange(read_generation, check_clean, read) == V::LendReason::HandleTableGpuModified);
+    CHECK(reads == 0);
 }
 
 TEST_CASE("render view E5: a counter report is posted only from the samples counter, a fence one only undelayed",

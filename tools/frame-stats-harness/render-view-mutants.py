@@ -95,6 +95,13 @@ MUTATIONS = {
     "posts-query-no-fence": ("return samples_counter && !(is_fence && fences_delayed);", "return (void(fences_delayed), samples_counter && !is_fence);"),
     "posted-clears-not-taken": ("s.posted_clears = take(posted_clears);", "s.posted_clears = posted_clears.load(std::memory_order_relaxed);"),
     "posted-queries-as-clears": ("\", counter reports posted \" + per_second(c.posted_queries)", "\", counter reports posted \" + per_second(c.posted_clears)"),
+    # PD2-E4e-B1: the proof and the copy through one stable translation.
+    "clean-unstable-accepted": ("    if (!MapGeneration::Stable(before)) {\n        return LendReason::HandleTables;",
+                                "    if (false && !MapGeneration::Stable(before)) {\n        return LendReason::HandleTables;"),
+    "clean-after-ignored": ("    if (read_generation() != before) {", "    if (false && read_generation() != before) {"),
+    "clean-modified-read": ("if (const LendReason checked = check_clean(); checked != LendReason::Posted) {",
+                            "if (const LendReason checked = check_clean(); checked == LendReason::HandleTables) {"),
+    "clean-read-reason-lost": ("    return captured;\n}", "    (void)captured;\n    return LendReason::Posted;\n}"),
     # The view.
     "apply-flags-not-masked": ("flags = flags | (delta.raised & owners.Forwarded());", "flags = flags | (delta.raised & (owners.Forwarded() | delta.raised));"),
     "apply-words-skipped": ("            words[delta.pairs[i].index] = delta.pairs[i].value;", "            (void)i;"),
