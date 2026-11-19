@@ -224,7 +224,7 @@ Tela alvo: logo e sinopse à esquerda, captura à direita esvaecendo no fundo, f
 5. `options`: mapa de grupo → escolhas, cada escolha com a mesma lista `{target,set}` das variantes e, para cor, um `style` parcial. O jogador escolhe uma por grupo; ordem de resolução: base → variante → grupos na ordem declarada → breakpoint → acessibilidade. O leitor valida cada escolha isolada e a combinação dos padrões; um conflito entre grupos (dois grupos mexendo na mesma propriedade do mesmo nó) é erro com os dois caminhos JSON. `ThemeChoice` passa a guardar o mapa grupo → escolha (persistência na entrega 5).
 6. Breakpoint por proporção: `minAspect` e `maxAspect` opcionais ao lado de `maxWidth`, para o caso 4:3 contra 16:9 sem depender só da largura.
 
-Fora: rótulo do sistema ("Nintendo Switch"), sem dado útil num emulador de uma plataforma. A mídia vem de `media/<ID>/`, preenchida à mão, ou de `media/<ID>/scraped/`, preenchida por fork ou script (4.1).
+Fora: rótulo do sistema ("Nintendo Switch"), sem dado útil num emulador de uma plataforma. A mídia vem de `media/<ID>/`, preenchida à mão, ou de `media/<ID>/scraped/`, preenchida pelo buscador de 4.1, por fork ou por script.
 
 Aceite: fixture `vitrine` no `theme-manifest-harness`; na tela, Pokopia só com ícone (logo ausente, sinopse ausente) continua com título legível e a faixa navegável pelo controle.
 
@@ -243,14 +243,19 @@ Aceite: fixture `vitrine` no `theme-manifest-harness`; na tela, Pokopia só com 
    {"type": "hints"}]}}}
 ```
 
-### Entrega 4.1 Camada `scraper` preparada, sem cliente embutido (usuário, 2026-11-19)
+### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
-**Retirada:** o cliente de ScreenScraper e TheGamesDB dentro do Vibeden (rascunho anterior desta seção, no registro). A filosofia do projeto é que quem quiser busca faz um fork ou um script e ajusta; o Vibeden só deixa a porta pronta, sem rede, sem credencial e sem conta.
+Rascunho do planejador, sem revisão. **Retirada:** a versão "sem cliente embutido" (no registro) cai; o usuário quer o cliente pronto, e só o cadastro de desenvolvedor fica com quem precisar dele.
 
-- **O que o Vibeden entrega:** a camada `scraper` de 4.2, lida da pasta `library-metadata/<ID>/scraped/metadata.json` e de `media/<ID>/scraped/`, com os mesmos nomes de arquivo de `media/<ID>/` (`cover`, `screenshot`, `logo`, `fanart`, `.png` ou `.jpg`) e os campos opcionais `title`, `description`, `developer`, `publisher`, `genre`, `releaseDate`, `players`, mais `source` (texto livre, só para o rastro). Nada no emulador escreve nessa pasta.
-- **Contrato publicado** (entrega 5, junto de `THEMES.md`): `METADATA.md`, guia curto para forks, scripts e agentes, com o esquema JSON do `metadata.json`, a regra do ID em 16 hexadecimais maiúsculos, os tetos de imagem (4096 por eixo, PNG ou JPEG) e um exemplo. Arquivo inválido é recusado por campo, com linha de log, e a cadeia segue.
-- **Validação:** `vibeden --validate-metadata <pasta>`, o mesmo validador sem janela de 7, para quem gera os arquivos corrigir em laço.
-- **Aceite:** fixture com `scraped/` preenchido à mão no harness; a ordem de 4.2 escolhe entre `manual`, `package` e `scraper`; apagar `scraped/` cai na fonte seguinte, sem erro.
+- **Forma:** opção desligada por padrão; ação explícita "Buscar metadados" (por jogo e para a coleção), nunca na varredura nem ao abrir a biblioteca. Grava na camada `scraper` de 4.2 (`library-metadata/<ID>/scraped/metadata.json` e `media/<ID>/scraped/`), separada do que o usuário escreveu, então a biblioteca continua offline e nada editado é sobrescrito. O log e um resumo dizem o que veio de qual serviço.
+- **Mapeamento:** capa 2D → `cover`, captura → `screenshot`, logotipo (wheel) → `logo`, fanart → `fanart`, sinopse → `description`; também `developer`, `publisher`, `genre`, `releaseDate`, `players`, e `source` para o rastro. Imagem salva em PNG ou JPEG, reduzida a 4096 por eixo; vídeo fica para a 1.1.
+- **Casamento:** pelo título do NACP e pelo ID do programa; sem hash do arquivo (XCI e NSP têm gigabytes). Resultado ambíguo pede escolha, não adivinha.
+- **Credenciais, todas de quem usa; o Vibeden não tem conta nem registra aplicativo.** Campos em Ajustes: conta do ScreenScraper, chave do TheGamesDB e, se a API exigir (hipótese, a conferir), a credencial de desenvolvedor do ScreenScraper, que o build distribui **vazia**: quem quiser se cadastra como desenvolvedor e a preenche, ou a põe no seu fork. Guardadas no armazenamento de segredos do sistema, nunca em texto puro. Serviço sem o que precisa não aparece como ativo, e a ação diz qual campo falta e onde se obtém.
+- **Limites:** respeitar cota e número de threads de cada serviço; cancelar e retomar; sem rede, a ação diz que não há rede e não toca em nada.
+- **Porta aberta para fork e script:** a mesma camada `scraper` aceita arquivos gravados por fora. `METADATA.md` (entrega 5, junto de `THEMES.md`) publica o esquema do `metadata.json`, a regra do ID em 16 hexadecimais maiúsculos, os tetos de imagem e um exemplo; `vibeden --validate-metadata <pasta>` valida sem janela. Arquivo inválido é recusado por campo, com linha de log, e a cadeia segue.
+- **A decidir antes do desenho fechado:** o que a API do ScreenScraper exige de fato; ordem entre os dois serviços por campo; se a primeira forma é uma ferramenta de linha de comando (que agentes também usam) antes da tela.
+
+Aceite: respostas gravadas dos dois serviços no harness (sem rede) preenchem `scraped/`; campo editado à mão continua; sem credencial, a ação diz qual falta; `scraped/` escrito à mão também é lido; apagar `scraped/` cai na fonte seguinte, sem erro.
 
 ### Entrega 4.2 Prioridade das fontes de metadados (em desenho; usuário, 2026-11-19)
 
@@ -260,7 +265,7 @@ Rascunho do planejador, sem revisão. Três fontes, e o jogador decide a ordem; 
 | --- | --- | --- |
 | `manual` | o que o usuário escreveu | `vibeden-game.json` da cópia, depois `library-metadata/<ID>/metadata.json`, e `media/<ID>/` |
 | `package` | título, editora e ícone do NACP (NUP, NSP, XCI, pasta extraída) | loader, como hoje |
-| `scraper` | o que um fork, script ou agente gravou (4.1) | `library-metadata/<ID>/scraped/` e `media/<ID>/scraped/` |
+| `scraper` | o que o buscador de 4.1, um fork ou um script gravou | `library-metadata/<ID>/scraped/` e `media/<ID>/scraped/` |
 
 - **Ordem em dois grupos:** textos (`title`, `description`, `developer`, `publisher`, `genre`, `releaseDate`, `players`) e imagens (`icon`, `cover`, `screenshot`, `logo`, `fanart`). Padrão: textos `manual → package → scraper`, porque o título do NACP é o do jogo; imagens `manual → scraper → package`, porque o ícone do NACP é pequeno. ID e nome da pasta continuam no fim da cadeia de título, e o ícone padrão no fim da de imagem.
 - **Onde se escolhe:** em Aparência, uma lista ordenável por grupo (global); a cópia pode fixar a sua ordem num campo `priority` de `vibeden-game.json`. Uma fonte pode ser desligada tirando-a da lista.

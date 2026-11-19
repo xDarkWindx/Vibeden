@@ -156,3 +156,14 @@ Rascunho do planejador, sem revisão. **Retirada:** a leitura da pasta do ES-DE 
 - **A decidir antes do desenho fechado:** se a API do ScreenScraper aceita só a credencial do jogador; ordem entre os dois serviços por campo; e se a primeira forma é uma ferramenta de linha de comando (que agentes também usam) antes da tela. Os termos de uso são aceitos pelo jogador ao se cadastrar.
 
 Aceite: com respostas gravadas dos dois serviços (sem rede no harness), título, sinopse, capa e logo aparecem em `media/<ID>/` e `metadata.json`; campo editado à mão continua; sem credencial, a ação diz qual falta.
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md: retirado; o cliente volta, só o cadastro de desenvolvedor fica com o usuário (2026-11-19) -->
+
+### Entrega 4.1 Camada `scraper` preparada, sem cliente embutido (usuário, 2026-11-19)
+
+**Retirada:** o cliente de ScreenScraper e TheGamesDB dentro do Vibeden (rascunho anterior desta seção, no registro). A filosofia do projeto é que quem quiser busca faz um fork ou um script e ajusta; o Vibeden só deixa a porta pronta, sem rede, sem credencial e sem conta.
+
+- **O que o Vibeden entrega:** a camada `scraper` de 4.2, lida da pasta `library-metadata/<ID>/scraped/metadata.json` e de `media/<ID>/scraped/`, com os mesmos nomes de arquivo de `media/<ID>/` (`cover`, `screenshot`, `logo`, `fanart`, `.png` ou `.jpg`) e os campos opcionais `title`, `description`, `developer`, `publisher`, `genre`, `releaseDate`, `players`, mais `source` (texto livre, só para o rastro). Nada no emulador escreve nessa pasta.
+- **Contrato publicado** (entrega 5, junto de `THEMES.md`): `METADATA.md`, guia curto para forks, scripts e agentes, com o esquema JSON do `metadata.json`, a regra do ID em 16 hexadecimais maiúsculos, os tetos de imagem (4096 por eixo, PNG ou JPEG) e um exemplo. Arquivo inválido é recusado por campo, com linha de log, e a cadeia segue.
+- **Validação:** `vibeden --validate-metadata <pasta>`, o mesmo validador sem janela de 7, para quem gera os arquivos corrigir em laço.
+- **Aceite:** fixture com `scraped/` preenchido à mão no harness; a ordem de 4.2 escolhe entre `manual`, `package` e `scraper`; apagar `scraped/` cai na fonte seguinte, sem erro.
