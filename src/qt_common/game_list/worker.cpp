@@ -36,7 +36,7 @@
 #include "qt_common/qt_common.h"
 
 #include "qt_common/game_list/game_list_p.h"
-
+#include "qt_common/game_list/library_metadata.h"
 #include "qt_common/game_list/model.h"
 #include "qt_common/game_list/worker.h"
 
@@ -155,21 +155,6 @@ bool HasSupportedFileExtension(const std::string& file_name) {
     return QtCommon::supported_file_extensions.contains(file.suffix(), Qt::CaseInsensitive);
 }
 
-bool IsExtractedNCAMain(const std::string& file_name) {
-    return QFileInfo(QString::fromStdString(file_name)).fileName() == QStringLiteral("main");
-}
-
-QString FormatGameName(const std::string& physical_name) {
-    const QString physical_name_as_qstring = QString::fromStdString(physical_name);
-    const QFileInfo file_info(physical_name_as_qstring);
-
-    if (IsExtractedNCAMain(physical_name)) {
-        return file_info.dir().path();
-    }
-
-    return physical_name_as_qstring;
-}
-
 QString FormatPatchNameVersions(const FileSys::PatchManager& patch_manager,
                                 Loader::AppLoader& loader, bool updatable = true) {
     QString out;
@@ -202,79 +187,6 @@ QString FormatPatchNameVersions(const FileSys::PatchManager& patch_manager,
     return out;
 }
 
-struct LibraryMetadata {
-    QString title;
-    QImage icon;
-};
-
-LibraryMetadata ReadLibraryMetadata(const QString& path) {
-    QFile file(path);
-    if (!file.exists()) {
-        return {};
-    }
-
-    constexpr qint64 max_metadata_bytes = 16 * 1024;
-    const auto bytes = file.open(QIODevice::ReadOnly) ? file.read(max_metadata_bytes + 1)
-                                                    : QByteArray{};
-    const auto json = bytes.size() <= max_metadata_bytes ? QJsonDocument::fromJson(bytes)
-                                                        : QJsonDocument{};
-    if (!json.isObject()) {
-        LOG_WARNING(Frontend, "Invalid library metadata: {}", path.toStdString());
-        return {};
-    }
-
-    const auto metadata = json.object();
-    LibraryMetadata result;
-    result.title = metadata.value(QStringLiteral("title")).toString().trimmed();
-    const auto icon_name = metadata.value(QStringLiteral("icon")).toString();
-    if (icon_name.isEmpty()) {
-        return result;
-    }
-
-    const QFileInfo manifest(path);
-    const QFileInfo icon_file(manifest.dir().filePath(icon_name));
-    const auto icon_path = icon_file.canonicalFilePath();
-    const auto suffix = icon_file.suffix().toLower();
-    constexpr qint64 max_image_bytes = 16 * 1024 * 1024;
-    if (!QDir::isAbsolutePath(icon_name) && QFileInfo(icon_name).fileName() == icon_name &&
-        !icon_name.contains(QLatin1Char('\\')) && !icon_name.contains(QLatin1Char(':')) &&
-        (suffix == QStringLiteral("png") || suffix == QStringLiteral("jpg") ||
-         suffix == QStringLiteral("jpeg")) &&
-        !icon_path.isEmpty() && QFileInfo(icon_path).absolutePath() == manifest.dir().canonicalPath() &&
-        icon_file.isFile() && icon_file.size() <= max_image_bytes) {
-        QImageReader reader(icon_path);
-        const auto size = reader.size();
-        if (size.isValid() && size.width() <= 4096 && size.height() <= 4096) {
-            result.icon = reader.read();
-        }
-    }
-    if (result.icon.isNull()) {
-        LOG_WARNING(Frontend, "Invalid library icon in {}", path.toStdString());
-    }
-    return result;
-}
-
-LibraryMetadata FindLibraryMetadata(const std::string& path, u64 program_id) {
-    LibraryMetadata metadata;
-    if (IsExtractedNCAMain(path)) {
-        const QFileInfo main_file(QString::fromStdString(path));
-        metadata = ReadLibraryMetadata(main_file.dir().filePath(QStringLiteral("vibeden-game.json")));
-    }
-    if (program_id != 0 && (metadata.title.isEmpty() || metadata.icon.isNull())) {
-        const auto directory = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) /
-                               "library-metadata" / fmt::format("{:016X}", program_id);
-        auto by_id = ReadLibraryMetadata(QString::fromStdString(
-            Common::FS::PathToUTF8String(directory / "metadata.json")));
-        if (metadata.title.isEmpty()) {
-            metadata.title = std::move(by_id.title);
-        }
-        if (metadata.icon.isNull()) {
-            metadata.icon = std::move(by_id.icon);
-        }
-    }
-    return metadata;
-}
-
 QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::string& name,
                                         const std::size_t size, const std::vector<u8>& icon,
                                         Loader::AppLoader& loader, u64 program_id,
@@ -303,18 +215,11 @@ QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::stri
         }
     }
 
-    const QString launch_path = FormatGameName(path);
-    const auto metadata = FindLibraryMetadata(path, program_id);
-    QString display_name = metadata.title.isEmpty() ? QString::fromStdString(name) : metadata.title;
-    if (display_name.trimmed().isEmpty() && program_id != 0 && IsExtractedNCAMain(path)) {
-        display_name = QString::fromStdString(fmt::format("{:016X}", program_id));
-    }
-    if (display_name.trimmed().isEmpty()) {
-        display_name = QFileInfo(launch_path).fileName();
-        if (display_name.isEmpty()) {
-            display_name = launch_path;
-        }
-    }
+    const QString launch_path = QtCommon::GameList::FormatGameName(path);
+    const auto metadata = QtCommon::GameList::FindLibraryMetadata(
+        path, program_id, Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir));
+    const QString display_name = QtCommon::GameList::ResolveDisplayName(
+        path, launch_path, metadata.title, name, program_id);
 
     u64 play_time = play_time_manager.GetPlayTime(program_id);
     return QList<QStandardItem*>{
@@ -446,8 +351,8 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::string& dir_pa
         const auto physical_name = Common::FS::PathToUTF8String(path);
         const auto is_dir = Common::FS::IsDir(path);
 
-        if (!is_dir &&
-            (HasSupportedFileExtension(physical_name) || IsExtractedNCAMain(physical_name))) {
+        if (!is_dir && (HasSupportedFileExtension(physical_name) ||
+                        QtCommon::GameList::IsExtractedNCAMain(physical_name))) {
             const auto file = vfs->OpenFile(physical_name, FileSys::OpenMode::Read);
             if (!file) {
                 return true;

@@ -17,6 +17,7 @@
 #include "core/hle/service/am/applet_manager.h"
 #include "core/hle/service/filesystem/filesystem.h"
 #include "qt_common/game_list/game_list_p.h"
+#include "qt_common/game_list/library_metadata.h"
 #include "qt_common/game_list/worker.h"
 #include "yuzu/game/game_grid.h"
 #include "yuzu/game/game_list.h"
@@ -373,6 +374,115 @@ void ExerciseEmptyFolder() {
     CHECK(placeholder.isVisible() && !list.isVisible() && scans == 1);
 }
 
+void ExercisePokopiaMetadata() {
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir root(temp.path());
+    const QString exefs_dir = root.filePath(QStringLiteral("games/Pokopia/updates/655360/exefs"));
+    CHECK(QDir().mkpath(exefs_dir));
+    const QString main_path = QDir(exefs_dir).filePath(QStringLiteral("main"));
+    {
+        QFile f(main_path);
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.write("main");
+    }
+
+    constexpr u64 pokopia_id = 0x0400A3A01EE4C000ULL;
+    const std::string main_utf8 = main_path.toStdString();
+    const QString launch_path = QtCommon::GameList::FormatGameName(main_utf8);
+    CHECK(launch_path == exefs_dir);
+
+    const std::filesystem::path config_dir = root.filePath(QStringLiteral("config")).toStdString();
+    const QString id_meta_dir =
+        root.filePath(QStringLiteral("config/library-metadata/0400A3A01EE4C000"));
+    CHECK(QDir().mkpath(id_meta_dir));
+
+    // Baseline without overrides: loader title -> 16-hex ID -> folder name ("exefs")
+    const auto empty_meta =
+        QtCommon::GameList::FindLibraryMetadata(main_utf8, pokopia_id, config_dir);
+    CHECK(empty_meta.title.isEmpty() && empty_meta.icon.isNull());
+    CHECK(QtCommon::GameList::ResolveDisplayName(main_utf8, launch_path, empty_meta.title,
+                                                   "Loader Title", pokopia_id) ==
+          QStringLiteral("Loader Title"));
+    CHECK(QtCommon::GameList::ResolveDisplayName(main_utf8, launch_path, empty_meta.title, " ",
+                                                   pokopia_id) ==
+          QStringLiteral("0400A3A01EE4C000"));
+    CHECK(QtCommon::GameList::ResolveDisplayName(main_utf8, launch_path, empty_meta.title, "", 0) ==
+          QStringLiteral("exefs"));
+
+    // ID metadata + invalid icon fallback
+    {
+        QFile f(QDir(id_meta_dir).filePath(QStringLiteral("metadata.json")));
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.write(R"({"title":"Pokopia By ID","icon":"bad.png"})");
+    }
+    {
+        QFile f(QDir(id_meta_dir).filePath(QStringLiteral("bad.png")));
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.write("not-a-png");
+    }
+    const auto by_id = QtCommon::GameList::FindLibraryMetadata(main_utf8, pokopia_id, config_dir);
+    CHECK(by_id.title == QStringLiteral("Pokopia By ID") && by_id.icon.isNull());
+
+    // Per-copy vibeden-game.json overrides title and supplies a valid PNG icon
+    QImage valid_icon(16, 16, QImage::Format_ARGB32);
+    valid_icon.fill(Qt::red);
+    CHECK(valid_icon.save(QDir(exefs_dir).filePath(QStringLiteral("pokopia.png")), "PNG"));
+    {
+        QFile f(QDir(exefs_dir).filePath(QStringLiteral("vibeden-game.json")));
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.write(R"({"title":"Pokémon Pokopia","icon":"pokopia.png"})");
+    }
+    const auto override_meta =
+        QtCommon::GameList::FindLibraryMetadata(main_utf8, pokopia_id, config_dir);
+    CHECK(override_meta.title == QStringLiteral("Pokémon Pokopia") && !override_meta.icon.isNull());
+    const QString custom_display = QtCommon::GameList::ResolveDisplayName(
+        main_utf8, launch_path, override_meta.title, "Loader Title", pokopia_id);
+    CHECK(custom_display == QStringLiteral("Pokémon Pokopia"));
+
+    // Search by custom name or ID and compare boot path/ID before and after metadata override
+    Core::System system;
+    PlayTime::PlayTimeManager time;
+    UISettings::values.game_list_mode.SetValue(Settings::GameListMode::GridView);
+    UISettings::values.game_dirs = {{.path = root.path().toStdString(), .expanded = true}};
+    UISettings::values.favorited_ids.clear();
+
+    GameList list({}, nullptr, time, system);
+    BootReceiver boot(&list);
+    auto* source = qobject_cast<GameListModel*>(list.GetModel());
+    auto* folder = new GameListDir(UISettings::values.game_dirs[0]);
+    source->AddDirEntry(folder);
+
+    const QString fallback_display =
+        QtCommon::GameList::ResolveDisplayName(main_utf8, launch_path, QString(), "", pokopia_id);
+    source->AddEntry(Game(fallback_display, launch_path, pokopia_id), folder);
+    source->AddEntry(Game(QStringLiteral("exefs"), launch_path, 0), folder);
+    source->DonePopulating({});
+
+    auto* grid = list.findChild<GameGrid*>();
+    auto* projection = qobject_cast<GameListProjection*>(grid->model());
+    auto* filter = list.findChild<QLineEdit*>();
+    filter->setText(QStringLiteral("0400A3A01EE4C000"));
+    CHECK(projection->rowCount() == 1);
+    const QModelIndex before_idx = projection->index(0, 0);
+    grid->setCurrentIndex(before_idx);
+    QTest::keyClick(grid, Qt::Key_Return);
+    CHECK(boot.calls.size() == 1 && boot.calls[0].path == launch_path &&
+          boot.calls[0].id == pokopia_id);
+
+    // Replace title with custom override and verify search by custom name + identical boot target
+    source->index(0, 0, folder->index());
+    folder->child(0, 0)->setData(custom_display, GameListItemPath::TitleRole);
+    filter->setText(QStringLiteral("pokopia"));
+    CHECK(projection->rowCount() == 1);
+    filter->setText(QStringLiteral("0400A3A0"));
+    CHECK(projection->rowCount() == 1);
+    grid->setCurrentIndex(projection->index(0, 0));
+    QTest::keyClick(grid, Qt::Key_Return);
+    CHECK(boot.calls.size() == 2 && boot.calls[1].path == boot.calls[0].path &&
+          boot.calls[1].id == boot.calls[0].id);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -380,5 +490,6 @@ int main(int argc, char** argv) {
     ExerciseLibrary();
     ExerciseEmptyFolder();
     ExerciseProperties();
-    std::printf("Qt library: 3 cases / %d assertions passed\n", checks);
+    ExercisePokopiaMetadata();
+    std::printf("Qt library: 4 cases / %d assertions passed\n", checks);
 }
