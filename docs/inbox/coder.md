@@ -18,16 +18,16 @@ Entrega: relato curto no modelo de `docs/handoff-template.md` em `draw-path-plan
 
 ---
 
-## Parte 3 — Delta `PD2-E5-B1` e `PD2-E5-B2` (ordenação de relatórios postados e orçamento de pressão de samples)
+## Parte 3 — Delta `PD2-E5-B1`, `PD2-E5-B2` e `ResetCounter` postado (ordenação de relatórios e orçamento de pressão de samples)
 
 ```text
 Papel: codador. Traga a ponta do `dev`.
-Item: PD2-E5-B1 e PD2-E5-B2 (delta do parecer `draw-path-plan.md` 32.2). Classe: contrato.
+Item: PD2-E5-B1, PD2-E5-B2 e ResetCounter(ZPassPixelCount64) postado (delta do parecer `draw-path-plan.md` 32.2 + achado da rodada `19e4854`). Classe: contrato.
 Desenho fechado: `draw-path-plan.md` 32.3 (ler também 32.2).
 Escopo:
 - Commit 1 (`PD2-E5-B1`): `src/video_core/render_pages.h`, `src/video_core/renderer_vulkan/vk_rasterizer.cpp`, `src/tests/video_core/render_view.cpp` e mutantes de `render_pages.h` / `render_view.h`.
-- Commit 2 (`PD2-E5-B2`): `src/video_core/render_view.h`, `src/video_core/renderer_vulkan/vk_query_cache.cpp` (e cabeçalho se precisar expor snapshot), `src/video_core/renderer_vulkan/vk_rasterizer.cpp`, `src/tests/video_core/render_view.cpp` e mutantes de `render_view.h`.
+- Commit 2 (`PD2-E5-B2` + `ResetCounter`): `src/video_core/render_view.h`, `src/video_core/renderer_vulkan/vk_query_cache.cpp` (e cabeçalho se precisar expor snapshot), `src/video_core/renderer_vulkan/vk_rasterizer.cpp`, `src/tests/video_core/render_view.cpp` e mutantes de `render_view.h`.
 Não tocar: `WaitForIdle`, `SignalFenceCoalesced*`, `CatchUpSite` (já aprovados em 32.2 como deixas).
-Verificação: `frame-stats-harness` em O2, ASan+UBSan e TSan (cobrindo relatório→escrita→entrega em página sem imagem/pool/shader com R atrasada, e fila cheia / bancos esgotados para clear e relatório); mutantes novos e afetados (0 sobreviventes); `sh tools/msvc-check/run.sh <base>` com 0 achados; `docs_check.py --check` e `code_index.py --check`.
+Verificação: `frame-stats-harness` em O2, ASan+UBSan e TSan (cobrindo relatório→escrita→entrega em página sem imagem/pool/shader com R atrasada, e fila cheia / bancos esgotados para clear, relatório e reset); mutantes novos e afetados (0 sobreviventes); `sh tools/msvc-check/run.sh <base>` com 0 achados; `docs_check.py --check` e `code_index.py --check`.
 Entrega: relato curto no modelo de `docs/handoff-template.md` em `draw-path-plan.md` (logo após 32.3), linha em `docs/history/validation-log.md`, e retirar esta Parte 3 de `docs/inbox/coder.md`.
 ```

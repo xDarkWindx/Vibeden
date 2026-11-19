@@ -2741,3 +2741,14 @@ nova numa thread). **Derrubaria:** imagem diferente com `split`; `Draw sides` ab
 **Rodou:** leitura da fiação e uma sonda C++ com `Channel` real e dreno da trás simulado.
 **Não rodou:** Vulkan, MSVC e jogo nesta revisão.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 29.20 Sétimo delta de E4: PD2-E4-B8 (planejador, 2026-11-19; `2ad9858`, sobre `a492f83`)
+
+- **Correção (`render_thread.h`, `gpu_split.{h,cpp}`, `vk_rasterizer.cpp`):** `EnterFrontDrain()`/`LeaveFrontDrain()`/`OnFrontDrained()` em `thread_local` por thread (`front_thread && front_drained`). `GpuSplit::Drain` entra no intervalo depois de esperar E e `RenderThread::WaitForRenderAtDrain`; `GpuSplit::Commit`, `PublishFor`, `MaybeStart` e `Stop` saem dele (`WaitUntil` e `WaitListCut` não entram). Em `Channel::CheckThirdThread`, a frente dentro do intervalo só é aceita se `played >= posted_published` (lido nessa ordem, `acquire`) e `playing == 0`; qualquer outra thread (inclusive se chamar `EnterFrontDrain`) e a frente fora do intervalo ou com R atrasada continuam contadas. `~RasterizerVulkan` também limpa `SetOwnerCheck` quando `render_thread_on`.
+- **Teste e mutantes (`tests/video_core/render_thread.cpp`, `render-thread-mutants.py`):** caso `[render-thread][owner-check][front-drain]` cobre frente antes do dreno, dentro do dreno (aceita), terceira thread concorrente (com e sem `EnterFrontDrain`), frente com R tocando pacote 2 e após `WaitForAllPosted`, e frente após `LeaveFrontDrain` (`owner_third == 5`); corrigido também `CHECK` concorrente no caso pré-existente do dreno da frente. 5 mutantes novos (`front-drain-*`).
+- **Fora do diff de 29.19:** marcadores de conflito em `history/validation-log.md` removidos em `b2e68ba`.
+- **Rodou:** `frame-stats-harness` 385 casos / 654.505 asserções em O2, ASan+UBSan e TSan; todos os 60 mutantes de `render-thread-mutants.py` mortos por asserção (controle 0/26; `gate-prepare-ignores-submit` sobreviveu numa rodada probabilística e morreu na reexecução); `msvc-check` 0 achados (3 verificados, 2 `not checked`: `gpu_split.cpp` e `vk_rasterizer.cpp`, sem Boost na nuvem).
+- **Não rodou:** fiação em `gpu_split.cpp` e `vk_rasterizer.cpp` (sem harness na nuvem), build MSVC real, jogo.
+
