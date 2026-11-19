@@ -2825,3 +2825,51 @@ Parei por: fim da entrega.
 - **Surpresa:** o `command-list-harness` não ligava desde GPU-AFFINITY (`86f8346`): o `gpu_split.cpp` chama `PinCurrentThread`; agora o harness compila `gpu_thread_placement.cpp` (`1d242e2`).
 - **Ambiente:** o harness só compila na nuvem com o `fmt` 12 (`CMD_DIAG_INCLUDES` apontando para os cabeçalhos que o `msvc-check` baixa); o `fmt` 9 do sistema não serve.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.2 Parecer do diff de PD2-E5 sobre `cd6245c7` (revisor, 2026-11-19)
+
+**Veredito:** bloqueado. [B] abertos: PD2-E5-B1 e PD2-E5-B2.
+
+- **[B] PD2-E5-B1** — Um relatório postado pode ser registrado depois de uma escrita subsequente
+  de E na mesma palavra. `PlayOutsideDraw` só registra a query em `CounterReportAt` quando R joga o slot.
+  Antes disso, E pode escrever via `ProcessCBMultiData` e aplicar `FlushCaching`. `GuardStreamWrite`
+  consulta imagens, pools e shaders, e `InnerInvalidation` apenas invalida queries já registradas.
+  Em uma página fora da guarda, a invalidação passa antes do registro e o callback do relatório
+  pode escrever por cima do valor mais novo. Fecha quando uma escrita sobreposta puder invalidar também
+  o relatório postado, ou esperar seu registro antes da invalidação. Cubra relatório, escrita e entrega
+  nessa ordem, com R atrasada e página sem imagem, pool ou shader.
+- **[B] PD2-E5-B2** — A guarda de postagem só olha o tipo e o modo de fence. Em R, `ClearOn` chama
+  `PrepareCounter` e `CounterReportAt` chama `WriteCounter`. Ambos podem chegar ao `Drain` do
+  `SamplesCounter` (`vk_query_cache.cpp`: 213, 302, 535), que chama `SignalFence` e espera publicação.
+  `FenceManager::SignalFence` consulta e confirma flushes de buffer sob `buffer_cache.mutex`,
+  mesmo sem fence atrasada ou `IsAFence`. Isso viola a fronteira de E5 e pode incluir trabalho
+  posterior de E na fence do pacote. Fecha quando o caminho de pressão tiver dono e ordem definidos,
+  com teste de fila cheia para clear e relatório. Até lá, vale manter síncrona a entrada que alcança o dreno.
+- **[D] PD2-E5-D1** — A parte de contagem por entrada pode ser aproveitada independentemente dos pacotes.
+  A medida de custo e imagem de 32.1 continua pendente. `WaitForIdle` e as fences coalescidas seguem
+  síncronos pelos motivos de 32.1.
+- **Fora do diff:** nenhum bloqueante independente encontrado.
+
+**Rodou:** leitura da fiação, da invalidação de queries e dos caminhos de pressão até o fence manager.
+**Não rodou:** baterias de 32.1 já relatadas, reprodução em Vulkan, MSVC real e jogo.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 29.21 Parecer do delta PD2-E4-B8 sobre `cd6245c7` (revisor, 2026-11-19)
+
+**Veredito:** aprovado. [B] abertos: nenhum. PD2-E4-B8 fechado em `2ad9858`.
+
+- `GpuSplit::Drain` só abre o intervalo depois de E consumir o anel e de R jogar os pacotes já postados.
+  `Commit` e `PublishFor` fecham o intervalo antes de E poder observar trabalho novo. `WaitUntil` e
+  `WaitListCutSlow` não o abrem. `Channel::CheckThirdThread` exige a identidade da frente, o intervalo
+  local à thread e R em dia. O mesmo teste cobre a frente e uma terceira thread durante o dreno. O destrutor
+  retira o callback do scheduler nos modos que o instalaram.
+- **Fora do diff:** os marcadores do registro de validação foram retirados em `b2e68ba`.
+
+**Rodou:** leitura da fiação, incluindo o início/fim do split e as esperas parciais. **Não rodou:** as
+baterias de 29.20, já relatadas, a fiação Vulkan em execução, MSVC real e jogo. No Windows, o alarme
+`owner_third` deve deixar de contar a frente que acabou de drenar.
+

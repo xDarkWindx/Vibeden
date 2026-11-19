@@ -1,11 +1,11 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-19 sobre `05a568a`.
+Atualizado em 2026-11-19 sobre `12133f4`.
 
 ## 1. Agora
 
 - Caixa vazia. Aprovados: capture_compat (`measurement.md` 5.1), C3-B3 (`draw-path-plan.md` 30.11), PD2-E4e-B1 (31.5), PD2-E5-B1 (32.5).
-- PD2-E5 bloqueado: B3 (clear sem folga de pacotes) e B4 (relatório sem reserva do slice/slot do próximo draw), 32.5.
+- PD2-E5 bloqueado: B3 (clear sem folga de pacotes; draw drena igual) e B4' (reserva de pacotes não consumida por draw); o B4 de 32.5 foi retirado, 32.6.
 - Próximo passo: planejador fecha B3/B4; o revisor confere só o delta.
 
 ## 2. Aguardando validação

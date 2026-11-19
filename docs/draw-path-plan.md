@@ -216,21 +216,6 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 - **Rodou:** `[acquire-answer]` 15 casos (`-O1`, TSan), caso do back-stats, 47 mutantes mortos, msvc-check 0
   achados. **Não rodou:** ganchos do `query_cache.h` e laço da trás sem harness; baterias; build real; jogo.
 
-### 29.21 Parecer do delta PD2-E4-B8 sobre `cd6245c7` (revisor, 2026-11-19)
-
-**Veredito:** aprovado. [B] abertos: nenhum. PD2-E4-B8 fechado em `2ad9858`.
-
-- `GpuSplit::Drain` só abre o intervalo depois de E consumir o anel e de R jogar os pacotes já postados.
-  `Commit` e `PublishFor` fecham o intervalo antes de E poder observar trabalho novo. `WaitUntil` e
-  `WaitListCutSlow` não o abrem. `Channel::CheckThirdThread` exige a identidade da frente, o intervalo
-  local à thread e R em dia. O mesmo teste cobre a frente e uma terceira thread durante o dreno. O destrutor
-  retira o callback do scheduler nos modos que o instalaram.
-- **Fora do diff:** os marcadores do registro de validação foram retirados em `b2e68ba`.
-
-**Rodou:** leitura da fiação, incluindo o início/fim do split e as esperas parciais. **Não rodou:** as
-baterias de 29.20, já relatadas, a fiação Vulkan em execução, MSVC real e jogo. No Windows, o alarme
-`owner_third` deve deixar de contar a frente que acabou de drenar.
-
 ### 30.7 Rodada das políticas em `71204fc` e virada de padrões no `dev` (planejador, 2026-11-19; `logs/2026-11-19-politicas-71204fc/`)
 
 Cinco partidas no mesmo build (`71204fc`, Zelda na sacada, `EDEN_BACK_THREAD_STATS=1`, `Aggressive`, `Bc3`, `gpu_accuracy=Low`, `render_thread=off`; medido por `perf_report.py`):
@@ -384,33 +369,6 @@ Parei por: fim da entrega.
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
-### 32.2 Parecer do diff de PD2-E5 sobre `cd6245c7` (revisor, 2026-11-19)
-
-**Veredito:** bloqueado. [B] abertos: PD2-E5-B1 e PD2-E5-B2.
-
-- **[B] PD2-E5-B1** — Um relatório postado pode ser registrado depois de uma escrita subsequente
-  de E na mesma palavra. `PlayOutsideDraw` só registra a query em `CounterReportAt` quando R joga o slot.
-  Antes disso, E pode escrever via `ProcessCBMultiData` e aplicar `FlushCaching`. `GuardStreamWrite`
-  consulta imagens, pools e shaders, e `InnerInvalidation` apenas invalida queries já registradas.
-  Em uma página fora da guarda, a invalidação passa antes do registro e o callback do relatório
-  pode escrever por cima do valor mais novo. Fecha quando uma escrita sobreposta puder invalidar também
-  o relatório postado, ou esperar seu registro antes da invalidação. Cubra relatório, escrita e entrega
-  nessa ordem, com R atrasada e página sem imagem, pool ou shader.
-- **[B] PD2-E5-B2** — A guarda de postagem só olha o tipo e o modo de fence. Em R, `ClearOn` chama
-  `PrepareCounter` e `CounterReportAt` chama `WriteCounter`. Ambos podem chegar ao `Drain` do
-  `SamplesCounter` (`vk_query_cache.cpp`: 213, 302, 535), que chama `SignalFence` e espera publicação.
-  `FenceManager::SignalFence` consulta e confirma flushes de buffer sob `buffer_cache.mutex`,
-  mesmo sem fence atrasada ou `IsAFence`. Isso viola a fronteira de E5 e pode incluir trabalho
-  posterior de E na fence do pacote. Fecha quando o caminho de pressão tiver dono e ordem definidos,
-  com teste de fila cheia para clear e relatório. Até lá, vale manter síncrona a entrada que alcança o dreno.
-- **[D] PD2-E5-D1** — A parte de contagem por entrada pode ser aproveitada independentemente dos pacotes.
-  A medida de custo e imagem de 32.1 continua pendente. `WaitForIdle` e as fences coalescidas seguem
-  síncronos pelos motivos de 32.1.
-- **Fora do diff:** nenhum bloqueante independente encontrado.
-
-**Rodou:** leitura da fiação, da invalidação de queries e dos caminhos de pressão até o fence manager.
-**Não rodou:** baterias de 32.1 já relatadas, reprodução em Vulkan, MSVC real e jogo.
-
 ### 32.3 Fechamento do delta `PD2-E5-B1` e `PD2-E5-B2` (planejador, 2026-11-19; sobre `ce576695`)
 
 - **Leitura:** o revisor tem razão nos dois bloqueantes (verificados em `vk_rasterizer.cpp:1321-1365, 1638-1686, 2116`, `vk_query_cache.cpp:213-239, 302-320, 535-539` e `fence_manager.h:125-164`):
@@ -450,6 +408,19 @@ Parei por: fim da entrega.
 - **Fora do diff:** nada além de B3 e B4, que o diff expõe.
 
 **Rodou:** só leitura (diff, `Prepare`, `PrepareReport`, `ResetTail`, `Begin`, `StartCounter`, chamadores de `PrepareCounter`, fiação de `TryPost*`). **Não rodou:** frame-stats 391 casos e 83/83 e 17+2 mutantes já relatados em 32.4, command-list-harness, MSVC, jogo. B3 e B4 são verificados por leitura, sem reprodução (o modelo puro não vê a exceção).
+
+### 32.6 Contra-revisão do parecer 32.5 (revisor, 2026-11-19; sobre `12133f4`)
+
+**Veredito:** B1 e B3 confirmados; B4 retirado como escrito e substituído por B4'. [B] abertos: PD2-E5-B3 e PD2-E5-B4'.
+
+- **Retirada de PD2-E5-B4 (mecanismo):** 32.5 afirma que draw postado não chama `PrepareCounter` e que `Ledger::Begin` lança em R com `slices == MaxSlices`. Falso: `PlayDraw` chama `query_cache.PrepareCounter(ZPassPixelCount64)` antes de tudo (`vk_rasterizer.cpp:1759`). `Prepare` sela a cauda com `Slices() == MaxSlices` e o ramo de bancos de `PrepareCounter` trata banco fechado com o próximo ocupado (`sample_segments.h:420-427`, `vk_query_cache.cpp:233-259`). `Begin` e `StartCounter` não lançam por esse caminho. Grau: verificado por leitura.
+- **[B] PD2-E5-B3 (confirmado, com escopo corrigido):** o clear postado com `packets == 0` no snapshot drena em R (`Prepare`, `sample_segments.h:420-422`; `ClearOn`, `vk_rasterizer.cpp:2158`), como diz 32.5. Mas `PlayDraw` drena sob a mesma condição, e `TryPostDraw` não consulta o contador (nenhuma referência a amostras nem a `samples_budget` fora de `OnDrawPosted`, `vk_rasterizer.cpp` 1384-1535). Fechar só o clear deixa o alarme `samples drains in a posted packet` alcançável por draw. Fecha quando: `TryReserveClear` exige `packets > Margin` (e leva em conta o selo possível), com caso de teste de anel cheio e mutante; **e** o planejador diz, com motivo, se draw postado passa a ser limitado pela mesma folga (então o alarme vale 0 por contrato) ou se o dreno por draw fica declarado como exceção de E4 (então o alarme conta só clear, relatório e reset: o contador deve distinguir o tipo do pacote).
+- **[B] PD2-E5-B4' (substitui B4):** a reserva de `packets` por relatório e reset não é consumida por draw: `OnDrawPosted` desconta só `slices` e `bank_slots`, mas o `PrepareCounter` do draw em R sela (um pacote) quando a cauda chega a `MaxSlices`. A folga estrita de `TryReserveQuery` pode ser gasta por draws depois dela, e o dreno cai em R. É o mesmo ponto de B3 visto do lado do relatório; fecha junto com ele (`OnDrawPosted` desconta `packets` quando `slices` zera, ou a decisão de B3 aceita o dreno por draw). Teste: relatório, N draws com `slices` no limite, relatório; mutante que tire o desconto. Grau: hipótese sobre o consumo (verificado: `Prepare` sela e `OnDrawPosted` não toca `packets`).
+- **[D] E5-D2, E5-D3:** mantidos.
+- **[D] E5-D4:** a retirada de B4 mostra que a leitura de 32.5 partiu de `PlayDraw` sem tê-lo lido; vale o codador conferir B4' contra `PlayDraw` e `PlayOutsideDraw` antes de codar.
+- **Fora do diff:** nada.
+
+**Rodou:** só leitura (`PlayDraw` 1731-1760, `TryPostDraw`, `Prepare`, `PrepareCounter`, `Begin`). **Não rodou:** harnesses, mutantes, MSVC e jogo, pelos mesmos motivos de 32.5.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
