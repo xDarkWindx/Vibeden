@@ -10,9 +10,12 @@
 #include <nlohmann/json.hpp>
 #include <QAction>
 #include <QBoxLayout>
+#include <QHBoxLayout>
 #include <QStackedLayout>
 #include <QApplication>
+#include <QLabel>
 #include <QLineEdit>
+#include <QShortcut>
 #include <QMenu>
 #include <QTemporaryFile>
 #include <QTest>
@@ -22,12 +25,14 @@
 #include "frontend_common/play_time_manager.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
+#include "yuzu/game/carousel.h"
 #include "yuzu/game/game_grid.h"
 #include "yuzu/game/game_list.h"
 #include "yuzu/game/game_list_projection.h"
 #include "yuzu/game/game_tree.h"
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/host.h"
+#include "yuzu/theme/theme_host.h"
 #include "yuzu/theme/manifest.h"
 
 void Check(bool passed, const char* expression, const char* file, int line);
@@ -53,6 +58,8 @@ QList<QStandardItem*> GameRow(const QString& title, const QString& path, u64 pro
 }
 
 struct Fixture {
+    QWidget window;
+    QHBoxLayout* hbox = nullptr;
     Core::System system;
     PlayTime::PlayTimeManager time;
     QTemporaryFile file;
@@ -68,9 +75,12 @@ struct Fixture {
         UISettings::values.game_list_mode.SetValue(Settings::GameListMode::GridView);
         UISettings::values.game_dirs = {{.path = "/games", .expanded = true}};
         UISettings::values.favorited_ids.clear();
+        hbox = new QHBoxLayout(&window);
         list = std::make_unique<GameList>(nullptr, nullptr, time, system);
-        list->resize(900, 400);
-        list->show();
+        hbox->addWidget(list.get());
+        window.resize(900, 400);
+        window.show();
+        CHECK(QTest::qWaitForWindowExposed(&window));
         source = qobject_cast<GameListModel*>(list->GetModel());
         folder = new GameListDir(UISettings::values.game_dirs[0]);
         source->AddDirEntry(folder);
@@ -278,10 +288,225 @@ void ExerciseBuildLibrary() {
           std::get<DesktopTheme::BuildProblem>(problem).json_path == "$.ui.layout.children[1]");
 }
 
+const char* kClassic = R"json({"formatVersion": 1, "id": "classic", "name": "Classic",
+  "ui": {"layout": {"type": "libraryHost"}},
+  "library": {"layout": {"type": "column", "children": [
+      {"id": "games", "type": "collection", "view": "tree", "grow": 1}, {"type": "search"}]},
+    "variants": {"grid": [{"target": "games", "set": {"view": "grid"}}],
+                 "carousel": [{"target": "games", "set": {"view": "carousel"}}]}}})json";
+
+// Section 1 of the design: actions on top as buttons, search above a grid.
+const char* kTop = R"json({"formatVersion": 1, "id": "top", "name": "Top",
+  "ui": {"layout": {"type": "column", "children": [
+      {"id": "quick", "type": "actions", "items": ["open-file", "add-directory", "settings"],
+       "presentation": "buttons"},
+      {"type": "libraryHost", "grow": 1}]}},
+  "library": {"layout": {"type": "column", "children": [
+      {"id": "find", "type": "search"},
+      {"id": "games", "type": "collection", "view": "grid", "grow": 1}]}}})json";
+
+// The same commands moved to a left column and folded into a menu, search below, grid -> carousel.
+// No search node: the field stays hidden but alive, with its text, for the next layout.
+const char* kNoSearch = R"json({"formatVersion": 1, "id": "nosearch", "name": "No search",
+  "ui": {"layout": {"type": "libraryHost"}},
+  "library": {"layout": {"type": "column", "children": [
+      {"id": "games", "type": "collection", "view": "grid", "grow": 1}]}}})json";
+
+const char* kLateral = R"json({"formatVersion": 1, "id": "lateral", "name": "Lateral",
+  "ui": {"layout": {"type": "row", "children": [
+      {"type": "column", "children": [
+        {"id": "quick", "type": "actions", "items": ["open-file", "add-directory", "settings"],
+         "presentation": "menu"}]},
+      {"type": "libraryHost", "grow": 1}]}},
+  "library": {"layout": {"type": "column", "children": [
+      {"id": "games", "type": "collection", "view": "carousel", "grow": 1},
+      {"id": "find", "type": "search"}]}}})json";
+
+struct ThemeFixture {
+    Fixture base;
+    DesktopTheme::CommandRegistry registry;
+    QAction open_file{QStringLiteral("Open File")};
+    QAction settings{QStringLiteral("Settings")};
+    int open_file_runs = 0;
+    int settings_runs = 0;
+    int scans = 0;
+    std::unique_ptr<DesktopTheme::ThemeHost> host;
+    QLabel before{QStringLiteral("before")};
+    QLabel after{QStringLiteral("after")};
+
+    ThemeFixture() {
+        // Neighbours of the list in the window layout: the composition must keep its place between them.
+        base.hbox->insertWidget(0, &before);
+        base.hbox->addWidget(&after);
+        QObject::connect(&open_file, &QAction::triggered, [this] { ++open_file_runs; });
+        QObject::connect(&settings, &QAction::triggered, [this] { ++settings_runs; });
+        CHECK(registry.Bind("open-file", &open_file));
+        CHECK(registry.Bind("settings", &settings));
+        CHECK(registry.Bind("play", base.list->PlayAction()));
+        CHECK(registry.Bind("properties", base.list->PropertiesAction()));
+        CHECK(registry.Bind("add-directory", base.list->AddDirectoryAction()));
+        QObject::connect(base.source, &GameListModel::PopulatingStarted, base.list.get(),
+                         [this] { ++scans; });
+        host = std::make_unique<DesktopTheme::ThemeHost>(*base.list, *base.hbox, registry);
+        std::vector<DesktopTheme::Manifest> packages;
+        for (const char* json : {kClassic, kTop, kLateral, kNoSearch}) {
+            packages.push_back(ParseOrDie(Json::parse(json)));
+        }
+        host->SetPackages(std::move(packages));
+    }
+
+    bool Apply(const char* id, const char* variant = "") {
+        DesktopTheme::ThemeChoice choice{id, "", id, variant};
+        const auto problem = host->Apply(choice, 900, 900);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        if (!problem) {
+            const int at = base.hbox->indexOf(host->HostWidget());
+            CHECK(at == 1 && base.hbox->indexOf(&before) == 0 && base.hbox->indexOf(&after) == 2);
+        }
+        return !problem;
+    }
+
+    // Every widget that is alive under the window or as a top-level.
+    std::pair<int, int> WidgetCounts() {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        return {base.window.findChildren<QWidget*>().size(), QApplication::topLevelWidgets().size()};
+    }
+
+    QList<QToolButton*> Buttons() {
+        // The game list owns buttons of its own (the filter bar's close button); only the theme's count.
+        QList<QToolButton*> result;
+        for (auto* button : host->HostWidget()->findChildren<QToolButton*>()) {
+            if (!base.list->isAncestorOf(button)) {
+                result.push_back(button);
+            }
+        }
+        return result;
+    }
+};
+
+// 3a item 4: the design demonstration (section 1) driven by JSON.
+void ExerciseThemeSwap() {
+    ThemeFixture f;
+    auto* list = f.base.list.get();
+    CHECK(f.Apply("classic"));
+    // Classic reproduces the current window: the list sits directly in a host slot.
+    CHECK(list->parentWidget() == f.host->HostWidget() && f.Buttons().isEmpty());
+
+    auto* search = list->SearchPart();
+    auto* edit = list->findChild<QLineEdit*>();
+    edit->setText(QStringLiteral("sam"));
+    const auto selected_id = [&] {
+        auto* grid = list->findChild<GameGrid*>();
+        return grid->currentIndex().data(GameListItemPath::ProgramIdRole).toULongLong();
+    };
+    const int scans_before = f.scans;
+    const auto y_of = [&](QWidget* w) { return w->mapTo(&f.base.window, QPoint(0, 0)).y(); };
+
+    // Buttons on top, search above the grid.
+    CHECK(f.Apply("top"));
+    CHECK(f.Buttons().size() == 3 && selected_id() == kProgram);
+    CHECK(list->SearchPart() == search && edit->text() == QStringLiteral("sam"));
+    CHECK(y_of(search) < y_of(list->CollectionPart()));
+    CHECK(list->parentWidget() == f.host->HostWidget()->findChild<QWidget*>(QStringLiteral("libraryHost")));
+
+    // Same commands in a left column menu, search below the carousel.
+    CHECK(f.Apply("lateral"));
+    CHECK(f.Buttons().size() == 1 && f.Buttons()[0]->menu());
+    CHECK(y_of(search) > y_of(list->CollectionPart()));
+    CHECK(list->findChild<GameCarousel*>()->isVisible() && !list->findChild<GameGrid*>()->isVisible());
+    CHECK(list->findChild<GameCarousel*>()->currentIndex().data(GameListItemPath::ProgramIdRole)
+              .toULongLong() == kProgram);
+    CHECK(edit->text() == QStringLiteral("sam"));
+    // The left column sits left of the list.
+    CHECK(f.Buttons()[0]->mapTo(&f.base.window, QPoint(0, 0)).x() < list->mapTo(&f.base.window, QPoint(0, 0)).x());
+
+    // A layout without a search node hides the field; it survives, with its text, into the next layout.
+    CHECK(f.Apply("nosearch"));
+    CHECK(!search->isVisible() && edit->text() == QStringLiteral("sam"));
+    CHECK(f.Apply("lateral"));
+    CHECK(search->isVisible() && edit->text() == QStringLiteral("sam"));
+
+    // One run per trigger, whatever the control: button, menu item, and the action itself.
+    f.Buttons()[0]->menu()->actions()[0]->trigger();
+    CHECK(f.open_file_runs == 1);
+    f.settings.trigger();
+    CHECK(f.settings_runs == 1);
+    CHECK(f.Apply("top"));
+    QTest::mouseClick(f.Buttons()[0], Qt::LeftButton);
+    CHECK(f.open_file_runs == 2);
+    QTest::mouseClick(f.Buttons()[2], Qt::LeftButton);
+    CHECK(f.settings_runs == 2);
+
+    // Switching themes never rescans, and the same selection boots the same entry once per key.
+    CHECK(f.scans == scans_before);
+    auto* grid = list->findChild<GameGrid*>();
+    f.base.boots.clear();
+    QTest::keyClick(grid, Qt::Key_Return);
+    CHECK(f.base.boots.size() == 1 && f.base.boots[0].second == kProgram);
+
+    // Repeated swaps leave no widget behind and no connection doubled.
+    CHECK(f.Apply("lateral"));
+    const auto counts = f.WidgetCounts();
+    for (int i = 0; i < 2; ++i) {
+        CHECK(f.Apply("top"));
+        CHECK(f.Apply("lateral"));
+    }
+    CHECK(f.WidgetCounts() == counts);
+    f.base.boots.clear();
+    list->PlayAction()->trigger();
+    CHECK(f.base.boots.size() == 1);
+    f.Buttons()[0]->menu()->actions()[0]->trigger();
+    CHECK(f.open_file_runs == 3);
+}
+
+// An invalid package keeps the window as it was and names the JSON path.
+void ExerciseThemeFailure() {
+    ThemeFixture f;
+    CHECK(f.Apply("top"));
+    const auto before = f.WidgetCounts();
+    auto* host_widget = f.host->HostWidget();
+    const auto apply = [&](const DesktopTheme::ThemeChoice& choice) {
+        auto problem = f.host->Apply(choice, 900, 900);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        return problem;
+    };
+    const auto unchanged = [&] {
+        CHECK(f.WidgetCounts() == before && f.host->HostWidget() == host_widget);
+        CHECK(f.host->Current().ui_id == "top" && f.Buttons().size() == 3);
+        CHECK(f.base.list->parentWidget() ==
+              host_widget->findChild<QWidget*>(QStringLiteral("libraryHost")));
+    };
+
+    auto problem = apply({"missing", "", "missing", ""});
+    CHECK(problem && problem->package == "missing" && problem->json_path == "$");
+    unchanged();
+    problem = apply({"top", "", "top", "nope"});
+    CHECK(problem && problem->json_path == "$.library.variants.nope");
+    unchanged();
+    problem = apply({"top", "nope", "top", ""});
+    CHECK(problem && problem->json_path == "$.ui.variants.nope");
+    unchanged();
+
+    // A library layer that fails after the UI layer built: both trees are discarded.
+    auto broken = ParseOrDie(Json::parse(kTop));
+    broken.id = "broken";
+    broken.library->layout->base.children[1].kind = DesktopTheme::Kind::Search;
+    broken.library->layout->base.children[0].kind = DesktopTheme::Kind::Collection;
+    broken.library->layout->base.children.push_back(broken.library->layout->base.children[0]);
+    auto packages = std::vector<DesktopTheme::Manifest>{ParseOrDie(Json::parse(kTop)), std::move(broken)};
+    f.host->SetPackages(std::move(packages));
+    problem = apply({"top", "", "broken", ""});
+    CHECK(problem && problem->package == "broken" && problem->json_path == "$.library.layout.children[2]");
+    unchanged();
+}
+
 } // namespace
 
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
     ExerciseBuildLibrary();
+    ExerciseThemeSwap();
+    ExerciseThemeFailure();
 }

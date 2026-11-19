@@ -1,0 +1,176 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "yuzu/theme/theme_host.h"
+
+#include <algorithm>
+
+#include <QAbstractItemView>
+#include <QApplication>
+#include <QBoxLayout>
+#include <QSizePolicy>
+#include <QWidget>
+
+#include "common/logging.h"
+#include "qt_common/config/uisettings.h"
+#include "yuzu/game/game_list.h"
+#include "yuzu/theme/commands.h"
+#include "yuzu/theme/host.h"
+
+namespace DesktopTheme {
+namespace {
+
+Settings::GameListMode ModeFor(View view) {
+    switch (view) {
+    case View::Tree:
+        return Settings::GameListMode::TreeView;
+    case View::Carousel:
+        return Settings::GameListMode::CarouselView;
+    case View::Grid:
+    case View::List:
+        break;
+    }
+    return Settings::GameListMode::GridView;
+}
+
+} // namespace
+
+ThemeHost::ThemeHost(GameList& library_, QBoxLayout& ui_layout_, CommandRegistry& commands_,
+                     QObject* parent)
+    : QObject(parent), library(library_), ui_layout(ui_layout_), commands(commands_) {}
+
+ThemeHost::~ThemeHost() = default;
+
+void ThemeHost::SetPackages(std::vector<Manifest> list) {
+    packages = std::move(list);
+}
+
+const Manifest* ThemeHost::Find(const std::string& id) const {
+    const auto it = std::ranges::find(packages, id, &Manifest::id);
+    return it == packages.end() ? nullptr : &*it;
+}
+
+QWidget* ThemeHost::HostWidget() const {
+    return ui_root ? ui_root.data() : static_cast<QWidget*>(&library);
+}
+
+std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, int ui_width,
+                                             int library_width) {
+    if (applying) {
+        return ApplyProblem{choice.ui_id, "$", "A theme change is already in progress"};
+    }
+    applying = true;
+    struct Reset {
+        bool& flag;
+        ~Reset() {
+            flag = false;
+        }
+    } reset{applying};
+
+    const auto problem = [](const std::string& package, std::string path, std::string message) {
+        return ApplyProblem{package, std::move(path), std::move(message)};
+    };
+
+    // 1. Resolve both layers from the catalog; nothing live is touched yet.
+    const auto* ui_package = Find(choice.ui_id);
+    if (ui_package == nullptr) {
+        return problem(choice.ui_id, "$", "Theme package is not available");
+    }
+    if (!ui_package->ui) {
+        return problem(choice.ui_id, "$.ui", "Package has no UI layer");
+    }
+    const auto* library_package = Find(choice.library_id);
+    if (library_package == nullptr) {
+        return problem(choice.library_id, "$", "Theme package is not available");
+    }
+    if (!library_package->library) {
+        return problem(choice.library_id, "$.library", "Package has no library layer");
+    }
+    const Node* ui_node = ResolveLayout(*ui_package->ui, choice.ui_variant, ui_width);
+    if (ui_node == nullptr) {
+        return problem(choice.ui_id, "$.ui.variants." + choice.ui_variant,
+                       "Unknown variant or layer without a layout");
+    }
+    const Node* library_node =
+        ResolveLayout(*library_package->library, choice.library_variant, library_width);
+    if (library_node == nullptr) {
+        return problem(choice.library_id, "$.library.variants." + choice.library_variant,
+                       "Unknown variant or layer without a layout");
+    }
+
+    // 2. Build both trees hidden. A failure in either discards both.
+    auto ui_built = BuildHost(*ui_node, "$.ui.layout", commands);
+    if (auto* failure = std::get_if<BuildProblem>(&ui_built)) {
+        return problem(choice.ui_id, failure->json_path, failure->message);
+    }
+    auto library_built = BuildHost(*library_node, "$.library.layout", commands);
+    if (auto* failure = std::get_if<BuildProblem>(&library_built)) {
+        delete std::get<BuiltLayer>(ui_built).root;
+        return problem(choice.library_id, failure->json_path, failure->message);
+    }
+    auto& ui_layer = std::get<BuiltLayer>(ui_built);
+    auto& library_layer = std::get<BuiltLayer>(library_built);
+    if (ui_layer.library_slot == nullptr || library_layer.collection_slot == nullptr) {
+        delete ui_layer.root;
+        delete library_layer.root;
+        return problem(choice.ui_id, "$", "The layers lack the library host or the collection");
+    }
+
+    // 3. Commit: only moves and parenting from here, none of which can fail.
+    QPointer<QWidget> focus = QApplication::focusWidget();
+    if (focus && !library.isAncestorOf(focus)) {
+        focus = nullptr;
+    }
+    const int index = ui_root ? ui_layout.indexOf(ui_root.data()) : ui_layout.indexOf(&library);
+
+    library_layer.collection_slot->layout()->addWidget(library.CollectionPart());
+    if (library_layer.search_slot != nullptr) {
+        library_layer.search_slot->layout()->addWidget(library.SearchPart());
+    }
+    if (library_layer.search_slot == nullptr) {
+        // Keep the field alive outside the old composition, which is about to be disposed of.
+        library.SearchPart()->setParent(&library);
+    }
+    library.SetSearchPlaced(library_layer.search_slot != nullptr);
+    QWidget* previous_library_root = library.SetComposition(library_layer.root);
+    library.SetCollectionView(library_layer.collection_view
+                                  ? std::optional{ModeFor(*library_layer.collection_view)}
+                                  : std::nullopt);
+
+    ui_layer.root->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    ui_layer.library_slot->layout()->addWidget(&library);
+    ui_layout.insertWidget(index < 0 ? 0 : index, ui_layer.root);
+    if (ui_root) {
+        ui_layout.removeWidget(ui_root.data());
+        ui_root->deleteLater();
+    }
+    ui_root = ui_layer.root;
+    if (previous_library_root != nullptr) {
+        previous_library_root->deleteLater();
+    }
+    ui_root->show();
+
+    if (focus && focus->isVisibleTo(ui_root)) {
+        focus->setFocus();
+    } else if (const auto views = library.CollectionPart()->findChildren<QAbstractItemView*>();
+               !views.isEmpty()) {
+        // The focused node is gone: focus the collection (3a: the visible view).
+        for (auto* view : views) {
+            if (view->isVisibleTo(ui_root)) {
+                view->setFocus();
+                break;
+            }
+        }
+    }
+
+    current = choice;
+    for (const auto* layer : {&ui_layer, &library_layer}) {
+        for (const auto& note : layer->notes) {
+            LOG_WARNING(Frontend, "Theme '{}' {}", layer == &ui_layer ? choice.ui_id : choice.library_id,
+                        note);
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace DesktopTheme
