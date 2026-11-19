@@ -331,7 +331,8 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "pattern": "^(cover|screenshot|icon|package:.+)$"
               },
               "minItems": 1
             },
@@ -551,7 +552,8 @@
                           "type": "array",
                           "items": {
                             "type": "string",
-                            "minLength": 1
+                            "minLength": 1,
+                            "pattern": "^(cover|screenshot|icon|package:.+)$"
                           },
                           "minItems": 1
                         },
@@ -697,7 +699,8 @@
                           "type": "array",
                           "items": {
                             "type": "string",
-                            "minLength": 1
+                            "minLength": 1,
+                            "pattern": "^(cover|screenshot|icon|package:.+)$"
                           },
                           "minItems": 1
                         },
