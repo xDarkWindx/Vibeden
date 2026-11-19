@@ -195,6 +195,20 @@ Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que a
 
 O editor de metadados de NUP fica para uma etapa futura.
 
+### Entrega 2.2 Relato: fechamento dos manifestos, descoberta de pacotes e caso Pokopia (codador, 2026-11-18; `686a924..7d3e440`)
+
+| Campo | Resultado |
+| --- | --- |
+| Estado | Entregue ao revisor na branch `ui/temas-v1` (delta sobre `5c60bfac..f7bf66dc`). |
+| Harnesses | `tools/theme-manifest-harness/run.sh` (`-std=c++20`, `nlohmann/json` v3.11.3): 33 asserções passam. `tools/qt-library-harness/run.sh`: não rodou (Qt6Widgets/DBus/Test ausentes na VM). |
+| Mutações | 2 de 2 em `theme/package.cpp` derrubadas por asserção (contenção de symlink e colisão de ID externo); controle 0 falhas. |
+| msvc-check | `msvc-check` em `5c60bfa..HEAD`: 9 arquivos (3 verificados, 6 não verificados por headers Qt/`nlohmann`, 0 achados). |
+| Não compilou na nuvem | `src/qt_common/game_list/*`, `src/yuzu/game/common.h` (sem Qt6 na VM) e `theme/manifest.cpp` no `msvc-check` (sem `nlohmann/json.hpp` no sistema). |
+| Só o Windows confirma | Build MSVC, `tools/qt-library-harness/run.sh` (4 casos com `ExercisePokopiaMetadata`), varredura real de `updates/655360/exefs/main` com `vibeden-game.json` / `metadata.json` / ID zero / ícone inválido, busca por título e ID, e identidade de boot antes e depois. |
+| Custo esperado | Nenhum caminho por draw, report ou dispatch tocado; apenas frontend e catálogo Qt. |
+| Lacunas locais decididas | `ParseManifest` migrado de `std::expected` (C++23) para `std::variant<Manifest, Error>` (C++20 do `CMakeLists.txt`). `FilterMatches` (`src/yuzu/game/common.h`) preserva dígitos `0-9` e exige `program_id != 0` para busca por ID. Helpers de `worker.cpp` extraídos para `library_metadata.{h,cpp}` para uso direto pelo harness Qt. |
+| Parei por | Fim da entrega. |
+
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
 Os menus e formulários padrão conservam seus controles, posições, ordem e interações. Recebem paleta, fontes e ícones do tema. A liberdade de composição inclui superfícies adicionais que o autor declara em `ui.panels`. Cada painel tem ID, título e uma árvore própria com row, column, ações e folhas `setting`. O painel pertence ao pacote da interface e pode ser aberto mesmo durante um jogo, conforme a disponibilidade de cada ajuste.
