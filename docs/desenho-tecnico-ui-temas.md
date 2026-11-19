@@ -247,7 +247,7 @@ Aceite: fixture `vitrine` no `theme-manifest-harness`; na tela, Pokopia só com 
 
 Rascunho do planejador, sem revisão. **Retirada:** a leitura da pasta do ES-DE (rascunho anterior de 4.1, no registro) cai; o usuário quer buscar direto dos serviços e gravar no formato do Vibeden, sem depender de outro frontend.
 
-- **Forma:** ação explícita "Buscar metadados" (por jogo e para a coleção), nunca na varredura nem ao abrir a biblioteca. Grava no formato local que já existe (`library-metadata/<ID>/metadata.json` e `media/<ID>/`), então a biblioteca continua offline e o tema não sabe de onde veio. Não sobrescreve campo que o usuário editou; o log e um resumo dizem o que veio de qual serviço.
+- **Forma:** ação explícita "Buscar metadados" (por jogo e para a coleção), nunca na varredura nem ao abrir a biblioteca. Grava no formato local, numa camada própria (`library-metadata/<ID>/scraped/metadata.json` e `media/<ID>/scraped/`), separada do que o usuário escreveu à mão, então a biblioteca continua offline, nada editado é sobrescrito e a ordem de 4.2 decide quem aparece. O log e um resumo dizem o que veio de qual serviço.
 - **Mapeamento para o nosso formato:** capa 2D → `cover.png|jpg`, captura → `screenshot`, logotipo (wheel) → `logo`, fanart → `fanart` (fonte nova da seção 10, junto de `logo`), sinopse → `description`; também `developer`, `publisher`, `genre`, `releaseDate`, `players` como campos opcionais de `metadata.json`. Imagem salva em PNG ou JPEG, reduzida a 4096 por eixo; vídeo fica para a 1.1.
 - **Casamento:** pelo título do NACP e pelo ID do programa; sem hash do arquivo (XCI e NSP têm gigabytes). Resultado ambíguo pede escolha, não adivinha.
 - **Credenciais:** do próprio usuário (conta do ScreenScraper, chave do TheGamesDB), guardadas no armazenamento de segredos do sistema, nunca em texto puro na configuração. O ScreenScraper também exige credencial de desenvolvedor do aplicativo (hipótese, a conferir na documentação da API).
@@ -255,6 +255,24 @@ Rascunho do planejador, sem revisão. **Retirada:** a leitura da pasta do ES-DE 
 - **A decidir antes do desenho fechado:** termos de uso de cada serviço para um emulador, registro do Vibeden como aplicativo no ScreenScraper, ordem entre os dois serviços por campo, e se a primeira forma é uma ferramenta de linha de comando (que agentes também usam) antes da tela.
 
 Aceite: com respostas gravadas dos dois serviços (sem rede no harness), título, sinopse, capa e logo aparecem em `media/<ID>/` e `metadata.json`; campo editado à mão continua; sem credencial, a ação diz qual falta.
+
+### Entrega 4.2 Prioridade das fontes de metadados (em desenho; usuário, 2026-11-19)
+
+Rascunho do planejador, sem revisão. Três fontes, e o jogador decide a ordem; na falta de um campo numa fonte, vale a seguinte.
+
+| Fonte | O que dá | Onde |
+| --- | --- | --- |
+| `manual` | o que o usuário escreveu | `vibeden-game.json` da cópia, depois `library-metadata/<ID>/metadata.json`, e `media/<ID>/` |
+| `package` | título, editora e ícone do NACP (NUP, NSP, XCI, pasta extraída) | loader, como hoje |
+| `scraper` | o que o buscador de 4.1 gravou | `library-metadata/<ID>/scraped/` e `media/<ID>/scraped/` |
+
+- **Ordem em dois grupos:** textos (`title`, `description`, `developer`, `publisher`, `genre`, `releaseDate`, `players`) e imagens (`icon`, `cover`, `screenshot`, `logo`, `fanart`). Padrão: textos `manual → package → scraper`, porque o título do NACP é o do jogo; imagens `manual → scraper → package`, porque o ícone do NACP é pequeno. ID e nome da pasta continuam no fim da cadeia de título, e o ícone padrão no fim da de imagem.
+- **Onde se escolhe:** em Aparência, uma lista ordenável por grupo (global); a cópia pode fixar a sua ordem num campo `priority` de `vibeden-game.json`. Uma fonte pode ser desligada tirando-a da lista.
+- **O que não muda:** boot e configuração por jogo usam o caminho e o ID da entrada; a ordem só muda o que a biblioteca mostra. Trocar a ordem não refaz a varredura, só a apresentação (seção 10, "Cursor e custo de aplicação").
+- **Rastro:** o log da varredura diz a ordem efetiva e de onde ela veio (padrão, Aparência ou cópia), e Propriedades mostra de qual fonte veio cada campo.
+- **Teste:** mesmo jogo com as três fontes diferentes em cada campo; cada ordem mostra a fonte certa; tirar o campo da primeira cai na segunda; ordem inválida no JSON é erro com caminho e volta ao padrão, com log.
+
+Muda a precedência de "Metadados locais" (cópia > ID > loader): ela vira o padrão de textos, `manual → package`, com o `scraper` acrescentado no fim.
 
 ### Futuro: vídeo e efeitos sobre mídia (aberto, sem pedido; usuário, 2026-11-19)
 
