@@ -315,6 +315,17 @@ Entrega 2 aprovada; falta o Windows. As três deixas conferidas no código (veri
 
 **3b (depois da revisão da 3a):** `ControllerNavigation` para o controle focado, prévia e Cancelar, escala de 150% e tradução (8, linha 3).
 
+### Futuro: vídeo e efeitos sobre mídia (aberto, sem pedido; usuário, 2026-11-19)
+
+Fora da v1. Lugar: depois da entrega 4 (provedor de mídia da seção 10), como formato 1.1. Rascunho do planejador, ainda sem revisão.
+
+- **Folha `video`** (biblioteca): `source` só `package:<caminho>`, validado como os ícones (contido, com teto de bytes, de duração e de resolução); `loop`, `fit`, sem áudio na v1.1. O retângulo é o do nó: para não cobrir o fundo todo, basta pôr a folha num contêiner ou num `stack` com o tamanho desejado, sem gramática nova de posição.
+- **`effects`** em `image` e `video`, lista ordenada e fechada: `fade` (máscara em gradiente nas bordas: lados e largura em px lógicos), `fog` (cor com alfa em gradiente, generalizando o `scrim` da seção 10), `dim` e `desaturate` (0 a 1), `tint` (cor e força), `blur` (raio limitado). Valor fora da faixa é erro com caminho JSON.
+- **Custo:** quadro limitado a 30 por segundo e à resolução física do retângulo; `blur` por redução e ampliação, não por filtro de pixel; nada de `QGraphicsEffect` por quadro. Com a biblioteca oculta ou o jogo aberto, o decodificador para e libera memória (seção 6); movimento reduzido mostra o primeiro quadro parado. Medida na entrega 6: idle e memória contra o mesmo tema sem vídeo.
+- **Fallback:** vídeo ausente, inválido ou sem decodificador cai na imagem seguinte da cadeia ou na cor, com uma linha de log.
+- **A decidir antes do desenho fechado:** a dependência nova (`Qt6Multimedia` e o backend de vídeo no Windows), o formato aceito e o teto de duração.
+- **Aceite:** o vídeo do Will Smith comendo macarrão, em loop, mudo, num retângulo à direita da grade, com `fade` nas bordas e `fog` atrás do título; pausado e liberado durante o jogo; a mesma tela com o arquivo apagado mostra a imagem de fallback.
+
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
 Os menus e formulários padrão conservam seus controles, posições, ordem e interações. Recebem paleta, fontes e ícones do tema. A liberdade de composição inclui superfícies adicionais que o autor declara em `ui.panels`. Cada painel tem ID, título e uma árvore própria com row, column, ações e folhas `setting`. O painel pertence ao pacote da interface e pode ser aberto mesmo durante um jogo, conforme a disponibilidade de cada ajuste.
