@@ -4328,3 +4328,104 @@ e as linhas `invalidate empty`, `sample packets overlap/reports full` e `Finish`
 **Rodou:** leitura do `DesenhoArgon.md` inteiro, de 32.36 e do código citado (Vibeden `698a6b51`; Fritchii `dbd3d091`).
 **Não rodou:** harness, mutantes, `msvc-check` (só desenho); Windows.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.39 Parecer do fechamento `32.38` sobre `2b32b920` (revisor, 2026-11-20)
+
+**Veredito:** `PD2-E5-G1` e `BC-S1` seguem como estão. `BC-U1-R` segue **só como reversão do padrão**. `PD2-E5-I2` segue
+com o local trocado (I2-B1). **`LW-2` não segue:** o 32.37 aprovou o item e o teto; o mecanismo apareceu só no 32.38 e
+é de contrato. [B] abertos: 3. O pedido em `docs/inbox/coder.md` já foi despachado; o planejador o corrige antes que o
+codador chegue aos itens 1, 2 e 4.
+
+**[B]**
+- **BC-U1-R-B1:** o `verify` proposto compara `verdict.copy->data` com `current`. É a mesma comparação que deu o acerto
+  em `Table::Find` (`uniform_stream_reuse.h:111-116`), então nunca diverge. O risco que o `verify` existe para pegar está
+  na cópia que a GPU lê (`ref`/tick do stream), e esse fica sem prova. Além disso, o `ARGON-D1` era deixa, não pedido, e
+  misturar código na reversão quebra "um efeito por commit". O commit 1 é só o padrão `off`. O bypass antes da leitura,
+  se entrar, vai em commit próprio. Um `verify` com sentido confere a validade do `ref` (tick e epoch) e lê a memória
+  mapeada em amostra (1 em N), declarando a interferência.
+- **I2-B1:** trocar o `CatchUpRenderUnlessGuarded` de `OnCacheInvalidation`/`OnCachedWrite` faz threads de fora do E
+  chamarem `CatchUpRender`. `ThreadManager::InvalidateRegion` e `FlushAndInvalidateRegion` (`gpu_thread.cpp:162`,
+  `:176`) chamam `OnCacheInvalidation` da thread de quem chama, que é a CPU do jogo. Em `gpu.cpp:434` o
+  `FlushRegion` da linha 433 já alcança o R. O alcance novo vai **só** em `OnCachedWrites` (`vk_rasterizer.cpp:3111`),
+  quando `!writes.empty()`: é o único caminho de `GPU::Impl::InvalidateGPUCache` (`gpu.cpp:259`, `:264`), que roda no
+  E. O desenho escolhe isso; não deixa a alternativa para o codador.
+- **LW-2-B1:** o mecanismo do 32.38 não fecha o contrato que o 15.48 item 2 pede ("protocolos de CL-B3 e CL-B4:
+  posição do escritor, canal pendente, staging não coerente; desenho próprio"). Quatro lacunas verificadas:
+  1. **Quem grava a cópia.** "Ao fim de um draw ou dispatch no E": com `render_thread=on` o draw postado é gravado pelo
+     R. Uma cópia gravada pelo E sai antes do draw que escreve a página e copia o dado velho. O dispatch alcança o R e
+     roda no E (`CatchUpSite::DispatchCompute`, `render_view.h:873`), então só ele dá ordem certa. Ou o produtor draw é
+     emprestado ao E, ou cai no caminho exato.
+  2. **A frente não pode chamar `scheduler.Wait`.** O `Wait` tem o protocolo de teto do PD2-E4-B3
+     (`vk_scheduler.h:289-303`: move o teto conforme a thread que chama, é E ou R) e dá `Flush` se o tick ainda é o
+     aberto. Da frente isso é corrida com o E gravando. Precisa de: o E submete o tick da cópia, e a frente espera só um
+     tick já submetido, pelo semáforo, sem `Flush`.
+  3. **A frente não toca os caches sem dreno.** "Aplica os avisos segurados (`InvalidateGPUCache` se necessário)" sem
+     `Drain` fere a regra que deixa a frente usar o rasterizador só depois do dreno (`dma_pusher.cpp:508`). As escritas
+     seguradas da CPU (15.44/15.69) precisam de um caminho que não toque o cache, ou a entrada cai no exato.
+  4. **Vida do staging e posição do produtor.** `DownloadStagingBuffer(4096, true)` é adiado: quem libera, e quando? O
+     `WaitBack(producer_seq)` não existe; qual contador do E diz "gravou até o produtor"? E uma página que atravessa dois
+     buffers gera duas cópias.
+  Teto e ordem continuam valendo (~2,8 ms/f). Volta como desenho próprio em rodada única, com a referência
+  (`xfritchx` `RecordListedPageCopies`/`ReadListCopy`) lida nesses quatro pontos.
+
+**[D]**
+- **BC-S1-D1:** "atualiza/esquece o slot" quando `sync_rest_size != 0`: esquecer (`Forget`) é o seguro; o desenho diz
+  qual.
+- **TC-M1 (esboço da seção 3):** a base confere, porque `bank_generation` sobe na marca `CpuModified`
+  (`texture_cache.h:913`), na criação (`:2935`) e na remoção de views (`:1931`, `:3260`). Reviso quando fechar.
+
+**Rodou:** leitura do 32.38, do pedido ao codador e do código citado (`2b32b920`). **Não rodou:** nada além disso.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.41 Parecer do desenho próprio de `LW-2` (32.40 parte 2) e das correções da parte 1, sobre `cbf8f5bf` (revisor, 2026-11-20)
+
+**Veredito:** a parte 1 confere com o 32.39 (BC-U1-R só a reversão; I2 só em `OnCachedWrites`; `Forget` no BC-S1) e
+o lote de 4 segue. O `LW-2` fecha as quatro lacunas de `LW-2-B1`, mas abre dois furos de exatidão. [B] abertos: 2.
+
+**Fechadas (conferido no código):**
+- **Quem grava:** `DispatchCompute` alcança o R na entrada (`vk_rasterizer.cpp:2535`). O DMA passa pelo
+  `GateOnEngine`. Qualquer outro `MarkWrittenBuffer` fora desses dois, inclusive o `ObtainCPUBuffer(MarkAsWritten)`
+  (`buffer_cache.h:472`), cai em `draw_dirty`.
+- **Espera da frente:** `MasterSemaphore::Wait` serve a outra thread (`vk_master_semaphore.cpp:80-105`: atômico,
+  `Refresh` e fila da `WaitThread`). O `Flush` do tick da cópia fica no E, com o R parado.
+- **Caches sem dreno:** a frente não toca cache nem `buffer_cache.mutex`. A ordem das travas é `buffer_cache.mutex` →
+  `list_copy_mutex` no E e só `list_copy_mutex` na frente.
+- **Posição, várias páginas, staging:** `WaitUntil` existe (`gpu_split.h:260`). A cópia cobre a página por sub-faixa,
+  confere a cobertura dos `gpu_written_words` e invalida o staging não coerente. Só o E solta o staging, e só com
+  `IsFree`.
+
+**[B]**
+- **LW2-B1 (escritores que o `writes` não vê):** `NoteGpuWrite` só tem dois chamadores: `MarkWrittenBuffer` (:2403) e
+  a cópia entre buffers (:396). O upload inline sobre palavras escritas pela GPU (`InlineMemory` →
+  `UploadFlow::RunInlineMemory`) escreve no buffer e na memória do jogo sem passar por `NoteGpuWrite` nem por
+  `NoteCpuWriteApplied`, então não muda `writes` nem a geração da CPU. O caminho exato baixa o buffer e vê o valor
+  novo; a cópia do produtor, gravada antes, tem o velho, e a palavra continua marcada como escrita pela GPU. Resultado:
+  lista de comandos errada, que é justamente o padrão de remendar uma lista que a GPU gerou. Precisa de um ponto único:
+  toda mudança de conteúdo de buffer sobre página de lista (storage, DMA, inline, `ClearBuffer`, upload) sobe o
+  `writes` da página, com um teste por caminho no `gpu-written-lists-harness`. O `verify` só pega o caso se a cena o
+  tiver.
+- **LW2-B2 (o que tem de estar visível depois do `cut_target`):** o `WaitListCut` cobre tudo o que veio antes da espera
+  de host. Depois disso, o desenho espera os dispatches e DMAs (`LastListProducerPosition`), mas não os draws nem os
+  uploads inline enviados entre o último produtor e a entrada. Como o E segue rodando, um draw desses pode marcar
+  `draw_dirty` enquanto a frente já compõe da cópia. O caminho exato drena tudo. Sem uma regra escrita, isso é um
+  relaxamento implícito. Duas saídas:
+  - **(a) Exata, primeiro passo (recomendada):** manter o `split.Drain()`. Todo escritor já rodou, e não há corrida com
+    `draw_dirty`. Troca-se só o `DownloadMemory` + `Finish` pela cópia do produtor + `Wait(copy_tick)`. Sai o que o
+    teto mede (a GPU terminando a fila inteira) e fica só a espera pelo tick do produtor, que já é anterior.
+  - **(b) Depois de (a) medida:** a espera parcial como política declarada (`gpu_list_reads`), com contador e
+    `verify`, e com a regra escrita: o que vem depois do `cut_target` não precisa estar visível (semântica da GPU)
+    ou precisa por inteiro. Uma regra que espera o compute e não espera o draw não vale.
+
+**[D]**
+- **LW2-D1:** contar `list copy flushes/s` e as páginas copiadas por flush. Cada dispatch que toca página de lista vira
+  uma submissão a mais.
+- **LW2-D2:** o ganho real é menor que o teto de 2,8 ms. A frente ainda espera a GPU até o tick do produtor; em (a) o E
+  fica parado durante essa espera, como hoje. O critério de pronto diz quanto do `Finish` (67–72 ms/s) virou espera de
+  tick.
+
+**Rodou:** leitura de 32.40 e do código citado (`cbf8f5bf`). **Não rodou:** nada além disso.
+
