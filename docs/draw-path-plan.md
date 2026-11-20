@@ -286,40 +286,6 @@ Cinco partidas no mesmo build (`71204fc`, Zelda na sacada, `EDEN_BACK_THREAD_STA
   - **Retirada:** projeção 28–32 FPS; cortar 25% do E inteiro no caminho crítico dá ~25,6 FPS. As esperas não somam: ACR ~2,7 µs por catch-up, `FragmentBarrier` ~15 µs, budget ~22 µs, mesh ~21 µs; com 31,6k catch-ups/s em 165k pacotes/s, tirar um ponto move a espera para o próximo (hipótese). Os 2.604 drains/s do front também expõem o atraso de R.
   - **Fora da conta (medido no perfil):** R está no caminho crítico (~16 ms/quadro): decodificar tabelas 3,3%, `CompactTextureTable::Build` 2,6%, `PushImageDescriptors` 4,8%, cópia dos bytes capturados 1,28% (dupla com `CaptureHandles`), `CounterReportAt` com heap ~1,3%. Sonda: `NoteHandleTableBytes` 1,85% de R só com stats. ACR (`query_cache.h` `AccelerateHostConditionalRendering`) só precisa do cache nos modos condicionais; `True`/`False` ou override ≠ `UseRenderEnable` dispensam catch-up (falta contador por modo). O combo mistura três chaves: os −1,8 FPS não são só do `render_thread`.
 
-### 32.18 Entrega de `PD2-E5-S1` (`66cbd7a`) e `PD2-E5-H1` (`127f916`) (codador, 2026-11-19)
-
-- **Estado:** entregue no `dev`, pronto para revisão do diff (`inbox/reviewer.md`) e validação Windows.
-- **Implementado:**
-  - `PD2-E5-S1` (`66cbd7a`): `StagingRoute`, `RouteStagingRequest` e `SharedGuard::Share(on_owner, context)` + `OnStreamOwner()` em `src/video_core/render_thread.h`; `TryGetStreamBuffer` sem chamar `GetStagingBuffer` e `guard.Lock()` único fora de `StreamNoLock` em `vk_staging_buffer_pool.{h,cpp}`; `staging_pool.Share` passando `OnLender()` em `vk_rasterizer.cpp:643`; 2 casos novos (puro + TSan com `Channel<>` real: E em `StreamNoLock` + fallback vs R e 3ª thread) em `tests/video_core/render_thread.cpp` e 7 mutantes `s1-*` em `render-thread-mutants.py`.
-  - `PD2-E5-H1` (`127f916`): `BlockCapture` com `offset`/`size`, `HandleCapture` move-only com arena `std::unique_ptr<std::uint8_t[]>` via `std::make_unique_for_overwrite`, `AllocateBlockBytes` (com contrato `H1-D1` documentado: span invalidado na próxima alocação), `BlockBytes` e `CompareBlock(capture, ...)` em `src/video_core/render_view.h`; `CaptureHandles` escrevendo direto no span e `ConfigureSplitImpl` (`prepare_buffer_table`, `buffer_handles`, `cbuf_handles`) lendo via `std::span<const u8>` sem `assign()` em `vk_graphics_pipeline.cpp`; testes de crescimento preservando bloco anterior, bloco 0, reuso de arena após `Clear()`, `CompareBlock` e `Seal`/`FindBlock` em `tests/video_core/render_view.cpp` e 5 mutantes `h1-*` em `render-view-mutants.py`.
-- **Verificação na nuvem:**
-  - `frame-stats-harness` O2 e ASan+UBSan: **420 casos / 654.925 asserções** (654.914 após S1); TSan (`setarch x86_64 -R`, `g++` com `-Wno-maybe-uninitialized` pelo falso positivo pré-existente do GCC 12 em `render_view.cpp:880`): `[render-thread]` **28 casos / 80.276 asserções** e `[render-view]` **30 casos / 13.533 asserções**.
-  - Mutantes: `render-thread-mutants.sh s1-*` **7/7** mortos (controle `0/28`); `render-view-mutants.py h1-*` (`CXX=clang++` pelo mesmo `-O1` em `render_view.cpp:880`) **5/5** mortos (controle `0/30`).
-  - `msvc-check` sobre `origin/dev`: **4 verificados, 4 `not checked`** (`vk_graphics_pipeline.cpp`, `vk_rasterizer.cpp`, `vk_staging_buffer_pool.{h,cpp}` por `boost` ausente na nuvem), **0 achados**.
-- **Não rodou na nuvem:** compilação MSVC/Vulkan dos 4 arquivos acima, partida no Windows e medição de `R busy`/FPS vs `10e9c77` (`S1-D1`/`S1-D2`).
-
-### 32.19 Parecer do diff de `PD2-E5-S1` (`66cbd7a`) e `PD2-E5-H1` (`127f916`) sobre `5401baf4` (revisor, 2026-11-20)
-
-**Veredito:** aprovado. [B] abertos: nenhum.
-
-- **[D] S1-D3:** o relato não traz a contagem pedida em S1-D1 (uploads de R que caem no cache travado); sem ela, a
-  rodada do Windows só vê o efeito somado em `R busy`. Alternativa: um contador barato atrás de `BackStats::Enabled()`
-  no ramo travado de `Request`, por thread (E ou não).
-- **[D] S1-D4:** `SharedGuard` guarda um ponteiro cru para o `Channel`; `Request` depois do `Stop`/destruição do canal
-  leria memória solta. Hoje nenhum destrutor pede staging depois disso; se algum passar a pedir, o `Share` precisa ser
-  desfeito antes do `render_thread.reset()`.
-- **[D] H1-D2:** a arena de cada um dos 64 slots só cresce (até o maior draw visto) e nunca encolhe; aceitável, mas a
-  memória fica fora do relatório de VRAM/RAM.
-- **Fora do diff:** nada.
-
-Conferido: o caminho sem lock só serve quem é `OnLender()`, e o fallback de `TryGetStreamBuffer` volta `nullopt` depois
-de atualizar os iteradores, como antes, e cai no `GetStagingBuffer` travado; `Share()` sem predicado continua
-conservador. Nos dois pontos de `CaptureHandles` o span da arena é preenchido antes da alocação seguinte (contrato
-H1-D1); `buffer_texture_view` e `cbuf_words_view` não saem de `ConfigureSplitImpl`, e o miss ainda copia para
-`decoded.bytes`; os slots de `PostedDraws` (`std::array`) só são reescritos depois do `WaitPlayed`, como antes.
-**Rodou:** leitura do diff. **Não rodou:** harness, mutantes e `msvc-check` (relatados em 32.18 com contagem, sem
-divergência); compilação MSVC dos `vk_*`; Windows.
-
 ### 32.20 Desenho fechado — Lote 1 (`C3-E1`, `C3-E2`, `PD2-E5-M1`, `PD2-E5-B5`, `PD2-E5-D1`) (planejador, 2026-11-19; classe: contrato)
 
 Baseado no acordo fechado em `ConversaDefinitiva.md` (Rodadas 1–4, perfis `382d561` e log `full` `230042`). **5 commits compiláveis independentes** (um por item; Bloco 2 `Front ‖ Back` primeiro, depois Bloco 1 `E ‖ R` e diagnóstico `D1`), zero `if` por jogo, todos num único build Windows.
@@ -420,6 +386,46 @@ Baseado no acordo fechado em `ConversaDefinitiva.md` (Rodadas 1–4, perfis `382
 - **Base (`policies: default`, sem stats + 1 partida com `acquire_answer=verify`):** drains do `Front` caindo de **~2.794/s → < 1.000/s**, espera do `Front` `< 20%` (hoje 46%), `met by a queued release > 0/s`, `verify` (`Unlanded` = 0, `Wrong` = 0), imagem idêntica, salto real de FPS já na base.
 - **Combo (`render_thread=on, gpu_thread_placement=pin, guest_counter_read=inline, macro_query_reads=stale`):** drains do `Front` `< 1.000/s`, `memory flush + ReleaseFences < 3k/s` (sem migração), `Park` total de E `< 12%` (hoje 22,1%), imagem idêntica ao `exact`, FPS ≥ base.
 - **Decisão destravada para o Bloco 3:** contagem real de `occl-lean candidates/s` e repartição dos ms dormidos em `Park` vs `BackLoop` vs `Finish`.
+
+### 32.21 Parecer do desenho `32.20` (Lote 1) sobre `32dd3f5f` (revisor, 2026-11-20)
+
+**Veredito:** bloqueado. [B] abertos: `C3-E1-B1`, `PD2-E5-M1-B1`. `C3-E2`, `PD2-E5-B5` e `PD2-E5-D1` aprovados.
+
+- **[B] C3-E1-B1:** `Meets(op, in.published.value, in.value)` com `AcquireEqual` responde pelo valor publicado, mas
+  `PublishedWords` não vê escrita da CPU do jogo (`acquire_answer.h:166-168`) e só a suposição de que o valor sobe
+  protege o `GEQUAL`. Para o `EQUAL` ela não protege: palavra publicada 1, CPU volta a 0, novo acquire `== 1` resume
+  pelo 1 velho. Semáforo de igualdade é justamente o que costuma ser zerado pela CPU. Fecha quando: com
+  `AcquireEqual`, só `QueuedKind::Known` responde (`MetByQueued`, ordenado pelo back como o hardware); um publicado que
+  satisfaz vira `NotMet` (no fresco drena e lê; no poll cai na válvula), e o teste cobre "publicado igual, mas CPU
+  escreveu depois" sem resumir.
+- **[B] PD2-E5-M1-B1:** `NoteRenderTargets` roda em todo `TryPostDraw`/`TryPostClear` com `render_thread=on`, sem olhar
+  a política, e traduz o RT página a página de 4 KiB (`kPageBits = 12`): um RT de cor de 1440p tem ~3.600 páginas, e o
+  zeta outro tanto, a cada `rt_dirty`. Com `macro_query_reads=exact` (o padrão) é custo puro no caminho por draw. Fecha
+  quando: a marcação só roda com `stale` ativo, e traduz por faixa contígua (por exemplo, por página grande do
+  `MemoryManager`, ou pelo intervalo devolvido por uma tradução que garanta contiguidade), com a contagem de traduções
+  por quadro no diagnóstico.
+- **[D] C3-E1-D1:** os polls não são cadenciados por timer: há um poll por lote que o front processa com canal
+  suspenso (`scheduler.cpp:53`) e outro no ocioso, que também drena (`OnPoll`, `DrainCause::Idle`), seguido de
+  `sleep_for(1 ms)` (`gpu_thread.cpp:66`). "Cortar os ~985/s" é hipótese: parte vira drain de ocioso ou de válvula. O
+  log precisa separar `poll_valve`, `poll_idle` e `poll_waits` para o `EQUAL`.
+- **[D] C3-E2-D1:** um QMD inline anotado cujo dispatch depois falha (`native_execution_failed`) ou é adiado pelo
+  `NativeQmdScheduler` resume o acquire sem que o release aterrisse. Sem a nota, o canal ficaria suspenso; com ela, o
+  `verify` precisa contar como `Unlanded`, e o relato deve dizer quantos houve.
+- **[D] C3-E2-D2:** o `KnownAdd` sobre o publicado vale sob a mesma suposição de valor que só sobe que já se aceita
+  para o `GEQUAL` (um release absoluto não anotado, de QMD não-inline, que zere a palavra antes do add quebra a soma). Declarar
+  isso na política, como o `GEQUAL` declara.
+- **[D] M1-D2:** a marca de RT é pegajosa (página que teve RT sempre exige R); bom para exatidão, mas o contador de
+  leituras de macro respondidas sem R vai mostrar se as páginas de report nunca coincidem com RT antigo.
+- **Fora do diff:** `sleep_for(1 ms)` no ocioso com canal suspenso (`gpu_thread.cpp:66`) dorme o que o timer do Windows
+  der (1 ms só com resolução ajustada); o log já tem `sleeping on suspended channels` (~0,3 ms/s hoje), então não é o
+  teto agora. [D].
+
+Conferido: os releases de QMD saem só de `scheduler.Signal` no back (`kepler_compute.cpp:155-189`), e o caminho `0x107`
+grava os 256 bytes e sinaliza a ação 3 (`:124-141`), coerente com a extração no front; `ReasonBeforeNotes` mantém
+`ReleasesLate` antes das notas, então QMD com release atrasado continua drenando; `FragmentBarrier` só chama
+`RequestOutsideRenderPassOperationContext` e `TiledCacheBarrier` tem corpo vazio; a guarda do M1 cobre os três caches e
+o laço de oclusão medido (18,3k leituras de macro/s, 17,4k esperas). **Rodou:** só leitura. **Não rodou:** harness,
+mutantes, `msvc-check` (sem diff).
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 

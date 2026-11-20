@@ -3380,3 +3380,43 @@ fallback de `GetStreamBuffer` vira `nullopt` sem mudar a atualização dos itera
 desenho. **Não rodou:** harness, mutantes e `msvc-check` (relatados em 32.15 com contagem, sem divergência com o diff);
 Windows.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.18 Entrega de `PD2-E5-S1` (`66cbd7a`) e `PD2-E5-H1` (`127f916`) (codador, 2026-11-19)
+
+- **Estado:** entregue no `dev`, pronto para revisão do diff (`inbox/reviewer.md`) e validação Windows.
+- **Implementado:**
+  - `PD2-E5-S1` (`66cbd7a`): `StagingRoute`, `RouteStagingRequest` e `SharedGuard::Share(on_owner, context)` + `OnStreamOwner()` em `src/video_core/render_thread.h`; `TryGetStreamBuffer` sem chamar `GetStagingBuffer` e `guard.Lock()` único fora de `StreamNoLock` em `vk_staging_buffer_pool.{h,cpp}`; `staging_pool.Share` passando `OnLender()` em `vk_rasterizer.cpp:643`; 2 casos novos (puro + TSan com `Channel<>` real: E em `StreamNoLock` + fallback vs R e 3ª thread) em `tests/video_core/render_thread.cpp` e 7 mutantes `s1-*` em `render-thread-mutants.py`.
+  - `PD2-E5-H1` (`127f916`): `BlockCapture` com `offset`/`size`, `HandleCapture` move-only com arena `std::unique_ptr<std::uint8_t[]>` via `std::make_unique_for_overwrite`, `AllocateBlockBytes` (com contrato `H1-D1` documentado: span invalidado na próxima alocação), `BlockBytes` e `CompareBlock(capture, ...)` em `src/video_core/render_view.h`; `CaptureHandles` escrevendo direto no span e `ConfigureSplitImpl` (`prepare_buffer_table`, `buffer_handles`, `cbuf_handles`) lendo via `std::span<const u8>` sem `assign()` em `vk_graphics_pipeline.cpp`; testes de crescimento preservando bloco anterior, bloco 0, reuso de arena após `Clear()`, `CompareBlock` e `Seal`/`FindBlock` em `tests/video_core/render_view.cpp` e 5 mutantes `h1-*` em `render-view-mutants.py`.
+- **Verificação na nuvem:**
+  - `frame-stats-harness` O2 e ASan+UBSan: **420 casos / 654.925 asserções** (654.914 após S1); TSan (`setarch x86_64 -R`, `g++` com `-Wno-maybe-uninitialized` pelo falso positivo pré-existente do GCC 12 em `render_view.cpp:880`): `[render-thread]` **28 casos / 80.276 asserções** e `[render-view]` **30 casos / 13.533 asserções**.
+  - Mutantes: `render-thread-mutants.sh s1-*` **7/7** mortos (controle `0/28`); `render-view-mutants.py h1-*` (`CXX=clang++` pelo mesmo `-O1` em `render_view.cpp:880`) **5/5** mortos (controle `0/30`).
+  - `msvc-check` sobre `origin/dev`: **4 verificados, 4 `not checked`** (`vk_graphics_pipeline.cpp`, `vk_rasterizer.cpp`, `vk_staging_buffer_pool.{h,cpp}` por `boost` ausente na nuvem), **0 achados**.
+- **Não rodou na nuvem:** compilação MSVC/Vulkan dos 4 arquivos acima, partida no Windows e medição de `R busy`/FPS vs `10e9c77` (`S1-D1`/`S1-D2`).
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.19 Parecer do diff de `PD2-E5-S1` (`66cbd7a`) e `PD2-E5-H1` (`127f916`) sobre `5401baf4` (revisor, 2026-11-20)
+
+**Veredito:** aprovado. [B] abertos: nenhum.
+
+- **[D] S1-D3:** o relato não traz a contagem pedida em S1-D1 (uploads de R que caem no cache travado); sem ela, a
+  rodada do Windows só vê o efeito somado em `R busy`. Alternativa: um contador barato atrás de `BackStats::Enabled()`
+  no ramo travado de `Request`, por thread (E ou não).
+- **[D] S1-D4:** `SharedGuard` guarda um ponteiro cru para o `Channel`; `Request` depois do `Stop`/destruição do canal
+  leria memória solta. Hoje nenhum destrutor pede staging depois disso; se algum passar a pedir, o `Share` precisa ser
+  desfeito antes do `render_thread.reset()`.
+- **[D] H1-D2:** a arena de cada um dos 64 slots só cresce (até o maior draw visto) e nunca encolhe; aceitável, mas a
+  memória fica fora do relatório de VRAM/RAM.
+- **Fora do diff:** nada.
+
+Conferido: o caminho sem lock só serve quem é `OnLender()`, e o fallback de `TryGetStreamBuffer` volta `nullopt` depois
+de atualizar os iteradores, como antes, e cai no `GetStagingBuffer` travado; `Share()` sem predicado continua
+conservador. Nos dois pontos de `CaptureHandles` o span da arena é preenchido antes da alocação seguinte (contrato
+H1-D1); `buffer_texture_view` e `cbuf_words_view` não saem de `ConfigureSplitImpl`, e o miss ainda copia para
+`decoded.bytes`; os slots de `PostedDraws` (`std::array`) só são reescritos depois do `WaitPlayed`, como antes.
+**Rodou:** leitura do diff. **Não rodou:** harness, mutantes e `msvc-check` (relatados em 32.18 com contagem, sem
+divergência); compilação MSVC dos `vk_*`; Windows.
+
