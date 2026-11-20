@@ -31,6 +31,18 @@
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/draw_sides.h"
 
+// The render thread's names the extracted hooks of vk_rasterizer.cpp use (PD2-E4-B2, render_thread=off here): a catch-up
+// that has nothing to wait for, and the lock mark whose only job is to be present.
+namespace VideoCommon::RenderView {
+enum class CatchUpSite { MemoryFlush, MemoryInvalidate, Other };
+} // namespace VideoCommon::RenderView
+namespace VideoCommon::RenderThread {
+struct CacheLockMark {
+    CacheLockMark() {}
+    ~CacheLockMark() {}
+};
+} // namespace VideoCommon::RenderThread
+
 namespace {
 using u8 = std::uint8_t;
 using u32 = std::uint32_t;
@@ -346,6 +358,8 @@ struct HookRasterizer {
     };
     HookCache& buffer_cache;
     Gpu gpu;
+
+    void CatchUpRender(VideoCommon::RenderView::CatchUpSite) {}
 
     HookRasterizer(HookCache& cache, Core::GPUDirtyMemoryManager& manager) : buffer_cache{cache}, gpu{cache, manager, 0, {}} {}
 
