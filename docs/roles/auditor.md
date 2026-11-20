@@ -15,6 +15,7 @@ Sua missão NÃO é implementar correções apressadas. Sua missão é **descobr
 
 Quanto à documentos da pasta /docs/, você está **AUTORIZADO**, e encorajado, a apenas ler os seguintes:
 
+docs/logs/ registro histórico de logs.
 docs/env-switches.md	todas as variáveis EDEN_*, a linha [Policy] e as políticas da L4. Muda no mesmo commit que lê a chave.
 docs/code-index.md	todo arquivo nosso em src/ e tools/ e as estruturas herdadas em que o projeto se apoia. É gerado e conferido por tools/code-index.
 tools/README.md	as ferramentas e os harnesses da nuvem: comandos e resultado esperado de cada um.
