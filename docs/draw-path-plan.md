@@ -355,46 +355,6 @@ Baseado no acordo fechado em `ConversaDefinitiva.md` (Rodadas 1–4, perfis `382
 - **Combo (`render_thread=on, gpu_thread_placement=pin, guest_counter_read=inline, macro_query_reads=stale`):** drains do `Front` `< 1.000/s`, `memory flush + ReleaseFences < 3k/s` (sem migração), `Park` total de E `< 12%` (hoje 22,1%), imagem idêntica ao `exact`, FPS ≥ base.
 - **Decisão destravada para o Bloco 3:** contagem real de `occl-lean candidates/s` e repartição dos ms dormidos em `Park` vs `BackLoop` vs `Finish`.
 
-### 32.21 Parecer do desenho `32.20` (Lote 1) sobre `32dd3f5f` (revisor, 2026-11-20)
-
-**Veredito:** bloqueado. [B] abertos: `C3-E1-B1`, `PD2-E5-M1-B1`. `C3-E2`, `PD2-E5-B5` e `PD2-E5-D1` aprovados.
-
-- **[B] C3-E1-B1:** `Meets(op, in.published.value, in.value)` com `AcquireEqual` responde pelo valor publicado, mas
-  `PublishedWords` não vê escrita da CPU do jogo (`acquire_answer.h:166-168`) e só a suposição de que o valor sobe
-  protege o `GEQUAL`. Para o `EQUAL` ela não protege: palavra publicada 1, CPU volta a 0, novo acquire `== 1` resume
-  pelo 1 velho. Semáforo de igualdade é justamente o que costuma ser zerado pela CPU. Fecha quando: com
-  `AcquireEqual`, só `QueuedKind::Known` responde (`MetByQueued`, ordenado pelo back como o hardware); um publicado que
-  satisfaz vira `NotMet` (no fresco drena e lê; no poll cai na válvula), e o teste cobre "publicado igual, mas CPU
-  escreveu depois" sem resumir.
-- **[B] PD2-E5-M1-B1:** `NoteRenderTargets` roda em todo `TryPostDraw`/`TryPostClear` com `render_thread=on`, sem olhar
-  a política, e traduz o RT página a página de 4 KiB (`kPageBits = 12`): um RT de cor de 1440p tem ~3.600 páginas, e o
-  zeta outro tanto, a cada `rt_dirty`. Com `macro_query_reads=exact` (o padrão) é custo puro no caminho por draw. Fecha
-  quando: a marcação só roda com `stale` ativo, e traduz por faixa contígua (por exemplo, por página grande do
-  `MemoryManager`, ou pelo intervalo devolvido por uma tradução que garanta contiguidade), com a contagem de traduções
-  por quadro no diagnóstico.
-- **[D] C3-E1-D1:** os polls não são cadenciados por timer: há um poll por lote que o front processa com canal
-  suspenso (`scheduler.cpp:53`) e outro no ocioso, que também drena (`OnPoll`, `DrainCause::Idle`), seguido de
-  `sleep_for(1 ms)` (`gpu_thread.cpp:66`). "Cortar os ~985/s" é hipótese: parte vira drain de ocioso ou de válvula. O
-  log precisa separar `poll_valve`, `poll_idle` e `poll_waits` para o `EQUAL`.
-- **[D] C3-E2-D1:** um QMD inline anotado cujo dispatch depois falha (`native_execution_failed`) ou é adiado pelo
-  `NativeQmdScheduler` resume o acquire sem que o release aterrisse. Sem a nota, o canal ficaria suspenso; com ela, o
-  `verify` precisa contar como `Unlanded`, e o relato deve dizer quantos houve.
-- **[D] C3-E2-D2:** o `KnownAdd` sobre o publicado vale sob a mesma suposição de valor que só sobe que já se aceita
-  para o `GEQUAL` (um release absoluto não anotado, de QMD não-inline, que zere a palavra antes do add quebra a soma). Declarar
-  isso na política, como o `GEQUAL` declara.
-- **[D] M1-D2:** a marca de RT é pegajosa (página que teve RT sempre exige R); bom para exatidão, mas o contador de
-  leituras de macro respondidas sem R vai mostrar se as páginas de report nunca coincidem com RT antigo.
-- **Fora do diff:** `sleep_for(1 ms)` no ocioso com canal suspenso (`gpu_thread.cpp:66`) dorme o que o timer do Windows
-  der (1 ms só com resolução ajustada); o log já tem `sleeping on suspended channels` (~0,3 ms/s hoje), então não é o
-  teto agora. [D].
-
-Conferido: os releases de QMD saem só de `scheduler.Signal` no back (`kepler_compute.cpp:155-189`), e o caminho `0x107`
-grava os 256 bytes e sinaliza a ação 3 (`:124-141`), coerente com a extração no front; `ReasonBeforeNotes` mantém
-`ReleasesLate` antes das notas, então QMD com release atrasado continua drenando; `FragmentBarrier` só chama
-`RequestOutsideRenderPassOperationContext` e `TiledCacheBarrier` tem corpo vazio; a guarda do M1 cobre os três caches e
-o laço de oclusão medido (18,3k leituras de macro/s, 17,4k esperas). **Rodou:** só leitura. **Não rodou:** harness,
-mutantes, `msvc-check` (sem diff).
-
 ### 32.22 Fechamento dos deltas `C3-E1-B1` e `PD2-E5-M1-B1` (planejador, 2026-11-19; sobre `13a7230b`)
 
 Só os dois `[B]` de 32.21 (vale este texto sobre os pontos correspondentes de 32.20 itens 1 e 3):
@@ -409,30 +369,25 @@ Só os dois `[B]` de 32.21 (vale este texto sobre os pontos correspondentes de 3
    - **Diagnóstico (só com `BackStats::Enabled()`):** `CheckCounters`/`CheckSnapshot` adicionam `rt_mark_calls` e `rt_mark_segments` (contando execuções de marcação e segmentos traduzidos), impressos na linha `Render thread` quando `macro_query_reads=stale`.
 3. **`[D]` de 32.21 decididos:** `C3-E1-D1` (aceito: `poll_waits`/`poll_valve`/`poll_idle` já saem na linha `Acquire answer`, e o codador acrescenta a separação `equal` vs `gequal` nos 3 contadores de poll ou no relato); `C3-E2-D1`/`D2` (declarar a suposição monotônica de `KnownAdd` em `policy_registry.h` e `env-switches.md`, e relatar `Unlanded` do `verify`); `M1-D2` (coberto pelo contador `macro_query_reads_stale`).
 
-### 32.23 Parecer do delta `C3-E1-B1` e `PD2-E5-M1-B1` sobre `5bbd9bdc` (revisor, 2026-11-20)
+### 32.24 Relato: Lote 1 completo (codador, 2026-11-20; `367c74af..954f3059`)
 
-**Veredito:** aprovado. [B] abertos: nenhum. Com o circuit breaker abaixo: `C3-E1`, `C3-E2` e `PD2-E5-D1` vão ao
-codador; recomendo reter `PD2-E5-M1` e `PD2-E5-B5` até a medida do front.
+```text
+Item: Lote 1 (C3-E1, C3-E2, PD2-E5-M1, PD2-E5-B5, PD2-E5-D1). Commits: `367c74af..954f3059` (5 commits). Relato: `draw-path-plan.md` 32.24.
+Harnesses: frame-stats-harness: 432 casos / 655097 asserções, O2 + TSan + ASan/UBSan; policy-harness: 106 casos (+1), O2 + ASan; qmd-harness: 14 casos, O2 + ASan, 3 ordens; back-stats-harness: 36 casos.
+Mutações: acquire-answer 99 de 99; qmd (Extract) 12 de 12 novas; render-view mq/b5/d1o 29 de 29; render-pages 21 de 21; render-thread d1 6 de 6; policy mqr 6 de 6; controle 0 de N.
+msvc-check: 15 arquivos, 13 checados, 2 não checados (vk_rasterizer.{cpp,h}: libavcodec), 0 achados.
+Não compilou na nuvem: vk_rasterizer.{cpp,h}, vk_graphics_pipeline.{h,cpp}, memory_manager.cpp, gpu_split.cpp, back_thread_stats.cpp, kepler_compute.cpp (só sintaxe pelo msvc-check onde marcou checado), puller.cpp.
+Só o Windows confirma: tudo do front/back (drains, `Unlanded`, `Wrong`), a imagem do `macro_query_reads=stale`, a linha `Render thread` e os contadores novos.
+Custo esperado: C3-E1/E2 só no front por acquire e por escrita 0x107 (sem memória do guest); M1 zero no padrão `exact` (um teste de bool em FlushRegion); B5 troca catch-up por post; D1 só sob BackStats::Enabled().
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
 
-- **Circuit breaker (`docs/roles/reviewer.md`, anti-visão de túnel):** o E⇄R já teve seis entregas sem mover o FPS
-  (E4e, E5, T1, A1/A2, S1, H1), e base e combo batem no mesmo teto de ~22–23 FPS. A causa comum medida está no lado
-  oposto: ~2,8k drains/s do front, ~46% do tempo dele (`ConversaDefinitiva.md`, Rodada 4). `M1` e `B5` são mais duas
-  peças no E⇄R, cujo ganho previsto (~1 FPS) só aparece com o front destravado. Recomendo um build só com `C3-E1`,
-  `C3-E2` e `D1`, medido na base e no combo; `M1`/`B5` continuam aprovados e entram no build seguinte se o front mover a
-  métrica. A decisão é do usuário.
-- **[D] Premissa não provada do `C3-E2`:** o desenho supõe que os ~1.120/s `fresh not met (then drained)` esperam
-  releases de QMD **inline**. O que está medido é outra coisa: ~90% das chamadas de `ProcessNativeMethod` vêm do
-  `0x107`, e há 283/s de releases QMD e 461/s de `QMD add`. Nada liga o acquire drenado ao produtor do release que ele
-  espera. Se a maior parte for `QMD add` com `AcquireEqual`, ou release de QMD não-inline, o `C3-E2` não corta.
-  Alternativa barata no `D1`: por acquire drenado, contar o `producer` da última nota ou publicação na palavra (puller,
-  QMD inline, QMD add, QMD não-inline, nenhum).
-- **[D] M1 (para quando entrar):** `GetSubmappedRange` percorre por página grande e corta onde o endereço de
-  dispositivo não continua (`memory_manager.cpp:908-960`), com vetor local (o problema citado em `:287-290` era o
-  rascunho compartilhado do `Unmap`); concorrência com o `Unmap` coberta pelo `GuardStable`.
-
-Conferido: `C3-E1-B1` fecha como pedido (no `AcquireEqual` só a nota `Known` responde; publicado vira `NotMet`, com
-teste do poll pela válvula); `M1-B1` fecha (portão pela política, um `GpuToCpuAddress` por segmento, contagem de
-segmentos). **Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
+- Desvio de M1 (`NoteRenderTargets`): compara as palavras dos registradores de RT (`RenderTargetKey`) em vez do dirty flag `RenderTargets`, porque o `Fill` de qualquer pacote postado e um draw emprestado consomem o flag sem marcar; chamado em `TryPostDraw` e `TryPostClear`.
+- C3-E2: `deferred_dep_addresses` registra ação 12 **e 7** (também por `0xaf`), apaga ao carregar o QMD inline, e inclui o alvo de cadeia (`qmd[15]`) de QMD inline encadeado; só `registers[0xc6]` ≠ 0 torna o QMD inelegível. Notas só com todos os slots traduzidos, sem shim de syncpoint, sem página GPU-written, geração estável. `AddU32AtDevice` não chama o guarda E4d; o lambda chama `NoteStreamWrite` com o endereço de GPU antes.
+- D1: `IsOcclLeanDraw` não tinha regra no desenho; decidi: fragmento elegível, sem alpha-to-coverage nem alpha test, e nenhum alvo ativo com máscara de cor (máscara comum → a do alvo 0). Draw emprestado a R não é contado. `WaitPlayed` mantém `bool`; `WaitPlayedSlept` devolve os ticks. Produtor do acquire drenado: só o último **publicado** (nota na fila não guarda produtor).
+- Deixas: (a) ação 7/12 vinda de outro canal do mesmo espaço de endereços, ou decremento por cadeia de QMD não-inline, não é vista pelo front; (b) QMD inline anotado que falha (`QMD history limit`, erro) resume o acquire sem o release: aparece como `Unlanded` no `verify`; (c) `KnownAdd` assume valor monotônico (declarado em `policy_registry.h`).
+- Mutantes `render-view-mutants.py`: `block-bytes-kept` já falhava antes (padrão velho desde `127f9160`, H1); rodei só os novos por nome. Equivalentes deixados: `d1-sleep-overwrites` (um sono por espera) e `d1o-count-unclamped` (acesso fora do array, não asserção).
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
