@@ -422,6 +422,30 @@ divergência); compilação dos `vk_*`, `kepler_compute.cpp`, `puller.cpp` e `me
   roda o release ligado do C3-E2 no back). Se o primeiro roda e o segundo trava, a causa está no release ligado do back
   (C3-E2); se os dois rodam, está numa decisão que resume cedo, e o `verify` mostra a palavra.
 
+### 32.27 Causa do `Lote1-B1` e premissa do `C3-E2` derrubada (revisor, 2026-11-20; logs `20261120-083545_Main_custom_ff92267`, `acquire_answer=verify`)
+
+- **Isolamento (medido):** `acquire_answer=drain` roda; `base; EDEN_POLICY=acquire_answer=verify` roda o jogo inteiro
+  (21,96 FPS, `verify: late 1332, unlanded 0, wrong 0, decreased 0`). O release ligado do back (C3-E2) está inocente;
+  nenhuma decisão resume cedo.
+- **Causa (verificada no log e no código):** os `late` são todos acquires de **igualdade** em `0x2913ed1000`, um
+  contador escrito por report 3D (`producer 3`) que sobe 1, 2, 3… 0x2b; o valor publicado já era o pedido e a palavra
+  drenada também. Pelo `C3-E1-B1`, o publicado não responde `EQUAL` → `NotMet` → no poll, `OnPoll` devolve `Wait` até a
+  válvula de 1 ms (`acquire_answer.h` `OnPoll`; 885 esperas/s). Se o contador passa de N para N+1 durante a espera, o
+  `== N` nunca mais é verdade e o canal fica suspenso para sempre: é o travamento de `20261120-083003` (canais 2 e 3
+  pedindo 2 com o contador já adiante). A premissa de 32.20 item 1 ("esperar só atrasa") vale para `GEQUAL`, não para
+  `EQUAL`. O `verify` não trava porque drena e lê a cada poll.
+- **Fecha quando:** um poll de `AcquireEqual` nunca devolve `Wait` (drena e lê na hora, como antes do Lote 1), com teste
+  "contador passa do alvo durante a espera" e mutante que reintroduz o `Wait`. Com isso o `C3-E1` para `EQUAL` só
+  aproveita a nota `Known` na fila; o corte dos polls de igualdade some. Retirada: "o `C3-E1` corta os ~985 polls/s"
+  (32.20 item 1).
+- **Premissa do `C3-E2` derrubada (medido, mesmo log):** `met by a queued release 0/s`; acquires drenados por produtor
+  publicado: QMD 3/s, `none` 43/s; os ~1.650/s `fresh not met` são acquires de igualdade sobre palavras escritas por
+  **report 3D**, não por QMD. As notas de QMD inline não atacam o drain deste jogo. O alvo real é anotar no front o
+  release do report de semáforo do 3D (payload conhecido no registro), como já se faz com o do puller; desenho novo,
+  com a mesma regra de igualdade acima.
+- **Desempenho na janela (verify, que drena como `drain`):** front esperando o back 48,8%, igual ao `382d561`. O Lote 1,
+  como entregue, não mexe no teto.
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
