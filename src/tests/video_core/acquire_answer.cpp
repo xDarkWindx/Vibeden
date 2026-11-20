@@ -183,9 +183,9 @@ TEST_CASE("AcquireAnswer decision: a pending QMD release (no note at the word, c
     CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Drain, pending_qmd));
     // A busy poll of a suspended acquire on that word waits without a drain and without a read; the valve and idle
     // turns drain (and read after the drain).
-    CHECK(A::OnPoll(pending_qmd, false, false).step == A::PollStep::Wait);
-    CHECK(A::OnPoll(pending_qmd, false, true).cause == A::DrainCause::Valve);
-    CHECK(A::OnPoll(pending_qmd, true, false).cause == A::DrainCause::Idle);
+    CHECK(A::OnPoll(A::OpAcquireGequal, pending_qmd, false, false).step == A::PollStep::Wait);
+    CHECK(A::OnPoll(A::OpAcquireGequal, pending_qmd, false, true).cause == A::DrainCause::Valve);
+    CHECK(A::OnPoll(A::OpAcquireGequal, pending_qmd, true, false).cause == A::DrainCause::Idle);
     A::Inputs in = Ready(5);
     in.queued = Q(A::QueuedKind::Known, 6, 9);
     const A::Decision queued = A::Decide(in);
@@ -366,13 +366,13 @@ TEST_CASE("AcquireAnswer published: the back's landed value answers when nothing
         CHECK(d.value == 7);
         CHECK(A::PassesWithoutDrain(A::Mode::Noted, d));
         CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Verify, d));
-        CHECK(A::OnPoll(d, false, false).step == A::PollStep::Resume);
+        CHECK(A::OnPoll(A::OpAcquireGequal, d, false, false).step == A::PollStep::Resume);
     }
     in.value = 7; // equal meets (greater or equal)
     CHECK(A::Decide(in).answer == A::Answer::MetByPublished);
     in.value = 8; // published 7 falls short: not met, without a drain on a poll
     CHECK(A::Decide(in).answer == A::Answer::NotMet);
-    CHECK(A::OnPoll(A::Decide(in), false, false).step == A::PollStep::Wait);
+    CHECK(A::OnPoll(A::OpAcquireGequal, A::Decide(in), false, false).step == A::PollStep::Wait);
     CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Noted, A::Decide(in)));
     // A queued release the front noted runs after what the back published: it decides.
     in.value = 5;
@@ -497,13 +497,13 @@ TEST_CASE("AcquireAnswer polls: met resumes; not met waits until the 1 ms valve;
     A::Decision queued{A::Answer::MetByQueued, A::Reason::None, 9};
     A::Decision not_met{A::Answer::NotMet, A::Reason::None, 0};
     A::Decision drain{A::Answer::Drain, A::Reason::UnsupportedOp, 0};
-    CHECK(A::OnPoll(queued, true, false).step == A::PollStep::Resume);
-    CHECK(A::OnPoll(queued, false, true).step == A::PollStep::Resume);
-    CHECK(A::OnPoll(drain, false, false).step == A::PollStep::Drain);
-    CHECK(A::OnPoll(drain, false, false).cause == A::DrainCause::Reason);
-    CHECK(A::OnPoll(not_met, true, false).cause == A::DrainCause::Idle);
-    CHECK(A::OnPoll(not_met, false, true).cause == A::DrainCause::Valve);
-    CHECK(A::OnPoll(not_met, false, false).step == A::PollStep::Wait);
+    CHECK(A::OnPoll(A::OpAcquireGequal, queued, true, false).step == A::PollStep::Resume);
+    CHECK(A::OnPoll(A::OpAcquireGequal, queued, false, true).step == A::PollStep::Resume);
+    CHECK(A::OnPoll(A::OpAcquireGequal, drain, false, false).step == A::PollStep::Drain);
+    CHECK(A::OnPoll(A::OpAcquireGequal, drain, false, false).cause == A::DrainCause::Reason);
+    CHECK(A::OnPoll(A::OpAcquireGequal, not_met, true, false).cause == A::DrainCause::Idle);
+    CHECK(A::OnPoll(A::OpAcquireGequal, not_met, false, true).cause == A::DrainCause::Valve);
+    CHECK(A::OnPoll(A::OpAcquireGequal, not_met, false, false).step == A::PollStep::Wait);
 
     A::Valve valve;
     CHECK(valve.Open(0));
@@ -636,10 +636,13 @@ TEST_CASE("AcquireAnswer equal: a queued release answers by equality; a publishe
     CHECK(d.answer != A::Answer::MetByPublished);
     CHECK(d.value == 5);
     CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Noted, d));
-    CHECK(A::OnPoll(d, false, false).step == A::PollStep::Wait);
-    CHECK(A::OnPoll(d, false, true).step == A::PollStep::Drain);
-    CHECK(A::OnPoll(d, false, true).cause == A::DrainCause::Valve);
-    CHECK(A::OnPoll(d, true, false).cause == A::DrainCause::Idle);
+    // Lote1-B1: an equal acquire's poll never waits (and the valve and idle causes do not apply: it drains for the reason).
+    for (const bool idle : {false, true}) {
+        for (const bool valve : {false, true}) {
+            CHECK(A::OnPoll(A::OpAcquireEqual, d, idle, valve).step == A::PollStep::Drain);
+            CHECK(A::OnPoll(A::OpAcquireEqual, d, idle, valve).cause == A::DrainCause::Reason);
+        }
+    }
     // Any published value (above, below) is not met either; the same published value does meet a gequal acquire.
     for (const std::uint32_t value : {3U, 9U}) {
         in.published = {true, value, 70, A::Producer::QmdAdd};
@@ -816,7 +819,7 @@ TEST_CASE("AcquireAnswer add notes: the decision by a KnownAdd note answers gequ
         const A::Decision d = A::Decide(in);
         CHECK(d.answer == A::Answer::NotMet);
         CHECK(d.producer == A::Producer::QmdAdd);
-        CHECK(A::OnPoll(d, false, false).step == A::PollStep::Wait);
+        CHECK(A::OnPoll(A::OpAcquireGequal, d, false, false).step == A::PollStep::Wait);
     }
     // Equal: the sum rests on a published base the CPU may have reset, so it drains, even for an exact match.
     in.op = A::OpAcquireEqual;
@@ -872,4 +875,40 @@ TEST_CASE("AcquireAnswer drained acquires carry the last producer published at t
                     "0/s, 3D report 2/s, DMA 0/s, other 0/s, none 0/s; polls puller 0/s, QMD 0/s, QMD add 0/s, 3D "
                     "report 0/s, DMA 0/s, other 0/s, none 1/s; verify: late") != std::string::npos);
     CHECK(A::Take(counters).fresh.drained_producer[static_cast<std::size_t>(A::Producer::Report3D)] == 0);
+}
+
+TEST_CASE("AcquireAnswer polls: a counter that passes the target of an equal acquire while it waits is seen (Lote1-B1)",
+          "[acquire-answer]") {
+    const auto never_waits = [](const A::Decision& decision) {
+        for (const bool idle : {false, true}) {
+            for (const bool valve : {false, true}) {
+                CHECK(A::OnPoll(A::OpAcquireEqual, decision, idle, valve).step == A::PollStep::Drain);
+                CHECK(A::OnPoll(A::OpAcquireEqual, decision, idle, valve).cause == A::DrainCause::Reason);
+            }
+        }
+    };
+    // NotMet by a short Known note (the counter will hold N+1 > the target N: waiting would miss N).
+    A::Inputs in = Ready(5);
+    in.op = A::OpAcquireEqual;
+    in.queued = Q(A::QueuedKind::Known, 6, 90);
+    const A::Decision short_note = A::Decide(in);
+    CHECK(short_note.answer == A::Answer::NotMet);
+    never_waits(short_note);
+    // NotMet by a published value.
+    in.queued = {};
+    in.published = {true, 5, 70, A::Producer::Report3D};
+    const A::Decision published = A::Decide(in);
+    CHECK(published.answer == A::Answer::NotMet);
+    never_waits(published);
+    // Drain for nothing noted or published: the gequal poll waits on this one, the equal one drains.
+    in.published = {};
+    const A::Decision none = A::Decide(in);
+    CHECK(none.reason == A::Reason::NoQueuedRelease);
+    never_waits(none);
+    in.op = A::OpAcquireGequal;
+    CHECK(A::OnPoll(A::OpAcquireGequal, A::Decide(in), false, false).step == A::PollStep::Wait);
+    // Met still resumes for both.
+    in.op = A::OpAcquireEqual;
+    in.queued = Q(A::QueuedKind::Known, 5, 90);
+    CHECK(A::OnPoll(A::OpAcquireEqual, A::Decide(in), false, false).step == A::PollStep::Resume);
 }

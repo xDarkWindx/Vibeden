@@ -381,7 +381,7 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
     if (answer_mode != AA::Mode::Drain && !dma_pusher.memory_manager.IsShuttingDown()) {
         noted = DecideWithoutDrain(dma_pusher, native_acquire->operation, native_acquire->address,
                                    native_acquire->value);
-        const AA::Poll poll = AA::OnPoll(*noted, idle, acquire_valve.Open(now));
+        const AA::Poll poll = AA::OnPoll(native_acquire->operation, *noted, idle, acquire_valve.Open(now));
         if (BackStats::Enabled()) {
             auto& counters = BackStats::shared.acquire_answer;
             AA::CountDecision(counters.poll, *noted);

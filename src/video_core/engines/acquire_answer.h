@@ -545,20 +545,20 @@ private:
     bool armed{};
 };
 
-[[nodiscard]] constexpr Poll OnPoll(const Decision& decision, bool idle, bool valve_open) {
-    switch (decision.answer) {
-    case Answer::MetByQueued:
-    case Answer::MetByPublished:
+/// `op`: the acquire's operation. Lote1-B1 (draw-path-plan 32.27, 32.28): a poll of an equal acquire never waits. A counter
+/// that goes from N to N+1 while it waits for N would pass the target unseen (the word is only read after a drain), so
+/// whatever is not met drains; only gequal, which a larger value still meets, waits for the valve.
+[[nodiscard]] constexpr Poll OnPoll(std::uint32_t op, const Decision& decision, bool idle, bool valve_open) {
+    if (decision.answer == Answer::MetByQueued || decision.answer == Answer::MetByPublished) {
         return {PollStep::Resume, DrainCause::None};
-    case Answer::Drain:
-        // A poll with nothing noted or published at the word waits like an unmet one: what would release it (the guest
-        // CPU, a writer that does not publish) is seen by the drain the valve or an idle turn makes.
-        if (decision.reason != Reason::NoQueuedRelease) {
-            return {PollStep::Drain, DrainCause::Reason};
-        }
-        break;
-    case Answer::NotMet:
-        break;
+    }
+    if (op == OpAcquireEqual) {
+        return {PollStep::Drain, DrainCause::Reason};
+    }
+    // A poll with nothing noted or published at the word waits like an unmet one: what would release it (the guest CPU, a
+    // writer that does not publish) is seen by the drain the valve or an idle turn makes. Any other drain reason drains.
+    if (decision.answer == Answer::Drain && decision.reason != Reason::NoQueuedRelease) {
+        return {PollStep::Drain, DrainCause::Reason};
     }
     if (idle) {
         return {PollStep::Drain, DrainCause::Idle};
