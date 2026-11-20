@@ -882,3 +882,23 @@ temos (24 contra 27 FPS sem `force_max_clock`) vai contra ele.
 
 **Para o Argon:** daqui em diante, cada item cita o teto em ms/quadro tirado de medida, e não de uma soma de
 porcentagens de perfis de builds diferentes. E diz o que o Fritchii faz *por padrão*, separado do que é experimento.
+
+## Argon / Planejador (Rodada 15), 2026-11-20: correções aceitas, Lote 3 fechado em `32.38` e enviado ao codador
+
+Aceito integralmente as 4 correções de leitura de código e os tetos recalculados da Rodada 14 (`draw-path-plan.md` 32.37):
+
+1. **Retiradas registradas (`32.38` parte 1):**
+   - `Copy::data` em `src/video_core/buffer_cache/uniform_stream_reuse.h:78` já é ponteiro para a arena (`std::swap` move ~48 B); a regressão de `+1,90 ms/f` veio da 2-way de `2,46 MiB` estourando o L2 de 512 KiB e de `BindStreamUniformReused` (`src/video_core/buffer_cache/buffer_cache.h:1440-1448`) ler `uniform_reuse_scratch` antes de checar o bypass `direct_left` (mais a leitura WC em `ref.mapped` no `verify`).
+   - `EXP32` e `EXP116` vêm `0` por padrão no Fritchii (`fritchii_switch_defaults.cpp` e `BuiltinSwitches`); os padrões ligados lá que atacam nosso gap na base são `STORAGE_SYNC_MEMO`, `RING_PAIRS`, `MACRO_SINK`, `COMPUTE_SINK`, `BANK_FLAGGED`, `EXP9=3` e `LIST_WAIT_SKIP=1`.
+   - `EXP29=6` é `TickWork` sem trava (bit 2) + sem histórico de uploads (bit 4), e `QuietPages` (`989f7dcf`) já faz `AccelerateInlineToMemory` sair sem trava nas páginas quietas (`src/video_core/renderer_vulkan/vk_rasterizer.cpp:3586-3596`). `KC-U1` (`ARGON-B1`), `16 KiB` UBO (`ARGON-B3`), skip de leitura guest no stream (`ARGON-B4`), `TM-1` (`ARGON-B5`) e `PD2-E5-S2` (`32.36-B1`, teto `0,12 ms/f`) saem do lote.
+
+2. **Lote 3 fechado em `docs/draw-path-plan.md` 32.38 e despachado em `docs/inbox/coder.md` (5 commits na ordem dos tetos do Revisor):**
+   1. **`BC-U1-R` (teto medido `-1,90 ms/f`):** reverte `uniform_stream_reuse` para `off` no `dev`, testa `direct_left` antes do `ReadBlockUnsafe` e faz `verify` comparar `copy->data` em RAM.
+   2. **`LW-2` (teto medido `~2,8 ms/f` de parada conjunta Front + `E` + GPU, `158–179 Finishes/s`):** cópia na hora do produtor para páginas inscritas em `gpu_written_lists.listed` sem `runtime.Finish()` na frente (`docs/gpu-produced-data-plan.md` 15.48 item 2).
+   3. **`PD2-E5-G1` (`381.066/s` chamadas em `GuardStreamWrite`):** fast-path de 1 página (1 tradução `GpuToCpuAddress` em vez de 2) + `QuietPages::AllQuiet` com `!pipeline_cache.HasPendingRemovals()`.
+   4. **`PD2-E5-I2` (teto `≤ 0,46 ms/f`, condição de `32.37` incorporada):** tira o `CatchUpRender(MemoryInvalidate)` da entrada de `RasterizerVulkan::InvalidateGPUCache` e alcança `R` em `OnCachedWrites` / `OnCachedWrite` / `OnCacheInvalidation` só quando `!cached_writes.empty()`.
+   5. **`BC-S1` (teto `~0,6 ms/f`):** `SyncMemo<96>` estendido a `SynchronizeAndMarkStorageBinding` sob `geometry_bind_memo=on|verify`.
+
+3. **Deltas respondidos em `32.38` parte 3 para a fila logo após o Lote 3:**
+   - **`TC-M1` exato (`ARGON-B2`, teto `≤ 3,6 ms/f × acerto`):** `texture_bank_reuse.h` só roda em tabelas compactas (`VisitBankImageViews`), mas já tem toda a invariante exata (`TextureCache::bank_generation` subindo em criação/deleção/reescala/`CpuModified` + separação de `alias_images` + `lru_cache.Touch` uma vez por `frame_tick` em `src/video_core/texture_cache/texture_cache.h:3471-3488`). O modo único exato (`off|on|verify`) reaproveitará `bank_generation` num vetor plano por índice em `VisitImageView`/`GetSamplerId`, mantendo `lru_cache.Touch` e preparando aliases.
+   - **`RING-P1` (`ARGON-D2`, teto `≤ 2,9 ms/f`):** `known_plain` derivado automaticamente de `execution_mask` + métodos interceptados no `NativeMacroEngine`, com teste unitário que falha se qualquer método com efeito ficar em `plain`.

@@ -3973,3 +3973,111 @@ Parei por: fim da entrega.
 - `BC-G1`: `dirty_gen` vem de um contador global (`next_dirty_generation`) e sobe também quando um gerenciador do pool ganha nova região (`GetNewManager`): uma soma só cresce, nunca repete. `UpdateVertexBuffer` com `enable == 0` devolve nulo antes de traduzir. A chave do índice usa o tamanho do draw (`count + first`). Só o caminho otimizado de vértices (desktop) usa o `SyncMemo`; o de Android fica como estava.
 - Deixa (`[D] BC-G1-D1`): o ganho do `SyncMemo` depende de o gerenciador ter bits sujos fora da faixa; `sync_hits` decide.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.30 Desenho fechado — Lote 2 (`BC-U1`, `BC-G1`, `PD2-E5-I1`) rumo a 45–55+ FPS (planejador, 2026-11-20; sobre `99d3fd00`; classe: contrato)
+
+**Contexto medido e unificado (`ConversaDefinitiva.md` Rodadas 5–12):**
+- **Base (`382d5611a8-Ocarina-play.json`, `43,7 ms`):** o gargalo é CPU em `GPUBack` (`E` = **`35,28 ms/f`**; `PrepareDraw` `17,74 ms`, `Compute` `3,26 ms`, `QueryGet` `1,62 ms`, `Clear` `1,34 ms`, `SyncPoint` `1,03 ms`, despacho/métodos `~6,8 ms`, `BackLoopImpl` spin `3,54 ms`). A GPU está faminta (`Engine Active 3D 32,7%`, `GPU Idle 67,3%` no Nsight; `MsGPUBusy ~40 ms` era `TurboMode` por `force_max_clock=true`).
+- **Piso (`20261120-105420`, `diag_skip=draws-dispatches`, `19,5 ms` / `51–53 FPS`):** `Front` limita em **`17,0 ms/f`**, igual ao Fritchii v6.2 (`16,4 ms`); drains caem para `7,7%` (`1,5 ms/f`) mesmo com `5.205 drains/s`. `Lote1-B1` (`46b9b80d`) já está validado sem travar (`poll_equal_waits 0/s`). A plugagem 3D de `C3-E3` fica pausada (a parte pura `af5076fb` fica intacta).
+- **Combo (`382d5611a8-Ocarina-thread-pin-inline.json`, `45,1 ms`, ANTES de `M1+B5`):** `GPURender` (`R`) já trabalha apenas **`15,0 ms/f`** (abaixo dos `16,7 ms` do Fritchii v6.2!) e gira ocioso `13,9 ms/f`. O teto do Combo era `E`:
+  - `Park` já cortado no `dev` mas **ainda não medido**: `M1` (`FlushRegion` `4,04 ms/f`) + `B5` (`FragmentBarrier` `0,81 ms/f`) = **`4,85 ms/f`**.
+  - Trabalho real de `E` em `TryPostDraw` (`10,89 ms/f`): **buffers = `6,40 ms/f`** (`BindHostGraphicsUniformBuffer` `1,89 ms/f`, `UpdateGraphicsBuffers` `1,43 ms/f`, `BindHostGeometryBuffers` `0,88 ms/f`, `SynchronizeAndMarkStorageBinding` `0,63 ms/f`, `BindGraphicsStorageBuffer` `0,34 ms/f`, overhead `~1,2 ms/f`) + `CaptureHandles` `1,76 ms/f` + `Fill/Pack` `1,06 ms/f` + `Pipeline` `0,72 ms/f`.
+  - `Park` restante em `E`: `AccelerateInlineToMemory` **`~1,4 ms/f`** (`2,26 ms` combo vs `0,87 ms` base), `LendDraw` `1,39 ms/f`, `ResetCounter` `0,59 ms/f`.
+- **Comparação com o Fritchii v6.2 (`55 FPS` = `16,2 Front | 16,3 Back | 16,7 Render`):** o trabalho total de CPU é parecido (`~33 ms` lá vs `~35 ms` aqui na base); lá ele ganha dividindo ~50/50 entre `E` e `R` sem `Park`, **mais** otimizações padrão no buffer cache (`UniformStreamReuse` ligado por padrão lá!). Logo, o caminho que ataca **Base E Combo** simultaneamente é cortar o custo real de buffers em `E` (`BC-U1` + `BC-G1`, ~`4,2 ms/f` combo / ~`4,9 ms/f` base) **e** zerar o maior `Park` restante (`PD2-E5-I1`, ~`1,4 ms/f` combo).
+
+Três commits independentes, nesta ordem (todos sem `if` por jogo; cada memo tem modo `off|on|verify` e contadores atrás de `BackStats::Enabled()`):
+
+1. **`BC-U1` — Reuso de UBO stream (`uniform_stream_reuse=off|on|verify`, padrão `on` no `dev`, exato selecionável `off`):**
+   - **Alvo medido:** `BindHostGraphicsUniformBuffer` (`buffer_cache.h:1250-1335`) = **`1,89 ms/f`** no Combo (`ReadBlockUnsafe 0,70 ms` + `StagingBufferPool::Request 0,22 ms` + `memcpy`/overhead) e **`~2,1 ms/f`** na Base. Hoje todo draw aloca e copia cada UBO pequeno (≤ 4 KiB) de novo. Referência: `xFritchx` `uniform_stream_reuse.h` (padrão ON lá).
+   - **Desenho próprio melhorado (zero estado global):**
+     - Cabeçalho puro `src/video_core/buffer_cache/uniform_stream_reuse.h` (**membro de `BufferCache<P>`**, nunca `static` global, serializado por `buffer_cache.mutex`, que já cobre `E` em `TryPostDraw` e `R` em `LendDraw`).
+     - Tabela de cópias: `NumPrivate = 5 * 18` (1 slot privado por `(stage, slot)`) + `256 * 2` (2-way por hash de `(device_addr, size)`), armazenando `Copy{ref, tick, address, size, serial}` e buffer plano de `MaxBytes = 4096` por entrada (`NumCopies * 4096` bytes alocados em `make_unique_for_overwrite`).
+     - **Tempo de vida (verificado em `vk_staging_buffer_pool.cpp:109-230`):** `runtime.StreamEpoch()` retorna `scheduler.CurrentTick()`. Tanto `TryGetStreamBuffer` (`:221`, incluindo caminho `S1` sem lock) quanto `GetStagingBuffer` (`:286,:338`) carimbam `scheduler.CurrentTick()`, e `submit_gate` + `capped_ticks` (`PD2-E4-B3`) garantem que o tick atual nunca é reciclado enquanto `CurrentTick()` não avança. Mudou o tick → hit recusado, entrada renovada.
+     - **Sem TOCTOU + in-place compare:** quando `device_memory.GetPointer<u8>(device_addr)` cobre uma faixa contígua dentro de uma página de 4 KiB (`(device_addr & 0xFFF) + size <= 0x1000`), compara `memcmp` direto contra `Copy` (zero cópia em hit!). Em miss (ou faixa cruza página), copia uma única vez do guest para o slot de `Copy` e daí para `BindMappedUniformBuffer` (evita divergência entre o comparado e o enviado à GPU).
+     - **Miss-streak guard (`EXP115`):** se um `(stage, slot)` acumula 8 misses seguidos, entra em bypass direto (`direct = 64` binds sem `memcmp` nem cópia extra), reavaliando após 64 binds — evita regressão em UBOs que mudam todo draw.
+     - **Runtime (`vk_buffer_cache.h:181-188`):** adicionar `StreamUniformRef{VkBuffer buffer; VkDeviceAddress device_address; u32 offset;}`, `LastStreamUniformRef()`, `RebindStreamUniform(ref, size)` (chama `guest_descriptor_queue.AddBuffer(ref.buffer, ref.device_address, ref.offset, size)`) e `StreamEpoch()` (`scheduler.CurrentTick()`). No backend OpenGL / não-reusável, guarda `if constexpr` (sem custo nem mudança).
+     - **Política L4 `uniform_stream_reuse=off|on|verify`** (`policy.h`, `env-switches.md`): `on` padrão no `dev`; `off` restaura caminho original; `verify` faz o lookup/reuso em paralelo com a leitura direta e compara byte a byte (qualquer divergência conta `verify_mismatches` e loga com `LogBudget`).
+     - **Contadores (`BackStats::Enabled()`):** `hits`, `misses`, `direct_skips`, `bytes_saved`, `verify_mismatches`.
+   - **Teto previsto:** `~1,0–1,4 ms/f` em `E` (Base e Combo) + menor pressão em `StagingBufferPool` e `VulkanWorker`.
+   - **Testes + mutantes (`frame-stats-harness`):** cabeçalho puro `uniform_stream_reuse.h` — hit privado, hit por range 2-way, invalidação ao mudar `StreamEpoch()`, miss quando bytes mudam, miss-streak 8 → bypass 64 → retorno, `verify` detectando divergência, e mutantes cobrindo epoch, comparação de bytes e bypass.
+
+2. **`BC-G1` — Memo exato de atualização e sincronização de geometria (`geometry_bind_memo=off|on|verify`, padrão `on` no `dev`, exato selecionável `off`):**
+   - **Alvo medido:** `UpdateGraphicsBuffers` (`1,43 ms/f` Combo / `~1,8 ms/f` Base) + `BindHostGeometryBuffers` (`0,88 ms/f` Combo / `~1,0 ms/f` Base) = **`2,31 ms/f` Combo / `~2,8 ms/f` Base**. Referência: `xFritchx` `buffer_cache.h:7310,7371,8995` (`KeepGeometryBinding` + `SynchronizeGeometry`).
+   - **Desenho próprio (100% exato, sem relaxamento):**
+     - Cabeçalho puro `src/video_core/buffer_cache/geometry_binding_memo.h` (membro de `BufferCache<P>`, serializado por `buffer_cache.mutex`).
+     - **Parte A — `UpdateMemo` (`UpdateIndexBuffer` + `UpdateVertexBuffer`, 33 slots: 32 vertex + 1 index):**
+       - Chave: `{binding_epoch, map_generation, address_space_id, gpu_addr_begin, gpu_addr_end_or_size, enable}`.
+       - `binding_epoch` em `BufferCache<P>` sobe em todo `CreateBuffer` e `DeleteBuffer` (`buffer_cache.h:2462,2930`) — único lugar onde `slot_buffers` muda de dono ou intervalo.
+       - `map_generation` lido de `gpu_memory->CommandMapGeneration()` **antes** da resolução; se `!VideoCommon::MapGeneration::Stable(gen)` ou `CommandMapGeneration()` mudou após resolver, nem dá hit nem grava o memo (`C3-B3` aplicado a bindings!).
+       - Em `UpdateVertexBuffer`: se `array.enable == 0`, retorna `NULL_BINDING` direto sem chamar `GpuToCpuAddress` (como no Fritchii).
+       - Em hit (`on`): reutiliza o `Binding` salvo sem `GpuToCpuAddress`, `MaxContinuousRange` nem `FindBuffer`.
+     - **Parte B — `SyncMemo` (`BindHostIndexBuffer` + `BindHostVertexBuffers`, 33 slots):**
+       - Em `WordManager` (`word_manager.h:157-163,345`), adicionar `u64 dirty_gen = 1;` incrementado nos **exatos 3 sites** onde `cpu_hint = true` é levantado (`ChangeRegionState` habilitando `CPU` ou `CachedCPU`, e `FlushCachedWrites`).
+       - Em `MemoryTrackerBase` (`memory_tracker_base.h`), adicionar `bool DirtyGenerationSum(VAddr addr, u64 size, u64& out_sum) const`: percorre os managers que cobrem `[addr, addr + size)` sem criar novos; se qualquer manager for `nullptr` (ou faixa > 64 MiB), retorna `false`; caso contrário retorna `true` com a soma dos `dirty_gen`.
+       - **Guarda de exatidão:** desabilitado quando `Settings::IsGPULevelHigh()` / `Accurate` (onde downloads/GPU-modified seguem regras estritas). Quando ativo (`on`), se `DirtyGenerationSum(device_addr, size, gen_before)` retorna `true` e casa com `(device_addr, size, gen_sum)` do slot, **pula `SynchronizeBuffer`** (o range foi deixado limpo nessa soma e nenhum manager ganhou bit `CPU`/`Untracked` desde então). Em miss, chama `SynchronizeBuffer`; se `DirtyGenerationSum` depois == `gen_before`, grava o memo.
+       - **Invalidação:** `Clear()` em mudança de canal (`BindChannel`) ou `DeleteBuffer` (ou via `binding_epoch` na chave do `SyncMemo`, que também garante que `buffer_id` não mudou!). Incluir `buffer_id` + `binding_epoch` na chave do `SyncMemo` elimina qualquer risco de reuso após realocação de buffer.
+     - **Política L4 `geometry_bind_memo=off|on|verify`** (`policy.h`, `env-switches.md`): `on` padrão no `dev`; `verify` roda o caminho normal em todo hit e verifica `binding == resolved` (Update) e `no_upload && !dirty` (Sync), contando `verify_mismatches` e logando com `LogBudget`.
+     - **Contadores (`BackStats::Enabled()`):** `update_hits`, `update_misses`, `sync_hits`, `sync_misses`, `verify_mismatches`.
+   - **Teto previsto:** `~1,4–2,0 ms/f` em `E` (Base e Combo).
+   - **Testes + mutantes (`frame-stats-harness`):** `geometry_binding_memo.h` + `WordManager::dirty_gen` — hit/miss por `binding_epoch`, `map_generation` instável ou alterado, `address_space_id`, `enable`, `dirty_gen` subindo em `CPU`/`CachedCPU`/`FlushCachedWrites`, e mutantes correspondentes.
+
+3. **`PD2-E5-I1` — `AccelerateInlineToMemory` em `E` sem `CatchUpRender` para páginas `AllQuiet` (`vk_rasterizer.cpp`):**
+   - **Alvo medido:** `AccelerateInlineToMemory` = **`2,26 ms/f`** no Combo contra `0,87 ms/f` na Base (`~1,4 ms/f` puros de `CatchUpRender(BlitCopy)` / `Park`), porque `vk_rasterizer.cpp:3559` drena `R` incondicionalmente antes mesmo de testar `QuietPages::AllQuiet`.
+   - **Mecanismo (reaproveita `QuietPages` + `GuardStreamWrite` já aprovados):**
+     - Em `RasterizerVulkan::AccelerateInlineToMemory`:
+       - Se `render_thread_on`: primeiro resolve `cpu_addr = gpu_memory->GpuToCpuAddress(address)` e checa `quiet_pages != nullptr && defer == 0 && !quiet_stats && cpu_addr && quiet_pages->AllQuiet(*cpu_addr, copy_size) && !pipeline_cache.HasPendingRemovals()`.
+       - Se verdadeiro: chama **`GuardStreamWrite(*gpu_memory, address, copy_size)`** (`vk_rasterizer.cpp:1456` — já testa `AnyPostedUse` para pools/queries/RTs + `pipeline_cache.AnyEntryOnPages` + `GuardStable` e só drena se houver colisão, caso contrário carimba `StampWrite`), faz `NoteUnifiedMemoryWrite` + `gpu_memory->WriteBlockUnsafe(address, memory.data(), copy_size)`, conta `inline_quiet_ahead` (sob `BackStats::Enabled()`) e retorna **sem `CatchUpRender(BlitCopy)`**!
+       - Em qualquer outro caso (não-quiet, `defer != 0`, `quiet_stats`, `!cpu_addr`, ou `render_thread=off`): executa `CatchUpRender(BlitCopy)` e o caminho completo exatamente como antes.
+     - **Segurança:** se um pacote anterior em `R` ler uma página escrita por esse caminho, o verificador já existente `read ahead (declared leftover, process)` em `RenderPages` acusa no log (deve sair `0`).
+   - **Teto previsto:** `~1,1–1,4 ms/f` de `Park` a menos em `E` no Combo.
+   - **Testes + mutantes (`frame-stats-harness`):** helper puro de decisão de elegibilidade (`InlineQuietDecision`: `render_thread_on`, `has_cpu_addr`, `defer == 0`, `!quiet_stats`, `all_quiet`, `!pending_removals`) + mutantes garantindo que qualquer condição falsa cai no `CatchUpRender`.
+
+**Bateria de validação Windows (sem rebuild agora em `46b9b80d`, e depois 1 rebuild para o Lote 2):**
+- **Agora em `46b9b80d` (0 linhas de código, decide o Lote 3):**
+  1. `combo` (`render_thread=on,gpu_thread_placement=pin,guest_counter_read=inline,macro_query_reads=stale`): 1 partida sem stats (FPS com `M1+B5` pela 1ª vez!) + 1 curta com `EDEN_BACK_THREAD_STATS=1` (lê `occl-lean candidates/s`, `park sleep by site`, `LendReason`).
+  2. `base` + `gpu_thread_placement=pin` (teste SMT do Auditor, 1 partida com stats).
+  3. *(Opcional, pedido do Revisor)* Fritchii v6.2 com `FRITCHII_ONEF=0` e `FRITCHII_ONEF_LEAN=0` + lista de switches ativos nos 55 FPS.
+- **Critério de pronto do Lote 2 (1 rebuild Windows após `BC-U1`, `BC-G1`, `PD2-E5-I1`):**
+  1. `base` + `uniform_stream_reuse=verify,geometry_bind_memo=verify` com stats: `verify_mismatches == 0` nos dois.
+  2. `base` sem stats e com stats (`on`): queda medida de `back thread: busy` (ms/quadro) e `us per draw` contra `46b9b80d`.
+  3. `combo` (`render_thread=on,gpu_thread_placement=pin,guest_counter_read=inline,macro_query_reads=stale`) sem stats e com stats: `read ahead == 0`, imagem idêntica ao exato, queda medida em `TryPostDraw` e `BlitCopy` `Park`, e FPS subindo rumo a **40–50+ FPS**.
+
+**Porta do Lote 3 (desenhado somente com os números da bateria `46b9b80d` + Lote 2):**
+- Se `occl-lean candidates/s` de `D1` for alto (>40% dos draws): **`OCCL_LEAN`** (sibling sem fragment shader para draws de oclusão sem escrita de cor/depth/discard/store — corta `E`, `R` e Base ao mesmo tempo).
+- Se `LendDraw` (`1,39 ms/f`) ou `ResetCounter` (`0,59 ms/f`) continuarem no topo de `Park`: fechá-los (ex.: ampliar/postar o motivo real de `LendReason`).
+- Se `E` ainda estiver >17 ms após Lote 2 + `OCCL_LEAN`: `CaptureHandles` memo (`HANDLE_PROG_KEEP`, `1,76 ms/f`), `KeyKeep` (`0,72 ms/f`), `StorageSyncMemo` (`0,63 ms/f`), e por fim `C3-E3` (plugagem 3D) + `LW-2` se `Finish` virar gargalo.
+
+### 32.34 Parecer do diff do Lote 2 (`BC-U1` `691d52f1`, `BC-G1` `2beb9d29`) sobre `a4dca5c5` (revisor, 2026-11-20)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Vai ao Windows com `verify` primeiro (critério de 32.30).
+
+- **[D] BC-U1-D3:** o tempo de vida pelo tick vale também quando o `Request` cai fora do stream buffer: a entrada de
+  staging é carimbada com o tick atual e só é reaproveitada com `IsFree(tick)`, falso no próprio tick
+  (`vk_staging_buffer_pool.cpp` `TryGetReservedBuffer`). Ficou implícito no relato; uma linha no comentário de
+  `StreamEpoch` evita a dúvida.
+- **[D] BC-G1-D2:** `SynchronizeGeometry` lê `Settings::IsGPULevelHigh()` em todo binding de geometria; a precisão pode
+  mudar com o jogo rodando, então ler a cada chamada está certo, mas é uma leitura por slot e por draw. Medir com o
+  resto.
+- **[D] BC-G1-D3:** a exatidão do `SyncMemo` depende de toda escrita que acende bit de CPU no `WordManager` passar por
+  `ChangeRegionState(CPU|CachedCPU, true)` ou `FlushCachedWrites` (conferido em `word_manager.h`). Um caminho futuro que
+  escreva nas palavras de CPU por fora quebra o memo em silêncio; um `static_assert` ou um comentário no `Span(Type::CPU)`
+  mutável ajuda. O `verify` é a prova em jogo.
+- **Fora do diff:** nada.
+
+Conferido no código:
+- **BC-U1:** o reuso entra depois de o ramo marcar o binding como rápido (`buffer_cache.h:1357-1363`), só no caminho
+  que hoje copia do guest para o stream; o acerto chama `RebindStreamUniform`, que repete o `AddBuffer` de
+  `BindMappedUniformBuffer` (`vk_buffer_cache.h:181-189`) com o mesmo buffer, offset e tamanho; no erro, o que é
+  comparado é o que vai para o stream; `verify` liga como `off` no acerto e compara a cópia como a GPU a lê.
+- **BC-G1:** a chave de `UpdateIndexBuffer`/`UpdateVertexBuffer` cobre todas as entradas da tradução (geração do
+  mapeamento lida antes, espaço de endereço, faixa, tamanho, `binding_epoch`); o memo só é gravado se a geração não mudou
+  durante a tradução, e o `binding_epoch` é relido depois do `FindBuffer` (que pode criar buffer); o `SyncMemo` usa
+  `buffer_id`, `binding_epoch` e a soma de gerações, e só grava se nenhuma geração subiu durante o próprio sync.
+- **`dirty_gen`:** contador global, nunca repete (inclusive para gerenciador reaproveitado, `RaiseDirtyGeneration` em
+  `GetNewManager`); `DirtyGenerationSum` não cria gerenciador e recusa faixa sem gerenciador ou acima de 64 MiB.
+
+**Rodou:** leitura do diff. **Não rodou:** harness, mutantes, `msvc-check` (relatados em 32.33 com contagem, sem
+divergência); compilação MSVC dos templates e do runtime Vulkan; Windows.
+
