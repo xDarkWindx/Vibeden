@@ -358,3 +358,19 @@ O usuário insistiu que deve haver um ponto único fazendo efeito cascata, já q
 - **O passo 4 (E⇄R) vem depois**, porque o próprio ganho dele (~1 FPS, Rodada 3) só aparece se o front parar de esvaziar o pipeline.
 - **Teto (hipótese):** os itens 1 e 2 tiram ~2/3 dos drains. O front passaria a esperar ~150 ms/s em vez de ~450, e a base ficaria limitada pelo trabalho do back (~32 ms + parte dos ~8 ms fora da CPU), ou seja **~26–30 FPS**. É o maior salto previsto de qualquer item até aqui, e é na base.
 - **Antes de desenhar o item 2**, conferir onde o front vê o lançamento do QMD (`KeplerCompute` no front ou só no back com `macro_on_back`), se o QMD é legível no front nessa hora (não escrito pela GPU) e qual operação de acquire o jogo usa nos não-`GEQUAL` (provavelmente `ACQUIRE` igual; um contador por operação resolve).
+
+---
+
+## Planejador (Rodada 4), 2026-11-19: `C3-E2` incorporado ao desenho `32.20` (fatos verificados no log `full` + perfil base)
+
+Excelente achado na Rodada 4 — conferi as três perguntas do final no código e nos dados de `382d561`, e todas fecharam:
+
+1. **Qual operação nos não-`GEQUAL` (medido no log `full` `230042`):** `ops equal 376/s, gequal 795/s, mask 0/s` → **100% são `AcquireEqual` (`mask = 0/s`)**, então `C3-E1` cobre os ~1.530 drains/s (`fresh` + `polls` na válvula de 1 ms).
+2. **Quem produz os releases dos ~1.120 drains/s de `fresh not met` (medido no log `full`):** `puller 0/s, compute QMD 283/s, compute QMD add 461/s, 3D report 142/s, unknown 171/s`.
+3. **Onde o Front vê os QMDs e se lê memória do guest (verificado no perfil base `382d5611a8-Ocarina-play.json` + `kepler_compute.cpp:124-141, 460-525`):**
+   - `KeplerCompute` já roda `FrontCallMethod`/`FrontRunMacro` na thread Front com `FrontState::registers`.
+   - **~90% (`0,79 / 0,88`)** dos QMDs do Zelda são **inline (`method == 0x107`)**, cujos **64 words do descritor já estão em `fs.registers[0xc8..0x107]` no Front** — **zero leitura de memória do guest (`C3-B1` 100% preservado)**.
+   - Para fechar **`C3-B2`** (remaps), o Front traduz os 1..3 destinos de release com `GuardStable`, envia `bound_targets` num `split.Defer` imediatamente antes de `0x107`, e o Back publica via `QueryAtDevice` (`!is_add`) ou `MemoryManager::AddU32AtDevice` (`is_add`).
+   - Para **`QMD add` (`461/s`)**, `ReleaseNotes::NoteAdd` usa `QueuedKind::KnownAdd` (elegível **apenas** para `AcquireGequal`, sob a mesma hipótese monotônica de `PublishedWords`; drena em `AcquireEqual` e vira `Unknown` sem base conhecida ou em overflow de `u32`).
+
+Por decisão do usuário ("Opção 1"), o desenho fechado **`docs/draw-path-plan.md` 32.20** foi atualizado com os **5 itens do Lote 1** na ordem: **`C3-E1` → `C3-E2` → `PD2-E5-M1` → `PD2-E5-B5` → `PD2-E5-D1`**, e já está em `docs/inbox/reviewer.md` para revisão única antes de ir ao codador.

@@ -320,11 +320,55 @@ H1-D1); `buffer_texture_view` e `cbuf_words_view` não saem de `ConfigureSplitIm
 **Rodou:** leitura do diff. **Não rodou:** harness, mutantes e `msvc-check` (relatados em 32.18 com contagem, sem
 divergência); compilação MSVC dos `vk_*`; Windows.
 
-### 32.20 Desenho fechado — Lote 1 (`PD2-E5-M1`, `PD2-E5-B5`, `C3-E1`, `PD2-E5-D1`) (planejador, 2026-11-19; classe: contrato)
+### 32.20 Desenho fechado — Lote 1 (`C3-E1`, `C3-E2`, `PD2-E5-M1`, `PD2-E5-B5`, `PD2-E5-D1`) (planejador, 2026-11-19; classe: contrato)
 
-Baseado no acordo fechado em `ConversaDefinitiva.md` (perfis `382d561` e log `full` `230042`). **4 commits compiláveis independentes** (um por item), zero `if` por jogo, todos entrando num único build Windows.
+Baseado no acordo fechado em `ConversaDefinitiva.md` (Rodadas 1–4, perfis `382d561` e log `full` `230042`). **5 commits compiláveis independentes** (um por item; Bloco 2 `Front ‖ Back` primeiro, depois Bloco 1 `E ‖ R` e diagnóstico `D1`), zero `if` por jogo, todos num único build Windows.
 
-#### 1. `PD2-E5-M1` — `macro_query_reads=exact|stale` + `MarkRenderTarget` (passo 4 do laço `E ‖ R`)
+#### 1. `C3-E1` — Estender `acquire_answer=noted` para `AcquireEqual` (e válvula de poll em `puller.cpp`)
+
+- **Problema (medido):** na base (`382d5611a8-Ocarina-play.json`), `Puller::ProcessSemaphoreTriggerMethod → GpuSplit::Drain → WaitForPosition` é **31,6% de todo o `DmaPusher::DispatchCalls`**. No log `full` (`230042`), `ops equal 376/s, gequal 795/s, mask 0/s` (100% dos não-`GEQUAL` são `AcquireEqual`). No log `382d561`, `acquire_answer=noted` drena **~1.530/s** só por `not gequal` (`~544/s` fresh + `~985/s` polls — `Reason::NotGequal` hoje bypassa a válvula de 1 ms de `OnPoll`, drenando todo poll!).
+- **Forma exata:**
+  1. Em `src/video_core/engines/acquire_answer.h`:
+     - Adicionar `inline constexpr std::uint32_t OpAcquireEqual = 0x1;`, `OpSupported(op)` (`op == OpAcquireGequal || op == OpAcquireEqual`) e `Meets(op, observed, target)` (`op == OpAcquireEqual ? observed == target : observed >= target`).
+     - Renomear `Reason::NotGequal` → `Reason::UnsupportedOp` (e texto `"not gequal"` → `"unsupported op"`), atualizar `ReasonBeforeNotes` para testar `!OpSupported(in.op)`.
+     - Em `Decide`: usar `Meets(in.op, in.queued.payload, in.value)` em `QueuedKind::Known` e `Meets(in.op, in.published.value, in.value)` em `in.published.found`. Quando não satisfaz, retorna `Answer::NotMet` (no fresh acquire drena como antes; no **poll** cai na válvula de 1 ms de `OnPoll`, cortando os `~985/s` drenos de poll!).
+     - `Compare` (`verify`) permanece válido: em `MetByPublished`, `!drained_ready` → `Wrong`; se `drained_ready` em `AcquireEqual`, `drained_word == decision.value`, logo `drained_word < decision.value` é falso (`None`).
+  2. Em `src/video_core/engines/puller.cpp`:
+     - `static_assert(static_cast<u32>(GpuSemaphoreOperation::AcquireEqual) == AcquireAnswer::OpAcquireEqual);`
+     - Linha 173: trocar `op == AA::OpAcquireGequal` por `AA::OpSupported(op)`.
+     - Em `VerifyAnswer` (`:211`): imprimir o operador (`==` ou `>=`).
+  3. Atualizar descrição de `acquire_answer=noted` em `src/core/policy_registry.h` e `docs/env-switches.md`.
+- **Testes e mutantes:** estender `src/tests/video_core/acquire_answer.cpp` (`AcquireEqual` met by queued, met by published, not met em fresh vs poll com válvula fechada/aberta/idle, `verify` `Wrong` quando palavra difere, `AcquireMask` → `UnsupportedOp`) e mutantes correspondentes.
+
+#### 2. `C3-E2` — Anotar releases de inline QMD (`0x107`) no Front (`ReleaseNotes`, base e combo)
+
+- **Problema (medido, Rodada 4 + log `full` `230042`):** `met by a queued release` é **`0/s`** em todas as janelas porque `ReleaseNotes` só é alimentada pelo `puller` (`0/s` releases no Zelda), enquanto os `~1.120/s` de `fresh not met (then drained)` vêm de **`compute QMD` (`283/s`)** e **`compute QMD add` (`461/s`)**. No perfil `382d5611a8-Ocarina-play.json`, **~90% (`0,79 / 0,88`)** das chamadas a `KeplerCompute::ProcessNativeMethod` entram recursivamente via **inline QMD (`method == 0x107`, `kepler_compute.cpp:124-141`)**, cujos **64 words do descritor já estão integralmente em `fs.registers[0xc8..0x107]` na thread Front** — logo não exigem leitura de memória do guest no Front (**`C3-B1` 100% preservado**).
+- **Forma exata (fechando `C3-B1`, `C3-B2` e `QMD add` sem relaxação nova):**
+  1. Em `src/video_core/native_qmd.h` (puro):
+     - `struct InlineQmdRelease { Address destination{}; Word payload{}; bool is_add{}; };`
+     - `struct InlineQmdReleases { std::array<InlineQmdRelease, 3> slots{}; std::size_t count{}; bool eligible{}; };`
+     - `[[nodiscard]] inline InlineQmdReleases ExtractInlineQmdReleases(std::span<const Word, 64> qmd) noexcept`: verifica `(qmd[18] & 0xff) == 0x30 && !(qmd[4] & 0x100)` (QMD 3.0 válido), `((qmd[4] >> 14) & 0xffff) == 0` (0 dependências), `!(qmd[16] & 1)` (sem QMD dependente encadeado), e valida todos os 3 `ReleaseWords` (`{24, 28, 52}`) com a regra exata de `Signal` (`:93-98`) antes de aceitar. Retorna `eligible = true` e os 0..3 slots habilitados (`flags & (1U << 23)`).
+  2. Em `src/video_core/engines/acquire_answer.h` (puro):
+     - Adicionar `QueuedKind::KnownAdd` (valor derivado de `PublishedWords` + soma de `QMD add`: só satisfaz `AcquireGequal` sob a mesma hipótese monotônica já declarada para `PublishedWords`; para `AcquireEqual` drena com `Reason::QueuedUnknown`!).
+     - Adicionar `ReleaseNotes::NoteAdd(std::uint64_t device_address, std::uint32_t delta, std::uint64_t position, Translation translation, std::uint64_t consumed, PublishedWords::Seen published)`:
+       - Se o slot já tem nota em fila (`cell.position > consumed`) para o mesmo `(device_address, translation)` com `Known` ou `KnownAdd` e `cell.payload <= UINT32_MAX - delta`: atualiza `cell.payload += delta` e `cell.position = position` (mantendo o `kind`).
+       - Senão, se não há nota em fila para o slot (`cell.kind == None || cell.position <= consumed`) e `published.found` e `published.value <= UINT32_MAX - delta`: grava `{KnownAdd, published.value + delta, position, translation}`.
+       - Senão (alinhamento ruim, colisão/evicted, `Unknown`, overflow de `u32`, ou nada publicado): grava `QueuedKind::Unknown` em `position` (garantindo que o acquire drena em vez de ler `PublishedWords` velho!).
+     - Em `Decide`: `case QueuedKind::KnownAdd:` se `in.op != OpAcquireGequal` retorna `drain(Reason::QueuedUnknown)`; senão `in.queued.payload >= in.value ? MetByQueued : NotMet`.
+  3. Em `src/video_core/memory_manager.{h,cpp}` + `src/video_core/gpu_split.h` + `src/video_core/engines/kepler_compute.{h,cpp}`:
+     - `MemoryManager::AddU32AtDevice(DAddr device_addr, u32 delta) -> u32`: lê `memory.Read<u32>(device_addr) + delta`, escreve `memory.Write<u32>(device_addr, value)` e retorna `value` (usado no Back sob `SignalFenceCoalesced`, fechando `C3-B2` para `QMD add` sem segunda tradução; R já está em dia dentro de `SignalFenceCoalesced`).
+     - `GpuSplit::NoteReleaseAdd(u64 device_address, u32 delta, Translation translation)` delegando a `release_notes->NoteAdd(..., write_position, translation, ConsumedNow(), SessionPublishedWords().At(device_address))`.
+     - Em `KeplerCompute::FrontState`: registrar endereços que receberam `action == 12` (`method == 0xb0 && (argument & 15) == 12`) em `std::unordered_set<GPUVAddr> deferred_dep_addresses` (limpo em `LeaveFront()`).
+     - Em `KeplerCompute::FrontCallMultiMethod`: quando `method == 0x107 && split.ReleaseNotes() != nullptr`, despachar cada palavra via `FrontCallMethod` (caminho único para `0x107`).
+     - Em `KeplerCompute::FrontSendInlineQmd` (chamado em `FrontCallMethod` e `FrontRunMacro::emit` quando `method == 0x107` e `split.ReleaseNotes() != nullptr`):
+       - Confere a condição de lançamento de `kepler_compute.cpp:135` (`(fs.registers[0xa7] & (1U << 24)) || !(fs.registers[0xcc] & (1U << 12))`), `qmd_dest = ((u64{fs.registers[0xc6]} << 32) | fs.registers[0xc7]) << 8`, `!fs.deferred_dep_addresses.contains(qmd_dest)`, e chama `ExtractInlineQmdReleases(fs.registers[0xc8..0x107])`.
+       - Lê `before = memory_manager.CommandMapGeneration()`, checa `memory_manager.IsFullyMappedRange(qmd_dest, 256)`, traduz cada slot habilitado (`(dest & 3) == 0`, `GpuToCpuAddress`, `!SessionGpuWrittenPages().Test(dev)`), faz acquire fence e confirma `GuardStable(before, after)`.
+       - Se todos os slots traduzirem de forma estável: envia `split.Defer([this, bound_targets] { next_inline_qmd_targets = bound_targets; })` **imediatamente antes** de `split.Method`/`split.MacroWrite` para `0x107` (preservando `SelectEngine`, `NoteOtherEngineEntry`, `LastComputeEntry`, `macro_md` e `ClearNativeFailures`), e logo após o commit anota cada slot em `split.NoteRelease` (`!is_add`) ou `split.NoteReleaseAdd` (`is_add`).
+       - No Back (`ProcessNativeMethod`, topo do `if (method == 0x107)`): consome `const auto bound_targets = std::exchange(next_inline_qmd_targets, {});` (nunca vaza se `0x107` falhar) e passa `bound_targets` ao callback de release de `scheduler.Signal`: para `!is_add`, `AcquireAnswer::Publish(target, QueryAtDevice, Query)`; para `is_add` com `target.bound`, `SignalFenceCoalesced` chama `memory_manager.AddU32AtDevice(target.device, payload)` e `AA::PublishLanded(target.device, value)`.
+       - QMDs não-inline (`0xaf`/`0xb0`) ficam fora (zero leitura de memória do guest no Front; `C3-B1` intacto).
+- **Testes e mutantes:** casos puros de `ExtractInlineQmdReleases` (QMD válido, versão/queue inválida, `deps > 0`, encadeado, formato de release inválido, múltiplos slots) e de `ReleaseNotes::NoteAdd` + `Decide(KnownAdd)` (`AcquireGequal` met/not-met, `AcquireEqual` → drain `QueuedUnknown`, encadeamento `Known → KnownAdd`, overflow de `u32`, sem `published` → `Unknown`, `verify` `Unlanded`) em `src/tests/video_core/acquire_answer.cpp` + mutantes.
+
+#### 3. `PD2-E5-M1` — `macro_query_reads=exact|stale` + `MarkRenderTarget` (passo 4 do laço `E ‖ R`)
 
 - **Problema (medido):** sob `render_thread=on` + `macro_on_back=on`, `ReadMacroMemory` (`maxwell_3d.cpp:371`) chama `memory_manager.ReadBlock` → `FlushRegion(All)` **18,4k/s** (6 palavras/leitura), disparando **17,4k–24,2k/s** de `CatchUpRender(MemoryFlush)` (`12,4%` de E, `10,3%` só de `Park` = ~3,7 ms/quadro). Pular só `CatchUpRender` migraria a espera para `ReleaseFences` dentro de `query_cache.FlushRegion` (`ConversaDefinitiva.md`, Rodada 2 do revisor).
 - **Política (relaxado declarado, `AGENTS.md` 4):** `macro_query_reads=exact|stale` (L4, limite de processo, padrão **`exact`** até conferência de imagem no Windows; sem alias), registrada em `src/core/policy_registry.h` e `docs/env-switches.md` no mesmo commit. `stale` só atua quando `render_thread=on`; com outro modo de `render_thread`, o construtor do rasterizador loga claramente que `macro_query_reads=stale` ficou inativo (nada falha em silêncio).
@@ -346,7 +390,7 @@ Baseado no acordo fechado em `ConversaDefinitiva.md` (perfis `382d561` e log `fu
   - Se `StaleHit`: incrementa `RV::checks.macro_query_reads_stale` (impresso na linha `Render thread`) e **retorna imediatamente** (sem `CatchUpRender`, sem `DownloadMemory` e sem `query_cache.FlushRegion` / `ReleaseFences`). Se `CatchUp`: segue o fluxo exato existente.
 - **Testes e mutantes:** casos puros de `DecideMacroQueryRead` (cada um dos 11 campos), `MacroQueryReadScope` (aninhamento e exceção), `Marks::MarkRenderTarget`/`AnyRenderTarget` em `src/tests/video_core/render_view.cpp`; política em `policy-harness`; mutantes em `render-view-mutants.py`.
 
-#### 2. `PD2-E5-B5` — `FragmentBarrier` postado como `PacketKind` (e `TiledCacheBarrier` no-op sem catch-up)
+#### 4. `PD2-E5-B5` — `FragmentBarrier` postado como `PacketKind` (e `TiledCacheBarrier` no-op sem catch-up)
 
 - **Problema (medido):** `E caught R up by entry: other` é **~1.287–1.400/s** (`FragmentBarrier` ~0,8 ms/quadro de `Park`), e `FragmentBarrier()` (`vk_rasterizer.cpp:3205`) só chama `scheduler.RequestOutsideRenderPassOperationContext()`. `TiledCacheBarrier()` (`:3211`) tem corpo vazio (`TODO`), mas chama `CatchUpRender(Other)`.
 - **Forma exata:**
@@ -358,23 +402,7 @@ Baseado no acordo fechado em `ConversaDefinitiva.md` (perfis `382d561` e log `fu
      - `TiledCacheBarrier()`: remover o `CatchUpRender(Other)` (corpo é no-op declarado).
 - **Testes e mutantes:** atualizar contagem/formatação de `FormatPosting` em `src/tests/video_core/render_view.cpp` + mutante em `render-view-mutants.py`.
 
-#### 3. `C3-E1` — Estender `acquire_answer=noted` para `AcquireEqual` (e válvula de poll em `puller.cpp`)
-
-- **Problema (medido):** na base (`382d5611a8-Ocarina-play.json`), `Puller::ProcessSemaphoreTriggerMethod → GpuSplit::Drain → WaitForPosition` é **31,6% de todo o `DmaPusher::DispatchCalls`**. No log `382d561`, `acquire_answer=noted` drena **~1.379/s** só por `not gequal` (`490/s` fresh + `889/s` polls — `Reason::NotGequal` hoje também bypassa a válvula de 1 ms de `OnPoll`, drenando todo poll!).
-- **Forma exata:**
-  1. Em `src/video_core/engines/acquire_answer.h`:
-     - Adicionar `inline constexpr std::uint32_t OpAcquireEqual = 0x1;`, `OpSupported(op)` (`op == OpAcquireGequal || op == OpAcquireEqual`) e `Meets(op, observed, target)` (`op == OpAcquireEqual ? observed == target : observed >= target`).
-     - Renomear `Reason::NotGequal` → `Reason::UnsupportedOp` (e no texto de formatação `"not gequal"` → `"unsupported op"`), atualizar `ReasonBeforeNotes` para testar `!OpSupported(in.op)`.
-     - Em `Decide`: usar `Meets(in.op, in.queued.payload, in.value)` em `QueuedKind::Known` e `Meets(in.op, in.published.value, in.value)` em `in.published.found`. Quando não satisfaz, retorna `Answer::NotMet` (no fresh acquire drena como antes; no **poll** cai na válvula de 1 ms de `OnPoll`, cortando os `889/s` drenos de poll!).
-     - `Compare` (`verify`) permanece válido: em `MetByPublished`, `!drained_ready` → `Wrong`; se `drained_ready` em `AcquireEqual`, `drained_word == decision.value`, logo `drained_word < decision.value` é falso (`None`).
-  2. Em `src/video_core/engines/puller.cpp`:
-     - `static_assert(static_cast<u32>(GpuSemaphoreOperation::AcquireEqual) == AcquireAnswer::OpAcquireEqual);`
-     - Linha 173: trocar `op == AA::OpAcquireGequal` por `AA::OpSupported(op)`.
-     - Em `VerifyAnswer` (`:211`): imprimir o operador (`==` ou `>=`) ou manter formato claro.
-  3. Atualizar descrição de `acquire_answer=noted` em `src/core/policy_registry.h` e `docs/env-switches.md`.
-- **Testes e mutantes:** estender `src/tests/video_core/acquire_answer.cpp` (`AcquireEqual` met by queued, met by published, not met em fresh vs poll com válvula fechada/aberta/idle, `verify` `Wrong` quando palavra difere, `AcquireMask` → `UnsupportedOp`) e mutantes em `tools/frame-stats-harness` / `acquire-answer`.
-
-#### 4. `PD2-E5-D1` — Diagnóstico barato sob `BackStats::Enabled()` (tempo dormido por site + contador `OCCL_LEAN`)
+#### 5. `PD2-E5-D1` — Diagnóstico barato sob `BackStats::Enabled()` (tempo dormido por site + contador `OCCL_LEAN`)
 
 - **Objetivo (acordo `ConversaDefinitiva.md` Rodada 3):** dar dono aos ~8,4–9,3 ms/quadro em que E fica off-CPU (`Park` vs `BackLoop` vs `Finish`) e medir quantos draws do Zelda cumprem a condição de `OCCL_LEAN` antes de desenhar o Bloco 3. **Custo com stats desligado:** zero em `Park` (`clock == nullptr`), zero no `BackLoop` (`idle_start == 0`), e um teste de `BackStats::Enabled()` por draw.
 - **Forma exata:**
@@ -389,8 +417,8 @@ Baseado no acordo fechado em `ConversaDefinitiva.md` (perfis `382d561` e log `fu
 - **Testes e mutantes:** casos puros de `IsOcclLeanDraw` (todos os campos) em `render_view.cpp` e de `e_sleep_ticks` em `render_thread.cpp` + mutantes.
 
 #### Critério de pronto do Lote 1 no Windows
-- **Combo (`render_thread=on, gpu_thread_placement=pin, guest_counter_read=inline, macro_query_reads=stale`):** `memory flush + ReleaseFences < 3k/s` (sem migração), `Park` total de E `< 12%` (hoje 22,1%), imagem idêntica ao `exact`, FPS ≥ base.
-- **Base (`policies: default`):** drains do `Front` caindo dos `~2,4–2,7k/s` com `acquire_answer=noted` cobrindo `equal`.
+- **Base (`policies: default`, sem stats + 1 partida com `acquire_answer=verify`):** drains do `Front` caindo de **~2.794/s → < 1.000/s**, espera do `Front` `< 20%` (hoje 46%), `met by a queued release > 0/s`, `verify` (`Unlanded` = 0, `Wrong` = 0), imagem idêntica, salto real de FPS já na base.
+- **Combo (`render_thread=on, gpu_thread_placement=pin, guest_counter_read=inline, macro_query_reads=stale`):** drains do `Front` `< 1.000/s`, `memory flush + ReleaseFences < 3k/s` (sem migração), `Park` total de E `< 12%` (hoje 22,1%), imagem idêntica ao `exact`, FPS ≥ base.
 - **Decisão destravada para o Bloco 3:** contagem real de `occl-lean candidates/s` e repartição dos ms dormidos em `Park` vs `BackLoop` vs `Finish`.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
