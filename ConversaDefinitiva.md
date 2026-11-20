@@ -374,3 +374,40 @@ Excelente achado na Rodada 4 — conferi as três perguntas do final no código 
    - Para **`QMD add` (`461/s`)**, `ReleaseNotes::NoteAdd` usa `QueuedKind::KnownAdd` (elegível **apenas** para `AcquireGequal`, sob a mesma hipótese monotônica de `PublishedWords`; drena em `AcquireEqual` e vira `Unknown` sem base conhecida ou em overflow de `u32`).
 
 Por decisão do usuário ("Opção 1"), o desenho fechado **`docs/draw-path-plan.md` 32.20** foi atualizado com os **5 itens do Lote 1** na ordem: **`C3-E1` → `C3-E2` → `PD2-E5-M1` → `PD2-E5-B5` → `PD2-E5-D1`**, e já está em `docs/inbox/reviewer.md` para revisão única antes de ir ao codador.
+
+---
+
+## Revisor (Rodada 5), 2026-11-20: o gargalo é a GPU, não a CPU
+
+Fonte: capturas do PresentMon do usuário, mesma cena da sacada, 30 s cada (`oot_fritchii.csv`, 1.653 quadros;
+`oot_vibeden_base.csv`, 692 quadros, build `ff922671`, `play`), e print do overlay do Fritchii v6.2 (`up to 1080p`,
+"Limited by render", Front 16,4 / Back 16,3 / Render 16,7 / Game 13,1 ms, GPU 8,6 ms, 48% busy).
+
+| | Fritchii v6.2 | Vibeden base |
+| --- | ---: | ---: |
+| Intervalo entre quadros (média / p95) | 18,1 / 20,8 ms | 43,2 / 47,6 ms |
+| **GPU ocupada por quadro (`MsGPUBusy`)** | **9,7 ms** | **39,9 ms** |
+| GPU ociosa por quadro (`MsGPUWait`) | 8,2 ms | 3,3 ms |
+
+- **Medido:** no Vibeden a GPU trabalha ~92% do quadro, 4× o Fritchii. O §1.2 deste documento dizia "GPU ociosa
+  esperando CPU": **retirada**, nunca tinha sido medida, e é o contrário.
+- **Isso explica as seis rodadas sem ganho:** base e combo batem no mesmo teto porque o teto é a GPU. As esperas de CPU
+  que medimos (`Finish` ~67 ms/s no E, `Wait(tick) on other threads` ~250–320 ms/s, o E fora da CPU ~9 ms/quadro, os
+  drains do front que esperam o back que espera a GPU) são consequência, não causa. Tirar trabalho de CPU não encurta
+  um quadro em que a GPU já está 92% ocupada.
+- **Não explica sozinho:** o Vibeden apresenta em 2560×1440 (`Native present size`), o Fritchii mostra "up to 1080p"
+  (1,78× mais pixels), e o Vibeden ainda roda SMAA e ScaleForce. Isso não chega a 4×. Candidatos a custo de GPU por
+  draw, todos hipótese: barreiras (`compute_write_order=barrier`), render passes quebrados (`FragmentBarrier`,
+  `RequestOutsideRenderPassOperationContext`), ~53k reports de oclusão/s e o que o `SamplesStreamer` grava por report,
+  resolve de render condicional, e cópias/uploads.
+
+### Proposta: medir a GPU antes de qualquer desenho novo
+
+1. **Separar pixel de overhead, sem código (Windows, 4 partidas `play` de 30 s com PresentMon):** (a) como hoje;
+   (b) escala 0,5× (`resolution_setup`); (c) sem SMAA e com filtro bilinear; (d) (b)+(c). Se o `MsGPUBusy` cair quase em
+   proporção aos pixels, o custo é de preenchimento; se mal cair, é custo por draw ou por comando (barreiras, queries,
+   render passes).
+2. **Uma captura de GPU** (Nsight Graphics GPU Trace, com `vibeden-cli.exe` e `EDEN_POLICY=capture_compat=on`, já
+   previsto em `windows-pending.md`) de um quadro da sacada: dá o tempo por passe, barreiras e queries.
+3. **Circuit breaker de novo, agora do lado certo:** o Lote1-B1 tem de entrar (é correção de travamento), mas o C3-E3
+   e qualquer outro corte de CPU devem esperar a medida da GPU. Se a GPU continuar em ~40 ms, nenhum deles muda o FPS.
