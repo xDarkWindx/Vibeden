@@ -657,11 +657,20 @@ Json StyledPackage(const char* id, const Json& ui_style, const Json& library_sty
     return {{"formatVersion", 1}, {"id", id}, {"name", id}, {"ui", ui}, {"library", library}};
 }
 
+// What UpdateUITheme leaves behind when it writes the application's QSS file: the new sheet is set
+// and the applier takes it as the base.
+template <class Fixture>
+void SetBase(Fixture& f, const QString& sheet) {
+    qApp->setStyleSheet(sheet);
+    f.applier.Rebase();
+    qApp->setStyleSheet(QString()); // the fixture starts with no sheet applied; a package adds base + its own
+}
+
 // 3b item 1: resolved style applied once to the palette and a generated QSS, locally for the library,
 // luminance picking light or dark, and nothing of the previous theme left behind.
 void ExerciseThemeStyle() {
     ThemeFixture f;
-    f.applier.SetBaseStyleSheet(QStringLiteral("/*base*/"));
+    SetBase(f, QStringLiteral("/*base*/"));
     const QPalette original = QApplication::palette();
     const QFont original_font = QApplication::font();
     std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic()))};
@@ -844,7 +853,7 @@ void ExerciseThemeGlass() {
     CHECK(frame.save(dir.filePath(QStringLiteral("frame.png")), "PNG"));
 
     ThemeFixture f;
-    f.applier.SetBaseStyleSheet(QStringLiteral("/*base*/"));
+    SetBase(f, QStringLiteral("/*base*/"));
     const QPalette original = QApplication::palette();
     std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic()))};
     packages.push_back(ParseOrDie(StyledPackage("glass",
@@ -923,7 +932,7 @@ void ExerciseThemeGlass() {
 // 3b item 4: status bar indicators tagged with a public ID take the package's chip colors.
 void ExerciseThemeStatusChips() {
     ThemeFixture f;
-    f.applier.SetBaseStyleSheet(QStringLiteral("/*base*/"));
+    SetBase(f, QStringLiteral("/*base*/"));
     std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic()))};
     packages.push_back(ParseOrDie(StyledPackage("chips",
         {{"statusChips", {{"renderer", {{"border", "#00FF00"}, {"text", "#FF00FF"}}}}}}, nullptr)));
@@ -1051,7 +1060,7 @@ void ExerciseThemeUnicodePaths() {
     CHECK(!DesktopTheme::ReadPackageImage(path, error).isNull() && error.empty());
 
     ThemeFixture f;
-    f.applier.SetBaseStyleSheet(QStringLiteral("/*base*/"));
+    SetBase(f, QStringLiteral("/*base*/"));
     std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic()))};
     packages.push_back(ParseOrDie(StyledPackage("framed",
         {{"frame", {{"image", "package:molduras/cant\u00f3.png"}, {"slice", Json::array({4, 4, 4, 4})}}}},
@@ -1087,7 +1096,7 @@ void ExerciseThemeUnicodePaths() {
 // the new palette, and leaving the package restores the new one, not the one from startup.
 void ExerciseThemeRebase() {
     ThemeFixture f;
-    f.applier.SetBaseStyleSheet(QStringLiteral("/*old*/"));
+    SetBase(f, QStringLiteral("/*old*/"));
     std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic()))};
     packages.push_back(ParseOrDie(StyledPackage("night",
         {{"surface", "#101820"}, {"text", "#E0E0E0"}, {"accent", "#3080FF"}}, nullptr)));
@@ -1098,7 +1107,8 @@ void ExerciseThemeRebase() {
 
     // What UpdateUITheme does: restore, change the application's look, rebase.
     f.applier.Restore();
-    CHECK(QApplication::palette() == startup && qApp->styleSheet() == QStringLiteral("/*old*/"));
+    // The palette is back; the sheet is the caller's to write, so Restore leaves the package's on (3.12-D3).
+    CHECK(QApplication::palette() == startup && qApp->styleSheet() != QStringLiteral("/*old*/"));
     QPalette system = startup;
     system.setColor(QPalette::Window, QColor(QStringLiteral("#445566")));
     QApplication::setPalette(system);
@@ -1116,13 +1126,26 @@ void ExerciseThemeRebase() {
     CHECK(QApplication::font().pointSize() == bigger.pointSize());
     CHECK(qApp->styleSheet() == QStringLiteral("/*new*/"));
 
-    // Without an active package Rebase only records the new look.
-    f.applier.Restore();
-    QApplication::setPalette(startup);
+    // 3.12-D1: without an active package Restore does nothing, so what the application set since stays,
+    // and Rebase only records the new look.
+    QPalette linked = startup;
+    linked.setColor(QPalette::Link, QColor(1, 2, 3));
+    QApplication::setPalette(linked);
     QApplication::setFont(bigger);
-    qApp->setStyleSheet(QString());
+    qApp->setStyleSheet(QStringLiteral("/*kept*/"));
+    f.applier.Restore();
+    CHECK(QApplication::palette().color(QPalette::Link) == QColor(1, 2, 3));
+    CHECK(QApplication::font().pointSize() == bigger.pointSize());
+    CHECK(qApp->styleSheet() == QStringLiteral("/*kept*/"));
     f.applier.Rebase();
-    CHECK(QApplication::palette() == startup);
+    CHECK(QApplication::palette().color(QPalette::Link) == QColor(1, 2, 3) &&
+          qApp->styleSheet() == QStringLiteral("/*kept*/"));
+    // A package chosen later restores that recorded look, not the startup one.
+    CHECK(f.Apply("night"));
+    CHECK(f.Apply("classic"));
+    CHECK(QApplication::palette().color(QPalette::Link) == QColor(1, 2, 3) &&
+          qApp->styleSheet() == QStringLiteral("/*kept*/"));
+    QApplication::setPalette(startup);
     QApplication::setFont(QFont());
 }
 
@@ -1148,7 +1171,7 @@ protected:
 void ExerciseControllerRouter() {
     using DesktopTheme::PadButton;
     ThemeFixture f;
-    f.applier.SetBaseStyleSheet(QString());
+    SetBase(f, QString());
     std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic())),
                                                  ParseOrDie(Json::parse(kLateral))};
     f.host->SetPackages(packages);
@@ -1321,7 +1344,7 @@ void ExerciseControllerRouter() {
 // Commit announces the choice once for both layers and a preview alone saves nothing.
 void ExerciseThemePreview() {
     ThemeFixture f;
-    f.applier.SetBaseStyleSheet(QStringLiteral("/*base*/"));
+    SetBase(f, QStringLiteral("/*base*/"));
     std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic())),
                                                  ParseOrDie(Json::parse(kTop)),
                                                  ParseOrDie(Json::parse(kLateral))};

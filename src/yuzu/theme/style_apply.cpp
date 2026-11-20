@@ -128,7 +128,7 @@ StyleApplier::StyleApplier(std::function<void(std::optional<bool>)> title_bar_,
     : title_bar(std::move(title_bar_)), available_styles(std::move(available_styles_)),
       original_palette(QApplication::palette()),
       original_font(QApplication::font()), original_style_name(PlatformStyleName()),
-      current_style_name(original_style_name) {}
+      current_style_name(original_style_name), base_sheet(qApp->styleSheet()) {}
 
 StyleApplier::~StyleApplier() {
     if (ui_font_id >= 0) {
@@ -146,7 +146,7 @@ StyleBase StyleApplier::Base() const {
             FromQColor(original_palette.color(QPalette::Highlight))};
 }
 
-void StyleApplier::Restore() {
+void StyleApplier::PutOriginalsBack() {
     delete background_layer.data();
     if (ui_font_id >= 0) {
         QFontDatabase::removeApplicationFont(ui_font_id);
@@ -158,7 +158,16 @@ void StyleApplier::Restore() {
     }
     QApplication::setPalette(original_palette);
     QApplication::setFont(original_font);
-    qApp->setStyleSheet(base_sheet);
+}
+
+void StyleApplier::Restore() {
+    // Without a package nothing was changed, so there is nothing to take off; putting the saved
+    // palette back would also undo what the application set since (3.12-D1).
+    if (!ui_style) {
+        return;
+    }
+    // The sheet is the caller's to write: it sets the new one right after (3.12-D3).
+    PutOriginalsBack();
 }
 
 void StyleApplier::Rebase() {
@@ -166,13 +175,6 @@ void StyleApplier::Rebase() {
     original_font = QApplication::font();
     // Restore() put the platform style back, so the style names stay as they are.
     base_sheet = qApp->styleSheet();
-    if (ui_style) {
-        ApplyUi(ui_style, ui_files);
-    }
-}
-
-void StyleApplier::SetBaseStyleSheet(const QString& sheet) {
-    base_sheet = sheet;
     if (ui_style) {
         ApplyUi(ui_style, ui_files);
     }
@@ -341,16 +343,7 @@ void StyleApplier::ApplyUi(const std::optional<ResolvedStyle>& style, const Styl
     ui_files = files;
     delete background_layer.data();
     if (!style) {
-        if (ui_font_id >= 0) {
-            QFontDatabase::removeApplicationFont(ui_font_id);
-            ui_font_id = -1;
-        }
-        if (current_style_name != original_style_name) {
-            QApplication::setStyle(QStyleFactory::create(original_style_name));
-            current_style_name = original_style_name;
-        }
-        QApplication::setPalette(original_palette);
-        QApplication::setFont(original_font);
+        PutOriginalsBack();
         qApp->setStyleSheet(base_sheet);
         if (title_bar) {
             title_bar(std::nullopt);

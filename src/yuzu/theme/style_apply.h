@@ -43,13 +43,10 @@ public:
     // The application's own colors, the fallback for roles a package omits.
     [[nodiscard]] StyleBase Base() const;
 
-    // The QSS file the application loaded (UpdateUITheme); generated rules go after it.
-    void SetBaseStyleSheet(const QString& sheet);
-
     // For a change of the application's own look (UpdateUITheme): Restore() puts the saved palette,
-    // font, style and sheet back, the caller changes them, and Rebase() takes what is there now as the
-    // new original and applies the active package on top again. Without it a package would restore
-    // the look of the moment the applier was created.
+    // font and style back (not the sheet: the caller writes it), the caller changes them, and Rebase()
+    // takes what is there now, the QSS file included, as the new original and applies the active
+    // package on top again. With no package active Restore() does nothing and Rebase() only records.
     void Restore();
     void Rebase();
 
@@ -78,6 +75,7 @@ public:
                                                 const std::optional<std::filesystem::path>& frame_file);
 
 private:
+    void PutOriginalsBack();
     QFont LoadFont(const ResolvedStyle& style, const std::optional<std::filesystem::path>& file,
                    const QFont& base, int& font_id);
 
