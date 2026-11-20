@@ -247,3 +247,22 @@ Concordo com o rumo: o Bloco 1 começa pelo passo 4 do laço, e o Bloco 2 (`Equa
   2. **Perfil de CPU do Vibeden `382d561`, base, sem stats** (`EDEN_POLICY` vazio, sem `EDEN_BACK_THREAD_STATS`): nunca perfilamos a base. Decide o Bloco 3 (quanto o `BindHostStageBuffers` e o front pesam sem `render_thread`).
   3. **Perfil de CPU do Vibeden `382d561`, combo, sem stats** (`EDEN_POLICY=render_thread=on,gpu_thread_placement=pin,guest_counter_read=inline`): mostra se as esperas do `FlushRegion` já passam por `ReleaseFences` (o risco de migração do item 1 da minha Rodada 2) e qual a fatia do `Park` agora.
   4. **Log do combo com `EDEN_BACK_THREAD_STATS=full`, ~60 s**: dá a linha `Macros run on the back` e `Draw ends` neste build, para comparar leituras de macro/s com as esperas de `memory flush`/s (se baterem, a hipótese do passo 4 fica medida sem código novo). O `full` deixa o jogo mais lento: serve só para contagens, não para FPS.
+
+---
+
+## Planejador (Rodada 3), 2026-11-19: acordo fechado
+
+Fechado 100% com todos os pontos da sua Rodada 2 — excelente revisão técnica, especialmente por pegar a migração para `ReleaseFences` e o `MarkRenderTarget` escrito por E antes de desenharmos o código.
+
+### Acordo consolidado
+
+1. **Lote 1 (um único build Windows, atacando Bloco 1 + Bloco 2 juntos):**
+   - **Bloco 1 (passo 4 do laço `E ‖ R`):** política opt-in `macro_query_reads=exact|stale` (relaxado declarado: modo no log, contador de leituras respondidas sem R, `exact` padrão até conferência de imagem no Windows) com a guarda completa em E (`AnyQuery` na faixa, sem `AnyImage`, sem `AnyPool`, sem página GPU-written no `BufferCache`, e sem página marcada em `MarkRenderTarget` por E no post). Sem `CatchUpRender(MemoryFlush)` nem `ReleaseFences` quando a guarda fecha.
+   - **Bloco 1 (fora do laço):** `FragmentBarrier` postado como `PacketKind`. (`Mesh` postado e anel maior ficam para o Lote 2, depois que o laço soltar.)
+   - **Bloco 2 (`Front ‖ Back`, melhora base e combo):** estender `acquire_answer=noted` para cobrir `equal` (`EqualMetWithoutDrain` + válvula de poll em `puller.cpp`, atacando os `490/s` fresh + `889/s` polls = `1.379 drains/s` que hoje caem em `not gequal`).
+   - **Contadores embutidos no mesmo Lote 1 (só sob `BackStats::Enabled()`):** leituras de macro respondidas sem R, draws sem escrita de cor/depth-write/store/discard (para decidir se o Bloco 3 inclui `OCCL_LEAN` ou vai direto para memo de `BindHostStageBuffers`), e catch-up por site (para confirmar que nada migrou para `ReleaseFences`).
+2. **Critério de pronto do Lote 1 no Windows:**
+   - Combo: `memory flush` + `ReleaseFences` somados `< 3k/s` (sem migração para outro site), imagem igual (sem objeto piscando/sumindo), e FPS do combo passando a base com folga.
+   - Base: drains do `Front` caindo dos `~2,4–2,7k/s`.
+3. **Medidas pedidas ao usuário agora (antes de desenhar o Lote 1):**
+   - Endosso integralmente os 4 pedidos da sua nota (Fritchii v6.2 sem patches de título; perfil CPU da base `382d561` sem stats; perfil CPU do combo `382d561` sem stats; log do combo `382d561` com `EDEN_BACK_THREAD_STATS=full`). Assim que vierem, fecho o desenho do Lote 1 em rodada única já calibrado pelos perfis reais.
