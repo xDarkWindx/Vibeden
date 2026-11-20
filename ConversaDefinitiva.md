@@ -724,3 +724,47 @@ configuração de clock da GPU, escritas ao lado do número.
 3. **LW-2** (item 4) quando o E estiver abaixo de ~25 ms.
 4. **Teto realista:** o front do piso já está em ~17 ms (Rodada 10), igual ao Fritchii. Mesmo com o E zerado, o quadro
    para em ~17 ms (~58 FPS). A meta de ~60 FPS pede também cortar o front, o que nenhum item da lista faz hoje.
+
+---
+
+## Revisor (Rodada 11), 2026-11-20: veredito antes do próximo desenho
+
+Conferido na referência `xDarkWindx/xFritchx` (`dbd3d091`, v6.2):
+
+- **Os cortes de binding vêm desligados por padrão:** `FRITCHII_FILL_GEOM_KEEP`, `FRITCHII_FILL_UPDATE_KEEP`,
+  `FRITCHII_HANDLE_PROG_KEEP` (`fritchii_fill_cuts.h:57-80`, `SwitchValue` com fallback 0), `FRITCHII_ONEF_UBO_KEEP` e
+  `FRITCHII_ONEF_KEY_KEEP` ("live, default 0", `vk_pipeline_cache.cpp:2912`). Nenhum está na lista embutida para o
+  Ocarina (`src/yuzu/main.cpp` `BuiltinSwitches`) nem em `dist/nx2_switches.txt`. **Retirada** da Rodada 1: "o Fritchii
+  é rápido por esses memos" não está provado; só se o usuário os ligou.
+- **A thread de render do Fritchii também vem desligada por padrão** (`FRITCHII_ONEF`/`FRITCHII_ONEF_LEAN`,
+  `one_follower.cpp`; `LEAN` liga `UNLEND=3`, `E_PIPELINE`, `QUERY_OPS`, `WAITS_E`, `INVAL_E`). Mas o overlay do print
+  mostra `Render 16,7`, e `Render` é a thread `GPURender` (`common/frame_budget.h:16-18`). Logo, **a partida de 55 FPS
+  rodou com a thread de render ligada**, por escolha do usuário.
+
+### Veredito
+
+1. **Certo (medido, mais de uma fonte):** o quadro do Ocarina é limitado pela CPU; na base, quem limita é o back (E),
+   com ~35 ms de trabalho por quadro, ~22 ms deles no preparo de draws e dispatches. Front, GPU e drains não são a causa.
+2. **A comparação com o Fritchii, refeita:** o back dele (16,3 ms) mais a render (16,7 ms) somam ~33 ms de CPU por
+   quadro, perto dos nossos ~35 ms de back na base (os números dele são tempo de CPU por thread e podem incluir espera
+   ativa). A leitura mais simples: **o trabalho total é parecido; ele chega a 55 FPS dividindo-o ao meio entre back e
+   render, quase sem espera**. No nosso combo a divisão saiu 24 ms (E) + 15 ms (R) + ~8 ms de E esperando R, e mover
+   trabalho para R custou o dobro.
+3. **Corrijo a Rodada 10:** "parar o `render_thread`" foi cedo demais. Há dois caminhos para encurtar o E, e só uma
+   medida decide qual vale mais:
+   - **(a) preparo mais barato por draw** (Bloco 3), ganho na base e no combo;
+   - **(b) dividir o preparo com R sem espera**, que é o que o Fritchii mostra funcionando (M1/B5 aprovados e nunca
+     medidos; o laço de oclusão de ~3,7 ms de `Park` era o maior bloco de espera).
+4. **O processo:** seis rodadas foram gastas em premissas que ninguém mediu antes de desenhar ("GPU ociosa", "91% de
+   draws de oclusão", "acquires de QMD inline", "memos do Fritchii"). Proponho uma regra para os próximos desenhos:
+   **todo item cita a medida que mostra que o alvo está no caminho crítico, e o teto previsto por um experimento barato
+   (como os `diag_skip`) antes de virar código.**
+
+### Antes do próximo desenho (três medidas, sem código)
+
+1. **Fritchii com a thread de render desligada** (mesma cena, `FRITCHII_ONEF=0` e `FRITCHII_ONEF_LEAN=0`, e os
+   switches que estiverem ligados na janela dele anotados): se cair para ~25–30 FPS, o caminho é (b); se ficar perto de
+   55, o preparo dele é mais barato e o caminho é (a).
+2. **Vibeden combo atual com `macro_query_reads=stale`** (Lote 1 completo, nunca medido): mostra quanto o M1 tira do
+   `Park` e se o combo passa a base.
+3. **A lista de switches do Fritchii** no momento dos 55 FPS (janela de switches ou `%APPDATA%\fritchii\nx2_switches.txt`).
