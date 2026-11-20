@@ -541,3 +541,40 @@ Compute 8,7%`, `Sync Copy 2,1%`, `Async Copy < 0,1%`.
    acquires, `Finish`, front ocupado).
 2. Com isso, a ordem: se o piso for drains, o C3-E3 (já aprovado em 32.29) vem primeiro; o preparo por draw (~6 µs contra
    ~3 µs estimados no Fritchii) vem depois, com o perfil da base que já temos.
+
+---
+
+## Revisor (Rodada 10), 2026-11-20: o mapa fecha — o back é o limite, e a conta é ~19 ms de trabalho no E
+
+Fonte: `20261120-105420_Main_custom_46b9b80` (`diag_skip=draws-dispatches`, stats `basic`, 51,2 FPS, 19,5 ms; janela
+53..73 s) contra `20261120-083545_Main_custom_ff92267` (base com `verify`, 21,96 FPS, 45,5 ms).
+
+| | Piso (sem draws nem dispatches) | Base |
+| --- | ---: | ---: |
+| Quadro | 19,5 ms | 45,5 ms |
+| Front trabalhando (`front otherwise busy`) | **87,6% ≈ 17 ms (limite)** | ~51% ≈ 23 ms |
+| Front esperando o back (drains) | 7,7% ≈ 1,5 ms | 48,8% ≈ 22 ms |
+| Back (E) trabalhando | 69,7% ≈ 13,6 ms | **77,8% ≈ 35,4 ms (limite)** |
+
+- **Medido:** no piso, o limite é o front, a ~17 ms, o mesmo do front do Fritchii (16,4 ms). **Retirada** a hipótese da
+  Rodada 9 ("o piso são os drains"): com o back leve, o front quase não espera.
+- **Medido:** na base, o limite é o back: ~35 ms de trabalho por quadro, contra 16,3 ms do back do Fritchii. Os drains do
+  front (~22 ms/quadro de espera) são consequência de um back lento, não causa: cortar drains sem cortar trabalho do
+  back só move a espera.
+- **A conta:** draws e dispatches somam ~22 ms de trabalho ao back (13,6 → 35,4 ms), ~7–12 µs por draw a 2.925
+  draws/quadro. Para chegar perto do Fritchii, o back precisa perder ~19 ms por quadro, e o grosso está no preparo do draw.
+- **Onde, pelo perfil da base já medido (`382d5611a8-Ocarina-play.json`):** `PrepareDraw` ≈ 50% do E: `ConfigureSplitImpl`
+  da parte de textura (handles, `PushImageDescriptors`, `FillImageViews`, `VisitImageView`) ~15% e da parte de buffers
+  (`BindHostStageBuffers`, `UpdateGraphicsBuffers`, `BindHostGeometryBuffers`) ~17%; compute ~9%; clears com criação de
+  imagem ~4%.
+
+### Consequência para a ordem (proposta)
+
+1. **Parar** os itens de sincronização (C3-E3, `macro_query_reads`, `render_thread`): nenhum deles corta trabalho do back.
+   O Lote1-B1 (correção de travamento) fica.
+2. **Bloco 3 vira o item 1:** memo de bindings por draw no E (buffers: UBO/vertex/index sem refazer tradução e
+   sincronização quando registradores, mapeamentos e gerações de página não mudaram; textura: tabela de handles e
+   descritores reaproveitados). É o que a Rodada 1 já apontava (`UBO_KEEP`, `FILL_GEOM_KEEP`, `KEY_KEEP`,
+   `HANDLE_PROG_KEEP` no Fritchii); conferir na referência antes de desenhar (`AGENTS.md` 4).
+3. **Critério de pronto medível sem ambiguidade:** `back thread: busy` em ms/quadro e `us per draw` na linha do
+   relatório, mesma cena, base sem `render_thread`.
