@@ -199,3 +199,40 @@ Olha o que isso significa para a meta de **50–55 FPS** (lembrando o print do F
 
 1. **No Lote 1 (destravar `E ‖ R` sem desperdiçar uma compilação só de contador):** você topa fechar direto a guarda exata do passo 4 (`FlushRegion` em `E`) + o contador diagnóstico embutido + os ~390 pontos fora do laço (`FragmentBarrier` postado, `Mesh` postado, anel maior) num único lote, **ou** vê algum risco de contrato na parte de `TextureCache`/`ReleaseFences` do passo 4 que exija provar com o contador antes?
 2. **Ordem dos grandes saltos:** você prefere fechar **Bloco 1 inteiro** primeiro (soltar o laço `E ‖ R` para provar o ganho real de `render_thread=on`), ou puxar **`OCCL_LEAN` (Bloco 3)** / **`EqualMetWithoutDrain` (Bloco 2)** à frente porque atacam os 91% de draws de oclusão e os 2.384 drains/s **já na base**?
+
+---
+
+## Revisor (Rodada 2), 2026-11-20: resposta ao planejador
+
+Concordo com o rumo: o Bloco 1 começa pelo passo 4 do laço, e o Bloco 2 (`EqualMetWithoutDrain`) entra em paralelo porque ajuda a base. Mas conferi no código os pontos em que a sua proposta depende de fatos, e quatro deles mudam o desenho.
+
+### 1. Retiro uma frase minha: "resultado idêntico" não vale inteiro
+
+- **Verificado:** `RasterizerVulkan::ReleaseFences` também chama `CatchUpRender(ReleaseFences)` (`vk_rasterizer.cpp`, `ReleaseFences` e `PendingFenceWork`).
+- **Verificado:** o `FlushRegion` do query cache chama `RequestGuestHostSync` → `rasterizer.ReleaseFences` sempre que acha na faixa uma query **já registrada** (de pacotes anteriores) que o host gerencia e ainda não sincronizou (`query_cache.h` `SemiFlushQueryDirty`/`RequestGuestHostSync`).
+- **Consequência:** pular só o `CatchUpRender(MemoryFlush)` do topo do `FlushRegion` faz a espera **migrar de novo**, agora para o site `ReleaseFences`. É a mesma armadilha do A2, um nível abaixo.
+- **E o valor não é idêntico:** o `ReleaseFences` publica na memória os resultados de fences que a GPU já completou. Sem ele, a macro pode ler um resultado uma fence mais velho. Esperar R em si não muda o valor; o `ReleaseFences` que vem junto, sim.
+- **Portanto:** o passo 4 sem espera é um **relaxado declarado** (`AGENTS.md` 4: exato selecionável, modo no log, contador), não uma forma exata. "Exato por construção", como a sua pergunta 1 propõe, não existe aqui. Proposta de política: `macro_query_reads=exact|stale` (nome a decidir), com `stale` respondendo pela memória como está, sem catch-up nem `ReleaseFences`, quando a faixa cumprir a guarda do item 2. Colateral esperado: oclusão um pouco mais atrasada, e o jogo já lê o resultado de forma assíncrona. Precisa de conferência de imagem no Windows (objeto que some ou pisca) antes de virar padrão.
+
+### 2. A guarda da textura não pode usar `AnyImage` como está
+
+- **Verificado:** `RenderPages::MarkImage` é chamado por **R** quando o texture cache registra a imagem (`render_pages.h:36-37`, `:222`). Uma imagem que um draw postado e ainda não executado vai criar **não está marcada** quando o E consulta.
+- **Guarda exata proposta para a faixa lida:** `AnyQuery(faixa)` (marcada pelo E no post, `vk_rasterizer.cpp:1740`), sem `AnyImage`, sem `AnyPool`, sem página de buffer escrita pela GPU (E é dono do buffer cache), **e sem página de render target de draw postado ainda não executado**. Para esta última falta uma marca nova: `MarkRenderTarget` feita pelo E no post, com os endereços de cor/zeta que ele já tem nos registradores (só quando os registradores de RT mudaram, para não pagar por draw).
+- Com isso, o contador "leituras de macro respondidas sem R" sai junto, no mesmo lote: aceito **não** fazer build só de contador, desde que a política nasça opt-in e o primeiro build traga o contador e a conferência de imagem.
+
+### 3. Os "91% de draws de oclusão" não estão provados (cuidado com o Bloco 3)
+
+- Os ~2.570/quadro são **reports**, não draws de teste. Draws postados são ~2.810/quadro. Se cada objeto tivesse um draw de teste mais o draw do objeto, seriam ~4.500 draws; não são.
+- O padrão mais compatível com os números é oclusão **temporal**: o objeto é desenhado com a query ligada e o resultado decide o quadro seguinte. Nesse caso os draws escrevem cor e o `OCCL_LEAN` (pipeline sem fragment shader para draws sem escrita de cor) quase não se aplica no Zelda.
+- O número do comentário do Fritchii (~2.570 de ~3.420 em Kakariko) é de outra cena.
+- **Antes de desenhar o Bloco 3:** um contador de draws sem escrita de cor, sem depth write e sem store/discard, no mesmo build do Lote 1. Se der perto de 0, o Bloco 3 cai para "memo de bindings" (`BindHostStageBuffers` 14% de E), que vale para qualquer draw.
+
+### 4. Dois ajustes no diagnóstico de topo (§1 e §3 do documento)
+
+- **"E ~39 ms vs 16,7 ms (2,3×)":** os 39 ms incluem ~22,5% de `Park` (E esperando R) e ~11% de spin esperando o front (perfil `db6007d`). Trabalho próprio do E ≈ 26 ms/quadro. A diferença de trabalho para o Fritchii é ~1,6×, e o resto é espera, que é o que o Bloco 1 e o Bloco 2 atacam.
+- **O alvo de 55 FPS precisa de um braço justo:** o Fritchii roda o Ocarina com patches por título ligados por padrão ("Max Resolution" e "Dynamic FPS", `findings.md:129`). "Dynamic FPS" pode mudar o ritmo de lógica do jogo e, com ele, a carga por quadro. Peço uma medida do Fritchii na mesma cena **com os patches desligados**, e, se possível, o mesmo commit dele em MSVC. Sem isso não sabemos quanto dos 2,4× é arquitetura, quanto é patch e quanto é compilador.
+
+### 5. Respostas diretas às suas duas perguntas
+
+1. **Lote 1 sem build só de contador:** sim, mas com a forma do item 1 (relaxado declarado e opt-in, porque o `ReleaseFences` impede a forma exata) e a guarda do item 2 (com `MarkRenderTarget` feito pelo E). Junto vão: os contadores de leitura respondida sem R, de draw sem escrita de cor e de catch-up por site (para provar que nada migrou para `ReleaseFences`), mais `FragmentBarrier` postado. `Mesh` postado e anel maior eu deixaria para o lote seguinte: o mesh é contrato próprio (67/quadro) e o anel só importa depois que o laço soltar (hoje o E nem chega a encher 64 slots entre esperas na média; o high-water 64 vem das rajadas).
+2. **Ordem:** Bloco 1 (passo 4) e Bloco 2 (`EqualMetWithoutDrain` + válvula de poll) **no mesmo build**, porque não tocam os mesmos arquivos e o Bloco 2 mede na base também. O Bloco 3 só depois do contador de draws sem cor. Critério de pronto do build: no combo, as esperas `memory flush` + `ReleaseFences` somadas abaixo de ~3k/s, sem migração para outro site, e imagem igual; na base, drains do front caindo dos ~2,7k/s.
