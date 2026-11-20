@@ -184,6 +184,25 @@ O editor de metadados de NUP fica para uma etapa futura.
 
 **Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: o roteador liga-se a `ControllerNavigation::PadButtonChanged` por conexão automática (`main_window.cpp`, `InitializeTheme`), que vira enfileirada se o sinal vier de outra thread (verificado, leitura). Discordo de: nada que bloqueie. Notas ao revisor: (1) a leitura dos sticks do handheld mudou também para o sinal antigo (antes lia os do jogador 1 duas vezes): é correção fora dos temas, num caminho que todo usuário de controle usa; (2) `PadButton` atravessando threads precisa de tipo registrado para a conexão enfileirada (hipótese: o Qt 6 registra no `connect` por ponteiro de função); (3) a `GameList` deixou `TriggerKeyboardEvent`: com o Clássico, o controle na biblioteca precisa se comportar como antes (Windows).
 
+### Entrega 3.16 Relato: delta 3.14 e 3c-B1 (codador, 2026-11-20; `f061d5f..510a0f6`)
+
+```text
+Item: Temas Qt, delta 3.14 mais 3c-B1. Commits: `f061d5f..510a0f6` (3 commits: B1 `1e63ba2`, D1 com D3 `85fe1f3`, D2 `510a0f6`). Relato: `desenho-tecnico-ui-temas.md` 8, 3.16.
+Harnesses: `qt-library-harness`: 9 casos / 796 (100%) e 810 (150%) asserções, Qt 6.4.2 (eram 785 e 799); `theme-manifest-harness`: 141 asserções, `schema_check` 22, `path_lint` 26 arquivos e a prova própria.
+Mutações: 3 de 3 derrubadas por asserção (B1: voltar a ler só o modal, `theme.cpp:1215`; D1: tirar o retorno de `Restore` sem pacote, `:1137`; D3: `Restore` voltar a gravar a folha, `:1111`); `path_lint`: `canonical_root / std::string(rel)` em `package.cpp` cai no lint. Controle 0 de 4.
+msvc-check: `f061d5f..HEAD`: 3 arquivos, 0 verificados (faltam headers do Qt), 0 achados.
+Não compilou na nuvem: `controller_router.cpp`, `style_apply.cpp` e `style_apply.h` no MSVC; `main_window.cpp` (`UpdateUITheme`) não mudou e não tem harness.
+Só o Windows confirma: o mapeamento real de um botão no diálogo de entrada (o controle não navega nem fecha); `UpdateUITheme` sem pacote ativo (a cor de link de `AdjustLinkColor` continua); com pacote ativo, o ciclo trocar o tema do aplicativo e voltar.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (a leitura sobe a árvore de pais por botão do controle; o `Rebase` e o `Restore` só rodam na troca de tema do aplicativo).
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **B1:** `Blocked` sobe de `Target()` (menu, foco do modal ou foco da janela) até o topo; o modal entra porque `Target()` cai nele quando não há foco.
+- **D1:** `Rebase` sem pacote ainda grava paleta, fonte e folha, sem aplicar nada: sem isso um pacote escolhido depois restauraria o visual do início. O construtor passa a ler a folha do aplicativo (antes `base_sheet` começava vazia e o primeiro `ApplyUi(nullopt)` apagava a folha do arquivo, hipótese não exercida em produção).
+- **D3:** `SetBaseStyleSheet` saiu (sem chamador de produção); o harness usa `SetBase`, que grava a folha e chama `Rebase`, e depois a esvazia: com a folha do aplicativo ligada antes do primeiro tema, a paleta da raiz da biblioteca saiu da cor da camada da biblioteca (surpresa, só no fixture; não investigada).
+- **D2:** o lint vê construtor `path(x)` e `esquerda / x` (nome com root, dir, path, file ou folder); não vê `path nome(x)` nem `a / "lit" / x`.
+
 ### Entrega 3.15 Parecer do diff da 3c sobre `6bd857b` (revisor, 2026-11-19)
 
 **Veredito:** bloqueado. [B] abertos: `3c-B1`. Prévia/Cancelar/Aplicar, 150% e tradução aprovados.
