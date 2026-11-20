@@ -11,7 +11,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | Bateria `46b9b80d` + Fritchii `ONEF=0` documentada (`32.32`); desenho **`32.30` aprovado** (`32.31`, 0 `[B]`); **`BC-U1` + `BC-G1`** enfileirados ao codador (`PD2-E5-I1` pulado por `I1-D1`, será trocado por `MemoryInvalidate`) | codador → revisor → usuário | `draw-path-plan.md` 32.30–32.32; `inbox/coder.md` |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | Bateria `46b9b80d` + Fritchii `ONEF=0` documentada (`32.32`); desenho **`32.30` aprovado** (`32.31`, 0 `[B]`); **`BC-U1` + `BC-G1`** entregues no `dev` (`8174258c..2beb9d29`, relato `32.33`; `PD2-E5-I1` pulado por `I1-D1`, será trocado por `MemoryInvalidate`) | revisor → usuário | `draw-path-plan.md` 32.30–32.33; `inbox/reviewer.md` |
 | 2 | **Revisão em lote para o `main`** | Aprovados até `641d9ef2`: lote anterior, **Lote A**, **`T1/A1/A2/S1/H1`**, diff do **Lote 1** (`32.25`), diff `46b9b80d..af5076fb` e desenho **`32.30`** (`32.31`); próxima revisão: diff de `BC-U1` + `BC-G1`, depois itens V (`speed-round.md` I) | codador → revisor | `inbox/coder.md`; `draw-path-plan.md` 32.31 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; falta `gpu_list_reads=verify` limpo nos jogos com listas antes do `main` | usuário (Windows) | `gpu-produced-data-plan.md` 15.58–15.65 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
@@ -28,8 +28,8 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | implementar **`BC-U1` + `BC-G1`** (`32.30`, aprovado em `32.31`; `I1` pulado por `I1-D1`) | `inbox/coder.md`; `draw-path-plan.md` 32.30–32.32 |
-| Revisor | caixa vazia (aguarda diff de `BC-U1` + `BC-G1`) | `inbox/reviewer.md` |
+| Codador | caixa vazia | `inbox/coder.md` |
+| Revisor | diff de `BC-U1` + `BC-G1` (`8174258c..2beb9d29`) | `inbox/reviewer.md`; `draw-path-plan.md` 32.33 |
 | Usuário (Windows) | 1 rebuild após `BC-U1` + `BC-G1` (`32.30`); FE `acquire_answer=verify`; Bananza; PGO/Clang Windows; Nsight `capture_compat=on` | `windows-pending.md`; `draw-path-plan.md` 32.30–32.32 |
 
 Sem pedido nem dono: `backlog.md`.

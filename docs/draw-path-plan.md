@@ -462,6 +462,24 @@ Partidas na mesma cena (Ocarina, sacada, 1×, SMAA, ScaleForce, `force_max_clock
 - **`M1` + `B5` validados com imagem limpa:** `memory flush` `17.383/s → 103/s` (-99,4%), `E caught R up` `-79%`, `read ahead = 0`, `handle misses = 0`.
 - **Aceito `[D] PD2-E5-I1-D1`:** **pular `PD2-E5-I1`** (agora só `101/s` em `blit or copy`) e enfileirar já ao codador **`BC-U1` + `BC-G1`** (aprovados sem `[B]` em `32.31`), que atacam os `~9,6 ms/f` de diferença real do `Back` (Base e Combo). O próximo desenho ataca **`memory invalidate` (`1.940/s`, 78% do `park sleep`)** + o resto de `E`.
 
+### 32.33 Relato: Lote 2, `BC-U1` e `BC-G1` (codador, 2026-11-20; `8174258c..2beb9d29`)
+
+```text
+Item: BC-U1, BC-G1 (PD2-E5-I1 pulado, [D] PD2-E5-I1-D1). Commits: `8174258c..2beb9d29` (2 commits de código). Relato: `draw-path-plan.md` 32.33.
+Harnesses: frame-stats-harness: 446 casos / 661608 asserções, O2 + TSan + ASan/UBSan; policy-harness: 108 casos, O2 + ASan; memory-tracker-harness: 40 casos, O2 + ASan (+ TSan do espelho); back-stats-harness: 36 casos.
+Mutações: uniform-stream-reuse 22 de 22; geometry-binding-memo 13 de 13; memory-tracker (dirty_gen e soma) 8 de 8; policy usr/gbm 7 de 7; controle 0 de N.
+msvc-check: 11 arquivos, 9 checados, 2 parciais, 0 achados (sobre `691d52f1`; o commit 1 sobre `8174258c`: 10 checados, 0 achados).
+Não compilou na nuvem: buffer_cache.h (templates), vk_buffer_cache.{h,cpp}, back_thread_stats.cpp fora do harness (só sintaxe pelo msvc-check).
+Só o Windows confirma: `verify_mismatches == 0` nos dois, queda de `UpdateGraphicsBuffers`/`BindHostGraphicsUniformBuffer` e as linhas novas.
+Custo esperado: por draw no caminho de UBO rápido (um memcmp até 4 KiB) e por binding de geometria (uma chave; a soma de gerações por 4 MiB de faixa); nada com `off`.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- `BC-U1`: o reuso só entra quando as sondas de estatística que leem os bytes da cópia (`Descriptors`/`Storage` nível full) estão desligadas; elas mantêm o caminho antigo (contado como `bound directly`). `verify` compara a cópia reusada **como a GPU a lê** (`StreamUniformRef::mapped`) com os bytes do guest e liga como `off`. O caminho `IsBank` (`[D] BC-U1-D1`) ficou de fora. Um miss troca a entrada privada deslocada para o par 2-way (sem cópia).
+- `BC-G1`: `dirty_gen` vem de um contador global (`next_dirty_generation`) e sobe também quando um gerenciador do pool ganha nova região (`GetNewManager`): uma soma só cresce, nunca repete. `UpdateVertexBuffer` com `enable == 0` devolve nulo antes de traduzir. A chave do índice usa o tamanho do draw (`count + first`). Só o caminho otimizado de vértices (desktop) usa o `SyncMemo`; o de Android fica como estava.
+- Deixa (`[D] BC-G1-D1`): o ganho do `SyncMemo` depende de o gerenciador ter bits sujos fora da faixa; `sync_hits` decide.
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
