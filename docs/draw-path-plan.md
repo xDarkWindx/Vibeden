@@ -213,81 +213,6 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
-### 32.37 Parecer do desenho `32.36` (Lote 3) e do `DesenhoArgon.md` (Lotes A, B, C) sobre `698a6b51` (revisor, 2026-11-20)
-
-**Veredito:** `BC-U1-R`, `PD2-E5-G1`, `BC-S1` (A3) e `LW-2` (C3) aprovados para o codador; `PD2-E5-I2` aprovado com
-uma condição; o resto volta. [B] abertos: 6. Regra aplicada: cada item cita o teto medido que o põe no caminho crítico.
-
-**Os números do próprio desenho, convertidos para ms/quadro (25 FPS):**
-- `memory invalidate` 11,4 ms/s de `park sleep` = **0,46 ms/f**; `samples room` 3,0 ms/s = **0,12 ms/f**. Sono não é
-  `busy`: os 30,5 ms do E no combo não descem com I2 nem com S2. Os ~11,6 ms de "overhead" do `render_thread=on` não
-  estão nessas esperas; falta a repartição por span do E, combo contra base, para achá-los (pedido abaixo).
-- Lote A: `stage buffers` na base é 3,24 ms/f (32.35) + `storage bind` ~1,5 = 4,78. Teto ≤3 ms, não 5,2–6,5: a conta
-  soma a regressão do BC-U1, que o `BC-U1-R` já tira. O análogo medido (BC-G1) deu 0,37 ms/f.
-- C1: a diferença de *self time* do laço do anel (21,66% contra 12,73% do Fritchii, builds diferentes) dá teto de
-  ~2,9 ms/f, não 4,5–6.
-- C3 (`Finish` por lista escrita pela GPU): 158–179/s, 67–72 ms/s (Auditor, 4) = **~2,8 ms/f com front, E e GPU
-  parados juntos**. É o único item com espera que pára o pipeline inteiro e teto medido.
-
-**[B]**
-- **ARGON-B1 (C2, `KC-U1`):** premissa velha. O perfil citado (`dbbc07c`, 11-15) é anterior às páginas quietas
-  (`989f7dcf`, 11-16): `AccelerateInlineToMemory` já sai antes de qualquer trava quando as páginas são quietas
-  (`vk_rasterizer.cpp:3586-3596`). Não existe `CatchUpSite::InlineToMemory`: o site é `BlitCopy` (:3559), 101/s em
-  32.32. O `EXP29=6` do Fritchii não pula o upload: bit 2 é o `TickWork` sem trava (`xfritchx` `gpu.cpp:340`), bit 4
-  não guarda a lista de uploads (`kepler_compute.cpp:1491`). Sai do lote; volta só com perfil novo.
-- **ARGON-B2 (B1, `TC-M1`):** o modo `fast` padrão pula `PrepareImage` no acerto: o upload de imagem `CpuModified`, o
-  `SynchronizeAliases` e o `lru_cache.Touch` (`texture_cache.h:3375-3391`), o que dá imagem errada ou coleta de imagem
-  em uso. O `layout_generation` não existe e, se subir a cada `GpuModified`/troca de alvo como o texto pede, sobe a cada
-  draw em alvo e zera o acerto. No Fritchii o `EXP32` vem **desligado** (não está em `fritchii_switch_defaults.cpp`
-  nem em `BuiltinSwitches`; `switches.md` "Off by default"): os 41 FPS do `ONEF=0` não usam o memo. Desenho aceitável:
-  um modo só, exato, como o do `EXP32`: por imagem, sem escrita de CPU a subir nem alias; toque no LRU mantido; `verify`
-  contra o caminho completo; teto = `resolve` + `push images` (3,6 ms/f) × acerto, porque os handles continuam sendo
-  lidos. Antes, o planejador diz se cabe no `texture_bank_reuse.h` existente (`BankGeneration`).
-- **ARGON-B3 (A2, mecanismo 3):** subir `MaxBytes`/`skip size` para 16 KiB muda um padrão de todos os jogos; no
-  Fritchii o `EXP116` vem 0 (4096). E 90 × 16 KiB = 1,44 MiB também estoura o L2 que o próprio desenho dá como causa
-  da regressão. Só como experimento declarado, com A/B.
-- **ARGON-B4 (A2, mecanismo 2):** pular a leitura do guest pela soma de `dirty_gen` exige que todo caminho de escrita
-  numa página de UBO (CPU, `cb_data`, upload inline, DMA, escrita da GPU) suba a geração antes do próximo bind. O
-  desenho não lista os caminhos. Precisa de um teste por caminho; sem isso, `on` não é padrão.
-- **ARGON-B5 (C4 mudança 5, `TM-1`):** fora do caminho crítico. As partidas medidas usam `force_max_clock=false`
-  (32.32, 32.35), e a única medida existente vai contra: desligar `force_max_clock` deu 24 contra 27 FPS (`findings.md`,
-  `settings-audit.md` 2). Um `sleep` de 2 ms pode baixar o relógio da GPU. Sai do lote, ou entra como chave com A/B.
-- **32.36-B1 (`PD2-E5-S2`):** o modelo deixa de contar dois selos que um report causa fora do rollover: o report que
-  cruza a região de outro do tail (7.5-B8, `vk_query_cache.cpp:328`, contador `sample_packets_overlap`) e o selo da
-  sincronização de um tail com report (`PresyncWrites`). Cobrar um pacote por report é hoje o limite superior que
-  garante `samples drains in a posted packet == 0`. Um modelo correto: um pacote por tail com report, mais um por report
-  que cruza uma região do tail aberto, mais o rollover. Com teto de 0,12 ms/f, pode ficar para depois.
-
-**Condição (`PD2-E5-I2`):** sob `render_thread_on`, `OnCacheInvalidation` não alcança o R (`CatchUpRenderUnlessGuarded`,
-`vk_rasterizer.cpp:1444`), e quem chama é `GPU::Impl` (`gpu.cpp:434`), não um `OnCacheInvalidationBatch` (que não
-existe). O alcance sai da entrada e vai para depois de `cached_writes.empty()` e antes do laço de :434, por um método
-do rasterizador. O teto (≤0,46 ms/f) depende de quantas das 1.920/s vêm de `InvalidateGPUCache` vazio: o contador
-`invalidate_empty` já existe; lê-lo no `112520`.
-
-**[D]**
-- **ARGON-D1 (A1):** com `BC-U1-R` o reuso fica `off`; o ganho máximo do conserto é a fração de acerto (7,5–14,8%) do
-  custo das cópias rápidas. Deixa. A premissa do `Copy` com `std::array<u8,4096>` embutido é falsa: `Copy::data` é um
-  ponteiro para a arena (`uniform_stream_reuse.h:78`), e o `swap` move ~48 bytes. A 2-way de 2,46 MiB e a leitura
-  antes do bypass (`buffer_cache.h:1440-1446`) são verdadeiras.
-- **ARGON-D2 (C1):** o `known_plain` do compute é uma lista de registradores escrita à mão. Precisa sair da tabela do
-  motor (`execution_mask` + métodos tratados no nativo), com um teste que falha se um método com efeito ficar fora.
-  Com o teto de ~2,9 ms/f, vem depois de C3 e B1.
-- **ARGON-D3 (C3):** é o `LW-2` (`performance-roadmap.md` 5; `gpu-produced-data-plan.md` 15.48 item 2). Use esse
-  rótulo e o desenho que já existe, não `LW-C1`.
-- **ARGON-D4 (forma):** `DesenhoArgon.md` e `AnáliseArgon.md` estão na raiz, fora dos índices, com links
-  `file:///home/antigravity/...` que não abrem aqui. O que for aprovado entra como seção deste doc e as conclusões
-  medidas como linhas em `findings.md` (AGENTS.md 10).
-
-**Ordem sugerida ao planejador (pelo teto):** `BC-U1-R` → `LW-2` (~2,8 ms/f, pára tudo) → `PD2-E5-G1` → B1 exato (≤3,6
-× acerto) → `BC-S1` (~0,6) → C1 (≤2,9). Soma otimista ~10 ms no E: de 32,6 para ~22–23 ms, ~35–40 FPS sem o R. Os 42–52
-do desenho dependem de o R sobrepor de fato, o que nenhuma medida mostrou ainda.
-
-**Pedido ao Windows (sem build novo):** do log `20261120-112520` (combo) e `112720` (base): os spans do E lado a lado,
-e as linhas `invalidate empty`, `sample packets overlap/reports full` e `Finish` em `Back thread waits`.
-
-**Rodou:** leitura do `DesenhoArgon.md` inteiro, de 32.36 e do código citado (Vibeden `698a6b51`; Fritchii `dbd3d091`).
-**Não rodou:** harness, mutantes, `msvc-check` (só desenho); Windows.
-
 ### 32.39 Parecer do fechamento `32.38` sobre `2b32b920` (revisor, 2026-11-20)
 
 **Veredito:** `PD2-E5-G1` e `BC-S1` seguem como estão. `BC-U1-R` segue **só como reversão do padrão**. `PD2-E5-I2` segue
@@ -492,6 +417,45 @@ o lote de 4 segue. O `LW-2` fecha as quatro lacunas de `LW-2-B1`, mas abre dois 
   tick.
 
 **Rodou:** leitura de 32.40 e do código citado (`cbf8f5bf`). **Não rodou:** nada além disso.
+
+### 32.42 Delta do desenho próprio de `LW-2`: fechamento de `LW2-B1`, `LW2-B2`, `LW2-D1` e `LW2-D2` (planejador, 2026-11-20; sobre `7e0e5d8e`; para revisão em `docs/inbox/reviewer.md`)
+
+Delta estrito sobre `32.40` parte 2 após o parecer `32.41` (que fechou `LW-2-B1` itens 1–4). Fecha os dois `[B]` abertos e incorpora as duas `[D]`, sem alterar o Lote 3 em `docs/inbox/coder.md`.
+
+- **Fecha `LW2-B1` (ponto único de mutação de conteúdo de buffer sobre páginas de lista):**
+  - **Núcleo puro testável sem Vulkan:** `src/video_core/buffer_cache/list_page_copies.h` mantém a tabela `page_addr → Entry{writes, copy_writes, copy_tick, covered_words, complete, stale, staging}`, a lista `pending_pages` e `retired` (`std::vector<std::pair<u64, StagingHandle>>`), com operações `NoteMutation(addr, size, MutationKind)`, `RecordCopy(...)`, `CanUseCopy(page, gpu_words)` e `CollectRetireable(is_free)`.
+  - **Ponto único em `BufferCache<P>`:** `NoteListPageBufferMutation(DAddr device_addr, u64 size, ListPageMutationKind kind)`, com saída rápida `if (!gpu_written_lists || !gpu_written_registry.MeetsListPages(device_addr, size)) return;` (bitset por página, sem lock nem alocação fora de páginas de lista).
+  - **Cobertura completa de todos os caminhos que alteram conteúdo de buffer (verificado em `src/video_core/buffer_cache/buffer_cache.h`):**
+    1. **`ProducerCopy`** (sobe `writes` e enfileira a página em `pending_pages` para `RecordListedPageCopies`): **apenas** em `MarkWrittenBuffer` (`buffer_cache.h:2387`) durante `RasterizerVulkan::DispatchCompute` (`vk_rasterizer.cpp:2535`, com `R` já parada por `CatchUpRender(DispatchCompute)` na linha `:2536`) e em `DMACopy` (`buffer_cache.h:342`) sobre **toda a faixa destino `(*cpu_dest_address, amount)`** (não apenas `tmp_intervals`, pois `CopyBuffer` `:401` sobrescreve o destino inteiro mesmo quando a origem é CPU) durante `AccelerateDMA::BufferCopy` (`vk_rasterizer.cpp:3769`).
+    2. **`Invalidate`** (sobe `writes` e marca `stale = true`, recusando qualquer cópia anterior até novo `RecordListedPageCopies`): em **todos** os demais escritores de buffer:
+       - `MarkWrittenBuffer` (`buffer_cache.h:2387`) com `collect_list_copies == false` (draws, transform feedback `:1715`, `ObtainCPUBuffer(MarkAsWritten)` `:472`, `DmaBufferImageCopy` download `vk_rasterizer.cpp:3792`);
+       - `DMACopy` (`buffer_cache.h:342`) com `collect_list_copies == false`;
+       - `DMAClear` (`buffer_cache.h:418`, quando `dest_dirty`);
+       - `InlineMemoryImplementation` (`buffer_cache.h:3016`, único chamador de `UploadFlow::RunInlineMemory`, cobrindo `InlineMemory` `:2998` e o caminho inline de `CachedWriteMemory` `:244`);
+       - `UploadMemory` (`buffer_cache.h:2877`, para cada `copy` em `copies` sobre `buffer.CpuAddr() + copy.dst_offset, copy.size`, cobrindo `MappedUploadMemory` e `ImmediateUploadMemory`);
+       - `ObtainCPUBuffer` com `ObtainBufferOperation::DiscardWrite` (`buffer_cache.h:474`);
+       - `WriteMemory` (`buffer_cache.h:202`) / `NoteCpuWriteApplied` (`buffer_cache.h:2429`);
+       - `DeleteBuffer` / `Clear` (aposenta stagings pendentes da página e marca `stale = true` / limpa tabela).
+  - **Submissão fora do lock (`PD2-E4-B2`):** em `DispatchCompute` e `AccelerateDMA::BufferCopy`, `RecordListedPageCopies()` roda sob `buffer_cache.mutex` (após `FlushStorageWrites()` no compute e após `DMACopy` no DMA) e retorna `bool needs_flush`; **`scheduler.Flush()` roda imediatamente após soltar `buffer_cache.mutex`** (fora de `CacheLockMark`, garantindo `e_wait_holding_lock == 0`).
+  - **Backend trait:** condicionado a `if constexpr (USE_MEMORY_MAPS && !IS_OPENGL)` para preservar a instanciação de `BufferCache<P>` no OpenGL.
+
+- **Fecha `LW2-B2` (visibilidade após `cut_target` — saída (a) exata, recomendada em `32.41`):**
+  - **Mantém `split.Drain(BackStats::DrainGpuWrittenList)` em `DmaPusher::ProcessGpuWrittenEntry` (`dma_pusher.cpp:510`).** Com `E` drenada e `R` parada (`CatchUpRender(MemoryFlush)` em `vk_rasterizer.cpp:2791,2826`), todo escritor enviado antes da entrada (compute, DMA, draw, inline, clear, upload, CPU) já executou em ordem exata, `RegisterGpuWrittenListPages` + `gpu.InvalidateGPUCache()` rodam exatamente como hoje, não há corrida com `stale` nem relaxamento implícito, e **não se introduz `list_copy_mutex` nem `LastListProducerPosition` neste passo (a)**.
+  - **Troca apenas `DownloadMemory` + `runtime.Finish()` dentro de `SnapshotGpuWrittenLists` (`buffer_cache.h:2510`) e `ReadGpuWrittenList` (`buffer_cache.h:2489`, quando `allow_producer_copies == true`):**
+    1. Para cada página de lista que intersecta `gpu_modified_ranges`, verifica `list_page_copies.CanUseCopy(page, gpu_words)` (`complete && !stale && copy_writes == writes`) e coleta os `copy_tick` distintos das páginas elegíveis; as demais ficam marcadas para o fallback exato (`DownloadMemory`).
+    2. Para cada `copy_tick` coletado, chama `runtime.WaitSubmittedListCopyTick(tick)` (em `vk_buffer_cache.cpp`, ao lado de `Wait`: confere `tick < scheduler.MasterSemaphore().CurrentTick()`, logando erro via `LogBudget` + saúde e retornando `false` para fallback se violar; caso contrário chama `scheduler.MasterSemaphore().Wait(tick)` sob `WaitOriginScope{BufferCache}` — **zero `scheduler.Wait`, zero `scheduler.Flush`, zero `runtime.Finish()`**).
+    3. Para cada página servida por cópia, chama `runtime.InvalidateStaging(entry.staging)` (`CL-B4`: `vkInvalidateMappedMemoryRanges` se não-coerente, no-op se coerente) e o lambda `read_bytes` passado a `snapshot.Build` / `GpuWrittenList::Compose` lê diretamente de `entry.staging.mapped_span` **sem chamar `DownloadMemory` e sem alterar `gpu_modified_ranges`** (leituras de CPU futuras via `FlushRegion` continuam exatas). As páginas em fallback usam `DownloadMemory` + `device_memory.ReadBlockUnsafe` como hoje.
+    4. **`gpu_list_reads=verify`:** no ramo de conferência (`ReadGpuWrittenList` quando `verify == true`), passa `allow_producer_copies = false`, provando palavra por palavra a composição via cópias do produtor contra o download exato (`DownloadMemory` + `Finish()`).
+  - **Passo (b) (espera parcial sem `split.Drain()`):** adiado até (a) ser medida no Windows; só abre se (a) deixar sobra relevante de espera em `E`, como política declarada com regra explícita cobrindo todo escritor após `cut_target`.
+
+- **Decisão das deixas (`LW2-D1`, `LW2-D2`):**
+  - **`LW2-D1` (aceita):** adicionar em `BackStats::shared.gpu_lists` (`src/video_core/back_thread_stats.h`) os contadores `copy_flushes`, `copy_pages`, `copy_hits`, `copy_fallbacks_stale`, `copy_fallbacks_new`, `copy_fallbacks_incomplete` e `copy_wait_ticks`, impressos na linha de `GpuWrittenLists` (só quando `BackStats::Enabled()`).
+  - **`LW2-D2` (aceita, critério de pronto no Windows):** no Ocarina (sacada), conferir `gpu_list_reads=verify` com 0 mismatches; medir quanto dos 67–72 ms/s de `Finish()` virou `copy_wait_ms` (`WaitSubmittedListCopyTick`), qual a economia líquida em ms/quadro e a taxa de `copy_flushes/s` (`pages/flush`).
+
+- **Testes + mutantes (`tools/gpu-written-lists-harness`, `src/tests/video_core/gpu_written_list.cpp`):**
+  - **Um teste por caminho de mutação (`LW2-B1`)** sobre `list_page_copies.h`: `ProducerCopy` (compute + DMA incluindo página em 2 buffers), `Invalidate` por draw (`MarkWrittenBuffer` fora de compute), `DMAClear`, `InlineMemory`, `UploadMemory`, `DiscardWrite`, `WriteMemory`/CPU e `DeleteBuffer`/`Clear`.
+  - Testes de `CanUseCopy` (`complete`, `!stale`, `copy_writes == writes`, cobertura parcial de `gpu_words`), `InvalidateStaging` no ramo não-coerente, guarda `tick >= CurrentTick()`, e aposentadoria em `retired` só quando `IsFree(old_tick)`.
+  - Mutantes cobrindo cada caminho e guarda (0 sobreviventes).
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
