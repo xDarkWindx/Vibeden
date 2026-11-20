@@ -3295,3 +3295,88 @@ Três itens independentes (1 commit compilável por item; desenho vai ao revisor
      - `SlowCatchUp` (ou `!render_thread_on`): executa `CatchUpRender(CatchUpSite::Query)`, `gpu_memory->FlushCaching()`, `const bool active = query_cache.AccelerateHostConditionalRendering();`, atualiza `hcr_may_be_active = active || is_unknown_mode` (conservador para modo desconhecido) e retorna `active`.
   4. **Verificação na nuvem:** testes em `src/tests/video_core/render_view.cpp` (O2, ASan+UBSan, TSan) e mutantes em `tools/frame-stats-harness/render-view-mutants.py` cobrindo todas as combinações de `ClassifyAcr` (inclusive modo desconhecido → `SlowCatchUp`) e `PendingRemovalPlan` (0 sobreviventes); `sh tools/msvc-check/run.sh <base>` com 0 achados; Windows A/B sem stats (C-00) e com stats (confirmando `third thread = 0` e distribuição de ACR por modo).
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.16 Desenho: `PD2-E5-S1` (stream buffer sem lock para E) e `PD2-E5-H1` (`HandleCapture` sem zero-init + zero cópia dupla em R) (planejador, 2026-11-19; classe: contrato)
+
+Baseado no perfil `db6007dc4f-Ocarina.json` (32.10, itens 4 e 5 da ordem): dois commits compiláveis, independentes, sem chave nem política nova, sem `if` por jogo. **Não** inclui mudança de nível de sonda em `NoteHandleTableBytes` (fica para higiene separada se preciso).
+
+#### 1. `PD2-E5-S1` — Stream buffer sem `guard.Lock()` para E sob `render_thread=on`
+
+- **Problema (medido):** `StagingBufferPool::Request` (`vk_staging_buffer_pool.cpp:106-114`) toma `guard.Lock()` em toda chamada quando `staging_pool.Share()` foi chamado (`vk_rasterizer.cpp:642`), inclusive no caminho quente de UBOs de E (`vk_buffer_cache.h:184`, `vk_buffer_cache.cpp:636`). No perfil `db6007d`, `_Mtx_unlock` / `RtlReleaseSRWLockExclusive` desse lock custa **5,58% de `GPUBack`**.
+- **Invariante de propriedade (verificado em `vk_staging_buffer_pool.cpp`):** os 7 campos do stream buffer (`stream_buffer`, `stream_buffer_address`, `stream_pointer`, `iterator`, `used_iterator`, `free_iterator`, `sync_ticks`) são **disjuntos** das 3 caches (`device_local_cache`, `upload_cache`, `download_cache`, `current_delete_level`, `unique_ids`). Nenhum outro método (`FreeDeferred`, `TickFrame`, `ReleaseIdleBuffers`, `GetStagingBuffer`, `TryGetReservedBuffer`, `CreateStagingBuffer`, `ReleaseCache`) toca no stream buffer; `StreamBuf()` (`vk_staging_buffer_pool.h:61`, usado em `vk_buffer_cache.cpp:918`) lê `*stream_buffer`, imutável após o construtor.
+- **Contrato de thread (dono único do stream buffer):**
+  - Sob `render_thread=off|lent|verify` (`!guard.Shared()`): comportamento idêntico ao atual (zero lock).
+  - Sob `render_thread=on` (`guard.Shared()`): o stream buffer tem **dono único: a thread E corrente**, identificada por `Channel::OnLender()` (`lender.load(acquire) == Detail::ThreadToken()`, leitura de `thread_local` + linha read-mostly, sem lock nem RMW).
+  - **Por que `OnLender()` e não `!OnRender()`:** R nunca é `OnLender()` (mesmo em pacote emprestado, `LentIdentity` não transfere `ThreadToken`, `render_thread.h:206`); uma 3ª thread inesperada (ou E antes do primeiro `AdoptLender()`) também não é `OnLender()` e cai com segurança no caminho travado. Trocas de thread de E (`TakeDrawThread` / início do back) já ordenam o hand-over via `AdoptLender()` (`release` → `acquire`, `render_thread.h:277`).
+  - `AreRegionsActive` (`vk_staging_buffer_pool.cpp:249`) lê `sync_ticks` (só E) e `scheduler.IsFree` (atômico via `capped_ticks` / `master_semaphore`); `scheduler.CurrentTick()` nunca dependeu de `guard`.
+- **Forma exata:**
+  1. Em `src/video_core/render_thread.h`:
+     - `enum class StagingRoute : std::uint8_t { StreamNoLock, CacheLocked };`
+     - `[[nodiscard]] constexpr StagingRoute RouteStagingRequest(bool shared, bool on_stream_owner, bool deferred, bool is_upload, std::size_t size, std::size_t region_size) noexcept`: retorna `StreamNoLock` sse `!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)`; senão `CacheLocked`.
+     - Em `SharedGuard`: manter `Share()` (conservador: `is_stream_owner = nullptr`, trata todo chamador como não-dono) e adicionar `Share(bool (*on_owner)(const void*) noexcept, const void* context) noexcept` e `[[nodiscard]] bool OnStreamOwner() const noexcept` (`!shared || (is_stream_owner != nullptr && is_stream_owner(owner_context))`).
+  2. Em `src/video_core/renderer_vulkan/vk_staging_buffer_pool.{h,cpp}`:
+     - `Share(bool (*on_owner)(const void*) noexcept = nullptr, const void* context = nullptr) noexcept` repassa para `guard.Share(...)`.
+     - Trocar `GetStreamBuffer(size_t size)` por `std::optional<StagingBufferRef> TryGetStreamBuffer(size_t size)`: nos dois pontos em que `AreRegionsActive` é verdadeiro (`:215` e `:232`), retorna `std::nullopt` (preservando exatamente a atualização de iteradores/wrap-around) em vez de chamar `GetStagingBuffer` lá dentro.
+     - Em `Request(size, usage, deferred)`: chama `DRAW_SIDE_BACK_ONLY` e `DrawSides::PoolUse()`; se `RouteStagingRequest(guard.Shared(), guard.OnStreamOwner(), deferred, usage == MemoryUsage::Upload, size, region_size) == StagingRoute::StreamNoLock` e `TryGetStreamBuffer(size)` retornar valor, retorna **sem pegar `guard.Lock()`**. Caso contrário (R, 3ª thread, fallback de `TryGetStreamBuffer`, `deferred`, `size > region_size` ou `usage != Upload`), toma `const auto shared_lock = guard.Lock();` em um único ponto e retorna `GetStagingBuffer(size, usage, deferred)`.
+     - `FreeDeferred`, `TickFrame` e `ReleaseIdleBuffers` mantêm `guard.Lock()` incondicionalmente.
+  3. Em `src/video_core/renderer_vulkan/vk_rasterizer.cpp:642`: passar o predicado `OnLender()` de `render_thread.get()` para `staging_pool.Share(...)`.
+- **Testes e mutantes (`src/tests/video_core/render_thread.cpp`, `tools/frame-stats-harness`):**
+  - Casos puros cobrindo as 6 entradas de `RouteStagingRequest` e `SharedGuard::OnStreamOwner()` (inclusive `Share()` sem predicado = conservador).
+  - Teste concorrente sob **TSan**: `Channel<>` real com `AdoptLender()`, E martelando `StreamNoLock` (escrevendo estado plano do stream) + fallback periódico em `CacheLocked` sob `guard.Lock()`, concorrentemente com R e uma 3ª thread martelando `CacheLocked` sob `guard.Lock()`. Mutantes no novo trecho de `render_thread.h`.
+
+#### 2. `PD2-E5-H1` — `HandleCapture` em arena sem zero-init (E) + zero cópia dupla (R)
+
+- **Problema (medido):** no perfil `db6007d`, `GraphicsPipeline::CaptureHandles` custa **4,5% de `GPUBack`** (com `std::vector::resize` / `memset` em **1,25%**, porque `AddBlock` chama `block.bytes.clear()` em `render_view.h:639` e `CaptureHandles` chama `block.bytes.resize(span)` em `vk_graphics_pipeline.cpp:678, 720` imediatamente antes de sobrescrever todos os bytes). Em R, `buffer_texture_bytes.assign(captured->bytes.begin(), captured->bytes.end())` (`vk_graphics_pipeline.cpp:2029`) custa **1,28% de `GPURender`** (mesma cópia em `cbuf_handles`, `:2368`).
+- **Por que não pular `ReadBlockUnsafe` via `map_generation`:** escritas da CPU do guest em páginas limpas (não GPU-modified) não avançam `CommandMapGeneration()` nem tocam o `buffer_cache`; pular `ReadBlockUnsafe` sem rastreio de escrita da CPU perderia atualizações de handles feitas pela CPU. Este item corta os custos medidos sem relaxar coerência.
+- **Forma exata:**
+  1. Em `src/video_core/render_view.h`:
+     - `BlockCapture` troca `std::vector<std::uint8_t> bytes` por `std::size_t offset{}; std::size_t size{};`.
+     - `HandleCapture` (não-copiável, movível; verificado que nenhum chamador o copia) mantém `std::unique_ptr<std::uint8_t[]> arena;` + `std::size_t arena_capacity{};` + `std::size_t arena_used{};`.
+     - `Clear()` zera `arena_used = 0` (mantém `arena` e `arena_capacity`: zero alocação e zero `memset` em regime).
+     - `AllocateBlockBytes(BlockCapture& block, std::size_t size) -> std::span<std::uint8_t>`: se `size == 0`, grava `{arena_used, 0}` e retorna `{}`. Se `arena_used + size > arena_capacity`, cresce geometricamente (`std::max(arena_used + size, arena_capacity * 2)`, checando overflow) com `std::make_unique_for_overwrite<std::uint8_t[]>(new_cap)` (C++20, sem zero-init) e preserva `[0, arena_used)` com `std::memcpy` quando `arena_used > 0` (para não perder blocos anteriores do mesmo draw). Grava `block.offset = arena_used; block.size = size; arena_used += size;` e retorna o span gravável. **Contrato (`H1-D1`):** o span devolvido é invalidado pela próxima chamada a `AllocateBlockBytes` (a arena pode crescer e realocar); o chamador deve preencher o bloco antes de alocar o próximo e nunca guardar spans entre chamadas.
+     - `BlockBytes(const BlockCapture& block) const noexcept -> std::span<const std::uint8_t>`: retorna `{arena.get() + block.offset, block.size}` (ou `{}` se `block.size == 0`).
+     - `CompareBlock` recebe `const HandleCapture& capture, const BlockCapture* captured, std::uint64_t base, std::uint64_t past_bound_bytes, std::span<const std::uint8_t> bytes` (compara `capture.BlockBytes(*captured)` com `bytes`).
+  2. Em `src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp`:
+     - **Em `CaptureHandles` (`:677-688`, `:718-722`):** usa `capture.AllocateBlockBytes(block, ...)` e escreve direto no span devolvido. Verificado: `CbufArrayRead::ReadBlock` (`cbuf_array_read.h:37-44`) zera explicitamente a cauda past-bound (`std::memset`), e `memory.ReadBlockUnsafe(base, dst.data(), span)` preenche todos os `span` bytes — nenhum byte não-inicializado é lido. `CaptureCleanRange` (`PD2-E4e-B1`) permanece intacto; falha chama `refuse()` → `capture.Clear()`.
+     - **Em `ConfigureSplitImpl` (`:1899-1912`, `:2020-2144`):** introduzir `std::span<const u8> buffer_texture_view{}`. Quando `reading_capture`: `buffer_texture_view = active.capture->BlockBytes(*captured);` (elimina `buffer_texture_bytes.assign(...)`). Quando `!reading_capture`: lê em `buffer_texture_bytes` e aponta `buffer_texture_view = buffer_texture_bytes`. `read_buffer_texture_word`, `NoteHandleTableBytes`, a checagem de hit (`std::ranges::equal(cached->bytes, buffer_texture_view)`), `decoded.cacheable` e o miss (`decoded.bytes.assign(buffer_texture_view.begin(), buffer_texture_view.end())`) leem de `buffer_texture_view`.
+     - **Em `cbuf_handles` (`:2360-2455`):** mesma troca por `std::span<const u8> cbuf_words_view{}` (elimina `cbuf_words.assign(...)` quando `reading_capture && captured != nullptr`).
+     - **Tempo de vida:** `active.capture` pertence exclusivamente a R durante todo `ConfigureSplitImpl` (até avançar `played`); `buffer_texture_view` e `cbuf_words_view` nunca escapam da função (no miss de `BufferTextureHandles`, os bytes são copiados para `decoded.bytes`).
+- **Testes e mutantes (`src/tests/video_core/render_view.cpp`, `tools/frame-stats-harness`):**
+  - Cobrir `HandleCapture` com: múltiplos blocos no mesmo draw forçando crescimento da arena no 2º bloco (verificando que os bytes do 1º bloco ficam intactos!), bloco de tamanho 0, `Clear()` + reuso sem realocar (mesmo ponteiro `arena.get()` quando cabe), `CompareBlock` (miss, hit, bytes diferentes, tamanho diferente, base/past_bound diferentes), e `Seal()`/`FindBlock()`. Rodar O2, ASan+UBSan, TSan + mutantes em `render-view-mutants.py`.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.17 Parecer do diff de `PD2-E5-T1/A1/A2` (`10e9c77`) e do desenho `32.16` (`S1`, `H1`) sobre `1629a8f8` (revisor, 2026-11-19)
+
+**Veredito:** aprovado nas duas partes. [B] abertos: nenhum. `S1` e `H1` podem ir ao codador.
+
+- **[D] T1-D5:** `GetFramebufferId` drena também quando acha a chave no mapa; com remoção pendente, isso realiza um
+  clear adiado que o draw seguinte poderia ter juntado ao seu render pass. Só depois de um `UnmapMemory` com framebuffer
+  atingido; custo de imagem nenhum. Alternativa: drenar só no ramo `is_new`, antes do `insert` (o que 32.11 pedia).
+- **[D] T1-D6 (conferido, sem defeito):** no encerramento o scheduler pode guardar `deferred_clear` apontando para um
+  framebuffer adiado; o `scheduler.Finish()` do destrutor do rasterizador o realiza com o texture cache ainda vivo
+  (`vk_rasterizer.cpp` `~RasterizerVulkan`), e o scheduler não grava mais nada depois. Se essa ordem mudar, o dreno tem de
+  entrar antes do `Finish`.
+- **[D] S1-D1:** o desenho muda o caminho de R sem dizer: hoje os uploads pequenos de textura de R
+  (`TextureCacheRuntime::UploadStagingBuffer`, `vk_texture_cache.cpp:1034`, chamado em `RefreshContents` no `ClearOn` de R)
+  usam o stream buffer; com `RouteStagingRequest`, R vai sempre a `GetStagingBuffer` (buffers dedicados por nível).
+  É correto, mas R está no caminho crítico (32.10). Alternativa: o relato conta os pedidos de R que caem no cache por
+  janela, e a rodada do Windows mede R busy contra `10e9c77`.
+- **[D] S1-D2:** o perfil não separa contenção de custo fixo do `std::mutex` do `msvcp140`; o ganho dos 5,58% vale
+  nos dois casos para E, mas R passa a pegar o lock em todo upload. Medir, não presumir.
+- **[D] H1-D1:** o span de `AllocateBlockBytes` não sobrevive à próxima chamada (a arena pode crescer e mudar de
+  endereço). O desenho deve dizer isso no contrato e o teste de crescimento deve mostrar que `CaptureHandles` não guarda
+  span de um bloco anterior (hoje cada bloco é escrito antes de alocar o próximo: conferir no diff).
+- **Fora do diff:** nada.
+
+Conferido (parte 1): só `UnmapMemory` passa `Defer`; `TickFrame` drena antes do coletor e dos anéis; `RemoveFramebuffers`
+com `Flush` drena antes do próprio flush; `ClassifyAcr`/`HcrMayBeActiveAfterSlow` seguem 32.11 e 32.12 A2-D1; o pacote
+`EndConditionalRendering` não toca `samples_budget`. Conferido (parte 2): os campos do stream são disjuntos das três caches
+em `vk_staging_buffer_pool.cpp`; `IsFree` sem lock passa por `capped_ticks`, já compartilhado por E e R; o caminho de
+fallback de `GetStreamBuffer` vira `nullopt` sem mudar a atualização dos iteradores. **Rodou:** leitura do diff e do
+desenho. **Não rodou:** harness, mutantes e `msvc-check` (relatados em 32.15 com contagem, sem divergência com o diff);
+Windows.
+

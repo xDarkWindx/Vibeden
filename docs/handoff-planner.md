@@ -3,21 +3,21 @@
 Atualizado: 2026-11-19 · `dev` no commit deste handoff · todas as frentes fora de UI (UI `ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
-- Em curso: `PD2-E5-S1` (`66cbd7a`) e `PD2-E5-H1` (`127f916`) entregues pelo codador (`32.18`, 420 casos O2/ASan+UBSan, TSan limpo, 12/12 mutantes mortos, `msvc-check` 0 achados) e já na caixa do revisor (`inbox/reviewer.md`).
-- Próximo passo: rodada Windows do pacote acumulado (**Lote A + T1 + A1 + A2 + S1 + H1**) sem stats (base e combo) + 1 partida com stats (ACR por modo + `R busy` vs `db6007d`), e revisão do diff de `S1`/`H1` pelo revisor; depois decidir item 6 (anel 128/256) e próximo corte pelo novo perfil.
+- Em curso: `PD2-E5-S1` e `H1` aprovados (`32.19`); acordo `ConversaDefinitiva.md` fechado e desenho técnico do **Lote 1** (`draw-path-plan.md` 32.20: `PD2-E5-M1` `macro_query_reads=exact|stale` + `MarkRenderTarget`, `PD2-E5-B5` `FragmentBarrier` postado, `C3-E1` `acquire_answer=noted` para `AcquireEqual`, `PD2-E5-D1` tempo dormido por site + contador `OCCL_LEAN`) enfileirado em `docs/inbox/reviewer.md`.
+- Próximo passo: receber parecer de `32.20` do revisor, liberar o Lote 1 inteiro ao codador (4 commits), e só então pedir 1 build Windows medindo o Lote 1 completo (base + combo + diagnósticos que decidem o Bloco 3).
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `draw-path-plan.md` 32.16–32.18: desenho aprovado, parecer e relato de entrega de `S1` e `H1`.
-- `inbox/reviewer.md`: pedido aberto do diff de `PD2-E5-S1` e `PD2-E5-H1`.
-- `windows-pending.md`: Lote A + T1/A1/A2/S1/H1 no MSVC, C-00 sem stats no Zelda, A/Bs de `pin`/`inline`, FE/Bananza e Nsight `capture_compat=on`.
+- `draw-path-plan.md` 32.20: desenho fechado do Lote 1.
+- `ConversaDefinitiva.md`: linha do tempo medida de E (`382d561`), acordo completo e critério de pronto do Lote 1.
+- `inbox/reviewer.md`: pedido de revisão de desenho do Lote 1 (`32.20`).
 
 ## 3. Aguardando validação
-`windows-pending.md`: Lote A + T1/A1/A2/S1/H1 no MSVC; Zelda C-00 sem stats (base e combo) + 1 partida com stats (ACR + `R busy`) + A/Bs isolados de `pin` e `inline`; FE `acquire_answer=verify`; Bananza; PGO MSVC; Nsight (`vibeden-cli.exe` + `EDEN_POLICY=capture_compat=on`).
+`windows-pending.md`: Fritchii v6.2 sem patches de título (referência de teto); build do Lote 1 assim que entregue; FE `acquire_answer=verify`; Bananza; PGO MSVC; Nsight (`vibeden-cli.exe` + `EDEN_POLICY=capture_compat=on`).
 
 ## 4. Passagens em aberto
-- Para codador: caixa vazia (`inbox/coder.md`).
-- Para revisor: diff de `PD2-E5-S1` (`66cbd7a`) e `PD2-E5-H1` (`127f916`) · `inbox/reviewer.md`.
+- Para codador: caixa vazia (`inbox/coder.md`; aguarda aprovação de `32.20`).
+- Para revisor: desenho `32.20` do Lote 1 (`M1`, `B5`, `C3-E1`, `D1`) · `inbox/reviewer.md`.
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`, `tools/qt-library-harness/`).

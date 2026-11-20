@@ -286,85 +286,6 @@ Cinco partidas no mesmo build (`71204fc`, Zelda na sacada, `EDEN_BACK_THREAD_STA
   - **Retirada:** projeção 28–32 FPS; cortar 25% do E inteiro no caminho crítico dá ~25,6 FPS. As esperas não somam: ACR ~2,7 µs por catch-up, `FragmentBarrier` ~15 µs, budget ~22 µs, mesh ~21 µs; com 31,6k catch-ups/s em 165k pacotes/s, tirar um ponto move a espera para o próximo (hipótese). Os 2.604 drains/s do front também expõem o atraso de R.
   - **Fora da conta (medido no perfil):** R está no caminho crítico (~16 ms/quadro): decodificar tabelas 3,3%, `CompactTextureTable::Build` 2,6%, `PushImageDescriptors` 4,8%, cópia dos bytes capturados 1,28% (dupla com `CaptureHandles`), `CounterReportAt` com heap ~1,3%. Sonda: `NoteHandleTableBytes` 1,85% de R só com stats. ACR (`query_cache.h` `AccelerateHostConditionalRendering`) só precisa do cache nos modos condicionais; `True`/`False` ou override ≠ `UseRenderEnable` dispensam catch-up (falta contador por modo). O combo mistura três chaves: os −1,8 FPS não são só do `render_thread`.
 
-### 32.16 Desenho: `PD2-E5-S1` (stream buffer sem lock para E) e `PD2-E5-H1` (`HandleCapture` sem zero-init + zero cópia dupla em R) (planejador, 2026-11-19; classe: contrato)
-
-Baseado no perfil `db6007dc4f-Ocarina.json` (32.10, itens 4 e 5 da ordem): dois commits compiláveis, independentes, sem chave nem política nova, sem `if` por jogo. **Não** inclui mudança de nível de sonda em `NoteHandleTableBytes` (fica para higiene separada se preciso).
-
-#### 1. `PD2-E5-S1` — Stream buffer sem `guard.Lock()` para E sob `render_thread=on`
-
-- **Problema (medido):** `StagingBufferPool::Request` (`vk_staging_buffer_pool.cpp:106-114`) toma `guard.Lock()` em toda chamada quando `staging_pool.Share()` foi chamado (`vk_rasterizer.cpp:642`), inclusive no caminho quente de UBOs de E (`vk_buffer_cache.h:184`, `vk_buffer_cache.cpp:636`). No perfil `db6007d`, `_Mtx_unlock` / `RtlReleaseSRWLockExclusive` desse lock custa **5,58% de `GPUBack`**.
-- **Invariante de propriedade (verificado em `vk_staging_buffer_pool.cpp`):** os 7 campos do stream buffer (`stream_buffer`, `stream_buffer_address`, `stream_pointer`, `iterator`, `used_iterator`, `free_iterator`, `sync_ticks`) são **disjuntos** das 3 caches (`device_local_cache`, `upload_cache`, `download_cache`, `current_delete_level`, `unique_ids`). Nenhum outro método (`FreeDeferred`, `TickFrame`, `ReleaseIdleBuffers`, `GetStagingBuffer`, `TryGetReservedBuffer`, `CreateStagingBuffer`, `ReleaseCache`) toca no stream buffer; `StreamBuf()` (`vk_staging_buffer_pool.h:61`, usado em `vk_buffer_cache.cpp:918`) lê `*stream_buffer`, imutável após o construtor.
-- **Contrato de thread (dono único do stream buffer):**
-  - Sob `render_thread=off|lent|verify` (`!guard.Shared()`): comportamento idêntico ao atual (zero lock).
-  - Sob `render_thread=on` (`guard.Shared()`): o stream buffer tem **dono único: a thread E corrente**, identificada por `Channel::OnLender()` (`lender.load(acquire) == Detail::ThreadToken()`, leitura de `thread_local` + linha read-mostly, sem lock nem RMW).
-  - **Por que `OnLender()` e não `!OnRender()`:** R nunca é `OnLender()` (mesmo em pacote emprestado, `LentIdentity` não transfere `ThreadToken`, `render_thread.h:206`); uma 3ª thread inesperada (ou E antes do primeiro `AdoptLender()`) também não é `OnLender()` e cai com segurança no caminho travado. Trocas de thread de E (`TakeDrawThread` / início do back) já ordenam o hand-over via `AdoptLender()` (`release` → `acquire`, `render_thread.h:277`).
-  - `AreRegionsActive` (`vk_staging_buffer_pool.cpp:249`) lê `sync_ticks` (só E) e `scheduler.IsFree` (atômico via `capped_ticks` / `master_semaphore`); `scheduler.CurrentTick()` nunca dependeu de `guard`.
-- **Forma exata:**
-  1. Em `src/video_core/render_thread.h`:
-     - `enum class StagingRoute : std::uint8_t { StreamNoLock, CacheLocked };`
-     - `[[nodiscard]] constexpr StagingRoute RouteStagingRequest(bool shared, bool on_stream_owner, bool deferred, bool is_upload, std::size_t size, std::size_t region_size) noexcept`: retorna `StreamNoLock` sse `!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)`; senão `CacheLocked`.
-     - Em `SharedGuard`: manter `Share()` (conservador: `is_stream_owner = nullptr`, trata todo chamador como não-dono) e adicionar `Share(bool (*on_owner)(const void*) noexcept, const void* context) noexcept` e `[[nodiscard]] bool OnStreamOwner() const noexcept` (`!shared || (is_stream_owner != nullptr && is_stream_owner(owner_context))`).
-  2. Em `src/video_core/renderer_vulkan/vk_staging_buffer_pool.{h,cpp}`:
-     - `Share(bool (*on_owner)(const void*) noexcept = nullptr, const void* context = nullptr) noexcept` repassa para `guard.Share(...)`.
-     - Trocar `GetStreamBuffer(size_t size)` por `std::optional<StagingBufferRef> TryGetStreamBuffer(size_t size)`: nos dois pontos em que `AreRegionsActive` é verdadeiro (`:215` e `:232`), retorna `std::nullopt` (preservando exatamente a atualização de iteradores/wrap-around) em vez de chamar `GetStagingBuffer` lá dentro.
-     - Em `Request(size, usage, deferred)`: chama `DRAW_SIDE_BACK_ONLY` e `DrawSides::PoolUse()`; se `RouteStagingRequest(guard.Shared(), guard.OnStreamOwner(), deferred, usage == MemoryUsage::Upload, size, region_size) == StagingRoute::StreamNoLock` e `TryGetStreamBuffer(size)` retornar valor, retorna **sem pegar `guard.Lock()`**. Caso contrário (R, 3ª thread, fallback de `TryGetStreamBuffer`, `deferred`, `size > region_size` ou `usage != Upload`), toma `const auto shared_lock = guard.Lock();` em um único ponto e retorna `GetStagingBuffer(size, usage, deferred)`.
-     - `FreeDeferred`, `TickFrame` e `ReleaseIdleBuffers` mantêm `guard.Lock()` incondicionalmente.
-  3. Em `src/video_core/renderer_vulkan/vk_rasterizer.cpp:642`: passar o predicado `OnLender()` de `render_thread.get()` para `staging_pool.Share(...)`.
-- **Testes e mutantes (`src/tests/video_core/render_thread.cpp`, `tools/frame-stats-harness`):**
-  - Casos puros cobrindo as 6 entradas de `RouteStagingRequest` e `SharedGuard::OnStreamOwner()` (inclusive `Share()` sem predicado = conservador).
-  - Teste concorrente sob **TSan**: `Channel<>` real com `AdoptLender()`, E martelando `StreamNoLock` (escrevendo estado plano do stream) + fallback periódico em `CacheLocked` sob `guard.Lock()`, concorrentemente com R e uma 3ª thread martelando `CacheLocked` sob `guard.Lock()`. Mutantes no novo trecho de `render_thread.h`.
-
-#### 2. `PD2-E5-H1` — `HandleCapture` em arena sem zero-init (E) + zero cópia dupla (R)
-
-- **Problema (medido):** no perfil `db6007d`, `GraphicsPipeline::CaptureHandles` custa **4,5% de `GPUBack`** (com `std::vector::resize` / `memset` em **1,25%**, porque `AddBlock` chama `block.bytes.clear()` em `render_view.h:639` e `CaptureHandles` chama `block.bytes.resize(span)` em `vk_graphics_pipeline.cpp:678, 720` imediatamente antes de sobrescrever todos os bytes). Em R, `buffer_texture_bytes.assign(captured->bytes.begin(), captured->bytes.end())` (`vk_graphics_pipeline.cpp:2029`) custa **1,28% de `GPURender`** (mesma cópia em `cbuf_handles`, `:2368`).
-- **Por que não pular `ReadBlockUnsafe` via `map_generation`:** escritas da CPU do guest em páginas limpas (não GPU-modified) não avançam `CommandMapGeneration()` nem tocam o `buffer_cache`; pular `ReadBlockUnsafe` sem rastreio de escrita da CPU perderia atualizações de handles feitas pela CPU. Este item corta os custos medidos sem relaxar coerência.
-- **Forma exata:**
-  1. Em `src/video_core/render_view.h`:
-     - `BlockCapture` troca `std::vector<std::uint8_t> bytes` por `std::size_t offset{}; std::size_t size{};`.
-     - `HandleCapture` (não-copiável, movível; verificado que nenhum chamador o copia) mantém `std::unique_ptr<std::uint8_t[]> arena;` + `std::size_t arena_capacity{};` + `std::size_t arena_used{};`.
-     - `Clear()` zera `arena_used = 0` (mantém `arena` e `arena_capacity`: zero alocação e zero `memset` em regime).
-     - `AllocateBlockBytes(BlockCapture& block, std::size_t size) -> std::span<std::uint8_t>`: se `size == 0`, grava `{arena_used, 0}` e retorna `{}`. Se `arena_used + size > arena_capacity`, cresce geometricamente (`std::max(arena_used + size, arena_capacity * 2)`, checando overflow) com `std::make_unique_for_overwrite<std::uint8_t[]>(new_cap)` (C++20, sem zero-init) e preserva `[0, arena_used)` com `std::memcpy` quando `arena_used > 0` (para não perder blocos anteriores do mesmo draw). Grava `block.offset = arena_used; block.size = size; arena_used += size;` e retorna o span gravável. **Contrato (`H1-D1`):** o span devolvido é invalidado pela próxima chamada a `AllocateBlockBytes` (a arena pode crescer e realocar); o chamador deve preencher o bloco antes de alocar o próximo e nunca guardar spans entre chamadas.
-     - `BlockBytes(const BlockCapture& block) const noexcept -> std::span<const std::uint8_t>`: retorna `{arena.get() + block.offset, block.size}` (ou `{}` se `block.size == 0`).
-     - `CompareBlock` recebe `const HandleCapture& capture, const BlockCapture* captured, std::uint64_t base, std::uint64_t past_bound_bytes, std::span<const std::uint8_t> bytes` (compara `capture.BlockBytes(*captured)` com `bytes`).
-  2. Em `src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp`:
-     - **Em `CaptureHandles` (`:677-688`, `:718-722`):** usa `capture.AllocateBlockBytes(block, ...)` e escreve direto no span devolvido. Verificado: `CbufArrayRead::ReadBlock` (`cbuf_array_read.h:37-44`) zera explicitamente a cauda past-bound (`std::memset`), e `memory.ReadBlockUnsafe(base, dst.data(), span)` preenche todos os `span` bytes — nenhum byte não-inicializado é lido. `CaptureCleanRange` (`PD2-E4e-B1`) permanece intacto; falha chama `refuse()` → `capture.Clear()`.
-     - **Em `ConfigureSplitImpl` (`:1899-1912`, `:2020-2144`):** introduzir `std::span<const u8> buffer_texture_view{}`. Quando `reading_capture`: `buffer_texture_view = active.capture->BlockBytes(*captured);` (elimina `buffer_texture_bytes.assign(...)`). Quando `!reading_capture`: lê em `buffer_texture_bytes` e aponta `buffer_texture_view = buffer_texture_bytes`. `read_buffer_texture_word`, `NoteHandleTableBytes`, a checagem de hit (`std::ranges::equal(cached->bytes, buffer_texture_view)`), `decoded.cacheable` e o miss (`decoded.bytes.assign(buffer_texture_view.begin(), buffer_texture_view.end())`) leem de `buffer_texture_view`.
-     - **Em `cbuf_handles` (`:2360-2455`):** mesma troca por `std::span<const u8> cbuf_words_view{}` (elimina `cbuf_words.assign(...)` quando `reading_capture && captured != nullptr`).
-     - **Tempo de vida:** `active.capture` pertence exclusivamente a R durante todo `ConfigureSplitImpl` (até avançar `played`); `buffer_texture_view` e `cbuf_words_view` nunca escapam da função (no miss de `BufferTextureHandles`, os bytes são copiados para `decoded.bytes`).
-- **Testes e mutantes (`src/tests/video_core/render_view.cpp`, `tools/frame-stats-harness`):**
-  - Cobrir `HandleCapture` com: múltiplos blocos no mesmo draw forçando crescimento da arena no 2º bloco (verificando que os bytes do 1º bloco ficam intactos!), bloco de tamanho 0, `Clear()` + reuso sem realocar (mesmo ponteiro `arena.get()` quando cabe), `CompareBlock` (miss, hit, bytes diferentes, tamanho diferente, base/past_bound diferentes), e `Seal()`/`FindBlock()`. Rodar O2, ASan+UBSan, TSan + mutantes em `render-view-mutants.py`.
-
-### 32.17 Parecer do diff de `PD2-E5-T1/A1/A2` (`10e9c77`) e do desenho `32.16` (`S1`, `H1`) sobre `1629a8f8` (revisor, 2026-11-19)
-
-**Veredito:** aprovado nas duas partes. [B] abertos: nenhum. `S1` e `H1` podem ir ao codador.
-
-- **[D] T1-D5:** `GetFramebufferId` drena também quando acha a chave no mapa; com remoção pendente, isso realiza um
-  clear adiado que o draw seguinte poderia ter juntado ao seu render pass. Só depois de um `UnmapMemory` com framebuffer
-  atingido; custo de imagem nenhum. Alternativa: drenar só no ramo `is_new`, antes do `insert` (o que 32.11 pedia).
-- **[D] T1-D6 (conferido, sem defeito):** no encerramento o scheduler pode guardar `deferred_clear` apontando para um
-  framebuffer adiado; o `scheduler.Finish()` do destrutor do rasterizador o realiza com o texture cache ainda vivo
-  (`vk_rasterizer.cpp` `~RasterizerVulkan`), e o scheduler não grava mais nada depois. Se essa ordem mudar, o dreno tem de
-  entrar antes do `Finish`.
-- **[D] S1-D1:** o desenho muda o caminho de R sem dizer: hoje os uploads pequenos de textura de R
-  (`TextureCacheRuntime::UploadStagingBuffer`, `vk_texture_cache.cpp:1034`, chamado em `RefreshContents` no `ClearOn` de R)
-  usam o stream buffer; com `RouteStagingRequest`, R vai sempre a `GetStagingBuffer` (buffers dedicados por nível).
-  É correto, mas R está no caminho crítico (32.10). Alternativa: o relato conta os pedidos de R que caem no cache por
-  janela, e a rodada do Windows mede R busy contra `10e9c77`.
-- **[D] S1-D2:** o perfil não separa contenção de custo fixo do `std::mutex` do `msvcp140`; o ganho dos 5,58% vale
-  nos dois casos para E, mas R passa a pegar o lock em todo upload. Medir, não presumir.
-- **[D] H1-D1:** o span de `AllocateBlockBytes` não sobrevive à próxima chamada (a arena pode crescer e mudar de
-  endereço). O desenho deve dizer isso no contrato e o teste de crescimento deve mostrar que `CaptureHandles` não guarda
-  span de um bloco anterior (hoje cada bloco é escrito antes de alocar o próximo: conferir no diff).
-- **Fora do diff:** nada.
-
-Conferido (parte 1): só `UnmapMemory` passa `Defer`; `TickFrame` drena antes do coletor e dos anéis; `RemoveFramebuffers`
-com `Flush` drena antes do próprio flush; `ClassifyAcr`/`HcrMayBeActiveAfterSlow` seguem 32.11 e 32.12 A2-D1; o pacote
-`EndConditionalRendering` não toca `samples_budget`. Conferido (parte 2): os campos do stream são disjuntos das três caches
-em `vk_staging_buffer_pool.cpp`; `IsFree` sem lock passa por `capped_ticks`, já compartilhado por E e R; o caminho de
-fallback de `GetStreamBuffer` vira `nullopt` sem mudar a atualização dos iteradores. **Rodou:** leitura do diff e do
-desenho. **Não rodou:** harness, mutantes e `msvc-check` (relatados em 32.15 com contagem, sem divergência com o diff);
-Windows.
-
 ### 32.18 Entrega de `PD2-E5-S1` (`66cbd7a`) e `PD2-E5-H1` (`127f916`) (codador, 2026-11-19)
 
 - **Estado:** entregue no `dev`, pronto para revisão do diff (`inbox/reviewer.md`) e validação Windows.
@@ -398,6 +319,79 @@ H1-D1); `buffer_texture_view` e `cbuf_words_view` não saem de `ConfigureSplitIm
 `decoded.bytes`; os slots de `PostedDraws` (`std::array`) só são reescritos depois do `WaitPlayed`, como antes.
 **Rodou:** leitura do diff. **Não rodou:** harness, mutantes e `msvc-check` (relatados em 32.18 com contagem, sem
 divergência); compilação MSVC dos `vk_*`; Windows.
+
+### 32.20 Desenho fechado — Lote 1 (`PD2-E5-M1`, `PD2-E5-B5`, `C3-E1`, `PD2-E5-D1`) (planejador, 2026-11-19; classe: contrato)
+
+Baseado no acordo fechado em `ConversaDefinitiva.md` (perfis `382d561` e log `full` `230042`). **4 commits compiláveis independentes** (um por item), zero `if` por jogo, todos entrando num único build Windows.
+
+#### 1. `PD2-E5-M1` — `macro_query_reads=exact|stale` + `MarkRenderTarget` (passo 4 do laço `E ‖ R`)
+
+- **Problema (medido):** sob `render_thread=on` + `macro_on_back=on`, `ReadMacroMemory` (`maxwell_3d.cpp:371`) chama `memory_manager.ReadBlock` → `FlushRegion(All)` **18,4k/s** (6 palavras/leitura), disparando **17,4k–24,2k/s** de `CatchUpRender(MemoryFlush)` (`12,4%` de E, `10,3%` só de `Park` = ~3,7 ms/quadro). Pular só `CatchUpRender` migraria a espera para `ReleaseFences` dentro de `query_cache.FlushRegion` (`ConversaDefinitiva.md`, Rodada 2 do revisor).
+- **Política (relaxado declarado, `AGENTS.md` 4):** `macro_query_reads=exact|stale` (L4, limite de processo, padrão **`exact`** até conferência de imagem no Windows; sem alias), registrada em `src/core/policy_registry.h` e `docs/env-switches.md` no mesmo commit. `stale` só atua quando `render_thread=on`; com outro modo de `render_thread`, o construtor do rasterizador loga claramente que `macro_query_reads=stale` ficou inativo (nada falha em silêncio).
+- **Escopo do chamador (`src/video_core/render_view.h` + `src/video_core/engines/maxwell_3d.cpp:371`):**
+  - `class MacroQueryReadScope` (RAII `thread_local bool`, salva/restaura o valor anterior, não-copiável) + `[[nodiscard]] static bool Active() noexcept`.
+  - Armado em torno de `memory_manager.ReadBlock(...)` dentro de `Maxwell3D::ReadMacroMemory`. Nenhuma outra chamada a `FlushRegion` (leituras de CPU, shader cache, etc.) é afetada.
+- **Marca de render targets em E (`src/video_core/render_pages.h` + `src/video_core/renderer_vulkan/vk_rasterizer.cpp`):**
+  - `RenderPages::Marks` ganha `render_target_words(pages / 64 + 1)` (sticky, 4 KiB, igual a `pool_words`/`query_words`), `MarkRenderTarget(address, size)` e `AnyRenderTarget(address, size)`.
+  - Em `PostedDraws`: `NoteRenderTargets(Tegra::MemoryManager& memory, const Maxwell& regs, bool rt_dirty)` chamado em `TryPostDraw` e `TryPostClear` **antes** de `render_view->Fill(...)` limpar `r_only_bits` (`rt_dirty = maxwell3d->dirty.flags[VideoCommon::Dirty::RenderTargets]`).
+  - **Caminho rápido por draw:** se `!rt_dirty && rt_marked_memory == &memory && rt_marked_generation == generation && !rt_marking_uncertain`, retorna imediatamente (0 trabalho).
+  - **Marcação:** lê `before = memory.CommandMapGeneration()`; percorre color RTs ativos (`i < min(regs.rt_control.count, NumRenderTargets)`, `Address() != 0`, `format != NONE`) via `ImageInfo(regs.rt[i], regs.anti_alias_samples_mode)` + `CalculateGuestSizeInBytes(info)` e zeta ativo (`regs.zeta_enable && regs.zeta.Address() != 0`) via `ImageInfo(regs.zeta, regs.zeta_size, regs.anti_alias_samples_mode)` + `CalculateGuestSizeInBytes(info)`; traduz página a página (`DEVICE_PAGESIZE`) com `memory.GpuToCpuAddress` e chama `marks.MarkRenderTarget`. Lê `after = memory.CommandMapGeneration()` após acquire fence (`RenderPages::GuardStable(before, after)`).
+  - **Incerteza conservadora:** se qualquer página de um RT/zeta ativo não traduzir ou `!GuardStable(before, after)`, marca `rt_marking_uncertain = true` (não atualiza `rt_marked_generation`). `rt_marking_uncertain` só zera em `CatchUpRender` (com R em dia, sem draws/clears postados pendentes). Em startup e `BindChannel`, `rt_marked_memory = nullptr` força marcação no próximo post.
+- **Regra pura (`src/video_core/render_view.h`):**
+  - `enum class MacroQueryReadVerdict : std::uint8_t { CatchUp, StaleHit };`
+  - `struct MacroQueryReadInputs { bool render_thread_on{}, stale_policy{}, in_macro_read{}, on_lender{}, lists_fed{}, rt_marking_uncertain{}, any_query{}, any_image{}, any_pool{}, any_render_target{}, any_buffer_gpu_written{}; };`
+  - `[[nodiscard]] constexpr MacroQueryReadVerdict DecideMacroQueryRead(const MacroQueryReadInputs& in) noexcept`: retorna `StaleHit` sse `render_thread_on && stale_policy && in_macro_read && on_lender && lists_fed && !rt_marking_uncertain && any_query && !any_image && !any_pool && !any_render_target && !any_buffer_gpu_written`; senão `CatchUp`.
+- **Aplicação (`vk_rasterizer.cpp:2567`, `FlushRegion`):**
+  - Antes de `CatchUpRender(MemoryFlush)`: se `addr != 0 && size != 0` e `render_thread_on && macro_query_reads_stale && RV::MacroQueryReadScope::Active() && render_thread->OnLender()`, testa `any_buffer_gpu_written` página a página em `SessionGpuWrittenPages()` (só confiado com `lists_fed = Core::Policy::Session().gpu_written_lists_cut`), `marks.AnyQuery/AnyImage/AnyPool/AnyRenderTarget`, e chama `DecideMacroQueryRead`.
+  - Se `StaleHit`: incrementa `RV::checks.macro_query_reads_stale` (impresso na linha `Render thread`) e **retorna imediatamente** (sem `CatchUpRender`, sem `DownloadMemory` e sem `query_cache.FlushRegion` / `ReleaseFences`). Se `CatchUp`: segue o fluxo exato existente.
+- **Testes e mutantes:** casos puros de `DecideMacroQueryRead` (cada um dos 11 campos), `MacroQueryReadScope` (aninhamento e exceção), `Marks::MarkRenderTarget`/`AnyRenderTarget` em `src/tests/video_core/render_view.cpp`; política em `policy-harness`; mutantes em `render-view-mutants.py`.
+
+#### 2. `PD2-E5-B5` — `FragmentBarrier` postado como `PacketKind` (e `TiledCacheBarrier` no-op sem catch-up)
+
+- **Problema (medido):** `E caught R up by entry: other` é **~1.287–1.400/s** (`FragmentBarrier` ~0,8 ms/quadro de `Park`), e `FragmentBarrier()` (`vk_rasterizer.cpp:3205`) só chama `scheduler.RequestOutsideRenderPassOperationContext()`. `TiledCacheBarrier()` (`:3211`) tem corpo vazio (`TODO`), mas chama `CatchUpRender(Other)`.
+- **Forma exata:**
+  1. Em `src/video_core/render_view.h`: adicionar `FragmentBarrier` em `enum class PacketKind` e `posted_fragment_barriers` em `CheckSnapshot`/`CheckCounters`/`FormatPosting`.
+  2. Em `src/video_core/renderer_vulkan/vk_rasterizer.cpp`:
+     - `TryPostFragmentBarrier()`: `BeginPostedPacket()`, `slot->kind = PacketKind::FragmentBarrier`, `EndPostedPacket(*slot)`, conta `posted_fragment_barriers`. Não toca `samples_budget`.
+     - `FragmentBarrier()`: se `render_thread_on && TryPostFragmentBarrier()`, retorna; senão `CatchUpRender(Other)` + `scheduler.RequestOutsideRenderPassOperationContext()`.
+     - `PlayOutsideDraw`: `case PacketKind::FragmentBarrier: scheduler.RequestOutsideRenderPassOperationContext(); break;`.
+     - `TiledCacheBarrier()`: remover o `CatchUpRender(Other)` (corpo é no-op declarado).
+- **Testes e mutantes:** atualizar contagem/formatação de `FormatPosting` em `src/tests/video_core/render_view.cpp` + mutante em `render-view-mutants.py`.
+
+#### 3. `C3-E1` — Estender `acquire_answer=noted` para `AcquireEqual` (e válvula de poll em `puller.cpp`)
+
+- **Problema (medido):** na base (`382d5611a8-Ocarina-play.json`), `Puller::ProcessSemaphoreTriggerMethod → GpuSplit::Drain → WaitForPosition` é **31,6% de todo o `DmaPusher::DispatchCalls`**. No log `382d561`, `acquire_answer=noted` drena **~1.379/s** só por `not gequal` (`490/s` fresh + `889/s` polls — `Reason::NotGequal` hoje também bypassa a válvula de 1 ms de `OnPoll`, drenando todo poll!).
+- **Forma exata:**
+  1. Em `src/video_core/engines/acquire_answer.h`:
+     - Adicionar `inline constexpr std::uint32_t OpAcquireEqual = 0x1;`, `OpSupported(op)` (`op == OpAcquireGequal || op == OpAcquireEqual`) e `Meets(op, observed, target)` (`op == OpAcquireEqual ? observed == target : observed >= target`).
+     - Renomear `Reason::NotGequal` → `Reason::UnsupportedOp` (e no texto de formatação `"not gequal"` → `"unsupported op"`), atualizar `ReasonBeforeNotes` para testar `!OpSupported(in.op)`.
+     - Em `Decide`: usar `Meets(in.op, in.queued.payload, in.value)` em `QueuedKind::Known` e `Meets(in.op, in.published.value, in.value)` em `in.published.found`. Quando não satisfaz, retorna `Answer::NotMet` (no fresh acquire drena como antes; no **poll** cai na válvula de 1 ms de `OnPoll`, cortando os `889/s` drenos de poll!).
+     - `Compare` (`verify`) permanece válido: em `MetByPublished`, `!drained_ready` → `Wrong`; se `drained_ready` em `AcquireEqual`, `drained_word == decision.value`, logo `drained_word < decision.value` é falso (`None`).
+  2. Em `src/video_core/engines/puller.cpp`:
+     - `static_assert(static_cast<u32>(GpuSemaphoreOperation::AcquireEqual) == AcquireAnswer::OpAcquireEqual);`
+     - Linha 173: trocar `op == AA::OpAcquireGequal` por `AA::OpSupported(op)`.
+     - Em `VerifyAnswer` (`:211`): imprimir o operador (`==` ou `>=`) ou manter formato claro.
+  3. Atualizar descrição de `acquire_answer=noted` em `src/core/policy_registry.h` e `docs/env-switches.md`.
+- **Testes e mutantes:** estender `src/tests/video_core/acquire_answer.cpp` (`AcquireEqual` met by queued, met by published, not met em fresh vs poll com válvula fechada/aberta/idle, `verify` `Wrong` quando palavra difere, `AcquireMask` → `UnsupportedOp`) e mutantes em `tools/frame-stats-harness` / `acquire-answer`.
+
+#### 4. `PD2-E5-D1` — Diagnóstico barato sob `BackStats::Enabled()` (tempo dormido por site + contador `OCCL_LEAN`)
+
+- **Objetivo (acordo `ConversaDefinitiva.md` Rodada 3):** dar dono aos ~8,4–9,3 ms/quadro em que E fica off-CPU (`Park` vs `BackLoop` vs `Finish`) e medir quantos draws do Zelda cumprem a condição de `OCCL_LEAN` antes de desenhar o Bloco 3. **Custo com stats desligado:** zero em `Park` (`clock == nullptr`), zero no `BackLoop` (`idle_start == 0`), e um teste de `BackStats::Enabled()` por draw.
+- **Forma exata:**
+  1. **Tempo dormido de E:**
+     - `render_thread.h`: `Channel::Park(number)` retorna `std::uint64_t` (ticks gastos dentro de `e_wake.wait` quando `clock != nullptr`, senão `0`) e soma em `counters.e_sleep_ticks`. `WaitPlayed(number)` devolve esse valor. `FormatLine` imprime `E slept X/s (Y.Y ms/s)`.
+     - `render_view.h` + `vk_rasterizer.cpp`: `CheckCounters`/`CheckSnapshot` adicionam `catch_up_sleep_ticks[CatchUpSite::Count]` e `slot_wait_sleep_ticks`, somados em `CatchUpRender` e `BeginPostedPacket` só quando o retorno de `WaitPlayed` é `!= 0`; `FormatPosting` imprime `E park sleep by site (ms/s): ...` (só sites > 0).
+     - `gpu_split.cpp:659` + `back_thread_stats.{h,cpp}`: ao redor de `wake.wait(seen, seq_cst)` sob `if (idle_start != 0)`, acumular `draw_thread.back_sleep_ticks` e imprimir ms/s junto a `back slept`.
+  2. **Contador `OCCL_LEAN`:**
+     - `vk_graphics_pipeline.{h,cpp}`: pré-calcular `bool fragment_occl_lean_eligible` no construtor (`infos[NUM_STAGES - 1] != nullptr` e no fragment `Shader::Info`: `!uses_demote_to_helper_invocation && !stores_frag_depth && !stores_sample_mask && !uses_global_memory && storage_buffers_descriptors.empty() && image_descriptors.empty() && image_buffer_descriptors.empty()`), exposto por `IsFragmentOcclLeanEligible()`.
+     - Regra pura `IsOcclLeanDraw(bool fragment_eligible, bool alpha_to_coverage, bool alpha_test, bool color_mask_common, u32 rt_count, const std::array<bool, 8>& rt_active, const std::array<std::uint8_t, 8>& color_masks)` em `src/video_core/render_view.h`.
+     - Contado em `RasterizerVulkan::Draw` (base e `render_thread=on`) somente quando `BackStats::Enabled()`, impresso na linha `Draw ends` (`occl-lean candidates X/s`).
+- **Testes e mutantes:** casos puros de `IsOcclLeanDraw` (todos os campos) em `render_view.cpp` e de `e_sleep_ticks` em `render_thread.cpp` + mutantes.
+
+#### Critério de pronto do Lote 1 no Windows
+- **Combo (`render_thread=on, gpu_thread_placement=pin, guest_counter_read=inline, macro_query_reads=stale`):** `memory flush + ReleaseFences < 3k/s` (sem migração), `Park` total de E `< 12%` (hoje 22,1%), imagem idêntica ao `exact`, FPS ≥ base.
+- **Base (`policies: default`):** drains do `Front` caindo dos `~2,4–2,7k/s` com `acquire_answer=noted` cobrindo `equal`.
+- **Decisão destravada para o Bloco 3:** contagem real de `occl-lean candidates/s` e repartição dos ms dormidos em `Park` vs `BackLoop` vs `Finish`.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
