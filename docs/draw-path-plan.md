@@ -399,6 +399,43 @@ Delta estrito sobre `32.40` parte 2 após o parecer `32.41` (que fechou `LW-2-B1
   - **`LW2-D4` (aceita):** separar no relato/estatística a espera de `WaitSubmittedListCopyTick` sob `buffer_cache.mutex` (com `E` drenado e `R` parada) dos demais waits/alarmes.
   - **`LW2-D5` (aceita):** quebrar `copy_fallbacks_stale` por `MutationKind` (draw, inline, clear, upload, cpu, delete) para medir no Ocarina se `UploadMemory`/`WriteMemory` derruba o acerto.
 
+### 32.45 Parecer do diff do Lote 3 e do núcleo de `LW-2` (`48ad1f1..b53bc46`) (revisor, 2026-11-20)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Vai ao Windows (Base+`pin` e combo, critério de 32.36) com o lote de 4;
+o núcleo do LW-2 espera a integração.
+
+- **`8bc18b2` (BC-U1-R):** fiel. Só o padrão (`policy_registry.h`, `kEntries` 1 → 0), descrição, teste e mutante; o
+  `verify` antigo (`ref.mapped`) ficou intacto.
+- **`e066978` (PD2-E5-G1):** fiel e equivalente ao caminho antigo. No caminho de uma página: uma tradução, a mesma ordem
+  (acerto antes do `GuardStable`), página sem mapa não carimba e conta `run_ahead` como antes. `NeedShaderPageCheck` usa
+  a mesma invariante de `AccelerateInlineToMemory` (`AllQuiet && !HasPendingRemovals`).
+- **`2791d66` (PD2-E5-I2):** fiel. Além de `RasterizerVulkan::InvalidateGPUCache`, também chegam a `OnCachedWrites` o
+  `InvalidateGPUCache` adiado pelo split (`gpu_thread.cpp:92`, no E) e o da `fence_manager.h:163`. Os dois, que antes
+  não alcançavam o R sob `render_thread=on` (`CatchUpRenderUnlessGuarded`), agora alcançam: é uma correção a mais. Se
+  vier de outra thread, `CatchUpRender` se protege sozinho (`OnLender`/`OnFront`, `vk_rasterizer.cpp:1290-1301`).
+- **`c67ef78` (BC-S1):** fiel ao 32.44: 288 slots com `static_assert`, guarda `slot >= N`, `Forget` quando
+  `sync_rest_size != 0`, protocolo comum `SynchronizeMemoized`, e marca/uso nativos intactos.
+- **`b53bc46` (núcleo LW-2):** correto e conservador. Qualquer mutação depois do último produtor dá
+  `copy_writes != writes` e cai no exato, mesmo se a cópia a tivesse coberto. `RecordCopy` só limpa `stale` com um
+  produtor, e a cópia de página inteira inclui o que um draw escreveu antes. A cópia pendente sem `RecordCopy` responde
+  `FallbackNew`. `TickSubmitted` usa `<`.
+
+**[D]**
+- **LW3-D1 (contadores do BC-S1):** `SynchronizeMemoized` soma os acertos de storage nos contadores da geometria
+  (`counters.sync_hits`). Sem separar, o Windows não vê quanto o BC-S1 rende. Separe por memo.
+- **LW3-D2 (doc da chave):** `geometry_bind_memo` agora governa também o storage. A linha de `env-switches.md` e a
+  descrição em `policy_registry.h` não dizem isso (AGENTS.md 4: o doc muda no commit que lê a chave).
+- **LW3-D3 (staging no fim):** o comentário de `Table::Clear` diz "ou no destrutor", mas o `Table` não devolve staging
+  ao pool. A integração precisa liberar o que sobrar em `retired` no `Clear`/destrutor do `BufferCache`
+  (`FreeDeferredStagingBuffer`).
+- **LW3-D4 (`cache_hooks.cpp`):** o harness dos ganchos de escrita da CPU não compila (relato em 836). O conserto vem
+  antes do diff da integração do LW-2, que mexe nesses ganchos.
+- **Forma:** o assunto de `8bc18b2` saiu com 190 caracteres (faltou a linha em branco). Sem force-push; registrado.
+
+**Rodou:** leitura dos 5 diffs e do código ao redor (`b53bc46`). **Não rodou:** `gpu-written-lists-harness` (sem Catch2
+nesta VM; relato do codador: 70 casos, 17 mutantes `lpc-*` mortos), `frame-stats-harness` (relato: 448 casos),
+`msvc-check`; compilação MSVC de `vk_rasterizer.cpp` e dos templates do `buffer_cache.h`; Windows.
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
