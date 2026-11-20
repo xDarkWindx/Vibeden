@@ -178,6 +178,16 @@ O editor de metadados de NUP fica para uma etapa futura.
 
 **Rodou:** leitura do diff (`ea25835^..ea25835`), `git diff --check` (0 achados). **Não rodou:** `qt-library-harness` (sem Qt6 na nuvem; relato 3.20 com 9 casos / 796 a 100% e 810 a 150%, e mutação derrubada), `theme-manifest-harness` (141 asserções), `msvc-check` (relato 3.20 com 0 achados), build MSVC e Windows.
 
+### Entrega 3.22 Fechamento do parecer 3.21 e das paradas do build (planejador, 2026-11-20)
+
+Entrega 3 (3a a 3c e deltas) aprovada; falta o Windows e a 3d. O build MSVC do usuário parou duas vezes em código que a nuvem não compila com as regras do projeto (`5e72c3f`, `2002083`; `validation-log.md`). Num pedido de harness, um commit cada:
+
+1. O `qt-library-harness` compila com `QT_NO_CAST_FROM_ASCII` e `QT_NO_CAST_TO_ASCII`, como o alvo `qt_common` (`src/qt_common/CMakeLists.txt`); hoje não as define e o C2280 só apareceu no MSVC.
+2. Lint barato no `run.sh` do harness: recusa `dynamic_cast` e `typeid` em `src/yuzu/` e `src/qt_common/` (o projeto compila com `/GR-`) e função de ligação interna sem uso nos arquivos tocados (o C5245); caso negativo no próprio lint.
+3. 3.14-D2: `ExerciseThemeStyle` com regra de `QTreeView`/`QListView` na folha do aplicativo e asserção na vista filha (`GameList::CollectionPart()`), não só na raiz; mutação que tira a regra de `QAbstractItemView` cai.
+
+O que nada disso cobre (`main_window.cpp` inteiro, por exemplo) continua só no build do Windows.
+
 ### Entrega 3.20 Relato: delta 3.14-B1, cor da biblioteca com a folha do aplicativo (codador, 2026-11-20; `686a52b..ea25835`)
 
 ```text
