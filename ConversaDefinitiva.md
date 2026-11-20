@@ -1,0 +1,123 @@
+# Conversa Definitiva — Do platô de 22–23 FPS aos 50–55 FPS no Ocarina of Time (64-bit)
+
+Documento de trabalho conjunto entre sessões (criado em 2026-11-19 sobre `dev` `5401baf4` / build Windows `382d5611a8`, log `20261119-220236_Main_custom_382d561.txt`, perfil `db6007dc4f-Ocarina.json` e referência `xDarkWindx/xFritchx` `dbd3d091`, Fritchii v6.2). Objetivo: enxergar o **caminho completo** de ponta a ponta e debater antes de decidir a próxima rodada de implementação, parando de correr atrás de 1 gargalo pequeno por build.
+
+---
+
+## 1. Situação medida hoje (fatos, sem rodeio)
+
+### 1.1 Prints Windows (`382d5611a8`, Ocarina na sacada, `stats: off`, MSVC 19.51)
+
+| Braço | Frametime avg (min–max) | FPS avg | `1% low` | `> 40 ms/min` |
+| --- | --- | --- | --- | --- |
+| **Vibeden Base** (`policies: default`, `stats: off`) | **43,7 ms** (`40,3–50,0`) | **23 FPS** | `17,7 FPS` | `1265,3/min` |
+| **Vibeden Combo** (`render_thread=on, pin, inline`, `stats: off`) | **45,1 ms** (`41,7–50,0`) | **22 FPS** | `18,6 FPS` | `1336,2/min` |
+| **Fritchii v6.2** (`Clang 22.1.8`, mesma cena, mesmo hardware) | **18,7 ms** | **55 FPS** | `51 FPS` | `~0` |
+
+### 1.2 Repartição por thread: Fritchii v6.2 vs Vibeden
+
+| Thread | Fritchii v6.2 (`18,7 ms` / **55 FPS**) | Vibeden (`db6007d` / `382d561`, **22–23 FPS**) | Leitura |
+| --- | --- | --- | --- |
+| **Front (`GPU`)** | **16,2 ms** (em paralelo) | ~20 ms, mas passa **469 ms/s** parado em `drains` (`~2.384/s`) | Serializado com `Back` |
+| **Back (`E`)** | **16,7 ms** (`Limited by back`) | **~39 ms/quadro** | **+22,3 ms (2,3× mais lento)** |
+| **Render (`R`)** | **16,6 ms** (em paralelo) | **~16 ms** (`R busy 35%` em `45 ms`) | **Empatado com o Fritchii!** |
+| **Game / GPU** | `12,8 ms` Game · `8,6 ms` GPU (`47% busy`) | GPU ociosa esperando CPU | 100% CPU-bound |
+| **Quadro total** | `max(16.2, 16.7, 16.6)` = **18,7 ms** | **43,7 ms** (base) / **45,1 ms** (combo) | **2,4× mais lento** |
+
+**Conclusão central:** nosso `Render` (`R`) já custa **~16 ms** — empatado com o Fritchii v6.2 (`16,6 ms`). Todo o abismo entre **22–23 FPS** e **55 FPS** está em:
+1. Nossas 3 threads (`Front ⇄ Back ⇄ Render`) **não correm em paralelo** (drenos do `Front` e catch-ups de `E` em `R`).
+2. Nosso `Back` (`E`) gasta **~39 ms/quadro** contra **16,7 ms** no Fritchii v6.2.
+
+---
+
+## 2. O que o log `382d561` (`EDEN_BACK_THREAD_STATS=1`) acabou de provar
+
+Comparação direta do combo em `db6007d` vs `382d561` (já com `T1 + A1 + A2 + S1 + H1`):
+
+- **`PD2-E5-T1` (`FlushDeferredClear` 3ª thread):** `owner checks (must be 0, process): on E 0, on R 0, third thread 0, draws off R 0` — **resolvido 100%**.
+- **`PD2-E5-A1` + `PD2-E5-A2` (ACR por modo + fast-path não-condicional):** **cortou 100% dos ACRs do Zelda!**
+  - `conditional rendering asked: override 0/s, true 37.750/s, false 8.410/s, conditional 0/s, compare values 0/s, fast end posted 0/s, fast skipped 46.161/s`.
+  - `E caught R up by entry: query` **despencou de 26.006/s → 1.135/s** (**−96%**).
+- **Por que o FPS não subiu mesmo cortando 25.000 catch-ups/s?!**
+  - **Porque `memory flush` explodiu de `2.895/s` → `22.211/s` no mesmo instante!**
+  - Linha real do log `382d561` (janelas 62–78 s):
+    - `E caught R up 26397/s` (`wait for idle 153/s, query 1135/s, blit or copy 59/s, memory flush 22211/s, lend draw 232/s, other 1287/s`)
+    - `draws posted 52788/s`, `clears posted 1203/s`, `counter reports posted 48520/s`, `counter resets posted 47824/s`, `run on E for samples room 1024/s`
+    - `lent by reason: mesh 1258/s, handle tables 7/s`
+    - `ring high-water 64 of 64, full 0/s`
+    - `R busy 35.0%, idle 65.0%`
+    - `Acquire answer (acquire_answer=noted)`: `fresh 2373/s` (`not met (then drained) 1005/s`, `drained because not gequal 490/s`) + `polls 889/s` (`drained because not gequal 889/s`) → **~2.384 drains/s do Front**.
+- **Causa verificada do `memory flush 22.211/s`:** em `src/video_core/renderer_vulkan/vk_rasterizer.cpp:2568` (`FlushRegion`) e `:2655` (`MustFlushRegion`), chamamos `CatchUpRender(CatchUpSite::MemoryFlush)` **incondicionalmente**, antes de testar se a faixa foi escrita pela GPU. Antes do `A2`, `AccelerateConditionalRendering` já tinha estacionado `R` microsegundos antes, mascarando esses 22.211/s de flushes limpos; quando `A2` tirou o catch-up do ACR, a espera migrou inteira para `FlushRegion` / `MustFlushRegion`.
+
+---
+
+## 3. Onde vão os ~39 ms do nosso `GPUBack` (`db6007dc4f-Ocarina.json`, medido)
+
+Árvore real de `BackLoopImpl<0>` (`11,90%` da CPU total = `100%` de `E`):
+
+| Bloco dentro de `GPUBack` (`E`) | % de `E` | ~ms/quadro | O que é |
+| --- | ---: | ---: | --- |
+| `TryPostDraw` (`ConfigureSplitImpl` + `BindHostStageBuffers` + `CaptureHandles`) | **33,9%** | ~13,2 ms | `BindHostStageBuffers` ~14,1%, `CaptureHandles` 4,7%, resto `ConfigureSplitImpl` |
+| `BackLoopImpl` self (spin 8192 esperando `Front`) | **11,1%** | ~4,3 ms | `Front` preso em drains (`2.384/s`) |
+| `KeplerCompute::CallMethod` (`NativeQmdScheduler` 5,4% + `AccelerateInlineToMemory` 5,1%) | **10,7%** | ~4,2 ms | Dispatches + inline uploads em `E` |
+| `ResetCounter` (5,2%) + `ProcessQueryGet / TryPostQuery` (5,0%) | **10,2%** | ~4,0 ms | Queries / resets + `Fill` de delta |
+| `AccelerateConditionalRendering` (`CatchUpRender → Park`) | **9,6%** | ~3,7 ms | Em `382d561` cortado em `A2`, mas **migrou para `memory flush 22.211/s`** |
+| Outros (`Maxwell3D` fora `ProcessMethodCall`, `FragmentBarrier`, `MemoryFlush`, etc.) | **24,5%** | ~9,6 ms | — |
+
+---
+
+## 4. O caminho completo (4 blocos verificados no `xDarkWindx/xFritchx` v6.2)
+
+Todos os mecanismos abaixo foram conferidos diretamente no código do Fritchii v6.2 (`dbd3d091`):
+
+### Bloco 1 — Destravar `E ‖ R` de vez (`E caught R up`: `26.397/s` → `< 1.500/s`)
+
+1. **`FlushClean` em `FlushRegion` e `MustFlushRegion` (`22.211/s` = 84% de todos os catch-ups):**
+   - Referência: `OneFollowerFlushClean(addr, size, which)` em `xFritchx` `vk_rasterizer.cpp:6709-6747` e `:6869-6875`.
+   - Mecanismo: antes de `CatchUpRender(MemoryFlush)`, `E` testa se a faixa é limpa:
+     - `BufferCache`: testa bitmap lock-free de páginas escritas pela GPU (já temos `SessionGpuWrittenPages()`).
+     - `QueryCache`: filtro de páginas com query ativa/postada.
+     - `TextureCache`: só exige `R` quando `which` inclui `TextureCache` (e com `R` alcançado + sem página no filtro de texturas).
+   - Efeito: se limpa, `FlushRegion` retorna e `MustFlushRegion` retorna `false` sem `CatchUpRender`.
+2. **Demais catch-ups visíveis no log `382d561`:**
+   - `other 1.287/s` (`FragmentBarrier` / `TiledCacheBarrier`): postar `FragmentBarrier` como `PacketKind`.
+   - `lent by reason: mesh 1.258/s`: no Fritchii v6.2, `PlayableKinds` já inclui `Mesh` (`vk_one_follower_draw.cpp:74`).
+   - `AccelerateInlineToMemory` (`5,0%` de `E`) e `DispatchCompute` (`FRITCHII_ONEF_OP_INLINE`, `FRITCHII_ONEF_OP_DISPATCH`).
+3. **Anel de pacotes (`high-water 64 of 64` em todas as janelas):**
+   - Hoje nosso anel tem 64 slots fixos (~18 KB cada); o Fritchii v6.2 usa um anel contíguo de tamanho variável de **2 MiB** (`one_follower.cpp:71`). Testar/crescer o anel (ou passar para payload compacto/variável) para parar de saturar em rajada.
+
+### Bloco 2 — Destravar `Front ‖ Back` (`~2.384 drains/s`, `469 ms/s` do `Front` parado)
+
+No log `382d561`, `Acquire answer (acquire_answer=noted)` mostra:
+1. **`1.379/s` drenados só por `not gequal`** (`490/s` fresh + `889/s` polls): hoje `acquire_answer=noted` recusa todo acquire `equal`. Referência: `EqualMetWithoutDrain` em `xFritchx` `puller.cpp:550`.
+2. **`1.005/s` por `not met` + polls drenando todo turno:** referência usa válvula de poll em `CanResumeAcquire` (`puller.cpp:718`: só drena no 16º poll não atendido ou após 1 ms) e `OneF::SemOnE()` (`vk_rasterizer.cpp:6376`) para semáforos `Payload` simples resolvidos em `E` sem estacionar em `R`.
+3. **Nota importante:** destravar o `Front` ajuda **tanto a base quanto `render_thread=on`** (na base, `Front` também gasta `459 ms/s` esperando `drains`).
+
+### Bloco 3 — Cortar o trabalho interno do `Back` (`E`: `~39 ms` → `~17 ms`)
+
+Mesmo com `E ‖ R` e `Front ‖ Back` em paralelo, `E` ainda gasta ~2× mais que o `Back` do Fritchii v6.2 (`16,7 ms`). O que o Fritchii v6.2 faz em `E` (`fritchii_fill_cuts.h`, `fritchii_delta_path.h`, `fritchii_occl_lean.h`):
+1. **Memo de bindings em `E` (`UBO_KEEP`, `FILL_GEOM_KEEP`, `FILL_UPDATE_KEEP`, `KEY_KEEP`, `HANDLE_PROG_KEEP`):**
+   - Evita refazer tradução, lookup de buffer e `Synchronize` de vertex/index/UBO a cada draw quando os registradores, mapeamentos e gerações de páginas sujas não mudaram (`BindHostStageBuffers` sozinho é **14,1% de `E`**).
+2. **`OCCL_LEAN` (`fritchii_occl_lean.h`) + delta path sem texturas (`fritchii_delta_path.h`):**
+   - Em draws de teste de oclusão (sem escrita de cor e sem `discard`/depth-write/store — o comentário do Fritchii cita ~2.570 de ~3.420 draws/quadro em Kakariko!), usa pipeline sibling sem fragment shader, pulando todo o estágio de pixel em `E` (UBO/storage/handles) e em `R` (texturas/descritores). **Atenção:** é geral por estado de hardware (zero `if` por jogo).
+
+### Bloco 4 — Compilador (`Clang` + PGO)
+
+- O print do Fritchii v6.2 (`55 FPS`) está compilado em **`Clang 22.1.8`**; o nosso (`22–23 FPS`) está em **`MSVC 19.51`** sem PGO.
+- **Aviso importante sobre a comparação de 55 FPS:** conforme `docs/findings.md:129`, o Fritchii também liga por padrão patches específicos de título para o Ocarina ("Max Resolution" e "Dynamic FPS"). Nós **não** portamos remendos por título (`AGENTS.md` 4), mas a diferença de `16,7 ms` vs `39 ms` no `Back` e de paralelismo `Front ‖ Back ‖ Render` é **arquitetural e geral**.
+
+---
+
+## 5. Pontos em aberto para debater antes de decidir
+
+1. **Ordem dos blocos (qual traz o maior ganho real de FPS primeiro?):**
+   - **Opção A:** atacar o **Bloco 1 inteiro** primeiro (`FlushClean` dos `22.211/s` + `FragmentBarrier` + `Mesh` + anel) para finalmente destravar `E ‖ R` e ver o FPS real de `render_thread=on` sem o freio dos 26k catch-ups/s; depois **Bloco 2** (`Front` drains) e **Bloco 3** (`FillCuts` + `OCCL_LEAN`).
+   - **Opção B:** atacar **Bloco 3** (`OCCL_LEAN` + memo de `BindHostStageBuffers`) ou **Bloco 2** (`Front` drains) antes/junto com `FlushClean`, porque melhoram **também a base** (não só `render_thread=on`).
+2. **Sobre `OneFollowerFlushClean` (Bloco 1.1):**
+   - Conferir se no nosso `vk_rasterizer.cpp` os `22.211/s` de `memory flush` vêm de `FlushRegion(..., BufferCache)`, de `MustFlushRegion(..., BufferCache)`, de `QueryHeldWriteMirror` (`vk_rasterizer.cpp:2954`!) ou de `TextureCache` — um contador por função ou leitura rápida dos chamadores de `E` garante que não sobra um 2º site de `MemoryFlush` escondido atrás do 1º.
+   - Checar se `SessionGpuWrittenPages()` cobre 100% das escritas da GPU no `BufferCache` (inclusive sem `gpu_written_lists=cut` ou sob `render_thread=on` exato vs relaxado).
+3. **Sobre o teto de FPS de cada bloco (sem superestimar!):**
+   - Bloco 1 sozinho (`E ‖ R` livre): quanto libera na prática com `Back` ainda custando ~30 ms e `Front` drenando 2.384/s? (Estimativa realista: tira o combo de trás da base e deve passar para ~26–30 FPS, mas não chega a 50 FPS sozinho.)
+   - Para chegar perto de **45–55 FPS**, precisamos da **soma** dos Blocos 1 + 2 + 3 (+ Clang/PGO no Bloco 4).
+4. **Tamanho dos lotes antes de pedir build no Windows:**
+   - Agrupar por **lote completo** (ex.: todo o Bloco 1 fechado e revisado antes de compilar no Windows), evitando pedir build para cortes isolados de 1–2 FPS.
