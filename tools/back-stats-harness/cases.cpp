@@ -286,7 +286,7 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 56> LINES{{
+const std::array<ExpectedLine, 55> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Work outcomes:", Level::Medium, Group::Work},
@@ -330,7 +330,7 @@ const std::array<ExpectedLine, 56> LINES{{
     {"Flush caching batches by origin (V10.3", Level::Full, Group::Held},
     {"Draw shortcuts (draw-path-plan 18.2):", Level::Full, Group::Descriptors},
     {"Quiet invalidations (ID-0):", Level::Full, Group::Held},
-    {"Uniform stream reuse (BC-U1", Level::Basic, Group::Perf},
+    // "Uniform stream reuse (BC-U1": printed only with uniform_stream_reuse on or verify, off by default since BC-U1-R.
     {"Geometry bind memo (BC-G1", Level::Basic, Group::Perf},
     {"Ring shortcuts (draw-path-plan 23):", Level::Full, Group::Held},
     {"Guest CPU writes to cached pages:", Level::Full, Group::Held},
@@ -476,7 +476,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 12}, {"2", Level::Medium, 23}, {"3", Level::Full, 56}}}) {
+             {{"1", Level::Basic, 11}, {"2", Level::Medium, 22}, {"3", Level::Full, 55}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
@@ -489,7 +489,7 @@ TEST_CASE("BackStats levels: each level prints the lines of the table, in the or
     NewGame("1,storage");
     const auto expected = ExpectedHeads(
         [](const ExpectedLine& line) { return line.level == Level::Basic || line.group == Group::Storage; });
-    CHECK(expected.size() == 17);
+    CHECK(expected.size() == 16);
     CHECK(Heads(Window()) == expected);
     NewGame("basic,upload,held");
     CHECK(Heads(Window()) == ExpectedHeads([](const ExpectedLine& line) {
