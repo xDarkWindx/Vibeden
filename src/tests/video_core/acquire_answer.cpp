@@ -912,3 +912,86 @@ TEST_CASE("AcquireAnswer polls: a counter that passes the target of an equal acq
     in.queued = Q(A::QueuedKind::Known, 5, 90);
     CHECK(A::OnPoll(A::OpAcquireEqual, A::Decide(in), false, false).step == A::PollStep::Resume);
 }
+
+// C3-E3 (draw-path-plan 32.28): the 3D report notes (pure part) and the counters of 32.29 D1/D2.
+TEST_CASE("AcquireAnswer 3D report: the register decodes to a known release, an unknown write or nothing",
+          "[acquire-answer]") {
+    const auto query = [](std::uint32_t operation, std::uint32_t report, bool short_query) {
+        return operation | (report << 23) | (short_query ? 1U << 28 : 0U);
+    };
+    const auto check = [&](std::uint32_t raw, A::ReportNoteKind kind, std::uint32_t bytes) {
+        const A::ReportNote note = A::ClassifyReportQuery(raw);
+        CHECK(note.kind == kind);
+        CHECK(note.bytes == bytes);
+    };
+    check(query(0, 0, true), A::ReportNoteKind::KnownRelease, 4);
+    check(query(0, 0, false), A::ReportNoteKind::KnownRelease, 16);
+    check(query(0, 2, true), A::ReportNoteKind::UnknownWrite, 4);   // a release of another report
+    check(query(0, 21, false), A::ReportNoteKind::UnknownWrite, 16);
+    check(query(2, 0, true), A::ReportNoteKind::UnknownWrite, 4);   // report only
+    check(query(2, 21, false), A::ReportNoteKind::UnknownWrite, 16);
+    check(query(1, 0, true), A::ReportNoteKind::None, 0);           // acquire
+    check(query(3, 0, false), A::ReportNoteKind::None, 0);          // trap
+}
+
+TEST_CASE("AcquireAnswer 3D report notes: an equal acquire is met by a queued 4 or 16 byte release; an unknown write drops it",
+          "[acquire-answer]") {
+    for (const std::uint64_t bytes : {4ULL, 16ULL}) {
+        INFO("bytes " << bytes);
+        A::ReleaseNotes notes;
+        notes.NoteRelease(0x1000, 7, bytes, 100, T, A::Producer::Report3D);
+        const A::Queued q = notes.At(0x1000, 0);
+        CHECK(q.kind == A::QueuedKind::Known);
+        CHECK(q.producer == static_cast<std::uint8_t>(A::Producer::Report3D));
+        A::Inputs in = Ready(7);
+        in.op = A::OpAcquireEqual;
+        in.queued = q;
+        const A::Decision d = A::Decide(in);
+        CHECK(d.answer == A::Answer::MetByQueued);
+        CHECK(d.producer == A::Producer::Report3D);
+        in.value = 8;
+        CHECK(A::Decide(in).answer == A::Answer::NotMet);
+        CHECK(A::Decide(in).producer == A::Producer::Report3D);
+        // Long: the second word holds zero known, the timestamp words are unknown.
+        CHECK(notes.At(0x1004, 0).kind == (bytes > 4 ? A::QueuedKind::Known : A::QueuedKind::None));
+        CHECK(notes.At(0x1008, 0).kind == (bytes > 4 ? A::QueuedKind::Unknown : A::QueuedKind::None));
+        // An unknown write of the same size at the word drops the Known note.
+        notes.NoteUnknown(0x1000, bytes, 120, T);
+        CHECK(notes.At(0x1000, 0).kind == A::QueuedKind::Unknown);
+        CHECK(notes.At(0x1000, 0).position == 120);
+        CHECK(notes.At(0x100c, 0).kind == (bytes > 4 ? A::QueuedKind::Unknown : A::QueuedKind::None));
+        CHECK(notes.At(0x1004, 0).kind == (bytes > 4 ? A::QueuedKind::Unknown : A::QueuedKind::None)); // was Known zero
+        in.queued = notes.At(0x1000, 0);
+        in.value = 7;
+        CHECK(A::Decide(in).reason == A::Reason::QueuedUnknown);
+    }
+}
+
+TEST_CASE("AcquireAnswer counters: not met by producer and the equal ones whose target was already published",
+          "[acquire-answer]") {
+    A::Counters counters;
+    A::Inputs in = Ready(5);
+    in.op = A::OpAcquireEqual;
+    in.published = {true, 5, 70, A::Producer::Report3D};
+    const A::Decision match = A::Decide(in);
+    CHECK(match.published_equals_target);
+    in.published = {true, 6, 70, A::Producer::Report3D};
+    const A::Decision other = A::Decide(in);
+    CHECK_FALSE(other.published_equals_target);
+    A::CountDecision(counters.fresh, match);
+    A::CountDecision(counters.fresh, other);
+    A::CountDecision(counters.poll, match);
+    in.published = {};
+    in.queued = Q(A::QueuedKind::Known, 6, 90);
+    A::CountDecision(counters.poll, A::Decide(in)); // a puller note, short: not met, no published
+    const A::Totals t = A::Take(counters);
+    CHECK(t.fresh.not_met_producer[static_cast<std::size_t>(A::Producer::Report3D)] == 2);
+    CHECK(t.fresh.not_met_equal_published == 1);
+    CHECK(t.poll.not_met_equal_published == 1);
+    CHECK(t.poll.not_met_producer[static_cast<std::size_t>(A::Producer::Puller)] == 1);
+    const std::string line = A::Format(t, 1.0, A::Mode::Noted);
+    CHECK(line.find("; not met by the producer of the note or published value: fresh puller 0/s, QMD 0/s, QMD add 0/s, "
+                    "3D report 2/s, DMA 0/s, other 0/s; polls puller 1/s, QMD 0/s, QMD add 0/s, 3D report 1/s, DMA 0/s, "
+                    "other 0/s; equal acquires not met with the target already published: fresh 1/s, polls 1/s") !=
+          std::string::npos);
+}

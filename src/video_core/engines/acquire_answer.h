@@ -68,6 +68,7 @@ struct Queued {
     std::uint32_t payload{};
     std::uint64_t position{}; ///< the ring position the back runs the write by (Known and Unknown)
     Translation translation{}; ///< the release's, at the note (Known and Unknown)
+    std::uint8_t producer{0};  ///< who sent the write (a Producer; Puller = 0), for the statistics (C3-E3-D1)
 };
 
 /// C3-B2 (draw-path-plan 30.3): where the back publishes a puller release. A release the front noted is bound to the
@@ -172,6 +173,31 @@ private:
     std::array<Cell, Slots> cells{};
 };
 
+/// C3-E3 (draw-path-plan 32.28): what a write of the 3D engine's `report_semaphore.query` does to the word at its address,
+/// from the raw register alone (Maxwell3D::ProcessQueryGet decodes the same fields): operation in bits 0..1 (0 release, 1
+/// acquire, 2 report only, 3 trap), report in bits 23..27 (0: the payload), short_query in bit 28 (4 bytes; else 16).
+enum class ReportNoteKind : std::uint8_t {
+    None,         ///< acquire and trap: nothing is written
+    KnownRelease, ///< a release of the payload: the front knows what lands
+    UnknownWrite, ///< another report, or a report-only write: bytes land whose value the front cannot tell
+};
+struct ReportNote {
+    ReportNoteKind kind{ReportNoteKind::None};
+    std::uint32_t bytes{};
+};
+[[nodiscard]] constexpr ReportNote ClassifyReportQuery(std::uint32_t raw) {
+    const std::uint32_t operation = raw & 3;
+    const std::uint32_t report = (raw >> 23) & 0x1f;
+    const std::uint32_t bytes = ((raw >> 28) & 1) != 0 ? 4 : 16;
+    if (operation == 0) {
+        return {report == 0 ? ReportNoteKind::KnownRelease : ReportNoteKind::UnknownWrite, bytes};
+    }
+    if (operation == 2) {
+        return {ReportNoteKind::UnknownWrite, bytes};
+    }
+    return {};
+}
+
 /// The releases the front sent, by 4-byte device word: the last one of each word, in a direct-mapped table (no
 /// allocation, one cell per slot). Front thread only: written when a release is sent, read when an acquire is decided.
 /// Why an evicted note is never missed: notes come in the order of their positions, which only grow, and a note
@@ -188,24 +214,33 @@ public:
     /// then holds a value the front names: both are noted unknown.
     /// `translation`: where `device_address` came from.
     void Note(std::uint64_t device_address, std::uint32_t payload, bool known, std::uint64_t position,
-              Translation translation) {
+              Translation translation, Producer producer = Producer::Puller) {
         if ((device_address & 3) != 0) {
             const std::uint64_t word = device_address & ~std::uint64_t{3};
-            NoteWord(word, 0, false, position, translation);
-            NoteWord(word + 4, 0, false, position, translation);
+            NoteWord(word, 0, false, position, translation, producer);
+            NoteWord(word + 4, 0, false, position, translation, producer);
             return;
         }
-        NoteWord(device_address, payload, known, position, translation);
+        NoteWord(device_address, payload, known, position, translation, producer);
+    }
+    /// A write of `bytes` bytes (4 or 16) to the words from `device_address` whose values the front cannot tell (a 3D report
+    /// that is not a payload, a report-only write): each word is noted unknown at `position`, which drops a Known note
+    /// older than it. An unaligned address writes part of two words (Note handles it).
+    void NoteUnknown(std::uint64_t device_address, std::uint64_t bytes, std::uint64_t position, Translation translation,
+                     Producer producer = Producer::Report3D) {
+        for (std::uint64_t offset = 0; offset < bytes; offset += 4) {
+            Note(device_address + offset, 0, false, position, translation, producer);
+        }
     }
     /// A puller semaphore release of `bytes` bytes (4: the payload alone; 16: the payload as 64 bits, then a timestamp
     /// the front cannot tell; query_cache.h FinishCounterReport and the early payload write).
     void NoteRelease(std::uint64_t device_address, std::uint32_t payload, std::uint64_t bytes, std::uint64_t position,
-                     Translation translation) {
-        Note(device_address, payload, true, position, translation);
+                     Translation translation, Producer producer = Producer::Puller) {
+        Note(device_address, payload, true, position, translation, producer);
         if (bytes > 4) {
-            Note(device_address + 4, 0, true, position, translation);
+            Note(device_address + 4, 0, true, position, translation, producer);
             for (std::uint64_t offset = 8; offset < bytes; offset += 4) {
-                Note(device_address + offset, 0, false, position, translation);
+                Note(device_address + offset, 0, false, position, translation, producer);
             }
         }
     }
@@ -233,7 +268,8 @@ public:
                     return;
                 }
             } else if (published.found && published.value <= Max - delta) {
-                cell = {key, position, translation, published.value + delta, QueuedKind::KnownAdd};
+                cell = {key, position, translation, published.value + delta, QueuedKind::KnownAdd,
+                        static_cast<std::uint8_t>(Producer::QmdAdd)};
                 return;
             }
         }
@@ -249,7 +285,7 @@ public:
         if (cell.key != key) {
             return {QueuedKind::Evicted, 0, cell.position, {}};
         }
-        return {cell.kind, cell.payload, cell.position, cell.translation};
+        return {cell.kind, cell.payload, cell.position, cell.translation, cell.producer};
     }
     /// A new ring (the split restarted): positions begin again, so nothing noted before means anything.
     void Reset() {
@@ -263,15 +299,17 @@ private:
         Translation translation{};
         std::uint32_t payload{};
         QueuedKind kind{QueuedKind::None}; ///< None (empty), Known, KnownAdd or Unknown
+        std::uint8_t producer{0};          ///< a Producer
     };
     [[nodiscard]] static std::size_t Slot(std::uint64_t key) {
         // Semaphores are packed in a few pages: the low bits spread them; the fold keeps far words from aliasing.
         return static_cast<std::size_t>((key ^ (key >> SlotBits)) & (Slots - 1));
     }
     void NoteWord(std::uint64_t address, std::uint32_t payload, bool known, std::uint64_t position,
-                  Translation translation) {
+                  Translation translation, Producer producer) {
         const std::uint64_t key = address >> 2;
-        cells[Slot(key)] = {key, position, translation, payload, known ? QueuedKind::Known : QueuedKind::Unknown};
+        cells[Slot(key)] = {key, position, translation, payload, known ? QueuedKind::Known : QueuedKind::Unknown,
+                            static_cast<std::uint8_t>(producer)};
     }
     std::array<Cell, Slots> cells{};
 };
@@ -398,6 +436,9 @@ struct Decision {
     /// Drain only (PD2-E5-D1, draw-path-plan 32.23 [D]): who published the word last, for the statistics: a Producer, or
     /// ProducerCount for none known (nothing published, or the inputs that carry it were not read before the reason).
     std::uint8_t last_producer{static_cast<std::uint8_t>(ProducerCount)};
+    /// NotMet of an equal acquire by a published value that already equals the target (C3-E3-D2, statistics): the word
+    /// held what it asked for, but the front cannot trust it (the guest CPU resets equality words).
+    bool published_equals_target{};
 };
 
 /// The reason, among those that need neither the notes' payload nor the word, why the decision drains; None if none.
@@ -424,6 +465,11 @@ struct Decision {
         return Reason::PageGpuWritten;
     }
     return Reason::None;
+}
+
+/// Who sent the write a Known note stands for (Other for an out-of-range value).
+[[nodiscard]] constexpr Producer QueuedProducer(const Queued& queued) {
+    return queued.producer < ProducerCount ? static_cast<Producer>(queued.producer) : Producer::Other;
 }
 
 /// The answer, from the inputs and the notes alone: no guest memory is read for it.
@@ -459,10 +505,10 @@ struct Decision {
     switch (in.queued.kind) {
     case QueuedKind::Known:
         if (Meets(in.op, in.queued.payload, in.value)) {
-            return {Answer::MetByQueued, Reason::None, in.queued.position, Producer::Puller, in.queued.payload};
+            return {Answer::MetByQueued, Reason::None, in.queued.position, QueuedProducer(in.queued), in.queued.payload};
         }
         // The word will hold the payload, which does not meet it; waiting without a drain never passes it early.
-        return {Answer::NotMet, Reason::None, 0, Producer::Puller, in.queued.payload};
+        return {Answer::NotMet, Reason::None, 0, QueuedProducer(in.queued), in.queued.payload};
     case QueuedKind::KnownAdd:
         // C3-E2: a sum on a published base holds only for a value that does not drop: an equal acquire (a CPU reset
         // is what it waits for) drains.
@@ -488,7 +534,9 @@ struct Decision {
         // word published 1, the CPU wrote 0, a new acquire == 1 would resume on the old 1). So it is not met: a fresh
         // acquire drains and reads the word, a poll waits for the valve.
         if (in.op == OpAcquireEqual) {
-            return {Answer::NotMet, Reason::None, 0, in.published.producer, in.published.value};
+            Decision not_met{Answer::NotMet, Reason::None, 0, in.published.producer, in.published.value};
+            not_met.published_equals_target = in.published.value == in.value;
+            return not_met;
         }
         if (in.published.value >= in.value) {
             return {Answer::MetByPublished, Reason::None, in.published.position, in.published.producer,
@@ -608,6 +656,10 @@ struct Counters {
         std::atomic<std::uint64_t> by_queued{};
         std::array<std::atomic<std::uint64_t>, ProducerCount> by_published{}; ///< by the producer of the value
         std::atomic<std::uint64_t> not_met{};
+        /// C3-E3-D1: the NotMet ones by who wrote the note or the published value.
+        std::array<std::atomic<std::uint64_t>, ProducerCount> not_met_producer{};
+        /// C3-E3-D2: the NotMet ones of an equal acquire whose word was published equal to the target.
+        std::atomic<std::uint64_t> not_met_equal_published{};
         std::array<std::atomic<std::uint64_t>, ReasonCount> drained{}; ///< by Reason; [None] unused
         /// PD2-E5-D1: the drained ones by the last producer known at the word, [ProducerCount]: none.
         std::array<std::atomic<std::uint64_t>, ProducerCount + 1> drained_producer{};
@@ -633,6 +685,8 @@ struct Totals {
         std::uint64_t by_queued{};
         std::array<std::uint64_t, ProducerCount> by_published{};
         std::uint64_t not_met{};
+        std::array<std::uint64_t, ProducerCount> not_met_producer{};
+        std::uint64_t not_met_equal_published{};
         std::array<std::uint64_t, ReasonCount> drained{};
         std::array<std::uint64_t, ProducerCount + 1> drained_producer{};
     };
@@ -664,6 +718,12 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
         break;
     case Answer::NotMet:
         Add(site.not_met);
+        Add(site.not_met_producer[static_cast<std::size_t>(decision.producer) < ProducerCount
+                                      ? static_cast<std::size_t>(decision.producer)
+                                      : ProducerCount - 1]);
+        if (decision.published_equals_target) {
+            Add(site.not_met_equal_published);
+        }
         break;
     case Answer::Drain:
         Add(site.drained[static_cast<std::size_t>(decision.reason)]);
@@ -682,6 +742,10 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
             out.by_published[producer] = take(site.by_published[producer]);
         }
         out.not_met = take(site.not_met);
+        for (std::size_t producer = 0; producer < ProducerCount; ++producer) {
+            out.not_met_producer[producer] = take(site.not_met_producer[producer]);
+        }
+        out.not_met_equal_published = take(site.not_met_equal_published);
         for (std::size_t reason = 0; reason < ReasonCount; ++reason) {
             out.drained[reason] = take(site.drained[reason]);
         }
@@ -745,6 +809,11 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
         return "puller " + p(0) + ", QMD " + p(1) + ", QMD add " + p(2) + ", 3D report " + p(3) + ", DMA " + p(4) +
                ", other " + p(5) + ", none " + p(ProducerCount);
     };
+    const auto not_met_by = [&](const Totals::Site& site) {
+        const auto p = [&](Producer producer) { return rate(site.not_met_producer[static_cast<std::size_t>(producer)]); };
+        return "puller " + p(Producer::Puller) + ", QMD " + p(Producer::Qmd) + ", QMD add " + p(Producer::QmdAdd) +
+               ", 3D report " + p(Producer::Report3D) + ", DMA " + p(Producer::Dma) + ", other " + p(Producer::Other);
+    };
     const auto d = [&](Disagreement kind) { return t.disagreements[static_cast<std::size_t>(kind)]; };
     std::string line = "Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=";
     line += ModeName(mode);
@@ -762,6 +831,9 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
             rate(t.poll_valve) + ", idle-turn drains " + rate(t.poll_idle) + "; of them the equal acquires: waits " +
             rate(t.poll_equal_waits) + ", valve drains " + rate(t.poll_equal_valve) + ", idle-turn drains " +
             rate(t.poll_equal_idle) + "); drained because " + reasons(t.poll);
+    line += "; not met by the producer of the note or published value: fresh " + not_met_by(t.fresh) + "; polls " +
+            not_met_by(t.poll) + "; equal acquires not met with the target already published: fresh " +
+            rate(t.fresh.not_met_equal_published) + ", polls " + rate(t.poll.not_met_equal_published);
     line += "; drained acquires by the last producer published at the word: fresh " + by_producer(t.fresh) +
             "; polls " + by_producer(t.poll);
     line += "; verify: late " + std::to_string(d(Disagreement::Late)) + ", unlanded (an error) " +
