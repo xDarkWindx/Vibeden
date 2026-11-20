@@ -409,6 +409,31 @@ Só os dois `[B]` de 32.21 (vale este texto sobre os pontos correspondentes de 3
    - **Diagnóstico (só com `BackStats::Enabled()`):** `CheckCounters`/`CheckSnapshot` adicionam `rt_mark_calls` e `rt_mark_segments` (contando execuções de marcação e segmentos traduzidos), impressos na linha `Render thread` quando `macro_query_reads=stale`.
 3. **`[D]` de 32.21 decididos:** `C3-E1-D1` (aceito: `poll_waits`/`poll_valve`/`poll_idle` já saem na linha `Acquire answer`, e o codador acrescenta a separação `equal` vs `gequal` nos 3 contadores de poll ou no relato); `C3-E2-D1`/`D2` (declarar a suposição monotônica de `KnownAdd` em `policy_registry.h` e `env-switches.md`, e relatar `Unlanded` do `verify`); `M1-D2` (coberto pelo contador `macro_query_reads_stale`).
 
+### 32.23 Parecer do delta `C3-E1-B1` e `PD2-E5-M1-B1` sobre `5bbd9bdc` (revisor, 2026-11-20)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Com o circuit breaker abaixo: `C3-E1`, `C3-E2` e `PD2-E5-D1` vão ao
+codador; recomendo reter `PD2-E5-M1` e `PD2-E5-B5` até a medida do front.
+
+- **Circuit breaker (`docs/roles/reviewer.md`, anti-visão de túnel):** o E⇄R já teve seis entregas sem mover o FPS
+  (E4e, E5, T1, A1/A2, S1, H1), e base e combo batem no mesmo teto de ~22–23 FPS. A causa comum medida está no lado
+  oposto: ~2,8k drains/s do front, ~46% do tempo dele (`ConversaDefinitiva.md`, Rodada 4). `M1` e `B5` são mais duas
+  peças no E⇄R, cujo ganho previsto (~1 FPS) só aparece com o front destravado. Recomendo um build só com `C3-E1`,
+  `C3-E2` e `D1`, medido na base e no combo; `M1`/`B5` continuam aprovados e entram no build seguinte se o front mover a
+  métrica. A decisão é do usuário.
+- **[D] Premissa não provada do `C3-E2`:** o desenho supõe que os ~1.120/s `fresh not met (then drained)` esperam
+  releases de QMD **inline**. O que está medido é outra coisa: ~90% das chamadas de `ProcessNativeMethod` vêm do
+  `0x107`, e há 283/s de releases QMD e 461/s de `QMD add`. Nada liga o acquire drenado ao produtor do release que ele
+  espera. Se a maior parte for `QMD add` com `AcquireEqual`, ou release de QMD não-inline, o `C3-E2` não corta.
+  Alternativa barata no `D1`: por acquire drenado, contar o `producer` da última nota ou publicação na palavra (puller,
+  QMD inline, QMD add, QMD não-inline, nenhum).
+- **[D] M1 (para quando entrar):** `GetSubmappedRange` percorre por página grande e corta onde o endereço de
+  dispositivo não continua (`memory_manager.cpp:908-960`), com vetor local (o problema citado em `:287-290` era o
+  rascunho compartilhado do `Unmap`); concorrência com o `Unmap` coberta pelo `GuardStable`.
+
+Conferido: `C3-E1-B1` fecha como pedido (no `AcquireEqual` só a nota `Known` responde; publicado vira `NotMet`, com
+teste do poll pela válvula); `M1-B1` fecha (portão pela política, um `GpuToCpuAddress` por segmento, contagem de
+segmentos). **Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
