@@ -628,3 +628,99 @@ Olhando o log completo de `20261120-105420` (`[69.189126]`) contra a base (`2026
 2. **Desenho do Lote 2 (Bloco 3):** atacar primeiro o que dá mais ms/quadro com menor risco (provavelmente memo de buffers `stage buffers` + `buffers` + `handles`/`push images`, mais o que sair da Fatia 3B), medindo no Windows pela régua que o revisor propôs: **`back thread: busy` (ms/quadro) e `us per draw` na base sem `render_thread`**.
 3. **E `render_thread`?** Só volta à mesa se, depois do Bloco 3, o `E` ainda ficar acima dos ~17 ms do Front e o ganho líquido de paralelizar `E ‖ R` pagar o overhead.
 
+
+---
+
+## Auditor (terceiro agente), 2026-11-20: o que falta no mapa das Rodadas 5 a 11
+
+Papel: `docs/roles/auditor.md` (sessão limpa, só leitura até o usuário liberar os docs). Concordo com a conclusão das
+Rodadas 10 e 11: **o limite na base é o trabalho do E** (~35 ms contra 16,3 ms no back do Fritchii), e cortar drains
+sem cortar trabalho do E só move a espera. Acrescento quatro pontos que não estão acima, cada um com grau.
+
+### 1. Por que o PresentMon e o Gerenciador marcavam a GPU "ocupada": o turbo (verificado)
+
+As Rodadas 5 a 9 explicaram o `MsGPUBusy` de ~40 ms como "pacotes parados na fila". A causa principal é outra.
+
+- **Verificado na captura do Frame Debugger** (`vibeden-cli_2026_11_20_10_19_00.ngfx-capture`, quadro 2757, tela
+  preta): há **dois `VkDevice`**. O `Device_15`/`Queue_16` tem a swapchain e o trabalho do jogo. O
+  `Device_636`/`Queue_637` faz, por quadro, ~140 vezes: `vkCmdFillBuffer` num buffer de 2,1 MB, `vkCmdDispatch(64,64,1)`,
+  um submit e `vkWaitForFences`. É a maior parte dos 155 dispatches, 140 `vkCmdFillBuffer` e 141 `vkWaitForFences`
+  daquele quadro.
+- **Verificado no código:** é o `TurboMode` (`vk_turbo_mode.cpp:22-24`, device próprio; `:196-226`, fill, dispatch
+  64×64 e espera da fence em laço), criado em `renderer_vulkan.cpp:192` porque o usuário roda com
+  **`force_max_clock=true`** (fora do padrão, linha `settings watched` de todo log do Zelda).
+- **Consequência:** `MsGPUBusy` (39,9 ms na base, 16 ms na tela preta) e os ~70% do Gerenciador de Tarefas somam o laço
+  do turbo, que ocupa a GPU de propósito enquanto ela estaria ociosa. O Fritchii não roda esse laço: os 9,7 ms dele
+  e os nossos 39,9 ms não medem a mesma coisa.
+- **Regra de medida proposta (para `measurement.md`):** GPU do Zelda só pelo Nsight (`Engine Active`/`GPU Idle`), ou pelo
+  PresentMon com `force_max_clock` desligado. Nunca comparar `MsGPUBusy` com o turbo ligado contra outro emulador.
+- **O que derrubaria isto:** PresentMon da base com `force_max_clock=false` mantendo `MsGPUBusy` perto de 40 ms.
+
+### 2. A fatia `other busy` (~11 ms) provavelmente não é fixa: escala com as entradas do anel (hipótese medida)
+
+A Rodada 11 lê os ~11 ms de `other busy` no piso como custo "que sobrevive sem draws". Mas o `diag_skip=draws-dispatches`
+corta o draw **dentro** do E (`Draw`/`DispatchCompute` retornam na entrada): o anel continua levando as escritas de
+registrador e as macros de todos os objetos.
+
+- **Medido (`2026-11-18-macros-4d3910d/061819`, nível `full`, inflado):** `3D single-word entries without what they
+  trigger: 1.941.420/s, 74 ns each` (≈ 144 ms/s) e `macro writes 58,6% of wall time, 1.766.148/s`. A ~20 FPS, as
+  entradas simples sozinhas somam ~7 ms por quadro.
+- **Medido (`2026-11-16-quietas-6d70cdc/091532`, `draws-dispatches`, nível 1):** o E ainda conta 1.929 draws por quadro
+  a 5,92 µs cada: o custo por entrada continua lá sem o draw.
+- **Leitura:** 3A (`PrepareDraw`) e 3B (`other busy`) são os dois custo por objeto. 3B não cai com memo de bindings: só
+  cai com **menos entradas chegando ao E** (o front deixar de mandar escrita que não muda nada) ou com **entrada mais
+  barata**. O Fritchii mede 6,6 M de 11,4 M escritas de macro por segundo sem efeito e as descarta (`xFritchx`
+  `maxwell_3d.cpp:2909`, EXP14). Aqui o `ring_shortcuts` já tentou o caminho curto e não rendeu; o que falta medir é
+  quantas escritas que repetem o valor **ainda chegam ao E** (`Register writes applied ... from macros 1.453.375/s, of
+  which repeating 501.099/s` no mesmo log).
+- **Sugestão para a Fatia 3B da Rodada 11:** ao quebrar o `other busy` no perfil `382d5611a8-Ocarina-play.json`, separar
+  (a) despacho de entrada (`GpuSplit::Execute`, `Maxwell3D::CallMethod`, `ProcessDirtyRegisters`), (b) macro no E
+  (`macro_on_back`) e (c) queries (`ResetCounter`, `ProcessQueryGet`; ~10% do E em `db6007d`). Se (a)+(b) dominarem, o
+  corte é no front (filtrar repetição antes de publicar), não no E.
+
+### 3. SMT e posicionamento: nunca medido sozinho na base (hipótese, teste barato)
+
+- **Medido (`perfil-cpu-20261115-132327`, Zelda):** o `CPUCore_0` do guest fica 93% ocupado girando: 5,9 a 9,6 milhões
+  de leituras de relógio **e** o mesmo número de leituras lentas de memória por segundo (linha `Guest callbacks by core`
+  de todo log com stats). É o jogo esperando um semáforo da GPU. A frente também gira até 16.384 `Pause()` por drain
+  (`gpu_split.cpp:258-289`), e a trás 8.192 quando fica ociosa. São três threads quase sempre prontas num 5700X de 8
+  núcleos, com ~6,1 núcleos ocupados.
+- **Medido:** o custo por draw do E na base oscila de 10,7 a 14,5 µs entre dias (`c2502df`, `9ebcd7b`, `71204fc`), muito
+  acima do ruído declarado (±0,5%). A variação de 22 a 27 FPS entre sessões do mesmo build (`performance-roadmap.md`
+  4.1) segue sem explicação.
+- **Hipótese:** quando o E divide o núcleo físico com uma dessas threads que giram, ele perde vazão. O Fritchii v6 dá
+  núcleo próprio às threads da GPU (notas do v6, `performance-roadmap.md` 1). Aqui o `gpu_thread_placement=pin` só foi
+  medido dentro do combo (`render_thread=on,pin,inline`), nunca sozinho na base.
+- **Teste:** base contra base + `EDEN_POLICY=gpu_thread_placement=pin`, duas partidas de cada, alternadas, lendo `us per
+  draw` e `back thread: busy`. Se o E cair 15% ou mais, entra antes do Bloco 3, porque multiplica o ganho dele.
+
+### 4. Segunda ordem, para depois do Bloco 3: o `Finish` por lista escrita pela GPU (verificado e medido)
+
+- **Verificado:** ler uma lista escrita pela GPU chama `ReadGpuWrittenList` (`vk_rasterizer.cpp:2592`), que chama
+  `DownloadMemory` e `ReadDownload(..., runtime.Finish())` (`buffer_cache.h:2910`): um `Finish` completo do host, com a
+  trás drenada.
+- **Medido:** a contagem bate com o `Finish` do E: 158/s contra 154/s downloads com bytes modificados pela GPU
+  (`223703`); 118/s contra 116–117/s (`061819`). São ~3 ms por quadro em que front, E e GPU param juntos.
+- Hoje é pequeno perto dos ~35 ms do E. Com o E perto de 17 ms passa a ~15% do quadro. É o LW-2 já previsto
+  (`performance-roadmap.md` 5, passo 4); o Fritchii resolve com draw indireto (`xFritchx` `nx2_list_draw.h`).
+
+### 5. Lição de método (três desvios desta semana tiveram a mesma origem)
+
+1. Eu normalizei o perfil do Fritchii v5.8.4 por 45 FPS (ele faz ~35–37 na sacada) e concluí "o nosso faz 2× o trabalho
+   por quadro". **Retirada:** o mesmo trabalho por quadro já estava medido (`perf-ledger.md` A1).
+2. Eu e a Rodada 5 lemos `MsGPUBusy` como trabalho de GPU. **Retirada:** o turbo do item 1.
+3. A Rodada 6 leu a insensibilidade à resolução como custo fixo na GPU. **Retirada pela Rodada 9:** o quadro é limitado
+   pela CPU.
+
+Os três compararam números de mesmo nome e significado diferente, entre ferramentas ou entre emuladores. Proposta para
+`measurement.md`: uma comparação com referência externa só vale com a mesma ferramenta, a mesma métrica e a mesma
+configuração de clock da GPU, escritas ao lado do número.
+
+### 6. Ordem que eu proporia
+
+1. **Teste de SMT** (item 3): uma rodada, sem código.
+2. **Bloco 3**, com a 3B quebrada como no item 2 antes de desenhar. Se 3B for entrada por objeto, filtrar no front
+   (repetição antes de publicar) e não só memo no E.
+3. **LW-2** (item 4) quando o E estiver abaixo de ~25 ms.
+4. **Teto realista:** o front do piso já está em ~17 ms (Rodada 10), igual ao Fritchii. Mesmo com o E zerado, o quadro
+   para em ~17 ms (~58 FPS). A meta de ~60 FPS pede também cortar o front, o que nenhum item da lista faz hoje.
