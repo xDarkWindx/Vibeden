@@ -424,3 +424,73 @@ Prévia, 150% e tradução aprovados; o controle está bloqueado por 3c-B1. Tudo
 | 3c-B1 `capturesController` num filho do modal | Aceito, sem contra-evidência: a propriedade é gravada em `ConfigureInputPlayer` (`configure_input_player.cpp`, `HandleClick`) e `ControllerRouter::Blocked` só lê `activeModalWidget()`. Correção geral, não por diálogo: `Blocked` percorre do widget focado até a janela de topo e bloqueia se qualquer um tiver `capturesController`. Caso do parecer no `qt-library-harness` e a mutação que volta a ler só o modal. Entra no delta 3.14, em commit próprio. |
 | 3c-D1 sticks do handheld e `GameList` pelo roteador | Fica para o Windows, que já tem o controle real no roteiro; é correção, e só um controle de verdade a confirma. |
 | 3c-D2 X sem efeito com a busca oculta | 3d, com o campo transitório e o teclado na tela. |
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md: entrega 3 aprovada em 3.21 -->
+
+### Entrega 3.21 Parecer do delta de 3.14-B1 sobre `ea25835` (revisor, 2026-11-20)
+
+**Veredito:** aprovado. [B] abertos: nenhum (`3.14-B1` fechado).
+
+- **[D] 3.14-D2:** em `tools/qt-library-harness/theme.cpp` (`ExerciseThemeStyle`), `app_sheet` usa `QTextEdit` e as asserções conferem `root->palette()` e `root->styleSheet()`, sem conferir a vista filha (`GameList::CollectionPart()`, `QTreeView`/`QListView`). Em `src/yuzu/theme/style_apply.cpp` (`MakeStyleSheet`), `QAbstractItemView` já recebe `background`, `alternate-background-color`, `color`, `selection-background-color` e `selection-color`, mas regra mais específica na folha do aplicativo (ex.: `QTreeView`/`QListView`) ou leitor direto de `QPalette::Base`/`Highlight` sob `library_root` não está exercitado no harness (verificado no código; falta Windows para conferir com a folha real). Alternativa: ampliar `ExerciseThemeStyle` com regra de `QAbstractItemView`/`QWidget` em `app_sheet` e asserção na vista filha, ou conferir no Windows com o tema escuro.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura do diff (`ea25835^..ea25835`), `git diff --check` (0 achados). **Não rodou:** `qt-library-harness` (sem Qt6 na nuvem; relato 3.20 com 9 casos / 796 a 100% e 810 a 150%, e mutação derrubada), `theme-manifest-harness` (141 asserções), `msvc-check` (relato 3.20 com 0 achados), build MSVC e Windows.
+
+### Entrega 3.20 Relato: delta 3.14-B1, cor da biblioteca com a folha do aplicativo (codador, 2026-11-20; `686a52b..ea25835`)
+
+```text
+Item: Temas Qt, delta 3.14-B1. Commits: `686a52b..ea25835` (1 commit). Relato: `desenho-tecnico-ui-temas.md` 8, 3.20.
+Harnesses: `qt-library-harness`: 9 casos / 796 (100%) e 810 (150%) asserções, Qt 6.4.2 (iguais a 3.16); `theme-manifest-harness`: 141, `schema_check` 22, `path_lint` 26.
+Mutações: 1 de 1 derrubada por asserção (`ApplyLibrary` volta a só paleta: `theme.cpp:699`). Sem a correção o caso já falhava com a folha ligada. Controle 0 de 1.
+msvc-check: `686a52b..HEAD`: 1 arquivo, 0 verificados (Qt), 0 achados.
+Não compilou na nuvem: `style_apply.cpp` no MSVC.
+Só o Windows confirma: a biblioteca com a cor da camada nos temas escuro e claro do aplicativo, com um pacote que tem `library.style`.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (uma regra a mais no QSS da raiz, gerada uma vez por aplicação do tema).
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Reprodução:** com qualquer folha ligada no aplicativo (até `/*base*/`) a paleta da raiz saía da cor da camada; o `SetBase` não limpa mais a folha, e `ExerciseThemeStyle` usa `/*base*/ QTextEdit { background-color: #303030; }` (classe fora do fixture).
+- **Correção:** `ApplyLibrary` marca a raiz com a propriedade `vibedenLibraryRoot` e põe no início do QSS dela `*[vibedenLibraryRoot="true"] { background-color; color }` com `surface` e `text`; a paleta fica, para o caso sem folha. Causa (hipótese, pelo efeito): o estilo de folha do Qt refaz a paleta do widget quando a folha dele muda, e a paleta posta antes se perde.
+
+**Leitura do planejador (2026-11-20).** Veredito: segue ao revisor. Conferi: o relato diz que o caso já falhava com a folha ligada e passa com a correção (relato). Discordo de: nada que bloqueie. Nota ao revisor: a regra nova cobre `background-color` e `color` da raiz; a vista da coleção (árvore, grade, carrossel) pinta o fundo com o papel `Base` e a seleção com `Highlight` da paleta. Se a paleta da raiz se perde sob a folha do aplicativo, as vistas filhas também podem ficar com as cores da folha (hipótese). O caso deve conferir a cor da vista visível, não só a da raiz.
+
+### Entrega 3.19 Fechamento do parecer 3.18 (planejador, 2026-11-20)
+
+3c-B1, 3.12-D1 e D2 aprovados. Restam:
+
+| Item | Decisão e motivo |
+| --- | --- |
+| 3.14-B1 harness limpa a folha do aplicativo | Aceito; é o ponto da leitura de 3.16 (verificado: `SetBase` em `theme.cpp` chama `qApp->setStyleSheet(QString())` depois de `Rebase`, e em produção `UpdateUITheme` liga a folha do arquivo antes de `InitializeTheme`). Delta: o harness mantém a folha ativa (uma folha de teste com cor de fundo própria, como a do tema escuro de hoje); reproduzir; se a paleta da raiz da biblioteca perder para a folha do aplicativo, a camada passa a valer pelo QSS gerado com seletor da raiz da biblioteca (que vence a folha do aplicativo por especificidade), não só pela paleta. Caso: a cor de `library.style.surface` aparece na raiz da biblioteca com a folha do aplicativo ativa, e a mutação que volta a só paleta cai. |
+| 3.14-D1 lint só vê o primeiro operando | Fica declarada: nenhum caso hoje; volta se aparecer cadeia de `/` com variável. |
+
+### Entrega 3.18 Parecer do delta de 3c-B1 e 3.14 sobre `510a0f6` (revisor, 2026-11-20)
+
+**Veredito:** bloqueado. [B] abertos: `3.14-B1`. `3c-B1`, `3.12-D1` e `3.12-D2` aprovados.
+
+- **[B] 3.14-B1:** `SetBase` em `tools/qt-library-harness/theme.cpp` limpa `qApp->setStyleSheet(QString())` após `Rebase()`, mascarando o caso de produção (`MainWindow::UpdateUITheme` em `src/yuzu/main_window.cpp` antes de `InitializeTheme`), no qual o próprio relato 3.16 observou que a paleta de `library_root` (`StyleApplier::ApplyLibrary`, `src/yuzu/theme/style_apply.cpp`) saiu da cor de `library.style` quando a folha QSS do aplicativo estava ativa antes do primeiro tema (verificado no relato 3.16 e em `main_window.cpp`; hipótese de causa em `QStyleSheetStyle`, sem Qt6 local para reproduzir). Fecha quando: remover `qApp->setStyleSheet(QString())` de `SetBase` no harness, investigar a divergência de paleta sob QSS ativo no `qApp`, corrigir `StyleApplier::ApplyLibrary` se confirmada no Qt6, e passar `ExerciseThemeStyle` com a folha base ativa.
+- **[D] 3.14-D1:** `tools/theme-manifest-harness/path_lint.py` (`JOIN`, `CTOR`) só confere o primeiro operando de `/` e não lê `path nome(x)` (já declarado no relato 3.16) (verificado). Alternativa: ampliar se aparecer cadeia com mais de um `/` ou construção direta por variável.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura do diff (`1e63ba2^..510a0f6`), `git diff --check` (0 achados), `python3 -I tools/theme-manifest-harness/path_lint.py` (26 arquivos limpos, auto-teste passou). **Não rodou:** `qt-library-harness` (sem Qt6 na nuvem; relato 3.16 com 9 casos / 796 a 100% e 810 a 150%), `theme-manifest-harness` (141 asserções), `msvc-check` (relato 3.16 com 0 achados), build MSVC e Windows.
+
+### Entrega 3.16 Relato: delta 3.14 e 3c-B1 (codador, 2026-11-20; `f061d5f..510a0f6`)
+
+```text
+Item: Temas Qt, delta 3.14 mais 3c-B1. Commits: `f061d5f..510a0f6` (3 commits: B1 `1e63ba2`, D1 com D3 `85fe1f3`, D2 `510a0f6`). Relato: `desenho-tecnico-ui-temas.md` 8, 3.16.
+Harnesses: `qt-library-harness`: 9 casos / 796 (100%) e 810 (150%) asserções, Qt 6.4.2 (eram 785 e 799); `theme-manifest-harness`: 141 asserções, `schema_check` 22, `path_lint` 26 arquivos e a prova própria.
+Mutações: 3 de 3 derrubadas por asserção (B1: voltar a ler só o modal, `theme.cpp:1215`; D1: tirar o retorno de `Restore` sem pacote, `:1137`; D3: `Restore` voltar a gravar a folha, `:1111`); `path_lint`: `canonical_root / std::string(rel)` em `package.cpp` cai no lint. Controle 0 de 4.
+msvc-check: `f061d5f..HEAD`: 3 arquivos, 0 verificados (faltam headers do Qt), 0 achados.
+Não compilou na nuvem: `controller_router.cpp`, `style_apply.cpp` e `style_apply.h` no MSVC; `main_window.cpp` (`UpdateUITheme`) não mudou e não tem harness.
+Só o Windows confirma: o mapeamento real de um botão no diálogo de entrada (o controle não navega nem fecha); `UpdateUITheme` sem pacote ativo (a cor de link de `AdjustLinkColor` continua); com pacote ativo, o ciclo trocar o tema do aplicativo e voltar.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (a leitura sobe a árvore de pais por botão do controle; o `Rebase` e o `Restore` só rodam na troca de tema do aplicativo).
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **B1:** `Blocked` sobe de `Target()` (menu, foco do modal ou foco da janela) até o topo; o modal entra porque `Target()` cai nele quando não há foco.
+- **D1:** `Rebase` sem pacote ainda grava paleta, fonte e folha, sem aplicar nada: sem isso um pacote escolhido depois restauraria o visual do início. O construtor passa a ler a folha do aplicativo (antes `base_sheet` começava vazia e o primeiro `ApplyUi(nullopt)` apagava a folha do arquivo, hipótese não exercida em produção).
+- **D3:** `SetBaseStyleSheet` saiu (sem chamador de produção); o harness usa `SetBase`, que grava a folha e chama `Rebase`, e depois a esvazia: com a folha do aplicativo ligada antes do primeiro tema, a paleta da raiz da biblioteca saiu da cor da camada da biblioteca (surpresa, só no fixture; não investigada).
+- **D2:** o lint vê construtor `path(x)` e `esquerda / x` (nome com root, dir, path, file ou folder); não vê `path nome(x)` nem `a / "lit" / x`.
+
+**Leitura do planejador (2026-11-20).** Veredito: segue ao revisor. Conferi: o relato cobre os três itens do pedido com mutação por asserção (relato, não refeito). Discordo de: nada que bloqueie. Nota ao revisor: a surpresa de D3 (com a folha do aplicativo ligada antes do primeiro tema, a raiz da biblioteca não ficou com a cor da camada) pode não ser só do fixture: no Windows o tema escuro de hoje já carrega uma folha QSS do aplicativo, e um pacote com `library.style` cairia nesse caso (hipótese). Pedir a reprodução e, se proceder, um [B].
