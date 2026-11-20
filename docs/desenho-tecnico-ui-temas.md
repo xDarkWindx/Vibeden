@@ -169,21 +169,6 @@ Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que a
 
 O editor de metadados de NUP fica para uma etapa futura.
 
-### Entrega 3.13 Relato: 3c, controle, prévia, 150% e tradução (codador, 2026-11-19; `9fe7945..6bd857b`)
-
-| Campo | Resultado |
-| --- | --- |
-| Estado | Entregue ao revisor na branch `ui/temas-v1`, um commit por item: 1 `9fe7945`, 2 `e77d8f5`, 3 `de26b9f`, 4 `6bd857b`. A 3d (teclado na tela e retorno durante o jogo) não foi tocada. |
-| Harnesses | `qt-library-harness`: 9 casos / 785 asserções a 100% e 799 a 150% (`QT_SCALE_FACTOR=1.5`, segunda execução do `run.sh`; Qt 6.4.2; eram 660). `theme-manifest-harness`: 141, sem mudança. |
-| Mutações | Item 1: 8 + 3 (repetição de 350 ms e 90 ms, modal, captura, jogo, soltar, B com foco, L e R); duas sobreviviam porque o teste usava as próprias constantes, e os tempos escritos no teste as derrubaram. Item 2: 5, todas caem. Item 3: 3 (fundo sem DPR, corte da moldura em pixel de dispositivo, largura em pixels de dispositivo), todas caem a 150%. Item 4: 5 + 1; o código do tooltip era redundante (o `QToolButton` já o acompanha) e saiu; a junção de vários eventos de idioma ganhou caso. |
-| msvc-check | `origin/ui/temas-v1` a `HEAD`: 15 arquivos, 0 verificados (Qt), 0 achados. |
-| Não compilou na nuvem | Build MSVC; `ControllerNavigation` real (HID: o mapeamento por estilo de controle e o sinal `PadButtonChanged` entre threads), `main_window.cpp` (ligação do roteador e de `Committed`) e `configure_input_player.cpp` (a propriedade `capturesController`), sem harness. |
-| Só o Windows confirma | Controle real: A, B, direcional, sticks do handheld, L e R, X, Y, − e +, Joy-Con esquerdo e direito avulsos; diálogo de mapeamento de botões que segura o controle; repetição no jogo parado e parada ao iniciar o jogo; idioma trocado em execução; 150% de verdade. |
-| Lacunas locais decididas | Roteador: o alvo é o menu aberto, o diálogo modal (seu foco) ou o widget focado da janela, e a vista da coleção sem foco; o aplicativo em segundo plano não recebe nada. "Captura do jogo" é `emulation_running`; "configuração de botões" é a propriedade `capturesController`, ligada pelo `ConfigureInputPlayer` enquanto espera um botão. A confirma clicando num botão e manda Enter ao resto. X só foca a busca (o teclado na tela é da 3d). Y abre o menu de contexto da entrada atual, com Propriedades. − abre um menu com as variantes da biblioteca e os comandos de filtro e ordem (ainda desabilitados). + abre um menu só com Configurações: não há painel rápido nem "Voltar à biblioteca" (3d). As regiões de L e R são os botões de ação, a vista visível e a busca, em ordem de layout. `ControllerNavigation` ganhou `PadButtonChanged`; `TriggerKeyboardEvent` segue para os diálogos que o usam, e a `GameList` deixou de usá-lo. O handheld passa a ler os próprios sticks (antes lia os do jogador 1 duas vezes), o que também vale para o sinal antigo. Prévia: `Preview`, `Cancel` e `Commit` no `ThemeHost`; `Committed` leva as duas camadas e a janela grava `appearance_choice`; a tela que chama é a 5. A tradução é um filtro de `LanguageChange` na janela que reaplica o tema uma vez, no laço de eventos (sem passar pelo `RetranslateUI` da janela). |
-| Parei por | Fim da 3c. Nenhuma lacuna de contrato apareceu. |
-
-**Leitura do planejador (2026-11-19).** Veredito: segue ao revisor. Conferi: o roteador liga-se a `ControllerNavigation::PadButtonChanged` por conexão automática (`main_window.cpp`, `InitializeTheme`), que vira enfileirada se o sinal vier de outra thread (verificado, leitura). Discordo de: nada que bloqueie. Notas ao revisor: (1) a leitura dos sticks do handheld mudou também para o sinal antigo (antes lia os do jogador 1 duas vezes): é correção fora dos temas, num caminho que todo usuário de controle usa; (2) `PadButton` atravessando threads precisa de tipo registrado para a conexão enfileirada (hipótese: o Qt 6 registra no `connect` por ponteiro de função); (3) a `GameList` deixou `TriggerKeyboardEvent`: com o Clássico, o controle na biblioteca precisa se comportar como antes (Windows).
-
 ### Entrega 3.16 Relato: delta 3.14 e 3c-B1 (codador, 2026-11-20; `f061d5f..510a0f6`)
 
 ```text
@@ -202,6 +187,8 @@ Parei por: fim da entrega.
 - **D1:** `Rebase` sem pacote ainda grava paleta, fonte e folha, sem aplicar nada: sem isso um pacote escolhido depois restauraria o visual do início. O construtor passa a ler a folha do aplicativo (antes `base_sheet` começava vazia e o primeiro `ApplyUi(nullopt)` apagava a folha do arquivo, hipótese não exercida em produção).
 - **D3:** `SetBaseStyleSheet` saiu (sem chamador de produção); o harness usa `SetBase`, que grava a folha e chama `Rebase`, e depois a esvazia: com a folha do aplicativo ligada antes do primeiro tema, a paleta da raiz da biblioteca saiu da cor da camada da biblioteca (surpresa, só no fixture; não investigada).
 - **D2:** o lint vê construtor `path(x)` e `esquerda / x` (nome com root, dir, path, file ou folder); não vê `path nome(x)` nem `a / "lit" / x`.
+
+**Leitura do planejador (2026-11-20).** Veredito: segue ao revisor. Conferi: o relato cobre os três itens do pedido com mutação por asserção (relato, não refeito). Discordo de: nada que bloqueie. Nota ao revisor: a surpresa de D3 (com a folha do aplicativo ligada antes do primeiro tema, a raiz da biblioteca não ficou com a cor da camada) pode não ser só do fixture: no Windows o tema escuro de hoje já carrega uma folha QSS do aplicativo, e um pacote com `library.style` cairia nesse caso (hipótese). Pedir a reprodução e, se proceder, um [B].
 
 ### Entrega 3.15 Parecer do diff da 3c sobre `6bd857b` (revisor, 2026-11-19)
 
