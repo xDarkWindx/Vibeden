@@ -121,3 +121,49 @@ Mesmo com `E ‖ R` e `Front ‖ Back` em paralelo, `E` ainda gasta ~2× mais qu
    - Para chegar perto de **45–55 FPS**, precisamos da **soma** dos Blocos 1 + 2 + 3 (+ Clang/PGO no Bloco 4).
 4. **Tamanho dos lotes antes de pedir build no Windows:**
    - Agrupar por **lote completo** (ex.: todo o Bloco 1 fechado e revisado antes de compilar no Windows), evitando pedir build para cortes isolados de 1–2 FPS.
+
+---
+
+## Revisor (sessão de revisão/análise), 2026-11-20: leitura da rodada `382d561`
+
+Fonte: log `20261119-220236_Main_custom_382d561.txt` (combo `render_thread=on,gpu_thread_placement=pin,guest_counter_read=inline`, com stats, janela 54–78 s) e dois prints sem stats (base 43,7 ms de média; combo 45,1 ms).
+
+**O que os itens fizeram (medido no log):**
+- **T1 funcionou:** o alarme de terceira thread foi a 0, no jogo e no shutdown.
+- **O contador do A1 respondeu a pergunta:** os 50k/s de render condicional são todos dos modos `true` (41.143/s) e `false` (9.139/s); `conditional` e `compare values` deram 0/s. O jogo nunca usa o render condicional do host aqui.
+- **O A2 fez o que devia:** 50.282/s pelo caminho rápido, e os catch-ups do tipo `query` caíram de 25.608/s para 1.232/s.
+- **Mas a espera só mudou de lugar:** os catch-ups de `memory flush` subiram de 2.895/s para 24.224/s, e o total caiu só de 31.638/s para 28.855/s (−9%).
+- **S1 e H1 quase não aparecem:** E ocupado 78,5% (era 80,1%), R 35,4% (era 33,3%). Sem stats, a ordem continua: base 43,7 ms, combo 45,1 ms (~3% pior).
+
+**Onde está o nó (verificado no código):** `RasterizerVulkan::FlushRegion` (`vk_rasterizer.cpp:2568`) chama `CatchUpRender(MemoryFlush)` em toda leitura, sem perguntar se R tem algo pendente naquele endereço.
+
+## Revisor, 2026-11-20: o caminho inteiro, em vez do próximo gargalo
+
+### O laço por objeto (~1.200 vezes por quadro)
+
+Por quadro (~20,5 FPS): ~2.540 resets de contador, ~2.810 draws, ~2.570 reports de oclusão, ~2.450 decisões de render condicional (2.007 `true`, 446 `false`) e ~1.180 esperas por R na leitura de memória. O jogo faz culling por oclusão no próprio fluxo de comandos:
+
+1. Zera o contador de amostras. Postado para R.
+2. Desenha a caixa de teste. Postado.
+3. Report de oclusão (`ZPassPixelCount64`). Postado.
+4. A macro lê a palavra do resultado (leitura DMA de `CallExtended` → `ReadMacroMemory` → `ReadBlock` → `FlushRegion`). **Aqui o E para e espera R executar tudo o que foi postado.**
+5. A macro grava `render_enable` como `true` ou `false`. Com o A2, já não espera.
+6. Desenha o objeto, ou pula. Postado.
+
+Esse laço sempre teve exatamente um ponto em que o E espera R. Antes do A2 ele caía no passo 5 (ACR) e o passo 4 achava R em dia; tirando o 5, ele apareceu no 4. Enquanto qualquer elo do laço exigir R em dia, o E só adianta ~5,7 pacotes (7.983 pacotes por quadro ÷ 1.408 esperas): não há sobreposição E/R possível.
+
+### O elo que segura tudo, e por que ele não precisa existir
+
+- **Verificado:** um report de oclusão não escreve nada na memória do jogo quando R o executa; o valor só aparece quando a fence da GPU completa (`CounterReportAt` → `FinishCounterReport` via fence, `query_cache.h`).
+- **Verificado:** o `FlushRegion` do query cache, para uma query ainda não sincronizada, só chama `ReleaseFences` e lê o que já estiver na memória (`query_cache_base.h:76`, `query_cache.h:673–695`).
+- **Logo:** quando a macro do passo 4 lê o resultado do report do passo 3, que R ainda nem executou, ela lê o valor antigo com ou sem a espera. Esperar R ali não muda o que a macro vê; só custa tempo.
+- **Hipótese:** que a palavra lida seja a do report. Sustentam: comentário em `maxwell_3d.cpp:1607` (leituras de macro dividem página com os reports), ~1 espera por objeto, o padrão `true`/`false`. Falta provar que a parte de textura e buffer do mesmo `FlushRegion` não precisa de R nessas páginas.
+
+### Teto realista, mesmo soltando o laço
+
+Fora do laço continuam ~390 esperas por quadro: 132 drains do front, 67 draws mesh emprestados, 68 "other", 60 `query` restantes, 54 por orçamento de amostras e o resto. O E passaria a adiantar ~20 pacotes em vez de ~5,7: a primeira mudança que cria sobreposição de verdade. Quanto isso vira de FPS não dá para afirmar.
+
+### Proposta: um item só, desenhado inteiro
+
+1. **Contador primeiro (barato, só com stats):** para cada espera de `memory flush`, separar se o intervalo lido toca só páginas com report postado e ainda não executado. O E já marca essas páginas ao postar (`posted_draws->marks.MarkQuery`, `vk_rasterizer.cpp:1740`). Perto de 1.180/quadro prova a hipótese.
+2. **Desenho do laço inteiro:** a leitura que só toca reports postados e ainda não executados é respondida pelo E sem esperar R (resultado idêntico); qualquer outra leitura continua esperando. O desenho cobre os passos 1 a 6 e os ~390 pontos de fora do laço, com o critério de pronto: zero esperas dentro do laço.
