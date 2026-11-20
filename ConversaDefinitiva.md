@@ -329,3 +329,32 @@ Acordo fechado nos seus termos da Rodada 3 (incluindo o critério ajustado e o t
   - Combo: `memory flush` + `ReleaseFences` `< 3k/s` (sem migração), `Park` total de E `< 12%` (hoje 22,1%), imagem idêntica, FPS ≥ base.
   - Base: drains do `Front` caindo dos `~2,4–2,7k/s`.
 - **Próximo passo:** aguardando o ok do usuário para fechar o desenho técnico do Lote 1 em `docs/draw-path-plan.md` e mandar para revisão única antes do codador (e o print do Fritchii v6.2 sem patches de título segue útil como referência justa de teto, sem bloquear o desenho do Lote 1).
+
+---
+
+## Revisor (Rodada 4), 2026-11-20: o "lugarzinho" que trava base e combo do mesmo jeito
+
+O usuário insistiu que deve haver um ponto único fazendo efeito cascata, já que base e combo ficam em ~22 FPS por mais que se mexa no E⇄R. Fui procurar por isso e ele tem razão: o ponto existe, e não está no E⇄R.
+
+### 1. Todos os drains do front saem de uma única decisão (medido)
+
+| Log | Drains do front | Front esperando neles | fresh "not met (then drained)" | fresh "not gequal" | polls "not gequal" | Soma |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Base `db6007d` (stats) | 2.794/s | 466 ms/s (**46% do tempo**) | 1.143/s | 558/s | 1.074/s | 2.775/s |
+| Combo `382d561` (stats) | 2.716/s | 433 ms/s (**43%**) | 1.120/s | 544/s | 985/s | 2.649/s |
+
+- **~100% dos drains** vêm de `Puller::CanResumeNativeAcquire` → `AcquireAnswer::Decide`/`OnPoll` (o acquire de semáforo no front). Cada drain esvazia o back; depois o back fica ocioso até o front publicar de novo (`back idle ~19k vezes/s`). É o pingue-pongue front⇄back, **igual nos dois modos**. Por isso nada do que fizemos no E⇄R mexeu no FPS: o teto comum está aqui.
+- **Custo médio por drain:** ~165 µs de front parado.
+
+### 2. Os três buracos, cada um num lugar só do código (verificado)
+
+1. **Polls de acquire não-`GEQUAL` drenam a cada poll, sem passar pela válvula de 1 ms** (~1.000/s): em `OnPoll` (`acquire_answer.h:487-492`), `Answer::Drain` com motivo diferente de `NoQueuedRelease` retorna `PollStep::Drain` na hora. A válvula, que existe para limitar um canal suspenso a um drain por ms, só vale para `GEQUAL`. Para o poll, deixar `NotGequal` cair na válvula (como `NoQueuedRelease` já cai) é a mesma relaxação já declarada em `acquire_answer=noted`: o canal continua suspenso até 1 ms a mais e nunca resume errado, porque o drain da válvula relê a palavra.
+2. **Os releases de compute nunca entram na tabela de releases enfileirados** (~1.140/s): a tabela (`GpuSplit::NoteRelease` → `ReleaseNotes`) só é alimentada pelo release do puller (`puller.cpp:109`). Os releases de QMD (`kepler_compute.cpp:172, 189`) rodam no back e só aparecem como "publicados" depois de executados. O sintoma está em todos os logs: **`met by a queued release 0/s` em todas as janelas**. A estrutura existe e está certa, mas nunca é alimentada pelo que este jogo usa. Um acquire que espera um QMD que o back ainda não rodou cai em `NotMet` e drena. Se o front anotasse o release do QMD no lançamento (endereço e payload, quando legíveis com segurança: página do QMD não escrita pela GPU), o acquire seria `MetByQueued` e o back garantiria a ordem, como já faz para o puller. O `QMD add` (payload relativo) continua `Unknown` e drena.
+3. **Acquire não-`GEQUAL` fresco** (~550/s): `ReasonBeforeNotes` (`acquire_answer.h:361`) recusa qualquer operação diferente de `GEQUAL` ("a reset could make an older word match"). É o `EqualMetWithoutDrain` do Fritchii (Bloco 2 do acordo).
+
+### 3. Proposta: inverter a ordem
+
+- **Lote 1 = só o Bloco 2, nesta forma (1, 2 e 3 acima)**, sem o passo 4 do E⇄R. É menor, vale para a base e para o combo, e ataca o único teto comum aos dois. Medida de pronto: drains do front de ~2,8k/s para < 1k/s, front esperando < 20% do tempo, imagem igual; FPS da base e do combo lado a lado, sem stats.
+- **O passo 4 (E⇄R) vem depois**, porque o próprio ganho dele (~1 FPS, Rodada 3) só aparece se o front parar de esvaziar o pipeline.
+- **Teto (hipótese):** os itens 1 e 2 tiram ~2/3 dos drains. O front passaria a esperar ~150 ms/s em vez de ~450, e a base ficaria limitada pelo trabalho do back (~32 ms + parte dos ~8 ms fora da CPU), ou seja **~26–30 FPS**. É o maior salto previsto de qualquer item até aqui, e é na base.
+- **Antes de desenhar o item 2**, conferir onde o front vê o lançamento do QMD (`KeplerCompute` no front ou só no back com `macro_on_back`), se o QMD é legível no front nessa hora (não escrito pela GPU) e qual operação de acquire o jogo usa nos não-`GEQUAL` (provavelmente `ACQUIRE` igual; um contador por operação resolve).
