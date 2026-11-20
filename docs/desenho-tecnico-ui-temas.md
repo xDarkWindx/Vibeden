@@ -169,6 +169,16 @@ Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que a
 
 O editor de metadados de NUP fica para uma etapa futura.
 
+### Entrega 3.18 Parecer do delta de 3c-B1 e 3.14 sobre `510a0f6` (revisor, 2026-11-20)
+
+**Veredito:** bloqueado. [B] abertos: `3.14-B1`. `3c-B1`, `3.12-D1` e `3.12-D2` aprovados.
+
+- **[B] 3.14-B1:** `SetBase` em `tools/qt-library-harness/theme.cpp` limpa `qApp->setStyleSheet(QString())` após `Rebase()`, mascarando o caso de produção (`MainWindow::UpdateUITheme` em `src/yuzu/main_window.cpp` antes de `InitializeTheme`), no qual o próprio relato 3.16 observou que a paleta de `library_root` (`StyleApplier::ApplyLibrary`, `src/yuzu/theme/style_apply.cpp`) saiu da cor de `library.style` quando a folha QSS do aplicativo estava ativa antes do primeiro tema (verificado no relato 3.16 e em `main_window.cpp`; hipótese de causa em `QStyleSheetStyle`, sem Qt6 local para reproduzir). Fecha quando: remover `qApp->setStyleSheet(QString())` de `SetBase` no harness, investigar a divergência de paleta sob QSS ativo no `qApp`, corrigir `StyleApplier::ApplyLibrary` se confirmada no Qt6, e passar `ExerciseThemeStyle` com a folha base ativa.
+- **[D] 3.14-D1:** `tools/theme-manifest-harness/path_lint.py` (`JOIN`, `CTOR`) só confere o primeiro operando de `/` e não lê `path nome(x)` (já declarado no relato 3.16) (verificado). Alternativa: ampliar se aparecer cadeia com mais de um `/` ou construção direta por variável.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura do diff (`1e63ba2^..510a0f6`), `git diff --check` (0 achados), `python3 -I tools/theme-manifest-harness/path_lint.py` (26 arquivos limpos, auto-teste passou). **Não rodou:** `qt-library-harness` (sem Qt6 na nuvem; relato 3.16 com 9 casos / 796 a 100% e 810 a 150%), `theme-manifest-harness` (141 asserções), `msvc-check` (relato 3.16 com 0 achados), build MSVC e Windows.
+
 ### Entrega 3.16 Relato: delta 3.14 e 3c-B1 (codador, 2026-11-20; `f061d5f..510a0f6`)
 
 ```text

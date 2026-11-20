@@ -1,14 +1,14 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-19. Temas Qt 3c (`9fe7945^..6bd857b`) bloqueada por `3c-B1` na branch `temas`.
+Atualizado em 2026-11-20. Temas Qt delta 3.14 e 3c-B1 (`1e63ba2^..510a0f6`) em `ui/temas-v1` bloqueada por `3.14-B1`.
 
 ## 1. Agora
 
 - `draw-path-plan.md` 29.11: E4 bloqueada por B2, B3 e B5. B1 fechado. O planejador retira o pedido respondido
   da caixa e encaminha os deltas pendentes.
 - O gatilho de MD-D2 e o limite do contador estão em `plan.md` 4. A promoção usa `drain`.
-- Temas Qt: 3c (`9fe7945^..6bd857b`) bloqueada em `desenho-tecnico-ui-temas.md` 3.15 por `3c-B1`
-  (`capturesController` em filho do modal), com 2 deixas (`3c-D1`, `3c-D2`). Aguarda delta de `3c-B1`.
+- Temas Qt (`ui/temas-v1`): `3c-B1`, `3.12-D1` e `3.12-D2` aprovados em `desenho-tecnico-ui-temas.md` 3.18;
+  bloqueada por `3.14-B1` (`SetBase` limpa `qApp->styleSheet()` e mascara falha de paleta em `ApplyLibrary`).
 
 ## 2. Aguardando validação
 
