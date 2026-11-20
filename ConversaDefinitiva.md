@@ -448,3 +448,38 @@ Fonte: PresentMon `oot_vibeden_base-tudo-low.csv` (build `46b9b80d`, `play`, esc
    `FragmentBarrier`). Confronta o item 1 da lista acima.
 3. **Referência:** conferir no Fritchii v6.2 o que ele faz com `WaitForIdle` e com uploads em ordem dentro do render pass
    (`AGENTS.md` 4: forks primeiro); o Back dele custa 16,3 ms com a GPU a 8,6 ms, então ele não quebra o passe assim.
+
+---
+
+## Revisor (Rodada 7), 2026-11-20: decomposição do tempo de GPU por `diag_skip` (PresentMon, `46b9b80d`)
+
+| Braço (`play` + política) | Quadros | Quadro (média) | `MsGPUBusy` |
+| --- | ---: | ---: | ---: |
+| Base | 692 | 43,2 ms | **39,9 ms** |
+| `compute_write_order=legacy` | 705 | 42,4 ms | 38,7 ms |
+| `diag_skip=draw-calls` (prepara tudo, não emite `vkCmdDraw`) | 723 | 41,3 ms | **34,7 ms** |
+| `diag_skip=draws` (pula draws inteiros, mantém dispatches) | 1.022 | 29,3 ms | **24,3 ms** |
+| `diag_skip=draws-dispatches` (print, sem CSV) | — | ~20,7 ms | — |
+| Fritchii v6.2 | 1.653 | 18,1 ms | 9,7 ms |
+
+- **Medido (uma captura por braço, ~30 s; ruído entre partidas não medido):**
+  - A execução dos draws na GPU custa ~5 ms (39,9 → 34,7): shaders e geometria **não** são o problema. Retirada a
+    hipótese de vértice caro da Rodada 6.
+  - O que o preparo dos draws grava na GPU (uploads, cópias, barreiras, render passes, descritores) custa ~10 ms
+    (34,7 → 24,3).
+  - **Sem nenhum draw a GPU fica ~24 ms ocupada por quadro**, 2,5× a GPU inteira do Fritchii: compute, clears, uploads de
+    textura (inclusive decodificação ASTC e recompressão BC3 na GPU), queries e apresentação. É a maior fatia.
+  - `compute_write_order=legacy` não muda nada (dentro do ruído).
+- **Ressalva:** com `draws`/`draws-dispatches` as queries de amostra voltam zero, o que pode mudar decisões do jogo
+  (oclusão). A comparação vale para ordem de grandeza.
+- **Suspeito para os ~24 ms sem draws (hipótese):** o texture cache cria ~70 imagens/s e apaga ~69/s em regime (log
+  `20261120-083545`, `images created 70, deleted 69`, só 0/s pelo coletor), com `astc_recompression=Bc3` e
+  `accelerate_astc=Gpu` ligados; se cada imagem recriada é ASTC decodificada e recodificada em BC3 na GPU, são vários ms
+  por quadro. Também `vram_usage_mode=Aggressive` (fora do padrão).
+
+### Próxima rodada (sem código)
+
+1. `diag_skip=draws-dispatches` **com PresentMon**: o piso de GPU sem draw nem dispatch (separa compute do resto).
+2. Base com `astc_recompression` no padrão (sem recompressão) e, separado, com `vram_usage_mode` no padrão: se a GPU
+   cair muito, é churn de textura.
+3. Depois, a captura Nsight decide o que sobrar.
