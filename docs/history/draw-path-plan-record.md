@@ -3913,3 +3913,63 @@ Conferido no código:
 
 **Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.31 Parecer do desenho `32.30` (Lote 2) e do diff `46b9b80d..af5076fb` sobre `3093cd4d` (revisor, 2026-11-20)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Com a recomendação do primeiro [D] sobre o `PD2-E5-I1`.
+
+**Medidas novas que pesam no lote** (Windows, `46b9b80d`, logs `20261120-112315/112520/112720` e print do Fritchii):
+- Combo com M1 e B5 (stats): ~25 FPS (39,6 ms), contra 20,5 do combo antigo e 24,06 da base com `pin`; `E caught R up`
+  caiu de 28,9k/s para 5,6k/s, `macro_query_reads=stale` responde 29,9k leituras/s. A espera migrou: os catch-ups agora
+  são `memory invalidate` 1.940/s (11,4 ms/s dormindo), `query` 1.758/s (3,2 ms/s), `lend draw` 461/s; `blit or copy`
+  só 101/s.
+- Fritchii v6.2 sem thread de render (`FRITCHII_ONEF=0`, `ONEF_LEAN=0`): 41 FPS (24,4 ms), Back 23,0, Front 24,2,
+  "Limited by front". O back dele faz o preparo inteiro em ~23 ms contra ~32,6 ms aqui (base com `pin`): os dois
+  caminhos da Rodada 11 valem (~10 ms de preparo mais barato, e 41 → 55 FPS pela thread de render).
+
+- **[D] PD2-E5-I1-D1 (alvo envelhecido):** o alvo (~1,4 ms/quadro de `Park` em `AccelerateInlineToMemory`) vem do perfil
+  de antes do M1. Depois dele, `blit or copy` tem 101 catch-ups/s e não aparece no sono por site; o maior bloco é
+  `memory invalidate` (1.940/s, 11,4 ms/s). Recomendo trocar o I1 por um item sobre o `MemoryInvalidate` (quem chama:
+  `OnCPUWrite`, `UnmapMemory`, `ModifyGPUMemory`, `InvalidateRegion`) antes de codar; codado como está, o ganho tende a
+  zero.
+- **[D] BC-G1-D1 (ganho menor que o previsto):** o `WordManager` já pula a varredura quando o gerenciador inteiro está
+  limpo (`cpu_hint`, `word_manager.h:217`). O `SyncMemo` só ganha quando o gerenciador tem bits sujos fora da faixa do
+  binding. O teto de 1,4–2,0 ms/quadro vale como hipótese; os contadores `sync_hits`/`update_hits` decidem.
+- **[D] BC-U1-D1:** o reuso entra no ramo que hoje lê o guest e copia para o stream (`buffer_cache.h:1302-1334`), que já
+  lê a memória do guest em todos os casos; comparar e reaproveitar é equivalente. Fora do diff: com
+  `needs_alignment_stream`, esse ramo copia do guest mesmo com a faixa modificada pela GPU (dado velho), preexistente.
+  O caminho das tabelas raiz nativas (`IsBank`, `:1252-1281`) copia toda vez também e cabe no mesmo reuso.
+- **[D] BC-U1-D2:** `StreamEpoch = CurrentTick()` está certo pelo carimbo preguiçoso do stream buffer (a região de um tick
+  é marcada com o tick atual ou um posterior, `vk_staging_buffer_pool.cpp` `TryGetStreamBuffer`); conservador.
+- **Diff `46b9b80d..af5076fb`:** `OnPoll` com `op` e sem `Wait` para `AcquireEqual` está como 32.28 pediu e já rodou no
+  Windows sem travar; a parte pura do C3-E3 não é chamada no fluxo (plugagem pausada). Nada a apontar.
+
+Conferido: `BindHostGraphicsUniformBuffer` (`buffer_cache.h:1250-1335`); os únicos pontos que acendem bits de CPU no
+`WordManager` são `ChangeRegionState` (`:158-162`) e `FlushCachedWrites` (`:345`), e `ForEachModifiedRange` só apaga
+(`:213-250`); no Fritchii, `UniformStreamReuseEnabled` vem ligado por padrão (`uniform_stream_reuse.h:39-44`).
+**Rodou:** leitura do desenho, do código e dos 3 logs novos. **Não rodou:** harness, mutantes, `msvc-check` (desenho sem
+diff; o diff opcional foi relatado com contagem pelo codador).
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.33 Relato: Lote 2, `BC-U1` e `BC-G1` (codador, 2026-11-20; `8174258c..2beb9d29`)
+
+```text
+Item: BC-U1, BC-G1 (PD2-E5-I1 pulado, [D] PD2-E5-I1-D1). Commits: `8174258c..2beb9d29` (2 commits de código). Relato: `draw-path-plan.md` 32.33.
+Harnesses: frame-stats-harness: 446 casos / 661608 asserções, O2 + TSan + ASan/UBSan; policy-harness: 108 casos, O2 + ASan; memory-tracker-harness: 40 casos, O2 + ASan (+ TSan do espelho); back-stats-harness: 36 casos.
+Mutações: uniform-stream-reuse 22 de 22; geometry-binding-memo 13 de 13; memory-tracker (dirty_gen e soma) 8 de 8; policy usr/gbm 7 de 7; controle 0 de N.
+msvc-check: 11 arquivos, 9 checados, 2 parciais, 0 achados (sobre `691d52f1`; o commit 1 sobre `8174258c`: 10 checados, 0 achados).
+Não compilou na nuvem: buffer_cache.h (templates), vk_buffer_cache.{h,cpp}, back_thread_stats.cpp fora do harness (só sintaxe pelo msvc-check).
+Só o Windows confirma: `verify_mismatches == 0` nos dois, queda de `UpdateGraphicsBuffers`/`BindHostGraphicsUniformBuffer` e as linhas novas.
+Custo esperado: por draw no caminho de UBO rápido (um memcmp até 4 KiB) e por binding de geometria (uma chave; a soma de gerações por 4 MiB de faixa); nada com `off`.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- `BC-U1`: o reuso só entra quando as sondas de estatística que leem os bytes da cópia (`Descriptors`/`Storage` nível full) estão desligadas; elas mantêm o caminho antigo (contado como `bound directly`). `verify` compara a cópia reusada **como a GPU a lê** (`StreamUniformRef::mapped`) com os bytes do guest e liga como `off`. O caminho `IsBank` (`[D] BC-U1-D1`) ficou de fora. Um miss troca a entrada privada deslocada para o par 2-way (sem cópia).
+- `BC-G1`: `dirty_gen` vem de um contador global (`next_dirty_generation`) e sobe também quando um gerenciador do pool ganha nova região (`GetNewManager`): uma soma só cresce, nunca repete. `UpdateVertexBuffer` com `enable == 0` devolve nulo antes de traduzir. A chave do índice usa o tamanho do draw (`count + first`). Só o caminho otimizado de vértices (desktop) usa o `SyncMemo`; o de Android fica como estava.
+- Deixa (`[D] BC-G1-D1`): o ganho do `SyncMemo` depende de o gerenciador ter bits sujos fora da faixa; `sync_hits` decide.
+

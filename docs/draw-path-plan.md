@@ -286,42 +286,6 @@ Três commits independentes, nesta ordem (todos sem `if` por jogo; cada memo tem
 - Se `LendDraw` (`1,39 ms/f`) ou `ResetCounter` (`0,59 ms/f`) continuarem no topo de `Park`: fechá-los (ex.: ampliar/postar o motivo real de `LendReason`).
 - Se `E` ainda estiver >17 ms após Lote 2 + `OCCL_LEAN`: `CaptureHandles` memo (`HANDLE_PROG_KEEP`, `1,76 ms/f`), `KeyKeep` (`0,72 ms/f`), `StorageSyncMemo` (`0,63 ms/f`), e por fim `C3-E3` (plugagem 3D) + `LW-2` se `Finish` virar gargalo.
 
-### 32.31 Parecer do desenho `32.30` (Lote 2) e do diff `46b9b80d..af5076fb` sobre `3093cd4d` (revisor, 2026-11-20)
-
-**Veredito:** aprovado. [B] abertos: nenhum. Com a recomendação do primeiro [D] sobre o `PD2-E5-I1`.
-
-**Medidas novas que pesam no lote** (Windows, `46b9b80d`, logs `20261120-112315/112520/112720` e print do Fritchii):
-- Combo com M1 e B5 (stats): ~25 FPS (39,6 ms), contra 20,5 do combo antigo e 24,06 da base com `pin`; `E caught R up`
-  caiu de 28,9k/s para 5,6k/s, `macro_query_reads=stale` responde 29,9k leituras/s. A espera migrou: os catch-ups agora
-  são `memory invalidate` 1.940/s (11,4 ms/s dormindo), `query` 1.758/s (3,2 ms/s), `lend draw` 461/s; `blit or copy`
-  só 101/s.
-- Fritchii v6.2 sem thread de render (`FRITCHII_ONEF=0`, `ONEF_LEAN=0`): 41 FPS (24,4 ms), Back 23,0, Front 24,2,
-  "Limited by front". O back dele faz o preparo inteiro em ~23 ms contra ~32,6 ms aqui (base com `pin`): os dois
-  caminhos da Rodada 11 valem (~10 ms de preparo mais barato, e 41 → 55 FPS pela thread de render).
-
-- **[D] PD2-E5-I1-D1 (alvo envelhecido):** o alvo (~1,4 ms/quadro de `Park` em `AccelerateInlineToMemory`) vem do perfil
-  de antes do M1. Depois dele, `blit or copy` tem 101 catch-ups/s e não aparece no sono por site; o maior bloco é
-  `memory invalidate` (1.940/s, 11,4 ms/s). Recomendo trocar o I1 por um item sobre o `MemoryInvalidate` (quem chama:
-  `OnCPUWrite`, `UnmapMemory`, `ModifyGPUMemory`, `InvalidateRegion`) antes de codar; codado como está, o ganho tende a
-  zero.
-- **[D] BC-G1-D1 (ganho menor que o previsto):** o `WordManager` já pula a varredura quando o gerenciador inteiro está
-  limpo (`cpu_hint`, `word_manager.h:217`). O `SyncMemo` só ganha quando o gerenciador tem bits sujos fora da faixa do
-  binding. O teto de 1,4–2,0 ms/quadro vale como hipótese; os contadores `sync_hits`/`update_hits` decidem.
-- **[D] BC-U1-D1:** o reuso entra no ramo que hoje lê o guest e copia para o stream (`buffer_cache.h:1302-1334`), que já
-  lê a memória do guest em todos os casos; comparar e reaproveitar é equivalente. Fora do diff: com
-  `needs_alignment_stream`, esse ramo copia do guest mesmo com a faixa modificada pela GPU (dado velho), preexistente.
-  O caminho das tabelas raiz nativas (`IsBank`, `:1252-1281`) copia toda vez também e cabe no mesmo reuso.
-- **[D] BC-U1-D2:** `StreamEpoch = CurrentTick()` está certo pelo carimbo preguiçoso do stream buffer (a região de um tick
-  é marcada com o tick atual ou um posterior, `vk_staging_buffer_pool.cpp` `TryGetStreamBuffer`); conservador.
-- **Diff `46b9b80d..af5076fb`:** `OnPoll` com `op` e sem `Wait` para `AcquireEqual` está como 32.28 pediu e já rodou no
-  Windows sem travar; a parte pura do C3-E3 não é chamada no fluxo (plugagem pausada). Nada a apontar.
-
-Conferido: `BindHostGraphicsUniformBuffer` (`buffer_cache.h:1250-1335`); os únicos pontos que acendem bits de CPU no
-`WordManager` são `ChangeRegionState` (`:158-162`) e `FlushCachedWrites` (`:345`), e `ForEachModifiedRange` só apaga
-(`:213-250`); no Fritchii, `UniformStreamReuseEnabled` vem ligado por padrão (`uniform_stream_reuse.h:39-44`).
-**Rodou:** leitura do desenho, do código e dos 3 logs novos. **Não rodou:** harness, mutantes, `msvc-check` (desenho sem
-diff; o diff opcional foi relatado com contagem pelo codador).
-
 ### 32.32 Evidências medidas (`46b9b80d` + Fritchii `ONEF=0`, 2026-11-20; `vibeden-logs-20261120-112743.zip`)
 
 Partidas na mesma cena (Ocarina, sacada, 1×, SMAA, ScaleForce, `force_max_clock=false`):
@@ -338,24 +302,6 @@ Partidas na mesma cena (Ocarina, sacada, 1×, SMAA, ScaleForce, `force_max_clock
 - **SMT confirmado (`gpu_thread_placement=pin`):** `-2,8 ms/quadro` na base (`35,4 → 32,6 ms`, `12,11 → 11,10 µs/draw`).
 - **`M1` + `B5` validados com imagem limpa:** `memory flush` `17.383/s → 103/s` (-99,4%), `E caught R up` `-79%`, `read ahead = 0`, `handle misses = 0`.
 - **Aceito `[D] PD2-E5-I1-D1`:** **pular `PD2-E5-I1`** (agora só `101/s` em `blit or copy`) e enfileirar já ao codador **`BC-U1` + `BC-G1`** (aprovados sem `[B]` em `32.31`), que atacam os `~9,6 ms/f` de diferença real do `Back` (Base e Combo). O próximo desenho ataca **`memory invalidate` (`1.940/s`, 78% do `park sleep`)** + o resto de `E`.
-
-### 32.33 Relato: Lote 2, `BC-U1` e `BC-G1` (codador, 2026-11-20; `8174258c..2beb9d29`)
-
-```text
-Item: BC-U1, BC-G1 (PD2-E5-I1 pulado, [D] PD2-E5-I1-D1). Commits: `8174258c..2beb9d29` (2 commits de código). Relato: `draw-path-plan.md` 32.33.
-Harnesses: frame-stats-harness: 446 casos / 661608 asserções, O2 + TSan + ASan/UBSan; policy-harness: 108 casos, O2 + ASan; memory-tracker-harness: 40 casos, O2 + ASan (+ TSan do espelho); back-stats-harness: 36 casos.
-Mutações: uniform-stream-reuse 22 de 22; geometry-binding-memo 13 de 13; memory-tracker (dirty_gen e soma) 8 de 8; policy usr/gbm 7 de 7; controle 0 de N.
-msvc-check: 11 arquivos, 9 checados, 2 parciais, 0 achados (sobre `691d52f1`; o commit 1 sobre `8174258c`: 10 checados, 0 achados).
-Não compilou na nuvem: buffer_cache.h (templates), vk_buffer_cache.{h,cpp}, back_thread_stats.cpp fora do harness (só sintaxe pelo msvc-check).
-Só o Windows confirma: `verify_mismatches == 0` nos dois, queda de `UpdateGraphicsBuffers`/`BindHostGraphicsUniformBuffer` e as linhas novas.
-Custo esperado: por draw no caminho de UBO rápido (um memcmp até 4 KiB) e por binding de geometria (uma chave; a soma de gerações por 4 MiB de faixa); nada com `off`.
-Lacunas locais decididas: ver abaixo.
-Parei por: fim da entrega.
-```
-
-- `BC-U1`: o reuso só entra quando as sondas de estatística que leem os bytes da cópia (`Descriptors`/`Storage` nível full) estão desligadas; elas mantêm o caminho antigo (contado como `bound directly`). `verify` compara a cópia reusada **como a GPU a lê** (`StreamUniformRef::mapped`) com os bytes do guest e liga como `off`. O caminho `IsBank` (`[D] BC-U1-D1`) ficou de fora. Um miss troca a entrada privada deslocada para o par 2-way (sem cópia).
-- `BC-G1`: `dirty_gen` vem de um contador global (`next_dirty_generation`) e sobe também quando um gerenciador do pool ganha nova região (`GetNewManager`): uma soma só cresce, nunca repete. `UpdateVertexBuffer` com `enable == 0` devolve nulo antes de traduzir. A chave do índice usa o tamanho do draw (`count + first`). Só o caminho otimizado de vértices (desktop) usa o `SyncMemo`; o de Android fica como estava.
-- Deixa (`[D] BC-G1-D1`): o ganho do `SyncMemo` depende de o gerenciador ter bits sujos fora da faixa; `sync_hits` decide.
 
 ### 32.34 Parecer do diff do Lote 2 (`BC-U1` `691d52f1`, `BC-G1` `2beb9d29`) sobre `a4dca5c5` (revisor, 2026-11-20)
 
@@ -478,6 +424,81 @@ Quatro commits independentes, nesta ordem:
    - `samples drains in a posted packet == 0`, `read ahead == 0`, `owner checks == 0`.
    - `memory invalidate` catch-ups cai drasticamente (abaixo de `500/s`), `run on E for samples room` cai de `1.769/s` para `< 200/s`.
    - `E` cai de `30,5 ms/f` e o Combo **passa com folga os 25 FPS** (sem stats).
+
+### 32.37 Parecer do desenho `32.36` (Lote 3) e do `DesenhoArgon.md` (Lotes A, B, C) sobre `698a6b51` (revisor, 2026-11-20)
+
+**Veredito:** `BC-U1-R`, `PD2-E5-G1`, `BC-S1` (A3) e `LW-2` (C3) aprovados para o codador; `PD2-E5-I2` aprovado com
+uma condição; o resto volta. [B] abertos: 6. Regra aplicada: cada item cita o teto medido que o põe no caminho crítico.
+
+**Os números do próprio desenho, convertidos para ms/quadro (25 FPS):**
+- `memory invalidate` 11,4 ms/s de `park sleep` = **0,46 ms/f**; `samples room` 3,0 ms/s = **0,12 ms/f**. Sono não é
+  `busy`: os 30,5 ms do E no combo não descem com I2 nem com S2. Os ~11,6 ms de "overhead" do `render_thread=on` não
+  estão nessas esperas; falta a repartição por span do E, combo contra base, para achá-los (pedido abaixo).
+- Lote A: `stage buffers` na base é 3,24 ms/f (32.35) + `storage bind` ~1,5 = 4,78. Teto ≤3 ms, não 5,2–6,5: a conta
+  soma a regressão do BC-U1, que o `BC-U1-R` já tira. O análogo medido (BC-G1) deu 0,37 ms/f.
+- C1: a diferença de *self time* do laço do anel (21,66% contra 12,73% do Fritchii, builds diferentes) dá teto de
+  ~2,9 ms/f, não 4,5–6.
+- C3 (`Finish` por lista escrita pela GPU): 158–179/s, 67–72 ms/s (Auditor, 4) = **~2,8 ms/f com front, E e GPU
+  parados juntos**. É o único item com espera que pára o pipeline inteiro e teto medido.
+
+**[B]**
+- **ARGON-B1 (C2, `KC-U1`):** premissa velha. O perfil citado (`dbbc07c`, 11-15) é anterior às páginas quietas
+  (`989f7dcf`, 11-16): `AccelerateInlineToMemory` já sai antes de qualquer trava quando as páginas são quietas
+  (`vk_rasterizer.cpp:3586-3596`). Não existe `CatchUpSite::InlineToMemory`: o site é `BlitCopy` (:3559), 101/s em
+  32.32. O `EXP29=6` do Fritchii não pula o upload: bit 2 é o `TickWork` sem trava (`xfritchx` `gpu.cpp:340`), bit 4
+  não guarda a lista de uploads (`kepler_compute.cpp:1491`). Sai do lote; volta só com perfil novo.
+- **ARGON-B2 (B1, `TC-M1`):** o modo `fast` padrão pula `PrepareImage` no acerto: o upload de imagem `CpuModified`, o
+  `SynchronizeAliases` e o `lru_cache.Touch` (`texture_cache.h:3375-3391`), o que dá imagem errada ou coleta de imagem
+  em uso. O `layout_generation` não existe e, se subir a cada `GpuModified`/troca de alvo como o texto pede, sobe a cada
+  draw em alvo e zera o acerto. No Fritchii o `EXP32` vem **desligado** (não está em `fritchii_switch_defaults.cpp`
+  nem em `BuiltinSwitches`; `switches.md` "Off by default"): os 41 FPS do `ONEF=0` não usam o memo. Desenho aceitável:
+  um modo só, exato, como o do `EXP32`: por imagem, sem escrita de CPU a subir nem alias; toque no LRU mantido; `verify`
+  contra o caminho completo; teto = `resolve` + `push images` (3,6 ms/f) × acerto, porque os handles continuam sendo
+  lidos. Antes, o planejador diz se cabe no `texture_bank_reuse.h` existente (`BankGeneration`).
+- **ARGON-B3 (A2, mecanismo 3):** subir `MaxBytes`/`skip size` para 16 KiB muda um padrão de todos os jogos; no
+  Fritchii o `EXP116` vem 0 (4096). E 90 × 16 KiB = 1,44 MiB também estoura o L2 que o próprio desenho dá como causa
+  da regressão. Só como experimento declarado, com A/B.
+- **ARGON-B4 (A2, mecanismo 2):** pular a leitura do guest pela soma de `dirty_gen` exige que todo caminho de escrita
+  numa página de UBO (CPU, `cb_data`, upload inline, DMA, escrita da GPU) suba a geração antes do próximo bind. O
+  desenho não lista os caminhos. Precisa de um teste por caminho; sem isso, `on` não é padrão.
+- **ARGON-B5 (C4 mudança 5, `TM-1`):** fora do caminho crítico. As partidas medidas usam `force_max_clock=false`
+  (32.32, 32.35), e a única medida existente vai contra: desligar `force_max_clock` deu 24 contra 27 FPS (`findings.md`,
+  `settings-audit.md` 2). Um `sleep` de 2 ms pode baixar o relógio da GPU. Sai do lote, ou entra como chave com A/B.
+- **32.36-B1 (`PD2-E5-S2`):** o modelo deixa de contar dois selos que um report causa fora do rollover: o report que
+  cruza a região de outro do tail (7.5-B8, `vk_query_cache.cpp:328`, contador `sample_packets_overlap`) e o selo da
+  sincronização de um tail com report (`PresyncWrites`). Cobrar um pacote por report é hoje o limite superior que
+  garante `samples drains in a posted packet == 0`. Um modelo correto: um pacote por tail com report, mais um por report
+  que cruza uma região do tail aberto, mais o rollover. Com teto de 0,12 ms/f, pode ficar para depois.
+
+**Condição (`PD2-E5-I2`):** sob `render_thread_on`, `OnCacheInvalidation` não alcança o R (`CatchUpRenderUnlessGuarded`,
+`vk_rasterizer.cpp:1444`), e quem chama é `GPU::Impl` (`gpu.cpp:434`), não um `OnCacheInvalidationBatch` (que não
+existe). O alcance sai da entrada e vai para depois de `cached_writes.empty()` e antes do laço de :434, por um método
+do rasterizador. O teto (≤0,46 ms/f) depende de quantas das 1.920/s vêm de `InvalidateGPUCache` vazio: o contador
+`invalidate_empty` já existe; lê-lo no `112520`.
+
+**[D]**
+- **ARGON-D1 (A1):** com `BC-U1-R` o reuso fica `off`; o ganho máximo do conserto é a fração de acerto (7,5–14,8%) do
+  custo das cópias rápidas. Deixa. A premissa do `Copy` com `std::array<u8,4096>` embutido é falsa: `Copy::data` é um
+  ponteiro para a arena (`uniform_stream_reuse.h:78`), e o `swap` move ~48 bytes. A 2-way de 2,46 MiB e a leitura
+  antes do bypass (`buffer_cache.h:1440-1446`) são verdadeiras.
+- **ARGON-D2 (C1):** o `known_plain` do compute é uma lista de registradores escrita à mão. Precisa sair da tabela do
+  motor (`execution_mask` + métodos tratados no nativo), com um teste que falha se um método com efeito ficar fora.
+  Com o teto de ~2,9 ms/f, vem depois de C3 e B1.
+- **ARGON-D3 (C3):** é o `LW-2` (`performance-roadmap.md` 5; `gpu-produced-data-plan.md` 15.48 item 2). Use esse
+  rótulo e o desenho que já existe, não `LW-C1`.
+- **ARGON-D4 (forma):** `DesenhoArgon.md` e `AnáliseArgon.md` estão na raiz, fora dos índices, com links
+  `file:///home/antigravity/...` que não abrem aqui. O que for aprovado entra como seção deste doc e as conclusões
+  medidas como linhas em `findings.md` (AGENTS.md 10).
+
+**Ordem sugerida ao planejador (pelo teto):** `BC-U1-R` → `LW-2` (~2,8 ms/f, pára tudo) → `PD2-E5-G1` → B1 exato (≤3,6
+× acerto) → `BC-S1` (~0,6) → C1 (≤2,9). Soma otimista ~10 ms no E: de 32,6 para ~22–23 ms, ~35–40 FPS sem o R. Os 42–52
+do desenho dependem de o R sobrepor de fato, o que nenhuma medida mostrou ainda.
+
+**Pedido ao Windows (sem build novo):** do log `20261120-112520` (combo) e `112720` (base): os spans do E lado a lado,
+e as linhas `invalidate empty`, `sample packets overlap/reports full` e `Finish` em `Back thread waits`.
+
+**Rodou:** leitura do `DesenhoArgon.md` inteiro, de 32.36 e do código citado (Vibeden `698a6b51`; Fritchii `dbd3d091`).
+**Não rodou:** harness, mutantes, `msvc-check` (só desenho); Windows.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 

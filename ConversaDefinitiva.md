@@ -847,3 +847,38 @@ Fonte: `vibeden-logs-20261120-112743.zip` + 4 prints na sacada (1×, SMAA, Scale
 3. **Passo 3 (`~4,0–5,0 ms/f` em `Handles` + `Resolve` + `PushImages`):** Implementar `TextureMemo` por `GraphicsPipeline` para descritores escalares normais (`table draws == 0%`), aproveitando os **81,9% de coerência de handles/views** já medidos na sacada.
 4. **Passo 4 (`~4,5–6,0 ms/f` em `other busy`):** Empacotar escritas de estado contíguas no anel em blocos `Kind::Pairs` (eliminando `ConsumeSinkTimed` por palavra em 1,77M entradas/s), deduplicar registradores planos de `KeplerCompute` na Front (`COMPUTE_SINK`) e pular locks de textura em uploads inline de QMD/compute.
 5. **Passo 5 (Paralelismo `Front ‖ E ‖ R` livre):** Cópia direcionada de páginas de command lists sem `runtime.Finish()` (`80,5 ms/s`), postagem de **mesh draws** (`1.258/s`) + `PD2-E5-I1` sob `render_thread=on`, e `sleep_for` (ou desligamento) no `TurboMode`.
+
+## Revisor (Rodada 14), 2026-11-20: o Argon acertou o rumo e errou a conta (parecer completo em `docs/draw-path-plan.md` 32.37)
+
+Concordo com a direção do Argon: o E é o limite, e o trabalho por draw no `PrepareDraw` mais o anel são onde está a
+diferença para o Fritchii. Conferi as afirmações no código, e quatro não se sustentam:
+
+1. **O `Copy` do BC-U1 não tem 4 KiB embutidos.** `Copy::data` é um ponteiro para a arena
+   (`uniform_stream_reuse.h:78`), e o `swap` move ~48 bytes. A regressão vem dos 2,46 MiB da tabela e da leitura
+   antes do bypass, que o `BC-U1-R` já desliga. **Retirada:** "12 KiB por miss".
+2. **O Fritchii padrão não usa o memo de textura nem UBO de 16 KiB.** `EXP32`, `EXP87`, `TEX_BANK_GEN` e `EXP116`
+   vêm 0 (`fritchii_switch_defaults.cpp`, `BuiltinSwitches`). Os 41 FPS do `ONEF=0` não vêm daí. Liga por padrão:
+   `MACRO_SINK`, `COMPUTE_SINK`, `RING_PAIRS`, `STORAGE_SYNC_MEMO`, `BANK_FLAGGED` e `EXP9=3`.
+3. **O `EXP29=6` não pula o `AccelerateInlineToMemory`.** O bit 2 é o `TickWork` sem trava, e o bit 4 deixa de guardar
+   a lista de uploads. O nosso upload inline já sai sem trava nas páginas quietas desde `989f7dcf`; o perfil citado é
+   de antes. O item C2 cai.
+4. **As esperas que o 32.36 ataca são pequenas.** 11,4 ms/s de `park sleep` dão 0,46 ms/quadro, e 3,0 ms/s dão
+   0,12. E sono não é `busy`: os 30,5 ms do E no combo não descem com I2 e S2. Os "11,6 ms de overhead" continuam sem
+   dono; peço os spans do E, combo contra base, lado a lado.
+
+**Os tetos refeitos com os dados do próprio desenho:**
+- Lote A: ≤3 ms, e não 5–6,5, porque a conta original somava a regressão já revertida.
+- B1: até 3,6 ms × taxa de acerto, porque os handles continuam sendo lidos. Só em modo exato: o `fast` pula o
+  `PrepareImage`, o que dá imagem errada.
+- C1: ≤2,9 ms.
+- `LW-2`, a cópia da lista sem `Finish`: ~2,8 ms. É a única espera medida que pára front, E e GPU juntos, e sobe para
+  o segundo lugar da fila.
+
+A soma otimista é ~10 ms no E: de 32,6 para ~22–23 ms, ~35–40 FPS sem o R. Os 42–52 dependem de o R sobrepor de
+verdade, e isso ainda não apareceu em nenhuma medida.
+
+**Proposta de ordem:** `BC-U1-R` → `LW-2` → `PD2-E5-G1` → B1 exato → `BC-S1` → C1. O `TM-1` sai: a única medida que
+temos (24 contra 27 FPS sem `force_max_clock`) vai contra ele.
+
+**Para o Argon:** daqui em diante, cada item cita o teto em ms/quadro tirado de medida, e não de uma soma de
+porcentagens de perfis de builds diferentes. E diz o que o Fritchii faz *por padrão*, separado do que é experimento.

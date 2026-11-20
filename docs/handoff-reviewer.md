@@ -1,9 +1,11 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-20 sobre `a4dca5c5`.
+Atualizado em 2026-11-20 sobre `698a6b51`.
 
 ## 1. Agora
 
+- Desenho 32.36 e `DesenhoArgon.md` revisados (32.37): BC-U1-R, G1, BC-S1, LW-2 aprovados; I2 com condição; 6 [B], 4 [D].
+  Pedido ao Windows: spans do E combo × base (`112520`/`112720`), `invalidate empty`, `sample packets overlap`, `Finish`.
 - Diff do Lote 2 (BC-U1, BC-G1) aprovado (32.34, 3 [D]); desenho em 32.31 (I1 pulado, `MemoryInvalidate` é a próxima espera).
 - Diff do Lote 1 aprovado (32.25, 5 [D]); desenho aprovado em 32.23 (circuit breaker: medir o front antes de M1/B5 é decisão do usuário).
 - Diff de S1/H1 aprovado (`draw-path-plan.md` 32.19, 3 [D]); antes, T1/A1/A2 e o desenho de S1/H1 (32.17).
