@@ -109,12 +109,12 @@ TEST_CASE("AcquireAnswer decision: the reasons that drain come first, in order",
         CHECK(d.reason == reason);
     };
     A::Inputs in = Ready(5);
-    in.op = 0x1; // equal
-    expect(in, A::Reason::NotGequal);
+    in.op = 0x2; // unknown op
+    expect(in, A::Reason::UnsupportedOp);
     in = Ready(5);
     in.op = 0x8; // mask
     in.front_macros = false;
-    expect(in, A::Reason::NotGequal);
+    expect(in, A::Reason::UnsupportedOp);
     in = Ready(5);
     in.front_macros = false;
     in.releases_land_at_once = false;
@@ -496,7 +496,7 @@ TEST_CASE("AcquireAnswer polls: met resumes; not met waits until the 1 ms valve;
           "[acquire-answer]") {
     A::Decision queued{A::Answer::MetByQueued, A::Reason::None, 9};
     A::Decision not_met{A::Answer::NotMet, A::Reason::None, 0};
-    A::Decision drain{A::Answer::Drain, A::Reason::NotGequal, 0};
+    A::Decision drain{A::Answer::Drain, A::Reason::UnsupportedOp, 0};
     CHECK(A::OnPoll(queued, true, false).step == A::PollStep::Resume);
     CHECK(A::OnPoll(queued, false, true).step == A::PollStep::Resume);
     CHECK(A::OnPoll(drain, false, false).step == A::PollStep::Drain);
@@ -517,7 +517,7 @@ TEST_CASE("AcquireAnswer polls: met resumes; not met waits until the 1 ms valve;
 TEST_CASE("AcquireAnswer verify: late, unlanded, wrong and decreased against the drained word", "[acquire-answer]") {
     const A::Decision queued{A::Answer::MetByQueued, A::Reason::None, 9};
     const A::Decision not_met{A::Answer::NotMet, A::Reason::None, 0};
-    const A::Decision drain{A::Answer::Drain, A::Reason::NotGequal, 0};
+    const A::Decision drain{A::Answer::Drain, A::Reason::UnsupportedOp, 0};
     CHECK(A::Compare(queued, true, 9) == A::Disagreement::None);
     CHECK(A::Compare(queued, false, 1) == A::Disagreement::Unlanded);
     CHECK(A::Compare(not_met, false, 1) == A::Disagreement::None);
@@ -562,7 +562,7 @@ TEST_CASE("AcquireAnswer counters: each decision lands in its site and bucket; t
     const std::string line = A::Format(t, 2.0, A::Mode::Noted);
     CHECK(line.starts_with("Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=noted; fresh 4/s: met by a "
                            "queued release 1/s, met by a published release: puller 0/s, QMD 0/s, QMD add 2/s, 3D "
-                           "report 0/s, DMA 0/s, other 0/s, not met (then drained) 0/s; drained because not gequal 0/s"));
+                           "report 0/s, DMA 0/s, other 0/s, not met (then drained) 0/s; drained because unsupported op 0/s"));
     CHECK(line.find("; polls 1/s: met by a queued release 0/s, met by a published release: puller 0/s, QMD 0/s, QMD add "
                     "0/s, 3D report 1/s,") != std::string::npos);
     CHECK(line.find("page GPU-written 1/s") != std::string::npos);
@@ -593,4 +593,103 @@ TEST_CASE("AcquireAnswer counters: the front counts while the report thread take
     front.join();
     taken += A::Take(counters).fresh.by_queued;
     CHECK(taken == Rounds);
+}
+
+// C3-E1 (draw-path-plan 32.20 item 1, 32.22 C3-E1-B1): the equal acquire.
+TEST_CASE("AcquireAnswer equal: a queued release answers by equality; a published value never does", "[acquire-answer]") {
+    CHECK(A::OpSupported(A::OpAcquireEqual));
+    CHECK(A::OpSupported(A::OpAcquireGequal));
+    CHECK_FALSE(A::OpSupported(0x8)); // mask
+    CHECK_FALSE(A::OpSupported(0x2));
+    CHECK(A::Meets(A::OpAcquireEqual, 5, 5));
+    CHECK_FALSE(A::Meets(A::OpAcquireEqual, 6, 5)); // above is not equal
+    CHECK_FALSE(A::Meets(A::OpAcquireEqual, 4, 5));
+    CHECK(A::Meets(A::OpAcquireGequal, 6, 5));
+    CHECK_FALSE(A::Meets(A::OpAcquireGequal, 4, 5));
+
+    A::Inputs in = Ready(5);
+    in.op = A::OpAcquireEqual;
+    // The last release the front sent: equal to the value meets it (ordered by the back as the hardware); another
+    // payload, above or below, does not (the word will hold it).
+    in.queued = Q(A::QueuedKind::Known, 5, 90);
+    {
+        const A::Decision d = A::Decide(in);
+        CHECK(d.answer == A::Answer::MetByQueued);
+        CHECK(d.release_position == 90);
+        CHECK(A::PassesWithoutDrain(A::Mode::Noted, d));
+    }
+    for (const std::uint32_t payload : {4U, 6U}) {
+        in.queued = Q(A::QueuedKind::Known, payload, 90);
+        CHECK(A::Decide(in).answer == A::Answer::NotMet);
+    }
+    in.queued = Q(A::QueuedKind::Unknown, 0, 90);
+    CHECK(A::Decide(in).reason == A::Reason::QueuedUnknown);
+    in.queued = {A::QueuedKind::Evicted, 0, 90, {}};
+    CHECK(A::Decide(in).reason == A::Reason::NoteEvicted);
+
+    // Nothing queued, but the word was published equal to the value: the guest CPU may have written it since (the table
+    // does not see it), so it is NOT met. A fresh acquire drains and reads; a poll waits for the valve.
+    in.queued = {};
+    in.published = {true, 5, 70, A::Producer::Qmd};
+    const A::Decision d = A::Decide(in);
+    CHECK(d.answer == A::Answer::NotMet);
+    CHECK(d.answer != A::Answer::MetByPublished);
+    CHECK(d.value == 5);
+    CHECK_FALSE(A::PassesWithoutDrain(A::Mode::Noted, d));
+    CHECK(A::OnPoll(d, false, false).step == A::PollStep::Wait);
+    CHECK(A::OnPoll(d, false, true).step == A::PollStep::Drain);
+    CHECK(A::OnPoll(d, false, true).cause == A::DrainCause::Valve);
+    CHECK(A::OnPoll(d, true, false).cause == A::DrainCause::Idle);
+    // Any published value (above, below) is not met either; the same published value does meet a gequal acquire.
+    for (const std::uint32_t value : {3U, 9U}) {
+        in.published = {true, value, 70, A::Producer::QmdAdd};
+        CHECK(A::Decide(in).answer == A::Answer::NotMet);
+    }
+    in.op = A::OpAcquireGequal;
+    in.published = {true, 5, 70, A::Producer::Qmd};
+    CHECK(A::Decide(in).answer == A::Answer::MetByPublished);
+    // Nothing published and nothing queued still drains for both.
+    in.op = A::OpAcquireEqual;
+    in.published = {};
+    CHECK(A::Decide(in).reason == A::Reason::NoQueuedRelease);
+
+    // The reasons before the notes hold for equal too; a mask acquire is unsupported.
+    in = Ready(5);
+    in.op = A::OpAcquireEqual;
+    in.front_macros = false;
+    CHECK(A::Decide(in).reason == A::Reason::NoFrontMacros);
+    in = Ready(5);
+    in.op = 0x8;
+    CHECK(A::Decide(in).reason == A::Reason::UnsupportedOp);
+}
+
+TEST_CASE("AcquireAnswer equal: verify compares by equality; the poll counters split the equal acquires",
+          "[acquire-answer]") {
+    const A::Decision queued{A::Answer::MetByQueued, A::Reason::None, 9, A::Producer::Puller, 5};
+    CHECK(A::Compare(queued, true, 5) == A::Disagreement::None);
+    CHECK(A::Compare(queued, false, 4) == A::Disagreement::Unlanded);
+    const A::Decision not_met{A::Answer::NotMet, A::Reason::None, 0, A::Producer::Qmd, 5};
+    CHECK(A::Compare(not_met, true, 5) == A::Disagreement::Late); // published equal, memory equal too: a wait only
+    CHECK(A::Compare(not_met, false, 0) == A::Disagreement::None); // the CPU zeroed it: waiting was right
+
+    A::Counters counters;
+    A::Add(counters.poll_waits);
+    A::Add(counters.poll_waits);
+    A::Add(counters.poll_equal_waits);
+    for (int i = 0; i < 2; ++i) {
+        A::Add(counters.poll_valve);
+        A::Add(counters.poll_equal_valve);
+    }
+    A::Add(counters.poll_idle);
+    const A::Totals t = A::Take(counters);
+    CHECK(t.poll_waits == 2);
+    CHECK(t.poll_equal_waits == 1);
+    CHECK(t.poll_valve == 2);
+    CHECK(t.poll_equal_valve == 2);
+    CHECK(t.poll_idle == 1);
+    CHECK(t.poll_equal_idle == 0);
+    CHECK(A::Take(counters).poll_equal_waits == 0);
+    const std::string line = A::Format(t, 1.0, A::Mode::Noted);
+    CHECK(line.find("(waits without a drain 2/s, valve drains 2/s, idle-turn drains 1/s; of them the equal acquires: "
+                    "waits 1/s, valve drains 2/s, idle-turn drains 0/s)") != std::string::npos);
 }

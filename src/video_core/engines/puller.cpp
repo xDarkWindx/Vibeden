@@ -170,7 +170,7 @@ AA::Decision DecideWithoutDrain(DmaPusher& dma_pusher, u32 op, GPUVAddr address,
     static const bool lists_fed = Core::Policy::Session().gpu_written_lists_cut;
     in.lists_fed = lists_fed;
     // The rest only when the reasons before them hold (the order of AA::ReasonBeforeNotes).
-    if (op == AA::OpAcquireGequal && in.front_macros && in.releases_land_at_once && in.lists_fed) {
+    if (AA::OpSupported(op) && in.front_macros && in.releases_land_at_once && in.lists_fed) {
         // C3-B2: the generation before the table, as for the note it is compared with.
         in.translation = {dma_pusher.memory_manager.GetID(), dma_pusher.memory_manager.CommandMapGeneration()};
         const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address);
@@ -190,7 +190,7 @@ AA::Decision DecideWithoutDrain(DmaPusher& dma_pusher, u32 op, GPUVAddr address,
 }
 
 // Verify: the drained word against what noted would have answered; counted with the statistics, the first ones logged.
-void VerifyAnswer(DmaPusher& dma_pusher, const AA::Decision& decision, GPUVAddr address, u32 value, bool drained_ready,
+void VerifyAnswer(DmaPusher& dma_pusher, const AA::Decision& decision, u32 op, GPUVAddr address, u32 value, bool drained_ready,
                   u32 drained_word, bool poll) {
     const AA::Disagreement kind = AA::Compare(decision, drained_ready, drained_word);
     // A fresh acquire noted finds unmet drains anyway (only a poll waits for the valve): no lateness there.
@@ -208,11 +208,11 @@ void VerifyAnswer(DmaPusher& dma_pusher, const AA::Decision& decision, GPUVAddr 
         static constexpr std::array<const char*, 3> answers{"met by a published release", "met by a queued release",
                                                             "not met"};
         LOG_WARNING(HW_GPU,
-                    "[AcquireAnswer] verify: {} at a {} of channel {}, semaphore {:#x} >= {:#x}: noted would have "
+                    "[AcquireAnswer] verify: {} at a {} of channel {}, semaphore {:#x} {} {:#x}: noted would have "
                     "answered {} (value {:#x}, producer {}, position {:#x}), the drained word is {:#x}; {} in this "
                     "session",
                     names[static_cast<std::size_t>(kind)], poll ? "poll" : "fresh acquire",
-                    dma_pusher.channel_state.bind_id, address, value,
+                    dma_pusher.channel_state.bind_id, address, op == AA::OpAcquireEqual ? "==" : ">=", value,
                     answers[static_cast<std::size_t>(decision.answer) < answers.size()
                                 ? static_cast<std::size_t>(decision.answer)
                                 : answers.size() - 1],
@@ -385,12 +385,22 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
         if (BackStats::Enabled()) {
             auto& counters = BackStats::shared.acquire_answer;
             AA::CountDecision(counters.poll, *noted);
+            const bool equal = native_acquire->operation == AA::OpAcquireEqual;
             if (poll.step == AA::PollStep::Wait) {
                 AA::Add(counters.poll_waits);
+                if (equal) {
+                    AA::Add(counters.poll_equal_waits);
+                }
             } else if (poll.cause == AA::DrainCause::Valve) {
                 AA::Add(counters.poll_valve);
+                if (equal) {
+                    AA::Add(counters.poll_equal_valve);
+                }
             } else if (poll.cause == AA::DrainCause::Idle) {
                 AA::Add(counters.poll_idle);
+                if (equal) {
+                    AA::Add(counters.poll_equal_idle);
+                }
             }
         }
         if (answer_mode == AA::Mode::Noted) {
@@ -423,7 +433,8 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
     u32 observed = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);
     bool matched = native_acquire->Matches(observed);
     if (noted && answer_mode == AA::Mode::Verify) {
-        VerifyAnswer(dma_pusher, *noted, native_acquire->address, native_acquire->value, matched, observed, true);
+        VerifyAnswer(dma_pusher, *noted, native_acquire->operation, native_acquire->address, native_acquire->value, matched,
+                     observed, true);
     }
     if (!matched) {
         // docs/speed-round.md V1.2: with native_acquire_fences=idle the acquire did not wait for the GPU. When the
@@ -480,6 +491,7 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
     const auto semaphoreOperationMask = 0xF;
     const auto op = GpuSemaphoreOperation(regs.semaphore_trigger & semaphoreOperationMask);
     static_assert(static_cast<u32>(GpuSemaphoreOperation::AcquireGequal) == AcquireAnswer::OpAcquireGequal);
+    static_assert(static_cast<u32>(GpuSemaphoreOperation::AcquireEqual) == AcquireAnswer::OpAcquireEqual);
     if (op == GpuSemaphoreOperation::WriteLong) {
         const GPUVAddr sequence_address{regs.semaphore_address.SemaphoreAddress()};
         const u32 payload = regs.semaphore_sequence;
@@ -545,7 +557,7 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                 namespace BackStats = VideoCommon::BackStats;
                 const bool ready_at_once = ready();
                 if (noted && answer_mode == AA::Mode::Verify) {
-                    VerifyAnswer(dma_pusher, *noted, regs.semaphore_address.SemaphoreAddress(),
+                    VerifyAnswer(dma_pusher, *noted, static_cast<u32>(op), regs.semaphore_address.SemaphoreAddress(),
                                  regs.semaphore_sequence, ready_at_once, word, false);
                 }
                 if (probe) {

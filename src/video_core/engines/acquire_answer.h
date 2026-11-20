@@ -32,8 +32,17 @@ namespace Tegra::Engines::AcquireAnswer {
 /// The policy's modes, in the order of Core::Policy::AcquireAnswer.
 enum class Mode : std::uint8_t { Drain = 0, Noted = 1, Verify = 2 };
 
-/// GpuSemaphoreOperation::AcquireGequal (puller.h; checked there with a static_assert).
+/// GpuSemaphoreOperation::AcquireGequal and AcquireEqual (puller.h; checked there with static_asserts).
+inline constexpr std::uint32_t OpAcquireEqual = 0x1;
 inline constexpr std::uint32_t OpAcquireGequal = 0x4;
+/// The acquires the front answers; mask and the rest drain as before (UnsupportedOp).
+[[nodiscard]] constexpr bool OpSupported(std::uint32_t op) {
+    return op == OpAcquireGequal || op == OpAcquireEqual;
+}
+/// Whether `observed` meets the acquire `op` of `target`.
+[[nodiscard]] constexpr bool Meets(std::uint32_t op, std::uint32_t observed, std::uint32_t target) {
+    return op == OpAcquireEqual ? observed == target : observed >= target;
+}
 /// The valve: a busy poll of a suspended acquire drains at most once per this many nanoseconds (the reference's 1 ms).
 inline constexpr std::uint64_t ValveNanoseconds = 1'000'000;
 
@@ -314,7 +323,7 @@ enum class Answer : std::uint8_t {
 /// Why the decision asks for the drain, the first that holds in this order. None: not a drain.
 enum class Reason : std::uint8_t {
     None,
-    NotGequal,      ///< equal and mask acquires are not answered (a reset could make an older word match)
+    UnsupportedOp,  ///< mask (and unknown) acquires are not answered
     NoFrontMacros,  ///< the split is off or runs the macros on the back (the reference's condition)
     ReleasesLate,   ///< delayed fence operations or ordered queries: a release lands after the back ran it
     ListsUnfed,     ///< gpu_written_lists is not cut: the page bits are not fed, a clean bit says nothing
@@ -358,8 +367,8 @@ struct Decision {
 
 /// The reason, among those that need neither the notes' payload nor the word, why the decision drains; None if none.
 [[nodiscard]] constexpr Reason ReasonBeforeNotes(const Inputs& in) {
-    if (in.op != OpAcquireGequal) {
-        return Reason::NotGequal;
+    if (!OpSupported(in.op)) {
+        return Reason::UnsupportedOp;
     }
     if (!in.front_macros) {
         return Reason::NoFrontMacros;
@@ -409,10 +418,10 @@ struct Decision {
     }
     switch (in.queued.kind) {
     case QueuedKind::Known:
-        if (in.queued.payload >= in.value) {
+        if (Meets(in.op, in.queued.payload, in.value)) {
             return {Answer::MetByQueued, Reason::None, in.queued.position, Producer::Puller, in.queued.payload};
         }
-        // The word will hold the payload, which falls short; waiting without a drain never passes it early.
+        // The word will hold the payload, which does not meet it; waiting without a drain never passes it early.
         return {Answer::NotMet, Reason::None, 0, Producer::Puller, in.queued.payload};
     case QueuedKind::Unknown:
         return drain(Reason::QueuedUnknown);
@@ -424,6 +433,13 @@ struct Decision {
     // Nothing queued that the front noted: what the back already published decides (the release ran). A value that
     // meets the acquire still does by the monotone assumption; one that falls short waits like a short queued payload.
     if (in.published.found) {
+        // C3-E1-B1 (draw-path-plan 32.22): a published value never answers an equal acquire. The monotone assumption
+        // protects only gequal; the guest CPU, which the table does not see, is what resets an equality semaphore (the
+        // word published 1, the CPU wrote 0, a new acquire == 1 would resume on the old 1). So it is not met: a fresh
+        // acquire drains and reads the word, a poll waits for the valve.
+        if (in.op == OpAcquireEqual) {
+            return {Answer::NotMet, Reason::None, 0, in.published.producer, in.published.value};
+        }
         if (in.published.value >= in.value) {
             return {Answer::MetByPublished, Reason::None, in.published.position, in.published.producer,
                     in.published.value};
@@ -552,6 +568,10 @@ struct Counters {
     std::atomic<std::uint64_t> poll_waits{};       ///< polls that waited without a drain
     std::atomic<std::uint64_t> poll_valve{};       ///< polls drained by the valve
     std::atomic<std::uint64_t> poll_idle{};        ///< polls drained on an idle turn
+    /// The same three for the equal acquires alone (C3-E1-D1): the gequal ones are the totals above minus these.
+    std::atomic<std::uint64_t> poll_equal_waits{};
+    std::atomic<std::uint64_t> poll_equal_valve{};
+    std::atomic<std::uint64_t> poll_equal_idle{};
     std::array<std::atomic<std::uint64_t>, DisagreementCount> disagreements{}; ///< [None] unused
 };
 
@@ -569,6 +589,9 @@ struct Totals {
     std::uint64_t poll_waits{};
     std::uint64_t poll_valve{};
     std::uint64_t poll_idle{};
+    std::uint64_t poll_equal_waits{};
+    std::uint64_t poll_equal_valve{};
+    std::uint64_t poll_equal_idle{};
     std::array<std::uint64_t, DisagreementCount> disagreements{};
 };
 
@@ -617,6 +640,9 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
     totals.poll_waits = take(counters.poll_waits);
     totals.poll_valve = take(counters.poll_valve);
     totals.poll_idle = take(counters.poll_idle);
+    totals.poll_equal_waits = take(counters.poll_equal_waits);
+    totals.poll_equal_valve = take(counters.poll_equal_valve);
+    totals.poll_equal_idle = take(counters.poll_equal_idle);
     for (std::size_t kind = 0; kind < DisagreementCount; ++kind) {
         totals.disagreements[kind] = take(counters.disagreements[kind]);
     }
@@ -644,7 +670,7 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
     };
     const auto reasons = [&](const Totals::Site& site) {
         const auto r = [&](Reason reason) { return rate(site.drained[static_cast<std::size_t>(reason)]); };
-        return "not gequal " + r(Reason::NotGequal) + ", no front macros " + r(Reason::NoFrontMacros) +
+        return "unsupported op " + r(Reason::UnsupportedOp) + ", no front macros " + r(Reason::NoFrontMacros) +
                ", releases land late " + r(Reason::ReleasesLate) + ", page bits not fed " + r(Reason::ListsUnfed) +
                ", untranslated " + r(Reason::Untranslated) + ", syncpoint shim " + r(Reason::SyncpointShim) +
                ", page GPU-written " + r(Reason::PageGpuWritten) + ", queued unknown " + r(Reason::QueuedUnknown) +
@@ -671,7 +697,9 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
     line += "; polls " + rate(t.poll.seen) + ": met by a queued release " + rate(t.poll.by_queued) + ", " +
             published(t.poll) + ", not met " +
             rate(t.poll.not_met) + " (waits without a drain " + rate(t.poll_waits) + ", valve drains " +
-            rate(t.poll_valve) + ", idle-turn drains " + rate(t.poll_idle) + "); drained because " + reasons(t.poll);
+            rate(t.poll_valve) + ", idle-turn drains " + rate(t.poll_idle) + "; of them the equal acquires: waits " +
+            rate(t.poll_equal_waits) + ", valve drains " + rate(t.poll_equal_valve) + ", idle-turn drains " +
+            rate(t.poll_equal_idle) + "); drained because " + reasons(t.poll);
     line += "; verify: late " + std::to_string(d(Disagreement::Late)) + ", unlanded (an error) " +
             std::to_string(d(Disagreement::Unlanded)) + ", wrong (an error) " + std::to_string(d(Disagreement::Wrong)) +
             ", decreased (the monotone assumption broke) " + std::to_string(d(Disagreement::Decreased)) +

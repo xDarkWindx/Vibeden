@@ -393,8 +393,9 @@ inline constexpr std::array<Machine::Mode, 4> kRenderThreadModes{{
 }};
 // docs/draw-path-plan.md 27 (C-3, relaxed) and video_core/engines/acquire_answer.h: how the split's front answers a native
 // semaphore acquire. "noted" is the default on the dev since draw-path-plan.md 30.7 (round 71204fc); "drain" (the exact one, selectable) drains the back before reading the word, as before; "noted" (relaxed,
-// declared; the Lichii's rule, xLichx build-341 9c9a1dfa) answers a gequal acquire without the drain from the last
-// release the front sent to the word, or from the word in memory, and lets a busy poll of a suspended acquire drain at
+// declared; the Lichii's rule, xLichx build-341 9c9a1dfa) answers a gequal or equal acquire without the drain from the
+// last release the front sent to the word (an equal acquire only by that; C3-E1, draw-path-plan 32.22, since the guest CPU
+// resets equality semaphores and the published table does not see it), or a gequal one from the word the back published, and lets a busy poll of a suspended acquire drain at
 // most once per 1 ms; "verify" behaves as drain and counts where noted would have answered otherwise. The modes keep their
 // indices (drain 0, noted 1, verify 2). Read once by the Puller and the split. No alias.
 inline constexpr std::array<Machine::Mode, 3> kAcquireAnswerModes{{

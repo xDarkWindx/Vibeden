@@ -1684,7 +1684,7 @@ TEST_CASE("BackStats levels: the acquire answer line (C-3 relaxed) prints at eve
     counters.mode.store(static_cast<std::uint8_t>(AA::Mode::Noted));
     counters.fresh.seen.store(30'000);
     counters.fresh.by_queued.store(20'000);
-    counters.fresh.drained[static_cast<std::size_t>(AA::Reason::NotGequal)].store(10'000);
+    counters.fresh.drained[static_cast<std::size_t>(AA::Reason::UnsupportedOp)].store(10'000);
     counters.poll_waits.store(5'000);
     counters.fresh.by_published[static_cast<std::size_t>(AA::Producer::QmdAdd)].store(10'000);
     const std::string line = Find(Window(), "Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=noted; ");
