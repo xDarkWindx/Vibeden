@@ -3255,3 +3255,43 @@ Não coberto por teste: a ordem das chamadas em `texture_cache.h` (`GetFramebuff
 Parei por: fim da entrega.
 ```
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.11 Desenho: `PD2-E5-T1` (`FlushDeferredClear` 3ª thread), `PD2-E5-A1` (contador ACR por modo) e `PD2-E5-A2` (caminho rápido ACR não-condicional) (planejador, 2026-11-19; classe: contrato)
+
+Três itens independentes (1 commit compilável por item; desenho vai ao revisor antes de codar).
+
+#### 1. `PD2-E5-T1` — Eliminar `FlushDeferredClear` por 3ª thread (`owner_third` = 0 por contrato)
+- **Problema (verificado em `db6007d`, `vk_rasterizer.cpp:3077`, `texture_cache.h:1061, 3191, 3270`):** `RasterizerVulkan::UnmapMemory` roda em `CPUCore_*` (durante carga) e `EmuControlThread` (no shutdown); chama `texture_cache.UnmapMemory` → `DeleteImage` → `RemoveFramebuffers` → `runtime.FlushDeferredClear()` → `scheduler.FlushDeferredClear()` concorrentemente com E/R (violação real de dono único do `Scheduler`, `third thread = 18` em jogo + >1.024 no shutdown).
+- **Contrato e invariante (`src/video_core/texture_cache/texture_cache_base.h`, `texture_cache.h`):**
+  1. `TextureCache<P>` ganha `std::vector<FramebufferId> pending_framebuffer_removals;` (protegido por `texture_cache.mutex`, já segurado por todo chamador) e `void DrainPendingFramebufferRemovals()`: se vazio retorna em 1 check sem tocar no scheduler; senão chama `runtime.FlushDeferredClear()`, move cada `slot_framebuffers[fb_id]` para `sentenced_framebuffers` e limpa o vetor.
+  2. `DrainPendingFramebufferRemovals()` é chamado (sempre sob `texture_cache.mutex`, na thread dona do scheduler): no início de `GetFramebufferId` (antes de `slot_framebuffers.insert`), no início de `TickFrame()` (**antes** de `sentenced_images.Tick()`, `sentenced_framebuffers.Tick()` e `sentenced_image_view.Tick()`), e em `RemoveFramebuffers(..., /*flush_deferred_clear=*/true)`.
+  3. `RemoveFramebuffers(std::span<const ImageViewId> removed_views, bool flush_deferred_clear = true)` e `DeleteImage(ImageId, bool flush_deferred_clear = true)`:
+     - `flush_deferred_clear == true` (E/R): drena pendentes + `runtime.FlushDeferredClear()` + move para `sentenced_framebuffers`, como hoje.
+     - `flush_deferred_clear == false` (chamado **somente** por `TextureCache::UnmapMemory`): **não** chama `runtime.FlushDeferredClear()`, apaga a entrada do mapa `framebuffers` (`framebuffers.erase(it)` e limpa `last_framebuffer_id`), e empurra `framebuffer_id` em `pending_framebuffer_removals` deixando o objeto `Framebuffer` vivo no seu slot em `slot_framebuffers`.
+  4. **Segurança provada:** `UnmapMemory` nunca chama `slot_framebuffers.insert(...)` (não realoca `SlotVector::values`); `Framebuffer` (`vk_texture_cache.h:254-340`) guarda apenas handles Vulkan (`vk::Framebuffer`, `VkRenderPass`, `std::array<VkImage, 9>`) e `runtime_ptr` (nenhum ponteiro `Image*`/`ImageView*`); `sentenced_images`/`sentenced_image_view` mantêm os `VkImage`/`VkImageView` e `resolve_shadows` vivos até `TickFrame()`, que drena `pending_framebuffer_removals` (chamando `FlushDeferredClear()`) **antes** de `sentenced_*.Tick()`. No shutdown (`~TextureCache`), `pending_framebuffer_removals` é descartado sem tocar no scheduler.
+  5. **Modelo puro + teste:** extrair o plano de remoção (`PendingRemovalPlan` em `render_view.h` ou pequeno cabeçalho puro) + testes em `frame-stats-harness` cobrindo remoção por 3ª thread sem flush, dreno antes do `Tick` de sentenciados, e ausência de duplicata se `GetFramebufferId` drenar antes de `TickFrame`.
+
+#### 2. `PD2-E5-A1` — Contador barato de `AccelerateConditionalRendering` por modo
+- **Problema:** `db6007d` mostrou 26.006/s `CatchUpSite::Query` (ACR 9,21% de `GPUBack`), sem saber quanto é `True`/`False`/override vs `Conditional`/`IfEqual`/`IfNotEqual`.
+- **Mecanismo (`src/video_core/render_view.h`, `src/video_core/renderer_vulkan/vk_rasterizer.cpp`, `src/video_core/back_thread_stats.cpp`):**
+  - Em `RenderView::CheckCounters`, 6 contadores `std::atomic<u64>` para ACR: `acr_override`, `acr_true`, `acr_false`, `acr_conditional`, `acr_compare_values`, `acr_fast_posted` (e `acr_fast_skipped` quando `!hcr_may_be_active`), incrementados **somente quando `BackStats::Enabled()`** (zero custo com stats desligado).
+  - Impressos na linha `Render thread` (nível `basic`, junto de `E caught R up by entry`, apenas quando `render_thread_on` ou soma > 0).
+
+#### 3. `PD2-E5-A2` — Caminho rápido de `AccelerateConditionalRendering` nos modos não-condicionais (`render_thread=on`)
+- **Base verificada (`query_cache.h:508-525`, `maxwell_3d.cpp:787-810`, `vk_query_cache.cpp:1371-1388`):**
+  - Quando `render_enable_override != UseRenderEnable` ou `render_enable.mode` é `True`/`False`: `AccelerateHostConditionalRendering` não consulta `cached_queries`, não chama `NotifyWFI()`, não lê memória do jogo (nem `ProcessQueryCondition` lê após receber `false`): apenas chama `EndHostConditionalRendering()` (que grava `vkCmdEndConditionalRenderingEXT` se `hcr_is_set && is_hcr_running` e zera `impl->hcr_*`) e retorna `false`.
+  - Os únicos lugares que ligam `hcr_is_set = true` no repositório são `HostConditionalRenderingCompareValueImpl` e `HostConditionalRenderingCompareBCImpl` (`vk_query_cache.cpp:1426, 1456`), ambos alcançados exclusivamente pelo ramo condicional de `AccelerateHostConditionalRendering`.
+- **Contrato (`src/video_core/render_view.h`, `src/video_core/renderer_vulkan/vk_rasterizer.{h,cpp}`):**
+  1. Novo `PacketKind::EndConditionalRendering` em `render_view.h`. Em `PlayOutsideDraw`: `case RV::PacketKind::EndConditionalRendering: query_cache_runtime.EndHostConditionalRendering(); break;`. Não toca em `SamplesStreamer` nem em `buffer_cache.mutex` (não consome `samples_budget`).
+  2. Novo `bool hcr_may_be_active{false};` em `RasterizerVulkan` (dono exclusivo: E). Função pura `ClassifyAcr(override_mode, render_mode, hcr_may_be_active)` em `render_view.h` devolve `{SlowCatchUp, FastSkipNoOp, FastPostEnd}`:
+     - Modo condicional (`Conditional`/`IfEqual`/`IfNotEqual`) ou modo desconhecido: `SlowCatchUp`.
+     - Modo não-condicional (`override != UseRenderEnable`, `True` ou `False`): se `!hcr_may_be_active` → `FastSkipNoOp`; se `hcr_may_be_active` → `FastPostEnd`.
+  3. Em `RasterizerVulkan::AccelerateConditionalRendering()`:
+     - Sob `render_thread_on`:
+       - `FastSkipNoOp`: retorna `false` direto (sem `CatchUpRender`, sem `FlushCaching`, sem pacote).
+       - `FastPostEnd`: se `PostedSlot* slot = BeginPostedPacket()` for não-nulo, grava `slot->kind = PacketKind::EndConditionalRendering`, chama `EndPostedPacket(*slot)`, faz `hcr_may_be_active = false`, e retorna `false` (sem `CatchUpRender` nem `FlushCaching`). Se `BeginPostedPacket()` retornar `nullptr` (fora de E ou sem canal), cai no `SlowCatchUp`.
+     - `SlowCatchUp` (ou `!render_thread_on`): executa `CatchUpRender(CatchUpSite::Query)`, `gpu_memory->FlushCaching()`, `const bool active = query_cache.AccelerateHostConditionalRendering();`, atualiza `hcr_may_be_active = active || is_unknown_mode` (conservador para modo desconhecido) e retorna `active`.
+  4. **Verificação na nuvem:** testes em `src/tests/video_core/render_view.cpp` (O2, ASan+UBSan, TSan) e mutantes em `tools/frame-stats-harness/render-view-mutants.py` cobrindo todas as combinações de `ClassifyAcr` (inclusive modo desconhecido → `SlowCatchUp`) e `PendingRemovalPlan` (0 sobreviventes); `sh tools/msvc-check/run.sh <base>` com 0 achados; Windows A/B sem stats (C-00) e com stats (confirmando `third thread = 0` e distribuição de ACR por modo).
+

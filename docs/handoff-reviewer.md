@@ -1,13 +1,13 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-19 sobre `1629a8f8`.
+Atualizado em 2026-11-20 sobre `5401baf4`.
 
 ## 1. Agora
 
-- Diff de T1/A1/A2 e desenho 32.16 (S1, H1) aprovados (`draw-path-plan.md` 32.17, 5 [D]); próxima peça: o diff de S1/H1.
+- Diff de S1/H1 aprovado (`draw-path-plan.md` 32.19, 3 [D]); antes, T1/A1/A2 e o desenho de S1/H1 (32.17).
 - Diff do Lote A (A1–A6, `db6007d..153f33f`) aprovado (`architecture-plan.md` 14.7, 0 [B], 4 [D]). Antes: desenho do
   Lote A (14.5), capture_compat (`measurement.md` 5.1), C3-B3 (`draw-path-plan.md` 30.11), PD2-E4e-B1 (31.5), PD2-E5 (32.9).
-- Próximo passo: codador implementa S1/H1 (já liberados em `inbox/coder.md`); Windows compila e confirma A1–A6 e T1/A1/A2.
+- Próximo passo: planejador decide os [D] de 32.19; Windows compila e mede Lote A, T1/A1/A2 e S1/H1 (`R busy` contra `10e9c77`).
 
 ## 2. Aguardando validação
 
