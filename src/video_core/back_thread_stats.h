@@ -34,6 +34,7 @@
 #include "video_core/engines/acquire_answer.h"
 #include "video_core/ring_publish.h"
 #include "video_core/ring_shortcuts.h"
+#include "video_core/buffer_cache/uniform_stream_reuse.h"
 #include "video_core/fence_wait_stats.h"
 #include "video_core/unified_memory_eligibility.h"
 #include "video_core/gpu_wait_origins.h"
@@ -505,6 +506,8 @@ struct Shared {
     /// docs/draw-path-plan.md 23 (RR1, policy ring_shortcuts): how often each cut of the register writes acted, and the
     /// self-check of the quiet skip of the constant buffer words.
     RingShortcuts::Counters ring_shortcuts;
+    /// docs/draw-path-plan.md 32.30 item 1 (BC-U1, policy uniform_stream_reuse): the uniform stream copies reused.
+    UniformStreamReuse::Counters uniform_stream_reuse;
     // Texture cache work behind the view resolution (docs/perf-ledger.md 4, P8), from whichever thread holds its lock.
     // Uploads of guest bytes whose hash was taken: the first of an image, and those of an image uploaded before
     // (resent), of which the ones whose bytes hash as the last upload's did.

@@ -73,6 +73,23 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
                      "cache lock; anything else takes the lock (docs/draw-path-plan.md 11)");
         }
     }
+    if constexpr (!IS_OPENGL && requires { runtime.StreamEpoch(); }) {
+        // docs/draw-path-plan.md 32.30 item 1 (BC-U1): the uniform stream copies, read once; off allocates nothing.
+        uniform_reuse_mode =
+            static_cast<VideoCommon::UniformStreamReuse::Mode>(Core::Policy::Session().uniform_stream_reuse);
+        if (uniform_reuse_mode != VideoCommon::UniformStreamReuse::Mode::Off) {
+            uniform_reuse = std::make_unique<StreamUniformTable>();
+            LOG_INFO(HW_GPU,
+                     "[UniformStreamReuse] uniform_stream_reuse={}: a uniform buffer of up to {} bytes whose guest bytes "
+                     "equal an earlier stream copy of the same scheduler tick rebinds that copy (exact: the bytes are "
+                     "compared){} (docs/draw-path-plan.md 32.30)",
+                     uniform_reuse_mode == VideoCommon::UniformStreamReuse::Mode::Verify ? "verify" : "on",
+                     VideoCommon::UniformStreamReuse::MaxBytes,
+                     uniform_reuse_mode == VideoCommon::UniformStreamReuse::Mode::Verify
+                         ? "; verify binds as off and counts a reused copy that differs (must be 0)"
+                         : "");
+        }
+    }
     // Ensure the first slot is used for the null buffer
     void(slot_buffers.insert(runtime, NullBufferParams{}));
     gpu_modified_ranges.Clear();
@@ -1326,6 +1343,12 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         }
         channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
         channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
+        // BC-U1 (docs/draw-path-plan.md 32.30 item 1): an earlier copy of the same bytes in this tick is rebound.
+        if constexpr (!IS_OPENGL) {
+            if (uniform_reuse && BindStreamUniformReused(stage, index, binding_index, device_addr, size)) {
+                return;
+            }
+        }
         // Stream buffer path to avoid stalling on non-Nvidia drivers or Vulkan
         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
         // V10.3 item 2 (docs/speed-round.md), statistics only: how many copies; V10.7, only for the fast uniform line.
@@ -1380,6 +1403,78 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         runtime.BindUniformBuffer(buffer, offset, size);
     }
     channel_state->fast_bound_uniform_buffers[stage] &= ~(1u << binding_index);
+}
+
+template <class P>
+bool BufferCache<P>::BindStreamUniformReused(size_t stage, u32 index, u32 binding_index, DAddr device_addr, u32 size) {
+    if constexpr (IS_OPENGL || !requires { runtime.StreamEpoch(); }) {
+        return false;
+    } else {
+        namespace U = VideoCommon::UniformStreamReuse;
+        namespace BackStats = VideoCommon::BackStats;
+        using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
+        using BackStatsLevel = VideoCommon::BackStatsSelection::Level;
+        auto& counters = BackStats::shared.uniform_stream_reuse;
+        const bool stats = BackStats::Enabled();
+        // The statistics that read the bytes this bind copies (V10.3) keep the path they had.
+        if (size > U::MaxBytes || BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full) ||
+            BackStats::Probes(BackStatsGroup::Storage, BackStatsLevel::Full)) {
+            if (stats) {
+                BackStats::Add(counters.direct_skips, 1);
+            }
+            return false;
+        }
+        // The guest's bytes: in place when the range is one contiguous run of a device page, else read once.
+        const u8* current = nullptr;
+        if ((device_addr & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE) {
+            current = device_memory.template GetPointer<u8>(device_addr);
+        }
+        if (current == nullptr) {
+            device_memory.ReadBlockUnsafe(device_addr, uniform_reuse_scratch.data(), size);
+            current = uniform_reuse_scratch.data();
+        }
+        const u64 epoch = runtime.StreamEpoch();
+        const auto verdict = uniform_reuse->Find(stage, index, device_addr, size, epoch, current);
+        using Kind = typename StreamUniformTable::Verdict::Kind;
+        if (verdict.kind == Kind::Hit) {
+            if (uniform_reuse_mode == U::Mode::Verify) {
+                // What on would bind: the earlier copy as the GPU reads it, against the guest's bytes now.
+                if (verdict.copy->ref.mapped == nullptr ||
+                    std::memcmp(verdict.copy->ref.mapped, current, size) != 0) {
+                    BackStats::Add(counters.verify_mismatches, 1);
+                    static Common::LogBudget budget{8};
+                    if (const auto note = budget.Next(); note.log) {
+                        LOG_ERROR(HW_GPU,
+                                  "[UniformStreamReuse] verify: the reused copy of stage {} slot {} ({:#x}, {} bytes, "
+                                  "tick {}) differs from the guest's bytes; {} in this session",
+                                  stage, index, device_addr, size, epoch, note.total);
+                    }
+                }
+                return false; // verify binds as off
+            }
+            runtime.RebindStreamUniform(verdict.copy->ref, size);
+            if (stats) {
+                BackStats::Add(counters.hits, 1);
+                BackStats::Add(counters.bytes_saved, size);
+            }
+            return true;
+        }
+        if (verdict.kind == Kind::Direct) {
+            if (stats) {
+                BackStats::Add(counters.direct_skips, 1);
+            }
+            return false;
+        }
+        // Miss: the entry takes the bytes once, and the stream gets the entry's bytes (what was compared is what binds).
+        std::memcpy(verdict.fill->data, current, size);
+        const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
+        std::memcpy(span.data(), verdict.fill->data, size);
+        uniform_reuse->Commit(*verdict.fill, runtime.LastStreamUniformRef(), device_addr, size, epoch);
+        if (stats) {
+            BackStats::Add(counters.misses, 1);
+        }
+        return true;
+    }
 }
 
 template <class P>

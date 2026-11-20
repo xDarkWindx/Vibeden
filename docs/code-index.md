@@ -255,6 +255,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/draw_sides.h`, `src/tests/video_core/draw_sides.cpp` | PD-0 (24), estatística: lado, sondas por sítio, veredito, linha `Draw sides`; puro |
 | `src/video_core/draw_side_worker.h`, `src/tests/video_core/draw_side_worker.cpp` | PD-1b (26): auxiliar e portão só da trás; puro |
 | `src/video_core/buffer_commands.h`, `src/tests/video_core/buffer_commands.cpp`, `src/video_core/render_thread.h`, `src/tests/video_core/render_thread.cpp`, `src/video_core/render_view.h`, `src/video_core/render_pages.h`, `src/tests/video_core/render_view.cpp`, `tools/frame-stats-harness/render-thread-mutants.py`, `tools/frame-stats-harness/render-thread-mutants.sh`, `tools/frame-stats-harness/render-view-mutants.py`, `tools/frame-stats-harness/render-pages-mutants.py` | PD-2 E1-E4 |
+| `src/video_core/buffer_cache/uniform_stream_reuse.h`, `src/tests/video_core/uniform_stream_reuse.cpp`, `tools/frame-stats-harness/uniform-stream-reuse-mutants.py` | BC-U1 (`draw-path-plan.md` 32.30): cópias de UBO do stream reusadas no mesmo tick, política `uniform_stream_reuse`; puro |
 | `src/video_core/draw_split.h`, `src/tests/video_core/draw_split.cpp` | PD-1a (24.3): faixas por lado, overlay das flags sujas; PD-1b: `LateSets`; puro |
 | `src/video_core/draw_end_outcomes.h` | D4 (docs/ocarina-walk-design.md 30 and 31), statistics only: where each draw.end of the 3D engine goes. |
 | `src/video_core/fence_shutdown.h` | The stop predicate and the transition to waiting use the same mutex. |

@@ -1158,6 +1158,14 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     STATS_LINE(Descriptors, Full, false, "{}", DrawShortcuts::Format(DrawShortcuts::Take(shared.draw_shortcuts), seconds));
     // docs/draw-path-plan.md 18.2 item 5 (ID-0): the batches above that would have changed nothing in any cache.
     STATS_LINE(Held, Full, false, "{}", DrawShortcuts::FormatQuiet(TakeQuietTotals(), seconds));
+    // docs/draw-path-plan.md 32.30 item 1 (BC-U1): the uniform stream copies reused, while the policy is not off; a verify
+    // mismatch raises the line at every level.
+    if (const auto reuse_mode = static_cast<UniformStreamReuse::Mode>(Core::Policy::Session().uniform_stream_reuse);
+        reuse_mode != UniformStreamReuse::Mode::Off) {
+        const UniformStreamReuse::Totals reuse = UniformStreamReuse::Take(shared.uniform_stream_reuse);
+        STATS_LINE(Perf, Basic, reuse.verify_mismatches != 0, "{}",
+                   UniformStreamReuse::Format(reuse, seconds, reuse_mode));
+    }
     // docs/draw-path-plan.md 23 (RR1): the cuts in the register writes of the back thread (policy ring_shortcuts).
     STATS_LINE(Held, Full, false, "{}",
                RingShortcuts::Format(RingShortcuts::Take(shared.ring_shortcuts, Core::Policy::Session().ring_shortcuts_on),

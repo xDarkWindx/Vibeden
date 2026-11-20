@@ -307,6 +307,11 @@ MUTATIONS = [
     ("mqr-stale-classified-compat", REGISTRY, r'\{"stale", "experimental",', '{"stale", "compat",'),
     ("mqr-note-missing", REGISTRY, r'"relaxed, declared: a macro\'s read of a counter report does not catch the render thread up when only reports touched "\n     "its page \(render_thread=on\); counted; image A/B against exact owed before main"', '""'),
     ("mqr-forced-by-render-thread", REGISTRY, r'const bool macro_query_reads_stale = resolution\.selected\[34\]\.mode == 1;', 'const bool macro_query_reads_stale = resolution.selected[34].mode == 1 || resolution.selected[29].mode == 3;'),
+    # uniform_stream_reuse (docs/draw-path-plan.md 32.30 item 1, BC-U1), the registry entry and the projection.
+    ("usr-default-off", REGISTRY, r'kUniformStreamReuseModes, 1,', 'kUniformStreamReuseModes, 0,'),
+    ("usr-verify-as-on", REGISTRY, r'resolution\.selected\[35\]\.mode == 2 \? UniformStreamReuse::Verify', 'resolution.selected[35].mode == 2 ? UniformStreamReuse::On'),
+    ("usr-projection-reads-macro-query", REGISTRY, r'resolution\.selected\[35\]\.mode == 1   \? UniformStreamReuse::On', 'resolution.selected[34].mode == 1   ? UniformStreamReuse::On'),
+    ("usr-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "new default, exact: a small uniform', '{"on", "compat",\n     "new default, exact: a small uniform'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-pin", REGISTRY, r'kGpuThreadPlacementModes, 0,', 'kGpuThreadPlacementModes, 1,'),
     ("gtp-projection-reads-front-publish", REGISTRY, r'resolution\.selected\[32\]\.mode == 1;', 'resolution.selected[31].mode == 1;'),

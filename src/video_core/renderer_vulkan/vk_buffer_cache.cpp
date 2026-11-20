@@ -1268,4 +1268,8 @@ vk::Buffer BufferCacheRuntime::CreateNullBuffer() {
     return ret;
 }
 
+u64 BufferCacheRuntime::StreamEpoch() const {
+    return scheduler.CurrentTick();
+}
+
 } // namespace Vulkan

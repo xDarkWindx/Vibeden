@@ -184,8 +184,26 @@ public:
         const StagingBufferRef ref = staging_pool.Request(size, MemoryUsage::Upload);
         guest_descriptor_queue.AddBuffer(ref.buffer, ref.device_address,
                                          static_cast<u32>(ref.offset), size);
+        last_stream_uniform = {ref.buffer, ref.device_address, static_cast<u32>(ref.offset), ref.mapped_span.data()};
         return ref.mapped_span;
     }
+
+    /// docs/draw-path-plan.md 32.30 item 1 (BC-U1): the stream copy of the last BindMappedUniformBuffer, its rebind, and
+    /// the epoch a copy lives in (the scheduler tick: the staging pool stamps a stream region with the current tick or a
+    /// later one, and the tick is not recycled while it is current).
+    struct StreamUniformRef {
+        VkBuffer buffer{};
+        VkDeviceAddress device_address{};
+        u32 offset{};
+        const u8* mapped{}; ///< the copy as the GPU reads it (verify only)
+    };
+    [[nodiscard]] StreamUniformRef LastStreamUniformRef() const noexcept {
+        return last_stream_uniform;
+    }
+    void RebindStreamUniform(const StreamUniformRef& ref, u32 size) {
+        guest_descriptor_queue.AddBuffer(ref.buffer, ref.device_address, ref.offset, size);
+    }
+    [[nodiscard]] u64 StreamEpoch() const;
 
     [[nodiscard]] VkDeviceSize SparseAlignmentFor(bool sparse_compatible) const noexcept {
         if (!sparse_compatible || !multi_range_buffers.use_sparse) {
@@ -355,6 +373,7 @@ private:
     MemoryAllocator& memory_allocator;
     Scheduler& scheduler;
     StagingBufferPool& staging_pool;
+    StreamUniformRef last_stream_uniform{}; ///< BC-U1: see LastStreamUniformRef
     GuestDescriptorQueue& guest_descriptor_queue;
 
     std::shared_ptr<QuadArrayIndexBuffer> quad_array_index_buffer;

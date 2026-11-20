@@ -462,10 +462,22 @@ inline constexpr std::array<Machine::Mode, 2> kMacroQueryReadsModes{{
      "relaxed, declared: a macro's read of a counter report does not catch the render thread up when only reports touched "
      "its page (render_thread=on); counted; image A/B against exact owed before main"},
 }};
+// uniform_stream_reuse (docs/draw-path-plan.md 32.30 item 1, BC-U1; video_core/buffer_cache/uniform_stream_reuse.h): the small
+// uniform buffers a draw streams to the GPU. "off" requests and fills a stream copy at every bind, as before. "on" (the
+// default on the dev, exact: the bytes are compared) rebinds the copy of an earlier bind of the same guest bytes in the same
+// stream epoch. "verify" binds as off and compares the reused copy with the guest's bytes, counting a difference (must be
+// 0). Read once by the buffer cache. No alias.
+inline constexpr std::array<Machine::Mode, 3> kUniformStreamReuseModes{{
+    {"off", "compat", ""},
+    {"on", "experimental",
+     "new default, exact: a small uniform buffer whose guest bytes equal an earlier stream copy of the same tick rebinds "
+     "that copy; counted; A/B against off owed before main"},
+    {"verify", "experimental", "diagnostic: binds as off and compares what on would reuse with the guest's bytes"},
+}};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 35> kEntries{{
+inline constexpr std::array<Machine::Entry, 36> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -515,6 +527,7 @@ inline constexpr std::array<Machine::Entry, 35> kEntries{{
     {"gpu_thread_placement", kGpuThreadPlacementModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"capture_compat", kCaptureCompatModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"macro_query_reads", kMacroQueryReadsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"uniform_stream_reuse", kUniformStreamReuseModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -523,6 +536,9 @@ enum class NativeTablePointers : std::uint8_t { Off = 0, Direct = 1, Bind = 2 };
 /// Projection of vk_pipeline_cache, in the order of its modes. Auto is resolved against the driver by the Vulkan
 /// pipeline cache (video_core/renderer_vulkan/pipeline_cache_owner.h), not here: the registry does not know the device.
 enum class VkPipelineCacheOwner : std::uint8_t { Auto = 0, Driver = 1, App = 2 };
+
+/// Projection of uniform_stream_reuse, in the order of its modes.
+enum class UniformStreamReuse : std::uint8_t { Off = 0, On = 1, Verify = 2 };
 
 /// Projection of macro_memory_reads, in the order of its modes (docs/draw-path-plan.md 14).
 enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2 };
@@ -614,6 +630,9 @@ struct Snapshot {
     bool capture_compat;
     /// macro_query_reads (docs/draw-path-plan.md 32.20 item 3): true for "stale", false for "exact".
     bool macro_query_reads_stale;
+    /// uniform_stream_reuse (docs/draw-path-plan.md 32.30 item 1): the mode index, 0 off, 1 on, 2 verify
+    /// (video_core/buffer_cache/uniform_stream_reuse.h Mode takes the same values).
+    UniformStreamReuse uniform_stream_reuse;
 };
 
 template <class Reader>
@@ -702,13 +721,16 @@ Snapshot Resolve(Reader&& reader) {
     const FrontPublish front_publish = resolution.selected[31].mode == 1 ? FrontPublish::BackIdle : FrontPublish::Batch;
     const bool gpu_thread_placement_pin = !capture_compat && resolution.selected[32].mode == 1;
     const bool macro_query_reads_stale = resolution.selected[34].mode == 1;
+    const UniformStreamReuse uniform_stream_reuse = resolution.selected[35].mode == 1   ? UniformStreamReuse::On
+                                                    : resolution.selected[35].mode == 2 ? UniformStreamReuse::Verify
+                                                                                        : UniformStreamReuse::Off;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
             ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
-            guest_counter_inline, capture_compat, macro_query_reads_stale};
+            guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

@@ -42,6 +42,7 @@
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/buffer_cache/table_entry.h"
+#include "video_core/buffer_cache/uniform_stream_reuse.h"
 #include "video_core/buffer_cache/virtual_range_cache.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/delayed_destruction_ring.h"
@@ -719,6 +720,16 @@ private:
     /// Written under `mutex` (the tracker's words, ChangeRegister, RegisterGpuWrittenListPages), read by guest threads
     /// through HeldWriteMirrorCovers without it. Created in the constructor, before any other thread can call.
     std::unique_ptr<VideoCommon::HeldWriteMirror> held_write_mirror;
+    /// docs/draw-path-plan.md 32.30 item 1 (BC-U1): the uniform stream copies, with uniform_stream_reuse not off on a
+    /// runtime that streams uniforms (Vulkan); null otherwise. Under `mutex`, as the binds that use it.
+    using StreamUniformTable =
+        VideoCommon::UniformStreamReuse::Table<typename VideoCommon::UniformStreamReuse::StreamRefOf<Runtime>::type>;
+    std::unique_ptr<StreamUniformTable> uniform_reuse;
+    VideoCommon::UniformStreamReuse::Mode uniform_reuse_mode{VideoCommon::UniformStreamReuse::Mode::Off};
+    std::array<u8, VideoCommon::UniformStreamReuse::MaxBytes> uniform_reuse_scratch{};
+    /// BC-U1: binds the fast uniform from the reused copies; false when the table did not take the bind (the caller binds
+    /// as before). Verify compares what a hit would bind and returns false.
+    bool BindStreamUniformReused(size_t stage, u32 index, u32 binding_index, DAddr device_addr, u32 size);
     Common::RangeSet<DAddr> uncommitted_gpu_modified_ranges;
     /// CQ4 (docs/perf-ledger.md 9.2): the exact set with a bit per 4 KiB page in front of it, so that
     /// IsRegionGpuModified answers the (mostly negative) one-page queries without the tree.
