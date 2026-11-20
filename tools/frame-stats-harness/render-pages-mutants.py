@@ -45,6 +45,15 @@ MUTATIONS = {
                                  "return AnyImage(address, size) || AnyPool(address, size);"),
     "posted-use-ignores-pool": ("return AnyImage(address, size) || AnyPool(address, size) || AnyQuery(address, size);",
                                 "return AnyImage(address, size) || AnyQuery(address, size);"),
+    # PD2-E5-M1: the render target pages.
+    "rt-not-marked": ("            render_target_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);",
+                      "            (void)page;"),
+    "rt-as-query": ("            return ((render_target_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;",
+                    "            return ((query_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;"),
+    "rt-marked-as-pool": ("            render_target_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);",
+                          "            pool_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);"),
+    "posted-use-includes-rt": ("return AnyImage(address, size) || AnyPool(address, size) || AnyQuery(address, size);",
+                               "return AnyImage(address, size) || AnyPool(address, size) || AnyQuery(address, size) || AnyRenderTarget(address, size);"),
     "posted-use-ignores-image": ("return AnyImage(address, size) || AnyPool(address, size) || AnyQuery(address, size);",
                                  "return AnyPool(address, size) || AnyQuery(address, size);"),
 }

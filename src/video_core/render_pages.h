@@ -31,7 +31,7 @@ class Marks {
 public:
     explicit Marks(std::size_t address_bits = kAddressBits)
         : pages{std::size_t{1} << (address_bits - kPageBits)}, image_words(pages / 64 + 1), pool_words(pages / 64 + 1),
-          query_words(pages / 64 + 1), stamps(pages) {}
+          query_words(pages / 64 + 1), render_target_words(pages / 64 + 1), stamps(pages) {}
 
     /// R (the texture cache, under its lock): the pages of an image registered at [address, address + size).
     void MarkImage(std::uint64_t address, std::uint64_t size) {
@@ -73,6 +73,21 @@ public:
     [[nodiscard]] bool AnyQuery(std::uint64_t address, std::uint64_t size) const {
         return ForEachPage(address, size, [&](std::size_t page) {
             return ((query_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;
+        });
+    }
+    /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22), E at a post with macro_query_reads=stale: the device pages
+    /// of a render target (color or zeta) a posted draw or clear writes. Sticky, by device page, so a page that ever held
+    /// one always asks R to be caught up before a macro reads it stale (32.21 M1-D2).
+    void MarkRenderTarget(std::uint64_t address, std::uint64_t size) {
+        ForEachPage(address, size, [&](std::size_t page) {
+            render_target_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);
+            return false;
+        });
+    }
+    /// E: whether a page of the range holds or held a render target of a posted draw or clear.
+    [[nodiscard]] bool AnyRenderTarget(std::uint64_t address, std::uint64_t size) const {
+        return ForEachPage(address, size, [&](std::size_t page) {
+            return ((render_target_words[page / 64].load(std::memory_order_relaxed) >> (page % 64)) & 1) != 0;
         });
     }
     /// E, the stream-write guard: whether R may still read or write the range for a packet already posted (an image, a
@@ -118,6 +133,7 @@ private:
     mutable std::vector<std::atomic<std::uint64_t>> image_words;
     std::vector<std::atomic<std::uint64_t>> pool_words;
     std::vector<std::atomic<std::uint64_t>> query_words;
+    std::vector<std::atomic<std::uint64_t>> render_target_words;
     std::vector<std::atomic<std::uint32_t>> stamps;
 };
 

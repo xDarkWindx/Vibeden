@@ -448,10 +448,24 @@ inline constexpr std::array<Machine::Mode, 2> kCaptureCompatModes{{
      "diagnostic: disables fastmem, descriptor_buffer, aftermath, validation, async_presentation, async_shaders, "
      "vk_pipeline_cache, render_thread, draw_sides=parallel and gpu_thread_placement=pin for capture"},
 }};
+// macro_query_reads (docs/draw-path-plan.md 32.20 item 3, PD2-E5-M1; video_core/render_view.h DecideMacroQueryRead): what a
+// 3D macro's memory read of a counter report does when render_thread=on. "exact" (the default) catches the render thread
+// up before every such read, as any read of guest memory does. "stale" (relaxed, declared; resolved at startup) lets the
+// read go on without catching R up (and without the query cache's fence release) when the range is a page that only
+// counter reports touched: no image, descriptor pool or render target of E's posts, none the buffer cache wrote, and the
+// GPU-written page bits fed (gpu_written_lists=cut). The value it reads may then lag the reports R has not played yet:
+// the occlusion loops that poll them take the older one. Counted (macro_query_reads_stale on the Render thread line).
+// Inactive, said in the log, with render_thread other than on. No alias.
+inline constexpr std::array<Machine::Mode, 2> kMacroQueryReadsModes{{
+    {"exact", "compat", ""},
+    {"stale", "experimental",
+     "relaxed, declared: a macro's read of a counter report does not catch the render thread up when only reports touched "
+     "its page (render_thread=on); counted; image A/B against exact owed before main"},
+}};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 34> kEntries{{
+inline constexpr std::array<Machine::Entry, 35> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -500,6 +514,7 @@ inline constexpr std::array<Machine::Entry, 34> kEntries{{
     {"front_publish", kFrontPublishModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"gpu_thread_placement", kGpuThreadPlacementModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"capture_compat", kCaptureCompatModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"macro_query_reads", kMacroQueryReadsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -597,6 +612,8 @@ struct Snapshot {
     bool guest_counter_inline;
     /// capture_compat (docs/measurement.md 5): true for "on", false for "off".
     bool capture_compat;
+    /// macro_query_reads (docs/draw-path-plan.md 32.20 item 3): true for "stale", false for "exact".
+    bool macro_query_reads_stale;
 };
 
 template <class Reader>
@@ -684,13 +701,14 @@ Snapshot Resolve(Reader&& reader) {
                                                                              : AcquireAnswer::Drain;
     const FrontPublish front_publish = resolution.selected[31].mode == 1 ? FrontPublish::BackIdle : FrontPublish::Batch;
     const bool gpu_thread_placement_pin = !capture_compat && resolution.selected[32].mode == 1;
+    const bool macro_query_reads_stale = resolution.selected[34].mode == 1;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
             ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
-            guest_counter_inline, capture_compat};
+            guest_counter_inline, capture_compat, macro_query_reads_stale};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

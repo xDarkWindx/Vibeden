@@ -375,6 +375,12 @@ private:
     std::unique_ptr<RenderViewState> render_view;
     /// render_thread=on (E4): posted draws and the view engine.
     bool render_thread_on{};
+    /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3): macro_query_reads=stale and render_thread=on (inactive, said in the
+    /// log, otherwise).
+    bool macro_query_reads_stale{};
+    /// FlushRegion of a macro's read of a counter report: whether the range is only a report's page, so it may be read
+    /// without catching R up (render_view.h DecideMacroQueryRead).
+    [[nodiscard]] bool MacroQueryReadIsStale(DAddr addr, u64 size);
     /// PD2-E5-A2: whether a conditional-rendering region may be open on R (set by the slow ACR path when it answered true or
     /// met a mode it does not know; cleared when an End is posted). Owner: whoever runs the methods (E, or the front after
     /// AdoptLender): the order is the stream's, not a thread's.

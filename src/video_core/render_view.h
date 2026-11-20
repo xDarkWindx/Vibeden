@@ -933,6 +933,54 @@ enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndCond
     return samples_counter && !(is_fence && fences_delayed);
 }
 
+/// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, policy macro_query_reads=stale): armed by Maxwell3D::ReadMacroMemory
+/// around its read of guest memory, so that only that read (not a CPU read, the shader cache's or any other flush) may be
+/// answered stale. The calling thread's, restored on exit (nests; exception safe).
+class MacroQueryReadScope {
+public:
+    MacroQueryReadScope() noexcept : saved{armed} {
+        armed = true;
+    }
+    ~MacroQueryReadScope() {
+        armed = saved;
+    }
+    MacroQueryReadScope(const MacroQueryReadScope&) = delete;
+    MacroQueryReadScope& operator=(const MacroQueryReadScope&) = delete;
+    [[nodiscard]] static bool Active() noexcept {
+        return armed;
+    }
+
+private:
+    static inline thread_local bool armed{false};
+    bool saved;
+};
+
+/// What a flush of a range does for a macro's read of a counter report (the rasterizer's FlushRegion).
+enum class MacroQueryReadVerdict : std::uint8_t {
+    CatchUp, ///< the exact flush: R caught up, the caches downloaded, the query cache's fences released
+    StaleHit ///< nothing is waited for; the read takes the value in memory (reports R has not played yet may lag)
+};
+struct MacroQueryReadInputs {
+    bool render_thread_on{};
+    bool stale_policy{};           ///< macro_query_reads=stale
+    bool in_macro_read{};          ///< MacroQueryReadScope::Active()
+    bool on_lender{};              ///< the thread that runs E's methods (the render thread's lender)
+    bool lists_fed{};              ///< gpu_written_lists=cut: the GPU-written page bits are fed, a clean bit says something
+    bool rt_marking_uncertain{};   ///< a posted target's pages could not all be named
+    bool any_query{};              ///< a page of the range holds a counter report of a posted packet
+    bool any_image{};              ///< ... an image of the texture cache
+    bool any_pool{};               ///< ... a descriptor pool of a posted draw
+    bool any_render_target{};      ///< ... a render target of a posted draw or clear
+    bool any_buffer_gpu_written{}; ///< ... bytes the GPU wrote through the buffer cache (SessionGpuWrittenPages)
+};
+/// Stale only for a range that is a report's page and nothing else R or the caches could be writing or holding newer.
+[[nodiscard]] constexpr MacroQueryReadVerdict DecideMacroQueryRead(const MacroQueryReadInputs& in) noexcept {
+    const bool stale = in.render_thread_on && in.stale_policy && in.in_macro_read && in.on_lender && in.lists_fed &&
+                       !in.rt_marking_uncertain && in.any_query && !in.any_image && !in.any_pool &&
+                       !in.any_render_target && !in.any_buffer_gpu_written;
+    return stale ? MacroQueryReadVerdict::StaleHit : MacroQueryReadVerdict::CatchUp;
+}
+
 /// PD2-E5-B2 (docs/draw-path-plan.md 32.3): the samples counter's room as E saw it with R caught up (the Vulkan query
 /// cache's SamplesStreamer: its ledger and its banks). Its Drain signals a fence, which commits on the buffer cache: that
 /// stays E's, with R stopped. Room left before each limit the counter drains at.
@@ -1106,6 +1154,11 @@ struct CheckSnapshot {
     std::uint64_t acr_override{}, acr_true{}, acr_false{}, acr_conditional{}, acr_compare_values{};
     std::uint64_t acr_fast_posted{};  ///< PD2-E5-A2: an End posted instead of catching R up
     std::uint64_t acr_fast_skipped{}; ///< PD2-E5-A2: nothing to end, returned at once
+    // PD2-E5-M1 (macro_query_reads=stale; window counts, only with BackStats::Enabled()).
+    std::uint64_t macro_query_reads_stale{}; ///< macro reads of a counter report answered without catching R up
+    std::uint64_t rt_mark_calls{};           ///< render target markings run (a changed target or generation)
+    std::uint64_t rt_mark_segments{};        ///< contiguous device segments translated by those markings
+    std::uint64_t rt_mark_uncertain{};       ///< markings that could not name every page (macro reads then catch R up)
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
@@ -1123,6 +1176,7 @@ struct CheckCounters {
         samples_drains_posted{};
     std::atomic<std::uint64_t> acr_override{}, acr_true{}, acr_false{}, acr_conditional{}, acr_compare_values{},
         acr_fast_posted{}, acr_fast_skipped{};
+    std::atomic<std::uint64_t> macro_query_reads_stale{}, rt_mark_calls{}, rt_mark_segments{}, rt_mark_uncertain{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
         counter.fetch_add(value, std::memory_order_relaxed);
@@ -1171,6 +1225,10 @@ struct CheckCounters {
         s.acr_compare_values = take(acr_compare_values);
         s.acr_fast_posted = take(acr_fast_posted);
         s.acr_fast_skipped = take(acr_fast_skipped);
+        s.macro_query_reads_stale = take(macro_query_reads_stale);
+        s.rt_mark_calls = take(rt_mark_calls);
+        s.rt_mark_segments = take(rt_mark_segments);
+        s.rt_mark_uncertain = take(rt_mark_uncertain);
         return s;
     }
 };
@@ -1251,6 +1309,25 @@ inline CheckCounters checks;
             std::to_string(pool_evicted) + "; handle misses " +
             std::to_string(c.handle_misses);
     return line;
+}
+
+/// PD2-E5-M1: the macro_query_reads part of the "Render thread" line, only while the policy is stale (a missing segment is
+/// then never read as none; with render_thread other than on it only says it is inactive): reads answered without catching R up, and the render target markings behind them.
+[[nodiscard]] inline std::string FormatMacroQueryReads(const CheckSnapshot& c, double seconds, bool stale,
+                                                       bool render_thread_on) {
+    if (!stale) {
+        return {};
+    }
+    if (!render_thread_on) {
+        return "; macro_query_reads=stale: inactive (render_thread is not on)";
+    }
+    using ShaderBuildStats::Fixed;
+    const auto per_second = [&](std::uint64_t value) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
+    };
+    return "; macro_query_reads=stale: reads answered without catching R up " + per_second(c.macro_query_reads_stale) +
+           ", render target markings " + per_second(c.rt_mark_calls) + " (segments translated " +
+           per_second(c.rt_mark_segments) + ", uncertain " + per_second(c.rt_mark_uncertain) + ")";
 }
 
 /// PD2-E5-A1: the conditional-rendering part of the "Render thread" line. Empty when nothing was asked in the window and

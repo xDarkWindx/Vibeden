@@ -300,6 +300,13 @@ MUTATIONS = [
     ("cc-keeps-draw-sides-parallel", REGISTRY, r'const bool draw_sides_parallel = !capture_compat && resolution\.selected\[24\]\.mode == 2;', 'const bool draw_sides_parallel = resolution.selected[24].mode == 2;'),
     ("cc-keeps-gpu-thread-pin", REGISTRY, r'const bool gpu_thread_placement_pin = !capture_compat && resolution\.selected\[32\]\.mode == 1;', 'const bool gpu_thread_placement_pin = resolution.selected[32].mode == 1;'),
     ("cc-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "diagnostic: disables fastmem,', '{"on", "compat",\n     "diagnostic: disables fastmem,'),
+    # macro_query_reads (docs/draw-path-plan.md 32.20 item 3, PD2-E5-M1), the registry entry and the projection.
+    ("mqr-default-stale", REGISTRY, r'kMacroQueryReadsModes, 0,', 'kMacroQueryReadsModes, 1,'),
+    ("mqr-projection-always-exact", REGISTRY, r'const bool macro_query_reads_stale = resolution\.selected\[34\]\.mode == 1;', 'const bool macro_query_reads_stale = false;'),
+    ("mqr-projection-reads-capture-compat", REGISTRY, r'const bool macro_query_reads_stale = resolution\.selected\[34\]\.mode == 1;', 'const bool macro_query_reads_stale = resolution.selected[33].mode == 1;'),
+    ("mqr-stale-classified-compat", REGISTRY, r'\{"stale", "experimental",', '{"stale", "compat",'),
+    ("mqr-note-missing", REGISTRY, r'"relaxed, declared: a macro\'s read of a counter report does not catch the render thread up when only reports touched "\n     "its page \(render_thread=on\); counted; image A/B against exact owed before main"', '""'),
+    ("mqr-forced-by-render-thread", REGISTRY, r'const bool macro_query_reads_stale = resolution\.selected\[34\]\.mode == 1;', 'const bool macro_query_reads_stale = resolution.selected[34].mode == 1 || resolution.selected[29].mode == 3;'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-pin", REGISTRY, r'kGpuThreadPlacementModes, 0,', 'kGpuThreadPlacementModes, 1,'),
     ("gtp-projection-reads-front-publish", REGISTRY, r'resolution\.selected\[32\]\.mode == 1;', 'resolution.selected[31].mode == 1;'),

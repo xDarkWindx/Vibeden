@@ -1271,3 +1271,107 @@ TEST_CASE("render view PD2-E5-A2: the End packet is a kind of its own", "[render
     CHECK(V::PacketKind::EndConditionalRendering != V::PacketKind::Query);
     CHECK(V::PacketKind::EndConditionalRendering != V::PacketKind::ResetCounter);
 }
+
+// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22): macro_query_reads=stale.
+TEST_CASE("MacroQueryRead decision: stale only when every condition holds, each field alone changes the verdict",
+          "[render-view]") {
+    V::MacroQueryReadInputs all;
+    all.render_thread_on = all.stale_policy = all.in_macro_read = all.on_lender = all.lists_fed = true;
+    all.any_query = true;
+    CHECK(V::DecideMacroQueryRead(all) == V::MacroQueryReadVerdict::StaleHit);
+    CHECK(V::DecideMacroQueryRead({}) == V::MacroQueryReadVerdict::CatchUp);
+    const auto catches_up = [&](auto field) {
+        V::MacroQueryReadInputs in = all;
+        in.*field = !(in.*field);
+        return V::DecideMacroQueryRead(in) == V::MacroQueryReadVerdict::CatchUp;
+    };
+    // The conditions that must hold.
+    CHECK(catches_up(&V::MacroQueryReadInputs::render_thread_on));
+    CHECK(catches_up(&V::MacroQueryReadInputs::stale_policy));
+    CHECK(catches_up(&V::MacroQueryReadInputs::in_macro_read));
+    CHECK(catches_up(&V::MacroQueryReadInputs::on_lender));
+    CHECK(catches_up(&V::MacroQueryReadInputs::lists_fed));
+    CHECK(catches_up(&V::MacroQueryReadInputs::any_query));
+    // The conditions that must not.
+    CHECK(catches_up(&V::MacroQueryReadInputs::rt_marking_uncertain));
+    CHECK(catches_up(&V::MacroQueryReadInputs::any_image));
+    CHECK(catches_up(&V::MacroQueryReadInputs::any_pool));
+    CHECK(catches_up(&V::MacroQueryReadInputs::any_render_target));
+    CHECK(catches_up(&V::MacroQueryReadInputs::any_buffer_gpu_written));
+}
+
+TEST_CASE("MacroQueryReadScope: armed only inside, restored on exit, nested and exception safe", "[render-view]") {
+    CHECK_FALSE(V::MacroQueryReadScope::Active());
+    {
+        const V::MacroQueryReadScope outer;
+        CHECK(V::MacroQueryReadScope::Active());
+        {
+            const V::MacroQueryReadScope inner;
+            CHECK(V::MacroQueryReadScope::Active());
+        }
+        CHECK(V::MacroQueryReadScope::Active()); // the inner one restored the outer's value, not false
+    }
+    CHECK_FALSE(V::MacroQueryReadScope::Active());
+    try {
+        const V::MacroQueryReadScope scope;
+        throw 1;
+    } catch (int) {
+    }
+    CHECK_FALSE(V::MacroQueryReadScope::Active());
+    // Per thread: another thread does not see this one's scope.
+    const V::MacroQueryReadScope here;
+    bool other_active = true;
+    std::thread other([&] { other_active = V::MacroQueryReadScope::Active(); });
+    other.join();
+    CHECK_FALSE(other_active);
+}
+
+TEST_CASE("RenderPages marks: a render target page is sticky, by device page, apart from images, pools and reports",
+          "[render-view]") {
+    namespace P = VideoCommon::RenderPages;
+    P::Marks marks{24};
+    CHECK_FALSE(marks.AnyRenderTarget(0x10000, 0x2000));
+    marks.MarkRenderTarget(0x10000, 0x2000); // two pages
+    CHECK(marks.AnyRenderTarget(0x10000, 4));
+    CHECK(marks.AnyRenderTarget(0x11ffc, 4));
+    CHECK(marks.AnyRenderTarget(0xf000, 0x2000)); // a range reaching into the first page
+    CHECK_FALSE(marks.AnyRenderTarget(0xf000, 0x1000));
+    CHECK_FALSE(marks.AnyRenderTarget(0x12000, 0x1000));
+    // The other marks are not moved, and this one is not moved by them.
+    CHECK_FALSE(marks.AnyImage(0x10000, 0x2000));
+    CHECK_FALSE(marks.AnyPool(0x10000, 0x2000));
+    CHECK_FALSE(marks.AnyQuery(0x10000, 0x2000));
+    CHECK_FALSE(marks.AnyPostedUse(0x10000, 0x2000)); // the guard's set is unchanged (E4d)
+    marks.MarkQuery(0x30000, 16);
+    marks.MarkImage(0x31000, 4096);
+    marks.MarkPool(0x32000, 4096);
+    CHECK_FALSE(marks.AnyRenderTarget(0x30000, 0x3000));
+    // A range past the space marks and finds nothing.
+    marks.MarkRenderTarget(std::uint64_t{1} << 40, 0x1000);
+    CHECK_FALSE(marks.AnyRenderTarget(std::uint64_t{1} << 40, 0x1000));
+    CHECK_FALSE(marks.AnyRenderTarget(0x10000, 0)); // an empty range has no page
+}
+
+TEST_CASE("RenderView macro_query_reads counters: the window takes them and the line says them only while stale",
+          "[render-view]") {
+    V::CheckCounters counters;
+    V::CheckCounters::Add(counters.macro_query_reads_stale, 6);
+    V::CheckCounters::Add(counters.rt_mark_calls, 4);
+    V::CheckCounters::Add(counters.rt_mark_segments, 8);
+    V::CheckCounters::Add(counters.rt_mark_uncertain, 2);
+    const V::CheckSnapshot window = counters.Take();
+    CHECK(window.macro_query_reads_stale == 6);
+    CHECK(window.rt_mark_calls == 4);
+    CHECK(window.rt_mark_segments == 8);
+    CHECK(window.rt_mark_uncertain == 2);
+    const std::string line = V::FormatMacroQueryReads(window, 2.0, true, true);
+    CHECK(line == "; macro_query_reads=stale: reads answered without catching R up 3/s, render target markings 2/s "
+                  "(segments translated 4/s, uncertain 1/s)");
+    CHECK(V::FormatMacroQueryReads(window, 2.0, false, true).empty());
+    CHECK(V::FormatMacroQueryReads(window, 2.0, false, false).empty());
+    CHECK(V::FormatMacroQueryReads(window, 2.0, true, false) ==
+          "; macro_query_reads=stale: inactive (render_thread is not on)");
+    // Taken: the next window starts at zero.
+    const V::CheckSnapshot next = counters.Take();
+    CHECK(next.macro_query_reads_stale + next.rt_mark_calls + next.rt_mark_segments + next.rt_mark_uncertain == 0);
+}

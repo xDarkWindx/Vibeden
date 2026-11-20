@@ -200,6 +200,24 @@ MUTATIONS = {
                                        "    (void)captured_bytes;\n    (void)bytes;\n    const bool same = captured->base == base && captured->past_bound_bytes == past_bound_bytes;"),
     "h1-compare-block-ignores-base": ("    const bool same = captured->base == base && captured->past_bound_bytes == past_bound_bytes &&",
                                       "    (void)base;\n    const bool same = captured->past_bound_bytes == past_bound_bytes &&"),
+    # PD2-E5-M1: macro_query_reads=stale.
+    "mq-ignores-policy": ("const bool stale = in.render_thread_on && in.stale_policy && in.in_macro_read", "const bool stale = in.render_thread_on && in.in_macro_read"),
+    "mq-ignores-render-thread": ("const bool stale = in.render_thread_on && in.stale_policy", "const bool stale = in.stale_policy"),
+    "mq-ignores-scope": ("in.stale_policy && in.in_macro_read && in.on_lender", "in.stale_policy && in.on_lender"),
+    "mq-ignores-lender": ("in.in_macro_read && in.on_lender && in.lists_fed", "in.in_macro_read && in.lists_fed"),
+    "mq-ignores-lists": ("in.on_lender && in.lists_fed &&", "in.on_lender &&"),
+    "mq-ignores-uncertain": ("in.lists_fed &&\n                       !in.rt_marking_uncertain && in.any_query", "in.lists_fed &&\n                       in.any_query"),
+    "mq-needs-no-query": ("!in.rt_marking_uncertain && in.any_query &&", "!in.rt_marking_uncertain &&"),
+    "mq-ignores-image": ("in.any_query && !in.any_image &&", "in.any_query &&"),
+    "mq-ignores-pool": ("!in.any_image && !in.any_pool &&", "!in.any_image &&"),
+    "mq-ignores-render-target": ("!in.any_pool &&\n                       !in.any_render_target &&", "!in.any_pool &&"),
+    "mq-ignores-gpu-written": ("!in.any_render_target && !in.any_buffer_gpu_written;", "!in.any_render_target;"),
+    "mq-scope-not-restored": ("        armed = saved;", "        armed = false;"),
+    "mq-scope-never-armed": ("    MacroQueryReadScope() noexcept : saved{armed} {\n        armed = true;", "    MacroQueryReadScope() noexcept : saved{armed} {"),
+    "mq-scope-global": ("static inline thread_local bool armed{false};", "static inline bool armed{false};"),
+    "mq-take-keeps-stale": ("s.macro_query_reads_stale = take(macro_query_reads_stale);", "s.macro_query_reads_stale = macro_query_reads_stale.load(std::memory_order_relaxed);"),
+    "mq-line-segments-as-calls": ("per_second(c.rt_mark_calls) + \" (segments translated \" +\n           per_second(c.rt_mark_segments)", "per_second(c.rt_mark_calls) + \" (segments translated \" +\n           per_second(c.rt_mark_calls)"),
+    "mq-line-inactive-says-nothing": ("    if (!render_thread_on) {\n        return \"; macro_query_reads=stale: inactive (render_thread is not on)\";\n    }", "    (void)render_thread_on;\n"),
 }
 
 

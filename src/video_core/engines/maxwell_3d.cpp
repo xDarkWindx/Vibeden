@@ -368,6 +368,9 @@ bool Maxwell3D::ReadMacroMemory(GPUVAddr address, std::span<u32> words) {
     if ((address & 3) || !memory_manager.IsFullyMappedRange(address, words.size_bytes())) {
         return false;
     }
+    // PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3): only this read of guest memory may be answered stale by the
+    // rasterizer's FlushRegion (policy macro_query_reads=stale); every other read stays exact.
+    const VideoCommon::RenderView::MacroQueryReadScope stale_reads;
     memory_manager.ReadBlock(address, words.data(), words.size_bytes());
     return true;
 }

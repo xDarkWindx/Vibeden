@@ -67,6 +67,7 @@
 #include "video_core/list_diag/cmd.h"
 #include "video_core/list_diag/thread_mark.h"
 #include "video_core/render_thread.h"
+#include "video_core/gpu_written_pages.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_view.h"
 #include "video_core/mesh_stats.h"
@@ -501,6 +502,111 @@ struct RasterizerVulkan::PostedDraws {
     /// limit when bound through the header), followed through the memory manager's mapping generation. E's only.
     VideoCommon::RenderPages::PoolSet pools;
 
+    /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22), only with macro_query_reads=stale: the device pages of the
+    /// render targets (color and zeta) the posted draws and clears write, marked by contiguous segment. The registers the
+    /// last marking was made for are kept and compared as words, not through the engine's dirty flag: any posted packet's
+    /// Fill and a lent draw consume that flag without marking. E's only.
+    struct RenderTargetKey {
+        std::array<Maxwell::RenderTargetConfig, Maxwell::NumRenderTargets> rt{};
+        Maxwell::RtControl rt_control{};
+        Maxwell::Zeta zeta{};
+        Maxwell::ZetaSize zeta_size{};
+        u32 zeta_enable{};
+        Tegra::Texture::MsaaMode msaa{};
+
+        template <class T>
+        static bool Same(const T& a, const T& b) noexcept {
+            static_assert(std::is_trivially_copyable_v<T>);
+            return std::memcmp(&a, &b, sizeof(T)) == 0;
+        }
+        [[nodiscard]] bool Matches(const Maxwell& regs) const noexcept {
+            return Same(rt, regs.rt) && Same(rt_control, regs.rt_control) && Same(zeta, regs.zeta) &&
+                   Same(zeta_size, regs.zeta_size) && zeta_enable == regs.zeta_enable &&
+                   msaa == regs.anti_alias_samples_mode;
+        }
+        void Take(const Maxwell& regs) noexcept {
+            rt = regs.rt;
+            rt_control = regs.rt_control;
+            zeta = regs.zeta;
+            zeta_size = regs.zeta_size;
+            zeta_enable = regs.zeta_enable;
+            msaa = regs.anti_alias_samples_mode;
+        }
+    } rt_key;
+    const Tegra::MemoryManager* rt_marked_memory{}; ///< the address space the last marking was made in (null: none)
+    std::uint64_t rt_marked_generation{};           ///< its mapping generation
+    /// A target of a posted packet whose pages could not all be named: macro reads are exact until R is caught up (every
+    /// posted packet then played), when it clears.
+    bool rt_marking_uncertain{};
+
+    void NoteRenderTargets(Tegra::MemoryManager& memory, const Maxwell& regs) {
+        namespace RV = VideoCommon::RenderView;
+        namespace RP = VideoCommon::RenderPages;
+        const std::uint64_t generation = memory.CommandMapGeneration();
+        // The fast path of every draw: the same targets in the same mapping, all of them named.
+        if (rt_marked_memory == &memory && rt_marked_generation == generation && !rt_marking_uncertain &&
+            rt_key.Matches(regs)) {
+            return;
+        }
+        bool uncertain = false;
+        std::uint64_t segments = 0;
+        // One GetSubmappedRange per target (the memory manager walks its big pages and joins what continues in device
+        // space) and one translation per segment, instead of one per 4 KiB page.
+        const auto mark = [&](GPUVAddr gpu_addr, std::uint64_t size) {
+            if (size == 0) {
+                uncertain = true;
+                return;
+            }
+            GPUVAddr expected = gpu_addr;
+            for (const auto& [segment_gpu, segment_size] : memory.GetSubmappedRange(gpu_addr, size)) {
+                const auto device = memory.GpuToCpuAddress(segment_gpu);
+                if (segment_gpu != expected || segment_size == 0 || !device) {
+                    uncertain = true;
+                    return;
+                }
+                marks.MarkRenderTarget(*device, segment_size);
+                ++segments;
+                expected += segment_size;
+            }
+            if (expected != gpu_addr + size) {
+                uncertain = true; // a hole or an unmapped tail
+            }
+        };
+        const std::size_t colors = (std::min<std::size_t>)(regs.rt_control.count, Maxwell::NumRenderTargets);
+        for (std::size_t index = 0; index < colors && !uncertain; ++index) {
+            const auto& rt = regs.rt[index];
+            if (rt.Address() == 0 || rt.format == Tegra::RenderTargetFormat::NONE) {
+                continue;
+            }
+            const VideoCommon::ImageInfo info(rt, regs.anti_alias_samples_mode);
+            mark(rt.Address(), VideoCommon::CalculateGuestSizeInBytes(info));
+        }
+        if (!uncertain && regs.zeta_enable && regs.zeta.Address() != 0) {
+            const VideoCommon::ImageInfo info(regs.zeta, regs.zeta_size, regs.anti_alias_samples_mode);
+            mark(regs.zeta.Address(), VideoCommon::CalculateGuestSizeInBytes(info));
+        }
+        // The generation again after the translations (the guard's rule): a change in progress or since `generation`
+        // makes what was marked uncertain.
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (!RP::GuardStable(generation, memory.CommandMapGeneration())) {
+            uncertain = true;
+        }
+        if (VideoCommon::BackStats::Enabled()) {
+            RV::CheckCounters::Add(RV::checks.rt_mark_calls, 1);
+            RV::CheckCounters::Add(RV::checks.rt_mark_segments, segments);
+            if (uncertain) {
+                RV::CheckCounters::Add(RV::checks.rt_mark_uncertain, 1);
+            }
+        }
+        if (uncertain) {
+            rt_marking_uncertain = true; // retried at the next post, which does not take the fast path meanwhile
+            return;
+        }
+        rt_marked_memory = &memory;
+        rt_marked_generation = generation;
+        rt_key.Take(regs);
+    }
+
     void MarkPool(const VideoCommon::RenderPages::PoolParams& params) {
         const auto& memory = *static_cast<const Tegra::MemoryManager*>(params.memory);
         const GPUVAddr end = params.address + (u64{params.limit} + 1) * 32;
@@ -668,6 +774,22 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                      render_thread_verify ? "; owner checks at every scheduler entry and draw body, and the render "
                                             "thread's register view (E3) compared with the engine at every draw, must be 0"
                                           : "");
+        }
+    }
+    // PD2-E5-M1: macro_query_reads=stale acts only with render_thread=on (also refused ones count as not on); said when it
+    // cannot (nothing fails silently).
+    if (Core::Policy::Session().macro_query_reads_stale) {
+        macro_query_reads_stale = render_thread_on;
+        if (render_thread_on) {
+            LOG_INFO(Render_Vulkan,
+                     "[RenderThread] macro_query_reads=stale (relaxed, declared; docs/draw-path-plan.md 32.20 item 3): a "
+                     "3D macro's read of a counter report's page goes on without catching the render thread up when only "
+                     "reports touched the page; the value may lag the reports not played yet; counted on the Render "
+                     "thread line");
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[RenderThread] macro_query_reads=stale is inactive: it acts only with render_thread=on (here "
+                        "render_thread is not running posted draws); macro reads stay exact");
         }
     }
 }
@@ -1192,6 +1314,8 @@ void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) 
         (void)render_thread->WaitPlayed(render_thread->Posted());
     }
     if (render_thread_on) {
+        // PD2-E5-M1: R played every packet posted so far, so no posted draw has an unmarked target any more.
+        posted_draws->rt_marking_uncertain = false;
         // E4c: what E wrote since the last packet reaches the view engine before E's entry reads it (R is idle).
         SyncViewEngine();
         // PD2-E5-B2: R is stopped: the samples counter's real room, for what E posts until the next catch-up.
@@ -1533,6 +1657,9 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
             }
         }
     }
+    if (macro_query_reads_stale) {
+        posted.NoteRenderTargets(*gpu_memory, maxwell3d->regs); // PD2-E5-M1: with the targets this draw writes
+    }
     v.Fill(slot.update, *maxwell3d);
     posted.NotePools(*gpu_memory, maxwell3d->regs);
     (void)render_thread->Post(&RasterizerVulkan::PlayPosted, &slot);
@@ -1708,6 +1835,9 @@ bool RasterizerVulkan::TryPostClear(u32 layer_count) {
     gpu_memory->FlushCaching();
     slot->kind = VideoCommon::RenderView::PacketKind::Clear;
     slot->layer_count = layer_count;
+    if (macro_query_reads_stale) {
+        posted_draws->NoteRenderTargets(*gpu_memory, maxwell3d->regs); // PD2-E5-M1: with the targets this clear writes
+    }
     EndPostedPacket(*slot);
     VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.posted_clears, 1);
     return true;
@@ -2564,7 +2694,36 @@ void Vulkan::RasterizerVulkan::DisableGraphicsUniformBuffer(size_t stage, u32 in
 
 void RasterizerVulkan::FlushAll() {}
 
+bool RasterizerVulkan::MacroQueryReadIsStale(DAddr addr, u64 size) {
+    namespace RV = VideoCommon::RenderView;
+    const auto& posted = *posted_draws;
+    RV::MacroQueryReadInputs in;
+    in.render_thread_on = render_thread_on;
+    in.stale_policy = macro_query_reads_stale;
+    in.in_macro_read = RV::MacroQueryReadScope::Active();
+    in.on_lender = render_thread->OnLender();
+    // Only with the GPU-written page bits fed is a clean bit evidence: as acquire_answer's, the same policy.
+    in.lists_fed = Core::Policy::Session().gpu_written_lists_cut;
+    in.rt_marking_uncertain = posted.rt_marking_uncertain;
+    in.any_query = posted.marks.AnyQuery(addr, size);
+    in.any_image = posted.marks.AnyImage(addr, size);
+    in.any_pool = posted.marks.AnyPool(addr, size);
+    in.any_render_target = posted.marks.AnyRenderTarget(addr, size);
+    // A range past the address space answers true there (the caller cannot rule it out).
+    in.any_buffer_gpu_written = VideoCommon::SessionGpuWrittenPages().Any(addr, size);
+    return RV::DecideMacroQueryRead(in) == RV::MacroQueryReadVerdict::StaleHit;
+}
+
 void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
+    // PD2-E5-M1: a macro's read of a counter report's page goes on without catching R up (macro_query_reads=stale). The
+    // cheap tests first: nothing here runs with the policy exact (the default).
+    if (macro_query_reads_stale && addr != 0 && size != 0 && VideoCommon::RenderView::MacroQueryReadScope::Active() &&
+        MacroQueryReadIsStale(addr, size)) {
+        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.macro_query_reads_stale, 1);
+        }
+        return;
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     DRAW_SIDE_BACK_ONLY(Memory, FlushRegion(addr, size, which));
     if (addr == 0 || size == 0) {
@@ -4585,6 +4744,7 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
     state_tracker.InvalidateState();
     if (render_thread_on) {
         AttachViewEngine(channel);
+        posted_draws->rt_marked_memory = nullptr; // PD2-E5-M1: the next post marks the targets again
     }
 }
 

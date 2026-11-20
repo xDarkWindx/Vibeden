@@ -69,8 +69,11 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The thirty-fourth (docs/measurement.md 5, capture_compat) at its default (off) is the last.
-const std::string capture_compat_default = ", capture_compat=off (origin: default; compat; boundary: process)";
+// The thirty-fifth (docs/draw-path-plan.md 32.20 item 3, macro_query_reads) at its default (exact) is the last.
+const std::string macro_query_reads_default = ", macro_query_reads=exact (origin: default; compat; boundary: process)";
+// The thirty-fourth (docs/measurement.md 5, capture_compat) at its default (off) comes before it.
+const std::string capture_compat_default =
+    ", capture_compat=off (origin: default; compat; boundary: process)" + macro_query_reads_default;
 // The thirty-third (docs/draw-path-plan.md 34, gpu_thread_placement) at its default (off) comes before it.
 const std::string gpu_thread_placement_default =
     ", gpu_thread_placement=off (origin: default; compat; boundary: process)" + capture_compat_default;
@@ -1352,7 +1355,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 34);
+    CHECK(P::kEntries.size() == 35);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2306,14 +2309,15 @@ TEST_CASE("policy capture_compat: off by default, on overrides multi-thread poli
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", capture_compat=on (origin: EDEN_POLICY; experimental: diagnostic: disables fastmem, "
                      "descriptor_buffer, aftermath, validation, async_presentation, async_shaders, vk_pipeline_cache, "
-                     "render_thread, draw_sides=parallel and gpu_thread_placement=pin for capture; boundary: process)"));
+                     "render_thread, draw_sides=parallel and gpu_thread_placement=pin for capture; boundary: process)" +
+            macro_query_reads_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "capture_compat=off"}});
         CHECK_FALSE(s.capture_compat);
         CHECK(s.resolution.selected[33].origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            before + ", capture_compat=off (origin: EDEN_POLICY; compat; boundary: process)"));
+            before + ", capture_compat=off (origin: EDEN_POLICY; compat; boundary: process)" + macro_query_reads_default));
     }
     // capture_compat=on forces render_thread=Off, draw_sides_parallel=false (keeping split), and gpu_thread_placement_pin=false.
     {
@@ -2344,6 +2348,52 @@ TEST_CASE("policy capture_compat: off by default, on overrides multi-thread poli
     CHECK(P::kEntries[33].default_mode == 0);
     CHECK(P::kEntries[33].alias.empty());
     CHECK(P::kEntries[33].parse_alias == nullptr);
+}
+
+TEST_CASE("policy macro_query_reads: exact by default, stale only when named; no alias", "[policy-pure]") {
+    // docs/draw-path-plan.md 32.20 item 3 (PD2-E5-M1): stale is the relaxed read of a counter report by a macro.
+    CHECK_FALSE(Resolve().macro_query_reads_stale);
+    CHECK(Resolve().resolution.selected[34].origin == M::Origin::Default);
+    const std::string before = ", capture_compat=off (origin: default; compat; boundary: process)";
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "macro_query_reads=stale"}});
+        CHECK(s.macro_query_reads_stale);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[34].origin == M::Origin::Policy);
+        CHECK(s.resolution.selected[34].mode == 1);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            before + ", macro_query_reads=stale (origin: EDEN_POLICY; experimental: relaxed, declared: a macro's read of "
+                     "a counter report does not catch the render thread up when only reports touched its page "
+                     "(render_thread=on); counted; image A/B against exact owed before main; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "macro_query_reads=exact"}});
+        CHECK_FALSE(s.macro_query_reads_stale);
+        CHECK(s.resolution.selected[34].origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            before + ", macro_query_reads=exact (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    // It moves no other entry, and no other entry moves it (not even capture_compat: the rasterizer says it is inactive).
+    CHECK(Resolve({{"EDEN_POLICY", "macro_query_reads=stale"}}).render_thread == P::RenderThread::Off);
+    CHECK_FALSE(Resolve({{"EDEN_POLICY", "render_thread=on"}}).macro_query_reads_stale);
+    CHECK(Resolve({{"EDEN_POLICY", "capture_compat=on,macro_query_reads=stale"}}).macro_query_reads_stale);
+    for (const char* raw : {"macro_query_reads=Stale", "macro_query_reads=", "macro_query_reads=on",
+                            "macro_query_reads=stale,macro_query_reads=exact"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK_FALSE(s.macro_query_reads_stale); // an invalid value keeps the default, with an error
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[34].name == "macro_query_reads");
+    CHECK(P::kEntries[34].modes.size() == 2);
+    CHECK(P::kEntries[34].modes[0].name == "exact");
+    CHECK(P::kEntries[34].modes[1].name == "stale");
+    CHECK(P::kEntries[34].modes[0].classification == "compat");
+    CHECK(P::kEntries[34].modes[1].classification == "experimental");
+    CHECK(P::kEntries[34].default_mode == 0);
+    CHECK(P::kEntries[34].alias.empty());
+    CHECK(P::kEntries[34].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
