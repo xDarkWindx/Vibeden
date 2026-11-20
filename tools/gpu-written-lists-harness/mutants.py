@@ -188,6 +188,32 @@ GROUPS = [
             "written-sync-ignores-the-mark": ("        use.sync_now = use.mark;\n", ""),
         },
     },
+    {
+        # docs/draw-path-plan.md 32.42 (LW-2, step a): the producer copies of the list pages.
+        "name": "list-page-copies",
+        "header": "video_core/buffer_cache/list_page_copies.h",
+        "test": "src/tests/video_core/list_page_copies.cpp",
+        "tag": "[list-page-copies]",
+        "mutations": {
+            "lpc-producer-not-queued": ("                if (std::find(pending.begin(), pending.end(), page) == pending.end()) {\n                    pending.push_back(page);\n                }", "                (void)pending;"),
+            "lpc-producer-queued-twice": ("                if (std::find(pending.begin(), pending.end(), page) == pending.end()) {", "                if (true) {"),
+            "lpc-other-kind-not-stale": ("                entry.stale = true;\n                entry.stale_kind = kind;", "                entry.stale_kind = kind;"),
+            "lpc-stale-kind-lost": ("                entry.stale_kind = kind;\n                if (kind", "                if (kind"),
+            "lpc-delete-keeps-staging": ("                if (kind == MutationKind::Delete && entry.has_copy) {\n                    Retire(entry);\n                }", "                (void)entry;"),
+            "lpc-record-keeps-stale": ("        entry.stale = false; // a mutation after the producer shows as copy_writes != writes", "        (void)entry;"),
+            "lpc-record-copy-writes-current": ("        entry.copy_writes = entry.producer_writes;", "        entry.copy_writes = entry.writes;"),
+            "lpc-record-no-retire": ("        if (entry.has_copy) {\n            Retire(entry);\n        }\n        entry.staging = std::move(staging);", "        entry.staging = std::move(staging);"),
+            "lpc-record-without-producer": ("        if (it == entries.end() || it->second.producer_writes == 0) {\n            return false;", "        if (it == entries.end()) {\n            return false;"),
+            "lpc-ignores-complete": ("        if (!entry.complete || (gpu_words & ~entry.covered).any()) {", "        if ((gpu_words & ~entry.covered).any()) {"),
+            "lpc-ignores-covered": ("        if (!entry.complete || (gpu_words & ~entry.covered).any()) {", "        if (!entry.complete) {"),
+            "lpc-ignores-copy-writes": ("        if (entry.stale || (entry.has_copy && entry.copy_writes != entry.writes)) {", "        if (entry.stale) {"),
+            "lpc-ignores-stale-flag": ("        if (entry.stale || (entry.has_copy && entry.copy_writes != entry.writes)) {", "        if (entry.has_copy && entry.copy_writes != entry.writes) {"),
+            "lpc-retire-ignores-tick": ("            if (is_free(retired[i].first)) {", "            if (((void)is_free, true)) {"),
+            "lpc-retire-inverted": ("            if (is_free(retired[i].first)) {", "            if (!is_free(retired[i].first)) {"),
+            "lpc-tick-open-chunk": ("    return tick < current_tick;", "    return tick <= current_tick;"),
+            "lpc-clear-keeps-staging": ("            if (entry.has_copy) {\n                Retire(entry);\n            }\n        }\n        entries.clear();", "            (void)entry;\n        }\n        entries.clear();"),
+        },
+    },
 ]
 
 if __name__ == "__main__":

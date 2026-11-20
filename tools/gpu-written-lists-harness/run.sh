@@ -19,8 +19,8 @@ out=${GPU_WRITTEN_LISTS_OUT:-"${TMPDIR:-/tmp}/gpu-written-lists-harness"}
 mkdir -p "${out:?}"
 CXX=${CXX:-g++}
 tests="$here/../../src/tests/video_core"
-src="$tests/gpu_written_pages.cpp $tests/gpu_written_list.cpp $tests/gpu_written_registry.cpp"
-tags='[gpu-written-pages],[gpu-written-list],[gpu-written-registry]'
+src="$tests/gpu_written_pages.cpp $tests/gpu_written_list.cpp $tests/gpu_written_registry.cpp $tests/list_page_copies.cpp"
+tags='[gpu-written-pages],[gpu-written-list],[gpu-written-registry],[list-page-copies]'
 common="-std=c++20 -Wall -Wextra -Werror -I $here/../../src"
 rm -f -- "${out:?}/gwl" "${out:?}/gwl-asan"
 echo "== build: -O2"
