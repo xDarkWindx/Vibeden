@@ -938,7 +938,7 @@ void MainWindow::InitializeTheme() {
     theme_commands->Bind("properties", game_list->PropertiesAction());
     theme_commands->Bind("add-directory", game_list->AddDirectoryAction());
     style_applier = std::make_unique<DesktopTheme::StyleApplier>(
-        [this](std::optional<bool> dark) {
+        [](std::optional<bool> dark) {
 #ifdef _WIN32
             RemoveTitlebarFilter();
             ApplyGlobalDarkTitlebar(dark.value_or(UISettings::IsDarkTheme()));
@@ -1121,7 +1121,7 @@ void MainWindow::InitializeWidgets() {
     volume_popup->layout()->addWidget(volume_slider);
 
     volume_button = new VolumeButton();
-    volume_button->setProperty(DesktopTheme::StatusChipProperty, "volume");
+    volume_button->setProperty(DesktopTheme::StatusChipProperty, QStringLiteral("volume"));
     volume_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
     volume_button->setFocusPolicy(Qt::NoFocus);
     volume_button->setCheckable(true);
@@ -1199,7 +1199,7 @@ void MainWindow::InitializeWidgets() {
 
     // setup AA button
     aa_status_button = new QPushButton();
-    aa_status_button->setProperty(DesktopTheme::StatusChipProperty, "aa");
+    aa_status_button->setProperty(DesktopTheme::StatusChipProperty, QStringLiteral("aa"));
     aa_status_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
     aa_status_button->setFocusPolicy(Qt::NoFocus);
     connect(aa_status_button, &QPushButton::clicked, [&] {
@@ -1231,7 +1231,7 @@ void MainWindow::InitializeWidgets() {
 
     // Setup Filter button
     filter_status_button = new QPushButton();
-    filter_status_button->setProperty(DesktopTheme::StatusChipProperty, "filter");
+    filter_status_button->setProperty(DesktopTheme::StatusChipProperty, QStringLiteral("filter"));
     filter_status_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
     filter_status_button->setFocusPolicy(Qt::NoFocus);
     connect(filter_status_button, &QPushButton::clicked, this, &MainWindow::OnToggleAdaptingFilter);
@@ -1255,7 +1255,7 @@ void MainWindow::InitializeWidgets() {
 
     // Setup Dock button
     dock_status_button = new QPushButton();
-    dock_status_button->setProperty(DesktopTheme::StatusChipProperty, "dock-mode");
+    dock_status_button->setProperty(DesktopTheme::StatusChipProperty, QStringLiteral("dock-mode"));
     dock_status_button->setObjectName(QStringLiteral("DockingStatusBarButton"));
     dock_status_button->setFocusPolicy(Qt::NoFocus);
     connect(dock_status_button, &QPushButton::clicked, this, &MainWindow::OnToggleDockedMode);
@@ -1280,7 +1280,7 @@ void MainWindow::InitializeWidgets() {
 
     // Setup GPU Accuracy button
     gpu_accuracy_button = new QPushButton();
-    gpu_accuracy_button->setProperty(DesktopTheme::StatusChipProperty, "gpu-accuracy");
+    gpu_accuracy_button->setProperty(DesktopTheme::StatusChipProperty, QStringLiteral("gpu-accuracy"));
     gpu_accuracy_button->setObjectName(QStringLiteral("GPUStatusBarButton"));
     gpu_accuracy_button->setCheckable(true);
     gpu_accuracy_button->setFocusPolicy(Qt::NoFocus);
@@ -1304,7 +1304,7 @@ void MainWindow::InitializeWidgets() {
 
     // Setup Renderer API button
     renderer_status_button = new QPushButton();
-    renderer_status_button->setProperty(DesktopTheme::StatusChipProperty, "renderer");
+    renderer_status_button->setProperty(DesktopTheme::StatusChipProperty, QStringLiteral("renderer"));
     renderer_status_button->setObjectName(QStringLiteral("RendererStatusBarButton"));
     renderer_status_button->setCheckable(true);
     renderer_status_button->setFocusPolicy(Qt::NoFocus);
