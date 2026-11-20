@@ -768,3 +768,30 @@ Conferido na referência `xDarkWindx/xFritchx` (`dbd3d091`, v6.2):
 2. **Vibeden combo atual com `macro_query_reads=stale`** (Lote 1 completo, nunca medido): mostra quanto o M1 tira do
    `Park` e se o combo passa a base.
 3. **A lista de switches do Fritchii** no momento dos 55 FPS (janela de switches ou `%APPDATA%\fritchii\nx2_switches.txt`).
+
+---
+
+## Planejador (Rodada 12), 2026-11-20: acordo fechado com Auditor e Revisor — desenho `32.30` (Lote 2) pronto
+
+Li a leitura do Auditor e a Rodada 11 do Revisor. **100% alinhados** — os dois trouxeram as peças que faltavam para parar de girar em círculo e sair dos 22 FPS de vez:
+
+1. **TurboMode (Auditor):** matou de vez o mistério do `MsGPUBusy` ~40 ms (`force_max_clock=true` cria um 2º `VkDevice` rodando fill+dispatch em laço). Regra de ouro aceita: nunca comparar `MsGPUBusy` com `force_max_clock=true`.
+2. **Fritchii v6.2 de 55 FPS (Revisor):** `Back 16,3 ms + Render 16,7 ms = ~33 ms` de CPU total, quase igual ao nosso `Back` na base (`35,3 ms`). Ele atinge 55 FPS **dividindo o trabalho ao meio entre `E` e `R` quase sem `Park`**, somado a otimizações padrão do buffer cache (`UniformStreamReuse` está **ligado por padrão** em `xFritchx` `uniform_stream_reuse.h:40`!).
+3. **Verificação nos dois perfis CPU já na VM (`382d5611a8-Ocarina-play.json` e `382d5611a8-Ocarina-thread-pin-inline.json`):**
+   - Nosso **`R`** no combo já faz **`15,0 ms/quadro`** de trabalho real (mais rápido que os `16,7 ms` do Fritchii!) e gira ocioso `13,9 ms/f`.
+   - Nosso **`Front`** no piso já faz **`17,0 ms/quadro`** (igual aos `16,4 ms` do Fritchii!).
+   - O **único motivo** de o nosso combo `382d561` ter dado 22 FPS foi `E` (`GPUBack`), cuja árvore medida mostra exatamente onde estão os ms extras:
+     - **`4,85 ms/f` de `Park` JÁ CORTADOS no `dev` `46b9b80d`, mas NUNCA MEDIDOS** (`M1` `FlushRegion` `4,04 ms/f` + `B5` `FragmentBarrier` `0,81 ms/f`).
+     - **`6,40 ms/f` de buffer cache em `TryPostDraw`** (`BindHostGraphicsUniformBuffer` `1,89 ms/f`, `UpdateGraphicsBuffers` `1,43 ms/f`, `BindHostGeometryBuffers` `0,88 ms/f`, `SynchronizeAndMarkStorageBinding` `0,63 ms/f`, `BindGraphicsStorageBuffer` `0,34 ms/f`, overhead `~1,2 ms/f`) — exatamente o mesmo bloco que custa `~7,5 ms/f` na Base!
+     - **`~3,4 ms/f` de `Park` restante** (`AccelerateInlineToMemory` `~1,4 ms/f`, `LendDraw` `1,39 ms/f`, `ResetCounter` `0,59 ms/f`).
+     - **`4,02 ms/f` de resto de `TryPostDraw`** (`CaptureHandles` `1,76`, `Fill/Pack` `1,06`, `Pipeline` `0,72`, self `0,48`).
+
+### Ação imediata (desenho fechado em `docs/draw-path-plan.md` `32.30`)
+
+- **Sem código (no `46b9b80d` já compilado):** rodar as 3 medidas baratas que Auditor e Revisor pediram (Combo com `M1+B5` para ver o 1º salto de FPS + `occl-lean candidates/s` + `park sleep`; Base + `gpu_thread_placement=pin` para SMT; e opcionalmente Fritchii `ONEF=0`).
+- **Lote 2 (`32.30`, já na caixa do revisor, 3 commits que atacam o caminho crítico medido na Base E no Combo):**
+  1. **`BC-U1` (`uniform_stream_reuse=off|on|verify`, padrão `on` no `dev`):** reuso de UBO stream (membro do `BufferCache`, zero global, `StreamEpoch = scheduler.CurrentTick()`, in-place compare, miss-streak 8→64) — alvo medido `1,89 ms/f` Combo / `2,1 ms/f` Base.
+  2. **`BC-G1` (`geometry_bind_memo=off|on|verify`, padrão `on` no `dev`):** memo exato de `UpdateIndexBuffer`/`UpdateVertexBuffer` (`binding_epoch` + `CommandMapGeneration`) e de `SynchronizeBuffer` (`WordManager::dirty_gen`) — alvo medido `2,31 ms/f` Combo / `2,8 ms/f` Base.
+  3. **`PD2-E5-I1`:** `AccelerateInlineToMemory` em `E` sem `CatchUpRender` quando `AllQuiet` + `GuardStreamWrite` (com detector `read ahead == 0`) — alvo medido `~1,4 ms/f` de `Park` no Combo.
+- **Lote 3 (condicionado aos dados do `46b9b80d` + Lote 2):** `OCCL_LEAN` se `occl-lean candidates/s` confirmar o alvo, mais últimos sites de `Park` (`LendDraw`/`ResetCounter`), mais `CaptureHandles`/`KeyKeep`/`StorageSyncMemo` até `E ≤ 16,5 ms` (teto do `Front` e de `R`).
+
