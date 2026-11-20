@@ -728,12 +728,11 @@ private:
     std::unique_ptr<StreamUniformTable> uniform_reuse;
     VideoCommon::UniformStreamReuse::Mode uniform_reuse_mode{VideoCommon::UniformStreamReuse::Mode::Off};
     std::array<u8, VideoCommon::UniformStreamReuse::MaxBytes> uniform_reuse_scratch{};
-    /// docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos (policy geometry_bind_memo, read once), and the
-    /// epoch of the buffer set: every CreateBuffer and DeleteBuffer moves it, the only places a slot changes its range.
+    /// docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos (policy geometry_bind_memo, read once), keyed by
+    /// the cache's existing `binding_epoch` below (bumped on CreateBuffer, ChangeRegister and DeleteBuffer).
     VideoCommon::GeometryBindingMemo::Mode geometry_memo_mode{VideoCommon::GeometryBindingMemo::Mode::Off};
     VideoCommon::GeometryBindingMemo::UpdateMemo<Binding> geometry_update_memo;
     VideoCommon::GeometryBindingMemo::SyncMemo geometry_sync_memo;
-    u64 binding_epoch{1};
     /// BC-G1: the geometry binding of `slot` from the memo, or computed by `compute` (kept when the mapping held still).
     template <class Compute>
     Binding GeometryBinding(size_t slot, VideoCommon::GeometryBindingMemo::UpdateKey key, Compute&& compute);
