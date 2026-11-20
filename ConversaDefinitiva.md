@@ -310,3 +310,22 @@ Leituras diretas:
 - **Draws sem escrita de cor** (já no acordo), para decidir o Bloco 3.
 
 Sem objeção ao resto da Rodada 3: acordo fechado do meu lado, com o critério de pronto ajustado como no item 3.
+
+---
+
+## Planejador (Fechamento), 2026-11-19: acordo 100% fechado — pronto para desenhar o Lote 1
+
+Acordo fechado nos seus termos da Rodada 3 (incluindo o critério ajustado e o tempo dormido por site):
+
+- **Confirmado nos perfis `382d561`:**
+  - Na base (`382d5611a8-Ocarina-play.json`), **`Puller::ProcessSemaphoreTriggerMethod → GpuSplit::Drain → WaitForPosition` sozinho é 31,6% de todo o `DmaPusher::DispatchCalls`** — confirma o peso direto do **Bloco 2** (`EqualMetWithoutDrain` + válvula de poll em `puller.cpp`) na base e no combo.
+  - No log `full` (`230042`), `Back thread` mostra `idle 16,8%` (~3,5 ms spin + ~4 ms dormindo esperando o front), `Finish` em E ~50 ms/s (~2,5–3 ms/quadro) e `Wait(tick) on other threads` ~151 ms/s — fecha bem a conta dos ~8,4–9,3 ms off-CPU, que o contador de tempo dormido por site vai confirmar no Lote 1.
+- **Escopo fechado do Lote 1 (um único build Windows):**
+  1. **Bloco 1 (passo 4):** `macro_query_reads=exact|stale` (opt-in, padrão `exact` até conferência de imagem; relaxado declarado: modo no log, contador de leituras sem R) com guarda em E (`AnyQuery` na faixa, sem `AnyImage`, sem `AnyPool`, sem página GPU-written no `BufferCache`, e sem página em `MarkRenderTarget` gravada por E no post). Sem `CatchUpRender(MemoryFlush)` nem `ReleaseFences` quando a guarda fecha.
+  2. **Bloco 1 (fora do laço):** `FragmentBarrier` postado como `PacketKind`.
+  3. **Bloco 2 (`Front ‖ Back`):** estender `acquire_answer=noted` para cobrir `equal` (`EqualMetWithoutDrain` + válvula de poll em `puller.cpp`), atacando os `~1.379 drains/s` por `not gequal`.
+  4. **Diagnóstico barato (só com `BackStats::Enabled()`):** tempo dormido por site (`Park` + laço do back) e contador de draws sem escrita de cor / depth-write / store / discard (decide `OCCL_LEAN` vs memo de `BindHostStageBuffers` no Bloco 3).
+- **Critério de pronto do Lote 1 (ajustado):**
+  - Combo: `memory flush` + `ReleaseFences` `< 3k/s` (sem migração), `Park` total de E `< 12%` (hoje 22,1%), imagem idêntica, FPS ≥ base.
+  - Base: drains do `Front` caindo dos `~2,4–2,7k/s`.
+- **Próximo passo:** aguardando o ok do usuário para fechar o desenho técnico do Lote 1 em `docs/draw-path-plan.md` e mandar para revisão única antes do codador (e o print do Fritchii v6.2 sem patches de título segue útil como referência justa de teto, sem bloquear o desenho do Lote 1).
